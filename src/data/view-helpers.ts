@@ -29,6 +29,120 @@ export function inferPrNumber(...values: (string | number | null | undefined)[])
   return undefined
 }
 
+
+const BRT_TZ = 'America/Sao_Paulo'
+const BRT_OFFSET_MS = -3 * 60 * 60 * 1000
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+function formatFixedBrt(ms: number): string {
+  const d = new Date(ms + BRT_OFFSET_MS)
+  return `${pad2(d.getUTCDate())}/${pad2(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())} BRT`
+}
+
+/** Formata um timestamp em hor?rio de Bras?lia (GMT-3), com fallback seguro. */
+export function formatBrasiliaDateTime(ms: number | undefined | null): string {
+  if (ms == null || !Number.isFinite(ms)) return '?'
+  try {
+    const parts = new Intl.DateTimeFormat('pt-BR', {
+      timeZone: BRT_TZ,
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    }).formatToParts(new Date(ms))
+    const get = (type: Intl.DateTimeFormatPartTypes): string =>
+      parts.find((p) => p.type === type)?.value ?? ''
+    const dd = get('day')
+    const mm = get('month')
+    const yyyy = get('year')
+    const hh = get('hour')
+    const mi = get('minute')
+    if (dd && mm && yyyy && hh && mi) return `${dd}/${mm}/${yyyy} ${hh}:${mi} BRT`
+    return formatFixedBrt(ms)
+  } catch {
+    return formatFixedBrt(ms)
+  }
+}
+
+function parseReferenceDate(referenceMs?: number): Date | null {
+  if (referenceMs == null || !Number.isFinite(referenceMs)) return null
+  const d = new Date(referenceMs)
+  return Number.isFinite(d.getTime()) ? d : null
+}
+
+function formatBrtTimeOnly(ms: number): string {
+  try {
+    const parts = new Intl.DateTimeFormat('pt-BR', {
+      timeZone: BRT_TZ,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    }).formatToParts(new Date(ms))
+    const get = (type: Intl.DateTimeFormatPartTypes): string =>
+      parts.find((p) => p.type === type)?.value ?? ''
+    const hh = get('hour')
+    const mi = get('minute')
+    if (hh && mi) return `${hh}:${mi} BRT`
+  } catch {
+    // fallback below
+  }
+  const d = new Date(ms + BRT_OFFSET_MS)
+  return `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())} BRT`
+}
+
+function parseUtcDateTimeParts(
+  y: string,
+  mo: string,
+  d: string,
+  hh: string,
+  mi: string
+): number | null {
+  const ms = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(hh), Number(mi))
+  return Number.isFinite(ms) ? ms : null
+}
+
+/**
+ * Converte strings de data/hora em UTC para hor?rio de Bras?lia (GMT-3).
+ * Suporta: `YYYY-MM-DD HH:MM UTC`, `YYYY-MM-DDTHH:MM:SSZ`, `YYYY-MM-DDTHH:MM:SS.sssZ`, `HH:MM UTC`.
+ */
+export function formatUtcTimesToBrasilia(text?: string | null, referenceMs?: number): string {
+  if (text == null) return ''
+  let out = String(text)
+
+  // ISO com Z (com ou sem milissegundos/segundos)
+  out = out.replace(
+    /\b(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?Z\b/g,
+    (_m, y, mo, d, hh, mi, ss) => {
+      const ms = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(hh), Number(mi), Number(ss ?? '0'))
+      return Number.isFinite(ms) ? formatBrasiliaDateTime(ms) : _m
+    }
+  )
+
+  // YYYY-MM-DD HH:MM(:SS)? UTC
+  out = out.replace(
+    /\b(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?\s*UTC\b/gi,
+    (_m, y, mo, d, hh, mi) => {
+      const ms = parseUtcDateTimeParts(y, mo, d, hh, mi)
+      return ms == null ? _m : formatBrasiliaDateTime(ms)
+    }
+  )
+
+  // HH:MM UTC (sem data) - usa refer?ncia quando dispon?vel
+  out = out.replace(/\b(\d{1,2}):(\d{2})\s*UTC\b/gi, (_m, hh, mi) => {
+    const ref = parseReferenceDate(referenceMs)
+    if (!ref) return _m
+    const ms = Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate(), Number(hh), Number(mi))
+    if (!Number.isFinite(ms)) return _m
+    return formatBrtTimeOnly(ms)
+  })
+
+  return out
+}
 /** Rótulo pt-BR do estado de um PR (`open` -> `Aberto`, etc.). */
 export function prStateLabel(state?: string | null): string {
   const value = (state ?? '').trim().toLowerCase()

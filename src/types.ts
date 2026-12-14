@@ -153,6 +153,8 @@ export interface BotNode {
   folder: string
   name: string
   roleLabel: string
+  /** Texto completo da specialty sem corte de 120 chars, para tooltip do subtítulo. */
+  fullRoleLabel?: string
   agent: AgentEngine
   modelLabel: string
   avatar: AvatarSource
@@ -266,6 +268,8 @@ export interface BotFsRecord {
   avatarMtimeMs: number | null
   avatarSize: number | null
   avatar: AvatarSource
+  /** Specialty completa vinda do CLI, sem truncamento de 120 chars. */
+  fullRoleLabel?: string
 }
 
 export interface BotMeta {

@@ -101,10 +101,15 @@ const ACCENT_BY_FOLDER: Record<string, string> = {
 }
 
 /** Rótulo do papel: `specialty` viva do CLI vence; a pasta registrada é só fallback. */
-export function roleLabelFor(folder: string, specialty?: string): string {
+export function fullRoleLabelFor(folder: string, specialty?: string): string {
   const live = specialty?.replace(/\s+/g, ' ').trim()
-  if (live) return live.length <= 120 ? live : `${live.slice(0, 119)}…`
+  if (live) return live
   return ROLE_BY_FOLDER[folder] ?? 'Bot do time'
+}
+
+export function roleLabelFor(folder: string, specialty?: string): string {
+  const full = fullRoleLabelFor(folder, specialty)
+  return full.length <= 120 ? full : `${full.slice(0, 119)}…`
 }
 
 export function accentForFolder(folder: string): string {
@@ -362,7 +367,8 @@ function recordFromMeta(meta: BotMeta): BotFsRecord {
     avatarPngPath: null,
     avatarMtimeMs: null,
     avatarSize: null,
-    avatar
+    avatar,
+    ...(meta.specialty?.trim() ? { fullRoleLabel: fullRoleLabelFor(folder, meta.specialty) } : {})
   }
 }
 

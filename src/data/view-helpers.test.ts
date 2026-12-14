@@ -4,6 +4,8 @@ import { assert, test } from 'orca/testing'
 import type { BotNode, TaskFlowItem, WorkerExecution } from '../types'
 import {
   classifyWorkerAttention,
+  formatBrasiliaDateTime,
+  formatUtcTimesToBrasilia,
   itemHasAttentionError,
   visibleItems
 } from './view-helpers'
@@ -156,4 +158,22 @@ test('filtro local/ssh usa o host do item antes do host do bot dono', () => {
     [13]
   )
   assert.deepEqual(visibleItems([linkedSsh], [workers], { quickFilter: 'local' }), [])
+})
+
+
+test('formatBrasiliaDateTime formata timestamp em GMT-3 (BRT) com fallback seguro', () => {
+  assert.equal(formatBrasiliaDateTime(Date.UTC(2026, 11, 14, 18, 0, 0)), '14/12/2026 15:00 BRT')
+  assert.equal(formatBrasiliaDateTime(Date.UTC(2026, 11, 14, 2, 30, 0)), '13/12/2026 23:30 BRT')
+  assert.equal(formatBrasiliaDateTime(undefined), '?')
+  assert.equal(formatBrasiliaDateTime(Number.NaN), '?')
+})
+
+test('formatUtcTimesToBrasilia converte ISO Z, YYYY-MM-DD HH:MM UTC e HH:MM UTC (com virada de dia)', () => {
+  assert.equal(formatUtcTimesToBrasilia('2026-12-14T18:00:00Z'), '14/12/2026 15:00 BRT')
+  assert.equal(formatUtcTimesToBrasilia('2026-12-14T18:00:00.000Z'), '14/12/2026 15:00 BRT')
+  assert.equal(formatUtcTimesToBrasilia('2026-12-14 18:00 UTC'), '14/12/2026 15:00 BRT')
+  assert.equal(formatUtcTimesToBrasilia('2026-12-14 01:30 UTC'), '13/12/2026 22:30 BRT')
+  const ref = Date.UTC(2026, 11, 14, 12, 0, 0)
+  assert.equal(formatUtcTimesToBrasilia('Janela ?s 18:00 UTC', ref), 'Janela ?s 15:00 BRT')
+  assert.equal(formatUtcTimesToBrasilia('sem hor?rio', ref), 'sem hor?rio')
 })

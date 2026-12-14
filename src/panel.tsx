@@ -38,6 +38,8 @@ import {
 } from './data/bot-view'
 import {
   classifyWorkerAttention,
+  formatBrasiliaDateTime,
+  formatUtcTimesToBrasilia,
   hostKindOf,
   prLabelForItem,
   stageLongLabel,
@@ -332,7 +334,7 @@ function ItemDetailsCard({
           <Text size="xs" weight="semibold">
             Próximo passo
           </Text>
-          <Text size="sm">{item.nextStepLabel}</Text>
+          <Text size="sm">{formatUtcTimesToBrasilia(item.nextStepLabel, item.updatedAtMs)}</Text>
         </Stack>
 
         {item.question ? (
@@ -340,7 +342,7 @@ function ItemDetailsCard({
             <Text size="xs" weight="semibold" tone="warning">
               Pergunta para o Athos
             </Text>
-            <Text size="sm">{item.question}</Text>
+            <Text size="sm">{formatUtcTimesToBrasilia(item.question, item.updatedAtMs)}</Text>
           </Stack>
         ) : null}
 
@@ -350,7 +352,7 @@ function ItemDetailsCard({
               Aguardando
             </Text>
             <Text size="sm" muted>
-              {item.waitText}
+              {formatUtcTimesToBrasilia(item.waitText, item.updatedAtMs)}
             </Text>
           </Stack>
         ) : null}
@@ -387,7 +389,7 @@ function ItemDetailsCard({
             <Text size="xs" muted>
               Soneca até:
             </Text>
-            <Text size="xs">{new Date(item.snoozedUntilMs).toLocaleString('pt-BR')}</Text>
+            <Text size="xs">{formatBrasiliaDateTime(item.snoozedUntilMs)}</Text>
           </Row>
         ) : null}
 
@@ -468,7 +470,7 @@ function ItemDetailsCard({
         </Row>
 
         <Text size="xs" muted>
-          Atualizado em {new Date(item.updatedAtMs).toLocaleString('pt-BR')}
+          Atualizado em {formatBrasiliaDateTime(item.updatedAtMs)}
         </Text>
       </Stack>
     </Card>

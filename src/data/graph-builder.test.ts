@@ -1848,3 +1848,49 @@ test('liveStateFor: item em status blocked deixa o bot vermelho; needs-you ainda
   })
   assert.equal(needsYouSnap.bots[0].liveState, 'needs-you')
 })
+
+
+test('formatUtcTimesToBrasilia aplicado em nextStepLabel/waitingReason/question do snapshot', () => {
+  const snap = buildSnapshot({
+    now: Date.UTC(2026, 11, 14, 18, 0, 0),
+    showDoneHours: 72,
+    bots: [
+      {
+        folder: 'frontend-3d',
+        id: 'frontend-3d',
+        name: 'Frontend-3D',
+        agent: 'opencode',
+        avatarRaw: null,
+        avatarColor: null,
+        generatedOverMascot: null,
+        avatarRevision: null,
+        avatarPngPath: null,
+        avatarMtimeMs: null,
+        avatarSize: null,
+        avatar: { kind: 'fallback', src: null }
+      }
+    ],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend-3D': [
+        {
+          number: 77,
+          title: 'Item com hor?rio UTC',
+          status: 'waiting',
+          question: 'Revisar às 18:00 UTC',
+          wait: { text: 'Janela 2026-12-14 18:00 UTC' },
+          updatedAt: Date.UTC(2026, 11, 14, 12, 0, 0)
+        }
+      ]
+    },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  const item = snap.items.find((it) => it.number === 77)
+  assert.ok(item)
+  assert.equal(item?.question, 'Revisar às 15:00 BRT')
+  assert.equal(item?.waitText?.includes('14/12/2026 15:00 BRT'), true)
+  assert.equal(item?.waitingReason?.includes('14/12/2026 15:00 BRT'), true)
+  assert.equal((item?.nextStepLabel ?? '').includes('UTC'), false)
+})

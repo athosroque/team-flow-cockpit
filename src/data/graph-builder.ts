@@ -4,6 +4,7 @@ import {
   accentForFolder,
   agentEngine,
   agentIconFor,
+  fullRoleLabelFor,
   modelLabelFor,
   roleLabelFor
 } from './bot-fs-reader'
@@ -11,6 +12,7 @@ import {
   classifyWorkerAttention,
   engineLabel,
   formatPrLabel,
+  formatUtcTimesToBrasilia,
   hostKindOf,
   humanizeFailureReason,
   inferPrNumber,
@@ -59,7 +61,9 @@ export {
   classifyWorkerAttention,
   engineLabel,
   formatAgeCompact,
+  formatBrasiliaDateTime,
   formatPrLabel,
+  formatUtcTimesToBrasilia,
   hostKindOf,
   hostLabelOf,
   humanizeFailureReason,
@@ -807,11 +811,13 @@ function composeBotNode(
 ): BotNode {
   const open = items.filter((item) => item.status !== 'done')
   const needsYou = open.filter((item) => item.status === 'needs-you').length
+  const fullRole = record.fullRoleLabel ?? fullRoleLabelFor(record.folder, meta?.specialty)
   return {
     id: record.id,
     folder: record.folder,
     name: record.name,
     roleLabel: roleLabelFor(record.folder, meta?.specialty),
+    fullRoleLabel: fullRole,
     agent: agentEngine(record.agent),
     modelLabel: modelLabelFor(record.agent),
     avatar: record.avatar,
@@ -1061,7 +1067,8 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
     const stateValue = (link.state ?? rawWorker?.state ?? tree?.status ?? '').trim()
     const stateBadge = workerStateLabel(stateValue)
     const failed = dispatchFailed(link, stateValue)
-    const taskTitle = cleanText(link.title) ?? cleanText(link.report?.subject)
+    const rawTaskTitle = cleanText(link.title) ?? cleanText(link.report?.subject)
+    const taskTitle = rawTaskTitle ? formatUtcTimesToBrasilia(rawTaskTitle, link.startedAt ?? link.settledAt ?? input.item.updatedAt ?? undefined) : undefined
     const attention = classifyWorkerAttention({
       state: stateValue,
       outcome: rawWorker?.outcome,
@@ -1261,12 +1268,12 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         ownerBotId,
         ownerBotName,
         currentStage: stage,
-        nextStepLabel: deriveNextStep(raw, status, stage, last?.ref ?? dispatches[0]),
+        nextStepLabel: formatUtcTimesToBrasilia(deriveNextStep(raw, status, stage, last?.ref ?? dispatches[0]), updatedAtMs),
         status,
         progressPct: deriveProgress(stage, status),
-        ...(waitText != null ? { waitingReason: waitText } : {}),
-        ...(raw.question != null ? { question: raw.question } : {}),
-        ...(waitText != null ? { waitText } : {}),
+        ...(waitText != null ? { waitingReason: formatUtcTimesToBrasilia(waitText, updatedAtMs) } : {}),
+        ...(raw.question != null ? { question: formatUtcTimesToBrasilia(raw.question, updatedAtMs) } : {}),
+        ...(waitText != null ? { waitText: formatUtcTimesToBrasilia(waitText, updatedAtMs) } : {}),
         ...(pr?.url ? { linkedPrUrl: pr.url } : {}),
         ...(pr?.number != null ? { linkedPrNumber: pr.number } : {}),
         ...(pr?.state ? { linkedPrState: pr.state } : {}),
