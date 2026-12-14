@@ -318,3 +318,29 @@ test('Host API 1.10 (!host.has("bot.open")): openWorkspace e openBot nunca envia
     params: { workspaceId: 'ws-bot-110' }
   })
 })
+
+test('openWorkspace local (hostId ausente ou local) não encontrado em workspace.list exibe mensagem local precisa', async () => {
+  const expectedMessage =
+    'Não foi possível localizar/abrir este workspace localmente neste host; use o comando abaixo.'
+
+  const missingHostId = fakeHost({
+    methods: ['workspace.list', 'workspace.open', 'bot.open'],
+    workspaces: []
+  })
+  const resMissing = await openWorkspace(missingHostId.host, { workspaceId: 'folder:local-1' })
+  assert.equal(resMissing.ok, false)
+  assert.equal(resMissing.message, expectedMessage)
+  assert.equal(resMissing.message?.includes('host pareado'), false)
+
+  const explicitLocal = fakeHost({
+    methods: ['workspace.list', 'workspace.open', 'bot.open'],
+    workspaces: []
+  })
+  const resLocal = await openWorkspace(explicitLocal.host, {
+    workspaceId: 'folder:local-2',
+    hostId: 'local'
+  })
+  assert.equal(resLocal.ok, false)
+  assert.equal(resLocal.message, expectedMessage)
+  assert.equal(resLocal.message?.includes('host pareado'), false)
+})

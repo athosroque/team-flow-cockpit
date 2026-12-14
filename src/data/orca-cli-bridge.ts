@@ -1279,17 +1279,38 @@ export class OrcaCliBridge {
   }
 
   async worktreePs(force = false): Promise<RawWorktree[]> {
-    return this.scoped<RawWorktree>(
+    const byScope: Partial<Record<CliScope, Map<string, RawWorktree>>> = {}
+    const worktrees = await this.scoped<RawWorktree>(
       'worktree-ps',
       ['worktree', 'ps', '--since', '7d'],
       TTL.worktree,
       force,
       (value) => (value as { worktrees?: RawWorktree[] })?.worktrees ?? [],
       (tree) => tree.worktreeId,
-      (scope, worktrees) => {
-        for (const tree of worktrees) this.worktreeScope.set(tree.worktreeId, scope)
+      (scope, values) => {
+        const map = new Map<string, RawWorktree>()
+        for (const tree of values) {
+          if (tree.worktreeId && !map.has(tree.worktreeId)) map.set(tree.worktreeId, tree)
+        }
+        byScope[scope] = map
       }
     )
+    for (const tree of worktrees) {
+      if (!tree.worktreeId) continue
+      const fromLocal = byScope.local?.get(tree.worktreeId)
+      const fromRemote = byScope.remote?.get(tree.worktreeId)
+      const hasRemoteHostId = !isLocalHost(tree.hostId)
+      const scope: CliScope =
+        hasRemoteHostId || fromRemote === tree
+          ? 'remote'
+          : fromLocal === tree
+            ? 'local'
+            : fromRemote
+              ? 'remote'
+              : 'local'
+      this.worktreeScope.set(tree.worktreeId, scope)
+    }
+    return worktrees
   }
 
   async workerShow(dispatchId: string, force = false): Promise<WorkerShowInfo | null> {

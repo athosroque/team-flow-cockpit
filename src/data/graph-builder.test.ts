@@ -2176,3 +2176,43 @@ test('buildSnapshot preserva campos integrais para tooltips quando textos são e
   assert.equal(w.toolInput?.length, 120)
   assert.equal(w.fullToolText, `bash: ${longToolInput}`)
 })
+
+test('buildLiveSessions preserva host SSH do bot quando worktree não informa hostId/hostLabel', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev', agent: 'opencode' })],
+    botMeta: [
+      {
+        id: 'bot-dev',
+        name: 'Orca-Dev',
+        agent: 'opencode',
+        hostId: 'runtime:xeon-1',
+        hostKind: 'ssh',
+        hostDetail: 'homelab-backend-tailscale'
+      }
+    ],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'folder:c1388898-fc73-492c-b206-14bcba4a067b',
+        bot: 'Orca-Dev',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+
+  const dev = snap.bots[0]
+  assert.equal(dev.hostKind, 'ssh')
+  assert.equal(dev.hostId, 'runtime:xeon-1')
+  assert.equal(dev.activeWorkers.length, 1)
+  const session = dev.activeWorkers[0]
+  assert.equal(session.kind, 'session')
+  assert.equal(session.host, 'SSH')
+  assert.equal(session.hostKind, 'ssh')
+  assert.equal(session.hostId, 'runtime:xeon-1')
+  assert.equal(session.hostDetail, 'homelab-backend-tailscale')
+})

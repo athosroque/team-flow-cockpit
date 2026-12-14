@@ -1611,3 +1611,68 @@ test('eficiência: chamadas totais e ao Xeon em 1 min e 5 min, ocioso vs 2 worke
     'concorrência máxima observada na coleta paralela do topo do ciclo'
   )
 })
+
+test('worktreePs mantém worktreeScope remote quando dedupeBy retém registro remote repetido no escopo local', async () => {
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    const remote = args.includes('--environment')
+    if (args.includes('worktree') && args.includes('ps')) {
+      const worktrees = remote
+        ? [
+            {
+              worktreeId: 'folder:c1388898-fc73-492c-b206-14bcba4a067b',
+              bot: 'Orca-Dev',
+              hostId: 'local',
+              displayName: 'Orca-Dev',
+              status: 'working'
+            }
+          ]
+        : [
+            {
+              worktreeId: 'folder:c1388898-fc73-492c-b206-14bcba4a067b',
+              bot: 'Orca-Dev',
+              hostId: 'local',
+              displayName: 'Orca-Dev',
+              status: 'working'
+            },
+            {
+              worktreeId: 'wt-local-only',
+              bot: 'Currículo',
+              hostId: 'local',
+              status: 'working'
+            },
+            {
+              worktreeId: 'wt-local-com-host-remoto',
+              bot: 'Repo-Xeon',
+              hostId: 'runtime:xeon-1',
+              status: 'working'
+            }
+          ]
+      cb(null, JSON.stringify({ ok: true, result: { worktrees } }), '')
+      return
+    }
+    cb(null, '{"ok":true,"result":{}}', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'win32',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: true
+  })
+  const worktrees = await bridge.worktreePs(true)
+  assert.equal(
+    worktrees.filter((tree) => tree.worktreeId === 'folder:c1388898-fc73-492c-b206-14bcba4a067b').length,
+    1
+  )
+  assert.equal(
+    bridge.worktreeScopeFor('folder:c1388898-fc73-492c-b206-14bcba4a067b'),
+    'remote',
+    'escopo local repetido não pode sobrescrever o registro remote retido por dedupeBy'
+  )
+  assert.equal(bridge.worktreeScopeFor('wt-local-only'), 'local')
+  assert.equal(
+    bridge.worktreeScopeFor('wt-local-com-host-remoto'),
+    'remote',
+    'hostId remoto (!== local) deve preservar escopo remote mesmo vindo do escopo local'
+  )
+})

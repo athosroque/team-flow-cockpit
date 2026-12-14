@@ -249,12 +249,13 @@ export async function openWorkspace(
 
   // Workspace remoto/pareado ausente de `workspace.list`: tenta abrir pelo `hostId`
   // (Host API 1.11) antes de cair no fallback do CLI.
-  const isPairedRemote = Boolean(hostId) && hostId !== LOCAL_HOST_ID
+  const trimmedHostId = (hostId ?? '').trim()
+  const isPairedRemote = Boolean(trimmedHostId) && trimmedHostId.toLowerCase() !== LOCAL_HOST_ID
   if (isPairedRemote) {
     try {
-      return await openWorkspaceRow(host, input.workspaceId, hostId)
+      return await openWorkspaceRow(host, input.workspaceId, trimmedHostId)
     } catch (error) {
-      logFailure(log, 'workspace.open', { workspaceId: input.workspaceId, hostId }, error)
+      logFailure(log, 'workspace.open', { workspaceId: input.workspaceId, hostId: trimmedHostId }, error)
       return {
         ok: false,
         reason: failureReason(error, 'paired_workspace_not_openable_yet'),
@@ -268,6 +269,6 @@ export async function openWorkspace(
     ok: false,
     reason: 'paired_workspace_not_openable_yet',
     fallbackCommand: workspaceFallback(input),
-    message: 'O workspace está no host pareado e não abriu aqui; use o comando abaixo.'
+    message: 'Não foi possível localizar/abrir este workspace localmente neste host; use o comando abaixo.'
   }
 }

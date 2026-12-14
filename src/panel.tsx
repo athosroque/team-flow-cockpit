@@ -58,7 +58,7 @@ type EngineFilter = 'all' | 'antigravity' | 'opencode'
 
 /** Tipo de host de um worker (`hostKind` explícito ou inferido do rótulo legado). */
 function workerHostKind(worker: WorkerExecution): 'local' | 'ssh' {
-  return hostKindOf(worker.hostKind, worker.host)
+  return hostKindOf(worker.hostKind, worker.hostId ?? worker.host)
 }
 
 function botHostKind(bot: BotNode): 'local' | 'ssh' | undefined {
@@ -152,7 +152,7 @@ async function requestOpenBot(bot: BotNode, chatId?: string | null): Promise<voi
       botName: bot.name,
       folder: bot.folder,
       chatId: chatId ?? session?.chatId ?? null,
-      hostId: session?.hostId ?? bot.hostId ?? null
+      hostId: bot.hostId ?? session?.hostId ?? null
     })
     set(
       actionFeedback,

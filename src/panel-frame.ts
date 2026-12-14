@@ -20,6 +20,7 @@ import {
   formatAgeCompact,
   formatBrasiliaDateTime,
   formatUtcTimesToBrasilia,
+  hostDisplayOfBot,
   hostKindOf,
   itemHasAttentionError,
   isRedundantNextStep,
@@ -246,24 +247,6 @@ function botAttentionKinds(bot: BotNode): Set<WorkerAttentionKind> {
     if (kind !== 'ok') kinds.add(kind)
   }
   return kinds
-}
-
-function hostDisplayOfBot(bot: BotNode): { host: string; hostKind: 'local' | 'ssh'; hostDetail?: string } | undefined {
-  const worker = bot.activeWorkers[0]
-  if (worker) {
-    return {
-      host: worker.host,
-      hostKind: workerHostKind(worker),
-      ...(worker.hostDetail ? { hostDetail: worker.hostDetail } : {})
-    }
-  }
-  const hostKind = bot.hostKind ?? hostKindOf(undefined, bot.hostId)
-  const host = hostKind === 'ssh' ? 'SSH' : 'Local'
-  return {
-    host,
-    hostKind,
-    ...(bot.hostDetail ? { hostDetail: bot.hostDetail } : {})
-  }
 }
 
 function openItemsOf(bot: BotNode): TaskFlowItem[] {
@@ -715,7 +698,7 @@ function botCard(bot: BotNode, hasSelectedBot: boolean): string {
   const attentionKinds = botAttentionKinds(bot)
   const host = hostDisplayOfBot(bot)
   const session = bot.activeWorkers.find((worker) => worker.kind === 'session')
-  const openButton = `<button class="mini-btn bot-home" data-open-bot="${esc(bot.id)}" data-bot-name="${esc(bot.name)}" data-bot-folder="${esc(bot.folder)}" ${session?.chatId ? `data-chat-id="${esc(session.chatId)}"` : ''} ${(session?.hostId ?? bot.hostId) ? `data-host-id="${esc(session?.hostId ?? bot.hostId ?? '')}"` : ''} title="Abrir Home/chat de ${esc(bot.name)}">Home ↗</button>`
+  const openButton = `<button class="mini-btn bot-home" data-open-bot="${esc(bot.id)}" data-bot-name="${esc(bot.name)}" data-bot-folder="${esc(bot.folder)}" ${session?.chatId ? `data-chat-id="${esc(session.chatId)}"` : ''} ${(bot.hostId ?? session?.hostId) ? `data-host-id="${esc(bot.hostId ?? session?.hostId ?? '')}"` : ''} title="Abrir Home/chat de ${esc(bot.name)}">Home ↗</button>`
   const badges = [
     bot.needsYouCount > 0
       ? `<span class="pill st-needs" title="Itens que dependem do Athos">${bot.needsYouCount} needs you</span>`
@@ -1143,7 +1126,7 @@ function renderDrawer(): void {
   const bot = snapshot.bots.find((candidate) => candidate.id === item.ownerBotId)
   const sessionWorker = (bot?.activeWorkers ?? []).find((worker) => worker.kind === 'session')
   const sessionChat = sessionWorker?.chatId
-  const hostIdForBot = sessionWorker?.hostId ?? bot?.hostId
+  const hostIdForBot = bot?.hostId ?? sessionWorker?.hostId
   const botId = bot?.id ?? item.ownerBotId
   const botName = bot?.name ?? item.ownerBotName
   const botFolder = bot?.folder ?? ''

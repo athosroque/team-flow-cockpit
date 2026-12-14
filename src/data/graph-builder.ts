@@ -561,11 +561,16 @@ function buildLiveSessions(
     const agent = agentEngine(agentType)
     const title = chat?.title?.trim() || `${bot.name} · Home`
     const attention = attentionFor(tree, workingAgent, undefined)
+    const botFallbackLabel =
+      bot.hostKind === 'ssh' ? 'SSH' : bot.hostKind === 'local' ? 'Local' : undefined
     const hostDisplay = resolveHostDisplay({
-      hostId: tree.hostId,
-      hostLabel: tree.hostLabel,
-      hostDetail: tree.hostDetail
+      hostId: tree.hostId ?? bot.hostId,
+      hostLabel: tree.hostLabel ?? botFallbackLabel,
+      hostDetail: tree.hostDetail ?? bot.hostDetail
     })
+    const resolvedHostId =
+      tree.hostId?.trim() ||
+      (bot.hostKind === hostDisplay.hostKind ? bot.hostId?.trim() : undefined)
     const attentionSignal = classifyWorkerAttention({
       state: attention.permissionBlocked ? 'permission' : 'working',
       attentionCategories: attention.attentionCategories,
@@ -583,7 +588,7 @@ function buildLiveSessions(
       agentIconSrc: agentIconFor(agentType),
       modelLabel: modelLabelFor(agentType),
       host: hostDisplay.host,
-      ...(tree.hostId?.trim() ? { hostId: tree.hostId.trim() } : {}),
+      ...(resolvedHostId ? { hostId: resolvedHostId } : {}),
       hostKind: hostDisplay.hostKind,
       ...(hostDisplay.hostDetail ? { hostDetail: hostDisplay.hostDetail } : {}),
       workspaceLabel:

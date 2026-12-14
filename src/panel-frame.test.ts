@@ -1,6 +1,8 @@
 import { assert, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { hostDisplayOfBot } from './data/view-helpers'
+import type { BotNode, WorkerExecution } from './types'
 
 const frame = readFileSync(resolve(import.meta.dirname, 'panel-frame.ts'), 'utf8')
 const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
@@ -172,4 +174,65 @@ test('elementos truncados da Esteira, cards de bot e Drawer expõem title comple
   assert.ok(frame.includes('item.fullDescription ?? item.description'))
   assert.ok(frame.includes('item.fullNextStepLabel ?? item.nextStepLabel'))
   assert.ok(frame.includes('drawer.addEventListener(\'error\', handleImageError, true)'))
+})
+
+test('hostDisplayOfBot preserva SSH no bot quando bot.hostKind é ssh mesmo com activeWorkers[0] Local', () => {
+  const localWorker: WorkerExecution = {
+    dispatchId: 'ctx_nb',
+    taskId: 'task-nb',
+    parentBotId: 'bot-orca-dev',
+    parentBotName: 'Orca-Dev',
+    parentBotAvatar: { kind: 'fallback', src: null },
+    agent: 'opencode',
+    agentIconSrc: null,
+    modelLabel: 'OpenCode Go',
+    host: 'Local',
+    hostId: 'local',
+    hostKind: 'local',
+    workspaceLabel: 'feat/notebook',
+    state: 'working',
+    startedAtMs: 1_700_000_000_000
+  }
+  const sshBot: BotNode = {
+    id: 'bot-orca-dev',
+    folder: 'orca-dev',
+    name: 'Orca-Dev',
+    roleLabel: 'Dev',
+    agent: 'opencode',
+    modelLabel: 'OpenCode Go',
+    avatar: { kind: 'fallback', src: null },
+    accentHex: '#0f766e',
+    liveState: 'working',
+    activeChatsCount: 1,
+    activeWorkers: [localWorker],
+    openItemsCount: 1,
+    needsYouCount: 0,
+    hostId: 'runtime:xeon-1',
+    hostKind: 'ssh',
+    hostDetail: 'homelab-backend-tailscale'
+  }
+  assert.deepEqual(hostDisplayOfBot(sshBot), {
+    host: 'SSH',
+    hostKind: 'ssh',
+    hostDetail: 'homelab-backend-tailscale'
+  })
+
+  const withoutBotHost: BotNode = {
+    ...sshBot,
+    hostId: undefined,
+    hostKind: undefined,
+    hostDetail: undefined
+  }
+  assert.deepEqual(hostDisplayOfBot(withoutBotHost), {
+    host: 'Local',
+    hostKind: 'local'
+  })
+
+  assert.ok(frame.includes('hostDisplayOfBot'))
+  assert.ok(frame.includes('bot.hostId ?? session?.hostId'))
+  const panel = readFileSync(resolve(import.meta.dirname, 'panel.tsx'), 'utf8')
+  const botHostFn = panel.slice(panel.indexOf('function botHostKind'), panel.indexOf('function workerAttention'))
+  assert.ok(botHostFn.indexOf('if (bot.hostKind)') < botHostFn.indexOf('bot.activeWorkers'))
+  assert.ok(panel.includes('hostKindOf(worker.hostKind, worker.hostId ?? worker.host)'))
+  assert.ok(panel.includes('hostId: bot.hostId ?? session?.hostId ?? null'))
 })

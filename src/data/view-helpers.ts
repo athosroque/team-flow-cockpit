@@ -720,6 +720,38 @@ function workerHostKind(worker: WorkerExecution): 'local' | 'ssh' {
   return hostKindOf(worker.hostKind, worker.hostId ?? worker.host)
 }
 
+/**
+ * Host exibido no card do bot: preserva o host próprio do bot (`hostKind` / `hostId`)
+ * e só cai no primeiro worker ativo quando o bot ainda não tem host definido.
+ */
+export function hostDisplayOfBot(
+  bot: Pick<BotNode, 'hostKind' | 'hostId' | 'hostDetail' | 'activeWorkers'>
+): { host: 'Local' | 'SSH'; hostKind: 'local' | 'ssh'; hostDetail?: string } {
+  if (bot.hostKind || bot.hostId) {
+    const hostKind = hostKindOf(bot.hostKind, bot.hostId)
+    const host = hostKind === 'ssh' ? 'SSH' : 'Local'
+    return {
+      host,
+      hostKind,
+      ...(bot.hostDetail ? { hostDetail: bot.hostDetail } : {})
+    }
+  }
+  const worker = bot.activeWorkers[0]
+  if (worker) {
+    const kind = workerHostKind(worker)
+    return {
+      host: kind === 'ssh' ? 'SSH' : 'Local',
+      hostKind: kind,
+      ...(worker.hostDetail ? { hostDetail: worker.hostDetail } : {})
+    }
+  }
+  return {
+    host: 'Local',
+    hostKind: 'local',
+    ...(bot.hostDetail ? { hostDetail: bot.hostDetail } : {})
+  }
+}
+
 /** Tipo de host de um worker (`hostKind` explícito ou inferido do rótulo/`hostId`). */
 export function hostKindOf(
   hostKind?: string | null,

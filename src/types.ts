@@ -412,6 +412,7 @@ export interface RawWorktree {
   worktreeId: string
   bot?: string | null
   botHome?: boolean
+  path?: string | null
   hostId?: string | null
   /** Rótulo de exibição normalizado pelo coletor (`Local` / `SSH`). */
   hostLabel?: string | null

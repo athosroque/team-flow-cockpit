@@ -159,18 +159,65 @@ function normalizeLocalWorker(raw: RawWorker): RawWorker {
   }
 }
 
-/** Worktree local: `local`/vazio vira `Local`; outro host pareado localmente vira `SSH`. */
-function normalizeLocalWorktree(tree: RawWorktree): RawWorktree {
+function isRemotePosixPath(value: string | null | undefined): boolean {
+  const trimmed = (value ?? '').trim()
+  return trimmed.startsWith('/home/') || trimmed.startsWith('/root/')
+}
+
+function worktreePathCandidates(tree: RawWorktree): string[] {
+  const extra = tree as RawWorktree & {
+    worktreePath?: string | null
+    cwd?: string | null
+    dir?: string | null
+  }
+  const candidates: string[] = []
+  for (const value of [tree.path, extra.worktreePath, extra.cwd, extra.dir]) {
+    if (typeof value === 'string' && value.trim()) candidates.push(value.trim())
+  }
+  const id = (tree.worktreeId ?? '').trim()
+  if (id) {
+    const sepIndex = id.indexOf('::')
+    candidates.push(sepIndex >= 0 ? id.slice(sepIndex + 2).trim() : id)
+  }
+  return candidates
+}
+
+/**
+ * Worktree local: `local`/vazio vira `Local`; outro host pareado localmente ou caminho
+ * POSIX remoto (`/home/`, `/root/`) no `win32` vira `SSH`.
+ */
+export function normalizeLocalWorktree(
+  tree: RawWorktree,
+  platform: NodeJS.Platform = process.platform,
+  remoteHostId?: string | null,
+  remoteHostDetail?: string | null
+): RawWorktree {
   const hostId = (tree.hostId ?? '').trim()
-  if (isLocalHostValue(hostId)) {
+  const posixOnWindows =
+    platform === 'win32' && worktreePathCandidates(tree).some(isRemotePosixPath)
+  if (isLocalHostValue(hostId) && !posixOnWindows) {
     return { ...tree, hostLabel: 'Local', hostId: 'local' }
   }
-  const detail = tree.hostDetail?.trim() || hostId
-  return {
-    ...tree,
+  const resolvedHostId = !isLocalHostValue(hostId)
+    ? hostId
+    : remoteHostId && !isLocalHostValue(remoteHostId)
+      ? remoteHostId.trim()
+      : ''
+  const detail =
+    tree.hostDetail?.trim() ||
+    (!isLocalHostValue(hostId) ? hostId : '') ||
+    remoteHostDetail?.trim() ||
+    ''
+  const { hostId: _droppedHostId, ...rest } = tree
+  const normalized: RawWorktree & { host?: string; hostKind?: 'local' | 'ssh' } = {
+    ...rest,
     hostLabel: 'SSH',
+    ...(resolvedHostId ? { hostId: resolvedHostId } : {}),
     ...(detail ? { hostDetail: detail } : {})
   }
+  if ('host' in normalized) normalized.host = 'SSH'
+  if ('hostKind' in normalized) normalized.hostKind = 'ssh'
+  return normalized
 }
 
 async function gather(
@@ -197,10 +244,11 @@ async function gather(
       ? normalizeRemoteWorker(raw, remoteHostId, settings)
       : normalizeLocalWorker(raw)
   )
+  const remoteDetail = environmentDetail(settings)
   const worktrees = rawWorktrees.map((tree) =>
     bridge.worktreeScopeFor(tree.worktreeId) === 'remote'
       ? normalizeRemoteWorktree(tree, remoteHostId, settings)
-      : normalizeLocalWorktree(tree)
+      : normalizeLocalWorktree(tree, process.platform, remoteHostId, remoteDetail)
   )
 
   const botList = botListOutcome.value.filter((entry) => !isIgnoredBot(entry))
