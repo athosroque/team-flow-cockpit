@@ -19,6 +19,7 @@ import {
   engineLabel,
   formatAgeCompact,
   hostKindOf,
+  itemHasAttentionError,
   isRedundantNextStep,
   lastWorkspaceWorkerIndices,
   planTimelineRows,
@@ -28,6 +29,8 @@ import {
   taskStatusLabel,
   taskStatusPillLabel,
   translatePrChecks,
+  visibleItems as filterVisibleItems,
+  workerAttentionKind,
   workerStateLabel,
   workerStateTone,
   type TimelineCollapsedRun,
@@ -216,18 +219,7 @@ function hostPill(host: string, hostDetail?: string, hostKind?: 'local' | 'ssh')
 
 /** Tipo de host de um worker (`hostKind` explícito ou inferido do rótulo legado). */
 function workerHostKind(worker: WorkerExecution): 'local' | 'ssh' {
-  return hostKindOf(worker.hostKind, worker.host)
-}
-
-function workerAttentionKind(worker: WorkerExecution): WorkerAttentionKind {
-  if (worker.attentionKind) return worker.attentionKind
-  return classifyWorkerAttention({
-    state: worker.state,
-    attentionCategories: worker.attentionCategories,
-    permissionBlocked: worker.permissionBlocked,
-    interrupted: worker.interrupted,
-    lastMessage: worker.lastMessage
-  }).kind
+  return hostKindOf(worker.hostKind, worker.hostId ?? worker.host)
 }
 
 function workerAttentionSummary(worker: WorkerExecution): string {
@@ -270,54 +262,14 @@ function hostDisplayOfBot(bot: BotNode): { host: string; hostKind: 'local' | 'ss
   }
 }
 
-function hostKindMatches(value: string | null | undefined, kind: 'local' | 'ssh'): boolean {
-  return hostKindOf(undefined, value) === kind
-}
-
 function openItemsOf(bot: BotNode): TaskFlowItem[] {
   return (snapshot?.items ?? []).filter(
     (item) => item.ownerBotId === bot.id && item.status !== 'done'
   )
 }
 
-function itemHasAttentionError(item: TaskFlowItem, owner: BotNode | undefined): boolean {
-  if (item.status === 'blocked') return true
-  if (!owner) return false
-  const kinds = botAttentionKinds(owner)
-  return kinds.has('error') || kinds.has('permission') || kinds.has('credit')
-}
-
 function visibleItems(items: TaskFlowItem[], bots: BotNode[]): TaskFlowItem[] {
-  const botById = new Map(bots.map((bot) => [bot.id, bot]))
-  return items.filter((item) => {
-    const owner = botById.get(item.ownerBotId)
-    if (selectedBotId && item.ownerBotId !== selectedBotId) return false
-    if (engineFilter === 'antigravity' && owner?.agent !== 'antigravity') return false
-    if (engineFilter === 'opencode' && owner?.agent !== 'opencode') return false
-    if (quickFilter === 'needs' && item.status !== 'needs-you') return false
-    if (quickFilter === 'working' && item.status !== 'in-progress' && item.status !== 'reviewing') return false
-    if (quickFilter === 'reviewing' && item.status !== 'reviewing' && owner?.liveState !== 'reviewing') {
-      return false
-    }
-    if (quickFilter === 'waiting' && item.status !== 'waiting') return false
-    if (quickFilter === 'error' && !itemHasAttentionError(item, owner)) return false
-    if (quickFilter === 'local' || quickFilter === 'ssh') {
-      const kind = quickFilter
-      const ownerKind = owner
-        ? owner.hostKind ?? (owner.hostId ? hostKindOf(undefined, owner.hostId) : undefined)
-        : undefined
-      const hasHost =
-        ownerKind === kind ||
-        hostKindMatches(item.linkedWorkspaceHostId, kind) ||
-        Boolean(
-          owner?.activeWorkers.some(
-            (worker) => worker.state === 'working' && workerHostKind(worker) === kind
-          )
-        )
-      if (!hasHost) return false
-    }
-    return true
-  })
+  return filterVisibleItems(items, bots, { selectedBotId, engineFilter, quickFilter })
 }
 
 function botsInScope(bots: BotNode[]): BotNode[] {

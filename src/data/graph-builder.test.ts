@@ -1511,3 +1511,162 @@ test('lastWorkspaceWorkerIndices: só o último worker do mesmo workspace abre',
   ]
   assert.deepEqual([...lastWorkspaceWorkerIndices(nodes)], [1, 3, 4])
 })
+
+// --- Falsos positivos do cockpit: permissão, sessão viva, agente antigo e dispatch -------------
+
+test('agente interrupted sem permissão vira ⚠ Erro, nunca 🔐 Permissão', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      { dispatchId: 'ctx_int', taskId: 'task-int', state: 'working', workspace: 'wt-int', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-int',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode', interrupted: true }]
+      }
+    ],
+    workerShows: {}
+  })
+  const worker = snap.bots[0].activeWorkers[0]
+  assert.equal(worker.interrupted, true)
+  assert.equal(worker.permissionBlocked, undefined)
+  assert.equal(worker.state, 'working')
+  assert.equal(worker.attentionKind, 'error')
+})
+
+test('worktree working com agente done não cria sessão nem força Executando', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-done',
+        bot: 'Orca-Dev',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'done', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const bot = snap.bots[0]
+  assert.equal(bot.activeWorkers.length, 0)
+  assert.equal(bot.liveState, 'idle')
+})
+
+test('agente interrompido antigo não contamina o worker atual do mesmo worktree', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      { dispatchId: 'ctx_new', taskId: 'task-new', state: 'working', workspace: 'wt-new', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-new',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        status: 'working',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            toolName: 'bash',
+            toolInput: 'git status',
+            lastAssistantMessage: 'Rodando a suíte atual.',
+            updatedAt: NOW
+          },
+          {
+            state: 'interrupted',
+            agentType: 'opencode',
+            toolName: 'sleep',
+            toolInput: 'execução antiga',
+            lastAssistantMessage: 'Sessão antiga interrompida.',
+            interrupted: true,
+            updatedAt: NOW - 600_000
+          }
+        ]
+      }
+    ],
+    workerShows: {}
+  })
+  const worker = snap.bots[0].activeWorkers[0]
+  assert.equal(worker.toolName, 'bash')
+  assert.equal(worker.toolInput, 'git status')
+  assert.match(worker.lastMessage ?? '', /suíte atual/)
+  assert.equal(worker.permissionBlocked, undefined)
+  assert.equal(worker.interrupted, undefined)
+})
+
+test('dispatch completed/succeeded com reason informativo não marca o item como bloqueado', () => {
+  const ctx = {
+    now: NOW,
+    showDoneHours: 24,
+    activeDispatches: new Set<string>(),
+    ownerEngine: 'opencode' as const,
+    ownerBotName: 'Frontend-3D'
+  }
+  const completed = deriveStatus(
+    item({
+      number: 60,
+      title: 'PR aberto',
+      status: 'in-progress',
+      links: [
+        {
+          kind: 'dispatch',
+          ref: 'ctx_ok',
+          state: 'completed',
+          reason: 'PR aberto e aguardando review humano'
+        }
+      ]
+    }),
+    ctx
+  )
+  assert.equal(completed, 'in-progress')
+
+  const succeededReason = deriveStatus(
+    item({
+      number: 61,
+      title: 'Report informativo',
+      status: 'in-progress',
+      links: [
+        {
+          kind: 'dispatch',
+          ref: 'ctx_ok2',
+          state: 'succeeded',
+          reason: 'relatório entregue sem falhas'
+        }
+      ]
+    }),
+    ctx
+  )
+  assert.notEqual(succeededReason, 'blocked')
+
+  for (const state of ['stopped', 'evicted', 'abandoned', 'timeout', 'timed_out']) {
+    const failed = deriveStatus(
+      item({
+        number: 62,
+        title: `Dispatch ${state}`,
+        status: 'in-progress',
+        links: [{ kind: 'dispatch', ref: `ctx_${state}`, state }]
+      }),
+      ctx
+    )
+    assert.equal(failed, 'blocked', `estado ${state} deve bloquear`)
+  }
+})
