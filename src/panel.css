@@ -472,12 +472,21 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .drawer a.link { color: var(--tf-wait-ink); cursor: pointer; text-decoration: underline; word-break: break-all; }
 .desc-details summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
 .desc-details p { margin: 6px 0 0; overflow-wrap: anywhere; }
-.drawer-actions, .bot-actions, .worker-actions, .toast-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.drawer-actions, .bot-actions, .worker-actions, .toast-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
 
 .mini-btn {
   border: 1px solid var(--tf-border); background: var(--tf-card); color: inherit;
   border-radius: 6px; padding: 3px 9px; cursor: pointer; font: inherit; font-size: 11px;
   white-space: nowrap; text-decoration: none;
+  box-sizing: border-box;
+}
+.thread-body .mini-btn {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 1 auto;
 }
 .mini-btn:hover { border-color: var(--tf-wait); color: var(--tf-wait-ink); }
 .mini-btn.primary {
@@ -612,6 +621,7 @@ a.pr-pill:hover { filter: brightness(1.08); }
   padding: 3px 0 3px 12px;
   border-left: 2px solid var(--tf-border);
   min-width: 0;
+  max-width: 100%;
 }
 .thread + .thread { margin-top: 2px; }
 .thread::before {
@@ -644,10 +654,13 @@ a.pr-pill:hover { filter: brightness(1.08); }
   margin-top: 5px; padding: 6px 8px;
   background: var(--tf-card); border: 1px solid var(--tf-border); border-radius: 7px;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
-.thread-line { display: flex; gap: 5px; font-size: 10.5px; flex-wrap: wrap; min-width: 0; }
+.thread-line { display: flex; gap: 5px; font-size: 10.5px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
 .thread-line .k { color: var(--tf-muted); font-weight: 700; flex: 0 0 auto; }
-.thread-line code { font-family: var(--tf-mono); font-size: 10px; overflow-wrap: anywhere; }
+.thread-line > :not(.k) { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+.thread-line code { font-family: var(--tf-mono); font-size: 10px; overflow-wrap: anywhere; word-break: break-word; }
 .thread-alert {
   font-size: 10.5px; font-weight: 700; color: var(--tf-error-ink);
   background: color-mix(in srgb, var(--tf-error) 12%, transparent);

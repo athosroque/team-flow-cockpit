@@ -587,7 +587,7 @@ function workerThread(worker: WorkerExecution, now: number): string {
     : ''
   const itemLine =
     worker.itemNumber != null && !isSession
-      ? `<div class="thread-line"><span class="k">Item</span><button type="button" class="mini-btn" data-open-item="${worker.itemNumber}">#${worker.itemNumber}${worker.itemTitle ? ` · ${esc(worker.itemTitle)}` : ''}</button></div>`
+      ? `<div class="thread-line"><span class="k">Item</span><button type="button" class="mini-btn" data-open-item="${worker.itemNumber}" title="${esc(`#${worker.itemNumber}${worker.itemTitle ? ` · ${worker.itemTitle}` : ''}`)}">#${worker.itemNumber}${worker.itemTitle ? ` �� ${esc(worker.itemTitle)}` : ''}</button></div>`
       : ''
   const taskLine =
     worker.title && !isSession

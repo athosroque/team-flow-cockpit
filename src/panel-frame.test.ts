@@ -91,3 +91,23 @@ test('sub-card do worker mostra Item clicável com data-open-item e linha Tarefa
   assert.ok(clickBlock.includes('[data-open-item]'))
   assert.ok(clickBlock.includes('target.dataset.openItem'))
 })
+
+test('botão Item no sub-card do worker expõe title completo com número e título para hover quando truncado', () => {
+  const threadStart = frame.indexOf('function workerThread')
+  const threadEnd = frame.indexOf('function botSummaryText')
+  const threadBlock = frame.slice(threadStart, threadEnd)
+  assert.ok(threadBlock.includes('data-open-item="${worker.itemNumber}"'))
+  assert.ok(threadBlock.includes('title="${esc(`#${worker.itemNumber}${worker.itemTitle ? ` · ${worker.itemTitle}` : ''}`)}"'))
+})
+
+test('CSS do sub-card de worker contém contenção e truncamento para evitar estouro horizontal', () => {
+  assert.match(css, /\.thread\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s)
+  assert.match(css, /\.thread-body\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;/s)
+  assert.match(css, /\.thread-line\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s)
+  assert.match(css, /\.worker-actions[^{]*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s)
+  assert.match(
+    css,
+    /\.thread-body\s+\.mini-btn\s*\{[^}]*max-width:\s*100%;[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;[^}]*flex:\s*0 1 auto;/
+  )
+  assert.match(css, /\.thread-line\s*>\s*:not\(\.k\)\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;[^}]*word-break:\s*break-word;/s)
+})
