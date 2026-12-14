@@ -6,9 +6,12 @@ import { assert, test } from 'orca/testing'
 import {
   assertSafeArg,
   buildCmdCommandLine,
+  CLI_CONCURRENCY,
   createBridge,
   electronCliCandidates,
   environmentArgs,
+  extractStdoutFailureDetail,
+  mapWithConcurrency,
   parseCliJson,
   resolveOrcaCommand,
   siblingExe
@@ -989,4 +992,225 @@ test('rastreia escopo de bots, workers e worktrees por id e por nome', async () 
   assert.equal(bridge.workerScopeFor('d-remote'), 'remote')
   assert.equal(bridge.worktreeScopeFor('wt-local'), 'local')
   assert.equal(bridge.worktreeScopeFor('wt-remote'), 'remote')
+})
+
+// --- Robustez do CLI remoto: pool de concorrência, timeout e stale-while-error ----------
+
+test('mapWithConcurrency respeita o teto de spawns simultâneos e mantém a ordem', async () => {
+  let active = 0
+  let maxActive = 0
+  const values = Array.from({ length: 12 }, (_, index) => index)
+  const result = await mapWithConcurrency(values, 4, async (value) => {
+    active += 1
+    maxActive = Math.max(maxActive, active)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    active -= 1
+    return value * 2
+  })
+  assert.equal(maxActive, 4, 'nunca passa de 4 execuções simultâneas')
+  assert.deepEqual(result, values.map((value) => value * 2))
+})
+
+test('CLI_CONCURRENCY fica no intervalo de 3 a 4 spawns simultâneos', () => {
+  assert.ok(CLI_CONCURRENCY >= 3 && CLI_CONCURRENCY <= 4)
+})
+
+test('chamadas remotas usam timeout maior que as locais', async () => {
+  const timeouts: (number | undefined)[] = []
+  const exec = ((_file: string, _args: string[], options: { timeout?: number }, cb: Function) => {
+    timeouts.push(options?.timeout)
+    cb(null, '{"ok":true,"result":{}}', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: false,
+    timeoutMs: 8000,
+    remoteTimeoutMs: 15000
+  })
+  await bridge.workerList(true)
+  await bridge.hostList(true)
+  assert.equal(timeouts[0], 15000, 'workerList remoto usa o timeout remoto')
+  assert.equal(timeouts[1], 8000, 'host list local mantém o timeout curto')
+})
+
+test('botItems preserva a esteira em falha transitória e avisa nos diagnostics', async () => {
+  let failing = false
+  const exec = ((_file: string, _args: string[], _options: unknown, cb: Function) => {
+    if (failing) {
+      cb(
+        Object.assign(new Error('remote_runtime_unavailable'), {
+          code: 'EIO',
+          stderr: ''
+        }),
+        '',
+        ''
+      )
+      return
+    }
+    cb(null, JSON.stringify({ ok: true, result: { items: [{ number: 1, title: 'Entregar' }] } }), '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: false
+  })
+
+  const first = await bridge.botItems('Orca-Dev', true)
+  assert.equal(first.length, 1)
+
+  failing = true
+  const stale = await bridge.botItems('Orca-Dev', true)
+  assert.equal(stale.length, 1, 'falha transitória não apaga os itens da esteira')
+  assert.match(bridge.diagnostics() ?? '', /dados em cache \(degradados\)/)
+  assert.match(bridge.diagnostics() ?? '', /CLI: EIO/)
+})
+
+test('resposta vazia bem-sucedida atualiza o cache e não fica presa no stale', async () => {
+  let payload = { items: [{ number: 1, title: 'Entregar' }] }
+  const exec = ((_file: string, _args: string[], _options: unknown, cb: Function) => {
+    cb(null, JSON.stringify({ ok: true, result: payload }), '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: false
+  })
+
+  assert.equal((await bridge.botItems('Orca-Dev', true)).length, 1)
+  payload = { items: [] }
+  assert.equal(
+    (await bridge.botItems('Orca-Dev', true)).length,
+    0,
+    'lista vazia legítima substitui o último snapshot válido'
+  )
+  assert.doesNotMatch(bridge.diagnostics() ?? '', /dados em cache/)
+})
+
+test('workerList e worktreePs preservam workers/worktrees válidos em falha remota', async () => {
+  let failing = false
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    if (failing) {
+      cb(Object.assign(new Error('remote_runtime_unavailable'), { code: 'EIO' }), '', '')
+      return
+    }
+    if (args.includes('worker-list')) {
+      cb(
+        null,
+        JSON.stringify({ ok: true, result: { workers: [{ dispatchId: 'd-1', taskId: 't', state: 'working' }] } })
+      )
+      return
+    }
+    cb(
+      null,
+      JSON.stringify({ ok: true, result: { worktrees: [{ worktreeId: 'wt-1', bot: 'Orca-Dev' }] } })
+    )
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: false
+  })
+
+  assert.equal((await bridge.workerList(true)).length, 1)
+  assert.equal((await bridge.worktreePs(true)).length, 1)
+
+  failing = true
+  assert.equal((await bridge.workerList(true)).length, 1, 'workers válidos preservados')
+  assert.equal((await bridge.worktreePs(true)).length, 1, 'worktrees válidas preservadas')
+  assert.match(bridge.diagnostics() ?? '', /dados em cache \(degradados\)/)
+})
+
+test('remoteHostId preserva o hostId canônico quando o host list falha', async () => {
+  let failing = false
+  const exec = ((_file: string, _args: string[], _options: unknown, cb: Function) => {
+    if (failing) {
+      cb(Object.assign(new Error('remote_runtime_unavailable'), { code: 'EIO' }), '', '')
+      return
+    }
+    cb(
+      null,
+      JSON.stringify({
+        ok: true,
+        result: {
+          hosts: [{ kind: 'environment', name: TARGET, id: 'abc', selector: `--environment ${TARGET}` }]
+        }
+      })
+    )
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: false
+  })
+
+  assert.equal(await bridge.remoteHostId(true), 'runtime:abc')
+  failing = true
+  assert.equal(await bridge.remoteHostId(true), 'runtime:abc', 'hostId válido preservado na falha')
+})
+
+// --- Diagnóstico: erro do CLI no stdout com stderr vazio -------------------------------
+
+test('extractStdoutFailureDetail lê JSON ok:false, texto puro e stdout vazio', () => {
+  assert.equal(
+    extractStdoutFailureDetail(
+      '{"ok":false,"error":{"code":"remote_runtime_unavailable","message":"Could not connect to the remote Orca runtime."}}'
+    ),
+    'remote_runtime_unavailable: Could not connect to the remote Orca runtime.'
+  )
+  assert.equal(extractStdoutFailureDetail('{"ok":false,"error":"argumento inválido"}'), 'argumento inválido')
+  assert.equal(
+    extractStdoutFailureDetail('erro: remote_runtime_unavailable: Could not connect'),
+    'erro: remote_runtime_unavailable: Could not connect'
+  )
+  assert.equal(extractStdoutFailureDetail('   \n '), undefined)
+})
+
+test('stderr vazio + stdout JSON ok:false registra código e mensagem no diagnostics', async () => {
+  const exec = ((_file: string, _args: string[], _options: unknown, cb: Function) => {
+    const error = Object.assign(new Error('exit 1'), { code: 1 })
+    cb(
+      error,
+      '{"ok":false,"error":{"code":"remote_runtime_unavailable","message":"Could not connect to the remote Orca runtime."}}',
+      ''
+    )
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: false
+  })
+  await assert.rejects(bridge.workerList(true))
+  const diagnostics = bridge.diagnostics() ?? ''
+  assert.match(diagnostics, /CLI: 1/)
+  assert.match(diagnostics, /remote_runtime_unavailable/)
+  assert.match(diagnostics, /Could not connect to the remote Orca runtime\./)
+})
+
+test('stderr vazio + stdout texto simples registra a linha útil no diagnostics', async () => {
+  const exec = ((_file: string, _args: string[], _options: unknown, cb: Function) => {
+    const error = Object.assign(new Error('exit 1'), { code: 1 })
+    cb(error, 'erro: remote_runtime_unavailable: falha no túnel Tailscale', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: false
+  })
+  await assert.rejects(bridge.workerList(true))
+  assert.match(bridge.diagnostics() ?? '', /falha no túnel Tailscale/)
 })

@@ -7,7 +7,7 @@ import './protocol'
 import { loadBotRecords, mergeBotRecords } from './data/bot-fs-reader'
 import { buildSnapshot, isActiveWorker } from './data/graph-builder'
 import { toJsonSnapshot } from './data/json-snapshot'
-import { createBridge } from './data/orca-cli-bridge'
+import { createBridge, CLI_CONCURRENCY, mapWithConcurrency } from './data/orca-cli-bridge'
 import { openBot, openWorkspace, type OpenHost } from './data/open-actions'
 import type {
   BotMeta,
@@ -222,18 +222,16 @@ async function gather(
         workingNames.has(record.name.toLowerCase()) || workingNames.has(record.folder.toLowerCase())
     )
     .slice(0, MAX_BOT_CHATS)
-  const chatLists = await Promise.all(
-    chatTargets.map((record) => bridge.botChats(record.name, force).catch(() => [] as RawBotChat[]))
+  const chatLists = await mapWithConcurrency(chatTargets, CLI_CONCURRENCY, (record) =>
+    bridge.botChats(record.name, force).catch(() => [] as RawBotChat[])
   )
   const botChats: Record<string, RawBotChat[]> = {}
   chatTargets.forEach((record, index) => {
     botChats[record.name] = chatLists[index] ?? []
   })
 
-  const itemLists = await Promise.all(
-    records.map((record) =>
-      bridge.botItems(record.name, force).catch(() => [] as RawItem[])
-    )
+  const itemLists = await mapWithConcurrency(records, CLI_CONCURRENCY, (record) =>
+    bridge.botItems(record.name, force).catch(() => [] as RawItem[])
   )
   const itemsByBotName: Record<string, RawItem[]> = {}
   records.forEach((record, index) => {

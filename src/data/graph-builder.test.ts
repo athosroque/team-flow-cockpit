@@ -871,7 +871,7 @@ test('classifyWorkerAttention distingue permissão, crédito e erro com resumo c
   assert.match(credit.summary ?? '', /Insufficient credits/)
 
   const creditLastMessage = classifyWorkerAttention({
-    state: 'waiting',
+    state: 'failed',
     lastMessage: '402 payment required na API do provedor'
   })
   assert.equal(creditLastMessage.kind, 'credit')
@@ -892,6 +892,51 @@ test('classifyWorkerAttention distingue permissão, crédito e erro com resumo c
 
   assert.equal(classifyWorkerAttention({ state: 'working' }).kind, 'ok')
   assert.equal(classifyWorkerAttention(null).label, '')
+})
+
+test('classifyWorkerAttention não marca sessão working saudável por palavras no lastMessage', () => {
+  // Regressão real: o ID "ctx_4025784e6e4e" no lastMessage virava "💳 Sem crédito".
+  const ctxId = classifyWorkerAttention({
+    state: 'working',
+    lastMessage: 'O worker ctx_4025784e6e4e concluiu a tarefa.'
+  })
+  assert.equal(ctxId.kind, 'ok')
+  assert.equal(ctxId.label, '')
+
+  // Hash/SHA contendo "402" também não pode disparar crédito.
+  const hash = classifyWorkerAttention({
+    state: 'working',
+    lastMessage: 'commit b8b6122b402c051a3289d2109891f4fe399c5892 enviado'
+  })
+  assert.equal(hash.kind, 'ok')
+
+  // Sessão working saudável com palavras de erro/crédito no texto segue ok.
+  const healthyButTalks = classifyWorkerAttention({
+    state: 'working',
+    lastMessage: 'Vou tratar o erro de timeout e reportar o uso de cotas depois.'
+  })
+  assert.equal(healthyButTalks.kind, 'ok')
+  assert.equal(healthyButTalks.label, '')
+})
+
+test('classifyWorkerAttention mantém crédito em falha real com 402/HTTP e cota', () => {
+  const http402 = classifyWorkerAttention({
+    reason: 'HTTP 402 Payment Required ao chamar o provedor'
+  })
+  assert.equal(http402.kind, 'credit')
+  assert.equal(http402.label, '💳 Sem crédito')
+
+  const failed402 = classifyWorkerAttention({
+    state: 'failed',
+    lastMessage: 'resposta 402 (payment required) da API'
+  })
+  assert.equal(failed402.kind, 'credit')
+
+  const quota = classifyWorkerAttention({
+    outcome: 'failed',
+    reason: 'quota exceeded for today'
+  })
+  assert.equal(quota.kind, 'credit')
 })
 
 test('summarizeReason normaliza espaços e corta motivos longos', () => {

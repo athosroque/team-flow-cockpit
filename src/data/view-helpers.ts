@@ -216,15 +216,33 @@ export const ATTENTION_LABEL: Record<WorkerAttentionKind, string> = {
   ok: ''
 }
 
-/** Crédito/cota esgotada: nunca confundir com `🔐 Permissão` nem com erro genérico. */
+/**
+ * Crédito/cota esgotada: nunca confundir com `🔐 Permissão` nem com erro genérico.
+ * O código HTTP 402 só conta com limites de palavra (`402` isolado ou `http 402`),
+ * nunca dentro de IDs/hashes (`ctx_4025784e6e4e`, SHAs e afins).
+ */
 const CREDIT_PATTERN =
-  /(credit|crédito|credito|quota|\bcotas?\b|balance|saldo|billing|insufficient|payment|402|rate[\s_-]?limit|limit[\s_-]?exceeded)/i
+  /(credit|crédito|credito|quota|\bcotas?\b|balance|saldo|billing|insufficient|payment|rate[\s_-]?limit|limit[\s_-]?exceeded|(?<![a-z0-9_])(?:http\s*)?402(?![a-z0-9_]))/i
 const PERMISSION_PATTERN = /(permission|permiss|approv|aprova)/i
 const FAILURE_PATTERN =
   /(fail|failure|error|erro|evict|timeout|timed[\s_-]?out|abandon|crash|killed|dead|\boom\b)/i
+const SUCCESS_OUTCOME_PATTERN = /^(succeeded|completed|success|done|ok)$/i
 
 function trimmed(value?: string | null): string {
   return (value ?? '').trim()
+}
+
+/** Estados que representam uma falha real do worker (não uma sessão saudável). */
+function isFailedState(state: string): boolean {
+  return (
+    state === 'failed' ||
+    state === 'stopped' ||
+    state === 'error' ||
+    state === 'evicted' ||
+    state === 'abandoned' ||
+    state === 'timeout' ||
+    state === 'timed_out'
+  )
 }
 
 /** Resumo de uma linha para o motivo de falha, cortado em `max` chars. */
@@ -263,7 +281,20 @@ export function classifyWorkerAttention(signal?: WorkerAttentionSignal | null): 
     }
   }
 
-  const creditText = [reason, outcome, categoryText, lastMessage].filter(Boolean).join(' ')
+  // `lastMessage` só pode classificar crédito/falha quando há uma falha real:
+  // mensagem de uma sessão saudável em execução não vira `💳 Sem crédito`/`⚠ Erro`
+  // só por conter palavras (por exemplo um ID `ctx_402...`) no texto.
+  const failedState = isFailedState(state)
+  const categoryFailure = categories.some(
+    (category) => CREDIT_PATTERN.test(category) || FAILURE_PATTERN.test(category)
+  )
+  const successfulOutcome = SUCCESS_OUTCOME_PATTERN.test(outcome)
+  const failureSignal =
+    failedState || categoryFailure || (!successfulOutcome && Boolean(reason || outcome))
+
+  const creditText = [reason, outcome, categoryText, failureSignal ? lastMessage : '']
+    .filter(Boolean)
+    .join(' ')
   if (CREDIT_PATTERN.test(creditText)) {
     const summary = summarizeReason(reason || lastMessage || outcome)
     return {
@@ -275,14 +306,6 @@ export function classifyWorkerAttention(signal?: WorkerAttentionSignal | null): 
   }
 
   const failureText = [reason, outcome, categoryText].filter(Boolean).join(' ')
-  const failedState =
-    state === 'failed' ||
-    state === 'stopped' ||
-    state === 'error' ||
-    state === 'evicted' ||
-    state === 'abandoned' ||
-    state === 'timeout' ||
-    state === 'timed_out'
   if (failedState || FAILURE_PATTERN.test(failureText)) {
     const summary = summarizeReason(reason || outcome || lastMessage)
     return {

@@ -11,10 +11,14 @@ import * as path from 'node:path'
 import type { RawBotChat, RawItem, RawWorker, RawWorktree, WorkerShowInfo } from '../types'
 
 const DEFAULT_TIMEOUT_MS = 8000
+/** Chamadas remotas (Tailscale) ganham margem maior: o túnel oscila e o spawn é lento. */
+const DEFAULT_REMOTE_TIMEOUT_MS = 15000
 const MAX_BUFFER = 8 * 1024 * 1024
 const DEFAULT_TARGET_ENVIRONMENT = 'homelab-backend-tailscale'
 const LOG_THROTTLE_MS = 60_000
 const DIAGNOSTIC_TTL_MS = 5 * 60_000
+/** Teto de execuções simultâneas do CLI (spawns caros via Electron/Tailscale). */
+const MAX_CONCURRENT_CLI = 4
 
 /**
  * Allowlist conservadora para valores dinâmicos passados ao CLI no Windows: letras
@@ -223,6 +227,7 @@ export interface HostListEntry {
 export interface OrcaCliBridgeOptions {
   command?: string
   timeoutMs?: number
+  remoteTimeoutMs?: number
   targetEnvironment?: string
   includeLocalBots?: boolean
   platform?: NodeJS.Platform
@@ -512,8 +517,47 @@ export function parseCliJson(stdout: string): unknown {
   }
 }
 
-function dedupeBy<T>(remote: T[], local: T[], keyOf: (value: T) => string | null | undefined): T[] {
-  const merged = [...remote]
+/** Primeira linha não vazia de um texto (usada para o stderr "útil"). */
+function firstUsefulLine(text: string | undefined): string | undefined {
+  if (!text) return undefined
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean)
+}
+
+/**
+ * Mensagem legível de falha impressa no stdout do CLI (quando o stderr vem vazio):
+ * `{"ok":false,"error":{"code","message"}}`, `{"ok":false,"error":"..."}` ou texto puro.
+ */
+export function extractStdoutFailureDetail(stdout: string | undefined): string | undefined {
+  const text = (stdout ?? '').replace(/^\uFEFF/, '').trim()
+  if (!text) return undefined
+  try {
+    const parsed = parseCliJson(text) as { error?: unknown } | null
+    const error = parsed && typeof parsed === 'object' ? parsed.error : undefined
+    if (error != null) {
+      if (typeof error === 'string') {
+        const value = error.trim()
+        return value ? value.slice(0, 120) : undefined
+      }
+      if (typeof error === 'object') {
+        const record = error as { code?: unknown; message?: unknown }
+        const code = typeof record.code === 'string' ? record.code : record.code != null ? String(record.code) : ''
+        const message = typeof record.message === 'string' ? record.message : ''
+        const combined = [code, message].filter(Boolean).join(': ')
+        if (combined) return combined.slice(0, 120)
+        return JSON.stringify(error).slice(0, 120)
+      }
+    }
+  } catch {
+    // stdout não é JSON: cai no texto puro abaixo.
+  }
+  const line = firstUsefulLine(text)
+  return line ? line.slice(0, 120) : undefined
+}
+
+function dedupeBy<T>(remote: T[], local: T[], keyOf: (value: T) => string | null | undefined): T[] {  const merged = [...remote]
   const seen = new Set(merged.map((entry) => keyOf(entry)).filter(Boolean) as string[])
   for (const entry of local) {
     const key = keyOf(entry)
@@ -524,17 +568,47 @@ function dedupeBy<T>(remote: T[], local: T[], keyOf: (value: T) => string | null
   return merged
 }
 
+/** Teto padrão de spawns simultâneos do CLI (exportado para quem fan-out por bot). */
+export const CLI_CONCURRENCY = MAX_CONCURRENT_CLI
+
+/**
+ * `Promise.all` com um pool: executa no máximo `limit` mappers simultâneos,
+ * preservando a ordem dos resultados. Evita ~12 spawns do Orca.exe de uma vez
+ * derrubando o túnel Tailscale e apagando a esteira.
+ */
+export async function mapWithConcurrency<T, R>(
+  values: readonly T[],
+  limit: number,
+  mapper: (value: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const items = Array.from(values)
+  const results = new Array<R>(items.length)
+  if (items.length === 0) return results
+  const workers = Math.max(1, Math.min(Math.floor(limit) || 1, items.length))
+  let cursor = 0
+  const run = async (): Promise<void> => {
+    for (;;) {
+      const index = cursor
+      cursor += 1
+      if (index >= items.length) return
+      results[index] = await mapper(items[index], index)
+    }
+  }
+  await Promise.all(Array.from({ length: workers }, () => run()))
+  return results
+}
+
 interface Invocation {
   file: string
   args: string[]
   options: ExecFileOptions
   label: string
 }
-
 export class OrcaCliBridge {
   private readonly command: string
   private readonly commandHints: string[]
   private readonly timeoutMs: number
+  private readonly remoteTimeoutMs: number
   private targetEnvironment: string
   private includeLocalBots: boolean
   private readonly platform: NodeJS.Platform
@@ -546,9 +620,15 @@ export class OrcaCliBridge {
   private readonly now: () => number
   private logger: ((line: string) => void) | null = null
   private lastFailure: { summary: string; at: number } | null = null
+  private lastDegradedAt: number | null = null
+  private lastRemoteHostId: string | null = null
   private readonly logTimes = new Map<string, number>()
   private readonly cache = new Map<string, CacheEntry>()
   private readonly inflight = new Map<string, Promise<unknown>>()
+  /** Último valor válido por chave de cache (stale-while-error). */
+  private readonly lastValid = new Map<string, unknown>()
+  /** Chaves cujo último ciclo falhou e está servindo dado em cache (degradado). */
+  private readonly degraded = new Set<string>()
   private readonly botScope = new Map<string, CliScope>()
   private readonly workerScope = new Map<string, CliScope>()
   private readonly worktreeScope = new Map<string, CliScope>()
@@ -566,6 +646,8 @@ export class OrcaCliBridge {
     const configuredHint = options.command ?? this.env.ORCA_CLI_COMMAND ?? this.env.ORCA_CLI
     this.commandHints = configuredHint ? [configuredHint] : []
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+    this.remoteTimeoutMs =
+      options.remoteTimeoutMs ?? Math.max(this.timeoutMs, DEFAULT_REMOTE_TIMEOUT_MS)
     this.targetEnvironment = options.targetEnvironment ?? DEFAULT_TARGET_ENVIRONMENT
     this.includeLocalBots = options.includeLocalBots ?? true
   }
@@ -577,9 +659,20 @@ export class OrcaCliBridge {
 
   /** Resumo JSON-safe da última falha recente do CLI, para o campo `diagnostics`. */
   diagnostics(): string | undefined {
-    if (!this.lastFailure) return undefined
-    if (this.now() - this.lastFailure.at > DIAGNOSTIC_TTL_MS) return undefined
-    return this.lastFailure.summary
+    const parts: string[] = []
+    if (this.lastFailure && this.now() - this.lastFailure.at <= DIAGNOSTIC_TTL_MS) {
+      parts.push(this.lastFailure.summary)
+    }
+    if (
+      this.degraded.size > 0 &&
+      this.lastDegradedAt !== null &&
+      this.now() - this.lastDegradedAt <= DIAGNOSTIC_TTL_MS
+    ) {
+      parts.push(
+        `dados em cache (degradados): ${this.degraded.size} consulta(s) mantendo o último snapshot válido`
+      )
+    }
+    return parts.length > 0 ? parts.join(' · ') : undefined
   }
 
   /** Atualiza o alvo sem derrubar o cache quando nada mudou. */
@@ -593,6 +686,8 @@ export class OrcaCliBridge {
 
   invalidate(): void {
     this.cache.clear()
+    this.lastValid.clear()
+    this.degraded.clear()
     this.botScope.clear()
     this.workerScope.clear()
     this.worktreeScope.clear()
@@ -665,9 +760,9 @@ export class OrcaCliBridge {
    * (apenas quando o `.exe` irmão não está zerado). `exec()` cai para a próxima quando a
    * anterior falha com erro de executável/spawn inválido.
    */
-  private buildInvocations(fullArgs: string[]): Invocation[] {
+  private buildInvocations(fullArgs: string[], timeoutMs = this.timeoutMs): Invocation[] {
     const common: ExecFileOptions = {
-      timeout: this.timeoutMs,
+      timeout: timeoutMs,
       maxBuffer: MAX_BUFFER,
       windowsHide: true,
       shell: false,
@@ -754,10 +849,12 @@ export class OrcaCliBridge {
       (error as NodeJS.ErrnoException)?.code ??
       (message.includes('inválido') ? 'argumento-invalido' : 'erro')
     const target = this.remoteEnabled() ? ` @ ${this.targetEnvironment}` : ''
-    const detail = (stderr ?? '')
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find(Boolean)
+    // stderr vazio (ou só espaço) não pode esconder a causa impressa no stdout:
+    // o CLI do Orca devolve `{"ok":false,"error":{code,message}}` em stdout.
+    const stdoutDetail = (error as { stdoutDetail?: unknown })?.stdoutDetail
+    const detail =
+      firstUsefulLine(stderr) ??
+      (typeof stdoutDetail === 'string' && stdoutDetail.trim() ? stdoutDetail.trim() : undefined)
     const suffix = detail ? ` — ${detail.slice(0, 120)}` : ''
     const summary = `CLI: ${code} (${label})${target}${suffix}`
     const now = this.now()
@@ -788,7 +885,10 @@ export class OrcaCliBridge {
           (error, stdout, stderr) => {
             if (error) {
               const err = error instanceof Error ? error : new Error(String(error))
-              ;(err as { stderr?: string }).stderr = typeof stderr === 'string' ? stderr : ''
+              const stderrText = typeof stderr === 'string' ? stderr : ''
+              ;(err as { stderr?: string }).stderr = stderrText
+              const stdoutDetail = extractStdoutFailureDetail(stdout)
+              if (stdoutDetail) (err as { stdoutDetail?: string }).stdoutDetail = stdoutDetail
               reject(err)
               return
             }
@@ -823,9 +923,13 @@ export class OrcaCliBridge {
   }
 
   private exec(args: string[]): Promise<unknown> {
+    const remote = args.includes('--environment')
     let invocations: Invocation[]
     try {
-      invocations = this.buildInvocations([...args, '--json'])
+      invocations = this.buildInvocations(
+        [...args, '--json'],
+        remote ? this.remoteTimeoutMs : this.timeoutMs
+      )
     } catch (error) {
       this.noteFailure(this.commandLabel(this.command), error)
       return Promise.reject(error instanceof Error ? error : new Error(String(error)))
@@ -876,6 +980,33 @@ export class OrcaCliBridge {
     return promise as Promise<T>
   }
 
+  /**
+   * Como `cached`, mas guarda o último valor válido por chave (`lastValid`) e, se uma
+   * consulta falhar (ex.: túnel Tailscale caiu), devolve esse último snapshot válido em
+   * vez de propagar o erro/zerar a lista. Uma resposta vazia *bem-sucedida* atualiza o
+   * valor normalmente (não fica presa no cache antigo).
+   */
+  private async staleCached<T>(
+    key: string,
+    args: string[],
+    ttlMs: number,
+    force: boolean
+  ): Promise<T> {
+    try {
+      const value = await this.cached<T>(key, args, ttlMs, force)
+      this.lastValid.set(key, value)
+      this.degraded.delete(key)
+      return value
+    } catch (error) {
+      if (this.lastValid.has(key)) {
+        this.degraded.add(key)
+        this.lastDegradedAt = this.now()
+        return this.lastValid.get(key) as T
+      }
+      throw error
+    }
+  }
+
   /** Executa o mesmo comando em cada escopo ativo e junta por chave (local não duplica). */
   private async scoped<T>(
     baseKey: string,
@@ -889,7 +1020,7 @@ export class OrcaCliBridge {
     const scopes = this.scopes()
     if (scopes.length === 1) {
       const scope = scopes[0]
-      const result = await this.cached<unknown>(
+      const result = await this.staleCached<unknown>(
         `${baseKey}:${scope}`,
         this.argsFor(args, scope),
         ttlMs,
@@ -901,7 +1032,7 @@ export class OrcaCliBridge {
     }
     const [remote, local] = await Promise.all(
       scopes.map((scope) =>
-        this.cached<unknown>(`${baseKey}:${scope}`, this.argsFor(args, scope), ttlMs, force)
+        this.staleCached<unknown>(`${baseKey}:${scope}`, this.argsFor(args, scope), ttlMs, force)
           .then((value) => ({ scope, values: extract(value) }))
           .catch(() => ({ scope, values: [] as T[] }))
       )
@@ -916,7 +1047,7 @@ export class OrcaCliBridge {
    * localmente, com cache. Serve para resolver o `hostId` canônico do `targetEnvironment`.
    */
   async hostList(force = false): Promise<HostListEntry[]> {
-    const result = await this.cached<{ hosts?: HostListEntry[] }>(
+    const result = await this.staleCached<{ hosts?: HostListEntry[] }>(
       'host-list',
       ['host', 'list'],
       TTL.bots,
@@ -939,7 +1070,7 @@ export class OrcaCliBridge {
     try {
       hosts = await this.hostList(force)
     } catch {
-      return null
+      return this.lastRemoteHostId
     }
     const match = hosts.find((entry) => {
       if ((entry.kind ?? '').toLowerCase() !== 'environment') return false
@@ -951,10 +1082,12 @@ export class OrcaCliBridge {
     const id = (match?.id ?? '').trim()
     if (!id) return null
     const normalized = id.toLowerCase()
-    if (normalized === 'local' || normalized.startsWith('runtime:') || normalized.startsWith('ssh:')) {
-      return id
-    }
-    return `runtime:${id}`
+    const resolved =
+      normalized === 'local' || normalized.startsWith('runtime:') || normalized.startsWith('ssh:')
+        ? id
+        : `runtime:${id}`
+    this.lastRemoteHostId = resolved
+    return resolved
   }
 
   async botList(force = false): Promise<BotListEntry[]> {    return this.scoped<BotListEntry>(
@@ -1016,7 +1149,7 @@ export class OrcaCliBridge {
 
   async botItems(botName: string, force = false): Promise<RawItem[]> {
     const scope = this.botScopeFor(botName)
-    const result = await this.cached<{ items?: RawItem[] }>(
+    const result = await this.staleCached<{ items?: RawItem[] }>(
       `items:${scope}:${botName}`,
       this.argsFor(['bot', 'item', 'list', '--bot', botName], scope),
       TTL.items,
@@ -1031,7 +1164,7 @@ export class OrcaCliBridge {
    */
   async botChats(botName: string, force = false): Promise<RawBotChat[]> {
     const scope = this.botScopeFor(botName)
-    const result = await this.cached<{ chats?: RawBotChat[] }>(
+    const result = await this.staleCached<{ chats?: RawBotChat[] }>(
       `bot-chats:${scope}:${botName}`,
       this.argsFor(['bot', 'chats', '--bot', botName], scope),
       TTL.botChats,
@@ -1082,7 +1215,7 @@ export class OrcaCliBridge {
   async workerShow(dispatchId: string, force = false): Promise<WorkerShowInfo | null> {
     const scope = this.workerScopeFor(dispatchId)
     try {
-      const result = await this.cached<{
+      const result = await this.staleCached<{
         dispatch?: { id?: string; progressNote?: string | null }
         projection?: {
           attention?: { requiresAction?: boolean; categories?: string[] }
