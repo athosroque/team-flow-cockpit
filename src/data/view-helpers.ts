@@ -42,9 +42,9 @@ function formatFixedBrt(ms: number): string {
   return `${pad2(d.getUTCDate())}/${pad2(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())} BRT`
 }
 
-/** Formata um timestamp em hor?rio de Bras?lia (GMT-3), com fallback seguro. */
+/** Formata um timestamp em horário de Brasília (GMT-3), com fallback seguro. */
 export function formatBrasiliaDateTime(ms: number | undefined | null): string {
-  if (ms == null || !Number.isFinite(ms)) return '?'
+  if (ms == null || !Number.isFinite(ms)) return '—'
   try {
     const parts = new Intl.DateTimeFormat('pt-BR', {
       timeZone: BRT_TZ,
@@ -107,7 +107,7 @@ function parseUtcDateTimeParts(
 }
 
 /**
- * Converte strings de data/hora em UTC para hor?rio de Bras?lia (GMT-3).
+ * Converte strings de data/hora em UTC para horário de Brasília (GMT-3).
  * Suporta: `YYYY-MM-DD HH:MM UTC`, `YYYY-MM-DDTHH:MM:SSZ`, `YYYY-MM-DDTHH:MM:SS.sssZ`, `HH:MM UTC`.
  */
 export function formatUtcTimesToBrasilia(text?: string | null, referenceMs?: number): string {

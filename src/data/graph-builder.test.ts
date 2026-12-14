@@ -1875,7 +1875,7 @@ test('formatUtcTimesToBrasilia aplicado em nextStepLabel/waitingReason/question 
       'Frontend-3D': [
         {
           number: 77,
-          title: 'Item com hor?rio UTC',
+          title: 'Item com horário UTC',
           status: 'waiting',
           question: 'Revisar às 18:00 UTC',
           wait: { text: 'Janela 2026-12-14 18:00 UTC' },

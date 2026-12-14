@@ -69,7 +69,7 @@ html, body {
 .empty-hint.diag { padding: 2px 2px 0; font-size: 11px; }
 .muted { color: var(--tf-muted); }
 
-/* ---------- Barra t?tica unificada (2 linhas) ---------- */
+/* ---------- Barra tática unificada (2 linhas) ---------- */
 .tac-bar {
   display: flex;
   flex-direction: column;

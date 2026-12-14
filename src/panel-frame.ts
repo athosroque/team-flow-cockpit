@@ -332,11 +332,8 @@ function botFilterLabel(filter: BotStateFilter): string {
 function topBar(snap: TelemetrySnapshot): string {
   const total = snap.bots.length
   const counts = countBotStateFilters(snap.bots, snap.items)
-  const blockedCount = snap.items.filter((it) => {
-    const owner = snap.bots.find((b) => b.id === it.ownerBotId)
-    return itemHasAttentionError(it, owner)
-  }).length
-  const stateAllActive = botStateFilter === 'all' && selectedBotId === null && quickFilter !== 'error'
+  const blockedCount = snap.bots.filter((bot) => botAttentionKinds(bot).size > 0 || openItemsOf(bot).some((it) => it.status === 'blocked') || bot.liveState === 'blocked').length
+  const stateAllActive = botStateFilter === 'all' && selectedBotId === null && quickFilter === 'all' && engineFilter === 'all'
   const chip = (
     key: typeof quickFilter,
     cls: string,
@@ -353,28 +350,28 @@ function topBar(snap: TelemetrySnapshot): string {
           <span class="tac-sub">TEMPO REAL</span>
         </div>
         <div class="tac-chips" role="group" aria-label="Resumo do fluxo; clique para filtrar">
-          ${chip('needs', 'needs', `${snap.summary.needsYou} Voc?`, 'Itens que dependem de voc?')}
-          ${chip('working', 'work', `${snap.summary.inProgress} Ativo`, 'Itens em execu??o ou revis?o')}
+          ${chip('needs', 'needs', `${snap.summary.needsYou} Você`, 'Itens que dependem de você')}
+          ${chip('working', 'work', `${snap.summary.inProgress} Ativo`, 'Itens em execução ou revisão')}
           ${chip('waiting', 'wait', `${snap.summary.waiting} Espera`, 'Itens aguardando externo (PR/CI)')}
           ${chip('local', 'host-local', `Local ${snap.summary.activeWorkersLocal}`, 'Workers ativos no runtime local (onde o Orca Desktop roda)')}
           ${chip('ssh', 'host-ssh', `SSH ${snap.summary.activeWorkersSsh}`, 'Workers ativos em host remoto pareado via SSH')}
         </div>
-        <button class="fbtn refresh ${refreshing ? 'spinning' : ''}" data-refresh="1" title="Atualizar snapshot agora" ${refreshing ? 'disabled' : ''}>? Atualizar</button>
+        <button class="fbtn refresh ${refreshing ? 'spinning' : ''}" data-refresh="1" title="Atualizar snapshot agora" ${refreshing ? 'disabled' : ''}>↻ Atualizar</button>
       </div>
       <div class="tac-row tac-row-2">
         <div class="tac-group" role="group" aria-label="Filtros de estado">
           <span class="tac-group-label">Estado</span>
-          <button class="fbtn ${stateAllActive ? 'active' : ''}" data-clear-state="1" title="Limpar filtros de estado/busca/sele??o">Todos (${total})</button>
+          <button class="fbtn ${stateAllActive ? 'active' : ''}" data-clear-state="1" title="Limpar filtros de estado/busca/seleção">Todos (${total})</button>
           <button class="fbtn ${botStateFilter === 'working' ? 'active' : ''}" data-bot-filter="working">Trabalhando (${counts.working})</button>
-          <button class="fbtn ${botStateFilter === 'waiting-review' ? 'active' : ''}" data-bot-filter="waiting-review">Aguard. revis?o (${counts['waiting-review']})</button>
-          <button class="fbtn ${botStateFilter === 'non-idle' ? 'active' : ''}" data-bot-filter="non-idle">N?o ociosos (${counts['non-idle']})</button>
+          <button class="fbtn ${botStateFilter === 'waiting-review' ? 'active' : ''}" data-bot-filter="waiting-review">Aguard. revisão (${counts['waiting-review']})</button>
+          <button class="fbtn ${botStateFilter === 'non-idle' ? 'active' : ''}" data-bot-filter="non-idle">Não ociosos (${counts['non-idle']})</button>
           <button class="fbtn ${quickFilter === 'error' ? 'active' : ''}" data-quick="error">Bloqueados (${blockedCount})</button>
         </div>
         <span class="tac-sep" aria-hidden="true"></span>
         <div class="tac-group" role="group" aria-label="Filtros de motor">
           <span class="tac-group-label">Motor</span>
-          <button class="fbtn eng-ag ${engineFilter === 'antigravity' ? 'active' : ''}" data-filter="antigravity" title="Filtrar pelo motor Antigravity">? Antigravity</button>
-          <button class="fbtn eng-oc ${engineFilter === 'opencode' ? 'active' : ''}" data-filter="opencode" title="Filtrar pelo motor OpenCode Go">? OpenCode Go</button>
+          <button class="fbtn eng-ag ${engineFilter === 'antigravity' ? 'active' : ''}" data-filter="antigravity" title="Filtrar pelo motor Antigravity">✦ Antigravity</button>
+          <button class="fbtn eng-oc ${engineFilter === 'opencode' ? 'active' : ''}" data-filter="opencode" title="Filtrar pelo motor OpenCode Go">⚡ OpenCode Go</button>
         </div>
       </div>
     </div>`
@@ -411,8 +408,8 @@ function humanGate(snap: TelemetrySnapshot): string {
             ${statusPill(item.status)}
           </div>
           <div class="gate-title">${esc(item.title)}</div>
-          <div class="gate-desc">${esc(item.question ?? item.waitText ?? 'Decisão humana necessária')}</div>
-          <div class="gate-next">Próximo passo: ${esc(item.nextStepLabel)}</div>
+          <div class="gate-desc">${esc(formatUtcTimesToBrasilia(item.question ?? item.waitText ?? 'Decisão humana necessária', item.updatedAtMs))}</div>
+          <div class="gate-next">Próximo passo: ${esc(formatUtcTimesToBrasilia(item.nextStepLabel, item.updatedAtMs))}</div>
         </div>`
     })
     .join('')
@@ -436,7 +433,7 @@ function pipelineRow(item: TaskFlowItem, snap: TelemetrySnapshot): string {
   const createdMs = item.createdAtMs ?? item.updatedAtMs
   const age = formatAgeCompact(createdMs, now)
   const band = ageBand(createdMs, now)
-  const ageTitle = `${createdMs ? `Criado em ${new Date(createdMs).toLocaleString('pt-BR')}` : 'Data de criação desconhecida'} · Estágio: ${stageLongLabel(item.currentStage)} · ${item.progressPct}%`
+  const ageTitle = `${createdMs ? `Criado em ${formatBrasiliaDateTime(createdMs)}` : 'Data de criação desconhecida'} · Estágio: ${stageLongLabel(item.currentStage)} · ${item.progressPct}%`
   return `
     <div class="pipe-row${stateClass}" data-open-item="${item.number}" role="button" tabindex="0" title="${esc(formatUtcTimesToBrasilia(item.nextStepLabel, item.updatedAtMs))}">
       <span class="pipe-stage">${statusStageBadge(item)}</span>
@@ -669,7 +666,7 @@ function botCard(bot: BotNode, hasSelectedBot: boolean): string {
           <div class="bot-name" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot">${esc(bot.name)}</div>
           <div class="bot-role" title="${esc(bot.fullRoleLabel ?? bot.roleLabel)}">${esc(bot.roleLabel)}</div>
         </div>
-        <span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot ? arraste para reordenar" aria-hidden="true">?</span>
+        <span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>
       </div>
       <div class="bot-summary">
         <span class="pill bot-summary-pill ${LIVE_CLASS[bot.liveState] ?? 'st-idle'}" title="Resumo do estado do bot: ${esc(LIVE_LABEL[bot.liveState] ?? bot.liveState)}">${esc(botSummaryText(bot))}</span>
@@ -795,15 +792,15 @@ function botsSection(snap: TelemetrySnapshot): string {
   ]
 
   const resetOrderButton = customOrderActive
-    ? `<button class="fbtn subtle" data-reset-bot-order="1" title="Voltar para a ordem padr?o dos bots">? Ordem padr?o</button>`
+    ? `<button class="fbtn subtle" data-reset-bot-order="1" title="Voltar para a ordem padrão dos bots">↺ Ordem padrão</button>`
     : ''
 
   const selectionWarning =
     selectedBot && selectedHidden
       ? `<div class="bots-selection-bar warn">
-          <span>? O bot selecionado (<strong>${esc(selectedBot.name)}</strong>) est? oculto pelo filtro ?${esc(botFilterLabel(botStateFilter))}?.</span>
+          <span>⚠ O bot selecionado (<strong>${esc(selectedBot.name)}</strong>) está oculto pelo filtro “${esc(botFilterLabel(botStateFilter))}”.</span>
           <div class="bots-selection-actions">
-            <button class="mini-btn" data-clear-bot="1">Limpar sele??o</button>
+            <button class="mini-btn" data-clear-bot="1">Limpar seleção</button>
             ${botStateFilter !== 'all' ? '<button class="mini-btn" data-bot-filter="all">Mostrar todos os bots</button>' : ''}
           </div>
         </div>`
@@ -822,7 +819,7 @@ function botsSection(snap: TelemetrySnapshot): string {
       <div class="section-head bots-head">
         <div class="bots-title-row">
           <div class="section-title">Bots do time</div>
-          <span class="sub bots-counter">${visible.length} de ${snap.bots.length} vis?veis ? ${openItemsCount} itens abertos</span>
+          <span class="sub bots-counter">${visible.length} de ${snap.bots.length} visíveis · ${openItemsCount} itens abertos</span>
         </div>
         <div class="bots-toolbar">
           ${resetOrderButton}
@@ -1161,7 +1158,7 @@ function renderDrawer(): void {
           ? `<div class="block"><span class="k">Motivo da espera</span><span>${esc(formatUtcTimesToBrasilia(item.waitText, item.updatedAtMs))}</span></div>`
           : ''
       }
-      <div class="block"><span class="k">Pr?ximo passo</span><span>${esc(formatUtcTimesToBrasilia(item.nextStepLabel, item.updatedAtMs))}</span></div>
+      <div class="block"><span class="k">Próximo passo</span><span>${esc(formatUtcTimesToBrasilia(item.nextStepLabel, item.updatedAtMs))}</span></div>
       ${
         item.doneMeans
           ? `<div class="block"><span class="k">Pronto quando</span><span>${esc(item.doneMeans)}</span></div>`
@@ -1472,6 +1469,14 @@ root.addEventListener('click', (event) => {
   }
   if (target.dataset.refresh) {
     void manualRefresh()
+    return
+  }
+  if (target.hasAttribute('data-clear-state')) {
+    botStateFilter = 'all'
+    quickFilter = 'all'
+    engineFilter = 'all'
+    selectedBotId = null
+    render()
     return
   }
   if (target.hasAttribute('data-clear-bot')) {

@@ -1045,7 +1045,7 @@ function SnapshotView({ snap }: { snap: TelemetrySnapshot }) {
       ) : null}
 
       <Text muted size="xs">
-        Somente leitura · atualizado em {new Date(snap.generatedAtMs).toLocaleString('pt-BR')}
+        Somente leitura · atualizado em {formatBrasiliaDateTime(snap.generatedAtMs)}
       </Text>
     </Stack>
   )
