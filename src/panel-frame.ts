@@ -295,7 +295,13 @@ function botsInScope(bots: BotNode[]): BotNode[] {
         openItemsOf(bot).some((item) => item.status === 'reviewing')
       if (!hasReview) return false
     }
-    if (quickFilter === 'waiting' && bot.liveState !== 'waiting') return false
+    if (
+      quickFilter === 'waiting' &&
+      bot.liveState !== 'waiting' &&
+      !openItemsOf(bot).some((item) => item.status === 'waiting')
+    ) {
+      return false
+    }
     if (quickFilter === 'error') {
       const kinds = botAttentionKinds(bot)
       const hasBlockedItem = openItemsOf(bot).some((item) => item.status === 'blocked')
@@ -330,9 +336,10 @@ function botFilterLabel(filter: BotStateFilter): string {
 }
 
 function topBar(snap: TelemetrySnapshot): string {
-  const total = snap.bots.length
-  const counts = countBotStateFilters(snap.bots, snap.items)
-  const blockedCount = snap.bots.filter((bot) => botAttentionKinds(bot).size > 0 || openItemsOf(bot).some((it) => it.status === 'blocked') || bot.liveState === 'blocked').length
+  const scopedBots = botsInScope(applyBotOrder(snap.bots, customBotOrder))
+  const total = scopedBots.length
+  const counts = countBotStateFilters(scopedBots, snap.items)
+  const blockedCount = scopedBots.filter((bot) => botAttentionKinds(bot).size > 0 || openItemsOf(bot).some((it) => it.status === 'blocked') || bot.liveState === 'blocked').length
   const stateAllActive = botStateFilter === 'all' && selectedBotId === null && quickFilter === 'all' && engineFilter === 'all'
   const chip = (
     key: typeof quickFilter,
@@ -578,9 +585,19 @@ function workerThread(worker: WorkerExecution, now: number): string {
   const workspaceButton = worker.workspaceId
     ? `<button class="mini-btn" data-open-workspace="${esc(worker.workspaceId)}" data-workspace-branch="${esc(worker.worktreeBranch ?? '')}" ${worker.hostId ? `data-workspace-host="${esc(worker.hostId)}"` : ''} title="Ir para o workspace desta execução (${esc(worker.workspaceLabel)})">Ir para Workspace (${esc(worker.workspaceLabel)}) ↗</button>`
     : ''
+  const itemLine =
+    worker.itemNumber != null && !isSession
+      ? `<div class="thread-line"><span class="k">Item</span><button type="button" class="mini-btn" data-open-item="${worker.itemNumber}">#${worker.itemNumber}${worker.itemTitle ? ` · ${esc(worker.itemTitle)}` : ''}</button></div>`
+      : ''
+  const taskLine =
+    worker.title && !isSession
+      ? `<div class="thread-line"><span class="k">Tarefa</span><span>${esc(worker.title)}</span></div>`
+      : ''
   const body = expanded
     ? `<div class="thread-body">
         ${attentionAlert}
+        ${itemLine}
+        ${taskLine}
         <div class="thread-line"><span class="k">Modelo</span><span>${esc(worker.modelLabel)}</span></div>
         <div class="thread-line"><span class="k">Workspace</span><span>${esc(worker.workspaceLabel)}${worker.worktreeBranch ? ` · <code>${esc(worker.worktreeBranch)}</code>` : ''}</span></div>
         ${toolLine}

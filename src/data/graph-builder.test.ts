@@ -781,6 +781,100 @@ test('remoto sem remoteHostId omite hostId (nunca usa local) e mantém rótulo S
   assert.equal(snap.summary.activeWorkersSsh, 1)
 })
 
+test('WorkerExecution enriquece agent, startedAtMs, item e título a partir do link do RawItem', () => {
+  const startedAt = NOW - 90_000
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'antigravity' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend-3D': [
+        item({
+          number: 77,
+          title: 'Ajustar sub-card do worker',
+          status: 'in-progress',
+          links: [
+            {
+              kind: 'dispatch',
+              ref: 'ctx_enrich',
+              state: 'working',
+              agent: 'opencode',
+              title: 'Enriquecer sub-card do worker',
+              startedAt
+            }
+          ]
+        })
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_enrich',
+        taskId: 'task-enrich',
+        state: 'working',
+        agent: null,
+        workspace: null,
+        host: 'local'
+      }
+    ],
+    worktrees: [],
+    workerShows: {}
+  })
+  const fe = snap.bots.find((bot) => bot.name === 'Frontend-3D')
+  const worker = fe?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_enrich')
+  assert.ok(worker)
+  assert.equal(worker?.agent, 'opencode')
+  assert.equal(worker?.modelLabel, modelLabelFor('opencode'))
+  assert.ok(worker?.agentIconSrc)
+  assert.equal(worker?.startedAtMs, startedAt)
+  assert.equal(worker?.itemNumber, 77)
+  assert.equal(worker?.itemTitle, 'Ajustar sub-card do worker')
+  assert.equal(worker?.title, 'Enriquecer sub-card do worker')
+})
+
+test('WorkerExecution usa worktreeAgent como fallback de agent, startedAt e título quando o worker omite', () => {
+  const startedAt = NOW - 45_000
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'antigravity' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      {
+        dispatchId: 'ctx_wt_enrich',
+        taskId: 'task-wt',
+        state: 'working',
+        workspace: 'wt-enrich',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-enrich',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        displayName: 'feat/enrich',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            startedAt,
+            taskTitle: 'Tarefa do worktree'
+          }
+        ]
+      }
+    ],
+    workerShows: {}
+  })
+  const fe = snap.bots.find((bot) => bot.name === 'Frontend-3D')
+  const worker = fe?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_wt_enrich')
+  assert.ok(worker)
+  assert.equal(worker?.agent, 'opencode')
+  assert.equal(worker?.startedAtMs, startedAt)
+  assert.equal(worker?.title, 'Tarefa do worktree')
+})
+
 // --- PR estruturado (bug `PR [object Object]`) -----------------------------------------
 
 function snapshotForItems(rawItems: RawItem[]): ReturnType<typeof buildSnapshot> {

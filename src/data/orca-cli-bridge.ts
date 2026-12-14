@@ -561,15 +561,62 @@ export function extractStdoutFailureDetail(stdout: string | undefined): string |
   return line ? line.slice(0, 120) : undefined
 }
 
-function dedupeBy<T>(remote: T[], local: T[], keyOf: (value: T) => string | null | undefined): T[] {  const merged = [...remote]
-  const seen = new Set(merged.map((entry) => keyOf(entry)).filter(Boolean) as string[])
+function dedupeBy<T>(
+  remote: T[],
+  local: T[],
+  keyOf: (value: T) => string | null | undefined,
+  preferLocal?: (remoteEntry: T, localEntry: T) => boolean
+): T[] {
+  const merged = [...remote]
+  const indexByKey = new Map<string, number>()
+  for (let index = 0; index < merged.length; index += 1) {
+    const key = keyOf(merged[index])
+    if (key && !indexByKey.has(key)) indexByKey.set(key, index)
+  }
   for (const entry of local) {
     const key = keyOf(entry)
-    if (key && seen.has(key)) continue
+    if (key && indexByKey.has(key)) {
+      const index = indexByKey.get(key) as number
+      if (preferLocal?.(merged[index], entry)) merged[index] = entry
+      continue
+    }
     merged.push(entry)
-    if (key) seen.add(key)
+    if (key) indexByKey.set(key, merged.length - 1)
   }
   return merged
+}
+
+function isLocalHost(host: string | null | undefined): boolean {
+  const value = (host ?? '').trim().toLowerCase()
+  return value === '' || value === 'local'
+}
+
+/**
+ * No worker-list, um worker `--on notebook` pode aparecer no host remoto como stub coordenador
+ * (sem `agent`/`workspace`) e no host local como registro completo. Preferimos o registro local
+ * quando ele é do runtime local ou mais rico que o stub remoto.
+ */
+function preferLocalWorker(remote: RawWorker, local: RawWorker): boolean {
+  const localWorkspace = Boolean(local.workspace?.trim())
+  const remoteWorkspace = Boolean(remote.workspace?.trim())
+  const localTerminal = Boolean(local.terminal?.trim() || local.coordinatedFrom?.trim())
+  const remoteTerminal = Boolean(remote.terminal?.trim() || remote.coordinatedFrom?.trim())
+  const localIsLocalHost = isLocalHost(local.host)
+  const remoteIsLocalHost = isLocalHost(remote.host)
+  if (localIsLocalHost && (!remoteIsLocalHost || localWorkspace || localTerminal || local.agent?.trim())) {
+    return true
+  }
+  if (localWorkspace && !remoteWorkspace) return true
+  if (localTerminal && !remoteTerminal) return true
+  if (
+    (localWorkspace || localTerminal) &&
+    remote.host?.trim() &&
+    local.host?.trim() &&
+    remote.host.trim().toLowerCase() !== local.host.trim().toLowerCase()
+  ) {
+    return true
+  }
+  return false
 }
 
 /** Teto padrão de spawns simultâneos do CLI (exportado para quem fan-out por bot). */
@@ -1020,7 +1067,8 @@ export class OrcaCliBridge {
     extract: (value: unknown) => T[],
     keyOf: (value: T) => string | null | undefined,
     remember?: (scope: CliScope, values: T[]) => void,
-    onAllFail?: () => void
+    onAllFail?: () => void,
+    preferLocal?: (remoteEntry: T, localEntry: T) => boolean
   ): Promise<T[]> {
     const scopes = this.scopes()
     if (scopes.length === 1) {
@@ -1049,7 +1097,7 @@ export class OrcaCliBridge {
     remember?.(remote.scope, remote.values)
     remember?.(local.scope, local.values)
     if (failures === scopes.length) onAllFail?.()
-    return dedupeBy(remote.values, local.values, keyOf)
+    return dedupeBy(remote.values, local.values, keyOf, preferLocal)
   }
 
   /**
@@ -1195,17 +1243,28 @@ export class OrcaCliBridge {
   }
 
   async workerList(force = false, limit = 25): Promise<RawWorker[]> {
-    return this.scoped<RawWorker>(
+    const byScope: Partial<Record<CliScope, Map<string, RawWorker>>> = {}
+    const workers = await this.scoped<RawWorker>(
       `workers:${limit}`,
       ['orchestration', 'worker-list', '--limit', String(limit)],
       TTL.workers,
       force,
       (value) => (value as { workers?: RawWorker[] })?.workers ?? [],
       (worker) => worker.dispatchId,
-      (scope, workers) => {
-        for (const worker of workers) this.workerScope.set(worker.dispatchId, scope)
-      }
+      (scope, values) => {
+        byScope[scope] = new Map(values.map((worker) => [worker.dispatchId, worker]))
+      },
+      undefined,
+      preferLocalWorker
     )
+    for (const worker of workers) {
+      const fromLocal = byScope.local?.get(worker.dispatchId)
+      const fromRemote = byScope.remote?.get(worker.dispatchId)
+      const scope: CliScope =
+        fromLocal === worker ? 'local' : fromRemote === worker ? 'remote' : fromLocal ? 'local' : 'remote'
+      this.workerScope.set(worker.dispatchId, scope)
+    }
+    return workers
   }
 
   async runList(force = false): Promise<{ id: string; objective: string }[]> {

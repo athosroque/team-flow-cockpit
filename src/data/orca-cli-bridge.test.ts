@@ -1061,6 +1061,54 @@ test('rastreia escopo de bots, workers e worktrees por id e por nome', async () 
   assert.equal(bridge.worktreeScopeFor('wt-remote'), 'remote')
 })
 
+test('workerList prefere o registro local completo ao stub remoto do mesmo dispatch e grava workerScope local', async () => {
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    const remote = args.includes('--environment')
+    if (args.includes('worker-list')) {
+      const workers = remote
+        ? [
+            {
+              dispatchId: 'ctx_dup',
+              taskId: 'task-dup',
+              state: 'working',
+              host: 'notebook'
+            },
+            { dispatchId: 'ctx_remote_only', taskId: 'task-r', state: 'working', host: 'local' }
+          ]
+        : [
+            {
+              dispatchId: 'ctx_dup',
+              taskId: 'task-dup',
+              state: 'working',
+              agent: 'opencode',
+              workspace: 'wt-notebook',
+              host: 'local',
+              terminal: 'term-1',
+              coordinatedFrom: 'backend'
+            }
+          ]
+      cb(null, JSON.stringify({ ok: true, result: { workers } }), '')
+      return
+    }
+    cb(null, '{"ok":true,"result":{}}', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: true
+  })
+  const workers = await bridge.workerList(true)
+  const merged = workers.find((worker) => worker.dispatchId === 'ctx_dup')
+  assert.equal(workers.filter((worker) => worker.dispatchId === 'ctx_dup').length, 1)
+  assert.equal(merged?.agent, 'opencode')
+  assert.equal(merged?.workspace, 'wt-notebook')
+  assert.equal(merged?.host, 'local')
+  assert.equal(bridge.workerScopeFor('ctx_dup'), 'local')
+  assert.equal(bridge.workerScopeFor('ctx_remote_only'), 'remote')
+})
+
 // --- Robustez do CLI remoto: pool de concorrência, timeout e stale-while-error ----------
 
 test('mapWithConcurrency respeita o teto de spawns simultâneos e mantém a ordem', async () => {

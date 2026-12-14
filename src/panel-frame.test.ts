@@ -56,3 +56,38 @@ test('formatBrasiliaDateTime retorna travessão para timestamp inválido', () =>
   const helpers = readFileSync(resolve(import.meta.dirname, 'data/view-helpers.ts'), 'utf8')
   assert.ok(helpers.includes("return '—'"))
 })
+
+test('botsInScope em Espera inclui bot dono de item waiting mesmo com outro estado', () => {
+  const scopeStart = frame.indexOf('function botsInScope')
+  const scopeEnd = frame.indexOf('function botFilterLabel')
+  const scopeBlock = frame.slice(scopeStart, scopeEnd)
+  assert.ok(scopeBlock.includes("quickFilter === 'waiting'"))
+  assert.ok(scopeBlock.includes("bot.liveState !== 'waiting'"))
+  assert.ok(scopeBlock.includes("openItemsOf(bot).some((item) => item.status === 'waiting')"))
+})
+
+test('topBar calcula contadores e Bloqueados a partir de botsInScope(applyBotOrder(...))', () => {
+  const topBarStart = frame.indexOf('function topBar')
+  const topBarEnd = frame.indexOf('function botFilterBanner')
+  const topBarBlock = frame.slice(topBarStart, topBarEnd)
+  assert.ok(topBarBlock.includes('const scopedBots = botsInScope(applyBotOrder(snap.bots, customBotOrder))'))
+  assert.ok(topBarBlock.includes('const total = scopedBots.length'))
+  assert.ok(topBarBlock.includes('countBotStateFilters(scopedBots, snap.items)'))
+  assert.ok(topBarBlock.includes('const blockedCount = scopedBots.filter('))
+})
+
+test('sub-card do worker mostra Item clicável com data-open-item e linha Tarefa', () => {
+  const threadStart = frame.indexOf('function workerThread')
+  const threadEnd = frame.indexOf('function botSummaryText')
+  const threadBlock = frame.slice(threadStart, threadEnd)
+  assert.ok(threadBlock.includes('data-open-item="${worker.itemNumber}"'))
+  assert.ok(threadBlock.includes('#${worker.itemNumber}'))
+  assert.ok(threadBlock.includes('worker.itemTitle'))
+  assert.ok(threadBlock.includes("worker.title && !isSession"))
+  assert.ok(threadBlock.includes('<span class="k">Tarefa</span>'))
+  assert.ok(threadBlock.indexOf('<span class="k">Tarefa</span>') < threadBlock.indexOf('<span class="k">Modelo</span>'))
+  const clickStart = frame.indexOf("root.addEventListener('click'")
+  const clickBlock = frame.slice(clickStart)
+  assert.ok(clickBlock.includes('[data-open-item]'))
+  assert.ok(clickBlock.includes('target.dataset.openItem'))
+})

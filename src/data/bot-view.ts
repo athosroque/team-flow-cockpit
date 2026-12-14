@@ -26,10 +26,7 @@ export function isBotWorking(bot: BotNode): boolean {
   if (bot.liveState === 'blocked') return false
   if (bot.liveState === 'working') return true
   return bot.activeWorkers.some(
-    (worker) =>
-      worker.state === 'working' ||
-      Boolean(worker.permissionBlocked) ||
-      (worker.kind === 'session' && worker.state !== 'succeeded' && worker.state !== 'failed')
+    (worker) => worker.state === 'working' && !worker.permissionBlocked
   )
 }
 
@@ -56,8 +53,7 @@ export function isBotWaitingReview(bot: BotNode, items: readonly TaskFlowItem[])
     (item) =>
       item.status === 'reviewing' ||
       item.status === 'waiting' ||
-      item.status === 'needs-you' ||
-      item.status === 'blocked'
+      item.status === 'needs-you'
   )
 }
 

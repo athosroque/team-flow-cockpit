@@ -212,12 +212,44 @@ const allBots = [
   blockedItemOnlyBot
 ]
 
-test('filtro Trabalhando seleciona apenas bots com execução, sessão viva ou permissão ativa', () => {
+test('filtro Trabalhando seleciona apenas bots com execução ou sessão viva sem permissão travada', () => {
   const working = filterBotsByState(allBots, itemsFixture, 'working').map((b) => b.id)
-  assert.deepEqual(working, ['b-work', 'b-session', 'b-perm'])
+  assert.deepEqual(working, ['b-work', 'b-session'])
+  assert.equal(isBotWorking(permissionBot), false)
   assert.equal(isBotWorking(idleBot), false)
   assert.equal(isBotWorking(reviewingBot), false)
   assert.equal(isBotWorking(needsYouBot), false)
+})
+
+test('worker com permissionBlocked ou sessão waiting não conta como Trabalhando', () => {
+  const blockedWorkerBot = bot({
+    id: 'b-blocked-worker',
+    name: 'BlockedWorkerBot',
+    liveState: 'waiting',
+    activeWorkers: [
+      worker({
+        dispatchId: 'd-blocked-worker',
+        parentBotId: 'b-blocked-worker',
+        state: 'working',
+        permissionBlocked: true
+      })
+    ]
+  })
+  const waitingSessionBot = bot({
+    id: 'b-wait-session',
+    name: 'WaitingSessionBot',
+    liveState: 'waiting',
+    activeWorkers: [
+      worker({
+        dispatchId: 'session:b-wait-session:chat-2',
+        parentBotId: 'b-wait-session',
+        kind: 'session',
+        state: 'waiting'
+      })
+    ]
+  })
+  assert.equal(isBotWorking(blockedWorkerBot), false)
+  assert.equal(isBotWorking(waitingSessionBot), false)
 })
 
 test('filtro Trabalhando inclui bot needs-you quando ele também tem sessão/worker executando', () => {
@@ -233,9 +265,10 @@ test('filtro Trabalhando inclui bot needs-you quando ele também tem sessão/wor
   assert.equal(isBotWaitingReview(dualBot, []), true)
 })
 
-test('filtro Aguardando revisão seleciona reviewing, waiting, needs-you, blocked e permissão', () => {
+test('filtro Aguardando revisão seleciona reviewing, waiting, needs-you e permissão, excluindo itens bloqueados', () => {
   const waitingReview = filterBotsByState(allBots, itemsFixture, 'waiting-review').map((b) => b.id)
-  assert.deepEqual(waitingReview, ['b-perm', 'b-rev', 'b-needs', 'b-wait', 'b-blocked'])
+  assert.deepEqual(waitingReview, ['b-perm', 'b-rev', 'b-needs', 'b-wait'])
+  assert.equal(isBotWaitingReview(blockedItemOnlyBot, itemsFixture), false)
   assert.equal(isBotWaitingReview(idleBot, itemsFixture), false)
   assert.equal(isBotWaitingReview(workingBot, itemsFixture), false)
   assert.equal(isBotWaitingReview(queuedBot, itemsFixture), false)
@@ -261,8 +294,8 @@ test('countBotStateFilters e filtro Todos preservam contagem exata', () => {
   const counts = countBotStateFilters(allBots, itemsFixture)
   assert.deepEqual(counts, {
     all: 9,
-    working: 3,
-    'waiting-review': 5,
+    working: 2,
+    'waiting-review': 4,
     'non-idle': 8
   })
   assert.equal(filterBotsByState(allBots, itemsFixture, 'all').length, 9)

@@ -682,6 +682,30 @@ function executionRichness(
   return result
 }
 
+interface DispatchItemContext {
+  itemNumber: number
+  itemTitle: string
+  link?: RawItemLink
+}
+
+function dispatchItemContexts(input: BuildInput): Map<string, DispatchItemContext> {
+  const byDispatch = new Map<string, DispatchItemContext>()
+  for (const rawItems of Object.values(input.itemsByBotName)) {
+    for (const rawItem of rawItems) {
+      for (const link of rawItem.links ?? []) {
+        if (link.kind !== 'dispatch' || !link.ref) continue
+        if (byDispatch.has(link.ref)) continue
+        byDispatch.set(link.ref, {
+          itemNumber: rawItem.number,
+          itemTitle: rawItem.title,
+          link
+        })
+      }
+    }
+  }
+  return byDispatch
+}
+
 function buildWorkerExecutions(
   input: BuildInput,
   botNodes: BotNode[],
@@ -690,6 +714,7 @@ function buildWorkerExecutions(
 ): Map<string, WorkerExecution[]> {
   const byParent = new Map<string, WorkerExecution[]>()
   const byName = new Map(botNodes.map((bot) => [bot.name.toLowerCase(), bot]))
+  const dispatchItems = dispatchItemContexts(input)
 
   for (const raw of input.workers) {
     if (!isActiveWorker(raw)) continue
@@ -708,9 +733,14 @@ function buildWorkerExecutions(
     }
     if (!parent) continue
 
-    const agent: AgentEngine = agentEngine(raw.agent ?? parent.agent)
+    const itemContext = dispatchItems.get(raw.dispatchId)
+    const link = itemContext?.link
     const show = input.workerShows[raw.dispatchId]
     const worktreeAgent = pickWorktreeAgent(worktree?.agents)
+    const agentSource = raw.agent ?? link?.agent ?? worktreeAgent?.agentType ?? parent.agent
+    const agent: AgentEngine = agentEngine(agentSource)
+    const startedAtMs = raw.startedAt || link?.startedAt || worktreeAgent?.startedAt || 0
+    const taskTitle = link?.title?.trim() || worktreeAgent?.taskTitle?.trim() || undefined
     const progress =
       show?.progressNote?.trim() ||
       worktreeAgent?.taskTitle?.trim() ||
@@ -747,16 +777,18 @@ function buildWorkerExecutions(
       parentBotName: parent.name,
       parentBotAvatar: parent.avatar ?? FALLBACK_AVATAR,
       agent,
-      agentIconSrc: agentIconFor(raw.agent ?? parent.agent),
-      modelLabel: modelLabelFor(raw.agent ?? parent.agent),
+      agentIconSrc: agentIconFor(agentSource),
+      modelLabel: modelLabelFor(agentSource),
       host: hostDisplay.host,
       ...(hostId ? { hostId } : {}),
       hostKind: hostDisplay.hostKind,
       ...(hostDisplay.hostDetail ? { hostDetail: hostDisplay.hostDetail } : {}),
       workspaceLabel: workspaceLabelFor(raw, worktree),
       state: attention.permissionBlocked ? 'waiting' : baseState,
-      startedAtMs: raw.startedAt ?? 0,
+      startedAtMs,
       kind: 'worker',
+      ...(itemContext ? { itemNumber: itemContext.itemNumber, itemTitle: itemContext.itemTitle } : {}),
+      ...(taskTitle ? { title: short(taskTitle, 200) } : {}),
       ...(progress ? { progressHint: short(progress, 200) } : {}),
       ...executionRichness(worktreeAgent, worktree, 'worker'),
       ...attention,

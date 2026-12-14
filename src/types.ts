@@ -141,8 +141,12 @@ export interface WorkerExecution {
   kind?: ExecutionKind
   /** Chat aberto que originou uma sessão viva. */
   chatId?: string
-  /** Título do chat/sessão, vindo de `orca bot chats`. */
+  /** Título do chat/sessão ou da tarefa do worker, vindo de `orca bot chats` / `links[].title`. */
   title?: string
+  /** Número do item dono que contém este dispatch. */
+  itemNumber?: number
+  /** Título do item dono que contém este dispatch. */
+  itemTitle?: string
   /** Workspace real, para a ação "Ir para Workspace". */
   workspaceId?: string
   worktreeBranch?: string
@@ -355,6 +359,10 @@ export interface RawWorker {
   hostLabel?: string | null
   /** Nome real do ambiente remoto (ex.: `homelab-backend-tailscale`). */
   hostDetail?: string | null
+  /** Terminal associado ao worker no runtime local, quando reportado. */
+  terminal?: string | null
+  /** Origem da coordenação (ex.: `backend`), quando reportada. */
+  coordinatedFrom?: string | null
   startedAt?: number | null
 }
 
