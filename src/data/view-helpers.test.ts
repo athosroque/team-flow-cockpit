@@ -1,0 +1,159 @@
+// Testes dos helpers puros de apresentação compartilhados pelos painéis: padrão de permissão,
+// sinal de falha e filtros da esteira (erro por worker vinculado e host do próprio item).
+import { assert, test } from 'orca/testing'
+import type { BotNode, TaskFlowItem, WorkerExecution } from '../types'
+import {
+  classifyWorkerAttention,
+  itemHasAttentionError,
+  visibleItems
+} from './view-helpers'
+
+function worker(overrides: Partial<WorkerExecution> & { dispatchId: string }): WorkerExecution {
+  return {
+    taskId: `task-${overrides.dispatchId}`,
+    parentBotId: 'bot-1',
+    parentBotName: 'Frontend-3D',
+    parentBotAvatar: { kind: 'fallback', src: null },
+    agent: 'opencode',
+    agentIconSrc: null,
+    modelLabel: 'OpenCode Go',
+    host: 'Local',
+    hostKind: 'local',
+    workspaceLabel: 'frontend',
+    state: 'working',
+    startedAtMs: 1_700_000_000_000,
+    ...overrides
+  }
+}
+
+function bot(overrides: Partial<BotNode> & { id: string; name: string }): BotNode {
+  return {
+    folder: overrides.id,
+    roleLabel: 'Bot do time',
+    agent: 'opencode',
+    modelLabel: 'OpenCode Go',
+    avatar: { kind: 'fallback', src: null },
+    accentHex: '#0f766e',
+    liveState: 'working',
+    activeChatsCount: 0,
+    activeWorkers: [],
+    openItemsCount: 1,
+    needsYouCount: 0,
+    ...overrides
+  }
+}
+
+function item(overrides: Partial<TaskFlowItem> & { number: number; title: string }): TaskFlowItem {
+  return {
+    ownerBotId: 'bot-1',
+    ownerBotName: 'Frontend-3D',
+    currentStage: 'autor',
+    nextStepLabel: 'Worker executando',
+    status: 'in-progress',
+    progressPct: 40,
+    linkedDispatches: [],
+    updatedAtMs: 1_700_000_000_000,
+    ...overrides
+  }
+}
+
+test('permissão só casa execução/ferramenta/terminal, nunca aprovação de CI/PR/merge', () => {
+  assert.equal(classifyWorkerAttention({ reason: 'permission denied ao rodar comando' }).kind, 'permission')
+  assert.equal(classifyWorkerAttention({ reason: 'terminal approval required' }).kind, 'permission')
+  assert.equal(classifyWorkerAttention({ reason: 'approve command no terminal' }).kind, 'permission')
+  assert.equal(
+    classifyWorkerAttention({ state: 'working', reason: 'aguardando aprovação de CI' }).kind,
+    'ok'
+  )
+  assert.equal(classifyWorkerAttention({ state: 'working', reason: 'PR not approved' }).kind, 'ok')
+  assert.equal(classifyWorkerAttention({ state: 'working', reason: 'review approval' }).kind, 'ok')
+})
+
+test('reason benigno em worker working/waiting não vira falha nem libera crédito no lastMessage', () => {
+  const working = classifyWorkerAttention({
+    state: 'working',
+    reason: 'aguardando aprovação de CI',
+    lastMessage: 'falha no pipeline e uso de cotas será revisado'
+  })
+  assert.equal(working.kind, 'ok')
+  assert.equal(working.label, '')
+
+  const waiting = classifyWorkerAttention({
+    state: 'waiting',
+    reason: 'aguardando review do PR',
+    lastMessage: 'HTTP 402 payment required aparece no log de testes'
+  })
+  assert.equal(waiting.kind, 'ok')
+
+  const interrupted = classifyWorkerAttention({ state: 'working', interrupted: true })
+  assert.equal(interrupted.kind, 'error')
+  assert.equal(interrupted.label, '⚠ Erro')
+})
+
+test('erro da esteira considera só workers vinculados ao item, não o bot dono inteiro', () => {
+  const owner = bot({
+    id: 'bot-1',
+    name: 'Frontend-3D',
+    activeWorkers: [
+      worker({ dispatchId: 'ctx_item' }),
+      worker({ dispatchId: 'ctx_outro', state: 'failed', attentionKind: 'error' })
+    ]
+  })
+  const linked = item({ number: 1, title: 'Item saudável', linkedDispatches: ['ctx_item'] })
+  const broken = item({ number: 2, title: 'Item quebrado', linkedDispatches: ['ctx_outro'] })
+  assert.equal(itemHasAttentionError(linked, owner), false)
+  assert.equal(itemHasAttentionError(broken, owner), true)
+})
+
+test('filtro local/ssh usa o host do item antes do host do bot dono', () => {
+  const sshOwner = bot({ id: 'bot-1', name: 'Frontend-3D', hostKind: 'ssh', hostId: 'runtime:xeon' })
+  const localOwner = bot({ id: 'bot-2', name: 'Repo-Xeon', hostKind: 'local', hostId: 'local' })
+  const items = [
+    item({
+      number: 10,
+      title: 'Item remoto',
+      ownerBotId: 'bot-1',
+      linkedDispatches: ['ctx_remote'],
+      linkedWorkspaceHostId: 'runtime:xeon'
+    }),
+    item({
+      number: 11,
+      title: 'Workspace local de bot SSH',
+      ownerBotId: 'bot-1',
+      linkedWorkspaceHostId: 'local'
+    }),
+    item({
+      number: 12,
+      title: 'Item sem host próprio',
+      ownerBotId: 'bot-2'
+    })
+  ]
+  const bots = [sshOwner, localOwner]
+  assert.deepEqual(
+    visibleItems(items, bots, { quickFilter: 'local' }).map((entry) => entry.number),
+    [11, 12]
+  )
+  assert.deepEqual(
+    visibleItems(items, bots, { quickFilter: 'ssh' }).map((entry) => entry.number),
+    [10]
+  )
+
+  const workers = bot({
+    id: 'bot-1',
+    name: 'Frontend-3D',
+    hostKind: 'local',
+    hostId: 'local',
+    activeWorkers: [worker({ dispatchId: 'ctx_ssh', host: 'SSH', hostKind: 'ssh', hostId: 'runtime:xeon' })]
+  })
+  const linkedSsh = item({
+    number: 13,
+    title: 'Worker em SSH',
+    ownerBotId: 'bot-1',
+    linkedDispatches: ['ctx_ssh']
+  })
+  assert.deepEqual(
+    visibleItems([linkedSsh], [workers], { quickFilter: 'ssh' }).map((entry) => entry.number),
+    [13]
+  )
+  assert.deepEqual(visibleItems([linkedSsh], [workers], { quickFilter: 'local' }), [])
+})

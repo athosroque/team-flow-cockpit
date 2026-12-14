@@ -30,6 +30,7 @@ import type {
   BotNode,
   BotFsRecord,
   BuildInput,
+  ExecutionKind,
   FlowEdge,
   FlowStage,
   FlowSummary,
@@ -189,10 +190,49 @@ function prLink(item: RawItem): PrInfo | undefined {
   return extractPrInfo(item)
 }
 
+/** Estados de falha/interrupção explícitos de um dispatch. */
+function isFailureState(state: string): boolean {
+  const value = state.trim().toLowerCase()
+  return (
+    value.includes('fail') ||
+    value === 'error' ||
+    value === 'stopped' ||
+    value === 'evicted' ||
+    value === 'eviction' ||
+    value === 'abandoned' ||
+    value === 'abandon' ||
+    value === 'timeout' ||
+    value === 'timed_out'
+  )
+}
+
+/** Estados que indicam sucesso ou atividade sadia (não podem serializar `reason` em falha). */
+function isSuccessOrActiveState(state: string): boolean {
+  const value = state.trim().toLowerCase()
+  return (
+    value === 'completed' ||
+    value === 'succeeded' ||
+    value === 'success' ||
+    value === 'done' ||
+    value === 'ok' ||
+    value === 'working' ||
+    value === 'running' ||
+    value === 'ready' ||
+    value === 'waiting' ||
+    value === 'pending' ||
+    value === 'in-progress' ||
+    value === 'in_progress' ||
+    value === 'active' ||
+    value === 'permission' ||
+    value === 'planned'
+  )
+}
+
 function isFailed(link: RawItemLink | null): boolean {
   if (!link) return false
-  const state = (link.state ?? '').toLowerCase()
-  return state.includes('fail') || Boolean(link.reason)
+  const state = (link.state ?? '').trim()
+  if (isFailureState(state)) return true
+  return Boolean((link.reason ?? '').trim()) && !isSuccessOrActiveState(state)
 }
 
 /** URL de uma issue vinculada ao item (`kind === 'issue'` ou `link.url` fora de PR/dispatch). */
@@ -437,8 +477,33 @@ function findWorktree(worktrees: RawWorktree[], workspace: string | null | undef
 
 function isWorktreeLive(tree: RawWorktree): boolean {
   const status = (tree.status ?? '').toLowerCase()
-  if (status === 'working' || status === 'permission') return true
-  return (tree.agents ?? []).some((agent) => (agent.state ?? '').toLowerCase() === 'working')
+  const agents = tree.agents ?? []
+  if (agents.length > 0) {
+    // Com agentes listados, só um `working` mantém a sessão viva: um agente `done`/ocioso
+    // não pode reaparecer como `● Sessão · Executando`.
+    return agents.some((agent) => (agent.state ?? '').toLowerCase() === 'working')
+  }
+  return status === 'working' || status === 'permission'
+}
+
+function agentActivityAt(agent: RawWorktreeAgent): number {
+  return agent.updatedAt ?? agent.stateStartedAt ?? agent.startedAt ?? 0
+}
+
+/**
+ * Agente do worktree que representa a execução atual: o que está `working` ou, sem ele,
+ * o mais recente por atividade (nunca priorizando um `interrupted` antigo).
+ */
+function pickWorktreeAgent(
+  agents: RawWorktreeAgent[] | undefined
+): RawWorktreeAgent | undefined {
+  const list = agents ?? []
+  const working = list.find((agent) => (agent.state ?? '').toLowerCase() === 'working')
+  if (working) return working
+  return list.reduce<RawWorktreeAgent | undefined>(
+    (latest, agent) => (latest == null || agentActivityAt(agent) >= agentActivityAt(latest) ? agent : latest),
+    undefined
+  )
 }
 
 function worktreeMatchesBot(tree: RawWorktree, bot: BotNode): boolean {
@@ -485,9 +550,7 @@ function buildLiveSessions(
 
     const chats = input.botChats?.[bot.name] ?? []
     const chat = latestOpenChat(chats)
-    const workingAgent =
-      tree.agents?.find((agent) => (agent.state ?? '').toLowerCase() === 'working') ??
-      tree.agents?.[0]
+    const workingAgent = pickWorktreeAgent(tree.agents)
     const agentType = workingAgent?.agentType ?? bot.agent
     const agent = agentEngine(agentType)
     const title = chat?.title?.trim() || `${bot.name} · Home`
@@ -522,7 +585,7 @@ function buildLiveSessions(
       state: attention.permissionBlocked ? 'waiting' : 'working',
       startedAtMs: chat?.lastActivityAt ?? tree.lastActivityAt ?? 0,
       kind: 'session',
-      ...executionRichness(workingAgent, tree),
+      ...executionRichness(workingAgent, tree, 'session', chat?.lastActivityAt),
       ...attention,
       ...(attentionSignal.kind !== 'ok' ? { attentionKind: attentionSignal.kind } : {}),
       ...(attentionSignal.summary ? { failureSummary: attentionSignal.summary } : {}),
@@ -567,9 +630,7 @@ function attentionFor(
     .map((category) => category.trim().toLowerCase())
     .filter(Boolean)
   const permissionBlocked =
-    (worktree?.status ?? '').toLowerCase() === 'permission' ||
-    Boolean(agent?.interrupted) ||
-    categories.includes('permission')
+    (worktree?.status ?? '').toLowerCase() === 'permission' || categories.includes('permission')
   const interrupted = Boolean(agent?.interrupted)
   const result: Pick<WorkerExecution, 'permissionBlocked' | 'interrupted' | 'attentionCategories'> = {}
   if (permissionBlocked) result.permissionBlocked = true
@@ -578,9 +639,21 @@ function attentionFor(
   return result
 }
 
+function latestTimestamp(...values: Array<number | null | undefined>): number | undefined {
+  let latest: number | undefined
+  for (const value of values) {
+    if (value != null && Number.isFinite(value) && (latest == null || value > latest)) {
+      latest = value
+    }
+  }
+  return latest
+}
+
 function executionRichness(
   agent: RawWorktreeAgent | undefined,
-  worktree: RawWorktree | undefined
+  worktree: RawWorktree | undefined,
+  kind: ExecutionKind = 'worker',
+  chatActivityAt?: number | null
 ): Pick<
   WorkerExecution,
   'toolName' | 'toolInput' | 'lastMessage' | 'stateStartedAtMs' | 'lastOutputAtMs' | 'children'
@@ -594,7 +667,12 @@ function executionRichness(
   if (agent?.lastAssistantMessage) result.lastMessage = short(agent.lastAssistantMessage, 160)
   const stateStarted = agent?.stateStartedAt ?? agent?.startedAt
   if (stateStarted != null) result.stateStartedAtMs = stateStarted
-  if (worktree?.lastOutputAt != null) result.lastOutputAtMs = worktree.lastOutputAt
+  const structured = kind === 'session' || agent?.structuredHostOwned === true
+  const agentActivity = latestTimestamp(agent?.updatedAt, stateStarted)
+  const lastOutputAtMs = structured
+    ? latestTimestamp(agentActivity, kind === 'session' ? chatActivityAt : undefined)
+    : latestTimestamp(worktree?.lastOutputAt, agentActivity)
+  if (lastOutputAtMs != null) result.lastOutputAtMs = lastOutputAtMs
   const children = childrenFor(agent)
   if (children) result.children = children
   return result
@@ -628,10 +706,7 @@ function buildWorkerExecutions(
 
     const agent: AgentEngine = agentEngine(raw.agent ?? parent.agent)
     const show = input.workerShows[raw.dispatchId]
-    const worktreeAgent =
-      worktree?.agents?.find((a) => a.state === 'working') ??
-      worktree?.agents?.find((a) => a.interrupted) ??
-      worktree?.agents?.[0]
+    const worktreeAgent = pickWorktreeAgent(worktree?.agents)
     const progress =
       show?.progressNote?.trim() ||
       worktreeAgent?.taskTitle?.trim() ||
@@ -679,7 +754,7 @@ function buildWorkerExecutions(
       startedAtMs: raw.startedAt ?? 0,
       kind: 'worker',
       ...(progress ? { progressHint: short(progress, 200) } : {}),
-      ...executionRichness(worktreeAgent, worktree),
+      ...executionRichness(worktreeAgent, worktree, 'worker'),
       ...attention,
       ...(attentionSignal.kind !== 'ok' ? { attentionKind: attentionSignal.kind } : {}),
       ...(attentionSignal.summary ? { failureSummary: attentionSignal.summary } : {}),
@@ -885,19 +960,8 @@ function dispatchLinksChronological(item: RawItem): RawItemLink[] {
 }
 
 function dispatchFailed(link: RawItemLink, state: string): boolean {
-  const value = state.trim().toLowerCase()
-  if (
-    value.includes('fail') ||
-    value === 'stopped' ||
-    value === 'error' ||
-    value === 'evicted' ||
-    value === 'abandoned' ||
-    value === 'timeout' ||
-    value === 'timed_out'
-  ) {
-    return true
-  }
-  return Boolean((link.reason ?? '').trim())
+  if (isFailureState(state)) return true
+  return Boolean((link.reason ?? '').trim()) && !isSuccessOrActiveState(state)
 }
 
 /** Estados de interrupção sem falha de tarefa explícita (`stopped`, `evicted`, `abandoned`). */
@@ -974,10 +1038,7 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       ? workspaceFromTree(tree)
       : workspaceFromReference(rawWorker?.workspace, worktrees)
     if (workspace.workspaceId) latestWorkspace = workspace
-    const worktreeAgent =
-      tree?.agents?.find((agent) => (agent.state ?? '').toLowerCase() === 'working') ??
-      tree?.agents?.find((agent) => agent.interrupted) ??
-      tree?.agents?.[0]
+    const worktreeAgent = pickWorktreeAgent(tree?.agents)
     const show = input.workerShows[dispatchId]
     const agent = agentEngine(rawWorker?.agent ?? worktreeAgent?.agentType ?? input.ownerEngine)
     const hostDisplay = resolveHostDisplay({
@@ -996,7 +1057,10 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       reason: link.reason,
       attentionCategories: show?.attentionCategories,
       permissionBlocked:
-        (tree?.status ?? '').toLowerCase() === 'permission' || Boolean(worktreeAgent?.interrupted),
+        (tree?.status ?? '').toLowerCase() === 'permission' ||
+        (show?.attentionCategories ?? []).some(
+          (category) => category.trim().toLowerCase() === 'permission'
+        ),
       interrupted: Boolean(worktreeAgent?.interrupted),
       lastMessage: worktreeAgent?.lastAssistantMessage
     })

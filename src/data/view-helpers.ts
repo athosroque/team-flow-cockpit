@@ -4,11 +4,13 @@
 // `orca-cli-bridge` ou `png`. `graph-builder.ts` reexporta tudo daqui para consumidores Node.
 import type {
   AgentEngine,
+  BotNode,
   FlowStage,
   ItemTimelineNode,
   TaskFlowItem,
   TaskStatus,
-  WorkerAttentionKind
+  WorkerAttentionKind,
+  WorkerExecution
 } from '../types'
 
 export const PR_REF_PATTERN = /^([\w.-]+)\/([\w.-]+)#(\d+)$/
@@ -399,7 +401,8 @@ export const ATTENTION_LABEL: Record<WorkerAttentionKind, string> = {
  */
 const CREDIT_PATTERN =
   /(credit|crédito|credito|quota|\bcotas?\b|balance|saldo|billing|insufficient|payment|rate[\s_-]?limit|limit[\s_-]?exceeded|(?<![a-z0-9_])(?:http\s*)?402(?![a-z0-9_]))/i
-const PERMISSION_PATTERN = /(permission|permiss|approv|aprova)/i
+const PERMISSION_PATTERN =
+  /(permission|permiss[aã]o|(?:approv(?:al|e|ed)|aprova(?:[cç][aã]o|do|da)?)[\s\w-]{0,20}?(?:command|comando|tool|ferramenta|terminal|execu\w*|run|rodar)|(?:command|comando|tool|ferramenta|terminal|execu\w*|run|rodar)[\s\w-]{0,20}?(?:approv(?:al|e|ed)|aprova(?:[cç][aã]o|do|da)?))/i
 const FAILURE_PATTERN =
   /(fail|failure|error|erro|evict|timeout|timed[\s_-]?out|abandon|crash|killed|dead|\boom\b)/i
 const SUCCESS_OUTCOME_PATTERN = /^(succeeded|completed|success|done|ok)$/i
@@ -461,14 +464,24 @@ export function classifyWorkerAttention(signal?: WorkerAttentionSignal | null): 
   // mensagem de uma sessão saudável em execução não vira `💳 Sem crédito`/`⚠ Erro`
   // só por conter palavras (por exemplo um ID `ctx_402...`) no texto.
   const failedState = isFailedState(state)
+  const healthyState = state === 'working' || state === 'waiting'
   const categoryFailure = categories.some(
     (category) => CREDIT_PATTERN.test(category) || FAILURE_PATTERN.test(category)
   )
   const successfulOutcome = SUCCESS_OUTCOME_PATTERN.test(outcome)
+  // `reason`/`outcome` isolados nunca viram falha enquanto o worker segue em execução/espera:
+  // só um estado de falha, categoria de falha, interrupção explícita ou outcome não-bem-sucedido
+  // liberam `CREDIT_PATTERN` sobre `lastMessage` e o ramo de erro por texto.
+  const outcomeFailure = Boolean(outcome) && !successfulOutcome
   const failureSignal =
-    failedState || categoryFailure || (!successfulOutcome && Boolean(reason || outcome))
+    failedState ||
+    categoryFailure ||
+    signal?.interrupted === true ||
+    (!healthyState && (outcomeFailure || (Boolean(reason) && !successfulOutcome)))
 
-  const creditText = [reason, outcome, categoryText, failureSignal ? lastMessage : '']
+  const creditText = (
+    failureSignal ? [reason, outcome, categoryText, lastMessage] : [categoryText]
+  )
     .filter(Boolean)
     .join(' ')
   if (CREDIT_PATTERN.test(creditText)) {
@@ -482,7 +495,7 @@ export function classifyWorkerAttention(signal?: WorkerAttentionSignal | null): 
   }
 
   const failureText = [reason, outcome, categoryText].filter(Boolean).join(' ')
-  if (failedState || FAILURE_PATTERN.test(failureText)) {
+  if (failedState || signal?.interrupted === true || (failureSignal && FAILURE_PATTERN.test(failureText))) {
     const summary = summarizeReason(reason || outcome || lastMessage)
     return {
       kind: 'error',
@@ -493,6 +506,104 @@ export function classifyWorkerAttention(signal?: WorkerAttentionSignal | null): 
   }
 
   return { kind: 'ok', label: '', tone: 'ok' }
+}
+
+/** Classificação de atenção de uma execução já montada (`attentionKind` pronto ou re-classificado). */
+export function workerAttentionKind(worker: WorkerExecution): WorkerAttentionKind {
+  if (worker.attentionKind) return worker.attentionKind
+  return classifyWorkerAttention({
+    state: worker.state,
+    attentionCategories: worker.attentionCategories,
+    permissionBlocked: worker.permissionBlocked,
+    interrupted: worker.interrupted,
+    lastMessage: worker.lastMessage
+  }).kind
+}
+
+/**
+ * Filtro de erro da esteira: só os workers vinculados ao item (`linkedDispatches`) contam.
+ * Um erro em outro worker do mesmo bot dono não pode marcar este item como bloqueado.
+ */
+export function itemHasAttentionError(item: TaskFlowItem, owner: BotNode | undefined): boolean {
+  if (item.status === 'blocked') return true
+  if (!owner) return false
+  return owner.activeWorkers.some(
+    (worker) =>
+      item.linkedDispatches.includes(worker.dispatchId) &&
+      ['error', 'permission', 'credit'].includes(workerAttentionKind(worker))
+  )
+}
+
+export interface ItemVisibilityFilter {
+  selectedBotId?: string | null
+  engineFilter?: 'all' | 'antigravity' | 'opencode'
+  quickFilter?: 'all' | 'needs' | 'working' | 'reviewing' | 'waiting' | 'error' | 'local' | 'ssh'
+}
+
+/**
+ * Itens visíveis na esteira. No filtro `local`/`ssh`, o host do próprio item (workspace
+ * vinculado ou workers em `linkedDispatches`) vence o host do bot dono: um item do bot SSH
+ * que rodou num workspace local pertence ao filtro local.
+ */
+export function visibleItems(
+  items: TaskFlowItem[],
+  bots: BotNode[],
+  filter: ItemVisibilityFilter = {}
+): TaskFlowItem[] {
+  const botById = new Map(bots.map((bot) => [bot.id, bot]))
+  const selectedBotId = filter.selectedBotId ?? null
+  const engineFilter = filter.engineFilter ?? 'all'
+  const quickFilter = filter.quickFilter ?? 'all'
+  return items.filter((item) => {
+    const owner = botById.get(item.ownerBotId)
+    if (selectedBotId && item.ownerBotId !== selectedBotId) return false
+    if (engineFilter === 'antigravity' && owner?.agent !== 'antigravity') return false
+    if (engineFilter === 'opencode' && owner?.agent !== 'opencode') return false
+    if (quickFilter === 'needs' && item.status !== 'needs-you') return false
+    if (quickFilter === 'working' && item.status !== 'in-progress' && item.status !== 'reviewing') {
+      return false
+    }
+    if (quickFilter === 'reviewing' && item.status !== 'reviewing' && owner?.liveState !== 'reviewing') {
+      return false
+    }
+    if (quickFilter === 'waiting' && item.status !== 'waiting') return false
+    if (quickFilter === 'error' && !itemHasAttentionError(item, owner)) return false
+    if (quickFilter === 'local' || quickFilter === 'ssh') {
+      const kind = quickFilter
+      const linkedWorkers = (owner?.activeWorkers ?? []).filter((worker) =>
+        item.linkedDispatches.includes(worker.dispatchId)
+      )
+      const hasOwnHost = Boolean(item.linkedWorkspaceHostId) || linkedWorkers.length > 0
+      if (hasOwnHost) {
+        const matches =
+          (item.linkedWorkspaceHostId
+            ? hostKindMatches(item.linkedWorkspaceHostId, kind)
+            : false) || linkedWorkers.some((worker) => workerHostKind(worker) === kind)
+        if (!matches) return false
+      } else {
+        const ownerKind = owner
+          ? owner.hostKind ?? (owner.hostId ? hostKindOf(undefined, owner.hostId) : undefined)
+          : undefined
+        const hasHost =
+          ownerKind === kind ||
+          Boolean(
+            owner?.activeWorkers.some(
+              (worker) => worker.state === 'working' && workerHostKind(worker) === kind
+            )
+          )
+        if (!hasHost) return false
+      }
+    }
+    return true
+  })
+}
+
+function hostKindMatches(value: string | null | undefined, kind: 'local' | 'ssh'): boolean {
+  return hostKindOf(undefined, value) === kind
+}
+
+function workerHostKind(worker: WorkerExecution): 'local' | 'ssh' {
+  return hostKindOf(worker.hostKind, worker.hostId ?? worker.host)
 }
 
 /** Tipo de host de um worker (`hostKind` explícito ou inferido do rótulo/`hostId`). */
