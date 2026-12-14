@@ -1,0 +1,1138 @@
+// Testes do agregador/derivações: status, estágio, progresso, próximo passo, resumo,
+// filtro de concluídos e ordenação. Tudo com fixtures determinísticas (sem CLI nem disco).
+import { assert, test } from 'orca/testing'
+import {
+  buildItemTimeline,
+  buildSnapshot,
+  classifyWorkerAttention,
+  deriveNextStep,
+  deriveProgress,
+  deriveStage,
+  deriveStatus,
+  extractPrInfo,
+  formatPrLabel,
+  isRedundantNextStep,
+  prLabelForItem,
+  prStateLabel,
+  prStateTone,
+  resolveHostDisplay,
+  sortItems,
+  stageLongLabel,
+  stageShortLabel,
+  summarize,
+  summarizeReason,
+  taskStatusLabel,
+  workerStateLabel,
+  workerStateTone
+} from './graph-builder'
+import { resolveAvatarSource, modelLabelFor } from './bot-fs-reader'
+import type { BotFsRecord, RawItem, RawWorker, RawWorktree, TaskFlowItem } from '../types'
+
+const NOW = 1_800_000_000_000
+
+function record(overrides: Partial<BotFsRecord> & { folder: string; id: string; name: string; agent: string }): BotFsRecord {
+  return {
+    avatarRaw: null,
+    avatarColor: null,
+    generatedOverMascot: null,
+    avatarRevision: null,
+    avatarPngPath: null,
+    avatarMtimeMs: null,
+    avatarSize: null,
+    avatar: { kind: 'fallback', src: null },
+    ...overrides
+  }
+}
+
+function item(overrides: Partial<RawItem> & { number: number; title: string; status: string }): RawItem {
+  return {
+    updatedAt: NOW - 60_000,
+    links: [],
+    ...overrides
+  }
+}
+
+const bots: BotFsRecord[] = [
+  record({ folder: 'fabrica3d', id: 'bot-lead', name: 'Team lead-3D', agent: 'antigravity' }),
+  record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' }),
+  record({ folder: 'qa-fabrica3d', id: 'bot-aud', name: 'Auditor-3D', agent: 'antigravity' }),
+  record({ folder: 'repo-xeon', id: 'bot-repo', name: 'Repo-Xeon', agent: 'opencode' })
+]
+
+const itemsByBotName: Record<string, RawItem[]> = {
+  'Frontend-3D': [
+    item({
+      number: 1,
+      title: 'Escolher modelo de imagem',
+      status: 'needs-you',
+      question: 'FLUX 3.1 ou Nano Banana?'
+    }),
+    item({
+      number: 2,
+      title: 'Aguardar CI do PR',
+      status: 'waiting',
+      wait: { text: 'CI do PR #65647' }
+    }),
+    item({
+      number: 3,
+      title: 'Implementar card',
+      status: 'in-progress',
+      links: [
+        {
+          kind: 'dispatch',
+          ref: 'ctx_live',
+          state: 'working',
+          startedAt: NOW - 30_000
+        }
+      ]
+    }),
+    item({
+      number: 6,
+      title: 'Auditar envelope',
+      status: 'in-progress',
+      assignee: { kind: 'bot', botId: 'bot-aud', name: 'Auditor-3D' },
+      links: [{ kind: 'pr', ref: 'https://github.com/acme/repo/pull/9' }]
+    }),
+    item({
+      number: 7,
+      title: 'Entrega recém concluída',
+      status: 'done',
+      updatedAt: NOW - 3_600_000
+    }),
+    item({
+      number: 8,
+      title: 'Entrega antiga',
+      status: 'done',
+      updatedAt: NOW - 48 * 3_600_000
+    }),
+    item({ number: 9, title: 'Próxima da fila', status: 'planned' })
+  ],
+  'Team lead-3D': [
+    item({
+      number: 4,
+      title: 'Validar diff do worker',
+      status: 'in-progress',
+      links: [
+        { kind: 'dispatch', ref: 'ctx_done', state: 'completed', settledAt: NOW - 120_000 }
+      ]
+    }),
+    item({
+      number: 5,
+      title: 'Corrigir falha do worker',
+      status: 'in-progress',
+      links: [{ kind: 'dispatch', ref: 'ctx_fail', state: 'failed', reason: 'OOM' }]
+    })
+  ]
+}
+
+const workers: RawWorker[] = [
+  {
+    dispatchId: 'ctx_live',
+    taskId: 'task-live',
+    state: 'ready',
+    liveness: 'live',
+    agent: 'opencode',
+    workspace: 'wt-1',
+    host: 'local'
+  }
+]
+
+const worktrees: RawWorktree[] = [
+  {
+    worktreeId: 'wt-1',
+    bot: 'Frontend-3D',
+    hostId: 'local',
+    branch: 'feat/ui-card',
+    displayName: 'feat/ui-card',
+    agents: [{ state: 'working', agentType: 'opencode', lastAssistantMessage: 'rodando tsc' }]
+  }
+]
+
+const snapshot = buildSnapshot({
+  now: NOW,
+  showDoneHours: 24,
+  bots,
+  botMeta: [],
+  itemsByBotName,
+  workers,
+  worktrees,
+  workerShows: {}
+})
+
+function byNumber(number: number): TaskFlowItem {
+  const found = snapshot.items.find((candidate) => candidate.number === number)
+  assert.ok(found, `item #${number} deveria existir`)
+  return found as TaskFlowItem
+}
+
+test('status: needs-you, waiting, in-progress, reviewing, blocked e planned', () => {
+  assert.equal(byNumber(1).status, 'needs-you')
+  assert.equal(byNumber(2).status, 'waiting')
+  assert.equal(byNumber(3).status, 'in-progress')
+  assert.equal(byNumber(4).status, 'reviewing')
+  assert.equal(byNumber(5).status, 'blocked')
+  assert.equal(byNumber(9).status, 'planned')
+})
+
+test('estágio: needs-you vira human-gate e assignee de auditor vira auditor', () => {
+  assert.equal(byNumber(1).currentStage, 'human-gate')
+  assert.equal(byNumber(6).currentStage, 'auditor')
+  assert.equal(byNumber(2).currentStage, 'autor')
+})
+
+test('progresso é determinístico por estágio e status', () => {
+  assert.equal(deriveProgress('autor', 'in-progress'), 40)
+  assert.equal(deriveProgress('auditor', 'reviewing'), 70)
+  assert.equal(deriveProgress('autor', 'done'), 100)
+  assert.equal(deriveProgress('autor', 'blocked'), 35)
+  assert.equal(byNumber(3).progressPct, 40)
+})
+
+test('próximo passo é explícito em pt-BR', () => {
+  assert.match(byNumber(1).nextStepLabel, /Aguardando decisão do Athos: FLUX 3\.1 ou Nano Banana\?/)
+  assert.match(byNumber(2).nextStepLabel, /Aguardando CI do PR #65647/)
+  assert.match(byNumber(3).nextStepLabel, /Worker ctx_live executando/)
+  assert.equal(byNumber(7).nextStepLabel, 'Concluído')
+  assert.equal(deriveNextStep(item({ number: 10, title: 'x', status: 'waiting' }), 'waiting', 'autor'), 'Aguardando liberação externa')
+})
+
+test('filtra concluídos antigos por showDoneHours e mantém os recentes', () => {
+  assert.ok(snapshot.items.some((entry) => entry.number === 7))
+  assert.ok(!snapshot.items.some((entry) => entry.number === 8))
+})
+
+test('resumo conta pendências, execução, espera e workers por host', () => {
+  assert.deepEqual(snapshot.summary, {
+    needsYou: 1,
+    inProgress: 3,
+    waiting: 1,
+    activeWorkersLocal: 1,
+    activeWorkersSsh: 0
+  })
+})
+
+test('ordena needs-you primeiro e concluído por último', () => {
+  assert.equal(snapshot.items[0].number, 1)
+  assert.equal(snapshot.items[snapshot.items.length - 1].number, 7)
+  const ordered = sortItems(snapshot.items)
+  assert.deepEqual(
+    ordered.map((entry) => entry.number),
+    snapshot.items.map((entry) => entry.number)
+  )
+})
+
+test('worker ativo é anexado ao bot pai com host e workspace', () => {
+  const fe = snapshot.bots.find((bot) => bot.name === 'Frontend-3D')
+  assert.ok(fe)
+  assert.equal(fe?.activeWorkers.length, 1)
+  assert.equal(fe?.activeWorkers[0].dispatchId, 'ctx_live')
+  assert.equal(fe?.activeWorkers[0].host, 'Local')
+  assert.equal(fe?.activeWorkers[0].workspaceLabel, 'feat/ui-card')
+  assert.equal(fe?.liveState, 'needs-you')
+})
+
+test('resumo ignora worker que não está mais ativo', () => {
+  assert.deepEqual(summarize([], []).activeWorkersLocal, 0)
+})
+
+test('avatar: upload vence, depois mascote e generatedOverMascot, senão iniciais', () => {
+  const data = resolveAvatarSource({ avatar: 'upload:abc' }, 'data:image/png;base64,AAA')
+  assert.deepEqual(data, { kind: 'data', src: 'data:image/png;base64,AAA' })
+
+  const mascot = resolveAvatarSource({ avatar: 'mascot:L2' }, null)
+  assert.deepEqual(mascot, { kind: 'asset', src: 'assets/bot-mascots/L2.svg' })
+
+  const generated = resolveAvatarSource(
+    { avatar: 'upload:abc', generatedOverMascot: 'mascot:T1' },
+    null
+  )
+  assert.deepEqual(generated, { kind: 'asset', src: 'assets/bot-mascots/T1.svg' })
+
+  const fallback = resolveAvatarSource({}, null)
+  assert.deepEqual(fallback, { kind: 'fallback', src: null })
+})
+
+test('deriveStatus trata needs-you e waiting mesmo com dispatch ativo', () => {
+  const ctx = {
+    now: NOW,
+    showDoneHours: 24,
+    activeDispatches: new Set(['ctx_live']),
+    ownerEngine: 'opencode' as const,
+    ownerBotName: 'Frontend-3D'
+  }
+  assert.equal(
+    deriveStatus(item({ number: 11, title: 'x', status: 'needs-you' }), ctx),
+    'needs-you'
+  )
+  assert.equal(
+    deriveStatus(item({ number: 12, title: 'x', status: 'waiting' }), ctx),
+    'waiting'
+  )
+})
+
+test('dedupe: bot com worker ativo e worktree em execução não ganha sessão duplicada', () => {
+  const fe = snapshot.bots.find((bot) => bot.name === 'Frontend-3D')
+  assert.ok(fe)
+  assert.equal(fe?.activeWorkers.length, 1)
+  assert.equal(fe?.activeWorkers[0].kind, 'worker')
+  assert.ok(!fe?.activeWorkers.some((worker) => worker.kind === 'session'))
+})
+
+test('sessão viva sem Item aparece em execução, muda liveState e entra nos KPIs', () => {
+  const live = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'custos-3d', id: 'bot-cost', name: 'Custos-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-cost',
+        bot: 'Custos-3D',
+        hostId: 'local',
+        branch: 'custos/lote',
+        displayName: 'custos/lote',
+        status: 'working',
+        workspaceStatus: 'in-progress',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'Custos-3D': [{ id: 'chat-1', title: 'Analisando custos do lote', lastActivityAt: NOW - 1_000 }]
+    }
+  })
+  const bot = live.bots[0]
+  assert.equal(bot.liveState, 'working')
+  assert.equal(bot.activeWorkers.length, 1)
+  const session = bot.activeWorkers[0]
+  assert.equal(session.kind, 'session')
+  assert.equal(session.chatId, 'chat-1')
+  assert.equal(session.title, 'Analisando custos do lote')
+  assert.equal(session.host, 'Local')
+  assert.equal(session.state, 'working')
+  assert.equal(session.workspaceId, 'wt-cost')
+  assert.equal(live.summary.inProgress, 1)
+  assert.equal(live.summary.activeWorkersLocal, 1)
+})
+
+test('needs-you continua prioritário, mas a sessão viva segue visível no card', () => {
+  const live = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'custos-3d', id: 'bot-cost', name: 'Custos-3D', agent: 'antigravity' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Custos-3D': [
+        item({ number: 40, title: 'Decidir fornecedor', status: 'needs-you', question: 'Qual?' })
+      ]
+    },
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-cost',
+        bot: 'Custos-3D',
+        hostId: 'notebook',
+        displayName: 'custos/sessao',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'antigravity' }]
+      }
+    ],
+    workerShows: {},
+    botChats: { 'Custos-3D': [{ id: 'chat-2', title: 'Conversa aberta', lastActivityAt: NOW }] }
+  })
+  const bot = live.bots[0]
+  assert.equal(bot.liveState, 'needs-you')
+  assert.equal(bot.activeWorkers[0].kind, 'session')
+  assert.equal(bot.activeWorkers[0].host, 'SSH')
+  assert.equal(bot.activeWorkers[0].agent, 'antigravity')
+})
+
+test('riqueza de entrada sem chat ainda cria sessão com título de fallback', () => {
+  const live = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'repo-xeon', id: 'bot-repo', name: 'Repo-Xeon', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-repo',
+        bot: 'Repo-Xeon',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const session = live.bots[0].activeWorkers[0]
+  assert.equal(session.kind, 'session')
+  assert.equal(session.title, 'Repo-Xeon · Home')
+})
+
+test('deriveStage para Team lead com PR e título de release', () => {
+  const status = 'waiting' as const
+  const stage = deriveStage(
+    item({
+      number: 13,
+      title: 'Release e deploy da loja',
+      status: 'waiting',
+      links: [{ kind: 'pr', ref: 'https://example.com/pr/1' }],
+      assignee: { kind: 'bot', botId: 'bot-lead', name: 'Team lead-3D' }
+    }),
+    status
+  )
+  assert.equal(stage, 'release')
+})
+
+test('bug: Home inativa com workspaceStatus in-progress não vira execução viva', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-home',
+        bot: 'Orca-Dev',
+        botHome: true,
+        hostId: 'local',
+        status: 'inactive',
+        workspaceStatus: 'in-progress',
+        agents: [{ state: 'done', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const bot = snap.bots[0]
+  assert.equal(bot.liveState, 'idle')
+  assert.equal(bot.activeWorkers.length, 0)
+  assert.equal(snap.summary.activeWorkersLocal, 0)
+  assert.equal(snap.summary.inProgress, 0)
+})
+
+test('bug: worktree em status permission é considerado vivo e a execução fica waiting', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      { dispatchId: 'ctx_perm', taskId: 'task-perm', state: 'working', workspace: 'wt-perm', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-perm',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        status: 'permission',
+        lastOutputAt: NOW - 200_000,
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            interrupted: true,
+            toolName: 'bash',
+            toolInput: 'x'.repeat(200)
+          }
+        ]
+      }
+    ],
+    workerShows: {
+      ctx_perm: { dispatchId: 'ctx_perm', requiresAction: true, attentionCategories: ['permission'] }
+    }
+  })
+  const worker = snap.bots[0].activeWorkers[0]
+  assert.equal(worker.state, 'waiting')
+  assert.equal(worker.permissionBlocked, true)
+  assert.equal(worker.interrupted, true)
+  assert.deepEqual(worker.attentionCategories, ['permission'])
+  assert.equal(worker.toolName, 'bash')
+  assert.ok((worker.toolInput ?? '').length <= 120)
+  assert.equal(worker.lastOutputAtMs, NOW - 200_000)
+})
+
+test('subagentes aninhados viram children (até 6) com tool e estado', () => {
+  const children = Array.from({ length: 8 }, (_, index) => ({
+    state: 'working',
+    agentType: 'opencode',
+    taskTitle: `Sub ${index}`,
+    toolName: 'grep',
+    startedAt: NOW - index * 1000
+  }))
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      { dispatchId: 'ctx_child', taskId: 'task-child', state: 'working', workspace: 'wt-child', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-child',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode', children }]
+      }
+    ],
+    workerShows: {}
+  })
+  const worker = snap.bots[0].activeWorkers[0]
+  assert.equal(worker.children?.length, 6)
+  assert.equal(worker.children?.[0].name, 'Sub 0')
+  assert.equal(worker.children?.[0].toolName, 'grep')
+})
+
+test('item expõe description, doneMeans, snooze, assignee e issue', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend-3D': [
+        item({
+          number: 50,
+          title: 'Item rico',
+          status: 'needs-you',
+          description: 'Descreve o trabalho em detalhe.',
+          doneMeans: 'Entregue com testes verdes.',
+          snoozedUntil: NOW + 60_000,
+          assignee: { kind: 'bot', botId: 'bot-aud', name: 'Auditor-3D' },
+          links: [{ kind: 'issue', url: 'https://github.com/acme/repo/issues/7' }]
+        })
+      ]
+    },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  const rich = snap.items.find((entry) => entry.number === 50)
+  assert.ok(rich)
+  assert.equal(rich?.description, 'Descreve o trabalho em detalhe.')
+  assert.equal(rich?.doneMeans, 'Entregue com testes verdes.')
+  assert.equal(rich?.snoozedUntilMs, NOW + 60_000)
+  assert.equal(rich?.assigneeBotName, 'Auditor-3D')
+  assert.equal(rich?.linkedIssueUrl, 'https://github.com/acme/repo/issues/7')
+})
+
+test('assignee igual ao dono do bot não é exposto como assigneeBotName', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend-3D': [
+        item({
+          number: 51,
+          title: 'Sem assignee extra',
+          status: 'in-progress',
+          assignee: { kind: 'bot', botId: 'bot-fe', name: 'Frontend-3D' }
+        })
+      ]
+    },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  assert.equal(snap.items.find((entry) => entry.number === 51)?.assigneeBotName, undefined)
+})
+
+test('bot expõe paused e linked vindos do bot list', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [
+      { id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode', paused: true, linked: ['GitHub', 'Linear'] }
+    ],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  assert.equal(snap.bots[0].paused, true)
+  assert.deepEqual(snap.bots[0].linked, ['GitHub', 'Linear'])
+})
+
+test('modelLabelFor extrai provider/model dinamicamente', () => {
+  assert.equal(modelLabelFor('opencode/opencode-go/deepseek-v4.1-flash'), 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(modelLabelFor('opencode/opencode/claude-sonnet'), 'OpenCode · claude-sonnet')
+  assert.equal(modelLabelFor('opencode'), 'OpenCode Go · DeepSeek V4.1 Flash')
+  assert.equal(modelLabelFor('antigravity'), 'Antigravity · Gemini')
+})
+
+// --- hostId canônico propagado (Host API 1.11) -----------------------------------------
+
+test('BotNode.hostId é propagado a partir do BotMeta', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'fabrica3d', id: 'bot-lead', name: 'Team lead-3D', agent: 'antigravity' })],
+    botMeta: [{ id: 'bot-lead', name: 'Team lead-3D', agent: 'antigravity', hostId: 'runtime:abc' }],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  assert.equal(snap.bots[0].hostId, 'runtime:abc')
+})
+
+test('WorkerExecution usa hostId runtime:<envId>, rótulo SSH e o KPI SSH', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots,
+    botMeta: [],
+    itemsByBotName,
+    workers: [
+      {
+        dispatchId: 'ctx_remote',
+        taskId: 'task-remote',
+        state: 'ready',
+        agent: 'opencode',
+        workspace: 'wt-remote',
+        host: 'local',
+        hostId: 'runtime:abc'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-remote',
+        bot: 'Frontend-3D',
+        hostId: 'runtime:abc',
+        hostLabel: 'Xeon',
+        displayName: 'feat/remoto',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const fe = snap.bots.find((bot) => bot.name === 'Frontend-3D')
+  const worker = fe?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_remote')
+  assert.equal(worker?.host, 'SSH')
+  assert.equal(worker?.hostKind, 'ssh')
+  assert.equal(worker?.hostId, 'runtime:abc')
+  assert.equal(snap.summary.activeWorkersSsh, 1)
+})
+
+test('remoto sem remoteHostId omite hostId (nunca usa local) e mantém rótulo SSH com detalhe', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots,
+    botMeta: [],
+    itemsByBotName,
+    workers: [
+      {
+        dispatchId: 'ctx_remote',
+        taskId: 'task-remote',
+        state: 'ready',
+        agent: 'opencode',
+        workspace: 'wt-remote',
+        host: 'local',
+        hostId: ''
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-remote',
+        bot: 'Frontend-3D',
+        hostId: '',
+        hostLabel: 'Xeon',
+        displayName: 'feat/remoto',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const fe = snap.bots.find((bot) => bot.name === 'Frontend-3D')
+  const worker = fe?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_remote')
+  assert.equal(worker?.host, 'SSH')
+  assert.equal(worker?.hostDetail, 'Xeon')
+  assert.ok(!('hostId' in (worker ?? {})), 'hostId vazio é omitido')
+  assert.equal(snap.summary.activeWorkersSsh, 1)
+})
+
+// --- PR estruturado (bug `PR [object Object]`) -----------------------------------------
+
+function snapshotForItems(rawItems: RawItem[]): ReturnType<typeof buildSnapshot> {
+  return buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: { 'Frontend-3D': rawItems },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+}
+
+test('PR como objeto completo vira campos escalares, sem [object Object]', () => {
+  const raw = item({
+    number: 60,
+    title: 'Host API bot.open',
+    status: 'waiting',
+    links: [
+      {
+        kind: 'pr',
+        pr: {
+          shown: true,
+          ref: 'stablyai/orca#67413',
+          number: 67413,
+          url: 'https://github.com/stablyai/orca/pull/67413',
+          state: 'open',
+          checks: 'pending',
+          review: null,
+          title: 'feat(plugins): host API 1.11',
+          worktreeId: 'wt-pr'
+        }
+      }
+    ]
+  })
+  const snap = snapshotForItems([raw])
+  const entry = snap.items.find((candidate) => candidate.number === 60)
+  assert.ok(entry)
+  assert.equal(entry?.linkedPrUrl, 'https://github.com/stablyai/orca/pull/67413')
+  assert.equal(entry?.linkedPrNumber, 67413)
+  assert.equal(entry?.linkedPrState, 'open')
+  assert.equal(entry?.linkedPrChecks, 'pending')
+  assert.equal(entry?.linkedPrRef, 'stablyai/orca#67413')
+  assert.ok(!JSON.stringify(entry).includes('[object Object]'))
+  assert.equal(entry?.currentStage, 'auditor')
+  assert.equal(prLabelForItem(entry), 'PR #67413 · Aberto')
+})
+
+test('PR como string URL extrai URL e número de /pull/', () => {
+  const info = extractPrInfo(
+    item({
+      number: 61,
+      title: 'PR string',
+      status: 'waiting',
+      links: [{ kind: 'pr', pr: 'https://github.com/stablyai/orca/pull/67414', state: 'merged' }]
+    })
+  )
+  assert.deepEqual(info, {
+    url: 'https://github.com/stablyai/orca/pull/67414',
+    number: 67414,
+    state: 'merged'
+  })
+  const entry = snapshotForItems([
+    item({
+      number: 61,
+      title: 'PR string',
+      status: 'waiting',
+      links: [{ kind: 'pr', pr: 'https://github.com/stablyai/orca/pull/67414', state: 'merged' }]
+    })
+  ]).items[0]
+  assert.equal(entry.linkedPrUrl, 'https://github.com/stablyai/orca/pull/67414')
+  assert.equal(entry.linkedPrNumber, 67414)
+  assert.equal(entry.linkedPrState, 'merged')
+  assert.equal(prLabelForItem(entry), 'PR #67414 · Mergeado')
+})
+
+test('PR objeto parcial monta URL e número a partir de owner/repo#n', () => {
+  const info = extractPrInfo(
+    item({
+      number: 62,
+      title: 'PR parcial',
+      status: 'waiting',
+      links: [{ kind: 'pr', pr: { ref: 'acme/repo#7' } }]
+    })
+  )
+  assert.deepEqual(info, {
+    url: 'https://github.com/acme/repo/pull/7',
+    number: 7,
+    ref: 'acme/repo#7'
+  })
+})
+
+test('PR objeto vazio ou nulo não vaza campos e não quebra o item', () => {
+  const empty = snapshotForItems([
+    item({ number: 63, title: 'PR vazio', status: 'waiting', links: [{ kind: 'pr', pr: {} }] })
+  ]).items[0]
+  assert.equal(empty.linkedPrUrl, undefined)
+  assert.equal(empty.linkedPrNumber, undefined)
+  assert.ok(!JSON.stringify(empty).includes('[object Object]'))
+
+  const nullPr = snapshotForItems([
+    item({ number: 64, title: 'PR nulo', status: 'waiting', links: [{ kind: 'pr', pr: null }] })
+  ]).items[0]
+  assert.equal(nullPr.linkedPrUrl, undefined)
+  assert.equal(prLabelForItem(nullPr), '')
+})
+
+test('fallback legado kind=pr com ref URL continua extraindo PR', () => {
+  const info = extractPrInfo(
+    item({
+      number: 65,
+      title: 'PR legado',
+      status: 'waiting',
+      links: [{ kind: 'pr', ref: 'https://github.com/acme/repo/pull/9', state: 'open' }]
+    })
+  )
+  assert.deepEqual(info, {
+    url: 'https://github.com/acme/repo/pull/9',
+    number: 9,
+    state: 'open',
+    ref: 'https://github.com/acme/repo/pull/9'
+  })
+})
+
+test('formatPrLabel e prStateLabel traduzem estados e sobrevivem a entrada vazia', () => {
+  assert.equal(prStateLabel('open'), 'Aberto')
+  assert.equal(prStateLabel('OPEN'), 'Aberto')
+  assert.equal(prStateLabel('merged'), 'Mergeado')
+  assert.equal(prStateLabel('closed'), 'Fechado')
+  assert.equal(prStateLabel('draft'), 'Rascunho')
+  assert.equal(prStateLabel(undefined), '')
+  assert.equal(prStateLabel('unknown-state'), 'unknown-state')
+  assert.equal(formatPrLabel(undefined), '')
+  assert.equal(formatPrLabel({ prNumber: 12, state: 'closed' }), 'PR #12 · Fechado')
+  assert.equal(formatPrLabel({ ref: 'acme/repo#7' }), 'PR #7')
+  assert.equal(formatPrLabel({}), 'PR')
+  assert.equal(prStateTone('open'), 'open')
+  assert.equal(prStateTone('merged'), 'merged')
+  assert.equal(prStateTone('closed'), 'closed')
+  assert.equal(prStateTone(null), 'neutral')
+})
+
+test('isRedundantNextStep deduplica waitText e nextStepLabel próximos', () => {
+  assert.equal(isRedundantNextStep('CI do PR #65647', 'Aguardando CI do PR #65647'), true)
+  assert.equal(isRedundantNextStep('Aguardando CI', 'aguardando  ci'), true)
+  assert.equal(isRedundantNextStep('aguardando revisão do CodeRabbit', 'Aguardando revisão do CodeRabbit.'), true)
+  assert.equal(isRedundantNextStep('CI do PR #1', 'Aguardando revisão humana'), false)
+  assert.equal(isRedundantNextStep(undefined, 'Aguardando revisão humana'), false)
+  assert.equal(isRedundantNextStep('', ''), false)
+})
+
+test('stageShortLabel e stageLongLabel mapeiam os quatro estágios e o human gate', () => {
+  assert.equal(stageShortLabel('autor'), '1·AUT')
+  assert.equal(stageShortLabel('spec'), '1·AUT')
+  assert.equal(stageShortLabel('auditor'), '2·AUD')
+  assert.equal(stageShortLabel('repo-xeon'), '3·REP')
+  assert.equal(stageShortLabel('release'), '4·REL')
+  assert.equal(stageShortLabel('human-gate'), 'GATE')
+  assert.equal(stageLongLabel('autor'), '1·Autor')
+  assert.equal(stageLongLabel('auditor'), '2·Auditor-3D')
+  assert.equal(stageLongLabel('repo-xeon'), '3·Repo-Xeon')
+  assert.equal(stageLongLabel('release'), '4·Release')
+  assert.equal(stageLongLabel('human-gate'), 'Human Gate')
+})
+
+test('taskStatusLabel e workerStateLabel têm rótulos semânticos em pt-BR', () => {
+  assert.equal(taskStatusLabel('needs-you'), 'Needs you')
+  assert.equal(taskStatusLabel('in-progress'), 'Em execução')
+  assert.equal(taskStatusLabel('reviewing'), 'Revisando')
+  assert.equal(taskStatusLabel('waiting'), 'Aguardando')
+  assert.equal(taskStatusLabel('planned'), 'Planejado')
+  assert.equal(taskStatusLabel('done'), 'Concluído')
+  assert.equal(taskStatusLabel('blocked'), 'Bloqueado')
+  assert.equal(workerStateLabel('succeeded'), 'Concluído')
+  assert.equal(workerStateLabel('completed'), 'Concluído')
+  assert.equal(workerStateLabel('failed'), 'Falhou')
+  assert.equal(workerStateLabel('working'), 'Executando')
+  assert.equal(workerStateLabel('waiting'), 'Aguardando')
+  assert.equal(workerStateLabel(undefined), '—')
+  assert.equal(workerStateTone('succeeded'), 'done')
+  assert.equal(workerStateTone('failed'), 'error')
+  assert.equal(workerStateTone('working'), 'work')
+  assert.equal(workerStateTone('waiting'), 'wait')
+  assert.equal(workerStateTone('x'), 'idle')
+})
+
+// --- Classificação distinta de atenção: permissão vs crédito vs erro --------------------
+
+test('classifyWorkerAttention distingue permissão, crédito e erro com resumo curto', () => {
+  const permission = classifyWorkerAttention({ attentionCategories: ['permission'] })
+  assert.equal(permission.kind, 'permission')
+  assert.equal(permission.label, '🔐 Permissão')
+
+  const blocked = classifyWorkerAttention({ permissionBlocked: true, interrupted: true })
+  assert.equal(blocked.kind, 'permission')
+
+  const credit = classifyWorkerAttention({
+    state: 'failed',
+    reason: 'Insufficient credits for model deepseek-v4.1'
+  })
+  assert.equal(credit.kind, 'credit')
+  assert.equal(credit.label, '💳 Sem crédito')
+  assert.match(credit.summary ?? '', /Insufficient credits/)
+
+  const creditLastMessage = classifyWorkerAttention({
+    state: 'waiting',
+    lastMessage: '402 payment required na API do provedor'
+  })
+  assert.equal(creditLastMessage.kind, 'credit')
+
+  const quota = classifyWorkerAttention({ attentionCategories: ['quota_exceeded'] })
+  assert.equal(quota.kind, 'credit')
+
+  const error = classifyWorkerAttention({ state: 'failed', reason: 'Processo encerrado por OOM' })
+  assert.equal(error.kind, 'error')
+  assert.equal(error.label, '⚠ Erro')
+  assert.match(error.summary ?? '', /OOM/)
+
+  const stopped = classifyWorkerAttention({ state: 'stopped', reason: 'timeout no CI' })
+  assert.equal(stopped.kind, 'error')
+
+  const evicted = classifyWorkerAttention({ reason: 'worker evicted by host' })
+  assert.equal(evicted.kind, 'error')
+
+  assert.equal(classifyWorkerAttention({ state: 'working' }).kind, 'ok')
+  assert.equal(classifyWorkerAttention(null).label, '')
+})
+
+test('summarizeReason normaliza espaços e corta motivos longos', () => {
+  assert.equal(summarizeReason('  falha\n\n  no   deploy  '), 'falha no deploy')
+  assert.equal(summarizeReason(undefined), '')
+  assert.ok(summarizeReason('x'.repeat(200)).length <= 140)
+})
+
+test('resolveHostDisplay gera Local/SSH e preserva o nome real do ambiente', () => {
+  assert.deepEqual(resolveHostDisplay({ host: 'local', hostId: 'local' }), {
+    host: 'Local',
+    hostKind: 'local'
+  })
+  const ssh = resolveHostDisplay({
+    host: 'local',
+    hostId: 'runtime:homelab',
+    hostLabel: 'SSH',
+    hostDetail: 'homelab-backend-tailscale'
+  })
+  assert.equal(ssh.host, 'SSH')
+  assert.equal(ssh.hostKind, 'ssh')
+  assert.equal(ssh.hostDetail, 'homelab-backend-tailscale')
+  assert.equal(resolveHostDisplay({ hostId: 'notebook' }).host, 'SSH')
+})
+
+// --- Grafo vertical ramificado (Opção 2) ------------------------------------------------
+
+const timelineBots = [
+  record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })
+]
+
+function timelineSnapshot(): ReturnType<typeof buildSnapshot> {
+  return buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: timelineBots,
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend-3D': [
+        item({
+          number: 70,
+          title: 'Grafo ramificado',
+          status: 'in-progress',
+          createdAt: NOW - 50_000,
+          links: [
+            {
+              kind: 'dispatch',
+              ref: 'ctx_new',
+              state: 'failed',
+              reason: 'insufficient credits',
+              startedAt: NOW - 1_000,
+              settledAt: NOW - 500
+            },
+            {
+              kind: 'dispatch',
+              ref: 'ctx_old',
+              state: 'completed',
+              startedAt: NOW - 30_000,
+              settledAt: NOW - 20_000
+            },
+            {
+              kind: 'pr',
+              pr: {
+                number: 777,
+                ref: 'acme/repo#777',
+                state: 'open',
+                checks: 'pending',
+                worktreeId: 'wt-pr::/home/athos/src/host-api-bot-open'
+              }
+            }
+          ]
+        })
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_old',
+        taskId: 'task-old',
+        state: 'completed',
+        agent: 'opencode',
+        workspace: 'wt-old',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-old',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        displayName: 'feat/old',
+        branch: 'feat/old',
+        agents: []
+      }
+    ],
+    workerShows: {}
+  })
+}
+
+test('timelineNodes: dono primeiro e workers em ordem cronológica', () => {
+  const snap = timelineSnapshot()
+  const entry = snap.items.find((candidate) => candidate.number === 70)
+  assert.ok(entry)
+  const nodes = entry?.timelineNodes ?? []
+  assert.ok(nodes.length >= 5)
+  assert.equal(nodes[0].kind, 'owner')
+  assert.equal(nodes[0].title, 'Frontend-3D · OpenCode Go')
+  assert.equal(nodes[0].badge, '2·AUD')
+  assert.equal(nodes[0].timestampMs, NOW - 50_000)
+  const workerIds = nodes.filter((node) => node.kind === 'worker').map((node) => node.dispatchId)
+  assert.deepEqual(workerIds, ['ctx_old', 'ctx_new'])
+  assert.equal(entry?.createdAtMs, NOW - 50_000)
+})
+
+test('timelineNodes: workspace recuperado de worker encerrado e host Local', () => {
+  const entry = timelineSnapshot().items.find((candidate) => candidate.number === 70)
+  const old = entry?.timelineNodes?.find((node) => node.dispatchId === 'ctx_old')
+  assert.equal(old?.workspaceId, 'wt-old')
+  assert.equal(old?.workspaceLabel, 'feat/old')
+  assert.equal(old?.worktreeBranch, 'feat/old')
+  assert.equal(old?.host, 'Local')
+  assert.equal(old?.hostDetail, undefined)
+  assert.equal(old?.badge, 'Concluído')
+  assert.equal(entry?.linkedWorkspaceId, 'wt-old')
+  assert.equal(entry?.linkedWorkspaceLabel, 'feat/old')
+  assert.equal(entry?.linkedWorkspaceHostId, 'local')
+})
+
+test('timelineNodes: ramo tracejado de falha diferencia 💳 Sem crédito de ⚠ Erro', () => {
+  const entry = timelineSnapshot().items.find((candidate) => candidate.number === 70)
+  const failure = entry?.timelineNodes?.find((node) => node.kind === 'failure-branch')
+  assert.ok(failure)
+  assert.equal(failure?.title, '💳 Sem crédito')
+  assert.equal(failure?.dispatchId, 'ctx_new')
+  assert.match(failure?.subtitle ?? '', /insufficient credits/)
+  assert.equal(failure?.badge, 'Crédito')
+  assert.ok(
+    (entry?.timelineNodes ?? []).indexOf(failure!) >
+      (entry?.timelineNodes ?? []).findIndex((node) => node.dispatchId === 'ctx_new'),
+    'ramo de falha vem logo após o worker que falhou'
+  )
+
+  const errorEntry = snapshotForItems([
+    item({
+      number: 72,
+      title: 'Falha genérica',
+      status: 'in-progress',
+      links: [
+        { kind: 'dispatch', ref: 'ctx_err', state: 'failed', reason: 'OOM', startedAt: NOW - 1 }
+      ]
+    })
+  ]).items[0]
+  const errorBranch = errorEntry.timelineNodes?.find((node) => node.kind === 'failure-branch')
+  assert.equal(errorBranch?.title, '⚠ Erro')
+  assert.equal(errorBranch?.badge, 'Falha')
+
+  const permEntry = snapshotForItems([
+    item({
+      number: 73,
+      title: 'Permissão',
+      status: 'in-progress',
+      links: [
+        {
+          kind: 'dispatch',
+          ref: 'ctx_perm2',
+          state: 'stopped',
+          reason: 'permission denied ao rodar comando',
+          startedAt: NOW - 1
+        }
+      ]
+    })
+  ]).items[0]
+  const permBranch = permEntry.timelineNodes?.find((node) => node.kind === 'failure-branch')
+  assert.equal(permBranch?.title, '🔐 Permissão')
+})
+
+test('timelineNodes: nó final de PR com link e de estágio sem PR', () => {
+  const entry = timelineSnapshot().items.find((candidate) => candidate.number === 70)
+  const prNode = entry?.timelineNodes?.find((node) => node.kind === 'pr')
+  assert.equal(prNode?.title, 'PR #777 · Aberto')
+  assert.equal(prNode?.badge, 'PR ↗')
+  assert.equal(prNode?.prUrl, 'https://github.com/acme/repo/pull/777')
+
+  const staged = snapshotForItems([
+    item({
+      number: 74,
+      title: 'Auditar envelope',
+      status: 'in-progress',
+      assignee: { kind: 'bot', botId: 'bot-aud', name: 'Auditor-3D' },
+      links: []
+    })
+  ]).items.find((candidate) => candidate.number === 74)
+  const stageNode = staged?.timelineNodes?.find((node) => node.kind === 'stage')
+  assert.equal(stageNode?.kind, 'stage')
+  assert.equal(stageNode?.title, '2·Auditor-3D')
+  assert.equal(stageNode?.badge, '2·AUD')
+})
+
+test('workspace recuperado via links[].pr.worktreeId mesmo sem worker ativo', () => {
+  const entry = snapshotForItems([
+    item({
+      number: 71,
+      title: 'Workspace recuperado do PR',
+      status: 'waiting',
+      links: [
+        {
+          kind: 'pr',
+          pr: {
+            number: 970,
+            ref: 'acme/repo#970',
+            state: 'open',
+            worktreeId: '970e50cd-abc::/home/athos/src/host-api-bot-open'
+          }
+        }
+      ]
+    })
+  ]).items[0]
+  assert.equal(entry.linkedWorkspaceId, '970e50cd-abc')
+  assert.equal(entry.linkedWorkspaceLabel, 'host-api-bot-open')
+  const workerNode = entry.timelineNodes?.find((node) => node.kind === 'worker')
+  assert.equal(workerNode, undefined)
+})
+
+test('buildItemTimeline devolve nós e workspace mais recente sem depender do snapshot', () => {
+  const timeline = buildItemTimeline({
+    item: item({
+      number: 75,
+      title: 'Direto',
+      status: 'in-progress',
+      createdAt: NOW - 10,
+      links: [{ kind: 'dispatch', ref: 'ctx_x', state: 'working', startedAt: NOW - 5 }]
+    }),
+    status: 'in-progress',
+    stage: 'autor',
+    nextStepLabel: 'Worker ctx_x executando',
+    ownerBotName: 'Frontend-3D',
+    ownerEngine: 'opencode',
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  assert.equal(timeline.nodes[0].kind, 'owner')
+  assert.equal(timeline.nodes[1].kind, 'worker')
+  assert.equal(timeline.linkedWorkspaceId, undefined)
+})

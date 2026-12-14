@@ -1,0 +1,256 @@
+// Ações de navegação dos painéis (Fase 2): abrir Home/chat de bot e ir para um workspace.
+// Recebem um subconjunto da Host API para poderem ser testadas com mocks, sem Orca real.
+// Alinhadas à Host API 1.11: `bot.open({ botId, hostId? })` e `workspace.open({ workspaceId, hostId? })`.
+import type { OpenActionResult, OpenBotInput, OpenWorkspaceInput } from '../types'
+
+/** Parte da Host API usada aqui (worker: `orca.host`). */
+export interface OpenHost {
+  has(method: string): boolean
+  call(method: string, params?: unknown): Promise<unknown>
+}
+
+interface WorkspaceRow {
+  id?: string
+  name?: string
+  path?: string
+  branch?: string | null
+  hostId?: string | null
+}
+
+/** `hostId` que o Orca usa para o próprio computador. */
+const LOCAL_HOST_ID = 'local'
+
+function quote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`
+}
+
+function botFallback(input: OpenBotInput): string {
+  const bot = quote(input.botName)
+  return input.chatId
+    ? `orca bot chats open ${quote(input.chatId)} --bot ${bot}`
+    : `orca bot chats --bot ${bot}`
+}
+
+function workspaceFallback(input: OpenWorkspaceInput): string {
+  const selector = input.identityKey
+    ? `identity:${input.identityKey}`
+    : /^(id:|folder:|identity:)/i.test(input.workspaceId)
+      ? input.workspaceId
+      : `id:${input.workspaceId}`
+  return `orca worktree activate --worktree ${quote(selector)}`
+}
+
+/** Monta `{ hostId }` só quando há um id real, para não enviar `hostId: undefined` ao Host. */
+function hostIdParam(hostId: string | null | undefined): { hostId?: string } {
+  const trimmed = (hostId ?? '').trim()
+  return trimmed ? { hostId: trimmed } : {}
+}
+
+/** Lê o `code` de um erro da Host API (`Error` com `.code`, objeto ou string). */
+function errorCode(error: unknown): string | null {
+  if (!error) return null
+  if (typeof error === 'string') return error
+  if (typeof error === 'object') {
+    const value = error as { code?: unknown; reason?: unknown }
+    if (typeof value.code === 'string') return value.code
+    if (typeof value.reason === 'string') return value.reason
+  }
+  return null
+}
+
+/**
+ * Erros do Host da Host API 1.11: `host_not_found`, `action_unavailable` e ausência de
+ * workspace mapeiam para `unavailable`; o resto (`workspace_not_found`, `bot_not_found`,
+ * `ambiguous_bot`, `action_failed`, desconhecido) mapeia para `action_failed`.
+ * Sem código reconhecível, mantém o `fallback` histórico do plugin.
+ */
+function failureReason(error: unknown, fallback: string): string {
+  const code = errorCode(error)
+  if (!code) return fallback
+  if (code === 'unavailable' || code === 'host_not_found' || code === 'action_unavailable') {
+    return 'unavailable'
+  }
+  return 'action_failed'
+}
+
+export type OpenLogFn = (line: string) => void
+
+function errorMessage(error: unknown): string {
+  if (!error) return ''
+  if (typeof error === 'string') return error
+  if (error instanceof Error) return error.message
+  if (typeof error === 'object' && 'message' in error) {
+    const message = (error as { message?: unknown }).message
+    if (typeof message === 'string') return message
+  }
+  return ''
+}
+
+/** Registra uma falha da Host API com método, identificadores, código e mensagem. */
+function logFailure(
+  log: OpenLogFn | undefined,
+  method: string,
+  ids: Record<string, string | null | undefined>,
+  error: unknown
+): void {
+  if (!log) return
+  const pairs = Object.entries(ids)
+    .filter(([, value]) => value != null && value !== '')
+    .map(([key, value]) => `${key}=${value}`)
+  const code = errorCode(error) ?? 'sem-codigo'
+  const message = errorMessage(error)
+  const detail = [
+    `Host API ${method} falhou`,
+    pairs.length > 0 ? pairs.join(' ') : null,
+    `code=${code}`,
+    message ? `msg=${message}` : null
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  log(detail)
+}
+
+async function listWorkspaces(host: OpenHost): Promise<WorkspaceRow[]> {
+  if (!host.has('workspace.list')) return []
+  try {
+    const result = (await host.call('workspace.list', { includeStatus: false })) as {
+      workspaces?: WorkspaceRow[]
+    } | null
+    return result?.workspaces ?? []
+  } catch {
+    return []
+  }
+}
+
+function matchesBotWorkspace(row: WorkspaceRow, input: OpenBotInput): boolean {
+  if (input.hostId && row.hostId && row.hostId !== input.hostId) return false
+  const name = (input.botName ?? '').trim().toLowerCase()
+  const folder = (input.folder ?? '').trim().toLowerCase()
+  const rowName = (row.name ?? '').trim().toLowerCase()
+  const path = (row.path ?? '').trim().toLowerCase().replace(/\\/g, '/')
+  if (name && rowName === name) return true
+  if (folder && path.endsWith(`/bots/${folder}`)) return true
+  return false
+}
+
+function matchesWorkspace(row: WorkspaceRow, input: OpenWorkspaceInput): boolean {
+  if (input.hostId && row.hostId && row.hostId !== input.hostId) return false
+  const id = (row.id ?? '').trim()
+  const workspaceId = (input.workspaceId ?? '').trim()
+  const identityKey = (input.identityKey ?? '').trim()
+  if (workspaceId && id === workspaceId) return true
+  if (identityKey && id === identityKey) return true
+  if (identityKey && workspaceId && (id.endsWith(identityKey) || identityKey.endsWith(id))) return true
+  if (input.branch && (row.branch ?? '') === input.branch) {
+    if (!input.host || !row.hostId || row.hostId === input.host) return true
+  }
+  return false
+}
+
+async function openWorkspaceRow(
+  host: OpenHost,
+  workspaceId: string,
+  hostId?: string | null
+): Promise<OpenActionResult> {
+  await host.call('workspace.open', { workspaceId, ...hostIdParam(hostId) })
+  return { ok: true, opened: 'workspace', workspaceId }
+}
+
+/** Abre o Home/chat do bot; cai num fallback claro quando ele só existe no servidor pareado. */
+export async function openBot(
+  host: OpenHost,
+  input: OpenBotInput,
+  log?: OpenLogFn
+): Promise<OpenActionResult> {
+  const hostId = input.hostId ?? null
+  const rows = await listWorkspaces(host)
+  const row = rows.find((candidate) => matchesBotWorkspace(candidate, input))
+  if (row?.id && host.has('workspace.open')) {
+    try {
+      return await openWorkspaceRow(host, row.id, row.hostId ?? hostId)
+    } catch (error) {
+      logFailure(log, 'workspace.open', { botId: input.botId, workspaceId: row.id, hostId: row.hostId ?? hostId }, error)
+      // segue para `bot.open` (Host API 1.11) e, se preciso, para o fallback do CLI
+    }
+  }
+
+  if (host.has('bot.open')) {
+    try {
+      await host.call('bot.open', { botId: input.botId, ...hostIdParam(hostId) })
+      return { ok: true, opened: 'bot' }
+    } catch (error) {
+      logFailure(log, 'bot.open', { botId: input.botId, hostId }, error)
+      return {
+        ok: false,
+        reason: failureReason(error, 'paired_bot_not_openable_yet'),
+        fallbackCommand: botFallback(input),
+        message: `O bot ${input.botName} não abriu pelo painel; use o comando abaixo.`
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    reason: 'paired_bot_not_openable_yet',
+    fallbackCommand: botFallback(input),
+    message: `O bot ${input.botName} ainda não abre pelo painel; use o comando abaixo.`
+  }
+}
+
+/** Abre o workspace no Orca; devolve fallback amigável quando ele só existe no host pareado. */
+export async function openWorkspace(
+  host: OpenHost,
+  input: OpenWorkspaceInput,
+  log?: OpenLogFn
+): Promise<OpenActionResult> {
+  const hostId = input.hostId ?? null
+  const canOpen = host.has('workspace.open') || host.has('bot.open')
+  if (!canOpen) {
+    return {
+      ok: false,
+      reason: 'paired_workspace_not_openable_yet',
+      fallbackCommand: workspaceFallback(input),
+      message: 'Este Orca não expõe abrir workspace pelo painel; use o comando abaixo.'
+    }
+  }
+
+  const rows = await listWorkspaces(host)
+  const row = rows.find((candidate) => matchesWorkspace(candidate, input))
+  if (row?.id) {
+    try {
+      return await openWorkspaceRow(host, row.id, row.hostId ?? hostId)
+    } catch (error) {
+      logFailure(log, 'workspace.open', { workspaceId: row.id, hostId: row.hostId ?? hostId }, error)
+      return {
+        ok: false,
+        reason: failureReason(error, 'workspace_open_failed'),
+        fallbackCommand: workspaceFallback(input),
+        message: 'Não foi possível abrir o workspace agora; use o comando abaixo.'
+      }
+    }
+  }
+
+  // Workspace remoto/pareado ausente de `workspace.list`: tenta abrir pelo `hostId`
+  // (Host API 1.11) antes de cair no fallback do CLI.
+  const isPairedRemote = Boolean(hostId) && hostId !== LOCAL_HOST_ID
+  if (isPairedRemote) {
+    try {
+      return await openWorkspaceRow(host, input.workspaceId, hostId)
+    } catch (error) {
+      logFailure(log, 'workspace.open', { workspaceId: input.workspaceId, hostId }, error)
+      return {
+        ok: false,
+        reason: failureReason(error, 'paired_workspace_not_openable_yet'),
+        fallbackCommand: workspaceFallback(input),
+        message: 'O workspace está no host pareado e não abriu aqui; use o comando abaixo.'
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    reason: 'paired_workspace_not_openable_yet',
+    fallbackCommand: workspaceFallback(input),
+    message: 'O workspace está no host pareado e não abriu aqui; use o comando abaixo.'
+  }
+}

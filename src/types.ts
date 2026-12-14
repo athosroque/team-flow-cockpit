@@ -1,0 +1,441 @@
+// Contratos do snapshot que o worker agrega e envia aos painéis.
+// Tudo aqui é JSON puro: nenhuma instância de classe, nenhum Date, nenhuma função.
+
+export type AgentEngine = 'antigravity' | 'opencode' | 'other'
+
+export type TaskStatus =
+  | 'needs-you'
+  | 'in-progress'
+  | 'reviewing'
+  | 'waiting'
+  | 'planned'
+  | 'done'
+  | 'blocked'
+
+export type FlowStage =
+  | 'spec'
+  | 'autor'
+  | 'review-local'
+  | 'auditor'
+  | 'repo-xeon'
+  | 'release'
+  | 'human-gate'
+
+export type BotLiveState = 'working' | 'reviewing' | 'waiting' | 'needs-you' | 'idle'
+
+export type WorkerState = 'working' | 'waiting' | 'succeeded' | 'failed'
+
+/** Classificação distinta da atenção de um worker: permissão, crédito, erro ou ok. */
+export type WorkerAttentionKind = 'permission' | 'credit' | 'error' | 'ok'
+
+/** `Local` é o runtime onde o Orca Desktop roda; `SSH` é um host remoto pareado. */
+export type HostKind = 'local' | 'ssh'
+
+export type TimelineNodeKind = 'owner' | 'worker' | 'failure-branch' | 'pr' | 'stage'
+
+export type TimelineTone = 'owner' | 'worker' | 'failure' | 'pr' | 'stage'
+
+/** Nó do grafo vertical ramificado (Opção 2) exibido no Drawer. */
+export interface ItemTimelineNode {
+  id: string
+  kind: TimelineNodeKind
+  order: number
+  title: string
+  subtitle: string
+  badge: string
+  tone: TimelineTone
+  /** Motor do nó quando aplicável (`antigravity` / `opencode`). */
+  agent?: AgentEngine
+  /** Rótulo genérico do host (`Local` / `SSH`). */
+  host?: string
+  /** Nome real do ambiente remoto, para tooltip. */
+  hostDetail?: string
+  timestampMs?: number
+  dispatchId?: string
+  workspaceId?: string
+  workspaceLabel?: string
+  worktreeBranch?: string
+  hostId?: string
+  prUrl?: string
+  reasonSummary?: string
+}
+
+/** `worker` é um dispatch orquestrado; `session` é um chat/sessão viva sem Item formal. */
+export type ExecutionKind = 'worker' | 'session'
+
+/** Como o painel deve carregar a imagem. `data` já vai em base64; `asset` é relativo ao plugin. */
+export interface AvatarSource {
+  kind: 'data' | 'asset' | 'fallback'
+  /** `data:image/png;base64,...`, `assets/bot-mascots/E1.svg` ou null quando só há iniciais. */
+  src: string | null
+}
+
+/** Subagente aninhado de uma execução (`agents[].children` em `worktree ps`). */
+export interface WorkerChild {
+  id: string
+  name: string
+  agent: string
+  state: string
+  toolName?: string
+  toolInput?: string
+  startedAtMs?: number
+}
+
+export interface WorkerExecution {
+  dispatchId: string
+  taskId: string
+  parentBotId: string
+  parentBotName: string
+  parentBotAvatar: AvatarSource
+  /** Motor do worker, normalmente `opencode`. */
+  agent: AgentEngine
+  agentIconSrc: string | null
+  modelLabel: string
+  /** Rótulo genérico do host: `Local` ou `SSH`. */
+  host: string
+  /** Id do host na Host API (`local`, `runtime:<envId>`, ...), usado em `workspace.open({ hostId })`. */
+  hostId?: string
+  /** Tipo do host para filtros: `local` (runtime do Orca) ou `ssh` (remoto pareado). */
+  hostKind?: HostKind
+  /** Nome real do ambiente remoto (ex.: `homelab-backend-tailscale`), para tooltip. */
+  hostDetail?: string
+  workspaceLabel: string
+  state: WorkerState
+  startedAtMs: number
+  progressHint?: string
+  /** Ferramenta em execução no agente vivo (`toolName` de `worktree ps`). */
+  toolName?: string
+  /** Entrada da ferramenta, cortada em <=120 chars. */
+  toolInput?: string
+  /** Última mensagem do assistente, cortada em <=160 chars. */
+  lastMessage?: string
+  /** Início do estado atual do agente (`stateStartedAt` / `startedAt`). */
+  stateStartedAtMs?: number
+  /** Última saída de texto do worktree, para detectar trava. */
+  lastOutputAtMs?: number
+  /** Worktree em `status: "permission"` (aguardando aprovação no Terminal). */
+  permissionBlocked?: boolean
+  /** Agente marcado como `interrupted`. */
+  interrupted?: boolean
+  /** Categorias de atenção reportadas por `worker-show` (ex.: `permission`). */
+  attentionCategories?: string[]
+  /** Classificação distinta de atenção (permissão, crédito, erro ou ok). */
+  attentionKind?: WorkerAttentionKind
+  /** Resumo curto do motivo da falha (tooltip e nó do grafo). */
+  failureSummary?: string
+  /** Subagentes aninhados (até 6 por execução). */
+  children?: WorkerChild[]
+  /** `worker` (padrão quando ausente) ou `session` para chat vivo sem dispatch/Item. */
+  kind?: ExecutionKind
+  /** Chat aberto que originou uma sessão viva. */
+  chatId?: string
+  /** Título do chat/sessão, vindo de `orca bot chats`. */
+  title?: string
+  /** Workspace real, para a ação "Ir para Workspace". */
+  workspaceId?: string
+  worktreeBranch?: string
+}
+
+export interface BotNode {
+  id: string
+  folder: string
+  name: string
+  roleLabel: string
+  agent: AgentEngine
+  modelLabel: string
+  avatar: AvatarSource
+  accentHex: string
+  liveState: BotLiveState
+  activeChatsCount: number
+  activeWorkers: WorkerExecution[]
+  openItemsCount: number
+  needsYouCount: number
+  /** Bot pausado no Orca (`bot list --json` -> `paused`). */
+  paused?: boolean
+  /** Conectores vinculados ao bot (`linked`, ex.: `GitHub`). */
+  linked?: string[]
+  /** Host dono do bot na Host API (`local`, `runtime:<envId>`), para `bot.open({ hostId })`. */
+  hostId?: string
+  /** Tipo do host do bot: `local` ou `ssh` (para filtros e tooltips). */
+  hostKind?: HostKind
+  /** Nome real do ambiente remoto, para tooltip. */
+  hostDetail?: string
+}
+
+export interface TaskFlowItem {
+  number: number
+  title: string
+  ownerBotId: string
+  ownerBotName: string
+  currentStage: FlowStage
+  nextStepLabel: string
+  status: TaskStatus
+  progressPct: number
+  waitingReason?: string
+  question?: string
+  waitText?: string
+  linkedPrUrl?: string
+  /** Número do PR (`links[].pr.number` ou inferido de `/pull/123`). */
+  linkedPrNumber?: number
+  /** Estado bruto do PR (`open`, `merged`, `closed`, ...). */
+  linkedPrState?: string
+  /** Estado dos checks do PR (`pending`, `passed`, `failed`, ...). */
+  linkedPrChecks?: string
+  /** Ref textual do PR (`owner/repo#123`), quando veio no JSON. */
+  linkedPrRef?: string
+  linkedDispatches: string[]
+  chatId?: string
+  updatedAtMs: number
+  lastWorkerState?: string
+  /** Descrição do item em `bot item list --json`, cortada em <=300 chars. */
+  description?: string
+  /** Critério de pronto ("done means"), cortado em <=300 chars. */
+  doneMeans?: string
+  /** Quando o item está soneca/adiado (ms desde a época). */
+  snoozedUntilMs?: number
+  /** Assignee bot quando difere do dono do item. */
+  assigneeBotName?: string
+  /** URL de issue vinculada (`links` com `kind === 'issue'` ou `link.url`). */
+  linkedIssueUrl?: string
+  /** Criação do item (`RawItem.createdAt`), para o nó inicial do grafo. */
+  createdAtMs?: number
+  /** Grafo vertical ramificado (Opção 2) do Drawer. */
+  timelineNodes?: ItemTimelineNode[]
+  /** Workspace mais recente resolvido para o item (mesmo com worker já encerrado). */
+  linkedWorkspaceId?: string
+  linkedWorkspaceLabel?: string
+  linkedWorkspaceBranch?: string
+  linkedWorkspaceHostId?: string
+}
+
+export interface FlowEdge {
+  id: string
+  fromBotId: string
+  toBotId: string
+  itemNumber?: number
+  kind: 'handoff' | 'worker-delegation' | 'return-review' | 'release-trigger'
+  active: boolean
+  label: string
+}
+
+export interface FlowSummary {
+  needsYou: number
+  inProgress: number
+  waiting: number
+  /** Workers ativos no runtime local (`hostKind === 'local'`). */
+  activeWorkersLocal: number
+  /** Workers ativos em host remoto pareado (`hostKind === 'ssh'`). */
+  activeWorkersSsh: number
+}
+
+export interface TelemetrySnapshot {
+  generatedAtMs: number
+  /** Sobe a cada snapshot diferente; o painel pode usar para pular repinturas. */
+  revision: number
+  bots: BotNode[]
+  items: TaskFlowItem[]
+  edges: FlowEdge[]
+  summary: FlowSummary
+  warnings: string[]
+  /** Resumo curto (JSON-safe) da última falha do bridge CLI, quando recente. */
+  diagnostics?: string
+}
+
+export interface BotFsRecord {
+  folder: string
+  id: string
+  name: string
+  agent: string
+  avatarRaw: string | null
+  avatarColor: string | null
+  generatedOverMascot: string | null
+  avatarRevision: number | null
+  avatarPngPath: string | null
+  avatarMtimeMs: number | null
+  avatarSize: number | null
+  avatar: AvatarSource
+}
+
+export interface BotMeta {
+  id: string
+  name: string
+  agent: string
+  specialty?: string
+  chatsCount?: number
+  paused?: boolean
+  linked?: string[]
+  /** Host dono do bot na Host API (`local`, `runtime:<envId>`), para `bot.open({ hostId })`. */
+  hostId?: string
+  /** Tipo do host do bot: `local` ou `ssh`. */
+  hostKind?: HostKind
+  /** Nome real do ambiente remoto, para tooltip. */
+  hostDetail?: string
+}
+
+/** `links[].pr` pode vir como URL (`string`), objeto estruturado ou `null` no JSON real. */
+export interface RawItemPrLink {
+  shown?: boolean
+  ref?: string
+  number?: number
+  url?: string
+  state?: string | null
+  checks?: string | null
+  review?: string | null
+  title?: string | null
+  worktreeId?: string | null
+}
+
+export interface RawItemLink {
+  kind: string
+  ref?: string
+  url?: string
+  title?: string | null
+  state?: string | null
+  latest?: string | null
+  report?: { subject?: string; body?: string } | null
+  pr?: string | RawItemPrLink | null
+  agent?: string | null
+  host?: string | null
+  startedAt?: number | null
+  settledAt?: number | null
+  reason?: string | null
+}
+
+export interface RawItem {
+  number: number
+  title: string
+  status: string
+  description?: string | null
+  doneMeans?: string | null
+  snoozedUntil?: number | null
+  question?: string | null
+  wait?: { text?: string; at?: number } | null
+  links?: RawItemLink[]
+  chat?: { id?: string; title?: string } | null
+  assignee?: { kind?: string; botId?: string; name?: string } | null
+  owner?: { botId?: string; name?: string } | null
+  updatedAt?: number
+  lastActivityAt?: number
+  /** Criação do item em ms desde a época, usada no nó inicial do grafo. */
+  createdAt?: number
+}
+
+export interface RawWorker {
+  dispatchId: string
+  taskId: string
+  state: string
+  outcome?: string | null
+  liveness?: string | null
+  agent?: string | null
+  workspace?: string | null
+  host?: string | null
+  /** Host id canônico já resolvido (`runtime:<envId>`), quando o coletor sabe. */
+  hostId?: string | null
+  /** Rótulo de exibição normalizado pelo coletor (`Local` / `SSH`). */
+  hostLabel?: string | null
+  /** Nome real do ambiente remoto (ex.: `homelab-backend-tailscale`). */
+  hostDetail?: string | null
+  startedAt?: number | null
+}
+
+export interface RawWorktreeAgent {
+  state?: string
+  agentType?: string
+  prompt?: string | null
+  lastAssistantMessage?: string | null
+  toolName?: string | null
+  toolInput?: string | null
+  stateStartedAt?: number | null
+  startedAt?: number | null
+  interrupted?: boolean
+  mainAgent?: { state?: string; outcome?: string } | null
+  taskTitle?: string | null
+  conversationName?: string | null
+  children?: RawWorktreeAgent[]
+}
+
+export type RawWorktreeStatus = 'working' | 'idle' | 'permission' | 'done' | 'active' | 'inactive'
+
+export interface RawWorktree {
+  worktreeId: string
+  bot?: string | null
+  botHome?: boolean
+  hostId?: string | null
+  /** Rótulo de exibição normalizado pelo coletor (`Local` / `SSH`). */
+  hostLabel?: string | null
+  /** Nome real do ambiente remoto (ex.: `homelab-backend-tailscale`). */
+  hostDetail?: string | null
+  branch?: string | null
+  displayName?: string | null
+  /** `status: "working"` (ou similar) reportado por `orca worktree ps`. */
+  status?: RawWorktreeStatus | string | null
+  workspaceStatus?: string | null
+  lastActivityAt?: number | null
+  lastOutputAt?: number | null
+  linkedItems?: unknown[] | null
+  agents?: RawWorktreeAgent[]
+}
+
+/** Um chat de bot como `orca bot chats --bot '<nome>' --json` devolve. */
+export interface RawBotChat {
+  id?: string
+  title?: string
+  lastActivityAt?: number | null
+  home?: boolean
+  self?: boolean
+  closed?: boolean
+  lastAsked?: string | null
+  lastSaid?: string | null
+}
+
+export interface WorkerShowInfo {
+  dispatchId: string
+  progressNote?: string
+  requiresAction?: boolean
+  activity?: string
+  attentionCategories?: string[]
+}
+
+export interface BuildInput {
+  now: number
+  showDoneHours: number
+  bots: BotFsRecord[]
+  botMeta: BotMeta[]
+  /** Itens por nome do bot (a mesma chave usada em `orca bot item list --bot`). */
+  itemsByBotName: Record<string, RawItem[]>
+  workers: RawWorker[]
+  worktrees: RawWorktree[]
+  workerShows: Record<string, WorkerShowInfo>
+  /** Chats por nome do bot; só é consultado para bots com sessão viva. */
+  botChats?: Record<string, RawBotChat[]>
+}
+
+/** Pedido do painel para abrir o Home/chat de um bot. */
+export interface OpenBotInput {
+  botId: string
+  botName: string
+  folder?: string | null
+  chatId?: string | null
+  /** Host dono do bot (`bot.open({ botId, hostId? })` da Host API 1.11). */
+  hostId?: string | null
+}
+
+/** Pedido do painel para abrir um workspace no Orca. */
+export interface OpenWorkspaceInput {
+  workspaceId: string
+  identityKey?: string | null
+  branch?: string | null
+  host?: string | null
+  /** Host dono do workspace (`workspace.open({ workspaceId, hostId? })`). */
+  hostId?: string | null
+}
+
+/** Resposta das ações de navegação (sempre JSON-safe). */
+export interface OpenActionResult {
+  ok: boolean
+  reason?: string
+  opened?: 'bot' | 'workspace'
+  workspaceId?: string
+  fallbackCommand?: string
+  message?: string
+}

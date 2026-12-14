@@ -1,0 +1,1118 @@
+// Ponte com o CLI do Orca: roda `orca ... --json`, com timeout curto, cache por TTL e
+// coalescing (uma chamada em voo por chave). Nada de polling: quem chama decide o TTL.
+// No Windows o alvo é o ambiente pareado (Tailscale) e, opcionalmente, os bots locais.
+//
+// No Windows o Node (após o fix do CVE-2024-27980) recusa executar `.cmd`/`.bat` com
+// `shell: false` (EINVAL). Por isso: preferimos `orca.exe`; se só houver `.cmd`, rodamos
+// via `cmd.exe /d /s /c` com argumentos validados e citados, sem `shell: true`.
+import { execFile, type ExecFileOptions } from 'node:child_process'
+import { existsSync, statSync } from 'node:fs'
+import * as path from 'node:path'
+import type { RawBotChat, RawItem, RawWorker, RawWorktree, WorkerShowInfo } from '../types'
+
+const DEFAULT_TIMEOUT_MS = 8000
+const MAX_BUFFER = 8 * 1024 * 1024
+const DEFAULT_TARGET_ENVIRONMENT = 'homelab-backend-tailscale'
+const LOG_THROTTLE_MS = 60_000
+const DIAGNOSTIC_TTL_MS = 5 * 60_000
+
+/**
+ * Allowlist conservadora para valores dinâmicos passados ao CLI no Windows: letras
+ * (ASCII e latinas acentuadas), dígitos, espaço, `-._:@/\` e `_`. Nada de aspas,
+ * `%`, `&`, `|`, `^`, `(`, `)`, `!` ou `<`/`>`.
+ */
+const SAFE_ARG = /^[A-Za-z0-9\u00C0-\u024F _\-.:@/\\]+$/
+
+export type ExistsFn = (candidate: string) => boolean
+/** Tamanho em bytes de um arquivo; `null` quando ele não é um arquivo legível. */
+export type FileSizeFn = (candidate: string) => number | null
+
+/** `null` (desconhecido) é aceito como não-vazio; só um `0` explícito é rejeitado. */
+function defaultFileSize(candidate: string): number | null {
+  try {
+    const stats = statSync(candidate)
+    return stats.isFile() ? stats.size : null
+  } catch {
+    return null
+  }
+}
+
+const SPAWN_FALLBACK_CODES = new Set(['EFTYPE', 'EACCES', 'ENOENT', 'EINVAL', 'ENOEXEC'])
+
+/**
+ * Falha de bootstrap do Node/Electron (o `orca.exe` GUI executado como CLI não acha o
+ * `index.js`): exit code 1 com assinatura de loader CJS. Legítimo erro da CLI (JSON de
+ * erro, argumento inválido, timeout) não tem essa assinatura e não faz fallback.
+ */
+function isCjsLoaderFailure(error: unknown): boolean {
+  const err = error as { code?: string | number; status?: number; message?: string; stderr?: string }
+  const code = err?.code
+  const exitOne = code === 1 || code === '1' || err?.status === 1
+  if (!exitOne) return false
+  const text = `${err?.message ?? ''}\n${err?.stderr ?? ''}`
+  return (
+    /node:internal\/modules\/cjs\/loader/i.test(text) ||
+    /Cannot find module/i.test(text) ||
+    /ERR_MODULE_NOT_FOUND/.test(text)
+  )
+}
+
+/**
+ * Falha de instância única do Electron GUI: o `.exe` Electron executado como CLI (sem
+ * `ELECTRON_RUN_AS_NODE`) tenta abrir uma segunda janela e sai com code 3 e a assinatura
+ * `[single-instance]` / `Another Orca instance is already running`. Isso deve fazer
+ * fallback para a próxima invocação (Electron-as-Node), mas um erro legítimo da CLI com
+ * code 3 sem essa assinatura (JSON de erro, argumento inválido) NÃO faz fallback.
+ */
+function isSingleInstanceFailure(error: unknown): boolean {
+  const err = error as { code?: string | number; status?: number; message?: string; stderr?: string }
+  const code = err?.code
+  const exitThree = code === 3 || code === '3' || err?.status === 3
+  if (!exitThree) return false
+  const text = `${err?.message ?? ''}\n${err?.stderr ?? ''}`
+  return (
+    /\[single-instance\]/i.test(text) ||
+    /Another Orca instance is already running/i.test(text)
+  )
+}
+
+/** Uma falha de execução em que vale tentar a próxima invocação candidata. */
+function isFallbackableExecutionFailure(error: unknown): boolean {
+  return isCjsLoaderFailure(error) || isSingleInstanceFailure(error)
+}
+
+function isUsableFile(
+  candidate: string,
+  exists: ExistsFn,
+  fileSize: FileSizeFn
+): boolean {
+  if (!exists(candidate)) return false
+  const bytes = fileSize(candidate)
+  return bytes === null || bytes > 0
+}
+
+/** `orca.cmd` cujo `orca.exe` irmão existe mas está zerado nunca é escolhido: o .cmd só chama o .exe. */
+function hasEmptySiblingExe(
+  command: string,
+  exists: ExistsFn,
+  fileSize: FileSizeFn
+): boolean {
+  if (!isWindowsScript(command)) return false
+  const exe = command.replace(/\.(cmd|bat)$/i, '.exe')
+  if (!exists(exe)) return false
+  return fileSize(exe) === 0
+}
+
+/** Diretórios do `PATH` no Windows, sem aspas/entradas vazias. */
+function windowsPathDirs(env: NodeJS.ProcessEnv): string[] {
+  const pathValue = env.PATH ?? env.Path ?? env.path ?? ''
+  return pathValue
+    .split(';')
+    .map((entry) => entry.replace(/^"|"$/g, '').trim())
+    .filter(Boolean)
+}
+
+/** `true` quando o `.exe` está na raiz do app Electron (GUI), nunca é a CLI. */
+function isElectronGuiExe(exe: string, exists: ExistsFn): boolean {
+  return isElectronGuiRoot(path.dirname(exe), exists)
+}
+
+/**
+ * Um caminho de comando utilizável como CLI: existe, não tem 0 bytes e, se for
+ * `.cmd`/`.bat`, o `.exe` irmão não está zerado. `.exe` da raiz Electron GUI é
+ * rejeitado (não é a CLI).
+ */
+function isCliExecutable(
+  candidate: string,
+  exists: ExistsFn,
+  fileSize: FileSizeFn
+): boolean {
+  if (!isUsableFile(candidate, exists, fileSize)) return false
+  if (isWindowsScript(candidate)) return !hasEmptySiblingExe(candidate, exists, fileSize)
+  if (isElectronGuiExe(candidate, exists)) return false
+  return true
+}
+
+/**
+ * Resolve um nome curto (`orca`, `orca.exe`, `orca.cmd`) no `PATH` para um caminho
+ * absoluto que seja de fato executável (CLI válida, >0 bytes, não-GUI). `null` quando
+ * só há alvo zerado/inválido ou nada resolve.
+ */
+export function resolveShortWindowsCommand(
+  name: string,
+  env: NodeJS.ProcessEnv,
+  exists: ExistsFn = existsSync,
+  fileSize: FileSizeFn = defaultFileSize
+): string | null {
+  const lowered = name.toLowerCase()
+  let names: string[]
+  if (/\.(cmd|bat)$/.test(lowered) || /\.exe$/.test(lowered)) {
+    names = [name]
+  } else {
+    // Ordem de PATHEXT relevante para a CLI: exe antes de cmd/bat.
+    names = [`${name}.exe`, `${name}.cmd`, `${name}.bat`, name]
+  }
+  for (const dir of windowsPathDirs(env)) {
+    for (const candidateName of names) {
+      const candidate = path.join(dir, candidateName)
+      if (isCliExecutable(candidate, exists, fileSize)) return candidate
+    }
+  }
+  return null
+}
+
+/**
+ * Valida o valor explícito `ORCA_CLI_COMMAND`/`ORCA_CLI` no Windows. Devolve o caminho
+ * absoluto aceito ou `null` (zerado, `.cmd` com irmão zerado, GUI, nome curto que não
+ * resolve em CLI válida). O valor original segue como pista para as raízes Electron.
+ */
+function resolveConfiguredWindowsCommand(
+  configured: string,
+  env: NodeJS.ProcessEnv,
+  exists: ExistsFn,
+  fileSize: FileSizeFn
+): string | null {
+  const value = configured.trim()
+  if (!value) return null
+  if (!/[\\/]/.test(value)) {
+    return resolveShortWindowsCommand(value, env, exists, fileSize)
+  }
+  return isCliExecutable(value, exists, fileSize) ? value : null
+}
+
+function moveEnvVariable(env: NodeJS.ProcessEnv, source: string, target: string): void {
+  const value = env[source]
+  if (value === undefined) {
+    delete env[target]
+    return
+  }
+  delete env[source]
+  env[target] = value
+}
+
+export const TTL = {
+  worktree: 10_000,
+  workers: 10_000,
+  bots: 60_000,
+  items: 30_000,
+  runs: 60_000,
+  workerShow: 10_000,
+  botChats: 5_000
+} as const
+
+export interface BotListEntry {
+  id: string
+  name: string
+  agent: string
+  specialty?: string
+  chats?: { count?: number } | null
+  paused?: boolean
+  linked?: string[]
+}
+
+export type CliScope = 'local' | 'remote'
+
+/** Um host pareado/local como `orca host list --json` devolve em `hosts[]`. */
+export interface HostListEntry {
+  kind?: string
+  name?: string
+  id?: string
+  selector?: string
+}
+
+export interface OrcaCliBridgeOptions {
+  command?: string
+  timeoutMs?: number
+  targetEnvironment?: string
+  includeLocalBots?: boolean
+  platform?: NodeJS.Platform
+  env?: NodeJS.ProcessEnv
+  exists?: ExistsFn
+  fileSize?: FileSizeFn
+  execFile?: typeof execFile
+  now?: () => number
+  /** `process.execPath` injetável (o próprio Electron, quando o plugin roda dentro dele). */
+  execPath?: string
+}
+
+interface CacheEntry {
+  expires: number
+  value: unknown
+}
+
+/** `--environment <selector>` só quando o alvo é um ambiente pareado (nunca em `local`/vazio). */
+export function environmentArgs(targetEnvironment: string | null | undefined): string[] {
+  const target = targetEnvironment?.trim()
+  if (!target || target.toLowerCase() === 'local') return []
+  return ['--environment', target]
+}
+
+/** `.cmd`/`.bat` são scripts: no Windows não podem ser executados direto com `shell: false`. */
+export function isWindowsScript(command: string): boolean {
+  return /\.(cmd|bat)$/i.test(command)
+}
+
+function isElectronGuiRoot(dir: string, exists: ExistsFn): boolean {
+  return (
+    exists(path.join(dir, 'resources', 'bin', 'orca.exe')) ||
+    exists(path.join(dir, 'resources', 'app.asar')) ||
+    exists(path.join(dir, 'resources', 'app')) ||
+    exists(path.join(dir, 'resources', 'app.asar.unpacked')) ||
+    exists(path.join(dir, 'resources', 'app.asar.unpacked', 'out', 'cli', 'index.js')) ||
+    exists(path.join(dir, 'icudtl.dat')) ||
+    exists(path.join(dir, 'locales'))
+  )
+}
+
+function windowsExeCandidates(env: NodeJS.ProcessEnv, exists: ExistsFn): string[] {
+  const candidates: string[] = []
+  const userProfile = env.USERPROFILE ?? env.HOME
+  if (userProfile) {
+    candidates.push(path.join(userProfile, '.orca', 'cli', 'bin', 'orca.exe'))
+  }
+  const localAppData = env.LOCALAPPDATA
+  if (localAppData) {
+    for (const folder of ['Orca', 'orca']) {
+      const programs = path.join(localAppData, 'Programs', folder)
+      // Nunca usar `Programs/Orca/orca.exe`: é o executável GUI Electron, não a CLI.
+      candidates.push(path.join(programs, 'resources', 'bin', 'orca.exe'))
+      candidates.push(path.join(programs, 'resources', 'cli', 'bin', 'orca.exe'))
+    }
+  }
+  const pathValue = env.PATH ?? env.Path ?? env.path ?? ''
+  for (const dir of pathValue
+    .split(';')
+    .map((entry) => entry.replace(/^"|"$/g, '').trim())
+    .filter(Boolean)) {
+    if (isElectronGuiRoot(dir, exists)) {
+      candidates.push(path.join(dir, 'resources', 'bin', 'orca.exe'))
+      continue
+    }
+    candidates.push(path.join(dir, 'orca.exe'))
+  }
+  return candidates
+}
+
+function windowsCmdCandidates(env: NodeJS.ProcessEnv): string[] {
+  const locations: string[] = []
+  const userProfile = env.USERPROFILE ?? env.HOME
+  if (userProfile) locations.push(path.join(userProfile, '.orca', 'cli', 'bin'))
+  const localAppData = env.LOCALAPPDATA
+  if (localAppData) {
+    const programs = path.join(localAppData, 'Programs', 'Orca')
+    locations.push(path.join(programs, 'resources', 'bin'))
+    locations.push(path.join(programs, 'resources', 'cli', 'bin'))
+  }
+  const pathValue = env.PATH ?? env.Path ?? env.path ?? ''
+  locations.push(
+    ...pathValue
+      .split(';')
+      .map((entry) => entry.replace(/^"|"$/g, '').trim())
+      .filter(Boolean)
+  )
+  return locations.map((dir) => path.join(dir, 'orca.cmd'))
+}
+
+/**
+ * Resolve o executável do CLI. Fora do Windows: `orca`. No Windows, procura os locais
+ * reais da CLI (`~/.orca/cli/bin/orca.exe`, `Programs/Orca/resources/bin/orca.exe`, PATH),
+ * ignorando o binário GUI `Programs/Orca/orca.exe` e qualquer arquivo de 0 bytes (ex.:
+ * `orca.exe` truncado, `C:\Windows\System32\orca`), e cai em `orca.cmd` quando só há script
+ * cujo `.exe` irmão não esteja zerado.
+ */
+export function resolveOrcaCommand(
+  platform: string = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  exists: ExistsFn = existsSync,
+  fileSize: FileSizeFn = defaultFileSize
+): string {
+  const configured = env.ORCA_CLI_COMMAND ?? env.ORCA_CLI
+  if (platform !== 'win32') {
+    if (configured) return configured
+    return 'orca'
+  }
+  if (configured) {
+    const resolved = resolveConfiguredWindowsCommand(configured, env, exists, fileSize)
+    if (resolved) return resolved
+    // Inválido (ex.: `resources\bin\orca.exe` zerado): ignorado como executável, mas o
+    // valor original ainda vira pista em `windowsElectronAppRoots`.
+  }
+  for (const candidate of windowsExeCandidates(env, exists)) {
+    if (isUsableFile(candidate, exists, fileSize)) return candidate
+  }
+  for (const candidate of windowsCmdCandidates(env)) {
+    if (!isUsableFile(candidate, exists, fileSize)) continue
+    if (hasEmptySiblingExe(candidate, exists, fileSize)) continue
+    return candidate
+  }
+  return 'orca.cmd'
+}
+
+/** O `.exe` irmão de um `.cmd`/`.bat`, quando existir em disco e não estiver zerado. */
+export function siblingExe(
+  command: string,
+  exists: ExistsFn = existsSync,
+  fileSize: FileSizeFn = defaultFileSize
+): string | null {
+  if (!isWindowsScript(command)) return null
+  const exe = command.replace(/\.(cmd|bat)$/i, '.exe')
+  return isUsableFile(exe, exists, fileSize) ? exe : null
+}
+
+/** Um par `<appRoot>\Orca.exe` + `<appRoot>\resources\app.asar.unpacked\out\cli\index.js`. */
+export interface ElectronCliCandidate {
+  electronExe: string
+  cliIndexJs: string
+}
+
+function dedupePaths(values: string[]): string[] {
+  const seen = new Set<string>()
+  const unique: string[] = []
+  for (const value of values) {
+    if (seen.has(value)) continue
+    seen.add(value)
+    unique.push(value)
+  }
+  return unique
+}
+
+/**
+ * Raízes de instalação do Orca Desktop no Windows, no mesmo espírito do launcher Rust:
+ * `%LOCALAPPDATA%\Programs\Orca` (e `orca`), diretórios GUI detectados no PATH,
+ * `daemon-host-profiles`/`process.execPath` quando apontam para uma raiz com CLI e, para
+ * cada comando-pista (`ORCA_CLI_COMMAND`), quando aponta para `resources\bin`, sobe `../..`
+ * (mesmo com `orca.exe` zerado ali).
+ */
+export function windowsElectronAppRoots(
+  env: NodeJS.ProcessEnv,
+  command: string | string[],
+  exists: ExistsFn = existsSync,
+  execPath?: string
+): string[] {
+  const roots: string[] = []
+  const localAppData = env.LOCALAPPDATA
+  if (localAppData) {
+    for (const folder of ['Orca', 'orca']) {
+      roots.push(path.join(localAppData, 'Programs', folder))
+    }
+  }
+  const pathValue = env.PATH ?? env.Path ?? env.path ?? ''
+  for (const dir of pathValue
+    .split(';')
+    .map((entry) => entry.replace(/^"|"$/g, '').trim())
+    .filter(Boolean)) {
+    if (isElectronGuiRoot(dir, exists)) roots.push(dir)
+  }
+  // O próprio processo pode ser o Electron (`process.execPath` = `...\Orca.exe`).
+  if (execPath && /[\\/]/.test(execPath)) {
+    const execDir = path.dirname(execPath)
+    if (
+      path.basename(execPath).toLowerCase() === 'orca.exe' ||
+      isElectronGuiRoot(execDir, exists)
+    ) {
+      roots.push(execDir)
+    }
+  }
+  const commands = Array.isArray(command) ? command : [command]
+  for (const entry of commands) {
+    if (!entry || !/[\\/]/.test(entry)) continue
+    // `<root>\resources\bin\orca.cmd|orca.exe` → sobe dois níveis até `<root>`.
+    const binDir = path.dirname(entry)
+    const resourcesDir = path.dirname(binDir)
+    if (
+      path.basename(binDir).toLowerCase() === 'bin' &&
+      path.basename(resourcesDir).toLowerCase() === 'resources'
+    ) {
+      roots.push(path.dirname(resourcesDir))
+    }
+  }
+  return dedupePaths(roots)
+}
+
+/** Candidatos Electron-as-Node válidos (ambos os arquivos existem e não estão zerados). */
+export function electronCliCandidates(
+  env: NodeJS.ProcessEnv,
+  command: string | string[],
+  exists: ExistsFn = existsSync,
+  fileSize: FileSizeFn = defaultFileSize,
+  execPath?: string
+): ElectronCliCandidate[] {
+  const candidates: ElectronCliCandidate[] = []
+  for (const root of windowsElectronAppRoots(env, command, exists, execPath)) {
+    const upperExe = path.join(root, 'Orca.exe')
+    const lowerExe = path.join(root, 'orca.exe')
+    // No Windows o fs é case-insensitive: aceita `Orca.exe` (instalador oficial) e, como
+    // reserva, `orca.exe` na raiz do app (GUI com nome minúsculo). Nunca usa o
+    // `resources\bin\orca.exe` standalone, que fica noutro diretório.
+    const electronExe = isUsableFile(upperExe, exists, fileSize)
+      ? upperExe
+      : isUsableFile(lowerExe, exists, fileSize)
+        ? lowerExe
+        : null
+    const cliIndexJs = path.join(
+      root,
+      'resources',
+      'app.asar.unpacked',
+      'out',
+      'cli',
+      'index.js'
+    )
+    if (!electronExe) continue
+    if (!isUsableFile(cliIndexJs, exists, fileSize)) continue
+    candidates.push({ electronExe, cliIndexJs })
+  }
+  return candidates
+}
+
+/** Rejeita valores dinâmicos fora da allowlist antes de montar a linha do cmd.exe. */
+export function assertSafeArg(value: string, label: string): void {
+  if (!SAFE_ARG.test(value)) {
+    throw new Error(`argumento inválido para ${label}: caracteres não permitidos`)
+  }
+}
+
+/** Cita um argumento conforme as regras de linha de comando do Windows. */
+export function quoteWindowsArg(value: string): string {
+  if (value === '') return '""'
+  if (!/[\s"&|<>^()%!]/.test(value)) return value
+  let quoted = '"'
+  let backslashes = 0
+  for (const char of value) {
+    if (char === '\\') {
+      backslashes += 1
+      continue
+    }
+    if (char === '"') {
+      quoted += `${'\\'.repeat(backslashes * 2 + 1)}"`
+      backslashes = 0
+      continue
+    }
+    quoted += '\\'.repeat(backslashes) + char
+    backslashes = 0
+  }
+  quoted += `${'\\'.repeat(backslashes * 2)}"`
+  return quoted
+}
+
+/** Linha de comando única para `cmd.exe /d /s /c` (cada parte citada individualmente). */
+export function buildCmdCommandLine(command: string, args: string[]): string {
+  return [command, ...args].map(quoteWindowsArg).join(' ')
+}
+
+/** JSON tolerante: aceita BOM/espaços e, se preciso, extrai o objeto inteiro do stdout. */
+export function parseCliJson(stdout: string): unknown {
+  const text = stdout.replace(/^\uFEFF/, '').trim()
+  try {
+    return JSON.parse(text)
+  } catch {
+    const start = text.indexOf('{')
+    const end = text.lastIndexOf('}')
+    if (start >= 0 && end > start) return JSON.parse(text.slice(start, end + 1))
+    throw new Error('resposta do CLI não é JSON')
+  }
+}
+
+function dedupeBy<T>(remote: T[], local: T[], keyOf: (value: T) => string | null | undefined): T[] {
+  const merged = [...remote]
+  const seen = new Set(merged.map((entry) => keyOf(entry)).filter(Boolean) as string[])
+  for (const entry of local) {
+    const key = keyOf(entry)
+    if (key && seen.has(key)) continue
+    merged.push(entry)
+    if (key) seen.add(key)
+  }
+  return merged
+}
+
+interface Invocation {
+  file: string
+  args: string[]
+  options: ExecFileOptions
+  label: string
+}
+
+export class OrcaCliBridge {
+  private readonly command: string
+  private readonly commandHints: string[]
+  private readonly timeoutMs: number
+  private targetEnvironment: string
+  private includeLocalBots: boolean
+  private readonly platform: NodeJS.Platform
+  private readonly env: NodeJS.ProcessEnv
+  private readonly exists: ExistsFn
+  private readonly fileSize: FileSizeFn
+  private readonly execFileImpl: typeof execFile
+  private readonly execPath: string
+  private readonly now: () => number
+  private logger: ((line: string) => void) | null = null
+  private lastFailure: { summary: string; at: number } | null = null
+  private readonly logTimes = new Map<string, number>()
+  private readonly cache = new Map<string, CacheEntry>()
+  private readonly inflight = new Map<string, Promise<unknown>>()
+  private readonly botScope = new Map<string, CliScope>()
+  private readonly workerScope = new Map<string, CliScope>()
+  private readonly worktreeScope = new Map<string, CliScope>()
+
+  constructor(options: OrcaCliBridgeOptions = {}) {
+    this.platform = options.platform ?? process.platform
+    this.env = options.env ?? process.env
+    this.exists = options.exists ?? existsSync
+    this.fileSize = options.fileSize ?? defaultFileSize
+    this.execFileImpl = options.execFile ?? execFile
+    this.execPath = options.execPath ?? process.execPath
+    this.now = options.now ?? Date.now
+    this.command =
+      options.command ?? resolveOrcaCommand(this.platform, this.env, this.exists, this.fileSize)
+    const configuredHint = options.command ?? this.env.ORCA_CLI_COMMAND ?? this.env.ORCA_CLI
+    this.commandHints = configuredHint ? [configuredHint] : []
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+    this.targetEnvironment = options.targetEnvironment ?? DEFAULT_TARGET_ENVIRONMENT
+    this.includeLocalBots = options.includeLocalBots ?? true
+  }
+
+  /** Logger do host (`orca.log`), injetado após a ativação. */
+  setLogger(logger: (line: string) => void): void {
+    this.logger = logger
+  }
+
+  /** Resumo JSON-safe da última falha recente do CLI, para o campo `diagnostics`. */
+  diagnostics(): string | undefined {
+    if (!this.lastFailure) return undefined
+    if (this.now() - this.lastFailure.at > DIAGNOSTIC_TTL_MS) return undefined
+    return this.lastFailure.summary
+  }
+
+  /** Atualiza o alvo sem derrubar o cache quando nada mudou. */
+  configure(targetEnvironment: string | undefined, includeLocalBots: boolean): void {
+    const target = (targetEnvironment ?? DEFAULT_TARGET_ENVIRONMENT).trim()
+    if (target === this.targetEnvironment && includeLocalBots === this.includeLocalBots) return
+    this.targetEnvironment = target
+    this.includeLocalBots = includeLocalBots
+    this.invalidate()
+  }
+
+  invalidate(): void {
+    this.cache.clear()
+    this.botScope.clear()
+    this.workerScope.clear()
+    this.worktreeScope.clear()
+  }
+
+  private remoteEnabled(): boolean {
+    const target = this.targetEnvironment.trim()
+    return target !== '' && target.toLowerCase() !== 'local'
+  }
+
+  private scopes(): CliScope[] {
+    if (!this.remoteEnabled()) return ['local']
+    return this.includeLocalBots ? ['remote', 'local'] : ['remote']
+  }
+
+  private argsFor(args: string[], scope: CliScope): string[] {
+    return scope === 'remote' ? [...args, ...environmentArgs(this.targetEnvironment)] : args
+  }
+
+  private assertSafeArgs(args: string[]): void {
+    for (let index = 0; index < args.length; index += 1) {
+      const arg = args[index]
+      if (arg === '--bot' || arg === '--environment' || arg === '--dispatch') {
+        const value = args[index + 1]
+        if (value !== undefined) {
+          assertSafeArg(value, `${arg} (valor)`)
+          index += 1
+        }
+        continue
+      }
+      assertSafeArg(arg, 'argumento')
+    }
+  }
+
+  private commandLabel(command: string): string {
+    return this.platform === 'win32' ? path.win32.basename(command) : path.basename(command)
+  }
+
+  /**
+   * Caminho absoluto executável para a invocação direta no Windows: valida `.exe`/`.cmd`
+   * e resolve nomes curtos (`orca`) no `PATH`. `null` quando só há alvo inválido/zerado.
+   */
+  private spawnableCommand(command: string): string | null {
+    if (!/[\\/]/.test(command)) {
+      return resolveShortWindowsCommand(command, this.env, this.exists, this.fileSize)
+    }
+    return isCliExecutable(command, this.exists, this.fileSize) ? command : null
+  }
+
+  /** Env do filho para invocações diretas: evita herdar `ELECTRON_RUN_AS_NODE=1` por engano. */
+  private plainEnv(): NodeJS.ProcessEnv {
+    const env: NodeJS.ProcessEnv = { ...this.env }
+    delete env.ELECTRON_RUN_AS_NODE
+    return env
+  }
+
+  /** Env do filho Electron-as-Node, no mesmo formato do launcher Rust do Windows. */
+  private electronEnv(): NodeJS.ProcessEnv {
+    const env: NodeJS.ProcessEnv = { ...this.env }
+    env.ELECTRON_RUN_AS_NODE = '1'
+    env.ORCA_CLI_COMMAND = 'orca'
+    moveEnvVariable(env, 'NODE_OPTIONS', 'ORCA_NODE_OPTIONS')
+    moveEnvVariable(env, 'NODE_REPL_EXTERNAL_MODULE', 'ORCA_NODE_REPL_EXTERNAL_MODULE')
+    return env
+  }
+
+  /**
+   * Invocações candidatas, em ordem de preferência. No Windows: `orca.exe` válido →
+   * Electron-as-Node CLI (`Orca.exe` + `out/cli/index.js`) → `orca.cmd` via `cmd.exe`
+   * (apenas quando o `.exe` irmão não está zerado). `exec()` cai para a próxima quando a
+   * anterior falha com erro de executável/spawn inválido.
+   */
+  private buildInvocations(fullArgs: string[]): Invocation[] {
+    const common: ExecFileOptions = {
+      timeout: this.timeoutMs,
+      maxBuffer: MAX_BUFFER,
+      windowsHide: true,
+      shell: false,
+      env: this.plainEnv()
+    }
+
+    if (this.platform !== 'win32') {
+      return [
+        {
+          file: this.command,
+          args: fullArgs,
+          options: common,
+          label: this.commandLabel(this.command)
+        }
+      ]
+    }
+
+    const invocations: Invocation[] = []
+    const script = isWindowsScript(this.command)
+    if (script) {
+      const exe = siblingExe(this.command, this.exists, this.fileSize)
+      // Um `.exe` irmão de raiz Electron GUI (mesmo >0 bytes) não é a CLI: abriria a
+      // janela GUI e cairia em `[single-instance]`. Só entra se for CLI de fato válida.
+      if (exe && isCliExecutable(exe, this.exists, this.fileSize)) {
+        invocations.push({
+          file: exe,
+          args: fullArgs,
+          options: common,
+          label: this.commandLabel(exe)
+        })
+      }
+    } else {
+      const spawnable = this.spawnableCommand(this.command)
+      if (spawnable) {
+        invocations.push({
+          file: spawnable,
+          args: fullArgs,
+          options: common,
+          label: this.commandLabel(spawnable)
+        })
+      }
+    }
+
+    // Electron-as-Node CLI vem sempre antes do fallback `cmd.exe` e é a alternativa
+    // imediata (runtime) para qualquer `orca.exe` que abra a GUI; wrappers de raiz GUI já
+    // foram descartados acima por `isCliExecutable`/`isElectronGuiRoot`.
+    for (const candidate of electronCliCandidates(
+      this.env,
+      [...this.commandHints, this.command],
+      this.exists,
+      this.fileSize,
+      this.execPath
+    )) {
+      invocations.push({
+        file: candidate.electronExe,
+        args: [candidate.cliIndexJs, ...fullArgs],
+        options: { ...common, env: this.electronEnv() },
+        label: `${this.commandLabel(candidate.electronExe)}; Electron-as-Node CLI`
+      })
+    }
+
+    if (script && !hasEmptySiblingExe(this.command, this.exists, this.fileSize)) {
+      this.assertSafeArgs(fullArgs)
+      const commandLine = buildCmdCommandLine(this.command, fullArgs)
+      invocations.push({
+        file: this.env.ComSpec ?? this.env.COMSPEC ?? 'cmd.exe',
+        args: ['/d', '/s', '/c', commandLine],
+        options: { ...common, windowsVerbatimArguments: true },
+        label: `${this.commandLabel(this.command)}; fallback cmd.exe`
+      })
+    }
+
+    if (invocations.length === 0) {
+      // Nunca cair num `.exe`/`.cmd` inválido no Windows: isso dispararia o pop-up
+      // "Este aplicativo não pode ser executado em seu PC".
+      throw new Error('nenhum executável do CLI do Orca válido no Windows')
+    }
+    return invocations
+  }
+
+  private noteFailure(label: string, error: unknown, stderr?: string): void {
+    const message = error instanceof Error ? error.message : String(error)
+    const code =
+      (error as NodeJS.ErrnoException)?.code ??
+      (message.includes('inválido') ? 'argumento-invalido' : 'erro')
+    const target = this.remoteEnabled() ? ` @ ${this.targetEnvironment}` : ''
+    const detail = (stderr ?? '')
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean)
+    const suffix = detail ? ` — ${detail.slice(0, 120)}` : ''
+    const summary = `CLI: ${code} (${label})${target}${suffix}`
+    const now = this.now()
+    this.lastFailure = { summary, at: now }
+    const lastLog = this.logTimes.get(summary)
+    if (lastLog === undefined || now - lastLog >= LOG_THROTTLE_MS) {
+      this.logTimes.set(summary, now)
+      this.logger?.(summary)
+    }
+  }
+
+  private clearFailure(): void {
+    this.lastFailure = null
+  }
+
+  private runInvocation(invocation: Invocation, args: string[]): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      const rejectWith = (error: unknown, noNote = false) => {
+        const err = error instanceof Error ? error : new Error(String(error))
+        if (noNote) (err as { noNote?: boolean }).noNote = true
+        reject(err)
+      }
+      try {
+        this.execFileImpl(
+          invocation.file,
+          invocation.args,
+          invocation.options,
+          (error, stdout, stderr) => {
+            if (error) {
+              const err = error instanceof Error ? error : new Error(String(error))
+              ;(err as { stderr?: string }).stderr = typeof stderr === 'string' ? stderr : ''
+              reject(err)
+              return
+            }
+            this.clearFailure()
+            try {
+              const parsed = parseCliJson(stdout) as {
+                ok?: boolean
+                result?: unknown
+                error?: unknown
+              }
+              if (parsed && parsed.ok === false) {
+                rejectWith(
+                  new Error(`orca ${args.join(' ')} falhou: ${JSON.stringify(parsed.error)}`),
+                  true
+                )
+                return
+              }
+              resolve(
+                parsed && typeof parsed === 'object' && 'result' in parsed
+                  ? parsed.result
+                  : parsed
+              )
+            } catch (parseError) {
+              rejectWith(parseError, true)
+            }
+          }
+        )
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error(String(error)))
+      }
+    })
+  }
+
+  private exec(args: string[]): Promise<unknown> {
+    let invocations: Invocation[]
+    try {
+      invocations = this.buildInvocations([...args, '--json'])
+    } catch (error) {
+      this.noteFailure(this.commandLabel(this.command), error)
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)))
+    }
+
+    const attempt = (index: number): Promise<unknown> => {
+      const invocation = invocations[index]
+      return this.runInvocation(invocation, args).catch((error: unknown) => {
+        const noNote = Boolean((error as { noNote?: boolean })?.noNote)
+        const code = (error as NodeJS.ErrnoException)?.code
+        const spawnFallback = Boolean(code && SPAWN_FALLBACK_CODES.has(code))
+        const executionFallback = isFallbackableExecutionFailure(error)
+        if (!noNote && (spawnFallback || executionFallback) && index + 1 < invocations.length) {
+          return attempt(index + 1)
+        }
+        if (!noNote) {
+          this.noteFailure(invocation.label, error, (error as { stderr?: string })?.stderr)
+        }
+        throw error instanceof Error ? error : new Error(String(error))
+      })
+    }
+
+    return attempt(0)
+  }
+
+  private async cached<T>(
+    key: string,
+    args: string[],
+    ttlMs: number,
+    force: boolean
+  ): Promise<T> {
+    const now = Date.now()
+    if (!force) {
+      const hit = this.cache.get(key)
+      if (hit && hit.expires > now) return hit.value as T
+      const pending = this.inflight.get(key)
+      if (pending) return pending as Promise<T>
+    }
+    const promise = this.exec(args)
+      .then((value) => {
+        this.cache.set(key, { expires: Date.now() + ttlMs, value })
+        return value
+      })
+      .finally(() => {
+        this.inflight.delete(key)
+      })
+    this.inflight.set(key, promise)
+    return promise as Promise<T>
+  }
+
+  /** Executa o mesmo comando em cada escopo ativo e junta por chave (local não duplica). */
+  private async scoped<T>(
+    baseKey: string,
+    args: string[],
+    ttlMs: number,
+    force: boolean,
+    extract: (value: unknown) => T[],
+    keyOf: (value: T) => string | null | undefined,
+    remember?: (scope: CliScope, values: T[]) => void
+  ): Promise<T[]> {
+    const scopes = this.scopes()
+    if (scopes.length === 1) {
+      const scope = scopes[0]
+      const result = await this.cached<unknown>(
+        `${baseKey}:${scope}`,
+        this.argsFor(args, scope),
+        ttlMs,
+        force
+      )
+      const values = extract(result)
+      remember?.(scope, values)
+      return values
+    }
+    const [remote, local] = await Promise.all(
+      scopes.map((scope) =>
+        this.cached<unknown>(`${baseKey}:${scope}`, this.argsFor(args, scope), ttlMs, force)
+          .then((value) => ({ scope, values: extract(value) }))
+          .catch(() => ({ scope, values: [] as T[] }))
+      )
+    )
+    remember?.(remote.scope, remote.values)
+    remember?.(local.scope, local.values)
+    return dedupeBy(remote.values, local.values, keyOf)
+  }
+
+  /**
+   * Hosts conhecidos (`orca host list --json`, sem `--environment`): sempre consultado
+   * localmente, com cache. Serve para resolver o `hostId` canônico do `targetEnvironment`.
+   */
+  async hostList(force = false): Promise<HostListEntry[]> {
+    const result = await this.cached<{ hosts?: HostListEntry[] }>(
+      'host-list',
+      ['host', 'list'],
+      TTL.bots,
+      force
+    )
+    return result?.hosts ?? []
+  }
+
+  /**
+   * `hostId` canônico do `targetEnvironment` no formato da Host API (`runtime:<id>`).
+   * `'local'` quando não há ambiente pareado; `null` quando não é possível resolver
+   * (nunca cai em `'local'`, para não abrir um bot remoto no host errado).
+   */
+  async remoteHostId(force = false): Promise<string | null> {
+    if (!this.remoteEnabled()) return 'local'
+    const target = this.targetEnvironment.trim()
+    const lowered = target.toLowerCase()
+    const selector = `--environment ${target}`
+    let hosts: HostListEntry[]
+    try {
+      hosts = await this.hostList(force)
+    } catch {
+      return null
+    }
+    const match = hosts.find((entry) => {
+      if ((entry.kind ?? '').toLowerCase() !== 'environment') return false
+      const name = (entry.name ?? '').trim().toLowerCase()
+      const id = (entry.id ?? '').trim().toLowerCase()
+      const entrySelector = (entry.selector ?? '').trim().toLowerCase()
+      return name === lowered || id === lowered || entrySelector === selector.toLowerCase()
+    })
+    const id = (match?.id ?? '').trim()
+    if (!id) return null
+    const normalized = id.toLowerCase()
+    if (normalized === 'local' || normalized.startsWith('runtime:') || normalized.startsWith('ssh:')) {
+      return id
+    }
+    return `runtime:${id}`
+  }
+
+  async botList(force = false): Promise<BotListEntry[]> {    return this.scoped<BotListEntry>(
+      'bot-list',
+      ['bot', 'list'],
+      TTL.bots,
+      force,
+      (value) => (value as { bots?: BotListEntry[] })?.bots ?? [],
+      (bot) => {
+        const id = (bot.id ?? '').trim().toLowerCase()
+        return id ? `id:${id}` : `name:${(bot.name ?? '').trim().toLowerCase()}`
+      },
+      (scope, bots) => {
+        for (const bot of bots) {
+          const id = (bot.id ?? '').trim().toLowerCase()
+          const name = (bot.name ?? '').trim().toLowerCase()
+          if (id && !this.botScope.has(`id:${id}`)) this.botScope.set(`id:${id}`, scope)
+          if (name && !this.botScope.has(`name:${name}`)) this.botScope.set(`name:${name}`, scope)
+        }
+      }
+    ).then((bots) => {
+      // Dedupe final por id e, sem id, por nome (bots locais não repetem os remotos).
+      const seenIds = new Set<string>()
+      const seenNames = new Set<string>()
+      const unique: BotListEntry[] = []
+      for (const bot of bots) {
+        const id = (bot.id ?? '').trim().toLowerCase()
+        const name = (bot.name ?? '').trim().toLowerCase()
+        if (id && seenIds.has(id)) continue
+        if (name && seenNames.has(name)) continue
+        if (id) seenIds.add(id)
+        if (name) seenNames.add(name)
+        unique.push(bot)
+      }
+      return unique
+    })
+  }
+
+  /** Escopo CLI de um bot: por `id` quando houver, senão por `nome`; remoto por padrão. */
+  botScopeFor(botName: string, botId?: string): CliScope {
+    const id = (botId ?? '').trim().toLowerCase()
+    if (id) {
+      const byId = this.botScope.get(`id:${id}`)
+      if (byId) return byId
+    }
+    const name = botName.trim().toLowerCase()
+    return this.botScope.get(`name:${name}`) ?? (this.remoteEnabled() ? 'remote' : 'local')
+  }
+
+  /** Escopo CLI de um worker/dispatch (remoto por padrão quando há ambiente pareado). */
+  workerScopeFor(dispatchId: string): CliScope {
+    return this.workerScope.get(dispatchId) ?? (this.remoteEnabled() ? 'remote' : 'local')
+  }
+
+  /** Escopo CLI de um worktree (remoto por padrão quando há ambiente pareado). */
+  worktreeScopeFor(worktreeId: string): CliScope {
+    return this.worktreeScope.get(worktreeId) ?? (this.remoteEnabled() ? 'remote' : 'local')
+  }
+
+  async botItems(botName: string, force = false): Promise<RawItem[]> {
+    const scope = this.botScopeFor(botName)
+    const result = await this.cached<{ items?: RawItem[] }>(
+      `items:${scope}:${botName}`,
+      this.argsFor(['bot', 'item', 'list', '--bot', botName], scope),
+      TTL.items,
+      force
+    )
+    return result?.items ?? []
+  }
+
+  /**
+   * Chats de um bot (`orca bot chats --bot '<nome>'`), nos escopos ativos. TTL curto e
+   * coalescing evitam uma chamada por bot a cada render; `force` fura o cache no refresh manual.
+   */
+  async botChats(botName: string, force = false): Promise<RawBotChat[]> {
+    const scope = this.botScopeFor(botName)
+    const result = await this.cached<{ chats?: RawBotChat[] }>(
+      `bot-chats:${scope}:${botName}`,
+      this.argsFor(['bot', 'chats', '--bot', botName], scope),
+      TTL.botChats,
+      force
+    )
+    return result?.chats ?? []
+  }
+
+  async workerList(force = false, limit = 25): Promise<RawWorker[]> {
+    return this.scoped<RawWorker>(
+      `workers:${limit}`,
+      ['orchestration', 'worker-list', '--limit', String(limit)],
+      TTL.workers,
+      force,
+      (value) => (value as { workers?: RawWorker[] })?.workers ?? [],
+      (worker) => worker.dispatchId,
+      (scope, workers) => {
+        for (const worker of workers) this.workerScope.set(worker.dispatchId, scope)
+      }
+    )
+  }
+
+  async runList(force = false): Promise<{ id: string; objective: string }[]> {
+    return this.scoped<{ id: string; objective: string }>(
+      'run-list',
+      ['orchestration', 'run-list'],
+      TTL.runs,
+      force,
+      (value) => (value as { runs?: { id: string; objective: string }[] })?.runs ?? [],
+      (run) => run.id
+    )
+  }
+
+  async worktreePs(force = false): Promise<RawWorktree[]> {
+    return this.scoped<RawWorktree>(
+      'worktree-ps',
+      ['worktree', 'ps', '--since', '7d'],
+      TTL.worktree,
+      force,
+      (value) => (value as { worktrees?: RawWorktree[] })?.worktrees ?? [],
+      (tree) => tree.worktreeId,
+      (scope, worktrees) => {
+        for (const tree of worktrees) this.worktreeScope.set(tree.worktreeId, scope)
+      }
+    )
+  }
+
+  async workerShow(dispatchId: string, force = false): Promise<WorkerShowInfo | null> {
+    const scope = this.workerScopeFor(dispatchId)
+    try {
+      const result = await this.cached<{
+        dispatch?: { id?: string; progressNote?: string | null }
+        projection?: {
+          attention?: { requiresAction?: boolean; categories?: string[] }
+          stage?: { activity?: string }
+        }
+      }>(
+        `worker-show:${scope}:${dispatchId}`,
+        this.argsFor(['orchestration', 'worker-show', '--dispatch', dispatchId, '--full'], scope),
+        TTL.workerShow,
+        force
+      )
+      if (!result) return null
+      const categories = result.projection?.attention?.categories
+      return {
+        dispatchId,
+        ...(result.dispatch?.progressNote != null
+          ? { progressNote: result.dispatch.progressNote }
+          : {}),
+        requiresAction: Boolean(result.projection?.attention?.requiresAction),
+        ...(Array.isArray(categories) ? { attentionCategories: categories } : {}),
+        ...(result.projection?.stage?.activity != null
+          ? { activity: result.projection.stage.activity }
+          : {})
+      }
+    } catch {
+      return null
+    }
+  }
+}
+
+export function createBridge(options?: OrcaCliBridgeOptions): OrcaCliBridge {
+  return new OrcaCliBridge(options)
+}

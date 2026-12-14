@@ -1,0 +1,1248 @@
+// Funções puras que reconciliam bots, itens e workers num snapshot determinístico.
+// Nada aqui toca o sistema de arquivos, o CLI ou o host: é tudo entrada -> saída JSON.
+import {
+  accentForFolder,
+  agentEngine,
+  agentIconFor,
+  modelLabelFor,
+  roleLabelFor
+} from './bot-fs-reader'
+import {
+  classifyWorkerAttention,
+  engineLabel,
+  formatPrLabel,
+  hostKindOf,
+  inferPrNumber,
+  prStateLabel,
+  stageLongLabel,
+  stageShortLabel,
+  summarizeReason,
+  workerStateLabel,
+  PR_REF_PATTERN
+} from './view-helpers'
+import type {
+  AgentEngine,
+  AvatarSource,
+  BotLiveState,
+  BotMeta,
+  BotNode,
+  BotFsRecord,
+  BuildInput,
+  FlowEdge,
+  FlowStage,
+  FlowSummary,
+  HostKind,
+  ItemTimelineNode,
+  RawBotChat,
+  RawItem,
+  RawItemLink,
+  RawWorker,
+  RawWorktree,
+  RawWorktreeAgent,
+  TaskFlowItem,
+  TaskStatus,
+  TelemetrySnapshot,
+  WorkerChild,
+  WorkerExecution,
+  WorkerShowInfo,
+  WorkerState
+} from '../types'
+
+// Fonte única dos helpers puros de apresentação: ficam em `view-helpers` (browser-safe) e são
+// reexportados aqui para não quebrar consumidores Node existentes (worker, testes, painéis).
+export {
+  ATTENTION_LABEL,
+  classifyWorkerAttention,
+  engineLabel,
+  formatPrLabel,
+  hostKindOf,
+  hostLabelOf,
+  isRedundantNextStep,
+  normalizeComparableText,
+  prLabelForItem,
+  prStateLabel,
+  prStateTone,
+  stageLongLabel,
+  stageShortLabel,
+  summarizeReason,
+  taskStatusLabel,
+  workerStateLabel,
+  workerStateTone
+} from './view-helpers'
+export type { PrLabelInput, WorkerAttention, WorkerAttentionSignal } from './view-helpers'
+
+const FALLBACK_AVATAR: AvatarSource = { kind: 'fallback', src: null }
+
+export interface ItemContext {
+  now: number
+  showDoneHours: number
+  activeDispatches: ReadonlySet<string>
+  ownerEngine: AgentEngine
+  ownerBotName: string
+}
+
+function lastDispatchLink(item: RawItem): RawItemLink | null {
+  const links = (item.links ?? []).filter((link) => link.kind === 'dispatch')
+  if (links.length === 0) return null
+  return links.reduce((latest, link) =>
+    (link.settledAt ?? link.startedAt ?? 0) >= (latest.settledAt ?? latest.startedAt ?? 0)
+      ? link
+      : latest
+  )
+}
+
+/** Dados normalizados de PR extraídos de `links[]`; nenhum objeto bruto vaza para a UI. */
+export interface PrInfo {
+  url?: string
+  number?: number
+  state?: string
+  checks?: string
+  ref?: string
+  /** Worktree vinculado ao PR (`links[].pr.worktreeId`), para recuperar o workspace. */
+  worktreeId?: string
+}
+
+function cleanText(value: string | null | undefined): string | undefined {
+  const text = value?.trim()
+  return text ? text : undefined
+}
+
+/** `owner/repo#123` vira URL do GitHub; URLs prontas passam direto. */
+function prUrlFromRef(ref: string | null | undefined): string | undefined {
+  const value = ref?.trim()
+  if (!value) return undefined
+  if (/^https?:\/\//i.test(value)) return value
+  const match = PR_REF_PATTERN.exec(value)
+  if (!match) return undefined
+  return `https://github.com/${match[1]}/${match[2]}/pull/${match[3]}`
+}
+
+/**
+ * Extrai o PR de `links[]` aceitando `pr` como URL (`string`), objeto estruturado ou `null`
+ * e o fallback legado `kind === 'pr'`. Devolve sempre campos escalares — nunca o objeto bruto
+ * que viraria `[object Object]` no painel.
+ */
+export function extractPrInfo(item: RawItem): PrInfo | undefined {
+  for (const link of item.links ?? []) {
+    const pr = link.pr
+    if (typeof pr === 'string') {
+      const url = cleanText(pr)
+      if (!url) continue
+      const state = cleanText(link.state)
+      const number = inferPrNumber(url)
+      return {
+        url,
+        ...(number != null ? { number } : {}),
+        ...(state ? { state } : {})
+      }
+    }
+    if (pr && typeof pr === 'object') {
+      const ref = cleanText(pr.ref)
+      const url = cleanText(pr.url) ?? cleanText(link.url) ?? prUrlFromRef(ref)
+      const number = inferPrNumber(pr.number, url, ref)
+      const state = cleanText(pr.state) ?? cleanText(link.state)
+      const checks = cleanText(pr.checks)
+      const worktreeId = cleanText(pr.worktreeId)
+      if (!url && number == null && !ref) continue
+      return {
+        ...(url ? { url } : {}),
+        ...(number != null ? { number } : {}),
+        ...(state ? { state } : {}),
+        ...(checks ? { checks } : {}),
+        ...(ref ? { ref } : {}),
+        ...(worktreeId ? { worktreeId } : {})
+      }
+    }
+    if (link.kind === 'pr' && (link.ref || link.url)) {
+      const ref = cleanText(link.ref)
+      const url = cleanText(link.url) ?? prUrlFromRef(ref) ?? (/^https?:\/\//i.test(ref ?? '') ? ref : undefined)
+      const number = inferPrNumber(url, ref)
+      const state = cleanText(link.state)
+      if (!url && number == null && !ref) continue
+      return {
+        ...(url ? { url } : {}),
+        ...(number != null ? { number } : {}),
+        ...(state ? { state } : {}),
+        ...(ref ? { ref } : {})
+      }
+    }
+  }
+  return undefined
+}
+
+function prLink(item: RawItem): PrInfo | undefined {
+  return extractPrInfo(item)
+}
+
+function isFailed(link: RawItemLink | null): boolean {
+  if (!link) return false
+  const state = (link.state ?? '').toLowerCase()
+  return state.includes('fail') || Boolean(link.reason)
+}
+
+/** URL de uma issue vinculada ao item (`kind === 'issue'` ou `link.url` fora de PR/dispatch). */
+function issueLink(item: RawItem): string | undefined {
+  for (const link of item.links ?? []) {
+    if (link.kind === 'issue' && (link.url || link.ref)) return link.url ?? link.ref
+  }
+  for (const link of item.links ?? []) {
+    if (link.kind !== 'pr' && link.kind !== 'dispatch' && link.url) return link.url
+  }
+  return undefined
+}
+
+/** Estágio no fluxo, derivado do assignee, dos links e do título. */
+export function deriveStage(item: RawItem, status: TaskStatus): FlowStage {
+  if (status === 'needs-you') return 'human-gate'
+  const assignee = (item.assignee?.name ?? '').toLowerCase()
+  const owner = (item.owner?.name ?? '').toLowerCase()
+  const title = (item.title ?? '').toLowerCase()
+
+  if (assignee.includes('auditor-3d')) return 'auditor'
+  if (assignee.includes('repo-xeon')) return 'repo-xeon'
+  if (assignee.includes('team lead-3d') || owner.includes('team lead-3d')) {
+    const releaseHint = /\b(release|deploy|publica|rebuild|smoke|merge)\b/.test(title)
+    return releaseHint && Boolean(prLink(item)) ? 'release' : 'spec'
+  }
+  if (prLink(item)) return 'auditor'
+  return 'autor'
+}
+
+/** Status visual. Ordem: needs-you, waiting, done, e então o estado do dispatch mais recente. */
+export function deriveStatus(item: RawItem, ctx: ItemContext): TaskStatus {
+  const raw = (item.status ?? 'planned').toLowerCase()
+  if (raw === 'needs-you') return 'needs-you'
+  if (raw === 'waiting') return 'waiting'
+  if (raw === 'done' || raw === 'cancelled') return 'done'
+  if (raw === 'planned') return 'planned'
+
+  const links = (item.links ?? []).filter((link) => link.kind === 'dispatch')
+  const active = links.find((link) => link.ref && ctx.activeDispatches.has(link.ref))
+  if (active) return 'in-progress'
+  const last = lastDispatchLink(item)
+  if (last && isFailed(last)) return 'blocked'
+  if (last && ctx.ownerEngine === 'antigravity') return 'reviewing'
+  return 'in-progress'
+}
+
+const STAGE_BASE: Record<FlowStage, number> = {
+  spec: 10,
+  autor: 35,
+  'review-local': 50,
+  auditor: 65,
+  'repo-xeon': 80,
+  release: 92,
+  'human-gate': 60
+}
+
+/** Progresso 0..100 a partir do estágio, ajustado pelo status. Documentado no README. */
+export function deriveProgress(stage: FlowStage, status: TaskStatus): number {
+  const base = STAGE_BASE[stage] ?? 30
+  let value = base
+  if (status === 'done') value = 100
+  else if (status === 'blocked') value = Math.min(base, 55)
+  else if (status === 'reviewing') value = Math.max(base, 70)
+  else if (status === 'in-progress') value = Math.min(99, base + 5)
+  return Math.max(0, Math.min(100, value))
+}
+
+function short(text: string, max = 240): string {
+  const clean = text.replace(/\s+/g, ' ').trim()
+  return clean.length <= max ? clean : `${clean.slice(0, max - 1)}…`
+}
+
+/** Próximo passo explícito em pt-BR. */
+export function deriveNextStep(
+  item: RawItem,
+  status: TaskStatus,
+  stage: FlowStage,
+  lastDispatch?: string
+): string {
+  switch (status) {
+    case 'needs-you':
+      return item.question
+        ? `Aguardando decisão do Athos: ${short(item.question)}`
+        : 'Aguardando decisão do Athos'
+    case 'waiting': {
+      if (!item.wait?.text) return 'Aguardando liberação externa'
+      const wait = short(item.wait.text)
+      return /^aguardando\b/i.test(wait) ? wait : `Aguardando ${wait}`
+    }
+    case 'blocked':
+      return lastDispatch
+        ? `Bloqueado: worker ${lastDispatch} falhou — revisar`
+        : 'Bloqueado: revisar falha do worker'
+    case 'done':
+      return 'Concluído'
+    case 'reviewing':
+      return 'Validando retorno do worker (revisão do bot estratégico)'
+    case 'in-progress': {
+      const worker = lastDispatch ? `Worker ${lastDispatch} executando` : 'Em execução'
+      if (stage === 'autor' || stage === 'review-local') return `${worker} · abrir PR / aguardar CI`
+      return worker
+    }
+    case 'planned':
+    default:
+      return 'Na fila — aguardando início'
+  }
+}
+
+/** Itens abertos e concluídos recentes, ordenados: needs-you, execução, aguardando, planejado, concluído. */
+const STATUS_ORDER: Record<TaskStatus, number> = {
+  'needs-you': 0,
+  blocked: 1,
+  'in-progress': 2,
+  reviewing: 3,
+  waiting: 4,
+  planned: 5,
+  done: 6
+}
+
+export function sortItems(items: TaskFlowItem[]): TaskFlowItem[] {
+  return [...items].sort((a, b) => {
+    const byStatus = STATUS_ORDER[a.status] - STATUS_ORDER[b.status]
+    if (byStatus !== 0) return byStatus
+    if (a.status === 'needs-you' && b.status === 'needs-you') {
+      return b.updatedAtMs - a.updatedAtMs
+    }
+    return b.updatedAtMs - a.updatedAtMs
+  })
+}
+
+function workerState(raw: RawWorker, show: { requiresAction?: boolean } | undefined): WorkerState {
+  const state = (raw.state ?? '').toLowerCase()
+  if (state === 'succeeded' || state === 'completed') return 'succeeded'
+  if (state === 'failed') return 'failed'
+  if (show?.requiresAction) return 'waiting'
+  if (state === 'ready' || state === 'working' || state === 'running') return 'working'
+  return 'waiting'
+}
+
+export function isActiveWorker(raw: RawWorker): boolean {
+  const state = (raw.state ?? '').toLowerCase()
+  return state === 'ready' || state === 'working' || state === 'running'
+}
+
+/** Host já resolvido para exibição: rótulo genérico, tipo e nome real do ambiente. */
+export interface HostDisplay {
+  host: 'Local' | 'SSH'
+  hostKind: HostKind
+  hostDetail?: string
+}
+
+/**
+ * Resolve o rótulo genérico `Local` / `SSH` a partir dos campos crus do CLI.
+ * `Local` = runtime onde o Orca Desktop roda; `SSH` = host remoto pareado.
+ * O nome real do ambiente (ex.: `homelab-backend-tailscale`) fica em `hostDetail`.
+ */
+export function resolveHostDisplay(raw: {
+  host?: string | null
+  hostId?: string | null
+  hostLabel?: string | null
+  hostDetail?: string | null
+}): HostDisplay {
+  const explicitLabel = (raw.hostLabel ?? '').trim()
+  const host = (raw.host ?? '').trim()
+  const hostId = (raw.hostId ?? '').trim()
+  const labelValue = explicitLabel.toLowerCase()
+  const hostValue = host.toLowerCase()
+  const idValue = hostId.toLowerCase()
+  const kind: HostKind =
+    labelValue === 'local'
+      ? 'local'
+      : labelValue === 'ssh' ||
+          labelValue === 'xeon' ||
+          labelValue === 'notebook' ||
+          (idValue !== '' && idValue !== 'local') ||
+          (hostValue !== '' && hostValue !== 'local' && hostValue !== 'xeon')
+        ? 'ssh'
+        : 'local'
+  const candidates = [
+    (raw.hostDetail ?? '').trim(),
+    explicitLabel,
+    idValue.startsWith('runtime:') ? hostId.slice('runtime:'.length).trim() : '',
+    hostId.startsWith('ssh:') ? hostId.slice('ssh:'.length).trim() : '',
+    host
+  ]
+  const detail = candidates.find((value) => {
+    const lowered = value.toLowerCase()
+    return lowered && lowered !== 'local' && lowered !== 'ssh'
+  })
+  return {
+    host: kind === 'ssh' ? 'SSH' : 'Local',
+    hostKind: kind,
+    ...(kind === 'ssh' && detail ? { hostDetail: detail } : {})
+  }
+}
+
+function workspaceLabelFor(
+  raw: RawWorker,
+  worktree: RawWorktree | undefined
+): string {
+  if (worktree) {
+    const name =
+      worktree.displayName?.trim() ||
+      worktree.branch?.trim() ||
+      workspaceParts(worktree.worktreeId).label
+    if (name) return name
+    if (worktree.botHome) return 'Home'
+  }
+  const workspace = raw.workspace ?? ''
+  if (!workspace) return '—'
+  const parts = workspaceParts(workspace)
+  return parts.label ?? short(workspace, 40)
+}
+
+/** `id::/caminho/nome` vira `{ id, label }` (label é o basename do caminho). */
+function workspaceParts(workspace: string | null | undefined): { id?: string; label?: string } {
+  const value = (workspace ?? '').trim()
+  if (!value) return {}
+  if (value.startsWith('folder:')) return { id: value, label: 'Pasta' }
+  const [rawId, rawPath] = value.split('::')
+  const id = (rawId ?? '').trim()
+  const path = (rawPath ?? '').trim()
+  const tail = path.split('/').filter(Boolean).pop()
+  return {
+    ...(id ? { id } : {}),
+    ...(tail ? { label: tail } : id && !path && !value.includes('::') ? { label: id } : {})
+  }
+}
+
+function findWorktree(worktrees: RawWorktree[], workspace: string | null | undefined) {
+  if (!workspace) return undefined
+  const value = workspace.trim()
+  const base = value.split('::')[0]
+  return worktrees.find(
+    (tree) =>
+      tree.worktreeId === value ||
+      tree.worktreeId === base ||
+      value.startsWith(`${tree.worktreeId}::`)
+  )
+}
+
+function isWorktreeLive(tree: RawWorktree): boolean {
+  const status = (tree.status ?? '').toLowerCase()
+  if (status === 'working' || status === 'permission') return true
+  return (tree.agents ?? []).some((agent) => (agent.state ?? '').toLowerCase() === 'working')
+}
+
+function worktreeMatchesBot(tree: RawWorktree, bot: BotNode): boolean {
+  const treeBot = (tree.bot ?? '').trim().toLowerCase()
+  if (!treeBot) return false
+  return treeBot === bot.name.toLowerCase() || treeBot === bot.folder.toLowerCase()
+}
+
+function liveWorktreeFor(bot: BotNode, worktrees: RawWorktree[]): RawWorktree | undefined {
+  const live = worktrees.filter((tree) => isWorktreeLive(tree) && worktreeMatchesBot(tree, bot))
+  if (live.length === 0) return undefined
+  return live.reduce((latest, tree) =>
+    (tree.lastActivityAt ?? 0) >= (latest.lastActivityAt ?? 0) ? tree : latest
+  )
+}
+
+function latestOpenChat(chats: RawBotChat[]): RawBotChat | undefined {
+  const open = chats.filter((chat) => !chat.closed)
+  const pool = open.length > 0 ? open : chats
+  if (pool.length === 0) return undefined
+  return pool.reduce((latest, chat) =>
+    (chat.lastActivityAt ?? 0) >= (latest.lastActivityAt ?? 0) ? chat : latest
+  )
+}
+
+/** Sessão viva (chat aberto sem Item/dispatch) que deve aparecer como execução no card. */
+function buildLiveSessions(
+  input: BuildInput,
+  botNodes: BotNode[],
+  workersByParent: Map<string, WorkerExecution[]>,
+  items: TaskFlowItem[]
+): Map<string, WorkerExecution[]> {
+  const byBot = new Map<string, WorkerExecution[]>()
+  for (const bot of botNodes) {
+    const tree = liveWorktreeFor(bot, input.worktrees)
+    if (!tree) continue
+    if ((workersByParent.get(bot.id) ?? []).length > 0) continue
+    const alreadyInFlow = items.some(
+      (item) =>
+        item.ownerBotId === bot.id &&
+        (item.status === 'in-progress' || item.status === 'reviewing')
+    )
+    if (alreadyInFlow) continue
+
+    const chats = input.botChats?.[bot.name] ?? []
+    const chat = latestOpenChat(chats)
+    const workingAgent =
+      tree.agents?.find((agent) => (agent.state ?? '').toLowerCase() === 'working') ??
+      tree.agents?.[0]
+    const agentType = workingAgent?.agentType ?? bot.agent
+    const agent = agentEngine(agentType)
+    const title = chat?.title?.trim() || `${bot.name} · Home`
+    const attention = attentionFor(tree, workingAgent, undefined)
+    const hostDisplay = resolveHostDisplay({
+      hostId: tree.hostId,
+      hostLabel: tree.hostLabel,
+      hostDetail: tree.hostDetail
+    })
+    const attentionSignal = classifyWorkerAttention({
+      state: attention.permissionBlocked ? 'permission' : 'working',
+      attentionCategories: attention.attentionCategories,
+      permissionBlocked: attention.permissionBlocked,
+      interrupted: attention.interrupted,
+      lastMessage: workingAgent?.lastAssistantMessage
+    })
+    const session: WorkerExecution = {
+      dispatchId: `session:${bot.id}:${chat?.id ?? 'home'}`,
+      taskId: '',
+      parentBotId: bot.id,
+      parentBotName: bot.name,
+      parentBotAvatar: bot.avatar ?? FALLBACK_AVATAR,
+      agent,
+      agentIconSrc: agentIconFor(agentType),
+      modelLabel: modelLabelFor(agentType),
+      host: hostDisplay.host,
+      ...(tree.hostId?.trim() ? { hostId: tree.hostId.trim() } : {}),
+      hostKind: hostDisplay.hostKind,
+      ...(hostDisplay.hostDetail ? { hostDetail: hostDisplay.hostDetail } : {}),
+      workspaceLabel:
+        tree.displayName?.trim() || tree.branch?.trim() || chat?.title?.trim() || 'Home',
+      state: attention.permissionBlocked ? 'waiting' : 'working',
+      startedAtMs: chat?.lastActivityAt ?? tree.lastActivityAt ?? 0,
+      kind: 'session',
+      ...executionRichness(workingAgent, tree),
+      ...attention,
+      ...(attentionSignal.kind !== 'ok' ? { attentionKind: attentionSignal.kind } : {}),
+      ...(attentionSignal.summary ? { failureSummary: attentionSignal.summary } : {}),
+      ...(chat?.id ? { chatId: chat.id } : {}),
+      title: short(title, 200),
+      workspaceId: tree.worktreeId,
+      ...(tree.branch?.trim() ? { worktreeBranch: tree.branch.trim() } : {})
+    }
+    byBot.set(bot.id, [session])
+  }
+  return byBot
+}
+
+interface WorkerBot {
+  bot: BotNode
+  ownerBotId: string
+}
+
+const MAX_CHILDREN = 6
+
+function childrenFor(agent: RawWorktreeAgent | undefined): WorkerChild[] | undefined {
+  const raw = agent?.children ?? []
+  if (raw.length === 0) return undefined
+  return raw.slice(0, MAX_CHILDREN).map((child, index) => ({
+    id: `${child.agentType ?? 'child'}-${child.startedAt ?? index}-${index}`,
+    name: short(child.taskTitle ?? child.conversationName ?? child.agentType ?? `Subagente ${index + 1}`, 80),
+    agent: child.agentType ?? 'other',
+    state: child.state ?? 'working',
+    ...(child.toolName ? { toolName: child.toolName } : {}),
+    ...(child.toolInput ? { toolInput: short(child.toolInput, 120) } : {}),
+    ...(child.startedAt != null ? { startedAtMs: child.startedAt } : {})
+  }))
+}
+
+/** Categorias de atenção + permissão vindas do worktree e do `worker-show`. */
+function attentionFor(
+  worktree: RawWorktree | undefined,
+  agent: RawWorktreeAgent | undefined,
+  show: WorkerShowInfo | undefined
+): Pick<WorkerExecution, 'permissionBlocked' | 'interrupted' | 'attentionCategories'> {
+  const categories = (show?.attentionCategories ?? [])
+    .map((category) => category.trim().toLowerCase())
+    .filter(Boolean)
+  const permissionBlocked =
+    (worktree?.status ?? '').toLowerCase() === 'permission' ||
+    Boolean(agent?.interrupted) ||
+    categories.includes('permission')
+  const interrupted = Boolean(agent?.interrupted)
+  const result: Pick<WorkerExecution, 'permissionBlocked' | 'interrupted' | 'attentionCategories'> = {}
+  if (permissionBlocked) result.permissionBlocked = true
+  if (interrupted) result.interrupted = true
+  if (categories.length > 0) result.attentionCategories = categories
+  return result
+}
+
+function executionRichness(
+  agent: RawWorktreeAgent | undefined,
+  worktree: RawWorktree | undefined
+): Pick<
+  WorkerExecution,
+  'toolName' | 'toolInput' | 'lastMessage' | 'stateStartedAtMs' | 'lastOutputAtMs' | 'children'
+> {
+  const result: Pick<
+    WorkerExecution,
+    'toolName' | 'toolInput' | 'lastMessage' | 'stateStartedAtMs' | 'lastOutputAtMs' | 'children'
+  > = {}
+  if (agent?.toolName) result.toolName = agent.toolName.trim()
+  if (agent?.toolInput) result.toolInput = short(agent.toolInput, 120)
+  if (agent?.lastAssistantMessage) result.lastMessage = short(agent.lastAssistantMessage, 160)
+  const stateStarted = agent?.stateStartedAt ?? agent?.startedAt
+  if (stateStarted != null) result.stateStartedAtMs = stateStarted
+  if (worktree?.lastOutputAt != null) result.lastOutputAtMs = worktree.lastOutputAt
+  const children = childrenFor(agent)
+  if (children) result.children = children
+  return result
+}
+
+function buildWorkerExecutions(
+  input: BuildInput,
+  botNodes: BotNode[],
+  botByFolder: Record<string, BotFsRecord>,
+  itemsByBotId: Map<string, TaskFlowItem[]>
+): Map<string, WorkerExecution[]> {
+  const byParent = new Map<string, WorkerExecution[]>()
+  const byName = new Map(botNodes.map((bot) => [bot.name.toLowerCase(), bot]))
+
+  for (const raw of input.workers) {
+    if (!isActiveWorker(raw)) continue
+    const worktree = findWorktree(input.worktrees, raw.workspace)
+    let parent = worktree?.bot ? byName.get(worktree.bot.toLowerCase()) : undefined
+
+    if (!parent && worktree?.botHome) {
+      parent = botNodes.find((bot) => bot.folder === worktree.bot?.toLowerCase())
+    }
+    if (!parent) {
+      const dispatchId = raw.dispatchId
+      const owner = [...itemsByBotId.entries()].find(([, items]) =>
+        items.some((item) => item.linkedDispatches.includes(dispatchId))
+      )
+      if (owner) parent = botNodes.find((candidate) => candidate.id === owner[0])
+    }
+    if (!parent) continue
+
+    const agent: AgentEngine = agentEngine(raw.agent ?? parent.agent)
+    const show = input.workerShows[raw.dispatchId]
+    const worktreeAgent =
+      worktree?.agents?.find((a) => a.state === 'working') ??
+      worktree?.agents?.find((a) => a.interrupted) ??
+      worktree?.agents?.[0]
+    const progress =
+      show?.progressNote?.trim() ||
+      worktreeAgent?.taskTitle?.trim() ||
+      worktreeAgent?.lastAssistantMessage?.trim() ||
+      undefined
+    const attention = attentionFor(worktree, worktreeAgent, show)
+    const baseState = workerState(raw, show)
+    const hostId = (
+      raw.hostId != null
+        ? raw.hostId
+        : worktree?.hostId != null
+          ? worktree.hostId
+          : raw.host ?? ''
+    ).trim()
+    const hostDisplay = resolveHostDisplay({
+      host: raw.host,
+      hostId,
+      hostLabel: raw.hostLabel ?? worktree?.hostLabel,
+      hostDetail: raw.hostDetail ?? worktree?.hostDetail
+    })
+    const attentionSignal = classifyWorkerAttention({
+      state: raw.state,
+      outcome: raw.outcome,
+      attentionCategories: attention.attentionCategories,
+      permissionBlocked: attention.permissionBlocked,
+      interrupted: attention.interrupted,
+      lastMessage: worktreeAgent?.lastAssistantMessage
+    })
+
+    const execution: WorkerExecution = {
+      dispatchId: raw.dispatchId,
+      taskId: raw.taskId,
+      parentBotId: parent.id,
+      parentBotName: parent.name,
+      parentBotAvatar: parent.avatar ?? FALLBACK_AVATAR,
+      agent,
+      agentIconSrc: agentIconFor(raw.agent ?? parent.agent),
+      modelLabel: modelLabelFor(raw.agent ?? parent.agent),
+      host: hostDisplay.host,
+      ...(hostId ? { hostId } : {}),
+      hostKind: hostDisplay.hostKind,
+      ...(hostDisplay.hostDetail ? { hostDetail: hostDisplay.hostDetail } : {}),
+      workspaceLabel: workspaceLabelFor(raw, worktree),
+      state: attention.permissionBlocked ? 'waiting' : baseState,
+      startedAtMs: raw.startedAt ?? 0,
+      kind: 'worker',
+      ...(progress ? { progressHint: short(progress, 200) } : {}),
+      ...executionRichness(worktreeAgent, worktree),
+      ...attention,
+      ...(attentionSignal.kind !== 'ok' ? { attentionKind: attentionSignal.kind } : {}),
+      ...(attentionSignal.summary ? { failureSummary: attentionSignal.summary } : {}),
+      ...(worktree?.worktreeId
+        ? { workspaceId: worktree.worktreeId }
+        : raw.workspace
+          ? { workspaceId: raw.workspace }
+          : {}),
+      ...(worktree?.branch?.trim() ? { worktreeBranch: worktree.branch.trim() } : {})
+    }
+    const list = byParent.get(parent.id) ?? []
+    list.push(execution)
+    byParent.set(parent.id, list)
+  }
+
+  for (const list of byParent.values()) {
+    list.sort((a, b) => b.startedAtMs - a.startedAtMs)
+  }
+  return byParent
+}
+
+function liveStateFor(
+  needsYouCount: number,
+  workers: WorkerExecution[],
+  items: TaskFlowItem[]
+): BotLiveState {
+  if (needsYouCount > 0) return 'needs-you'
+  if (workers.some((worker) => worker.state === 'working')) return 'working'
+  if (items.some((item) => item.status === 'reviewing')) return 'reviewing'
+  if (items.some((item) => item.status === 'in-progress')) return 'working'
+  if (items.some((item) => item.status === 'waiting')) return 'waiting'
+  return 'idle'
+}
+
+function composeBotNode(
+  record: BotFsRecord,
+  meta: BotMeta | undefined,
+  items: TaskFlowItem[],
+  workers: WorkerExecution[]
+): BotNode {
+  const open = items.filter((item) => item.status !== 'done')
+  const needsYou = open.filter((item) => item.status === 'needs-you').length
+  return {
+    id: record.id,
+    folder: record.folder,
+    name: record.name,
+    roleLabel: roleLabelFor(record.folder, meta?.specialty),
+    agent: agentEngine(record.agent),
+    modelLabel: modelLabelFor(record.agent),
+    avatar: record.avatar,
+    accentHex: record.avatarColor || accentForFolder(record.folder),
+    liveState: liveStateFor(needsYou, workers, open),
+    activeChatsCount: meta?.chatsCount ?? 0,
+    activeWorkers: workers,
+    openItemsCount: open.length,
+    needsYouCount: needsYou,
+    ...(meta?.paused === true ? { paused: true } : {}),
+    ...(Array.isArray(meta?.linked) && meta.linked.length > 0 ? { linked: [...meta.linked] } : {}),
+    ...(meta?.hostId ? { hostId: meta.hostId } : {}),
+    ...(meta?.hostKind ? { hostKind: meta.hostKind } : {}),
+    ...(meta?.hostDetail ? { hostDetail: meta.hostDetail } : {})
+  }
+}
+
+function botIdByFolder(bots: BotNode[], folder: string): string | undefined {
+  return bots.find((bot) => bot.folder === folder)?.id
+}
+
+function buildEdges(bots: BotNode[], items: TaskFlowItem[], workers: WorkerExecution[]): FlowEdge[] {
+  const edges = new Map<string, FlowEdge>()
+  const add = (edge: FlowEdge) => {
+    if (edge.fromBotId === edge.toBotId) return
+    edges.set(edge.id, edge)
+  }
+  const auditor = botIdByFolder(bots, 'qa-fabrica3d')
+  const repo = botIdByFolder(bots, 'repo-xeon')
+  const release = botIdByFolder(bots, 'fabrica3d')
+  const ownerByDispatch = new Map<string, string>()
+  for (const item of items) {
+    for (const dispatch of item.linkedDispatches) ownerByDispatch.set(dispatch, item.ownerBotId)
+  }
+
+  for (const worker of workers) {
+    if (worker.kind === 'session') continue
+    const owner = ownerByDispatch.get(worker.dispatchId) ?? worker.parentBotId
+    add({
+      id: `worker:${worker.dispatchId}`,
+      fromBotId: worker.parentBotId,
+      toBotId: owner,
+      kind: 'worker-delegation',
+      active: worker.state === 'working',
+      label: `${worker.dispatchId} · ${worker.host}`
+    })
+  }
+
+  for (const item of items) {
+    if (item.status === 'done' || item.status === 'planned') continue
+    const active = item.status === 'in-progress' || item.status === 'reviewing' || item.status === 'needs-you'
+    if (item.currentStage === 'auditor' && auditor) {
+      add({
+        id: `review:${item.number}`,
+        fromBotId: item.ownerBotId,
+        toBotId: auditor,
+        itemNumber: item.number,
+        kind: 'return-review',
+        active,
+        label: 'Envelope 6 Blocos @ head_sha'
+      })
+    }
+    if ((item.currentStage === 'repo-xeon' || item.currentStage === 'release') && auditor && repo) {
+      add({
+        id: `merge:${item.number}`,
+        fromBotId: auditor,
+        toBotId: repo,
+        itemNumber: item.number,
+        kind: 'handoff',
+        active: item.status === 'in-progress' || item.status === 'waiting',
+        label: 'APROVADO (head_sha) → merge --no-ff'
+      })
+    }
+    if (item.currentStage === 'release' && repo && release) {
+      add({
+        id: `release:${item.number}`,
+        fromBotId: repo,
+        toBotId: release,
+        itemNumber: item.number,
+        kind: 'release-trigger',
+        active: item.status === 'in-progress',
+        label: 'rebuild + smoke pós-deploy'
+      })
+    }
+  }
+
+  return [...edges.values()]
+}
+
+// --- Workspace recuperado + grafo vertical ramificado (Opção 2) -------------------------
+
+/** Workspace resolvido de um dispatch/PR, mesmo quando o worker já encerrou. */
+export interface ResolvedWorkspace {
+  workspaceId?: string
+  workspaceLabel?: string
+  worktreeBranch?: string
+  hostId?: string
+  hostLabel?: string
+  hostDetail?: string
+}
+
+function workspaceFromTree(tree: RawWorktree): ResolvedWorkspace {
+  const parts = workspaceParts(tree.worktreeId)
+  const label = tree.displayName?.trim() || tree.branch?.trim() || parts.label
+  return {
+    workspaceId: tree.worktreeId,
+    ...(label ? { workspaceLabel: label } : {}),
+    ...(tree.branch?.trim() ? { worktreeBranch: tree.branch.trim() } : {}),
+    ...(tree.hostId?.trim() ? { hostId: tree.hostId.trim() } : {}),
+    ...(tree.hostLabel?.trim() ? { hostLabel: tree.hostLabel.trim() } : {}),
+    ...(tree.hostDetail?.trim() ? { hostDetail: tree.hostDetail.trim() } : {})
+  }
+}
+
+/**
+ * Recupera um workspace por referência crua (`id`, `id::/caminho` ou `id::/caminho/nome`).
+ * Se o worktree estiver em `worktrees` usa os metadados completos; senão deriva id e label
+ * do próprio texto (ex.: `links[].pr.worktreeId` de um worker já encerrado).
+ */
+function workspaceFromReference(
+  reference: string | null | undefined,
+  worktrees: readonly RawWorktree[]
+): ResolvedWorkspace {
+  const parts = workspaceParts(reference)
+  if (!parts.id) return {}
+  const tree =
+    worktrees.find((candidate) => candidate.worktreeId === parts.id) ??
+    worktrees.find((candidate) =>
+      (reference ?? '').trim().startsWith(`${candidate.worktreeId}::`)
+    )
+  if (tree) return workspaceFromTree(tree)
+  return {
+    workspaceId: parts.id,
+    ...(parts.label ? { workspaceLabel: parts.label } : {})
+  }
+}
+
+/** Worktree vinculado ao PR em `links[].pr.worktreeId` (quando o objeto veio estruturado). */
+function rawPrWorktreeId(item: RawItem): string | undefined {
+  for (const link of item.links ?? []) {
+    if (!link.pr || typeof link.pr !== 'object') continue
+    const id = cleanText(link.pr.worktreeId)
+    if (id) return id
+  }
+  return undefined
+}
+
+/** Links de dispatch em ordem cronológica (`startedAt ?? settledAt ?? 0`). */
+function dispatchLinksChronological(item: RawItem): RawItemLink[] {
+  return (item.links ?? [])
+    .filter((link) => link.kind === 'dispatch' && (link.ref ?? '').trim())
+    .slice()
+    .sort(
+      (a, b) => (a.startedAt ?? a.settledAt ?? 0) - (b.startedAt ?? b.settledAt ?? 0)
+    )
+}
+
+function dispatchFailed(link: RawItemLink, state: string): boolean {
+  const value = state.trim().toLowerCase()
+  if (
+    value.includes('fail') ||
+    value === 'stopped' ||
+    value === 'error' ||
+    value === 'evicted' ||
+    value === 'abandoned' ||
+    value === 'timeout' ||
+    value === 'timed_out'
+  ) {
+    return true
+  }
+  return Boolean((link.reason ?? '').trim())
+}
+
+export interface TimelineBuildInput {
+  item: RawItem
+  status: TaskStatus
+  stage: FlowStage
+  nextStepLabel: string
+  ownerBotName: string
+  ownerEngine: AgentEngine
+  workers: readonly RawWorker[]
+  worktrees: readonly RawWorktree[]
+  workerShows: Record<string, WorkerShowInfo>
+}
+
+export interface ItemTimeline {
+  nodes: ItemTimelineNode[]
+  linkedWorkspaceId?: string
+  linkedWorkspaceLabel?: string
+  linkedWorkspaceBranch?: string
+  linkedWorkspaceHostId?: string
+}
+
+/**
+ * Monta o grafo vertical ramificado (Opção 2): nó do dono, workers em ordem cronológica,
+ * ramo tracejado de falha (💳/⚠/🔐), nó final de PR ou estágio. Também devolve o workspace
+ * mais recente resolvido (inclusive por `links[].pr.worktreeId` quando não há worker vivo).
+ */
+export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
+  const nodes: ItemTimelineNode[] = []
+  const workersById = new Map(input.workers.map((worker) => [worker.dispatchId, worker]))
+  const worktrees = input.worktrees
+  const links = dispatchLinksChronological(input.item)
+  let order = 0
+
+  nodes.push({
+    id: `owner:${input.item.number}`,
+    kind: 'owner',
+    order: order++,
+    title: `${input.ownerBotName} · ${engineLabel(input.ownerEngine)}`,
+    subtitle: links.length > 0 ? 'Criou o item e delegou para workers' : 'Criou o item',
+    badge:
+      input.stage === 'auditor' ||
+      input.stage === 'repo-xeon' ||
+      input.stage === 'release' ||
+      input.stage === 'human-gate'
+        ? stageShortLabel(input.stage)
+        : 'Spec',
+    tone: 'owner',
+    agent: input.ownerEngine,
+    ...(input.item.createdAt != null ? { timestampMs: input.item.createdAt } : {})
+  })
+
+  let latestWorkspace: ResolvedWorkspace = {}
+  for (const link of links) {
+    const dispatchId = (link.ref ?? '').trim()
+    if (!dispatchId) continue
+    const rawWorker = workersById.get(dispatchId)
+    const tree = rawWorker?.workspace
+      ? findWorktree(worktrees as RawWorktree[], rawWorker.workspace)
+      : undefined
+    const workspace = tree
+      ? workspaceFromTree(tree)
+      : workspaceFromReference(rawWorker?.workspace, worktrees)
+    if (workspace.workspaceId) latestWorkspace = workspace
+    const worktreeAgent =
+      tree?.agents?.find((agent) => (agent.state ?? '').toLowerCase() === 'working') ??
+      tree?.agents?.find((agent) => agent.interrupted) ??
+      tree?.agents?.[0]
+    const show = input.workerShows[dispatchId]
+    const agent = agentEngine(rawWorker?.agent ?? worktreeAgent?.agentType ?? input.ownerEngine)
+    const hostDisplay = resolveHostDisplay({
+      host: rawWorker?.host,
+      hostId: rawWorker?.hostId ?? workspace.hostId ?? tree?.hostId,
+      hostLabel: rawWorker?.hostLabel ?? workspace.hostLabel ?? tree?.hostLabel,
+      hostDetail: rawWorker?.hostDetail ?? workspace.hostDetail ?? tree?.hostDetail
+    })
+    const stateValue = (link.state ?? rawWorker?.state ?? tree?.status ?? '').trim()
+    const stateBadge = workerStateLabel(stateValue)
+    const failed = dispatchFailed(link, stateValue)
+    const attention = classifyWorkerAttention({
+      state: stateValue,
+      outcome: rawWorker?.outcome,
+      reason: link.reason,
+      attentionCategories: show?.attentionCategories,
+      permissionBlocked:
+        (tree?.status ?? '').toLowerCase() === 'permission' || Boolean(worktreeAgent?.interrupted),
+      interrupted: Boolean(worktreeAgent?.interrupted),
+      lastMessage: worktreeAgent?.lastAssistantMessage
+    })
+    const subtitle = [
+      workspace.workspaceLabel ? `Workspace: ${workspace.workspaceLabel}` : '',
+      hostDisplay.host,
+      stateBadge
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    nodes.push({
+      id: `worker:${dispatchId}`,
+      kind: 'worker',
+      order: order++,
+      title: `${engineLabel(agent)} · ${dispatchId}`,
+      subtitle,
+      badge: stateBadge,
+      tone: failed ? 'failure' : 'worker',
+      agent,
+      host: hostDisplay.host,
+      ...(hostDisplay.hostDetail ? { hostDetail: hostDisplay.hostDetail } : {}),
+      ...(workspace.workspaceId ? { workspaceId: workspace.workspaceId } : {}),
+      ...(workspace.workspaceLabel ? { workspaceLabel: workspace.workspaceLabel } : {}),
+      ...(workspace.worktreeBranch ? { worktreeBranch: workspace.worktreeBranch } : {}),
+      ...(workspace.hostId ? { hostId: workspace.hostId } : {}),
+      dispatchId,
+      ...(link.startedAt != null
+        ? { timestampMs: link.startedAt }
+        : link.settledAt != null
+          ? { timestampMs: link.settledAt }
+          : {})
+    })
+    if (failed) {
+      const failureKind = attention.kind === 'ok' ? 'error' : attention.kind
+      const failureLabel =
+        failureKind === 'credit'
+          ? '💳 Sem crédito'
+          : failureKind === 'permission'
+            ? '🔐 Permissão'
+            : '⚠ Erro'
+      const summary =
+        attention.summary ||
+        summarizeReason(link.reason) ||
+        (failureKind === 'permission' ? 'Worker aguardando permissão' : 'Falha no dispatch')
+      nodes.push({
+        id: `failure:${dispatchId}`,
+        kind: 'failure-branch',
+        order: order++,
+        title: failureLabel,
+        subtitle: summary,
+        badge:
+          failureKind === 'credit'
+            ? 'Crédito'
+            : failureKind === 'permission'
+              ? 'Permissão'
+              : 'Falha',
+        tone: 'failure',
+        dispatchId,
+        ...(attention.summary ? { reasonSummary: attention.summary } : {}),
+        ...(link.settledAt != null ? { timestampMs: link.settledAt } : {})
+      })
+    }
+  }
+
+  const pr = extractPrInfo(input.item)
+  if (pr?.url || pr?.number != null) {
+    nodes.push({
+      id: `pr:${input.item.number}`,
+      kind: 'pr',
+      order: order++,
+      title:
+        formatPrLabel({ prNumber: pr.number, ref: pr.ref, state: pr.state, url: pr.url }) ||
+        'Pull Request',
+      subtitle:
+        [prStateLabel(pr.state), pr.checks ? `checks: ${pr.checks}` : '']
+          .filter(Boolean)
+          .join(' · ') || 'PR vinculado ao item',
+      badge: 'PR ↗',
+      tone: 'pr',
+      ...(pr.url ? { prUrl: pr.url } : {}),
+      ...(input.item.updatedAt != null ? { timestampMs: input.item.updatedAt } : {})
+    })
+  } else if (
+    input.stage === 'auditor' ||
+    input.stage === 'repo-xeon' ||
+    input.stage === 'release' ||
+    input.stage === 'human-gate'
+  ) {
+    nodes.push({
+      id: `stage:${input.item.number}`,
+      kind: 'stage',
+      order: order++,
+      title: stageLongLabel(input.stage),
+      subtitle: input.nextStepLabel,
+      badge: stageShortLabel(input.stage),
+      tone: 'stage',
+      ...(input.item.updatedAt != null ? { timestampMs: input.item.updatedAt } : {})
+    })
+  }
+
+  if (!latestWorkspace.workspaceId) {
+    const prWorktree = rawPrWorktreeId(input.item)
+    if (prWorktree) latestWorkspace = workspaceFromReference(prWorktree, worktrees)
+  }
+
+  return {
+    nodes,
+    ...(latestWorkspace.workspaceId
+      ? { linkedWorkspaceId: latestWorkspace.workspaceId }
+      : {}),
+    ...(latestWorkspace.workspaceLabel
+      ? { linkedWorkspaceLabel: latestWorkspace.workspaceLabel }
+      : {}),
+    ...(latestWorkspace.worktreeBranch
+      ? { linkedWorkspaceBranch: latestWorkspace.worktreeBranch }
+      : {}),
+    ...(latestWorkspace.hostId ? { linkedWorkspaceHostId: latestWorkspace.hostId } : {})
+  }
+}
+
+export function summarize(items: TaskFlowItem[], workers: WorkerExecution[]): FlowSummary {
+  const liveSessions = workers.filter(
+    (worker) => worker.state === 'working' && worker.kind === 'session'
+  ).length
+  const working = workers.filter((worker) => worker.state === 'working')
+  return {
+    needsYou: items.filter((item) => item.status === 'needs-you').length,
+    inProgress:
+      items.filter((item) => item.status === 'in-progress' || item.status === 'reviewing').length +
+      liveSessions,
+    waiting: items.filter((item) => item.status === 'waiting').length,
+    activeWorkersLocal: working.filter((worker) => hostKindOf(worker.hostKind, worker.host) === 'local')
+      .length,
+    activeWorkersSsh: working.filter((worker) => hostKindOf(worker.hostKind, worker.host) === 'ssh')
+      .length
+  }
+}
+
+/** Monta o snapshot completo. Determinístico para a mesma entrada. */
+export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
+  const botMetaById = new Map(input.botMeta.map((meta) => [meta.id, meta]))
+  const botByFolder: Record<string, BotFsRecord> = {}
+  for (const record of input.bots) botByFolder[record.folder] = record
+
+  const activeDispatches = new Set(
+    input.workers.filter(isActiveWorker).map((worker) => worker.dispatchId)
+  )
+  const botNameById = new Map(input.bots.map((record) => [record.id, record.name]))
+
+  const itemByNumber = new Map<number, TaskFlowItem>()
+  const itemsByBotId = new Map<string, TaskFlowItem[]>()
+
+  for (const record of input.bots) {
+    const ownerEngine = agentEngine(record.agent)
+    const context: ItemContext = {
+      now: input.now,
+      showDoneHours: input.showDoneHours,
+      activeDispatches,
+      ownerEngine,
+      ownerBotName: record.name
+    }
+    const rawItems = input.itemsByBotName[record.name] ?? []
+    for (const raw of rawItems) {
+      const status = deriveStatus(raw, context)
+      const updatedAtMs = raw.updatedAt ?? raw.lastActivityAt ?? 0
+      if (status === 'done') {
+        const horizon = input.showDoneHours * 3_600_000
+        if (input.now - updatedAtMs > horizon) continue
+      }
+      const ownerBotId = raw.owner?.botId ?? record.id
+      const ownerBotName = raw.owner?.name ?? botNameById.get(ownerBotId) ?? record.name
+      const stage = deriveStage(raw, status)
+      const dispatches = (raw.links ?? [])
+        .filter((link) => link.kind === 'dispatch' && link.ref)
+        .map((link) => link.ref as string)
+      const last = lastDispatchLink(raw)
+      const waitText = raw.wait?.text
+      const pr = extractPrInfo(raw)
+      const linkedIssueUrl = issueLink(raw)
+      const assigneeName = raw.assignee?.name?.trim()
+      const assigneeBotName =
+        assigneeName && assigneeName.toLowerCase() !== ownerBotName.toLowerCase()
+          ? assigneeName
+          : undefined
+      const item: TaskFlowItem = {
+        number: raw.number,
+        title: raw.title,
+        ownerBotId,
+        ownerBotName,
+        currentStage: stage,
+        nextStepLabel: deriveNextStep(raw, status, stage, last?.ref ?? dispatches[0]),
+        status,
+        progressPct: deriveProgress(stage, status),
+        ...(waitText != null ? { waitingReason: waitText } : {}),
+        ...(raw.question != null ? { question: raw.question } : {}),
+        ...(waitText != null ? { waitText } : {}),
+        ...(pr?.url ? { linkedPrUrl: pr.url } : {}),
+        ...(pr?.number != null ? { linkedPrNumber: pr.number } : {}),
+        ...(pr?.state ? { linkedPrState: pr.state } : {}),
+        ...(pr?.checks ? { linkedPrChecks: pr.checks } : {}),
+        ...(pr?.ref ? { linkedPrRef: pr.ref } : {}),
+        ...(linkedIssueUrl !== undefined ? { linkedIssueUrl } : {}),
+        ...(raw.description ? { description: short(raw.description, 300) } : {}),
+        ...(raw.doneMeans ? { doneMeans: short(raw.doneMeans, 300) } : {}),
+        ...(raw.snoozedUntil != null ? { snoozedUntilMs: raw.snoozedUntil } : {}),
+        ...(assigneeBotName ? { assigneeBotName } : {}),
+        linkedDispatches: dispatches,
+        ...(raw.chat?.id != null ? { chatId: raw.chat.id } : {}),
+        updatedAtMs,
+        ...(raw.createdAt != null ? { createdAtMs: raw.createdAt } : {}),
+        ...(last?.state != null ? { lastWorkerState: last.state } : {})
+      }
+      const timeline = buildItemTimeline({
+        item: raw,
+        status,
+        stage,
+        nextStepLabel: item.nextStepLabel,
+        ownerBotName,
+        ownerEngine,
+        workers: input.workers,
+        worktrees: input.worktrees,
+        workerShows: input.workerShows
+      })
+      if (timeline.nodes.length > 0) item.timelineNodes = timeline.nodes
+      if (timeline.linkedWorkspaceId) item.linkedWorkspaceId = timeline.linkedWorkspaceId
+      if (timeline.linkedWorkspaceLabel) item.linkedWorkspaceLabel = timeline.linkedWorkspaceLabel
+      if (timeline.linkedWorkspaceBranch) item.linkedWorkspaceBranch = timeline.linkedWorkspaceBranch
+      if (timeline.linkedWorkspaceHostId) item.linkedWorkspaceHostId = timeline.linkedWorkspaceHostId
+      if (!itemByNumber.has(item.number)) itemByNumber.set(item.number, item)
+      const owned = itemsByBotId.get(ownerBotId) ?? []
+      owned.push(item)
+      itemsByBotId.set(ownerBotId, owned)
+    }
+  }
+
+  const items = [...itemByNumber.values()]
+
+  const botNodes: BotNode[] = input.bots.map((record) => {
+    const meta = botMetaById.get(record.id)
+    const botItems = items.filter((item) => item.ownerBotId === record.id)
+    return composeBotNode(record, meta, botItems, [])
+  })
+
+  const workersByParent = buildWorkerExecutions(input, botNodes, botByFolder, itemsByBotId)
+  const sessionsByParent = buildLiveSessions(input, botNodes, workersByParent, items)
+  for (const bot of botNodes) {
+    const workers = [
+      ...(workersByParent.get(bot.id) ?? []),
+      ...(sessionsByParent.get(bot.id) ?? [])
+    ].sort((a, b) => b.startedAtMs - a.startedAtMs)
+    bot.activeWorkers = workers
+    bot.activeChatsCount = Math.max(bot.activeChatsCount, sessionsByParent.get(bot.id)?.length ?? 0)
+    bot.liveState = liveStateFor(
+      bot.needsYouCount,
+      workers,
+      items.filter((item) => item.ownerBotId === bot.id)
+    )
+  }
+
+  const allWorkers = botNodes.flatMap((bot) => bot.activeWorkers)
+
+  const orderedBots = [...botNodes].sort((a, b) => {
+    const engineRank = (bot: BotNode) => (bot.agent === 'antigravity' ? 0 : 1)
+    const byEngine = engineRank(a) - engineRank(b)
+    return byEngine !== 0 ? byEngine : a.name.localeCompare(b.name, 'pt-BR')
+  })
+
+  return {
+    generatedAtMs: input.now,
+    revision: 0,
+    bots: orderedBots,
+    items: sortItems(items),
+    edges: buildEdges(orderedBots, items, allWorkers),
+    summary: summarize(items, allWorkers),
+    warnings: []
+  }
+}

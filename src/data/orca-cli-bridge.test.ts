@@ -1,0 +1,992 @@
+// Testes da ponte CLI: montagem de `--environment` por subcomando, resolução do executável
+// no Windows e JSON tolerante. Não executa o CLI real.
+import { execFile } from 'node:child_process'
+import * as path from 'node:path'
+import { assert, test } from 'orca/testing'
+import {
+  assertSafeArg,
+  buildCmdCommandLine,
+  createBridge,
+  electronCliCandidates,
+  environmentArgs,
+  parseCliJson,
+  resolveOrcaCommand,
+  siblingExe
+} from './orca-cli-bridge'
+import { mergeBotRecords, resolveAvatarSource } from './bot-fs-reader'
+import type { BotMeta } from '../types'
+
+const TARGET = 'homelab-backend-tailscale'
+
+test('environmentArgs: alvo pareado vira --environment; local/vazio não passa nada', () => {
+  assert.deepEqual(environmentArgs(TARGET), ['--environment', TARGET])
+  assert.deepEqual(environmentArgs('local'), [])
+  assert.deepEqual(environmentArgs('  '), [])
+  assert.deepEqual(environmentArgs(undefined), [])
+})
+
+test('os comandos recebem --environment na posição do subcomando', () => {
+  const cases: { base: string[]; expected: string[] }[] = [
+    { base: ['bot', 'list'], expected: ['bot', 'list', '--environment', TARGET] },
+    {
+      base: ['bot', 'chats', '--bot', 'Team lead-3D'],
+      expected: ['bot', 'chats', '--bot', 'Team lead-3D', '--environment', TARGET]
+    },
+    {
+      base: ['bot', 'item', 'list', '--bot', 'Team lead-3D'],
+      expected: ['bot', 'item', 'list', '--bot', 'Team lead-3D', '--environment', TARGET]
+    },
+    {
+      base: ['orchestration', 'worker-list', '--limit', '25'],
+      expected: ['orchestration', 'worker-list', '--limit', '25', '--environment', TARGET]
+    },
+    {
+      base: ['orchestration', 'run-list'],
+      expected: ['orchestration', 'run-list', '--environment', TARGET]
+    },
+    {
+      base: ['orchestration', 'worker-show', '--dispatch', 'ctx_1', '--full'],
+      expected: ['orchestration', 'worker-show', '--dispatch', 'ctx_1', '--full', '--environment', TARGET]
+    },
+    {
+      base: ['worktree', 'ps', '--since', '7d'],
+      expected: ['worktree', 'ps', '--since', '7d', '--environment', TARGET]
+    }
+  ]
+  for (const entry of cases) {
+    assert.deepEqual([...entry.base, ...environmentArgs(TARGET)], entry.expected)
+  }
+})
+
+test('botChats usa --environment, respeita cache curto e force', async () => {
+  const calls: string[][] = []
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    calls.push(args)
+    cb(null, '{"ok":true,"result":{"chats":[{"id":"c1","title":"Home","lastActivityAt":1}]}}', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: false
+  })
+  const first = await bridge.botChats('Team lead-3D')
+  assert.equal(first[0].id, 'c1')
+  await bridge.botChats('Team lead-3D')
+  assert.equal(calls.length, 1, 'segunda chamada sem force vem do cache')
+  await bridge.botChats('Team lead-3D', true)
+  assert.equal(calls.length, 2, 'force ignora o cache')
+  assert.deepEqual(calls[0], [
+    'bot',
+    'chats',
+    '--bot',
+    'Team lead-3D',
+    '--environment',
+    TARGET,
+    '--json'
+  ])
+})
+
+test('resolveOrcaCommand: linux/mac usa orca, Windows prefere orca.cmd', () => {
+  assert.equal(resolveOrcaCommand('linux', {}), 'orca')
+  assert.equal(resolveOrcaCommand('darwin', {}), 'orca')
+  assert.equal(resolveOrcaCommand('win32', { PATH: 'C:\\nao-existe' }), 'orca.cmd')
+  assert.equal(resolveOrcaCommand('linux', { ORCA_CLI_COMMAND: '/opt/orca' }), '/opt/orca')
+})
+
+test('parseCliJson aceita BOM, espaços e ruído em volta do objeto', () => {
+  assert.deepEqual(parseCliJson('{"ok":true,"result":{"bots":[]}}'), {
+    ok: true,
+    result: { bots: [] }
+  })
+  assert.deepEqual(parseCliJson('\uFEFF  {"ok":true}  '), { ok: true })
+  assert.deepEqual(parseCliJson('aviso\n{"ok":true,"result":1}\nfim'), {
+    ok: true,
+    result: 1
+  })
+})
+
+test('bots do CLI sem pasta local caem no avatar empacotado e no mapa de mascotes', () => {
+  const metas: BotMeta[] = [
+    { id: '3e1b14e4-2112-420d-b412-08aaca447e19', name: 'Team lead-3D', agent: 'antigravity' },
+    { id: '450e5fea-e28d-4048-beb4-197ec58c1737', name: 'Repo-Xeon', agent: 'opencode' },
+    { id: '7de75688-fb04-42aa-ae6b-c15702e6cd29', name: 'WebLab-3D', agent: 'opencode' },
+    { id: '0de5d36c-d887-4731-8908-3b4704a4df2d', name: 'Cebraspe', agent: 'opencode' },
+    { id: '9e8593d2-7c5c-40c5-8557-2561274528dc', name: 'Orca-Dev', agent: 'opencode' },
+    { id: '5657ae7c-93d6-49a1-ae29-978f6106acc2', name: 'Currículo', agent: 'opencode' }
+  ]
+  const records = mergeBotRecords([], metas)
+  const byName = new Map(records.map((record) => [record.name, record]))
+
+  assert.equal(byName.get('Team lead-3D')?.avatar.src, 'assets/bot-avatars/fabrica3d.png')
+  assert.equal(byName.get('Team lead-3D')?.avatar.kind, 'asset')
+  assert.equal(byName.get('Repo-Xeon')?.avatar.src, 'assets/bot-mascots/L2.svg')
+  assert.equal(byName.get('WebLab-3D')?.avatar.src, 'assets/bot-mascots/J1.svg')
+  assert.equal(byName.get('Cebraspe')?.avatar.src, 'assets/bot-mascots/E1.svg')
+  assert.equal(byName.get('Orca-Dev')?.avatar.src, 'assets/bot-mascots/E1.svg')
+  assert.equal(byName.get('Currículo')?.folder, 'curriculo')
+  assert.deepEqual(byName.get('Currículo')?.avatar, { kind: 'fallback', src: null })
+})
+
+test('avatar local (~/.orca/bots) vence o asset empacotado', () => {
+  const local = resolveAvatarSource(
+    { avatar: 'upload:abc' },
+    'data:image/png;base64,AAA',
+    'fabrica3d'
+  )
+  assert.deepEqual(local, { kind: 'data', src: 'data:image/png;base64,AAA' })
+  const packaged = resolveAvatarSource({}, null, 'fabrica3d')
+  assert.deepEqual(packaged, { kind: 'asset', src: 'assets/bot-avatars/fabrica3d.png' })
+})
+
+test('mergeBotRecords não duplica bot local que já veio do CLI e não sobrescreve o disco', () => {
+  const existing = mergeBotRecords([], [
+    { id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' }
+  ])
+  const merged = mergeBotRecords(existing, [
+    { id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' }
+  ])
+  assert.equal(merged.length, 1)
+})
+
+// --- Bug 2: resolução do executável e execução de .cmd no Windows -------------------------
+
+const USER_DIR = path.join('C:\\Users\\athos', '.orca', 'cli', 'bin')
+const USER_EXE = path.join(USER_DIR, 'orca.exe')
+const USER_CMD = path.join(USER_DIR, 'orca.cmd')
+const GUI_EXE = path.join('C:\\Users\\athos\\AppData\\Local', 'Programs', 'Orca', 'orca.exe')
+const BUNDLED_CLI_EXE = path.join(
+  'C:\\Users\\athos\\AppData\\Local',
+  'Programs',
+  'Orca',
+  'resources',
+  'bin',
+  'orca.exe'
+)
+
+function existsAmong(...present: string[]) {
+  return (candidate: string) => present.includes(candidate)
+}
+
+test('resolveOrcaCommand(win32): prefere .exe da CLI e ignora o binário GUI Programs/Orca/orca.exe', () => {
+  const env = { USERPROFILE: 'C:\\Users\\athos', LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' }
+  assert.equal(
+    resolveOrcaCommand('win32', env, existsAmong(USER_EXE, USER_CMD, GUI_EXE)),
+    USER_EXE
+  )
+  assert.equal(
+    resolveOrcaCommand('win32', env, existsAmong(GUI_EXE, BUNDLED_CLI_EXE, USER_CMD)),
+    BUNDLED_CLI_EXE
+  )
+  assert.equal(
+    resolveOrcaCommand('win32', env, existsAmong(GUI_EXE, USER_CMD)),
+    USER_CMD,
+    'nunca deve escolher o binário GUI Electron Programs/Orca/orca.exe'
+  )
+})
+
+test('resolveOrcaCommand(win32): cai no PATH só quando não há local padrão', () => {
+  const dir = 'C:\\Ferramentas\\orca'
+  const p = path.join(dir, 'orca.cmd')
+  assert.equal(
+    resolveOrcaCommand('win32', { PATH: dir }, existsAmong(p)),
+    p
+  )
+})
+
+test('siblingExe acha o .exe irmão e ignora não-scripts', () => {
+  const cmd = path.join('C:\\Tools', 'orca.cmd')
+  const exe = path.join('C:\\Tools', 'orca.exe')
+  assert.equal(siblingExe(cmd, existsAmong(exe)), exe)
+  assert.equal(siblingExe(cmd, existsAmong()), null)
+  assert.equal(siblingExe('orca', existsAmong(exe)), null)
+})
+
+test('buildCmdCommandLine cita argumentos com espaço', () => {
+  assert.equal(
+    buildCmdCommandLine('orca.cmd', ['bot', 'item', 'list', '--bot', 'Team lead-3D', '--json']),
+    'orca.cmd bot item list --bot "Team lead-3D" --json'
+  )
+})
+
+test('assertSafeArg aceita nomes reais e rejeita metacaracteres do cmd', () => {
+  for (const value of ['Team lead-3D', 'Currículo', 'homelab-backend-tailscale', 'ctx_abc:1@x/y\\z']) {
+    assert.equal(assertSafeArg(value, 'teste'), undefined)
+  }
+  assert.throws(() => assertSafeArg('evil&calc', 'bot'), /inválido/)
+  assert.throws(() => assertSafeArg('x|y', 'bot'), /inválido/)
+  assert.throws(() => assertSafeArg('100%', 'bot'), /inválido/)
+})
+
+test('bridge(win32) roda .cmd via cmd.exe /d /s /c, sem shell:true', async () => {
+  const calls: { file: string; args: string[]; options: Record<string, unknown> }[] = []
+  const exec = ((file: string, args: string[], options: Record<string, unknown>, cb: Function) => {
+    calls.push({ file, args, options })
+    cb(null, '{"ok":true,"result":{"items":[]}}', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'win32',
+    command: 'C:\\Tools\\orca.cmd',
+    env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+    exists: () => false,
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: false
+  })
+  const result = await bridge.botItems('Team lead-3D', true)
+  assert.deepEqual(result, [])
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].file, 'C:\\Windows\\System32\\cmd.exe')
+  assert.deepEqual(calls[0].args.slice(0, 3), ['/d', '/s', '/c'])
+  assert.match(calls[0].args[3], /orca\.cmd bot item list --bot "Team lead-3D" --json/)
+  assert.equal(calls[0].options.shell, false)
+  assert.equal(calls[0].options.windowsVerbatimArguments, true)
+})
+
+test('bridge(win32) prefere o .exe irmão e não usa cmd.exe', async () => {
+  const calls: { file: string; args: string[] }[] = []
+  const exec = ((file: string, args: string[], _options: unknown, cb: Function) => {
+    calls.push({ file, args })
+    cb(null, '{"ok":true,"result":{"items":[]}}', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'win32',
+    command: 'C:\\Tools\\orca.cmd',
+    env: {},
+    exists: (candidate) => candidate === 'C:\\Tools\\orca.exe',
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: false
+  })
+  await bridge.botItems('Frontend-3D', true)
+  assert.equal(calls[0].file, 'C:\\Tools\\orca.exe')
+  assert.deepEqual(calls[0].args.slice(-1), ['--json'])
+})
+
+test('falha EINVAL: loga uma vez (throttle), vira diagnostics e limpa no sucesso', async () => {
+  const logs: string[] = []
+  let failing = true
+  const exec = ((_file: string, _args: string[], _options: unknown, cb: Function) => {
+    if (failing) {
+      const error = Object.assign(new Error('spawn EINVAL'), { code: 'EINVAL' })
+      cb(error, '', '')
+      return
+    }
+    cb(null, '{"ok":true,"result":{"workers":[]}}', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'win32',
+    command: 'C:\\Tools\\orca.cmd',
+    env: {},
+    exists: () => false,
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: false,
+    now: () => 1_000
+  })
+  bridge.setLogger((line) => logs.push(line))
+  await assert.rejects(bridge.botItems('Frontend-3D', true))
+  assert.equal(logs.length, 1)
+  assert.match(logs[0], /CLI: EINVAL \(orca\.cmd; fallback cmd\.exe\)/)
+  assert.match(bridge.diagnostics() ?? '', /EINVAL/)
+
+  await assert.rejects(bridge.workerList(true))
+  assert.equal(logs.length, 1, 'throttle não repete o log dentro de 60s')
+
+  failing = false
+  await bridge.workerList(true)
+  assert.equal(bridge.diagnostics(), undefined, 'sucesso limpa o diagnostics')
+})
+
+test('argumento dinâmico fora da allowlist é rejeitado e logado', async () => {
+  const logs: string[] = []
+  const exec = ((_file: string, _args: string[], _options: unknown, cb: Function) => {
+    cb(null, '{"ok":true,"result":{"items":[]}}', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'win32',
+    command: 'C:\\Tools\\orca.cmd',
+    env: {},
+    exists: () => false,
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: false
+  })
+  bridge.setLogger((line) => logs.push(line))
+  await assert.rejects(bridge.botItems('evil&name', true), /inválido/)
+  assert.equal(logs.length, 1)
+  assert.match(logs[0], /argumento-invalido/)
+})
+
+// --- Bug: orca.exe zerado (EFTYPE) e fallback Electron-as-Node no Windows -----------------
+
+function probeFiles(files: Record<string, number>) {
+  return {
+    exists: (candidate: string) => Object.prototype.hasOwnProperty.call(files, candidate),
+    fileSize: (candidate: string) => (candidate in files ? files[candidate] : null)
+  }
+}
+
+const APP_ROOT = path.join('C:\\Users\\athos\\AppData\\Local', 'Programs', 'Orca')
+const APP_EXE = path.join(APP_ROOT, 'Orca.exe')
+const APP_CLI = path.join(APP_ROOT, 'resources', 'app.asar.unpacked', 'out', 'cli', 'index.js')
+const BROKEN_EXE = path.join(APP_ROOT, 'resources', 'bin', 'orca.exe')
+const BROKEN_CMD = path.join(APP_ROOT, 'resources', 'bin', 'orca.cmd')
+
+test('resolveOrcaCommand(win32): ignora orca.exe de 0 bytes e orca.cmd com irmão zerado', () => {
+  const env = { USERPROFILE: 'C:\\Users\\athos', LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' }
+  const probe = probeFiles({
+    [USER_EXE]: 0,
+    [USER_CMD]: 665,
+    [BUNDLED_CLI_EXE]: 1_200_000
+  })
+  assert.equal(
+    resolveOrcaCommand('win32', env, probe.exists, probe.fileSize),
+    BUNDLED_CLI_EXE,
+    'pula o exe zerado e o .cmd cujo irmão está zerado'
+  )
+})
+
+test('resolveOrcaCommand(win32): ignora candidato vazio no PATH (System32\\orca de 0 bytes)', () => {
+  const dir = 'C:\\Windows\\System32'
+  const exe = path.join(dir, 'orca.exe')
+  const probe = probeFiles({ [exe]: 0 })
+  assert.equal(resolveOrcaCommand('win32', { PATH: dir }, probe.exists, probe.fileSize), 'orca.cmd')
+})
+
+test('siblingExe ignora o .exe irmão de 0 bytes', () => {
+  const cmd = path.join('C:\\Tools', 'orca.cmd')
+  const exe = path.join('C:\\Tools', 'orca.exe')
+  const zero = probeFiles({ [cmd]: 665, [exe]: 0 })
+  assert.equal(siblingExe(cmd, zero.exists, zero.fileSize), null)
+  const ok = probeFiles({ [exe]: 1024 })
+  assert.equal(siblingExe(cmd, ok.exists, ok.fileSize), exe)
+})
+
+test('bridge(win32): cai no Electron-as-Node quando orca.exe está zerado', async () => {
+  const calls: { file: string; args: string[]; options: Record<string, unknown> }[] = []
+  const exec = ((
+    file: string,
+    args: string[],
+    options: Record<string, unknown>,
+    cb: Function
+  ) => {
+    calls.push({ file, args, options })
+    cb(null, '{"ok":true,"result":{"items":[]}}', '')
+  }) as unknown as typeof execFile
+  const probe = probeFiles({
+    [BROKEN_EXE]: 0,
+    [BROKEN_CMD]: 665,
+    [APP_EXE]: 180_000_000,
+    [APP_CLI]: 5_000_000
+  })
+  const bridge = createBridge({
+    platform: 'win32',
+    command: BROKEN_CMD,
+    env: {
+      LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local',
+      NODE_OPTIONS: '--inspect=9229',
+      NODE_REPL_EXTERNAL_MODULE: 'C:\\hook.js'
+    },
+    exists: probe.exists,
+    fileSize: probe.fileSize,
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: false
+  })
+  await bridge.botItems('Team lead-3D', true)
+
+  assert.equal(calls.length, 1, 'orca.cmd nem é tentado quando o irmão está zerado')
+  assert.equal(calls[0].file, APP_EXE)
+  assert.equal(calls[0].args[0], APP_CLI)
+  assert.deepEqual(calls[0].args.slice(1), [
+    'bot',
+    'item',
+    'list',
+    '--bot',
+    'Team lead-3D',
+    '--json'
+  ])
+  assert.equal(calls[0].options.shell, false)
+  assert.equal(calls[0].options.windowsHide, true)
+  const env = calls[0].options.env as Record<string, string | undefined>
+  assert.equal(env.ELECTRON_RUN_AS_NODE, '1')
+  assert.equal(env.ORCA_CLI_COMMAND, 'orca')
+  assert.equal(env.NODE_OPTIONS, undefined)
+  assert.equal(env.ORCA_NODE_OPTIONS, '--inspect=9229')
+  assert.equal(env.NODE_REPL_EXTERNAL_MODULE, undefined)
+  assert.equal(env.ORCA_NODE_REPL_EXTERNAL_MODULE, 'C:\\hook.js')
+})
+
+test('exec cai para a próxima invocação após EFTYPE/EACCES e limpa o diagnostics', async () => {
+  const primary = path.join('C:\\Tools', 'orca.exe')
+  const calls: string[] = []
+  const exec = ((file: string, _args: string[], _options: unknown, cb: Function) => {
+    calls.push(path.win32.basename(file))
+    if (file === primary) {
+      cb(Object.assign(new Error('spawn EFTYPE'), { code: 'EFTYPE' }), '', '')
+      return
+    }
+    cb(null, '{"ok":true,"result":{"workers":[]}}', '')
+  }) as unknown as typeof execFile
+  const probe = probeFiles({ [primary]: 1024, [APP_EXE]: 180_000_000, [APP_CLI]: 5_000_000 })
+  const logs: string[] = []
+  const bridge = createBridge({
+    platform: 'win32',
+    command: primary,
+    env: { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' },
+    exists: probe.exists,
+    fileSize: probe.fileSize,
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: false
+  })
+  bridge.setLogger((line) => logs.push(line))
+
+  await bridge.workerList(true)
+  assert.deepEqual(calls, ['orca.exe', 'Orca.exe'])
+  assert.equal(bridge.diagnostics(), undefined, 'sucesso no fallback limpa o lastFailure')
+  assert.equal(logs.length, 0, 'nenhum noteFailure quando um fallback funciona')
+})
+
+test('exec só registra noteFailure quando todas as invocações falham', async () => {
+  const primary = path.join('C:\\Tools', 'orca.exe')
+  const exec = ((file: string, _args: string[], _options: unknown, cb: Function) => {
+    const code = file === primary ? 'EFTYPE' : 'EACCES'
+    cb(Object.assign(new Error(`spawn ${code}`), { code }), '', '')
+  }) as unknown as typeof execFile
+  const probe = probeFiles({ [primary]: 1024, [APP_EXE]: 180_000_000, [APP_CLI]: 5_000_000 })
+  const logs: string[] = []
+  const bridge = createBridge({
+    platform: 'win32',
+    command: primary,
+    env: { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' },
+    exists: probe.exists,
+    fileSize: probe.fileSize,
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: false
+  })
+  bridge.setLogger((line) => logs.push(line))
+
+  await assert.rejects(bridge.workerList(true))
+  assert.match(bridge.diagnostics() ?? '', /CLI: EACCES \(Orca\.exe; Electron-as-Node CLI\)/)
+  assert.equal(logs.length, 1)
+})
+
+// --- ORCA_CLI_COMMAND inválido/zerado, nomes curtos e fallback de loader CJS ---------------
+
+test('resolveOrcaCommand(win32): ORCA_CLI_COMMAND com .exe de 0 bytes é rejeitado', () => {
+  const env = { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local', ORCA_CLI_COMMAND: BROKEN_EXE }
+  const probe = probeFiles({ [BROKEN_EXE]: 0, [BROKEN_CMD]: 665 })
+  const resolved = resolveOrcaCommand('win32', env, probe.exists, probe.fileSize)
+  assert.notEqual(resolved, BROKEN_EXE, 'o .exe zerado configurado não pode ser aceito')
+  assert.notEqual(resolved, BROKEN_CMD, '.cmd com irmão .exe zerado também é rejeitado')
+})
+
+test('bridge(win32): ORCA_CLI_COMMAND em resources\\bin\\orca.exe zerado usa a pista e acha Electron-as-Node', async () => {
+  const calls: { file: string; args: string[] }[] = []
+  const exec = ((file: string, args: string[], _options: unknown, cb: Function) => {
+    calls.push({ file, args })
+    cb(null, '{"ok":true,"result":{"items":[]}}', '')
+  }) as unknown as typeof execFile
+  const probe = probeFiles({
+    [BROKEN_EXE]: 0,
+    [BROKEN_CMD]: 665,
+    [APP_EXE]: 180_000_000,
+    [APP_CLI]: 5_000_000
+  })
+  const bridge = createBridge({
+    platform: 'win32',
+    env: { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local', ORCA_CLI_COMMAND: BROKEN_EXE },
+    exists: probe.exists,
+    fileSize: probe.fileSize,
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: false
+  })
+  await bridge.botItems('Team lead-3D', true)
+  assert.equal(calls.length, 1, 'nenhum .exe/.cmd zerado é tentado')
+  assert.equal(calls[0].file, APP_EXE)
+  assert.equal(calls[0].args[0], APP_CLI)
+})
+
+test('resolveOrcaCommand(win32): nome curto só com .exe zerado no PATH é rejeitado', () => {
+  const binDir = 'C:\\BinQuebrado'
+  const exe = path.join(binDir, 'orca.exe')
+  const probe = probeFiles({ [exe]: 0 })
+  const env = {
+    PATH: binDir,
+    LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local',
+    ORCA_CLI_COMMAND: 'orca.exe'
+  }
+  const resolved = resolveOrcaCommand('win32', env, probe.exists, probe.fileSize)
+  assert.notEqual(resolved, 'orca.exe', 'nome curto não pode voltar cru')
+  assert.notEqual(resolved, exe, 'não pode resolver para o .exe zerado')
+})
+
+test('bridge(win32): nome curto orca.exe que resolve em 0 bytes não é spawnado; cai em Electron-as-Node', async () => {
+  const binDir = 'C:\\BinQuebrado'
+  const exe = path.join(binDir, 'orca.exe')
+  const cmd = path.join(binDir, 'orca.cmd')
+  const calls: { file: string; args: string[] }[] = []
+  const exec = ((file: string, args: string[], _options: unknown, cb: Function) => {
+    calls.push({ file, args })
+    cb(null, '{"ok":true,"result":{"items":[]}}', '')
+  }) as unknown as typeof execFile
+  const probe = probeFiles({
+    [exe]: 0,
+    [cmd]: 665,
+    [APP_EXE]: 180_000_000,
+    [APP_CLI]: 5_000_000
+  })
+  const bridge = createBridge({
+    platform: 'win32',
+    command: 'orca.exe',
+    env: { PATH: binDir, LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' },
+    exists: probe.exists,
+    fileSize: probe.fileSize,
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: false
+  })
+  await bridge.botItems('Team lead-3D', true)
+  assert.equal(calls.length, 1, 'o .exe zerado do PATH não é tentado')
+  assert.equal(calls[0].file, APP_EXE)
+})
+
+test('buildInvocations(win32) nunca gera spawn de .exe zerado nem de .cmd com irmão zerado', async () => {
+  const calls: string[] = []
+  const exec = ((file: string, _args: string[], _options: unknown, cb: Function) => {
+    calls.push(file)
+    cb(null, '{"ok":true,"result":{"workers":[]}}', '')
+  }) as unknown as typeof execFile
+  const probe = probeFiles({ [BROKEN_EXE]: 0, [BROKEN_CMD]: 665 })
+
+  const exeBridge = createBridge({
+    platform: 'win32',
+    command: BROKEN_EXE,
+    env: {},
+    exists: probe.exists,
+    fileSize: probe.fileSize,
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: false
+  })
+  await assert.rejects(exeBridge.workerList(true))
+  assert.equal(calls.length, 0, 'o .exe de 0 bytes nunca é spawnado')
+
+  const cmdBridge = createBridge({
+    platform: 'win32',
+    command: BROKEN_CMD,
+    env: {},
+    exists: probe.exists,
+    fileSize: probe.fileSize,
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: false
+  })
+  await assert.rejects(cmdBridge.workerList(true))
+  assert.equal(calls.length, 0, 'o .cmd com .exe irmão zerado nunca é spawnado')
+})
+
+test('electronCliCandidates(win32) cobre Programs\\Orca, Programs\\orca e o pai de ORCA_CLI_COMMAND', () => {
+  const lowerRoot = path.join('C:\\Users\\athos\\AppData\\Local', 'Programs', 'orca')
+  const lowerExe = path.join(lowerRoot, 'Orca.exe')
+  const lowerCli = path.join(
+    lowerRoot,
+    'resources',
+    'app.asar.unpacked',
+    'out',
+    'cli',
+    'index.js'
+  )
+  const probe = probeFiles({
+    [APP_EXE]: 1,
+    [APP_CLI]: 1,
+    [lowerExe]: 1,
+    [lowerCli]: 1
+  })
+  const candidates = electronCliCandidates(
+    { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' },
+    BROKEN_EXE,
+    probe.exists,
+    probe.fileSize
+  )
+  const exes = candidates.map((candidate) => candidate.electronExe)
+  assert(exes.includes(APP_EXE), 'descobre a raiz Programs\\Orca')
+  assert(exes.includes(lowerExe), 'descobre a raiz Programs\\orca')
+})
+
+test('exec cai para Electron-as-Node quando o .exe falha com loader CJS (exit 1) e limpa o diagnostics', async () => {
+  const primary = path.join('C:\\Tools', 'orca.exe')
+  const calls: string[] = []
+  const exec = ((file: string, _args: string[], _options: unknown, cb: Function) => {
+    calls.push(path.win32.basename(file))
+    if (file === primary) {
+      cb(
+        Object.assign(new Error('node:internal/modules/cjs/loader:1587'), { code: 1 }),
+        '',
+        'node:internal/modules/cjs/loader:1587\nCannot find module ...'
+      )
+      return
+    }
+    cb(null, '{"ok":true,"result":{"workers":[]}}', '')
+  }) as unknown as typeof execFile
+  const probe = probeFiles({ [primary]: 1024, [APP_EXE]: 180_000_000, [APP_CLI]: 5_000_000 })
+  const bridge = createBridge({
+    platform: 'win32',
+    command: primary,
+    env: { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' },
+    exists: probe.exists,
+    fileSize: probe.fileSize,
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: false
+  })
+  await bridge.workerList(true)
+  assert.deepEqual(calls, ['orca.exe', 'Orca.exe'])
+  assert.equal(bridge.diagnostics(), undefined, 'sucesso no fallback limpa o lastFailure')
+})
+
+test('exec não mascara erro legítimo da CLI (exit 1 sem loader CJS) e não faz fallback', async () => {
+  const primary = path.join('C:\\Tools', 'orca.exe')
+  const calls: string[] = []
+  const exec = ((file: string, _args: string[], _options: unknown, cb: Function) => {
+    calls.push(path.win32.basename(file))
+    cb(
+      Object.assign(new Error('argumento inválido'), { code: 1 }),
+      '',
+      'erro: argumento inválido para --bot'
+    )
+  }) as unknown as typeof execFile
+  const probe = probeFiles({ [primary]: 1024, [APP_EXE]: 180_000_000, [APP_CLI]: 5_000_000 })
+  const bridge = createBridge({
+    platform: 'win32',
+    command: primary,
+    env: { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' },
+    exists: probe.exists,
+    fileSize: probe.fileSize,
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: false
+  })
+  await assert.rejects(bridge.workerList(true))
+  assert.deepEqual(calls, ['orca.exe'], 'não tenta Electron-as-Node após erro legítimo')
+  assert.match(bridge.diagnostics() ?? '', /CLI: 1 \(orca\.exe\)/)
+})
+
+// --- [single-instance] do Electron GUI (exit 3) e raízes GUI sem app.asar ----------------
+
+test('exec(win32) cai para Electron-as-Node quando há [single-instance] (exit 3) e limpa o diagnostics', async () => {
+  const primary = path.join('C:\\Tools', 'orca.exe')
+  const calls: string[] = []
+  const exec = ((file: string, _args: string[], _options: unknown, cb: Function) => {
+    calls.push(path.win32.basename(file))
+    if (file === primary) {
+      cb(
+        Object.assign(new Error('exit 3'), { code: 3 }),
+        '',
+        '[single-instance] Another Orca instance is already running for this userData profile'
+      )
+      return
+    }
+    cb(null, '{"ok":true,"result":{"workers":[]}}', '')
+  }) as unknown as typeof execFile
+  const probe = probeFiles({ [primary]: 1024, [APP_EXE]: 180_000_000, [APP_CLI]: 5_000_000 })
+  const logs: string[] = []
+  const bridge = createBridge({
+    platform: 'win32',
+    command: primary,
+    env: { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' },
+    exists: probe.exists,
+    fileSize: probe.fileSize,
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: false,
+    now: () => 1_000
+  })
+  bridge.setLogger((line) => logs.push(line))
+
+  await bridge.workerList(true)
+  assert.deepEqual(calls, ['orca.exe', 'Orca.exe'], 'cai para Electron-as-Node após [single-instance]')
+  assert.equal(bridge.diagnostics(), undefined, 'sucesso no fallback limpa o lastFailure')
+  assert.equal(logs.length, 0, 'nenhum noteFailure quando o fallback funciona')
+})
+
+test('exec(win32) não mascara erro legítimo com exit 3 sem [single-instance] e não faz fallback', async () => {
+  const primary = path.join('C:\\Tools', 'orca.exe')
+  const calls: string[] = []
+  const exec = ((file: string, _args: string[], _options: unknown, cb: Function) => {
+    calls.push(path.win32.basename(file))
+    cb(
+      Object.assign(new Error('falha da CLI'), { code: 3 }),
+      '',
+      '{"ok":false,"error":"comando falhou"}'
+    )
+  }) as unknown as typeof execFile
+  const probe = probeFiles({ [primary]: 1024, [APP_EXE]: 180_000_000, [APP_CLI]: 5_000_000 })
+  const bridge = createBridge({
+    platform: 'win32',
+    command: primary,
+    env: { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' },
+    exists: probe.exists,
+    fileSize: probe.fileSize,
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: false
+  })
+  await assert.rejects(bridge.workerList(true))
+  assert.deepEqual(calls, ['orca.exe'], 'erro legítimo não tenta Electron-as-Node')
+  assert.match(bridge.diagnostics() ?? '', /CLI: 3 \(orca\.exe\)/, 'preserva o erro original')
+})
+
+test('bridge(win32) detecta raiz GUI por app.asar.unpacked/icudtl.dat/locales e prioriza Electron-as-Node', async () => {
+  const guiRoot = path.join('C:\\Users\\athos\\AppData\\Local', 'Programs', 'orca')
+  const guiExe = path.join(guiRoot, 'Orca.exe')
+  const guiWrapper = path.join(guiRoot, 'orca.exe')
+  const guiCli = path.join(
+    guiRoot,
+    'resources',
+    'app.asar.unpacked',
+    'out',
+    'cli',
+    'index.js'
+  )
+  const icudtl = path.join(guiRoot, 'icudtl.dat')
+  const locales = path.join(guiRoot, 'locales')
+  const calls: { file: string; args: string[] }[] = []
+  const exec = ((file: string, args: string[], _options: unknown, cb: Function) => {
+    calls.push({ file, args })
+    cb(null, '{"ok":true,"result":{"items":[]}}', '')
+  }) as unknown as typeof execFile
+  const probe = probeFiles({
+    [guiExe]: 180_000_000,
+    [guiWrapper]: 180_000_000,
+    [guiCli]: 5_000_000,
+    [icudtl]: 1024,
+    [locales]: 1024
+  })
+  const bridge = createBridge({
+    platform: 'win32',
+    command: guiWrapper,
+    env: { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' },
+    exists: probe.exists,
+    fileSize: probe.fileSize,
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: false
+  })
+  await bridge.botItems('Team lead-3D', true)
+
+  assert.equal(calls.length, 1, 'o wrapper GUI não é tentado como CLI direto')
+  assert.equal(calls[0].file, guiExe, 'usa Orca.exe via Electron-as-Node')
+  assert.equal(calls[0].args[0], guiCli)
+  assert.deepEqual(calls[0].args.slice(1), [
+    'bot',
+    'item',
+    'list',
+    '--bot',
+    'Team lead-3D',
+    '--json'
+  ])
+})
+
+test('bridge(win32) reconhece daemon-host-profiles como raiz GUI e não usa orca.exe direto', async () => {
+  const profilesRoot = path.join(
+    'C:\\Users\\athos\\AppData\\Roaming',
+    'orca',
+    'daemon-host-profiles',
+    'p1'
+  )
+  const profilesExe = path.join(profilesRoot, 'Orca.exe')
+  const profilesCli = path.join(
+    profilesRoot,
+    'resources',
+    'app.asar.unpacked',
+    'out',
+    'cli',
+    'index.js'
+  )
+  const icudtl = path.join(profilesRoot, 'icudtl.dat')
+  const locales = path.join(profilesRoot, 'locales')
+  const calls: { file: string; args: string[]; options: Record<string, unknown> }[] = []
+  const exec = ((
+    file: string,
+    args: string[],
+    options: Record<string, unknown>,
+    cb: Function
+  ) => {
+    calls.push({ file, args, options })
+    cb(null, '{"ok":true,"result":{"items":[]}}', '')
+  }) as unknown as typeof execFile
+  const probe = probeFiles({
+    [profilesExe]: 180_000_000,
+    [profilesCli]: 5_000_000,
+    [icudtl]: 1024,
+    [locales]: 1024
+  })
+  const bridge = createBridge({
+    platform: 'win32',
+    command: profilesExe,
+    env: {},
+    exists: probe.exists,
+    fileSize: probe.fileSize,
+    execFile: exec,
+    execPath: profilesExe,
+    targetEnvironment: 'local',
+    includeLocalBots: false
+  })
+  await bridge.botItems('Team lead-3D', true)
+
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].file, profilesExe)
+  assert.equal(calls[0].args[0], profilesCli)
+  const env = calls[0].options.env as Record<string, string | undefined>
+  assert.equal(env.ELECTRON_RUN_AS_NODE, '1')
+})
+
+// --- hostId canônico do ambiente pareado (Host API 1.11) --------------------------------
+
+function hostListExec(hosts: unknown[]) {
+  const calls: string[][] = []
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    calls.push(args)
+    cb(null, JSON.stringify({ ok: true, result: { hosts } }), '')
+  }) as unknown as typeof execFile
+  return { exec, calls }
+}
+
+test('remoteHostId resolve runtime:<id> a partir de orca host list --json', async () => {
+  const { exec, calls } = hostListExec([
+    { kind: 'local', name: 'este-pc', id: 'local', selector: '' },
+    { kind: 'environment', name: TARGET, id: 'abc-123', selector: `--environment ${TARGET}` }
+  ])
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: false
+  })
+  assert.equal(await bridge.remoteHostId(), 'runtime:abc-123')
+  assert.deepEqual(calls[0], ['host', 'list', '--json'])
+})
+
+test('remoteHostId retorna local quando targetEnvironment é local, sem chamar o CLI', async () => {
+  const { exec, calls } = hostListExec([])
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: false
+  })
+  assert.equal(await bridge.remoteHostId(), 'local')
+  assert.equal(calls.length, 0)
+})
+
+test('remoteHostId retorna null quando o host não é encontrado', async () => {
+  const { exec } = hostListExec([
+    { kind: 'environment', name: 'outro-ambiente', id: 'zzz', selector: '--environment outro-ambiente' }
+  ])
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: false
+  })
+  assert.equal(await bridge.remoteHostId(), null)
+})
+
+test('remoteHostId retorna null quando a consulta falha', async () => {
+  const exec = ((_file: string, _args: string[], _options: unknown, cb: Function) => {
+    cb(Object.assign(new Error('boom'), { code: 'EIO' }), '', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: false
+  })
+  assert.equal(await bridge.remoteHostId(), null)
+})
+
+test('remoteHostId mantém id já prefixado (runtime:/ssh:) e normaliza uuid puro', async () => {
+  const { exec } = hostListExec([
+    { kind: 'environment', name: TARGET, id: 'runtime:pre', selector: `--environment ${TARGET}` }
+  ])
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: false
+  })
+  assert.equal(await bridge.remoteHostId(), 'runtime:pre')
+})
+
+test('rastreia escopo de bots, workers e worktrees por id e por nome', async () => {
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    const remote = args.includes('--environment')
+    if (args.includes('bot') && args.includes('list')) {
+      cb(
+        null,
+        JSON.stringify({
+          ok: true,
+          result: {
+            bots: remote
+              ? [{ id: 'r1', name: 'RemoteBot', agent: 'opencode' }]
+              : [{ id: 'l1', name: 'LocalBot', agent: 'opencode' }]
+          }
+        }),
+        ''
+      )
+      return
+    }
+    if (args.includes('worker-list')) {
+      cb(
+        null,
+        JSON.stringify({
+          ok: true,
+          result: { workers: [{ dispatchId: remote ? 'd-remote' : 'd-local', taskId: 't', state: 'working' }] }
+        }),
+        ''
+      )
+      return
+    }
+    if (args.includes('worktree') && args.includes('ps')) {
+      cb(
+        null,
+        JSON.stringify({
+          ok: true,
+          result: { worktrees: [{ worktreeId: remote ? 'wt-remote' : 'wt-local', bot: 'x' }] }
+        }),
+        ''
+      )
+      return
+    }
+    cb(null, '{"ok":true,"result":{}}', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: true
+  })
+  await bridge.botList(true)
+  await bridge.workerList(true)
+  await bridge.worktreePs(true)
+  assert.equal(bridge.botScopeFor('LocalBot'), 'local')
+  assert.equal(bridge.botScopeFor('RemoteBot'), 'remote')
+  assert.equal(bridge.botScopeFor('desconhecido', 'l1'), 'local')
+  assert.equal(bridge.botScopeFor('desconhecido', 'r1'), 'remote')
+  assert.equal(bridge.workerScopeFor('d-local'), 'local')
+  assert.equal(bridge.workerScopeFor('d-remote'), 'remote')
+  assert.equal(bridge.worktreeScopeFor('wt-local'), 'local')
+  assert.equal(bridge.worktreeScopeFor('wt-remote'), 'remote')
+})
