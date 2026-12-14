@@ -195,8 +195,8 @@ function moveEnvVariable(env: NodeJS.ProcessEnv, source: string, target: string)
 }
 
 export const TTL = {
-  worktree: 15_000,
-  workers: 15_000,
+  worktree: 14_000,
+  workers: 14_000,
   bots: 120_000,
   items: 60_000,
   runs: 60_000,
@@ -209,6 +209,10 @@ export interface BotListEntry {
   name: string
   agent: string
   specialty?: string
+  /** Avatar cru do bot, quando o CLI passar a enviá-lo (ex.: `mascot:A1`). */
+  avatar?: string | null
+  /** Cor de destaque do avatar, quando o CLI passar a enviá-la. */
+  avatarColor?: string | null
   chats?: { count?: number } | null
   paused?: boolean
   linked?: string[]

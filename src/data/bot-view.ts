@@ -23,6 +23,7 @@ export function openItemsForBot(botId: string, items: readonly TaskFlowItem[]): 
 }
 
 export function isBotWorking(bot: BotNode): boolean {
+  if (bot.liveState === 'blocked') return false
   if (bot.liveState === 'working') return true
   return bot.activeWorkers.some(
     (worker) =>

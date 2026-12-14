@@ -30,7 +30,7 @@ const MAX_WORKER_SHOWS = 6
 const MAX_BOT_CHATS = 12
 const DEBOUNCE_MS = 350
 const EVENT_COALESCE_MS = 8_000
-const DEFAULT_REFRESH_SECONDS = 30
+const DEFAULT_REFRESH_SECONDS = 15
 const DEFAULT_TARGET_ENVIRONMENT = 'homelab-backend-tailscale'
 
 const bridge = createBridge()
@@ -214,6 +214,8 @@ async function gather(
       name: entry.name,
       agent: entry.agent,
       specialty: entry.specialty,
+      ...(entry.avatar != null ? { avatar: entry.avatar } : {}),
+      ...(entry.avatarColor != null ? { avatarColor: entry.avatarColor } : {}),
       chatsCount: entry.chats?.count,
       ...(entry.paused != null ? { paused: entry.paused } : {}),
       ...(Array.isArray(entry.linked) ? { linked: entry.linked } : {}),

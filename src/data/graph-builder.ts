@@ -776,12 +776,22 @@ function buildWorkerExecutions(
   return byParent
 }
 
+/** Worker que exige atenção humana de bloqueio/erro (bolinha vermelha no avatar). */
+function workerHasBlockingAttention(worker: WorkerExecution): boolean {
+  const kind = worker.attentionKind
+  if (kind === 'permission' || kind === 'credit' || kind === 'error') return true
+  if (worker.permissionBlocked === true) return true
+  return worker.state === 'failed'
+}
+
 function liveStateFor(
   needsYouCount: number,
   workers: WorkerExecution[],
   items: TaskFlowItem[]
 ): BotLiveState {
   if (needsYouCount > 0) return 'needs-you'
+  if (items.some((item) => item.status === 'blocked')) return 'blocked'
+  if (workers.some(workerHasBlockingAttention)) return 'blocked'
   if (workers.some((worker) => worker.state === 'working')) return 'working'
   if (items.some((item) => item.status === 'reviewing')) return 'reviewing'
   if (items.some((item) => item.status === 'in-progress')) return 'working'
@@ -1040,7 +1050,8 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
     if (workspace.workspaceId) latestWorkspace = workspace
     const worktreeAgent = pickWorktreeAgent(tree?.agents)
     const show = input.workerShows[dispatchId]
-    const agent = agentEngine(rawWorker?.agent ?? worktreeAgent?.agentType ?? input.ownerEngine)
+    const agentSource = rawWorker?.agent ?? worktreeAgent?.agentType
+    const agent = agentEngine(agentSource ?? input.ownerEngine)
     const hostDisplay = resolveHostDisplay({
       host: rawWorker?.host,
       hostId: rawWorker?.hostId ?? workspace.hostId ?? tree?.hostId,
@@ -1080,6 +1091,8 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       badge: stateBadge,
       tone: failed ? 'failure' : 'worker',
       agent,
+      // Ícone real do agente (claude/copilot/cursor/gemini/...) preservado no nó do Grafo.
+      agentIconSrc: agentIconFor(agentSource ?? input.ownerEngine),
       host: hostDisplay.host,
       ...(taskTitle ? { taskTitle } : {}),
       ...(hostDisplay.hostDetail ? { hostDetail: hostDisplay.hostDetail } : {}),
