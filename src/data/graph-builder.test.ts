@@ -4,14 +4,19 @@ import { assert, test } from 'orca/testing'
 import {
   buildItemTimeline,
   buildSnapshot,
+  ageBand,
   classifyWorkerAttention,
   deriveNextStep,
   deriveProgress,
   deriveStage,
   deriveStatus,
   extractPrInfo,
+  formatAgeCompact,
   formatPrLabel,
+  humanizeFailureReason,
   isRedundantNextStep,
+  lastWorkspaceWorkerIndices,
+  planTimelineRows,
   prLabelForItem,
   prStateLabel,
   prStateTone,
@@ -22,11 +27,13 @@ import {
   summarize,
   summarizeReason,
   taskStatusLabel,
+  taskStatusPillLabel,
+  translatePrChecks,
   workerStateLabel,
   workerStateTone
 } from './graph-builder'
 import { resolveAvatarSource, modelLabelFor } from './bot-fs-reader'
-import type { BotFsRecord, RawItem, RawWorker, RawWorktree, TaskFlowItem } from '../types'
+import type { BotFsRecord, ItemTimelineNode, RawItem, RawWorker, RawWorktree, TaskFlowItem } from '../types'
 
 const NOW = 1_800_000_000_000
 
@@ -1043,7 +1050,7 @@ test('timelineNodes: dono primeiro e workers em ordem cronológica', () => {
   assert.ok(nodes.length >= 5)
   assert.equal(nodes[0].kind, 'owner')
   assert.equal(nodes[0].title, 'Frontend-3D · OpenCode Go')
-  assert.equal(nodes[0].badge, '2·AUD')
+  assert.equal(nodes[0].badge, 'Spec')
   assert.equal(nodes[0].timestampMs, NOW - 50_000)
   const workerIds = nodes.filter((node) => node.kind === 'worker').map((node) => node.dispatchId)
   assert.deepEqual(workerIds, ['ctx_old', 'ctx_new'])
@@ -1089,8 +1096,8 @@ test('timelineNodes: ramo tracejado de falha diferencia 💳 Sem crédito de ⚠
     })
   ]).items[0]
   const errorBranch = errorEntry.timelineNodes?.find((node) => node.kind === 'failure-branch')
-  assert.equal(errorBranch?.title, '⚠ Erro')
-  assert.equal(errorBranch?.badge, 'Falha')
+  assert.equal(errorBranch?.title, '⚠ Falha no dispatch')
+  assert.equal(errorBranch?.badge, 'Erro')
 
   const permEntry = snapshotForItems([
     item({
@@ -1180,4 +1187,217 @@ test('buildItemTimeline devolve nós e workspace mais recente sem depender do sn
   assert.equal(timeline.nodes[0].kind, 'owner')
   assert.equal(timeline.nodes[1].kind, 'worker')
   assert.equal(timeline.linkedWorkspaceId, undefined)
+})
+
+// --- Esteira: STATUS (Opção A) e ABERTO HÁ ----------------------------------------------
+
+test('taskStatusPillLabel: Opção A legível alinhada à legenda', () => {
+  assert.equal(taskStatusPillLabel('needs-you'), '● Você')
+  assert.equal(taskStatusPillLabel('blocked'), '● Erro')
+  assert.equal(taskStatusPillLabel('in-progress'), '● Ativo')
+  assert.equal(taskStatusPillLabel('reviewing'), '● Revisão')
+  assert.equal(taskStatusPillLabel('waiting'), '● Aguard.')
+  assert.equal(taskStatusPillLabel('planned'), '○ Planej.')
+  assert.equal(taskStatusPillLabel('done'), '● Feito')
+})
+
+test('formatAgeCompact: <1m, minutos, horas (até 72h) e dias', () => {
+  assert.equal(formatAgeCompact(NOW - 20_000, NOW), '<1m')
+  assert.equal(formatAgeCompact(NOW - 12 * 60_000, NOW), '12m')
+  assert.equal(formatAgeCompact(NOW - 9 * 3_600_000, NOW), '9h')
+  assert.equal(formatAgeCompact(NOW - 32 * 3_600_000, NOW), '32h')
+  assert.equal(formatAgeCompact(NOW - 7 * 24 * 3_600_000, NOW), '7d')
+  assert.equal(formatAgeCompact(undefined, NOW), '')
+})
+
+test('ageBand: fresco <24h, médio 24h–72h e antigo >=72h', () => {
+  assert.equal(ageBand(NOW - 3 * 3_600_000, NOW), 'fresh')
+  assert.equal(ageBand(NOW - 30 * 3_600_000, NOW), 'medium')
+  assert.equal(ageBand(NOW - 96 * 3_600_000, NOW), 'old')
+  assert.equal(ageBand(undefined, NOW), 'none')
+})
+
+// --- Grafo: workers, falhas, PR e colapso ------------------------------------------------
+
+function timelineNodesFor(rawItems: RawItem[], workers: RawWorker[] = []): ItemTimelineNode[] {
+  return snapshotForItems(rawItems).items[0].timelineNodes ?? []
+}
+
+test('worker no grafo usa título real da tarefa, tempo e não repete o status no subtítulo', () => {
+  const nodes = timelineNodesFor([
+    item({
+      number: 80,
+      title: 'Tarefa com título',
+      status: 'in-progress',
+      links: [
+        {
+          kind: 'dispatch',
+          ref: 'ctx_title',
+          state: 'completed',
+          title: 'Implementar card da PDP',
+          startedAt: NOW - 5_000,
+          settledAt: NOW - 1_000
+        }
+      ]
+    })
+  ])
+  const worker = nodes.find((node) => node.kind === 'worker')
+  assert.equal(worker?.taskTitle, 'Implementar card da PDP')
+  assert.match(worker?.subtitle ?? '', /Implementar card da PDP/)
+  assert.equal(worker?.badge, 'Concluído')
+  assert.doesNotMatch(worker?.subtitle ?? '', /Concluído/)
+  assert.equal(worker?.timestampMs, NOW - 5_000)
+})
+
+test('worker no grafo usa report.subject quando não há title', () => {
+  const nodes = timelineNodesFor([
+    item({
+      number: 81,
+      title: 'Tarefa via report',
+      status: 'in-progress',
+      links: [
+        {
+          kind: 'dispatch',
+          ref: 'ctx_report',
+          state: 'working',
+          report: { subject: 'Rodar testes do envelope' },
+          startedAt: NOW - 2_000
+        }
+      ]
+    })
+  ])
+  const worker = nodes.find((node) => node.kind === 'worker')
+  assert.equal(worker?.taskTitle, 'Rodar testes do envelope')
+})
+
+test('worker stopped vira Interrompido e daemon ruidoso é humanizado com raw preservado', () => {
+  const nodes = timelineNodesFor([
+    item({
+      number: 82,
+      title: 'Sessão encerrada',
+      status: 'in-progress',
+      links: [
+        {
+          kind: 'dispatch',
+          ref: 'ctx_evict',
+          state: 'stopped',
+          reason: 'agent session eviction failed at daemon Abandoned by coordinator',
+          startedAt: NOW - 3_000
+        }
+      ]
+    })
+  ])
+  const worker = nodes.find((node) => node.kind === 'worker')
+  assert.equal(worker?.badge, 'Interrompido')
+  const failure = nodes.find((node) => node.kind === 'failure-branch')
+  assert.equal(failure?.title, '⚠ Interrompido')
+  assert.equal(failure?.subtitle, 'Sessão encerrada pelo coordenador')
+  assert.match(failure?.reasonRaw ?? '', /eviction failed/)
+})
+
+test('humanizeFailureReason traduz eviction e mantém outros motivos resumidos', () => {
+  assert.equal(
+    humanizeFailureReason('agent session eviction failed: Abandoned by GLaDOS'),
+    'Sessão encerrada pelo coordenador'
+  )
+  assert.equal(humanizeFailureReason('insufficient credits'), 'insufficient credits')
+  assert.equal(humanizeFailureReason(undefined), '')
+})
+
+test('nó de PR traduz checks para pt-BR e mantém um único PR ↗ no badge', () => {
+  const nodes = timelineNodesFor([
+    item({
+      number: 83,
+      title: 'PR checks',
+      status: 'waiting',
+      links: [
+        {
+          kind: 'pr',
+          pr: { number: 900, ref: 'acme/repo#900', state: 'open', checks: 'pending' }
+        }
+      ]
+    })
+  ])
+  const pr = nodes.find((node) => node.kind === 'pr')
+  assert.equal(pr?.badge, 'PR ↗')
+  assert.match(pr?.subtitle ?? '', /checks: pendentes/)
+  assert.equal(translatePrChecks('passed'), 'aprovados')
+  assert.equal(translatePrChecks('failure'), 'falharam')
+  assert.equal(translatePrChecks('pending'), 'pendentes')
+  assert.equal(translatePrChecks('desconhecido'), 'desconhecido')
+})
+
+test('planTimelineRows recolhe mais de 3 workers concluídos e preserva primeiro e último', () => {
+  const node = (index: number, badge = 'Concluído'): ItemTimelineNode => ({
+    id: `worker:ctx_${index}`,
+    kind: 'worker',
+    order: index,
+    title: `Worker ${index}`,
+    subtitle: '',
+    badge,
+    tone: 'worker',
+    dispatchId: `ctx_${index}`
+  })
+  const nodes = [
+    { ...node(0), kind: 'owner' as const, badge: 'Spec', tone: 'owner' as const },
+    node(1),
+    node(2),
+    node(3),
+    node(4),
+    { ...node(5, 'Falhou'), kind: 'failure-branch' as const, tone: 'failure' as const }
+  ]
+  const collapsed = planTimelineRows(nodes, new Set())
+  assert.deepEqual(
+    collapsed.map((row) => (row.type === 'node' ? `node:${row.index}` : `collapsed:${row.run.middleCount}`)),
+    ['node:0', 'node:1', 'collapsed:2', 'node:4', 'node:5']
+  )
+  const expanded = planTimelineRows(nodes, new Set(['worker:ctx_1']))
+  assert.deepEqual(
+    expanded.map((row) => (row.type === 'node' ? `node:${row.index}` : 'collapsed')),
+    ['node:0', 'node:1', 'node:2', 'node:3', 'node:4', 'collapsed', 'node:5']
+  )
+})
+
+test('planTimelineRows não recolhe sequência curta nem run interrompido por falha', () => {
+  const node = (index: number): ItemTimelineNode => ({
+    id: `w${index}`,
+    kind: 'worker',
+    order: index,
+    title: `W${index}`,
+    subtitle: '',
+    badge: 'Concluído',
+    tone: 'worker'
+  })
+  const short = planTimelineRows([node(0), node(1), node(2)])
+  assert.equal(short.some((row) => row.type === 'collapsed'), false)
+
+  const broken: ItemTimelineNode[] = [
+    node(0),
+    node(1),
+    { id: 'f', kind: 'failure-branch', order: 2, title: 'x', subtitle: '', badge: 'Erro', tone: 'failure' },
+    node(2),
+    node(3)
+  ]
+  assert.equal(planTimelineRows(broken).some((row) => row.type === 'collapsed'), false)
+})
+
+test('lastWorkspaceWorkerIndices: só o último worker do mesmo workspace abre', () => {
+  const worker = (index: number, workspaceId?: string): ItemTimelineNode => ({
+    id: `w${index}`,
+    kind: 'worker',
+    order: index,
+    title: `W${index}`,
+    subtitle: '',
+    badge: 'Concluído',
+    tone: 'worker',
+    ...(workspaceId ? { workspaceId } : {})
+  })
+  const nodes = [
+    worker(0, 'wt-a'),
+    worker(1, 'wt-a'),
+    worker(2, 'wt-b'),
+    worker(3, 'wt-b'),
+    worker(4, 'wt-a')
+  ]
+  assert.deepEqual([...lastWorkspaceWorkerIndices(nodes)], [1, 3, 4])
 })

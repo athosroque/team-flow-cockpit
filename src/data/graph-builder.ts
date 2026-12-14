@@ -12,11 +12,13 @@ import {
   engineLabel,
   formatPrLabel,
   hostKindOf,
+  humanizeFailureReason,
   inferPrNumber,
   prStateLabel,
   stageLongLabel,
   stageShortLabel,
   summarizeReason,
+  translatePrChecks,
   workerStateLabel,
   PR_REF_PATTERN
 } from './view-helpers'
@@ -52,13 +54,18 @@ import type {
 // reexportados aqui para não quebrar consumidores Node existentes (worker, testes, painéis).
 export {
   ATTENTION_LABEL,
+  ageBand,
   classifyWorkerAttention,
   engineLabel,
+  formatAgeCompact,
   formatPrLabel,
   hostKindOf,
   hostLabelOf,
+  humanizeFailureReason,
   isRedundantNextStep,
+  lastWorkspaceWorkerIndices,
   normalizeComparableText,
+  planTimelineRows,
   prLabelForItem,
   prStateLabel,
   prStateTone,
@@ -66,10 +73,18 @@ export {
   stageShortLabel,
   summarizeReason,
   taskStatusLabel,
+  taskStatusPillLabel,
+  translatePrChecks,
   workerStateLabel,
   workerStateTone
 } from './view-helpers'
-export type { PrLabelInput, WorkerAttention, WorkerAttentionSignal } from './view-helpers'
+export type {
+  PrLabelInput,
+  TimelineCollapsedRun,
+  TimelinePlanRow,
+  WorkerAttention,
+  WorkerAttentionSignal
+} from './view-helpers'
 
 const FALLBACK_AVATAR: AvatarSource = { kind: 'fallback', src: null }
 
@@ -885,6 +900,23 @@ function dispatchFailed(link: RawItemLink, state: string): boolean {
   return Boolean((link.reason ?? '').trim())
 }
 
+/** Estados de interrupção sem falha de tarefa explícita (`stopped`, `evicted`, `abandoned`). */
+function isInterruptedState(state: string): boolean {
+  const value = state.trim().toLowerCase()
+  return value === 'stopped' || value === 'evicted' || value === 'abandoned'
+}
+
+/** Título e badge do ramo de falha, sem repetir a mesma palavra nos dois. */
+function failureHeadline(
+  kind: 'credit' | 'permission' | 'error',
+  interrupted: boolean
+): { title: string; badge: string } {
+  if (kind === 'credit') return { title: '💳 Sem crédito', badge: 'Crédito' }
+  if (kind === 'permission') return { title: '🔐 Permissão', badge: 'Permissão' }
+  if (interrupted) return { title: '⚠ Interrompido', badge: 'Erro' }
+  return { title: '⚠ Falha no dispatch', badge: 'Erro' }
+}
+
 export interface TimelineBuildInput {
   item: RawItem
   status: TaskStatus
@@ -923,13 +955,8 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
     order: order++,
     title: `${input.ownerBotName} · ${engineLabel(input.ownerEngine)}`,
     subtitle: links.length > 0 ? 'Criou o item e delegou para workers' : 'Criou o item',
-    badge:
-      input.stage === 'auditor' ||
-      input.stage === 'repo-xeon' ||
-      input.stage === 'release' ||
-      input.stage === 'human-gate'
-        ? stageShortLabel(input.stage)
-        : 'Spec',
+    // O nó 1 é sempre o dono da spec; o estágio atual já aparece na tabela do Drawer.
+    badge: 'Spec',
     tone: 'owner',
     agent: input.ownerEngine,
     ...(input.item.createdAt != null ? { timestampMs: input.item.createdAt } : {})
@@ -962,6 +989,7 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
     const stateValue = (link.state ?? rawWorker?.state ?? tree?.status ?? '').trim()
     const stateBadge = workerStateLabel(stateValue)
     const failed = dispatchFailed(link, stateValue)
+    const taskTitle = cleanText(link.title) ?? cleanText(link.report?.subject)
     const attention = classifyWorkerAttention({
       state: stateValue,
       outcome: rawWorker?.outcome,
@@ -973,9 +1001,9 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       lastMessage: worktreeAgent?.lastAssistantMessage
     })
     const subtitle = [
+      taskTitle,
       workspace.workspaceLabel ? `Workspace: ${workspace.workspaceLabel}` : '',
-      hostDisplay.host,
-      stateBadge
+      hostDisplay.host
     ]
       .filter(Boolean)
       .join(' · ')
@@ -989,6 +1017,7 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       tone: failed ? 'failure' : 'worker',
       agent,
       host: hostDisplay.host,
+      ...(taskTitle ? { taskTitle } : {}),
       ...(hostDisplay.hostDetail ? { hostDetail: hostDisplay.hostDetail } : {}),
       ...(workspace.workspaceId ? { workspaceId: workspace.workspaceId } : {}),
       ...(workspace.workspaceLabel ? { workspaceLabel: workspace.workspaceLabel } : {}),
@@ -1003,31 +1032,27 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
     })
     if (failed) {
       const failureKind = attention.kind === 'ok' ? 'error' : attention.kind
-      const failureLabel =
-        failureKind === 'credit'
-          ? '💳 Sem crédito'
-          : failureKind === 'permission'
-            ? '🔐 Permissão'
-            : '⚠ Erro'
-      const summary =
+      const headline = failureHeadline(failureKind, isInterruptedState(stateValue))
+      const rawReason = cleanText(link.reason) ?? ''
+      const technical =
         attention.summary ||
-        summarizeReason(link.reason) ||
+        summarizeReason(rawReason) ||
+        (failureKind === 'permission' ? 'Worker aguardando permissão' : 'Falha no dispatch')
+      const friendly =
+        humanizeFailureReason(rawReason) ||
+        technical ||
         (failureKind === 'permission' ? 'Worker aguardando permissão' : 'Falha no dispatch')
       nodes.push({
         id: `failure:${dispatchId}`,
         kind: 'failure-branch',
         order: order++,
-        title: failureLabel,
-        subtitle: summary,
-        badge:
-          failureKind === 'credit'
-            ? 'Crédito'
-            : failureKind === 'permission'
-              ? 'Permissão'
-              : 'Falha',
+        title: headline.title,
+        subtitle: friendly,
+        badge: headline.badge,
         tone: 'failure',
         dispatchId,
-        ...(attention.summary ? { reasonSummary: attention.summary } : {}),
+        ...(technical ? { reasonSummary: technical } : {}),
+        ...(rawReason ? { reasonRaw: rawReason } : {}),
         ...(link.settledAt != null ? { timestampMs: link.settledAt } : {})
       })
     }
@@ -1043,7 +1068,7 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
         formatPrLabel({ prNumber: pr.number, ref: pr.ref, state: pr.state, url: pr.url }) ||
         'Pull Request',
       subtitle:
-        [prStateLabel(pr.state), pr.checks ? `checks: ${pr.checks}` : '']
+        [prStateLabel(pr.state), pr.checks ? `checks: ${translatePrChecks(pr.checks)}` : '']
           .filter(Boolean)
           .join(' · ') || 'PR vinculado ao item',
       badge: 'PR ↗',

@@ -185,7 +185,7 @@ html, body {
 .table-pipe { display: flex; flex-direction: column; gap: 2px; }
 .pipe-head, .pipe-row {
   display: grid;
-  grid-template-columns: 60px minmax(0, 1fr) 128px 118px 92px;
+  grid-template-columns: 74px minmax(0, 1fr) 128px 118px 92px;
   gap: 8px;
   align-items: center;
 }
@@ -238,10 +238,17 @@ html, body {
 .pipe-owner-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pipe-link { min-width: 0; overflow: hidden; }
 .pipe-empty-link { color: var(--tf-muted); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: inline-block; max-width: 100%; }
-.pipe-prog { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.pipe-pct { font-weight: 800; font-variant-numeric: tabular-nums; flex: 0 0 auto; min-width: 32px; text-align: right; }
-.bar-wrap { height: 5px; border-radius: 999px; background: color-mix(in srgb, var(--tf-muted) 22%, transparent); overflow: hidden; flex: 1 1 auto; min-width: 12px; }
-.bar-fill { height: 100%; border-radius: 999px; }
+.pipe-age { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--tf-muted); }
+.pipe-age-text { font-weight: 800; font-variant-numeric: tabular-nums; flex: 0 0 auto; min-width: 28px; text-align: right; }
+.pipe-age .age-bar { height: 5px; border-radius: 999px; background: color-mix(in srgb, var(--tf-muted) 22%, transparent); overflow: hidden; flex: 1 1 auto; min-width: 12px; }
+.pipe-age .age-fill { display: block; height: 100%; border-radius: 999px; width: 100%; background: var(--tf-muted); }
+.pipe-age.age-fresh .age-fill { background: var(--tf-work); }
+.pipe-age.age-fresh .pipe-age-text { color: var(--tf-work-ink); }
+.pipe-age.age-medium .age-fill { background: var(--tf-wait); }
+.pipe-age.age-medium .pipe-age-text { color: var(--tf-wait-ink); }
+.pipe-age.age-old .age-fill { background: var(--tf-needs); }
+.pipe-age.age-old .pipe-age-text { color: var(--tf-needs-ink); }
+.pipe-age.age-none .age-fill { background: color-mix(in srgb, var(--tf-muted) 30%, transparent); }
 
 /* ---------- Grid denso de bots ---------- */
 .bots-head { flex-wrap: wrap; align-items: center; row-gap: 8px; }
@@ -552,6 +559,36 @@ a.pr-pill:hover { filter: brightness(1.08); }
   border-radius: 7px; padding: 5px 8px;
 }
 .tl-row.failure-branch .tl-title { color: var(--tf-error-ink); }
+/* ⓘ detalhes técnicos do daemon no ramo de falha (expansível). */
+.tl-raw { margin-top: 2px; }
+.tl-raw summary {
+  cursor: pointer; font-size: 9.5px; font-weight: 700;
+  color: var(--tf-muted); list-style: none;
+}
+.tl-raw summary::-webkit-details-marker { display: none; }
+.tl-raw summary::before { content: "▸ "; }
+.tl-raw[open] summary::before { content: "▾ "; }
+.tl-raw code {
+  display: block; margin-top: 3px; padding: 4px 6px; border-radius: 5px;
+  background: color-mix(in srgb, var(--tf-muted) 10%, transparent);
+  color: var(--tf-muted); font-size: 9.5px; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+/* ⎘ copiar dispatch direto do cabeçalho do nó. */
+.tl-copy {
+  border: 1px solid var(--tf-border); background: var(--tf-card); border-radius: 4px;
+  color: var(--tf-muted); cursor: pointer; font: inherit; font-size: 9.5px;
+  line-height: 1; padding: 1px 4px;
+}
+.tl-copy:hover { color: var(--tf-fg); border-color: var(--tf-muted); }
+/* Linha clicável que recolhe/expande etapas intermediárias concluídas. */
+.tl-row.collapsed .tl-circle { border-style: dashed; }
+.tl-collapse-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  border: 1px dashed var(--tf-border); background: transparent; border-radius: 6px;
+  color: var(--tf-muted); cursor: pointer; font: inherit; font-size: 10.5px;
+  font-weight: 700; padding: 3px 8px; text-align: left; min-width: 0;
+}
+.tl-collapse-btn:hover { color: var(--tf-fg); border-color: var(--tf-muted); }
 .chip-group { display: inline-flex; align-items: stretch; gap: 0; }
 .chip-group .chip-cmd { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .chip-copy {
@@ -631,11 +668,11 @@ a.pr-pill:hover { filter: brightness(1.08); }
   .tac-sub { display: none; }
   .tac-filters { margin-left: 0; width: 100%; }
   .pipe-head { display: none; }
-  .pipe-row { grid-template-columns: 52px minmax(0, 1fr) 44px; gap: 6px; }
+  .pipe-row { grid-template-columns: 64px minmax(0, 1fr) 48px; gap: 6px; }
   .pipe-owner, .pipe-link { display: none; }
   .pipe-pr-inline { display: inline-flex; }
-  .pipe-prog .bar-wrap { display: none; }
-  .pipe-pct { min-width: 0; }
+  .pipe-age .age-bar { display: none; }
+  .pipe-age-text { min-width: 0; }
   .bot-role { display: none; }
   .gate-list { grid-template-columns: 1fr; }
   .legend { font-size: 10px; gap: 5px 9px; }

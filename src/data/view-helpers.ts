@@ -5,6 +5,7 @@
 import type {
   AgentEngine,
   FlowStage,
+  ItemTimelineNode,
   TaskFlowItem,
   TaskStatus,
   WorkerAttentionKind
@@ -156,6 +157,180 @@ export function taskStatusLabel(status: TaskStatus | string): string {
   }
 }
 
+/**
+ * Pílula semântica de status da coluna 1 da esteira (Opção A): legível e alinhada à legenda
+ * do rodapé, em vez das siglas `1-AUT` / `2-AUD`. O estágio continua no tooltip e no Drawer.
+ */
+export function taskStatusPillLabel(status: TaskStatus | string): string {
+  switch (status) {
+    case 'needs-you':
+      return '● Você'
+    case 'blocked':
+      return '● Erro'
+    case 'in-progress':
+      return '● Ativo'
+    case 'reviewing':
+      return '● Revisão'
+    case 'waiting':
+      return '● Aguard.'
+    case 'planned':
+      return '○ Planej.'
+    case 'done':
+      return '● Feito'
+    default:
+      return String(status)
+  }
+}
+
+/** Idade compacta desde a criação (`<1m`, `12m`, `9h`, `32h`, `7d`). */
+export function formatAgeCompact(atMs: number | undefined, now: number): string {
+  if (atMs == null || !Number.isFinite(atMs) || atMs <= 0) return ''
+  const diff = Math.max(0, now - atMs)
+  const minutes = Math.floor(diff / 60_000)
+  if (minutes < 1) return '<1m'
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 72) return `${hours}h`
+  return `${Math.floor(hours / 24)}d`
+}
+
+/** Faixa de idade usada na barra discreta da coluna `Aberto há`. */
+export function ageBand(atMs: number | undefined, now: number): 'fresh' | 'medium' | 'old' | 'none' {
+  if (atMs == null || !Number.isFinite(atMs) || atMs <= 0) return 'none'
+  const hours = Math.max(0, now - atMs) / 3_600_000
+  if (hours < 24) return 'fresh'
+  if (hours < 72) return 'medium'
+  return 'old'
+}
+
+/** Traduz o estado de checks de um PR para pt-BR (`pending` -> `pendentes`). */
+export function translatePrChecks(checks?: string | null): string {
+  const value = (checks ?? '').trim()
+  if (!value) return ''
+  const map: Record<string, string> = {
+    pending: 'pendentes',
+    queued: 'na fila',
+    in_progress: 'em andamento',
+    running: 'em andamento',
+    success: 'aprovados',
+    succeeded: 'aprovados',
+    passed: 'aprovados',
+    passing: 'aprovados',
+    failure: 'falharam',
+    failed: 'falharam',
+    failing: 'falharam',
+    error: 'falharam',
+    cancelled: 'cancelados',
+    canceled: 'cancelados',
+    skipped: 'ignorados',
+    neutral: 'neutros'
+  }
+  return map[value.toLowerCase()] ?? value
+}
+
+const EVICTION_PATTERN = /(evict|eviction|abandon)/i
+
+/**
+ * Humaniza mensagens cruas do daemon para o ramo de falha do grafo, mantendo a técnica
+ * completa em `reasonRaw` (renderizada atrás de `<details>`). Exemplo:
+ * `agent session eviction failed … Abandoned by …` -> `Sessão encerrada pelo coordenador`.
+ */
+export function humanizeFailureReason(reason?: string | null): string {
+  const raw = trimmed(reason)
+  if (!raw) return ''
+  if (EVICTION_PATTERN.test(raw)) return 'Sessão encerrada pelo coordenador'
+  return summarizeReason(raw)
+}
+
+/** Linha do grafo já planejada: um nó visível ou o atalho de etapas intermediárias. */
+export type TimelinePlanRow =
+  | { type: 'node'; index: number }
+  | { type: 'collapsed'; run: TimelineCollapsedRun; expanded: boolean }
+
+/** Sequência de workers concluídos recolhida no grafo (mantém o primeiro e o último). */
+export interface TimelineCollapsedRun {
+  key: string
+  startIndex: number
+  count: number
+  middleCount: number
+  firstIndex: number
+  lastIndex: number
+}
+
+const COMPLETED_BADGE = /^(concluído|concluido|succeeded|completed|done|feito|✓)/i
+
+function isCompletedWorkerNode(node: ItemTimelineNode | undefined): boolean {
+  return Boolean(node && node.kind === 'worker' && COMPLETED_BADGE.test(node.badge.trim()))
+}
+
+/**
+ * Índices dos workers que devem exibir o botão `Abrir ↗`: só o último de cada sequência que
+ * aponta para o mesmo `workspaceId`, evitando botões repetidos em workers consecutivos.
+ */
+export function lastWorkspaceWorkerIndices(nodes: readonly ItemTimelineNode[]): Set<number> {
+  const workerIndices: number[] = []
+  for (let index = 0; index < nodes.length; index += 1) {
+    if (nodes[index].kind === 'worker') workerIndices.push(index)
+  }
+  const show = new Set<number>()
+  for (let position = 0; position < workerIndices.length; position += 1) {
+    const index = workerIndices[position]
+    const workspace = nodes[index].workspaceId
+    if (!workspace) continue
+    const next =
+      position + 1 < workerIndices.length ? nodes[workerIndices[position + 1]] : undefined
+    if (!next || next.workspaceId !== workspace) show.add(index)
+  }
+  return show
+}
+
+/**
+ * Planeja as linhas do grafo: quando há mais de 3 workers concluídos em sequência (sem falha
+ * no meio), esconde os intermediários e devolve uma linha clicável `+ N etapas…`. Com a chave
+ * em `expandedKeys`, mostra tudo e uma linha `− … clique para recolher`.
+ */
+export function planTimelineRows(
+  nodes: readonly ItemTimelineNode[],
+  expandedKeys: ReadonlySet<string> = new Set(),
+  minRun = 4
+): TimelinePlanRow[] {
+  const rows: TimelinePlanRow[] = []
+  let index = 0
+  while (index < nodes.length) {
+    if (!isCompletedWorkerNode(nodes[index])) {
+      rows.push({ type: 'node', index })
+      index += 1
+      continue
+    }
+    let end = index
+    while (end < nodes.length && isCompletedWorkerNode(nodes[end])) end += 1
+    const count = end - index
+    if (count < minRun) {
+      for (let node = index; node < end; node += 1) rows.push({ type: 'node', index: node })
+      index = end
+      continue
+    }
+    const run: TimelineCollapsedRun = {
+      key: nodes[index].id,
+      startIndex: index,
+      count,
+      middleCount: count - 2,
+      firstIndex: index,
+      lastIndex: end - 1
+    }
+    if (expandedKeys.has(run.key)) {
+      for (let node = index; node < end; node += 1) rows.push({ type: 'node', index: node })
+      rows.push({ type: 'collapsed', run, expanded: true })
+    } else {
+      rows.push({ type: 'node', index: run.firstIndex })
+      rows.push({ type: 'collapsed', run, expanded: false })
+      rows.push({ type: 'node', index: run.lastIndex })
+    }
+    index = end
+  }
+  return rows
+}
+
 /** Rótulo legível do último estado do worker (`succeeded` -> `Concluído`). */
 export function workerStateLabel(state?: string | null): string {
   const value = (state ?? '').trim().toLowerCase()
@@ -163,6 +338,7 @@ export function workerStateLabel(state?: string | null): string {
   if (value === 'succeeded' || value === 'completed' || value === 'success' || value === 'done') {
     return 'Concluído'
   }
+  if (value === 'stopped' || value === 'evicted' || value === 'abandoned') return 'Interrompido'
   if (value === 'failed' || value === 'error') return 'Falhou'
   if (value === 'working' || value === 'running' || value === 'ready') return 'Executando'
   if (value === 'waiting' || value === 'pending' || value === 'blocked') return 'Aguardando'

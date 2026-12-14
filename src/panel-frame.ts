@@ -14,17 +14,24 @@ import {
   type BotStateFilter
 } from './data/bot-view'
 import {
+  ageBand,
   classifyWorkerAttention,
   engineLabel,
+  formatAgeCompact,
   hostKindOf,
   isRedundantNextStep,
+  lastWorkspaceWorkerIndices,
+  planTimelineRows,
   prLabelForItem,
   prStateTone,
   stageLongLabel,
-  stageShortLabel,
   taskStatusLabel,
+  taskStatusPillLabel,
+  translatePrChecks,
   workerStateLabel,
-  workerStateTone
+  workerStateTone,
+  type TimelineCollapsedRun,
+  type TimelinePlanRow
 } from './data/view-helpers'
 import type {
   AvatarSource,
@@ -37,16 +44,6 @@ import type {
 } from './types'
 
 /** Paleta semântica: âmbar=humano, vermelho=erro, verde=executando, violeta=revisão, azul=espera. */
-const STATUS_COLOR: Record<string, string> = {
-  'needs-you': 'var(--tf-needs)',
-  blocked: 'var(--tf-error)',
-  'in-progress': 'var(--tf-work)',
-  reviewing: 'var(--tf-review)',
-  waiting: 'var(--tf-wait)',
-  planned: 'var(--tf-muted)',
-  done: 'var(--tf-work)'
-}
-
 const LIVE_LABEL: Record<string, string> = {
   working: 'Ativo',
   reviewing: 'Revisando',
@@ -92,6 +89,8 @@ let lastDragEndAt = 0
 let pendingSnapshot: TelemetrySnapshot | null = null
 /** Threads expandidas manualmente; as demais começam recolhidas. */
 const expandedThreads = new Set<string>()
+/** Sequências longas de workers concluídos expandidas no grafo de execução. */
+const expandedCollapsedRuns = new Set<string>()
 
 function esc(value: unknown): string {
   return String(value ?? '')
@@ -170,7 +169,8 @@ function statusPill(status: string): string {
   return `<span class="pill ${cls}" title="Status do item: ${esc(taskStatusLabel(status))}">${esc(taskStatusLabel(status))}</span>`
 }
 
-function stageBadge(item: TaskFlowItem): string {
+/** Coluna 1 da esteira: status semântico (Opção A) com o estágio preservado no tooltip. */
+function statusStageBadge(item: TaskFlowItem): string {
   const tone =
     item.status === 'needs-you'
       ? 'needs'
@@ -185,7 +185,8 @@ function stageBadge(item: TaskFlowItem): string {
               : item.status === 'done'
                 ? 'done'
                 : 'idle'
-  return `<span class="stage-badge sb-${tone}" title="Estágio: ${esc(stageLongLabel(item.currentStage))}">${esc(stageShortLabel(item.currentStage))}</span>`
+  const title = `Status: ${taskStatusLabel(item.status)} · Estágio: ${stageLongLabel(item.currentStage)}`
+  return `<span class="stage-badge sb-${tone}" title="${esc(title)}">${esc(taskStatusPillLabel(item.status))}</span>`
 }
 
 function prLabelShort(item: TaskFlowItem): string {
@@ -271,10 +272,6 @@ function hostDisplayOfBot(bot: BotNode): { host: string; hostKind: 'local' | 'ss
 
 function hostKindMatches(value: string | null | undefined, kind: 'local' | 'ssh'): boolean {
   return hostKindOf(undefined, value) === kind
-}
-
-function progressBar(pct: number, color: string): string {
-  return `<div class="bar-wrap"><div class="bar-fill" style="width:${Math.max(0, Math.min(100, pct))}%;background:${color}"></div></div>`
 }
 
 function openItemsOf(bot: BotNode): TaskFlowItem[] {
@@ -468,9 +465,14 @@ function pipelineRow(item: TaskFlowItem, snap: TelemetrySnapshot): string {
   const inlinePr = prPill(item)
   const stateClass =
     item.status === 'needs-you' ? ' needs' : item.status === 'blocked' ? ' blocked' : ''
+  const now = snap.generatedAtMs
+  const createdMs = item.createdAtMs ?? item.updatedAtMs
+  const age = formatAgeCompact(createdMs, now)
+  const band = ageBand(createdMs, now)
+  const ageTitle = `${createdMs ? `Criado em ${new Date(createdMs).toLocaleString('pt-BR')}` : 'Data de criação desconhecida'} · Estágio: ${stageLongLabel(item.currentStage)} · ${item.progressPct}%`
   return `
     <div class="pipe-row${stateClass}" data-open-item="${item.number}" role="button" tabindex="0" title="${esc(item.nextStepLabel)}">
-      <span class="pipe-stage">${stageBadge(item)}</span>
+      <span class="pipe-stage">${statusStageBadge(item)}</span>
       <span class="pipe-item">
         <span class="pipe-num">#${item.number}</span>
         <span class="pipe-title">${esc(item.title)}</span>
@@ -481,9 +483,9 @@ function pipelineRow(item: TaskFlowItem, snap: TelemetrySnapshot): string {
         <span class="pipe-owner-name">${esc(item.ownerBotName)}</span>
       </span>
       <span class="pipe-link">${link}</span>
-      <span class="pipe-prog">
-        <span class="pipe-pct">${item.progressPct}%</span>
-        ${progressBar(item.progressPct, STATUS_COLOR[item.status] ?? 'var(--tf-muted)')}
+      <span class="pipe-age age-${band}" title="${esc(ageTitle)}">
+        <span class="pipe-age-text">${esc(age || '—')}</span>
+        <span class="age-bar"><span class="age-fill"></span></span>
       </span>
     </div>`
 }
@@ -499,11 +501,11 @@ function pipeline(snap: TelemetrySnapshot): string {
       </div>
       <div class="table-pipe" role="table" aria-label="Esteira de engenharia">
         <div class="pipe-head" role="row">
-          <span role="columnheader">Estágio</span>
+          <span role="columnheader">Status</span>
           <span role="columnheader">Item</span>
           <span role="columnheader">Dono</span>
           <span role="columnheader">Vínculo</span>
-          <span role="columnheader">Prog.</span>
+          <span role="columnheader">Aberto há</span>
         </div>
         ${rows || '<div class="empty-hint">Sem itens no filtro atual.</div>'}
       </div>
@@ -945,7 +947,8 @@ function timelineNodeRow(
   node: ItemTimelineNode,
   step: number,
   ownerBot: BotNode | undefined,
-  now: number
+  now: number,
+  showOpenWorkspace: boolean
 ): string {
   const isFailure = node.kind === 'failure-branch'
   const number = isFailure ? '' : `${step}. `
@@ -978,17 +981,19 @@ function timelineNodeRow(
             ? '✓'
             : '◷'
   const openWorkspace =
-    node.kind === 'worker' && node.workspaceId
+    node.kind === 'worker' && node.workspaceId && showOpenWorkspace
       ? `<button class="mini-btn tl-open" data-open-workspace="${esc(node.workspaceId)}" data-workspace-branch="${esc(node.worktreeBranch ?? '')}" ${node.hostId ? `data-workspace-host="${esc(node.hostId)}"` : ''} title="Abrir workspace ${esc(node.workspaceLabel ?? node.workspaceId)}">Abrir ↗</button>`
       : ''
-  const prAction =
-    node.kind === 'pr' && node.prUrl
-      ? `<a class="mini-btn tl-open" data-open-external="${esc(node.prUrl)}" title="Abrir ${esc(node.prUrl)}">PR ↗</a>`
+  const copyButton =
+    node.kind === 'worker' && node.dispatchId
+      ? `<button class="chip-copy tl-copy" data-copy-text="${esc(node.dispatchId)}" title="Copiar dispatch ${esc(node.dispatchId)}">⎘</button>`
       : ''
-  const subtitle =
-    node.kind === 'owner' && node.timestampMs
-      ? [node.subtitle, relativeAgo(node.timestampMs, now)].filter(Boolean).join(' · ')
-      : node.subtitle
+  const timeLabel = node.timestampMs ? relativeAgo(node.timestampMs, now) : ''
+  const subtitle = [node.subtitle, timeLabel].filter(Boolean).join(' · ')
+  const rawDetails =
+    isFailure && node.reasonRaw && node.reasonRaw !== node.subtitle
+      ? `<details class="tl-raw"><summary>Mensagem técnica</summary><code>${esc(node.reasonRaw)}</code></details>`
+      : ''
   const circleTitle = [node.title, hostTitle].filter(Boolean).join(' · ')
   const badge = node.badge
     ? `<span class="tl-badge ${esc(node.tone)}" title="${esc(`${node.title}${node.subtitle ? `: ${node.subtitle}` : ''}`)}">${esc(node.badge)}</span>`
@@ -1001,24 +1006,51 @@ function timelineNodeRow(
       <div class="tl-content">
         <div class="tl-head">
           <span class="tl-title">${number}${esc(node.title)}</span>
+          ${copyButton}
           ${badge}
+          ${openWorkspace}
         </div>
         ${subtitle ? `<div class="tl-sub"${hostTitle ? ` title="${esc(hostTitle)}"` : ''}>${esc(subtitle)}</div>` : ''}
-        ${openWorkspace || prAction ? `<div class="tl-actions">${openWorkspace}${prAction}</div>` : ''}
+        ${rawDetails}
       </div>
     </div>`
+}
+
+function timelineCollapsedRow(run: TimelineCollapsedRun, expanded: boolean): string {
+  const label = expanded
+    ? `− ${run.middleCount} etapas intermediárias concluídas — clique para recolher`
+    : `+ ${run.middleCount} etapas intermediárias concluídas — clique para expandir`
+  return `
+    <div class="tl-row collapsed">
+      <div class="tl-rail"><span class="tl-circle"><span class="tl-glyph">…</span></span></div>
+      <div class="tl-content">
+        <button type="button" class="tl-collapse-btn" data-toggle-collapsed="${esc(run.key)}" title="${esc(label)}">${esc(label)}</button>
+      </div>
+    </div>`
+}
+
+/** Último worker de cada sequência com o mesmo workspace recebe o único `Abrir ↗`. */
+function openWorkspaceIndices(nodes: readonly ItemTimelineNode[]): Set<number> {
+  return lastWorkspaceWorkerIndices(nodes)
 }
 
 function timelineGraph(item: TaskFlowItem, ownerBot: BotNode | undefined): string {
   const nodes = item.timelineNodes ?? []
   if (nodes.length === 0) return ''
   const now = snapshot?.generatedAtMs ?? Date.now()
-  let step = 0
-  const rows = nodes
-    .map((node) => {
-      if (node.kind !== 'failure-branch') step += 1
-      return timelineNodeRow(node, step, ownerBot, now)
-    })
+  const steps: number[] = []
+  let running = 0
+  for (const node of nodes) {
+    if (node.kind !== 'failure-branch') running += 1
+    steps.push(running)
+  }
+  const openIndices = openWorkspaceIndices(nodes)
+  const rows = planTimelineRows(nodes, expandedCollapsedRuns)
+    .map((row: TimelinePlanRow) =>
+      row.type === 'node'
+        ? timelineNodeRow(nodes[row.index], steps[row.index], ownerBot, now, openIndices.has(row.index))
+        : timelineCollapsedRow(row.run, row.expanded)
+    )
     .join('')
   return `
     <div class="block exec-graph-block">
@@ -1112,7 +1144,7 @@ function renderDrawer(): void {
     : '<span class="muted">—</span>'
   const prLabel = prLabelForItem(item)
   const checksNote = item.linkedPrChecks
-    ? ` <span class="prop-note">checks: ${esc(item.linkedPrChecks)}</span>`
+    ? ` <span class="prop-note">checks: ${esc(translatePrChecks(item.linkedPrChecks))}</span>`
     : ''
   const prValue = item.linkedPrUrl
     ? `<a class="pr-pill ${prStateTone(item.linkedPrState)}" data-open-external="${esc(item.linkedPrUrl)}" title="${esc(item.linkedPrUrl)}">${esc(prLabel || 'PR')} ↗</a>${checksNote}`
@@ -1530,11 +1562,16 @@ async function manualRefresh(): Promise<void> {
 
 drawer.addEventListener('click', (event) => {
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text]'
+    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-toggle-collapsed]'
   )
   if (!target) return
   if (target.dataset.closeDrawer) closeDrawer()
-  else if (target.dataset.openBot) void runOpenBot(target)
+  else if (target.dataset.toggleCollapsed) {
+    const key = target.dataset.toggleCollapsed
+    if (expandedCollapsedRuns.has(key)) expandedCollapsedRuns.delete(key)
+    else expandedCollapsedRuns.add(key)
+    renderDrawer()
+  } else if (target.dataset.openBot) void runOpenBot(target)
   else if (target.hasAttribute('data-open-workspace')) void runOpenWorkspace(target)
   else if (target.dataset.copyCommand || target.dataset.copyText) {
     void copyCommand(target.dataset.copyText ?? target.dataset.copyCommand ?? '')

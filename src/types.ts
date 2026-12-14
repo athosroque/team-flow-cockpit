@@ -58,6 +58,10 @@ export interface ItemTimelineNode {
   hostId?: string
   prUrl?: string
   reasonSummary?: string
+  /** Título/resumo real da tarefa do worker (`links[].title` ou `report.subject`). */
+  taskTitle?: string
+  /** Mensagem técnica crua do daemon, preservada atrás de `<details>` no ramo de falha. */
+  reasonRaw?: string
 }
 
 /** `worker` é um dispatch orquestrado; `session` é um chat/sessão viva sem Item formal. */
