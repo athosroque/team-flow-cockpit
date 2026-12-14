@@ -147,12 +147,29 @@ function matchesWorkspace(row: WorkspaceRow, input: OpenWorkspaceInput): boolean
   return false
 }
 
+/**
+ * Na Host API 1.10 (`!host.has('bot.open')`), `workspace.open` usa `z.strictObject({ workspaceId })`
+ * e rejeita `hostId` (inclusive `hostId: 'local'`). Só envia `hostId` quando ele é de um host
+ * pareado/remoto real e o Host suporta a Host API 1.11+ (`host.has('bot.open')`).
+ */
+function workspaceOpenParams(
+  host: OpenHost,
+  workspaceId: string,
+  hostId?: string | null
+): { workspaceId: string; hostId?: string } {
+  const trimmed = (hostId ?? '').trim()
+  if (trimmed && trimmed.toLowerCase() !== LOCAL_HOST_ID && host.has('bot.open')) {
+    return { workspaceId, hostId: trimmed }
+  }
+  return { workspaceId }
+}
+
 async function openWorkspaceRow(
   host: OpenHost,
   workspaceId: string,
   hostId?: string | null
 ): Promise<OpenActionResult> {
-  await host.call('workspace.open', { workspaceId, ...hostIdParam(hostId) })
+  await host.call('workspace.open', workspaceOpenParams(host, workspaceId, hostId))
   return { ok: true, opened: 'workspace', workspaceId }
 }
 

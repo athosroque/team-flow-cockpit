@@ -117,8 +117,15 @@ export function accentForFolder(folder: string): string {
 }
 
 export function agentEngine(agent: string | null | undefined): 'antigravity' | 'opencode' | 'other' {
-  const value = (agent ?? '').toLowerCase()
-  if (value === 'antigravity' || value === 'gemini') return 'antigravity'
+  const value = (agent ?? '').trim().toLowerCase()
+  if (
+    value.startsWith('antigravity') ||
+    value === 'gemini' ||
+    value.startsWith('gemini/') ||
+    value.startsWith('gemini-')
+  ) {
+    return 'antigravity'
+  }
   if (value.startsWith('opencode')) return 'opencode'
   return 'other'
 }

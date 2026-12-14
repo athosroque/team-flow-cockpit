@@ -111,3 +111,65 @@ test('CSS do sub-card de worker contém contenção e truncamento para evitar es
   )
   assert.match(css, /\.thread-line\s*>\s*:not\(\.k\)\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;[^}]*word-break:\s*break-word;/s)
 })
+
+test('sub-card do worker exibe Progresso apenas quando distinto do título da Tarefa', () => {
+  const threadStart = frame.indexOf('function workerThread')
+  const threadEnd = frame.indexOf('function botSummaryText')
+  const threadBlock = frame.slice(threadStart, threadEnd)
+  assert.ok(threadBlock.includes('progressShort !== taskShort'))
+  assert.ok(threadBlock.includes('progressFull !== taskFull'))
+  assert.ok(threadBlock.includes('worker.fullProgressHint ?? worker.progressHint'))
+})
+
+test('Workspace remove refs/heads/ visualmente preservando data-workspace-branch e title completos', () => {
+  assert.ok(frame.includes("replace(/^refs\\/heads\\//, '')"))
+  const threadStart = frame.indexOf('function workerThread')
+  const threadEnd = frame.indexOf('function botSummaryText')
+  const threadBlock = frame.slice(threadStart, threadEnd)
+  assert.ok(threadBlock.includes('data-workspace-branch="${esc(worker.worktreeBranch ?? \'\')}"'))
+  assert.ok(threadBlock.includes('Ir para Workspace (${esc(wsLabelDisplay)}) ↗'))
+  assert.ok(threadBlock.includes('<code title="${esc(rawBranch)}">${esc(branch)}</code>'))
+})
+
+test('Ferramenta usa pílula visual .tool-pill com ícones semânticos em pt-BR e contenção no CSS', () => {
+  const pillStart = frame.indexOf('function toolPillHtml')
+  const pillEnd = frame.indexOf('function workerThread')
+  const pillBlock = frame.slice(pillStart, pillEnd)
+  assert.ok(pillBlock.includes('Terminal'))
+  assert.ok(pillBlock.includes('Lendo'))
+  assert.ok(pillBlock.includes('Editando'))
+  assert.ok(pillBlock.includes('Buscando'))
+  assert.ok(pillBlock.includes('Web'))
+  assert.ok(pillBlock.includes('Subagente'))
+  assert.ok(pillBlock.includes('class="tool-pill"'))
+  assert.ok(pillBlock.includes('title="${esc(title)}"'))
+  assert.match(
+    css,
+    /\.tool-pill\s*\{[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*box-sizing:\s*border-box;/s
+  )
+})
+
+test('bolinha da thread usa threadStatusClass e CSS cobre todos os estados e sessão', () => {
+  const threadStart = frame.indexOf('function workerThread')
+  const threadEnd = frame.indexOf('function botSummaryText')
+  const threadBlock = frame.slice(threadStart, threadEnd)
+  assert.ok(threadBlock.includes('<div class="thread ${threadStatusClass(worker)}'))
+  assert.ok(threadBlock.includes('class="worker-icon"') && threadBlock.includes('title="${esc(worker.modelLabel)}"'))
+  for (const cls of ['st-work', 'st-wait', 'st-done', 'st-error', 'st-idle']) {
+    assert.ok(css.includes(`.thread.${cls}::before`), `CSS deve estilizar .thread.${cls}::before`)
+  }
+  assert.ok(css.includes('.thread.session.st-work::before'))
+  assert.ok(css.includes('.thread.permission::before'))
+})
+
+test('elementos truncados da Esteira, cards de bot e Drawer expõem title completo', () => {
+  assert.ok(frame.includes('<span class="pipe-title" title="${esc(item.title)}">'))
+  assert.ok(frame.includes('<span class="pipe-owner-name" title="${esc(item.ownerBotName)}">'))
+  assert.ok(frame.includes('<span class="pipe-empty-link" title="${esc(stageLongLabel(item.currentStage))}">'))
+  assert.ok(frame.includes('class="bot-name" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot: ${esc(bot.name)}"'))
+  assert.ok(frame.includes('class="pill bot-summary-pill ${LIVE_CLASS[bot.liveState] ?? \'st-idle\'}" title="Resumo do estado do bot: ${esc(botSummaryText(bot))}"'))
+  assert.ok(frame.includes('<h2 class="drawer-title" title="${esc(item.title)}">'))
+  assert.ok(frame.includes('item.fullDescription ?? item.description'))
+  assert.ok(frame.includes('item.fullNextStepLabel ?? item.nextStepLabel'))
+  assert.ok(frame.includes('drawer.addEventListener(\'error\', handleImageError, true)'))
+})

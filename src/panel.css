@@ -629,7 +629,13 @@ a.pr-pill:hover { filter: brightness(1.08); }
   width: 8px; height: 8px; border-radius: 50%;
   background: var(--tf-work); border: 2px solid var(--tf-bg);
 }
-.thread.session::before { background: var(--tf-engine-oc); }
+.thread.st-work::before { background: var(--tf-work); }
+.thread.st-wait::before { background: var(--tf-wait); }
+.thread.st-done::before { background: var(--tf-work-strong); }
+.thread.st-error::before { background: var(--tf-error); }
+.thread.st-idle::before { background: var(--tf-muted); }
+.thread.st-rev::before { background: var(--tf-review); }
+.thread.session.st-work::before { background: var(--tf-engine-oc); }
 .thread.permission { border-left-color: color-mix(in srgb, var(--tf-error) 55%, transparent); }
 .thread.permission::before { background: var(--tf-error); }
 .thread-head {
@@ -659,8 +665,36 @@ a.pr-pill:hover { filter: brightness(1.08); }
 }
 .thread-line { display: flex; gap: 5px; font-size: 10.5px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
 .thread-line .k { color: var(--tf-muted); font-weight: 700; flex: 0 0 auto; }
-.thread-line > :not(.k) { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+.thread-line > :not(.k) { min-width: 0; overflow-wrap: anywhere; word-break: break-word; max-width: 100%; }
 .thread-line code { font-family: var(--tf-mono); font-size: 10px; overflow-wrap: anywhere; word-break: break-word; }
+
+/* Pill visual da ferramenta ativa no sub-card do worker */
+.tool-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--tf-engine-ag) 30%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-engine-ag) 10%, transparent);
+  color: var(--tf-fg);
+  font-size: 10.5px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-sizing: border-box;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.tool-pill-icon { flex: 0 0 auto; font-size: 11px; line-height: 1; }
+.tool-pill-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .thread-alert {
   font-size: 10.5px; font-weight: 700; color: var(--tf-error-ink);
   background: color-mix(in srgb, var(--tf-error) 12%, transparent);

@@ -307,6 +307,7 @@ export function deriveProgress(stage: FlowStage, status: TaskStatus): number {
 
 function short(text: string, max = 240): string {
   const clean = text.replace(/\s+/g, ' ').trim()
+  if (!Number.isFinite(max)) return clean
   return clean.length <= max ? clean : `${clean.slice(0, max - 1)}…`
 }
 
@@ -315,16 +316,17 @@ export function deriveNextStep(
   item: RawItem,
   status: TaskStatus,
   stage: FlowStage,
-  lastDispatch?: string
+  lastDispatch?: string,
+  maxLength = 240
 ): string {
   switch (status) {
     case 'needs-you':
       return item.question
-        ? `Aguardando decisão do Athos: ${short(item.question)}`
+        ? `Aguardando decisão do Athos: ${short(item.question, maxLength)}`
         : 'Aguardando decisão do Athos'
     case 'waiting': {
       if (!item.wait?.text) return 'Aguardando liberação externa'
-      const wait = short(item.wait.text)
+      const wait = short(item.wait.text, maxLength)
       return /^aguardando\b/i.test(wait) ? wait : `Aguardando ${wait}`
     }
     case 'blocked':
@@ -595,6 +597,7 @@ function buildLiveSessions(
       ...(attentionSignal.summary ? { failureSummary: attentionSignal.summary } : {}),
       ...(chat?.id ? { chatId: chat.id } : {}),
       title: short(title, 200),
+      fullTitle: title,
       workspaceId: tree.worktreeId,
       ...(tree.branch?.trim() ? { worktreeBranch: tree.branch.trim() } : {})
     }
@@ -613,15 +616,21 @@ const MAX_CHILDREN = 6
 function childrenFor(agent: RawWorktreeAgent | undefined): WorkerChild[] | undefined {
   const raw = agent?.children ?? []
   if (raw.length === 0) return undefined
-  return raw.slice(0, MAX_CHILDREN).map((child, index) => ({
-    id: `${child.agentType ?? 'child'}-${child.startedAt ?? index}-${index}`,
-    name: short(child.taskTitle ?? child.conversationName ?? child.agentType ?? `Subagente ${index + 1}`, 80),
-    agent: child.agentType ?? 'other',
-    state: child.state ?? 'working',
-    ...(child.toolName ? { toolName: child.toolName } : {}),
-    ...(child.toolInput ? { toolInput: short(child.toolInput, 120) } : {}),
-    ...(child.startedAt != null ? { startedAtMs: child.startedAt } : {})
-  }))
+  return raw.slice(0, MAX_CHILDREN).map((child, index) => {
+    const rawName = (child.taskTitle ?? child.conversationName ?? child.agentType ?? `Subagente ${index + 1}`).trim()
+    const fullTool = fullToolTextOf(child.toolName, child.toolInput)
+    return {
+      id: `${child.agentType ?? 'child'}-${child.startedAt ?? index}-${index}`,
+      name: short(rawName, 80),
+      fullName: rawName,
+      agent: child.agentType ?? 'other',
+      state: child.state ?? 'working',
+      ...(child.toolName ? { toolName: child.toolName } : {}),
+      ...(child.toolInput ? { toolInput: short(child.toolInput, 120) } : {}),
+      ...(fullTool ? { fullToolText: fullTool } : {}),
+      ...(child.startedAt != null ? { startedAtMs: child.startedAt } : {})
+    }
+  })
 }
 
 /** Categorias de atenção + permissão vindas do worktree e do `worker-show`. */
@@ -660,15 +669,20 @@ function executionRichness(
   chatActivityAt?: number | null
 ): Pick<
   WorkerExecution,
-  'toolName' | 'toolInput' | 'lastMessage' | 'stateStartedAtMs' | 'lastOutputAtMs' | 'children'
+  'toolName' | 'toolInput' | 'fullToolText' | 'lastMessage' | 'fullLastMessage' | 'stateStartedAtMs' | 'lastOutputAtMs' | 'children'
 > {
   const result: Pick<
     WorkerExecution,
-    'toolName' | 'toolInput' | 'lastMessage' | 'stateStartedAtMs' | 'lastOutputAtMs' | 'children'
+    'toolName' | 'toolInput' | 'fullToolText' | 'lastMessage' | 'fullLastMessage' | 'stateStartedAtMs' | 'lastOutputAtMs' | 'children'
   > = {}
   if (agent?.toolName) result.toolName = agent.toolName.trim()
   if (agent?.toolInput) result.toolInput = short(agent.toolInput, 120)
-  if (agent?.lastAssistantMessage) result.lastMessage = short(agent.lastAssistantMessage, 160)
+  const fullTool = fullToolTextOf(agent?.toolName, agent?.toolInput)
+  if (fullTool) result.fullToolText = fullTool
+  if (agent?.lastAssistantMessage) {
+    result.lastMessage = short(agent.lastAssistantMessage, 160)
+    result.fullLastMessage = agent.lastAssistantMessage
+  }
   const stateStarted = agent?.stateStartedAt ?? agent?.startedAt
   if (stateStarted != null) result.stateStartedAtMs = stateStarted
   const structured = kind === 'session' || agent?.structuredHostOwned === true
@@ -706,6 +720,29 @@ function dispatchItemContexts(input: BuildInput): Map<string, DispatchItemContex
   return byDispatch
 }
 
+function pickWorkerAgentSource(
+  rawAgent: string | null | undefined,
+  linkAgent: string | null | undefined,
+  worktreeAgentType: string | null | undefined,
+  fallback: string | null | undefined
+): string | null {
+  const candidates = [rawAgent, linkAgent, worktreeAgentType]
+    .map((value) => (typeof value === 'string' ? value.trim() : ''))
+    .filter(Boolean)
+  const specific = candidates.find((value) => value.includes('/'))
+  if (specific) return specific
+  if (candidates.length > 0) return candidates[0]
+  const fb = (fallback ?? '').trim()
+  return fb || null
+}
+
+function fullToolTextOf(toolName?: string | null, toolInput?: string | null): string | undefined {
+  const name = (toolName ?? '').trim()
+  const input = (toolInput ?? '').trim()
+  if (!name && !input) return undefined
+  return input ? `${name || 'tool'}: ${input}` : name
+}
+
 function buildWorkerExecutions(
   input: BuildInput,
   botNodes: BotNode[],
@@ -737,13 +774,17 @@ function buildWorkerExecutions(
     const link = itemContext?.link
     const show = input.workerShows[raw.dispatchId]
     const worktreeAgent = pickWorktreeAgent(worktree?.agents)
-    const agentSource = raw.agent ?? link?.agent ?? worktreeAgent?.agentType ?? parent.agent
-    const agent: AgentEngine = agentEngine(agentSource)
+    const agentSource = pickWorkerAgentSource(
+      raw.agent,
+      link?.agent,
+      worktreeAgent?.agentType,
+      undefined
+    )
+    const agent: AgentEngine = agentEngine(agentSource ?? undefined)
     const startedAtMs = raw.startedAt || link?.startedAt || worktreeAgent?.startedAt || 0
     const taskTitle = link?.title?.trim() || worktreeAgent?.taskTitle?.trim() || undefined
-    const progress =
+    const progressRaw =
       show?.progressNote?.trim() ||
-      worktreeAgent?.taskTitle?.trim() ||
       worktreeAgent?.lastAssistantMessage?.trim() ||
       undefined
     const attention = attentionFor(worktree, worktreeAgent, show)
@@ -777,8 +818,8 @@ function buildWorkerExecutions(
       parentBotName: parent.name,
       parentBotAvatar: parent.avatar ?? FALLBACK_AVATAR,
       agent,
-      agentIconSrc: agentIconFor(agentSource),
-      modelLabel: modelLabelFor(agentSource),
+      agentIconSrc: agentSource ? agentIconFor(agentSource) : '',
+      modelLabel: agentSource ? modelLabelFor(agentSource) : 'Worker',
       host: hostDisplay.host,
       ...(hostId ? { hostId } : {}),
       hostKind: hostDisplay.hostKind,
@@ -788,8 +829,8 @@ function buildWorkerExecutions(
       startedAtMs,
       kind: 'worker',
       ...(itemContext ? { itemNumber: itemContext.itemNumber, itemTitle: itemContext.itemTitle } : {}),
-      ...(taskTitle ? { title: short(taskTitle, 200) } : {}),
-      ...(progress ? { progressHint: short(progress, 200) } : {}),
+      ...(taskTitle ? { title: short(taskTitle, 200), fullTitle: taskTitle } : {}),
+      ...(progressRaw ? { progressHint: short(progressRaw, 200), fullProgressHint: progressRaw } : {}),
       ...executionRichness(worktreeAgent, worktree, 'worker'),
       ...attention,
       ...(attentionSignal.kind !== 'ok' ? { attentionKind: attentionSignal.kind } : {}),
@@ -1088,8 +1129,13 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
     if (workspace.workspaceId) latestWorkspace = workspace
     const worktreeAgent = pickWorktreeAgent(tree?.agents)
     const show = input.workerShows[dispatchId]
-    const agentSource = rawWorker?.agent ?? worktreeAgent?.agentType
-    const agent = agentEngine(agentSource ?? input.ownerEngine)
+    const agentSource = pickWorkerAgentSource(
+      rawWorker?.agent,
+      link.agent,
+      worktreeAgent?.agentType,
+      undefined
+    )
+    const agent = agentEngine(agentSource ?? undefined)
     const hostDisplay = resolveHostDisplay({
       host: rawWorker?.host,
       hostId: rawWorker?.hostId ?? workspace.hostId ?? tree?.hostId,
@@ -1125,13 +1171,13 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       id: `worker:${dispatchId}`,
       kind: 'worker',
       order: order++,
-      title: `${engineLabel(agent)} · ${dispatchId}`,
+      title: `${agentSource ? engineLabel(agent) : 'Worker'} · ${dispatchId}`,
       subtitle,
       badge: stateBadge,
       tone: failed ? 'failure' : 'worker',
       agent,
-      // Ícone real do agente (claude/copilot/cursor/gemini/...) preservado no nó do Grafo.
-      agentIconSrc: agentIconFor(agentSource ?? input.ownerEngine),
+      // Ícone real do agente (claude/copilot/cursor/gemini/...) preservado no nó do Grafo; nunca herda ownerEngine sem metadado real.
+      agentIconSrc: agentSource ? agentIconFor(agentSource) : null,
       host: hostDisplay.host,
       ...(taskTitle ? { taskTitle } : {}),
       ...(hostDisplay.hostDetail ? { hostDetail: hostDisplay.hostDetail } : {}),
@@ -1301,19 +1347,20 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         ownerBotName,
         currentStage: stage,
         nextStepLabel: formatUtcTimesToBrasilia(deriveNextStep(raw, status, stage, last?.ref ?? dispatches[0]), updatedAtMs),
+        fullNextStepLabel: formatUtcTimesToBrasilia(deriveNextStep(raw, status, stage, last?.ref ?? dispatches[0], Number.POSITIVE_INFINITY), updatedAtMs),
         status,
         progressPct: deriveProgress(stage, status),
         ...(waitText != null ? { waitingReason: formatUtcTimesToBrasilia(waitText, updatedAtMs) } : {}),
         ...(raw.question != null ? { question: formatUtcTimesToBrasilia(raw.question, updatedAtMs) } : {}),
-        ...(waitText != null ? { waitText: formatUtcTimesToBrasilia(waitText, updatedAtMs) } : {}),
+        ...(waitText != null ? { waitText: formatUtcTimesToBrasilia(waitText, updatedAtMs), fullWaitText: formatUtcTimesToBrasilia(waitText.trim(), updatedAtMs) } : {}),
         ...(pr?.url ? { linkedPrUrl: pr.url } : {}),
         ...(pr?.number != null ? { linkedPrNumber: pr.number } : {}),
         ...(pr?.state ? { linkedPrState: pr.state } : {}),
         ...(pr?.checks ? { linkedPrChecks: pr.checks } : {}),
         ...(pr?.ref ? { linkedPrRef: pr.ref } : {}),
         ...(linkedIssueUrl !== undefined ? { linkedIssueUrl } : {}),
-        ...(raw.description ? { description: short(raw.description, 300) } : {}),
-        ...(raw.doneMeans ? { doneMeans: short(raw.doneMeans, 300) } : {}),
+        ...(raw.description ? { description: short(raw.description, 300), fullDescription: raw.description.trim() } : {}),
+        ...(raw.doneMeans ? { doneMeans: short(raw.doneMeans, 300), fullDoneMeans: raw.doneMeans.trim() } : {}),
         ...(raw.snoozedUntil != null ? { snoozedUntilMs: raw.snoozedUntil } : {}),
         ...(assigneeBotName ? { assigneeBotName } : {}),
         linkedDispatches: dispatches,

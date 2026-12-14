@@ -125,8 +125,11 @@ test('openWorkspace casa por identityKey e por branch', async () => {
   assert.equal(branch.workspaceId, 'ws-b')
 })
 
-test('openWorkspace pareado ausente de workspace.list abre com workspaceId + hostId', async () => {
-  const { host, calls } = fakeHost({ workspaces: [] })
+test('openWorkspace pareado ausente de workspace.list abre com workspaceId + hostId na Host API 1.11+', async () => {
+  const { host, calls } = fakeHost({
+    methods: ['workspace.list', 'workspace.open', 'bot.open'],
+    workspaces: []
+  })
   const result = await openWorkspace(host, { workspaceId: 'folder:abc', hostId: 'ssh:xeon' })
   assert.deepEqual(result, { ok: true, opened: 'workspace', workspaceId: 'folder:abc' })
   assert.deepEqual(calls.at(-1), {
@@ -200,8 +203,11 @@ test('openBot remoto não abre workspace local homônimo (hostId difere)', async
   })
 })
 
-test('openWorkspace com hostId runtime chama workspace.open com o hostId', async () => {
-  const { host, calls } = fakeHost({ workspaces: [] })
+test('openWorkspace com hostId runtime chama workspace.open com o hostId na Host API 1.11+', async () => {
+  const { host, calls } = fakeHost({
+    methods: ['workspace.list', 'workspace.open', 'bot.open'],
+    workspaces: []
+  })
   const result = await openWorkspace(host, { workspaceId: 'folder:abc', hostId: 'runtime:abc' })
   assert.deepEqual(result, { ok: true, opened: 'workspace', workspaceId: 'folder:abc' })
   assert.deepEqual(calls.at(-1), {
@@ -248,4 +254,67 @@ test('openWorkspace loga a falha de workspace.open', async () => {
   assert.match(lines[0], /workspaceId=wt-1/)
   assert.match(lines[0], /code=workspace_not_found/)
   assert.match(lines[0], /sem workspace/)
+})
+
+test('openWorkspace com hostId local chama workspace.open apenas com { workspaceId } mesmo com bot.open', async () => {
+  const { host, calls } = fakeHost({
+    methods: ['workspace.list', 'workspace.open', 'bot.open'],
+    workspaces: [{ id: 'wt-local', name: 'feat/local', branch: 'feat/local', hostId: 'local' }]
+  })
+  const result = await openWorkspace(host, { workspaceId: 'wt-local', hostId: 'local' })
+  assert.deepEqual(result, { ok: true, opened: 'workspace', workspaceId: 'wt-local' })
+  assert.deepEqual(calls.at(-1), {
+    method: 'workspace.open',
+    params: { workspaceId: 'wt-local' }
+  })
+})
+
+test('openBot com hostId local chama workspace.open apenas com { workspaceId }, sem hostId', async () => {
+  const { host, calls } = fakeHost({
+    methods: ['workspace.list', 'workspace.open', 'bot.open'],
+    workspaces: [
+      { id: 'ws-cur-local', name: 'Currículo', path: 'C:\\Users\\athos\\.orca\\bots\\curriculo', hostId: 'local' }
+    ]
+  })
+  const result = await openBot(host, { ...botInput, hostId: 'local' })
+  assert.deepEqual(result, { ok: true, opened: 'workspace', workspaceId: 'ws-cur-local' })
+  assert.deepEqual(calls.at(-1), {
+    method: 'workspace.open',
+    params: { workspaceId: 'ws-cur-local' }
+  })
+})
+
+test('Host API 1.10 (!host.has("bot.open")): openWorkspace e openBot nunca enviam hostId em workspace.open', async () => {
+  const wsLocal = fakeHost({
+    methods: ['workspace.list', 'workspace.open'],
+    workspaces: [{ id: 'wt-110', name: 'feat/110', hostId: 'local' }]
+  })
+  const resLocal = await openWorkspace(wsLocal.host, { workspaceId: 'wt-110', hostId: 'local' })
+  assert.deepEqual(resLocal, { ok: true, opened: 'workspace', workspaceId: 'wt-110' })
+  assert.deepEqual(wsLocal.calls.at(-1), {
+    method: 'workspace.open',
+    params: { workspaceId: 'wt-110' }
+  })
+
+  const wsRemote = fakeHost({
+    methods: ['workspace.list', 'workspace.open'],
+    workspaces: [{ id: 'wt-rem-110', name: 'feat/rem', hostId: 'runtime:abc' }]
+  })
+  const resRemote = await openWorkspace(wsRemote.host, { workspaceId: 'wt-rem-110', hostId: 'runtime:abc' })
+  assert.deepEqual(resRemote, { ok: true, opened: 'workspace', workspaceId: 'wt-rem-110' })
+  assert.deepEqual(wsRemote.calls.at(-1), {
+    method: 'workspace.open',
+    params: { workspaceId: 'wt-rem-110' }
+  })
+
+  const botRemote110 = fakeHost({
+    methods: ['workspace.list', 'workspace.open'],
+    workspaces: [{ id: 'ws-bot-110', name: 'Currículo', hostId: 'runtime:abc' }]
+  })
+  const resBot = await openBot(botRemote110.host, { ...botInput, hostId: 'runtime:abc' })
+  assert.deepEqual(resBot, { ok: true, opened: 'workspace', workspaceId: 'ws-bot-110' })
+  assert.deepEqual(botRemote110.calls.at(-1), {
+    method: 'workspace.open',
+    params: { workspaceId: 'ws-bot-110' }
+  })
 })

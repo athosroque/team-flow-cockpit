@@ -1988,3 +1988,191 @@ test('formatUtcTimesToBrasilia aplicado em nextStepLabel/waitingReason/question 
   assert.equal(item?.waitingReason?.includes('14/12/2026 15:00 BRT'), true)
   assert.equal((item?.nextStepLabel ?? '').includes('UTC'), false)
 })
+
+test('WorkerExecution não usa worktreeAgent.taskTitle como fallback de progressHint', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      { dispatchId: 'ctx_no_prog', taskId: 't1', state: 'working', workspace: 'wt-1', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-1',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        agents: [{ state: 'working', agentType: 'opencode', taskTitle: 'Implementar sub-card' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const worker = snap.bots[0].activeWorkers[0]
+  assert.equal(worker.title, 'Implementar sub-card')
+  assert.equal(worker.progressHint, undefined)
+  assert.equal(worker.fullProgressHint, undefined)
+})
+
+test('WorkerExecution prioriza agentSource com / e não herda parent.agent quando sem metadado', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'fabrica3d', id: 'bot-lead', name: 'Team lead-3D', agent: 'antigravity' }),
+      record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })
+    ],
+    botMeta: [],
+    itemsByBotName: {
+      'Team lead-3D': [
+        item({
+          number: 201,
+          title: 'Item com link específico',
+          status: 'in-progress',
+          links: [
+            {
+              kind: 'dispatch',
+              ref: 'ctx_spec',
+              state: 'working',
+              agent: 'opencode/opencode-go/deepseek-v4.1-flash'
+            }
+          ]
+        })
+      ]
+    },
+    workers: [
+      { dispatchId: 'ctx_spec', taskId: 't-spec', state: 'working', agent: 'opencode', workspace: 'wt-spec', host: 'local' },
+      { dispatchId: 'ctx_neutral', taskId: 't-neut', state: 'working', agent: null, workspace: 'wt-neut', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-spec',
+        bot: 'Team lead-3D',
+        hostId: 'local',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      },
+      {
+        worktreeId: 'wt-neut',
+        bot: 'Team lead-3D',
+        hostId: 'local',
+        agents: [{ state: 'working' }]
+      },
+      {
+        worktreeId: 'wt-sess',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const lead = snap.bots.find((b) => b.name === 'Team lead-3D')!
+  const specWorker = lead.activeWorkers.find((w) => w.dispatchId === 'ctx_spec')!
+  assert.equal(specWorker.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(specWorker.agentIconSrc, 'assets/agent-icons/opencode.png')
+
+  const neutralWorker = lead.activeWorkers.find((w) => w.dispatchId === 'ctx_neutral')!
+  assert.equal(neutralWorker.agent, 'other')
+  assert.equal(neutralWorker.agentIconSrc, '')
+  assert.equal(neutralWorker.modelLabel, 'Worker')
+
+  const fe = snap.bots.find((b) => b.name === 'Frontend-3D')!
+  const session = fe.activeWorkers.find((w) => w.kind === 'session')!
+  assert.equal(session.agent, 'opencode')
+  assert.equal(session.agentIconSrc, 'assets/agent-icons/opencode.png')
+})
+
+test('buildItemTimeline não atribui motor do bot dono a worker sem metadado de agente', () => {
+  const timeline = buildItemTimeline({
+    item: item({
+      number: 96,
+      title: 'Worker sem agente',
+      status: 'in-progress',
+      links: [{ kind: 'dispatch', ref: 'ctx_no_agent', state: 'completed' }]
+    }),
+    status: 'reviewing',
+    stage: 'autor',
+    nextStepLabel: 'Validando',
+    ownerBotName: 'Team lead-3D',
+    ownerEngine: 'antigravity',
+    workers: [{ dispatchId: 'ctx_no_agent', taskId: 't', state: 'succeeded', agent: null }],
+    worktrees: [],
+    workerShows: {}
+  })
+  const workerNode = timeline.nodes.find((node) => node.kind === 'worker')
+  assert.equal(workerNode?.agent, 'other')
+  assert.equal(workerNode?.agentIconSrc, null)
+  assert.equal(workerNode?.title, 'Worker · ctx_no_agent')
+})
+
+test('buildSnapshot preserva campos integrais para tooltips quando textos são encurtados', () => {
+  const longTitle = `Título completo ${'x'.repeat(230)}`
+  const longProgress = `Progresso completo ${'y'.repeat(230)}`
+  const longMsg = `Mensagem completa ${'z'.repeat(200)}`
+  const longToolInput = `node --test ${'a'.repeat(160)}`
+  const longQuestion = `Pergunta longa ${'q'.repeat(260)}`
+  const longDesc = `Descrição longa ${'d'.repeat(340)}`
+  const longDone = `Critério longo ${'c'.repeat(340)}`
+
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend-3D': [
+        item({
+          number: 505,
+          title: 'Item com textos longos',
+          status: 'needs-you',
+          question: longQuestion,
+          description: longDesc,
+          doneMeans: longDone,
+          links: [{ kind: 'dispatch', ref: 'ctx_long', state: 'working', title: longTitle }]
+        })
+      ]
+    },
+    workers: [
+      { dispatchId: 'ctx_long', taskId: 't-long', state: 'working', agent: 'opencode', workspace: 'wt-long', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-long',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            toolName: 'bash',
+            toolInput: longToolInput,
+            lastAssistantMessage: longMsg
+          }
+        ]
+      }
+    ],
+    workerShows: {
+      ctx_long: { dispatchId: 'ctx_long', progressNote: longProgress }
+    }
+  })
+
+  const it = snap.items.find((entry) => entry.number === 505)!
+  assert.ok(it.nextStepLabel.length <= 280)
+  assert.ok((it.fullNextStepLabel ?? '').includes(longQuestion))
+  assert.equal(it.description?.length, 300)
+  assert.equal(it.fullDescription, longDesc)
+  assert.equal(it.doneMeans?.length, 300)
+  assert.equal(it.fullDoneMeans, longDone)
+
+  const w = snap.bots[0].activeWorkers[0]
+  assert.equal(w.title?.length, 200)
+  assert.equal(w.fullTitle, longTitle)
+  assert.equal(w.progressHint?.length, 200)
+  assert.equal(w.fullProgressHint, longProgress)
+  assert.equal(w.lastMessage?.length, 160)
+  assert.equal(w.fullLastMessage, longMsg)
+  assert.equal(w.toolInput?.length, 120)
+  assert.equal(w.fullToolText, `bash: ${longToolInput}`)
+})

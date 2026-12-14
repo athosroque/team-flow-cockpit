@@ -1,6 +1,6 @@
 // Testes dos ícones reais de agente e do papel vindo do CLI (motor/prefixo normalizado).
 import { assert, test } from 'orca/testing'
-import { agentIconFor, roleLabelFor, fullRoleLabelFor } from './bot-fs-reader'
+import { agentEngine, agentIconFor, roleLabelFor, fullRoleLabelFor } from './bot-fs-reader'
 
 test('agentIconFor: motor/prefixo normalizado vira o ícone real do agente', () => {
   assert.equal(agentIconFor('opencode'), 'assets/agent-icons/opencode.png')
@@ -50,4 +50,12 @@ test('fullRoleLabelFor preserva specialty completa sem truncar em 120 chars', ()
   assert.equal(fullRoleLabelFor('frontend-3d', longa), longa)
   assert.equal(roleLabelFor('frontend-3d', longa).endsWith('…'), true)
   assert.equal(roleLabelFor('frontend-3d', longa).length, 120)
+})
+
+test('agentEngine reconhece variantes antigravity/modelo e opencode', () => {
+  assert.equal(agentEngine('antigravity'), 'antigravity')
+  assert.equal(agentEngine('antigravity/gemini-4-hydrogen'), 'antigravity')
+  assert.equal(agentEngine('gemini'), 'antigravity')
+  assert.equal(agentEngine('opencode/opencode-go/deepseek-v4.1-flash'), 'opencode')
+  assert.equal(agentEngine('claude'), 'other')
 })

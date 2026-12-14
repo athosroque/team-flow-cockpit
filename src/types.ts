@@ -86,10 +86,14 @@ export interface AvatarSource {
 export interface WorkerChild {
   id: string
   name: string
+  /** Nome integral do subagente (sem corte de 80 chars), para tooltip. */
+  fullName?: string
   agent: string
   state: string
   toolName?: string
   toolInput?: string
+  /** Ferramenta integral do subagente (`toolName: toolInput`), para tooltip. */
+  fullToolText?: string
   startedAtMs?: number
 }
 
@@ -115,12 +119,18 @@ export interface WorkerExecution {
   state: WorkerState
   startedAtMs: number
   progressHint?: string
+  /** Progresso integral (sem corte), para tooltip. */
+  fullProgressHint?: string
   /** Ferramenta em execução no agente vivo (`toolName` de `worktree ps`). */
   toolName?: string
   /** Entrada da ferramenta, cortada em <=120 chars. */
   toolInput?: string
+  /** Texto integral da ferramenta (nome + entrada completa), para tooltip. */
+  fullToolText?: string
   /** Última mensagem do assistente, cortada em <=160 chars. */
   lastMessage?: string
+  /** Última mensagem integral do assistente, para tooltip. */
+  fullLastMessage?: string
   /** Início do estado atual do agente (`stateStartedAt` / `startedAt`). */
   stateStartedAtMs?: number
   /** Última saída de texto do worktree, para detectar trava. */
@@ -143,6 +153,8 @@ export interface WorkerExecution {
   chatId?: string
   /** Título do chat/sessão ou da tarefa do worker, vindo de `orca bot chats` / `links[].title`. */
   title?: string
+  /** Título integral (sem corte), para tooltip. */
+  fullTitle?: string
   /** Número do item dono que contém este dispatch. */
   itemNumber?: number
   /** Título do item dono que contém este dispatch. */
@@ -187,11 +199,15 @@ export interface TaskFlowItem {
   ownerBotName: string
   currentStage: FlowStage
   nextStepLabel: string
+  /** Próximo passo integral (sem corte), para tooltip. */
+  fullNextStepLabel?: string
   status: TaskStatus
   progressPct: number
   waitingReason?: string
   question?: string
   waitText?: string
+  /** Motivo de espera integral (sem corte), para tooltip. */
+  fullWaitText?: string
   linkedPrUrl?: string
   /** Número do PR (`links[].pr.number` ou inferido de `/pull/123`). */
   linkedPrNumber?: number
@@ -207,8 +223,12 @@ export interface TaskFlowItem {
   lastWorkerState?: string
   /** Descrição do item em `bot item list --json`, cortada em <=300 chars. */
   description?: string
+  /** Descrição integral (sem corte), para tooltip. */
+  fullDescription?: string
   /** Critério de pronto ("done means"), cortado em <=300 chars. */
   doneMeans?: string
+  /** Critério de pronto integral (sem corte), para tooltip. */
+  fullDoneMeans?: string
   /** Quando o item está soneca/adiado (ms desde a época). */
   snoozedUntilMs?: number
   /** Assignee bot quando difere do dono do item. */
