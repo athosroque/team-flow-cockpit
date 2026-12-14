@@ -21,7 +21,13 @@ export type FlowStage =
   | 'release'
   | 'human-gate'
 
-export type BotLiveState = 'working' | 'reviewing' | 'waiting' | 'needs-you' | 'idle'
+export type BotLiveState =
+  | 'working'
+  | 'reviewing'
+  | 'waiting'
+  | 'needs-you'
+  | 'blocked'
+  | 'idle'
 
 export type WorkerState = 'working' | 'waiting' | 'succeeded' | 'failed'
 
@@ -46,6 +52,8 @@ export interface ItemTimelineNode {
   tone: TimelineTone
   /** Motor do nó quando aplicável (`antigravity` / `opencode`). */
   agent?: AgentEngine
+  /** Ícone real do agente do nó (ex.: `assets/agent-icons/openclaude.png`); `null` quando desconhecido. */
+  agentIconSrc?: string | null
   /** Rótulo genérico do host (`Local` / `SSH`). */
   host?: string
   /** Nome real do ambiente remoto, para tooltip. */
@@ -265,6 +273,10 @@ export interface BotMeta {
   name: string
   agent: string
   specialty?: string
+  /** Avatar cru vindo do `orca bot list --json` (ex.: `mascot:A1`), quando o CLI enviar. */
+  avatar?: string | null
+  /** Cor de destaque do avatar vinda do CLI, quando enviada. */
+  avatarColor?: string | null
   chatsCount?: number
   paused?: boolean
   linked?: string[]

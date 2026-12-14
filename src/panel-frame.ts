@@ -52,6 +52,7 @@ const LIVE_LABEL: Record<string, string> = {
   reviewing: 'Revisando',
   waiting: 'Aguardando',
   'needs-you': 'Needs you',
+  blocked: 'Bloqueado',
   idle: 'Disponível'
 }
 
@@ -60,6 +61,7 @@ const LIVE_CLASS: Record<string, string> = {
   reviewing: 'st-rev',
   waiting: 'st-wait',
   'needs-you': 'st-needs',
+  blocked: 'st-error',
   idle: 'st-idle'
 }
 
@@ -295,7 +297,7 @@ function botsInScope(bots: BotNode[]): BotNode[] {
     if (quickFilter === 'error') {
       const kinds = botAttentionKinds(bot)
       const hasBlockedItem = openItemsOf(bot).some((item) => item.status === 'blocked')
-      if (kinds.size === 0 && !hasBlockedItem) return false
+      if (kinds.size === 0 && !hasBlockedItem && bot.liveState !== 'blocked') return false
     }
     if (quickFilter === 'local' || quickFilter === 'ssh') {
       const kind = quickFilter
@@ -890,9 +892,20 @@ function descriptionBlock(description?: string): string {
   return `<div class="block"><span class="k">Descrição</span><span>${esc(description)}</span></div>`
 }
 
-function timelineAgentIcon(agent?: string): string | null {
+/** Ícone do nó do Grafo: usa o ícone real vindo do worker quando presente. */
+function timelineAgentIcon(node: ItemTimelineNode): string | null {
+  if (node.agentIconSrc) return node.agentIconSrc
+  const agent = (node.agent ?? '').trim().toLowerCase()
   if (!agent || agent === 'other') return null
-  return `assets/agent-icons/${agent}.png`
+  if (agent === 'antigravity') return 'assets/agent-icons/antigravity.png'
+  if (agent === 'opencode') return 'assets/agent-icons/opencode.png'
+  if (agent.startsWith('gemini')) return 'assets/agent-icons/gemini.png'
+  if (agent.startsWith('claude') || agent.startsWith('openclaude') || agent.startsWith('anthropic')) {
+    return 'assets/agent-icons/openclaude.png'
+  }
+  if (agent.startsWith('copilot')) return 'assets/agent-icons/copilot.png'
+  if (agent.startsWith('cursor')) return 'assets/agent-icons/cursor.png'
+  return null
 }
 
 function timelineNodeRow(
@@ -911,7 +924,7 @@ function timelineNodeRow(
   if (node.kind === 'owner' && ownerBot) {
     circle = avatarHtml(ownerBot.avatar, ownerBot.accentHex, ownerBot.name, 'xs')
   } else if (node.kind === 'worker') {
-    const icon = timelineAgentIcon(node.agent)
+    const icon = timelineAgentIcon(node)
     circle = icon
       ? `<img class="tl-agent-icon" src="${esc(assetUrl(icon))}" alt="" loading="lazy" draggable="false" />`
       : '<span class="tl-glyph">⚙</span>'

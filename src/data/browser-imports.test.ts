@@ -3,7 +3,7 @@
 // Percorre o grafo de imports de runtime a partir de `panel-frame.ts` e `panel.tsx` e falha se
 // qualquer módulo alcançado puxar Node, `bot-fs-reader`, `graph-builder`, `orca-cli-bridge` ou `png`.
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { dirname, extname, join, relative, resolve } from 'node:path'
+import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assert, test } from 'orca/testing'
 
@@ -242,7 +242,9 @@ for (const entryPoint of ENTRY_POINTS) {
       `${entryPoint} alcança módulo Node-only em runtime: ${describeViolations(violations)}`
     )
 
-    const reachedNames = reached.map((file) => relative(SRC_DIR, file))
+    const reachedNames = reached.map((file) =>
+      relative(SRC_DIR, file).split(sep).join('/')
+    )
     assert.ok(
       reachedNames.includes('data/view-helpers.ts'),
       `${entryPoint} deveria usar os helpers puros de data/view-helpers.ts`

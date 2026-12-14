@@ -1670,3 +1670,181 @@ test('dispatch completed/succeeded com reason informativo não marca o item como
     assert.equal(failed, 'blocked', `estado ${state} deve bloquear`)
   }
 })
+
+// --- Novos comportamentos: ícones reais no grafo e bolinha vermelha de bloqueio -------------
+
+test('buildItemTimeline preserva o ícone real do agente (claude/copilot/cursor/gemini)', () => {
+  const cases: { agent: string; icon: string }[] = [
+    { agent: 'claude', icon: 'assets/agent-icons/openclaude.png' },
+    { agent: 'copilot', icon: 'assets/agent-icons/copilot.png' },
+    { agent: 'cursor', icon: 'assets/agent-icons/cursor.png' },
+    { agent: 'gemini', icon: 'assets/agent-icons/gemini.png' },
+    { agent: 'opencode', icon: 'assets/agent-icons/opencode.png' },
+    { agent: 'antigravity', icon: 'assets/agent-icons/antigravity.png' }
+  ]
+  for (const entry of cases) {
+    const timeline = buildItemTimeline({
+      item: item({
+        number: 90,
+        title: 'Grafo com ícone real',
+        status: 'in-progress',
+        links: [{ kind: 'dispatch', ref: 'ctx_icon', state: 'working' }]
+      }),
+      status: 'in-progress',
+      stage: 'autor',
+      nextStepLabel: 'Worker executando',
+      ownerBotName: 'Frontend-3D',
+      ownerEngine: 'opencode',
+      workers: [{ dispatchId: 'ctx_icon', taskId: 't', state: 'working', agent: entry.agent }],
+      worktrees: [],
+      workerShows: {}
+    })
+    const workerNode = timeline.nodes.find((node) => node.kind === 'worker')
+    assert.equal(workerNode?.agentIconSrc, entry.icon, `ícone de ${entry.agent}`)
+  }
+})
+
+test('buildItemTimeline: agente desconhecido fica sem ícone (nunca opencode)', () => {
+  const timeline = buildItemTimeline({
+    item: item({
+      number: 91,
+      title: 'Agente desconhecido',
+      status: 'in-progress',
+      links: [{ kind: 'dispatch', ref: 'ctx_unknown', state: 'working' }]
+    }),
+    status: 'in-progress',
+    stage: 'autor',
+    nextStepLabel: 'Worker executando',
+    ownerBotName: 'Frontend-3D',
+    ownerEngine: 'opencode',
+    workers: [{ dispatchId: 'ctx_unknown', taskId: 't', state: 'working', agent: 'misterioso' }],
+    worktrees: [],
+    workerShows: {}
+  })
+  const workerNode = timeline.nodes.find((node) => node.kind === 'worker')
+  assert.equal(workerNode?.agentIconSrc, null)
+})
+
+test('buildItemTimeline: interrupted antigo não vira permissão no ramo de falha', () => {
+  const timeline = buildItemTimeline({
+    item: item({
+      number: 92,
+      title: 'Falha sem permissão',
+      status: 'in-progress',
+      links: [{ kind: 'dispatch', ref: 'ctx_fail', state: 'failed', reason: 'processo morreu' }]
+    }),
+    status: 'blocked',
+    stage: 'autor',
+    nextStepLabel: 'Revisar falha',
+    ownerBotName: 'Frontend-3D',
+    ownerEngine: 'opencode',
+    workers: [{ dispatchId: 'ctx_fail', taskId: 't', state: 'failed', workspace: 'wt-fail' }],
+    worktrees: [
+      {
+        worktreeId: 'wt-fail',
+        bot: 'Frontend-3D',
+        status: 'working',
+        agents: [{ state: 'idle', agentType: 'opencode', interrupted: true }]
+      }
+    ],
+    workerShows: {}
+  })
+  const failure = timeline.nodes.find((node) => node.kind === 'failure-branch')
+  assert.equal(failure?.badge, 'Erro')
+  assert.notEqual(failure?.badge, 'Permissão')
+})
+
+test('liveStateFor: worker com atenção de erro deixa a bolinha do bot vermelha (blocked)', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      { dispatchId: 'ctx_int', taskId: 'task-int', state: 'working', workspace: 'wt-int', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-int',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode', interrupted: true }]
+      }
+    ],
+    workerShows: {}
+  })
+  assert.equal(snap.bots[0].liveState, 'blocked')
+})
+
+test('liveStateFor: permissão bloqueada deixa o bot em blocked, antes de working', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      { dispatchId: 'ctx_perm', taskId: 'task-perm', state: 'working', workspace: 'wt-perm', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-perm',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        status: 'permission',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+  assert.equal(snap.bots[0].activeWorkers[0].state, 'waiting')
+  assert.equal(snap.bots[0].liveState, 'blocked')
+})
+
+test('liveStateFor: item em status blocked deixa o bot vermelho; needs-you ainda vence', () => {
+  const blockedSnap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend-3D': [
+        item({
+          number: 93,
+          title: 'Dispatch falhou',
+          status: 'in-progress',
+          links: [{ kind: 'dispatch', ref: 'ctx_bad', state: 'failed' }]
+        })
+      ]
+    },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  assert.equal(blockedSnap.items[0].status, 'blocked')
+  assert.equal(blockedSnap.bots[0].liveState, 'blocked')
+
+  const needsYouSnap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend-3D': [
+        item({
+          number: 94,
+          title: 'Falha mais decisão humana',
+          status: 'in-progress',
+          links: [{ kind: 'dispatch', ref: 'ctx_bad2', state: 'failed' }]
+        }),
+        item({ number: 95, title: 'Decidir agora', status: 'needs-you', question: 'Qual?' })
+      ]
+    },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  assert.equal(needsYouSnap.bots[0].liveState, 'needs-you')
+})

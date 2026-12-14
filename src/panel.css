@@ -304,6 +304,7 @@ html, body {
 .bot-status-dot.st-rev { background: var(--tf-review); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tf-review) 20%, transparent); }
 .bot-status-dot.st-wait { background: var(--tf-wait); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tf-wait) 20%, transparent); }
 .bot-status-dot.st-needs { background: var(--tf-needs); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tf-needs) 20%, transparent); }
+.bot-status-dot.st-error { background: var(--tf-error); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tf-error) 24%, transparent); }
 .bot-status-dot.st-idle { background: var(--tf-muted); }
 .bot-drag-handle {
   margin-left: auto; color: var(--tf-muted); font-size: 12px; letter-spacing: -1px;

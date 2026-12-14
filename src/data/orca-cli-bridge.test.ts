@@ -1,6 +1,7 @@
 // Testes da ponte CLI: montagem de `--environment` por subcomando, resolução do executável
 // no Windows e JSON tolerante. Não executa o CLI real.
 import { execFile } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { assert, test } from 'orca/testing'
 import {
@@ -130,7 +131,70 @@ test('bots do CLI sem pasta local caem no avatar empacotado e no mapa de mascote
   assert.equal(byName.get('Cebraspe')?.avatar.src, 'assets/bot-mascots/E1.svg')
   assert.equal(byName.get('Orca-Dev')?.avatar.src, 'assets/bot-mascots/E1.svg')
   assert.equal(byName.get('Currículo')?.folder, 'curriculo')
-  assert.deepEqual(byName.get('Currículo')?.avatar, { kind: 'fallback', src: null })
+  // Bot novo/remoto sem asset empacotado ganha mascote determinístico, não iniciais no cinza.
+  const curriculo = byName.get('Currículo')
+  assert.equal(curriculo?.avatar.kind, 'asset')
+  assert.match(curriculo?.avatar.src ?? '', /^assets\/bot-mascots\/[A-Z0-9]+\.svg$/)
+  assert.notEqual(curriculo?.avatarColor, '#475569')
+})
+
+test('mergeBotRecords: motor vivo do CLI vence o bot.json local antigo', () => {
+  const disk: BotFsRecord[] = [
+    {
+      folder: 'frontend-3d',
+      id: 'bot-fe',
+      name: 'Frontend-3D',
+      agent: 'other',
+      avatarRaw: null,
+      avatarColor: null,
+      generatedOverMascot: null,
+      avatarRevision: null,
+      avatarPngPath: null,
+      avatarMtimeMs: null,
+      avatarSize: null,
+      avatar: { kind: 'fallback', src: null }
+    }
+  ]
+  const merged = mergeBotRecords(disk, [
+    { id: 'bot-fe', name: 'Frontend-3D', agent: 'claude' }
+  ])
+  assert.equal(merged.length, 1)
+  assert.equal(merged[0].agent, 'claude')
+})
+
+test('mergeBotRecords: avatar/cor opcionais do CLI preenchem bot local sem avatar local', () => {
+  const disk: BotFsRecord[] = [
+    {
+      folder: 'frontend-3d',
+      id: 'bot-fe',
+      name: 'Frontend-3D',
+      agent: 'opencode',
+      avatarRaw: null,
+      avatarColor: null,
+      generatedOverMascot: null,
+      avatarRevision: null,
+      avatarPngPath: null,
+      avatarMtimeMs: null,
+      avatarSize: null,
+      avatar: { kind: 'fallback', src: null }
+    }
+  ]
+  const merged = mergeBotRecords(disk, [
+    { id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode', avatar: 'mascot:A1', avatarColor: '#123456' }
+  ])
+  assert.equal(merged[0].avatar.src, 'assets/bot-mascots/A1.svg')
+  assert.equal(merged[0].avatarColor, '#123456')
+})
+
+test('mergeBotRecords: bot sem pasta local recebe mascote e cor determinísticos pelo id', () => {
+  const meta: BotMeta = { id: 'novo-bot-remoto', name: 'Bot Remoto Novo', agent: 'gemini' }
+  const first = mergeBotRecords([], [meta])[0]
+  const second = mergeBotRecords([], [meta])[0]
+  assert.deepEqual(first.avatar, second.avatar)
+  assert.equal(first.avatar.kind, 'asset')
+  assert.match(first.avatar.src ?? '', /^assets\/bot-mascots\/[A-Z0-9]+\.svg$/)
+  assert.match(first.avatarColor ?? '', /^#[0-9a-f]{6}$/i)
+  assert.notEqual(first.avatarColor, '#475569')
 })
 
 test('avatar local (~/.orca/bots) vence o asset empacotado', () => {
@@ -175,16 +239,18 @@ function existsAmong(...present: string[]) {
 
 test('resolveOrcaCommand(win32): prefere .exe da CLI e ignora o binário GUI Programs/Orca/orca.exe', () => {
   const env = { USERPROFILE: 'C:\\Users\\athos', LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' }
+  // `fileSize` injetado: o teste não depende do tamanho real dos arquivos desta máquina.
+  const unknownSize = () => null
   assert.equal(
-    resolveOrcaCommand('win32', env, existsAmong(USER_EXE, USER_CMD, GUI_EXE)),
+    resolveOrcaCommand('win32', env, existsAmong(USER_EXE, USER_CMD, GUI_EXE), unknownSize),
     USER_EXE
   )
   assert.equal(
-    resolveOrcaCommand('win32', env, existsAmong(GUI_EXE, BUNDLED_CLI_EXE, USER_CMD)),
+    resolveOrcaCommand('win32', env, existsAmong(GUI_EXE, BUNDLED_CLI_EXE, USER_CMD), unknownSize),
     BUNDLED_CLI_EXE
   )
   assert.equal(
-    resolveOrcaCommand('win32', env, existsAmong(GUI_EXE, USER_CMD)),
+    resolveOrcaCommand('win32', env, existsAmong(GUI_EXE, USER_CMD), unknownSize),
     USER_CMD,
     'nunca deve escolher o binário GUI Electron Programs/Orca/orca.exe'
   )
@@ -1320,11 +1386,27 @@ test('botList lança em falha total (sem último válido) para o worker cair no 
   await assert.rejects(bridge.botList(true), /bot list indisponível/)
 })
 
-test('TTL: itens 60s, bots 120s, worktree/workers 15s', () => {
+test('TTL: itens 60s, bots 120s, worktree/workers 14s (casa com refresh de 15s)', () => {
   assert.equal(TTL.items, 60_000)
   assert.equal(TTL.bots, 120_000)
-  assert.equal(TTL.worktree, 15_000)
-  assert.equal(TTL.workers, 15_000)
+  assert.equal(TTL.runs, 60_000)
+  assert.equal(TTL.worktree, 14_000)
+  assert.equal(TTL.workers, 14_000)
+})
+
+test('refresh padrão de 15s casado com o TTL de 14s no manifesto', () => {
+  const manifest = JSON.parse(
+    readFileSync(new URL('../../orca-plugin.json', import.meta.url), 'utf8')
+  ) as {
+    contributes: { settings: { key: string; default: number; minimum: number; maximum: number }[] }
+  }
+  const setting = manifest.contributes.settings.find(
+    (entry) => entry.key === 'refreshIntervalSeconds'
+  )
+  assert.ok(setting, 'setting refreshIntervalSeconds deveria existir')
+  assert.equal(setting?.default, 15)
+  assert.equal(setting?.minimum, 5)
+  assert.equal(setting?.maximum, 120)
 })
 
 // --- Eficiência: chamadas por minuto em ciclos simulados --------------------------------

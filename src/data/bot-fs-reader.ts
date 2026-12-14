@@ -52,17 +52,24 @@ const KNOWN_MASCOTS = new Set([
   'T1'
 ])
 
-const AGENT_ICONS: Record<string, string> = {
-  opencode: 'opencode.png',
-  antigravity: 'antigravity.png',
-  gemini: 'gemini.png',
-  claude: 'openclaude.png',
-  openclaude: 'openclaude.png',
-  copilot: 'copilot.png',
-  cursor: 'cursor.png'
+/** Arquivo de ícone real do agente a partir do motor/prefixo normalizado. */
+function agentIconFile(agent: string | null | undefined): string | null {
+  const value = (agent ?? '').trim().toLowerCase()
+  if (!value) return null
+  if (value.startsWith('opencode')) return 'opencode.png'
+  if (value.startsWith('antigravity')) return 'antigravity.png'
+  if (value.startsWith('gemini')) return 'gemini.png'
+  if (
+    value.startsWith('claude') ||
+    value.startsWith('openclaude') ||
+    value.startsWith('anthropic')
+  ) {
+    return 'openclaude.png'
+  }
+  if (value.startsWith('copilot')) return 'copilot.png'
+  if (value.startsWith('cursor')) return 'cursor.png'
+  return null
 }
-
-const AGENT_ICON_FALLBACK = 'opencode.png'
 
 /** Registro fixo de papéis por pasta de bot; cai na `specialty` do CLI quando não há entrada. */
 const ROLE_BY_FOLDER: Record<string, string> = {
@@ -93,8 +100,11 @@ const ACCENT_BY_FOLDER: Record<string, string> = {
   frontend: '#db2777'
 }
 
+/** Rótulo do papel: `specialty` viva do CLI vence; a pasta registrada é só fallback. */
 export function roleLabelFor(folder: string, specialty?: string): string {
-  return ROLE_BY_FOLDER[folder] ?? (specialty?.trim() || 'Bot do time')
+  const live = specialty?.replace(/\s+/g, ' ').trim()
+  if (live) return live.length <= 120 ? live : `${live.slice(0, 119)}…`
+  return ROLE_BY_FOLDER[folder] ?? 'Bot do time'
 }
 
 export function accentForFolder(folder: string): string {
@@ -146,10 +156,49 @@ export function modelLabelFor(agent: string | null | undefined): string {
   return value.charAt(0).toUpperCase() + value.slice(1)
 }
 
-/** O ícone real do agente executor, relativo à raiz do plugin. */
-export function agentIconFor(agent: string | null | undefined): string {
-  const value = (agent ?? '').toLowerCase()
-  return `assets/agent-icons/${AGENT_ICONS[value] ?? AGENT_ICON_FALLBACK}`
+/**
+ * O ícone real do agente executor, relativo à raiz do plugin.
+ * Agente desconhecido devolve `null` — nunca fingir que é OpenCode.
+ */
+export function agentIconFor(agent: string | null | undefined): string | null {
+  const file = agentIconFile(agent)
+  return file ? `assets/agent-icons/${file}` : null
+}
+
+/** Códigos de mascote oficiais em ordem estável (usados no fallback determinístico). */
+const MASCOT_CODES = [...KNOWN_MASCOTS].sort()
+
+/** Paleta de destaque para bots sem cor explícita (fallback determinístico por hash). */
+const ACCENT_PALETTE = [
+  '#6d28d9',
+  '#0f766e',
+  '#0284c7',
+  '#dc2626',
+  '#ea580c',
+  '#db2777',
+  '#0891b2',
+  '#7c3aed',
+  '#16a34a',
+  '#ca8a04'
+]
+
+function hashKey(value: string): number {
+  let hash = 0
+  for (let index = 0; index < value.length; index += 1) {
+    hash = (hash * 31 + value.charCodeAt(index)) >>> 0
+  }
+  return hash
+}
+
+/** Mascote determinístico para o mesmo id/nome (mascotes remotos/novos sem asset). */
+export function deterministicMascotFor(key: string): string {
+  if (MASCOT_CODES.length === 0) return MASCOT_FALLBACK
+  return MASCOT_CODES[hashKey(key) % MASCOT_CODES.length]
+}
+
+/** Cor de destaque determinística para o mesmo id/nome (nunca cinza fixo). */
+export function deterministicAccentFor(key: string): string {
+  return ACCENT_PALETTE[hashKey(key) % ACCENT_PALETTE.length]
 }
 
 function sanitizeMascotCode(value: string): string {
@@ -287,19 +336,33 @@ function recordFromMeta(meta: BotMeta): BotFsRecord {
   const slug = normalizeBotKey(meta.name).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
   const folder = known ?? (slug || 'bot')
   const name = meta.name || known || folder
+  const avatarRaw = meta.avatar?.trim() ? meta.avatar.trim() : null
+  const hashKeyValue = (meta.id || meta.name || folder).trim().toLowerCase()
+  let avatar = resolveAvatarSource({ avatar: avatarRaw }, null, known ?? undefined)
+  // Bot remoto/novo sem pasta local e sem asset empacotado: mascote determinístico,
+  // nunca iniciais no cinza fixo.
+  if (avatar.kind === 'fallback') {
+    avatar = {
+      kind: 'asset',
+      src: `assets/bot-mascots/${deterministicMascotFor(hashKeyValue)}.svg`
+    }
+  }
+  const knownAccent = known ? ACCENT_BY_FOLDER[known] : undefined
+  const avatarColor =
+    (meta.avatarColor?.trim() || null) ?? knownAccent ?? deterministicAccentFor(hashKeyValue)
   return {
     folder,
     id: meta.id || folder,
     name,
     agent: meta.agent || 'other',
-    avatarRaw: null,
-    avatarColor: null,
+    avatarRaw,
+    avatarColor,
     generatedOverMascot: null,
     avatarRevision: null,
     avatarPngPath: null,
     avatarMtimeMs: null,
     avatarSize: null,
-    avatar: resolveAvatarSource({}, null, folder)
+    avatar
   }
 }
 
@@ -356,7 +419,24 @@ export function mergeBotRecords(
       (idKey ? diskById.get(idKey) : undefined) ?? (nameKey ? diskByName.get(nameKey) : undefined)
     if (disk && !used.has(disk)) {
       used.add(disk)
-      merged.push(disk)
+      // Mesmo com o bot no disco local, o motor vivo do CLI (`bot list --json`) vence um
+      // `bot.json` antigo — é o que mantém papel/motor/avatar corretos para quem baixa o plugin.
+      const liveAgent = (meta.agent ?? '').trim()
+      const liveAvatar = (meta.avatar ?? '').trim()
+      const liveAvatarColor = (meta.avatarColor ?? '').trim()
+      const enriched: BotFsRecord = {
+        ...disk,
+        ...(liveAgent ? { agent: liveAgent } : {}),
+        ...(liveAvatarColor && !disk.avatarColor ? { avatarColor: liveAvatarColor } : {})
+      }
+      if (liveAvatar && disk.avatar.kind === 'fallback') {
+        const resolved = resolveAvatarSource({ avatar: liveAvatar }, null, undefined)
+        if (resolved.kind !== 'fallback') {
+          enriched.avatar = resolved
+          enriched.avatarRaw = liveAvatar
+        }
+      }
+      merged.push(enriched)
       continue
     }
     merged.push(recordFromMeta(meta))

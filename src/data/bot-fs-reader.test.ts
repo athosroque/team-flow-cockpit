@@ -1,0 +1,45 @@
+// Testes dos ícones reais de agente e do papel vindo do CLI (motor/prefixo normalizado).
+import { assert, test } from 'orca/testing'
+import { agentIconFor, roleLabelFor } from './bot-fs-reader'
+
+test('agentIconFor: motor/prefixo normalizado vira o ícone real do agente', () => {
+  assert.equal(agentIconFor('opencode'), 'assets/agent-icons/opencode.png')
+  assert.equal(agentIconFor('opencode-go'), 'assets/agent-icons/opencode.png')
+  assert.equal(agentIconFor('antigravity'), 'assets/agent-icons/antigravity.png')
+  assert.equal(agentIconFor('antigravity/gemini-pro'), 'assets/agent-icons/antigravity.png')
+  assert.equal(agentIconFor('gemini-2.5-pro'), 'assets/agent-icons/gemini.png')
+  assert.equal(agentIconFor('claude'), 'assets/agent-icons/openclaude.png')
+  assert.equal(agentIconFor('openclaude'), 'assets/agent-icons/openclaude.png')
+  assert.equal(agentIconFor('anthropic/claude-sonnet'), 'assets/agent-icons/openclaude.png')
+  assert.equal(agentIconFor('copilot'), 'assets/agent-icons/copilot.png')
+  assert.equal(agentIconFor('cursor'), 'assets/agent-icons/cursor.png')
+})
+
+test('agentIconFor: agente desconhecido/vazio/other nunca vira opencode.png', () => {
+  assert.equal(agentIconFor('other'), null)
+  assert.equal(agentIconFor(''), null)
+  assert.equal(agentIconFor(null), null)
+  assert.equal(agentIconFor(undefined), null)
+  assert.equal(agentIconFor('agente-misterioso'), null)
+})
+
+test('roleLabelFor: specialty viva do CLI vence o mapa fixo por pasta', () => {
+  assert.equal(
+    roleLabelFor('repo-xeon', 'Merge --no-ff · Push · Sync GitHub'),
+    'Merge --no-ff · Push · Sync GitHub'
+  )
+  assert.ok(roleLabelFor('repo-xeon').includes('Merge --no-ff'))
+  assert.ok(roleLabelFor('repo-xeon').includes('Push'))
+})
+
+test('roleLabelFor: specialty longa é resumida de forma limpa', () => {
+  const long = 'x'.repeat(400)
+  const label = roleLabelFor('cebraspe', long)
+  assert.ok(label.length <= 120)
+  assert.ok(label.endsWith('…'))
+})
+
+test('roleLabelFor: sem specialty usa a pasta registrada e, sem pasta, o padrão', () => {
+  assert.ok(roleLabelFor('cebraspe', '   ').includes('Crawler'))
+  assert.equal(roleLabelFor('pasta-desconhecida'), 'Bot do time')
+})
