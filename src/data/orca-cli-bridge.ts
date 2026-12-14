@@ -195,10 +195,10 @@ function moveEnvVariable(env: NodeJS.ProcessEnv, source: string, target: string)
 }
 
 export const TTL = {
-  worktree: 10_000,
-  workers: 10_000,
-  bots: 60_000,
-  items: 30_000,
+  worktree: 15_000,
+  workers: 15_000,
+  bots: 120_000,
+  items: 60_000,
   runs: 60_000,
   workerShow: 10_000,
   botChats: 5_000
@@ -961,7 +961,7 @@ export class OrcaCliBridge {
     ttlMs: number,
     force: boolean
   ): Promise<T> {
-    const now = Date.now()
+    const now = this.now()
     if (!force) {
       const hit = this.cache.get(key)
       if (hit && hit.expires > now) return hit.value as T
@@ -970,7 +970,7 @@ export class OrcaCliBridge {
     }
     const promise = this.exec(args)
       .then((value) => {
-        this.cache.set(key, { expires: Date.now() + ttlMs, value })
+        this.cache.set(key, { expires: this.now() + ttlMs, value })
         return value
       })
       .finally(() => {
@@ -1015,7 +1015,8 @@ export class OrcaCliBridge {
     force: boolean,
     extract: (value: unknown) => T[],
     keyOf: (value: T) => string | null | undefined,
-    remember?: (scope: CliScope, values: T[]) => void
+    remember?: (scope: CliScope, values: T[]) => void,
+    onAllFail?: () => void
   ): Promise<T[]> {
     const scopes = this.scopes()
     if (scopes.length === 1) {
@@ -1030,15 +1031,20 @@ export class OrcaCliBridge {
       remember?.(scope, values)
       return values
     }
+    let failures = 0
     const [remote, local] = await Promise.all(
       scopes.map((scope) =>
         this.staleCached<unknown>(`${baseKey}:${scope}`, this.argsFor(args, scope), ttlMs, force)
           .then((value) => ({ scope, values: extract(value) }))
-          .catch(() => ({ scope, values: [] as T[] }))
+          .catch(() => {
+            failures += 1
+            return { scope, values: [] as T[] }
+          })
       )
     )
     remember?.(remote.scope, remote.values)
     remember?.(local.scope, local.values)
+    if (failures === scopes.length) onAllFail?.()
     return dedupeBy(remote.values, local.values, keyOf)
   }
 
@@ -1090,7 +1096,9 @@ export class OrcaCliBridge {
     return resolved
   }
 
-  async botList(force = false): Promise<BotListEntry[]> {    return this.scoped<BotListEntry>(
+  async botList(force = false): Promise<BotListEntry[]> {
+    let allFailed = false
+    const bots = await this.scoped<BotListEntry>(
       'bot-list',
       ['bot', 'list'],
       TTL.bots,
@@ -1100,34 +1108,43 @@ export class OrcaCliBridge {
         const id = (bot.id ?? '').trim().toLowerCase()
         return id ? `id:${id}` : `name:${(bot.name ?? '').trim().toLowerCase()}`
       },
-      (scope, bots) => {
-        for (const bot of bots) {
+      (scope, list) => {
+        for (const bot of list) {
           const id = (bot.id ?? '').trim().toLowerCase()
           const name = (bot.name ?? '').trim().toLowerCase()
           if (id && !this.botScope.has(`id:${id}`)) this.botScope.set(`id:${id}`, scope)
           if (name && !this.botScope.has(`name:${name}`)) this.botScope.set(`name:${name}`, scope)
         }
+      },
+      () => {
+        allFailed = true
       }
-    ).then((bots) => {
-      // Dedupe final por id e, sem id, por nome (bots locais não repetem os remotos).
-      const seenIds = new Set<string>()
-      const seenNames = new Set<string>()
-      const unique: BotListEntry[] = []
-      for (const bot of bots) {
-        const id = (bot.id ?? '').trim().toLowerCase()
-        const name = (bot.name ?? '').trim().toLowerCase()
-        if (id && seenIds.has(id)) continue
-        if (name && seenNames.has(name)) continue
-        if (id) seenIds.add(id)
-        if (name) seenNames.add(name)
-        unique.push(bot)
-      }
-      return unique
-    })
+    )
+    // Falha em todos os escopos (sem último valor válido): o worker cai no disco local.
+    if (allFailed) throw new Error('bot list indisponível em todos os escopos')
+    // Dedupe final por id e, sem id, por nome (bots locais não repetem os remotos).
+    const seenIds = new Set<string>()
+    const seenNames = new Set<string>()
+    const unique: BotListEntry[] = []
+    for (const bot of bots) {
+      const id = (bot.id ?? '').trim().toLowerCase()
+      const name = (bot.name ?? '').trim().toLowerCase()
+      if (id && seenIds.has(id)) continue
+      if (name && seenNames.has(name)) continue
+      if (id) seenIds.add(id)
+      if (name) seenNames.add(name)
+      unique.push(bot)
+    }
+    return unique
   }
 
-  /** Escopo CLI de um bot: por `id` quando houver, senão por `nome`; remoto por padrão. */
-  botScopeFor(botName: string, botId?: string): CliScope {
+  /**
+   * Escopo CLI de um bot: por `id` quando houver, senão por `nome`; remoto por padrão.
+   * Um `explicitScope` (ex.: `'local'` para bots que só existem no disco local) sempre
+   * vence, para nunca tratar um bot exclusivamente local como remoto.
+   */
+  botScopeFor(botName: string, botId?: string, explicitScope?: CliScope): CliScope {
+    if (explicitScope) return explicitScope
     const id = (botId ?? '').trim().toLowerCase()
     if (id) {
       const byId = this.botScope.get(`id:${id}`)
@@ -1147,8 +1164,8 @@ export class OrcaCliBridge {
     return this.worktreeScope.get(worktreeId) ?? (this.remoteEnabled() ? 'remote' : 'local')
   }
 
-  async botItems(botName: string, force = false): Promise<RawItem[]> {
-    const scope = this.botScopeFor(botName)
+  async botItems(botName: string, force = false, explicitScope?: CliScope): Promise<RawItem[]> {
+    const scope = this.botScopeFor(botName, undefined, explicitScope)
     const result = await this.staleCached<{ items?: RawItem[] }>(
       `items:${scope}:${botName}`,
       this.argsFor(['bot', 'item', 'list', '--bot', botName], scope),
@@ -1162,8 +1179,8 @@ export class OrcaCliBridge {
    * Chats de um bot (`orca bot chats --bot '<nome>'`), nos escopos ativos. TTL curto e
    * coalescing evitam uma chamada por bot a cada render; `force` fura o cache no refresh manual.
    */
-  async botChats(botName: string, force = false): Promise<RawBotChat[]> {
-    const scope = this.botScopeFor(botName)
+  async botChats(botName: string, force = false, explicitScope?: CliScope): Promise<RawBotChat[]> {
+    const scope = this.botScopeFor(botName, undefined, explicitScope)
     const result = await this.staleCached<{ chats?: RawBotChat[] }>(
       `bot-chats:${scope}:${botName}`,
       this.argsFor(['bot', 'chats', '--bot', botName], scope),

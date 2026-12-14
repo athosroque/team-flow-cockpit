@@ -4,10 +4,15 @@
 // montado no primeiro uso (request, evento, comando ou timer de segurança).
 import type { OrcaWorkerApi } from 'orca/worker'
 import './protocol'
-import { loadBotRecords, mergeBotRecords } from './data/bot-fs-reader'
+import { isIgnoredBot, loadBotRecords, mergeBotRecords } from './data/bot-fs-reader'
 import { buildSnapshot, isActiveWorker } from './data/graph-builder'
 import { toJsonSnapshot } from './data/json-snapshot'
-import { createBridge, CLI_CONCURRENCY, mapWithConcurrency } from './data/orca-cli-bridge'
+import {
+  createBridge,
+  CLI_CONCURRENCY,
+  mapWithConcurrency,
+  type CliScope
+} from './data/orca-cli-bridge'
 import { openBot, openWorkspace, type OpenHost } from './data/open-actions'
 import type {
   BotMeta,
@@ -25,7 +30,7 @@ const MAX_WORKER_SHOWS = 6
 const MAX_BOT_CHATS = 12
 const DEBOUNCE_MS = 350
 const EVENT_COALESCE_MS = 8_000
-const DEFAULT_REFRESH_SECONDS = 15
+const DEFAULT_REFRESH_SECONDS = 30
 const DEFAULT_TARGET_ENVIRONMENT = 'homelab-backend-tailscale'
 
 const bridge = createBridge()
@@ -176,9 +181,12 @@ async function gather(
   const now = Date.now()
   bridge.configure(settings.targetEnvironment, settings.includeLocalBots)
 
-  const [diskRecords, botList, rawWorkers, rawWorktrees, remoteHostId] = await Promise.all([
+  const [diskRecords, botListOutcome, rawWorkers, rawWorktrees, remoteHostId] = await Promise.all([
     loadBotRecords().catch(() => []),
-    bridge.botList(force).catch(() => []),
+    bridge
+      .botList(force)
+      .then((value) => ({ ok: true, value }))
+      .catch(() => ({ ok: false, value: [] })),
     bridge.workerList(force).catch(() => [] as RawWorker[]),
     bridge.worktreePs(force).catch(() => [] as RawWorktree[]),
     bridge.remoteHostId(force).catch(() => null)
@@ -195,6 +203,8 @@ async function gather(
       : normalizeLocalWorktree(tree)
   )
 
+  const botList = botListOutcome.value.filter((entry) => !isIgnoredBot(entry))
+  const botListOk = botListOutcome.ok
   const botMeta: BotMeta[] = botList.map((entry) => {
     const scope = bridge.botScopeFor(entry.name, entry.id)
     const hostId = scope === 'local' ? 'local' : remoteHostId ?? undefined
@@ -213,7 +223,18 @@ async function gather(
     }
   })
 
-  const records = mergeBotRecords(diskRecords, botMeta)
+  const records = mergeBotRecords(diskRecords, botMeta, { botListOk })
+
+  // Escopo explícito por bot: nunca tratar um bot exclusivamente local (fallback de disco)
+  // como remoto. Com `bot list` válido, cada bot usa o escopo em que o CLI o encontrou.
+  const scopeByBot = new Map<string, CliScope>()
+  if (botListOk) {
+    for (const entry of botList) {
+      scopeByBot.set(entry.name, bridge.botScopeFor(entry.name, entry.id))
+    }
+  } else {
+    for (const record of records) scopeByBot.set(record.name, 'local')
+  }
 
   const workingNames = workingBotNames(worktrees)
   const chatTargets = records
@@ -223,7 +244,7 @@ async function gather(
     )
     .slice(0, MAX_BOT_CHATS)
   const chatLists = await mapWithConcurrency(chatTargets, CLI_CONCURRENCY, (record) =>
-    bridge.botChats(record.name, force).catch(() => [] as RawBotChat[])
+    bridge.botChats(record.name, force, scopeByBot.get(record.name)).catch(() => [] as RawBotChat[])
   )
   const botChats: Record<string, RawBotChat[]> = {}
   chatTargets.forEach((record, index) => {
@@ -231,7 +252,7 @@ async function gather(
   })
 
   const itemLists = await mapWithConcurrency(records, CLI_CONCURRENCY, (record) =>
-    bridge.botItems(record.name, force).catch(() => [] as RawItem[])
+    bridge.botItems(record.name, force, scopeByBot.get(record.name)).catch(() => [] as RawItem[])
   )
   const itemsByBotName: Record<string, RawItem[]> = {}
   records.forEach((record, index) => {

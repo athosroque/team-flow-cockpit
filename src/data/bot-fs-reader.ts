@@ -8,6 +8,23 @@ import { folderForBot, mascotFor, normalizeBotKey, packagedAvatarFor } from './b
 import type { AvatarSource, BotFsRecord, BotMeta } from '../types'
 
 const BOTS_ROOT = path.join(os.homedir(), '.orca', 'bots')
+/**
+ * Bots internos/zumbis que existem só em `~/.orca/bots/` e nunca em `orca bot list`.
+ * `unreviewed-agent-work` é interno do Orca; manter fora da UI e das consultas CLI evita
+ * o erro recorrente `No bot named Unreviewed agent work` no host remoto.
+ */
+const IGNORED_BOT_KEYS = new Set(['unreviewed agent work', 'unreviewed-agent-work'])
+
+/** `true` para nomes/ids/pastas de bots internos que nunca devem aparecer no painel. */
+export function isIgnoredBotKey(value: string | null | undefined): boolean {
+  return IGNORED_BOT_KEYS.has((value ?? '').trim().toLowerCase())
+}
+
+/** `true` quando o registro (ou metadado) aponta para um bot interno a ocultar. */
+export function isIgnoredBot(entry: { name?: string; id?: string; folder?: string }): boolean {
+  return [entry.name, entry.id, entry.folder].some((value) => isIgnoredBotKey(value))
+}
+
 const MASCOT_MAX_CODE_LENGTH = 8
 const AVATAR_MAX_PX = 64
 
@@ -59,8 +76,7 @@ const ROLE_BY_FOLDER: Record<string, string> = {
   'weblab-3d': 'Protótipos 3D · Web Lab',
   cebraspe: 'Crawler · Parser PDF · LLM',
   'orca-dev': 'Contribuição e suporte do Orca',
-  frontend: 'Frontend · Claude',
-  'unreviewed-agent-work': 'Revisão de trabalho não revisado'
+  frontend: 'Frontend · Claude'
 }
 
 const ACCENT_BY_FOLDER: Record<string, string> = {
@@ -74,8 +90,7 @@ const ACCENT_BY_FOLDER: Record<string, string> = {
   'weblab-3d': '#ea580c',
   cebraspe: '#0891b2',
   'orca-dev': '#0f766e',
-  frontend: '#db2777',
-  'unreviewed-agent-work': '#64748b'
+  frontend: '#db2777'
 }
 
 export function roleLabelFor(folder: string, specialty?: string): string {
@@ -240,6 +255,7 @@ export async function loadBotRecords(botsRoot = BOTS_ROOT): Promise<BotFsRecord[
         typeof config.generatedOverMascot === 'string' ? config.generatedOverMascot : null
       const id = typeof config.id === 'string' ? config.id : folder
       const name = typeof config.name === 'string' ? config.name : folder
+      if (isIgnoredBot({ name, id, folder })) return
       const canonicalFolder = folderForBot(id, name) ?? folder
       const avatar = resolveAvatarSource(
         { avatar: avatarRaw, generatedOverMascot: generated },
@@ -287,23 +303,63 @@ function recordFromMeta(meta: BotMeta): BotFsRecord {
   }
 }
 
+export interface MergeBotRecordsOptions {
+  /**
+   * `true` quando `orca bot list` respondeu com sucesso (mesmo que com lista vazia).
+   * Nesse caso o disco serve só para enriquecer os bots que existem no CLI; bots que só
+   * existem em `~/.orca/bots/` (zumbis/internos) nunca entram.
+   * `false` faz o disco virar fallback total (sem os bots internos ignorados).
+   */
+  botListOk?: boolean
+}
+
 /**
- * Junta bots lidos do disco com os que só existem no CLI (ex.: o Xeon visto do Windows),
- * casando por id e depois por nome. Bots locais nunca são duplicados.
+ * Junta bots lidos do disco com os que existem no CLI (ex.: o Xeon visto do Windows).
+ *
+ * - Com `botListOk`, os bots do CLI são a fonte da verdade: o disco só enriquece (avatar,
+ *   pasta, papel) os bots que casam por id e depois por nome. Nenhum bot exclusivo do
+ *   disco é adicionado, o que elimina zumbis como `unreviewed-agent-work`.
+ * - Sem `botListOk` (CLI falhou por completo), usa o disco como fallback, ignorando os
+ *   bots internos e sem inventar escopo remoto (quem monta o snapshot os marca `local`).
  */
-export function mergeBotRecords(records: BotFsRecord[], botMeta: BotMeta[]): BotFsRecord[] {
-  const seenIds = new Set(records.map((record) => normalizeBotKey(record.id)).filter(Boolean))
-  const seenNames = new Set(records.map((record) => normalizeBotKey(record.name)))
-  const merged = [...records]
-  for (const meta of botMeta) {
+export function mergeBotRecords(
+  records: BotFsRecord[],
+  botMeta: BotMeta[],
+  options: MergeBotRecordsOptions = {}
+): BotFsRecord[] {
+  const usableDisk = records.filter((record) => !isIgnoredBot(record))
+  const metas = botMeta.filter((meta) => !isIgnoredBot(meta))
+  const botListOk = options.botListOk ?? metas.length > 0
+
+  if (!botListOk) {
+    const fallback = [...usableDisk]
+    fallback.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+    return fallback
+  }
+
+  const diskById = new Map<string, BotFsRecord>()
+  const diskByName = new Map<string, BotFsRecord>()
+  for (const record of usableDisk) {
+    const idKey = normalizeBotKey(record.id)
+    const nameKey = normalizeBotKey(record.name)
+    if (idKey && !diskById.has(idKey)) diskById.set(idKey, record)
+    if (nameKey && !diskByName.has(nameKey)) diskByName.set(nameKey, record)
+  }
+
+  const used = new Set<BotFsRecord>()
+  const merged: BotFsRecord[] = []
+  for (const meta of metas) {
     if (!meta?.id && !meta?.name) continue
     const idKey = normalizeBotKey(meta.id)
     const nameKey = normalizeBotKey(meta.name)
-    if ((idKey && seenIds.has(idKey)) || (nameKey && seenNames.has(nameKey))) continue
-    const record = recordFromMeta(meta)
-    merged.push(record)
-    if (idKey) seenIds.add(idKey)
-    if (nameKey) seenNames.add(nameKey)
+    const disk =
+      (idKey ? diskById.get(idKey) : undefined) ?? (nameKey ? diskByName.get(nameKey) : undefined)
+    if (disk && !used.has(disk)) {
+      used.add(disk)
+      merged.push(disk)
+      continue
+    }
+    merged.push(recordFromMeta(meta))
   }
   merged.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
   return merged

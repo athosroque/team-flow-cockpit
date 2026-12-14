@@ -14,10 +14,11 @@ import {
   mapWithConcurrency,
   parseCliJson,
   resolveOrcaCommand,
-  siblingExe
+  siblingExe,
+  TTL
 } from './orca-cli-bridge'
 import { mergeBotRecords, resolveAvatarSource } from './bot-fs-reader'
-import type { BotMeta } from '../types'
+import type { BotFsRecord, BotMeta } from '../types'
 
 const TARGET = 'homelab-backend-tailscale'
 
@@ -1213,4 +1214,270 @@ test('stderr vazio + stdout texto simples registra a linha útil no diagnostics'
   })
   await assert.rejects(bridge.workerList(true))
   assert.match(bridge.diagnostics() ?? '', /falha no túnel Tailscale/)
+})
+
+// --- Bots zumbis de disco, escopo local explícito e volume de chamadas -------------------
+
+function disco(
+  overrides: Partial<BotFsRecord> & { name: string; folder: string }
+): BotFsRecord {
+  return {
+    id: overrides.id ?? overrides.folder,
+    agent: 'opencode',
+    avatarRaw: null,
+    avatarColor: null,
+    generatedOverMascot: null,
+    avatarRevision: null,
+    avatarPngPath: null,
+    avatarMtimeMs: null,
+    avatarSize: null,
+    avatar: { kind: 'fallback', src: null },
+    ...overrides
+  }
+}
+
+test('mergeBotRecords: com bot list válido, bots só do disco (zumbis) não entram', () => {
+  const discoRecords = [
+    disco({ name: 'Currículo', folder: 'curriculo', id: 'l1' }),
+    disco({ name: 'Fantasma', folder: 'fantasma', id: 'z1' }),
+    disco({ name: 'Unreviewed agent work', folder: 'unreviewed-agent-work', id: 'u1' })
+  ]
+  const metas: BotMeta[] = [{ id: 'l1', name: 'Currículo', agent: 'opencode' }]
+  const merged = mergeBotRecords(discoRecords, metas, { botListOk: true })
+
+  assert.deepEqual(
+    merged.map((record) => record.name),
+    ['Currículo'],
+    'só o bot que existe no CLI permanece; zumbis e bot interno são ignorados'
+  )
+})
+
+test('mergeBotRecords: bot do CLI é enriquecido pelo avatar do disco', () => {
+  const discoRecords = [
+    disco({
+      name: 'Frontend-3D',
+      folder: 'frontend-3d',
+      id: 'bot-fe',
+      avatar: { kind: 'data', src: 'data:image/png;base64,AAA' }
+    })
+  ]
+  const merged = mergeBotRecords(discoRecords, [
+    { id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' }
+  ])
+  assert.equal(merged.length, 1)
+  assert.deepEqual(merged[0].avatar, { kind: 'data', src: 'data:image/png;base64,AAA' })
+})
+
+test('mergeBotRecords: falha total do bot list usa o disco, menos o unreviewed', () => {
+  const discoRecords = [
+    disco({ name: 'Fantasma', folder: 'fantasma', id: 'z1' }),
+    disco({ name: 'Currículo', folder: 'curriculo', id: 'l1' }),
+    disco({ name: 'Unreviewed agent work', folder: 'unreviewed-agent-work', id: 'u1' })
+  ]
+  const merged = mergeBotRecords(discoRecords, [], { botListOk: false })
+  assert.deepEqual(
+    merged.map((record) => record.name),
+    ['Currículo', 'Fantasma'],
+    'fallback de disco preserva bots reais e oculta o unreviewed'
+  )
+})
+
+test('botScopeFor: escopo explícito local vence o padrão remoto', async () => {
+  const calls: string[][] = []
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    calls.push(args)
+    cb(null, '{"ok":true,"result":{"items":[]}}', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: true
+  })
+
+  assert.equal(bridge.botScopeFor('Fantasma', undefined, 'local'), 'local')
+  assert.equal(bridge.botScopeFor('fantasma', undefined), 'remote')
+
+  await bridge.botItems('Fantasma', false, 'local')
+  assert.ok(
+    !calls[0].includes('--environment'),
+    'bot exclusivamente local nunca consulta o Xeon (sem --environment)'
+  )
+})
+
+test('botList lança em falha total (sem último válido) para o worker cair no disco', async () => {
+  const exec = ((_file: string, _args: string[], _options: unknown, cb: Function) => {
+    cb(Object.assign(new Error('remote_runtime_unavailable'), { code: 'EIO' }), '', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: true
+  })
+  await assert.rejects(bridge.botList(true), /bot list indisponível/)
+})
+
+test('TTL: itens 60s, bots 120s, worktree/workers 15s', () => {
+  assert.equal(TTL.items, 60_000)
+  assert.equal(TTL.bots, 120_000)
+  assert.equal(TTL.worktree, 15_000)
+  assert.equal(TTL.workers, 15_000)
+})
+
+// --- Eficiência: chamadas por minuto em ciclos simulados --------------------------------
+
+interface ExecLog {
+  args: string[]
+  remote: boolean
+}
+
+interface SimSeed {
+  activeWorkers: number
+}
+
+function respostaCli(args: string[], seed: SimSeed): unknown {
+  const remote = args.includes('--environment')
+  if (args[0] === 'bot' && args[1] === 'list') {
+    return {
+      bots: remote
+        ? Array.from({ length: 10 }, (_, i) => ({
+            id: `r${i + 1}`,
+            name: `Bot ${i + 1}`,
+            agent: 'opencode'
+          }))
+        : [{ id: 'l1', name: 'Currículo', agent: 'opencode' }]
+    }
+  }
+  if (args[0] === 'bot' && args[1] === 'item') return { items: [] }
+  if (args[0] === 'bot' && args[1] === 'chats') return { chats: [] }
+  if (args.includes('worker-list')) {
+    return {
+      workers: remote
+        ? Array.from({ length: seed.activeWorkers }, (_, i) => ({
+            dispatchId: `d${i + 1}`,
+            taskId: `t${i + 1}`,
+            state: 'working'
+          }))
+        : []
+    }
+  }
+  if (args.includes('worktree') && args.includes('ps')) {
+    return {
+      worktrees: remote
+        ? Array.from({ length: seed.activeWorkers }, (_, i) => ({
+            worktreeId: `wt${i + 1}`,
+            bot: `Bot ${i + 1}`,
+            status: 'working'
+          }))
+        : []
+    }
+  }
+  if (args.includes('worker-show')) return { dispatch: {}, projection: {} }
+  if (args[0] === 'host' && args[1] === 'list') {
+    return {
+      hosts: [{ kind: 'environment', name: TARGET, id: 'abc', selector: `--environment ${TARGET}` }]
+    }
+  }
+  return {}
+}
+
+interface SimResult {
+  minutos: number
+  workersAtivos: number
+  chamadasTotais: number
+  chamadasXeon: number
+  concorrenciaMaxima: number
+}
+
+async function simularCiclos(minutos: number, seed: SimSeed): Promise<SimResult> {
+  const clock = { now: 0 }
+  const calls: ExecLog[] = []
+  let active = 0
+  let maxActive = 0
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    active += 1
+    maxActive = Math.max(maxActive, active)
+    calls.push({ args, remote: args.includes('--environment') })
+    setImmediate(() => {
+      active -= 1
+      cb(null, JSON.stringify({ ok: true, result: respostaCli(args, seed) }), '')
+    })
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: true,
+    now: () => clock.now
+  })
+
+  const bots = [
+    ...Array.from({ length: 10 }, (_, i) => ({ name: `Bot ${i + 1}`, scope: 'remote' as const })),
+    { name: 'Currículo', scope: 'local' as const }
+  ]
+  const workingBots = bots.slice(0, seed.activeWorkers)
+  const dispatchIds = Array.from({ length: seed.activeWorkers }, (_, i) => `d${i + 1}`)
+  const tickSegundos = 30
+  const ciclos = Math.floor((minutos * 60) / tickSegundos)
+
+  for (let ciclo = 0; ciclo < ciclos; ciclo += 1) {
+    clock.now = ciclo * tickSegundos * 1000
+    await Promise.all([
+      bridge.botList(),
+      bridge.workerList(),
+      bridge.worktreePs(),
+      bridge.remoteHostId()
+    ])
+    await mapWithConcurrency(workingBots, CLI_CONCURRENCY, (bot) =>
+      bridge.botChats(bot.name, false, bot.scope)
+    )
+    await mapWithConcurrency(bots, CLI_CONCURRENCY, (bot) =>
+      bridge.botItems(bot.name, false, bot.scope)
+    )
+    await Promise.all(dispatchIds.map((id) => bridge.workerShow(id)))
+  }
+
+  return {
+    minutos,
+    workersAtivos: seed.activeWorkers,
+    chamadasTotais: calls.length,
+    chamadasXeon: calls.filter((call) => call.remote).length,
+    concorrenciaMaxima: maxActive
+  }
+}
+
+test('eficiência: chamadas totais e ao Xeon em 1 min e 5 min, ocioso vs 2 workers', async () => {
+  const ocioso1 = await simularCiclos(1, { activeWorkers: 0 })
+  const ocioso5 = await simularCiclos(5, { activeWorkers: 0 })
+  const ativo1 = await simularCiclos(1, { activeWorkers: 2 })
+  const ativo5 = await simularCiclos(5, { activeWorkers: 2 })
+  console.log(
+    'EFICIENCIA ' +
+      JSON.stringify({ ocioso1, ocioso5, ativo1, ativo5 }, null, 2)
+  )
+
+  assert.equal(ocioso1.chamadasTotais, 22, 'ocioso 1 min: 22 chamadas totais')
+  assert.equal(ocioso1.chamadasXeon, 15, 'ocioso 1 min: 15 chamadas ao Xeon')
+  assert.equal(ocioso5.chamadasTotais, 104, 'ocioso 5 min: 104 chamadas totais')
+  assert.equal(ocioso5.chamadasXeon, 73, 'ocioso 5 min: 73 chamadas ao Xeon')
+  assert.equal(ativo1.chamadasTotais, 30, '2 workers 1 min: 30 chamadas totais')
+  assert.equal(ativo1.chamadasXeon, 23, '2 workers 1 min: 23 chamadas ao Xeon')
+  assert.equal(ativo5.chamadasTotais, 144, '2 workers 5 min: 144 chamadas totais')
+  assert.equal(ativo5.chamadasXeon, 113, '2 workers 5 min: 113 chamadas ao Xeon')
+  // Pico no primeiro ciclo: bot list + worker-list + worktree ps (2 escopos cada = 6)
+  // mais host list local (1) disparados juntos, antes de itens/chats/worker-show.
+  assert.equal(
+    Math.max(
+      ocioso1.concorrenciaMaxima,
+      ocioso5.concorrenciaMaxima,
+      ativo1.concorrenciaMaxima,
+      ativo5.concorrenciaMaxima
+    ),
+    7,
+    'concorrência máxima observada na coleta paralela do topo do ciclo'
+  )
 })
