@@ -97,7 +97,7 @@ test('botão Item no sub-card do worker expõe title completo com número e tít
   const threadEnd = frame.indexOf('function botSummaryText')
   const threadBlock = frame.slice(threadStart, threadEnd)
   assert.ok(threadBlock.includes('data-open-item="${worker.itemNumber}"'))
-  assert.ok(threadBlock.includes('title="${esc(`#${worker.itemNumber}${worker.itemTitle ? ` · ${worker.itemTitle}` : ''}`)}"'))
+  assert.ok(threadBlock.includes('title="${esc(`#${worker.itemNumber}${worker.itemTitle ? ` · ${worker.itemTitle}` : \'\'}`)}"'))
 })
 
 test('CSS do sub-card de worker contém contenção e truncamento para evitar estouro horizontal', () => {
