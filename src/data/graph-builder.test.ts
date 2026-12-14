@@ -380,6 +380,116 @@ test('riqueza de entrada sem chat ainda cria sessão com título de fallback', (
   assert.equal(session.title, 'Repo-Xeon · Home')
 })
 
+/** Espelha `staleHint` de `panel-frame.ts`: silêncio só após 3 min sem saída. */
+function semSaida(worker: { state: string; lastOutputAtMs?: number }, now: number): boolean {
+  return worker.state === 'working' && Boolean(worker.lastOutputAtMs) && now - (worker.lastOutputAtMs ?? 0) > 180_000
+}
+
+test('bug: sessão estruturada não herda lastOutputAt velho do terminal bash ocioso do workspace', () => {
+  const recent = NOW - 27_000
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-home',
+        bot: 'Orca-Dev',
+        botHome: true,
+        hostId: 'local',
+        status: 'working',
+        // Terminal bash ocioso no mesmo workspace: saída antiga de 25 min.
+        lastOutputAt: NOW - 25 * 60_000,
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            structuredHostOwned: true,
+            stateStartedAt: recent,
+            updatedAt: recent
+          }
+        ]
+      }
+    ],
+    workerShows: {},
+    botChats: { 'Orca-Dev': [{ id: 'chat-home', title: 'Home', lastActivityAt: recent }] }
+  })
+  const session = snap.bots[0].activeWorkers[0]
+  assert.equal(session.kind, 'session')
+  assert.equal(session.state, 'working')
+  assert.equal(session.lastOutputAtMs, recent)
+  assert.notEqual(session.lastOutputAtMs, NOW - 25 * 60_000)
+  assert.equal(semSaida(session, NOW), false)
+})
+
+test('sessão estruturada realmente parada ainda sinaliza silêncio após 3 min', () => {
+  const parada = NOW - 240_000
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-home',
+        bot: 'Orca-Dev',
+        botHome: true,
+        hostId: 'local',
+        status: 'working',
+        lastOutputAt: NOW - 25 * 60_000,
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            structuredHostOwned: true,
+            stateStartedAt: parada,
+            updatedAt: parada
+          }
+        ]
+      }
+    ],
+    workerShows: {},
+    botChats: { 'Orca-Dev': [{ id: 'chat-home', title: 'Home', lastActivityAt: parada }] }
+  })
+  const session = snap.bots[0].activeWorkers[0]
+  assert.equal(session.kind, 'session')
+  assert.equal(session.lastOutputAtMs, parada)
+  assert.equal(semSaida(session, NOW), true)
+})
+
+test('worker PTY sem structuredHostOwned continua usando lastOutputAt do worktree', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      { dispatchId: 'ctx_pty', taskId: 'task-pty', state: 'working', workspace: 'wt-pty', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-pty',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        status: 'working',
+        lastOutputAt: NOW - 250_000,
+        agents: [{ state: 'working', agentType: 'opencode', stateStartedAt: NOW - 250_000 }]
+      }
+    ],
+    workerShows: {}
+  })
+  const worker = snap.bots[0].activeWorkers[0]
+  assert.equal(worker.kind, 'worker')
+  assert.equal(worker.lastOutputAtMs, NOW - 250_000)
+  assert.equal(semSaida(worker, NOW), true)
+})
+
 test('deriveStage para Team lead com PR e título de release', () => {
   const status = 'waiting' as const
   const stage = deriveStage(

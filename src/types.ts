@@ -351,6 +351,10 @@ export interface RawWorktreeAgent {
   toolInput?: string | null
   stateStartedAt?: number | null
   startedAt?: number | null
+  /** Última atividade do agente estruturado (`updatedAt` em `worktree ps`). */
+  updatedAt?: number | null
+  /** `true` quando o agente roda num host estruturado (não é só um PTY bash). */
+  structuredHostOwned?: boolean
   interrupted?: boolean
   mainAgent?: { state?: string; outcome?: string } | null
   taskTitle?: string | null

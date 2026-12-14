@@ -30,6 +30,7 @@ import type {
   BotNode,
   BotFsRecord,
   BuildInput,
+  ExecutionKind,
   FlowEdge,
   FlowStage,
   FlowSummary,
@@ -522,7 +523,7 @@ function buildLiveSessions(
       state: attention.permissionBlocked ? 'waiting' : 'working',
       startedAtMs: chat?.lastActivityAt ?? tree.lastActivityAt ?? 0,
       kind: 'session',
-      ...executionRichness(workingAgent, tree),
+      ...executionRichness(workingAgent, tree, 'session', chat?.lastActivityAt),
       ...attention,
       ...(attentionSignal.kind !== 'ok' ? { attentionKind: attentionSignal.kind } : {}),
       ...(attentionSignal.summary ? { failureSummary: attentionSignal.summary } : {}),
@@ -578,9 +579,21 @@ function attentionFor(
   return result
 }
 
+function latestTimestamp(...values: Array<number | null | undefined>): number | undefined {
+  let latest: number | undefined
+  for (const value of values) {
+    if (value != null && Number.isFinite(value) && (latest == null || value > latest)) {
+      latest = value
+    }
+  }
+  return latest
+}
+
 function executionRichness(
   agent: RawWorktreeAgent | undefined,
-  worktree: RawWorktree | undefined
+  worktree: RawWorktree | undefined,
+  kind: ExecutionKind = 'worker',
+  chatActivityAt?: number | null
 ): Pick<
   WorkerExecution,
   'toolName' | 'toolInput' | 'lastMessage' | 'stateStartedAtMs' | 'lastOutputAtMs' | 'children'
@@ -594,7 +607,12 @@ function executionRichness(
   if (agent?.lastAssistantMessage) result.lastMessage = short(agent.lastAssistantMessage, 160)
   const stateStarted = agent?.stateStartedAt ?? agent?.startedAt
   if (stateStarted != null) result.stateStartedAtMs = stateStarted
-  if (worktree?.lastOutputAt != null) result.lastOutputAtMs = worktree.lastOutputAt
+  const structured = kind === 'session' || agent?.structuredHostOwned === true
+  const agentActivity = latestTimestamp(agent?.updatedAt, stateStarted)
+  const lastOutputAtMs = structured
+    ? latestTimestamp(agentActivity, kind === 'session' ? chatActivityAt : undefined)
+    : latestTimestamp(worktree?.lastOutputAt, agentActivity)
+  if (lastOutputAtMs != null) result.lastOutputAtMs = lastOutputAtMs
   const children = childrenFor(agent)
   if (children) result.children = children
   return result
@@ -679,7 +697,7 @@ function buildWorkerExecutions(
       startedAtMs: raw.startedAt ?? 0,
       kind: 'worker',
       ...(progress ? { progressHint: short(progress, 200) } : {}),
-      ...executionRichness(worktreeAgent, worktree),
+      ...executionRichness(worktreeAgent, worktree, 'worker'),
       ...attention,
       ...(attentionSignal.kind !== 'ok' ? { attentionKind: attentionSignal.kind } : {}),
       ...(attentionSignal.summary ? { failureSummary: attentionSignal.summary } : {}),
