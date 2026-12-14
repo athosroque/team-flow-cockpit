@@ -1653,7 +1653,7 @@ test('worktreePs mantém worktreeScope remote quando dedupeBy retém registro re
     cb(null, '{"ok":true,"result":{}}', '')
   }) as unknown as typeof execFile
   const bridge = createBridge({
-    platform: 'win32',
+    platform: 'linux',
     command: 'orca',
     execFile: exec,
     targetEnvironment: TARGET,
