@@ -1016,6 +1016,31 @@ function latestOpenChat(chats: RawBotChat[]): RawBotChat | undefined {
   )
 }
 
+/**
+ * Chat da sessão em execução: prioriza o chat aberto cujo id de sessão corresponde ao
+ * `orcaSessionId` do agente do worktree; sem correspondência, cai no chat aberto mais recente.
+ */
+function chatForWorktreeAgent(
+  chats: RawBotChat[],
+  workingAgent: RawWorktreeAgent | undefined
+): RawBotChat | undefined {
+  const latest = latestOpenChat(chats)
+  if (!workingAgent) return latest
+  const agentSessionIds = new Set(
+    sessionIdsFromFields(workingAgent as unknown as Record<string, unknown>)
+  )
+  if (agentSessionIds.size === 0) return latest
+  const matching = chats.filter(
+    (chat) =>
+      !chat.closed &&
+      sessionIdsFromChat(chat).some((sessionId) => agentSessionIds.has(sessionId))
+  )
+  if (matching.length === 0) return latest
+  return matching.reduce((latestMatch, chat) =>
+    (chat.lastActivityAt ?? 0) >= (latestMatch.lastActivityAt ?? 0) ? chat : latestMatch
+  )
+}
+
 /** Fonte de modelo opcional em metadados de sessão/transcript do agente do worktree. */
 function worktreeAgentModelSource(agent: RawWorktreeAgent | undefined): string | null {
   if (!agent) return null
@@ -1094,8 +1119,8 @@ function buildLiveSessions(
     if (alreadyInFlow && !distinctHome) continue
 
     const chats = lookupBotData(input.botChats, bot) ?? []
-    const chat = latestOpenChat(chats)
     const workingAgent = pickWorktreeAgent(tree.agents)
+    const chat = chatForWorktreeAgent(chats, workingAgent)
     const agentSource = sessionAgentSource(input, tree, workingAgent, bot.agent)
     const agent = agentEngine(agentSource ?? undefined)
     const botFallbackLabel =

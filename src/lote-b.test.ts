@@ -1,4 +1,4 @@
-// Testes dedicados do Lote B (P1-6..P1-12, P1-14 e CARD-1..CARD-3).
+// Testes dedicados do Lote B (P1-6..P1-12, P1-14 e CARD-1..CARD-4).
 // Fixtures 100% sintéticas, sem CLI/SSH/rede reais.
 import { assert, test } from 'orca/testing'
 import { execFile } from 'node:child_process'
@@ -1416,4 +1416,108 @@ test('CARD-3: linha secundária dá respiro ao modelo curto e à ferramenta atua
     /\.thread-subline\s+\.thread-model\s*\{[^}]*flex:\s*0 0 auto;[^}]*max-width:\s*62%;/s
   )
   assert.match(css, /\.thread-head-tool\s*\{[^}]*flex:\s*1 1 auto;/s)
+})
+
+// --- CARD-4 -----------------------------------------------------------------------------
+
+test('CARD-4: sessão executa no chat mais antigo e pareia título/chatId/Pedido pelo orcaSessionId do agente', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [botRecord({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-pair',
+        bot: 'Frontend Bot',
+        botHome: true,
+        hostId: 'local',
+        status: 'working',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            orcaSessionId: UUID_A,
+            stateStartedAt: NOW - 300_000
+          }
+        ]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'bot-fe': [
+        {
+          id: UUID_A,
+          title: 'Chat antigo em execução',
+          lastActivityAt: NOW - 240_000,
+          lastAsked: 'Pedido do chat em execução'
+        },
+        {
+          id: UUID_B,
+          title: 'Chat recente paralelo',
+          lastActivityAt: NOW - 5_000,
+          lastAsked: 'Pedido do chat recente'
+        }
+      ]
+    }
+  })
+  const session = snap.bots[0].activeWorkers[0]
+  assert.equal(session?.kind, 'session')
+  assert.equal(session?.chatId, UUID_A)
+  assert.equal(session?.title, 'Chat antigo em execução')
+  assert.equal(session?.prompt, 'Pedido do chat em execução')
+  assert.equal(session?.dispatchId, `session:bot-fe:${UUID_A}`)
+})
+
+test('CARD-4: sem sessão correspondente mantém o chat aberto mais recente como fallback', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [botRecord({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-fallback',
+        bot: 'Frontend Bot',
+        botHome: true,
+        hostId: 'local',
+        status: 'working',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            orcaSessionId: UUID_C,
+            stateStartedAt: NOW - 300_000
+          }
+        ]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'bot-fe': [
+        {
+          id: UUID_A,
+          title: 'Chat aberto antigo',
+          lastActivityAt: NOW - 240_000,
+          lastAsked: 'Pedido antigo'
+        },
+        {
+          id: UUID_B,
+          title: 'Chat aberto mais recente',
+          lastActivityAt: NOW - 5_000,
+          lastAsked: 'Pedido mais recente'
+        }
+      ]
+    }
+  })
+  const session = snap.bots[0].activeWorkers[0]
+  assert.equal(session?.kind, 'session')
+  assert.equal(session?.chatId, UUID_B)
+  assert.equal(session?.title, 'Chat aberto mais recente')
+  assert.equal(session?.prompt, 'Pedido mais recente')
+  assert.equal(session?.dispatchId, `session:bot-fe:${UUID_B}`)
 })
