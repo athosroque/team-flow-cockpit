@@ -299,6 +299,58 @@ export interface FlowSummary {
   activeWorkersSsh: number
 }
 
+export interface SystemMetricsSnapshot {
+  atMs: number
+  worker: {
+    rssBytes: number
+    cpuPercent: number | null
+  }
+  host: {
+    totalMemBytes: number
+    freeMemBytes: number
+    usedMemBytes: number
+    memoryUsagePercent: number
+    cpuPercent: number | null
+    cpuCount: number
+  }
+}
+
+export interface MemoryDiagnosticsParsed {
+  appMemoryBytes: number | null
+  appPrivateMemoryBytes: number | null
+  appCpu: number | null
+  totalMemoryBytes: number | null
+  totalPrivateMemoryBytes: number | null
+  totalCpu: number | null
+  host: MemoryDiagnosticsHost | null
+  worktreesCount: number | null
+  collectedAtMs: number | null
+  collectedAtBrt: string | null
+}
+
+export interface MemoryDiagnosticsHost {
+  totalMemoryBytes: number | null
+  freeMemoryBytes: number | null
+  availableMemoryBytes: number | null
+  usedMemoryBytes: number | null
+  memoryUsagePercent: number | null
+  cpuCoreCount: number | null
+  loadAverage1m: number | null
+}
+
+export interface MemoryDiagnosticsSide extends MemoryDiagnosticsParsed {
+  ok: boolean
+  error?: string
+}
+
+export interface MemoryDiagnosticsResult {
+  measuredAtMs: number
+  measuredAtBrt: string
+  local: MemoryDiagnosticsSide
+  xeon: MemoryDiagnosticsSide
+  xeonEnvironment: string
+}
+
 export interface TelemetrySnapshot {
   generatedAtMs: number
   /** Sobe a cada snapshot diferente; o painel pode usar para pular repinturas. */
@@ -310,6 +362,7 @@ export interface TelemetrySnapshot {
   warnings: string[]
   /** Resumo curto (JSON-safe) da última falha do bridge CLI, quando recente. */
   diagnostics?: string
+  systemMetrics?: SystemMetricsSnapshot
 }
 
 export interface BotFsRecord {

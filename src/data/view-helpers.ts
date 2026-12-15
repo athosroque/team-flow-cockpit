@@ -70,6 +70,52 @@ export function formatBrasiliaDateTime(ms: number | undefined | null): string {
   }
 }
 
+function formatFixedBrtClock(ms: number): string {
+  const d = new Date(ms + BRT_OFFSET_MS)
+  return `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())} BRT`
+}
+
+export function formatBrasiliaClock(ms: number | undefined | null): string {
+  if (ms == null || !Number.isFinite(ms)) return '—'
+  try {
+    const parts = new Intl.DateTimeFormat('pt-BR', {
+      timeZone: BRT_TZ,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23'
+    }).formatToParts(new Date(ms))
+    const get = (type: Intl.DateTimeFormatPartTypes): string =>
+      parts.find((p) => p.type === type)?.value ?? ''
+    const hh = get('hour')
+    const mi = get('minute')
+    const ss = get('second')
+    if (hh && mi && ss) return `${hh}:${mi}:${ss} BRT`
+  } catch {
+    return formatFixedBrtClock(ms)
+  }
+  return formatFixedBrtClock(ms)
+}
+
+export function formatSystemBytes(bytes: number | null | undefined): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return '—'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let value = bytes
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit += 1
+  }
+  if (unit === 0) return `${Math.round(value)} B`
+  const rounded = value >= 100 ? value.toFixed(0) : value.toFixed(1).replace(/\.0$/, '')
+  return `${rounded} ${units[unit]}`
+}
+
+export function formatSystemPercent(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—'
+  return `${Math.round(Math.max(0, Math.min(100, value)))}%`
+}
+
 function formatFixedBrtShort(ms: number): string {
   const d = new Date(ms + BRT_OFFSET_MS)
   return `${pad2(d.getUTCDate())}/${pad2(d.getUTCMonth() + 1)} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())} BRT`

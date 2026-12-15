@@ -1,6 +1,7 @@
 // Contrato painel <-> worker, declarado uma vez. Os painéis (HTML e components) e o worker
 // leem este arquivo; nomes declarados ficam tipados de ponta a ponta.
 import type {
+  MemoryDiagnosticsResult,
   OpenActionResult,
   OpenBotInput,
   OpenWorkspaceInput,
@@ -21,6 +22,7 @@ declare module 'orca' {
     'action:home-back': { input?: OpenBotInput; output: OpenActionResult }
     /** Abre um workspace no Orca (ou devolve comando de fallback quando pareado). */
     'action:open-workspace': { input: OpenWorkspaceInput; output: OpenActionResult }
+    'action:diagnostics-memory': { output: MemoryDiagnosticsResult }
   }
   interface PluginPanelEvents {
     /** Enviado a todo painel aberto quando o snapshot muda. */

@@ -30,6 +30,41 @@ test('environmentArgs: alvo pareado vira --environment; local/vazio não passa n
   assert.deepEqual(environmentArgs(undefined), [])
 })
 
+test('diagnosticsMemory: local sem --environment e Xeon com --environment (nunca --on)', async () => {
+  const calls: string[][] = []
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    calls.push(args)
+    const remote = args.includes('--environment')
+    cb(
+      null,
+      JSON.stringify({
+        ok: true,
+        result: {
+          totalMemory: remote ? 1000 : 2000,
+          collectedAt: Date.UTC(2026, 11, 15, 14, 25, 10)
+        }
+      }),
+      ''
+    )
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET
+  })
+  const [local, xeon] = await Promise.all([
+    bridge.diagnosticsMemory(null),
+    bridge.diagnosticsMemory(TARGET)
+  ])
+  assert.deepEqual(calls[0], ['diagnostics', 'memory', '--json'])
+  assert.deepEqual(calls[1], ['diagnostics', 'memory', '--environment', TARGET, '--json'])
+  assert.equal(calls.some((args) => args.includes('--on')), false)
+  assert.equal(local.totalMemoryBytes, 2000)
+  assert.equal(xeon.totalMemoryBytes, 1000)
+  assert.equal(local.collectedAtBrt, '11:25:10 BRT')
+})
+
 test('os comandos recebem --environment na posição do subcomando', () => {
   const cases: { base: string[]; expected: string[] }[] = [
     { base: ['bot', 'list'], expected: ['bot', 'list', '--environment', TARGET] },

@@ -42,8 +42,11 @@ import {
   classifyWorkerAttention,
   engineLabel,
   formatAgeCompact,
+  formatBrasiliaClock,
   formatBrasiliaDateTime,
   formatBrasiliaFooterStamps,
+  formatSystemBytes,
+  formatSystemPercent,
   formatUtcTimesToBrasilia,
   hostDisplayOfBot,
   hostKindOf,
@@ -67,6 +70,8 @@ import type {
   AvatarSource,
   BotNode,
   ItemTimelineNode,
+  MemoryDiagnosticsResult,
+  MemoryDiagnosticsSide,
   TaskFlowItem,
   TelemetrySnapshot,
   WorkerAttentionKind,
@@ -115,6 +120,9 @@ let selectedItem: number | null = null
 let filtersExpanded = false
 let descriptionExpanded = false
 let refreshing = false
+let sysPopoverOpen = false
+let sysMeasureResult: MemoryDiagnosticsResult | null = null
+let sysMeasuring = false
 let customBotOrder: string[] = loadSavedBotOrder()
 let draggingBotId: string | null = null
 let dragArmState: BotDragArmState = emptyBotDragArmState()
@@ -384,6 +392,84 @@ function homeFallbackBot(snap: TelemetrySnapshot): BotNode | undefined {
   )
 }
 
+function formatCpuNumber(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—'
+  return value.toFixed(2).replace('.', ',')
+}
+
+function formatLoadAverage(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—'
+  return value.toFixed(2).replace('.', ',')
+}
+
+function systemMetricsTitle(snap: TelemetrySnapshot): string {
+  const metrics = snap.systemMetrics
+  if (!metrics) return 'Sistema — aguardando primeira leitura'
+  const { host, worker, atMs } = metrics
+  return [
+    `Host Windows: RAM ${formatSystemBytes(host.usedMemBytes)} / ${formatSystemBytes(host.totalMemBytes)} (${formatSystemPercent(host.memoryUsagePercent)})`,
+    `CPU host: ${formatSystemPercent(host.cpuPercent)} (${host.cpuCount} núcleos)`,
+    `Worker Orca: RSS ${formatSystemBytes(worker.rssBytes)} · CPU ${formatSystemPercent(worker.cpuPercent)}`,
+    `Leitura: ${formatBrasiliaClock(atMs)}`
+  ].join(' · ')
+}
+
+function sysChip(snap: TelemetrySnapshot): string {
+  const metrics = snap.systemMetrics
+  const hasHost = Boolean(metrics && metrics.host.totalMemBytes > 0)
+  const full = hasHost
+    ? `RAM ${formatSystemPercent(metrics?.host.memoryUsagePercent)}`
+    : 'Sys'
+  const compact = hasHost ? formatSystemPercent(metrics?.host.memoryUsagePercent) : 'Sys'
+  return `<button class="fbtn sys-chip${sysPopoverOpen ? ' is-open' : ''}" data-toggle-sys="1" aria-expanded="${sysPopoverOpen ? 'true' : 'false'}" aria-controls="tac-sys-popover" title="${esc(systemMetricsTitle(snap))}"><span class="sys-chip-full">${esc(full)}</span><span class="sys-chip-short">${esc(compact)}</span></button>`
+}
+
+function sysMeasureResultHtml(): string {
+  if (!sysMeasureResult) return ''
+  const result = sysMeasureResult
+  const localLine = result.local.ok
+    ? `Orca local: RAM ${formatSystemBytes(result.local.totalMemoryBytes)} · CPU ${formatCpuNumber(result.local.totalCpu)}${result.local.collectedAtBrt ? ` · ${result.local.collectedAtBrt}` : ''}`
+    : result.local.error ?? 'Orca local indisponível'
+  const xeonHost = result.xeon.host
+  const xeonRam =
+    xeonHost && xeonHost.totalMemoryBytes != null
+      ? `${formatSystemBytes(xeonHost.usedMemoryBytes)} / ${formatSystemBytes(xeonHost.totalMemoryBytes)} (${formatSystemPercent(xeonHost.memoryUsagePercent)})`
+      : formatSystemBytes(result.xeon.totalMemoryBytes)
+  const xeonLine = result.xeon.ok
+    ? `Xeon: RAM ${xeonRam} · load 1m ${formatLoadAverage(xeonHost?.loadAverage1m)}${result.xeon.collectedAtBrt ? ` · ${result.xeon.collectedAtBrt}` : ''}`
+    : result.xeon.error ?? 'Xeon indisponível'
+  return `<div class="sys-result" data-sys-result="1">
+      <div class="sys-result-head">Medição sob demanda · <span class="sys-result-at">${esc(result.measuredAtBrt)}</span></div>
+      <div class="sys-result-line${result.local.ok ? '' : ' is-offline'}" data-sys-local="1">${esc(localLine)}</div>
+      <div class="sys-result-line${result.xeon.ok ? '' : ' is-offline'}" data-sys-xeon="1">${esc(xeonLine)}</div>
+    </div>`
+}
+
+function sysPopoverHtml(snap: TelemetrySnapshot): string {
+  const metrics = snap.systemMetrics
+  const lastReading = metrics ? formatBrasiliaClock(metrics.atMs) : '—'
+  const pluginLine = metrics
+    ? `RSS ${formatSystemBytes(metrics.worker.rssBytes)} · CPU ${formatSystemPercent(metrics.worker.cpuPercent)}`
+    : 'Sem leitura ainda'
+  const hostLine = metrics
+    ? `RAM ${formatSystemBytes(metrics.host.usedMemBytes)} / ${formatSystemBytes(metrics.host.totalMemBytes)} (${formatSystemPercent(metrics.host.memoryUsagePercent)}) · CPU ${formatSystemPercent(metrics.host.cpuPercent)} (${metrics.host.cpuCount} núcleos)`
+    : 'Sem leitura ainda'
+  return `
+    <div class="sys-popover" id="tac-sys-popover" data-sys-popover="1" role="region" aria-label="Sistema: plugin e host">
+      <div class="sys-popover-head">
+        <span class="sys-popover-title">Plugin + Host Windows</span>
+        <span class="sys-popover-at">Última leitura ${esc(lastReading)}</span>
+      </div>
+      <div class="sys-meter"><span class="sys-meter-label">Plugin</span><span class="sys-meter-value">${esc(pluginLine)}</span></div>
+      <div class="sys-meter"><span class="sys-meter-label">Host Windows</span><span class="sys-meter-value">${esc(hostLine)}</span></div>
+      <div class="sys-measure-row">
+        <button class="fbtn sys-measure" data-measure-mem="1" ${sysMeasuring ? 'disabled' : ''}>${sysMeasuring ? 'Medindo…' : 'Medir Orca & Xeon'}</button>
+        <span class="sys-measure-hint">${sysMeasuring ? 'Consultando Orca local e Xeon…' : 'Sob demanda, fora do polling'}</span>
+      </div>
+      ${sysMeasureResultHtml()}
+    </div>`
+}
+
 function topBar(snap: TelemetrySnapshot): string {
   const scopedBots = botsInScope(applyBotOrder(snap.bots, customBotOrder))
   const total = scopedBots.length
@@ -430,9 +516,11 @@ function topBar(snap: TelemetrySnapshot): string {
         <div class="tac-actions">
           <button class="fbtn home-back" data-home-bots="1"${homeBotAttrs} title="Voltar para a Home/Bots do Orca">🏠 Bots</button>
           <button class="fbtn filters-toggle${activeFilterCount > 0 ? ' has-filters' : ''}" data-toggle-filters="1" aria-expanded="${filtersExpanded ? 'true' : 'false'}" aria-controls="tac-filters" title="${esc(filtersTitle)}">⚙ Filtros${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''} ${filtersExpanded ? '▴' : '▾'}</button>
+          ${sysChip(snap)}
           <button class="fbtn refresh ${refreshing ? 'spinning' : ''}" data-refresh="1" title="Atualizar agora" aria-label="Atualizar agora" ${refreshing ? 'disabled' : ''}>↻</button>
         </div>
       </div>
+      ${sysPopoverOpen ? sysPopoverHtml(snap) : ''}
       <div class="tac-row tac-row-2${filtersExpanded ? ' open' : ''}" id="tac-filters">
         <div class="tac-group" role="group" aria-label="Filtros de estado">
           <span class="tac-group-label">Estado</span>
@@ -2041,7 +2129,7 @@ root.addEventListener('dragend', () => {
 root.addEventListener('click', (event) => {
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-select-bot],[data-refresh],[data-home-bots],[data-toggle-filters],[data-open-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-dismiss-toast],[data-toggle-thread]'
+    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-select-bot],[data-refresh],[data-home-bots],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-dismiss-toast],[data-toggle-thread]'
   )
   if (!target) return
   if (target.hasAttribute('data-home-bots')) {
@@ -2051,6 +2139,15 @@ root.addEventListener('click', (event) => {
   if (target.hasAttribute('data-toggle-filters')) {
     filtersExpanded = !filtersExpanded
     render()
+    return
+  }
+  if (target.hasAttribute('data-toggle-sys')) {
+    sysPopoverOpen = !sysPopoverOpen
+    render()
+    return
+  }
+  if (target.hasAttribute('data-measure-mem')) {
+    void measureMemory()
     return
   }
   if (target.dataset.toggleThread) {
@@ -2132,6 +2229,50 @@ root.addEventListener('click', (event) => {
     void orca.host.call('shell.openExternal', { url: target.dataset.openExternal }).catch(() => undefined)
   }
 })
+
+function emptyMemorySide(ok: boolean, error?: string): MemoryDiagnosticsSide {
+  return {
+    ok,
+    ...(error ? { error } : {}),
+    appMemoryBytes: null,
+    appPrivateMemoryBytes: null,
+    appCpu: null,
+    totalMemoryBytes: null,
+    totalPrivateMemoryBytes: null,
+    totalCpu: null,
+    host: null,
+    worktreesCount: null,
+    collectedAtMs: null,
+    collectedAtBrt: null
+  }
+}
+
+function fallbackMeasureResult(error: unknown): MemoryDiagnosticsResult {
+  const atMs = Date.now()
+  const message = error instanceof Error ? error.message : String(error)
+  const reason = `Falha ao medir: ${message.replace(/\s+/g, ' ').trim().slice(0, 70)}`
+  return {
+    measuredAtMs: atMs,
+    measuredAtBrt: formatBrasiliaClock(atMs),
+    local: emptyMemorySide(false, reason),
+    xeon: emptyMemorySide(false, 'Xeon indisponível'),
+    xeonEnvironment: ''
+  }
+}
+
+async function measureMemory(): Promise<void> {
+  if (sysMeasuring) return
+  sysMeasuring = true
+  render()
+  try {
+    sysMeasureResult = await orca.plugin.request('action:diagnostics-memory')
+  } catch (error) {
+    sysMeasureResult = fallbackMeasureResult(error)
+  } finally {
+    sysMeasuring = false
+    render()
+  }
+}
 
 async function manualRefresh(): Promise<void> {
   if (refreshing) return

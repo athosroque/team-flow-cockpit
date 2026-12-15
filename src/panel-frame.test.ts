@@ -2,8 +2,11 @@ import { assert, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
+  formatBrasiliaClock,
   formatBrasiliaFooterStamps,
   formatBrasiliaShortDateTime,
+  formatSystemBytes,
+  formatSystemPercent,
   hostDisplayOfBot,
   isRedundantWorkspaceBranch,
   titlesEquivalentForUi
@@ -893,4 +896,160 @@ test('Modelo Home: sessão opencode sem modelo cai em fallback neutro e worker c
   assert.ok(frame.includes("worker.kind === 'session' || worker.dispatchId.startsWith('session:')"))
   const attentionBlock = frame.slice(frame.indexOf('function botHasModelAttention'), frame.indexOf('type BotCardTone'))
   assert.ok(attentionBlock.includes("worker.agent === 'opencode' && worker.modelStatus === 'unspecified' && !isHomeSession(worker)"))
+})
+
+test('Micro-chip CPU/RAM: .tac-chips permanece idêntico com os 5 chips originais e micro-chip fica em .tac-actions', () => {
+  const chipsStart = frame.indexOf('<div class="tac-chips"')
+  const chipsEnd = frame.indexOf('</div>', chipsStart)
+  const chipsBlock = frame.slice(chipsStart, chipsEnd)
+  const chipKeys = [...chipsBlock.matchAll(/chip\('([^']+)'/g)].map((match) => match[1])
+  assert.deepEqual(chipKeys, ['needs', 'working', 'waiting', 'local', 'ssh'])
+  assert.equal(chipsBlock.includes('data-toggle-sys'), false)
+  assert.equal(chipsBlock.includes('sys-chip'), false)
+
+  const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
+  const actionsStart = topBlock.indexOf('<div class="tac-actions">')
+  const actionsEnd = topBlock.indexOf('</div>', actionsStart)
+  const actionsBlock = topBlock.slice(actionsStart, actionsEnd)
+  assert.ok(actionsBlock.includes('data-home-bots="1"'))
+  assert.ok(actionsBlock.includes('data-toggle-filters="1"'))
+  assert.ok(actionsBlock.includes('${sysChip(snap)}'))
+  assert.ok(actionsBlock.includes('data-refresh="1"'))
+  assert.ok(actionsBlock.indexOf('${sysChip(snap)}') < actionsBlock.indexOf('data-refresh="1"'))
+
+  const chipBlock = frame.slice(frame.indexOf('function sysChip'), frame.indexOf('function sysMeasureResultHtml'))
+  assert.ok(chipBlock.includes('class="fbtn sys-chip'))
+  assert.ok(chipBlock.includes('data-toggle-sys="1"'))
+  assert.ok(chipBlock.includes('aria-controls="tac-sys-popover"'))
+  assert.ok(chipBlock.includes('formatSystemPercent(metrics?.host.memoryUsagePercent)'))
+  assert.ok(chipBlock.includes(": 'Sys'"))
+  assert.ok(chipBlock.includes('systemMetricsTitle(snap)'))
+})
+
+test('Micro-chip: popover fecha por padrão, alterna no clique e preserva aberto/resultado entre re-renders', () => {
+  assert.equal((frame.match(/sysPopoverOpen = false/g) ?? []).length, 1)
+  assert.equal((frame.match(/sysMeasureResult(?::[^=\n]+)? = null/g) ?? []).length, 1)
+  assert.ok(frame.includes('let sysPopoverOpen = false'))
+  assert.ok(frame.includes('let sysMeasureResult: MemoryDiagnosticsResult | null = null'))
+  const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
+  assert.ok(topBlock.includes("${sysPopoverOpen ? sysPopoverHtml(snap) : ''}"))
+
+  const popoverBlock = frame.slice(frame.indexOf('function sysPopoverHtml'), frame.indexOf('function topBar'))
+  assert.ok(popoverBlock.includes('class="sys-popover"'))
+  assert.ok(popoverBlock.includes('data-sys-popover="1"'))
+  assert.ok(popoverBlock.includes('Plugin + Host Windows'))
+  assert.ok(popoverBlock.includes('Host Windows'))
+  assert.ok(popoverBlock.includes('formatBrasiliaClock(metrics.atMs)'))
+  assert.ok(popoverBlock.includes('formatSystemBytes(metrics.worker.rssBytes)'))
+  assert.ok(popoverBlock.includes('metrics.worker.cpuPercent'))
+  assert.ok(popoverBlock.includes('metrics.host.cpuPercent'))
+  assert.ok(popoverBlock.includes('metrics.host.memoryUsagePercent'))
+  assert.ok(popoverBlock.includes('sysMeasureResultHtml()'))
+
+  const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"))
+  assert.ok(clickBlock.includes('[data-toggle-sys]'))
+  assert.ok(clickBlock.includes('[data-measure-mem]'))
+  assert.ok(clickBlock.includes('sysPopoverOpen = !sysPopoverOpen'))
+  assert.ok(clickBlock.includes('render()'))
+  const snapshotHandler = frame.slice(frame.indexOf("orca.plugin.on('snapshot'"))
+  assert.ok(snapshotHandler.includes('snapshot = payload'))
+  assert.ok(snapshotHandler.includes('render()'))
+  assert.equal(snapshotHandler.includes('sysPopoverOpen ='), false)
+  assert.equal(snapshotHandler.includes('sysMeasureResult ='), false)
+})
+
+test('Medir Orca & Xeon: dispara action:diagnostics-memory, mostra Medindo…/disabled e resultado com BRT', () => {
+  const popoverBlock = frame.slice(frame.indexOf('function sysPopoverHtml'), frame.indexOf('function topBar'))
+  assert.ok(popoverBlock.includes('data-measure-mem="1"'))
+  assert.ok(popoverBlock.includes("'Medindo…'"))
+  assert.ok(popoverBlock.includes("'Medir Orca & Xeon'"))
+  assert.ok(popoverBlock.includes('disabled'))
+
+  const measureBlock = frame.slice(
+    frame.indexOf('async function measureMemory'),
+    frame.indexOf('async function manualRefresh')
+  )
+  assert.ok(measureBlock.includes("orca.plugin.request('action:diagnostics-memory')"))
+  assert.ok(measureBlock.includes('sysMeasuring = true'))
+  assert.ok(measureBlock.includes('sysMeasuring = false'))
+  assert.ok(measureBlock.includes('sysMeasureResult = fallbackMeasureResult(error)'))
+  assert.ok(frame.includes('function fallbackMeasureResult'))
+  assert.ok(frame.includes("xeon: emptyMemorySide(false, 'Xeon indisponível')"))
+
+  const resultBlock = frame.slice(
+    frame.indexOf('function sysMeasureResultHtml'),
+    frame.indexOf('function sysPopoverHtml')
+  )
+  assert.ok(resultBlock.includes('Orca local: RAM'))
+  assert.ok(resultBlock.includes('Xeon:'))
+  assert.ok(resultBlock.includes('load 1m'))
+  assert.ok(resultBlock.includes('Xeon indisponível'))
+  assert.ok(resultBlock.includes('measuredAtBrt'))
+  assert.ok(resultBlock.includes('data-sys-local="1"'))
+  assert.ok(resultBlock.includes('data-sys-xeon="1"'))
+  assert.ok(resultBlock.includes('is-offline'))
+
+  const protocol = readFileSync(resolve(import.meta.dirname, 'protocol.ts'), 'utf8')
+  assert.ok(protocol.includes("'action:diagnostics-memory'"))
+})
+
+test('Micro-chip: title em BRT detalha RAM/CPU do host e RSS/CPU do worker', () => {
+  const titleBlock = frame.slice(frame.indexOf('function systemMetricsTitle'), frame.indexOf('function sysChip'))
+  assert.ok(titleBlock.includes('Host Windows: RAM'))
+  assert.ok(titleBlock.includes('CPU host:'))
+  assert.ok(titleBlock.includes('Worker Orca: RSS'))
+  assert.ok(titleBlock.includes('formatBrasiliaClock(atMs)'))
+  assert.ok(titleBlock.includes('formatSystemPercent(host.cpuPercent)'))
+  assert.ok(titleBlock.includes('formatSystemBytes(worker.rssBytes)'))
+  assert.ok(titleBlock.includes('formatSystemPercent(worker.cpuPercent)'))
+  assert.ok(frame.includes('snap.systemMetrics'))
+})
+
+test('CSS do micro-chip/popover cobre popover contido em <=440px e compacta o label', () => {
+  assert.match(css, /\.fbtn\.sys-chip\s*\{[^}]*color:\s*var\(--tf-muted\);/s)
+  assert.match(css, /\.sys-chip-short\s*\{\s*display:\s*none;\s*\}/s)
+  assert.match(
+    css,
+    /\.sys-popover\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere;/s
+  )
+  assert.match(
+    css,
+    /\.sys-result-line\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/s
+  )
+  for (const prefix of ['@media', '@container cockpit']) {
+    const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    assert.match(
+      css,
+      new RegExp(
+        `${escaped}\\s*\\(max-width:\\s*440px\\)\\s*\\{[\\s\\S]*?\\.fbtn\\.sys-chip\\s*\\{[^}]*padding:\\s*3px 6px;[^}]*font-size:\\s*10px;`,
+        's'
+      )
+    )
+    assert.match(
+      css,
+      new RegExp(
+        `${escaped}\\s*\\(max-width:\\s*440px\\)\\s*\\{[\\s\\S]*?\\.sys-chip-full\\s*\\{\\s*display:\\s*none;\\s*\\}[\\s\\S]*?\\.sys-chip-short\\s*\\{\\s*display:\\s*inline;`,
+        's'
+      )
+    )
+    assert.match(
+      css,
+      new RegExp(
+        `${escaped}\\s*\\(max-width:\\s*440px\\)\\s*\\{[\\s\\S]*?\\.sys-popover\\s*\\{[^}]*padding:\\s*7px 8px;`,
+        's'
+      )
+    )
+  }
+})
+
+test('helpers BRT e formatação de sistema: relógio GMT-3, bytes e percentual', () => {
+  assert.equal(formatBrasiliaClock(Date.UTC(2026, 11, 15, 14, 25, 10)), '11:25:10 BRT')
+  assert.equal(formatBrasiliaClock(null), '—')
+  assert.equal(formatSystemBytes(0), '0 B')
+  assert.equal(formatSystemBytes(1024), '1 KB')
+  assert.equal(formatSystemBytes(1536), '1.5 KB')
+  assert.equal(formatSystemBytes(16 * 1024 ** 3), '16 GB')
+  assert.equal(formatSystemBytes(null), '—')
+  assert.equal(formatSystemPercent(52.5), '53%')
+  assert.equal(formatSystemPercent(null), '—')
 })

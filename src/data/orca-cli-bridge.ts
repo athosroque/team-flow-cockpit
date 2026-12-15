@@ -8,7 +8,15 @@
 import { execFile, type ExecFileOptions } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import * as path from 'node:path'
-import type { RawBotChat, RawItem, RawWorker, RawWorktree, WorkerShowInfo } from '../types'
+import { parseDiagnosticsMemory } from './system-metrics'
+import type {
+  MemoryDiagnosticsParsed,
+  RawBotChat,
+  RawItem,
+  RawWorker,
+  RawWorktree,
+  WorkerShowInfo
+} from '../types'
 
 const DEFAULT_TIMEOUT_MS = 8000
 /** Chamadas remotas (Tailscale) ganham margem maior: o túnel oscila e o spawn é lento. */
@@ -1025,7 +1033,7 @@ export class OrcaCliBridge {
     })
   }
 
-  private exec(args: string[]): Promise<unknown> {
+  private exec(args: string[], options: { silent?: boolean } = {}): Promise<unknown> {
     const remote = args.includes('--environment')
     let invocations: Invocation[]
     try {
@@ -1034,7 +1042,7 @@ export class OrcaCliBridge {
         remote ? this.remoteTimeoutMs : this.timeoutMs
       )
     } catch (error) {
-      this.noteFailure(this.commandLabel(this.command), error)
+      if (!options.silent) this.noteFailure(this.commandLabel(this.command), error)
       return Promise.reject(error instanceof Error ? error : new Error(String(error)))
     }
 
@@ -1048,7 +1056,7 @@ export class OrcaCliBridge {
         if (!noNote && (spawnFallback || executionFallback) && index + 1 < invocations.length) {
           return attempt(index + 1)
         }
-        if (!noNote) {
+        if (!noNote && !options.silent) {
           this.noteFailure(invocation.label, error, (error as { stderr?: string })?.stderr)
         }
         throw error instanceof Error ? error : new Error(String(error))
@@ -1056,6 +1064,14 @@ export class OrcaCliBridge {
     }
 
     return attempt(0)
+  }
+
+  async diagnosticsMemory(targetEnvironment?: string | null): Promise<MemoryDiagnosticsParsed> {
+    const target = (targetEnvironment ?? '').trim()
+    const remote = target !== '' && target.toLowerCase() !== 'local'
+    const args = ['diagnostics', 'memory', ...(remote ? ['--environment', target] : [])]
+    const result = await this.exec(args, { silent: true })
+    return parseDiagnosticsMemory(result)
   }
 
   private async cached<T>(

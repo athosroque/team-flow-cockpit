@@ -15,8 +15,15 @@ import {
   type CliScope
 } from './data/orca-cli-bridge'
 import { goHomeBack, openBot, openWorkspace, type OpenHost } from './data/open-actions'
+import {
+  buildMemoryDiagnosticsResult,
+  createSystemMetricsCollector,
+  memoryDiagnosticsFailureSide,
+  memoryDiagnosticsSide
+} from './data/system-metrics'
 import type {
   BotMeta,
+  MemoryDiagnosticsSide,
   RawBotChat,
   RawItem,
   RawWorker,
@@ -35,6 +42,7 @@ const DEFAULT_REFRESH_SECONDS = 15
 const DEFAULT_TARGET_ENVIRONMENT = 'homelab-backend-tailscale'
 
 const bridge = createBridge()
+const systemMetrics = createSystemMetricsCollector()
 
 let cached: TelemetrySnapshot | null = null
 let revision = 0
@@ -351,6 +359,7 @@ async function gather(
   })
   const diagnostics = bridge.diagnostics()
   if (diagnostics) snapshot.diagnostics = diagnostics
+  snapshot.systemMetrics = systemMetrics.sample(Date.now())
   return snapshot
 }
 
@@ -484,6 +493,33 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('action:open-bot', async (input) => openBot(host, input, log))
   orca.panels.handle('action:home-back', async (input) => goHomeBack(host, input, log))
   orca.panels.handle('action:open-workspace', async (input) => openWorkspace(host, input, log))
+  orca.panels.handle('action:diagnostics-memory', async () => {
+    const settings = await readSettings(orca)
+    const measuredAtMs = Date.now()
+    const configuredTarget = settings.targetEnvironment.trim()
+    const xeonEnvironment =
+      configuredTarget && configuredTarget.toLowerCase() !== 'local'
+        ? configuredTarget
+        : DEFAULT_TARGET_ENVIRONMENT
+    const [localOutcome, xeonOutcome] = await Promise.allSettled([
+      bridge.diagnosticsMemory(null),
+      bridge.diagnosticsMemory(xeonEnvironment)
+    ])
+    const local: MemoryDiagnosticsSide =
+      localOutcome.status === 'fulfilled'
+        ? memoryDiagnosticsSide(localOutcome.value)
+        : memoryDiagnosticsFailureSide(localOutcome.reason, 'Orca local')
+    const xeon: MemoryDiagnosticsSide =
+      xeonOutcome.status === 'fulfilled'
+        ? memoryDiagnosticsSide(xeonOutcome.value)
+        : memoryDiagnosticsFailureSide(xeonOutcome.reason, 'Xeon')
+    return buildMemoryDiagnosticsResult({
+      local,
+      xeon,
+      xeonEnvironment,
+      measuredAtMs
+    })
+  })
 
   orca.commands.register('team-flow.refresh', async () => {
     const snapshot = await refresh(orca, true)
