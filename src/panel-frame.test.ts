@@ -176,6 +176,67 @@ test('elementos truncados da Esteira, cards de bot e Drawer expõem title comple
   assert.ok(frame.includes('drawer.addEventListener(\'error\', handleImageError, true)'))
 })
 
+test('abertura com sucesso não exibe balão "Abrindo workspace no Orca…" nem toast com Fechar', () => {
+  assert.equal(frame.includes('Abrindo workspace no Orca'), false)
+  assert.equal(frame.includes('Abrindo bot no Orca'), false)
+  const openBotStart = frame.indexOf('async function runOpenBot')
+  const openBotEnd = frame.indexOf('async function runOpenWorkspace')
+  const openBotBlock = frame.slice(openBotStart, openBotEnd)
+  assert.ok(openBotBlock.includes('if (!result.ok)'))
+  assert.ok(openBotBlock.includes("openFailureFeedback('bot', result)"))
+  assert.ok(openBotBlock.includes('finally'))
+  assert.ok(openBotBlock.includes('setControlOpening(target, false)'))
+
+  const openWsStart = frame.indexOf('async function runOpenWorkspace')
+  const openWsEnd = frame.indexOf('/** Fallback síncrono de cópia')
+  const openWsBlock = frame.slice(openWsStart, openWsEnd)
+  assert.ok(openWsBlock.includes('if (!result.ok)'))
+  assert.ok(openWsBlock.includes("openFailureFeedback('workspace', result)"))
+  assert.ok(!/if\s*\(result\.ok\)\s*showToast/.test(openWsBlock))
+  assert.ok(!/if\s*\(result\.ok\)\s*showToast/.test(openBotBlock))
+  assert.ok(openWsBlock.includes('finally'))
+  assert.ok(openWsBlock.includes('setControlOpening(target, false)'))
+})
+
+test('chamada assíncrona usa feedback discreto no próprio controle sem popover', () => {
+  const helperStart = frame.indexOf('function setControlOpening')
+  const helperEnd = frame.indexOf('async function runOpenBot')
+  const helperBlock = frame.slice(helperStart, helperEnd)
+  assert.ok(helperBlock.includes("control.classList.add('is-opening')"))
+  assert.ok(helperBlock.includes("control.textContent = 'Abrindo…'"))
+  assert.ok(helperBlock.includes('aria-busy'))
+  assert.ok(frame.includes('setControlOpening(target, true)'))
+  assert.ok(css.includes('.mini-btn.is-opening'))
+})
+
+test('falha na abertura exibe toast claro com mensagem e fallback', () => {
+  const openBotStart = frame.indexOf('async function runOpenBot')
+  const openWsStart = frame.indexOf('async function runOpenWorkspace')
+  const openWsEnd = frame.indexOf('/** Fallback síncrono de cópia')
+  const openBotBlock = frame.slice(openBotStart, openWsStart)
+  const openWsBlock = frame.slice(openWsStart, openWsEnd)
+  assert.ok(openBotBlock.includes("showToast(feedback.message, feedback.command)"))
+  assert.ok(openBotBlock.includes("showToast(openErrorFeedback('bot', error).message)"))
+  assert.ok(openWsBlock.includes("showToast(feedback.message, feedback.command)"))
+  assert.ok(openWsBlock.includes("showToast(openErrorFeedback('workspace', error).message)"))
+  assert.ok(frame.includes("showToast('Este item não tem workspace vinculado para abrir.')"))
+  assert.ok(frame.includes('data-dismiss-toast="1">Fechar'))
+})
+
+test('painel components não mantém card "Ação" após abertura com sucesso', () => {
+  const panel = readFileSync(resolve(import.meta.dirname, 'panel.tsx'), 'utf8')
+  assert.equal(panel.includes('Abrindo workspace no Orca'), false)
+  assert.equal(panel.includes('Abrindo ${bot.name} no Orca'), false)
+  assert.ok(panel.includes("set(actionFeedback, result.ok ? null : openFailureFeedback('workspace', result))"))
+  assert.ok(panel.includes("set(actionFeedback, result.ok ? null : openFailureFeedback('bot', result))"))
+  assert.ok(panel.includes("set(actionFeedback, openErrorFeedback('workspace', cause))"))
+  assert.ok(panel.includes("set(actionFeedback, openErrorFeedback('bot', cause))"))
+  assert.ok(panel.includes("const openingAction = atom<string | null>('tf-opening-action', null)"))
+  assert.ok(panel.includes("disabled={opening === openWorkspaceKey(workspaceTarget.workspaceId)}"))
+  assert.ok(panel.includes("disabled={opening === openBotKey(bot.id, liveSession?.chatId ?? null)}"))
+  assert.ok(panel.includes("'Abrindo…'"))
+})
+
 test('hostDisplayOfBot preserva SSH no bot quando bot.hostKind é ssh mesmo com activeWorkers[0] Local', () => {
   const localWorker: WorkerExecution = {
     dispatchId: 'ctx_nb',

@@ -14,6 +14,10 @@ import {
   type BotStateFilter
 } from './data/bot-view'
 import {
+  openErrorFeedback,
+  openFailureFeedback
+} from './data/open-feedback'
+import {
   ageBand,
   classifyWorkerAttention,
   engineLabel,
@@ -1312,9 +1316,30 @@ function showToast(message: string, fallbackCommand?: string): void {
   toastTimer = setTimeout(hideToast, 12000)
 }
 
+/** Feedback transitório no próprio botão, sem popover sobreposto. */
+function setControlOpening(control: HTMLElement, opening: boolean): void {
+  if (opening) {
+    if (control.dataset.opening === '1') return
+    control.dataset.opening = '1'
+    control.dataset.idleLabel = control.textContent ?? ''
+    control.setAttribute('aria-busy', 'true')
+    control.classList.add('is-opening')
+    if ('disabled' in control) (control as HTMLButtonElement).disabled = true
+    control.textContent = 'Abrindo…'
+    return
+  }
+  if (control.dataset.opening !== '1') return
+  control.dataset.opening = ''
+  control.removeAttribute('aria-busy')
+  control.classList.remove('is-opening')
+  if ('disabled' in control) (control as HTMLButtonElement).disabled = false
+  if (control.dataset.idleLabel !== undefined) control.textContent = control.dataset.idleLabel
+}
+
 async function runOpenBot(target: HTMLElement): Promise<void> {
   const botId = target.dataset.openBot ?? ''
-  if (!botId) return
+  if (!botId || target.dataset.opening === '1') return
+  setControlOpening(target, true)
   try {
     const result = await orca.plugin.request('action:open-bot', {
       botId,
@@ -1323,10 +1348,14 @@ async function runOpenBot(target: HTMLElement): Promise<void> {
       chatId: target.dataset.chatId ?? null,
       hostId: target.dataset.hostId ?? null
     })
-    if (result.ok) showToast('Abrindo bot no Orca…')
-    else showToast(result.message ?? 'Não foi possível abrir o bot aqui.', result.fallbackCommand)
+    if (!result.ok) {
+      const feedback = openFailureFeedback('bot', result)
+      showToast(feedback.message, feedback.command)
+    }
   } catch (error) {
-    showToast(error instanceof Error ? error.message : 'Falha ao abrir o bot.')
+    showToast(openErrorFeedback('bot', error).message)
+  } finally {
+    setControlOpening(target, false)
   }
 }
 
@@ -1336,16 +1365,22 @@ async function runOpenWorkspace(target: HTMLElement): Promise<void> {
     showToast('Este item não tem workspace vinculado para abrir.')
     return
   }
+  if (target.dataset.opening === '1') return
+  setControlOpening(target, true)
   try {
     const result = await orca.plugin.request('action:open-workspace', {
       workspaceId,
       branch: target.dataset.workspaceBranch || null,
       hostId: target.dataset.workspaceHost || null
     })
-    if (result.ok) showToast('Abrindo workspace no Orca…')
-    else showToast(result.message ?? 'Não foi possível abrir o workspace aqui.', result.fallbackCommand)
+    if (!result.ok) {
+      const feedback = openFailureFeedback('workspace', result)
+      showToast(feedback.message, feedback.command)
+    }
   } catch (error) {
-    showToast(error instanceof Error ? error.message : 'Falha ao abrir o workspace.')
+    showToast(openErrorFeedback('workspace', error).message)
+  } finally {
+    setControlOpening(target, false)
   }
 }
 

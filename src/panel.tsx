@@ -37,6 +37,10 @@ import {
   type BotStateFilter
 } from './data/bot-view'
 import {
+  openErrorFeedback,
+  openFailureFeedback
+} from './data/open-feedback'
+import {
   classifyWorkerAttention,
   formatBrasiliaDateTime,
   formatUtcTimesToBrasilia,
@@ -96,6 +100,15 @@ const actionFeedback = atom<{ message: string; command?: string } | null>(
   'tf-action-feedback',
   null
 )
+const openingAction = atom<string | null>('tf-opening-action', null)
+
+function openBotKey(botId: string, chatId?: string | null): string {
+  return `bot:${botId}:${chatId ?? ''}`
+}
+
+function openWorkspaceKey(workspaceId: string): string {
+  return `ws:${workspaceId}`
+}
 
 function apply(next: TelemetrySnapshot | null, failure?: string): void {
   set(snapshot, next)
@@ -146,22 +159,23 @@ function toggleItem(itemNumber: number): void {
 
 async function requestOpenBot(bot: BotNode, chatId?: string | null): Promise<void> {
   const session = bot.activeWorkers.find((worker) => worker.kind === 'session')
+  const resolvedChatId = chatId ?? session?.chatId ?? null
+  const key = openBotKey(bot.id, resolvedChatId)
+  if (read(openingAction) === key) return
+  set(openingAction, key)
   try {
     const result = await plugin.request('action:open-bot', {
       botId: bot.id,
       botName: bot.name,
       folder: bot.folder,
-      chatId: chatId ?? session?.chatId ?? null,
+      chatId: resolvedChatId,
       hostId: bot.hostId ?? session?.hostId ?? null
     })
-    set(
-      actionFeedback,
-      result.ok
-        ? { message: `Abrindo ${bot.name} no Orca…` }
-        : { message: result.message ?? 'Não foi possível abrir o bot aqui.', command: result.fallbackCommand }
-    )
+    set(actionFeedback, result.ok ? null : openFailureFeedback('bot', result))
   } catch (cause) {
-    set(actionFeedback, { message: cause instanceof Error ? cause.message : 'Falha ao abrir o bot.' })
+    set(actionFeedback, openErrorFeedback('bot', cause))
+  } finally {
+    if (read(openingAction) === key) set(openingAction, null)
   }
 }
 
@@ -177,20 +191,20 @@ async function requestOpenWorkspace(target: WorkspaceTarget | undefined): Promis
     set(actionFeedback, { message: 'Este item não tem workspace vinculado para abrir.' })
     return
   }
+  const key = openWorkspaceKey(target.workspaceId)
+  if (read(openingAction) === key) return
+  set(openingAction, key)
   try {
     const result = await plugin.request('action:open-workspace', {
       workspaceId: target.workspaceId,
       branch: target.branch ?? null,
       hostId: target.hostId ?? null
     })
-    set(
-      actionFeedback,
-      result.ok
-        ? { message: 'Abrindo workspace no Orca…' }
-        : { message: result.message ?? 'Não foi possível abrir o workspace aqui.', command: result.fallbackCommand }
-    )
+    set(actionFeedback, result.ok ? null : openFailureFeedback('workspace', result))
   } catch (cause) {
-    set(actionFeedback, { message: cause instanceof Error ? cause.message : 'Falha ao abrir o workspace.' })
+    set(actionFeedback, openErrorFeedback('workspace', cause))
+  } finally {
+    if (read(openingAction) === key) set(openingAction, null)
   }
 }
 
@@ -307,6 +321,11 @@ function ItemDetailsCard({
   ownerBot: BotNode | undefined
 }) {
   const workspaceTarget = workspaceTargetFor(item, ownerBot)
+  const opening = read(openingAction)
+  const botOpening = ownerBot ? opening === openBotKey(ownerBot.id, item.chatId ?? null) : false
+  const workspaceOpening = workspaceTarget
+    ? opening === openWorkspaceKey(workspaceTarget.workspaceId)
+    : false
   return (
     <Card
       title={`Item #${item.number} · ${item.title}`}
@@ -450,9 +469,14 @@ function ItemDetailsCard({
               size="xs"
               variant="outline"
               icon="bot"
+              disabled={botOpening}
               onPress={() => void requestOpenBot(ownerBot, item.chatId ?? null)}
             >
-              {item.chatId ? 'Abrir Chat do Item' : 'Abrir Home / Chat'}
+              {botOpening
+                ? 'Abrindo…'
+                : item.chatId
+                  ? 'Abrir Chat do Item'
+                  : 'Abrir Home / Chat'}
             </Button>
           ) : null}
           {workspaceTarget ? (
@@ -460,11 +484,14 @@ function ItemDetailsCard({
               size="xs"
               variant="outline"
               icon="branch"
+              disabled={workspaceOpening}
               onPress={() => void requestOpenWorkspace(workspaceTarget)}
             >
-              {workspaceTarget.label
-                ? `Ir para Workspace (${workspaceTarget.label})`
-                : 'Ir para Workspace'}
+              {workspaceOpening
+                ? 'Abrindo…'
+                : workspaceTarget.label
+                  ? `Ir para Workspace (${workspaceTarget.label})`
+                  : 'Ir para Workspace'}
             </Button>
           ) : null}
         </Row>
@@ -486,6 +513,7 @@ function SnapshotView({ snap }: { snap: TelemetrySnapshot }) {
   const query = read(searchQuery).trim().toLowerCase()
   const isRefreshing = read(refreshing)
   const feedback = read(actionFeedback)
+  const opening = read(openingAction)
 
   const orderedBots = applyBotOrder(snap.bots, loadSavedBotOrder())
   const botById = new Map(orderedBots.map((bot) => [bot.id, bot]))
@@ -797,11 +825,14 @@ function SnapshotView({ snap }: { snap: TelemetrySnapshot }) {
                         size="xs"
                         variant="outline"
                         icon="branch"
+                        disabled={opening === openWorkspaceKey(workspaceTarget.workspaceId)}
                         onPress={() => void requestOpenWorkspace(workspaceTarget)}
                       >
-                        {workspaceTarget.label
-                          ? `Ir para Workspace (${workspaceTarget.label})`
-                          : 'Ir para Workspace'}
+                        {opening === openWorkspaceKey(workspaceTarget.workspaceId)
+                          ? 'Abrindo…'
+                          : workspaceTarget.label
+                            ? `Ir para Workspace (${workspaceTarget.label})`
+                            : 'Ir para Workspace'}
                       </Button>
                     ) : null}
                   </Row>
@@ -861,6 +892,7 @@ function SnapshotView({ snap }: { snap: TelemetrySnapshot }) {
                       size="xs"
                       variant="outline"
                       icon="branch"
+                      disabled={opening === openWorkspaceKey(worker.workspaceId)}
                       onPress={() =>
                         void requestOpenWorkspace({
                           workspaceId: worker.workspaceId as string,
@@ -870,9 +902,11 @@ function SnapshotView({ snap }: { snap: TelemetrySnapshot }) {
                         })
                       }
                     >
-                      {worker.workspaceLabel && worker.workspaceLabel !== '—'
-                        ? `Ir para Workspace (${worker.workspaceLabel})`
-                        : 'Ir para Workspace'}
+                      {opening === openWorkspaceKey(worker.workspaceId)
+                        ? 'Abrindo…'
+                        : worker.workspaceLabel && worker.workspaceLabel !== '—'
+                          ? `Ir para Workspace (${worker.workspaceLabel})`
+                          : 'Ir para Workspace'}
                     </Button>
                   ) : null}
                 </Row>
@@ -1025,9 +1059,12 @@ function SnapshotView({ snap }: { snap: TelemetrySnapshot }) {
                         size="xs"
                         variant="outline"
                         icon="bot"
+                        disabled={opening === openBotKey(bot.id, liveSession?.chatId ?? null)}
                         onPress={() => void requestOpenBot(bot)}
                       >
-                        Abrir Home{liveSession?.chatId ? ' / Chat' : ''}
+                        {opening === openBotKey(bot.id, liveSession?.chatId ?? null)
+                          ? 'Abrindo…'
+                          : `Abrir Home${liveSession?.chatId ? ' / Chat' : ''}`}
                       </Button>
                     </Row>
                   </ListItem>

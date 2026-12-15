@@ -489,6 +489,7 @@ a.pr-pill:hover { filter: brightness(1.08); }
   flex: 0 1 auto;
 }
 .mini-btn:hover { border-color: var(--tf-wait); color: var(--tf-wait-ink); }
+.mini-btn.is-opening { cursor: progress; opacity: .7; }
 .mini-btn.primary {
   background: color-mix(in srgb, var(--tf-wait) 16%, transparent);
   border-color: color-mix(in srgb, var(--tf-wait) 45%, var(--tf-border));
