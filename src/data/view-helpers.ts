@@ -14,6 +14,7 @@ import type {
   WorkerAttentionKind,
   WorkerExecution
 } from '../types'
+import { matchesBotStateFilter, type BotStateFilter } from './bot-view'
 
 export const PR_REF_PATTERN = /^([\w.-]+)\/([\w.-]+)#(\d+)$/
 const PR_URL_NUMBER = /\/(?:pull|issues)\/(\d+)/
@@ -417,11 +418,74 @@ export function shortModelName(label?: string | null): string {
   return clean.slice(slash + 1).trim() || clean
 }
 
-export function workerReadableTitle(
-  worker: Pick<WorkerExecution, 'title' | 'workspaceLabel' | 'worktreeBranch' | 'dispatchId'>
+const DECORATIVE_MARKER = '(?:={2,}|#{1,6}|\\*{2,}|-{2,}|_{2,}|~{2,}|`{3,})'
+const LEADING_DECORATION_RE = new RegExp(`^${DECORATIVE_MARKER}\\s*`)
+const TRAILING_DECORATION_RE = new RegExp(`\\s*${DECORATIVE_MARKER}$`)
+const MEANINGFUL_TEXT_RE = /[\p{L}\p{N}]/u
+
+function stripDecorativeMarkers(value: string): string {
+  let current = value.trim()
+  let changed = true
+  while (changed && current) {
+    changed = false
+    const next = current
+      .replace(LEADING_DECORATION_RE, '')
+      .replace(TRAILING_DECORATION_RE, '')
+      .trim()
+    if (next !== current) {
+      current = next
+      changed = true
+    }
+  }
+  return current
+}
+
+function stripDecorativeFirstLine(value: string | null | undefined): string {
+  const lines = (value ?? '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+  if (lines.length === 0) return ''
+  const cleaned = stripDecorativeMarkers(lines[0])
+  return MEANINGFUL_TEXT_RE.test(cleaned) ? cleaned : ''
+}
+
+/**
+ * Limpa prefixos/sufixos decorativos (`===`, `###`, `**`, `---`) do título do worker.
+ * Quando a 1ª linha é apenas cabeçalho decorativo (sem texto útil), prefere o título
+ * limpo do item vinculado; se não houver fallback útil, tenta a próxima linha.
+ */
+export function cleanDecorativeTitle(
+  value?: string | null,
+  fallback?: string | null
 ): string {
-  const title = (worker.title ?? '').trim()
+  const lines = (value ?? '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const fallbackClean = stripDecorativeFirstLine(fallback)
+  if (lines.length === 0) return fallbackClean
+  const firstClean = stripDecorativeMarkers(lines[0])
+  if (MEANINGFUL_TEXT_RE.test(firstClean)) return firstClean
+  if (fallbackClean) return fallbackClean
+  for (const line of lines.slice(1)) {
+    const cleaned = stripDecorativeMarkers(line)
+    if (MEANINGFUL_TEXT_RE.test(cleaned)) return cleaned
+  }
+  return ''
+}
+
+export function workerReadableTitle(
+  worker: Pick<WorkerExecution, 'title' | 'workspaceLabel' | 'worktreeBranch' | 'dispatchId'> & {
+    itemTitle?: string | null
+  }
+): string {
+  const title = cleanDecorativeTitle(worker.title, worker.itemTitle)
   if (title) return title
+  const cleanRaw = cleanDecorativeTitle(worker.itemTitle)
+  if (cleanRaw) return cleanRaw
   const workspace = cleanBranchValue(worker.workspaceLabel)
   if (workspace) return workspace
   const branch = cleanBranchValue(worker.worktreeBranch)
@@ -976,6 +1040,10 @@ export interface ItemVisibilityFilter {
   selectedBotId?: string | null
   engineFilter?: 'all' | 'antigravity' | 'opencode'
   quickFilter?: 'all' | 'needs' | 'working' | 'reviewing' | 'waiting' | 'error' | 'local' | 'ssh'
+  /** Aplica o mesmo filtro de estado de bot usado no grid. */
+  botStateFilter?: BotStateFilter
+  /** Remove itens `done` (esteira de itens ativos). */
+  excludeDone?: boolean
 }
 
 /**
@@ -992,11 +1060,16 @@ export function visibleItems(
   const selectedBotId = filter.selectedBotId ?? null
   const engineFilter = filter.engineFilter ?? 'all'
   const quickFilter = filter.quickFilter ?? 'all'
+  const botStateFilter = filter.botStateFilter ?? 'all'
   return items.filter((item) => {
     const owner = botById.get(item.ownerBotId)
+    if (filter.excludeDone && item.status === 'done') return false
     if (selectedBotId && item.ownerBotId !== selectedBotId) return false
     if (engineFilter === 'antigravity' && owner?.agent !== 'antigravity') return false
     if (engineFilter === 'opencode' && owner?.agent !== 'opencode') return false
+    if (botStateFilter !== 'all' && (!owner || !matchesBotStateFilter(owner, items, botStateFilter))) {
+      return false
+    }
     if (quickFilter === 'needs' && item.status !== 'needs-you') return false
     if (quickFilter === 'working' && item.status !== 'in-progress' && item.status !== 'reviewing') {
       return false
@@ -1085,18 +1158,12 @@ export function hostKindOf(
   if (kind === 'ssh') return 'ssh'
   if (kind === 'local') return 'local'
   const value = trimmed(host).toLowerCase()
-  if (value === 'ssh' || value.startsWith('runtime:') || value.startsWith('ssh:')) {
-    return 'ssh'
-  }
-  return 'local'
+  if (!value || value === 'local') return 'local'
+  // Qualquer id/rótulo não-local (runtime:, ssh:, uuid, nome do ambiente) é remoto.
+  return 'ssh'
 }
 
 /** Rótulo genérico de host a partir do id canônico ou do valor bruto. */
 export function hostLabelOf(value?: string | null): 'Local' | 'SSH' {
-  const raw = trimmed(value).toLowerCase()
-  if (!raw || raw === 'local') return 'Local'
-  if (raw === 'ssh' || raw.startsWith('runtime:') || raw.startsWith('ssh:')) {
-    return 'SSH'
-  }
-  return 'SSH'
+  return hostKindOf(undefined, value) === 'ssh' ? 'SSH' : 'Local'
 }

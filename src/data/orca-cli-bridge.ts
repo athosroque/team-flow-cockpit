@@ -600,17 +600,95 @@ export function buildCmdCommandLine(command: string, args: string[]): string {
   return [command, ...args].map(quoteWindowsArg).join(' ')
 }
 
-/** JSON tolerante: aceita BOM/espaços e, se preciso, extrai o objeto inteiro do stdout. */
+function scanJsonValues(text: string): unknown[] {
+  const values: unknown[] = []
+  let index = 0
+  while (index < text.length) {
+    const char = text[index]
+    if (char !== '{' && char !== '[') {
+      index += 1
+      continue
+    }
+    let depth = 0
+    let inString = false
+    let escaped = false
+    let end = -1
+    for (let cursor = index; cursor < text.length; cursor += 1) {
+      const current = text[cursor]
+      if (inString) {
+        if (escaped) {
+          escaped = false
+        } else if (current === '\\') {
+          escaped = true
+        } else if (current === '"') {
+          inString = false
+        }
+        continue
+      }
+      if (current === '"') {
+        inString = true
+        continue
+      }
+      if (current === '{' || current === '[') depth += 1
+      else if (current === '}' || current === ']') {
+        depth -= 1
+        if (depth === 0) {
+          end = cursor
+          break
+        }
+      }
+    }
+    if (end < 0) {
+      index += 1
+      continue
+    }
+    const candidate = text.slice(index, end + 1)
+    try {
+      values.push(JSON.parse(candidate))
+      index = end + 1
+    } catch {
+      index += 1
+    }
+  }
+  return values
+}
+
+function isCliEnvelope(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  return (
+    typeof record.ok === 'boolean' ||
+    'result' in record ||
+    'error' in record ||
+    Array.isArray(record.bots) ||
+    Array.isArray(record.items) ||
+    Array.isArray(record.workers) ||
+    Array.isArray(record.worktrees) ||
+    Array.isArray(record.chats) ||
+    Array.isArray(record.hosts) ||
+    Array.isArray(record.runs)
+  )
+}
+
+/**
+ * JSON tolerante: aceita BOM/espaços, objeto único, logs/banners em volta e múltiplos
+ * objetos no stdout (prefere o último envelope da CLI; senão o último JSON válido).
+ */
 export function parseCliJson(stdout: string): unknown {
   const text = stdout.replace(/^\uFEFF/, '').trim()
+  if (!text) throw new Error('resposta do CLI não é JSON')
   try {
     return JSON.parse(text)
   } catch {
-    const start = text.indexOf('{')
-    const end = text.lastIndexOf('}')
-    if (start >= 0 && end > start) return JSON.parse(text.slice(start, end + 1))
-    throw new Error('resposta do CLI não é JSON')
+    const values = scanJsonValues(text)
+    if (values.length === 0) throw new Error('resposta do CLI não é JSON')
+    const envelopes = values.filter(isCliEnvelope)
+    return envelopes.length > 0 ? envelopes[envelopes.length - 1] : values[values.length - 1]
   }
+}
+
+function arrayOrEmpty<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : []
 }
 
 /** Primeira linha não vazia de um texto (usada para o stderr "útil"). */
@@ -1087,9 +1165,12 @@ export class OrcaCliBridge {
     // stderr vazio (ou só espaço) não pode esconder a causa impressa no stdout:
     // o CLI do Orca devolve `{"ok":false,"error":{code,message}}` em stdout.
     const stdoutDetail = (error as { stdoutDetail?: unknown })?.stdoutDetail
+    const messageDetail =
+      error instanceof Error && error.message.trim() ? error.message.trim() : undefined
     const detail =
       firstUsefulLine(stderr) ??
-      (typeof stdoutDetail === 'string' && stdoutDetail.trim() ? stdoutDetail.trim() : undefined)
+      (typeof stdoutDetail === 'string' && stdoutDetail.trim() ? stdoutDetail.trim() : undefined) ??
+      messageDetail
     const suffix = detail ? ` — ${detail.slice(0, 120)}` : ''
     const summary = `CLI: ${code} (${label})${target}${suffix}`
     const now = this.now()
@@ -1107,11 +1188,6 @@ export class OrcaCliBridge {
 
   private runInvocation(invocation: Invocation, args: string[]): Promise<unknown> {
     return new Promise((resolve, reject) => {
-      const rejectWith = (error: unknown, noNote = false) => {
-        const err = error instanceof Error ? error : new Error(String(error))
-        if (noNote) (err as { noNote?: boolean }).noNote = true
-        reject(err)
-      }
       try {
         this.execFileImpl(
           invocation.file,
@@ -1127,27 +1203,39 @@ export class OrcaCliBridge {
               reject(err)
               return
             }
-            this.clearFailure()
             try {
               const parsed = parseCliJson(stdout) as {
                 ok?: boolean
                 result?: unknown
                 error?: unknown
               }
-              if (parsed && parsed.ok === false) {
-                rejectWith(
-                  new Error(`orca ${args.join(' ')} falhou: ${JSON.stringify(parsed.error)}`),
-                  true
-                )
+              if (
+                parsed &&
+                typeof parsed === 'object' &&
+                !Array.isArray(parsed) &&
+                (parsed as { ok?: unknown }).ok === false
+              ) {
+                const detail = extractStdoutFailureDetail(stdout)
+                const err = new Error(
+                  `orca ${args.join(' ')} falhou: ${JSON.stringify((parsed as { error?: unknown }).error)}`
+                ) as Error & { stdoutDetail?: string }
+                if (detail) err.stdoutDetail = detail
+                reject(err)
                 return
               }
+              this.clearFailure()
               resolve(
-                parsed && typeof parsed === 'object' && 'result' in parsed
-                  ? parsed.result
+                parsed &&
+                  typeof parsed === 'object' &&
+                  !Array.isArray(parsed) &&
+                  'result' in parsed
+                  ? (parsed as { result?: unknown }).result
                   : parsed
               )
             } catch (parseError) {
-              rejectWith(parseError, true)
+              reject(
+                parseError instanceof Error ? parseError : new Error(String(parseError))
+              )
             }
           }
         )
@@ -1173,14 +1261,13 @@ export class OrcaCliBridge {
     const attempt = (index: number): Promise<unknown> => {
       const invocation = invocations[index]
       return this.runInvocation(invocation, args).catch((error: unknown) => {
-        const noNote = Boolean((error as { noNote?: boolean })?.noNote)
         const code = (error as NodeJS.ErrnoException)?.code
         const spawnFallback = Boolean(code && SPAWN_FALLBACK_CODES.has(code))
         const executionFallback = isFallbackableExecutionFailure(error)
-        if (!noNote && (spawnFallback || executionFallback) && index + 1 < invocations.length) {
+        if ((spawnFallback || executionFallback) && index + 1 < invocations.length) {
           return attempt(index + 1)
         }
-        if (!noNote && !options.silent) {
+        if (!options.silent) {
           this.noteFailure(invocation.label, error, (error as { stderr?: string })?.stderr)
         }
         throw error instanceof Error ? error : new Error(String(error))
@@ -1335,13 +1422,15 @@ export class OrcaCliBridge {
    * localmente, com cache. Serve para resolver o `hostId` canônico do `targetEnvironment`.
    */
   async hostList(force = false): Promise<HostListEntry[]> {
-    const result = await this.staleCached<{ hosts?: HostListEntry[] }>(
+    const result = await this.staleCached<{ hosts?: unknown }>(
       'host-list',
       ['host', 'list'],
       TTL.bots,
       force
     )
-    return result?.hosts ?? []
+    return arrayOrEmpty<HostListEntry>(
+      result && typeof result === 'object' ? (result as { hosts?: unknown }).hosts : undefined
+    )
   }
 
   /**
@@ -1355,13 +1444,16 @@ export class OrcaCliBridge {
     const target = this.targetEnvironment.trim()
     const lowered = target.toLowerCase()
     const selector = `--environment ${target}`
-    let hosts: HostListEntry[]
+    let hosts: HostListEntry[] = []
     try {
       hosts = await this.hostList(force)
     } catch {
       return this.generation === generation ? this.lastRemoteHostId : null
     }
     if (this.generation !== generation) return null
+    if (!Array.isArray(hosts) || (hosts.length === 0 && this.lastRemoteHostId)) {
+      return this.lastRemoteHostId
+    }
     const match = hosts.find((entry) => {
       if ((entry.kind ?? '').toLowerCase() !== 'environment') return false
       const name = (entry.name ?? '').trim().toLowerCase()
@@ -1388,7 +1480,12 @@ export class OrcaCliBridge {
       ['bot', 'list'],
       TTL.bots,
       force,
-      (value) => (value as { bots?: BotListEntry[] })?.bots ?? [],
+      (value) =>
+        arrayOrEmpty<BotListEntry>(
+          value && typeof value === 'object'
+            ? (value as { bots?: unknown }).bots
+            : undefined
+        ),
       (bot) => {
         const id = (bot.id ?? '').trim().toLowerCase()
         return id ? `id:${id}` : `name:${(bot.name ?? '').trim().toLowerCase()}`
@@ -1485,13 +1582,15 @@ export class OrcaCliBridge {
 
   async botItems(botName: string, force = false, explicitScope?: CliScope): Promise<RawItem[]> {
     const scope = this.botScopeFor(botName, undefined, explicitScope)
-    const result = await this.staleCached<{ items?: RawItem[] }>(
+    const result = await this.staleCached<{ items?: unknown }>(
       `items:${scope}:${botName}`,
       this.argsFor(['bot', 'item', 'list', '--bot', botName], scope),
       TTL.items,
       force
     )
-    return result?.items ?? []
+    return arrayOrEmpty<RawItem>(
+      result && typeof result === 'object' ? (result as { items?: unknown }).items : undefined
+    )
   }
 
   /**
@@ -1500,13 +1599,15 @@ export class OrcaCliBridge {
    */
   async botChats(botName: string, force = false, explicitScope?: CliScope): Promise<RawBotChat[]> {
     const scope = this.botScopeFor(botName, undefined, explicitScope)
-    const result = await this.staleCached<{ chats?: RawBotChat[] }>(
+    const result = await this.staleCached<{ chats?: unknown }>(
       `bot-chats:${scope}:${botName}`,
       this.argsFor(['bot', 'chats', '--bot', botName], scope),
       TTL.botChats,
       force
     )
-    return result?.chats ?? []
+    return arrayOrEmpty<RawBotChat>(
+      result && typeof result === 'object' ? (result as { chats?: unknown }).chats : undefined
+    )
   }
 
   async workerList(force = false, limit = 25): Promise<RawWorker[]> {
@@ -1517,7 +1618,12 @@ export class OrcaCliBridge {
       ['orchestration', 'worker-list', '--limit', String(limit)],
       TTL.workers,
       force,
-      (value) => (value as { workers?: RawWorker[] })?.workers ?? [],
+      (value) =>
+        arrayOrEmpty<RawWorker>(
+          value && typeof value === 'object'
+            ? (value as { workers?: unknown }).workers
+            : undefined
+        ),
       (worker) => worker.dispatchId,
       (scope, values) => {
         byScope[scope] = new Map(values.map((worker) => [worker.dispatchId, worker]))
@@ -1542,7 +1648,12 @@ export class OrcaCliBridge {
       ['orchestration', 'run-list'],
       TTL.runs,
       force,
-      (value) => (value as { runs?: { id: string; objective: string }[] })?.runs ?? [],
+      (value) =>
+        arrayOrEmpty<{ id: string; objective: string }>(
+          value && typeof value === 'object'
+            ? (value as { runs?: unknown }).runs
+            : undefined
+        ),
       (run) => run.id
     )
   }
@@ -1555,7 +1666,12 @@ export class OrcaCliBridge {
       ['worktree', 'ps', '--since', '7d'],
       TTL.worktree,
       force,
-      (value) => (value as { worktrees?: RawWorktree[] })?.worktrees ?? [],
+      (value) =>
+        arrayOrEmpty<RawWorktree>(
+          value && typeof value === 'object'
+            ? (value as { worktrees?: unknown }).worktrees
+            : undefined
+        ),
       (tree) => tree.worktreeId,
       (scope, values) => {
         const map = new Map<string, RawWorktree>()
@@ -1608,7 +1724,7 @@ export class OrcaCliBridge {
         TTL.workerShow,
         force
       )
-      if (!result) return null
+      if (!result || typeof result !== 'object' || Array.isArray(result)) return null
       const categories = result.projection?.attention?.categories
       const providerModel = providerModelFromWorkerShow(result)
       return {

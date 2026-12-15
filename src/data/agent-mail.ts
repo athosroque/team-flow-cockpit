@@ -235,8 +235,8 @@ function parseFromAt(text: string, fromStart: number, afterFromStart: number): P
 export function parseAgentMail(prompt: string | null | undefined): ParsedAgentMail | null {
   if (typeof prompt !== 'string' || !prompt.trim()) return null
   const text = prompt.replace(/\r\n?/g, '\n')
-  const fromPattern = /\bFrom:\s*/gi
-  const scanLimit = 1500
+  const fromPattern = /\bFrom:[ \t]*/gi
+  const scanLimit = 4000
   let match: RegExpExecArray | null = null
   while ((match = fromPattern.exec(text)) !== null) {
     if (match.index > scanLimit) break

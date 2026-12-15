@@ -684,7 +684,7 @@ test('Opção 2: bloco Pedido reconhece agent mail com avatar do remetente em sn
   const helperStart = frame.indexOf('function agentMailSenderBot')
   const helperEnd = frame.indexOf('function workerThread')
   const helper = frame.slice(helperStart, helperEnd)
-  assert.ok(helper.includes('findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId)'))
+  assert.ok(helper.includes('findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId, mail.senderSessionId, snapshot?.sessionBots)'))
   assert.ok(helper.includes('agentMailSenderBot(mail)?.name?.trim()'))
   assert.ok(helper.includes("avatarHtml(senderBot.avatar, senderBot.accentHex, senderBot.name, 'xs')"))
   assert.ok(helper.includes('pedido-mail-avatar-fallback'))
@@ -712,7 +712,7 @@ test('Opção 2: bloco Pedido resolve ORCA_SESSION_ID pelo sessionBots do snapsh
   assert.ok(helper.includes('resolveAgentMailSenderSession'))
   assert.ok(helper.includes('mail.senderSessionId'))
   assert.ok(helper.includes('snapshot?.sessionBots'))
-  assert.ok(helper.includes('findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId)'))
+  assert.ok(helper.includes('findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId, mail.senderSessionId, snapshot?.sessionBots)'))
   assert.ok(helper.includes('agentMailSenderBot(mail)?.name?.trim()'))
   assert.ok(helper.includes('avatarHtml(senderBot.avatar, senderBot.accentHex, senderBot.name, \'xs\')'))
   assert.ok(helper.includes('pedido-mail-avatar-fallback'))
@@ -785,11 +785,14 @@ test('Topo responsivo: sem TEMPO REAL, tooltip de tempo real no título e sem se
 test('Topo responsivo: KPIs zerados ficam discretos com .is-zero e mantêm cor semântica quando > 0', () => {
   const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
   assert.ok(topBlock.includes("count === 0 ? ' is-zero' : ''"))
-  assert.ok(topBlock.includes("chip('needs', 'needs', snap.summary.needsYou"))
-  assert.ok(topBlock.includes("chip('working', 'work', snap.summary.inProgress"))
-  assert.ok(topBlock.includes("chip('waiting', 'wait', snap.summary.waiting"))
-  assert.ok(topBlock.includes("chip('local', 'host-local', snap.summary.activeWorkersLocal"))
-  assert.ok(topBlock.includes("chip('ssh', 'host-ssh', snap.summary.activeWorkersSsh"))
+  assert.ok(topBlock.includes("chip('needs', 'needs', needsCount"))
+  assert.ok(topBlock.includes("chip('working', 'work', counts.working"))
+  assert.ok(topBlock.includes("chip('waiting', 'wait', waitingCount"))
+  assert.ok(topBlock.includes("chip('local', 'host-local', localCount"))
+  assert.ok(topBlock.includes("chip('ssh', 'host-ssh', sshCount"))
+  assert.ok(topBlock.includes('scopedBots.filter((bot) => botMatchesErrorQuickFilter(bot)).length'))
+  assert.ok(topBlock.includes("scopedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'local')).length"))
+  assert.ok(topBlock.includes("scopedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'ssh')).length"))
   assert.ok(css.includes('.tac-chip.is-zero'))
   const zeroIdx = css.indexOf('.tac-chip.is-zero')
   assert.ok(zeroIdx > css.indexOf('.tac-chip.needs'))
@@ -1378,9 +1381,14 @@ test('Polimento 4: badge .thread-state compacto do worker mantém ● + tempo re
   assert.ok(threadBlock.includes('`● ${esc(threadStatusLabel(worker))}`'))
   assert.match(css, /\.thread-state\s*\{[^}]*white-space:\s*nowrap;[^}]*flex:\s*0 0 auto;/s)
   assert.match(css, /\.thread-state-verb\s*\{\s*display:\s*none;\s*\}/s)
+  assert.match(css, /\.bot-card\s*\{[^}]*container-type:\s*inline-size;[^}]*container-name:\s*botcard;/s)
   assert.match(
     css,
-    /@container\s+cockpit\s+\(min-width:\s*720px\)\s*\{\s*\.thread-state-verb\s*\{\s*display:\s*inline;\s*\}\s*\}/s
+    /@container\s+botcard\s+\(min-width:\s*520px\)\s*\{\s*\.thread-state-verb\s*\{\s*display:\s*inline;\s*\}\s*\}/s
+  )
+  assert.equal(
+    /@container\s+cockpit\s+\(min-width:\s*720px\)\s*\{\s*\.thread-state-verb/s.test(css),
+    false
   )
 })
 

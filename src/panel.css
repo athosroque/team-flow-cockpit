@@ -369,6 +369,8 @@ html, body {
   flex-direction: column;
   gap: 5px;
   min-width: 0;
+  container-type: inline-size;
+  container-name: botcard;
   user-select: text;
   -webkit-user-select: text;
   transition: opacity 0.15s ease, transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
@@ -997,14 +999,16 @@ a.pr-pill:hover { filter: brightness(1.08); }
   min-width: 0; flex: 1 1 auto;
 }
 .thread-subline {
-  display: flex; align-items: center; gap: 5px;
+  display: flex; align-items: center; gap: 6px;
   min-width: 0; max-width: 100%; overflow: hidden;
 }
-.thread-subline .thread-model { flex: 0 1 auto; min-width: 0; }
+.thread-subline .thread-model {
+  flex: 0 0 auto; min-width: 0; max-width: 62%;
+}
 .thread-head-tool {
   display: inline-flex; align-items: center;
   min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
 }
 .thread-head-tool .tool-pill {
   min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
@@ -1251,7 +1255,9 @@ a.pr-pill:hover { filter: brightness(1.08); }
   .bots-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
-@container cockpit (min-width: 720px) {
+/* O badge compacto do worker depende da largura do card, não da janela: na grade de
+   3 colunas cada card tem ~380px mesmo com o painel largo. */
+@container botcard (min-width: 520px) {
   .thread-state-verb { display: inline; }
 }
 

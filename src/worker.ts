@@ -11,6 +11,7 @@ import {
   buildSnapshot,
   compactSnapshotToByteBudget,
   isActiveWorker,
+  itemCompositeKey,
   utf8ByteLength
 } from './data/graph-builder'
 import { toJsonSnapshot } from './data/json-snapshot'
@@ -42,9 +43,11 @@ import type {
 } from './types'
 
 export const MAX_POST_BYTES = 256 * 1024
-const MAX_WORKER_SHOWS = 6
-/** Teto de `bot chats` por ciclo; só bots com sessão viva e com cache curto no bridge. */
-const MAX_BOT_CHATS = 12
+export const MAX_WORKER_SHOWS = 6
+/** Teto de `worker-list --limit`; excedente é sinalizado em warnings. */
+export const MAX_WORKER_LIST_LIMIT = 25
+/** Teto suave de `bot chats` para bots não vivos (bots vivos nunca são cortados). */
+export const MAX_BOT_CHATS = 12
 const DEBOUNCE_MS = 350
 const EVENT_COALESCE_MS = 4_000
 const DEFAULT_REFRESH_SECONDS = 15
@@ -67,13 +70,13 @@ let lastEventRefreshAt = 0
 let timer: ReturnType<typeof setTimeout> | null = null
 let timerStarted = false
 let refreshSeconds = DEFAULT_REFRESH_SECONDS
-/** Números de itens needs-you já vistos; null antes do primeiro snapshot (não notificar). */
-let previousNeedsYou: Set<number> | null = null
+/** Chaves compostas `(host/scope, número)` needs-you já vistas; null no primeiro snapshot. */
+let previousNeedsYou: Set<string> | null = null
 let lastActiveWorkers = 0
 let pendingWarnings: string[] = []
 let disposables: Array<{ dispose(): void }> = []
 
-interface Settings {
+export interface Settings {
   refreshIntervalSeconds: number
   notifyOnNeedsYou: boolean
   showDoneHours: number
@@ -84,10 +87,13 @@ interface Settings {
   localConfigPath: string
 }
 
-async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
+export async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
   let raw: Record<string, unknown> = {}
   try {
-    raw = (await orca.settings.get()) as Record<string, unknown>
+    const loaded = (await orca.settings.get()) as unknown
+    raw = loaded && typeof loaded === 'object' && !Array.isArray(loaded)
+      ? (loaded as Record<string, unknown>)
+      : {}
   } catch {
     raw = {}
   }
@@ -112,19 +118,35 @@ async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
 }
 
 /** Bots com worktree/agente em execução; só eles têm os chats consultados no ciclo. */
-function workingBotNames(worktrees: RawWorktree[]): Set<string> {
+export function workingBotNames(worktrees: RawWorktree[]): Set<string> {
   const names = new Set<string>()
+  const activeAgentStates = new Set(['working', 'permission', 'active', 'running', 'busy'])
   for (const tree of worktrees) {
     const bot = (tree.bot ?? '').trim().toLowerCase()
     if (!bot) continue
     const status = (tree.status ?? '').toLowerCase()
+    const agents = tree.agents ?? []
+    const agentLive = agents.some((agent) =>
+      activeAgentStates.has((agent.state ?? '').trim().toLowerCase())
+    )
     const live =
-      status === 'working' ||
       status === 'permission' ||
-      (tree.agents ?? []).some((agent) => (agent.state ?? '').toLowerCase() === 'working')
+      (status === 'working' && (agents.length === 0 || agentLive)) ||
+      (agents.length > 0 && agentLive)
     if (live) names.add(bot)
   }
   return names
+}
+
+/** `tree.bot` pode vir como id, nome ou pasta do bot; compara todos os identificadores. */
+export function recordMatchesBotKeys(
+  record: Pick<BotFsRecord, 'id' | 'name' | 'folder'>,
+  keys: ReadonlySet<string>
+): boolean {
+  if (keys.size === 0) return false
+  return [record.id, record.name, record.folder].some((value) =>
+    keys.has((value ?? '').trim().toLowerCase())
+  )
 }
 
 /** `'local'`/vazio significa "local ao host consultado": no escopo remoto vira o host real. */
@@ -252,6 +274,24 @@ export function normalizeLocalWorktree(
   return normalized
 }
 
+export function workerCapWarnings(
+  rawWorkerCount: number,
+  activeWorkerCount: number
+): string[] {
+  const warnings: string[] = []
+  if (activeWorkerCount > MAX_WORKER_SHOWS) {
+    warnings.push(
+      `worker-show limitado a ${MAX_WORKER_SHOWS} de ${activeWorkerCount} worker(s) ativo(s); os excedentes seguem sem detalhe`
+    )
+  }
+  if (rawWorkerCount >= MAX_WORKER_LIST_LIMIT) {
+    warnings.push(
+      `worker-list retornou o teto de ${MAX_WORKER_LIST_LIMIT} workers; pode haver excedente fora do snapshot`
+    )
+  }
+  return warnings
+}
+
 async function gather(
   orca: OrcaWorkerApi,
   settings: Settings,
@@ -288,7 +328,7 @@ async function gather(
       .botList(force)
       .then((value) => ({ ok: true, value }))
       .catch(() => ({ ok: false, value: [] })),
-    bridge.workerList(force).catch(() => [] as RawWorker[]),
+    bridge.workerList(force, MAX_WORKER_LIST_LIMIT).catch(() => [] as RawWorker[]),
     bridge.worktreePs(force).catch(() => [] as RawWorktree[]),
     bridge.remoteHostId(force).catch(() => null),
     readOpencodeGlobalModel().catch(() => null)
@@ -356,12 +396,21 @@ async function gather(
     scopeByBot.get(record.id)
 
   const workingNames = workingBotNames(worktrees)
-  const chatTargets = records
+  // Bots vivos (por id, nome ou pasta) nunca são cortados no teto: se um remetente ativo
+  // precisa de resolução, seus chats seguem sendo consultados. Sessões já conhecidas são
+  // reaproveitadas no mapa `sessionBots` sem novos spawns.
+  const workingTargets = records.filter((record) => recordMatchesBotKeys(record, workingNames))
+  const knownSessionBotIds = new Set(
+    Object.values(cached?.sessionBots ?? {}).map((entry) => entry.botId.trim().toLowerCase())
+  )
+  const knownTargets = records
     .filter(
       (record) =>
-        workingNames.has(record.name.toLowerCase()) || workingNames.has(record.folder.toLowerCase())
+        !workingTargets.includes(record) &&
+        knownSessionBotIds.has(record.id.trim().toLowerCase())
     )
     .slice(0, MAX_BOT_CHATS)
+  const chatTargets = [...workingTargets, ...knownTargets]
   const chatLists = await mapWithConcurrency(chatTargets, CLI_CONCURRENCY, (record) =>
     bridge
       .botChats(record.name, force, scopeForRecord(record))
@@ -380,14 +429,16 @@ async function gather(
     itemsByBotName[record.id] = itemLists[index] ?? []
   })
 
-  const active = workers.filter(isActiveWorker).slice(0, MAX_WORKER_SHOWS)
+  const activeWorkers = workers.filter(isActiveWorker)
+  const showTargets = activeWorkers.slice(0, MAX_WORKER_SHOWS)
   const shows = await Promise.all(
-    active.map((worker) => bridge.workerShow(worker.dispatchId, force).catch(() => null))
+    showTargets.map((worker) => bridge.workerShow(worker.dispatchId, force).catch(() => null))
   )
   const workerShows: Record<string, WorkerShowInfo> = {}
   shows.forEach((show) => {
     if (show) workerShows[show.dispatchId] = show
   })
+  const gatherWarnings = workerCapWarnings(rawWorkers.length, activeWorkers.length)
 
   const snapshot = buildSnapshot({
     now,
@@ -399,11 +450,15 @@ async function gather(
     worktrees,
     workerShows,
     botChats,
+    ...(cached?.sessionBots ? { previousSessionBots: cached.sessionBots } : {}),
     opencodeGlobalModel,
     localOverlay: overlay,
     ...(effectiveOwnerName ? { ownerName: effectiveOwnerName } : {}),
     ...(effectiveRemoteLabel ? { remoteLabel: effectiveRemoteLabel } : {})
   })
+  if (gatherWarnings.length > 0) {
+    snapshot.warnings = [...(snapshot.warnings ?? []), ...gatherWarnings]
+  }
   const diagnostics = bridge.diagnostics()
   if (diagnostics) snapshot.diagnostics = diagnostics
   const degradation = bridge.degradation()
@@ -603,19 +658,27 @@ export async function publishSnapshot(
     .catch(() => undefined)
 
   const settings = await readSettings(orca)
+  const needsYouKeys = new Map(
+    needsYou.map((item) => [itemCompositeKey(item, cachedSnapshot.bots), item])
+  )
   if (previousNeedsYou === null) {
-    previousNeedsYou = new Set(needsYou.map((item) => item.number))
-  } else if (settings.notifyOnNeedsYou) {
-    const fresh = needsYou.filter((item) => !previousNeedsYou?.has(item.number))
-    for (const item of fresh) {
-      await orca.host
-        .call('notifications.show', {
-          title: `Pendência humana: #${item.number}`,
-          body: `${item.ownerBotName} · ${item.title}`
-        })
-        .catch(() => undefined)
+    previousNeedsYou = new Set(needsYouKeys.keys())
+  } else {
+    if (settings.notifyOnNeedsYou) {
+      const fresh = [...needsYouKeys.entries()]
+        .filter(([key]) => !previousNeedsYou?.has(key))
+        .map(([, item]) => item)
+      for (const item of fresh) {
+        await orca.host
+          .call('notifications.show', {
+            title: `Pendência humana: #${item.number}`,
+            body: `${item.ownerBotName} · ${item.title}`
+          })
+          .catch(() => undefined)
+      }
     }
-    previousNeedsYou = new Set(needsYou.map((item) => item.number))
+    // Atualiza sempre (mesmo com notificações desligadas) para não gerar rajada ao religar.
+    previousNeedsYou = new Set(needsYouKeys.keys())
   }
   return cachedSnapshot
 }
@@ -764,7 +827,7 @@ export function getWorkerLifecycleState(): {
   debounceActive: boolean
   cached: boolean
   lastSignature: string
-  previousNeedsYou: number[] | null
+  previousNeedsYou: string[] | null
   refreshing: boolean
   forcePending: boolean
   pendingEventRefresh: boolean

@@ -20,6 +20,7 @@ import {
   clearSavedBotOrder,
   countBotStateFilters,
   filterBotsByState,
+  isBotWorking,
   loadSavedBotMode,
   loadSavedBotOrder,
   reorderBotIds,
@@ -45,6 +46,7 @@ import {
 import {
   ageBand,
   classifyWorkerAttention,
+  cleanDecorativeTitle,
   engineLabel,
   formatAgeCompact,
   formatBrasiliaClock,
@@ -158,6 +160,20 @@ let relativeTicker: ReturnType<typeof setInterval> | null = null
 /** `generatedAtMs` fica só no carimbo "atualizado em"; tempos relativos usam o relógio local. */
 function relativeNow(snap: TelemetrySnapshot | null = snapshot): number {
   return Math.max(Date.now(), snap?.generatedAtMs ?? 0)
+}
+
+/** Guarda runtime do payload vindo do worker (evento `snapshot` ou resposta IPC). */
+function isSnapshotPayload(value: unknown): value is TelemetrySnapshot {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  return (
+    typeof record.revision === 'number' &&
+    Number.isFinite(record.revision) &&
+    typeof record.generatedAtMs === 'number' &&
+    Array.isArray(record.bots) &&
+    Array.isArray(record.items) &&
+    Boolean(record.sessionBots && typeof record.sessionBots === 'object')
+  )
 }
 
 function esc(value: unknown): string {
@@ -339,7 +355,28 @@ function openItemsOf(bot: BotNode): TaskFlowItem[] {
 }
 
 function visibleItems(items: TaskFlowItem[], bots: BotNode[]): TaskFlowItem[] {
-  return filterVisibleItems(items, bots, { selectedBotId, engineFilter, quickFilter })
+  return filterVisibleItems(items, bots, {
+    selectedBotId,
+    engineFilter,
+    quickFilter,
+    botStateFilter,
+    excludeDone: true
+  })
+}
+
+function botMatchesHostQuickFilter(bot: BotNode, kind: 'local' | 'ssh'): boolean {
+  const botKind = bot.hostKind ?? (bot.hostId ? hostKindOf(undefined, bot.hostId) : undefined)
+  if (botKind === kind) return true
+  return bot.activeWorkers.some(
+    (worker) =>
+      (worker.state === 'working' || worker.state === 'waiting') && workerHostKind(worker) === kind
+  )
+}
+
+function botMatchesErrorQuickFilter(bot: BotNode): boolean {
+  const kinds = botAttentionKinds(bot)
+  const hasBlockedItem = openItemsOf(bot).some((item) => item.status === 'blocked')
+  return kinds.size > 0 || hasBlockedItem || bot.liveState === 'blocked'
 }
 
 function botsInScope(bots: BotNode[]): BotNode[] {
@@ -347,14 +384,7 @@ function botsInScope(bots: BotNode[]): BotNode[] {
     if (engineFilter === 'antigravity' && bot.agent !== 'antigravity') return false
     if (engineFilter === 'opencode' && bot.agent !== 'opencode') return false
     if (quickFilter === 'needs' && bot.needsYouCount === 0) return false
-    if (
-      quickFilter === 'working' &&
-      bot.liveState !== 'working' &&
-      bot.liveState !== 'reviewing' &&
-      !bot.activeWorkers.some((worker) => worker.state === 'working')
-    ) {
-      return false
-    }
+    if (quickFilter === 'working' && !isBotWorking(bot)) return false
     if (quickFilter === 'reviewing') {
       const hasReview =
         bot.liveState === 'reviewing' ||
@@ -368,20 +398,12 @@ function botsInScope(bots: BotNode[]): BotNode[] {
     ) {
       return false
     }
-    if (quickFilter === 'error') {
-      const kinds = botAttentionKinds(bot)
-      const hasBlockedItem = openItemsOf(bot).some((item) => item.status === 'blocked')
-      if (kinds.size === 0 && !hasBlockedItem && bot.liveState !== 'blocked') return false
-    }
-    if (quickFilter === 'local' || quickFilter === 'ssh') {
-      const kind = quickFilter
-      const botKind = bot.hostKind ?? (bot.hostId ? hostKindOf(undefined, bot.hostId) : undefined)
-      const hasHost =
-        botKind === kind ||
-        bot.activeWorkers.some(
-          (worker) => worker.state === 'working' && workerHostKind(worker) === kind
-        )
-      if (!hasHost) return false
+    if (quickFilter === 'error' && !botMatchesErrorQuickFilter(bot)) return false
+    if (
+      (quickFilter === 'local' || quickFilter === 'ssh') &&
+      !botMatchesHostQuickFilter(bot, quickFilter)
+    ) {
+      return false
     }
     return true
   })
@@ -500,7 +522,13 @@ function topBar(snap: TelemetrySnapshot): string {
   const scopedBots = botsInScope(applyBotOrder(snap.bots, customBotOrder))
   const total = scopedBots.length
   const counts = countBotStateFilters(scopedBots, snap.items)
-  const blockedCount = scopedBots.filter((bot) => botAttentionKinds(bot).size > 0 || openItemsOf(bot).some((it) => it.status === 'blocked') || bot.liveState === 'blocked').length
+  const blockedCount = scopedBots.filter((bot) => botMatchesErrorQuickFilter(bot)).length
+  const scopedBotIds = new Set(scopedBots.map((bot) => bot.id))
+  const scopedItems = snap.items.filter((item) => scopedBotIds.has(item.ownerBotId))
+  const needsCount = scopedItems.filter((item) => item.status === 'needs-you').length
+  const waitingCount = scopedItems.filter((item) => item.status === 'waiting').length
+  const localCount = scopedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'local')).length
+  const sshCount = scopedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'ssh')).length
   const stateAllActive = botStateFilter === 'all' && selectedBotId === null && quickFilter === 'all' && engineFilter === 'all'
   const activeFilterCount =
     (botStateFilter !== 'all' ? 1 : 0) +
@@ -528,11 +556,11 @@ function topBar(snap: TelemetrySnapshot): string {
           <span class="tac-title">Team Flow</span>
         </div>
         <div class="tac-chips" role="group" aria-label="Resumo do fluxo; clique para filtrar">
-          ${chip('needs', 'needs', snap.summary.needsYou, `${snap.summary.needsYou} Você`, `Itens que dependem de ${ownerDisplayName(snap)}`)}
-          ${chip('working', 'work', snap.summary.inProgress, `${snap.summary.inProgress} Ativo`, 'Itens em execução ou revisão')}
-          ${chip('waiting', 'wait', snap.summary.waiting, `${snap.summary.waiting} Espera`, 'Itens aguardando externo (PR/CI)')}
-          ${chip('local', 'host-local', snap.summary.activeWorkersLocal, `Local ${snap.summary.activeWorkersLocal}`, 'Workers ativos no runtime local (onde o Orca Desktop roda)')}
-          ${chip('ssh', 'host-ssh', snap.summary.activeWorkersSsh, `SSH ${snap.summary.activeWorkersSsh}`, 'Workers ativos em host remoto pareado via SSH')}
+          ${chip('needs', 'needs', needsCount, `${needsCount} Você`, `Itens que dependem de ${ownerDisplayName(snap)}`)}
+          ${chip('working', 'work', counts.working, `${counts.working} Ativo`, 'Bots trabalhando agora (mesmo escopo dos filtros)')}
+          ${chip('waiting', 'wait', waitingCount, `${waitingCount} Espera`, 'Itens aguardando externo (PR/CI)')}
+          ${chip('local', 'host-local', localCount, `Local ${localCount}`, 'Bots no runtime local (mesmo escopo do filtro Local)')}
+          ${chip('ssh', 'host-ssh', sshCount, `SSH ${sshCount}`, 'Bots em host remoto pareado via SSH (mesmo escopo do filtro SSH)')}
         </div>
         <div class="tac-actions">
           <button class="fbtn filters-toggle${activeFilterCount > 0 ? ' has-filters' : ''}" data-toggle-filters="1" aria-expanded="${filtersExpanded ? 'true' : 'false'}" aria-controls="tac-filters" title="${esc(filtersTitle)}">⚙ Filtros${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''} ${filtersExpanded ? '▴' : '▾'}</button>
@@ -959,7 +987,7 @@ function agentMailSenderBot(
       accentHex: sessionTarget.accentHex ?? '#475569'
     }
   }
-  return findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId)
+  return findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId, mail.senderSessionId, snapshot?.sessionBots)
 }
 
 function agentMailSenderName(mail: ParsedAgentMail): string {
@@ -1006,7 +1034,8 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   const arrow = expanded ? '▾' : '▸'
   const startedAt = worker.stateStartedAtMs ?? worker.startedAtMs
   const elapsed = elapsedCompact(startedAt, now)
-  const stateTitle = `${threadStatusTitle(worker)}${startedAt ? ` · Início: ${formatBrasiliaDateTime(startedAt)}` : ''}`
+  const stateTitle = `${threadStatusTitle(worker)}${elapsed ? ` · ${elapsed}` : ''}`
+  const stateStartTitle = startedAt ? `Início: ${formatBrasiliaDateTime(startedAt)}` : ''
   const hasTool = Boolean(worker.toolName || worker.toolInput)
   const headToolHtml =
     !isSession && hasTool
@@ -1020,10 +1049,10 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
     ? `<div class="thread-line thread-exec-meta"><span class="k">Execução</span><code class="thread-exec-id" title="${esc(worker.dispatchId)}">${esc(worker.dispatchId)}</code></div>`
     : ''
   const stateTimeHtml = elapsed
-    ? `<span data-relative-at="${startedAt}" data-relative-kind="elapsed">${esc(elapsed)}</span>`
+    ? `<span data-relative-at="${startedAt}" data-relative-kind="elapsed"${stateStartTitle ? ` title="${esc(stateStartTitle)}"` : ''}>${esc(elapsed)}</span>`
     : ''
   const stateBody = isSession
-    ? `● ${esc(threadStatusLabel(worker))}${elapsed ? ` · <span data-relative-at="${startedAt}" data-relative-kind="elapsed">${esc(elapsed)}</span>` : ''}`
+    ? `● ${esc(threadStatusLabel(worker))}${elapsed ? ` · <span data-relative-at="${startedAt}" data-relative-kind="elapsed"${stateStartTitle ? ` title="${esc(stateStartTitle)}"` : ''}>${esc(elapsed)}</span>` : ''}`
     : elapsed
       ? `● <span class="thread-state-verb">${esc(threadStatusLabel(worker))} · </span>${stateTimeHtml}`
       : `● ${esc(threadStatusLabel(worker))}`
@@ -1140,10 +1169,11 @@ function botCountSummary(bot: BotNode): string {
   const open = openItemsOf(bot)
   const waiting = open.filter((item) => item.status === 'waiting').length
   const planned = open.filter((item) => item.status === 'planned').length
+  const active = open.filter((item) => item.status !== 'planned').length
   if (waiting > 0) return `${waiting} espera`
-  if (open.length > 0) return `${open.length} ${open.length === 1 ? 'item' : 'itens'}`
-  if (planned > 0) return `${planned} planejado${planned === 1 ? '' : 's'}`
   if (bot.needsYouCount > 0) return `${bot.needsYouCount} needs you`
+  if (active > 0) return `${active} ${active === 1 ? 'item' : 'itens'}`
+  if (planned > 0) return `${planned} planejado${planned === 1 ? '' : 's'}`
   return ''
 }
 
@@ -1391,7 +1421,10 @@ function botsSection(snap: TelemetrySnapshot): string {
   const scopedBots = botsInScope(orderedBots)
   const counts = countBotStateFilters(scopedBots, snap.items)
   const visible = filterBotsByState(scopedBots, snap.items, botStateFilter)
-  const openItemsCount = snap.items.filter((item) => item.status !== 'done').length
+  const visibleBotIds = new Set(visible.map((bot) => bot.id))
+  const openItemsCount = snap.items.filter(
+    (item) => item.status !== 'done' && visibleBotIds.has(item.ownerBotId)
+  ).length
   const resetOrderVisible = shouldShowResetBotOrder(botOrderMode, snap.bots, customBotOrder)
   const selectedBot = selectedBotId ? snap.bots.find((bot) => bot.id === selectedBotId) : undefined
   const selectedHidden = Boolean(selectedBot && !visible.some((bot) => bot.id === selectedBot.id))
@@ -1673,7 +1706,8 @@ function latestDispatchIdOf(item: TaskFlowItem): string {
 
 function drawerExecutionState(
   node: ItemTimelineNode | undefined,
-  failed: boolean
+  failed: boolean,
+  workerState?: string | null
 ): { label: string; tone: string; title: string } {
   const badge = (node?.badge ?? '').trim()
   if (badge === 'Executando') {
@@ -1688,13 +1722,23 @@ function drawerExecutionState(
   if (badge === 'Falhou' || badge === 'Erro') {
     return { label: 'Falhou', tone: 'st-error', title: 'Estado do worker: Falhou' }
   }
+  // Falha explícita vence um badge genérico de espera (link já liquidado/falho).
+  if (failed) return { label: 'Falhou', tone: 'st-error', title: 'Estado do worker: Falhou' }
   if (badge === 'Aguardando') {
     return { label: 'Aguardando', tone: 'st-wait', title: 'Estado do worker: Aguardando' }
   }
-  if (failed) return { label: 'Falhou', tone: 'st-error', title: 'Estado do worker: Falhou' }
+  if (!badge && workerState?.trim()) {
+    const normalized = workerState.trim().toLowerCase()
+    const label = workerStateLabel(workerState)
+    return {
+      label: normalized === 'working' || normalized === 'running' ? `● ${label}` : label,
+      tone: `st-${workerStateTone(workerState)}`,
+      title: `Estado do worker: ${label}`
+    }
+  }
   return {
     label: badge || '—',
-    tone: badge ? 'st-idle' : 'st-idle',
+    tone: 'st-idle',
     title: badge ? `Estado do worker: ${badge}` : 'Estado do worker desconhecido'
   }
 }
@@ -1719,7 +1763,7 @@ function drawerExecutionRow(
     node?.tone === 'failure' ||
     activeWorker?.state === 'failed' ||
     (activeWorker ? workerAttentionKind(activeWorker) === 'error' : false)
-  const state = drawerExecutionState(node, failed)
+  const state = drawerExecutionState(node, failed, activeWorker?.state)
   const resolvedModel = resolveExecutionModel([
     { agent: node?.agent, modelLabel: node?.modelLabel, modelStatus: node?.modelStatus },
     {
@@ -1856,9 +1900,10 @@ function renderDrawer(): void {
   const botFolder = bot?.folder ?? ''
   const botOpenButton = (label: string, chatId?: string | null, cls = ''): string =>
     `<button class="mini-btn${cls}" data-open-bot="${esc(botId)}" data-bot-name="${esc(botName)}" data-bot-folder="${esc(botFolder)}"${chatId ? ` data-chat-id="${esc(chatId)}"` : ''}${hostIdForBot ? ` data-host-id="${esc(hostIdForBot)}"` : ''} title="${esc(label)}">${esc(label)}</button>`
-  const actionWorker =
-    (bot?.activeWorkers ?? []).find((worker) => item.linkedDispatches.includes(worker.dispatchId)) ??
-    sessionWorker
+  const actionWorker = (bot?.activeWorkers ?? []).find(
+    (worker) =>
+      worker.kind !== 'session' && item.linkedDispatches.includes(worker.dispatchId)
+  )
   const linkedWorkspace = item.linkedWorkspaceId
     ? {
         workspaceId: item.linkedWorkspaceId,
@@ -1868,8 +1913,11 @@ function renderDrawer(): void {
         hostId: item.linkedWorkspaceHostId
       }
     : undefined
+  // Workspace vinculado ao item vence o da sessão Home/worker; sem vínculo ativo,
+  // nunca usar o workspace da sessão Home do bot como destino do botão Abrir.
   const workspaceTarget =
-    actionWorker?.workspaceId
+    linkedWorkspace ??
+    (actionWorker?.workspaceId
       ? {
           workspaceId: actionWorker.workspaceId,
           label: actionWorker.workspaceLabel,
@@ -1877,7 +1925,7 @@ function renderDrawer(): void {
           identityKey: actionWorker.worktreeIdentityKey,
           hostId: actionWorker.hostId
         }
-      : linkedWorkspace
+      : undefined)
   const workspaceBranchClean = cleanBranchRef(workspaceTarget?.branch)
   const workspaceTitleDetail = workspaceTarget?.label
     ? [workspaceTarget.label, workspaceTarget.branch ? `branch: ${workspaceTarget.branch}` : ''].filter(Boolean).join(' · ')
@@ -2460,14 +2508,27 @@ async function measureMemory(): Promise<void> {
   }
 }
 
+function applyIncomingSnapshot(next: TelemetrySnapshot): boolean {
+  if (snapshot && next.revision < snapshot.revision) return false
+  snapshot = next
+  return true
+}
+
 async function manualRefresh(): Promise<void> {
   if (refreshing) return
   refreshing = true
   render()
   try {
     const next = await orca.plugin.request('snapshot:refresh', { force: true })
-    if (draggingBotId !== null) pendingSnapshot = next
-    else snapshot = next
+    if (!isSnapshotPayload(next)) throw new Error('resposta inválida do worker')
+    if (draggingBotId !== null) {
+      if (!pendingSnapshot || next.revision >= pendingSnapshot.revision) pendingSnapshot = next
+    } else {
+      applyIncomingSnapshot(next)
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    showToast(`Falha ao atualizar o snapshot: ${message}`)
   } finally {
     refreshing = false
     if (draggingBotId === null) render()
@@ -2500,7 +2561,13 @@ orca.on('theme', () => {
 
 async function load(): Promise<void> {
   try {
-    snapshot = await orca.plugin.request('snapshot:initial')
+    const initial = await orca.plugin.request('snapshot:initial')
+    if (!isSnapshotPayload(initial)) throw new Error('resposta inválida do worker')
+    if (!applyIncomingSnapshot(initial)) {
+      render()
+      startRelativeTicker()
+      return
+    }
     render()
     startRelativeTicker()
   } catch (error) {
@@ -2510,10 +2577,12 @@ async function load(): Promise<void> {
 }
 
 orca.plugin.on('snapshot', (payload) => {
+  if (!isSnapshotPayload(payload)) return
   if (draggingBotId !== null) {
-    pendingSnapshot = payload
+    if (!pendingSnapshot || payload.revision >= pendingSnapshot.revision) pendingSnapshot = payload
     return
   }
+  if (snapshot && payload.revision < snapshot.revision) return
   if (snapshot && payload.revision === snapshot.revision) {
     snapshot = payload
     patchTelemetryDom(payload)

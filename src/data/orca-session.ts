@@ -1,10 +1,19 @@
 // Normalização de IDs de sessão do Orca (`orca_session_id:<uuid>` / `ORCA_SESSION_ID:<uuid>`).
 // Módulo browser-safe: usado no parse de agent mail, no snapshot e no painel.
 
-const PREFIXED_SESSION_ID_RE =
-  /\borca_session_id\s*:\s*(?:orca_session_id\s*:\s*)*([0-9a-z][0-9a-z-]*)/gi
-const PLAIN_SESSION_ID_RE = /^[0-9a-z][0-9a-z-]*$/i
+export const SESSION_UUID_SOURCE =
+  '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+const SESSION_UUID_RE = new RegExp(`^${SESSION_UUID_SOURCE}$`, 'i')
+const PREFIXED_SESSION_ID_RE = new RegExp(
+  `\\borca_session_id\\s*:\\s*(?:orca_session_id\\s*:\\s*)*(${SESSION_UUID_SOURCE})\\b`,
+  'gi'
+)
 const MAX_SCAN_LENGTH = 4000
+
+/** `true` quando o valor é um UUID de sessão do Orca (lowercase ou uppercase). */
+export function isOrcaSessionUuid(value: unknown): boolean {
+  return typeof value === 'string' && SESSION_UUID_RE.test(value.trim())
+}
 
 /** Extrai o primeiro sessionId de um texto que contenha `ORCA_SESSION_ID:<uuid>`. */
 export function extractOrcaSessionId(value: unknown): string | undefined {
@@ -28,7 +37,7 @@ export function extractOrcaSessionIds(value: unknown): string[] {
 
 /**
  * Normaliza um valor que pode vir como `ORCA_SESSION_ID:<uuid>`, `orca_session_id:<uuid>`
- * ou apenas `<uuid>` (lowercase, sem prefixo). Devolve `undefined` quando não é um ID válido.
+ * ou apenas `<uuid>` (lowercase, sem prefixo). Devolve `undefined` quando não é um UUID válido.
  */
 export function normalizeOrcaSessionId(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
@@ -38,5 +47,5 @@ export function normalizeOrcaSessionId(value: unknown): string | undefined {
     .trim()
     .replace(/^[\s"'`([{<]+/g, '')
     .replace(/[\s"'`)\]}>.,;]+$/g, '')
-  return PLAIN_SESSION_ID_RE.test(trimmed) ? trimmed.toLowerCase() : undefined
+  return SESSION_UUID_RE.test(trimmed) ? trimmed.toLowerCase() : undefined
 }

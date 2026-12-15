@@ -410,6 +410,12 @@ export interface BotFsRecord {
   avatar: AvatarSource
   /** Specialty completa vinda do CLI, sem truncamento de 120 chars. */
   fullRoleLabel?: string
+  /** Tipo do host do bot vindo do CLI (`local` / `ssh`). */
+  hostKind?: HostKind
+  /** `true` quando o bot está pausado no CLI (`bot list --json`). */
+  paused?: boolean
+  /** Conectores vinculados ao bot no CLI (`bot list --json`). */
+  linked?: string[]
 }
 
 export interface BotMeta {
@@ -620,6 +626,8 @@ export interface BuildInput {
   workerShows: Record<string, WorkerShowInfo>
   /** Chats por nome do bot; só é consultado para bots com sessão viva. */
   botChats?: Record<string, RawBotChat[]>
+  /** Mapa `sessionId -> bot` do snapshot anterior, reaproveitado para não multiplicar spawns. */
+  previousSessionBots?: Record<string, BotSessionRef>
   /** `"model"` global lido de `~/.config/opencode/opencode.jsonc` (backend), se houver. */
   opencodeGlobalModel?: string | null
   /** Overlay local opcional (papéis, cores, estágios, avatares, rótulos). */

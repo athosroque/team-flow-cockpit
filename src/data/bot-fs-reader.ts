@@ -249,7 +249,9 @@ export async function loadBotRecords(botsRoot = BOTS_ROOT): Promise<BotFsRecord[
       let config: Record<string, unknown>
       try {
         const raw = await fs.readFile(configPath, 'utf8')
-        config = JSON.parse(raw) as Record<string, unknown>
+        const parsed = JSON.parse(raw) as unknown
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+        config = parsed as Record<string, unknown>
       } catch {
         return
       }
@@ -323,7 +325,10 @@ function recordFromMeta(meta: BotMeta): BotFsRecord {
     avatarMtimeMs: null,
     avatarSize: null,
     avatar,
-    ...(meta.specialty?.trim() ? { fullRoleLabel: fullRoleLabelFor(folder, meta.specialty) } : {})
+    ...(meta.specialty?.trim() ? { fullRoleLabel: fullRoleLabelFor(folder, meta.specialty) } : {}),
+    ...(meta.hostKind ? { hostKind: meta.hostKind } : {}),
+    ...(meta.paused !== undefined ? { paused: meta.paused } : {}),
+    ...(Array.isArray(meta.linked) ? { linked: [...meta.linked] } : {})
   }
 }
 
@@ -411,7 +416,12 @@ export function mergeBotRecords(
       const liveAvatarColor = (meta.avatarColor ?? '').trim()
       const enriched: BotFsRecord = {
         ...source,
+        // Ao casar por nome, id/host/paused/linked do CLI são autoritativos (nunca o id antigo do disco).
+        ...(meta.id?.trim() ? { id: meta.id.trim() } : {}),
         ...(liveAgent ? { agent: liveAgent } : {}),
+        ...(meta.hostKind ? { hostKind: meta.hostKind } : {}),
+        ...(meta.paused !== undefined ? { paused: meta.paused } : {}),
+        ...(Array.isArray(meta.linked) ? { linked: [...meta.linked] } : {}),
         ...(liveAvatarColor && !source.avatarColor ? { avatarColor: liveAvatarColor } : {})
       }
       if (liveAvatar && source.avatar.kind === 'fallback') {
