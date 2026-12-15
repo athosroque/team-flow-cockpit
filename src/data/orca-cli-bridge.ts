@@ -231,8 +231,8 @@ function moveEnvVariable(env: NodeJS.ProcessEnv, source: string, target: string)
 }
 
 export const TTL = {
-  worktree: 14_000,
-  workers: 14_000,
+  worktree: 5_000,
+  workers: 5_000,
   bots: 120_000,
   items: 60_000,
   runs: 60_000,

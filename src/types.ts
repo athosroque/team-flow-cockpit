@@ -166,6 +166,10 @@ export interface WorkerExecution {
   title?: string
   /** Título integral (sem corte), para tooltip. */
   fullTitle?: string
+  /** Pedido/prompt da sessão Home (`agent.prompt` ou `chat.lastAsked`), cortado para exibição. */
+  prompt?: string
+  /** Pedido/prompt integral, para tooltip. */
+  fullPrompt?: string
   /** Número do item dono que contém este dispatch. */
   itemNumber?: number
   /** Título do item dono que contém este dispatch. */
@@ -261,6 +265,18 @@ export interface TaskFlowItem {
   /** `worktree.identity.key` do workspace vinculado, para abrir com precisão. */
   linkedWorkspaceIdentityKey?: string
   linkedWorkspaceHostId?: string
+  /** Origem/solicitante inferido do handoff/descrição (ex.: `Pedido do Athos via Team lead-3D`). */
+  originLabel?: string
+  /** Solicitante identificado (ex.: `Athos`). */
+  originRequester?: string
+  /** Bot por onde o pedido passou (ex.: `Team lead-3D`). */
+  originVia?: string
+  /** Repositório derivado do worktree/branch/título. */
+  repoName?: string
+  /** Título amigável do chat (`Home Chat` ou título de `bot chats`). */
+  chatTitle?: string
+  /** `true` quando o chat do item é a Home do bot. */
+  chatIsHome?: boolean
 }
 
 export interface FlowEdge {

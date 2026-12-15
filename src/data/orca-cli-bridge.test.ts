@@ -1490,15 +1490,15 @@ test('botList com mesmo id em escopos prefere o ativo local ao pausado remoto e 
   assert.equal(bridge.botScopeFor('Orca-Dev'), 'local')
 })
 
-test('TTL: itens 60s, bots 120s, worktree/workers 14s (casa com refresh de 15s)', () => {
+test('TTL: itens 60s, bots 120s, worktree/workers 5s (atualização mais rápida)', () => {
   assert.equal(TTL.items, 60_000)
   assert.equal(TTL.bots, 120_000)
   assert.equal(TTL.runs, 60_000)
-  assert.equal(TTL.worktree, 14_000)
-  assert.equal(TTL.workers, 14_000)
+  assert.equal(TTL.worktree, 5_000)
+  assert.equal(TTL.workers, 5_000)
 })
 
-test('refresh padrão de 15s casado com o TTL de 14s no manifesto', () => {
+test('refresh padrão de 15s permanece no manifesto', () => {
   const manifest = JSON.parse(
     readFileSync(new URL('../../orca-plugin.json', import.meta.url), 'utf8')
   ) as {

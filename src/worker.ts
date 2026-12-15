@@ -13,7 +13,7 @@ import {
   mapWithConcurrency,
   type CliScope
 } from './data/orca-cli-bridge'
-import { openBot, openWorkspace, type OpenHost } from './data/open-actions'
+import { goHomeBack, openBot, openWorkspace, type OpenHost } from './data/open-actions'
 import type {
   BotMeta,
   RawBotChat,
@@ -29,7 +29,7 @@ const MAX_WORKER_SHOWS = 6
 /** Teto de `bot chats` por ciclo; só bots com sessão viva e com cache curto no bridge. */
 const MAX_BOT_CHATS = 12
 const DEBOUNCE_MS = 350
-const EVENT_COALESCE_MS = 8_000
+const EVENT_COALESCE_MS = 4_000
 const DEFAULT_REFRESH_SECONDS = 15
 const DEFAULT_TARGET_ENVIRONMENT = 'homelab-backend-tailscale'
 
@@ -478,6 +478,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
   orca.panels.handle('action:open-bot', async (input) => openBot(host, input, log))
+  orca.panels.handle('action:home-back', async (input) => goHomeBack(host, input, log))
   orca.panels.handle('action:open-workspace', async (input) => openWorkspace(host, input, log))
 
   orca.commands.register('team-flow.refresh', async () => {

@@ -6,6 +6,7 @@ import {
   buildSnapshot,
   ageBand,
   classifyWorkerAttention,
+  deriveItemOrigin,
   deriveNextStep,
   deriveProgress,
   deriveStage,
@@ -2551,4 +2552,268 @@ test('worktree.identity.key propaga para worker, timeline e linkedWorkspace do i
   assert.equal(flowItem?.linkedWorkspaceIdentityKey, 'repo-1::/work/ui')
   const workerNode = flowItem?.timelineNodes?.find((node) => node.kind === 'worker')
   assert.equal(workerNode?.worktreeIdentityKey, 'repo-1::/work/ui')
+})
+
+test('Bloco B: próximo passo em 1·Autor não cita PR/CI sem PR linkado ou menção explícita', () => {
+  const plain = item({ number: 601, title: 'Implementar refinamentos', status: 'in-progress' })
+  assert.equal(
+    deriveNextStep(plain, 'in-progress', 'autor', 'ctx_a'),
+    'Worker ctx_a executando'
+  )
+  assert.equal(
+    deriveNextStep(plain, 'in-progress', 'autor', 'ctx_a', 240, {
+      currentTool: 'bash',
+      ownerBotName: 'Frontend-3D'
+    }),
+    'Worker ctx_a executando (bash) · aguardando revisão do Frontend-3D'
+  )
+
+  const linkedPr = item({
+    number: 602,
+    title: 'Abrir PR da feature',
+    status: 'in-progress',
+    links: [{ kind: 'pr', ref: 'https://github.com/acme/repo/pull/7' }]
+  })
+  assert.match(
+    deriveNextStep(linkedPr, 'in-progress', 'autor', 'ctx_b'),
+    /Worker ctx_b executando · abrir PR \/ aguardar CI/
+  )
+
+  const mentionedPr = item({
+    number: 603,
+    title: 'Ajustes finais',
+    status: 'in-progress',
+    doneMeans: 'PR aprovado e CI verde.'
+  })
+  assert.match(
+    deriveNextStep(mentionedPr, 'in-progress', 'autor', 'ctx_c'),
+    /abrir PR \/ aguardar CI/
+  )
+
+  const withWait = item({
+    number: 604,
+    title: 'Aguardando revisão',
+    status: 'in-progress',
+    wait: { text: 'revisão do Team lead-3D' }
+  })
+  assert.equal(
+    deriveNextStep(withWait, 'in-progress', 'autor', 'ctx_d'),
+    'Aguardando revisão do Team lead-3D'
+  )
+
+  const withQuestion = item({
+    number: 605,
+    title: 'Decisão',
+    status: 'in-progress',
+    question: 'Qual caminho seguir?'
+  })
+  assert.equal(
+    deriveNextStep(withQuestion, 'in-progress', 'autor', 'ctx_e'),
+    'Aguardando decisão do Athos: Qual caminho seguir?'
+  )
+
+  assert.equal(
+    byNumber(3).nextStepLabel.includes('abrir PR / aguardar CI'),
+    false
+  )
+  assert.ok(byNumber(3).nextStepLabel.includes('aguardando revisão do Frontend-3D'))
+})
+
+test('Bloco B: sessão Home expõe prompt do agente com fallback para chat.lastAsked', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-session',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        status: 'working',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            prompt: 'Pedido longo da sessão Home para organizar os cards',
+            lastAssistantMessage: 'ok'
+          }
+        ]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'Frontend-3D': [
+        {
+          id: 'chat-home',
+          title: 'Home',
+          home: true,
+          lastAsked: 'Pergunta alternativa do chat'
+        }
+      ]
+    }
+  })
+  const session = snap.bots[0].activeWorkers[0]
+  assert.equal(session.kind, 'session')
+  assert.equal(session.prompt, 'Pedido longo da sessão Home para organizar os cards')
+  assert.equal(session.fullPrompt, 'Pedido longo da sessão Home para organizar os cards')
+
+  const fallback = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-session-2',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode', prompt: '   ' }]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'Frontend-3D': [
+        {
+          id: 'chat-home-2',
+          title: 'Home',
+          home: true,
+          lastAsked: 'Pedido vindo do lastAsked do chat'
+        }
+      ]
+    }
+  })
+  const sessionFallback = fallback.bots[0].activeWorkers[0]
+  assert.equal(sessionFallback.prompt, 'Pedido vindo do lastAsked do chat')
+  assert.equal(sessionFallback.fullPrompt, 'Pedido vindo do lastAsked do chat')
+})
+
+test('Bloco B: item expõe origem, repositório, sessão amigável e host vem do worktree/bot', () => {
+  const longDescription = `Pedido do Athos via Team lead-3D: implementar os refinamentos do drawer com testes e validação completa. ${'Detalhe '.repeat(30)}`
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'fabrica3d', id: 'bot-lead', name: 'Team lead-3D', agent: 'antigravity' }),
+      record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })
+    ],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend-3D': [
+        item({
+          number: 701,
+          title: 'Refinamentos do drawer',
+          status: 'in-progress',
+          description: longDescription,
+          chat: { id: '43cf7f8d-1111-2222-3333-444455556666' },
+          links: [{ kind: 'dispatch', ref: 'ctx_drawer', state: 'working', startedAt: NOW - 5_000 }]
+        }),
+        item({
+          number: 702,
+          title: 'Chat secundário',
+          status: 'in-progress',
+          chat: { id: 'chat-secondary-1234', title: 'Revisar deploy' }
+        })
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_drawer',
+        taskId: 'task-drawer',
+        state: 'working',
+        agent: 'opencode',
+        workspace: 'wt-drawer',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-drawer',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        path: '/home/athos/src/team-flow-cockpit',
+        branch: 'athosroque/feat-cockpit-refinamentos-drawer',
+        agents: [{ state: 'working', agentType: 'opencode', toolName: 'bash' }]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'Frontend-3D': [
+        {
+          id: '43cf7f8d-1111-2222-3333-444455556666',
+          title: 'Home',
+          home: true
+        },
+        {
+          id: 'chat-secondary-1234',
+          title: 'Revisar deploy',
+          home: false
+        }
+      ]
+    }
+  })
+
+  const main = snap.items.find((entry) => entry.number === 701)!
+  assert.equal(main.originRequester, 'Athos')
+  assert.equal(main.originVia, 'Team lead-3D')
+  assert.equal(main.originLabel, 'Pedido do Athos via Team lead-3D')
+  assert.equal(main.repoName, 'team-flow-cockpit')
+  assert.equal(main.chatTitle, 'Home Chat')
+  assert.equal(main.chatIsHome, true)
+  assert.equal(main.nextStepLabel, 'Worker ctx_drawer executando (bash) · aguardando revisão do Frontend-3D')
+
+  const secondary = snap.items.find((entry) => entry.number === 702)!
+  assert.equal(secondary.chatTitle, 'Revisar deploy')
+  assert.equal(secondary.chatIsHome, false)
+
+  assert.equal(
+    deriveItemOrigin(
+      item({
+        number: 703,
+        title: 'Fallback',
+        status: 'in-progress',
+        description: 'Ajustar layout do painel'
+      }),
+      'Frontend-3D',
+      ['Frontend-3D']
+    ).label,
+    'Via Frontend-3D'
+  )
+  assert.equal(
+    deriveItemOrigin(
+      item({
+        number: 704,
+        title: 'Handoff',
+        status: 'in-progress',
+        links: [
+          {
+            kind: 'handoff',
+            title: 'Handoff Team lead-3D → Frontend-3D',
+            report: { subject: 'Delegado por Team lead-3D' }
+          }
+        ]
+      }),
+      'Frontend-3D',
+      ['Team lead-3D', 'Frontend-3D']
+    ).via,
+    'Team lead-3D'
+  )
+  assert.equal(
+    deriveItemOrigin(
+      item({
+        number: 705,
+        title: 'Sem bot conhecido',
+        status: 'in-progress',
+        description: 'Pedido do Athos via Operador-XPTO'
+      }),
+      'Frontend-3D',
+      ['Frontend-3D']
+    ).label,
+    'Pedido do Athos via Operador-XPTO'
+  )
 })

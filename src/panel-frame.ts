@@ -166,18 +166,28 @@ function modelPill(label: string, status?: string, context = 'Modelo'): string {
   return `<span class="pill model${modelStatusClass(status)}" title="${esc(title)}">${esc(label)}</span>`
 }
 
+/** Ícone oficial do motor (Antigravity/OpenCode Go), alinhado dentro de pills e filtros. */
+function engineIconTag(agent: string | undefined): string {
+  const src =
+    agent === 'antigravity'
+      ? 'assets/agent-icons/antigravity.png'
+      : agent === 'opencode'
+        ? 'assets/agent-icons/opencode.png'
+        : ''
+  if (!src) return ''
+  return `<img class="engine-icon" src="${esc(assetUrl(src))}" alt="" loading="lazy" draggable="false" />`
+}
+
 function enginePill(bot: BotNode): string {
   const title = `Motor ${engineLabel(bot.agent)} · ${bot.modelLabel} · ${modelStatusHint(bot.modelStatus)}`
   const cls = `pill ${bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'}${modelStatusClass(bot.modelStatus)}`
-  const icon = bot.agent === 'antigravity' ? '✦ ' : bot.agent === 'opencode' ? '⚡ ' : ''
-  return `<span class="${cls}" title="${esc(title)}">${icon}${esc(bot.modelLabel)}</span>`
+  return `<span class="${cls}" title="${esc(title)}">${engineIconTag(bot.agent)}${esc(bot.modelLabel)}</span>`
 }
 
 function engineShortPill(bot: BotNode): string {
   const title = `Motor ${engineLabel(bot.agent)} · ${bot.modelLabel} · ${modelStatusHint(bot.modelStatus)}`
   const cls = `pill ${bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'}${modelStatusClass(bot.modelStatus)}`
-  const icon = bot.agent === 'antigravity' ? '✦ ' : bot.agent === 'opencode' ? '⚡ ' : ''
-  return `<span class="${cls}" title="${esc(title)}">${icon}${esc(engineLabel(bot.agent))}</span>`
+  return `<span class="${cls}" title="${esc(title)}">${engineIconTag(bot.agent)}${esc(engineLabel(bot.agent))}</span>`
 }
 
 function statusPill(status: string): string {
@@ -339,6 +349,17 @@ function botFilterLabel(filter: BotStateFilter): string {
   }
 }
 
+/** Bot usado como fallback do botão `Início / Bots` quando `worktree.history.back` não roda. */
+function homeFallbackBot(snap: TelemetrySnapshot): BotNode | undefined {
+  const ordered = applyBotOrder(snap.bots, customBotOrder)
+  const selected = selectedBotId ? ordered.find((bot) => bot.id === selectedBotId) : undefined
+  if (selected) return selected
+  return (
+    ordered.find((bot) => bot.activeWorkers.some((worker) => worker.kind === 'session')) ??
+    ordered[0]
+  )
+}
+
 function topBar(snap: TelemetrySnapshot): string {
   const scopedBots = botsInScope(applyBotOrder(snap.bots, customBotOrder))
   const total = scopedBots.length
@@ -352,6 +373,11 @@ function topBar(snap: TelemetrySnapshot): string {
     title: string
   ): string =>
     `<button class="tac-chip ${cls} ${quickFilter === key ? 'active' : ''}" data-quick="${key}" title="${esc(title)}">${text}</button>`
+  const homeBot = homeFallbackBot(snap)
+  const homeSession = homeBot?.activeWorkers.find((worker) => worker.kind === 'session')
+  const homeBotAttrs = homeBot
+    ? ` data-bot-id="${esc(homeBot.id)}" data-bot-name="${esc(homeBot.name)}" data-bot-folder="${esc(homeBot.folder)}"${homeSession?.chatId ? ` data-chat-id="${esc(homeSession.chatId)}"` : ''}${homeBot.hostId ?? homeSession?.hostId ? ` data-host-id="${esc(homeBot.hostId ?? homeSession?.hostId ?? '')}"` : ''}`
+    : ''
   return `
     <div class="tac-bar">
       <div class="tac-row tac-row-1">
@@ -367,6 +393,7 @@ function topBar(snap: TelemetrySnapshot): string {
           ${chip('local', 'host-local', `Local ${snap.summary.activeWorkersLocal}`, 'Workers ativos no runtime local (onde o Orca Desktop roda)')}
           ${chip('ssh', 'host-ssh', `SSH ${snap.summary.activeWorkersSsh}`, 'Workers ativos em host remoto pareado via SSH')}
         </div>
+        <button class="fbtn home-back" data-home-bots="1"${homeBotAttrs} title="Voltar para a Home/Bots do Orca">🏠 Início / Bots</button>
         <button class="fbtn refresh ${refreshing ? 'spinning' : ''}" data-refresh="1" title="Atualizar snapshot agora" ${refreshing ? 'disabled' : ''}>↻ Atualizar</button>
       </div>
       <div class="tac-row tac-row-2">
@@ -381,8 +408,8 @@ function topBar(snap: TelemetrySnapshot): string {
         <span class="tac-sep" aria-hidden="true"></span>
         <div class="tac-group" role="group" aria-label="Filtros de motor">
           <span class="tac-group-label">Motor</span>
-          <button class="fbtn eng-ag ${engineFilter === 'antigravity' ? 'active' : ''}" data-filter="antigravity" title="Filtrar pelo motor Antigravity">✦ Antigravity</button>
-          <button class="fbtn eng-oc ${engineFilter === 'opencode' ? 'active' : ''}" data-filter="opencode" title="Filtrar pelo motor OpenCode Go">⚡ OpenCode Go</button>
+          <button class="fbtn eng-ag ${engineFilter === 'antigravity' ? 'active' : ''}" data-filter="antigravity" title="Filtrar pelo motor Antigravity">${engineIconTag('antigravity')}Antigravity</button>
+          <button class="fbtn eng-oc ${engineFilter === 'opencode' ? 'active' : ''}" data-filter="opencode" title="Filtrar pelo motor OpenCode Go">${engineIconTag('opencode')}OpenCode Go</button>
         </div>
       </div>
     </div>`
@@ -803,6 +830,13 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
     worker.title && !isSession
       ? `<div class="thread-line"><span class="k">Tarefa</span><span title="${esc(taskTitle)}">${esc(worker.title)}</span></div>`
       : ''
+  const hasItemLine = worker.itemNumber != null && !isSession
+  const hasTaskLine = Boolean(worker.title && !isSession)
+  const promptFull = (worker.fullPrompt ?? worker.prompt ?? '').trim()
+  const pedidoLine =
+    isSession && worker.state === 'working' && !hasItemLine && !hasTaskLine && promptFull
+      ? `<div class="thread-line"><span class="k">Pedido</span><span class="pedido-text" title="${esc(promptFull)}">${esc(worker.prompt ?? promptFull)}</span></div>`
+      : ''
   const progressShort = (worker.progressHint ?? '').trim()
   const progressFull = (worker.fullProgressHint ?? worker.progressHint ?? '').trim()
   const taskShort = (worker.title ?? '').trim()
@@ -819,6 +853,7 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
         ${attentionAlert}
         ${itemLine}
         ${taskLine}
+        ${pedidoLine}
         ${toolLine}
         ${messageLine}
         ${progressLine}
@@ -978,6 +1013,7 @@ interface LegendChip {
   title: string
   quick?: Exclude<QuickFilter, 'all'>
   filter?: 'antigravity' | 'opencode'
+  icon?: 'antigravity' | 'opencode'
 }
 
 function legend(): string {
@@ -1016,13 +1052,15 @@ function legend(): string {
   const engines: LegendChip[] = [
     {
       color: 'var(--tf-engine-ag)',
-      label: '✦ Antigravity',
+      label: 'Antigravity',
+      icon: 'antigravity',
       title: 'Filtrar pelos bots/workers do motor Antigravity',
       filter: 'antigravity'
     },
     {
       color: 'var(--tf-engine-oc)',
-      label: '⚡ OpenCode Go',
+      label: 'OpenCode Go',
+      icon: 'opencode',
       title: 'Filtrar pelos bots/workers do motor OpenCode Go',
       filter: 'opencode'
     }
@@ -1046,7 +1084,7 @@ function legend(): string {
   const chip = (entry: LegendChip): string => {
     const active = entry.filter ? engineFilter === entry.filter : quickFilter === entry.quick
     const attr = entry.filter ? `data-filter="${entry.filter}"` : `data-quick="${entry.quick}"`
-    return `<button type="button" class="leg-chip ${active ? 'active' : ''}" style="--chip:${entry.color}" ${attr} title="${esc(`${entry.title} · clique para filtrar`)}">${esc(entry.label)}</button>`
+    return `<button type="button" class="leg-chip ${active ? 'active' : ''}" style="--chip:${entry.color}" ${attr} title="${esc(`${entry.title} · clique para filtrar`)}">${entry.icon ? engineIconTag(entry.icon) : ''}${esc(entry.label)}</button>`
   }
   return `<div class="legend">
     <div class="leg-group">${states.map(stateItem).join('')}</div>
@@ -1170,12 +1208,63 @@ function propRow(name: InspectorIconName, label: string, value: string): string 
   return `<div class="prop-row" role="row">${inspectorIcon(name)}<span class="prop-label" role="cell">${esc(label)}</span><span class="prop-value" role="cell">${value}</span></div>`
 }
 
-function descriptionBlock(description?: string): string {
-  if (!description) return ''
-  if (description.length > 180) {
-    return `<details class="block desc-details"><summary title="${esc(description)}"><span class="k">Descrição</span><span class="prop-note">${description.length} caracteres · clique para expandir</span></summary><p>${esc(description)}</p></details>`
+function descriptionHeading(item: TaskFlowItem): string {
+  if (item.originRequester && item.originVia) {
+    return item.originRequester === 'Athos'
+      ? `Descrição · Pedido do Athos via ${item.originVia}`
+      : `Descrição · Pedido do ${item.originRequester} via ${item.originVia}`
   }
-  return `<div class="block" title="${esc(description)}"><span class="k">Descrição</span><span>${esc(description)}</span></div>`
+  if (item.originRequester) {
+    return item.originRequester === 'Athos'
+      ? 'Descrição · Pedido do Athos'
+      : `Descrição · Pedido do ${item.originRequester}`
+  }
+  if (item.originVia) return `Descrição · Via ${item.originVia}`
+  return 'Descrição'
+}
+
+function descriptionBlock(description?: string, heading = 'Descrição'): string {
+  if (!description) return ''
+  const long = description.length > 180
+  const preview = `<p class="desc-preview" title="${esc(description)}">${esc(description)}</p>`
+  const toggle = long
+    ? `<details class="desc-details"><summary class="desc-toggle" title="${esc(description)}">Ver descrição completa ▾</summary><p class="desc-full">${esc(description)}</p></details>`
+    : ''
+  return `<div class="block desc-block"><span class="k">${esc(heading)}</span>${preview}${toggle}</div>`
+}
+
+function originBadgeHtml(item: TaskFlowItem): string {
+  if (item.originRequester) {
+    const via =
+      item.originVia && item.originVia.toLowerCase() !== item.originRequester.toLowerCase()
+        ? ` via ${esc(item.originVia)}`
+        : ''
+    const requesterLabel =
+      item.originRequester === 'Athos'
+        ? '👤 Pedido do Athos'
+        : `👤 Pedido do ${esc(item.originRequester)}`
+    return `<span class="pill drawer-badge origin" title="Origem: ${esc(item.originLabel ?? `Pedido do ${item.originRequester}`)}">${requesterLabel}${via}</span>`
+  }
+  if (item.originVia) {
+    return `<span class="pill drawer-badge origin" title="Origem: Via ${esc(item.originVia)}">↗ Via ${esc(item.originVia)}</span>`
+  }
+  return ''
+}
+
+function ownerDisplayHtml(item: TaskFlowItem, bot: BotNode | undefined): string {
+  if (!bot) return esc(item.ownerBotName)
+  const title = `Motor ${engineLabel(bot.agent)} · ${bot.modelLabel} · ${modelStatusHint(bot.modelStatus)}`
+  const cls = bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'
+  return `<span class="owner-chip">${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'xs')}<span class="owner-name" title="${esc(bot.fullRoleLabel ?? bot.roleLabel)}">${esc(item.ownerBotName)}</span><span class="pill owner-engine ${cls}" title="${esc(title)}">${engineIconTag(bot.agent)}${esc(engineLabel(bot.agent))}</span></span>`
+}
+
+function sessionValueHtml(item: TaskFlowItem): string {
+  const chatId = item.chatId ?? ''
+  if (!chatId) return ''
+  const friendly = (item.chatTitle ?? '').trim() || 'Home Chat'
+  const label = friendly.startsWith('💬') ? friendly : `💬 ${friendly}`
+  const shortId = chatId.length > 8 ? chatId.slice(0, 8) : chatId
+  return `<span class="session-name" title="${esc(label)}">${esc(label)}</span><button type="button" class="chip-copy session-copy" data-copy-text="${esc(chatId)}" title="Copiar ID completo: ${esc(chatId)}">${esc(shortId)} ⎘</button>`
 }
 
 /** Ícone do nó do Grafo: usa o ícone real vindo do worker quando presente. */
@@ -1352,11 +1441,6 @@ function renderDrawer(): void {
   const botFolder = bot?.folder ?? ''
   const botOpenButton = (label: string, chatId?: string | null, cls = ''): string =>
     `<button class="mini-btn${cls}" data-open-bot="${esc(botId)}" data-bot-name="${esc(botName)}" data-bot-folder="${esc(botFolder)}"${chatId ? ` data-chat-id="${esc(chatId)}"` : ''}${hostIdForBot ? ` data-host-id="${esc(hostIdForBot)}"` : ''} title="${esc(label)}">${esc(label)}</button>`
-  const botButtons = item.chatId
-    ? `${botOpenButton('Abrir Chat do Item ↗', item.chatId, ' primary')}${botOpenButton('Home ↗', null)}`
-    : bot
-      ? botOpenButton('Abrir Home ↗', sessionChat)
-      : ''
   const actionWorker =
     (bot?.activeWorkers ?? []).find((worker) => item.linkedDispatches.includes(worker.dispatchId)) ??
     sessionWorker
@@ -1387,6 +1471,16 @@ function renderDrawer(): void {
   const workspaceButton = workspaceTarget
     ? `<button class="mini-btn" data-open-workspace="${esc(workspaceTarget.workspaceId)}" data-workspace-branch="${esc(workspaceTarget.branch ?? '')}" ${workspaceTarget.identityKey ? `data-workspace-identity="${esc(workspaceTarget.identityKey)}"` : ''} ${workspaceTarget.hostId ? `data-workspace-host="${esc(workspaceTarget.hostId)}"` : ''} title="Ir para o workspace vinculado${workspaceTitleDetail ? ` (${esc(workspaceTitleDetail)})` : ''}">Ir para Workspace${workspaceLabelClean ? ` (${esc(workspaceLabelClean)})` : ''} ↗</button>`
     : ''
+  const itemChatIsHome = Boolean(
+    item.chatId && (item.chatIsHome === true || item.chatId === sessionChat)
+  )
+  const workspaceTopButton = workspaceTarget
+    ? `<button class="mini-btn" data-open-workspace="${esc(workspaceTarget.workspaceId)}" data-workspace-branch="${esc(workspaceTarget.branch ?? '')}" ${workspaceTarget.identityKey ? `data-workspace-identity="${esc(workspaceTarget.identityKey)}"` : ''} ${workspaceTarget.hostId ? `data-workspace-host="${esc(workspaceTarget.hostId)}"` : ''} title="Abrir workspace vinculado${workspaceTitleDetail ? ` (${esc(workspaceTitleDetail)})` : ''}">Abrir Workspace ↗</button>`
+    : ''
+  const chatButton =
+    item.chatId && !itemChatIsHome ? botOpenButton('Abrir Chat ↗', item.chatId) : ''
+  const homeButton = bot ? botOpenButton('Home ↗', sessionChat) : ''
+  const topActions = `${workspaceTopButton}${chatButton}${homeButton}`
   const prNumberLabel =
     item.linkedPrNumber != null ? `PR #${item.linkedPrNumber}` : prLabelForItem(item) || 'PR'
   const prActionButton = item.linkedPrUrl
@@ -1424,9 +1518,30 @@ function renderDrawer(): void {
   const lastWorker = item.lastWorkerState
     ? `<span class="pill st-${workerStateTone(item.lastWorkerState)}" title="Estado do último worker: ${esc(item.lastWorkerState)}">${esc(workerStateLabel(item.lastWorkerState))}</span>`
     : '<span class="muted">—</span>'
-  const ownerValue = bot
-    ? `${esc(item.ownerBotName)} ${enginePill(bot)}`
-    : esc(item.ownerBotName)
+  const ownerValue = ownerDisplayHtml(item, bot)
+  const drawerHost: { host: 'Local' | 'SSH'; hostKind: 'local' | 'ssh'; hostDetail?: string } =
+    actionWorker
+    ? (() => {
+        const kind = workerHostKind(actionWorker)
+        return {
+          host: kind === 'ssh' ? ('SSH' as const) : ('Local' as const),
+          hostKind: kind,
+          hostDetail: actionWorker.hostDetail
+        }
+      })()
+    : item.linkedWorkspaceHostId
+      ? (() => {
+          const kind = hostKindOf(undefined, item.linkedWorkspaceHostId)
+          return { host: kind === 'ssh' ? ('SSH' as const) : ('Local' as const), hostKind: kind }
+        })()
+      : bot
+        ? hostDisplayOfBot(bot)
+        : { host: 'Local' as const, hostKind: 'local' as const }
+  const originBadge = originBadgeHtml(item)
+  const repoBadge = item.repoName
+    ? `<span class="pill drawer-badge repo" title="Repositório: ${esc(item.repoName)}">📦 ${esc(item.repoName)}</span>`
+    : ''
+  const drawerBadges = `<div class="drawer-badges">${originBadge}${repoBadge}${hostPill(drawerHost.host, drawerHost.hostDetail, drawerHost.hostKind)}</div>`
   const waitRedundant = isRedundantNextStep(item.waitText, item.nextStepLabel)
   const fullQuestionText = item.question ? formatUtcTimesToBrasilia(item.question, item.updatedAtMs) : ''
   const fullWaitText = item.waitText ? formatUtcTimesToBrasilia(item.fullWaitText ?? item.waitText, item.updatedAtMs) : ''
@@ -1436,12 +1551,13 @@ function renderDrawer(): void {
     <div class="inspector-top">
       <span class="inspector-label">ITEM #${item.number}</span>
       <div class="inspector-actions">
-        ${botButtons}
+        ${topActions}
         <button class="close" data-close-drawer="1">Fechar ✕</button>
       </div>
     </div>
     <div class="drawer-content">
       <h2 class="drawer-title" title="${esc(item.title)}">${esc(item.title)}</h2>
+      ${drawerBadges}
       <div class="prop-table" role="table" aria-label="Propriedades do item">
         ${propRow('status', 'Status', `${statusPill(item.status)} <span class="prop-pct">(${item.progressPct}%)</span>`)}
         ${propRow('stage', 'Estágio', `<span class="pill stage-pill" title="${esc(stageLongLabel(item.currentStage))}">${esc(stageLongLabel(item.currentStage))}</span>`)}
@@ -1450,7 +1566,7 @@ function renderDrawer(): void {
         ${propRow('pr', 'Pull Request', prValue)}
         ${propRow('dispatch', 'Dispatches', dispatches)}
         ${propRow('worker', 'Último worker', lastWorker)}
-        ${item.chatId ? propRow('chat', 'Chat', `<code title="${esc(item.chatId)}">${esc(item.chatId)}</code>`) : ''}
+        ${item.chatId ? propRow('chat', 'Sessão', sessionValueHtml(item)) : ''}
         ${item.linkedIssueUrl ? propRow('issue', 'Issue', `<a class="link" data-open-external="${esc(item.linkedIssueUrl)}" title="${esc(item.linkedIssueUrl)}">${esc(item.linkedIssueUrl)}</a>`) : ''}
       </div>
       ${
@@ -1469,7 +1585,7 @@ function renderDrawer(): void {
           ? `<div class="block" title="${esc(fullDoneMeansText)}"><span class="k">Pronto quando</span><span>${esc(item.doneMeans)}</span></div>`
           : ''
       }
-      ${descriptionBlock(item.fullDescription ?? item.description)}
+      ${descriptionBlock(item.fullDescription ?? item.description, descriptionHeading(item))}
       ${
         item.snoozedUntilMs
           ? `<div class="block"><span class="k">Soneca até</span><span>${esc(formatBrasiliaDateTime(item.snoozedUntilMs))}</span></div>`
@@ -1566,6 +1682,35 @@ async function runOpenBot(target: HTMLElement): Promise<void> {
       chatId: target.dataset.chatId ?? null,
       hostId: target.dataset.hostId ?? null
     })
+    if (!result.ok) {
+      const feedback = openFailureFeedback('bot', result)
+      showToast(feedback.message, feedback.command)
+    }
+  } catch (error) {
+    showToast(openErrorFeedback('bot', error).message)
+  } finally {
+    setControlOpening(target, false)
+  }
+}
+
+/** Volta à Home/Bots pelo histórico do Orca; sem toast persistente no sucesso. */
+async function runHomeBots(target: HTMLElement): Promise<void> {
+  if (target.dataset.opening === '1') return
+  setControlOpening(target, true)
+  try {
+    const botId = target.dataset.botId ?? ''
+    const result = await orca.plugin.request(
+      'action:home-back',
+      botId
+        ? {
+            botId,
+            botName: target.dataset.botName ?? '',
+            folder: target.dataset.botFolder ?? null,
+            chatId: target.dataset.chatId ?? null,
+            hostId: target.dataset.hostId ?? null
+          }
+        : undefined
+    )
     if (!result.ok) {
       const feedback = openFailureFeedback('bot', result)
       showToast(feedback.message, feedback.command)
@@ -1777,9 +1922,13 @@ root.addEventListener('dragend', () => {
 root.addEventListener('click', (event) => {
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-select-bot],[data-refresh],[data-open-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-dismiss-toast],[data-toggle-thread]'
+    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-select-bot],[data-refresh],[data-home-bots],[data-open-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-dismiss-toast],[data-toggle-thread]'
   )
   if (!target) return
+  if (target.hasAttribute('data-home-bots')) {
+    void runHomeBots(target)
+    return
+  }
   if (target.dataset.toggleThread) {
     const id = target.dataset.toggleThread
     if (expandedThreads.has(id)) expandedThreads.delete(id)

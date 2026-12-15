@@ -17,6 +17,8 @@ declare module 'orca' {
     'snapshot:refresh': { input?: { force?: boolean }; output: TelemetrySnapshot }
     /** Abre o Home/chat de um bot (ou devolve comando de fallback quando pareado). */
     'action:open-bot': { input: OpenBotInput; output: OpenActionResult }
+    /** Volta para a Home/Bots (`worktree.history.back`) com fallback para `openBot`. */
+    'action:home-back': { input?: OpenBotInput; output: OpenActionResult }
     /** Abre um workspace no Orca (ou devolve comando de fallback quando pareado). */
     'action:open-workspace': { input: OpenWorkspaceInput; output: OpenActionResult }
   }

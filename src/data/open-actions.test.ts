@@ -1,7 +1,7 @@
 // Testes das ações de navegação alinhadas à Host API 1.11: `bot.open`/`workspace.open`
 // com `hostId` opcional (sem `chatId`), detecção por feature e fallback do CLI.
 import { assert, test } from 'orca/testing'
-import { openBot, openWorkspace, type OpenHost } from './open-actions'
+import { goHomeBack, openBot, openWorkspace, type OpenHost } from './open-actions'
 
 interface Call {
   method: string
@@ -30,6 +30,65 @@ function fakeHost(options: {
 }
 
 const botInput = { botId: 'bot-cur', botName: 'Currículo', folder: 'curriculo' }
+
+test('goHomeBack usa commands.run com worktree.history.back quando disponível', async () => {
+  const { host, calls } = fakeHost({
+    methods: ['commands.run'],
+    onCall: () => ({ ran: true })
+  })
+  const result = await goHomeBack(host, botInput)
+  assert.deepEqual(result, { ok: true })
+  assert.deepEqual(calls, [
+    { method: 'commands.run', params: { action: 'worktree.history.back' } }
+  ])
+})
+
+test('goHomeBack cai no openBot quando commands.run falha ou não existe', async () => {
+  const failed = fakeHost({
+    methods: ['commands.run'],
+    onCall: () => {
+      throw Object.assign(new Error('not permitted'), { code: 'not_permitted' })
+    }
+  })
+  const fromError = await goHomeBack(failed.host, botInput)
+  assert.deepEqual(fromError, { ok: false, reason: 'paired_bot_not_openable_yet', fallbackCommand: "orca bot chats --bot 'Currículo'", message: "O bot Currículo ainda não abre pelo painel; use o comando abaixo." })
+
+  const unavailable = fakeHost({ methods: ['workspace.list', 'workspace.open'], workspaces: [] })
+  const result = await goHomeBack(unavailable.host, {
+    ...botInput,
+    chatId: 'home-1'
+  })
+  assert.deepEqual(result, { ok: false, reason: 'paired_bot_not_openable_yet', fallbackCommand: "orca bot chats open 'home-1' --bot 'Currículo'", message: "O bot Currículo ainda não abre pelo painel; use o comando abaixo." })
+  assert.equal(unavailable.calls.some((call) => call.method === 'commands.run'), false)
+})
+
+test('goHomeBack cai no openBot local quando commands.run retorna sem ran', async () => {
+  const { host, calls } = fakeHost({
+    methods: ['commands.run', 'workspace.list', 'workspace.open'],
+    workspaces: [{ id: 'ws-cur', name: 'Currículo', path: 'C:\\Users\\athos\\.orca\\bots\\curriculo' }],
+    onCall: (method) => {
+      if (method === 'commands.run') return {}
+      if (method === 'workspace.list') {
+        return {
+          workspaces: [
+            { id: 'ws-cur', name: 'Currículo', path: 'C:\\Users\\athos\\.orca\\bots\\curriculo' }
+          ]
+        }
+      }
+      return { opened: true }
+    }
+  })
+  const result = await goHomeBack(host, botInput)
+  assert.deepEqual(result, { ok: true, opened: 'workspace', workspaceId: 'ws-cur' })
+  assert.equal(calls[0].method, 'commands.run')
+})
+
+test('goHomeBack sem fallback informa erro claro quando não há commands.run', async () => {
+  const { host } = fakeHost({ workspaces: [] })
+  const result = await goHomeBack(host, undefined)
+  assert.equal(result.ok, false)
+  assert.equal(result.reason, 'history_back_unavailable')
+})
 
 test('openBot abre o workspace local correspondente ao bot', async () => {
   const { host, calls } = fakeHost({

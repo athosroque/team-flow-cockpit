@@ -232,6 +232,35 @@ export async function openBot(
   }
 }
 
+/**
+ * Volta à Home/Bots pelo histórico do Orca (`worktree.history.back` via `commands.run`).
+ * Quando a ação não está disponível ou falha, cai no `openBot` do bot de fallback.
+ */
+export async function goHomeBack(
+  host: OpenHost,
+  fallback: OpenBotInput | undefined,
+  log?: OpenLogFn
+): Promise<OpenActionResult> {
+  if (host.has('commands.run')) {
+    try {
+      const result = (await host.call('commands.run', {
+        action: 'worktree.history.back'
+      })) as { ran?: boolean } | null
+      if (result?.ran === true) return { ok: true }
+    } catch (error) {
+      logFailure(log, 'commands.run', { action: 'worktree.history.back' }, error)
+    }
+  }
+  if (!fallback?.botId) {
+    return {
+      ok: false,
+      reason: 'history_back_unavailable',
+      message: 'Não foi possível voltar para a Home/Bots agora.'
+    }
+  }
+  return openBot(host, fallback, log)
+}
+
 /** Abre o workspace no Orca; devolve fallback amigável quando ele só existe no host pareado. */
 export async function openWorkspace(
   host: OpenHost,

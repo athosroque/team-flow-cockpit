@@ -82,10 +82,13 @@ test('modelLabelFor exibe provider/model real e nunca inventa DeepSeek quando au
 
 test('modelStatusFor destaca padrão esperado, omissão e modelo gratuito/fora do padrão', () => {
   assert.equal(modelStatusFor('opencode/opencode-go/deepseek-v4.1-flash'), 'standard')
+  assert.equal(modelStatusFor('opencode-go/deepseek-v4.1-flash'), 'standard')
   assert.equal(modelStatusFor('opencode'), 'unspecified')
   assert.equal(modelStatusFor('opencode/'), 'unspecified')
   assert.equal(modelStatusFor('opencode/big-pickle'), 'nonstandard')
+  assert.equal(modelStatusFor('opencode/opencode-go/subq-savant-1.4-free'), 'nonstandard')
   assert.equal(modelStatusFor('opencode/opencode/free-model'), 'nonstandard')
+  assert.equal(modelStatusFor('opencode/opencode-go/outro-modelo'), 'nonstandard')
   assert.equal(modelStatusFor('antigravity'), 'unspecified')
   assert.equal(modelStatusFor('antigravity/gemini-4-hydrogen'), 'standard')
 })
