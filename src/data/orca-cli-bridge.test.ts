@@ -1434,6 +1434,62 @@ test('botList lança em falha total (sem último válido) para o worker cair no 
   await assert.rejects(bridge.botList(true), /bot list indisponível/)
 })
 
+test('botList prefere Orca-Dev local ativo sobre homônimo remoto pausado e preserva o escopo local', async () => {
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    const remote = args.includes('--environment')
+    if (args[0] === 'bot' && args[1] === 'list') {
+      const bots = remote
+        ? [{ id: 'r-orca', name: 'Orca-Dev', agent: 'opencode', paused: true }]
+        : [{ id: 'l-orca', name: 'Orca-Dev', agent: 'opencode', paused: false }]
+      cb(null, JSON.stringify({ ok: true, result: { bots } }), '')
+      return
+    }
+    cb(null, '{"ok":true,"result":{}}', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: true
+  })
+
+  const bots = await bridge.botList(true)
+  const orcaDevs = bots.filter((bot) => bot.name === 'Orca-Dev')
+  assert.equal(orcaDevs.length, 1)
+  assert.equal(orcaDevs[0].id, 'l-orca')
+  assert.equal(orcaDevs[0].paused, false)
+  assert.equal(bridge.botScopeFor('Orca-Dev'), 'local')
+  assert.equal(bridge.botScopeFor('Orca-Dev', 'l-orca'), 'local')
+})
+
+test('botList com mesmo id em escopos prefere o ativo local ao pausado remoto e atualiza o escopo', async () => {
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    const remote = args.includes('--environment')
+    if (args[0] === 'bot' && args[1] === 'list') {
+      const bots = remote
+        ? [{ id: 'same-id', name: 'Orca-Dev', agent: 'opencode', paused: true }]
+        : [{ id: 'same-id', name: 'Orca-Dev', agent: 'opencode' }]
+      cb(null, JSON.stringify({ ok: true, result: { bots } }), '')
+      return
+    }
+    cb(null, '{"ok":true,"result":{}}', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: true
+  })
+
+  const bots = await bridge.botList(true)
+  assert.equal(bots.length, 1)
+  assert.equal(bots[0].paused, undefined)
+  assert.equal(bridge.botScopeFor('Orca-Dev', 'same-id'), 'local')
+  assert.equal(bridge.botScopeFor('Orca-Dev'), 'local')
+})
+
 test('TTL: itens 60s, bots 120s, worktree/workers 14s (casa com refresh de 15s)', () => {
   assert.equal(TTL.items, 60_000)
   assert.equal(TTL.bots, 120_000)

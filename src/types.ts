@@ -63,6 +63,8 @@ export interface ItemTimelineNode {
   workspaceId?: string
   workspaceLabel?: string
   worktreeBranch?: string
+  /** `worktree.identity.key`, para abrir o workspace com precisão. */
+  worktreeIdentityKey?: string
   hostId?: string
   prUrl?: string
   reasonSummary?: string
@@ -162,6 +164,8 @@ export interface WorkerExecution {
   /** Workspace real, para a ação "Ir para Workspace". */
   workspaceId?: string
   worktreeBranch?: string
+  /** `worktree.identity.key`, para abrir o workspace com precisão. */
+  worktreeIdentityKey?: string
 }
 
 export interface BotNode {
@@ -243,6 +247,8 @@ export interface TaskFlowItem {
   linkedWorkspaceId?: string
   linkedWorkspaceLabel?: string
   linkedWorkspaceBranch?: string
+  /** `worktree.identity.key` do workspace vinculado, para abrir com precisão. */
+  linkedWorkspaceIdentityKey?: string
   linkedWorkspaceHostId?: string
 }
 
@@ -418,6 +424,8 @@ export interface RawWorktree {
   hostLabel?: string | null
   /** Nome real do ambiente remoto (ex.: `homelab-backend-tailscale`). */
   hostDetail?: string | null
+  /** Identidade estável do worktree (`identity.key`), usada para abrir o workspace. */
+  identity?: { key?: string | null } | null
   branch?: string | null
   displayName?: string | null
   /** `status: "working"` (ou similar) reportado por `orca worktree ps`. */
@@ -454,7 +462,7 @@ export interface BuildInput {
   showDoneHours: number
   bots: BotFsRecord[]
   botMeta: BotMeta[]
-  /** Itens por nome do bot (a mesma chave usada em `orca bot item list --bot`). */
+  /** Itens por chave inequívoca do bot (`bot.id`, `${scope}:${name}` ou nome legado). */
   itemsByBotName: Record<string, RawItem[]>
   workers: RawWorker[]
   worktrees: RawWorktree[]

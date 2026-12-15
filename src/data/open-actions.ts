@@ -15,6 +15,16 @@ interface WorkspaceRow {
   path?: string
   branch?: string | null
   hostId?: string | null
+  identityKey?: string | null
+  identity?: { key?: string | null } | null
+}
+
+function normalizeBranch(value: string | null | undefined): string {
+  return (value ?? '').trim().replace(/^refs\/heads\//i, '')
+}
+
+function stripIdentityPrefix(value: string | null | undefined): string {
+  return (value ?? '').trim().replace(/^identity:/i, '')
 }
 
 /** `hostId` que o Orca usa para o próprio computador. */
@@ -139,9 +149,17 @@ function matchesWorkspace(row: WorkspaceRow, input: OpenWorkspaceInput): boolean
   const workspaceId = (input.workspaceId ?? '').trim()
   const identityKey = (input.identityKey ?? '').trim()
   if (workspaceId && id === workspaceId) return true
-  if (identityKey && id === identityKey) return true
-  if (identityKey && workspaceId && (id.endsWith(identityKey) || identityKey.endsWith(id))) return true
-  if (input.branch && (row.branch ?? '') === input.branch) {
+  const rowIdentity = stripIdentityPrefix(row.identityKey ?? row.identity?.key)
+  const idClean = stripIdentityPrefix(id)
+  if (identityKey) {
+    const keyClean = stripIdentityPrefix(identityKey)
+    if (keyClean && (idClean === keyClean || stripIdentityPrefix(rowIdentity) === keyClean)) return true
+    if (keyClean && idClean && (idClean.endsWith(keyClean) || keyClean.endsWith(idClean))) return true
+  }
+  if (workspaceId && idClean && stripIdentityPrefix(workspaceId) === idClean) return true
+  const rowBranch = normalizeBranch(row.branch)
+  const inputBranch = normalizeBranch(input.branch)
+  if (inputBranch && rowBranch === inputBranch) {
     if (!input.host || !row.hostId || row.hostId === input.host) return true
   }
   return false
@@ -261,6 +279,26 @@ export async function openWorkspace(
         reason: failureReason(error, 'paired_workspace_not_openable_yet'),
         fallbackCommand: workspaceFallback(input),
         message: 'O workspace está no host pareado e não abriu aqui; use o comando abaixo.'
+      }
+    }
+  }
+
+  // Workspace local (hostId `local`/ausente) ausente de `workspace.list`: tenta abrir
+  // diretamente pelo identityKey (quando existe) ou pelo workspaceId informado.
+  const legacyHost = (input.host ?? '').trim().toLowerCase()
+  const legacyRemote = !trimmedHostId && legacyHost !== '' && legacyHost !== LOCAL_HOST_ID
+  if (!legacyRemote) {
+    const identityKey = stripIdentityPrefix(input.identityKey)
+    const selector = identityKey ? `identity:${identityKey}` : input.workspaceId
+    try {
+      return await openWorkspaceRow(host, selector, trimmedHostId || null)
+    } catch (error) {
+      logFailure(log, 'workspace.open', { workspaceId: selector, hostId: trimmedHostId }, error)
+      return {
+        ok: false,
+        reason: failureReason(error, 'paired_workspace_not_openable_yet'),
+        fallbackCommand: workspaceFallback(input),
+        message: 'Não foi possível localizar/abrir este workspace localmente neste host; use o comando abaixo.'
       }
     }
   }

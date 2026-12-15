@@ -275,16 +275,30 @@ async function gather(
 
   const records = mergeBotRecords(diskRecords, botMeta, { botListOk })
 
-  // Escopo explícito por bot: nunca tratar um bot exclusivamente local (fallback de disco)
-  // como remoto. Com `bot list` válido, cada bot usa o escopo em que o CLI o encontrou.
+  // Escopo explícito por bot, indexado por chave inequívoca (`bot.id` e `${scope}:${name}`):
+  // homônimos entre escopos nunca compartilham escopo/itens/chats.
   const scopeByBot = new Map<string, CliScope>()
   if (botListOk) {
     for (const entry of botList) {
-      scopeByBot.set(entry.name, bridge.botScopeFor(entry.name, entry.id))
+      const scope = bridge.botScopeFor(entry.name, entry.id)
+      if (entry.id) scopeByBot.set(entry.id, scope)
+      scopeByBot.set(`${scope}:${entry.name}`, scope)
+    }
+    for (const record of records) {
+      if (scopeByBot.has(record.id)) continue
+      const matched =
+        botList.find((entry) => entry.id === record.id) ??
+        botList.find((entry) => entry.name.toLowerCase() === record.name.toLowerCase())
+      if (matched) scopeByBot.set(record.id, bridge.botScopeFor(matched.name, matched.id))
     }
   } else {
-    for (const record of records) scopeByBot.set(record.name, 'local')
+    for (const record of records) {
+      scopeByBot.set(record.id, 'local')
+      scopeByBot.set(`local:${record.name}`, 'local')
+    }
   }
+  const scopeForRecord = (record: (typeof records)[number]): CliScope | undefined =>
+    scopeByBot.get(record.id)
 
   const workingNames = workingBotNames(worktrees)
   const chatTargets = records
@@ -294,19 +308,21 @@ async function gather(
     )
     .slice(0, MAX_BOT_CHATS)
   const chatLists = await mapWithConcurrency(chatTargets, CLI_CONCURRENCY, (record) =>
-    bridge.botChats(record.name, force, scopeByBot.get(record.name)).catch(() => [] as RawBotChat[])
+    bridge
+      .botChats(record.name, force, scopeForRecord(record))
+      .catch(() => [] as RawBotChat[])
   )
   const botChats: Record<string, RawBotChat[]> = {}
   chatTargets.forEach((record, index) => {
-    botChats[record.name] = chatLists[index] ?? []
+    botChats[record.id] = chatLists[index] ?? []
   })
 
   const itemLists = await mapWithConcurrency(records, CLI_CONCURRENCY, (record) =>
-    bridge.botItems(record.name, force, scopeByBot.get(record.name)).catch(() => [] as RawItem[])
+    bridge.botItems(record.name, force, scopeForRecord(record)).catch(() => [] as RawItem[])
   )
   const itemsByBotName: Record<string, RawItem[]> = {}
   records.forEach((record, index) => {
-    itemsByBotName[record.name] = itemLists[index] ?? []
+    itemsByBotName[record.id] = itemLists[index] ?? []
   })
 
   const active = workers.filter(isActiveWorker).slice(0, MAX_WORKER_SHOWS)

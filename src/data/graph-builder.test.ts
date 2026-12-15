@@ -380,8 +380,12 @@ test('riqueza de entrada sem chat ainda cria sessão com título de fallback', (
   assert.equal(session.title, 'Repo-Xeon · Home')
 })
 
-/** Espelha `staleHint` de `panel-frame.ts`: silêncio só após 3 min sem saída. */
-function semSaida(worker: { state: string; lastOutputAtMs?: number }, now: number): boolean {
+/** Espelha `staleHint` de `panel-frame.ts`: silêncio só após 3 min em PTY, nunca estruturado. */
+function semSaida(
+  worker: { state: string; lastOutputAtMs?: number; structuredHostOwned?: boolean },
+  now: number
+): boolean {
+  if (worker.structuredHostOwned === true) return false
   return worker.state === 'working' && Boolean(worker.lastOutputAtMs) && now - (worker.lastOutputAtMs ?? 0) > 180_000
 }
 
@@ -425,15 +429,26 @@ test('bug: sessão estruturada não herda lastOutputAt velho do terminal bash oc
   assert.equal(semSaida(session, NOW), false)
 })
 
-test('sessão estruturada realmente parada ainda sinaliza silêncio após 3 min', () => {
+test('worker estruturado sem PTY não dispara falso positivo Sem saída aos 3 min', () => {
   const parada = NOW - 240_000
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev', agent: 'opencode' })],
+    bots: [
+      record({ folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev', agent: 'opencode' }),
+      record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })
+    ],
     botMeta: [],
     itemsByBotName: {},
-    workers: [],
+    workers: [
+      {
+        dispatchId: 'ctx_struct',
+        taskId: 'task-struct',
+        state: 'working',
+        workspace: 'wt-struct',
+        host: 'local'
+      }
+    ],
     worktrees: [
       {
         worktreeId: 'wt-home',
@@ -451,15 +466,39 @@ test('sessão estruturada realmente parada ainda sinaliza silêncio após 3 min'
             updatedAt: parada
           }
         ]
+      },
+      {
+        worktreeId: 'wt-struct',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        status: 'working',
+        lastOutputAt: NOW - 25 * 60_000,
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            structuredHostOwned: true,
+            stateStartedAt: parada,
+            updatedAt: parada
+          }
+        ]
       }
     ],
     workerShows: {},
     botChats: { 'Orca-Dev': [{ id: 'chat-home', title: 'Home', lastActivityAt: parada }] }
   })
-  const session = snap.bots[0].activeWorkers[0]
-  assert.equal(session.kind, 'session')
-  assert.equal(session.lastOutputAtMs, parada)
-  assert.equal(semSaida(session, NOW), true)
+  const session = snap.bots.find((bot) => bot.name === 'Orca-Dev')?.activeWorkers[0]
+  assert.ok(session)
+  assert.equal(session?.kind, 'session')
+  assert.equal(session?.lastOutputAtMs, parada)
+  assert.equal(session?.structuredHostOwned, true)
+  assert.equal(semSaida(session as NonNullable<typeof session>, NOW), false)
+
+  const worker = snap.bots.find((bot) => bot.name === 'Frontend-3D')?.activeWorkers[0]
+  assert.ok(worker)
+  assert.equal(worker?.kind, 'worker')
+  assert.equal(worker?.structuredHostOwned, true)
+  assert.equal(semSaida(worker as NonNullable<typeof worker>, NOW), false)
 })
 
 test('worker PTY sem structuredHostOwned continua usando lastOutputAt do worktree', () => {
@@ -2215,4 +2254,123 @@ test('buildLiveSessions preserva host SSH do bot quando worktree não informa ho
   assert.equal(session.hostKind, 'ssh')
   assert.equal(session.hostId, 'runtime:xeon-1')
   assert.equal(session.hostDetail, 'homelab-backend-tailscale')
+})
+
+test('itens e chats indexados por bot.id e por escopo:nome não colidem entre homônimos', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'orca-dev', id: 'bot-local', name: 'Orca-Dev', agent: 'opencode' }),
+      record({ folder: 'orca-dev', id: 'bot-remote', name: 'Orca-Dev', agent: 'opencode' })
+    ],
+    botMeta: [
+      { id: 'bot-local', name: 'Orca-Dev', agent: 'opencode', hostId: 'local', hostKind: 'local' },
+      {
+        id: 'bot-remote',
+        name: 'Orca-Dev',
+        agent: 'opencode',
+        paused: true,
+        hostId: 'runtime:xeon-1',
+        hostKind: 'ssh'
+      }
+    ],
+    itemsByBotName: {
+      'bot-local': [item({ number: 501, title: 'Item local', status: 'in-progress' })],
+      'remote:Orca-Dev': [item({ number: 502, title: 'Item remoto', status: 'waiting' })]
+    },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  const local = snap.bots.find((bot) => bot.id === 'bot-local')
+  const remote = snap.bots.find((bot) => bot.id === 'bot-remote')
+  assert.equal(local?.openItemsCount, 1)
+  assert.equal(remote?.openItemsCount, 1)
+  assert.deepEqual(
+    snap.items.filter((entry) => entry.ownerBotId === 'bot-local').map((entry) => entry.number),
+    [501]
+  )
+  assert.deepEqual(
+    snap.items.filter((entry) => entry.ownerBotId === 'bot-remote').map((entry) => entry.number),
+    [502]
+  )
+})
+
+test('chats por bot.id alimentam a sessão viva correta entre homônimos', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'orca-dev', id: 'bot-local', name: 'Orca-Dev', agent: 'opencode' }),
+      record({ folder: 'orca-dev', id: 'bot-remote', name: 'Orca-Dev', agent: 'opencode' })
+    ],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-local',
+        bot: 'Orca-Dev',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'bot-local': [{ id: 'chat-local', title: 'Chat local', lastActivityAt: NOW }]
+    }
+  })
+  const local = snap.bots.find((bot) => bot.id === 'bot-local')
+  const remote = snap.bots.find((bot) => bot.id === 'bot-remote')
+  assert.equal(local?.activeWorkers[0]?.chatId, 'chat-local')
+  assert.equal(remote?.activeWorkers.length, 1)
+  assert.notEqual(remote?.activeWorkers[0]?.chatId, 'chat-local')
+})
+
+test('worktree.identity.key propaga para worker, timeline e linkedWorkspace do item', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend-3D': [
+        item({
+          number: 503,
+          title: 'Abrir worktree local',
+          status: 'in-progress',
+          links: [{ kind: 'dispatch', ref: 'ctx_identity', state: 'working', startedAt: NOW - 1_000 }]
+        })
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_identity',
+        taskId: 'task-identity',
+        state: 'working',
+        workspace: 'wt-identity',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-identity',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        branch: 'refs/heads/fix/identity',
+        identity: { key: 'repo-1::/work/ui' },
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode', stateStartedAt: NOW - 1_000 }]
+      }
+    ],
+    workerShows: {}
+  })
+  const worker = snap.bots[0].activeWorkers[0]
+  assert.equal(worker.worktreeIdentityKey, 'repo-1::/work/ui')
+  const flowItem = snap.items.find((entry) => entry.number === 503)
+  assert.equal(flowItem?.linkedWorkspaceIdentityKey, 'repo-1::/work/ui')
+  const workerNode = flowItem?.timelineNodes?.find((node) => node.kind === 'worker')
+  assert.equal(workerNode?.worktreeIdentityKey, 'repo-1::/work/ui')
 })

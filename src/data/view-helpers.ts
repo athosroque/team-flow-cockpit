@@ -310,6 +310,27 @@ export function formatAgeCompact(atMs: number | undefined, now: number): string 
   return `${Math.floor(hours / 24)}d`
 }
 
+export interface StaleOutputSubject {
+  state?: string
+  lastOutputAtMs?: number
+  structuredHostOwned?: boolean
+}
+
+/**
+ * Silêncio real de saída: só vale para terminais/PTY em `working` com stream de saída.
+ * Workers estruturados sem PTY (`structuredHostOwned: true`) não disparam o alerta de 3 min.
+ */
+export function isStaleOutput(
+  worker: StaleOutputSubject,
+  now: number,
+  thresholdMs = 180_000
+): boolean {
+  if (worker.state !== 'working') return false
+  if (worker.structuredHostOwned === true) return false
+  if (!worker.lastOutputAtMs) return false
+  return now - worker.lastOutputAtMs > thresholdMs
+}
+
 /** Faixa de idade usada na barra discreta da coluna `Aberto há`. */
 export function ageBand(atMs: number | undefined, now: number): 'fresh' | 'medium' | 'old' | 'none' {
   if (atMs == null || !Number.isFinite(atMs) || atMs <= 0) return 'none'

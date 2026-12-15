@@ -68,6 +68,7 @@ export {
   hostLabelOf,
   humanizeFailureReason,
   isRedundantNextStep,
+  isStaleOutput,
   lastWorkspaceWorkerIndices,
   normalizeComparableText,
   planTimelineRows,
@@ -92,6 +93,33 @@ export type {
 } from './view-helpers'
 
 const FALLBACK_AVATAR: AvatarSource = { kind: 'fallback', src: null }
+
+interface BotDataIdentity {
+  id?: string
+  name: string
+  hostKind?: HostKind
+}
+
+/** Chaves aceitas para dados por bot: `bot.id`, `${scope}:${name}` e nome legado. */
+function botDataKeys(bot: BotDataIdentity): string[] {
+  const keys: string[] = []
+  if (bot.id) keys.push(bot.id)
+  const scope = bot.hostKind === 'local' ? 'local' : bot.hostKind === 'ssh' ? 'remote' : undefined
+  if (scope && bot.name) keys.push(`${scope}:${bot.name}`)
+  if (bot.name) keys.push(bot.name)
+  return keys
+}
+
+function lookupBotData<T>(
+  map: Record<string, T> | undefined,
+  bot: BotDataIdentity
+): T | undefined {
+  if (!map) return undefined
+  for (const key of botDataKeys(bot)) {
+    if (Object.prototype.hasOwnProperty.call(map, key)) return map[key]
+  }
+  return undefined
+}
 
 export interface ItemContext {
   now: number
@@ -554,7 +582,7 @@ function buildLiveSessions(
     )
     if (alreadyInFlow) continue
 
-    const chats = input.botChats?.[bot.name] ?? []
+    const chats = lookupBotData(input.botChats, bot) ?? []
     const chat = latestOpenChat(chats)
     const workingAgent = pickWorktreeAgent(tree.agents)
     const agentType = workingAgent?.agentType ?? bot.agent
@@ -604,7 +632,8 @@ function buildLiveSessions(
       title: short(title, 200),
       fullTitle: title,
       workspaceId: tree.worktreeId,
-      ...(tree.branch?.trim() ? { worktreeBranch: tree.branch.trim() } : {})
+      ...(tree.branch?.trim() ? { worktreeBranch: tree.branch.trim() } : {}),
+      ...(tree.identity?.key?.trim() ? { worktreeIdentityKey: tree.identity.key.trim() } : {})
     }
     byBot.set(bot.id, [session])
   }
@@ -674,11 +703,11 @@ function executionRichness(
   chatActivityAt?: number | null
 ): Pick<
   WorkerExecution,
-  'toolName' | 'toolInput' | 'fullToolText' | 'lastMessage' | 'fullLastMessage' | 'stateStartedAtMs' | 'lastOutputAtMs' | 'children'
+  'toolName' | 'toolInput' | 'fullToolText' | 'lastMessage' | 'fullLastMessage' | 'stateStartedAtMs' | 'lastOutputAtMs' | 'structuredHostOwned' | 'children'
 > {
   const result: Pick<
     WorkerExecution,
-    'toolName' | 'toolInput' | 'fullToolText' | 'lastMessage' | 'fullLastMessage' | 'stateStartedAtMs' | 'lastOutputAtMs' | 'children'
+    'toolName' | 'toolInput' | 'fullToolText' | 'lastMessage' | 'fullLastMessage' | 'stateStartedAtMs' | 'lastOutputAtMs' | 'structuredHostOwned' | 'children'
   > = {}
   if (agent?.toolName) result.toolName = agent.toolName.trim()
   if (agent?.toolInput) result.toolInput = short(agent.toolInput, 120)
@@ -691,6 +720,7 @@ function executionRichness(
   const stateStarted = agent?.stateStartedAt ?? agent?.startedAt
   if (stateStarted != null) result.stateStartedAtMs = stateStarted
   const structured = kind === 'session' || agent?.structuredHostOwned === true
+  if (structured) result.structuredHostOwned = true
   const agentActivity = latestTimestamp(agent?.updatedAt, stateStarted)
   const lastOutputAtMs = structured
     ? latestTimestamp(agentActivity, kind === 'session' ? chatActivityAt : undefined)
@@ -845,7 +875,8 @@ function buildWorkerExecutions(
         : raw.workspace
           ? { workspaceId: raw.workspace }
           : {}),
-      ...(worktree?.branch?.trim() ? { worktreeBranch: worktree.branch.trim() } : {})
+      ...(worktree?.branch?.trim() ? { worktreeBranch: worktree.branch.trim() } : {}),
+      ...(worktree?.identity?.key?.trim() ? { worktreeIdentityKey: worktree.identity.key.trim() } : {})
     }
     const list = byParent.get(parent.id) ?? []
     list.push(execution)
@@ -992,6 +1023,7 @@ export interface ResolvedWorkspace {
   workspaceId?: string
   workspaceLabel?: string
   worktreeBranch?: string
+  identityKey?: string
   hostId?: string
   hostLabel?: string
   hostDetail?: string
@@ -1004,6 +1036,7 @@ function workspaceFromTree(tree: RawWorktree): ResolvedWorkspace {
     workspaceId: tree.worktreeId,
     ...(label ? { workspaceLabel: label } : {}),
     ...(tree.branch?.trim() ? { worktreeBranch: tree.branch.trim() } : {}),
+    ...(tree.identity?.key?.trim() ? { identityKey: tree.identity.key.trim() } : {}),
     ...(tree.hostId?.trim() ? { hostId: tree.hostId.trim() } : {}),
     ...(tree.hostLabel?.trim() ? { hostLabel: tree.hostLabel.trim() } : {}),
     ...(tree.hostDetail?.trim() ? { hostDetail: tree.hostDetail.trim() } : {})
@@ -1092,6 +1125,7 @@ export interface ItemTimeline {
   linkedWorkspaceId?: string
   linkedWorkspaceLabel?: string
   linkedWorkspaceBranch?: string
+  linkedWorkspaceIdentityKey?: string
   linkedWorkspaceHostId?: string
 }
 
@@ -1189,6 +1223,7 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       ...(workspace.workspaceId ? { workspaceId: workspace.workspaceId } : {}),
       ...(workspace.workspaceLabel ? { workspaceLabel: workspace.workspaceLabel } : {}),
       ...(workspace.worktreeBranch ? { worktreeBranch: workspace.worktreeBranch } : {}),
+      ...(workspace.identityKey ? { worktreeIdentityKey: workspace.identityKey } : {}),
       ...(workspace.hostId ? { hostId: workspace.hostId } : {}),
       dispatchId,
       ...(link.startedAt != null
@@ -1277,6 +1312,9 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
     ...(latestWorkspace.worktreeBranch
       ? { linkedWorkspaceBranch: latestWorkspace.worktreeBranch }
       : {}),
+    ...(latestWorkspace.identityKey
+      ? { linkedWorkspaceIdentityKey: latestWorkspace.identityKey }
+      : {}),
     ...(latestWorkspace.hostId ? { linkedWorkspaceHostId: latestWorkspace.hostId } : {})
   }
 }
@@ -1322,7 +1360,13 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
       ownerEngine,
       ownerBotName: record.name
     }
-    const rawItems = input.itemsByBotName[record.name] ?? []
+    const meta = botMetaById.get(record.id)
+    const rawItems =
+      lookupBotData(input.itemsByBotName, {
+        id: record.id,
+        name: record.name,
+        hostKind: meta?.hostKind
+      }) ?? []
     for (const raw of rawItems) {
       const status = deriveStatus(raw, context)
       const updatedAtMs = raw.updatedAt ?? raw.lastActivityAt ?? 0
@@ -1389,6 +1433,9 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
       if (timeline.linkedWorkspaceId) item.linkedWorkspaceId = timeline.linkedWorkspaceId
       if (timeline.linkedWorkspaceLabel) item.linkedWorkspaceLabel = timeline.linkedWorkspaceLabel
       if (timeline.linkedWorkspaceBranch) item.linkedWorkspaceBranch = timeline.linkedWorkspaceBranch
+      if (timeline.linkedWorkspaceIdentityKey) {
+        item.linkedWorkspaceIdentityKey = timeline.linkedWorkspaceIdentityKey
+      }
       if (timeline.linkedWorkspaceHostId) item.linkedWorkspaceHostId = timeline.linkedWorkspaceHostId
       if (!itemByNumber.has(item.number)) itemByNumber.set(item.number, item)
       const owned = itemsByBotId.get(ownerBotId) ?? []

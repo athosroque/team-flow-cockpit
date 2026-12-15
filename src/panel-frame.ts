@@ -28,6 +28,7 @@ import {
   hostKindOf,
   itemHasAttentionError,
   isRedundantNextStep,
+  isStaleOutput,
   lastWorkspaceWorkerIndices,
   planTimelineRows,
   prLabelForItem,
@@ -103,6 +104,13 @@ let pendingSnapshot: TelemetrySnapshot | null = null
 const expandedThreads = new Set<string>()
 /** Sequências longas de workers concluídos expandidas no grafo de execução. */
 const expandedCollapsedRuns = new Set<string>()
+const RELATIVE_TICK_MS = 15_000
+let relativeTicker: ReturnType<typeof setInterval> | null = null
+
+/** `generatedAtMs` fica só no carimbo "atualizado em"; tempos relativos usam o relógio local. */
+function relativeNow(snap: TelemetrySnapshot | null = snapshot): number {
+  return Math.max(Date.now(), snap?.generatedAtMs ?? 0)
+}
 
 function esc(value: unknown): string {
   return String(value ?? '')
@@ -423,7 +431,7 @@ function pipelineRow(item: TaskFlowItem, snap: TelemetrySnapshot): string {
   const inlinePr = prPill(item)
   const stateClass =
     item.status === 'needs-you' ? ' needs' : item.status === 'blocked' ? ' blocked' : ''
-  const now = snap.generatedAtMs
+  const now = relativeNow(snap)
   const createdMs = item.createdAtMs ?? item.updatedAtMs
   const age = formatAgeCompact(createdMs, now)
   const band = ageBand(createdMs, now)
@@ -441,8 +449,8 @@ function pipelineRow(item: TaskFlowItem, snap: TelemetrySnapshot): string {
         <span class="pipe-owner-name" title="${esc(item.ownerBotName)}">${esc(item.ownerBotName)}</span>
       </span>
       <span class="pipe-link">${link}</span>
-      <span class="pipe-age age-${band}" title="${esc(ageTitle)}">
-        <span class="pipe-age-text">${esc(age || '—')}</span>
+      <span class="pipe-age age-${band}" data-pipe-age="${createdMs ?? ''}" title="${esc(ageTitle)}">
+        <span class="pipe-age-text" data-relative-at="${createdMs ?? ''}" data-relative-kind="compact">${esc(age || '—')}</span>
         <span class="age-bar"><span class="age-fill"></span></span>
       </span>
     </div>`
@@ -482,6 +490,55 @@ function relativeAgo(atMs: number | undefined, now: number): string {
   return `há ${Math.floor(hours / 24)}d`
 }
 
+/** Atualiza só os textos de tempo relativo no DOM, preservando foco, scroll e cards abertos. */
+function refreshRelativeTimes(): void {
+  if (!snapshot) return
+  const now = relativeNow()
+  for (const container of [root, drawer]) {
+    for (const el of container.querySelectorAll<HTMLElement>('[data-relative-at]')) {
+      const at = Number(el.dataset.relativeAt)
+      if (!Number.isFinite(at) || at <= 0) continue
+      el.textContent =
+        el.dataset.relativeKind === 'compact' ? formatAgeCompact(at, now) || '—' : relativeAgo(at, now)
+    }
+    for (const el of container.querySelectorAll<HTMLElement>('.pipe-age[data-pipe-age]')) {
+      const at = Number(el.dataset.pipeAge)
+      if (!Number.isFinite(at) || at <= 0) continue
+      const band = ageBand(at, now)
+      el.classList.remove('age-fresh', 'age-medium', 'age-old', 'age-none')
+      el.classList.add(`age-${band}`)
+    }
+    for (const el of container.querySelectorAll<HTMLElement>('[data-stale-at]')) {
+      const at = Number(el.dataset.staleAt)
+      if (!Number.isFinite(at) || at <= 0) continue
+      el.hidden = now - at <= 180_000
+    }
+  }
+}
+
+function stopRelativeTicker(): void {
+  if (relativeTicker !== null) clearInterval(relativeTicker)
+  relativeTicker = null
+}
+
+function startRelativeTicker(): void {
+  if (relativeTicker !== null || document.hidden) return
+  relativeTicker = setInterval(() => {
+    if (document.hidden) return
+    refreshRelativeTimes()
+  }, RELATIVE_TICK_MS)
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    stopRelativeTicker()
+  } else {
+    startRelativeTicker()
+    refreshRelativeTimes()
+  }
+})
+window.addEventListener('pagehide', stopRelativeTicker)
+
 function threadStatusLabel(worker: WorkerExecution): string {
   const kind = workerAttentionKind(worker)
   if (kind === 'permission') return '🔐 Permissão'
@@ -512,8 +569,11 @@ function threadStatusTitle(worker: WorkerExecution): string {
 
 function staleHint(worker: WorkerExecution, now: number): string {
   if (worker.state !== 'working' || !worker.lastOutputAtMs) return ''
-  if (now - worker.lastOutputAtMs <= 180_000) return ''
-  return `<span class="thread-stale" title="Última saída em ${esc(formatBrasiliaDateTime(worker.lastOutputAtMs))}">⏱ Sem saída ${relativeAgo(worker.lastOutputAtMs, now)}</span>`
+  // Sessões/workers estruturados sem PTY não têm stream de saída contínuo: o alerta de
+  // 3 min fica reservado a terminais PTY com saída, evitando falso positivo em OpenCode.
+  if (worker.structuredHostOwned === true) return ''
+  const stale = isStaleOutput(worker, now)
+  return `<span class="thread-stale" data-stale-at="${worker.lastOutputAtMs}"${stale ? '' : ' hidden'} title="Última saída em ${esc(formatBrasiliaDateTime(worker.lastOutputAtMs))}">⏱ Sem saída <span data-relative-at="${worker.lastOutputAtMs}">${esc(relativeAgo(worker.lastOutputAtMs, now))}</span></span>`
 }
 
 /** Sub-nós recuados na linha vertical da thread (subagentes aninhados). */
@@ -627,7 +687,7 @@ function workerThread(worker: WorkerExecution, now: number): string {
   const wsLabelDisplay = cleanBranchRef(worker.workspaceLabel)
   const wsTitle = [worker.workspaceLabel, rawBranch ? `branch: ${rawBranch}` : ''].filter(Boolean).join(' · ')
   const workspaceButton = worker.workspaceId
-    ? `<button class="mini-btn" data-open-workspace="${esc(worker.workspaceId)}" data-workspace-branch="${esc(worker.worktreeBranch ?? '')}" ${worker.hostId ? `data-workspace-host="${esc(worker.hostId)}"` : ''} title="Ir para o workspace desta execução (${esc(wsTitle)})">Ir para Workspace (${esc(wsLabelDisplay)}) ↗</button>`
+    ? `<button class="mini-btn" data-open-workspace="${esc(worker.workspaceId)}" data-workspace-branch="${esc(worker.worktreeBranch ?? '')}" ${worker.worktreeIdentityKey ? `data-workspace-identity="${esc(worker.worktreeIdentityKey)}"` : ''} ${worker.hostId ? `data-workspace-host="${esc(worker.hostId)}"` : ''} title="Ir para o workspace desta execução (${esc(wsTitle)})">Ir para Workspace (${esc(wsLabelDisplay)}) ↗</button>`
     : ''
   const itemLine =
     worker.itemNumber != null && !isSession
@@ -673,7 +733,7 @@ function workerThread(worker: WorkerExecution, now: number): string {
         ${avatarHtml(worker.parentBotAvatar, '#475569', worker.parentBotName, 'xs')}
         <span class="thread-title" title="${esc(`${worker.parentBotName} · ${titleFull}`)}">${title}</span>
         ${hostPill(worker.host, worker.hostDetail, workerHostKind(worker))}
-        ${duration ? `<span class="thread-ago" title="Início: ${esc(formatBrasiliaDateTime(worker.stateStartedAtMs ?? worker.startedAtMs))}">${duration}</span>` : ''}
+        ${duration ? `<span class="thread-ago" data-relative-at="${worker.stateStartedAtMs ?? worker.startedAtMs}" title="Início: ${esc(formatBrasiliaDateTime(worker.stateStartedAtMs ?? worker.startedAtMs))}">${duration}</span>` : ''}
         <span class="pill ${threadStatusClass(worker)}" title="${esc(threadStatusTitle(worker))}">${esc(threadStatusLabel(worker))}</span>
         ${staleHint(worker, now)}
       </div>
@@ -696,7 +756,7 @@ function botSummaryText(bot: BotNode): string {
 }
 
 function botCard(bot: BotNode, hasSelectedBot: boolean): string {
-  const now = snapshot?.generatedAtMs ?? Date.now()
+  const now = relativeNow()
   const isSelected = selectedBotId === bot.id
   const dimmed = hasSelectedBot && !isSelected ? 'dimmed' : ''
   const attentionKinds = botAttentionKinds(bot)
@@ -1026,7 +1086,7 @@ function timelineNodeRow(
             : '◷'
   const openWorkspace =
     node.kind === 'worker' && node.workspaceId && showOpenWorkspace
-      ? `<button class="mini-btn tl-open" data-open-workspace="${esc(node.workspaceId)}" data-workspace-branch="${esc(node.worktreeBranch ?? '')}" ${node.hostId ? `data-workspace-host="${esc(node.hostId)}"` : ''} title="Abrir workspace ${esc([node.workspaceLabel ?? node.workspaceId, node.worktreeBranch ? `branch: ${node.worktreeBranch}` : ''].filter(Boolean).join(' · '))}">Abrir ↗</button>`
+      ? `<button class="mini-btn tl-open" data-open-workspace="${esc(node.workspaceId)}" data-workspace-branch="${esc(node.worktreeBranch ?? '')}" ${node.worktreeIdentityKey ? `data-workspace-identity="${esc(node.worktreeIdentityKey)}"` : ''} ${node.hostId ? `data-workspace-host="${esc(node.hostId)}"` : ''} title="Abrir workspace ${esc([node.workspaceLabel ?? node.workspaceId, node.worktreeBranch ? `branch: ${node.worktreeBranch}` : ''].filter(Boolean).join(' · '))}">Abrir ↗</button>`
       : ''
   const copyButton =
     node.kind === 'worker' && node.dispatchId
@@ -1034,6 +1094,14 @@ function timelineNodeRow(
       : ''
   const timeLabel = node.timestampMs ? relativeAgo(node.timestampMs, now) : ''
   const subtitle = [node.subtitle, timeLabel].filter(Boolean).join(' · ')
+  const subtitleHtml = [
+    node.subtitle ? esc(node.subtitle) : '',
+    node.timestampMs
+      ? `<span data-relative-at="${node.timestampMs}">${esc(timeLabel)}</span>`
+      : ''
+  ]
+    .filter(Boolean)
+    .join(' · ')
   const rawDetails =
     isFailure && node.reasonRaw && node.reasonRaw !== node.subtitle
       ? `<details class="tl-raw"><summary title="${esc(node.reasonRaw)}">Mensagem técnica</summary><code title="${esc(node.reasonRaw)}">${esc(node.reasonRaw)}</code></details>`
@@ -1057,7 +1125,7 @@ function timelineNodeRow(
           ${badge}
           ${openWorkspace}
         </div>
-        ${subtitle ? `<div class="tl-sub"${subTitle ? ` title="${esc(subTitle)}"` : ''}>${esc(subtitle)}</div>` : ''}
+        ${subtitle ? `<div class="tl-sub"${subTitle ? ` title="${esc(subTitle)}"` : ''}>${subtitleHtml}</div>` : ''}
         ${rawDetails}
       </div>
     </div>`
@@ -1084,7 +1152,7 @@ function openWorkspaceIndices(nodes: readonly ItemTimelineNode[]): Set<number> {
 function timelineGraph(item: TaskFlowItem, ownerBot: BotNode | undefined): string {
   const nodes = item.timelineNodes ?? []
   if (nodes.length === 0) return ''
-  const now = snapshot?.generatedAtMs ?? Date.now()
+  const now = relativeNow()
   const steps: number[] = []
   let running = 0
   for (const node of nodes) {
@@ -1149,6 +1217,7 @@ function renderDrawer(): void {
         workspaceId: item.linkedWorkspaceId,
         label: item.linkedWorkspaceLabel,
         branch: item.linkedWorkspaceBranch,
+        identityKey: item.linkedWorkspaceIdentityKey,
         hostId: item.linkedWorkspaceHostId
       }
     : undefined
@@ -1158,6 +1227,7 @@ function renderDrawer(): void {
           workspaceId: actionWorker.workspaceId,
           label: actionWorker.workspaceLabel,
           branch: actionWorker.worktreeBranch,
+          identityKey: actionWorker.worktreeIdentityKey,
           hostId: actionWorker.hostId
         }
       : linkedWorkspace
@@ -1167,7 +1237,7 @@ function renderDrawer(): void {
     ? [workspaceTarget.label, workspaceTarget.branch ? `branch: ${workspaceTarget.branch}` : ''].filter(Boolean).join(' · ')
     : workspaceBranchClean
   const workspaceButton = workspaceTarget
-    ? `<button class="mini-btn" data-open-workspace="${esc(workspaceTarget.workspaceId)}" data-workspace-branch="${esc(workspaceTarget.branch ?? '')}" ${workspaceTarget.hostId ? `data-workspace-host="${esc(workspaceTarget.hostId)}"` : ''} title="Ir para o workspace vinculado${workspaceTitleDetail ? ` (${esc(workspaceTitleDetail)})` : ''}">Ir para Workspace${workspaceLabelClean ? ` (${esc(workspaceLabelClean)})` : ''} ↗</button>`
+    ? `<button class="mini-btn" data-open-workspace="${esc(workspaceTarget.workspaceId)}" data-workspace-branch="${esc(workspaceTarget.branch ?? '')}" ${workspaceTarget.identityKey ? `data-workspace-identity="${esc(workspaceTarget.identityKey)}"` : ''} ${workspaceTarget.hostId ? `data-workspace-host="${esc(workspaceTarget.hostId)}"` : ''} title="Ir para o workspace vinculado${workspaceTitleDetail ? ` (${esc(workspaceTitleDetail)})` : ''}">Ir para Workspace${workspaceLabelClean ? ` (${esc(workspaceLabelClean)})` : ''} ↗</button>`
     : ''
   const prNumberLabel =
     item.linkedPrNumber != null ? `PR #${item.linkedPrNumber}` : prLabelForItem(item) || 'PR'
@@ -1188,7 +1258,7 @@ function renderDrawer(): void {
           const node = dispatchNodeFor(item, id)
           const command = `orca orchestration worker-show --dispatch ${id}`
           if (node?.workspaceId) {
-            return `<span class="chip-group"><button class="chip-cmd" data-open-workspace="${esc(node.workspaceId)}" data-workspace-branch="${esc(node.worktreeBranch ?? '')}" ${node.hostId ? `data-workspace-host="${esc(node.hostId)}"` : ''} title="Abrir workspace do dispatch ${esc(id)}">${esc(id)}</button><button class="chip-copy" data-copy-text="${esc(command)}" title="Copiar: ${esc(command)}">⎘</button></span>`
+            return `<span class="chip-group"><button class="chip-cmd" data-open-workspace="${esc(node.workspaceId)}" data-workspace-branch="${esc(node.worktreeBranch ?? '')}" ${node.worktreeIdentityKey ? `data-workspace-identity="${esc(node.worktreeIdentityKey)}"` : ''} ${node.hostId ? `data-workspace-host="${esc(node.hostId)}"` : ''} title="Abrir workspace do dispatch ${esc(id)}">${esc(id)}</button><button class="chip-copy" data-copy-text="${esc(command)}" title="Copiar: ${esc(command)}">⎘</button></span>`
           }
           return `<button class="chip-cmd" data-copy-text="${esc(command)}" title="Copiar: ${esc(command)}">${esc(id)}</button>`
         })
@@ -1370,6 +1440,7 @@ async function runOpenWorkspace(target: HTMLElement): Promise<void> {
   try {
     const result = await orca.plugin.request('action:open-workspace', {
       workspaceId,
+      identityKey: target.dataset.workspaceIdentity || null,
       branch: target.dataset.workspaceBranch || null,
       hostId: target.dataset.workspaceHost || null
     })
@@ -1684,6 +1755,7 @@ async function load(): Promise<void> {
   try {
     snapshot = await orca.plugin.request('snapshot:initial')
     render()
+    startRelativeTicker()
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     root.innerHTML = `<div class="cockpit"><div class="empty-hint">Não foi possível carregar o snapshot: ${esc(message)}</div></div>`
@@ -1697,6 +1769,7 @@ orca.plugin.on('snapshot', (payload) => {
   }
   snapshot = payload
   render()
+  startRelativeTicker()
 })
 
 void load()

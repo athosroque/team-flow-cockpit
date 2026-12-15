@@ -101,6 +101,19 @@ const actionFeedback = atom<{ message: string; command?: string } | null>(
   null
 )
 const openingAction = atom<string | null>('tf-opening-action', null)
+const clockNow = atom<number>('tf-clock-now', Date.now())
+
+function relativeAgo(atMs: number | undefined, now: number): string {
+  if (!atMs) return ''
+  const diff = Math.max(0, now - atMs)
+  const seconds = Math.floor(diff / 1000)
+  if (seconds < 60) return `há ${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `há ${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `há ${hours}h`
+  return `há ${Math.floor(hours / 24)}d`
+}
 
 function openBotKey(botId: string, chatId?: string | null): string {
   return `bot:${botId}:${chatId ?? ''}`
@@ -183,6 +196,7 @@ interface WorkspaceTarget {
   workspaceId: string
   label?: string
   branch?: string
+  identityKey?: string
   hostId?: string
 }
 
@@ -197,6 +211,7 @@ async function requestOpenWorkspace(target: WorkspaceTarget | undefined): Promis
   try {
     const result = await plugin.request('action:open-workspace', {
       workspaceId: target.workspaceId,
+      identityKey: target.identityKey ?? null,
       branch: target.branch ?? null,
       hostId: target.hostId ?? null
     })
@@ -227,6 +242,7 @@ function workspaceTargetFor(
       workspaceId: worker.workspaceId,
       label: worker.workspaceLabel,
       branch: worker.worktreeBranch,
+      identityKey: worker.worktreeIdentityKey,
       hostId: worker.hostId
     }
   }
@@ -235,6 +251,7 @@ function workspaceTargetFor(
       workspaceId: item.linkedWorkspaceId,
       label: item.linkedWorkspaceLabel,
       branch: item.linkedWorkspaceBranch,
+      identityKey: item.linkedWorkspaceIdentityKey,
       hostId: item.linkedWorkspaceHostId
     }
   }
@@ -260,6 +277,37 @@ function clearFilters(): void {
 
 export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(plugin.on('snapshot', (payload) => apply(payload)))
+  const hasDocument = typeof document !== 'undefined'
+  const tick = (): void => {
+    if (typeof document !== 'undefined' && document.hidden) return
+    set(clockNow, Date.now())
+  }
+  let timer: ReturnType<typeof setInterval> | null = null
+  const stopTicker = (): void => {
+    if (timer !== null) clearInterval(timer)
+    timer = null
+  }
+  const startTicker = (): void => {
+    if (typeof document === 'undefined' || timer !== null || document.hidden) return
+    timer = setInterval(tick, 15_000)
+  }
+  const onVisibility = (): void => {
+    if (typeof document !== 'undefined' && document.hidden) {
+      stopTicker()
+    } else {
+      tick()
+      startTicker()
+    }
+  }
+  if (hasDocument) {
+    document.addEventListener('visibilitychange', onVisibility)
+    startTicker()
+  }
+  const dispose = (): void => {
+    stopTicker()
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
+  }
+  ctx.subscriptions.push({ dispose })
   void load()
 }
 
@@ -514,6 +562,8 @@ function SnapshotView({ snap }: { snap: TelemetrySnapshot }) {
   const isRefreshing = read(refreshing)
   const feedback = read(actionFeedback)
   const opening = read(openingAction)
+  read(clockNow)
+  const now = Math.max(Date.now(), snap.generatedAtMs)
 
   const orderedBots = applyBotOrder(snap.bots, loadSavedBotOrder())
   const botById = new Map(orderedBots.map((bot) => [bot.id, bot]))
@@ -809,7 +859,7 @@ function SnapshotView({ snap }: { snap: TelemetrySnapshot }) {
                   icon={statusIcon(item.status)}
                   current={curItemNum === item.number}
                   title={`#${item.number} ${item.title}`}
-                  description={`${item.ownerBotName} · ${statusLabel(item.status)} (${item.progressPct}%) · ${item.nextStepLabel}`}
+                  description={`${item.ownerBotName} · ${statusLabel(item.status)} (${item.progressPct}%) · ${item.nextStepLabel} · aberto ${relativeAgo(item.createdAtMs ?? item.updatedAtMs, now)}`}
                 >
                   <Row gap="xs" wrap>
                     <Button
@@ -898,6 +948,7 @@ function SnapshotView({ snap }: { snap: TelemetrySnapshot }) {
                           workspaceId: worker.workspaceId as string,
                           label: worker.workspaceLabel,
                           branch: worker.worktreeBranch,
+                          identityKey: worker.worktreeIdentityKey,
                           hostId: worker.hostId
                         })
                       }

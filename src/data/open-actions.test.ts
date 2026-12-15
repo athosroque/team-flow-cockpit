@@ -319,13 +319,56 @@ test('Host API 1.10 (!host.has("bot.open")): openWorkspace e openBot nunca envia
   })
 })
 
-test('openWorkspace local (hostId ausente ou local) não encontrado em workspace.list exibe mensagem local precisa', async () => {
+test('openWorkspace local (hostId ausente ou local) ausente de workspace.list tenta workspace.open direto antes do fallback CLI', async () => {
+  const byWorkspaceId = fakeHost({
+    methods: ['workspace.list', 'workspace.open', 'bot.open'],
+    workspaces: []
+  })
+  const resMissing = await openWorkspace(byWorkspaceId.host, { workspaceId: 'folder:local-1' })
+  assert.deepEqual(resMissing, {
+    ok: true,
+    opened: 'workspace',
+    workspaceId: 'folder:local-1'
+  })
+  assert.deepEqual(byWorkspaceId.calls.at(-1), {
+    method: 'workspace.open',
+    params: { workspaceId: 'folder:local-1' }
+  })
+
+  const byIdentity = fakeHost({
+    methods: ['workspace.list', 'workspace.open', 'bot.open'],
+    workspaces: []
+  })
+  const resIdentity = await openWorkspace(byIdentity.host, {
+    workspaceId: 'folder:local-2',
+    identityKey: 'repo-1::/work/ui',
+    hostId: 'local'
+  })
+  assert.deepEqual(resIdentity, {
+    ok: true,
+    opened: 'workspace',
+    workspaceId: 'identity:repo-1::/work/ui'
+  })
+  assert.deepEqual(byIdentity.calls.at(-1), {
+    method: 'workspace.open',
+    params: { workspaceId: 'identity:repo-1::/work/ui' }
+  })
+})
+
+test('openWorkspace local cai no fallback com mensagem local precisa quando workspace.open direto falha', async () => {
   const expectedMessage =
     'Não foi possível localizar/abrir este workspace localmente neste host; use o comando abaixo.'
+  const failOpen = (method: string): unknown => {
+    if (method === 'workspace.open') {
+      throw Object.assign(new Error('workspace sumiu'), { code: 'workspace_not_found' })
+    }
+    return { workspaces: [] }
+  }
 
   const missingHostId = fakeHost({
     methods: ['workspace.list', 'workspace.open', 'bot.open'],
-    workspaces: []
+    workspaces: [],
+    onCall: failOpen
   })
   const resMissing = await openWorkspace(missingHostId.host, { workspaceId: 'folder:local-1' })
   assert.equal(resMissing.ok, false)
@@ -334,7 +377,8 @@ test('openWorkspace local (hostId ausente ou local) não encontrado em workspace
 
   const explicitLocal = fakeHost({
     methods: ['workspace.list', 'workspace.open', 'bot.open'],
-    workspaces: []
+    workspaces: [],
+    onCall: failOpen
   })
   const resLocal = await openWorkspace(explicitLocal.host, {
     workspaceId: 'folder:local-2',
@@ -343,4 +387,46 @@ test('openWorkspace local (hostId ausente ou local) não encontrado em workspace
   assert.equal(resLocal.ok, false)
   assert.equal(resLocal.message, expectedMessage)
   assert.equal(resLocal.message?.includes('host pareado'), false)
+})
+
+test('openWorkspace normaliza refs/heads/ ao comparar branch', async () => {
+  const rowWithRefs = fakeHost({
+    workspaces: [{ id: 'ws-1', name: 'ui', branch: 'refs/heads/fix/login', hostId: 'local' }]
+  })
+  const fromRefs = await openWorkspace(rowWithRefs.host, {
+    workspaceId: 'desconhecido',
+    branch: 'fix/login'
+  })
+  assert.deepEqual(fromRefs, { ok: true, opened: 'workspace', workspaceId: 'ws-1' })
+
+  const rowClean = fakeHost({
+    workspaces: [{ id: 'ws-2', name: 'ui', branch: 'fix/login', hostId: 'local' }]
+  })
+  const toRefs = await openWorkspace(rowClean.host, {
+    workspaceId: 'desconhecido',
+    branch: 'refs/heads/fix/login'
+  })
+  assert.deepEqual(toRefs, { ok: true, opened: 'workspace', workspaceId: 'ws-2' })
+})
+
+test('openWorkspace casa identityKey com ou sem prefixo identity:', async () => {
+  const rowPrefixed = fakeHost({
+    workspaces: [{ id: 'identity:repo-1::/work/ui', name: 'ui', hostId: 'local' }]
+  })
+  const unprefixedInput = await openWorkspace(rowPrefixed.host, {
+    workspaceId: 'id:outro',
+    identityKey: 'repo-1::/work/ui'
+  })
+  assert.equal(unprefixedInput.ok, true)
+  assert.equal(unprefixedInput.workspaceId, 'identity:repo-1::/work/ui')
+
+  const rowPlain = fakeHost({
+    workspaces: [{ id: 'repo-1::/work/ui', name: 'ui', hostId: 'local' }]
+  })
+  const prefixedInput = await openWorkspace(rowPlain.host, {
+    workspaceId: 'id:outro',
+    identityKey: 'identity:repo-1::/work/ui'
+  })
+  assert.equal(prefixedInput.ok, true)
+  assert.equal(prefixedInput.workspaceId, 'repo-1::/work/ui')
 })

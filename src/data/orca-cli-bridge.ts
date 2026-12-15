@@ -592,6 +592,20 @@ function isLocalHost(host: string | null | undefined): boolean {
 }
 
 /**
+ * Bot ativo (`!paused`) vence bot pausado (`paused: true`) em homônimos entre escopos.
+ * Empate mantém o remoto (comportamento histórico); só o local ativo substitui o remoto
+ * pausado, nunca o contrário.
+ */
+function preferLocalBot(remote: BotListEntry, local: BotListEntry): boolean {
+  return remote.paused === true && local.paused !== true
+}
+
+/** Um bot candidato deve substituir o já escolhido na deduplicação por nome? */
+function preferActiveBot(current: BotListEntry, candidate: BotListEntry): boolean {
+  return current.paused === true && candidate.paused !== true
+}
+
+/**
  * No worker-list, um worker `--on notebook` pode aparecer no host remoto como stub coordenador
  * (sem `agent`/`workspace`) e no host local como registro completo. Preferimos o registro local
  * quando ele é do runtime local ou mais rico que o stub remoto.
@@ -681,6 +695,7 @@ export class OrcaCliBridge {
   /** Chaves cujo último ciclo falhou e está servindo dado em cache (degradado). */
   private readonly degraded = new Set<string>()
   private readonly botScope = new Map<string, CliScope>()
+  private readonly botScopePaused = new Map<string, boolean>()
   private readonly workerScope = new Map<string, CliScope>()
   private readonly worktreeScope = new Map<string, CliScope>()
 
@@ -740,6 +755,7 @@ export class OrcaCliBridge {
     this.lastValid.clear()
     this.degraded.clear()
     this.botScope.clear()
+    this.botScopePaused.clear()
     this.workerScope.clear()
     this.worktreeScope.clear()
   }
@@ -1164,28 +1180,62 @@ export class OrcaCliBridge {
         for (const bot of list) {
           const id = (bot.id ?? '').trim().toLowerCase()
           const name = (bot.name ?? '').trim().toLowerCase()
-          if (id && !this.botScope.has(`id:${id}`)) this.botScope.set(`id:${id}`, scope)
-          if (name && !this.botScope.has(`name:${name}`)) this.botScope.set(`name:${name}`, scope)
+          const paused = bot.paused === true
+          const rememberScope = (key: string) => {
+            const existing = this.botScope.get(key)
+            const existingPaused = this.botScopePaused.get(key)
+            if (existing === undefined) {
+              this.botScope.set(key, scope)
+              this.botScopePaused.set(key, paused)
+              return
+            }
+            // Um bot ativo nunca perde escopo/identidade para um homônimo pausado.
+            if (existingPaused === true && !paused) {
+              this.botScope.set(key, scope)
+              this.botScopePaused.set(key, false)
+            }
+          }
+          if (id) rememberScope(`id:${id}`)
+          if (name) rememberScope(`name:${name}`)
         }
       },
       () => {
         allFailed = true
-      }
+      },
+      preferLocalBot
     )
     // Falha em todos os escopos (sem último valor válido): o worker cai no disco local.
     if (allFailed) throw new Error('bot list indisponível em todos os escopos')
-    // Dedupe final por id e, sem id, por nome (bots locais não repetem os remotos).
-    const seenIds = new Set<string>()
-    const seenNames = new Set<string>()
+    // Dedupe final por id e, também por nome, preferindo sempre o bot ativo ao pausado.
     const unique: BotListEntry[] = []
+    const indexById = new Map<string, number>()
+    const indexByName = new Map<string, number>()
     for (const bot of bots) {
       const id = (bot.id ?? '').trim().toLowerCase()
       const name = (bot.name ?? '').trim().toLowerCase()
-      if (id && seenIds.has(id)) continue
-      if (name && seenNames.has(name)) continue
-      if (id) seenIds.add(id)
-      if (name) seenNames.add(name)
+      const existingIndex =
+        id && indexById.has(id)
+          ? indexById.get(id)
+          : name && indexByName.has(name)
+            ? indexByName.get(name)
+            : undefined
+      if (existingIndex !== undefined) {
+        const current = unique[existingIndex]
+        if (preferActiveBot(current, bot)) {
+          const oldId = (current.id ?? '').trim().toLowerCase()
+          const oldName = (current.name ?? '').trim().toLowerCase()
+          unique[existingIndex] = bot
+          if (oldId && oldId !== id) indexById.delete(oldId)
+          if (oldName && oldName !== name) indexByName.delete(oldName)
+          if (id) indexById.set(id, existingIndex)
+          if (name) indexByName.set(name, existingIndex)
+        }
+        continue
+      }
+      const index = unique.length
       unique.push(bot)
+      if (id) indexById.set(id, index)
+      if (name) indexByName.set(name, index)
     }
     return unique
   }
