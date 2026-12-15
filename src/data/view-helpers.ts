@@ -357,11 +357,51 @@ export function normalizeTitleForComparison(text?: string | null): string {
   return tokens.join(' ').trim()
 }
 
-/** `true` quando dois títulos são iguais ignorando caixa, pontuação, espaços e prefixos repetidos. */
+const TITLE_STOPWORDS = new Set(['de', 'da', 'do', 'dos', 'das', 'em', 'no', 'na', 'via', 'para', 'com', 'e'])
+
+function significantTitleTokens(normalized: string): string[] {
+  return normalized
+    .split(' ')
+    .filter((token) => Boolean(token) && !TITLE_STOPWORDS.has(token))
+}
+
+/** `true` quando dois títulos são equivalentes ignorando caixa, pontuação, prefixos repetidos e stopwords. */
 export function titlesEquivalentForUi(a?: string | null, b?: string | null): boolean {
   const left = normalizeTitleForComparison(a)
   const right = normalizeTitleForComparison(b)
-  return Boolean(left) && left === right
+  if (!left || !right) return false
+  if (left === right) return true
+  const leftTokens = new Set(significantTitleTokens(left))
+  const rightTokens = new Set(significantTitleTokens(right))
+  if (leftTokens.size === 0 || rightTokens.size === 0) return false
+  let intersection = 0
+  for (const token of leftTokens) {
+    if (rightTokens.has(token)) intersection += 1
+  }
+  const union = leftTokens.size + rightTokens.size - intersection
+  const jaccard = union > 0 ? intersection / union : 0
+  const containment = intersection / Math.min(leftTokens.size, rightTokens.size)
+  return jaccard >= 0.7 || containment >= 0.7
+}
+
+export function shortModelName(label?: string | null): string {
+  const clean = (label ?? '').trim()
+  if (!clean) return ''
+  const slash = clean.indexOf('/')
+  if (slash < 0) return clean
+  return clean.slice(slash + 1).trim() || clean
+}
+
+export function workerReadableTitle(
+  worker: Pick<WorkerExecution, 'title' | 'workspaceLabel' | 'worktreeBranch' | 'dispatchId'>
+): string {
+  const title = (worker.title ?? '').trim()
+  if (title) return title
+  const workspace = cleanBranchValue(worker.workspaceLabel)
+  if (workspace) return workspace
+  const branch = cleanBranchValue(worker.worktreeBranch)
+  if (branch) return branch
+  return worker.dispatchId
 }
 
 function cleanBranchValue(branch?: string | null): string {

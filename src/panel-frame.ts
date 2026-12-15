@@ -65,6 +65,7 @@ import {
   prLabelForItem,
   prStateTone,
   resolveExecutionModel,
+  shortModelName,
   stageLongLabel,
   taskStatusLabel,
   taskStatusPillLabel,
@@ -72,6 +73,7 @@ import {
   translatePrChecks,
   visibleItems as filterVisibleItems,
   workerAttentionKind,
+  workerReadableTitle,
   workerStateLabel,
   workerStateTone
 } from './data/view-helpers'
@@ -880,22 +882,27 @@ function workerModelDisplay(worker: WorkerExecution): WorkerModelDisplay {
         title: `Modelo fora do padrão: OpenCode sem --model · ${modelStatusHint(status)}`
       }
     }
+    const fallbackCompact = compactModelLabel(worker.modelLabel) || engineLabel(worker.agent)
+    const fallbackText = isHomeSession(worker)
+      ? fallbackCompact
+      : shortModelName(fallbackCompact) || fallbackCompact
     return {
-      text: `⚠ ${compactModelLabel(worker.modelLabel) || engineLabel(worker.agent)}`,
+      text: `⚠ ${fallbackText}`,
       className: 'is-warn',
       title: `Modelo não especificado pelo host · ${modelStatusHint(status)}`
     }
   }
   const compact = compactModelLabel(worker.modelLabel) || worker.modelLabel || engineLabel(worker.agent)
+  const display = isHomeSession(worker) ? compact : shortModelName(compact) || compact
   if (status === 'nonstandard') {
     return {
-      text: `⚠ ${compact}`,
+      text: `⚠ ${display}`,
       className: 'is-warn',
       title: `Modelo fora do padrão (gratuito/não esperado): ${worker.modelLabel}`
     }
   }
   return {
-    text: compact,
+    text: display,
     className: 'is-default',
     title: `Modelo real: ${worker.modelLabel}`
   }
@@ -943,22 +950,45 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
       ? `<img class="worker-icon" src="${esc(assetUrl(worker.agentIconSrc))}" alt="${esc(worker.modelLabel)}" title="${esc(worker.modelLabel)}" loading="lazy" draggable="false" />`
       : ''
   const isSession = worker.kind === 'session'
+  const rawBranch = (worker.worktreeBranch ?? '').trim()
+  const branch = cleanBranchRef(rawBranch)
+  const wsLabelDisplay = cleanBranchRef(worker.workspaceLabel)
+  const workerFallbackTitle = workerReadableTitle(worker)
+  const workerTitleFullRaw = (worker.fullTitle ?? worker.title ?? '').trim() || workerFallbackTitle
   const title = isSession
     ? `💬 ${esc(worker.title ?? 'Sessão viva')}`
-    : esc(worker.dispatchId)
+    : esc(workerFallbackTitle)
   const titleFull = isSession
     ? (worker.fullTitle ?? worker.title ?? 'Sessão viva')
-    : worker.dispatchId
+    : workerTitleFullRaw === worker.dispatchId
+      ? worker.dispatchId
+      : `${workerTitleFullRaw} · ${worker.dispatchId}`
   const expanded =
     expandedThreads.has(worker.dispatchId) || Boolean(worker.permissionBlocked) || Boolean(worker.interrupted)
   const arrow = expanded ? '▾' : '▸'
   const startedAt = worker.stateStartedAtMs ?? worker.startedAtMs
   const elapsed = elapsedCompact(startedAt, now)
   const stateTitle = `${threadStatusTitle(worker)}${startedAt ? ` · Início: ${formatBrasiliaDateTime(startedAt)}` : ''}`
+  const hasTool = Boolean(worker.toolName || worker.toolInput)
+  const headToolHtml =
+    !isSession && hasTool
+      ? `<span class="thread-head-tool">${toolPillHtml(worker.toolName, worker.toolInput, worker.fullToolText)}</span>`
+      : ''
   const toolLine =
-    worker.toolName || worker.toolInput
+    isSession && hasTool
       ? `<div class="thread-line"><span class="k">Ferramenta</span>${toolPillHtml(worker.toolName, worker.toolInput, worker.fullToolText)}</div>`
       : ''
+  const execMetaLine = !isSession
+    ? `<div class="thread-line thread-exec-meta"><span class="k">Execução</span><code class="thread-exec-id" title="${esc(worker.dispatchId)}">${esc(worker.dispatchId)}</code></div>`
+    : ''
+  const stateTimeHtml = elapsed
+    ? `<span data-relative-at="${startedAt}" data-relative-kind="elapsed">${esc(elapsed)}</span>`
+    : ''
+  const stateBody = isSession
+    ? `● ${esc(threadStatusLabel(worker))}${elapsed ? ` · <span data-relative-at="${startedAt}" data-relative-kind="elapsed">${esc(elapsed)}</span>` : ''}`
+    : elapsed
+      ? `● <span class="thread-state-verb">${esc(threadStatusLabel(worker))} · </span>${stateTimeHtml}`
+      : `● ${esc(threadStatusLabel(worker))}`
   const messageFull = worker.fullLastMessage ?? worker.lastMessage ?? ''
   const messageLine = worker.lastMessage
     ? `<div class="thread-line"><span class="k">Última mensagem</span><span title="${esc(messageFull)}">${esc(worker.lastMessage)}</span></div>`
@@ -974,9 +1004,6 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
         : attentionKind === 'error'
           ? `<div class="thread-alert" title="${esc(alertTitle || 'Erro')}">⚠ Erro${attentionSummary ? ` · ${esc(attentionSummary)}` : ''}</div>`
           : ''
-  const rawBranch = (worker.worktreeBranch ?? '').trim()
-  const branch = cleanBranchRef(rawBranch)
-  const wsLabelDisplay = cleanBranchRef(worker.workspaceLabel)
   const branchRedundant = isRedundantWorkspaceBranch(wsLabelDisplay, branch)
   const wsTitle = [
     wsLabelDisplay ? `Worktree: ${wsLabelDisplay}` : '',
@@ -1038,6 +1065,7 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
         ${attentionAlert}
         ${itemLine}
         ${taskLine}
+        ${execMetaLine}
         ${pedidoLine}
         ${toolLine}
         ${messageLine}
@@ -1053,11 +1081,15 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
         ${icon}
         <div class="thread-head-main">
           <span class="thread-title" title="${esc(`${worker.parentBotName} · ${titleFull}`)}">${title}</span>
-          ${workerModelHtml(worker)}
+          ${
+            isSession
+              ? workerModelHtml(worker)
+              : `<div class="thread-subline">${workerModelHtml(worker)}${headToolHtml}</div>`
+          }
         </div>
         <div class="thread-head-meta">
           ${showHost ? hostPill(worker.host, worker.hostDetail, workerHostKind(worker)) : ''}
-          <span class="pill thread-state ${threadStatusClass(worker)}" title="${esc(stateTitle)}">● ${esc(threadStatusLabel(worker))}${elapsed ? ` · <span data-relative-at="${startedAt}" data-relative-kind="elapsed">${esc(elapsed)}</span>` : ''}</span>
+          <span class="pill thread-state ${threadStatusClass(worker)}" title="${esc(stateTitle)}">${stateBody}</span>
           ${staleHint(worker, now)}
         </div>
       </div>

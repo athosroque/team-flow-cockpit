@@ -1287,3 +1287,79 @@ test('Barra superior .tac-bar sem botão 🏠 Bots (data-home-bots), preservando
   assert.ok(barBlock.includes('data-refresh="1"'))
   assert.ok(barBlock.includes('>↻</button>'))
 })
+
+test('Polimento 1: badge #<n> não encolhe e só o título do item trunca com ellipsis', () => {
+  assert.match(css, /\.thread-item-task\s*\{[^}]*min-width:\s*0;/s)
+  assert.match(css, /\.thread-item-ref\s*\{[^}]*flex-shrink:\s*0;[^}]*white-space:\s*nowrap;/s)
+  assert.match(
+    css,
+    /\.thread-body\s+\.mini-btn\.thread-item-ref\s*\{[^}]*flex-shrink:\s*0;[^}]*white-space:\s*nowrap;/s
+  )
+  assert.match(
+    css,
+    /\.thread-line\s+\.thread-item-title\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s
+  )
+  assert.equal(
+    /\.thread-item-ref\s*\{[^}]*text-overflow:\s*ellipsis;/s.test(css),
+    false
+  )
+})
+
+test('Polimento 2: worker (!isSession) exibe título legível, modelo curto sem provider, ferramenta no cabeçalho e ctx_ só no corpo', () => {
+  const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
+  assert.ok(threadBlock.includes("const isSession = worker.kind === 'session'"))
+  assert.ok(threadBlock.includes('const workerFallbackTitle = workerReadableTitle(worker)'))
+  assert.ok(threadBlock.includes('esc(workerFallbackTitle)'))
+  assert.ok(threadBlock.includes('workerTitleFullRaw'))
+  assert.ok(threadBlock.includes('· ${worker.dispatchId}'))
+  assert.ok(threadBlock.includes('💬 ${esc(worker.title ?? \'Sessão viva\')}'))
+  assert.ok(threadBlock.includes('thread-subline'))
+  assert.ok(threadBlock.includes('thread-head-tool'))
+  assert.ok(threadBlock.includes('const headToolHtml ='))
+  assert.ok(threadBlock.includes('!isSession && hasTool'))
+  assert.ok(threadBlock.includes('toolPillHtml(worker.toolName, worker.toolInput, worker.fullToolText)'))
+  assert.ok(threadBlock.includes('isSession && hasTool'))
+  assert.ok(threadBlock.includes('const execMetaLine = !isSession'))
+  assert.ok(threadBlock.includes('thread-exec-meta'))
+  assert.ok(threadBlock.includes('class="thread-exec-id" title="${esc(worker.dispatchId)}"'))
+  assert.ok(threadBlock.includes('data-toggle-thread="${esc(worker.dispatchId)}"'))
+  const displayBlock = frame.slice(frame.indexOf('function workerModelDisplay'), frame.indexOf('function workerModelHtml'))
+  assert.ok(displayBlock.includes('isHomeSession(worker) ? compact : shortModelName(compact) || compact'))
+  assert.ok(displayBlock.includes('shortModelName(fallbackCompact)'))
+  assert.ok(displayBlock.includes("text: '⚠ OpenCode · sem --model'"))
+  assert.ok(displayBlock.includes("status === 'nonstandard'"))
+  assert.ok(displayBlock.includes('worker.modelLabel'))
+  assert.match(css, /\.thread-subline\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;/s)
+  assert.match(
+    css,
+    /\.thread-head-tool\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s
+  )
+  assert.match(
+    css,
+    /\.thread-exec-id\s*\{[^}]*font-family:\s*var\(--tf-mono\);[^}]*color:\s*var\(--tf-muted\);[^}]*font-size:\s*10px;/s
+  )
+})
+
+test('Polimento 3: títulos quase idênticos não duplicam a linha Tarefa e títulos diferentes continuam exibindo', () => {
+  const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
+  assert.ok(threadBlock.includes('titlesEquivalentForUi(linkedItemTitle, taskTitle)'))
+  assert.ok(threadBlock.includes('worker.title && !isSession && (!hasLinkedItem || taskIsDistinct)'))
+  const linked = 'Team Flow Cockpit: ler avatares reais dos bots remotos do Xeon via SSH'
+  const task = 'Team Flow Cockpit: avatares reais de bots remotos via SSH'
+  assert.equal(titlesEquivalentForUi(linked, task), true)
+  assert.equal(titlesEquivalentForUi(linked, 'Corrigir upload de imagens no Drawer'), false)
+})
+
+test('Polimento 4: badge .thread-state compacto do worker mantém ● + tempo relativo, verbo responsivo e title completo', () => {
+  const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
+  assert.ok(threadBlock.includes('● <span class="thread-state-verb">${esc(threadStatusLabel(worker))} · </span>'))
+  assert.ok(threadBlock.includes('title="${esc(stateTitle)}"'))
+  assert.ok(threadBlock.includes('data-relative-kind="elapsed"'))
+  assert.ok(threadBlock.includes('`● ${esc(threadStatusLabel(worker))}`'))
+  assert.match(css, /\.thread-state\s*\{[^}]*white-space:\s*nowrap;[^}]*flex:\s*0 0 auto;/s)
+  assert.match(css, /\.thread-state-verb\s*\{\s*display:\s*none;\s*\}/s)
+  assert.match(
+    css,
+    /@container\s+cockpit\s+\(min-width:\s*720px\)\s*\{\s*\.thread-state-verb\s*\{\s*display:\s*inline;\s*\}\s*\}/s
+  )
+})

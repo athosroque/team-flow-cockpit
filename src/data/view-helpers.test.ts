@@ -9,7 +9,10 @@ import {
   formatUtcTimesToBrasilia,
   itemHasAttentionError,
   resolveExecutionModel,
-  visibleItems
+  shortModelName,
+  titlesEquivalentForUi,
+  visibleItems,
+  workerReadableTitle
 } from './view-helpers'
 
 function worker(overrides: Partial<WorkerExecution> & { dispatchId: string }): WorkerExecution {
@@ -221,4 +224,64 @@ test('formatUtcTimesToBrasilia converte ISO Z, YYYY-MM-DD HH:MM UTC e HH:MM UTC 
   const ref = Date.UTC(2026, 11, 14, 12, 0, 0)
   assert.equal(formatUtcTimesToBrasilia('Janela às 18:00 UTC', ref), 'Janela às 15:00 BRT')
   assert.equal(formatUtcTimesToBrasilia('sem horário', ref), 'sem horário')
+})
+
+test('shortModelName remove o prefixo provider/ do subtítulo mantendo modelos sem barra intactos', () => {
+  assert.equal(shortModelName('opencode-go/deepseek-v4.1-flash'), 'deepseek-v4.1-flash')
+  assert.equal(shortModelName('opencode/big-pickle'), 'big-pickle')
+  assert.equal(shortModelName('deepseek-v4.1-flash'), 'deepseek-v4.1-flash')
+  assert.equal(shortModelName('  provider/modelo  '), 'modelo')
+  assert.equal(shortModelName(''), '')
+  assert.equal(shortModelName(null), '')
+})
+
+test('workerReadableTitle prioriza título, depois workspace, branch e dispatch como último recurso', () => {
+  assert.equal(
+    workerReadableTitle({
+      dispatchId: 'ctx_1',
+      title: 'Ler avatares remotos',
+      workspaceLabel: 'feat/avatares',
+      worktreeBranch: 'athosroque/feat/avatares'
+    }),
+    'Ler avatares remotos'
+  )
+  assert.equal(
+    workerReadableTitle({
+      dispatchId: 'ctx_1',
+      workspaceLabel: 'feat/avatares',
+      worktreeBranch: 'athosroque/feat/avatares'
+    }),
+    'feat/avatares'
+  )
+  assert.equal(
+    workerReadableTitle({
+      dispatchId: 'ctx_1',
+      workspaceLabel: 'refs/heads/feat/avatares',
+      worktreeBranch: ''
+    }),
+    'feat/avatares'
+  )
+  assert.equal(
+    workerReadableTitle({
+      dispatchId: 'ctx_1',
+      workspaceLabel: '',
+      worktreeBranch: 'refs/heads/athosroque/feat-avatares'
+    }),
+    'athosroque/feat-avatares'
+  )
+  assert.equal(
+    workerReadableTitle({ dispatchId: 'ctx_1', workspaceLabel: ' ', worktreeBranch: '' }),
+    'ctx_1'
+  )
+})
+
+test('titlesEquivalentForUi tolera alta sobreposição de tokens significativos e mantém títulos distintos', () => {
+  const linked = 'Team Flow Cockpit: ler avatares reais dos bots remotos do Xeon via SSH'
+  const task = 'Team Flow Cockpit: avatares reais de bots remotos via SSH'
+  assert.equal(titlesEquivalentForUi(linked, task), true)
+  assert.equal(titlesEquivalentForUi(task, linked), true)
+  assert.equal(titlesEquivalentForUi('Pedido: Ajustar o Drawer!', 'pedido ajustar o drawer'), true)
+  assert.equal(titlesEquivalentForUi('Ajustar o Drawer', 'Ajustar o Dashboard'), false)
+  assert.equal(titlesEquivalentForUi(linked, 'Corrigir upload de imagens no Drawer'), false)
+  assert.equal(titlesEquivalentForUi('', 'Ajustar o Drawer'), false)
 })
