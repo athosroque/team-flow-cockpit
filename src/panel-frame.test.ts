@@ -4,11 +4,17 @@ import { resolve } from 'node:path'
 import {
   formatBrasiliaClock,
   formatBrasiliaFooterStamps,
+  formatBrasiliaHourMinute,
   formatBrasiliaShortDateTime,
+  formatCpuNumber,
+  formatCpuPercent,
+  formatLoadAverage,
+  formatRelativeAgoMinute,
   formatSystemBytes,
   formatSystemPercent,
   hostDisplayOfBot,
   isRedundantWorkspaceBranch,
+  memorySeverityClass,
   titlesEquivalentForUi
 } from './data/view-helpers'
 import type { BotNode, WorkerExecution } from './types'
@@ -982,8 +988,9 @@ test('Medir Orca & Xeon: dispara action:diagnostics-memory, mostra Medindo…/di
     frame.indexOf('function sysMeasureResultHtml'),
     frame.indexOf('function sysPopoverHtml')
   )
-  assert.ok(resultBlock.includes('Orca local: RAM'))
-  assert.ok(resultBlock.includes('Xeon:'))
+  assert.ok(resultBlock.includes('sys-meter-label">Orca local<'))
+  assert.ok(resultBlock.includes('sys-meter-label">Xeon<'))
+  assert.ok(resultBlock.includes('sys-meter-value'))
   assert.ok(resultBlock.includes('load 1m'))
   assert.ok(resultBlock.includes('Xeon indisponível'))
   assert.ok(resultBlock.includes('measuredAtBrt'))
@@ -1049,9 +1056,139 @@ test('helpers BRT e formatação de sistema: relógio GMT-3, bytes e percentual'
   assert.equal(formatBrasiliaClock(null), '—')
   assert.equal(formatSystemBytes(0), '0 B')
   assert.equal(formatSystemBytes(1024), '1 KB')
-  assert.equal(formatSystemBytes(1536), '1.5 KB')
+  assert.equal(formatSystemBytes(1536), '1,5 KB')
   assert.equal(formatSystemBytes(16 * 1024 ** 3), '16 GB')
   assert.equal(formatSystemBytes(null), '—')
   assert.equal(formatSystemPercent(52.5), '53%')
   assert.equal(formatSystemPercent(null), '—')
+})
+
+test('pt-BR com vírgula: GB, CPU % do Orca local e load sem mistura de ponto e vírgula', () => {
+  const gib = 1024 ** 3
+  assert.equal(formatSystemBytes(Math.round(15.4 * gib)), '15,4 GB')
+  assert.equal(formatSystemBytes(Math.round(31.7 * gib)), '31,7 GB')
+  assert.equal(formatSystemBytes(Math.round(2.4 * gib)), '2,4 GB')
+  assert.equal(formatSystemBytes(Math.round(3.4 * gib)), '3,4 GB')
+  assert.equal(formatSystemBytes(Math.round(8.8 * gib)), '8,8 GB')
+  assert.equal(formatSystemBytes(1536), '1,5 KB')
+  for (const value of [
+    formatSystemBytes(Math.round(15.4 * gib)),
+    formatSystemBytes(Math.round(3.4 * gib)),
+    formatCpuPercent(3.41),
+    formatLoadAverage(0.06)
+  ]) {
+    assert.equal(value.includes('.'), false)
+  }
+  assert.equal(formatCpuNumber(3.41), '3,4')
+  assert.equal(formatCpuNumber(3), '3')
+  assert.equal(formatCpuNumber(null), '—')
+  assert.equal(formatCpuPercent(3.41), '3,4%')
+  assert.equal(formatCpuPercent(3), '3%')
+  assert.equal(formatCpuPercent(null), '—')
+  assert.equal(formatLoadAverage(0.06), '0,06')
+  assert.equal(formatLoadAverage(2.5), '2,50')
+  assert.equal(formatLoadAverage(null), '—')
+
+  const resultBlock = frame.slice(
+    frame.indexOf('function sysMeasureResultHtml'),
+    frame.indexOf('function sysPopoverHtml')
+  )
+  assert.ok(resultBlock.includes('CPU ${formatCpuPercent(result.local.totalCpu)}'))
+  assert.ok(resultBlock.includes('formatLoadAverage(xeonHost?.loadAverage1m)'))
+  assert.equal(resultBlock.includes('formatCpuNumber(result.local.totalCpu)$'), false)
+  const titleBlock = frame.slice(frame.indexOf('function systemMetricsTitle'), frame.indexOf('function sysChip'))
+  assert.ok(titleBlock.includes('formatSystemBytes(host.usedMemBytes)'))
+  assert.ok(titleBlock.includes('formatSystemBytes(worker.rssBytes)'))
+  assert.equal(/formatSystemBytes\([^)]*\)\s*\}?[^`\n]*GB/.test(titleBlock), false)
+})
+
+test('Medição sob demanda: horário único HH:MM BRT com relativo no cabeçalho e sem sufixo repetido nas linhas', () => {
+  const resultBlock = frame.slice(
+    frame.indexOf('function sysMeasureResultHtml'),
+    frame.indexOf('function sysPopoverHtml')
+  )
+  assert.ok(resultBlock.includes('Medição sob demanda'))
+  assert.ok(resultBlock.includes('formatBrasiliaHourMinute(result.measuredAtMs)'))
+  assert.ok(resultBlock.includes('formatRelativeAgoMinute(result.measuredAtMs, now)'))
+  assert.ok(resultBlock.includes('data-sys-measure-at="${result.measuredAtMs}"'))
+  assert.ok(resultBlock.includes('data-relative-at="${result.measuredAtMs}"'))
+  assert.ok(resultBlock.includes('data-relative-kind="measure"'))
+  assert.equal(resultBlock.includes('result.local.collectedAtBrt'), false)
+  assert.equal(resultBlock.includes('result.xeon.collectedAtBrt'), false)
+  assert.equal(/sys-result-at[^<]*\([^)]*:\d{2}:\d{2} BRT/.test(resultBlock), false)
+  assert.equal(resultBlock.includes('measuredAtBrt'), true)
+  const tickBlock = frame.slice(frame.indexOf('function refreshRelativeTimes'), frame.indexOf('function stopRelativeTicker'))
+  assert.ok(tickBlock.includes("kind === 'measure'"))
+  assert.ok(tickBlock.includes('formatRelativeAgoMinute(at, now)'))
+  assert.ok(tickBlock.includes("[data-sys-measure-at]"))
+  assert.ok(tickBlock.includes('.title ='))
+
+  assert.equal(formatBrasiliaHourMinute(Date.UTC(2026, 11, 15, 15, 38, 0)), '12:38 BRT')
+  assert.equal(formatBrasiliaHourMinute(null), '—')
+  const base = Date.UTC(2026, 11, 15, 12, 38, 0)
+  assert.equal(formatRelativeAgoMinute(base, base + 30_000), 'há <1m')
+  assert.equal(formatRelativeAgoMinute(base, base + 120_000), 'há 2m')
+  assert.equal(formatRelativeAgoMinute(base, base + 2 * 3_600_000), 'há 2h')
+  assert.equal(formatRelativeAgoMinute(undefined, base), '')
+})
+
+test('Medição sob demanda: Orca local e Xeon usam grade de 2 colunas .sys-meter preservando data-sys e is-offline', () => {
+  const resultBlock = frame.slice(
+    frame.indexOf('function sysMeasureResultHtml'),
+    frame.indexOf('function sysPopoverHtml')
+  )
+  assert.ok(resultBlock.includes('class="sys-meter sys-result-line${result.local.ok ? \'\' : \' is-offline\'}" data-sys-local="1"'))
+  assert.ok(resultBlock.includes('class="sys-meter sys-result-line${result.xeon.ok ? \'\' : \' is-offline\'}" data-sys-xeon="1"'))
+  assert.ok(resultBlock.includes('<span class="sys-meter-label">Orca local</span>'))
+  assert.ok(resultBlock.includes('<span class="sys-meter-label">Xeon</span>'))
+  assert.equal(resultBlock.includes('Orca local: RAM'), false)
+  assert.equal(resultBlock.includes('Xeon: RAM'), false)
+  const popoverBlock = frame.slice(frame.indexOf('function sysPopoverHtml'), frame.indexOf('function topBar'))
+  assert.ok(popoverBlock.includes('class="sys-meter"'))
+  assert.ok(popoverBlock.includes('<span class="sys-meter-label">Plugin</span>'))
+  assert.ok(popoverBlock.includes('<span class="sys-meter-label">Host Windows</span>'))
+  assert.ok(popoverBlock.includes('sys-meter-value'))
+  assert.match(css, /\.sys-meter\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*78px minmax\(0,\s*1fr\);/s)
+  assert.match(css, /\.sys-meter-label\s*\{[^}]*color:\s*var\(--tf-muted\);/s)
+  assert.match(css, /\.sys-meter-value\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/s)
+  for (const prefix of ['@media', '@container cockpit']) {
+    const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    assert.match(
+      css,
+      new RegExp(
+        `${escaped}\\s*\\(max-width:\\s*440px\\)\\s*\\{[\\s\\S]*?\\.sys-meter\\s*\\{\\s*grid-template-columns:\\s*1fr;\\s*gap:\\s*1px;\\s*\\}`,
+        's'
+      )
+    )
+  }
+})
+
+test('RAM semântica: faixas <75 neutro, 75–87 âmbar is-warn e >=88 vermelho is-danger no chip e no Xeon', () => {
+  assert.equal(memorySeverityClass(0), '')
+  assert.equal(memorySeverityClass(74), '')
+  assert.equal(memorySeverityClass(74.9), '')
+  assert.equal(memorySeverityClass(75), 'is-warn')
+  assert.equal(memorySeverityClass(78), 'is-warn')
+  assert.equal(memorySeverityClass(87), 'is-warn')
+  assert.equal(memorySeverityClass(88), 'is-danger')
+  assert.equal(memorySeverityClass(100), 'is-danger')
+  assert.equal(memorySeverityClass(null), '')
+  assert.equal(memorySeverityClass(Number.NaN), '')
+
+  const chipBlock = frame.slice(frame.indexOf('function sysChip'), frame.indexOf('function sysMeasureResultHtml'))
+  assert.ok(chipBlock.includes('memorySeverityClass(metrics?.host.memoryUsagePercent)'))
+  assert.ok(chipBlock.includes('toneClass'))
+  assert.ok(chipBlock.includes('class="fbtn sys-chip${sysPopoverOpen ? \' is-open\' : \'\'}${toneClass}"'))
+  const resultBlock = frame.slice(
+    frame.indexOf('function sysMeasureResultHtml'),
+    frame.indexOf('function sysPopoverHtml')
+  )
+  assert.ok(resultBlock.includes('memorySeverityClass(xeonHost?.memoryUsagePercent)'))
+  assert.ok(resultBlock.includes('class="sys-pct${xeonTone ? ` ${xeonTone}` : \'\'}"'))
+  assert.ok(resultBlock.includes('formatSystemPercent(xeonHost.memoryUsagePercent)'))
+
+  assert.match(css, /\.fbtn\.sys-chip\.is-warn\s*\{[^}]*color:\s*var\(--tf-needs-ink\);/s)
+  assert.match(css, /\.fbtn\.sys-chip\.is-danger\s*\{[^}]*color:\s*var\(--tf-error-ink\);/s)
+  assert.match(css, /\.sys-pct\.is-warn\s*\{[^}]*color:\s*var\(--tf-needs-ink\);/s)
+  assert.match(css, /\.sys-pct\.is-danger\s*\{[^}]*color:\s*var\(--tf-error-ink\);/s)
 })

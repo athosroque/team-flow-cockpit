@@ -45,6 +45,10 @@ import {
   formatBrasiliaClock,
   formatBrasiliaDateTime,
   formatBrasiliaFooterStamps,
+  formatBrasiliaHourMinute,
+  formatCpuPercent,
+  formatLoadAverage,
+  formatRelativeAgoMinute,
   formatSystemBytes,
   formatSystemPercent,
   formatUtcTimesToBrasilia,
@@ -53,6 +57,7 @@ import {
   isRedundantNextStep,
   isRedundantWorkspaceBranch,
   isStaleOutput,
+  memorySeverityClass,
   prLabelForItem,
   prStateTone,
   resolveExecutionModel,
@@ -392,16 +397,6 @@ function homeFallbackBot(snap: TelemetrySnapshot): BotNode | undefined {
   )
 }
 
-function formatCpuNumber(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return '—'
-  return value.toFixed(2).replace('.', ',')
-}
-
-function formatLoadAverage(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return '—'
-  return value.toFixed(2).replace('.', ',')
-}
-
 function systemMetricsTitle(snap: TelemetrySnapshot): string {
   const metrics = snap.systemMetrics
   if (!metrics) return 'Sistema — aguardando primeira leitura'
@@ -417,31 +412,45 @@ function systemMetricsTitle(snap: TelemetrySnapshot): string {
 function sysChip(snap: TelemetrySnapshot): string {
   const metrics = snap.systemMetrics
   const hasHost = Boolean(metrics && metrics.host.totalMemBytes > 0)
+  const ramTone = hasHost ? memorySeverityClass(metrics?.host.memoryUsagePercent) : ''
+  const toneClass = ramTone ? ` ${ramTone}` : ''
   const full = hasHost
     ? `RAM ${formatSystemPercent(metrics?.host.memoryUsagePercent)}`
     : 'Sys'
   const compact = hasHost ? formatSystemPercent(metrics?.host.memoryUsagePercent) : 'Sys'
-  return `<button class="fbtn sys-chip${sysPopoverOpen ? ' is-open' : ''}" data-toggle-sys="1" aria-expanded="${sysPopoverOpen ? 'true' : 'false'}" aria-controls="tac-sys-popover" title="${esc(systemMetricsTitle(snap))}"><span class="sys-chip-full">${esc(full)}</span><span class="sys-chip-short">${esc(compact)}</span></button>`
+  return `<button class="fbtn sys-chip${sysPopoverOpen ? ' is-open' : ''}${toneClass}" data-toggle-sys="1" aria-expanded="${sysPopoverOpen ? 'true' : 'false'}" aria-controls="tac-sys-popover" title="${esc(systemMetricsTitle(snap))}"><span class="sys-chip-full">${esc(full)}</span><span class="sys-chip-short">${esc(compact)}</span></button>`
 }
 
 function sysMeasureResultHtml(): string {
   if (!sysMeasureResult) return ''
   const result = sysMeasureResult
-  const localLine = result.local.ok
-    ? `Orca local: RAM ${formatSystemBytes(result.local.totalMemoryBytes)} · CPU ${formatCpuNumber(result.local.totalCpu)}${result.local.collectedAtBrt ? ` · ${result.local.collectedAtBrt}` : ''}`
+  const now = relativeNow()
+  const measuredAgo = formatRelativeAgoMinute(result.measuredAtMs, now)
+  const measuredClock = formatBrasiliaHourMinute(result.measuredAtMs)
+  const measuredTitle = `${measuredAgo} · ${formatBrasiliaDateTime(result.measuredAtMs)}`
+  const localValue = result.local.ok
+    ? `RAM ${formatSystemBytes(result.local.totalMemoryBytes)} · CPU ${formatCpuPercent(result.local.totalCpu)}`
     : result.local.error ?? 'Orca local indisponível'
   const xeonHost = result.xeon.host
+  const xeonTone = memorySeverityClass(xeonHost?.memoryUsagePercent)
+  const xeonPct =
+    xeonHost && xeonHost.totalMemoryBytes != null
+      ? `<span class="sys-pct${xeonTone ? ` ${xeonTone}` : ''}">${esc(formatSystemPercent(xeonHost.memoryUsagePercent))}</span>`
+      : ''
   const xeonRam =
     xeonHost && xeonHost.totalMemoryBytes != null
-      ? `${formatSystemBytes(xeonHost.usedMemoryBytes)} / ${formatSystemBytes(xeonHost.totalMemoryBytes)} (${formatSystemPercent(xeonHost.memoryUsagePercent)})`
-      : formatSystemBytes(result.xeon.totalMemoryBytes)
-  const xeonLine = result.xeon.ok
-    ? `Xeon: RAM ${xeonRam} · load 1m ${formatLoadAverage(xeonHost?.loadAverage1m)}${result.xeon.collectedAtBrt ? ` · ${result.xeon.collectedAtBrt}` : ''}`
-    : result.xeon.error ?? 'Xeon indisponível'
+      ? `${esc(formatSystemBytes(xeonHost.usedMemoryBytes))} / ${esc(formatSystemBytes(xeonHost.totalMemoryBytes))} (${xeonPct})`
+      : esc(formatSystemBytes(result.xeon.totalMemoryBytes))
+  const xeonValue = result.xeon.ok
+    ? `RAM ${xeonRam} · load 1m ${esc(formatLoadAverage(xeonHost?.loadAverage1m))}`
+    : esc(result.xeon.error ?? 'Xeon indisponível')
   return `<div class="sys-result" data-sys-result="1">
-      <div class="sys-result-head">Medição sob demanda · <span class="sys-result-at">${esc(result.measuredAtBrt)}</span></div>
-      <div class="sys-result-line${result.local.ok ? '' : ' is-offline'}" data-sys-local="1">${esc(localLine)}</div>
-      <div class="sys-result-line${result.xeon.ok ? '' : ' is-offline'}" data-sys-xeon="1">${esc(xeonLine)}</div>
+      <div class="sys-result-head">
+        <span class="sys-result-title">Medição sob demanda</span>
+        <span class="sys-result-when" data-sys-measure-at="${result.measuredAtMs}" data-sys-measure-brt="${esc(result.measuredAtBrt)}" title="${esc(measuredTitle)}"><span data-relative-at="${result.measuredAtMs}" data-relative-kind="measure">${esc(measuredAgo)}</span> <span class="sys-result-at">(${esc(measuredClock)})</span></span>
+      </div>
+      <div class="sys-meter sys-result-line${result.local.ok ? '' : ' is-offline'}" data-sys-local="1"><span class="sys-meter-label">Orca local</span><span class="sys-meter-value">${esc(localValue)}</span></div>
+      <div class="sys-meter sys-result-line${result.xeon.ok ? '' : ' is-offline'}" data-sys-xeon="1"><span class="sys-meter-label">Xeon</span><span class="sys-meter-value">${xeonValue}</span></div>
     </div>`
 }
 
@@ -677,7 +686,16 @@ function refreshRelativeTimes(): void {
           ? formatAgeCompact(at, now) || '—'
           : kind === 'elapsed'
             ? elapsedCompact(at, now) || '—'
-            : relativeAgo(at, now)
+            : kind === 'measure'
+              ? formatRelativeAgoMinute(at, now) || '—'
+              : relativeAgo(at, now)
+    }
+    for (const el of container.querySelectorAll<HTMLElement>('[data-sys-measure-at]')) {
+      const at = Number(el.dataset.sysMeasureAt)
+      if (!Number.isFinite(at) || at <= 0) continue
+      const ago = formatRelativeAgoMinute(at, now)
+      const fullDate = formatBrasiliaDateTime(at)
+      el.title = ago ? `${ago} · ${fullDate}` : fullDate
     }
     for (const el of container.querySelectorAll<HTMLElement>('.pipe-age[data-pipe-age]')) {
       const at = Number(el.dataset.pipeAge)

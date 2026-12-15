@@ -107,13 +107,37 @@ export function formatSystemBytes(bytes: number | null | undefined): string {
     unit += 1
   }
   if (unit === 0) return `${Math.round(value)} B`
-  const rounded = value >= 100 ? value.toFixed(0) : value.toFixed(1).replace(/\.0$/, '')
+  const rounded =
+    value >= 100 ? value.toFixed(0) : value.toFixed(1).replace(/\.0$/, '').replace('.', ',')
   return `${rounded} ${units[unit]}`
 }
 
 export function formatSystemPercent(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return '—'
   return `${Math.round(Math.max(0, Math.min(100, value)))}%`
+}
+
+export function formatCpuNumber(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—'
+  const rounded = Math.round(value * 10) / 10
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1).replace('.', ',')
+}
+
+export function formatCpuPercent(value: number | null | undefined): string {
+  const formatted = formatCpuNumber(value)
+  return formatted === '—' ? '—' : `${formatted}%`
+}
+
+export function formatLoadAverage(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—'
+  return value.toFixed(2).replace('.', ',')
+}
+
+export function memorySeverityClass(value: number | null | undefined): '' | 'is-warn' | 'is-danger' {
+  if (value == null || !Number.isFinite(value)) return ''
+  if (value >= 88) return 'is-danger'
+  if (value >= 75) return 'is-warn'
+  return ''
 }
 
 function formatFixedBrtShort(ms: number): string {
@@ -169,7 +193,9 @@ function parseReferenceDate(referenceMs?: number): Date | null {
   return Number.isFinite(d.getTime()) ? d : null
 }
 
-function formatBrtTimeOnly(ms: number): string {
+/** Formata um timestamp em `HH:MM BRT` (America/Sao_Paulo, GMT-3), com fallback seguro. */
+export function formatBrasiliaHourMinute(ms: number | undefined | null): string {
+  if (ms == null || !Number.isFinite(ms)) return '—'
   try {
     const parts = new Intl.DateTimeFormat('pt-BR', {
       timeZone: BRT_TZ,
@@ -232,7 +258,7 @@ export function formatUtcTimesToBrasilia(text?: string | null, referenceMs?: num
     if (!ref) return _m
     const ms = Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate(), Number(hh), Number(mi))
     if (!Number.isFinite(ms)) return _m
-    return formatBrtTimeOnly(ms)
+    return formatBrasiliaHourMinute(ms)
   })
 
   return out
@@ -461,6 +487,11 @@ export function formatAgeCompact(atMs: number | undefined, now: number): string 
   const hours = Math.floor(minutes / 60)
   if (hours < 72) return `${hours}h`
   return `${Math.floor(hours / 24)}d`
+}
+
+export function formatRelativeAgoMinute(atMs: number | undefined, now: number): string {
+  const compact = formatAgeCompact(atMs, now)
+  return compact ? `há ${compact}` : ''
 }
 
 export interface StaleOutputSubject {
