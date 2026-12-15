@@ -351,8 +351,8 @@ export function describeMemoryProbeError(error: unknown, label: string): string 
 
 export function buildMemoryDiagnosticsResult(input: {
   local: MemoryDiagnosticsSide
-  xeon: MemoryDiagnosticsSide
-  xeonEnvironment: string
+  remote: MemoryDiagnosticsSide
+  remoteEnvironment: string
   measuredAtMs: number
 }): MemoryDiagnosticsResult {
   const measuredAtMs = finiteNumber(input.measuredAtMs) ?? Date.now()
@@ -360,7 +360,7 @@ export function buildMemoryDiagnosticsResult(input: {
     measuredAtMs,
     measuredAtBrt: formatBrasiliaClock(measuredAtMs),
     local: input.local,
-    xeon: input.xeon,
-    xeonEnvironment: input.xeonEnvironment
+    remote: input.remote,
+    remoteEnvironment: input.remoteEnvironment
   }
 }

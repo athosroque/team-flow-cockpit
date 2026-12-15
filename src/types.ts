@@ -20,7 +20,7 @@ export type FlowStage =
   | 'autor'
   | 'review-local'
   | 'auditor'
-  | 'repo-xeon'
+  | 'integration'
   | 'release'
   | 'human-gate'
 
@@ -111,7 +111,8 @@ export interface WorkerExecution {
   taskId: string
   parentBotId: string
   parentBotName: string
-  parentBotAvatar: AvatarSource
+  /** Legado opcional: o painel resolve o avatar pelo `snapshot.bots` usando `parentBotId`. */
+  parentBotAvatar?: AvatarSource
   /** Motor do worker, normalmente `opencode`. */
   agent: AgentEngine
   agentIconSrc: string | null
@@ -124,7 +125,7 @@ export interface WorkerExecution {
   hostId?: string
   /** Tipo do host para filtros: `local` (runtime do Orca) ou `ssh` (remoto pareado). */
   hostKind?: HostKind
-  /** Nome real do ambiente remoto (ex.: `homelab-backend-tailscale`), para tooltip. */
+  /** Nome real do ambiente remoto (ex.: `paired-workstation`), para tooltip. */
   hostDetail?: string
   workspaceLabel: string
   state: WorkerState
@@ -265,11 +266,13 @@ export interface TaskFlowItem {
   /** `worktree.identity.key` do workspace vinculado, para abrir com precisão. */
   linkedWorkspaceIdentityKey?: string
   linkedWorkspaceHostId?: string
-  /** Origem/solicitante inferido do handoff/descrição (ex.: `Pedido do Athos via Team lead-3D`). */
+  /** Origem/solicitante inferido do handoff/descrição (ex.: `Pedido de Alice via Bot Revisor`). */
   originLabel?: string
-  /** Solicitante identificado (ex.: `Athos`). */
+  /** Solicitante identificado quando `ownerName` está configurado. */
   originRequester?: string
-  /** Bot por onde o pedido passou (ex.: `Team lead-3D`). */
+  /** `true` quando a descrição indica um pedido direto sem nome configurado. */
+  originDirect?: boolean
+  /** Bot por onde o pedido passou (ex.: `Bot Revisor`). */
   originVia?: string
   /** Repositório derivado do worktree/branch/título. */
   repoName?: string
@@ -347,8 +350,26 @@ export interface MemoryDiagnosticsResult {
   measuredAtMs: number
   measuredAtBrt: string
   local: MemoryDiagnosticsSide
-  xeon: MemoryDiagnosticsSide
-  xeonEnvironment: string
+  remote: MemoryDiagnosticsSide
+  remoteEnvironment: string
+}
+
+/** Estado de uma fonte de dados servida do último valor válido (cache degradado/expirado). */
+export interface DegradationSourceInfo {
+  /** Chave interna da consulta (ex.: `items:remote:Bot`). */
+  key: string
+  state: 'degraded' | 'expired'
+  /** Idade do último valor válido em ms. */
+  ageMs: number
+  /** Idade máxima permitida antes de descartar o valor antigo. */
+  maxAgeMs: number
+  ttlMs: number
+}
+
+/** Metadado estruturado de degradação/idade por fonte, exposto no snapshot. */
+export interface SnapshotDegradation {
+  degraded: boolean
+  sources: DegradationSourceInfo[]
 }
 
 export interface TelemetrySnapshot {
@@ -364,7 +385,15 @@ export interface TelemetrySnapshot {
   warnings: string[]
   /** Resumo curto (JSON-safe) da última falha do bridge CLI, quando recente. */
   diagnostics?: string
+  /** Metadado estruturado das fontes degradadas/expiradas no ciclo atual. */
+  degradation?: SnapshotDegradation
   systemMetrics?: SystemMetricsSnapshot
+  /** Nome de exibição do operador humano (setting/overlay local), quando configurado. */
+  ownerName?: string
+  /** Rótulo do ambiente remoto configurado (setting/overlay local), quando houver. */
+  remoteLabel?: string
+  /** Rótulos customizados de estágio vindos do overlay local. */
+  stageLabels?: Record<string, string>
 }
 
 export interface BotFsRecord {
@@ -382,6 +411,12 @@ export interface BotFsRecord {
   avatar: AvatarSource
   /** Specialty completa vinda do CLI, sem truncamento de 120 chars. */
   fullRoleLabel?: string
+  /** Tipo do host do bot vindo do CLI (`local` / `ssh`). */
+  hostKind?: HostKind
+  /** `true` quando o bot está pausado no CLI (`bot list --json`). */
+  paused?: boolean
+  /** Conectores vinculados ao bot no CLI (`bot list --json`). */
+  linked?: string[]
 }
 
 export interface BotMeta {
@@ -472,7 +507,7 @@ export interface RawWorker {
   hostId?: string | null
   /** Rótulo de exibição normalizado pelo coletor (`Local` / `SSH`). */
   hostLabel?: string | null
-  /** Nome real do ambiente remoto (ex.: `homelab-backend-tailscale`). */
+  /** Nome real do ambiente remoto (ex.: `paired-workstation`). */
   hostDetail?: string | null
   /** Terminal associado ao worker no runtime local, quando reportado. */
   terminal?: string | null
@@ -521,7 +556,7 @@ export interface RawWorktree {
   hostId?: string | null
   /** Rótulo de exibição normalizado pelo coletor (`Local` / `SSH`). */
   hostLabel?: string | null
-  /** Nome real do ambiente remoto (ex.: `homelab-backend-tailscale`). */
+  /** Nome real do ambiente remoto (ex.: `paired-workstation`). */
   hostDetail?: string | null
   /** Identidade estável do worktree (`identity.key`), usada para abrir o workspace. */
   identity?: { key?: string | null } | null
@@ -536,12 +571,15 @@ export interface RawWorktree {
   agents?: RawWorktreeAgent[]
 }
 
-/** Bot dono de uma sessão do Orca (`sessionBots` no snapshot). */
+/** Bot dono de uma sessão do Orca (`sessionBots` no snapshot). Referência leve: sem avatar embutido. */
 export interface BotSessionRef {
   botId: string
   botName: string
-  avatar: AvatarSource
+  /** Legado opcional: o consumidor resolve o avatar via `snapshot.bots` por `botId`. */
+  avatar?: AvatarSource
   accentHex: string
+  /** Última vez (ms) que a sessão foi vista numa fonte atual; usado para TTL/LRU. */
+  lastSeenAtMs?: number
 }
 
 /** Um chat de bot como `orca bot chats --bot '<nome>' --json` devolve. */
@@ -568,6 +606,18 @@ export interface WorkerShowInfo {
   providerModel?: string
 }
 
+/** Overlay local opcional carregado de `localConfigPath`/arquivo padrão do usuário. */
+export interface LocalOverlay {
+  botRoles?: Record<string, string>
+  botAccents?: Record<string, string>
+  botStages?: Record<string, string>
+  stageLabels?: Record<string, string>
+  /** Valores já reduzidos a `data:image/png;base64,...` pelo carregador do overlay. */
+  botAvatars?: Record<string, string>
+  remoteLabel?: string
+  ownerName?: string
+}
+
 export interface BuildInput {
   now: number
   showDoneHours: number
@@ -580,8 +630,16 @@ export interface BuildInput {
   workerShows: Record<string, WorkerShowInfo>
   /** Chats por nome do bot; só é consultado para bots com sessão viva. */
   botChats?: Record<string, RawBotChat[]>
+  /** Mapa `sessionId -> bot` do snapshot anterior, reaproveitado para não multiplicar spawns. */
+  previousSessionBots?: Record<string, BotSessionRef>
   /** `"model"` global lido de `~/.config/opencode/opencode.jsonc` (backend), se houver. */
   opencodeGlobalModel?: string | null
+  /** Overlay local opcional (papéis, cores, estágios, avatares, rótulos). */
+  localOverlay?: LocalOverlay
+  /** Nome do operador humano vindo de settings/overlay. */
+  ownerName?: string
+  /** Rótulo do ambiente remoto vindo de settings/overlay. */
+  remoteLabel?: string
 }
 
 /** Pedido do painel para abrir o Home/chat de um bot. */

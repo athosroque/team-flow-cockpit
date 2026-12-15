@@ -7,8 +7,10 @@ import {
   mergeBotRecords,
   modelLabelFor,
   modelStatusFor,
+  resolveAvatarSource,
   roleLabelFor
 } from './bot-fs-reader'
+import { deterministicAccentFor, deterministicMascotFor, MASCOT_CODES } from './bot-registry'
 import type { BotFsRecord, BotMeta } from '../types'
 
 test('agentIconFor: motor/prefixo normalizado vira o ícone real do agente', () => {
@@ -32,33 +34,32 @@ test('agentIconFor: agente desconhecido/vazio/other nunca vira opencode.png', ()
   assert.equal(agentIconFor('agente-misterioso'), null)
 })
 
-test('roleLabelFor: specialty viva do CLI vence o mapa fixo por pasta', () => {
+test('roleLabelFor: specialty viva do CLI vence o fallback genérico', () => {
   assert.equal(
-    roleLabelFor('repo-xeon', 'Merge --no-ff · Push · Sync GitHub'),
+    roleLabelFor('integration', 'Merge --no-ff · Push · Sync GitHub'),
     'Merge --no-ff · Push · Sync GitHub'
   )
-  assert.ok(roleLabelFor('repo-xeon').includes('Merge --no-ff'))
-  assert.ok(roleLabelFor('repo-xeon').includes('Push'))
+  assert.equal(roleLabelFor('integration'), 'Bot do time')
 })
 
 test('roleLabelFor: specialty longa é resumida de forma limpa', () => {
   const long = 'x'.repeat(400)
-  const label = roleLabelFor('cebraspe', long)
+  const label = roleLabelFor('crawler-bot', long)
   assert.ok(label.length <= 120)
   assert.ok(label.endsWith('…'))
 })
 
-test('roleLabelFor: sem specialty usa a pasta registrada e, sem pasta, o padrão', () => {
-  assert.ok(roleLabelFor('cebraspe', '   ').includes('Crawler'))
+test('roleLabelFor: sem specialty usa fallback genérico independente da pasta', () => {
+  assert.equal(roleLabelFor('crawler-bot', '   '), 'Bot do time')
   assert.equal(roleLabelFor('pasta-desconhecida'), 'Bot do time')
 })
 
 
 test('fullRoleLabelFor preserva specialty completa sem truncar em 120 chars', () => {
   const longa = 'A'.repeat(180)
-  assert.equal(fullRoleLabelFor('frontend-3d', longa), longa)
-  assert.equal(roleLabelFor('frontend-3d', longa).endsWith('…'), true)
-  assert.equal(roleLabelFor('frontend-3d', longa).length, 120)
+  assert.equal(fullRoleLabelFor('frontend-bot', longa), longa)
+  assert.equal(roleLabelFor('frontend-bot', longa).endsWith('…'), true)
+  assert.equal(roleLabelFor('frontend-bot', longa).length, 120)
 })
 
 test('agentEngine reconhece variantes antigravity/modelo e opencode', () => {
@@ -130,29 +131,29 @@ function dataUrl(token: string): string {
 test('mergeBotRecords: bots ssh recebem avatar data-url do remoteRecords vencendo asset/mascote', () => {
   const specs = [
     {
-      id: '0de5d36c-d887-4731-8908-3b4704a4df2d',
-      name: 'Cebraspe',
-      folder: 'cebraspe'
+      id: '00000000-0000-4000-8000-000000000006',
+      name: 'Crawler Bot',
+      folder: 'crawler-bot'
     },
     {
-      id: '8f1382e1-1bfc-4f2f-97c0-8a1adff61476',
-      name: 'Producao-3D',
-      folder: 'custos-3d'
+      id: '00000000-0000-4000-8000-000000000007',
+      name: 'Build Bot',
+      folder: 'build-bot'
     },
     {
-      id: '6e62ee14-0374-40d2-aa2b-d448eadd225a',
-      name: 'Pentest-Xeon',
-      folder: 'pentest-xeon'
+      id: '00000000-0000-4000-8000-000000000008',
+      name: 'Security Bot',
+      folder: 'security-bot'
     },
     {
-      id: '450e5fea-e28d-4048-beb4-197ec58c1737',
-      name: 'Repo-Xeon',
-      folder: 'repo-xeon'
+      id: '00000000-0000-4000-8000-000000000009',
+      name: 'Repo Bot',
+      folder: 'integration'
     },
     {
-      id: 'f2ceac4d-532a-496b-9240-960b3e27621f',
-      name: 'Infra-Xeon',
-      folder: 'homelab-infra'
+      id: '00000000-0000-4000-8000-000000000010',
+      name: 'Infra Bot',
+      folder: 'infra-bot'
     }
   ]
   const remoteRecords = specs.map((spec) =>
@@ -192,30 +193,30 @@ test('mergeBotRecords: bots ssh recebem avatar data-url do remoteRecords vencend
 })
 
 test('mergeBotRecords: bot ssh casa remoteRecords por id e, sem id, por nome normalizado', () => {
-  const infraId = 'f2ceac4d-532a-496b-9240-960b3e27621f'
+  const infraId = '00000000-0000-4000-8000-000000000010'
   const remoteRecords = [
     botRecord({
       id: 'outro-id',
-      name: 'Infra-Xeon',
-      folder: 'homelab-infra',
+      name: 'Infra Bot',
+      folder: 'infra-bot',
       src: dataUrl('errado')
     }),
     botRecord({
       id: infraId,
-      name: 'Infra-Xeon',
-      folder: 'homelab-infra',
+      name: 'Infra Bot',
+      folder: 'infra-bot',
       src: dataUrl('certo')
     }),
     botRecord({
       id: 'id-antigo',
-      name: '  cebraspe  ',
-      folder: 'cebraspe',
+      name: '  Crawler Bot  ',
+      folder: 'crawler-bot',
       src: dataUrl('por-nome')
     })
   ]
   const metas: BotMeta[] = [
-    { id: infraId, name: 'Infra-Xeon', agent: 'opencode', hostKind: 'ssh' },
-    { id: 'id-novo', name: 'Cebraspe', agent: 'opencode', hostKind: 'ssh' }
+    { id: infraId, name: 'Infra Bot', agent: 'opencode', hostKind: 'ssh' },
+    { id: 'id-novo', name: 'Crawler Bot', agent: 'opencode', hostKind: 'ssh' }
   ]
 
   const merged = mergeBotRecords([], metas, { botListOk: true, remoteRecords })
@@ -225,20 +226,20 @@ test('mergeBotRecords: bot ssh casa remoteRecords por id e, sem id, por nome nor
     dataUrl('certo')
   )
   assert.equal(
-    merged.find((record) => record.folder === 'cebraspe')?.avatar.src,
+    merged.find((record) => record.folder === 'crawler-bot')?.avatar.src,
     dataUrl('por-nome')
   )
 })
 
 test('mergeBotRecords: bots locais ignoram homônimo antigo em remoteRecords e usam só diskRecords', () => {
-  const teamLeadId = '3e1b14e4-2112-420d-b412-08aaca447e19'
-  const frontendId = 'c32a718e-bde6-47a0-bb3b-e61203567521'
-  const curriculoId = '5657ae7c-93d6-49a1-ae29-978f6106acc2'
+  const leadBotId = '00000000-0000-4000-8000-000000000001'
+  const frontendId = '00000000-0000-4000-8000-000000000011'
+  const profileBotId = '00000000-0000-4000-8000-000000000012'
   const localDisk = [
     botRecord({
-      id: teamLeadId,
-      name: 'Team lead-3D',
-      folder: 'fabrica3d',
+      id: leadBotId,
+      name: 'Lead Bot',
+      folder: 'studio-bot',
       src: dataUrl('local-team-lead'),
       avatarRaw: 'upload:local',
       avatarColor: '#6d28d9'
@@ -246,47 +247,71 @@ test('mergeBotRecords: bots locais ignoram homônimo antigo em remoteRecords e u
   ]
   const remoteRecords = [
     botRecord({
-      id: teamLeadId,
-      name: 'Team lead-3D',
-      folder: 'fabrica3d',
-      src: dataUrl('xeon-antigo-team-lead')
+      id: leadBotId,
+      name: 'Lead Bot',
+      folder: 'studio-bot',
+      src: dataUrl('remote-antigo-team-lead')
     }),
     botRecord({
       id: frontendId,
-      name: 'Frontend-3D',
-      folder: 'frontend-3d',
-      src: dataUrl('xeon-antigo-frontend')
+      name: 'Frontend Bot',
+      folder: 'frontend-bot',
+      src: dataUrl('remote-antigo-frontend')
     }),
     botRecord({
-      id: curriculoId,
-      name: 'Currículo',
-      folder: 'curriculo',
-      src: dataUrl('xeon-antigo-curriculo')
+      id: profileBotId,
+      name: 'Profile Bot',
+      folder: 'profileBot',
+      src: dataUrl('remote-antigo-profile-bot')
     })
   ]
   const metas: BotMeta[] = [
-    { id: teamLeadId, name: 'Team lead-3D', agent: 'antigravity', hostKind: 'local' },
-    { id: frontendId, name: 'Frontend-3D', agent: 'opencode', hostKind: 'local' },
-    { id: curriculoId, name: 'Currículo', agent: 'opencode' }
+    { id: leadBotId, name: 'Lead Bot', agent: 'antigravity', hostKind: 'local' },
+    { id: frontendId, name: 'Frontend Bot', agent: 'opencode', hostKind: 'local' },
+    { id: profileBotId, name: 'Profile Bot', agent: 'opencode' }
   ]
 
   const merged = mergeBotRecords(localDisk, metas, { botListOk: true, remoteRecords })
   assert.equal(merged.length, 3)
 
-  const teamLead = merged.find((record) => record.id === teamLeadId)
-  assert.equal(teamLead?.folder, 'fabrica3d')
-  assert.equal(teamLead?.avatar.kind, 'data')
-  assert.equal(teamLead?.avatar.src, dataUrl('local-team-lead'))
-  assert.equal(teamLead?.avatarRaw, 'upload:local')
+  const leadBot = merged.find((record) => record.id === leadBotId)
+  assert.equal(leadBot?.folder, 'studio-bot')
+  assert.equal(leadBot?.avatar.kind, 'data')
+  assert.equal(leadBot?.avatar.src, dataUrl('local-team-lead'))
+  assert.equal(leadBot?.avatarRaw, 'upload:local')
 
   const frontend = merged.find((record) => record.id === frontendId)
-  assert.equal(frontend?.folder, 'frontend-3d')
-  assert.notEqual(frontend?.avatar.src, dataUrl('xeon-antigo-frontend'))
+  assert.equal(frontend?.folder, 'frontend-bot')
+  assert.notEqual(frontend?.avatar.src, dataUrl('remote-antigo-frontend'))
   assert.equal(frontend?.avatar.kind, 'asset')
-  assert.equal(frontend?.avatar.src, 'assets/bot-avatars/frontend-3d.png')
+  assert.match(frontend?.avatar.src ?? '', /^assets\/bot-mascots\/[A-Z0-9]+\.svg$/)
 
-  const curriculo = merged.find((record) => record.id === curriculoId)
-  assert.equal(curriculo?.folder, 'curriculo')
-  assert.notEqual(curriculo?.avatar.src, dataUrl('xeon-antigo-curriculo'))
-  assert.equal(curriculo?.avatar.kind, 'asset')
+  const profileBot = merged.find((record) => record.id === profileBotId)
+  assert.equal(profileBot?.folder, 'profile-bot')
+  assert.notEqual(profileBot?.avatar.src, dataUrl('remote-antigo-profileBot'))
+  assert.equal(profileBot?.avatar.kind, 'asset')
+  assert.match(profileBot?.avatar.src ?? '', /^assets\/bot-mascots\/[A-Z0-9]+\.svg$/)
+})
+
+
+test('fallback determinístico: mascote SVG e cor de destaque por hash estável de id/nome', () => {
+  const key = 'bot-123'
+  const mascot = deterministicMascotFor(key)
+  assert.equal(mascot, deterministicMascotFor(key))
+  assert.equal(MASCOT_CODES.includes(mascot), true)
+  const accent = deterministicAccentFor(key)
+  assert.equal(accent, deterministicAccentFor(key))
+  assert.match(accent, /^#[0-9a-f]{6}$/i)
+  assert.notEqual(accent, '#475569')
+  assert.deepEqual(resolveAvatarSource({}, null, 'qualquer-pasta'), { kind: 'fallback', src: null })
+
+  const meta: BotMeta[] = [{ id: key, name: 'Bot Novo', agent: 'opencode' }]
+  const first = mergeBotRecords([], meta)
+  const second = mergeBotRecords([], meta)
+  assert.equal(first[0]?.avatar.kind, 'asset')
+  assert.equal(first[0]?.avatar.src, `assets/bot-mascots/${mascot}.svg`)
+  assert.equal(first[0]?.avatarColor, accent)
+  assert.deepEqual(first[0]?.avatar, second[0]?.avatar)
+  assert.equal(first[0]?.avatarColor, second[0]?.avatarColor)
+  assert.equal(Boolean(accent), true)
 })

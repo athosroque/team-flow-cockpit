@@ -5,23 +5,23 @@ import { normalizeLocalWorktree } from './worker'
 test('normalizeLocalWorktree(win32): caminho POSIX em /home/ ou /root/ classifica como SSH sem hostId local', () => {
   const homeTree = normalizeLocalWorktree(
     {
-      worktreeId: 'folder:c1388898-fc73-492c-b206-14bcba4a067b',
-      bot: 'Orca-Dev',
-      path: '/home/athos/.orca/bots/orca-dev',
+      worktreeId: 'folder:00000000-0000-4000-8000-000000000014',
+      bot: 'Dev Bot',
+      path: '/home/user/.orca/bots/dev-bot',
       hostId: 'local'
     },
     'win32',
-    'runtime:xeon-123',
-    'homelab-backend-tailscale'
+    'runtime:remote-123',
+    'paired-env'
   )
   assert.equal(homeTree.hostLabel, 'SSH')
-  assert.equal(homeTree.hostId, 'runtime:xeon-123')
-  assert.equal(homeTree.hostDetail, 'homelab-backend-tailscale')
+  assert.equal(homeTree.hostId, 'runtime:remote-123')
+  assert.equal(homeTree.hostDetail, 'paired-env')
 
   const rootTree = normalizeLocalWorktree(
     {
       worktreeId: 'wt-root',
-      bot: 'Infra-Xeon',
+      bot: 'Infra Bot',
       path: '/root/projetos/orca'
     },
     'win32'
@@ -31,8 +31,8 @@ test('normalizeLocalWorktree(win32): caminho POSIX em /home/ ou /root/ classific
 
   const compositeIdTree = normalizeLocalWorktree(
     {
-      worktreeId: 'abc-123::/home/athos/src/team-flow',
-      bot: 'Frontend-3D',
+      worktreeId: 'abc-123::/home/user/src/team-flow',
+      bot: 'Frontend Bot',
       hostId: 'local'
     },
     'win32'
@@ -45,8 +45,8 @@ test('normalizeLocalWorktree: preserva Local em caminho Windows no win32 e em /h
   const winLocal = normalizeLocalWorktree(
     {
       worktreeId: 'folder:win-1',
-      bot: 'Currículo',
-      path: 'C:\\Users\\athos\\.orca\\bots\\curriculo',
+      bot: 'Profile Bot',
+      path: 'C:\\Users\\user\\.orca\\bots\\profileBot',
       hostId: 'local'
     },
     'win32'
@@ -57,8 +57,8 @@ test('normalizeLocalWorktree: preserva Local em caminho Windows no win32 e em /h
   const linuxLocal = normalizeLocalWorktree(
     {
       worktreeId: 'folder:lin-1',
-      bot: 'Orca-Dev',
-      path: '/home/athos/.orca/bots/orca-dev',
+      bot: 'Dev Bot',
+      path: '/home/user/.orca/bots/dev-bot',
       hostId: 'local'
     },
     'linux'
@@ -71,12 +71,12 @@ test('normalizeLocalWorktree: hostId remoto preserva SSH e hostDetail coerente',
   const remoteHost = normalizeLocalWorktree(
     {
       worktreeId: 'wt-rem',
-      bot: 'Repo-Xeon',
-      hostId: 'runtime:xeon-1'
+      bot: 'Repo Bot',
+      hostId: 'runtime:remote-1'
     },
     'linux'
   )
   assert.equal(remoteHost.hostLabel, 'SSH')
-  assert.equal(remoteHost.hostId, 'runtime:xeon-1')
-  assert.equal(remoteHost.hostDetail, 'runtime:xeon-1')
+  assert.equal(remoteHost.hostId, 'runtime:remote-1')
+  assert.equal(remoteHost.hostDetail, 'runtime:remote-1')
 })

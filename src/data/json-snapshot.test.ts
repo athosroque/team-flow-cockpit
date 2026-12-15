@@ -74,20 +74,20 @@ function snapshotOf(partial: {
   })
 }
 
-const emptyBots = [record({ folder: 'fabrica3d', id: 'bot-lead', name: 'Team lead-3D', agent: 'antigravity' })]
+const emptyBots = [record({ folder: 'studio-bot', id: 'bot-lead', name: 'Lead Bot', agent: 'antigravity' })]
 
 const needsYou = snapshotOf({
   bots: emptyBots,
   itemsByBotName: {
-    'Team lead-3D': [
+    'Lead Bot': [
       item({
         number: 207,
         title: 'Aprovar imagens FLUX vs Nano Banana',
         status: 'needs-you',
         question: 'Qual modelo usar?',
-        wait: { text: 'decisão do Athos' },
+        wait: { text: 'sua decisão' },
         chat: { id: 'chat-1', title: 'Decisão' },
-        owner: { botId: 'bot-lead', name: 'Team lead-3D' }
+        owner: { botId: 'bot-lead', name: 'Lead Bot' }
       })
     ]
   }
@@ -95,11 +95,11 @@ const needsYou = snapshotOf({
 
 const busy = snapshotOf({
   bots: [
-    record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' }),
-    record({ folder: 'qa-fabrica3d', id: 'bot-aud', name: 'Auditor-3D', agent: 'antigravity' })
+    record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' }),
+    record({ folder: 'review-bot-folder', id: 'bot-aud', name: 'Review Bot', agent: 'antigravity' })
   ],
   itemsByBotName: {
-    'Frontend-3D': [
+    'Frontend Bot': [
       item({
         number: 301,
         title: 'Implementar card de PDP',
@@ -110,7 +110,7 @@ const busy = snapshotOf({
         number: 302,
         title: 'Auditar envelope do worker',
         status: 'in-progress',
-        assignee: { kind: 'bot', botId: 'bot-aud', name: 'Auditor-3D' },
+        assignee: { kind: 'bot', botId: 'bot-aud', name: 'Review Bot' },
         links: [{ kind: 'pr', ref: 'https://github.com/acme/repo/pull/9' }]
       })
     ]
@@ -129,7 +129,7 @@ const busy = snapshotOf({
   worktrees: [
     {
       worktreeId: 'wt-1',
-      bot: 'Frontend-3D',
+      bot: 'Frontend Bot',
       hostId: 'local',
       branch: 'feat/ui-card',
       displayName: 'feat/ui-card',
@@ -154,7 +154,7 @@ test('snapshot needs-you é JSON puro e omite opcionais ausentes', () => {
   const withChat = needsYou.items.find((entry) => entry.number === 207)
   assert.ok(withChat)
   assert.equal(withChat?.question, 'Qual modelo usar?')
-  assert.equal(withChat?.waitingReason, 'decisão do Athos')
+  assert.equal(withChat?.waitingReason, 'sua decisão')
   assert.equal(withChat?.chatId, 'chat-1')
   const withoutChat = needsYou.items.find((entry) => entry.number !== 207)
   assert.equal(withoutChat, undefined)

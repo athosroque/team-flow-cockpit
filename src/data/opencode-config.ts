@@ -139,11 +139,17 @@ export function parseJsoncObject(source: string): Record<string, unknown> | null
 
 export function resolveHomeDir(
   env: NodeJS.ProcessEnv = process.env,
-  fallback: string = os.homedir()
+  fallback: string = os.homedir(),
+  platform: NodeJS.Platform = process.platform
 ): string {
   const home = env.HOME?.trim()
-  if (home) return home
   const userProfile = env.USERPROFILE?.trim()
+  if (platform === 'win32') {
+    if (userProfile) return userProfile
+    if (home) return home
+    return fallback
+  }
+  if (home) return home
   if (userProfile) return userProfile
   return fallback
 }

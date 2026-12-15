@@ -12,8 +12,8 @@ import {
   remoteSshExecutable
 } from './remote-bot-avatars'
 
-const PROD_ID = '8f1382e1-1bfc-4f2f-97c0-8a1adff61476'
-const CEB_ID = '0de5d36c-d887-4731-8908-3b4704a4df2d'
+const PROD_ID = '00000000-0000-4000-8000-000000000007'
+const CEB_ID = '00000000-0000-4000-8000-000000000006'
 
 interface MockCall {
   file: string
@@ -95,9 +95,9 @@ test('parseRemoteBotMetadata: extrai bot.json e stat de avatar.png ignorando inv
   const entries = parseRemoteBotMetadata(
     JSON.stringify([
       {
-        folder: 'custos-3d',
+        folder: 'build-bot',
         id: PROD_ID,
-        name: 'Producao-3D',
+        name: 'Build Bot',
         agent: 'opencode',
         avatar: 'upload:abc',
         avatarColor: '#0284c7',
@@ -127,9 +127,9 @@ test('parseRemoteBotMetadata: extrai bot.json e stat de avatar.png ignorando inv
   )
   assert.equal(entries.length, 2)
   assert.deepEqual(entries[0], {
-    folder: 'custos-3d',
+    folder: 'build-bot',
     id: PROD_ID,
-    name: 'Producao-3D',
+    name: 'Build Bot',
     agent: 'opencode',
     avatar: 'upload:abc',
     avatarColor: '#0284c7',
@@ -154,9 +154,9 @@ test('cache TTL de 120s evita SSH em polls normais e reconsulta com force ou TTL
   const expectedDataUrl = pngToDataUrl(png, 64)
   const metadata = [
     metadataEntry({
-      folder: 'custos-3d',
+      folder: 'build-bot',
       id: PROD_ID,
-      name: 'Producao-3D',
+      name: 'Build Bot',
       agent: 'opencode',
       avatar: 'upload:prod',
       avatarColor: '#0284c7',
@@ -183,9 +183,9 @@ test('cache TTL de 120s evita SSH em polls normais e reconsulta com force ou TTL
   assert.equal(calls.length, 2)
   assert.equal(first.length, 1)
   const record = first[0]
-  assert.equal(record.folder, 'custos-3d')
+  assert.equal(record.folder, 'build-bot')
   assert.equal(record.id, PROD_ID)
-  assert.equal(record.name, 'Producao-3D')
+  assert.equal(record.name, 'Build Bot')
   assert.equal(record.agent, 'opencode')
   assert.equal(record.avatar.kind, 'data')
   assert.equal(record.avatar.src, expectedDataUrl)
@@ -195,7 +195,7 @@ test('cache TTL de 120s evita SSH em polls normais e reconsulta com force ou TTL
   assert.equal(record.avatarMtimeMs, 1111)
   assert.equal(record.avatarSize, 2222)
   assert.equal(record.fullRoleLabel, 'Slicer A1 · Blender')
-  assert.deepEqual(avatarRequests, [['custos-3d']])
+  assert.deepEqual(avatarRequests, [['build-bot']])
 
   now += REMOTE_CACHE_TTL_MS - 1
   const second = await loadRemoteBotRecords(target, options)
@@ -227,25 +227,25 @@ test('cache-busting incremental só baixa avatar.png quando mtimeMs/size/avatarR
   }
   let metadata = [
     metadataEntry({
-      folder: 'custos-3d',
+      folder: 'build-bot',
       id: PROD_ID,
-      name: 'Producao-3D',
+      name: 'Build Bot',
       avatarRevision: 1,
       mtimeMs: 100,
       size: 10
     }),
     metadataEntry({
-      folder: 'cebraspe',
+      folder: 'crawler-bot',
       id: CEB_ID,
-      name: 'Cebraspe',
+      name: 'Crawler Bot',
       avatarRevision: 1,
       mtimeMs: 200,
       size: 20
     })
   ]
   let avatarByFolder: Record<string, Buffer> = {
-    'custos-3d': pngs.a,
-    cebraspe: pngs.b
+    'build-bot': pngs.a,
+    'crawler-bot': pngs.b
   }
   const avatarRequests: string[][] = []
   const { calls, exec } = createMock((call) => {
@@ -264,137 +264,137 @@ test('cache-busting incremental só baixa avatar.png quando mtimeMs/size/avatarR
 
   const initial = await loadRemoteBotRecords(target, options)
   assert.equal(calls.length, 2)
-  assert.deepEqual([...avatarRequests[0]].sort(), ['cebraspe', 'custos-3d'])
+  assert.deepEqual([...avatarRequests[0]].sort(), ['build-bot', 'crawler-bot'])
   assert.equal(
-    initial.find((record) => record.folder === 'custos-3d')?.avatar.src,
+    initial.find((record) => record.folder === 'build-bot')?.avatar.src,
     pngToDataUrl(pngs.a, 64)
   )
   assert.equal(
-    initial.find((record) => record.folder === 'cebraspe')?.avatar.src,
+    initial.find((record) => record.folder === 'crawler-bot')?.avatar.src,
     pngToDataUrl(pngs.b, 64)
   )
 
   metadata = [
     metadataEntry({
-      folder: 'custos-3d',
+      folder: 'build-bot',
       id: PROD_ID,
-      name: 'Producao-3D',
+      name: 'Build Bot',
       avatarRevision: 1,
       mtimeMs: 100,
       size: 10
     }),
     metadataEntry({
-      folder: 'cebraspe',
+      folder: 'crawler-bot',
       id: CEB_ID,
-      name: 'Cebraspe',
+      name: 'Crawler Bot',
       avatarRevision: 2,
       mtimeMs: 200,
       size: 20
     })
   ]
-  avatarByFolder = { cebraspe: pngs.c }
+  avatarByFolder = { 'crawler-bot': pngs.c }
   const revisionChanged = await loadRemoteBotRecords(target, { ...options, force: true })
   assert.equal(calls.length, 4)
-  assert.deepEqual(avatarRequests[1], ['cebraspe'])
+  assert.deepEqual(avatarRequests[1], ['crawler-bot'])
   assert.equal(
-    revisionChanged.find((record) => record.folder === 'custos-3d')?.avatar.src,
+    revisionChanged.find((record) => record.folder === 'build-bot')?.avatar.src,
     pngToDataUrl(pngs.a, 64)
   )
   assert.equal(
-    revisionChanged.find((record) => record.folder === 'cebraspe')?.avatar.src,
+    revisionChanged.find((record) => record.folder === 'crawler-bot')?.avatar.src,
     pngToDataUrl(pngs.c, 64)
   )
 
   metadata = [
     metadataEntry({
-      folder: 'custos-3d',
+      folder: 'build-bot',
       id: PROD_ID,
-      name: 'Producao-3D',
+      name: 'Build Bot',
       avatarRevision: 1,
       mtimeMs: 101,
       size: 10
     }),
     metadataEntry({
-      folder: 'cebraspe',
+      folder: 'crawler-bot',
       id: CEB_ID,
-      name: 'Cebraspe',
+      name: 'Crawler Bot',
       avatarRevision: 2,
       mtimeMs: 200,
       size: 20
     })
   ]
-  avatarByFolder = { 'custos-3d': pngs.d }
+  avatarByFolder = { 'build-bot': pngs.d }
   const mtimeChanged = await loadRemoteBotRecords(target, { ...options, force: true })
   assert.equal(calls.length, 6)
-  assert.deepEqual(avatarRequests[2], ['custos-3d'])
+  assert.deepEqual(avatarRequests[2], ['build-bot'])
   assert.equal(
-    mtimeChanged.find((record) => record.folder === 'custos-3d')?.avatar.src,
+    mtimeChanged.find((record) => record.folder === 'build-bot')?.avatar.src,
     pngToDataUrl(pngs.d, 64)
   )
   assert.equal(
-    mtimeChanged.find((record) => record.folder === 'cebraspe')?.avatar.src,
+    mtimeChanged.find((record) => record.folder === 'crawler-bot')?.avatar.src,
     pngToDataUrl(pngs.c, 64)
   )
 
   metadata = [
     metadataEntry({
-      folder: 'custos-3d',
+      folder: 'build-bot',
       id: PROD_ID,
-      name: 'Producao-3D',
+      name: 'Build Bot',
       avatarRevision: 1,
       mtimeMs: 101,
       size: 11
     }),
     metadataEntry({
-      folder: 'cebraspe',
+      folder: 'crawler-bot',
       id: CEB_ID,
-      name: 'Cebraspe',
+      name: 'Crawler Bot',
       avatarRevision: 2,
       mtimeMs: 200,
       size: 20
     })
   ]
-  avatarByFolder = { 'custos-3d': pngs.e }
+  avatarByFolder = { 'build-bot': pngs.e }
   const sizeChanged = await loadRemoteBotRecords(target, { ...options, force: true })
   assert.equal(calls.length, 8)
-  assert.deepEqual(avatarRequests[3], ['custos-3d'])
+  assert.deepEqual(avatarRequests[3], ['build-bot'])
   assert.equal(
-    sizeChanged.find((record) => record.folder === 'custos-3d')?.avatar.src,
+    sizeChanged.find((record) => record.folder === 'build-bot')?.avatar.src,
     pngToDataUrl(pngs.e, 64)
   )
   assert.equal(
-    sizeChanged.find((record) => record.folder === 'cebraspe')?.avatar.src,
+    sizeChanged.find((record) => record.folder === 'crawler-bot')?.avatar.src,
     pngToDataUrl(pngs.c, 64)
   )
 
   metadata = [
     metadataEntry({
-      folder: 'custos-3d',
+      folder: 'build-bot',
       id: PROD_ID,
-      name: 'Producao-3D',
+      name: 'Build Bot',
       avatarRevision: 2,
       mtimeMs: 101,
       size: 11
     }),
     metadataEntry({
-      folder: 'cebraspe',
+      folder: 'crawler-bot',
       id: CEB_ID,
-      name: 'Cebraspe',
+      name: 'Crawler Bot',
       avatarRevision: 2,
       mtimeMs: 200,
       size: 20
     })
   ]
-  avatarByFolder = { 'custos-3d': pngs.f }
+  avatarByFolder = { 'build-bot': pngs.f }
   const secondRevision = await loadRemoteBotRecords(target, { ...options, force: true })
   assert.equal(calls.length, 10)
-  assert.deepEqual(avatarRequests[4], ['custos-3d'])
+  assert.deepEqual(avatarRequests[4], ['build-bot'])
   assert.equal(
-    secondRevision.find((record) => record.folder === 'custos-3d')?.avatar.src,
+    secondRevision.find((record) => record.folder === 'build-bot')?.avatar.src,
     pngToDataUrl(pngs.f, 64)
   )
   assert.equal(
-    secondRevision.find((record) => record.folder === 'cebraspe')?.avatar.src,
+    secondRevision.find((record) => record.folder === 'crawler-bot')?.avatar.src,
     pngToDataUrl(pngs.c, 64)
   )
 
@@ -402,11 +402,11 @@ test('cache-busting incremental só baixa avatar.png quando mtimeMs/size/avatarR
   assert.equal(calls.length, 11)
   assert.equal(avatarRequests.length, 5)
   assert.equal(
-    unchanged.find((record) => record.folder === 'custos-3d')?.avatar.src,
+    unchanged.find((record) => record.folder === 'build-bot')?.avatar.src,
     pngToDataUrl(pngs.f, 64)
   )
   assert.equal(
-    unchanged.find((record) => record.folder === 'cebraspe')?.avatar.src,
+    unchanged.find((record) => record.folder === 'crawler-bot')?.avatar.src,
     pngToDataUrl(pngs.c, 64)
   )
 })
@@ -418,9 +418,9 @@ test('falha/timeout do SSH preserva último cache válido ou devolve [] sem lan�
   const expectedDataUrl = pngToDataUrl(png, 64)
   const metadata = [
     metadataEntry({
-      folder: 'custos-3d',
+      folder: 'build-bot',
       id: PROD_ID,
-      name: 'Producao-3D',
+      name: 'Build Bot',
       avatarRevision: 1,
       mtimeMs: 300,
       size: 30
@@ -476,7 +476,7 @@ test('win32 usa ssh.exe explícito e alvo local/vazio não spawna SSH', async ()
   )
   assert.equal(calls.length, 0)
 
-  await loadRemoteBotRecords('homelab-backend-tailscale', {
+  await loadRemoteBotRecords('paired-env', {
     execFile: exec,
     platform: 'win32',
     now: () => 1
@@ -489,7 +489,7 @@ test('win32 usa ssh.exe explícito e alvo local/vazio não spawna SSH', async ()
     'BatchMode=yes',
     '-o',
     'ConnectTimeout=4',
-    'homelab-backend-tailscale'
+    'paired-env'
   ])
   assert.equal(call.options.timeout, REMOTE_SSH_TIMEOUT_MS)
   assert.equal(call.options.shell, false)

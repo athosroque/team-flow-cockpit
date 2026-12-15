@@ -6,17 +6,20 @@ import {
   agentIconFor,
   fullRoleLabelFor,
   modelLabelFor,
-  modelStatusFor,
-  roleLabelFor
+  modelStatusFor
 } from './bot-fs-reader'
+import { applyOverlayToBotRecord, overlayLookup } from './local-overlay'
 import {
   classifyWorkerAttention,
+  cleanDecorativeTitle,
   engineLabel,
   formatPrLabel,
   formatUtcTimesToBrasilia,
   hostKindOf,
   humanizeFailureReason,
   inferPrNumber,
+  isValidTimestampMs,
+  itemCompositeKey,
   prStateLabel,
   stageLongLabel,
   stageShortLabel,
@@ -28,7 +31,6 @@ import {
 import { extractOrcaSessionIds, normalizeOrcaSessionId } from './orca-session'
 import type {
   AgentEngine,
-  AvatarSource,
   BotLiveState,
   BotMeta,
   BotNode,
@@ -39,6 +41,7 @@ import type {
   FlowEdge,
   FlowStage,
   FlowSummary,
+  LocalOverlay,
   HostKind,
   ItemTimelineNode,
   RawBotChat,
@@ -62,6 +65,7 @@ export {
   ATTENTION_LABEL,
   ageBand,
   classifyWorkerAttention,
+  cleanDecorativeTitle,
   engineLabel,
   formatAgeCompact,
   formatBrasiliaDateTime,
@@ -71,7 +75,9 @@ export {
   hostLabelOf,
   humanizeFailureReason,
   isRedundantNextStep,
+  itemCompositeKey,
   isStaleOutput,
+  isValidTimestampMs,
   lastWorkspaceWorkerIndices,
   normalizeComparableText,
   planTimelineRows,
@@ -95,7 +101,19 @@ export type {
   WorkerAttentionSignal
 } from './view-helpers'
 
-const FALLBACK_AVATAR: AvatarSource = { kind: 'fallback', src: null }
+/** Teto individual de textos "full*"/prompts/notes no builder (antes do budget global por push). */
+export const MAX_FULL_FIELD_CHARS = 4_000
+
+function clampText(value: string, max = MAX_FULL_FIELD_CHARS): string {
+  if (!Number.isFinite(max)) return value
+  if (max <= 0) return ''
+  if (value.length <= max) return value
+  return `${value.slice(0, Math.max(0, max - 1))}…`
+}
+
+function validTimestamp(value: number | null | undefined): number | undefined {
+  return isValidTimestampMs(value) ? value : undefined
+}
 
 interface BotDataIdentity {
   id?: string
@@ -291,20 +309,64 @@ function issueLink(item: RawItem): string | undefined {
   return undefined
 }
 
-/** Estágio no fluxo, derivado do assignee, dos links e do título. */
-export function deriveStage(item: RawItem, status: TaskStatus): FlowStage {
-  if (status === 'needs-you') return 'human-gate'
-  const assignee = (item.assignee?.name ?? '').toLowerCase()
-  const owner = (item.owner?.name ?? '').toLowerCase()
-  const title = (item.title ?? '').toLowerCase()
+const FLOW_STAGES = new Set<FlowStage>([
+  'spec',
+  'autor',
+  'review-local',
+  'auditor',
+  'integration',
+  'release',
+  'human-gate'
+])
 
-  if (assignee.includes('auditor-3d')) return 'auditor'
-  if (assignee.includes('repo-xeon')) return 'repo-xeon'
-  if (assignee.includes('team lead-3d') || owner.includes('team lead-3d')) {
-    const releaseHint = /\b(release|deploy|publica|rebuild|smoke|merge)\b/.test(title)
-    return releaseHint && Boolean(prLink(item)) ? 'release' : 'spec'
+/** Normaliza uma chave de estágio do overlay local; valores inválidos são ignorados. */
+export function normalizeFlowStage(value: string | undefined | null): FlowStage | undefined {
+  const clean = (value ?? '').trim().toLowerCase()
+  return FLOW_STAGES.has(clean as FlowStage) ? (clean as FlowStage) : undefined
+}
+
+export interface DeriveStageOptions {
+  /** Mapa opcional `bot/pasta/nome -> estágio` vindo do overlay local. */
+  botStages?: Record<string, string>
+  /** Resolve estágio pelo bot informado no item (assignee/owner). */
+  botStageLookup?: (candidate: { name?: string | null; botId?: string | null }) => FlowStage | undefined
+}
+
+/** Estágio genérico no fluxo: overlay local -> heurísticas por PR/título/link. */
+export function deriveStage(
+  item: RawItem,
+  status: TaskStatus,
+  options: DeriveStageOptions = {}
+): FlowStage {
+  if (status === 'needs-you') return 'human-gate'
+  const assignee = item.assignee ?? {}
+  const owner = item.owner ?? {}
+  const overrideCandidates: Array<{ name?: string | null; botId?: string | null }> = [
+    { name: assignee.name, botId: assignee.botId },
+    { name: owner.name, botId: owner.botId }
+  ]
+  for (const candidate of overrideCandidates) {
+    const direct = normalizeFlowStage(
+      overlayLookup(options.botStages, [candidate.name, candidate.botId])
+    )
+    if (direct) return direct
+    const resolved = options.botStageLookup?.(candidate)
+    if (resolved) return resolved
   }
-  if (prLink(item)) return 'auditor'
+
+  const title = (item.title ?? '').toLowerCase()
+  const doneMeans = (item.doneMeans ?? '').toLowerCase()
+  const text = `${title} ${doneMeans}`
+  const hasPr = Boolean(prLink(item))
+  if (/\b(release|deploy|publica[cç][aã]o|publicar|rebuild|smoke|lideran[cç]a|leadership)\b/.test(text) && hasPr) {
+    return 'release'
+  }
+  if (/\b(merge|integr(?:a[cç][aã]o|ar|ate)|rebase|sync)\b/.test(text)) {
+    return 'integration'
+  }
+  if (hasPr) return 'auditor'
+  if (/\b(revis[aã]o|review|auditoria|auditar|audit\w*|veredito)\b/.test(title)) return 'auditor'
+  if (/\b(spec|plano|design|proposta)\b/.test(title)) return 'spec'
   return 'autor'
 }
 
@@ -315,6 +377,8 @@ export function deriveStatus(item: RawItem, ctx: ItemContext): TaskStatus {
   if (raw === 'waiting') return 'waiting'
   if (raw === 'done' || raw === 'cancelled') return 'done'
   if (raw === 'planned') return 'planned'
+  if (raw === 'blocked') return 'blocked'
+  if (raw === 'reviewing') return 'reviewing'
 
   const links = (item.links ?? []).filter((link) => link.kind === 'dispatch')
   const active = links.find((link) => link.ref && ctx.activeDispatches.has(link.ref))
@@ -330,7 +394,7 @@ const STAGE_BASE: Record<FlowStage, number> = {
   autor: 35,
   'review-local': 50,
   auditor: 65,
-  'repo-xeon': 80,
+  integration: 80,
   release: 92,
   'human-gate': 60
 }
@@ -380,8 +444,8 @@ export function deriveNextStep(
     case 'needs-you': {
       const question = extractQuestionText(item.question)
       return question
-        ? `Aguardando decisão do Athos: ${short(question, maxLength)}`
-        : 'Aguardando decisão do Athos'
+        ? `Aguardando sua decisão: ${short(question, maxLength)}`
+        : 'Aguardando sua decisão'
     }
     case 'waiting': {
       const waitText = cleanText(item.wait?.text)
@@ -408,7 +472,7 @@ export function deriveNextStep(
           return /^aguardando\b/i.test(wait) ? wait : `Aguardando ${wait}`
         }
         const question = extractQuestionText(item.question)
-        if (question) return `Aguardando decisão do Athos: ${short(question, maxLength)}`
+        if (question) return `Aguardando sua decisão: ${short(question, maxLength)}`
         if (itemHasPrReference(item)) return `${workerWithTool} · abrir PR / aguardar CI`
         const owner = (context?.ownerBotName ?? '').trim()
         if (owner) return `${workerWithTool} · aguardando revisão do ${owner}`
@@ -432,8 +496,17 @@ function currentToolForDispatch(input: BuildInput, dispatchId?: string): string 
   return tool ? short(tool, 40) : undefined
 }
 
-const ATHOS_REQUEST_PATTERN =
-  /\b(?:pedido|solicitad[oa]|solicita[cç][aã]o|requisi[cç][aã]o|request)\s+(?:(?:feito|enviado)\s+)?(?:pelo\s+|pela\s+|do\s+|da\s+|de\s+|por\s+)?athos\b|\bathos\s+(?:pediu|solicitou|requested)\b/i
+const REQUEST_PATTERN_SOURCE =
+  '(?:pedido|solicitad[oa]|solicita[cç][aã]o|requisi[cç][aã]o|request)\\s+(?:(?:feito|enviado)\\s+)?(?:pelo\\s+|pela\\s+|do\\s+|da\\s+|de\\s+|por\\s+)?'
+const DIRECT_REQUEST_PATTERN = /\bpedido\s+direto\b|\brequest\s+direct\b/i
+
+function ownerRequestPattern(ownerName: string): RegExp {
+  const escaped = escapeRegExp(ownerName)
+  return new RegExp(
+    `\\b${REQUEST_PATTERN_SOURCE}${escaped}\\b|\\b${escaped}\\s+(?:pediu|solicitou|requested)\\b`,
+    'i'
+  )
+}
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -543,6 +616,7 @@ function captureViaName(source: string): string | undefined {
 
 export interface ItemOrigin {
   requester?: string
+  direct?: boolean
   via?: string
   label?: string
 }
@@ -551,7 +625,8 @@ export interface ItemOrigin {
 export function deriveItemOrigin(
   raw: RawItem,
   ownerBotName: string,
-  knownBotNames: readonly string[] = []
+  knownBotNames: readonly string[] = [],
+  options: { ownerName?: string } = {}
 ): ItemOrigin {
   const handoffText = (raw.links ?? [])
     .filter(
@@ -569,7 +644,12 @@ export function deriveItemOrigin(
   const combinedText = sources.join(' ')
   const names = [...new Set([...knownBotNames, ownerBotName].map((name) => name.trim()).filter(Boolean))]
 
-  const requester = ATHOS_REQUEST_PATTERN.test(combinedText) ? 'Athos' : undefined
+  const configuredOwner = options.ownerName?.trim()
+  const requester =
+    configuredOwner && ownerRequestPattern(configuredOwner).test(combinedText)
+      ? configuredOwner
+      : undefined
+  const direct = !requester && DIRECT_REQUEST_PATTERN.test(combinedText)
   let via: string | undefined
   for (const source of sources) {
     const matched =
@@ -589,20 +669,25 @@ export function deriveItemOrigin(
     }
   }
   if (!via && handoffText) via = firstKnownName(handoffText, names)
-  if (!via && !requester && ownerBotName.trim()) via = ownerBotName.trim()
+  if (!via && !requester && !direct && ownerBotName.trim()) via = ownerBotName.trim()
 
   const cleanRequester = requester?.trim() || undefined
   const cleanVia = via?.trim() || undefined
   const label =
     cleanRequester && cleanVia
-      ? `Pedido do ${cleanRequester} via ${cleanVia}`
+      ? `Pedido de ${cleanRequester} via ${cleanVia}`
       : cleanRequester
-        ? `Pedido do ${cleanRequester}`
-        : cleanVia
-          ? `Via ${cleanVia}`
-          : undefined
+        ? `Pedido de ${cleanRequester}`
+        : direct && cleanVia
+          ? `Pedido direto via ${cleanVia}`
+          : direct
+            ? 'Pedido direto'
+            : cleanVia
+              ? `Via ${cleanVia}`
+              : undefined
   return {
     ...(cleanRequester ? { requester: cleanRequester } : {}),
+    ...(direct ? { direct: true } : {}),
     ...(cleanVia ? { via: cleanVia } : {}),
     ...(label ? { label } : {})
   }
@@ -729,9 +814,18 @@ function workerState(raw: RawWorker, show: { requiresAction?: boolean } | undefi
   return 'waiting'
 }
 
+const ACTIVE_WORKER_STATES = new Set([
+  'ready',
+  'working',
+  'running',
+  'waiting',
+  'permission',
+  'active'
+])
+
 export function isActiveWorker(raw: RawWorker): boolean {
-  const state = (raw.state ?? '').toLowerCase()
-  return state === 'ready' || state === 'working' || state === 'running'
+  const state = (raw.state ?? '').trim().toLowerCase()
+  return ACTIVE_WORKER_STATES.has(state)
 }
 
 /** Host já resolvido para exibição: rótulo genérico, tipo e nome real do ambiente. */
@@ -744,7 +838,7 @@ export interface HostDisplay {
 /**
  * Resolve o rótulo genérico `Local` / `SSH` a partir dos campos crus do CLI.
  * `Local` = runtime onde o Orca Desktop roda; `SSH` = host remoto pareado.
- * O nome real do ambiente (ex.: `homelab-backend-tailscale`) fica em `hostDetail`.
+ * O nome real do ambiente (ex.: `paired-workstation`) fica em `hostDetail`.
  */
 export function resolveHostDisplay(raw: {
   host?: string | null
@@ -755,24 +849,19 @@ export function resolveHostDisplay(raw: {
   const explicitLabel = (raw.hostLabel ?? '').trim()
   const host = (raw.host ?? '').trim()
   const hostId = (raw.hostId ?? '').trim()
-  const labelValue = explicitLabel.toLowerCase()
-  const hostValue = host.toLowerCase()
   const idValue = hostId.toLowerCase()
-  const kind: HostKind =
-    labelValue === 'local'
-      ? 'local'
-      : labelValue === 'ssh' ||
-          labelValue === 'xeon' ||
-          labelValue === 'notebook' ||
-          (idValue !== '' && idValue !== 'local') ||
-          (hostValue !== '' && hostValue !== 'local' && hostValue !== 'xeon')
-        ? 'ssh'
-        : 'local'
+  // `hostId` canônico é a fonte mais forte; sem ele, qualquer sinal remoto em rótulo/host
+  // vence o default local (elimina contradições entre label legado e host bruto).
+  const kind: HostKind = hostId
+    ? hostKindOf(undefined, hostId)
+    : hostKindOf(undefined, explicitLabel) === 'ssh' || hostKindOf(undefined, host) === 'ssh'
+      ? 'ssh'
+      : 'local'
   const candidates = [
     (raw.hostDetail ?? '').trim(),
-    explicitLabel,
     idValue.startsWith('runtime:') ? hostId.slice('runtime:'.length).trim() : '',
-    hostId.startsWith('ssh:') ? hostId.slice('ssh:'.length).trim() : '',
+    idValue.startsWith('ssh:') ? hostId.slice('ssh:'.length).trim() : '',
+    explicitLabel,
     host
   ]
   const detail = candidates.find((value) => {
@@ -831,13 +920,28 @@ function findWorktree(worktrees: RawWorktree[], workspace: string | null | undef
   )
 }
 
+const ACTIVE_WORKTREE_AGENT_STATES = new Set([
+  'working',
+  'permission',
+  'waiting',
+  'active',
+  'running',
+  'busy'
+])
+
+function isActiveWorktreeAgentState(state: string | null | undefined): boolean {
+  return ACTIVE_WORKTREE_AGENT_STATES.has((state ?? '').trim().toLowerCase())
+}
+
 function isWorktreeLive(tree: RawWorktree): boolean {
-  const status = (tree.status ?? '').toLowerCase()
+  const status = (tree.status ?? '').trim().toLowerCase()
   const agents = tree.agents ?? []
   if (agents.length > 0) {
-    // Com agentes listados, só um `working` mantém a sessão viva: um agente `done`/ocioso
-    // não pode reaparecer como `● Sessão · Executando`.
-    return agents.some((agent) => (agent.state ?? '').toLowerCase() === 'working')
+    // Com agentes listados, `working`/`permission`/ativos mantêm a sessão viva; um agente
+    // `done`/ocioso não pode reaparecer como `● Sessão · Executando` (salvo status permission).
+    return (
+      agents.some((agent) => isActiveWorktreeAgentState(agent.state)) || status === 'permission'
+    )
   }
   return status === 'working' || status === 'permission'
 }
@@ -847,14 +951,16 @@ function agentActivityAt(agent: RawWorktreeAgent): number {
 }
 
 /**
- * Agente do worktree que representa a execução atual: o que está `working` ou, sem ele,
- * o mais recente por atividade (nunca priorizando um `interrupted` antigo).
+ * Agente do worktree que representa a execução atual: o que está `working`/`permission`
+ * ou, sem ele, o mais recente por atividade (nunca priorizando um `interrupted` antigo).
  */
 function pickWorktreeAgent(
   agents: RawWorktreeAgent[] | undefined
 ): RawWorktreeAgent | undefined {
   const list = agents ?? []
-  const working = list.find((agent) => (agent.state ?? '').toLowerCase() === 'working')
+  const working =
+    list.find((agent) => (agent.state ?? '').toLowerCase() === 'working') ??
+    list.find((agent) => (agent.state ?? '').toLowerCase() === 'permission')
   if (working) return working
   return list.reduce<RawWorktreeAgent | undefined>(
     (latest, agent) => (latest == null || agentActivityAt(agent) >= agentActivityAt(latest) ? agent : latest),
@@ -865,7 +971,18 @@ function pickWorktreeAgent(
 function worktreeMatchesBot(tree: RawWorktree, bot: BotNode): boolean {
   const treeBot = (tree.bot ?? '').trim().toLowerCase()
   if (!treeBot) return false
-  return treeBot === bot.name.toLowerCase() || treeBot === bot.folder.toLowerCase()
+  return (
+    treeBot === bot.id.trim().toLowerCase() ||
+    treeBot === bot.name.trim().toLowerCase() ||
+    treeBot === bot.folder.trim().toLowerCase()
+  )
+}
+
+function isHomeWorktree(tree: RawWorktree): boolean {
+  if (tree.botHome === true) return true
+  const id = (tree.worktreeId ?? '').trim()
+  const pathPart = id.includes('::') ? id.slice(id.indexOf('::') + 2) : id
+  return /[\\/]\.orca[\\/]bots[\\/]/i.test(pathPart)
 }
 
 function liveWorktreeFor(bot: BotNode, worktrees: RawWorktree[]): RawWorktree | undefined {
@@ -876,12 +993,50 @@ function liveWorktreeFor(bot: BotNode, worktrees: RawWorktree[]): RawWorktree | 
   )
 }
 
+/** Worktree vivo para a sessão Home: prefere o worktree Home quando houver. */
+function liveSessionWorktreeFor(
+  bot: BotNode,
+  worktrees: RawWorktree[]
+): RawWorktree | undefined {
+  const live = worktrees.filter((tree) => isWorktreeLive(tree) && worktreeMatchesBot(tree, bot))
+  if (live.length === 0) return undefined
+  const home = live.filter(isHomeWorktree)
+  const pool = home.length > 0 ? home : live
+  return pool.reduce((latest, tree) =>
+    (tree.lastActivityAt ?? 0) >= (latest.lastActivityAt ?? 0) ? tree : latest
+  )
+}
+
 function latestOpenChat(chats: RawBotChat[]): RawBotChat | undefined {
   const open = chats.filter((chat) => !chat.closed)
-  const pool = open.length > 0 ? open : chats
-  if (pool.length === 0) return undefined
-  return pool.reduce((latest, chat) =>
+  if (open.length === 0) return undefined
+  return open.reduce((latest, chat) =>
     (chat.lastActivityAt ?? 0) >= (latest.lastActivityAt ?? 0) ? chat : latest
+  )
+}
+
+/**
+ * Chat da sessão em execução: prioriza o chat aberto cujo id de sessão corresponde ao
+ * `orcaSessionId` do agente do worktree; sem correspondência, cai no chat aberto mais recente.
+ */
+function chatForWorktreeAgent(
+  chats: RawBotChat[],
+  workingAgent: RawWorktreeAgent | undefined
+): RawBotChat | undefined {
+  const latest = latestOpenChat(chats)
+  if (!workingAgent) return latest
+  const agentSessionIds = new Set(
+    sessionIdsFromFields(workingAgent as unknown as Record<string, unknown>)
+  )
+  if (agentSessionIds.size === 0) return latest
+  const matching = chats.filter(
+    (chat) =>
+      !chat.closed &&
+      sessionIdsFromChat(chat).some((sessionId) => agentSessionIds.has(sessionId))
+  )
+  if (matching.length === 0) return latest
+  return matching.reduce((latestMatch, chat) =>
+    (chat.lastActivityAt ?? 0) >= (latestMatch.lastActivityAt ?? 0) ? chat : latestMatch
   )
 }
 
@@ -943,31 +1098,30 @@ function buildLiveSessions(
 ): Map<string, WorkerExecution[]> {
   const byBot = new Map<string, WorkerExecution[]>()
   for (const bot of botNodes) {
-    const tree = liveWorktreeFor(bot, input.worktrees)
+    const tree = liveSessionWorktreeFor(bot, input.worktrees)
     if (!tree) continue
-    if ((workersByParent.get(bot.id) ?? []).length > 0) continue
+    const homeTree = isHomeWorktree(tree)
+    const activeWorkersForBot = workersByParent.get(bot.id) ?? []
+    const treeSharedWithWorker = activeWorkersForBot.some(
+      (worker) =>
+        worker.kind !== 'session' &&
+        worker.workspaceId &&
+        workspaceMatchesWorktree(worker.workspaceId, tree.worktreeId)
+    )
+    const distinctHome = homeTree && !treeSharedWithWorker
+    if (activeWorkersForBot.length > 0 && !distinctHome) continue
     const alreadyInFlow = items.some(
       (item) =>
         item.ownerBotId === bot.id &&
         (item.status === 'in-progress' || item.status === 'reviewing')
     )
-    if (alreadyInFlow) continue
+    if (alreadyInFlow && !distinctHome) continue
 
     const chats = lookupBotData(input.botChats, bot) ?? []
-    const chat = latestOpenChat(chats)
     const workingAgent = pickWorktreeAgent(tree.agents)
+    const chat = chatForWorktreeAgent(chats, workingAgent)
     const agentSource = sessionAgentSource(input, tree, workingAgent, bot.agent)
     const agent = agentEngine(agentSource ?? undefined)
-    // Sessão Home sem modelo explícito usa o `"model"` global do OpenCode (inclusive quando
-    // não-padrão); sem config global permanece `unspecified` e a UI mostra fallback neutro.
-    let modelSource = agentSource
-    if (agent === 'opencode' && modelStatusFor(modelSource) === 'unspecified') {
-      const globalModel = (input.opencodeGlobalModel ?? '').trim()
-      if (globalModel) modelSource = globalModel
-    }
-    const title = chat?.title?.trim() || `${bot.name} · Home`
-    const promptRaw = (workingAgent?.prompt?.trim() || chat?.lastAsked?.trim() || '').trim()
-    const attention = attentionFor(tree, workingAgent, undefined)
     const botFallbackLabel =
       bot.hostKind === 'ssh' ? 'SSH' : bot.hostKind === 'local' ? 'Local' : undefined
     const hostDisplay = resolveHostDisplay({
@@ -975,6 +1129,22 @@ function buildLiveSessions(
       hostLabel: tree.hostLabel ?? botFallbackLabel,
       hostDetail: tree.hostDetail ?? bot.hostDetail
     })
+    // Sessão Home sem modelo explícito usa o `"model"` global do OpenCode local (inclusive
+    // quando não-padrão); sessões de host remoto/SSH nunca herdam config local do Windows.
+    let modelSource = agentSource
+    if (
+      agent === 'opencode' &&
+      hostDisplay.hostKind === 'local' &&
+      modelStatusFor(modelSource) === 'unspecified'
+    ) {
+      const globalModel = (input.opencodeGlobalModel ?? '').trim()
+      if (globalModel) modelSource = globalModel
+    }
+    const title = chat?.title?.trim() || `${bot.name} · Home`
+    const promptRaw = clampText(
+      (workingAgent?.prompt?.trim() || chat?.lastAsked?.trim() || '').trim()
+    )
+    const attention = attentionFor(tree, workingAgent, undefined)
     const resolvedHostId =
       tree.hostId?.trim() ||
       (bot.hostKind === hostDisplay.hostKind ? bot.hostId?.trim() : undefined)
@@ -990,7 +1160,6 @@ function buildLiveSessions(
       taskId: '',
       parentBotId: bot.id,
       parentBotName: bot.name,
-      parentBotAvatar: bot.avatar ?? FALLBACK_AVATAR,
       agent,
       agentIconSrc: agentIconFor(agentSource),
       modelLabel: modelLabelFor(modelSource),
@@ -1002,7 +1171,12 @@ function buildLiveSessions(
       workspaceLabel:
         tree.displayName?.trim() || tree.branch?.trim() || chat?.title?.trim() || 'Home',
       state: attention.permissionBlocked ? 'waiting' : 'working',
-      startedAtMs: chat?.lastActivityAt ?? tree.lastActivityAt ?? 0,
+      startedAtMs:
+        validTimestamp(workingAgent?.stateStartedAt) ??
+        validTimestamp(workingAgent?.startedAt) ??
+        validTimestamp(chat?.lastActivityAt) ??
+        validTimestamp(tree.lastActivityAt) ??
+        0,
       kind: 'session',
       ...executionRichness(workingAgent, tree, 'session', chat?.lastActivityAt),
       ...attention,
@@ -1010,7 +1184,7 @@ function buildLiveSessions(
       ...(attentionSignal.summary ? { failureSummary: attentionSignal.summary } : {}),
       ...(chat?.id ? { chatId: chat.id } : {}),
       title: short(title, 200),
-      fullTitle: title,
+      fullTitle: clampText(title),
       ...(promptRaw ? { prompt: short(promptRaw, 200), fullPrompt: promptRaw } : {}),
       workspaceId: tree.worktreeId,
       ...(tree.branch?.trim() ? { worktreeBranch: tree.branch.trim() } : {}),
@@ -1037,13 +1211,15 @@ function childrenFor(agent: RawWorktreeAgent | undefined): WorkerChild[] | undef
     return {
       id: `${child.agentType ?? 'child'}-${child.startedAt ?? index}-${index}`,
       name: short(rawName, 80),
-      fullName: rawName,
+      fullName: clampText(rawName),
       agent: child.agentType ?? 'other',
       state: child.state ?? 'working',
       ...(child.toolName ? { toolName: child.toolName } : {}),
       ...(child.toolInput ? { toolInput: short(child.toolInput, 120) } : {}),
-      ...(fullTool ? { fullToolText: fullTool } : {}),
-      ...(child.startedAt != null ? { startedAtMs: child.startedAt } : {})
+      ...(fullTool ? { fullToolText: clampText(fullTool) } : {}),
+      ...(child.startedAt != null && isValidTimestampMs(child.startedAt)
+        ? { startedAtMs: child.startedAt }
+        : {})
     }
   })
 }
@@ -1093,10 +1269,10 @@ function executionRichness(
   if (agent?.toolName) result.toolName = agent.toolName.trim()
   if (agent?.toolInput) result.toolInput = short(agent.toolInput, 120)
   const fullTool = fullToolTextOf(agent?.toolName, agent?.toolInput)
-  if (fullTool) result.fullToolText = fullTool
+  if (fullTool) result.fullToolText = clampText(fullTool)
   if (agent?.lastAssistantMessage) {
     result.lastMessage = short(agent.lastAssistantMessage, 160)
-    result.fullLastMessage = agent.lastAssistantMessage
+    result.fullLastMessage = clampText(agent.lastAssistantMessage)
   }
   const stateStarted = agent?.stateStartedAt ?? agent?.startedAt
   if (stateStarted != null) result.stateStartedAtMs = stateStarted
@@ -1115,19 +1291,59 @@ function executionRichness(
 interface DispatchItemContext {
   itemNumber: number
   itemTitle: string
+  itemKey: string
   link?: RawItemLink
+}
+
+function itemHostScopeKey(identity: {
+  id?: string
+  hostKind?: HostKind
+  hostId?: string | null
+}): string {
+  const hostId = (identity.hostId ?? '').trim().toLowerCase()
+  if (hostId) return hostId
+  if (identity.hostKind) return identity.hostKind
+  return `bot:${(identity.id ?? 'unknown').trim().toLowerCase()}`
+}
+
+function bucketScopeKey(input: BuildInput, bucketKey: string): string {
+  const lowered = bucketKey.trim().toLowerCase()
+  const colon = lowered.indexOf(':')
+  if (colon > 0) {
+    const prefix = lowered.slice(0, colon)
+    if (prefix === 'local') return 'local'
+    if (prefix === 'remote' || prefix === 'ssh') return 'remote'
+  }
+  const record = input.bots.find(
+    (candidate) =>
+      candidate.id.trim().toLowerCase() === lowered ||
+      candidate.name.trim().toLowerCase() === lowered ||
+      candidate.folder.trim().toLowerCase() === lowered
+  )
+  if (record) {
+    const meta = input.botMeta.find((candidate) => candidate.id === record.id)
+    return itemHostScopeKey({ id: record.id, hostKind: meta?.hostKind, hostId: meta?.hostId })
+  }
+  return lowered
 }
 
 function dispatchItemContexts(input: BuildInput): Map<string, DispatchItemContext> {
   const byDispatch = new Map<string, DispatchItemContext>()
-  for (const rawItems of Object.values(input.itemsByBotName)) {
-    for (const rawItem of rawItems) {
+  const seenItemKeys = new Set<string>()
+  for (const [bucketKey, rawItems] of Object.entries(input.itemsByBotName ?? {})) {
+    const scopeKey = bucketScopeKey(input, bucketKey)
+    const bucketId = bucketKey.trim().toLowerCase()
+    for (const rawItem of rawItems ?? []) {
+      const itemKey = `${scopeKey}\u0000${bucketId}\u0000${rawItem.number}`
+      if (seenItemKeys.has(itemKey)) continue
+      seenItemKeys.add(itemKey)
       for (const link of rawItem.links ?? []) {
         if (link.kind !== 'dispatch' || !link.ref) continue
         if (byDispatch.has(link.ref)) continue
         byDispatch.set(link.ref, {
           itemNumber: rawItem.number,
           itemTitle: rawItem.title,
+          itemKey,
           link
         })
       }
@@ -1167,23 +1383,52 @@ function buildWorkerExecutions(
   itemsByBotId: Map<string, TaskFlowItem[]>
 ): Map<string, WorkerExecution[]> {
   const byParent = new Map<string, WorkerExecution[]>()
-  const byName = new Map(botNodes.map((bot) => [bot.name.toLowerCase(), bot]))
   const dispatchItems = dispatchItemContexts(input)
+
+  const byId = new Map(botNodes.map((bot) => [bot.id, bot]))
 
   for (const raw of input.workers) {
     if (!isActiveWorker(raw)) continue
     const worktree = findWorktree(input.worktrees, raw.workspace)
-    let parent = worktree?.bot ? byName.get(worktree.bot.toLowerCase()) : undefined
+    let parent = worktree ? botForWorktree(worktree, botNodes) : undefined
 
-    if (!parent && worktree?.botHome) {
-      parent = botNodes.find((bot) => bot.folder === worktree.bot?.toLowerCase())
+    if (!parent && worktree?.bot) {
+      const botKey = worktree.bot.trim().toLowerCase()
+      parent = botNodes.find(
+        (bot) =>
+          bot.id.trim().toLowerCase() === botKey ||
+          bot.name.trim().toLowerCase() === botKey ||
+          bot.folder.trim().toLowerCase() === botKey
+      )
     }
     if (!parent) {
       const dispatchId = raw.dispatchId
       const owner = [...itemsByBotId.entries()].find(([, items]) =>
         items.some((item) => item.linkedDispatches.includes(dispatchId))
       )
-      if (owner) parent = botNodes.find((candidate) => candidate.id === owner[0])
+      if (owner) parent = byId.get(owner[0])
+    }
+    if (!parent) {
+      const dispatchId = raw.dispatchId
+      for (const [bucketKey, rawItems] of Object.entries(input.itemsByBotName ?? {})) {
+        const linkedItem = (rawItems ?? []).find((candidate) =>
+          (candidate.links ?? []).some(
+            (link) => link.kind === 'dispatch' && link.ref === dispatchId
+          )
+        )
+        if (!linkedItem) continue
+        const ownerId = linkedItem.owner?.botId?.trim()
+        const ownerName = linkedItem.owner?.name?.trim().toLowerCase()
+        const assigneeId = linkedItem.assignee?.botId?.trim()
+        parent =
+          (ownerId ? byId.get(ownerId) : undefined) ??
+          (assigneeId ? byId.get(assigneeId) : undefined) ??
+          (ownerName
+            ? botNodes.find((bot) => bot.name.trim().toLowerCase() === ownerName)
+            : undefined) ??
+          botForChatsKey(bucketKey, botNodes)
+        if (parent) break
+      }
     }
     if (!parent) continue
 
@@ -1200,7 +1445,11 @@ function buildWorkerExecutions(
     )
     const agent: AgentEngine = agentEngine(agentSource ?? undefined)
     const startedAtMs = raw.startedAt || link?.startedAt || worktreeAgent?.startedAt || 0
-    const taskTitle = link?.title?.trim() || worktreeAgent?.taskTitle?.trim() || undefined
+    const rawTaskTitle = link?.title?.trim() || worktreeAgent?.taskTitle?.trim() || undefined
+    const taskTitle =
+      cleanDecorativeTitle(rawTaskTitle, itemContext?.itemTitle) ||
+      cleanDecorativeTitle(rawTaskTitle) ||
+      undefined
     const progressRaw =
       show?.progressNote?.trim() ||
       worktreeAgent?.lastAssistantMessage?.trim() ||
@@ -1234,7 +1483,6 @@ function buildWorkerExecutions(
       taskId: raw.taskId,
       parentBotId: parent.id,
       parentBotName: parent.name,
-      parentBotAvatar: parent.avatar ?? FALLBACK_AVATAR,
       agent,
       agentIconSrc: agentSource ? agentIconFor(agentSource) : '',
       modelLabel: agentSource ? modelLabelFor(agentSource) : 'Worker',
@@ -1247,9 +1495,9 @@ function buildWorkerExecutions(
       state: attention.permissionBlocked ? 'waiting' : baseState,
       startedAtMs,
       kind: 'worker',
-      ...(itemContext ? { itemNumber: itemContext.itemNumber, itemTitle: itemContext.itemTitle } : {}),
-      ...(taskTitle ? { title: short(taskTitle, 200), fullTitle: taskTitle } : {}),
-      ...(progressRaw ? { progressHint: short(progressRaw, 200), fullProgressHint: progressRaw } : {}),
+      ...(itemContext ? { itemNumber: itemContext.itemNumber, itemTitle: clampText(itemContext.itemTitle) } : {}),
+      ...(taskTitle ? { title: short(taskTitle, 200), fullTitle: clampText(taskTitle) } : {}),
+      ...(progressRaw ? { progressHint: short(progressRaw, 200), fullProgressHint: clampText(progressRaw) } : {}),
       ...executionRichness(worktreeAgent, worktree, 'worker'),
       ...attention,
       ...(attentionSignal.kind !== 'ok' ? { attentionKind: attentionSignal.kind } : {}),
@@ -1291,8 +1539,9 @@ function liveStateFor(
   if (workers.some(workerHasBlockingAttention)) return 'blocked'
   if (workers.some((worker) => worker.state === 'working')) return 'working'
   if (items.some((item) => item.status === 'reviewing')) return 'reviewing'
-  if (items.some((item) => item.status === 'in-progress')) return 'working'
+  if (workers.some((worker) => worker.state === 'waiting')) return 'waiting'
   if (items.some((item) => item.status === 'waiting')) return 'waiting'
+  // Item `in-progress` sem worker/sessão viva não pinta o bot como "Executando".
   return 'idle'
 }
 
@@ -1309,8 +1558,8 @@ function composeBotNode(
     id: record.id,
     folder: record.folder,
     name: record.name,
-    roleLabel: roleLabelFor(record.folder, meta?.specialty),
-    fullRoleLabel: fullRole,
+    roleLabel: fullRole.length <= 120 ? fullRole : `${fullRole.slice(0, 119)}…`,
+    fullRoleLabel: clampText(fullRole),
     agent: agentEngine(record.agent),
     modelLabel: modelLabelFor(record.agent),
     modelStatus: modelStatusFor(record.agent),
@@ -1329,19 +1578,17 @@ function composeBotNode(
   }
 }
 
-function botIdByFolder(bots: BotNode[], folder: string): string | undefined {
-  return bots.find((bot) => bot.folder === folder)?.id
-}
-
 function buildEdges(bots: BotNode[], items: TaskFlowItem[], workers: WorkerExecution[]): FlowEdge[] {
   const edges = new Map<string, FlowEdge>()
   const add = (edge: FlowEdge) => {
     if (edge.fromBotId === edge.toBotId) return
     edges.set(edge.id, edge)
   }
-  const auditor = botIdByFolder(bots, 'qa-fabrica3d')
-  const repo = botIdByFolder(bots, 'repo-xeon')
-  const release = botIdByFolder(bots, 'fabrica3d')
+  const botByName = (name: string | undefined): BotNode | undefined => {
+    const clean = (name ?? '').trim().toLowerCase()
+    if (!clean) return undefined
+    return bots.find((bot) => bot.name.trim().toLowerCase() === clean)
+  }
   const ownerByDispatch = new Map<string, string>()
   for (const item of items) {
     for (const dispatch of item.linkedDispatches) ownerByDispatch.set(dispatch, item.ownerBotId)
@@ -1363,39 +1610,22 @@ function buildEdges(bots: BotNode[], items: TaskFlowItem[], workers: WorkerExecu
   for (const item of items) {
     if (item.status === 'done' || item.status === 'planned') continue
     const active = item.status === 'in-progress' || item.status === 'reviewing' || item.status === 'needs-you'
-    if (item.currentStage === 'auditor' && auditor) {
-      add({
-        id: `review:${item.number}`,
-        fromBotId: item.ownerBotId,
-        toBotId: auditor,
-        itemNumber: item.number,
-        kind: 'return-review',
-        active,
-        label: 'Envelope 6 Blocos @ head_sha'
-      })
-    }
-    if ((item.currentStage === 'repo-xeon' || item.currentStage === 'release') && auditor && repo) {
-      add({
-        id: `merge:${item.number}`,
-        fromBotId: auditor,
-        toBotId: repo,
-        itemNumber: item.number,
-        kind: 'handoff',
-        active: item.status === 'in-progress' || item.status === 'waiting',
-        label: 'APROVADO (head_sha) → merge --no-ff'
-      })
-    }
-    if (item.currentStage === 'release' && repo && release) {
-      add({
-        id: `release:${item.number}`,
-        fromBotId: repo,
-        toBotId: release,
-        itemNumber: item.number,
-        kind: 'release-trigger',
-        active: item.status === 'in-progress',
-        label: 'rebuild + smoke pós-deploy'
-      })
-    }
+    const assignee = botByName(item.assigneeBotName)
+    if (!assignee || assignee.id === item.ownerBotId) continue
+    const kind = item.currentStage === 'auditor'
+      ? 'return-review'
+      : item.currentStage === 'release'
+        ? 'release-trigger'
+        : 'handoff'
+    add({
+      id: `stage:${itemCompositeKey(item, bots)}:${item.currentStage}`,
+      fromBotId: item.ownerBotId,
+      toBotId: assignee.id,
+      itemNumber: item.number,
+      kind,
+      active,
+      label: stageLongLabel(item.currentStage)
+    })
   }
 
   return [...edges.values()]
@@ -1476,6 +1706,38 @@ function dispatchFailed(link: RawItemLink, state: string): boolean {
   return Boolean(cleanText(link.reason)) && !isSuccessOrActiveState(state)
 }
 
+/**
+ * Estado mais recente entre o worker vivo (`worker-list`) e o vínculo do item:
+ * um link já liquidado (`settledAt`) vence o estado antigo do worker; caso contrário o
+ * estado atual do worker-list vence o snapshot do link; por último cai no worktree.
+ */
+function latestDispatchStateValue(
+  link: RawItemLink,
+  rawWorker: RawWorker | undefined,
+  tree: RawWorktree | undefined
+): string {
+  const linkState = cleanText(link.state)
+  const workerState = cleanText(rawWorker?.state)
+  const treeState = cleanText(tree?.status)
+  if (!linkState && !workerState) return treeState ?? ''
+  if (!linkState) return workerState ?? treeState ?? ''
+  if (!workerState) return linkState
+  if (linkState.toLowerCase() === workerState.toLowerCase()) return workerState
+  const settledAt = validTimestamp(link.settledAt)
+  const linkStartedAt = validTimestamp(link.startedAt)
+  const workerStartedAt = validTimestamp(rawWorker?.startedAt)
+  if (settledAt != null && (workerStartedAt == null || settledAt >= workerStartedAt)) {
+    return linkState
+  }
+  if (linkStartedAt != null && workerStartedAt != null && workerStartedAt > linkStartedAt) {
+    return workerState
+  }
+  if (settledAt != null && workerStartedAt != null && settledAt < workerStartedAt) {
+    return workerState
+  }
+  return workerState
+}
+
 /** Estados de interrupção sem falha de tarefa explícita (`stopped`, `evicted`, `abandoned`). */
 function isInterruptedState(state: string): boolean {
   const value = state.trim().toLowerCase()
@@ -1503,6 +1765,7 @@ export interface TimelineBuildInput {
   workers: readonly RawWorker[]
   worktrees: readonly RawWorktree[]
   workerShows: Record<string, WorkerShowInfo>
+  stageLabels?: Record<string, string>
 }
 
 export interface ItemTimeline {
@@ -1526,6 +1789,7 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
   const links = dispatchLinksChronological(input.item)
   let order = 0
 
+  const createdAt = validTimestamp(input.item.createdAt)
   nodes.push({
     id: `owner:${input.item.number}`,
     kind: 'owner',
@@ -1536,7 +1800,7 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
     badge: 'Spec',
     tone: 'owner',
     agent: input.ownerEngine,
-    ...(input.item.createdAt != null ? { timestampMs: input.item.createdAt } : {})
+    ...(createdAt != null ? { timestampMs: createdAt } : {})
   })
 
   let latestWorkspace: ResolvedWorkspace = {}
@@ -1570,12 +1834,18 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       hostLabel: rawWorker?.hostLabel ?? workspace.hostLabel ?? tree?.hostLabel,
       hostDetail: rawWorker?.hostDetail ?? workspace.hostDetail ?? tree?.hostDetail
     })
-    const stateValue =
-      cleanText(link.state) ?? cleanText(rawWorker?.state) ?? cleanText(tree?.status) ?? ''
+    const stateValue = latestDispatchStateValue(link, rawWorker, tree)
     const stateBadge = workerStateLabel(stateValue)
     const failed = dispatchFailed(link, stateValue)
     const rawTaskTitle = cleanText(link.title) ?? cleanText(link.report?.subject)
-    const taskTitle = rawTaskTitle ? formatUtcTimesToBrasilia(rawTaskTitle, link.startedAt ?? link.settledAt ?? input.item.updatedAt ?? undefined) : undefined
+    const decorativeTaskTitle = cleanDecorativeTitle(rawTaskTitle, input.item.title)
+    const timelineReferenceMs =
+      validTimestamp(link.startedAt) ??
+      validTimestamp(link.settledAt) ??
+      validTimestamp(input.item.updatedAt)
+    const taskTitle = decorativeTaskTitle
+      ? clampText(formatUtcTimesToBrasilia(decorativeTaskTitle, timelineReferenceMs))
+      : undefined
     const attention = classifyWorkerAttention({
       state: stateValue,
       outcome: rawWorker?.outcome,
@@ -1617,16 +1887,16 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       ...(workspace.identityKey ? { worktreeIdentityKey: workspace.identityKey } : {}),
       ...(workspace.hostId ? { hostId: workspace.hostId } : {}),
       dispatchId,
-      ...(link.startedAt != null
-        ? { timestampMs: link.startedAt }
-        : link.settledAt != null
-          ? { timestampMs: link.settledAt }
+      ...(validTimestamp(link.startedAt) != null
+        ? { timestampMs: validTimestamp(link.startedAt) as number }
+        : validTimestamp(link.settledAt) != null
+          ? { timestampMs: validTimestamp(link.settledAt) as number }
           : {})
     })
     if (failed) {
       const failureKind = attention.kind === 'ok' ? 'error' : attention.kind
       const headline = failureHeadline(failureKind, isInterruptedState(stateValue))
-      const rawReason = cleanText(link.reason) ?? ''
+      const rawReason = clampText(cleanText(link.reason) ?? '')
       const technical =
         attention.summary ||
         summarizeReason(rawReason) ||
@@ -1644,14 +1914,17 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
         badge: headline.badge,
         tone: 'failure',
         dispatchId,
-        ...(technical ? { reasonSummary: technical } : {}),
+        ...(technical ? { reasonSummary: clampText(technical) } : {}),
         ...(rawReason ? { reasonRaw: rawReason } : {}),
-        ...(link.settledAt != null ? { timestampMs: link.settledAt } : {})
+        ...(validTimestamp(link.settledAt) != null
+          ? { timestampMs: validTimestamp(link.settledAt) as number }
+          : {})
       })
     }
   }
 
   const pr = extractPrInfo(input.item)
+  const updatedAt = validTimestamp(input.item.updatedAt)
   if (pr?.url || pr?.number != null) {
     nodes.push({
       id: `pr:${input.item.number}`,
@@ -1667,11 +1940,11 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       badge: 'PR ↗',
       tone: 'pr',
       ...(pr.url ? { prUrl: pr.url } : {}),
-      ...(input.item.updatedAt != null ? { timestampMs: input.item.updatedAt } : {})
+      ...(updatedAt != null ? { timestampMs: updatedAt } : {})
     })
   } else if (
     input.stage === 'auditor' ||
-    input.stage === 'repo-xeon' ||
+    input.stage === 'integration' ||
     input.stage === 'release' ||
     input.stage === 'human-gate'
   ) {
@@ -1679,11 +1952,11 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       id: `stage:${input.item.number}`,
       kind: 'stage',
       order: order++,
-      title: stageLongLabel(input.stage),
-      subtitle: input.nextStepLabel,
+      title: stageLongLabel(input.stage, input.stageLabels),
+      subtitle: clampText(input.nextStepLabel),
       badge: stageShortLabel(input.stage),
       tone: 'stage',
-      ...(input.item.updatedAt != null ? { timestampMs: input.item.updatedAt } : {})
+      ...(updatedAt != null ? { timestampMs: updatedAt } : {})
     })
   }
 
@@ -1796,33 +2069,50 @@ function botForChatsKey(key: string, botNodes: BotNode[]): BotNode | undefined {
   })
 }
 
+/** Teto de entradas mantidas em `sessionBots` (LRU por `lastSeenAtMs`). */
+export const MAX_SESSION_BOTS = 200
+/** Idade máxima (ms) de uma sessão reaproveitada de ciclos anteriores. */
+export const SESSION_BOT_TTL_MS = 24 * 60 * 60 * 1000
+
+function sessionBotRef(bot: BotNode, seenAt?: number): BotSessionRef {
+  return {
+    botId: bot.id,
+    botName: bot.name,
+    accentHex: bot.accentHex,
+    ...(seenAt != null && Number.isFinite(seenAt) ? { lastSeenAtMs: seenAt } : {})
+  }
+}
+
 /**
  * Mapa `sessionId -> bot` a partir do que já foi lido no ciclo: agentes do `worktree ps`
  * (`orcaSessionId`/`address`/`terminal` com `orca_session_id:<uuid>`, inclusive múltiplas
  * sessões por bot) e chats do bot já disponíveis em `botChats`, sem novos spawns de CLI.
+ * As fontes atuais sempre vencem o ciclo anterior (mudança de dono atualiza o mapa);
+ * entradas antigas expiram por TTL e o total é limitado por LRU (`MAX_SESSION_BOTS`).
  */
 export function buildSessionBotMap(
   botNodes: readonly BotNode[],
-  input: Pick<BuildInput, 'worktrees' | 'botChats'>
+  input: Pick<BuildInput, 'worktrees' | 'botChats' | 'previousSessionBots'> & { now?: number }
 ): Record<string, BotSessionRef> {
   const bots = [...botNodes]
-  const map: Record<string, BotSessionRef> = {}
-  const add = (sessionId: string, bot: BotNode) => {
-    if (!sessionId || map[sessionId]) return
-    map[sessionId] = {
-      botId: bot.id,
-      botName: bot.name,
-      avatar: bot.avatar ?? FALLBACK_AVATAR,
-      accentHex: bot.accentHex
-    }
+  const now =
+    typeof input.now === 'number' && Number.isFinite(input.now) ? input.now : undefined
+  const current: Record<string, BotSessionRef> = {}
+  const addCurrent = (sessionId: string, bot: BotNode) => {
+    if (!sessionId) return
+    const key = sessionId.toLowerCase()
+    if (current[key]) return
+    current[key] = sessionBotRef(bot, now)
   }
   for (const tree of input.worktrees) {
     const bot = botForWorktree(tree, bots)
     if (!bot) continue
-    for (const id of sessionIdsFromFields(tree as unknown as Record<string, unknown>)) add(id, bot)
+    for (const id of sessionIdsFromFields(tree as unknown as Record<string, unknown>)) {
+      addCurrent(id, bot)
+    }
     for (const agent of tree.agents ?? []) {
       for (const id of sessionIdsFromFields(agent as unknown as Record<string, unknown>)) {
-        add(id, bot)
+        addCurrent(id, bot)
       }
     }
   }
@@ -1830,34 +2120,352 @@ export function buildSessionBotMap(
     const bot = botForChatsKey(key, bots)
     if (!bot) continue
     for (const chat of chats ?? []) {
-      for (const id of sessionIdsFromChat(chat)) add(id, bot)
+      for (const id of sessionIdsFromChat(chat)) addCurrent(id, bot)
     }
+  }
+
+  const map: Record<string, BotSessionRef> = {}
+  const currentEntries = Object.entries(current)
+  for (const [sessionId, ref] of currentEntries.slice(-MAX_SESSION_BOTS)) {
+    map[sessionId] = ref
+  }
+  if (Object.keys(map).length >= MAX_SESSION_BOTS) return map
+
+  const previousCandidates: Array<[string, BotSessionRef]> = []
+  for (const [sessionId, ref] of Object.entries(input.previousSessionBots ?? {})) {
+    if (!sessionId || !ref) continue
+    const key = sessionId.toLowerCase()
+    if (map[key]) continue
+    const targetId = (ref.botId ?? '').trim().toLowerCase()
+    const targetName = (ref.botName ?? '').trim().toLowerCase()
+    const bot =
+      (targetId
+        ? bots.find((candidate) => candidate.id.trim().toLowerCase() === targetId)
+        : undefined) ??
+      (targetName
+        ? bots.find(
+            (candidate) =>
+              candidate.name.trim().toLowerCase() === targetName ||
+              candidate.folder.trim().toLowerCase() === targetName
+          )
+        : undefined)
+    if (!bot) continue
+    const previousSeen =
+      typeof ref.lastSeenAtMs === 'number' && Number.isFinite(ref.lastSeenAtMs)
+        ? ref.lastSeenAtMs
+        : undefined
+    const seenAt = previousSeen ?? now
+    if (
+      now != null &&
+      previousSeen != null &&
+      now - previousSeen > SESSION_BOT_TTL_MS
+    ) {
+      continue
+    }
+    previousCandidates.push([key, sessionBotRef(bot, seenAt)])
+  }
+  previousCandidates.sort(
+    (a, b) => (b[1].lastSeenAtMs ?? 0) - (a[1].lastSeenAtMs ?? 0)
+  )
+  for (const [sessionId, ref] of previousCandidates) {
+    if (Object.keys(map).length >= MAX_SESSION_BOTS) break
+    map[sessionId] = ref
   }
   return map
 }
 
+export function utf8ByteLength(text: string): number {
+  return Buffer.byteLength(text, 'utf8')
+}
+
+interface SnapshotCompactionLevel {
+  full: number
+  text: number
+  /** Poda estrutural progressiva aplicada quando o snapshot ainda excede o budget. */
+  sessionBotsMax?: number
+  timelineNodesMax?: number
+  edgesMax?: number
+  itemsMax?: number
+}
+
+const SNAPSHOT_COMPACTION_LEVELS: readonly SnapshotCompactionLevel[] = [
+  { full: 1_500, text: 1_000, sessionBotsMax: 128, timelineNodesMax: 24, edgesMax: 600 },
+  { full: 500, text: 400, sessionBotsMax: 64, timelineNodesMax: 12, edgesMax: 500 },
+  { full: 150, text: 200, sessionBotsMax: 48, timelineNodesMax: 8, edgesMax: 350, itemsMax: 1_400 },
+  { full: 0, text: 80, sessionBotsMax: 32, timelineNodesMax: 4, edgesMax: 250, itemsMax: 1_000 }
+]
+
+const ITEM_COMPACTION_PRIORITY: Record<string, number> = {
+  'needs-you': 0,
+  blocked: 1,
+  'in-progress': 2,
+  reviewing: 3,
+  waiting: 4,
+  planned: 5,
+  done: 6
+}
+
+function pruneTimelineNodes(
+  nodes: ItemTimelineNode[],
+  max: number
+): ItemTimelineNode[] {
+  if (nodes.length <= max) return nodes
+  const ordered = [...nodes].sort((a, b) => a.order - b.order)
+  const ownerNodes = ordered.filter((node) => node.kind === 'owner')
+  const rest = ordered.filter((node) => node.kind !== 'owner')
+  const slots = Math.max(0, max - ownerNodes.length)
+  const picked = new Set<ItemTimelineNode>([
+    ...ownerNodes.slice(0, max),
+    ...rest.slice(-slots)
+  ])
+  return ordered.filter((node) => picked.has(node))
+}
+
+function pruneCollectionByPriority<T>(
+  values: T[],
+  max: number,
+  rank: (value: T) => number
+): T[] {
+  if (values.length <= max) return values
+  const keep = new Set<T>(
+    values
+      .map((value, index) => ({ value, index }))
+      .sort((a, b) => rank(a.value) - rank(b.value) || a.index - b.index)
+      .slice(0, max)
+      .map((entry) => entry.value)
+  )
+  return values.filter((value) => keep.has(value))
+}
+
+function truncateForCap(value: string, cap: number, required: boolean): string | undefined {
+  if (!required && cap <= 0) return undefined
+  const effective = required ? Math.max(16, cap) : cap
+  if (value.length <= effective) return value
+  if (effective <= 1) return '…'
+  return `${value.slice(0, effective - 1)}…`
+}
+
+function compactRecordText(
+  record: Record<string, unknown>,
+  key: string,
+  cap: number,
+  required = false
+): void {
+  const value = record[key]
+  if (typeof value !== 'string') return
+  const next = truncateForCap(value, cap, required)
+  if (next === undefined) {
+    delete record[key]
+    return
+  }
+  if (next !== value) record[key] = next
+}
+
+function applySnapshotCompactionLevel(
+  snapshot: TelemetrySnapshot,
+  level: SnapshotCompactionLevel
+): TelemetrySnapshot {
+  const next = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
+  const root = next as unknown as Record<string, unknown>
+  compactRecordText(root, 'diagnostics', level.text)
+  if (Array.isArray(next.warnings)) {
+    next.warnings = next.warnings.map((warning) => clampText(warning, level.text))
+  }
+  if (next.stageLabels) {
+    next.stageLabels = Object.fromEntries(
+      Object.entries(next.stageLabels).map(([key, value]) => [key, clampText(value, level.text)])
+    )
+  }
+  if (next.sessionBots && typeof next.sessionBots === 'object') {
+    for (const ref of Object.values(next.sessionBots)) {
+      if (!ref || typeof ref !== 'object') continue
+      delete (ref as unknown as Record<string, unknown>).avatar
+    }
+    if (level.sessionBotsMax && Object.keys(next.sessionBots).length > level.sessionBotsMax) {
+      const entries = Object.entries(next.sessionBots).sort(
+        (a, b) => (b[1]?.lastSeenAtMs ?? 0) - (a[1]?.lastSeenAtMs ?? 0)
+      )
+      next.sessionBots = Object.fromEntries(entries.slice(0, level.sessionBotsMax))
+    }
+  }
+  for (const bot of next.bots ?? []) {
+    const botRecord = bot as unknown as Record<string, unknown>
+    compactRecordText(botRecord, 'fullRoleLabel', level.full)
+    compactRecordText(botRecord, 'roleLabel', level.text, true)
+    compactRecordText(botRecord, 'hostDetail', level.text)
+    for (const worker of bot.activeWorkers ?? []) {
+      const workerRecord = worker as unknown as Record<string, unknown>
+      delete workerRecord.parentBotAvatar
+      for (const key of ['fullTitle', 'fullProgressHint', 'fullToolText', 'fullLastMessage', 'fullPrompt']) {
+        compactRecordText(workerRecord, key, level.full)
+      }
+      compactRecordText(workerRecord, 'title', level.text, true)
+      for (const key of ['progressHint', 'toolInput', 'lastMessage', 'prompt', 'failureSummary', 'itemTitle']) {
+        compactRecordText(workerRecord, key, level.text)
+      }
+      for (const child of worker.children ?? []) {
+        const childRecord = child as unknown as Record<string, unknown>
+        compactRecordText(childRecord, 'fullName', level.full)
+        compactRecordText(childRecord, 'fullToolText', level.full)
+        compactRecordText(childRecord, 'name', level.text, true)
+        compactRecordText(childRecord, 'toolInput', level.text)
+      }
+    }
+  }
+  for (const item of next.items ?? []) {
+    const itemRecord = item as unknown as Record<string, unknown>
+    for (const key of ['fullNextStepLabel', 'fullWaitText', 'fullDescription', 'fullDoneMeans']) {
+      compactRecordText(itemRecord, key, level.full)
+    }
+    for (const key of [
+      'nextStepLabel',
+      'waitingReason',
+      'question',
+      'waitText',
+      'description',
+      'doneMeans',
+      'title',
+      'chatTitle',
+      'originLabel',
+      'originVia',
+      'assigneeBotName',
+      'repoName',
+      'ownerBotName',
+      'linkedWorkspaceLabel',
+      'linkedWorkspaceBranch'
+    ]) {
+      const required = key === 'title' || key === 'nextStepLabel' || key === 'ownerBotName'
+      compactRecordText(itemRecord, key, level.text, required)
+    }
+    if (item.timelineNodes && level.timelineNodesMax && item.timelineNodes.length > level.timelineNodesMax) {
+      item.timelineNodes = pruneTimelineNodes(item.timelineNodes, level.timelineNodesMax)
+    }
+    for (const node of item.timelineNodes ?? []) {
+      const nodeRecord = node as unknown as Record<string, unknown>
+      compactRecordText(nodeRecord, 'reasonRaw', level.full)
+      compactRecordText(nodeRecord, 'title', level.text, true)
+      for (const key of ['subtitle', 'taskTitle', 'reasonSummary']) {
+        compactRecordText(nodeRecord, key, level.text)
+      }
+    }
+  }
+  if (level.itemsMax && (next.items?.length ?? 0) > level.itemsMax) {
+    next.items = pruneCollectionByPriority(
+      next.items,
+      level.itemsMax,
+      (item) =>
+        (ITEM_COMPACTION_PRIORITY[item.status] ?? 9) * 1e15 -
+        (Number.isFinite(item.updatedAtMs) ? item.updatedAtMs : 0)
+    )
+  }
+  if (level.edgesMax && (next.edges?.length ?? 0) > level.edgesMax) {
+    next.edges = pruneCollectionByPriority(
+      next.edges,
+      level.edgesMax,
+      (edge) => (edge.active ? 0 : 1e9)
+    )
+  }
+  return next
+}
+
+export interface SnapshotBudgetResult {
+  snapshot: TelemetrySnapshot
+  /** Tamanho UTF-8 do JSON serializado depois da compactação. */
+  bytes: number
+  compacted: boolean
+  withinBudget: boolean
+}
+
+/** Remove referências pesadas residuais de avatar (legado) sem tocar nos avatares dos bots. */
+function stripResidualAvatarRefs(snapshot: TelemetrySnapshot): {
+  snapshot: TelemetrySnapshot
+  changed: boolean
+} {
+  let changed = false
+  let next = snapshot
+  const ensureClone = () => {
+    if (next === snapshot) next = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
+  }
+  if (snapshot.sessionBots && typeof snapshot.sessionBots === 'object') {
+    for (const [key, ref] of Object.entries(snapshot.sessionBots)) {
+      if (!ref || typeof ref !== 'object') continue
+      if (!Object.prototype.hasOwnProperty.call(ref, 'avatar')) continue
+      ensureClone()
+      delete (next.sessionBots[key] as unknown as Record<string, unknown>).avatar
+      changed = true
+    }
+  }
+  for (const bot of snapshot.bots ?? []) {
+    for (const worker of bot.activeWorkers ?? []) {
+      if (!worker || typeof worker !== 'object') continue
+      if (!Object.prototype.hasOwnProperty.call(worker, 'parentBotAvatar')) continue
+      ensureClone()
+      const targetBot = next.bots.find((candidate) => candidate.id === bot.id)
+      const targetWorker = targetBot?.activeWorkers.find(
+        (candidate) => candidate.dispatchId === worker.dispatchId
+      )
+      if (targetWorker) {
+        delete (targetWorker as unknown as Record<string, unknown>).parentBotAvatar
+      }
+      changed = true
+    }
+  }
+  return { snapshot: next, changed }
+}
+
+/**
+ * Compacta progressivamente textos longos (`full*`, prompts, descrições, notes) e poda
+ * estrutural (sessionBots/timelineNodes/itens/edges) até o snapshot serializado em UTF-8
+ * caber em `maxBytes`. Nunca mente sobre o resultado: `withinBudget` é `false` se nem o
+ * nível mais agressivo couber.
+ */
+export function compactSnapshotToByteBudget(
+  snapshot: TelemetrySnapshot,
+  maxBytes: number
+): SnapshotBudgetResult {
+  const stripped = stripResidualAvatarRefs(snapshot)
+  let candidate = stripped.snapshot
+  let bytes = utf8ByteLength(JSON.stringify(candidate))
+  if (bytes <= maxBytes) {
+    return { snapshot: candidate, bytes, compacted: stripped.changed, withinBudget: true }
+  }
+  for (const level of SNAPSHOT_COMPACTION_LEVELS) {
+    candidate = applySnapshotCompactionLevel(candidate, level)
+    bytes = utf8ByteLength(JSON.stringify(candidate))
+    if (bytes <= maxBytes) {
+      return { snapshot: candidate, bytes, compacted: true, withinBudget: true }
+    }
+  }
+  return { snapshot: candidate, bytes, compacted: true, withinBudget: false }
+}
+
 /** Monta o snapshot completo. Determinístico para a mesma entrada. */
 export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
+  const overlay: LocalOverlay | undefined = input.localOverlay
+  const bots = input.bots.map((record) => applyOverlayToBotRecord(record, overlay))
+  const effectiveOwnerName = input.ownerName?.trim() || overlay?.ownerName?.trim() || ''
+  const effectiveRemoteLabel = input.remoteLabel?.trim() || overlay?.remoteLabel?.trim() || ''
+  const stageLabels = overlay?.stageLabels
   const botMetaById = new Map(input.botMeta.map((meta) => [meta.id, meta]))
   const botByFolder: Record<string, BotFsRecord> = {}
-  for (const record of input.bots) botByFolder[record.folder] = record
+  for (const record of bots) botByFolder[record.folder] = record
 
   const activeDispatches = new Set(
     input.workers.filter(isActiveWorker).map((worker) => worker.dispatchId)
   )
-  const botNameById = new Map(input.bots.map((record) => [record.id, record.name]))
+  const botNameById = new Map(bots.map((record) => [record.id, record.name]))
   const knownBotNames = [
     ...new Set(
-      [...input.bots.map((record) => record.name), ...input.botMeta.map((meta) => meta.name)]
+      [...bots.map((record) => record.name), ...input.botMeta.map((meta) => meta.name)]
         .map((name) => name.trim())
         .filter(Boolean)
     )
   ]
 
-  const itemByNumber = new Map<number, TaskFlowItem>()
+  const itemByNumber = new Map<string, TaskFlowItem>()
   const itemsByBotId = new Map<string, TaskFlowItem[]>()
 
-  for (const record of input.bots) {
+  for (const record of bots) {
     const ownerEngine = agentEngine(record.agent)
     const context: ItemContext = {
       now: input.now,
@@ -1881,14 +2489,33 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
       }) ?? []
     for (const raw of rawItems) {
       const status = deriveStatus(raw, context)
-      const updatedAtMs = raw.updatedAt ?? raw.lastActivityAt ?? 0
+      const updatedAtMs = validTimestamp(raw.updatedAt) ?? validTimestamp(raw.lastActivityAt) ?? 0
       if (status === 'done') {
         const horizon = input.showDoneHours * 3_600_000
         if (input.now - updatedAtMs > horizon) continue
       }
       const ownerBotId = raw.owner?.botId ?? record.id
       const ownerBotName = raw.owner?.name ?? botNameById.get(ownerBotId) ?? record.name
-      const stage = deriveStage(raw, status)
+      const stage = deriveStage(raw, status, {
+        botStages: overlay?.botStages,
+        botStageLookup: (candidate) => {
+          const byOverlay = normalizeFlowStage(
+            overlayLookup(overlay?.botStages, [candidate.name, candidate.botId])
+          )
+          if (byOverlay) return byOverlay
+          const rec = bots.find(
+            (candidateRecord) =>
+              (candidate.botId && candidateRecord.id === candidate.botId) ||
+              (candidate.name &&
+                candidateRecord.name.trim().toLowerCase() === candidate.name.trim().toLowerCase())
+          )
+          return rec
+            ? normalizeFlowStage(
+                overlayLookup(overlay?.botStages, [rec.folder, rec.id, rec.name])
+              )
+            : undefined
+        }
+      })
       const dispatches = (raw.links ?? [])
         .filter((link) => link.kind === 'dispatch' && link.ref)
         .map((link) => link.ref as string)
@@ -1904,7 +2531,9 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         assigneeName && assigneeName.toLowerCase() !== ownerBotName.toLowerCase()
           ? assigneeName
           : undefined
-      const origin = deriveItemOrigin(raw, ownerBotName, knownBotNames)
+      const origin = deriveItemOrigin(raw, ownerBotName, knownBotNames, {
+        ownerName: effectiveOwnerName
+      })
       const chatInfo = raw.chat?.id
         ? botChats.find((chat) => chat.id === raw.chat?.id)
         : undefined
@@ -1925,31 +2554,35 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         ...(currentTool ? { currentTool } : {}),
         ownerBotName
       }
+      const formatReferenceMs = isValidTimestampMs(updatedAtMs) ? updatedAtMs : input.now
+      const createdAtMs = validTimestamp(raw.createdAt)
+      const snoozedUntilMs = validTimestamp(raw.snoozedUntil)
       const item: TaskFlowItem = {
         number: raw.number,
         title: raw.title,
         ownerBotId,
         ownerBotName,
         currentStage: stage,
-        nextStepLabel: formatUtcTimesToBrasilia(deriveNextStep(raw, status, stage, last?.ref ?? dispatches[0], 240, nextStepContext), updatedAtMs),
-        fullNextStepLabel: formatUtcTimesToBrasilia(deriveNextStep(raw, status, stage, last?.ref ?? dispatches[0], Number.POSITIVE_INFINITY, nextStepContext), updatedAtMs),
+        nextStepLabel: clampText(formatUtcTimesToBrasilia(deriveNextStep(raw, status, stage, last?.ref ?? dispatches[0], 240, nextStepContext), formatReferenceMs), 1_000),
+        fullNextStepLabel: clampText(formatUtcTimesToBrasilia(deriveNextStep(raw, status, stage, last?.ref ?? dispatches[0], Number.POSITIVE_INFINITY, nextStepContext), formatReferenceMs)),
         status,
         progressPct: deriveProgress(stage, status),
-        ...(waitText ? { waitingReason: formatUtcTimesToBrasilia(waitText, updatedAtMs) } : {}),
-        ...(questionText ? { question: formatUtcTimesToBrasilia(questionText, updatedAtMs) } : {}),
-        ...(waitText ? { waitText: formatUtcTimesToBrasilia(waitText, updatedAtMs), fullWaitText: formatUtcTimesToBrasilia(waitText, updatedAtMs) } : {}),
+        ...(waitText ? { waitingReason: clampText(formatUtcTimesToBrasilia(waitText, formatReferenceMs)) } : {}),
+        ...(questionText ? { question: clampText(formatUtcTimesToBrasilia(questionText, formatReferenceMs)) } : {}),
+        ...(waitText ? { waitText: clampText(formatUtcTimesToBrasilia(waitText, formatReferenceMs)), fullWaitText: clampText(formatUtcTimesToBrasilia(waitText, formatReferenceMs)) } : {}),
         ...(pr?.url ? { linkedPrUrl: pr.url } : {}),
         ...(pr?.number != null ? { linkedPrNumber: pr.number } : {}),
         ...(pr?.state ? { linkedPrState: pr.state } : {}),
         ...(pr?.checks ? { linkedPrChecks: pr.checks } : {}),
         ...(pr?.ref ? { linkedPrRef: pr.ref } : {}),
         ...(linkedIssueUrl !== undefined ? { linkedIssueUrl } : {}),
-        ...(descriptionText ? { description: short(descriptionText, 300), fullDescription: descriptionText } : {}),
-        ...(doneMeansText ? { doneMeans: short(doneMeansText, 300), fullDoneMeans: doneMeansText } : {}),
-        ...(raw.snoozedUntil != null ? { snoozedUntilMs: raw.snoozedUntil } : {}),
+        ...(descriptionText ? { description: short(descriptionText, 300), fullDescription: clampText(descriptionText) } : {}),
+        ...(doneMeansText ? { doneMeans: short(doneMeansText, 300), fullDoneMeans: clampText(doneMeansText) } : {}),
+        ...(snoozedUntilMs != null ? { snoozedUntilMs } : {}),
         ...(assigneeBotName ? { assigneeBotName } : {}),
         ...(origin.label ? { originLabel: origin.label } : {}),
         ...(origin.requester ? { originRequester: origin.requester } : {}),
+        ...(origin.direct ? { originDirect: true } : {}),
         ...(origin.via ? { originVia: origin.via } : {}),
         linkedDispatches: dispatches,
         ...(raw.chat?.id != null
@@ -1960,7 +2593,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
             }
           : {}),
         updatedAtMs,
-        ...(raw.createdAt != null ? { createdAtMs: raw.createdAt } : {}),
+        ...(createdAtMs != null ? { createdAtMs } : {}),
         ...(last?.state != null ? { lastWorkerState: last.state } : {})
       }
       const timeline = buildItemTimeline({
@@ -1972,7 +2605,8 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         ownerEngine,
         workers: input.workers,
         worktrees: input.worktrees,
-        workerShows: input.workerShows
+        workerShows: input.workerShows,
+        stageLabels
       })
       if (timeline.nodes.length > 0) item.timelineNodes = timeline.nodes
       if (timeline.linkedWorkspaceId) item.linkedWorkspaceId = timeline.linkedWorkspaceId
@@ -1984,7 +2618,12 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
       if (timeline.linkedWorkspaceHostId) item.linkedWorkspaceHostId = timeline.linkedWorkspaceHostId
       const repoName = deriveItemRepo(raw, input, timeline)
       if (repoName) item.repoName = repoName
-      if (!itemByNumber.has(item.number)) itemByNumber.set(item.number, item)
+      const itemKey = `${itemHostScopeKey({
+        id: record.id,
+        hostKind: meta?.hostKind,
+        hostId: meta?.hostId
+      })}\u0000${ownerBotId}\u0000${item.number}`
+      if (!itemByNumber.has(itemKey)) itemByNumber.set(itemKey, item)
       const owned = itemsByBotId.get(ownerBotId) ?? []
       owned.push(item)
       itemsByBotId.set(ownerBotId, owned)
@@ -1993,7 +2632,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
 
   const items = [...itemByNumber.values()]
 
-  const botNodes: BotNode[] = input.bots.map((record) => {
+  const botNodes: BotNode[] = bots.map((record) => {
     const meta = botMetaById.get(record.id)
     const botItems = items.filter((item) => item.ownerBotId === record.id)
     return composeBotNode(record, meta, botItems, [])
@@ -2031,6 +2670,9 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
     items: sortItems(items),
     edges: buildEdges(orderedBots, items, allWorkers),
     summary: summarize(items, allWorkers),
-    warnings: []
+    warnings: [],
+    ...(effectiveOwnerName ? { ownerName: effectiveOwnerName } : {}),
+    ...(effectiveRemoteLabel ? { remoteLabel: effectiveRemoteLabel } : {}),
+    ...(stageLabels ? { stageLabels } : {})
   }
 }

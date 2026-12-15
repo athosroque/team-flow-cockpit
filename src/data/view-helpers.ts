@@ -10,9 +10,11 @@ import type {
   ModelStatus,
   TaskFlowItem,
   TaskStatus,
+  TelemetrySnapshot,
   WorkerAttentionKind,
   WorkerExecution
 } from '../types'
+import { matchesBotStateFilter, type BotStateFilter } from './bot-view'
 
 export const PR_REF_PATTERN = /^([\w.-]+)\/([\w.-]+)#(\d+)$/
 const PR_URL_NUMBER = /\/(?:pull|issues)\/(\d+)/
@@ -33,6 +35,13 @@ export function inferPrNumber(...values: (string | number | null | undefined)[])
 
 const BRT_TZ = 'America/Sao_Paulo'
 const BRT_OFFSET_MS = -3 * 60 * 60 * 1000
+/** Timestamps anteriores a 2020 (inclusive 0/1970) são tratados como ausentes. */
+export const MIN_VALID_TIMESTAMP_MS = Date.UTC(2020, 0, 1)
+
+/** `true` somente para timestamps plausíveis (não zero, NaN, finitos e >= 2020-01-01). */
+export function isValidTimestampMs(ms: number | null | undefined): ms is number {
+  return ms != null && Number.isFinite(ms) && ms > 0 && ms >= MIN_VALID_TIMESTAMP_MS
+}
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0')
@@ -45,7 +54,7 @@ function formatFixedBrt(ms: number): string {
 
 /** Formata um timestamp em horário de Brasília (GMT-3), com fallback seguro. */
 export function formatBrasiliaDateTime(ms: number | undefined | null): string {
-  if (ms == null || !Number.isFinite(ms)) return '—'
+  if (!isValidTimestampMs(ms)) return '—'
   try {
     const parts = new Intl.DateTimeFormat('pt-BR', {
       timeZone: BRT_TZ,
@@ -76,7 +85,7 @@ function formatFixedBrtClock(ms: number): string {
 }
 
 export function formatBrasiliaClock(ms: number | undefined | null): string {
-  if (ms == null || !Number.isFinite(ms)) return '—'
+  if (!isValidTimestampMs(ms)) return '—'
   try {
     const parts = new Intl.DateTimeFormat('pt-BR', {
       timeZone: BRT_TZ,
@@ -147,7 +156,7 @@ function formatFixedBrtShort(ms: number): string {
 
 /** Formata um timestamp em `DD/MM HH:MM BRT` (America/Sao_Paulo, GMT-3). */
 export function formatBrasiliaShortDateTime(ms: number | undefined | null): string {
-  if (ms == null || !Number.isFinite(ms)) return '—'
+  if (!isValidTimestampMs(ms)) return '—'
   try {
     const parts = new Intl.DateTimeFormat('pt-BR', {
       timeZone: BRT_TZ,
@@ -176,11 +185,11 @@ export function formatBrasiliaFooterStamps(
   updatedAtMs?: number | null
 ): string {
   const parts: string[] = []
-  if (createdAtMs != null && Number.isFinite(createdAtMs)) {
+  if (isValidTimestampMs(createdAtMs)) {
     parts.push(`Criado ${formatBrasiliaShortDateTime(createdAtMs)}`)
   }
   parts.push(
-    updatedAtMs != null && Number.isFinite(updatedAtMs)
+    isValidTimestampMs(updatedAtMs)
       ? `Atualizado ${formatBrasiliaShortDateTime(updatedAtMs)}`
       : 'Atualizado —'
   )
@@ -188,14 +197,14 @@ export function formatBrasiliaFooterStamps(
 }
 
 function parseReferenceDate(referenceMs?: number): Date | null {
-  if (referenceMs == null || !Number.isFinite(referenceMs)) return null
+  if (!isValidTimestampMs(referenceMs)) return null
   const d = new Date(referenceMs)
   return Number.isFinite(d.getTime()) ? d : null
 }
 
 /** Formata um timestamp em `HH:MM BRT` (America/Sao_Paulo, GMT-3), com fallback seguro. */
 export function formatBrasiliaHourMinute(ms: number | undefined | null): string {
-  if (ms == null || !Number.isFinite(ms)) return '—'
+  if (!isValidTimestampMs(ms)) return '—'
   try {
     const parts = new Intl.DateTimeFormat('pt-BR', {
       timeZone: BRT_TZ,
@@ -239,7 +248,8 @@ export function formatUtcTimesToBrasilia(text?: string | null, referenceMs?: num
     /\b(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?Z\b/g,
     (_m, y, mo, d, hh, mi, ss) => {
       const ms = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(hh), Number(mi), Number(ss ?? '0'))
-      return Number.isFinite(ms) ? formatBrasiliaDateTime(ms) : _m
+      if (!isValidTimestampMs(ms)) return _m
+      return formatBrasiliaDateTime(ms)
     }
   )
 
@@ -248,20 +258,36 @@ export function formatUtcTimesToBrasilia(text?: string | null, referenceMs?: num
     /\b(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?\s*UTC\b/gi,
     (_m, y, mo, d, hh, mi) => {
       const ms = parseUtcDateTimeParts(y, mo, d, hh, mi)
-      return ms == null ? _m : formatBrasiliaDateTime(ms)
+      if (!isValidTimestampMs(ms)) return _m
+      return formatBrasiliaDateTime(ms)
     }
   )
 
-  // HH:MM UTC (sem data) - usa refer?ncia quando dispon?vel
+  // HH:MM UTC (sem data): exige uma referência explícita válida (nunca referenceMs = 0/1970).
   out = out.replace(/\b(\d{1,2}):(\d{2})\s*UTC\b/gi, (_m, hh, mi) => {
     const ref = parseReferenceDate(referenceMs)
     if (!ref) return _m
-    const ms = Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate(), Number(hh), Number(mi))
-    if (!Number.isFinite(ms)) return _m
+    const hours = Number(hh)
+    const minutes = Number(mi)
+    if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours > 23 || minutes > 59) {
+      return _m
+    }
+    const ms = Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate(), hours, minutes)
+    if (!isValidTimestampMs(ms)) return _m
     return formatBrasiliaHourMinute(ms)
   })
 
   return out
+}
+
+/**
+ * Assinatura estrutural do snapshot para o painel: ignora relógio, revisão e métricas de
+ * sistema voláteis, permitindo pular repinturas quando nada estrutural mudou.
+ */
+export function snapshotStructuralSignature(snapshot: TelemetrySnapshot): string {
+  const { generatedAtMs: _generatedAtMs, revision: _revision, systemMetrics: _systemMetrics, ...rest } =
+    snapshot
+  return JSON.stringify(rest)
 }
 /** Rótulo pt-BR do estado de um PR (`open` -> `Aberto`, etc.). */
 export function prStateLabel(state?: string | null): string {
@@ -350,7 +376,7 @@ export function normalizeTitleForComparison(text?: string | null): string {
       }
     }
   }
-  const labelPrefix = /^(?:pedido(?: do athos)?|tarefa|item)(?: \d+)? /
+  const labelPrefix = /^(?:pedido(?: direto)?|tarefa|item)(?: \d+)? /
   while (labelPrefix.test(tokens.join(' '))) {
     tokens = tokens.join(' ').replace(labelPrefix, '').split(' ').filter(Boolean)
   }
@@ -392,11 +418,74 @@ export function shortModelName(label?: string | null): string {
   return clean.slice(slash + 1).trim() || clean
 }
 
-export function workerReadableTitle(
-  worker: Pick<WorkerExecution, 'title' | 'workspaceLabel' | 'worktreeBranch' | 'dispatchId'>
+const DECORATIVE_MARKER = '(?:={2,}|#{1,6}|\\*{2,}|-{2,}|_{2,}|~{2,}|`{3,})'
+const LEADING_DECORATION_RE = new RegExp(`^${DECORATIVE_MARKER}\\s*`)
+const TRAILING_DECORATION_RE = new RegExp(`\\s*${DECORATIVE_MARKER}$`)
+const MEANINGFUL_TEXT_RE = /[\p{L}\p{N}]/u
+
+function stripDecorativeMarkers(value: string): string {
+  let current = value.trim()
+  let changed = true
+  while (changed && current) {
+    changed = false
+    const next = current
+      .replace(LEADING_DECORATION_RE, '')
+      .replace(TRAILING_DECORATION_RE, '')
+      .trim()
+    if (next !== current) {
+      current = next
+      changed = true
+    }
+  }
+  return current
+}
+
+function stripDecorativeFirstLine(value: string | null | undefined): string {
+  const lines = (value ?? '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+  if (lines.length === 0) return ''
+  const cleaned = stripDecorativeMarkers(lines[0])
+  return MEANINGFUL_TEXT_RE.test(cleaned) ? cleaned : ''
+}
+
+/**
+ * Limpa prefixos/sufixos decorativos (`===`, `###`, `**`, `---`) do título do worker.
+ * Quando a 1ª linha é apenas cabeçalho decorativo (sem texto útil), prefere o título
+ * limpo do item vinculado; se não houver fallback útil, tenta a próxima linha.
+ */
+export function cleanDecorativeTitle(
+  value?: string | null,
+  fallback?: string | null
 ): string {
-  const title = (worker.title ?? '').trim()
+  const lines = (value ?? '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const fallbackClean = stripDecorativeFirstLine(fallback)
+  if (lines.length === 0) return fallbackClean
+  const firstClean = stripDecorativeMarkers(lines[0])
+  if (MEANINGFUL_TEXT_RE.test(firstClean)) return firstClean
+  if (fallbackClean) return fallbackClean
+  for (const line of lines.slice(1)) {
+    const cleaned = stripDecorativeMarkers(line)
+    if (MEANINGFUL_TEXT_RE.test(cleaned)) return cleaned
+  }
+  return ''
+}
+
+export function workerReadableTitle(
+  worker: Pick<WorkerExecution, 'title' | 'workspaceLabel' | 'worktreeBranch' | 'dispatchId'> & {
+    itemTitle?: string | null
+  }
+): string {
+  const title = cleanDecorativeTitle(worker.title, worker.itemTitle)
   if (title) return title
+  const cleanRaw = cleanDecorativeTitle(worker.itemTitle)
+  if (cleanRaw) return cleanRaw
   const workspace = cleanBranchValue(worker.workspaceLabel)
   if (workspace) return workspace
   const branch = cleanBranchValue(worker.worktreeBranch)
@@ -444,9 +533,9 @@ const STAGE_SHORT: Record<FlowStage, string> = {
   spec: '1·AUT',
   autor: '1·AUT',
   'review-local': '1·AUT',
-  auditor: '2·AUD',
-  'repo-xeon': '3·REP',
-  release: '4·REL',
+  auditor: '2·REV',
+  integration: '3·INT',
+  release: '4·LID',
   'human-gate': 'GATE'
 }
 
@@ -456,18 +545,22 @@ export function stageShortLabel(stage: FlowStage): string {
 }
 
 const STAGE_LONG: Record<FlowStage, string> = {
-  spec: '1·Autor',
-  autor: '1·Autor',
-  'review-local': '1·Autor',
-  auditor: '2·Auditor-3D',
-  'repo-xeon': '3·Repo-Xeon',
-  release: '4·Release',
-  'human-gate': 'Human Gate'
+  spec: '1·Autor + Worker',
+  autor: '1·Autor + Worker',
+  'review-local': '1·Autor + Worker',
+  auditor: '2·Revisão',
+  integration: '3·Integração',
+  release: '4·Liderança',
+  'human-gate': 'Decisão humana'
 }
 
-/** Rótulo legível de estágio usado no Drawer. */
-export function stageLongLabel(stage: FlowStage): string {
-  return STAGE_LONG[stage] ?? stage
+/** Rótulo legível de estágio usado no Drawer (com override opcional do overlay local). */
+export function stageLongLabel(
+  stage: FlowStage,
+  labels?: Record<string, string>
+): string {
+  const custom = labels?.[stage]?.trim()
+  return custom || STAGE_LONG[stage] || stage
 }
 
 /** Rótulo semântico pt-BR de status de item. */
@@ -947,6 +1040,10 @@ export interface ItemVisibilityFilter {
   selectedBotId?: string | null
   engineFilter?: 'all' | 'antigravity' | 'opencode'
   quickFilter?: 'all' | 'needs' | 'working' | 'reviewing' | 'waiting' | 'error' | 'local' | 'ssh'
+  /** Aplica o mesmo filtro de estado de bot usado no grid. */
+  botStateFilter?: BotStateFilter
+  /** Remove itens `done` (esteira de itens ativos). */
+  excludeDone?: boolean
 }
 
 /**
@@ -963,11 +1060,16 @@ export function visibleItems(
   const selectedBotId = filter.selectedBotId ?? null
   const engineFilter = filter.engineFilter ?? 'all'
   const quickFilter = filter.quickFilter ?? 'all'
+  const botStateFilter = filter.botStateFilter ?? 'all'
   return items.filter((item) => {
     const owner = botById.get(item.ownerBotId)
+    if (filter.excludeDone && item.status === 'done') return false
     if (selectedBotId && item.ownerBotId !== selectedBotId) return false
     if (engineFilter === 'antigravity' && owner?.agent !== 'antigravity') return false
     if (engineFilter === 'opencode' && owner?.agent !== 'opencode') return false
+    if (botStateFilter !== 'all' && (!owner || !matchesBotStateFilter(owner, items, botStateFilter))) {
+      return false
+    }
     if (quickFilter === 'needs' && item.status !== 'needs-you') return false
     if (quickFilter === 'working' && item.status !== 'in-progress' && item.status !== 'reviewing') {
       return false
@@ -1005,6 +1107,24 @@ export function visibleItems(
     }
     return true
   })
+}
+
+/**
+ * Chave composta estável de item: host/ambiente + bot dono + número. Evita colisão
+ * quando bots/ambientes diferentes usam o mesmo `number` (UI, notificações e edges).
+ */
+export function itemCompositeKey(
+  item: Pick<TaskFlowItem, 'number' | 'ownerBotId' | 'linkedWorkspaceHostId'>,
+  bots: readonly Pick<BotNode, 'id' | 'hostKind' | 'hostId'>[]
+): string {
+  const bot = bots.find((candidate) => candidate.id === item.ownerBotId)
+  const owner = (item.ownerBotId || bot?.id || 'unknown').trim().toLowerCase()
+  const hostKey =
+    (bot?.hostId ?? '').trim().toLowerCase() ||
+    bot?.hostKind ||
+    (item.linkedWorkspaceHostId ?? '').trim().toLowerCase() ||
+    `bot:${owner}`
+  return `${hostKey}:${owner}:${item.number}`
 }
 
 function hostKindMatches(value: string | null | undefined, kind: 'local' | 'ssh'): boolean {
@@ -1056,23 +1176,12 @@ export function hostKindOf(
   if (kind === 'ssh') return 'ssh'
   if (kind === 'local') return 'local'
   const value = trimmed(host).toLowerCase()
-  if (
-    value === 'ssh' ||
-    value === 'notebook' ||
-    value.startsWith('runtime:') ||
-    value.startsWith('ssh:')
-  ) {
-    return 'ssh'
-  }
-  return 'local'
+  if (!value || value === 'local') return 'local'
+  // Qualquer id/rótulo não-local (runtime:, ssh:, uuid, nome do ambiente) é remoto.
+  return 'ssh'
 }
 
 /** Rótulo genérico de host a partir do id canônico ou do valor bruto. */
 export function hostLabelOf(value?: string | null): 'Local' | 'SSH' {
-  const raw = trimmed(value).toLowerCase()
-  if (!raw || raw === 'local') return 'Local'
-  if (raw === 'ssh' || raw === 'notebook' || raw.startsWith('runtime:') || raw.startsWith('ssh:')) {
-    return 'SSH'
-  }
-  return 'SSH'
+  return hostKindOf(undefined, value) === 'ssh' ? 'SSH' : 'Local'
 }

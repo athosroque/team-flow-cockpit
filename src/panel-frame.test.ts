@@ -123,7 +123,7 @@ test('sub-card do worker mostra Item clicável com data-open-item e linha Tarefa
   const threadStart = frame.indexOf('function workerThread')
   const threadEnd = frame.indexOf('function botCountSummary')
   const threadBlock = frame.slice(threadStart, threadEnd)
-  assert.ok(threadBlock.includes('data-open-item="${worker.itemNumber}"'))
+  assert.ok(threadBlock.includes('data-open-item="${esc(linkedItemKey)}"'))
   assert.ok(threadBlock.includes('#${worker.itemNumber}'))
   assert.ok(threadBlock.includes('worker.itemTitle'))
   assert.ok(threadBlock.includes("worker.title && !isSession"))
@@ -140,7 +140,7 @@ test('botão Item no sub-card do worker expõe title completo com número e tít
   const threadStart = frame.indexOf('function workerThread')
   const threadEnd = frame.indexOf('function botCountSummary')
   const threadBlock = frame.slice(threadStart, threadEnd)
-  assert.ok(threadBlock.includes('data-open-item="${worker.itemNumber}"'))
+  assert.ok(threadBlock.includes('data-open-item="${esc(linkedItemKey)}"'))
   assert.ok(threadBlock.includes('title="${esc(`#${worker.itemNumber}${mergedTitleFull ? ` · ${mergedTitleFull}` : \'\'}`)}"'))
   assert.ok(threadBlock.includes('class="thread-item-title" title="${esc(mergedTitleFull)}"'))
 })
@@ -211,7 +211,8 @@ test('bolinha da thread usa threadStatusClass e CSS cobre todos os estados e ses
 test('elementos truncados da Esteira, cards de bot e Drawer expõem title completo', () => {
   assert.ok(frame.includes('<span class="pipe-title" title="${esc(item.title)}">'))
   assert.ok(frame.includes('<span class="pipe-owner-name" title="${esc(item.ownerBotName)}">'))
-  assert.ok(frame.includes('<span class="pipe-empty-link" title="${esc(stageLongLabel(item.currentStage))}">'))
+  assert.ok(frame.includes('const stageLabel = stageLongLabel(item.currentStage, snap.stageLabels)'))
+  assert.ok(frame.includes('<span class="pipe-empty-link" title="${esc(stageLabel)}">'))
   assert.ok(frame.includes('class="bot-name" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot: ${esc(bot.name)}"'))
   assert.ok(frame.includes('class="bot-role" title="${esc(botSubtitleTitle(bot))}"'))
   assert.ok(frame.includes('class="bot-chips"'))
@@ -272,8 +273,8 @@ test('hostDisplayOfBot preserva SSH no bot quando bot.hostKind é ssh mesmo com 
   const localWorker: WorkerExecution = {
     dispatchId: 'ctx_nb',
     taskId: 'task-nb',
-    parentBotId: 'bot-orca-dev',
-    parentBotName: 'Orca-Dev',
+    parentBotId: 'bot-dev-bot',
+    parentBotName: 'Dev Bot',
     parentBotAvatar: { kind: 'fallback', src: null },
     agent: 'opencode',
     agentIconSrc: null,
@@ -281,14 +282,14 @@ test('hostDisplayOfBot preserva SSH no bot quando bot.hostKind é ssh mesmo com 
     host: 'Local',
     hostId: 'local',
     hostKind: 'local',
-    workspaceLabel: 'feat/notebook',
+    workspaceLabel: 'feat/remote',
     state: 'working',
     startedAtMs: 1_700_000_000_000
   }
   const sshBot: BotNode = {
-    id: 'bot-orca-dev',
-    folder: 'orca-dev',
-    name: 'Orca-Dev',
+    id: 'bot-dev-bot',
+    folder: 'dev-bot',
+    name: 'Dev Bot',
     roleLabel: 'Dev',
     agent: 'opencode',
     modelLabel: 'OpenCode Go',
@@ -299,14 +300,14 @@ test('hostDisplayOfBot preserva SSH no bot quando bot.hostKind é ssh mesmo com 
     activeWorkers: [localWorker],
     openItemsCount: 1,
     needsYouCount: 0,
-    hostId: 'runtime:xeon-1',
+    hostId: 'runtime:remote-1',
     hostKind: 'ssh',
-    hostDetail: 'homelab-backend-tailscale'
+    hostDetail: 'paired-env'
   }
   assert.deepEqual(hostDisplayOfBot(sshBot), {
     host: 'SSH',
     hostKind: 'ssh',
-    hostDetail: 'homelab-backend-tailscale'
+    hostDetail: 'paired-env'
   })
 
   const withoutBotHost: BotNode = {
@@ -541,11 +542,11 @@ test('Bloco B: faixa de badges, Sessão amigável copiável e Descrição com or
   assert.ok(drawerBlock.includes('sessionValueHtml(item)'))
   assert.ok(drawerBlock.includes('descriptionHeading(item)'))
   const helpers = frame.slice(frame.indexOf('function descriptionHeading'), frame.indexOf('function originBadgeHtml'))
-  assert.ok(helpers.includes('Descrição · Pedido do'))
+  assert.ok(helpers.includes('Descrição · Pedido de'))
   assert.ok(helpers.includes('↗ Via'))
   assert.ok(helpers.includes('desc-preview'))
   assert.ok(helpers.includes('Ver descrição completa ▾'))
-  assert.ok(frame.includes('👤 Pedido do'))
+  assert.ok(frame.includes('👤 Pedido de'))
   assert.ok(frame.includes('↗ Via'))
   assert.ok(frame.includes('📦'))
   assert.match(css, /\.drawer-badges\s*\{/)
@@ -644,7 +645,7 @@ test('Drawer Opção A: lista compacta Execuções (N), destaque de falha e micr
 test('Sub-card: Item e Tarefa fundidos em #<N> ↗ com título truncado e deduplicação tolerante', () => {
   const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
   assert.ok(threadBlock.includes('thread-item-task'))
-  assert.ok(threadBlock.includes('data-open-item="${worker.itemNumber}"'))
+  assert.ok(threadBlock.includes('data-open-item="${esc(linkedItemKey)}"'))
   assert.ok(threadBlock.includes('>#${worker.itemNumber} ↗</button>'))
   assert.ok(threadBlock.includes('class="thread-item-title" title="${esc(mergedTitleFull)}"'))
   assert.ok(threadBlock.includes('titlesEquivalentForUi(linkedItemTitle, taskTitle)'))
@@ -670,11 +671,11 @@ test('Rodapé Workspace omite branch redundante mantendo-a no tooltip e preserva
   for (const attr of ['data-workspace-identity', 'data-workspace-host']) {
     assert.ok(threadBlock.includes(attr))
   }
-  assert.equal(isRedundantWorkspaceBranch('feat-cockpit-pedido-agent-mail', 'athosroque/feat-cockpit-pedido-agent-mail'), true)
+  assert.equal(isRedundantWorkspaceBranch('feat-cockpit-pedido-agent-mail', 'example-org/feat-cockpit-pedido-agent-mail'), true)
   assert.equal(isRedundantWorkspaceBranch('refs/heads/feat-x', 'owner/feat-x'), true)
   assert.equal(isRedundantWorkspaceBranch('feat-cockpit-pedido-agent-mail', 'master'), false)
   assert.equal(isRedundantWorkspaceBranch('feat-cockpit-pedido-agent-mail', 'main'), false)
-  assert.equal(isRedundantWorkspaceBranch('feat-cockpit-pedido-agent-mail', 'athosroque/feat-outra-coisa'), false)
+  assert.equal(isRedundantWorkspaceBranch('feat-cockpit-pedido-agent-mail', 'example-org/feat-outra-coisa'), false)
 })
 
 test('Opção 2: bloco Pedido reconhece agent mail com avatar do remetente em snap.bots, chip de tipo e assunto em 2 linhas', () => {
@@ -683,7 +684,7 @@ test('Opção 2: bloco Pedido reconhece agent mail com avatar do remetente em sn
   const helperStart = frame.indexOf('function agentMailSenderBot')
   const helperEnd = frame.indexOf('function workerThread')
   const helper = frame.slice(helperStart, helperEnd)
-  assert.ok(helper.includes('findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId)'))
+  assert.ok(helper.includes('findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId, mail.senderSessionId, snapshot?.sessionBots)'))
   assert.ok(helper.includes('agentMailSenderBot(mail)?.name?.trim()'))
   assert.ok(helper.includes("avatarHtml(senderBot.avatar, senderBot.accentHex, senderBot.name, 'xs')"))
   assert.ok(helper.includes('pedido-mail-avatar-fallback'))
@@ -711,7 +712,7 @@ test('Opção 2: bloco Pedido resolve ORCA_SESSION_ID pelo sessionBots do snapsh
   assert.ok(helper.includes('resolveAgentMailSenderSession'))
   assert.ok(helper.includes('mail.senderSessionId'))
   assert.ok(helper.includes('snapshot?.sessionBots'))
-  assert.ok(helper.includes('findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId)'))
+  assert.ok(helper.includes('findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId, mail.senderSessionId, snapshot?.sessionBots)'))
   assert.ok(helper.includes('agentMailSenderBot(mail)?.name?.trim()'))
   assert.ok(helper.includes('avatarHtml(senderBot.avatar, senderBot.accentHex, senderBot.name, \'xs\')'))
   assert.ok(helper.includes('pedido-mail-avatar-fallback'))
@@ -784,11 +785,14 @@ test('Topo responsivo: sem TEMPO REAL, tooltip de tempo real no título e sem se
 test('Topo responsivo: KPIs zerados ficam discretos com .is-zero e mantêm cor semântica quando > 0', () => {
   const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
   assert.ok(topBlock.includes("count === 0 ? ' is-zero' : ''"))
-  assert.ok(topBlock.includes("chip('needs', 'needs', snap.summary.needsYou"))
-  assert.ok(topBlock.includes("chip('working', 'work', snap.summary.inProgress"))
-  assert.ok(topBlock.includes("chip('waiting', 'wait', snap.summary.waiting"))
-  assert.ok(topBlock.includes("chip('local', 'host-local', snap.summary.activeWorkersLocal"))
-  assert.ok(topBlock.includes("chip('ssh', 'host-ssh', snap.summary.activeWorkersSsh"))
+  assert.ok(topBlock.includes("chip('needs', 'needs', needsCount"))
+  assert.ok(topBlock.includes("chip('working', 'work', counts.working"))
+  assert.ok(topBlock.includes("chip('waiting', 'wait', waitingCount"))
+  assert.ok(topBlock.includes("chip('local', 'host-local', localCount"))
+  assert.ok(topBlock.includes("chip('ssh', 'host-ssh', sshCount"))
+  assert.ok(topBlock.includes('scopedBots.filter((bot) => botMatchesErrorQuickFilter(bot)).length'))
+  assert.ok(topBlock.includes("scopedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'local')).length"))
+  assert.ok(topBlock.includes("scopedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'ssh')).length"))
   assert.ok(css.includes('.tac-chip.is-zero'))
   const zeroIdx = css.indexOf('.tac-chip.is-zero')
   assert.ok(zeroIdx > css.indexOf('.tac-chip.needs'))
@@ -969,14 +973,14 @@ test('Micro-chip: popover fecha por padrão, alterna no clique e preserva aberto
   const popoverBlock = frame.slice(frame.indexOf('function sysPopoverHtml'), frame.indexOf('function topBar'))
   assert.ok(popoverBlock.includes('class="sys-popover"'))
   assert.ok(popoverBlock.includes('data-sys-popover="1"'))
-  assert.ok(popoverBlock.includes('Plugin + Host Windows'))
-  assert.ok(popoverBlock.includes('Host Windows'))
+  assert.ok(popoverBlock.includes('Plugin + Host local'))
+  assert.ok(popoverBlock.includes('Host local'))
   assert.ok(popoverBlock.includes('formatBrasiliaClock(metrics.atMs)'))
   assert.ok(popoverBlock.includes('formatSystemBytes(metrics.worker.rssBytes)'))
   assert.ok(popoverBlock.includes('metrics.worker.cpuPercent'))
   assert.ok(popoverBlock.includes('metrics.host.cpuPercent'))
   assert.ok(popoverBlock.includes('metrics.host.memoryUsagePercent'))
-  assert.ok(popoverBlock.includes('sysMeasureResultHtml()'))
+  assert.ok(popoverBlock.includes('sysMeasureResultHtml(snap)'))
 
   const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"))
   assert.ok(clickBlock.includes('[data-toggle-sys]'))
@@ -990,11 +994,12 @@ test('Micro-chip: popover fecha por padrão, alterna no clique e preserva aberto
   assert.equal(snapshotHandler.includes('sysMeasureResult ='), false)
 })
 
-test('Medir Orca & Xeon: dispara action:diagnostics-memory, mostra Medindo…/disabled e resultado com BRT', () => {
+test('Medir Orca & Remote: dispara action:diagnostics-memory, mostra Medindo…/disabled e resultado com BRT', () => {
   const popoverBlock = frame.slice(frame.indexOf('function sysPopoverHtml'), frame.indexOf('function topBar'))
   assert.ok(popoverBlock.includes('data-measure-mem="1"'))
   assert.ok(popoverBlock.includes("'Medindo…'"))
-  assert.ok(popoverBlock.includes("'Medir Orca & Xeon'"))
+  assert.ok(popoverBlock.includes('Medir Orca & ${remoteName}'))
+  assert.ok(popoverBlock.includes("'Medir Orca'"))
   assert.ok(popoverBlock.includes('disabled'))
 
   const measureBlock = frame.slice(
@@ -1006,20 +1011,20 @@ test('Medir Orca & Xeon: dispara action:diagnostics-memory, mostra Medindo…/di
   assert.ok(measureBlock.includes('sysMeasuring = false'))
   assert.ok(measureBlock.includes('sysMeasureResult = fallbackMeasureResult(error)'))
   assert.ok(frame.includes('function fallbackMeasureResult'))
-  assert.ok(frame.includes("xeon: emptyMemorySide(false, 'Xeon indisponível')"))
+  assert.ok(frame.includes("remote: emptyMemorySide(false, 'Ambiente remoto indisponível')"))
 
   const resultBlock = frame.slice(
     frame.indexOf('function sysMeasureResultHtml'),
     frame.indexOf('function sysPopoverHtml')
   )
   assert.ok(resultBlock.includes('sys-meter-label">Orca local<'))
-  assert.ok(resultBlock.includes('sys-meter-label">Xeon<'))
+  assert.ok(resultBlock.includes('<span class="sys-meter-label">${esc(remoteName)}</span>'))
   assert.ok(resultBlock.includes('sys-meter-value'))
   assert.ok(resultBlock.includes('load 1m'))
-  assert.ok(resultBlock.includes('Xeon indisponível'))
+  assert.ok(resultBlock.includes('remoteName} indisponível'))
   assert.ok(resultBlock.includes('measuredAtBrt'))
   assert.ok(resultBlock.includes('data-sys-local="1"'))
-  assert.ok(resultBlock.includes('data-sys-xeon="1"'))
+  assert.ok(resultBlock.includes('data-sys-remote="1"'))
   assert.ok(resultBlock.includes('is-offline'))
 
   const protocol = readFileSync(resolve(import.meta.dirname, 'protocol.ts'), 'utf8')
@@ -1028,7 +1033,7 @@ test('Medir Orca & Xeon: dispara action:diagnostics-memory, mostra Medindo…/di
 
 test('Micro-chip: title em BRT detalha RAM/CPU do host e RSS/CPU do worker', () => {
   const titleBlock = frame.slice(frame.indexOf('function systemMetricsTitle'), frame.indexOf('function sysChip'))
-  assert.ok(titleBlock.includes('Host Windows: RAM'))
+  assert.ok(titleBlock.includes('Host local: RAM'))
   assert.ok(titleBlock.includes('CPU host:'))
   assert.ok(titleBlock.includes('Worker Orca: RSS'))
   assert.ok(titleBlock.includes('formatBrasiliaClock(atMs)'))
@@ -1118,7 +1123,7 @@ test('pt-BR com vírgula: GB, CPU % do Orca local e load sem mistura de ponto e 
     frame.indexOf('function sysPopoverHtml')
   )
   assert.ok(resultBlock.includes('CPU ${formatCpuPercent(result.local.totalCpu)}'))
-  assert.ok(resultBlock.includes('formatLoadAverage(xeonHost?.loadAverage1m)'))
+  assert.ok(resultBlock.includes('formatLoadAverage(remoteHost?.loadAverage1m)'))
   assert.equal(resultBlock.includes('formatCpuNumber(result.local.totalCpu)$'), false)
   const titleBlock = frame.slice(frame.indexOf('function systemMetricsTitle'), frame.indexOf('function sysChip'))
   assert.ok(titleBlock.includes('formatSystemBytes(host.usedMemBytes)'))
@@ -1138,7 +1143,7 @@ test('Medição sob demanda: horário único HH:MM BRT com relativo no cabeçalh
   assert.ok(resultBlock.includes('data-relative-at="${result.measuredAtMs}"'))
   assert.ok(resultBlock.includes('data-relative-kind="measure"'))
   assert.equal(resultBlock.includes('result.local.collectedAtBrt'), false)
-  assert.equal(resultBlock.includes('result.xeon.collectedAtBrt'), false)
+  assert.equal(resultBlock.includes('result.remote.collectedAtBrt'), false)
   assert.equal(/sys-result-at[^<]*\([^)]*:\d{2}:\d{2} BRT/.test(resultBlock), false)
   assert.equal(resultBlock.includes('measuredAtBrt'), true)
   const tickBlock = frame.slice(frame.indexOf('function refreshRelativeTimes'), frame.indexOf('function stopRelativeTicker'))
@@ -1156,21 +1161,21 @@ test('Medição sob demanda: horário único HH:MM BRT com relativo no cabeçalh
   assert.equal(formatRelativeAgoMinute(undefined, base), '')
 })
 
-test('Medição sob demanda: Orca local e Xeon usam grade de 2 colunas .sys-meter preservando data-sys e is-offline', () => {
+test('Medição sob demanda: Orca local e Remote usam grade de 2 colunas .sys-meter preservando data-sys e is-offline', () => {
   const resultBlock = frame.slice(
     frame.indexOf('function sysMeasureResultHtml'),
     frame.indexOf('function sysPopoverHtml')
   )
   assert.ok(resultBlock.includes('class="sys-meter sys-result-line${result.local.ok ? \'\' : \' is-offline\'}" data-sys-local="1"'))
-  assert.ok(resultBlock.includes('class="sys-meter sys-result-line${result.xeon.ok ? \'\' : \' is-offline\'}" data-sys-xeon="1"'))
+  assert.ok(resultBlock.includes('class="sys-meter sys-result-line${result.remote.ok ? \'\' : \' is-offline\'}" data-sys-remote="1"'))
   assert.ok(resultBlock.includes('<span class="sys-meter-label">Orca local</span>'))
-  assert.ok(resultBlock.includes('<span class="sys-meter-label">Xeon</span>'))
+  assert.ok(resultBlock.includes('<span class="sys-meter-label">${esc(remoteName)}</span>'))
   assert.equal(resultBlock.includes('Orca local: RAM'), false)
-  assert.equal(resultBlock.includes('Xeon: RAM'), false)
+  assert.equal(resultBlock.includes('Remote: RAM'), false)
   const popoverBlock = frame.slice(frame.indexOf('function sysPopoverHtml'), frame.indexOf('function topBar'))
   assert.ok(popoverBlock.includes('class="sys-meter"'))
   assert.ok(popoverBlock.includes('<span class="sys-meter-label">Plugin</span>'))
-  assert.ok(popoverBlock.includes('<span class="sys-meter-label">Host Windows</span>'))
+  assert.ok(popoverBlock.includes('<span class="sys-meter-label">Host local</span>'))
   assert.ok(popoverBlock.includes('sys-meter-value'))
   assert.match(css, /\.sys-meter\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*78px minmax\(0,\s*1fr\);/s)
   assert.match(css, /\.sys-meter-label\s*\{[^}]*color:\s*var\(--tf-muted\);/s)
@@ -1187,7 +1192,7 @@ test('Medição sob demanda: Orca local e Xeon usam grade de 2 colunas .sys-mete
   }
 })
 
-test('RAM semântica: faixas <75 neutro, 75–87 âmbar is-warn e >=88 vermelho is-danger no chip e no Xeon', () => {
+test('RAM semântica: faixas <75 neutro, 75–87 âmbar is-warn e >=88 vermelho is-danger no chip e no Remote', () => {
   assert.equal(memorySeverityClass(0), '')
   assert.equal(memorySeverityClass(74), '')
   assert.equal(memorySeverityClass(74.9), '')
@@ -1207,9 +1212,9 @@ test('RAM semântica: faixas <75 neutro, 75–87 âmbar is-warn e >=88 vermelho 
     frame.indexOf('function sysMeasureResultHtml'),
     frame.indexOf('function sysPopoverHtml')
   )
-  assert.ok(resultBlock.includes('memorySeverityClass(xeonHost?.memoryUsagePercent)'))
-  assert.ok(resultBlock.includes('class="sys-pct${xeonTone ? ` ${xeonTone}` : \'\'}"'))
-  assert.ok(resultBlock.includes('formatSystemPercent(xeonHost.memoryUsagePercent)'))
+  assert.ok(resultBlock.includes('memorySeverityClass(remoteHost?.memoryUsagePercent)'))
+  assert.ok(resultBlock.includes('class="sys-pct${remoteTone ? ` ${remoteTone}` : \'\'}"'))
+  assert.ok(resultBlock.includes('formatSystemPercent(remoteHost.memoryUsagePercent)'))
 
   assert.match(css, /\.fbtn\.sys-chip\.is-warn\s*\{[^}]*color:\s*var\(--tf-needs-ink\);/s)
   assert.match(css, /\.fbtn\.sys-chip\.is-danger\s*\{[^}]*color:\s*var\(--tf-error-ink\);/s)
@@ -1228,7 +1233,7 @@ test('Bots do time: controle segmentado ⚡ Por atividade / ⋮⋮ Manual persis
   assert.ok(botsBlock.includes('shouldShowResetBotOrder(botOrderMode, snap.bots, customBotOrder)'))
   assert.ok(botsBlock.includes('resetOrderVisible'))
   assert.ok(botsBlock.includes('↺ Resetar'))
-  assert.ok(botsBlock.includes("botCard(bot, hasActiveBotSelection, botOrderMode === 'manual')"))
+  assert.ok(botsBlock.includes("botCard(bot, hasActiveBotSelection, botOrderMode === 'manual', ownerDisplayName(snap))"))
   assert.ok(frame.includes('let botOrderMode: BotOrderMode = loadSavedBotMode()'))
   const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"))
   assert.ok(clickBlock.includes('[data-bot-order-mode]'))
@@ -1362,7 +1367,7 @@ test('Polimento 3: títulos quase idênticos não duplicam a linha Tarefa e tít
   const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
   assert.ok(threadBlock.includes('titlesEquivalentForUi(linkedItemTitle, taskTitle)'))
   assert.ok(threadBlock.includes('worker.title && !isSession && (!hasLinkedItem || taskIsDistinct)'))
-  const linked = 'Team Flow Cockpit: ler avatares reais dos bots remotos do Xeon via SSH'
+  const linked = 'Team Flow Cockpit: ler avatares reais dos bots remotos do Remote via SSH'
   const task = 'Team Flow Cockpit: avatares reais de bots remotos via SSH'
   assert.equal(titlesEquivalentForUi(linked, task), true)
   assert.equal(titlesEquivalentForUi(linked, 'Corrigir upload de imagens no Drawer'), false)
@@ -1376,8 +1381,25 @@ test('Polimento 4: badge .thread-state compacto do worker mantém ● + tempo re
   assert.ok(threadBlock.includes('`● ${esc(threadStatusLabel(worker))}`'))
   assert.match(css, /\.thread-state\s*\{[^}]*white-space:\s*nowrap;[^}]*flex:\s*0 0 auto;/s)
   assert.match(css, /\.thread-state-verb\s*\{\s*display:\s*none;\s*\}/s)
+  assert.match(css, /\.bot-card\s*\{[^}]*container-type:\s*inline-size;[^}]*container-name:\s*botcard;/s)
   assert.match(
     css,
-    /@container\s+cockpit\s+\(min-width:\s*720px\)\s*\{\s*\.thread-state-verb\s*\{\s*display:\s*inline;\s*\}\s*\}/s
+    /@container\s+botcard\s+\(min-width:\s*520px\)\s*\{\s*\.thread-state-verb\s*\{\s*display:\s*inline;\s*\}\s*\}/s
   )
+  assert.equal(
+    /@container\s+cockpit\s+\(min-width:\s*720px\)\s*\{\s*\.thread-state-verb/s.test(css),
+    false
+  )
+})
+
+
+test('UI genérica pt-BR: pendências/pedido/pergunta e medição remota condicional sem dados fixos', () => {
+  assert.ok(frame.includes("return snap.ownerName?.trim() || 'você'"))
+  assert.ok(frame.includes('Pendências que dependem de ${esc(ownerDisplayName(snap))}'))
+  assert.ok(frame.includes("return 'Descrição · Pedido direto'"))
+  assert.ok(frame.includes('Pergunta para você'))
+  assert.ok(frame.includes('Medir Orca & ${remoteName}'))
+  assert.ok(frame.includes("'Sem ambiente remoto configurado — somente host local'"))
+  assert.ok(css.includes('--tf-host-remote'))
+  assert.ok(css.includes('.tac-chip.host-remote'))
 })

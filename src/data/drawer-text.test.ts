@@ -46,14 +46,14 @@ test('drawer-text: espaço ao redor de <code> inline é sempre preservado', () =
 })
 
 test('drawer-text: PRÓXIMO PASSO vira linha de fluxo com · e mantém · dentro de code intacto', () => {
-  const flow = renderNextStepFlow('Worker ctx_9e206ba8c2cd executando (edit) · aguardando revisão do Orca-Dev')
+  const flow = renderNextStepFlow('Worker ctx_9e206ba8c2cd executando (edit) · aguardando revisão do Dev Bot')
   assert.ok(flow.includes('next-flow'))
   assert.ok(flow.includes('next-current'))
   assert.ok(flow.includes('next-target'))
   assert.ok(flow.includes('●'))
   assert.ok(flow.includes('→'))
   assert.ok(flow.includes('Worker ctx_9e206ba8c2cd executando (edit)'))
-  assert.ok(flow.includes('aguardando revisão do Orca-Dev'))
+  assert.ok(flow.includes('aguardando revisão do Dev Bot'))
 
   const split = splitNextStep('`a · b` · próximo `passo`')
   assert.equal(split.hasSeparator, true)
@@ -63,14 +63,14 @@ test('drawer-text: PRÓXIMO PASSO vira linha de fluxo com · e mantém · dentro
   assert.ok(inlineFlow.includes('<code>a · b</code>'))
   assert.ok(inlineFlow.includes('próximo'))
 
-  const single = renderNextStepFlow('Aguardando decisão do Athos')
+  const single = renderNextStepFlow('Aguardando sua decisão')
   assert.ok(single.includes('next-single'))
   assert.equal(single.includes('next-flow'), false)
   assert.equal(single.includes('→'), false)
 })
 
 test('drawer-text: PRÓXIMO PASSO aceita ; como separador, oculta UUID no display e preserva no title', () => {
-  const uuid = '0f7a3a45-328a-4c9b-b1d3-7e5fdb6886e5'
+  const uuid = '00000000-0000-4000-8000-000000000013'
   const raw = `PR #69926 · aguardando mantenedor; check-in ${uuid} em 15/12 18:00 BRT`
   const split = splitNextStep(raw)
   assert.equal(split.hasSeparator, true)
@@ -104,13 +104,13 @@ test('drawer-text: PRÓXIMO PASSO não repete "aguardando" óbvio entre atual e 
   assert.ok(target[2].includes('CI verde'))
 
   const semicolon = renderNextStepFlow(
-    'Aguardando mantenedor; aguardando check-in 0f7a3a45-328a-4c9b-b1d3-7e5fdb6886e5 em 15/12 18:00 BRT'
+    'Aguardando mantenedor; aguardando check-in 00000000-0000-4000-8000-000000000013 em 15/12 18:00 BRT'
   )
   const semicolonTarget = /<span class="pill next-target" title="([^"]*)">([\s\S]*?)<\/span>/.exec(semicolon)
   assert.ok(semicolonTarget)
   assert.equal(/aguardando/i.test(semicolonTarget[2]), false)
   assert.ok(semicolonTarget[2].includes('Check-in em 15/12 18:00 BRT'))
-  assert.equal(hideLongHexIds('ab 0f7a3a45-328a-4c9b-b1d3-7e5fdb6886e5 cd'), 'ab cd')
+  assert.equal(hideLongHexIds('ab 00000000-0000-4000-8000-000000000013 cd'), 'ab cd')
   assert.equal(hideLongHexIds('commit deadbeefdeadbeef ok'), 'commit ok')
 })
 
@@ -167,7 +167,7 @@ test('drawer-text: PRONTO QUANDO respeita checkboxes Markdown - [x] / - [ ]', ()
 
 test('drawer-text: Descrição com seções numeradas achatadas, sub-itens e inline seguro', () => {
   const description =
-    'Delegada via `Team lead-3D`.\n1. **Contexto:** Ajustar o drawer. 2. **Mudanças:** - Remover truncamento - Garantir **escape** `seguro` 3. **Validação:** Rodar `testes` <b>x</b>'
+    'Delegada via `Lead Bot`.\n1. **Contexto:** Ajustar o drawer. 2. **Mudanças:** - Remover truncamento - Garantir **escape** `seguro` 3. **Validação:** Rodar `testes` <b>x</b>'
   const blocks = parseDescriptionBlocks(description)
   assert.ok(blocks.some((block) => block.kind === 'paragraph'))
   assert.equal(blocks.filter((block) => block.kind === 'section').length, 3)
@@ -251,43 +251,43 @@ test('drawer-text: item numerado sem título mantém o número inline com o text
 test('origem: prioriza remetente real mesmo com crases, aspas ou parênteses', () => {
   const base = { number: 900, title: 'Item', status: 'in-progress' }
   for (const description of [
-    'Tarefa delegada via `Team lead-3D` para revisão.',
-    'Tarefa enviada por `Team lead-3D` para revisão.',
-    'Tarefa delegada via "Team lead-3D" para revisão.',
-    'Tarefa delegada via (Team lead-3D) para revisão.',
-    'From: "Team lead-3D"\nTarefa para revisão.'
+    'Tarefa delegada via `Lead Bot` para revisão.',
+    'Tarefa enviada por `Lead Bot` para revisão.',
+    'Tarefa delegada via "Lead Bot" para revisão.',
+    'Tarefa delegada via (Lead Bot) para revisão.',
+    'From: "Lead Bot"\nTarefa para revisão.'
   ]) {
     const origin = deriveItemOrigin(
       { ...base, description },
-      'Orca-Dev',
-      ['Orca-Dev', 'Team lead-3D']
+      'Dev Bot',
+      ['Dev Bot', 'Lead Bot']
     )
-    assert.equal(origin.via, 'Team lead-3D', `falhou para: ${description}`)
+    assert.equal(origin.via, 'Lead Bot', `falhou para: ${description}`)
   }
   const priority = deriveItemOrigin(
-    { ...base, description: 'Delegada via `Team lead-3D` para revisão do Orca-Dev.' },
-    'Orca-Dev',
-    ['Orca-Dev', 'Team lead-3D']
+    { ...base, description: 'Delegada via `Lead Bot` para revisão do Dev Bot.' },
+    'Dev Bot',
+    ['Dev Bot', 'Lead Bot']
   )
-  assert.equal(priority.via, 'Team lead-3D')
+  assert.equal(priority.via, 'Lead Bot')
   const unknown = deriveItemOrigin(
     { ...base, description: 'Delegada via `Operador-XPTO`.' },
-    'Orca-Dev',
-    ['Orca-Dev']
+    'Dev Bot',
+    ['Dev Bot']
   )
   assert.equal(unknown.via, 'Operador-XPTO')
 })
 
 test('origem da Descrição: badge real e sem falso Via <dono>', () => {
-  assert.deepEqual(resolveDescriptionOrigin(undefined, 'Team lead-3D', 'Orca-Dev'), {
-    via: 'Team lead-3D'
+  assert.deepEqual(resolveDescriptionOrigin(undefined, 'Lead Bot', 'Dev Bot'), {
+    via: 'Lead Bot'
   })
-  assert.deepEqual(resolveDescriptionOrigin('Athos', 'Team lead-3D', 'Orca-Dev'), {
-    requester: 'Athos',
-    via: 'Team lead-3D'
+  assert.deepEqual(resolveDescriptionOrigin('Alice', 'Lead Bot', 'Dev Bot'), {
+    requester: 'Alice',
+    via: 'Lead Bot'
   })
-  assert.deepEqual(resolveDescriptionOrigin(undefined, 'Orca-Dev', 'Orca-Dev'), {})
-  assert.deepEqual(resolveDescriptionOrigin('Athos', 'Orca-Dev', 'Orca-Dev'), {
-    requester: 'Athos'
+  assert.deepEqual(resolveDescriptionOrigin(undefined, 'Dev Bot', 'Dev Bot'), {})
+  assert.deepEqual(resolveDescriptionOrigin('Alice', 'Dev Bot', 'Dev Bot'), {
+    requester: 'Alice'
   })
 })

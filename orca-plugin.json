@@ -1,9 +1,18 @@
 {
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
   "id": "team-flow-cockpit",
   "name": "Team Flow Cockpit",
   "version": "0.1.0",
-  "description": "Painel read-only em tempo real do fluxo multi-bot do Orca: avatares reais, motor/modelo, workers por host, próximos passos e pendências que dependem do Athos.",
+  "description": "Painel read-only em tempo real do fluxo multi-bot do Orca: avatares, motor/modelo, workers por host, próximos passos e pendências que dependem de você.",
+  "license": "MIT",
+  "author": {
+    "name": "athosroque",
+    "url": "https://github.com/athosroque"
+  },
+  "repository": "https://github.com/athosroque/team-flow-cockpit",
+  "homepage": "https://github.com/athosroque/team-flow-cockpit",
+  "icon": "assets/icon.png",
   "execution": "trusted-worker",
   "pluginApi": 1,
   "engines": {
@@ -14,7 +23,6 @@
     { "kind": "workspace:read" },
     { "kind": "agent:read" },
     { "kind": "notifications:show" },
-    { "kind": "storage:own" },
     { "kind": "settings:own" },
     { "kind": "workspace:write" }
   ],
@@ -78,17 +86,38 @@
       },
       {
         "key": "targetEnvironment",
-        "title": "Ambiente pareado alvo",
-        "description": "Id ou nome do ambiente pareado consultado pelo CLI (ex.: homelab-backend-tailscale). Use 'local' para não passar --environment.",
+        "title": "Ambiente remoto pareado (opcional)",
+        "description": "Id ou nome do ambiente pareado consultado pelo CLI. Deixe vazio ou use 'local' para modo somente local (sem CLI remoto e sem SSH).",
         "type": "string",
-        "default": "homelab-backend-tailscale"
+        "default": ""
       },
       {
         "key": "includeLocalBots",
         "title": "Incluir bots locais deste computador",
-        "description": "Além do ambiente pareado, listar também os bots locais (sem --environment), sem duplicar.",
+        "description": "Além do ambiente remoto configurado, listar também os bots locais (sem --environment), sem duplicar.",
         "type": "boolean",
         "default": true
+      },
+      {
+        "key": "remoteLabel",
+        "title": "Rótulo do ambiente remoto (opcional)",
+        "description": "Nome amigável exibido na UI para o ambiente remoto configurado (ex.: Estação de trabalho).",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "ownerName",
+        "title": "Nome do operador humano (opcional)",
+        "description": "Nome exibido em pendências e pedidos no lugar de 'você'. Deixe vazio para usar o padrão genérico.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "localConfigPath",
+        "title": "Arquivo de overlay local (opcional)",
+        "description": "Caminho de um JSON local de customização. Deixe vazio para usar ~/.orca/team-flow-cockpit.local.json quando existir.",
+        "type": "string",
+        "default": ""
       }
     ]
   }

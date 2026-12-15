@@ -1,6 +1,6 @@
 // Ponte com o CLI do Orca: roda `orca ... --json`, com timeout curto, cache por TTL e
 // coalescing (uma chamada em voo por chave). Nada de polling: quem chama decide o TTL.
-// No Windows o alvo é o ambiente pareado (Tailscale) e, opcionalmente, os bots locais.
+// No Windows o alvo pode ser o ambiente pareado (opt-in via settings) e, opcionalmente, os bots locais.
 //
 // No Windows o Node (após o fix do CVE-2024-27980) recusa executar `.cmd`/`.bat` com
 // `shell: false` (EINVAL). Por isso: preferimos `orca.exe`; se só houver `.cmd`, rodamos
@@ -9,23 +9,28 @@ import { execFile, type ExecFileOptions } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import * as path from 'node:path'
 import { parseDiagnosticsMemory } from './system-metrics'
+import { clearRemoteBotAvatarCache } from './remote-bot-avatars'
 import type {
+  DegradationSourceInfo,
   MemoryDiagnosticsParsed,
   RawBotChat,
   RawItem,
   RawWorker,
   RawWorktree,
+  SnapshotDegradation,
   WorkerShowInfo
 } from '../types'
 
 const DEFAULT_TIMEOUT_MS = 8000
-/** Chamadas remotas (Tailscale) ganham margem maior: o túnel oscila e o spawn é lento. */
+/** Chamadas remotas ganham margem maior: a rede pode oscilar e o spawn é lento. */
 const DEFAULT_REMOTE_TIMEOUT_MS = 15000
 const MAX_BUFFER = 8 * 1024 * 1024
-const DEFAULT_TARGET_ENVIRONMENT = 'homelab-backend-tailscale'
+const DEFAULT_TARGET_ENVIRONMENT = ''
 const LOG_THROTTLE_MS = 60_000
 const DIAGNOSTIC_TTL_MS = 5 * 60_000
-/** Teto de execuções simultâneas do CLI (spawns caros via Electron/Tailscale). */
+/** Idade máxima do fallback `lastValid`: 2x o TTL da consulta (evita congelar estado). */
+export const STALE_MAX_AGE_FACTOR = 2
+/** Teto de execuções simultâneas do CLI (spawns caros via Electron). */
 const MAX_CONCURRENT_CLI = 4
 
 /**
@@ -248,6 +253,11 @@ export const TTL = {
   botChats: 5_000
 } as const
 
+export interface BotServerRef {
+  name?: string | null
+  on?: string | null
+}
+
 export interface BotListEntry {
   id: string
   name: string
@@ -260,9 +270,30 @@ export interface BotListEntry {
   chats?: { count?: number } | null
   paused?: boolean
   linked?: string[]
+  /** Servidor pareado dono do bot (`orca bot list --json`); `null`/ausente = local. */
+  server?: BotServerRef | null
 }
 
 export type CliScope = 'local' | 'remote'
+
+/** Seletor explícito de ambiente de um bot de servidor pareado (`server.on` vence `server.name`). */
+export function botServerSelector(bot: { server?: BotServerRef | null } | null | undefined): string | null {
+  const server = bot?.server
+  if (!server || typeof server !== 'object') return null
+  const on = typeof server.on === 'string' ? server.on.trim() : ''
+  if (on) return on
+  const name = typeof server.name === 'string' ? server.name.trim() : ''
+  return name || null
+}
+
+export function hasRemoteServer(bot: { server?: BotServerRef | null } | null | undefined): boolean {
+  return Boolean(bot?.server && typeof bot.server === 'object')
+}
+
+/** Tamanho de página e teto de segurança da paginação de `orchestration worker-list`. */
+export const WORKER_LIST_PAGE_SIZE = 100
+export const MAX_WORKER_LIST_PAGES = 5
+export const MAX_WORKER_LIST_WORKERS = WORKER_LIST_PAGE_SIZE * MAX_WORKER_LIST_PAGES
 
 /** Um host pareado/local como `orca host list --json` devolve em `hosts[]`. */
 export interface HostListEntry {
@@ -291,6 +322,49 @@ export interface OrcaCliBridgeOptions {
 interface CacheEntry {
   expires: number
   value: unknown
+}
+
+interface StaleValidEntry {
+  value: unknown
+  storedAt: number
+  ttlMs: number
+}
+
+interface ExpiredSourceInfo {
+  ageMs: number
+  maxAgeMs: number
+  ttlMs: number
+  at: number
+}
+
+/** Grupos de cache que podem ser invalidados seletivamente por eventos reais. */
+export type BridgeCacheGroup =
+  | 'bot-list'
+  | 'bot-items'
+  | 'worktrees'
+  | 'workers'
+  | 'bot-chats'
+  | 'worker-show'
+
+function cacheGroupOfKey(key: string): BridgeCacheGroup | null {
+  if (key.startsWith('bot-list:')) return 'bot-list'
+  if (key.startsWith('items:')) return 'bot-items'
+  if (key.startsWith('worktree-ps:')) return 'worktrees'
+  if (key.startsWith('workers:')) return 'workers'
+  if (key.startsWith('bot-chats:')) return 'bot-chats'
+  if (key.startsWith('worker-show:')) return 'worker-show'
+  return null
+}
+
+/** Cache relevante para cada evento real; `bot-list`, `items` e `worktree ps` sempre entram. */
+export function cacheGroupsForEvent(eventName: string): BridgeCacheGroup[] {
+  if (eventName === 'agent.status.changed') {
+    return ['bot-list', 'bot-items', 'worktrees', 'workers', 'bot-chats', 'worker-show']
+  }
+  if (eventName.startsWith('workspace.')) {
+    return ['bot-list', 'bot-items', 'worktrees', 'workers', 'bot-chats']
+  }
+  return ['bot-list', 'bot-items', 'worktrees']
 }
 
 /** `--environment <selector>` só quando o alvo é um ambiente pareado (nunca em `local`/vazio). */
@@ -552,17 +626,95 @@ export function buildCmdCommandLine(command: string, args: string[]): string {
   return [command, ...args].map(quoteWindowsArg).join(' ')
 }
 
-/** JSON tolerante: aceita BOM/espaços e, se preciso, extrai o objeto inteiro do stdout. */
+function scanJsonValues(text: string): unknown[] {
+  const values: unknown[] = []
+  let index = 0
+  while (index < text.length) {
+    const char = text[index]
+    if (char !== '{' && char !== '[') {
+      index += 1
+      continue
+    }
+    let depth = 0
+    let inString = false
+    let escaped = false
+    let end = -1
+    for (let cursor = index; cursor < text.length; cursor += 1) {
+      const current = text[cursor]
+      if (inString) {
+        if (escaped) {
+          escaped = false
+        } else if (current === '\\') {
+          escaped = true
+        } else if (current === '"') {
+          inString = false
+        }
+        continue
+      }
+      if (current === '"') {
+        inString = true
+        continue
+      }
+      if (current === '{' || current === '[') depth += 1
+      else if (current === '}' || current === ']') {
+        depth -= 1
+        if (depth === 0) {
+          end = cursor
+          break
+        }
+      }
+    }
+    if (end < 0) {
+      index += 1
+      continue
+    }
+    const candidate = text.slice(index, end + 1)
+    try {
+      values.push(JSON.parse(candidate))
+      index = end + 1
+    } catch {
+      index += 1
+    }
+  }
+  return values
+}
+
+function isCliEnvelope(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  return (
+    typeof record.ok === 'boolean' ||
+    'result' in record ||
+    'error' in record ||
+    Array.isArray(record.bots) ||
+    Array.isArray(record.items) ||
+    Array.isArray(record.workers) ||
+    Array.isArray(record.worktrees) ||
+    Array.isArray(record.chats) ||
+    Array.isArray(record.hosts) ||
+    Array.isArray(record.runs)
+  )
+}
+
+/**
+ * JSON tolerante: aceita BOM/espaços, objeto único, logs/banners em volta e múltiplos
+ * objetos no stdout (prefere o último envelope da CLI; senão o último JSON válido).
+ */
 export function parseCliJson(stdout: string): unknown {
   const text = stdout.replace(/^\uFEFF/, '').trim()
+  if (!text) throw new Error('resposta do CLI não é JSON')
   try {
     return JSON.parse(text)
   } catch {
-    const start = text.indexOf('{')
-    const end = text.lastIndexOf('}')
-    if (start >= 0 && end > start) return JSON.parse(text.slice(start, end + 1))
-    throw new Error('resposta do CLI não é JSON')
+    const values = scanJsonValues(text)
+    if (values.length === 0) throw new Error('resposta do CLI não é JSON')
+    const envelopes = values.filter(isCliEnvelope)
+    return envelopes.length > 0 ? envelopes[envelopes.length - 1] : values[values.length - 1]
   }
+}
+
+function arrayOrEmpty<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : []
 }
 
 /** Primeira linha não vazia de um texto (usada para o stderr "útil"). */
@@ -650,7 +802,7 @@ function preferActiveBot(current: BotListEntry, candidate: BotListEntry): boolea
 }
 
 /**
- * No worker-list, um worker `--on notebook` pode aparecer no host remoto como stub coordenador
+ * No worker-list, um worker `--on remote-host` pode aparecer no host remoto como stub coordenador
  * (sem `agent`/`workspace`) e no host local como registro completo. Preferimos o registro local
  * quando ele é do runtime local ou mais rico que o stub remoto.
  */
@@ -683,7 +835,7 @@ export const CLI_CONCURRENCY = MAX_CONCURRENT_CLI
 /**
  * `Promise.all` com um pool: executa no máximo `limit` mappers simultâneos,
  * preservando a ordem dos resultados. Evita ~12 spawns do Orca.exe de uma vez
- * derrubando o túnel Tailscale e apagando a esteira.
+ * derrubando a conexão remota e apagando a esteira.
  */
 export async function mapWithConcurrency<T, R>(
   values: readonly T[],
@@ -728,18 +880,29 @@ export class OrcaCliBridge {
   private readonly execPath: string
   private readonly now: () => number
   private logger: ((line: string) => void) | null = null
-  private lastFailure: { summary: string; at: number } | null = null
-  private lastDegradedAt: number | null = null
+  /** Falhas recentes por chave/fonte; uma chamada bem-sucedida só limpa a própria fonte. */
+  private readonly recentFailures = new Map<string, { summary: string; at: number }>()
   private lastRemoteHostId: string | null = null
+  private workerListWarningText: string | null = null
+  /** Incrementa em `invalidate()` para impedir respostas antigas de sobrescreverem a geração nova. */
+  private generation = 0
   private readonly logTimes = new Map<string, number>()
   private readonly cache = new Map<string, CacheEntry>()
   private readonly inflight = new Map<string, Promise<unknown>>()
-  /** Último valor válido por chave de cache (stale-while-error). */
-  private readonly lastValid = new Map<string, unknown>()
+  /** Época por chave para invalidar seletivamente sem deixar spawn antigo repopular o cache. */
+  private readonly keyEpochs = new Map<string, number>()
+  /** Último valor válido por chave de cache (stale-while-error com idade máxima). */
+  private readonly lastValid = new Map<string, StaleValidEntry>()
   /** Chaves cujo último ciclo falhou e está servindo dado em cache (degradado). */
   private readonly degraded = new Set<string>()
+  /** Fontes cujo último valor válido expirou pela idade máxima e foi descartado. */
+  private readonly expiredSources = new Map<string, ExpiredSourceInfo>()
   private readonly botScope = new Map<string, CliScope>()
   private readonly botScopePaused = new Map<string, boolean>()
+  private readonly botEnvironment = new Map<string, string>()
+  private readonly botServerKeys = new Set<string>()
+  /** Bots pareados vistos em modo local-only: nunca consultar sem `--environment`. */
+  private readonly blockedRemoteBots = new Set<string>()
   private readonly workerScope = new Map<string, CliScope>()
   private readonly worktreeScope = new Map<string, CliScope>()
 
@@ -762,25 +925,66 @@ export class OrcaCliBridge {
     this.includeLocalBots = options.includeLocalBots ?? true
   }
 
-  /** Logger do host (`orca.log`), injetado após a ativação. */
-  setLogger(logger: (line: string) => void): void {
+  /** Logger do host (`orca.log`), injetado após a ativação; `null` limpa no deactivate. */
+  setLogger(logger: ((line: string) => void) | null): void {
     this.logger = logger
   }
 
-  /** Resumo JSON-safe da última falha recente do CLI, para o campo `diagnostics`. */
+  /** Metadado estruturado das fontes degradadas/expiradas e suas idades. */
+  degradation(): SnapshotDegradation {
+    const now = this.now()
+    const sources: DegradationSourceInfo[] = []
+    for (const key of this.degraded) {
+      const entry = this.lastValid.get(key)
+      if (!entry) continue
+      sources.push({
+        key,
+        state: 'degraded',
+        ageMs: Math.max(0, now - entry.storedAt),
+        maxAgeMs: entry.ttlMs * STALE_MAX_AGE_FACTOR,
+        ttlMs: entry.ttlMs
+      })
+    }
+    for (const [key, info] of [...this.expiredSources.entries()]) {
+      if (now - info.at > DIAGNOSTIC_TTL_MS) {
+        this.expiredSources.delete(key)
+        continue
+      }
+      sources.push({
+        key,
+        state: 'expired',
+        ageMs: info.ageMs,
+        maxAgeMs: info.maxAgeMs,
+        ttlMs: info.ttlMs
+      })
+    }
+    sources.sort((a, b) => a.key.localeCompare(b.key))
+    return { degraded: sources.length > 0, sources }
+  }
+
+  /** Resumo JSON-safe das falhas recentes do CLI (por fonte) e degradações, para `diagnostics`. */
   diagnostics(): string | undefined {
     const parts: string[] = []
-    if (this.lastFailure && this.now() - this.lastFailure.at <= DIAGNOSTIC_TTL_MS) {
-      parts.push(this.lastFailure.summary)
+    const now = this.now()
+    for (const [key, failure] of [...this.recentFailures.entries()]) {
+      if (now - failure.at > DIAGNOSTIC_TTL_MS) {
+        this.recentFailures.delete(key)
+        continue
+      }
+      if (!parts.includes(failure.summary)) parts.push(failure.summary)
     }
-    if (
-      this.degraded.size > 0 &&
-      this.lastDegradedAt !== null &&
-      this.now() - this.lastDegradedAt <= DIAGNOSTIC_TTL_MS
-    ) {
-      parts.push(
-        `dados em cache (degradados): ${this.degraded.size} consulta(s) mantendo o último snapshot válido`
-      )
+    const degradation = this.degradation()
+    if (degradation.degraded) {
+      const degradedCount = degradation.sources.filter((source) => source.state === 'degraded').length
+      const expiredCount = degradation.sources.filter((source) => source.state === 'expired').length
+      const pieces: string[] = []
+      if (degradedCount > 0) {
+        pieces.push(`${degradedCount} consulta(s) mantendo o último snapshot válido`)
+      }
+      if (expiredCount > 0) {
+        pieces.push(`${expiredCount} fonte(s) expirada(s) pela idade máxima`)
+      }
+      parts.push(`dados em cache (degradados): ${pieces.join(' e ')}`)
     }
     return parts.length > 0 ? parts.join(' · ') : undefined
   }
@@ -795,13 +999,53 @@ export class OrcaCliBridge {
   }
 
   invalidate(): void {
+    this.generation += 1
     this.cache.clear()
+    this.inflight.clear()
+    this.keyEpochs.clear()
     this.lastValid.clear()
     this.degraded.clear()
+    this.expiredSources.clear()
+    this.recentFailures.clear()
+    this.lastRemoteHostId = null
+    this.workerListWarningText = null
     this.botScope.clear()
     this.botScopePaused.clear()
+    this.botEnvironment.clear()
+    this.botServerKeys.clear()
+    this.blockedRemoteBots.clear()
     this.workerScope.clear()
     this.worktreeScope.clear()
+    clearRemoteBotAvatarCache()
+  }
+
+  /** Invalida só os grupos de cache relevantes ao evento, sem derrubar todo o bridge. */
+  invalidateEventCaches(eventName: string, groups?: readonly BridgeCacheGroup[]): void {
+    const targets = new Set(groups ?? cacheGroupsForEvent(eventName))
+    const matches = (key: string): boolean => {
+      const group = cacheGroupOfKey(key)
+      return group !== null && targets.has(group)
+    }
+    for (const key of [...this.cache.keys()]) {
+      if (!matches(key)) continue
+      this.cache.delete(key)
+      this.bumpKeyEpoch(key)
+      this.degraded.delete(key)
+    }
+    for (const key of [...this.inflight.keys()]) {
+      if (!matches(key)) continue
+      this.inflight.delete(key)
+      this.bumpKeyEpoch(key)
+      this.degraded.delete(key)
+    }
+  }
+
+  private epochOf(key: string): number {
+    return this.keyEpochs.get(key) ?? 0
+  }
+
+  private bumpKeyEpoch(key: string): void {
+    this.keyEpochs.set(key, this.epochOf(key) + 1)
   }
 
   private remoteEnabled(): boolean {
@@ -814,8 +1058,17 @@ export class OrcaCliBridge {
     return this.includeLocalBots ? ['remote', 'local'] : ['remote']
   }
 
-  private argsFor(args: string[], scope: CliScope): string[] {
-    return scope === 'remote' ? [...args, ...environmentArgs(this.targetEnvironment)] : args
+  private argsFor(
+    args: string[],
+    scope: CliScope,
+    environmentOverride?: string | null
+  ): string[] {
+    if (scope !== 'remote') return args
+    const target =
+      environmentOverride !== undefined
+        ? (environmentOverride ?? '').trim()
+        : this.targetEnvironment
+    return [...args, ...environmentArgs(target)]
   }
 
   private assertSafeArgs(args: string[]): void {
@@ -954,7 +1207,7 @@ export class OrcaCliBridge {
     return invocations
   }
 
-  private noteFailure(label: string, error: unknown, stderr?: string): void {
+  private noteFailure(sourceKey: string, label: string, error: unknown, stderr?: string): void {
     const message = error instanceof Error ? error.message : String(error)
     const code =
       (error as NodeJS.ErrnoException)?.code ??
@@ -963,13 +1216,20 @@ export class OrcaCliBridge {
     // stderr vazio (ou só espaço) não pode esconder a causa impressa no stdout:
     // o CLI do Orca devolve `{"ok":false,"error":{code,message}}` em stdout.
     const stdoutDetail = (error as { stdoutDetail?: unknown })?.stdoutDetail
+    const messageDetail =
+      error instanceof Error && error.message.trim() ? error.message.trim() : undefined
     const detail =
       firstUsefulLine(stderr) ??
-      (typeof stdoutDetail === 'string' && stdoutDetail.trim() ? stdoutDetail.trim() : undefined)
+      (typeof stdoutDetail === 'string' && stdoutDetail.trim() ? stdoutDetail.trim() : undefined) ??
+      messageDetail
     const suffix = detail ? ` — ${detail.slice(0, 120)}` : ''
     const summary = `CLI: ${code} (${label})${target}${suffix}`
     const now = this.now()
-    this.lastFailure = { summary, at: now }
+    this.recentFailures.set(sourceKey, { summary, at: now })
+    if (this.recentFailures.size > 100) {
+      const oldest = [...this.recentFailures.entries()].sort((a, b) => a[1].at - b[1].at)[0]
+      if (oldest) this.recentFailures.delete(oldest[0])
+    }
     const lastLog = this.logTimes.get(summary)
     if (lastLog === undefined || now - lastLog >= LOG_THROTTLE_MS) {
       this.logTimes.set(summary, now)
@@ -977,17 +1237,16 @@ export class OrcaCliBridge {
     }
   }
 
-  private clearFailure(): void {
-    this.lastFailure = null
+  private clearFailure(sourceKey: string): void {
+    this.recentFailures.delete(sourceKey)
   }
 
-  private runInvocation(invocation: Invocation, args: string[]): Promise<unknown> {
+  private runInvocation(
+    invocation: Invocation,
+    args: string[],
+    sourceKey: string
+  ): Promise<unknown> {
     return new Promise((resolve, reject) => {
-      const rejectWith = (error: unknown, noNote = false) => {
-        const err = error instanceof Error ? error : new Error(String(error))
-        if (noNote) (err as { noNote?: boolean }).noNote = true
-        reject(err)
-      }
       try {
         this.execFileImpl(
           invocation.file,
@@ -1003,27 +1262,39 @@ export class OrcaCliBridge {
               reject(err)
               return
             }
-            this.clearFailure()
             try {
               const parsed = parseCliJson(stdout) as {
                 ok?: boolean
                 result?: unknown
                 error?: unknown
               }
-              if (parsed && parsed.ok === false) {
-                rejectWith(
-                  new Error(`orca ${args.join(' ')} falhou: ${JSON.stringify(parsed.error)}`),
-                  true
-                )
+              if (
+                parsed &&
+                typeof parsed === 'object' &&
+                !Array.isArray(parsed) &&
+                (parsed as { ok?: unknown }).ok === false
+              ) {
+                const detail = extractStdoutFailureDetail(stdout)
+                const err = new Error(
+                  `orca ${args.join(' ')} falhou: ${JSON.stringify((parsed as { error?: unknown }).error)}`
+                ) as Error & { stdoutDetail?: string }
+                if (detail) err.stdoutDetail = detail
+                reject(err)
                 return
               }
+              this.clearFailure(sourceKey)
               resolve(
-                parsed && typeof parsed === 'object' && 'result' in parsed
-                  ? parsed.result
+                parsed &&
+                  typeof parsed === 'object' &&
+                  !Array.isArray(parsed) &&
+                  'result' in parsed
+                  ? (parsed as { result?: unknown }).result
                   : parsed
               )
             } catch (parseError) {
-              rejectWith(parseError, true)
+              reject(
+                parseError instanceof Error ? parseError : new Error(String(parseError))
+              )
             }
           }
         )
@@ -1033,8 +1304,12 @@ export class OrcaCliBridge {
     })
   }
 
-  private exec(args: string[], options: { silent?: boolean } = {}): Promise<unknown> {
+  private exec(
+    args: string[],
+    options: { silent?: boolean; sourceKey?: string } = {}
+  ): Promise<unknown> {
     const remote = args.includes('--environment')
+    const sourceKey = options.sourceKey ?? `command:${args.join(' ')}`
     let invocations: Invocation[]
     try {
       invocations = this.buildInvocations(
@@ -1042,22 +1317,26 @@ export class OrcaCliBridge {
         remote ? this.remoteTimeoutMs : this.timeoutMs
       )
     } catch (error) {
-      if (!options.silent) this.noteFailure(this.commandLabel(this.command), error)
+      if (!options.silent) this.noteFailure(sourceKey, this.commandLabel(this.command), error)
       return Promise.reject(error instanceof Error ? error : new Error(String(error)))
     }
 
     const attempt = (index: number): Promise<unknown> => {
       const invocation = invocations[index]
-      return this.runInvocation(invocation, args).catch((error: unknown) => {
-        const noNote = Boolean((error as { noNote?: boolean })?.noNote)
+      return this.runInvocation(invocation, args, sourceKey).catch((error: unknown) => {
         const code = (error as NodeJS.ErrnoException)?.code
         const spawnFallback = Boolean(code && SPAWN_FALLBACK_CODES.has(code))
         const executionFallback = isFallbackableExecutionFailure(error)
-        if (!noNote && (spawnFallback || executionFallback) && index + 1 < invocations.length) {
+        if ((spawnFallback || executionFallback) && index + 1 < invocations.length) {
           return attempt(index + 1)
         }
-        if (!noNote && !options.silent) {
-          this.noteFailure(invocation.label, error, (error as { stderr?: string })?.stderr)
+        if (!options.silent) {
+          this.noteFailure(
+            sourceKey,
+            invocation.label,
+            error,
+            (error as { stderr?: string })?.stderr
+          )
         }
         throw error instanceof Error ? error : new Error(String(error))
       })
@@ -1070,7 +1349,10 @@ export class OrcaCliBridge {
     const target = (targetEnvironment ?? '').trim()
     const remote = target !== '' && target.toLowerCase() !== 'local'
     const args = ['diagnostics', 'memory', ...(remote ? ['--environment', target] : [])]
-    const result = await this.exec(args, { silent: true })
+    const result = await this.exec(args, {
+      silent: true,
+      sourceKey: `diagnostics-memory:${remote ? target : 'local'}`
+    })
     return parseDiagnosticsMemory(result)
   }
 
@@ -1087,23 +1369,38 @@ export class OrcaCliBridge {
       const pending = this.inflight.get(key)
       if (pending) return pending as Promise<T>
     }
-    const promise = this.exec(args)
+    if (force && this.inflight.has(key)) {
+      // Um force novo invalida a época do spawn antigo para ele não sobrescrever o mais recente.
+      this.bumpKeyEpoch(key)
+    }
+    const generation = this.generation
+    const epoch = this.epochOf(key)
+    let promise: Promise<T>
+    promise = this.exec(args, { sourceKey: key })
       .then((value) => {
-        this.cache.set(key, { expires: this.now() + ttlMs, value })
+        if (
+          this.generation === generation &&
+          this.epochOf(key) === epoch &&
+          this.inflight.get(key) === (promise as unknown as Promise<unknown>)
+        ) {
+          this.cache.set(key, { expires: this.now() + ttlMs, value })
+        }
         return value
       })
       .finally(() => {
-        this.inflight.delete(key)
+        if (this.inflight.get(key) === (promise as unknown as Promise<unknown>)) {
+          this.inflight.delete(key)
+        }
       })
     this.inflight.set(key, promise)
-    return promise as Promise<T>
+    return promise
   }
 
   /**
    * Como `cached`, mas guarda o último valor válido por chave (`lastValid`) e, se uma
-   * consulta falhar (ex.: túnel Tailscale caiu), devolve esse último snapshot válido em
+   * consulta falhar (ex.: ambiente remoto indisponível), devolve esse último snapshot válido em
    * vez de propagar o erro/zerar a lista. Uma resposta vazia *bem-sucedida* atualiza o
-   * valor normalmente (não fica presa no cache antigo).
+   * valor normalmente (não fica presa no cache antigo). O fallback expira após `2x TTL`.
    */
   private async staleCached<T>(
     key: string,
@@ -1111,16 +1408,36 @@ export class OrcaCliBridge {
     ttlMs: number,
     force: boolean
   ): Promise<T> {
+    const generation = this.generation
+    const existing = this.lastValid.get(key)
+    const cacheBefore = this.cache.get(key)
+    const freshCacheHit = !force && Boolean(cacheBefore && cacheBefore.expires > this.now())
+    const pending = this.cached<T>(key, args, ttlMs, force)
+    const epoch = this.epochOf(key)
     try {
-      const value = await this.cached<T>(key, args, ttlMs, force)
-      this.lastValid.set(key, value)
-      this.degraded.delete(key)
+      const value = await pending
+      if (this.generation === generation && this.epochOf(key) === epoch) {
+        if (!(freshCacheHit && existing)) {
+          this.lastValid.set(key, { value, storedAt: this.now(), ttlMs })
+        }
+        this.degraded.delete(key)
+        this.expiredSources.delete(key)
+      }
       return value
     } catch (error) {
-      if (this.lastValid.has(key)) {
-        this.degraded.add(key)
-        this.lastDegradedAt = this.now()
-        return this.lastValid.get(key) as T
+      if (this.generation !== generation || this.epochOf(key) !== epoch) throw error
+      const entry = this.lastValid.get(key)
+      if (entry) {
+        const now = this.now()
+        const ageMs = Math.max(0, now - entry.storedAt)
+        const maxAgeMs = entry.ttlMs * STALE_MAX_AGE_FACTOR
+        if (ageMs <= maxAgeMs) {
+          this.degraded.add(key)
+          return entry.value as T
+        }
+        this.lastValid.delete(key)
+        this.degraded.delete(key)
+        this.expiredSources.set(key, { ageMs, maxAgeMs, ttlMs: entry.ttlMs, at: now })
       }
       throw error
     }
@@ -1139,6 +1456,7 @@ export class OrcaCliBridge {
     preferLocal?: (remoteEntry: T, localEntry: T) => boolean
   ): Promise<T[]> {
     const scopes = this.scopes()
+    const generation = this.generation
     if (scopes.length === 1) {
       const scope = scopes[0]
       const result = await this.staleCached<unknown>(
@@ -1148,7 +1466,7 @@ export class OrcaCliBridge {
         force
       )
       const values = extract(result)
-      remember?.(scope, values)
+      if (this.generation === generation) remember?.(scope, values)
       return values
     }
     let failures = 0
@@ -1162,9 +1480,11 @@ export class OrcaCliBridge {
           })
       )
     )
-    remember?.(remote.scope, remote.values)
-    remember?.(local.scope, local.values)
-    if (failures === scopes.length) onAllFail?.()
+    if (this.generation === generation) {
+      remember?.(remote.scope, remote.values)
+      remember?.(local.scope, local.values)
+      if (failures === scopes.length) onAllFail?.()
+    }
     return dedupeBy(remote.values, local.values, keyOf, preferLocal)
   }
 
@@ -1173,13 +1493,15 @@ export class OrcaCliBridge {
    * localmente, com cache. Serve para resolver o `hostId` canônico do `targetEnvironment`.
    */
   async hostList(force = false): Promise<HostListEntry[]> {
-    const result = await this.staleCached<{ hosts?: HostListEntry[] }>(
+    const result = await this.staleCached<{ hosts?: unknown }>(
       'host-list',
       ['host', 'list'],
       TTL.bots,
       force
     )
-    return result?.hosts ?? []
+    return arrayOrEmpty<HostListEntry>(
+      result && typeof result === 'object' ? (result as { hosts?: unknown }).hosts : undefined
+    )
   }
 
   /**
@@ -1189,13 +1511,18 @@ export class OrcaCliBridge {
    */
   async remoteHostId(force = false): Promise<string | null> {
     if (!this.remoteEnabled()) return 'local'
+    const generation = this.generation
     const target = this.targetEnvironment.trim()
     const lowered = target.toLowerCase()
     const selector = `--environment ${target}`
-    let hosts: HostListEntry[]
+    let hosts: HostListEntry[] = []
     try {
       hosts = await this.hostList(force)
     } catch {
+      return this.generation === generation ? this.lastRemoteHostId : null
+    }
+    if (this.generation !== generation) return null
+    if (!Array.isArray(hosts) || (hosts.length === 0 && this.lastRemoteHostId)) {
       return this.lastRemoteHostId
     }
     const match = hosts.find((entry) => {
@@ -1212,44 +1539,149 @@ export class OrcaCliBridge {
       normalized === 'local' || normalized.startsWith('runtime:') || normalized.startsWith('ssh:')
         ? id
         : `runtime:${id}`
+    if (this.generation !== generation) return null
     this.lastRemoteHostId = resolved
     return resolved
   }
 
+  /** Rota CLI de um bot conforme o escopo de origem e o campo `server` do CLI. */
+  private routeForBotEntry(
+    sourceScope: CliScope,
+    bot: BotListEntry
+  ): { scope: CliScope; environment: string | null } | null {
+    const server = hasRemoteServer(bot)
+    const selector = botServerSelector(bot)
+    if (sourceScope === 'local' && server) {
+      // Modo local-only nunca consulta bot de servidor pareado.
+      if (!this.remoteEnabled()) return null
+      return { scope: 'remote', environment: selector ?? this.targetEnvironment }
+    }
+    if (sourceScope === 'local') return { scope: 'local', environment: null }
+    return { scope: 'remote', environment: selector ?? this.targetEnvironment }
+  }
+
+  private blockRemoteBot(bot: BotListEntry): void {
+    const id = (bot.id ?? '').trim().toLowerCase()
+    const name = (bot.name ?? '').trim().toLowerCase()
+    if (id) this.blockedRemoteBots.add(`id:${id}`)
+    if (name) this.blockedRemoteBots.add(`name:${name}`)
+  }
+
+  private lookupBotRoute(
+    botName: string,
+    botId?: string
+  ): {
+    blocked: boolean
+    scope: CliScope
+    environment: string | null
+    server: boolean
+  } | null {
+    const id = (botId ?? '').trim().toLowerCase()
+    const name = (botName ?? '').trim().toLowerCase()
+    if (id) {
+      const idKey = `id:${id}`
+      if (this.blockedRemoteBots.has(idKey)) {
+        return { blocked: true, scope: 'remote', environment: null, server: true }
+      }
+      const scope = this.botScope.get(idKey)
+      if (scope) {
+        return {
+          blocked: false,
+          scope,
+          environment:
+            scope === 'remote'
+              ? this.botEnvironment.get(idKey) ??
+                (this.remoteEnabled() ? this.targetEnvironment : null)
+              : null,
+          server: this.botServerKeys.has(idKey)
+        }
+      }
+    }
+    if (name) {
+      const nameKey = `name:${name}`
+      const scope = this.botScope.get(nameKey)
+      if (scope) {
+        return {
+          blocked: false,
+          scope,
+          environment:
+            scope === 'remote'
+              ? this.botEnvironment.get(nameKey) ??
+                (this.remoteEnabled() ? this.targetEnvironment : null)
+              : null,
+          server: this.botServerKeys.has(nameKey)
+        }
+      }
+      if (this.blockedRemoteBots.has(nameKey)) {
+        return { blocked: true, scope: 'remote', environment: null, server: true }
+      }
+    }
+    return null
+  }
+
+  private resolveBotCallTarget(
+    botName: string,
+    explicitScope?: CliScope,
+    botId?: string
+  ): { scope: CliScope; environment: string | null } | null {
+    const known = this.lookupBotRoute(botName, botId)
+    if (known?.blocked) return null
+    if (known?.server && explicitScope === 'local') return null
+    const scope: CliScope =
+      explicitScope ?? known?.scope ?? this.botScopeFor(botName, botId)
+    if (scope === 'local') return { scope: 'local', environment: null }
+    const environment = (
+      known?.environment ??
+      (this.remoteEnabled() ? this.targetEnvironment : '')
+    ).trim()
+    if (!environment || environment.toLowerCase() === 'local') return null
+    return { scope: 'remote', environment }
+  }
+
+  private botCacheKey(
+    prefix: 'items' | 'bot-chats',
+    target: { scope: CliScope; environment: string | null },
+    botName: string
+  ): string {
+    const customEnvironment =
+      target.scope === 'remote' &&
+      target.environment &&
+      target.environment !== this.targetEnvironment
+        ? `:env:${target.environment.toLowerCase()}`
+        : ''
+    return `${prefix}:${target.scope}${customEnvironment}:${botName}`
+  }
+
+  /** Seletor de ambiente usado nas chamadas CLI do bot (`null` quando local). */
+  botEnvironmentFor(botName: string, botId?: string): string | null {
+    const route = this.lookupBotRoute(botName, botId)
+    if (route?.blocked) return null
+    if (route) return route.scope === 'remote' ? route.environment : null
+    return this.botScopeFor(botName, botId) === 'remote' && this.remoteEnabled()
+      ? this.targetEnvironment
+      : null
+  }
+
   async botList(force = false): Promise<BotListEntry[]> {
     let allFailed = false
-    const bots = await this.scoped<BotListEntry>(
+    const rawByScope: Partial<Record<CliScope, BotListEntry[]>> = {}
+    const merged = await this.scoped<BotListEntry>(
       'bot-list',
       ['bot', 'list'],
       TTL.bots,
       force,
-      (value) => (value as { bots?: BotListEntry[] })?.bots ?? [],
+      (value) =>
+        arrayOrEmpty<BotListEntry>(
+          value && typeof value === 'object'
+            ? (value as { bots?: unknown }).bots
+            : undefined
+        ),
       (bot) => {
         const id = (bot.id ?? '').trim().toLowerCase()
         return id ? `id:${id}` : `name:${(bot.name ?? '').trim().toLowerCase()}`
       },
       (scope, list) => {
-        for (const bot of list) {
-          const id = (bot.id ?? '').trim().toLowerCase()
-          const name = (bot.name ?? '').trim().toLowerCase()
-          const paused = bot.paused === true
-          const rememberScope = (key: string) => {
-            const existing = this.botScope.get(key)
-            const existingPaused = this.botScopePaused.get(key)
-            if (existing === undefined) {
-              this.botScope.set(key, scope)
-              this.botScopePaused.set(key, paused)
-              return
-            }
-            // Um bot ativo nunca perde escopo/identidade para um homônimo pausado.
-            if (existingPaused === true && !paused) {
-              this.botScope.set(key, scope)
-              this.botScopePaused.set(key, false)
-            }
-          }
-          if (id) rememberScope(`id:${id}`)
-          if (name) rememberScope(`name:${name}`)
-        }
+        rawByScope[scope] = list
       },
       () => {
         allFailed = true
@@ -1258,38 +1690,107 @@ export class OrcaCliBridge {
     )
     // Falha em todos os escopos (sem último valor válido): o worker cai no disco local.
     if (allFailed) throw new Error('bot list indisponível em todos os escopos')
-    // Dedupe final por id e, também por nome, preferindo sempre o bot ativo ao pausado.
-    const unique: BotListEntry[] = []
+
+    const scopes = this.scopes()
+    const sourceEntries: Array<[CliScope, BotListEntry[]]> = scopes.map((scope) => [
+      scope,
+      rawByScope[scope] ?? (scopes.length === 1 ? merged : [])
+    ])
+    const candidates: Array<{
+      bot: BotListEntry
+      route: { scope: CliScope; environment: string | null }
+    }> = []
+    for (const [sourceScope, list] of sourceEntries) {
+      for (const bot of list) {
+        if (!bot || (!bot.id && !bot.name)) continue
+        const route = this.routeForBotEntry(sourceScope, bot)
+        if (!route) {
+          this.blockRemoteBot(bot)
+          continue
+        }
+        candidates.push({ bot, route })
+      }
+    }
+
+    // Dedupe apenas por `id` (ou nome quando o bot não tem id), preferindo o ativo ao
+    // pausado e preservando o seletor de servidor válido. Homônimos locais/remotos com
+    // ids distintos permanecem separados.
+    const unique: Array<{
+      bot: BotListEntry
+      route: { scope: CliScope; environment: string | null }
+    }> = []
     const indexById = new Map<string, number>()
     const indexByName = new Map<string, number>()
-    for (const bot of bots) {
-      const id = (bot.id ?? '').trim().toLowerCase()
-      const name = (bot.name ?? '').trim().toLowerCase()
-      const existingIndex =
-        id && indexById.has(id)
-          ? indexById.get(id)
-          : name && indexByName.has(name)
-            ? indexByName.get(name)
-            : undefined
+    for (const candidate of candidates) {
+      const id = (candidate.bot.id ?? '').trim().toLowerCase()
+      const name = (candidate.bot.name ?? '').trim().toLowerCase()
+      const existingIndex = id
+        ? indexById.get(id)
+        : name
+          ? indexByName.get(name)
+          : undefined
       if (existingIndex !== undefined) {
         const current = unique[existingIndex]
-        if (preferActiveBot(current, bot)) {
-          const oldId = (current.id ?? '').trim().toLowerCase()
-          const oldName = (current.name ?? '').trim().toLowerCase()
-          unique[existingIndex] = bot
-          if (oldId && oldId !== id) indexById.delete(oldId)
-          if (oldName && oldName !== name) indexByName.delete(oldName)
-          if (id) indexById.set(id, existingIndex)
-          if (name) indexByName.set(name, existingIndex)
+        let chosen = current
+        let other = candidate
+        if (current.bot.paused === true && candidate.bot.paused !== true) {
+          chosen = candidate
+          other = current
         }
+        let bot = chosen.bot
+        let route = chosen.route
+        const chosenSelector = botServerSelector(chosen.bot)
+        const otherSelector = botServerSelector(other.bot)
+        if (otherSelector && !chosenSelector) {
+          bot = { ...bot, server: other.bot.server }
+          route = { scope: 'remote', environment: otherSelector }
+        } else if (chosenSelector && route.scope === 'remote') {
+          route = { scope: 'remote', environment: chosenSelector }
+        }
+        unique[existingIndex] = { bot, route }
         continue
       }
       const index = unique.length
-      unique.push(bot)
+      unique.push(candidate)
       if (id) indexById.set(id, index)
       if (name) indexByName.set(name, index)
     }
-    return unique
+
+    for (const entry of unique) {
+      const id = (entry.bot.id ?? '').trim().toLowerCase()
+      const name = (entry.bot.name ?? '').trim().toLowerCase()
+      const paused = entry.bot.paused === true
+      const scope = entry.route.scope
+      const environment = scope === 'remote' ? entry.route.environment : null
+      const server = hasRemoteServer(entry.bot)
+      const rememberScope = (key: string) => {
+        const existing = this.botScope.get(key)
+        const existingPaused = this.botScopePaused.get(key)
+        if (existing === undefined) {
+          this.botScope.set(key, scope)
+          this.botScopePaused.set(key, paused)
+          if (environment) this.botEnvironment.set(key, environment)
+          else this.botEnvironment.delete(key)
+          if (server) this.botServerKeys.add(key)
+          else this.botServerKeys.delete(key)
+          this.blockedRemoteBots.delete(key)
+          return
+        }
+        // Um bot ativo nunca perde escopo/identidade para um homônimo pausado.
+        if (existingPaused === true && !paused) {
+          this.botScope.set(key, scope)
+          this.botScopePaused.set(key, false)
+          if (environment) this.botEnvironment.set(key, environment)
+          else this.botEnvironment.delete(key)
+          if (server) this.botServerKeys.add(key)
+          else this.botServerKeys.delete(key)
+          this.blockedRemoteBots.delete(key)
+        }
+      }
+      if (id) rememberScope(`id:${id}`)
+      if (name) rememberScope(`name:${name}`)
+    }
+    return unique.map((entry) => entry.bot)
   }
 
   /**
@@ -1318,52 +1819,190 @@ export class OrcaCliBridge {
     return this.worktreeScope.get(worktreeId) ?? (this.remoteEnabled() ? 'remote' : 'local')
   }
 
-  async botItems(botName: string, force = false, explicitScope?: CliScope): Promise<RawItem[]> {
-    const scope = this.botScopeFor(botName, undefined, explicitScope)
-    const result = await this.staleCached<{ items?: RawItem[] }>(
-      `items:${scope}:${botName}`,
-      this.argsFor(['bot', 'item', 'list', '--bot', botName], scope),
+  async botItems(
+    botName: string,
+    force = false,
+    explicitScope?: CliScope,
+    botId?: string
+  ): Promise<RawItem[]> {
+    const target = this.resolveBotCallTarget(botName, explicitScope, botId)
+    if (!target) return []
+    const result = await this.staleCached<{ items?: unknown }>(
+      this.botCacheKey('items', target, botName),
+      this.argsFor(['bot', 'item', 'list', '--bot', botName], target.scope, target.environment),
       TTL.items,
       force
     )
-    return result?.items ?? []
+    return arrayOrEmpty<RawItem>(
+      result && typeof result === 'object' ? (result as { items?: unknown }).items : undefined
+    )
   }
 
   /**
    * Chats de um bot (`orca bot chats --bot '<nome>'`), nos escopos ativos. TTL curto e
    * coalescing evitam uma chamada por bot a cada render; `force` fura o cache no refresh manual.
    */
-  async botChats(botName: string, force = false, explicitScope?: CliScope): Promise<RawBotChat[]> {
-    const scope = this.botScopeFor(botName, undefined, explicitScope)
-    const result = await this.staleCached<{ chats?: RawBotChat[] }>(
-      `bot-chats:${scope}:${botName}`,
-      this.argsFor(['bot', 'chats', '--bot', botName], scope),
+  async botChats(
+    botName: string,
+    force = false,
+    explicitScope?: CliScope,
+    botId?: string
+  ): Promise<RawBotChat[]> {
+    const target = this.resolveBotCallTarget(botName, explicitScope, botId)
+    if (!target) return []
+    const result = await this.staleCached<{ chats?: unknown }>(
+      this.botCacheKey('bot-chats', target, botName),
+      this.argsFor(['bot', 'chats', '--bot', botName], target.scope, target.environment),
       TTL.botChats,
       force
     )
-    return result?.chats ?? []
+    return arrayOrEmpty<RawBotChat>(
+      result && typeof result === 'object' ? (result as { chats?: unknown }).chats : undefined
+    )
   }
 
-  async workerList(force = false, limit = 25): Promise<RawWorker[]> {
+  /** Warning da última consulta `worker-list` apenas quando o teto de paginação foi atingido. */
+  workerListPaginationWarning(): string | undefined {
+    return this.workerListWarningText ?? undefined
+  }
+
+  private parseWorkerListPage(value: unknown): {
+    workers: RawWorker[]
+    nextCursor: string | null
+  } {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return { workers: [], nextCursor: null }
+    }
+    const record = value as Record<string, unknown>
+    const workers = arrayOrEmpty<RawWorker>(record.workers)
+    const rawCursor = record.nextCursor ?? record.next_cursor
+    const nextCursor =
+      typeof rawCursor === 'string' && rawCursor.trim()
+        ? rawCursor.trim()
+        : typeof rawCursor === 'number' && Number.isFinite(rawCursor)
+          ? String(rawCursor)
+          : null
+    return { workers, nextCursor }
+  }
+
+  private async fetchWorkerListScope(
+    scope: CliScope,
+    force: boolean
+  ): Promise<{ workers: RawWorker[]; truncated: boolean }> {
+    const environment = scope === 'remote' ? this.targetEnvironment : undefined
+    const envSuffix =
+      scope === 'remote' && environment && environment !== this.targetEnvironment
+        ? `:env:${environment.toLowerCase()}`
+        : ''
+    const collected: RawWorker[] = []
+    const seenDispatches = new Set<string>()
+    const seenCursors = new Set<string>()
+    let cursor: string | null = null
+    let truncated = false
+    for (let pageIndex = 0; pageIndex < MAX_WORKER_LIST_PAGES; pageIndex += 1) {
+      const baseArgs = [
+        'orchestration',
+        'worker-list',
+        '--limit',
+        String(WORKER_LIST_PAGE_SIZE),
+        ...(this.remoteEnabled() ? ['--include-remote'] : []),
+        ...(cursor ? ['--cursor', cursor] : [])
+      ]
+      const cacheKey =
+        pageIndex === 0
+          ? `workers:${scope}${envSuffix}`
+          : `workers:${scope}${envSuffix}:cursor:${cursor ?? ''}`
+      const raw = await this.staleCached<unknown>(
+        cacheKey,
+        this.argsFor(baseArgs, scope, environment),
+        TTL.workers,
+        force
+      )
+      const page = this.parseWorkerListPage(raw)
+      for (const worker of page.workers) {
+        const dispatchId = (worker.dispatchId ?? '').trim()
+        if (dispatchId && seenDispatches.has(dispatchId)) continue
+        if (dispatchId) seenDispatches.add(dispatchId)
+        collected.push(worker)
+      }
+      if (!page.nextCursor || page.nextCursor === cursor || seenCursors.has(page.nextCursor)) {
+        break
+      }
+      seenCursors.add(page.nextCursor)
+      if (pageIndex === MAX_WORKER_LIST_PAGES - 1) {
+        truncated = true
+        break
+      }
+      cursor = page.nextCursor
+    }
+    return { workers: collected, truncated }
+  }
+
+  async workerList(force = false): Promise<RawWorker[]> {
+    const generation = this.generation
+    const scopes = this.scopes()
     const byScope: Partial<Record<CliScope, Map<string, RawWorker>>> = {}
-    const workers = await this.scoped<RawWorker>(
-      `workers:${limit}`,
-      ['orchestration', 'worker-list', '--limit', String(limit)],
-      TTL.workers,
-      force,
-      (value) => (value as { workers?: RawWorker[] })?.workers ?? [],
-      (worker) => worker.dispatchId,
-      (scope, values) => {
-        byScope[scope] = new Map(values.map((worker) => [worker.dispatchId, worker]))
-      },
-      undefined,
-      preferLocalWorker
-    )
+    let anyTruncated = false
+    const rememberScope = (scope: CliScope, workers: RawWorker[]) => {
+      const map = new Map<string, RawWorker>()
+      for (const worker of workers) {
+        if (worker.dispatchId && !map.has(worker.dispatchId)) {
+          map.set(worker.dispatchId, worker)
+        }
+      }
+      byScope[scope] = map
+    }
+    let workers: RawWorker[]
+    if (scopes.length === 1) {
+      const scope = scopes[0]
+      const result = await this.fetchWorkerListScope(scope, force)
+      anyTruncated = result.truncated
+      rememberScope(scope, result.workers)
+      workers = result.workers
+    } else {
+      const outcomes = await Promise.all(
+        scopes.map((scope) =>
+          this.fetchWorkerListScope(scope, force)
+            .then((result) => ({ scope, ...result }))
+            .catch(() => ({ scope, workers: [] as RawWorker[], truncated: false }))
+        )
+      )
+      const remote = outcomes.find((entry) => entry.scope === 'remote')
+      const local = outcomes.find((entry) => entry.scope === 'local')
+      anyTruncated = outcomes.some((entry) => entry.truncated)
+      if (remote) rememberScope('remote', remote.workers)
+      if (local) rememberScope('local', local.workers)
+      workers = dedupeBy(
+        remote?.workers ?? [],
+        local?.workers ?? [],
+        (worker) => worker.dispatchId,
+        preferLocalWorker
+      )
+    }
+    if (anyTruncated) {
+      const warning = `worker-list atingiu o teto de paginação de ${MAX_WORKER_LIST_PAGES} páginas (${MAX_WORKER_LIST_WORKERS} workers); pode haver excedente fora do snapshot`
+      this.workerListWarningText = warning
+      const now = this.now()
+      const lastLog = this.logTimes.get(warning)
+      if (lastLog === undefined || now - lastLog >= LOG_THROTTLE_MS) {
+        this.logTimes.set(warning, now)
+        this.logger?.(warning)
+      }
+    } else {
+      this.workerListWarningText = null
+    }
+    if (this.generation !== generation) return workers
     for (const worker of workers) {
       const fromLocal = byScope.local?.get(worker.dispatchId)
       const fromRemote = byScope.remote?.get(worker.dispatchId)
       const scope: CliScope =
-        fromLocal === worker ? 'local' : fromRemote === worker ? 'remote' : fromLocal ? 'local' : 'remote'
+        fromLocal === worker
+          ? 'local'
+          : fromRemote === worker
+            ? 'remote'
+            : fromLocal
+              ? 'local'
+              : 'remote'
       this.workerScope.set(worker.dispatchId, scope)
     }
     return workers
@@ -1375,19 +2014,30 @@ export class OrcaCliBridge {
       ['orchestration', 'run-list'],
       TTL.runs,
       force,
-      (value) => (value as { runs?: { id: string; objective: string }[] })?.runs ?? [],
+      (value) =>
+        arrayOrEmpty<{ id: string; objective: string }>(
+          value && typeof value === 'object'
+            ? (value as { runs?: unknown }).runs
+            : undefined
+        ),
       (run) => run.id
     )
   }
 
   async worktreePs(force = false): Promise<RawWorktree[]> {
+    const generation = this.generation
     const byScope: Partial<Record<CliScope, Map<string, RawWorktree>>> = {}
     const worktrees = await this.scoped<RawWorktree>(
       'worktree-ps',
       ['worktree', 'ps', '--since', '7d'],
       TTL.worktree,
       force,
-      (value) => (value as { worktrees?: RawWorktree[] })?.worktrees ?? [],
+      (value) =>
+        arrayOrEmpty<RawWorktree>(
+          value && typeof value === 'object'
+            ? (value as { worktrees?: unknown }).worktrees
+            : undefined
+        ),
       (tree) => tree.worktreeId,
       (scope, values) => {
         const map = new Map<string, RawWorktree>()
@@ -1397,6 +2047,7 @@ export class OrcaCliBridge {
         byScope[scope] = map
       }
     )
+    if (this.generation !== generation) return worktrees
     for (const tree of worktrees) {
       if (!tree.worktreeId) continue
       const fromLocal = byScope.local?.get(tree.worktreeId)
@@ -1439,7 +2090,7 @@ export class OrcaCliBridge {
         TTL.workerShow,
         force
       )
-      if (!result) return null
+      if (!result || typeof result !== 'object' || Array.isArray(result)) return null
       const categories = result.projection?.attention?.categories
       const providerModel = providerModelFromWorkerShow(result)
       return {

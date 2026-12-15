@@ -1,6 +1,6 @@
-// Registro dos bots do Xeon (ambiente pareado homelab-backend-tailscale): casa id/nome do CLI
-// com a pasta local e com os assets empacotados, para o painel funcionar também no Windows,
-// onde ~/.orca/bots só tem os bots locais do notebook.
+// Registro genérico de bots: sem lista fixa de nomes, ids ou pastas.
+// A identidade vem da descoberta dinâmica (CLI `orca bot list --json` e `~/.orca/bots`);
+// mascote e cor de destaque usam seleção determinística por hash estável de id/nome.
 
 export interface KnownBot {
   id: string
@@ -8,79 +8,91 @@ export interface KnownBot {
   name: string
 }
 
-export const KNOWN_BOTS: KnownBot[] = [
-  { id: '3e1b14e4-2112-420d-b412-08aaca447e19', folder: 'fabrica3d', name: 'Team lead-3D' },
-  { id: 'c32a718e-bde6-47a0-bb3b-e61203567521', folder: 'frontend-3d', name: 'Frontend-3D' },
-  { id: '8ce8ab72-4183-42bc-bead-ffb7c27b8e1e', folder: 'qa-fabrica3d', name: 'Auditor-3D' },
-  { id: 'f2ceac4d-532a-496b-9240-960b3e27621f', folder: 'homelab-infra', name: 'Infra-Xeon' },
-  { id: '8f1382e1-1bfc-4f2f-97c0-8a1adff61476', folder: 'custos-3d', name: 'Producao-3D' },
-  { id: '6e62ee14-0374-40d2-aa2b-d448eadd225a', folder: 'pentest-xeon', name: 'Pentest-Xeon' },
-  { id: '450e5fea-e28d-4048-beb4-197ec58c1737', folder: 'repo-xeon', name: 'Repo-Xeon' },
-  { id: '9e8593d2-7c5c-40c5-8557-2561274528dc', folder: 'orca-dev', name: 'Orca-Dev' },
-  { id: '7de75688-fb04-42aa-ae6b-c15702e6cd29', folder: 'weblab-3d', name: 'WebLab-3D' },
-  { id: '0de5d36c-d887-4731-8908-3b4704a4df2d', folder: 'cebraspe', name: 'Cebraspe' },
-  { id: '5657ae7c-93d6-49a1-ae29-978f6106acc2', folder: 'curriculo', name: 'Currículo' }
-]
-
-/** Bots cujo avatar foi empacotado como PNG 64x64 em `assets/bot-avatars/<pasta>.png`. */
-export const PACKAGED_AVATAR_FOLDERS: ReadonlySet<string> = new Set([
-  'fabrica3d',
-  'qa-fabrica3d',
-  'frontend-3d',
-  'custos-3d',
-  'homelab-infra',
-  'pentest-xeon'
-])
-
-/** Mascotes oficiais para quem não tem avatar PNG empacotado. */
-export const MASCOT_BY_FOLDER: Readonly<Record<string, string>> = {
-  'repo-xeon': 'L2',
-  'weblab-3d': 'J1',
-  cebraspe: 'E1',
-  'orca-dev': 'E1',
-  frontend: 'F1',
-  'unreviewed-agent-work': 'K2'
-}
-
-/** Nomes extras (sem id estável) que caem no mapa de mascotes. */
-const NAME_ONLY_BOTS: KnownBot[] = [
-  { id: '', folder: 'frontend', name: 'Frontend' },
-  { id: '', folder: 'unreviewed-agent-work', name: 'Unreviewed agent work' }
-]
-
-const BY_ID = new Map<string, KnownBot>()
-const BY_NAME = new Map<string, KnownBot>()
-for (const bot of [...KNOWN_BOTS, ...NAME_ONLY_BOTS]) {
-  if (bot.id) BY_ID.set(bot.id.toLowerCase(), bot)
-  BY_NAME.set(normalizeBotKey(bot.name), bot)
-}
-
 export function normalizeBotKey(value: string | null | undefined): string {
   return (value ?? '').trim().toLowerCase()
 }
 
-/** Acha o bot conhecido por id (primeiro) ou nome. */
-export function knownBotFor(id: string | null | undefined, name: string | null | undefined): KnownBot | undefined {
-  if (id) {
-    const byId = BY_ID.get(id.trim().toLowerCase())
-    if (byId) return byId
+/** Códigos de mascote oficiais em ordem estável (assets/bot-mascots/*.svg). */
+export const MASCOT_CODES: readonly string[] = [
+  'A1',
+  'B1',
+  'D1',
+  'E1',
+  'F1',
+  'G1',
+  'H1',
+  'H2',
+  'I1',
+  'J1',
+  'K2',
+  'L2',
+  'M1',
+  'N1',
+  'O1',
+  'P3',
+  'Q1',
+  'R3',
+  'S2',
+  'T1'
+]
+
+const MASCOT_SET = new Set(MASCOT_CODES)
+const MASCOT_FALLBACK = 'E1'
+const MASCOT_MAX_CODE_LENGTH = 8
+
+/** Paleta de destaque para bots sem cor explícita (fallback determinístico por hash). */
+const ACCENT_PALETTE = [
+  '#6d28d9',
+  '#0f766e',
+  '#0284c7',
+  '#dc2626',
+  '#ea580c',
+  '#db2777',
+  '#0891b2',
+  '#7c3aed',
+  '#16a34a',
+  '#ca8a04'
+]
+
+function hashKey(value: string): number {
+  let hash = 0
+  for (let index = 0; index < value.length; index += 1) {
+    hash = (hash * 31 + value.charCodeAt(index)) >>> 0
   }
-  if (name) return BY_NAME.get(normalizeBotKey(name))
-  return undefined
+  return hash
 }
 
-/** Pasta canônica (`fabrica3d`, `frontend-3d`, ...) a partir de id ou nome. */
-export function folderForBot(id: string | null | undefined, name: string | null | undefined): string | null {
-  return knownBotFor(id, name)?.folder ?? null
+/** Mascote determinístico para o mesmo id/nome (seleção por hash estável). */
+export function deterministicMascotFor(key: string): string {
+  if (MASCOT_CODES.length === 0) return MASCOT_FALLBACK
+  return MASCOT_CODES[hashKey(key) % MASCOT_CODES.length]
 }
 
-/** `assets/bot-avatars/<pasta>.png` quando o bot tem avatar empacotado. */
-export function packagedAvatarFor(folder: string): string | null {
-  return PACKAGED_AVATAR_FOLDERS.has(folder) ? `assets/bot-avatars/${folder}.png` : null
+/** Cor de destaque determinística para o mesmo id/nome (nunca cinza fixo). */
+export function deterministicAccentFor(key: string): string {
+  return ACCENT_PALETTE[hashKey(key) % ACCENT_PALETTE.length]
 }
 
-/** `assets/bot-mascots/<CODE>.svg` quando o bot cai no mapa de mascotes. */
-export function mascotFor(folder: string): string | null {
-  const code = MASCOT_BY_FOLDER[folder]
-  return code ? `assets/bot-mascots/${code}.svg` : null
+/** Normaliza um código `mascot:<CODE>` somente se existir em `assets/bot-mascots/`. */
+export function sanitizeMascotCode(value: string): string {
+  const code = value.replace(/^mascot:/i, '').trim().toUpperCase()
+  if (/^[A-Z0-9]{1,8}$/.test(code) && code.length <= MASCOT_MAX_CODE_LENGTH && MASCOT_SET.has(code)) {
+    return code
+  }
+  return MASCOT_FALLBACK
+}
+
+/** Asset relativo do mascote determinístico para id/nome. */
+export function mascotAssetFor(key: string): string {
+  return `assets/bot-mascots/${deterministicMascotFor(key)}.svg`
+}
+
+/** Asset relativo do mascote oficial por código (`mascot:L2` -> `assets/bot-mascots/L2.svg`). */
+export function mascotAssetForCode(value: string): string {
+  return `assets/bot-mascots/${sanitizeMascotCode(value)}.svg`
+}
+
+/** Slug estável de pasta/nome para bots sem pasta local. */
+export function slugifyBotName(name: string | null | undefined): string {
+  return normalizeBotKey(name).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 }

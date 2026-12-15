@@ -2,7 +2,7 @@
 // Usa `ssh.exe` explícito no Windows, cache em memória por ambiente com TTL de 120s e
 // cache-busting incremental: metadados em 1 chamada SSH e PNG só para avatares novos/alterados.
 import { execFile } from 'node:child_process'
-import { folderForBot } from './bot-registry'
+import { existsSync } from 'node:fs'
 import { fullRoleLabelFor, isIgnoredBot, resolveAvatarSource } from './bot-fs-reader'
 import { pngToDataUrl } from './png'
 import type { BotFsRecord } from '../types'
@@ -31,7 +31,7 @@ for (const folder of dirs) {
   const dir = path.join(root, folder);
   let config;
   try { config = JSON.parse(fs.readFileSync(path.join(dir, 'bot.json'), 'utf8')); } catch (error) { continue; }
-  if (!config || typeof config !== 'object') continue;
+  if (!config || typeof config !== 'object' || Array.isArray(config)) continue;
   let mtimeMs = null;
   let size = null;
   try {
@@ -186,16 +186,40 @@ export interface LoadRemoteBotRecordsOptions {
 
 const remoteEnvironmentCache = new Map<string, RemoteEnvironmentCache>()
 const inflight = new Map<string, Promise<BotFsRecord[]>>()
+const latestRequestByTarget = new Map<string, number>()
+let cacheGeneration = 0
+let requestSequence = 0
 
-/** Executável explícito do SSH: caminho absoluto do OpenSSH no Windows evita shims sem `.exe`. */
-export function remoteSshExecutable(platform: NodeJS.Platform = process.platform): string {
-  return platform === 'win32' ? WINDOWS_SSH : 'ssh'
+/**
+ * Executável do SSH: caminho absoluto do OpenSSH no Windows quando ele existe no disco;
+ * caso contrário cai em `ssh.exe`/`ssh` resolvidos pelo PATH.
+ */
+export function remoteSshExecutable(
+  platform: NodeJS.Platform = process.platform,
+  exists: (candidate: string) => boolean = existsSync
+): string {
+  if (platform !== 'win32') return 'ssh'
+  try {
+    if (exists(WINDOWS_SSH)) return WINDOWS_SSH
+  } catch {
+    // Falha ao consultar o disco: segue com o binário do PATH.
+  }
+  return 'ssh.exe'
 }
 
-/** Limpa todo o cache em memória (usado pelos testes). */
+/** Alvo SSH seguro: nunca pode começar com `-` (flag injetada) nem conter espaços/controle. */
+export function isSafeSshTarget(target: string | null | undefined): boolean {
+  const value = (target ?? '').trim()
+  if (!value || value.startsWith('-')) return false
+  return !/[\s\u0000-\u001f\u007f]/.test(value)
+}
+
+/** Limpa todo o cache em memória e invalida respostas SSH ainda em voo (usado pelos testes). */
 export function clearRemoteBotAvatarCache(): void {
+  cacheGeneration += 1
   remoteEnvironmentCache.clear()
   inflight.clear()
+  latestRequestByTarget.clear()
 }
 
 function remoteTargetEnabled(targetEnvironment: string | null | undefined): boolean {
@@ -230,6 +254,10 @@ function runSsh(
   timeoutMs: number
 ): Promise<string> {
   return new Promise((resolve, reject) => {
+    if (!isSafeSshTarget(target)) {
+      reject(new Error('alvo SSH inválido'))
+      return
+    }
     try {
       execFileImpl(
         sshCommand,
@@ -255,14 +283,80 @@ function runSsh(
   })
 }
 
-function parseJsonArray(stdout: string): unknown[] {
-  const text = (stdout ?? '').replace(/^\uFEFF/, '').trim()
-  if (!text) return []
-  const parsed = JSON.parse(text) as unknown
+function arrayFromParsed(parsed: unknown): unknown[] | null {
   if (Array.isArray(parsed)) return parsed
   if (parsed && typeof parsed === 'object') {
     const bots = (parsed as { bots?: unknown }).bots
     if (Array.isArray(bots)) return bots
+  }
+  return null
+}
+
+function scanJsonCandidates(text: string): unknown[] {
+  const values: unknown[] = []
+  let index = 0
+  while (index < text.length) {
+    const char = text[index]
+    if (char !== '{' && char !== '[') {
+      index += 1
+      continue
+    }
+    let depth = 0
+    let inString = false
+    let escaped = false
+    let end = -1
+    for (let cursor = index; cursor < text.length; cursor += 1) {
+      const current = text[cursor]
+      if (inString) {
+        if (escaped) escaped = false
+        else if (current === '\\') escaped = true
+        else if (current === '"') inString = false
+        continue
+      }
+      if (current === '"') {
+        inString = true
+        continue
+      }
+      if (current === '{' || current === '[') depth += 1
+      else if (current === '}' || current === ']') {
+        depth -= 1
+        if (depth === 0) {
+          end = cursor
+          break
+        }
+      }
+    }
+    if (end < 0) {
+      index += 1
+      continue
+    }
+    try {
+      values.push(JSON.parse(text.slice(index, end + 1)))
+      index = end + 1
+    } catch {
+      index += 1
+    }
+  }
+  return values
+}
+
+function parseJsonArray(stdout: string): unknown[] {
+  const text = (stdout ?? '').replace(/^\uFEFF/, '').trim()
+  if (!text) return []
+  try {
+    const direct = arrayFromParsed(JSON.parse(text) as unknown)
+    if (direct) return direct
+  } catch {
+    // Banners/MOTD do SSH podem preceder o JSON: tenta extrair candidatos abaixo.
+  }
+  const candidates = scanJsonCandidates(text)
+  const arrays = candidates.filter(
+    (value): value is unknown[] => Array.isArray(value)
+  )
+  if (arrays.length > 0) return arrays[arrays.length - 1]
+  for (let index = candidates.length - 1; index >= 0; index -= 1) {
+    const bots = arrayFromParsed(candidates[index])
+    if (bots) return bots
   }
   throw new Error('resposta remota não é uma lista JSON')
 }
@@ -348,7 +442,7 @@ function buildRemoteRecords(
     const id = entry.id ?? entry.folder
     const name = entry.name ?? entry.folder
     if (isIgnoredBot({ name, id, folder: entry.folder })) continue
-    const canonicalFolder = folderForBot(id, name) ?? entry.folder
+    const canonicalFolder = entry.folder
     const uploadedDataUrl = avatars.get(entry.folder)?.dataUrl ?? null
     const avatar = resolveAvatarSource(
       { avatar: entry.avatar, generatedOverMascot: entry.generatedOverMascot },
@@ -381,11 +475,15 @@ async function refreshRemoteBotRecords(
   target: string,
   options: LoadRemoteBotRecordsOptions,
   cached: RemoteEnvironmentCache | undefined,
-  now: () => number
+  now: () => number,
+  generation: number,
+  requestId: number
 ): Promise<BotFsRecord[]> {
   const execFileImpl = options.execFile ?? execFile
   const sshCommand = options.sshCommand ?? remoteSshExecutable(options.platform)
   const timeoutMs = options.timeoutMs ?? REMOTE_SSH_TIMEOUT_MS
+  const canCommit = (): boolean =>
+    generation === cacheGeneration && latestRequestByTarget.get(target) === requestId
   try {
     const metadataCommand = buildRemoteCommand(NODE_METADATA_SCRIPT, PYTHON_METADATA_SCRIPT)
     const metadataStdout = await runSsh(execFileImpl, sshCommand, target, metadataCommand, timeoutMs)
@@ -410,26 +508,44 @@ async function refreshRemoteBotRecords(
       }
     }
 
+    const recordAvatars = new Map<string, AvatarCacheEntry>(nextAvatars)
     if (toFetch.length > 0) {
-      const fetched = await fetchRemoteAvatars(
-        execFileImpl,
-        sshCommand,
-        target,
-        toFetch,
-        timeoutMs
-      )
+      let fetched = new Map<string, string>()
+      let avatarFetchFailed = false
+      try {
+        fetched = await fetchRemoteAvatars(
+          execFileImpl,
+          sshCommand,
+          target,
+          toFetch,
+          timeoutMs
+        )
+      } catch {
+        avatarFetchFailed = true
+      }
       for (const folder of toFetch) {
         const key = keysByFolder.get(folder) as string
         const encoded = fetched.get(folder)
-        let dataUrl: string | null = null
         if (encoded) {
+          let dataUrl: string | null = null
           try {
             dataUrl = pngToDataUrl(Buffer.from(encoded, 'base64'), AVATAR_MAX_PX)
           } catch {
             dataUrl = null
           }
+          const entry: AvatarCacheEntry = { key, dataUrl }
+          nextAvatars.set(folder, entry)
+          recordAvatars.set(folder, entry)
+        } else if (avatarFetchFailed) {
+          // Metadados novos preservados; avatar antigo (se houver) segue só para exibição
+          // e a pasta permanece fora do cache de avatares para nova tentativa no próximo ciclo.
+          const previous = previousAvatars.get(folder)
+          if (previous) recordAvatars.set(folder, previous)
+        } else {
+          const entry: AvatarCacheEntry = { key, dataUrl: null }
+          nextAvatars.set(folder, entry)
+          recordAvatars.set(folder, entry)
         }
-        nextAvatars.set(folder, { key, dataUrl })
       }
     }
 
@@ -439,19 +555,25 @@ async function refreshRemoteBotRecords(
         nextAvatars.delete(folder)
       }
     }
+    if (recordAvatars.size > MAX_CACHED_AVATARS) {
+      for (const folder of [...recordAvatars.keys()]) {
+        if (recordAvatars.size <= MAX_CACHED_AVATARS) break
+        recordAvatars.delete(folder)
+      }
+    }
 
-    const records = buildRemoteRecords(entries, nextAvatars)
-    remoteEnvironmentCache.set(target, {
-      fetchedAt: now(),
-      records,
-      avatars: nextAvatars
-    })
+    const records = buildRemoteRecords(entries, recordAvatars)
+    if (canCommit()) {
+      remoteEnvironmentCache.set(target, {
+        fetchedAt: now(),
+        records,
+        avatars: nextAvatars
+      })
+    }
     return records
   } catch {
-    if (cached) {
-      remoteEnvironmentCache.set(target, { ...cached, fetchedAt: now() })
-      return cached.records
-    }
+    // Falha de SSH (metadados): não estende `fetchedAt`; preserva o último cache válido.
+    if (cached) return cached.records
     return []
   }
 }
@@ -466,9 +588,10 @@ export async function loadRemoteBotRecords(
   options: LoadRemoteBotRecordsOptions = {}
 ): Promise<BotFsRecord[]> {
   const target = (targetEnvironment ?? '').trim()
-  if (!remoteTargetEnabled(target)) return []
+  if (!remoteTargetEnabled(target) || !isSafeSshTarget(target)) return []
   const now = options.now ?? Date.now
   const force = options.force === true
+  const generation = cacheGeneration
   const cached = remoteEnvironmentCache.get(target)
   if (!force && cached && now() - cached.fetchedAt < REMOTE_CACHE_TTL_MS) {
     return cached.records
@@ -477,9 +600,16 @@ export async function loadRemoteBotRecords(
     const pending = inflight.get(target)
     if (pending) return pending
   }
-  const task = refreshRemoteBotRecords(target, options, cached, now).catch(
-    () => cached?.records ?? []
-  )
+  const requestId = ++requestSequence
+  latestRequestByTarget.set(target, requestId)
+  const task = refreshRemoteBotRecords(
+    target,
+    options,
+    cached,
+    now,
+    generation,
+    requestId
+  ).catch(() => cached?.records ?? [])
   let tracked: Promise<BotFsRecord[]>
   tracked = task.finally(() => {
     if (inflight.get(target) === tracked) inflight.delete(target)
