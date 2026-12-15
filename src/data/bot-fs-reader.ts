@@ -430,6 +430,8 @@ export interface MergeBotRecordsOptions {
    * `false` faz o disco virar fallback total (sem os bots internos ignorados).
    */
   botListOk?: boolean
+  /** Registros lidos de `~/.orca/bots` no host remoto (SSH), usados só por bots `ssh`. */
+  remoteRecords?: BotFsRecord[]
 }
 
 /**
@@ -440,6 +442,9 @@ export interface MergeBotRecordsOptions {
  *   disco é adicionado, o que elimina zumbis como `unreviewed-agent-work`.
  * - Sem `botListOk` (CLI falhou por completo), usa o disco como fallback, ignorando os
  *   bots internos e sem inventar escopo remoto (quem monta o snapshot os marca `local`).
+ * - Bots locais (`hostKind !== 'ssh'`) usam exclusivamente o disco local. Bots `ssh` sem
+ *   registro local caem em `remoteRecords` (id e depois nome normalizado), cujo avatar
+ *   real em `data:` URL vence os assets empacotados e mascotes.
  */
 export function mergeBotRecords(
   records: BotFsRecord[],
@@ -447,6 +452,7 @@ export function mergeBotRecords(
   options: MergeBotRecordsOptions = {}
 ): BotFsRecord[] {
   const usableDisk = records.filter((record) => !isIgnoredBot(record))
+  const usableRemote = (options.remoteRecords ?? []).filter((record) => !isIgnoredBot(record))
   const metas = botMeta.filter((meta) => !isIgnoredBot(meta))
   const botListOk = options.botListOk ?? metas.length > 0
 
@@ -456,36 +462,54 @@ export function mergeBotRecords(
     return fallback
   }
 
-  const diskById = new Map<string, BotFsRecord>()
-  const diskByName = new Map<string, BotFsRecord>()
-  for (const record of usableDisk) {
-    const idKey = normalizeBotKey(record.id)
-    const nameKey = normalizeBotKey(record.name)
-    if (idKey && !diskById.has(idKey)) diskById.set(idKey, record)
-    if (nameKey && !diskByName.has(nameKey)) diskByName.set(nameKey, record)
+  const indexRecords = (list: BotFsRecord[]) => {
+    const byId = new Map<string, BotFsRecord>()
+    const byName = new Map<string, BotFsRecord>()
+    for (const record of list) {
+      const idKey = normalizeBotKey(record.id)
+      const nameKey = normalizeBotKey(record.name)
+      if (idKey && !byId.has(idKey)) byId.set(idKey, record)
+      if (nameKey && !byName.has(nameKey)) byName.set(nameKey, record)
+    }
+    return { byId, byName }
   }
+  const diskIndex = indexRecords(usableDisk)
+  const remoteIndex = indexRecords(usableRemote)
+  const pick = (index: ReturnType<typeof indexRecords>, idKey: string, nameKey: string) =>
+    (idKey ? index.byId.get(idKey) : undefined) ??
+    (nameKey ? index.byName.get(nameKey) : undefined)
 
-  const used = new Set<BotFsRecord>()
+  const usedDisk = new Set<BotFsRecord>()
+  const usedRemote = new Set<BotFsRecord>()
   const merged: BotFsRecord[] = []
   for (const meta of metas) {
     if (!meta?.id && !meta?.name) continue
     const idKey = normalizeBotKey(meta.id)
     const nameKey = normalizeBotKey(meta.name)
-    const disk =
-      (idKey ? diskById.get(idKey) : undefined) ?? (nameKey ? diskByName.get(nameKey) : undefined)
-    if (disk && !used.has(disk)) {
-      used.add(disk)
-      // Mesmo com o bot no disco local, o motor vivo do CLI (`bot list --json`) vence um
+    let source = pick(diskIndex, idKey, nameKey)
+    let fromRemote = false
+    if (source && usedDisk.has(source)) source = undefined
+    if (!source && meta.hostKind === 'ssh') {
+      const remote = pick(remoteIndex, idKey, nameKey)
+      if (remote && !usedRemote.has(remote)) {
+        source = remote
+        fromRemote = true
+      }
+    }
+    if (source) {
+      if (fromRemote) usedRemote.add(source)
+      else usedDisk.add(source)
+      // Mesmo com o bot no disco, o motor vivo do CLI (`bot list --json`) vence um
       // `bot.json` antigo — é o que mantém papel/motor/avatar corretos para quem baixa o plugin.
       const liveAgent = (meta.agent ?? '').trim()
       const liveAvatar = (meta.avatar ?? '').trim()
       const liveAvatarColor = (meta.avatarColor ?? '').trim()
       const enriched: BotFsRecord = {
-        ...disk,
+        ...source,
         ...(liveAgent ? { agent: liveAgent } : {}),
-        ...(liveAvatarColor && !disk.avatarColor ? { avatarColor: liveAvatarColor } : {})
+        ...(liveAvatarColor && !source.avatarColor ? { avatarColor: liveAvatarColor } : {})
       }
-      if (liveAvatar && disk.avatar.kind === 'fallback') {
+      if (liveAvatar && source.avatar.kind === 'fallback') {
         const resolved = resolveAvatarSource({ avatar: liveAvatar }, null, undefined)
         if (resolved.kind !== 'fallback') {
           enriched.avatar = resolved

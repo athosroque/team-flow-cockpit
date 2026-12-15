@@ -5,6 +5,7 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import './protocol'
 import { isIgnoredBot, loadBotRecords, mergeBotRecords } from './data/bot-fs-reader'
+import { loadRemoteBotRecords } from './data/remote-bot-avatars'
 import { buildSnapshot, isActiveWorker } from './data/graph-builder'
 import { toJsonSnapshot } from './data/json-snapshot'
 import { readOpencodeGlobalModel } from './data/opencode-config'
@@ -22,6 +23,7 @@ import {
   memoryDiagnosticsSide
 } from './data/system-metrics'
 import type {
+  BotFsRecord,
   BotMeta,
   MemoryDiagnosticsSide,
   RawBotChat,
@@ -237,18 +239,32 @@ async function gather(
   const now = Date.now()
   bridge.configure(settings.targetEnvironment, settings.includeLocalBots)
 
-  const [diskRecords, botListOutcome, rawWorkers, rawWorktrees, remoteHostId, opencodeGlobalModel] =
-    await Promise.all([
-      loadBotRecords().catch(() => []),
-      bridge
-        .botList(force)
-        .then((value) => ({ ok: true, value }))
-        .catch(() => ({ ok: false, value: [] })),
-      bridge.workerList(force).catch(() => [] as RawWorker[]),
-      bridge.worktreePs(force).catch(() => [] as RawWorktree[]),
-      bridge.remoteHostId(force).catch(() => null),
-      readOpencodeGlobalModel().catch(() => null)
-    ])
+  const remoteTarget = settings.targetEnvironment.trim()
+  const remoteAvatarsEnabled = remoteTarget !== '' && remoteTarget.toLowerCase() !== 'local'
+  const [
+    diskRecords,
+    remoteRecords,
+    botListOutcome,
+    rawWorkers,
+    rawWorktrees,
+    remoteHostId,
+    opencodeGlobalModel
+  ] = await Promise.all([
+    loadBotRecords().catch(() => []),
+    remoteAvatarsEnabled
+      ? loadRemoteBotRecords(settings.targetEnvironment, { force }).catch(
+          () => [] as BotFsRecord[]
+        )
+      : Promise.resolve([] as BotFsRecord[]),
+    bridge
+      .botList(force)
+      .then((value) => ({ ok: true, value }))
+      .catch(() => ({ ok: false, value: [] })),
+    bridge.workerList(force).catch(() => [] as RawWorker[]),
+    bridge.worktreePs(force).catch(() => [] as RawWorktree[]),
+    bridge.remoteHostId(force).catch(() => null),
+    readOpencodeGlobalModel().catch(() => null)
+  ])
 
   const workers = rawWorkers.map((raw) =>
     bridge.workerScopeFor(raw.dispatchId) === 'remote'
@@ -284,7 +300,7 @@ async function gather(
     }
   })
 
-  const records = mergeBotRecords(diskRecords, botMeta, { botListOk })
+  const records = mergeBotRecords(diskRecords, botMeta, { botListOk, remoteRecords })
 
   // Escopo explícito por bot, indexado por chave inequívoca (`bot.id` e `${scope}:${name}`):
   // homônimos entre escopos nunca compartilham escopo/itens/chats.
