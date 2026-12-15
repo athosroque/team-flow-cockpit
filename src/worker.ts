@@ -7,7 +7,12 @@ import './protocol'
 import { isIgnoredBot, loadBotRecords, mergeBotRecords } from './data/bot-fs-reader'
 import { loadLocalOverlay } from './data/local-overlay'
 import { loadRemoteBotRecords } from './data/remote-bot-avatars'
-import { buildSnapshot, isActiveWorker } from './data/graph-builder'
+import {
+  buildSnapshot,
+  compactSnapshotToByteBudget,
+  isActiveWorker,
+  utf8ByteLength
+} from './data/graph-builder'
 import { toJsonSnapshot } from './data/json-snapshot'
 import { readOpencodeGlobalModel } from './data/opencode-config'
 import {
@@ -31,11 +36,12 @@ import type {
   RawItem,
   RawWorker,
   RawWorktree,
+  SnapshotDegradation,
   TelemetrySnapshot,
   WorkerShowInfo
 } from './types'
 
-const MAX_POST_BYTES = 256 * 1024
+export const MAX_POST_BYTES = 256 * 1024
 const MAX_WORKER_SHOWS = 6
 /** Teto de `bot chats` por ciclo; só bots com sessão viva e com cache curto no bridge. */
 const MAX_BOT_CHATS = 12
@@ -49,9 +55,14 @@ const systemMetrics = createSystemMetricsCollector()
 
 let cached: TelemetrySnapshot | null = null
 let revision = 0
+/** Geração do ciclo de vida; incrementa em `deactivate()`/`activate()` para barrar pushes antigos. */
+let generation = 0
 let lastSignature = ''
 let refreshing: Promise<TelemetrySnapshot> | null = null
+let forcePending = false
+let pendingEventRefresh = false
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
+let eventWindowStartedAt: number | null = null
 let lastEventRefreshAt = 0
 let timer: ReturnType<typeof setTimeout> | null = null
 let timerStarted = false
@@ -59,6 +70,8 @@ let refreshSeconds = DEFAULT_REFRESH_SECONDS
 /** Números de itens needs-you já vistos; null antes do primeiro snapshot (não notificar). */
 let previousNeedsYou: Set<number> | null = null
 let lastActiveWorkers = 0
+let pendingWarnings: string[] = []
+let disposables: Array<{ dispose(): void }> = []
 
 interface Settings {
   refreshIntervalSeconds: number
@@ -393,31 +406,187 @@ async function gather(
   })
   const diagnostics = bridge.diagnostics()
   if (diagnostics) snapshot.diagnostics = diagnostics
+  const degradation = bridge.degradation()
+  if (degradation.degraded) {
+    snapshot.degradation = degradation
+    snapshot.warnings = [...(snapshot.warnings ?? []), ...degradationWarningLines(degradation)]
+  }
   snapshot.systemMetrics = systemMetrics.sample(Date.now())
   return snapshot
 }
 
-function signatureOf(snapshot: TelemetrySnapshot): string {
-  return JSON.stringify({ ...snapshot, revision: 0, generatedAtMs: 0 })
+export function degradationWarningLines(degradation: SnapshotDegradation | undefined): string[] {
+  if (!degradation?.degraded || degradation.sources.length === 0) return []
+  const degraded = degradation.sources.filter((source) => source.state === 'degraded')
+  const expired = degradation.sources.filter((source) => source.state === 'expired')
+  const lines: string[] = []
+  if (degraded.length > 0) {
+    const sample = degraded
+      .slice(0, 3)
+      .map((source) => `${source.key} (${Math.round(source.ageMs / 1000)}s)`)
+      .join(', ')
+    const suffix = degraded.length > 3 ? ` +${degraded.length - 3}` : ''
+    lines.push(
+      `Dados em cache degradados: ${degraded.length} fonte(s) — ${sample}${suffix}`
+    )
+  }
+  if (expired.length > 0) {
+    const sample = expired
+      .slice(0, 3)
+      .map((source) => `${source.key} (${Math.round(source.ageMs / 1000)}s > ${Math.round(source.maxAgeMs / 1000)}s)`)
+      .join(', ')
+    const suffix = expired.length > 3 ? ` +${expired.length - 3}` : ''
+    lines.push(`Fontes expiradas pela idade máxima: ${expired.length} — ${sample}${suffix}`)
+  }
+  return lines
 }
 
-async function publish(orca: OrcaWorkerApi, snapshot: TelemetrySnapshot): Promise<void> {
-  const clean = toJsonSnapshot(snapshot)
-  const signature = signatureOf(clean)
-  if (signature === lastSignature) return
-  lastSignature = signature
-  revision += 1
-  clean.revision = revision
-  const cachedSnapshot = toJsonSnapshot(clean)
-  cached = cachedSnapshot
+/** Assinatura estrutural: ignora relógio, revisão e `systemMetrics.atMs` (voláteis). */
+export function signatureOf(snapshot: TelemetrySnapshot): string {
+  const {
+    revision: _revision,
+    generatedAtMs: _generatedAtMs,
+    systemMetrics: metrics,
+    ...rest
+  } = snapshot
+  const stableMetrics = metrics
+    ? (() => {
+        const { atMs: _atMs, ...metricsRest } = metrics
+        return metricsRest
+      })()
+    : undefined
+  return JSON.stringify({
+    ...rest,
+    ...(stableMetrics ? { systemMetrics: stableMetrics } : {})
+  })
+}
 
-  const payload = JSON.stringify(cachedSnapshot)
-  if (payload.length <= MAX_POST_BYTES) {
-    orca.panels.post('snapshot', cachedSnapshot)
-  } else {
-    orca.log(`snapshot com ${payload.length} bytes ignorado (limite ${MAX_POST_BYTES})`)
+export interface PreparedSnapshotPush {
+  snapshot: TelemetrySnapshot
+  /** Tamanho UTF-8 do JSON serializado. */
+  bytes: number
+  withinBudget: boolean
+  compacted: boolean
+}
+
+/** Aplica budget progressivo de textos longos até caber em `maxBytes` (256 KB). */
+export function prepareSnapshotCandidate(
+  snapshot: TelemetrySnapshot,
+  maxBytes = MAX_POST_BYTES
+): PreparedSnapshotPush {
+  const base = toJsonSnapshot(snapshot)
+  const budget = compactSnapshotToByteBudget(base, maxBytes)
+  if (!budget.withinBudget) {
+    return {
+      snapshot: budget.snapshot,
+      bytes: budget.bytes,
+      withinBudget: false,
+      compacted: budget.compacted
+    }
+  }
+  if (!budget.compacted) {
+    return {
+      snapshot: budget.snapshot,
+      bytes: budget.bytes,
+      withinBudget: true,
+      compacted: false
+    }
+  }
+  const warning = `Snapshot compactado para caber no limite de ${maxBytes} bytes; textos longos truncados`
+  const withWarning = toJsonSnapshot({
+    ...budget.snapshot,
+    warnings: [...(budget.snapshot.warnings ?? []), warning]
+  })
+  const recheck = compactSnapshotToByteBudget(withWarning, maxBytes)
+  return {
+    snapshot: recheck.snapshot,
+    bytes: recheck.bytes,
+    withinBudget: recheck.withinBudget,
+    compacted: true
+  }
+}
+
+export async function publishSnapshot(
+  orca: OrcaWorkerApi,
+  snapshot: TelemetrySnapshot
+): Promise<TelemetrySnapshot> {
+  const startGeneration = generation
+  const clean = toJsonSnapshot(snapshot)
+  if (pendingWarnings.length > 0) {
+    clean.warnings = [...(clean.warnings ?? []), ...pendingWarnings]
+  }
+  const cleanSignature = signatureOf(clean)
+  if (cleanSignature === lastSignature && pendingWarnings.length === 0) {
+    return toJsonSnapshot(cached ?? clean)
+  }
+  const nextRevision = revision + 1
+  const base = toJsonSnapshot({ ...clean, revision: nextRevision })
+  const overflowWarning = (reportedBytes: number): string =>
+    `Snapshot excede o limite de ${MAX_POST_BYTES} bytes UTF-8 mesmo após compactação (${reportedBytes} bytes); atualização em tempo real adiada`
+  const reportOverflow = async (
+    reportedBytes: number,
+    overflowSnapshot: TelemetrySnapshot
+  ): Promise<TelemetrySnapshot> => {
+    const warning = overflowWarning(reportedBytes)
+    if (!pendingWarnings.includes(warning)) pendingWarnings.push(warning)
+    const warned = toJsonSnapshot({
+      ...overflowSnapshot,
+      warnings: [...(overflowSnapshot.warnings ?? []), warning]
+    })
+    try {
+      orca.log(warning)
+    } catch {
+      // log do host indisponível: o aviso segue em warnings/pendingWarnings.
+    }
+    await orca.host
+      .call('statusBar.update', {
+        id: 'human-gates',
+        text: 'Pendências: — · Ativos: —',
+        tone: 'warning',
+        tooltip: warning
+      })
+      .catch(() => undefined)
+    if (!cached) return warned
+    return toJsonSnapshot({
+      ...cached,
+      warnings: [...(cached.warnings ?? []), ...warned.warnings.slice(-1)]
+    })
   }
 
+  const prepared = prepareSnapshotCandidate(base, MAX_POST_BYTES)
+  if (!prepared.withinBudget) {
+    return reportOverflow(prepared.bytes, prepared.snapshot)
+  }
+
+  let candidate = toJsonSnapshot(prepared.snapshot)
+  let bytes = utf8ByteLength(JSON.stringify(candidate))
+  if (bytes > MAX_POST_BYTES) {
+    const recheck = prepareSnapshotCandidate(candidate, MAX_POST_BYTES)
+    if (!recheck.withinBudget) {
+      return reportOverflow(recheck.bytes, recheck.snapshot)
+    }
+    candidate = toJsonSnapshot(recheck.snapshot)
+    bytes = recheck.bytes
+  }
+  if (bytes > MAX_POST_BYTES) {
+    return toJsonSnapshot(cached ?? candidate)
+  }
+  const signature = signatureOf(candidate)
+  if (signature === lastSignature) {
+    return toJsonSnapshot(cached ?? candidate)
+  }
+  if (generation !== startGeneration) {
+    return toJsonSnapshot(cached ?? candidate)
+  }
+  lastSignature = signature
+  revision = nextRevision
+  candidate.revision = revision
+  const published = toJsonSnapshot(candidate)
+  cached = published
+  pendingWarnings = []
+
+  orca.panels.post('snapshot', published)
+  const cachedSnapshot = published
   const needsYou = cachedSnapshot.items.filter((item) => item.status === 'needs-you')
   lastActiveWorkers = cachedSnapshot.bots.reduce(
     (total, bot) => total + bot.activeWorkers.filter((worker) => worker.state === 'working').length,
@@ -448,33 +617,121 @@ async function publish(orca: OrcaWorkerApi, snapshot: TelemetrySnapshot): Promis
     }
     previousNeedsYou = new Set(needsYou.map((item) => item.number))
   }
+  return cachedSnapshot
+}
+
+export interface EventThrottleDeadline {
+  windowStartedAt: number
+  deadlineAt: number
+  delayMs: number
+}
+
+/**
+ * Throttle com prazo máximo: primeiro evento agenda +350ms; eventos contínuos podem
+ * empurrar o deadline, mas nunca além de 4s do primeiro evento da janela.
+ */
+export function computeEventDeadline(
+  windowStartedAt: number | null,
+  now: number,
+  delayMs = DEBOUNCE_MS,
+  maxWindowMs = EVENT_COALESCE_MS
+): EventThrottleDeadline {
+  const start = windowStartedAt ?? now
+  const deadlineAt = Math.min(now + delayMs, start + maxWindowMs)
+  return {
+    windowStartedAt: start,
+    deadlineAt,
+    delayMs: Math.max(0, deadlineAt - now)
+  }
+}
+
+/** Decisão pura de refresh pendente: `force` em voo agenda nova rodada forçada. */
+export function pendingRefreshDecision(
+  forcePendingFlag: boolean,
+  eventPendingFlag: boolean
+): { run: boolean; force: boolean } {
+  return { run: forcePendingFlag || eventPendingFlag, force: forcePendingFlag }
+}
+
+function fallbackSnapshot(): TelemetrySnapshot {
+  return {
+    generatedAtMs: Date.now(),
+    revision: 0,
+    bots: [],
+    sessionBots: {},
+    items: [],
+    edges: [],
+    summary: {
+      needsYou: 0,
+      inProgress: 0,
+      waiting: 0,
+      activeWorkersLocal: 0,
+      activeWorkersSsh: 0
+    },
+    warnings: []
+  }
 }
 
 function scheduleNextTick(orca: OrcaWorkerApi): void {
   if (timer) clearTimeout(timer)
+  const scheduledGeneration = generation
   timer = setTimeout(() => {
+    if (scheduledGeneration !== generation) return
     void refresh(orca, false)
       .catch(() => undefined)
-      .finally(() => scheduleNextTick(orca))
+      .finally(() => {
+        if (scheduledGeneration === generation) scheduleNextTick(orca)
+      })
   }, refreshSeconds * 1000)
   if (typeof timer.unref === 'function') timer.unref()
 }
 
-async function refresh(orca: OrcaWorkerApi, force: boolean): Promise<TelemetrySnapshot> {
-  if (refreshing) return refreshing
-  refreshing = (async () => {
-    try {
+function refresh(
+  orca: OrcaWorkerApi,
+  force: boolean,
+  options: { fromEvent?: boolean } = {}
+): Promise<TelemetrySnapshot> {
+  if (refreshing) {
+    if (force) forcePending = true
+    else if (options.fromEvent) pendingEventRefresh = true
+    return refreshing
+  }
+  const requestGeneration = generation
+  const baseTask = (async () => {
+    let currentForce = force
+    let lastSnapshot: TelemetrySnapshot = toJsonSnapshot(cached ?? fallbackSnapshot())
+    for (;;) {
+      if (requestGeneration !== generation) {
+        return toJsonSnapshot(cached ?? lastSnapshot)
+      }
       const settings = await readSettings(orca)
+      if (requestGeneration !== generation) {
+        return toJsonSnapshot(cached ?? lastSnapshot)
+      }
       refreshSeconds = settings.refreshIntervalSeconds
       ensureTimer(orca)
-      const snapshot = await gather(orca, settings, force)
-      await publish(orca, snapshot)
-      return toJsonSnapshot(snapshot)
-    } finally {
-      refreshing = null
+      const snapshot = await gather(orca, settings, currentForce)
+      if (requestGeneration !== generation) {
+        return toJsonSnapshot(cached ?? lastSnapshot)
+      }
+      lastSnapshot = await publishSnapshot(orca, snapshot)
+      if (requestGeneration !== generation) {
+        return toJsonSnapshot(cached ?? lastSnapshot)
+      }
+      const next = pendingRefreshDecision(forcePending, pendingEventRefresh)
+      forcePending = false
+      pendingEventRefresh = false
+      if (!next.run) break
+      currentForce = next.force
     }
+    return lastSnapshot
   })()
-  return refreshing
+  let task: Promise<TelemetrySnapshot>
+  task = baseTask.finally(() => {
+    if (refreshing === task) refreshing = null
+  })
+  refreshing = task
+  return task
 }
 
 function ensureTimer(orca: OrcaWorkerApi): void {
@@ -483,19 +740,56 @@ function ensureTimer(orca: OrcaWorkerApi): void {
   scheduleNextTick(orca)
 }
 
-function onRelevantEvent(orca: OrcaWorkerApi): void {
+function onRelevantEvent(orca: OrcaWorkerApi, eventName: string): void {
   ensureTimer(orca)
+  bridge.invalidateEventCaches(eventName)
+  const now = Date.now()
+  const schedule = computeEventDeadline(eventWindowStartedAt, now)
+  eventWindowStartedAt = schedule.windowStartedAt
   if (debounceTimer) clearTimeout(debounceTimer)
-  const elapsed = Date.now() - lastEventRefreshAt
-  const wait = Math.max(DEBOUNCE_MS, EVENT_COALESCE_MS - elapsed)
   debounceTimer = setTimeout(() => {
+    debounceTimer = null
+    eventWindowStartedAt = null
     lastEventRefreshAt = Date.now()
-    void refresh(orca, false).catch(() => undefined)
-  }, wait)
+    void refresh(orca, false, { fromEvent: true }).catch(() => undefined)
+  }, schedule.delayMs)
   if (typeof debounceTimer.unref === 'function') debounceTimer.unref()
 }
 
+export function getWorkerLifecycleState(): {
+  generation: number
+  revision: number
+  timerStarted: boolean
+  timerActive: boolean
+  debounceActive: boolean
+  cached: boolean
+  lastSignature: string
+  previousNeedsYou: number[] | null
+  refreshing: boolean
+  forcePending: boolean
+  pendingEventRefresh: boolean
+  listeners: number
+  pendingWarnings: string[]
+} {
+  return {
+    generation,
+    revision,
+    timerStarted,
+    timerActive: timer !== null,
+    debounceActive: debounceTimer !== null,
+    cached: cached !== null,
+    lastSignature,
+    previousNeedsYou: previousNeedsYou ? [...previousNeedsYou] : null,
+    refreshing: refreshing !== null,
+    forcePending,
+    pendingEventRefresh,
+    listeners: disposables.length,
+    pendingWarnings: [...pendingWarnings]
+  }
+}
+
 export default function activate(orca: OrcaWorkerApi): void {
+  generation += 1
   bridge.setLogger((line) => {
     try {
       orca.log(line)
@@ -503,18 +797,26 @@ export default function activate(orca: OrcaWorkerApi): void {
       // log do host indisponível: o diagnostics já carrega o resumo.
     }
   })
+  const track = <T extends { dispose(): void }>(disposable: T): T => {
+    disposables.push(disposable)
+    return disposable
+  }
 
-  orca.panels.handle('snapshot:initial', async () => {
-    if (cached) {
-      ensureTimer(orca)
-      return toJsonSnapshot(cached)
-    }
-    return refresh(orca, false)
-  })
+  track(
+    orca.panels.handle('snapshot:initial', async () => {
+      if (cached) {
+        ensureTimer(orca)
+        return toJsonSnapshot(cached)
+      }
+      return refresh(orca, false)
+    })
+  )
 
-  orca.panels.handle('snapshot:refresh', async (input) => {
-    return refresh(orca, Boolean(input?.force) || cached === null)
-  })
+  track(
+    orca.panels.handle('snapshot:refresh', async (input) => {
+      return refresh(orca, Boolean(input?.force) || cached === null)
+    })
+  )
 
   const host = orca.host as unknown as OpenHost
   const log = (line: string) => {
@@ -524,74 +826,104 @@ export default function activate(orca: OrcaWorkerApi): void {
       // log do host indisponível: a ação ainda devolve o fallback ao painel.
     }
   }
-  orca.panels.handle('action:open-bot', async (input) => openBot(host, input, log))
-  orca.panels.handle('action:home-back', async (input) => goHomeBack(host, input, log))
-  orca.panels.handle('action:open-workspace', async (input) => openWorkspace(host, input, log))
-  orca.panels.handle('action:diagnostics-memory', async () => {
-    const settings = await readSettings(orca)
-    const overlay = await loadLocalOverlay({
-      configPath: settings.localConfigPath || undefined
-    }).catch(() => ({}))
-    const measuredAtMs = Date.now()
-    const configuredTarget = settings.targetEnvironment.trim()
-    const remoteConfigured =
-      configuredTarget !== '' && configuredTarget.toLowerCase() !== 'local'
-    const remoteEnvironment = remoteConfigured ? configuredTarget : ''
-    const remoteDisplayName =
-      overlay.remoteLabel?.trim() || settings.remoteLabel.trim() || configuredTarget || 'Remoto'
-    if (remoteConfigured) {
-      const [localOutcome, remoteOutcome] = await Promise.allSettled([
-        bridge.diagnosticsMemory(null),
-        bridge.diagnosticsMemory(configuredTarget)
-      ])
+  track(orca.panels.handle('action:open-bot', async (input) => openBot(host, input, log)))
+  track(orca.panels.handle('action:home-back', async (input) => goHomeBack(host, input, log)))
+  track(orca.panels.handle('action:open-workspace', async (input) => openWorkspace(host, input, log)))
+  track(
+    orca.panels.handle('action:diagnostics-memory', async () => {
+      const settings = await readSettings(orca)
+      const overlay = await loadLocalOverlay({
+        configPath: settings.localConfigPath || undefined
+      }).catch(() => ({}))
+      const measuredAtMs = Date.now()
+      const configuredTarget = settings.targetEnvironment.trim()
+      const remoteConfigured =
+        configuredTarget !== '' && configuredTarget.toLowerCase() !== 'local'
+      const remoteEnvironment = remoteConfigured ? configuredTarget : ''
+      const remoteDisplayName =
+        overlay.remoteLabel?.trim() || settings.remoteLabel.trim() || configuredTarget || 'Remoto'
+      if (remoteConfigured) {
+        const [localOutcome, remoteOutcome] = await Promise.allSettled([
+          bridge.diagnosticsMemory(null),
+          bridge.diagnosticsMemory(configuredTarget)
+        ])
+        const local: MemoryDiagnosticsSide =
+          localOutcome.status === 'fulfilled'
+            ? memoryDiagnosticsSide(localOutcome.value)
+            : memoryDiagnosticsFailureSide(localOutcome.reason, 'Orca local')
+        const remote: MemoryDiagnosticsSide =
+          remoteOutcome.status === 'fulfilled'
+            ? memoryDiagnosticsSide(remoteOutcome.value)
+            : memoryDiagnosticsFailureSide(remoteOutcome.reason, remoteDisplayName)
+        return buildMemoryDiagnosticsResult({
+          local,
+          remote,
+          remoteEnvironment,
+          measuredAtMs
+        })
+      }
+      const localOutcome = await Promise.allSettled([bridge.diagnosticsMemory(null)])
+      const localSide = localOutcome[0]
       const local: MemoryDiagnosticsSide =
-        localOutcome.status === 'fulfilled'
-          ? memoryDiagnosticsSide(localOutcome.value)
-          : memoryDiagnosticsFailureSide(localOutcome.reason, 'Orca local')
+        localSide.status === 'fulfilled'
+          ? memoryDiagnosticsSide(localSide.value)
+          : memoryDiagnosticsFailureSide(localSide.reason, 'Orca local')
       const remote: MemoryDiagnosticsSide =
-        remoteOutcome.status === 'fulfilled'
-          ? memoryDiagnosticsSide(remoteOutcome.value)
-          : memoryDiagnosticsFailureSide(remoteOutcome.reason, remoteDisplayName)
+        memoryDiagnosticsFailureSide(new Error('remote environment not configured'), 'Ambiente remoto')
       return buildMemoryDiagnosticsResult({
         local,
         remote,
         remoteEnvironment,
         measuredAtMs
       })
-    }
-    const localOutcome = await Promise.allSettled([bridge.diagnosticsMemory(null)])
-    const localSide = localOutcome[0]
-    const local: MemoryDiagnosticsSide =
-      localSide.status === 'fulfilled'
-        ? memoryDiagnosticsSide(localSide.value)
-        : memoryDiagnosticsFailureSide(localSide.reason, 'Orca local')
-    const remote: MemoryDiagnosticsSide =
-      memoryDiagnosticsFailureSide(new Error('remote environment not configured'), 'Ambiente remoto')
-    return buildMemoryDiagnosticsResult({
-      local,
-      remote,
-      remoteEnvironment,
-      measuredAtMs
     })
-  })
+  )
 
-  orca.commands.register('team-flow.refresh', async () => {
-    const snapshot = await refresh(orca, true)
-    const needs = snapshot.summary.needsYou
-    const active = snapshot.summary.activeWorkersLocal + snapshot.summary.activeWorkersSsh
-    return `Snapshot atualizado: ${needs} pendência(s), ${active} worker(s) ativo(s).`
-  })
+  track(
+    orca.commands.register('team-flow.refresh', async () => {
+      const snapshot = await refresh(orca, true)
+      const needs = snapshot.summary.needsYou
+      const active = snapshot.summary.activeWorkersLocal + snapshot.summary.activeWorkersSsh
+      return `Snapshot atualizado: ${needs} pendência(s), ${active} worker(s) ativo(s).`
+    })
+  )
 
-  orca.events.on('agent.status.changed', () => onRelevantEvent(orca))
-  orca.events.on('workspace.created', () => onRelevantEvent(orca))
-  orca.events.on('workspace.removed', () => onRelevantEvent(orca))
-  orca.events.on('workspace.changed', () => onRelevantEvent(orca))
+  for (const eventName of [
+    'agent.status.changed',
+    'workspace.created',
+    'workspace.removed',
+    'workspace.changed'
+  ] as const) {
+    track(orca.events.on(eventName, () => onRelevantEvent(orca, eventName)))
+  }
 }
 
 export function deactivate(): void {
+  generation += 1
   if (timer) clearTimeout(timer)
   if (debounceTimer) clearTimeout(debounceTimer)
   timer = null
   debounceTimer = null
-  void lastActiveWorkers
+  timerStarted = false
+  cached = null
+  lastSignature = ''
+  previousNeedsYou = null
+  refreshing = null
+  forcePending = false
+  pendingEventRefresh = false
+  eventWindowStartedAt = null
+  lastEventRefreshAt = 0
+  pendingWarnings = []
+  lastActiveWorkers = 0
+  revision = 0
+  for (const disposable of disposables) {
+    try {
+      disposable.dispose()
+    } catch {
+      // listener já removido pelo host: segue limpando o restante.
+    }
+  }
+  disposables = []
+  bridge.setLogger(null)
+  bridge.invalidate()
 }

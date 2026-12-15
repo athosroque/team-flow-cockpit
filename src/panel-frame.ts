@@ -67,6 +67,7 @@ import {
   prStateTone,
   resolveExecutionModel,
   shortModelName,
+  snapshotStructuralSignature,
   stageLongLabel,
   taskStatusLabel,
   taskStatusPillLabel,
@@ -145,6 +146,10 @@ let currentDropTargetId: string | null = null
 let dragOriginBlocked = false
 let lastDragEndAt = 0
 let pendingSnapshot: TelemetrySnapshot | null = null
+/** Chave estrutural do último render completo; evita `root.innerHTML` redundante. */
+let lastRenderedViewKey = ''
+let lastStructuralSnapshot: TelemetrySnapshot | null = null
+let lastStructuralSignature = ''
 /** Threads expandidas manualmente; as demais começam recolhidas. */
 const expandedThreads = new Set<string>()
 const RELATIVE_TICK_MS = 15_000
@@ -1444,12 +1449,79 @@ function botsSection(snap: TelemetrySnapshot): string {
     </div>`
 }
 
+function currentViewKey(snap: TelemetrySnapshot): string {
+  if (snap !== lastStructuralSnapshot) {
+    lastStructuralSnapshot = snap
+    lastStructuralSignature = snapshotStructuralSignature(snap)
+  }
+  return JSON.stringify([
+    lastStructuralSignature,
+    selectedBotId,
+    selectedItem,
+    engineFilter,
+    quickFilter,
+    botStateFilter,
+    filtersExpanded,
+    descriptionExpanded,
+    sysPopoverOpen,
+    sysMeasuring,
+    sysMeasureResult,
+    customBotOrder,
+    botOrderMode,
+    botsGridHovered,
+    frozenBotOrderIds,
+    [...expandedThreads].sort()
+  ])
+}
+
+/** Atualiza só o micro-chip/popover de telemetria sem repintar o DOM inteiro. */
+function patchTelemetryDom(snap: TelemetrySnapshot): void {
+  const chip = root.querySelector<HTMLElement>('[data-toggle-sys]')
+  if (chip) {
+    const metrics = snap.systemMetrics
+    const hasHost = Boolean(metrics && metrics.host.totalMemBytes > 0)
+    const ramTone = hasHost ? memorySeverityClass(metrics?.host.memoryUsagePercent) : ''
+    chip.className = `fbtn sys-chip${sysPopoverOpen ? ' is-open' : ''}${ramTone ? ` ${ramTone}` : ''}`
+    chip.setAttribute('aria-expanded', sysPopoverOpen ? 'true' : 'false')
+    chip.title = systemMetricsTitle(snap)
+    const full = chip.querySelector<HTMLElement>('.sys-chip-full')
+    if (full) full.textContent = hasHost ? `RAM ${formatSystemPercent(metrics?.host.memoryUsagePercent)}` : 'Sys'
+    const short = chip.querySelector<HTMLElement>('.sys-chip-short')
+    if (short) short.textContent = hasHost ? formatSystemPercent(metrics?.host.memoryUsagePercent) : 'Sys'
+  }
+  if (!sysPopoverOpen) return
+  const popover = root.querySelector<HTMLElement>('#tac-sys-popover')
+  if (!popover) return
+  const active = document.activeElement
+  const focusedMeasure =
+    active instanceof HTMLElement && popover.contains(active) && active.dataset.measureMem
+      ? root.querySelector<HTMLElement>('[data-measure-mem]')
+      : null
+  const holder = document.createElement('div')
+  holder.innerHTML = sysPopoverHtml(snap).trim()
+  const next = holder.firstElementChild
+  if (next) popover.replaceWith(next)
+  focusedMeasure?.focus()
+}
+
 function render(): void {
   if (!snapshot) return
   const snap = snapshot
   if (selectedBotId && !snap.bots.some((bot) => bot.id === selectedBotId)) {
     selectedBotId = null
   }
+  const viewKey = currentViewKey(snap)
+  if (viewKey === lastRenderedViewKey && root.firstElementChild) {
+    patchTelemetryDom(snap)
+    refreshRelativeTimes()
+    return
+  }
+  lastRenderedViewKey = viewKey
+  const noticeLines = [
+    ...(snap.warnings ?? []),
+    ...(snap.diagnostics ? [snap.diagnostics] : [])
+  ].filter(Boolean)
+  const noticeText = noticeLines.join(' · ')
   root.innerHTML = `
     <div class="cockpit">
       ${topBar(snap)}
@@ -1458,7 +1530,7 @@ function render(): void {
       ${pipeline(snap)}
       ${botsSection(snap)}
       ${legend(snap)}
-      ${snap.diagnostics ? `<div class="empty-hint diag" title="${esc(snap.diagnostics)}">${esc(snap.diagnostics)}</div>` : ''}
+      ${noticeLines.length > 0 ? `<div class="empty-hint diag" title="${esc(noticeText)}">${esc(noticeText)}</div>` : ''}
     </div>`
   bindBotsGridHover()
   if (selectedItem !== null) renderDrawer()
@@ -2440,6 +2512,12 @@ async function load(): Promise<void> {
 orca.plugin.on('snapshot', (payload) => {
   if (draggingBotId !== null) {
     pendingSnapshot = payload
+    return
+  }
+  if (snapshot && payload.revision === snapshot.revision) {
+    snapshot = payload
+    patchTelemetryDom(payload)
+    startRelativeTicker()
     return
   }
   snapshot = payload

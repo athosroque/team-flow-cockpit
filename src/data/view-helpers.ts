@@ -10,6 +10,7 @@ import type {
   ModelStatus,
   TaskFlowItem,
   TaskStatus,
+  TelemetrySnapshot,
   WorkerAttentionKind,
   WorkerExecution
 } from '../types'
@@ -33,6 +34,13 @@ export function inferPrNumber(...values: (string | number | null | undefined)[])
 
 const BRT_TZ = 'America/Sao_Paulo'
 const BRT_OFFSET_MS = -3 * 60 * 60 * 1000
+/** Timestamps anteriores a 2020 (inclusive 0/1970) são tratados como ausentes. */
+export const MIN_VALID_TIMESTAMP_MS = Date.UTC(2020, 0, 1)
+
+/** `true` somente para timestamps plausíveis (não zero, NaN, finitos e >= 2020-01-01). */
+export function isValidTimestampMs(ms: number | null | undefined): ms is number {
+  return ms != null && Number.isFinite(ms) && ms > 0 && ms >= MIN_VALID_TIMESTAMP_MS
+}
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0')
@@ -45,7 +53,7 @@ function formatFixedBrt(ms: number): string {
 
 /** Formata um timestamp em horário de Brasília (GMT-3), com fallback seguro. */
 export function formatBrasiliaDateTime(ms: number | undefined | null): string {
-  if (ms == null || !Number.isFinite(ms)) return '—'
+  if (!isValidTimestampMs(ms)) return '—'
   try {
     const parts = new Intl.DateTimeFormat('pt-BR', {
       timeZone: BRT_TZ,
@@ -76,7 +84,7 @@ function formatFixedBrtClock(ms: number): string {
 }
 
 export function formatBrasiliaClock(ms: number | undefined | null): string {
-  if (ms == null || !Number.isFinite(ms)) return '—'
+  if (!isValidTimestampMs(ms)) return '—'
   try {
     const parts = new Intl.DateTimeFormat('pt-BR', {
       timeZone: BRT_TZ,
@@ -147,7 +155,7 @@ function formatFixedBrtShort(ms: number): string {
 
 /** Formata um timestamp em `DD/MM HH:MM BRT` (America/Sao_Paulo, GMT-3). */
 export function formatBrasiliaShortDateTime(ms: number | undefined | null): string {
-  if (ms == null || !Number.isFinite(ms)) return '—'
+  if (!isValidTimestampMs(ms)) return '—'
   try {
     const parts = new Intl.DateTimeFormat('pt-BR', {
       timeZone: BRT_TZ,
@@ -176,11 +184,11 @@ export function formatBrasiliaFooterStamps(
   updatedAtMs?: number | null
 ): string {
   const parts: string[] = []
-  if (createdAtMs != null && Number.isFinite(createdAtMs)) {
+  if (isValidTimestampMs(createdAtMs)) {
     parts.push(`Criado ${formatBrasiliaShortDateTime(createdAtMs)}`)
   }
   parts.push(
-    updatedAtMs != null && Number.isFinite(updatedAtMs)
+    isValidTimestampMs(updatedAtMs)
       ? `Atualizado ${formatBrasiliaShortDateTime(updatedAtMs)}`
       : 'Atualizado —'
   )
@@ -188,14 +196,14 @@ export function formatBrasiliaFooterStamps(
 }
 
 function parseReferenceDate(referenceMs?: number): Date | null {
-  if (referenceMs == null || !Number.isFinite(referenceMs)) return null
+  if (!isValidTimestampMs(referenceMs)) return null
   const d = new Date(referenceMs)
   return Number.isFinite(d.getTime()) ? d : null
 }
 
 /** Formata um timestamp em `HH:MM BRT` (America/Sao_Paulo, GMT-3), com fallback seguro. */
 export function formatBrasiliaHourMinute(ms: number | undefined | null): string {
-  if (ms == null || !Number.isFinite(ms)) return '—'
+  if (!isValidTimestampMs(ms)) return '—'
   try {
     const parts = new Intl.DateTimeFormat('pt-BR', {
       timeZone: BRT_TZ,
@@ -239,7 +247,8 @@ export function formatUtcTimesToBrasilia(text?: string | null, referenceMs?: num
     /\b(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?Z\b/g,
     (_m, y, mo, d, hh, mi, ss) => {
       const ms = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(hh), Number(mi), Number(ss ?? '0'))
-      return Number.isFinite(ms) ? formatBrasiliaDateTime(ms) : _m
+      if (!isValidTimestampMs(ms)) return _m
+      return formatBrasiliaDateTime(ms)
     }
   )
 
@@ -248,20 +257,36 @@ export function formatUtcTimesToBrasilia(text?: string | null, referenceMs?: num
     /\b(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?\s*UTC\b/gi,
     (_m, y, mo, d, hh, mi) => {
       const ms = parseUtcDateTimeParts(y, mo, d, hh, mi)
-      return ms == null ? _m : formatBrasiliaDateTime(ms)
+      if (!isValidTimestampMs(ms)) return _m
+      return formatBrasiliaDateTime(ms)
     }
   )
 
-  // HH:MM UTC (sem data) - usa refer?ncia quando dispon?vel
+  // HH:MM UTC (sem data): exige uma referência explícita válida (nunca referenceMs = 0/1970).
   out = out.replace(/\b(\d{1,2}):(\d{2})\s*UTC\b/gi, (_m, hh, mi) => {
     const ref = parseReferenceDate(referenceMs)
     if (!ref) return _m
-    const ms = Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate(), Number(hh), Number(mi))
-    if (!Number.isFinite(ms)) return _m
+    const hours = Number(hh)
+    const minutes = Number(mi)
+    if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours > 23 || minutes > 59) {
+      return _m
+    }
+    const ms = Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate(), hours, minutes)
+    if (!isValidTimestampMs(ms)) return _m
     return formatBrasiliaHourMinute(ms)
   })
 
   return out
+}
+
+/**
+ * Assinatura estrutural do snapshot para o painel: ignora relógio, revisão e métricas de
+ * sistema voláteis, permitindo pular repinturas quando nada estrutural mudou.
+ */
+export function snapshotStructuralSignature(snapshot: TelemetrySnapshot): string {
+  const { generatedAtMs: _generatedAtMs, revision: _revision, systemMetrics: _systemMetrics, ...rest } =
+    snapshot
+  return JSON.stringify(rest)
 }
 /** Rótulo pt-BR do estado de um PR (`open` -> `Aberto`, etc.). */
 export function prStateLabel(state?: string | null): string {

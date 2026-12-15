@@ -9,12 +9,15 @@ import { execFile, type ExecFileOptions } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import * as path from 'node:path'
 import { parseDiagnosticsMemory } from './system-metrics'
+import { clearRemoteBotAvatarCache } from './remote-bot-avatars'
 import type {
+  DegradationSourceInfo,
   MemoryDiagnosticsParsed,
   RawBotChat,
   RawItem,
   RawWorker,
   RawWorktree,
+  SnapshotDegradation,
   WorkerShowInfo
 } from '../types'
 
@@ -25,6 +28,8 @@ const MAX_BUFFER = 8 * 1024 * 1024
 const DEFAULT_TARGET_ENVIRONMENT = ''
 const LOG_THROTTLE_MS = 60_000
 const DIAGNOSTIC_TTL_MS = 5 * 60_000
+/** Idade máxima do fallback `lastValid`: 2x o TTL da consulta (evita congelar estado). */
+export const STALE_MAX_AGE_FACTOR = 2
 /** Teto de execuções simultâneas do CLI (spawns caros via Electron). */
 const MAX_CONCURRENT_CLI = 4
 
@@ -291,6 +296,49 @@ export interface OrcaCliBridgeOptions {
 interface CacheEntry {
   expires: number
   value: unknown
+}
+
+interface StaleValidEntry {
+  value: unknown
+  storedAt: number
+  ttlMs: number
+}
+
+interface ExpiredSourceInfo {
+  ageMs: number
+  maxAgeMs: number
+  ttlMs: number
+  at: number
+}
+
+/** Grupos de cache que podem ser invalidados seletivamente por eventos reais. */
+export type BridgeCacheGroup =
+  | 'bot-list'
+  | 'bot-items'
+  | 'worktrees'
+  | 'workers'
+  | 'bot-chats'
+  | 'worker-show'
+
+function cacheGroupOfKey(key: string): BridgeCacheGroup | null {
+  if (key.startsWith('bot-list:')) return 'bot-list'
+  if (key.startsWith('items:')) return 'bot-items'
+  if (key.startsWith('worktree-ps:')) return 'worktrees'
+  if (key.startsWith('workers:')) return 'workers'
+  if (key.startsWith('bot-chats:')) return 'bot-chats'
+  if (key.startsWith('worker-show:')) return 'worker-show'
+  return null
+}
+
+/** Cache relevante para cada evento real; `bot-list`, `items` e `worktree ps` sempre entram. */
+export function cacheGroupsForEvent(eventName: string): BridgeCacheGroup[] {
+  if (eventName === 'agent.status.changed') {
+    return ['bot-list', 'bot-items', 'worktrees', 'workers', 'bot-chats', 'worker-show']
+  }
+  if (eventName.startsWith('workspace.')) {
+    return ['bot-list', 'bot-items', 'worktrees', 'workers', 'bot-chats']
+  }
+  return ['bot-list', 'bot-items', 'worktrees']
 }
 
 /** `--environment <selector>` só quando o alvo é um ambiente pareado (nunca em `local`/vazio). */
@@ -729,15 +777,20 @@ export class OrcaCliBridge {
   private readonly now: () => number
   private logger: ((line: string) => void) | null = null
   private lastFailure: { summary: string; at: number } | null = null
-  private lastDegradedAt: number | null = null
   private lastRemoteHostId: string | null = null
+  /** Incrementa em `invalidate()` para impedir respostas antigas de sobrescreverem a geração nova. */
+  private generation = 0
   private readonly logTimes = new Map<string, number>()
   private readonly cache = new Map<string, CacheEntry>()
   private readonly inflight = new Map<string, Promise<unknown>>()
-  /** Último valor válido por chave de cache (stale-while-error). */
-  private readonly lastValid = new Map<string, unknown>()
+  /** Época por chave para invalidar seletivamente sem deixar spawn antigo repopular o cache. */
+  private readonly keyEpochs = new Map<string, number>()
+  /** Último valor válido por chave de cache (stale-while-error com idade máxima). */
+  private readonly lastValid = new Map<string, StaleValidEntry>()
   /** Chaves cujo último ciclo falhou e está servindo dado em cache (degradado). */
   private readonly degraded = new Set<string>()
+  /** Fontes cujo último valor válido expirou pela idade máxima e foi descartado. */
+  private readonly expiredSources = new Map<string, ExpiredSourceInfo>()
   private readonly botScope = new Map<string, CliScope>()
   private readonly botScopePaused = new Map<string, boolean>()
   private readonly workerScope = new Map<string, CliScope>()
@@ -762,9 +815,41 @@ export class OrcaCliBridge {
     this.includeLocalBots = options.includeLocalBots ?? true
   }
 
-  /** Logger do host (`orca.log`), injetado após a ativação. */
-  setLogger(logger: (line: string) => void): void {
+  /** Logger do host (`orca.log`), injetado após a ativação; `null` limpa no deactivate. */
+  setLogger(logger: ((line: string) => void) | null): void {
     this.logger = logger
+  }
+
+  /** Metadado estruturado das fontes degradadas/expiradas e suas idades. */
+  degradation(): SnapshotDegradation {
+    const now = this.now()
+    const sources: DegradationSourceInfo[] = []
+    for (const key of this.degraded) {
+      const entry = this.lastValid.get(key)
+      if (!entry) continue
+      sources.push({
+        key,
+        state: 'degraded',
+        ageMs: Math.max(0, now - entry.storedAt),
+        maxAgeMs: entry.ttlMs * STALE_MAX_AGE_FACTOR,
+        ttlMs: entry.ttlMs
+      })
+    }
+    for (const [key, info] of [...this.expiredSources.entries()]) {
+      if (now - info.at > DIAGNOSTIC_TTL_MS) {
+        this.expiredSources.delete(key)
+        continue
+      }
+      sources.push({
+        key,
+        state: 'expired',
+        ageMs: info.ageMs,
+        maxAgeMs: info.maxAgeMs,
+        ttlMs: info.ttlMs
+      })
+    }
+    sources.sort((a, b) => a.key.localeCompare(b.key))
+    return { degraded: sources.length > 0, sources }
   }
 
   /** Resumo JSON-safe da última falha recente do CLI, para o campo `diagnostics`. */
@@ -773,14 +858,18 @@ export class OrcaCliBridge {
     if (this.lastFailure && this.now() - this.lastFailure.at <= DIAGNOSTIC_TTL_MS) {
       parts.push(this.lastFailure.summary)
     }
-    if (
-      this.degraded.size > 0 &&
-      this.lastDegradedAt !== null &&
-      this.now() - this.lastDegradedAt <= DIAGNOSTIC_TTL_MS
-    ) {
-      parts.push(
-        `dados em cache (degradados): ${this.degraded.size} consulta(s) mantendo o último snapshot válido`
-      )
+    const degradation = this.degradation()
+    if (degradation.degraded) {
+      const degradedCount = degradation.sources.filter((source) => source.state === 'degraded').length
+      const expiredCount = degradation.sources.filter((source) => source.state === 'expired').length
+      const pieces: string[] = []
+      if (degradedCount > 0) {
+        pieces.push(`${degradedCount} consulta(s) mantendo o último snapshot válido`)
+      }
+      if (expiredCount > 0) {
+        pieces.push(`${expiredCount} fonte(s) expirada(s) pela idade máxima`)
+      }
+      parts.push(`dados em cache (degradados): ${pieces.join(' e ')}`)
     }
     return parts.length > 0 ? parts.join(' · ') : undefined
   }
@@ -795,13 +884,48 @@ export class OrcaCliBridge {
   }
 
   invalidate(): void {
+    this.generation += 1
     this.cache.clear()
+    this.inflight.clear()
+    this.keyEpochs.clear()
     this.lastValid.clear()
     this.degraded.clear()
+    this.expiredSources.clear()
+    this.lastRemoteHostId = null
     this.botScope.clear()
     this.botScopePaused.clear()
     this.workerScope.clear()
     this.worktreeScope.clear()
+    clearRemoteBotAvatarCache()
+  }
+
+  /** Invalida só os grupos de cache relevantes ao evento, sem derrubar todo o bridge. */
+  invalidateEventCaches(eventName: string, groups?: readonly BridgeCacheGroup[]): void {
+    const targets = new Set(groups ?? cacheGroupsForEvent(eventName))
+    const matches = (key: string): boolean => {
+      const group = cacheGroupOfKey(key)
+      return group !== null && targets.has(group)
+    }
+    for (const key of [...this.cache.keys()]) {
+      if (!matches(key)) continue
+      this.cache.delete(key)
+      this.bumpKeyEpoch(key)
+      this.degraded.delete(key)
+    }
+    for (const key of [...this.inflight.keys()]) {
+      if (!matches(key)) continue
+      this.inflight.delete(key)
+      this.bumpKeyEpoch(key)
+      this.degraded.delete(key)
+    }
+  }
+
+  private epochOf(key: string): number {
+    return this.keyEpochs.get(key) ?? 0
+  }
+
+  private bumpKeyEpoch(key: string): void {
+    this.keyEpochs.set(key, this.epochOf(key) + 1)
   }
 
   private remoteEnabled(): boolean {
@@ -1087,23 +1211,38 @@ export class OrcaCliBridge {
       const pending = this.inflight.get(key)
       if (pending) return pending as Promise<T>
     }
-    const promise = this.exec(args)
+    if (force && this.inflight.has(key)) {
+      // Um force novo invalida a época do spawn antigo para ele não sobrescrever o mais recente.
+      this.bumpKeyEpoch(key)
+    }
+    const generation = this.generation
+    const epoch = this.epochOf(key)
+    let promise: Promise<T>
+    promise = this.exec(args)
       .then((value) => {
-        this.cache.set(key, { expires: this.now() + ttlMs, value })
+        if (
+          this.generation === generation &&
+          this.epochOf(key) === epoch &&
+          this.inflight.get(key) === (promise as unknown as Promise<unknown>)
+        ) {
+          this.cache.set(key, { expires: this.now() + ttlMs, value })
+        }
         return value
       })
       .finally(() => {
-        this.inflight.delete(key)
+        if (this.inflight.get(key) === (promise as unknown as Promise<unknown>)) {
+          this.inflight.delete(key)
+        }
       })
     this.inflight.set(key, promise)
-    return promise as Promise<T>
+    return promise
   }
 
   /**
    * Como `cached`, mas guarda o último valor válido por chave (`lastValid`) e, se uma
    * consulta falhar (ex.: ambiente remoto indisponível), devolve esse último snapshot válido em
    * vez de propagar o erro/zerar a lista. Uma resposta vazia *bem-sucedida* atualiza o
-   * valor normalmente (não fica presa no cache antigo).
+   * valor normalmente (não fica presa no cache antigo). O fallback expira após `2x TTL`.
    */
   private async staleCached<T>(
     key: string,
@@ -1111,16 +1250,36 @@ export class OrcaCliBridge {
     ttlMs: number,
     force: boolean
   ): Promise<T> {
+    const generation = this.generation
+    const existing = this.lastValid.get(key)
+    const cacheBefore = this.cache.get(key)
+    const freshCacheHit = !force && Boolean(cacheBefore && cacheBefore.expires > this.now())
+    const pending = this.cached<T>(key, args, ttlMs, force)
+    const epoch = this.epochOf(key)
     try {
-      const value = await this.cached<T>(key, args, ttlMs, force)
-      this.lastValid.set(key, value)
-      this.degraded.delete(key)
+      const value = await pending
+      if (this.generation === generation && this.epochOf(key) === epoch) {
+        if (!(freshCacheHit && existing)) {
+          this.lastValid.set(key, { value, storedAt: this.now(), ttlMs })
+        }
+        this.degraded.delete(key)
+        this.expiredSources.delete(key)
+      }
       return value
     } catch (error) {
-      if (this.lastValid.has(key)) {
-        this.degraded.add(key)
-        this.lastDegradedAt = this.now()
-        return this.lastValid.get(key) as T
+      if (this.generation !== generation || this.epochOf(key) !== epoch) throw error
+      const entry = this.lastValid.get(key)
+      if (entry) {
+        const now = this.now()
+        const ageMs = Math.max(0, now - entry.storedAt)
+        const maxAgeMs = entry.ttlMs * STALE_MAX_AGE_FACTOR
+        if (ageMs <= maxAgeMs) {
+          this.degraded.add(key)
+          return entry.value as T
+        }
+        this.lastValid.delete(key)
+        this.degraded.delete(key)
+        this.expiredSources.set(key, { ageMs, maxAgeMs, ttlMs: entry.ttlMs, at: now })
       }
       throw error
     }
@@ -1139,6 +1298,7 @@ export class OrcaCliBridge {
     preferLocal?: (remoteEntry: T, localEntry: T) => boolean
   ): Promise<T[]> {
     const scopes = this.scopes()
+    const generation = this.generation
     if (scopes.length === 1) {
       const scope = scopes[0]
       const result = await this.staleCached<unknown>(
@@ -1148,7 +1308,7 @@ export class OrcaCliBridge {
         force
       )
       const values = extract(result)
-      remember?.(scope, values)
+      if (this.generation === generation) remember?.(scope, values)
       return values
     }
     let failures = 0
@@ -1162,9 +1322,11 @@ export class OrcaCliBridge {
           })
       )
     )
-    remember?.(remote.scope, remote.values)
-    remember?.(local.scope, local.values)
-    if (failures === scopes.length) onAllFail?.()
+    if (this.generation === generation) {
+      remember?.(remote.scope, remote.values)
+      remember?.(local.scope, local.values)
+      if (failures === scopes.length) onAllFail?.()
+    }
     return dedupeBy(remote.values, local.values, keyOf, preferLocal)
   }
 
@@ -1189,6 +1351,7 @@ export class OrcaCliBridge {
    */
   async remoteHostId(force = false): Promise<string | null> {
     if (!this.remoteEnabled()) return 'local'
+    const generation = this.generation
     const target = this.targetEnvironment.trim()
     const lowered = target.toLowerCase()
     const selector = `--environment ${target}`
@@ -1196,8 +1359,9 @@ export class OrcaCliBridge {
     try {
       hosts = await this.hostList(force)
     } catch {
-      return this.lastRemoteHostId
+      return this.generation === generation ? this.lastRemoteHostId : null
     }
+    if (this.generation !== generation) return null
     const match = hosts.find((entry) => {
       if ((entry.kind ?? '').toLowerCase() !== 'environment') return false
       const name = (entry.name ?? '').trim().toLowerCase()
@@ -1212,6 +1376,7 @@ export class OrcaCliBridge {
       normalized === 'local' || normalized.startsWith('runtime:') || normalized.startsWith('ssh:')
         ? id
         : `runtime:${id}`
+    if (this.generation !== generation) return null
     this.lastRemoteHostId = resolved
     return resolved
   }
@@ -1345,6 +1510,7 @@ export class OrcaCliBridge {
   }
 
   async workerList(force = false, limit = 25): Promise<RawWorker[]> {
+    const generation = this.generation
     const byScope: Partial<Record<CliScope, Map<string, RawWorker>>> = {}
     const workers = await this.scoped<RawWorker>(
       `workers:${limit}`,
@@ -1359,6 +1525,7 @@ export class OrcaCliBridge {
       undefined,
       preferLocalWorker
     )
+    if (this.generation !== generation) return workers
     for (const worker of workers) {
       const fromLocal = byScope.local?.get(worker.dispatchId)
       const fromRemote = byScope.remote?.get(worker.dispatchId)
@@ -1381,6 +1548,7 @@ export class OrcaCliBridge {
   }
 
   async worktreePs(force = false): Promise<RawWorktree[]> {
+    const generation = this.generation
     const byScope: Partial<Record<CliScope, Map<string, RawWorktree>>> = {}
     const worktrees = await this.scoped<RawWorktree>(
       'worktree-ps',
@@ -1397,6 +1565,7 @@ export class OrcaCliBridge {
         byScope[scope] = map
       }
     )
+    if (this.generation !== generation) return worktrees
     for (const tree of worktrees) {
       if (!tree.worktreeId) continue
       const fromLocal = byScope.local?.get(tree.worktreeId)

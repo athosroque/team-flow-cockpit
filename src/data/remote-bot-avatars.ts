@@ -185,16 +185,21 @@ export interface LoadRemoteBotRecordsOptions {
 
 const remoteEnvironmentCache = new Map<string, RemoteEnvironmentCache>()
 const inflight = new Map<string, Promise<BotFsRecord[]>>()
+const latestRequestByTarget = new Map<string, number>()
+let cacheGeneration = 0
+let requestSequence = 0
 
 /** Executável explícito do SSH: caminho absoluto do OpenSSH no Windows evita shims sem `.exe`. */
 export function remoteSshExecutable(platform: NodeJS.Platform = process.platform): string {
   return platform === 'win32' ? WINDOWS_SSH : 'ssh'
 }
 
-/** Limpa todo o cache em memória (usado pelos testes). */
+/** Limpa todo o cache em memória e invalida respostas SSH ainda em voo (usado pelos testes). */
 export function clearRemoteBotAvatarCache(): void {
+  cacheGeneration += 1
   remoteEnvironmentCache.clear()
   inflight.clear()
+  latestRequestByTarget.clear()
 }
 
 function remoteTargetEnabled(targetEnvironment: string | null | undefined): boolean {
@@ -380,11 +385,15 @@ async function refreshRemoteBotRecords(
   target: string,
   options: LoadRemoteBotRecordsOptions,
   cached: RemoteEnvironmentCache | undefined,
-  now: () => number
+  now: () => number,
+  generation: number,
+  requestId: number
 ): Promise<BotFsRecord[]> {
   const execFileImpl = options.execFile ?? execFile
   const sshCommand = options.sshCommand ?? remoteSshExecutable(options.platform)
   const timeoutMs = options.timeoutMs ?? REMOTE_SSH_TIMEOUT_MS
+  const canCommit = (): boolean =>
+    generation === cacheGeneration && latestRequestByTarget.get(target) === requestId
   try {
     const metadataCommand = buildRemoteCommand(NODE_METADATA_SCRIPT, PYTHON_METADATA_SCRIPT)
     const metadataStdout = await runSsh(execFileImpl, sshCommand, target, metadataCommand, timeoutMs)
@@ -440,15 +449,19 @@ async function refreshRemoteBotRecords(
     }
 
     const records = buildRemoteRecords(entries, nextAvatars)
-    remoteEnvironmentCache.set(target, {
-      fetchedAt: now(),
-      records,
-      avatars: nextAvatars
-    })
+    if (canCommit()) {
+      remoteEnvironmentCache.set(target, {
+        fetchedAt: now(),
+        records,
+        avatars: nextAvatars
+      })
+    }
     return records
   } catch {
     if (cached) {
-      remoteEnvironmentCache.set(target, { ...cached, fetchedAt: now() })
+      if (canCommit()) {
+        remoteEnvironmentCache.set(target, { ...cached, fetchedAt: now() })
+      }
       return cached.records
     }
     return []
@@ -468,6 +481,7 @@ export async function loadRemoteBotRecords(
   if (!remoteTargetEnabled(target)) return []
   const now = options.now ?? Date.now
   const force = options.force === true
+  const generation = cacheGeneration
   const cached = remoteEnvironmentCache.get(target)
   if (!force && cached && now() - cached.fetchedAt < REMOTE_CACHE_TTL_MS) {
     return cached.records
@@ -476,9 +490,16 @@ export async function loadRemoteBotRecords(
     const pending = inflight.get(target)
     if (pending) return pending
   }
-  const task = refreshRemoteBotRecords(target, options, cached, now).catch(
-    () => cached?.records ?? []
-  )
+  const requestId = ++requestSequence
+  latestRequestByTarget.set(target, requestId)
+  const task = refreshRemoteBotRecords(
+    target,
+    options,
+    cached,
+    now,
+    generation,
+    requestId
+  ).catch(() => cached?.records ?? [])
   let tracked: Promise<BotFsRecord[]>
   tracked = task.finally(() => {
     if (inflight.get(target) === tracked) inflight.delete(target)

@@ -17,6 +17,7 @@ import {
   hostKindOf,
   humanizeFailureReason,
   inferPrNumber,
+  isValidTimestampMs,
   prStateLabel,
   stageLongLabel,
   stageShortLabel,
@@ -73,6 +74,7 @@ export {
   humanizeFailureReason,
   isRedundantNextStep,
   isStaleOutput,
+  isValidTimestampMs,
   lastWorkspaceWorkerIndices,
   normalizeComparableText,
   planTimelineRows,
@@ -97,6 +99,20 @@ export type {
 } from './view-helpers'
 
 const FALLBACK_AVATAR: AvatarSource = { kind: 'fallback', src: null }
+
+/** Teto individual de textos "full*"/prompts/notes no builder (antes do budget global por push). */
+export const MAX_FULL_FIELD_CHARS = 4_000
+
+function clampText(value: string, max = MAX_FULL_FIELD_CHARS): string {
+  if (!Number.isFinite(max)) return value
+  if (max <= 0) return ''
+  if (value.length <= max) return value
+  return `${value.slice(0, Math.max(0, max - 1))}…`
+}
+
+function validTimestamp(value: number | null | undefined): number | undefined {
+  return isValidTimestampMs(value) ? value : undefined
+}
 
 interface BotDataIdentity {
   id?: string
@@ -1032,7 +1048,9 @@ function buildLiveSessions(
       if (globalModel) modelSource = globalModel
     }
     const title = chat?.title?.trim() || `${bot.name} · Home`
-    const promptRaw = (workingAgent?.prompt?.trim() || chat?.lastAsked?.trim() || '').trim()
+    const promptRaw = clampText(
+      (workingAgent?.prompt?.trim() || chat?.lastAsked?.trim() || '').trim()
+    )
     const attention = attentionFor(tree, workingAgent, undefined)
     const botFallbackLabel =
       bot.hostKind === 'ssh' ? 'SSH' : bot.hostKind === 'local' ? 'Local' : undefined
@@ -1076,7 +1094,7 @@ function buildLiveSessions(
       ...(attentionSignal.summary ? { failureSummary: attentionSignal.summary } : {}),
       ...(chat?.id ? { chatId: chat.id } : {}),
       title: short(title, 200),
-      fullTitle: title,
+      fullTitle: clampText(title),
       ...(promptRaw ? { prompt: short(promptRaw, 200), fullPrompt: promptRaw } : {}),
       workspaceId: tree.worktreeId,
       ...(tree.branch?.trim() ? { worktreeBranch: tree.branch.trim() } : {}),
@@ -1103,13 +1121,15 @@ function childrenFor(agent: RawWorktreeAgent | undefined): WorkerChild[] | undef
     return {
       id: `${child.agentType ?? 'child'}-${child.startedAt ?? index}-${index}`,
       name: short(rawName, 80),
-      fullName: rawName,
+      fullName: clampText(rawName),
       agent: child.agentType ?? 'other',
       state: child.state ?? 'working',
       ...(child.toolName ? { toolName: child.toolName } : {}),
       ...(child.toolInput ? { toolInput: short(child.toolInput, 120) } : {}),
-      ...(fullTool ? { fullToolText: fullTool } : {}),
-      ...(child.startedAt != null ? { startedAtMs: child.startedAt } : {})
+      ...(fullTool ? { fullToolText: clampText(fullTool) } : {}),
+      ...(child.startedAt != null && isValidTimestampMs(child.startedAt)
+        ? { startedAtMs: child.startedAt }
+        : {})
     }
   })
 }
@@ -1159,10 +1179,10 @@ function executionRichness(
   if (agent?.toolName) result.toolName = agent.toolName.trim()
   if (agent?.toolInput) result.toolInput = short(agent.toolInput, 120)
   const fullTool = fullToolTextOf(agent?.toolName, agent?.toolInput)
-  if (fullTool) result.fullToolText = fullTool
+  if (fullTool) result.fullToolText = clampText(fullTool)
   if (agent?.lastAssistantMessage) {
     result.lastMessage = short(agent.lastAssistantMessage, 160)
-    result.fullLastMessage = agent.lastAssistantMessage
+    result.fullLastMessage = clampText(agent.lastAssistantMessage)
   }
   const stateStarted = agent?.stateStartedAt ?? agent?.startedAt
   if (stateStarted != null) result.stateStartedAtMs = stateStarted
@@ -1313,9 +1333,9 @@ function buildWorkerExecutions(
       state: attention.permissionBlocked ? 'waiting' : baseState,
       startedAtMs,
       kind: 'worker',
-      ...(itemContext ? { itemNumber: itemContext.itemNumber, itemTitle: itemContext.itemTitle } : {}),
-      ...(taskTitle ? { title: short(taskTitle, 200), fullTitle: taskTitle } : {}),
-      ...(progressRaw ? { progressHint: short(progressRaw, 200), fullProgressHint: progressRaw } : {}),
+      ...(itemContext ? { itemNumber: itemContext.itemNumber, itemTitle: clampText(itemContext.itemTitle) } : {}),
+      ...(taskTitle ? { title: short(taskTitle, 200), fullTitle: clampText(taskTitle) } : {}),
+      ...(progressRaw ? { progressHint: short(progressRaw, 200), fullProgressHint: clampText(progressRaw) } : {}),
       ...executionRichness(worktreeAgent, worktree, 'worker'),
       ...attention,
       ...(attentionSignal.kind !== 'ok' ? { attentionKind: attentionSignal.kind } : {}),
@@ -1376,7 +1396,7 @@ function composeBotNode(
     folder: record.folder,
     name: record.name,
     roleLabel: fullRole.length <= 120 ? fullRole : `${fullRole.slice(0, 119)}…`,
-    fullRoleLabel: fullRole,
+    fullRoleLabel: clampText(fullRole),
     agent: agentEngine(record.agent),
     modelLabel: modelLabelFor(record.agent),
     modelStatus: modelStatusFor(record.agent),
@@ -1574,6 +1594,7 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
   const links = dispatchLinksChronological(input.item)
   let order = 0
 
+  const createdAt = validTimestamp(input.item.createdAt)
   nodes.push({
     id: `owner:${input.item.number}`,
     kind: 'owner',
@@ -1584,7 +1605,7 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
     badge: 'Spec',
     tone: 'owner',
     agent: input.ownerEngine,
-    ...(input.item.createdAt != null ? { timestampMs: input.item.createdAt } : {})
+    ...(createdAt != null ? { timestampMs: createdAt } : {})
   })
 
   let latestWorkspace: ResolvedWorkspace = {}
@@ -1623,7 +1644,13 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
     const stateBadge = workerStateLabel(stateValue)
     const failed = dispatchFailed(link, stateValue)
     const rawTaskTitle = cleanText(link.title) ?? cleanText(link.report?.subject)
-    const taskTitle = rawTaskTitle ? formatUtcTimesToBrasilia(rawTaskTitle, link.startedAt ?? link.settledAt ?? input.item.updatedAt ?? undefined) : undefined
+    const timelineReferenceMs =
+      validTimestamp(link.startedAt) ??
+      validTimestamp(link.settledAt) ??
+      validTimestamp(input.item.updatedAt)
+    const taskTitle = rawTaskTitle
+      ? clampText(formatUtcTimesToBrasilia(rawTaskTitle, timelineReferenceMs))
+      : undefined
     const attention = classifyWorkerAttention({
       state: stateValue,
       outcome: rawWorker?.outcome,
@@ -1665,16 +1692,16 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       ...(workspace.identityKey ? { worktreeIdentityKey: workspace.identityKey } : {}),
       ...(workspace.hostId ? { hostId: workspace.hostId } : {}),
       dispatchId,
-      ...(link.startedAt != null
-        ? { timestampMs: link.startedAt }
-        : link.settledAt != null
-          ? { timestampMs: link.settledAt }
+      ...(validTimestamp(link.startedAt) != null
+        ? { timestampMs: validTimestamp(link.startedAt) as number }
+        : validTimestamp(link.settledAt) != null
+          ? { timestampMs: validTimestamp(link.settledAt) as number }
           : {})
     })
     if (failed) {
       const failureKind = attention.kind === 'ok' ? 'error' : attention.kind
       const headline = failureHeadline(failureKind, isInterruptedState(stateValue))
-      const rawReason = cleanText(link.reason) ?? ''
+      const rawReason = clampText(cleanText(link.reason) ?? '')
       const technical =
         attention.summary ||
         summarizeReason(rawReason) ||
@@ -1692,14 +1719,17 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
         badge: headline.badge,
         tone: 'failure',
         dispatchId,
-        ...(technical ? { reasonSummary: technical } : {}),
+        ...(technical ? { reasonSummary: clampText(technical) } : {}),
         ...(rawReason ? { reasonRaw: rawReason } : {}),
-        ...(link.settledAt != null ? { timestampMs: link.settledAt } : {})
+        ...(validTimestamp(link.settledAt) != null
+          ? { timestampMs: validTimestamp(link.settledAt) as number }
+          : {})
       })
     }
   }
 
   const pr = extractPrInfo(input.item)
+  const updatedAt = validTimestamp(input.item.updatedAt)
   if (pr?.url || pr?.number != null) {
     nodes.push({
       id: `pr:${input.item.number}`,
@@ -1715,7 +1745,7 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       badge: 'PR ↗',
       tone: 'pr',
       ...(pr.url ? { prUrl: pr.url } : {}),
-      ...(input.item.updatedAt != null ? { timestampMs: input.item.updatedAt } : {})
+      ...(updatedAt != null ? { timestampMs: updatedAt } : {})
     })
   } else if (
     input.stage === 'auditor' ||
@@ -1728,10 +1758,10 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       kind: 'stage',
       order: order++,
       title: stageLongLabel(input.stage, input.stageLabels),
-      subtitle: input.nextStepLabel,
+      subtitle: clampText(input.nextStepLabel),
       badge: stageShortLabel(input.stage),
       tone: 'stage',
-      ...(input.item.updatedAt != null ? { timestampMs: input.item.updatedAt } : {})
+      ...(updatedAt != null ? { timestampMs: updatedAt } : {})
     })
   }
 
@@ -1884,6 +1914,153 @@ export function buildSessionBotMap(
   return map
 }
 
+export function utf8ByteLength(text: string): number {
+  return Buffer.byteLength(text, 'utf8')
+}
+
+interface SnapshotCompactionLevel {
+  full: number
+  text: number
+}
+
+const SNAPSHOT_COMPACTION_LEVELS: readonly SnapshotCompactionLevel[] = [
+  { full: 1_500, text: 1_000 },
+  { full: 500, text: 400 },
+  { full: 150, text: 200 },
+  { full: 0, text: 80 }
+]
+
+function truncateForCap(value: string, cap: number, required: boolean): string | undefined {
+  if (!required && cap <= 0) return undefined
+  const effective = required ? Math.max(16, cap) : cap
+  if (value.length <= effective) return value
+  if (effective <= 1) return '…'
+  return `${value.slice(0, effective - 1)}…`
+}
+
+function compactRecordText(
+  record: Record<string, unknown>,
+  key: string,
+  cap: number,
+  required = false
+): void {
+  const value = record[key]
+  if (typeof value !== 'string') return
+  const next = truncateForCap(value, cap, required)
+  if (next === undefined) {
+    delete record[key]
+    return
+  }
+  if (next !== value) record[key] = next
+}
+
+function applySnapshotCompactionLevel(
+  snapshot: TelemetrySnapshot,
+  level: SnapshotCompactionLevel
+): TelemetrySnapshot {
+  const next = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
+  const root = next as unknown as Record<string, unknown>
+  compactRecordText(root, 'diagnostics', level.text)
+  if (Array.isArray(next.warnings)) {
+    next.warnings = next.warnings.map((warning) => clampText(warning, level.text))
+  }
+  if (next.stageLabels) {
+    next.stageLabels = Object.fromEntries(
+      Object.entries(next.stageLabels).map(([key, value]) => [key, clampText(value, level.text)])
+    )
+  }
+  for (const bot of next.bots ?? []) {
+    const botRecord = bot as unknown as Record<string, unknown>
+    compactRecordText(botRecord, 'fullRoleLabel', level.full)
+    compactRecordText(botRecord, 'roleLabel', level.text, true)
+    compactRecordText(botRecord, 'hostDetail', level.text)
+    for (const worker of bot.activeWorkers ?? []) {
+      const workerRecord = worker as unknown as Record<string, unknown>
+      for (const key of ['fullTitle', 'fullProgressHint', 'fullToolText', 'fullLastMessage', 'fullPrompt']) {
+        compactRecordText(workerRecord, key, level.full)
+      }
+      compactRecordText(workerRecord, 'title', level.text, true)
+      for (const key of ['progressHint', 'toolInput', 'lastMessage', 'prompt', 'failureSummary', 'itemTitle']) {
+        compactRecordText(workerRecord, key, level.text)
+      }
+      for (const child of worker.children ?? []) {
+        const childRecord = child as unknown as Record<string, unknown>
+        compactRecordText(childRecord, 'fullName', level.full)
+        compactRecordText(childRecord, 'fullToolText', level.full)
+        compactRecordText(childRecord, 'name', level.text, true)
+        compactRecordText(childRecord, 'toolInput', level.text)
+      }
+    }
+  }
+  for (const item of next.items ?? []) {
+    const itemRecord = item as unknown as Record<string, unknown>
+    for (const key of ['fullNextStepLabel', 'fullWaitText', 'fullDescription', 'fullDoneMeans']) {
+      compactRecordText(itemRecord, key, level.full)
+    }
+    for (const key of [
+      'nextStepLabel',
+      'waitingReason',
+      'question',
+      'waitText',
+      'description',
+      'doneMeans',
+      'title',
+      'chatTitle',
+      'originLabel',
+      'originVia',
+      'assigneeBotName',
+      'repoName',
+      'ownerBotName',
+      'linkedWorkspaceLabel',
+      'linkedWorkspaceBranch'
+    ]) {
+      const required = key === 'title' || key === 'nextStepLabel' || key === 'ownerBotName'
+      compactRecordText(itemRecord, key, level.text, required)
+    }
+    for (const node of item.timelineNodes ?? []) {
+      const nodeRecord = node as unknown as Record<string, unknown>
+      compactRecordText(nodeRecord, 'reasonRaw', level.full)
+      compactRecordText(nodeRecord, 'title', level.text, true)
+      for (const key of ['subtitle', 'taskTitle', 'reasonSummary']) {
+        compactRecordText(nodeRecord, key, level.text)
+      }
+    }
+  }
+  return next
+}
+
+export interface SnapshotBudgetResult {
+  snapshot: TelemetrySnapshot
+  /** Tamanho UTF-8 do JSON serializado depois da compactação. */
+  bytes: number
+  compacted: boolean
+  withinBudget: boolean
+}
+
+/**
+ * Compacta progressivamente textos longos (`full*`, prompts, descrições, notes) até o
+ * snapshot serializado em UTF-8 caber em `maxBytes`. Nunca mente sobre o resultado:
+ * `withinBudget` é `false` se nem o nível mais agressivo couber.
+ */
+export function compactSnapshotToByteBudget(
+  snapshot: TelemetrySnapshot,
+  maxBytes: number
+): SnapshotBudgetResult {
+  let bytes = utf8ByteLength(JSON.stringify(snapshot))
+  if (bytes <= maxBytes) {
+    return { snapshot, bytes, compacted: false, withinBudget: true }
+  }
+  let candidate = snapshot
+  for (const level of SNAPSHOT_COMPACTION_LEVELS) {
+    candidate = applySnapshotCompactionLevel(candidate, level)
+    bytes = utf8ByteLength(JSON.stringify(candidate))
+    if (bytes <= maxBytes) {
+      return { snapshot: candidate, bytes, compacted: true, withinBudget: true }
+    }
+  }
+  return { snapshot: candidate, bytes, compacted: true, withinBudget: false }
+}
+
 /** Monta o snapshot completo. Determinístico para a mesma entrada. */
 export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
   const overlay: LocalOverlay | undefined = input.localOverlay
@@ -1934,7 +2111,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
       }) ?? []
     for (const raw of rawItems) {
       const status = deriveStatus(raw, context)
-      const updatedAtMs = raw.updatedAt ?? raw.lastActivityAt ?? 0
+      const updatedAtMs = validTimestamp(raw.updatedAt) ?? validTimestamp(raw.lastActivityAt) ?? 0
       if (status === 'done') {
         const horizon = input.showDoneHours * 3_600_000
         if (input.now - updatedAtMs > horizon) continue
@@ -1999,28 +2176,31 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         ...(currentTool ? { currentTool } : {}),
         ownerBotName
       }
+      const formatReferenceMs = isValidTimestampMs(updatedAtMs) ? updatedAtMs : input.now
+      const createdAtMs = validTimestamp(raw.createdAt)
+      const snoozedUntilMs = validTimestamp(raw.snoozedUntil)
       const item: TaskFlowItem = {
         number: raw.number,
         title: raw.title,
         ownerBotId,
         ownerBotName,
         currentStage: stage,
-        nextStepLabel: formatUtcTimesToBrasilia(deriveNextStep(raw, status, stage, last?.ref ?? dispatches[0], 240, nextStepContext), updatedAtMs),
-        fullNextStepLabel: formatUtcTimesToBrasilia(deriveNextStep(raw, status, stage, last?.ref ?? dispatches[0], Number.POSITIVE_INFINITY, nextStepContext), updatedAtMs),
+        nextStepLabel: clampText(formatUtcTimesToBrasilia(deriveNextStep(raw, status, stage, last?.ref ?? dispatches[0], 240, nextStepContext), formatReferenceMs), 1_000),
+        fullNextStepLabel: clampText(formatUtcTimesToBrasilia(deriveNextStep(raw, status, stage, last?.ref ?? dispatches[0], Number.POSITIVE_INFINITY, nextStepContext), formatReferenceMs)),
         status,
         progressPct: deriveProgress(stage, status),
-        ...(waitText ? { waitingReason: formatUtcTimesToBrasilia(waitText, updatedAtMs) } : {}),
-        ...(questionText ? { question: formatUtcTimesToBrasilia(questionText, updatedAtMs) } : {}),
-        ...(waitText ? { waitText: formatUtcTimesToBrasilia(waitText, updatedAtMs), fullWaitText: formatUtcTimesToBrasilia(waitText, updatedAtMs) } : {}),
+        ...(waitText ? { waitingReason: clampText(formatUtcTimesToBrasilia(waitText, formatReferenceMs)) } : {}),
+        ...(questionText ? { question: clampText(formatUtcTimesToBrasilia(questionText, formatReferenceMs)) } : {}),
+        ...(waitText ? { waitText: clampText(formatUtcTimesToBrasilia(waitText, formatReferenceMs)), fullWaitText: clampText(formatUtcTimesToBrasilia(waitText, formatReferenceMs)) } : {}),
         ...(pr?.url ? { linkedPrUrl: pr.url } : {}),
         ...(pr?.number != null ? { linkedPrNumber: pr.number } : {}),
         ...(pr?.state ? { linkedPrState: pr.state } : {}),
         ...(pr?.checks ? { linkedPrChecks: pr.checks } : {}),
         ...(pr?.ref ? { linkedPrRef: pr.ref } : {}),
         ...(linkedIssueUrl !== undefined ? { linkedIssueUrl } : {}),
-        ...(descriptionText ? { description: short(descriptionText, 300), fullDescription: descriptionText } : {}),
-        ...(doneMeansText ? { doneMeans: short(doneMeansText, 300), fullDoneMeans: doneMeansText } : {}),
-        ...(raw.snoozedUntil != null ? { snoozedUntilMs: raw.snoozedUntil } : {}),
+        ...(descriptionText ? { description: short(descriptionText, 300), fullDescription: clampText(descriptionText) } : {}),
+        ...(doneMeansText ? { doneMeans: short(doneMeansText, 300), fullDoneMeans: clampText(doneMeansText) } : {}),
+        ...(snoozedUntilMs != null ? { snoozedUntilMs } : {}),
         ...(assigneeBotName ? { assigneeBotName } : {}),
         ...(origin.label ? { originLabel: origin.label } : {}),
         ...(origin.requester ? { originRequester: origin.requester } : {}),
@@ -2035,7 +2215,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
             }
           : {}),
         updatedAtMs,
-        ...(raw.createdAt != null ? { createdAtMs: raw.createdAt } : {}),
+        ...(createdAtMs != null ? { createdAtMs } : {}),
         ...(last?.state != null ? { lastWorkerState: last.state } : {})
       }
       const timeline = buildItemTimeline({

@@ -353,6 +353,24 @@ export interface MemoryDiagnosticsResult {
   remoteEnvironment: string
 }
 
+/** Estado de uma fonte de dados servida do último valor válido (cache degradado/expirado). */
+export interface DegradationSourceInfo {
+  /** Chave interna da consulta (ex.: `items:remote:Bot`). */
+  key: string
+  state: 'degraded' | 'expired'
+  /** Idade do último valor válido em ms. */
+  ageMs: number
+  /** Idade máxima permitida antes de descartar o valor antigo. */
+  maxAgeMs: number
+  ttlMs: number
+}
+
+/** Metadado estruturado de degradação/idade por fonte, exposto no snapshot. */
+export interface SnapshotDegradation {
+  degraded: boolean
+  sources: DegradationSourceInfo[]
+}
+
 export interface TelemetrySnapshot {
   generatedAtMs: number
   /** Sobe a cada snapshot diferente; o painel pode usar para pular repinturas. */
@@ -366,6 +384,8 @@ export interface TelemetrySnapshot {
   warnings: string[]
   /** Resumo curto (JSON-safe) da última falha do bridge CLI, quando recente. */
   diagnostics?: string
+  /** Metadado estruturado das fontes degradadas/expiradas no ciclo atual. */
+  degradation?: SnapshotDegradation
   systemMetrics?: SystemMetricsSnapshot
   /** Nome de exibição do operador humano (setting/overlay local), quando configurado. */
   ownerName?: string
