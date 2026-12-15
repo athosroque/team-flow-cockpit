@@ -85,6 +85,16 @@ test('dragstart sintético fora do grip é bloqueado mesmo com draggable forçad
   assert.equal(canStartBotDrag(card, armed, 'bot-a'), true)
 })
 
+test('modo Por atividade bloqueia o braço do card mesmo no grip e impede dragstart', () => {
+  const card = makeCard('bot-a')
+  card.draggable = true
+  const blocked = armBotCardFromTarget(makeTarget(card, true), true)
+  assert.equal(card.draggable, false)
+  assert.equal(blocked.card, null)
+  assert.equal(canStartBotDrag(card, blocked, 'bot-a', true), false)
+  assert.equal(canStartBotDrag(card, blocked, 'bot-a'), false)
+})
+
 test('fluxo grip -> dragstart -> dragover -> drop reordena e persiste a ordem', () => {
   const cards = ['bot-a', 'bot-b', 'bot-c'].map(makeCard)
   let state = emptyBotDragArmState()

@@ -19,11 +19,15 @@ import {
   clearSavedBotOrder,
   countBotStateFilters,
   filterBotsByState,
-  hasCustomBotOrder,
+  loadSavedBotMode,
   loadSavedBotOrder,
   reorderBotIds,
+  resolveDisplayedBots,
   resolveDropSide,
   saveBotOrder,
+  saveBotOrderMode,
+  shouldShowResetBotOrder,
+  type BotOrderMode,
   type BotStateFilter
 } from './data/bot-view'
 import {
@@ -129,6 +133,9 @@ let sysPopoverOpen = false
 let sysMeasureResult: MemoryDiagnosticsResult | null = null
 let sysMeasuring = false
 let customBotOrder: string[] = loadSavedBotOrder()
+let botOrderMode: BotOrderMode = loadSavedBotMode()
+let botsGridHovered = false
+let frozenBotOrderIds: string[] | null = null
 let draggingBotId: string | null = null
 let dragArmState: BotDragArmState = emptyBotDragArmState()
 let currentDropTargetId: string | null = null
@@ -386,17 +393,6 @@ function botFilterLabel(filter: BotStateFilter): string {
   }
 }
 
-/** Bot usado como fallback do botão `🏠 Bots` quando `worktree.history.back` não roda. */
-function homeFallbackBot(snap: TelemetrySnapshot): BotNode | undefined {
-  const ordered = applyBotOrder(snap.bots, customBotOrder)
-  const selected = selectedBotId ? ordered.find((bot) => bot.id === selectedBotId) : undefined
-  if (selected) return selected
-  return (
-    ordered.find((bot) => bot.activeWorkers.some((worker) => worker.kind === 'session')) ??
-    ordered[0]
-  )
-}
-
 function systemMetricsTitle(snap: TelemetrySnapshot): string {
   const metrics = snap.systemMetrics
   if (!metrics) return 'Sistema — aguardando primeira leitura'
@@ -497,11 +493,6 @@ function topBar(snap: TelemetrySnapshot): string {
     title: string
   ): string =>
     `<button class="tac-chip ${cls}${count === 0 ? ' is-zero' : ''} ${quickFilter === key ? 'active' : ''}" data-quick="${key}" title="${esc(title)}">${text}</button>`
-  const homeBot = homeFallbackBot(snap)
-  const homeSession = homeBot?.activeWorkers.find((worker) => worker.kind === 'session')
-  const homeBotAttrs = homeBot
-    ? ` data-bot-id="${esc(homeBot.id)}" data-bot-name="${esc(homeBot.name)}" data-bot-folder="${esc(homeBot.folder)}"${homeSession?.chatId ? ` data-chat-id="${esc(homeSession.chatId)}"` : ''}${homeBot.hostId ?? homeSession?.hostId ? ` data-host-id="${esc(homeBot.hostId ?? homeSession?.hostId ?? '')}"` : ''}`
-    : ''
   const updatedAgo = snap.generatedAtMs ? relativeAgo(snap.generatedAtMs, relativeNow(snap)) : ''
   const liveTitle = `Tempo real · atualizado ${updatedAgo || 'agora'}`
   const filtersTitle =
@@ -523,7 +514,6 @@ function topBar(snap: TelemetrySnapshot): string {
           ${chip('ssh', 'host-ssh', snap.summary.activeWorkersSsh, `SSH ${snap.summary.activeWorkersSsh}`, 'Workers ativos em host remoto pareado via SSH')}
         </div>
         <div class="tac-actions">
-          <button class="fbtn home-back" data-home-bots="1"${homeBotAttrs} title="Voltar para a Home/Bots do Orca">🏠 Bots</button>
           <button class="fbtn filters-toggle${activeFilterCount > 0 ? ' has-filters' : ''}" data-toggle-filters="1" aria-expanded="${filtersExpanded ? 'true' : 'false'}" aria-controls="tac-filters" title="${esc(filtersTitle)}">⚙ Filtros${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''} ${filtersExpanded ? '▴' : '▾'}</button>
           ${sysChip(snap)}
           <button class="fbtn refresh ${refreshing ? 'spinning' : ''}" data-refresh="1" title="Atualizar agora" aria-label="Atualizar agora" ${refreshing ? 'disabled' : ''}>↻</button>
@@ -1137,7 +1127,7 @@ function botCardTone(bot: BotNode, attentionKinds: Set<WorkerAttentionKind>): Bo
   return 'idle'
 }
 
-function botCard(bot: BotNode, hasSelectedBot: boolean): string {
+function botCard(bot: BotNode, hasSelectedBot: boolean, allowDrag: boolean): string {
   const now = relativeNow()
   const isSelected = selectedBotId === bot.id
   const dimmed = hasSelectedBot && !isSelected ? 'dimmed' : ''
@@ -1182,7 +1172,7 @@ function botCard(bot: BotNode, hasSelectedBot: boolean): string {
           <div class="bot-role" title="${esc(botSubtitleTitle(bot))}">${esc(botSubtitle(bot))}</div>
         </div>
         ${openButton}
-        <span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>
+        ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
       </div>
       <div class="bot-chips">
         ${engineShortPill(bot)}
@@ -1288,13 +1278,51 @@ function legend(): string {
   </div>`
 }
 
+function orderedBotsForDisplay(snap: TelemetrySnapshot): BotNode[] {
+  const frozen =
+    botOrderMode === 'activity' && botsGridHovered ? frozenBotOrderIds : null
+  return resolveDisplayedBots(snap.bots, snap.items, customBotOrder, botOrderMode, frozen)
+}
+
+function currentDisplayedBotIds(): string[] {
+  const ids: string[] = []
+  for (const card of root.querySelectorAll<HTMLElement>('.bots-grid .bot-card[data-bot-card]')) {
+    const id = card.dataset.botCard
+    if (id) ids.push(id)
+  }
+  return ids
+}
+
+function handleBotsGridEnter(): void {
+  if (botsGridHovered) return
+  botsGridHovered = true
+  if (botOrderMode === 'activity') frozenBotOrderIds = currentDisplayedBotIds()
+}
+
+function handleBotsGridLeave(): void {
+  if (!botsGridHovered) return
+  botsGridHovered = false
+  const hadFrozen = frozenBotOrderIds !== null
+  frozenBotOrderIds = null
+  if (botOrderMode === 'activity' && hadFrozen) render()
+}
+
+function bindBotsGridHover(): void {
+  const grid = root.querySelector<HTMLElement>('.bots-grid')
+  if (!grid) return
+  grid.addEventListener('mouseenter', handleBotsGridEnter)
+  grid.addEventListener('pointerenter', handleBotsGridEnter)
+  grid.addEventListener('mouseleave', handleBotsGridLeave)
+  grid.addEventListener('pointerleave', handleBotsGridLeave)
+}
+
 function botsSection(snap: TelemetrySnapshot): string {
-  const orderedBots = applyBotOrder(snap.bots, customBotOrder)
+  const orderedBots = orderedBotsForDisplay(snap)
   const scopedBots = botsInScope(orderedBots)
   const counts = countBotStateFilters(scopedBots, snap.items)
   const visible = filterBotsByState(scopedBots, snap.items, botStateFilter)
   const openItemsCount = snap.items.filter((item) => item.status !== 'done').length
-  const customOrderActive = hasCustomBotOrder(snap.bots, customBotOrder)
+  const resetOrderVisible = shouldShowResetBotOrder(botOrderMode, snap.bots, customBotOrder)
   const selectedBot = selectedBotId ? snap.bots.find((bot) => bot.id === selectedBotId) : undefined
   const selectedHidden = Boolean(selectedBot && !visible.some((bot) => bot.id === selectedBot.id))
   const hasActiveBotSelection = Boolean(selectedBot)
@@ -1306,8 +1334,13 @@ function botsSection(snap: TelemetrySnapshot): string {
     { key: 'non-idle', label: 'Não ociosos', count: counts['non-idle'] }
   ]
 
-  const resetOrderButton = customOrderActive
-    ? `<button class="fbtn subtle" data-reset-bot-order="1" title="Voltar para a ordem padrão dos bots">↺ Ordem padrão</button>`
+  const orderModeControl = `<div class="bot-order-mode" role="group" aria-label="Ordenação dos bots">
+      <button type="button" class="bot-order-mode-btn${botOrderMode === 'activity' ? ' active' : ''}" data-bot-order-mode="activity" aria-pressed="${botOrderMode === 'activity' ? 'true' : 'false'}" title="Ordenar por atividade: executando, aguardando você, recém-ativos e ociosos">⚡ Por atividade</button>
+      <button type="button" class="bot-order-mode-btn${botOrderMode === 'manual' ? ' active' : ''}" data-bot-order-mode="manual" aria-pressed="${botOrderMode === 'manual' ? 'true' : 'false'}" title="Ordenação manual: arraste pelo grip ⋮⋮ para reordenar">⋮⋮ Manual</button>
+    </div>`
+
+  const resetOrderButton = resetOrderVisible
+    ? `<button class="fbtn subtle" data-reset-bot-order="1" title="Voltar para a ordem padrão dos bots">↺ Resetar</button>`
     : ''
 
   const selectionWarning =
@@ -1327,7 +1360,7 @@ function botsSection(snap: TelemetrySnapshot): string {
     ${engineFilter !== 'all' || quickFilter !== 'all' || selectedBotId ? '<button class="mini-btn" data-filter="all">Limpar filtros</button>' : ''}
   </div>`
 
-  const cards = visible.map((bot) => botCard(bot, hasActiveBotSelection)).join('')
+  const cards = visible.map((bot) => botCard(bot, hasActiveBotSelection, botOrderMode === 'manual')).join('')
 
   return `
     <div class="panel-box">
@@ -1337,11 +1370,12 @@ function botsSection(snap: TelemetrySnapshot): string {
           <span class="sub bots-counter">${visible.length} de ${snap.bots.length} visíveis · ${openItemsCount} itens abertos</span>
         </div>
         <div class="bots-toolbar">
+          ${orderModeControl}
           ${resetOrderButton}
         </div>
       </div>
       ${selectionWarning}
-      <div class="bots-grid">${cards || emptyState}</div>
+      <div class="bots-grid bots-grid-mode-${botOrderMode}" data-bot-order-current="${botOrderMode}">${cards || emptyState}</div>
     </div>`
 }
 
@@ -1361,6 +1395,7 @@ function render(): void {
       ${legend()}
       ${snap.diagnostics ? `<div class="empty-hint diag" title="${esc(snap.diagnostics)}">${esc(snap.diagnostics)}</div>` : ''}
     </div>`
+  bindBotsGridHover()
   if (selectedItem !== null) renderDrawer()
 }
 
@@ -1912,35 +1947,6 @@ async function runOpenBot(target: HTMLElement): Promise<void> {
   }
 }
 
-/** Volta à Home/Bots pelo histórico do Orca; sem toast persistente no sucesso. */
-async function runHomeBots(target: HTMLElement): Promise<void> {
-  if (target.dataset.opening === '1') return
-  setControlOpening(target, true)
-  try {
-    const botId = target.dataset.botId ?? ''
-    const result = await orca.plugin.request(
-      'action:home-back',
-      botId
-        ? {
-            botId,
-            botName: target.dataset.botName ?? '',
-            folder: target.dataset.botFolder ?? null,
-            chatId: target.dataset.chatId ?? null,
-            hostId: target.dataset.hostId ?? null
-          }
-        : undefined
-    )
-    if (!result.ok) {
-      const feedback = openFailureFeedback('bot', result)
-      showToast(feedback.message, feedback.command)
-    }
-  } catch (error) {
-    showToast(openErrorFeedback('bot', error).message)
-  } finally {
-    setControlOpening(target, false)
-  }
-}
-
 async function runOpenWorkspace(target: HTMLElement): Promise<void> {
   const workspaceId = target.dataset.openWorkspace ?? ''
   if (!workspaceId) {
@@ -2040,9 +2046,9 @@ function resetBotCardDraggable(): void {
 
 function updateDragOriginAndArm(event: Event): void {
   const el = event.target as HTMLElement | null
-  dragOriginBlocked = Boolean(el?.closest(DRAG_START_BLOCK_SELECTOR))
+  dragOriginBlocked = Boolean(el?.closest(DRAG_START_BLOCK_SELECTOR)) || botOrderMode !== 'manual'
   resetBotCardDraggable()
-  dragArmState = armBotCardFromTarget(event.target)
+  dragArmState = armBotCardFromTarget(event.target, botOrderMode !== 'manual')
 }
 
 function clearDragClasses(): void {
@@ -2068,7 +2074,10 @@ root.addEventListener('dragstart', (event) => {
   const card = target?.closest<HTMLElement>('.bot-card[data-bot-card]')
   if (!card) return
   const botId = card.dataset.botCard ?? ''
-  const blocked = dragOriginBlocked || Boolean(target?.closest(DRAG_START_BLOCK_SELECTOR))
+  const blocked =
+    dragOriginBlocked ||
+    botOrderMode !== 'manual' ||
+    Boolean(target?.closest(DRAG_START_BLOCK_SELECTOR))
   if (
     !canStartBotDrag(
       card as unknown as BotDragCardLike,
@@ -2119,6 +2128,13 @@ root.addEventListener('dragover', (event) => {
 })
 
 root.addEventListener('drop', (event) => {
+  if (botOrderMode !== 'manual') {
+    draggingBotId = null
+    dragOriginBlocked = false
+    resetBotCardDraggable()
+    clearDragClasses()
+    return
+  }
   if (!draggingBotId && !event.dataTransfer?.getData('text/plain')) return
   const targetCard = (event.target as HTMLElement | null)?.closest<HTMLElement>(
     '.bot-card[data-bot-card]'
@@ -2132,7 +2148,7 @@ root.addEventListener('drop', (event) => {
   clearDragClasses()
   if (!snapshot || !draggedId || !targetId || draggedId === targetId) return
   customBotOrder = reorderBotIds(orderedAllBotIds(), draggedId, targetId)
-  saveBotOrder(customBotOrder)
+  saveBotOrder(customBotOrder, undefined, botOrderMode)
   lastDragEndAt = Date.now()
   if (pendingSnapshot) {
     snapshot = pendingSnapshot
@@ -2157,11 +2173,18 @@ root.addEventListener('dragend', () => {
 root.addEventListener('click', (event) => {
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-select-bot],[data-refresh],[data-home-bots],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-dismiss-toast],[data-toggle-thread]'
+    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-dismiss-toast],[data-toggle-thread]'
   )
   if (!target) return
-  if (target.hasAttribute('data-home-bots')) {
-    void runHomeBots(target)
+  if (target.dataset.botOrderMode) {
+    const next: BotOrderMode = target.dataset.botOrderMode === 'manual' ? 'manual' : 'activity'
+    if (next !== botOrderMode) {
+      botOrderMode = next
+      botsGridHovered = false
+      frozenBotOrderIds = null
+      saveBotOrderMode(next)
+      render()
+    }
     return
   }
   if (target.hasAttribute('data-toggle-filters')) {
@@ -2221,6 +2244,7 @@ root.addEventListener('click', (event) => {
   if (target.hasAttribute('data-reset-bot-order')) {
     customBotOrder = []
     clearSavedBotOrder()
+    saveBotOrderMode(botOrderMode)
     render()
     return
   }

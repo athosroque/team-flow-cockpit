@@ -1,11 +1,17 @@
 // Funções puras de visualização dos bots: filtros de estado ("Todos", "Trabalhando",
 // "Aguardando revisão", "Não ociosos") e ordenação/persistência segura para drag-and-drop.
-import type { BotNode, TaskFlowItem } from '../types'
+import type { BotNode, TaskFlowItem, WorkerExecution } from '../types'
 
 export type BotStateFilter = 'all' | 'working' | 'waiting-review' | 'non-idle'
+export type BotOrderMode = 'activity' | 'manual'
 
 export const IDLE_NEXT_STEP_LABEL = 'Aguardando novo trabalho'
 export const BOT_ORDER_STORAGE_KEY = 'team-flow-cockpit:bot-order:v1'
+export const DEFAULT_BOT_ORDER_MODE: BotOrderMode = 'activity'
+
+export function normalizeBotOrderMode(value: unknown): BotOrderMode {
+  return value === 'manual' ? 'manual' : 'activity'
+}
 
 export interface StorageLike {
   getItem(key: string): string | null
@@ -16,6 +22,12 @@ export interface StorageLike {
 interface StoredBotOrderV1 {
   version: 1
   order: string[]
+  mode?: BotOrderMode
+}
+
+interface StoredBotOrderState {
+  order: string[]
+  mode: BotOrderMode
 }
 
 export function openItemsForBot(botId: string, items: readonly TaskFlowItem[]): TaskFlowItem[] {
@@ -161,6 +173,152 @@ export function hasCustomBotOrder<T extends { id: string }>(
   return ordered.some((bot, index) => bot.id !== bots[index]?.id)
 }
 
+function maxTimestamp(values: readonly (number | undefined)[]): number {
+  let latest = 0
+  for (const value of values) {
+    if (typeof value === 'number' && Number.isFinite(value) && value > latest) latest = value
+  }
+  return latest
+}
+
+function workerActivityAtMs(worker: WorkerExecution): number {
+  return maxTimestamp([worker.lastOutputAtMs, worker.stateStartedAtMs, worker.startedAtMs])
+}
+
+function isExecutingWorker(worker: WorkerExecution): boolean {
+  return worker.state === 'working' && !worker.permissionBlocked
+}
+
+function isBotExecutingNow(bot: BotNode): boolean {
+  return bot.liveState === 'working' || bot.activeWorkers.some(isExecutingWorker)
+}
+
+function latestExecutionActivityAtMs(bot: BotNode): number {
+  let latest = 0
+  for (const worker of bot.activeWorkers) latest = Math.max(latest, workerActivityAtMs(worker))
+  return latest
+}
+
+function latestBotActivityAtMs(bot: BotNode, items: readonly TaskFlowItem[]): number {
+  let latest = 0
+  for (const worker of bot.activeWorkers) latest = Math.max(latest, workerActivityAtMs(worker))
+  for (const item of items) {
+    if (item.ownerBotId !== bot.id || item.status === 'done') continue
+    latest = Math.max(latest, maxTimestamp([item.updatedAtMs, item.createdAtMs]))
+  }
+  return latest
+}
+
+function needsYouCountForBot(bot: BotNode, items: readonly TaskFlowItem[]): number {
+  let count = 0
+  for (const item of items) {
+    if (item.ownerBotId === bot.id && item.status === 'needs-you') count += 1
+  }
+  return Math.max(bot.needsYouCount, count)
+}
+
+interface BotActivityRank {
+  bot: BotNode
+  level: 1 | 2 | 3 | 4
+  manualIndex: number
+  executionAtMs: number
+  needsYou: number
+  activityAtMs: number
+}
+
+/**
+ * Ordenação dinâmica em 4 níveis (sem mutar a entrada):
+ * 1. Em execução agora (mais recente primeiro);
+ * 2. Aguardando você (maior quantidade, depois atividade mais recente);
+ * 3. Recém-ativos (atividade mais recente primeiro);
+ * 4. Ociosos (mantendo a ordem manual salva como desempate estável).
+ */
+export function sortBotsByActivity(
+  bots: readonly BotNode[],
+  items: readonly TaskFlowItem[],
+  savedOrder: readonly string[] = []
+): BotNode[] {
+  const manualOrdered = applyBotOrder(bots, savedOrder)
+  const ranked: BotActivityRank[] = manualOrdered.map((bot, manualIndex) => {
+    const needsYou = needsYouCountForBot(bot, items)
+    const level: BotActivityRank['level'] = isBotExecutingNow(bot)
+      ? 1
+      : needsYou > 0
+        ? 2
+        : isBotNonIdle(bot, items)
+          ? 3
+          : 4
+    return {
+      bot,
+      level,
+      manualIndex,
+      executionAtMs: level === 1 ? latestExecutionActivityAtMs(bot) : 0,
+      needsYou,
+      activityAtMs: latestBotActivityAtMs(bot, items)
+    }
+  })
+  ranked.sort((a, b) => {
+    if (a.level !== b.level) return a.level - b.level
+    if (a.level === 1 && b.executionAtMs !== a.executionAtMs) {
+      return b.executionAtMs - a.executionAtMs
+    }
+    if (a.level === 2) {
+      if (b.needsYou !== a.needsYou) return b.needsYou - a.needsYou
+      if (b.activityAtMs !== a.activityAtMs) return b.activityAtMs - a.activityAtMs
+    }
+    if (a.level === 3 && b.activityAtMs !== a.activityAtMs) {
+      return b.activityAtMs - a.activityAtMs
+    }
+    return a.manualIndex - b.manualIndex
+  })
+  return ranked.map((entry) => entry.bot)
+}
+
+/**
+ * Ordem exibida no grid: `manual` usa a ordem persistida; `activity` usa a
+ * ordenação dinâmica e, quando há IDs congelados (hover no grid), preserva a
+ * ordem visual atual enquanto os conteúdos continuam vindo do snapshot novo.
+ */
+export function resolveDisplayedBots(
+  bots: readonly BotNode[],
+  items: readonly TaskFlowItem[],
+  savedOrder: readonly string[],
+  mode: BotOrderMode,
+  frozenIds: readonly string[] | null = null
+): BotNode[] {
+  if (normalizeBotOrderMode(mode) === 'manual') return applyBotOrder(bots, savedOrder)
+  const sorted = sortBotsByActivity(bots, items, savedOrder)
+  if (!frozenIds || frozenIds.length === 0) return sorted
+  const byId = new Map<string, BotNode>()
+  for (const bot of sorted) byId.set(bot.id, bot)
+  const result: BotNode[] = []
+  const used = new Set<string>()
+  for (const raw of frozenIds) {
+    if (typeof raw !== 'string') continue
+    const id = raw.trim()
+    if (!id || used.has(id)) continue
+    const bot = byId.get(id)
+    if (!bot) continue
+    used.add(id)
+    result.push(bot)
+  }
+  for (const bot of sorted) {
+    if (!used.has(bot.id)) {
+      used.add(bot.id)
+      result.push(bot)
+    }
+  }
+  return result
+}
+
+export function shouldShowResetBotOrder(
+  mode: BotOrderMode,
+  bots: readonly { id: string }[],
+  savedOrder: readonly string[]
+): boolean {
+  return normalizeBotOrderMode(mode) === 'manual' && hasCustomBotOrder(bots, savedOrder)
+}
+
 export function resolveDropSide(
   orderedIds: readonly string[],
   draggedId: string,
@@ -209,29 +367,40 @@ function defaultStorage(): StorageLike | null {
   }
 }
 
-export function loadSavedBotOrder(storage?: StorageLike | null): string[] {
-  const target = storage === undefined ? defaultStorage() : storage
-  if (!target) return []
+function readStoredBotOrderState(storage: StorageLike | null): StoredBotOrderState {
+  const fallback: StoredBotOrderState = { order: [], mode: DEFAULT_BOT_ORDER_MODE }
+  if (!storage) return fallback
   try {
-    const raw = target.getItem(BOT_ORDER_STORAGE_KEY)
-    if (!raw) return []
+    const raw = storage.getItem(BOT_ORDER_STORAGE_KEY)
+    if (!raw) return fallback
     const parsed = JSON.parse(raw) as Partial<StoredBotOrderV1> | null
-    if (!parsed || typeof parsed !== 'object' || parsed.version !== 1 || !Array.isArray(parsed.order)) {
-      return []
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      parsed.version !== 1 ||
+      !Array.isArray(parsed.order)
+    ) {
+      return fallback
     }
-    return normalizeBotOrderIds(parsed.order)
+    return {
+      order: normalizeBotOrderIds(parsed.order),
+      mode: normalizeBotOrderMode(parsed.mode)
+    }
   } catch {
-    return []
+    return fallback
   }
 }
 
-export function saveBotOrder(order: readonly string[], storage?: StorageLike | null): boolean {
-  const target = storage === undefined ? defaultStorage() : storage
-  if (!target) return false
+function writeStoredBotOrderState(
+  target: StorageLike,
+  order: readonly string[],
+  mode: BotOrderMode
+): boolean {
   try {
     const payload: StoredBotOrderV1 = {
       version: 1,
-      order: normalizeBotOrderIds(order)
+      order: normalizeBotOrderIds(order),
+      mode: normalizeBotOrderMode(mode)
     }
     target.setItem(BOT_ORDER_STORAGE_KEY, JSON.stringify(payload))
     return true
@@ -240,17 +409,41 @@ export function saveBotOrder(order: readonly string[], storage?: StorageLike | n
   }
 }
 
+export function loadSavedBotOrder(storage?: StorageLike | null): string[] {
+  const target = storage === undefined ? defaultStorage() : storage
+  return readStoredBotOrderState(target).order
+}
+
+export function loadSavedBotMode(storage?: StorageLike | null): BotOrderMode {
+  const target = storage === undefined ? defaultStorage() : storage
+  return readStoredBotOrderState(target).mode
+}
+
+export function saveBotOrder(
+  order: readonly string[],
+  storage?: StorageLike | null,
+  mode?: BotOrderMode
+): boolean {
+  const target = storage === undefined ? defaultStorage() : storage
+  if (!target) return false
+  const existing = readStoredBotOrderState(target)
+  return writeStoredBotOrderState(
+    target,
+    order,
+    mode === undefined ? existing.mode : normalizeBotOrderMode(mode)
+  )
+}
+
+export function saveBotOrderMode(mode: BotOrderMode, storage?: StorageLike | null): boolean {
+  const target = storage === undefined ? defaultStorage() : storage
+  if (!target) return false
+  const existing = readStoredBotOrderState(target)
+  return writeStoredBotOrderState(target, existing.order, mode)
+}
+
 export function clearSavedBotOrder(storage?: StorageLike | null): boolean {
   const target = storage === undefined ? defaultStorage() : storage
   if (!target) return false
-  try {
-    if (typeof target.removeItem === 'function') {
-      target.removeItem(BOT_ORDER_STORAGE_KEY)
-    } else {
-      target.setItem(BOT_ORDER_STORAGE_KEY, JSON.stringify({ version: 1, order: [] }))
-    }
-    return true
-  } catch {
-    return false
-  }
+  const existing = readStoredBotOrderState(target)
+  return writeStoredBotOrderState(target, [], existing.mode)
 }

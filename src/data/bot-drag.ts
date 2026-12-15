@@ -33,9 +33,17 @@ function asCard(value: unknown): BotDragCardLike | null {
   return value as BotDragCardLike
 }
 
-/** Habilita `draggable` apenas quando o alvo do pointerdown/mousedown é o grip do card. */
-export function armBotCardFromTarget(target: unknown): BotDragArmState {
+/**
+ * Habilita `draggable` apenas quando o alvo do pointerdown/mousedown é o grip do card.
+ * Em modo bloqueado (ex.: ordenação por atividade), mantém todos os cards desarmados.
+ */
+export function armBotCardFromTarget(target: unknown, blocked = false): BotDragArmState {
   const targetClosest = asClosest(target)
+  if (blocked) {
+    const plainCard = asCard(targetClosest?.closest(BOT_CARD_DRAG_SELECTOR) ?? null)
+    if (plainCard) plainCard.draggable = false
+    return emptyBotDragArmState()
+  }
   const grip = targetClosest?.closest(BOT_DRAG_GRIP_SELECTOR) ?? null
   const gripClosest = asClosest(grip)
   const card = asCard(gripClosest?.closest(BOT_CARD_DRAG_SELECTOR) ?? null)
