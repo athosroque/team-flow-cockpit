@@ -35,8 +35,11 @@ test('barra unificada no topo em 2 linhas com grupos Estado e Motor e sem barra 
   assert.ok(frame.includes('tac-row-1'))
   assert.ok(frame.includes('tac-row-2'))
   assert.ok(frame.includes('data-clear-state="1"'))
-  assert.ok(frame.includes('Bloqueados ('))
+  assert.ok(frame.includes('Bloq. ('))
   assert.ok(frame.includes('>Todos ('))
+  assert.ok(frame.includes('Ativos ('))
+  assert.ok(frame.includes('Revisão ('))
+  assert.ok(frame.includes('Não ociosos ('))
   assert.ok(frame.includes("engineIconTag('antigravity')"))
   assert.ok(frame.includes("engineIconTag('opencode')"))
   assert.ok(frame.includes('Antigravity</button>'))
@@ -49,7 +52,7 @@ test('barra unificada no topo em 2 linhas com grupos Estado e Motor e sem barra 
   assert.equal(botsSection.includes('Aguardando revisão ('), false)
   assert.equal(botsSection.includes('Não ociosos ('), false)
   assert.ok(botsSection.includes('↺ Ordem padrão'))
-  assert.ok(css.includes('.tac-sep'))
+  assert.equal(css.includes('.tac-sep'), false)
   assert.ok(css.includes('.tac-group-label'))
 })
 
@@ -463,9 +466,10 @@ test('Bloco A: grade cai para 1 coluna em container <=560px e alinha cards ocios
   assert.match(css, /@container\s+cockpit\s+\(max-width:\s*560px\)\s*\{\s*\.bots-grid\s*\{\s*grid-template-columns:\s*1fr;\s*\}\s*\}/s)
 })
 
-test('Bloco A: botão rápido Início/Bots usa action:home-back com commands.run/worktree.history.back e fallback openBot', () => {
+test('Bloco A: botão rápido Bots usa action:home-back com commands.run/worktree.history.back e fallback openBot', () => {
   assert.ok(frame.includes('data-home-bots="1"'))
-  assert.ok(frame.includes('🏠 Início / Bots'))
+  assert.ok(frame.includes('🏠 Bots'))
+  assert.equal(frame.includes('🏠 Início / Bots'), false)
   assert.ok(frame.includes('async function runHomeBots'))
   assert.ok(frame.includes("orca.plugin.request(\n      'action:home-back'"))
   const actions = readFileSync(resolve(import.meta.dirname, 'data/open-actions.ts'), 'utf8')
@@ -729,4 +733,120 @@ test('Drawer Proposta 1: Descrição usa origem real e suprime fallback do dono 
   assert.match(css, /\.desc-callout\.warn\s*\{/)
   assert.match(css, /\.desc-section\s*\{/)
   assert.match(css, /\.desc-origin\s*\{/)
+})
+
+test('Topo responsivo: sem TEMPO REAL, tooltip de tempo real no título e sem separador vertical órfão', () => {
+  const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
+  assert.equal(frame.includes('TEMPO REAL'), false)
+  assert.equal(frame.includes('tac-sub'), false)
+  assert.equal(css.includes('.tac-sub'), false)
+  assert.ok(topBlock.includes('Tempo real · atualizado'))
+  assert.ok(topBlock.includes('title="${esc(liveTitle)}"'))
+  assert.equal(frame.includes('tac-sep'), false)
+  assert.equal(frame.includes('filter-divider'), false)
+  assert.equal(css.includes('.tac-sep'), false)
+  assert.equal(css.includes('.filter-divider'), false)
+})
+
+test('Topo responsivo: KPIs zerados ficam discretos com .is-zero e mantêm cor semântica quando > 0', () => {
+  const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
+  assert.ok(topBlock.includes("count === 0 ? ' is-zero' : ''"))
+  assert.ok(topBlock.includes("chip('needs', 'needs', snap.summary.needsYou"))
+  assert.ok(topBlock.includes("chip('working', 'work', snap.summary.inProgress"))
+  assert.ok(topBlock.includes("chip('waiting', 'wait', snap.summary.waiting"))
+  assert.ok(topBlock.includes("chip('local', 'host-local', snap.summary.activeWorkersLocal"))
+  assert.ok(topBlock.includes("chip('ssh', 'host-ssh', snap.summary.activeWorkersSsh"))
+  assert.ok(css.includes('.tac-chip.is-zero'))
+  const zeroIdx = css.indexOf('.tac-chip.is-zero')
+  assert.ok(zeroIdx > css.indexOf('.tac-chip.needs'))
+  assert.ok(zeroIdx > css.indexOf('.tac-chip.host-ssh'))
+  assert.match(css, /\.tac-chip\.is-zero\s*\{[^}]*color:\s*var\(--tf-muted\);/s)
+})
+
+test('Topo responsivo: toggle ⚙ Filtros abre/fecha, persiste entre renders e destaca filtro ativo', () => {
+  const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
+  assert.ok(topBlock.includes('data-toggle-filters="1"'))
+  assert.ok(topBlock.includes("aria-expanded=\"${filtersExpanded ? 'true' : 'false'}\""))
+  assert.ok(topBlock.includes("filtersExpanded ? '▴' : '▾'"))
+  assert.ok(topBlock.includes('aria-controls="tac-filters"'))
+  assert.ok(topBlock.includes("class=\"tac-row tac-row-2${filtersExpanded ? ' open' : ''}\""))
+  assert.ok(topBlock.includes('activeFilterCount'))
+  assert.ok(topBlock.includes("(botStateFilter !== 'all' ? 1 : 0)"))
+  assert.ok(topBlock.includes("(engineFilter !== 'all' ? 1 : 0)"))
+  assert.ok(topBlock.includes("(quickFilter !== 'all' ? 1 : 0)"))
+  assert.ok(topBlock.includes("activeFilterCount > 0 ? ' has-filters' : ''"))
+  assert.ok(topBlock.includes("⚙ Filtros${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}"))
+  assert.ok(frame.includes('let filtersExpanded = false'))
+  assert.equal((frame.match(/filtersExpanded = false/g) ?? []).length, 1)
+  const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"))
+  assert.ok(clickBlock.includes('[data-toggle-filters]'))
+  assert.ok(clickBlock.includes('filtersExpanded = !filtersExpanded'))
+  assert.ok(css.includes('.fbtn.filters-toggle { display: none; }'))
+  assert.ok(css.includes('.fbtn.filters-toggle.has-filters'))
+  assert.ok(css.includes('.tac-row-2.open'))
+})
+
+test('Topo responsivo: ações 🏠 Bots, ⚙ Filtros e ↻ preservadas com layout em 1 linha e faixa intermediária', () => {
+  const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
+  assert.ok(topBlock.includes('data-home-bots="1"'))
+  assert.ok(topBlock.includes('>🏠 Bots</button>'))
+  assert.ok(topBlock.includes('title="Voltar para a Home/Bots do Orca"'))
+  assert.ok(topBlock.includes('data-refresh="1"'))
+  assert.ok(topBlock.includes('title="Atualizar agora"'))
+  assert.ok(topBlock.includes('aria-label="Atualizar agora"'))
+  assert.ok(topBlock.includes('>↻</button>'))
+  assert.ok(topBlock.includes("refreshing ? 'spinning' : ''"))
+  assert.ok(topBlock.includes('class="tac-actions"'))
+  assert.ok(frame.includes("'action:home-back'"))
+  assert.ok(css.includes('.tac-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; margin-left: auto; }'))
+  assert.match(css, /@media\s*\(max-width:\s*600px\)\s*\{/)
+  assert.match(css, /@container\s+cockpit\s*\(max-width:\s*600px\)\s*\{/)
+  assert.match(css, /@container\s+cockpit\s*\(max-width:\s*600px\)\s*\{[\s\S]*?\.tac-chips\s*\{[^}]*order:\s*3;[^}]*flex:\s*1 0 100%;/s)
+  assert.match(css, /@media\s*\(max-width:\s*600px\)\s*\{[\s\S]*?\.tac-chips\s*\{[^}]*order:\s*3;[^}]*flex:\s*1 0 100%;/s)
+})
+
+test('Topo responsivo: <=440px usa faixa de KPIs rolável com fade e filtros retráteis recolhidos por padrão', () => {
+  assert.match(css, /@media\s*\(max-width:\s*440px\)\s*\{/)
+  assert.match(css, /@container\s+cockpit\s*\(max-width:\s*440px\)\s*\{/)
+  for (const prefix of ['@media', '@container cockpit']) {
+    const re = new RegExp(
+      `${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\(max-width:\\s*440px\\)\\s*\\{[\\s\\S]*?\\.tac-chips\\s*\\{[^}]*flex-wrap:\\s*nowrap;[^}]*overflow-x:\\s*auto;[^}]*scrollbar-width:\\s*none;[^}]*mask-image:\\s*linear-gradient`,
+      's'
+    )
+    assert.match(css, re)
+    const toggleRe = new RegExp(
+      `${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\(max-width:\\s*440px\\)\\s*\\{[\\s\\S]*?\\.fbtn\\.filters-toggle\\s*\\{[^}]*display:\\s*inline-flex;`,
+      's'
+    )
+    assert.match(css, toggleRe)
+    const drawerRe = new RegExp(
+      `${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\(max-width:\\s*440px\\)\\s*\\{[\\s\\S]*?\\.tac-row-2\\s*\\{[^}]*display:\\s*none;`,
+      's'
+    )
+    assert.match(css, drawerRe)
+  }
+  assert.ok(css.includes('.tac-row-2.open { display: flex; flex-direction: column;'))
+  assert.ok(css.includes('.tac-chips::-webkit-scrollbar { display: none; }'))
+})
+
+test('Topo responsivo: pills de Estado/Motor concisas preservam filtros, contagens, tooltips e ícones oficiais', () => {
+  const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
+  assert.ok(topBlock.includes('data-bot-filter="working"'))
+  assert.ok(topBlock.includes('data-bot-filter="waiting-review"'))
+  assert.ok(topBlock.includes('data-bot-filter="non-idle"'))
+  assert.ok(topBlock.includes('data-quick="error"'))
+  assert.ok(topBlock.includes('data-clear-state="1"'))
+  assert.ok(topBlock.includes('>Todos (${total})</button>'))
+  assert.ok(topBlock.includes('>Ativos (${counts.working})</button>'))
+  assert.ok(topBlock.includes(">Revisão (${counts['waiting-review']})</button>"))
+  assert.ok(topBlock.includes(">Não ociosos (${counts['non-idle']})</button>"))
+  assert.ok(topBlock.includes('>Bloq. (${blockedCount})</button>'))
+  assert.ok(topBlock.includes('title="Bots trabalhando agora (${counts.working}) · clique para filtrar"'))
+  assert.ok(topBlock.includes("title=\"Bots aguardando revisão (${counts['waiting-review']}) · clique para filtrar\""))
+  assert.ok(topBlock.includes("title=\"Bots não ociosos, com fila ou próximo passo (${counts['non-idle']}) · clique para filtrar\""))
+  assert.ok(topBlock.includes('title="Bots bloqueados ou com erro, permissão ou sem crédito (${blockedCount}) · clique para filtrar"'))
+  assert.ok(topBlock.includes('data-filter="antigravity"'))
+  assert.ok(topBlock.includes('data-filter="opencode"'))
+  assert.ok(topBlock.includes("${engineIconTag('antigravity')}Antigravity</button>"))
+  assert.ok(topBlock.includes("${engineIconTag('opencode')}OpenCode Go</button>"))
 })

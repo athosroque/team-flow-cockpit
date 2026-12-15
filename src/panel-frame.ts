@@ -104,6 +104,7 @@ let quickFilter: QuickFilter = 'all'
 let botStateFilter: BotStateFilter = 'all'
 let selectedBotId: string | null = null
 let selectedItem: number | null = null
+let filtersExpanded = false
 let descriptionExpanded = false
 let refreshing = false
 let customBotOrder: string[] = loadSavedBotOrder()
@@ -363,7 +364,7 @@ function botFilterLabel(filter: BotStateFilter): string {
   }
 }
 
-/** Bot usado como fallback do botão `Início / Bots` quando `worktree.history.back` não roda. */
+/** Bot usado como fallback do botão `🏠 Bots` quando `worktree.history.back` não roda. */
 function homeFallbackBot(snap: TelemetrySnapshot): BotNode | undefined {
   const ordered = applyBotOrder(snap.bots, customBotOrder)
   const selected = selectedBotId ? ordered.find((bot) => bot.id === selectedBotId) : undefined
@@ -380,46 +381,58 @@ function topBar(snap: TelemetrySnapshot): string {
   const counts = countBotStateFilters(scopedBots, snap.items)
   const blockedCount = scopedBots.filter((bot) => botAttentionKinds(bot).size > 0 || openItemsOf(bot).some((it) => it.status === 'blocked') || bot.liveState === 'blocked').length
   const stateAllActive = botStateFilter === 'all' && selectedBotId === null && quickFilter === 'all' && engineFilter === 'all'
+  const activeFilterCount =
+    (botStateFilter !== 'all' ? 1 : 0) +
+    (engineFilter !== 'all' ? 1 : 0) +
+    (quickFilter !== 'all' ? 1 : 0)
   const chip = (
     key: typeof quickFilter,
     cls: string,
+    count: number,
     text: string,
     title: string
   ): string =>
-    `<button class="tac-chip ${cls} ${quickFilter === key ? 'active' : ''}" data-quick="${key}" title="${esc(title)}">${text}</button>`
+    `<button class="tac-chip ${cls}${count === 0 ? ' is-zero' : ''} ${quickFilter === key ? 'active' : ''}" data-quick="${key}" title="${esc(title)}">${text}</button>`
   const homeBot = homeFallbackBot(snap)
   const homeSession = homeBot?.activeWorkers.find((worker) => worker.kind === 'session')
   const homeBotAttrs = homeBot
     ? ` data-bot-id="${esc(homeBot.id)}" data-bot-name="${esc(homeBot.name)}" data-bot-folder="${esc(homeBot.folder)}"${homeSession?.chatId ? ` data-chat-id="${esc(homeSession.chatId)}"` : ''}${homeBot.hostId ?? homeSession?.hostId ? ` data-host-id="${esc(homeBot.hostId ?? homeSession?.hostId ?? '')}"` : ''}`
     : ''
+  const updatedAgo = snap.generatedAtMs ? relativeAgo(snap.generatedAtMs, relativeNow(snap)) : ''
+  const liveTitle = `Tempo real · atualizado ${updatedAgo || 'agora'}`
+  const filtersTitle =
+    activeFilterCount > 0
+      ? `${activeFilterCount} filtro(s) ativo(s) · mostrar ou ocultar filtros`
+      : 'Mostrar ou ocultar filtros'
   return `
     <div class="tac-bar">
       <div class="tac-row tac-row-1">
-        <div class="tac-brand">
+        <div class="tac-brand" title="${esc(liveTitle)}">
           <span class="live-dot"></span>
           <span class="tac-title">Team Flow</span>
-          <span class="tac-sub">TEMPO REAL</span>
         </div>
         <div class="tac-chips" role="group" aria-label="Resumo do fluxo; clique para filtrar">
-          ${chip('needs', 'needs', `${snap.summary.needsYou} Você`, 'Itens que dependem de você')}
-          ${chip('working', 'work', `${snap.summary.inProgress} Ativo`, 'Itens em execução ou revisão')}
-          ${chip('waiting', 'wait', `${snap.summary.waiting} Espera`, 'Itens aguardando externo (PR/CI)')}
-          ${chip('local', 'host-local', `Local ${snap.summary.activeWorkersLocal}`, 'Workers ativos no runtime local (onde o Orca Desktop roda)')}
-          ${chip('ssh', 'host-ssh', `SSH ${snap.summary.activeWorkersSsh}`, 'Workers ativos em host remoto pareado via SSH')}
+          ${chip('needs', 'needs', snap.summary.needsYou, `${snap.summary.needsYou} Você`, 'Itens que dependem de você')}
+          ${chip('working', 'work', snap.summary.inProgress, `${snap.summary.inProgress} Ativo`, 'Itens em execução ou revisão')}
+          ${chip('waiting', 'wait', snap.summary.waiting, `${snap.summary.waiting} Espera`, 'Itens aguardando externo (PR/CI)')}
+          ${chip('local', 'host-local', snap.summary.activeWorkersLocal, `Local ${snap.summary.activeWorkersLocal}`, 'Workers ativos no runtime local (onde o Orca Desktop roda)')}
+          ${chip('ssh', 'host-ssh', snap.summary.activeWorkersSsh, `SSH ${snap.summary.activeWorkersSsh}`, 'Workers ativos em host remoto pareado via SSH')}
         </div>
-        <button class="fbtn home-back" data-home-bots="1"${homeBotAttrs} title="Voltar para a Home/Bots do Orca">🏠 Início / Bots</button>
-        <button class="fbtn refresh ${refreshing ? 'spinning' : ''}" data-refresh="1" title="Atualizar snapshot agora" ${refreshing ? 'disabled' : ''}>↻ Atualizar</button>
+        <div class="tac-actions">
+          <button class="fbtn home-back" data-home-bots="1"${homeBotAttrs} title="Voltar para a Home/Bots do Orca">🏠 Bots</button>
+          <button class="fbtn filters-toggle${activeFilterCount > 0 ? ' has-filters' : ''}" data-toggle-filters="1" aria-expanded="${filtersExpanded ? 'true' : 'false'}" aria-controls="tac-filters" title="${esc(filtersTitle)}">⚙ Filtros${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''} ${filtersExpanded ? '▴' : '▾'}</button>
+          <button class="fbtn refresh ${refreshing ? 'spinning' : ''}" data-refresh="1" title="Atualizar agora" aria-label="Atualizar agora" ${refreshing ? 'disabled' : ''}>↻</button>
+        </div>
       </div>
-      <div class="tac-row tac-row-2">
+      <div class="tac-row tac-row-2${filtersExpanded ? ' open' : ''}" id="tac-filters">
         <div class="tac-group" role="group" aria-label="Filtros de estado">
           <span class="tac-group-label">Estado</span>
-          <button class="fbtn ${stateAllActive ? 'active' : ''}" data-clear-state="1" title="Limpar filtros de estado/busca/seleção">Todos (${total})</button>
-          <button class="fbtn ${botStateFilter === 'working' ? 'active' : ''}" data-bot-filter="working">Trabalhando (${counts.working})</button>
-          <button class="fbtn ${botStateFilter === 'waiting-review' ? 'active' : ''}" data-bot-filter="waiting-review">Aguard. revisão (${counts['waiting-review']})</button>
-          <button class="fbtn ${botStateFilter === 'non-idle' ? 'active' : ''}" data-bot-filter="non-idle">Não ociosos (${counts['non-idle']})</button>
-          <button class="fbtn ${quickFilter === 'error' ? 'active' : ''}" data-quick="error">Bloqueados (${blockedCount})</button>
+          <button class="fbtn ${stateAllActive ? 'active' : ''}" data-clear-state="1" title="Mostrar todos os bots (${total}) e limpar filtros de estado, busca, motor e seleção">Todos (${total})</button>
+          <button class="fbtn ${botStateFilter === 'working' ? 'active' : ''}" data-bot-filter="working" title="Bots trabalhando agora (${counts.working}) · clique para filtrar">Ativos (${counts.working})</button>
+          <button class="fbtn ${botStateFilter === 'waiting-review' ? 'active' : ''}" data-bot-filter="waiting-review" title="Bots aguardando revisão (${counts['waiting-review']}) · clique para filtrar">Revisão (${counts['waiting-review']})</button>
+          <button class="fbtn ${botStateFilter === 'non-idle' ? 'active' : ''}" data-bot-filter="non-idle" title="Bots não ociosos, com fila ou próximo passo (${counts['non-idle']}) · clique para filtrar">Não ociosos (${counts['non-idle']})</button>
+          <button class="fbtn ${quickFilter === 'error' ? 'active' : ''}" data-quick="error" title="Bots bloqueados ou com erro, permissão ou sem crédito (${blockedCount}) · clique para filtrar">Bloq. (${blockedCount})</button>
         </div>
-        <span class="tac-sep" aria-hidden="true"></span>
         <div class="tac-group" role="group" aria-label="Filtros de motor">
           <span class="tac-group-label">Motor</span>
           <button class="fbtn eng-ag ${engineFilter === 'antigravity' ? 'active' : ''}" data-filter="antigravity" title="Filtrar pelo motor Antigravity">${engineIconTag('antigravity')}Antigravity</button>
@@ -1991,11 +2004,16 @@ root.addEventListener('dragend', () => {
 root.addEventListener('click', (event) => {
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-select-bot],[data-refresh],[data-home-bots],[data-open-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-dismiss-toast],[data-toggle-thread]'
+    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-select-bot],[data-refresh],[data-home-bots],[data-toggle-filters],[data-open-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-dismiss-toast],[data-toggle-thread]'
   )
   if (!target) return
   if (target.hasAttribute('data-home-bots')) {
     void runHomeBots(target)
+    return
+  }
+  if (target.hasAttribute('data-toggle-filters')) {
+    filtersExpanded = !filtersExpanded
+    render()
     return
   }
   if (target.dataset.toggleThread) {
