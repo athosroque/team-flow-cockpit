@@ -61,14 +61,14 @@ function item(overrides: Partial<RawItem> & { number: number; title: string; sta
 }
 
 const bots: BotFsRecord[] = [
-  record({ folder: 'fabrica3d', id: 'bot-lead', name: 'Team lead-3D', agent: 'antigravity' }),
-  record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' }),
-  record({ folder: 'qa-fabrica3d', id: 'bot-aud', name: 'Auditor-3D', agent: 'antigravity' }),
-  record({ folder: 'repo-xeon', id: 'bot-repo', name: 'Repo-Xeon', agent: 'opencode' })
+  record({ folder: 'studio-bot', id: 'bot-lead', name: 'Lead Bot', agent: 'antigravity' }),
+  record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' }),
+  record({ folder: 'review-bot-folder', id: 'bot-aud', name: 'Review Bot', agent: 'antigravity' }),
+  record({ folder: 'integration', id: 'bot-repo', name: 'Repo Bot', agent: 'opencode' })
 ]
 
 const itemsByBotName: Record<string, RawItem[]> = {
-  'Frontend-3D': [
+  'Frontend Bot': [
     item({
       number: 1,
       title: 'Escolher modelo de imagem',
@@ -98,7 +98,7 @@ const itemsByBotName: Record<string, RawItem[]> = {
       number: 6,
       title: 'Auditar envelope',
       status: 'in-progress',
-      assignee: { kind: 'bot', botId: 'bot-aud', name: 'Auditor-3D' },
+      assignee: { kind: 'bot', botId: 'bot-aud', name: 'Review Bot' },
       links: [{ kind: 'pr', ref: 'https://github.com/acme/repo/pull/9' }]
     }),
     item({
@@ -115,7 +115,7 @@ const itemsByBotName: Record<string, RawItem[]> = {
     }),
     item({ number: 9, title: 'Próxima da fila', status: 'planned' })
   ],
-  'Team lead-3D': [
+  'Lead Bot': [
     item({
       number: 4,
       title: 'Validar diff do worker',
@@ -148,7 +148,7 @@ const workers: RawWorker[] = [
 const worktrees: RawWorktree[] = [
   {
     worktreeId: 'wt-1',
-    bot: 'Frontend-3D',
+    bot: 'Frontend Bot',
     hostId: 'local',
     branch: 'feat/ui-card',
     displayName: 'feat/ui-card',
@@ -197,7 +197,7 @@ test('progresso é determinístico por estágio e status', () => {
 })
 
 test('próximo passo é explícito em pt-BR', () => {
-  assert.match(byNumber(1).nextStepLabel, /Aguardando decisão do Athos: FLUX 3\.1 ou Nano Banana\?/)
+  assert.match(byNumber(1).nextStepLabel, /Aguardando sua decisão: FLUX 3\.1 ou Nano Banana\?/)
   assert.match(byNumber(2).nextStepLabel, /Aguardando CI do PR #65647/)
   assert.match(byNumber(3).nextStepLabel, /Worker ctx_live executando/)
   assert.equal(byNumber(7).nextStepLabel, 'Concluído')
@@ -230,7 +230,7 @@ test('ordena needs-you primeiro e concluído por último', () => {
 })
 
 test('worker ativo é anexado ao bot pai com host e workspace', () => {
-  const fe = snapshot.bots.find((bot) => bot.name === 'Frontend-3D')
+  const fe = snapshot.bots.find((bot) => bot.name === 'Frontend Bot')
   assert.ok(fe)
   assert.equal(fe?.activeWorkers.length, 1)
   assert.equal(fe?.activeWorkers[0].dispatchId, 'ctx_live')
@@ -266,7 +266,7 @@ test('deriveStatus trata needs-you e waiting mesmo com dispatch ativo', () => {
     showDoneHours: 24,
     activeDispatches: new Set(['ctx_live']),
     ownerEngine: 'opencode' as const,
-    ownerBotName: 'Frontend-3D'
+    ownerBotName: 'Frontend Bot'
   }
   assert.equal(
     deriveStatus(item({ number: 11, title: 'x', status: 'needs-you' }), ctx),
@@ -279,7 +279,7 @@ test('deriveStatus trata needs-you e waiting mesmo com dispatch ativo', () => {
 })
 
 test('dedupe: bot com worker ativo e worktree em execução não ganha sessão duplicada', () => {
-  const fe = snapshot.bots.find((bot) => bot.name === 'Frontend-3D')
+  const fe = snapshot.bots.find((bot) => bot.name === 'Frontend Bot')
   assert.ok(fe)
   assert.equal(fe?.activeWorkers.length, 1)
   assert.equal(fe?.activeWorkers[0].kind, 'worker')
@@ -290,17 +290,17 @@ test('sessão viva sem Item aparece em execução, muda liveState e entra nos KP
   const live = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'custos-3d', id: 'bot-cost', name: 'Custos-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'build-bot', id: 'bot-cost', name: 'Build Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {},
     workers: [],
     worktrees: [
       {
         worktreeId: 'wt-cost',
-        bot: 'Custos-3D',
+        bot: 'Build Bot',
         hostId: 'local',
-        branch: 'custos/lote',
-        displayName: 'custos/lote',
+        branch: 'billing/lote',
+        displayName: 'billing/lote',
         status: 'working',
         workspaceStatus: 'in-progress',
         agents: [{ state: 'working', agentType: 'opencode' }]
@@ -308,7 +308,7 @@ test('sessão viva sem Item aparece em execução, muda liveState e entra nos KP
     ],
     workerShows: {},
     botChats: {
-      'Custos-3D': [{ id: 'chat-1', title: 'Analisando custos do lote', lastActivityAt: NOW - 1_000 }]
+      'Build Bot': [{ id: 'chat-1', title: 'Analisando orçamento do lote', lastActivityAt: NOW - 1_000 }]
     }
   })
   const bot = live.bots[0]
@@ -317,7 +317,7 @@ test('sessão viva sem Item aparece em execução, muda liveState e entra nos KP
   const session = bot.activeWorkers[0]
   assert.equal(session.kind, 'session')
   assert.equal(session.chatId, 'chat-1')
-  assert.equal(session.title, 'Analisando custos do lote')
+  assert.equal(session.title, 'Analisando orçamento do lote')
   assert.equal(session.host, 'Local')
   assert.equal(session.state, 'working')
   assert.equal(session.workspaceId, 'wt-cost')
@@ -329,10 +329,10 @@ test('needs-you continua prioritário, mas a sessão viva segue visível no card
   const live = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'custos-3d', id: 'bot-cost', name: 'Custos-3D', agent: 'antigravity' })],
+    bots: [record({ folder: 'build-bot', id: 'bot-cost', name: 'Build Bot', agent: 'antigravity' })],
     botMeta: [],
     itemsByBotName: {
-      'Custos-3D': [
+      'Build Bot': [
         item({ number: 40, title: 'Decidir fornecedor', status: 'needs-you', question: 'Qual?' })
       ]
     },
@@ -340,15 +340,15 @@ test('needs-you continua prioritário, mas a sessão viva segue visível no card
     worktrees: [
       {
         worktreeId: 'wt-cost',
-        bot: 'Custos-3D',
-        hostId: 'notebook',
-        displayName: 'custos/sessao',
+        bot: 'Build Bot',
+        hostId: 'remote',
+        displayName: 'billing/sessao',
         status: 'working',
         agents: [{ state: 'working', agentType: 'antigravity' }]
       }
     ],
     workerShows: {},
-    botChats: { 'Custos-3D': [{ id: 'chat-2', title: 'Conversa aberta', lastActivityAt: NOW }] }
+    botChats: { 'Build Bot': [{ id: 'chat-2', title: 'Conversa aberta', lastActivityAt: NOW }] }
   })
   const bot = live.bots[0]
   assert.equal(bot.liveState, 'needs-you')
@@ -361,14 +361,14 @@ test('riqueza de entrada sem chat ainda cria sessão com título de fallback', (
   const live = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'repo-xeon', id: 'bot-repo', name: 'Repo-Xeon', agent: 'opencode' })],
+    bots: [record({ folder: 'integration', id: 'bot-repo', name: 'Repo Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {},
     workers: [],
     worktrees: [
       {
         worktreeId: 'wt-repo',
-        bot: 'Repo-Xeon',
+        bot: 'Repo Bot',
         hostId: 'local',
         status: 'working',
         agents: [{ state: 'working', agentType: 'opencode' }]
@@ -378,7 +378,7 @@ test('riqueza de entrada sem chat ainda cria sessão com título de fallback', (
   })
   const session = live.bots[0].activeWorkers[0]
   assert.equal(session.kind, 'session')
-  assert.equal(session.title, 'Repo-Xeon · Home')
+  assert.equal(session.title, 'Repo Bot · Home')
 })
 
 /** Espelha `staleHint` de `panel-frame.ts`: silêncio só após 3 min em PTY, nunca estruturado. */
@@ -395,14 +395,14 @@ test('bug: sessão estruturada não herda lastOutputAt velho do terminal bash oc
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev', agent: 'opencode' })],
+    bots: [record({ folder: 'dev-bot', id: 'bot-dev', name: 'Dev Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {},
     workers: [],
     worktrees: [
       {
         worktreeId: 'wt-home',
-        bot: 'Orca-Dev',
+        bot: 'Dev Bot',
         botHome: true,
         hostId: 'local',
         status: 'working',
@@ -420,7 +420,7 @@ test('bug: sessão estruturada não herda lastOutputAt velho do terminal bash oc
       }
     ],
     workerShows: {},
-    botChats: { 'Orca-Dev': [{ id: 'chat-home', title: 'Home', lastActivityAt: recent }] }
+    botChats: { 'Dev Bot': [{ id: 'chat-home', title: 'Home', lastActivityAt: recent }] }
   })
   const session = snap.bots[0].activeWorkers[0]
   assert.equal(session.kind, 'session')
@@ -436,8 +436,8 @@ test('worker estruturado sem PTY não dispara falso positivo Sem saída aos 3 mi
     now: NOW,
     showDoneHours: 24,
     bots: [
-      record({ folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev', agent: 'opencode' }),
-      record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })
+      record({ folder: 'dev-bot', id: 'bot-dev', name: 'Dev Bot', agent: 'opencode' }),
+      record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })
     ],
     botMeta: [],
     itemsByBotName: {},
@@ -453,7 +453,7 @@ test('worker estruturado sem PTY não dispara falso positivo Sem saída aos 3 mi
     worktrees: [
       {
         worktreeId: 'wt-home',
-        bot: 'Orca-Dev',
+        bot: 'Dev Bot',
         botHome: true,
         hostId: 'local',
         status: 'working',
@@ -470,7 +470,7 @@ test('worker estruturado sem PTY não dispara falso positivo Sem saída aos 3 mi
       },
       {
         worktreeId: 'wt-struct',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         status: 'working',
         lastOutputAt: NOW - 25 * 60_000,
@@ -486,16 +486,16 @@ test('worker estruturado sem PTY não dispara falso positivo Sem saída aos 3 mi
       }
     ],
     workerShows: {},
-    botChats: { 'Orca-Dev': [{ id: 'chat-home', title: 'Home', lastActivityAt: parada }] }
+    botChats: { 'Dev Bot': [{ id: 'chat-home', title: 'Home', lastActivityAt: parada }] }
   })
-  const session = snap.bots.find((bot) => bot.name === 'Orca-Dev')?.activeWorkers[0]
+  const session = snap.bots.find((bot) => bot.name === 'Dev Bot')?.activeWorkers[0]
   assert.ok(session)
   assert.equal(session?.kind, 'session')
   assert.equal(session?.lastOutputAtMs, parada)
   assert.equal(session?.structuredHostOwned, true)
   assert.equal(semSaida(session as NonNullable<typeof session>, NOW), false)
 
-  const worker = snap.bots.find((bot) => bot.name === 'Frontend-3D')?.activeWorkers[0]
+  const worker = snap.bots.find((bot) => bot.name === 'Frontend Bot')?.activeWorkers[0]
   assert.ok(worker)
   assert.equal(worker?.kind, 'worker')
   assert.equal(worker?.structuredHostOwned, true)
@@ -506,7 +506,7 @@ test('worker PTY sem structuredHostOwned continua usando lastOutputAt do worktre
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {},
     workers: [
@@ -515,7 +515,7 @@ test('worker PTY sem structuredHostOwned continua usando lastOutputAt do worktre
     worktrees: [
       {
         worktreeId: 'wt-pty',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         status: 'working',
         lastOutputAt: NOW - 250_000,
@@ -530,7 +530,7 @@ test('worker PTY sem structuredHostOwned continua usando lastOutputAt do worktre
   assert.equal(semSaida(worker, NOW), true)
 })
 
-test('deriveStage para Team lead com PR e título de release', () => {
+test('deriveStage para liderança com PR e título de release', () => {
   const status = 'waiting' as const
   const stage = deriveStage(
     item({
@@ -538,7 +538,7 @@ test('deriveStage para Team lead com PR e título de release', () => {
       title: 'Release e deploy da loja',
       status: 'waiting',
       links: [{ kind: 'pr', ref: 'https://example.com/pr/1' }],
-      assignee: { kind: 'bot', botId: 'bot-lead', name: 'Team lead-3D' }
+      assignee: { kind: 'bot', botId: 'bot-lead', name: 'Lead Bot' }
     }),
     status
   )
@@ -549,14 +549,14 @@ test('bug: Home inativa com workspaceStatus in-progress não vira execução viv
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev', agent: 'opencode' })],
+    bots: [record({ folder: 'dev-bot', id: 'bot-dev', name: 'Dev Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {},
     workers: [],
     worktrees: [
       {
         worktreeId: 'wt-home',
-        bot: 'Orca-Dev',
+        bot: 'Dev Bot',
         botHome: true,
         hostId: 'local',
         status: 'inactive',
@@ -577,7 +577,7 @@ test('bug: worktree em status permission é considerado vivo e a execução fica
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {},
     workers: [
@@ -586,7 +586,7 @@ test('bug: worktree em status permission é considerado vivo e a execução fica
     worktrees: [
       {
         worktreeId: 'wt-perm',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         status: 'permission',
         lastOutputAt: NOW - 200_000,
@@ -626,7 +626,7 @@ test('subagentes aninhados viram children (até 6) com tool e estado', () => {
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {},
     workers: [
@@ -635,7 +635,7 @@ test('subagentes aninhados viram children (até 6) com tool e estado', () => {
     worktrees: [
       {
         worktreeId: 'wt-child',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         status: 'working',
         agents: [{ state: 'working', agentType: 'opencode', children }]
@@ -653,10 +653,10 @@ test('item expõe description, doneMeans, snooze, assignee e issue', () => {
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {
-      'Frontend-3D': [
+      'Frontend Bot': [
         item({
           number: 50,
           title: 'Item rico',
@@ -664,7 +664,7 @@ test('item expõe description, doneMeans, snooze, assignee e issue', () => {
           description: 'Descreve o trabalho em detalhe.',
           doneMeans: 'Entregue com testes verdes.',
           snoozedUntil: NOW + 60_000,
-          assignee: { kind: 'bot', botId: 'bot-aud', name: 'Auditor-3D' },
+          assignee: { kind: 'bot', botId: 'bot-aud', name: 'Review Bot' },
           links: [{ kind: 'issue', url: 'https://github.com/acme/repo/issues/7' }]
         })
       ]
@@ -678,7 +678,7 @@ test('item expõe description, doneMeans, snooze, assignee e issue', () => {
   assert.equal(rich?.description, 'Descreve o trabalho em detalhe.')
   assert.equal(rich?.doneMeans, 'Entregue com testes verdes.')
   assert.equal(rich?.snoozedUntilMs, NOW + 60_000)
-  assert.equal(rich?.assigneeBotName, 'Auditor-3D')
+  assert.equal(rich?.assigneeBotName, 'Review Bot')
   assert.equal(rich?.linkedIssueUrl, 'https://github.com/acme/repo/issues/7')
 })
 
@@ -686,15 +686,15 @@ test('assignee igual ao dono do bot não é exposto como assigneeBotName', () =>
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {
-      'Frontend-3D': [
+      'Frontend Bot': [
         item({
           number: 51,
           title: 'Sem assignee extra',
           status: 'in-progress',
-          assignee: { kind: 'bot', botId: 'bot-fe', name: 'Frontend-3D' }
+          assignee: { kind: 'bot', botId: 'bot-fe', name: 'Frontend Bot' }
         })
       ]
     },
@@ -709,9 +709,9 @@ test('bot expõe paused e linked vindos do bot list', () => {
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [
-      { id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode', paused: true, linked: ['GitHub', 'Linear'] }
+      { id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode', paused: true, linked: ['GitHub', 'Linear'] }
     ],
     itemsByBotName: {},
     workers: [],
@@ -735,10 +735,10 @@ test('WorkerExecution usa provider/model real do worker-show quando worker-list 
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {
-      'Frontend-3D': [
+      'Frontend Bot': [
         item({
           number: 80,
           title: 'Worker com modelo real no worker-show',
@@ -760,7 +760,7 @@ test('WorkerExecution usa provider/model real do worker-show quando worker-list 
     worktrees: [
       {
         worktreeId: 'wt-show',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         agents: [{ state: 'working', agentType: 'opencode' }]
       }
@@ -773,7 +773,7 @@ test('WorkerExecution usa provider/model real do worker-show quando worker-list 
     }
   })
   const worker = snap.bots
-    .find((bot) => bot.name === 'Frontend-3D')
+    .find((bot) => bot.name === 'Frontend Bot')
     ?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_show')
   assert.equal(worker?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
   assert.equal(worker?.modelStatus, 'standard')
@@ -783,10 +783,10 @@ test('WorkerExecution destaca modelo gratuito/fora do padrão vindo do worker-li
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {
-      'Frontend-3D': [
+      'Frontend Bot': [
         item({
           number: 81,
           title: 'Worker caiu no modelo gratuito',
@@ -808,7 +808,7 @@ test('WorkerExecution destaca modelo gratuito/fora do padrão vindo do worker-li
     worktrees: [
       {
         worktreeId: 'wt-free',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         agents: [{ state: 'working', agentType: 'opencode' }]
       }
@@ -816,7 +816,7 @@ test('WorkerExecution destaca modelo gratuito/fora do padrão vindo do worker-li
     workerShows: {}
   })
   const worker = snap.bots
-    .find((bot) => bot.name === 'Frontend-3D')
+    .find((bot) => bot.name === 'Frontend Bot')
     ?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_free')
   assert.equal(worker?.modelLabel, 'OpenCode · big-pickle')
   assert.equal(worker?.modelStatus, 'nonstandard')
@@ -827,8 +827,8 @@ test('sessão viva exibe metadado real do agente do worktree e rótulo honesto q
     now: NOW,
     showDoneHours: 24,
     bots: [
-      record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' }),
-      record({ folder: 'custos-3d', id: 'bot-cost', name: 'Custos-3D', agent: 'opencode' })
+      record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' }),
+      record({ folder: 'build-bot', id: 'bot-cost', name: 'Build Bot', agent: 'opencode' })
     ],
     botMeta: [],
     itemsByBotName: {},
@@ -836,7 +836,7 @@ test('sessão viva exibe metadado real do agente do worktree e rótulo honesto q
     worktrees: [
       {
         worktreeId: 'wt-session-free',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         status: 'working',
         agents: [
@@ -849,7 +849,7 @@ test('sessão viva exibe metadado real do agente do worktree e rótulo honesto q
       },
       {
         worktreeId: 'wt-session-unknown',
-        bot: 'Custos-3D',
+        bot: 'Build Bot',
         hostId: 'local',
         status: 'working',
         agents: [{ state: 'working', agentType: 'opencode' }]
@@ -858,13 +858,13 @@ test('sessão viva exibe metadado real do agente do worktree e rótulo honesto q
     workerShows: {}
   })
   const sessionFree = snap.bots
-    .find((bot) => bot.name === 'Frontend-3D')
+    .find((bot) => bot.name === 'Frontend Bot')
     ?.activeWorkers.find((worker) => worker.kind === 'session')
   assert.equal(sessionFree?.modelLabel, 'OpenCode · big-pickle')
   assert.equal(sessionFree?.modelStatus, 'nonstandard')
 
   const sessionUnknown = snap.bots
-    .find((bot) => bot.name === 'Custos-3D')
+    .find((bot) => bot.name === 'Build Bot')
     ?.activeWorkers.find((worker) => worker.kind === 'session')
   assert.equal(sessionUnknown?.modelLabel, 'OpenCode · modelo não especificado (padrão)')
   assert.equal(sessionUnknown?.modelStatus, 'unspecified')
@@ -875,14 +875,14 @@ test('sessão Home de bot opencode sem modelo usa o model global do opencode.jso
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'repo-xeon', id: 'bot-repo', name: 'Repo-Xeon', agent: 'opencode' })],
+    bots: [record({ folder: 'integration', id: 'bot-repo', name: 'Repo Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {},
     workers: [],
     worktrees: [
       {
         worktreeId: 'wt-home-global',
-        bot: 'Repo-Xeon',
+        bot: 'Repo Bot',
         hostId: 'local',
         status: 'working',
         agents: [{ state: 'working', agentType: 'opencode' }]
@@ -892,7 +892,7 @@ test('sessão Home de bot opencode sem modelo usa o model global do opencode.jso
     opencodeGlobalModel: 'opencode-go/deepseek-v4.1-flash'
   })
   const session = snap.bots
-    .find((bot) => bot.name === 'Repo-Xeon')
+    .find((bot) => bot.name === 'Repo Bot')
     ?.activeWorkers.find((worker) => worker.kind === 'session')
   assert.equal(session?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
   assert.equal(session?.modelStatus, 'standard')
@@ -902,14 +902,14 @@ test('sessão Home usa model global não-padrão/free e preserva alerta nonstand
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'repo-xeon', id: 'bot-repo', name: 'Repo-Xeon', agent: 'opencode' })],
+    bots: [record({ folder: 'integration', id: 'bot-repo', name: 'Repo Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {},
     workers: [],
     worktrees: [
       {
         worktreeId: 'wt-home-free-global',
-        bot: 'Repo-Xeon',
+        bot: 'Repo Bot',
         hostId: 'local',
         status: 'working',
         agents: [{ state: 'working', agentType: 'opencode' }]
@@ -919,7 +919,7 @@ test('sessão Home usa model global não-padrão/free e preserva alerta nonstand
     opencodeGlobalModel: 'opencode/big-pickle'
   })
   const session = snap.bots
-    .find((bot) => bot.name === 'Repo-Xeon')
+    .find((bot) => bot.name === 'Repo Bot')
     ?.activeWorkers.find((worker) => worker.kind === 'session')
   assert.equal(session?.modelLabel, 'OpenCode · big-pickle')
   assert.equal(session?.modelStatus, 'nonstandard')
@@ -930,12 +930,12 @@ test('modelo global do opencode.jsonc nunca sobrescreve worker supervisionado ne
     now: NOW,
     showDoneHours: 24,
     bots: [
-      record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' }),
-      record({ folder: 'custos-3d', id: 'bot-cost', name: 'Custos-3D', agent: 'opencode' })
+      record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' }),
+      record({ folder: 'build-bot', id: 'bot-cost', name: 'Build Bot', agent: 'opencode' })
     ],
     botMeta: [],
     itemsByBotName: {
-      'Frontend-3D': [
+      'Frontend Bot': [
         item({
           number: 85,
           title: 'Worker supervisionado sem modelo explícito',
@@ -957,13 +957,13 @@ test('modelo global do opencode.jsonc nunca sobrescreve worker supervisionado ne
     worktrees: [
       {
         worktreeId: 'wt-ctx',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         agents: [{ state: 'working', agentType: 'opencode' }]
       },
       {
         worktreeId: 'wt-home-explicit-free',
-        bot: 'Custos-3D',
+        bot: 'Build Bot',
         hostId: 'local',
         status: 'working',
         agents: [{ state: 'working', agentType: 'opencode', agent: 'opencode/big-pickle' }]
@@ -973,13 +973,13 @@ test('modelo global do opencode.jsonc nunca sobrescreve worker supervisionado ne
     opencodeGlobalModel: 'opencode-go/deepseek-v4.1-flash'
   })
   const supervised = snap.bots
-    .find((bot) => bot.name === 'Frontend-3D')
+    .find((bot) => bot.name === 'Frontend Bot')
     ?.activeWorkers.find((worker) => worker.dispatchId === 'ctx_no_model')
   assert.equal(supervised?.modelLabel, modelLabelFor('opencode'))
   assert.equal(supervised?.modelStatus, 'unspecified')
 
   const explicitFree = snap.bots
-    .find((bot) => bot.name === 'Custos-3D')
+    .find((bot) => bot.name === 'Build Bot')
     ?.activeWorkers.find((worker) => worker.kind === 'session')
   assert.equal(explicitFree?.modelLabel, 'OpenCode · big-pickle')
   assert.equal(explicitFree?.modelStatus, 'nonstandard')
@@ -1003,7 +1003,7 @@ test('buildItemTimeline propaga modelLabel/modelStatus do worker real', () => {
     status: 'in-progress',
     stage: 'autor',
     nextStepLabel: 'Executando',
-    ownerBotName: 'Frontend-3D',
+    ownerBotName: 'Frontend Bot',
     ownerEngine: 'opencode',
     workers: [
       {
@@ -1032,7 +1032,7 @@ test('buildItemTimeline resolve modelo real de worker concluído via metadados d
     status: 'reviewing',
     stage: 'auditor',
     nextStepLabel: 'Revisando',
-    ownerBotName: 'Frontend-3D',
+    ownerBotName: 'Frontend Bot',
     ownerEngine: 'opencode',
     workers: [
       {
@@ -1046,7 +1046,7 @@ test('buildItemTimeline resolve modelo real de worker concluído via metadados d
     worktrees: [
       {
         worktreeId: 'wt-done-model',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         agents: [
           { state: 'done', agentType: 'opencode', provider: 'opencode-go', model: 'deepseek-v4.1-flash' }
         ]
@@ -1070,7 +1070,7 @@ test('buildItemTimeline não grava rótulo de modelo não especificado quando s�
     status: 'reviewing',
     stage: 'auditor',
     nextStepLabel: 'Revisando',
-    ownerBotName: 'Frontend-3D',
+    ownerBotName: 'Frontend Bot',
     ownerEngine: 'opencode',
     workers: [
       {
@@ -1096,8 +1096,8 @@ test('BotNode.hostId é propagado a partir do BotMeta', () => {
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'fabrica3d', id: 'bot-lead', name: 'Team lead-3D', agent: 'antigravity' })],
-    botMeta: [{ id: 'bot-lead', name: 'Team lead-3D', agent: 'antigravity', hostId: 'runtime:abc' }],
+    bots: [record({ folder: 'studio-bot', id: 'bot-lead', name: 'Lead Bot', agent: 'antigravity' })],
+    botMeta: [{ id: 'bot-lead', name: 'Lead Bot', agent: 'antigravity', hostId: 'runtime:abc' }],
     itemsByBotName: {},
     workers: [],
     worktrees: [],
@@ -1127,16 +1127,16 @@ test('WorkerExecution usa hostId runtime:<envId>, rótulo SSH e o KPI SSH', () =
     worktrees: [
       {
         worktreeId: 'wt-remote',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'runtime:abc',
-        hostLabel: 'Xeon',
+        hostLabel: 'Remote',
         displayName: 'feat/remoto',
         agents: [{ state: 'working', agentType: 'opencode' }]
       }
     ],
     workerShows: {}
   })
-  const fe = snap.bots.find((bot) => bot.name === 'Frontend-3D')
+  const fe = snap.bots.find((bot) => bot.name === 'Frontend Bot')
   const worker = fe?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_remote')
   assert.equal(worker?.host, 'SSH')
   assert.equal(worker?.hostKind, 'ssh')
@@ -1165,19 +1165,20 @@ test('remoto sem remoteHostId omite hostId (nunca usa local) e mantém rótulo S
     worktrees: [
       {
         worktreeId: 'wt-remote',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: '',
-        hostLabel: 'Xeon',
+        hostLabel: 'SSH',
+        hostDetail: 'Remote Host',
         displayName: 'feat/remoto',
         agents: [{ state: 'working', agentType: 'opencode' }]
       }
     ],
     workerShows: {}
   })
-  const fe = snap.bots.find((bot) => bot.name === 'Frontend-3D')
+  const fe = snap.bots.find((bot) => bot.name === 'Frontend Bot')
   const worker = fe?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_remote')
   assert.equal(worker?.host, 'SSH')
-  assert.equal(worker?.hostDetail, 'Xeon')
+  assert.equal(worker?.hostDetail, 'Remote Host')
   assert.ok(!('hostId' in (worker ?? {})), 'hostId vazio é omitido')
   assert.equal(snap.summary.activeWorkersSsh, 1)
 })
@@ -1187,10 +1188,10 @@ test('WorkerExecution enriquece agent, startedAtMs, item e título a partir do l
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'antigravity' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'antigravity' })],
     botMeta: [],
     itemsByBotName: {
-      'Frontend-3D': [
+      'Frontend Bot': [
         item({
           number: 77,
           title: 'Ajustar sub-card do worker',
@@ -1221,7 +1222,7 @@ test('WorkerExecution enriquece agent, startedAtMs, item e título a partir do l
     worktrees: [],
     workerShows: {}
   })
-  const fe = snap.bots.find((bot) => bot.name === 'Frontend-3D')
+  const fe = snap.bots.find((bot) => bot.name === 'Frontend Bot')
   const worker = fe?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_enrich')
   assert.ok(worker)
   assert.equal(worker?.agent, 'opencode')
@@ -1238,7 +1239,7 @@ test('WorkerExecution usa worktreeAgent como fallback de agent, startedAt e tít
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'antigravity' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'antigravity' })],
     botMeta: [],
     itemsByBotName: {},
     workers: [
@@ -1253,7 +1254,7 @@ test('WorkerExecution usa worktreeAgent como fallback de agent, startedAt e tít
     worktrees: [
       {
         worktreeId: 'wt-enrich',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         displayName: 'feat/enrich',
         agents: [
@@ -1268,7 +1269,7 @@ test('WorkerExecution usa worktreeAgent como fallback de agent, startedAt e tít
     ],
     workerShows: {}
   })
-  const fe = snap.bots.find((bot) => bot.name === 'Frontend-3D')
+  const fe = snap.bots.find((bot) => bot.name === 'Frontend Bot')
   const worker = fe?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_wt_enrich')
   assert.ok(worker)
   assert.equal(worker?.agent, 'opencode')
@@ -1282,9 +1283,9 @@ function snapshotForItems(rawItems: RawItem[]): ReturnType<typeof buildSnapshot>
   return buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [],
-    itemsByBotName: { 'Frontend-3D': rawItems },
+    itemsByBotName: { 'Frontend Bot': rawItems },
     workers: [],
     worktrees: [],
     workerShows: {}
@@ -1432,15 +1433,15 @@ test('isRedundantNextStep deduplica waitText e nextStepLabel próximos', () => {
 test('stageShortLabel e stageLongLabel mapeiam os quatro estágios e o human gate', () => {
   assert.equal(stageShortLabel('autor'), '1·AUT')
   assert.equal(stageShortLabel('spec'), '1·AUT')
-  assert.equal(stageShortLabel('auditor'), '2·AUD')
-  assert.equal(stageShortLabel('repo-xeon'), '3·REP')
-  assert.equal(stageShortLabel('release'), '4·REL')
+  assert.equal(stageShortLabel('auditor'), '2·REV')
+  assert.equal(stageShortLabel('integration'), '3·INT')
+  assert.equal(stageShortLabel('release'), '4·LID')
   assert.equal(stageShortLabel('human-gate'), 'GATE')
-  assert.equal(stageLongLabel('autor'), '1·Autor')
-  assert.equal(stageLongLabel('auditor'), '2·Auditor-3D')
-  assert.equal(stageLongLabel('repo-xeon'), '3·Repo-Xeon')
-  assert.equal(stageLongLabel('release'), '4·Release')
-  assert.equal(stageLongLabel('human-gate'), 'Human Gate')
+  assert.equal(stageLongLabel('autor'), '1·Autor + Worker')
+  assert.equal(stageLongLabel('auditor'), '2·Revisão')
+  assert.equal(stageLongLabel('integration'), '3·Integração')
+  assert.equal(stageLongLabel('release'), '4·Liderança')
+  assert.equal(stageLongLabel('human-gate'), 'Decisão humana')
 })
 
 test('taskStatusLabel e workerStateLabel têm rótulos semânticos em pt-BR', () => {
@@ -1564,20 +1565,20 @@ test('resolveHostDisplay gera Local/SSH e preserva o nome real do ambiente', () 
   })
   const ssh = resolveHostDisplay({
     host: 'local',
-    hostId: 'runtime:homelab',
+    hostId: 'runtime:remote-env',
     hostLabel: 'SSH',
-    hostDetail: 'homelab-backend-tailscale'
+    hostDetail: 'paired-env'
   })
   assert.equal(ssh.host, 'SSH')
   assert.equal(ssh.hostKind, 'ssh')
-  assert.equal(ssh.hostDetail, 'homelab-backend-tailscale')
-  assert.equal(resolveHostDisplay({ hostId: 'notebook' }).host, 'SSH')
+  assert.equal(ssh.hostDetail, 'paired-env')
+  assert.equal(resolveHostDisplay({ hostId: 'remote' }).host, 'SSH')
 })
 
 // --- Grafo vertical ramificado (Opção 2) ------------------------------------------------
 
 const timelineBots = [
-  record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })
+  record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })
 ]
 
 function timelineSnapshot(): ReturnType<typeof buildSnapshot> {
@@ -1587,7 +1588,7 @@ function timelineSnapshot(): ReturnType<typeof buildSnapshot> {
     bots: timelineBots,
     botMeta: [],
     itemsByBotName: {
-      'Frontend-3D': [
+      'Frontend Bot': [
         item({
           number: 70,
           title: 'Grafo ramificado',
@@ -1616,7 +1617,7 @@ function timelineSnapshot(): ReturnType<typeof buildSnapshot> {
                 ref: 'acme/repo#777',
                 state: 'open',
                 checks: 'pending',
-                worktreeId: 'wt-pr::/home/athos/src/host-api-bot-open'
+                worktreeId: 'wt-pr::/home/user/src/host-api-bot-open'
               }
             }
           ]
@@ -1636,7 +1637,7 @@ function timelineSnapshot(): ReturnType<typeof buildSnapshot> {
     worktrees: [
       {
         worktreeId: 'wt-old',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         displayName: 'feat/old',
         branch: 'feat/old',
@@ -1654,7 +1655,7 @@ test('timelineNodes: dono primeiro e workers em ordem cronológica', () => {
   const nodes = entry?.timelineNodes ?? []
   assert.ok(nodes.length >= 5)
   assert.equal(nodes[0].kind, 'owner')
-  assert.equal(nodes[0].title, 'Frontend-3D · OpenCode Go')
+  assert.equal(nodes[0].title, 'Frontend Bot · OpenCode Go')
   assert.equal(nodes[0].badge, 'Spec')
   assert.equal(nodes[0].timestampMs, NOW - 50_000)
   const workerIds = nodes.filter((node) => node.kind === 'worker').map((node) => node.dispatchId)
@@ -1736,14 +1737,14 @@ test('timelineNodes: nó final de PR com link e de estágio sem PR', () => {
       number: 74,
       title: 'Auditar envelope',
       status: 'in-progress',
-      assignee: { kind: 'bot', botId: 'bot-aud', name: 'Auditor-3D' },
+      assignee: { kind: 'bot', botId: 'bot-aud', name: 'Review Bot' },
       links: []
     })
   ]).items.find((candidate) => candidate.number === 74)
   const stageNode = staged?.timelineNodes?.find((node) => node.kind === 'stage')
   assert.equal(stageNode?.kind, 'stage')
-  assert.equal(stageNode?.title, '2·Auditor-3D')
-  assert.equal(stageNode?.badge, '2·AUD')
+  assert.equal(stageNode?.title, '2·Revisão')
+  assert.equal(stageNode?.badge, '2·REV')
 })
 
 test('workspace recuperado via links[].pr.worktreeId mesmo sem worker ativo', () => {
@@ -1759,7 +1760,7 @@ test('workspace recuperado via links[].pr.worktreeId mesmo sem worker ativo', ()
             number: 970,
             ref: 'acme/repo#970',
             state: 'open',
-            worktreeId: '970e50cd-abc::/home/athos/src/host-api-bot-open'
+            worktreeId: '970e50cd-abc::/home/user/src/host-api-bot-open'
           }
         }
       ]
@@ -1783,7 +1784,7 @@ test('buildItemTimeline devolve nós e workspace mais recente sem depender do sn
     status: 'in-progress',
     stage: 'autor',
     nextStepLabel: 'Worker ctx_x executando',
-    ownerBotName: 'Frontend-3D',
+    ownerBotName: 'Frontend Bot',
     ownerEngine: 'opencode',
     workers: [],
     worktrees: [],
@@ -2013,7 +2014,7 @@ test('agente interrupted sem permissão vira ⚠ Erro, nunca 🔐 Permissão', (
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {},
     workers: [
@@ -2022,7 +2023,7 @@ test('agente interrupted sem permissão vira ⚠ Erro, nunca 🔐 Permissão', (
     worktrees: [
       {
         worktreeId: 'wt-int',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         status: 'working',
         agents: [{ state: 'working', agentType: 'opencode', interrupted: true }]
@@ -2041,14 +2042,14 @@ test('worktree working com agente done não cria sessão nem força Executando',
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev', agent: 'opencode' })],
+    bots: [record({ folder: 'dev-bot', id: 'bot-dev', name: 'Dev Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {},
     workers: [],
     worktrees: [
       {
         worktreeId: 'wt-done',
-        bot: 'Orca-Dev',
+        bot: 'Dev Bot',
         hostId: 'local',
         status: 'working',
         agents: [{ state: 'done', agentType: 'opencode' }]
@@ -2065,7 +2066,7 @@ test('agente interrompido antigo não contamina o worker atual do mesmo worktree
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {},
     workers: [
@@ -2074,7 +2075,7 @@ test('agente interrompido antigo não contamina o worker atual do mesmo worktree
     worktrees: [
       {
         worktreeId: 'wt-new',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         status: 'working',
         agents: [
@@ -2114,7 +2115,7 @@ test('dispatch completed/succeeded com reason informativo não marca o item como
     showDoneHours: 24,
     activeDispatches: new Set<string>(),
     ownerEngine: 'opencode' as const,
-    ownerBotName: 'Frontend-3D'
+    ownerBotName: 'Frontend Bot'
   }
   const completed = deriveStatus(
     item({
@@ -2188,7 +2189,7 @@ test('buildItemTimeline preserva o ícone real do agente (claude/copilot/cursor/
       status: 'in-progress',
       stage: 'autor',
       nextStepLabel: 'Worker executando',
-      ownerBotName: 'Frontend-3D',
+      ownerBotName: 'Frontend Bot',
       ownerEngine: 'opencode',
       workers: [{ dispatchId: 'ctx_icon', taskId: 't', state: 'working', agent: entry.agent }],
       worktrees: [],
@@ -2210,7 +2211,7 @@ test('buildItemTimeline: agente desconhecido fica sem ícone (nunca opencode)', 
     status: 'in-progress',
     stage: 'autor',
     nextStepLabel: 'Worker executando',
-    ownerBotName: 'Frontend-3D',
+    ownerBotName: 'Frontend Bot',
     ownerEngine: 'opencode',
     workers: [{ dispatchId: 'ctx_unknown', taskId: 't', state: 'working', agent: 'misterioso' }],
     worktrees: [],
@@ -2231,13 +2232,13 @@ test('buildItemTimeline: interrupted antigo não vira permissão no ramo de falh
     status: 'blocked',
     stage: 'autor',
     nextStepLabel: 'Revisar falha',
-    ownerBotName: 'Frontend-3D',
+    ownerBotName: 'Frontend Bot',
     ownerEngine: 'opencode',
     workers: [{ dispatchId: 'ctx_fail', taskId: 't', state: 'failed', workspace: 'wt-fail' }],
     worktrees: [
       {
         worktreeId: 'wt-fail',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         status: 'working',
         agents: [{ state: 'idle', agentType: 'opencode', interrupted: true }]
       }
@@ -2253,7 +2254,7 @@ test('liveStateFor: worker com atenção de erro deixa a bolinha do bot vermelha
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {},
     workers: [
@@ -2262,7 +2263,7 @@ test('liveStateFor: worker com atenção de erro deixa a bolinha do bot vermelha
     worktrees: [
       {
         worktreeId: 'wt-int',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         status: 'working',
         agents: [{ state: 'working', agentType: 'opencode', interrupted: true }]
@@ -2277,7 +2278,7 @@ test('liveStateFor: permissão bloqueada deixa o bot em blocked, antes de workin
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {},
     workers: [
@@ -2286,7 +2287,7 @@ test('liveStateFor: permissão bloqueada deixa o bot em blocked, antes de workin
     worktrees: [
       {
         worktreeId: 'wt-perm',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         status: 'permission',
         agents: [{ state: 'working', agentType: 'opencode' }]
@@ -2302,10 +2303,10 @@ test('liveStateFor: item em status blocked deixa o bot vermelho; needs-you ainda
   const blockedSnap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {
-      'Frontend-3D': [
+      'Frontend Bot': [
         item({
           number: 93,
           title: 'Dispatch falhou',
@@ -2324,10 +2325,10 @@ test('liveStateFor: item em status blocked deixa o bot vermelho; needs-you ainda
   const needsYouSnap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {
-      'Frontend-3D': [
+      'Frontend Bot': [
         item({
           number: 94,
           title: 'Falha mais decisão humana',
@@ -2351,9 +2352,9 @@ test('formatUtcTimesToBrasilia aplicado em nextStepLabel/waitingReason/question 
     showDoneHours: 72,
     bots: [
       {
-        folder: 'frontend-3d',
-        id: 'frontend-3d',
-        name: 'Frontend-3D',
+        folder: 'frontend-bot',
+        id: 'frontend-bot',
+        name: 'Frontend Bot',
         agent: 'opencode',
         avatarRaw: null,
         avatarColor: null,
@@ -2367,7 +2368,7 @@ test('formatUtcTimesToBrasilia aplicado em nextStepLabel/waitingReason/question 
     ],
     botMeta: [],
     itemsByBotName: {
-      'Frontend-3D': [
+      'Frontend Bot': [
         {
           number: 77,
           title: 'Item com horário UTC',
@@ -2394,7 +2395,7 @@ test('WorkerExecution não usa worktreeAgent.taskTitle como fallback de progress
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {},
     workers: [
@@ -2403,7 +2404,7 @@ test('WorkerExecution não usa worktreeAgent.taskTitle como fallback de progress
     worktrees: [
       {
         worktreeId: 'wt-1',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         agents: [{ state: 'working', agentType: 'opencode', taskTitle: 'Implementar sub-card' }]
       }
@@ -2420,13 +2421,14 @@ test('WorkerExecution prioriza agentSource com / e não herda parent.agent quand
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
+    ownerName: 'Alice',
     bots: [
-      record({ folder: 'fabrica3d', id: 'bot-lead', name: 'Team lead-3D', agent: 'antigravity' }),
-      record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })
+      record({ folder: 'studio-bot', id: 'bot-lead', name: 'Lead Bot', agent: 'antigravity' }),
+      record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })
     ],
     botMeta: [],
     itemsByBotName: {
-      'Team lead-3D': [
+      'Lead Bot': [
         item({
           number: 201,
           title: 'Item com link específico',
@@ -2449,19 +2451,19 @@ test('WorkerExecution prioriza agentSource com / e não herda parent.agent quand
     worktrees: [
       {
         worktreeId: 'wt-spec',
-        bot: 'Team lead-3D',
+        bot: 'Lead Bot',
         hostId: 'local',
         agents: [{ state: 'working', agentType: 'opencode' }]
       },
       {
         worktreeId: 'wt-neut',
-        bot: 'Team lead-3D',
+        bot: 'Lead Bot',
         hostId: 'local',
         agents: [{ state: 'working' }]
       },
       {
         worktreeId: 'wt-sess',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         status: 'working',
         agents: [{ state: 'working' }]
@@ -2469,7 +2471,7 @@ test('WorkerExecution prioriza agentSource com / e não herda parent.agent quand
     ],
     workerShows: {}
   })
-  const lead = snap.bots.find((b) => b.name === 'Team lead-3D')!
+  const lead = snap.bots.find((b) => b.name === 'Lead Bot')!
   const specWorker = lead.activeWorkers.find((w) => w.dispatchId === 'ctx_spec')!
   assert.equal(specWorker.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
   assert.equal(specWorker.agentIconSrc, 'assets/agent-icons/opencode.png')
@@ -2479,7 +2481,7 @@ test('WorkerExecution prioriza agentSource com / e não herda parent.agent quand
   assert.equal(neutralWorker.agentIconSrc, '')
   assert.equal(neutralWorker.modelLabel, 'Worker')
 
-  const fe = snap.bots.find((b) => b.name === 'Frontend-3D')!
+  const fe = snap.bots.find((b) => b.name === 'Frontend Bot')!
   const session = fe.activeWorkers.find((w) => w.kind === 'session')!
   assert.equal(session.agent, 'opencode')
   assert.equal(session.agentIconSrc, 'assets/agent-icons/opencode.png')
@@ -2496,7 +2498,7 @@ test('buildItemTimeline não atribui motor do bot dono a worker sem metadado de 
     status: 'reviewing',
     stage: 'autor',
     nextStepLabel: 'Validando',
-    ownerBotName: 'Team lead-3D',
+    ownerBotName: 'Lead Bot',
     ownerEngine: 'antigravity',
     workers: [{ dispatchId: 'ctx_no_agent', taskId: 't', state: 'succeeded', agent: null }],
     worktrees: [],
@@ -2520,10 +2522,10 @@ test('buildSnapshot preserva campos integrais para tooltips quando textos são e
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {
-      'Frontend-3D': [
+      'Frontend Bot': [
         item({
           number: 505,
           title: 'Item com textos longos',
@@ -2541,7 +2543,7 @@ test('buildSnapshot preserva campos integrais para tooltips quando textos são e
     worktrees: [
       {
         worktreeId: 'wt-long',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         agents: [
           {
@@ -2582,23 +2584,23 @@ test('buildLiveSessions preserva host SSH do bot quando worktree não informa ho
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev', agent: 'opencode' })],
+    bots: [record({ folder: 'dev-bot', id: 'bot-dev', name: 'Dev Bot', agent: 'opencode' })],
     botMeta: [
       {
         id: 'bot-dev',
-        name: 'Orca-Dev',
+        name: 'Dev Bot',
         agent: 'opencode',
-        hostId: 'runtime:xeon-1',
+        hostId: 'runtime:remote-1',
         hostKind: 'ssh',
-        hostDetail: 'homelab-backend-tailscale'
+        hostDetail: 'paired-env'
       }
     ],
     itemsByBotName: {},
     workers: [],
     worktrees: [
       {
-        worktreeId: 'folder:c1388898-fc73-492c-b206-14bcba4a067b',
-        bot: 'Orca-Dev',
+        worktreeId: 'folder:00000000-0000-4000-8000-000000000014',
+        bot: 'Dev Bot',
         status: 'working',
         agents: [{ state: 'working', agentType: 'opencode' }]
       }
@@ -2608,14 +2610,14 @@ test('buildLiveSessions preserva host SSH do bot quando worktree não informa ho
 
   const dev = snap.bots[0]
   assert.equal(dev.hostKind, 'ssh')
-  assert.equal(dev.hostId, 'runtime:xeon-1')
+  assert.equal(dev.hostId, 'runtime:remote-1')
   assert.equal(dev.activeWorkers.length, 1)
   const session = dev.activeWorkers[0]
   assert.equal(session.kind, 'session')
   assert.equal(session.host, 'SSH')
   assert.equal(session.hostKind, 'ssh')
-  assert.equal(session.hostId, 'runtime:xeon-1')
-  assert.equal(session.hostDetail, 'homelab-backend-tailscale')
+  assert.equal(session.hostId, 'runtime:remote-1')
+  assert.equal(session.hostDetail, 'paired-env')
 })
 
 test('itens e chats indexados por bot.id e por escopo:nome não colidem entre homônimos', () => {
@@ -2623,23 +2625,23 @@ test('itens e chats indexados por bot.id e por escopo:nome não colidem entre ho
     now: NOW,
     showDoneHours: 24,
     bots: [
-      record({ folder: 'orca-dev', id: 'bot-local', name: 'Orca-Dev', agent: 'opencode' }),
-      record({ folder: 'orca-dev', id: 'bot-remote', name: 'Orca-Dev', agent: 'opencode' })
+      record({ folder: 'dev-bot', id: 'bot-local', name: 'Dev Bot', agent: 'opencode' }),
+      record({ folder: 'dev-bot', id: 'bot-remote', name: 'Dev Bot', agent: 'opencode' })
     ],
     botMeta: [
-      { id: 'bot-local', name: 'Orca-Dev', agent: 'opencode', hostId: 'local', hostKind: 'local' },
+      { id: 'bot-local', name: 'Dev Bot', agent: 'opencode', hostId: 'local', hostKind: 'local' },
       {
         id: 'bot-remote',
-        name: 'Orca-Dev',
+        name: 'Dev Bot',
         agent: 'opencode',
         paused: true,
-        hostId: 'runtime:xeon-1',
+        hostId: 'runtime:remote-1',
         hostKind: 'ssh'
       }
     ],
     itemsByBotName: {
       'bot-local': [item({ number: 501, title: 'Item local', status: 'in-progress' })],
-      'remote:Orca-Dev': [item({ number: 502, title: 'Item remoto', status: 'waiting' })]
+      'remote:Dev Bot': [item({ number: 502, title: 'Item remoto', status: 'waiting' })]
     },
     workers: [],
     worktrees: [],
@@ -2664,8 +2666,8 @@ test('chats por bot.id alimentam a sessão viva correta entre homônimos', () =>
     now: NOW,
     showDoneHours: 24,
     bots: [
-      record({ folder: 'orca-dev', id: 'bot-local', name: 'Orca-Dev', agent: 'opencode' }),
-      record({ folder: 'orca-dev', id: 'bot-remote', name: 'Orca-Dev', agent: 'opencode' })
+      record({ folder: 'dev-bot', id: 'bot-local', name: 'Dev Bot', agent: 'opencode' }),
+      record({ folder: 'dev-bot', id: 'bot-remote', name: 'Dev Bot', agent: 'opencode' })
     ],
     botMeta: [],
     itemsByBotName: {},
@@ -2673,7 +2675,7 @@ test('chats por bot.id alimentam a sessão viva correta entre homônimos', () =>
     worktrees: [
       {
         worktreeId: 'wt-local',
-        bot: 'Orca-Dev',
+        bot: 'Dev Bot',
         hostId: 'local',
         status: 'working',
         agents: [{ state: 'working', agentType: 'opencode' }]
@@ -2695,10 +2697,10 @@ test('worktree.identity.key propaga para worker, timeline e linkedWorkspace do i
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {
-      'Frontend-3D': [
+      'Frontend Bot': [
         item({
           number: 503,
           title: 'Abrir worktree local',
@@ -2719,7 +2721,7 @@ test('worktree.identity.key propaga para worker, timeline e linkedWorkspace do i
     worktrees: [
       {
         worktreeId: 'wt-identity',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         branch: 'refs/heads/fix/identity',
         identity: { key: 'repo-1::/work/ui' },
@@ -2746,9 +2748,9 @@ test('Bloco B: próximo passo em 1·Autor não cita PR/CI sem PR linkado ou men�
   assert.equal(
     deriveNextStep(plain, 'in-progress', 'autor', 'ctx_a', 240, {
       currentTool: 'bash',
-      ownerBotName: 'Frontend-3D'
+      ownerBotName: 'Frontend Bot'
     }),
-    'Worker ctx_a executando (bash) · aguardando revisão do Frontend-3D'
+    'Worker ctx_a executando (bash) · aguardando revisão do Frontend Bot'
   )
 
   const linkedPr = item({
@@ -2777,11 +2779,11 @@ test('Bloco B: próximo passo em 1·Autor não cita PR/CI sem PR linkado ou men�
     number: 604,
     title: 'Aguardando revisão',
     status: 'in-progress',
-    wait: { text: 'revisão do Team lead-3D' }
+    wait: { text: 'revisão do Lead Bot' }
   })
   assert.equal(
     deriveNextStep(withWait, 'in-progress', 'autor', 'ctx_d'),
-    'Aguardando revisão do Team lead-3D'
+    'Aguardando revisão do Lead Bot'
   )
 
   const withQuestion = item({
@@ -2792,28 +2794,28 @@ test('Bloco B: próximo passo em 1·Autor não cita PR/CI sem PR linkado ou men�
   })
   assert.equal(
     deriveNextStep(withQuestion, 'in-progress', 'autor', 'ctx_e'),
-    'Aguardando decisão do Athos: Qual caminho seguir?'
+    'Aguardando sua decisão: Qual caminho seguir?'
   )
 
   assert.equal(
     byNumber(3).nextStepLabel.includes('abrir PR / aguardar CI'),
     false
   )
-  assert.ok(byNumber(3).nextStepLabel.includes('aguardando revisão do Frontend-3D'))
+  assert.ok(byNumber(3).nextStepLabel.includes('aguardando revisão do Frontend Bot'))
 })
 
 test('Bloco B: sessão Home expõe prompt do agente com fallback para chat.lastAsked', () => {
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {},
     workers: [],
     worktrees: [
       {
         worktreeId: 'wt-session',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         status: 'working',
         agents: [
@@ -2828,7 +2830,7 @@ test('Bloco B: sessão Home expõe prompt do agente com fallback para chat.lastA
     ],
     workerShows: {},
     botChats: {
-      'Frontend-3D': [
+      'Frontend Bot': [
         {
           id: 'chat-home',
           title: 'Home',
@@ -2846,14 +2848,14 @@ test('Bloco B: sessão Home expõe prompt do agente com fallback para chat.lastA
   const fallback = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {},
     workers: [],
     worktrees: [
       {
         worktreeId: 'wt-session-2',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
         status: 'working',
         agents: [{ state: 'working', agentType: 'opencode', prompt: '   ' }]
@@ -2861,7 +2863,7 @@ test('Bloco B: sessão Home expõe prompt do agente com fallback para chat.lastA
     ],
     workerShows: {},
     botChats: {
-      'Frontend-3D': [
+      'Frontend Bot': [
         {
           id: 'chat-home-2',
           title: 'Home',
@@ -2880,10 +2882,10 @@ test('bug value?.trim: question objeto em needs-you extrai texto limpo e formata
   const snap = buildSnapshot({
     now: Date.UTC(2026, 11, 14, 18, 0, 0),
     showDoneHours: 24,
-    bots: [record({ folder: 'repo-xeon', id: 'bot-repo', name: 'Repo-Xeon', agent: 'opencode' })],
+    bots: [record({ folder: 'integration', id: 'bot-repo', name: 'Repo Bot', agent: 'opencode' })],
     botMeta: [],
     itemsByBotName: {
-      'Repo-Xeon': [
+      'Repo Bot': [
         item({
           number: 285,
           title: 'Decidir estratégia de backup',
@@ -2904,7 +2906,7 @@ test('bug value?.trim: question objeto em needs-you extrai texto limpo e formata
   const entry = snap.items.find((candidate) => candidate.number === 285)
   assert.ok(entry)
   assert.equal(entry?.question, 'Revisar às 15:00 BRT')
-  assert.equal(entry?.nextStepLabel, 'Aguardando decisão do Athos: Revisar às 15:00 BRT')
+  assert.equal(entry?.nextStepLabel, 'Aguardando sua decisão: Revisar às 15:00 BRT')
   assert.equal(JSON.stringify(entry).includes('[object Object]'), false)
 })
 
@@ -2923,19 +2925,19 @@ test('bug value?.trim: question objeto em in-progress com worker/stage review-lo
   })
   assert.equal(
     deriveNextStep(raw, 'in-progress', 'review-local', 'ctx_review'),
-    'Aguardando decisão do Athos: Validar plano de migração?'
+    'Aguardando sua decisão: Validar plano de migração?'
   )
   assert.equal(
     deriveNextStep(raw, 'needs-you', 'human-gate'),
-    'Aguardando decisão do Athos: Validar plano de migração?'
+    'Aguardando sua decisão: Validar plano de migração?'
   )
 
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'repo-xeon', id: 'bot-repo', name: 'Repo-Xeon', agent: 'opencode' })],
+    bots: [record({ folder: 'integration', id: 'bot-repo', name: 'Repo Bot', agent: 'opencode' })],
     botMeta: [],
-    itemsByBotName: { 'Repo-Xeon': [raw] },
+    itemsByBotName: { 'Repo Bot': [raw] },
     workers: [
       {
         dispatchId: 'ctx_review',
@@ -2949,7 +2951,7 @@ test('bug value?.trim: question objeto em in-progress com worker/stage review-lo
     worktrees: [
       {
         worktreeId: 'wt-review',
-        bot: 'Repo-Xeon',
+        bot: 'Repo Bot',
         hostId: 'local',
         status: 'working',
         agents: [{ state: 'working', agentType: 'opencode' }]
@@ -2960,7 +2962,7 @@ test('bug value?.trim: question objeto em in-progress com worker/stage review-lo
   const entry = snap.items.find((candidate) => candidate.number === 286)
   assert.ok(entry)
   assert.equal(entry?.question, 'Validar plano de migração?')
-  assert.equal(entry?.nextStepLabel, 'Aguardando decisão do Athos: Validar plano de migração?')
+  assert.equal(entry?.nextStepLabel, 'Aguardando sua decisão: Validar plano de migração?')
   assert.equal(entry?.nextStepLabel.includes('[object Object]'), false)
 })
 
@@ -2971,7 +2973,7 @@ test('question objeto usa gist como fallback quando text está ausente ou em bra
       'needs-you',
       'human-gate'
     ),
-    'Aguardando decisão do Athos: Usar gist?'
+    'Aguardando sua decisão: Usar gist?'
   )
   assert.equal(
     deriveNextStep(
@@ -2979,7 +2981,7 @@ test('question objeto usa gist como fallback quando text está ausente ou em bra
       'needs-you',
       'human-gate'
     ),
-    'Aguardando decisão do Athos'
+    'Aguardando sua decisão'
   )
 })
 
@@ -3000,9 +3002,9 @@ test('resiliência: campos inesperados (objeto/número) não quebram cleanText/e
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'repo-xeon', id: 'bot-repo', name: 'Repo-Xeon', agent: 'opencode' })],
+    bots: [record({ folder: 'integration', id: 'bot-repo', name: 'Repo Bot', agent: 'opencode' })],
     botMeta: [],
-    itemsByBotName: { 'Repo-Xeon': [malformed] },
+    itemsByBotName: { 'Repo Bot': [malformed] },
     workers: [],
     worktrees: [],
     workerShows: {}
@@ -3012,7 +3014,7 @@ test('resiliência: campos inesperados (objeto/número) não quebram cleanText/e
   assert.equal(entry?.question, undefined)
   assert.equal(entry?.description, undefined)
   assert.equal(entry?.doneMeans, undefined)
-  assert.equal(entry?.nextStepLabel, 'Aguardando decisão do Athos')
+  assert.equal(entry?.nextStepLabel, 'Aguardando sua decisão')
   assert.equal(JSON.stringify(entry).includes('[object Object]'), false)
 
   assert.equal(
@@ -3066,23 +3068,24 @@ test('resiliência: campos inesperados (objeto/número) não quebram cleanText/e
 })
 
 test('Bloco B: item expõe origem, repositório, sessão amigável e host vem do worktree/bot', () => {
-  const longDescription = `Pedido do Athos via Team lead-3D: implementar os refinamentos do drawer com testes e validação completa. ${'Detalhe '.repeat(30)}`
+  const longDescription = `Pedido de Alice via Lead Bot: implementar os refinamentos do drawer com testes e validação completa. ${'Detalhe '.repeat(30)}`
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
+    ownerName: 'Alice',
     bots: [
-      record({ folder: 'fabrica3d', id: 'bot-lead', name: 'Team lead-3D', agent: 'antigravity' }),
-      record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })
+      record({ folder: 'studio-bot', id: 'bot-lead', name: 'Lead Bot', agent: 'antigravity' }),
+      record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })
     ],
     botMeta: [],
     itemsByBotName: {
-      'Frontend-3D': [
+      'Frontend Bot': [
         item({
           number: 701,
           title: 'Refinamentos do drawer',
           status: 'in-progress',
           description: longDescription,
-          chat: { id: '43cf7f8d-1111-2222-3333-444455556666' },
+          chat: { id: '00000000-0000-4000-8000-000000000015' },
           links: [{ kind: 'dispatch', ref: 'ctx_drawer', state: 'working', startedAt: NOW - 5_000 }]
         }),
         item({
@@ -3106,18 +3109,18 @@ test('Bloco B: item expõe origem, repositório, sessão amigável e host vem do
     worktrees: [
       {
         worktreeId: 'wt-drawer',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         hostId: 'local',
-        path: '/home/athos/src/team-flow-cockpit',
-        branch: 'athosroque/feat-cockpit-refinamentos-drawer',
+        path: '/home/user/src/team-flow-cockpit',
+        branch: 'example-org/feat-cockpit-refinamentos-drawer',
         agents: [{ state: 'working', agentType: 'opencode', toolName: 'bash' }]
       }
     ],
     workerShows: {},
     botChats: {
-      'Frontend-3D': [
+      'Frontend Bot': [
         {
-          id: '43cf7f8d-1111-2222-3333-444455556666',
+          id: '00000000-0000-4000-8000-000000000015',
           title: 'Home',
           home: true
         },
@@ -3131,13 +3134,13 @@ test('Bloco B: item expõe origem, repositório, sessão amigável e host vem do
   })
 
   const main = snap.items.find((entry) => entry.number === 701)!
-  assert.equal(main.originRequester, 'Athos')
-  assert.equal(main.originVia, 'Team lead-3D')
-  assert.equal(main.originLabel, 'Pedido do Athos via Team lead-3D')
+  assert.equal(main.originRequester, 'Alice')
+  assert.equal(main.originVia, 'Lead Bot')
+  assert.equal(main.originLabel, 'Pedido de Alice via Lead Bot')
   assert.equal(main.repoName, 'team-flow-cockpit')
   assert.equal(main.chatTitle, 'Home Chat')
   assert.equal(main.chatIsHome, true)
-  assert.equal(main.nextStepLabel, 'Worker ctx_drawer executando (bash) · aguardando revisão do Frontend-3D')
+  assert.equal(main.nextStepLabel, 'Worker ctx_drawer executando (bash) · aguardando revisão do Frontend Bot')
 
   const secondary = snap.items.find((entry) => entry.number === 702)!
   assert.equal(secondary.chatTitle, 'Revisar deploy')
@@ -3151,10 +3154,10 @@ test('Bloco B: item expõe origem, repositório, sessão amigável e host vem do
         status: 'in-progress',
         description: 'Ajustar layout do painel'
       }),
-      'Frontend-3D',
-      ['Frontend-3D']
+      'Frontend Bot',
+      ['Frontend Bot']
     ).label,
-    'Via Frontend-3D'
+    'Via Frontend Bot'
   )
   assert.equal(
     deriveItemOrigin(
@@ -3165,15 +3168,15 @@ test('Bloco B: item expõe origem, repositório, sessão amigável e host vem do
         links: [
           {
             kind: 'handoff',
-            title: 'Handoff Team lead-3D → Frontend-3D',
-            report: { subject: 'Delegado por Team lead-3D' }
+            title: 'Handoff Lead Bot → Frontend Bot',
+            report: { subject: 'Delegado por Lead Bot' }
           }
         ]
       }),
-      'Frontend-3D',
-      ['Team lead-3D', 'Frontend-3D']
+      'Frontend Bot',
+      ['Lead Bot', 'Frontend Bot']
     ).via,
-    'Team lead-3D'
+    'Lead Bot'
   )
   assert.equal(
     deriveItemOrigin(
@@ -3181,31 +3184,32 @@ test('Bloco B: item expõe origem, repositório, sessão amigável e host vem do
         number: 705,
         title: 'Sem bot conhecido',
         status: 'in-progress',
-        description: 'Pedido do Athos via Operador-XPTO'
+        description: 'Pedido de Alice via Operador-XPTO'
       }),
-      'Frontend-3D',
-      ['Frontend-3D']
+      'Frontend Bot',
+      ['Frontend Bot'],
+      { ownerName: 'Alice' }
     ).label,
-    'Pedido do Athos via Operador-XPTO'
+    'Pedido de Alice via Operador-XPTO'
   )
 })
 
 test('sessionBots: mapeia sessionId (lowercase, sem prefixo) -> bot a partir do worktree ps e bot chats', () => {
-  const feAvatar = { kind: 'asset' as const, src: 'assets/bot-avatars/frontend-3d.png' }
+  const feAvatar = { kind: 'asset' as const, src: 'assets/bot-mascots/E1.svg' }
   const leadAvatar = { kind: 'data' as const, src: 'data:image/png;base64,LEAD' }
   const botRecords = [
     record({
-      folder: 'frontend-3d',
+      folder: 'frontend-bot',
       id: 'bot-fe',
-      name: 'Frontend-3D',
+      name: 'Frontend Bot',
       agent: 'opencode',
       avatar: feAvatar,
       avatarColor: '#0f766e'
     }),
     record({
-      folder: 'fabrica3d',
+      folder: 'studio-bot',
       id: 'bot-lead',
-      name: 'Team lead-3D',
+      name: 'Lead Bot',
       agent: 'antigravity',
       avatar: leadAvatar,
       avatarColor: '#6d28d9'
@@ -3222,34 +3226,34 @@ test('sessionBots: mapeia sessionId (lowercase, sem prefixo) -> bot a partir do 
     worktrees: [
       {
         worktreeId: 'wt-fe-home',
-        bot: 'Frontend-3D',
+        bot: 'Frontend Bot',
         botHome: true,
         agents: [
           {
             state: 'working',
             agentType: 'opencode',
-            address: 'orca_session_id:44724900-DC48-4B24-B54F-EB417319F50A'
+            address: 'orca_session_id:00000000-0000-4000-8000-000000000003'
           },
           {
             state: 'done',
             agentType: 'opencode',
-            orcaSessionId: '1A2B3C4D-5E6F-4A7B-8C9D-0E1F2A3B4C5D'
+            orcaSessionId: '00000000-0000-4000-8000-000000000016'
           },
           {
             state: 'working',
             agentType: 'opencode',
-            terminal: '--terminal orca_session_id:ABCDEF01-2345-4678-9ABC-DEF012345678'
+            terminal: '--terminal orca_session_id:00000000-0000-4000-8000-000000000017'
           }
         ]
       },
       {
         worktreeId: 'wt-lead',
-        bot: 'fabrica3d',
+        bot: 'studio-bot',
         agents: [
           {
             state: 'working',
             agentType: 'antigravity',
-            terminal: 'ORCA_SESSION_ID:99999999-AAAA-4BBB-8CCC-DDDDDDDDDDDD'
+            terminal: 'ORCA_SESSION_ID:00000000-0000-4000-8000-000000000018'
           }
         ]
       }
@@ -3257,45 +3261,126 @@ test('sessionBots: mapeia sessionId (lowercase, sem prefixo) -> bot a partir do 
     botChats: {
       'bot-fe': [
         {
-          id: '12345678-1234-4234-8234-123456789ABC',
+          id: '00000000-0000-4000-8000-000000000019',
           title: 'Outro chat do Frontend'
         },
         {
           id: 'chat-secundario',
-          orcaSessionId: 'orca_session_id:77777777-BBBB-4CCC-8DDD-EEEEEEEEEEEE',
+          orcaSessionId: 'orca_session_id:00000000-0000-4000-8000-000000000020',
           title: 'Chat com session id explícito'
         }
       ]
     }
   })
 
-  const feSession = snap.sessionBots['44724900-dc48-4b24-b54f-eb417319f50a']
+  const feSession = snap.sessionBots['00000000-0000-4000-8000-000000000003']
   assert.ok(feSession)
   assert.equal(feSession.botId, 'bot-fe')
-  assert.equal(feSession.botName, 'Frontend-3D')
+  assert.equal(feSession.botName, 'Frontend Bot')
   assert.deepEqual(feSession.avatar, feAvatar)
   assert.equal(feSession.accentHex, '#0f766e')
 
-  const feSecond = snap.sessionBots['1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d']
-  const feThird = snap.sessionBots['abcdef01-2345-4678-9abc-def012345678']
+  const feSecond = snap.sessionBots['00000000-0000-4000-8000-000000000016']
+  const feThird = snap.sessionBots['00000000-0000-4000-8000-000000000017']
   assert.equal(feSecond?.botId, 'bot-fe', 'bot com múltiplas sessões mapeia todas para o mesmo dono')
   assert.equal(feThird?.botId, 'bot-fe')
   assert.equal(feThird?.avatar.src, feAvatar.src)
 
-  const leadSession = snap.sessionBots['99999999-aaaa-4bbb-8ccc-dddddddddddd']
+  const leadSession = snap.sessionBots['00000000-0000-4000-8000-000000000018']
   assert.equal(leadSession?.botId, 'bot-lead', 'bot casado por pasta também resolve')
-  assert.equal(leadSession?.botName, 'Team lead-3D')
+  assert.equal(leadSession?.botName, 'Lead Bot')
   assert.deepEqual(leadSession?.avatar, leadAvatar)
 
   assert.equal(
-    snap.sessionBots['12345678-1234-4234-8234-123456789abc']?.botId,
+    snap.sessionBots['00000000-0000-4000-8000-000000000019']?.botId,
     'bot-fe',
     'chat conhecido do bot (id UUID) também alimenta o mapa'
   )
   assert.equal(
-    snap.sessionBots['77777777-bbbb-4ccc-8ddd-eeeeeeeeeeee']?.botId,
+    snap.sessionBots['00000000-0000-4000-8000-000000000020']?.botId,
     'bot-fe',
     'orcaSessionId explícito do chat entra normalizado'
   )
-  assert.equal(snap.sessionBots['00000000-0000-4000-8000-000000000000'], undefined)
+  assert.equal(snap.sessionBots['00000000-0000-4000-8000-000000000021'], undefined)
+})
+
+
+test('overlay local aplica papéis, cores, avatar, estágios, rótulos, ownerName e remoteLabel no snapshot', () => {
+  const baseItem = item({
+    number: 91,
+    title: 'Merge da entrega',
+    status: 'in-progress',
+    assignee: { kind: 'bot', botId: 'bot-review', name: 'Review Bot' }
+  })
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'review-bot-folder', id: 'bot-review', name: 'Review Bot', agent: 'antigravity' })],
+    botMeta: [],
+    itemsByBotName: { 'Review Bot': [baseItem] },
+    workers: [],
+    worktrees: [],
+    workerShows: {},
+    localOverlay: {
+      ownerName: 'Alice',
+      remoteLabel: 'Workstation',
+      botRoles: { 'review-bot-folder': 'Revisão customizada' },
+      botAccents: { 'bot-review': '#123456' },
+      botAvatars: { 'Review Bot': 'data:image/png;base64,AAAA' },
+      botStages: { 'Review Bot': 'integration' },
+      stageLabels: { integration: '3·Entrega customizada' }
+    }
+  })
+  assert.equal(snap.ownerName, 'Alice')
+  assert.equal(snap.remoteLabel, 'Workstation')
+  assert.equal(snap.stageLabels?.integration, '3·Entrega customizada')
+  const bot = snap.bots.find((entry) => entry.id === 'bot-review')
+  assert.equal(bot?.fullRoleLabel, 'Revisão customizada')
+  assert.equal(bot?.roleLabel, 'Revisão customizada')
+  assert.equal(bot?.accentHex, '#123456')
+  assert.deepEqual(bot?.avatar, { kind: 'data', src: 'data:image/png;base64,AAAA' })
+  const entry = snap.items.find((candidate) => candidate.number === 91)
+  assert.equal(entry?.currentStage, 'integration')
+  assert.equal(stageLongLabel('integration', snap.stageLabels), '3·Entrega customizada')
+})
+
+test('derivação de estágio usa heurísticas genéricas e botStages sem hardcodar nomes de bots', () => {
+  const prItem = item({
+    number: 92,
+    title: 'Revisar PR',
+    status: 'in-progress',
+    links: [{ kind: 'pr', ref: 'https://github.com/acme/repo/pull/12' }]
+  })
+  assert.equal(deriveStage(prItem, 'in-progress'), 'auditor')
+  assert.equal(deriveStage({ ...prItem, title: 'Merge da integração', links: [] }, 'in-progress'), 'integration')
+  assert.equal(deriveStage({ ...prItem, title: 'Deploy de release' }, 'in-progress'), 'release')
+  assert.equal(
+    deriveStage(
+      { ...prItem, title: 'Tarefa qualquer', links: [], assignee: { name: 'Bot Custom' } },
+      'in-progress',
+      { botStages: { 'bot custom': 'release' } }
+    ),
+    'release'
+  )
+})
+
+test('origem genérica: pedido direto sem ownerName e requester quando ownerName configurado', () => {
+  const direct = deriveItemOrigin(
+    item({ number: 93, title: 'Item', status: 'in-progress', description: 'Pedido direto via Bot A' }),
+    'Bot B',
+    ['Bot A', 'Bot B']
+  )
+  assert.equal(direct.direct, true)
+  assert.equal(direct.requester, undefined)
+  assert.equal(direct.label, 'Pedido direto via Bot A')
+
+  const configured = deriveItemOrigin(
+    item({ number: 94, title: 'Item', status: 'in-progress', description: 'Pedido de Alice via Bot A' }),
+    'Bot B',
+    ['Bot A', 'Bot B'],
+    { ownerName: 'Alice' }
+  )
+  assert.equal(configured.requester, 'Alice')
+  assert.equal(configured.via, 'Bot A')
+  assert.equal(configured.label, 'Pedido de Alice via Bot A')
 })

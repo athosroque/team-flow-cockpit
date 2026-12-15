@@ -5,6 +5,7 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import './protocol'
 import { isIgnoredBot, loadBotRecords, mergeBotRecords } from './data/bot-fs-reader'
+import { loadLocalOverlay } from './data/local-overlay'
 import { loadRemoteBotRecords } from './data/remote-bot-avatars'
 import { buildSnapshot, isActiveWorker } from './data/graph-builder'
 import { toJsonSnapshot } from './data/json-snapshot'
@@ -41,7 +42,7 @@ const MAX_BOT_CHATS = 12
 const DEBOUNCE_MS = 350
 const EVENT_COALESCE_MS = 4_000
 const DEFAULT_REFRESH_SECONDS = 15
-const DEFAULT_TARGET_ENVIRONMENT = 'homelab-backend-tailscale'
+const DEFAULT_TARGET_ENVIRONMENT = ''
 
 const bridge = createBridge()
 const systemMetrics = createSystemMetricsCollector()
@@ -65,6 +66,9 @@ interface Settings {
   showDoneHours: number
   targetEnvironment: string
   includeLocalBots: boolean
+  remoteLabel: string
+  ownerName: string
+  localConfigPath: string
 }
 
 async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
@@ -86,7 +90,11 @@ async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
       typeof raw.targetEnvironment === 'string'
         ? raw.targetEnvironment.trim()
         : DEFAULT_TARGET_ENVIRONMENT,
-    includeLocalBots: raw.includeLocalBots !== false
+    includeLocalBots: raw.includeLocalBots !== false,
+    remoteLabel: typeof raw.remoteLabel === 'string' ? raw.remoteLabel.trim() : '',
+    ownerName: typeof raw.ownerName === 'string' ? raw.ownerName.trim() : '',
+    localConfigPath:
+      typeof raw.localConfigPath === 'string' ? raw.localConfigPath.trim() : ''
   }
 }
 
@@ -154,7 +162,7 @@ function normalizeRemoteWorker(
 
 /**
  * Worker local: `local`/vazio vira `Local` (`hostId: 'local'`); qualquer outro host pareado
- * localmente (ex.: `notebook`) vira `SSH`, preservando o nome real em `hostDetail`.
+ * localmente (ex.: `remote-host`) vira `SSH`, preservando o nome real em `hostDetail`.
  */
 function normalizeLocalWorker(raw: RawWorker): RawWorker {
   const host = (raw.host ?? '').trim()
@@ -239,8 +247,15 @@ async function gather(
   const now = Date.now()
   bridge.configure(settings.targetEnvironment, settings.includeLocalBots)
 
+  const overlay = await loadLocalOverlay({
+    configPath: settings.localConfigPath || undefined
+  }).catch(() => ({}))
   const remoteTarget = settings.targetEnvironment.trim()
   const remoteAvatarsEnabled = remoteTarget !== '' && remoteTarget.toLowerCase() !== 'local'
+  const effectiveRemoteLabel = remoteAvatarsEnabled
+    ? overlay.remoteLabel?.trim() || settings.remoteLabel.trim() || remoteTarget
+    : ''
+  const effectiveOwnerName = overlay.ownerName?.trim() || settings.ownerName.trim() || ''
   const [
     diskRecords,
     remoteRecords,
@@ -371,7 +386,10 @@ async function gather(
     worktrees,
     workerShows,
     botChats,
-    opencodeGlobalModel
+    opencodeGlobalModel,
+    localOverlay: overlay,
+    ...(effectiveOwnerName ? { ownerName: effectiveOwnerName } : {}),
+    ...(effectiveRemoteLabel ? { remoteLabel: effectiveRemoteLabel } : {})
   })
   const diagnostics = bridge.diagnostics()
   if (diagnostics) snapshot.diagnostics = diagnostics
@@ -511,28 +529,48 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('action:open-workspace', async (input) => openWorkspace(host, input, log))
   orca.panels.handle('action:diagnostics-memory', async () => {
     const settings = await readSettings(orca)
+    const overlay = await loadLocalOverlay({
+      configPath: settings.localConfigPath || undefined
+    }).catch(() => ({}))
     const measuredAtMs = Date.now()
     const configuredTarget = settings.targetEnvironment.trim()
-    const xeonEnvironment =
-      configuredTarget && configuredTarget.toLowerCase() !== 'local'
-        ? configuredTarget
-        : DEFAULT_TARGET_ENVIRONMENT
-    const [localOutcome, xeonOutcome] = await Promise.allSettled([
-      bridge.diagnosticsMemory(null),
-      bridge.diagnosticsMemory(xeonEnvironment)
-    ])
+    const remoteConfigured =
+      configuredTarget !== '' && configuredTarget.toLowerCase() !== 'local'
+    const remoteEnvironment = remoteConfigured ? configuredTarget : ''
+    const remoteDisplayName =
+      overlay.remoteLabel?.trim() || settings.remoteLabel.trim() || configuredTarget || 'Remoto'
+    if (remoteConfigured) {
+      const [localOutcome, remoteOutcome] = await Promise.allSettled([
+        bridge.diagnosticsMemory(null),
+        bridge.diagnosticsMemory(configuredTarget)
+      ])
+      const local: MemoryDiagnosticsSide =
+        localOutcome.status === 'fulfilled'
+          ? memoryDiagnosticsSide(localOutcome.value)
+          : memoryDiagnosticsFailureSide(localOutcome.reason, 'Orca local')
+      const remote: MemoryDiagnosticsSide =
+        remoteOutcome.status === 'fulfilled'
+          ? memoryDiagnosticsSide(remoteOutcome.value)
+          : memoryDiagnosticsFailureSide(remoteOutcome.reason, remoteDisplayName)
+      return buildMemoryDiagnosticsResult({
+        local,
+        remote,
+        remoteEnvironment,
+        measuredAtMs
+      })
+    }
+    const localOutcome = await Promise.allSettled([bridge.diagnosticsMemory(null)])
+    const localSide = localOutcome[0]
     const local: MemoryDiagnosticsSide =
-      localOutcome.status === 'fulfilled'
-        ? memoryDiagnosticsSide(localOutcome.value)
-        : memoryDiagnosticsFailureSide(localOutcome.reason, 'Orca local')
-    const xeon: MemoryDiagnosticsSide =
-      xeonOutcome.status === 'fulfilled'
-        ? memoryDiagnosticsSide(xeonOutcome.value)
-        : memoryDiagnosticsFailureSide(xeonOutcome.reason, 'Xeon')
+      localSide.status === 'fulfilled'
+        ? memoryDiagnosticsSide(localSide.value)
+        : memoryDiagnosticsFailureSide(localSide.reason, 'Orca local')
+    const remote: MemoryDiagnosticsSide =
+      memoryDiagnosticsFailureSide(new Error('remote environment not configured'), 'Ambiente remoto')
     return buildMemoryDiagnosticsResult({
       local,
-      xeon,
-      xeonEnvironment,
+      remote,
+      remoteEnvironment,
       measuredAtMs
     })
   })

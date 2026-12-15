@@ -88,7 +88,7 @@ test('cálculos puros protegem sem baseline, elapsed zero e totais inválidos se
   assert.equal(Number.isFinite(computeHostMemory(1024, Number.POSITIVE_INFINITY).memoryUsagePercent), true)
 })
 
-test('parseDiagnosticsMemory extrai campos locais e do Xeon com timestamp em BRT (GMT-3)', () => {
+test('parseDiagnosticsMemory extrai campos locais e do Remote com timestamp em BRT (GMT-3)', () => {
   const collectedAt = Date.UTC(2026, 11, 15, 14, 25, 10)
   const result = {
     app: { memory: 1_948_323_840, privateMemory: 2_264_276_992, cpu: 0.764 },
@@ -131,7 +131,7 @@ test('parseDiagnosticsMemory extrai campos locais e do Xeon com timestamp em BRT
   assert.equal(parseDiagnosticsMemory(null).totalMemoryBytes, null)
 })
 
-test('fallback quando o Xeon falha ou dá timeout mantém o local e devolve motivo curto', () => {
+test('fallback quando o Remote falha ou dá timeout mantém o local e devolve motivo curto', () => {
   const measuredAt = Date.UTC(2026, 11, 15, 14, 25, 10)
   const local = memoryDiagnosticsSide(
     parseDiagnosticsMemory({
@@ -142,28 +142,28 @@ test('fallback quando o Xeon falha ou dá timeout mantém o local e devolve moti
       collectedAt: measuredAt
     })
   )
-  const timeoutSide = memoryDiagnosticsFailureSide(new Error('ETIMEDOUT: timed out'), 'Xeon')
+  const timeoutSide = memoryDiagnosticsFailureSide(new Error('ETIMEDOUT: timed out'), 'Remote')
   assert.equal(local.ok, true)
   assert.equal(local.totalMemoryBytes, 3_904_958_464)
   assert.equal(timeoutSide.ok, false)
-  assert.equal(timeoutSide.error, 'Xeon indisponível (tempo esgotado)')
+  assert.equal(timeoutSide.error, 'Remote indisponível (tempo esgotado)')
   assert.equal(timeoutSide.totalMemoryBytes, null)
   assert.equal(timeoutSide.host, null)
-  assert.equal(memoryDiagnosticsFailureSide({ code: 'ETIMEDOUT' }, 'Xeon').ok, false)
-  assert.match(memoryDiagnosticsFailureSide({ code: 'ETIMEDOUT' }, 'Xeon').error ?? '', /Xeon indisponível/)
+  assert.equal(memoryDiagnosticsFailureSide({ code: 'ETIMEDOUT' }, 'Remote').ok, false)
+  assert.match(memoryDiagnosticsFailureSide({ code: 'ETIMEDOUT' }, 'Remote').error ?? '', /Remote indisponível/)
 
   const result = buildMemoryDiagnosticsResult({
     local,
-    xeon: timeoutSide,
-    xeonEnvironment: 'homelab-backend-tailscale',
+    remote: timeoutSide,
+    remoteEnvironment: 'paired-env',
     measuredAtMs: measuredAt
   })
   assert.equal(result.local.ok, true)
   assert.equal(result.local.totalMemoryBytes, 3_904_958_464)
-  assert.equal(result.xeon.ok, false)
-  assert.match(result.xeon.error ?? '', /Xeon indisponível/)
+  assert.equal(result.remote.ok, false)
+  assert.match(result.remote.error ?? '', /Remote indisponível/)
   assert.equal(result.measuredAtBrt, '11:25:10 BRT')
-  assert.equal(result.xeonEnvironment, 'homelab-backend-tailscale')
+  assert.equal(result.remoteEnvironment, 'paired-env')
 })
 
 test('Windows: CPU do host vem de ticks de os.cpus(), sem os.loadavg()', () => {

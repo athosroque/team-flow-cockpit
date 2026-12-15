@@ -19,7 +19,7 @@ function worker(overrides: Partial<WorkerExecution> & { dispatchId: string }): W
   return {
     taskId: `task-${overrides.dispatchId}`,
     parentBotId: 'bot-1',
-    parentBotName: 'Frontend-3D',
+    parentBotName: 'Frontend Bot',
     parentBotAvatar: { kind: 'fallback', src: null },
     agent: 'opencode',
     agentIconSrc: null,
@@ -53,7 +53,7 @@ function bot(overrides: Partial<BotNode> & { id: string; name: string }): BotNod
 function item(overrides: Partial<TaskFlowItem> & { number: number; title: string }): TaskFlowItem {
   return {
     ownerBotId: 'bot-1',
-    ownerBotName: 'Frontend-3D',
+    ownerBotName: 'Frontend Bot',
     currentStage: 'autor',
     nextStepLabel: 'Worker executando',
     status: 'in-progress',
@@ -100,7 +100,7 @@ test('reason benigno em worker working/waiting não vira falha nem libera crédi
 test('erro da esteira considera só workers vinculados ao item, não o bot dono inteiro', () => {
   const owner = bot({
     id: 'bot-1',
-    name: 'Frontend-3D',
+    name: 'Frontend Bot',
     activeWorkers: [
       worker({ dispatchId: 'ctx_item' }),
       worker({ dispatchId: 'ctx_outro', state: 'failed', attentionKind: 'error' })
@@ -113,15 +113,15 @@ test('erro da esteira considera só workers vinculados ao item, não o bot dono 
 })
 
 test('filtro local/ssh usa o host do item antes do host do bot dono', () => {
-  const sshOwner = bot({ id: 'bot-1', name: 'Frontend-3D', hostKind: 'ssh', hostId: 'runtime:xeon' })
-  const localOwner = bot({ id: 'bot-2', name: 'Repo-Xeon', hostKind: 'local', hostId: 'local' })
+  const sshOwner = bot({ id: 'bot-1', name: 'Frontend Bot', hostKind: 'ssh', hostId: 'runtime:remote' })
+  const localOwner = bot({ id: 'bot-2', name: 'Repo Bot', hostKind: 'local', hostId: 'local' })
   const items = [
     item({
       number: 10,
       title: 'Item remoto',
       ownerBotId: 'bot-1',
       linkedDispatches: ['ctx_remote'],
-      linkedWorkspaceHostId: 'runtime:xeon'
+      linkedWorkspaceHostId: 'runtime:remote'
     }),
     item({
       number: 11,
@@ -147,10 +147,10 @@ test('filtro local/ssh usa o host do item antes do host do bot dono', () => {
 
   const workers = bot({
     id: 'bot-1',
-    name: 'Frontend-3D',
+    name: 'Frontend Bot',
     hostKind: 'local',
     hostId: 'local',
-    activeWorkers: [worker({ dispatchId: 'ctx_ssh', host: 'SSH', hostKind: 'ssh', hostId: 'runtime:xeon' })]
+    activeWorkers: [worker({ dispatchId: 'ctx_ssh', host: 'SSH', hostKind: 'ssh', hostId: 'runtime:remote' })]
   })
   const linkedSsh = item({
     number: 13,
@@ -241,7 +241,7 @@ test('workerReadableTitle prioriza título, depois workspace, branch e dispatch 
       dispatchId: 'ctx_1',
       title: 'Ler avatares remotos',
       workspaceLabel: 'feat/avatares',
-      worktreeBranch: 'athosroque/feat/avatares'
+      worktreeBranch: 'example-org/feat/avatares'
     }),
     'Ler avatares remotos'
   )
@@ -249,7 +249,7 @@ test('workerReadableTitle prioriza título, depois workspace, branch e dispatch 
     workerReadableTitle({
       dispatchId: 'ctx_1',
       workspaceLabel: 'feat/avatares',
-      worktreeBranch: 'athosroque/feat/avatares'
+      worktreeBranch: 'example-org/feat/avatares'
     }),
     'feat/avatares'
   )
@@ -265,9 +265,9 @@ test('workerReadableTitle prioriza título, depois workspace, branch e dispatch 
     workerReadableTitle({
       dispatchId: 'ctx_1',
       workspaceLabel: '',
-      worktreeBranch: 'refs/heads/athosroque/feat-avatares'
+      worktreeBranch: 'refs/heads/example-org/feat-avatares'
     }),
-    'athosroque/feat-avatares'
+    'example-org/feat-avatares'
   )
   assert.equal(
     workerReadableTitle({ dispatchId: 'ctx_1', workspaceLabel: ' ', worktreeBranch: '' }),
@@ -276,7 +276,7 @@ test('workerReadableTitle prioriza título, depois workspace, branch e dispatch 
 })
 
 test('titlesEquivalentForUi tolera alta sobreposição de tokens significativos e mantém títulos distintos', () => {
-  const linked = 'Team Flow Cockpit: ler avatares reais dos bots remotos do Xeon via SSH'
+  const linked = 'Team Flow Cockpit: ler avatares reais dos bots remotos do Remote via SSH'
   const task = 'Team Flow Cockpit: avatares reais de bots remotos via SSH'
   assert.equal(titlesEquivalentForUi(linked, task), true)
   assert.equal(titlesEquivalentForUi(task, linked), true)

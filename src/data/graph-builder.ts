@@ -6,9 +6,9 @@ import {
   agentIconFor,
   fullRoleLabelFor,
   modelLabelFor,
-  modelStatusFor,
-  roleLabelFor
+  modelStatusFor
 } from './bot-fs-reader'
+import { applyOverlayToBotRecord, overlayLookup } from './local-overlay'
 import {
   classifyWorkerAttention,
   engineLabel,
@@ -39,6 +39,7 @@ import type {
   FlowEdge,
   FlowStage,
   FlowSummary,
+  LocalOverlay,
   HostKind,
   ItemTimelineNode,
   RawBotChat,
@@ -291,20 +292,64 @@ function issueLink(item: RawItem): string | undefined {
   return undefined
 }
 
-/** Estágio no fluxo, derivado do assignee, dos links e do título. */
-export function deriveStage(item: RawItem, status: TaskStatus): FlowStage {
-  if (status === 'needs-you') return 'human-gate'
-  const assignee = (item.assignee?.name ?? '').toLowerCase()
-  const owner = (item.owner?.name ?? '').toLowerCase()
-  const title = (item.title ?? '').toLowerCase()
+const FLOW_STAGES = new Set<FlowStage>([
+  'spec',
+  'autor',
+  'review-local',
+  'auditor',
+  'integration',
+  'release',
+  'human-gate'
+])
 
-  if (assignee.includes('auditor-3d')) return 'auditor'
-  if (assignee.includes('repo-xeon')) return 'repo-xeon'
-  if (assignee.includes('team lead-3d') || owner.includes('team lead-3d')) {
-    const releaseHint = /\b(release|deploy|publica|rebuild|smoke|merge)\b/.test(title)
-    return releaseHint && Boolean(prLink(item)) ? 'release' : 'spec'
+/** Normaliza uma chave de estágio do overlay local; valores inválidos são ignorados. */
+export function normalizeFlowStage(value: string | undefined | null): FlowStage | undefined {
+  const clean = (value ?? '').trim().toLowerCase()
+  return FLOW_STAGES.has(clean as FlowStage) ? (clean as FlowStage) : undefined
+}
+
+export interface DeriveStageOptions {
+  /** Mapa opcional `bot/pasta/nome -> estágio` vindo do overlay local. */
+  botStages?: Record<string, string>
+  /** Resolve estágio pelo bot informado no item (assignee/owner). */
+  botStageLookup?: (candidate: { name?: string | null; botId?: string | null }) => FlowStage | undefined
+}
+
+/** Estágio genérico no fluxo: overlay local -> heurísticas por PR/título/link. */
+export function deriveStage(
+  item: RawItem,
+  status: TaskStatus,
+  options: DeriveStageOptions = {}
+): FlowStage {
+  if (status === 'needs-you') return 'human-gate'
+  const assignee = item.assignee ?? {}
+  const owner = item.owner ?? {}
+  const overrideCandidates: Array<{ name?: string | null; botId?: string | null }> = [
+    { name: assignee.name, botId: assignee.botId },
+    { name: owner.name, botId: owner.botId }
+  ]
+  for (const candidate of overrideCandidates) {
+    const direct = normalizeFlowStage(
+      overlayLookup(options.botStages, [candidate.name, candidate.botId])
+    )
+    if (direct) return direct
+    const resolved = options.botStageLookup?.(candidate)
+    if (resolved) return resolved
   }
-  if (prLink(item)) return 'auditor'
+
+  const title = (item.title ?? '').toLowerCase()
+  const doneMeans = (item.doneMeans ?? '').toLowerCase()
+  const text = `${title} ${doneMeans}`
+  const hasPr = Boolean(prLink(item))
+  if (/\b(release|deploy|publica[cç][aã]o|publicar|rebuild|smoke|lideran[cç]a|leadership)\b/.test(text) && hasPr) {
+    return 'release'
+  }
+  if (/\b(merge|integr(?:a[cç][aã]o|ar|ate)|rebase|sync)\b/.test(text)) {
+    return 'integration'
+  }
+  if (hasPr) return 'auditor'
+  if (/\b(revis[aã]o|review|auditoria|auditar|audit\w*|veredito)\b/.test(title)) return 'auditor'
+  if (/\b(spec|plano|design|proposta)\b/.test(title)) return 'spec'
   return 'autor'
 }
 
@@ -330,7 +375,7 @@ const STAGE_BASE: Record<FlowStage, number> = {
   autor: 35,
   'review-local': 50,
   auditor: 65,
-  'repo-xeon': 80,
+  integration: 80,
   release: 92,
   'human-gate': 60
 }
@@ -380,8 +425,8 @@ export function deriveNextStep(
     case 'needs-you': {
       const question = extractQuestionText(item.question)
       return question
-        ? `Aguardando decisão do Athos: ${short(question, maxLength)}`
-        : 'Aguardando decisão do Athos'
+        ? `Aguardando sua decisão: ${short(question, maxLength)}`
+        : 'Aguardando sua decisão'
     }
     case 'waiting': {
       const waitText = cleanText(item.wait?.text)
@@ -408,7 +453,7 @@ export function deriveNextStep(
           return /^aguardando\b/i.test(wait) ? wait : `Aguardando ${wait}`
         }
         const question = extractQuestionText(item.question)
-        if (question) return `Aguardando decisão do Athos: ${short(question, maxLength)}`
+        if (question) return `Aguardando sua decisão: ${short(question, maxLength)}`
         if (itemHasPrReference(item)) return `${workerWithTool} · abrir PR / aguardar CI`
         const owner = (context?.ownerBotName ?? '').trim()
         if (owner) return `${workerWithTool} · aguardando revisão do ${owner}`
@@ -432,8 +477,17 @@ function currentToolForDispatch(input: BuildInput, dispatchId?: string): string 
   return tool ? short(tool, 40) : undefined
 }
 
-const ATHOS_REQUEST_PATTERN =
-  /\b(?:pedido|solicitad[oa]|solicita[cç][aã]o|requisi[cç][aã]o|request)\s+(?:(?:feito|enviado)\s+)?(?:pelo\s+|pela\s+|do\s+|da\s+|de\s+|por\s+)?athos\b|\bathos\s+(?:pediu|solicitou|requested)\b/i
+const REQUEST_PATTERN_SOURCE =
+  '(?:pedido|solicitad[oa]|solicita[cç][aã]o|requisi[cç][aã]o|request)\\s+(?:(?:feito|enviado)\\s+)?(?:pelo\\s+|pela\\s+|do\\s+|da\\s+|de\\s+|por\\s+)?'
+const DIRECT_REQUEST_PATTERN = /\bpedido\s+direto\b|\brequest\s+direct\b/i
+
+function ownerRequestPattern(ownerName: string): RegExp {
+  const escaped = escapeRegExp(ownerName)
+  return new RegExp(
+    `\\b${REQUEST_PATTERN_SOURCE}${escaped}\\b|\\b${escaped}\\s+(?:pediu|solicitou|requested)\\b`,
+    'i'
+  )
+}
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -543,6 +597,7 @@ function captureViaName(source: string): string | undefined {
 
 export interface ItemOrigin {
   requester?: string
+  direct?: boolean
   via?: string
   label?: string
 }
@@ -551,7 +606,8 @@ export interface ItemOrigin {
 export function deriveItemOrigin(
   raw: RawItem,
   ownerBotName: string,
-  knownBotNames: readonly string[] = []
+  knownBotNames: readonly string[] = [],
+  options: { ownerName?: string } = {}
 ): ItemOrigin {
   const handoffText = (raw.links ?? [])
     .filter(
@@ -569,7 +625,12 @@ export function deriveItemOrigin(
   const combinedText = sources.join(' ')
   const names = [...new Set([...knownBotNames, ownerBotName].map((name) => name.trim()).filter(Boolean))]
 
-  const requester = ATHOS_REQUEST_PATTERN.test(combinedText) ? 'Athos' : undefined
+  const configuredOwner = options.ownerName?.trim()
+  const requester =
+    configuredOwner && ownerRequestPattern(configuredOwner).test(combinedText)
+      ? configuredOwner
+      : undefined
+  const direct = !requester && DIRECT_REQUEST_PATTERN.test(combinedText)
   let via: string | undefined
   for (const source of sources) {
     const matched =
@@ -589,20 +650,25 @@ export function deriveItemOrigin(
     }
   }
   if (!via && handoffText) via = firstKnownName(handoffText, names)
-  if (!via && !requester && ownerBotName.trim()) via = ownerBotName.trim()
+  if (!via && !requester && !direct && ownerBotName.trim()) via = ownerBotName.trim()
 
   const cleanRequester = requester?.trim() || undefined
   const cleanVia = via?.trim() || undefined
   const label =
     cleanRequester && cleanVia
-      ? `Pedido do ${cleanRequester} via ${cleanVia}`
+      ? `Pedido de ${cleanRequester} via ${cleanVia}`
       : cleanRequester
-        ? `Pedido do ${cleanRequester}`
-        : cleanVia
-          ? `Via ${cleanVia}`
-          : undefined
+        ? `Pedido de ${cleanRequester}`
+        : direct && cleanVia
+          ? `Pedido direto via ${cleanVia}`
+          : direct
+            ? 'Pedido direto'
+            : cleanVia
+              ? `Via ${cleanVia}`
+              : undefined
   return {
     ...(cleanRequester ? { requester: cleanRequester } : {}),
+    ...(direct ? { direct: true } : {}),
     ...(cleanVia ? { via: cleanVia } : {}),
     ...(label ? { label } : {})
   }
@@ -744,7 +810,7 @@ export interface HostDisplay {
 /**
  * Resolve o rótulo genérico `Local` / `SSH` a partir dos campos crus do CLI.
  * `Local` = runtime onde o Orca Desktop roda; `SSH` = host remoto pareado.
- * O nome real do ambiente (ex.: `homelab-backend-tailscale`) fica em `hostDetail`.
+ * O nome real do ambiente (ex.: `paired-workstation`) fica em `hostDetail`.
  */
 export function resolveHostDisplay(raw: {
   host?: string | null
@@ -762,10 +828,10 @@ export function resolveHostDisplay(raw: {
     labelValue === 'local'
       ? 'local'
       : labelValue === 'ssh' ||
-          labelValue === 'xeon' ||
-          labelValue === 'notebook' ||
+          idValue.startsWith('runtime:') ||
+          idValue.startsWith('ssh:') ||
           (idValue !== '' && idValue !== 'local') ||
-          (hostValue !== '' && hostValue !== 'local' && hostValue !== 'xeon')
+          (hostValue !== '' && hostValue !== 'local' && hostValue !== 'ssh')
         ? 'ssh'
         : 'local'
   const candidates = [
@@ -1309,7 +1375,7 @@ function composeBotNode(
     id: record.id,
     folder: record.folder,
     name: record.name,
-    roleLabel: roleLabelFor(record.folder, meta?.specialty),
+    roleLabel: fullRole.length <= 120 ? fullRole : `${fullRole.slice(0, 119)}…`,
     fullRoleLabel: fullRole,
     agent: agentEngine(record.agent),
     modelLabel: modelLabelFor(record.agent),
@@ -1329,19 +1395,17 @@ function composeBotNode(
   }
 }
 
-function botIdByFolder(bots: BotNode[], folder: string): string | undefined {
-  return bots.find((bot) => bot.folder === folder)?.id
-}
-
 function buildEdges(bots: BotNode[], items: TaskFlowItem[], workers: WorkerExecution[]): FlowEdge[] {
   const edges = new Map<string, FlowEdge>()
   const add = (edge: FlowEdge) => {
     if (edge.fromBotId === edge.toBotId) return
     edges.set(edge.id, edge)
   }
-  const auditor = botIdByFolder(bots, 'qa-fabrica3d')
-  const repo = botIdByFolder(bots, 'repo-xeon')
-  const release = botIdByFolder(bots, 'fabrica3d')
+  const botByName = (name: string | undefined): BotNode | undefined => {
+    const clean = (name ?? '').trim().toLowerCase()
+    if (!clean) return undefined
+    return bots.find((bot) => bot.name.trim().toLowerCase() === clean)
+  }
   const ownerByDispatch = new Map<string, string>()
   for (const item of items) {
     for (const dispatch of item.linkedDispatches) ownerByDispatch.set(dispatch, item.ownerBotId)
@@ -1363,39 +1427,22 @@ function buildEdges(bots: BotNode[], items: TaskFlowItem[], workers: WorkerExecu
   for (const item of items) {
     if (item.status === 'done' || item.status === 'planned') continue
     const active = item.status === 'in-progress' || item.status === 'reviewing' || item.status === 'needs-you'
-    if (item.currentStage === 'auditor' && auditor) {
-      add({
-        id: `review:${item.number}`,
-        fromBotId: item.ownerBotId,
-        toBotId: auditor,
-        itemNumber: item.number,
-        kind: 'return-review',
-        active,
-        label: 'Envelope 6 Blocos @ head_sha'
-      })
-    }
-    if ((item.currentStage === 'repo-xeon' || item.currentStage === 'release') && auditor && repo) {
-      add({
-        id: `merge:${item.number}`,
-        fromBotId: auditor,
-        toBotId: repo,
-        itemNumber: item.number,
-        kind: 'handoff',
-        active: item.status === 'in-progress' || item.status === 'waiting',
-        label: 'APROVADO (head_sha) → merge --no-ff'
-      })
-    }
-    if (item.currentStage === 'release' && repo && release) {
-      add({
-        id: `release:${item.number}`,
-        fromBotId: repo,
-        toBotId: release,
-        itemNumber: item.number,
-        kind: 'release-trigger',
-        active: item.status === 'in-progress',
-        label: 'rebuild + smoke pós-deploy'
-      })
-    }
+    const assignee = botByName(item.assigneeBotName)
+    if (!assignee || assignee.id === item.ownerBotId) continue
+    const kind = item.currentStage === 'auditor'
+      ? 'return-review'
+      : item.currentStage === 'release'
+        ? 'release-trigger'
+        : 'handoff'
+    add({
+      id: `stage:${item.number}:${item.currentStage}`,
+      fromBotId: item.ownerBotId,
+      toBotId: assignee.id,
+      itemNumber: item.number,
+      kind,
+      active,
+      label: stageLongLabel(item.currentStage)
+    })
   }
 
   return [...edges.values()]
@@ -1503,6 +1550,7 @@ export interface TimelineBuildInput {
   workers: readonly RawWorker[]
   worktrees: readonly RawWorktree[]
   workerShows: Record<string, WorkerShowInfo>
+  stageLabels?: Record<string, string>
 }
 
 export interface ItemTimeline {
@@ -1671,7 +1719,7 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
     })
   } else if (
     input.stage === 'auditor' ||
-    input.stage === 'repo-xeon' ||
+    input.stage === 'integration' ||
     input.stage === 'release' ||
     input.stage === 'human-gate'
   ) {
@@ -1679,7 +1727,7 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       id: `stage:${input.item.number}`,
       kind: 'stage',
       order: order++,
-      title: stageLongLabel(input.stage),
+      title: stageLongLabel(input.stage, input.stageLabels),
       subtitle: input.nextStepLabel,
       badge: stageShortLabel(input.stage),
       tone: 'stage',
@@ -1838,17 +1886,22 @@ export function buildSessionBotMap(
 
 /** Monta o snapshot completo. Determinístico para a mesma entrada. */
 export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
+  const overlay: LocalOverlay | undefined = input.localOverlay
+  const bots = input.bots.map((record) => applyOverlayToBotRecord(record, overlay))
+  const effectiveOwnerName = input.ownerName?.trim() || overlay?.ownerName?.trim() || ''
+  const effectiveRemoteLabel = input.remoteLabel?.trim() || overlay?.remoteLabel?.trim() || ''
+  const stageLabels = overlay?.stageLabels
   const botMetaById = new Map(input.botMeta.map((meta) => [meta.id, meta]))
   const botByFolder: Record<string, BotFsRecord> = {}
-  for (const record of input.bots) botByFolder[record.folder] = record
+  for (const record of bots) botByFolder[record.folder] = record
 
   const activeDispatches = new Set(
     input.workers.filter(isActiveWorker).map((worker) => worker.dispatchId)
   )
-  const botNameById = new Map(input.bots.map((record) => [record.id, record.name]))
+  const botNameById = new Map(bots.map((record) => [record.id, record.name]))
   const knownBotNames = [
     ...new Set(
-      [...input.bots.map((record) => record.name), ...input.botMeta.map((meta) => meta.name)]
+      [...bots.map((record) => record.name), ...input.botMeta.map((meta) => meta.name)]
         .map((name) => name.trim())
         .filter(Boolean)
     )
@@ -1857,7 +1910,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
   const itemByNumber = new Map<number, TaskFlowItem>()
   const itemsByBotId = new Map<string, TaskFlowItem[]>()
 
-  for (const record of input.bots) {
+  for (const record of bots) {
     const ownerEngine = agentEngine(record.agent)
     const context: ItemContext = {
       now: input.now,
@@ -1888,7 +1941,26 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
       }
       const ownerBotId = raw.owner?.botId ?? record.id
       const ownerBotName = raw.owner?.name ?? botNameById.get(ownerBotId) ?? record.name
-      const stage = deriveStage(raw, status)
+      const stage = deriveStage(raw, status, {
+        botStages: overlay?.botStages,
+        botStageLookup: (candidate) => {
+          const byOverlay = normalizeFlowStage(
+            overlayLookup(overlay?.botStages, [candidate.name, candidate.botId])
+          )
+          if (byOverlay) return byOverlay
+          const rec = bots.find(
+            (candidateRecord) =>
+              (candidate.botId && candidateRecord.id === candidate.botId) ||
+              (candidate.name &&
+                candidateRecord.name.trim().toLowerCase() === candidate.name.trim().toLowerCase())
+          )
+          return rec
+            ? normalizeFlowStage(
+                overlayLookup(overlay?.botStages, [rec.folder, rec.id, rec.name])
+              )
+            : undefined
+        }
+      })
       const dispatches = (raw.links ?? [])
         .filter((link) => link.kind === 'dispatch' && link.ref)
         .map((link) => link.ref as string)
@@ -1904,7 +1976,9 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         assigneeName && assigneeName.toLowerCase() !== ownerBotName.toLowerCase()
           ? assigneeName
           : undefined
-      const origin = deriveItemOrigin(raw, ownerBotName, knownBotNames)
+      const origin = deriveItemOrigin(raw, ownerBotName, knownBotNames, {
+        ownerName: effectiveOwnerName
+      })
       const chatInfo = raw.chat?.id
         ? botChats.find((chat) => chat.id === raw.chat?.id)
         : undefined
@@ -1950,6 +2024,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         ...(assigneeBotName ? { assigneeBotName } : {}),
         ...(origin.label ? { originLabel: origin.label } : {}),
         ...(origin.requester ? { originRequester: origin.requester } : {}),
+        ...(origin.direct ? { originDirect: true } : {}),
         ...(origin.via ? { originVia: origin.via } : {}),
         linkedDispatches: dispatches,
         ...(raw.chat?.id != null
@@ -1972,7 +2047,8 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         ownerEngine,
         workers: input.workers,
         worktrees: input.worktrees,
-        workerShows: input.workerShows
+        workerShows: input.workerShows,
+        stageLabels
       })
       if (timeline.nodes.length > 0) item.timelineNodes = timeline.nodes
       if (timeline.linkedWorkspaceId) item.linkedWorkspaceId = timeline.linkedWorkspaceId
@@ -1993,7 +2069,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
 
   const items = [...itemByNumber.values()]
 
-  const botNodes: BotNode[] = input.bots.map((record) => {
+  const botNodes: BotNode[] = bots.map((record) => {
     const meta = botMetaById.get(record.id)
     const botItems = items.filter((item) => item.ownerBotId === record.id)
     return composeBotNode(record, meta, botItems, [])
@@ -2031,6 +2107,9 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
     items: sortItems(items),
     edges: buildEdges(orderedBots, items, allWorkers),
     summary: summarize(items, allWorkers),
-    warnings: []
+    warnings: [],
+    ...(effectiveOwnerName ? { ownerName: effectiveOwnerName } : {}),
+    ...(effectiveRemoteLabel ? { remoteLabel: effectiveRemoteLabel } : {}),
+    ...(stageLabels ? { stageLabels } : {})
   }
 }

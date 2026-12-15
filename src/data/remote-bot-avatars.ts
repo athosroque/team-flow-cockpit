@@ -2,7 +2,6 @@
 // Usa `ssh.exe` explícito no Windows, cache em memória por ambiente com TTL de 120s e
 // cache-busting incremental: metadados em 1 chamada SSH e PNG só para avatares novos/alterados.
 import { execFile } from 'node:child_process'
-import { folderForBot } from './bot-registry'
 import { fullRoleLabelFor, isIgnoredBot, resolveAvatarSource } from './bot-fs-reader'
 import { pngToDataUrl } from './png'
 import type { BotFsRecord } from '../types'
@@ -348,7 +347,7 @@ function buildRemoteRecords(
     const id = entry.id ?? entry.folder
     const name = entry.name ?? entry.folder
     if (isIgnoredBot({ name, id, folder: entry.folder })) continue
-    const canonicalFolder = folderForBot(id, name) ?? entry.folder
+    const canonicalFolder = entry.folder
     const uploadedDataUrl = avatars.get(entry.folder)?.dataUrl ?? null
     const avatar = resolveAvatarSource(
       { avatar: entry.avatar, generatedOverMascot: entry.generatedOverMascot },

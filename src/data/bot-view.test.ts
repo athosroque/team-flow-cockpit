@@ -46,12 +46,12 @@ function worker(overrides: Partial<WorkerExecution> & { dispatchId: string }): W
   return {
     taskId: 'task-1',
     parentBotId: 'bot-1',
-    parentBotName: 'Frontend-3D',
+    parentBotName: 'Frontend Bot',
     parentBotAvatar: { kind: 'fallback', src: null },
     agent: 'opencode',
     agentIconSrc: null,
     modelLabel: 'OpenCode Go',
-    host: 'Xeon',
+    host: 'Remote',
     workspaceLabel: 'feat/test',
     state: 'working',
     startedAtMs: 1_700_000_000_000,
@@ -62,7 +62,7 @@ function worker(overrides: Partial<WorkerExecution> & { dispatchId: string }): W
 function item(overrides: Partial<TaskFlowItem> & { number: number; title: string }): TaskFlowItem {
   return {
     ownerBotId: 'bot-1',
-    ownerBotName: 'Frontend-3D',
+    ownerBotName: 'Frontend Bot',
     currentStage: 'autor',
     nextStepLabel: 'Worker executando',
     status: 'in-progress',
@@ -175,7 +175,7 @@ const itemsFixture: TaskFlowItem[] = [
     ownerBotId: 'b-needs',
     title: 'Decisão',
     status: 'needs-you',
-    nextStepLabel: 'Aguardando decisão do Athos'
+    nextStepLabel: 'Aguardando sua decisão'
   }),
   item({
     number: 4,

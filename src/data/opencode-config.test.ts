@@ -36,10 +36,10 @@ test('parseJsonc remove comentários de linha/bloco respeitando strings com URLs
 })
 
 test('resolveHomeDir e opencodeConfigPaths respeitam HOME/USERPROFILE e o fallback .jsonc -> .json', () => {
-  assert.equal(resolveHomeDir({ HOME: '/home/athos' }, 'C:\\fallback'), '/home/athos')
-  assert.equal(resolveHomeDir({ USERPROFILE: 'C:\\Users\\athos' }, '/fallback'), 'C:\\Users\\athos')
+  assert.equal(resolveHomeDir({ HOME: '/home/user' }, 'C:\\fallback'), '/home/user')
+  assert.equal(resolveHomeDir({ USERPROFILE: 'C:\\Users\\user' }, '/fallback'), 'C:\\Users\\user')
   assert.equal(resolveHomeDir({}, '/fallback'), '/fallback')
-  const paths = opencodeConfigPaths('/home/athos')
+  const paths = opencodeConfigPaths('/home/user')
   assert.equal(path.basename(paths[0]), 'opencode.jsonc')
   assert.equal(path.basename(paths[1]), 'opencode.json')
   assert.equal(paths[0].includes(path.join('.config', 'opencode')), true)
@@ -140,9 +140,9 @@ test('integração: model lido do opencode.jsonc resolve sessão Home e snapshot
   })
   assert.equal(globalModel, 'opencode-go/deepseek-v4.1-flash')
   const bot: BotFsRecord = {
-    folder: 'repo-xeon',
+    folder: 'integration',
     id: 'bot-repo',
-    name: 'Repo-Xeon',
+    name: 'Repo Bot',
     agent: 'opencode',
     avatarRaw: null,
     avatarColor: null,
@@ -163,7 +163,7 @@ test('integração: model lido do opencode.jsonc resolve sessão Home e snapshot
     worktrees: [
       {
         worktreeId: 'wt-home',
-        bot: 'Repo-Xeon',
+        bot: 'Repo Bot',
         hostId: 'local',
         status: 'working',
         agents: [{ state: 'working', agentType: 'opencode' }]
@@ -173,7 +173,7 @@ test('integração: model lido do opencode.jsonc resolve sessão Home e snapshot
     opencodeGlobalModel: globalModel
   })
   const session = snap.bots
-    .find((entry) => entry.name === 'Repo-Xeon')
+    .find((entry) => entry.name === 'Repo Bot')
     ?.activeWorkers.find((worker) => worker.kind === 'session')
   assert.equal(session?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
   assert.equal(session?.modelStatus, 'standard')

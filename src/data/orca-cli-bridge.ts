@@ -1,6 +1,6 @@
 // Ponte com o CLI do Orca: roda `orca ... --json`, com timeout curto, cache por TTL e
 // coalescing (uma chamada em voo por chave). Nada de polling: quem chama decide o TTL.
-// No Windows o alvo é o ambiente pareado (Tailscale) e, opcionalmente, os bots locais.
+// No Windows o alvo pode ser o ambiente pareado (opt-in via settings) e, opcionalmente, os bots locais.
 //
 // No Windows o Node (após o fix do CVE-2024-27980) recusa executar `.cmd`/`.bat` com
 // `shell: false` (EINVAL). Por isso: preferimos `orca.exe`; se só houver `.cmd`, rodamos
@@ -19,13 +19,13 @@ import type {
 } from '../types'
 
 const DEFAULT_TIMEOUT_MS = 8000
-/** Chamadas remotas (Tailscale) ganham margem maior: o túnel oscila e o spawn é lento. */
+/** Chamadas remotas ganham margem maior: a rede pode oscilar e o spawn é lento. */
 const DEFAULT_REMOTE_TIMEOUT_MS = 15000
 const MAX_BUFFER = 8 * 1024 * 1024
-const DEFAULT_TARGET_ENVIRONMENT = 'homelab-backend-tailscale'
+const DEFAULT_TARGET_ENVIRONMENT = ''
 const LOG_THROTTLE_MS = 60_000
 const DIAGNOSTIC_TTL_MS = 5 * 60_000
-/** Teto de execuções simultâneas do CLI (spawns caros via Electron/Tailscale). */
+/** Teto de execuções simultâneas do CLI (spawns caros via Electron). */
 const MAX_CONCURRENT_CLI = 4
 
 /**
@@ -650,7 +650,7 @@ function preferActiveBot(current: BotListEntry, candidate: BotListEntry): boolea
 }
 
 /**
- * No worker-list, um worker `--on notebook` pode aparecer no host remoto como stub coordenador
+ * No worker-list, um worker `--on remote-host` pode aparecer no host remoto como stub coordenador
  * (sem `agent`/`workspace`) e no host local como registro completo. Preferimos o registro local
  * quando ele é do runtime local ou mais rico que o stub remoto.
  */
@@ -683,7 +683,7 @@ export const CLI_CONCURRENCY = MAX_CONCURRENT_CLI
 /**
  * `Promise.all` com um pool: executa no máximo `limit` mappers simultâneos,
  * preservando a ordem dos resultados. Evita ~12 spawns do Orca.exe de uma vez
- * derrubando o túnel Tailscale e apagando a esteira.
+ * derrubando a conexão remota e apagando a esteira.
  */
 export async function mapWithConcurrency<T, R>(
   values: readonly T[],
@@ -1101,7 +1101,7 @@ export class OrcaCliBridge {
 
   /**
    * Como `cached`, mas guarda o último valor válido por chave (`lastValid`) e, se uma
-   * consulta falhar (ex.: túnel Tailscale caiu), devolve esse último snapshot válido em
+   * consulta falhar (ex.: ambiente remoto indisponível), devolve esse último snapshot válido em
    * vez de propagar o erro/zerar a lista. Uma resposta vazia *bem-sucedida* atualiza o
    * valor normalmente (não fica presa no cache antigo).
    */

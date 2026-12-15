@@ -256,7 +256,7 @@ function statusPill(status: string): string {
 }
 
 /** Coluna 1 da esteira: status semântico (Opção A) com o estágio preservado no tooltip. */
-function statusStageBadge(item: TaskFlowItem): string {
+function statusStageBadge(item: TaskFlowItem, stageLabels?: Record<string, string>): string {
   const tone =
     item.status === 'needs-you'
       ? 'needs'
@@ -271,7 +271,7 @@ function statusStageBadge(item: TaskFlowItem): string {
               : item.status === 'done'
                 ? 'done'
                 : 'idle'
-  const title = `Status: ${taskStatusLabel(item.status)} · Estágio: ${stageLongLabel(item.currentStage)}`
+  const title = `Status: ${taskStatusLabel(item.status)} · Estágio: ${stageLongLabel(item.currentStage, stageLabels)}`
   return `<span class="stage-badge sb-${tone}" title="${esc(title)}">${esc(taskStatusPillLabel(item.status))}</span>`
 }
 
@@ -401,7 +401,7 @@ function systemMetricsTitle(snap: TelemetrySnapshot): string {
   if (!metrics) return 'Sistema — aguardando primeira leitura'
   const { host, worker, atMs } = metrics
   return [
-    `Host Windows: RAM ${formatSystemBytes(host.usedMemBytes)} / ${formatSystemBytes(host.totalMemBytes)} (${formatSystemPercent(host.memoryUsagePercent)})`,
+    `Host local: RAM ${formatSystemBytes(host.usedMemBytes)} / ${formatSystemBytes(host.totalMemBytes)} (${formatSystemPercent(host.memoryUsagePercent)})`,
     `CPU host: ${formatSystemPercent(host.cpuPercent)} (${host.cpuCount} núcleos)`,
     `Worker Orca: RSS ${formatSystemBytes(worker.rssBytes)} · CPU ${formatSystemPercent(worker.cpuPercent)}`,
     `Leitura: ${formatBrasiliaClock(atMs)}`
@@ -420,7 +420,7 @@ function sysChip(snap: TelemetrySnapshot): string {
   return `<button class="fbtn sys-chip${sysPopoverOpen ? ' is-open' : ''}${toneClass}" data-toggle-sys="1" aria-expanded="${sysPopoverOpen ? 'true' : 'false'}" aria-controls="tac-sys-popover" title="${esc(systemMetricsTitle(snap))}"><span class="sys-chip-full">${esc(full)}</span><span class="sys-chip-short">${esc(compact)}</span></button>`
 }
 
-function sysMeasureResultHtml(): string {
+function sysMeasureResultHtml(snap: TelemetrySnapshot): string {
   if (!sysMeasureResult) return ''
   const result = sysMeasureResult
   const now = relativeNow()
@@ -430,26 +430,30 @@ function sysMeasureResultHtml(): string {
   const localValue = result.local.ok
     ? `RAM ${formatSystemBytes(result.local.totalMemoryBytes)} · CPU ${formatCpuPercent(result.local.totalCpu)}`
     : result.local.error ?? 'Orca local indisponível'
-  const xeonHost = result.xeon.host
-  const xeonTone = memorySeverityClass(xeonHost?.memoryUsagePercent)
-  const xeonPct =
-    xeonHost && xeonHost.totalMemoryBytes != null
-      ? `<span class="sys-pct${xeonTone ? ` ${xeonTone}` : ''}">${esc(formatSystemPercent(xeonHost.memoryUsagePercent))}</span>`
+  const remoteHost = result.remote.host
+  const remoteTone = memorySeverityClass(remoteHost?.memoryUsagePercent)
+  const remotePct =
+    remoteHost && remoteHost.totalMemoryBytes != null
+      ? `<span class="sys-pct${remoteTone ? ` ${remoteTone}` : ''}">${esc(formatSystemPercent(remoteHost.memoryUsagePercent))}</span>`
       : ''
-  const xeonRam =
-    xeonHost && xeonHost.totalMemoryBytes != null
-      ? `${esc(formatSystemBytes(xeonHost.usedMemoryBytes))} / ${esc(formatSystemBytes(xeonHost.totalMemoryBytes))} (${xeonPct})`
-      : esc(formatSystemBytes(result.xeon.totalMemoryBytes))
-  const xeonValue = result.xeon.ok
-    ? `RAM ${xeonRam} · load 1m ${esc(formatLoadAverage(xeonHost?.loadAverage1m))}`
-    : esc(result.xeon.error ?? 'Xeon indisponível')
+  const remoteRam =
+    remoteHost && remoteHost.totalMemoryBytes != null
+      ? `${esc(formatSystemBytes(remoteHost.usedMemoryBytes))} / ${esc(formatSystemBytes(remoteHost.totalMemoryBytes))} (${remotePct})`
+      : esc(formatSystemBytes(result.remote.totalMemoryBytes))
+  const remoteName = snap.remoteLabel?.trim() || result.remoteEnvironment || 'Remoto'
+  const remoteValue = result.remote.ok
+    ? `RAM ${remoteRam} · load 1m ${esc(formatLoadAverage(remoteHost?.loadAverage1m))}`
+    : esc(result.remote.error ?? `${remoteName} indisponível`)
+  const remoteRow = result.remoteEnvironment
+    ? `<div class="sys-meter sys-result-line${result.remote.ok ? '' : ' is-offline'}" data-sys-remote="1"><span class="sys-meter-label">${esc(remoteName)}</span><span class="sys-meter-value">${remoteValue}</span></div>`
+    : ''
   return `<div class="sys-result" data-sys-result="1">
       <div class="sys-result-head">
         <span class="sys-result-title">Medição sob demanda</span>
         <span class="sys-result-when" data-sys-measure-at="${result.measuredAtMs}" data-sys-measure-brt="${esc(result.measuredAtBrt)}" title="${esc(measuredTitle)}"><span data-relative-at="${result.measuredAtMs}" data-relative-kind="measure">${esc(measuredAgo)}</span> <span class="sys-result-at">(${esc(measuredClock)})</span></span>
       </div>
       <div class="sys-meter sys-result-line${result.local.ok ? '' : ' is-offline'}" data-sys-local="1"><span class="sys-meter-label">Orca local</span><span class="sys-meter-value">${esc(localValue)}</span></div>
-      <div class="sys-meter sys-result-line${result.xeon.ok ? '' : ' is-offline'}" data-sys-xeon="1"><span class="sys-meter-label">Xeon</span><span class="sys-meter-value">${xeonValue}</span></div>
+      ${remoteRow}
     </div>`
 }
 
@@ -462,19 +466,28 @@ function sysPopoverHtml(snap: TelemetrySnapshot): string {
   const hostLine = metrics
     ? `RAM ${formatSystemBytes(metrics.host.usedMemBytes)} / ${formatSystemBytes(metrics.host.totalMemBytes)} (${formatSystemPercent(metrics.host.memoryUsagePercent)}) · CPU ${formatSystemPercent(metrics.host.cpuPercent)} (${metrics.host.cpuCount} núcleos)`
     : 'Sem leitura ainda'
+  const remoteName = snap.remoteLabel?.trim() ?? ''
+  const measureLabel = remoteName ? `Medir Orca & ${remoteName}` : 'Medir Orca'
+  const measureHint = sysMeasuring
+    ? remoteName
+      ? `Consultando Orca local e ${remoteName}…`
+      : 'Consultando Orca local…'
+    : remoteName
+      ? 'Sob demanda, fora do polling'
+      : 'Sem ambiente remoto configurado — somente host local'
   return `
     <div class="sys-popover" id="tac-sys-popover" data-sys-popover="1" role="region" aria-label="Sistema: plugin e host">
       <div class="sys-popover-head">
-        <span class="sys-popover-title">Plugin + Host Windows</span>
+        <span class="sys-popover-title">Plugin + Host local</span>
         <span class="sys-popover-at">Última leitura ${esc(lastReading)}</span>
       </div>
       <div class="sys-meter"><span class="sys-meter-label">Plugin</span><span class="sys-meter-value">${esc(pluginLine)}</span></div>
-      <div class="sys-meter"><span class="sys-meter-label">Host Windows</span><span class="sys-meter-value">${esc(hostLine)}</span></div>
+      <div class="sys-meter"><span class="sys-meter-label">Host local</span><span class="sys-meter-value">${esc(hostLine)}</span></div>
       <div class="sys-measure-row">
-        <button class="fbtn sys-measure" data-measure-mem="1" ${sysMeasuring ? 'disabled' : ''}>${sysMeasuring ? 'Medindo…' : 'Medir Orca & Xeon'}</button>
-        <span class="sys-measure-hint">${sysMeasuring ? 'Consultando Orca local e Xeon…' : 'Sob demanda, fora do polling'}</span>
+        <button class="fbtn sys-measure" data-measure-mem="1" ${sysMeasuring ? 'disabled' : ''}>${sysMeasuring ? 'Medindo…' : esc(measureLabel)}</button>
+        <span class="sys-measure-hint">${esc(measureHint)}</span>
       </div>
-      ${sysMeasureResultHtml()}
+      ${sysMeasureResultHtml(snap)}
     </div>`
 }
 
@@ -510,7 +523,7 @@ function topBar(snap: TelemetrySnapshot): string {
           <span class="tac-title">Team Flow</span>
         </div>
         <div class="tac-chips" role="group" aria-label="Resumo do fluxo; clique para filtrar">
-          ${chip('needs', 'needs', snap.summary.needsYou, `${snap.summary.needsYou} Você`, 'Itens que dependem de você')}
+          ${chip('needs', 'needs', snap.summary.needsYou, `${snap.summary.needsYou} Você`, `Itens que dependem de ${ownerDisplayName(snap)}`)}
           ${chip('working', 'work', snap.summary.inProgress, `${snap.summary.inProgress} Ativo`, 'Itens em execução ou revisão')}
           ${chip('waiting', 'wait', snap.summary.waiting, `${snap.summary.waiting} Espera`, 'Itens aguardando externo (PR/CI)')}
           ${chip('local', 'host-local', snap.summary.activeWorkersLocal, `Local ${snap.summary.activeWorkersLocal}`, 'Workers ativos no runtime local (onde o Orca Desktop roda)')}
@@ -554,6 +567,10 @@ function botFilterBanner(snap: TelemetrySnapshot): string {
     </div>`
 }
 
+function ownerDisplayName(snap: TelemetrySnapshot): string {
+  return snap.ownerName?.trim() || 'você'
+}
+
 function humanGate(snap: TelemetrySnapshot): string {
   const needs = snap.items.filter((item) => item.status === 'needs-you')
   if (needs.length === 0) return ''
@@ -580,7 +597,7 @@ function humanGate(snap: TelemetrySnapshot): string {
   return `
     <div class="human-gate">
       <div class="section-head">
-        <div class="section-title" style="color:var(--tf-needs)">● Pendências que dependem do Athos</div>
+        <div class="section-title" style="color:var(--tf-needs)">● Pendências que dependem de ${esc(ownerDisplayName(snap))}</div>
         <span class="pill st-needs">Ação humana</span>
       </div>
       <div class="gate-list">${cards}</div>
@@ -589,7 +606,8 @@ function humanGate(snap: TelemetrySnapshot): string {
 
 function pipelineRow(item: TaskFlowItem, snap: TelemetrySnapshot): string {
   const bot = snap.bots.find((candidate) => candidate.id === item.ownerBotId)
-  const link = prPill(item) || `<span class="pipe-empty-link" title="${esc(stageLongLabel(item.currentStage))}">${esc(stageLongLabel(item.currentStage))}</span>`
+  const stageLabel = stageLongLabel(item.currentStage, snap.stageLabels)
+  const link = prPill(item) || `<span class="pipe-empty-link" title="${esc(stageLabel)}">${esc(stageLabel)}</span>`
   const inlinePr = prPill(item)
   const stateClass =
     item.status === 'needs-you' ? ' needs' : item.status === 'blocked' ? ' blocked' : ''
@@ -597,10 +615,10 @@ function pipelineRow(item: TaskFlowItem, snap: TelemetrySnapshot): string {
   const createdMs = item.createdAtMs ?? item.updatedAtMs
   const age = formatAgeCompact(createdMs, now)
   const band = ageBand(createdMs, now)
-  const ageTitle = `${createdMs ? `Criado em ${formatBrasiliaDateTime(createdMs)}` : 'Data de criação desconhecida'} · Estágio: ${stageLongLabel(item.currentStage)} · ${item.progressPct}%`
+  const ageTitle = `${createdMs ? `Criado em ${formatBrasiliaDateTime(createdMs)}` : 'Data de criação desconhecida'} · Estágio: ${stageLabel} · ${item.progressPct}%`
   return `
     <div class="pipe-row${stateClass}" data-open-item="${item.number}" role="button" tabindex="0" title="${esc(formatUtcTimesToBrasilia(item.fullNextStepLabel ?? item.nextStepLabel, item.updatedAtMs))}">
-      <span class="pipe-stage">${statusStageBadge(item)}</span>
+      <span class="pipe-stage">${statusStageBadge(item, snap.stageLabels)}</span>
       <span class="pipe-item">
         <span class="pipe-num">#${item.number}</span>
         <span class="pipe-title" title="${esc(item.title)}">${esc(item.title)}</span>
@@ -1174,7 +1192,7 @@ function botCardTone(bot: BotNode, attentionKinds: Set<WorkerAttentionKind>): Bo
   return 'idle'
 }
 
-function botCard(bot: BotNode, hasSelectedBot: boolean, allowDrag: boolean): string {
+function botCard(bot: BotNode, hasSelectedBot: boolean, allowDrag: boolean, ownerLabel = 'você'): string {
   const now = relativeNow()
   const isSelected = selectedBotId === bot.id
   const dimmed = hasSelectedBot && !isSelected ? 'dimmed' : ''
@@ -1185,7 +1203,7 @@ function botCard(bot: BotNode, hasSelectedBot: boolean, allowDrag: boolean): str
   const openButton = `<button class="mini-btn bot-home" data-open-bot="${esc(bot.id)}" data-bot-name="${esc(bot.name)}" data-bot-folder="${esc(bot.folder)}" ${session?.chatId ? `data-chat-id="${esc(session.chatId)}"` : ''} ${(bot.hostId ?? session?.hostId) ? `data-host-id="${esc(bot.hostId ?? session?.hostId ?? '')}"` : ''} title="Abrir Home/chat de ${esc(bot.name)}">Home ↗</button>`
   const badges = [
     bot.needsYouCount > 0
-      ? `<span class="pill st-needs" title="Itens que dependem do Athos">${bot.needsYouCount} needs you</span>`
+      ? `<span class="pill st-needs" title="Itens que dependem de ${esc(ownerLabel)}">${bot.needsYouCount} needs you</span>`
       : '',
     attentionKinds.has('permission')
       ? '<span class="pill st-error" title="Worker aguardando permissão no Terminal">🔐 Permissão</span>'
@@ -1248,13 +1266,13 @@ interface LegendChip {
   icon?: 'antigravity' | 'opencode'
 }
 
-function legend(): string {
+function legend(snap: TelemetrySnapshot): string {
   const states: LegendState[] = [
     {
       color: 'var(--tf-needs)',
       label: 'Needs you',
       quick: 'needs',
-      title: 'Itens que dependem de uma decisão do Athos'
+      title: `Itens que dependem de ${ownerDisplayName(snap)}`
     },
     {
       color: 'var(--tf-error)',
@@ -1299,7 +1317,7 @@ function legend(): string {
   ]
   const hosts: LegendChip[] = [
     {
-      color: 'var(--tf-host-xeon)',
+      color: 'var(--tf-host-remote)',
       label: '🖥 Local',
       title: 'Runtime local (onde o Orca Desktop roda)',
       quick: 'local'
@@ -1407,7 +1425,7 @@ function botsSection(snap: TelemetrySnapshot): string {
     ${engineFilter !== 'all' || quickFilter !== 'all' || selectedBotId ? '<button class="mini-btn" data-filter="all">Limpar filtros</button>' : ''}
   </div>`
 
-  const cards = visible.map((bot) => botCard(bot, hasActiveBotSelection, botOrderMode === 'manual')).join('')
+  const cards = visible.map((bot) => botCard(bot, hasActiveBotSelection, botOrderMode === 'manual', ownerDisplayName(snap))).join('')
 
   return `
     <div class="panel-box">
@@ -1439,7 +1457,7 @@ function render(): void {
       ${humanGate(snap)}
       ${pipeline(snap)}
       ${botsSection(snap)}
-      ${legend()}
+      ${legend(snap)}
       ${snap.diagnostics ? `<div class="empty-hint diag" title="${esc(snap.diagnostics)}">${esc(snap.diagnostics)}</div>` : ''}
     </div>`
   bindBotsGridHover()
@@ -1491,11 +1509,8 @@ function descriptionOrigin(item: TaskFlowItem): { requester?: string; via?: stri
 
 function descriptionHeading(item: TaskFlowItem): string {
   const { requester } = descriptionOrigin(item)
-  if (requester) {
-    return requester === 'Athos'
-      ? 'Descrição · Pedido do Athos'
-      : `Descrição · Pedido do ${requester}`
-  }
+  if (requester) return `Descrição · Pedido de ${requester}`
+  if (item.originDirect) return 'Descrição · Pedido direto'
   return 'Descrição'
 }
 
@@ -1531,11 +1546,11 @@ function originBadgeHtml(item: TaskFlowItem): string {
       item.originVia && item.originVia.toLowerCase() !== item.originRequester.toLowerCase()
         ? ` via ${esc(item.originVia)}`
         : ''
-    const requesterLabel =
-      item.originRequester === 'Athos'
-        ? '👤 Pedido do Athos'
-        : `👤 Pedido do ${esc(item.originRequester)}`
-    return `<span class="pill drawer-badge origin" title="Origem: ${esc(item.originLabel ?? `Pedido do ${item.originRequester}`)}">${requesterLabel}${via}</span>`
+    return `<span class="pill drawer-badge origin" title="Origem: ${esc(item.originLabel ?? `Pedido de ${item.originRequester}`)}">👤 Pedido de ${esc(item.originRequester)}${via}</span>`
+  }
+  if (item.originDirect) {
+    const via = item.originVia ? ` via ${esc(item.originVia)}` : ''
+    return `<span class="pill drawer-badge origin" title="Origem: ${esc(item.originLabel ?? 'Pedido direto')}">👤 Pedido direto${via}</span>`
   }
   if (item.originVia) {
     return `<span class="pill drawer-badge origin" title="Origem: Via ${esc(item.originVia)}">↗ Via ${esc(item.originVia)}</span>`
@@ -1872,7 +1887,7 @@ function renderDrawer(): void {
       ${drawerBadges}
       <div class="prop-table" role="table" aria-label="Propriedades do item">
         ${propRow('status', 'Status', `${statusPill(item.status)} <span class="prop-pct">(${item.progressPct}%)</span>`)}
-        ${propRow('stage', 'Estágio', `<span class="pill stage-pill" title="${esc(stageLongLabel(item.currentStage))}">${esc(stageLongLabel(item.currentStage))}</span>`)}
+        ${propRow('stage', 'Estágio', `<span class="pill stage-pill" title="${esc(stageLongLabel(item.currentStage, snapshot.stageLabels))}">${esc(stageLongLabel(item.currentStage, snapshot.stageLabels))}</span>`)}
         ${propRow('owner', 'Dono', ownerValue)}
         ${item.assigneeBotName ? propRow('owner', 'Atribuído a', `<span class="pill st-idle" title="${esc(item.assigneeBotName)}">${esc(item.assigneeBotName)}</span>`) : ''}
         ${propRow('pr', 'Pull Request', prValue)}
@@ -1883,7 +1898,7 @@ function renderDrawer(): void {
       </div>
       ${
         item.question
-          ? `<div class="block" title="${esc(fullQuestionText)}"><span class="k">Pergunta ao Athos</span><span>${esc(fullQuestionText)}</span></div>`
+          ? `<div class="block" title="${esc(fullQuestionText)}"><span class="k">Pergunta para você</span><span>${esc(fullQuestionText)}</span></div>`
           : ''
       }
       ${
@@ -2354,8 +2369,8 @@ function fallbackMeasureResult(error: unknown): MemoryDiagnosticsResult {
     measuredAtMs: atMs,
     measuredAtBrt: formatBrasiliaClock(atMs),
     local: emptyMemorySide(false, reason),
-    xeon: emptyMemorySide(false, 'Xeon indisponível'),
-    xeonEnvironment: ''
+    remote: emptyMemorySide(false, 'Ambiente remoto indisponível'),
+    remoteEnvironment: ''
   }
 }
 

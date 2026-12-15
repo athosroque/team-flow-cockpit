@@ -350,7 +350,7 @@ export function normalizeTitleForComparison(text?: string | null): string {
       }
     }
   }
-  const labelPrefix = /^(?:pedido(?: do athos)?|tarefa|item)(?: \d+)? /
+  const labelPrefix = /^(?:pedido(?: direto)?|tarefa|item)(?: \d+)? /
   while (labelPrefix.test(tokens.join(' '))) {
     tokens = tokens.join(' ').replace(labelPrefix, '').split(' ').filter(Boolean)
   }
@@ -444,9 +444,9 @@ const STAGE_SHORT: Record<FlowStage, string> = {
   spec: '1·AUT',
   autor: '1·AUT',
   'review-local': '1·AUT',
-  auditor: '2·AUD',
-  'repo-xeon': '3·REP',
-  release: '4·REL',
+  auditor: '2·REV',
+  integration: '3·INT',
+  release: '4·LID',
   'human-gate': 'GATE'
 }
 
@@ -456,18 +456,22 @@ export function stageShortLabel(stage: FlowStage): string {
 }
 
 const STAGE_LONG: Record<FlowStage, string> = {
-  spec: '1·Autor',
-  autor: '1·Autor',
-  'review-local': '1·Autor',
-  auditor: '2·Auditor-3D',
-  'repo-xeon': '3·Repo-Xeon',
-  release: '4·Release',
-  'human-gate': 'Human Gate'
+  spec: '1·Autor + Worker',
+  autor: '1·Autor + Worker',
+  'review-local': '1·Autor + Worker',
+  auditor: '2·Revisão',
+  integration: '3·Integração',
+  release: '4·Liderança',
+  'human-gate': 'Decisão humana'
 }
 
-/** Rótulo legível de estágio usado no Drawer. */
-export function stageLongLabel(stage: FlowStage): string {
-  return STAGE_LONG[stage] ?? stage
+/** Rótulo legível de estágio usado no Drawer (com override opcional do overlay local). */
+export function stageLongLabel(
+  stage: FlowStage,
+  labels?: Record<string, string>
+): string {
+  const custom = labels?.[stage]?.trim()
+  return custom || STAGE_LONG[stage] || stage
 }
 
 /** Rótulo semântico pt-BR de status de item. */
@@ -1056,12 +1060,7 @@ export function hostKindOf(
   if (kind === 'ssh') return 'ssh'
   if (kind === 'local') return 'local'
   const value = trimmed(host).toLowerCase()
-  if (
-    value === 'ssh' ||
-    value === 'notebook' ||
-    value.startsWith('runtime:') ||
-    value.startsWith('ssh:')
-  ) {
+  if (value === 'ssh' || value.startsWith('runtime:') || value.startsWith('ssh:')) {
     return 'ssh'
   }
   return 'local'
@@ -1071,7 +1070,7 @@ export function hostKindOf(
 export function hostLabelOf(value?: string | null): 'Local' | 'SSH' {
   const raw = trimmed(value).toLowerCase()
   if (!raw || raw === 'local') return 'Local'
-  if (raw === 'ssh' || raw === 'notebook' || raw.startsWith('runtime:') || raw.startsWith('ssh:')) {
+  if (raw === 'ssh' || raw.startsWith('runtime:') || raw.startsWith('ssh:')) {
     return 'SSH'
   }
   return 'SSH'

@@ -21,7 +21,7 @@ import {
 import { mergeBotRecords, resolveAvatarSource } from './bot-fs-reader'
 import type { BotFsRecord, BotMeta } from '../types'
 
-const TARGET = 'homelab-backend-tailscale'
+const TARGET = 'paired-env'
 
 test('environmentArgs: alvo pareado vira --environment; local/vazio não passa nada', () => {
   assert.deepEqual(environmentArgs(TARGET), ['--environment', TARGET])
@@ -30,7 +30,7 @@ test('environmentArgs: alvo pareado vira --environment; local/vazio não passa n
   assert.deepEqual(environmentArgs(undefined), [])
 })
 
-test('diagnosticsMemory: local sem --environment e Xeon com --environment (nunca --on)', async () => {
+test('diagnosticsMemory: local sem --environment e Remote com --environment (nunca --on)', async () => {
   const calls: string[][] = []
   const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
     calls.push(args)
@@ -53,7 +53,7 @@ test('diagnosticsMemory: local sem --environment e Xeon com --environment (nunca
     execFile: exec,
     targetEnvironment: TARGET
   })
-  const [local, xeon] = await Promise.all([
+  const [local, remote] = await Promise.all([
     bridge.diagnosticsMemory(null),
     bridge.diagnosticsMemory(TARGET)
   ])
@@ -61,7 +61,7 @@ test('diagnosticsMemory: local sem --environment e Xeon com --environment (nunca
   assert.deepEqual(calls[1], ['diagnostics', 'memory', '--environment', TARGET, '--json'])
   assert.equal(calls.some((args) => args.includes('--on')), false)
   assert.equal(local.totalMemoryBytes, 2000)
-  assert.equal(xeon.totalMemoryBytes, 1000)
+  assert.equal(remote.totalMemoryBytes, 1000)
   assert.equal(local.collectedAtBrt, '11:25:10 BRT')
 })
 
@@ -69,12 +69,12 @@ test('os comandos recebem --environment na posição do subcomando', () => {
   const cases: { base: string[]; expected: string[] }[] = [
     { base: ['bot', 'list'], expected: ['bot', 'list', '--environment', TARGET] },
     {
-      base: ['bot', 'chats', '--bot', 'Team lead-3D'],
-      expected: ['bot', 'chats', '--bot', 'Team lead-3D', '--environment', TARGET]
+      base: ['bot', 'chats', '--bot', 'Lead Bot'],
+      expected: ['bot', 'chats', '--bot', 'Lead Bot', '--environment', TARGET]
     },
     {
-      base: ['bot', 'item', 'list', '--bot', 'Team lead-3D'],
-      expected: ['bot', 'item', 'list', '--bot', 'Team lead-3D', '--environment', TARGET]
+      base: ['bot', 'item', 'list', '--bot', 'Lead Bot'],
+      expected: ['bot', 'item', 'list', '--bot', 'Lead Bot', '--environment', TARGET]
     },
     {
       base: ['orchestration', 'worker-list', '--limit', '25'],
@@ -111,17 +111,17 @@ test('botChats usa --environment, respeita cache curto e force', async () => {
     targetEnvironment: TARGET,
     includeLocalBots: false
   })
-  const first = await bridge.botChats('Team lead-3D')
+  const first = await bridge.botChats('Lead Bot')
   assert.equal(first[0].id, 'c1')
-  await bridge.botChats('Team lead-3D')
+  await bridge.botChats('Lead Bot')
   assert.equal(calls.length, 1, 'segunda chamada sem force vem do cache')
-  await bridge.botChats('Team lead-3D', true)
+  await bridge.botChats('Lead Bot', true)
   assert.equal(calls.length, 2, 'force ignora o cache')
   assert.deepEqual(calls[0], [
     'bot',
     'chats',
     '--bot',
-    'Team lead-3D',
+    'Lead Bot',
     '--environment',
     TARGET,
     '--json'
@@ -147,38 +147,36 @@ test('parseCliJson aceita BOM, espaços e ruído em volta do objeto', () => {
   })
 })
 
-test('bots do CLI sem pasta local caem no avatar empacotado e no mapa de mascotes', () => {
+test('bots do CLI sem pasta local caem em mascote determinístico por hash do id', () => {
   const metas: BotMeta[] = [
-    { id: '3e1b14e4-2112-420d-b412-08aaca447e19', name: 'Team lead-3D', agent: 'antigravity' },
-    { id: '450e5fea-e28d-4048-beb4-197ec58c1737', name: 'Repo-Xeon', agent: 'opencode' },
-    { id: '7de75688-fb04-42aa-ae6b-c15702e6cd29', name: 'WebLab-3D', agent: 'opencode' },
-    { id: '0de5d36c-d887-4731-8908-3b4704a4df2d', name: 'Cebraspe', agent: 'opencode' },
-    { id: '9e8593d2-7c5c-40c5-8557-2561274528dc', name: 'Orca-Dev', agent: 'opencode' },
-    { id: '5657ae7c-93d6-49a1-ae29-978f6106acc2', name: 'Currículo', agent: 'opencode' }
+    { id: '00000000-0000-4000-8000-000000000001', name: 'Lead Bot', agent: 'antigravity' },
+    { id: '00000000-0000-4000-8000-000000000009', name: 'Repo Bot', agent: 'opencode' },
+    { id: '00000000-0000-4000-8000-000000000022', name: 'Web Bot', agent: 'opencode' },
+    { id: '00000000-0000-4000-8000-000000000006', name: 'Crawler Bot', agent: 'opencode' },
+    { id: '00000000-0000-4000-8000-000000000023', name: 'Dev Bot', agent: 'opencode' },
+    { id: '00000000-0000-4000-8000-000000000012', name: 'Profile Bot', agent: 'opencode' }
   ]
   const records = mergeBotRecords([], metas)
   const byName = new Map(records.map((record) => [record.name, record]))
 
-  assert.equal(byName.get('Team lead-3D')?.avatar.src, 'assets/bot-avatars/fabrica3d.png')
-  assert.equal(byName.get('Team lead-3D')?.avatar.kind, 'asset')
-  assert.equal(byName.get('Repo-Xeon')?.avatar.src, 'assets/bot-mascots/L2.svg')
-  assert.equal(byName.get('WebLab-3D')?.avatar.src, 'assets/bot-mascots/J1.svg')
-  assert.equal(byName.get('Cebraspe')?.avatar.src, 'assets/bot-mascots/E1.svg')
-  assert.equal(byName.get('Orca-Dev')?.avatar.src, 'assets/bot-mascots/E1.svg')
-  assert.equal(byName.get('Currículo')?.folder, 'curriculo')
+  for (const name of ['Lead Bot', 'Repo Bot', 'Web Bot', 'Crawler Bot', 'Dev Bot']) {
+    assert.equal(byName.get(name)?.avatar.kind, 'asset')
+    assert.match(byName.get(name)?.avatar.src ?? '', /^assets\/bot-mascots\/[A-Z0-9]+\.svg$/)
+  }
+  assert.equal(byName.get('Profile Bot')?.folder, 'profile-bot')
   // Bot novo/remoto sem asset empacotado ganha mascote determinístico, não iniciais no cinza.
-  const curriculo = byName.get('Currículo')
-  assert.equal(curriculo?.avatar.kind, 'asset')
-  assert.match(curriculo?.avatar.src ?? '', /^assets\/bot-mascots\/[A-Z0-9]+\.svg$/)
-  assert.notEqual(curriculo?.avatarColor, '#475569')
+  const profileBot = byName.get('Profile Bot')
+  assert.equal(profileBot?.avatar.kind, 'asset')
+  assert.match(profileBot?.avatar.src ?? '', /^assets\/bot-mascots\/[A-Z0-9]+\.svg$/)
+  assert.notEqual(profileBot?.avatarColor, '#475569')
 })
 
 test('mergeBotRecords: motor vivo do CLI vence o bot.json local antigo', () => {
   const disk: BotFsRecord[] = [
     {
-      folder: 'frontend-3d',
+      folder: 'frontend-bot',
       id: 'bot-fe',
-      name: 'Frontend-3D',
+      name: 'Frontend Bot',
       agent: 'other',
       avatarRaw: null,
       avatarColor: null,
@@ -191,7 +189,7 @@ test('mergeBotRecords: motor vivo do CLI vence o bot.json local antigo', () => {
     }
   ]
   const merged = mergeBotRecords(disk, [
-    { id: 'bot-fe', name: 'Frontend-3D', agent: 'claude' }
+    { id: 'bot-fe', name: 'Frontend Bot', agent: 'claude' }
   ])
   assert.equal(merged.length, 1)
   assert.equal(merged[0].agent, 'claude')
@@ -200,9 +198,9 @@ test('mergeBotRecords: motor vivo do CLI vence o bot.json local antigo', () => {
 test('mergeBotRecords: avatar/cor opcionais do CLI preenchem bot local sem avatar local', () => {
   const disk: BotFsRecord[] = [
     {
-      folder: 'frontend-3d',
+      folder: 'frontend-bot',
       id: 'bot-fe',
-      name: 'Frontend-3D',
+      name: 'Frontend Bot',
       agent: 'opencode',
       avatarRaw: null,
       avatarColor: null,
@@ -215,7 +213,7 @@ test('mergeBotRecords: avatar/cor opcionais do CLI preenchem bot local sem avata
     }
   ]
   const merged = mergeBotRecords(disk, [
-    { id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode', avatar: 'mascot:A1', avatarColor: '#123456' }
+    { id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode', avatar: 'mascot:A1', avatarColor: '#123456' }
   ])
   assert.equal(merged[0].avatar.src, 'assets/bot-mascots/A1.svg')
   assert.equal(merged[0].avatarColor, '#123456')
@@ -232,35 +230,35 @@ test('mergeBotRecords: bot sem pasta local recebe mascote e cor determinísticos
   assert.notEqual(first.avatarColor, '#475569')
 })
 
-test('avatar local (~/.orca/bots) vence o asset empacotado', () => {
+test('avatar local (~/.orca/bots) vence o fallback sem assets privados empacotados', () => {
   const local = resolveAvatarSource(
     { avatar: 'upload:abc' },
     'data:image/png;base64,AAA',
-    'fabrica3d'
+    'studio-bot'
   )
   assert.deepEqual(local, { kind: 'data', src: 'data:image/png;base64,AAA' })
-  const packaged = resolveAvatarSource({}, null, 'fabrica3d')
-  assert.deepEqual(packaged, { kind: 'asset', src: 'assets/bot-avatars/fabrica3d.png' })
+  const fallback = resolveAvatarSource({}, null, 'studio-bot')
+  assert.deepEqual(fallback, { kind: 'fallback', src: null })
 })
 
 test('mergeBotRecords não duplica bot local que já veio do CLI e não sobrescreve o disco', () => {
   const existing = mergeBotRecords([], [
-    { id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' }
+    { id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' }
   ])
   const merged = mergeBotRecords(existing, [
-    { id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' }
+    { id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' }
   ])
   assert.equal(merged.length, 1)
 })
 
 // --- Bug 2: resolução do executável e execução de .cmd no Windows -------------------------
 
-const USER_DIR = path.join('C:\\Users\\athos', '.orca', 'cli', 'bin')
+const USER_DIR = path.join('C:\\Users\\user', '.orca', 'cli', 'bin')
 const USER_EXE = path.join(USER_DIR, 'orca.exe')
 const USER_CMD = path.join(USER_DIR, 'orca.cmd')
-const GUI_EXE = path.join('C:\\Users\\athos\\AppData\\Local', 'Programs', 'Orca', 'orca.exe')
+const GUI_EXE = path.join('C:\\Users\\user\\AppData\\Local', 'Programs', 'Orca', 'orca.exe')
 const BUNDLED_CLI_EXE = path.join(
-  'C:\\Users\\athos\\AppData\\Local',
+  'C:\\Users\\user\\AppData\\Local',
   'Programs',
   'Orca',
   'resources',
@@ -273,7 +271,7 @@ function existsAmong(...present: string[]) {
 }
 
 test('resolveOrcaCommand(win32): prefere .exe da CLI e ignora o binário GUI Programs/Orca/orca.exe', () => {
-  const env = { USERPROFILE: 'C:\\Users\\athos', LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' }
+  const env = { USERPROFILE: 'C:\\Users\\user', LOCALAPPDATA: 'C:\\Users\\user\\AppData\\Local' }
   // `fileSize` injetado: o teste não depende do tamanho real dos arquivos desta máquina.
   const unknownSize = () => null
   assert.equal(
@@ -310,13 +308,13 @@ test('siblingExe acha o .exe irmão e ignora não-scripts', () => {
 
 test('buildCmdCommandLine cita argumentos com espaço', () => {
   assert.equal(
-    buildCmdCommandLine('orca.cmd', ['bot', 'item', 'list', '--bot', 'Team lead-3D', '--json']),
-    'orca.cmd bot item list --bot "Team lead-3D" --json'
+    buildCmdCommandLine('orca.cmd', ['bot', 'item', 'list', '--bot', 'Lead Bot', '--json']),
+    'orca.cmd bot item list --bot "Lead Bot" --json'
   )
 })
 
 test('assertSafeArg aceita nomes reais e rejeita metacaracteres do cmd', () => {
-  for (const value of ['Team lead-3D', 'Currículo', 'homelab-backend-tailscale', 'ctx_abc:1@x/y\\z']) {
+  for (const value of ['Lead Bot', 'Profile Bot', 'paired-env', 'ctx_abc:1@x/y\\z']) {
     assert.equal(assertSafeArg(value, 'teste'), undefined)
   }
   assert.throws(() => assertSafeArg('evil&calc', 'bot'), /inválido/)
@@ -339,12 +337,12 @@ test('bridge(win32) roda .cmd via cmd.exe /d /s /c, sem shell:true', async () =>
     targetEnvironment: 'local',
     includeLocalBots: false
   })
-  const result = await bridge.botItems('Team lead-3D', true)
+  const result = await bridge.botItems('Lead Bot', true)
   assert.deepEqual(result, [])
   assert.equal(calls.length, 1)
   assert.equal(calls[0].file, 'C:\\Windows\\System32\\cmd.exe')
   assert.deepEqual(calls[0].args.slice(0, 3), ['/d', '/s', '/c'])
-  assert.match(calls[0].args[3], /orca\.cmd bot item list --bot "Team lead-3D" --json/)
+  assert.match(calls[0].args[3], /orca\.cmd bot item list --bot "Lead Bot" --json/)
   assert.equal(calls[0].options.shell, false)
   assert.equal(calls[0].options.windowsVerbatimArguments, true)
 })
@@ -364,7 +362,7 @@ test('bridge(win32) prefere o .exe irmão e não usa cmd.exe', async () => {
     targetEnvironment: 'local',
     includeLocalBots: false
   })
-  await bridge.botItems('Frontend-3D', true)
+  await bridge.botItems('Frontend Bot', true)
   assert.equal(calls[0].file, 'C:\\Tools\\orca.exe')
   assert.deepEqual(calls[0].args.slice(-1), ['--json'])
 })
@@ -391,7 +389,7 @@ test('falha EINVAL: loga uma vez (throttle), vira diagnostics e limpa no sucesso
     now: () => 1_000
   })
   bridge.setLogger((line) => logs.push(line))
-  await assert.rejects(bridge.botItems('Frontend-3D', true))
+  await assert.rejects(bridge.botItems('Frontend Bot', true))
   assert.equal(logs.length, 1)
   assert.match(logs[0], /CLI: EINVAL \(orca\.cmd; fallback cmd\.exe\)/)
   assert.match(bridge.diagnostics() ?? '', /EINVAL/)
@@ -433,14 +431,14 @@ function probeFiles(files: Record<string, number>) {
   }
 }
 
-const APP_ROOT = path.join('C:\\Users\\athos\\AppData\\Local', 'Programs', 'Orca')
+const APP_ROOT = path.join('C:\\Users\\user\\AppData\\Local', 'Programs', 'Orca')
 const APP_EXE = path.join(APP_ROOT, 'Orca.exe')
 const APP_CLI = path.join(APP_ROOT, 'resources', 'app.asar.unpacked', 'out', 'cli', 'index.js')
 const BROKEN_EXE = path.join(APP_ROOT, 'resources', 'bin', 'orca.exe')
 const BROKEN_CMD = path.join(APP_ROOT, 'resources', 'bin', 'orca.cmd')
 
 test('resolveOrcaCommand(win32): ignora orca.exe de 0 bytes e orca.cmd com irmão zerado', () => {
-  const env = { USERPROFILE: 'C:\\Users\\athos', LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' }
+  const env = { USERPROFILE: 'C:\\Users\\user', LOCALAPPDATA: 'C:\\Users\\user\\AppData\\Local' }
   const probe = probeFiles({
     [USER_EXE]: 0,
     [USER_CMD]: 665,
@@ -490,7 +488,7 @@ test('bridge(win32): cai no Electron-as-Node quando orca.exe está zerado', asyn
     platform: 'win32',
     command: BROKEN_CMD,
     env: {
-      LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local',
+      LOCALAPPDATA: 'C:\\Users\\user\\AppData\\Local',
       NODE_OPTIONS: '--inspect=9229',
       NODE_REPL_EXTERNAL_MODULE: 'C:\\hook.js'
     },
@@ -500,7 +498,7 @@ test('bridge(win32): cai no Electron-as-Node quando orca.exe está zerado', asyn
     targetEnvironment: 'local',
     includeLocalBots: false
   })
-  await bridge.botItems('Team lead-3D', true)
+  await bridge.botItems('Lead Bot', true)
 
   assert.equal(calls.length, 1, 'orca.cmd nem é tentado quando o irmão está zerado')
   assert.equal(calls[0].file, APP_EXE)
@@ -510,7 +508,7 @@ test('bridge(win32): cai no Electron-as-Node quando orca.exe está zerado', asyn
     'item',
     'list',
     '--bot',
-    'Team lead-3D',
+    'Lead Bot',
     '--json'
   ])
   assert.equal(calls[0].options.shell, false)
@@ -540,7 +538,7 @@ test('exec cai para a próxima invocação após EFTYPE/EACCES e limpa o diagnos
   const bridge = createBridge({
     platform: 'win32',
     command: primary,
-    env: { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' },
+    env: { LOCALAPPDATA: 'C:\\Users\\user\\AppData\\Local' },
     exists: probe.exists,
     fileSize: probe.fileSize,
     execFile: exec,
@@ -566,7 +564,7 @@ test('exec só registra noteFailure quando todas as invocações falham', async 
   const bridge = createBridge({
     platform: 'win32',
     command: primary,
-    env: { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' },
+    env: { LOCALAPPDATA: 'C:\\Users\\user\\AppData\\Local' },
     exists: probe.exists,
     fileSize: probe.fileSize,
     execFile: exec,
@@ -583,7 +581,7 @@ test('exec só registra noteFailure quando todas as invocações falham', async 
 // --- ORCA_CLI_COMMAND inválido/zerado, nomes curtos e fallback de loader CJS ---------------
 
 test('resolveOrcaCommand(win32): ORCA_CLI_COMMAND com .exe de 0 bytes é rejeitado', () => {
-  const env = { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local', ORCA_CLI_COMMAND: BROKEN_EXE }
+  const env = { LOCALAPPDATA: 'C:\\Users\\user\\AppData\\Local', ORCA_CLI_COMMAND: BROKEN_EXE }
   const probe = probeFiles({ [BROKEN_EXE]: 0, [BROKEN_CMD]: 665 })
   const resolved = resolveOrcaCommand('win32', env, probe.exists, probe.fileSize)
   assert.notEqual(resolved, BROKEN_EXE, 'o .exe zerado configurado não pode ser aceito')
@@ -604,14 +602,14 @@ test('bridge(win32): ORCA_CLI_COMMAND em resources\\bin\\orca.exe zerado usa a p
   })
   const bridge = createBridge({
     platform: 'win32',
-    env: { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local', ORCA_CLI_COMMAND: BROKEN_EXE },
+    env: { LOCALAPPDATA: 'C:\\Users\\user\\AppData\\Local', ORCA_CLI_COMMAND: BROKEN_EXE },
     exists: probe.exists,
     fileSize: probe.fileSize,
     execFile: exec,
     targetEnvironment: 'local',
     includeLocalBots: false
   })
-  await bridge.botItems('Team lead-3D', true)
+  await bridge.botItems('Lead Bot', true)
   assert.equal(calls.length, 1, 'nenhum .exe/.cmd zerado é tentado')
   assert.equal(calls[0].file, APP_EXE)
   assert.equal(calls[0].args[0], APP_CLI)
@@ -623,7 +621,7 @@ test('resolveOrcaCommand(win32): nome curto só com .exe zerado no PATH é rejei
   const probe = probeFiles({ [exe]: 0 })
   const env = {
     PATH: binDir,
-    LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local',
+    LOCALAPPDATA: 'C:\\Users\\user\\AppData\\Local',
     ORCA_CLI_COMMAND: 'orca.exe'
   }
   const resolved = resolveOrcaCommand('win32', env, probe.exists, probe.fileSize)
@@ -649,14 +647,14 @@ test('bridge(win32): nome curto orca.exe que resolve em 0 bytes não é spawnado
   const bridge = createBridge({
     platform: 'win32',
     command: 'orca.exe',
-    env: { PATH: binDir, LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' },
+    env: { PATH: binDir, LOCALAPPDATA: 'C:\\Users\\user\\AppData\\Local' },
     exists: probe.exists,
     fileSize: probe.fileSize,
     execFile: exec,
     targetEnvironment: 'local',
     includeLocalBots: false
   })
-  await bridge.botItems('Team lead-3D', true)
+  await bridge.botItems('Lead Bot', true)
   assert.equal(calls.length, 1, 'o .exe zerado do PATH não é tentado')
   assert.equal(calls[0].file, APP_EXE)
 })
@@ -697,7 +695,7 @@ test('buildInvocations(win32) nunca gera spawn de .exe zerado nem de .cmd com ir
 })
 
 test('electronCliCandidates(win32) cobre Programs\\Orca, Programs\\orca e o pai de ORCA_CLI_COMMAND', () => {
-  const lowerRoot = path.join('C:\\Users\\athos\\AppData\\Local', 'Programs', 'orca')
+  const lowerRoot = path.join('C:\\Users\\user\\AppData\\Local', 'Programs', 'orca')
   const lowerExe = path.join(lowerRoot, 'Orca.exe')
   const lowerCli = path.join(
     lowerRoot,
@@ -714,7 +712,7 @@ test('electronCliCandidates(win32) cobre Programs\\Orca, Programs\\orca e o pai 
     [lowerCli]: 1
   })
   const candidates = electronCliCandidates(
-    { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' },
+    { LOCALAPPDATA: 'C:\\Users\\user\\AppData\\Local' },
     BROKEN_EXE,
     probe.exists,
     probe.fileSize
@@ -743,7 +741,7 @@ test('exec cai para Electron-as-Node quando o .exe falha com loader CJS (exit 1)
   const bridge = createBridge({
     platform: 'win32',
     command: primary,
-    env: { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' },
+    env: { LOCALAPPDATA: 'C:\\Users\\user\\AppData\\Local' },
     exists: probe.exists,
     fileSize: probe.fileSize,
     execFile: exec,
@@ -770,7 +768,7 @@ test('exec não mascara erro legítimo da CLI (exit 1 sem loader CJS) e não faz
   const bridge = createBridge({
     platform: 'win32',
     command: primary,
-    env: { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' },
+    env: { LOCALAPPDATA: 'C:\\Users\\user\\AppData\\Local' },
     exists: probe.exists,
     fileSize: probe.fileSize,
     execFile: exec,
@@ -804,7 +802,7 @@ test('exec(win32) cai para Electron-as-Node quando há [single-instance] (exit 3
   const bridge = createBridge({
     platform: 'win32',
     command: primary,
-    env: { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' },
+    env: { LOCALAPPDATA: 'C:\\Users\\user\\AppData\\Local' },
     exists: probe.exists,
     fileSize: probe.fileSize,
     execFile: exec,
@@ -835,7 +833,7 @@ test('exec(win32) não mascara erro legítimo com exit 3 sem [single-instance] e
   const bridge = createBridge({
     platform: 'win32',
     command: primary,
-    env: { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' },
+    env: { LOCALAPPDATA: 'C:\\Users\\user\\AppData\\Local' },
     exists: probe.exists,
     fileSize: probe.fileSize,
     execFile: exec,
@@ -848,7 +846,7 @@ test('exec(win32) não mascara erro legítimo com exit 3 sem [single-instance] e
 })
 
 test('bridge(win32) detecta raiz GUI por app.asar.unpacked/icudtl.dat/locales e prioriza Electron-as-Node', async () => {
-  const guiRoot = path.join('C:\\Users\\athos\\AppData\\Local', 'Programs', 'orca')
+  const guiRoot = path.join('C:\\Users\\user\\AppData\\Local', 'Programs', 'orca')
   const guiExe = path.join(guiRoot, 'Orca.exe')
   const guiWrapper = path.join(guiRoot, 'orca.exe')
   const guiCli = path.join(
@@ -876,14 +874,14 @@ test('bridge(win32) detecta raiz GUI por app.asar.unpacked/icudtl.dat/locales e 
   const bridge = createBridge({
     platform: 'win32',
     command: guiWrapper,
-    env: { LOCALAPPDATA: 'C:\\Users\\athos\\AppData\\Local' },
+    env: { LOCALAPPDATA: 'C:\\Users\\user\\AppData\\Local' },
     exists: probe.exists,
     fileSize: probe.fileSize,
     execFile: exec,
     targetEnvironment: 'local',
     includeLocalBots: false
   })
-  await bridge.botItems('Team lead-3D', true)
+  await bridge.botItems('Lead Bot', true)
 
   assert.equal(calls.length, 1, 'o wrapper GUI não é tentado como CLI direto')
   assert.equal(calls[0].file, guiExe, 'usa Orca.exe via Electron-as-Node')
@@ -893,14 +891,14 @@ test('bridge(win32) detecta raiz GUI por app.asar.unpacked/icudtl.dat/locales e 
     'item',
     'list',
     '--bot',
-    'Team lead-3D',
+    'Lead Bot',
     '--json'
   ])
 })
 
 test('bridge(win32) reconhece daemon-host-profiles como raiz GUI e não usa orca.exe direto', async () => {
   const profilesRoot = path.join(
-    'C:\\Users\\athos\\AppData\\Roaming',
+    'C:\\Users\\user\\AppData\\Roaming',
     'orca',
     'daemon-host-profiles',
     'p1'
@@ -943,7 +941,7 @@ test('bridge(win32) reconhece daemon-host-profiles como raiz GUI e não usa orca
     targetEnvironment: 'local',
     includeLocalBots: false
   })
-  await bridge.botItems('Team lead-3D', true)
+  await bridge.botItems('Lead Bot', true)
 
   assert.equal(calls.length, 1)
   assert.equal(calls[0].file, profilesExe)
@@ -1106,7 +1104,7 @@ test('workerList prefere o registro local completo ao stub remoto do mesmo dispa
               dispatchId: 'ctx_dup',
               taskId: 'task-dup',
               state: 'working',
-              host: 'notebook'
+              host: 'remote'
             },
             { dispatchId: 'ctx_remote_only', taskId: 'task-r', state: 'working', host: 'local' }
           ]
@@ -1116,7 +1114,7 @@ test('workerList prefere o registro local completo ao stub remoto do mesmo dispa
               taskId: 'task-dup',
               state: 'working',
               agent: 'opencode',
-              workspace: 'wt-notebook',
+              workspace: 'wt-remote',
               host: 'local',
               terminal: 'term-1',
               coordinatedFrom: 'backend'
@@ -1138,7 +1136,7 @@ test('workerList prefere o registro local completo ao stub remoto do mesmo dispa
   const merged = workers.find((worker) => worker.dispatchId === 'ctx_dup')
   assert.equal(workers.filter((worker) => worker.dispatchId === 'ctx_dup').length, 1)
   assert.equal(merged?.agent, 'opencode')
-  assert.equal(merged?.workspace, 'wt-notebook')
+  assert.equal(merged?.workspace, 'wt-remote')
   assert.equal(merged?.host, 'local')
   assert.equal(bridge.workerScopeFor('ctx_dup'), 'local')
   assert.equal(bridge.workerScopeFor('ctx_remote_only'), 'remote')
@@ -1210,11 +1208,11 @@ test('botItems preserva a esteira em falha transitória e avisa nos diagnostics'
     includeLocalBots: false
   })
 
-  const first = await bridge.botItems('Orca-Dev', true)
+  const first = await bridge.botItems('Dev Bot', true)
   assert.equal(first.length, 1)
 
   failing = true
-  const stale = await bridge.botItems('Orca-Dev', true)
+  const stale = await bridge.botItems('Dev Bot', true)
   assert.equal(stale.length, 1, 'falha transitória não apaga os itens da esteira')
   assert.match(bridge.diagnostics() ?? '', /dados em cache \(degradados\)/)
   assert.match(bridge.diagnostics() ?? '', /CLI: EIO/)
@@ -1233,10 +1231,10 @@ test('resposta vazia bem-sucedida atualiza o cache e não fica presa no stale', 
     includeLocalBots: false
   })
 
-  assert.equal((await bridge.botItems('Orca-Dev', true)).length, 1)
+  assert.equal((await bridge.botItems('Dev Bot', true)).length, 1)
   payload = { items: [] }
   assert.equal(
-    (await bridge.botItems('Orca-Dev', true)).length,
+    (await bridge.botItems('Dev Bot', true)).length,
     0,
     'lista vazia legítima substitui o último snapshot válido'
   )
@@ -1259,7 +1257,7 @@ test('workerList e worktreePs preservam workers/worktrees válidos em falha remo
     }
     cb(
       null,
-      JSON.stringify({ ok: true, result: { worktrees: [{ worktreeId: 'wt-1', bot: 'Orca-Dev' }] } })
+      JSON.stringify({ ok: true, result: { worktrees: [{ worktreeId: 'wt-1', bot: 'Dev Bot' }] } })
     )
   }) as unknown as typeof execFile
   const bridge = createBridge({
@@ -1352,7 +1350,7 @@ test('stderr vazio + stdout JSON ok:false registra código e mensagem no diagnos
 test('stderr vazio + stdout texto simples registra a linha útil no diagnostics', async () => {
   const exec = ((_file: string, _args: string[], _options: unknown, cb: Function) => {
     const error = Object.assign(new Error('exit 1'), { code: 1 })
-    cb(error, 'erro: remote_runtime_unavailable: falha no túnel Tailscale', '')
+    cb(error, 'erro: remote_runtime_unavailable: falha no túnel remota', '')
   }) as unknown as typeof execFile
   const bridge = createBridge({
     platform: 'linux',
@@ -1362,7 +1360,7 @@ test('stderr vazio + stdout texto simples registra a linha útil no diagnostics'
     includeLocalBots: false
   })
   await assert.rejects(bridge.workerList(true))
-  assert.match(bridge.diagnostics() ?? '', /falha no túnel Tailscale/)
+  assert.match(bridge.diagnostics() ?? '', /falha no túnel remota/)
 })
 
 // --- Bots zumbis de disco, escopo local explícito e volume de chamadas -------------------
@@ -1387,16 +1385,16 @@ function disco(
 
 test('mergeBotRecords: com bot list válido, bots só do disco (zumbis) não entram', () => {
   const discoRecords = [
-    disco({ name: 'Currículo', folder: 'curriculo', id: 'l1' }),
+    disco({ name: 'Profile Bot', folder: 'profile-bot', id: 'l1' }),
     disco({ name: 'Fantasma', folder: 'fantasma', id: 'z1' }),
     disco({ name: 'Unreviewed agent work', folder: 'unreviewed-agent-work', id: 'u1' })
   ]
-  const metas: BotMeta[] = [{ id: 'l1', name: 'Currículo', agent: 'opencode' }]
+  const metas: BotMeta[] = [{ id: 'l1', name: 'Profile Bot', agent: 'opencode' }]
   const merged = mergeBotRecords(discoRecords, metas, { botListOk: true })
 
   assert.deepEqual(
     merged.map((record) => record.name),
-    ['Currículo'],
+    ['Profile Bot'],
     'só o bot que existe no CLI permanece; zumbis e bot interno são ignorados'
   )
 })
@@ -1404,14 +1402,14 @@ test('mergeBotRecords: com bot list válido, bots só do disco (zumbis) não ent
 test('mergeBotRecords: bot do CLI é enriquecido pelo avatar do disco', () => {
   const discoRecords = [
     disco({
-      name: 'Frontend-3D',
-      folder: 'frontend-3d',
+      name: 'Frontend Bot',
+      folder: 'frontend-bot',
       id: 'bot-fe',
       avatar: { kind: 'data', src: 'data:image/png;base64,AAA' }
     })
   ]
   const merged = mergeBotRecords(discoRecords, [
-    { id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' }
+    { id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' }
   ])
   assert.equal(merged.length, 1)
   assert.deepEqual(merged[0].avatar, { kind: 'data', src: 'data:image/png;base64,AAA' })
@@ -1420,13 +1418,13 @@ test('mergeBotRecords: bot do CLI é enriquecido pelo avatar do disco', () => {
 test('mergeBotRecords: falha total do bot list usa o disco, menos o unreviewed', () => {
   const discoRecords = [
     disco({ name: 'Fantasma', folder: 'fantasma', id: 'z1' }),
-    disco({ name: 'Currículo', folder: 'curriculo', id: 'l1' }),
+    disco({ name: 'Profile Bot', folder: 'profileBot', id: 'l1' }),
     disco({ name: 'Unreviewed agent work', folder: 'unreviewed-agent-work', id: 'u1' })
   ]
   const merged = mergeBotRecords(discoRecords, [], { botListOk: false })
   assert.deepEqual(
     merged.map((record) => record.name),
-    ['Currículo', 'Fantasma'],
+    ['Fantasma', 'Profile Bot'],
     'fallback de disco preserva bots reais e oculta o unreviewed'
   )
 })
@@ -1451,7 +1449,7 @@ test('botScopeFor: escopo explícito local vence o padrão remoto', async () => 
   await bridge.botItems('Fantasma', false, 'local')
   assert.ok(
     !calls[0].includes('--environment'),
-    'bot exclusivamente local nunca consulta o Xeon (sem --environment)'
+    'bot exclusivamente local nunca consulta o Remote (sem --environment)'
   )
 })
 
@@ -1469,13 +1467,13 @@ test('botList lança em falha total (sem último válido) para o worker cair no 
   await assert.rejects(bridge.botList(true), /bot list indisponível/)
 })
 
-test('botList prefere Orca-Dev local ativo sobre homônimo remoto pausado e preserva o escopo local', async () => {
+test('botList prefere Dev Bot local ativo sobre homônimo remoto pausado e preserva o escopo local', async () => {
   const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
     const remote = args.includes('--environment')
     if (args[0] === 'bot' && args[1] === 'list') {
       const bots = remote
-        ? [{ id: 'r-orca', name: 'Orca-Dev', agent: 'opencode', paused: true }]
-        : [{ id: 'l-orca', name: 'Orca-Dev', agent: 'opencode', paused: false }]
+        ? [{ id: 'r-orca', name: 'Dev Bot', agent: 'opencode', paused: true }]
+        : [{ id: 'l-orca', name: 'Dev Bot', agent: 'opencode', paused: false }]
       cb(null, JSON.stringify({ ok: true, result: { bots } }), '')
       return
     }
@@ -1490,12 +1488,12 @@ test('botList prefere Orca-Dev local ativo sobre homônimo remoto pausado e pres
   })
 
   const bots = await bridge.botList(true)
-  const orcaDevs = bots.filter((bot) => bot.name === 'Orca-Dev')
+  const orcaDevs = bots.filter((bot) => bot.name === 'Dev Bot')
   assert.equal(orcaDevs.length, 1)
   assert.equal(orcaDevs[0].id, 'l-orca')
   assert.equal(orcaDevs[0].paused, false)
-  assert.equal(bridge.botScopeFor('Orca-Dev'), 'local')
-  assert.equal(bridge.botScopeFor('Orca-Dev', 'l-orca'), 'local')
+  assert.equal(bridge.botScopeFor('Dev Bot'), 'local')
+  assert.equal(bridge.botScopeFor('Dev Bot', 'l-orca'), 'local')
 })
 
 test('botList com mesmo id em escopos prefere o ativo local ao pausado remoto e atualiza o escopo', async () => {
@@ -1503,8 +1501,8 @@ test('botList com mesmo id em escopos prefere o ativo local ao pausado remoto e 
     const remote = args.includes('--environment')
     if (args[0] === 'bot' && args[1] === 'list') {
       const bots = remote
-        ? [{ id: 'same-id', name: 'Orca-Dev', agent: 'opencode', paused: true }]
-        : [{ id: 'same-id', name: 'Orca-Dev', agent: 'opencode' }]
+        ? [{ id: 'same-id', name: 'Dev Bot', agent: 'opencode', paused: true }]
+        : [{ id: 'same-id', name: 'Dev Bot', agent: 'opencode' }]
       cb(null, JSON.stringify({ ok: true, result: { bots } }), '')
       return
     }
@@ -1521,8 +1519,8 @@ test('botList com mesmo id em escopos prefere o ativo local ao pausado remoto e 
   const bots = await bridge.botList(true)
   assert.equal(bots.length, 1)
   assert.equal(bots[0].paused, undefined)
-  assert.equal(bridge.botScopeFor('Orca-Dev', 'same-id'), 'local')
-  assert.equal(bridge.botScopeFor('Orca-Dev'), 'local')
+  assert.equal(bridge.botScopeFor('Dev Bot', 'same-id'), 'local')
+  assert.equal(bridge.botScopeFor('Dev Bot'), 'local')
 })
 
 test('TTL: itens 60s, bots 120s, worktree/workers 5s (atualização mais rápida)', () => {
@@ -1569,7 +1567,7 @@ function respostaCli(args: string[], seed: SimSeed): unknown {
             name: `Bot ${i + 1}`,
             agent: 'opencode'
           }))
-        : [{ id: 'l1', name: 'Currículo', agent: 'opencode' }]
+        : [{ id: 'l1', name: 'Profile Bot', agent: 'opencode' }]
     }
   }
   if (args[0] === 'bot' && args[1] === 'item') return { items: [] }
@@ -1609,7 +1607,7 @@ interface SimResult {
   minutos: number
   workersAtivos: number
   chamadasTotais: number
-  chamadasXeon: number
+  chamadasRemote: number
   concorrenciaMaxima: number
 }
 
@@ -1638,7 +1636,7 @@ async function simularCiclos(minutos: number, seed: SimSeed): Promise<SimResult>
 
   const bots = [
     ...Array.from({ length: 10 }, (_, i) => ({ name: `Bot ${i + 1}`, scope: 'remote' as const })),
-    { name: 'Currículo', scope: 'local' as const }
+    { name: 'Profile Bot', scope: 'local' as const }
   ]
   const workingBots = bots.slice(0, seed.activeWorkers)
   const dispatchIds = Array.from({ length: seed.activeWorkers }, (_, i) => `d${i + 1}`)
@@ -1666,12 +1664,12 @@ async function simularCiclos(minutos: number, seed: SimSeed): Promise<SimResult>
     minutos,
     workersAtivos: seed.activeWorkers,
     chamadasTotais: calls.length,
-    chamadasXeon: calls.filter((call) => call.remote).length,
+    chamadasRemote: calls.filter((call) => call.remote).length,
     concorrenciaMaxima: maxActive
   }
 }
 
-test('eficiência: chamadas totais e ao Xeon em 1 min e 5 min, ocioso vs 2 workers', async () => {
+test('eficiência: chamadas totais e ao Remote em 1 min e 5 min, ocioso vs 2 workers', async () => {
   const ocioso1 = await simularCiclos(1, { activeWorkers: 0 })
   const ocioso5 = await simularCiclos(5, { activeWorkers: 0 })
   const ativo1 = await simularCiclos(1, { activeWorkers: 2 })
@@ -1682,13 +1680,13 @@ test('eficiência: chamadas totais e ao Xeon em 1 min e 5 min, ocioso vs 2 worke
   )
 
   assert.equal(ocioso1.chamadasTotais, 22, 'ocioso 1 min: 22 chamadas totais')
-  assert.equal(ocioso1.chamadasXeon, 15, 'ocioso 1 min: 15 chamadas ao Xeon')
+  assert.equal(ocioso1.chamadasRemote, 15, 'ocioso 1 min: 15 chamadas ao Remote')
   assert.equal(ocioso5.chamadasTotais, 104, 'ocioso 5 min: 104 chamadas totais')
-  assert.equal(ocioso5.chamadasXeon, 73, 'ocioso 5 min: 73 chamadas ao Xeon')
+  assert.equal(ocioso5.chamadasRemote, 73, 'ocioso 5 min: 73 chamadas ao Remote')
   assert.equal(ativo1.chamadasTotais, 30, '2 workers 1 min: 30 chamadas totais')
-  assert.equal(ativo1.chamadasXeon, 23, '2 workers 1 min: 23 chamadas ao Xeon')
+  assert.equal(ativo1.chamadasRemote, 23, '2 workers 1 min: 23 chamadas ao Remote')
   assert.equal(ativo5.chamadasTotais, 144, '2 workers 5 min: 144 chamadas totais')
-  assert.equal(ativo5.chamadasXeon, 113, '2 workers 5 min: 113 chamadas ao Xeon')
+  assert.equal(ativo5.chamadasRemote, 113, '2 workers 5 min: 113 chamadas ao Remote')
   // Pico no primeiro ciclo: bot list + worker-list + worktree ps (2 escopos cada = 6)
   // mais host list local (1) disparados juntos, antes de itens/chats/worker-show.
   assert.equal(
@@ -1710,31 +1708,31 @@ test('worktreePs mantém worktreeScope remote quando dedupeBy retém registro re
       const worktrees = remote
         ? [
             {
-              worktreeId: 'folder:c1388898-fc73-492c-b206-14bcba4a067b',
-              bot: 'Orca-Dev',
+              worktreeId: 'folder:00000000-0000-4000-8000-000000000014',
+              bot: 'Dev Bot',
               hostId: 'local',
-              displayName: 'Orca-Dev',
+              displayName: 'Dev Bot',
               status: 'working'
             }
           ]
         : [
             {
-              worktreeId: 'folder:c1388898-fc73-492c-b206-14bcba4a067b',
-              bot: 'Orca-Dev',
+              worktreeId: 'folder:00000000-0000-4000-8000-000000000014',
+              bot: 'Dev Bot',
               hostId: 'local',
-              displayName: 'Orca-Dev',
+              displayName: 'Dev Bot',
               status: 'working'
             },
             {
               worktreeId: 'wt-local-only',
-              bot: 'Currículo',
+              bot: 'Profile Bot',
               hostId: 'local',
               status: 'working'
             },
             {
               worktreeId: 'wt-local-com-host-remoto',
-              bot: 'Repo-Xeon',
-              hostId: 'runtime:xeon-1',
+              bot: 'Repo Bot',
+              hostId: 'runtime:remote-1',
               status: 'working'
             }
           ]
@@ -1752,11 +1750,11 @@ test('worktreePs mantém worktreeScope remote quando dedupeBy retém registro re
   })
   const worktrees = await bridge.worktreePs(true)
   assert.equal(
-    worktrees.filter((tree) => tree.worktreeId === 'folder:c1388898-fc73-492c-b206-14bcba4a067b').length,
+    worktrees.filter((tree) => tree.worktreeId === 'folder:00000000-0000-4000-8000-000000000014').length,
     1
   )
   assert.equal(
-    bridge.worktreeScopeFor('folder:c1388898-fc73-492c-b206-14bcba4a067b'),
+    bridge.worktreeScopeFor('folder:00000000-0000-4000-8000-000000000014'),
     'remote',
     'escopo local repetido não pode sobrescrever o registro remote retido por dedupeBy'
   )

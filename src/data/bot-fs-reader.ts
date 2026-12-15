@@ -4,7 +4,21 @@ import { promises as fs } from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { pngToDataUrl } from './png'
-import { folderForBot, mascotFor, normalizeBotKey, packagedAvatarFor } from './bot-registry'
+import {
+  deterministicAccentFor,
+  deterministicMascotFor,
+  mascotAssetFor,
+  mascotAssetForCode,
+  normalizeBotKey,
+  slugifyBotName
+} from './bot-registry'
+
+export {
+  deterministicAccentFor,
+  deterministicMascotFor,
+  normalizeBotKey,
+  sanitizeMascotCode
+} from './bot-registry'
 import type { AvatarSource, BotFsRecord, BotMeta, ModelStatus } from '../types'
 
 const BOTS_ROOT = path.join(os.homedir(), '.orca', 'bots')
@@ -25,32 +39,7 @@ export function isIgnoredBot(entry: { name?: string; id?: string; folder?: strin
   return [entry.name, entry.id, entry.folder].some((value) => isIgnoredBotKey(value))
 }
 
-const MASCOT_MAX_CODE_LENGTH = 8
 const AVATAR_MAX_PX = 64
-
-const MASCOT_FALLBACK = 'E1'
-const KNOWN_MASCOTS = new Set([
-  'A1',
-  'B1',
-  'D1',
-  'E1',
-  'F1',
-  'G1',
-  'H1',
-  'H2',
-  'I1',
-  'J1',
-  'K2',
-  'L2',
-  'M1',
-  'N1',
-  'O1',
-  'P3',
-  'Q1',
-  'R3',
-  'S2',
-  'T1'
-])
 
 /** Arquivo de ícone real do agente a partir do motor/prefixo normalizado. */
 function agentIconFile(agent: string | null | undefined): string | null {
@@ -71,40 +60,11 @@ function agentIconFile(agent: string | null | undefined): string | null {
   return null
 }
 
-/** Registro fixo de papéis por pasta de bot; cai na `specialty` do CLI quando não há entrada. */
-const ROLE_BY_FOLDER: Record<string, string> = {
-  fabrica3d: 'Coordenação · Spec · Release',
-  'qa-fabrica3d': 'Auditoria Read-Only · Veredito SHA',
-  'frontend-3d': 'Next.js 15 · Taktilab UI',
-  'custos-3d': 'Slicer A1 · Blender · Custos Decimal',
-  'homelab-infra': 'Homelab · Docker · Traefik',
-  'pentest-xeon': 'Segurança Ofensiva · Homelab',
-  'repo-xeon': 'Merge --no-ff · Push · Sync GitHub',
-  'weblab-3d': 'Protótipos 3D · Web Lab',
-  cebraspe: 'Crawler · Parser PDF · LLM',
-  'orca-dev': 'Contribuição e suporte do Orca',
-  frontend: 'Frontend · Claude'
-}
-
-const ACCENT_BY_FOLDER: Record<string, string> = {
-  fabrica3d: '#6d28d9',
-  'qa-fabrica3d': '#7c3aed',
-  'frontend-3d': '#0f766e',
-  'custos-3d': '#0284c7',
-  'homelab-infra': '#475569',
-  'pentest-xeon': '#dc2626',
-  'repo-xeon': '#0f766e',
-  'weblab-3d': '#ea580c',
-  cebraspe: '#0891b2',
-  'orca-dev': '#0f766e',
-  frontend: '#db2777'
-}
-
-/** Rótulo do papel: `specialty` viva do CLI vence; a pasta registrada é só fallback. */
-export function fullRoleLabelFor(folder: string, specialty?: string): string {
+/** Rótulo do papel: `specialty` viva do CLI vence; sem ela usa fallback genérico. */
+export function fullRoleLabelFor(_folder: string, specialty?: string): string {
   const live = specialty?.replace(/\s+/g, ' ').trim()
   if (live) return live
-  return ROLE_BY_FOLDER[folder] ?? 'Bot do time'
+  return 'Bot do time'
 }
 
 export function roleLabelFor(folder: string, specialty?: string): string {
@@ -112,8 +72,9 @@ export function roleLabelFor(folder: string, specialty?: string): string {
   return full.length <= 120 ? full : `${full.slice(0, 119)}…`
 }
 
+/** Cor de destaque determinística por pasta/id quando o CLI não informa cor. */
 export function accentForFolder(folder: string): string {
-  return ACCENT_BY_FOLDER[folder] ?? '#475569'
+  return deterministicAccentFor(folder)
 }
 
 export function agentEngine(agent: string | null | undefined): 'antigravity' | 'opencode' | 'other' {
@@ -220,50 +181,6 @@ export function agentIconFor(agent: string | null | undefined): string | null {
   return file ? `assets/agent-icons/${file}` : null
 }
 
-/** Códigos de mascote oficiais em ordem estável (usados no fallback determinístico). */
-const MASCOT_CODES = [...KNOWN_MASCOTS].sort()
-
-/** Paleta de destaque para bots sem cor explícita (fallback determinístico por hash). */
-const ACCENT_PALETTE = [
-  '#6d28d9',
-  '#0f766e',
-  '#0284c7',
-  '#dc2626',
-  '#ea580c',
-  '#db2777',
-  '#0891b2',
-  '#7c3aed',
-  '#16a34a',
-  '#ca8a04'
-]
-
-function hashKey(value: string): number {
-  let hash = 0
-  for (let index = 0; index < value.length; index += 1) {
-    hash = (hash * 31 + value.charCodeAt(index)) >>> 0
-  }
-  return hash
-}
-
-/** Mascote determinístico para o mesmo id/nome (mascotes remotos/novos sem asset). */
-export function deterministicMascotFor(key: string): string {
-  if (MASCOT_CODES.length === 0) return MASCOT_FALLBACK
-  return MASCOT_CODES[hashKey(key) % MASCOT_CODES.length]
-}
-
-/** Cor de destaque determinística para o mesmo id/nome (nunca cinza fixo). */
-export function deterministicAccentFor(key: string): string {
-  return ACCENT_PALETTE[hashKey(key) % ACCENT_PALETTE.length]
-}
-
-function sanitizeMascotCode(value: string): string {
-  const code = value.replace(/^mascot:/i, '').trim().toUpperCase()
-  if (/^[A-Z0-9]{1,8}$/.test(code) && code.length <= MASCOT_MAX_CODE_LENGTH && KNOWN_MASCOTS.has(code)) {
-    return code
-  }
-  return MASCOT_FALLBACK
-}
-
 /**
  * Resolve a imagem do bot seguindo a prioridade do Orca:
  * 1. avatar customizado (`upload:`) com o PNG lido;
@@ -274,25 +191,18 @@ function sanitizeMascotCode(value: string): string {
 export function resolveAvatarSource(
   config: { avatar?: string | null; generatedOverMascot?: string | null },
   uploadedDataUrl: string | null,
-  folder?: string
+  _folder?: string
 ): AvatarSource {
   const raw = config.avatar ?? ''
   if (raw.startsWith('upload:')) {
     if (uploadedDataUrl) return { kind: 'data', src: uploadedDataUrl }
   }
-  const packaged = folder ? packagedAvatarFor(folder) : null
-  if (packaged) return { kind: 'asset', src: packaged }
   const mascot = raw.startsWith('mascot:')
     ? raw
     : config.generatedOverMascot?.startsWith('mascot:')
       ? config.generatedOverMascot
       : null
-  if (mascot) {
-    const code = sanitizeMascotCode(mascot)
-    return { kind: 'asset', src: `assets/bot-mascots/${code}.svg` }
-  }
-  const folderMascot = folder ? mascotFor(folder) : null
-  if (folderMascot) return { kind: 'asset', src: folderMascot }
+  if (mascot) return { kind: 'asset', src: mascotAssetForCode(mascot) }
   return { kind: 'fallback', src: null }
 }
 
@@ -360,14 +270,13 @@ export async function loadBotRecords(botsRoot = BOTS_ROOT): Promise<BotFsRecord[
       const id = typeof config.id === 'string' ? config.id : folder
       const name = typeof config.name === 'string' ? config.name : folder
       if (isIgnoredBot({ name, id, folder })) return
-      const canonicalFolder = folderForBot(id, name) ?? folder
       const avatar = resolveAvatarSource(
         { avatar: avatarRaw, generatedOverMascot: generated },
         uploaded,
-        canonicalFolder
+        folder
       )
       records.push({
-        folder: canonicalFolder,
+        folder,
         id,
         name,
         agent: typeof config.agent === 'string' ? config.agent : 'other',
@@ -387,24 +296,20 @@ export async function loadBotRecords(botsRoot = BOTS_ROOT): Promise<BotFsRecord[
 }
 
 function recordFromMeta(meta: BotMeta): BotFsRecord {
-  const known = folderForBot(meta.id, meta.name)
-  const slug = normalizeBotKey(meta.name).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
-  const folder = known ?? (slug || 'bot')
-  const name = meta.name || known || folder
+  const folder = slugifyBotName(meta.name) || 'bot'
+  const name = meta.name || folder
   const avatarRaw = meta.avatar?.trim() ? meta.avatar.trim() : null
   const hashKeyValue = (meta.id || meta.name || folder).trim().toLowerCase()
-  let avatar = resolveAvatarSource({ avatar: avatarRaw }, null, known ?? undefined)
-  // Bot remoto/novo sem pasta local e sem asset empacotado: mascote determinístico,
-  // nunca iniciais no cinza fixo.
+  let avatar = resolveAvatarSource({ avatar: avatarRaw }, null)
+  // Bot sem pasta local: mascote determinístico por hash estável de id/nome.
   if (avatar.kind === 'fallback') {
     avatar = {
       kind: 'asset',
-      src: `assets/bot-mascots/${deterministicMascotFor(hashKeyValue)}.svg`
+      src: mascotAssetFor(hashKeyValue)
     }
   }
-  const knownAccent = known ? ACCENT_BY_FOLDER[known] : undefined
   const avatarColor =
-    (meta.avatarColor?.trim() || null) ?? knownAccent ?? deterministicAccentFor(hashKeyValue)
+    (meta.avatarColor?.trim() || null) ?? deterministicAccentFor(hashKeyValue)
   return {
     folder,
     id: meta.id || folder,
@@ -435,7 +340,7 @@ export interface MergeBotRecordsOptions {
 }
 
 /**
- * Junta bots lidos do disco com os que existem no CLI (ex.: o Xeon visto do Windows).
+ * Junta bots lidos do disco com os que existem no CLI (inclusive bots de host pareado).
  *
  * - Com `botListOk`, os bots do CLI são a fonte da verdade: o disco só enriquece (avatar,
  *   pasta, papel) os bots que casam por id e depois por nome. Nenhum bot exclusivo do
@@ -444,7 +349,7 @@ export interface MergeBotRecordsOptions {
  *   bots internos e sem inventar escopo remoto (quem monta o snapshot os marca `local`).
  * - Bots locais (`hostKind !== 'ssh'`) usam exclusivamente o disco local. Bots `ssh` sem
  *   registro local caem em `remoteRecords` (id e depois nome normalizado), cujo avatar
- *   real em `data:` URL vence os assets empacotados e mascotes.
+ *   real em `data:` URL vence os mascotes determinísticos.
  */
 export function mergeBotRecords(
   records: BotFsRecord[],
