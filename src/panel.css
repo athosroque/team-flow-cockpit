@@ -350,6 +350,19 @@ html, body {
 .pill.host.nb { background: color-mix(in srgb, var(--tf-host-nb) 14%, transparent); color: var(--tf-host-nb-ink); }
 .pill.conn { background: color-mix(in srgb, var(--tf-muted) 12%, transparent); color: var(--tf-muted); }
 .pill.stage-pill { background: color-mix(in srgb, var(--tf-review) 14%, transparent); color: var(--tf-review-ink); }
+.pill.model { font-family: var(--tf-mono); font-weight: 700; }
+.pill.model-unspecified,
+.pill.model.model-unspecified {
+  background: color-mix(in srgb, var(--tf-muted) 10%, transparent);
+  color: var(--tf-muted);
+  border: 1px dashed color-mix(in srgb, var(--tf-muted) 45%, transparent);
+}
+.pill.model-nonstandard,
+.pill.model.model-nonstandard {
+  background: color-mix(in srgb, var(--tf-error) 16%, transparent);
+  color: var(--tf-error-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tf-error) 55%, transparent);
+}
 
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: 0 0 auto; }
 

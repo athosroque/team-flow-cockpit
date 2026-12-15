@@ -149,26 +149,35 @@ function avatarHtml(
   return `<span class="${cls}" style="background:${esc(accent)}">${fallbackText}</span>`
 }
 
+function modelStatusClass(status?: string): string {
+  if (status === 'nonstandard') return ' model-nonstandard'
+  if (status === 'unspecified') return ' model-unspecified'
+  return ''
+}
+
+function modelStatusHint(status?: string): string {
+  if (status === 'nonstandard') return 'Modelo fora do padrão (gratuito/não esperado)'
+  if (status === 'unspecified') return 'Host não informou provider/model; usando o padrão do motor'
+  return 'Modelo real informado pelo host'
+}
+
+function modelPill(label: string, status?: string, context = 'Modelo'): string {
+  const title = `${context}: ${label} · ${modelStatusHint(status)}`
+  return `<span class="pill model${modelStatusClass(status)}" title="${esc(title)}">${esc(label)}</span>`
+}
+
 function enginePill(bot: BotNode): string {
-  const title = `Motor ${engineLabel(bot.agent)} · ${bot.modelLabel}`
-  if (bot.agent === 'antigravity') {
-    return `<span class="pill ag" title="${esc(title)}">✦ ${esc(bot.modelLabel)}</span>`
-  }
-  if (bot.agent === 'opencode') {
-    return `<span class="pill oc" title="${esc(title)}">⚡ ${esc(bot.modelLabel)}</span>`
-  }
-  return `<span class="pill other" title="${esc(title)}">${esc(bot.modelLabel)}</span>`
+  const title = `Motor ${engineLabel(bot.agent)} · ${bot.modelLabel} · ${modelStatusHint(bot.modelStatus)}`
+  const cls = `pill ${bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'}${modelStatusClass(bot.modelStatus)}`
+  const icon = bot.agent === 'antigravity' ? '✦ ' : bot.agent === 'opencode' ? '⚡ ' : ''
+  return `<span class="${cls}" title="${esc(title)}">${icon}${esc(bot.modelLabel)}</span>`
 }
 
 function engineShortPill(bot: BotNode): string {
-  const title = `Motor ${engineLabel(bot.agent)} · ${bot.modelLabel}`
-  if (bot.agent === 'antigravity') {
-    return `<span class="pill ag" title="${esc(title)}">✦ Antigravity</span>`
-  }
-  if (bot.agent === 'opencode') {
-    return `<span class="pill oc" title="${esc(title)}">⚡ OpenCode Go</span>`
-  }
-  return `<span class="pill other" title="${esc(title)}">${esc(bot.modelLabel)}</span>`
+  const title = `Motor ${engineLabel(bot.agent)} · ${bot.modelLabel} · ${modelStatusHint(bot.modelStatus)}`
+  const cls = `pill ${bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'}${modelStatusClass(bot.modelStatus)}`
+  const icon = bot.agent === 'antigravity' ? '✦ ' : bot.agent === 'opencode' ? '⚡ ' : ''
+  return `<span class="${cls}" title="${esc(title)}">${icon}${esc(bot.modelLabel)}</span>`
 }
 
 function statusPill(status: string): string {
@@ -709,7 +718,7 @@ function workerThread(worker: WorkerExecution, now: number): string {
   const progressLine = showProgress
     ? `<div class="thread-line"><span class="k">Progresso</span><span title="${esc(progressFull)}">${esc(worker.progressHint ?? '')}</span></div>`
     : ''
-  const modelLine = `<div class="thread-line"><span class="k">Modelo</span><span title="${esc(worker.modelLabel)}">${esc(worker.modelLabel)}</span></div>`
+  const modelLine = `<div class="thread-line"><span class="k">Modelo</span>${modelPill(worker.modelLabel, worker.modelStatus)}</div>`
   const workspaceLine = `<div class="thread-line"><span class="k">Workspace</span><span title="${esc(wsTitle)}">${esc(wsLabelDisplay)}${branch ? ` · <code title="${esc(rawBranch)}">${esc(branch)}</code>` : ''}</span></div>`
   const body = expanded
     ? `<div class="thread-body">
@@ -732,6 +741,7 @@ function workerThread(worker: WorkerExecution, now: number): string {
         ${icon}
         ${avatarHtml(worker.parentBotAvatar, '#475569', worker.parentBotName, 'xs')}
         <span class="thread-title" title="${esc(`${worker.parentBotName} · ${titleFull}`)}">${title}</span>
+        ${modelPill(worker.modelLabel, worker.modelStatus)}
         ${hostPill(worker.host, worker.hostDetail, workerHostKind(worker))}
         ${duration ? `<span class="thread-ago" data-relative-at="${worker.stateStartedAtMs ?? worker.startedAtMs}" title="Início: ${esc(formatBrasiliaDateTime(worker.stateStartedAtMs ?? worker.startedAtMs))}">${duration}</span>` : ''}
         <span class="pill ${threadStatusClass(worker)}" title="${esc(threadStatusTitle(worker))}">${esc(threadStatusLabel(worker))}</span>
@@ -1121,6 +1131,7 @@ function timelineNodeRow(
       <div class="tl-content">
         <div class="tl-head">
           <span class="tl-title" title="${esc(node.title)}">${number}${esc(node.title)}</span>
+          ${node.modelLabel ? modelPill(node.modelLabel, node.modelStatus) : ''}
           ${copyButton}
           ${badge}
           ${openWorkspace}

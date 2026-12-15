@@ -6,6 +6,7 @@ import {
   agentIconFor,
   fullRoleLabelFor,
   modelLabelFor,
+  modelStatusFor,
   roleLabelFor
 } from './bot-fs-reader'
 import {
@@ -563,6 +564,55 @@ function latestOpenChat(chats: RawBotChat[]): RawBotChat | undefined {
   )
 }
 
+/** Fonte de modelo opcional em metadados de sessão/transcript do agente do worktree. */
+function worktreeAgentModelSource(agent: RawWorktreeAgent | undefined): string | null {
+  if (!agent) return null
+  const candidates: string[] = []
+  const push = (value: string | null | undefined) => {
+    const trimmed = typeof value === 'string' ? value.trim() : ''
+    if (trimmed) candidates.push(trimmed)
+  }
+  push(agent.agent)
+  if (agent.provider && agent.model) push(`${agent.provider}/${agent.model}`)
+  push(agent.model)
+  push(agent.agentType)
+  return candidates.find((value) => value.includes('/')) ?? candidates[0] ?? null
+}
+
+function workspaceMatchesWorktree(workspace: string | null | undefined, worktreeId: string): boolean {
+  const value = (workspace ?? '').trim()
+  const tree = worktreeId.trim()
+  if (!value || !tree) return false
+  if (value === tree || value.startsWith(`${tree}::`) || tree.startsWith(`${value}::`)) return true
+  return value.split('::')[0] === tree.split('::')[0]
+}
+
+/**
+ * Modelo real da sessão viva: metadado do agente do worktree, worker ativo do
+ * `worker-list`/`worker-show` no mesmo workspace ou, por último, o motor do bot.
+ */
+function sessionAgentSource(
+  input: BuildInput,
+  tree: RawWorktree,
+  workingAgent: RawWorktreeAgent | undefined,
+  botAgent: string
+): string | null {
+  const candidates: string[] = []
+  const push = (value: string | null | undefined) => {
+    const trimmed = typeof value === 'string' ? value.trim() : ''
+    if (trimmed) candidates.push(trimmed)
+  }
+  push(worktreeAgentModelSource(workingAgent))
+  for (const raw of input.workers) {
+    if (!isActiveWorker(raw)) continue
+    if (!workspaceMatchesWorktree(raw.workspace, tree.worktreeId)) continue
+    push(raw.agent)
+    push(input.workerShows[raw.dispatchId]?.providerModel)
+  }
+  push(botAgent)
+  return candidates.find((value) => value.includes('/')) ?? candidates[0] ?? null
+}
+
 /** Sessão viva (chat aberto sem Item/dispatch) que deve aparecer como execução no card. */
 function buildLiveSessions(
   input: BuildInput,
@@ -585,8 +635,8 @@ function buildLiveSessions(
     const chats = lookupBotData(input.botChats, bot) ?? []
     const chat = latestOpenChat(chats)
     const workingAgent = pickWorktreeAgent(tree.agents)
-    const agentType = workingAgent?.agentType ?? bot.agent
-    const agent = agentEngine(agentType)
+    const agentSource = sessionAgentSource(input, tree, workingAgent, bot.agent)
+    const agent = agentEngine(agentSource ?? undefined)
     const title = chat?.title?.trim() || `${bot.name} · Home`
     const attention = attentionFor(tree, workingAgent, undefined)
     const botFallbackLabel =
@@ -613,8 +663,9 @@ function buildLiveSessions(
       parentBotName: bot.name,
       parentBotAvatar: bot.avatar ?? FALLBACK_AVATAR,
       agent,
-      agentIconSrc: agentIconFor(agentType),
-      modelLabel: modelLabelFor(agentType),
+      agentIconSrc: agentIconFor(agentSource),
+      modelLabel: modelLabelFor(agentSource),
+      modelStatus: modelStatusFor(agentSource),
       host: hostDisplay.host,
       ...(resolvedHostId ? { hostId: resolvedHostId } : {}),
       hostKind: hostDisplay.hostKind,
@@ -759,9 +810,10 @@ function pickWorkerAgentSource(
   rawAgent: string | null | undefined,
   linkAgent: string | null | undefined,
   worktreeAgentType: string | null | undefined,
-  fallback: string | null | undefined
+  fallback: string | null | undefined,
+  showAgent?: string | null
 ): string | null {
-  const candidates = [rawAgent, linkAgent, worktreeAgentType]
+  const candidates = [rawAgent, linkAgent, showAgent, worktreeAgentType]
     .map((value) => (typeof value === 'string' ? value.trim() : ''))
     .filter(Boolean)
   const specific = candidates.find((value) => value.includes('/'))
@@ -812,8 +864,9 @@ function buildWorkerExecutions(
     const agentSource = pickWorkerAgentSource(
       raw.agent,
       link?.agent,
-      worktreeAgent?.agentType,
-      undefined
+      worktreeAgentModelSource(worktreeAgent),
+      undefined,
+      show?.providerModel
     )
     const agent: AgentEngine = agentEngine(agentSource ?? undefined)
     const startedAtMs = raw.startedAt || link?.startedAt || worktreeAgent?.startedAt || 0
@@ -855,6 +908,7 @@ function buildWorkerExecutions(
       agent,
       agentIconSrc: agentSource ? agentIconFor(agentSource) : '',
       modelLabel: agentSource ? modelLabelFor(agentSource) : 'Worker',
+      modelStatus: modelStatusFor(agentSource ?? undefined),
       host: hostDisplay.host,
       ...(hostId ? { hostId } : {}),
       hostKind: hostDisplay.hostKind,
@@ -929,6 +983,7 @@ function composeBotNode(
     fullRoleLabel: fullRole,
     agent: agentEngine(record.agent),
     modelLabel: modelLabelFor(record.agent),
+    modelStatus: modelStatusFor(record.agent),
     avatar: record.avatar,
     accentHex: record.avatarColor || accentForFolder(record.folder),
     liveState: liveStateFor(needsYou, workers, open),
@@ -1171,10 +1226,12 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
     const agentSource = pickWorkerAgentSource(
       rawWorker?.agent,
       link.agent,
-      worktreeAgent?.agentType,
-      undefined
+      worktreeAgentModelSource(worktreeAgent),
+      undefined,
+      show?.providerModel
     )
     const agent = agentEngine(agentSource ?? undefined)
+    const modelLabel = agentSource ? modelLabelFor(agentSource) : undefined
     const hostDisplay = resolveHostDisplay({
       host: rawWorker?.host,
       hostId: rawWorker?.hostId ?? workspace.hostId ?? tree?.hostId,
@@ -1217,6 +1274,9 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       agent,
       // Ícone real do agente (claude/copilot/cursor/gemini/...) preservado no nó do Grafo; nunca herda ownerEngine sem metadado real.
       agentIconSrc: agentSource ? agentIconFor(agentSource) : null,
+      ...(modelLabel
+        ? { modelLabel, modelStatus: modelStatusFor(agentSource ?? undefined) }
+        : {}),
       host: hostDisplay.host,
       ...(taskTitle ? { taskTitle } : {}),
       ...(hostDisplay.hostDetail ? { hostDetail: hostDisplay.hostDetail } : {}),

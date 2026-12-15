@@ -721,11 +721,189 @@ test('bot expõe paused e linked vindos do bot list', () => {
   assert.deepEqual(snap.bots[0].linked, ['GitHub', 'Linear'])
 })
 
-test('modelLabelFor extrai provider/model dinamicamente', () => {
+test('modelLabelFor extrai provider/model dinamicamente e não assume DeepSeek sem modelo real', () => {
   assert.equal(modelLabelFor('opencode/opencode-go/deepseek-v4.1-flash'), 'OpenCode Go · deepseek-v4.1-flash')
   assert.equal(modelLabelFor('opencode/opencode/claude-sonnet'), 'OpenCode · claude-sonnet')
-  assert.equal(modelLabelFor('opencode'), 'OpenCode Go · DeepSeek V4.1 Flash')
-  assert.equal(modelLabelFor('antigravity'), 'Antigravity · Gemini')
+  assert.equal(modelLabelFor('opencode/big-pickle'), 'OpenCode · big-pickle')
+  assert.equal(modelLabelFor('opencode'), 'OpenCode · modelo não especificado (padrão)')
+  assert.equal(modelLabelFor('opencode').includes('DeepSeek'), false)
+  assert.equal(modelLabelFor('antigravity'), 'Antigravity · modelo não especificado (padrão)')
+})
+
+test('WorkerExecution usa provider/model real do worker-show quando worker-list só informa o motor', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend-3D': [
+        item({
+          number: 80,
+          title: 'Worker com modelo real no worker-show',
+          status: 'in-progress',
+          links: [{ kind: 'dispatch', ref: 'ctx_show', state: 'working' }]
+        })
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_show',
+        taskId: 'task-show',
+        state: 'working',
+        agent: 'opencode',
+        workspace: 'wt-show',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-show',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {
+      ctx_show: {
+        dispatchId: 'ctx_show',
+        providerModel: 'opencode/opencode-go/deepseek-v4.1-flash'
+      }
+    }
+  })
+  const worker = snap.bots
+    .find((bot) => bot.name === 'Frontend-3D')
+    ?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_show')
+  assert.equal(worker?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(worker?.modelStatus, 'standard')
+})
+
+test('WorkerExecution destaca modelo gratuito/fora do padrão vindo do worker-list', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend-3D': [
+        item({
+          number: 81,
+          title: 'Worker caiu no modelo gratuito',
+          status: 'in-progress',
+          links: [{ kind: 'dispatch', ref: 'ctx_free', state: 'working' }]
+        })
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_free',
+        taskId: 'task-free',
+        state: 'working',
+        agent: 'opencode/big-pickle',
+        workspace: 'wt-free',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-free',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const worker = snap.bots
+    .find((bot) => bot.name === 'Frontend-3D')
+    ?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_free')
+  assert.equal(worker?.modelLabel, 'OpenCode · big-pickle')
+  assert.equal(worker?.modelStatus, 'nonstandard')
+})
+
+test('sessão viva exibe metadado real do agente do worktree e rótulo honesto quando ausente', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' }),
+      record({ folder: 'custos-3d', id: 'bot-cost', name: 'Custos-3D', agent: 'opencode' })
+    ],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-session-free',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        status: 'working',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            agent: 'opencode/big-pickle'
+          }
+        ]
+      },
+      {
+        worktreeId: 'wt-session-unknown',
+        bot: 'Custos-3D',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const sessionFree = snap.bots
+    .find((bot) => bot.name === 'Frontend-3D')
+    ?.activeWorkers.find((worker) => worker.kind === 'session')
+  assert.equal(sessionFree?.modelLabel, 'OpenCode · big-pickle')
+  assert.equal(sessionFree?.modelStatus, 'nonstandard')
+
+  const sessionUnknown = snap.bots
+    .find((bot) => bot.name === 'Custos-3D')
+    ?.activeWorkers.find((worker) => worker.kind === 'session')
+  assert.equal(sessionUnknown?.modelLabel, 'OpenCode · modelo não especificado (padrão)')
+  assert.equal(sessionUnknown?.modelStatus, 'unspecified')
+  assert.equal(sessionUnknown?.modelLabel.includes('DeepSeek'), false)
+})
+
+test('buildItemTimeline propaga modelLabel/modelStatus do worker real', () => {
+  const timeline = buildItemTimeline({
+    item: item({
+      number: 82,
+      title: 'Worker com modelo real',
+      status: 'in-progress',
+      links: [
+        {
+          kind: 'dispatch',
+          ref: 'ctx_timeline_model',
+          state: 'working',
+          agent: 'opencode/opencode-go/deepseek-v4.1-flash'
+        }
+      ]
+    }),
+    status: 'in-progress',
+    stage: 'autor',
+    nextStepLabel: 'Executando',
+    ownerBotName: 'Frontend-3D',
+    ownerEngine: 'opencode',
+    workers: [
+      {
+        dispatchId: 'ctx_timeline_model',
+        taskId: 'task-timeline',
+        state: 'working',
+        agent: null
+      }
+    ],
+    worktrees: [],
+    workerShows: {}
+  })
+  const node = timeline.nodes.find((entry) => entry.kind === 'worker')
+  assert.equal(node?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(node?.modelStatus, 'standard')
 })
 
 // --- hostId canônico propagado (Host API 1.11) -----------------------------------------

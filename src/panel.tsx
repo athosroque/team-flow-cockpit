@@ -322,9 +322,14 @@ function initials(name: string): string {
   )
 }
 
-function engineBadge(bot: BotNode): { tone: 'accent' | 'success' | 'neutral'; label: string } {
-  if (bot.agent === 'antigravity') return { tone: 'accent', label: 'Antigravity · Gemini' }
-  if (bot.agent === 'opencode') return { tone: 'success', label: 'OpenCode · DeepSeek' }
+function engineBadge(bot: BotNode): {
+  tone: 'accent' | 'success' | 'neutral' | 'danger'
+  label: string
+} {
+  if (bot.modelStatus === 'nonstandard') return { tone: 'danger', label: bot.modelLabel }
+  if (bot.modelStatus === 'unspecified') return { tone: 'neutral', label: bot.modelLabel }
+  if (bot.agent === 'antigravity') return { tone: 'accent', label: bot.modelLabel }
+  if (bot.agent === 'opencode') return { tone: 'success', label: bot.modelLabel }
   return { tone: 'neutral', label: bot.modelLabel }
 }
 
@@ -911,6 +916,12 @@ function SnapshotView({ snap }: { snap: TelemetrySnapshot }) {
                 }`}
               >
                 <Row gap="xs" wrap>
+                  {worker.modelStatus === 'nonstandard' ? (
+                    <Badge tone="danger">⚠ Modelo fora do padrão</Badge>
+                  ) : null}
+                  {worker.modelStatus === 'unspecified' ? (
+                    <Badge tone="neutral">Modelo padrão (não especificado)</Badge>
+                  ) : null}
                   {workerAttention(worker) === 'permission' ? (
                     <Badge tone="danger">🔐 Permissão</Badge>
                   ) : null}
@@ -1078,6 +1089,13 @@ function SnapshotView({ snap }: { snap: TelemetrySnapshot }) {
                     }${liveSession ? ` · ● ${liveSession.title ?? 'sessão viva'}` : ''}`}
                   >
                     <Row gap="xs" wrap>
+                      <Badge tone={engine.tone}>{engine.label}</Badge>
+                      {bot.modelStatus === 'nonstandard' ? (
+                        <Badge tone="danger">⚠ Modelo fora do padrão</Badge>
+                      ) : null}
+                      {bot.modelStatus === 'unspecified' ? (
+                        <Badge tone="neutral">Modelo padrão (não especificado)</Badge>
+                      ) : null}
                       {bot.needsYouCount > 0 ? (
                         <Badge tone="warning">{bot.needsYouCount} Needs you</Badge>
                       ) : null}

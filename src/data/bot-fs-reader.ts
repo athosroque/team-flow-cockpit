@@ -5,7 +5,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { pngToDataUrl } from './png'
 import { folderForBot, mascotFor, normalizeBotKey, packagedAvatarFor } from './bot-registry'
-import type { AvatarSource, BotFsRecord, BotMeta } from '../types'
+import type { AvatarSource, BotFsRecord, BotMeta, ModelStatus } from '../types'
 
 const BOTS_ROOT = path.join(os.homedir(), '.orca', 'bots')
 /**
@@ -162,10 +162,53 @@ export function modelLabelFor(agent: string | null | undefined): string {
   const dynamic = value.includes('/') ? dynamicModelLabel(value) : null
   if (dynamic) return dynamic
   const engine = agentEngine(value)
-  if (engine === 'antigravity') return 'Antigravity · Gemini'
-  if (engine === 'opencode') return 'OpenCode Go · DeepSeek V4.1 Flash'
+  if (engine === 'antigravity') return 'Antigravity · modelo não especificado (padrão)'
+  if (engine === 'opencode') return 'OpenCode · modelo não especificado (padrão)'
   if (!value) return 'Agente'
   return value.charAt(0).toUpperCase() + value.slice(1)
+}
+
+const EXPECTED_OPENCODE_PROVIDER = 'opencode-go'
+const EXPECTED_OPENCODE_MODEL = 'deepseek-v4.1-flash'
+const FREE_MODEL_MARKERS = ['big-pickle', 'free', 'gratuit', 'no-cost']
+
+function looksLikeFreeModel(provider: string, model: string): boolean {
+  const combined = `${provider}/${model}`.toLowerCase()
+  if (FREE_MODEL_MARKERS.some((marker) => combined.includes(marker))) return true
+  return provider === 'opencode'
+}
+
+/**
+ * Classifica o modelo real informado pelo host:
+ * - `standard`: `provider/model` esperado (ex.: `opencode/opencode-go/deepseek-v4.1-flash`);
+ * - `unspecified`: host só informou o motor, sem `provider/model`;
+ * - `nonstandard`: modelo gratuito/não esperado (ex.: `opencode/big-pickle`).
+ */
+export function modelStatusFor(agent: string | null | undefined): ModelStatus {
+  const value = (agent ?? '').trim()
+  if (!value) return 'unspecified'
+  const engine = agentEngine(value)
+  const parts = value.split('/').filter(Boolean)
+  if (engine === 'opencode') {
+    if (!value.includes('/') || parts.length < 2) return 'unspecified'
+    const model = (parts[parts.length - 1] ?? '').toLowerCase()
+    const provider = (parts[parts.length - 2] ?? '').toLowerCase()
+    if (looksLikeFreeModel(provider, model)) return 'nonstandard'
+    if (provider === EXPECTED_OPENCODE_PROVIDER && model === EXPECTED_OPENCODE_MODEL) {
+      return 'standard'
+    }
+    return 'nonstandard'
+  }
+  if (engine === 'antigravity') {
+    if (!value.includes('/') || parts.length < 2) return 'unspecified'
+    const model = (parts[parts.length - 1] ?? '').toLowerCase()
+    const provider = (parts[parts.length - 2] ?? '').toLowerCase()
+    return looksLikeFreeModel(provider, model) ? 'nonstandard' : 'standard'
+  }
+  if (!value.includes('/') || parts.length < 2) return 'standard'
+  const model = (parts[parts.length - 1] ?? '').toLowerCase()
+  const provider = (parts[parts.length - 2] ?? '').toLowerCase()
+  return looksLikeFreeModel(provider, model) ? 'nonstandard' : 'standard'
 }
 
 /**

@@ -1,6 +1,13 @@
 // Testes dos ícones reais de agente e do papel vindo do CLI (motor/prefixo normalizado).
 import { assert, test } from 'orca/testing'
-import { agentEngine, agentIconFor, roleLabelFor, fullRoleLabelFor } from './bot-fs-reader'
+import {
+  agentEngine,
+  agentIconFor,
+  fullRoleLabelFor,
+  modelLabelFor,
+  modelStatusFor,
+  roleLabelFor
+} from './bot-fs-reader'
 
 test('agentIconFor: motor/prefixo normalizado vira o ícone real do agente', () => {
   assert.equal(agentIconFor('opencode'), 'assets/agent-icons/opencode.png')
@@ -58,4 +65,27 @@ test('agentEngine reconhece variantes antigravity/modelo e opencode', () => {
   assert.equal(agentEngine('gemini'), 'antigravity')
   assert.equal(agentEngine('opencode/opencode-go/deepseek-v4.1-flash'), 'opencode')
   assert.equal(agentEngine('claude'), 'other')
+})
+
+test('modelLabelFor exibe provider/model real e nunca inventa DeepSeek quando ausente', () => {
+  assert.equal(
+    modelLabelFor('opencode/opencode-go/deepseek-v4.1-flash'),
+    'OpenCode Go · deepseek-v4.1-flash'
+  )
+  assert.equal(modelLabelFor('opencode/big-pickle'), 'OpenCode · big-pickle')
+  const unspecified = modelLabelFor('opencode')
+  assert.equal(unspecified, 'OpenCode · modelo não especificado (padrão)')
+  assert.equal(unspecified.includes('DeepSeek'), false)
+  assert.equal(modelLabelFor('antigravity'), 'Antigravity · modelo não especificado (padrão)')
+  assert.equal(modelLabelFor(''), 'Agente')
+})
+
+test('modelStatusFor destaca padrão esperado, omissão e modelo gratuito/fora do padrão', () => {
+  assert.equal(modelStatusFor('opencode/opencode-go/deepseek-v4.1-flash'), 'standard')
+  assert.equal(modelStatusFor('opencode'), 'unspecified')
+  assert.equal(modelStatusFor('opencode/'), 'unspecified')
+  assert.equal(modelStatusFor('opencode/big-pickle'), 'nonstandard')
+  assert.equal(modelStatusFor('opencode/opencode/free-model'), 'nonstandard')
+  assert.equal(modelStatusFor('antigravity'), 'unspecified')
+  assert.equal(modelStatusFor('antigravity/gemini-4-hydrogen'), 'standard')
 })

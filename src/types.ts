@@ -3,6 +3,9 @@
 
 export type AgentEngine = 'antigravity' | 'opencode' | 'other'
 
+/** Qualidade do modelo real informado pelo host: esperado, omitido ou fora do padrão. */
+export type ModelStatus = 'standard' | 'unspecified' | 'nonstandard'
+
 export type TaskStatus =
   | 'needs-you'
   | 'in-progress'
@@ -70,6 +73,10 @@ export interface ItemTimelineNode {
   reasonSummary?: string
   /** Título/resumo real da tarefa do worker (`links[].title` ou `report.subject`). */
   taskTitle?: string
+  /** Rótulo do modelo real do worker/sessão (nunca inventado quando o host omite). */
+  modelLabel?: string
+  /** Classificação visual do modelo: esperado, não especificado ou fora do padrão. */
+  modelStatus?: ModelStatus
   /** Mensagem técnica crua do daemon, preservada atrás de `<details>` no ramo de falha. */
   reasonRaw?: string
 }
@@ -109,6 +116,8 @@ export interface WorkerExecution {
   agent: AgentEngine
   agentIconSrc: string | null
   modelLabel: string
+  /** Classificação visual do modelo real (`provider/model`) para destaque no painel. */
+  modelStatus?: ModelStatus
   /** Rótulo genérico do host: `Local` ou `SSH`. */
   host: string
   /** Id do host na Host API (`local`, `runtime:<envId>`, ...), usado em `workspace.open({ hostId })`. */
@@ -177,6 +186,8 @@ export interface BotNode {
   fullRoleLabel?: string
   agent: AgentEngine
   modelLabel: string
+  /** Classificação visual do modelo real (`provider/model`) para destaque no painel. */
+  modelStatus?: ModelStatus
   avatar: AvatarSource
   accentHex: string
   liveState: BotLiveState
@@ -395,6 +406,10 @@ export interface RawWorker {
 export interface RawWorktreeAgent {
   state?: string
   agentType?: string
+  /** Metadados opcionais de sessão/transcript quando o host os expõe. */
+  agent?: string | null
+  model?: string | null
+  provider?: string | null
   prompt?: string | null
   lastAssistantMessage?: string | null
   toolName?: string | null
@@ -455,6 +470,8 @@ export interface WorkerShowInfo {
   requiresAction?: boolean
   activity?: string
   attentionCategories?: string[]
+  /** `provider/model` real de `worker-show --full` (projection.provider / launch.effective). */
+  providerModel?: string
 }
 
 export interface BuildInput {

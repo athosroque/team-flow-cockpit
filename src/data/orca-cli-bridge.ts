@@ -80,6 +80,42 @@ function isSingleInstanceFailure(error: unknown): boolean {
   )
 }
 
+/**
+ * Extrai `provider/model` real de `orchestration worker-show --full`:
+ * prioriza `projection.provider` e cai em `startOptions.launch.effective/requested`.
+ */
+export function providerModelFromWorkerShow(result: {
+  projection?: {
+    provider?: { id?: string | null; model?: string | null } | null
+  } | null
+  worker?: {
+    startOptions?: {
+      launch?: {
+        effective?: { agent?: string | null; model?: string | null } | null
+        requested?: { agent?: string | null; model?: string | null } | null
+      } | null
+    } | null
+  } | null
+} | null | undefined): string | undefined {
+  if (!result) return undefined
+  const join = (prefix: string | null | undefined, model: string | null | undefined): string | undefined => {
+    const modelValue = (model ?? '').trim()
+    if (!modelValue) return undefined
+    const prefixValue = (prefix ?? '').trim()
+    if (modelValue.includes('/')) return modelValue
+    if (!prefixValue) return modelValue
+    return `${prefixValue}/${modelValue}`
+  }
+  const projection = result.projection?.provider
+  const fromProjection = join(projection?.id, projection?.model)
+  if (fromProjection) return fromProjection
+  const launch = result.worker?.startOptions?.launch
+  return (
+    join(launch?.effective?.agent, launch?.effective?.model) ??
+    join(launch?.requested?.agent, launch?.requested?.model)
+  )
+}
+
 /** Uma falha de execução em que vale tentar a próxima invocação candidata. */
 function isFallbackableExecutionFailure(error: unknown): boolean {
   return isCjsLoaderFailure(error) || isSingleInstanceFailure(error)
@@ -1369,8 +1405,17 @@ export class OrcaCliBridge {
       const result = await this.staleCached<{
         dispatch?: { id?: string; progressNote?: string | null }
         projection?: {
+          provider?: { id?: string | null; model?: string | null } | null
           attention?: { requiresAction?: boolean; categories?: string[] }
           stage?: { activity?: string }
+        }
+        worker?: {
+          startOptions?: {
+            launch?: {
+              effective?: { agent?: string | null; model?: string | null } | null
+              requested?: { agent?: string | null; model?: string | null } | null
+            } | null
+          } | null
         }
       }>(
         `worker-show:${scope}:${dispatchId}`,
@@ -1380,6 +1425,7 @@ export class OrcaCliBridge {
       )
       if (!result) return null
       const categories = result.projection?.attention?.categories
+      const providerModel = providerModelFromWorkerShow(result)
       return {
         dispatchId,
         ...(result.dispatch?.progressNote != null
@@ -1387,6 +1433,7 @@ export class OrcaCliBridge {
           : {}),
         requiresAction: Boolean(result.projection?.attention?.requiresAction),
         ...(Array.isArray(categories) ? { attentionCategories: categories } : {}),
+        ...(providerModel ? { providerModel } : {}),
         ...(result.projection?.stage?.activity != null
           ? { activity: result.projection.stage.activity }
           : {})
