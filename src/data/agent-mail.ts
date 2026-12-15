@@ -1,19 +1,32 @@
 export interface ParsedAgentMail {
   senderName: string
+  /** Id do bot remetente (`bot:<uuid>`) quando o cabeçalho intra-host traz o vínculo. */
+  senderBotId?: string
   mailType: string
   subject: string
   fullPrompt: string
 }
 
 export interface AgentMailBotCandidate {
+  id?: string
   name?: string
   folder?: string
 }
 
 const MAIL_TYPE_RE = /^[a-z][a-z0-9_-]*$/i
+const INTERNAL_SENDER_GROUP_RE = /^(?:bot|orca_session_id)\s*:/i
+const SENDER_BOT_ID_GROUP_RE = /^bot\s*:\s*([0-9a-z][0-9a-z-]{7,})$/i
+const SENDER_FALLBACK_NAME = 'Agente Orca'
+const HAS_LETTER_OR_DIGIT_RE = /[\p{L}\p{N}]/u
+
+interface HeaderParenGroup {
+  inner: string
+  index: number
+  length: number
+}
 
 function cleanSessionMetadata(value: string): string {
-  return value.replace(/\bORCA_SESSION_ID:\s*[^\s─]+/gi, ' ')
+  return value.replace(/\bORCA_SESSION_ID:\s*[^\s─()]+/gi, ' ')
 }
 
 function stripDashes(value: string): string {
@@ -36,34 +49,75 @@ function cleanSubject(value: string): string {
 
 function cleanSender(value: string): string {
   let cleaned = cleanHeaderText(value)
+  cleaned = cleaned.replace(/\[[^\]]*\]/g, ' ')
   cleaned = cleaned.replace(/\([^()]*\)/g, ' ')
+  cleaned = cleaned.replace(/[()]/g, ' ')
   cleaned = cleaned.replace(/\s*\[?\s*on\s+.*$/i, ' ')
+  cleaned = cleaned.replace(/^[\s\-–—─:;,._/\\]+/, '').replace(/[\s\-–—─:;,._/\\]+$/, '')
   return collapse(cleaned)
 }
 
-function findMailType(section: string): { type: string; index: number; length: number } | null {
-  let found: { type: string; index: number; length: number } | null = null
+/** Nome de exibição nunca pode ser só pontuação/parêntese: exige ao menos uma letra ou dígito. */
+function sanitizeSender(value: string): string {
+  const cleaned = cleanSender(value)
+  return HAS_LETTER_OR_DIGIT_RE.test(cleaned) ? cleaned : ''
+}
+
+function headerParenGroups(section: string): HeaderParenGroup[] {
+  const groups: HeaderParenGroup[] = []
   for (const match of section.matchAll(/\(([^()]*)\)/g)) {
-    const inner = match[1].trim()
-    if (!MAIL_TYPE_RE.test(inner)) continue
-    found = {
-      type: inner.toLowerCase(),
-      index: match.index ?? 0,
-      length: match[0].length
-    }
+    groups.push({ inner: match[1].trim(), index: match.index ?? 0, length: match[0].length })
+  }
+  return groups
+}
+
+function findMailType(section: string): HeaderParenGroup | null {
+  let found: HeaderParenGroup | null = null
+  for (const group of headerParenGroups(section)) {
+    if (!MAIL_TYPE_RE.test(group.inner)) continue
+    if (INTERNAL_SENDER_GROUP_RE.test(group.inner)) continue
+    found = group
   }
   return found
 }
 
-function splitSender(section: string): { senderName: string; mailType: string; afterType: string } {
+function findSenderBotId(groups: readonly HeaderParenGroup[]): string | undefined {
+  for (const group of groups) {
+    const match = SENDER_BOT_ID_GROUP_RE.exec(group.inner)
+    if (match) return match[1]
+  }
+  return undefined
+}
+
+function resolveSenderName(before: string, section: string): string {
+  const beforeName = sanitizeSender(before)
+  if (beforeName) return beforeName
+  const sectionName = sanitizeSender(section.replace(/\([^()]*\)/g, ' '))
+  if (sectionName) return sectionName
+  if (/\bORCA_SESSION_ID\b/i.test(section)) return SENDER_FALLBACK_NAME
+  return ''
+}
+
+function splitSender(section: string): {
+  senderName: string
+  senderBotId?: string
+  mailType: string
+  afterType: string
+} {
+  const groups = headerParenGroups(section)
+  const senderBotId = findSenderBotId(groups)
   const found = findMailType(section)
   if (!found) {
-    return { senderName: cleanSender(section), mailType: '', afterType: '' }
+    return { senderName: resolveSenderName(section, section), senderBotId, mailType: '', afterType: '' }
   }
   const before = section.slice(0, found.index)
   const afterType = section.slice(found.index + found.length)
-  const senderName = cleanSender(before) || cleanSender(section.replace(/\([^()]*\)\s*$/, ''))
-  return { senderName, mailType: found.type, afterType }
+  return {
+    senderName: resolveSenderName(before, section),
+    senderBotId,
+    mailType: found.inner.toLowerCase(),
+    afterType
+  }
 }
 
 function isMailPrefixAllowed(prefix: string): boolean {
@@ -128,6 +182,7 @@ function parseFromAt(text: string, fromStart: number, afterFromStart: number): P
 
   return {
     senderName: senderInfo.senderName,
+    senderBotId: senderInfo.senderBotId,
     mailType: senderInfo.mailType,
     subject,
     fullPrompt: text
@@ -165,10 +220,17 @@ function slugText(value: string): string {
 
 export function findAgentMailSenderBot<T extends AgentMailBotCandidate>(
   senderName: string,
-  bots: readonly T[] | null | undefined
+  bots: readonly T[] | null | undefined,
+  senderBotId?: string | null
 ): T | undefined {
+  if (!bots || bots.length === 0) return undefined
+  const botId = (senderBotId ?? '').trim().toLowerCase()
+  if (botId) {
+    const byId = bots.find((bot) => (bot.id ?? '').trim().toLowerCase() === botId)
+    if (byId) return byId
+  }
   const clean = (senderName ?? '').trim()
-  if (!clean || !bots || bots.length === 0) return undefined
+  if (!clean) return undefined
   const senderNorm = normalizeText(clean)
   const senderSlug = slugText(clean)
   let best: { bot: T; score: number } | undefined

@@ -7,6 +7,7 @@ test('agent mail: parser extrai remetente, tipo e assunto de handoff, question e
   )
   assert.ok(handoff)
   assert.equal(handoff.senderName, 'Team lead-3D')
+  assert.equal(handoff.senderBotId, undefined)
   assert.equal(handoff.mailType, 'handoff')
   assert.equal(handoff.subject, 'Team Flow Cockpit: 3 ajustes finos no card')
 
@@ -108,6 +109,61 @@ test('mensagem direta do Athos sem cabeçalho de mail não é detectada como age
   assert.equal(parseAgentMail('Ajuste o subtítulo do card e rode os testes.'), null)
   assert.equal(parseAgentMail('Oi, veja o From: Team lead-3D (handoff) no corpo'), null)
   assert.equal(parseAgentMail('From: apenas texto comum (sem mail)'), null)
+  assert.equal(parseAgentMail('From: Team lead-3D (question) sem cabeçalho de mail'), null)
+  assert.equal(parseAgentMail('──── From: ( (question) ────'), null)
   assert.equal(parseAgentMail('   '), null)
   assert.equal(parseAgentMail(null), null)
+})
+
+test('agent mail: cabeçalho intra-host captura o tipo no último grupo e o senderBotId sem vazar parênteses', () => {
+  const botMail = parseAgentMail(
+    '──── From: Team lead-3D (bot:3e1b14e4-2112-420d-b412-08aaca447e19) (question) ────\nSubject: Revisar o card'
+  )
+  assert.ok(botMail)
+  assert.equal(botMail.senderName, 'Team lead-3D')
+  assert.equal(botMail.senderBotId, '3e1b14e4-2112-420d-b412-08aaca447e19')
+  assert.equal(botMail.mailType, 'question')
+  assert.equal(botMail.subject, 'Revisar o card')
+  assert.equal(botMail.senderName.includes('('), false)
+
+  const tagMail = parseAgentMail(
+    '──── From: Team lead-3D [HIGH] (bot:3e1b14e4-2112-420d-b412-08aaca447e19) (escalation) ──── Subject: Bloqueio'
+  )
+  assert.ok(tagMail)
+  assert.equal(tagMail.senderName, 'Team lead-3D')
+  assert.equal(tagMail.senderBotId, '3e1b14e4-2112-420d-b412-08aaca447e19')
+  assert.equal(tagMail.mailType, 'escalation')
+  assert.equal(tagMail.subject, 'Bloqueio')
+})
+
+test('agent mail: ORCA_SESSION_ID intra-host usa fallback limpo e nunca inicial "("', () => {
+  const sessionMail = parseAgentMail(
+    '──── From: ORCA_SESSION_ID:AB775E0E-CC72-44CF-A47A-69B82735FD63 (orca_session_id:ab775e0e-cc72-44cf-a47a-69b82735fd63) (status) ──── Subject: Fila processada'
+  )
+  assert.ok(sessionMail)
+  assert.equal(sessionMail.senderName, 'Agente Orca')
+  assert.equal(sessionMail.senderBotId, undefined)
+  assert.equal(sessionMail.mailType, 'status')
+  assert.equal(sessionMail.subject, 'Fila processada')
+  assert.equal(/[()─-]/.test(sessionMail.senderName), false)
+})
+
+test('agent mail: lookup por senderBotId ganha do nome e devolve o bot real do snapshot', () => {
+  const bots = [
+    { id: '3e1b14e4-2112-420d-b412-08aaca447e19', name: 'Team lead-3D', folder: 'team-lead-3d' },
+    { id: 'outro-id', name: 'Auditor-3D', folder: 'auditor-3d' }
+  ]
+  assert.equal(
+    findAgentMailSenderBot('Agente Orca', bots, '3E1B14E4-2112-420D-B412-08AACA447E19')?.name,
+    'Team lead-3D'
+  )
+  assert.equal(
+    findAgentMailSenderBot('Team lead-3D', bots)?.id,
+    '3e1b14e4-2112-420d-b412-08aaca447e19'
+  )
+  assert.equal(
+    findAgentMailSenderBot('Auditor-3D', bots, '3e1b14e4-2112-420d-b412-08aaca447e19')?.name,
+    'Team lead-3D'
+  )
+  assert.equal(findAgentMailSenderBot('Agente Orca', bots, 'inexistente'), undefined)
 })

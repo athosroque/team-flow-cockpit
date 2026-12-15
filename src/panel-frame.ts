@@ -905,8 +905,17 @@ function workerHostDiffers(worker: WorkerExecution, bot: BotNode): boolean {
   return workerHostKind(worker) !== botHost.hostKind
 }
 
+function agentMailSenderBot(mail: ParsedAgentMail): BotNode | undefined {
+  return findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId)
+}
+
+function agentMailSenderName(mail: ParsedAgentMail): string {
+  const botName = agentMailSenderBot(mail)?.name?.trim()
+  return botName || mail.senderName
+}
+
 function agentMailAvatarHtml(mail: ParsedAgentMail): string {
-  const senderBot = findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [])
+  const senderBot = agentMailSenderBot(mail)
   if (senderBot) return avatarHtml(senderBot.avatar, senderBot.accentHex, senderBot.name, 'xs')
   return `<span class="pedido-mail-avatar-fallback" aria-hidden="true">${esc(initials(mail.senderName))}</span>`
 }
@@ -915,8 +924,9 @@ function agentMailPedidoHtml(mail: ParsedAgentMail, fullPrompt: string): string 
   const typeChip = mail.mailType
     ? `<span class="pedido-mail-type" title="${esc(`Tipo de mensagem: ${mail.mailType}`)}">${esc(mail.mailType)}</span>`
     : ''
-  const subject = mail.subject || mail.senderName
-  return `<div class="thread-line pedido-mail-line"><span class="k">Pedido</span><div class="pedido-mail"><div class="pedido-mail-sender"><span class="pedido-mail-avatar-slot">${agentMailAvatarHtml(mail)}</span><span class="pedido-mail-name" title="${esc(mail.senderName)}">${esc(mail.senderName)}</span>${typeChip}</div><span class="pedido-mail-subject" title="${esc(fullPrompt)}">${esc(subject)}</span></div></div>`
+  const senderName = agentMailSenderName(mail)
+  const subject = mail.subject || senderName
+  return `<div class="thread-line pedido-mail-line"><span class="k">Pedido</span><div class="pedido-mail"><div class="pedido-mail-sender"><span class="pedido-mail-avatar-slot">${agentMailAvatarHtml(mail)}</span><span class="pedido-mail-name" title="${esc(senderName)}">${esc(senderName)}</span>${typeChip}</div><span class="pedido-mail-subject" title="${esc(fullPrompt)}">${esc(subject)}</span></div></div>`
 }
 
 function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode): string {
