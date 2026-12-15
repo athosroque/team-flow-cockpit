@@ -2,6 +2,11 @@
 // densa + drawer Inspector). Sem rede e sem bibliotecas: só DOM, CSS local e assets do plugin.
 import './protocol'
 import {
+  findAgentMailSenderBot,
+  parseAgentMail,
+  type ParsedAgentMail
+} from './data/agent-mail'
+import {
   applyBotOrder,
   clearSavedBotOrder,
   countBotStateFilters,
@@ -773,6 +778,20 @@ function workerHostDiffers(worker: WorkerExecution, bot: BotNode): boolean {
   return workerHostKind(worker) !== botHost.hostKind
 }
 
+function agentMailAvatarHtml(mail: ParsedAgentMail): string {
+  const senderBot = findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [])
+  if (senderBot) return avatarHtml(senderBot.avatar, senderBot.accentHex, senderBot.name, 'xs')
+  return `<span class="pedido-mail-avatar-fallback" aria-hidden="true">${esc(initials(mail.senderName))}</span>`
+}
+
+function agentMailPedidoHtml(mail: ParsedAgentMail, fullPrompt: string): string {
+  const typeChip = mail.mailType
+    ? `<span class="pedido-mail-type" title="${esc(`Tipo de mensagem: ${mail.mailType}`)}">${esc(mail.mailType)}</span>`
+    : ''
+  const subject = mail.subject || mail.senderName
+  return `<div class="thread-line pedido-mail-line"><span class="k">Pedido</span><div class="pedido-mail"><div class="pedido-mail-sender"><span class="pedido-mail-avatar-slot">${agentMailAvatarHtml(mail)}</span><span class="pedido-mail-name" title="${esc(mail.senderName)}">${esc(mail.senderName)}</span>${typeChip}</div><span class="pedido-mail-subject" title="${esc(fullPrompt)}">${esc(subject)}</span></div></div>`
+}
+
 function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode): string {
   const icon =
     worker.agentIconSrc
@@ -837,10 +856,15 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   const hasItemLine = worker.itemNumber != null && !isSession
   const hasTaskLine = Boolean(worker.title && !isSession)
   const promptFull = (worker.fullPrompt ?? worker.prompt ?? '').trim()
-  const pedidoLine =
+  const showPedido = Boolean(
     isSession && worker.state === 'working' && !hasItemLine && !hasTaskLine && promptFull
-      ? `<div class="thread-line"><span class="k">Pedido</span><span class="pedido-text" title="${esc(promptFull)}">${esc(worker.prompt ?? promptFull)}</span></div>`
-      : ''
+  )
+  const pedidoMail = showPedido ? parseAgentMail(promptFull) : null
+  const pedidoLine = showPedido
+    ? pedidoMail
+      ? agentMailPedidoHtml(pedidoMail, promptFull)
+      : `<div class="thread-line"><span class="k">Pedido</span><span class="pedido-text" title="${esc(promptFull)}">${esc(worker.prompt ?? promptFull)}</span></div>`
+    : ''
   const progressShort = (worker.progressHint ?? '').trim()
   const progressFull = (worker.fullProgressHint ?? worker.progressHint ?? '').trim()
   const taskShort = (worker.title ?? '').trim()

@@ -746,6 +746,87 @@ a.pr-pill:hover { filter: brightness(1.08); }
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
+}
+.pedido-mail-line {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.pedido-mail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.pedido-mail-sender {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.pedido-mail-avatar-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+.pedido-mail-avatar-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--tf-border) 80%, transparent);
+  background: color-mix(in srgb, var(--tf-muted) 16%, transparent);
+  color: var(--tf-muted);
+  font-size: 7px;
+  font-weight: 800;
+  line-height: 1;
+  flex: 0 0 auto;
+}
+.pedido-mail-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--tf-fg);
+  font-weight: 700;
+}
+.pedido-mail-type {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--tf-muted) 28%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-muted) 10%, transparent);
+  color: var(--tf-muted);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+.pedido-mail-subject {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--tf-fg);
+  font-size: 10.5px;
+  line-height: 1.35;
 }
 .thread-line code { font-family: var(--tf-mono); font-size: 10px; overflow-wrap: anywhere; word-break: break-word; }
 .thread-foot {
