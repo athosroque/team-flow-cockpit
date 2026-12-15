@@ -69,6 +69,53 @@ export function formatBrasiliaDateTime(ms: number | undefined | null): string {
   }
 }
 
+function formatFixedBrtShort(ms: number): string {
+  const d = new Date(ms + BRT_OFFSET_MS)
+  return `${pad2(d.getUTCDate())}/${pad2(d.getUTCMonth() + 1)} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())} BRT`
+}
+
+/** Formata um timestamp em `DD/MM HH:MM BRT` (America/Sao_Paulo, GMT-3). */
+export function formatBrasiliaShortDateTime(ms: number | undefined | null): string {
+  if (ms == null || !Number.isFinite(ms)) return '—'
+  try {
+    const parts = new Intl.DateTimeFormat('pt-BR', {
+      timeZone: BRT_TZ,
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    }).formatToParts(new Date(ms))
+    const get = (type: Intl.DateTimeFormatPartTypes): string =>
+      parts.find((p) => p.type === type)?.value ?? ''
+    const dd = get('day')
+    const mm = get('month')
+    const hh = get('hour')
+    const mi = get('minute')
+    if (dd && mm && hh && mi) return `${dd}/${mm} ${hh}:${mi} BRT`
+    return formatFixedBrtShort(ms)
+  } catch {
+    return formatFixedBrtShort(ms)
+  }
+}
+
+/** Rótulo do micro-rodapé do Drawer (`Criado ... · Atualizado ... BRT`). */
+export function formatBrasiliaFooterStamps(
+  createdAtMs?: number | null,
+  updatedAtMs?: number | null
+): string {
+  const parts: string[] = []
+  if (createdAtMs != null && Number.isFinite(createdAtMs)) {
+    parts.push(`Criado ${formatBrasiliaShortDateTime(createdAtMs)}`)
+  }
+  parts.push(
+    updatedAtMs != null && Number.isFinite(updatedAtMs)
+      ? `Atualizado ${formatBrasiliaShortDateTime(updatedAtMs)}`
+      : 'Atualizado —'
+  )
+  return parts.join(' · ')
+}
+
 function parseReferenceDate(referenceMs?: number): Date | null {
   if (referenceMs == null || !Number.isFinite(referenceMs)) return null
   const d = new Date(referenceMs)
@@ -202,6 +249,65 @@ export function normalizeComparableText(text?: string | null): string {
     .trim()
     .toLowerCase()
     .replace(/[.!?…]+$/g, '')
+}
+
+/**
+ * Título normalizado para comparação tolerante (caixa, acentos, espaços, pontuação e
+ * prefixos repetidos), usada para não repetir `Tarefa` quando ela é só o título do item.
+ */
+export function normalizeTitleForComparison(text?: string | null): string {
+  let tokens = (text ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean)
+  let changed = true
+  while (changed && tokens.length > 1) {
+    changed = false
+    for (let size = Math.floor(tokens.length / 2); size >= 1; size -= 1) {
+      const first = tokens.slice(0, size).join(' ')
+      const second = tokens.slice(size, size * 2).join(' ')
+      if (first && first === second) {
+        tokens = tokens.slice(size)
+        changed = true
+        break
+      }
+    }
+  }
+  const labelPrefix = /^(?:pedido(?: do athos)?|tarefa|item)(?: \d+)? /
+  while (labelPrefix.test(tokens.join(' '))) {
+    tokens = tokens.join(' ').replace(labelPrefix, '').split(' ').filter(Boolean)
+  }
+  return tokens.join(' ').trim()
+}
+
+/** `true` quando dois títulos são iguais ignorando caixa, pontuação, espaços e prefixos repetidos. */
+export function titlesEquivalentForUi(a?: string | null, b?: string | null): boolean {
+  const left = normalizeTitleForComparison(a)
+  const right = normalizeTitleForComparison(b)
+  return Boolean(left) && left === right
+}
+
+function cleanBranchValue(branch?: string | null): string {
+  return (branch ?? '').trim().replace(/^refs\/heads\//, '')
+}
+
+/** Branch apenas repete o slug/nome da worktree (ex.: `owner/feat-x` para `feat-x`). */
+export function isRedundantWorkspaceBranch(
+  worktreeName?: string | null,
+  branch?: string | null
+): boolean {
+  const name = cleanBranchValue(worktreeName).toLowerCase()
+  const branchName = cleanBranchValue(branch).toLowerCase()
+  if (!name || !branchName) return false
+  if (name === branchName || branchName.endsWith(`/${name}`)) return true
+  const nameSlug = name.split('/').filter(Boolean).pop() ?? name
+  const branchSlug = branchName.split('/').filter(Boolean).pop() ?? branchName
+  const canonical = (value: string) => value.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  return canonical(nameSlug) === canonical(branchSlug)
 }
 
 const NEXT_STEP_PREFIX = /^(aguardando|bloqueado(?: pelo worker)?|próximo passo:)\s*/

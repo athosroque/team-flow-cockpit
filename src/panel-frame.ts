@@ -28,26 +28,24 @@ import {
   engineLabel,
   formatAgeCompact,
   formatBrasiliaDateTime,
+  formatBrasiliaFooterStamps,
   formatUtcTimesToBrasilia,
   hostDisplayOfBot,
   hostKindOf,
-  itemHasAttentionError,
   isRedundantNextStep,
+  isRedundantWorkspaceBranch,
   isStaleOutput,
-  lastWorkspaceWorkerIndices,
-  planTimelineRows,
   prLabelForItem,
   prStateTone,
   stageLongLabel,
   taskStatusLabel,
   taskStatusPillLabel,
+  titlesEquivalentForUi,
   translatePrChecks,
   visibleItems as filterVisibleItems,
   workerAttentionKind,
   workerStateLabel,
-  workerStateTone,
-  type TimelineCollapsedRun,
-  type TimelinePlanRow
+  workerStateTone
 } from './data/view-helpers'
 import type {
   AvatarSource,
@@ -107,8 +105,6 @@ let lastDragEndAt = 0
 let pendingSnapshot: TelemetrySnapshot | null = null
 /** Threads expandidas manualmente; as demais começam recolhidas. */
 const expandedThreads = new Set<string>()
-/** Sequências longas de workers concluídos expandidas no grafo de execução. */
-const expandedCollapsedRuns = new Set<string>()
 const RELATIVE_TICK_MS = 15_000
 let relativeTicker: ReturnType<typeof setInterval> | null = null
 
@@ -832,29 +828,41 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   const rawBranch = (worker.worktreeBranch ?? '').trim()
   const branch = cleanBranchRef(rawBranch)
   const wsLabelDisplay = cleanBranchRef(worker.workspaceLabel)
-  const wsTitle = [worker.workspaceLabel, rawBranch ? `branch: ${rawBranch}` : ''].filter(Boolean).join(' · ')
+  const branchRedundant = isRedundantWorkspaceBranch(wsLabelDisplay, branch)
+  const wsTitle = [
+    wsLabelDisplay ? `Worktree: ${wsLabelDisplay}` : '',
+    rawBranch ? `Branch: ${rawBranch}` : ''
+  ]
+    .filter(Boolean)
+    .join(' · ')
   const workspaceButton = worker.workspaceId
     ? `<button class="mini-btn thread-open-ws" data-open-workspace="${esc(worker.workspaceId)}" data-workspace-branch="${esc(worker.worktreeBranch ?? '')}" ${worker.worktreeIdentityKey ? `data-workspace-identity="${esc(worker.worktreeIdentityKey)}"` : ''} ${worker.hostId ? `data-workspace-host="${esc(worker.hostId)}"` : ''} title="Ir para o workspace desta execução (${esc(wsTitle)})">Abrir ↗</button>`
     : ''
   const workspaceFoot =
     worker.workspaceId || wsLabelDisplay
       ? `<div class="thread-foot">
-          <span class="thread-ws" title="${esc(wsTitle || wsLabelDisplay)}"><span class="k">Workspace:</span> <span class="thread-ws-name">${esc(wsLabelDisplay || '—')}</span>${branch ? ` <code title="${esc(rawBranch)}">${esc(branch)}</code>` : ''}</span>
+          <span class="thread-ws" title="${esc(wsTitle || worker.workspaceId || wsLabelDisplay)}"><span class="k">Workspace:</span> <span class="thread-ws-name">${esc(wsLabelDisplay || '—')}</span>${branch && !branchRedundant ? ` <code title="${esc(rawBranch)}">${esc(branch)}</code>` : ''}</span>
           ${workspaceButton}
         </div>`
       : ''
   const showHost = workerHostDiffers(worker, parentBot)
-  const itemLine =
-    worker.itemNumber != null && !isSession
-      ? `<div class="thread-line"><span class="k">Item</span><button type="button" class="mini-btn" data-open-item="${worker.itemNumber}" title="${esc(`#${worker.itemNumber}${worker.itemTitle ? ` · ${worker.itemTitle}` : ''}`)}">#${worker.itemNumber}${worker.itemTitle ? ` · ${esc(worker.itemTitle)}` : ''}</button></div>`
-      : ''
-  const taskTitle = worker.fullTitle ?? worker.title ?? ''
+  const hasLinkedItem = worker.itemNumber != null && !isSession
+  const linkedItemTitle = (worker.itemTitle ?? '').trim()
+  const taskTitle = (worker.fullTitle ?? worker.title ?? '').trim()
+  const mergedTitleShort = (linkedItemTitle || worker.title || '').trim()
+  const mergedTitleFull = (linkedItemTitle || taskTitle).trim()
+  const taskIsDistinct = Boolean(
+    linkedItemTitle && taskTitle && !titlesEquivalentForUi(linkedItemTitle, taskTitle)
+  )
+  const itemLine = hasLinkedItem
+    ? `<div class="thread-line thread-item-task"><span class="k">Item</span><button type="button" class="mini-btn thread-item-ref" data-open-item="${worker.itemNumber}" title="${esc(`#${worker.itemNumber}${mergedTitleFull ? ` · ${mergedTitleFull}` : ''}`)}">#${worker.itemNumber} ↗</button>${mergedTitleShort ? `<span class="thread-item-title" title="${esc(mergedTitleFull)}">${esc(mergedTitleShort)}</span>` : ''}</div>`
+    : ''
   const taskLine =
-    worker.title && !isSession
+    worker.title && !isSession && (!hasLinkedItem || taskIsDistinct)
       ? `<div class="thread-line"><span class="k">Tarefa</span><span title="${esc(taskTitle)}">${esc(worker.title)}</span></div>`
       : ''
-  const hasItemLine = worker.itemNumber != null && !isSession
-  const hasTaskLine = Boolean(worker.title && !isSession)
+  const hasItemLine = hasLinkedItem
+  const hasTaskLine = Boolean(worker.title && !isSession && (!hasLinkedItem || taskIsDistinct))
   const promptFull = (worker.fullPrompt ?? worker.prompt ?? '').trim()
   const showPedido = Boolean(
     isSession && worker.state === 'working' && !hasItemLine && !hasTaskLine && promptFull
@@ -1296,7 +1304,7 @@ function sessionValueHtml(item: TaskFlowItem): string {
 }
 
 /** Ícone do nó do Grafo: usa o ícone real vindo do worker quando presente. */
-function timelineAgentIcon(node: ItemTimelineNode): string | null {
+function timelineAgentIcon(node: Pick<ItemTimelineNode, 'agent' | 'agentIconSrc'>): string | null {
   if (node.agentIconSrc) return node.agentIconSrc
   const agent = (node.agent ?? '').trim().toLowerCase()
   if (!agent || agent === 'other') return null
@@ -1311,135 +1319,169 @@ function timelineAgentIcon(node: ItemTimelineNode): string | null {
   return null
 }
 
-function timelineNodeRow(
-  node: ItemTimelineNode,
-  step: number,
+function latestDispatchIdOf(item: TaskFlowItem): string {
+  const last = item.linkedDispatches[item.linkedDispatches.length - 1]
+  if (last) return last
+  const workerNodes = (item.timelineNodes ?? []).filter(
+    (node) => node.kind === 'worker' && node.dispatchId
+  )
+  return workerNodes[workerNodes.length - 1]?.dispatchId ?? ''
+}
+
+function drawerExecutionState(
+  node: ItemTimelineNode | undefined,
+  failed: boolean
+): { label: string; tone: string; title: string } {
+  const badge = (node?.badge ?? '').trim()
+  if (badge === 'Executando') {
+    return { label: '● Executando', tone: 'st-work', title: 'Estado do worker: Executando' }
+  }
+  if (badge === 'Concluído' || badge === 'Concluido') {
+    return { label: 'Concluído', tone: 'st-done', title: 'Estado do worker: Concluído' }
+  }
+  if (badge === 'Interrompido') {
+    return { label: 'Interrompido', tone: 'st-error', title: 'Estado do worker: Interrompido' }
+  }
+  if (badge === 'Falhou' || badge === 'Erro') {
+    return { label: 'Falhou', tone: 'st-error', title: 'Estado do worker: Falhou' }
+  }
+  if (badge === 'Aguardando') {
+    return { label: 'Aguardando', tone: 'st-wait', title: 'Estado do worker: Aguardando' }
+  }
+  if (failed) return { label: 'Falhou', tone: 'st-error', title: 'Estado do worker: Falhou' }
+  return {
+    label: badge || '—',
+    tone: badge ? 'st-idle' : 'st-idle',
+    title: badge ? `Estado do worker: ${badge}` : 'Estado do worker desconhecido'
+  }
+}
+
+function drawerExecutionRow(
+  node: ItemTimelineNode | undefined,
+  dispatchId: string,
   ownerBot: BotNode | undefined,
   now: number,
-  showOpenWorkspace: boolean
+  failureNode: ItemTimelineNode | undefined
 ): string {
-  const isFailure = node.kind === 'failure-branch'
-  const number = isFailure ? '' : `${step}. `
-  const hostTitle = node.host
-    ? `Host ${node.host}${node.hostDetail ? ` · ${node.hostDetail}` : ''}`
-    : ''
-  let circle = '<span class="tl-glyph">•</span>'
-  if (node.kind === 'owner' && ownerBot) {
-    circle = avatarHtml(ownerBot.avatar, ownerBot.accentHex, ownerBot.name, 'xs')
-  } else if (node.kind === 'worker') {
-    const icon = timelineAgentIcon(node)
-    circle = icon
-      ? `<img class="tl-agent-icon" src="${esc(assetUrl(icon))}" alt="${esc(node.title)}" loading="lazy" draggable="false" />`
-      : '<span class="tl-glyph">⚙</span>'
-  } else if (node.kind === 'pr') {
-    circle = '<span class="tl-glyph">↗</span>'
-  } else if (node.kind === 'stage') {
-    circle = '<span class="tl-glyph">◎</span>'
-  } else if (isFailure) {
-    circle = '<span class="tl-glyph">!</span>'
+  const activeWorker = ownerBot?.activeWorkers.find(
+    (worker) => worker.kind !== 'session' && worker.dispatchId === dispatchId
+  )
+  const iconSource = node ?? activeWorker
+  const iconSrc = iconSource ? timelineAgentIcon(iconSource) : null
+  const iconHtml = iconSrc
+    ? `<img class="exec-icon" src="${esc(assetUrl(iconSrc))}" alt="" loading="lazy" draggable="false" />`
+    : '<span class="exec-icon exec-icon-fallback" title="Motor desconhecido" aria-hidden="true">⚙</span>'
+  const failed =
+    Boolean(failureNode) ||
+    node?.tone === 'failure' ||
+    activeWorker?.state === 'failed' ||
+    (activeWorker ? workerAttentionKind(activeWorker) === 'error' : false)
+  const state = drawerExecutionState(node, failed)
+  const modelLabel = node?.modelLabel ?? activeWorker?.modelLabel ?? ''
+  const modelShort = modelLabel
+    ? compactModelLabel(modelLabel)
+    : node?.agent && node.agent !== 'other'
+      ? engineLabel(node.agent)
+      : activeWorker && activeWorker.agent !== 'other'
+        ? engineLabel(activeWorker.agent)
+        : ''
+  const host = node?.host ?? activeWorker?.host ?? ''
+  const hostDetail = node?.hostDetail ?? activeWorker?.hostDetail ?? ''
+  const timestampMs = node?.timestampMs
+  const timeRel = timestampMs ? relativeAgo(timestampMs, now) : ''
+  const subParts: string[] = []
+  if (modelShort) subParts.push(esc(modelShort))
+  if (host) subParts.push(esc(host))
+  if (timestampMs) {
+    subParts.push(`<span data-relative-at="${timestampMs}">${esc(timeRel)}</span>`)
   }
-  const mini =
-    node.kind === 'owner'
-      ? '+'
-      : isFailure || node.tone === 'failure'
-        ? '!'
-        : node.kind === 'pr' || node.kind === 'stage'
-          ? '↗'
-          : /conclu|succeeded|done/i.test(node.badge)
-            ? '✓'
-            : '◷'
-  const openWorkspace =
-    node.kind === 'worker' && node.workspaceId && showOpenWorkspace
-      ? `<button class="mini-btn tl-open" data-open-workspace="${esc(node.workspaceId)}" data-workspace-branch="${esc(node.worktreeBranch ?? '')}" ${node.worktreeIdentityKey ? `data-workspace-identity="${esc(node.worktreeIdentityKey)}"` : ''} ${node.hostId ? `data-workspace-host="${esc(node.hostId)}"` : ''} title="Abrir workspace ${esc([node.workspaceLabel ?? node.workspaceId, node.worktreeBranch ? `branch: ${node.worktreeBranch}` : ''].filter(Boolean).join(' · '))}">Abrir ↗</button>`
-      : ''
-  const copyButton =
-    node.kind === 'worker' && node.dispatchId
-      ? `<button class="chip-copy tl-copy" data-copy-text="${esc(node.dispatchId)}" title="Copiar dispatch ${esc(node.dispatchId)}">⎘</button>`
-      : ''
-  const timeLabel = node.timestampMs ? relativeAgo(node.timestampMs, now) : ''
-  const subtitle = [node.subtitle, timeLabel].filter(Boolean).join(' · ')
-  const subtitleHtml = [
-    node.subtitle ? esc(node.subtitle) : '',
-    node.timestampMs
-      ? `<span data-relative-at="${node.timestampMs}">${esc(timeLabel)}</span>`
-      : ''
+  const subTitle = [
+    modelLabel ? `Modelo: ${modelLabel}` : '',
+    host ? `Host: ${host}${hostDetail ? ` · ${hostDetail}` : ''}` : '',
+    timestampMs ? formatBrasiliaDateTime(timestampMs) : ''
   ]
     .filter(Boolean)
     .join(' · ')
-  const rawDetails =
-    isFailure && node.reasonRaw && node.reasonRaw !== node.subtitle
-      ? `<details class="tl-raw"><summary title="${esc(node.reasonRaw)}">Mensagem técnica</summary><code title="${esc(node.reasonRaw)}">${esc(node.reasonRaw)}</code></details>`
-      : ''
-  const circleTitle = [node.title, hostTitle].filter(Boolean).join(' · ')
-  const subTitle = [isFailure && node.reasonRaw ? node.reasonRaw : node.subtitle, hostTitle]
-    .filter(Boolean)
-    .join(' · ')
-  const badge = node.badge
-    ? `<span class="tl-badge ${esc(node.tone)}" title="${esc(`${node.title}${node.subtitle ? `: ${node.subtitle}` : ''}`)}">${esc(node.badge)}</span>`
+  const workspaceId = node?.workspaceId ?? activeWorker?.workspaceId
+  const worktreeBranch = node?.worktreeBranch ?? activeWorker?.worktreeBranch ?? ''
+  const identityKey = node?.worktreeIdentityKey ?? activeWorker?.worktreeIdentityKey
+  const hostId = node?.hostId ?? activeWorker?.hostId
+  const workspaceLabel = node?.workspaceLabel ?? activeWorker?.workspaceLabel ?? ''
+  const openWorkspace = workspaceId
+    ? `<button type="button" class="mini-btn exec-open" data-open-workspace="${esc(workspaceId)}" data-workspace-branch="${esc(worktreeBranch)}" ${identityKey ? `data-workspace-identity="${esc(identityKey)}"` : ''} ${hostId ? `data-workspace-host="${esc(hostId)}"` : ''} title="Abrir workspace ${esc([workspaceLabel || workspaceId, worktreeBranch ? `branch: ${worktreeBranch}` : ''].filter(Boolean).join(' · '))}">Abrir ↗</button>`
     : ''
-  return `
-    <div class="tl-row ${esc(node.kind)}"${node.kind === 'pr' && node.prUrl ? ` data-open-external="${esc(node.prUrl)}"` : ''}>
-      <div class="tl-rail">
-        <span class="tl-circle" title="${esc(circleTitle)}">${circle}<span class="tl-mini ${esc(node.tone)}">${mini}</span></span>
-      </div>
-      <div class="tl-content">
-        <div class="tl-head">
-          <span class="tl-title" title="${esc(node.title)}">${number}${esc(node.title)}</span>
-          ${node.modelLabel ? modelPill(node.modelLabel, node.modelStatus) : ''}
-          ${copyButton}
-          ${badge}
-          ${openWorkspace}
-        </div>
-        ${subtitle ? `<div class="tl-sub"${subTitle ? ` title="${esc(subTitle)}"` : ''}>${subtitleHtml}</div>` : ''}
-        ${rawDetails}
-      </div>
-    </div>`
+  const failSummary =
+    failureNode?.subtitle || failureNode?.reasonSummary || node?.reasonSummary || ''
+  const failTitle = failureNode?.title || ''
+  const failTitleAttr = [failTitle, failureNode?.reasonRaw].filter(Boolean).join(' · ') || failSummary
+  const failHtml = failed
+    ? `<div class="exec-fail" title="${esc(failTitleAttr)}">⚠ ${esc(failSummary || failTitle || 'Falha no dispatch')}</div>`
+    : ''
+  const rawDetails =
+    failed && failureNode?.reasonRaw && failureNode.reasonRaw !== failureNode.subtitle
+      ? `<details class="exec-raw"><summary title="${esc(failureNode.reasonRaw)}">Mensagem técnica</summary><code title="${esc(failureNode.reasonRaw)}">${esc(failureNode.reasonRaw)}</code></details>`
+      : ''
+  const id = dispatchId || node?.dispatchId || ''
+  return `<div class="exec-row${failed ? ' is-failed' : ''}">
+    <span class="exec-icon-slot" title="${esc(engineLabel(node?.agent ?? activeWorker?.agent))}">${iconHtml}</span>
+    <code class="exec-id" title="${esc(node?.title || id)}">${esc(id)}</code>
+    <span class="exec-sub"${subTitle ? ` title="${esc(subTitle)}"` : ''}>${subParts.join(' · ') || '<span class="muted">—</span>'}</span>
+    <span class="pill exec-state ${state.tone}" title="${esc(state.title)}">${esc(state.label)}</span>
+    ${openWorkspace}
+    ${failHtml}
+    ${rawDetails}
+  </div>`
 }
 
-function timelineCollapsedRow(run: TimelineCollapsedRun, expanded: boolean): string {
-  const label = expanded
-    ? `− ${run.middleCount} etapas intermediárias concluídas — clique para recolher`
-    : `+ ${run.middleCount} etapas intermediárias concluídas — clique para expandir`
-  return `
-    <div class="tl-row collapsed">
-      <div class="tl-rail"><span class="tl-circle"><span class="tl-glyph">…</span></span></div>
-      <div class="tl-content">
-        <button type="button" class="tl-collapse-btn" data-toggle-collapsed="${esc(run.key)}" title="${esc(label)}">${esc(label)}</button>
-      </div>
-    </div>`
-}
-
-/** Último worker de cada sequência com o mesmo workspace recebe o único `Abrir ↗`. */
-function openWorkspaceIndices(nodes: readonly ItemTimelineNode[]): Set<number> {
-  return lastWorkspaceWorkerIndices(nodes)
-}
-
-function timelineGraph(item: TaskFlowItem, ownerBot: BotNode | undefined): string {
+function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): string {
   const nodes = item.timelineNodes ?? []
-  if (nodes.length === 0) return ''
+  const workerNodes = nodes
+    .filter((node) => node.kind === 'worker')
+    .slice()
+    .sort((a, b) => (b.timestampMs ?? 0) - (a.timestampMs ?? 0) || b.order - a.order)
+  const failureNodes = nodes.filter((node) => node.kind === 'failure-branch')
   const now = relativeNow()
-  const steps: number[] = []
-  let running = 0
-  for (const node of nodes) {
-    if (node.kind !== 'failure-branch') running += 1
-    steps.push(running)
-  }
-  const openIndices = openWorkspaceIndices(nodes)
-  const rows = planTimelineRows(nodes, expandedCollapsedRuns)
-    .map((row: TimelinePlanRow) =>
-      row.type === 'node'
-        ? timelineNodeRow(nodes[row.index], steps[row.index], ownerBot, now, openIndices.has(row.index))
-        : timelineCollapsedRow(row.run, row.expanded)
-    )
-    .join('')
-  return `
-    <div class="block exec-graph-block">
-      <div class="exec-graph-head">
-        <span class="k">Grafo de execução (ordem + bot/motor + desvios)</span>
-        <span class="prop-note">ramo tracejado = falha / desvio</span>
-      </div>
-      <div class="exec-graph">${rows}</div>
+  if (workerNodes.length === 0) {
+    const fallbackIds = item.linkedDispatches.filter(Boolean).slice().reverse()
+    if (fallbackIds.length === 0) {
+      return '<div class="exec-empty muted">Nenhuma execução registrada ainda</div>'
+    }
+    const rows = fallbackIds
+      .map((dispatchId) => {
+        const failureNode = failureNodes.find((failure) => failure.dispatchId === dispatchId)
+        return drawerExecutionRow(undefined, dispatchId, ownerBot, now, failureNode)
+      })
+      .join('')
+    return `<div class="block exec-block">
+      <div class="exec-head"><span class="k">Execuções (${fallbackIds.length})</span></div>
+      <div class="exec-list">${rows}</div>
     </div>`
+  }
+  const rows = workerNodes
+    .map((node) => {
+      const dispatchId = node.dispatchId ?? ''
+      const failureNode =
+        failureNodes.find((failure) => failure.dispatchId === dispatchId) ??
+        (node.tone === 'failure'
+          ? failureNodes.find((failure) => !failure.dispatchId)
+          : undefined)
+      return drawerExecutionRow(node, dispatchId, ownerBot, now, failureNode)
+    })
+    .join('')
+  return `<div class="block exec-block">
+    <div class="exec-head"><span class="k">Execuções (${workerNodes.length})</span></div>
+    <div class="exec-list">${rows}</div>
+  </div>`
+}
+
+function drawerFooter(item: TaskFlowItem): string {
+  const stamps = formatBrasiliaFooterStamps(item.createdAtMs, item.updatedAtMs)
+  const dispatchId = latestDispatchIdOf(item)
+  const command = dispatchId ? `orca orchestration worker-show --dispatch ${dispatchId}` : ''
+  const copyButton = command
+    ? `<button type="button" class="ghost-btn" data-copy-command="${esc(command)}" title="Copiar ${esc(command)}">⎘ Copiar worker-show</button>`
+    : ''
+  return `<div class="drawer-footer"><span class="drawer-stamps">${esc(stamps)}</span>${copyButton}</div>`
 }
 
 function dispatchNodeFor(item: TaskFlowItem, dispatchId: string): ItemTimelineNode | undefined {
@@ -1491,14 +1533,10 @@ function renderDrawer(): void {
           hostId: actionWorker.hostId
         }
       : linkedWorkspace
-  const workspaceLabelClean = workspaceTarget?.label ? cleanBranchRef(workspaceTarget.label) : ''
   const workspaceBranchClean = cleanBranchRef(workspaceTarget?.branch)
   const workspaceTitleDetail = workspaceTarget?.label
     ? [workspaceTarget.label, workspaceTarget.branch ? `branch: ${workspaceTarget.branch}` : ''].filter(Boolean).join(' · ')
     : workspaceBranchClean
-  const workspaceButton = workspaceTarget
-    ? `<button class="mini-btn" data-open-workspace="${esc(workspaceTarget.workspaceId)}" data-workspace-branch="${esc(workspaceTarget.branch ?? '')}" ${workspaceTarget.identityKey ? `data-workspace-identity="${esc(workspaceTarget.identityKey)}"` : ''} ${workspaceTarget.hostId ? `data-workspace-host="${esc(workspaceTarget.hostId)}"` : ''} title="Ir para o workspace vinculado${workspaceTitleDetail ? ` (${esc(workspaceTitleDetail)})` : ''}">Ir para Workspace${workspaceLabelClean ? ` (${esc(workspaceLabelClean)})` : ''} ↗</button>`
-    : ''
   const itemChatIsHome = Boolean(
     item.chatId && (item.chatIsHome === true || item.chatId === sessionChat)
   )
@@ -1509,19 +1547,6 @@ function renderDrawer(): void {
     item.chatId && !itemChatIsHome ? botOpenButton('Abrir Chat ↗', item.chatId) : ''
   const homeButton = bot ? botOpenButton('Home ↗', sessionChat) : ''
   const topActions = `${workspaceTopButton}${chatButton}${homeButton}`
-  const prNumberLabel =
-    item.linkedPrNumber != null ? `PR #${item.linkedPrNumber}` : prLabelForItem(item) || 'PR'
-  const prActionButton = item.linkedPrUrl
-    ? `<button class="mini-btn" data-open-external="${esc(item.linkedPrUrl)}" title="Abrir ${esc(item.linkedPrUrl)}">Abrir ${esc(prNumberLabel)} ↗</button>`
-    : ''
-  const lastDispatch = item.linkedDispatches[item.linkedDispatches.length - 1]
-  const workerShowCommand = lastDispatch
-    ? `orca orchestration worker-show --dispatch ${lastDispatch}`
-    : ''
-  const copyWorkerShowButton = workerShowCommand
-    ? `<button class="mini-btn" data-copy-text="${esc(workerShowCommand)}" title="Copiar ${esc(workerShowCommand)}">Copiar worker-show</button>`
-    : ''
-  const hasActions = Boolean(workspaceButton || prActionButton || copyWorkerShowButton)
   const dispatches = item.linkedDispatches.length
     ? `<span class="chip-list">${item.linkedDispatches
         .map((id) => {
@@ -1619,20 +1644,8 @@ function renderDrawer(): void {
           ? `<div class="block"><span class="k">Soneca até</span><span>${esc(formatBrasiliaDateTime(item.snoozedUntilMs))}</span></div>`
           : ''
       }
-      ${timelineGraph(item, bot)}
-      <div class="block">
-        <span class="k">Linha do tempo</span>
-        <div class="timeline">
-          ${item.createdAtMs ? `<span>• Criado <code>${formatBrasiliaDateTime(item.createdAtMs)}</code></span>` : ''}
-          <span>• Atualizado <code>${formatBrasiliaDateTime(item.updatedAtMs)}</code></span>
-          <span>• Estágio: ${esc(stageLongLabel(item.currentStage))}</span>
-          <span>• Status: ${esc(taskStatusLabel(item.status))}</span>
-        </div>
-      </div>
-      <div class="block">
-        <span class="k">Ações</span>
-        <div class="drawer-actions">${hasActions ? `${workspaceButton}${prActionButton}${copyWorkerShowButton}` : '<span class="empty-hint">Sem workspace ou PR vinculado a este item.</span>'}</div>
-      </div>
+      ${drawerExecutions(item, bot)}
+      ${drawerFooter(item)}
     </div>`
   drawer.hidden = false
   backdrop.hidden = false
@@ -2052,16 +2065,11 @@ async function manualRefresh(): Promise<void> {
 
 drawer.addEventListener('click', (event) => {
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-toggle-collapsed]'
+    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text]'
   )
   if (!target) return
   if (target.dataset.closeDrawer) closeDrawer()
-  else if (target.dataset.toggleCollapsed) {
-    const key = target.dataset.toggleCollapsed
-    if (expandedCollapsedRuns.has(key)) expandedCollapsedRuns.delete(key)
-    else expandedCollapsedRuns.add(key)
-    renderDrawer()
-  } else if (target.dataset.openBot) void runOpenBot(target)
+  else if (target.dataset.openBot) void runOpenBot(target)
   else if (target.hasAttribute('data-open-workspace')) void runOpenWorkspace(target)
   else if (target.dataset.copyCommand || target.dataset.copyText) {
     void copyCommand(target.dataset.copyText ?? target.dataset.copyCommand ?? '')

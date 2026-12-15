@@ -550,6 +550,107 @@ a.pr-pill:hover { filter: brightness(1.08); }
   font-weight: 700;
 }
 
+/* ---------- Execuções compactas e micro-rodapé do Drawer ---------- */
+.exec-block { gap: 6px; }
+.exec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.exec-list { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.exec-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, auto) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 7px;
+  border: 1px solid var(--tf-border);
+  border-radius: 6px;
+  background: var(--tf-bg);
+  font-size: 10.5px;
+  min-width: 0;
+}
+.exec-row.is-failed {
+  border-color: color-mix(in srgb, var(--tf-error) 42%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-error) 8%, transparent);
+}
+.exec-icon-slot { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: 0 0 auto; }
+.exec-icon { width: 15px; height: 15px; object-fit: contain; border-radius: 3px; display: block; }
+.exec-icon-fallback {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 15px; height: 15px; border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--tf-muted) 35%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-muted) 12%, transparent);
+  color: var(--tf-muted); font-size: 10px; line-height: 1;
+}
+.exec-id {
+  font-family: var(--tf-mono);
+  font-size: 10px;
+  font-weight: 700;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.exec-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--tf-muted);
+}
+.exec-state { flex: 0 0 auto; white-space: nowrap; }
+.exec-open { flex: 0 0 auto; padding: 1px 6px; font-size: 10px; line-height: 1.35; }
+.exec-fail {
+  grid-column: 1 / -1;
+  min-width: 0;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--tf-error-ink);
+  overflow-wrap: anywhere;
+}
+.exec-raw { grid-column: 1 / -1; min-width: 0; font-size: 9.5px; color: var(--tf-muted); }
+.exec-raw summary { cursor: pointer; font-weight: 700; }
+.exec-raw code {
+  display: block;
+  margin-top: 2px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--tf-muted) 10%, transparent);
+  font-family: var(--tf-mono);
+  font-size: 9.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.exec-empty { font-size: 11px; padding: 2px 0; }
+.drawer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--tf-border);
+  font-size: 10px;
+  color: var(--tf-muted);
+}
+.drawer-stamps { min-width: 0; font-variant-numeric: tabular-nums; }
+.ghost-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tf-muted);
+  border-radius: 6px;
+  padding: 2px 6px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ghost-btn:hover {
+  color: var(--tf-fg);
+  border-color: var(--tf-border);
+  background: var(--tf-card);
+}
+
 /* ---------- Grafo vertical ramificado do Drawer (Opção 2) ---------- */
 .exec-graph-block { gap: 8px; }
 .exec-graph-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
@@ -740,6 +841,16 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .thread-line { display: flex; gap: 5px; font-size: 10.5px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
 .thread-line .k { color: var(--tf-muted); font-weight: 700; flex: 0 0 auto; }
 .thread-line > :not(.k) { min-width: 0; overflow-wrap: anywhere; word-break: break-word; max-width: 100%; }
+.thread-item-task { flex-wrap: nowrap; align-items: center; }
+.thread-item-ref { flex: 0 0 auto; }
+.thread-line .thread-item-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
 .pedido-text {
   display: -webkit-box;
   -webkit-line-clamp: 2;

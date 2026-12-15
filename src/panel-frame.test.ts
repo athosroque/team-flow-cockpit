@@ -1,7 +1,13 @@
 import { assert, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { hostDisplayOfBot } from './data/view-helpers'
+import {
+  formatBrasiliaFooterStamps,
+  formatBrasiliaShortDateTime,
+  hostDisplayOfBot,
+  isRedundantWorkspaceBranch,
+  titlesEquivalentForUi
+} from './data/view-helpers'
 import type { BotNode, WorkerExecution } from './types'
 
 const frame = readFileSync(resolve(import.meta.dirname, 'panel-frame.ts'), 'utf8')
@@ -105,7 +111,8 @@ test('botão Item no sub-card do worker expõe title completo com número e tít
   const threadEnd = frame.indexOf('function botCountSummary')
   const threadBlock = frame.slice(threadStart, threadEnd)
   assert.ok(threadBlock.includes('data-open-item="${worker.itemNumber}"'))
-  assert.ok(threadBlock.includes('title="${esc(`#${worker.itemNumber}${worker.itemTitle ? ` · ${worker.itemTitle}` : \'\'}`)}"'))
+  assert.ok(threadBlock.includes('title="${esc(`#${worker.itemNumber}${mergedTitleFull ? ` · ${mergedTitleFull}` : \'\'}`)}"'))
+  assert.ok(threadBlock.includes('class="thread-item-title" title="${esc(mergedTitleFull)}"'))
 })
 
 test('CSS do sub-card de worker contém contenção e truncamento para evitar estouro horizontal', () => {
@@ -576,6 +583,91 @@ test('ajustes do card: pill de motor sólida, cabeçalho da thread em linha úni
   assert.ok(frame.includes('return counts ? `${role} · ${counts}` : role'))
   assert.match(css, /\.bot-chips\s*\{[^}]*gap:\s*3px;/s)
   assert.match(css, /\.selected-pill\s*\{[^}]*padding:\s*1px 5px;[^}]*font-size:\s*9\.5px;/s)
+})
+
+test('Drawer Opção A: lista compacta Execuções (N), destaque de falha e micro-rodapé em BRT', () => {
+  const execStart = frame.indexOf('function drawerExecutionRow')
+  const execEnd = frame.indexOf('function dispatchNodeFor')
+  const execBlock = frame.slice(execStart, execEnd)
+  assert.ok(execBlock.includes('Execuções (${workerNodes.length})'))
+  assert.ok(execBlock.includes('Execuções (${fallbackIds.length})'))
+  assert.ok(execBlock.includes('Nenhuma execução registrada ainda'))
+  assert.ok(execBlock.includes("exec-row${failed ? ' is-failed' : ''}"))
+  assert.ok(execBlock.includes('⚠ ${esc(failSummary'))
+  assert.ok(execBlock.includes('reasonRaw'))
+  assert.ok(execBlock.includes('Abrir ↗'))
+  assert.ok(execBlock.includes('data-open-workspace="${esc(workspaceId)}"'))
+  for (const attr of ['data-workspace-branch', 'data-workspace-identity', 'data-workspace-host']) {
+    assert.ok(execBlock.includes(attr))
+  }
+  assert.ok(execBlock.includes('data-relative-at="${timestampMs}"'))
+  assert.ok(execBlock.includes('timelineAgentIcon'))
+  assert.ok(execBlock.includes('formatBrasiliaDateTime(timestampMs)'))
+  const footerBlock = frame.slice(frame.indexOf('function drawerFooter'), frame.indexOf('function dispatchNodeFor'))
+  assert.ok(footerBlock.includes('formatBrasiliaFooterStamps'))
+  assert.ok(footerBlock.includes('data-copy-command="${esc(command)}"'))
+  assert.ok(footerBlock.includes('orca orchestration worker-show --dispatch ${dispatchId}'))
+  assert.ok(footerBlock.includes('⎘ Copiar worker-show'))
+  const renderStart = frame.indexOf('function renderDrawer')
+  const renderEnd = frame.indexOf('function closeDrawer')
+  const renderBlock = frame.slice(renderStart, renderEnd)
+  assert.ok(renderBlock.includes('${drawerExecutions(item, bot)}'))
+  assert.ok(renderBlock.includes('${drawerFooter(item)}'))
+  assert.equal(renderBlock.includes('Grafo de execução'), false)
+  assert.equal(renderBlock.includes('Linha do tempo'), false)
+  assert.equal(renderBlock.includes('>Ações<'), false)
+  const created = Date.UTC(2026, 11, 14, 18, 0, 0)
+  const updated = Date.UTC(2026, 11, 14, 18, 30, 0)
+  assert.equal(formatBrasiliaShortDateTime(created), '14/12 15:00 BRT')
+  assert.equal(formatBrasiliaShortDateTime(Date.UTC(2026, 11, 14, 2, 30, 0)), '13/12 23:30 BRT')
+  assert.equal(formatBrasiliaShortDateTime(undefined), '—')
+  assert.equal(
+    formatBrasiliaFooterStamps(created, updated),
+    'Criado 14/12 15:00 BRT · Atualizado 14/12 15:30 BRT'
+  )
+  assert.equal(
+    formatBrasiliaFooterStamps(undefined, updated),
+    'Atualizado 14/12 15:30 BRT'
+  )
+  assert.ok(css.includes('.exec-row.is-failed'))
+  assert.ok(css.includes('.drawer-footer'))
+  assert.ok(css.includes('.ghost-btn'))
+})
+
+test('Sub-card: Item e Tarefa fundidos em #<N> ↗ com título truncado e deduplicação tolerante', () => {
+  const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
+  assert.ok(threadBlock.includes('thread-item-task'))
+  assert.ok(threadBlock.includes('data-open-item="${worker.itemNumber}"'))
+  assert.ok(threadBlock.includes('>#${worker.itemNumber} ↗</button>'))
+  assert.ok(threadBlock.includes('class="thread-item-title" title="${esc(mergedTitleFull)}"'))
+  assert.ok(threadBlock.includes('titlesEquivalentForUi(linkedItemTitle, taskTitle)'))
+  assert.ok(threadBlock.includes('worker.title && !isSession && (!hasLinkedItem || taskIsDistinct)'))
+  assert.match(
+    css,
+    /\.thread-line \.thread-item-title\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s
+  )
+  assert.equal(titlesEquivalentForUi('Pedido: Ajustar o Drawer!', 'pedido ajustar o drawer'), true)
+  assert.equal(titlesEquivalentForUi('  Ajustar  o   Drawer...', 'Ajustar o drawer'), true)
+  assert.equal(titlesEquivalentForUi('Pedido: Pedido: Ajustar o Drawer', 'Ajustar o Drawer'), true)
+  assert.equal(titlesEquivalentForUi('Ajustar o Drawer', 'Ajustar o Dashboard'), false)
+})
+
+test('Rodapé Workspace omite branch redundante mantendo-a no tooltip e preserva data-* do Abrir', () => {
+  const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
+  assert.ok(threadBlock.includes('isRedundantWorkspaceBranch(wsLabelDisplay, branch)'))
+  assert.ok(threadBlock.includes('branch && !branchRedundant'))
+  assert.ok(threadBlock.includes('Worktree: ${wsLabelDisplay}'))
+  assert.ok(threadBlock.includes('Branch: ${rawBranch}'))
+  assert.ok(threadBlock.includes('data-open-workspace="${esc(worker.workspaceId)}"'))
+  assert.ok(threadBlock.includes('data-workspace-branch="${esc(worker.worktreeBranch ?? \'\')}"'))
+  for (const attr of ['data-workspace-identity', 'data-workspace-host']) {
+    assert.ok(threadBlock.includes(attr))
+  }
+  assert.equal(isRedundantWorkspaceBranch('feat-cockpit-pedido-agent-mail', 'athosroque/feat-cockpit-pedido-agent-mail'), true)
+  assert.equal(isRedundantWorkspaceBranch('refs/heads/feat-x', 'owner/feat-x'), true)
+  assert.equal(isRedundantWorkspaceBranch('feat-cockpit-pedido-agent-mail', 'master'), false)
+  assert.equal(isRedundantWorkspaceBranch('feat-cockpit-pedido-agent-mail', 'main'), false)
+  assert.equal(isRedundantWorkspaceBranch('feat-cockpit-pedido-agent-mail', 'athosroque/feat-outra-coisa'), false)
 })
 
 test('Opção 2: bloco Pedido reconhece agent mail com avatar do remetente em snap.bots, chip de tipo e assunto em 2 linhas', () => {
