@@ -331,11 +331,11 @@ html, body {
 .bot-summary-pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bot-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .bot-foot .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bot-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
-.bot-chips .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; }
+.bot-chips .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 6px; }
 .bot-home { margin-left: auto; flex: 0 0 auto; padding: 1px 6px; font-size: 10px; line-height: 1.35; }
 .bot-links { gap: 4px; }
-.selected-pill { background: color-mix(in srgb, var(--tf-wait) 16%, transparent); color: var(--tf-wait-ink); }
+.selected-pill { background: color-mix(in srgb, var(--tf-wait) 16%, transparent); color: var(--tf-wait-ink); padding: 1px 5px; font-size: 9.5px; flex: 0 0 auto; white-space: nowrap; }
 
 .pills { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .pill {
@@ -353,9 +353,9 @@ html, body {
   margin-right: 3px;
 }
 .pill .engine-icon { margin-right: 0; }
-.pill.ag { background: color-mix(in srgb, var(--tf-engine-ag) 16%, transparent); color: var(--tf-engine-ag-ink); }
-.pill.oc { background: color-mix(in srgb, var(--tf-engine-oc) 16%, transparent); color: var(--tf-engine-oc-ink); }
-.pill.other { background: color-mix(in srgb, var(--tf-muted) 14%, transparent); color: var(--tf-muted); }
+.pill.ag { background: #1b1e34; color: #c7d2fe; border: 1px solid #303766; }
+.pill.oc { background: #102a27; color: #99f6e4; border: 1px solid #1f5a50; }
+.pill.other { background: color-mix(in srgb, var(--tf-muted) 14%, transparent); color: var(--tf-muted); border: 1px solid color-mix(in srgb, var(--tf-muted) 35%, transparent); }
 .pill.st-work { background: color-mix(in srgb, var(--tf-work) 16%, transparent); color: var(--tf-work-ink); }
 .pill.st-rev { background: color-mix(in srgb, var(--tf-review) 16%, transparent); color: var(--tf-review-ink); }
 .pill.st-wait { background: color-mix(in srgb, var(--tf-wait) 16%, transparent); color: var(--tf-wait-ink); }
@@ -693,18 +693,18 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .thread.permission { border-left-color: color-mix(in srgb, var(--tf-error) 55%, transparent); }
 .thread.permission::before { background: var(--tf-error); }
 .thread-head {
-  display: flex; align-items: flex-start; gap: 4px;
-  flex-wrap: wrap; min-width: 0; row-gap: 2px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  flex-wrap: nowrap; min-width: 0;
   font-size: 10.5px;
 }
 .thread-head-main {
   display: flex; flex-direction: column; gap: 1px;
-  min-width: 0; flex: 1 1 110px;
+  min-width: 0; flex: 1 1 auto;
 }
 .thread-head-meta {
-  display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 4px; flex-wrap: nowrap;
   justify-content: flex-end; margin-left: auto;
-  min-width: 0; max-width: 100%; flex: 0 1 auto;
+  min-width: 0; max-width: 100%; flex: 0 0 auto;
 }
 .thread-title {
   font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

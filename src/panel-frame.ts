@@ -155,6 +155,10 @@ function modelStatusClass(status?: string): string {
   return ''
 }
 
+function engineModelStatusClass(status?: string): string {
+  return status === 'nonstandard' ? ' model-nonstandard' : ''
+}
+
 function modelStatusHint(status?: string): string {
   if (status === 'nonstandard') return 'Modelo fora do padrão (gratuito/não esperado)'
   if (status === 'unspecified') return 'Host não informou provider/model; usando o padrão do motor'
@@ -180,13 +184,13 @@ function engineIconTag(agent: string | undefined): string {
 
 function enginePill(bot: BotNode): string {
   const title = `Motor ${engineLabel(bot.agent)} · ${bot.modelLabel} · ${modelStatusHint(bot.modelStatus)}`
-  const cls = `pill ${bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'}${modelStatusClass(bot.modelStatus)}`
+  const cls = `pill ${bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'}${engineModelStatusClass(bot.modelStatus)}`
   return `<span class="${cls}" title="${esc(title)}">${engineIconTag(bot.agent)}${esc(bot.modelLabel)}</span>`
 }
 
 function engineShortPill(bot: BotNode): string {
   const title = `Motor ${engineLabel(bot.agent)} · ${bot.modelLabel} · ${modelStatusHint(bot.modelStatus)}`
-  const cls = `pill ${bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'}${modelStatusClass(bot.modelStatus)}`
+  const cls = `pill ${bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'}${engineModelStatusClass(bot.modelStatus)}`
   return `<span class="${cls}" title="${esc(title)}">${engineIconTag(bot.agent)}${esc(engineLabel(bot.agent))}</span>`
 }
 
