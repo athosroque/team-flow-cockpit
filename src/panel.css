@@ -524,7 +524,90 @@ a.pr-pill:hover { filter: brightness(1.08); }
 }
 .desc-details summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
 .desc-details p { margin: 6px 0 0; overflow-wrap: anywhere; }
-.desc-toggle { font-size: 11px; font-weight: 700; color: var(--tf-wait-ink); }
+.desc-toggle {
+  align-self: flex-start;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--tf-wait-ink);
+}
+.desc-toggle:hover { text-decoration: underline; }
+.desc-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.desc-origin {
+  font-size: 9.5px;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--tf-wait) 35%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-wait) 12%, transparent);
+  color: var(--tf-wait-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.next-block, .done-block { gap: 6px; }
+.next-flow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.next-current {
+  background: color-mix(in srgb, var(--tf-work) 16%, transparent);
+  color: var(--tf-work-ink);
+  border: 1px solid color-mix(in srgb, var(--tf-work) 38%, transparent);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+  font-weight: 700;
+}
+.next-dot { color: var(--tf-work); font-size: 9px; line-height: 1; flex: 0 0 auto; }
+.next-arrow { color: var(--tf-muted); font-weight: 700; flex: 0 0 auto; }
+.next-target {
+  background: color-mix(in srgb, var(--tf-muted) 10%, transparent);
+  color: var(--tf-fg);
+  border: 1px solid var(--tf-border);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.next-single { margin: 0; overflow-wrap: anywhere; }
+.done-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.done-item, .done-single { display: flex; align-items: flex-start; gap: 6px; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.done-mark { flex: 0 0 auto; width: 12px; text-align: center; font-weight: 800; line-height: 1.4; color: var(--tf-muted); }
+.done-mark.is-done { color: var(--tf-work-ink); }
+.done-mark.is-canceled { color: var(--tf-muted); }
+.done-item.is-done .done-text { color: var(--tf-muted); }
+.done-item.is-canceled .done-text, .done-single.is-canceled .done-text { color: var(--tf-muted); text-decoration: line-through; }
+.done-text { min-width: 0; overflow-wrap: anywhere; }
+.desc-full { display: flex; flex-direction: column; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.desc-full p { margin: 0; overflow-wrap: anywhere; }
+.desc-short { gap: 4px; }
+.desc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--tf-border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--tf-muted) 5%, transparent);
+  min-width: 0;
+}
+.desc-section-head { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+.desc-section-num { color: var(--tf-muted); font-weight: 800; font-size: 10.5px; flex: 0 0 auto; }
+.desc-section-title { min-width: 0; overflow-wrap: anywhere; }
+.desc-list { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.desc-list li { overflow-wrap: anywhere; }
+.desc-list-warn { display: flex; align-items: flex-start; gap: 4px; color: var(--tf-needs-ink); }
+.desc-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--tf-needs) 28%, var(--tf-border));
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.desc-callout.warn { background: color-mix(in srgb, var(--tf-needs) 10%, transparent); color: var(--tf-needs-ink); }
+.callout-mark { flex: 0 0 auto; font-weight: 800; line-height: 1.35; }
 .drawer-actions, .bot-actions, .worker-actions, .toast-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
 
 .mini-btn {

@@ -439,17 +439,43 @@ function firstKnownName(text: string, names: readonly string[]): string | undefi
   return best?.name
 }
 
+/** Remove crases, aspas e parênteses/colchetes ao redor de nomes sem alterar o texto original. */
+function normalizeOriginText(source: string): string {
+  return source.replace(/[`"'“”‘’]/g, ' ').replace(/[()[\]<>]/g, ' ')
+}
+
+function earliestNamedMatch(
+  normalized: string,
+  names: readonly string[],
+  relationPattern: (escapedName: string) => string
+): string | undefined {
+  let best: { name: string; index: number } | undefined
+  for (const rawName of names) {
+    const clean = rawName.trim()
+    if (!clean) continue
+    const pattern = new RegExp(relationPattern(escapeRegExp(clean)), 'i')
+    const match = pattern.exec(normalized)
+    if (!match) continue
+    if (!best || match.index < best.index) best = { name: clean, index: match.index }
+  }
+  return best?.name
+}
+
 /** Nome de bot imediatamente precedido por relação de handoff/via na descrição. */
 function knownViaInText(source: string, names: readonly string[]): string | undefined {
-  for (const name of names) {
-    const escaped = escapeRegExp(name)
-    const pattern = new RegExp(
-      `(?:\\bvia\\s*:?\\s*|\\b(?:handoff|delegad[oa]|repassad[oa]|solicitad[oa])\\s+(?:por\\s+|de\\s+|do\\s+|da\\s+)?|\\b(?:por|de|do|da|from)\\s+)${escaped}\\b`,
-      'i'
-    )
-    if (pattern.test(source)) return name
-  }
-  return undefined
+  const normalized = normalizeOriginText(source)
+  const explicit = earliestNamedMatch(
+    normalized,
+    names,
+    (escaped) =>
+      `(?:\\bvia\\s*:?\\s*|\\b(?:handoff|delegad[oa]|repassad[oa]|solicitad[oa]|enviad[oa])\\s+(?:por\\s+|de\\s+|do\\s+|da\\s+|via\\s+)?|\\bfrom\\s*:?\\s*)${escaped}\\b`
+  )
+  if (explicit) return explicit
+  return earliestNamedMatch(
+    normalized,
+    names,
+    (escaped) => `\\b(?:por|de|do|da)\\s*:?\\s*${escaped}\\b`
+  )
 }
 
 const VIA_STOPWORDS = new Set([
@@ -480,18 +506,24 @@ const VIA_STOPWORDS = new Set([
 ])
 
 function captureViaName(source: string): string | undefined {
-  const match =
-    /\bvia\s*:?\s+([A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9._-]*(?:\s+[A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9._-]*){0,3})/i.exec(
-      source
-    )
-  if (!match) return undefined
-  const kept: string[] = []
-  for (const token of match[1].split(/\s+/)) {
-    if (VIA_STOPWORDS.has(token.toLowerCase())) break
-    kept.push(token)
+  const normalized = normalizeOriginText(source)
+  const patterns = [
+    /\bvia\s*:?\s+([A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9._-]*(?:\s+[A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9._-]*){0,3})/i,
+    /\bfrom\s*:\s+([A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9._-]*(?:\s+[A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9._-]*){0,3})/i,
+    /\b(?:delegad[oa]|repassad[oa]|enviad[oa]|solicitad[oa])\s+(?:por|via|de)\s+([A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9._-]*(?:\s+[A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9._-]*){0,3})/i
+  ]
+  for (const pattern of patterns) {
+    const match = pattern.exec(normalized)
+    if (!match) continue
+    const kept: string[] = []
+    for (const token of match[1].split(/\s+/)) {
+      if (VIA_STOPWORDS.has(token.toLowerCase())) break
+      kept.push(token)
+    }
+    const candidate = kept.join(' ').replace(/[.,;:]+$/g, '').trim()
+    if (candidate.length >= 2) return candidate
   }
-  const candidate = kept.join(' ').replace(/[.,;:]+$/g, '').trim()
-  return candidate.length >= 2 ? candidate : undefined
+  return undefined
 }
 
 export interface ItemOrigin {

@@ -19,6 +19,13 @@ import {
   type BotStateFilter
 } from './data/bot-view'
 import {
+  formatInlinePlain,
+  renderDescriptionHtml,
+  renderDoneMeans,
+  renderNextStepFlow,
+  resolveDescriptionOrigin
+} from './data/drawer-text'
+import {
   openErrorFeedback,
   openFailureFeedback
 } from './data/open-feedback'
@@ -96,6 +103,7 @@ let quickFilter: QuickFilter = 'all'
 let botStateFilter: BotStateFilter = 'all'
 let selectedBotId: string | null = null
 let selectedItem: number | null = null
+let descriptionExpanded = false
 let refreshing = false
 let customBotOrder: string[] = loadSavedBotOrder()
 let draggingBotId: string | null = null
@@ -1244,29 +1252,44 @@ function propRow(name: InspectorIconName, label: string, value: string): string 
   return `<div class="prop-row" role="row">${inspectorIcon(name)}<span class="prop-label" role="cell">${esc(label)}</span><span class="prop-value" role="cell">${value}</span></div>`
 }
 
+function descriptionOrigin(item: TaskFlowItem): { requester?: string; via?: string } {
+  return resolveDescriptionOrigin(item.originRequester, item.originVia, item.ownerBotName)
+}
+
 function descriptionHeading(item: TaskFlowItem): string {
-  if (item.originRequester && item.originVia) {
-    return item.originRequester === 'Athos'
-      ? `Descrição · Pedido do Athos via ${item.originVia}`
-      : `Descrição · Pedido do ${item.originRequester} via ${item.originVia}`
-  }
-  if (item.originRequester) {
-    return item.originRequester === 'Athos'
+  const { requester } = descriptionOrigin(item)
+  if (requester) {
+    return requester === 'Athos'
       ? 'Descrição · Pedido do Athos'
-      : `Descrição · Pedido do ${item.originRequester}`
+      : `Descrição · Pedido do ${requester}`
   }
-  if (item.originVia) return `Descrição · Via ${item.originVia}`
   return 'Descrição'
 }
 
-function descriptionBlock(description?: string, heading = 'Descrição'): string {
+function descriptionOriginBadge(item: TaskFlowItem): string {
+  const { via } = descriptionOrigin(item)
+  if (!via) return ''
+  return `<span class="pill desc-origin" title="Delegado via ${esc(via)}">↗ Via ${esc(via)}</span>`
+}
+
+function descriptionBlock(
+  description?: string,
+  heading = 'Descrição',
+  originBadge = '',
+  expanded = false
+): string {
   if (!description) return ''
+  const previewText = formatInlinePlain(description)
   const long = description.length > 180
-  const preview = `<p class="desc-preview" title="${esc(description)}">${esc(description)}</p>`
-  const toggle = long
-    ? `<details class="desc-details"><summary class="desc-toggle" title="${esc(description)}">Ver descrição completa ▾</summary><p class="desc-full">${esc(description)}</p></details>`
-    : ''
-  return `<div class="block desc-block"><span class="k">${esc(heading)}</span>${preview}${toggle}</div>`
+  const head = `<div class="desc-head"><span class="k">${esc(heading)}</span>${originBadge}</div>`
+  if (!long) {
+    return `<div class="block desc-block">${head}<div class="desc-full desc-short">${renderDescriptionHtml(description)}</div></div>`
+  }
+  const body = expanded
+    ? `<div class="desc-full">${renderDescriptionHtml(description)}</div>`
+    : `<p class="desc-preview" title="${esc(previewText)}">${esc(previewText)}</p>`
+  const toggle = `<button type="button" class="desc-toggle" data-toggle-description="1" aria-expanded="${expanded ? 'true' : 'false'}" title="${esc(previewText)}">${expanded ? 'Recolher descrição ▴' : 'Ver descrição completa ▾'}</button>`
+  return `<div class="block desc-block">${head}${body}${toggle}</div>`
 }
 
 function originBadgeHtml(item: TaskFlowItem): string {
@@ -1598,8 +1621,9 @@ function renderDrawer(): void {
   const waitRedundant = isRedundantNextStep(item.waitText, item.nextStepLabel)
   const fullQuestionText = item.question ? formatUtcTimesToBrasilia(item.question, item.updatedAtMs) : ''
   const fullWaitText = item.waitText ? formatUtcTimesToBrasilia(item.fullWaitText ?? item.waitText, item.updatedAtMs) : ''
+  const nextStepText = formatUtcTimesToBrasilia(item.nextStepLabel, item.updatedAtMs)
   const fullNextStepText = formatUtcTimesToBrasilia(item.fullNextStepLabel ?? item.nextStepLabel, item.updatedAtMs)
-  const fullDoneMeansText = item.fullDoneMeans ?? item.doneMeans ?? ''
+  const doneMeansText = item.fullDoneMeans ?? item.doneMeans ?? ''
   drawer.innerHTML = `
     <div class="inspector-top">
       <span class="inspector-label">ITEM #${item.number}</span>
@@ -1632,13 +1656,13 @@ function renderDrawer(): void {
           ? `<div class="block" title="${esc(fullWaitText)}"><span class="k">Motivo da espera</span><span>${esc(formatUtcTimesToBrasilia(item.waitText, item.updatedAtMs))}</span></div>`
           : ''
       }
-      <div class="block" title="${esc(fullNextStepText)}"><span class="k">Próximo passo</span><span>${esc(formatUtcTimesToBrasilia(item.nextStepLabel, item.updatedAtMs))}</span></div>
+      <div class="block next-block" title="${esc(fullNextStepText)}"><span class="k">Próximo passo</span>${renderNextStepFlow(nextStepText)}</div>
       ${
-        item.doneMeans
-          ? `<div class="block" title="${esc(fullDoneMeansText)}"><span class="k">Pronto quando</span><span>${esc(item.doneMeans)}</span></div>`
+        doneMeansText
+          ? `<div class="block done-block" title="${esc(doneMeansText)}"><span class="k">Pronto quando</span>${renderDoneMeans(doneMeansText, item.status)}</div>`
           : ''
       }
-      ${descriptionBlock(item.fullDescription ?? item.description, descriptionHeading(item))}
+      ${descriptionBlock(item.fullDescription ?? item.description, descriptionHeading(item), descriptionOriginBadge(item), descriptionExpanded)}
       ${
         item.snoozedUntilMs
           ? `<div class="block"><span class="k">Soneca até</span><span>${esc(formatBrasiliaDateTime(item.snoozedUntilMs))}</span></div>`
@@ -1653,6 +1677,7 @@ function renderDrawer(): void {
 
 function closeDrawer(): void {
   selectedItem = null
+  descriptionExpanded = false
   drawer.hidden = true
   backdrop.hidden = true
 }
@@ -2043,6 +2068,7 @@ root.addEventListener('click', (event) => {
     render()
   } else if (target.dataset.openItem) {
     selectedItem = Number(target.dataset.openItem)
+    descriptionExpanded = false
     renderDrawer()
   } else if (target.dataset.openExternal) {
     void orca.host.call('shell.openExternal', { url: target.dataset.openExternal }).catch(() => undefined)
@@ -2065,10 +2091,13 @@ async function manualRefresh(): Promise<void> {
 
 drawer.addEventListener('click', (event) => {
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text]'
+    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-toggle-description]'
   )
   if (!target) return
-  if (target.dataset.closeDrawer) closeDrawer()
+  if (target.dataset.toggleDescription) {
+    descriptionExpanded = !descriptionExpanded
+    renderDrawer()
+  } else if (target.dataset.closeDrawer) closeDrawer()
   else if (target.dataset.openBot) void runOpenBot(target)
   else if (target.hasAttribute('data-open-workspace')) void runOpenWorkspace(target)
   else if (target.dataset.copyCommand || target.dataset.copyText) {
