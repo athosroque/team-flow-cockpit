@@ -1109,6 +1109,24 @@ export function visibleItems(
   })
 }
 
+/**
+ * Chave composta estável de item: host/ambiente + bot dono + número. Evita colisão
+ * quando bots/ambientes diferentes usam o mesmo `number` (UI, notificações e edges).
+ */
+export function itemCompositeKey(
+  item: Pick<TaskFlowItem, 'number' | 'ownerBotId' | 'linkedWorkspaceHostId'>,
+  bots: readonly Pick<BotNode, 'id' | 'hostKind' | 'hostId'>[]
+): string {
+  const bot = bots.find((candidate) => candidate.id === item.ownerBotId)
+  const owner = (item.ownerBotId || bot?.id || 'unknown').trim().toLowerCase()
+  const hostKey =
+    (bot?.hostId ?? '').trim().toLowerCase() ||
+    bot?.hostKind ||
+    (item.linkedWorkspaceHostId ?? '').trim().toLowerCase() ||
+    `bot:${owner}`
+  return `${hostKey}:${owner}:${item.number}`
+}
+
 function hostKindMatches(value: string | null | undefined, kind: 'local' | 'ssh'): boolean {
   return hostKindOf(undefined, value) === kind
 }

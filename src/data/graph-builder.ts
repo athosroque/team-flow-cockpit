@@ -19,6 +19,7 @@ import {
   humanizeFailureReason,
   inferPrNumber,
   isValidTimestampMs,
+  itemCompositeKey,
   prStateLabel,
   stageLongLabel,
   stageShortLabel,
@@ -30,7 +31,6 @@ import {
 import { extractOrcaSessionIds, normalizeOrcaSessionId } from './orca-session'
 import type {
   AgentEngine,
-  AvatarSource,
   BotLiveState,
   BotMeta,
   BotNode,
@@ -75,6 +75,7 @@ export {
   hostLabelOf,
   humanizeFailureReason,
   isRedundantNextStep,
+  itemCompositeKey,
   isStaleOutput,
   isValidTimestampMs,
   lastWorkspaceWorkerIndices,
@@ -99,8 +100,6 @@ export type {
   WorkerAttention,
   WorkerAttentionSignal
 } from './view-helpers'
-
-const FALLBACK_AVATAR: AvatarSource = { kind: 'fallback', src: null }
 
 /** Teto individual de textos "full*"/prompts/notes no builder (antes do budget global por push). */
 export const MAX_FULL_FIELD_CHARS = 4_000
@@ -1161,7 +1160,6 @@ function buildLiveSessions(
       taskId: '',
       parentBotId: bot.id,
       parentBotName: bot.name,
-      parentBotAvatar: bot.avatar ?? FALLBACK_AVATAR,
       agent,
       agentIconSrc: agentIconFor(agentSource),
       modelLabel: modelLabelFor(modelSource),
@@ -1308,19 +1306,6 @@ function itemHostScopeKey(identity: {
   return `bot:${(identity.id ?? 'unknown').trim().toLowerCase()}`
 }
 
-export function itemCompositeKey(
-  item: Pick<TaskFlowItem, 'number' | 'ownerBotId' | 'linkedWorkspaceHostId'>,
-  bots: readonly Pick<BotNode, 'id' | 'hostKind' | 'hostId'>[]
-): string {
-  const bot = bots.find((candidate) => candidate.id === item.ownerBotId)
-  const hostKey =
-    (bot?.hostId ?? '').trim().toLowerCase() ||
-    bot?.hostKind ||
-    (item.linkedWorkspaceHostId ?? '').trim().toLowerCase() ||
-    `bot:${(bot?.id ?? item.ownerBotId).trim().toLowerCase()}`
-  return `${hostKey}:${item.number}`
-}
-
 function bucketScopeKey(input: BuildInput, bucketKey: string): string {
   const lowered = bucketKey.trim().toLowerCase()
   const colon = lowered.indexOf(':')
@@ -1347,8 +1332,9 @@ function dispatchItemContexts(input: BuildInput): Map<string, DispatchItemContex
   const seenItemKeys = new Set<string>()
   for (const [bucketKey, rawItems] of Object.entries(input.itemsByBotName ?? {})) {
     const scopeKey = bucketScopeKey(input, bucketKey)
+    const bucketId = bucketKey.trim().toLowerCase()
     for (const rawItem of rawItems ?? []) {
-      const itemKey = `${scopeKey}\u0000${rawItem.number}`
+      const itemKey = `${scopeKey}\u0000${bucketId}\u0000${rawItem.number}`
       if (seenItemKeys.has(itemKey)) continue
       seenItemKeys.add(itemKey)
       for (const link of rawItem.links ?? []) {
@@ -1497,7 +1483,6 @@ function buildWorkerExecutions(
       taskId: raw.taskId,
       parentBotId: parent.id,
       parentBotName: parent.name,
-      parentBotAvatar: parent.avatar ?? FALLBACK_AVATAR,
       agent,
       agentIconSrc: agentSource ? agentIconFor(agentSource) : '',
       modelLabel: agentSource ? modelLabelFor(agentSource) : 'Worker',
@@ -1633,7 +1618,7 @@ function buildEdges(bots: BotNode[], items: TaskFlowItem[], workers: WorkerExecu
         ? 'release-trigger'
         : 'handoff'
     add({
-      id: `stage:${item.number}:${item.currentStage}`,
+      id: `stage:${itemCompositeKey(item, bots)}:${item.currentStage}`,
       fromBotId: item.ownerBotId,
       toBotId: assignee.id,
       itemNumber: item.number,
@@ -2084,28 +2069,73 @@ function botForChatsKey(key: string, botNodes: BotNode[]): BotNode | undefined {
   })
 }
 
+/** Teto de entradas mantidas em `sessionBots` (LRU por `lastSeenAtMs`). */
+export const MAX_SESSION_BOTS = 200
+/** Idade máxima (ms) de uma sessão reaproveitada de ciclos anteriores. */
+export const SESSION_BOT_TTL_MS = 24 * 60 * 60 * 1000
+
+function sessionBotRef(bot: BotNode, seenAt?: number): BotSessionRef {
+  return {
+    botId: bot.id,
+    botName: bot.name,
+    accentHex: bot.accentHex,
+    ...(seenAt != null && Number.isFinite(seenAt) ? { lastSeenAtMs: seenAt } : {})
+  }
+}
+
 /**
  * Mapa `sessionId -> bot` a partir do que já foi lido no ciclo: agentes do `worktree ps`
  * (`orcaSessionId`/`address`/`terminal` com `orca_session_id:<uuid>`, inclusive múltiplas
  * sessões por bot) e chats do bot já disponíveis em `botChats`, sem novos spawns de CLI.
+ * As fontes atuais sempre vencem o ciclo anterior (mudança de dono atualiza o mapa);
+ * entradas antigas expiram por TTL e o total é limitado por LRU (`MAX_SESSION_BOTS`).
  */
 export function buildSessionBotMap(
   botNodes: readonly BotNode[],
-  input: Pick<BuildInput, 'worktrees' | 'botChats' | 'previousSessionBots'>
+  input: Pick<BuildInput, 'worktrees' | 'botChats' | 'previousSessionBots'> & { now?: number }
 ): Record<string, BotSessionRef> {
   const bots = [...botNodes]
-  const map: Record<string, BotSessionRef> = {}
-  const add = (sessionId: string, bot: BotNode) => {
-    if (!sessionId || map[sessionId]) return
-    map[sessionId] = {
-      botId: bot.id,
-      botName: bot.name,
-      avatar: bot.avatar ?? FALLBACK_AVATAR,
-      accentHex: bot.accentHex
+  const now =
+    typeof input.now === 'number' && Number.isFinite(input.now) ? input.now : undefined
+  const current: Record<string, BotSessionRef> = {}
+  const addCurrent = (sessionId: string, bot: BotNode) => {
+    if (!sessionId) return
+    const key = sessionId.toLowerCase()
+    if (current[key]) return
+    current[key] = sessionBotRef(bot, now)
+  }
+  for (const tree of input.worktrees) {
+    const bot = botForWorktree(tree, bots)
+    if (!bot) continue
+    for (const id of sessionIdsFromFields(tree as unknown as Record<string, unknown>)) {
+      addCurrent(id, bot)
+    }
+    for (const agent of tree.agents ?? []) {
+      for (const id of sessionIdsFromFields(agent as unknown as Record<string, unknown>)) {
+        addCurrent(id, bot)
+      }
     }
   }
+  for (const [key, chats] of Object.entries(input.botChats ?? {})) {
+    const bot = botForChatsKey(key, bots)
+    if (!bot) continue
+    for (const chat of chats ?? []) {
+      for (const id of sessionIdsFromChat(chat)) addCurrent(id, bot)
+    }
+  }
+
+  const map: Record<string, BotSessionRef> = {}
+  const currentEntries = Object.entries(current)
+  for (const [sessionId, ref] of currentEntries.slice(-MAX_SESSION_BOTS)) {
+    map[sessionId] = ref
+  }
+  if (Object.keys(map).length >= MAX_SESSION_BOTS) return map
+
+  const previousCandidates: Array<[string, BotSessionRef]> = []
   for (const [sessionId, ref] of Object.entries(input.previousSessionBots ?? {})) {
     if (!sessionId || !ref) continue
+    const key = sessionId.toLowerCase()
+    if (map[key]) continue
     const targetId = (ref.botId ?? '').trim().toLowerCase()
     const targetName = (ref.botName ?? '').trim().toLowerCase()
     const bot =
@@ -2119,24 +2149,27 @@ export function buildSessionBotMap(
               candidate.folder.trim().toLowerCase() === targetName
           )
         : undefined)
-    if (bot) add(sessionId.toLowerCase(), bot)
-  }
-  for (const tree of input.worktrees) {
-    const bot = botForWorktree(tree, bots)
     if (!bot) continue
-    for (const id of sessionIdsFromFields(tree as unknown as Record<string, unknown>)) add(id, bot)
-    for (const agent of tree.agents ?? []) {
-      for (const id of sessionIdsFromFields(agent as unknown as Record<string, unknown>)) {
-        add(id, bot)
-      }
+    const previousSeen =
+      typeof ref.lastSeenAtMs === 'number' && Number.isFinite(ref.lastSeenAtMs)
+        ? ref.lastSeenAtMs
+        : undefined
+    const seenAt = previousSeen ?? now
+    if (
+      now != null &&
+      previousSeen != null &&
+      now - previousSeen > SESSION_BOT_TTL_MS
+    ) {
+      continue
     }
+    previousCandidates.push([key, sessionBotRef(bot, seenAt)])
   }
-  for (const [key, chats] of Object.entries(input.botChats ?? {})) {
-    const bot = botForChatsKey(key, bots)
-    if (!bot) continue
-    for (const chat of chats ?? []) {
-      for (const id of sessionIdsFromChat(chat)) add(id, bot)
-    }
+  previousCandidates.sort(
+    (a, b) => (b[1].lastSeenAtMs ?? 0) - (a[1].lastSeenAtMs ?? 0)
+  )
+  for (const [sessionId, ref] of previousCandidates) {
+    if (Object.keys(map).length >= MAX_SESSION_BOTS) break
+    map[sessionId] = ref
   }
   return map
 }
@@ -2148,14 +2181,61 @@ export function utf8ByteLength(text: string): number {
 interface SnapshotCompactionLevel {
   full: number
   text: number
+  /** Poda estrutural progressiva aplicada quando o snapshot ainda excede o budget. */
+  sessionBotsMax?: number
+  timelineNodesMax?: number
+  edgesMax?: number
+  itemsMax?: number
 }
 
 const SNAPSHOT_COMPACTION_LEVELS: readonly SnapshotCompactionLevel[] = [
-  { full: 1_500, text: 1_000 },
-  { full: 500, text: 400 },
-  { full: 150, text: 200 },
-  { full: 0, text: 80 }
+  { full: 1_500, text: 1_000, sessionBotsMax: 128, timelineNodesMax: 24, edgesMax: 600 },
+  { full: 500, text: 400, sessionBotsMax: 64, timelineNodesMax: 12, edgesMax: 500 },
+  { full: 150, text: 200, sessionBotsMax: 48, timelineNodesMax: 8, edgesMax: 350, itemsMax: 1_400 },
+  { full: 0, text: 80, sessionBotsMax: 32, timelineNodesMax: 4, edgesMax: 250, itemsMax: 1_000 }
 ]
+
+const ITEM_COMPACTION_PRIORITY: Record<string, number> = {
+  'needs-you': 0,
+  blocked: 1,
+  'in-progress': 2,
+  reviewing: 3,
+  waiting: 4,
+  planned: 5,
+  done: 6
+}
+
+function pruneTimelineNodes(
+  nodes: ItemTimelineNode[],
+  max: number
+): ItemTimelineNode[] {
+  if (nodes.length <= max) return nodes
+  const ordered = [...nodes].sort((a, b) => a.order - b.order)
+  const ownerNodes = ordered.filter((node) => node.kind === 'owner')
+  const rest = ordered.filter((node) => node.kind !== 'owner')
+  const slots = Math.max(0, max - ownerNodes.length)
+  const picked = new Set<ItemTimelineNode>([
+    ...ownerNodes.slice(0, max),
+    ...rest.slice(-slots)
+  ])
+  return ordered.filter((node) => picked.has(node))
+}
+
+function pruneCollectionByPriority<T>(
+  values: T[],
+  max: number,
+  rank: (value: T) => number
+): T[] {
+  if (values.length <= max) return values
+  const keep = new Set<T>(
+    values
+      .map((value, index) => ({ value, index }))
+      .sort((a, b) => rank(a.value) - rank(b.value) || a.index - b.index)
+      .slice(0, max)
+      .map((entry) => entry.value)
+  )
+  return values.filter((value) => keep.has(value))
+}
 
 function truncateForCap(value: string, cap: number, required: boolean): string | undefined {
   if (!required && cap <= 0) return undefined
@@ -2196,6 +2276,18 @@ function applySnapshotCompactionLevel(
       Object.entries(next.stageLabels).map(([key, value]) => [key, clampText(value, level.text)])
     )
   }
+  if (next.sessionBots && typeof next.sessionBots === 'object') {
+    for (const ref of Object.values(next.sessionBots)) {
+      if (!ref || typeof ref !== 'object') continue
+      delete (ref as unknown as Record<string, unknown>).avatar
+    }
+    if (level.sessionBotsMax && Object.keys(next.sessionBots).length > level.sessionBotsMax) {
+      const entries = Object.entries(next.sessionBots).sort(
+        (a, b) => (b[1]?.lastSeenAtMs ?? 0) - (a[1]?.lastSeenAtMs ?? 0)
+      )
+      next.sessionBots = Object.fromEntries(entries.slice(0, level.sessionBotsMax))
+    }
+  }
   for (const bot of next.bots ?? []) {
     const botRecord = bot as unknown as Record<string, unknown>
     compactRecordText(botRecord, 'fullRoleLabel', level.full)
@@ -2203,6 +2295,7 @@ function applySnapshotCompactionLevel(
     compactRecordText(botRecord, 'hostDetail', level.text)
     for (const worker of bot.activeWorkers ?? []) {
       const workerRecord = worker as unknown as Record<string, unknown>
+      delete workerRecord.parentBotAvatar
       for (const key of ['fullTitle', 'fullProgressHint', 'fullToolText', 'fullLastMessage', 'fullPrompt']) {
         compactRecordText(workerRecord, key, level.full)
       }
@@ -2244,6 +2337,9 @@ function applySnapshotCompactionLevel(
       const required = key === 'title' || key === 'nextStepLabel' || key === 'ownerBotName'
       compactRecordText(itemRecord, key, level.text, required)
     }
+    if (item.timelineNodes && level.timelineNodesMax && item.timelineNodes.length > level.timelineNodesMax) {
+      item.timelineNodes = pruneTimelineNodes(item.timelineNodes, level.timelineNodesMax)
+    }
     for (const node of item.timelineNodes ?? []) {
       const nodeRecord = node as unknown as Record<string, unknown>
       compactRecordText(nodeRecord, 'reasonRaw', level.full)
@@ -2252,6 +2348,22 @@ function applySnapshotCompactionLevel(
         compactRecordText(nodeRecord, key, level.text)
       }
     }
+  }
+  if (level.itemsMax && (next.items?.length ?? 0) > level.itemsMax) {
+    next.items = pruneCollectionByPriority(
+      next.items,
+      level.itemsMax,
+      (item) =>
+        (ITEM_COMPACTION_PRIORITY[item.status] ?? 9) * 1e15 -
+        (Number.isFinite(item.updatedAtMs) ? item.updatedAtMs : 0)
+    )
+  }
+  if (level.edgesMax && (next.edges?.length ?? 0) > level.edgesMax) {
+    next.edges = pruneCollectionByPriority(
+      next.edges,
+      level.edgesMax,
+      (edge) => (edge.active ? 0 : 1e9)
+    )
   }
   return next
 }
@@ -2264,20 +2376,59 @@ export interface SnapshotBudgetResult {
   withinBudget: boolean
 }
 
+/** Remove referências pesadas residuais de avatar (legado) sem tocar nos avatares dos bots. */
+function stripResidualAvatarRefs(snapshot: TelemetrySnapshot): {
+  snapshot: TelemetrySnapshot
+  changed: boolean
+} {
+  let changed = false
+  let next = snapshot
+  const ensureClone = () => {
+    if (next === snapshot) next = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
+  }
+  if (snapshot.sessionBots && typeof snapshot.sessionBots === 'object') {
+    for (const [key, ref] of Object.entries(snapshot.sessionBots)) {
+      if (!ref || typeof ref !== 'object') continue
+      if (!Object.prototype.hasOwnProperty.call(ref, 'avatar')) continue
+      ensureClone()
+      delete (next.sessionBots[key] as unknown as Record<string, unknown>).avatar
+      changed = true
+    }
+  }
+  for (const bot of snapshot.bots ?? []) {
+    for (const worker of bot.activeWorkers ?? []) {
+      if (!worker || typeof worker !== 'object') continue
+      if (!Object.prototype.hasOwnProperty.call(worker, 'parentBotAvatar')) continue
+      ensureClone()
+      const targetBot = next.bots.find((candidate) => candidate.id === bot.id)
+      const targetWorker = targetBot?.activeWorkers.find(
+        (candidate) => candidate.dispatchId === worker.dispatchId
+      )
+      if (targetWorker) {
+        delete (targetWorker as unknown as Record<string, unknown>).parentBotAvatar
+      }
+      changed = true
+    }
+  }
+  return { snapshot: next, changed }
+}
+
 /**
- * Compacta progressivamente textos longos (`full*`, prompts, descrições, notes) até o
- * snapshot serializado em UTF-8 caber em `maxBytes`. Nunca mente sobre o resultado:
- * `withinBudget` é `false` se nem o nível mais agressivo couber.
+ * Compacta progressivamente textos longos (`full*`, prompts, descrições, notes) e poda
+ * estrutural (sessionBots/timelineNodes/itens/edges) até o snapshot serializado em UTF-8
+ * caber em `maxBytes`. Nunca mente sobre o resultado: `withinBudget` é `false` se nem o
+ * nível mais agressivo couber.
  */
 export function compactSnapshotToByteBudget(
   snapshot: TelemetrySnapshot,
   maxBytes: number
 ): SnapshotBudgetResult {
-  let bytes = utf8ByteLength(JSON.stringify(snapshot))
+  const stripped = stripResidualAvatarRefs(snapshot)
+  let candidate = stripped.snapshot
+  let bytes = utf8ByteLength(JSON.stringify(candidate))
   if (bytes <= maxBytes) {
-    return { snapshot, bytes, compacted: false, withinBudget: true }
+    return { snapshot: candidate, bytes, compacted: stripped.changed, withinBudget: true }
   }
-  let candidate = snapshot
   for (const level of SNAPSHOT_COMPACTION_LEVELS) {
     candidate = applySnapshotCompactionLevel(candidate, level)
     bytes = utf8ByteLength(JSON.stringify(candidate))
@@ -2471,7 +2622,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         id: record.id,
         hostKind: meta?.hostKind,
         hostId: meta?.hostId
-      })}\u0000${item.number}`
+      })}\u0000${ownerBotId}\u0000${item.number}`
       if (!itemByNumber.has(itemKey)) itemByNumber.set(itemKey, item)
       const owned = itemsByBotId.get(ownerBotId) ?? []
       owned.push(item)

@@ -399,7 +399,9 @@ test('falha EINVAL: loga uma vez (throttle), vira diagnostics e limpa no sucesso
 
   failing = false
   await bridge.workerList(true)
-  assert.equal(bridge.diagnostics(), undefined, 'sucesso limpa o diagnostics')
+  assert.match(bridge.diagnostics() ?? '', /EINVAL/, 'sucesso de outra fonte não apaga a falha de botItems')
+  await bridge.botItems('Frontend Bot', true)
+  assert.equal(bridge.diagnostics(), undefined, 'sucesso da própria fonte limpa o diagnostics')
 })
 
 test('argumento dinâmico fora da allowlist é rejeitado e logado', async () => {
@@ -1467,7 +1469,7 @@ test('botList lança em falha total (sem último válido) para o worker cair no 
   await assert.rejects(bridge.botList(true), /bot list indisponível/)
 })
 
-test('botList prefere Dev Bot local ativo sobre homônimo remoto pausado e preserva o escopo local', async () => {
+test('botList preserva homônimos locais e remotos com ids distintos e mantém escopo por id', async () => {
   const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
     const remote = args.includes('--environment')
     if (args[0] === 'bot' && args[1] === 'list') {
@@ -1489,11 +1491,11 @@ test('botList prefere Dev Bot local ativo sobre homônimo remoto pausado e prese
 
   const bots = await bridge.botList(true)
   const orcaDevs = bots.filter((bot) => bot.name === 'Dev Bot')
-  assert.equal(orcaDevs.length, 1)
-  assert.equal(orcaDevs[0].id, 'l-orca')
-  assert.equal(orcaDevs[0].paused, false)
+  assert.equal(orcaDevs.length, 2)
+  assert.deepEqual(orcaDevs.map((bot) => bot.id).sort(), ['l-orca', 'r-orca'])
   assert.equal(bridge.botScopeFor('Dev Bot'), 'local')
   assert.equal(bridge.botScopeFor('Dev Bot', 'l-orca'), 'local')
+  assert.equal(bridge.botScopeFor('Dev Bot', 'r-orca'), 'remote')
 })
 
 test('botList com mesmo id em escopos prefere o ativo local ao pausado remoto e atualiza o escopo', async () => {

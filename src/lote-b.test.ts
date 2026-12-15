@@ -48,7 +48,6 @@ import {
   deactivate,
   getWorkerLifecycleState,
   MAX_BOT_CHATS,
-  MAX_WORKER_LIST_LIMIT,
   MAX_WORKER_SHOWS,
   publishSnapshot,
   readSettings,
@@ -223,7 +222,6 @@ test('P1-6: tree.bot casa por id, nome e pasta em workingBotNames/liveWorktreeFo
     { worktreeId: 'wt-synth', bot: 'Bot Alfa', status: 'inactive', agents: [{ state: 'done' }] }
   ])
   assert.equal(idle.size, 0)
-  assert.equal(MAX_WORKER_LIST_LIMIT, 25)
   assert.equal(MAX_WORKER_SHOWS, 6)
   assert.ok(MAX_BOT_CHATS >= 12)
 })
@@ -593,9 +591,11 @@ test('P1-8: worker resolve dono por worktree.bot (id/folder) e por item.links; t
   assert.ok(build?.activeWorkers.some((worker) => worker.dispatchId === 'ctx_link_only'))
 
   const warnings = workerCapWarnings(25, 7)
-  assert.equal(warnings.length, 2)
+  assert.equal(warnings.length, 1)
   assert.match(warnings[0], /worker-show limitado a 6 de 7/)
-  assert.match(warnings[1], /worker-list retornou o teto de 25/)
+  const capped = workerCapWarnings(500, 7, true)
+  assert.equal(capped.length, 2)
+  assert.match(capped[1], /teto de paginação/)
   assert.deepEqual(workerCapWarnings(2, 2), [])
 })
 

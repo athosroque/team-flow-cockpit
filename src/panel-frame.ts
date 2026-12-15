@@ -62,6 +62,7 @@ import {
   hostDisplayOfBot,
   hostKindOf,
   isRedundantNextStep,
+  itemCompositeKey,
   isRedundantWorkspaceBranch,
   isStaleOutput,
   memorySeverityClass,
@@ -131,7 +132,8 @@ let engineFilter: 'all' | 'antigravity' | 'opencode' = 'all'
 let quickFilter: QuickFilter = 'all'
 let botStateFilter: BotStateFilter = 'all'
 let selectedBotId: string | null = null
-let selectedItem: number | null = null
+/** Chave composta do item selecionado no Drawer (`itemCompositeKey`), não só o número. */
+let selectedItem: string | null = null
 let filtersExpanded = false
 let descriptionExpanded = false
 let refreshing = false
@@ -160,6 +162,30 @@ let relativeTicker: ReturnType<typeof setInterval> | null = null
 /** `generatedAtMs` fica só no carimbo "atualizado em"; tempos relativos usam o relógio local. */
 function relativeNow(snap: TelemetrySnapshot | null = snapshot): number {
   return Math.max(Date.now(), snap?.generatedAtMs ?? 0)
+}
+
+function itemOpenKey(
+  item: Pick<TaskFlowItem, 'number' | 'ownerBotId' | 'linkedWorkspaceHostId'>,
+  snap: TelemetrySnapshot | null = snapshot
+): string {
+  return itemCompositeKey(item, snap?.bots ?? [])
+}
+
+function workerItemOpenKey(worker: WorkerExecution, parentBot: BotNode): string {
+  if (snapshot && worker.itemNumber != null) {
+    const linked = snapshot.items.find(
+      (candidate) =>
+        candidate.number === worker.itemNumber &&
+        (candidate.ownerBotId === parentBot.id ||
+          candidate.linkedDispatches.includes(worker.dispatchId))
+    )
+    if (linked) return itemCompositeKey(linked, snapshot.bots)
+  }
+  return itemOpenKey({
+    number: worker.itemNumber ?? 0,
+    ownerBotId: worker.parentBotId || parentBot.id,
+    linkedWorkspaceHostId: worker.hostId ?? parentBot.hostId
+  })
 }
 
 /** Guarda runtime do payload vindo do worker (evento `snapshot` ou resposta IPC). */
@@ -612,8 +638,9 @@ function humanGate(snap: TelemetrySnapshot): string {
       const bot = snap.bots.find((candidate) => candidate.id === item.ownerBotId)
       const accent = bot?.accentHex ?? 'var(--tf-needs)'
       const avatar = bot?.avatar ?? { kind: 'fallback', src: null }
+      const openKey = itemOpenKey(item, snap)
       return `
-        <div class="gate-card" data-open-item="${item.number}">
+        <div class="gate-card" data-open-item="${esc(openKey)}">
           <div class="gate-top">
             <div class="gate-bot">
               ${avatarHtml(avatar, accent, item.ownerBotName, 'sm')}
@@ -649,8 +676,9 @@ function pipelineRow(item: TaskFlowItem, snap: TelemetrySnapshot): string {
   const age = formatAgeCompact(createdMs, now)
   const band = ageBand(createdMs, now)
   const ageTitle = `${createdMs ? `Criado em ${formatBrasiliaDateTime(createdMs)}` : 'Data de criação desconhecida'} · Estágio: ${stageLabel} · ${item.progressPct}%`
+  const openKey = itemOpenKey(item, snap)
   return `
-    <div class="pipe-row${stateClass}" data-open-item="${item.number}" role="button" tabindex="0" title="${esc(formatUtcTimesToBrasilia(item.fullNextStepLabel ?? item.nextStepLabel, item.updatedAtMs))}">
+    <div class="pipe-row${stateClass}" data-open-item="${esc(openKey)}" role="button" tabindex="0" title="${esc(formatUtcTimesToBrasilia(item.fullNextStepLabel ?? item.nextStepLabel, item.updatedAtMs))}">
       <span class="pipe-stage">${statusStageBadge(item, snap.stageLabels)}</span>
       <span class="pipe-item">
         <span class="pipe-num">#${item.number}</span>
@@ -1097,8 +1125,9 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   const taskIsDistinct = Boolean(
     linkedItemTitle && taskTitle && !titlesEquivalentForUi(linkedItemTitle, taskTitle)
   )
+  const linkedItemKey = hasLinkedItem ? workerItemOpenKey(worker, parentBot) : ''
   const itemLine = hasLinkedItem
-    ? `<div class="thread-line thread-item-task"><span class="k">Item</span><button type="button" class="mini-btn thread-item-ref" data-open-item="${worker.itemNumber}" title="${esc(`#${worker.itemNumber}${mergedTitleFull ? ` · ${mergedTitleFull}` : ''}`)}">#${worker.itemNumber} ↗</button>${mergedTitleShort ? `<span class="thread-item-title" title="${esc(mergedTitleFull)}">${esc(mergedTitleShort)}</span>` : ''}</div>`
+    ? `<div class="thread-line thread-item-task"><span class="k">Item</span><button type="button" class="mini-btn thread-item-ref" data-open-item="${esc(linkedItemKey)}" title="${esc(`#${worker.itemNumber}${mergedTitleFull ? ` · ${mergedTitleFull}` : ''}`)}">#${worker.itemNumber} ↗</button>${mergedTitleShort ? `<span class="thread-item-title" title="${esc(mergedTitleFull)}">${esc(mergedTitleShort)}</span>` : ''}</div>`
     : ''
   const taskLine =
     worker.title && !isSession && (!hasLinkedItem || taskIsDistinct)
@@ -1526,15 +1555,17 @@ function patchTelemetryDom(snap: TelemetrySnapshot): void {
   const popover = root.querySelector<HTMLElement>('#tac-sys-popover')
   if (!popover) return
   const active = document.activeElement
-  const focusedMeasure =
-    active instanceof HTMLElement && popover.contains(active) && active.dataset.measureMem
-      ? root.querySelector<HTMLElement>('[data-measure-mem]')
-      : null
+  const shouldRestoreMeasureFocus =
+    active instanceof HTMLElement && popover.contains(active) && Boolean(active.dataset.measureMem)
   const holder = document.createElement('div')
   holder.innerHTML = sysPopoverHtml(snap).trim()
-  const next = holder.firstElementChild
-  if (next) popover.replaceWith(next)
-  focusedMeasure?.focus()
+  const next = holder.firstElementChild as HTMLElement | null
+  if (next) {
+    popover.replaceWith(next)
+    if (shouldRestoreMeasureFocus) {
+      next.querySelector<HTMLElement>('[data-measure-mem]')?.focus()
+    }
+  }
 }
 
 function render(): void {
@@ -1885,7 +1916,9 @@ function renderDrawer(): void {
     backdrop.hidden = true
     return
   }
-  const item = snapshot.items.find((candidate) => candidate.number === selectedItem)
+  const item = snapshot.items.find(
+    (candidate) => itemOpenKey(candidate, snapshot) === selectedItem
+  )
   if (!item) {
     drawer.hidden = true
     backdrop.hidden = true
@@ -2456,7 +2489,7 @@ root.addEventListener('click', (event) => {
     selectedBotId = selectedBotId === botId ? null : botId
     render()
   } else if (target.dataset.openItem) {
-    selectedItem = Number(target.dataset.openItem)
+    selectedItem = target.dataset.openItem
     descriptionExpanded = false
     renderDrawer()
   } else if (target.dataset.openExternal) {

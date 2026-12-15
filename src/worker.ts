@@ -19,7 +19,9 @@ import { readOpencodeGlobalModel } from './data/opencode-config'
 import {
   createBridge,
   CLI_CONCURRENCY,
+  MAX_WORKER_LIST_PAGES,
   mapWithConcurrency,
+  WORKER_LIST_PAGE_SIZE,
   type CliScope
 } from './data/orca-cli-bridge'
 import { goHomeBack, openBot, openWorkspace, type OpenHost } from './data/open-actions'
@@ -44,8 +46,6 @@ import type {
 
 export const MAX_POST_BYTES = 256 * 1024
 export const MAX_WORKER_SHOWS = 6
-/** Teto de `worker-list --limit`; excedente é sinalizado em warnings. */
-export const MAX_WORKER_LIST_LIMIT = 25
 /** Teto suave de `bot chats` para bots não vivos (bots vivos nunca são cortados). */
 export const MAX_BOT_CHATS = 12
 const DEBOUNCE_MS = 350
@@ -75,6 +75,23 @@ let previousNeedsYou: Set<string> | null = null
 let lastActiveWorkers = 0
 let pendingWarnings: string[] = []
 let disposables: Array<{ dispose(): void }> = []
+
+/** Chave estável para deduplicar warnings pendentes sem depender de contagens voláteis. */
+function pendingWarningKey(warning: string): string {
+  if (warning.startsWith('Snapshot excede o limite de ')) return 'snapshot-overflow'
+  if (warning.startsWith('Snapshot compactado para caber')) return 'snapshot-compaction'
+  return warning
+}
+
+function rememberPendingWarning(warning: string): void {
+  const key = pendingWarningKey(warning)
+  const existing = pendingWarnings.findIndex((entry) => pendingWarningKey(entry) === key)
+  if (existing >= 0) {
+    pendingWarnings[existing] = warning
+    return
+  }
+  pendingWarnings.push(warning)
+}
 
 export interface Settings {
   refreshIntervalSeconds: number
@@ -275,8 +292,9 @@ export function normalizeLocalWorktree(
 }
 
 export function workerCapWarnings(
-  rawWorkerCount: number,
-  activeWorkerCount: number
+  _rawWorkerCount: number,
+  activeWorkerCount: number,
+  paginationWarning?: boolean | string | null
 ): string[] {
   const warnings: string[] = []
   if (activeWorkerCount > MAX_WORKER_SHOWS) {
@@ -284,9 +302,11 @@ export function workerCapWarnings(
       `worker-show limitado a ${MAX_WORKER_SHOWS} de ${activeWorkerCount} worker(s) ativo(s); os excedentes seguem sem detalhe`
     )
   }
-  if (rawWorkerCount >= MAX_WORKER_LIST_LIMIT) {
+  if (paginationWarning) {
     warnings.push(
-      `worker-list retornou o teto de ${MAX_WORKER_LIST_LIMIT} workers; pode haver excedente fora do snapshot`
+      typeof paginationWarning === 'string'
+        ? paginationWarning
+        : `worker-list atingiu o teto de paginação de ${MAX_WORKER_LIST_PAGES} páginas (${MAX_WORKER_LIST_PAGES * WORKER_LIST_PAGE_SIZE} workers); pode haver excedente fora do snapshot`
     )
   }
   return warnings
@@ -328,7 +348,7 @@ async function gather(
       .botList(force)
       .then((value) => ({ ok: true, value }))
       .catch(() => ({ ok: false, value: [] })),
-    bridge.workerList(force, MAX_WORKER_LIST_LIMIT).catch(() => [] as RawWorker[]),
+    bridge.workerList(force).catch(() => [] as RawWorker[]),
     bridge.worktreePs(force).catch(() => [] as RawWorktree[]),
     bridge.remoteHostId(force).catch(() => null),
     readOpencodeGlobalModel().catch(() => null)
@@ -350,8 +370,19 @@ async function gather(
   const botListOk = botListOutcome.ok
   const botMeta: BotMeta[] = botList.map((entry) => {
     const scope = bridge.botScopeFor(entry.name, entry.id)
-    const hostId = scope === 'local' ? 'local' : remoteHostId ?? undefined
-    const hostDetail = scope === 'local' ? undefined : environmentDetail(settings)
+    const environmentSelector = bridge.botEnvironmentFor(entry.name, entry.id)
+    const sameAsTarget =
+      !environmentSelector ||
+      environmentSelector.toLowerCase() === remoteTarget.toLowerCase()
+    const remoteHost =
+      scope === 'local'
+        ? 'local'
+        : sameAsTarget
+          ? remoteHostId ?? undefined
+          : environmentSelector.startsWith('runtime:') || environmentSelector.startsWith('ssh:')
+            ? environmentSelector
+            : `runtime:${environmentSelector}`
+    const hostDetail = scope === 'local' ? undefined : environmentSelector || environmentDetail(settings)
     return {
       id: entry.id,
       name: entry.name,
@@ -362,7 +393,7 @@ async function gather(
       chatsCount: entry.chats?.count,
       ...(entry.paused != null ? { paused: entry.paused } : {}),
       ...(Array.isArray(entry.linked) ? { linked: entry.linked } : {}),
-      ...(hostId ? { hostId } : {}),
+      ...(remoteHost ? { hostId: remoteHost } : {}),
       hostKind: scope === 'local' ? 'local' : 'ssh',
       ...(hostDetail ? { hostDetail } : {})
     }
@@ -413,7 +444,7 @@ async function gather(
   const chatTargets = [...workingTargets, ...knownTargets]
   const chatLists = await mapWithConcurrency(chatTargets, CLI_CONCURRENCY, (record) =>
     bridge
-      .botChats(record.name, force, scopeForRecord(record))
+      .botChats(record.name, force, scopeForRecord(record), record.id)
       .catch(() => [] as RawBotChat[])
   )
   const botChats: Record<string, RawBotChat[]> = {}
@@ -422,7 +453,9 @@ async function gather(
   })
 
   const itemLists = await mapWithConcurrency(records, CLI_CONCURRENCY, (record) =>
-    bridge.botItems(record.name, force, scopeForRecord(record)).catch(() => [] as RawItem[])
+    bridge
+      .botItems(record.name, force, scopeForRecord(record), record.id)
+      .catch(() => [] as RawItem[])
   )
   const itemsByBotName: Record<string, RawItem[]> = {}
   records.forEach((record, index) => {
@@ -438,7 +471,11 @@ async function gather(
   shows.forEach((show) => {
     if (show) workerShows[show.dispatchId] = show
   })
-  const gatherWarnings = workerCapWarnings(rawWorkers.length, activeWorkers.length)
+  const gatherWarnings = workerCapWarnings(
+    rawWorkers.length,
+    activeWorkers.length,
+    bridge.workerListPaginationWarning()
+  )
 
   const snapshot = buildSnapshot({
     now,
@@ -583,7 +620,7 @@ export async function publishSnapshot(
     overflowSnapshot: TelemetrySnapshot
   ): Promise<TelemetrySnapshot> => {
     const warning = overflowWarning(reportedBytes)
-    if (!pendingWarnings.includes(warning)) pendingWarnings.push(warning)
+    rememberPendingWarning(warning)
     const warned = toJsonSnapshot({
       ...overflowSnapshot,
       warnings: [...(overflowSnapshot.warnings ?? []), warning]
@@ -628,6 +665,7 @@ export async function publishSnapshot(
   }
   const signature = signatureOf(candidate)
   if (signature === lastSignature) {
+    pendingWarnings = []
     return toJsonSnapshot(cached ?? candidate)
   }
   if (generation !== startGeneration) {

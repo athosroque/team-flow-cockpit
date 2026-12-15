@@ -111,7 +111,8 @@ export interface WorkerExecution {
   taskId: string
   parentBotId: string
   parentBotName: string
-  parentBotAvatar: AvatarSource
+  /** Legado opcional: o painel resolve o avatar pelo `snapshot.bots` usando `parentBotId`. */
+  parentBotAvatar?: AvatarSource
   /** Motor do worker, normalmente `opencode`. */
   agent: AgentEngine
   agentIconSrc: string | null
@@ -570,12 +571,15 @@ export interface RawWorktree {
   agents?: RawWorktreeAgent[]
 }
 
-/** Bot dono de uma sessão do Orca (`sessionBots` no snapshot). */
+/** Bot dono de uma sessão do Orca (`sessionBots` no snapshot). Referência leve: sem avatar embutido. */
 export interface BotSessionRef {
   botId: string
   botName: string
-  avatar: AvatarSource
+  /** Legado opcional: o consumidor resolve o avatar via `snapshot.bots` por `botId`. */
+  avatar?: AvatarSource
   accentHex: string
+  /** Última vez (ms) que a sessão foi vista numa fonte atual; usado para TTL/LRU. */
+  lastSeenAtMs?: number
 }
 
 /** Um chat de bot como `orca bot chats --bot '<nome>' --json` devolve. */

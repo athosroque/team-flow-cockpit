@@ -3277,19 +3277,22 @@ test('sessionBots: mapeia sessionId (lowercase, sem prefixo) -> bot a partir do 
   assert.ok(feSession)
   assert.equal(feSession.botId, 'bot-fe')
   assert.equal(feSession.botName, 'Frontend Bot')
-  assert.deepEqual(feSession.avatar, feAvatar)
+  assert.equal(Object.prototype.hasOwnProperty.call(feSession, 'avatar'), false)
   assert.equal(feSession.accentHex, '#0f766e')
+  assert.equal(feSession.lastSeenAtMs, NOW)
+  assert.deepEqual(snap.bots.find((bot) => bot.id === 'bot-fe')?.avatar, feAvatar)
 
   const feSecond = snap.sessionBots['00000000-0000-4000-8000-000000000016']
   const feThird = snap.sessionBots['00000000-0000-4000-8000-000000000017']
   assert.equal(feSecond?.botId, 'bot-fe', 'bot com múltiplas sessões mapeia todas para o mesmo dono')
   assert.equal(feThird?.botId, 'bot-fe')
-  assert.equal(feThird?.avatar.src, feAvatar.src)
+  assert.equal(Object.prototype.hasOwnProperty.call(feThird, 'avatar'), false)
 
   const leadSession = snap.sessionBots['00000000-0000-4000-8000-000000000018']
   assert.equal(leadSession?.botId, 'bot-lead', 'bot casado por pasta também resolve')
   assert.equal(leadSession?.botName, 'Lead Bot')
-  assert.deepEqual(leadSession?.avatar, leadAvatar)
+  assert.equal(Object.prototype.hasOwnProperty.call(leadSession, 'avatar'), false)
+  assert.deepEqual(snap.bots.find((bot) => bot.id === 'bot-lead')?.avatar, leadAvatar)
 
   assert.equal(
     snap.sessionBots['00000000-0000-4000-8000-000000000019']?.botId,
