@@ -289,7 +289,27 @@ html, body {
   flex-direction: column;
   gap: 5px;
   min-width: 0;
+  user-select: text;
+  -webkit-user-select: text;
   transition: opacity 0.15s ease, transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.bot-card .bot-head-text,
+.bot-card .bot-name,
+.bot-card .bot-role,
+.bot-card .thread-head,
+.bot-card .thread-model,
+.bot-card .thread-title,
+.bot-card .thread-line,
+.bot-card .thread-body,
+.bot-card .thread-ws,
+.bot-card .thread-ws-name,
+.bot-card .thread-item-title,
+.bot-card .pedido-text,
+.bot-card .pedido-mail-subject,
+.bot-card .tool-pill-text,
+.bot-card .exec-id {
+  user-select: text;
+  -webkit-user-select: text;
 }
 .bot-card.bot-state-work { border-left-color: var(--tf-work, #22c55e); }
 .bot-card.bot-state-wait { border-left-color: var(--tf-wait, #38bdf8); }
@@ -328,7 +348,7 @@ html, body {
 .bot-status-dot.st-idle { background: var(--tf-muted); }
 .bot-drag-handle {
   margin-left: 0; color: var(--tf-muted); font-size: 12px; letter-spacing: -1px;
-  cursor: grab; opacity: 0.5; user-select: none; padding: 2px 3px; flex: 0 0 auto;
+  cursor: grab; opacity: 0.5; user-select: none; -webkit-user-select: none; padding: 2px 3px; flex: 0 0 auto;
 }
 .bot-card:hover .bot-drag-handle { opacity: 0.9; }
 .bot-card.dragging .bot-drag-handle { cursor: grabbing; }

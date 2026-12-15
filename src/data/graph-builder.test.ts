@@ -871,6 +871,120 @@ test('sessão viva exibe metadado real do agente do worktree e rótulo honesto q
   assert.equal(sessionUnknown?.modelLabel.includes('DeepSeek'), false)
 })
 
+test('sessão Home de bot opencode sem modelo usa o model global do opencode.jsonc sem alerta', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'repo-xeon', id: 'bot-repo', name: 'Repo-Xeon', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-home-global',
+        bot: 'Repo-Xeon',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {},
+    opencodeGlobalModel: 'opencode-go/deepseek-v4.1-flash'
+  })
+  const session = snap.bots
+    .find((bot) => bot.name === 'Repo-Xeon')
+    ?.activeWorkers.find((worker) => worker.kind === 'session')
+  assert.equal(session?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(session?.modelStatus, 'standard')
+})
+
+test('sessão Home usa model global não-padrão/free e preserva alerta nonstandard', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'repo-xeon', id: 'bot-repo', name: 'Repo-Xeon', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-home-free-global',
+        bot: 'Repo-Xeon',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {},
+    opencodeGlobalModel: 'opencode/big-pickle'
+  })
+  const session = snap.bots
+    .find((bot) => bot.name === 'Repo-Xeon')
+    ?.activeWorkers.find((worker) => worker.kind === 'session')
+  assert.equal(session?.modelLabel, 'OpenCode · big-pickle')
+  assert.equal(session?.modelStatus, 'nonstandard')
+})
+
+test('modelo global do opencode.jsonc nunca sobrescreve worker supervisionado nem sessão com modelo explícito', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'frontend-3d', id: 'bot-fe', name: 'Frontend-3D', agent: 'opencode' }),
+      record({ folder: 'custos-3d', id: 'bot-cost', name: 'Custos-3D', agent: 'opencode' })
+    ],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend-3D': [
+        item({
+          number: 85,
+          title: 'Worker supervisionado sem modelo explícito',
+          status: 'in-progress',
+          links: [{ kind: 'dispatch', ref: 'ctx_no_model', state: 'working' }]
+        })
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_no_model',
+        taskId: 'task-no-model',
+        state: 'working',
+        agent: 'opencode',
+        workspace: 'wt-ctx',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-ctx',
+        bot: 'Frontend-3D',
+        hostId: 'local',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      },
+      {
+        worktreeId: 'wt-home-explicit-free',
+        bot: 'Custos-3D',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode', agent: 'opencode/big-pickle' }]
+      }
+    ],
+    workerShows: {},
+    opencodeGlobalModel: 'opencode-go/deepseek-v4.1-flash'
+  })
+  const supervised = snap.bots
+    .find((bot) => bot.name === 'Frontend-3D')
+    ?.activeWorkers.find((worker) => worker.dispatchId === 'ctx_no_model')
+  assert.equal(supervised?.modelLabel, modelLabelFor('opencode'))
+  assert.equal(supervised?.modelStatus, 'unspecified')
+
+  const explicitFree = snap.bots
+    .find((bot) => bot.name === 'Custos-3D')
+    ?.activeWorkers.find((worker) => worker.kind === 'session')
+  assert.equal(explicitFree?.modelLabel, 'OpenCode · big-pickle')
+  assert.equal(explicitFree?.modelStatus, 'nonstandard')
+})
+
 test('buildItemTimeline propaga modelLabel/modelStatus do worker real', () => {
   const timeline = buildItemTimeline({
     item: item({

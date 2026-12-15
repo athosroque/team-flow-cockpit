@@ -7,6 +7,7 @@ import './protocol'
 import { isIgnoredBot, loadBotRecords, mergeBotRecords } from './data/bot-fs-reader'
 import { buildSnapshot, isActiveWorker } from './data/graph-builder'
 import { toJsonSnapshot } from './data/json-snapshot'
+import { readOpencodeGlobalModel } from './data/opencode-config'
 import {
   createBridge,
   CLI_CONCURRENCY,
@@ -228,16 +229,18 @@ async function gather(
   const now = Date.now()
   bridge.configure(settings.targetEnvironment, settings.includeLocalBots)
 
-  const [diskRecords, botListOutcome, rawWorkers, rawWorktrees, remoteHostId] = await Promise.all([
-    loadBotRecords().catch(() => []),
-    bridge
-      .botList(force)
-      .then((value) => ({ ok: true, value }))
-      .catch(() => ({ ok: false, value: [] })),
-    bridge.workerList(force).catch(() => [] as RawWorker[]),
-    bridge.worktreePs(force).catch(() => [] as RawWorktree[]),
-    bridge.remoteHostId(force).catch(() => null)
-  ])
+  const [diskRecords, botListOutcome, rawWorkers, rawWorktrees, remoteHostId, opencodeGlobalModel] =
+    await Promise.all([
+      loadBotRecords().catch(() => []),
+      bridge
+        .botList(force)
+        .then((value) => ({ ok: true, value }))
+        .catch(() => ({ ok: false, value: [] })),
+      bridge.workerList(force).catch(() => [] as RawWorker[]),
+      bridge.worktreePs(force).catch(() => [] as RawWorktree[]),
+      bridge.remoteHostId(force).catch(() => null),
+      readOpencodeGlobalModel().catch(() => null)
+    ])
 
   const workers = rawWorkers.map((raw) =>
     bridge.workerScopeFor(raw.dispatchId) === 'remote'
@@ -343,7 +346,8 @@ async function gather(
     workers,
     worktrees,
     workerShows,
-    botChats
+    botChats,
+    opencodeGlobalModel
   })
   const diagnostics = bridge.diagnostics()
   if (diagnostics) snapshot.diagnostics = diagnostics

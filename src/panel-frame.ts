@@ -7,6 +7,14 @@ import {
   type ParsedAgentMail
 } from './data/agent-mail'
 import {
+  armBotCardFromTarget,
+  canStartBotDrag,
+  emptyBotDragArmState,
+  resetBotDragArmState,
+  type BotDragArmState,
+  type BotDragCardLike
+} from './data/bot-drag'
+import {
   applyBotOrder,
   clearSavedBotOrder,
   countBotStateFilters,
@@ -109,6 +117,7 @@ let descriptionExpanded = false
 let refreshing = false
 let customBotOrder: string[] = loadSavedBotOrder()
 let draggingBotId: string | null = null
+let dragArmState: BotDragArmState = emptyBotDragArmState()
 let currentDropTargetId: string | null = null
 let dragOriginBlocked = false
 let lastDragEndAt = 0
@@ -745,6 +754,11 @@ interface WorkerModelDisplay {
   title: string
 }
 
+/** Sessão Home (`session:`) não é worker supervisionado (`ctx_...`). */
+function isHomeSession(worker: WorkerExecution): boolean {
+  return worker.kind === 'session' || worker.dispatchId.startsWith('session:')
+}
+
 /** Subtítulo monoespaçado do modelo real: discreto no padrão, destacado quando foge do padrão. */
 function workerModelDisplay(worker: WorkerExecution): WorkerModelDisplay {
   const status = worker.modelStatus
@@ -757,6 +771,13 @@ function workerModelDisplay(worker: WorkerExecution): WorkerModelDisplay {
       }
     }
     if (worker.agent === 'opencode') {
+      if (isHomeSession(worker)) {
+        return {
+          text: 'opencode · padrão',
+          className: 'is-default',
+          title: `Modelo: OpenCode · padrão do motor (${modelStatusHint(status)})`
+        }
+      }
       return {
         text: '⚠ OpenCode · sem --model',
         className: 'is-warn',
@@ -967,7 +988,7 @@ function botHasModelAttention(bot: BotNode): boolean {
   return bot.activeWorkers.some(
     (worker) =>
       worker.modelStatus === 'nonstandard' ||
-      (worker.agent === 'opencode' && worker.modelStatus === 'unspecified')
+      (worker.agent === 'opencode' && worker.modelStatus === 'unspecified' && !isHomeSession(worker))
   )
 }
 
@@ -1034,7 +1055,7 @@ function botCard(bot: BotNode, hasSelectedBot: boolean): string {
       ? `<div class="threads">${bot.activeWorkers.map((worker) => workerThread(worker, now, bot)).join('')}</div>`
       : ''
   return `
-    <div class="bot-card bot-state-${cardTone} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed}" draggable="true" data-bot-card="${esc(bot.id)}">
+    <div class="bot-card bot-state-${cardTone} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed}" data-bot-card="${esc(bot.id)}">
       <div class="bot-head">
         <span class="bot-avatar-hit" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot">
           ${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'sm')}
@@ -1891,6 +1912,23 @@ function handleImageError(event: Event): void {
 root.addEventListener('error', handleImageError, true)
 drawer.addEventListener('error', handleImageError, true)
 
+const DRAG_START_BLOCK_SELECTOR =
+  'button, a, input, select, textarea, code, .thread-body, [data-open-item], [data-open-bot], [data-open-workspace], [data-toggle-thread]'
+
+function resetBotCardDraggable(): void {
+  dragArmState = resetBotDragArmState(
+    root.querySelectorAll<HTMLElement>('.bot-card[data-bot-card]'),
+    dragArmState
+  )
+}
+
+function updateDragOriginAndArm(event: Event): void {
+  const el = event.target as HTMLElement | null
+  dragOriginBlocked = Boolean(el?.closest(DRAG_START_BLOCK_SELECTOR))
+  resetBotCardDraggable()
+  dragArmState = armBotCardFromTarget(event.target)
+}
+
 function clearDragClasses(): void {
   currentDropTargetId = null
   for (const el of root.querySelectorAll('.bot-card.dragging, .bot-card.drop-target, .bot-card.drop-before, .bot-card.drop-after')) {
@@ -1903,31 +1941,28 @@ function orderedAllBotIds(): string[] {
   return applyBotOrder(snapshot.bots, customBotOrder).map((bot) => bot.id)
 }
 
-root.addEventListener('pointerdown', (event) => {
-  const el = event.target as HTMLElement | null
-  dragOriginBlocked = Boolean(
-    el?.closest(
-      'button, a, input, select, textarea, code, .thread-body, [data-open-item], [data-open-bot], [data-open-workspace], [data-toggle-thread]'
-    )
-  )
-})
+root.addEventListener('pointerdown', updateDragOriginAndArm)
+root.addEventListener('mousedown', updateDragOriginAndArm)
+for (const releaseEvent of ['mouseup', 'pointerup', 'pointercancel'] as const) {
+  document.addEventListener(releaseEvent, resetBotCardDraggable)
+}
 
 root.addEventListener('dragstart', (event) => {
   const target = event.target as HTMLElement | null
   const card = target?.closest<HTMLElement>('.bot-card[data-bot-card]')
   if (!card) return
+  const botId = card.dataset.botCard ?? ''
+  const blocked = dragOriginBlocked || Boolean(target?.closest(DRAG_START_BLOCK_SELECTOR))
   if (
-    dragOriginBlocked ||
-    target?.closest(
-      'button, a, input, select, textarea, code, .thread-body, [data-open-item], [data-open-bot], [data-open-workspace], [data-toggle-thread]'
+    !canStartBotDrag(
+      card as unknown as BotDragCardLike,
+      dragArmState,
+      botId,
+      blocked
     )
   ) {
     event.preventDefault()
-    return
-  }
-  const botId = card.dataset.botCard ?? ''
-  if (!botId) {
-    event.preventDefault()
+    resetBotCardDraggable()
     return
   }
   draggingBotId = botId
@@ -1977,6 +2012,7 @@ root.addEventListener('drop', (event) => {
   event.preventDefault()
   draggingBotId = null
   dragOriginBlocked = false
+  resetBotCardDraggable()
   clearDragClasses()
   if (!snapshot || !draggedId || !targetId || draggedId === targetId) return
   customBotOrder = reorderBotIds(orderedAllBotIds(), draggedId, targetId)
@@ -1992,6 +2028,7 @@ root.addEventListener('drop', (event) => {
 root.addEventListener('dragend', () => {
   draggingBotId = null
   dragOriginBlocked = false
+  resetBotCardDraggable()
   lastDragEndAt = Date.now()
   clearDragClasses()
   if (pendingSnapshot) {

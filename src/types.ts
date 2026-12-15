@@ -502,6 +502,8 @@ export interface BuildInput {
   workerShows: Record<string, WorkerShowInfo>
   /** Chats por nome do bot; só é consultado para bots com sessão viva. */
   botChats?: Record<string, RawBotChat[]>
+  /** `"model"` global lido de `~/.config/opencode/opencode.jsonc` (backend), se houver. */
+  opencodeGlobalModel?: string | null
 }
 
 /** Pedido do painel para abrir o Home/chat de um bot. */

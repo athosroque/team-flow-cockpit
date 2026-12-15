@@ -940,6 +940,13 @@ function buildLiveSessions(
     const workingAgent = pickWorktreeAgent(tree.agents)
     const agentSource = sessionAgentSource(input, tree, workingAgent, bot.agent)
     const agent = agentEngine(agentSource ?? undefined)
+    // Sessão Home sem modelo explícito usa o `"model"` global do OpenCode (inclusive quando
+    // não-padrão); sem config global permanece `unspecified` e a UI mostra fallback neutro.
+    let modelSource = agentSource
+    if (agent === 'opencode' && modelStatusFor(modelSource) === 'unspecified') {
+      const globalModel = (input.opencodeGlobalModel ?? '').trim()
+      if (globalModel) modelSource = globalModel
+    }
     const title = chat?.title?.trim() || `${bot.name} · Home`
     const promptRaw = (workingAgent?.prompt?.trim() || chat?.lastAsked?.trim() || '').trim()
     const attention = attentionFor(tree, workingAgent, undefined)
@@ -968,8 +975,8 @@ function buildLiveSessions(
       parentBotAvatar: bot.avatar ?? FALLBACK_AVATAR,
       agent,
       agentIconSrc: agentIconFor(agentSource),
-      modelLabel: modelLabelFor(agentSource),
-      modelStatus: modelStatusFor(agentSource),
+      modelLabel: modelLabelFor(modelSource),
+      modelStatus: modelStatusFor(modelSource),
       host: hostDisplay.host,
       ...(resolvedHostId ? { hostId: resolvedHostId } : {}),
       hostKind: hostDisplay.hostKind,
