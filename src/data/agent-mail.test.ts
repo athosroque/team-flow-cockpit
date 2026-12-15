@@ -1,5 +1,9 @@
 import { assert, test } from 'orca/testing'
-import { findAgentMailSenderBot, parseAgentMail } from './agent-mail'
+import {
+  findAgentMailSenderBot,
+  parseAgentMail,
+  resolveAgentMailSenderSession
+} from './agent-mail'
 
 test('agent mail: parser extrai remetente, tipo e assunto de handoff, question e status', () => {
   const handoff = parseAgentMail(
@@ -143,9 +147,87 @@ test('agent mail: ORCA_SESSION_ID intra-host usa fallback limpo e nunca inicial 
   assert.ok(sessionMail)
   assert.equal(sessionMail.senderName, 'Agente Orca')
   assert.equal(sessionMail.senderBotId, undefined)
+  assert.equal(sessionMail.senderSessionId, 'ab775e0e-cc72-44cf-a47a-69b82735fd63')
   assert.equal(sessionMail.mailType, 'status')
   assert.equal(sessionMail.subject, 'Fila processada')
   assert.equal(/[()─-]/.test(sessionMail.senderName), false)
+})
+
+test('agent mail: ORCA_SESSION_ID no token principal ou no parêntese interno extrai o UUID lowercase', () => {
+  const mainLower = parseAgentMail(
+    '──── From: orca_session_id:44724900-DC48-4B24-B54F-EB417319F50A (status) ──── Subject: Build verde no Windows'
+  )
+  assert.ok(mainLower)
+  assert.equal(mainLower.senderName, 'Agente Orca')
+  assert.equal(mainLower.senderSessionId, '44724900-dc48-4b24-b54f-eb417319f50a')
+  assert.equal(mainLower.mailType, 'status')
+  assert.equal(mainLower.subject, 'Build verde no Windows')
+
+  const innerOnly = parseAgentMail(
+    '──── From: (ORCA_SESSION_ID:11223344-AABB-4CCD-8EEF-FF0011223344) (question) ──── Subject: Revisar card'
+  )
+  assert.ok(innerOnly)
+  assert.equal(innerOnly.senderName, 'Agente Orca')
+  assert.equal(innerOnly.senderSessionId, '11223344-aabb-4ccd-8eef-ff0011223344')
+  assert.equal(innerOnly.mailType, 'question')
+  assert.equal(innerOnly.subject, 'Revisar card')
+})
+
+test('agent mail: resolve ORCA_SESSION_ID para nome e avatar reais do bot dono da sessão', () => {
+  const sessionId = '44724900-dc48-4b24-b54f-eb417319f50a'
+  const mail = parseAgentMail(
+    `──── From: ORCA_SESSION_ID:${sessionId.toUpperCase()} (orca_session_id:${sessionId}) (status) ──── Subject: Build verde no Windows`
+  )
+  assert.ok(mail)
+  const bots = [
+    { id: 'bot-fe', name: 'Frontend-3D', folder: 'frontend-3d' },
+    { id: 'bot-lead', name: 'Team lead-3D', folder: 'fabrica3d' }
+  ]
+  const sessionBots = {
+    [sessionId]: {
+      botId: 'bot-fe',
+      botName: 'Frontend-3D',
+      avatar: { kind: 'data' as const, src: 'data:image/png;base64,REAL' },
+      accentHex: '#0f766e'
+    }
+  }
+  const resolved = resolveAgentMailSenderSession(mail.senderSessionId, sessionBots, bots)
+  assert.ok(resolved)
+  assert.equal(resolved.name, 'Frontend-3D')
+  assert.equal(resolved.avatar?.kind, 'data')
+  assert.equal(resolved.avatar?.src, 'data:image/png;base64,REAL')
+  assert.equal(resolved.accentHex, '#0f766e')
+  assert.equal(
+    findAgentMailSenderBot(mail.senderName, bots, mail.senderBotId, mail.senderSessionId, sessionBots)?.name,
+    'Frontend-3D'
+  )
+})
+
+test('agent mail: UUID de sessão desconhecido mantém fallback Agente Orca (AO)', () => {
+  const unknownId = '00000000-1111-4222-8333-444444444444'
+  const mail = parseAgentMail(
+    `──── From: ORCA_SESSION_ID:${unknownId} (orca_session_id:${unknownId}) (status) ──── Subject: Fila processada`
+  )
+  assert.ok(mail)
+  assert.equal(mail.senderSessionId, unknownId)
+  assert.equal(mail.senderName, 'Agente Orca')
+  const bots = [
+    { id: 'bot-fe', name: 'Frontend-3D', folder: 'frontend-3d' },
+    { id: 'bot-lead', name: 'Team lead-3D', folder: 'fabrica3d' }
+  ]
+  const sessionBots = {
+    '44724900-dc48-4b24-b54f-eb417319f50a': {
+      botId: 'bot-fe',
+      botName: 'Frontend-3D',
+      avatar: { kind: 'data' as const, src: 'data:image/png;base64,REAL' },
+      accentHex: '#0f766e'
+    }
+  }
+  assert.equal(resolveAgentMailSenderSession(mail.senderSessionId, sessionBots, bots), undefined)
+  assert.equal(
+    findAgentMailSenderBot(mail.senderName, bots, mail.senderBotId, mail.senderSessionId, sessionBots),
+    undefined
+  )
 })
 
 test('agent mail: lookup por senderBotId ganha do nome e devolve o bot real do snapshot', () => {

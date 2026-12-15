@@ -25,6 +25,7 @@ import {
   workerStateLabel,
   PR_REF_PATTERN
 } from './view-helpers'
+import { extractOrcaSessionIds, normalizeOrcaSessionId } from './orca-session'
 import type {
   AgentEngine,
   AvatarSource,
@@ -32,6 +33,7 @@ import type {
   BotMeta,
   BotNode,
   BotFsRecord,
+  BotSessionRef,
   BuildInput,
   ExecutionKind,
   FlowEdge,
@@ -1726,6 +1728,114 @@ export function summarize(items: TaskFlowItem[], workers: WorkerExecution[]): Fl
   }
 }
 
+const SESSION_FIELD_KEY_RE = /(?:session|address|terminal|handle|chat_?id)/i
+const SESSION_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function isSessionUuid(value: string): boolean {
+  return SESSION_UUID_RE.test(value.trim())
+}
+
+function sessionIdsFromFields(record: Record<string, unknown>): string[] {
+  const ids: string[] = []
+  const add = (value: string | undefined) => {
+    if (value && !ids.includes(value)) ids.push(value)
+  }
+  for (const [key, value] of Object.entries(record)) {
+    if (typeof value !== 'string' || !value.trim()) continue
+    if (!SESSION_FIELD_KEY_RE.test(key)) continue
+    const prefixed = extractOrcaSessionIds(value)
+    if (prefixed.length > 0) {
+      for (const id of prefixed) add(id)
+      continue
+    }
+    const normalized = normalizeOrcaSessionId(value)
+    if (!normalized) continue
+    const sessionKey = /session/i.test(key)
+    if (sessionKey || isSessionUuid(normalized)) add(normalized)
+  }
+  return ids
+}
+
+function sessionIdsFromChat(chat: RawBotChat): string[] {
+  const ids = sessionIdsFromFields(chat as unknown as Record<string, unknown>)
+  const add = (value: string | undefined) => {
+    if (value && !ids.includes(value)) ids.push(value)
+  }
+  if (typeof chat.id === 'string' && chat.id.trim()) {
+    const prefixed = extractOrcaSessionIds(chat.id)
+    if (prefixed.length > 0) {
+      for (const id of prefixed) add(id)
+    } else {
+      const normalized = normalizeOrcaSessionId(chat.id)
+      if (normalized && isSessionUuid(normalized)) add(normalized)
+    }
+  }
+  return ids
+}
+
+function botForWorktree(tree: RawWorktree, botNodes: BotNode[]): BotNode | undefined {
+  const key = (tree.bot ?? '').trim().toLowerCase()
+  if (!key) return undefined
+  return botNodes.find(
+    (bot) =>
+      bot.name.trim().toLowerCase() === key ||
+      bot.folder.trim().toLowerCase() === key ||
+      bot.id.trim().toLowerCase() === key
+  )
+}
+
+function botForChatsKey(key: string, botNodes: BotNode[]): BotNode | undefined {
+  const lowered = key.trim().toLowerCase()
+  if (!lowered) return undefined
+  const tail = lowered.includes(':') ? lowered.slice(lowered.lastIndexOf(':') + 1) : lowered
+  return botNodes.find((bot) => {
+    const id = bot.id.trim().toLowerCase()
+    const name = bot.name.trim().toLowerCase()
+    const folder = bot.folder.trim().toLowerCase()
+    return id === lowered || name === lowered || folder === lowered || name === tail || folder === tail
+  })
+}
+
+/**
+ * Mapa `sessionId -> bot` a partir do que já foi lido no ciclo: agentes do `worktree ps`
+ * (`orcaSessionId`/`address`/`terminal` com `orca_session_id:<uuid>`, inclusive múltiplas
+ * sessões por bot) e chats do bot já disponíveis em `botChats`, sem novos spawns de CLI.
+ */
+export function buildSessionBotMap(
+  botNodes: readonly BotNode[],
+  input: Pick<BuildInput, 'worktrees' | 'botChats'>
+): Record<string, BotSessionRef> {
+  const bots = [...botNodes]
+  const map: Record<string, BotSessionRef> = {}
+  const add = (sessionId: string, bot: BotNode) => {
+    if (!sessionId || map[sessionId]) return
+    map[sessionId] = {
+      botId: bot.id,
+      botName: bot.name,
+      avatar: bot.avatar ?? FALLBACK_AVATAR,
+      accentHex: bot.accentHex
+    }
+  }
+  for (const tree of input.worktrees) {
+    const bot = botForWorktree(tree, bots)
+    if (!bot) continue
+    for (const id of sessionIdsFromFields(tree as unknown as Record<string, unknown>)) add(id, bot)
+    for (const agent of tree.agents ?? []) {
+      for (const id of sessionIdsFromFields(agent as unknown as Record<string, unknown>)) {
+        add(id, bot)
+      }
+    }
+  }
+  for (const [key, chats] of Object.entries(input.botChats ?? {})) {
+    const bot = botForChatsKey(key, bots)
+    if (!bot) continue
+    for (const chat of chats ?? []) {
+      for (const id of sessionIdsFromChat(chat)) add(id, bot)
+    }
+  }
+  return map
+}
+
 /** Monta o snapshot completo. Determinístico para a mesma entrada. */
 export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
   const botMetaById = new Map(input.botMeta.map((meta) => [meta.id, meta]))
@@ -1917,6 +2027,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
     generatedAtMs: input.now,
     revision: 0,
     bots: orderedBots,
+    sessionBots: buildSessionBotMap(orderedBots, input),
     items: sortItems(items),
     edges: buildEdges(orderedBots, items, allWorkers),
     summary: summarize(items, allWorkers),

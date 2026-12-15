@@ -3189,3 +3189,113 @@ test('Bloco B: item expõe origem, repositório, sessão amigável e host vem do
     'Pedido do Athos via Operador-XPTO'
   )
 })
+
+test('sessionBots: mapeia sessionId (lowercase, sem prefixo) -> bot a partir do worktree ps e bot chats', () => {
+  const feAvatar = { kind: 'asset' as const, src: 'assets/bot-avatars/frontend-3d.png' }
+  const leadAvatar = { kind: 'data' as const, src: 'data:image/png;base64,LEAD' }
+  const botRecords = [
+    record({
+      folder: 'frontend-3d',
+      id: 'bot-fe',
+      name: 'Frontend-3D',
+      agent: 'opencode',
+      avatar: feAvatar,
+      avatarColor: '#0f766e'
+    }),
+    record({
+      folder: 'fabrica3d',
+      id: 'bot-lead',
+      name: 'Team lead-3D',
+      agent: 'antigravity',
+      avatar: leadAvatar,
+      avatarColor: '#6d28d9'
+    })
+  ]
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: botRecords,
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    workerShows: {},
+    worktrees: [
+      {
+        worktreeId: 'wt-fe-home',
+        bot: 'Frontend-3D',
+        botHome: true,
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            address: 'orca_session_id:44724900-DC48-4B24-B54F-EB417319F50A'
+          },
+          {
+            state: 'done',
+            agentType: 'opencode',
+            orcaSessionId: '1A2B3C4D-5E6F-4A7B-8C9D-0E1F2A3B4C5D'
+          },
+          {
+            state: 'working',
+            agentType: 'opencode',
+            terminal: '--terminal orca_session_id:ABCDEF01-2345-4678-9ABC-DEF012345678'
+          }
+        ]
+      },
+      {
+        worktreeId: 'wt-lead',
+        bot: 'fabrica3d',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'antigravity',
+            terminal: 'ORCA_SESSION_ID:99999999-AAAA-4BBB-8CCC-DDDDDDDDDDDD'
+          }
+        ]
+      }
+    ],
+    botChats: {
+      'bot-fe': [
+        {
+          id: '12345678-1234-4234-8234-123456789ABC',
+          title: 'Outro chat do Frontend'
+        },
+        {
+          id: 'chat-secundario',
+          orcaSessionId: 'orca_session_id:77777777-BBBB-4CCC-8DDD-EEEEEEEEEEEE',
+          title: 'Chat com session id explícito'
+        }
+      ]
+    }
+  })
+
+  const feSession = snap.sessionBots['44724900-dc48-4b24-b54f-eb417319f50a']
+  assert.ok(feSession)
+  assert.equal(feSession.botId, 'bot-fe')
+  assert.equal(feSession.botName, 'Frontend-3D')
+  assert.deepEqual(feSession.avatar, feAvatar)
+  assert.equal(feSession.accentHex, '#0f766e')
+
+  const feSecond = snap.sessionBots['1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d']
+  const feThird = snap.sessionBots['abcdef01-2345-4678-9abc-def012345678']
+  assert.equal(feSecond?.botId, 'bot-fe', 'bot com múltiplas sessões mapeia todas para o mesmo dono')
+  assert.equal(feThird?.botId, 'bot-fe')
+  assert.equal(feThird?.avatar.src, feAvatar.src)
+
+  const leadSession = snap.sessionBots['99999999-aaaa-4bbb-8ccc-dddddddddddd']
+  assert.equal(leadSession?.botId, 'bot-lead', 'bot casado por pasta também resolve')
+  assert.equal(leadSession?.botName, 'Team lead-3D')
+  assert.deepEqual(leadSession?.avatar, leadAvatar)
+
+  assert.equal(
+    snap.sessionBots['12345678-1234-4234-8234-123456789abc']?.botId,
+    'bot-fe',
+    'chat conhecido do bot (id UUID) também alimenta o mapa'
+  )
+  assert.equal(
+    snap.sessionBots['77777777-bbbb-4ccc-8ddd-eeeeeeeeeeee']?.botId,
+    'bot-fe',
+    'orcaSessionId explícito do chat entra normalizado'
+  )
+  assert.equal(snap.sessionBots['00000000-0000-4000-8000-000000000000'], undefined)
+})

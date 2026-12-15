@@ -4,6 +4,7 @@ import './protocol'
 import {
   findAgentMailSenderBot,
   parseAgentMail,
+  resolveAgentMailSenderSession,
   type ParsedAgentMail
 } from './data/agent-mail'
 import {
@@ -920,7 +921,21 @@ function workerHostDiffers(worker: WorkerExecution, bot: BotNode): boolean {
   return workerHostKind(worker) !== botHost.hostKind
 }
 
-function agentMailSenderBot(mail: ParsedAgentMail): BotNode | undefined {
+function agentMailSenderBot(
+  mail: ParsedAgentMail
+): Pick<BotNode, 'name' | 'avatar' | 'accentHex'> | undefined {
+  const sessionTarget = resolveAgentMailSenderSession(
+    mail.senderSessionId,
+    snapshot?.sessionBots,
+    snapshot?.bots ?? []
+  )
+  if (sessionTarget) {
+    return {
+      name: sessionTarget.name,
+      avatar: sessionTarget.avatar ?? { kind: 'fallback', src: null },
+      accentHex: sessionTarget.accentHex ?? '#475569'
+    }
+  }
   return findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId)
 }
 

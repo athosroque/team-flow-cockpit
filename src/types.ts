@@ -356,6 +356,8 @@ export interface TelemetrySnapshot {
   /** Sobe a cada snapshot diferente; o painel pode usar para pular repinturas. */
   revision: number
   bots: BotNode[]
+  /** Mapa sessionId (UUID lowercase, sem `orca_session_id:`) -> bot dono da sessão. */
+  sessionBots: Record<string, BotSessionRef>
   items: TaskFlowItem[]
   edges: FlowEdge[]
   summary: FlowSummary
@@ -500,6 +502,12 @@ export interface RawWorktreeAgent {
   mainAgent?: { state?: string; outcome?: string } | null
   taskTitle?: string | null
   conversationName?: string | null
+  /** Endereço/handle do agente em `worktree ps` (ex.: `orca_session_id:<uuid>`). */
+  address?: string | null
+  /** ID de sessão do Orca do agente em `worktree ps`, com ou sem prefixo `orca_session_id:`. */
+  orcaSessionId?: string | null
+  /** Terminal associado ao agente quando o `worktree ps` expõe (`--terminal orca_session_id:<uuid>`). */
+  terminal?: string | null
   children?: RawWorktreeAgent[]
 }
 
@@ -528,6 +536,14 @@ export interface RawWorktree {
   agents?: RawWorktreeAgent[]
 }
 
+/** Bot dono de uma sessão do Orca (`sessionBots` no snapshot). */
+export interface BotSessionRef {
+  botId: string
+  botName: string
+  avatar: AvatarSource
+  accentHex: string
+}
+
 /** Um chat de bot como `orca bot chats --bot '<nome>' --json` devolve. */
 export interface RawBotChat {
   id?: string
@@ -538,6 +554,8 @@ export interface RawBotChat {
   closed?: boolean
   lastAsked?: string | null
   lastSaid?: string | null
+  /** SessionId do Orca do chat (`orca_session_id:<uuid>` ou UUID), quando o host envia. */
+  orcaSessionId?: string | null
 }
 
 export interface WorkerShowInfo {

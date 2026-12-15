@@ -1,7 +1,12 @@
+import type { AvatarSource } from '../types'
+import { extractOrcaSessionId, normalizeOrcaSessionId } from './orca-session'
+
 export interface ParsedAgentMail {
   senderName: string
   /** Id do bot remetente (`bot:<uuid>`) quando o cabeçalho intra-host traz o vínculo. */
   senderBotId?: string
+  /** SessionId do Orca (UUID lowercase sem prefixo) quando o remetente é `ORCA_SESSION_ID:<uuid>`. */
+  senderSessionId?: string
   mailType: string
   subject: string
   fullPrompt: string
@@ -11,6 +16,24 @@ export interface AgentMailBotCandidate {
   id?: string
   name?: string
   folder?: string
+  avatar?: AvatarSource
+  accentHex?: string
+}
+
+/** Entrada do mapa `sessionId -> bot` gravado no snapshot (`snapshot.sessionBots`). */
+export interface AgentMailSessionBot {
+  botId?: string
+  botName?: string
+  avatar?: AvatarSource
+  accentHex?: string
+}
+
+/** Identidade resolvida do remetente para o bloco Pedido (nome + avatar reais do bot). */
+export interface AgentMailSenderTarget {
+  botId?: string
+  name: string
+  avatar?: AvatarSource
+  accentHex?: string
 }
 
 const MAIL_TYPE_RE = /^[a-z][a-z0-9_-]*$/i
@@ -98,23 +121,42 @@ function resolveSenderName(before: string, section: string): string {
   return ''
 }
 
+function findSenderSessionId(groups: readonly HeaderParenGroup[], section: string): string | undefined {
+  const primary = extractOrcaSessionId(section)
+  if (primary) return primary
+  for (const group of groups) {
+    const id = extractOrcaSessionId(group.inner)
+    if (id) return id
+  }
+  return undefined
+}
+
 function splitSender(section: string): {
   senderName: string
   senderBotId?: string
+  senderSessionId?: string
   mailType: string
   afterType: string
 } {
   const groups = headerParenGroups(section)
   const senderBotId = findSenderBotId(groups)
+  const senderSessionId = findSenderSessionId(groups, section)
   const found = findMailType(section)
   if (!found) {
-    return { senderName: resolveSenderName(section, section), senderBotId, mailType: '', afterType: '' }
+    return {
+      senderName: resolveSenderName(section, section),
+      senderBotId,
+      senderSessionId,
+      mailType: '',
+      afterType: ''
+    }
   }
   const before = section.slice(0, found.index)
   const afterType = section.slice(found.index + found.length)
   return {
     senderName: resolveSenderName(before, section),
     senderBotId,
+    senderSessionId,
     mailType: found.inner.toLowerCase(),
     afterType
   }
@@ -183,6 +225,7 @@ function parseFromAt(text: string, fromStart: number, afterFromStart: number): P
   return {
     senderName: senderInfo.senderName,
     senderBotId: senderInfo.senderBotId,
+    senderSessionId: senderInfo.senderSessionId,
     mailType: senderInfo.mailType,
     subject,
     fullPrompt: text
@@ -218,12 +261,68 @@ function slugText(value: string): string {
     .replace(/^-+|-+$/g, '')
 }
 
+/** Resolve o bot dono da sessão no mapa do snapshot e devolve nome + avatar reais. */
+export function resolveAgentMailSenderSession(
+  senderSessionId: string | null | undefined,
+  sessionBots: Readonly<Record<string, AgentMailSessionBot>> | null | undefined,
+  bots?: readonly AgentMailBotCandidate[] | null
+): AgentMailSenderTarget | undefined {
+  const sessionId = normalizeOrcaSessionId(senderSessionId)
+  if (!sessionId || !sessionBots) return undefined
+  const entry = sessionBots[sessionId]
+  if (!entry) return undefined
+  const targetId = (entry.botId ?? '').trim().toLowerCase()
+  const targetName = (entry.botName ?? '').trim().toLowerCase()
+  const matched = targetId
+    ? bots?.find((bot) => (bot.id ?? '').trim().toLowerCase() === targetId)
+    : targetName
+      ? bots?.find(
+          (bot) =>
+            (bot.name ?? '').trim().toLowerCase() === targetName ||
+            (bot.folder ?? '').trim().toLowerCase() === targetName
+        )
+      : undefined
+  const name = (matched?.name ?? entry.botName ?? '').trim()
+  if (!name) return undefined
+  const botId = matched?.id ?? entry.botId
+  const avatar = matched?.avatar ?? entry.avatar
+  const accentHex = matched?.accentHex ?? entry.accentHex
+  return {
+    ...(botId ? { botId } : {}),
+    name,
+    ...(avatar ? { avatar } : {}),
+    ...(accentHex ? { accentHex } : {})
+  }
+}
+
 export function findAgentMailSenderBot<T extends AgentMailBotCandidate>(
   senderName: string,
   bots: readonly T[] | null | undefined,
-  senderBotId?: string | null
+  senderBotId?: string | null,
+  senderSessionId?: string | null,
+  sessionBots?: Readonly<Record<string, AgentMailSessionBot>> | null
 ): T | undefined {
   if (!bots || bots.length === 0) return undefined
+  const sessionId = normalizeOrcaSessionId(senderSessionId)
+  if (sessionId && sessionBots) {
+    const entry = sessionBots[sessionId]
+    if (entry) {
+      const targetId = (entry.botId ?? '').trim().toLowerCase()
+      if (targetId) {
+        const bySessionId = bots.find((bot) => (bot.id ?? '').trim().toLowerCase() === targetId)
+        if (bySessionId) return bySessionId
+      }
+      const targetName = (entry.botName ?? '').trim().toLowerCase()
+      if (targetName) {
+        const bySessionName = bots.find(
+          (bot) =>
+            (bot.name ?? '').trim().toLowerCase() === targetName ||
+            (bot.folder ?? '').trim().toLowerCase() === targetName
+        )
+        if (bySessionName) return bySessionName
+      }
+    }
+  }
   const botId = (senderBotId ?? '').trim().toLowerCase()
   if (botId) {
     const byId = bots.find((bot) => (bot.id ?? '').trim().toLowerCase() === botId)

@@ -704,6 +704,24 @@ test('Opção 2: bloco Pedido reconhece agent mail com avatar do remetente em sn
   assert.match(css, /\.pedido-mail-name\s*\{[^}]*font-weight:\s*700;/s)
 })
 
+test('Opção 2: bloco Pedido resolve ORCA_SESSION_ID pelo sessionBots do snapshot e mantém fallback Agente Orca (AO)', () => {
+  const helperStart = frame.indexOf('function agentMailSenderBot')
+  const helperEnd = frame.indexOf('function workerThread')
+  const helper = frame.slice(helperStart, helperEnd)
+  assert.ok(helper.includes('resolveAgentMailSenderSession'))
+  assert.ok(helper.includes('mail.senderSessionId'))
+  assert.ok(helper.includes('snapshot?.sessionBots'))
+  assert.ok(helper.includes('findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId)'))
+  assert.ok(helper.includes('agentMailSenderBot(mail)?.name?.trim()'))
+  assert.ok(helper.includes('avatarHtml(senderBot.avatar, senderBot.accentHex, senderBot.name, \'xs\')'))
+  assert.ok(helper.includes('pedido-mail-avatar-fallback'))
+  assert.ok(helper.includes('initials(mail.senderName)'))
+  const mailSource = readFileSync(resolve(import.meta.dirname, 'data/agent-mail.ts'), 'utf8')
+  assert.ok(mailSource.includes('senderSessionId'))
+  assert.ok(mailSource.includes('resolveAgentMailSenderSession'))
+  assert.ok(mailSource.includes('Agente Orca'))
+})
+
 test('Drawer Proposta 1: Próximo passo em linha de fluxo e Pronto quando completo com critérios', () => {
   const renderBlock = frame.slice(frame.indexOf('function renderDrawer'), frame.indexOf('function closeDrawer'))
   assert.ok(renderBlock.includes("const nextStepText = formatUtcTimesToBrasilia(item.nextStepLabel, item.updatedAtMs)"))
