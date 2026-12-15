@@ -1536,7 +1536,9 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       show?.providerModel
     )
     const agent = agentEngine(agentSource ?? undefined)
-    const modelLabel = agentSource ? modelLabelFor(agentSource) : undefined
+    const modelStatus = agentSource ? modelStatusFor(agentSource) : undefined
+    const modelLabel =
+      agentSource && modelStatus !== 'unspecified' ? modelLabelFor(agentSource) : undefined
     const hostDisplay = resolveHostDisplay({
       host: rawWorker?.host,
       hostId: rawWorker?.hostId ?? workspace.hostId ?? tree?.hostId,
@@ -1579,9 +1581,7 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       agent,
       // Ícone real do agente (claude/copilot/cursor/gemini/...) preservado no nó do Grafo; nunca herda ownerEngine sem metadado real.
       agentIconSrc: agentSource ? agentIconFor(agentSource) : null,
-      ...(modelLabel
-        ? { modelLabel, modelStatus: modelStatusFor(agentSource ?? undefined) }
-        : {}),
+      ...(modelLabel ? { modelLabel, modelStatus } : modelStatus ? { modelStatus } : {}),
       host: hostDisplay.host,
       ...(taskTitle ? { taskTitle } : {}),
       ...(hostDisplay.hostDetail ? { hostDetail: hostDisplay.hostDetail } : {}),

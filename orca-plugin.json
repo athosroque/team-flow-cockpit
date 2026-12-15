@@ -26,13 +26,6 @@
         "icon": "activity",
         "entry": "src/panel.html",
         "ui": "html"
-      },
-      {
-        "id": "flow-status",
-        "title": "Team Flow — Status",
-        "icon": "bot",
-        "entry": "src/panel.tsx",
-        "ui": "components"
       }
     ],
     "statusBarItems": [

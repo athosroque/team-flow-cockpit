@@ -4,9 +4,11 @@ import { assert, test } from 'orca/testing'
 import type { BotNode, TaskFlowItem, WorkerExecution } from '../types'
 import {
   classifyWorkerAttention,
+  compactModelLabel,
   formatBrasiliaDateTime,
   formatUtcTimesToBrasilia,
   itemHasAttentionError,
+  resolveExecutionModel,
   visibleItems
 } from './view-helpers'
 
@@ -160,6 +162,49 @@ test('filtro local/ssh usa o host do item antes do host do bot dono', () => {
   assert.deepEqual(visibleItems([linkedSsh], [workers], { quickFilter: 'local' }), [])
 })
 
+
+test('resolveExecutionModel prioriza provider/model real e nunca exibe modelo não especificado', () => {
+  assert.equal(compactModelLabel('OpenCode Go · deepseek-v4.1-flash'), 'opencode-go/deepseek-v4.1-flash')
+  assert.equal(compactModelLabel('OpenCode · modelo não especificado (padrão)'), '')
+  assert.equal(compactModelLabel('Antigravity · modelo não especificado (padrão)'), '')
+  assert.deepEqual(
+    resolveExecutionModel([
+      { agent: 'opencode', modelLabel: 'OpenCode Go · deepseek-v4.1-flash', modelStatus: 'standard' }
+    ]),
+    { short: 'opencode-go/deepseek-v4.1-flash', label: 'OpenCode Go · deepseek-v4.1-flash' }
+  )
+  assert.deepEqual(
+    resolveExecutionModel([
+      {
+        agent: 'opencode',
+        modelLabel: 'OpenCode · modelo não especificado (padrão)',
+        modelStatus: 'unspecified'
+      },
+      { agent: 'opencode', modelLabel: 'OpenCode Go · deepseek-v4.1-flash', modelStatus: 'standard' }
+    ]),
+    { short: 'opencode-go/deepseek-v4.1-flash', label: 'OpenCode Go · deepseek-v4.1-flash' }
+  )
+  const unspecified = resolveExecutionModel([
+    {
+      agent: 'opencode',
+      modelLabel: 'OpenCode · modelo não especificado (padrão)',
+      modelStatus: 'unspecified'
+    }
+  ])
+  assert.deepEqual(unspecified, { short: 'opencode', label: '' })
+  assert.equal(unspecified.short.includes('modelo não especificado'), false)
+  assert.equal(unspecified.short.includes('opencode/modelo'), false)
+  assert.deepEqual(resolveExecutionModel([{ agent: 'antigravity', modelLabel: '' }]), {
+    short: 'antigravity',
+    label: ''
+  })
+  assert.deepEqual(
+    resolveExecutionModel([
+      { agent: 'opencode', modelLabel: 'OpenCode · big-pickle', modelStatus: 'nonstandard' }
+    ]),
+    { short: 'opencode/big-pickle', label: 'OpenCode · big-pickle' }
+  )
+})
 
 test('formatBrasiliaDateTime formata timestamp em GMT-3 (BRT) com fallback seguro', () => {
   assert.equal(formatBrasiliaDateTime(Date.UTC(2026, 11, 14, 18, 0, 0)), '14/12/2026 15:00 BRT')

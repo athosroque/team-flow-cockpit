@@ -18,6 +18,7 @@ export interface NextStepSplit {
   hasSeparator: boolean
   current: string
   next: string
+  separator?: '·' | ';'
 }
 
 export interface DescriptionBlock {
@@ -39,9 +40,14 @@ export function escapeHtml(value: unknown): string {
 /** Escapa HTML primeiro e depois converte `código` em <code> e **negrito** em <strong>. */
 export function formatInline(text: string): string {
   const codeSpans: string[] = []
-  let html = escapeHtml(text).replace(/`([^`]+)`/g, (_match, code: string) => {
+  const source = escapeHtml(text)
+  let html = source.replace(/`([^`]+)`/g, (match, code: string, offset: number, full: string) => {
+    const before = offset > 0 ? full[offset - 1] : ''
+    const after = offset + match.length < full.length ? full[offset + match.length] : ''
+    const spaceBefore = before && /[A-Za-zÀ-ÿ0-9]/.test(before) ? ' ' : ''
+    const spaceAfter = after && /[A-Za-zÀ-ÿ0-9]/.test(after) ? ' ' : ''
     codeSpans.push(`<code>${code}</code>`)
-    return `\uE000${codeSpans.length - 1}\uE001`
+    return `${spaceBefore}\uE000${codeSpans.length - 1}\uE001${spaceAfter}`
   })
   html = html.replace(/\*\*([\s\S]+?)\*\*/g, '<strong>$1</strong>')
   return html.replace(/\uE000(\d+)\uE001/g, (_match, index: string) => codeSpans[Number(index)] ?? '')
@@ -56,9 +62,19 @@ export function formatInlinePlain(text: string): string {
     .replace(/\*\*/g, '')
 }
 
-/** divide o próximo passo no separador principal ` · ` fora de trechos inline code. */
-export function splitNextStep(text: string): NextStepSplit {
-  const value = String(text ?? '').trim()
+const LONG_HEX_ID_PATTERN =
+  /\b(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})\b/gi
+
+/** Oculta UUIDs v4/hex longos do texto exibido, preservando o valor original em tooltips. */
+export function hideLongHexIds(text: string): string {
+  return String(text ?? '')
+    .replace(LONG_HEX_ID_PATTERN, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .trim()
+}
+
+function splitNextStepOn(value: string, separator: '·' | ';'): NextStepSplit | null {
   let inCode = false
   for (let index = 0; index < value.length; index += 1) {
     const char = value[index]
@@ -66,24 +82,57 @@ export function splitNextStep(text: string): NextStepSplit {
       inCode = !inCode
       continue
     }
-    if (inCode || char !== '·') continue
+    if (inCode || char !== separator) continue
     const before = value.slice(0, index)
     const after = value.slice(index + 1)
-    if (!/\s$/.test(before) || !/^\s/.test(after)) continue
+    if (separator === '·' && (!/\s$/.test(before) || !/^\s/.test(after))) continue
     const current = before.trim()
     const next = after.trim()
-    if (current && next) return { hasSeparator: true, current, next }
+    if (current && next) {
+      return { hasSeparator: true, current, next, separator }
+    }
   }
-  return { hasSeparator: false, current: value, next: '' }
+  return null
+}
+
+/** Divide o próximo passo no separador `;` (preferido) ou ` · ` fora de trechos inline code. */
+export function splitNextStep(text: string): NextStepSplit {
+  const value = String(text ?? '').trim()
+  return (
+    splitNextStepOn(value, ';') ??
+    splitNextStepOn(value, '·') ?? { hasSeparator: false, current: value, next: '' }
+  )
+}
+
+function capitalizeFirstLetter(text: string): string {
+  const clean = text.trim()
+  if (!clean) return ''
+  return clean.charAt(0).toUpperCase() + clean.slice(1)
+}
+
+function nextTargetDisplay(current: string, next: string, separator?: '·' | ';'): string {
+  let display = hideLongHexIds(next)
+  if (/\baguardando\b/i.test(current)) {
+    const waitingPrefix = /^aguardando(?:\s+|:\s*)/i.exec(display)
+    if (waitingPrefix) {
+      const rest = display.slice(waitingPrefix[0].length).trim()
+      if (rest) display = capitalizeFirstLetter(rest)
+    }
+  }
+  if (separator === ';') display = capitalizeFirstLetter(display)
+  return display
 }
 
 export function renderNextStepFlow(text: string): string {
   const parts = splitNextStep(text)
   if (!parts.current) return ''
   if (!parts.hasSeparator) {
-    return `<p class="next-single">${formatInline(parts.current)}</p>`
+    const display = hideLongHexIds(parts.current) || parts.current
+    return `<p class="next-single" title="${escapeHtml(parts.current)}">${formatInline(display)}</p>`
   }
-  return `<div class="next-flow"><span class="pill next-current" title="${escapeHtml(parts.current)}"><span class="next-dot" aria-hidden="true">●</span>${formatInline(parts.current)}</span><span class="next-arrow" aria-hidden="true">→</span><span class="pill next-target" title="${escapeHtml(parts.next)}">${formatInline(parts.next)}</span></div>`
+  const currentDisplay = hideLongHexIds(parts.current) || parts.current
+  const nextDisplay = nextTargetDisplay(parts.current, parts.next, parts.separator) || parts.next
+  return `<div class="next-flow"><span class="pill next-current" title="${escapeHtml(parts.current)}"><span class="next-dot" aria-hidden="true">●</span>${formatInline(currentDisplay)}</span><span class="next-arrow" aria-hidden="true">→</span><span class="pill next-target" title="${escapeHtml(parts.next)}">${formatInline(nextDisplay)}</span></div>`
 }
 
 function splitOutsideCode(text: string, delimiter: string): string[] {
@@ -177,6 +226,9 @@ export function renderDoneMeans(text: string, status: string): string {
   if (list.length === 1) {
     const criterion = list[0]
     const marker = doneMarkerFor(status, criterion.checked)
+    if (marker.tone === 'open') {
+      return `<p class="done-single is-open"><span class="done-text">${formatInline(criterion.text)}</span></p>`
+    }
     return `<p class="done-single is-${marker.tone}"><span class="done-mark is-${marker.tone}" aria-hidden="true">${marker.symbol}</span><span class="done-text">${formatInline(criterion.text)}</span></p>`
   }
   const items = list
@@ -190,6 +242,31 @@ export function renderDoneMeans(text: string, status: string): string {
 
 const RESTRICTION_PATTERN =
   /(?:^|[^A-Za-zÀ-ÿ0-9])(?:proibido|proibida|proibi[çc][ãa]o|restri[çc][ãa]o|restri[çc][õo]es|n[ãa]o\s+(?:alterar|mexer|tocar|modificar|editar|remover|apagar|quebrar|mudar|altere|mexa|toque|edite|remova|apague)|nunca\s+(?:alterar|mexer|tocar|modificar|editar)|vedado|evitar\s+alterar)/i
+
+function restrictionHeadingText(line: string): string | null {
+  const clean = line.trim().replace(/^⚠\s*/, '')
+  if (!clean || !RESTRICTION_PATTERN.test(clean)) return null
+  if (/[:：]\s*$/.test(clean)) return clean
+  if (/^(?:restri[çc][ãa]o|restri[çc][õo]es|proibi[çc][ãa]o|proibido|proibida|vedado)\s*[:：]?$/i.test(clean)) {
+    return clean
+  }
+  return null
+}
+
+function bulletTextOf(line: string): string | null {
+  const bullet = /^(?:[-•]|\*(?!\*))\s+(.*)$/.exec(line.trim())
+  return bullet ? bullet[1].trim() : null
+}
+
+function restrictionCalloutHtml(heading: string, items: string[]): string {
+  const cleanHeading = heading.trim().replace(/^⚠\s*/, '')
+  const lis = items
+    .map((item) => item.trim().replace(/^⚠\s*/, ''))
+    .filter(Boolean)
+    .map((item) => `<li>${formatInline(item)}</li>`)
+    .join('')
+  return `<div class="desc-callout warn" role="note"><span class="callout-mark" aria-hidden="true">⚠</span><div class="desc-callout-body"><span>${formatInline(cleanHeading)}</span><ul class="desc-callout-list">${lis}</ul></div></div>`
+}
 
 function splitSentencesOutsideCode(text: string): string[] {
   const sentences: string[] = []
@@ -240,16 +317,51 @@ function processProse(text: string, blocks: DescriptionBlock[]): void {
     blocks.push({ kind: 'list', items: listBuffer, html: `<ul class="desc-list">${items}</ul>` })
     listBuffer = []
   }
-  for (const rawLine of lines) {
-    const line = rawLine.trim()
+  const collectFollowingBullets = (startIndex: number): { bullets: string[]; endIndex: number } => {
+    const bullets: string[] = []
+    let cursor = startIndex
+    while (cursor < lines.length) {
+      const nextLine = lines[cursor].trim()
+      if (!nextLine) {
+        let peek = cursor + 1
+        while (peek < lines.length && !lines[peek].trim()) peek += 1
+        if (peek < lines.length && bulletTextOf(lines[peek]) !== null) {
+          cursor = peek
+          continue
+        }
+        break
+      }
+      const bulletText = bulletTextOf(nextLine)
+      if (bulletText === null) break
+      if (bulletText) bullets.push(bulletText)
+      cursor += 1
+    }
+    return { bullets, endIndex: cursor }
+  }
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index].trim()
     if (!line) {
       flushList()
       continue
     }
-    const bullet = /^(?:[-•]|\*(?!\*))\s+(.*)$/.exec(line)
-    if (bullet) {
-      listBuffer.push(bullet[1].trim())
+    const bulletText = bulletTextOf(line)
+    if (bulletText !== null) {
+      listBuffer.push(bulletText)
       continue
+    }
+    const heading = restrictionHeadingText(line)
+    if (heading) {
+      const { bullets, endIndex } = collectFollowingBullets(index + 1)
+      if (bullets.length > 0) {
+        flushList()
+        blocks.push({
+          kind: 'callout',
+          items: bullets,
+          html: restrictionCalloutHtml(heading, bullets)
+        })
+        index = endIndex - 1
+        continue
+      }
     }
     flushList()
     let paragraph: string[] = []
@@ -333,9 +445,15 @@ function extractBulletItems(body: string): { intro: string; items: string[] } {
   return { intro: prefix.trim(), items }
 }
 
-function parseSectionContent(content: string): { titleHtml: string; body: string } {
+interface ParsedSectionContent {
+  titleHtml: string
+  titleText: string
+  body: string
+}
+
+function parseSectionContent(content: string): ParsedSectionContent {
   const trimmed = content.trim()
-  if (!trimmed) return { titleHtml: '', body: '' }
+  if (!trimmed) return { titleHtml: '', titleText: '', body: '' }
   if (trimmed.startsWith('**')) {
     const close = trimmed.indexOf('**', 2)
     const newline = trimmed.indexOf('\n')
@@ -347,6 +465,7 @@ function parseSectionContent(content: string): { titleHtml: string; body: string
         .trim()
       return {
         titleHtml: titleRaw ? `<strong>${formatInline(titleRaw)}</strong>` : '',
+        titleText: titleRaw,
         body: rest
       }
     }
@@ -357,36 +476,92 @@ function parseSectionContent(content: string): { titleHtml: string; body: string
   if (colon > 0 && colon <= 40 && !/[.!?]/.test(firstLine.slice(0, colon))) {
     const title = firstLine.slice(0, colon).trim()
     const rest = `${firstLine.slice(colon + 1).trim()}${newline >= 0 ? `\n${trimmed.slice(newline + 1)}` : ''}`.trim()
-    return { titleHtml: formatInline(title), body: rest }
+    return { titleHtml: formatInline(title), titleText: title, body: rest }
   }
   if (newline > 0 && firstLine.length <= 80 && !/[.!?]$/.test(firstLine)) {
-    return { titleHtml: formatInline(firstLine), body: trimmed.slice(newline + 1).trim() }
+    return {
+      titleHtml: formatInline(firstLine),
+      titleText: firstLine,
+      body: trimmed.slice(newline + 1).trim()
+    }
   }
-  return { titleHtml: '', body: trimmed }
+  return { titleHtml: '', titleText: '', body: trimmed }
+}
+
+function bulletListHtml(items: string[]): string {
+  return items
+    .map((item) => {
+      if (RESTRICTION_PATTERN.test(item)) {
+        const clean = item.replace(/^⚠\s*/, '')
+        return `<li class="desc-list-warn"><span class="callout-mark" aria-hidden="true">⚠</span><span>${formatInline(clean)}</span></li>`
+      }
+      return `<li>${formatInline(item)}</li>`
+    })
+    .join('')
 }
 
 function buildSectionBlock(number: string, content: string): DescriptionBlock {
-  const { titleHtml, body } = parseSectionContent(content)
+  const { titleHtml, titleText, body } = parseSectionContent(content)
   const { intro, items } = extractBulletItems(body)
+  if (!titleHtml) {
+    const parts: string[] = []
+    const inlineBlocks: DescriptionBlock[] = []
+    processProse(body, inlineBlocks)
+    let numberInjected = false
+    const numberMark = `<span class="desc-section-num desc-inline-num">${escapeHtml(number)}.</span>`
+    for (const block of inlineBlocks) {
+      if (!numberInjected) {
+        if (block.kind === 'paragraph') {
+          parts.push(block.html.replace(/^<p>/, `<p>${numberMark} `))
+          numberInjected = true
+          continue
+        }
+        if (block.kind === 'list') {
+          parts.push(block.html.replace(/<li(?:\s[^>]*)?>/, (tag) => `${tag}${numberMark} `))
+          numberInjected = true
+          continue
+        }
+        if (block.kind === 'callout') {
+          parts.push(block.html.replace(/<span>/, `<span>${numberMark} `))
+          numberInjected = true
+          continue
+        }
+      }
+      parts.push(block.html)
+    }
+    if (!numberInjected) parts.push(`<p>${numberMark}</p>`)
+    return {
+      kind: 'section',
+      number,
+      items,
+      html: `<div class="desc-section">${parts.join('')}</div>`
+    }
+  }
   const parts: string[] = []
   const head = `<div class="desc-section-head"><span class="desc-section-num">${escapeHtml(number)}.</span>${titleHtml ? `<span class="desc-section-title">${titleHtml}</span>` : ''}</div>`
   parts.push(head)
-  if (intro) {
+  const introLines = intro.split('\n')
+  const lastIntroLine = introLines[introLines.length - 1]?.trim() ?? ''
+  const trailingHeading = items.length > 0 ? restrictionHeadingText(lastIntroLine) : null
+  const introBefore = trailingHeading ? introLines.slice(0, -1).join('\n').trim() : intro
+  if (introBefore) {
     const introBlocks: DescriptionBlock[] = []
-    processProse(intro, introBlocks)
+    processProse(introBefore, introBlocks)
     for (const block of introBlocks) parts.push(block.html)
   }
-  if (items.length > 0) {
-    const lis = items
-      .map((item) => {
-        if (RESTRICTION_PATTERN.test(item)) {
-          const clean = item.replace(/^⚠\s*/, '')
-          return `<li class="desc-list-warn"><span class="callout-mark" aria-hidden="true">⚠</span><span>${formatInline(clean)}</span></li>`
-        }
-        return `<li>${formatInline(item)}</li>`
-      })
-      .join('')
-    parts.push(`<ul class="desc-list">${lis}</ul>`)
+  if (trailingHeading && items.length > 0) {
+    parts.push(restrictionCalloutHtml(trailingHeading, items))
+  } else if (items.length > 0) {
+    if (RESTRICTION_PATTERN.test(titleText)) {
+      const lis = items
+        .map((item) => `<li>${formatInline(item.trim().replace(/^⚠\s*/, ''))}</li>`)
+        .join('')
+      parts.push(
+        `<div class="desc-callout warn" role="note"><span class="callout-mark" aria-hidden="true">⚠</span><div class="desc-callout-body"><ul class="desc-callout-list">${lis}</ul></div></div>`
+      )
+    } else {
+      parts.push(`<ul class="desc-list">${bulletListHtml(items)}</ul>`)
+    }
   }
   return {
     kind: 'section',

@@ -13,6 +13,24 @@ import type { BotNode, WorkerExecution } from './types'
 const frame = readFileSync(resolve(import.meta.dirname, 'panel-frame.ts'), 'utf8')
 const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
 
+test('manifesto não declara mais o painel secundário Team Flow — Status', () => {
+  const manifest = JSON.parse(
+    readFileSync(resolve(import.meta.dirname, '..', 'orca-plugin.json'), 'utf8')
+  ) as { contributes: { panels: Array<{ id: string; title: string; entry: string; ui: string }> } }
+  assert.deepEqual(
+    manifest.contributes.panels.map((panel) => panel.id),
+    ['mission-control']
+  )
+  assert.equal(
+    manifest.contributes.panels.some((panel) => panel.title.includes('Team Flow — Status')),
+    false
+  )
+  assert.equal(
+    manifest.contributes.panels.some((panel) => panel.entry.includes('panel.tsx')),
+    false
+  )
+})
+
 test('barra unificada no topo em 2 linhas com grupos Estado e Motor e sem barra duplicada em BOTS DO TIME', () => {
   assert.ok(frame.includes('tac-row-1'))
   assert.ok(frame.includes('tac-row-2'))
@@ -54,10 +72,8 @@ test('handler data-clear-state limpa estado, busca, motor e seleção', () => {
 })
 
 test('painel não usa toLocale + String e mostra símbolos reais', () => {
-  const panel = readFileSync(resolve(import.meta.dirname, 'panel.tsx'), 'utf8')
   const helpers = readFileSync(resolve(import.meta.dirname, 'data/view-helpers.ts'), 'utf8')
   assert.equal(frame.includes('toLocale' + 'String'), false)
-  assert.equal(panel.includes('toLocale' + 'String'), false)
   assert.ok(frame.includes('assets/agent-icons/antigravity.png'))
   assert.ok(frame.includes('assets/agent-icons/opencode.png'))
   assert.ok(frame.includes('↺ Ordem padrão'))
@@ -238,20 +254,6 @@ test('falha na abertura exibe toast claro com mensagem e fallback', () => {
   assert.ok(frame.includes('data-dismiss-toast="1">Fechar'))
 })
 
-test('painel components não mantém card "Ação" após abertura com sucesso', () => {
-  const panel = readFileSync(resolve(import.meta.dirname, 'panel.tsx'), 'utf8')
-  assert.equal(panel.includes('Abrindo workspace no Orca'), false)
-  assert.equal(panel.includes('Abrindo ${bot.name} no Orca'), false)
-  assert.ok(panel.includes("set(actionFeedback, result.ok ? null : openFailureFeedback('workspace', result))"))
-  assert.ok(panel.includes("set(actionFeedback, result.ok ? null : openFailureFeedback('bot', result))"))
-  assert.ok(panel.includes("set(actionFeedback, openErrorFeedback('workspace', cause))"))
-  assert.ok(panel.includes("set(actionFeedback, openErrorFeedback('bot', cause))"))
-  assert.ok(panel.includes("const openingAction = atom<string | null>('tf-opening-action', null)"))
-  assert.ok(panel.includes("disabled={opening === openWorkspaceKey(workspaceTarget.workspaceId)}"))
-  assert.ok(panel.includes("disabled={opening === openBotKey(bot.id, liveSession?.chatId ?? null)}"))
-  assert.ok(panel.includes("'Abrindo…'"))
-})
-
 test('hostDisplayOfBot preserva SSH no bot quando bot.hostKind é ssh mesmo com activeWorkers[0] Local', () => {
   const localWorker: WorkerExecution = {
     dispatchId: 'ctx_nb',
@@ -306,11 +308,6 @@ test('hostDisplayOfBot preserva SSH no bot quando bot.hostKind é ssh mesmo com 
 
   assert.ok(frame.includes('hostDisplayOfBot'))
   assert.ok(frame.includes('bot.hostId ?? session?.hostId'))
-  const panel = readFileSync(resolve(import.meta.dirname, 'panel.tsx'), 'utf8')
-  const botHostFn = panel.slice(panel.indexOf('function botHostKind'), panel.indexOf('function workerAttention'))
-  assert.ok(botHostFn.indexOf('if (bot.hostKind)') < botHostFn.indexOf('bot.activeWorkers'))
-  assert.ok(panel.includes('hostKindOf(worker.hostKind, worker.hostId ?? worker.host)'))
-  assert.ok(panel.includes('hostId: bot.hostId ?? session?.hostId ?? null'))
 })
 
 test('identityKey propaga para botões data-open-workspace e para action:open-workspace', () => {
@@ -318,10 +315,8 @@ test('identityKey propaga para botões data-open-workspace e para action:open-wo
   assert.ok(frame.includes('data-workspace-identity="${esc(node.worktreeIdentityKey)}"'))
   assert.ok(frame.includes('data-workspace-identity="${esc(workspaceTarget.identityKey)}"'))
   assert.ok(frame.includes('identityKey: target.dataset.workspaceIdentity || null'))
-  const panel = readFileSync(resolve(import.meta.dirname, 'panel.tsx'), 'utf8')
-  assert.ok(panel.includes('identityKey: target.identityKey ?? null'))
-  assert.ok(panel.includes('worker.worktreeIdentityKey'))
-  assert.ok(panel.includes('item.linkedWorkspaceIdentityKey'))
+  assert.ok(frame.includes('worker.worktreeIdentityKey'))
+  assert.ok(frame.includes('item.linkedWorkspaceIdentityKey'))
 })
 
 test('staleHint reserva 3 min para PTY e ignora worker estruturado sem PTY', () => {
@@ -358,11 +353,10 @@ test('modelo real aparece visível no subtítulo mono da thread e no card do bot
   assert.ok(css.includes('.pill.model-unspecified'))
   const reader = readFileSync(resolve(import.meta.dirname, 'data/bot-fs-reader.ts'), 'utf8')
   assert.equal(reader.includes('DeepSeek V4.1 Flash'), false)
-  const panel = readFileSync(resolve(import.meta.dirname, 'panel.tsx'), 'utf8')
-  assert.equal(panel.includes('OpenCode · DeepSeek'), false)
-  assert.ok(panel.includes('bot.modelLabel'))
-  assert.ok(panel.includes('worker.modelStatus'))
-  assert.ok(panel.includes('bot.modelStatus'))
+  assert.equal(frame.includes('OpenCode · DeepSeek'), false)
+  assert.ok(frame.includes('bot.modelLabel'))
+  assert.ok(frame.includes('worker.modelStatus'))
+  assert.ok(frame.includes('bot.modelStatus'))
 })
 
 test('Proposta 3: borda esquerda colorida de estado no card do bot', () => {
@@ -555,13 +549,6 @@ test('tempos relativos usam relógio local com Math.max(Date.now(), generatedAtM
   assert.ok(frame.includes("'visibilitychange', () =>"))
   assert.ok(frame.includes('refreshRelativeTimes'))
   assert.ok(frame.includes('data-relative-at='))
-  const panel = readFileSync(resolve(import.meta.dirname, 'panel.tsx'), 'utf8')
-  assert.ok(panel.includes('Math.max(Date.now(), snap.generatedAtMs)'))
-  assert.ok(panel.includes('setInterval('))
-  assert.ok(panel.includes('clearInterval('))
-  assert.ok(panel.includes('document.hidden'))
-  assert.ok(panel.includes("removeEventListener('visibilitychange'"))
-  assert.ok(panel.includes('formatBrasiliaDateTime(snap.generatedAtMs)'))
 })
 
 test('ajustes do card: pill de motor sólida, cabeçalho da thread em linha única, subtítulo com contador e filtro ativo compacto', () => {
@@ -603,6 +590,9 @@ test('Drawer Opção A: lista compacta Execuções (N), destaque de falha e micr
   assert.ok(execBlock.includes('data-relative-at="${timestampMs}"'))
   assert.ok(execBlock.includes('timelineAgentIcon'))
   assert.ok(execBlock.includes('formatBrasiliaDateTime(timestampMs)'))
+  assert.ok(execBlock.includes('resolveExecutionModel'))
+  assert.ok(execBlock.includes('modelStatus: node?.modelStatus'))
+  assert.equal(execBlock.includes('compactModelLabel(modelLabel)'), false)
   const footerBlock = frame.slice(frame.indexOf('function drawerFooter'), frame.indexOf('function dispatchNodeFor'))
   assert.ok(footerBlock.includes('formatBrasiliaFooterStamps'))
   assert.ok(footerBlock.includes('data-copy-command="${esc(command)}"'))

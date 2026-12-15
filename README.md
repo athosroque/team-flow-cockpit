@@ -11,8 +11,6 @@ próximos passos e as pendências que dependem do Athos (**Needs you**).
   pergunta/motivo, próximo passo); esteira `Autor + Worker → Auditor-3D → Repo-Xeon → Team lead-3D`
   com chips, `%` e próximo passo; grid de bots com workers filhos (ícone real do agente, mini-avatar
   do bot pai, host, workspace, modelo) e drawer de detalhes.
-- **Painel components `flow-status` (Team Flow — Status):** resumo compacto nativo (KPIs, top
-  `Needs you`, workers ativos). É o alvo de `orca plugin check` (o check não renderiza painéis HTML).
 - **Item na barra de status `human-gates`:** `Pendências: N · Ativos: M`, com cor/tooltip; clicar
   atualiza o snapshot (comando `team-flow.refresh`).
 - **Notificação desktop** quando um item novo entra em `Needs you` (configurável).
@@ -64,7 +62,7 @@ orca plugin inspect  /home/athos/src/team-flow-cockpit --json
 - Um bot com `worktree.status === 'working'` (ou `agents[].state === 'working'`) e **sem** dispatch
   ativo nem Item `in-progress`/`reviewing` ganha uma **sessão viva** no card, com título vindo de
   `bot chats`, motor (`antigravity`/`opencode`) e host (`Xeon`/`Notebook`). A sessão entra em
-  "Em execução" nos KPIs, na esteira e nos dois painéis, sem duplicar workers já vinculados.
+  "Em execução" nos KPIs, na esteira e no painel, sem duplicar workers já vinculados.
 - Prioridade de `liveState`: `needs-you` > `working` > `reviewing` > `waiting` > `idle`. Uma sessão
   ativa continua visível no card mesmo quando o bot tem um `Needs you` em outro Item.
 - **Bots do time:** clicar na linha filtra; o botão **Abrir Home / Chat** abre o bot/chat. Itens em
@@ -80,7 +78,7 @@ orca plugin inspect  /home/athos/src/team-flow-cockpit --json
 
 - O modelo do worker é o default do agente; o `dispatch` não informa o variant (`low`/`high`/`max`).
 - O painel HTML não é renderizado por `orca plugin check`; ele é validado por `orca plugin validate`
-  e pelos testes do agregador. O check cobre o painel components via `src/panel.check.ts`.
+  e pelos testes do agregador.
 - Tudo local: nada de rede nos painéis; imagens via `data:` ou assets empacotados.
 
 ## Instalação

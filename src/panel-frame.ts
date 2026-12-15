@@ -44,6 +44,7 @@ import {
   isStaleOutput,
   prLabelForItem,
   prStateTone,
+  resolveExecutionModel,
   stageLongLabel,
   taskStatusLabel,
   taskStatusPillLabel,
@@ -1400,14 +1401,16 @@ function drawerExecutionRow(
     activeWorker?.state === 'failed' ||
     (activeWorker ? workerAttentionKind(activeWorker) === 'error' : false)
   const state = drawerExecutionState(node, failed)
-  const modelLabel = node?.modelLabel ?? activeWorker?.modelLabel ?? ''
-  const modelShort = modelLabel
-    ? compactModelLabel(modelLabel)
-    : node?.agent && node.agent !== 'other'
-      ? engineLabel(node.agent)
-      : activeWorker && activeWorker.agent !== 'other'
-        ? engineLabel(activeWorker.agent)
-        : ''
+  const resolvedModel = resolveExecutionModel([
+    { agent: node?.agent, modelLabel: node?.modelLabel, modelStatus: node?.modelStatus },
+    {
+      agent: activeWorker?.agent,
+      modelLabel: activeWorker?.modelLabel,
+      modelStatus: activeWorker?.modelStatus
+    }
+  ])
+  const modelLabel = resolvedModel.label
+  const modelShort = resolvedModel.short
   const host = node?.host ?? activeWorker?.host ?? ''
   const hostDetail = node?.hostDetail ?? activeWorker?.hostDetail ?? ''
   const timestampMs = node?.timestampMs

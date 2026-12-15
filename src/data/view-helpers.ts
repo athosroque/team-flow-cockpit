@@ -7,6 +7,7 @@ import type {
   BotNode,
   FlowStage,
   ItemTimelineNode,
+  ModelStatus,
   TaskFlowItem,
   TaskStatus,
   WorkerAttentionKind,
@@ -606,6 +607,56 @@ export function engineLabel(engine?: AgentEngine | string | null): string {
   if (value === 'antigravity') return 'Antigravity'
   if (value === 'opencode') return 'OpenCode Go'
   return value ? value : 'Motor'
+}
+
+const UNSPECIFIED_MODEL_LABEL = /modelo\s+n[ãa]o\s+especificad[oa]|sem\s+--model/i
+
+/** Nome curto e minúsculo do motor (`opencode` / `antigravity`), usado quando não há modelo real. */
+export function shortEngineName(engine?: AgentEngine | string | null): string {
+  const value = (engine ?? '').trim().toLowerCase()
+  if (value === 'antigravity' || value === 'opencode') return value
+  if (!value || value === 'other' || value === 'motor') return ''
+  return value
+}
+
+/** Compacta `Provider · model` em `provider/model`; vazio quando não há modelo real registrado. */
+export function compactModelLabel(label?: string | null): string {
+  const clean = (label ?? '').trim()
+  if (!clean || UNSPECIFIED_MODEL_LABEL.test(clean)) return ''
+  const sep = clean.indexOf(' · ')
+  if (sep > 0) {
+    const provider = clean.slice(0, sep).trim().toLowerCase().replace(/\s+/g, '-')
+    const model = clean.slice(sep + 3).trim()
+    if (!provider || !model || UNSPECIFIED_MODEL_LABEL.test(model)) return ''
+    return `${provider}/${model}`
+  }
+  return clean.includes('/') ? clean : ''
+}
+
+export interface ModelDisplaySource {
+  agent?: AgentEngine | string | null
+  modelLabel?: string | null
+  modelStatus?: ModelStatus
+}
+
+export interface ResolvedExecutionModel {
+  short: string
+  label: string
+}
+
+/** Resolve o modelo curto de uma execução: prioriza provider/model real; senão só o motor curto. */
+export function resolveExecutionModel(sources: readonly ModelDisplaySource[]): ResolvedExecutionModel {
+  for (const source of sources) {
+    if (!source || source.modelStatus === 'unspecified') continue
+    const clean = (source.modelLabel ?? '').trim()
+    const short = compactModelLabel(clean)
+    if (clean && short) return { short, label: clean }
+  }
+  for (const source of sources) {
+    const engine = shortEngineName(source?.agent)
+    if (engine) return { short: engine, label: '' }
+  }
+  return { short: '', label: '' }
 }
 
 /** Sinais usados para classificar a atenção de um worker/dispatch. */

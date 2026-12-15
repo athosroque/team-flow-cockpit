@@ -907,6 +907,75 @@ test('buildItemTimeline propaga modelLabel/modelStatus do worker real', () => {
   assert.equal(node?.modelStatus, 'standard')
 })
 
+test('buildItemTimeline resolve modelo real de worker concluído via metadados do worktree', () => {
+  const timeline = buildItemTimeline({
+    item: item({
+      number: 83,
+      title: 'Worker concluído com metadados',
+      status: 'reviewing',
+      links: [{ kind: 'dispatch', ref: 'ctx_done_model', state: 'succeeded', agent: 'opencode' }]
+    }),
+    status: 'reviewing',
+    stage: 'auditor',
+    nextStepLabel: 'Revisando',
+    ownerBotName: 'Frontend-3D',
+    ownerEngine: 'opencode',
+    workers: [
+      {
+        dispatchId: 'ctx_done_model',
+        taskId: 'task-done',
+        state: 'succeeded',
+        agent: 'opencode',
+        workspace: 'wt-done-model'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-done-model',
+        bot: 'Frontend-3D',
+        agents: [
+          { state: 'done', agentType: 'opencode', provider: 'opencode-go', model: 'deepseek-v4.1-flash' }
+        ]
+      }
+    ],
+    workerShows: {}
+  })
+  const node = timeline.nodes.find((entry) => entry.kind === 'worker')
+  assert.equal(node?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(node?.modelStatus, 'standard')
+})
+
+test('buildItemTimeline não grava rótulo de modelo não especificado quando só há o motor', () => {
+  const timeline = buildItemTimeline({
+    item: item({
+      number: 84,
+      title: 'Worker sem modelo registrado',
+      status: 'reviewing',
+      links: [{ kind: 'dispatch', ref: 'ctx_done_plain', state: 'succeeded' }]
+    }),
+    status: 'reviewing',
+    stage: 'auditor',
+    nextStepLabel: 'Revisando',
+    ownerBotName: 'Frontend-3D',
+    ownerEngine: 'opencode',
+    workers: [
+      {
+        dispatchId: 'ctx_done_plain',
+        taskId: 'task-done-plain',
+        state: 'succeeded',
+        agent: 'opencode'
+      }
+    ],
+    worktrees: [],
+    workerShows: {}
+  })
+  const node = timeline.nodes.find((entry) => entry.kind === 'worker')
+  assert.equal(node?.agent, 'opencode')
+  assert.equal(node?.modelLabel, undefined)
+  assert.equal(node?.modelStatus, 'unspecified')
+  assert.equal(node?.modelLabel?.includes('modelo não especificado') ?? false, false)
+})
+
 // --- hostId canônico propagado (Host API 1.11) -----------------------------------------
 
 test('BotNode.hostId é propagado a partir do BotMeta', () => {

@@ -607,7 +607,11 @@ a.pr-pill:hover { filter: brightness(1.08); }
   overflow-wrap: anywhere;
 }
 .desc-callout.warn { background: color-mix(in srgb, var(--tf-needs) 10%, transparent); color: var(--tf-needs-ink); }
+.desc-callout-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; }
+.desc-callout-list { margin: 0; padding-left: 14px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.desc-callout-list li { overflow-wrap: anywhere; }
 .callout-mark { flex: 0 0 auto; font-weight: 800; line-height: 1.35; }
+.drawer .desc-full code, .drawer .desc-callout code, .drawer .done-text code { margin: 0 1px; }
 .drawer-actions, .bot-actions, .worker-actions, .toast-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
 
 .mini-btn {

@@ -1,6 +1,6 @@
-// Regressão browser-safe do painel: o iframe `panel.html` e o painel components rodam no
+// Regressão browser-safe do painel: o iframe `panel.html` roda no
 // renderer do Orca Desktop, onde `node:*` não existe (bug: painel preso em "Carregando…").
-// Percorre o grafo de imports de runtime a partir de `panel-frame.ts` e `panel.tsx` e falha se
+// Percorre o grafo de imports de runtime a partir de `panel-frame.ts` e falha se
 // qualquer módulo alcançado puxar Node, `bot-fs-reader`, `graph-builder`, `orca-cli-bridge` ou `png`.
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { dirname, extname, join, relative, resolve, sep } from 'node:path'
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { assert, test } from 'orca/testing'
 
 const SRC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const ENTRY_POINTS = ['panel-frame.ts', 'panel.tsx']
+const ENTRY_POINTS = ['panel-frame.ts']
 
 /** Módulos Node-only que jamais podem ser alcançados em runtime pelos painéis. */
 const FORBIDDEN_MODULES = new Set(['bot-fs-reader', 'graph-builder', 'orca-cli-bridge', 'png'])
