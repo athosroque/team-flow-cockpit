@@ -2876,6 +2876,195 @@ test('Bloco B: sessão Home expõe prompt do agente com fallback para chat.lastA
   assert.equal(sessionFallback.fullPrompt, 'Pedido vindo do lastAsked do chat')
 })
 
+test('bug value?.trim: question objeto em needs-you extrai texto limpo e formata BRT', () => {
+  const snap = buildSnapshot({
+    now: Date.UTC(2026, 11, 14, 18, 0, 0),
+    showDoneHours: 24,
+    bots: [record({ folder: 'repo-xeon', id: 'bot-repo', name: 'Repo-Xeon', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Repo-Xeon': [
+        item({
+          number: 285,
+          title: 'Decidir estratégia de backup',
+          status: 'needs-you',
+          question: {
+            eventId: 'e2650',
+            text: '  Revisar às 18:00 UTC  ',
+            gist: 'gist não deve vencer text'
+          },
+          updatedAt: Date.UTC(2026, 11, 14, 12, 0, 0)
+        })
+      ]
+    },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  const entry = snap.items.find((candidate) => candidate.number === 285)
+  assert.ok(entry)
+  assert.equal(entry?.question, 'Revisar às 15:00 BRT')
+  assert.equal(entry?.nextStepLabel, 'Aguardando decisão do Athos: Revisar às 15:00 BRT')
+  assert.equal(JSON.stringify(entry).includes('[object Object]'), false)
+})
+
+test('bug value?.trim: question objeto em in-progress com worker/stage review-local não lança erro', () => {
+  const questionObject = {
+    eventId: 'e2651',
+    text: '  Validar plano de migração?  ',
+    gist: 'gist alternativo'
+  }
+  const raw = item({
+    number: 286,
+    title: 'Migrar banco',
+    status: 'in-progress',
+    question: questionObject,
+    links: [{ kind: 'dispatch', ref: 'ctx_review', state: 'working', startedAt: NOW - 1_000 }]
+  })
+  assert.equal(
+    deriveNextStep(raw, 'in-progress', 'review-local', 'ctx_review'),
+    'Aguardando decisão do Athos: Validar plano de migração?'
+  )
+  assert.equal(
+    deriveNextStep(raw, 'needs-you', 'human-gate'),
+    'Aguardando decisão do Athos: Validar plano de migração?'
+  )
+
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'repo-xeon', id: 'bot-repo', name: 'Repo-Xeon', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: { 'Repo-Xeon': [raw] },
+    workers: [
+      {
+        dispatchId: 'ctx_review',
+        taskId: 'task-review',
+        state: 'working',
+        agent: 'opencode',
+        workspace: 'wt-review',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-review',
+        bot: 'Repo-Xeon',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const entry = snap.items.find((candidate) => candidate.number === 286)
+  assert.ok(entry)
+  assert.equal(entry?.question, 'Validar plano de migração?')
+  assert.equal(entry?.nextStepLabel, 'Aguardando decisão do Athos: Validar plano de migração?')
+  assert.equal(entry?.nextStepLabel.includes('[object Object]'), false)
+})
+
+test('question objeto usa gist como fallback quando text está ausente ou em branco', () => {
+  assert.equal(
+    deriveNextStep(
+      item({ number: 287, title: 'Fallback gist', status: 'needs-you', question: { eventId: 'e1', text: '   ', gist: '  Usar gist?  ' } }),
+      'needs-you',
+      'human-gate'
+    ),
+    'Aguardando decisão do Athos: Usar gist?'
+  )
+  assert.equal(
+    deriveNextStep(
+      item({ number: 288, title: 'Sem pergunta', status: 'needs-you', question: { eventId: 'e2' } }),
+      'needs-you',
+      'human-gate'
+    ),
+    'Aguardando decisão do Athos'
+  )
+})
+
+test('resiliência: campos inesperados (objeto/número) não quebram cleanText/extractPrInfo nem o snapshot', () => {
+  const malformed = item({
+    number: 289,
+    title: 'Entrada hostil',
+    status: 'needs-you',
+    question: {
+      eventId: 'e3',
+      text: { invalido: true } as unknown as string,
+      gist: 42 as unknown as string
+    },
+    wait: { text: { texto: 'objeto' } as unknown as string },
+    description: 123 as unknown as string,
+    doneMeans: { criterio: 'objeto' } as unknown as string
+  })
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'repo-xeon', id: 'bot-repo', name: 'Repo-Xeon', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: { 'Repo-Xeon': [malformed] },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  const entry = snap.items.find((candidate) => candidate.number === 289)
+  assert.ok(entry)
+  assert.equal(entry?.question, undefined)
+  assert.equal(entry?.description, undefined)
+  assert.equal(entry?.doneMeans, undefined)
+  assert.equal(entry?.nextStepLabel, 'Aguardando decisão do Athos')
+  assert.equal(JSON.stringify(entry).includes('[object Object]'), false)
+
+  assert.equal(
+    deriveNextStep(
+      item({ number: 290, title: 'Espera hostil', status: 'waiting', wait: { text: 99 as unknown as string } }),
+      'waiting',
+      'autor'
+    ),
+    'Aguardando liberação externa'
+  )
+
+  const hostilePr = extractPrInfo(
+    item({
+      number: 291,
+      title: 'PR hostil',
+      status: 'waiting',
+      links: [
+        {
+          kind: 'pr',
+          pr: {
+            ref: 7 as unknown as string,
+            url: { href: 'x' } as unknown as string,
+            state: { nome: 'open' } as unknown as string,
+            checks: 1 as unknown as string,
+            worktreeId: ['wt'] as unknown as string
+          }
+        }
+      ]
+    })
+  )
+  assert.equal(hostilePr, undefined)
+
+  const stringPr = extractPrInfo(
+    item({
+      number: 292,
+      title: 'PR com estado hostil',
+      status: 'waiting',
+      links: [
+        {
+          kind: 'pr',
+          pr: 'https://github.com/acme/repo/pull/292',
+          state: { nome: 'open' } as unknown as string
+        }
+      ]
+    })
+  )
+  assert.deepEqual(stringPr, {
+    url: 'https://github.com/acme/repo/pull/292',
+    number: 292
+  })
+})
+
 test('Bloco B: item expõe origem, repositório, sessão amigável e host vem do worktree/bot', () => {
   const longDescription = `Pedido do Athos via Team lead-3D: implementar os refinamentos do drawer com testes e validação completa. ${'Detalhe '.repeat(30)}`
   const snap = buildSnapshot({

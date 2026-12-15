@@ -151,9 +151,19 @@ export interface PrInfo {
   worktreeId?: string
 }
 
-function cleanText(value: string | null | undefined): string | undefined {
-  const text = value?.trim()
+function cleanText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const text = value.trim()
   return text ? text : undefined
+}
+
+/** Extrai o texto da pergunta aceitando string ou objeto `{ text?, gist? }`. */
+function extractQuestionText(question: RawItem['question']): string | undefined {
+  if (typeof question === 'string') return cleanText(question)
+  if (question && typeof question === 'object') {
+    return cleanText(question.text) ?? cleanText(question.gist)
+  }
+  return undefined
 }
 
 /** `owner/repo#123` vira URL do GitHub; URLs prontas passam direto. */
@@ -263,9 +273,9 @@ function isSuccessOrActiveState(state: string): boolean {
 
 function isFailed(link: RawItemLink | null): boolean {
   if (!link) return false
-  const state = (link.state ?? '').trim()
+  const state = cleanText(link.state) ?? ''
   if (isFailureState(state)) return true
-  return Boolean((link.reason ?? '').trim()) && !isSuccessOrActiveState(state)
+  return Boolean(cleanText(link.reason)) && !isSuccessOrActiveState(state)
 }
 
 /** URL de uma issue vinculada ao item (`kind === 'issue'` ou `link.url` fora de PR/dispatch). */
@@ -365,13 +375,16 @@ export function deriveNextStep(
   context?: NextStepContext
 ): string {
   switch (status) {
-    case 'needs-you':
-      return item.question
-        ? `Aguardando decisão do Athos: ${short(item.question, maxLength)}`
+    case 'needs-you': {
+      const question = extractQuestionText(item.question)
+      return question
+        ? `Aguardando decisão do Athos: ${short(question, maxLength)}`
         : 'Aguardando decisão do Athos'
+    }
     case 'waiting': {
-      if (!item.wait?.text) return 'Aguardando liberação externa'
-      const wait = short(item.wait.text, maxLength)
+      const waitText = cleanText(item.wait?.text)
+      if (!waitText) return 'Aguardando liberação externa'
+      const wait = short(waitText, maxLength)
       return /^aguardando\b/i.test(wait) ? wait : `Aguardando ${wait}`
     }
     case 'blocked':
@@ -392,7 +405,7 @@ export function deriveNextStep(
           const wait = short(waitText, maxLength)
           return /^aguardando\b/i.test(wait) ? wait : `Aguardando ${wait}`
         }
-        const question = cleanText(item.question)
+        const question = extractQuestionText(item.question)
         if (question) return `Aguardando decisão do Athos: ${short(question, maxLength)}`
         if (itemHasPrReference(item)) return `${workerWithTool} · abrir PR / aguardar CI`
         const owner = (context?.ownerBotName ?? '').trim()
@@ -548,9 +561,9 @@ export function deriveItemOrigin(
     .map((value) => (typeof value === 'string' ? value.trim() : ''))
     .filter(Boolean)
     .join(' ')
-  const sources = [handoffText, raw.description ?? '', raw.title ?? '']
-    .map((value) => value.trim())
-    .filter(Boolean)
+  const sources = [handoffText, cleanText(raw.description), cleanText(raw.title)].filter(
+    (value): value is string => Boolean(value)
+  )
   const combinedText = sources.join(' ')
   const names = [...new Set([...knownBotNames, ownerBotName].map((name) => name.trim()).filter(Boolean))]
 
@@ -627,9 +640,11 @@ function repoNameFromPath(value: string | null | undefined): string | undefined 
 }
 
 function repoFromText(text: string): string | undefined {
-  const explicit = /\b(?:reposit[oó]rio|repo)\s*[:=]?\s*([A-Za-z0-9][A-Za-z0-9._/-]{1,60})/i.exec(text)
+  const source = cleanText(text)
+  if (!source) return undefined
+  const explicit = /\b(?:reposit[oó]rio|repo)\s*[:=]?\s*([A-Za-z0-9][A-Za-z0-9._/-]{1,60})/i.exec(source)
   if (explicit) return explicit[1].replace(/[.,;:]+$/g, '')
-  for (const token of text.match(/\b[A-Za-z0-9][A-Za-z0-9._-]*\b/g) ?? []) {
+  for (const token of source.match(/\b[A-Za-z0-9][A-Za-z0-9._-]*\b/g) ?? []) {
     const lower = token.toLowerCase()
     if (lower.length < 4) continue
     if (!/[-_]/.test(lower) && !/\.[a-z]/.test(lower)) continue
@@ -664,7 +679,8 @@ function deriveItemRepo(
     const fromRef = repoNameFromPath(ref)
     if (fromRef) return fromRef
   }
-  for (const text of [raw.title ?? '', raw.description ?? '']) {
+  for (const text of [cleanText(raw.title), cleanText(raw.description)]) {
+    if (!text) continue
     const fromText = repoFromText(text)
     if (fromText) return fromText
   }
@@ -1446,7 +1462,7 @@ function rawPrWorktreeId(item: RawItem): string | undefined {
 /** Links de dispatch em ordem cronológica (`startedAt ?? settledAt ?? 0`). */
 function dispatchLinksChronological(item: RawItem): RawItemLink[] {
   return (item.links ?? [])
-    .filter((link) => link.kind === 'dispatch' && (link.ref ?? '').trim())
+    .filter((link) => link.kind === 'dispatch' && Boolean(cleanText(link.ref)))
     .slice()
     .sort(
       (a, b) => (a.startedAt ?? a.settledAt ?? 0) - (b.startedAt ?? b.settledAt ?? 0)
@@ -1455,7 +1471,7 @@ function dispatchLinksChronological(item: RawItem): RawItemLink[] {
 
 function dispatchFailed(link: RawItemLink, state: string): boolean {
   if (isFailureState(state)) return true
-  return Boolean((link.reason ?? '').trim()) && !isSuccessOrActiveState(state)
+  return Boolean(cleanText(link.reason)) && !isSuccessOrActiveState(state)
 }
 
 /** Estados de interrupção sem falha de tarefa explícita (`stopped`, `evicted`, `abandoned`). */
@@ -1523,7 +1539,7 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
 
   let latestWorkspace: ResolvedWorkspace = {}
   for (const link of links) {
-    const dispatchId = (link.ref ?? '').trim()
+    const dispatchId = cleanText(link.ref)
     if (!dispatchId) continue
     const rawWorker = workersById.get(dispatchId)
     const tree = rawWorker?.workspace
@@ -1552,7 +1568,8 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       hostLabel: rawWorker?.hostLabel ?? workspace.hostLabel ?? tree?.hostLabel,
       hostDetail: rawWorker?.hostDetail ?? workspace.hostDetail ?? tree?.hostDetail
     })
-    const stateValue = (link.state ?? rawWorker?.state ?? tree?.status ?? '').trim()
+    const stateValue =
+      cleanText(link.state) ?? cleanText(rawWorker?.state) ?? cleanText(tree?.status) ?? ''
     const stateBadge = workerStateLabel(stateValue)
     const failed = dispatchFailed(link, stateValue)
     const rawTaskTitle = cleanText(link.title) ?? cleanText(link.report?.subject)
@@ -1766,10 +1783,13 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         .filter((link) => link.kind === 'dispatch' && link.ref)
         .map((link) => link.ref as string)
       const last = lastDispatchLink(raw)
-      const waitText = raw.wait?.text
+      const waitText = cleanText(raw.wait?.text)
+      const questionText = extractQuestionText(raw.question)
+      const descriptionText = cleanText(raw.description)
+      const doneMeansText = cleanText(raw.doneMeans)
       const pr = extractPrInfo(raw)
       const linkedIssueUrl = issueLink(raw)
-      const assigneeName = raw.assignee?.name?.trim()
+      const assigneeName = cleanText(raw.assignee?.name)
       const assigneeBotName =
         assigneeName && assigneeName.toLowerCase() !== ownerBotName.toLowerCase()
           ? assigneeName
@@ -1805,17 +1825,17 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         fullNextStepLabel: formatUtcTimesToBrasilia(deriveNextStep(raw, status, stage, last?.ref ?? dispatches[0], Number.POSITIVE_INFINITY, nextStepContext), updatedAtMs),
         status,
         progressPct: deriveProgress(stage, status),
-        ...(waitText != null ? { waitingReason: formatUtcTimesToBrasilia(waitText, updatedAtMs) } : {}),
-        ...(raw.question != null ? { question: formatUtcTimesToBrasilia(raw.question, updatedAtMs) } : {}),
-        ...(waitText != null ? { waitText: formatUtcTimesToBrasilia(waitText, updatedAtMs), fullWaitText: formatUtcTimesToBrasilia(waitText.trim(), updatedAtMs) } : {}),
+        ...(waitText ? { waitingReason: formatUtcTimesToBrasilia(waitText, updatedAtMs) } : {}),
+        ...(questionText ? { question: formatUtcTimesToBrasilia(questionText, updatedAtMs) } : {}),
+        ...(waitText ? { waitText: formatUtcTimesToBrasilia(waitText, updatedAtMs), fullWaitText: formatUtcTimesToBrasilia(waitText, updatedAtMs) } : {}),
         ...(pr?.url ? { linkedPrUrl: pr.url } : {}),
         ...(pr?.number != null ? { linkedPrNumber: pr.number } : {}),
         ...(pr?.state ? { linkedPrState: pr.state } : {}),
         ...(pr?.checks ? { linkedPrChecks: pr.checks } : {}),
         ...(pr?.ref ? { linkedPrRef: pr.ref } : {}),
         ...(linkedIssueUrl !== undefined ? { linkedIssueUrl } : {}),
-        ...(raw.description ? { description: short(raw.description, 300), fullDescription: raw.description.trim() } : {}),
-        ...(raw.doneMeans ? { doneMeans: short(raw.doneMeans, 300), fullDoneMeans: raw.doneMeans.trim() } : {}),
+        ...(descriptionText ? { description: short(descriptionText, 300), fullDescription: descriptionText } : {}),
+        ...(doneMeansText ? { doneMeans: short(doneMeansText, 300), fullDoneMeans: doneMeansText } : {}),
         ...(raw.snoozedUntil != null ? { snoozedUntilMs: raw.snoozedUntil } : {}),
         ...(assigneeBotName ? { assigneeBotName } : {}),
         ...(origin.label ? { originLabel: origin.label } : {}),

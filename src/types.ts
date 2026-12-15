@@ -431,6 +431,13 @@ export interface RawItemLink {
   reason?: string | null
 }
 
+/** `question` pode vir como texto ou objeto estruturado (`bot item list --json`). */
+export interface RawItemQuestion {
+  eventId?: string
+  text?: string | null
+  gist?: string | null
+}
+
 export interface RawItem {
   number: number
   title: string
@@ -438,7 +445,7 @@ export interface RawItem {
   description?: string | null
   doneMeans?: string | null
   snoozedUntil?: number | null
-  question?: string | null
+  question?: string | RawItemQuestion | null
   wait?: { text?: string; at?: number } | null
   links?: RawItemLink[]
   chat?: { id?: string; title?: string } | null
