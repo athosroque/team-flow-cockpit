@@ -275,15 +275,22 @@ html, body {
 .bot-card {
   background: var(--tf-bg);
   border: 1px solid var(--tf-border);
+  border-left: 3px solid var(--tf-border);
   border-radius: 8px;
-  padding: 8px 9px;
+  padding: 7px 9px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
   transition: opacity 0.15s ease, transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
-.bot-card.needs { border-color: color-mix(in srgb, var(--tf-needs) 55%, var(--tf-border)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--tf-needs) 14%, transparent); }
+.bot-card.bot-state-work { border-left-color: var(--tf-work, #22c55e); }
+.bot-card.bot-state-wait { border-left-color: var(--tf-wait, #38bdf8); }
+.bot-card.bot-state-needs { border-left-color: var(--tf-needs, #f59e0b); }
+.bot-card.bot-state-blocked { border-left-color: var(--tf-error, #ef4444); }
+.bot-card.bot-state-idle { border-left-color: color-mix(in srgb, var(--tf-muted) 45%, var(--tf-border)); }
+.bot-card.needs { border-color: color-mix(in srgb, var(--tf-needs) 55%, var(--tf-border)); border-left-color: var(--tf-needs, #f59e0b); box-shadow: 0 0 0 1px color-mix(in srgb, var(--tf-needs) 14%, transparent); }
+.bot-card.bot-state-blocked.needs { border-left-color: var(--tf-error, #ef4444); }
 .bot-card.selected { outline: 2px solid var(--orca-ring, var(--tf-wait)); outline-offset: -1px; }
 .bot-card.dimmed { opacity: 0.65; }
 .bot-card.dimmed:hover { opacity: 1; }
@@ -313,7 +320,7 @@ html, body {
 .bot-status-dot.st-error { background: var(--tf-error); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tf-error) 24%, transparent); }
 .bot-status-dot.st-idle { background: var(--tf-muted); }
 .bot-drag-handle {
-  margin-left: auto; color: var(--tf-muted); font-size: 12px; letter-spacing: -1px;
+  margin-left: 0; color: var(--tf-muted); font-size: 12px; letter-spacing: -1px;
   cursor: grab; opacity: 0.5; user-select: none; padding: 2px 3px; flex: 0 0 auto;
 }
 .bot-card:hover .bot-drag-handle { opacity: 0.9; }
@@ -324,7 +331,9 @@ html, body {
 .bot-summary-pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bot-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .bot-foot .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bot-home { margin-left: auto; }
+.bot-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.bot-chips .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-home { margin-left: auto; flex: 0 0 auto; padding: 1px 6px; font-size: 10px; line-height: 1.35; }
 .bot-links { gap: 4px; }
 .selected-pill { background: color-mix(in srgb, var(--tf-wait) 16%, transparent); color: var(--tf-wait-ink); }
 
@@ -653,15 +662,35 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .thread.permission { border-left-color: color-mix(in srgb, var(--tf-error) 55%, transparent); }
 .thread.permission::before { background: var(--tf-error); }
 .thread-head {
-  display: flex; align-items: center; gap: 4px;
-  flex-wrap: wrap; overflow: hidden;
-  font-size: 10.5px; min-width: 0; row-gap: 3px;
+  display: flex; align-items: flex-start; gap: 4px;
+  flex-wrap: wrap; min-width: 0; row-gap: 2px;
+  font-size: 10.5px;
+}
+.thread-head-main {
+  display: flex; flex-direction: column; gap: 1px;
+  min-width: 0; flex: 1 1 110px;
+}
+.thread-head-meta {
+  display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+  justify-content: flex-end; margin-left: auto;
+  min-width: 0; max-width: 100%; flex: 0 1 auto;
 }
 .thread-title {
   font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  min-width: 0; flex: 1 1 auto; max-width: 100%;
+  min-width: 0; max-width: 100%;
 }
 .thread-title code { font-family: var(--tf-mono); font-size: 10px; }
+.thread-model {
+  font-family: var(--tf-mono); font-size: 9.5px; line-height: 1.3;
+  color: var(--tf-muted); font-weight: 500;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  min-width: 0; max-width: 100%;
+}
+.thread-model.is-warn {
+  color: var(--tf-error-ink);
+  font-weight: 700;
+}
+.thread-state { font-variant-numeric: tabular-nums; white-space: nowrap; flex: 0 0 auto; }
 .thread-ago { color: var(--tf-muted); white-space: nowrap; flex: 0 0 auto; }
 .thread-stale { color: var(--tf-error-ink); font-weight: 700; white-space: nowrap; flex: 0 0 auto; }
 .thread-toggle {
@@ -681,6 +710,22 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .thread-line .k { color: var(--tf-muted); font-weight: 700; flex: 0 0 auto; }
 .thread-line > :not(.k) { min-width: 0; overflow-wrap: anywhere; word-break: break-word; max-width: 100%; }
 .thread-line code { font-family: var(--tf-mono); font-size: 10px; overflow-wrap: anywhere; word-break: break-word; }
+.thread-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  min-width: 0; max-width: 100%; padding-top: 3px;
+  border-top: 1px solid color-mix(in srgb, var(--tf-border) 70%, transparent);
+  font-size: 10px;
+}
+.thread-ws {
+  min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--tf-muted);
+}
+.thread-ws .k { color: var(--tf-muted); font-weight: 700; }
+.thread-ws-name { color: var(--tf-fg); font-weight: 600; }
+.thread-ws code { font-family: var(--tf-mono); font-size: 9.5px; }
+.thread-foot .mini-btn {
+  flex: 0 0 auto; padding: 1px 6px; font-size: 10px; line-height: 1.35;
+}
 
 /* Pill visual da ferramenta ativa no sub-card do worker */
 .tool-pill {
@@ -741,7 +786,6 @@ a.pr-pill:hover { filter: brightness(1.08); }
   .pipe-pr-inline { display: inline-flex; }
   .pipe-age .age-bar { display: none; }
   .pipe-age-text { min-width: 0; }
-  .bot-role { display: none; }
   .gate-list { grid-template-columns: 1fr; }
   .legend { font-size: 10px; gap: 5px 9px; }
   .prop-row { grid-template-columns: 14px 82px minmax(0, 1fr); padding: 5px 8px; }
@@ -757,5 +801,4 @@ a.pr-pill:hover { filter: brightness(1.08); }
 
 @container cockpit (min-width: 640px) {
   .bots-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .bot-role { display: block; }
 }

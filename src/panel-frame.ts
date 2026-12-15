@@ -177,7 +177,7 @@ function engineShortPill(bot: BotNode): string {
   const title = `Motor ${engineLabel(bot.agent)} · ${bot.modelLabel} · ${modelStatusHint(bot.modelStatus)}`
   const cls = `pill ${bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'}${modelStatusClass(bot.modelStatus)}`
   const icon = bot.agent === 'antigravity' ? '✦ ' : bot.agent === 'opencode' ? '⚡ ' : ''
-  return `<span class="${cls}" title="${esc(title)}">${icon}${esc(bot.modelLabel)}</span>`
+  return `<span class="${cls}" title="${esc(title)}">${icon}${esc(engineLabel(bot.agent))}</span>`
 }
 
 function statusPill(status: string): string {
@@ -499,6 +499,19 @@ function relativeAgo(atMs: number | undefined, now: number): string {
   return `há ${Math.floor(hours / 24)}d`
 }
 
+/** Duração compacta decorrida desde `atMs` (`37s`, `5m`, `2h`, `3d`). */
+function elapsedCompact(atMs: number | undefined, now: number): string {
+  if (!atMs) return ''
+  const diff = Math.max(0, now - atMs)
+  const seconds = Math.floor(diff / 1000)
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h`
+  return `${Math.floor(hours / 24)}d`
+}
+
 /** Atualiza só os textos de tempo relativo no DOM, preservando foco, scroll e cards abertos. */
 function refreshRelativeTimes(): void {
   if (!snapshot) return
@@ -507,8 +520,13 @@ function refreshRelativeTimes(): void {
     for (const el of container.querySelectorAll<HTMLElement>('[data-relative-at]')) {
       const at = Number(el.dataset.relativeAt)
       if (!Number.isFinite(at) || at <= 0) continue
+      const kind = el.dataset.relativeKind
       el.textContent =
-        el.dataset.relativeKind === 'compact' ? formatAgeCompact(at, now) || '—' : relativeAgo(at, now)
+        kind === 'compact'
+          ? formatAgeCompact(at, now) || '—'
+          : kind === 'elapsed'
+            ? elapsedCompact(at, now) || '—'
+            : relativeAgo(at, now)
     }
     for (const el of container.querySelectorAll<HTMLElement>('.pipe-age[data-pipe-age]')) {
       const at = Number(el.dataset.pipeAge)
@@ -656,7 +674,75 @@ function toolPillHtml(toolName?: string, toolInput?: string, fullText?: string):
   return `<span class="tool-pill" title="${esc(title)}"><span class="tool-pill-icon" aria-hidden="true">${icon}</span><span class="tool-pill-text">${esc(label)}</span></span>`
 }
 
-function workerThread(worker: WorkerExecution, now: number): string {
+/** Converte o rótulo do modelo (`OpenCode Go · deepseek-v4.1-flash`) em `provider/model`. */
+function compactModelLabel(label: string): string {
+  const clean = (label ?? '').trim()
+  if (!clean) return ''
+  const sep = clean.indexOf(' · ')
+  if (sep < 0) return clean
+  const provider = clean.slice(0, sep).trim().toLowerCase().replace(/\s+/g, '-')
+  const model = clean.slice(sep + 3).trim()
+  return model ? `${provider}/${model}` : provider
+}
+
+interface WorkerModelDisplay {
+  text: string
+  className: string
+  title: string
+}
+
+/** Subtítulo monoespaçado do modelo real: discreto no padrão, destacado quando foge do padrão. */
+function workerModelDisplay(worker: WorkerExecution): WorkerModelDisplay {
+  const status = worker.modelStatus
+  if (status === 'unspecified') {
+    if (worker.agent === 'antigravity') {
+      return {
+        text: 'antigravity · padrão',
+        className: 'is-default',
+        title: `Modelo: Antigravity · padrão do motor (${modelStatusHint(status)})`
+      }
+    }
+    if (worker.agent === 'opencode') {
+      return {
+        text: '⚠ OpenCode · sem --model',
+        className: 'is-warn',
+        title: `Modelo fora do padrão: OpenCode sem --model · ${modelStatusHint(status)}`
+      }
+    }
+    return {
+      text: `⚠ ${compactModelLabel(worker.modelLabel) || engineLabel(worker.agent)}`,
+      className: 'is-warn',
+      title: `Modelo não especificado pelo host · ${modelStatusHint(status)}`
+    }
+  }
+  const compact = compactModelLabel(worker.modelLabel) || worker.modelLabel || engineLabel(worker.agent)
+  if (status === 'nonstandard') {
+    return {
+      text: `⚠ ${compact}`,
+      className: 'is-warn',
+      title: `Modelo fora do padrão (gratuito/não esperado): ${worker.modelLabel}`
+    }
+  }
+  return {
+    text: compact,
+    className: 'is-default',
+    title: `Modelo real: ${worker.modelLabel}`
+  }
+}
+
+function workerModelHtml(worker: WorkerExecution): string {
+  const display = workerModelDisplay(worker)
+  return `<span class="thread-model ${display.className}" title="${esc(display.title)}">${esc(display.text)}</span>`
+}
+
+/** Só repete o badge de host na thread quando ele difere do host do bot. */
+function workerHostDiffers(worker: WorkerExecution, bot: BotNode): boolean {
+  const botHost = hostDisplayOfBot(bot)
+  if (bot.hostId && worker.hostId) return bot.hostId !== worker.hostId
+  return workerHostKind(worker) !== botHost.hostKind
+}
+
+function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode): string {
   const icon =
     worker.agentIconSrc
       ? `<img class="worker-icon" src="${esc(assetUrl(worker.agentIconSrc))}" alt="${esc(worker.modelLabel)}" title="${esc(worker.modelLabel)}" loading="lazy" draggable="false" />`
@@ -671,7 +757,9 @@ function workerThread(worker: WorkerExecution, now: number): string {
   const expanded =
     expandedThreads.has(worker.dispatchId) || Boolean(worker.permissionBlocked) || Boolean(worker.interrupted)
   const arrow = expanded ? '▾' : '▸'
-  const duration = relativeAgo(worker.stateStartedAtMs ?? worker.startedAtMs, now)
+  const startedAt = worker.stateStartedAtMs ?? worker.startedAtMs
+  const elapsed = elapsedCompact(startedAt, now)
+  const stateTitle = `${threadStatusTitle(worker)}${startedAt ? ` · Início: ${formatBrasiliaDateTime(startedAt)}` : ''}`
   const toolLine =
     worker.toolName || worker.toolInput
       ? `<div class="thread-line"><span class="k">Ferramenta</span>${toolPillHtml(worker.toolName, worker.toolInput, worker.fullToolText)}</div>`
@@ -696,8 +784,16 @@ function workerThread(worker: WorkerExecution, now: number): string {
   const wsLabelDisplay = cleanBranchRef(worker.workspaceLabel)
   const wsTitle = [worker.workspaceLabel, rawBranch ? `branch: ${rawBranch}` : ''].filter(Boolean).join(' · ')
   const workspaceButton = worker.workspaceId
-    ? `<button class="mini-btn" data-open-workspace="${esc(worker.workspaceId)}" data-workspace-branch="${esc(worker.worktreeBranch ?? '')}" ${worker.worktreeIdentityKey ? `data-workspace-identity="${esc(worker.worktreeIdentityKey)}"` : ''} ${worker.hostId ? `data-workspace-host="${esc(worker.hostId)}"` : ''} title="Ir para o workspace desta execução (${esc(wsTitle)})">Ir para Workspace (${esc(wsLabelDisplay)}) ↗</button>`
+    ? `<button class="mini-btn thread-open-ws" data-open-workspace="${esc(worker.workspaceId)}" data-workspace-branch="${esc(worker.worktreeBranch ?? '')}" ${worker.worktreeIdentityKey ? `data-workspace-identity="${esc(worker.worktreeIdentityKey)}"` : ''} ${worker.hostId ? `data-workspace-host="${esc(worker.hostId)}"` : ''} title="Ir para o workspace desta execução (${esc(wsTitle)})">Abrir ↗</button>`
     : ''
+  const workspaceFoot =
+    worker.workspaceId || wsLabelDisplay
+      ? `<div class="thread-foot">
+          <span class="thread-ws" title="${esc(wsTitle || wsLabelDisplay)}"><span class="k">Workspace:</span> <span class="thread-ws-name">${esc(wsLabelDisplay || '—')}</span>${branch ? ` <code title="${esc(rawBranch)}">${esc(branch)}</code>` : ''}</span>
+          ${workspaceButton}
+        </div>`
+      : ''
+  const showHost = workerHostDiffers(worker, parentBot)
   const itemLine =
     worker.itemNumber != null && !isSession
       ? `<div class="thread-line"><span class="k">Item</span><button type="button" class="mini-btn" data-open-item="${worker.itemNumber}" title="${esc(`#${worker.itemNumber}${worker.itemTitle ? ` · ${worker.itemTitle}` : ''}`)}">#${worker.itemNumber}${worker.itemTitle ? ` · ${esc(worker.itemTitle)}` : ''}</button></div>`
@@ -718,20 +814,16 @@ function workerThread(worker: WorkerExecution, now: number): string {
   const progressLine = showProgress
     ? `<div class="thread-line"><span class="k">Progresso</span><span title="${esc(progressFull)}">${esc(worker.progressHint ?? '')}</span></div>`
     : ''
-  const modelLine = `<div class="thread-line"><span class="k">Modelo</span>${modelPill(worker.modelLabel, worker.modelStatus)}</div>`
-  const workspaceLine = `<div class="thread-line"><span class="k">Workspace</span><span title="${esc(wsTitle)}">${esc(wsLabelDisplay)}${branch ? ` · <code title="${esc(rawBranch)}">${esc(branch)}</code>` : ''}</span></div>`
   const body = expanded
     ? `<div class="thread-body">
         ${attentionAlert}
         ${itemLine}
         ${taskLine}
-        ${modelLine}
-        ${workspaceLine}
         ${toolLine}
         ${messageLine}
         ${progressLine}
         ${childrenHtml(worker)}
-        ${workspaceButton ? `<div class="worker-actions">${workspaceButton}</div>` : ''}
+        ${workspaceFoot}
       </div>`
     : ''
   return `
@@ -739,30 +831,80 @@ function workerThread(worker: WorkerExecution, now: number): string {
       <div class="thread-head">
         <button class="thread-toggle" data-toggle-thread="${esc(worker.dispatchId)}" title="${expanded ? 'Recolher' : 'Expandir'} thread">${arrow}</button>
         ${icon}
-        ${avatarHtml(worker.parentBotAvatar, '#475569', worker.parentBotName, 'xs')}
-        <span class="thread-title" title="${esc(`${worker.parentBotName} · ${titleFull}`)}">${title}</span>
-        ${modelPill(worker.modelLabel, worker.modelStatus)}
-        ${hostPill(worker.host, worker.hostDetail, workerHostKind(worker))}
-        ${duration ? `<span class="thread-ago" data-relative-at="${worker.stateStartedAtMs ?? worker.startedAtMs}" title="Início: ${esc(formatBrasiliaDateTime(worker.stateStartedAtMs ?? worker.startedAtMs))}">${duration}</span>` : ''}
-        <span class="pill ${threadStatusClass(worker)}" title="${esc(threadStatusTitle(worker))}">${esc(threadStatusLabel(worker))}</span>
-        ${staleHint(worker, now)}
+        <div class="thread-head-main">
+          <span class="thread-title" title="${esc(`${worker.parentBotName} · ${titleFull}`)}">${title}</span>
+          ${workerModelHtml(worker)}
+        </div>
+        <div class="thread-head-meta">
+          ${showHost ? hostPill(worker.host, worker.hostDetail, workerHostKind(worker)) : ''}
+          <span class="pill thread-state ${threadStatusClass(worker)}" title="${esc(stateTitle)}">● ${esc(threadStatusLabel(worker))}${elapsed ? ` · <span data-relative-at="${startedAt}" data-relative-kind="elapsed">${esc(elapsed)}</span>` : ''}</span>
+          ${staleHint(worker, now)}
+        </div>
       </div>
       ${body}
     </div>`
 }
 
-function botSummaryText(bot: BotNode): string {
+/** Resumo compacto de itens/espera para o subtítulo do card do bot. */
+function botCountSummary(bot: BotNode): string {
   const open = openItemsOf(bot)
   const waiting = open.filter((item) => item.status === 'waiting').length
   const planned = open.filter((item) => item.status === 'planned').length
-  const prItem = open.find((item) => item.linkedPrNumber != null || item.linkedPrUrl)
-  const parts: string[] = [LIVE_LABEL[bot.liveState] ?? bot.liveState]
-  if (waiting > 0) parts.push(`${waiting} espera`)
-  else if (planned > 0) parts.push(`${planned} planejado${planned === 1 ? '' : 's'}`)
-  else if (prItem) {
-    parts.push(prItem.linkedPrNumber != null ? `PR #${prItem.linkedPrNumber}` : 'PR')
+  if (waiting > 0) return `${waiting} espera`
+  if (open.length > 0) return `${open.length} ${open.length === 1 ? 'item' : 'itens'}`
+  if (planned > 0) return `${planned} planejado${planned === 1 ? '' : 's'}`
+  if (bot.needsYouCount > 0) return `${bot.needsYouCount} needs you`
+  return ''
+}
+
+function botSubtitle(bot: BotNode): string {
+  const counts = botCountSummary(bot)
+  return counts ? `${bot.roleLabel} · ${counts}` : bot.roleLabel
+}
+
+function botSubtitleTitle(bot: BotNode): string {
+  const role = bot.fullRoleLabel ?? bot.roleLabel
+  const counts = botCountSummary(bot)
+  return counts ? `${role} · ${counts}` : role
+}
+
+/** Worker em modelo fora do padrão ou OpenCode sem `--model` pede atenção no card. */
+function botHasModelAttention(bot: BotNode): boolean {
+  if (bot.modelStatus === 'nonstandard') return true
+  return bot.activeWorkers.some(
+    (worker) =>
+      worker.modelStatus === 'nonstandard' ||
+      (worker.agent === 'opencode' && worker.modelStatus === 'unspecified')
+  )
+}
+
+type BotCardTone = 'work' | 'wait' | 'needs' | 'blocked' | 'idle'
+
+/** Borda esquerda do card: verde executando, azul espera, âmbar atenção, vermelho bloqueio. */
+function botCardTone(bot: BotNode, attentionKinds: Set<WorkerAttentionKind>): BotCardTone {
+  const open = openItemsOf(bot)
+  if (
+    bot.liveState === 'blocked' ||
+    attentionKinds.size > 0 ||
+    open.some((item) => item.status === 'blocked')
+  ) {
+    return 'blocked'
   }
-  return parts.join(' · ')
+  if (bot.needsYouCount > 0 || bot.liveState === 'needs-you' || botHasModelAttention(bot)) {
+    return 'needs'
+  }
+  if (bot.paused === true) return 'idle'
+  if (
+    bot.liveState === 'working' ||
+    bot.liveState === 'reviewing' ||
+    bot.activeWorkers.some((worker) => worker.state === 'working')
+  ) {
+    return 'work'
+  }
+  if (bot.liveState === 'waiting' || open.some((item) => item.status === 'waiting')) {
+    return 'wait'
+  }
+  return 'idle'
 }
 
 function botCard(bot: BotNode, hasSelectedBot: boolean): string {
@@ -771,6 +913,7 @@ function botCard(bot: BotNode, hasSelectedBot: boolean): string {
   const dimmed = hasSelectedBot && !isSelected ? 'dimmed' : ''
   const attentionKinds = botAttentionKinds(bot)
   const host = hostDisplayOfBot(bot)
+  const cardTone = botCardTone(bot, attentionKinds)
   const session = bot.activeWorkers.find((worker) => worker.kind === 'session')
   const openButton = `<button class="mini-btn bot-home" data-open-bot="${esc(bot.id)}" data-bot-name="${esc(bot.name)}" data-bot-folder="${esc(bot.folder)}" ${session?.chatId ? `data-chat-id="${esc(session.chatId)}"` : ''} ${(bot.hostId ?? session?.hostId) ? `data-host-id="${esc(bot.hostId ?? session?.hostId ?? '')}"` : ''} title="Abrir Home/chat de ${esc(bot.name)}">Home ↗</button>`
   const badges = [
@@ -786,10 +929,7 @@ function botCard(bot: BotNode, hasSelectedBot: boolean): string {
     attentionKinds.has('error')
       ? '<span class="pill st-error" title="Worker com erro/falha">⚠ Erro</span>'
       : '',
-    bot.paused === true ? '<span class="pill st-idle" title="Bot pausado no Orca">⏸ Pausado</span>' : '',
-    session && attentionKinds.size === 0 && bot.liveState !== 'needs-you'
-      ? '<span class="pill st-work" title="Chat/sessão viva sem Item formal">● Sessão</span>'
-      : ''
+    bot.paused === true ? '<span class="pill st-idle" title="Bot pausado no Orca">⏸ Pausado</span>' : ''
   ]
     .filter(Boolean)
     .join('')
@@ -798,10 +938,10 @@ function botCard(bot: BotNode, hasSelectedBot: boolean): string {
     .join('')
   const threads =
     bot.activeWorkers.length > 0
-      ? `<div class="threads">${bot.activeWorkers.map((worker) => workerThread(worker, now)).join('')}</div>`
+      ? `<div class="threads">${bot.activeWorkers.map((worker) => workerThread(worker, now, bot)).join('')}</div>`
       : ''
   return `
-    <div class="bot-card ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed}" draggable="true" data-bot-card="${esc(bot.id)}">
+    <div class="bot-card bot-state-${cardTone} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed}" draggable="true" data-bot-card="${esc(bot.id)}">
       <div class="bot-head">
         <span class="bot-avatar-hit" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot">
           ${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'sm')}
@@ -809,21 +949,18 @@ function botCard(bot: BotNode, hasSelectedBot: boolean): string {
         </span>
         <div class="bot-head-text">
           <div class="bot-name" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot: ${esc(bot.name)}">${esc(bot.name)}</div>
-          <div class="bot-role" title="${esc(bot.fullRoleLabel ?? bot.roleLabel)}">${esc(bot.roleLabel)}</div>
+          <div class="bot-role" title="${esc(botSubtitleTitle(bot))}">${esc(botSubtitle(bot))}</div>
         </div>
+        ${openButton}
         <span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>
       </div>
-      <div class="bot-summary">
-        <span class="pill bot-summary-pill ${LIVE_CLASS[bot.liveState] ?? 'st-idle'}" title="Resumo do estado do bot: ${esc(botSummaryText(bot))}">${esc(botSummaryText(bot))}</span>
-        ${badges}
-      </div>
-      <div class="bot-foot">
+      <div class="bot-chips">
         ${engineShortPill(bot)}
         ${host ? hostPill(host.host, host.hostDetail, host.hostKind) : ''}
+        ${linked}
+        ${badges}
         ${isSelected ? '<span class="pill selected-pill" title="Filtro ativo neste bot">filtro ativo</span>' : ''}
-        ${openButton}
       </div>
-      ${linked ? `<div class="pills bot-links">${linked}</div>` : ''}
       ${threads}
     </div>`
 }
