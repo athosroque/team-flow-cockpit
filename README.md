@@ -59,7 +59,7 @@ No network requests are made by the panel. The panel HTML uses a strict Content 
 
 - **Zero network in the panels:** no `fetch`, `XMLHttpRequest`, WebSocket or remote images; images come from `data:` URLs or bundled assets.
 - **Local-first:** bot files, items and workers are read from the local Orca runtime via CLI/disk.
-- **SSH strictly opt-in:** remote reads only happen when the user explicitly sets `targetEnvironment` to a paired environment (any value other than empty or `local`). By default the plugin runs in local-only mode and spawns no SSH.
+- **SSH strictly opt-in:** remote reads only happen when the user explicitly sets `targetEnvironment` (in settings, or in the local overlay when the setting is empty) to a paired environment (any value other than empty or `local`). By default the plugin runs in local-only mode and spawns no SSH.
 - **Optional local overlay:** personal customization lives outside the repo in `~/.orca/team-flow-cockpit.local.json` (or the path set in `localConfigPath`) and is never sent anywhere.
 - **No telemetry.**
 
@@ -89,7 +89,7 @@ The plugin does not modify bots, items, tasks or workspaces automatically. `stor
 | `refreshIntervalSeconds` | integer (5–120) | `15` | Safety refresh timer after first panel use. |
 | `notifyOnNeedsYou` | boolean | `true` | Desktop notification for new human-gate items. |
 | `showDoneHours` | integer (1–168) | `24` | How long completed/cancelled items stay visible. |
-| `targetEnvironment` | string | `""` | Paired Orca environment id/name for `--environment` CLI calls. Empty or `local` = local-only (no remote CLI, no SSH). |
+| `targetEnvironment` | string | `""` | Paired Orca environment id/name for `--environment` CLI calls. Empty or `local` = local-only (no remote CLI, no SSH); when empty, the local overlay `targetEnvironment` is used if present. |
 | `includeLocalBots` | boolean | `true` | When a remote environment is configured, also include local bots, deduplicated. |
 | `remoteLabel` | string | `""` | Friendly display name for the configured remote environment (e.g. `Workstation`). |
 | `ownerName` | string | `""` | Human operator name shown in human-gate/pedido labels instead of `você`. |
@@ -103,6 +103,7 @@ Create `~/.orca/team-flow-cockpit.local.json` (or set `localConfigPath`) to cust
 {
   "ownerName": "Operator",
   "remoteLabel": "Workstation",
+  "targetEnvironment": "my-remote-host",
   "botRoles": {
     "bot-folder": "Coordenação · Spec · Release"
   },
@@ -121,6 +122,7 @@ Create `~/.orca/team-flow-cockpit.local.json` (or set `localConfigPath`) to cust
 }
 ```
 
+- `targetEnvironment` in the overlay is only used when the `targetEnvironment` setting is empty; an explicit setting (including `local`) always wins. Use a generic placeholder such as `my-remote-host` in examples and tests.
 - Keys in `botRoles`, `botAccents` and `botAvatars` may be the bot folder, ID or display name (case-insensitive).
 - `botStages` maps a bot folder/ID/name to a stage key: `spec`, `autor`, `review-local`, `auditor`, `integration`, `release`, `human-gate`.
 - `botAvatars` paths are resolved relative to the overlay file and downscaled via the PNG codec to `data:` URLs; invalid/missing files are silently ignored.
@@ -210,7 +212,7 @@ Nenhuma requisição de rede é feita pelo painel. O HTML do painel usa polític
 
 - **Zero rede nos painéis:** sem `fetch`, `XMLHttpRequest`, WebSocket ou imagens remotas; imagens via `data:` URL ou assets empacotados.
 - **Local-first:** arquivos de bots, itens e workers vêm do runtime local do Orca via CLI/disco.
-- **SSH estritamente opt-in:** leituras remotas só ocorrem quando o usuário define `targetEnvironment` para um ambiente pareado (qualquer valor diferente de vazio ou `local`). No padrão o plugin roda somente local e não executa SSH.
+- **SSH estritamente opt-in:** leituras remotas só ocorrem quando o usuário define `targetEnvironment` (nas configurações ou no overlay local quando a configuração está vazia) para um ambiente pareado (qualquer valor diferente de vazio ou `local`). No padrão o plugin roda somente local e não executa SSH.
 - **Overlay local opcional:** customizações pessoais ficam fora do repositório em `~/.orca/team-flow-cockpit.local.json` (ou no caminho definido em `localConfigPath`) e nunca são enviadas a lugar nenhum.
 - **Sem telemetria.**
 
@@ -240,7 +242,7 @@ O plugin não modifica bots, itens, tarefas ou workspaces automaticamente. `stor
 | `refreshIntervalSeconds` | inteiro (5–120) | `15` | Timer de segurança de refresh após o primeiro uso do painel. |
 | `notifyOnNeedsYou` | booleano | `true` | Notificação desktop para novos itens em human-gate. |
 | `showDoneHours` | inteiro (1–168) | `24` | Por quanto tempo itens concluídos/cancelados ficam visíveis. |
-| `targetEnvironment` | string | `""` | Id/nome do ambiente pareado para `--environment` no CLI. Vazio ou `local` = somente local (sem CLI remoto e sem SSH). |
+| `targetEnvironment` | string | `""` | Id/nome do ambiente pareado para `--environment` no CLI. Vazio ou `local` = somente local (sem CLI remoto e sem SSH); quando vazio, usa o `targetEnvironment` do overlay local se existir. |
 | `includeLocalBots` | booleano | `true` | Com ambiente remoto configurado, inclui também bots locais, sem duplicar. |
 | `remoteLabel` | string | `""` | Nome amigável do ambiente remoto configurado (ex.: `Estação de trabalho`). |
 | `ownerName` | string | `""` | Nome do operador humano exibido em pendências/pedidos no lugar de `você`. |
@@ -254,6 +256,7 @@ Crie `~/.orca/team-flow-cockpit.local.json` (ou defina `localConfigPath`) para c
 {
   "ownerName": "Operador",
   "remoteLabel": "Estação de trabalho",
+  "targetEnvironment": "my-remote-host",
   "botRoles": {
     "pasta-do-bot": "Coordenação · Spec · Release"
   },
@@ -272,6 +275,7 @@ Crie `~/.orca/team-flow-cockpit.local.json` (ou defina `localConfigPath`) para c
 }
 ```
 
+- O `targetEnvironment` do overlay só é usado quando a configuração `targetEnvironment` está vazia; um valor explícito nas configurações (inclusive `local`) sempre vence. Use apenas placeholders genéricos como `my-remote-host` em exemplos e testes.
 - As chaves de `botRoles`, `botAccents` e `botAvatars` podem ser pasta, ID ou nome do bot (case-insensitive).
 - `botStages` associa pasta/ID/nome de bot a uma chave de estágio: `spec`, `autor`, `review-local`, `auditor`, `integration`, `release`, `human-gate`.
 - Caminhos em `botAvatars` são resolvidos relativos ao arquivo de overlay e reduzidos via codec PNG para `data:` URL; arquivos inválidos/ausentes são ignorados silenciosamente.

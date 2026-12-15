@@ -172,8 +172,18 @@ function isLocalHostValue(host: string | null | undefined): boolean {
   return value === '' || value === 'local'
 }
 
-function environmentDetail(settings: Settings): string | undefined {
-  const name = settings.targetEnvironment.trim()
+/** Setting explícito (inclusive `local`) vence; só quando vazio o overlay local assume. */
+export function resolveEffectiveTargetEnvironment(
+  settingsTargetEnvironment: string | undefined,
+  overlayTargetEnvironment: string | undefined
+): string {
+  const fromSettings = (settingsTargetEnvironment ?? '').trim()
+  if (fromSettings) return fromSettings
+  return (overlayTargetEnvironment ?? '').trim()
+}
+
+function environmentDetail(targetEnvironment: string): string | undefined {
+  const name = targetEnvironment.trim()
   return name && name.toLowerCase() !== 'local' ? name : undefined
 }
 
@@ -184,10 +194,10 @@ function environmentDetail(settings: Settings): string | undefined {
 function normalizeRemoteWorktree(
   tree: RawWorktree,
   remoteHostId: string | null,
-  settings: Settings
+  targetEnvironment: string
 ): RawWorktree {
   const hostId = isLocalHostValue(tree.hostId) ? remoteHostId ?? '' : tree.hostId ?? ''
-  const hostDetail = tree.hostDetail?.trim() || environmentDetail(settings)
+  const hostDetail = tree.hostDetail?.trim() || environmentDetail(targetEnvironment)
   return {
     ...tree,
     hostLabel: 'SSH',
@@ -200,10 +210,10 @@ function normalizeRemoteWorktree(
 function normalizeRemoteWorker(
   raw: RawWorker,
   remoteHostId: string | null,
-  settings: Settings
+  targetEnvironment: string
 ): RawWorker {
   const hostId = isLocalHostValue(raw.host) ? remoteHostId ?? '' : raw.hostId ?? raw.host ?? ''
-  const hostDetail = raw.hostDetail?.trim() || environmentDetail(settings)
+  const hostDetail = raw.hostDetail?.trim() || environmentDetail(targetEnvironment)
   return {
     ...raw,
     hostLabel: 'SSH',
@@ -318,12 +328,15 @@ async function gather(
   force: boolean
 ): Promise<TelemetrySnapshot> {
   const now = Date.now()
-  bridge.configure(settings.targetEnvironment, settings.includeLocalBots)
-
   const overlay = await loadLocalOverlay({
     configPath: settings.localConfigPath || undefined
   }).catch(() => ({}))
-  const remoteTarget = settings.targetEnvironment.trim()
+  const effectiveTargetEnvironment = resolveEffectiveTargetEnvironment(
+    settings.targetEnvironment,
+    overlay.targetEnvironment
+  )
+  bridge.configure(effectiveTargetEnvironment, settings.includeLocalBots)
+  const remoteTarget = effectiveTargetEnvironment.trim()
   const remoteAvatarsEnabled = remoteTarget !== '' && remoteTarget.toLowerCase() !== 'local'
   const effectiveRemoteLabel = remoteAvatarsEnabled
     ? overlay.remoteLabel?.trim() || settings.remoteLabel.trim() || remoteTarget
@@ -340,7 +353,7 @@ async function gather(
   ] = await Promise.all([
     loadBotRecords().catch(() => []),
     remoteAvatarsEnabled
-      ? loadRemoteBotRecords(settings.targetEnvironment, { force }).catch(
+      ? loadRemoteBotRecords(effectiveTargetEnvironment, { force }).catch(
           () => [] as BotFsRecord[]
         )
       : Promise.resolve([] as BotFsRecord[]),
@@ -356,13 +369,13 @@ async function gather(
 
   const workers = rawWorkers.map((raw) =>
     bridge.workerScopeFor(raw.dispatchId) === 'remote'
-      ? normalizeRemoteWorker(raw, remoteHostId, settings)
+      ? normalizeRemoteWorker(raw, remoteHostId, effectiveTargetEnvironment)
       : normalizeLocalWorker(raw)
   )
-  const remoteDetail = environmentDetail(settings)
+  const remoteDetail = environmentDetail(effectiveTargetEnvironment)
   const worktrees = rawWorktrees.map((tree) =>
     bridge.worktreeScopeFor(tree.worktreeId) === 'remote'
-      ? normalizeRemoteWorktree(tree, remoteHostId, settings)
+      ? normalizeRemoteWorktree(tree, remoteHostId, effectiveTargetEnvironment)
       : normalizeLocalWorktree(tree, process.platform, remoteHostId, remoteDetail)
   )
 
@@ -382,7 +395,8 @@ async function gather(
           : environmentSelector.startsWith('runtime:') || environmentSelector.startsWith('ssh:')
             ? environmentSelector
             : `runtime:${environmentSelector}`
-    const hostDetail = scope === 'local' ? undefined : environmentSelector || environmentDetail(settings)
+    const hostDetail =
+      scope === 'local' ? undefined : environmentSelector || environmentDetail(effectiveTargetEnvironment)
     return {
       id: entry.id,
       name: entry.name,
@@ -937,7 +951,11 @@ export default function activate(orca: OrcaWorkerApi): void {
         configPath: settings.localConfigPath || undefined
       }).catch(() => ({}))
       const measuredAtMs = Date.now()
-      const configuredTarget = settings.targetEnvironment.trim()
+      const effectiveTargetEnvironment = resolveEffectiveTargetEnvironment(
+        settings.targetEnvironment,
+        overlay.targetEnvironment
+      )
+      const configuredTarget = effectiveTargetEnvironment.trim()
       const remoteConfigured =
         configuredTarget !== '' && configuredTarget.toLowerCase() !== 'local'
       const remoteEnvironment = remoteConfigured ? configuredTarget : ''

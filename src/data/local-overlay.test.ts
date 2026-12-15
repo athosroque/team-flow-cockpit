@@ -46,6 +46,7 @@ test('overlay local usa caminho explícito e carrega campos suportados', async (
       return JSON.stringify({
         ownerName: '  Alice  ',
         remoteLabel: 'Workstation',
+        targetEnvironment: '  my-remote-host  ',
         botRoles: { 'bot-folder': 'Papel customizado' },
         botAccents: { 'Bot Name': '#112233' },
         botStages: { 'Bot Name': 'integration' },
@@ -58,11 +59,26 @@ test('overlay local usa caminho explícito e carrega campos suportados', async (
   assert.equal(requestedPath, 'C:/local/overlay.json')
   assert.equal(overlay.ownerName, 'Alice')
   assert.equal(overlay.remoteLabel, 'Workstation')
+  assert.equal(overlay.targetEnvironment, 'my-remote-host')
   assert.deepEqual(overlay.botRoles, { 'bot-folder': 'Papel customizado' })
   assert.deepEqual(overlay.botAccents, { 'Bot Name': '#112233' })
   assert.deepEqual(overlay.botStages, { 'Bot Name': 'integration' })
   assert.deepEqual(overlay.stageLabels, { integration: '3·Entrega' })
   assert.equal('botAvatars' in overlay, false)
+})
+
+test('overlay local aceita targetEnvironment opcional e normaliza sem alterar comportamento quando ausente', async () => {
+  const absent = await parseLocalOverlay({ ownerName: 'Alice' })
+  assert.equal('targetEnvironment' in absent, false)
+
+  const normalized = await parseLocalOverlay({ targetEnvironment: '  my-remote-host  ' })
+  assert.equal(normalized.targetEnvironment, 'my-remote-host')
+
+  const blank = await parseLocalOverlay({ targetEnvironment: '   ' })
+  assert.equal('targetEnvironment' in blank, false)
+
+  const invalid = await parseLocalOverlay({ targetEnvironment: 42 })
+  assert.equal('targetEnvironment' in invalid, false)
 })
 
 test('overlay local reduz botAvatars locais para data URL e ignora avatar inválido', async () => {

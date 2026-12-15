@@ -1,6 +1,6 @@
 // Testes unitários de normalização de worktrees locais/SSH no worker.
 import { assert, test } from 'orca/testing'
-import { normalizeLocalWorktree } from './worker'
+import { normalizeLocalWorktree, resolveEffectiveTargetEnvironment } from './worker'
 
 test('normalizeLocalWorktree(win32): caminho POSIX em /home/ ou /root/ classifica como SSH sem hostId local', () => {
   const homeTree = normalizeLocalWorktree(
@@ -65,6 +65,16 @@ test('normalizeLocalWorktree: preserva Local em caminho Windows no win32 e em /h
   )
   assert.equal(linuxLocal.hostLabel, 'Local')
   assert.equal(linuxLocal.hostId, 'local')
+})
+
+test('targetEnvironment do overlay ativa remoto só quando o setting está vazio e local explícito vence', () => {
+  assert.equal(resolveEffectiveTargetEnvironment('', 'my-remote-host'), 'my-remote-host')
+  assert.equal(resolveEffectiveTargetEnvironment('   ', '  my-remote-host  '), 'my-remote-host')
+  assert.equal(resolveEffectiveTargetEnvironment('local', 'my-remote-host'), 'local')
+  assert.equal(resolveEffectiveTargetEnvironment(' local ', 'my-remote-host'), 'local')
+  assert.equal(resolveEffectiveTargetEnvironment('paired-env', 'my-remote-host'), 'paired-env')
+  assert.equal(resolveEffectiveTargetEnvironment('', undefined), '')
+  assert.equal(resolveEffectiveTargetEnvironment('', '   '), '')
 })
 
 test('normalizeLocalWorktree: hostId remoto preserva SSH e hostDetail coerente', () => {
