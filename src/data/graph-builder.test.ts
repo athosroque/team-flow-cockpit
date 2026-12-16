@@ -913,7 +913,7 @@ test('WorkerExecution usa provider/model real do worker-show quando worker-list 
   assert.equal(worker?.modelStatus, 'standard')
 })
 
-test('WorkerExecution destaca modelo gratuito/fora do padrão vindo do worker-list', () => {
+test('WorkerExecution usa modelo explícito do worker-list como standard', () => {
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
@@ -953,7 +953,7 @@ test('WorkerExecution destaca modelo gratuito/fora do padrão vindo do worker-li
     .find((bot) => bot.name === 'Frontend Bot')
     ?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_free')
   assert.equal(worker?.modelLabel, 'OpenCode · big-pickle')
-  assert.equal(worker?.modelStatus, 'nonstandard')
+  assert.equal(worker?.modelStatus, 'standard')
 })
 
 test('sessão viva exibe metadado real do agente do worktree e rótulo honesto quando ausente', () => {
@@ -995,7 +995,7 @@ test('sessão viva exibe metadado real do agente do worktree e rótulo honesto q
     .find((bot) => bot.name === 'Frontend Bot')
     ?.activeWorkers.find((worker) => worker.kind === 'session')
   assert.equal(sessionFree?.modelLabel, 'OpenCode · big-pickle')
-  assert.equal(sessionFree?.modelStatus, 'nonstandard')
+  assert.equal(sessionFree?.modelStatus, 'standard')
 
   const sessionUnknown = snap.bots
     .find((bot) => bot.name === 'Build Bot')
@@ -1032,7 +1032,7 @@ test('sessão Home de bot opencode sem modelo usa o model global do opencode.jso
   assert.equal(session?.modelStatus, 'standard')
 })
 
-test('sessão Home usa model global não-padrão/free e preserva alerta nonstandard', () => {
+test('sessão Home usa model global explícito e mantém modelStatus standard', () => {
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
@@ -1056,7 +1056,7 @@ test('sessão Home usa model global não-padrão/free e preserva alerta nonstand
     .find((bot) => bot.name === 'Repo Bot')
     ?.activeWorkers.find((worker) => worker.kind === 'session')
   assert.equal(session?.modelLabel, 'OpenCode · big-pickle')
-  assert.equal(session?.modelStatus, 'nonstandard')
+  assert.equal(session?.modelStatus, 'standard')
 })
 
 test('modelo global do opencode.jsonc nunca sobrescreve worker supervisionado nem sessão com modelo explícito', () => {
@@ -1116,7 +1116,7 @@ test('modelo global do opencode.jsonc nunca sobrescreve worker supervisionado ne
     .find((bot) => bot.name === 'Build Bot')
     ?.activeWorkers.find((worker) => worker.kind === 'session')
   assert.equal(explicitFree?.modelLabel, 'OpenCode · big-pickle')
-  assert.equal(explicitFree?.modelStatus, 'nonstandard')
+  assert.equal(explicitFree?.modelStatus, 'standard')
 })
 
 test('buildItemTimeline propaga modelLabel/modelStatus do worker real', () => {
@@ -3096,7 +3096,10 @@ test('bug value?.trim: question objeto em in-progress com worker/stage review-lo
   const entry = snap.items.find((candidate) => candidate.number === 286)
   assert.ok(entry)
   assert.equal(entry?.question, 'Validar plano de migração?')
-  assert.equal(entry?.nextStepLabel, 'Aguardando sua decisão: Validar plano de migração?')
+  assert.equal(
+    entry?.nextStepLabel,
+    'Worker ctx_review executando · aguardando revisão do Repo Bot'
+  )
   assert.equal(entry?.nextStepLabel.includes('[object Object]'), false)
 })
 
@@ -3520,4 +3523,299 @@ test('origem genérica: pedido direto sem ownerName e requester quando ownerName
   assert.equal(configured.requester, 'Alice')
   assert.equal(configured.via, 'Bot A')
   assert.equal(configured.label, 'Pedido de Alice via Bot A')
+})
+
+// --- Bloco C: reconciliação pura, classificação e falsos positivos ----------------------
+
+test('Bloco C: deriveStage só promove merge/release do doneMeans com PR e prioriza o título', () => {
+  const doneOnly = item({
+    number: 1001,
+    title: 'Ajustar card do drawer',
+    status: 'in-progress',
+    doneMeans: 'Testado antes do merge com revisão.'
+  })
+  assert.equal(deriveStage(doneOnly, 'in-progress'), 'autor')
+
+  const doneWithPr = item({
+    ...doneOnly,
+    number: 1002,
+    links: [{ kind: 'pr', ref: 'https://github.com/acme/repo/pull/42' }]
+  })
+  assert.equal(deriveStage(doneWithPr, 'in-progress'), 'integration')
+
+  const titleMerge = item({
+    number: 1003,
+    title: 'Merge da entrega',
+    status: 'in-progress',
+    doneMeans: 'Testado antes do merge.'
+  })
+  assert.equal(deriveStage(titleMerge, 'in-progress'), 'integration')
+
+  const titleRelease = item({
+    number: 1004,
+    title: 'Release de produção',
+    status: 'in-progress',
+    links: [{ kind: 'pr', ref: 'https://github.com/acme/repo/pull/43' }]
+  })
+  assert.equal(deriveStage(titleRelease, 'in-progress'), 'release')
+
+  const doneReleaseNoPr = item({
+    number: 1005,
+    title: 'Ajustar detalhe',
+    status: 'in-progress',
+    doneMeans: 'Pronto para deploy.'
+  })
+  assert.equal(deriveStage(doneReleaseNoPr, 'in-progress'), 'autor')
+})
+
+test('Bloco C: deriveNextStep com dispatch ativo não sobrepõe wait/question residuais', () => {
+  const residual = item({
+    number: 1010,
+    title: 'Ajustar drawer',
+    status: 'in-progress',
+    wait: { text: 'revisão antiga' },
+    question: 'Pergunta residual?'
+  })
+  assert.equal(
+    deriveNextStep(residual, 'in-progress', 'autor', 'ctx_active', 240, {
+      activeDispatches: new Set(['ctx_active']),
+      ownerBotName: 'Frontend Bot'
+    }),
+    'Worker ctx_active executando · aguardando revisão do Frontend Bot'
+  )
+  assert.equal(
+    deriveNextStep(residual, 'in-progress', 'autor', 'ctx_active', 240, {
+      currentTool: 'bash',
+      ownerBotName: 'Frontend Bot'
+    }),
+    'Worker ctx_active executando (bash) · aguardando revisão do Frontend Bot'
+  )
+  assert.equal(
+    deriveNextStep(residual, 'in-progress', 'autor', 'ctx_old'),
+    'Aguardando revisão antiga'
+  )
+})
+
+test('Bloco C: deriveItemOrigin ignora via LAN/Tailscale/HTTP e "do <bot>" sem pedido/delegação', () => {
+  const base = { number: 1020, title: 'Item', status: 'in-progress' }
+  const wrongBot = deriveItemOrigin(
+    { ...base, description: 'Corrigir filtro do Frontend-3D' },
+    'Dev Bot',
+    ['Frontend-3D', 'Dev Bot']
+  )
+  assert.equal(wrongBot.via, 'Dev Bot')
+
+  const lan = deriveItemOrigin(
+    { ...base, description: 'Ajustar layout via LAN' },
+    'Frontend Bot',
+    ['Frontend Bot']
+  )
+  assert.equal(lan.via, 'Frontend Bot')
+  assert.equal(lan.label, 'Via Frontend Bot')
+
+  for (const description of ['Sincronizar via Tailscale', 'Baixar dados via HTTP']) {
+    const origin = deriveItemOrigin({ ...base, description }, 'Frontend Bot', ['Frontend Bot'])
+    assert.equal(origin.via, 'Frontend Bot', `falhou para: ${description}`)
+  }
+
+  const explicit = deriveItemOrigin(
+    { ...base, description: 'Delegada via Operador-XPTO' },
+    'Frontend Bot',
+    ['Frontend Bot']
+  )
+  assert.equal(explicit.via, 'Operador-XPTO')
+})
+
+test('Bloco C: repoName ignora hífen/underscore/arquivo soltos e aceita repo explícito ou owner/repo', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend Bot': [
+        item({
+          number: 1030,
+          title: 'Atualizar pt-BR',
+          status: 'in-progress',
+          description: 'Rever panel-frame.ts e err_timeout no card.'
+        }),
+        item({
+          number: 1031,
+          title: 'Trabalho no repositório',
+          status: 'in-progress',
+          description: 'repo: acme/repo'
+        }),
+        item({
+          number: 1032,
+          title: 'Revisar acme/outro-repo',
+          status: 'in-progress'
+        }),
+        item({
+          number: 1033,
+          title: 'Branch feat/novo-card',
+          status: 'in-progress'
+        })
+      ]
+    },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  const repoOf = (number: number) => snap.items.find((entry) => entry.number === number)?.repoName
+  assert.equal(repoOf(1030), undefined)
+  assert.equal(repoOf(1031), 'acme/repo')
+  assert.equal(repoOf(1032), 'acme/outro-repo')
+  assert.equal(repoOf(1033), undefined)
+})
+
+test('Bloco C: extractPrInfo e issueLink ignoram URLs fora de http(s) e esquemas perigosos', () => {
+  const dangerousString = extractPrInfo(
+    item({
+      number: 1040,
+      title: 'PR perigoso',
+      status: 'waiting',
+      links: [{ kind: 'pr', pr: 'javascript:alert(1)' }]
+    })
+  )
+  assert.equal(dangerousString, undefined)
+
+  const nonUrlString = extractPrInfo(
+    item({
+      number: 1041,
+      title: 'PR cru',
+      status: 'waiting',
+      links: [{ kind: 'pr', pr: 'acme/repo#7' }]
+    })
+  )
+  assert.equal(nonUrlString, undefined)
+
+  const dangerousObject = extractPrInfo(
+    item({
+      number: 1042,
+      title: 'PR objeto perigoso',
+      status: 'waiting',
+      links: [{ kind: 'pr', pr: { url: 'data:text/html,<script>alert(1)</script>' } }]
+    })
+  )
+  assert.equal(dangerousObject, undefined)
+
+  const legacyFile = extractPrInfo(
+    item({
+      number: 1043,
+      title: 'PR legado file',
+      status: 'waiting',
+      links: [{ kind: 'pr', ref: 'file:///etc/passwd' }]
+    })
+  )
+  assert.equal(legacyFile?.url, undefined)
+
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend Bot': [
+        item({
+          number: 1044,
+          title: 'Issue javascript',
+          status: 'needs-you',
+          links: [{ kind: 'issue', url: 'javascript:alert(1)' }]
+        }),
+        item({
+          number: 1045,
+          title: 'Issue file',
+          status: 'needs-you',
+          links: [{ kind: 'issue', ref: 'file:///etc/passwd' }]
+        }),
+        item({
+          number: 1046,
+          title: 'Issue https',
+          status: 'needs-you',
+          links: [{ kind: 'issue', url: 'https://github.com/acme/repo/issues/9' }]
+        })
+      ]
+    },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  assert.equal(snap.items.find((entry) => entry.number === 1044)?.linkedIssueUrl, undefined)
+  assert.equal(snap.items.find((entry) => entry.number === 1045)?.linkedIssueUrl, undefined)
+  assert.equal(
+    snap.items.find((entry) => entry.number === 1046)?.linkedIssueUrl,
+    'https://github.com/acme/repo/issues/9'
+  )
+})
+
+test('Bloco C: dispatch oculto de item done antigo não vira contexto e item aberto tem prioridade', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend Bot': [
+        item({
+          number: 1050,
+          title: 'Done antigo',
+          status: 'done',
+          updatedAt: NOW - 48 * 3_600_000,
+          links: [{ kind: 'dispatch', ref: 'ctx_hidden', state: 'completed' }]
+        }),
+        item({
+          number: 1051,
+          title: 'Done recente',
+          status: 'done',
+          updatedAt: NOW - 3_600_000,
+          links: [{ kind: 'dispatch', ref: 'ctx_recent_done', state: 'completed' }]
+        }),
+        item({
+          number: 1052,
+          title: 'Done recente compartilhado',
+          status: 'done',
+          updatedAt: NOW - 3_600_000,
+          links: [{ kind: 'dispatch', ref: 'ctx_shared', state: 'completed' }]
+        }),
+        item({
+          number: 1053,
+          title: 'Item aberto compartilhado',
+          status: 'in-progress',
+          updatedAt: NOW - 60_000,
+          links: [{ kind: 'dispatch', ref: 'ctx_shared', state: 'working' }]
+        })
+      ]
+    },
+    workers: [
+      { dispatchId: 'ctx_hidden', taskId: 't1', state: 'working', workspace: 'wt-c', host: 'local' },
+      { dispatchId: 'ctx_recent_done', taskId: 't2', state: 'working', workspace: 'wt-c', host: 'local' },
+      { dispatchId: 'ctx_shared', taskId: 't3', state: 'working', workspace: 'wt-c', host: 'local' }
+    ],
+    worktrees: [{ worktreeId: 'wt-c', bot: 'Frontend Bot', hostId: 'local', agents: [] }],
+    workerShows: {}
+  })
+  const worker = (id: string) =>
+    snap.bots[0].activeWorkers.find((entry) => entry.dispatchId === id)
+  assert.equal(worker('ctx_hidden')?.itemNumber, undefined)
+  assert.equal(worker('ctx_recent_done')?.itemNumber, 1051)
+  assert.equal(worker('ctx_shared')?.itemNumber, 1053)
+  assert.equal(worker('ctx_shared')?.itemTitle, 'Item aberto compartilhado')
+})
+
+test('Bloco C: bots duplicados não duplicam item no snapshot', () => {
+  const rec = record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [rec, rec],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend Bot': [item({ number: 1060, title: 'Único', status: 'in-progress' })]
+    },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  assert.equal(snap.items.filter((entry) => entry.number === 1060).length, 1)
 })
