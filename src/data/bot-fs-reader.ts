@@ -211,14 +211,33 @@ interface AvatarCacheEntry {
   dataUrl: string | null
 }
 
+const AVATAR_CACHE_MAX_ENTRIES = 64
 const avatarCache = new Map<string, AvatarCacheEntry>()
+
+/** Limpa o cache de avatares em memória (usado no ciclo de vida do worker e em testes). */
+export function clearAvatarCache(): void {
+  avatarCache.clear()
+}
+
+function cacheAvatarEntry(folder: string, entry: AvatarCacheEntry): void {
+  if (avatarCache.has(folder)) avatarCache.delete(folder)
+  while (avatarCache.size >= AVATAR_CACHE_MAX_ENTRIES) {
+    const oldest = avatarCache.keys().next().value
+    if (oldest === undefined) break
+    avatarCache.delete(oldest)
+  }
+  avatarCache.set(folder, entry)
+}
 
 async function readAvatarDataUrl(folder: string, file: string): Promise<string | null> {
   try {
     const stat = await fs.stat(file)
     const key = `${stat.mtimeMs}:${stat.size}`
     const cached = avatarCache.get(folder)
-    if (cached && cached.key === key) return cached.dataUrl
+    if (cached && cached.key === key) {
+      cacheAvatarEntry(folder, cached)
+      return cached.dataUrl
+    }
     const buffer = await fs.readFile(file)
     let dataUrl: string | null = null
     try {
@@ -226,7 +245,7 @@ async function readAvatarDataUrl(folder: string, file: string): Promise<string |
     } catch {
       dataUrl = null
     }
-    avatarCache.set(folder, { key, dataUrl })
+    cacheAvatarEntry(folder, { key, dataUrl })
     return dataUrl
   } catch {
     return null
