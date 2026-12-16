@@ -1244,26 +1244,67 @@ test('P1-14: mergeBotRecords preserva id/hostKind/paused/linked autoritativos do
       avatar: { kind: 'asset', src: 'assets/bot-mascots/A1.svg' }
     })
   ]
-  const merged = mergeBotRecords(
+  // Bloco B1: `meta` local casa por nome com o disco local e mantém a pasta do disco.
+  const localMerged = mergeBotRecords(
     disk,
     [
       {
         id: 'id-cli-novo',
         name: 'bot alfa',
         agent: 'opencode',
-        hostKind: 'ssh',
+        hostKind: 'local',
         paused: true,
         linked: ['GitHub', 'Agenda']
       }
     ],
     { botListOk: true, remoteRecords: [] }
   )
-  assert.equal(merged.length, 1)
-  assert.equal(merged[0].id, 'id-cli-novo')
-  assert.equal(merged[0].folder, 'bot-pasta')
-  assert.equal(merged[0].hostKind, 'ssh')
-  assert.equal(merged[0].paused, true)
-  assert.deepEqual(merged[0].linked, ['GitHub', 'Agenda'])
+  assert.equal(localMerged.length, 1)
+  assert.equal(localMerged[0].id, 'id-cli-novo')
+  assert.equal(localMerged[0].folder, 'bot-pasta')
+  assert.equal(localMerged[0].hostKind, 'local')
+  assert.equal(localMerged[0].paused, true)
+  assert.deepEqual(localMerged[0].linked, ['GitHub', 'Agenda'])
+
+  // Bloco B1: `meta` ssh casa por nome só com `remoteRecords` e nunca consome
+  // o `diskRecords` local (nem quando há homônimo local do mesmo nome).
+  const remoteRecords = [
+    botRecord({
+      folder: 'bot-remoto',
+      id: 'id-antigo-remoto',
+      name: 'Bot Beta',
+      avatar: { kind: 'asset', src: 'assets/bot-mascots/B2.svg' }
+    })
+  ]
+  const sshMerged = mergeBotRecords(
+    disk,
+    [
+      {
+        id: 'id-cli-ssh',
+        name: 'bot beta',
+        agent: 'opencode',
+        hostKind: 'ssh',
+        paused: true,
+        linked: ['GitHub', 'Agenda']
+      },
+      {
+        id: 'id-cli-ssh-homonimo',
+        name: 'bot alfa',
+        agent: 'opencode',
+        hostKind: 'ssh'
+      }
+    ],
+    { botListOk: true, remoteRecords }
+  )
+  const sshBeta = sshMerged.find((record) => record.id === 'id-cli-ssh')
+  assert.equal(sshBeta?.folder, 'bot-remoto')
+  assert.equal(sshBeta?.hostKind, 'ssh')
+  assert.equal(sshBeta?.paused, true)
+  assert.deepEqual(sshBeta?.linked, ['GitHub', 'Agenda'])
+  const sshAlfa = sshMerged.find((record) => record.id === 'id-cli-ssh-homonimo')
+  assert.equal(sshAlfa?.folder, 'bot-alfa')
+  assert.notEqual(sshAlfa?.folder, 'bot-pasta')
+  assert.equal(sshAlfa?.hostKind, 'ssh')
 })
 
 test('P1-14: lastRemoteHostId preservado quando host list falha temporariamente', async () => {
