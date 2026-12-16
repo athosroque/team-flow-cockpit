@@ -201,6 +201,32 @@ test('drawer-text: Descrição destaca restrição em callout ⚠ e texto livre 
   assert.equal(free.includes('desc-list'), false)
 })
 
+test('drawer-text: orações subordinadas "para não..." e "que não..." não viram callout de restrição', () => {
+  const prose = renderDescriptionHtml(
+    'Ajustar o card para não quebrar o layout e usar um wrapper que não altere o estado.'
+  )
+  assert.equal(prose.includes('desc-callout'), false)
+  assert.equal(prose.includes('⚠'), false)
+  assert.ok(
+    prose.includes(
+      '<p>Ajustar o card para não quebrar o layout e usar um wrapper que não altere o estado.</p>'
+    )
+  )
+
+  const bullets = renderDescriptionHtml(
+    'Ajustar o card:\n- Mudar o CSS para não quebrar o layout\n- Usar um wrapper que não altere o estado'
+  )
+  assert.equal(bullets.includes('desc-list-warn'), false)
+  assert.equal(bullets.includes('⚠'), false)
+
+  const stillRestriction = renderDescriptionHtml(
+    'Ajustar o card. Não alterar o layout. Restrição: não mexer no topo.'
+  )
+  assert.ok(stillRestriction.includes('desc-callout warn'))
+  assert.ok(stillRestriction.includes('Não alterar o layout.'))
+  assert.ok(stillRestriction.includes('Restrição: não mexer no topo.'))
+})
+
 test('drawer-text: Descrição engloba bullets de Restrição dentro do callout âmbar', () => {
   const html = renderDescriptionHtml(
     'Ajustar o card.\nRestrição:\n- Não mexer no topo do Drawer\n- Manter o CSS validado\nValidar depois.'
