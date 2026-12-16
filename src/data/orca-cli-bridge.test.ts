@@ -1469,33 +1469,73 @@ test('botList lança em falha total (sem último válido) para o worker cair no 
   await assert.rejects(bridge.botList(true), /bot list indisponível/)
 })
 
-test('botList preserva homônimos locais e remotos com ids distintos e mantém escopo por id', async () => {
+function botListBridge(remoteBots: unknown[], localBots: unknown[]) {
   const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
     const remote = args.includes('--environment')
     if (args[0] === 'bot' && args[1] === 'list') {
-      const bots = remote
-        ? [{ id: 'r-orca', name: 'Dev Bot', agent: 'opencode', paused: true }]
-        : [{ id: 'l-orca', name: 'Dev Bot', agent: 'opencode', paused: false }]
-      cb(null, JSON.stringify({ ok: true, result: { bots } }), '')
+      cb(null, JSON.stringify({ ok: true, result: { bots: remote ? remoteBots : localBots } }), '')
       return
     }
     cb(null, '{"ok":true,"result":{}}', '')
   }) as unknown as typeof execFile
-  const bridge = createBridge({
+  return createBridge({
     platform: 'linux',
     command: 'orca',
     execFile: exec,
     targetEnvironment: TARGET,
     includeLocalBots: true
   })
+}
+
+test('botList suprime homônimo pausado de id distinto quando há ativo com o mesmo nome', async () => {
+  const localActive = botListBridge(
+    [{ id: 'r-orca', name: 'Dev Bot', agent: 'opencode', paused: true }],
+    [{ id: 'l-orca', name: 'Dev Bot', agent: 'opencode', paused: false }]
+  )
+  const localBots = await localActive.botList(true)
+  assert.deepEqual(localBots.map((bot) => bot.id), ['l-orca'])
+  assert.equal(localBots[0].paused, false)
+  assert.equal(localActive.botScopeFor('Dev Bot'), 'local')
+  assert.equal(localActive.botScopeFor('Dev Bot', 'l-orca'), 'local')
+  assert.equal(localActive.botScopeFor('Dev Bot', 'r-orca'), 'local')
+  assert.equal(localActive.botEnvironmentFor('Dev Bot'), null)
+
+  const remoteActive = botListBridge(
+    [{ id: 'r-orca', name: 'Dev Bot', agent: 'opencode' }],
+    [{ id: 'l-orca', name: 'Dev Bot', agent: 'opencode', paused: true }]
+  )
+  const remoteBots = await remoteActive.botList(true)
+  assert.deepEqual(remoteBots.map((bot) => bot.id), ['r-orca'])
+  assert.equal(remoteActive.botScopeFor('Dev Bot'), 'remote')
+  assert.equal(remoteActive.botScopeFor('Dev Bot', 'l-orca'), 'remote')
+  assert.equal(remoteActive.botEnvironmentFor('Dev Bot'), TARGET)
+})
+
+test('botList preserva homônimos ativos locais e remotos com ids distintos e mantém escopo por id', async () => {
+  const bridge = botListBridge(
+    [{ id: 'r-orca', name: 'Dev Bot', agent: 'opencode' }],
+    [{ id: 'l-orca', name: 'Dev Bot', agent: 'opencode' }]
+  )
 
   const bots = await bridge.botList(true)
   const orcaDevs = bots.filter((bot) => bot.name === 'Dev Bot')
   assert.equal(orcaDevs.length, 2)
   assert.deepEqual(orcaDevs.map((bot) => bot.id).sort(), ['l-orca', 'r-orca'])
-  assert.equal(bridge.botScopeFor('Dev Bot'), 'local')
   assert.equal(bridge.botScopeFor('Dev Bot', 'l-orca'), 'local')
   assert.equal(bridge.botScopeFor('Dev Bot', 'r-orca'), 'remote')
+})
+
+test('botList mantém visível bot pausado sem homônimo ativo com o mesmo nome', async () => {
+  const bridge = botListBridge(
+    [],
+    [{ id: 'p-orca', name: 'Dev Bot', agent: 'opencode', paused: true }]
+  )
+
+  const bots = await bridge.botList(true)
+  assert.equal(bots.length, 1)
+  assert.equal(bots[0].id, 'p-orca')
+  assert.equal(bots[0].paused, true)
+  assert.equal(bridge.botScopeFor('Dev Bot'), 'local')
 })
 
 test('botList com mesmo id em escopos prefere o ativo local ao pausado remoto e atualiza o escopo', async () => {

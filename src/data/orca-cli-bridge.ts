@@ -1714,7 +1714,8 @@ export class OrcaCliBridge {
 
     // Dedupe apenas por `id` (ou nome quando o bot não tem id), preferindo o ativo ao
     // pausado e preservando o seletor de servidor válido. Homônimos locais/remotos com
-    // ids distintos permanecem separados.
+    // ids distintos permanecem separados quando ativos; pausados somem se houver ativo
+    // com o mesmo nome normalizado.
     const unique: Array<{
       bot: BotListEntry
       route: { scope: CliScope; environment: string | null }
@@ -1756,7 +1757,33 @@ export class OrcaCliBridge {
       if (name) indexByName.set(name, index)
     }
 
+    const activeNames = new Set<string>()
     for (const entry of unique) {
+      const name = (entry.bot.name ?? '').trim().toLowerCase()
+      if (name && entry.bot.paused !== true) activeNames.add(name)
+    }
+    const visible: Array<{
+      bot: BotListEntry
+      route: { scope: CliScope; environment: string | null }
+    }> = []
+    for (const entry of unique) {
+      const name = (entry.bot.name ?? '').trim().toLowerCase()
+      if (entry.bot.paused === true && name && activeNames.has(name)) {
+        const id = (entry.bot.id ?? '').trim().toLowerCase()
+        if (id) {
+          const idKey = `id:${id}`
+          this.botScope.delete(idKey)
+          this.botScopePaused.delete(idKey)
+          this.botEnvironment.delete(idKey)
+          this.botServerKeys.delete(idKey)
+          this.blockedRemoteBots.delete(idKey)
+        }
+        continue
+      }
+      visible.push(entry)
+    }
+
+    for (const entry of visible) {
       const id = (entry.bot.id ?? '').trim().toLowerCase()
       const name = (entry.bot.name ?? '').trim().toLowerCase()
       const paused = entry.bot.paused === true
@@ -1790,7 +1817,7 @@ export class OrcaCliBridge {
       if (id) rememberScope(`id:${id}`)
       if (name) rememberScope(`name:${name}`)
     }
-    return unique.map((entry) => entry.bot)
+    return visible.map((entry) => entry.bot)
   }
 
   /**
