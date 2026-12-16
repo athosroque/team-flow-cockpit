@@ -4,7 +4,12 @@
 // montado no primeiro uso (request, evento, comando ou timer de segurança).
 import type { OrcaWorkerApi } from 'orca/worker'
 import './protocol'
-import { isIgnoredBot, loadBotRecords, mergeBotRecords } from './data/bot-fs-reader'
+import {
+  clearAvatarCache,
+  isIgnoredBot,
+  loadBotRecords,
+  mergeBotRecords
+} from './data/bot-fs-reader'
 import { loadLocalOverlay } from './data/local-overlay'
 import { loadRemoteBotRecords } from './data/remote-bot-avatars'
 import {
@@ -15,7 +20,10 @@ import {
   utf8ByteLength
 } from './data/graph-builder'
 import { toJsonSnapshot } from './data/json-snapshot'
-import { readOpencodeGlobalModel } from './data/opencode-config'
+import {
+  clearOpencodeConfigCache,
+  readOpencodeGlobalModel
+} from './data/opencode-config'
 import {
   createBridge,
   CLI_CONCURRENCY,
@@ -863,31 +871,36 @@ function refresh(
   const baseTask = (async () => {
     let currentForce = force
     let lastSnapshot: TelemetrySnapshot = toJsonSnapshot(cached ?? fallbackSnapshot())
-    for (;;) {
-      if (requestGeneration !== generation) {
-        return toJsonSnapshot(cached ?? lastSnapshot)
+    try {
+      for (;;) {
+        if (requestGeneration !== generation) {
+          return toJsonSnapshot(cached ?? lastSnapshot)
+        }
+        const settings = await readSettings(orca)
+        if (requestGeneration !== generation) {
+          return toJsonSnapshot(cached ?? lastSnapshot)
+        }
+        refreshSeconds = settings.refreshIntervalSeconds
+        ensureTimer(orca)
+        const snapshot = await gather(orca, settings, currentForce)
+        if (requestGeneration !== generation) {
+          return toJsonSnapshot(cached ?? lastSnapshot)
+        }
+        lastSnapshot = await publishSnapshot(orca, snapshot)
+        if (requestGeneration !== generation) {
+          return toJsonSnapshot(cached ?? lastSnapshot)
+        }
+        const next = pendingRefreshDecision(forcePending, pendingEventRefresh)
+        forcePending = false
+        pendingEventRefresh = false
+        if (!next.run) break
+        currentForce = next.force
       }
-      const settings = await readSettings(orca)
-      if (requestGeneration !== generation) {
-        return toJsonSnapshot(cached ?? lastSnapshot)
-      }
-      refreshSeconds = settings.refreshIntervalSeconds
-      ensureTimer(orca)
-      const snapshot = await gather(orca, settings, currentForce)
-      if (requestGeneration !== generation) {
-        return toJsonSnapshot(cached ?? lastSnapshot)
-      }
-      lastSnapshot = await publishSnapshot(orca, snapshot)
-      if (requestGeneration !== generation) {
-        return toJsonSnapshot(cached ?? lastSnapshot)
-      }
-      const next = pendingRefreshDecision(forcePending, pendingEventRefresh)
+      return lastSnapshot
+    } finally {
       forcePending = false
       pendingEventRefresh = false
-      if (!next.run) break
-      currentForce = next.force
     }
-    return lastSnapshot
   })()
   let task: Promise<TelemetrySnapshot>
   task = baseTask.finally(() => {
@@ -910,7 +923,9 @@ function onRelevantEvent(orca: OrcaWorkerApi, eventName: string): void {
   const schedule = computeEventDeadline(eventWindowStartedAt, now)
   eventWindowStartedAt = schedule.windowStartedAt
   if (debounceTimer) clearTimeout(debounceTimer)
+  const scheduledGeneration = generation
   debounceTimer = setTimeout(() => {
+    if (scheduledGeneration !== generation) return
     debounceTimer = null
     eventWindowStartedAt = null
     lastEventRefreshAt = Date.now()
@@ -1093,4 +1108,7 @@ export function deactivate(): void {
   disposables = []
   bridge.setLogger(null)
   bridge.invalidate()
+  systemMetrics.reset()
+  clearOpencodeConfigCache()
+  clearAvatarCache()
 }

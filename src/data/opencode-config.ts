@@ -20,7 +20,25 @@ interface CacheEntry {
   expiresAt: number
 }
 
+const GLOBAL_MODEL_CACHE_MAX_ENTRIES = 16
 const globalModelCache = new Map<string, CacheEntry>()
+
+function cleanupExpiredGlobalModelCache(now: number): void {
+  for (const [key, entry] of globalModelCache) {
+    if (now >= entry.expiresAt) globalModelCache.delete(key)
+  }
+}
+
+function cacheGlobalModel(cacheKey: string, entry: CacheEntry, now: number): void {
+  cleanupExpiredGlobalModelCache(now)
+  if (globalModelCache.has(cacheKey)) globalModelCache.delete(cacheKey)
+  while (globalModelCache.size >= GLOBAL_MODEL_CACHE_MAX_ENTRIES) {
+    const oldest = globalModelCache.keys().next().value
+    if (oldest === undefined) break
+    globalModelCache.delete(oldest)
+  }
+  globalModelCache.set(cacheKey, entry)
+}
 
 /** Remove comentários de linha e de bloco do JSONC sem mexer em strings (URLs etc.). */
 export function stripJsoncComments(source: string): string {
@@ -193,6 +211,7 @@ export async function readOpencodeGlobalModel(
   const cacheKey = paths.join('|')
   const now = options.now ?? Date.now()
   const ttlMs = options.ttlMs ?? OPENCODE_CONFIG_CACHE_TTL_MS
+  cleanupExpiredGlobalModelCache(now)
   const cached = globalModelCache.get(cacheKey)
   if (cached && now < cached.expiresAt) return cached.model
 
@@ -212,6 +231,6 @@ export async function readOpencodeGlobalModel(
       break
     }
   }
-  globalModelCache.set(cacheKey, { model, expiresAt: now + ttlMs })
+  cacheGlobalModel(cacheKey, { model, expiresAt: now + ttlMs }, now)
   return model
 }

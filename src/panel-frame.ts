@@ -640,7 +640,7 @@ function humanGate(snap: TelemetrySnapshot): string {
       const avatar = bot?.avatar ?? { kind: 'fallback', src: null }
       const openKey = itemOpenKey(item, snap)
       return `
-        <div class="gate-card" data-open-item="${esc(openKey)}">
+        <div class="gate-card" data-open-item="${esc(openKey)}" role="button" tabindex="0">
           <div class="gate-top">
             <div class="gate-bot">
               ${avatarHtml(avatar, accent, item.ownerBotName, 'sm')}
@@ -2402,6 +2402,48 @@ root.addEventListener('dragend', () => {
     pendingSnapshot = null
     render()
   }
+})
+
+function closestElementFromTarget(
+  target: EventTarget | null,
+  selector: string
+): HTMLElement | null {
+  const candidate = target as (HTMLElement & { closest?: (query: string) => Element | null }) | null
+  if (!candidate || typeof candidate.closest !== 'function') return null
+  return (candidate.closest(selector) as HTMLElement | null) ?? null
+}
+
+root.addEventListener('keydown', (event) => {
+  const key = (event as KeyboardEvent).key
+  const isSpace = key === ' ' || key === 'Spacebar' || key === 'Space'
+  if (key !== 'Enter' && !isSpace) return
+  const target = closestElementFromTarget(event.target, '[data-open-item]')
+  const openItem = target?.dataset.openItem
+  if (!target || !openItem) return
+  if (isSpace) event.preventDefault()
+  selectedItem = openItem
+  descriptionExpanded = false
+  renderDrawer()
+})
+
+const SYS_POPOVER_CLOSED = false
+
+function closeSysPopover(): void {
+  if (!sysPopoverOpen) return
+  sysPopoverOpen = SYS_POPOVER_CLOSED
+  render()
+}
+
+document.addEventListener('keydown', (event) => {
+  if ((event as KeyboardEvent).key !== 'Escape') return
+  closeSysPopover()
+})
+
+document.addEventListener('click', (event) => {
+  if (!sysPopoverOpen) return
+  const target = closestElementFromTarget(event.target, '#tac-sys-popover, [data-toggle-sys]')
+  if (target) return
+  closeSysPopover()
 })
 
 root.addEventListener('click', (event) => {

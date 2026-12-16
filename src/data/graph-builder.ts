@@ -1246,9 +1246,8 @@ function attentionFor(
 function latestTimestamp(...values: Array<number | null | undefined>): number | undefined {
   let latest: number | undefined
   for (const value of values) {
-    if (value != null && Number.isFinite(value) && (latest == null || value > latest)) {
-      latest = value
-    }
+    if (!isValidTimestampMs(value)) continue
+    if (latest == null || value > latest) latest = value
   }
   return latest
 }
@@ -1274,7 +1273,8 @@ function executionRichness(
     result.lastMessage = short(agent.lastAssistantMessage, 160)
     result.fullLastMessage = clampText(agent.lastAssistantMessage)
   }
-  const stateStarted = agent?.stateStartedAt ?? agent?.startedAt
+  const stateStarted =
+    validTimestamp(agent?.stateStartedAt) ?? validTimestamp(agent?.startedAt)
   if (stateStarted != null) result.stateStartedAtMs = stateStarted
   const structured = kind === 'session' || agent?.structuredHostOwned === true
   if (structured) result.structuredHostOwned = true
@@ -1444,7 +1444,11 @@ function buildWorkerExecutions(
       show?.providerModel
     )
     const agent: AgentEngine = agentEngine(agentSource ?? undefined)
-    const startedAtMs = raw.startedAt || link?.startedAt || worktreeAgent?.startedAt || 0
+    const startedAtMs =
+      validTimestamp(raw.startedAt) ??
+      validTimestamp(link?.startedAt) ??
+      validTimestamp(worktreeAgent?.startedAt) ??
+      0
     const rawTaskTitle = link?.title?.trim() || worktreeAgent?.taskTitle?.trim() || undefined
     const taskTitle =
       cleanDecorativeTitle(rawTaskTitle, itemContext?.itemTitle) ||
