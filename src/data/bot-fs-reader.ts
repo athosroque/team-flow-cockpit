@@ -340,6 +340,13 @@ export interface MergeBotRecordsOptions {
    * `false` faz o disco virar fallback total (sem os bots internos ignorados).
    */
   botListOk?: boolean
+  /**
+   * `true` quando `orca bot list` respondeu com sucesso, mas o escopo `local` falhou neste
+   * ciclo (ex.: timeout no CLI local com o remoto OK). Nesse caso, os bots locais de
+   * `~/.orca/bots` que não vieram do CLI são preservados como `hostKind: 'local'` e os
+   * homônimos remotos pausados de um bot local ativo são suprimidos.
+   */
+  localBotListFallback?: boolean
   /** Registros lidos de `~/.orca/bots` no host remoto (SSH), usados só por bots `ssh`. */
   remoteRecords?: BotFsRecord[]
 }
@@ -363,13 +370,28 @@ export function mergeBotRecords(
 ): BotFsRecord[] {
   const usableDisk = records.filter((record) => !isIgnoredBot(record))
   const usableRemote = (options.remoteRecords ?? []).filter((record) => !isIgnoredBot(record))
-  const metas = botMeta.filter((meta) => !isIgnoredBot(meta))
+  let metas = botMeta.filter((meta) => !isIgnoredBot(meta))
   const botListOk = options.botListOk ?? metas.length > 0
+  const localBotListFallback = options.localBotListFallback === true
 
   if (!botListOk) {
     const fallback = [...usableDisk]
     fallback.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
     return fallback
+  }
+
+  if (localBotListFallback) {
+    const activeLocalNames = new Set(
+      usableDisk
+        .filter((record) => record.hostKind !== 'ssh' && record.paused !== true)
+        .map((record) => normalizeBotKey(record.name))
+        .filter(Boolean)
+    )
+    metas = metas.filter((meta) => {
+      if (meta.paused !== true || meta.hostKind === 'local') return true
+      const nameKey = normalizeBotKey(meta.name)
+      return !nameKey || !activeLocalNames.has(nameKey)
+    })
   }
 
   const indexRecords = (list: BotFsRecord[]) => {
@@ -435,6 +457,12 @@ export function mergeBotRecords(
       continue
     }
     merged.push(recordFromMeta(meta))
+  }
+  if (localBotListFallback) {
+    for (const record of usableDisk) {
+      if (record.hostKind === 'ssh' || usedDisk.has(record)) continue
+      merged.push({ ...record, hostKind: 'local' })
+    }
   }
   merged.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
   return merged

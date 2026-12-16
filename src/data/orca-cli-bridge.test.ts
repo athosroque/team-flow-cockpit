@@ -1565,6 +1565,111 @@ test('botList com mesmo id em escopos prefere o ativo local ao pausado remoto e 
   assert.equal(bridge.botScopeFor('Dev Bot'), 'local')
 })
 
+test('botListLocalFailed: falha local com remoto OK expõe fallback e limpa ao recuperar/invalidar', async () => {
+  let localFails = true
+  const clock = { now: 1_000 }
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    const remote = args.includes('--environment')
+    if (args[0] === 'bot' && args[1] === 'list') {
+      if (!remote && localFails) {
+        cb(Object.assign(new Error('timeout no cli local'), { code: 'ETIMEDOUT' }), '', '')
+        return
+      }
+      cb(
+        null,
+        JSON.stringify({
+          ok: true,
+          result: {
+            bots: remote
+              ? [
+                  { id: 'remote-bot-1', name: 'Remote Bot One', agent: 'opencode' },
+                  { id: 'remote-paused-1', name: 'Local Bot One', agent: 'opencode', paused: true }
+                ]
+              : [{ id: 'local-bot-1', name: 'Local Bot One', agent: 'opencode' }]
+          }
+        }),
+        ''
+      )
+      return
+    }
+    cb(null, '{"ok":true,"result":{}}', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: 'remote-host-a',
+    includeLocalBots: true,
+    now: () => clock.now
+  })
+
+  assert.equal(bridge.botListLocalFailed(), false)
+  const bots = await bridge.botList(true)
+  assert.equal(bridge.botListLocalFailed(), true)
+  assert.deepEqual(
+    bots.map((bot) => bot.id).sort(),
+    ['remote-bot-1', 'remote-paused-1']
+  )
+  const diagnostics = bridge.diagnostics() ?? ''
+  assert.match(diagnostics, /@ local/)
+  assert.doesNotMatch(diagnostics, /@ remote-host-a/)
+
+  localFails = false
+  clock.now += 1_000
+  await bridge.botList(true)
+  assert.equal(bridge.botListLocalFailed(), false)
+
+  clock.now += TTL.bots + 1
+  localFails = true
+  const stale = await bridge.botList(true)
+  assert.equal(
+    bridge.botListLocalFailed(),
+    true,
+    'falha local com último valor válido (stale) ainda conta como falha do ciclo'
+  )
+  assert.ok(stale.some((bot) => bot.id === 'local-bot-1'), 'stale local preserva o bot local')
+  assert.equal(stale.some((bot) => bot.id === 'remote-paused-1'), false)
+
+  bridge.invalidate()
+  assert.equal(bridge.botListLocalFailed(), false)
+
+  const remoteOnly = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: 'remote-host-a',
+    includeLocalBots: false,
+    now: () => clock.now
+  })
+  await remoteOnly.botList(true)
+  assert.equal(remoteOnly.botListLocalFailed(), false)
+})
+
+test('noteFailure: chamada local não culpa o ambiente remoto configurado no diagnostics', async () => {
+  const exec = ((_file: string, _args: string[], _options: unknown, cb: Function) => {
+    cb(Object.assign(new Error('falha sintetica'), { code: 'EIO' }), '', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: 'remote-host-a',
+    includeLocalBots: true
+  })
+
+  await assert.rejects(bridge.botItems('local-bot-1', true, 'local'))
+  const localDiagnostics = bridge.diagnostics() ?? ''
+  assert.match(localDiagnostics, /@ local/)
+  assert.doesNotMatch(localDiagnostics, /@ remote-host-a/)
+  assert.match(localDiagnostics, /falha sintetica/)
+
+  bridge.invalidate()
+  await assert.rejects(bridge.botItems('remote-bot-1', true, 'remote'))
+  const remoteDiagnostics = bridge.diagnostics() ?? ''
+  assert.match(remoteDiagnostics, /@ remote-host-a/)
+  assert.doesNotMatch(remoteDiagnostics, /@ local/)
+})
+
 test('TTL: itens 60s, bots 120s, worktree/workers 5s (atualização mais rápida)', () => {
   assert.equal(TTL.items, 60_000)
   assert.equal(TTL.bots, 120_000)
