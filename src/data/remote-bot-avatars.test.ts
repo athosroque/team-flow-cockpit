@@ -72,6 +72,8 @@ function metadataEntry(overrides: {
   avatarRevision?: number | null
   specialty?: string | null
   generatedOverMascot?: string | null
+  launchModel?: string | null
+  launchEffort?: string | null
   mtimeMs?: number | null
   size?: number | null
 }): Record<string, unknown> {
@@ -86,6 +88,8 @@ function metadataEntry(overrides: {
     specialty: overrides.specialty === undefined ? null : overrides.specialty,
     generatedOverMascot:
       overrides.generatedOverMascot === undefined ? null : overrides.generatedOverMascot,
+    launchModel: overrides.launchModel === undefined ? null : overrides.launchModel,
+    launchEffort: overrides.launchEffort === undefined ? null : overrides.launchEffort,
     mtimeMs: overrides.mtimeMs === undefined ? null : overrides.mtimeMs,
     size: overrides.size === undefined ? null : overrides.size
   }
@@ -104,6 +108,8 @@ test('parseRemoteBotMetadata: extrai bot.json e stat de avatar.png ignorando inv
         avatarRevision: 3,
         specialty: 'Slicer A1 · Blender',
         generatedOverMascot: null,
+        launchModel: 'opencode-go/deepseek-v4.1-flash',
+        launchEffort: 'high',
         mtimeMs: 1234.5,
         size: 5678
       },
@@ -136,14 +142,29 @@ test('parseRemoteBotMetadata: extrai bot.json e stat de avatar.png ignorando inv
     avatarRevision: 3,
     specialty: 'Slicer A1 · Blender',
     generatedOverMascot: null,
+    launchModel: 'opencode-go/deepseek-v4.1-flash',
+    launchEffort: 'high',
     mtimeMs: 1234.5,
     size: 5678
   })
   assert.equal(entries[1].folder, 'sem-avatar')
   assert.equal(entries[1].generatedOverMascot, 'mascot:A1')
+  assert.equal(entries[1].launchModel, null)
+  assert.equal(entries[1].launchEffort, null)
   assert.equal(entries[1].mtimeMs, null)
   assert.equal(entries[1].size, null)
   assert.equal(entries[1].avatarRevision, null)
+
+  const nested = parseRemoteBotMetadata(
+    JSON.stringify([
+      {
+        folder: 'nested-bot',
+        launch: { model: 'claude-opus-4-6', options: { effort: 'medium' } }
+      }
+    ])
+  )
+  assert.equal(nested[0].launchModel, 'claude-opus-4-6')
+  assert.equal(nested[0].launchEffort, 'medium')
 })
 
 test('cache TTL de 120s evita SSH em polls normais e reconsulta com force ou TTL expirado', async () => {
@@ -162,6 +183,8 @@ test('cache TTL de 120s evita SSH em polls normais e reconsulta com force ou TTL
       avatarColor: '#0284c7',
       avatarRevision: 4,
       specialty: 'Slicer A1 · Blender',
+      launchModel: 'opencode-go/deepseek-v4.1-flash',
+      launchEffort: 'high',
       mtimeMs: 1111,
       size: 2222
     })
@@ -195,6 +218,9 @@ test('cache TTL de 120s evita SSH em polls normais e reconsulta com force ou TTL
   assert.equal(record.avatarMtimeMs, 1111)
   assert.equal(record.avatarSize, 2222)
   assert.equal(record.fullRoleLabel, 'Slicer A1 · Blender')
+  assert.equal(record.rawAgent, 'opencode')
+  assert.equal(record.launchModel, 'opencode-go/deepseek-v4.1-flash')
+  assert.equal(record.launchEffort, 'high')
   assert.deepEqual(avatarRequests, [['build-bot']])
 
   now += REMOTE_CACHE_TTL_MS - 1

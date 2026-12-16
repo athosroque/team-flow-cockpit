@@ -5,6 +5,7 @@ import type { BotNode, TaskFlowItem, WorkerExecution } from '../types'
 import {
   classifyWorkerAttention,
   compactModelLabel,
+  engineLabel,
   formatBrasiliaDateTime,
   formatUtcTimesToBrasilia,
   itemHasAttentionError,
@@ -63,6 +64,21 @@ function item(overrides: Partial<TaskFlowItem> & { number: number; title: string
     ...overrides
   }
 }
+
+test('engineLabel mantém OpenCode Go/Antigravity e exibe o nome real dos demais motores sem other cru', () => {
+  assert.equal(engineLabel('opencode'), 'OpenCode Go')
+  assert.equal(engineLabel('opencode/opencode-go/deepseek-v4.1-flash'), 'OpenCode Go')
+  assert.equal(engineLabel('antigravity'), 'Antigravity')
+  assert.equal(engineLabel('antigravity/gemini-pro'), 'Antigravity')
+  assert.equal(engineLabel('claude'), 'Claude')
+  assert.equal(engineLabel('claude/anthropic'), 'Claude')
+  assert.equal(engineLabel('codex'), 'Codex')
+  assert.equal(engineLabel('copilot'), 'Copilot')
+  assert.equal(engineLabel('cursor'), 'Cursor')
+  assert.equal(engineLabel('gemini'), 'Gemini')
+  assert.equal(engineLabel('other'), 'Motor')
+  assert.equal(engineLabel(''), 'Motor')
+})
 
 test('permissão só casa execução/ferramenta/terminal, nunca aprovação de CI/PR/merge', () => {
   assert.equal(classifyWorkerAttention({ reason: 'permission denied ao rodar comando' }).kind, 'permission')

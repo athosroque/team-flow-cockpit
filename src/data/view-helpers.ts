@@ -811,12 +811,24 @@ export function workerStateTone(state?: string | null): 'done' | 'error' | 'work
   return 'idle'
 }
 
-/** Rótulo curto do motor na UI (`Antigravity` / `OpenCode Go`). */
+/** Rótulo curto do motor na UI (`Antigravity` / `OpenCode Go` / nome real dos demais). */
 export function engineLabel(engine?: AgentEngine | string | null): string {
   const value = (engine ?? '').trim().toLowerCase()
-  if (value === 'antigravity') return 'Antigravity'
-  if (value === 'opencode') return 'OpenCode Go'
-  return value ? value : 'Motor'
+  if (!value || value === 'other' || value === 'motor') return 'Motor'
+  if (value === 'opencode' || value.startsWith('opencode')) return 'OpenCode Go'
+  if (value === 'antigravity' || value.startsWith('antigravity')) return 'Antigravity'
+  if (value === 'gemini' || value.startsWith('gemini/') || value.startsWith('gemini-')) return 'Gemini'
+  if (value.startsWith('claude') || value.startsWith('openclaude') || value.startsWith('anthropic')) {
+    return 'Claude'
+  }
+  if (value.startsWith('codex')) return 'Codex'
+  if (value.startsWith('copilot')) return 'Copilot'
+  if (value.startsWith('cursor')) return 'Cursor'
+  if (value.startsWith('dsh')) return 'DSH'
+  if (value.startsWith('muse')) return 'Muse'
+  if (value.startsWith('zcode')) return 'ZCode'
+  const base = value.split('/')[0] || value
+  return base.charAt(0).toUpperCase() + base.slice(1)
 }
 
 const UNSPECIFIED_MODEL_LABEL = /modelo\s+n[ãa]o\s+especificad[oa]|sem\s+--model/i

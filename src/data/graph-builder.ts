@@ -6,6 +6,7 @@ import {
   agentIconFor,
   fullRoleLabelFor,
   modelLabelFor,
+  modelSourceForLaunch,
   modelStatusFor
 } from './bot-fs-reader'
 import { applyOverlayToBotRecord, overlayLookup } from './local-overlay'
@@ -44,6 +45,7 @@ import type {
   LocalOverlay,
   HostKind,
   ItemTimelineNode,
+  ModelStatus,
   RawBotChat,
   RawItem,
   RawItemLink,
@@ -1553,20 +1555,41 @@ function composeBotNode(
   record: BotFsRecord,
   meta: BotMeta | undefined,
   items: TaskFlowItem[],
-  workers: WorkerExecution[]
+  workers: WorkerExecution[],
+  opencodeGlobalModel?: string | null
 ): BotNode {
   const open = items.filter((item) => item.status !== 'done')
   const needsYou = open.filter((item) => item.status === 'needs-you').length
   const fullRole = record.fullRoleLabel ?? fullRoleLabelFor(record.folder, meta?.specialty)
+  const agent = agentEngine(record.agent)
+  const rawAgent = (record.rawAgent ?? record.agent ?? '').trim()
+  const launchModel = (record.launchModel ?? '').trim()
+  const launchEffort = (record.launchEffort ?? '').trim()
+  const hostKind = record.hostKind ?? meta?.hostKind
+  const globalModel = (opencodeGlobalModel ?? '').trim()
+  let modelSource: string | null = null
+  if (launchModel) {
+    modelSource = modelSourceForLaunch(record.agent, launchModel)
+  } else if (agent === 'opencode' && hostKind !== 'ssh' && globalModel) {
+    modelSource = globalModel
+  } else if ((record.agent ?? '').trim().includes('/')) {
+    // O próprio `agent` do CLI já traz provider/model real (ex.: `opencode/opencode-go/...`).
+    modelSource = record.agent.trim()
+  }
+  const modelStatus: ModelStatus = modelSource ? modelStatusFor(modelSource) : 'unspecified'
+  const modelLabel = modelLabelFor(modelSource ?? record.agent)
   return {
     id: record.id,
     folder: record.folder,
     name: record.name,
     roleLabel: fullRole.length <= 120 ? fullRole : `${fullRole.slice(0, 119)}…`,
     fullRoleLabel: clampText(fullRole),
-    agent: agentEngine(record.agent),
-    modelLabel: modelLabelFor(record.agent),
-    modelStatus: modelStatusFor(record.agent),
+    agent,
+    ...(rawAgent ? { rawAgent } : {}),
+    ...(launchModel ? { launchModel } : {}),
+    ...(launchEffort ? { launchEffort } : {}),
+    modelLabel,
+    modelStatus,
     avatar: record.avatar,
     accentHex: record.avatarColor || accentForFolder(record.folder),
     liveState: liveStateFor(needsYou, workers, open),
@@ -2639,7 +2662,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
   const botNodes: BotNode[] = bots.map((record) => {
     const meta = botMetaById.get(record.id)
     const botItems = items.filter((item) => item.ownerBotId === record.id)
-    return composeBotNode(record, meta, botItems, [])
+    return composeBotNode(record, meta, botItems, [], input.opencodeGlobalModel)
   })
 
   const workersByParent = buildWorkerExecutions(input, botNodes, botByFolder, itemsByBotId)

@@ -260,28 +260,78 @@ function modelPill(label: string, status?: string, context = 'Modelo'): string {
   return `<span class="pill model${modelStatusClass(status)}" title="${esc(title)}">${esc(label)}</span>`
 }
 
-/** Ícone oficial do motor (Antigravity/OpenCode Go), alinhado dentro de pills e filtros. */
+/** Ícone oficial do motor (Antigravity/OpenCode Go e demais motores reais com ícone). */
 function engineIconTag(agent: string | undefined): string {
-  const src =
-    agent === 'antigravity'
-      ? 'assets/agent-icons/antigravity.png'
-      : agent === 'opencode'
-        ? 'assets/agent-icons/opencode.png'
-        : ''
+  const value = (agent ?? '').trim().toLowerCase()
+  let src = ''
+  if (value.startsWith('antigravity')) src = 'assets/agent-icons/antigravity.png'
+  else if (value.startsWith('opencode')) src = 'assets/agent-icons/opencode.png'
+  else if (
+    value.startsWith('claude') ||
+    value.startsWith('openclaude') ||
+    value.startsWith('anthropic')
+  ) {
+    src = 'assets/agent-icons/openclaude.png'
+  } else if (value.startsWith('copilot')) src = 'assets/agent-icons/copilot.png'
+  else if (value.startsWith('cursor')) src = 'assets/agent-icons/cursor.png'
+  else if (value.startsWith('gemini')) src = 'assets/agent-icons/gemini.png'
   if (!src) return ''
   return `<img class="engine-icon" src="${esc(assetUrl(src))}" alt="" loading="lazy" draggable="false" />`
 }
 
+/** Nome real do motor para exibição: nunca devolve `"other"` cru. */
+function botEngineName(bot: BotNode): string {
+  const raw = (bot.rawAgent ?? '').trim()
+  return engineLabel(raw || bot.agent)
+}
+
+/** Modelo real confirmado do bot; `null` quando não há modelo real (nunca inventa). */
+function realBotModelText(bot: BotNode): string | null {
+  if (!bot.modelStatus || bot.modelStatus === 'unspecified') return null
+  const compact = compactModelLabel(bot.modelLabel)
+  const short = compact ? shortModelName(compact) : ''
+  const candidate = (short || (bot.modelLabel ?? '').trim()).trim()
+  if (!candidate) return null
+  if (/modelo\s+n[ãa]o\s+especificad/i.test(candidate)) return null
+  return candidate
+}
+
+function botEngineTitle(bot: BotNode): string {
+  const model = realBotModelText(bot)
+  const effort = (bot.launchEffort ?? '').trim()
+  if (model) {
+    return `Motor ${botEngineName(bot)} · ${bot.modelLabel}${effort ? ` · esforço: ${effort}` : ''} · ${modelStatusHint(bot.modelStatus)}`
+  }
+  return `Motor ${botEngineName(bot)} · ${modelStatusHint(bot.modelStatus)}`
+}
+
 function enginePill(bot: BotNode): string {
-  const title = `Motor ${engineLabel(bot.agent)} · ${bot.modelLabel} · ${modelStatusHint(bot.modelStatus)}`
+  const title = botEngineTitle(bot)
   const cls = `pill ${bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'}${engineModelStatusClass(bot.modelStatus)}`
-  return `<span class="${cls}" title="${esc(title)}">${engineIconTag(bot.agent)}${esc(bot.modelLabel)}</span>`
+  const raw = (bot.rawAgent ?? '').trim()
+  const label = raw
+    ? `${engineIconTag(raw)}${esc(engineLabel(raw))}`
+    : `${engineIconTag(bot.agent)}${esc(engineLabel(bot.agent))}`
+  return `<span class="${cls}" title="${esc(title)}">${label}</span>`
 }
 
 function engineShortPill(bot: BotNode): string {
-  const title = `Motor ${engineLabel(bot.agent)} · ${bot.modelLabel} · ${modelStatusHint(bot.modelStatus)}`
+  const title = botEngineTitle(bot)
   const cls = `pill ${bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'}${engineModelStatusClass(bot.modelStatus)}`
-  return `<span class="${cls}" title="${esc(title)}">${engineIconTag(bot.agent)}${esc(engineLabel(bot.agent))}</span>`
+  const raw = (bot.rawAgent ?? '').trim()
+  const label = raw
+    ? `${engineIconTag(raw)}${esc(engineLabel(raw))}`
+    : `${engineIconTag(bot.agent)}${esc(engineLabel(bot.agent))}`
+  return `<span class="${cls}" title="${esc(title)}">${label}</span>`
+}
+
+function botModelPill(bot: BotNode): string {
+  const model = realBotModelText(bot)
+  if (!model) return ''
+  const effort = (bot.launchEffort ?? '').trim()
+  const nonstandard = bot.modelStatus === 'nonstandard'
+  const title = `Modelo real: ${bot.modelLabel}${effort ? ` · esforço: ${effort}` : ''}${nonstandard ? ' · fora do padrão' : ''}`
+  return `<span class="pill bot-model model${nonstandard ? ' model-nonstandard' : ''}" title="${esc(title)}">${esc(model)}</span>`
 }
 
 function statusPill(status: string): string {
@@ -1146,7 +1196,7 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   )
   const linkedItemKey = hasLinkedItem ? workerItemOpenKey(worker, parentBot) : ''
   const itemLine = hasLinkedItem
-    ? `<div class="thread-line thread-item-task"><span class="k">Item</span><button type="button" class="mini-btn thread-item-ref" data-open-item="${esc(linkedItemKey)}" title="${esc(`#${worker.itemNumber}${mergedTitleFull ? ` · ${mergedTitleFull}` : ''}`)}">#${worker.itemNumber} ↗</button>${mergedTitleShort ? `<span class="thread-item-title" title="${esc(mergedTitleFull)}">${esc(mergedTitleShort)}</span>` : ''}</div>`
+    ? `<button type="button" class="thread-line thread-item-task thread-item-open" data-open-item="${esc(linkedItemKey)}" title="${esc(`#${worker.itemNumber}${mergedTitleFull ? ` · ${mergedTitleFull}` : ''}`)}"><span class="k">Item</span><span class="thread-item-ref"><strong>#${worker.itemNumber}</strong> ↗</span>${mergedTitleShort ? `<span class="thread-item-title" title="${esc(mergedTitleFull)}">${esc(mergedTitleShort)}</span>` : ''}</button>`
     : ''
   const taskLine =
     worker.title && !isSession && (!hasLinkedItem || taskIsDistinct)
@@ -1323,7 +1373,7 @@ function botCard(bot: BotNode, hasSelectedBot: boolean, allowDrag: boolean, owne
         ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
       </div>
       <div class="bot-chips">
-        ${engineShortPill(bot)}
+        ${engineShortPill(bot)}${botModelPill(bot)}
         ${host ? hostPill(host.host, host.hostDetail, host.hostKind) : ''}
         ${linked}
         ${badges}
@@ -1715,9 +1765,20 @@ function originBadgeHtml(item: TaskFlowItem): string {
 
 function ownerDisplayHtml(item: TaskFlowItem, bot: BotNode | undefined): string {
   if (!bot) return esc(item.ownerBotName)
-  const title = `Motor ${engineLabel(bot.agent)} · ${bot.modelLabel} · ${modelStatusHint(bot.modelStatus)}`
+  const rawEngine = (bot.rawAgent ?? '').trim()
+  const engineBadge = rawEngine
+    ? `${engineIconTag(rawEngine)}${esc(engineLabel(rawEngine))}`
+    : `${engineIconTag(bot.agent)}${esc(engineLabel(bot.agent))}`
+  const modelText = realBotModelText(bot)
+  const effort = (bot.launchEffort ?? '').trim()
+  const title = modelText
+    ? `Motor ${botEngineName(bot)} · ${bot.modelLabel}${effort ? ` · esforço: ${effort}` : ''} · ${modelStatusHint(bot.modelStatus)}`
+    : `Motor ${botEngineName(bot)} · ${modelStatusHint(bot.modelStatus)}`
   const cls = bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'
-  return `<span class="owner-chip">${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'xs')}<span class="owner-name" title="${esc(bot.fullRoleLabel ?? bot.roleLabel)}">${esc(item.ownerBotName)}</span><span class="pill owner-engine ${cls}" title="${esc(title)}">${engineIconTag(bot.agent)}${esc(engineLabel(bot.agent))}</span></span>`
+  const modelHtml = modelText
+    ? `<div class="owner-model${bot.modelStatus === 'nonstandard' ? ' model-nonstandard' : ''}" title="${esc(`Modelo real: ${bot.modelLabel}${effort ? ` · esforço: ${effort}` : ''}`)}">${esc(modelText)}</div>`
+    : ''
+  return `<span class="owner-chip">${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'xs')}<span class="owner-ident"><span class="owner-name" title="${esc(bot.fullRoleLabel ?? bot.roleLabel)}">${esc(item.ownerBotName)}</span>${modelHtml}</span><span class="pill owner-engine ${cls}" title="${esc(title)}">${engineBadge}</span></span>`
 }
 
 function sessionValueHtml(item: TaskFlowItem): string {

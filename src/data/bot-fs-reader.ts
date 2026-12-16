@@ -91,6 +91,82 @@ export function agentEngine(agent: string | null | undefined): 'antigravity' | '
   return 'other'
 }
 
+/**
+ * Nome canônico do motor para comparar `bot.json` (`source.agent`) com o motor vivo do CLI
+ * (`meta.agent`): antigravity/opencode são normalizados e motores `other` mantêm o nome real
+ * (`claude`, `codex`, `copilot`, `cursor`, ...), sem confundir um com o outro.
+ */
+export function canonicalAgentKey(agent: string | null | undefined): string {
+  const value = (agent ?? '').trim().toLowerCase()
+  if (!value) return ''
+  const engine = agentEngine(value)
+  if (engine === 'antigravity') return 'antigravity'
+  if (engine === 'opencode') return 'opencode'
+  if (value.startsWith('claude') || value.startsWith('openclaude') || value.startsWith('anthropic')) {
+    return 'claude'
+  }
+  if (value.startsWith('codex')) return 'codex'
+  if (value.startsWith('copilot')) return 'copilot'
+  if (value.startsWith('cursor')) return 'cursor'
+  if (value.startsWith('dsh')) return 'dsh'
+  if (value.startsWith('muse')) return 'muse'
+  if (value.startsWith('zcode')) return 'zcode'
+  if (value.startsWith('gemini')) return 'gemini'
+  const base = value.split('/')[0].trim()
+  if (!base || base === 'other' || base === 'motor') return ''
+  return base
+}
+
+/**
+ * Monta a fonte `motor/modelo` a partir do motor real e do `launch.model` do `bot.json`
+ * (ex.: `opencode` + `opencode-go/deepseek-v4.1-flash`; `claude` + `claude-opus-4-6`).
+ */
+export function modelSourceForLaunch(
+  agent: string | null | undefined,
+  launchModel: string | null | undefined
+): string | null {
+  const model = (launchModel ?? '').trim()
+  if (!model) return null
+  const engine = agentEngine(agent)
+  const motor =
+    engine === 'antigravity'
+      ? 'antigravity'
+      : engine === 'opencode'
+        ? 'opencode'
+        : canonicalAgentKey(agent)
+  if (!motor) return model
+  if (model.toLowerCase().startsWith(`${motor.toLowerCase()}/`)) return model
+  return `${motor}/${model}`
+}
+
+/** Lê `launch.model` e `launch.options.effort` reais de um `bot.json` já parseado. */
+export function launchFieldsFromBotConfig(config: Record<string, unknown>): {
+  launchModel?: string
+  launchEffort?: string
+} {
+  const launchRaw = config.launch
+  if (!launchRaw || typeof launchRaw !== 'object' || Array.isArray(launchRaw)) return {}
+  const launch = launchRaw as Record<string, unknown>
+  const launchModel =
+    typeof launch.model === 'string' && launch.model.trim() ? launch.model.trim() : undefined
+  const optionsRaw = launch.options
+  const options =
+    optionsRaw && typeof optionsRaw === 'object' && !Array.isArray(optionsRaw)
+      ? (optionsRaw as Record<string, unknown>)
+      : null
+  const effortRaw = options?.effort
+  const launchEffort =
+    typeof effortRaw === 'string' && effortRaw.trim()
+      ? effortRaw.trim()
+      : typeof effortRaw === 'number' && Number.isFinite(effortRaw)
+        ? String(effortRaw)
+        : undefined
+  return {
+    ...(launchModel ? { launchModel } : {}),
+    ...(launchEffort ? { launchEffort } : {})
+  }
+}
+
 const PROVIDER_LABELS: Record<string, string> = {
   'opencode-go': 'OpenCode Go',
   opencode: 'OpenCode',
@@ -296,11 +372,16 @@ export async function loadBotRecords(botsRoot = BOTS_ROOT): Promise<BotFsRecord[
         uploaded,
         folder
       )
+      const agent =
+        typeof config.agent === 'string' && config.agent.trim() ? config.agent.trim() : 'other'
+      const launch = launchFieldsFromBotConfig(config)
       records.push({
         folder,
         id,
         name,
-        agent: typeof config.agent === 'string' ? config.agent : 'other',
+        agent,
+        rawAgent: agent,
+        ...launch,
         avatarRaw,
         avatarColor: typeof config.avatarColor === 'string' ? config.avatarColor : null,
         generatedOverMascot: generated,
@@ -331,11 +412,13 @@ function recordFromMeta(meta: BotMeta): BotFsRecord {
   }
   const avatarColor =
     (meta.avatarColor?.trim() || null) ?? deterministicAccentFor(hashKeyValue)
+  const agent = meta.agent?.trim() || 'other'
   return {
     folder,
     id: meta.id || folder,
     name,
-    agent: meta.agent || 'other',
+    agent,
+    rawAgent: agent,
     avatarRaw,
     avatarColor,
     generatedOverMascot: null,
@@ -452,14 +535,28 @@ export function mergeBotRecords(
       else usedDisk.add(source)
       // Mesmo com o bot no disco, o motor vivo do CLI (`bot list --json`) vence um
       // `bot.json` antigo — é o que mantém papel/motor/avatar corretos para quem baixa o plugin.
+      // Já `launch.model`/`launchEffort` vêm do `bot.json`: só são preservados quando o motor
+      // do CLI continua o mesmo do disco (troca de motor nunca reaproveita modelo do anterior).
       const liveAgent = (meta.agent ?? '').trim()
       const liveAvatar = (meta.avatar ?? '').trim()
       const liveAvatarColor = (meta.avatarColor ?? '').trim()
+      const {
+        launchModel: sourceLaunchModel,
+        launchEffort: sourceLaunchEffort,
+        ...sourceRest
+      } = source
+      const sourceEngineKey = canonicalAgentKey(source.rawAgent ?? source.agent)
+      const liveEngineKey = liveAgent ? canonicalAgentKey(liveAgent) : ''
+      const keepLaunch =
+        !liveAgent || (liveEngineKey !== '' && liveEngineKey === sourceEngineKey)
       const enriched: BotFsRecord = {
-        ...source,
+        ...sourceRest,
         // Ao casar por nome, id/host/paused/linked do CLI são autoritativos (nunca o id antigo do disco).
         ...(meta.id?.trim() ? { id: meta.id.trim() } : {}),
         ...(liveAgent ? { agent: liveAgent } : {}),
+        rawAgent: liveAgent || source.rawAgent || source.agent,
+        ...(keepLaunch && sourceLaunchModel ? { launchModel: sourceLaunchModel } : {}),
+        ...(keepLaunch && sourceLaunchEffort ? { launchEffort: sourceLaunchEffort } : {}),
         ...(meta.hostKind ? { hostKind: meta.hostKind } : {}),
         ...(meta.paused !== undefined ? { paused: meta.paused } : {}),
         ...(Array.isArray(meta.linked) ? { linked: [...meta.linked] } : {}),
