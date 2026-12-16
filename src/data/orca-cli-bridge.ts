@@ -39,6 +39,33 @@ const MAX_CONCURRENT_CLI = 4
  * `%`, `&`, `|`, `^`, `(`, `)`, `!` ou `<`/`>`.
  */
 const SAFE_ARG = /^[A-Za-z0-9\u00C0-\u024F _\-.:@/\\]+$/
+/**
+ * `--cursor` vem do CLI como Base64/Base64 URL-safe (inclusive `+`, `/`, `=`, `-`, `_`).
+ * Aceita só esses caracteres: nada de espaços, aspas, quebras de linha ou metacaracteres
+ * do `cmd.exe` (`& | < > ^ ( ) % !`).
+ */
+const SAFE_CURSOR_ARG = /^[A-Za-z0-9+/=_-]+$/
+
+/** Teto de entradas dos mapas de estado do bridge (evita crescimento em sessões longas). */
+export const MAX_BRIDGE_STATE_ENTRIES = 512
+
+/** Descarta as entradas mais antigas do mapa até caber em `maxEntries`. */
+export function pruneStateMap<K, V>(
+  map: Map<K, V>,
+  maxEntries = MAX_BRIDGE_STATE_ENTRIES
+): void {
+  while (map.size > maxEntries) {
+    const oldest = map.keys().next()
+    if (oldest.done) break
+    map.delete(oldest.value)
+  }
+}
+
+function setBoundedState<K, V>(map: Map<K, V>, key: K, value: V): void {
+  if (map.has(key)) map.delete(key)
+  map.set(key, value)
+  pruneStateMap(map)
+}
 
 export type ExistsFn = (candidate: string) => boolean
 /** Tamanho em bytes de um arquivo; `null` quando ele não é um arquivo legível. */
@@ -1048,7 +1075,8 @@ export class OrcaCliBridge {
   }
 
   private bumpKeyEpoch(key: string): void {
-    this.keyEpochs.set(key, this.epochOf(key) + 1)
+    const next = this.epochOf(key) + 1
+    setBoundedState(this.keyEpochs, key, next)
   }
 
   private remoteEnabled(): boolean {
@@ -1081,6 +1109,16 @@ export class OrcaCliBridge {
         const value = args[index + 1]
         if (value !== undefined) {
           assertSafeArg(value, `${arg} (valor)`)
+          index += 1
+        }
+        continue
+      }
+      if (arg === '--cursor') {
+        const value = args[index + 1]
+        if (value !== undefined) {
+          if (!SAFE_CURSOR_ARG.test(value)) {
+            throw new Error('argumento inválido para --cursor (valor): caracteres não permitidos')
+          }
           index += 1
         }
         continue
@@ -1243,7 +1281,7 @@ export class OrcaCliBridge {
     }
     const lastLog = this.logTimes.get(summary)
     if (lastLog === undefined || now - lastLog >= LOG_THROTTLE_MS) {
-      this.logTimes.set(summary, now)
+      setBoundedState(this.logTimes, summary, now)
       this.logger?.(summary)
     }
   }
@@ -1433,7 +1471,7 @@ export class OrcaCliBridge {
       const value = await pending
       if (this.generation === generation && this.epochOf(key) === epoch) {
         if (!(freshCacheHit && existing)) {
-          this.lastValid.set(key, { value, storedAt: this.now(), ttlMs })
+          setBoundedState(this.lastValid, key, { value, storedAt: this.now(), ttlMs })
         }
         this.degraded.delete(key)
         this.expiredSources.delete(key)
@@ -1978,7 +2016,9 @@ export class OrcaCliBridge {
         'worker-list',
         '--limit',
         String(WORKER_LIST_PAGE_SIZE),
-        ...(this.remoteEnabled() ? ['--include-remote'] : []),
+        // `--include-remote` só faz sentido no escopo remoto; na consulta `local` com o
+        // escopo `remote` ativo separadamente ele duplicaria/poluiria os workers locais.
+        ...(scope === 'remote' ? ['--include-remote'] : []),
         ...(cursor ? ['--cursor', cursor] : [])
       ]
       const cacheKey =
@@ -2065,10 +2105,13 @@ export class OrcaCliBridge {
       this.workerListWarningText = null
     }
     if (this.generation !== generation) return workers
+    const remoteScopeActive = this.scopes().includes('remote')
     for (const worker of workers) {
       const fromLocal = byScope.local?.get(worker.dispatchId)
       const fromRemote = byScope.remote?.get(worker.dispatchId)
-      const scope: CliScope =
+      const rawHost = (worker.host ?? '').trim().toLowerCase()
+      const hostLooksRemote = rawHost !== '' && rawHost !== 'local'
+      let scope: CliScope =
         fromLocal === worker
           ? 'local'
           : fromRemote === worker
@@ -2076,7 +2119,11 @@ export class OrcaCliBridge {
             : fromLocal
               ? 'local'
               : 'remote'
-      this.workerScope.set(worker.dispatchId, scope)
+      // `raw.host` explícito diferente de vazio/`local` confirma runtime remoto mesmo
+      // quando o worker veio da consulta local; `host: local` + `coordinatedFrom` locais
+      // (ou origem local sem host remoto) continuam como `local`.
+      if (remoteScopeActive && hostLooksRemote) scope = 'remote'
+      setBoundedState(this.workerScope, worker.dispatchId, scope)
     }
     return workers
   }
@@ -2134,7 +2181,7 @@ export class OrcaCliBridge {
             : fromRemote
               ? 'remote'
               : 'local'
-      this.worktreeScope.set(tree.worktreeId, scope)
+      setBoundedState(this.worktreeScope, tree.worktreeId, scope)
     }
     return worktrees
   }

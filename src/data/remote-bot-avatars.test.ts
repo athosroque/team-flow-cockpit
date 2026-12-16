@@ -483,6 +483,105 @@ test('falha/timeout do SSH preserva último cache válido ou devolve [] sem lan�
   assert.deepEqual(never, [])
 })
 
+test('onError opcional reporta falha de SSH (metadados/avatares) preservando fallback de cache', async () => {
+  clearRemoteBotAvatarCache()
+  const target = 'env-diagnostico'
+  const png = samplePng(3)
+  const expected = pngToDataUrl(png, 64)
+  let metadata = [
+    metadataEntry({
+      folder: 'build-bot',
+      id: PROD_ID,
+      name: 'Build Bot',
+      avatarRevision: 1,
+      mtimeMs: 100,
+      size: 10
+    })
+  ]
+  let failMetadata = false
+  let failAvatars = false
+  const { exec } = createMock((call) => {
+    const requested = requestedAvatarFolders(call.args)
+    if (!requested) {
+      if (failMetadata) {
+        return { error: Object.assign(new Error('ssh metadata down'), { code: 'EIO' }) }
+      }
+      return { stdout: JSON.stringify(metadata) }
+    }
+    if (failAvatars) {
+      return { error: Object.assign(new Error('ssh avatars down'), { code: 'EIO' }) }
+    }
+    return {
+      stdout: JSON.stringify(
+        requested.map((folder) => ({ folder, data: png.toString('base64') }))
+      )
+    }
+  })
+  const events: Array<{ target: string; stage: string; message: string }> = []
+  const options = {
+    execFile: exec,
+    platform: 'linux' as const,
+    now: () => 5_000,
+    onError: (info: { target: string; stage: string; message: string }) => events.push(info)
+  }
+
+  const first = await loadRemoteBotRecords(target, options)
+  assert.equal(first[0]?.avatar.src, expected)
+  assert.equal(events.length, 0, 'sucesso não chama diagnóstico')
+
+  failMetadata = true
+  const cached = await loadRemoteBotRecords(target, { ...options, force: true })
+  assert.equal(cached[0]?.avatar.src, expected)
+  assert.equal(events.length, 1)
+  assert.equal(events[0].target, target)
+  assert.equal(events[0].stage, 'metadata')
+  assert.match(events[0].message, /ssh metadata down/)
+
+  failMetadata = false
+  failAvatars = true
+  metadata = [
+    metadataEntry({
+      folder: 'build-bot',
+      id: PROD_ID,
+      name: 'Build Bot Novo',
+      avatarRevision: 2,
+      mtimeMs: 200,
+      size: 20
+    })
+  ]
+  const degradedAvatars = await loadRemoteBotRecords(target, { ...options, force: true })
+  assert.equal(degradedAvatars[0]?.name, 'Build Bot Novo')
+  assert.equal(degradedAvatars[0]?.avatar.src, expected)
+  assert.equal(events.length, 2)
+  assert.equal(events[1].stage, 'avatars')
+  assert.match(events[1].message, /ssh avatars down/)
+
+  // Callback que lança não pode derrubar o fallback de cache.
+  failMetadata = true
+  const throwingStages: string[] = []
+  const stillSafe = await loadRemoteBotRecords(target, {
+    ...options,
+    force: true,
+    onError: (info: { stage: string }) => {
+      throwingStages.push(info.stage)
+      throw new Error('callback explodiu')
+    }
+  })
+  assert.equal(stillSafe[0]?.name, 'Build Bot Novo')
+  assert.equal(stillSafe[0]?.avatar.src, expected)
+  assert.deepEqual(throwingStages, ['metadata'])
+
+  const neverEvents: Array<{ stage: string }> = []
+  const never = await loadRemoteBotRecords('env-nunca-diagnostico', {
+    execFile: exec,
+    platform: 'linux',
+    now: () => 5_000,
+    onError: (info: { stage: string }) => neverEvents.push(info)
+  })
+  assert.deepEqual(never, [])
+  assert.deepEqual(neverEvents, [{ stage: 'metadata', target: 'env-nunca-diagnostico', message: 'ssh metadata down' }])
+})
+
 test('win32 usa ssh.exe explícito e alvo local/vazio não spawna SSH', async () => {
   clearRemoteBotAvatarCache()
   assert.equal(REMOTE_CACHE_TTL_MS, 120_000)

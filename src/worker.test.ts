@@ -6,13 +6,24 @@ import { buildSnapshot } from './data/graph-builder'
 import { createBridge } from './data/orca-cli-bridge'
 import { snapshotStructuralSignature } from './data/view-helpers'
 import {
+  deactivate,
+  degradationWarningLines,
   gather,
+  getWorkerLifecycleState,
   normalizeLocalWorktree,
+  publishSnapshot,
   resolveEffectiveTargetEnvironment,
   signatureOf,
+  workingBotNames,
   type Settings
 } from './worker'
-import type { BotFsRecord } from './types'
+import type {
+  BotFsRecord,
+  BotNode,
+  SnapshotDegradation,
+  TaskFlowItem,
+  TelemetrySnapshot
+} from './types'
 
 test('normalizeLocalWorktree(win32): caminho POSIX em /home/ ou /root/ classifica como SSH sem hostId local', () => {
   const homeTree = normalizeLocalWorktree(
@@ -297,4 +308,436 @@ test('gather: fallback local preserva bots do disco e consulta itens/chats sem -
     assert.ok(args.includes('--environment'))
     assert.equal(args[args.indexOf('--environment') + 1], 'remote-host-a')
   }
+})
+
+// --- Bloco A: assinatura estável, waiting, heurística SSH, Needs you e avatares ----------
+
+const NOW = 1_800_000_000_000
+
+function fakeWorkerOrca(options: { notifyOnNeedsYou?: boolean } = {}): {
+  orca: OrcaWorkerApi
+  posts: TelemetrySnapshot[]
+  notifications: Array<{ title?: string; body?: string }>
+  logs: string[]
+} {
+  const posts: TelemetrySnapshot[] = []
+  const notifications: Array<{ title?: string; body?: string }> = []
+  const logs: string[] = []
+  const orca = {
+    log: (line: string) => {
+      logs.push(line)
+    },
+    panels: {
+      post: (event: string, payload: TelemetrySnapshot) => {
+        if (event === 'snapshot') posts.push(payload)
+      },
+      handle: () => ({ dispose: () => undefined })
+    },
+    host: {
+      call: async (method: string, payload: Record<string, unknown>) => {
+        if (method === 'notifications.show') notifications.push(payload)
+        return undefined
+      }
+    },
+    settings: { get: async () => ({ notifyOnNeedsYou: options.notifyOnNeedsYou !== false }) },
+    commands: { register: () => ({ dispose: () => undefined }) },
+    events: { on: () => ({ dispose: () => undefined }) }
+  } as unknown as OrcaWorkerApi
+  return { orca, posts, notifications, logs }
+}
+
+function degradedSnapshot(ageMs: number, extra: Partial<TelemetrySnapshot> = {}): TelemetrySnapshot {
+  const degradation: SnapshotDegradation = {
+    degraded: true,
+    sources: [
+      {
+        key: 'items:local:Bot Alfa',
+        state: 'degraded',
+        ageMs,
+        maxAgeMs: 120_000,
+        ttlMs: 60_000
+      },
+      {
+        key: 'worktree-ps:local',
+        state: 'expired',
+        ageMs,
+        maxAgeMs: 10_000,
+        ttlMs: 5_000
+      }
+    ]
+  }
+  return {
+    generatedAtMs: NOW + ageMs,
+    revision: 0,
+    bots: [],
+    sessionBots: {},
+    items: [],
+    edges: [],
+    summary: {
+      needsYou: 0,
+      inProgress: 0,
+      waiting: 0,
+      activeWorkersLocal: 0,
+      activeWorkersSsh: 0
+    },
+    warnings: degradationWarningLines(degradation),
+    degradation,
+    ...extra
+  }
+}
+
+test('A1: signatureOf ignora ageMs e (Ns) de degradação sem mutar o texto dos warnings', () => {
+  const earlier = degradedSnapshot(65_000)
+  const later = degradedSnapshot(95_000)
+  assert.equal(signatureOf(earlier), signatureOf(later))
+  assert.ok(earlier.warnings.some((line) => line.includes('65s')))
+  assert.ok(earlier.warnings.some((line) => line.includes('65s > 10s')))
+  assert.ok(later.warnings.some((line) => line.includes('95s')))
+
+  const changedSource = degradedSnapshot(65_000, {
+    degradation: {
+      degraded: true,
+      sources: [
+        {
+          key: 'items:local:Outro Bot',
+          state: 'degraded',
+          ageMs: 65_000,
+          maxAgeMs: 120_000,
+          ttlMs: 60_000
+        }
+      ]
+    }
+  })
+  assert.notEqual(signatureOf(earlier), signatureOf(changedSource))
+
+  const changedState = degradedSnapshot(65_000, {
+    degradation: {
+      degraded: true,
+      sources: [
+        {
+          key: 'items:local:Bot Alfa',
+          state: 'expired',
+          ageMs: 65_000,
+          maxAgeMs: 120_000,
+          ttlMs: 60_000
+        }
+      ]
+    }
+  })
+  assert.notEqual(signatureOf(earlier), signatureOf(changedState))
+})
+
+test('A1: publishSnapshot não reenvia só pela idade e preserva o texto informativo enviado', async () => {
+  deactivate()
+  const { orca, posts } = fakeWorkerOrca({ notifyOnNeedsYou: false })
+  await publishSnapshot(orca, degradedSnapshot(65_000))
+  assert.equal(posts.length, 1)
+  assert.ok(posts[0].warnings.some((line) => line.includes('65s')))
+
+  await publishSnapshot(orca, degradedSnapshot(95_000))
+  assert.equal(posts.length, 1, 'mudança só de idade não pode causar wipe de DOM')
+
+  await publishSnapshot(orca, degradedSnapshot(95_000, { diagnostics: 'mudança real' }))
+  assert.equal(posts.length, 2)
+  assert.ok(posts[1].warnings.some((line) => line.includes('95s')))
+  assert.ok(posts[1].warnings.some((line) => line.includes('95s > 10s')))
+  deactivate()
+})
+
+test('A2: workingBotNames inclui sessão com agente em waiting', () => {
+  const waiting = workingBotNames([
+    {
+      worktreeId: 'wt-wait',
+      bot: 'Wait Bot',
+      status: 'working',
+      agents: [{ state: 'waiting', agentType: 'opencode' }]
+    }
+  ])
+  assert.equal(waiting.has('wait bot'), true)
+
+  const done = workingBotNames([
+    {
+      worktreeId: 'wt-done',
+      bot: 'Done Bot',
+      status: 'inactive',
+      agents: [{ state: 'done', agentType: 'opencode' }]
+    }
+  ])
+  assert.equal(done.size, 0)
+})
+
+test('A3: normalizeLocalWorktree(win32) não marca WSL local nem hostId local sem indicador remoto como SSH', () => {
+  const wslTree = normalizeLocalWorktree(
+    {
+      worktreeId: 'wt-wsl',
+      bot: 'WSL Bot',
+      path: '\\\\wsl$\\Ubuntu\\home\\user\\projeto',
+      hostId: 'local'
+    },
+    'win32',
+    'runtime:remote-123',
+    'paired-env'
+  )
+  assert.equal(wslTree.hostLabel, 'Local')
+  assert.equal(wslTree.hostId, 'local')
+  assert.equal(wslTree.hostDetail, undefined)
+
+  const mntTree = normalizeLocalWorktree(
+    {
+      worktreeId: 'wt-mnt',
+      bot: 'Mnt Bot',
+      path: '/mnt/c/Users/user/projeto'
+    },
+    'win32',
+    'runtime:remote-123',
+    'paired-env'
+  )
+  assert.equal(mntTree.hostLabel, 'Local')
+  assert.equal(mntTree.hostId, 'local')
+  assert.equal(mntTree.hostDetail, undefined)
+
+  const explicitLocalPosix = normalizeLocalWorktree(
+    {
+      worktreeId: 'wt-local-posix',
+      bot: 'Local Posix',
+      path: '/home/user/projeto',
+      hostId: 'local'
+    },
+    'win32',
+    'local',
+    'paired-env'
+  )
+  assert.equal(explicitLocalPosix.hostLabel, 'Local')
+  assert.equal(explicitLocalPosix.hostId, 'local')
+  assert.equal(explicitLocalPosix.hostDetail, undefined, 'não herda remoteHostDetail sem indicador real')
+
+  const remotePosix = normalizeLocalWorktree(
+    {
+      worktreeId: 'wt-remote-posix',
+      bot: 'Remote Posix',
+      path: '/home/user/projeto'
+    },
+    'win32',
+    'runtime:remote-123',
+    'paired-env'
+  )
+  assert.equal(remotePosix.hostLabel, 'SSH')
+  assert.equal(remotePosix.hostId, 'runtime:remote-123')
+  assert.equal(remotePosix.hostDetail, 'paired-env')
+
+  const indicatorTree = normalizeLocalWorktree(
+    {
+      worktreeId: 'wt-indicador',
+      bot: 'Indicador',
+      path: '/home/user/projeto',
+      hostId: 'local',
+      hostDetail: 'runtime:abc'
+    },
+    'win32'
+  )
+  assert.equal(indicatorTree.hostLabel, 'SSH')
+  assert.equal(indicatorTree.hostDetail, 'runtime:abc')
+})
+
+function localBotNode(): BotNode {
+  return {
+    id: 'bot-local',
+    folder: 'bot-local',
+    name: 'Bot Local',
+    roleLabel: 'Bot do time',
+    agent: 'opencode',
+    modelLabel: 'OpenCode Go',
+    avatar: { kind: 'fallback', src: null },
+    accentHex: '#475569',
+    liveState: 'idle',
+    activeChatsCount: 0,
+    activeWorkers: [],
+    openItemsCount: 0,
+    needsYouCount: 0,
+    hostId: 'local',
+    hostKind: 'local'
+  }
+}
+
+function needsYouItem(number: number, title: string): TaskFlowItem {
+  return {
+    number,
+    title,
+    ownerBotId: 'bot-local',
+    ownerBotName: 'Bot Local',
+    currentStage: 'autor',
+    nextStepLabel: 'Aguardando',
+    status: 'needs-you',
+    progressPct: 40,
+    linkedDispatches: [],
+    updatedAtMs: NOW
+  }
+}
+
+function needsYouSnapshot(
+  items: TaskFlowItem[],
+  degradation?: SnapshotDegradation,
+  bots: BotNode[] = [localBotNode()]
+): TelemetrySnapshot {
+  return {
+    generatedAtMs: NOW,
+    revision: 0,
+    bots,
+    sessionBots: {},
+    items,
+    edges: [],
+    summary: {
+      needsYou: items.length,
+      inProgress: 0,
+      waiting: 0,
+      activeWorkersLocal: 0,
+      activeWorkersSsh: 0
+    },
+    warnings: [],
+    ...(degradation ? { degradation } : {})
+  }
+}
+
+test('A4: fonte items:* expirada retém previousNeedsYou e evita notificação duplicada ao recuperar', async () => {
+  deactivate()
+  const { orca, notifications } = fakeWorkerOrca({ notifyOnNeedsYou: true })
+  await publishSnapshot(orca, needsYouSnapshot([needsYouItem(70, 'Decisão antiga')]))
+  assert.equal(notifications.length, 0, 'primeiro snapshot semeia a linha de base')
+
+  const expired: SnapshotDegradation = {
+    degraded: true,
+    sources: [
+      {
+        key: 'items:local:Bot Local',
+        state: 'expired',
+        ageMs: 130_000,
+        maxAgeMs: 120_000,
+        ttlMs: 60_000
+      }
+    ]
+  }
+  await publishSnapshot(orca, needsYouSnapshot([], expired))
+  assert.ok(
+    (getWorkerLifecycleState().previousNeedsYou ?? []).some((key) => key.endsWith(':70')),
+    'chave antiga do bot afetado deve ser retida durante a expiração'
+  )
+
+  await publishSnapshot(orca, needsYouSnapshot([needsYouItem(70, 'Decisão antiga')]))
+  assert.equal(notifications.length, 0, 'item antigo não pode notificar de novo ao recuperar')
+
+  await publishSnapshot(
+    orca,
+    needsYouSnapshot([needsYouItem(70, 'Decisão antiga'), needsYouItem(71, 'Decisão nova')])
+  )
+  assert.equal(notifications.length, 1)
+  assert.equal(notifications[0].title, 'Pendência humana: #71')
+  deactivate()
+})
+
+test('A4: degradação de items de outro bot não retém chaves de bot não afetado', async () => {
+  deactivate()
+  const { orca, notifications } = fakeWorkerOrca({ notifyOnNeedsYou: true })
+  const outroBot: BotNode = {
+    ...localBotNode(),
+    id: 'bot-outro',
+    folder: 'bot-outro',
+    name: 'Outro Bot'
+  }
+  const bots = [localBotNode(), outroBot]
+  await publishSnapshot(orca, needsYouSnapshot([needsYouItem(70, 'Decisão antiga')], undefined, bots))
+  const otherDegraded: SnapshotDegradation = {
+    degraded: true,
+    sources: [
+      {
+        key: 'items:local:Outro Bot',
+        state: 'degraded',
+        ageMs: 65_000,
+        maxAgeMs: 120_000,
+        ttlMs: 60_000
+      }
+    ]
+  }
+  await publishSnapshot(orca, needsYouSnapshot([], otherDegraded, bots))
+  // Bot Local não estava degradado: a chave antiga sai e o reaparecimento é tratado como novo.
+  await publishSnapshot(orca, needsYouSnapshot([needsYouItem(70, 'Decisão antiga')], undefined, bots))
+  assert.equal(notifications.length, 1)
+  deactivate()
+})
+
+test('A7: gather conecta onError de avatares SSH ao orca.log com throttle por alvo/etapa', async () => {
+  deactivate()
+  const { orca, logs } = fakeWorkerOrca()
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    if (args[0] === 'bot' && args[1] === 'list') {
+      cb(null, JSON.stringify({ ok: true, result: { bots: [] } }), '')
+      return
+    }
+    if (args.includes('worker-list')) {
+      cb(null, JSON.stringify({ ok: true, result: { workers: [] } }), '')
+      return
+    }
+    if (args.includes('worktree') && args.includes('ps')) {
+      cb(null, JSON.stringify({ ok: true, result: { worktrees: [] } }), '')
+      return
+    }
+    cb(null, JSON.stringify({ ok: true, result: {} }), '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: 'remote-host-a',
+    includeLocalBots: false
+  })
+  const settings: Settings = {
+    refreshIntervalSeconds: 15,
+    notifyOnNeedsYou: false,
+    showDoneHours: 24,
+    targetEnvironment: 'remote-host-a',
+    includeLocalBots: false,
+    remoteLabel: '',
+    ownerName: '',
+    localConfigPath: ''
+  }
+  let loaderCalls = 0
+  const deps = {
+    bridge,
+    loadBotRecords: async () => [] as BotFsRecord[],
+    loadRemoteBotRecords: async (
+      _target: string,
+      options: { force: boolean; onError?: (info: { target: string; stage: 'metadata' | 'avatars'; message: string }) => void }
+    ) => {
+      loaderCalls += 1
+      assert.equal(typeof options.onError, 'function')
+      options.onError?.({
+        target: 'remote-host-a',
+        stage: 'metadata',
+        message: 'ssh timeout 1'
+      })
+      options.onError?.({
+        target: 'remote-host-a',
+        stage: 'metadata',
+        message: 'ssh timeout 2'
+      })
+      options.onError?.({
+        target: 'remote-host-a',
+        stage: 'avatars',
+        message: 'ssh png fail'
+      })
+      return [] as BotFsRecord[]
+    },
+    loadLocalOverlay: async () => ({}),
+    readOpencodeGlobalModel: async () => null
+  }
+
+  await gather(orca, settings, true, deps)
+  assert.equal(loaderCalls, 1)
+  assert.equal(logs.length, 2, 'uma linha por alvo/etapa; repetição imediata é suprimida')
+  assert.match(logs[0], /Avatares remotos \(remote-host-a · metadados\): ssh timeout 1/)
+  assert.match(logs[1], /Avatares remotos \(remote-host-a · avatares\): ssh png fail/)
+
+  await gather(orca, settings, true, deps)
+  assert.equal(loaderCalls, 2)
+  assert.equal(logs.length, 2, 'throttle impede spam entre ciclos no mesmo minuto')
+  deactivate()
 })
