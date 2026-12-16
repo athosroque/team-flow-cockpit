@@ -4,6 +4,8 @@
 import { deflateSync, inflateSync } from 'node:zlib'
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+const MAX_PNG_DIMENSION = 4096
+const MAX_PNG_PIXELS = MAX_PNG_DIMENSION * MAX_PNG_DIMENSION
 
 export interface DecodedImage {
   width: number
@@ -47,11 +49,14 @@ export function decodePng(buffer: Buffer | Uint8Array): DecodedImage {
     throw new Error('not a PNG file')
   }
   let offset = 8
+  let hasIhdr = false
   let width = 0
   let height = 0
   let bitDepth = 0
   let colorType = 0
   let interlace = 0
+  let palette: Buffer | null = null
+  let transparency: Buffer | null = null
   const idat: Buffer[] = []
 
   while (offset + 8 <= buf.length) {
@@ -62,11 +67,17 @@ export function decodePng(buffer: Buffer | Uint8Array): DecodedImage {
     if (dataEnd + 4 > buf.length) break
     const chunk = buf.subarray(dataStart, dataEnd)
     if (type === 'IHDR') {
+      if (chunk.length < 13) throw new Error('PNG has invalid IHDR')
+      hasIhdr = true
       width = chunk.readUInt32BE(0)
       height = chunk.readUInt32BE(4)
       bitDepth = chunk[8]
       colorType = chunk[9]
       interlace = chunk[12]
+    } else if (type === 'PLTE') {
+      palette = Buffer.from(chunk)
+    } else if (type === 'tRNS') {
+      transparency = Buffer.from(chunk)
     } else if (type === 'IDAT') {
       idat.push(Buffer.from(chunk))
     } else if (type === 'IEND') {
@@ -75,13 +86,40 @@ export function decodePng(buffer: Buffer | Uint8Array): DecodedImage {
     offset = dataEnd + 4
   }
 
-  if (!width || !height) throw new Error('PNG has no IHDR')
+  if (!hasIhdr) throw new Error('PNG has no IHDR')
+  if (width <= 0 || height <= 0) throw new Error('PNG has invalid dimensions')
+  if (
+    width > MAX_PNG_DIMENSION ||
+    height > MAX_PNG_DIMENSION ||
+    width * height > MAX_PNG_PIXELS
+  ) {
+    throw new Error(`PNG dimensions exceed safe limit: ${width}x${height}`)
+  }
   if (interlace !== 0) throw new Error('interlaced PNG is not supported')
   if (bitDepth !== 8 && bitDepth !== 16) throw new Error(`unsupported bit depth ${bitDepth}`)
+  if (colorType === 3 && bitDepth !== 8) {
+    throw new Error(`indexed PNG with bit depth ${bitDepth} is not supported`)
+  }
 
   const bytesPerPixel =
-    colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 4 ? 2 : colorType === 0 ? 1 : 0
+    colorType === 6
+      ? 4
+      : colorType === 2
+        ? 3
+        : colorType === 4
+          ? 2
+          : colorType === 0 || colorType === 3
+            ? 1
+            : 0
   if (bytesPerPixel === 0) throw new Error(`unsupported color type ${colorType}`)
+
+  let paletteEntries = 0
+  if (colorType === 3) {
+    if (!palette || palette.length < 3 || palette.length % 3 !== 0) {
+      throw new Error('indexed PNG is missing a valid PLTE chunk')
+    }
+    paletteEntries = palette.length / 3
+  }
 
   const raw = inflateSync(Buffer.concat(idat))
   const bytesPerSample = bitDepth === 16 ? 2 : 1
@@ -149,6 +187,15 @@ export function decodePng(buffer: Buffer | Uint8Array): DecodedImage {
         out[dst + 1] = g
         out[dst + 2] = g
         out[dst + 3] = sample(1)
+      } else if (colorType === 3) {
+        const index = sample(0)
+        if (!palette || index >= paletteEntries) {
+          throw new Error(`PNG palette index out of range: ${index}`)
+        }
+        out[dst] = palette[index * 3]
+        out[dst + 1] = palette[index * 3 + 1]
+        out[dst + 2] = palette[index * 3 + 2]
+        out[dst + 3] = transparency && index < transparency.length ? transparency[index] : 255
       } else {
         const g = sample(0)
         out[dst] = g
