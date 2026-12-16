@@ -615,6 +615,8 @@ export interface LocalOverlay {
   /** Valores já reduzidos a `data:image/png;base64,...` pelo carregador do overlay. */
   botAvatars?: Record<string, string>
   remoteLabel?: string
+  /** Ambiente remoto pareado usado quando o setting `targetEnvironment` está vazio. */
+  targetEnvironment?: string
   ownerName?: string
 }
 

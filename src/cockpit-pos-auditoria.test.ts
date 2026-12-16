@@ -420,6 +420,7 @@ test('P0-1: fixture realista de 11 bots com avatar PNG base64 + 21 sessões cabe
     assert.equal(getWorkerLifecycleState().pendingWarnings.length, 0)
     assert.equal(Object.keys(published.sessionBots).length, 21)
     assert.equal(JSON.stringify(published.sessionBots).includes('data:image'), false)
+    assert.equal(JSON.stringify(published).includes('No bot named'), false)
     for (const bot of published.bots) {
       for (const worker of bot.activeWorkers) {
         assert.equal(Object.prototype.hasOwnProperty.call(worker, 'parentBotAvatar'), false)
@@ -467,6 +468,18 @@ test('P0-1: agent mail e painel resolvem avatar pelo snapshot.bots sem avatar em
 })
 
 // --- P0-2: bots remotos/servidor e diagnostics por fonte --------------------------------
+
+test('targetEnvironment do overlay é resolvido no gather e em action:diagnostics-memory', () => {
+  const workerSource = readSource('worker.ts')
+  assert.ok(
+    (workerSource.match(/resolveEffectiveTargetEnvironment\(/g) ?? []).length >= 3,
+    'helper deve ser definido e usado no gather e em action:diagnostics-memory'
+  )
+  assert.ok(workerSource.includes('bridge.configure(effectiveTargetEnvironment, settings.includeLocalBots)'))
+  assert.ok(workerSource.includes('loadRemoteBotRecords(effectiveTargetEnvironment, { force })'))
+  assert.ok(workerSource.includes('environmentDetail(effectiveTargetEnvironment)'))
+  assert.ok(workerSource.includes('const configuredTarget = effectiveTargetEnvironment.trim()'))
+})
 
 test('P0-2: modo local-only ignora bot de servidor e nunca consulta sem --environment', async () => {
   const calls: string[][] = []

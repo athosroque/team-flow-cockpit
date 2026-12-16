@@ -92,6 +92,7 @@ export async function parseLocalOverlay(
   const stageLabels = stringMapOf(source.stageLabels)
   const botAvatars = await resolveBotAvatars(stringMapOf(source.botAvatars), options)
   const remoteLabel = textOf(source.remoteLabel)
+  const targetEnvironment = textOf(source.targetEnvironment)
   const ownerName = textOf(source.ownerName)
   return {
     ...(botRoles ? { botRoles } : {}),
@@ -100,6 +101,7 @@ export async function parseLocalOverlay(
     ...(stageLabels ? { stageLabels } : {}),
     ...(botAvatars ? { botAvatars } : {}),
     ...(remoteLabel ? { remoteLabel } : {}),
+    ...(targetEnvironment ? { targetEnvironment } : {}),
     ...(ownerName ? { ownerName } : {})
   }
 }

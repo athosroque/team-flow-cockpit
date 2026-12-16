@@ -723,6 +723,19 @@ test('Opção 2: bloco Pedido resolve ORCA_SESSION_ID pelo sessionBots do snapsh
   assert.ok(mailSource.includes('Agente Orca'))
 })
 
+test('ORCA:ITEMS no bloco Pedido mostra o operador, badge Item e inicial no fallback', () => {
+  const helper = frame.slice(frame.indexOf('function agentMailSenderBot'), frame.indexOf('function workerThread'))
+  assert.ok(helper.includes("snapshot?.ownerName?.trim() || 'Você'"))
+  assert.ok(helper.includes("mail.senderKind === 'owner-item'"))
+  assert.ok(helper.includes('Item #${mail.itemNumber}'))
+  assert.ok(helper.includes("'Item'"))
+  assert.ok(helper.includes('Notificação de item do dono'))
+  assert.ok(helper.includes('pedido-mail-avatar-fallback'))
+  assert.ok(helper.includes('initials(ownerLabel)'))
+  assert.ok(helper.includes('pedido-mail-type'))
+  assert.ok(helper.includes('pedido-mail-subject'))
+})
+
 test('Drawer Proposta 1: Próximo passo em linha de fluxo e Pronto quando completo com critérios', () => {
   const renderBlock = frame.slice(frame.indexOf('function renderDrawer'), frame.indexOf('function closeDrawer'))
   assert.ok(renderBlock.includes("const nextStepText = formatUtcTimesToBrasilia(item.nextStepLabel, item.updatedAtMs)"))

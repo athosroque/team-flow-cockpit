@@ -1,13 +1,19 @@
 import type { AvatarSource } from '../types'
 import { extractOrcaSessionId, normalizeOrcaSessionId } from './orca-session'
 
+export type AgentMailSenderKind = 'owner-item' | 'bot' | 'session' | 'unknown'
+
 export interface ParsedAgentMail {
   senderName: string
+  /** `owner-item` para notificações `ORCA:ITEMS`; `bot`/`session`/`unknown` para os demais. */
+  senderKind: AgentMailSenderKind
   /** Id do bot remetente (`bot:<uuid>`) quando o cabeçalho intra-host traz o vínculo. */
   senderBotId?: string
   /** SessionId do Orca (UUID lowercase sem prefixo) quando o remetente é `ORCA_SESSION_ID:<uuid>`. */
   senderSessionId?: string
   mailType: string
+  /** Número do item citado em notificações `ORCA:ITEMS` (`item 43`). */
+  itemNumber?: number
   subject: string
   fullPrompt: string
 }
@@ -39,6 +45,7 @@ export interface AgentMailSenderTarget {
 const MAIL_TYPE_RE = /^[a-z][a-z0-9_-]*$/i
 const INTERNAL_SENDER_GROUP_RE = /^(?:bot|orca_session_id)\s*:/i
 const SENDER_BOT_ID_GROUP_RE = /^bot\s*:\s*([0-9a-z][0-9a-z-]{7,})$/i
+const ORCA_ITEMS_SENDER_RE = /^orca:items(?::|$)/i
 const SENDER_FALLBACK_NAME = 'Agente Orca'
 const HAS_LETTER_OR_DIGIT_RE = /[\p{L}\p{N}]/u
 
@@ -110,6 +117,48 @@ function findSenderBotId(groups: readonly HeaderParenGroup[]): string | undefine
     if (match) return match[1]
   }
   return undefined
+}
+
+function isOrcaItemsSender(senderName: string): boolean {
+  return ORCA_ITEMS_SENDER_RE.test(senderName.trim())
+}
+
+function classifySenderKind(
+  senderName: string,
+  senderBotId: string | undefined,
+  senderSessionId: string | undefined,
+  isOwnerItem: boolean
+): AgentMailSenderKind {
+  if (isOwnerItem) return 'owner-item'
+  if (senderBotId) return 'bot'
+  if (senderSessionId) return 'session'
+  if (senderName && senderName !== SENDER_FALLBACK_NAME) return 'bot'
+  return 'unknown'
+}
+
+function extractItemNumber(value: string): number | undefined {
+  const itemMatch = /\bitem\s+#?(\d+)\b/i.exec(value)
+  if (itemMatch) return Number(itemMatch[1])
+  const hashMatch = /#(\d+)\b/.exec(value)
+  return hashMatch ? Number(hashMatch[1]) : undefined
+}
+
+function extractOwnerComment(text: string): string {
+  for (const match of text.matchAll(/<<<\s*([\s\S]*?)\s*>>>/g)) {
+    const comment = collapse(match[1])
+    if (comment) return comment
+  }
+  return ''
+}
+
+function translateOwnerItemSubject(value: string, itemNumber?: number): string {
+  const clean = collapse(value)
+  if (!clean) return ''
+  const suffix = itemNumber != null ? ` #${itemNumber}` : ''
+  if (/\bcommented\b/i.test(clean)) return `Comentário no item${suffix}`
+  if (/\bcreated\b/i.test(clean)) return `Novo item${suffix}`
+  if (/\bupdated\b/i.test(clean)) return `Atualização no item${suffix}`
+  return ''
 }
 
 function resolveSenderName(before: string, section: string): string {
@@ -222,11 +271,32 @@ function parseFromAt(text: string, fromStart: number, afterFromStart: number): P
   }
   if (!subject) subject = nextUsefulLine(restLines)
 
+  const isOwnerItem = isOrcaItemsSender(senderInfo.senderName)
+  const itemNumber = isOwnerItem ? extractItemNumber(text) : undefined
+  if (isOwnerItem) {
+    const ownerComment = extractOwnerComment(text)
+    if (ownerComment) {
+      subject = itemNumber != null ? `#${itemNumber}: ${ownerComment}` : ownerComment
+    } else {
+      const translated =
+        translateOwnerItemSubject(subject, itemNumber) ||
+        translateOwnerItemSubject(senderInfo.afterType, itemNumber)
+      if (translated) subject = translated
+    }
+  }
+
   return {
     senderName: senderInfo.senderName,
+    senderKind: classifySenderKind(
+      senderInfo.senderName,
+      senderInfo.senderBotId,
+      senderInfo.senderSessionId,
+      isOwnerItem
+    ),
     senderBotId: senderInfo.senderBotId,
     senderSessionId: senderInfo.senderSessionId,
-    mailType: senderInfo.mailType,
+    mailType: isOwnerItem ? 'item' : senderInfo.mailType,
+    ...(itemNumber != null ? { itemNumber } : {}),
     subject,
     fullPrompt: text
   }

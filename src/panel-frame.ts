@@ -1003,6 +1003,7 @@ function workerHostDiffers(worker: WorkerExecution, bot: BotNode): boolean {
 function agentMailSenderBot(
   mail: ParsedAgentMail
 ): Pick<BotNode, 'name' | 'avatar' | 'accentHex'> | undefined {
+  if (mail.senderKind === 'owner-item') return undefined
   const sessionTarget = resolveAgentMailSenderSession(
     mail.senderSessionId,
     snapshot?.sessionBots,
@@ -1018,20 +1019,38 @@ function agentMailSenderBot(
   return findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId, mail.senderSessionId, snapshot?.sessionBots)
 }
 
+function agentMailOwnerName(): string {
+  return snapshot?.ownerName?.trim() || 'Você'
+}
+
 function agentMailSenderName(mail: ParsedAgentMail): string {
+  if (mail.senderKind === 'owner-item') return agentMailOwnerName()
   const botName = agentMailSenderBot(mail)?.name?.trim()
   return botName || mail.senderName
 }
 
 function agentMailAvatarHtml(mail: ParsedAgentMail): string {
+  if (mail.senderKind === 'owner-item') {
+    const ownerLabel = agentMailOwnerName()
+    return `<span class="pedido-mail-avatar-fallback" aria-hidden="true">${esc(initials(ownerLabel).slice(0, 1))}</span>`
+  }
   const senderBot = agentMailSenderBot(mail)
   if (senderBot) return avatarHtml(senderBot.avatar, senderBot.accentHex, senderBot.name, 'xs')
   return `<span class="pedido-mail-avatar-fallback" aria-hidden="true">${esc(initials(mail.senderName))}</span>`
 }
 
 function agentMailPedidoHtml(mail: ParsedAgentMail, fullPrompt: string): string {
-  const typeChip = mail.mailType
-    ? `<span class="pedido-mail-type" title="${esc(`Tipo de mensagem: ${mail.mailType}`)}">${esc(mail.mailType)}</span>`
+  const ownerItem = mail.senderKind === 'owner-item'
+  const typeLabel = ownerItem
+    ? mail.itemNumber != null
+      ? `Item #${mail.itemNumber}`
+      : 'Item'
+    : mail.mailType
+  const typeTitle = ownerItem
+    ? `Notificação de item do dono${mail.itemNumber != null ? ` #${mail.itemNumber}` : ''}`
+    : `Tipo de mensagem: ${mail.mailType}`
+  const typeChip = typeLabel
+    ? `<span class="pedido-mail-type" title="${esc(typeTitle)}">${esc(typeLabel)}</span>`
     : ''
   const senderName = agentMailSenderName(mail)
   const subject = mail.subject || senderName

@@ -11,6 +11,7 @@ test('agent mail: parser extrai remetente, tipo e assunto de handoff, question e
   )
   assert.ok(handoff)
   assert.equal(handoff.senderName, 'Lead Bot')
+  assert.equal(handoff.senderKind, 'bot')
   assert.equal(handoff.senderBotId, undefined)
   assert.equal(handoff.mailType, 'handoff')
   assert.equal(handoff.subject, 'Team Flow Cockpit: 3 ajustes finos no card')
@@ -20,6 +21,7 @@ test('agent mail: parser extrai remetente, tipo e assunto de handoff, question e
   )
   assert.ok(question)
   assert.equal(question.senderName, 'Review Bot')
+  assert.equal(question.senderKind, 'bot')
   assert.equal(question.mailType, 'question')
   assert.equal(question.subject, 'Pode revisar o PR #42?')
 
@@ -28,6 +30,7 @@ test('agent mail: parser extrai remetente, tipo e assunto de handoff, question e
   )
   assert.ok(status)
   assert.equal(status.senderName, 'Frontend Bot')
+  assert.equal(status.senderKind, 'bot')
   assert.equal(status.mailType, 'status')
   assert.equal(status.subject, 'Build verde no Windows')
 })
@@ -79,7 +82,8 @@ test('agent mail: limpa parênteses de ID interno e usa texto seguinte quando n�
   )
   assert.ok(orcaItems)
   assert.equal(orcaItems.senderName, 'ORCA:ITEMS')
-  assert.equal(orcaItems.mailType, 'status')
+  assert.equal(orcaItems.senderKind, 'owner-item')
+  assert.equal(orcaItems.mailType, 'item')
   assert.equal(orcaItems.subject, 'Fila processada')
 
   const inlineSubject = parseAgentMail(
@@ -93,6 +97,54 @@ test('agent mail: limpa parênteses de ID interno e usa texto seguinte quando n�
   )
   assert.ok(nextLineSubject)
   assert.equal(nextLineSubject.subject, 'Team Flow Cockpit: 3 ajustes finos no card')
+})
+
+test('agent mail: ORCA:ITEMS humaniza notificação do dono, prioriza comentário <<< >>> e traduz fallback pt-BR', () => {
+  const withComment = parseAgentMail(
+    [
+      '──── From: ORCA:ITEMS (orca:items) (status) ────',
+      'Your owner updated (item 43 "Ajustar overlay local")',
+      'Your owner changed item 43 "Ajustar overlay local"',
+      '<<<',
+      'Pode revisar o comentário do dono antes de mergear.',
+      '>>>',
+      ''
+    ].join('\n')
+  )
+  assert.ok(withComment)
+  assert.equal(withComment.senderName, 'ORCA:ITEMS')
+  assert.equal(withComment.senderKind, 'owner-item')
+  assert.equal(withComment.mailType, 'item')
+  assert.equal(withComment.itemNumber, 43)
+  assert.equal(withComment.subject, '#43: Pode revisar o comentário do dono antes de mergear.')
+  assert.equal(withComment.subject.includes('Your owner'), false)
+
+  const withoutComment = parseAgentMail(
+    '──── From: ORCA:ITEMS (orca:items) (status) ──── Your owner updated (item 43 "Ajustar overlay local") Your owner changed item 43 "Ajustar overlay local"'
+  )
+  assert.ok(withoutComment)
+  assert.equal(withoutComment.senderKind, 'owner-item')
+  assert.equal(withoutComment.mailType, 'item')
+  assert.equal(withoutComment.itemNumber, 43)
+  assert.equal(withoutComment.subject, 'Atualização no item #43')
+
+  const created = parseAgentMail(
+    '──── From: orca:items (orca:items) (status) ──── Your owner created (item 7 "Novo pedido")'
+  )
+  assert.ok(created)
+  assert.equal(created.senderKind, 'owner-item')
+  assert.equal(created.mailType, 'item')
+  assert.equal(created.itemNumber, 7)
+  assert.equal(created.subject, 'Novo item #7')
+
+  const commented = parseAgentMail(
+    '──── From: ORCA:ITEMS (orca:items) (status) ────\nYour owner commented on item 12: revisar o card'
+  )
+  assert.ok(commented)
+  assert.equal(commented.senderKind, 'owner-item')
+  assert.equal(commented.mailType, 'item')
+  assert.equal(commented.itemNumber, 12)
+  assert.equal(commented.subject, 'Comentário no item #12')
 })
 
 test('agent mail: resolve bot remetente conhecido por nome ou pasta case-insensitive e retorna undefined para desconhecido', () => {
@@ -146,6 +198,7 @@ test('agent mail: ORCA_SESSION_ID intra-host usa fallback limpo e nunca inicial 
   )
   assert.ok(sessionMail)
   assert.equal(sessionMail.senderName, 'Agente Orca')
+  assert.equal(sessionMail.senderKind, 'session')
   assert.equal(sessionMail.senderBotId, undefined)
   assert.equal(sessionMail.senderSessionId, '00000000-0000-4000-8000-000000000002')
   assert.equal(sessionMail.mailType, 'status')
