@@ -30,8 +30,7 @@ test('normalizeLocalWorktree(win32): caminho POSIX em /home/ ou /root/ classific
     {
       worktreeId: 'folder:00000000-0000-4000-8000-000000000014',
       bot: 'Dev Bot',
-      path: '/home/user/.orca/bots/dev-bot',
-      hostId: 'local'
+      path: '/home/user/.orca/bots/dev-bot'
     },
     'win32',
     'runtime:remote-123',
@@ -662,6 +661,22 @@ test('A4: degradação de items de outro bot não retém chaves de bot não afet
   await publishSnapshot(orca, needsYouSnapshot([needsYouItem(70, 'Decisão antiga')], undefined, bots))
   assert.equal(notifications.length, 1)
   deactivate()
+})
+
+test('A3: hostId local explícito com ambiente remoto global configurado permanece Local sem herdar host remoto', () => {
+  const wslLocal = normalizeLocalWorktree(
+    {
+      worktreeId: 'wt-wsl-local',
+      path: '/home/athos/proj',
+      hostId: 'local'
+    },
+    'win32',
+    'runtime:xeon-1',
+    'ssh:xeon-1'
+  )
+  assert.equal(wslLocal.hostLabel, 'Local')
+  assert.equal(wslLocal.hostId, 'local')
+  assert.equal(wslLocal.hostDetail, undefined)
 })
 
 test('A7: gather conecta onError de avatares SSH ao orca.log com throttle por alvo/etapa', async () => {

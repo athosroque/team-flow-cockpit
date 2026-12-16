@@ -332,10 +332,11 @@ function worktreePathCandidates(tree: RawWorktree): string[] {
  * (`\\wsl` / `/mnt/`):
  * - `hostId` vazio/ausente: herda o host remoto configurado (quando houver) ou fica `SSH`
  *   sem `hostId` local;
- * - `hostId: 'local'` explícito: só vira `SSH` com indicador remoto real
- *   (`runtime:`/`ssh:` em `hostId`/`hostDetail`) ou em `worktreeId` composto com caminho
- *   POSIX (`prefixo::/home/...`, contrato histórico); sem isso permanece `Local` e nunca
- *   herda `remoteHostId`/`remoteHostDetail`.
+ * - `hostId: 'local'` explícito: só vira `SSH` com indicador remoto real no próprio
+ *   worktree (`runtime:`/`ssh:` em `tree.hostDetail`) ou em `worktreeId` composto com
+ *   caminho POSIX (`prefixo::/home/...`, contrato histórico); nunca usa o ambiente remoto
+ *   global (`remoteHostId`/`remoteHostDetail`) como indicador, permanecendo `Local` e sem
+ *   herdar esses valores.
  */
 export function normalizeLocalWorktree(
   tree: RawWorktree,
@@ -356,10 +357,9 @@ export function normalizeLocalWorktree(
     !wslLocal &&
     compositeSep >= 0 &&
     isRemotePosixPath(compositeId.slice(compositeSep + 2))
-  const remoteIndicator =
-    hasRemoteHostIndicator(tree.hostDetail) ||
-    hasRemoteHostIndicator(remoteHostId) ||
-    hasRemoteHostIndicator(remoteHostDetail)
+  // Indicador remoto vem só do próprio worktree: o ambiente remoto global configurado
+  // (`remoteHostId`/`remoteHostDetail`) não pode transformar worktree local em SSH.
+  const remoteIndicator = hasRemoteHostIndicator(tree.hostDetail)
   const remoteByPosix =
     posixOnWindows && (!explicitLocal || remoteIndicator || compositePosixOnWindows)
   if (isLocalHostValue(hostId) && !remoteByPosix) {
