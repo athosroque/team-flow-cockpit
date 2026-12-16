@@ -902,11 +902,11 @@ test('P1-11: contagens do topo/filtros usam mesmo escopo, openItemsCount respeit
     frame.indexOf('function botCountSummary'),
     frame.indexOf('function botSubtitle')
   )
-  const waitingIdx = summaryBlock.indexOf('waiting > 0')
   const needsIdx = summaryBlock.indexOf('bot.needsYouCount > 0')
+  const waitingIdx = summaryBlock.indexOf('waiting > 0')
   const activeIdx = summaryBlock.indexOf('active > 0')
   const plannedIdx = summaryBlock.indexOf('planned > 0')
-  assert.ok(waitingIdx > 0 && needsIdx > waitingIdx && activeIdx > needsIdx && plannedIdx > activeIdx)
+  assert.ok(needsIdx > 0 && waitingIdx > needsIdx && activeIdx > waitingIdx && plannedIdx > activeIdx)
   assert.ok(summaryBlock.includes("open.filter((item) => item.status !== 'planned')"))
 })
 
