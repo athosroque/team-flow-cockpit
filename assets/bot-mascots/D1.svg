@@ -1,0 +1,8 @@
+<!-- Team Flow Cockpit geometric bot avatar D1 (MIT License) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <rect width="128" height="128" rx="32" fill="#0284c7"/>
+  <polygon points="64,10 74,22 64,34 54,22" fill="#e0f2fe"/>
+  <polygon points="64,30 100,49 100,91 64,110 28,91 28,49" fill="#ffffff" fill-opacity="0.95"/>
+  <rect x="42" y="58" width="15" height="15" rx="5" fill="#0284c7"/><rect x="71" y="58" width="15" height="15" rx="5" fill="#0284c7"/><circle cx="49.5" cy="65.5" r="3" fill="#e0f2fe"/><circle cx="78.5" cy="65.5" r="3" fill="#e0f2fe"/>
+  <path d="M50 84 Q64 95 78 84" fill="none" stroke="#0284c7" stroke-width="5.5" stroke-linecap="round"/>
+</svg>

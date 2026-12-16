@@ -1,0 +1,2874 @@
+// Renderização do cockpit HTML (barra tática, pendências, esteira em tabela, bots em grade
+// densa + drawer Inspector). Sem rede e sem bibliotecas: só DOM, CSS local e assets do plugin.
+import './protocol'
+import {
+  findAgentMailSenderBot,
+  parseAgentMail,
+  resolveAgentMailSenderSession,
+  type ParsedAgentMail
+} from './data/agent-mail'
+import {
+  armBotCardFromTarget,
+  canStartBotDrag,
+  emptyBotDragArmState,
+  resetBotDragArmState,
+  type BotDragArmState,
+  type BotDragCardLike
+} from './data/bot-drag'
+import {
+  applyBotOrder,
+  clearSavedBotOrder,
+  countBotStateFilters,
+  filterBotsByState,
+  isBotWorking,
+  loadSavedBotMode,
+  loadSavedBotOrder,
+  reorderBotIds,
+  resolveDisplayedBots,
+  resolveDropSide,
+  saveBotOrder,
+  saveBotOrderMode,
+  shouldShowResetBotOrder,
+  type BotOrderMode,
+  type BotStateFilter
+} from './data/bot-view'
+import { buildDemoSnapshot } from './data/demo-fixture'
+import {
+  getPanelStrings,
+  resolvePanelLocale,
+  translatePanelDomToEnglish,
+  type PanelStrings
+} from './data/i18n'
+import {
+  formatInlinePlain,
+  renderDescriptionHtml,
+  renderDoneMeans,
+  renderNextStepFlow,
+  resolveDescriptionOrigin
+} from './data/drawer-text'
+import {
+  openErrorFeedback,
+  openFailureFeedback
+} from './data/open-feedback'
+import {
+  ageBand,
+  classifyWorkerAttention,
+  cleanDecorativeTitle,
+  engineLabel,
+  formatAgeCompact,
+  formatBrasiliaClock,
+  formatBrasiliaDateTime,
+  formatBrasiliaFooterStamps,
+  formatBrasiliaHourMinute,
+  formatCpuPercent,
+  formatLoadAverage,
+  formatRelativeAgoMinute,
+  formatSystemBytes,
+  formatSystemPercent,
+  formatUtcTimesToBrasilia,
+  hostDisplayOfBot,
+  hostKindOf,
+  isRedundantNextStep,
+  itemCompositeKey,
+  isRedundantWorkspaceBranch,
+  isStaleOutput,
+  memorySeverityClass,
+  prLabelForItem,
+  prStateTone,
+  resolveExecutionModel,
+  shortModelName,
+  snapshotStructuralSignature,
+  stageLongLabel,
+  taskStatusLabel,
+  taskStatusPillLabel,
+  titlesEquivalentForUi,
+  translatePrChecks,
+  visibleItems as filterVisibleItems,
+  workerAttentionKind,
+  workerReadableTitle,
+  workerStateLabel,
+  workerStateTone
+} from './data/view-helpers'
+import type {
+  AvatarSource,
+  BotNode,
+  ItemTimelineNode,
+  MemoryDiagnosticsResult,
+  MemoryDiagnosticsSide,
+  TaskFlowItem,
+  TelemetrySnapshot,
+  WorkerAttentionKind,
+  WorkerExecution
+} from './types'
+
+/** Paleta semântica: âmbar=humano, vermelho=erro, verde=executando, violeta=revisão, azul=espera. */
+const LIVE_LABEL: Record<string, string> = {
+  working: 'Ativo',
+  reviewing: 'Revisando',
+  waiting: 'Aguardando',
+  'needs-you': 'Needs you',
+  blocked: 'Bloqueado',
+  idle: 'Disponível'
+}
+
+const LIVE_CLASS: Record<string, string> = {
+  working: 'st-work',
+  reviewing: 'st-rev',
+  waiting: 'st-wait',
+  'needs-you': 'st-needs',
+  blocked: 'st-error',
+  idle: 'st-idle'
+}
+
+const root = document.getElementById('root') as HTMLElement
+const drawer = document.getElementById('drawer') as HTMLElement
+const backdrop = document.getElementById('drawer-backdrop') as HTMLElement
+
+const STARTER_TEAM_LEAD_COMMAND =
+  "orca bot create --offer --name 'Team Lead' --purpose 'Coordinate tasks, keep items organized with clear done criteria, and propose specialist bots on demand via orca bot create --offer.'"
+
+type QuickFilter =
+  | 'all'
+  | 'needs'
+  | 'working'
+  | 'reviewing'
+  | 'waiting'
+  | 'error'
+  | 'local'
+  | 'ssh'
+
+let snapshot: TelemetrySnapshot | null = null
+let engineFilter: 'all' | 'antigravity' | 'opencode' = 'all'
+let quickFilter: QuickFilter = 'all'
+let botStateFilter: BotStateFilter = 'all'
+let selectedBotId: string | null = null
+/** Chave composta do item selecionado no Drawer (`itemCompositeKey`), não só o número. */
+let selectedItem: string | null = null
+let activatingPairedServer: string | null = null
+let filtersExpanded = false
+let descriptionExpanded = false
+let refreshing = false
+let sysPopoverOpen = false
+let sysMeasureResult: MemoryDiagnosticsResult | null = null
+let sysMeasuring = false
+let customBotOrder: string[] = loadSavedBotOrder()
+let botOrderMode: BotOrderMode = loadSavedBotMode()
+let botsGridHovered = false
+let frozenBotOrderIds: string[] | null = null
+let draggingBotId: string | null = null
+let dragArmState: BotDragArmState = emptyBotDragArmState()
+let currentDropTargetId: string | null = null
+let dragOriginBlocked = false
+let lastDragEndAt = 0
+let pendingSnapshot: TelemetrySnapshot | null = null
+/** Chave estrutural do último render completo; evita `root.innerHTML` redundante. */
+let lastRenderedViewKey = ''
+let lastStructuralSnapshot: TelemetrySnapshot | null = null
+let lastStructuralSignature = ''
+/** Threads expandidas manualmente; as demais começam recolhidas. */
+const expandedThreads = new Set<string>()
+const RELATIVE_TICK_MS = 15_000
+let relativeTicker: ReturnType<typeof setInterval> | null = null
+
+/** `generatedAtMs` fica só no carimbo "atualizado em"; tempos relativos usam o relógio local. */
+function relativeNow(snap: TelemetrySnapshot | null = snapshot): number {
+  return Math.max(Date.now(), snap?.generatedAtMs ?? 0)
+}
+
+function itemOpenKey(
+  item: Pick<TaskFlowItem, 'number' | 'ownerBotId' | 'linkedWorkspaceHostId'>,
+  snap: TelemetrySnapshot | null = snapshot
+): string {
+  return itemCompositeKey(item, snap?.bots ?? [])
+}
+
+function workerItemOpenKey(worker: WorkerExecution, parentBot: BotNode): string {
+  if (snapshot && worker.itemNumber != null) {
+    const linked = snapshot.items.find(
+      (candidate) =>
+        candidate.number === worker.itemNumber &&
+        (candidate.ownerBotId === parentBot.id ||
+          candidate.linkedDispatches.includes(worker.dispatchId))
+    )
+    if (linked) return itemCompositeKey(linked, snapshot.bots)
+  }
+  return itemOpenKey({
+    number: worker.itemNumber ?? 0,
+    ownerBotId: worker.parentBotId || parentBot.id,
+    linkedWorkspaceHostId: worker.hostId ?? parentBot.hostId
+  })
+}
+
+/** Guarda runtime do payload vindo do worker (evento `snapshot` ou resposta IPC). */
+function isSnapshotPayload(value: unknown): value is TelemetrySnapshot {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  return (
+    typeof record.revision === 'number' &&
+    Number.isFinite(record.revision) &&
+    typeof record.generatedAtMs === 'number' &&
+    Array.isArray(record.bots) &&
+    Array.isArray(record.items) &&
+    Boolean(record.sessionBots && typeof record.sessionBots === 'object')
+  )
+}
+
+function esc(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function assetUrl(src: string | null): string {
+  if (!src) return ''
+  if (/^(data:|https?:)/.test(src)) return src
+  return `../${src.replace(/^\.\//, '')}`
+}
+
+function initials(name: string): string {
+  const parts = name
+    .split(/[\s_-]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+  return parts.map((part) => part.charAt(0).toUpperCase()).join('') || '?'
+}
+
+function avatarHtml(
+  avatar: AvatarSource,
+  accent: string,
+  name: string,
+  size: 'sm' | 'xs' | ''
+): string {
+  const cls = `avatar${size ? ` ${size}` : ''}`
+  const fallbackText = esc(initials(name))
+  if (avatar.src) {
+    return `<span class="${cls}" style="background:${esc(accent)}" data-fallback="${fallbackText}"><img src="${esc(assetUrl(avatar.src))}" alt="" loading="lazy" draggable="false" /></span>`
+  }
+  return `<span class="${cls}" style="background:${esc(accent)}">${fallbackText}</span>`
+}
+
+function modelStatusClass(status?: string): string {
+  if (status === 'nonstandard') return ' model-nonstandard'
+  if (status === 'unspecified') return ' model-unspecified'
+  return ''
+}
+
+function engineModelStatusClass(status?: string): string {
+  return status === 'nonstandard' ? ' model-nonstandard' : ''
+}
+
+function modelStatusHint(status?: string): string {
+  if (status === 'nonstandard') return 'Modelo fora do padrão (gratuito/não esperado)'
+  if (status === 'unspecified') return 'Host não informou provider/model; usando o padrão do motor'
+  return 'Modelo real informado pelo host'
+}
+
+function modelPill(label: string, status?: string, context = 'Modelo'): string {
+  const title = `${context}: ${label} · ${modelStatusHint(status)}`
+  return `<span class="pill model${modelStatusClass(status)}" title="${esc(title)}">${esc(label)}</span>`
+}
+
+/** Ícone oficial do motor (Antigravity/OpenCode Go e demais motores reais com ícone). */
+function engineIconTag(agent: string | undefined): string {
+  const value = (agent ?? '').trim().toLowerCase()
+  let src = ''
+  if (value.startsWith('antigravity')) src = 'assets/agent-icons/antigravity.png'
+  else if (value.startsWith('opencode')) src = 'assets/agent-icons/opencode.png'
+  else if (
+    value.startsWith('claude') ||
+    value.startsWith('openclaude') ||
+    value.startsWith('anthropic')
+  ) {
+    src = 'assets/agent-icons/openclaude.png'
+  } else if (value.startsWith('copilot')) src = 'assets/agent-icons/copilot.png'
+  else if (value.startsWith('cursor')) src = 'assets/agent-icons/cursor.png'
+  else if (value.startsWith('gemini')) src = 'assets/agent-icons/gemini.png'
+  if (!src) return ''
+  return `<img class="engine-icon" src="${esc(assetUrl(src))}" alt="" loading="lazy" draggable="false" />`
+}
+
+/** Nome real do motor para exibição: nunca devolve `"other"` cru. */
+function botEngineName(bot: BotNode): string {
+  const raw = (bot.rawAgent ?? '').trim()
+  return engineLabel(raw || bot.agent)
+}
+
+/** Modelo real confirmado do bot; `null` quando não há modelo real (nunca inventa). */
+function realBotModelText(bot: BotNode): string | null {
+  if (!bot.modelStatus || bot.modelStatus === 'unspecified') return null
+  const compact = compactModelLabel(bot.modelLabel)
+  const short = compact ? shortModelName(compact) : ''
+  const candidate = (short || (bot.modelLabel ?? '').trim()).trim()
+  if (!candidate) return null
+  if (/modelo\s+n[ãa]o\s+especificad/i.test(candidate)) return null
+  return candidate
+}
+
+function botEngineTitle(bot: BotNode): string {
+  const model = realBotModelText(bot)
+  const effort = (bot.launchEffort ?? '').trim()
+  if (model) {
+    return `Motor ${botEngineName(bot)} · ${bot.modelLabel}${effort ? ` · esforço: ${effort}` : ''} · ${modelStatusHint(bot.modelStatus)}`
+  }
+  return `Motor ${botEngineName(bot)} · ${modelStatusHint(bot.modelStatus)}`
+}
+
+function enginePill(bot: BotNode): string {
+  const title = botEngineTitle(bot)
+  const cls = `pill ${bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'}${engineModelStatusClass(bot.modelStatus)}`
+  const raw = (bot.rawAgent ?? '').trim()
+  const label = raw
+    ? `${engineIconTag(raw)}${esc(engineLabel(raw))}`
+    : `${engineIconTag(bot.agent)}${esc(engineLabel(bot.agent))}`
+  return `<span class="${cls}" title="${esc(title)}">${label}</span>`
+}
+
+function engineShortPill(bot: BotNode): string {
+  const title = botEngineTitle(bot)
+  const cls = `pill ${bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'}${engineModelStatusClass(bot.modelStatus)}`
+  const raw = (bot.rawAgent ?? '').trim()
+  const label = raw
+    ? `${engineIconTag(raw)}${esc(engineLabel(raw))}`
+    : `${engineIconTag(bot.agent)}${esc(engineLabel(bot.agent))}`
+  return `<span class="${cls}" title="${esc(title)}">${label}</span>`
+}
+
+function botModelPill(bot: BotNode): string {
+  const model = realBotModelText(bot)
+  if (!model) return ''
+  const effort = (bot.launchEffort ?? '').trim()
+  const nonstandard = bot.modelStatus === 'nonstandard'
+  const title = `Modelo real: ${bot.modelLabel}${effort ? ` · esforço: ${effort}` : ''}${nonstandard ? ' · fora do padrão' : ''}`
+  return `<span class="pill bot-model model${nonstandard ? ' model-nonstandard' : ''}" title="${esc(title)}">${esc(model)}</span>`
+}
+
+function statusPill(status: string): string {
+  const cls =
+    status === 'needs-you'
+      ? 'st-needs'
+      : status === 'in-progress'
+        ? 'st-work'
+        : status === 'reviewing'
+          ? 'st-rev'
+          : status === 'waiting'
+            ? 'st-wait'
+            : status === 'blocked'
+              ? 'st-error'
+              : status === 'done'
+                ? 'st-done'
+                : 'st-idle'
+  return `<span class="pill ${cls}" title="Status do item: ${esc(taskStatusLabel(status))}">${esc(taskStatusLabel(status))}</span>`
+}
+
+/** Coluna 1 da esteira: status semântico (Opção A) com o estágio preservado no tooltip. */
+function statusStageBadge(item: TaskFlowItem, stageLabels?: Record<string, string>): string {
+  const tone =
+    item.status === 'needs-you'
+      ? 'needs'
+      : item.status === 'blocked'
+        ? 'error'
+        : item.status === 'reviewing'
+          ? 'rev'
+          : item.status === 'waiting'
+            ? 'wait'
+            : item.status === 'in-progress'
+              ? 'work'
+              : item.status === 'done'
+                ? 'done'
+                : 'idle'
+  const title = `Status: ${taskStatusLabel(item.status)} · Estágio: ${stageLongLabel(item.currentStage, stageLabels)}`
+  return `<span class="stage-badge sb-${tone}" title="${esc(title)}">${esc(taskStatusPillLabel(item.status))}</span>`
+}
+
+function prLabelShort(item: TaskFlowItem): string {
+  if (item.linkedPrNumber != null) return `PR #${item.linkedPrNumber}`
+  return prLabelForItem(item) || 'PR'
+}
+
+/** Pílula de PR clicável; `full` inclui o estado (`PR #67413 · Aberto`), nunca o objeto bruto. */
+function prPill(item: TaskFlowItem, full = false): string {
+  if (item.linkedPrNumber == null && !item.linkedPrRef && !item.linkedPrUrl) return ''
+  const label = full ? prLabelForItem(item) || prLabelShort(item) : prLabelShort(item)
+  const tone = prStateTone(item.linkedPrState)
+  const title = item.linkedPrUrl ?? label
+  if (!item.linkedPrUrl) return `<span class="pr-pill ${tone}" title="${esc(title)}">${esc(label)}</span>`
+  return `<a class="pr-pill ${tone}" data-open-external="${esc(item.linkedPrUrl)}" title="${esc(title)}">${esc(label)}${full ? ' ↗' : ''}</a>`
+}
+
+function hostPill(host: string, hostDetail?: string, hostKind?: 'local' | 'ssh'): string {
+  const kind = hostKind ?? hostKindOf(undefined, host)
+  const icon = kind === 'ssh' ? '🌐' : '🖥'
+  const title =
+    kind === 'ssh'
+      ? `Host SSH (remoto pareado)${hostDetail ? ` · ${hostDetail}` : ''}`
+      : 'Runtime local (onde o Orca Desktop roda)'
+  return `<span class="pill host ${kind}" title="${esc(title)}">${icon} ${esc(host)}</span>`
+}
+
+/** Tipo de host de um worker (`hostKind` explícito ou inferido do rótulo legado). */
+function workerHostKind(worker: WorkerExecution): 'local' | 'ssh' {
+  return hostKindOf(worker.hostKind, worker.hostId ?? worker.host)
+}
+
+function workerAttentionSummary(worker: WorkerExecution): string {
+  if (worker.failureSummary) return worker.failureSummary
+  return (
+    classifyWorkerAttention({
+      state: worker.state,
+      attentionCategories: worker.attentionCategories,
+      permissionBlocked: worker.permissionBlocked,
+      interrupted: worker.interrupted,
+      lastMessage: worker.lastMessage
+    }).summary ?? ''
+  )
+}
+
+function botAttentionKinds(bot: BotNode): Set<WorkerAttentionKind> {
+  const kinds = new Set<WorkerAttentionKind>()
+  for (const worker of bot.activeWorkers) {
+    const kind = workerAttentionKind(worker)
+    if (kind !== 'ok') kinds.add(kind)
+  }
+  return kinds
+}
+
+function openItemsOf(bot: BotNode): TaskFlowItem[] {
+  return (snapshot?.items ?? []).filter(
+    (item) => item.ownerBotId === bot.id && item.status !== 'done'
+  )
+}
+
+function visibleItems(items: TaskFlowItem[], bots: BotNode[]): TaskFlowItem[] {
+  return filterVisibleItems(items, bots, {
+    selectedBotId,
+    engineFilter,
+    quickFilter,
+    botStateFilter,
+    excludeDone: true
+  })
+}
+
+function botMatchesHostQuickFilter(bot: BotNode, kind: 'local' | 'ssh'): boolean {
+  const botKind = bot.hostKind ?? (bot.hostId ? hostKindOf(undefined, bot.hostId) : undefined)
+  if (botKind === kind) return true
+  return bot.activeWorkers.some(
+    (worker) =>
+      (worker.state === 'working' || worker.state === 'waiting') && workerHostKind(worker) === kind
+  )
+}
+
+function botMatchesErrorQuickFilter(bot: BotNode): boolean {
+  const kinds = botAttentionKinds(bot)
+  const hasBlockedItem = openItemsOf(bot).some((item) => item.status === 'blocked')
+  return kinds.size > 0 || hasBlockedItem || bot.liveState === 'blocked'
+}
+
+function botsInScope(bots: BotNode[]): BotNode[] {
+  return bots.filter((bot) => {
+    if (engineFilter === 'antigravity' && bot.agent !== 'antigravity') return false
+    if (engineFilter === 'opencode' && bot.agent !== 'opencode') return false
+    if (quickFilter === 'needs' && bot.needsYouCount === 0) return false
+    if (quickFilter === 'working' && !isBotWorking(bot)) return false
+    if (quickFilter === 'reviewing') {
+      const hasReview =
+        bot.liveState === 'reviewing' ||
+        openItemsOf(bot).some((item) => item.status === 'reviewing')
+      if (!hasReview) return false
+    }
+    if (
+      quickFilter === 'waiting' &&
+      bot.liveState !== 'waiting' &&
+      !openItemsOf(bot).some((item) => item.status === 'waiting')
+    ) {
+      return false
+    }
+    if (quickFilter === 'error' && !botMatchesErrorQuickFilter(bot)) return false
+    if (
+      (quickFilter === 'local' || quickFilter === 'ssh') &&
+      !botMatchesHostQuickFilter(bot, quickFilter)
+    ) {
+      return false
+    }
+    return true
+  })
+}
+
+function botFilterLabel(filter: BotStateFilter): string {
+  switch (filter) {
+    case 'working':
+      return 'Trabalhando'
+    case 'waiting-review':
+      return 'Aguardando revisão'
+    case 'non-idle':
+      return 'Não ociosos'
+    case 'all':
+    default:
+      return 'Todos'
+  }
+}
+
+function systemMetricsTitle(snap: TelemetrySnapshot): string {
+  const metrics = snap.systemMetrics
+  if (!metrics) return 'Sistema — aguardando primeira leitura'
+  const { host, worker, atMs } = metrics
+  return [
+    `Host local: RAM ${formatSystemBytes(host.usedMemBytes)} / ${formatSystemBytes(host.totalMemBytes)} (${formatSystemPercent(host.memoryUsagePercent)})`,
+    `CPU host: ${formatSystemPercent(host.cpuPercent)} (${host.cpuCount} núcleos)`,
+    `Worker Orca: RSS ${formatSystemBytes(worker.rssBytes)} · CPU ${formatSystemPercent(worker.cpuPercent)}`,
+    `Leitura: ${formatBrasiliaClock(atMs)}`
+  ].join(' · ')
+}
+
+function sysChip(snap: TelemetrySnapshot): string {
+  const metrics = snap.systemMetrics
+  const hasHost = Boolean(metrics && metrics.host.totalMemBytes > 0)
+  const ramTone = hasHost ? memorySeverityClass(metrics?.host.memoryUsagePercent) : ''
+  const toneClass = ramTone ? ` ${ramTone}` : ''
+  const full = hasHost
+    ? `RAM ${formatSystemPercent(metrics?.host.memoryUsagePercent)}`
+    : 'Sys'
+  const compact = hasHost ? formatSystemPercent(metrics?.host.memoryUsagePercent) : 'Sys'
+  return `<button class="fbtn sys-chip${sysPopoverOpen ? ' is-open' : ''}${toneClass}" data-toggle-sys="1" aria-expanded="${sysPopoverOpen ? 'true' : 'false'}" aria-controls="tac-sys-popover" title="${esc(systemMetricsTitle(snap))}"><span class="sys-chip-full">${esc(full)}</span><span class="sys-chip-short">${esc(compact)}</span></button>`
+}
+
+function sysMeasureResultHtml(snap: TelemetrySnapshot): string {
+  if (!sysMeasureResult) return ''
+  const result = sysMeasureResult
+  const now = relativeNow()
+  const measuredAgo = formatRelativeAgoMinute(result.measuredAtMs, now)
+  const measuredClock = formatBrasiliaHourMinute(result.measuredAtMs)
+  const measuredTitle = `${measuredAgo} · ${formatBrasiliaDateTime(result.measuredAtMs)}`
+  const localValue = result.local.ok
+    ? `RAM ${formatSystemBytes(result.local.totalMemoryBytes)} · CPU ${formatCpuPercent(result.local.totalCpu)}`
+    : result.local.error ?? 'Orca local indisponível'
+  const remoteHost = result.remote.host
+  const remoteTone = memorySeverityClass(remoteHost?.memoryUsagePercent)
+  const remotePct =
+    remoteHost && remoteHost.totalMemoryBytes != null
+      ? `<span class="sys-pct${remoteTone ? ` ${remoteTone}` : ''}">${esc(formatSystemPercent(remoteHost.memoryUsagePercent))}</span>`
+      : ''
+  const remoteRam =
+    remoteHost && remoteHost.totalMemoryBytes != null
+      ? `${esc(formatSystemBytes(remoteHost.usedMemoryBytes))} / ${esc(formatSystemBytes(remoteHost.totalMemoryBytes))} (${remotePct})`
+      : esc(formatSystemBytes(result.remote.totalMemoryBytes))
+  const remoteName = snap.remoteLabel?.trim() || result.remoteEnvironment || 'Remoto'
+  const remoteValue = result.remote.ok
+    ? `RAM ${remoteRam} · load 1m ${esc(formatLoadAverage(remoteHost?.loadAverage1m))}`
+    : esc(result.remote.error ?? `${remoteName} indisponível`)
+  const remoteRow = result.remoteEnvironment
+    ? `<div class="sys-meter sys-result-line${result.remote.ok ? '' : ' is-offline'}" data-sys-remote="1"><span class="sys-meter-label">${esc(remoteName)}</span><span class="sys-meter-value">${remoteValue}</span></div>`
+    : ''
+  return `<div class="sys-result" data-sys-result="1">
+      <div class="sys-result-head">
+        <span class="sys-result-title">Medição sob demanda</span>
+        <span class="sys-result-when" data-sys-measure-at="${result.measuredAtMs}" data-sys-measure-brt="${esc(result.measuredAtBrt)}" title="${esc(measuredTitle)}"><span data-relative-at="${result.measuredAtMs}" data-relative-kind="measure">${esc(measuredAgo)}</span> <span class="sys-result-at">(${esc(measuredClock)})</span></span>
+      </div>
+      <div class="sys-meter sys-result-line${result.local.ok ? '' : ' is-offline'}" data-sys-local="1"><span class="sys-meter-label">Orca local</span><span class="sys-meter-value">${esc(localValue)}</span></div>
+      ${remoteRow}
+    </div>`
+}
+
+function sysPopoverHtml(snap: TelemetrySnapshot): string {
+  const metrics = snap.systemMetrics
+  const lastReading = metrics ? formatBrasiliaClock(metrics.atMs) : '—'
+  const pluginLine = metrics
+    ? `RSS ${formatSystemBytes(metrics.worker.rssBytes)} · CPU ${formatSystemPercent(metrics.worker.cpuPercent)}`
+    : 'Sem leitura ainda'
+  const hostLine = metrics
+    ? `RAM ${formatSystemBytes(metrics.host.usedMemBytes)} / ${formatSystemBytes(metrics.host.totalMemBytes)} (${formatSystemPercent(metrics.host.memoryUsagePercent)}) · CPU ${formatSystemPercent(metrics.host.cpuPercent)} (${metrics.host.cpuCount} núcleos)`
+    : 'Sem leitura ainda'
+  const remoteName = snap.remoteLabel?.trim() ?? ''
+  const measureLabel = remoteName ? `Medir Orca & ${remoteName}` : 'Medir Orca'
+  const measureHint = sysMeasuring
+    ? remoteName
+      ? `Consultando Orca local e ${remoteName}…`
+      : 'Consultando Orca local…'
+    : remoteName
+      ? 'Sob demanda, fora do polling'
+      : 'Sem ambiente remoto configurado — somente host local'
+  return `
+    <div class="sys-popover" id="tac-sys-popover" data-sys-popover="1" role="region" aria-label="Sistema: plugin e host">
+      <div class="sys-popover-head">
+        <span class="sys-popover-title">Plugin + Host local</span>
+        <span class="sys-popover-at">Última leitura ${esc(lastReading)}</span>
+      </div>
+      <div class="sys-meter"><span class="sys-meter-label">Plugin</span><span class="sys-meter-value">${esc(pluginLine)}</span></div>
+      <div class="sys-meter"><span class="sys-meter-label">Host local</span><span class="sys-meter-value">${esc(hostLine)}</span></div>
+      <div class="sys-measure-row">
+        <button class="fbtn sys-measure" data-measure-mem="1" ${sysMeasuring ? 'disabled' : ''}>${sysMeasuring ? 'Medindo…' : esc(measureLabel)}</button>
+        <span class="sys-measure-hint">${esc(measureHint)}</span>
+      </div>
+      ${sysMeasureResultHtml(snap)}
+    </div>`
+}
+
+function panelStrings(snap: TelemetrySnapshot | null = snapshot): PanelStrings {
+  return getPanelStrings(resolvePanelLocale(snap?.language))
+}
+
+function topBar(snap: TelemetrySnapshot): string {
+  const scopedBots = botsInScope(applyBotOrder(snap.bots, customBotOrder))
+  const total = scopedBots.length
+  const counts = countBotStateFilters(scopedBots, snap.items)
+  const blockedCount = scopedBots.filter((bot) => botMatchesErrorQuickFilter(bot)).length
+  const scopedBotIds = new Set(scopedBots.map((bot) => bot.id))
+  const scopedItems = snap.items.filter((item) => scopedBotIds.has(item.ownerBotId))
+  const needsCount = scopedItems.filter((item) => item.status === 'needs-you').length
+  const waitingCount = scopedItems.filter((item) => item.status === 'waiting').length
+  const localCount = scopedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'local')).length
+  const sshCount = scopedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'ssh')).length
+  const stateAllActive = botStateFilter === 'all' && selectedBotId === null && quickFilter === 'all' && engineFilter === 'all'
+  const activeFilterCount =
+    (botStateFilter !== 'all' ? 1 : 0) +
+    (engineFilter !== 'all' ? 1 : 0) +
+    (quickFilter !== 'all' ? 1 : 0)
+  const chip = (
+    key: typeof quickFilter,
+    cls: string,
+    count: number,
+    text: string,
+    title: string
+  ): string =>
+    `<button class="tac-chip ${cls}${count === 0 ? ' is-zero' : ''} ${quickFilter === key ? 'active' : ''}" data-quick="${key}" title="${esc(title)}">${text}</button>`
+  const updatedAgo = snap.generatedAtMs ? relativeAgo(snap.generatedAtMs, relativeNow(snap)) : ''
+  const liveTitle = `Tempo real · atualizado ${updatedAgo || 'agora'}`
+  const filtersTitle =
+    activeFilterCount > 0
+      ? `${activeFilterCount} filtro(s) ativo(s) · mostrar ou ocultar filtros`
+      : 'Mostrar ou ocultar filtros'
+  return `
+    <div class="tac-bar">
+      <div class="tac-row tac-row-1">
+        <div class="tac-brand" title="${esc(liveTitle)}">
+          <span class="live-dot"></span>
+          <span class="tac-title">Team Flow</span>
+        </div>
+        <div class="tac-chips" role="group" aria-label="Resumo do fluxo; clique para filtrar">
+          ${chip('needs', 'needs', needsCount, `${needsCount} Você`, `Itens que dependem de ${ownerDisplayName(snap)}`)}
+          ${chip('working', 'work', counts.working, `${counts.working} Ativo`, 'Bots trabalhando agora (mesmo escopo dos filtros)')}
+          ${chip('waiting', 'wait', waitingCount, `${waitingCount} Espera`, 'Itens aguardando externo (PR/CI)')}
+          ${chip('local', 'host-local', localCount, `Local ${localCount}`, 'Bots no runtime local (mesmo escopo do filtro Local)')}
+          ${chip('ssh', 'host-ssh', sshCount, `SSH ${sshCount}`, 'Bots em host remoto pareado via SSH (mesmo escopo do filtro SSH)')}
+        </div>
+        <div class="tac-actions">
+          <button class="fbtn filters-toggle${activeFilterCount > 0 ? ' has-filters' : ''}" data-toggle-filters="1" aria-expanded="${filtersExpanded ? 'true' : 'false'}" aria-controls="tac-filters" title="${esc(filtersTitle)}">⚙ Filtros${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''} ${filtersExpanded ? '▴' : '▾'}</button>
+          ${sysChip(snap)}
+          <button class="fbtn refresh ${refreshing ? 'spinning' : ''}" data-refresh="1" title="Atualizar agora" aria-label="Atualizar agora" ${refreshing ? 'disabled' : ''}>↻</button>
+        </div>
+      </div>
+      ${sysPopoverOpen ? sysPopoverHtml(snap) : ''}
+      <div class="tac-row tac-row-2${filtersExpanded ? ' open' : ''}" id="tac-filters">
+        <div class="tac-group" role="group" aria-label="Filtros de estado">
+          <span class="tac-group-label">Estado</span>
+          <button class="fbtn ${stateAllActive ? 'active' : ''}" data-clear-state="1" title="Mostrar todos os bots (${total}) e limpar filtros de estado, busca, motor e seleção">Todos (${total})</button>
+          <button class="fbtn ${botStateFilter === 'working' ? 'active' : ''}" data-bot-filter="working" title="Bots trabalhando agora (${counts.working}) · clique para filtrar">Ativos (${counts.working})</button>
+          <button class="fbtn ${botStateFilter === 'waiting-review' ? 'active' : ''}" data-bot-filter="waiting-review" title="Bots aguardando revisão (${counts['waiting-review']}) · clique para filtrar">Revisão (${counts['waiting-review']})</button>
+          <button class="fbtn ${botStateFilter === 'non-idle' ? 'active' : ''}" data-bot-filter="non-idle" title="Bots não ociosos, com fila ou próximo passo (${counts['non-idle']}) · clique para filtrar">Não ociosos (${counts['non-idle']})</button>
+          <button class="fbtn ${quickFilter === 'error' ? 'active' : ''}" data-quick="error" title="Bots bloqueados ou com erro, permissão ou sem crédito (${blockedCount}) · clique para filtrar">Bloq. (${blockedCount})</button>
+        </div>
+        <div class="tac-group" role="group" aria-label="Filtros de motor">
+          <span class="tac-group-label">Motor</span>
+          <button class="fbtn eng-ag ${engineFilter === 'antigravity' ? 'active' : ''}" data-filter="antigravity" title="Filtrar pelo motor Antigravity">${engineIconTag('antigravity')}Antigravity</button>
+          <button class="fbtn eng-oc ${engineFilter === 'opencode' ? 'active' : ''}" data-filter="opencode" title="Filtrar pelo motor OpenCode Go">${engineIconTag('opencode')}OpenCode Go</button>
+        </div>
+      </div>
+    </div>`
+}
+
+/** Banner global do filtro por bot: deixa claro que os demais itens estão ocultos. */
+function botFilterBanner(snap: TelemetrySnapshot): string {
+  if (!selectedBotId) return ''
+  const bot = snap.bots.find((candidate) => candidate.id === selectedBotId)
+  if (!bot) return ''
+  return `
+    <div class="bot-filter-banner" role="status">
+      <span class="dot" style="background:${esc(bot.accentHex)}" title="Cor de destaque do bot"></span>
+      <span>Filtrando por <strong>${esc(bot.name)}</strong></span>
+      <button class="mini-btn" data-clear-bot="1">Limpar filtro</button>
+    </div>`
+}
+
+function ownerDisplayName(snap: TelemetrySnapshot): string {
+  return snap.ownerName?.trim() || 'você'
+}
+
+function humanGate(snap: TelemetrySnapshot): string {
+  const needs = snap.items.filter((item) => item.status === 'needs-you')
+  if (needs.length === 0) return ''
+  const cards = needs
+    .map((item) => {
+      const bot = snap.bots.find((candidate) => candidate.id === item.ownerBotId)
+      const accent = bot?.accentHex ?? 'var(--tf-needs)'
+      const avatar = bot?.avatar ?? { kind: 'fallback', src: null }
+      const openKey = itemOpenKey(item, snap)
+      return `
+        <div class="gate-card" data-open-item="${esc(openKey)}" role="button" tabindex="0">
+          <div class="gate-top">
+            <div class="gate-bot">
+              ${avatarHtml(avatar, accent, item.ownerBotName, 'sm')}
+              ${esc(item.ownerBotName)} · #${item.number}
+            </div>
+            ${statusPill(item.status)}
+          </div>
+          <div class="gate-title" title="${esc(item.title)}">${esc(item.title)}</div>
+          <div class="gate-desc" title="${esc(formatUtcTimesToBrasilia(item.question ?? item.fullWaitText ?? item.waitText ?? 'Decisão humana necessária', item.updatedAtMs))}">${esc(formatUtcTimesToBrasilia(item.question ?? item.waitText ?? 'Decisão humana necessária', item.updatedAtMs))}</div>
+          <div class="gate-next" title="${esc(formatUtcTimesToBrasilia(item.fullNextStepLabel ?? item.nextStepLabel, item.updatedAtMs))}">Próximo passo: ${esc(formatUtcTimesToBrasilia(item.nextStepLabel, item.updatedAtMs))}</div>
+        </div>`
+    })
+    .join('')
+  return `
+    <div class="human-gate">
+      <div class="section-head">
+        <div class="section-title" style="color:var(--tf-needs)">● Pendências que dependem de ${esc(ownerDisplayName(snap))}</div>
+        <span class="pill st-needs">Ação humana</span>
+      </div>
+      <div class="gate-list">${cards}</div>
+    </div>`
+}
+
+function pipelineRow(item: TaskFlowItem, snap: TelemetrySnapshot): string {
+  const bot = snap.bots.find((candidate) => candidate.id === item.ownerBotId)
+  const stageLabel = stageLongLabel(item.currentStage, snap.stageLabels)
+  const link = prPill(item) || `<span class="pipe-empty-link" title="${esc(stageLabel)}">${esc(stageLabel)}</span>`
+  const inlinePr = prPill(item)
+  const stateClass =
+    item.status === 'needs-you' ? ' needs' : item.status === 'blocked' ? ' blocked' : ''
+  const now = relativeNow(snap)
+  const createdMs = item.createdAtMs ?? item.updatedAtMs
+  const age = formatAgeCompact(createdMs, now)
+  const band = ageBand(createdMs, now)
+  const ageTitle = `${createdMs ? `Criado em ${formatBrasiliaDateTime(createdMs)}` : 'Data de criação desconhecida'} · Estágio: ${stageLabel} · ${item.progressPct}%`
+  const openKey = itemOpenKey(item, snap)
+  return `
+    <div class="pipe-row${stateClass}" data-open-item="${esc(openKey)}" role="button" tabindex="0" title="${esc(formatUtcTimesToBrasilia(item.fullNextStepLabel ?? item.nextStepLabel, item.updatedAtMs))}">
+      <span class="pipe-stage">${statusStageBadge(item, snap.stageLabels)}</span>
+      <span class="pipe-item">
+        <span class="pipe-num">#${item.number}</span>
+        <span class="pipe-title" title="${esc(item.title)}">${esc(item.title)}</span>
+        ${inlinePr ? `<span class="pipe-pr-inline">${inlinePr}</span>` : ''}
+      </span>
+      <span class="pipe-owner">
+        ${bot ? avatarHtml(bot.avatar, bot.accentHex, bot.name, 'xs') : ''}
+        <span class="pipe-owner-name" title="${esc(item.ownerBotName)}">${esc(item.ownerBotName)}</span>
+      </span>
+      <span class="pipe-link">${link}</span>
+      <span class="pipe-age age-${band}" data-pipe-age="${createdMs ?? ''}" title="${esc(ageTitle)}">
+        <span class="pipe-age-text" data-relative-at="${createdMs ?? ''}" data-relative-kind="compact">${esc(age || '—')}</span>
+        <span class="age-bar"><span class="age-fill"></span></span>
+      </span>
+    </div>`
+}
+
+function pipeline(snap: TelemetrySnapshot): string {
+  const filtered = visibleItems(snap.items, snap.bots)
+  const rows = filtered.map((item) => pipelineRow(item, snap)).join('')
+  return `
+    <div class="panel-box table-pipe-box">
+      <div class="section-head">
+        <div class="section-title">Itens ativos na esteira</div>
+        <span class="sub">${filtered.length} aberto(s)</span>
+      </div>
+      <div class="table-pipe" role="table" aria-label="Esteira de engenharia">
+        <div class="pipe-head" role="row">
+          <span role="columnheader">Status</span>
+          <span role="columnheader">Item</span>
+          <span role="columnheader">Dono</span>
+          <span role="columnheader">Vínculo</span>
+          <span role="columnheader">Aberto há</span>
+        </div>
+        ${rows || '<div class="empty-hint">Sem itens no filtro atual.</div>'}
+      </div>
+    </div>`
+}
+
+function relativeAgo(atMs: number | undefined, now: number): string {
+  if (!atMs) return ''
+  const diff = Math.max(0, now - atMs)
+  const seconds = Math.floor(diff / 1000)
+  if (seconds < 60) return `há ${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `há ${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `há ${hours}h`
+  return `há ${Math.floor(hours / 24)}d`
+}
+
+/** Duração compacta decorrida desde `atMs` (`37s`, `5m`, `2h`, `3d`). */
+function elapsedCompact(atMs: number | undefined, now: number): string {
+  if (!atMs) return ''
+  const diff = Math.max(0, now - atMs)
+  const seconds = Math.floor(diff / 1000)
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h`
+  return `${Math.floor(hours / 24)}d`
+}
+
+/** Atualiza só os textos de tempo relativo no DOM, preservando foco, scroll e cards abertos. */
+function refreshRelativeTimes(): void {
+  if (!snapshot) return
+  const now = relativeNow()
+  for (const container of [root, drawer]) {
+    for (const el of container.querySelectorAll<HTMLElement>('[data-relative-at]')) {
+      const at = Number(el.dataset.relativeAt)
+      if (!Number.isFinite(at) || at <= 0) continue
+      const kind = el.dataset.relativeKind
+      el.textContent =
+        kind === 'compact'
+          ? formatAgeCompact(at, now) || '—'
+          : kind === 'elapsed'
+            ? elapsedCompact(at, now) || '—'
+            : kind === 'measure'
+              ? formatRelativeAgoMinute(at, now) || '—'
+              : relativeAgo(at, now)
+    }
+    for (const el of container.querySelectorAll<HTMLElement>('[data-sys-measure-at]')) {
+      const at = Number(el.dataset.sysMeasureAt)
+      if (!Number.isFinite(at) || at <= 0) continue
+      const ago = formatRelativeAgoMinute(at, now)
+      const fullDate = formatBrasiliaDateTime(at)
+      el.title = ago ? `${ago} · ${fullDate}` : fullDate
+    }
+    for (const el of container.querySelectorAll<HTMLElement>('.pipe-age[data-pipe-age]')) {
+      const at = Number(el.dataset.pipeAge)
+      if (!Number.isFinite(at) || at <= 0) continue
+      const band = ageBand(at, now)
+      el.classList.remove('age-fresh', 'age-medium', 'age-old', 'age-none')
+      el.classList.add(`age-${band}`)
+    }
+    for (const el of container.querySelectorAll<HTMLElement>('[data-stale-at]')) {
+      const at = Number(el.dataset.staleAt)
+      if (!Number.isFinite(at) || at <= 0) continue
+      el.hidden = now - at <= 180_000
+    }
+  }
+}
+
+function stopRelativeTicker(): void {
+  if (relativeTicker !== null) clearInterval(relativeTicker)
+  relativeTicker = null
+}
+
+function startRelativeTicker(): void {
+  if (relativeTicker !== null || document.hidden) return
+  relativeTicker = setInterval(() => {
+    if (document.hidden) return
+    refreshRelativeTimes()
+  }, RELATIVE_TICK_MS)
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    stopRelativeTicker()
+  } else {
+    startRelativeTicker()
+    refreshRelativeTimes()
+  }
+})
+window.addEventListener('pagehide', stopRelativeTicker)
+
+function threadStatusLabel(worker: WorkerExecution): string {
+  const kind = workerAttentionKind(worker)
+  if (kind === 'permission') return '🔐 Permissão'
+  if (kind === 'credit') return '💳 Sem crédito'
+  if (kind === 'error') return '⚠ Erro'
+  if (worker.state === 'working') return 'Executando'
+  if (worker.state === 'waiting') return 'Aguardando'
+  if (worker.state === 'succeeded') return 'Concluído'
+  if (worker.state === 'failed') return 'Falhou'
+  return worker.state
+}
+
+function threadStatusClass(worker: WorkerExecution): string {
+  if (workerAttentionKind(worker) !== 'ok') return 'st-error'
+  if (worker.state === 'working') return 'st-work'
+  if (worker.state === 'waiting') return 'st-wait'
+  if (worker.state === 'succeeded') return 'st-done'
+  if (worker.state === 'failed') return 'st-error'
+  return 'st-idle'
+}
+
+function threadStatusTitle(worker: WorkerExecution): string {
+  const kind = workerAttentionKind(worker)
+  if (kind === 'ok') return threadStatusLabel(worker)
+  const summary = workerAttentionSummary(worker)
+  return summary ? `${threadStatusLabel(worker)} · ${summary}` : threadStatusLabel(worker)
+}
+
+function staleHint(worker: WorkerExecution, now: number): string {
+  if (worker.state !== 'working' || !worker.lastOutputAtMs) return ''
+  // Sessões/workers estruturados sem PTY não têm stream de saída contínuo: o alerta de
+  // 3 min fica reservado a terminais PTY com saída, evitando falso positivo em OpenCode.
+  if (worker.structuredHostOwned === true) return ''
+  const stale = isStaleOutput(worker, now)
+  return `<span class="thread-stale" data-stale-at="${worker.lastOutputAtMs}"${stale ? '' : ' hidden'} title="Última saída em ${esc(formatBrasiliaDateTime(worker.lastOutputAtMs))}">⏱ Sem saída <span data-relative-at="${worker.lastOutputAtMs}">${esc(relativeAgo(worker.lastOutputAtMs, now))}</span></span>`
+}
+
+/** Sub-nós recuados na linha vertical da thread (subagentes aninhados). */
+function childrenHtml(worker: WorkerExecution): string {
+  if (!worker.children || worker.children.length === 0) return ''
+  const nodes = worker.children
+    .map(
+      (child) => `
+      <div class="thread-child">
+        <span class="thread-child-dot"></span>
+        <span class="thread-child-name" title="${esc(child.fullName ?? child.name)}">${esc(child.name)}</span>
+        <span class="pill st-idle" title="${esc(child.agent)}">${esc(child.agent)}</span>
+        <span class="thread-child-state">${esc(child.state)}</span>
+        ${
+          child.toolName
+            ? `<span class="thread-child-tool" title="${esc(child.fullToolText ?? `${child.toolName}${child.toolInput ? `: ${child.toolInput}` : ''}`)}">${esc(child.toolName)}${child.toolInput ? `: ${esc(child.toolInput)}` : ''}</span>`
+            : ''
+        }
+      </div>`
+    )
+    .join('')
+  return `<div class="thread-children">${nodes}</div>`
+}
+
+/** Uma execução renderizada como thread: linha vertical + cabeçalho compacto + corpo recolhível. */
+function cleanBranchRef(branch?: string): string {
+  return (branch ?? '').trim().replace(/^refs\/heads\//, '')
+}
+
+function shortTarget(value: string, max = 56): string {
+  const clean = value.replace(/\s+/g, ' ').trim()
+  if (!clean) return ''
+  if (clean.length <= max) return clean
+  if (!/\s/.test(clean)) {
+    const tail = clean.split(/[\\/]/).filter(Boolean).pop() ?? clean
+    if (tail.length <= max) return tail
+  }
+  return `${clean.slice(0, max - 1)}…`
+}
+
+function toolPillHtml(toolName?: string, toolInput?: string, fullText?: string): string {
+  const rawName = (toolName ?? '').trim()
+  const name = rawName.toLowerCase()
+  const input = (toolInput ?? '').trim()
+  let icon = '🔧'
+  let action = rawName || 'Ferramenta'
+  if (
+    name.includes('terminal') ||
+    name === 'bash' ||
+    name === 'shell' ||
+    name === 'exec_command' ||
+    name === 'run_command' ||
+    name === 'powershell' ||
+    name === 'cmd'
+  ) {
+    icon = '⚙'; action = 'Terminal'
+  } else if (name.includes('read') || name.includes('cat') || name.includes('view')) {
+    icon = '📄'; action = 'Lendo'
+  } else if (name.includes('edit') || name.includes('write') || name.includes('replace') || name.includes('patch')) {
+    icon = '✏️'; action = 'Editando'
+  } else if (name.includes('search') || name.includes('grep') || name.includes('glob') || name.includes('find')) {
+    icon = '🔎'; action = 'Buscando'
+  } else if (name.includes('web') || name.includes('fetch') || name.includes('http') || name.includes('browser')) {
+    icon = '🌐'; action = 'Web'
+  } else if (name.includes('agent') || name.includes('task') || name.includes('dispatch') || name.includes('subagent')) {
+    icon = '🤖'; action = 'Subagente'
+  }
+  const target = shortTarget(input, 56)
+  const label = target ? `${action} · ${target}` : action
+  const title = fullText || (input ? `${rawName || 'tool'}: ${input}` : (rawName || action))
+  return `<span class="tool-pill" title="${esc(title)}"><span class="tool-pill-icon" aria-hidden="true">${icon}</span><span class="tool-pill-text">${esc(label)}</span></span>`
+}
+
+/** Converte o rótulo do modelo (`OpenCode Go · deepseek-v4.1-flash`) em `provider/model`. */
+function compactModelLabel(label: string): string {
+  const clean = (label ?? '').trim()
+  if (!clean) return ''
+  const sep = clean.indexOf(' · ')
+  if (sep < 0) return clean
+  const provider = clean.slice(0, sep).trim().toLowerCase().replace(/\s+/g, '-')
+  const model = clean.slice(sep + 3).trim()
+  return model ? `${provider}/${model}` : provider
+}
+
+interface WorkerModelDisplay {
+  text: string
+  className: string
+  title: string
+}
+
+/** Sessão Home (`session:`) não é worker supervisionado (`ctx_...`). */
+function isHomeSession(worker: WorkerExecution): boolean {
+  return worker.kind === 'session' || worker.dispatchId.startsWith('session:')
+}
+
+/** Subtítulo monoespaçado do modelo real: discreto no padrão, destacado quando foge do padrão. */
+function workerModelDisplay(worker: WorkerExecution): WorkerModelDisplay {
+  const status = worker.modelStatus
+  if (status === 'unspecified') {
+    if (worker.agent === 'antigravity') {
+      return {
+        text: 'antigravity · padrão',
+        className: 'is-default',
+        title: `Modelo: Antigravity · padrão do motor (${modelStatusHint(status)})`
+      }
+    }
+    if (worker.agent === 'opencode') {
+      if (isHomeSession(worker)) {
+        return {
+          text: 'opencode · padrão',
+          className: 'is-default',
+          title: `Modelo: OpenCode · padrão do motor (${modelStatusHint(status)})`
+        }
+      }
+      return {
+        text: '⚠ OpenCode · sem --model',
+        className: 'is-warn',
+        title: `Modelo fora do padrão: OpenCode sem --model · ${modelStatusHint(status)}`
+      }
+    }
+    const fallbackCompact = compactModelLabel(worker.modelLabel) || engineLabel(worker.agent)
+    const fallbackText = isHomeSession(worker)
+      ? fallbackCompact
+      : shortModelName(fallbackCompact) || fallbackCompact
+    return {
+      text: `⚠ ${fallbackText}`,
+      className: 'is-warn',
+      title: `Modelo não especificado pelo host · ${modelStatusHint(status)}`
+    }
+  }
+  const compact = compactModelLabel(worker.modelLabel) || worker.modelLabel || engineLabel(worker.agent)
+  const display = isHomeSession(worker) ? compact : shortModelName(compact) || compact
+  if (status === 'nonstandard') {
+    return {
+      text: `⚠ ${display}`,
+      className: 'is-warn',
+      title: `Modelo fora do padrão (gratuito/não esperado): ${worker.modelLabel}`
+    }
+  }
+  return {
+    text: display,
+    className: 'is-default',
+    title: `Modelo real: ${worker.modelLabel}`
+  }
+}
+
+function workerModelHtml(worker: WorkerExecution): string {
+  const display = workerModelDisplay(worker)
+  return `<span class="thread-model ${display.className}" title="${esc(display.title)}">${esc(display.text)}</span>`
+}
+
+/** Só repete o badge de host na thread quando ele difere do host do bot. */
+function workerHostDiffers(worker: WorkerExecution, bot: BotNode): boolean {
+  const botHost = hostDisplayOfBot(bot)
+  if (bot.hostId && worker.hostId) return bot.hostId !== worker.hostId
+  return workerHostKind(worker) !== botHost.hostKind
+}
+
+function agentMailSenderBot(
+  mail: ParsedAgentMail
+): Pick<BotNode, 'name' | 'avatar' | 'accentHex'> | undefined {
+  if (mail.senderKind === 'owner-item') return undefined
+  const sessionTarget = resolveAgentMailSenderSession(
+    mail.senderSessionId,
+    snapshot?.sessionBots,
+    snapshot?.bots ?? []
+  )
+  if (sessionTarget) {
+    return {
+      name: sessionTarget.name,
+      avatar: sessionTarget.avatar ?? { kind: 'fallback', src: null },
+      accentHex: sessionTarget.accentHex ?? '#475569'
+    }
+  }
+  return findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId, mail.senderSessionId, snapshot?.sessionBots)
+}
+
+function agentMailOwnerName(): string {
+  return snapshot?.ownerName?.trim() || 'Você'
+}
+
+function agentMailSenderName(mail: ParsedAgentMail): string {
+  if (mail.senderKind === 'owner-item') return agentMailOwnerName()
+  const botName = agentMailSenderBot(mail)?.name?.trim()
+  return botName || mail.senderName
+}
+
+function agentMailAvatarHtml(mail: ParsedAgentMail): string {
+  if (mail.senderKind === 'owner-item') {
+    const ownerLabel = agentMailOwnerName()
+    return `<span class="pedido-mail-avatar-fallback" aria-hidden="true">${esc(initials(ownerLabel).slice(0, 1))}</span>`
+  }
+  const senderBot = agentMailSenderBot(mail)
+  if (senderBot) return avatarHtml(senderBot.avatar, senderBot.accentHex, senderBot.name, 'xs')
+  return `<span class="pedido-mail-avatar-fallback" aria-hidden="true">${esc(initials(mail.senderName))}</span>`
+}
+
+function agentMailPedidoHtml(mail: ParsedAgentMail, fullPrompt: string): string {
+  const ownerItem = mail.senderKind === 'owner-item'
+  const typeLabel = ownerItem
+    ? mail.itemNumber != null
+      ? `Item #${mail.itemNumber}`
+      : 'Item'
+    : mail.mailType
+  const typeTitle = ownerItem
+    ? `Notificação de item do dono${mail.itemNumber != null ? ` #${mail.itemNumber}` : ''}`
+    : `Tipo de mensagem: ${mail.mailType}`
+  const typeChip = typeLabel
+    ? `<span class="pedido-mail-type" title="${esc(typeTitle)}">${esc(typeLabel)}</span>`
+    : ''
+  const senderName = agentMailSenderName(mail)
+  const subject = mail.subject || senderName
+  return `<div class="thread-line pedido-mail-line"><span class="k">Pedido</span><div class="pedido-mail"><div class="pedido-mail-sender"><span class="pedido-mail-avatar-slot">${agentMailAvatarHtml(mail)}</span><span class="pedido-mail-name" title="${esc(senderName)}">${esc(senderName)}</span>${typeChip}</div><span class="pedido-mail-subject" title="${esc(fullPrompt)}">${esc(subject)}</span></div></div>`
+}
+
+function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode): string {
+  const icon =
+    worker.agentIconSrc
+      ? `<img class="worker-icon" src="${esc(assetUrl(worker.agentIconSrc))}" alt="${esc(worker.modelLabel)}" title="${esc(worker.modelLabel)}" loading="lazy" draggable="false" />`
+      : ''
+  const isSession = worker.kind === 'session'
+  const rawBranch = (worker.worktreeBranch ?? '').trim()
+  const branch = cleanBranchRef(rawBranch)
+  const wsLabelDisplay = cleanBranchRef(worker.workspaceLabel)
+  const workerFallbackTitle = workerReadableTitle(worker)
+  const workerTitleFullRaw = (worker.fullTitle ?? worker.title ?? '').trim() || workerFallbackTitle
+  const title = isSession
+    ? `💬 ${esc(worker.title ?? 'Sessão viva')}`
+    : esc(workerFallbackTitle)
+  const titleFull = isSession
+    ? (worker.fullTitle ?? worker.title ?? 'Sessão viva')
+    : workerTitleFullRaw === worker.dispatchId
+      ? worker.dispatchId
+      : `${workerTitleFullRaw} · ${worker.dispatchId}`
+  const expanded =
+    expandedThreads.has(worker.dispatchId) || Boolean(worker.permissionBlocked) || Boolean(worker.interrupted)
+  const arrow = expanded ? '▾' : '▸'
+  const startedAt = worker.stateStartedAtMs ?? worker.startedAtMs
+  const elapsed = elapsedCompact(startedAt, now)
+  const stateTitle = `${threadStatusTitle(worker)}${elapsed ? ` · ${elapsed}` : ''}`
+  const stateStartTitle = startedAt ? `Início: ${formatBrasiliaDateTime(startedAt)}` : ''
+  const hasTool = Boolean(worker.toolName || worker.toolInput)
+  const headToolHtml =
+    !isSession && hasTool
+      ? `<span class="thread-head-tool">${toolPillHtml(worker.toolName, worker.toolInput, worker.fullToolText)}</span>`
+      : ''
+  const toolLine =
+    isSession && hasTool
+      ? `<div class="thread-line"><span class="k">Ferramenta</span>${toolPillHtml(worker.toolName, worker.toolInput, worker.fullToolText)}</div>`
+      : ''
+  const execMetaLine = !isSession
+    ? `<div class="thread-line thread-exec-meta"><span class="k">Execução</span><code class="thread-exec-id" title="${esc(worker.dispatchId)}">${esc(worker.dispatchId)}</code></div>`
+    : ''
+  const stateTimeHtml = elapsed
+    ? `<span data-relative-at="${startedAt}" data-relative-kind="elapsed"${stateStartTitle ? ` title="${esc(stateStartTitle)}"` : ''}>${esc(elapsed)}</span>`
+    : ''
+  const stateBody = isSession
+    ? `● ${esc(threadStatusLabel(worker))}${elapsed ? ` · <span data-relative-at="${startedAt}" data-relative-kind="elapsed"${stateStartTitle ? ` title="${esc(stateStartTitle)}"` : ''}>${esc(elapsed)}</span>` : ''}`
+    : elapsed
+      ? `● <span class="thread-state-verb">${esc(threadStatusLabel(worker))} · </span>${stateTimeHtml}`
+      : `● ${esc(threadStatusLabel(worker))}`
+  const messageFull = worker.fullLastMessage ?? worker.lastMessage ?? ''
+  const messageLine = worker.lastMessage
+    ? `<div class="thread-line"><span class="k">Última mensagem</span><span title="${esc(messageFull)}">${esc(worker.lastMessage)}</span></div>`
+    : ''
+  const attentionKind = workerAttentionKind(worker)
+  const attentionSummary = workerAttentionSummary(worker)
+  const alertTitle = attentionSummary || messageFull
+  const attentionAlert =
+    attentionKind === 'permission'
+      ? `<div class="thread-alert" title="${esc(alertTitle || 'Esperando permissão no Terminal')}">🔐 Esperando permissão no Terminal${worker.interrupted ? ' · interrompido' : ''}</div>`
+      : attentionKind === 'credit'
+        ? `<div class="thread-alert" title="${esc(alertTitle || 'Sem crédito')}">💳 Sem crédito${attentionSummary ? ` · ${esc(attentionSummary)}` : ''}</div>`
+        : attentionKind === 'error'
+          ? `<div class="thread-alert" title="${esc(alertTitle || 'Erro')}">⚠ Erro${attentionSummary ? ` · ${esc(attentionSummary)}` : ''}</div>`
+          : ''
+  const branchRedundant = isRedundantWorkspaceBranch(wsLabelDisplay, branch)
+  const wsTitle = [
+    wsLabelDisplay ? `Worktree: ${wsLabelDisplay}` : '',
+    rawBranch ? `Branch: ${rawBranch}` : ''
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const workspaceButton = worker.workspaceId
+    ? `<button class="mini-btn thread-open-ws" data-open-workspace="${esc(worker.workspaceId)}" data-workspace-branch="${esc(worker.worktreeBranch ?? '')}" ${worker.worktreeIdentityKey ? `data-workspace-identity="${esc(worker.worktreeIdentityKey)}"` : ''} ${worker.hostId ? `data-workspace-host="${esc(worker.hostId)}"` : ''} title="Ir para o workspace desta execução (${esc(wsTitle)})">Abrir ↗</button>`
+    : ''
+  const workspaceFoot =
+    worker.workspaceId || wsLabelDisplay
+      ? `<div class="thread-foot">
+          <span class="thread-ws" title="${esc(wsTitle || worker.workspaceId || wsLabelDisplay)}"><span class="k">Workspace:</span> <span class="thread-ws-name">${esc(wsLabelDisplay || '—')}</span>${branch && !branchRedundant ? ` <code title="${esc(rawBranch)}">${esc(branch)}</code>` : ''}</span>
+          ${workspaceButton}
+        </div>`
+      : ''
+  const showHost = workerHostDiffers(worker, parentBot)
+  const hasLinkedItem = worker.itemNumber != null && !isSession
+  const linkedItemTitle = (worker.itemTitle ?? '').trim()
+  const taskTitle = (worker.fullTitle ?? worker.title ?? '').trim()
+  const mergedTitleShort = (linkedItemTitle || worker.title || '').trim()
+  const mergedTitleFull = (linkedItemTitle || taskTitle).trim()
+  const taskIsDistinct = Boolean(
+    linkedItemTitle && taskTitle && !titlesEquivalentForUi(linkedItemTitle, taskTitle)
+  )
+  const linkedItemKey = hasLinkedItem ? workerItemOpenKey(worker, parentBot) : ''
+  const itemLine = hasLinkedItem
+    ? `<button type="button" class="thread-line thread-item-task thread-item-open" data-open-item="${esc(linkedItemKey)}" title="${esc(`#${worker.itemNumber}${mergedTitleFull ? ` · ${mergedTitleFull}` : ''}`)}"><span class="k">Item</span><span class="thread-item-ref"><strong>#${worker.itemNumber}</strong> ↗</span>${mergedTitleShort ? `<span class="thread-item-title" title="${esc(mergedTitleFull)}">${esc(mergedTitleShort)}</span>` : ''}</button>`
+    : ''
+  const taskLine =
+    worker.title && !isSession && (!hasLinkedItem || taskIsDistinct)
+      ? `<div class="thread-line"><span class="k">Tarefa</span><span title="${esc(taskTitle)}">${esc(worker.title)}</span></div>`
+      : ''
+  const hasItemLine = hasLinkedItem
+  const hasTaskLine = Boolean(worker.title && !isSession && (!hasLinkedItem || taskIsDistinct))
+  const promptFull = (worker.fullPrompt ?? worker.prompt ?? '').trim()
+  const showPedido = Boolean(
+    isSession && worker.state === 'working' && !hasItemLine && !hasTaskLine && promptFull
+  )
+  const pedidoMail = showPedido ? parseAgentMail(promptFull) : null
+  const pedidoLine = showPedido
+    ? pedidoMail
+      ? agentMailPedidoHtml(pedidoMail, promptFull)
+      : `<div class="thread-line"><span class="k">Pedido</span><span class="pedido-text" title="${esc(promptFull)}">${esc(worker.prompt ?? promptFull)}</span></div>`
+    : ''
+  const progressShort = (worker.progressHint ?? '').trim()
+  const progressFull = (worker.fullProgressHint ?? worker.progressHint ?? '').trim()
+  const taskShort = (worker.title ?? '').trim()
+  const taskFull = (worker.fullTitle ?? worker.title ?? '').trim()
+  const showProgress =
+    Boolean(progressShort) &&
+    progressShort !== taskShort &&
+    (!taskFull || progressFull !== taskFull)
+  const progressLine = showProgress
+    ? `<div class="thread-line"><span class="k">Progresso</span><span title="${esc(progressFull)}">${esc(worker.progressHint ?? '')}</span></div>`
+    : ''
+  const body = expanded
+    ? `<div class="thread-body">
+        ${attentionAlert}
+        ${itemLine}
+        ${taskLine}
+        ${execMetaLine}
+        ${pedidoLine}
+        ${toolLine}
+        ${messageLine}
+        ${progressLine}
+        ${childrenHtml(worker)}
+        ${workspaceFoot}
+      </div>`
+    : ''
+  return `
+    <div class="thread ${threadStatusClass(worker)}${attentionKind !== 'ok' ? ' permission' : ''}${isSession ? ' session' : ''}">
+      <div class="thread-head">
+        <button class="thread-toggle" data-toggle-thread="${esc(worker.dispatchId)}" title="${expanded ? 'Recolher' : 'Expandir'} thread">${arrow}</button>
+        ${icon}
+        <div class="thread-head-main">
+          <span class="thread-title" title="${esc(`${worker.parentBotName} · ${titleFull}`)}">${title}</span>
+          ${
+            isSession
+              ? workerModelHtml(worker)
+              : `<div class="thread-subline">${workerModelHtml(worker)}${headToolHtml}</div>`
+          }
+        </div>
+        <div class="thread-head-meta">
+          ${showHost ? hostPill(worker.host, worker.hostDetail, workerHostKind(worker)) : ''}
+          <span class="pill thread-state ${threadStatusClass(worker)}" title="${esc(stateTitle)}">${stateBody}</span>
+          ${staleHint(worker, now)}
+        </div>
+      </div>
+      ${body}
+    </div>`
+}
+
+/** Resumo compacto de itens/espera para o subtítulo do card do bot. */
+function botCountSummary(bot: BotNode): string {
+  const open = openItemsOf(bot)
+  const waiting = open.filter((item) => item.status === 'waiting').length
+  const planned = open.filter((item) => item.status === 'planned').length
+  const active = open.filter((item) => item.status !== 'planned').length
+  if (waiting > 0) return `${waiting} espera`
+  if (bot.needsYouCount > 0) return `${bot.needsYouCount} needs you`
+  if (active > 0) return `${active} ${active === 1 ? 'item' : 'itens'}`
+  if (planned > 0) return `${planned} planejado${planned === 1 ? '' : 's'}`
+  return ''
+}
+
+function botSubtitle(bot: BotNode): string {
+  const counts = botCountSummary(bot)
+  return counts ? `${bot.roleLabel} · ${counts}` : bot.roleLabel
+}
+
+function botSubtitleTitle(bot: BotNode): string {
+  const role = bot.fullRoleLabel ?? bot.roleLabel
+  const counts = botCountSummary(bot)
+  return counts ? `${role} · ${counts}` : role
+}
+
+/** Worker em modelo fora do padrão ou OpenCode sem `--model` pede atenção no card. */
+function botHasModelAttention(bot: BotNode): boolean {
+  if (bot.modelStatus === 'nonstandard') return true
+  return bot.activeWorkers.some(
+    (worker) =>
+      worker.modelStatus === 'nonstandard' ||
+      (worker.agent === 'opencode' && worker.modelStatus === 'unspecified' && !isHomeSession(worker))
+  )
+}
+
+type BotCardTone = 'work' | 'wait' | 'needs' | 'blocked' | 'idle'
+
+/** Borda esquerda do card: verde executando, azul espera, âmbar atenção, vermelho bloqueio. */
+function botCardTone(bot: BotNode, attentionKinds: Set<WorkerAttentionKind>): BotCardTone {
+  const open = openItemsOf(bot)
+  if (
+    bot.liveState === 'blocked' ||
+    attentionKinds.size > 0 ||
+    open.some((item) => item.status === 'blocked')
+  ) {
+    return 'blocked'
+  }
+  if (bot.needsYouCount > 0 || bot.liveState === 'needs-you' || botHasModelAttention(bot)) {
+    return 'needs'
+  }
+  if (bot.paused === true) return 'idle'
+  if (
+    bot.liveState === 'working' ||
+    bot.liveState === 'reviewing' ||
+    bot.activeWorkers.some((worker) => worker.state === 'working')
+  ) {
+    return 'work'
+  }
+  if (bot.liveState === 'waiting' || open.some((item) => item.status === 'waiting')) {
+    return 'wait'
+  }
+  return 'idle'
+}
+
+function botCard(bot: BotNode, hasSelectedBot: boolean, allowDrag: boolean, ownerLabel = 'você'): string {
+  const now = relativeNow()
+  const isSelected = selectedBotId === bot.id
+  const dimmed = hasSelectedBot && !isSelected ? 'dimmed' : ''
+  const attentionKinds = botAttentionKinds(bot)
+  const host = hostDisplayOfBot(bot)
+  const cardTone = botCardTone(bot, attentionKinds)
+  const session = bot.activeWorkers.find((worker) => worker.kind === 'session')
+  const openButton = `<button class="mini-btn bot-home" data-open-bot="${esc(bot.id)}" data-bot-name="${esc(bot.name)}" data-bot-folder="${esc(bot.folder)}" ${session?.chatId ? `data-chat-id="${esc(session.chatId)}"` : ''} ${(bot.hostId ?? session?.hostId) ? `data-host-id="${esc(bot.hostId ?? session?.hostId ?? '')}"` : ''} title="Abrir Home/chat de ${esc(bot.name)}">Home ↗</button>`
+  const badges = [
+    bot.needsYouCount > 0
+      ? `<span class="pill st-needs" title="Itens que dependem de ${esc(ownerLabel)}">${bot.needsYouCount} needs you</span>`
+      : '',
+    attentionKinds.has('permission')
+      ? '<span class="pill st-error" title="Worker aguardando permissão no Terminal">🔐 Permissão</span>'
+      : '',
+    attentionKinds.has('credit')
+      ? '<span class="pill st-error" title="Worker parou por falta de crédito/cota">💳 Sem crédito</span>'
+      : '',
+    attentionKinds.has('error')
+      ? '<span class="pill st-error" title="Worker com erro/falha">⚠ Erro</span>'
+      : '',
+    bot.paused === true ? '<span class="pill st-idle" title="Bot pausado no Orca">⏸ Pausado</span>' : ''
+  ]
+    .filter(Boolean)
+    .join('')
+  const linked = (bot.linked ?? [])
+    .map((name) => `<span class="pill conn" title="Conector vinculado: ${esc(name)}">${esc(name)}</span>`)
+    .join('')
+  const threads =
+    bot.activeWorkers.length > 0
+      ? `<div class="threads">${bot.activeWorkers.map((worker) => workerThread(worker, now, bot)).join('')}</div>`
+      : ''
+  return `
+    <div class="bot-card bot-state-${cardTone} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed}" data-bot-card="${esc(bot.id)}">
+      <div class="bot-head">
+        <span class="bot-avatar-hit" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot">
+          ${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'sm')}
+          <span class="bot-status-dot ${LIVE_CLASS[bot.liveState] ?? 'st-idle'}" title="Estado: ${esc(LIVE_LABEL[bot.liveState] ?? bot.liveState)}" aria-hidden="true"></span>
+        </span>
+        <div class="bot-head-text">
+          <div class="bot-name" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot: ${esc(bot.name)}">${esc(bot.name)}</div>
+          <div class="bot-role" title="${esc(botSubtitleTitle(bot))}">${esc(botSubtitle(bot))}</div>
+        </div>
+        ${openButton}
+        ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
+      </div>
+      <div class="bot-chips">
+        ${engineShortPill(bot)}${botModelPill(bot)}
+        ${host ? hostPill(host.host, host.hostDetail, host.hostKind) : ''}
+        ${linked}
+        ${badges}
+        ${isSelected ? '<span class="pill selected-pill" title="Filtro ativo neste bot">filtro ativo</span>' : ''}
+      </div>
+      ${threads}
+    </div>`
+}
+
+interface LegendState {
+  color: string
+  label: string
+  quick: Exclude<QuickFilter, 'all'>
+  title: string
+}
+
+interface LegendChip {
+  color: string
+  label: string
+  title: string
+  quick?: Exclude<QuickFilter, 'all'>
+  filter?: 'antigravity' | 'opencode'
+  icon?: 'antigravity' | 'opencode'
+}
+
+function legend(snap: TelemetrySnapshot): string {
+  const states: LegendState[] = [
+    {
+      color: 'var(--tf-needs)',
+      label: 'Needs you',
+      quick: 'needs',
+      title: `Itens que dependem de ${ownerDisplayName(snap)}`
+    },
+    {
+      color: 'var(--tf-error)',
+      label: 'Bloqueio / Erro',
+      quick: 'error',
+      title: 'Itens bloqueados ou bots com erro/permissão/sem crédito'
+    },
+    {
+      color: 'var(--tf-work)',
+      label: 'Executando agora',
+      quick: 'working',
+      title: 'Itens em execução (workers ativos)'
+    },
+    {
+      color: 'var(--tf-review)',
+      label: 'Revisão',
+      quick: 'reviewing',
+      title: 'Itens ou bots em revisão'
+    },
+    {
+      color: 'var(--tf-wait)',
+      label: 'Aguardando externo (PR/CI)',
+      quick: 'waiting',
+      title: 'Itens aguardando PR/CI ou liberação externa'
+    }
+  ]
+  const engines: LegendChip[] = [
+    {
+      color: 'var(--tf-engine-ag)',
+      label: 'Antigravity',
+      icon: 'antigravity',
+      title: 'Filtrar pelos bots/workers do motor Antigravity',
+      filter: 'antigravity'
+    },
+    {
+      color: 'var(--tf-engine-oc)',
+      label: 'OpenCode Go',
+      icon: 'opencode',
+      title: 'Filtrar pelos bots/workers do motor OpenCode Go',
+      filter: 'opencode'
+    }
+  ]
+  const hosts: LegendChip[] = [
+    {
+      color: 'var(--tf-host-remote)',
+      label: '🖥 Local',
+      title: 'Runtime local (onde o Orca Desktop roda)',
+      quick: 'local'
+    },
+    {
+      color: 'var(--tf-host-nb)',
+      label: '🌐 SSH',
+      title: 'Host remoto pareado via SSH',
+      quick: 'ssh'
+    }
+  ]
+  const stateItem = (entry: LegendState): string =>
+    `<button type="button" class="leg-item ${quickFilter === entry.quick ? 'active' : ''}" data-quick="${entry.quick}" title="${esc(`${entry.title} · clique para filtrar`)}"><span class="dot" style="background:${entry.color}"></span>${esc(entry.label)}</button>`
+  const chip = (entry: LegendChip): string => {
+    const active = entry.filter ? engineFilter === entry.filter : quickFilter === entry.quick
+    const attr = entry.filter ? `data-filter="${entry.filter}"` : `data-quick="${entry.quick}"`
+    return `<button type="button" class="leg-chip ${active ? 'active' : ''}" style="--chip:${entry.color}" ${attr} title="${esc(`${entry.title} · clique para filtrar`)}">${entry.icon ? engineIconTag(entry.icon) : ''}${esc(entry.label)}</button>`
+  }
+  return `<div class="legend">
+    <div class="leg-group">${states.map(stateItem).join('')}</div>
+    <div class="leg-group leg-engines">${engines.map(chip).join('')}</div>
+    <div class="leg-group leg-hosts">${hosts.map(chip).join('')}</div>
+  </div>`
+}
+
+function orderedBotsForDisplay(snap: TelemetrySnapshot): BotNode[] {
+  const frozen =
+    botOrderMode === 'activity' && botsGridHovered ? frozenBotOrderIds : null
+  return resolveDisplayedBots(snap.bots, snap.items, customBotOrder, botOrderMode, frozen)
+}
+
+function currentDisplayedBotIds(): string[] {
+  const ids: string[] = []
+  for (const card of root.querySelectorAll<HTMLElement>('.bots-grid .bot-card[data-bot-card]')) {
+    const id = card.dataset.botCard
+    if (id) ids.push(id)
+  }
+  return ids
+}
+
+function handleBotsGridEnter(): void {
+  if (botsGridHovered) return
+  botsGridHovered = true
+  if (botOrderMode === 'activity') frozenBotOrderIds = currentDisplayedBotIds()
+}
+
+function handleBotsGridLeave(): void {
+  if (!botsGridHovered) return
+  botsGridHovered = false
+  const hadFrozen = frozenBotOrderIds !== null
+  frozenBotOrderIds = null
+  if (botOrderMode === 'activity' && hadFrozen) render()
+}
+
+function bindBotsGridHover(): void {
+  const grid = root.querySelector<HTMLElement>('.bots-grid')
+  if (!grid) return
+  grid.addEventListener('mouseenter', handleBotsGridEnter)
+  grid.addEventListener('pointerenter', handleBotsGridEnter)
+  grid.addEventListener('mouseleave', handleBotsGridLeave)
+  grid.addEventListener('pointerleave', handleBotsGridLeave)
+}
+
+function botsSection(snap: TelemetrySnapshot): string {
+  const orderedBots = orderedBotsForDisplay(snap)
+  const scopedBots = botsInScope(orderedBots)
+  const counts = countBotStateFilters(scopedBots, snap.items)
+  const visible = filterBotsByState(scopedBots, snap.items, botStateFilter)
+  const visibleBotIds = new Set(visible.map((bot) => bot.id))
+  const openItemsCount = snap.items.filter(
+    (item) => item.status !== 'done' && visibleBotIds.has(item.ownerBotId)
+  ).length
+  const resetOrderVisible = shouldShowResetBotOrder(botOrderMode, snap.bots, customBotOrder)
+  const selectedBot = selectedBotId ? snap.bots.find((bot) => bot.id === selectedBotId) : undefined
+  const selectedHidden = Boolean(selectedBot && !visible.some((bot) => bot.id === selectedBot.id))
+  const hasActiveBotSelection = Boolean(selectedBot)
+
+  const filterButtons: { key: BotStateFilter; label: string; count: number }[] = [
+    { key: 'all', label: 'Todos', count: counts.all },
+    { key: 'working', label: 'Trabalhando', count: counts.working },
+    { key: 'waiting-review', label: 'Aguardando revisão', count: counts['waiting-review'] },
+    { key: 'non-idle', label: 'Não ociosos', count: counts['non-idle'] }
+  ]
+
+  const orderModeControl = `<div class="bot-order-mode" role="group" aria-label="Ordenação dos bots">
+      <button type="button" class="bot-order-mode-btn${botOrderMode === 'activity' ? ' active' : ''}" data-bot-order-mode="activity" aria-pressed="${botOrderMode === 'activity' ? 'true' : 'false'}" title="Ordenar por atividade: executando, aguardando você, recém-ativos e ociosos">⚡ Por atividade</button>
+      <button type="button" class="bot-order-mode-btn${botOrderMode === 'manual' ? ' active' : ''}" data-bot-order-mode="manual" aria-pressed="${botOrderMode === 'manual' ? 'true' : 'false'}" title="Ordenação manual: arraste pelo grip ⋮⋮ para reordenar">⋮⋮ Manual</button>
+    </div>`
+
+  const resetOrderButton = resetOrderVisible
+    ? `<button class="fbtn subtle" data-reset-bot-order="1" title="Voltar para a ordem padrão dos bots">↺ Resetar</button>`
+    : ''
+
+  const selectionWarning =
+    selectedBot && selectedHidden
+      ? `<div class="bots-selection-bar warn">
+          <span>⚠ O bot selecionado (<strong>${esc(selectedBot.name)}</strong>) está oculto pelo filtro “${esc(botFilterLabel(botStateFilter))}”.</span>
+          <div class="bots-selection-actions">
+            <button class="mini-btn" data-clear-bot="1">Limpar seleção</button>
+            ${botStateFilter !== 'all' ? '<button class="mini-btn" data-bot-filter="all">Mostrar todos os bots</button>' : ''}
+          </div>
+        </div>`
+      : ''
+
+  const emptyState = `<div class="empty-hint bots-empty">
+    <span>Nenhum bot corresponde ao filtro atual.</span>
+    ${botStateFilter !== 'all' ? '<button class="mini-btn" data-bot-filter="all">Mostrar todos os bots</button>' : ''}
+    ${engineFilter !== 'all' || quickFilter !== 'all' || selectedBotId ? '<button class="mini-btn" data-filter="all">Limpar filtros</button>' : ''}
+  </div>`
+
+  const cards = visible.map((bot) => botCard(bot, hasActiveBotSelection, botOrderMode === 'manual', ownerDisplayName(snap))).join('')
+
+  return `
+    <div class="panel-box">
+      <div class="section-head bots-head">
+        <div class="bots-title-row">
+          <div class="section-title">Bots do time</div>
+          <span class="sub bots-counter">${visible.length} de ${snap.bots.length} visíveis · ${openItemsCount} itens abertos</span>
+        </div>
+        <div class="bots-toolbar">
+          ${orderModeControl}
+          ${resetOrderButton}
+        </div>
+      </div>
+      ${selectionWarning}
+      <div class="bots-grid bots-grid-mode-${botOrderMode}" data-bot-order-current="${botOrderMode}">${cards || emptyState}</div>
+    </div>`
+}
+
+function currentViewKey(snap: TelemetrySnapshot): string {
+  if (snap !== lastStructuralSnapshot) {
+    lastStructuralSnapshot = snap
+    lastStructuralSignature = snapshotStructuralSignature(snap)
+  }
+  return JSON.stringify([
+    lastStructuralSignature,
+    selectedBotId,
+    selectedItem,
+    engineFilter,
+    quickFilter,
+    botStateFilter,
+    filtersExpanded,
+    descriptionExpanded,
+    sysPopoverOpen,
+    sysMeasuring,
+    sysMeasureResult,
+    customBotOrder,
+    botOrderMode,
+    botsGridHovered,
+    frozenBotOrderIds,
+    activatingPairedServer,
+    snap.language ?? '',
+    snap.pairedServers ?? [],
+    [...expandedThreads].sort()
+  ])
+}
+
+/** Atualiza só o micro-chip/popover de telemetria sem repintar o DOM inteiro. */
+function patchTelemetryDom(snap: TelemetrySnapshot): void {
+  const chip = root.querySelector<HTMLElement>('[data-toggle-sys]')
+  if (chip) {
+    const metrics = snap.systemMetrics
+    const hasHost = Boolean(metrics && metrics.host.totalMemBytes > 0)
+    const ramTone = hasHost ? memorySeverityClass(metrics?.host.memoryUsagePercent) : ''
+    chip.className = `fbtn sys-chip${sysPopoverOpen ? ' is-open' : ''}${ramTone ? ` ${ramTone}` : ''}`
+    chip.setAttribute('aria-expanded', sysPopoverOpen ? 'true' : 'false')
+    chip.title = systemMetricsTitle(snap)
+    const full = chip.querySelector<HTMLElement>('.sys-chip-full')
+    if (full) full.textContent = hasHost ? `RAM ${formatSystemPercent(metrics?.host.memoryUsagePercent)}` : 'Sys'
+    const short = chip.querySelector<HTMLElement>('.sys-chip-short')
+    if (short) short.textContent = hasHost ? formatSystemPercent(metrics?.host.memoryUsagePercent) : 'Sys'
+  }
+  if (!sysPopoverOpen) return
+  const popover = root.querySelector<HTMLElement>('#tac-sys-popover')
+  if (!popover) return
+  const active = document.activeElement
+  const shouldRestoreMeasureFocus =
+    active instanceof HTMLElement && popover.contains(active) && Boolean(active.dataset.measureMem)
+  const holder = document.createElement('div')
+  holder.innerHTML = sysPopoverHtml(snap).trim()
+  const next = holder.firstElementChild as HTMLElement | null
+  if (next) {
+    popover.replaceWith(next)
+    if (shouldRestoreMeasureFocus) {
+      next.querySelector<HTMLElement>('[data-measure-mem]')?.focus()
+    }
+  }
+}
+
+function render(): void {
+  if (!snapshot) return
+  const snap = snapshot
+  if (selectedBotId && !snap.bots.some((bot) => bot.id === selectedBotId)) {
+    selectedBotId = null
+  }
+  const viewKey = currentViewKey(snap)
+  if (viewKey === lastRenderedViewKey && root.firstElementChild) {
+    patchTelemetryDom(snap)
+    refreshRelativeTimes()
+    return
+  }
+  lastRenderedViewKey = viewKey
+  const noticeLines = [
+    ...(snap.warnings ?? []),
+    ...(snap.diagnostics ? [snap.diagnostics] : [])
+  ].filter(Boolean)
+  const noticeText = noticeLines.join(' · ')
+  const bodyHtml =
+    snap.bots.length === 0
+      ? emptyOnboardingCard(snap)
+      : `
+      ${botFilterBanner(snap)}
+      ${humanGate(snap)}
+      ${pipeline(snap)}
+      ${botsSection(snap)}
+      ${legend(snap)}`
+  root.innerHTML = `
+    <div class="cockpit">
+      ${topBar(snap)}
+      ${bodyHtml}
+      ${noticeLines.length > 0 ? `<div class="empty-hint diag" title="${esc(noticeText)}">${esc(noticeText)}</div>` : ''}
+    </div>`
+  if (resolvePanelLocale(snap.language) === 'en') {
+    translatePanelDomToEnglish(root)
+  }
+  bindBotsGridHover()
+  if (selectedItem !== null) renderDrawer()
+}
+
+type InspectorIconName =
+  | 'status'
+  | 'stage'
+  | 'owner'
+  | 'pr'
+  | 'dispatch'
+  | 'worker'
+  | 'chat'
+  | 'issue'
+  | 'clock'
+  | 'file'
+  | 'target'
+  | 'external'
+
+const INSPECTOR_ICONS: Record<InspectorIconName, string> = {
+  status: '<path d="M2 8h3l1.5-3 2 6L10 8h4"/>',
+  stage: '<path d="M4 14V2.5"/><path d="M4 3h7l-1.5 2.5L11 8H4"/>',
+  owner:
+    '<circle cx="8" cy="5.5" r="2.5"/><path d="M3.5 13.5c0-2.5 2-4 4.5-4s4.5 1.5 4.5 4"/>',
+  pr: '<circle cx="4.5" cy="4" r="1.5"/><circle cx="4.5" cy="12" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.5v5M11.5 7.5c0 2-1.5 3-4 3H6"/>',
+  dispatch: '<path d="M3 4.5 5.5 7 3 9.5"/><path d="M8 10.5h5"/>',
+  worker: '<path d="M3 8.5 6 11.5 13 4.5"/>',
+  chat: '<path d="M3 3.5h10v7H8l-3 2.5v-2.5H3z"/>',
+  issue:
+    '<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="1.2" fill="currentColor" stroke="none"/>',
+  clock: '<circle cx="8" cy="8" r="5.5"/><path d="M8 4.5V8l2.5 1.5"/>',
+  file: '<path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/>',
+  target: '<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2.5"/>',
+  external: '<path d="M6.5 3.5h-3v9h9v-3"/><path d="M9 3.5h4v4M13 3.5 7.5 9"/>'
+}
+
+function inspectorIcon(name: InspectorIconName): string {
+  return `<span class="prop-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${INSPECTOR_ICONS[name]}</svg></span>`
+}
+
+function propRow(name: InspectorIconName, label: string, value: string): string {
+  return `<div class="prop-row" role="row">${inspectorIcon(name)}<span class="prop-label" role="cell">${esc(label)}</span><span class="prop-value" role="cell">${value}</span></div>`
+}
+
+function descriptionOrigin(item: TaskFlowItem): { requester?: string; via?: string } {
+  return resolveDescriptionOrigin(item.originRequester, item.originVia, item.ownerBotName)
+}
+
+function descriptionHeading(item: TaskFlowItem): string {
+  const { requester } = descriptionOrigin(item)
+  if (requester) return `Descrição · Pedido de ${requester}`
+  if (item.originDirect) return 'Descrição · Pedido direto'
+  return 'Descrição'
+}
+
+function descriptionOriginBadge(item: TaskFlowItem): string {
+  const { via } = descriptionOrigin(item)
+  if (!via) return ''
+  return `<span class="pill desc-origin" title="Delegado via ${esc(via)}">↗ Via ${esc(via)}</span>`
+}
+
+function descriptionBlock(
+  description?: string,
+  heading = 'Descrição',
+  originBadge = '',
+  expanded = false
+): string {
+  if (!description) return ''
+  const previewText = formatInlinePlain(description)
+  const long = description.length > 180
+  const head = `<div class="desc-head"><span class="k">${esc(heading)}</span>${originBadge}</div>`
+  if (!long) {
+    return `<div class="block desc-block">${head}<div class="desc-full desc-short">${renderDescriptionHtml(description)}</div></div>`
+  }
+  const body = expanded
+    ? `<div class="desc-full">${renderDescriptionHtml(description)}</div>`
+    : `<p class="desc-preview" title="${esc(previewText)}">${esc(previewText)}</p>`
+  const toggle = `<button type="button" class="desc-toggle" data-toggle-description="1" aria-expanded="${expanded ? 'true' : 'false'}" title="${esc(previewText)}">${expanded ? 'Recolher descrição ▴' : 'Ver descrição completa ▾'}</button>`
+  return `<div class="block desc-block">${head}${body}${toggle}</div>`
+}
+
+function originBadgeHtml(item: TaskFlowItem): string {
+  if (item.originRequester) {
+    const via =
+      item.originVia && item.originVia.toLowerCase() !== item.originRequester.toLowerCase()
+        ? ` via ${esc(item.originVia)}`
+        : ''
+    return `<span class="pill drawer-badge origin" title="Origem: ${esc(item.originLabel ?? `Pedido de ${item.originRequester}`)}">👤 Pedido de ${esc(item.originRequester)}${via}</span>`
+  }
+  if (item.originDirect) {
+    const via = item.originVia ? ` via ${esc(item.originVia)}` : ''
+    return `<span class="pill drawer-badge origin" title="Origem: ${esc(item.originLabel ?? 'Pedido direto')}">👤 Pedido direto${via}</span>`
+  }
+  if (item.originVia) {
+    return `<span class="pill drawer-badge origin" title="Origem: Via ${esc(item.originVia)}">↗ Via ${esc(item.originVia)}</span>`
+  }
+  return ''
+}
+
+function ownerDisplayHtml(item: TaskFlowItem, bot: BotNode | undefined): string {
+  if (!bot) return esc(item.ownerBotName)
+  const rawEngine = (bot.rawAgent ?? '').trim()
+  const engineBadge = rawEngine
+    ? `${engineIconTag(rawEngine)}${esc(engineLabel(rawEngine))}`
+    : `${engineIconTag(bot.agent)}${esc(engineLabel(bot.agent))}`
+  const modelText = realBotModelText(bot)
+  const effort = (bot.launchEffort ?? '').trim()
+  const title = modelText
+    ? `Motor ${botEngineName(bot)} · ${bot.modelLabel}${effort ? ` · esforço: ${effort}` : ''} · ${modelStatusHint(bot.modelStatus)}`
+    : `Motor ${botEngineName(bot)} · ${modelStatusHint(bot.modelStatus)}`
+  const cls = bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'
+  const modelHtml = modelText
+    ? `<div class="owner-model${bot.modelStatus === 'nonstandard' ? ' model-nonstandard' : ''}" title="${esc(`Modelo real: ${bot.modelLabel}${effort ? ` · esforço: ${effort}` : ''}`)}">${esc(modelText)}</div>`
+    : ''
+  return `<span class="owner-chip">${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'xs')}<span class="owner-ident"><span class="owner-name" title="${esc(bot.fullRoleLabel ?? bot.roleLabel)}">${esc(item.ownerBotName)}</span>${modelHtml}</span><span class="pill owner-engine ${cls}" title="${esc(title)}">${engineBadge}</span></span>`
+}
+
+function sessionValueHtml(item: TaskFlowItem): string {
+  const chatId = item.chatId ?? ''
+  if (!chatId) return ''
+  const friendly = (item.chatTitle ?? '').trim() || 'Home Chat'
+  const label = friendly.startsWith('💬') ? friendly : `💬 ${friendly}`
+  const shortId = chatId.length > 8 ? chatId.slice(0, 8) : chatId
+  return `<span class="session-name" title="${esc(label)}">${esc(label)}</span><button type="button" class="chip-copy session-copy" data-copy-text="${esc(chatId)}" title="Copiar ID completo: ${esc(chatId)}">${esc(shortId)} ⎘</button>`
+}
+
+/** Ícone do nó do Grafo: usa o ícone real vindo do worker quando presente. */
+function timelineAgentIcon(node: Pick<ItemTimelineNode, 'agent' | 'agentIconSrc'>): string | null {
+  if (node.agentIconSrc) return node.agentIconSrc
+  const agent = (node.agent ?? '').trim().toLowerCase()
+  if (!agent || agent === 'other') return null
+  if (agent === 'antigravity') return 'assets/agent-icons/antigravity.png'
+  if (agent === 'opencode') return 'assets/agent-icons/opencode.png'
+  if (agent.startsWith('gemini')) return 'assets/agent-icons/gemini.png'
+  if (agent.startsWith('claude') || agent.startsWith('openclaude') || agent.startsWith('anthropic')) {
+    return 'assets/agent-icons/openclaude.png'
+  }
+  if (agent.startsWith('copilot')) return 'assets/agent-icons/copilot.png'
+  if (agent.startsWith('cursor')) return 'assets/agent-icons/cursor.png'
+  return null
+}
+
+function latestDispatchIdOf(item: TaskFlowItem): string {
+  const last = item.linkedDispatches[item.linkedDispatches.length - 1]
+  if (last) return last
+  const workerNodes = (item.timelineNodes ?? []).filter(
+    (node) => node.kind === 'worker' && node.dispatchId
+  )
+  return workerNodes[workerNodes.length - 1]?.dispatchId ?? ''
+}
+
+function drawerExecutionState(
+  node: ItemTimelineNode | undefined,
+  failed: boolean,
+  workerState?: string | null
+): { label: string; tone: string; title: string } {
+  const badge = (node?.badge ?? '').trim()
+  if (badge === 'Executando') {
+    return { label: '● Executando', tone: 'st-work', title: 'Estado do worker: Executando' }
+  }
+  if (badge === 'Concluído' || badge === 'Concluido') {
+    return { label: 'Concluído', tone: 'st-done', title: 'Estado do worker: Concluído' }
+  }
+  if (badge === 'Interrompido') {
+    return { label: 'Interrompido', tone: 'st-error', title: 'Estado do worker: Interrompido' }
+  }
+  if (badge === 'Falhou' || badge === 'Erro') {
+    return { label: 'Falhou', tone: 'st-error', title: 'Estado do worker: Falhou' }
+  }
+  // Falha explícita vence um badge genérico de espera (link já liquidado/falho).
+  if (failed) return { label: 'Falhou', tone: 'st-error', title: 'Estado do worker: Falhou' }
+  if (badge === 'Aguardando') {
+    return { label: 'Aguardando', tone: 'st-wait', title: 'Estado do worker: Aguardando' }
+  }
+  if (!badge && workerState?.trim()) {
+    const normalized = workerState.trim().toLowerCase()
+    const label = workerStateLabel(workerState)
+    return {
+      label: normalized === 'working' || normalized === 'running' ? `● ${label}` : label,
+      tone: `st-${workerStateTone(workerState)}`,
+      title: `Estado do worker: ${label}`
+    }
+  }
+  return {
+    label: badge || '—',
+    tone: 'st-idle',
+    title: badge ? `Estado do worker: ${badge}` : 'Estado do worker desconhecido'
+  }
+}
+
+function drawerExecutionRow(
+  node: ItemTimelineNode | undefined,
+  dispatchId: string,
+  ownerBot: BotNode | undefined,
+  now: number,
+  failureNode: ItemTimelineNode | undefined
+): string {
+  const activeWorker = ownerBot?.activeWorkers.find(
+    (worker) => worker.kind !== 'session' && worker.dispatchId === dispatchId
+  )
+  const iconSource = node ?? activeWorker
+  const iconSrc = iconSource ? timelineAgentIcon(iconSource) : null
+  const iconHtml = iconSrc
+    ? `<img class="exec-icon" src="${esc(assetUrl(iconSrc))}" alt="" loading="lazy" draggable="false" />`
+    : '<span class="exec-icon exec-icon-fallback" title="Motor desconhecido" aria-hidden="true">⚙</span>'
+  const failed =
+    Boolean(failureNode) ||
+    node?.tone === 'failure' ||
+    activeWorker?.state === 'failed' ||
+    (activeWorker ? workerAttentionKind(activeWorker) === 'error' : false)
+  const state = drawerExecutionState(node, failed, activeWorker?.state)
+  const resolvedModel = resolveExecutionModel([
+    { agent: node?.agent, modelLabel: node?.modelLabel, modelStatus: node?.modelStatus },
+    {
+      agent: activeWorker?.agent,
+      modelLabel: activeWorker?.modelLabel,
+      modelStatus: activeWorker?.modelStatus
+    }
+  ])
+  const modelLabel = resolvedModel.label
+  const modelShort = resolvedModel.short
+  const host = node?.host ?? activeWorker?.host ?? ''
+  const hostDetail = node?.hostDetail ?? activeWorker?.hostDetail ?? ''
+  const timestampMs = node?.timestampMs
+  const timeRel = timestampMs ? relativeAgo(timestampMs, now) : ''
+  const subParts: string[] = []
+  if (modelShort) subParts.push(esc(modelShort))
+  if (host) subParts.push(esc(host))
+  if (timestampMs) {
+    subParts.push(`<span data-relative-at="${timestampMs}">${esc(timeRel)}</span>`)
+  }
+  const subTitle = [
+    modelLabel ? `Modelo: ${modelLabel}` : '',
+    host ? `Host: ${host}${hostDetail ? ` · ${hostDetail}` : ''}` : '',
+    timestampMs ? formatBrasiliaDateTime(timestampMs) : ''
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const workspaceId = node?.workspaceId ?? activeWorker?.workspaceId
+  const worktreeBranch = node?.worktreeBranch ?? activeWorker?.worktreeBranch ?? ''
+  const identityKey = node?.worktreeIdentityKey ?? activeWorker?.worktreeIdentityKey
+  const hostId = node?.hostId ?? activeWorker?.hostId
+  const workspaceLabel = node?.workspaceLabel ?? activeWorker?.workspaceLabel ?? ''
+  const openWorkspace = workspaceId
+    ? `<button type="button" class="mini-btn exec-open" data-open-workspace="${esc(workspaceId)}" data-workspace-branch="${esc(worktreeBranch)}" ${identityKey ? `data-workspace-identity="${esc(identityKey)}"` : ''} ${hostId ? `data-workspace-host="${esc(hostId)}"` : ''} title="Abrir workspace ${esc([workspaceLabel || workspaceId, worktreeBranch ? `branch: ${worktreeBranch}` : ''].filter(Boolean).join(' · '))}">Abrir ↗</button>`
+    : ''
+  const failSummary =
+    failureNode?.subtitle || failureNode?.reasonSummary || node?.reasonSummary || ''
+  const failTitle = failureNode?.title || ''
+  const failTitleAttr = [failTitle, failureNode?.reasonRaw].filter(Boolean).join(' · ') || failSummary
+  const failHtml = failed
+    ? `<div class="exec-fail" title="${esc(failTitleAttr)}">⚠ ${esc(failSummary || failTitle || 'Falha no dispatch')}</div>`
+    : ''
+  const rawDetails =
+    failed && failureNode?.reasonRaw && failureNode.reasonRaw !== failureNode.subtitle
+      ? `<details class="exec-raw"><summary title="${esc(failureNode.reasonRaw)}">Mensagem técnica</summary><code title="${esc(failureNode.reasonRaw)}">${esc(failureNode.reasonRaw)}</code></details>`
+      : ''
+  const id = dispatchId || node?.dispatchId || ''
+  return `<div class="exec-row${failed ? ' is-failed' : ''}">
+    <span class="exec-icon-slot" title="${esc(engineLabel(node?.agent ?? activeWorker?.agent))}">${iconHtml}</span>
+    <code class="exec-id" title="${esc(node?.title || id)}">${esc(id)}</code>
+    <span class="exec-sub"${subTitle ? ` title="${esc(subTitle)}"` : ''}>${subParts.join(' · ') || '<span class="muted">—</span>'}</span>
+    <span class="pill exec-state ${state.tone}" title="${esc(state.title)}">${esc(state.label)}</span>
+    ${openWorkspace}
+    ${failHtml}
+    ${rawDetails}
+  </div>`
+}
+
+function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): string {
+  const nodes = item.timelineNodes ?? []
+  const workerNodes = nodes
+    .filter((node) => node.kind === 'worker')
+    .slice()
+    .sort((a, b) => (b.timestampMs ?? 0) - (a.timestampMs ?? 0) || b.order - a.order)
+  const failureNodes = nodes.filter((node) => node.kind === 'failure-branch')
+  const now = relativeNow()
+  if (workerNodes.length === 0) {
+    const fallbackIds = item.linkedDispatches.filter(Boolean).slice().reverse()
+    if (fallbackIds.length === 0) {
+      return '<div class="exec-empty muted">Nenhuma execução registrada ainda</div>'
+    }
+    const rows = fallbackIds
+      .map((dispatchId) => {
+        const failureNode = failureNodes.find((failure) => failure.dispatchId === dispatchId)
+        return drawerExecutionRow(undefined, dispatchId, ownerBot, now, failureNode)
+      })
+      .join('')
+    return `<div class="block exec-block">
+      <div class="exec-head"><span class="k">Execuções (${fallbackIds.length})</span></div>
+      <div class="exec-list">${rows}</div>
+    </div>`
+  }
+  const rows = workerNodes
+    .map((node) => {
+      const dispatchId = node.dispatchId ?? ''
+      const failureNode =
+        failureNodes.find((failure) => failure.dispatchId === dispatchId) ??
+        (node.tone === 'failure'
+          ? failureNodes.find((failure) => !failure.dispatchId)
+          : undefined)
+      return drawerExecutionRow(node, dispatchId, ownerBot, now, failureNode)
+    })
+    .join('')
+  return `<div class="block exec-block">
+    <div class="exec-head"><span class="k">Execuções (${workerNodes.length})</span></div>
+    <div class="exec-list">${rows}</div>
+  </div>`
+}
+
+function drawerFooter(item: TaskFlowItem): string {
+  const stamps = formatBrasiliaFooterStamps(item.createdAtMs, item.updatedAtMs)
+  const dispatchId = latestDispatchIdOf(item)
+  const command = dispatchId ? `orca orchestration worker-show --dispatch ${dispatchId}` : ''
+  const copyButton = command
+    ? `<button type="button" class="ghost-btn" data-copy-command="${esc(command)}" title="Copiar ${esc(command)}">⎘ Copiar worker-show</button>`
+    : ''
+  return `<div class="drawer-footer"><span class="drawer-stamps">${esc(stamps)}</span>${copyButton}</div>`
+}
+
+function dispatchNodeFor(item: TaskFlowItem, dispatchId: string): ItemTimelineNode | undefined {
+  return (item.timelineNodes ?? []).find(
+    (node) => node.kind === 'worker' && node.dispatchId === dispatchId
+  )
+}
+
+function renderDrawer(): void {
+  if (!snapshot || selectedItem === null) {
+    drawer.hidden = true
+    backdrop.hidden = true
+    return
+  }
+  const item = snapshot.items.find(
+    (candidate) => itemOpenKey(candidate, snapshot) === selectedItem
+  )
+  if (!item) {
+    drawer.hidden = true
+    backdrop.hidden = true
+    return
+  }
+  const bot = snapshot.bots.find((candidate) => candidate.id === item.ownerBotId)
+  const sessionWorker = (bot?.activeWorkers ?? []).find((worker) => worker.kind === 'session')
+  const sessionChat = sessionWorker?.chatId
+  const hostIdForBot = bot?.hostId ?? sessionWorker?.hostId
+  const botId = bot?.id ?? item.ownerBotId
+  const botName = bot?.name ?? item.ownerBotName
+  const botFolder = bot?.folder ?? ''
+  const botOpenButton = (label: string, chatId?: string | null, cls = ''): string =>
+    `<button class="mini-btn${cls}" data-open-bot="${esc(botId)}" data-bot-name="${esc(botName)}" data-bot-folder="${esc(botFolder)}"${chatId ? ` data-chat-id="${esc(chatId)}"` : ''}${hostIdForBot ? ` data-host-id="${esc(hostIdForBot)}"` : ''} title="${esc(label)}">${esc(label)}</button>`
+  const actionWorker = (bot?.activeWorkers ?? []).find(
+    (worker) =>
+      worker.kind !== 'session' && item.linkedDispatches.includes(worker.dispatchId)
+  )
+  const linkedWorkspace = item.linkedWorkspaceId
+    ? {
+        workspaceId: item.linkedWorkspaceId,
+        label: item.linkedWorkspaceLabel,
+        branch: item.linkedWorkspaceBranch,
+        identityKey: item.linkedWorkspaceIdentityKey,
+        hostId: item.linkedWorkspaceHostId
+      }
+    : undefined
+  // Workspace vinculado ao item vence o da sessão Home/worker; sem vínculo ativo,
+  // nunca usar o workspace da sessão Home do bot como destino do botão Abrir.
+  const workspaceTarget =
+    linkedWorkspace ??
+    (actionWorker?.workspaceId
+      ? {
+          workspaceId: actionWorker.workspaceId,
+          label: actionWorker.workspaceLabel,
+          branch: actionWorker.worktreeBranch,
+          identityKey: actionWorker.worktreeIdentityKey,
+          hostId: actionWorker.hostId
+        }
+      : undefined)
+  const workspaceBranchClean = cleanBranchRef(workspaceTarget?.branch)
+  const workspaceTitleDetail = workspaceTarget?.label
+    ? [workspaceTarget.label, workspaceTarget.branch ? `branch: ${workspaceTarget.branch}` : ''].filter(Boolean).join(' · ')
+    : workspaceBranchClean
+  const itemChatIsHome = Boolean(
+    item.chatId && (item.chatIsHome === true || item.chatId === sessionChat)
+  )
+  const workspaceTopButton = workspaceTarget
+    ? `<button class="mini-btn" data-open-workspace="${esc(workspaceTarget.workspaceId)}" data-workspace-branch="${esc(workspaceTarget.branch ?? '')}" ${workspaceTarget.identityKey ? `data-workspace-identity="${esc(workspaceTarget.identityKey)}"` : ''} ${workspaceTarget.hostId ? `data-workspace-host="${esc(workspaceTarget.hostId)}"` : ''} title="Abrir workspace vinculado${workspaceTitleDetail ? ` (${esc(workspaceTitleDetail)})` : ''}">Abrir Workspace ↗</button>`
+    : ''
+  const chatButton =
+    item.chatId && !itemChatIsHome ? botOpenButton('Abrir Chat ↗', item.chatId) : ''
+  const homeButton = bot ? botOpenButton('Home ↗', sessionChat) : ''
+  const topActions = `${workspaceTopButton}${chatButton}${homeButton}`
+  const dispatches = item.linkedDispatches.length
+    ? `<span class="chip-list">${item.linkedDispatches
+        .map((id) => {
+          const node = dispatchNodeFor(item, id)
+          const command = `orca orchestration worker-show --dispatch ${id}`
+          if (node?.workspaceId) {
+            return `<span class="chip-group"><button class="chip-cmd" data-open-workspace="${esc(node.workspaceId)}" data-workspace-branch="${esc(node.worktreeBranch ?? '')}" ${node.worktreeIdentityKey ? `data-workspace-identity="${esc(node.worktreeIdentityKey)}"` : ''} ${node.hostId ? `data-workspace-host="${esc(node.hostId)}"` : ''} title="Abrir workspace do dispatch ${esc(id)}">${esc(id)}</button><button class="chip-copy" data-copy-text="${esc(command)}" title="Copiar: ${esc(command)}">⎘</button></span>`
+          }
+          return `<button class="chip-cmd" data-copy-text="${esc(command)}" title="Copiar: ${esc(command)}">${esc(id)}</button>`
+        })
+        .join('')}</span>`
+    : '<span class="muted">—</span>'
+  const prLabel = prLabelForItem(item)
+  const checksNote = item.linkedPrChecks
+    ? ` <span class="prop-note" title="${esc(item.linkedPrChecks)}">checks: ${esc(translatePrChecks(item.linkedPrChecks))}</span>`
+    : ''
+  const prValue = item.linkedPrUrl
+    ? `<a class="pr-pill ${prStateTone(item.linkedPrState)}" data-open-external="${esc(item.linkedPrUrl)}" title="${esc(item.linkedPrUrl)}">${esc(prLabel || 'PR')} ↗</a>${checksNote}`
+    : prLabel
+      ? `<span class="pr-pill ${prStateTone(item.linkedPrState)}" title="${esc(prLabel)}">${esc(prLabel)}</span>${checksNote}`
+      : '<span class="muted">—</span>'
+  const lastWorker = item.lastWorkerState
+    ? `<span class="pill st-${workerStateTone(item.lastWorkerState)}" title="Estado do último worker: ${esc(item.lastWorkerState)}">${esc(workerStateLabel(item.lastWorkerState))}</span>`
+    : '<span class="muted">—</span>'
+  const ownerValue = ownerDisplayHtml(item, bot)
+  const drawerHost: { host: 'Local' | 'SSH'; hostKind: 'local' | 'ssh'; hostDetail?: string } =
+    actionWorker
+    ? (() => {
+        const kind = workerHostKind(actionWorker)
+        return {
+          host: kind === 'ssh' ? ('SSH' as const) : ('Local' as const),
+          hostKind: kind,
+          hostDetail: actionWorker.hostDetail
+        }
+      })()
+    : item.linkedWorkspaceHostId
+      ? (() => {
+          const kind = hostKindOf(undefined, item.linkedWorkspaceHostId)
+          return { host: kind === 'ssh' ? ('SSH' as const) : ('Local' as const), hostKind: kind }
+        })()
+      : bot
+        ? hostDisplayOfBot(bot)
+        : { host: 'Local' as const, hostKind: 'local' as const }
+  const originBadge = originBadgeHtml(item)
+  const repoBadge = item.repoName
+    ? `<span class="pill drawer-badge repo" title="Repositório: ${esc(item.repoName)}">📦 ${esc(item.repoName)}</span>`
+    : ''
+  const drawerBadges = `<div class="drawer-badges">${originBadge}${repoBadge}${hostPill(drawerHost.host, drawerHost.hostDetail, drawerHost.hostKind)}</div>`
+  const waitRedundant = isRedundantNextStep(item.waitText, item.nextStepLabel)
+  const fullQuestionText = item.question ? formatUtcTimesToBrasilia(item.question, item.updatedAtMs) : ''
+  const fullWaitText = item.waitText ? formatUtcTimesToBrasilia(item.fullWaitText ?? item.waitText, item.updatedAtMs) : ''
+  const nextStepText = formatUtcTimesToBrasilia(item.nextStepLabel, item.updatedAtMs)
+  const fullNextStepText = formatUtcTimesToBrasilia(item.fullNextStepLabel ?? item.nextStepLabel, item.updatedAtMs)
+  const doneMeansText = item.fullDoneMeans ?? item.doneMeans ?? ''
+  drawer.innerHTML = `
+    <div class="inspector-top">
+      <span class="inspector-label">ITEM #${item.number}</span>
+      <div class="inspector-actions">
+        ${topActions}
+        <button class="close" data-close-drawer="1">Fechar ✕</button>
+      </div>
+    </div>
+    <div class="drawer-content">
+      <h2 class="drawer-title" title="${esc(item.title)}">${esc(item.title)}</h2>
+      ${drawerBadges}
+      <div class="prop-table" role="table" aria-label="Propriedades do item">
+        ${propRow('status', 'Status', `${statusPill(item.status)} <span class="prop-pct">(${item.progressPct}%)</span>`)}
+        ${propRow('stage', 'Estágio', `<span class="pill stage-pill" title="${esc(stageLongLabel(item.currentStage, snapshot.stageLabels))}">${esc(stageLongLabel(item.currentStage, snapshot.stageLabels))}</span>`)}
+        ${propRow('owner', 'Dono', ownerValue)}
+        ${item.assigneeBotName ? propRow('owner', 'Atribuído a', `<span class="pill st-idle" title="${esc(item.assigneeBotName)}">${esc(item.assigneeBotName)}</span>`) : ''}
+        ${propRow('pr', 'Pull Request', prValue)}
+        ${propRow('dispatch', 'Dispatches', dispatches)}
+        ${propRow('worker', 'Último worker', lastWorker)}
+        ${item.chatId ? propRow('chat', 'Sessão', sessionValueHtml(item)) : ''}
+        ${item.linkedIssueUrl ? propRow('issue', 'Issue', `<a class="link" data-open-external="${esc(item.linkedIssueUrl)}" title="${esc(item.linkedIssueUrl)}">${esc(item.linkedIssueUrl)}</a>`) : ''}
+      </div>
+      ${
+        item.question
+          ? `<div class="block" title="${esc(fullQuestionText)}"><span class="k">Pergunta para você</span><span>${esc(fullQuestionText)}</span></div>`
+          : ''
+      }
+      ${
+        item.waitText && !waitRedundant
+          ? `<div class="block" title="${esc(fullWaitText)}"><span class="k">Motivo da espera</span><span>${esc(formatUtcTimesToBrasilia(item.waitText, item.updatedAtMs))}</span></div>`
+          : ''
+      }
+      <div class="block next-block" title="${esc(fullNextStepText)}"><span class="k">Próximo passo</span>${renderNextStepFlow(nextStepText)}</div>
+      ${
+        doneMeansText
+          ? `<div class="block done-block" title="${esc(doneMeansText)}"><span class="k">Pronto quando</span>${renderDoneMeans(doneMeansText, item.status)}</div>`
+          : ''
+      }
+      ${descriptionBlock(item.fullDescription ?? item.description, descriptionHeading(item), descriptionOriginBadge(item), descriptionExpanded)}
+      ${
+        item.snoozedUntilMs
+          ? `<div class="block"><span class="k">Soneca até</span><span>${esc(formatBrasiliaDateTime(item.snoozedUntilMs))}</span></div>`
+          : ''
+      }
+      ${drawerExecutions(item, bot)}
+      ${drawerFooter(item)}
+    </div>`
+  drawer.hidden = false
+  backdrop.hidden = false
+}
+
+function closeDrawer(): void {
+  selectedItem = null
+  descriptionExpanded = false
+  drawer.hidden = true
+  backdrop.hidden = true
+}
+
+/** Card de onboarding exibido quando 0 bots são descobertos no ambiente local. */
+function emptyOnboardingCard(snap: TelemetrySnapshot): string {
+  const str = panelStrings(snap)
+  const paired = snap.pairedServers ?? []
+  const pairedButtons = paired
+    .map((server) => {
+      const busy = activatingPairedServer === server.selector
+      return `<button type="button" class="mini-btn onboarding-paired-btn" data-activate-paired="${esc(server.selector)}" data-paired-name="${esc(server.name)}" ${busy ? 'disabled' : ''}>🌐 ${esc(str.emptyStep2Activate(server.name))}</button>`
+    })
+    .join('')
+  const step2Body =
+    paired.length > 0
+      ? `<p class="onboarding-desc">${esc(str.emptyStep2DescPaired)}</p><div class="onboarding-actions">${pairedButtons}<button type="button" class="mini-btn" data-refresh="1">↻ ${esc(str.emptyStep2Reload)}</button></div>`
+      : `<p class="onboarding-desc">${esc(str.emptyStep2DescReload)}</p><div class="onboarding-actions"><button type="button" class="mini-btn" data-refresh="1">↻ ${esc(str.emptyStep2Reload)}</button></div>`
+
+  return `
+    <div class="panel-box onboarding-card" data-empty-onboarding="1" role="region" aria-label="${esc(str.emptyTitle)}">
+      <div class="onboarding-head">
+        <h2 class="onboarding-title">${esc(str.emptyTitle)}</h2>
+        <p class="onboarding-sub">${esc(str.emptySubtitle)}</p>
+      </div>
+      <div class="onboarding-grid">
+        <div class="onboarding-step">
+          <div class="onboarding-step-title">${esc(str.emptyStep1Title)}</div>
+          <p class="onboarding-desc">${esc(str.emptyStep1Desc)}</p>
+          <code class="onboarding-cmd" title="${esc(STARTER_TEAM_LEAD_COMMAND)}">${esc(STARTER_TEAM_LEAD_COMMAND)}</code>
+          <div class="onboarding-actions">
+            <button type="button" class="mini-btn onboarding-primary" data-copy-command="${esc(STARTER_TEAM_LEAD_COMMAND)}">⎘ ${esc(str.emptyStep1Copy)}</button>
+          </div>
+        </div>
+        <div class="onboarding-step">
+          <div class="onboarding-step-title">${esc(str.emptyStep2Title)}</div>
+          ${step2Body}
+        </div>
+      </div>
+    </div>`
+}
+
+async function activatePairedServer(selector: string, name: string): Promise<void> {
+  if (!selector || activatingPairedServer) return
+  const str = panelStrings(snapshot)
+  activatingPairedServer = selector
+  render()
+  try {
+    const result = await orca.plugin.request('settings:activate-paired-server', { selector })
+    if (!result.ok) {
+      showToast(str.emptyPairedFailed(result.error ?? 'error'))
+      return
+    }
+    showToast(str.emptyPairedActivated(name || selector))
+    await manualRefresh()
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error)
+    showToast(str.emptyPairedFailed(msg))
+  } finally {
+    activatingPairedServer = null
+    render()
+  }
+}
+
+let toastEl: HTMLElement | null = null
+let toastTimer: ReturnType<typeof setTimeout> | null = null
+
+function hideToast(): void {
+  if (toastTimer) clearTimeout(toastTimer)
+  toastTimer = null
+  if (toastEl) {
+    toastEl.remove()
+    toastEl = null
+  }
+}
+
+function showToast(message: string, fallbackCommand?: string): void {
+  hideToast()
+  const el = document.createElement('div')
+  el.className = 'action-toast'
+  const copy = fallbackCommand
+    ? `<button class="mini-btn" data-copy-command="${esc(fallbackCommand)}">Copiar comando</button>`
+    : ''
+  const code = fallbackCommand ? `<code>${esc(fallbackCommand)}</code>` : ''
+  el.innerHTML = `<div>${esc(message)}</div>${code}<div class="toast-actions">${copy}<button class="mini-btn" data-dismiss-toast="1">Fechar</button></div>`
+  el.addEventListener('click', (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLElement>(
+      '[data-copy-command],[data-dismiss-toast]'
+    )
+    if (!button) return
+    if (button.dataset.copyCommand) void copyCommand(button.dataset.copyCommand)
+    else hideToast()
+  })
+  document.body.appendChild(el)
+  toastEl = el
+  toastTimer = setTimeout(hideToast, 12000)
+}
+
+/** Feedback transitório no próprio botão, sem popover sobreposto. */
+function setControlOpening(control: HTMLElement, opening: boolean): void {
+  if (opening) {
+    if (control.dataset.opening === '1') return
+    control.dataset.opening = '1'
+    control.dataset.idleLabel = control.textContent ?? ''
+    control.setAttribute('aria-busy', 'true')
+    control.classList.add('is-opening')
+    if ('disabled' in control) (control as HTMLButtonElement).disabled = true
+    control.textContent = 'Abrindo…'
+    return
+  }
+  if (control.dataset.opening !== '1') return
+  control.dataset.opening = ''
+  control.removeAttribute('aria-busy')
+  control.classList.remove('is-opening')
+  if ('disabled' in control) (control as HTMLButtonElement).disabled = false
+  if (control.dataset.idleLabel !== undefined) control.textContent = control.dataset.idleLabel
+}
+
+async function runOpenBot(target: HTMLElement): Promise<void> {
+  const botId = target.dataset.openBot ?? ''
+  if (!botId || target.dataset.opening === '1') return
+  setControlOpening(target, true)
+  try {
+    const result = await orca.plugin.request('action:open-bot', {
+      botId,
+      botName: target.dataset.botName ?? '',
+      folder: target.dataset.botFolder ?? null,
+      chatId: target.dataset.chatId ?? null,
+      hostId: target.dataset.hostId ?? null
+    })
+    if (!result.ok) {
+      const feedback = openFailureFeedback('bot', result)
+      showToast(feedback.message, feedback.command)
+    }
+  } catch (error) {
+    showToast(openErrorFeedback('bot', error).message)
+  } finally {
+    setControlOpening(target, false)
+  }
+}
+
+async function runOpenWorkspace(target: HTMLElement): Promise<void> {
+  const workspaceId = target.dataset.openWorkspace ?? ''
+  if (!workspaceId) {
+    showToast('Este item não tem workspace vinculado para abrir.')
+    return
+  }
+  if (target.dataset.opening === '1') return
+  setControlOpening(target, true)
+  try {
+    const result = await orca.plugin.request('action:open-workspace', {
+      workspaceId,
+      identityKey: target.dataset.workspaceIdentity || null,
+      branch: target.dataset.workspaceBranch || null,
+      hostId: target.dataset.workspaceHost || null
+    })
+    if (!result.ok) {
+      const feedback = openFailureFeedback('workspace', result)
+      showToast(feedback.message, feedback.command)
+    }
+  } catch (error) {
+    showToast(openErrorFeedback('workspace', error).message)
+  } finally {
+    setControlOpening(target, false)
+  }
+}
+
+/** Fallback síncrono de cópia: `<textarea>` fora da tela + `execCommand('copy')`. */
+function legacyCopy(command: string): boolean {
+  try {
+    const textarea = document.createElement('textarea')
+    textarea.value = command
+    textarea.setAttribute('readonly', 'readonly')
+    textarea.style.position = 'fixed'
+    textarea.style.top = '0'
+    textarea.style.left = '-9999px'
+    textarea.style.opacity = '0'
+    document.body.appendChild(textarea)
+    const selection = document.getSelection()
+    const previous = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null
+    textarea.select()
+    textarea.setSelectionRange(0, command.length)
+    const ok = document.execCommand('copy')
+    textarea.remove()
+    if (previous && selection) {
+      selection.removeAllRanges()
+      selection.addRange(previous)
+    }
+    return ok
+  } catch {
+    return false
+  }
+}
+
+/** Copia com `navigator.clipboard` e cai no fallback do iframe (sandbox bloqueia a API). */
+async function copyCommand(command: string): Promise<void> {
+  if (!command) return
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(command)
+      showToast('Comando copiado.')
+      return
+    }
+  } catch {
+    // Sandbox do iframe pode rejeitar a Clipboard API; tenta o fallback abaixo.
+  }
+  if (legacyCopy(command)) {
+    showToast('Comando copiado.')
+    return
+  }
+  showToast('Não foi possível copiar; selecione o comando abaixo.', command)
+}
+
+function handleImageError(event: Event): void {
+  const img = event.target
+  if (img instanceof HTMLImageElement) {
+    const parent = img.parentElement
+    if (parent && parent.dataset.fallback) {
+      parent.textContent = parent.dataset.fallback
+    } else {
+      img.remove()
+    }
+  }
+}
+
+root.addEventListener('error', handleImageError, true)
+drawer.addEventListener('error', handleImageError, true)
+
+const DRAG_START_BLOCK_SELECTOR =
+  'button, a, input, select, textarea, code, .thread-body, [data-open-item], [data-open-bot], [data-open-workspace], [data-toggle-thread]'
+
+function resetBotCardDraggable(): void {
+  dragArmState = resetBotDragArmState(
+    root.querySelectorAll<HTMLElement>('.bot-card[data-bot-card]'),
+    dragArmState
+  )
+}
+
+function updateDragOriginAndArm(event: Event): void {
+  const el = event.target as HTMLElement | null
+  dragOriginBlocked = Boolean(el?.closest(DRAG_START_BLOCK_SELECTOR)) || botOrderMode !== 'manual'
+  resetBotCardDraggable()
+  dragArmState = armBotCardFromTarget(event.target, botOrderMode !== 'manual')
+}
+
+function clearDragClasses(): void {
+  currentDropTargetId = null
+  for (const el of root.querySelectorAll('.bot-card.dragging, .bot-card.drop-target, .bot-card.drop-before, .bot-card.drop-after')) {
+    el.classList.remove('dragging', 'drop-target', 'drop-before', 'drop-after')
+  }
+}
+
+function orderedAllBotIds(): string[] {
+  if (!snapshot) return []
+  return applyBotOrder(snapshot.bots, customBotOrder).map((bot) => bot.id)
+}
+
+root.addEventListener('pointerdown', updateDragOriginAndArm)
+root.addEventListener('mousedown', updateDragOriginAndArm)
+for (const releaseEvent of ['mouseup', 'pointerup', 'pointercancel'] as const) {
+  document.addEventListener(releaseEvent, resetBotCardDraggable)
+}
+
+root.addEventListener('dragstart', (event) => {
+  const target = event.target as HTMLElement | null
+  const card = target?.closest<HTMLElement>('.bot-card[data-bot-card]')
+  if (!card) return
+  const botId = card.dataset.botCard ?? ''
+  const blocked =
+    dragOriginBlocked ||
+    botOrderMode !== 'manual' ||
+    Boolean(target?.closest(DRAG_START_BLOCK_SELECTOR))
+  if (
+    !canStartBotDrag(
+      card as unknown as BotDragCardLike,
+      dragArmState,
+      botId,
+      blocked
+    )
+  ) {
+    event.preventDefault()
+    resetBotCardDraggable()
+    return
+  }
+  draggingBotId = botId
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', botId)
+  }
+  requestAnimationFrame(() => {
+    if (draggingBotId === botId) card.classList.add('dragging')
+  })
+})
+
+root.addEventListener('dragover', (event) => {
+  if (!draggingBotId) return
+  const targetCard = (event.target as HTMLElement | null)?.closest<HTMLElement>(
+    '.bot-card[data-bot-card]'
+  )
+  const targetId = targetCard?.dataset.botCard ?? ''
+  if (!targetCard || !targetId || targetId === draggingBotId) {
+    if (currentDropTargetId !== null) {
+      currentDropTargetId = null
+      for (const el of root.querySelectorAll('.bot-card.drop-target, .bot-card.drop-before, .bot-card.drop-after')) {
+        el.classList.remove('drop-target', 'drop-before', 'drop-after')
+      }
+    }
+    return
+  }
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  if (currentDropTargetId === targetId) return
+  for (const el of root.querySelectorAll('.bot-card.drop-target, .bot-card.drop-before, .bot-card.drop-after')) {
+    el.classList.remove('drop-target', 'drop-before', 'drop-after')
+  }
+  currentDropTargetId = targetId
+  const side = resolveDropSide(orderedAllBotIds(), draggingBotId, targetId)
+  targetCard.classList.add('drop-target')
+  if (side) targetCard.classList.add(`drop-${side}`)
+})
+
+root.addEventListener('drop', (event) => {
+  if (botOrderMode !== 'manual') {
+    draggingBotId = null
+    dragOriginBlocked = false
+    resetBotCardDraggable()
+    clearDragClasses()
+    return
+  }
+  if (!draggingBotId && !event.dataTransfer?.getData('text/plain')) return
+  const targetCard = (event.target as HTMLElement | null)?.closest<HTMLElement>(
+    '.bot-card[data-bot-card]'
+  )
+  const targetId = targetCard?.dataset.botCard ?? ''
+  const draggedId = draggingBotId ?? event.dataTransfer?.getData('text/plain') ?? ''
+  event.preventDefault()
+  draggingBotId = null
+  dragOriginBlocked = false
+  resetBotCardDraggable()
+  clearDragClasses()
+  if (!snapshot || !draggedId || !targetId || draggedId === targetId) return
+  customBotOrder = reorderBotIds(orderedAllBotIds(), draggedId, targetId)
+  saveBotOrder(customBotOrder, undefined, botOrderMode)
+  lastDragEndAt = Date.now()
+  if (pendingSnapshot) {
+    snapshot = pendingSnapshot
+    pendingSnapshot = null
+  }
+  render()
+})
+
+root.addEventListener('dragend', () => {
+  draggingBotId = null
+  dragOriginBlocked = false
+  resetBotCardDraggable()
+  lastDragEndAt = Date.now()
+  clearDragClasses()
+  if (pendingSnapshot) {
+    snapshot = pendingSnapshot
+    pendingSnapshot = null
+    render()
+  }
+})
+
+function closestElementFromTarget(
+  target: EventTarget | null,
+  selector: string
+): HTMLElement | null {
+  const candidate = target as (HTMLElement & { closest?: (query: string) => Element | null }) | null
+  if (!candidate || typeof candidate.closest !== 'function') return null
+  return (candidate.closest(selector) as HTMLElement | null) ?? null
+}
+
+root.addEventListener('keydown', (event) => {
+  const key = (event as KeyboardEvent).key
+  const isSpace = key === ' ' || key === 'Spacebar' || key === 'Space'
+  if (key !== 'Enter' && !isSpace) return
+  const target = closestElementFromTarget(event.target, '[data-open-item]')
+  const openItem = target?.dataset.openItem
+  if (!target || !openItem) return
+  if (isSpace) event.preventDefault()
+  selectedItem = openItem
+  descriptionExpanded = false
+  renderDrawer()
+})
+
+const SYS_POPOVER_CLOSED = false
+
+function closeSysPopover(): void {
+  if (!sysPopoverOpen) return
+  sysPopoverOpen = SYS_POPOVER_CLOSED
+  render()
+}
+
+document.addEventListener('keydown', (event) => {
+  if ((event as KeyboardEvent).key !== 'Escape') return
+  closeSysPopover()
+  if (selectedItem !== null) closeDrawer()
+})
+
+document.addEventListener('click', (event) => {
+  if (!sysPopoverOpen) return
+  const target = closestElementFromTarget(event.target, '#tac-sys-popover, [data-toggle-sys]')
+  if (target) return
+  closeSysPopover()
+})
+
+root.addEventListener('click', (event) => {
+  if (Date.now() - lastDragEndAt < 150) return
+  const target = (event.target as HTMLElement).closest<HTMLElement>(
+    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired]'
+  )
+  if (!target) return
+  if (target.dataset.activatePaired) {
+    void activatePairedServer(
+      target.dataset.activatePaired,
+      target.dataset.pairedName ?? target.dataset.activatePaired
+    )
+    return
+  }
+  if (target.dataset.botOrderMode) {
+    const next: BotOrderMode = target.dataset.botOrderMode === 'manual' ? 'manual' : 'activity'
+    if (next !== botOrderMode) {
+      botOrderMode = next
+      botsGridHovered = false
+      frozenBotOrderIds = null
+      saveBotOrderMode(next)
+      render()
+    }
+    return
+  }
+  if (target.hasAttribute('data-toggle-filters')) {
+    filtersExpanded = !filtersExpanded
+    render()
+    return
+  }
+  if (target.hasAttribute('data-toggle-sys')) {
+    sysPopoverOpen = !sysPopoverOpen
+    render()
+    return
+  }
+  if (target.hasAttribute('data-measure-mem')) {
+    void measureMemory()
+    return
+  }
+  if (target.dataset.toggleThread) {
+    const id = target.dataset.toggleThread
+    if (expandedThreads.has(id)) expandedThreads.delete(id)
+    else expandedThreads.add(id)
+    render()
+    return
+  }
+  if (target.dataset.openBot) {
+    void runOpenBot(target)
+    return
+  }
+  if (target.dataset.openWorkspace !== undefined && target.dataset.openWorkspace !== null && target.hasAttribute('data-open-workspace')) {
+    void runOpenWorkspace(target)
+    return
+  }
+  if (target.dataset.copyCommand || target.dataset.copyText) {
+    void copyCommand(target.dataset.copyText ?? target.dataset.copyCommand ?? '')
+    return
+  }
+  if (target.hasAttribute('data-dismiss-toast')) {
+    hideToast()
+    return
+  }
+  if (target.dataset.refresh) {
+    void manualRefresh()
+    return
+  }
+  if (target.hasAttribute('data-clear-state')) {
+    botStateFilter = 'all'
+    quickFilter = 'all'
+    engineFilter = 'all'
+    selectedBotId = null
+    render()
+    return
+  }
+  if (target.hasAttribute('data-clear-bot')) {
+    selectedBotId = null
+    render()
+    return
+  }
+  if (target.hasAttribute('data-reset-bot-order')) {
+    customBotOrder = []
+    clearSavedBotOrder()
+    saveBotOrderMode(botOrderMode)
+    render()
+    return
+  }
+  if (target.dataset.botFilter) {
+    const next = target.dataset.botFilter as BotStateFilter
+    botStateFilter = next === 'all' || botStateFilter === next ? 'all' : next
+    render()
+    return
+  }
+  if (target.dataset.filter) {
+    const next = target.dataset.filter as typeof engineFilter
+    if (next === 'all') {
+      engineFilter = 'all'
+      quickFilter = 'all'
+      botStateFilter = 'all'
+      selectedBotId = null
+    } else {
+      engineFilter = engineFilter === next ? 'all' : next
+    }
+    render()
+  } else if (target.dataset.quick) {
+    const next = target.dataset.quick as typeof quickFilter
+    quickFilter = quickFilter === next ? 'all' : next
+    render()
+  } else if (target.dataset.selectBot) {
+    const botId = target.dataset.selectBot
+    selectedBotId = selectedBotId === botId ? null : botId
+    render()
+  } else if (target.dataset.openItem) {
+    selectedItem = target.dataset.openItem
+    descriptionExpanded = false
+    renderDrawer()
+  } else if (target.dataset.openExternal) {
+    void orca.host.call('shell.openExternal', { url: target.dataset.openExternal }).catch(() => undefined)
+  }
+})
+
+function emptyMemorySide(ok: boolean, error?: string): MemoryDiagnosticsSide {
+  return {
+    ok,
+    ...(error ? { error } : {}),
+    appMemoryBytes: null,
+    appPrivateMemoryBytes: null,
+    appCpu: null,
+    totalMemoryBytes: null,
+    totalPrivateMemoryBytes: null,
+    totalCpu: null,
+    host: null,
+    worktreesCount: null,
+    collectedAtMs: null,
+    collectedAtBrt: null
+  }
+}
+
+function fallbackMeasureResult(error: unknown): MemoryDiagnosticsResult {
+  const atMs = Date.now()
+  const message = error instanceof Error ? error.message : String(error)
+  const reason = `Falha ao medir: ${message.replace(/\s+/g, ' ').trim().slice(0, 70)}`
+  return {
+    measuredAtMs: atMs,
+    measuredAtBrt: formatBrasiliaClock(atMs),
+    local: emptyMemorySide(false, reason),
+    remote: emptyMemorySide(false, 'Ambiente remoto indisponível'),
+    remoteEnvironment: ''
+  }
+}
+
+async function measureMemory(): Promise<void> {
+  if (sysMeasuring) return
+  sysMeasuring = true
+  render()
+  try {
+    sysMeasureResult = await orca.plugin.request('action:diagnostics-memory')
+  } catch (error) {
+    sysMeasureResult = fallbackMeasureResult(error)
+  } finally {
+    sysMeasuring = false
+    render()
+  }
+}
+
+function applyIncomingSnapshot(next: TelemetrySnapshot): boolean {
+  if (snapshot && next.revision < snapshot.revision) return false
+  snapshot = next
+  return true
+}
+
+async function manualRefresh(): Promise<void> {
+  if (refreshing) return
+  refreshing = true
+  render()
+  try {
+    const next = await orca.plugin.request('snapshot:refresh', { force: true })
+    if (!isSnapshotPayload(next)) throw new Error('resposta inválida do worker')
+    if (draggingBotId !== null) {
+      if (!pendingSnapshot || next.revision >= pendingSnapshot.revision) pendingSnapshot = next
+    } else {
+      applyIncomingSnapshot(next)
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    showToast(`Falha ao atualizar o snapshot: ${message}`)
+  } finally {
+    refreshing = false
+    if (draggingBotId === null) render()
+  }
+}
+
+drawer.addEventListener('click', (event) => {
+  const target = (event.target as HTMLElement).closest<HTMLElement>(
+    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-toggle-description]'
+  )
+  if (!target) return
+  if (target.dataset.toggleDescription) {
+    descriptionExpanded = !descriptionExpanded
+    renderDrawer()
+  } else if (target.dataset.closeDrawer) closeDrawer()
+  else if (target.dataset.openBot) void runOpenBot(target)
+  else if (target.hasAttribute('data-open-workspace')) void runOpenWorkspace(target)
+  else if (target.dataset.copyCommand || target.dataset.copyText) {
+    void copyCommand(target.dataset.copyText ?? target.dataset.copyCommand ?? '')
+  } else if (target.dataset.openExternal) {
+    void orca.host.call('shell.openExternal', { url: target.dataset.openExternal }).catch(() => undefined)
+  }
+})
+
+backdrop.addEventListener('click', closeDrawer)
+
+orca.on('theme', () => {
+  // As variáveis --orca-* mudam in place; nada a repintar manualmente.
+})
+
+function applyDemoTheme(theme: string | null): void {
+  const style = document.documentElement.style
+  if (theme === 'dark') {
+    style.setProperty('--orca-background', '#0f1117')
+    style.setProperty('--orca-card', '#161a23')
+    style.setProperty('--orca-foreground', '#e5e7eb')
+    style.setProperty('--orca-muted-foreground', '#9ca3af')
+    style.setProperty('--orca-border', '#272e3f')
+  } else if (theme === 'light') {
+    style.setProperty('--orca-background', '#ffffff')
+    style.setProperty('--orca-card', '#f8f9fb')
+    style.setProperty('--orca-foreground', '#171717')
+    style.setProperty('--orca-muted-foreground', '#6b7280')
+    style.setProperty('--orca-border', '#e5e7eb')
+  }
+}
+
+async function load(): Promise<void> {
+  const params =
+    typeof window !== 'undefined' && window.location?.search
+      ? new URLSearchParams(window.location.search)
+      : null
+  if (params?.get('demo') === '1') {
+    applyDemoTheme(params.get('theme'))
+    const demoLang = params.get('lang') === 'pt-BR' ? 'pt-BR' : 'en'
+    snapshot = buildDemoSnapshot(demoLang)
+    render()
+    return
+  }
+  try {
+    const initial = await orca.plugin.request('snapshot:initial')
+    if (!isSnapshotPayload(initial)) throw new Error('resposta inválida do worker')
+    if (!applyIncomingSnapshot(initial)) {
+      render()
+      startRelativeTicker()
+      return
+    }
+    render()
+    startRelativeTicker()
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    root.innerHTML = `<div class="cockpit"><div class="empty-hint">Não foi possível carregar o snapshot: ${esc(message)}</div></div>`
+  }
+}
+
+orca.plugin.on('snapshot', (payload) => {
+  if (!isSnapshotPayload(payload)) return
+  if (draggingBotId !== null) {
+    if (!pendingSnapshot || payload.revision >= pendingSnapshot.revision) pendingSnapshot = payload
+    return
+  }
+  if (snapshot && payload.revision < snapshot.revision) return
+  if (snapshot && payload.revision === snapshot.revision) {
+    snapshot = payload
+    patchTelemetryDom(payload)
+    startRelativeTicker()
+    return
+  }
+  snapshot = payload
+  render()
+  startRelativeTicker()
+})
+
+void load()

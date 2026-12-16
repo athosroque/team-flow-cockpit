@@ -1,0 +1,4 @@
+scripts:
+  setup: |
+    orca plugin types .
+setupAgentStartupPolicy: wait-for-setup

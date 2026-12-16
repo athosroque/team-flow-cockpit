@@ -1,0 +1,173 @@
+# Team Flow Cockpit
+
+![Team Flow Cockpit cover](assets/cover.png)
+
+[Open in Orca](https://orca.dev/plugins/athosroque.team-flow-cockpit?catalog=community) · [English](#english) · [Português (BR)](#português-br) · [GitHub](https://github.com/athosroque/team-flow-cockpit)
+
+Real-time, read-only multi-bot cockpit for Orca: bot cards, live workers, human-gate items, and pipeline status across Windows, macOS, and Linux.
+
+---
+
+## English
+
+### Install
+
+- **Orca Plugin Directory:** [Open in Orca](https://orca.dev/plugins/athosroque.team-flow-cockpit?catalog=community)
+- **Orca CLI:**
+
+```sh
+orca plugin install athosroque.team-flow-cockpit
+```
+
+After installing, open the **Team Flow** (`activity`) icon in Orca's sidebar.
+
+### Screenshots
+
+> **Note:** The cover and screenshots below are rendered using **100% fictional demo data** (*Team Lead*, *Frontend*, *QA*, *Docs* working on *Alpha App* and *Core API*).
+
+**Dark theme**
+
+![Team Flow Cockpit dark theme (demo data)](assets/screenshot-dark.png)
+
+**Light theme**
+
+![Team Flow Cockpit light theme (demo data)](assets/screenshot-light.png)
+
+### Quick Start
+
+1. **Plug & Play with your existing bots:** Open the **Team Flow** panel. The plugin automatically discovers your local Orca bots, open items, live workers, and active chats—no configuration or environment variables required.
+2. **Start with 1 starter bot (`templates/bots/team-lead/`):** If you have 0 bots yet, the empty-state onboarding card gives you a 1-click copy command for a portable starter **Team Lead** bot, paired with the ready-to-use [`templates/bots/team-lead/SOUL.md`](templates/bots/team-lead/SOUL.md):
+
+```sh
+orca bot create --offer --name 'Team Lead' --purpose 'Coordinate tasks, keep items organized with clear done criteria, and propose specialist bots on demand via orca bot create --offer.'
+```
+
+### Cross-OS & Paired Servers
+
+- **Windows, macOS, and Linux ready:**
+  - Automatically detects Orca's own CLI executable first, then falls back cleanly per platform: `orca.exe` on Windows (`win32`), `orca` / `orca-ide` on macOS and Linux.
+  - Optional `cliPath` setting (`"Auto-detect"` by default) lets you pin a custom CLI binary path if needed.
+  - Every subprocess runs via `execFile` with `shell: false` (never `shell: true`, never bare `orca` via shell on Windows).
+  - **Zero mandatory environment variables.**
+- **Paired servers strictly opt-in:**
+  - `targetEnvironment` defaults strictly to `"local"` (no remote CLI calls and no SSH spawns unless you explicitly opt in via Settings or the empty-state onboarding card).
+  - No hardcoded hostnames, IPs, or personal paths anywhere in the plugin.
+- **Optional local overlay (`localOverlayPath`):**
+  - Disabled/empty by default (reads nothing from disk when empty).
+  - When set (for example `~/.orca/team-flow-cockpit.local.json`), safely expands `~` using `os.homedir()` + `path.join()` on Windows, macOS, and Linux.
+
+### Settings
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `cliPath` | string | `""` (`Auto-detect`) | Optional path to the Orca CLI binary (`orca.exe` on Windows, `orca` / `orca-ide` on POSIX). |
+| `language` | enum (`auto`, `en`, `pt-BR`) | `"auto"` | Panel language (`Follow Orca`, `English`, `Português (BR)`). |
+| `localOverlayPath` | string | `""` | Optional local customization JSON path. Disabled when empty; expands `~` cross-OS. |
+| `targetEnvironment` | string | `"local"` | Strictly `"local"` by default. Set a paired Orca environment selector to opt in to remote bots. |
+| `includeLocalBots` | boolean | `true` | Include local bots alongside an opted-in paired server, deduplicated. |
+| `remoteLabel` | string | `""` | Optional friendly display label for an opted-in paired environment (e.g. `Workstation`). |
+| `ownerName` | string | `""` | Optional human operator name displayed in human-gate items. |
+| `refreshIntervalSeconds` | integer (5–120) | `15` | Background safety refresh interval after first panel use. |
+| `notifyOnNeedsYou` | boolean | `true` | Show a desktop notification when a new item enters `Needs you`. |
+| `showDoneHours` | integer (1–168) | `24` | How long completed/cancelled items remain visible. |
+
+### Permissions & Privacy
+
+Team Flow Cockpit uses the `trusted-worker` ("Full access") execution profile because its Node.js worker reads local Orca metadata (`~/.orca/bots/*/bot.json` and optional `avatar.png` read-only) and invokes the local Orca CLI (`orca ... --json`) via `execFile(..., { shell: false })`.
+
+Exact capabilities declared in [`orca-plugin.json`](orca-plugin.json):
+
+| Capability | Exact purpose |
+| --- | --- |
+| `workspace:read` | Read workspace/worktree list (`workspace.list`) and subscribe to workspace events to resolve hosts and open linked workspaces. |
+| `agent:read` | Subscribe to `agent.status.changed` and aggregate read-only bot/worker status. |
+| `notifications:show` | Show optional desktop notifications when a new item enters **Needs you**. |
+| `settings:own` | Read plugin settings (`cliPath`, `language`, `localOverlayPath`, `targetEnvironment`, refresh interval) and update `targetEnvironment` only when you click to opt in to a paired server. |
+| `workspace:write` | Used **only** on explicit user clicks to focus/navigate in Orca: `bot.open`, `workspace.open`, and `commands.run` (`worktree.history.back`) in `src/data/open-actions.ts`. Never modifies files, workspaces, or bots. |
+
+Privacy guarantees:
+
+- **Zero telemetry, zero analytics, zero tracking.**
+- **Zero network requests in the HTML panel** (strict CSP `default-src 'none'; connect-src 'none'`).
+- **Zero automatic writes to `~/.orca/bots/`** — bot creation always goes through user-copied `orca bot create --offer` commands.
+- **Original MIT assets only** — plugin icon, geometric engine badges (`assets/agent-icons/*.png`), and geometric bot avatars (`assets/bot-mascots/*.svg`) are original MIT artwork with no third-party trademarks.
+
+### Development & Validation
+
+```sh
+orca plugin validate . --json
+orca plugin test . --json
+orca plugin check . --json
+orca plugin inspect . --json
+```
+
+### License
+
+[MIT](./LICENSE) © 2026 athosroque
+
+---
+
+## Português (BR)
+
+### Instalação
+
+- **Diretório de Plugins do Orca:** [Open in Orca](https://orca.dev/plugins/athosroque.team-flow-cockpit?catalog=community)
+- **CLI do Orca:**
+
+```sh
+orca plugin install athosroque.team-flow-cockpit
+```
+
+Após instalar, abra o ícone **Team Flow** (`activity`) na barra lateral do Orca.
+
+### Capturas de tela
+
+> **Nota:** A capa e os screenshots acima foram gerados com **dados 100% fictícios de demonstração** (*Team Lead*, *Frontend*, *QA*, *Docs* trabalhando em *Alpha App* e *Core API*).
+
+### Início Rápido (Quick Start)
+
+1. **Plug & Play com seus bots atuais:** Abra o painel **Team Flow**. O plugin descobre automaticamente seus bots locais do Orca, itens abertos, workers ativos e chats vivos—sem configuração ou variáveis de ambiente obrigatórias.
+2. **Comece com 1 bot padrão (`templates/bots/team-lead/`):** Quando há 0 bots no ambiente, o card de onboarding no estado vazio oferece cópia em 1 clique do comando para criar um **Team Lead** portátil, acompanhado de [`templates/bots/team-lead/SOUL.md`](templates/bots/team-lead/SOUL.md):
+
+```sh
+orca bot create --offer --name 'Team Lead' --purpose 'Coordinate tasks, keep items organized with clear done criteria, and propose specialist bots on demand via orca bot create --offer.'
+```
+
+### Cross-OS e Servidores Pareados
+
+- **Compatível com Windows, macOS e Linux:**
+  - Auto-detecta primeiro o CLI do próprio host Orca e faz fallback por plataforma: `orca.exe` no Windows (`win32`), `orca` / `orca-ide` em macOS e Linux.
+  - Configuração opcional `cliPath` (padrão `"Auto-detect"`) para apontar um executável customizado.
+  - Todos os subprocessos rodam via `execFile` com `shell: false` (nunca `shell: true`, nunca `orca` sem `.exe` via shell no Windows).
+  - **Zero variáveis de ambiente obrigatórias.**
+- **Servidores pareados estritamente opt-in:**
+  - `targetEnvironment` tem padrão estritamente `"local"` (nenhuma chamada remota ou SSH até você ativar explicitamente nas Configurações ou no onboarding).
+  - Nenhum host, IP ou caminho pessoal embutido no código.
+- **Overlay local opcional (`localOverlayPath`):**
+  - Desligado/vazio por padrão (não lê nenhum arquivo do disco quando vazio).
+  - Quando preenchido (ex.: `~/.orca/team-flow-cockpit.local.json`), expande `~` de forma segura com `os.homedir()` + `path.join()` em Windows, macOS e Linux.
+
+### Permissões e Privacidade
+
+O Team Flow Cockpit usa o perfil `trusted-worker` ("Acesso completo") porque o worker Node.js lê metadados locais do Orca (`~/.orca/bots/*/bot.json` e `avatar.png` opcional em modo somente leitura) e consulta o CLI local do Orca via `execFile(..., { shell: false })`.
+
+Tabela exata de capabilities em [`orca-plugin.json`](orca-plugin.json):
+
+| Capability | Uso exato |
+| --- | --- |
+| `workspace:read` | Ler lista de workspaces/worktrees (`workspace.list`) e escutar eventos de workspace para resolver hosts e abrir workspaces vinculados. |
+| `agent:read` | Escutar `agent.status.changed` e agregar telemetria somente leitura de bots e workers. |
+| `notifications:show` | Mostrar notificação desktop opcional quando um item novo entra em **Needs you**. |
+| `settings:own` | Ler configurações do plugin (`cliPath`, `language`, `localOverlayPath`, `targetEnvironment`, intervalo) e gravar `targetEnvironment` apenas quando você opta por ativar um servidor pareado. |
+| `workspace:write` | Usada **somente** em cliques explícitos do usuário para navegar/focar no Orca: `bot.open`, `workspace.open` e `commands.run` (`worktree.history.back`) em `src/data/open-actions.ts`. Nunca altera arquivos, workspaces ou bots. |
+
+Garantias de privacidade:
+
+- **Zero telemetria, zero analytics, zero rastreamento.**
+- **Zero rede no painel HTML** (CSP restritiva `default-src 'none'; connect-src 'none'`).
+- **Zero escrita automática em `~/.orca/bots/`** — a criação de bots sempre acontece por comandos `orca bot create --offer` copiados e executados por você.
+- **Apenas assets originais sob licença MIT** — ícone do plugin, badges geométricos de motor (`assets/agent-icons/*.png`) e avatares geométricos (`assets/bot-mascots/*.svg`) sem logotipos de terceiros.
+
+### Licença
+
+[MIT](./LICENSE) © 2026 athosroque

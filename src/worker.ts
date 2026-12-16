@@ -1,0 +1,1179 @@
+// Worker do Team Flow Cockpit (trusted-worker). Agrega bots (~/.orca/bots), itens e workers
+// (CLI `orca ... --json`, com cache), monta o snapshot via graph-builder e alimenta os painéis,
+// a barra de status e as notificações. A ativação NÃO chama o CLI: o primeiro snapshot só é
+// montado no primeiro uso (request, evento, comando ou timer de segurança).
+import type { OrcaWorkerApi } from 'orca/worker'
+import './protocol'
+import {
+  clearAvatarCache,
+  isIgnoredBot,
+  loadBotRecords,
+  mergeBotRecords
+} from './data/bot-fs-reader'
+import { loadLocalOverlay } from './data/local-overlay'
+import { loadRemoteBotRecords } from './data/remote-bot-avatars'
+import {
+  buildSnapshot,
+  compactSnapshotToByteBudget,
+  isActiveWorker,
+  itemCompositeKey,
+  utf8ByteLength
+} from './data/graph-builder'
+import { toJsonSnapshot } from './data/json-snapshot'
+import {
+  clearOpencodeConfigCache,
+  readOpencodeGlobalModel
+} from './data/opencode-config'
+import {
+  createBridge,
+  CLI_CONCURRENCY,
+  MAX_WORKER_LIST_PAGES,
+  mapWithConcurrency,
+  WORKER_LIST_PAGE_SIZE,
+  type CliScope,
+  type OrcaCliBridge
+} from './data/orca-cli-bridge'
+import { goHomeBack, openBot, openWorkspace, type OpenHost } from './data/open-actions'
+import {
+  buildMemoryDiagnosticsResult,
+  createSystemMetricsCollector,
+  memoryDiagnosticsFailureSide,
+  memoryDiagnosticsSide
+} from './data/system-metrics'
+import type {
+  BotFsRecord,
+  BotMeta,
+  LocalOverlay,
+  MemoryDiagnosticsSide,
+  PanelLanguageSetting,
+  RawBotChat,
+  RawItem,
+  RawWorker,
+  RawWorktree,
+  SnapshotDegradation,
+  TelemetrySnapshot,
+  WorkerShowInfo
+} from './types'
+
+export const MAX_POST_BYTES = 256 * 1024
+export const MAX_WORKER_SHOWS = 6
+/** Teto suave de `bot chats` para bots não vivos (bots vivos nunca são cortados). */
+export const MAX_BOT_CHATS = 12
+const DEBOUNCE_MS = 350
+const EVENT_COALESCE_MS = 4_000
+const DEFAULT_REFRESH_SECONDS = 15
+const DEFAULT_TARGET_ENVIRONMENT = 'local'
+
+const bridge = createBridge()
+const systemMetrics = createSystemMetricsCollector()
+
+let cached: TelemetrySnapshot | null = null
+let revision = 0
+/** Geração do ciclo de vida; incrementa em `deactivate()`/`activate()` para barrar pushes antigos. */
+let generation = 0
+let lastSignature = ''
+let refreshing: Promise<TelemetrySnapshot> | null = null
+let forcePending = false
+let pendingEventRefresh = false
+let debounceTimer: ReturnType<typeof setTimeout> | null = null
+let eventWindowStartedAt: number | null = null
+let lastEventRefreshAt = 0
+let timer: ReturnType<typeof setTimeout> | null = null
+let timerStarted = false
+let refreshSeconds = DEFAULT_REFRESH_SECONDS
+/** Chaves compostas `(host/scope, número)` needs-you já vistas; null no primeiro snapshot. */
+let previousNeedsYou: Set<string> | null = null
+let lastActiveWorkers = 0
+let pendingWarnings: string[] = []
+let disposables: Array<{ dispose(): void }> = []
+
+/** Chave estável para deduplicar warnings pendentes sem depender de contagens voláteis. */
+function pendingWarningKey(warning: string): string {
+  if (warning.startsWith('Snapshot excede o limite de ')) return 'snapshot-overflow'
+  if (warning.startsWith('Snapshot compactado para caber')) return 'snapshot-compaction'
+  return warning
+}
+
+function rememberPendingWarning(warning: string): void {
+  const key = pendingWarningKey(warning)
+  const existing = pendingWarnings.findIndex((entry) => pendingWarningKey(entry) === key)
+  if (existing >= 0) {
+    pendingWarnings[existing] = warning
+    return
+  }
+  pendingWarnings.push(warning)
+}
+
+export interface Settings {
+  refreshIntervalSeconds: number
+  notifyOnNeedsYou: boolean
+  showDoneHours: number
+  targetEnvironment: string
+  includeLocalBots: boolean
+  remoteLabel: string
+  ownerName: string
+  /** Caminho explícito opcional do overlay local (desligado/vazio por padrão). */
+  localOverlayPath?: string
+  /** Alias legado tolerado para compatibilidade com testes/instalações antigas. */
+  localConfigPath?: string
+  /** Caminho opcional do executável do Orca CLI (vazio = auto-detectar). */
+  cliPath?: string
+  /** Idioma do painel (`auto` | `en` | `pt-BR`). */
+  language?: PanelLanguageSetting
+}
+
+function normalizeLanguageSetting(value: unknown): PanelLanguageSetting {
+  if (value === 'en' || value === 'pt-BR' || value === 'auto') return value
+  return 'auto'
+}
+
+export async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
+  let raw: Record<string, unknown> = {}
+  try {
+    const loaded = (await orca.settings.get()) as unknown
+    raw = loaded && typeof loaded === 'object' && !Array.isArray(loaded)
+      ? (loaded as Record<string, unknown>)
+      : {}
+  } catch {
+    raw = {}
+  }
+  const interval = Number(raw.refreshIntervalSeconds)
+  const localOverlayPath =
+    typeof raw.localOverlayPath === 'string' && raw.localOverlayPath.trim()
+      ? raw.localOverlayPath.trim()
+      : typeof raw.localConfigPath === 'string'
+        ? raw.localConfigPath.trim()
+        : ''
+  return {
+    refreshIntervalSeconds:
+      Number.isFinite(interval) && interval >= 5 ? Math.min(120, Math.round(interval)) : DEFAULT_REFRESH_SECONDS,
+    notifyOnNeedsYou: raw.notifyOnNeedsYou !== false,
+    showDoneHours: Number.isFinite(Number(raw.showDoneHours))
+      ? Math.max(1, Math.min(168, Number(raw.showDoneHours)))
+      : 24,
+    targetEnvironment:
+      typeof raw.targetEnvironment === 'string'
+        ? raw.targetEnvironment.trim()
+        : DEFAULT_TARGET_ENVIRONMENT,
+    includeLocalBots: raw.includeLocalBots !== false,
+    remoteLabel: typeof raw.remoteLabel === 'string' ? raw.remoteLabel.trim() : '',
+    ownerName: typeof raw.ownerName === 'string' ? raw.ownerName.trim() : '',
+    localOverlayPath,
+    localConfigPath: localOverlayPath,
+    cliPath: typeof raw.cliPath === 'string' ? raw.cliPath.trim() : '',
+    language: normalizeLanguageSetting(raw.language)
+  }
+}
+
+/** Bots com worktree/agente em execução; só eles têm os chats consultados no ciclo. */
+export function workingBotNames(worktrees: RawWorktree[]): Set<string> {
+  const names = new Set<string>()
+  const activeAgentStates = new Set(['working', 'permission', 'active', 'running', 'busy'])
+  for (const tree of worktrees) {
+    const bot = (tree.bot ?? '').trim().toLowerCase()
+    if (!bot) continue
+    const status = (tree.status ?? '').toLowerCase()
+    const agents = tree.agents ?? []
+    const agentLive = agents.some((agent) =>
+      activeAgentStates.has((agent.state ?? '').trim().toLowerCase())
+    )
+    const live =
+      status === 'permission' ||
+      (status === 'working' && (agents.length === 0 || agentLive)) ||
+      (agents.length > 0 && agentLive)
+    if (live) names.add(bot)
+  }
+  return names
+}
+
+/** `tree.bot` pode vir como id, nome ou pasta do bot; compara todos os identificadores. */
+export function recordMatchesBotKeys(
+  record: Pick<BotFsRecord, 'id' | 'name' | 'folder'>,
+  keys: ReadonlySet<string>
+): boolean {
+  if (keys.size === 0) return false
+  return [record.id, record.name, record.folder].some((value) =>
+    keys.has((value ?? '').trim().toLowerCase())
+  )
+}
+
+/** `'local'`/vazio significa "local ao host consultado": no escopo remoto vira o host real. */
+function isLocalHostValue(host: string | null | undefined): boolean {
+  const value = (host ?? '').trim().toLowerCase()
+  return value === '' || value === 'local'
+}
+
+/** Setting explícito (inclusive `local`) vence; só quando vazio o overlay local assume. */
+export function resolveEffectiveTargetEnvironment(
+  settingsTargetEnvironment: string | undefined,
+  overlayTargetEnvironment: string | undefined
+): string {
+  const fromSettings = (settingsTargetEnvironment ?? '').trim()
+  if (fromSettings) return fromSettings
+  return (overlayTargetEnvironment ?? '').trim()
+}
+
+function environmentDetail(targetEnvironment: string): string | undefined {
+  const name = targetEnvironment.trim()
+  return name && name.toLowerCase() !== 'local' ? name : undefined
+}
+
+/**
+ * Worktree vindo do host remoto (SSH): rótulo genérico `SSH`, nome real do ambiente em
+ * `hostDetail` e `hostId` canônico (`runtime:<envId>`) preservado para `workspace.open`.
+ */
+function normalizeRemoteWorktree(
+  tree: RawWorktree,
+  remoteHostId: string | null,
+  targetEnvironment: string
+): RawWorktree {
+  const hostId = isLocalHostValue(tree.hostId) ? remoteHostId ?? '' : tree.hostId ?? ''
+  const hostDetail = tree.hostDetail?.trim() || environmentDetail(targetEnvironment)
+  return {
+    ...tree,
+    hostLabel: 'SSH',
+    ...(hostDetail ? { hostDetail } : {}),
+    hostId
+  }
+}
+
+/** Worker vindo do host remoto (SSH): mesmo tratamento de rótulo/detalhe e hostId canônico. */
+function normalizeRemoteWorker(
+  raw: RawWorker,
+  remoteHostId: string | null,
+  targetEnvironment: string
+): RawWorker {
+  const hostId = isLocalHostValue(raw.host) ? remoteHostId ?? '' : raw.hostId ?? raw.host ?? ''
+  const hostDetail = raw.hostDetail?.trim() || environmentDetail(targetEnvironment)
+  return {
+    ...raw,
+    hostLabel: 'SSH',
+    ...(hostDetail ? { hostDetail } : {}),
+    hostId
+  }
+}
+
+/**
+ * Worker local: `local`/vazio vira `Local` (`hostId: 'local'`); qualquer outro host pareado
+ * localmente (ex.: `remote-host`) vira `SSH`, preservando o nome real em `hostDetail`.
+ */
+function normalizeLocalWorker(raw: RawWorker): RawWorker {
+  const host = (raw.host ?? '').trim()
+  const hostId = (raw.hostId ?? '').trim()
+  if (isLocalHostValue(host) && (hostId === '' || hostId.toLowerCase() === 'local')) {
+    return { ...raw, host: host || 'local', hostLabel: 'Local', hostId: hostId || 'local' }
+  }
+  const detail = raw.hostDetail?.trim() || (!isLocalHostValue(host) ? host : hostId)
+  return {
+    ...raw,
+    hostLabel: 'SSH',
+    ...(detail ? { hostDetail: detail } : {})
+  }
+}
+
+function isRemotePosixPath(value: string | null | undefined): boolean {
+  const trimmed = (value ?? '').trim()
+  return trimmed.startsWith('/home/') || trimmed.startsWith('/root/')
+}
+
+function worktreePathCandidates(tree: RawWorktree): string[] {
+  const extra = tree as RawWorktree & {
+    worktreePath?: string | null
+    cwd?: string | null
+    dir?: string | null
+  }
+  const candidates: string[] = []
+  for (const value of [tree.path, extra.worktreePath, extra.cwd, extra.dir]) {
+    if (typeof value === 'string' && value.trim()) candidates.push(value.trim())
+  }
+  const id = (tree.worktreeId ?? '').trim()
+  if (id) {
+    const sepIndex = id.indexOf('::')
+    candidates.push(sepIndex >= 0 ? id.slice(sepIndex + 2).trim() : id)
+  }
+  return candidates
+}
+
+/**
+ * Worktree local: `local`/vazio vira `Local`; outro host pareado localmente ou caminho
+ * POSIX remoto (`/home/`, `/root/`) no `win32` vira `SSH`.
+ */
+export function normalizeLocalWorktree(
+  tree: RawWorktree,
+  platform: NodeJS.Platform = process.platform,
+  remoteHostId?: string | null,
+  remoteHostDetail?: string | null
+): RawWorktree {
+  const hostId = (tree.hostId ?? '').trim()
+  const posixOnWindows =
+    platform === 'win32' && worktreePathCandidates(tree).some(isRemotePosixPath)
+  if (isLocalHostValue(hostId) && !posixOnWindows) {
+    return { ...tree, hostLabel: 'Local', hostId: 'local' }
+  }
+  const resolvedHostId = !isLocalHostValue(hostId)
+    ? hostId
+    : remoteHostId && !isLocalHostValue(remoteHostId)
+      ? remoteHostId.trim()
+      : ''
+  const detail =
+    tree.hostDetail?.trim() ||
+    (!isLocalHostValue(hostId) ? hostId : '') ||
+    remoteHostDetail?.trim() ||
+    ''
+  const { hostId: _droppedHostId, ...rest } = tree
+  const normalized: RawWorktree & { host?: string; hostKind?: 'local' | 'ssh' } = {
+    ...rest,
+    hostLabel: 'SSH',
+    ...(resolvedHostId ? { hostId: resolvedHostId } : {}),
+    ...(detail ? { hostDetail: detail } : {})
+  }
+  if ('host' in normalized) normalized.host = 'SSH'
+  if ('hostKind' in normalized) normalized.hostKind = 'ssh'
+  return normalized
+}
+
+export function workerCapWarnings(
+  _rawWorkerCount: number,
+  activeWorkerCount: number,
+  paginationWarning?: boolean | string | null
+): string[] {
+  const warnings: string[] = []
+  if (activeWorkerCount > MAX_WORKER_SHOWS) {
+    warnings.push(
+      `worker-show limitado a ${MAX_WORKER_SHOWS} de ${activeWorkerCount} worker(s) ativo(s); os excedentes seguem sem detalhe`
+    )
+  }
+  if (paginationWarning) {
+    warnings.push(
+      typeof paginationWarning === 'string'
+        ? paginationWarning
+        : `worker-list atingiu o teto de paginação de ${MAX_WORKER_LIST_PAGES} páginas (${MAX_WORKER_LIST_PAGES * WORKER_LIST_PAGE_SIZE} workers); pode haver excedente fora do snapshot`
+    )
+  }
+  return warnings
+}
+
+export interface GatherDependencies {
+  bridge?: OrcaCliBridge
+  loadBotRecords?: () => Promise<BotFsRecord[]>
+  loadRemoteBotRecords?: (
+    targetEnvironment: string,
+    options: { force: boolean }
+  ) => Promise<BotFsRecord[]>
+  loadLocalOverlay?: typeof loadLocalOverlay
+  readOpencodeGlobalModel?: () => Promise<string | null>
+}
+
+export async function gather(
+  _orca: OrcaWorkerApi,
+  settings: Settings,
+  force: boolean,
+  deps: GatherDependencies = {}
+): Promise<TelemetrySnapshot> {
+  return gatherWithDependencies(
+    settings,
+    force,
+    deps.bridge ?? bridge,
+    deps.loadBotRecords ?? loadBotRecords,
+    deps.loadRemoteBotRecords ?? loadRemoteBotRecords,
+    deps.loadLocalOverlay ?? loadLocalOverlay,
+    deps.readOpencodeGlobalModel ?? readOpencodeGlobalModel
+  )
+}
+
+async function gatherWithDependencies(
+  settings: Settings,
+  force: boolean,
+  bridge: OrcaCliBridge,
+  readBotRecords: () => Promise<BotFsRecord[]>,
+  loadRemoteBotRecords: (
+    targetEnvironment: string,
+    options: { force: boolean }
+  ) => Promise<BotFsRecord[]>,
+  readOverlay: typeof loadLocalOverlay,
+  readGlobalModel: () => Promise<string | null>
+): Promise<TelemetrySnapshot> {
+  const now = Date.now()
+  const overlayPath = (settings.localOverlayPath || settings.localConfigPath || '').trim()
+  const overlay = await readOverlay({
+    configPath: overlayPath || undefined
+  }).catch(() => ({} as LocalOverlay))
+  const effectiveTargetEnvironment = resolveEffectiveTargetEnvironment(
+    settings.targetEnvironment,
+    overlay.targetEnvironment
+  )
+  bridge.configure(effectiveTargetEnvironment, settings.includeLocalBots, settings.cliPath ?? '')
+  const remoteTarget = effectiveTargetEnvironment.trim()
+  const remoteAvatarsEnabled = remoteTarget !== '' && remoteTarget.toLowerCase() !== 'local'
+  const effectiveRemoteLabel = remoteAvatarsEnabled
+    ? overlay.remoteLabel?.trim() || settings.remoteLabel.trim() || remoteTarget
+    : ''
+  const effectiveOwnerName = overlay.ownerName?.trim() || settings.ownerName.trim() || ''
+  const [
+    diskRecords,
+    remoteRecords,
+    botListOutcome,
+    rawWorkers,
+    rawWorktrees,
+    remoteHostId,
+    opencodeGlobalModel
+  ] = await Promise.all([
+    readBotRecords().catch(() => []),
+    remoteAvatarsEnabled
+      ? loadRemoteBotRecords(effectiveTargetEnvironment, { force }).catch(
+          () => [] as BotFsRecord[]
+        )
+      : Promise.resolve([] as BotFsRecord[]),
+    bridge
+      .botList(force)
+      .then((value) => ({ ok: true, value }))
+      .catch(() => ({ ok: false, value: [] })),
+    bridge.workerList(force).catch(() => [] as RawWorker[]),
+    bridge.worktreePs(force).catch(() => [] as RawWorktree[]),
+    bridge.remoteHostId(force).catch(() => null),
+    readGlobalModel().catch(() => null)
+  ])
+
+  const workers = rawWorkers.map((raw) =>
+    bridge.workerScopeFor(raw.dispatchId) === 'remote'
+      ? normalizeRemoteWorker(raw, remoteHostId, effectiveTargetEnvironment)
+      : normalizeLocalWorker(raw)
+  )
+  const remoteDetail = environmentDetail(effectiveTargetEnvironment)
+  const worktrees = rawWorktrees.map((tree) =>
+    bridge.worktreeScopeFor(tree.worktreeId) === 'remote'
+      ? normalizeRemoteWorktree(tree, remoteHostId, effectiveTargetEnvironment)
+      : normalizeLocalWorktree(tree, process.platform, remoteHostId, remoteDetail)
+  )
+
+  const botList = botListOutcome.value.filter((entry) => !isIgnoredBot(entry))
+  const botListOk = botListOutcome.ok
+  const localBotListFallback = bridge.botListLocalFailed()
+  const botMeta: BotMeta[] = botList.map((entry) => {
+    const scope = bridge.botScopeFor(entry.name, entry.id)
+    const environmentSelector = bridge.botEnvironmentFor(entry.name, entry.id)
+    const sameAsTarget =
+      !environmentSelector ||
+      environmentSelector.toLowerCase() === remoteTarget.toLowerCase()
+    const remoteHost =
+      scope === 'local'
+        ? 'local'
+        : sameAsTarget
+          ? remoteHostId ?? undefined
+          : environmentSelector.startsWith('runtime:') || environmentSelector.startsWith('ssh:')
+            ? environmentSelector
+            : `runtime:${environmentSelector}`
+    const hostDetail =
+      scope === 'local' ? undefined : environmentSelector || environmentDetail(effectiveTargetEnvironment)
+    return {
+      id: entry.id,
+      name: entry.name,
+      agent: entry.agent,
+      specialty: entry.specialty,
+      ...(entry.avatar != null ? { avatar: entry.avatar } : {}),
+      ...(entry.avatarColor != null ? { avatarColor: entry.avatarColor } : {}),
+      chatsCount: entry.chats?.count,
+      ...(entry.paused != null ? { paused: entry.paused } : {}),
+      ...(Array.isArray(entry.linked) ? { linked: entry.linked } : {}),
+      ...(remoteHost ? { hostId: remoteHost } : {}),
+      hostKind: scope === 'local' ? 'local' : 'ssh',
+      ...(hostDetail ? { hostDetail } : {})
+    }
+  })
+
+  const records = mergeBotRecords(diskRecords, botMeta, {
+    botListOk,
+    localBotListFallback,
+    remoteRecords
+  })
+
+  // Escopo explícito por bot, indexado por chave inequívoca (`bot.id` e `${scope}:${name}`):
+  // homônimos entre escopos nunca compartilham escopo/itens/chats.
+  const scopeByBot = new Map<string, CliScope>()
+  if (botListOk) {
+    for (const entry of botList) {
+      const scope = bridge.botScopeFor(entry.name, entry.id)
+      if (entry.id) scopeByBot.set(entry.id, scope)
+      scopeByBot.set(`${scope}:${entry.name}`, scope)
+    }
+    for (const record of records) {
+      if (localBotListFallback && record.hostKind === 'local') {
+        scopeByBot.set(record.id, 'local')
+        scopeByBot.set('local:' + record.name, 'local')
+        continue
+      }
+      if (scopeByBot.has(record.id)) continue
+      const matched =
+        botList.find((entry) => entry.id === record.id) ??
+        botList.find((entry) => entry.name.toLowerCase() === record.name.toLowerCase())
+      if (matched) scopeByBot.set(record.id, bridge.botScopeFor(matched.name, matched.id))
+    }
+  } else {
+    for (const record of records) {
+      scopeByBot.set(record.id, 'local')
+      scopeByBot.set(`local:${record.name}`, 'local')
+    }
+  }
+  const scopeForRecord = (record: (typeof records)[number]): CliScope | undefined =>
+    scopeByBot.get(record.id)
+
+  const workingNames = workingBotNames(worktrees)
+  // Bots vivos (por id, nome ou pasta) nunca são cortados no teto: se um remetente ativo
+  // precisa de resolução, seus chats seguem sendo consultados. Sessões já conhecidas são
+  // reaproveitadas no mapa `sessionBots` sem novos spawns.
+  const workingTargets = records.filter((record) => recordMatchesBotKeys(record, workingNames))
+  const knownSessionBotIds = new Set(
+    Object.values(cached?.sessionBots ?? {}).map((entry) => entry.botId.trim().toLowerCase())
+  )
+  const knownTargets = records
+    .filter(
+      (record) =>
+        !workingTargets.includes(record) &&
+        knownSessionBotIds.has(record.id.trim().toLowerCase())
+    )
+    .slice(0, MAX_BOT_CHATS)
+  const chatTargets = [...workingTargets, ...knownTargets]
+  const chatLists = await mapWithConcurrency(chatTargets, CLI_CONCURRENCY, (record) =>
+    bridge
+      .botChats(record.name, force, scopeForRecord(record), record.id)
+      .catch(() => [] as RawBotChat[])
+  )
+  const botChats: Record<string, RawBotChat[]> = {}
+  chatTargets.forEach((record, index) => {
+    botChats[record.id] = chatLists[index] ?? []
+  })
+
+  const itemLists = await mapWithConcurrency(records, CLI_CONCURRENCY, (record) =>
+    bridge
+      .botItems(record.name, force, scopeForRecord(record), record.id)
+      .catch(() => [] as RawItem[])
+  )
+  const itemsByBotName: Record<string, RawItem[]> = {}
+  records.forEach((record, index) => {
+    itemsByBotName[record.id] = itemLists[index] ?? []
+  })
+
+  const activeWorkers = workers.filter(isActiveWorker)
+  const showTargets = activeWorkers.slice(0, MAX_WORKER_SHOWS)
+  const shows = await Promise.all(
+    showTargets.map((worker) => bridge.workerShow(worker.dispatchId, force).catch(() => null))
+  )
+  const workerShows: Record<string, WorkerShowInfo> = {}
+  shows.forEach((show) => {
+    if (show) workerShows[show.dispatchId] = show
+  })
+  const gatherWarnings = workerCapWarnings(
+    rawWorkers.length,
+    activeWorkers.length,
+    bridge.workerListPaginationWarning()
+  )
+
+  const pairedServers =
+    records.length === 0 && typeof bridge.listPairedServers === 'function'
+      ? await bridge.listPairedServers(force).catch(() => [])
+      : []
+
+  const snapshot = buildSnapshot({
+    now,
+    showDoneHours: settings.showDoneHours,
+    bots: records,
+    botMeta,
+    itemsByBotName,
+    workers,
+    worktrees,
+    workerShows,
+    botChats,
+    ...(cached?.sessionBots ? { previousSessionBots: cached.sessionBots } : {}),
+    opencodeGlobalModel,
+    localOverlay: overlay,
+    ...(effectiveOwnerName ? { ownerName: effectiveOwnerName } : {}),
+    ...(effectiveRemoteLabel ? { remoteLabel: effectiveRemoteLabel } : {})
+  })
+  if (settings.language) snapshot.language = settings.language
+  if (pairedServers.length > 0) snapshot.pairedServers = pairedServers
+  if (gatherWarnings.length > 0) {
+    snapshot.warnings = [...(snapshot.warnings ?? []), ...gatherWarnings]
+  }
+  const diagnostics = bridge.diagnostics()
+  if (diagnostics) snapshot.diagnostics = diagnostics
+  const degradation = bridge.degradation()
+  if (degradation.degraded) {
+    snapshot.degradation = degradation
+    snapshot.warnings = [...(snapshot.warnings ?? []), ...degradationWarningLines(degradation)]
+  }
+  snapshot.systemMetrics = systemMetrics.sample(Date.now())
+  return snapshot
+}
+
+export function degradationWarningLines(degradation: SnapshotDegradation | undefined): string[] {
+  if (!degradation?.degraded || degradation.sources.length === 0) return []
+  const degraded = degradation.sources.filter((source) => source.state === 'degraded')
+  const expired = degradation.sources.filter((source) => source.state === 'expired')
+  const lines: string[] = []
+  if (degraded.length > 0) {
+    const sample = degraded
+      .slice(0, 3)
+      .map((source) => `${source.key} (${Math.round(source.ageMs / 1000)}s)`)
+      .join(', ')
+    const suffix = degraded.length > 3 ? ` +${degraded.length - 3}` : ''
+    lines.push(
+      `Dados em cache degradados: ${degraded.length} fonte(s) — ${sample}${suffix}`
+    )
+  }
+  if (expired.length > 0) {
+    const sample = expired
+      .slice(0, 3)
+      .map((source) => `${source.key} (${Math.round(source.ageMs / 1000)}s > ${Math.round(source.maxAgeMs / 1000)}s)`)
+      .join(', ')
+    const suffix = expired.length > 3 ? ` +${expired.length - 3}` : ''
+    lines.push(`Fontes expiradas pela idade máxima: ${expired.length} — ${sample}${suffix}`)
+  }
+  return lines
+}
+
+/** Assinatura estrutural: ignora relógio, revisão e `systemMetrics.atMs` (voláteis). */
+export function signatureOf(snapshot: TelemetrySnapshot): string {
+  const {
+    revision: _revision,
+    generatedAtMs: _generatedAtMs,
+    systemMetrics: metrics,
+    ...rest
+  } = snapshot
+  const stableMetrics = metrics
+    ? (() => {
+        const { atMs: _atMs, ...metricsRest } = metrics
+        return metricsRest
+      })()
+    : undefined
+  return JSON.stringify({
+    ...rest,
+    ...(stableMetrics ? { systemMetrics: stableMetrics } : {})
+  })
+}
+
+export interface PreparedSnapshotPush {
+  snapshot: TelemetrySnapshot
+  /** Tamanho UTF-8 do JSON serializado. */
+  bytes: number
+  withinBudget: boolean
+  compacted: boolean
+}
+
+/** Aplica budget progressivo de textos longos até caber em `maxBytes` (256 KB). */
+export function prepareSnapshotCandidate(
+  snapshot: TelemetrySnapshot,
+  maxBytes = MAX_POST_BYTES
+): PreparedSnapshotPush {
+  const base = toJsonSnapshot(snapshot)
+  const budget = compactSnapshotToByteBudget(base, maxBytes)
+  if (!budget.withinBudget) {
+    return {
+      snapshot: budget.snapshot,
+      bytes: budget.bytes,
+      withinBudget: false,
+      compacted: budget.compacted
+    }
+  }
+  if (!budget.compacted) {
+    return {
+      snapshot: budget.snapshot,
+      bytes: budget.bytes,
+      withinBudget: true,
+      compacted: false
+    }
+  }
+  const warning = `Snapshot compactado para caber no limite de ${maxBytes} bytes; textos longos truncados`
+  const withWarning = toJsonSnapshot({
+    ...budget.snapshot,
+    warnings: [...(budget.snapshot.warnings ?? []), warning]
+  })
+  const recheck = compactSnapshotToByteBudget(withWarning, maxBytes)
+  return {
+    snapshot: recheck.snapshot,
+    bytes: recheck.bytes,
+    withinBudget: recheck.withinBudget,
+    compacted: true
+  }
+}
+
+export async function publishSnapshot(
+  orca: OrcaWorkerApi,
+  snapshot: TelemetrySnapshot
+): Promise<TelemetrySnapshot> {
+  const startGeneration = generation
+  const clean = toJsonSnapshot(snapshot)
+  if (pendingWarnings.length > 0) {
+    clean.warnings = [...(clean.warnings ?? []), ...pendingWarnings]
+  }
+  const cleanSignature = signatureOf(clean)
+  if (cleanSignature === lastSignature && pendingWarnings.length === 0) {
+    return toJsonSnapshot(cached ?? clean)
+  }
+  const nextRevision = revision + 1
+  const base = toJsonSnapshot({ ...clean, revision: nextRevision })
+  const overflowWarning = (reportedBytes: number): string =>
+    `Snapshot excede o limite de ${MAX_POST_BYTES} bytes UTF-8 mesmo após compactação (${reportedBytes} bytes); atualização em tempo real adiada`
+  const reportOverflow = async (
+    reportedBytes: number,
+    overflowSnapshot: TelemetrySnapshot
+  ): Promise<TelemetrySnapshot> => {
+    const warning = overflowWarning(reportedBytes)
+    rememberPendingWarning(warning)
+    const warned = toJsonSnapshot({
+      ...overflowSnapshot,
+      warnings: [...(overflowSnapshot.warnings ?? []), warning]
+    })
+    try {
+      orca.log(warning)
+    } catch {
+      // log do host indisponível: o aviso segue em warnings/pendingWarnings.
+    }
+    await orca.host
+      .call('statusBar.update', {
+        id: 'human-gates',
+        text: 'Pendências: — · Ativos: —',
+        tone: 'warning',
+        tooltip: warning
+      })
+      .catch(() => undefined)
+    if (!cached) return warned
+    return toJsonSnapshot({
+      ...cached,
+      warnings: [...(cached.warnings ?? []), ...warned.warnings.slice(-1)]
+    })
+  }
+
+  const prepared = prepareSnapshotCandidate(base, MAX_POST_BYTES)
+  if (!prepared.withinBudget) {
+    return reportOverflow(prepared.bytes, prepared.snapshot)
+  }
+
+  let candidate = toJsonSnapshot(prepared.snapshot)
+  let bytes = utf8ByteLength(JSON.stringify(candidate))
+  if (bytes > MAX_POST_BYTES) {
+    const recheck = prepareSnapshotCandidate(candidate, MAX_POST_BYTES)
+    if (!recheck.withinBudget) {
+      return reportOverflow(recheck.bytes, recheck.snapshot)
+    }
+    candidate = toJsonSnapshot(recheck.snapshot)
+    bytes = recheck.bytes
+  }
+  if (bytes > MAX_POST_BYTES) {
+    return toJsonSnapshot(cached ?? candidate)
+  }
+  const signature = signatureOf(candidate)
+  if (signature === lastSignature) {
+    pendingWarnings = []
+    return toJsonSnapshot(cached ?? candidate)
+  }
+  if (generation !== startGeneration) {
+    return toJsonSnapshot(cached ?? candidate)
+  }
+  lastSignature = signature
+  revision = nextRevision
+  candidate.revision = revision
+  const published = toJsonSnapshot(candidate)
+  cached = published
+  pendingWarnings = []
+
+  orca.panels.post('snapshot', published)
+  const cachedSnapshot = published
+  const needsYou = cachedSnapshot.items.filter((item) => item.status === 'needs-you')
+  lastActiveWorkers = cachedSnapshot.bots.reduce(
+    (total, bot) => total + bot.activeWorkers.filter((worker) => worker.state === 'working').length,
+    0
+  )
+  const tone = needsYou.length > 0 ? 'warning' : lastActiveWorkers > 0 ? 'accent' : 'neutral'
+  const text = `Pendências: ${needsYou.length} · Ativos: ${lastActiveWorkers}`
+  const tooltip =
+    needsYou.length > 0
+      ? `${needsYou.length} pendência(s) humana(s) · ${lastActiveWorkers} worker(s) ativo(s)`
+      : 'Team Flow Cockpit — clique para atualizar'
+  await orca.host
+    .call('statusBar.update', { id: 'human-gates', text, tone, tooltip })
+    .catch(() => undefined)
+
+  const settings = await readSettings(orca)
+  const needsYouKeys = new Map(
+    needsYou.map((item) => [itemCompositeKey(item, cachedSnapshot.bots), item])
+  )
+  if (previousNeedsYou === null) {
+    previousNeedsYou = new Set(needsYouKeys.keys())
+  } else {
+    if (settings.notifyOnNeedsYou) {
+      const fresh = [...needsYouKeys.entries()]
+        .filter(([key]) => !previousNeedsYou?.has(key))
+        .map(([, item]) => item)
+      for (const item of fresh) {
+        await orca.host
+          .call('notifications.show', {
+            title: `Pendência humana: #${item.number}`,
+            body: `${item.ownerBotName} · ${item.title}`
+          })
+          .catch(() => undefined)
+      }
+    }
+    // Atualiza sempre (mesmo com notificações desligadas) para não gerar rajada ao religar.
+    previousNeedsYou = new Set(needsYouKeys.keys())
+  }
+  return cachedSnapshot
+}
+
+export interface EventThrottleDeadline {
+  windowStartedAt: number
+  deadlineAt: number
+  delayMs: number
+}
+
+/**
+ * Throttle com prazo máximo: primeiro evento agenda +350ms; eventos contínuos podem
+ * empurrar o deadline, mas nunca além de 4s do primeiro evento da janela.
+ */
+export function computeEventDeadline(
+  windowStartedAt: number | null,
+  now: number,
+  delayMs = DEBOUNCE_MS,
+  maxWindowMs = EVENT_COALESCE_MS
+): EventThrottleDeadline {
+  const start = windowStartedAt ?? now
+  const deadlineAt = Math.min(now + delayMs, start + maxWindowMs)
+  return {
+    windowStartedAt: start,
+    deadlineAt,
+    delayMs: Math.max(0, deadlineAt - now)
+  }
+}
+
+/** Decisão pura de refresh pendente: `force` em voo agenda nova rodada forçada. */
+export function pendingRefreshDecision(
+  forcePendingFlag: boolean,
+  eventPendingFlag: boolean
+): { run: boolean; force: boolean } {
+  return { run: forcePendingFlag || eventPendingFlag, force: forcePendingFlag }
+}
+
+function fallbackSnapshot(): TelemetrySnapshot {
+  return {
+    generatedAtMs: Date.now(),
+    revision: 0,
+    bots: [],
+    sessionBots: {},
+    items: [],
+    edges: [],
+    summary: {
+      needsYou: 0,
+      inProgress: 0,
+      waiting: 0,
+      activeWorkersLocal: 0,
+      activeWorkersSsh: 0
+    },
+    warnings: []
+  }
+}
+
+function scheduleNextTick(orca: OrcaWorkerApi): void {
+  if (timer) clearTimeout(timer)
+  const scheduledGeneration = generation
+  timer = setTimeout(() => {
+    if (scheduledGeneration !== generation) return
+    void refresh(orca, false)
+      .catch(() => undefined)
+      .finally(() => {
+        if (scheduledGeneration === generation) scheduleNextTick(orca)
+      })
+  }, refreshSeconds * 1000)
+  if (typeof timer.unref === 'function') timer.unref()
+}
+
+function refresh(
+  orca: OrcaWorkerApi,
+  force: boolean,
+  options: { fromEvent?: boolean } = {}
+): Promise<TelemetrySnapshot> {
+  if (refreshing) {
+    if (force) forcePending = true
+    else if (options.fromEvent) pendingEventRefresh = true
+    return refreshing
+  }
+  const requestGeneration = generation
+  const baseTask = (async () => {
+    let currentForce = force
+    let lastSnapshot: TelemetrySnapshot = toJsonSnapshot(cached ?? fallbackSnapshot())
+    try {
+      for (;;) {
+        if (requestGeneration !== generation) {
+          return toJsonSnapshot(cached ?? lastSnapshot)
+        }
+        const settings = await readSettings(orca)
+        if (requestGeneration !== generation) {
+          return toJsonSnapshot(cached ?? lastSnapshot)
+        }
+        refreshSeconds = settings.refreshIntervalSeconds
+        ensureTimer(orca)
+        const snapshot = await gather(orca, settings, currentForce)
+        if (requestGeneration !== generation) {
+          return toJsonSnapshot(cached ?? lastSnapshot)
+        }
+        lastSnapshot = await publishSnapshot(orca, snapshot)
+        if (requestGeneration !== generation) {
+          return toJsonSnapshot(cached ?? lastSnapshot)
+        }
+        const next = pendingRefreshDecision(forcePending, pendingEventRefresh)
+        forcePending = false
+        pendingEventRefresh = false
+        if (!next.run) break
+        currentForce = next.force
+      }
+      return lastSnapshot
+    } finally {
+      forcePending = false
+      pendingEventRefresh = false
+    }
+  })()
+  let task: Promise<TelemetrySnapshot>
+  task = baseTask.finally(() => {
+    if (refreshing === task) refreshing = null
+  })
+  refreshing = task
+  return task
+}
+
+function ensureTimer(orca: OrcaWorkerApi): void {
+  if (timerStarted) return
+  timerStarted = true
+  scheduleNextTick(orca)
+}
+
+function onRelevantEvent(orca: OrcaWorkerApi, eventName: string): void {
+  ensureTimer(orca)
+  bridge.invalidateEventCaches(eventName)
+  const now = Date.now()
+  const schedule = computeEventDeadline(eventWindowStartedAt, now)
+  eventWindowStartedAt = schedule.windowStartedAt
+  if (debounceTimer) clearTimeout(debounceTimer)
+  const scheduledGeneration = generation
+  debounceTimer = setTimeout(() => {
+    if (scheduledGeneration !== generation) return
+    debounceTimer = null
+    eventWindowStartedAt = null
+    lastEventRefreshAt = Date.now()
+    void refresh(orca, false, { fromEvent: true }).catch(() => undefined)
+  }, schedule.delayMs)
+  if (typeof debounceTimer.unref === 'function') debounceTimer.unref()
+}
+
+export function getWorkerLifecycleState(): {
+  generation: number
+  revision: number
+  timerStarted: boolean
+  timerActive: boolean
+  debounceActive: boolean
+  cached: boolean
+  lastSignature: string
+  previousNeedsYou: string[] | null
+  refreshing: boolean
+  forcePending: boolean
+  pendingEventRefresh: boolean
+  listeners: number
+  pendingWarnings: string[]
+} {
+  return {
+    generation,
+    revision,
+    timerStarted,
+    timerActive: timer !== null,
+    debounceActive: debounceTimer !== null,
+    cached: cached !== null,
+    lastSignature,
+    previousNeedsYou: previousNeedsYou ? [...previousNeedsYou] : null,
+    refreshing: refreshing !== null,
+    forcePending,
+    pendingEventRefresh,
+    listeners: disposables.length,
+    pendingWarnings: [...pendingWarnings]
+  }
+}
+
+export default function activate(orca: OrcaWorkerApi): void {
+  generation += 1
+  bridge.setLogger((line) => {
+    try {
+      orca.log(line)
+    } catch {
+      // log do host indisponível: o diagnostics já carrega o resumo.
+    }
+  })
+  const track = <T extends { dispose(): void }>(disposable: T): T => {
+    disposables.push(disposable)
+    return disposable
+  }
+
+  track(
+    orca.panels.handle('snapshot:initial', async () => {
+      if (cached) {
+        ensureTimer(orca)
+        return toJsonSnapshot(cached)
+      }
+      return refresh(orca, false)
+    })
+  )
+
+  track(
+    orca.panels.handle('snapshot:refresh', async (input) => {
+      return refresh(orca, Boolean(input?.force) || cached === null)
+    })
+  )
+
+  const host = orca.host as unknown as OpenHost
+  const log = (line: string) => {
+    try {
+      orca.log(line)
+    } catch {
+      // log do host indisponível: a ação ainda devolve o fallback ao painel.
+    }
+  }
+  track(orca.panels.handle('action:open-bot', async (input) => openBot(host, input, log)))
+  track(orca.panels.handle('action:home-back', async (input) => goHomeBack(host, input, log)))
+  track(orca.panels.handle('action:open-workspace', async (input) => openWorkspace(host, input, log)))
+
+  track(
+    orca.panels.handle('hosts:list-paired', async () => {
+      const settings = await readSettings(orca)
+      bridge.configure(settings.targetEnvironment, settings.includeLocalBots, settings.cliPath ?? '')
+      const servers = await bridge.listPairedServers(true).catch(() => [])
+      return { servers }
+    })
+  )
+
+  track(
+    orca.panels.handle('settings:activate-paired-server', async (input) => {
+      const selector = (input?.selector ?? '').trim()
+      if (!selector || selector.toLowerCase() === 'local') {
+        return { ok: false, error: 'Invalid paired server selector.' }
+      }
+      try {
+        const settingsApi = orca.settings as unknown as {
+          set?: (key: string, value: unknown) => Promise<unknown>
+        }
+        if (settingsApi?.set) {
+          await settingsApi.set('targetEnvironment', selector)
+        } else if (orca.host?.has?.('settings.set')) {
+          await orca.host.call('settings.set', { key: 'targetEnvironment', value: selector })
+        } else {
+          return { ok: false, error: 'Settings write API is unavailable in this host.' }
+        }
+        await refresh(orca, true).catch(() => undefined)
+        return { ok: true }
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) }
+      }
+    })
+  )
+
+  track(
+    orca.panels.handle('action:diagnostics-memory', async () => {
+      const settings = await readSettings(orca)
+      const overlayPath = (settings.localOverlayPath || settings.localConfigPath || '').trim()
+      const overlay = await loadLocalOverlay({
+        configPath: overlayPath || undefined
+      }).catch(() => ({}))
+      const measuredAtMs = Date.now()
+      const effectiveTargetEnvironment = resolveEffectiveTargetEnvironment(
+        settings.targetEnvironment,
+        overlay.targetEnvironment
+      )
+      bridge.configure(effectiveTargetEnvironment, settings.includeLocalBots, settings.cliPath ?? '')
+      const configuredTarget = effectiveTargetEnvironment.trim()
+      const remoteConfigured =
+        configuredTarget !== '' && configuredTarget.toLowerCase() !== 'local'
+      const remoteEnvironment = remoteConfigured ? configuredTarget : ''
+      const remoteDisplayName =
+        overlay.remoteLabel?.trim() || settings.remoteLabel.trim() || configuredTarget || 'Remoto'
+      if (remoteConfigured) {
+        const [localOutcome, remoteOutcome] = await Promise.allSettled([
+          bridge.diagnosticsMemory(null),
+          bridge.diagnosticsMemory(configuredTarget)
+        ])
+        const local: MemoryDiagnosticsSide =
+          localOutcome.status === 'fulfilled'
+            ? memoryDiagnosticsSide(localOutcome.value)
+            : memoryDiagnosticsFailureSide(localOutcome.reason, 'Orca local')
+        const remote: MemoryDiagnosticsSide =
+          remoteOutcome.status === 'fulfilled'
+            ? memoryDiagnosticsSide(remoteOutcome.value)
+            : memoryDiagnosticsFailureSide(remoteOutcome.reason, remoteDisplayName)
+        return buildMemoryDiagnosticsResult({
+          local,
+          remote,
+          remoteEnvironment,
+          measuredAtMs
+        })
+      }
+      const localOutcome = await Promise.allSettled([bridge.diagnosticsMemory(null)])
+      const localSide = localOutcome[0]
+      const local: MemoryDiagnosticsSide =
+        localSide.status === 'fulfilled'
+          ? memoryDiagnosticsSide(localSide.value)
+          : memoryDiagnosticsFailureSide(localSide.reason, 'Orca local')
+      const remote: MemoryDiagnosticsSide =
+        memoryDiagnosticsFailureSide(new Error('remote environment not configured'), 'Ambiente remoto')
+      return buildMemoryDiagnosticsResult({
+        local,
+        remote,
+        remoteEnvironment,
+        measuredAtMs
+      })
+    })
+  )
+
+  track(
+    orca.commands.register('team-flow.refresh', async () => {
+      const snapshot = await refresh(orca, true)
+      const needs = snapshot.summary.needsYou
+      const active = snapshot.summary.activeWorkersLocal + snapshot.summary.activeWorkersSsh
+      return `Snapshot atualizado: ${needs} pendência(s), ${active} worker(s) ativo(s).`
+    })
+  )
+
+  for (const eventName of [
+    'agent.status.changed',
+    'workspace.created',
+    'workspace.removed',
+    'workspace.changed'
+  ] as const) {
+    track(orca.events.on(eventName, () => onRelevantEvent(orca, eventName)))
+  }
+}
+
+export function deactivate(): void {
+  generation += 1
+  if (timer) clearTimeout(timer)
+  if (debounceTimer) clearTimeout(debounceTimer)
+  timer = null
+  debounceTimer = null
+  timerStarted = false
+  cached = null
+  lastSignature = ''
+  previousNeedsYou = null
+  refreshing = null
+  forcePending = false
+  pendingEventRefresh = false
+  eventWindowStartedAt = null
+  lastEventRefreshAt = 0
+  pendingWarnings = []
+  lastActiveWorkers = 0
+  revision = 0
+  for (const disposable of disposables) {
+    try {
+      disposable.dispose()
+    } catch {
+      // listener já removido pelo host: segue limpando o restante.
+    }
+  }
+  disposables = []
+  bridge.setLogger(null)
+  bridge.invalidate()
+  systemMetrics.reset()
+  clearOpencodeConfigCache()
+  clearAvatarCache()
+}

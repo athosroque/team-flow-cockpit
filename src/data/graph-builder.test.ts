@@ -1,0 +1,3523 @@
+// Testes do agregador/derivações: status, estágio, progresso, próximo passo, resumo,
+// filtro de concluídos e ordenação. Tudo com fixtures determinísticas (sem CLI nem disco).
+import { assert, test } from 'orca/testing'
+import {
+  buildItemTimeline,
+  buildSnapshot,
+  ageBand,
+  classifyWorkerAttention,
+  deriveItemOrigin,
+  deriveNextStep,
+  deriveProgress,
+  deriveStage,
+  deriveStatus,
+  extractPrInfo,
+  formatAgeCompact,
+  formatPrLabel,
+  humanizeFailureReason,
+  isRedundantNextStep,
+  lastWorkspaceWorkerIndices,
+  planTimelineRows,
+  prLabelForItem,
+  prStateLabel,
+  prStateTone,
+  resolveHostDisplay,
+  sortItems,
+  stageLongLabel,
+  stageShortLabel,
+  summarize,
+  summarizeReason,
+  taskStatusLabel,
+  taskStatusPillLabel,
+  translatePrChecks,
+  workerStateLabel,
+  workerStateTone
+} from './graph-builder'
+import { resolveAvatarSource, modelLabelFor } from './bot-fs-reader'
+import type { BotFsRecord, ItemTimelineNode, RawItem, RawWorker, RawWorktree, TaskFlowItem } from '../types'
+
+const NOW = 1_800_000_000_000
+
+function record(overrides: Partial<BotFsRecord> & { folder: string; id: string; name: string; agent: string }): BotFsRecord {
+  return {
+    avatarRaw: null,
+    avatarColor: null,
+    generatedOverMascot: null,
+    avatarRevision: null,
+    avatarPngPath: null,
+    avatarMtimeMs: null,
+    avatarSize: null,
+    avatar: { kind: 'fallback', src: null },
+    ...overrides
+  }
+}
+
+function item(overrides: Partial<RawItem> & { number: number; title: string; status: string }): RawItem {
+  return {
+    updatedAt: NOW - 60_000,
+    links: [],
+    ...overrides
+  }
+}
+
+const bots: BotFsRecord[] = [
+  record({ folder: 'studio-bot', id: 'bot-lead', name: 'Lead Bot', agent: 'antigravity' }),
+  record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' }),
+  record({ folder: 'review-bot-folder', id: 'bot-aud', name: 'Review Bot', agent: 'antigravity' }),
+  record({ folder: 'integration', id: 'bot-repo', name: 'Repo Bot', agent: 'opencode' })
+]
+
+const itemsByBotName: Record<string, RawItem[]> = {
+  'Frontend Bot': [
+    item({
+      number: 1,
+      title: 'Escolher modelo de imagem',
+      status: 'needs-you',
+      question: 'FLUX 3.1 ou Nano Banana?'
+    }),
+    item({
+      number: 2,
+      title: 'Aguardar CI do PR',
+      status: 'waiting',
+      wait: { text: 'CI do PR #65647' }
+    }),
+    item({
+      number: 3,
+      title: 'Implementar card',
+      status: 'in-progress',
+      links: [
+        {
+          kind: 'dispatch',
+          ref: 'ctx_live',
+          state: 'working',
+          startedAt: NOW - 30_000
+        }
+      ]
+    }),
+    item({
+      number: 6,
+      title: 'Auditar envelope',
+      status: 'in-progress',
+      assignee: { kind: 'bot', botId: 'bot-aud', name: 'Review Bot' },
+      links: [{ kind: 'pr', ref: 'https://github.com/acme/repo/pull/9' }]
+    }),
+    item({
+      number: 7,
+      title: 'Entrega recém concluída',
+      status: 'done',
+      updatedAt: NOW - 3_600_000
+    }),
+    item({
+      number: 8,
+      title: 'Entrega antiga',
+      status: 'done',
+      updatedAt: NOW - 48 * 3_600_000
+    }),
+    item({ number: 9, title: 'Próxima da fila', status: 'planned' })
+  ],
+  'Lead Bot': [
+    item({
+      number: 4,
+      title: 'Validar diff do worker',
+      status: 'in-progress',
+      links: [
+        { kind: 'dispatch', ref: 'ctx_done', state: 'completed', settledAt: NOW - 120_000 }
+      ]
+    }),
+    item({
+      number: 5,
+      title: 'Corrigir falha do worker',
+      status: 'in-progress',
+      links: [{ kind: 'dispatch', ref: 'ctx_fail', state: 'failed', reason: 'OOM' }]
+    })
+  ]
+}
+
+const workers: RawWorker[] = [
+  {
+    dispatchId: 'ctx_live',
+    taskId: 'task-live',
+    state: 'ready',
+    liveness: 'live',
+    agent: 'opencode',
+    workspace: 'wt-1',
+    host: 'local'
+  }
+]
+
+const worktrees: RawWorktree[] = [
+  {
+    worktreeId: 'wt-1',
+    bot: 'Frontend Bot',
+    hostId: 'local',
+    branch: 'feat/ui-card',
+    displayName: 'feat/ui-card',
+    agents: [{ state: 'working', agentType: 'opencode', lastAssistantMessage: 'rodando tsc' }]
+  }
+]
+
+const snapshot = buildSnapshot({
+  now: NOW,
+  showDoneHours: 24,
+  bots,
+  botMeta: [],
+  itemsByBotName,
+  workers,
+  worktrees,
+  workerShows: {}
+})
+
+function byNumber(number: number): TaskFlowItem {
+  const found = snapshot.items.find((candidate) => candidate.number === number)
+  assert.ok(found, `item #${number} deveria existir`)
+  return found as TaskFlowItem
+}
+
+test('status: needs-you, waiting, in-progress, reviewing, blocked e planned', () => {
+  assert.equal(byNumber(1).status, 'needs-you')
+  assert.equal(byNumber(2).status, 'waiting')
+  assert.equal(byNumber(3).status, 'in-progress')
+  assert.equal(byNumber(4).status, 'reviewing')
+  assert.equal(byNumber(5).status, 'blocked')
+  assert.equal(byNumber(9).status, 'planned')
+})
+
+test('estágio: needs-you vira human-gate e assignee de auditor vira auditor', () => {
+  assert.equal(byNumber(1).currentStage, 'human-gate')
+  assert.equal(byNumber(6).currentStage, 'auditor')
+  assert.equal(byNumber(2).currentStage, 'autor')
+})
+
+test('progresso é determinístico por estágio e status', () => {
+  assert.equal(deriveProgress('autor', 'in-progress'), 40)
+  assert.equal(deriveProgress('auditor', 'reviewing'), 70)
+  assert.equal(deriveProgress('autor', 'done'), 100)
+  assert.equal(deriveProgress('autor', 'blocked'), 35)
+  assert.equal(byNumber(3).progressPct, 40)
+})
+
+test('próximo passo é explícito em pt-BR', () => {
+  assert.match(byNumber(1).nextStepLabel, /Aguardando sua decisão: FLUX 3\.1 ou Nano Banana\?/)
+  assert.match(byNumber(2).nextStepLabel, /Aguardando CI do PR #65647/)
+  assert.match(byNumber(3).nextStepLabel, /Worker ctx_live executando/)
+  assert.equal(byNumber(7).nextStepLabel, 'Concluído')
+  assert.equal(deriveNextStep(item({ number: 10, title: 'x', status: 'waiting' }), 'waiting', 'autor'), 'Aguardando liberação externa')
+})
+
+test('filtra concluídos antigos por showDoneHours e mantém os recentes', () => {
+  assert.ok(snapshot.items.some((entry) => entry.number === 7))
+  assert.ok(!snapshot.items.some((entry) => entry.number === 8))
+})
+
+test('resumo conta pendências, execução, espera e workers por host', () => {
+  assert.deepEqual(snapshot.summary, {
+    needsYou: 1,
+    inProgress: 3,
+    waiting: 1,
+    activeWorkersLocal: 1,
+    activeWorkersSsh: 0
+  })
+})
+
+test('ordena needs-you primeiro e concluído por último', () => {
+  assert.equal(snapshot.items[0].number, 1)
+  assert.equal(snapshot.items[snapshot.items.length - 1].number, 7)
+  const ordered = sortItems(snapshot.items)
+  assert.deepEqual(
+    ordered.map((entry) => entry.number),
+    snapshot.items.map((entry) => entry.number)
+  )
+})
+
+test('worker ativo é anexado ao bot pai com host e workspace', () => {
+  const fe = snapshot.bots.find((bot) => bot.name === 'Frontend Bot')
+  assert.ok(fe)
+  assert.equal(fe?.activeWorkers.length, 1)
+  assert.equal(fe?.activeWorkers[0].dispatchId, 'ctx_live')
+  assert.equal(fe?.activeWorkers[0].host, 'Local')
+  assert.equal(fe?.activeWorkers[0].workspaceLabel, 'feat/ui-card')
+  assert.equal(fe?.liveState, 'needs-you')
+})
+
+test('resumo ignora worker que não está mais ativo', () => {
+  assert.deepEqual(summarize([], []).activeWorkersLocal, 0)
+})
+
+test('avatar: upload vence, depois mascote e generatedOverMascot, senão iniciais', () => {
+  const data = resolveAvatarSource({ avatar: 'upload:abc' }, 'data:image/png;base64,AAA')
+  assert.deepEqual(data, { kind: 'data', src: 'data:image/png;base64,AAA' })
+
+  const mascot = resolveAvatarSource({ avatar: 'mascot:L2' }, null)
+  assert.deepEqual(mascot, { kind: 'asset', src: 'assets/bot-mascots/L2.svg' })
+
+  const generated = resolveAvatarSource(
+    { avatar: 'upload:abc', generatedOverMascot: 'mascot:T1' },
+    null
+  )
+  assert.deepEqual(generated, { kind: 'asset', src: 'assets/bot-mascots/T1.svg' })
+
+  const fallback = resolveAvatarSource({}, null)
+  assert.deepEqual(fallback, { kind: 'fallback', src: null })
+})
+
+test('deriveStatus trata needs-you e waiting mesmo com dispatch ativo', () => {
+  const ctx = {
+    now: NOW,
+    showDoneHours: 24,
+    activeDispatches: new Set(['ctx_live']),
+    ownerEngine: 'opencode' as const,
+    ownerBotName: 'Frontend Bot'
+  }
+  assert.equal(
+    deriveStatus(item({ number: 11, title: 'x', status: 'needs-you' }), ctx),
+    'needs-you'
+  )
+  assert.equal(
+    deriveStatus(item({ number: 12, title: 'x', status: 'waiting' }), ctx),
+    'waiting'
+  )
+})
+
+test('dedupe: bot com worker ativo e worktree em execução não ganha sessão duplicada', () => {
+  const fe = snapshot.bots.find((bot) => bot.name === 'Frontend Bot')
+  assert.ok(fe)
+  assert.equal(fe?.activeWorkers.length, 1)
+  assert.equal(fe?.activeWorkers[0].kind, 'worker')
+  assert.ok(!fe?.activeWorkers.some((worker) => worker.kind === 'session'))
+})
+
+test('sessão viva sem Item aparece em execução, muda liveState e entra nos KPIs', () => {
+  const live = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'build-bot', id: 'bot-cost', name: 'Build Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-cost',
+        bot: 'Build Bot',
+        hostId: 'local',
+        branch: 'billing/lote',
+        displayName: 'billing/lote',
+        status: 'working',
+        workspaceStatus: 'in-progress',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'Build Bot': [{ id: 'chat-1', title: 'Analisando orçamento do lote', lastActivityAt: NOW - 1_000 }]
+    }
+  })
+  const bot = live.bots[0]
+  assert.equal(bot.liveState, 'working')
+  assert.equal(bot.activeWorkers.length, 1)
+  const session = bot.activeWorkers[0]
+  assert.equal(session.kind, 'session')
+  assert.equal(session.chatId, 'chat-1')
+  assert.equal(session.title, 'Analisando orçamento do lote')
+  assert.equal(session.host, 'Local')
+  assert.equal(session.state, 'working')
+  assert.equal(session.workspaceId, 'wt-cost')
+  assert.equal(live.summary.inProgress, 1)
+  assert.equal(live.summary.activeWorkersLocal, 1)
+})
+
+test('needs-you continua prioritário, mas a sessão viva segue visível no card', () => {
+  const live = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'build-bot', id: 'bot-cost', name: 'Build Bot', agent: 'antigravity' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Build Bot': [
+        item({ number: 40, title: 'Decidir fornecedor', status: 'needs-you', question: 'Qual?' })
+      ]
+    },
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-cost',
+        bot: 'Build Bot',
+        hostId: 'remote',
+        displayName: 'billing/sessao',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'antigravity' }]
+      }
+    ],
+    workerShows: {},
+    botChats: { 'Build Bot': [{ id: 'chat-2', title: 'Conversa aberta', lastActivityAt: NOW }] }
+  })
+  const bot = live.bots[0]
+  assert.equal(bot.liveState, 'needs-you')
+  assert.equal(bot.activeWorkers[0].kind, 'session')
+  assert.equal(bot.activeWorkers[0].host, 'SSH')
+  assert.equal(bot.activeWorkers[0].agent, 'antigravity')
+})
+
+test('riqueza de entrada sem chat ainda cria sessão com título de fallback', () => {
+  const live = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'integration', id: 'bot-repo', name: 'Repo Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-repo',
+        bot: 'Repo Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const session = live.bots[0].activeWorkers[0]
+  assert.equal(session.kind, 'session')
+  assert.equal(session.title, 'Repo Bot · Home')
+})
+
+/** Espelha `staleHint` de `panel-frame.ts`: silêncio só após 3 min em PTY, nunca estruturado. */
+function semSaida(
+  worker: { state: string; lastOutputAtMs?: number; structuredHostOwned?: boolean },
+  now: number
+): boolean {
+  if (worker.structuredHostOwned === true) return false
+  return worker.state === 'working' && Boolean(worker.lastOutputAtMs) && now - (worker.lastOutputAtMs ?? 0) > 180_000
+}
+
+test('bug: sessão estruturada não herda lastOutputAt velho do terminal bash ocioso do workspace', () => {
+  const recent = NOW - 27_000
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'dev-bot', id: 'bot-dev', name: 'Dev Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-home',
+        bot: 'Dev Bot',
+        botHome: true,
+        hostId: 'local',
+        status: 'working',
+        // Terminal bash ocioso no mesmo workspace: saída antiga de 25 min.
+        lastOutputAt: NOW - 25 * 60_000,
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            structuredHostOwned: true,
+            stateStartedAt: recent,
+            updatedAt: recent
+          }
+        ]
+      }
+    ],
+    workerShows: {},
+    botChats: { 'Dev Bot': [{ id: 'chat-home', title: 'Home', lastActivityAt: recent }] }
+  })
+  const session = snap.bots[0].activeWorkers[0]
+  assert.equal(session.kind, 'session')
+  assert.equal(session.state, 'working')
+  assert.equal(session.lastOutputAtMs, recent)
+  assert.notEqual(session.lastOutputAtMs, NOW - 25 * 60_000)
+  assert.equal(semSaida(session, NOW), false)
+})
+
+test('worker estruturado sem PTY não dispara falso positivo Sem saída aos 3 min', () => {
+  const parada = NOW - 240_000
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'dev-bot', id: 'bot-dev', name: 'Dev Bot', agent: 'opencode' }),
+      record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })
+    ],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      {
+        dispatchId: 'ctx_struct',
+        taskId: 'task-struct',
+        state: 'working',
+        workspace: 'wt-struct',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-home',
+        bot: 'Dev Bot',
+        botHome: true,
+        hostId: 'local',
+        status: 'working',
+        lastOutputAt: NOW - 25 * 60_000,
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            structuredHostOwned: true,
+            stateStartedAt: parada,
+            updatedAt: parada
+          }
+        ]
+      },
+      {
+        worktreeId: 'wt-struct',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        status: 'working',
+        lastOutputAt: NOW - 25 * 60_000,
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            structuredHostOwned: true,
+            stateStartedAt: parada,
+            updatedAt: parada
+          }
+        ]
+      }
+    ],
+    workerShows: {},
+    botChats: { 'Dev Bot': [{ id: 'chat-home', title: 'Home', lastActivityAt: parada }] }
+  })
+  const session = snap.bots.find((bot) => bot.name === 'Dev Bot')?.activeWorkers[0]
+  assert.ok(session)
+  assert.equal(session?.kind, 'session')
+  assert.equal(session?.lastOutputAtMs, parada)
+  assert.equal(session?.structuredHostOwned, true)
+  assert.equal(semSaida(session as NonNullable<typeof session>, NOW), false)
+
+  const worker = snap.bots.find((bot) => bot.name === 'Frontend Bot')?.activeWorkers[0]
+  assert.ok(worker)
+  assert.equal(worker?.kind, 'worker')
+  assert.equal(worker?.structuredHostOwned, true)
+  assert.equal(semSaida(worker as NonNullable<typeof worker>, NOW), false)
+})
+
+test('worker PTY sem structuredHostOwned continua usando lastOutputAt do worktree', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      { dispatchId: 'ctx_pty', taskId: 'task-pty', state: 'working', workspace: 'wt-pty', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-pty',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        status: 'working',
+        lastOutputAt: NOW - 250_000,
+        agents: [{ state: 'working', agentType: 'opencode', stateStartedAt: NOW - 250_000 }]
+      }
+    ],
+    workerShows: {}
+  })
+  const worker = snap.bots[0].activeWorkers[0]
+  assert.equal(worker.kind, 'worker')
+  assert.equal(worker.lastOutputAtMs, NOW - 250_000)
+  assert.equal(semSaida(worker, NOW), true)
+})
+
+test('deriveStage para liderança com PR e título de release', () => {
+  const status = 'waiting' as const
+  const stage = deriveStage(
+    item({
+      number: 13,
+      title: 'Release e deploy da loja',
+      status: 'waiting',
+      links: [{ kind: 'pr', ref: 'https://example.com/pr/1' }],
+      assignee: { kind: 'bot', botId: 'bot-lead', name: 'Lead Bot' }
+    }),
+    status
+  )
+  assert.equal(stage, 'release')
+})
+
+test('bug: Home inativa com workspaceStatus in-progress não vira execução viva', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'dev-bot', id: 'bot-dev', name: 'Dev Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-home',
+        bot: 'Dev Bot',
+        botHome: true,
+        hostId: 'local',
+        status: 'inactive',
+        workspaceStatus: 'in-progress',
+        agents: [{ state: 'done', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const bot = snap.bots[0]
+  assert.equal(bot.liveState, 'idle')
+  assert.equal(bot.activeWorkers.length, 0)
+  assert.equal(snap.summary.activeWorkersLocal, 0)
+  assert.equal(snap.summary.inProgress, 0)
+})
+
+test('bug: worktree em status permission é considerado vivo e a execução fica waiting', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      { dispatchId: 'ctx_perm', taskId: 'task-perm', state: 'working', workspace: 'wt-perm', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-perm',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        status: 'permission',
+        lastOutputAt: NOW - 200_000,
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            interrupted: true,
+            toolName: 'bash',
+            toolInput: 'x'.repeat(200)
+          }
+        ]
+      }
+    ],
+    workerShows: {
+      ctx_perm: { dispatchId: 'ctx_perm', requiresAction: true, attentionCategories: ['permission'] }
+    }
+  })
+  const worker = snap.bots[0].activeWorkers[0]
+  assert.equal(worker.state, 'waiting')
+  assert.equal(worker.permissionBlocked, true)
+  assert.equal(worker.interrupted, true)
+  assert.deepEqual(worker.attentionCategories, ['permission'])
+  assert.equal(worker.toolName, 'bash')
+  assert.ok((worker.toolInput ?? '').length <= 120)
+  assert.equal(worker.lastOutputAtMs, NOW - 200_000)
+})
+
+test('subagentes aninhados viram children (até 6) com tool e estado', () => {
+  const children = Array.from({ length: 8 }, (_, index) => ({
+    state: 'working',
+    agentType: 'opencode',
+    taskTitle: `Sub ${index}`,
+    toolName: 'grep',
+    startedAt: NOW - index * 1000
+  }))
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      { dispatchId: 'ctx_child', taskId: 'task-child', state: 'working', workspace: 'wt-child', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-child',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode', children }]
+      }
+    ],
+    workerShows: {}
+  })
+  const worker = snap.bots[0].activeWorkers[0]
+  assert.equal(worker.children?.length, 6)
+  assert.equal(worker.children?.[0].name, 'Sub 0')
+  assert.equal(worker.children?.[0].toolName, 'grep')
+})
+
+test('item expõe description, doneMeans, snooze, assignee e issue', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend Bot': [
+        item({
+          number: 50,
+          title: 'Item rico',
+          status: 'needs-you',
+          description: 'Descreve o trabalho em detalhe.',
+          doneMeans: 'Entregue com testes verdes.',
+          snoozedUntil: NOW + 60_000,
+          assignee: { kind: 'bot', botId: 'bot-aud', name: 'Review Bot' },
+          links: [{ kind: 'issue', url: 'https://github.com/acme/repo/issues/7' }]
+        })
+      ]
+    },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  const rich = snap.items.find((entry) => entry.number === 50)
+  assert.ok(rich)
+  assert.equal(rich?.description, 'Descreve o trabalho em detalhe.')
+  assert.equal(rich?.doneMeans, 'Entregue com testes verdes.')
+  assert.equal(rich?.snoozedUntilMs, NOW + 60_000)
+  assert.equal(rich?.assigneeBotName, 'Review Bot')
+  assert.equal(rich?.linkedIssueUrl, 'https://github.com/acme/repo/issues/7')
+})
+
+test('assignee igual ao dono do bot não é exposto como assigneeBotName', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend Bot': [
+        item({
+          number: 51,
+          title: 'Sem assignee extra',
+          status: 'in-progress',
+          assignee: { kind: 'bot', botId: 'bot-fe', name: 'Frontend Bot' }
+        })
+      ]
+    },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  assert.equal(snap.items.find((entry) => entry.number === 51)?.assigneeBotName, undefined)
+})
+
+test('bot expõe paused e linked vindos do bot list', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [
+      { id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode', paused: true, linked: ['GitHub', 'Linear'] }
+    ],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  assert.equal(snap.bots[0].paused, true)
+  assert.deepEqual(snap.bots[0].linked, ['GitHub', 'Linear'])
+})
+
+test('modelLabelFor extrai provider/model dinamicamente e não assume DeepSeek sem modelo real', () => {
+  assert.equal(modelLabelFor('opencode/opencode-go/deepseek-v4.1-flash'), 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(modelLabelFor('opencode/opencode/claude-sonnet'), 'OpenCode · claude-sonnet')
+  assert.equal(modelLabelFor('opencode/big-pickle'), 'OpenCode · big-pickle')
+  assert.equal(modelLabelFor('opencode'), 'OpenCode · modelo não especificado (padrão)')
+  assert.equal(modelLabelFor('opencode').includes('DeepSeek'), false)
+  assert.equal(modelLabelFor('antigravity'), 'Antigravity · modelo não especificado (padrão)')
+})
+
+test('BotNode usa launch.model real para antigravity/claude/codex/opencode e preserva rawAgent/effort', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({
+        folder: 'ag-bot',
+        id: 'bot-ag',
+        name: 'Ag Bot',
+        agent: 'antigravity',
+        launchModel: 'gemini-4-hydrogen',
+        launchEffort: 'high'
+      }),
+      record({
+        folder: 'claude-bot',
+        id: 'bot-claude',
+        name: 'Claude Bot',
+        agent: 'claude',
+        rawAgent: 'claude',
+        launchModel: 'claude-opus-4-6'
+      }),
+      record({
+        folder: 'codex-bot',
+        id: 'bot-codex',
+        name: 'Codex Bot',
+        agent: 'codex',
+        rawAgent: 'codex',
+        launchModel: 'gpt-5.4'
+      }),
+      record({
+        folder: 'oc-bot',
+        id: 'bot-oc',
+        name: 'OpenCode Bot',
+        agent: 'opencode',
+        launchModel: 'opencode-go/deepseek-v4.1-flash'
+      })
+    ],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  const byId = new Map(snap.bots.map((bot) => [bot.id, bot]))
+
+  const ag = byId.get('bot-ag')
+  assert.equal(ag?.agent, 'antigravity')
+  assert.equal(ag?.rawAgent, 'antigravity')
+  assert.equal(ag?.modelLabel, 'Antigravity · gemini-4-hydrogen')
+  assert.equal(ag?.modelStatus, 'standard')
+  assert.equal(ag?.launchModel, 'gemini-4-hydrogen')
+  assert.equal(ag?.launchEffort, 'high')
+
+  const claude = byId.get('bot-claude')
+  assert.equal(claude?.agent, 'other')
+  assert.equal(claude?.rawAgent, 'claude')
+  assert.equal(claude?.modelLabel, 'Claude · claude-opus-4-6')
+  assert.equal(claude?.modelStatus, 'standard')
+  assert.equal(claude?.launchModel, 'claude-opus-4-6')
+
+  const codex = byId.get('bot-codex')
+  assert.equal(codex?.agent, 'other')
+  assert.equal(codex?.rawAgent, 'codex')
+  assert.equal(codex?.modelLabel, 'Codex · gpt-5.4')
+  assert.equal(codex?.modelStatus, 'standard')
+
+  const opencode = byId.get('bot-oc')
+  assert.equal(opencode?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(opencode?.modelStatus, 'standard')
+})
+
+test('BotNode sem launch.model: antigravity/claude/codex ficam unspecified; opencode local usa global; remoto não inventa', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'ag-bot', id: 'bot-ag', name: 'Ag Bot', agent: 'antigravity' }),
+      record({
+        folder: 'claude-bot',
+        id: 'bot-claude',
+        name: 'Claude Bot',
+        agent: 'claude',
+        rawAgent: 'claude'
+      }),
+      record({
+        folder: 'codex-bot',
+        id: 'bot-codex',
+        name: 'Codex Bot',
+        agent: 'codex',
+        rawAgent: 'codex'
+      }),
+      record({ folder: 'oc-local', id: 'bot-oc-local', name: 'OC Local', agent: 'opencode' }),
+      record({
+        folder: 'oc-remote',
+        id: 'bot-oc-remote',
+        name: 'OC Remote',
+        agent: 'opencode',
+        hostKind: 'ssh'
+      })
+    ],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {},
+    opencodeGlobalModel: 'opencode-go/deepseek-v4.1-flash'
+  })
+  const byId = new Map(snap.bots.map((bot) => [bot.id, bot]))
+
+  const ag = byId.get('bot-ag')
+  assert.equal(ag?.modelStatus, 'unspecified')
+  assert.equal(ag?.modelLabel?.includes('gemini-4-hydrogen') ?? false, false)
+  assert.equal(ag?.launchModel, undefined)
+
+  const claude = byId.get('bot-claude')
+  assert.equal(claude?.rawAgent, 'claude')
+  assert.equal(claude?.modelStatus, 'unspecified')
+  assert.equal(claude?.modelLabel, 'Claude')
+
+  const codex = byId.get('bot-codex')
+  assert.equal(codex?.rawAgent, 'codex')
+  assert.equal(codex?.modelStatus, 'unspecified')
+  assert.equal(codex?.modelLabel, 'Codex')
+
+  const local = byId.get('bot-oc-local')
+  assert.equal(local?.modelStatus, 'standard')
+  assert.equal(local?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+
+  const remote = byId.get('bot-oc-remote')
+  assert.equal(remote?.rawAgent, 'opencode')
+  assert.equal(remote?.modelStatus, 'unspecified')
+  assert.equal(remote?.modelLabel?.includes('deepseek') ?? false, false)
+})
+
+test('WorkerExecution usa provider/model real do worker-show quando worker-list só informa o motor', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend Bot': [
+        item({
+          number: 80,
+          title: 'Worker com modelo real no worker-show',
+          status: 'in-progress',
+          links: [{ kind: 'dispatch', ref: 'ctx_show', state: 'working' }]
+        })
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_show',
+        taskId: 'task-show',
+        state: 'working',
+        agent: 'opencode',
+        workspace: 'wt-show',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-show',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {
+      ctx_show: {
+        dispatchId: 'ctx_show',
+        providerModel: 'opencode/opencode-go/deepseek-v4.1-flash'
+      }
+    }
+  })
+  const worker = snap.bots
+    .find((bot) => bot.name === 'Frontend Bot')
+    ?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_show')
+  assert.equal(worker?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(worker?.modelStatus, 'standard')
+})
+
+test('WorkerExecution destaca modelo gratuito/fora do padrão vindo do worker-list', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend Bot': [
+        item({
+          number: 81,
+          title: 'Worker caiu no modelo gratuito',
+          status: 'in-progress',
+          links: [{ kind: 'dispatch', ref: 'ctx_free', state: 'working' }]
+        })
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_free',
+        taskId: 'task-free',
+        state: 'working',
+        agent: 'opencode/big-pickle',
+        workspace: 'wt-free',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-free',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const worker = snap.bots
+    .find((bot) => bot.name === 'Frontend Bot')
+    ?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_free')
+  assert.equal(worker?.modelLabel, 'OpenCode · big-pickle')
+  assert.equal(worker?.modelStatus, 'nonstandard')
+})
+
+test('sessão viva exibe metadado real do agente do worktree e rótulo honesto quando ausente', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' }),
+      record({ folder: 'build-bot', id: 'bot-cost', name: 'Build Bot', agent: 'opencode' })
+    ],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-session-free',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            agent: 'opencode/big-pickle'
+          }
+        ]
+      },
+      {
+        worktreeId: 'wt-session-unknown',
+        bot: 'Build Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const sessionFree = snap.bots
+    .find((bot) => bot.name === 'Frontend Bot')
+    ?.activeWorkers.find((worker) => worker.kind === 'session')
+  assert.equal(sessionFree?.modelLabel, 'OpenCode · big-pickle')
+  assert.equal(sessionFree?.modelStatus, 'nonstandard')
+
+  const sessionUnknown = snap.bots
+    .find((bot) => bot.name === 'Build Bot')
+    ?.activeWorkers.find((worker) => worker.kind === 'session')
+  assert.equal(sessionUnknown?.modelLabel, 'OpenCode · modelo não especificado (padrão)')
+  assert.equal(sessionUnknown?.modelStatus, 'unspecified')
+  assert.equal(sessionUnknown?.modelLabel.includes('DeepSeek'), false)
+})
+
+test('sessão Home de bot opencode sem modelo usa o model global do opencode.jsonc sem alerta', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'integration', id: 'bot-repo', name: 'Repo Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-home-global',
+        bot: 'Repo Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {},
+    opencodeGlobalModel: 'opencode-go/deepseek-v4.1-flash'
+  })
+  const session = snap.bots
+    .find((bot) => bot.name === 'Repo Bot')
+    ?.activeWorkers.find((worker) => worker.kind === 'session')
+  assert.equal(session?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(session?.modelStatus, 'standard')
+})
+
+test('sessão Home usa model global não-padrão/free e preserva alerta nonstandard', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'integration', id: 'bot-repo', name: 'Repo Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-home-free-global',
+        bot: 'Repo Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {},
+    opencodeGlobalModel: 'opencode/big-pickle'
+  })
+  const session = snap.bots
+    .find((bot) => bot.name === 'Repo Bot')
+    ?.activeWorkers.find((worker) => worker.kind === 'session')
+  assert.equal(session?.modelLabel, 'OpenCode · big-pickle')
+  assert.equal(session?.modelStatus, 'nonstandard')
+})
+
+test('modelo global do opencode.jsonc nunca sobrescreve worker supervisionado nem sessão com modelo explícito', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' }),
+      record({ folder: 'build-bot', id: 'bot-cost', name: 'Build Bot', agent: 'opencode' })
+    ],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend Bot': [
+        item({
+          number: 85,
+          title: 'Worker supervisionado sem modelo explícito',
+          status: 'in-progress',
+          links: [{ kind: 'dispatch', ref: 'ctx_no_model', state: 'working' }]
+        })
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_no_model',
+        taskId: 'task-no-model',
+        state: 'working',
+        agent: 'opencode',
+        workspace: 'wt-ctx',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-ctx',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      },
+      {
+        worktreeId: 'wt-home-explicit-free',
+        bot: 'Build Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode', agent: 'opencode/big-pickle' }]
+      }
+    ],
+    workerShows: {},
+    opencodeGlobalModel: 'opencode-go/deepseek-v4.1-flash'
+  })
+  const supervised = snap.bots
+    .find((bot) => bot.name === 'Frontend Bot')
+    ?.activeWorkers.find((worker) => worker.dispatchId === 'ctx_no_model')
+  assert.equal(supervised?.modelLabel, modelLabelFor('opencode'))
+  assert.equal(supervised?.modelStatus, 'unspecified')
+
+  const explicitFree = snap.bots
+    .find((bot) => bot.name === 'Build Bot')
+    ?.activeWorkers.find((worker) => worker.kind === 'session')
+  assert.equal(explicitFree?.modelLabel, 'OpenCode · big-pickle')
+  assert.equal(explicitFree?.modelStatus, 'nonstandard')
+})
+
+test('buildItemTimeline propaga modelLabel/modelStatus do worker real', () => {
+  const timeline = buildItemTimeline({
+    item: item({
+      number: 82,
+      title: 'Worker com modelo real',
+      status: 'in-progress',
+      links: [
+        {
+          kind: 'dispatch',
+          ref: 'ctx_timeline_model',
+          state: 'working',
+          agent: 'opencode/opencode-go/deepseek-v4.1-flash'
+        }
+      ]
+    }),
+    status: 'in-progress',
+    stage: 'autor',
+    nextStepLabel: 'Executando',
+    ownerBotName: 'Frontend Bot',
+    ownerEngine: 'opencode',
+    workers: [
+      {
+        dispatchId: 'ctx_timeline_model',
+        taskId: 'task-timeline',
+        state: 'working',
+        agent: null
+      }
+    ],
+    worktrees: [],
+    workerShows: {}
+  })
+  const node = timeline.nodes.find((entry) => entry.kind === 'worker')
+  assert.equal(node?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(node?.modelStatus, 'standard')
+})
+
+test('buildItemTimeline resolve modelo real de worker concluído via metadados do worktree', () => {
+  const timeline = buildItemTimeline({
+    item: item({
+      number: 83,
+      title: 'Worker concluído com metadados',
+      status: 'reviewing',
+      links: [{ kind: 'dispatch', ref: 'ctx_done_model', state: 'succeeded', agent: 'opencode' }]
+    }),
+    status: 'reviewing',
+    stage: 'auditor',
+    nextStepLabel: 'Revisando',
+    ownerBotName: 'Frontend Bot',
+    ownerEngine: 'opencode',
+    workers: [
+      {
+        dispatchId: 'ctx_done_model',
+        taskId: 'task-done',
+        state: 'succeeded',
+        agent: 'opencode',
+        workspace: 'wt-done-model'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-done-model',
+        bot: 'Frontend Bot',
+        agents: [
+          { state: 'done', agentType: 'opencode', provider: 'opencode-go', model: 'deepseek-v4.1-flash' }
+        ]
+      }
+    ],
+    workerShows: {}
+  })
+  const node = timeline.nodes.find((entry) => entry.kind === 'worker')
+  assert.equal(node?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(node?.modelStatus, 'standard')
+})
+
+test('buildItemTimeline não grava rótulo de modelo não especificado quando só há o motor', () => {
+  const timeline = buildItemTimeline({
+    item: item({
+      number: 84,
+      title: 'Worker sem modelo registrado',
+      status: 'reviewing',
+      links: [{ kind: 'dispatch', ref: 'ctx_done_plain', state: 'succeeded' }]
+    }),
+    status: 'reviewing',
+    stage: 'auditor',
+    nextStepLabel: 'Revisando',
+    ownerBotName: 'Frontend Bot',
+    ownerEngine: 'opencode',
+    workers: [
+      {
+        dispatchId: 'ctx_done_plain',
+        taskId: 'task-done-plain',
+        state: 'succeeded',
+        agent: 'opencode'
+      }
+    ],
+    worktrees: [],
+    workerShows: {}
+  })
+  const node = timeline.nodes.find((entry) => entry.kind === 'worker')
+  assert.equal(node?.agent, 'opencode')
+  assert.equal(node?.modelLabel, undefined)
+  assert.equal(node?.modelStatus, 'unspecified')
+  assert.equal(node?.modelLabel?.includes('modelo não especificado') ?? false, false)
+})
+
+// --- hostId canônico propagado (Host API 1.11) -----------------------------------------
+
+test('BotNode.hostId é propagado a partir do BotMeta', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'studio-bot', id: 'bot-lead', name: 'Lead Bot', agent: 'antigravity' })],
+    botMeta: [{ id: 'bot-lead', name: 'Lead Bot', agent: 'antigravity', hostId: 'runtime:abc' }],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  assert.equal(snap.bots[0].hostId, 'runtime:abc')
+})
+
+test('WorkerExecution usa hostId runtime:<envId>, rótulo SSH e o KPI SSH', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots,
+    botMeta: [],
+    itemsByBotName,
+    workers: [
+      {
+        dispatchId: 'ctx_remote',
+        taskId: 'task-remote',
+        state: 'ready',
+        agent: 'opencode',
+        workspace: 'wt-remote',
+        host: 'local',
+        hostId: 'runtime:abc'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-remote',
+        bot: 'Frontend Bot',
+        hostId: 'runtime:abc',
+        hostLabel: 'Remote',
+        displayName: 'feat/remoto',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const fe = snap.bots.find((bot) => bot.name === 'Frontend Bot')
+  const worker = fe?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_remote')
+  assert.equal(worker?.host, 'SSH')
+  assert.equal(worker?.hostKind, 'ssh')
+  assert.equal(worker?.hostId, 'runtime:abc')
+  assert.equal(snap.summary.activeWorkersSsh, 1)
+})
+
+test('remoto sem remoteHostId omite hostId (nunca usa local) e mantém rótulo SSH com detalhe', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots,
+    botMeta: [],
+    itemsByBotName,
+    workers: [
+      {
+        dispatchId: 'ctx_remote',
+        taskId: 'task-remote',
+        state: 'ready',
+        agent: 'opencode',
+        workspace: 'wt-remote',
+        host: 'local',
+        hostId: ''
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-remote',
+        bot: 'Frontend Bot',
+        hostId: '',
+        hostLabel: 'SSH',
+        hostDetail: 'Remote Host',
+        displayName: 'feat/remoto',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const fe = snap.bots.find((bot) => bot.name === 'Frontend Bot')
+  const worker = fe?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_remote')
+  assert.equal(worker?.host, 'SSH')
+  assert.equal(worker?.hostDetail, 'Remote Host')
+  assert.ok(!('hostId' in (worker ?? {})), 'hostId vazio é omitido')
+  assert.equal(snap.summary.activeWorkersSsh, 1)
+})
+
+test('WorkerExecution enriquece agent, startedAtMs, item e título a partir do link do RawItem', () => {
+  const startedAt = NOW - 90_000
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'antigravity' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend Bot': [
+        item({
+          number: 77,
+          title: 'Ajustar sub-card do worker',
+          status: 'in-progress',
+          links: [
+            {
+              kind: 'dispatch',
+              ref: 'ctx_enrich',
+              state: 'working',
+              agent: 'opencode',
+              title: 'Enriquecer sub-card do worker',
+              startedAt
+            }
+          ]
+        })
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_enrich',
+        taskId: 'task-enrich',
+        state: 'working',
+        agent: null,
+        workspace: null,
+        host: 'local'
+      }
+    ],
+    worktrees: [],
+    workerShows: {}
+  })
+  const fe = snap.bots.find((bot) => bot.name === 'Frontend Bot')
+  const worker = fe?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_enrich')
+  assert.ok(worker)
+  assert.equal(worker?.agent, 'opencode')
+  assert.equal(worker?.modelLabel, modelLabelFor('opencode'))
+  assert.ok(worker?.agentIconSrc)
+  assert.equal(worker?.startedAtMs, startedAt)
+  assert.equal(worker?.itemNumber, 77)
+  assert.equal(worker?.itemTitle, 'Ajustar sub-card do worker')
+  assert.equal(worker?.title, 'Enriquecer sub-card do worker')
+})
+
+test('WorkerExecution usa worktreeAgent como fallback de agent, startedAt e título quando o worker omite', () => {
+  const startedAt = NOW - 45_000
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'antigravity' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      {
+        dispatchId: 'ctx_wt_enrich',
+        taskId: 'task-wt',
+        state: 'working',
+        workspace: 'wt-enrich',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-enrich',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        displayName: 'feat/enrich',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            startedAt,
+            taskTitle: 'Tarefa do worktree'
+          }
+        ]
+      }
+    ],
+    workerShows: {}
+  })
+  const fe = snap.bots.find((bot) => bot.name === 'Frontend Bot')
+  const worker = fe?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_wt_enrich')
+  assert.ok(worker)
+  assert.equal(worker?.agent, 'opencode')
+  assert.equal(worker?.startedAtMs, startedAt)
+  assert.equal(worker?.title, 'Tarefa do worktree')
+})
+
+// --- PR estruturado (bug `PR [object Object]`) -----------------------------------------
+
+function snapshotForItems(rawItems: RawItem[]): ReturnType<typeof buildSnapshot> {
+  return buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: { 'Frontend Bot': rawItems },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+}
+
+test('PR como objeto completo vira campos escalares, sem [object Object]', () => {
+  const raw = item({
+    number: 60,
+    title: 'Host API bot.open',
+    status: 'waiting',
+    links: [
+      {
+        kind: 'pr',
+        pr: {
+          shown: true,
+          ref: 'stablyai/orca#67413',
+          number: 67413,
+          url: 'https://github.com/stablyai/orca/pull/67413',
+          state: 'open',
+          checks: 'pending',
+          review: null,
+          title: 'feat(plugins): host API 1.11',
+          worktreeId: 'wt-pr'
+        }
+      }
+    ]
+  })
+  const snap = snapshotForItems([raw])
+  const entry = snap.items.find((candidate) => candidate.number === 60)
+  assert.ok(entry)
+  assert.equal(entry?.linkedPrUrl, 'https://github.com/stablyai/orca/pull/67413')
+  assert.equal(entry?.linkedPrNumber, 67413)
+  assert.equal(entry?.linkedPrState, 'open')
+  assert.equal(entry?.linkedPrChecks, 'pending')
+  assert.equal(entry?.linkedPrRef, 'stablyai/orca#67413')
+  assert.ok(!JSON.stringify(entry).includes('[object Object]'))
+  assert.equal(entry?.currentStage, 'auditor')
+  assert.equal(prLabelForItem(entry), 'PR #67413 · Aberto')
+})
+
+test('PR como string URL extrai URL e número de /pull/', () => {
+  const info = extractPrInfo(
+    item({
+      number: 61,
+      title: 'PR string',
+      status: 'waiting',
+      links: [{ kind: 'pr', pr: 'https://github.com/stablyai/orca/pull/67414', state: 'merged' }]
+    })
+  )
+  assert.deepEqual(info, {
+    url: 'https://github.com/stablyai/orca/pull/67414',
+    number: 67414,
+    state: 'merged'
+  })
+  const entry = snapshotForItems([
+    item({
+      number: 61,
+      title: 'PR string',
+      status: 'waiting',
+      links: [{ kind: 'pr', pr: 'https://github.com/stablyai/orca/pull/67414', state: 'merged' }]
+    })
+  ]).items[0]
+  assert.equal(entry.linkedPrUrl, 'https://github.com/stablyai/orca/pull/67414')
+  assert.equal(entry.linkedPrNumber, 67414)
+  assert.equal(entry.linkedPrState, 'merged')
+  assert.equal(prLabelForItem(entry), 'PR #67414 · Mergeado')
+})
+
+test('PR objeto parcial monta URL e número a partir de owner/repo#n', () => {
+  const info = extractPrInfo(
+    item({
+      number: 62,
+      title: 'PR parcial',
+      status: 'waiting',
+      links: [{ kind: 'pr', pr: { ref: 'acme/repo#7' } }]
+    })
+  )
+  assert.deepEqual(info, {
+    url: 'https://github.com/acme/repo/pull/7',
+    number: 7,
+    ref: 'acme/repo#7'
+  })
+})
+
+test('PR objeto vazio ou nulo não vaza campos e não quebra o item', () => {
+  const empty = snapshotForItems([
+    item({ number: 63, title: 'PR vazio', status: 'waiting', links: [{ kind: 'pr', pr: {} }] })
+  ]).items[0]
+  assert.equal(empty.linkedPrUrl, undefined)
+  assert.equal(empty.linkedPrNumber, undefined)
+  assert.ok(!JSON.stringify(empty).includes('[object Object]'))
+
+  const nullPr = snapshotForItems([
+    item({ number: 64, title: 'PR nulo', status: 'waiting', links: [{ kind: 'pr', pr: null }] })
+  ]).items[0]
+  assert.equal(nullPr.linkedPrUrl, undefined)
+  assert.equal(prLabelForItem(nullPr), '')
+})
+
+test('fallback legado kind=pr com ref URL continua extraindo PR', () => {
+  const info = extractPrInfo(
+    item({
+      number: 65,
+      title: 'PR legado',
+      status: 'waiting',
+      links: [{ kind: 'pr', ref: 'https://github.com/acme/repo/pull/9', state: 'open' }]
+    })
+  )
+  assert.deepEqual(info, {
+    url: 'https://github.com/acme/repo/pull/9',
+    number: 9,
+    state: 'open',
+    ref: 'https://github.com/acme/repo/pull/9'
+  })
+})
+
+test('formatPrLabel e prStateLabel traduzem estados e sobrevivem a entrada vazia', () => {
+  assert.equal(prStateLabel('open'), 'Aberto')
+  assert.equal(prStateLabel('OPEN'), 'Aberto')
+  assert.equal(prStateLabel('merged'), 'Mergeado')
+  assert.equal(prStateLabel('closed'), 'Fechado')
+  assert.equal(prStateLabel('draft'), 'Rascunho')
+  assert.equal(prStateLabel(undefined), '')
+  assert.equal(prStateLabel('unknown-state'), 'unknown-state')
+  assert.equal(formatPrLabel(undefined), '')
+  assert.equal(formatPrLabel({ prNumber: 12, state: 'closed' }), 'PR #12 · Fechado')
+  assert.equal(formatPrLabel({ ref: 'acme/repo#7' }), 'PR #7')
+  assert.equal(formatPrLabel({}), 'PR')
+  assert.equal(prStateTone('open'), 'open')
+  assert.equal(prStateTone('merged'), 'merged')
+  assert.equal(prStateTone('closed'), 'closed')
+  assert.equal(prStateTone(null), 'neutral')
+})
+
+test('isRedundantNextStep deduplica waitText e nextStepLabel próximos', () => {
+  assert.equal(isRedundantNextStep('CI do PR #65647', 'Aguardando CI do PR #65647'), true)
+  assert.equal(isRedundantNextStep('Aguardando CI', 'aguardando  ci'), true)
+  assert.equal(isRedundantNextStep('aguardando revisão do CodeRabbit', 'Aguardando revisão do CodeRabbit.'), true)
+  assert.equal(isRedundantNextStep('CI do PR #1', 'Aguardando revisão humana'), false)
+  assert.equal(isRedundantNextStep(undefined, 'Aguardando revisão humana'), false)
+  assert.equal(isRedundantNextStep('', ''), false)
+})
+
+test('stageShortLabel e stageLongLabel mapeiam os quatro estágios e o human gate', () => {
+  assert.equal(stageShortLabel('autor'), '1·AUT')
+  assert.equal(stageShortLabel('spec'), '1·AUT')
+  assert.equal(stageShortLabel('auditor'), '2·REV')
+  assert.equal(stageShortLabel('integration'), '3·INT')
+  assert.equal(stageShortLabel('release'), '4·LID')
+  assert.equal(stageShortLabel('human-gate'), 'GATE')
+  assert.equal(stageLongLabel('autor'), '1·Autor + Worker')
+  assert.equal(stageLongLabel('auditor'), '2·Revisão')
+  assert.equal(stageLongLabel('integration'), '3·Integração')
+  assert.equal(stageLongLabel('release'), '4·Liderança')
+  assert.equal(stageLongLabel('human-gate'), 'Decisão humana')
+})
+
+test('taskStatusLabel e workerStateLabel têm rótulos semânticos em pt-BR', () => {
+  assert.equal(taskStatusLabel('needs-you'), 'Needs you')
+  assert.equal(taskStatusLabel('in-progress'), 'Em execução')
+  assert.equal(taskStatusLabel('reviewing'), 'Revisando')
+  assert.equal(taskStatusLabel('waiting'), 'Aguardando')
+  assert.equal(taskStatusLabel('planned'), 'Planejado')
+  assert.equal(taskStatusLabel('done'), 'Concluído')
+  assert.equal(taskStatusLabel('blocked'), 'Bloqueado')
+  assert.equal(workerStateLabel('succeeded'), 'Concluído')
+  assert.equal(workerStateLabel('completed'), 'Concluído')
+  assert.equal(workerStateLabel('failed'), 'Falhou')
+  assert.equal(workerStateLabel('working'), 'Executando')
+  assert.equal(workerStateLabel('waiting'), 'Aguardando')
+  assert.equal(workerStateLabel(undefined), '—')
+  assert.equal(workerStateTone('succeeded'), 'done')
+  assert.equal(workerStateTone('failed'), 'error')
+  assert.equal(workerStateTone('working'), 'work')
+  assert.equal(workerStateTone('waiting'), 'wait')
+  assert.equal(workerStateTone('x'), 'idle')
+})
+
+// --- Classificação distinta de atenção: permissão vs crédito vs erro --------------------
+
+test('classifyWorkerAttention distingue permissão, crédito e erro com resumo curto', () => {
+  const permission = classifyWorkerAttention({ attentionCategories: ['permission'] })
+  assert.equal(permission.kind, 'permission')
+  assert.equal(permission.label, '🔐 Permissão')
+
+  const blocked = classifyWorkerAttention({ permissionBlocked: true, interrupted: true })
+  assert.equal(blocked.kind, 'permission')
+
+  const credit = classifyWorkerAttention({
+    state: 'failed',
+    reason: 'Insufficient credits for model deepseek-v4.1'
+  })
+  assert.equal(credit.kind, 'credit')
+  assert.equal(credit.label, '💳 Sem crédito')
+  assert.match(credit.summary ?? '', /Insufficient credits/)
+
+  const creditLastMessage = classifyWorkerAttention({
+    state: 'failed',
+    lastMessage: '402 payment required na API do provedor'
+  })
+  assert.equal(creditLastMessage.kind, 'credit')
+
+  const quota = classifyWorkerAttention({ attentionCategories: ['quota_exceeded'] })
+  assert.equal(quota.kind, 'credit')
+
+  const error = classifyWorkerAttention({ state: 'failed', reason: 'Processo encerrado por OOM' })
+  assert.equal(error.kind, 'error')
+  assert.equal(error.label, '⚠ Erro')
+  assert.match(error.summary ?? '', /OOM/)
+
+  const stopped = classifyWorkerAttention({ state: 'stopped', reason: 'timeout no CI' })
+  assert.equal(stopped.kind, 'error')
+
+  const evicted = classifyWorkerAttention({ reason: 'worker evicted by host' })
+  assert.equal(evicted.kind, 'error')
+
+  assert.equal(classifyWorkerAttention({ state: 'working' }).kind, 'ok')
+  assert.equal(classifyWorkerAttention(null).label, '')
+})
+
+test('classifyWorkerAttention não marca sessão working saudável por palavras no lastMessage', () => {
+  // Regressão real: o ID "ctx_4025784e6e4e" no lastMessage virava "💳 Sem crédito".
+  const ctxId = classifyWorkerAttention({
+    state: 'working',
+    lastMessage: 'O worker ctx_4025784e6e4e concluiu a tarefa.'
+  })
+  assert.equal(ctxId.kind, 'ok')
+  assert.equal(ctxId.label, '')
+
+  // Hash/SHA contendo "402" também não pode disparar crédito.
+  const hash = classifyWorkerAttention({
+    state: 'working',
+    lastMessage: 'commit b8b6122b402c051a3289d2109891f4fe399c5892 enviado'
+  })
+  assert.equal(hash.kind, 'ok')
+
+  // Sessão working saudável com palavras de erro/crédito no texto segue ok.
+  const healthyButTalks = classifyWorkerAttention({
+    state: 'working',
+    lastMessage: 'Vou tratar o erro de timeout e reportar o uso de cotas depois.'
+  })
+  assert.equal(healthyButTalks.kind, 'ok')
+  assert.equal(healthyButTalks.label, '')
+})
+
+test('classifyWorkerAttention mantém crédito em falha real com 402/HTTP e cota', () => {
+  const http402 = classifyWorkerAttention({
+    reason: 'HTTP 402 Payment Required ao chamar o provedor'
+  })
+  assert.equal(http402.kind, 'credit')
+  assert.equal(http402.label, '💳 Sem crédito')
+
+  const failed402 = classifyWorkerAttention({
+    state: 'failed',
+    lastMessage: 'resposta 402 (payment required) da API'
+  })
+  assert.equal(failed402.kind, 'credit')
+
+  const quota = classifyWorkerAttention({
+    outcome: 'failed',
+    reason: 'quota exceeded for today'
+  })
+  assert.equal(quota.kind, 'credit')
+})
+
+test('summarizeReason normaliza espaços e corta motivos longos', () => {
+  assert.equal(summarizeReason('  falha\n\n  no   deploy  '), 'falha no deploy')
+  assert.equal(summarizeReason(undefined), '')
+  assert.ok(summarizeReason('x'.repeat(200)).length <= 140)
+})
+
+test('resolveHostDisplay gera Local/SSH e preserva o nome real do ambiente', () => {
+  assert.deepEqual(resolveHostDisplay({ host: 'local', hostId: 'local' }), {
+    host: 'Local',
+    hostKind: 'local'
+  })
+  const ssh = resolveHostDisplay({
+    host: 'local',
+    hostId: 'runtime:remote-env',
+    hostLabel: 'SSH',
+    hostDetail: 'paired-env'
+  })
+  assert.equal(ssh.host, 'SSH')
+  assert.equal(ssh.hostKind, 'ssh')
+  assert.equal(ssh.hostDetail, 'paired-env')
+  assert.equal(resolveHostDisplay({ hostId: 'remote' }).host, 'SSH')
+})
+
+// --- Grafo vertical ramificado (Opção 2) ------------------------------------------------
+
+const timelineBots = [
+  record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })
+]
+
+function timelineSnapshot(): ReturnType<typeof buildSnapshot> {
+  return buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: timelineBots,
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend Bot': [
+        item({
+          number: 70,
+          title: 'Grafo ramificado',
+          status: 'in-progress',
+          createdAt: NOW - 50_000,
+          links: [
+            {
+              kind: 'dispatch',
+              ref: 'ctx_new',
+              state: 'failed',
+              reason: 'insufficient credits',
+              startedAt: NOW - 1_000,
+              settledAt: NOW - 500
+            },
+            {
+              kind: 'dispatch',
+              ref: 'ctx_old',
+              state: 'completed',
+              startedAt: NOW - 30_000,
+              settledAt: NOW - 20_000
+            },
+            {
+              kind: 'pr',
+              pr: {
+                number: 777,
+                ref: 'acme/repo#777',
+                state: 'open',
+                checks: 'pending',
+                worktreeId: 'wt-pr::/home/user/src/host-api-bot-open'
+              }
+            }
+          ]
+        })
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_old',
+        taskId: 'task-old',
+        state: 'completed',
+        agent: 'opencode',
+        workspace: 'wt-old',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-old',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        displayName: 'feat/old',
+        branch: 'feat/old',
+        agents: []
+      }
+    ],
+    workerShows: {}
+  })
+}
+
+test('timelineNodes: dono primeiro e workers em ordem cronológica', () => {
+  const snap = timelineSnapshot()
+  const entry = snap.items.find((candidate) => candidate.number === 70)
+  assert.ok(entry)
+  const nodes = entry?.timelineNodes ?? []
+  assert.ok(nodes.length >= 5)
+  assert.equal(nodes[0].kind, 'owner')
+  assert.equal(nodes[0].title, 'Frontend Bot · OpenCode Go')
+  assert.equal(nodes[0].badge, 'Spec')
+  assert.equal(nodes[0].timestampMs, NOW - 50_000)
+  const workerIds = nodes.filter((node) => node.kind === 'worker').map((node) => node.dispatchId)
+  assert.deepEqual(workerIds, ['ctx_old', 'ctx_new'])
+  assert.equal(entry?.createdAtMs, NOW - 50_000)
+})
+
+test('timelineNodes: workspace recuperado de worker encerrado e host Local', () => {
+  const entry = timelineSnapshot().items.find((candidate) => candidate.number === 70)
+  const old = entry?.timelineNodes?.find((node) => node.dispatchId === 'ctx_old')
+  assert.equal(old?.workspaceId, 'wt-old')
+  assert.equal(old?.workspaceLabel, 'feat/old')
+  assert.equal(old?.worktreeBranch, 'feat/old')
+  assert.equal(old?.host, 'Local')
+  assert.equal(old?.hostDetail, undefined)
+  assert.equal(old?.badge, 'Concluído')
+  assert.equal(entry?.linkedWorkspaceId, 'wt-old')
+  assert.equal(entry?.linkedWorkspaceLabel, 'feat/old')
+  assert.equal(entry?.linkedWorkspaceHostId, 'local')
+})
+
+test('timelineNodes: ramo tracejado de falha diferencia 💳 Sem crédito de ⚠ Erro', () => {
+  const entry = timelineSnapshot().items.find((candidate) => candidate.number === 70)
+  const failure = entry?.timelineNodes?.find((node) => node.kind === 'failure-branch')
+  assert.ok(failure)
+  assert.equal(failure?.title, '💳 Sem crédito')
+  assert.equal(failure?.dispatchId, 'ctx_new')
+  assert.match(failure?.subtitle ?? '', /insufficient credits/)
+  assert.equal(failure?.badge, 'Crédito')
+  assert.ok(
+    (entry?.timelineNodes ?? []).indexOf(failure!) >
+      (entry?.timelineNodes ?? []).findIndex((node) => node.dispatchId === 'ctx_new'),
+    'ramo de falha vem logo após o worker que falhou'
+  )
+
+  const errorEntry = snapshotForItems([
+    item({
+      number: 72,
+      title: 'Falha genérica',
+      status: 'in-progress',
+      links: [
+        { kind: 'dispatch', ref: 'ctx_err', state: 'failed', reason: 'OOM', startedAt: NOW - 1 }
+      ]
+    })
+  ]).items[0]
+  const errorBranch = errorEntry.timelineNodes?.find((node) => node.kind === 'failure-branch')
+  assert.equal(errorBranch?.title, '⚠ Falha no dispatch')
+  assert.equal(errorBranch?.badge, 'Erro')
+
+  const permEntry = snapshotForItems([
+    item({
+      number: 73,
+      title: 'Permissão',
+      status: 'in-progress',
+      links: [
+        {
+          kind: 'dispatch',
+          ref: 'ctx_perm2',
+          state: 'stopped',
+          reason: 'permission denied ao rodar comando',
+          startedAt: NOW - 1
+        }
+      ]
+    })
+  ]).items[0]
+  const permBranch = permEntry.timelineNodes?.find((node) => node.kind === 'failure-branch')
+  assert.equal(permBranch?.title, '🔐 Permissão')
+})
+
+test('timelineNodes: nó final de PR com link e de estágio sem PR', () => {
+  const entry = timelineSnapshot().items.find((candidate) => candidate.number === 70)
+  const prNode = entry?.timelineNodes?.find((node) => node.kind === 'pr')
+  assert.equal(prNode?.title, 'PR #777 · Aberto')
+  assert.equal(prNode?.badge, 'PR ↗')
+  assert.equal(prNode?.prUrl, 'https://github.com/acme/repo/pull/777')
+
+  const staged = snapshotForItems([
+    item({
+      number: 74,
+      title: 'Auditar envelope',
+      status: 'in-progress',
+      assignee: { kind: 'bot', botId: 'bot-aud', name: 'Review Bot' },
+      links: []
+    })
+  ]).items.find((candidate) => candidate.number === 74)
+  const stageNode = staged?.timelineNodes?.find((node) => node.kind === 'stage')
+  assert.equal(stageNode?.kind, 'stage')
+  assert.equal(stageNode?.title, '2·Revisão')
+  assert.equal(stageNode?.badge, '2·REV')
+})
+
+test('workspace recuperado via links[].pr.worktreeId mesmo sem worker ativo', () => {
+  const entry = snapshotForItems([
+    item({
+      number: 71,
+      title: 'Workspace recuperado do PR',
+      status: 'waiting',
+      links: [
+        {
+          kind: 'pr',
+          pr: {
+            number: 970,
+            ref: 'acme/repo#970',
+            state: 'open',
+            worktreeId: '970e50cd-abc::/home/user/src/host-api-bot-open'
+          }
+        }
+      ]
+    })
+  ]).items[0]
+  assert.equal(entry.linkedWorkspaceId, '970e50cd-abc')
+  assert.equal(entry.linkedWorkspaceLabel, 'host-api-bot-open')
+  const workerNode = entry.timelineNodes?.find((node) => node.kind === 'worker')
+  assert.equal(workerNode, undefined)
+})
+
+test('buildItemTimeline devolve nós e workspace mais recente sem depender do snapshot', () => {
+  const timeline = buildItemTimeline({
+    item: item({
+      number: 75,
+      title: 'Direto',
+      status: 'in-progress',
+      createdAt: NOW - 10,
+      links: [{ kind: 'dispatch', ref: 'ctx_x', state: 'working', startedAt: NOW - 5 }]
+    }),
+    status: 'in-progress',
+    stage: 'autor',
+    nextStepLabel: 'Worker ctx_x executando',
+    ownerBotName: 'Frontend Bot',
+    ownerEngine: 'opencode',
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  assert.equal(timeline.nodes[0].kind, 'owner')
+  assert.equal(timeline.nodes[1].kind, 'worker')
+  assert.equal(timeline.linkedWorkspaceId, undefined)
+})
+
+// --- Esteira: STATUS (Opção A) e ABERTO HÁ ----------------------------------------------
+
+test('taskStatusPillLabel: Opção A legível alinhada à legenda', () => {
+  assert.equal(taskStatusPillLabel('needs-you'), '● Você')
+  assert.equal(taskStatusPillLabel('blocked'), '● Erro')
+  assert.equal(taskStatusPillLabel('in-progress'), '● Ativo')
+  assert.equal(taskStatusPillLabel('reviewing'), '● Revisão')
+  assert.equal(taskStatusPillLabel('waiting'), '● Aguard.')
+  assert.equal(taskStatusPillLabel('planned'), '○ Planej.')
+  assert.equal(taskStatusPillLabel('done'), '● Feito')
+})
+
+test('formatAgeCompact: <1m, minutos, horas (até 72h) e dias', () => {
+  assert.equal(formatAgeCompact(NOW - 20_000, NOW), '<1m')
+  assert.equal(formatAgeCompact(NOW - 12 * 60_000, NOW), '12m')
+  assert.equal(formatAgeCompact(NOW - 9 * 3_600_000, NOW), '9h')
+  assert.equal(formatAgeCompact(NOW - 32 * 3_600_000, NOW), '32h')
+  assert.equal(formatAgeCompact(NOW - 7 * 24 * 3_600_000, NOW), '7d')
+  assert.equal(formatAgeCompact(undefined, NOW), '')
+})
+
+test('ageBand: fresco <24h, médio 24h–72h e antigo >=72h', () => {
+  assert.equal(ageBand(NOW - 3 * 3_600_000, NOW), 'fresh')
+  assert.equal(ageBand(NOW - 30 * 3_600_000, NOW), 'medium')
+  assert.equal(ageBand(NOW - 96 * 3_600_000, NOW), 'old')
+  assert.equal(ageBand(undefined, NOW), 'none')
+})
+
+// --- Grafo: workers, falhas, PR e colapso ------------------------------------------------
+
+function timelineNodesFor(rawItems: RawItem[], workers: RawWorker[] = []): ItemTimelineNode[] {
+  return snapshotForItems(rawItems).items[0].timelineNodes ?? []
+}
+
+test('worker no grafo usa título real da tarefa, tempo e não repete o status no subtítulo', () => {
+  const nodes = timelineNodesFor([
+    item({
+      number: 80,
+      title: 'Tarefa com título',
+      status: 'in-progress',
+      links: [
+        {
+          kind: 'dispatch',
+          ref: 'ctx_title',
+          state: 'completed',
+          title: 'Implementar card da PDP',
+          startedAt: NOW - 5_000,
+          settledAt: NOW - 1_000
+        }
+      ]
+    })
+  ])
+  const worker = nodes.find((node) => node.kind === 'worker')
+  assert.equal(worker?.taskTitle, 'Implementar card da PDP')
+  assert.match(worker?.subtitle ?? '', /Implementar card da PDP/)
+  assert.equal(worker?.badge, 'Concluído')
+  assert.doesNotMatch(worker?.subtitle ?? '', /Concluído/)
+  assert.equal(worker?.timestampMs, NOW - 5_000)
+})
+
+test('worker no grafo usa report.subject quando não há title', () => {
+  const nodes = timelineNodesFor([
+    item({
+      number: 81,
+      title: 'Tarefa via report',
+      status: 'in-progress',
+      links: [
+        {
+          kind: 'dispatch',
+          ref: 'ctx_report',
+          state: 'working',
+          report: { subject: 'Rodar testes do envelope' },
+          startedAt: NOW - 2_000
+        }
+      ]
+    })
+  ])
+  const worker = nodes.find((node) => node.kind === 'worker')
+  assert.equal(worker?.taskTitle, 'Rodar testes do envelope')
+})
+
+test('worker stopped vira Interrompido e daemon ruidoso é humanizado com raw preservado', () => {
+  const nodes = timelineNodesFor([
+    item({
+      number: 82,
+      title: 'Sessão encerrada',
+      status: 'in-progress',
+      links: [
+        {
+          kind: 'dispatch',
+          ref: 'ctx_evict',
+          state: 'stopped',
+          reason: 'agent session eviction failed at daemon Abandoned by coordinator',
+          startedAt: NOW - 3_000
+        }
+      ]
+    })
+  ])
+  const worker = nodes.find((node) => node.kind === 'worker')
+  assert.equal(worker?.badge, 'Interrompido')
+  const failure = nodes.find((node) => node.kind === 'failure-branch')
+  assert.equal(failure?.title, '⚠ Interrompido')
+  assert.equal(failure?.subtitle, 'Sessão encerrada pelo coordenador')
+  assert.match(failure?.reasonRaw ?? '', /eviction failed/)
+})
+
+test('humanizeFailureReason traduz eviction e mantém outros motivos resumidos', () => {
+  assert.equal(
+    humanizeFailureReason('agent session eviction failed: Abandoned by GLaDOS'),
+    'Sessão encerrada pelo coordenador'
+  )
+  assert.equal(humanizeFailureReason('insufficient credits'), 'insufficient credits')
+  assert.equal(humanizeFailureReason(undefined), '')
+})
+
+test('nó de PR traduz checks para pt-BR e mantém um único PR ↗ no badge', () => {
+  const nodes = timelineNodesFor([
+    item({
+      number: 83,
+      title: 'PR checks',
+      status: 'waiting',
+      links: [
+        {
+          kind: 'pr',
+          pr: { number: 900, ref: 'acme/repo#900', state: 'open', checks: 'pending' }
+        }
+      ]
+    })
+  ])
+  const pr = nodes.find((node) => node.kind === 'pr')
+  assert.equal(pr?.badge, 'PR ↗')
+  assert.match(pr?.subtitle ?? '', /checks: pendentes/)
+  assert.equal(translatePrChecks('passed'), 'aprovados')
+  assert.equal(translatePrChecks('failure'), 'falharam')
+  assert.equal(translatePrChecks('pending'), 'pendentes')
+  assert.equal(translatePrChecks('desconhecido'), 'desconhecido')
+})
+
+test('planTimelineRows recolhe mais de 3 workers concluídos e preserva primeiro e último', () => {
+  const node = (index: number, badge = 'Concluído'): ItemTimelineNode => ({
+    id: `worker:ctx_${index}`,
+    kind: 'worker',
+    order: index,
+    title: `Worker ${index}`,
+    subtitle: '',
+    badge,
+    tone: 'worker',
+    dispatchId: `ctx_${index}`
+  })
+  const nodes = [
+    { ...node(0), kind: 'owner' as const, badge: 'Spec', tone: 'owner' as const },
+    node(1),
+    node(2),
+    node(3),
+    node(4),
+    { ...node(5, 'Falhou'), kind: 'failure-branch' as const, tone: 'failure' as const }
+  ]
+  const collapsed = planTimelineRows(nodes, new Set())
+  assert.deepEqual(
+    collapsed.map((row) => (row.type === 'node' ? `node:${row.index}` : `collapsed:${row.run.middleCount}`)),
+    ['node:0', 'node:1', 'collapsed:2', 'node:4', 'node:5']
+  )
+  const expanded = planTimelineRows(nodes, new Set(['worker:ctx_1']))
+  assert.deepEqual(
+    expanded.map((row) => (row.type === 'node' ? `node:${row.index}` : 'collapsed')),
+    ['node:0', 'node:1', 'node:2', 'node:3', 'node:4', 'collapsed', 'node:5']
+  )
+})
+
+test('planTimelineRows não recolhe sequência curta nem run interrompido por falha', () => {
+  const node = (index: number): ItemTimelineNode => ({
+    id: `w${index}`,
+    kind: 'worker',
+    order: index,
+    title: `W${index}`,
+    subtitle: '',
+    badge: 'Concluído',
+    tone: 'worker'
+  })
+  const short = planTimelineRows([node(0), node(1), node(2)])
+  assert.equal(short.some((row) => row.type === 'collapsed'), false)
+
+  const broken: ItemTimelineNode[] = [
+    node(0),
+    node(1),
+    { id: 'f', kind: 'failure-branch', order: 2, title: 'x', subtitle: '', badge: 'Erro', tone: 'failure' },
+    node(2),
+    node(3)
+  ]
+  assert.equal(planTimelineRows(broken).some((row) => row.type === 'collapsed'), false)
+})
+
+test('lastWorkspaceWorkerIndices: só o último worker do mesmo workspace abre', () => {
+  const worker = (index: number, workspaceId?: string): ItemTimelineNode => ({
+    id: `w${index}`,
+    kind: 'worker',
+    order: index,
+    title: `W${index}`,
+    subtitle: '',
+    badge: 'Concluído',
+    tone: 'worker',
+    ...(workspaceId ? { workspaceId } : {})
+  })
+  const nodes = [
+    worker(0, 'wt-a'),
+    worker(1, 'wt-a'),
+    worker(2, 'wt-b'),
+    worker(3, 'wt-b'),
+    worker(4, 'wt-a')
+  ]
+  assert.deepEqual([...lastWorkspaceWorkerIndices(nodes)], [1, 3, 4])
+})
+
+// --- Falsos positivos do cockpit: permissão, sessão viva, agente antigo e dispatch -------------
+
+test('agente interrupted sem permissão vira ⚠ Erro, nunca 🔐 Permissão', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      { dispatchId: 'ctx_int', taskId: 'task-int', state: 'working', workspace: 'wt-int', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-int',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode', interrupted: true }]
+      }
+    ],
+    workerShows: {}
+  })
+  const worker = snap.bots[0].activeWorkers[0]
+  assert.equal(worker.interrupted, true)
+  assert.equal(worker.permissionBlocked, undefined)
+  assert.equal(worker.state, 'working')
+  assert.equal(worker.attentionKind, 'error')
+})
+
+test('worktree working com agente done não cria sessão nem força Executando', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'dev-bot', id: 'bot-dev', name: 'Dev Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-done',
+        bot: 'Dev Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'done', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const bot = snap.bots[0]
+  assert.equal(bot.activeWorkers.length, 0)
+  assert.equal(bot.liveState, 'idle')
+})
+
+test('agente interrompido antigo não contamina o worker atual do mesmo worktree', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      { dispatchId: 'ctx_new', taskId: 'task-new', state: 'working', workspace: 'wt-new', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-new',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            toolName: 'bash',
+            toolInput: 'git status',
+            lastAssistantMessage: 'Rodando a suíte atual.',
+            updatedAt: NOW
+          },
+          {
+            state: 'interrupted',
+            agentType: 'opencode',
+            toolName: 'sleep',
+            toolInput: 'execução antiga',
+            lastAssistantMessage: 'Sessão antiga interrompida.',
+            interrupted: true,
+            updatedAt: NOW - 600_000
+          }
+        ]
+      }
+    ],
+    workerShows: {}
+  })
+  const worker = snap.bots[0].activeWorkers[0]
+  assert.equal(worker.toolName, 'bash')
+  assert.equal(worker.toolInput, 'git status')
+  assert.match(worker.lastMessage ?? '', /suíte atual/)
+  assert.equal(worker.permissionBlocked, undefined)
+  assert.equal(worker.interrupted, undefined)
+})
+
+test('dispatch completed/succeeded com reason informativo não marca o item como bloqueado', () => {
+  const ctx = {
+    now: NOW,
+    showDoneHours: 24,
+    activeDispatches: new Set<string>(),
+    ownerEngine: 'opencode' as const,
+    ownerBotName: 'Frontend Bot'
+  }
+  const completed = deriveStatus(
+    item({
+      number: 60,
+      title: 'PR aberto',
+      status: 'in-progress',
+      links: [
+        {
+          kind: 'dispatch',
+          ref: 'ctx_ok',
+          state: 'completed',
+          reason: 'PR aberto e aguardando review humano'
+        }
+      ]
+    }),
+    ctx
+  )
+  assert.equal(completed, 'in-progress')
+
+  const succeededReason = deriveStatus(
+    item({
+      number: 61,
+      title: 'Report informativo',
+      status: 'in-progress',
+      links: [
+        {
+          kind: 'dispatch',
+          ref: 'ctx_ok2',
+          state: 'succeeded',
+          reason: 'relatório entregue sem falhas'
+        }
+      ]
+    }),
+    ctx
+  )
+  assert.notEqual(succeededReason, 'blocked')
+
+  for (const state of ['stopped', 'evicted', 'abandoned', 'timeout', 'timed_out']) {
+    const failed = deriveStatus(
+      item({
+        number: 62,
+        title: `Dispatch ${state}`,
+        status: 'in-progress',
+        links: [{ kind: 'dispatch', ref: `ctx_${state}`, state }]
+      }),
+      ctx
+    )
+    assert.equal(failed, 'blocked', `estado ${state} deve bloquear`)
+  }
+})
+
+// --- Novos comportamentos: ícones reais no grafo e bolinha vermelha de bloqueio -------------
+
+test('buildItemTimeline preserva o ícone real do agente (claude/copilot/cursor/gemini)', () => {
+  const cases: { agent: string; icon: string }[] = [
+    { agent: 'claude', icon: 'assets/agent-icons/openclaude.png' },
+    { agent: 'copilot', icon: 'assets/agent-icons/copilot.png' },
+    { agent: 'cursor', icon: 'assets/agent-icons/cursor.png' },
+    { agent: 'gemini', icon: 'assets/agent-icons/gemini.png' },
+    { agent: 'opencode', icon: 'assets/agent-icons/opencode.png' },
+    { agent: 'antigravity', icon: 'assets/agent-icons/antigravity.png' }
+  ]
+  for (const entry of cases) {
+    const timeline = buildItemTimeline({
+      item: item({
+        number: 90,
+        title: 'Grafo com ícone real',
+        status: 'in-progress',
+        links: [{ kind: 'dispatch', ref: 'ctx_icon', state: 'working' }]
+      }),
+      status: 'in-progress',
+      stage: 'autor',
+      nextStepLabel: 'Worker executando',
+      ownerBotName: 'Frontend Bot',
+      ownerEngine: 'opencode',
+      workers: [{ dispatchId: 'ctx_icon', taskId: 't', state: 'working', agent: entry.agent }],
+      worktrees: [],
+      workerShows: {}
+    })
+    const workerNode = timeline.nodes.find((node) => node.kind === 'worker')
+    assert.equal(workerNode?.agentIconSrc, entry.icon, `ícone de ${entry.agent}`)
+  }
+})
+
+test('buildItemTimeline: agente desconhecido fica sem ícone (nunca opencode)', () => {
+  const timeline = buildItemTimeline({
+    item: item({
+      number: 91,
+      title: 'Agente desconhecido',
+      status: 'in-progress',
+      links: [{ kind: 'dispatch', ref: 'ctx_unknown', state: 'working' }]
+    }),
+    status: 'in-progress',
+    stage: 'autor',
+    nextStepLabel: 'Worker executando',
+    ownerBotName: 'Frontend Bot',
+    ownerEngine: 'opencode',
+    workers: [{ dispatchId: 'ctx_unknown', taskId: 't', state: 'working', agent: 'misterioso' }],
+    worktrees: [],
+    workerShows: {}
+  })
+  const workerNode = timeline.nodes.find((node) => node.kind === 'worker')
+  assert.equal(workerNode?.agentIconSrc, null)
+})
+
+test('buildItemTimeline: interrupted antigo não vira permissão no ramo de falha', () => {
+  const timeline = buildItemTimeline({
+    item: item({
+      number: 92,
+      title: 'Falha sem permissão',
+      status: 'in-progress',
+      links: [{ kind: 'dispatch', ref: 'ctx_fail', state: 'failed', reason: 'processo morreu' }]
+    }),
+    status: 'blocked',
+    stage: 'autor',
+    nextStepLabel: 'Revisar falha',
+    ownerBotName: 'Frontend Bot',
+    ownerEngine: 'opencode',
+    workers: [{ dispatchId: 'ctx_fail', taskId: 't', state: 'failed', workspace: 'wt-fail' }],
+    worktrees: [
+      {
+        worktreeId: 'wt-fail',
+        bot: 'Frontend Bot',
+        status: 'working',
+        agents: [{ state: 'idle', agentType: 'opencode', interrupted: true }]
+      }
+    ],
+    workerShows: {}
+  })
+  const failure = timeline.nodes.find((node) => node.kind === 'failure-branch')
+  assert.equal(failure?.badge, 'Erro')
+  assert.notEqual(failure?.badge, 'Permissão')
+})
+
+test('liveStateFor: worker com atenção de erro deixa a bolinha do bot vermelha (blocked)', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      { dispatchId: 'ctx_int', taskId: 'task-int', state: 'working', workspace: 'wt-int', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-int',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode', interrupted: true }]
+      }
+    ],
+    workerShows: {}
+  })
+  assert.equal(snap.bots[0].liveState, 'blocked')
+})
+
+test('liveStateFor: permissão bloqueada deixa o bot em blocked, antes de working', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      { dispatchId: 'ctx_perm', taskId: 'task-perm', state: 'working', workspace: 'wt-perm', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-perm',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        status: 'permission',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+  assert.equal(snap.bots[0].activeWorkers[0].state, 'waiting')
+  assert.equal(snap.bots[0].liveState, 'blocked')
+})
+
+test('liveStateFor: item em status blocked deixa o bot vermelho; needs-you ainda vence', () => {
+  const blockedSnap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend Bot': [
+        item({
+          number: 93,
+          title: 'Dispatch falhou',
+          status: 'in-progress',
+          links: [{ kind: 'dispatch', ref: 'ctx_bad', state: 'failed' }]
+        })
+      ]
+    },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  assert.equal(blockedSnap.items[0].status, 'blocked')
+  assert.equal(blockedSnap.bots[0].liveState, 'blocked')
+
+  const needsYouSnap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend Bot': [
+        item({
+          number: 94,
+          title: 'Falha mais decisão humana',
+          status: 'in-progress',
+          links: [{ kind: 'dispatch', ref: 'ctx_bad2', state: 'failed' }]
+        }),
+        item({ number: 95, title: 'Decidir agora', status: 'needs-you', question: 'Qual?' })
+      ]
+    },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  assert.equal(needsYouSnap.bots[0].liveState, 'needs-you')
+})
+
+
+test('formatUtcTimesToBrasilia aplicado em nextStepLabel/waitingReason/question do snapshot', () => {
+  const snap = buildSnapshot({
+    now: Date.UTC(2026, 11, 14, 18, 0, 0),
+    showDoneHours: 72,
+    bots: [
+      {
+        folder: 'frontend-bot',
+        id: 'frontend-bot',
+        name: 'Frontend Bot',
+        agent: 'opencode',
+        avatarRaw: null,
+        avatarColor: null,
+        generatedOverMascot: null,
+        avatarRevision: null,
+        avatarPngPath: null,
+        avatarMtimeMs: null,
+        avatarSize: null,
+        avatar: { kind: 'fallback', src: null }
+      }
+    ],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend Bot': [
+        {
+          number: 77,
+          title: 'Item com horário UTC',
+          status: 'waiting',
+          question: 'Revisar às 18:00 UTC',
+          wait: { text: 'Janela 2026-12-14 18:00 UTC' },
+          updatedAt: Date.UTC(2026, 11, 14, 12, 0, 0)
+        }
+      ]
+    },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  const item = snap.items.find((it) => it.number === 77)
+  assert.ok(item)
+  assert.equal(item?.question, 'Revisar às 15:00 BRT')
+  assert.equal(item?.waitText?.includes('14/12/2026 15:00 BRT'), true)
+  assert.equal(item?.waitingReason?.includes('14/12/2026 15:00 BRT'), true)
+  assert.equal((item?.nextStepLabel ?? '').includes('UTC'), false)
+})
+
+test('WorkerExecution não usa worktreeAgent.taskTitle como fallback de progressHint', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      { dispatchId: 'ctx_no_prog', taskId: 't1', state: 'working', workspace: 'wt-1', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-1',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        agents: [{ state: 'working', agentType: 'opencode', taskTitle: 'Implementar sub-card' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const worker = snap.bots[0].activeWorkers[0]
+  assert.equal(worker.title, 'Implementar sub-card')
+  assert.equal(worker.progressHint, undefined)
+  assert.equal(worker.fullProgressHint, undefined)
+})
+
+test('WorkerExecution prioriza agentSource com / e não herda parent.agent quando sem metadado', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    ownerName: 'Alice',
+    bots: [
+      record({ folder: 'studio-bot', id: 'bot-lead', name: 'Lead Bot', agent: 'antigravity' }),
+      record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })
+    ],
+    botMeta: [],
+    itemsByBotName: {
+      'Lead Bot': [
+        item({
+          number: 201,
+          title: 'Item com link específico',
+          status: 'in-progress',
+          links: [
+            {
+              kind: 'dispatch',
+              ref: 'ctx_spec',
+              state: 'working',
+              agent: 'opencode/opencode-go/deepseek-v4.1-flash'
+            }
+          ]
+        })
+      ]
+    },
+    workers: [
+      { dispatchId: 'ctx_spec', taskId: 't-spec', state: 'working', agent: 'opencode', workspace: 'wt-spec', host: 'local' },
+      { dispatchId: 'ctx_neutral', taskId: 't-neut', state: 'working', agent: null, workspace: 'wt-neut', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-spec',
+        bot: 'Lead Bot',
+        hostId: 'local',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      },
+      {
+        worktreeId: 'wt-neut',
+        bot: 'Lead Bot',
+        hostId: 'local',
+        agents: [{ state: 'working' }]
+      },
+      {
+        worktreeId: 'wt-sess',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const lead = snap.bots.find((b) => b.name === 'Lead Bot')!
+  const specWorker = lead.activeWorkers.find((w) => w.dispatchId === 'ctx_spec')!
+  assert.equal(specWorker.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(specWorker.agentIconSrc, 'assets/agent-icons/opencode.png')
+
+  const neutralWorker = lead.activeWorkers.find((w) => w.dispatchId === 'ctx_neutral')!
+  assert.equal(neutralWorker.agent, 'other')
+  assert.equal(neutralWorker.agentIconSrc, '')
+  assert.equal(neutralWorker.modelLabel, 'Worker')
+
+  const fe = snap.bots.find((b) => b.name === 'Frontend Bot')!
+  const session = fe.activeWorkers.find((w) => w.kind === 'session')!
+  assert.equal(session.agent, 'opencode')
+  assert.equal(session.agentIconSrc, 'assets/agent-icons/opencode.png')
+})
+
+test('buildItemTimeline não atribui motor do bot dono a worker sem metadado de agente', () => {
+  const timeline = buildItemTimeline({
+    item: item({
+      number: 96,
+      title: 'Worker sem agente',
+      status: 'in-progress',
+      links: [{ kind: 'dispatch', ref: 'ctx_no_agent', state: 'completed' }]
+    }),
+    status: 'reviewing',
+    stage: 'autor',
+    nextStepLabel: 'Validando',
+    ownerBotName: 'Lead Bot',
+    ownerEngine: 'antigravity',
+    workers: [{ dispatchId: 'ctx_no_agent', taskId: 't', state: 'succeeded', agent: null }],
+    worktrees: [],
+    workerShows: {}
+  })
+  const workerNode = timeline.nodes.find((node) => node.kind === 'worker')
+  assert.equal(workerNode?.agent, 'other')
+  assert.equal(workerNode?.agentIconSrc, null)
+  assert.equal(workerNode?.title, 'Worker · ctx_no_agent')
+})
+
+test('buildSnapshot preserva campos integrais para tooltips quando textos são encurtados', () => {
+  const longTitle = `Título completo ${'x'.repeat(230)}`
+  const longProgress = `Progresso completo ${'y'.repeat(230)}`
+  const longMsg = `Mensagem completa ${'z'.repeat(200)}`
+  const longToolInput = `node --test ${'a'.repeat(160)}`
+  const longQuestion = `Pergunta longa ${'q'.repeat(260)}`
+  const longDesc = `Descrição longa ${'d'.repeat(340)}`
+  const longDone = `Critério longo ${'c'.repeat(340)}`
+
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend Bot': [
+        item({
+          number: 505,
+          title: 'Item com textos longos',
+          status: 'needs-you',
+          question: longQuestion,
+          description: longDesc,
+          doneMeans: longDone,
+          links: [{ kind: 'dispatch', ref: 'ctx_long', state: 'working', title: longTitle }]
+        })
+      ]
+    },
+    workers: [
+      { dispatchId: 'ctx_long', taskId: 't-long', state: 'working', agent: 'opencode', workspace: 'wt-long', host: 'local' }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-long',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            toolName: 'bash',
+            toolInput: longToolInput,
+            lastAssistantMessage: longMsg
+          }
+        ]
+      }
+    ],
+    workerShows: {
+      ctx_long: { dispatchId: 'ctx_long', progressNote: longProgress }
+    }
+  })
+
+  const it = snap.items.find((entry) => entry.number === 505)!
+  assert.ok(it.nextStepLabel.length <= 280)
+  assert.ok((it.fullNextStepLabel ?? '').includes(longQuestion))
+  assert.equal(it.description?.length, 300)
+  assert.equal(it.fullDescription, longDesc)
+  assert.equal(it.doneMeans?.length, 300)
+  assert.equal(it.fullDoneMeans, longDone)
+
+  const w = snap.bots[0].activeWorkers[0]
+  assert.equal(w.title?.length, 200)
+  assert.equal(w.fullTitle, longTitle)
+  assert.equal(w.progressHint?.length, 200)
+  assert.equal(w.fullProgressHint, longProgress)
+  assert.equal(w.lastMessage?.length, 160)
+  assert.equal(w.fullLastMessage, longMsg)
+  assert.equal(w.toolInput?.length, 120)
+  assert.equal(w.fullToolText, `bash: ${longToolInput}`)
+})
+
+test('buildLiveSessions preserva host SSH do bot quando worktree não informa hostId/hostLabel', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'dev-bot', id: 'bot-dev', name: 'Dev Bot', agent: 'opencode' })],
+    botMeta: [
+      {
+        id: 'bot-dev',
+        name: 'Dev Bot',
+        agent: 'opencode',
+        hostId: 'runtime:remote-1',
+        hostKind: 'ssh',
+        hostDetail: 'paired-env'
+      }
+    ],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'folder:00000000-0000-4000-8000-000000000014',
+        bot: 'Dev Bot',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+
+  const dev = snap.bots[0]
+  assert.equal(dev.hostKind, 'ssh')
+  assert.equal(dev.hostId, 'runtime:remote-1')
+  assert.equal(dev.activeWorkers.length, 1)
+  const session = dev.activeWorkers[0]
+  assert.equal(session.kind, 'session')
+  assert.equal(session.host, 'SSH')
+  assert.equal(session.hostKind, 'ssh')
+  assert.equal(session.hostId, 'runtime:remote-1')
+  assert.equal(session.hostDetail, 'paired-env')
+})
+
+test('itens e chats indexados por bot.id e por escopo:nome não colidem entre homônimos', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'dev-bot', id: 'bot-local', name: 'Dev Bot', agent: 'opencode' }),
+      record({ folder: 'dev-bot', id: 'bot-remote', name: 'Dev Bot', agent: 'opencode' })
+    ],
+    botMeta: [
+      { id: 'bot-local', name: 'Dev Bot', agent: 'opencode', hostId: 'local', hostKind: 'local' },
+      {
+        id: 'bot-remote',
+        name: 'Dev Bot',
+        agent: 'opencode',
+        paused: true,
+        hostId: 'runtime:remote-1',
+        hostKind: 'ssh'
+      }
+    ],
+    itemsByBotName: {
+      'bot-local': [item({ number: 501, title: 'Item local', status: 'in-progress' })],
+      'remote:Dev Bot': [item({ number: 502, title: 'Item remoto', status: 'waiting' })]
+    },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  const local = snap.bots.find((bot) => bot.id === 'bot-local')
+  const remote = snap.bots.find((bot) => bot.id === 'bot-remote')
+  assert.equal(local?.openItemsCount, 1)
+  assert.equal(remote?.openItemsCount, 1)
+  assert.deepEqual(
+    snap.items.filter((entry) => entry.ownerBotId === 'bot-local').map((entry) => entry.number),
+    [501]
+  )
+  assert.deepEqual(
+    snap.items.filter((entry) => entry.ownerBotId === 'bot-remote').map((entry) => entry.number),
+    [502]
+  )
+})
+
+test('chats por bot.id alimentam a sessão viva correta entre homônimos', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'dev-bot', id: 'bot-local', name: 'Dev Bot', agent: 'opencode' }),
+      record({ folder: 'dev-bot', id: 'bot-remote', name: 'Dev Bot', agent: 'opencode' })
+    ],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-local',
+        bot: 'Dev Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'bot-local': [{ id: 'chat-local', title: 'Chat local', lastActivityAt: NOW }]
+    }
+  })
+  const local = snap.bots.find((bot) => bot.id === 'bot-local')
+  const remote = snap.bots.find((bot) => bot.id === 'bot-remote')
+  assert.equal(local?.activeWorkers[0]?.chatId, 'chat-local')
+  assert.equal(remote?.activeWorkers.length, 1)
+  assert.notEqual(remote?.activeWorkers[0]?.chatId, 'chat-local')
+})
+
+test('worktree.identity.key propaga para worker, timeline e linkedWorkspace do item', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend Bot': [
+        item({
+          number: 503,
+          title: 'Abrir worktree local',
+          status: 'in-progress',
+          links: [{ kind: 'dispatch', ref: 'ctx_identity', state: 'working', startedAt: NOW - 1_000 }]
+        })
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_identity',
+        taskId: 'task-identity',
+        state: 'working',
+        workspace: 'wt-identity',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-identity',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        branch: 'refs/heads/fix/identity',
+        identity: { key: 'repo-1::/work/ui' },
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode', stateStartedAt: NOW - 1_000 }]
+      }
+    ],
+    workerShows: {}
+  })
+  const worker = snap.bots[0].activeWorkers[0]
+  assert.equal(worker.worktreeIdentityKey, 'repo-1::/work/ui')
+  const flowItem = snap.items.find((entry) => entry.number === 503)
+  assert.equal(flowItem?.linkedWorkspaceIdentityKey, 'repo-1::/work/ui')
+  const workerNode = flowItem?.timelineNodes?.find((node) => node.kind === 'worker')
+  assert.equal(workerNode?.worktreeIdentityKey, 'repo-1::/work/ui')
+})
+
+test('Bloco B: próximo passo em 1·Autor não cita PR/CI sem PR linkado ou menção explícita', () => {
+  const plain = item({ number: 601, title: 'Implementar refinamentos', status: 'in-progress' })
+  assert.equal(
+    deriveNextStep(plain, 'in-progress', 'autor', 'ctx_a'),
+    'Worker ctx_a executando'
+  )
+  assert.equal(
+    deriveNextStep(plain, 'in-progress', 'autor', 'ctx_a', 240, {
+      currentTool: 'bash',
+      ownerBotName: 'Frontend Bot'
+    }),
+    'Worker ctx_a executando (bash) · aguardando revisão do Frontend Bot'
+  )
+
+  const linkedPr = item({
+    number: 602,
+    title: 'Abrir PR da feature',
+    status: 'in-progress',
+    links: [{ kind: 'pr', ref: 'https://github.com/acme/repo/pull/7' }]
+  })
+  assert.match(
+    deriveNextStep(linkedPr, 'in-progress', 'autor', 'ctx_b'),
+    /Worker ctx_b executando · abrir PR \/ aguardar CI/
+  )
+
+  const mentionedPr = item({
+    number: 603,
+    title: 'Ajustes finais',
+    status: 'in-progress',
+    doneMeans: 'PR aprovado e CI verde.'
+  })
+  assert.match(
+    deriveNextStep(mentionedPr, 'in-progress', 'autor', 'ctx_c'),
+    /abrir PR \/ aguardar CI/
+  )
+
+  const withWait = item({
+    number: 604,
+    title: 'Aguardando revisão',
+    status: 'in-progress',
+    wait: { text: 'revisão do Lead Bot' }
+  })
+  assert.equal(
+    deriveNextStep(withWait, 'in-progress', 'autor', 'ctx_d'),
+    'Aguardando revisão do Lead Bot'
+  )
+
+  const withQuestion = item({
+    number: 605,
+    title: 'Decisão',
+    status: 'in-progress',
+    question: 'Qual caminho seguir?'
+  })
+  assert.equal(
+    deriveNextStep(withQuestion, 'in-progress', 'autor', 'ctx_e'),
+    'Aguardando sua decisão: Qual caminho seguir?'
+  )
+
+  assert.equal(
+    byNumber(3).nextStepLabel.includes('abrir PR / aguardar CI'),
+    false
+  )
+  assert.ok(byNumber(3).nextStepLabel.includes('aguardando revisão do Frontend Bot'))
+})
+
+test('Bloco B: sessão Home expõe prompt do agente com fallback para chat.lastAsked', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-session',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            prompt: 'Pedido longo da sessão Home para organizar os cards',
+            lastAssistantMessage: 'ok'
+          }
+        ]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'Frontend Bot': [
+        {
+          id: 'chat-home',
+          title: 'Home',
+          home: true,
+          lastAsked: 'Pergunta alternativa do chat'
+        }
+      ]
+    }
+  })
+  const session = snap.bots[0].activeWorkers[0]
+  assert.equal(session.kind, 'session')
+  assert.equal(session.prompt, 'Pedido longo da sessão Home para organizar os cards')
+  assert.equal(session.fullPrompt, 'Pedido longo da sessão Home para organizar os cards')
+
+  const fallback = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-session-2',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode', prompt: '   ' }]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'Frontend Bot': [
+        {
+          id: 'chat-home-2',
+          title: 'Home',
+          home: true,
+          lastAsked: 'Pedido vindo do lastAsked do chat'
+        }
+      ]
+    }
+  })
+  const sessionFallback = fallback.bots[0].activeWorkers[0]
+  assert.equal(sessionFallback.prompt, 'Pedido vindo do lastAsked do chat')
+  assert.equal(sessionFallback.fullPrompt, 'Pedido vindo do lastAsked do chat')
+})
+
+test('bug value?.trim: question objeto em needs-you extrai texto limpo e formata BRT', () => {
+  const snap = buildSnapshot({
+    now: Date.UTC(2026, 11, 14, 18, 0, 0),
+    showDoneHours: 24,
+    bots: [record({ folder: 'integration', id: 'bot-repo', name: 'Repo Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {
+      'Repo Bot': [
+        item({
+          number: 285,
+          title: 'Decidir estratégia de backup',
+          status: 'needs-you',
+          question: {
+            eventId: 'e2650',
+            text: '  Revisar às 18:00 UTC  ',
+            gist: 'gist não deve vencer text'
+          },
+          updatedAt: Date.UTC(2026, 11, 14, 12, 0, 0)
+        })
+      ]
+    },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  const entry = snap.items.find((candidate) => candidate.number === 285)
+  assert.ok(entry)
+  assert.equal(entry?.question, 'Revisar às 15:00 BRT')
+  assert.equal(entry?.nextStepLabel, 'Aguardando sua decisão: Revisar às 15:00 BRT')
+  assert.equal(JSON.stringify(entry).includes('[object Object]'), false)
+})
+
+test('bug value?.trim: question objeto em in-progress com worker/stage review-local não lança erro', () => {
+  const questionObject = {
+    eventId: 'e2651',
+    text: '  Validar plano de migração?  ',
+    gist: 'gist alternativo'
+  }
+  const raw = item({
+    number: 286,
+    title: 'Migrar banco',
+    status: 'in-progress',
+    question: questionObject,
+    links: [{ kind: 'dispatch', ref: 'ctx_review', state: 'working', startedAt: NOW - 1_000 }]
+  })
+  assert.equal(
+    deriveNextStep(raw, 'in-progress', 'review-local', 'ctx_review'),
+    'Aguardando sua decisão: Validar plano de migração?'
+  )
+  assert.equal(
+    deriveNextStep(raw, 'needs-you', 'human-gate'),
+    'Aguardando sua decisão: Validar plano de migração?'
+  )
+
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'integration', id: 'bot-repo', name: 'Repo Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: { 'Repo Bot': [raw] },
+    workers: [
+      {
+        dispatchId: 'ctx_review',
+        taskId: 'task-review',
+        state: 'working',
+        agent: 'opencode',
+        workspace: 'wt-review',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-review',
+        bot: 'Repo Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const entry = snap.items.find((candidate) => candidate.number === 286)
+  assert.ok(entry)
+  assert.equal(entry?.question, 'Validar plano de migração?')
+  assert.equal(entry?.nextStepLabel, 'Aguardando sua decisão: Validar plano de migração?')
+  assert.equal(entry?.nextStepLabel.includes('[object Object]'), false)
+})
+
+test('question objeto usa gist como fallback quando text está ausente ou em branco', () => {
+  assert.equal(
+    deriveNextStep(
+      item({ number: 287, title: 'Fallback gist', status: 'needs-you', question: { eventId: 'e1', text: '   ', gist: '  Usar gist?  ' } }),
+      'needs-you',
+      'human-gate'
+    ),
+    'Aguardando sua decisão: Usar gist?'
+  )
+  assert.equal(
+    deriveNextStep(
+      item({ number: 288, title: 'Sem pergunta', status: 'needs-you', question: { eventId: 'e2' } }),
+      'needs-you',
+      'human-gate'
+    ),
+    'Aguardando sua decisão'
+  )
+})
+
+test('resiliência: campos inesperados (objeto/número) não quebram cleanText/extractPrInfo nem o snapshot', () => {
+  const malformed = item({
+    number: 289,
+    title: 'Entrada hostil',
+    status: 'needs-you',
+    question: {
+      eventId: 'e3',
+      text: { invalido: true } as unknown as string,
+      gist: 42 as unknown as string
+    },
+    wait: { text: { texto: 'objeto' } as unknown as string },
+    description: 123 as unknown as string,
+    doneMeans: { criterio: 'objeto' } as unknown as string
+  })
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'integration', id: 'bot-repo', name: 'Repo Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: { 'Repo Bot': [malformed] },
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  const entry = snap.items.find((candidate) => candidate.number === 289)
+  assert.ok(entry)
+  assert.equal(entry?.question, undefined)
+  assert.equal(entry?.description, undefined)
+  assert.equal(entry?.doneMeans, undefined)
+  assert.equal(entry?.nextStepLabel, 'Aguardando sua decisão')
+  assert.equal(JSON.stringify(entry).includes('[object Object]'), false)
+
+  assert.equal(
+    deriveNextStep(
+      item({ number: 290, title: 'Espera hostil', status: 'waiting', wait: { text: 99 as unknown as string } }),
+      'waiting',
+      'autor'
+    ),
+    'Aguardando liberação externa'
+  )
+
+  const hostilePr = extractPrInfo(
+    item({
+      number: 291,
+      title: 'PR hostil',
+      status: 'waiting',
+      links: [
+        {
+          kind: 'pr',
+          pr: {
+            ref: 7 as unknown as string,
+            url: { href: 'x' } as unknown as string,
+            state: { nome: 'open' } as unknown as string,
+            checks: 1 as unknown as string,
+            worktreeId: ['wt'] as unknown as string
+          }
+        }
+      ]
+    })
+  )
+  assert.equal(hostilePr, undefined)
+
+  const stringPr = extractPrInfo(
+    item({
+      number: 292,
+      title: 'PR com estado hostil',
+      status: 'waiting',
+      links: [
+        {
+          kind: 'pr',
+          pr: 'https://github.com/acme/repo/pull/292',
+          state: { nome: 'open' } as unknown as string
+        }
+      ]
+    })
+  )
+  assert.deepEqual(stringPr, {
+    url: 'https://github.com/acme/repo/pull/292',
+    number: 292
+  })
+})
+
+test('Bloco B: item expõe origem, repositório, sessão amigável e host vem do worktree/bot', () => {
+  const longDescription = `Pedido de Alice via Lead Bot: implementar os refinamentos do drawer com testes e validação completa. ${'Detalhe '.repeat(30)}`
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    ownerName: 'Alice',
+    bots: [
+      record({ folder: 'studio-bot', id: 'bot-lead', name: 'Lead Bot', agent: 'antigravity' }),
+      record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })
+    ],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend Bot': [
+        item({
+          number: 701,
+          title: 'Refinamentos do drawer',
+          status: 'in-progress',
+          description: longDescription,
+          chat: { id: '00000000-0000-4000-8000-000000000015' },
+          links: [{ kind: 'dispatch', ref: 'ctx_drawer', state: 'working', startedAt: NOW - 5_000 }]
+        }),
+        item({
+          number: 702,
+          title: 'Chat secundário',
+          status: 'in-progress',
+          chat: { id: 'chat-secondary-1234', title: 'Revisar deploy' }
+        })
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_drawer',
+        taskId: 'task-drawer',
+        state: 'working',
+        agent: 'opencode',
+        workspace: 'wt-drawer',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-drawer',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        path: '/home/user/src/team-flow-cockpit',
+        branch: 'example-org/feat-cockpit-refinamentos-drawer',
+        agents: [{ state: 'working', agentType: 'opencode', toolName: 'bash' }]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'Frontend Bot': [
+        {
+          id: '00000000-0000-4000-8000-000000000015',
+          title: 'Home',
+          home: true
+        },
+        {
+          id: 'chat-secondary-1234',
+          title: 'Revisar deploy',
+          home: false
+        }
+      ]
+    }
+  })
+
+  const main = snap.items.find((entry) => entry.number === 701)!
+  assert.equal(main.originRequester, 'Alice')
+  assert.equal(main.originVia, 'Lead Bot')
+  assert.equal(main.originLabel, 'Pedido de Alice via Lead Bot')
+  assert.equal(main.repoName, 'team-flow-cockpit')
+  assert.equal(main.chatTitle, 'Home Chat')
+  assert.equal(main.chatIsHome, true)
+  assert.equal(main.nextStepLabel, 'Worker ctx_drawer executando (bash) · aguardando revisão do Frontend Bot')
+
+  const secondary = snap.items.find((entry) => entry.number === 702)!
+  assert.equal(secondary.chatTitle, 'Revisar deploy')
+  assert.equal(secondary.chatIsHome, false)
+
+  assert.equal(
+    deriveItemOrigin(
+      item({
+        number: 703,
+        title: 'Fallback',
+        status: 'in-progress',
+        description: 'Ajustar layout do painel'
+      }),
+      'Frontend Bot',
+      ['Frontend Bot']
+    ).label,
+    'Via Frontend Bot'
+  )
+  assert.equal(
+    deriveItemOrigin(
+      item({
+        number: 704,
+        title: 'Handoff',
+        status: 'in-progress',
+        links: [
+          {
+            kind: 'handoff',
+            title: 'Handoff Lead Bot → Frontend Bot',
+            report: { subject: 'Delegado por Lead Bot' }
+          }
+        ]
+      }),
+      'Frontend Bot',
+      ['Lead Bot', 'Frontend Bot']
+    ).via,
+    'Lead Bot'
+  )
+  assert.equal(
+    deriveItemOrigin(
+      item({
+        number: 705,
+        title: 'Sem bot conhecido',
+        status: 'in-progress',
+        description: 'Pedido de Alice via Operador-XPTO'
+      }),
+      'Frontend Bot',
+      ['Frontend Bot'],
+      { ownerName: 'Alice' }
+    ).label,
+    'Pedido de Alice via Operador-XPTO'
+  )
+})
+
+test('sessionBots: mapeia sessionId (lowercase, sem prefixo) -> bot a partir do worktree ps e bot chats', () => {
+  const feAvatar = { kind: 'asset' as const, src: 'assets/bot-mascots/E1.svg' }
+  const leadAvatar = { kind: 'data' as const, src: 'data:image/png;base64,LEAD' }
+  const botRecords = [
+    record({
+      folder: 'frontend-bot',
+      id: 'bot-fe',
+      name: 'Frontend Bot',
+      agent: 'opencode',
+      avatar: feAvatar,
+      avatarColor: '#0f766e'
+    }),
+    record({
+      folder: 'studio-bot',
+      id: 'bot-lead',
+      name: 'Lead Bot',
+      agent: 'antigravity',
+      avatar: leadAvatar,
+      avatarColor: '#6d28d9'
+    })
+  ]
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: botRecords,
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    workerShows: {},
+    worktrees: [
+      {
+        worktreeId: 'wt-fe-home',
+        bot: 'Frontend Bot',
+        botHome: true,
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            address: 'orca_session_id:00000000-0000-4000-8000-000000000003'
+          },
+          {
+            state: 'done',
+            agentType: 'opencode',
+            orcaSessionId: '00000000-0000-4000-8000-000000000016'
+          },
+          {
+            state: 'working',
+            agentType: 'opencode',
+            terminal: '--terminal orca_session_id:00000000-0000-4000-8000-000000000017'
+          }
+        ]
+      },
+      {
+        worktreeId: 'wt-lead',
+        bot: 'studio-bot',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'antigravity',
+            terminal: 'ORCA_SESSION_ID:00000000-0000-4000-8000-000000000018'
+          }
+        ]
+      }
+    ],
+    botChats: {
+      'bot-fe': [
+        {
+          id: '00000000-0000-4000-8000-000000000019',
+          title: 'Outro chat do Frontend'
+        },
+        {
+          id: 'chat-secundario',
+          orcaSessionId: 'orca_session_id:00000000-0000-4000-8000-000000000020',
+          title: 'Chat com session id explícito'
+        }
+      ]
+    }
+  })
+
+  const feSession = snap.sessionBots['00000000-0000-4000-8000-000000000003']
+  assert.ok(feSession)
+  assert.equal(feSession.botId, 'bot-fe')
+  assert.equal(feSession.botName, 'Frontend Bot')
+  assert.equal(Object.prototype.hasOwnProperty.call(feSession, 'avatar'), false)
+  assert.equal(feSession.accentHex, '#0f766e')
+  assert.equal(feSession.lastSeenAtMs, NOW)
+  assert.deepEqual(snap.bots.find((bot) => bot.id === 'bot-fe')?.avatar, feAvatar)
+
+  const feSecond = snap.sessionBots['00000000-0000-4000-8000-000000000016']
+  const feThird = snap.sessionBots['00000000-0000-4000-8000-000000000017']
+  assert.equal(feSecond?.botId, 'bot-fe', 'bot com múltiplas sessões mapeia todas para o mesmo dono')
+  assert.equal(feThird?.botId, 'bot-fe')
+  assert.equal(Object.prototype.hasOwnProperty.call(feThird, 'avatar'), false)
+
+  const leadSession = snap.sessionBots['00000000-0000-4000-8000-000000000018']
+  assert.equal(leadSession?.botId, 'bot-lead', 'bot casado por pasta também resolve')
+  assert.equal(leadSession?.botName, 'Lead Bot')
+  assert.equal(Object.prototype.hasOwnProperty.call(leadSession, 'avatar'), false)
+  assert.deepEqual(snap.bots.find((bot) => bot.id === 'bot-lead')?.avatar, leadAvatar)
+
+  assert.equal(
+    snap.sessionBots['00000000-0000-4000-8000-000000000019']?.botId,
+    'bot-fe',
+    'chat conhecido do bot (id UUID) também alimenta o mapa'
+  )
+  assert.equal(
+    snap.sessionBots['00000000-0000-4000-8000-000000000020']?.botId,
+    'bot-fe',
+    'orcaSessionId explícito do chat entra normalizado'
+  )
+  assert.equal(snap.sessionBots['00000000-0000-4000-8000-000000000021'], undefined)
+})
+
+
+test('overlay local aplica papéis, cores, avatar, estágios, rótulos, ownerName e remoteLabel no snapshot', () => {
+  const baseItem = item({
+    number: 91,
+    title: 'Merge da entrega',
+    status: 'in-progress',
+    assignee: { kind: 'bot', botId: 'bot-review', name: 'Review Bot' }
+  })
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'review-bot-folder', id: 'bot-review', name: 'Review Bot', agent: 'antigravity' })],
+    botMeta: [],
+    itemsByBotName: { 'Review Bot': [baseItem] },
+    workers: [],
+    worktrees: [],
+    workerShows: {},
+    localOverlay: {
+      ownerName: 'Alice',
+      remoteLabel: 'Workstation',
+      botRoles: { 'review-bot-folder': 'Revisão customizada' },
+      botAccents: { 'bot-review': '#123456' },
+      botAvatars: { 'Review Bot': 'data:image/png;base64,AAAA' },
+      botStages: { 'Review Bot': 'integration' },
+      stageLabels: { integration: '3·Entrega customizada' }
+    }
+  })
+  assert.equal(snap.ownerName, 'Alice')
+  assert.equal(snap.remoteLabel, 'Workstation')
+  assert.equal(snap.stageLabels?.integration, '3·Entrega customizada')
+  const bot = snap.bots.find((entry) => entry.id === 'bot-review')
+  assert.equal(bot?.fullRoleLabel, 'Revisão customizada')
+  assert.equal(bot?.roleLabel, 'Revisão customizada')
+  assert.equal(bot?.accentHex, '#123456')
+  assert.deepEqual(bot?.avatar, { kind: 'data', src: 'data:image/png;base64,AAAA' })
+  const entry = snap.items.find((candidate) => candidate.number === 91)
+  assert.equal(entry?.currentStage, 'integration')
+  assert.equal(stageLongLabel('integration', snap.stageLabels), '3·Entrega customizada')
+})
+
+test('derivação de estágio usa heurísticas genéricas e botStages sem hardcodar nomes de bots', () => {
+  const prItem = item({
+    number: 92,
+    title: 'Revisar PR',
+    status: 'in-progress',
+    links: [{ kind: 'pr', ref: 'https://github.com/acme/repo/pull/12' }]
+  })
+  assert.equal(deriveStage(prItem, 'in-progress'), 'auditor')
+  assert.equal(deriveStage({ ...prItem, title: 'Merge da integração', links: [] }, 'in-progress'), 'integration')
+  assert.equal(deriveStage({ ...prItem, title: 'Deploy de release' }, 'in-progress'), 'release')
+  assert.equal(
+    deriveStage(
+      { ...prItem, title: 'Tarefa qualquer', links: [], assignee: { name: 'Bot Custom' } },
+      'in-progress',
+      { botStages: { 'bot custom': 'release' } }
+    ),
+    'release'
+  )
+})
+
+test('origem genérica: pedido direto sem ownerName e requester quando ownerName configurado', () => {
+  const direct = deriveItemOrigin(
+    item({ number: 93, title: 'Item', status: 'in-progress', description: 'Pedido direto via Bot A' }),
+    'Bot B',
+    ['Bot A', 'Bot B']
+  )
+  assert.equal(direct.direct, true)
+  assert.equal(direct.requester, undefined)
+  assert.equal(direct.label, 'Pedido direto via Bot A')
+
+  const configured = deriveItemOrigin(
+    item({ number: 94, title: 'Item', status: 'in-progress', description: 'Pedido de Alice via Bot A' }),
+    'Bot B',
+    ['Bot A', 'Bot B'],
+    { ownerName: 'Alice' }
+  )
+  assert.equal(configured.requester, 'Alice')
+  assert.equal(configured.via, 'Bot A')
+  assert.equal(configured.label, 'Pedido de Alice via Bot A')
+})

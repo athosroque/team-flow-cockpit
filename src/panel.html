@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'; font-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Team Flow Cockpit</title>
+    <link rel="stylesheet" href="./panel.css" />
+  </head>
+  <body>
+    <div id="root">
+      <div class="loading">Carregando o Team Flow Cockpit…</div>
+    </div>
+    <div id="drawer" class="drawer" hidden></div>
+    <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
+    <script type="module" src="./panel-frame.ts"></script>
+  </body>
+</html>

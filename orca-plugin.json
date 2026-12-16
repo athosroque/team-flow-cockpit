@@ -1,0 +1,162 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "team-flow-cockpit",
+  "name": "Team Flow Cockpit",
+  "version": "1.0.0",
+  "description": "Real-time read-only multi-bot cockpit for Orca: bot cards, live workers, human gates, and pipeline status across Windows, macOS, and Linux.",
+  "license": "MIT",
+  "author": {
+    "name": "athosroque",
+    "url": "https://github.com/athosroque"
+  },
+  "repository": "https://github.com/athosroque/team-flow-cockpit",
+  "homepage": "https://github.com/athosroque/team-flow-cockpit",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "Team Flow Cockpit displaying multi-bot cards, active workers, pipeline items, and human gates using fictional demo data"
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshot-dark.png",
+      "alt": "Team Flow Cockpit in dark theme with fictional demo bots, pipeline items, and human gate card",
+      "caption": "Dark theme — real-time multi-bot cockpit (demo data)",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/screenshot-light.png",
+      "alt": "Team Flow Cockpit in light theme with fictional demo bots, pipeline items, and human gate card",
+      "caption": "Light theme — real-time multi-bot cockpit (demo data)",
+      "theme": "light"
+    }
+  ],
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "main": "src/worker.ts",
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "agent:read" },
+    { "kind": "notifications:show" },
+    { "kind": "settings:own" },
+    { "kind": "workspace:write" }
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "mission-control",
+        "title": "Team Flow",
+        "icon": "activity",
+        "entry": "src/panel.html",
+        "ui": "html"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "human-gates",
+        "text": "Flow: pronto",
+        "icon": "bot",
+        "tone": "neutral",
+        "tooltip": "Team Flow Cockpit — clique para atualizar",
+        "command": "team-flow.refresh"
+      }
+    ],
+    "commands": [
+      {
+        "id": "team-flow.refresh",
+        "title": "Team Flow: Atualizar Snapshot Agora"
+      }
+    ],
+    "events": [
+      { "on": "agent.status.changed" },
+      { "on": "workspace.created" },
+      { "on": "workspace.removed" },
+      { "on": "workspace.changed" }
+    ],
+    "settings": [
+      {
+        "key": "cliPath",
+        "title": "Orca CLI executable path (optional)",
+        "description": "Optional path to the Orca CLI binary. Leave empty to auto-detect the host CLI on Windows (orca.exe), macOS, and Linux (orca / orca-ide).",
+        "type": "string",
+        "default": "",
+        "placeholder": "Auto-detect"
+      },
+      {
+        "key": "language",
+        "title": "Panel language",
+        "description": "Language for Team Flow Cockpit. 'Follow Orca' detects the host locale automatically.",
+        "type": "string",
+        "enum": ["auto", "en", "pt-BR"],
+        "enumLabels": ["Follow Orca", "English", "Português (BR)"],
+        "default": "auto"
+      },
+      {
+        "key": "localOverlayPath",
+        "title": "Local overlay JSON path (optional)",
+        "description": "Optional path to a local customization JSON file. Disabled when empty; supports ~ expansion across Windows, macOS, and Linux.",
+        "type": "string",
+        "default": "",
+        "placeholder": "~/.orca/team-flow-cockpit.local.json"
+      },
+      {
+        "key": "targetEnvironment",
+        "title": "Target environment / paired server",
+        "description": "Strictly 'local' by default (paired servers are opt-in). Set a paired Orca environment selector only when you want remote bots included.",
+        "type": "string",
+        "default": "local",
+        "placeholder": "local"
+      },
+      {
+        "key": "includeLocalBots",
+        "title": "Include local bots when paired server is enabled",
+        "description": "Also list local bots alongside the opted-in paired server, deduplicated.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "remoteLabel",
+        "title": "Paired environment display label (optional)",
+        "description": "Friendly name displayed in the UI for an opted-in paired environment (e.g., Workstation).",
+        "type": "string",
+        "default": "",
+        "placeholder": "Workstation"
+      },
+      {
+        "key": "ownerName",
+        "title": "Human operator display name (optional)",
+        "description": "Display name shown in human-gate items instead of the generic default.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "refreshIntervalSeconds",
+        "title": "Safety refresh interval (seconds)",
+        "description": "Background safety timer after first panel use.",
+        "type": "integer",
+        "default": 15,
+        "minimum": 5,
+        "maximum": 120
+      },
+      {
+        "key": "notifyOnNeedsYou",
+        "title": "Notify on new human-gate items",
+        "description": "Show a desktop notification when a new item enters Needs you.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "showDoneHours",
+        "title": "Keep completed items visible (hours)",
+        "description": "Completed or cancelled items older than this window are hidden from the cockpit.",
+        "type": "integer",
+        "default": 24,
+        "minimum": 1,
+        "maximum": 168
+      }
+    ]
+  }
+}

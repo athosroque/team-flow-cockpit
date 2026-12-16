@@ -1,0 +1,1524 @@
+import { assert, test } from 'orca/testing'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import {
+  formatBrasiliaClock,
+  formatBrasiliaFooterStamps,
+  formatBrasiliaHourMinute,
+  formatBrasiliaShortDateTime,
+  formatCpuNumber,
+  formatCpuPercent,
+  formatLoadAverage,
+  formatRelativeAgoMinute,
+  formatSystemBytes,
+  formatSystemPercent,
+  hostDisplayOfBot,
+  isRedundantWorkspaceBranch,
+  memorySeverityClass,
+  titlesEquivalentForUi
+} from './data/view-helpers'
+import type { BotNode, WorkerExecution } from './types'
+
+const frame = readFileSync(resolve(import.meta.dirname, 'panel-frame.ts'), 'utf8')
+const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+
+test('manifesto não declara mais o painel secundário Team Flow — Status', () => {
+  const manifest = JSON.parse(
+    readFileSync(resolve(import.meta.dirname, '..', 'orca-plugin.json'), 'utf8')
+  ) as { contributes: { panels: Array<{ id: string; title: string; entry: string; ui: string }> } }
+  assert.deepEqual(
+    manifest.contributes.panels.map((panel) => panel.id),
+    ['mission-control']
+  )
+  assert.equal(
+    manifest.contributes.panels.some((panel) => panel.title.includes('Team Flow — Status')),
+    false
+  )
+  assert.equal(
+    manifest.contributes.panels.some((panel) => panel.entry.includes('panel.tsx')),
+    false
+  )
+})
+
+test('barra unificada no topo em 2 linhas com grupos Estado e Motor e sem barra duplicada em BOTS DO TIME', () => {
+  assert.ok(frame.includes('tac-row-1'))
+  assert.ok(frame.includes('tac-row-2'))
+  assert.ok(frame.includes('data-clear-state="1"'))
+  assert.ok(frame.includes('Bloq. ('))
+  assert.ok(frame.includes('>Todos ('))
+  assert.ok(frame.includes('Ativos ('))
+  assert.ok(frame.includes('Revisão ('))
+  assert.ok(frame.includes('Não ociosos ('))
+  assert.ok(frame.includes("engineIconTag('antigravity')"))
+  assert.ok(frame.includes("engineIconTag('opencode')"))
+  assert.ok(frame.includes('Antigravity</button>'))
+  assert.ok(frame.includes('OpenCode Go</button>'))
+  assert.equal(frame.includes('✦'), false)
+  // seção BOTS DO TIME não deve renderizar filtros de estado (filtro fica no topo)
+  const botsSection = frame.slice(frame.indexOf('function botsSection'))
+  assert.equal(botsSection.includes('data-bot-filter="working"'), false)
+  assert.equal(botsSection.includes('Aguardando revisão ('), false)
+  assert.equal(botsSection.includes('Não ociosos ('), false)
+  assert.ok(botsSection.includes('⚡ Por atividade'))
+  assert.ok(botsSection.includes('⋮⋮ Manual'))
+  assert.equal(botsSection.includes('↺ Ordem padrão'), false)
+  assert.ok(botsSection.includes('↺ Resetar'))
+  assert.equal(css.includes('.tac-sep'), false)
+  assert.ok(css.includes('.tac-group-label'))
+})
+
+test('hover do subtítulo do bot usa fullRoleLabel no title e não herda title do bot-head', () => {
+  assert.ok(frame.includes('bot.fullRoleLabel ?? bot.roleLabel'))
+  assert.ok(frame.includes('function botSubtitleTitle'))
+  assert.ok(frame.includes('class="bot-role"'))
+  // bot-head não deve mais carregar o title de filtro
+  assert.equal(/class="bot-head"[^>]*title=/.test(frame), false)
+  assert.ok(frame.includes('Clique para filtrar por este bot'))
+})
+
+test('handler data-clear-state limpa estado, busca, motor e seleção', () => {
+  const clearBlock = frame.slice(frame.indexOf("if (target.hasAttribute('data-clear-state'))"), frame.indexOf("if (target.dataset.filter)"))
+  assert.ok(clearBlock.includes("botStateFilter = 'all'"))
+  assert.ok(clearBlock.includes("quickFilter = 'all'"))
+  assert.ok(clearBlock.includes("engineFilter = 'all'"))
+  assert.ok(clearBlock.includes('selectedBotId = null'))
+  assert.ok(clearBlock.includes('render()'))
+})
+
+test('painel não usa toLocale + String e mostra símbolos reais', () => {
+  const helpers = readFileSync(resolve(import.meta.dirname, 'data/view-helpers.ts'), 'utf8')
+  assert.equal(frame.includes('toLocale' + 'String'), false)
+  assert.ok(frame.includes('assets/agent-icons/antigravity.png'))
+  assert.ok(frame.includes('assets/agent-icons/opencode.png'))
+  assert.ok(frame.includes('↺ Resetar'))
+  assert.ok(frame.includes('⋮⋮'))
+  assert.ok(helpers.includes('—'))
+})
+
+test('formatBrasiliaDateTime retorna travessão para timestamp inválido', () => {
+  const helpers = readFileSync(resolve(import.meta.dirname, 'data/view-helpers.ts'), 'utf8')
+  assert.ok(helpers.includes("return '—'"))
+})
+
+test('botsInScope em Espera inclui bot dono de item waiting mesmo com outro estado', () => {
+  const scopeStart = frame.indexOf('function botsInScope')
+  const scopeEnd = frame.indexOf('function botFilterLabel')
+  const scopeBlock = frame.slice(scopeStart, scopeEnd)
+  assert.ok(scopeBlock.includes("quickFilter === 'waiting'"))
+  assert.ok(scopeBlock.includes("bot.liveState !== 'waiting'"))
+  assert.ok(scopeBlock.includes("openItemsOf(bot).some((item) => item.status === 'waiting')"))
+})
+
+test('topBar calcula contadores e Bloqueados a partir de botsInScope(applyBotOrder(...))', () => {
+  const topBarStart = frame.indexOf('function topBar')
+  const topBarEnd = frame.indexOf('function botFilterBanner')
+  const topBarBlock = frame.slice(topBarStart, topBarEnd)
+  assert.ok(topBarBlock.includes('const scopedBots = botsInScope(applyBotOrder(snap.bots, customBotOrder))'))
+  assert.ok(topBarBlock.includes('const total = scopedBots.length'))
+  assert.ok(topBarBlock.includes('countBotStateFilters(scopedBots, snap.items)'))
+  assert.ok(topBarBlock.includes('const blockedCount = scopedBots.filter('))
+})
+
+test('sub-card do worker mostra Item clicável com data-open-item e linha Tarefa', () => {
+  const threadStart = frame.indexOf('function workerThread')
+  const threadEnd = frame.indexOf('function botCountSummary')
+  const threadBlock = frame.slice(threadStart, threadEnd)
+  assert.ok(threadBlock.includes('data-open-item="${esc(linkedItemKey)}"'))
+  assert.ok(threadBlock.includes('#${worker.itemNumber}'))
+  assert.ok(threadBlock.includes('worker.itemTitle'))
+  assert.ok(threadBlock.includes("worker.title && !isSession"))
+  assert.ok(threadBlock.includes('<span class="k">Tarefa</span>'))
+  assert.ok(threadBlock.includes('workerModelHtml(worker)'))
+  assert.equal(threadBlock.includes('<span class="k">Modelo</span>'), false)
+  const clickStart = frame.indexOf("root.addEventListener('click'")
+  const clickBlock = frame.slice(clickStart)
+  assert.ok(clickBlock.includes('[data-open-item]'))
+  assert.ok(clickBlock.includes('target.dataset.openItem'))
+})
+
+test('botão Item no sub-card do worker expõe title completo com número e título para hover quando truncado', () => {
+  const threadStart = frame.indexOf('function workerThread')
+  const threadEnd = frame.indexOf('function botCountSummary')
+  const threadBlock = frame.slice(threadStart, threadEnd)
+  assert.ok(threadBlock.includes('data-open-item="${esc(linkedItemKey)}"'))
+  assert.ok(threadBlock.includes('title="${esc(`#${worker.itemNumber}${mergedTitleFull ? ` · ${mergedTitleFull}` : \'\'}`)}"'))
+  assert.ok(threadBlock.includes('class="thread-item-title" title="${esc(mergedTitleFull)}"'))
+})
+
+test('CSS do sub-card de worker contém contenção e truncamento para evitar estouro horizontal', () => {
+  assert.match(css, /\.thread\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s)
+  assert.match(css, /\.thread-body\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;/s)
+  assert.match(css, /\.thread-line\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s)
+  assert.match(css, /\.worker-actions[^{]*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s)
+  assert.match(
+    css,
+    /\.thread-body\s+\.mini-btn\s*\{[^}]*max-width:\s*100%;[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;[^}]*flex:\s*0 1 auto;/
+  )
+  assert.match(css, /\.thread-line\s*>\s*:not\(\.k\)\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;[^}]*word-break:\s*break-word;/s)
+})
+
+test('sub-card do worker exibe Progresso apenas quando distinto do título da Tarefa', () => {
+  const threadStart = frame.indexOf('function workerThread')
+  const threadEnd = frame.indexOf('function botCountSummary')
+  const threadBlock = frame.slice(threadStart, threadEnd)
+  assert.ok(threadBlock.includes('progressShort !== taskShort'))
+  assert.ok(threadBlock.includes('progressFull !== taskFull'))
+  assert.ok(threadBlock.includes('worker.fullProgressHint ?? worker.progressHint'))
+})
+
+test('Workspace remove refs/heads/ visualmente preservando data-workspace-branch e title completos', () => {
+  assert.ok(frame.includes("replace(/^refs\\/heads\\//, '')"))
+  const threadStart = frame.indexOf('function workerThread')
+  const threadEnd = frame.indexOf('function botCountSummary')
+  const threadBlock = frame.slice(threadStart, threadEnd)
+  assert.ok(threadBlock.includes('data-workspace-branch="${esc(worker.worktreeBranch ?? \'\')}"'))
+  assert.ok(threadBlock.includes('>Abrir ↗</button>'))
+  assert.ok(threadBlock.includes('<span class="k">Workspace:</span>'))
+  assert.ok(threadBlock.includes('<code title="${esc(rawBranch)}">${esc(branch)}</code>'))
+})
+
+test('Ferramenta usa pílula visual .tool-pill com ícones semânticos em pt-BR e contenção no CSS', () => {
+  const pillStart = frame.indexOf('function toolPillHtml')
+  const pillEnd = frame.indexOf('function workerThread')
+  const pillBlock = frame.slice(pillStart, pillEnd)
+  assert.ok(pillBlock.includes('Terminal'))
+  assert.ok(pillBlock.includes('Lendo'))
+  assert.ok(pillBlock.includes('Editando'))
+  assert.ok(pillBlock.includes('Buscando'))
+  assert.ok(pillBlock.includes('Web'))
+  assert.ok(pillBlock.includes('Subagente'))
+  assert.ok(pillBlock.includes('class="tool-pill"'))
+  assert.ok(pillBlock.includes('title="${esc(title)}"'))
+  assert.match(
+    css,
+    /\.tool-pill\s*\{[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*box-sizing:\s*border-box;/s
+  )
+})
+
+test('bolinha da thread usa threadStatusClass e CSS cobre todos os estados e sessão', () => {
+  const threadStart = frame.indexOf('function workerThread')
+  const threadEnd = frame.indexOf('function botCountSummary')
+  const threadBlock = frame.slice(threadStart, threadEnd)
+  assert.ok(threadBlock.includes('<div class="thread ${threadStatusClass(worker)}'))
+  assert.ok(threadBlock.includes('class="worker-icon"') && threadBlock.includes('title="${esc(worker.modelLabel)}"'))
+  for (const cls of ['st-work', 'st-wait', 'st-done', 'st-error', 'st-idle']) {
+    assert.ok(css.includes(`.thread.${cls}::before`), `CSS deve estilizar .thread.${cls}::before`)
+  }
+  assert.ok(css.includes('.thread.session.st-work::before'))
+  assert.ok(css.includes('.thread.permission::before'))
+})
+
+test('elementos truncados da Esteira, cards de bot e Drawer expõem title completo', () => {
+  assert.ok(frame.includes('<span class="pipe-title" title="${esc(item.title)}">'))
+  assert.ok(frame.includes('<span class="pipe-owner-name" title="${esc(item.ownerBotName)}">'))
+  assert.ok(frame.includes('const stageLabel = stageLongLabel(item.currentStage, snap.stageLabels)'))
+  assert.ok(frame.includes('<span class="pipe-empty-link" title="${esc(stageLabel)}">'))
+  assert.ok(frame.includes('class="bot-name" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot: ${esc(bot.name)}"'))
+  assert.ok(frame.includes('class="bot-role" title="${esc(botSubtitleTitle(bot))}"'))
+  assert.ok(frame.includes('class="bot-chips"'))
+  assert.ok(frame.includes('<h2 class="drawer-title" title="${esc(item.title)}">'))
+  assert.ok(frame.includes('item.fullDescription ?? item.description'))
+  assert.ok(frame.includes('item.fullNextStepLabel ?? item.nextStepLabel'))
+  assert.ok(frame.includes('drawer.addEventListener(\'error\', handleImageError, true)'))
+})
+
+test('abertura com sucesso não exibe balão "Abrindo workspace no Orca…" nem toast com Fechar', () => {
+  assert.equal(frame.includes('Abrindo workspace no Orca'), false)
+  assert.equal(frame.includes('Abrindo bot no Orca'), false)
+  const openBotStart = frame.indexOf('async function runOpenBot')
+  const openBotEnd = frame.indexOf('async function runOpenWorkspace')
+  const openBotBlock = frame.slice(openBotStart, openBotEnd)
+  assert.ok(openBotBlock.includes('if (!result.ok)'))
+  assert.ok(openBotBlock.includes("openFailureFeedback('bot', result)"))
+  assert.ok(openBotBlock.includes('finally'))
+  assert.ok(openBotBlock.includes('setControlOpening(target, false)'))
+
+  const openWsStart = frame.indexOf('async function runOpenWorkspace')
+  const openWsEnd = frame.indexOf('/** Fallback síncrono de cópia')
+  const openWsBlock = frame.slice(openWsStart, openWsEnd)
+  assert.ok(openWsBlock.includes('if (!result.ok)'))
+  assert.ok(openWsBlock.includes("openFailureFeedback('workspace', result)"))
+  assert.ok(!/if\s*\(result\.ok\)\s*showToast/.test(openWsBlock))
+  assert.ok(!/if\s*\(result\.ok\)\s*showToast/.test(openBotBlock))
+  assert.ok(openWsBlock.includes('finally'))
+  assert.ok(openWsBlock.includes('setControlOpening(target, false)'))
+})
+
+test('chamada assíncrona usa feedback discreto no próprio controle sem popover', () => {
+  const helperStart = frame.indexOf('function setControlOpening')
+  const helperEnd = frame.indexOf('async function runOpenBot')
+  const helperBlock = frame.slice(helperStart, helperEnd)
+  assert.ok(helperBlock.includes("control.classList.add('is-opening')"))
+  assert.ok(helperBlock.includes("control.textContent = 'Abrindo…'"))
+  assert.ok(helperBlock.includes('aria-busy'))
+  assert.ok(frame.includes('setControlOpening(target, true)'))
+  assert.ok(css.includes('.mini-btn.is-opening'))
+})
+
+test('falha na abertura exibe toast claro com mensagem e fallback', () => {
+  const openBotStart = frame.indexOf('async function runOpenBot')
+  const openWsStart = frame.indexOf('async function runOpenWorkspace')
+  const openWsEnd = frame.indexOf('/** Fallback síncrono de cópia')
+  const openBotBlock = frame.slice(openBotStart, openWsStart)
+  const openWsBlock = frame.slice(openWsStart, openWsEnd)
+  assert.ok(openBotBlock.includes("showToast(feedback.message, feedback.command)"))
+  assert.ok(openBotBlock.includes("showToast(openErrorFeedback('bot', error).message)"))
+  assert.ok(openWsBlock.includes("showToast(feedback.message, feedback.command)"))
+  assert.ok(openWsBlock.includes("showToast(openErrorFeedback('workspace', error).message)"))
+  assert.ok(frame.includes("showToast('Este item não tem workspace vinculado para abrir.')"))
+  assert.ok(frame.includes('data-dismiss-toast="1">Fechar'))
+})
+
+test('hostDisplayOfBot preserva SSH no bot quando bot.hostKind é ssh mesmo com activeWorkers[0] Local', () => {
+  const localWorker: WorkerExecution = {
+    dispatchId: 'ctx_nb',
+    taskId: 'task-nb',
+    parentBotId: 'bot-dev-bot',
+    parentBotName: 'Dev Bot',
+    parentBotAvatar: { kind: 'fallback', src: null },
+    agent: 'opencode',
+    agentIconSrc: null,
+    modelLabel: 'OpenCode Go',
+    host: 'Local',
+    hostId: 'local',
+    hostKind: 'local',
+    workspaceLabel: 'feat/remote',
+    state: 'working',
+    startedAtMs: 1_700_000_000_000
+  }
+  const sshBot: BotNode = {
+    id: 'bot-dev-bot',
+    folder: 'dev-bot',
+    name: 'Dev Bot',
+    roleLabel: 'Dev',
+    agent: 'opencode',
+    modelLabel: 'OpenCode Go',
+    avatar: { kind: 'fallback', src: null },
+    accentHex: '#0f766e',
+    liveState: 'working',
+    activeChatsCount: 1,
+    activeWorkers: [localWorker],
+    openItemsCount: 1,
+    needsYouCount: 0,
+    hostId: 'runtime:remote-1',
+    hostKind: 'ssh',
+    hostDetail: 'paired-env'
+  }
+  assert.deepEqual(hostDisplayOfBot(sshBot), {
+    host: 'SSH',
+    hostKind: 'ssh',
+    hostDetail: 'paired-env'
+  })
+
+  const withoutBotHost: BotNode = {
+    ...sshBot,
+    hostId: undefined,
+    hostKind: undefined,
+    hostDetail: undefined
+  }
+  assert.deepEqual(hostDisplayOfBot(withoutBotHost), {
+    host: 'Local',
+    hostKind: 'local'
+  })
+
+  assert.ok(frame.includes('hostDisplayOfBot'))
+  assert.ok(frame.includes('bot.hostId ?? session?.hostId'))
+})
+
+test('identityKey propaga para botões data-open-workspace e para action:open-workspace', () => {
+  assert.ok(frame.includes('data-workspace-identity="${esc(worker.worktreeIdentityKey)}"'))
+  assert.ok(frame.includes('data-workspace-identity="${esc(node.worktreeIdentityKey)}"'))
+  assert.ok(frame.includes('data-workspace-identity="${esc(workspaceTarget.identityKey)}"'))
+  assert.ok(frame.includes('identityKey: target.dataset.workspaceIdentity || null'))
+  assert.ok(frame.includes('worker.worktreeIdentityKey'))
+  assert.ok(frame.includes('item.linkedWorkspaceIdentityKey'))
+})
+
+test('staleHint reserva 3 min para PTY e ignora worker estruturado sem PTY', () => {
+  const staleStart = frame.indexOf('function staleHint')
+  const staleEnd = frame.indexOf('function childrenHtml')
+  const staleBlock = frame.slice(staleStart, staleEnd)
+  assert.ok(staleBlock.includes('worker.structuredHostOwned === true'))
+  assert.ok(staleBlock.includes('isStaleOutput(worker, now)'))
+  assert.ok(frame.includes('isStaleOutput'))
+})
+
+test('modelo real aparece visível no subtítulo mono da thread e no card do bot com destaque de modelo fora do padrão', () => {
+  const threadStart = frame.indexOf('function workerThread')
+  const threadEnd = frame.indexOf('function botCountSummary')
+  const threadBlock = frame.slice(threadStart, threadEnd)
+  assert.ok(threadBlock.includes('${workerModelHtml(worker)}'))
+  const displayStart = frame.indexOf('function workerModelDisplay')
+  const displayEnd = frame.indexOf('function workerModelHtml')
+  const displayBlock = frame.slice(displayStart, displayEnd)
+  assert.ok(displayBlock.includes('antigravity · padrão'))
+  assert.ok(displayBlock.includes('⚠ OpenCode · sem --model'))
+  assert.ok(displayBlock.includes("status === 'nonstandard'"))
+  assert.ok(displayBlock.includes('is-warn'))
+  assert.ok(frame.includes('function compactModelLabel'))
+  assert.ok(frame.includes('function modelPill('))
+  assert.ok(frame.includes('model-nonstandard'))
+  assert.ok(frame.includes('model-unspecified'))
+  const shortPillStart = frame.indexOf('function engineShortPill')
+  const shortPillEnd = frame.indexOf('function statusPill')
+  const shortPillBlock = frame.slice(shortPillStart, shortPillEnd)
+  assert.ok(shortPillBlock.includes('esc(engineLabel(bot.agent))'))
+  assert.equal(shortPillBlock.includes('modelo não especificado'), false)
+  assert.ok(css.includes('.pill.model-nonstandard'))
+  assert.ok(css.includes('.pill.model-unspecified'))
+  const reader = readFileSync(resolve(import.meta.dirname, 'data/bot-fs-reader.ts'), 'utf8')
+  assert.equal(reader.includes('DeepSeek V4.1 Flash'), false)
+  assert.equal(frame.includes('OpenCode · DeepSeek'), false)
+  assert.ok(frame.includes('bot.modelLabel'))
+  assert.ok(frame.includes('worker.modelStatus'))
+  assert.ok(frame.includes('bot.modelStatus'))
+})
+
+test('Proposta 3: borda esquerda colorida de estado no card do bot', () => {
+  assert.ok(css.includes('border-left: 3px solid var(--tf-border);'))
+  assert.ok(css.includes('.bot-card.bot-state-work { border-left-color: var(--tf-work, #22c55e); }'))
+  assert.ok(css.includes('.bot-card.bot-state-wait { border-left-color: var(--tf-wait, #38bdf8); }'))
+  assert.ok(css.includes('.bot-card.bot-state-needs { border-left-color: var(--tf-needs, #f59e0b); }'))
+  assert.ok(css.includes('.bot-card.bot-state-blocked { border-left-color: var(--tf-error, #ef4444); }'))
+  assert.ok(css.includes('--tf-work: #22c55e;'))
+  assert.ok(css.includes('--tf-wait: #38bdf8;'))
+  assert.ok(css.includes('--tf-needs: #f59e0b;'))
+  assert.ok(css.includes('--tf-error: #ef4444;'))
+  assert.ok(frame.includes('class="bot-card bot-state-${cardTone}'))
+  assert.ok(frame.includes('function botCardTone'))
+  assert.ok(frame.includes("worker.modelStatus === 'nonstandard'"))
+  assert.ok(frame.includes("worker.agent === 'opencode' && worker.modelStatus === 'unspecified'"))
+})
+
+test('Proposta 3: cabeçalho do bot compacto em 2 linhas com Home e grip no topo e chips curtos', () => {
+  const cardStart = frame.indexOf('function botCard')
+  const cardEnd = frame.indexOf('interface LegendState')
+  const cardBlock = frame.slice(cardStart, cardEnd)
+  assert.ok(cardBlock.includes('<div class="bot-head">'))
+  assert.ok(cardBlock.includes('<div class="bot-head-text">'))
+  assert.ok(cardBlock.includes('${openButton}'))
+  assert.ok(cardBlock.includes('class="bot-drag-handle"'))
+  assert.ok(cardBlock.indexOf('${openButton}') < cardBlock.indexOf('class="bot-drag-handle"'))
+  assert.ok(cardBlock.includes('<div class="bot-chips">'))
+  assert.ok(cardBlock.indexOf('engineShortPill(bot)') < cardBlock.indexOf('hostPill('))
+  assert.ok(cardBlock.includes('${linked}'))
+  assert.ok(cardBlock.includes('filtro ativo'))
+  assert.equal(cardBlock.includes('● Sessão'), false)
+  assert.equal(cardBlock.includes('bot-summary-pill'), false)
+  assert.ok(frame.includes('function botSubtitle'))
+  assert.ok(frame.includes('return counts ? `${bot.roleLabel} · ${counts}` : bot.roleLabel'))
+  assert.ok(css.includes('.bot-chips'))
+  assert.ok(css.includes('.bot-home { margin-left: auto;'))
+})
+
+test('Proposta 3: thread com modelo mono abaixo do título, badge estado+tempo e host só quando difere', () => {
+  const threadStart = frame.indexOf('function workerThread')
+  const threadEnd = frame.indexOf('function botCountSummary')
+  const threadBlock = frame.slice(threadStart, threadEnd)
+  assert.ok(threadBlock.includes('<div class="thread-head-main">'))
+  assert.ok(threadBlock.includes('${workerModelHtml(worker)}'))
+  assert.ok(threadBlock.includes("${showHost ? hostPill(worker.host, worker.hostDetail, workerHostKind(worker)) : ''}"))
+  assert.ok(frame.includes('function workerHostDiffers'))
+  assert.ok(threadBlock.includes('● ${esc(threadStatusLabel(worker))}'))
+  assert.ok(threadBlock.includes('data-relative-kind="elapsed"'))
+  assert.ok(threadBlock.includes('formatBrasiliaDateTime(startedAt)'))
+  assert.equal(threadBlock.includes('avatarHtml(worker.parentBotAvatar'), false)
+  assert.equal(threadBlock.includes('modelLine'), false)
+  assert.equal(threadBlock.includes('modelPill('), false)
+  assert.ok(css.includes('.thread-model'))
+  assert.ok(css.includes('.thread-model.is-warn'))
+  assert.ok(css.includes('font-family: var(--tf-mono)'))
+})
+
+test('Proposta 3: rodapé unificado com Workspace à esquerda, Abrir ↗ à direita e chip Ferramenta intacto', () => {
+  const threadStart = frame.indexOf('function workerThread')
+  const threadEnd = frame.indexOf('function botCountSummary')
+  const threadBlock = frame.slice(threadStart, threadEnd)
+  assert.ok(threadBlock.includes('<div class="thread-foot">'))
+  assert.ok(threadBlock.includes('<span class="k">Workspace:</span>'))
+  assert.ok(threadBlock.includes('>Abrir ↗</button>'))
+  for (const attr of ['data-open-workspace', 'data-workspace-identity', 'data-workspace-branch', 'data-workspace-host']) {
+    assert.ok(threadBlock.includes(attr))
+  }
+  assert.ok(threadBlock.includes('<div class="thread-line"><span class="k">Ferramenta</span>${toolPillHtml(worker.toolName, worker.toolInput, worker.fullToolText)}</div>'))
+  assert.ok(css.includes('.thread-foot .mini-btn'))
+  assert.ok(css.includes('justify-content: space-between'))
+})
+
+test('Bloco A: ícones oficiais substituem ✦/⚡ nas pills e filtros de motor com CSS alinhado', () => {
+  const pillStart = frame.indexOf('function engineIconTag')
+  const pillEnd = frame.indexOf('function statusPill')
+  const pillBlock = frame.slice(pillStart, pillEnd)
+  assert.ok(pillBlock.includes('assets/agent-icons/antigravity.png'))
+  assert.ok(pillBlock.includes('assets/agent-icons/opencode.png'))
+  assert.ok(pillBlock.includes('class="engine-icon"'))
+  assert.ok(pillBlock.includes('engineIconTag(bot.agent)'))
+  assert.ok(frame.includes('${engineIconTag(\'antigravity\')}Antigravity'))
+  assert.ok(frame.includes('${engineIconTag(\'opencode\')}OpenCode Go'))
+  assert.ok(frame.includes("icon: 'antigravity'") && frame.includes("icon: 'opencode'"))
+  assert.match(css, /\.engine-icon\s*\{[^}]*width:\s*13px;[^}]*height:\s*13px;[^}]*object-fit:\s*contain;/s)
+  assert.match(css, /\.pill\s+\.engine-icon\s*\{[^}]*margin-right:\s*0;/s)
+})
+
+test('Bloco A: sessão Home executando sem Item/Tarefa exibe Pedido acima de Ferramenta com clamp de 2 linhas', () => {
+  const threadStart = frame.indexOf('function workerThread')
+  const threadEnd = frame.indexOf('function botCountSummary')
+  const threadBlock = frame.slice(threadStart, threadEnd)
+  assert.ok(threadBlock.includes('worker.fullPrompt ?? worker.prompt'))
+  assert.ok(threadBlock.includes("isSession && worker.state === 'working'"))
+  assert.ok(threadBlock.includes('!hasItemLine && !hasTaskLine'))
+  assert.ok(threadBlock.includes('<span class="k">Pedido</span><span class="pedido-text"'))
+  assert.ok(threadBlock.indexOf('${pedidoLine}') > threadBlock.indexOf('${taskLine}'))
+  assert.ok(threadBlock.indexOf('${pedidoLine}') < threadBlock.indexOf('${toolLine}'))
+  assert.match(css, /\.pedido-text\s*\{[^}]*display:\s*-webkit-box;[^}]*-webkit-line-clamp:\s*2;[^}]*-webkit-box-orient:\s*vertical;[^}]*overflow:\s*hidden;/s)
+})
+
+test('Bloco A: grade cai para 1 coluna em container <=560px e alinha cards ociosos no topo', () => {
+  assert.match(css, /\.bots-grid\s*\{[^}]*align-items:\s*start;/s)
+  assert.match(css, /@container\s+cockpit\s+\(max-width:\s*560px\)\s*\{\s*\.bots-grid\s*\{\s*grid-template-columns:\s*1fr;\s*\}\s*\}/s)
+})
+
+test('Bloco A: botão 🏠 Bots removido do topo preservando action:home-back em open-actions e worker', () => {
+  assert.equal(frame.includes('data-home-bots'), false)
+  assert.equal(frame.includes('🏠 Bots'), false)
+  assert.equal(frame.includes('async function runHomeBots'), false)
+  assert.equal(frame.includes('function homeFallbackBot'), false)
+  const actions = readFileSync(resolve(import.meta.dirname, 'data/open-actions.ts'), 'utf8')
+  assert.ok(actions.includes("host.call('commands.run'"))
+  assert.ok(actions.includes("action: 'worktree.history.back'"))
+  assert.ok(actions.includes('return openBot(host, fallback, log)'))
+  const workerSource = readFileSync(resolve(import.meta.dirname, 'worker.ts'), 'utf8')
+  assert.ok(workerSource.includes("'action:home-back'"))
+  assert.ok(workerSource.includes('goHomeBack(host, input, log)'))
+  assert.equal(frame.includes('Abrindo workspace no Orca'), false)
+})
+
+test('Bloco A: pedido extraído de agent.prompt/chat.lastAsked no graph-builder e TTLs mais rápidos', () => {
+  const builder = readFileSync(resolve(import.meta.dirname, 'data/graph-builder.ts'), 'utf8')
+  assert.ok(builder.includes('workingAgent?.prompt?.trim() || chat?.lastAsked?.trim()'))
+  assert.ok(builder.includes('fullPrompt: promptRaw'))
+  const bridge = readFileSync(resolve(import.meta.dirname, 'data/orca-cli-bridge.ts'), 'utf8')
+  assert.ok(bridge.includes('worktree: 5_000'))
+  assert.ok(bridge.includes('workers: 5_000'))
+  const workerSource = readFileSync(resolve(import.meta.dirname, 'worker.ts'), 'utf8')
+  assert.ok(workerSource.includes('const EVENT_COALESCE_MS = 4_000'))
+})
+
+test('Bloco B: Drawer sem botão duplicado, Abrir Workspace no topo e Abrir Chat só para chat secundário', () => {
+  const drawerStart = frame.indexOf('function renderDrawer')
+  const drawerEnd = frame.indexOf('function closeDrawer')
+  const drawerBlock = frame.slice(drawerStart, drawerEnd)
+  assert.ok(drawerBlock.includes('const itemChatIsHome'))
+  assert.ok(drawerBlock.includes("botOpenButton('Home ↗', sessionChat)"))
+  assert.ok(drawerBlock.includes("botOpenButton('Abrir Chat ↗', item.chatId)"))
+  assert.ok(drawerBlock.includes('>Abrir Workspace ↗</button>'))
+  assert.equal(drawerBlock.includes('Abrir Chat do Item ↗'), false)
+  assert.equal(drawerBlock.includes('Abrir Home ↗'), false)
+})
+
+test('Bloco B: Dono com avatar + badge compacto de motor e sem pill tracejada longa', () => {
+  const helperStart = frame.indexOf('function ownerDisplayHtml')
+  const helperEnd = frame.indexOf('function sessionValueHtml')
+  const helper = frame.slice(helperStart, helperEnd)
+  assert.ok(helper.includes('avatarHtml(bot.avatar, bot.accentHex, bot.name, \'xs\')'))
+  assert.ok(helper.includes('owner-engine ${cls}'))
+  assert.ok(helper.includes('${engineIconTag(bot.agent)}${esc(engineLabel(bot.agent))}'))
+  assert.ok(helper.includes('${bot.modelLabel}'))
+  const drawerStart = frame.indexOf('function renderDrawer')
+  const drawerEnd = frame.indexOf('function closeDrawer')
+  assert.ok(frame.slice(drawerStart, drawerEnd).includes('ownerDisplayHtml(item, bot)'))
+  assert.equal(frame.slice(drawerStart, drawerEnd).includes('enginePill(bot)'), false)
+})
+
+test('Bloco B: faixa de badges, Sessão amigável copiável e Descrição com origem + preview de 2 linhas', () => {
+  const drawerStart = frame.indexOf('function renderDrawer')
+  const drawerEnd = frame.indexOf('function closeDrawer')
+  const drawerBlock = frame.slice(drawerStart, drawerEnd)
+  assert.ok(drawerBlock.includes('drawerBadges'))
+  assert.ok(drawerBlock.includes('drawer-badges'))
+  assert.ok(drawerBlock.includes('originBadgeHtml(item)'))
+  assert.ok(drawerBlock.includes('repoBadge'))
+  assert.ok(drawerBlock.includes("propRow('chat', 'Sessão'"))
+  assert.ok(drawerBlock.includes('sessionValueHtml(item)'))
+  assert.ok(drawerBlock.includes('descriptionHeading(item)'))
+  const helpers = frame.slice(frame.indexOf('function descriptionHeading'), frame.indexOf('function originBadgeHtml'))
+  assert.ok(helpers.includes('Descrição · Pedido de'))
+  assert.ok(helpers.includes('↗ Via'))
+  assert.ok(helpers.includes('desc-preview'))
+  assert.ok(helpers.includes('Ver descrição completa ▾'))
+  assert.ok(frame.includes('👤 Pedido de'))
+  assert.ok(frame.includes('↗ Via'))
+  assert.ok(frame.includes('📦'))
+  assert.match(css, /\.drawer-badges\s*\{/)
+  assert.match(css, /\.desc-preview\s*\{[^}]*-webkit-line-clamp:\s*2;/s)
+  const sessionHelper = frame.slice(frame.indexOf('function sessionValueHtml'), frame.indexOf('/** Ícone do nó do Grafo'))
+  assert.ok(sessionHelper.includes('chatId.slice(0, 8)'))
+  assert.ok(sessionHelper.includes('data-copy-text="${esc(chatId)}"'))
+  assert.ok(sessionHelper.includes('title="Copiar ID completo: ${esc(chatId)}"'))
+})
+
+test('tempos relativos usam relógio local com Math.max(Date.now(), generatedAtMs) e ticker sem tráfego', () => {
+  assert.ok(frame.includes('Math.max(Date.now(), snap?.generatedAtMs ?? 0)'))
+  assert.ok(frame.includes('const now = relativeNow(snap)'))
+  assert.ok(frame.includes('const now = relativeNow()'))
+  assert.ok(frame.includes('setInterval('))
+  assert.ok(frame.includes('clearInterval('))
+  assert.ok(frame.includes('document.hidden'))
+  assert.ok(frame.includes("'visibilitychange', () =>"))
+  assert.ok(frame.includes('refreshRelativeTimes'))
+  assert.ok(frame.includes('data-relative-at='))
+})
+
+test('ajustes do card: pill de motor sólida, cabeçalho da thread em linha única, subtítulo com contador e filtro ativo compacto', () => {
+  const engineStart = frame.indexOf('function enginePill')
+  const engineEnd = frame.indexOf('function statusPill')
+  const engineBlock = frame.slice(engineStart, engineEnd)
+  assert.ok(engineBlock.includes('engineModelStatusClass(bot.modelStatus)'))
+  assert.equal(engineBlock.includes('modelStatusClass(bot.modelStatus)'), false)
+  assert.match(css, /\.pill\.ag\s*\{[^}]*background:\s*#1b1e34;[^}]*color:\s*#c7d2fe;[^}]*border:\s*1px solid #303766;/s)
+  assert.match(css, /\.pill\.oc\s*\{[^}]*background:\s*#102a27;[^}]*color:\s*#99f6e4;[^}]*border:\s*1px solid #1f5a50;/s)
+  assert.equal(/\.pill\.ag[^{]*\{[^}]*dashed/s.test(css), false)
+  assert.equal(/\.pill\.oc[^{]*\{[^}]*dashed/s.test(css), false)
+  assert.match(css, /\.thread-head\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*justify-content:\s*space-between;[^}]*gap:\s*8px;[^}]*flex-wrap:\s*nowrap;/s)
+  assert.match(css, /\.thread-head-main\s*\{[^}]*min-width:\s*0;[^}]*flex:\s*1 1 auto;/s)
+  assert.match(css, /\.thread-head-meta\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*flex:\s*0 0 auto;/s)
+  assert.match(css, /\.thread-state\s*\{[^}]*white-space:\s*nowrap;[^}]*flex:\s*0 0 auto;/s)
+  assert.ok(frame.includes('function botSubtitle'))
+  assert.ok(frame.includes('return counts ? `${bot.roleLabel} · ${counts}` : bot.roleLabel'))
+  assert.ok(frame.includes('return counts ? `${role} · ${counts}` : role'))
+  assert.match(css, /\.bot-chips\s*\{[^}]*gap:\s*3px;/s)
+  assert.match(css, /\.selected-pill\s*\{[^}]*padding:\s*1px 5px;[^}]*font-size:\s*9\.5px;/s)
+})
+
+test('Drawer Opção A: lista compacta Execuções (N), destaque de falha e micro-rodapé em BRT', () => {
+  const execStart = frame.indexOf('function drawerExecutionRow')
+  const execEnd = frame.indexOf('function dispatchNodeFor')
+  const execBlock = frame.slice(execStart, execEnd)
+  assert.ok(execBlock.includes('Execuções (${workerNodes.length})'))
+  assert.ok(execBlock.includes('Execuções (${fallbackIds.length})'))
+  assert.ok(execBlock.includes('Nenhuma execução registrada ainda'))
+  assert.ok(execBlock.includes("exec-row${failed ? ' is-failed' : ''}"))
+  assert.ok(execBlock.includes('⚠ ${esc(failSummary'))
+  assert.ok(execBlock.includes('reasonRaw'))
+  assert.ok(execBlock.includes('Abrir ↗'))
+  assert.ok(execBlock.includes('data-open-workspace="${esc(workspaceId)}"'))
+  for (const attr of ['data-workspace-branch', 'data-workspace-identity', 'data-workspace-host']) {
+    assert.ok(execBlock.includes(attr))
+  }
+  assert.ok(execBlock.includes('data-relative-at="${timestampMs}"'))
+  assert.ok(execBlock.includes('timelineAgentIcon'))
+  assert.ok(execBlock.includes('formatBrasiliaDateTime(timestampMs)'))
+  assert.ok(execBlock.includes('resolveExecutionModel'))
+  assert.ok(execBlock.includes('modelStatus: node?.modelStatus'))
+  assert.equal(execBlock.includes('compactModelLabel(modelLabel)'), false)
+  const footerBlock = frame.slice(frame.indexOf('function drawerFooter'), frame.indexOf('function dispatchNodeFor'))
+  assert.ok(footerBlock.includes('formatBrasiliaFooterStamps'))
+  assert.ok(footerBlock.includes('data-copy-command="${esc(command)}"'))
+  assert.ok(footerBlock.includes('orca orchestration worker-show --dispatch ${dispatchId}'))
+  assert.ok(footerBlock.includes('⎘ Copiar worker-show'))
+  const renderStart = frame.indexOf('function renderDrawer')
+  const renderEnd = frame.indexOf('function closeDrawer')
+  const renderBlock = frame.slice(renderStart, renderEnd)
+  assert.ok(renderBlock.includes('${drawerExecutions(item, bot)}'))
+  assert.ok(renderBlock.includes('${drawerFooter(item)}'))
+  assert.equal(renderBlock.includes('Grafo de execução'), false)
+  assert.equal(renderBlock.includes('Linha do tempo'), false)
+  assert.equal(renderBlock.includes('>Ações<'), false)
+  const created = Date.UTC(2026, 11, 14, 18, 0, 0)
+  const updated = Date.UTC(2026, 11, 14, 18, 30, 0)
+  assert.equal(formatBrasiliaShortDateTime(created), '14/12 15:00 BRT')
+  assert.equal(formatBrasiliaShortDateTime(Date.UTC(2026, 11, 14, 2, 30, 0)), '13/12 23:30 BRT')
+  assert.equal(formatBrasiliaShortDateTime(undefined), '—')
+  assert.equal(
+    formatBrasiliaFooterStamps(created, updated),
+    'Criado 14/12 15:00 BRT · Atualizado 14/12 15:30 BRT'
+  )
+  assert.equal(
+    formatBrasiliaFooterStamps(undefined, updated),
+    'Atualizado 14/12 15:30 BRT'
+  )
+  assert.ok(css.includes('.exec-row.is-failed'))
+  assert.ok(css.includes('.drawer-footer'))
+  assert.ok(css.includes('.ghost-btn'))
+})
+
+test('Sub-card: Item e Tarefa fundidos em #<N> ↗ com título truncado e deduplicação tolerante', () => {
+  const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
+  assert.ok(threadBlock.includes('thread-item-task'))
+  assert.ok(threadBlock.includes('data-open-item="${esc(linkedItemKey)}"'))
+  assert.ok(threadBlock.includes('<span class="thread-item-ref"><strong>#${worker.itemNumber}</strong> ↗</span>'))
+  assert.ok(threadBlock.includes('class="thread-item-title" title="${esc(mergedTitleFull)}"'))
+  assert.ok(threadBlock.includes('titlesEquivalentForUi(linkedItemTitle, taskTitle)'))
+  assert.ok(threadBlock.includes('worker.title && !isSession && (!hasLinkedItem || taskIsDistinct)'))
+  assert.match(
+    css,
+    /\.thread-line \.thread-item-title\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s
+  )
+  assert.equal(titlesEquivalentForUi('Pedido: Ajustar o Drawer!', 'pedido ajustar o drawer'), true)
+  assert.equal(titlesEquivalentForUi('  Ajustar  o   Drawer...', 'Ajustar o drawer'), true)
+  assert.equal(titlesEquivalentForUi('Pedido: Pedido: Ajustar o Drawer', 'Ajustar o Drawer'), true)
+  assert.equal(titlesEquivalentForUi('Ajustar o Drawer', 'Ajustar o Dashboard'), false)
+})
+
+test('Sub-card: linha inteira do Item é clicável/acessível com data-open-item e destaque forte no #N', () => {
+  const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
+  assert.ok(
+    threadBlock.includes(
+      '<button type="button" class="thread-line thread-item-task thread-item-open" data-open-item="${esc(linkedItemKey)}"'
+    )
+  )
+  assert.ok(threadBlock.includes('<span class="k">Item</span>'))
+  assert.ok(threadBlock.includes('<span class="thread-item-ref"><strong>#${worker.itemNumber}</strong> ↗</span>'))
+  assert.ok(threadBlock.includes('class="thread-item-title" title="${esc(mergedTitleFull)}"'))
+  assert.ok(threadBlock.includes('title="${esc(`#${worker.itemNumber}${mergedTitleFull ? ` · ${mergedTitleFull}` : \'\'}`)}"'))
+  // a linha e qualquer filho dela resolvem [data-open-item] no clique e no teclado
+  const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"))
+  assert.ok(clickBlock.includes('[data-open-item]'))
+  assert.ok(clickBlock.includes('target.dataset.openItem'))
+  assert.ok(clickBlock.includes('renderDrawer()'))
+  const keydownBlock = frame.slice(frame.indexOf("root.addEventListener('keydown'"), frame.indexOf('const SYS_POPOVER_CLOSED'))
+  assert.ok(keydownBlock.includes("closestElementFromTarget(event.target, '[data-open-item]')"))
+  assert.ok(keydownBlock.includes("const isSpace = key === ' ' || key === 'Spacebar' || key === 'Space'"))
+  assert.ok(keydownBlock.includes('renderDrawer()'))
+  // CSS: linha clicável, hover/focus visíveis e destaque do número
+  assert.match(css, /\.thread-item-open\s*\{[^}]*cursor:\s*pointer;/s)
+  assert.match(css, /\.thread-item-open\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s)
+  assert.match(css, /\.thread-item-open:hover\s*\{/)
+  assert.match(css, /\.thread-item-open:focus-visible\s*\{/)
+  assert.match(css, /\.thread-item-open:hover\s+\.thread-item-title,[^{]*\{[^}]*text-decoration:\s*underline;/s)
+  assert.match(css, /\.thread-item-ref\s*\{[^}]*font-family:\s*var\(--tf-mono\);[^}]*font-weight:\s*800;[^}]*border:\s*1px solid/s)
+  assert.ok(css.includes('.thread-item-ref strong'))
+})
+
+test('Rodapé Workspace omite branch redundante mantendo-a no tooltip e preserva data-* do Abrir', () => {
+  const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
+  assert.ok(threadBlock.includes('isRedundantWorkspaceBranch(wsLabelDisplay, branch)'))
+  assert.ok(threadBlock.includes('branch && !branchRedundant'))
+  assert.ok(threadBlock.includes('Worktree: ${wsLabelDisplay}'))
+  assert.ok(threadBlock.includes('Branch: ${rawBranch}'))
+  assert.ok(threadBlock.includes('data-open-workspace="${esc(worker.workspaceId)}"'))
+  assert.ok(threadBlock.includes('data-workspace-branch="${esc(worker.worktreeBranch ?? \'\')}"'))
+  for (const attr of ['data-workspace-identity', 'data-workspace-host']) {
+    assert.ok(threadBlock.includes(attr))
+  }
+  assert.equal(isRedundantWorkspaceBranch('feat-cockpit-pedido-agent-mail', 'example-org/feat-cockpit-pedido-agent-mail'), true)
+  assert.equal(isRedundantWorkspaceBranch('refs/heads/feat-x', 'owner/feat-x'), true)
+  assert.equal(isRedundantWorkspaceBranch('feat-cockpit-pedido-agent-mail', 'master'), false)
+  assert.equal(isRedundantWorkspaceBranch('feat-cockpit-pedido-agent-mail', 'main'), false)
+  assert.equal(isRedundantWorkspaceBranch('feat-cockpit-pedido-agent-mail', 'example-org/feat-outra-coisa'), false)
+})
+
+test('Opção 2: bloco Pedido reconhece agent mail com avatar do remetente em snap.bots, chip de tipo e assunto em 2 linhas', () => {
+  assert.ok(frame.includes('parseAgentMail'))
+  assert.ok(frame.includes('findAgentMailSenderBot'))
+  const helperStart = frame.indexOf('function agentMailSenderBot')
+  const helperEnd = frame.indexOf('function workerThread')
+  const helper = frame.slice(helperStart, helperEnd)
+  assert.ok(helper.includes('findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId, mail.senderSessionId, snapshot?.sessionBots)'))
+  assert.ok(helper.includes('agentMailSenderBot(mail)?.name?.trim()'))
+  assert.ok(helper.includes("avatarHtml(senderBot.avatar, senderBot.accentHex, senderBot.name, 'xs')"))
+  assert.ok(helper.includes('pedido-mail-avatar-fallback'))
+  assert.ok(helper.includes('initials(mail.senderName)'))
+  assert.ok(helper.includes('pedido-mail-name'))
+  assert.ok(helper.includes('title="${esc(senderName)}"'))
+  assert.ok(helper.includes('pedido-mail-type'))
+  assert.ok(helper.includes('pedido-mail-subject'))
+  assert.ok(helper.includes('title="${esc(fullPrompt)}"'))
+  const threadStart = frame.indexOf('function workerThread')
+  const threadEnd = frame.indexOf('function botCountSummary')
+  const threadBlock = frame.slice(threadStart, threadEnd)
+  assert.ok(threadBlock.includes('const pedidoMail = showPedido ? parseAgentMail(promptFull) : null'))
+  assert.ok(threadBlock.includes('agentMailPedidoHtml(pedidoMail, promptFull)'))
+  assert.ok(threadBlock.includes('<span class="k">Pedido</span><span class="pedido-text" title="${esc(promptFull)}">${esc(worker.prompt ?? promptFull)}</span>'))
+  assert.match(css, /\.pedido-mail\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;/s)
+  assert.match(css, /\.pedido-mail-subject\s*\{[^}]*display:\s*-webkit-box;[^}]*-webkit-line-clamp:\s*2;[^}]*-webkit-box-orient:\s*vertical;[^}]*overflow:\s*hidden;/s)
+  assert.match(css, /\.pedido-mail-name\s*\{[^}]*font-weight:\s*700;/s)
+})
+
+test('Opção 2: bloco Pedido resolve ORCA_SESSION_ID pelo sessionBots do snapshot e mantém fallback Agente Orca (AO)', () => {
+  const helperStart = frame.indexOf('function agentMailSenderBot')
+  const helperEnd = frame.indexOf('function workerThread')
+  const helper = frame.slice(helperStart, helperEnd)
+  assert.ok(helper.includes('resolveAgentMailSenderSession'))
+  assert.ok(helper.includes('mail.senderSessionId'))
+  assert.ok(helper.includes('snapshot?.sessionBots'))
+  assert.ok(helper.includes('findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId, mail.senderSessionId, snapshot?.sessionBots)'))
+  assert.ok(helper.includes('agentMailSenderBot(mail)?.name?.trim()'))
+  assert.ok(helper.includes('avatarHtml(senderBot.avatar, senderBot.accentHex, senderBot.name, \'xs\')'))
+  assert.ok(helper.includes('pedido-mail-avatar-fallback'))
+  assert.ok(helper.includes('initials(mail.senderName)'))
+  const mailSource = readFileSync(resolve(import.meta.dirname, 'data/agent-mail.ts'), 'utf8')
+  assert.ok(mailSource.includes('senderSessionId'))
+  assert.ok(mailSource.includes('resolveAgentMailSenderSession'))
+  assert.ok(mailSource.includes('Agente Orca'))
+})
+
+test('ORCA:ITEMS no bloco Pedido mostra o operador, badge Item e inicial no fallback', () => {
+  const helper = frame.slice(frame.indexOf('function agentMailSenderBot'), frame.indexOf('function workerThread'))
+  assert.ok(helper.includes("snapshot?.ownerName?.trim() || 'Você'"))
+  assert.ok(helper.includes("mail.senderKind === 'owner-item'"))
+  assert.ok(helper.includes('Item #${mail.itemNumber}'))
+  assert.ok(helper.includes("'Item'"))
+  assert.ok(helper.includes('Notificação de item do dono'))
+  assert.ok(helper.includes('pedido-mail-avatar-fallback'))
+  assert.ok(helper.includes('initials(ownerLabel)'))
+  assert.ok(helper.includes('pedido-mail-type'))
+  assert.ok(helper.includes('pedido-mail-subject'))
+})
+
+test('Drawer Proposta 1: Próximo passo em linha de fluxo e Pronto quando completo com critérios', () => {
+  const renderBlock = frame.slice(frame.indexOf('function renderDrawer'), frame.indexOf('function closeDrawer'))
+  assert.ok(renderBlock.includes("const nextStepText = formatUtcTimesToBrasilia(item.nextStepLabel, item.updatedAtMs)"))
+  assert.ok(renderBlock.includes('renderNextStepFlow(nextStepText)'))
+  assert.ok(renderBlock.includes('item.fullNextStepLabel ?? item.nextStepLabel'))
+  assert.ok(renderBlock.includes("const doneMeansText = item.fullDoneMeans ?? item.doneMeans ?? ''"))
+  assert.ok(renderBlock.includes('renderDoneMeans(doneMeansText, item.status)'))
+  assert.equal(renderBlock.includes('${esc(item.doneMeans)}'), false)
+  assert.equal(renderBlock.includes('○'), false)
+})
+
+test('Drawer Proposta 1: Descrição oculta o preview ao expandir e alterna o botão', () => {
+  const block = frame.slice(frame.indexOf('function descriptionBlock'), frame.indexOf('function originBadgeHtml'))
+  assert.ok(block.includes('formatInlinePlain(description)'))
+  assert.ok(block.includes('renderDescriptionHtml(description)'))
+  assert.ok(block.includes('data-toggle-description="1"'))
+  assert.ok(block.includes("expanded ? 'Recolher descrição ▴' : 'Ver descrição completa ▾'"))
+  assert.ok(block.includes('const body = expanded'))
+  assert.ok(block.includes('? `<div class="desc-full">${renderDescriptionHtml(description)}</div>`'))
+  assert.ok(block.includes(': `<p class="desc-preview" title="${esc(previewText)}">${esc(previewText)}</p>`'))
+  const clickBlock = frame.slice(frame.indexOf("drawer.addEventListener('click'"))
+  assert.ok(clickBlock.includes('[data-toggle-description]'))
+  assert.ok(clickBlock.includes('descriptionExpanded = !descriptionExpanded'))
+  assert.ok(clickBlock.includes('renderDrawer()'))
+  assert.ok((frame.match(/descriptionExpanded = false/g) ?? []).length >= 3)
+  const renderBlock = frame.slice(frame.indexOf('function renderDrawer'), frame.indexOf('function closeDrawer'))
+  assert.ok(renderBlock.includes('descriptionHeading(item)'))
+  assert.ok(renderBlock.includes('descriptionOriginBadge(item)'))
+  assert.ok(renderBlock.includes('descriptionExpanded'))
+})
+
+test('Drawer Proposta 1: Descrição usa origem real e suprime fallback do dono com CSS próprio', () => {
+  const block = frame.slice(frame.indexOf('function descriptionOrigin'), frame.indexOf('function originBadgeHtml'))
+  assert.ok(block.includes('resolveDescriptionOrigin(item.originRequester, item.originVia, item.ownerBotName)'))
+  assert.ok(block.includes('desc-origin'))
+  assert.ok(block.includes('↗ Via ${esc(via)}'))
+  assert.ok(frame.includes("from './data/drawer-text'"))
+  assert.match(css, /\.next-flow\s*\{/)
+  assert.match(css, /\.next-arrow\s*\{/)
+  assert.match(css, /\.done-mark\.is-done\s*\{[^}]*--tf-work-ink/s)
+  assert.match(css, /\.done-mark\.is-canceled\s*\{[^}]*--tf-muted/s)
+  assert.match(css, /\.desc-callout\.warn\s*\{/)
+  assert.match(css, /\.desc-section\s*\{/)
+  assert.match(css, /\.desc-origin\s*\{/)
+})
+
+test('Topo responsivo: sem TEMPO REAL, tooltip de tempo real no título e sem separador vertical órfão', () => {
+  const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
+  assert.equal(frame.includes('TEMPO REAL'), false)
+  assert.equal(frame.includes('tac-sub'), false)
+  assert.equal(css.includes('.tac-sub'), false)
+  assert.ok(topBlock.includes('Tempo real · atualizado'))
+  assert.ok(topBlock.includes('title="${esc(liveTitle)}"'))
+  assert.equal(frame.includes('tac-sep'), false)
+  assert.equal(frame.includes('filter-divider'), false)
+  assert.equal(css.includes('.tac-sep'), false)
+  assert.equal(css.includes('.filter-divider'), false)
+})
+
+test('Topo responsivo: KPIs zerados ficam discretos com .is-zero e mantêm cor semântica quando > 0', () => {
+  const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
+  assert.ok(topBlock.includes("count === 0 ? ' is-zero' : ''"))
+  assert.ok(topBlock.includes("chip('needs', 'needs', needsCount"))
+  assert.ok(topBlock.includes("chip('working', 'work', counts.working"))
+  assert.ok(topBlock.includes("chip('waiting', 'wait', waitingCount"))
+  assert.ok(topBlock.includes("chip('local', 'host-local', localCount"))
+  assert.ok(topBlock.includes("chip('ssh', 'host-ssh', sshCount"))
+  assert.ok(topBlock.includes('scopedBots.filter((bot) => botMatchesErrorQuickFilter(bot)).length'))
+  assert.ok(topBlock.includes("scopedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'local')).length"))
+  assert.ok(topBlock.includes("scopedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'ssh')).length"))
+  assert.ok(css.includes('.tac-chip.is-zero'))
+  const zeroIdx = css.indexOf('.tac-chip.is-zero')
+  assert.ok(zeroIdx > css.indexOf('.tac-chip.needs'))
+  assert.ok(zeroIdx > css.indexOf('.tac-chip.host-ssh'))
+  assert.match(css, /\.tac-chip\.is-zero\s*\{[^}]*color:\s*var\(--tf-muted\);/s)
+})
+
+test('Topo responsivo: toggle ⚙ Filtros abre/fecha, persiste entre renders e destaca filtro ativo', () => {
+  const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
+  assert.ok(topBlock.includes('data-toggle-filters="1"'))
+  assert.ok(topBlock.includes("aria-expanded=\"${filtersExpanded ? 'true' : 'false'}\""))
+  assert.ok(topBlock.includes("filtersExpanded ? '▴' : '▾'"))
+  assert.ok(topBlock.includes('aria-controls="tac-filters"'))
+  assert.ok(topBlock.includes("class=\"tac-row tac-row-2${filtersExpanded ? ' open' : ''}\""))
+  assert.ok(topBlock.includes('activeFilterCount'))
+  assert.ok(topBlock.includes("(botStateFilter !== 'all' ? 1 : 0)"))
+  assert.ok(topBlock.includes("(engineFilter !== 'all' ? 1 : 0)"))
+  assert.ok(topBlock.includes("(quickFilter !== 'all' ? 1 : 0)"))
+  assert.ok(topBlock.includes("activeFilterCount > 0 ? ' has-filters' : ''"))
+  assert.ok(topBlock.includes("⚙ Filtros${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}"))
+  assert.ok(frame.includes('let filtersExpanded = false'))
+  assert.equal((frame.match(/filtersExpanded = false/g) ?? []).length, 1)
+  const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"))
+  assert.ok(clickBlock.includes('[data-toggle-filters]'))
+  assert.ok(clickBlock.includes('filtersExpanded = !filtersExpanded'))
+  assert.ok(css.includes('.fbtn.filters-toggle { display: none; }'))
+  assert.ok(css.includes('.fbtn.filters-toggle.has-filters'))
+  assert.ok(css.includes('.tac-row-2.open'))
+})
+
+test('Topo responsivo: ações ⚙ Filtros e ↻ preservadas sem 🏠 Bots com layout em 1 linha e faixa intermediária', () => {
+  const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
+  assert.equal(topBlock.includes('data-home-bots'), false)
+  assert.equal(topBlock.includes('🏠 Bots'), false)
+  assert.equal(topBlock.includes('homeFallbackBot'), false)
+  assert.ok(topBlock.includes('data-toggle-filters="1"'))
+  assert.ok(topBlock.includes('⚙ Filtros'))
+  assert.ok(topBlock.includes('data-refresh="1"'))
+  assert.ok(topBlock.includes('title="Atualizar agora"'))
+  assert.ok(topBlock.includes('aria-label="Atualizar agora"'))
+  assert.ok(topBlock.includes('>↻</button>'))
+  assert.ok(topBlock.includes("refreshing ? 'spinning' : ''"))
+  assert.ok(topBlock.includes('class="tac-actions"'))
+  assert.equal(frame.includes("'action:home-back'"), false)
+  assert.ok(css.includes('.tac-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; margin-left: auto; }'))
+  assert.match(css, /@media\s*\(max-width:\s*600px\)\s*\{/)
+  assert.match(css, /@container\s+cockpit\s*\(max-width:\s*600px\)\s*\{/)
+  assert.match(css, /@container\s+cockpit\s*\(max-width:\s*600px\)\s*\{[\s\S]*?\.tac-chips\s*\{[^}]*order:\s*3;[^}]*flex:\s*1 0 100%;/s)
+  assert.match(css, /@media\s*\(max-width:\s*600px\)\s*\{[\s\S]*?\.tac-chips\s*\{[^}]*order:\s*3;[^}]*flex:\s*1 0 100%;/s)
+})
+
+test('Topo responsivo: <=440px usa faixa de KPIs rolável com fade e filtros retráteis recolhidos por padrão', () => {
+  assert.match(css, /@media\s*\(max-width:\s*440px\)\s*\{/)
+  assert.match(css, /@container\s+cockpit\s*\(max-width:\s*440px\)\s*\{/)
+  for (const prefix of ['@media', '@container cockpit']) {
+    const re = new RegExp(
+      `${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\(max-width:\\s*440px\\)\\s*\\{[\\s\\S]*?\\.tac-chips\\s*\\{[^}]*flex-wrap:\\s*nowrap;[^}]*overflow-x:\\s*auto;[^}]*scrollbar-width:\\s*none;[^}]*mask-image:\\s*linear-gradient`,
+      's'
+    )
+    assert.match(css, re)
+    const toggleRe = new RegExp(
+      `${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\(max-width:\\s*440px\\)\\s*\\{[\\s\\S]*?\\.fbtn\\.filters-toggle\\s*\\{[^}]*display:\\s*inline-flex;`,
+      's'
+    )
+    assert.match(css, toggleRe)
+    const drawerRe = new RegExp(
+      `${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\(max-width:\\s*440px\\)\\s*\\{[\\s\\S]*?\\.tac-row-2\\s*\\{[^}]*display:\\s*none;`,
+      's'
+    )
+    assert.match(css, drawerRe)
+  }
+  assert.ok(css.includes('.tac-row-2.open { display: flex; flex-direction: column;'))
+  assert.ok(css.includes('.tac-chips::-webkit-scrollbar { display: none; }'))
+})
+
+test('Topo responsivo: pills de Estado/Motor concisas preservam filtros, contagens, tooltips e ícones oficiais', () => {
+  const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
+  assert.ok(topBlock.includes('data-bot-filter="working"'))
+  assert.ok(topBlock.includes('data-bot-filter="waiting-review"'))
+  assert.ok(topBlock.includes('data-bot-filter="non-idle"'))
+  assert.ok(topBlock.includes('data-quick="error"'))
+  assert.ok(topBlock.includes('data-clear-state="1"'))
+  assert.ok(topBlock.includes('>Todos (${total})</button>'))
+  assert.ok(topBlock.includes('>Ativos (${counts.working})</button>'))
+  assert.ok(topBlock.includes(">Revisão (${counts['waiting-review']})</button>"))
+  assert.ok(topBlock.includes(">Não ociosos (${counts['non-idle']})</button>"))
+  assert.ok(topBlock.includes('>Bloq. (${blockedCount})</button>'))
+  assert.ok(topBlock.includes('title="Bots trabalhando agora (${counts.working}) · clique para filtrar"'))
+  assert.ok(topBlock.includes("title=\"Bots aguardando revisão (${counts['waiting-review']}) · clique para filtrar\""))
+  assert.ok(topBlock.includes("title=\"Bots não ociosos, com fila ou próximo passo (${counts['non-idle']}) · clique para filtrar\""))
+  assert.ok(topBlock.includes('title="Bots bloqueados ou com erro, permissão ou sem crédito (${blockedCount}) · clique para filtrar"'))
+  assert.ok(topBlock.includes('data-filter="antigravity"'))
+  assert.ok(topBlock.includes('data-filter="opencode"'))
+  assert.ok(topBlock.includes("${engineIconTag('antigravity')}Antigravity</button>"))
+  assert.ok(topBlock.includes("${engineIconTag('opencode')}OpenCode Go</button>"))
+})
+
+test('Drag: card sem draggable fixo no HTML e grip ⋮⋮ controla o arraste preservando reordenação', () => {
+  const cardBlock = frame.slice(frame.indexOf('function botCard'), frame.indexOf('interface LegendState'))
+  assert.equal(cardBlock.includes('draggable="true"'), false)
+  assert.equal(frame.includes('draggable="true"'), false)
+  assert.ok(frame.includes('armBotCardFromTarget'))
+  assert.ok(frame.includes('canStartBotDrag'))
+  assert.ok(frame.includes('resetBotDragArmState'))
+  assert.ok(frame.includes('resetBotCardDraggable'))
+  assert.ok(frame.includes("root.addEventListener('pointerdown', updateDragOriginAndArm)"))
+  assert.ok(frame.includes("root.addEventListener('mousedown', updateDragOriginAndArm)"))
+  assert.ok(frame.includes("['mouseup', 'pointerup', 'pointercancel']"))
+  assert.ok(frame.includes("document.addEventListener(releaseEvent, resetBotCardDraggable)"))
+  assert.ok(frame.includes('dragArmState'))
+  assert.ok(frame.includes('canStartBotDrag('))
+  assert.ok(frame.includes('resolveDropSide'))
+  assert.ok(frame.includes('reorderBotIds'))
+  assert.ok(frame.includes('saveBotOrder'))
+  assert.ok(frame.includes('resetBotCardDraggable()'))
+  const dragStartBlock = frame.slice(frame.indexOf("root.addEventListener('dragstart'"), frame.indexOf("root.addEventListener('dragover'"))
+  assert.ok(dragStartBlock.includes('!canStartBotDrag('))
+  assert.ok(dragStartBlock.includes('event.preventDefault()'))
+  const dragEndBlock = frame.slice(frame.indexOf("root.addEventListener('dragend'"), frame.indexOf("root.addEventListener('click'"))
+  assert.ok(dragEndBlock.includes('resetBotCardDraggable()'))
+  const dropBlock = frame.slice(frame.indexOf("root.addEventListener('drop'"), frame.indexOf("root.addEventListener('dragend'"))
+  assert.ok(dropBlock.includes('resetBotCardDraggable()'))
+  assert.match(css, /\.bot-card\s*\{[^}]*user-select:\s*text;[^}]*-webkit-user-select:\s*text;/s)
+  assert.match(css, /\.bot-card \.bot-name,[\s\S]*?\.bot-card \.thread-line,[\s\S]*?user-select:\s*text;[^}]*-webkit-user-select:\s*text;/s)
+  assert.match(css, /\.bot-drag-handle\s*\{[^}]*cursor:\s*grab;[^}]*user-select:\s*none;[^}]*-webkit-user-select:\s*none;/s)
+  assert.match(css, /\.bot-card\.dragging \.bot-drag-handle\s*\{\s*cursor:\s*grabbing;\s*\}/s)
+})
+
+test('Modelo Home: sessão opencode sem modelo cai em fallback neutro e worker ctx_ mantém alerta vermelho', () => {
+  const displayBlock = frame.slice(frame.indexOf('function workerModelDisplay'), frame.indexOf('function workerModelHtml'))
+  assert.ok(displayBlock.includes("text: 'opencode · padrão'"))
+  assert.ok(displayBlock.includes('isHomeSession(worker)'))
+  assert.ok(displayBlock.includes('is-default'))
+  assert.ok(displayBlock.includes("text: '⚠ OpenCode · sem --model'"))
+  assert.ok(displayBlock.includes("className: 'is-warn'"))
+  assert.ok(frame.includes('function isHomeSession'))
+  assert.ok(frame.includes("worker.kind === 'session' || worker.dispatchId.startsWith('session:')"))
+  const attentionBlock = frame.slice(frame.indexOf('function botHasModelAttention'), frame.indexOf('type BotCardTone'))
+  assert.ok(attentionBlock.includes("worker.agent === 'opencode' && worker.modelStatus === 'unspecified' && !isHomeSession(worker)"))
+})
+
+test('Micro-chip CPU/RAM: .tac-chips permanece idêntico com os 5 chips originais e micro-chip fica em .tac-actions', () => {
+  const chipsStart = frame.indexOf('<div class="tac-chips"')
+  const chipsEnd = frame.indexOf('</div>', chipsStart)
+  const chipsBlock = frame.slice(chipsStart, chipsEnd)
+  const chipKeys = [...chipsBlock.matchAll(/chip\('([^']+)'/g)].map((match) => match[1])
+  assert.deepEqual(chipKeys, ['needs', 'working', 'waiting', 'local', 'ssh'])
+  assert.equal(chipsBlock.includes('data-toggle-sys'), false)
+  assert.equal(chipsBlock.includes('sys-chip'), false)
+
+  const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
+  const actionsStart = topBlock.indexOf('<div class="tac-actions">')
+  const actionsEnd = topBlock.indexOf('</div>', actionsStart)
+  const actionsBlock = topBlock.slice(actionsStart, actionsEnd)
+  assert.equal(actionsBlock.includes('data-home-bots'), false)
+  assert.ok(actionsBlock.includes('data-toggle-filters="1"'))
+  assert.ok(actionsBlock.includes('${sysChip(snap)}'))
+  assert.ok(actionsBlock.includes('data-refresh="1"'))
+  assert.ok(actionsBlock.indexOf('${sysChip(snap)}') < actionsBlock.indexOf('data-refresh="1"'))
+
+  const chipBlock = frame.slice(frame.indexOf('function sysChip'), frame.indexOf('function sysMeasureResultHtml'))
+  assert.ok(chipBlock.includes('class="fbtn sys-chip'))
+  assert.ok(chipBlock.includes('data-toggle-sys="1"'))
+  assert.ok(chipBlock.includes('aria-controls="tac-sys-popover"'))
+  assert.ok(chipBlock.includes('formatSystemPercent(metrics?.host.memoryUsagePercent)'))
+  assert.ok(chipBlock.includes(": 'Sys'"))
+  assert.ok(chipBlock.includes('systemMetricsTitle(snap)'))
+})
+
+test('Micro-chip: popover fecha por padrão, alterna no clique e preserva aberto/resultado entre re-renders', () => {
+  assert.equal((frame.match(/sysPopoverOpen = false/g) ?? []).length, 1)
+  assert.equal((frame.match(/sysMeasureResult(?::[^=\n]+)? = null/g) ?? []).length, 1)
+  assert.ok(frame.includes('let sysPopoverOpen = false'))
+  assert.ok(frame.includes('let sysMeasureResult: MemoryDiagnosticsResult | null = null'))
+  const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
+  assert.ok(topBlock.includes("${sysPopoverOpen ? sysPopoverHtml(snap) : ''}"))
+
+  const popoverBlock = frame.slice(frame.indexOf('function sysPopoverHtml'), frame.indexOf('function topBar'))
+  assert.ok(popoverBlock.includes('class="sys-popover"'))
+  assert.ok(popoverBlock.includes('data-sys-popover="1"'))
+  assert.ok(popoverBlock.includes('Plugin + Host local'))
+  assert.ok(popoverBlock.includes('Host local'))
+  assert.ok(popoverBlock.includes('formatBrasiliaClock(metrics.atMs)'))
+  assert.ok(popoverBlock.includes('formatSystemBytes(metrics.worker.rssBytes)'))
+  assert.ok(popoverBlock.includes('metrics.worker.cpuPercent'))
+  assert.ok(popoverBlock.includes('metrics.host.cpuPercent'))
+  assert.ok(popoverBlock.includes('metrics.host.memoryUsagePercent'))
+  assert.ok(popoverBlock.includes('sysMeasureResultHtml(snap)'))
+
+  const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"))
+  assert.ok(clickBlock.includes('[data-toggle-sys]'))
+  assert.ok(clickBlock.includes('[data-measure-mem]'))
+  assert.ok(clickBlock.includes('sysPopoverOpen = !sysPopoverOpen'))
+  assert.ok(clickBlock.includes('render()'))
+  const snapshotHandler = frame.slice(frame.indexOf("orca.plugin.on('snapshot'"))
+  assert.ok(snapshotHandler.includes('snapshot = payload'))
+  assert.ok(snapshotHandler.includes('render()'))
+  assert.equal(snapshotHandler.includes('sysPopoverOpen ='), false)
+  assert.equal(snapshotHandler.includes('sysMeasureResult ='), false)
+})
+
+test('Medir Orca & Remote: dispara action:diagnostics-memory, mostra Medindo…/disabled e resultado com BRT', () => {
+  const popoverBlock = frame.slice(frame.indexOf('function sysPopoverHtml'), frame.indexOf('function topBar'))
+  assert.ok(popoverBlock.includes('data-measure-mem="1"'))
+  assert.ok(popoverBlock.includes("'Medindo…'"))
+  assert.ok(popoverBlock.includes('Medir Orca & ${remoteName}'))
+  assert.ok(popoverBlock.includes("'Medir Orca'"))
+  assert.ok(popoverBlock.includes('disabled'))
+
+  const measureBlock = frame.slice(
+    frame.indexOf('async function measureMemory'),
+    frame.indexOf('async function manualRefresh')
+  )
+  assert.ok(measureBlock.includes("orca.plugin.request('action:diagnostics-memory')"))
+  assert.ok(measureBlock.includes('sysMeasuring = true'))
+  assert.ok(measureBlock.includes('sysMeasuring = false'))
+  assert.ok(measureBlock.includes('sysMeasureResult = fallbackMeasureResult(error)'))
+  assert.ok(frame.includes('function fallbackMeasureResult'))
+  assert.ok(frame.includes("remote: emptyMemorySide(false, 'Ambiente remoto indisponível')"))
+
+  const resultBlock = frame.slice(
+    frame.indexOf('function sysMeasureResultHtml'),
+    frame.indexOf('function sysPopoverHtml')
+  )
+  assert.ok(resultBlock.includes('sys-meter-label">Orca local<'))
+  assert.ok(resultBlock.includes('<span class="sys-meter-label">${esc(remoteName)}</span>'))
+  assert.ok(resultBlock.includes('sys-meter-value'))
+  assert.ok(resultBlock.includes('load 1m'))
+  assert.ok(resultBlock.includes('remoteName} indisponível'))
+  assert.ok(resultBlock.includes('measuredAtBrt'))
+  assert.ok(resultBlock.includes('data-sys-local="1"'))
+  assert.ok(resultBlock.includes('data-sys-remote="1"'))
+  assert.ok(resultBlock.includes('is-offline'))
+
+  const protocol = readFileSync(resolve(import.meta.dirname, 'protocol.ts'), 'utf8')
+  assert.ok(protocol.includes("'action:diagnostics-memory'"))
+})
+
+test('Micro-chip: title em BRT detalha RAM/CPU do host e RSS/CPU do worker', () => {
+  const titleBlock = frame.slice(frame.indexOf('function systemMetricsTitle'), frame.indexOf('function sysChip'))
+  assert.ok(titleBlock.includes('Host local: RAM'))
+  assert.ok(titleBlock.includes('CPU host:'))
+  assert.ok(titleBlock.includes('Worker Orca: RSS'))
+  assert.ok(titleBlock.includes('formatBrasiliaClock(atMs)'))
+  assert.ok(titleBlock.includes('formatSystemPercent(host.cpuPercent)'))
+  assert.ok(titleBlock.includes('formatSystemBytes(worker.rssBytes)'))
+  assert.ok(titleBlock.includes('formatSystemPercent(worker.cpuPercent)'))
+  assert.ok(frame.includes('snap.systemMetrics'))
+})
+
+test('CSS do micro-chip/popover cobre popover contido em <=440px e compacta o label', () => {
+  assert.match(css, /\.fbtn\.sys-chip\s*\{[^}]*color:\s*var\(--tf-muted\);/s)
+  assert.match(css, /\.sys-chip-short\s*\{\s*display:\s*none;\s*\}/s)
+  assert.match(
+    css,
+    /\.sys-popover\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere;/s
+  )
+  assert.match(
+    css,
+    /\.sys-result-line\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/s
+  )
+  for (const prefix of ['@media', '@container cockpit']) {
+    const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    assert.match(
+      css,
+      new RegExp(
+        `${escaped}\\s*\\(max-width:\\s*440px\\)\\s*\\{[\\s\\S]*?\\.fbtn\\.sys-chip\\s*\\{[^}]*padding:\\s*3px 6px;[^}]*font-size:\\s*10px;`,
+        's'
+      )
+    )
+    assert.match(
+      css,
+      new RegExp(
+        `${escaped}\\s*\\(max-width:\\s*440px\\)\\s*\\{[\\s\\S]*?\\.sys-chip-full\\s*\\{\\s*display:\\s*none;\\s*\\}[\\s\\S]*?\\.sys-chip-short\\s*\\{\\s*display:\\s*inline;`,
+        's'
+      )
+    )
+    assert.match(
+      css,
+      new RegExp(
+        `${escaped}\\s*\\(max-width:\\s*440px\\)\\s*\\{[\\s\\S]*?\\.sys-popover\\s*\\{[^}]*padding:\\s*7px 8px;`,
+        's'
+      )
+    )
+  }
+})
+
+test('helpers BRT e formatação de sistema: relógio GMT-3, bytes e percentual', () => {
+  assert.equal(formatBrasiliaClock(Date.UTC(2026, 11, 15, 14, 25, 10)), '11:25:10 BRT')
+  assert.equal(formatBrasiliaClock(null), '—')
+  assert.equal(formatSystemBytes(0), '0 B')
+  assert.equal(formatSystemBytes(1024), '1 KB')
+  assert.equal(formatSystemBytes(1536), '1,5 KB')
+  assert.equal(formatSystemBytes(16 * 1024 ** 3), '16 GB')
+  assert.equal(formatSystemBytes(null), '—')
+  assert.equal(formatSystemPercent(52.5), '53%')
+  assert.equal(formatSystemPercent(null), '—')
+})
+
+test('pt-BR com vírgula: GB, CPU % do Orca local e load sem mistura de ponto e vírgula', () => {
+  const gib = 1024 ** 3
+  assert.equal(formatSystemBytes(Math.round(15.4 * gib)), '15,4 GB')
+  assert.equal(formatSystemBytes(Math.round(31.7 * gib)), '31,7 GB')
+  assert.equal(formatSystemBytes(Math.round(2.4 * gib)), '2,4 GB')
+  assert.equal(formatSystemBytes(Math.round(3.4 * gib)), '3,4 GB')
+  assert.equal(formatSystemBytes(Math.round(8.8 * gib)), '8,8 GB')
+  assert.equal(formatSystemBytes(1536), '1,5 KB')
+  for (const value of [
+    formatSystemBytes(Math.round(15.4 * gib)),
+    formatSystemBytes(Math.round(3.4 * gib)),
+    formatCpuPercent(3.41),
+    formatLoadAverage(0.06)
+  ]) {
+    assert.equal(value.includes('.'), false)
+  }
+  assert.equal(formatCpuNumber(3.41), '3,4')
+  assert.equal(formatCpuNumber(3), '3')
+  assert.equal(formatCpuNumber(null), '—')
+  assert.equal(formatCpuPercent(3.41), '3,4%')
+  assert.equal(formatCpuPercent(3), '3%')
+  assert.equal(formatCpuPercent(null), '—')
+  assert.equal(formatLoadAverage(0.06), '0,06')
+  assert.equal(formatLoadAverage(2.5), '2,50')
+  assert.equal(formatLoadAverage(null), '—')
+
+  const resultBlock = frame.slice(
+    frame.indexOf('function sysMeasureResultHtml'),
+    frame.indexOf('function sysPopoverHtml')
+  )
+  assert.ok(resultBlock.includes('CPU ${formatCpuPercent(result.local.totalCpu)}'))
+  assert.ok(resultBlock.includes('formatLoadAverage(remoteHost?.loadAverage1m)'))
+  assert.equal(resultBlock.includes('formatCpuNumber(result.local.totalCpu)$'), false)
+  const titleBlock = frame.slice(frame.indexOf('function systemMetricsTitle'), frame.indexOf('function sysChip'))
+  assert.ok(titleBlock.includes('formatSystemBytes(host.usedMemBytes)'))
+  assert.ok(titleBlock.includes('formatSystemBytes(worker.rssBytes)'))
+  assert.equal(/formatSystemBytes\([^)]*\)\s*\}?[^`\n]*GB/.test(titleBlock), false)
+})
+
+test('Medição sob demanda: horário único HH:MM BRT com relativo no cabeçalho e sem sufixo repetido nas linhas', () => {
+  const resultBlock = frame.slice(
+    frame.indexOf('function sysMeasureResultHtml'),
+    frame.indexOf('function sysPopoverHtml')
+  )
+  assert.ok(resultBlock.includes('Medição sob demanda'))
+  assert.ok(resultBlock.includes('formatBrasiliaHourMinute(result.measuredAtMs)'))
+  assert.ok(resultBlock.includes('formatRelativeAgoMinute(result.measuredAtMs, now)'))
+  assert.ok(resultBlock.includes('data-sys-measure-at="${result.measuredAtMs}"'))
+  assert.ok(resultBlock.includes('data-relative-at="${result.measuredAtMs}"'))
+  assert.ok(resultBlock.includes('data-relative-kind="measure"'))
+  assert.equal(resultBlock.includes('result.local.collectedAtBrt'), false)
+  assert.equal(resultBlock.includes('result.remote.collectedAtBrt'), false)
+  assert.equal(/sys-result-at[^<]*\([^)]*:\d{2}:\d{2} BRT/.test(resultBlock), false)
+  assert.equal(resultBlock.includes('measuredAtBrt'), true)
+  const tickBlock = frame.slice(frame.indexOf('function refreshRelativeTimes'), frame.indexOf('function stopRelativeTicker'))
+  assert.ok(tickBlock.includes("kind === 'measure'"))
+  assert.ok(tickBlock.includes('formatRelativeAgoMinute(at, now)'))
+  assert.ok(tickBlock.includes("[data-sys-measure-at]"))
+  assert.ok(tickBlock.includes('.title ='))
+
+  assert.equal(formatBrasiliaHourMinute(Date.UTC(2026, 11, 15, 15, 38, 0)), '12:38 BRT')
+  assert.equal(formatBrasiliaHourMinute(null), '—')
+  const base = Date.UTC(2026, 11, 15, 12, 38, 0)
+  assert.equal(formatRelativeAgoMinute(base, base + 30_000), 'há <1m')
+  assert.equal(formatRelativeAgoMinute(base, base + 120_000), 'há 2m')
+  assert.equal(formatRelativeAgoMinute(base, base + 2 * 3_600_000), 'há 2h')
+  assert.equal(formatRelativeAgoMinute(undefined, base), '')
+})
+
+test('Medição sob demanda: Orca local e Remote usam grade de 2 colunas .sys-meter preservando data-sys e is-offline', () => {
+  const resultBlock = frame.slice(
+    frame.indexOf('function sysMeasureResultHtml'),
+    frame.indexOf('function sysPopoverHtml')
+  )
+  assert.ok(resultBlock.includes('class="sys-meter sys-result-line${result.local.ok ? \'\' : \' is-offline\'}" data-sys-local="1"'))
+  assert.ok(resultBlock.includes('class="sys-meter sys-result-line${result.remote.ok ? \'\' : \' is-offline\'}" data-sys-remote="1"'))
+  assert.ok(resultBlock.includes('<span class="sys-meter-label">Orca local</span>'))
+  assert.ok(resultBlock.includes('<span class="sys-meter-label">${esc(remoteName)}</span>'))
+  assert.equal(resultBlock.includes('Orca local: RAM'), false)
+  assert.equal(resultBlock.includes('Remote: RAM'), false)
+  const popoverBlock = frame.slice(frame.indexOf('function sysPopoverHtml'), frame.indexOf('function topBar'))
+  assert.ok(popoverBlock.includes('class="sys-meter"'))
+  assert.ok(popoverBlock.includes('<span class="sys-meter-label">Plugin</span>'))
+  assert.ok(popoverBlock.includes('<span class="sys-meter-label">Host local</span>'))
+  assert.ok(popoverBlock.includes('sys-meter-value'))
+  assert.match(css, /\.sys-meter\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*78px minmax\(0,\s*1fr\);/s)
+  assert.match(css, /\.sys-meter-label\s*\{[^}]*color:\s*var\(--tf-muted\);/s)
+  assert.match(css, /\.sys-meter-value\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/s)
+  for (const prefix of ['@media', '@container cockpit']) {
+    const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    assert.match(
+      css,
+      new RegExp(
+        `${escaped}\\s*\\(max-width:\\s*440px\\)\\s*\\{[\\s\\S]*?\\.sys-meter\\s*\\{\\s*grid-template-columns:\\s*1fr;\\s*gap:\\s*1px;\\s*\\}`,
+        's'
+      )
+    )
+  }
+})
+
+test('RAM semântica: faixas <75 neutro, 75–87 âmbar is-warn e >=88 vermelho is-danger no chip e no Remote', () => {
+  assert.equal(memorySeverityClass(0), '')
+  assert.equal(memorySeverityClass(74), '')
+  assert.equal(memorySeverityClass(74.9), '')
+  assert.equal(memorySeverityClass(75), 'is-warn')
+  assert.equal(memorySeverityClass(78), 'is-warn')
+  assert.equal(memorySeverityClass(87), 'is-warn')
+  assert.equal(memorySeverityClass(88), 'is-danger')
+  assert.equal(memorySeverityClass(100), 'is-danger')
+  assert.equal(memorySeverityClass(null), '')
+  assert.equal(memorySeverityClass(Number.NaN), '')
+
+  const chipBlock = frame.slice(frame.indexOf('function sysChip'), frame.indexOf('function sysMeasureResultHtml'))
+  assert.ok(chipBlock.includes('memorySeverityClass(metrics?.host.memoryUsagePercent)'))
+  assert.ok(chipBlock.includes('toneClass'))
+  assert.ok(chipBlock.includes('class="fbtn sys-chip${sysPopoverOpen ? \' is-open\' : \'\'}${toneClass}"'))
+  const resultBlock = frame.slice(
+    frame.indexOf('function sysMeasureResultHtml'),
+    frame.indexOf('function sysPopoverHtml')
+  )
+  assert.ok(resultBlock.includes('memorySeverityClass(remoteHost?.memoryUsagePercent)'))
+  assert.ok(resultBlock.includes('class="sys-pct${remoteTone ? ` ${remoteTone}` : \'\'}"'))
+  assert.ok(resultBlock.includes('formatSystemPercent(remoteHost.memoryUsagePercent)'))
+
+  assert.match(css, /\.fbtn\.sys-chip\.is-warn\s*\{[^}]*color:\s*var\(--tf-needs-ink\);/s)
+  assert.match(css, /\.fbtn\.sys-chip\.is-danger\s*\{[^}]*color:\s*var\(--tf-error-ink\);/s)
+  assert.match(css, /\.sys-pct\.is-warn\s*\{[^}]*color:\s*var\(--tf-needs-ink\);/s)
+  assert.match(css, /\.sys-pct\.is-danger\s*\{[^}]*color:\s*var\(--tf-error-ink\);/s)
+})
+
+test('Bots do time: controle segmentado ⚡ Por atividade / ⋮⋮ Manual persiste modo e mostra ↺ Resetar só em Manual alterado', () => {
+  const botsBlock = frame.slice(frame.indexOf('function botsSection'), frame.indexOf('function render'))
+  assert.ok(botsBlock.includes('data-bot-order-mode="activity"'))
+  assert.ok(botsBlock.includes('data-bot-order-mode="manual"'))
+  assert.ok(botsBlock.includes('⚡ Por atividade'))
+  assert.ok(botsBlock.includes('⋮⋮ Manual'))
+  assert.ok(botsBlock.includes("aria-pressed=\"${botOrderMode === 'activity' ? 'true' : 'false'}\""))
+  assert.ok(botsBlock.includes("aria-pressed=\"${botOrderMode === 'manual' ? 'true' : 'false'}\""))
+  assert.ok(botsBlock.includes('shouldShowResetBotOrder(botOrderMode, snap.bots, customBotOrder)'))
+  assert.ok(botsBlock.includes('resetOrderVisible'))
+  assert.ok(botsBlock.includes('↺ Resetar'))
+  assert.ok(botsBlock.includes("botCard(bot, hasActiveBotSelection, botOrderMode === 'manual', ownerDisplayName(snap))"))
+  assert.ok(frame.includes('let botOrderMode: BotOrderMode = loadSavedBotMode()'))
+  const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"))
+  assert.ok(clickBlock.includes('[data-bot-order-mode]'))
+  assert.ok(clickBlock.includes('saveBotOrderMode(next)'))
+  assert.match(css, /\.bot-order-mode\s*\{[^}]*display:\s*inline-flex;[^}]*border-radius:\s*999px;/s)
+  assert.match(css, /\.bot-order-mode-btn\s*\{[^}]*padding:\s*2px 7px;[^}]*font-size:\s*10px;/s)
+  assert.match(css, /\.bot-order-mode-btn\.active\s*\{/)
+  assert.match(css, /\.bots-grid-mode-activity \.bot-drag-handle\s*\{\s*display:\s*none;\s*\}/s)
+  for (const prefix of ['@media', '@container cockpit']) {
+    const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    assert.match(
+      css,
+      new RegExp(
+        `${escaped}\\s*\\(max-width:\\s*440px\\)\\s*\\{[\\s\\S]*?\\.bot-order-mode-btn\\s*\\{[^}]*padding:\\s*2px 5px;[^}]*font-size:\\s*9\\.5px;`,
+        's'
+      )
+    )
+  }
+})
+
+test('Drag: grip ⋮⋮ só é renderizado e armado no modo Manual; Por atividade bloqueia arm e dragstart', () => {
+  const cardBlock = frame.slice(frame.indexOf('function botCard'), frame.indexOf('interface LegendState'))
+  assert.ok(cardBlock.includes('allowDrag ?'))
+  assert.ok(cardBlock.includes('class="bot-drag-handle"'))
+  assert.ok(cardBlock.includes(": ''"))
+  const dragArmBlock = frame.slice(frame.indexOf('function updateDragOriginAndArm'), frame.indexOf('function clearDragClasses'))
+  assert.ok(dragArmBlock.includes("botOrderMode !== 'manual'"))
+  assert.ok(dragArmBlock.includes("armBotCardFromTarget(event.target, botOrderMode !== 'manual')"))
+  const dragStartBlock = frame.slice(frame.indexOf("root.addEventListener('dragstart'"), frame.indexOf("root.addEventListener('dragover'"))
+  assert.ok(dragStartBlock.includes("botOrderMode !== 'manual'"))
+  assert.ok(dragStartBlock.includes('event.preventDefault()'))
+  const dropBlock = frame.slice(frame.indexOf("root.addEventListener('drop'"), frame.indexOf("root.addEventListener('dragend'"))
+  assert.ok(dropBlock.includes("if (botOrderMode !== 'manual')"))
+  assert.ok(dropBlock.includes('resetBotCardDraggable()'))
+  const dragSource = readFileSync(resolve(import.meta.dirname, 'data/bot-drag.ts'), 'utf8')
+  assert.ok(dragSource.includes('armBotCardFromTarget(target: unknown, blocked = false)'))
+})
+
+test('Anti-pulo: hover no grid pausa reordenação no modo Por atividade e saída aplica ordem acumulada', () => {
+  assert.ok(frame.includes('let botsGridHovered = false'))
+  assert.ok(frame.includes('let frozenBotOrderIds: string[] | null = null'))
+  const helpers = frame.slice(frame.indexOf('function orderedBotsForDisplay'), frame.indexOf('function botsSection'))
+  assert.ok(helpers.includes("botOrderMode === 'activity' && botsGridHovered ? frozenBotOrderIds : null"))
+  assert.ok(helpers.includes('resolveDisplayedBots(snap.bots, snap.items, customBotOrder, botOrderMode, frozen)'))
+  assert.ok(helpers.includes('botsGridHovered = true'))
+  assert.ok(helpers.includes('botsGridHovered = false'))
+  assert.ok(helpers.includes('frozenBotOrderIds = currentDisplayedBotIds()'))
+  assert.ok(helpers.includes('frozenBotOrderIds = null'))
+  assert.ok(helpers.includes("grid.addEventListener('mouseenter', handleBotsGridEnter)"))
+  assert.ok(helpers.includes("grid.addEventListener('pointerenter', handleBotsGridEnter)"))
+  assert.ok(helpers.includes("grid.addEventListener('mouseleave', handleBotsGridLeave)"))
+  assert.ok(helpers.includes("grid.addEventListener('pointerleave', handleBotsGridLeave)"))
+  assert.ok(helpers.includes("if (botOrderMode === 'activity' && hadFrozen) render()"))
+  const renderBlock = frame.slice(frame.indexOf('function render()'), frame.indexOf('type InspectorIconName'))
+  assert.ok(renderBlock.includes('bindBotsGridHover()'))
+})
+
+test('Barra superior .tac-bar sem botão 🏠 Bots (data-home-bots), preservando Team Flow, .tac-chips, ⚙ Filtros, micro-chip RAM e ↻', () => {
+  const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
+  const barStart = topBlock.indexOf('<div class="tac-bar">')
+  assert.ok(barStart >= 0)
+  const barBlock = topBlock.slice(barStart)
+  assert.equal(barBlock.includes('data-home-bots'), false)
+  assert.equal(barBlock.includes('🏠 Bots'), false)
+  assert.equal(barBlock.includes('home-back'), false)
+  assert.ok(barBlock.includes('<span class="tac-title">Team Flow</span>'))
+  assert.ok(barBlock.includes('class="tac-chips"'))
+  for (const key of ['needs', 'working', 'waiting', 'local', 'ssh']) {
+    assert.ok(barBlock.includes(`chip('${key}'`))
+  }
+  assert.ok(barBlock.includes('data-toggle-filters="1"'))
+  assert.ok(barBlock.includes('⚙ Filtros'))
+  assert.ok(barBlock.includes('${sysChip(snap)}'))
+  assert.ok(barBlock.includes('data-refresh="1"'))
+  assert.ok(barBlock.includes('>↻</button>'))
+})
+
+test('Polimento 1: badge #<n> não encolhe e só o título do item trunca com ellipsis', () => {
+  assert.match(css, /\.thread-item-task\s*\{[^}]*min-width:\s*0;/s)
+  assert.match(css, /\.thread-item-ref\s*\{[^}]*flex-shrink:\s*0;[^}]*white-space:\s*nowrap;/s)
+  assert.match(
+    css,
+    /\.thread-body\s+\.mini-btn\.thread-item-ref\s*\{[^}]*flex-shrink:\s*0;[^}]*white-space:\s*nowrap;/s
+  )
+  assert.match(
+    css,
+    /\.thread-line\s+\.thread-item-title\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s
+  )
+  assert.equal(
+    /\.thread-item-ref\s*\{[^}]*text-overflow:\s*ellipsis;/s.test(css),
+    false
+  )
+})
+
+test('Bots do time e Dono: modelo real só aparece quando confirmado e motor real vem de rawAgent', () => {
+  const realStart = frame.indexOf('function realBotModelText')
+  const realEnd = frame.indexOf('function botEngineTitle')
+  const realBlock = frame.slice(realStart, realEnd)
+  assert.ok(realBlock.includes("bot.modelStatus === 'unspecified'"))
+  assert.ok(realBlock.includes('return null'))
+  assert.ok(realBlock.includes('modelo\\s+n[ãa]o\\s+especificad'))
+  const botModelStart = frame.indexOf('function botModelPill')
+  const botModelEnd = frame.indexOf('function statusPill')
+  const botModelBlock = frame.slice(botModelStart, botModelEnd)
+  assert.ok(botModelBlock.includes('const model = realBotModelText(bot)'))
+  assert.ok(botModelBlock.includes("if (!model) return ''"))
+  assert.ok(botModelBlock.includes('class="pill bot-model model'))
+  assert.ok(botModelBlock.includes('bot.launchEffort'))
+  const cardStart = frame.indexOf('function botCard')
+  const cardEnd = frame.indexOf('interface LegendState')
+  const cardBlock = frame.slice(cardStart, cardEnd)
+  assert.ok(cardBlock.includes('${engineShortPill(bot)}${botModelPill(bot)}'))
+  const ownerStart = frame.indexOf('function ownerDisplayHtml')
+  const ownerEnd = frame.indexOf('function sessionValueHtml')
+  const ownerBlock = frame.slice(ownerStart, ownerEnd)
+  assert.ok(ownerBlock.includes('const modelText = realBotModelText(bot)'))
+  assert.ok(ownerBlock.includes("bot.modelStatus === 'nonstandard'"))
+  assert.ok(ownerBlock.includes('class="owner-model'))
+  assert.ok(ownerBlock.includes('${modelHtml}'))
+  assert.ok(ownerBlock.includes('bot.launchEffort'))
+  assert.ok(ownerBlock.includes('rawEngine'))
+  assert.ok(ownerBlock.includes('${engineIconTag(bot.agent)}${esc(engineLabel(bot.agent))}'))
+  const helpers = readFileSync(resolve(import.meta.dirname, 'data/view-helpers.ts'), 'utf8')
+  assert.ok(helpers.includes("if (!value || value === 'other' || value === 'motor') return 'Motor'"))
+  assert.ok(helpers.includes("value.startsWith('claude')"))
+  assert.ok(helpers.includes("value.startsWith('codex')"))
+  assert.ok(frame.includes('assets/agent-icons/openclaude.png'))
+  assert.ok(frame.includes('assets/agent-icons/copilot.png'))
+  assert.ok(frame.includes('assets/agent-icons/cursor.png'))
+  assert.ok(frame.includes('assets/agent-icons/gemini.png'))
+  assert.ok(css.includes('.owner-model'))
+  assert.ok(css.includes('.owner-model.model-nonstandard'))
+  assert.ok(css.includes('--tf-needs'))
+  const shortStart = frame.indexOf('function engineShortPill')
+  const shortEnd = frame.indexOf('function statusPill')
+  const shortBlock = frame.slice(shortStart, shortEnd)
+  assert.equal(shortBlock.includes('modelo não especificado'), false)
+  assert.equal(shortBlock.includes('gemini-4-hydrogen'), false)
+})
+
+test('Polimento 2: worker (!isSession) exibe título legível, modelo curto sem provider, ferramenta no cabeçalho e ctx_ só no corpo', () => {
+  const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
+  assert.ok(threadBlock.includes("const isSession = worker.kind === 'session'"))
+  assert.ok(threadBlock.includes('const workerFallbackTitle = workerReadableTitle(worker)'))
+  assert.ok(threadBlock.includes('esc(workerFallbackTitle)'))
+  assert.ok(threadBlock.includes('workerTitleFullRaw'))
+  assert.ok(threadBlock.includes('· ${worker.dispatchId}'))
+  assert.ok(threadBlock.includes('💬 ${esc(worker.title ?? \'Sessão viva\')}'))
+  assert.ok(threadBlock.includes('thread-subline'))
+  assert.ok(threadBlock.includes('thread-head-tool'))
+  assert.ok(threadBlock.includes('const headToolHtml ='))
+  assert.ok(threadBlock.includes('!isSession && hasTool'))
+  assert.ok(threadBlock.includes('toolPillHtml(worker.toolName, worker.toolInput, worker.fullToolText)'))
+  assert.ok(threadBlock.includes('isSession && hasTool'))
+  assert.ok(threadBlock.includes('const execMetaLine = !isSession'))
+  assert.ok(threadBlock.includes('thread-exec-meta'))
+  assert.ok(threadBlock.includes('class="thread-exec-id" title="${esc(worker.dispatchId)}"'))
+  assert.ok(threadBlock.includes('data-toggle-thread="${esc(worker.dispatchId)}"'))
+  const displayBlock = frame.slice(frame.indexOf('function workerModelDisplay'), frame.indexOf('function workerModelHtml'))
+  assert.ok(displayBlock.includes('isHomeSession(worker) ? compact : shortModelName(compact) || compact'))
+  assert.ok(displayBlock.includes('shortModelName(fallbackCompact)'))
+  assert.ok(displayBlock.includes("text: '⚠ OpenCode · sem --model'"))
+  assert.ok(displayBlock.includes("status === 'nonstandard'"))
+  assert.ok(displayBlock.includes('worker.modelLabel'))
+  assert.match(css, /\.thread-subline\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;/s)
+  assert.match(
+    css,
+    /\.thread-head-tool\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s
+  )
+  assert.match(
+    css,
+    /\.thread-exec-id\s*\{[^}]*font-family:\s*var\(--tf-mono\);[^}]*color:\s*var\(--tf-muted\);[^}]*font-size:\s*10px;/s
+  )
+})
+
+test('Polimento 3: títulos quase idênticos não duplicam a linha Tarefa e títulos diferentes continuam exibindo', () => {
+  const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
+  assert.ok(threadBlock.includes('titlesEquivalentForUi(linkedItemTitle, taskTitle)'))
+  assert.ok(threadBlock.includes('worker.title && !isSession && (!hasLinkedItem || taskIsDistinct)'))
+  const linked = 'Team Flow Cockpit: ler avatares reais dos bots remotos do Remote via SSH'
+  const task = 'Team Flow Cockpit: avatares reais de bots remotos via SSH'
+  assert.equal(titlesEquivalentForUi(linked, task), true)
+  assert.equal(titlesEquivalentForUi(linked, 'Corrigir upload de imagens no Drawer'), false)
+})
+
+test('Polimento 4: badge .thread-state compacto do worker mantém ● + tempo relativo, verbo responsivo e title completo', () => {
+  const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
+  assert.ok(threadBlock.includes('● <span class="thread-state-verb">${esc(threadStatusLabel(worker))} · </span>'))
+  assert.ok(threadBlock.includes('title="${esc(stateTitle)}"'))
+  assert.ok(threadBlock.includes('data-relative-kind="elapsed"'))
+  assert.ok(threadBlock.includes('`● ${esc(threadStatusLabel(worker))}`'))
+  assert.match(css, /\.thread-state\s*\{[^}]*white-space:\s*nowrap;[^}]*flex:\s*0 0 auto;/s)
+  assert.match(css, /\.thread-state-verb\s*\{\s*display:\s*none;\s*\}/s)
+  assert.match(css, /\.bot-card\s*\{[^}]*container-type:\s*inline-size;[^}]*container-name:\s*botcard;/s)
+  assert.match(
+    css,
+    /@container\s+botcard\s+\(min-width:\s*520px\)\s*\{\s*\.thread-state-verb\s*\{\s*display:\s*inline;\s*\}\s*\}/s
+  )
+  assert.equal(
+    /@container\s+cockpit\s+\(min-width:\s*720px\)\s*\{\s*\.thread-state-verb/s.test(css),
+    false
+  )
+})
+
+
+test('UI genérica pt-BR: pendências/pedido/pergunta e medição remota condicional sem dados fixos', () => {
+  assert.ok(frame.includes("return snap.ownerName?.trim() || 'você'"))
+  assert.ok(frame.includes('Pendências que dependem de ${esc(ownerDisplayName(snap))}'))
+  assert.ok(frame.includes("return 'Descrição · Pedido direto'"))
+  assert.ok(frame.includes('Pergunta para você'))
+  assert.ok(frame.includes('Medir Orca & ${remoteName}'))
+  assert.ok(frame.includes("'Sem ambiente remoto configurado — somente host local'"))
+  assert.ok(css.includes('--tf-host-remote'))
+  assert.ok(css.includes('.tac-chip.host-remote'))
+})
+
+test('Barra superior .tac-actions contém apenas filtros, chip de sistema e refresh sem file input ou orca.files', () => {
+  const html = readFileSync(resolve(import.meta.dirname, 'panel.html'), 'utf8')
+  const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
+  const actionsStart = topBlock.indexOf('<div class="tac-actions">')
+  const actionsEnd = topBlock.indexOf('</div>', actionsStart)
+  const actionsBlock = topBlock.slice(actionsStart, actionsEnd)
+  assert.equal((actionsBlock.match(/<button\b/g) ?? []).length, 2)
+  assert.ok(actionsBlock.includes('data-toggle-filters="1"'))
+  assert.ok(actionsBlock.includes('${sysChip(snap)}'))
+  assert.ok(actionsBlock.includes('data-refresh="1"'))
+  assert.equal(frame.includes('orca.files'), false)
+  assert.equal(html.includes('<input'), false)
+  assert.equal(css.includes('.bp-btn'), false)
+})
+
+test('Estado vazio (0 bots): renderiza onboarding em 2 passos com Team Lead, servidores pareados opt-in e recarregar', () => {
+  const onboardingBlock = frame.slice(
+    frame.indexOf('function emptyOnboardingCard'),
+    frame.indexOf('async function activatePairedServer')
+  )
+  assert.ok(frame.includes('snap.bots.length === 0'))
+  assert.ok(frame.includes('emptyOnboardingCard(snap)'))
+  assert.ok(onboardingBlock.includes('data-empty-onboarding="1"'))
+  assert.ok(onboardingBlock.includes('STARTER_TEAM_LEAD_COMMAND'))
+  assert.equal((onboardingBlock.match(/class="onboarding-step"/g) ?? []).length, 2)
+  assert.ok(onboardingBlock.includes('data-activate-paired='))
+  assert.ok(onboardingBlock.includes('data-refresh="1"'))
+  assert.ok(frame.includes("orca.plugin.request('settings:activate-paired-server'"))
+})

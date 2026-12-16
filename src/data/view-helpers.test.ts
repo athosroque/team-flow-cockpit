@@ -1,0 +1,303 @@
+// Testes dos helpers puros de apresentação compartilhados pelos painéis: padrão de permissão,
+// sinal de falha e filtros da esteira (erro por worker vinculado e host do próprio item).
+import { assert, test } from 'orca/testing'
+import type { BotNode, TaskFlowItem, WorkerExecution } from '../types'
+import {
+  classifyWorkerAttention,
+  compactModelLabel,
+  engineLabel,
+  formatBrasiliaDateTime,
+  formatUtcTimesToBrasilia,
+  itemHasAttentionError,
+  resolveExecutionModel,
+  shortModelName,
+  titlesEquivalentForUi,
+  visibleItems,
+  workerReadableTitle
+} from './view-helpers'
+
+function worker(overrides: Partial<WorkerExecution> & { dispatchId: string }): WorkerExecution {
+  return {
+    taskId: `task-${overrides.dispatchId}`,
+    parentBotId: 'bot-1',
+    parentBotName: 'Frontend Bot',
+    parentBotAvatar: { kind: 'fallback', src: null },
+    agent: 'opencode',
+    agentIconSrc: null,
+    modelLabel: 'OpenCode Go',
+    host: 'Local',
+    hostKind: 'local',
+    workspaceLabel: 'frontend',
+    state: 'working',
+    startedAtMs: 1_700_000_000_000,
+    ...overrides
+  }
+}
+
+function bot(overrides: Partial<BotNode> & { id: string; name: string }): BotNode {
+  return {
+    folder: overrides.id,
+    roleLabel: 'Bot do time',
+    agent: 'opencode',
+    modelLabel: 'OpenCode Go',
+    avatar: { kind: 'fallback', src: null },
+    accentHex: '#0f766e',
+    liveState: 'working',
+    activeChatsCount: 0,
+    activeWorkers: [],
+    openItemsCount: 1,
+    needsYouCount: 0,
+    ...overrides
+  }
+}
+
+function item(overrides: Partial<TaskFlowItem> & { number: number; title: string }): TaskFlowItem {
+  return {
+    ownerBotId: 'bot-1',
+    ownerBotName: 'Frontend Bot',
+    currentStage: 'autor',
+    nextStepLabel: 'Worker executando',
+    status: 'in-progress',
+    progressPct: 40,
+    linkedDispatches: [],
+    updatedAtMs: 1_700_000_000_000,
+    ...overrides
+  }
+}
+
+test('engineLabel mantém OpenCode Go/Antigravity e exibe o nome real dos demais motores sem other cru', () => {
+  assert.equal(engineLabel('opencode'), 'OpenCode Go')
+  assert.equal(engineLabel('opencode/opencode-go/deepseek-v4.1-flash'), 'OpenCode Go')
+  assert.equal(engineLabel('antigravity'), 'Antigravity')
+  assert.equal(engineLabel('antigravity/gemini-pro'), 'Antigravity')
+  assert.equal(engineLabel('claude'), 'Claude')
+  assert.equal(engineLabel('claude/anthropic'), 'Claude')
+  assert.equal(engineLabel('codex'), 'Codex')
+  assert.equal(engineLabel('copilot'), 'Copilot')
+  assert.equal(engineLabel('cursor'), 'Cursor')
+  assert.equal(engineLabel('gemini'), 'Gemini')
+  assert.equal(engineLabel('other'), 'Motor')
+  assert.equal(engineLabel(''), 'Motor')
+})
+
+test('permissão só casa execução/ferramenta/terminal, nunca aprovação de CI/PR/merge', () => {
+  assert.equal(classifyWorkerAttention({ reason: 'permission denied ao rodar comando' }).kind, 'permission')
+  assert.equal(classifyWorkerAttention({ reason: 'terminal approval required' }).kind, 'permission')
+  assert.equal(classifyWorkerAttention({ reason: 'approve command no terminal' }).kind, 'permission')
+  assert.equal(
+    classifyWorkerAttention({ state: 'working', reason: 'aguardando aprovação de CI' }).kind,
+    'ok'
+  )
+  assert.equal(classifyWorkerAttention({ state: 'working', reason: 'PR not approved' }).kind, 'ok')
+  assert.equal(classifyWorkerAttention({ state: 'working', reason: 'review approval' }).kind, 'ok')
+})
+
+test('reason benigno em worker working/waiting não vira falha nem libera crédito no lastMessage', () => {
+  const working = classifyWorkerAttention({
+    state: 'working',
+    reason: 'aguardando aprovação de CI',
+    lastMessage: 'falha no pipeline e uso de cotas será revisado'
+  })
+  assert.equal(working.kind, 'ok')
+  assert.equal(working.label, '')
+
+  const waiting = classifyWorkerAttention({
+    state: 'waiting',
+    reason: 'aguardando review do PR',
+    lastMessage: 'HTTP 402 payment required aparece no log de testes'
+  })
+  assert.equal(waiting.kind, 'ok')
+
+  const interrupted = classifyWorkerAttention({ state: 'working', interrupted: true })
+  assert.equal(interrupted.kind, 'error')
+  assert.equal(interrupted.label, '⚠ Erro')
+})
+
+test('erro da esteira considera só workers vinculados ao item, não o bot dono inteiro', () => {
+  const owner = bot({
+    id: 'bot-1',
+    name: 'Frontend Bot',
+    activeWorkers: [
+      worker({ dispatchId: 'ctx_item' }),
+      worker({ dispatchId: 'ctx_outro', state: 'failed', attentionKind: 'error' })
+    ]
+  })
+  const linked = item({ number: 1, title: 'Item saudável', linkedDispatches: ['ctx_item'] })
+  const broken = item({ number: 2, title: 'Item quebrado', linkedDispatches: ['ctx_outro'] })
+  assert.equal(itemHasAttentionError(linked, owner), false)
+  assert.equal(itemHasAttentionError(broken, owner), true)
+})
+
+test('filtro local/ssh usa o host do item antes do host do bot dono', () => {
+  const sshOwner = bot({ id: 'bot-1', name: 'Frontend Bot', hostKind: 'ssh', hostId: 'runtime:remote' })
+  const localOwner = bot({ id: 'bot-2', name: 'Repo Bot', hostKind: 'local', hostId: 'local' })
+  const items = [
+    item({
+      number: 10,
+      title: 'Item remoto',
+      ownerBotId: 'bot-1',
+      linkedDispatches: ['ctx_remote'],
+      linkedWorkspaceHostId: 'runtime:remote'
+    }),
+    item({
+      number: 11,
+      title: 'Workspace local de bot SSH',
+      ownerBotId: 'bot-1',
+      linkedWorkspaceHostId: 'local'
+    }),
+    item({
+      number: 12,
+      title: 'Item sem host próprio',
+      ownerBotId: 'bot-2'
+    })
+  ]
+  const bots = [sshOwner, localOwner]
+  assert.deepEqual(
+    visibleItems(items, bots, { quickFilter: 'local' }).map((entry) => entry.number),
+    [11, 12]
+  )
+  assert.deepEqual(
+    visibleItems(items, bots, { quickFilter: 'ssh' }).map((entry) => entry.number),
+    [10]
+  )
+
+  const workers = bot({
+    id: 'bot-1',
+    name: 'Frontend Bot',
+    hostKind: 'local',
+    hostId: 'local',
+    activeWorkers: [worker({ dispatchId: 'ctx_ssh', host: 'SSH', hostKind: 'ssh', hostId: 'runtime:remote' })]
+  })
+  const linkedSsh = item({
+    number: 13,
+    title: 'Worker em SSH',
+    ownerBotId: 'bot-1',
+    linkedDispatches: ['ctx_ssh']
+  })
+  assert.deepEqual(
+    visibleItems([linkedSsh], [workers], { quickFilter: 'ssh' }).map((entry) => entry.number),
+    [13]
+  )
+  assert.deepEqual(visibleItems([linkedSsh], [workers], { quickFilter: 'local' }), [])
+})
+
+
+test('resolveExecutionModel prioriza provider/model real e nunca exibe modelo não especificado', () => {
+  assert.equal(compactModelLabel('OpenCode Go · deepseek-v4.1-flash'), 'opencode-go/deepseek-v4.1-flash')
+  assert.equal(compactModelLabel('OpenCode · modelo não especificado (padrão)'), '')
+  assert.equal(compactModelLabel('Antigravity · modelo não especificado (padrão)'), '')
+  assert.deepEqual(
+    resolveExecutionModel([
+      { agent: 'opencode', modelLabel: 'OpenCode Go · deepseek-v4.1-flash', modelStatus: 'standard' }
+    ]),
+    { short: 'opencode-go/deepseek-v4.1-flash', label: 'OpenCode Go · deepseek-v4.1-flash' }
+  )
+  assert.deepEqual(
+    resolveExecutionModel([
+      {
+        agent: 'opencode',
+        modelLabel: 'OpenCode · modelo não especificado (padrão)',
+        modelStatus: 'unspecified'
+      },
+      { agent: 'opencode', modelLabel: 'OpenCode Go · deepseek-v4.1-flash', modelStatus: 'standard' }
+    ]),
+    { short: 'opencode-go/deepseek-v4.1-flash', label: 'OpenCode Go · deepseek-v4.1-flash' }
+  )
+  const unspecified = resolveExecutionModel([
+    {
+      agent: 'opencode',
+      modelLabel: 'OpenCode · modelo não especificado (padrão)',
+      modelStatus: 'unspecified'
+    }
+  ])
+  assert.deepEqual(unspecified, { short: 'opencode', label: '' })
+  assert.equal(unspecified.short.includes('modelo não especificado'), false)
+  assert.equal(unspecified.short.includes('opencode/modelo'), false)
+  assert.deepEqual(resolveExecutionModel([{ agent: 'antigravity', modelLabel: '' }]), {
+    short: 'antigravity',
+    label: ''
+  })
+  assert.deepEqual(
+    resolveExecutionModel([
+      { agent: 'opencode', modelLabel: 'OpenCode · big-pickle', modelStatus: 'nonstandard' }
+    ]),
+    { short: 'opencode/big-pickle', label: 'OpenCode · big-pickle' }
+  )
+})
+
+test('formatBrasiliaDateTime formata timestamp em GMT-3 (BRT) com fallback seguro', () => {
+  assert.equal(formatBrasiliaDateTime(Date.UTC(2026, 11, 14, 18, 0, 0)), '14/12/2026 15:00 BRT')
+  assert.equal(formatBrasiliaDateTime(Date.UTC(2026, 11, 14, 2, 30, 0)), '13/12/2026 23:30 BRT')
+  assert.equal(formatBrasiliaDateTime(undefined), '—')
+  assert.equal(formatBrasiliaDateTime(Number.NaN), '—')
+})
+
+test('formatUtcTimesToBrasilia converte ISO Z, YYYY-MM-DD HH:MM UTC e HH:MM UTC (com virada de dia)', () => {
+  assert.equal(formatUtcTimesToBrasilia('2026-12-14T18:00:00Z'), '14/12/2026 15:00 BRT')
+  assert.equal(formatUtcTimesToBrasilia('2026-12-14T18:00:00.000Z'), '14/12/2026 15:00 BRT')
+  assert.equal(formatUtcTimesToBrasilia('2026-12-14 18:00 UTC'), '14/12/2026 15:00 BRT')
+  assert.equal(formatUtcTimesToBrasilia('2026-12-14 01:30 UTC'), '13/12/2026 22:30 BRT')
+  const ref = Date.UTC(2026, 11, 14, 12, 0, 0)
+  assert.equal(formatUtcTimesToBrasilia('Janela às 18:00 UTC', ref), 'Janela às 15:00 BRT')
+  assert.equal(formatUtcTimesToBrasilia('sem horário', ref), 'sem horário')
+})
+
+test('shortModelName remove o prefixo provider/ do subtítulo mantendo modelos sem barra intactos', () => {
+  assert.equal(shortModelName('opencode-go/deepseek-v4.1-flash'), 'deepseek-v4.1-flash')
+  assert.equal(shortModelName('opencode/big-pickle'), 'big-pickle')
+  assert.equal(shortModelName('deepseek-v4.1-flash'), 'deepseek-v4.1-flash')
+  assert.equal(shortModelName('  provider/modelo  '), 'modelo')
+  assert.equal(shortModelName(''), '')
+  assert.equal(shortModelName(null), '')
+})
+
+test('workerReadableTitle prioriza título, depois workspace, branch e dispatch como último recurso', () => {
+  assert.equal(
+    workerReadableTitle({
+      dispatchId: 'ctx_1',
+      title: 'Ler avatares remotos',
+      workspaceLabel: 'feat/avatares',
+      worktreeBranch: 'example-org/feat/avatares'
+    }),
+    'Ler avatares remotos'
+  )
+  assert.equal(
+    workerReadableTitle({
+      dispatchId: 'ctx_1',
+      workspaceLabel: 'feat/avatares',
+      worktreeBranch: 'example-org/feat/avatares'
+    }),
+    'feat/avatares'
+  )
+  assert.equal(
+    workerReadableTitle({
+      dispatchId: 'ctx_1',
+      workspaceLabel: 'refs/heads/feat/avatares',
+      worktreeBranch: ''
+    }),
+    'feat/avatares'
+  )
+  assert.equal(
+    workerReadableTitle({
+      dispatchId: 'ctx_1',
+      workspaceLabel: '',
+      worktreeBranch: 'refs/heads/example-org/feat-avatares'
+    }),
+    'example-org/feat-avatares'
+  )
+  assert.equal(
+    workerReadableTitle({ dispatchId: 'ctx_1', workspaceLabel: ' ', worktreeBranch: '' }),
+    'ctx_1'
+  )
+})
+
+test('titlesEquivalentForUi tolera alta sobreposição de tokens significativos e mantém títulos distintos', () => {
+  const linked = 'Team Flow Cockpit: ler avatares reais dos bots remotos do Remote via SSH'
+  const task = 'Team Flow Cockpit: avatares reais de bots remotos via SSH'
+  assert.equal(titlesEquivalentForUi(linked, task), true)
+  assert.equal(titlesEquivalentForUi(task, linked), true)
+  assert.equal(titlesEquivalentForUi('Pedido: Ajustar o Drawer!', 'pedido ajustar o drawer'), true)
+  assert.equal(titlesEquivalentForUi('Ajustar o Drawer', 'Ajustar o Dashboard'), false)
+  assert.equal(titlesEquivalentForUi(linked, 'Corrigir upload de imagens no Drawer'), false)
+  assert.equal(titlesEquivalentForUi('', 'Ajustar o Drawer'), false)
+})
