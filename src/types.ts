@@ -190,6 +190,12 @@ export interface BotNode {
   /** Texto completo da specialty sem corte de 120 chars, para tooltip do subtítulo. */
   fullRoleLabel?: string
   agent: AgentEngine
+  /** Motor bruto real do bot (ex.: `claude`, `codex`, `opencode/opencode-go/...`) para exibição fiel. */
+  rawAgent?: string
+  /** Modelo real declarado em `bot.json` (`config.launch.model`), quando presente. */
+  launchModel?: string
+  /** Esforço real declarado em `bot.json` (`config.launch.options.effort`), quando presente. */
+  launchEffort?: string
   modelLabel: string
   /** Classificação visual do modelo real (`provider/model`) para destaque no painel. */
   modelStatus?: ModelStatus
@@ -401,6 +407,12 @@ export interface BotFsRecord {
   id: string
   name: string
   agent: string
+  /** Motor bruto real do bot (ex.: `claude`, `codex`), preservado para não exibir `other` cru. */
+  rawAgent?: string
+  /** Modelo real declarado em `bot.json` (`config.launch.model`), quando presente. */
+  launchModel?: string
+  /** Esforço real declarado em `bot.json` (`config.launch.options.effort`), quando presente. */
+  launchEffort?: string
   avatarRaw: string | null
   avatarColor: string | null
   generatedOverMascot: string | null

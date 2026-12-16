@@ -2,11 +2,14 @@
 import { execFile } from 'node:child_process'
 import { assert, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
+import { buildSnapshot } from './data/graph-builder'
 import { createBridge } from './data/orca-cli-bridge'
+import { snapshotStructuralSignature } from './data/view-helpers'
 import {
   gather,
   normalizeLocalWorktree,
   resolveEffectiveTargetEnvironment,
+  signatureOf,
   type Settings
 } from './worker'
 import type { BotFsRecord } from './types'
@@ -116,6 +119,49 @@ function localDiskBot(id: string, name: string): BotFsRecord {
     avatar: { kind: 'fallback', src: null }
   }
 }
+
+test('signatureOf e snapshotStructuralSignature detectam troca de motor ou modelo real do bot', () => {
+  const NOW = 1_800_000_000_000
+  const snapshotFor = (overrides: Partial<BotFsRecord>) =>
+    buildSnapshot({
+      now: NOW,
+      showDoneHours: 24,
+      bots: [
+        {
+          ...localDiskBot('bot-x', 'Bot X'),
+          agent: 'antigravity',
+          rawAgent: 'antigravity',
+          ...overrides
+        }
+      ],
+      botMeta: [],
+      itemsByBotName: {},
+      workers: [],
+      worktrees: [],
+      workerShows: {}
+    })
+
+  const base = snapshotFor({})
+  const engineChanged = snapshotFor({ agent: 'claude', rawAgent: 'claude' })
+  const modelA = snapshotFor({
+    agent: 'opencode',
+    rawAgent: 'opencode',
+    launchModel: 'opencode-go/deepseek-v4.1-flash'
+  })
+  const modelB = snapshotFor({
+    agent: 'opencode',
+    rawAgent: 'opencode',
+    launchModel: 'opencode/big-pickle'
+  })
+
+  assert.equal(base.bots[0].modelStatus, 'unspecified')
+  assert.notEqual(signatureOf(base), signatureOf(engineChanged))
+  assert.notEqual(snapshotStructuralSignature(base), snapshotStructuralSignature(engineChanged))
+  assert.notEqual(signatureOf(engineChanged), signatureOf(modelA))
+  assert.notEqual(snapshotStructuralSignature(engineChanged), snapshotStructuralSignature(modelA))
+  assert.notEqual(signatureOf(modelA), signatureOf(modelB))
+  assert.notEqual(snapshotStructuralSignature(modelA), snapshotStructuralSignature(modelB))
+})
 
 test('gather: fallback local preserva bots do disco e consulta itens/chats sem --environment', async () => {
   const calls: string[][] = []

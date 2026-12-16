@@ -731,6 +731,140 @@ test('modelLabelFor extrai provider/model dinamicamente e não assume DeepSeek s
   assert.equal(modelLabelFor('antigravity'), 'Antigravity · modelo não especificado (padrão)')
 })
 
+test('BotNode usa launch.model real para antigravity/claude/codex/opencode e preserva rawAgent/effort', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({
+        folder: 'ag-bot',
+        id: 'bot-ag',
+        name: 'Ag Bot',
+        agent: 'antigravity',
+        launchModel: 'gemini-4-hydrogen',
+        launchEffort: 'high'
+      }),
+      record({
+        folder: 'claude-bot',
+        id: 'bot-claude',
+        name: 'Claude Bot',
+        agent: 'claude',
+        rawAgent: 'claude',
+        launchModel: 'claude-opus-4-6'
+      }),
+      record({
+        folder: 'codex-bot',
+        id: 'bot-codex',
+        name: 'Codex Bot',
+        agent: 'codex',
+        rawAgent: 'codex',
+        launchModel: 'gpt-5.4'
+      }),
+      record({
+        folder: 'oc-bot',
+        id: 'bot-oc',
+        name: 'OpenCode Bot',
+        agent: 'opencode',
+        launchModel: 'opencode-go/deepseek-v4.1-flash'
+      })
+    ],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  const byId = new Map(snap.bots.map((bot) => [bot.id, bot]))
+
+  const ag = byId.get('bot-ag')
+  assert.equal(ag?.agent, 'antigravity')
+  assert.equal(ag?.rawAgent, 'antigravity')
+  assert.equal(ag?.modelLabel, 'Antigravity · gemini-4-hydrogen')
+  assert.equal(ag?.modelStatus, 'standard')
+  assert.equal(ag?.launchModel, 'gemini-4-hydrogen')
+  assert.equal(ag?.launchEffort, 'high')
+
+  const claude = byId.get('bot-claude')
+  assert.equal(claude?.agent, 'other')
+  assert.equal(claude?.rawAgent, 'claude')
+  assert.equal(claude?.modelLabel, 'Claude · claude-opus-4-6')
+  assert.equal(claude?.modelStatus, 'standard')
+  assert.equal(claude?.launchModel, 'claude-opus-4-6')
+
+  const codex = byId.get('bot-codex')
+  assert.equal(codex?.agent, 'other')
+  assert.equal(codex?.rawAgent, 'codex')
+  assert.equal(codex?.modelLabel, 'Codex · gpt-5.4')
+  assert.equal(codex?.modelStatus, 'standard')
+
+  const opencode = byId.get('bot-oc')
+  assert.equal(opencode?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(opencode?.modelStatus, 'standard')
+})
+
+test('BotNode sem launch.model: antigravity/claude/codex ficam unspecified; opencode local usa global; remoto não inventa', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'ag-bot', id: 'bot-ag', name: 'Ag Bot', agent: 'antigravity' }),
+      record({
+        folder: 'claude-bot',
+        id: 'bot-claude',
+        name: 'Claude Bot',
+        agent: 'claude',
+        rawAgent: 'claude'
+      }),
+      record({
+        folder: 'codex-bot',
+        id: 'bot-codex',
+        name: 'Codex Bot',
+        agent: 'codex',
+        rawAgent: 'codex'
+      }),
+      record({ folder: 'oc-local', id: 'bot-oc-local', name: 'OC Local', agent: 'opencode' }),
+      record({
+        folder: 'oc-remote',
+        id: 'bot-oc-remote',
+        name: 'OC Remote',
+        agent: 'opencode',
+        hostKind: 'ssh'
+      })
+    ],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {},
+    opencodeGlobalModel: 'opencode-go/deepseek-v4.1-flash'
+  })
+  const byId = new Map(snap.bots.map((bot) => [bot.id, bot]))
+
+  const ag = byId.get('bot-ag')
+  assert.equal(ag?.modelStatus, 'unspecified')
+  assert.equal(ag?.modelLabel?.includes('gemini-4-hydrogen') ?? false, false)
+  assert.equal(ag?.launchModel, undefined)
+
+  const claude = byId.get('bot-claude')
+  assert.equal(claude?.rawAgent, 'claude')
+  assert.equal(claude?.modelStatus, 'unspecified')
+  assert.equal(claude?.modelLabel, 'Claude')
+
+  const codex = byId.get('bot-codex')
+  assert.equal(codex?.rawAgent, 'codex')
+  assert.equal(codex?.modelStatus, 'unspecified')
+  assert.equal(codex?.modelLabel, 'Codex')
+
+  const local = byId.get('bot-oc-local')
+  assert.equal(local?.modelStatus, 'standard')
+  assert.equal(local?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+
+  const remote = byId.get('bot-oc-remote')
+  assert.equal(remote?.rawAgent, 'opencode')
+  assert.equal(remote?.modelStatus, 'unspecified')
+  assert.equal(remote?.modelLabel?.includes('deepseek') ?? false, false)
+})
+
 test('WorkerExecution usa provider/model real do worker-show quando worker-list só informa o motor', () => {
   const snap = buildSnapshot({
     now: NOW,

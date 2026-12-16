@@ -1,11 +1,17 @@
 // Testes dos ícones reais de agente e do papel vindo do CLI (motor/prefixo normalizado).
 import { assert, test } from 'orca/testing'
+import { promises as fs } from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
 import {
   agentEngine,
   agentIconFor,
+  canonicalAgentKey,
   fullRoleLabelFor,
+  loadBotRecords,
   mergeBotRecords,
   modelLabelFor,
+  modelSourceForLaunch,
   modelStatusFor,
   resolveAvatarSource,
   roleLabelFor
@@ -102,6 +108,9 @@ function botRecord(overrides: {
   folder: string
   src: string
   agent?: string
+  rawAgent?: string
+  launchModel?: string
+  launchEffort?: string
   avatarRaw?: string | null
   avatarColor?: string | null
   avatarRevision?: number | null
@@ -113,6 +122,9 @@ function botRecord(overrides: {
     id: overrides.id,
     name: overrides.name,
     agent: overrides.agent ?? 'opencode',
+    ...(overrides.rawAgent ? { rawAgent: overrides.rawAgent } : {}),
+    ...(overrides.launchModel ? { launchModel: overrides.launchModel } : {}),
+    ...(overrides.launchEffort ? { launchEffort: overrides.launchEffort } : {}),
     avatarRaw: overrides.avatarRaw === undefined ? 'upload:remoto' : overrides.avatarRaw,
     avatarColor: overrides.avatarColor === undefined ? '#0284c7' : overrides.avatarColor,
     generatedOverMascot: null,
@@ -355,6 +367,116 @@ test('mergeBotRecords: fallback local preserva bots do disco e suprime homônimo
     false,
     'sem o fallback local, bot só do disco continua fora'
   )
+})
+
+test('loadBotRecords lê launch.model e launch.options.effort reais do bot.json local', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-bot-launch-'))
+  try {
+    const botDir = path.join(root, 'bot-modelo-real')
+    await fs.mkdir(botDir, { recursive: true })
+    await fs.writeFile(
+      path.join(botDir, 'bot.json'),
+      JSON.stringify({
+        id: 'bot-modelo-real',
+        name: 'Bot Modelo Real',
+        agent: 'claude',
+        launch: {
+          model: 'claude-opus-4-6',
+          options: { effort: 'high' }
+        }
+      }),
+      'utf8'
+    )
+    const records = await loadBotRecords(root)
+    assert.equal(records.length, 1)
+    assert.equal(records[0].agent, 'claude')
+    assert.equal(records[0].rawAgent, 'claude')
+    assert.equal(records[0].launchModel, 'claude-opus-4-6')
+    assert.equal(records[0].launchEffort, 'high')
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('mergeBotRecords preserva launch.model/effort quando o motor coincide e descarta ao trocar de motor', () => {
+  const disk = [
+    botRecord({
+      id: 'bot-x',
+      name: 'Bot X',
+      folder: 'bot-x',
+      src: dataUrl('bot-x'),
+      agent: 'opencode',
+      rawAgent: 'opencode',
+      launchModel: 'opencode-go/deepseek-v4.1-flash',
+      launchEffort: 'high'
+    })
+  ]
+  const sameEngine = mergeBotRecords(
+    disk,
+    [{ id: 'bot-x', name: 'Bot X', agent: 'opencode/opencode-go/deepseek-v4.1-flash' }],
+    { botListOk: true }
+  )
+  assert.equal(sameEngine[0].agent, 'opencode/opencode-go/deepseek-v4.1-flash')
+  assert.equal(sameEngine[0].rawAgent, 'opencode/opencode-go/deepseek-v4.1-flash')
+  assert.equal(sameEngine[0].launchModel, 'opencode-go/deepseek-v4.1-flash')
+  assert.equal(sameEngine[0].launchEffort, 'high')
+
+  const switched = mergeBotRecords(
+    disk,
+    [{ id: 'bot-x', name: 'Bot X', agent: 'claude' }],
+    { botListOk: true }
+  )
+  assert.equal(switched[0].agent, 'claude')
+  assert.equal(switched[0].rawAgent, 'claude')
+  assert.equal(switched[0].launchModel, undefined)
+  assert.equal(switched[0].launchEffort, undefined)
+
+  const claudeDisk = [
+    botRecord({
+      id: 'bot-y',
+      name: 'Bot Y',
+      folder: 'bot-y',
+      src: dataUrl('bot-y'),
+      agent: 'claude',
+      rawAgent: 'claude',
+      launchModel: 'claude-opus-4-6',
+      launchEffort: 'high'
+    })
+  ]
+  const claudeSame = mergeBotRecords(
+    claudeDisk,
+    [{ id: 'bot-y', name: 'Bot Y', agent: 'claude' }],
+    { botListOk: true }
+  )
+  assert.equal(claudeSame[0].launchModel, 'claude-opus-4-6')
+  assert.equal(claudeSame[0].launchEffort, 'high')
+})
+
+test('motores other preservam o nome real em rawAgent e modelSourceForLaunch combina motor + launch.model', () => {
+  for (const agent of ['claude', 'codex', 'copilot', 'cursor']) {
+    const merged = mergeBotRecords(
+      [],
+      [{ id: `bot-${agent}`, name: `Bot ${agent}`, agent }],
+      { botListOk: true }
+    )
+    assert.equal(merged[0].agent, agent)
+    assert.equal(merged[0].rawAgent, agent)
+    assert.equal(agentEngine(merged[0].agent), 'other')
+  }
+  assert.equal(canonicalAgentKey('claude'), 'claude')
+  assert.equal(canonicalAgentKey('codex'), 'codex')
+  assert.equal(canonicalAgentKey('opencode/opencode-go/deepseek-v4.1-flash'), 'opencode')
+  assert.equal(canonicalAgentKey('antigravity/gemini-4-hydrogen'), 'antigravity')
+  assert.equal(
+    modelSourceForLaunch('opencode', 'opencode-go/deepseek-v4.1-flash'),
+    'opencode/opencode-go/deepseek-v4.1-flash'
+  )
+  assert.equal(
+    modelSourceForLaunch('opencode', 'opencode/opencode-go/deepseek-v4.1-flash'),
+    'opencode/opencode-go/deepseek-v4.1-flash'
+  )
+  assert.equal(modelSourceForLaunch('claude', 'claude-opus-4-6'), 'claude/claude-opus-4-6')
+  assert.equal(modelSourceForLaunch('codex', 'gpt-5.4'), 'codex/gpt-5.4')
 })
 
 test('fallback determinístico: mascote SVG e cor de destaque por hash estável de id/nome', () => {

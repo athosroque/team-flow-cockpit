@@ -39,6 +39,12 @@ for (const folder of dirs) {
     if (stats.isFile()) { mtimeMs = stats.mtimeMs; size = stats.size; }
   } catch (error) {}
   const text = (key) => (typeof config[key] === 'string' ? config[key] : null);
+  const launch = config.launch && typeof config.launch === 'object' && !Array.isArray(config.launch) ? config.launch : null;
+  const launchModelRaw = launch ? launch.model : null;
+  const launchModel = typeof launchModelRaw === 'string' && launchModelRaw.trim() ? launchModelRaw.trim() : null;
+  const launchOptions = launch && launch.options && typeof launch.options === 'object' && !Array.isArray(launch.options) ? launch.options : null;
+  const effortRaw = launchOptions ? launchOptions.effort : null;
+  const launchEffort = typeof effortRaw === 'string' && effortRaw.trim() ? effortRaw.trim() : (typeof effortRaw === 'number' && Number.isFinite(effortRaw) ? String(effortRaw) : null);
   const revision = config.avatarRevision;
   out.push({
     folder,
@@ -50,6 +56,8 @@ for (const folder of dirs) {
     avatarRevision: typeof revision === 'number' && Number.isFinite(revision) ? revision : null,
     specialty: text('specialty'),
     generatedOverMascot: text('generatedOverMascot'),
+    launchModel,
+    launchEffort,
     mtimeMs,
     size
   });
@@ -87,6 +95,21 @@ for folder in dirs:
     def text(key):
         value = config.get(key)
         return value if isinstance(value, str) else None
+    launch = config.get('launch')
+    if not isinstance(launch, dict):
+        launch = {}
+    launch_model = launch.get('model')
+    launch_model = launch_model.strip() if isinstance(launch_model, str) and launch_model.strip() else None
+    launch_options = launch.get('options')
+    if not isinstance(launch_options, dict):
+        launch_options = {}
+    launch_effort = launch_options.get('effort')
+    if isinstance(launch_effort, str):
+        launch_effort = launch_effort.strip() or None
+    elif isinstance(launch_effort, (int, float)) and not isinstance(launch_effort, bool):
+        launch_effort = str(launch_effort)
+    else:
+        launch_effort = None
     revision = config.get('avatarRevision')
     if isinstance(revision, bool) or not isinstance(revision, (int, float)):
         revision = None
@@ -100,6 +123,8 @@ for folder in dirs:
         'avatarRevision': revision,
         'specialty': text('specialty'),
         'generatedOverMascot': text('generatedOverMascot'),
+        'launchModel': launch_model,
+        'launchEffort': launch_effort,
         'mtimeMs': mtime,
         'size': size,
     })
@@ -155,6 +180,8 @@ export interface RemoteBotMetadataEntry {
   avatarRevision: number | null
   specialty: string | null
   generatedOverMascot: string | null
+  launchModel: string | null
+  launchEffort: string | null
   mtimeMs: number | null
   size: number | null
 }
@@ -375,6 +402,25 @@ export function parseRemoteBotMetadata(stdout: string): RemoteBotMetadataEntry[]
     if (!folder) continue
     const textOf = (key: string): string | null =>
       typeof raw[key] === 'string' ? (raw[key] as string) : null
+    const nonEmptyText = (value: unknown): string | null =>
+      typeof value === 'string' && value.trim() ? value.trim() : null
+    const nestedLaunch =
+      raw.launch && typeof raw.launch === 'object' && !Array.isArray(raw.launch)
+        ? (raw.launch as Record<string, unknown>)
+        : null
+    const nestedOptions =
+      nestedLaunch?.options &&
+      typeof nestedLaunch.options === 'object' &&
+      !Array.isArray(nestedLaunch.options)
+        ? (nestedLaunch.options as Record<string, unknown>)
+        : null
+    const effortRaw = nestedOptions?.effort
+    const nestedEffort =
+      typeof effortRaw === 'string'
+        ? nonEmptyText(effortRaw)
+        : typeof effortRaw === 'number' && Number.isFinite(effortRaw)
+          ? String(effortRaw)
+          : null
     entries.push({
       folder,
       id: textOf('id'),
@@ -385,6 +431,8 @@ export function parseRemoteBotMetadata(stdout: string): RemoteBotMetadataEntry[]
       avatarRevision: numberOrNull(raw.avatarRevision),
       specialty: textOf('specialty'),
       generatedOverMascot: textOf('generatedOverMascot'),
+      launchModel: nonEmptyText(raw.launchModel) ?? nonEmptyText(nestedLaunch?.model),
+      launchEffort: nonEmptyText(raw.launchEffort) ?? nestedEffort,
       mtimeMs: numberOrNull(raw.mtimeMs),
       size: numberOrNull(raw.size)
     })
@@ -449,11 +497,15 @@ function buildRemoteRecords(
       uploadedDataUrl,
       canonicalFolder
     )
+    const agent = entry.agent?.trim() || 'other'
     records.push({
       folder: canonicalFolder,
       id,
       name,
-      agent: entry.agent ?? 'other',
+      agent,
+      rawAgent: agent,
+      ...(entry.launchModel ? { launchModel: entry.launchModel } : {}),
+      ...(entry.launchEffort ? { launchEffort: entry.launchEffort } : {}),
       avatarRaw: entry.avatar,
       avatarColor: entry.avatarColor,
       generatedOverMascot: entry.generatedOverMascot,
