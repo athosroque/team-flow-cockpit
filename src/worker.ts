@@ -22,7 +22,8 @@ import {
   MAX_WORKER_LIST_PAGES,
   mapWithConcurrency,
   WORKER_LIST_PAGE_SIZE,
-  type CliScope
+  type CliScope,
+  type OrcaCliBridge
 } from './data/orca-cli-bridge'
 import { goHomeBack, openBot, openWorkspace, type OpenHost } from './data/open-actions'
 import {
@@ -322,13 +323,50 @@ export function workerCapWarnings(
   return warnings
 }
 
-async function gather(
+export interface GatherDependencies {
+  bridge?: OrcaCliBridge
+  loadBotRecords?: () => Promise<BotFsRecord[]>
+  loadRemoteBotRecords?: (
+    targetEnvironment: string,
+    options: { force: boolean }
+  ) => Promise<BotFsRecord[]>
+  loadLocalOverlay?: typeof loadLocalOverlay
+  readOpencodeGlobalModel?: () => Promise<string | null>
+}
+
+export async function gather(
   orca: OrcaWorkerApi,
   settings: Settings,
-  force: boolean
+  force: boolean,
+  deps: GatherDependencies = {}
+): Promise<TelemetrySnapshot> {
+  return gatherWithDependencies(
+    orca,
+    settings,
+    force,
+    deps.bridge ?? bridge,
+    deps.loadBotRecords ?? loadBotRecords,
+    deps.loadRemoteBotRecords ?? loadRemoteBotRecords,
+    deps.loadLocalOverlay ?? loadLocalOverlay,
+    deps.readOpencodeGlobalModel ?? readOpencodeGlobalModel
+  )
+}
+
+async function gatherWithDependencies(
+  orca: OrcaWorkerApi,
+  settings: Settings,
+  force: boolean,
+  bridge: OrcaCliBridge,
+  readBotRecords: () => Promise<BotFsRecord[]>,
+  loadRemoteBotRecords: (
+    targetEnvironment: string,
+    options: { force: boolean }
+  ) => Promise<BotFsRecord[]>,
+  readOverlay: typeof loadLocalOverlay,
+  readGlobalModel: () => Promise<string | null>
 ): Promise<TelemetrySnapshot> {
   const now = Date.now()
-  const overlay = await loadLocalOverlay({
+  const overlay = await readOverlay({
     configPath: settings.localConfigPath || undefined
   }).catch(() => ({}))
   const effectiveTargetEnvironment = resolveEffectiveTargetEnvironment(
@@ -351,7 +389,7 @@ async function gather(
     remoteHostId,
     opencodeGlobalModel
   ] = await Promise.all([
-    loadBotRecords().catch(() => []),
+    readBotRecords().catch(() => []),
     remoteAvatarsEnabled
       ? loadRemoteBotRecords(effectiveTargetEnvironment, { force }).catch(
           () => [] as BotFsRecord[]
@@ -364,7 +402,7 @@ async function gather(
     bridge.workerList(force).catch(() => [] as RawWorker[]),
     bridge.worktreePs(force).catch(() => [] as RawWorktree[]),
     bridge.remoteHostId(force).catch(() => null),
-    readOpencodeGlobalModel().catch(() => null)
+    readGlobalModel().catch(() => null)
   ])
 
   const workers = rawWorkers.map((raw) =>
@@ -381,6 +419,7 @@ async function gather(
 
   const botList = botListOutcome.value.filter((entry) => !isIgnoredBot(entry))
   const botListOk = botListOutcome.ok
+  const localBotListFallback = bridge.botListLocalFailed()
   const botMeta: BotMeta[] = botList.map((entry) => {
     const scope = bridge.botScopeFor(entry.name, entry.id)
     const environmentSelector = bridge.botEnvironmentFor(entry.name, entry.id)
@@ -413,7 +452,11 @@ async function gather(
     }
   })
 
-  const records = mergeBotRecords(diskRecords, botMeta, { botListOk, remoteRecords })
+  const records = mergeBotRecords(diskRecords, botMeta, {
+    botListOk,
+    localBotListFallback,
+    remoteRecords
+  })
 
   // Escopo explícito por bot, indexado por chave inequívoca (`bot.id` e `${scope}:${name}`):
   // homônimos entre escopos nunca compartilham escopo/itens/chats.
@@ -425,6 +468,11 @@ async function gather(
       scopeByBot.set(`${scope}:${entry.name}`, scope)
     }
     for (const record of records) {
+      if (localBotListFallback && record.hostKind === 'local') {
+        scopeByBot.set(record.id, 'local')
+        scopeByBot.set('local:' + record.name, 'local')
+        continue
+      }
       if (scopeByBot.has(record.id)) continue
       const matched =
         botList.find((entry) => entry.id === record.id) ??

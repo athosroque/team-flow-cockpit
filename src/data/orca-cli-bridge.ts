@@ -903,6 +903,8 @@ export class OrcaCliBridge {
   private readonly botServerKeys = new Set<string>()
   /** Bots pareados vistos em modo local-only: nunca consultar sem `--environment`. */
   private readonly blockedRemoteBots = new Set<string>()
+  /** `true` quando o escopo `local` do último `botList()` falhou neste ciclo. */
+  private localBotListFailed = false
   private readonly workerScope = new Map<string, CliScope>()
   private readonly worktreeScope = new Map<string, CliScope>()
 
@@ -1014,6 +1016,7 @@ export class OrcaCliBridge {
     this.botEnvironment.clear()
     this.botServerKeys.clear()
     this.blockedRemoteBots.clear()
+    this.localBotListFailed = false
     this.workerScope.clear()
     this.worktreeScope.clear()
     clearRemoteBotAvatarCache()
@@ -1207,12 +1210,20 @@ export class OrcaCliBridge {
     return invocations
   }
 
-  private noteFailure(sourceKey: string, label: string, error: unknown, stderr?: string): void {
+  private noteFailure(
+    sourceKey: string,
+    label: string,
+    error: unknown,
+    args: readonly string[],
+    stderr?: string
+  ): void {
     const message = error instanceof Error ? error.message : String(error)
     const code =
       (error as NodeJS.ErrnoException)?.code ??
       (message.includes('inválido') ? 'argumento-invalido' : 'erro')
-    const target = this.remoteEnabled() ? ` @ ${this.targetEnvironment}` : ''
+    const envIndex = args.indexOf('--environment')
+    const envTarget = envIndex >= 0 ? (args[envIndex + 1] ?? '').trim() : ''
+    const target = envTarget ? ` @ ${envTarget}` : ' @ local'
     // stderr vazio (ou só espaço) não pode esconder a causa impressa no stdout:
     // o CLI do Orca devolve `{"ok":false,"error":{code,message}}` em stdout.
     const stdoutDetail = (error as { stdoutDetail?: unknown })?.stdoutDetail
@@ -1317,7 +1328,9 @@ export class OrcaCliBridge {
         remote ? this.remoteTimeoutMs : this.timeoutMs
       )
     } catch (error) {
-      if (!options.silent) this.noteFailure(sourceKey, this.commandLabel(this.command), error)
+      if (!options.silent) {
+        this.noteFailure(sourceKey, this.commandLabel(this.command), error, args)
+      }
       return Promise.reject(error instanceof Error ? error : new Error(String(error)))
     }
 
@@ -1335,6 +1348,7 @@ export class OrcaCliBridge {
             sourceKey,
             invocation.label,
             error,
+            args,
             (error as { stderr?: string })?.stderr
           )
         }
@@ -1406,7 +1420,8 @@ export class OrcaCliBridge {
     key: string,
     args: string[],
     ttlMs: number,
-    force: boolean
+    force: boolean,
+    onFailure?: () => void
   ): Promise<T> {
     const generation = this.generation
     const existing = this.lastValid.get(key)
@@ -1426,6 +1441,7 @@ export class OrcaCliBridge {
       return value
     } catch (error) {
       if (this.generation !== generation || this.epochOf(key) !== epoch) throw error
+      onFailure?.()
       const entry = this.lastValid.get(key)
       if (entry) {
         const now = this.now()
@@ -1453,7 +1469,8 @@ export class OrcaCliBridge {
     keyOf: (value: T) => string | null | undefined,
     remember?: (scope: CliScope, values: T[]) => void,
     onAllFail?: () => void,
-    preferLocal?: (remoteEntry: T, localEntry: T) => boolean
+    preferLocal?: (remoteEntry: T, localEntry: T) => boolean,
+    onScopeFailure?: (scope: CliScope) => void
   ): Promise<T[]> {
     const scopes = this.scopes()
     const generation = this.generation
@@ -1463,7 +1480,8 @@ export class OrcaCliBridge {
         `${baseKey}:${scope}`,
         this.argsFor(args, scope),
         ttlMs,
-        force
+        force,
+        () => onScopeFailure?.(scope)
       )
       const values = extract(result)
       if (this.generation === generation) remember?.(scope, values)
@@ -1472,7 +1490,13 @@ export class OrcaCliBridge {
     let failures = 0
     const [remote, local] = await Promise.all(
       scopes.map((scope) =>
-        this.staleCached<unknown>(`${baseKey}:${scope}`, this.argsFor(args, scope), ttlMs, force)
+        this.staleCached<unknown>(
+          `${baseKey}:${scope}`,
+          this.argsFor(args, scope),
+          ttlMs,
+          force,
+          () => onScopeFailure?.(scope)
+        )
           .then((value) => ({ scope, values: extract(value) }))
           .catch(() => {
             failures += 1
@@ -1662,32 +1686,54 @@ export class OrcaCliBridge {
       : null
   }
 
+  /** `true` quando o escopo `local` de `botList()` falhou no último ciclo. */
+  botListLocalFailed(): boolean {
+    return this.localBotListFailed
+  }
+
   async botList(force = false): Promise<BotListEntry[]> {
+    const generation = this.generation
+    const localScopeRequested = this.scopes().includes('local')
+    let localFailed = false
     let allFailed = false
     const rawByScope: Partial<Record<CliScope, BotListEntry[]>> = {}
-    const merged = await this.scoped<BotListEntry>(
-      'bot-list',
-      ['bot', 'list'],
-      TTL.bots,
-      force,
-      (value) =>
-        arrayOrEmpty<BotListEntry>(
-          value && typeof value === 'object'
-            ? (value as { bots?: unknown }).bots
-            : undefined
-        ),
-      (bot) => {
-        const id = (bot.id ?? '').trim().toLowerCase()
-        return id ? `id:${id}` : `name:${(bot.name ?? '').trim().toLowerCase()}`
-      },
-      (scope, list) => {
-        rawByScope[scope] = list
-      },
-      () => {
-        allFailed = true
-      },
-      preferLocalBot
-    )
+    let merged: BotListEntry[]
+    try {
+      merged = await this.scoped<BotListEntry>(
+        'bot-list',
+        ['bot', 'list'],
+        TTL.bots,
+        force,
+        (value) =>
+          arrayOrEmpty<BotListEntry>(
+            value && typeof value === 'object'
+              ? (value as { bots?: unknown }).bots
+              : undefined
+          ),
+        (bot) => {
+          const id = (bot.id ?? '').trim().toLowerCase()
+          return id ? `id:${id}` : `name:${(bot.name ?? '').trim().toLowerCase()}`
+        },
+        (scope, list) => {
+          rawByScope[scope] = list
+        },
+        () => {
+          allFailed = true
+        },
+        preferLocalBot,
+        (scope) => {
+          if (scope === 'local') localFailed = true
+        }
+      )
+    } catch (error) {
+      if (this.generation === generation) {
+        this.localBotListFailed = localScopeRequested && localFailed
+      }
+      throw error
+    }
+    if (this.generation === generation) {
+      this.localBotListFailed = localScopeRequested && localFailed
+    }
     // Falha em todos os escopos (sem último valor válido): o worker cai no disco local.
     if (allFailed) throw new Error('bot list indisponível em todos os escopos')
 

@@ -1,6 +1,15 @@
 // Testes unitários de normalização de worktrees locais/SSH no worker.
+import { execFile } from 'node:child_process'
 import { assert, test } from 'orca/testing'
-import { normalizeLocalWorktree, resolveEffectiveTargetEnvironment } from './worker'
+import type { OrcaWorkerApi } from 'orca/worker'
+import { createBridge } from './data/orca-cli-bridge'
+import {
+  gather,
+  normalizeLocalWorktree,
+  resolveEffectiveTargetEnvironment,
+  type Settings
+} from './worker'
+import type { BotFsRecord } from './types'
 
 test('normalizeLocalWorktree(win32): caminho POSIX em /home/ ou /root/ classifica como SSH sem hostId local', () => {
   const homeTree = normalizeLocalWorktree(
@@ -89,4 +98,157 @@ test('normalizeLocalWorktree: hostId remoto preserva SSH e hostDetail coerente',
   assert.equal(remoteHost.hostLabel, 'SSH')
   assert.equal(remoteHost.hostId, 'runtime:remote-1')
   assert.equal(remoteHost.hostDetail, 'runtime:remote-1')
+})
+
+function localDiskBot(id: string, name: string): BotFsRecord {
+  return {
+    folder: id,
+    id,
+    name,
+    agent: 'opencode',
+    avatarRaw: null,
+    avatarColor: null,
+    generatedOverMascot: null,
+    avatarRevision: null,
+    avatarPngPath: null,
+    avatarMtimeMs: null,
+    avatarSize: null,
+    avatar: { kind: 'fallback', src: null }
+  }
+}
+
+test('gather: fallback local preserva bots do disco e consulta itens/chats sem --environment', async () => {
+  const calls: string[][] = []
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    calls.push(args)
+    const remote = args.includes('--environment')
+    if (args[0] === 'bot' && args[1] === 'list') {
+      if (!remote) {
+        cb(Object.assign(new Error('local bot list timeout'), { code: 'ETIMEDOUT' }), '', '')
+        return
+      }
+      cb(
+        null,
+        JSON.stringify({
+          ok: true,
+          result: {
+            bots: [
+              { id: 'remote-bot-1', name: 'Remote Bot One', agent: 'opencode' },
+              { id: 'remote-paused-1', name: 'Local Bot One', agent: 'opencode', paused: true }
+            ]
+          }
+        }),
+        ''
+      )
+      return
+    }
+    if (args[0] === 'bot' && args[1] === 'item') {
+      cb(null, JSON.stringify({ ok: true, result: { items: [] } }), '')
+      return
+    }
+    if (args[0] === 'bot' && args[1] === 'chats') {
+      cb(null, JSON.stringify({ ok: true, result: { chats: [] } }), '')
+      return
+    }
+    if (args.includes('worker-list')) {
+      cb(null, JSON.stringify({ ok: true, result: { workers: [] } }), '')
+      return
+    }
+    if (args.includes('worktree') && args.includes('ps')) {
+      cb(
+        null,
+        JSON.stringify({
+          ok: true,
+          result: {
+            worktrees: remote
+              ? []
+              : [
+                  {
+                    worktreeId: 'wt-local-1',
+                    bot: 'Local Bot One',
+                    hostId: 'local',
+                    status: 'working'
+                  }
+                ]
+          }
+        }),
+        ''
+      )
+      return
+    }
+    if (args[0] === 'host' && args[1] === 'list') {
+      cb(null, JSON.stringify({ ok: true, result: { hosts: [] } }), '')
+      return
+    }
+    cb(null, JSON.stringify({ ok: true, result: {} }), '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: 'remote-host-a',
+    includeLocalBots: true
+  })
+  const settings: Settings = {
+    refreshIntervalSeconds: 15,
+    notifyOnNeedsYou: true,
+    showDoneHours: 24,
+    targetEnvironment: 'remote-host-a',
+    includeLocalBots: true,
+    remoteLabel: '',
+    ownerName: '',
+    localConfigPath: ''
+  }
+
+  const snapshot = await gather({} as OrcaWorkerApi, settings, true, {
+    bridge,
+    loadBotRecords: async () => [
+      localDiskBot('local-bot-1', 'Local Bot One'),
+      localDiskBot('local-bot-2', 'Local Bot Two')
+    ],
+    loadRemoteBotRecords: async () => [],
+    loadLocalOverlay: async () => ({}),
+    readOpencodeGlobalModel: async () => null
+  })
+
+  assert.equal(bridge.botListLocalFailed(), true)
+  assert.deepEqual(
+    snapshot.bots.map((bot) => bot.name).sort(),
+    ['Local Bot One', 'Local Bot Two', 'Remote Bot One']
+  )
+  assert.match(snapshot.diagnostics ?? '', /@ local/)
+  assert.doesNotMatch(snapshot.diagnostics ?? '', /@ remote-host-a/)
+
+  const botCalls = calls.filter(
+    (args) => args[0] === 'bot' && (args[1] === 'item' || args[1] === 'chats')
+  )
+  const callsForBot = (name: string) =>
+    botCalls.filter((args) => {
+      const index = args.indexOf('--bot')
+      return index >= 0 && args[index + 1] === name
+    })
+
+  const localOneCalls = callsForBot('Local Bot One')
+  assert.ok(localOneCalls.some((args) => args[1] === 'item'))
+  assert.ok(localOneCalls.some((args) => args[1] === 'chats'))
+  for (const args of localOneCalls) {
+    assert.equal(
+      args.includes('--environment'),
+      false,
+      'bot local recuperado do disco roda sem --environment'
+    )
+  }
+
+  const localTwoCalls = callsForBot('Local Bot Two')
+  assert.ok(localTwoCalls.some((args) => args[1] === 'item'))
+  for (const args of localTwoCalls) {
+    assert.equal(args.includes('--environment'), false)
+  }
+
+  const remoteOneCalls = callsForBot('Remote Bot One')
+  assert.ok(remoteOneCalls.some((args) => args[1] === 'item'))
+  for (const args of remoteOneCalls) {
+    assert.ok(args.includes('--environment'))
+    assert.equal(args[args.indexOf('--environment') + 1], 'remote-host-a')
+  }
 })

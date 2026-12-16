@@ -294,6 +294,69 @@ test('mergeBotRecords: bots locais ignoram homônimo antigo em remoteRecords e u
 })
 
 
+test('mergeBotRecords: fallback local preserva bots do disco e suprime homônimo remoto pausado', () => {
+  const localDisk = [
+    botRecord({
+      id: 'local-bot-1',
+      name: 'Local Bot One',
+      folder: 'local-bot-one',
+      src: dataUrl('local-bot-one')
+    }),
+    botRecord({
+      id: 'local-bot-2',
+      name: 'Local Bot Two',
+      folder: 'local-bot-two',
+      src: dataUrl('local-bot-two')
+    }),
+    botRecord({
+      id: 'unreviewed-bot',
+      name: 'Unreviewed agent work',
+      folder: 'unreviewed-agent-work',
+      src: dataUrl('ignorado')
+    })
+  ]
+  const metas: BotMeta[] = [
+    { id: 'remote-bot-1', name: 'Remote Bot One', agent: 'opencode', hostKind: 'ssh' },
+    {
+      id: 'remote-paused-1',
+      name: '  local bot ONE ',
+      agent: 'opencode',
+      paused: true,
+      hostKind: 'ssh'
+    }
+  ]
+
+  const merged = mergeBotRecords(localDisk, metas, {
+    botListOk: true,
+    localBotListFallback: true
+  })
+
+  assert.deepEqual(
+    merged.map((record) => record.name),
+    ['Local Bot One', 'Local Bot Two', 'Remote Bot One']
+  )
+  const localOne = merged.find((record) => record.id === 'local-bot-1')
+  assert.equal(localOne?.hostKind, 'local')
+  assert.equal(localOne?.paused, undefined)
+  assert.equal(localOne?.avatar.src, dataUrl('local-bot-one'))
+  const localTwo = merged.find((record) => record.id === 'local-bot-2')
+  assert.equal(localTwo?.hostKind, 'local')
+  assert.equal(merged.some((record) => record.id === 'remote-paused-1'), false)
+  assert.equal(
+    merged.filter((record) => record.name.trim().toLowerCase() === 'local bot one').length,
+    1,
+    'apenas o bot local ativo permanece; homônimo remoto pausado é suprimido'
+  )
+  assert.equal(merged.some((record) => record.id === 'unreviewed-bot'), false)
+
+  const withoutFallback = mergeBotRecords(localDisk, metas, { botListOk: true })
+  assert.equal(
+    withoutFallback.some((record) => record.id === 'local-bot-2'),
+    false,
+    'sem o fallback local, bot só do disco continua fora'
+  )
+})
+
 test('fallback determinístico: mascote SVG e cor de destaque por hash estável de id/nome', () => {
   const key = 'bot-123'
   const mascot = deterministicMascotFor(key)
