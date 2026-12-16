@@ -205,47 +205,22 @@ export function modelLabelFor(agent: string | null | undefined): string {
   return value.charAt(0).toUpperCase() + value.slice(1)
 }
 
-const EXPECTED_OPENCODE_PROVIDER = 'opencode-go'
-const EXPECTED_OPENCODE_MODEL = 'deepseek-v4.1-flash'
-const FREE_MODEL_MARKERS = ['big-pickle', 'free', 'gratuit', 'no-cost']
-
-function looksLikeFreeModel(provider: string, model: string): boolean {
-  const combined = `${provider}/${model}`.toLowerCase()
-  if (FREE_MODEL_MARKERS.some((marker) => combined.includes(marker))) return true
-  return provider === 'opencode'
-}
-
 /**
  * Classifica o modelo real informado pelo host:
- * - `standard`: `provider/model` esperado (ex.: `opencode/opencode-go/deepseek-v4.1-flash`);
- * - `unspecified`: host só informou o motor, sem `provider/model`;
- * - `nonstandard`: modelo gratuito/não esperado (ex.: `opencode/big-pickle`).
+ * - `standard`: qualquer modelo explícito informado (ex.: `opencode/big-pickle`,
+ *   `opencode/opencode-go/deepseek-v4.1-flash`, `antigravity/gemini-4-hydrogen`);
+ * - `unspecified`: host só informou o motor, sem modelo explícito (vazio/indefinido).
+ * A UI já exibe o modelo real em uso; não há alerta de modelo fora do padrão.
  */
 export function modelStatusFor(agent: string | null | undefined): ModelStatus {
   const value = (agent ?? '').trim()
   if (!value) return 'unspecified'
   const engine = agentEngine(value)
-  const parts = value.split('/').filter(Boolean)
-  if (engine === 'opencode') {
+  if (engine === 'opencode' || engine === 'antigravity') {
+    const parts = value.split('/').filter(Boolean)
     if (!value.includes('/') || parts.length < 2) return 'unspecified'
-    const model = (parts[parts.length - 1] ?? '').toLowerCase()
-    const provider = (parts[parts.length - 2] ?? '').toLowerCase()
-    if (looksLikeFreeModel(provider, model)) return 'nonstandard'
-    if (provider === EXPECTED_OPENCODE_PROVIDER && model === EXPECTED_OPENCODE_MODEL) {
-      return 'standard'
-    }
-    return 'nonstandard'
   }
-  if (engine === 'antigravity') {
-    if (!value.includes('/') || parts.length < 2) return 'unspecified'
-    const model = (parts[parts.length - 1] ?? '').toLowerCase()
-    const provider = (parts[parts.length - 2] ?? '').toLowerCase()
-    return looksLikeFreeModel(provider, model) ? 'nonstandard' : 'standard'
-  }
-  if (!value.includes('/') || parts.length < 2) return 'standard'
-  const model = (parts[parts.length - 1] ?? '').toLowerCase()
-  const provider = (parts[parts.length - 2] ?? '').toLowerCase()
-  return looksLikeFreeModel(provider, model) ? 'nonstandard' : 'standard'
+  return 'standard'
 }
 
 /**
@@ -386,6 +361,7 @@ export async function loadBotRecords(botsRoot = BOTS_ROOT): Promise<BotFsRecord[
         avatarColor: typeof config.avatarColor === 'string' ? config.avatarColor : null,
         generatedOverMascot: generated,
         avatarRevision: typeof config.avatarRevision === 'number' ? config.avatarRevision : null,
+        ...(typeof config.paused === 'boolean' ? { paused: config.paused } : {}),
         avatarPngPath: mtimeMs === null ? null : pngPath,
         avatarMtimeMs: mtimeMs,
         avatarSize: size,
@@ -461,9 +437,11 @@ export interface MergeBotRecordsOptions {
  *   disco é adicionado, o que elimina zumbis como `unreviewed-agent-work`.
  * - Sem `botListOk` (CLI falhou por completo), usa o disco como fallback, ignorando os
  *   bots internos e sem inventar escopo remoto (quem monta o snapshot os marca `local`).
- * - Bots locais (`hostKind !== 'ssh'`) usam exclusivamente o disco local. Bots `ssh` sem
- *   registro local caem em `remoteRecords` (id e depois nome normalizado), cujo avatar
- *   real em `data:` URL vence os mascotes determinísticos.
+ * - Bots locais (`hostKind !== 'ssh'`) usam exclusivamente o disco local. Bots `ssh` usam
+ *   exclusivamente `remoteRecords` (id e depois nome normalizado) e nunca consomem
+ *   `diskRecords`; sem match remoto caem em `recordFromMeta(meta)`. O avatar real em
+ *   `data:` URL vence os mascotes determinísticos e homônimos local×SSH preservam o
+ *   avatar, a pasta e o launch do bot local.
  */
 export function mergeBotRecords(
   records: BotFsRecord[],
@@ -520,15 +498,19 @@ export function mergeBotRecords(
     if (!meta?.id && !meta?.name) continue
     const idKey = normalizeBotKey(meta.id)
     const nameKey = normalizeBotKey(meta.name)
-    let source = pick(diskIndex, idKey, nameKey)
+    let source: BotFsRecord | undefined
     let fromRemote = false
-    if (source && usedDisk.has(source)) source = undefined
-    if (!source && meta.hostKind === 'ssh') {
+    if (meta.hostKind === 'ssh') {
+      // Bot SSH nunca pode consumir `diskRecords` local (nem por id, nem por nome):
+      // homônimos local×SSH preservam avatar/pasta/launch do bot local.
       const remote = pick(remoteIndex, idKey, nameKey)
       if (remote && !usedRemote.has(remote)) {
         source = remote
         fromRemote = true
       }
+    } else {
+      const local = pick(diskIndex, idKey, nameKey)
+      if (local && !usedDisk.has(local)) source = local
     }
     if (source) {
       if (fromRemote) usedRemote.add(source)

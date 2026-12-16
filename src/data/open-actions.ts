@@ -9,10 +9,11 @@ export interface OpenHost {
   call(method: string, params?: unknown): Promise<unknown>
 }
 
-interface WorkspaceRow {
+export interface WorkspaceRow {
   id?: string
   name?: string
   path?: string
+  kind?: string | null
   branch?: string | null
   hostId?: string | null
   identityKey?: string | null
@@ -30,24 +31,41 @@ function stripIdentityPrefix(value: string | null | undefined): string {
 /** `hostId` que o Orca usa para o próprio computador. */
 const LOCAL_HOST_ID = 'local'
 
-function quote(value: string): string {
+function quotePosix(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`
 }
 
-function botFallback(input: OpenBotInput): string {
-  const bot = quote(input.botName)
-  return input.chatId
-    ? `orca bot chats open ${quote(input.chatId)} --bot ${bot}`
-    : `orca bot chats --bot ${bot}`
+function quotePowerShell(value: string): string {
+  return `'${value.replace(/'/g, `''`)}'`
 }
 
-function workspaceFallback(input: OpenWorkspaceInput): string {
+function commandFor(platform: string): { bin: string; quote: (value: string) => string } {
+  if (platform === 'win32') return { bin: 'orca.exe', quote: quotePowerShell }
+  return { bin: 'orca', quote: quotePosix }
+}
+
+export function botFallback(
+  input: OpenBotInput,
+  platform: string = process.platform
+): string {
+  const { bin, quote } = commandFor(platform)
+  const bot = quote(input.botName)
+  return input.chatId
+    ? `${bin} bot chats open ${quote(input.chatId)} --bot ${bot}`
+    : `${bin} bot chats --bot ${bot}`
+}
+
+export function workspaceFallback(
+  input: OpenWorkspaceInput,
+  platform: string = process.platform
+): string {
+  const { bin, quote } = commandFor(platform)
   const selector = input.identityKey
     ? `identity:${input.identityKey}`
     : /^(id:|folder:|identity:)/i.test(input.workspaceId)
       ? input.workspaceId
       : `id:${input.workspaceId}`
-  return `orca worktree activate --worktree ${quote(selector)}`
+  return `${bin} worktree activate --worktree ${quote(selector)}`
 }
 
 /** Monta `{ hostId }` só quando há um id real, para não enviar `hostId: undefined` ao Host. */
@@ -132,15 +150,18 @@ async function listWorkspaces(host: OpenHost): Promise<WorkspaceRow[]> {
   }
 }
 
-function matchesBotWorkspace(row: WorkspaceRow, input: OpenBotInput): boolean {
+export function matchesBotWorkspace(row: WorkspaceRow, input: OpenBotInput): boolean {
   if (input.hostId && row.hostId && row.hostId !== input.hostId) return false
   const name = (input.botName ?? '').trim().toLowerCase()
   const folder = (input.folder ?? '').trim().toLowerCase()
   const rowName = (row.name ?? '').trim().toLowerCase()
   const path = (row.path ?? '').trim().toLowerCase().replace(/\\/g, '/')
-  if (name && rowName === name) return true
+  // Pasta/home de bot: `/bots/<folder>` no fim do caminho ou dentro de `/.orca/bots/`.
+  // Um repositório git comum com o mesmo nome do bot nunca pode casar só pelo nome.
   if (folder && path.endsWith(`/bots/${folder}`)) return true
-  return false
+  if (!name || rowName !== name) return false
+  if (path.includes('/.orca/bots/')) return true
+  return (row.kind ?? '').trim().toLowerCase() === 'folder'
 }
 
 function matchesWorkspace(row: WorkspaceRow, input: OpenWorkspaceInput): boolean {
@@ -195,7 +216,8 @@ async function openWorkspaceRow(
 export async function openBot(
   host: OpenHost,
   input: OpenBotInput,
-  log?: OpenLogFn
+  log?: OpenLogFn,
+  platform: string = process.platform
 ): Promise<OpenActionResult> {
   const hostId = input.hostId ?? null
   const rows = await listWorkspaces(host)
@@ -218,7 +240,7 @@ export async function openBot(
       return {
         ok: false,
         reason: failureReason(error, 'paired_bot_not_openable_yet'),
-        fallbackCommand: botFallback(input),
+        fallbackCommand: botFallback(input, platform),
         message: `O bot ${input.botName} não abriu pelo painel; use o comando abaixo.`
       }
     }
@@ -227,7 +249,7 @@ export async function openBot(
   return {
     ok: false,
     reason: 'paired_bot_not_openable_yet',
-    fallbackCommand: botFallback(input),
+    fallbackCommand: botFallback(input, platform),
     message: `O bot ${input.botName} ainda não abre pelo painel; use o comando abaixo.`
   }
 }
@@ -265,15 +287,15 @@ export async function goHomeBack(
 export async function openWorkspace(
   host: OpenHost,
   input: OpenWorkspaceInput,
-  log?: OpenLogFn
+  log?: OpenLogFn,
+  platform: string = process.platform
 ): Promise<OpenActionResult> {
   const hostId = input.hostId ?? null
-  const canOpen = host.has('workspace.open') || host.has('bot.open')
-  if (!canOpen) {
+  if (!host.has('workspace.open')) {
     return {
       ok: false,
       reason: 'paired_workspace_not_openable_yet',
-      fallbackCommand: workspaceFallback(input),
+      fallbackCommand: workspaceFallback(input, platform),
       message: 'Este Orca não expõe abrir workspace pelo painel; use o comando abaixo.'
     }
   }
@@ -288,7 +310,7 @@ export async function openWorkspace(
       return {
         ok: false,
         reason: failureReason(error, 'workspace_open_failed'),
-        fallbackCommand: workspaceFallback(input),
+        fallbackCommand: workspaceFallback(input, platform),
         message: 'Não foi possível abrir o workspace agora; use o comando abaixo.'
       }
     }
@@ -306,7 +328,7 @@ export async function openWorkspace(
       return {
         ok: false,
         reason: failureReason(error, 'paired_workspace_not_openable_yet'),
-        fallbackCommand: workspaceFallback(input),
+        fallbackCommand: workspaceFallback(input, platform),
         message: 'O workspace está no host pareado e não abriu aqui; use o comando abaixo.'
       }
     }
@@ -326,7 +348,7 @@ export async function openWorkspace(
       return {
         ok: false,
         reason: failureReason(error, 'paired_workspace_not_openable_yet'),
-        fallbackCommand: workspaceFallback(input),
+        fallbackCommand: workspaceFallback(input, platform),
         message: 'Não foi possível localizar/abrir este workspace localmente neste host; use o comando abaixo.'
       }
     }
@@ -335,7 +357,7 @@ export async function openWorkspace(
   return {
     ok: false,
     reason: 'paired_workspace_not_openable_yet',
-    fallbackCommand: workspaceFallback(input),
+    fallbackCommand: workspaceFallback(input, platform),
     message: 'Não foi possível localizar/abrir este workspace localmente neste host; use o comando abaixo.'
   }
 }
