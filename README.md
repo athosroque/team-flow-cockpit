@@ -21,6 +21,12 @@ orca plugin install athosroque.team-flow-cockpit
 
 After installing, open the **Team Flow** (`activity`) icon in Orca's sidebar.
 
+### What's new in 1.2.1
+
+- **Simplified top bar:** removed the search bar and the `PR / CI` quick filters; the `State` and `Engine` filters, `Snooze 30m`, and the selected-bot banner remain.
+- **Completed tab refinements:** the `Refresh` button now spins only the `↻` glyph, and the completed list/drawer shows all real item data (description, done criteria, close note, assignee, issue, linked workspace, dispatches/timeline, session title, and BRT timestamps) without overriding the real description with the close note.
+- **System chip:** shows RAM and CPU side by side with independent amber/red severity (CPU amber from 70%, red from 88%) and the button border reflects the highest severity.
+
 ### What's new in 1.2.0
 
 - **Completed tab on demand:** browse finished items with `24h / 7d / 30d / All` windows and `Done / Cancelled` outcome filters, served from a 5-minute cache and reusing the existing item drawer (no extra buttons).
@@ -140,6 +146,12 @@ orca plugin install athosroque.team-flow-cockpit
 ```
 
 Após instalar, abra o ícone **Team Flow** (`activity`) na barra lateral do Orca.
+
+### Novidades da 1.2.1
+
+- **Barra superior simplificada:** removidas a barra de busca e os filtros rápidos `PR / CI`; permanecem os filtros `Estado` e `Motor`, o botão `Silenciar 30m` e o banner de filtro por bot selecionado.
+- **Ajustes em Finalizados:** o botão `Atualizar` agora gira apenas o glifo `↻`, e a lista/drawer de finalizados exibe todos os dados reais do item (descrição, critério de pronto, nota de fechamento, atribuído a, issue, workspace vinculado, dispatches/timeline, título da sessão e datas em BRT) sem sobrescrever a descrição real com a nota de fechamento.
+- **Chip de sistema:** exibe RAM e CPU lado a lado com severidade âmbar/vermelha independente (CPU âmbar a partir de 70%, vermelha a partir de 88%) e a borda do botão reflete a maior severidade.
 
 ### Novidades da 1.2.0
 

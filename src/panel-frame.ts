@@ -37,12 +37,6 @@ import {
 } from './data/bot-view'
 import { buildDemoSnapshot } from './data/demo-fixture'
 import {
-  extractRepoOptions,
-  matchesBotSearch,
-  matchesItemSearch,
-  renderSearchBarHtml
-} from './data/cockpit-search'
-import {
   buildSanitizedDiagnosticsJson,
   renderDiagnosticsPopoverHtml
 } from './data/diagnostics-export'
@@ -66,8 +60,6 @@ import {
 import {
   buildPrCiContext,
   classifyItemPrCi,
-  countPrCiFilters,
-  matchesPrCiFilter,
   prChecksUrlFor
 } from './data/pr-ci-filters'
 import {
@@ -86,12 +78,15 @@ import {
   ageBand,
   classifyWorkerAttention,
   cleanDecorativeTitle,
+  combineSeverityClass,
+  cpuSeverityClass,
   engineLabel,
   formatAgeCompact,
   formatBrasiliaClock,
   formatBrasiliaDateTime,
   formatBrasiliaFooterStamps,
   formatBrasiliaHourMinute,
+  formatBrasiliaShortDateTime,
   formatCpuPercent,
   formatLoadAverage,
   formatRelativeAgoMinute,
@@ -131,7 +126,6 @@ import type {
   ItemTimelineNode,
   MemoryDiagnosticsResult,
   MemoryDiagnosticsSide,
-  PrCiFilter,
   TaskFlowItem,
   TelemetrySnapshot,
   WorkerAttentionKind,
@@ -189,8 +183,6 @@ let sysPopoverOpen = false
 let sysMeasureResult: MemoryDiagnosticsResult | null = null
 let sysMeasuring = false
 let diagPopoverOpen = false
-let searchQuery = ''
-let repoFilter = 'all'
 let itemsTab: 'active' | 'completed' = 'active'
 let doneHistoryWindow: DoneHistoryWindow = '7d'
 let doneHistoryOutcome: DoneHistoryOutcome = 'all'
@@ -201,7 +193,6 @@ let doneHistoryTruncated = false
 let doneHistoryLoadedWindow: DoneHistoryWindow | null = null
 let doneHistorySeq = 0
 let selectedDoneItem: DoneHistoryItem | null = null
-let prCiFilter: PrCiFilter = 'all'
 const openTerminalPeeks = new Map<string, TerminalPeekViewState>()
 const terminalPeekReqSeq = new Map<string, number>()
 let customBotOrder: string[] = loadSavedBotOrder()
@@ -481,38 +472,14 @@ function activePanelLocale(snap: TelemetrySnapshot | null = snapshot): PanelLoca
   return resolvePanelLocale(snap?.language)
 }
 
-function activeSearchInputElement(): HTMLInputElement | null {
-  if (typeof document === 'undefined') return null
-  const active = document.activeElement as
-    | (HTMLElement & { dataset?: DOMStringMap; matches?: (selector: string) => boolean })
-    | null
-  if (!active) return null
-  if (active.dataset?.searchInput === '1') return active as unknown as HTMLInputElement
-  if (typeof active.matches === 'function' && active.matches('[data-search-input]')) {
-    return active as unknown as HTMLInputElement
-  }
-  return null
-}
-
-function isTextEntryTarget(target: unknown): boolean {
-  if (!target || typeof target !== 'object') return false
-  const element = target as { tagName?: string; isContentEditable?: boolean }
-  const tag = String(element.tagName ?? '').toUpperCase()
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
-  return element.isContentEditable === true
-}
-
 function visibleItems(items: TaskFlowItem[], bots: BotNode[]): TaskFlowItem[] {
-  const base = filterVisibleItems(items, bots, {
+  return filterVisibleItems(items, bots, {
     selectedBotId,
     engineFilter,
     quickFilter,
     botStateFilter,
     excludeDone: true
-  }).filter((item) => matchesItemSearch(item, searchQuery, repoFilter))
-  if (prCiFilter === 'all') return base
-  const prCiContext = buildPrCiContext(bots, items)
-  return base.filter((item) => matchesPrCiFilter(item, prCiFilter, prCiContext))
+  })
 }
 
 function botMatchesHostQuickFilter(bot: BotNode, kind: 'local' | 'ssh'): boolean {
@@ -597,17 +564,37 @@ function systemMetricsTitle(snap: TelemetrySnapshot): string {
   ].join(' · ')
 }
 
+function sysChipMetricSpans(
+  ramPct: string,
+  cpuPct: string,
+  ramTone: string,
+  cpuTone: string,
+  labeled: boolean
+): string {
+  const ramText = labeled ? `RAM ${esc(ramPct)}` : esc(ramPct)
+  const cpuText = labeled ? `CPU ${esc(cpuPct)}` : esc(cpuPct)
+  return `<span class="sys-chip-metric${ramTone ? ` ${ramTone}` : ''}">${ramText}</span> · <span class="sys-chip-metric${cpuTone ? ` ${cpuTone}` : ''}">${cpuText}</span>`
+}
+
 function sysChip(snap: TelemetrySnapshot): string {
   const thresholds = resolveThresholds(snap.thresholds)
   const metrics = snap.systemMetrics
   const hasHost = Boolean(metrics && metrics.host.totalMemBytes > 0)
-  const ramTone = hasHost ? memorySeverityClass(metrics?.host.memoryUsagePercent, thresholds) : ''
-  const toneClass = ramTone ? ` ${ramTone}` : ''
+  const ramTone = hasHost
+    ? memorySeverityClass(metrics?.host.memoryUsagePercent, thresholds)
+    : ''
+  const cpuTone = hasHost ? cpuSeverityClass(metrics?.host.cpuPercent) : ''
+  const tone = combineSeverityClass(ramTone, cpuTone)
+  const toneClass = tone ? ` ${tone}` : ''
+  const ramPct = formatSystemPercent(metrics?.host.memoryUsagePercent)
+  const cpuPct = formatSystemPercent(metrics?.host.cpuPercent)
   const full = hasHost
-    ? `RAM ${formatSystemPercent(metrics?.host.memoryUsagePercent)}`
+    ? sysChipMetricSpans(ramPct, cpuPct, ramTone, cpuTone, true)
     : 'Sys'
-  const compact = hasHost ? formatSystemPercent(metrics?.host.memoryUsagePercent) : 'Sys'
-  return `<button class="fbtn sys-chip${sysPopoverOpen ? ' is-open' : ''}${toneClass}" data-toggle-sys="1" aria-expanded="${sysPopoverOpen ? 'true' : 'false'}" aria-controls="tac-sys-popover" title="${esc(systemMetricsTitle(snap))}"><span class="sys-chip-full">${esc(full)}</span><span class="sys-chip-short">${esc(compact)}</span></button>`
+  const compact = hasHost
+    ? sysChipMetricSpans(ramPct, cpuPct, ramTone, cpuTone, false)
+    : 'Sys'
+  return `<button class="fbtn sys-chip${sysPopoverOpen ? ' is-open' : ''}${toneClass}" data-toggle-sys="1" aria-expanded="${sysPopoverOpen ? 'true' : 'false'}" aria-controls="tac-sys-popover" title="${esc(systemMetricsTitle(snap))}"><span class="sys-chip-full">${full}</span><span class="sys-chip-short">${compact}</span></button>`
 }
 
 function sysMeasureResultHtml(snap: TelemetrySnapshot): string {
@@ -649,13 +636,18 @@ function sysMeasureResultHtml(snap: TelemetrySnapshot): string {
 }
 
 function sysPopoverHtml(snap: TelemetrySnapshot): string {
+  const thresholds = resolveThresholds(snap.thresholds)
   const metrics = snap.systemMetrics
   const lastReading = metrics ? formatBrasiliaClock(metrics.atMs) : '—'
   const pluginLine = metrics
-    ? `RSS ${formatSystemBytes(metrics.worker.rssBytes)} · CPU ${formatSystemPercent(metrics.worker.cpuPercent)}`
+    ? esc(`RSS ${formatSystemBytes(metrics.worker.rssBytes)} · CPU ${formatSystemPercent(metrics.worker.cpuPercent)}`)
     : 'Sem leitura ainda'
+  const hostRamTone = metrics
+    ? memorySeverityClass(metrics.host.memoryUsagePercent, thresholds)
+    : ''
+  const hostCpuTone = metrics ? cpuSeverityClass(metrics.host.cpuPercent) : ''
   const hostLine = metrics
-    ? `RAM ${formatSystemBytes(metrics.host.usedMemBytes)} / ${formatSystemBytes(metrics.host.totalMemBytes)} (${formatSystemPercent(metrics.host.memoryUsagePercent)}) · CPU ${formatSystemPercent(metrics.host.cpuPercent)} (${metrics.host.cpuCount} núcleos)`
+    ? `RAM ${esc(formatSystemBytes(metrics.host.usedMemBytes))} / ${esc(formatSystemBytes(metrics.host.totalMemBytes))} (<span class="sys-pct${hostRamTone ? ` ${hostRamTone}` : ''}">${esc(formatSystemPercent(metrics.host.memoryUsagePercent))}</span>) · CPU <span class="sys-pct${hostCpuTone ? ` ${hostCpuTone}` : ''}">${esc(formatSystemPercent(metrics.host.cpuPercent))}</span> (${esc(String(metrics.host.cpuCount))} núcleos)`
     : 'Sem leitura ainda'
   const remoteName = snap.remoteLabel?.trim() ?? ''
   const measureLabel = remoteName ? `Medir Orca & ${remoteName}` : 'Medir Orca'
@@ -672,8 +664,8 @@ function sysPopoverHtml(snap: TelemetrySnapshot): string {
         <span class="sys-popover-title">Plugin + Host local</span>
         <span class="sys-popover-at">Última leitura ${esc(lastReading)}</span>
       </div>
-      <div class="sys-meter"><span class="sys-meter-label">Plugin</span><span class="sys-meter-value">${esc(pluginLine)}</span></div>
-      <div class="sys-meter"><span class="sys-meter-label">Host local</span><span class="sys-meter-value">${esc(hostLine)}</span></div>
+      <div class="sys-meter"><span class="sys-meter-label">Plugin</span><span class="sys-meter-value">${pluginLine}</span></div>
+      <div class="sys-meter"><span class="sys-meter-label">Host local</span><span class="sys-meter-value">${hostLine}</span></div>
       <div class="sys-measure-row">
         <button class="fbtn sys-measure" data-measure-mem="1" ${sysMeasuring ? 'disabled' : ''}>${sysMeasuring ? 'Medindo…' : esc(measureLabel)}</button>
         <span class="sys-measure-hint">${esc(measureHint)}</span>
@@ -698,26 +690,15 @@ function topBar(snap: TelemetrySnapshot): string {
   const waitingCount = scopedItems.filter((item) => item.status === 'waiting').length
   const localCount = scopedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'local')).length
   const sshCount = scopedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'ssh')).length
-  const baseActiveItems = filterVisibleItems(snap.items, snap.bots, {
-    selectedBotId,
-    engineFilter,
-    quickFilter,
-    botStateFilter,
-    excludeDone: true
-  }).filter((item) => matchesItemSearch(item, searchQuery, repoFilter))
-  const prCiContext = buildPrCiContext(snap.bots, snap.items)
-  const prCiCounts = countPrCiFilters(baseActiveItems, prCiContext)
   const stateAllActive =
     botStateFilter === 'all' &&
     selectedBotId === null &&
     quickFilter === 'all' &&
-    engineFilter === 'all' &&
-    prCiFilter === 'all'
+    engineFilter === 'all'
   const activeFilterCount =
     (botStateFilter !== 'all' ? 1 : 0) +
     (engineFilter !== 'all' ? 1 : 0) +
-    (quickFilter !== 'all' ? 1 : 0) +
-    (prCiFilter !== 'all' ? 1 : 0)
+    (quickFilter !== 'all' ? 1 : 0)
   const chip = (
     key: typeof quickFilter,
     cls: string,
@@ -756,7 +737,7 @@ function topBar(snap: TelemetrySnapshot): string {
       <div class="tac-row tac-row-2${filtersExpanded ? ' open' : ''}" id="tac-filters">
         <div class="tac-group" role="group" aria-label="Filtros de estado">
           <span class="tac-group-label">Estado</span>
-          <button class="fbtn ${stateAllActive ? 'active' : ''}" data-clear-state="1" title="Mostrar todos os bots (${total}) e limpar filtros de estado, busca, motor e seleção">Todos (${total})</button>
+          <button class="fbtn ${stateAllActive ? 'active' : ''}" data-clear-state="1" title="Mostrar todos os bots (${total}) e limpar filtros de estado, motor e seleção">Todos (${total})</button>
           <button class="fbtn ${botStateFilter === 'working' ? 'active' : ''}" data-bot-filter="working" title="Bots trabalhando agora (${counts.working}) · clique para filtrar">Ativos (${counts.working})</button>
           <button class="fbtn ${botStateFilter === 'waiting-review' ? 'active' : ''}" data-bot-filter="waiting-review" title="Bots aguardando revisão (${counts['waiting-review']}) · clique para filtrar">Revisão (${counts['waiting-review']})</button>
           <button class="fbtn ${botStateFilter === 'non-idle' ? 'active' : ''}" data-bot-filter="non-idle" title="Bots não ociosos, com fila ou próximo passo (${counts['non-idle']}) · clique para filtrar">Não ociosos (${counts['non-idle']})</button>
@@ -766,13 +747,6 @@ function topBar(snap: TelemetrySnapshot): string {
           <span class="tac-group-label">Motor</span>
           <button class="fbtn eng-ag ${engineFilter === 'antigravity' ? 'active' : ''}" data-filter="antigravity" title="Filtrar pelo motor Antigravity">${engineIconTag('antigravity')}Antigravity</button>
           <button class="fbtn eng-oc ${engineFilter === 'opencode' ? 'active' : ''}" data-filter="opencode" title="Filtrar pelo motor OpenCode Go">${engineIconTag('opencode')}OpenCode Go</button>
-        </div>
-        <div class="tac-group tac-group-prci" role="group" aria-label="${esc(str.prCiGroup)}">
-          <span class="tac-group-label">${esc(str.prCiGroup)}</span>
-          <button type="button" class="fbtn prci-btn${prCiFilter === 'failing' ? ' active' : ''}" data-pr-ci-filter="failing" aria-pressed="${prCiFilter === 'failing' ? 'true' : 'false'}" title="${esc(`${str.prCiFailing} (${prCiCounts.failing}) · clique para filtrar`)}">${esc(str.prCiFailing)} <span class="prci-count">${prCiCounts.failing}</span></button>
-          <button type="button" class="fbtn prci-btn${prCiFilter === 'ready' ? ' active' : ''}" data-pr-ci-filter="ready" aria-pressed="${prCiFilter === 'ready' ? 'true' : 'false'}" title="${esc(`${str.prCiReady} (${prCiCounts.ready}) · clique para filtrar`)}">${esc(str.prCiReady)} <span class="prci-count">${prCiCounts.ready}</span></button>
-          <button type="button" class="fbtn prci-btn${prCiFilter === 'pending' ? ' active' : ''}" data-pr-ci-filter="pending" aria-pressed="${prCiFilter === 'pending' ? 'true' : 'false'}" title="${esc(`${str.prCiPending} (${prCiCounts.pending}) · clique para filtrar`)}">${esc(str.prCiPending)} <span class="prci-count">${prCiCounts.pending}</span></button>
-          <button type="button" class="fbtn prci-btn${prCiFilter === 'no-pr' ? ' active' : ''}" data-pr-ci-filter="no-pr" aria-pressed="${prCiFilter === 'no-pr' ? 'true' : 'false'}" title="${esc(`${str.prCiNone} (${prCiCounts['no-pr']}) · clique para filtrar`)}">${esc(str.prCiNone)} <span class="prci-count">${prCiCounts['no-pr']}</span></button>
         </div>
         ${alertsSnoozeControlHtml(snap, str)}
       </div>
@@ -790,16 +764,6 @@ function botFilterBanner(snap: TelemetrySnapshot): string {
       <span>Filtrando por <strong>${esc(bot.name)}</strong></span>
       <button class="mini-btn" data-clear-bot="1">Limpar filtro</button>
     </div>`
-}
-
-function searchBarHtml(snap: TelemetrySnapshot): string {
-  const activeLocale = activePanelLocale(snap)
-  const totalMatches =
-    visibleItems(snap.items, snap.bots).length + visibleBotsForFilters(snap).length
-  return renderSearchBarHtml(
-    { query: searchQuery, repoFilter, repos: extractRepoOptions(snap.items), totalMatches },
-    activeLocale
-  )
 }
 
 function handoffsStrip(snap: TelemetrySnapshot): string {
@@ -910,7 +874,7 @@ function doneHistoryRowHtml(
   const timestampMs = item.closedAtMs ?? item.updatedAtMs
   const timeHtml =
     timestampMs && timestampMs > 0
-      ? `<span class="done-row-time" data-relative-at="${timestampMs}" title="${esc(formatBrasiliaDateTime(timestampMs))}">${esc(relativeAgo(timestampMs, now))}</span>`
+      ? `<span class="done-row-time" title="${esc(formatBrasiliaDateTime(timestampMs))}"><span data-relative-at="${timestampMs}">${esc(relativeAgo(timestampMs, now))}</span> · ${esc(formatBrasiliaShortDateTime(timestampMs))}</span>`
       : ''
   const repoHtml = item.repoName
     ? `<span class="done-row-repo" title="Repositório: ${esc(item.repoName)}">${esc(item.repoName)}</span>`
@@ -940,13 +904,11 @@ function doneHistoryPanelHtml(snap: TelemetrySnapshot, str: PanelStrings): strin
   const filtered = filterDoneHistoryItems(doneHistoryItems, {
     window: doneHistoryWindow,
     outcome: doneHistoryOutcome,
-    query: searchQuery,
-    repoFilter,
     botId: selectedBotId,
     now: Date.now()
   })
   const displayNow = relativeNow(snap)
-  const refreshButton = `<button type="button" class="fbtn history-refresh${doneHistoryLoading ? ' spinning' : ''}" data-refresh-history="1" title="${esc(str.refreshButton)}" aria-busy="${doneHistoryLoading ? 'true' : 'false'}">↻ ${esc(str.refreshButton)}</button>`
+  const refreshButton = `<button type="button" class="fbtn history-refresh${doneHistoryLoading ? ' spinning' : ''}" data-refresh-history="1" title="${esc(str.refreshButton)}" aria-busy="${doneHistoryLoading ? 'true' : 'false'}"><span class="refresh-glyph" aria-hidden="true">↻</span> ${esc(str.refreshButton)}</button>`
   let stateHtml = ''
   if (doneHistoryLoading) {
     stateHtml = `<div class="empty-hint history-loading">${esc(str.historyLoading)}</div>`
@@ -1740,9 +1702,7 @@ function orderedBotsForDisplay(snap: TelemetrySnapshot): BotNode[] {
 function visibleBotsForFilters(snap: TelemetrySnapshot): BotNode[] {
   const orderedBots = orderedBotsForDisplay(snap)
   const scopedBots = botsInScope(orderedBots)
-  return filterBotsByState(scopedBots, snap.items, botStateFilter).filter((bot) =>
-    matchesBotSearch(bot, snap.items, searchQuery, repoFilter)
-  )
+  return filterBotsByState(scopedBots, snap.items, botStateFilter)
 }
 
 function currentDisplayedBotIds(): string[] {
@@ -1793,9 +1753,7 @@ function botsSection(snap: TelemetrySnapshot): string {
   const orderedBots = orderedBotsForDisplay(snap)
   const scopedBots = botsInScope(orderedBots)
   const counts = countBotStateFilters(scopedBots, snap.items)
-  const visible = filterBotsByState(scopedBots, snap.items, botStateFilter).filter((bot) =>
-    matchesBotSearch(bot, snap.items, searchQuery, repoFilter)
-  )
+  const visible = filterBotsByState(scopedBots, snap.items, botStateFilter)
   const visibleBotIds = new Set(visible.map((bot) => bot.id))
   const openItemsCount = snap.items.filter(
     (item) => item.status !== 'done' && visibleBotIds.has(item.ownerBotId)
@@ -1879,7 +1837,6 @@ function currentViewKey(snap: TelemetrySnapshot): string {
     doneHistoryError,
     doneHistoryTruncated,
     doneHistoryLoadedWindow,
-    prCiFilter,
     snap.alertsState?.failureOptIn ?? false,
     snap.alertsState?.staleOptIn ?? false,
     snap.alertsState?.snoozedUntilMs ?? null,
@@ -1892,8 +1849,6 @@ function currentViewKey(snap: TelemetrySnapshot): string {
     sysMeasuring,
     sysMeasureResult,
     diagPopoverOpen,
-    searchQuery,
-    repoFilter,
     [...openTerminalPeeks.entries()].map(([workspaceId, state]) => [
       workspaceId,
       state.loading === true,
@@ -1917,14 +1872,28 @@ function patchTelemetryDom(snap: TelemetrySnapshot): void {
     const thresholds = resolveThresholds(snap.thresholds)
     const metrics = snap.systemMetrics
     const hasHost = Boolean(metrics && metrics.host.totalMemBytes > 0)
-    const ramTone = hasHost ? memorySeverityClass(metrics?.host.memoryUsagePercent, thresholds) : ''
-    chip.className = `fbtn sys-chip${sysPopoverOpen ? ' is-open' : ''}${ramTone ? ` ${ramTone}` : ''}`
+    const ramTone = hasHost
+      ? memorySeverityClass(metrics?.host.memoryUsagePercent, thresholds)
+      : ''
+    const cpuTone = hasHost ? cpuSeverityClass(metrics?.host.cpuPercent) : ''
+    const tone = combineSeverityClass(ramTone, cpuTone)
+    chip.className = `fbtn sys-chip${sysPopoverOpen ? ' is-open' : ''}${tone ? ` ${tone}` : ''}`
     chip.setAttribute('aria-expanded', sysPopoverOpen ? 'true' : 'false')
     chip.title = systemMetricsTitle(snap)
+    const ramPct = formatSystemPercent(metrics?.host.memoryUsagePercent)
+    const cpuPct = formatSystemPercent(metrics?.host.cpuPercent)
     const full = chip.querySelector<HTMLElement>('.sys-chip-full')
-    if (full) full.textContent = hasHost ? `RAM ${formatSystemPercent(metrics?.host.memoryUsagePercent)}` : 'Sys'
+    if (full) {
+      full.innerHTML = hasHost
+        ? sysChipMetricSpans(ramPct, cpuPct, ramTone, cpuTone, true)
+        : 'Sys'
+    }
     const short = chip.querySelector<HTMLElement>('.sys-chip-short')
-    if (short) short.textContent = hasHost ? formatSystemPercent(metrics?.host.memoryUsagePercent) : 'Sys'
+    if (short) {
+      short.innerHTML = hasHost
+        ? sysChipMetricSpans(ramPct, cpuPct, ramTone, cpuTone, false)
+        : 'Sys'
+    }
   }
   if (!sysPopoverOpen) return
   const popover = root.querySelector<HTMLElement>('#tac-sys-popover')
@@ -1970,37 +1939,14 @@ function render(): void {
       ${pipeline(snap)}
       ${botsSection(snap)}
       ${legend(snap)}`
-  const focusedSearch = activeSearchInputElement()
-  const searchCaret = focusedSearch
-    ? {
-        start:
-          typeof focusedSearch.selectionStart === 'number'
-            ? focusedSearch.selectionStart
-            : searchQuery.length,
-        end:
-          typeof focusedSearch.selectionEnd === 'number'
-            ? focusedSearch.selectionEnd
-            : searchQuery.length
-      }
-    : null
   root.innerHTML = `
     <div class="cockpit">
       ${topBar(snap)}
-      ${snap.bots.length > 0 ? searchBarHtml(snap) : ''}
       ${bodyHtml}
       ${diagFooterHtml(snap, noticeLines)}
     </div>`
   if (resolvePanelLocale(snap.language) === 'en') {
     translatePanelDomToEnglish(root)
-  }
-  if (searchCaret) {
-    const nextInput = root.querySelector<HTMLInputElement>('[data-search-input]')
-    if (nextInput) {
-      nextInput.focus()
-      if (typeof nextInput.setSelectionRange === 'function') {
-        nextInput.setSelectionRange(searchCaret.start, searchCaret.end)
-      }
-    }
   }
   bindBotsGridHover()
   if (selectedItem !== null || selectedDoneItem !== null) renderDrawer()
@@ -2121,7 +2067,9 @@ function ownerDisplayHtml(item: TaskFlowItem, bot: BotNode | undefined): string 
 function sessionValueHtml(item: TaskFlowItem): string {
   const chatId = item.chatId ?? ''
   if (!chatId) return ''
-  const friendly = (item.chatTitle ?? '').trim() || 'Home Chat'
+  const title = (item.chatTitle ?? '').trim()
+  const fallbackLabel = item.chatIsHome !== false ? 'Home Chat' : 'Chat dedicado'
+  const friendly = title || fallbackLabel
   const label = friendly.startsWith('💬') ? friendly : `💬 ${friendly}`
   const shortId = chatId.length > 8 ? chatId.slice(0, 8) : chatId
   return `<span class="session-name" title="${esc(label)}">${esc(label)}</span><button type="button" class="chip-copy session-copy" data-copy-text="${esc(chatId)}" title="Copiar ID completo: ${esc(chatId)}">${esc(shortId)} ⎘</button>`
@@ -2355,7 +2303,7 @@ function renderDrawer(): void {
     return
   }
   const str = panelStrings(snapshot)
-  const doneCloseNote = doneItem ? (doneItem.closeNote ?? '').trim() : ''
+  const doneCloseNote = doneItem ? (doneItem.closeNote ?? item.closeNote ?? '').trim() : ''
   const bot = snapshot.bots.find((candidate) => candidate.id === item.ownerBotId)
   const sessionWorker = (bot?.activeWorkers ?? []).find((worker) => worker.kind === 'session')
   const sessionChat = sessionWorker?.chatId
@@ -2510,27 +2458,19 @@ function renderDrawer(): void {
           ? `<div class="block" title="${esc(fullWaitText)}"><span class="k">Motivo da espera</span><span>${esc(formatUtcTimesToBrasilia(item.waitText, item.updatedAtMs))}</span></div>`
           : ''
       }
-      ${
-        doneItem
-          ? ''
-          : `<div class="block next-block" title="${esc(fullNextStepText)}"><span class="k">Próximo passo</span>${renderNextStepFlow(nextStepText)}</div>`
-      }
+      <div class="block next-block" title="${esc(fullNextStepText)}"><span class="k">Próximo passo</span>${renderNextStepFlow(nextStepText)}</div>
       ${
         doneMeansText
           ? `<div class="block done-block" title="${esc(doneMeansText)}"><span class="k">Pronto quando</span>${renderDoneMeans(doneMeansText, item.status)}</div>`
           : ''
       }
-      ${
-        doneItem
-          ? ''
-          : descriptionBlock(item.fullDescription ?? item.description, descriptionHeading(item), descriptionOriginBadge(item), descriptionExpanded)
-      }
+      ${descriptionBlock(item.fullDescription ?? item.description, descriptionHeading(item), descriptionOriginBadge(item), descriptionExpanded)}
       ${
         item.snoozedUntilMs
           ? `<div class="block"><span class="k">Soneca até</span><span>${esc(formatBrasiliaDateTime(item.snoozedUntilMs))}</span></div>`
           : ''
       }
-      ${doneItem ? '' : `${drawerExecutions(item, bot)}`}
+      ${drawerExecutions(item, bot)}
       ${drawerFooter(item)}
     </div>`
   drawer.hidden = false
@@ -3132,29 +3072,7 @@ function closeSysPopover(): void {
 }
 
 document.addEventListener('keydown', (event) => {
-  const keyboard = event as KeyboardEvent
-  const key = keyboard.key ?? ''
-  const withModifier = keyboard.ctrlKey === true || keyboard.metaKey === true
-  const isSlashShortcut = key === '/' && !withModifier
-  const isCtrlK = withModifier && key.toLowerCase() === 'k'
-  if (!isSlashShortcut && !isCtrlK) return
-  if (isSlashShortcut && isTextEntryTarget(document.activeElement)) return
-  const input = root.querySelector<HTMLInputElement>('[data-search-input]')
-  if (!input) return
-  event.preventDefault()
-  input.focus()
-  if (typeof input.select === 'function') input.select()
-})
-
-document.addEventListener('keydown', (event) => {
   if ((event as KeyboardEvent).key !== 'Escape') return
-  const activeSearch = activeSearchInputElement()
-  if (activeSearch) {
-    if (searchQuery !== '') searchQuery = ''
-    if (typeof activeSearch.blur === 'function') activeSearch.blur()
-    render()
-    return
-  }
   if (diagPopoverOpen) {
     diagPopoverOpen = false
     if (!sysPopoverOpen) render()
@@ -3180,24 +3098,10 @@ document.addEventListener('click', (event) => {
   render()
 })
 
-root.addEventListener('input', (event) => {
-  const target = event.target as HTMLElement | null
-  if (!target || target.dataset?.searchInput === undefined) return
-  searchQuery = (target as HTMLInputElement).value ?? ''
-  render()
-})
-
-root.addEventListener('change', (event) => {
-  const target = event.target as HTMLElement | null
-  if (!target || target.dataset?.repoFilter === undefined) return
-  repoFilter = (target as HTMLSelectElement).value || 'all'
-  render()
-})
-
 root.addEventListener('click', (event) => {
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-clear-search],[data-items-tab],[data-history-window],[data-history-outcome],[data-refresh-history],[data-pr-ci-filter],[data-alerts-snooze]'
+    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze]'
   )
   if (!target) return
   if (target.dataset.peekTerminal !== undefined) {
@@ -3237,12 +3141,6 @@ root.addEventListener('click', (event) => {
     void exportDiagnosticsJson()
     return
   }
-  if (target.hasAttribute('data-clear-search')) {
-    searchQuery = ''
-    repoFilter = 'all'
-    render()
-    return
-  }
   if (target.dataset.itemsTab) {
     const nextTab = target.dataset.itemsTab === 'completed' ? 'completed' : 'active'
     itemsTab = nextTab
@@ -3268,12 +3166,6 @@ root.addEventListener('click', (event) => {
   }
   if (target.dataset.refreshHistory) {
     void loadDoneHistory(true)
-    return
-  }
-  if (target.dataset.prCiFilter) {
-    const nextPrCi = target.dataset.prCiFilter as PrCiFilter
-    prCiFilter = prCiFilter === nextPrCi ? 'all' : nextPrCi
-    render()
     return
   }
   if (target.dataset.alertsSnooze !== undefined) {
@@ -3343,10 +3235,7 @@ root.addEventListener('click', (event) => {
     botStateFilter = 'all'
     quickFilter = 'all'
     engineFilter = 'all'
-    prCiFilter = 'all'
     selectedBotId = null
-    searchQuery = ''
-    repoFilter = 'all'
     render()
     return
   }
@@ -3374,10 +3263,7 @@ root.addEventListener('click', (event) => {
       engineFilter = 'all'
       quickFilter = 'all'
       botStateFilter = 'all'
-      prCiFilter = 'all'
       selectedBotId = null
-      searchQuery = ''
-      repoFilter = 'all'
     } else {
       engineFilter = engineFilter === next ? 'all' : next
     }

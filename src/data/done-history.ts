@@ -1,16 +1,25 @@
 import type {
+  AgentEngine,
   BotNode,
   DoneHistoryItem,
   DoneHistoryOutcome,
   DoneHistoryWindow,
+  FlowStage,
   HostKind,
+  ItemTimelineNode,
   RawItem,
   RawItemLink,
   RawItemPrLink,
   TaskFlowItem
 } from '../types'
 import { normalizeSearchQuery } from './cockpit-search'
-import { inferPrNumber, isValidTimestampMs, PR_REF_PATTERN } from './view-helpers'
+import {
+  engineLabel,
+  inferPrNumber,
+  isValidTimestampMs,
+  PR_REF_PATTERN,
+  workerStateLabel
+} from './view-helpers'
 
 const CLOSE_NOTE_MAX_CHARS = 400
 const DESCRIPTION_SHORT_CHARS = 300
@@ -125,7 +134,289 @@ interface DonePrInfo {
   url?: string
   number?: number
   state?: string
+  checks?: string
   ref?: string
+}
+
+interface DoneWorkspaceInfo {
+  id?: string
+  label?: string
+  branch?: string
+  identityKey?: string
+  hostId?: string
+}
+
+function extractQuestionText(question: RawItem['question']): string | undefined {
+  if (typeof question === 'string') return nonEmptyString(question)
+  if (question && typeof question === 'object') {
+    const record = question as Record<string, unknown>
+    return nonEmptyString(record.text) ?? nonEmptyString(record.gist)
+  }
+  return undefined
+}
+
+function extractIssueLink(raw: RawItem): string | undefined {
+  for (const link of raw.links ?? []) {
+    if (link.kind === 'issue' && (link.url || link.ref)) {
+      const url = httpUrl(link.url) ?? httpUrl(link.ref)
+      if (url) return url
+    }
+  }
+  for (const link of raw.links ?? []) {
+    if (link.kind !== 'pr' && link.kind !== 'dispatch') {
+      const url = httpUrl(link.url)
+      if (url) return url
+    }
+  }
+  return undefined
+}
+
+function workspaceParts(workspace: string | null | undefined): { id?: string; label?: string } {
+  const value = (workspace ?? '').trim()
+  if (!value) return {}
+  if (value.startsWith('folder:')) return { id: value, label: 'Pasta' }
+  const [rawId, rawPath] = value.split('::')
+  const id = (rawId ?? '').trim()
+  const path = (rawPath ?? '').trim()
+  const tail = path.split('/').filter(Boolean).pop()
+  return {
+    ...(id ? { id } : {}),
+    ...(tail ? { label: tail } : id && !path && !value.includes('::') ? { label: id } : {})
+  }
+}
+
+function extractDoneWorkspace(
+  raw: RawItem,
+  record: Record<string, unknown>
+): DoneWorkspaceInfo | undefined {
+  let ref =
+    nonEmptyString(record.workspace) ??
+    nonEmptyString(record.workspaceId) ??
+    nonEmptyString(record.linkedWorkspaceId) ??
+    nonEmptyString(record.worktreeId)
+  let label =
+    nonEmptyString(record.workspaceLabel) ?? nonEmptyString(record.linkedWorkspaceLabel)
+  let branch =
+    nonEmptyString(record.branch) ??
+    nonEmptyString(record.worktreeBranch) ??
+    nonEmptyString(record.linkedWorkspaceBranch)
+  let identityKey =
+    nonEmptyString(record.identityKey) ??
+    nonEmptyString(record.worktreeIdentityKey) ??
+    nonEmptyString(record.linkedWorkspaceIdentityKey)
+  let hostId = nonEmptyString(record.hostId) ?? nonEmptyString(record.linkedWorkspaceHostId)
+
+  for (const link of raw.links ?? []) {
+    if (!link || typeof link !== 'object') continue
+    const source = link as unknown as Record<string, unknown>
+    const consider = (candidate: unknown, meta: Record<string, unknown> = source): void => {
+      const text = nonEmptyString(candidate)
+      if (!text) return
+      if (!ref) {
+        ref = text
+        label = label ?? nonEmptyString(meta.workspaceLabel) ?? nonEmptyString(meta.label)
+        branch =
+          branch ?? nonEmptyString(meta.branch) ?? nonEmptyString(meta.worktreeBranch)
+        identityKey =
+          identityKey ??
+          nonEmptyString(meta.identityKey) ??
+          nonEmptyString(meta.worktreeIdentityKey)
+        hostId = hostId ?? nonEmptyString(meta.hostId)
+      }
+    }
+    if (link.kind === 'dispatch') {
+      consider(source.workspace)
+      consider(source.workspaceId)
+      consider(source.worktreeId)
+    }
+    if (link.pr && typeof link.pr === 'object') {
+      const pr = link.pr as unknown as Record<string, unknown>
+      consider(pr.worktreeId, { ...source, ...pr })
+    }
+    if (link.kind === 'worktree' || link.kind === 'workspace') {
+      consider(link.ref)
+      consider(link.url)
+    }
+  }
+
+  if (!ref && !label && !branch && !identityKey && !hostId) return undefined
+  const parts = workspaceParts(ref)
+  return {
+    ...(parts.id ? { id: parts.id } : {}),
+    ...(label ?? parts.label ? { label: label ?? parts.label } : {}),
+    ...(branch ? { branch } : {}),
+    ...(identityKey ? { identityKey } : {}),
+    ...(hostId ? { hostId } : {})
+  }
+}
+
+function dispatchLinksChronological(raw: RawItem): RawItemLink[] {
+  return (raw.links ?? [])
+    .filter((link) => link && link.kind === 'dispatch' && Boolean(nonEmptyString(link.ref)))
+    .slice()
+    .sort(
+      (a, b) =>
+        (validTimestamp(a.startedAt) ?? validTimestamp(a.settledAt) ?? 0) -
+        (validTimestamp(b.startedAt) ?? validTimestamp(b.settledAt) ?? 0)
+    )
+}
+
+function latestDispatchLink(raw: RawItem): RawItemLink | undefined {
+  const links = (raw.links ?? []).filter(
+    (link) => link && link.kind === 'dispatch' && Boolean(nonEmptyString(link.ref))
+  )
+  if (links.length === 0) return undefined
+  return links.reduce((latest, link) =>
+    (validTimestamp(link.settledAt) ?? validTimestamp(link.startedAt) ?? 0) >=
+    (validTimestamp(latest.settledAt) ?? validTimestamp(latest.startedAt) ?? 0)
+      ? link
+      : latest
+  )
+}
+
+function normalizeAgent(rawAgent: string | undefined): AgentEngine | undefined {
+  if (!rawAgent) return undefined
+  const value = rawAgent.trim().toLowerCase()
+  if (!value) return undefined
+  if (value === 'antigravity' || value.startsWith('antigravity')) return 'antigravity'
+  if (value === 'opencode' || value.startsWith('opencode')) return 'opencode'
+  return 'other'
+}
+
+function agentIconSrcFor(rawAgent: string | undefined): string | null {
+  const agent = (rawAgent ?? '').trim().toLowerCase()
+  if (!agent || agent === 'other') return null
+  if (agent.startsWith('antigravity')) return 'assets/agent-icons/antigravity.png'
+  if (agent.startsWith('opencode')) return 'assets/agent-icons/opencode.png'
+  if (agent.startsWith('gemini')) return 'assets/agent-icons/gemini.png'
+  if (
+    agent.startsWith('claude') ||
+    agent.startsWith('openclaude') ||
+    agent.startsWith('anthropic')
+  ) {
+    return 'assets/agent-icons/openclaude.png'
+  }
+  if (agent.startsWith('copilot')) return 'assets/agent-icons/copilot.png'
+  if (agent.startsWith('cursor')) return 'assets/agent-icons/cursor.png'
+  return null
+}
+
+function isFailureState(state: string): boolean {
+  const value = state.trim().toLowerCase()
+  return (
+    value.includes('fail') ||
+    value === 'error' ||
+    value === 'stopped' ||
+    value === 'evicted' ||
+    value === 'eviction' ||
+    value === 'abandoned' ||
+    value === 'abandon' ||
+    value === 'timeout' ||
+    value === 'timed_out'
+  )
+}
+
+function isSuccessOrActiveState(state: string): boolean {
+  const value = state.trim().toLowerCase()
+  return (
+    value === 'completed' ||
+    value === 'succeeded' ||
+    value === 'success' ||
+    value === 'done' ||
+    value === 'ok' ||
+    value === 'working' ||
+    value === 'running' ||
+    value === 'ready' ||
+    value === 'waiting' ||
+    value === 'pending' ||
+    value === 'in-progress' ||
+    value === 'in_progress' ||
+    value === 'active' ||
+    value === 'permission' ||
+    value === 'planned'
+  )
+}
+
+function buildDoneTimelineNodes(
+  links: readonly RawItemLink[],
+  workspace: DoneWorkspaceInfo | undefined
+): ItemTimelineNode[] {
+  const nodes: ItemTimelineNode[] = []
+  links.forEach((link, index) => {
+    const dispatchId = nonEmptyString(link.ref)
+    if (!dispatchId) return
+    const rawAgent = nonEmptyString(link.agent)
+    const agent = normalizeAgent(rawAgent)
+    const reportValue = link.report as unknown
+    const report =
+      reportValue && typeof reportValue === 'object'
+        ? (reportValue as { subject?: unknown; body?: unknown })
+        : undefined
+    const reportSubject = nonEmptyString(report?.subject)
+    const reportBody =
+      nonEmptyString(report?.body) ??
+      (typeof reportValue === 'string' ? nonEmptyString(reportValue) : undefined)
+    const reportSummary = reportBody
+      ? clampText(reportBody.replace(/\s+/g, ' ').trim(), 200)
+      : undefined
+    const title = nonEmptyString(link.title) ?? reportSubject
+    const state = nonEmptyString(link.state)
+    const stateLabel = state ? workerStateLabel(state) : '—'
+    const reason = nonEmptyString(link.reason)
+    const failed = state ? isFailureState(state) || (Boolean(reason) && !isSuccessOrActiveState(state)) : false
+    const startedAt = validTimestamp(link.startedAt)
+    const settledAt = validTimestamp(link.settledAt)
+    const timestampMs = startedAt ?? settledAt
+    const subtitleParts = [
+      title,
+      reportSubject && reportSubject !== title ? reportSubject : '',
+      reportSummary,
+      stateLabel !== '—' ? stateLabel : ''
+    ].filter(Boolean)
+    nodes.push({
+      id: `worker:${dispatchId}`,
+      kind: 'worker',
+      order: index,
+      title: `${rawAgent ? engineLabel(rawAgent) : 'Worker'} — ${dispatchId}${title ? ` · ${title}` : ''}`,
+      subtitle: subtitleParts.join(' · ') || '—',
+      badge: stateLabel,
+      tone: failed ? 'failure' : 'worker',
+      ...(agent ? { agent } : {}),
+      agentIconSrc: agentIconSrcFor(rawAgent),
+      ...(title ? { taskTitle: title } : {}),
+      dispatchId,
+      ...(timestampMs != null ? { timestampMs } : {}),
+      ...(workspace?.id ? { workspaceId: workspace.id } : {}),
+      ...(workspace?.label ? { workspaceLabel: workspace.label } : {}),
+      ...(workspace?.branch ? { worktreeBranch: workspace.branch } : {}),
+      ...(workspace?.identityKey ? { worktreeIdentityKey: workspace.identityKey } : {}),
+      ...(workspace?.hostId ? { hostId: workspace.hostId } : {}),
+      ...(failed && (reason ?? reportSummary)
+        ? { reasonSummary: clampText(reason ?? reportSummary ?? '', 400) }
+        : {})
+    })
+  })
+  return nodes
+}
+
+function deriveDoneStage(item: {
+  title: string
+  doneMeans?: string
+  hasPr: boolean
+}): FlowStage {
+  const title = (item.title ?? '').toLowerCase()
+  const doneMeans = (item.doneMeans ?? '').toLowerCase()
+  const hasPr = item.hasPr
+  const releasePattern = /\b(release|deploy|publica[cç][aã]o|publicar|rebuild|smoke|lideran[cç]a|leadership)\b/
+  const integrationPattern = /\b(merge|integr(?:a[cç][aã]o|ar|ate)|rebase|sync)\b/
+  if (releasePattern.test(title) && hasPr) return 'release'
+  if (integrationPattern.test(title)) return 'integration'
+  if (hasPr && releasePattern.test(doneMeans)) return 'release'
+  if (hasPr && integrationPattern.test(doneMeans)) return 'integration'
+  if (hasPr) return 'auditor'
+  if (/\b(revis[aã]o|review|auditoria|auditar|audit\w*|veredito)\b/.test(title)) return 'auditor'
+  if (/\b(spec|plano|design|proposta)\b/.test(title)) return 'spec'
+  return 'autor'
 }
 
 function prUrlFromRef(ref: string | undefined): string | undefined {
@@ -165,11 +456,13 @@ function extractDonePrInfo(raw: RawItem): DonePrInfo | undefined {
         ref
       )
       const state = nonEmptyString(pr.state) ?? nonEmptyString(link.state)
+      const checks = nonEmptyString(pr.checks)
       if (!url && number == null && !ref) continue
       return {
         ...(url ? { url } : {}),
         ...(number != null ? { number } : {}),
         ...(state ? { state } : {}),
+        ...(checks ? { checks } : {}),
         ...(ref ? { ref } : {})
       }
     }
@@ -382,8 +675,30 @@ export function normalizeDoneHistoryItems(
       const pr = extractDonePrInfo(raw)
       const repoName = deriveDoneRepoName(raw, pr)
       const closeNote = extractCloseNote(raw, record)
+      const description = nonEmptyString(raw.description)
+      const doneMeans = nonEmptyString(raw.doneMeans)
+      const question = extractQuestionText(raw.question)
+      const waitText = nonEmptyString(
+        raw.wait && typeof raw.wait === 'object' ? raw.wait.text : undefined
+      )
       const chat = raw.chat && typeof raw.chat === 'object' ? raw.chat : undefined
       const chatId = nonEmptyString(chat?.id)
+      const chatTitle = nonEmptyString(chat?.title)
+      const chatIsHome = chat ? chat.kind === 'home' : undefined
+      const assigneeRaw =
+        raw.assignee && typeof raw.assignee === 'object' ? raw.assignee : undefined
+      const assigneeName = nonEmptyString(assigneeRaw?.name)
+      const assigneeBotName =
+        assigneeName && assigneeName.toLowerCase() !== ownerBotName.toLowerCase()
+          ? assigneeName
+          : undefined
+      const linkedIssueUrl = extractIssueLink(raw)
+      const workspace = extractDoneWorkspace(raw, record)
+      const linkedDispatches = (raw.links ?? [])
+        .filter((link) => link && link.kind === 'dispatch' && Boolean(nonEmptyString(link.ref)))
+        .map((link) => nonEmptyString(link.ref) as string)
+      const lastWorkerState = nonEmptyString(latestDispatchLink(raw)?.state)
+      const timelineNodes = buildDoneTimelineNodes(dispatchLinksChronological(raw), workspace)
       const number =
         typeof raw.number === 'number' && Number.isFinite(raw.number) ? raw.number : 0
       const title = typeof raw.title === 'string' ? raw.title : ''
@@ -401,12 +716,31 @@ export function normalizeDoneHistoryItems(
         ...(pr?.url ? { linkedPrUrl: pr.url } : {}),
         ...(pr?.number != null ? { linkedPrNumber: pr.number } : {}),
         ...(pr?.state ? { linkedPrState: pr.state } : {}),
+        ...(pr?.checks ? { linkedPrChecks: pr.checks } : {}),
         ...(pr?.ref ? { linkedPrRef: pr.ref } : {}),
+        ...(description ? { description, fullDescription: description } : {}),
+        ...(doneMeans ? { doneMeans, fullDoneMeans: doneMeans } : {}),
         ...(closeNote ? { closeNote } : {}),
+        ...(question ? { question } : {}),
+        ...(waitText ? { waitText } : {}),
+        ...(assigneeBotName ? { assigneeBotName } : {}),
+        ...(linkedIssueUrl ? { linkedIssueUrl } : {}),
+        ...(workspace?.id ? { linkedWorkspaceId: workspace.id } : {}),
+        ...(workspace?.label ? { linkedWorkspaceLabel: workspace.label } : {}),
+        ...(workspace?.branch ? { linkedWorkspaceBranch: workspace.branch } : {}),
+        ...(workspace?.identityKey
+          ? { linkedWorkspaceIdentityKey: workspace.identityKey }
+          : {}),
+        ...(workspace?.hostId ? { linkedWorkspaceHostId: workspace.hostId } : {}),
+        ...(linkedDispatches.length > 0 ? { linkedDispatches } : {}),
+        ...(lastWorkerState ? { lastWorkerState } : {}),
+        ...(timelineNodes.length > 0 ? { timelineNodes } : {}),
         createdAtMs,
         updatedAtMs,
         ...(closedAtMs != null ? { closedAtMs } : {}),
-        ...(chatId ? { chatId } : {})
+        ...(chatId ? { chatId } : {}),
+        ...(chatTitle ? { chatTitle } : {}),
+        ...(chatIsHome !== undefined ? { chatIsHome } : {})
       })
     }
   }
@@ -551,7 +885,15 @@ export function doneHistoryItemToDrawerItem(
     doneItem.ownerBotId
   const safePrUrl = httpUrl(doneItem.linkedPrUrl)
   const nextStepLabel = doneItem.status === 'cancelled' ? 'Cancelado' : 'Concluído'
+  const realDescription =
+    nonEmptyString(doneItem.fullDescription) ?? nonEmptyString(doneItem.description)
   const closeNote = nonEmptyString(doneItem.closeNote)
+  const descriptionSource = realDescription ?? closeNote
+  const doneMeans =
+    nonEmptyString(doneItem.fullDoneMeans) ?? nonEmptyString(doneItem.doneMeans)
+  const question = nonEmptyString(doneItem.question)
+  const waitTextSource = nonEmptyString(doneItem.waitText) ?? closeNote
+  const linkedPrChecks = nonEmptyString(doneItem.linkedPrChecks)
   const prNumber =
     typeof doneItem.linkedPrNumber === 'number' && Number.isFinite(doneItem.linkedPrNumber)
       ? doneItem.linkedPrNumber
@@ -560,6 +902,29 @@ export function doneHistoryItemToDrawerItem(
   const linkedPrRef = nonEmptyString(doneItem.linkedPrRef)
   const repoName = nonEmptyString(doneItem.repoName)
   const chatId = nonEmptyString(doneItem.chatId)
+  const chatTitle = nonEmptyString(doneItem.chatTitle)
+  const chatIsHome =
+    typeof doneItem.chatIsHome === 'boolean' ? doneItem.chatIsHome : undefined
+  const assigneeBotName = nonEmptyString(doneItem.assigneeBotName)
+  const linkedIssueUrl = httpUrl(doneItem.linkedIssueUrl)
+  const linkedWorkspaceId = nonEmptyString(doneItem.linkedWorkspaceId)
+  const linkedWorkspaceLabel = nonEmptyString(doneItem.linkedWorkspaceLabel)
+  const linkedWorkspaceBranch = nonEmptyString(doneItem.linkedWorkspaceBranch)
+  const linkedWorkspaceIdentityKey = nonEmptyString(doneItem.linkedWorkspaceIdentityKey)
+  const linkedWorkspaceHostId = nonEmptyString(doneItem.linkedWorkspaceHostId)
+  const linkedDispatches = Array.isArray(doneItem.linkedDispatches)
+    ? doneItem.linkedDispatches.filter((id): id is string => typeof id === 'string')
+    : []
+  const lastWorkerState = nonEmptyString(doneItem.lastWorkerState)
+  const timelineNodes = Array.isArray(doneItem.timelineNodes)
+    ? doneItem.timelineNodes.slice()
+    : []
+  const hasPr = Boolean(safePrUrl || prNumber != null || linkedPrRef)
+  const currentStage = deriveDoneStage({
+    title: doneItem.title,
+    ...(doneMeans ? { doneMeans } : {}),
+    hasPr
+  })
   const createdAtMs =
     typeof doneItem.createdAtMs === 'number' && Number.isFinite(doneItem.createdAtMs)
       ? doneItem.createdAtMs
@@ -574,26 +939,47 @@ export function doneHistoryItemToDrawerItem(
     title: doneItem.title,
     ownerBotId: doneItem.ownerBotId,
     ownerBotName,
-    currentStage: 'release',
+    currentStage,
     nextStepLabel,
     status: 'done',
     progressPct: 100,
-    linkedDispatches: [],
+    linkedDispatches,
     createdAtMs,
     updatedAtMs,
     ...(safePrUrl ? { linkedPrUrl: safePrUrl } : {}),
     ...(prNumber != null ? { linkedPrNumber: prNumber } : {}),
     ...(linkedPrState ? { linkedPrState } : {}),
+    ...(linkedPrChecks ? { linkedPrChecks } : {}),
     ...(linkedPrRef ? { linkedPrRef } : {}),
     ...(repoName ? { repoName } : {}),
-    ...(chatId ? { chatId } : {}),
-    ...(closeNote
+    ...(descriptionSource
       ? {
-          waitText: closeNote,
-          fullWaitText: closeNote,
-          description: clampText(closeNote, DESCRIPTION_SHORT_CHARS),
-          fullDescription: closeNote
+          description: clampText(descriptionSource, DESCRIPTION_SHORT_CHARS),
+          fullDescription: descriptionSource
         }
-      : {})
+      : {}),
+    ...(doneMeans
+      ? {
+          doneMeans: clampText(doneMeans, DESCRIPTION_SHORT_CHARS),
+          fullDoneMeans: doneMeans
+        }
+      : {}),
+    ...(closeNote ? { closeNote } : {}),
+    ...(question ? { question } : {}),
+    ...(waitTextSource ? { waitText: waitTextSource, fullWaitText: waitTextSource } : {}),
+    ...(chatId ? { chatId } : {}),
+    ...(chatTitle ? { chatTitle } : {}),
+    ...(chatIsHome !== undefined ? { chatIsHome } : {}),
+    ...(assigneeBotName ? { assigneeBotName } : {}),
+    ...(linkedIssueUrl ? { linkedIssueUrl } : {}),
+    ...(linkedWorkspaceId ? { linkedWorkspaceId } : {}),
+    ...(linkedWorkspaceLabel ? { linkedWorkspaceLabel } : {}),
+    ...(linkedWorkspaceBranch ? { linkedWorkspaceBranch } : {}),
+    ...(linkedWorkspaceIdentityKey
+      ? { linkedWorkspaceIdentityKey }
+      : {}),
+    ...(linkedWorkspaceHostId ? { linkedWorkspaceHostId } : {}),
+    ...(lastWorkerState ? { lastWorkerState } : {}),
+    ...(timelineNodes.length > 0 ? { timelineNodes } : {})
   }
 }

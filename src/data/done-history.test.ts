@@ -405,7 +405,7 @@ test('doneHistoryItemToDrawerItem adapta item done preservando closeNote e PR se
   assert.equal(drawer.ownerBotId, 'bot-lead')
   assert.equal(drawer.ownerBotName, 'Lead Bot')
   assert.equal(drawer.status, 'done')
-  assert.equal(drawer.currentStage, 'release')
+  assert.equal(drawer.currentStage, 'auditor')
   assert.equal(drawer.progressPct, 100)
   assert.equal(drawer.nextStepLabel, 'Concluído')
   assert.deepEqual(drawer.linkedDispatches, [])
@@ -430,7 +430,7 @@ test('doneHistoryItemToDrawerItem adapta cancelled indicando desfecho e closeNot
     closeNote: 'Escopo mudou'
   })
   assert.equal(drawer.status, 'done')
-  assert.equal(drawer.currentStage, 'release')
+  assert.equal(drawer.currentStage, 'auditor')
   assert.equal(drawer.progressPct, 100)
   assert.equal(drawer.nextStepLabel, 'Cancelado')
   assert.equal(drawer.fullDescription, 'Escopo mudou')
@@ -455,4 +455,179 @@ test('doneHistoryItemToDrawerItem rejeita linkedPrUrl com esquema inválido e us
   assert.equal(withFallback.ownerBotName, 'Lead Bot')
   assert.equal(withFallback.waitText, undefined)
   assert.equal(withFallback.description, undefined)
+})
+
+test('normalizeDoneHistoryItems preserva todos os campos reais do item finalizado e monta timeline/links', () => {
+  const bots = [makeBot({ id: 'bot-lead', name: 'Lead Bot', hostKind: 'local' })]
+  const startedAt = Date.UTC(2026, 0, 10, 12, 0, 0)
+  const settledAt = startedAt + 60_000
+  const items = normalizeDoneHistoryItems(
+    {
+      'bot-lead': [
+        rawItem({
+          number: 9,
+          title: 'Publicar release',
+          status: 'done',
+          updatedAt: settledAt,
+          createdAt: startedAt - 60_000,
+          description: 'Descrição real completa do item\ncom múltiplas linhas',
+          doneMeans: 'Deploy validado em produção',
+          closeNote: 'Nota de fechamento real',
+          question: { text: 'Pergunta original?' },
+          wait: { text: 'Aguardando revisão externa' },
+          assignee: { name: 'Review Bot', botId: 'bot-review' },
+          owner: { botId: 'bot-lead', name: 'Lead Bot' },
+          chat: { id: 'chat-x', kind: 'home', title: 'Home Chat' },
+          links: [
+            { kind: 'issue', url: 'https://github.com/acme/demo-app/issues/9' },
+            {
+              kind: 'dispatch',
+              ref: 'ctx_1',
+              title: 'Implementar entrega',
+              state: 'succeeded',
+              agent: 'opencode',
+              startedAt,
+              settledAt,
+              report: { subject: 'Relatório do worker', body: 'Corpo do relatório' }
+            },
+            {
+              kind: 'pr',
+              pr: {
+                url: 'https://github.com/acme/demo-app/pull/10',
+                number: 10,
+                state: 'open',
+                checks: 'success',
+                ref: 'acme/demo-app#10',
+                worktreeId: 'wt-1::/home/dev/demo-app'
+              }
+            }
+          ]
+        })
+      ]
+    },
+    bots
+  )
+  assert.equal(items.length, 1)
+  const item = items[0]
+  assert.equal(item.description, 'Descrição real completa do item\ncom múltiplas linhas')
+  assert.equal(item.fullDescription, 'Descrição real completa do item\ncom múltiplas linhas')
+  assert.equal(item.doneMeans, 'Deploy validado em produção')
+  assert.equal(item.fullDoneMeans, 'Deploy validado em produção')
+  assert.equal(item.closeNote, 'Nota de fechamento real')
+  assert.equal(item.question, 'Pergunta original?')
+  assert.equal(item.waitText, 'Aguardando revisão externa')
+  assert.equal(item.linkedPrChecks, 'success')
+  assert.equal(item.chatTitle, 'Home Chat')
+  assert.equal(item.chatIsHome, true)
+  assert.equal(item.assigneeBotName, 'Review Bot')
+  assert.equal(item.linkedIssueUrl, 'https://github.com/acme/demo-app/issues/9')
+  assert.equal(item.linkedWorkspaceId, 'wt-1')
+  assert.equal(item.linkedWorkspaceLabel, 'demo-app')
+  assert.deepEqual(item.linkedDispatches, ['ctx_1'])
+  assert.equal(item.lastWorkerState, 'succeeded')
+  assert.equal(item.timelineNodes?.length, 1)
+  const node = item.timelineNodes![0]
+  assert.equal(node.kind, 'worker')
+  assert.equal(node.dispatchId, 'ctx_1')
+  assert.equal(node.agent, 'opencode')
+  assert.equal(node.badge, 'Concluído')
+  assert.equal(node.timestampMs, startedAt)
+  assert.ok(node.subtitle.includes('Implementar entrega'))
+  assert.ok(node.subtitle.includes('Relatório do worker'))
+  assert.ok(node.subtitle.includes('Corpo do relatório'))
+  assert.equal(node.tone, 'worker')
+
+  const dedicated = normalizeDoneHistoryItems(
+    {
+      'bot-lead': [
+        rawItem({
+          number: 10,
+          title: 'Item em chat dedicado',
+          status: 'done',
+          updatedAt: settledAt,
+          chat: { id: 'chat-y', kind: 'dedicated', title: '' }
+        })
+      ]
+    },
+    bots
+  )[0]
+  assert.equal(dedicated.chatIsHome, false)
+})
+
+test('doneHistoryItemToDrawerItem repassa todos os campos reais sem sobrescrever description com closeNote', () => {
+  const bots = [makeBot({ id: 'bot-lead', name: 'Lead Bot' })]
+  const startedAt = Date.UTC(2026, 0, 10, 12, 0, 0)
+  const timelineNodes = [
+    {
+      id: 'worker:ctx_9',
+      kind: 'worker' as const,
+      order: 0,
+      title: 'OpenCode Go — ctx_9',
+      subtitle: 'Implementar entrega · Relatório do worker · Concluído',
+      badge: 'Concluído',
+      tone: 'worker' as const,
+      dispatchId: 'ctx_9',
+      timestampMs: startedAt
+    }
+  ]
+  const drawer = doneHistoryItemToDrawerItem(
+    {
+      ...baseDone,
+      description: 'Descrição real do item',
+      doneMeans: 'Critério de pronto real',
+      closeNote: 'Nota de fechamento separada',
+      question: 'Pergunta registrada?',
+      waitText: 'Aguardando revisão',
+      linkedPrChecks: 'success',
+      chatTitle: 'Chat do item',
+      chatIsHome: false,
+      assigneeBotName: 'Review Bot',
+      linkedIssueUrl: 'https://github.com/acme/demo-app/issues/10',
+      linkedWorkspaceId: 'wt-9',
+      linkedWorkspaceLabel: 'demo-app',
+      linkedWorkspaceBranch: 'feat/release',
+      linkedWorkspaceIdentityKey: 'repo::/home/dev/demo-app',
+      linkedWorkspaceHostId: 'local',
+      linkedDispatches: ['ctx_9'],
+      lastWorkerState: 'succeeded',
+      timelineNodes
+    },
+    bots
+  )
+  assert.equal(drawer.description, 'Descrição real do item')
+  assert.equal(drawer.fullDescription, 'Descrição real do item')
+  assert.notEqual(drawer.fullDescription, 'Nota de fechamento separada')
+  assert.equal(drawer.doneMeans, 'Critério de pronto real')
+  assert.equal(drawer.fullDoneMeans, 'Critério de pronto real')
+  assert.equal(drawer.closeNote, 'Nota de fechamento separada')
+  assert.equal(drawer.question, 'Pergunta registrada?')
+  assert.equal(drawer.waitText, 'Aguardando revisão')
+  assert.equal(drawer.fullWaitText, 'Aguardando revisão')
+  assert.equal(drawer.linkedPrChecks, 'success')
+  assert.equal(drawer.chatTitle, 'Chat do item')
+  assert.equal(drawer.chatIsHome, false)
+  assert.equal(drawer.assigneeBotName, 'Review Bot')
+  assert.equal(drawer.linkedIssueUrl, 'https://github.com/acme/demo-app/issues/10')
+  assert.equal(drawer.linkedWorkspaceId, 'wt-9')
+  assert.equal(drawer.linkedWorkspaceLabel, 'demo-app')
+  assert.equal(drawer.linkedWorkspaceBranch, 'feat/release')
+  assert.equal(drawer.linkedWorkspaceIdentityKey, 'repo::/home/dev/demo-app')
+  assert.equal(drawer.linkedWorkspaceHostId, 'local')
+  assert.deepEqual(drawer.linkedDispatches, ['ctx_9'])
+  assert.equal(drawer.lastWorkerState, 'succeeded')
+  assert.deepEqual(drawer.timelineNodes, timelineNodes)
+  assert.equal(drawer.currentStage, 'auditor')
+
+  const releaseDrawer = doneHistoryItemToDrawerItem(
+    {
+      ...baseDone,
+      title: 'Entregar release final',
+      doneMeans: 'Deploy validado em produção',
+      description: undefined,
+      closeNote: 'Fechado após deploy'
+    },
+    bots
+  )
+  assert.equal(releaseDrawer.currentStage, 'release')
+  assert.equal(releaseDrawer.fullDescription, 'Fechado após deploy')
 })

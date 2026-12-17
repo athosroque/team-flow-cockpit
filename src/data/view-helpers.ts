@@ -200,6 +200,25 @@ export function memorySeverityClass(
   return ''
 }
 
+/** Severidade do uso de CPU do host: laranja a partir de 70%, vermelho a partir de 88%. */
+export function cpuSeverityClass(
+  value: number | null | undefined
+): '' | 'is-warn' | 'is-danger' {
+  if (value == null || !Number.isFinite(value)) return ''
+  if (value >= 88) return 'is-danger'
+  if (value >= 70) return 'is-warn'
+  return ''
+}
+
+/** Maior severidade entre classes: `is-danger` > `is-warn` > neutro. */
+export function combineSeverityClass(
+  ...classes: ReadonlyArray<'' | 'is-warn' | 'is-danger' | null | undefined>
+): '' | 'is-warn' | 'is-danger' {
+  if (classes.includes('is-danger')) return 'is-danger'
+  if (classes.includes('is-warn')) return 'is-warn'
+  return ''
+}
+
 function formatFixedBrtShort(ms: number): string {
   const d = new Date(ms + BRT_OFFSET_MS)
   return `${pad2(d.getUTCDate())}/${pad2(d.getUTCMonth() + 1)} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())} BRT`
