@@ -226,6 +226,7 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Executando', 'Working'],
   ['Falhou', 'Failed'],
   ['Abrir ↗', 'Open ↗'],
+  ['Abrir Worktree ↗', 'Open Worktree ↗'],
   ['Fechar ✕', 'Close ✕'],
   ['● Você', '● You'],
   ['● Erro', '● Error'],

@@ -42,6 +42,8 @@ test('getPanelStrings e translateUiTextToEnglish traduzem superfícies principai
   )
   assert.equal(translateUiTextToEnglish('⚡ Por atividade'), '⚡ By activity')
   assert.equal(translateUiTextToEnglish('↺ Resetar'), '↺ Reset')
+  assert.equal(translateUiTextToEnglish('Abrir ↗'), 'Open ↗')
+  assert.equal(translateUiTextToEnglish('Abrir Worktree ↗'), 'Open Worktree ↗')
 })
 
 test('translatePanelDomToEnglish atualiza nós de texto e atributo title de refresh', () => {

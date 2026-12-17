@@ -48,7 +48,8 @@ import {
 } from './data/drawer-text'
 import {
   openErrorFeedback,
-  openFailureFeedback
+  openFailureFeedback,
+  workspaceEndedExecutionNotice
 } from './data/open-feedback'
 import {
   ageBand,
@@ -1904,8 +1905,16 @@ function drawerExecutionRow(
   const identityKey = node?.worktreeIdentityKey ?? activeWorker?.worktreeIdentityKey
   const hostId = node?.hostId ?? activeWorker?.hostId
   const workspaceLabel = node?.workspaceLabel ?? activeWorker?.workspaceLabel ?? ''
+  const id = dispatchId || node?.dispatchId || ''
+  const executionActive = Boolean(activeWorker)
+  const workspaceDetail = [workspaceLabel || workspaceId, worktreeBranch ? `branch: ${worktreeBranch}` : '']
+    .filter(Boolean)
+    .join(' · ')
+  const workspaceOpenTitle = executionActive
+    ? `Abrir worktree da execução no Orca — execução ativa${id ? ` (${id})` : ''}${workspaceDetail ? ` · ${workspaceDetail}` : ''}`
+    : `Execução encerrada — abre a worktree/terminal no Orca (não o chat)${id ? ` · histórico: orca orchestration worker-show --dispatch ${id}` : ''}${workspaceDetail ? ` · ${workspaceDetail}` : ''}`
   const openWorkspace = workspaceId
-    ? `<button type="button" class="mini-btn exec-open" data-open-workspace="${esc(workspaceId)}" data-workspace-branch="${esc(worktreeBranch)}" ${identityKey ? `data-workspace-identity="${esc(identityKey)}"` : ''} ${hostId ? `data-workspace-host="${esc(hostId)}"` : ''} title="Abrir workspace ${esc([workspaceLabel || workspaceId, worktreeBranch ? `branch: ${worktreeBranch}` : ''].filter(Boolean).join(' · '))}">Abrir ↗</button>`
+    ? `<button type="button" class="mini-btn exec-open drawer-open-btn" data-open-workspace="${esc(workspaceId)}" data-workspace-branch="${esc(worktreeBranch)}" ${identityKey ? `data-workspace-identity="${esc(identityKey)}"` : ''} ${hostId ? `data-workspace-host="${esc(hostId)}"` : ''} data-open-dispatch="${esc(id)}" data-open-exec-state="${executionActive ? 'active' : 'ended'}" title="${esc(workspaceOpenTitle)}">Worktree ↗</button>`
     : ''
   const failSummary =
     failureNode?.subtitle || failureNode?.reasonSummary || node?.reasonSummary || ''
@@ -1918,7 +1927,6 @@ function drawerExecutionRow(
     failed && failureNode?.reasonRaw && failureNode.reasonRaw !== failureNode.subtitle
       ? `<details class="exec-raw"><summary title="${esc(failureNode.reasonRaw)}">Mensagem técnica</summary><code title="${esc(failureNode.reasonRaw)}">${esc(failureNode.reasonRaw)}</code></details>`
       : ''
-  const id = dispatchId || node?.dispatchId || ''
   return `<div class="exec-row${failed ? ' is-failed' : ''}">
     <span class="exec-icon-slot" title="${esc(engineLabel(node?.agent ?? activeWorker?.agent))}">${iconHtml}</span>
     <code class="exec-id" title="${esc(node?.title || id)}">${esc(id)}</code>
@@ -2043,7 +2051,7 @@ function renderDrawer(): void {
     item.chatId && (item.chatIsHome === true || item.chatId === sessionChat)
   )
   const workspaceTopButton = workspaceTarget
-    ? `<button class="mini-btn" data-open-workspace="${esc(workspaceTarget.workspaceId)}" data-workspace-branch="${esc(workspaceTarget.branch ?? '')}" ${workspaceTarget.identityKey ? `data-workspace-identity="${esc(workspaceTarget.identityKey)}"` : ''} ${workspaceTarget.hostId ? `data-workspace-host="${esc(workspaceTarget.hostId)}"` : ''} title="Abrir workspace vinculado${workspaceTitleDetail ? ` (${esc(workspaceTitleDetail)})` : ''}">Abrir Workspace ↗</button>`
+    ? `<button class="mini-btn" data-open-workspace="${esc(workspaceTarget.workspaceId)}" data-workspace-branch="${esc(workspaceTarget.branch ?? '')}" ${workspaceTarget.identityKey ? `data-workspace-identity="${esc(workspaceTarget.identityKey)}"` : ''} ${workspaceTarget.hostId ? `data-workspace-host="${esc(workspaceTarget.hostId)}"` : ''} title="Abrir worktree vinculada no Orca — abre a worktree/terminal; para o chat do bot use Home ↗${workspaceTitleDetail ? ` (${esc(workspaceTitleDetail)})` : ''}">Abrir Worktree ↗</button>`
     : ''
   const chatButton =
     item.chatId && !itemChatIsHome ? botOpenButton('Abrir Chat ↗', item.chatId) : ''
@@ -2316,6 +2324,11 @@ async function runOpenWorkspace(target: HTMLElement): Promise<void> {
     if (!result.ok) {
       const feedback = openFailureFeedback('workspace', result)
       showToast(feedback.message, feedback.command)
+    } else {
+      const dispatchId = target.dataset.openDispatch ?? ''
+      if (target.dataset.openExecState === 'ended' && dispatchId) {
+        showToast(workspaceEndedExecutionNotice(dispatchId))
+      }
     }
   } catch (error) {
     showToast(openErrorFeedback('workspace', error).message)
