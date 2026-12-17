@@ -129,6 +129,26 @@ test('manifesto: thresholds opcionais preservam defaults atuais sem novas capabi
   assert.equal(staleOutput?.maximum, 1800)
 })
 
+test('Fase 3: settings opt-in de notificação desligados por padrão preservam versão e capabilities', () => {
+  const manifest = readManifest()
+  assert.equal(manifest.version, '1.1.1')
+  const kinds = (manifest.capabilities ?? []).map((entry) => entry.kind)
+  assert.deepEqual(kinds, [
+    'workspace:read',
+    'agent:read',
+    'notifications:show',
+    'settings:own',
+    'workspace:write'
+  ])
+  const notifyFailure = findSetting(manifest, 'notifyOnWorkerFailure')
+  assert.equal(notifyFailure?.type, 'boolean')
+  assert.equal(notifyFailure?.default, false)
+  const notifyStale = findSetting(manifest, 'notifyOnStaleWorker')
+  assert.equal(notifyStale?.type, 'boolean')
+  assert.equal(notifyStale?.default, false)
+  assert.equal(manifest.contributes?.settings?.length, 15)
+})
+
 test('licença MIT, ícone 256x256, cover 1600x1000 e screenshots dark/light dentro dos limites v2', () => {
   const licensePath = resolve(ROOT, 'LICENSE')
   assert.equal(existsSync(licensePath), true)

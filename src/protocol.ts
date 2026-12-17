@@ -1,6 +1,9 @@
 // Contrato painel <-> worker, declarado uma vez. Os painéis (HTML e components) e o worker
 // leem este arquivo; nomes declarados ficam tipados de ponta a ponta.
 import type {
+  AlertsSnoozeState,
+  DoneHistoryResult,
+  DoneHistoryWindow,
   MemoryDiagnosticsResult,
   OpenActionResult,
   OpenBotInput,
@@ -41,6 +44,13 @@ declare module 'orca' {
     }
     /** Lista servidores pareados conhecidos localmente (`orca host list --json`). */
     'hosts:list-paired': { output: { servers: PairedServerSummary[] } }
+    /** Lista itens finalizados (concluídos/cancelados) na janela selecionada. */
+    'action:items-history': {
+      input: { window: DoneHistoryWindow; force?: boolean }
+      output: DoneHistoryResult
+    }
+    /** Silencia alertas desktop por N minutos (`0` reativa imediatamente). */
+    'action:alerts-snooze': { input: { minutes: number }; output: AlertsSnoozeState }
   }
   interface PluginPanelEvents {
     /** Enviado a todo painel aberto quando o snapshot muda. */

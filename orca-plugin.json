@@ -183,6 +183,20 @@
         "default": 180,
         "minimum": 30,
         "maximum": 1800
+      },
+      {
+        "key": "notifyOnWorkerFailure",
+        "title": "Notify on worker failure or permission block (opt-in)",
+        "description": "Show a desktop notification when a worker enters real failure (failed) or a permission block (permissionBlocked).",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "notifyOnStaleWorker",
+        "title": "Notify on stale worker (opt-in)",
+        "description": "Show a desktop notification when a live PTY worker produces no output above the stale threshold for 2 consecutive polls.",
+        "type": "boolean",
+        "default": false
       }
     ]
   }
