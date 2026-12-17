@@ -3169,7 +3169,8 @@ root.addEventListener('click', (event) => {
     return
   }
   if (target.dataset.historyOutcome) {
-    doneHistoryOutcome = target.dataset.historyOutcome as DoneHistoryOutcome
+    const nextOutcome = target.dataset.historyOutcome as DoneHistoryOutcome
+    doneHistoryOutcome = doneHistoryOutcome === nextOutcome ? 'all' : nextOutcome
     render()
     return
   }

@@ -2476,7 +2476,8 @@ test('Fase 3 B4B: aba Ativos (N)/Finalizados carrega histórico sob demanda com 
   assert.ok(clickBlock.includes('target.dataset.itemsTab'))
   assert.ok(clickBlock.includes('void loadDoneHistory(false)'))
   assert.ok(clickBlock.includes('void loadDoneHistory(true)'))
-  assert.ok(clickBlock.includes('doneHistoryOutcome = target.dataset.historyOutcome as DoneHistoryOutcome'))
+  assert.ok(clickBlock.includes('const nextOutcome = target.dataset.historyOutcome as DoneHistoryOutcome'))
+  assert.ok(clickBlock.includes("doneHistoryOutcome = doneHistoryOutcome === nextOutcome ? 'all' : nextOutcome"))
 
   const closeBlock = frame.slice(frame.indexOf('function closeDrawer'), frame.indexOf('let toastEl'))
   assert.ok(closeBlock.includes('selectedDoneItem = null'))
@@ -2843,4 +2844,10 @@ test('Finalizados: barra de filtros renderiza "Todos" exatamente uma vez', () =>
   }
   assert.equal(toolbarBlock.includes('data-history-outcome="all"'), false)
   assert.ok(toolbarBlock.includes('data-history-window="all"'))
+  const clickBlock = frame.slice(
+    frame.indexOf("root.addEventListener('click'"),
+    frame.indexOf('function emptyMemorySide')
+  )
+  assert.ok(clickBlock.includes('const nextOutcome = target.dataset.historyOutcome as DoneHistoryOutcome'))
+  assert.ok(clickBlock.includes("doneHistoryOutcome = doneHistoryOutcome === nextOutcome ? 'all' : nextOutcome"))
 })
