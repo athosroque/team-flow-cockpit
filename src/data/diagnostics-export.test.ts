@@ -471,7 +471,7 @@ test('renderDiagnosticsPopoverHtml renderiza ponte saudável em pt-BR e en com a
   const en = renderDiagnosticsPopoverHtml(snapshot, 'en')
   assert.ok(en.includes('Healthy'))
   assert.ok(en.includes('Bridge healthy'))
-  assert.ok(en.includes('Clear cache & refresh'))
+  assert.ok(en.includes('Clear cache &amp; refresh'))
   assert.ok(en.includes('Export diagnostics JSON'))
   assert.ok(en.includes('data-close-diag="1"'))
   assert.ok(en.includes('data-reset-bridge-cache="1"'))

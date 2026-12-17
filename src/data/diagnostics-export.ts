@@ -468,8 +468,8 @@ export function renderDiagnosticsPopoverHtml(
   ${warningsHtml}
   ${diagnosticsHtml}
   <div class="diag-popover-actions">
-    <button type="button" class="diag-action" data-reset-bridge-cache="1">${strings.resetCache}</button>
-    <button type="button" class="diag-action" data-export-diag="1">${strings.exportJson}</button>
+    <button type="button" class="diag-action" data-reset-bridge-cache="1">${escapeHtml(strings.resetCache)}</button>
+    <button type="button" class="diag-action" data-export-diag="1">${escapeHtml(strings.exportJson)}</button>
   </div>
 </div>`
 }
