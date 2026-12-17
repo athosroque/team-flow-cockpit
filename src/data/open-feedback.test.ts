@@ -2,11 +2,19 @@ import { assert, test } from 'orca/testing'
 import {
   openErrorFeedback,
   openFailureFeedback,
-  openSuccessFeedback
+  openSuccessFeedback,
+  workspaceEndedExecutionNotice
 } from './open-feedback'
 
 test('sucesso ao abrir workspace/bot não gera feedback persistente', () => {
   assert.equal(openSuccessFeedback(), null)
+})
+
+test('orientação de execução encerrada informa worktree aberta e histórico worker-show', () => {
+  assert.equal(
+    workspaceEndedExecutionNotice('ctx_3db35b894e6b'),
+    'Worktree aberta no Orca. Execução ctx_3db35b894e6b encerrada — histórico: orca orchestration worker-show --dispatch ctx_3db35b894e6b'
+  )
 })
 
 test('falha ao abrir workspace preserva mensagem e comando de fallback', () => {
