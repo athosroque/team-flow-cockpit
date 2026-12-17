@@ -40,7 +40,6 @@ import {
   renderSearchBarHtml
 } from './data/cockpit-search'
 import {
-  buildItemDossierMarkdown,
   buildSanitizedDiagnosticsJson,
   renderDiagnosticsPopoverHtml
 } from './data/diagnostics-export'
@@ -2195,11 +2194,7 @@ function renderDrawer(): void {
   const chatButton =
     item.chatId && !itemChatIsHome ? botOpenButton('Abrir Chat ↗', item.chatId) : ''
   const homeButton = bot ? botOpenButton('Home ↗', sessionChat) : ''
-  const itemKey = itemOpenKey(item, snapshot)
-  const exportMdLabel =
-    activePanelLocale(snapshot) === 'en' ? panelStrings(snapshot).exportMd : 'Exportar MD'
-  const exportMarkdownButton = `<button type="button" class="mini-btn" data-export-item="${esc(itemKey)}" title="${esc(panelStrings(snapshot).exportMdTitle)}">${esc(exportMdLabel)}</button>`
-  const topActions = `${workspaceTopButton}${chatButton}${homeButton}${exportMarkdownButton}`
+  const topActions = `${workspaceTopButton}${chatButton}${homeButton}`
   const dispatches = item.linkedDispatches.length
     ? `<span class="chip-list">${item.linkedDispatches
         .map((id) => {
@@ -2577,29 +2572,6 @@ async function exportDiagnosticsJson(): Promise<void> {
     data
   )
   if (outcome === 'saved') showToast(str.diagExported)
-  else if (outcome === 'cancelled') showToast(str.exportCancelled)
-  else if (outcome === 'unavailable') showToast(str.exportUnavailable)
-  else showToast(str.exportFailed)
-}
-
-async function exportItemDossier(itemKey: string): Promise<void> {
-  const snap = snapshot
-  if (!snap) return
-  const str = panelStrings(snap)
-  const item = snap.items.find((candidate) => itemOpenKey(candidate, snap) === itemKey)
-  if (!item) {
-    showToast(str.exportUnavailable)
-    return
-  }
-  const ownerBot = snap.bots.find((bot) => bot.id === item.ownerBotId)
-  const activeLocale = activePanelLocale(snap)
-  const markdown = buildItemDossierMarkdown(item, ownerBot, snap, activeLocale)
-  const outcome = await saveExportFile(
-    `item-${item.number}-dossier.md`,
-    'text/markdown',
-    markdown
-  )
-  if (outcome === 'saved') showToast(str.dossierExported)
   else if (outcome === 'cancelled') showToast(str.exportCancelled)
   else if (outcome === 'unavailable') showToast(str.exportUnavailable)
   else showToast(str.exportFailed)
@@ -3170,7 +3142,7 @@ async function manualRefresh(): Promise<void> {
 
 drawer.addEventListener('click', (event) => {
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-toggle-description],[data-export-item]'
+    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-toggle-description]'
   )
   if (!target) return
   if (target.dataset.toggleDescription) {
@@ -3183,8 +3155,6 @@ drawer.addEventListener('click', (event) => {
     void copyCommand(target.dataset.copyText ?? target.dataset.copyCommand ?? '')
   } else if (target.dataset.openExternal) {
     openExternalUrl(target.dataset.openExternal)
-  } else if (target.dataset.exportItem) {
-    void exportItemDossier(target.dataset.exportItem)
   }
 })
 

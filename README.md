@@ -25,7 +25,7 @@ After installing, open the **Team Flow** (`activity`) icon in Orca's sidebar.
 
 - Live Terminal Peek per worker with a Focus Terminal action.
 - Quick Search (`/` and `Ctrl+K` / `Cmd+K`) and a Repository filter.
-- Bridge Health Popover with Cache Reset, plus Markdown Dossier and Sanitized Diagnostics JSON export (`files.saveAs`).
+- Bridge Health Popover with Cache Reset, plus Sanitized Diagnostics JSON export (`files.saveAs`).
 - Bot Handoffs/Delegations strip and configurable RAM/Stale thresholds (settings and local overlay).
 
 ### Screenshots
@@ -134,7 +134,7 @@ Após instalar, abra o ícone **Team Flow** (`activity`) na barra lateral do Orc
 
 - Live Terminal Peek por worker com ação de focar o terminal.
 - Quick Search (`/` e `Ctrl+K` / `Cmd+K`) e filtro por repositório.
-- Bridge Health Popover com reset de cache, além de dossiê em Markdown e exportação de diagnóstico JSON sanitizado (`files.saveAs`).
+- Bridge Health Popover com reset de cache, além de exportação de diagnóstico JSON sanitizado (`files.saveAs`).
 - Faixa de handoffs/delegações entre bots e thresholds configuráveis de RAM/staleness (settings e overlay local).
 
 ### Capturas de tela
