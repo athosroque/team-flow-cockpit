@@ -30,6 +30,7 @@ import {
   matchesPrCiFilter,
   prChecksUrlFor
 } from './data/pr-ci-filters'
+import { getPanelStrings, type PanelStrings } from './data/i18n'
 import type {
   BotNode,
   DoneHistoryItem,
@@ -2419,7 +2420,6 @@ test('Fase 3 B4B: aba Ativos (N)/Finalizados carrega histórico sob demanda com 
     'data-history-window="7d"',
     'data-history-window="30d"',
     'data-history-window="all"',
-    'data-history-outcome="all"',
     'data-history-outcome="done"',
     'data-history-outcome="cancelled"',
     'data-refresh-history="1"',
@@ -2476,7 +2476,8 @@ test('Fase 3 B4B: aba Ativos (N)/Finalizados carrega histórico sob demanda com 
   assert.ok(clickBlock.includes('target.dataset.itemsTab'))
   assert.ok(clickBlock.includes('void loadDoneHistory(false)'))
   assert.ok(clickBlock.includes('void loadDoneHistory(true)'))
-  assert.ok(clickBlock.includes('doneHistoryOutcome = target.dataset.historyOutcome as DoneHistoryOutcome'))
+  assert.ok(clickBlock.includes('const nextOutcome = target.dataset.historyOutcome as DoneHistoryOutcome'))
+  assert.ok(clickBlock.includes("doneHistoryOutcome = doneHistoryOutcome === nextOutcome ? 'all' : nextOutcome"))
 
   const closeBlock = frame.slice(frame.indexOf('function closeDrawer'), frame.indexOf('let toastEl'))
   assert.ok(closeBlock.includes('selectedDoneItem = null'))
@@ -2820,4 +2821,33 @@ test('Drawer de Finalizados evita duplicar closeNote em Descrição quando não 
   assert.ok(drawerBlock.includes('str.closeNoteLabel'))
   assert.ok(drawerBlock.includes(': item.fullDescription ?? item.description'))
   assert.ok(drawerBlock.includes('? undefined'))
+})
+
+test('Finalizados: barra de filtros renderiza "Todos" exatamente uma vez', () => {
+  const panelBlock = frame.slice(
+    frame.indexOf('function doneHistoryPanelHtml'),
+    frame.indexOf('function pipeline(')
+  )
+  const toolbarBlock = panelBlock.slice(
+    panelBlock.indexOf('<div class="history-toolbar"'),
+    panelBlock.indexOf('${refreshButton}')
+  )
+  const labelKeys = [...toolbarBlock.matchAll(/>\$\{esc\(str\.([A-Za-z0-9_]+)\)\}<\/button>/g)].map(
+    (match) => match[1] as keyof PanelStrings
+  )
+  assert.equal(labelKeys.length, 6)
+  assert.equal(labelKeys.filter((key) => key === 'historyOutcomeAll').length, 0)
+  for (const locale of ['pt-BR', 'en'] as const) {
+    const strs = getPanelStrings(locale)
+    const labels = labelKeys.map((key) => strs[key])
+    assert.equal(labels.filter((label) => label === strs.historyWindowAll).length, 1)
+  }
+  assert.equal(toolbarBlock.includes('data-history-outcome="all"'), false)
+  assert.ok(toolbarBlock.includes('data-history-window="all"'))
+  const clickBlock = frame.slice(
+    frame.indexOf("root.addEventListener('click'"),
+    frame.indexOf('function emptyMemorySide')
+  )
+  assert.ok(clickBlock.includes('const nextOutcome = target.dataset.historyOutcome as DoneHistoryOutcome'))
+  assert.ok(clickBlock.includes("doneHistoryOutcome = doneHistoryOutcome === nextOutcome ? 'all' : nextOutcome"))
 })

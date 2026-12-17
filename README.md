@@ -21,6 +21,10 @@ orca plugin install athosroque.team-flow-cockpit
 
 After installing, open the **Team Flow** (`activity`) icon in Orca's sidebar.
 
+### What's new in 1.2.2
+
+- **Completed tab filters:** removed the duplicate `Todos` button from the filter bar; the period filter (`24h / 7d / 30d / Todos`) and the outcome filters (`Concluídos / Cancelados`) remain.
+
 ### What's new in 1.2.1
 
 - **Simplified top bar:** removed the search bar and the `PR / CI` quick filters; the `State` and `Engine` filters, `Snooze 30m`, and the selected-bot banner remain.
@@ -146,6 +150,10 @@ orca plugin install athosroque.team-flow-cockpit
 ```
 
 Após instalar, abra o ícone **Team Flow** (`activity`) na barra lateral do Orca.
+
+### Novidades da 1.2.2
+
+- **Filtros de Finalizados:** removido o botão `Todos` duplicado da barra de filtros; permanecem o filtro de período (`24h / 7d / 30d / Todos`) e o subfiltro de desfecho (`Concluídos / Cancelados`).
 
 ### Novidades da 1.2.1
 

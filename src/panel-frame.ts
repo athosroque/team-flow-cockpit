@@ -933,7 +933,6 @@ function doneHistoryPanelHtml(snap: TelemetrySnapshot, str: PanelStrings): strin
         <button type="button" class="fbtn history-window${doneHistoryWindow === 'all' ? ' active' : ''}" data-history-window="all" aria-pressed="${doneHistoryWindow === 'all' ? 'true' : 'false'}">${esc(str.historyWindowAll)}</button>
       </div>
       <div class="history-control-group" role="group" aria-label="${esc(str.historyOutcomeAll)}">
-        <button type="button" class="fbtn history-outcome${doneHistoryOutcome === 'all' ? ' active' : ''}" data-history-outcome="all" aria-pressed="${doneHistoryOutcome === 'all' ? 'true' : 'false'}">${esc(str.historyOutcomeAll)}</button>
         <button type="button" class="fbtn history-outcome${doneHistoryOutcome === 'done' ? ' active' : ''}" data-history-outcome="done" aria-pressed="${doneHistoryOutcome === 'done' ? 'true' : 'false'}">${esc(str.historyOutcomeDone)}</button>
         <button type="button" class="fbtn history-outcome${doneHistoryOutcome === 'cancelled' ? ' active' : ''}" data-history-outcome="cancelled" aria-pressed="${doneHistoryOutcome === 'cancelled' ? 'true' : 'false'}">${esc(str.historyOutcomeCancelled)}</button>
       </div>
@@ -3170,7 +3169,8 @@ root.addEventListener('click', (event) => {
     return
   }
   if (target.dataset.historyOutcome) {
-    doneHistoryOutcome = target.dataset.historyOutcome as DoneHistoryOutcome
+    const nextOutcome = target.dataset.historyOutcome as DoneHistoryOutcome
+    doneHistoryOutcome = doneHistoryOutcome === nextOutcome ? 'all' : nextOutcome
     render()
     return
   }
