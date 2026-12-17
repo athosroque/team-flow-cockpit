@@ -180,6 +180,10 @@ export interface WorkerExecution {
   worktreeBranch?: string
   /** `worktree.identity.key`, para abrir o workspace com precisão. */
   worktreeIdentityKey?: string
+  /** Terminal/handle associado ao worker (`structworker_<uuid>`), quando o host reporta. */
+  terminal?: string
+  /** Handle alternativo do worker (`structworker_<uuid>`), quando o host reporta. */
+  handle?: string
 }
 
 export interface BotNode {
@@ -544,6 +548,8 @@ export interface RawWorker {
   hostDetail?: string | null
   /** Terminal associado ao worker no runtime local, quando reportado. */
   terminal?: string | null
+  /** Handle do worker (`structworker_<uuid>`), quando o host expõe. */
+  handle?: string | null
   /** Origem da coordenação (ex.: `backend`), quando reportada. */
   coordinatedFrom?: string | null
   startedAt?: number | null

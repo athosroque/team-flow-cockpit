@@ -790,6 +790,26 @@ test('Opção 2: bloco Pedido resolve ORCA_SESSION_ID pelo sessionBots do snapsh
   assert.ok(mailSource.includes('Agente Orca'))
 })
 
+test('STRUCTWORKER: retorno humaniza remetente worker, usa avatar WK e rótulo Retorno/Reply via i18n', () => {
+  assert.ok(frame.includes('resolveAgentMailSenderWorker'))
+  assert.ok(frame.includes('isStructWorkerHandle'))
+  assert.ok(frame.includes('AgentMailWorkerTarget'))
+  const helper = frame.slice(frame.indexOf('function agentMailSenderBot'), frame.indexOf('function workerThread'))
+  assert.ok(helper.includes("mail.senderKind === 'worker'"))
+  assert.ok(helper.includes('function agentMailWorkerTarget'))
+  assert.ok(helper.includes('resolveAgentMailSenderWorker(mail.senderWorkerId, workers)'))
+  assert.ok(helper.includes('snapshot?.bots ?? []'))
+  assert.ok(helper.includes("bot.activeWorkers ?? []"))
+  assert.ok(helper.includes("isStructWorkerHandle(parsed) ? parsed : 'Worker'"))
+  assert.ok(helper.includes('pedido-mail-avatar-fallback'))
+  assert.ok(helper.includes('aria-hidden="true">WK</span>'))
+  assert.ok(helper.includes("mail.mailType === 'worker_done'"))
+  assert.ok(helper.includes('str.mailWorkerReturnLabel'))
+  assert.ok(helper.includes('str.mailRequestLabel'))
+  assert.ok(helper.includes('str.mailWorkerReturnTitle'))
+  assert.ok(helper.includes('<span class="k" title="${esc(blockTitle)}">${esc(blockLabel)}</span>'))
+})
+
 test('ORCA:ITEMS no bloco Pedido mostra o operador, badge Item e inicial no fallback', () => {
   const helper = frame.slice(frame.indexOf('function agentMailSenderBot'), frame.indexOf('function workerThread'))
   assert.ok(helper.includes("snapshot?.ownerName?.trim() || 'Você'"))

@@ -1,16 +1,18 @@
 import type { AvatarSource } from '../types'
-import { extractOrcaSessionId, normalizeOrcaSessionId } from './orca-session'
+import { SESSION_UUID_SOURCE, extractOrcaSessionId, normalizeOrcaSessionId } from './orca-session'
 
-export type AgentMailSenderKind = 'owner-item' | 'bot' | 'session' | 'unknown'
+export type AgentMailSenderKind = 'owner-item' | 'worker' | 'bot' | 'session' | 'unknown'
 
 export interface ParsedAgentMail {
   senderName: string
-  /** `owner-item` para notificações `ORCA:ITEMS`; `bot`/`session`/`unknown` para os demais. */
+  /** `owner-item` para notificações `ORCA:ITEMS`; `worker` para retornos `STRUCTWORKER_<uuid>`; `bot`/`session`/`unknown` para os demais. */
   senderKind: AgentMailSenderKind
   /** Id do bot remetente (`bot:<uuid>`) quando o cabeçalho intra-host traz o vínculo. */
   senderBotId?: string
   /** SessionId do Orca (UUID lowercase sem prefixo) quando o remetente é `ORCA_SESSION_ID:<uuid>`. */
   senderSessionId?: string
+  /** Id do worker remetente (UUID lowercase sem prefixo) quando o remetente é `STRUCTWORKER_<uuid>`. */
+  senderWorkerId?: string
   mailType: string
   /** Número do item citado em notificações `ORCA:ITEMS` (`item 43`). */
   itemNumber?: number
@@ -42,11 +44,39 @@ export interface AgentMailSenderTarget {
   accentHex?: string
 }
 
+/** Worker conhecido no snapshot que pode ter originado um retorno `STRUCTWORKER_<uuid>`. */
+export interface AgentMailWorkerCandidate {
+  dispatchId?: string
+  taskTitle?: string | null
+  title?: string | null
+  agent?: string | null
+  terminal?: string | null
+  handle?: string | null
+}
+
+/** Rótulo amigável resolvido para o remetente worker (nunca o handle técnico bruto). */
+export interface AgentMailWorkerTarget {
+  workerId?: string
+  name: string
+  taskTitle?: string
+  agent?: string
+  dispatchId?: string
+}
+
 const MAIL_TYPE_RE = /^[a-z][a-z0-9_-]*$/i
 const INTERNAL_SENDER_GROUP_RE = /^(?:bot|orca_session_id)\s*:/i
+const WORKER_SENDER_GROUP_RE = /^structworker[_:-]/i
+const WORKER_SENDER_MENTION_RE = /structworker[_:-]/i
+const STRUCT_WORKER_ID_RE = new RegExp(
+  `\\bstructworker[_:-](${SESSION_UUID_SOURCE})\\b`,
+  'i'
+)
+const STRUCT_WORKER_TOKEN_RE = /\bstructworker[_:-][0-9a-z-]+\b/gi
+const PLAIN_UUID_RE = new RegExp(`^${SESSION_UUID_SOURCE}$`, 'i')
 const SENDER_BOT_ID_GROUP_RE = /^bot\s*:\s*([0-9a-z][0-9a-z-]{7,})$/i
 const ORCA_ITEMS_SENDER_RE = /^orca:items(?::|$)/i
 const SENDER_FALLBACK_NAME = 'Agente Orca'
+const SENDER_WORKER_FALLBACK_NAME = 'Worker'
 const HAS_LETTER_OR_DIGIT_RE = /[\p{L}\p{N}]/u
 
 interface HeaderParenGroup {
@@ -56,7 +86,9 @@ interface HeaderParenGroup {
 }
 
 function cleanSessionMetadata(value: string): string {
-  return value.replace(/\bORCA_SESSION_ID:\s*[^\s─()]+/gi, ' ')
+  return value
+    .replace(/\bORCA_SESSION_ID:\s*[^\s─()]+/gi, ' ')
+    .replace(STRUCT_WORKER_TOKEN_RE, ' ')
 }
 
 function stripDashes(value: string): string {
@@ -106,6 +138,7 @@ function findMailType(section: string): HeaderParenGroup | null {
   for (const group of headerParenGroups(section)) {
     if (!MAIL_TYPE_RE.test(group.inner)) continue
     if (INTERNAL_SENDER_GROUP_RE.test(group.inner)) continue
+    if (WORKER_SENDER_GROUP_RE.test(group.inner)) continue
     found = group
   }
   return found
@@ -127,12 +160,20 @@ function classifySenderKind(
   senderName: string,
   senderBotId: string | undefined,
   senderSessionId: string | undefined,
+  senderWorkerId: string | undefined,
   isOwnerItem: boolean
 ): AgentMailSenderKind {
   if (isOwnerItem) return 'owner-item'
+  if (senderWorkerId) return 'worker'
   if (senderBotId) return 'bot'
   if (senderSessionId) return 'session'
-  if (senderName && senderName !== SENDER_FALLBACK_NAME) return 'bot'
+  if (
+    senderName &&
+    senderName !== SENDER_FALLBACK_NAME &&
+    senderName !== SENDER_WORKER_FALLBACK_NAME
+  ) {
+    return 'bot'
+  }
   return 'unknown'
 }
 
@@ -161,9 +202,16 @@ function translateOwnerItemSubject(value: string, itemNumber?: number): string {
   return ''
 }
 
-function resolveSenderName(before: string, section: string): string {
+function resolveSenderName(
+  before: string,
+  section: string,
+  senderWorkerId?: string
+): string {
   const beforeName = sanitizeSender(before)
   if (beforeName) return beforeName
+  if (senderWorkerId || WORKER_SENDER_MENTION_RE.test(section)) {
+    return SENDER_WORKER_FALLBACK_NAME
+  }
   const sectionName = sanitizeSender(section.replace(/\([^()]*\)/g, ' '))
   if (sectionName) return sectionName
   if (/\bORCA_SESSION_ID\b/i.test(section)) return SENDER_FALLBACK_NAME
@@ -180,22 +228,58 @@ function findSenderSessionId(groups: readonly HeaderParenGroup[], section: strin
   return undefined
 }
 
+function extractStructWorkerId(value: string | null | undefined): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const match = STRUCT_WORKER_ID_RE.exec(value)
+  return match ? match[1].toLowerCase() : undefined
+}
+
+function normalizeStructWorkerId(value: string | null | undefined): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const found = extractStructWorkerId(value)
+  if (found) return found
+  const trimmed = value.trim()
+  return PLAIN_UUID_RE.test(trimmed) ? trimmed.toLowerCase() : undefined
+}
+
+/** `true` quando o texto parece um handle técnico de worker (`STRUCTWORKER_<uuid>`). */
+export function isStructWorkerHandle(value: string | null | undefined): boolean {
+  if (typeof value !== 'string') return false
+  return Boolean(extractStructWorkerId(value)) || /^structworker[_:-]/i.test(value.trim())
+}
+
+function findSenderWorkerId(
+  groups: readonly HeaderParenGroup[],
+  section: string
+): string | undefined {
+  const primary = extractStructWorkerId(section)
+  if (primary) return primary
+  for (const group of groups) {
+    const id = extractStructWorkerId(group.inner)
+    if (id) return id
+  }
+  return undefined
+}
+
 function splitSender(section: string): {
   senderName: string
   senderBotId?: string
   senderSessionId?: string
+  senderWorkerId?: string
   mailType: string
   afterType: string
 } {
   const groups = headerParenGroups(section)
   const senderBotId = findSenderBotId(groups)
   const senderSessionId = findSenderSessionId(groups, section)
+  const senderWorkerId = findSenderWorkerId(groups, section)
   const found = findMailType(section)
   if (!found) {
     return {
-      senderName: resolveSenderName(section, section),
+      senderName: resolveSenderName(section, section, senderWorkerId),
       senderBotId,
       senderSessionId,
+      senderWorkerId,
       mailType: '',
       afterType: ''
     }
@@ -203,9 +287,10 @@ function splitSender(section: string): {
   const before = section.slice(0, found.index)
   const afterType = section.slice(found.index + found.length)
   return {
-    senderName: resolveSenderName(before, section),
+    senderName: resolveSenderName(before, section, senderWorkerId),
     senderBotId,
     senderSessionId,
+    senderWorkerId,
     mailType: found.inner.toLowerCase(),
     afterType
   }
@@ -215,6 +300,7 @@ function isMailPrefixAllowed(prefix: string): boolean {
   const leftover = prefix
     .replace(/^\uFEFF/, '')
     .replace(/\bORCA_SESSION_ID:\s*[^\s─]+/gi, ' ')
+    .replace(STRUCT_WORKER_TOKEN_RE, ' ')
     .replace(/\bORCA:ITEMS(?::[^\s─]*)?/gi, ' ')
     .replace(/[─\-:|[\]()\s,;]/g, '')
   return leftover.length === 0
@@ -291,10 +377,12 @@ function parseFromAt(text: string, fromStart: number, afterFromStart: number): P
       senderInfo.senderName,
       senderInfo.senderBotId,
       senderInfo.senderSessionId,
+      senderInfo.senderWorkerId,
       isOwnerItem
     ),
     senderBotId: senderInfo.senderBotId,
     senderSessionId: senderInfo.senderSessionId,
+    senderWorkerId: senderInfo.senderWorkerId,
     mailType: isOwnerItem ? 'item' : senderInfo.mailType,
     ...(itemNumber != null ? { itemNumber } : {}),
     subject,
@@ -363,6 +451,53 @@ export function resolveAgentMailSenderSession(
     ...(avatar ? { avatar } : {}),
     ...(accentHex ? { accentHex } : {})
   }
+}
+
+function workerAgentLabel(agent?: string | null): string {
+  const value = (agent ?? '').trim().toLowerCase()
+  if (!value || value === 'other' || value === 'motor') return ''
+  if (value === 'opencode' || value.startsWith('opencode')) return 'OpenCode'
+  if (value === 'antigravity' || value.startsWith('antigravity')) return 'Antigravity'
+  if (value === 'gemini' || value.startsWith('gemini/') || value.startsWith('gemini-')) {
+    return 'Gemini'
+  }
+  if (value.startsWith('claude') || value.startsWith('openclaude') || value.startsWith('anthropic')) {
+    return 'Claude'
+  }
+  if (value.startsWith('codex')) return 'Codex'
+  if (value.startsWith('copilot')) return 'Copilot'
+  if (value.startsWith('cursor')) return 'Cursor'
+  const base = value.split('/')[0] || value
+  return base.charAt(0).toUpperCase() + base.slice(1)
+}
+
+/** Resolve um retorno `STRUCTWORKER_<uuid>` para o rótulo amigável do worker conhecido no snapshot. */
+export function resolveAgentMailSenderWorker(
+  senderWorkerId: string | null | undefined,
+  workers: readonly AgentMailWorkerCandidate[] | null | undefined
+): AgentMailWorkerTarget | undefined {
+  const workerId = normalizeStructWorkerId(senderWorkerId)
+  if (!workerId || !workers || workers.length === 0) return undefined
+  for (const worker of workers) {
+    if (!worker) continue
+    const matches = [worker.handle, worker.terminal].some(
+      (value) => extractStructWorkerId(value) === workerId
+    )
+    if (!matches) continue
+    const taskTitle = collapse(worker.taskTitle ?? worker.title ?? '')
+    const agentLabel = workerAgentLabel(worker.agent)
+    const name = taskTitle || (agentLabel ? `Worker · ${agentLabel}` : SENDER_WORKER_FALLBACK_NAME)
+    const agent = (worker.agent ?? '').trim()
+    const dispatchId = (worker.dispatchId ?? '').trim()
+    return {
+      workerId,
+      name,
+      ...(taskTitle ? { taskTitle } : {}),
+      ...(agent ? { agent } : {}),
+      ...(dispatchId ? { dispatchId } : {})
+    }
+  }
+  return undefined
 }
 
 export function findAgentMailSenderBot<T extends AgentMailBotCandidate>(
