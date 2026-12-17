@@ -1915,6 +1915,132 @@ test('worktreePs mantém worktreeScope remote quando dedupeBy retém registro re
   )
 })
 
+// --- Resolução cross-OS (cliPath, macOS, Linux orca-ide, Windows execPath, listPairedServers) ---
+
+test('resolveOrcaCommand cross-OS: cliPath explícito com ~ vence auto-detecção', () => {
+  const posix = resolveOrcaCommand(
+    'linux',
+    { HOME: '/home/dev', PATH: '/usr/bin' },
+    () => false,
+    () => null,
+    { cliPath: '~/bin/orca-custom', homeDir: '/home/dev' }
+  )
+  assert.equal(posix.replace(/\\/g, '/'), '/home/dev/bin/orca-custom')
+
+  const winExe = 'C:\\Users\\dev\\.orca\\custom\\orca.exe'
+  const win = resolveOrcaCommand(
+    'win32',
+    { USERPROFILE: 'C:\\Users\\dev', PATH: '' },
+    (candidate) => candidate.replace(/\\/g, '/') === winExe.replace(/\\/g, '/'),
+    () => 4096,
+    { cliPath: '~\\.orca\\custom\\orca.exe', homeDir: 'C:\\Users\\dev' }
+  )
+  assert.equal(win.replace(/\\/g, '/'), winExe.replace(/\\/g, '/'))
+})
+
+test('resolveOrcaCommand cross-OS: detecta CLI do host Orca via execPath em macOS, Linux e Windows', () => {
+  const macCli = '/Applications/Orca.app/Contents/Resources/bin/orca'
+  assert.equal(
+    resolveOrcaCommand(
+      'darwin',
+      { HOME: '/Users/dev', PATH: '' },
+      (candidate) => candidate === macCli,
+      () => 2048,
+      { execPath: '/Applications/Orca.app/Contents/MacOS/Orca', homeDir: '/Users/dev' }
+    ),
+    macCli
+  )
+
+  const linuxIde = '/opt/orca/resources/bin/orca-ide'
+  assert.equal(
+    resolveOrcaCommand(
+      'linux',
+      { HOME: '/home/dev', PATH: '' },
+      (candidate) => candidate === linuxIde,
+      () => 2048,
+      { execPath: '/opt/orca/orca', homeDir: '/home/dev' }
+    ),
+    linuxIde
+  )
+
+  const winCli = 'D:\\Apps\\Orca\\resources\\bin\\orca.exe'
+  assert.equal(
+    resolveOrcaCommand(
+      'win32',
+      { USERPROFILE: 'C:\\Users\\dev', PATH: '' },
+      (candidate) => candidate.replace(/\\/g, '/') === winCli.replace(/\\/g, '/'),
+      () => 4096,
+      { execPath: 'D:\\Apps\\Orca\\Orca.exe', homeDir: 'C:\\Users\\dev' }
+    ).replace(/\\/g, '/'),
+    winCli.replace(/\\/g, '/')
+  )
+})
+
+test('bridge(linux): auto-detecção faz fallback de orca para orca-ide sempre com shell: false', async () => {
+  const calls: Array<{ file: string; shell: unknown }> = []
+  const exec = ((file: string, _args: string[], options: { shell?: unknown }, cb: Function) => {
+    calls.push({ file, shell: options.shell })
+    if (file === 'orca') {
+      cb(Object.assign(new Error('spawn orca ENOENT'), { code: 'ENOENT' }), '', '')
+      return
+    }
+    cb(null, JSON.stringify({ ok: true, result: { bots: [] } }), '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    env: { HOME: '/home/dev', PATH: '' },
+    exists: () => false,
+    execFile: exec,
+    targetEnvironment: 'local'
+  })
+  const bots = await bridge.botList(true)
+  assert.deepEqual(bots, [])
+  assert.deepEqual(
+    calls.map((entry) => entry.file),
+    ['orca', 'orca-ide']
+  )
+  for (const call of calls) {
+    assert.equal(call.shell, false)
+  }
+})
+
+test('bridge.configure atualiza cliPath em runtime e listPairedServers filtra apenas hosts remotos', async () => {
+  const seenFiles: string[] = []
+  const exec = ((file: string, args: string[], options: { shell?: unknown }, cb: Function) => {
+    assert.equal(options.shell, false)
+    seenFiles.push(file)
+    if (args[0] === 'host' && args[1] === 'list') {
+      cb(
+        null,
+        JSON.stringify({
+          ok: true,
+          result: {
+            hosts: [
+              { kind: 'local', id: 'local', name: 'Local' },
+              { kind: 'environment', id: 'env-1', name: 'Workstation', selector: '--environment workstation' },
+              { kind: 'environment', id: 'env-1', name: 'Workstation', selector: '--environment workstation' }
+            ]
+          }
+        }),
+        ''
+      )
+      return
+    }
+    cb(null, '{"ok":true,"result":{}}', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    env: { HOME: '/home/dev', PATH: '' },
+    exists: () => false,
+    execFile: exec,
+    targetEnvironment: 'local'
+  })
+  bridge.configure('local', true, '/custom/bin/orca')
+  const servers = await bridge.listPairedServers(true)
+  assert.deepEqual(seenFiles, ['/custom/bin/orca'])
+  assert.deepEqual(servers, [{ id: 'env-1', name: 'Workstation', selector: 'workstation' }])
+})
+
 // --- Bloco A: cursor Base64 no cmd.exe, escopo worker-list e poda de mapas de estado -------
 
 test('bridge(win32): --cursor aceita Base64/URL-safe no fallback cmd.exe e rejeita metacaracteres', async () => {

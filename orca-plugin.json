@@ -3,8 +3,8 @@
   "manifestVersion": 2,
   "id": "team-flow-cockpit",
   "name": "Team Flow Cockpit",
-  "version": "0.1.0",
-  "description": "Painel read-only em tempo real do fluxo multi-bot do Orca: avatares, motor/modelo, workers por host, próximos passos e pendências que dependem de você.",
+  "version": "1.1.0",
+  "description": "Real-time read-only multi-bot cockpit for Orca: bot cards, live workers, human gates, and pipeline status across Windows, macOS, and Linux.",
   "license": "MIT",
   "author": {
     "name": "athosroque",
@@ -13,6 +13,24 @@
   "repository": "https://github.com/athosroque/team-flow-cockpit",
   "homepage": "https://github.com/athosroque/team-flow-cockpit",
   "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "Team Flow Cockpit displaying multi-bot cards, active workers, pipeline items, and human gates using fictional demo data"
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshot-dark.png",
+      "alt": "Team Flow Cockpit in dark theme with fictional demo bots, pipeline items, and human gate card",
+      "caption": "Dark theme — real-time multi-bot cockpit (demo data)",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/screenshot-light.png",
+      "alt": "Team Flow Cockpit in light theme with fictional demo bots, pipeline items, and human gate card",
+      "caption": "Light theme — real-time multi-bot cockpit (demo data)",
+      "theme": "light"
+    }
+  ],
   "execution": "trusted-worker",
   "pluginApi": 1,
   "engines": {
@@ -60,9 +78,64 @@
     ],
     "settings": [
       {
+        "key": "cliPath",
+        "title": "Orca CLI executable path (optional)",
+        "description": "Optional path to the Orca CLI binary. Leave empty to auto-detect the host CLI on Windows (orca.exe), macOS, and Linux (orca / orca-ide).",
+        "type": "string",
+        "default": "",
+        "placeholder": "Auto-detect"
+      },
+      {
+        "key": "language",
+        "title": "Panel language",
+        "description": "Language for Team Flow Cockpit. 'Follow Orca' detects the host locale automatically.",
+        "type": "string",
+        "enum": ["auto", "en", "pt-BR"],
+        "enumLabels": ["Follow Orca", "English", "Português (BR)"],
+        "default": "auto"
+      },
+      {
+        "key": "localOverlayPath",
+        "title": "Local overlay JSON path (optional)",
+        "description": "Optional path to a local customization JSON file. Disabled when empty; supports ~ expansion across Windows, macOS, and Linux.",
+        "type": "string",
+        "default": "",
+        "placeholder": "~/.orca/team-flow-cockpit.local.json"
+      },
+      {
+        "key": "targetEnvironment",
+        "title": "Target environment / paired server",
+        "description": "Strictly 'local' by default (paired servers are opt-in). Set a paired Orca environment selector only when you want remote bots included.",
+        "type": "string",
+        "default": "local",
+        "placeholder": "local"
+      },
+      {
+        "key": "includeLocalBots",
+        "title": "Include local bots when paired server is enabled",
+        "description": "Also list local bots alongside the opted-in paired server, deduplicated.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "remoteLabel",
+        "title": "Paired environment display label (optional)",
+        "description": "Friendly name displayed in the UI for an opted-in paired environment (e.g., Workstation).",
+        "type": "string",
+        "default": "",
+        "placeholder": "Workstation"
+      },
+      {
+        "key": "ownerName",
+        "title": "Human operator display name (optional)",
+        "description": "Display name shown in human-gate items instead of the generic default.",
+        "type": "string",
+        "default": ""
+      },
+      {
         "key": "refreshIntervalSeconds",
-        "title": "Intervalo de refresh de segurança (segundos)",
-        "description": "Timer de segurança do worker, só depois do primeiro uso do painel.",
+        "title": "Safety refresh interval (seconds)",
+        "description": "Background safety timer after first panel use.",
         "type": "integer",
         "default": 15,
         "minimum": 5,
@@ -70,54 +143,46 @@
       },
       {
         "key": "notifyOnNeedsYou",
-        "title": "Notificar quando surgir uma pendência humana",
-        "description": "Mostra uma notificação desktop quando um item novo entra em Needs you.",
+        "title": "Notify on new human-gate items",
+        "description": "Show a desktop notification when a new item enters Needs you.",
         "type": "boolean",
         "default": true
       },
       {
         "key": "showDoneHours",
-        "title": "Manter entregas concluídas visíveis por (horas)",
-        "description": "Itens concluídos/cancelados mais antigos que isso somem do painel.",
+        "title": "Keep completed items visible (hours)",
+        "description": "Completed or cancelled items older than this window are hidden from the cockpit.",
         "type": "integer",
         "default": 24,
         "minimum": 1,
         "maximum": 168
       },
       {
-        "key": "targetEnvironment",
-        "title": "Ambiente remoto pareado (opcional)",
-        "description": "Id ou nome do ambiente pareado consultado pelo CLI. Deixe vazio ou use 'local' para modo somente local (sem CLI remoto e sem SSH).",
-        "type": "string",
-        "default": ""
+        "key": "memoryWarnPct",
+        "title": "Memory warning threshold (%)",
+        "description": "Host memory usage percentage that starts the amber warning state in the cockpit.",
+        "type": "integer",
+        "default": 75,
+        "minimum": 50,
+        "maximum": 95
       },
       {
-        "key": "includeLocalBots",
-        "title": "Incluir bots locais deste computador",
-        "description": "Além do ambiente remoto configurado, listar também os bots locais (sem --environment), sem duplicar.",
-        "type": "boolean",
-        "default": true
+        "key": "memoryDangerPct",
+        "title": "Memory danger threshold (%)",
+        "description": "Host memory usage percentage that starts the red danger state in the cockpit.",
+        "type": "integer",
+        "default": 88,
+        "minimum": 60,
+        "maximum": 99
       },
       {
-        "key": "remoteLabel",
-        "title": "Rótulo do ambiente remoto (opcional)",
-        "description": "Nome amigável exibido na UI para o ambiente remoto configurado (ex.: Estação de trabalho).",
-        "type": "string",
-        "default": ""
-      },
-      {
-        "key": "ownerName",
-        "title": "Nome do operador humano (opcional)",
-        "description": "Nome exibido em pendências e pedidos no lugar de 'você'. Deixe vazio para usar o padrão genérico.",
-        "type": "string",
-        "default": ""
-      },
-      {
-        "key": "localConfigPath",
-        "title": "Arquivo de overlay local (opcional)",
-        "description": "Caminho de um JSON local de customização. Deixe vazio para usar ~/.orca/team-flow-cockpit.local.json quando existir.",
-        "type": "string",
-        "default": ""
+        "key": "staleOutputSeconds",
+        "title": "Stale output threshold (seconds)",
+        "description": "Seconds without new output after which a live worker is flagged as stale in the cockpit.",
+        "type": "integer",
+        "default": 180,
+        "minimum": 30,
+        "maximum": 1800
       }
     ]
   }

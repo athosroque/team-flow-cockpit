@@ -475,7 +475,11 @@ test('targetEnvironment do overlay é resolvido no gather e em action:diagnostic
     (workerSource.match(/resolveEffectiveTargetEnvironment\(/g) ?? []).length >= 3,
     'helper deve ser definido e usado no gather e em action:diagnostics-memory'
   )
-  assert.ok(workerSource.includes('bridge.configure(effectiveTargetEnvironment, settings.includeLocalBots)'))
+  assert.ok(
+    workerSource.includes(
+      "bridge.configure(effectiveTargetEnvironment, settings.includeLocalBots, settings.cliPath ?? '')"
+    )
+  )
   assert.ok(workerSource.includes('loadRemoteBotRecords(effectiveTargetEnvironment, { force })'))
   assert.ok(workerSource.includes('environmentDetail(effectiveTargetEnvironment)'))
   assert.ok(workerSource.includes('const configuredTarget = effectiveTargetEnvironment.trim()'))

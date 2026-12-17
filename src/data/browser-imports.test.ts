@@ -11,7 +11,13 @@ const SRC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ENTRY_POINTS = ['panel-frame.ts']
 
 /** Módulos Node-only que jamais podem ser alcançados em runtime pelos painéis. */
-const FORBIDDEN_MODULES = new Set(['bot-fs-reader', 'graph-builder', 'orca-cli-bridge', 'png'])
+const FORBIDDEN_MODULES = new Set([
+  'bot-fs-reader',
+  'graph-builder',
+  'orca-cli-bridge',
+  'png',
+  'terminal-peek'
+])
 
 /** Builtins Node aceitos sem o prefixo `node:` (ex.: `fs` e `fs/promises`). */
 const NODE_BUILTINS = new Set([
@@ -249,6 +255,17 @@ for (const entryPoint of ENTRY_POINTS) {
       reachedNames.includes('data/view-helpers.ts'),
       `${entryPoint} deveria usar os helpers puros de data/view-helpers.ts`
     )
+    for (const browserSafeModule of [
+      'data/terminal-peek-view.ts',
+      'data/cockpit-search.ts',
+      'data/diagnostics-export.ts',
+      'data/handoff-view.ts'
+    ]) {
+      assert.ok(
+        reachedNames.includes(browserSafeModule),
+        `${entryPoint} deveria alcançar ${browserSafeModule} em runtime browser-safe`
+      )
+    }
     assert.ok(
       reachedNames.every((name) => forbiddenName(name) === null),
       `nenhum módulo Node-only deveria ser alcançado: ${reachedNames.join(', ')}`

@@ -1,17 +1,20 @@
 // Testes unitários de normalização de worktrees locais/SSH no worker.
 import { execFile } from 'node:child_process'
+import os from 'node:os'
+import path from 'node:path'
 import { assert, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { buildSnapshot } from './data/graph-builder'
 import { createBridge } from './data/orca-cli-bridge'
 import { snapshotStructuralSignature } from './data/view-helpers'
-import {
+import activate, {
   deactivate,
   degradationWarningLines,
   gather,
   getWorkerLifecycleState,
   normalizeLocalWorktree,
   publishSnapshot,
+  readSettings,
   resolveEffectiveTargetEnvironment,
   signatureOf,
   workingBotNames,
@@ -307,6 +310,91 @@ test('gather: fallback local preserva bots do disco e consulta itens/chats sem -
     assert.ok(args.includes('--environment'))
     assert.equal(args[args.indexOf('--environment') + 1], 'remote-host-a')
   }
+})
+
+test('readSettings lê cliPath, language, localOverlayPath e targetEnvironment padrão local', async () => {
+  const empty = await readSettings({
+    settings: { get: async () => ({}) }
+  } as unknown as OrcaWorkerApi)
+  assert.equal(empty.targetEnvironment, 'local')
+  assert.equal(empty.cliPath, '')
+  assert.equal(empty.language, 'auto')
+  assert.equal(empty.localOverlayPath, '')
+
+  const configured = await readSettings({
+    settings: {
+      get: async () => ({
+        cliPath: '  ~/bin/orca  ',
+        language: 'en',
+        localOverlayPath: '  ~/.orca/team-flow-cockpit.local.json  ',
+        targetEnvironment: 'paired-workstation'
+      })
+    }
+  } as unknown as OrcaWorkerApi)
+  assert.equal(configured.cliPath, '~/bin/orca')
+  assert.equal(configured.language, 'en')
+  assert.equal(configured.localOverlayPath, '~/.orca/team-flow-cockpit.local.json')
+  assert.equal(configured.targetEnvironment, 'paired-workstation')
+})
+
+test('gather com 0 bots retorna pairedServers descobertos localmente para opt-in', async () => {
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    if (args[0] === 'host' && args[1] === 'list') {
+      cb(
+        null,
+        JSON.stringify({
+          ok: true,
+          result: {
+            hosts: [
+              { kind: 'local', id: 'local', name: 'Local' },
+              { kind: 'environment', id: 'env-lab', name: 'Workstation', selector: '--environment workstation' }
+            ]
+          }
+        }),
+        ''
+      )
+      return
+    }
+    if (args[0] === 'bot' && args[1] === 'list') {
+      cb(null, JSON.stringify({ ok: true, result: { bots: [] } }), '')
+      return
+    }
+    cb(null, JSON.stringify({ ok: true, result: { workers: [], worktrees: [] } }), '')
+  }) as unknown as typeof execFile
+
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: 'local'
+  })
+  const snapshot = await gather(
+    {} as OrcaWorkerApi,
+    {
+      refreshIntervalSeconds: 15,
+      notifyOnNeedsYou: false,
+      showDoneHours: 24,
+      targetEnvironment: 'local',
+      includeLocalBots: true,
+      remoteLabel: '',
+      ownerName: '',
+      localOverlayPath: '',
+      language: 'en'
+    },
+    true,
+    {
+      bridge,
+      loadBotRecords: async () => [],
+      loadRemoteBotRecords: async () => [],
+      loadLocalOverlay: async () => ({}),
+      readOpencodeGlobalModel: async () => null
+    }
+  )
+  assert.equal(snapshot.bots.length, 0)
+  assert.equal(snapshot.language, 'en')
+  assert.deepEqual(snapshot.pairedServers, [
+    { id: 'env-lab', name: 'Workstation', selector: 'workstation' }
+  ])
 })
 
 // --- Bloco A: assinatura estável, waiting, heurística SSH, Needs you e avatares ----------
@@ -667,12 +755,12 @@ test('A3: hostId local explícito com ambiente remoto global configurado permane
   const wslLocal = normalizeLocalWorktree(
     {
       worktreeId: 'wt-wsl-local',
-      path: '/home/athos/proj',
+      path: '/home/user/proj',
       hostId: 'local'
     },
     'win32',
-    'runtime:xeon-1',
-    'ssh:xeon-1'
+    'runtime:remote-1',
+    'ssh:remote-1'
   )
   assert.equal(wslLocal.hostLabel, 'Local')
   assert.equal(wslLocal.hostId, 'local')
@@ -755,4 +843,229 @@ test('A7: gather conecta onError de avatares SSH ao orca.log com throttle por al
   assert.equal(loaderCalls, 2)
   assert.equal(logs.length, 2, 'throttle impede spam entre ciclos no mesmo minuto')
   deactivate()
+})
+
+// --- Bloco 5A: limiares configuráveis e handlers de terminal/reset-cache ---------------
+
+function baseSettings(overrides: Partial<Settings> = {}): Settings {
+  return {
+    refreshIntervalSeconds: 15,
+    notifyOnNeedsYou: false,
+    showDoneHours: 24,
+    targetEnvironment: 'local',
+    includeLocalBots: true,
+    remoteLabel: '',
+    ownerName: '',
+    localOverlayPath: '',
+    ...overrides
+  }
+}
+
+function emptyGatherBridge(): ReturnType<typeof createBridge> {
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    if (args[0] === 'bot' && args[1] === 'list') {
+      cb(null, JSON.stringify({ ok: true, result: { bots: [] } }), '')
+      return
+    }
+    cb(null, JSON.stringify({ ok: true, result: { workers: [], worktrees: [], hosts: [] } }), '')
+  }) as unknown as typeof execFile
+  return createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: 'local'
+  })
+}
+
+function fastFailingCliPath(): string {
+  if (process.platform === 'win32') {
+    const systemRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows'
+    return path.join(systemRoot, 'System32', 'where.exe')
+  }
+  return '/bin/false'
+}
+
+test('readSettings lê limiares quando presentes e deixa undefined quando ausentes ou inválidos', async () => {
+  const absent = await readSettings({
+    settings: { get: async () => ({}) }
+  } as unknown as OrcaWorkerApi)
+  assert.equal(absent.memoryWarnPct, undefined)
+  assert.equal(absent.memoryDangerPct, undefined)
+  assert.equal(absent.staleOutputSeconds, undefined)
+
+  for (const invalid of [
+    { memoryWarnPct: '75', memoryDangerPct: Number.POSITIVE_INFINITY, staleOutputSeconds: Number.NaN },
+    { memoryWarnPct: null, memoryDangerPct: true, staleOutputSeconds: [] }
+  ]) {
+    const parsed = await readSettings({
+      settings: { get: async () => invalid }
+    } as unknown as OrcaWorkerApi)
+    assert.equal(parsed.memoryWarnPct, undefined)
+    assert.equal(parsed.memoryDangerPct, undefined)
+    assert.equal(parsed.staleOutputSeconds, undefined)
+  }
+
+  const configured = await readSettings({
+    settings: {
+      get: async () => ({
+        memoryWarnPct: 72,
+        memoryDangerPct: 90,
+        staleOutputSeconds: 240
+      })
+    }
+  } as unknown as OrcaWorkerApi)
+  assert.equal(configured.memoryWarnPct, 72)
+  assert.equal(configured.memoryDangerPct, 90)
+  assert.equal(configured.staleOutputSeconds, 240)
+})
+
+test('gather inclui thresholds resolvidos via resolveThresholds(settings, overlay)', async () => {
+  const bridge = emptyGatherBridge()
+  const deps = {
+    bridge,
+    loadBotRecords: async () => [] as BotFsRecord[],
+    loadRemoteBotRecords: async () => [] as BotFsRecord[],
+    readOpencodeGlobalModel: async () => null
+  }
+
+  const defaults = await gather({} as OrcaWorkerApi, baseSettings(), true, {
+    ...deps,
+    loadLocalOverlay: async () => ({})
+  })
+  assert.deepEqual(defaults.thresholds, {
+    memoryWarnPct: 75,
+    memoryDangerPct: 88,
+    staleOutputSeconds: 180
+  })
+
+  const fromSettings = await gather(
+    {} as OrcaWorkerApi,
+    baseSettings({ memoryWarnPct: 62, memoryDangerPct: 84, staleOutputSeconds: 300 }),
+    true,
+    {
+      ...deps,
+      loadLocalOverlay: async () => ({
+        memoryWarnPct: 55,
+        memoryDangerPct: 70,
+        staleOutputSeconds: 60
+      })
+    }
+  )
+  assert.deepEqual(fromSettings.thresholds, {
+    memoryWarnPct: 62,
+    memoryDangerPct: 84,
+    staleOutputSeconds: 300
+  })
+
+  const fromOverlay = await gather({} as OrcaWorkerApi, baseSettings(), true, {
+    ...deps,
+    loadLocalOverlay: async () => ({
+      memoryWarnPct: 70,
+      memoryDangerPct: 90,
+      staleOutputSeconds: 240
+    })
+  })
+  assert.deepEqual(fromOverlay.thresholds, {
+    memoryWarnPct: 70,
+    memoryDangerPct: 90,
+    staleOutputSeconds: 240
+  })
+})
+
+interface ActivateTestOrca {
+  orca: OrcaWorkerApi
+  handlers: Map<string, (input?: unknown) => unknown>
+  hostCalls: Array<{ method: string; params: unknown }>
+  posts: TelemetrySnapshot[]
+  settings: Record<string, unknown>
+}
+
+function fakeActivateOrca(initialSettings: Record<string, unknown>): ActivateTestOrca {
+  const settings: Record<string, unknown> = { ...initialSettings }
+  const handlers = new Map<string, (input?: unknown) => unknown>()
+  const hostCalls: Array<{ method: string; params: unknown }> = []
+  const posts: TelemetrySnapshot[] = []
+  const methods = new Set([
+    'workspace.list',
+    'terminal.list',
+    'terminal.read',
+    'terminal.focus'
+  ])
+  const orca = {
+    api: { major: 1, minor: 11 },
+    log: () => undefined,
+    panels: {
+      post: (event: string, payload: TelemetrySnapshot) => {
+        if (event === 'snapshot') posts.push(payload)
+      },
+      handle: (name: string, handler: (input?: unknown) => unknown) => {
+        handlers.set(name, handler)
+        return { dispose: () => handlers.delete(name) }
+      }
+    },
+    host: {
+      has: (method: string) => methods.has(method),
+      call: async (method: string, params: unknown) => {
+        hostCalls.push({ method, params })
+        if (method === 'workspace.list') {
+          return { workspaces: [{ id: 'ws-1', name: 'Projeto', hostId: 'local' }] }
+        }
+        if (method === 'terminal.list') {
+          return { terminals: [{ id: 'term-1', title: 'opencode', isActive: true }] }
+        }
+        if (method === 'terminal.read') {
+          return { lines: ['\x1b[32mok\x1b[0m', '\x1b[31merro\x1b[0m'], truncated: false }
+        }
+        if (method === 'terminal.focus') return { focused: true }
+        return undefined
+      }
+    },
+    settings: { get: async () => ({ ...settings }) },
+    commands: { register: () => ({ dispose: () => undefined }) },
+    events: { on: () => ({ dispose: () => undefined }) }
+  } as unknown as OrcaWorkerApi
+  return { orca, handlers, hostCalls, posts, settings }
+}
+
+test('activate registra action:terminal-peek, action:terminal-focus e bridge:reset-cache', async () => {
+  deactivate()
+  const fake = fakeActivateOrca({
+    notifyOnNeedsYou: false,
+    localOverlayPath: path.join(os.tmpdir(), 'team-flow-b5a-missing-overlay.json'),
+    cliPath: fastFailingCliPath(),
+    memoryWarnPct: 68
+  })
+  activate(fake.orca)
+  try {
+    assert.equal(fake.handlers.has('action:terminal-peek'), true)
+    assert.equal(fake.handlers.has('action:terminal-focus'), true)
+    assert.equal(fake.handlers.has('bridge:reset-cache'), true)
+
+    const peek = (await fake.handlers.get('action:terminal-peek')?.({ workspaceId: 'ws-1' })) as {
+      ok: boolean
+      terminalId?: string
+      lines: string[]
+      truncated?: boolean
+    }
+    assert.equal(peek.ok, true)
+    assert.equal(peek.terminalId, 'term-1')
+    assert.deepEqual(peek.lines, ['ok', 'erro'])
+    assert.equal(peek.truncated, false)
+    assert.ok(fake.hostCalls.some((call) => call.method === 'terminal.read'))
+
+    const focus = await fake.handlers.get('action:terminal-focus')?.({ terminalId: 'term-1' })
+    assert.deepEqual(focus, { ok: true, focused: true })
+    assert.ok(fake.hostCalls.some((call) => call.method === 'terminal.focus'))
+
+    const first = (await fake.handlers.get('snapshot:initial')?.()) as TelemetrySnapshot
+    assert.equal(first.thresholds?.memoryWarnPct, 68)
+
+    fake.settings.memoryWarnPct = 82
+    const reset = (await fake.handlers.get('bridge:reset-cache')?.()) as TelemetrySnapshot
+    assert.equal(reset.thresholds?.memoryWarnPct, 82)
+    assert.equal(Array.isArray(reset.bots), true)
+    assert.ok(reset.revision > first.revision)
+  } finally {
+    deactivate()
+  }
 })

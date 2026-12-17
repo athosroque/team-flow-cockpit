@@ -7,7 +7,9 @@
 // via `cmd.exe /d /s /c` com argumentos validados e citados, sem `shell: true`.
 import { execFile, type ExecFileOptions } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
+import * as os from 'node:os'
 import * as path from 'node:path'
+import { expandHomePath } from './local-overlay'
 import { parseDiagnosticsMemory } from './system-metrics'
 import { clearRemoteBotAvatarCache } from './remote-bot-avatars'
 import type {
@@ -332,6 +334,8 @@ export interface HostListEntry {
 
 export interface OrcaCliBridgeOptions {
   command?: string
+  /** Caminho explícito opcional do executável do Orca CLI (setting `cliPath`). */
+  cliPath?: string
   timeoutMs?: number
   remoteTimeoutMs?: number
   targetEnvironment?: string
@@ -344,6 +348,15 @@ export interface OrcaCliBridgeOptions {
   now?: () => number
   /** `process.execPath` injetável (o próprio Electron, quando o plugin roda dentro dele). */
   execPath?: string
+}
+
+export interface ResolveOrcaCommandOptions {
+  /** Caminho opcional configurado pelo usuário (`cliPath`), expandido com `~`. */
+  cliPath?: string
+  /** `process.execPath` do processo Electron/Node hospedeiro, para auto-detecção. */
+  execPath?: string
+  /** Home directory injetável para expansão segura de `~` em testes. */
+  homeDir?: string
 }
 
 interface CacheEntry {
@@ -467,22 +480,70 @@ function windowsCmdCandidates(env: NodeJS.ProcessEnv): string[] {
   return locations.map((dir) => path.join(dir, 'orca.cmd'))
 }
 
+function posixCliCandidates(
+  platform: string,
+  env: NodeJS.ProcessEnv,
+  execPath?: string,
+  homeDir?: string
+): string[] {
+  const candidates: string[] = []
+  const home = homeDir ?? env.HOME ?? env.USERPROFILE ?? os.homedir()
+  if (execPath && /[\\/]/.test(execPath)) {
+    const execDir = path.posix.dirname(execPath.replace(/\\/g, '/'))
+    if (platform === 'darwin') {
+      // `/Applications/Orca.app/Contents/MacOS/Orca` -> `../Resources/bin/orca`
+      const contentsDir = path.posix.dirname(execDir)
+      candidates.push(path.posix.join(contentsDir, 'Resources', 'bin', 'orca'))
+      candidates.push(path.posix.join(contentsDir, 'Resources', 'bin', 'orca-ide'))
+    } else {
+      candidates.push(path.posix.join(execDir, 'resources', 'bin', 'orca'))
+      candidates.push(path.posix.join(execDir, 'resources', 'bin', 'orca-ide'))
+    }
+  }
+  if (home) {
+    const normalizedHome = home.replace(/\\/g, '/')
+    candidates.push(path.posix.join(normalizedHome, '.orca', 'cli', 'bin', 'orca'))
+    candidates.push(path.posix.join(normalizedHome, '.orca', 'cli', 'bin', 'orca-ide'))
+  }
+  if (platform === 'darwin') {
+    candidates.push('/Applications/Orca.app/Contents/Resources/bin/orca')
+    candidates.push('/Applications/Orca.app/Contents/Resources/bin/orca-ide')
+    candidates.push('/opt/homebrew/bin/orca')
+    candidates.push('/opt/homebrew/bin/orca-ide')
+  }
+  const pathValue = env.PATH ?? env.Path ?? env.path ?? ''
+  for (const dir of pathValue
+    .split(':')
+    .map((entry) => entry.trim())
+    .filter(Boolean)) {
+    candidates.push(path.posix.join(dir, 'orca'))
+    candidates.push(path.posix.join(dir, 'orca-ide'))
+  }
+  candidates.push('/usr/local/bin/orca', '/usr/local/bin/orca-ide')
+  return dedupePaths(candidates)
+}
+
 /**
- * Resolve o executável do CLI. Fora do Windows: `orca`. No Windows, procura os locais
- * reais da CLI (`~/.orca/cli/bin/orca.exe`, `Programs/Orca/resources/bin/orca.exe`, PATH),
- * ignorando o binário GUI `Programs/Orca/orca.exe` e qualquer arquivo de 0 bytes (ex.:
- * `orca.exe` truncado, `C:\Windows\System32\orca`), e cai em `orca.cmd` quando só há script
- * cujo `.exe` irmão não esteja zerado.
+ * Resolve o executável do CLI de forma cross-OS (Windows / macOS / Linux).
+ * 1. Respeita `options.cliPath` (setting do usuário, com expansão de `~`) quando preenchido;
+ * 2. Detecta o CLI do próprio host Orca (`ORCA_CLI_COMMAND`/`ORCA_CLI` e relativo a `execPath`);
+ * 3. Fallback por plataforma: `orca.exe` no Windows (ignorando GUI/0 bytes); `orca` / `orca-ide` no POSIX.
  */
 export function resolveOrcaCommand(
   platform: string = process.platform,
   env: NodeJS.ProcessEnv = process.env,
   exists: ExistsFn = existsSync,
-  fileSize: FileSizeFn = defaultFileSize
+  fileSize: FileSizeFn = defaultFileSize,
+  options: ResolveOrcaCommandOptions = {}
 ): string {
-  const configured = env.ORCA_CLI_COMMAND ?? env.ORCA_CLI
+  const home = options.homeDir ?? env.HOME ?? env.USERPROFILE ?? os.homedir()
+  const explicitSetting = expandHomePath(options.cliPath, home)
+  const configured = explicitSetting || env.ORCA_CLI_COMMAND || env.ORCA_CLI
   if (platform !== 'win32') {
     if (configured) return configured
+    for (const candidate of posixCliCandidates(platform, env, options.execPath, home)) {
+      if (isUsableFile(candidate, exists, fileSize)) return candidate
+    }
     return 'orca'
   }
   if (configured) {
@@ -490,6 +551,15 @@ export function resolveOrcaCommand(
     if (resolved) return resolved
     // Inválido (ex.: `resources\bin\orca.exe` zerado): ignorado como executável, mas o
     // valor original ainda vira pista em `windowsElectronAppRoots`.
+  }
+  if (options.execPath && /[\\/]/.test(options.execPath)) {
+    const execDir = path.dirname(options.execPath)
+    for (const candidate of [
+      path.join(execDir, 'resources', 'bin', 'orca.exe'),
+      path.join(execDir, 'resources', 'cli', 'bin', 'orca.exe')
+    ]) {
+      if (isUsableFile(candidate, exists, fileSize)) return candidate
+    }
   }
   for (const candidate of windowsExeCandidates(env, exists)) {
     if (isUsableFile(candidate, exists, fileSize)) return candidate
@@ -893,8 +963,10 @@ interface Invocation {
   label: string
 }
 export class OrcaCliBridge {
-  private readonly command: string
-  private readonly commandHints: string[]
+  private readonly fixedCommand?: string
+  private cliPathSetting: string
+  private command: string
+  private commandHints: string[]
   private readonly timeoutMs: number
   private readonly remoteTimeoutMs: number
   private targetEnvironment: string
@@ -943,15 +1015,36 @@ export class OrcaCliBridge {
     this.execFileImpl = options.execFile ?? execFile
     this.execPath = options.execPath ?? process.execPath
     this.now = options.now ?? Date.now
-    this.command =
-      options.command ?? resolveOrcaCommand(this.platform, this.env, this.exists, this.fileSize)
-    const configuredHint = options.command ?? this.env.ORCA_CLI_COMMAND ?? this.env.ORCA_CLI
-    this.commandHints = configuredHint ? [configuredHint] : []
+    this.fixedCommand = options.command
+    this.cliPathSetting = (options.cliPath ?? '').trim()
+    this.command = this.resolveActiveCommand()
+    this.commandHints = this.computeCommandHints()
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
     this.remoteTimeoutMs =
       options.remoteTimeoutMs ?? Math.max(this.timeoutMs, DEFAULT_REMOTE_TIMEOUT_MS)
     this.targetEnvironment = options.targetEnvironment ?? DEFAULT_TARGET_ENVIRONMENT
     this.includeLocalBots = options.includeLocalBots ?? true
+  }
+
+  private resolveActiveCommand(): string {
+    if (this.fixedCommand) return this.fixedCommand
+    return resolveOrcaCommand(this.platform, this.env, this.exists, this.fileSize, {
+      cliPath: this.cliPathSetting || undefined,
+      execPath: this.execPath
+    })
+  }
+
+  private computeCommandHints(): string[] {
+    const hints: string[] = []
+    for (const candidate of [
+      this.fixedCommand,
+      this.cliPathSetting ? expandHomePath(this.cliPathSetting, this.env.HOME ?? this.env.USERPROFILE) : '',
+      this.env.ORCA_CLI_COMMAND,
+      this.env.ORCA_CLI
+    ]) {
+      if (candidate && candidate.trim()) hints.push(candidate.trim())
+    }
+    return dedupePaths(hints)
   }
 
   /** Logger do host (`orca.log`), injetado após a ativação; `null` limpa no deactivate. */
@@ -1018,12 +1111,28 @@ export class OrcaCliBridge {
     return parts.length > 0 ? parts.join(' · ') : undefined
   }
 
-  /** Atualiza o alvo sem derrubar o cache quando nada mudou. */
-  configure(targetEnvironment: string | undefined, includeLocalBots: boolean): void {
+  /** Atualiza alvo e `cliPath` sem derrubar o cache quando nada mudou. */
+  configure(
+    targetEnvironment: string | undefined,
+    includeLocalBots: boolean,
+    cliPath?: string
+  ): void {
     const target = (targetEnvironment ?? DEFAULT_TARGET_ENVIRONMENT).trim()
-    if (target === this.targetEnvironment && includeLocalBots === this.includeLocalBots) return
+    const nextCliPath = cliPath === undefined ? this.cliPathSetting : cliPath.trim()
+    if (
+      target === this.targetEnvironment &&
+      includeLocalBots === this.includeLocalBots &&
+      nextCliPath === this.cliPathSetting
+    ) {
+      return
+    }
     this.targetEnvironment = target
     this.includeLocalBots = includeLocalBots
+    if (nextCliPath !== this.cliPathSetting) {
+      this.cliPathSetting = nextCliPath
+      this.command = this.resolveActiveCommand()
+      this.commandHints = this.computeCommandHints()
+    }
     this.invalidate()
   }
 
@@ -1175,7 +1284,7 @@ export class OrcaCliBridge {
     }
 
     if (this.platform !== 'win32') {
-      return [
+      const posixInvocations: Invocation[] = [
         {
           file: this.command,
           args: fullArgs,
@@ -1183,6 +1292,16 @@ export class OrcaCliBridge {
           label: this.commandLabel(this.command)
         }
       ]
+      // Em POSIX sem caminho explícito, se `orca` não existir no PATH, tenta `orca-ide` (sem shell).
+      if (this.command === 'orca' && !this.fixedCommand && !this.cliPathSetting) {
+        posixInvocations.push({
+          file: 'orca-ide',
+          args: fullArgs,
+          options: common,
+          label: 'orca-ide'
+        })
+      }
+      return posixInvocations
     }
 
     const invocations: Invocation[] = []
@@ -1564,6 +1683,37 @@ export class OrcaCliBridge {
     return arrayOrEmpty<HostListEntry>(
       result && typeof result === 'object' ? (result as { hosts?: unknown }).hosts : undefined
     )
+  }
+
+  /**
+   * Lista servidores pareados conhecidos localmente (`orca host list --json`) sem ativar
+   * nenhuma chamada remota; usado no estado vazio para oferecer ativação opt-in.
+   */
+  async listPairedServers(
+    force = false
+  ): Promise<Array<{ id: string; name: string; selector: string }>> {
+    let hosts: HostListEntry[]
+    try {
+      hosts = await this.hostList(force)
+    } catch {
+      return []
+    }
+    const result: Array<{ id: string; name: string; selector: string }> = []
+    const seen = new Set<string>()
+    for (const entry of hosts) {
+      const kind = (entry.kind ?? '').trim().toLowerCase()
+      if (kind === 'local') continue
+      const id = (entry.id ?? '').trim()
+      const name = (entry.name ?? '').trim()
+      const rawSelector = (entry.selector ?? '').trim().replace(/^--environment\s+/i, '').trim()
+      const selector = rawSelector || name || id
+      if (!selector || selector.toLowerCase() === 'local') continue
+      const key = selector.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      result.push({ id: id || selector, name: name || selector, selector })
+    }
+    return result
   }
 
   /**

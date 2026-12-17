@@ -3599,9 +3599,9 @@ test('Bloco C: deriveNextStep com dispatch ativo não sobrepõe wait/question re
 test('Bloco C: deriveItemOrigin ignora via LAN/Tailscale/HTTP e "do <bot>" sem pedido/delegação', () => {
   const base = { number: 1020, title: 'Item', status: 'in-progress' }
   const wrongBot = deriveItemOrigin(
-    { ...base, description: 'Corrigir filtro do Frontend-3D' },
+    { ...base, description: 'Corrigir filtro do UI Bot' },
     'Dev Bot',
-    ['Frontend-3D', 'Dev Bot']
+    ['UI Bot', 'Dev Bot']
   )
   assert.equal(wrongBot.via, 'Dev Bot')
 

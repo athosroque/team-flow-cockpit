@@ -578,7 +578,7 @@ function knownViaInText(source: string, names: readonly string[]): string | unde
       `(?:\\bvia\\s*:?\\s*|\\b(?:handoff|delegad[oa]|repassad[oa]|solicitad[oa]|enviad[oa])\\s+(?:por\\s+|de\\s+|do\\s+|da\\s+|via\\s+)?|\\bfrom\\s*:?\\s*)${escaped}\\b`
   )
   if (explicit) return explicit
-  // `por|de|do|da` isolado casava "Corrigir filtro do Frontend-3D"; exige verbo/substantivo
+  // `por|de|do|da` isolado casava "Corrigir filtro do UI Bot"; exige verbo/substantivo
   // explícito de pedido/delegação imediatamente antes da preposição.
   return earliestNamedMatch(
     normalized,

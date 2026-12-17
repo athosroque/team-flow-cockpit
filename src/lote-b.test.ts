@@ -1207,8 +1207,11 @@ test('P1-14: readSettings tolera orca.settings.get null/array/primitivo', async 
     assert.equal(settings.refreshIntervalSeconds, 15)
     assert.equal(settings.notifyOnNeedsYou, true)
     assert.equal(settings.showDoneHours, 24)
-    assert.equal(settings.targetEnvironment, '')
+    assert.equal(settings.targetEnvironment, 'local')
     assert.equal(settings.includeLocalBots, true)
+    assert.equal(settings.localOverlayPath, '')
+    assert.equal(settings.cliPath, '')
+    assert.equal(settings.language, 'auto')
   }
 })
 

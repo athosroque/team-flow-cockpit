@@ -37,6 +37,8 @@ import {
   type OrcaCliBridge
 } from './data/orca-cli-bridge'
 import { goHomeBack, openBot, openWorkspace, type OpenHost } from './data/open-actions'
+import { focusWorkerTerminal, peekWorkerTerminal } from './data/terminal-peek'
+import { resolveThresholds } from './data/view-helpers'
 import {
   buildMemoryDiagnosticsResult,
   createSystemMetricsCollector,
@@ -46,7 +48,9 @@ import {
 import type {
   BotFsRecord,
   BotMeta,
+  LocalOverlay,
   MemoryDiagnosticsSide,
+  PanelLanguageSetting,
   RawBotChat,
   RawItem,
   RawWorker,
@@ -63,7 +67,7 @@ export const MAX_BOT_CHATS = 12
 const DEBOUNCE_MS = 350
 const EVENT_COALESCE_MS = 4_000
 const DEFAULT_REFRESH_SECONDS = 15
-const DEFAULT_TARGET_ENVIRONMENT = ''
+const DEFAULT_TARGET_ENVIRONMENT = 'local'
 
 const bridge = createBridge()
 const systemMetrics = createSystemMetricsCollector()
@@ -141,7 +145,29 @@ export interface Settings {
   includeLocalBots: boolean
   remoteLabel: string
   ownerName: string
-  localConfigPath: string
+  /** Caminho explícito opcional do overlay local (desligado/vazio por padrão). */
+  localOverlayPath?: string
+  /** Alias legado tolerado para compatibilidade com testes/instalações antigas. */
+  localConfigPath?: string
+  /** Caminho opcional do executável do Orca CLI (vazio = auto-detectar). */
+  cliPath?: string
+  /** Idioma do painel (`auto` | `en` | `pt-BR`). */
+  language?: PanelLanguageSetting
+  /** Limiar percentual de memória para alerta; ausente permite overlay/default. */
+  memoryWarnPct?: number
+  /** Limiar percentual de memória para perigo; ausente permite overlay/default. */
+  memoryDangerPct?: number
+  /** Segundos sem saída para marcar worker vivo como parado; ausente permite overlay/default. */
+  staleOutputSeconds?: number
+}
+
+function normalizeLanguageSetting(value: unknown): PanelLanguageSetting {
+  if (value === 'en' || value === 'pt-BR' || value === 'auto') return value
+  return 'auto'
+}
+
+function finiteSettingNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
 export async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
@@ -155,6 +181,12 @@ export async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
     raw = {}
   }
   const interval = Number(raw.refreshIntervalSeconds)
+  const localOverlayPath =
+    typeof raw.localOverlayPath === 'string' && raw.localOverlayPath.trim()
+      ? raw.localOverlayPath.trim()
+      : typeof raw.localConfigPath === 'string'
+        ? raw.localConfigPath.trim()
+        : ''
   return {
     refreshIntervalSeconds:
       Number.isFinite(interval) && interval >= 5 ? Math.min(120, Math.round(interval)) : DEFAULT_REFRESH_SECONDS,
@@ -169,8 +201,13 @@ export async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
     includeLocalBots: raw.includeLocalBots !== false,
     remoteLabel: typeof raw.remoteLabel === 'string' ? raw.remoteLabel.trim() : '',
     ownerName: typeof raw.ownerName === 'string' ? raw.ownerName.trim() : '',
-    localConfigPath:
-      typeof raw.localConfigPath === 'string' ? raw.localConfigPath.trim() : ''
+    localOverlayPath,
+    localConfigPath: localOverlayPath,
+    cliPath: typeof raw.cliPath === 'string' ? raw.cliPath.trim() : '',
+    language: normalizeLanguageSetting(raw.language),
+    memoryWarnPct: finiteSettingNumber(raw.memoryWarnPct),
+    memoryDangerPct: finiteSettingNumber(raw.memoryDangerPct),
+    staleOutputSeconds: finiteSettingNumber(raw.staleOutputSeconds)
   }
 }
 
@@ -435,7 +472,6 @@ export async function gather(
       onError: (info) => reportRemoteAvatarError(orca, info)
     })
   return gatherWithDependencies(
-    orca,
     settings,
     force,
     deps.bridge ?? bridge,
@@ -447,7 +483,6 @@ export async function gather(
 }
 
 async function gatherWithDependencies(
-  orca: OrcaWorkerApi,
   settings: Settings,
   force: boolean,
   bridge: OrcaCliBridge,
@@ -460,14 +495,16 @@ async function gatherWithDependencies(
   readGlobalModel: () => Promise<string | null>
 ): Promise<TelemetrySnapshot> {
   const now = Date.now()
+  const overlayPath = (settings.localOverlayPath || settings.localConfigPath || '').trim()
   const overlay = await readOverlay({
-    configPath: settings.localConfigPath || undefined
-  }).catch(() => ({}))
+    configPath: overlayPath || undefined
+  }).catch(() => ({} as LocalOverlay))
+  const thresholds = resolveThresholds(settings, overlay)
   const effectiveTargetEnvironment = resolveEffectiveTargetEnvironment(
     settings.targetEnvironment,
     overlay.targetEnvironment
   )
-  bridge.configure(effectiveTargetEnvironment, settings.includeLocalBots)
+  bridge.configure(effectiveTargetEnvironment, settings.includeLocalBots, settings.cliPath ?? '')
   const remoteTarget = effectiveTargetEnvironment.trim()
   const remoteAvatarsEnabled = remoteTarget !== '' && remoteTarget.toLowerCase() !== 'local'
   const effectiveRemoteLabel = remoteAvatarsEnabled
@@ -633,6 +670,11 @@ async function gatherWithDependencies(
     bridge.workerListPaginationWarning()
   )
 
+  const pairedServers =
+    records.length === 0 && typeof bridge.listPairedServers === 'function'
+      ? await bridge.listPairedServers(force).catch(() => [])
+      : []
+
   const snapshot = buildSnapshot({
     now,
     showDoneHours: settings.showDoneHours,
@@ -649,6 +691,9 @@ async function gatherWithDependencies(
     ...(effectiveOwnerName ? { ownerName: effectiveOwnerName } : {}),
     ...(effectiveRemoteLabel ? { remoteLabel: effectiveRemoteLabel } : {})
   })
+  if (settings.language) snapshot.language = settings.language
+  snapshot.thresholds = thresholds
+  if (pairedServers.length > 0) snapshot.pairedServers = pairedServers
   if (gatherWarnings.length > 0) {
     snapshot.warnings = [...(snapshot.warnings ?? []), ...gatherWarnings]
   }
@@ -1192,16 +1237,69 @@ export default function activate(orca: OrcaWorkerApi): void {
   track(orca.panels.handle('action:home-back', async (input) => goHomeBack(host, input, log)))
   track(orca.panels.handle('action:open-workspace', async (input) => openWorkspace(host, input, log)))
   track(
+    orca.panels.handle('action:terminal-peek', async (input) =>
+      peekWorkerTerminal(host, input)
+    )
+  )
+  track(
+    orca.panels.handle('action:terminal-focus', async (input) =>
+      focusWorkerTerminal(host, input)
+    )
+  )
+  track(
+    orca.panels.handle('bridge:reset-cache', async () => {
+      bridge.invalidate()
+      return refresh(orca, true)
+    })
+  )
+
+  track(
+    orca.panels.handle('hosts:list-paired', async () => {
+      const settings = await readSettings(orca)
+      bridge.configure(settings.targetEnvironment, settings.includeLocalBots, settings.cliPath ?? '')
+      const servers = await bridge.listPairedServers(true).catch(() => [])
+      return { servers }
+    })
+  )
+
+  track(
+    orca.panels.handle('settings:activate-paired-server', async (input) => {
+      const selector = (input?.selector ?? '').trim()
+      if (!selector || selector.toLowerCase() === 'local') {
+        return { ok: false, error: 'Invalid paired server selector.' }
+      }
+      try {
+        const settingsApi = orca.settings as unknown as {
+          set?: (key: string, value: unknown) => Promise<unknown>
+        }
+        if (settingsApi?.set) {
+          await settingsApi.set('targetEnvironment', selector)
+        } else if (orca.host?.has?.('settings.set')) {
+          await orca.host.call('settings.set', { key: 'targetEnvironment', value: selector })
+        } else {
+          return { ok: false, error: 'Settings write API is unavailable in this host.' }
+        }
+        await refresh(orca, true).catch(() => undefined)
+        return { ok: true }
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) }
+      }
+    })
+  )
+
+  track(
     orca.panels.handle('action:diagnostics-memory', async () => {
       const settings = await readSettings(orca)
+      const overlayPath = (settings.localOverlayPath || settings.localConfigPath || '').trim()
       const overlay = await loadLocalOverlay({
-        configPath: settings.localConfigPath || undefined
+        configPath: overlayPath || undefined
       }).catch(() => ({}))
       const measuredAtMs = Date.now()
       const effectiveTargetEnvironment = resolveEffectiveTargetEnvironment(
         settings.targetEnvironment,
         overlay.targetEnvironment
       )
+      bridge.configure(effectiveTargetEnvironment, settings.includeLocalBots, settings.cliPath ?? '')
       const configuredTarget = effectiveTargetEnvironment.trim()
       const remoteConfigured =
         configuredTarget !== '' && configuredTarget.toLowerCase() !== 'local'

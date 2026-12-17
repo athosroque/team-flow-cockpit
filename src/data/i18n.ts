@@ -1,0 +1,345 @@
+// Camada i18n browser-safe (pt-BR e en) para o Team Flow Cockpit.
+// Mantém 100% dos textos pt-BR originais intactos e traduz as superfícies principais +
+// Onboarding de estado vazio quando o idioma ativo for `en`.
+import type { PanelLanguageSetting } from '../types'
+
+export type PanelLocale = 'pt-BR' | 'en'
+
+export function resolvePanelLocale(
+  setting: PanelLanguageSetting | undefined,
+  runtimeLocale?: string | null
+): PanelLocale {
+  if (setting === 'en') return 'en'
+  if (setting === 'pt-BR') return 'pt-BR'
+  if (setting === undefined) return 'pt-BR'
+  const candidate =
+    (runtimeLocale ?? '').trim() ||
+    (typeof navigator !== 'undefined' && typeof navigator.language === 'string'
+      ? navigator.language
+      : '')
+  const lowered = candidate.toLowerCase()
+  if (lowered.startsWith('pt')) return 'pt-BR'
+  if (lowered.startsWith('en')) return 'en'
+  return 'en'
+}
+
+export interface PanelStrings {
+  locale: PanelLocale
+  ownerDefault: string
+  ownerDefaultCap: string
+  chipYou: string
+  chipActive: string
+  chipWaiting: string
+  filtersButton: string
+  refreshTitle: string
+  stateLabel: string
+  engineLabel: string
+  allLabel: string
+  activePlural: string
+  reviewLabel: string
+  nonIdleLabel: string
+  blockedShort: string
+  pipelineTitle: string
+  openCountSuffix: string
+  colStatus: string
+  colItem: string
+  colOwner: string
+  colLink: string
+  colAge: string
+  emptyFilterItems: string
+  humanGatePrefix: string
+  humanActionBadge: string
+  nextStepPrefix: string
+  botsTitle: string
+  botsVisibleOf: (visible: number, total: number, openItems: number) => string
+  orderActivity: string
+  orderManual: string
+  resetOrder: string
+  emptyFilterBots: string
+  showAllBots: string
+  clearFilters: string
+  // Empty state onboarding (0 bots)
+  emptyTitle: string
+  emptySubtitle: string
+  emptyStep1Title: string
+  emptyStep1Desc: string
+  emptyStep1Copy: string
+  emptyStep2Title: string
+  emptyStep2DescPaired: string
+  emptyStep2DescReload: string
+  emptyStep2Activate: (name: string) => string
+  emptyStep2Reload: string
+  emptyPairedActivated: (name: string) => string
+  emptyPairedFailed: (reason: string) => string
+  copiedToast: string
+  exportMd: string
+  exportMdTitle: string
+  terminalLabel: string
+  terminalPeekTitle: string
+  diagBarLabel: string
+  diagBarTitle: string
+  diagExported: string
+  dossierExported: string
+  exportCancelled: string
+  exportUnavailable: string
+  exportFailed: string
+  bridgeCacheReset: string
+  bridgeCacheResetFailed: (reason: string) => string
+  terminalFocusFailed: (reason: string) => string
+}
+
+const PT_BR: PanelStrings = {
+  locale: 'pt-BR',
+  ownerDefault: 'você',
+  ownerDefaultCap: 'Você',
+  chipYou: 'Você',
+  chipActive: 'Ativo',
+  chipWaiting: 'Espera',
+  filtersButton: 'Filtros',
+  refreshTitle: 'Atualizar agora',
+  stateLabel: 'Estado',
+  engineLabel: 'Motor',
+  allLabel: 'Todos',
+  activePlural: 'Ativos',
+  reviewLabel: 'Revisão',
+  nonIdleLabel: 'Não ociosos',
+  blockedShort: 'Bloq.',
+  pipelineTitle: 'Itens ativos na esteira',
+  openCountSuffix: 'aberto(s)',
+  colStatus: 'Status',
+  colItem: 'Item',
+  colOwner: 'Dono',
+  colLink: 'Vínculo',
+  colAge: 'Aberto há',
+  emptyFilterItems: 'Sem itens no filtro atual.',
+  humanGatePrefix: 'Pendências que dependem de',
+  humanActionBadge: 'Ação humana',
+  nextStepPrefix: 'Próximo passo:',
+  botsTitle: 'Bots do time',
+  botsVisibleOf: (visible, total, openItems) =>
+    `${visible} de ${total} visíveis · ${openItems} itens abertos`,
+  orderActivity: 'Por atividade',
+  orderManual: 'Manual',
+  resetOrder: 'Resetar',
+  emptyFilterBots: 'Nenhum bot corresponde ao filtro atual.',
+  showAllBots: 'Mostrar todos os bots',
+  clearFilters: 'Limpar filtros',
+  emptyTitle: 'Nenhum bot encontrado neste ambiente',
+  emptySubtitle:
+    'Comece criando um bot Team Lead inicial ou ative um servidor pareado.',
+  emptyStep1Title: '1. Criar seu 1º bot padrão (Starter Team Lead)',
+  emptyStep1Desc:
+    'Um coordenador portátil que organiza itens, mantém critérios claros e propõe bots especialistas sob demanda.',
+  emptyStep1Copy: 'Copiar comando orca bot create',
+  emptyStep2Title: '2. Servidor pareado ou recarregar',
+  emptyStep2DescPaired:
+    'Servidores pareados ficam desligados por padrão (opt-in). Ative um abaixo para listar bots remotos:',
+  emptyStep2DescReload:
+    'Acabou de criar um bot ou configurar o Orca? Recarregue para descobrir os bots locais.',
+  emptyStep2Activate: (name) => `Ativar ${name}`,
+  emptyStep2Reload: 'Recarregar agora',
+  emptyPairedActivated: (name) => `Servidor pareado "${name}" ativado. Recarregando…`,
+  emptyPairedFailed: (reason) => `Não foi possível ativar o servidor pareado: ${reason}`,
+  copiedToast: 'Comando copiado.',
+  exportMd: 'Exportar MD',
+  exportMdTitle: 'Exportar dossiê do item em Markdown',
+  terminalLabel: 'Terminal',
+  terminalPeekTitle: 'Ver saída do terminal ao vivo',
+  diagBarLabel: 'Diagnóstico',
+  diagBarTitle: 'Abrir saúde da ponte e exportação de diagnóstico',
+  diagExported: 'Diagnóstico exportado.',
+  dossierExported: 'Dossiê exportado.',
+  exportCancelled: 'Exportação cancelada.',
+  exportUnavailable: 'Exportação indisponível neste ambiente.',
+  exportFailed: 'Não foi possível exportar o arquivo.',
+  bridgeCacheReset: 'Cache da ponte limpo e snapshot atualizado.',
+  bridgeCacheResetFailed: (reason) => `Não foi possível limpar o cache da ponte: ${reason}`,
+  terminalFocusFailed: (reason) => `Não foi possível focar o terminal: ${reason}`
+}
+
+const EN: PanelStrings = {
+  locale: 'en',
+  ownerDefault: 'you',
+  ownerDefaultCap: 'You',
+  chipYou: 'You',
+  chipActive: 'Active',
+  chipWaiting: 'Waiting',
+  filtersButton: 'Filters',
+  refreshTitle: 'Refresh now',
+  stateLabel: 'State',
+  engineLabel: 'Engine',
+  allLabel: 'All',
+  activePlural: 'Active',
+  reviewLabel: 'Review',
+  nonIdleLabel: 'Non-idle',
+  blockedShort: 'Blocked',
+  pipelineTitle: 'Active pipeline items',
+  openCountSuffix: 'open',
+  colStatus: 'Status',
+  colItem: 'Item',
+  colOwner: 'Owner',
+  colLink: 'Link',
+  colAge: 'Open for',
+  emptyFilterItems: 'No items match the current filter.',
+  humanGatePrefix: 'Waiting on',
+  humanActionBadge: 'Human action',
+  nextStepPrefix: 'Next step:',
+  botsTitle: 'Team bots',
+  botsVisibleOf: (visible, total, openItems) =>
+    `${visible} of ${total} visible · ${openItems} open items`,
+  orderActivity: 'By activity',
+  orderManual: 'Manual',
+  resetOrder: 'Reset',
+  emptyFilterBots: 'No bots match the current filter.',
+  showAllBots: 'Show all bots',
+  clearFilters: 'Clear filters',
+  emptyTitle: 'No bots found in this environment',
+  emptySubtitle:
+    'Start with a portable Starter Team Lead bot or opt in to a paired server.',
+  emptyStep1Title: '1. Create your 1st starter bot (Team Lead)',
+  emptyStep1Desc:
+    'A portable orchestrator that organizes tasks, tracks done criteria, and proposes specialist bots on demand.',
+  emptyStep1Copy: 'Copy orca bot create command',
+  emptyStep2Title: '2. Paired server or reload',
+  emptyStep2DescPaired:
+    'Paired servers are opt-in (disabled by default). Enable one below to include remote bots:',
+  emptyStep2DescReload:
+    'Just created a bot or started Orca? Reload to scan your local environment.',
+  emptyStep2Activate: (name) => `Enable ${name}`,
+  emptyStep2Reload: 'Reload now',
+  emptyPairedActivated: (name) => `Paired server "${name}" enabled. Reloading…`,
+  emptyPairedFailed: (reason) => `Could not enable paired server: ${reason}`,
+  copiedToast: 'Command copied.',
+  exportMd: 'Export MD',
+  exportMdTitle: 'Export item dossier as Markdown',
+  terminalLabel: 'Terminal',
+  terminalPeekTitle: 'View live terminal output',
+  diagBarLabel: 'Diagnostics',
+  diagBarTitle: 'Open bridge health and diagnostics export',
+  diagExported: 'Diagnostics exported.',
+  dossierExported: 'Dossier exported.',
+  exportCancelled: 'Export canceled.',
+  exportUnavailable: 'Export unavailable in this environment.',
+  exportFailed: 'Could not export the file.',
+  bridgeCacheReset: 'Bridge cache cleared and snapshot refreshed.',
+  bridgeCacheResetFailed: (reason) => `Could not clear bridge cache: ${reason}`,
+  terminalFocusFailed: (reason) => `Could not focus terminal: ${reason}`
+}
+
+export function getPanelStrings(locale: PanelLocale): PanelStrings {
+  return locale === 'en' ? EN : PT_BR
+}
+
+const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
+  ['Estado', 'State'],
+  ['Motor', 'Engine'],
+  ['Itens ativos na esteira', 'Active pipeline items'],
+  ['Status', 'Status'],
+  ['Item', 'Item'],
+  ['Dono', 'Owner'],
+  ['Vínculo', 'Link'],
+  ['Aberto há', 'Open for'],
+  ['Ação humana', 'Human action'],
+  ['Bots do time', 'Team bots'],
+  ['⚡ Por atividade', '⚡ By activity'],
+  ['⋮⋮ Manual', '⋮⋮ Manual'],
+  ['↺ Resetar', '↺ Reset'],
+  ['Sem itens no filtro atual.', 'No items match the current filter.'],
+  ['Nenhum bot corresponde ao filtro atual.', 'No bots match the current filter.'],
+  ['Mostrar todos os bots', 'Show all bots'],
+  ['Limpar filtros', 'Clear filters'],
+  ['Limpar filtro', 'Clear filter'],
+  ['Limpar seleção', 'Clear selection'],
+  ['Bloqueio / Erro', 'Blocked / Error'],
+  ['Executando agora', 'Running now'],
+  ['Revisão', 'Review'],
+  ['Aguardando externo (PR/CI)', 'Waiting on external (PR/CI)'],
+  ['Plugin + Host local', 'Plugin + Local host'],
+  ['Host local', 'Local host'],
+  ['Medir Orca', 'Measure Orca'],
+  ['Medindo…', 'Measuring…'],
+  ['Sem ambiente remoto configurado — somente host local', 'No paired remote environment — local host only'],
+  ['Sob demanda, fora do polling', 'On demand, outside polling'],
+  ['Em curso', 'In progress'],
+  ['Aguardando', 'Waiting'],
+  ['Bloqueado', 'Blocked'],
+  ['Planejado', 'Planned'],
+  ['Concluído', 'Done'],
+  ['Executando', 'Working'],
+  ['Falhou', 'Failed'],
+  ['Abrir ↗', 'Open ↗'],
+  ['Abrir Worktree ↗', 'Open Worktree ↗'],
+  ['Fechar ✕', 'Close ✕'],
+  ['Exportar MD', 'Export MD'],
+  ['Diagnóstico', 'Diagnostics'],
+  ['Exportar dossiê do item em Markdown', 'Export item dossier as Markdown'],
+  ['● Você', '● You'],
+  ['● Erro', '● Error'],
+  ['● Ativo', '● Active'],
+  ['● Revisão', '● Review'],
+  ['● Aguard.', '● Waiting'],
+  ['○ Planej.', '○ Planned'],
+  ['● Feito', '● Done']
+]
+
+const EXACT_EN_LOOKUP = new Map<string, string>(EXACT_EN_MAP)
+
+/** Traduz textos principais renderizados de pt-BR para inglês sem alterar o template base. */
+export function translateUiTextToEnglish(text: string): string {
+  const trimmed = text.trim()
+  if (!trimmed) return text
+  const exact = EXACT_EN_LOOKUP.get(trimmed)
+  if (exact) return text.replace(trimmed, exact)
+  return text
+    .replace(/^(\d+)\s+Você$/, '$1 You')
+    .replace(/^(\d+)\s+Ativo$/, '$1 Active')
+    .replace(/^(\d+)\s+Espera$/, '$1 Waiting')
+    .replace(/^⚙\s+Filtros(\s*\(\d+\))?(\s*[▴▾])?$/, '⚙ Filters$1$2')
+    .replace(/^Todos\s*\((\d+)\)$/, 'All ($1)')
+    .replace(/^Ativos\s*\((\d+)\)$/, 'Active ($1)')
+    .replace(/^Revisão\s*\((\d+)\)$/, 'Review ($1)')
+    .replace(/^Não ociosos\s*\((\d+)\)$/, 'Non-idle ($1)')
+    .replace(/^Bloq\.\s*\((\d+)\)$/, 'Blocked ($1)')
+    .replace(/^(\d+)\s+aberto\(s\)$/, '$1 open')
+    .replace(/^(\d+)\s+de\s+(\d+)\s+visíveis\s+·\s+(\d+)\s+itens abertos$/, '$1 of $2 visible · $3 open items')
+    .replace(/^●\s+Pendências que dependem de\s+você$/i, '● Waiting on you')
+    .replace(/^●\s+Pendências que dependem de\s+(.+)$/, '● Waiting on $1')
+    .replace(/^Próximo passo:\s*/, 'Next step: ')
+    .replace(/^Medir Orca & (.+)$/, 'Measure Orca & $1')
+    .replace(/^Última leitura\s+/, 'Last reading ')
+    .replace(/^Atualizar agora$/, 'Refresh now')
+    .replace(/^Editando\s+·\s+/, 'Editing · ')
+    .replace(/^Buscando\s+·\s+/, 'Searching · ')
+    .replace(/^Lendo\s+·\s+/, 'Reading · ')
+    .replace(/^Subagente\s+·\s+/, 'Subagent · ')
+    .replace(/\s·\s(\d+)\sespera$/, ' · $1 waiting')
+    .replace(/\s·\s(\d+)\sitens$/, ' · $1 items')
+    .replace(/\s·\s(\d+)\splanejado(s?)$/, ' · $1 planned')
+}
+
+/** Aplica tradução `en` nos cabeçalhos, chips, estados e botões principais no DOM renderizado. */
+export function translatePanelDomToEnglish(container: {
+  querySelectorAll: (selector: string) => Iterable<{
+    childNodes?: Iterable<{ nodeType: number; nodeValue: string | null }>
+    getAttribute?: (name: string) => string | null
+    setAttribute?: (name: string, value: string) => void
+  }>
+}): void {
+  const selector =
+    '.tac-chip, .tac-group-label, .fbtn, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint'
+  for (const el of container.querySelectorAll(selector)) {
+    if (el.childNodes) {
+      for (const node of el.childNodes) {
+        if (node.nodeType === 3 && node.nodeValue) {
+          const translated = translateUiTextToEnglish(node.nodeValue)
+          if (translated !== node.nodeValue) node.nodeValue = translated
+        }
+      }
+    }
+    const title = el.getAttribute?.('title')
+    if (title === 'Atualizar agora') {
+      el.setAttribute?.('title', 'Refresh now')
+      el.setAttribute?.('aria-label', 'Refresh now')
+    }
+  }
+}

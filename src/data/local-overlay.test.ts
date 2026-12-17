@@ -2,6 +2,7 @@ import { assert, test } from 'orca/testing'
 import {
   applyOverlayToBotRecord,
   defaultLocalOverlayPath,
+  expandHomePath,
   loadLocalOverlay,
   parseLocalOverlay
 } from './local-overlay'
@@ -27,12 +28,15 @@ function record(overrides: Partial<BotFsRecord> = {}): BotFsRecord {
 }
 
 test('overlay local é opcional e silencioso quando ausente, vazio ou inválido', async () => {
-  assert.deepEqual(await loadLocalOverlay({ readTextFile: async () => null }), {})
-  assert.deepEqual(await loadLocalOverlay({ readTextFile: async () => '' }), {})
-  assert.deepEqual(await loadLocalOverlay({ readTextFile: async () => 'not-json' }), {})
-  assert.deepEqual(await loadLocalOverlay({ readTextFile: async () => '[]' }), {})
+  assert.deepEqual(await loadLocalOverlay({ configPath: '/tmp/a.json', readTextFile: async () => null }), {})
+  assert.deepEqual(await loadLocalOverlay({ configPath: '/tmp/a.json', readTextFile: async () => '' }), {})
+  assert.deepEqual(await loadLocalOverlay({ configPath: '/tmp/a.json', readTextFile: async () => 'not-json' }), {})
+  assert.deepEqual(await loadLocalOverlay({ configPath: '/tmp/a.json', readTextFile: async () => '[]' }), {})
   assert.deepEqual(
-    await loadLocalOverlay({ readTextFile: async () => JSON.stringify({ botRoles: [], ownerName: 42 }) }),
+    await loadLocalOverlay({
+      configPath: '/tmp/a.json',
+      readTextFile: async () => JSON.stringify({ botRoles: [], ownerName: 42 })
+    }),
     {}
   )
 })
@@ -104,23 +108,63 @@ test('overlay local reduz botAvatars locais para data URL e ignora avatar invál
   assert.equal(seenPaths.length, 2)
 })
 
-test('overlay local usa caminho padrão do usuário quando configPath está vazio', async () => {
-  let requestedPath = ''
-  await loadLocalOverlay({
+test('overlay local fica desligado por padrão (não lê disco quando configPath está vazio)', async () => {
+  let called = 0
+  const overlay = await loadLocalOverlay({
+    configPath: '',
     homeDir: '/home/user',
+    readTextFile: async () => {
+      called += 1
+      return JSON.stringify({ ownerName: 'Alice' })
+    }
+  })
+  assert.equal(called, 0)
+  assert.deepEqual(overlay, {})
+
+  const whitespace = await loadLocalOverlay({
+    configPath: '   ',
+    homeDir: '/home/user',
+    readTextFile: async () => {
+      called += 1
+      return JSON.stringify({ ownerName: 'Alice' })
+    }
+  })
+  assert.equal(called, 0)
+  assert.deepEqual(whitespace, {})
+
+  assert.equal(
+    defaultLocalOverlayPath('/home/user').replace(/\\/g, '/').endsWith('/.orca/team-flow-cockpit.local.json'),
+    true
+  )
+})
+
+test('expandHomePath e loadLocalOverlay expandem ~ cross-OS (Windows, macOS, Linux)', async () => {
+  assert.equal(expandHomePath('', '/home/alice'), '')
+  assert.equal(expandHomePath('~', '/home/alice'), '/home/alice')
+  assert.equal(
+    expandHomePath('~/.orca/team-flow-cockpit.local.json', '/home/alice').replace(/\\/g, '/'),
+    '/home/alice/.orca/team-flow-cockpit.local.json'
+  )
+  assert.equal(
+    expandHomePath('~\\.orca\\overlay.json', 'C:\\Users\\alice').replace(/\\/g, '/'),
+    'C:/Users/alice/.orca/overlay.json'
+  )
+  assert.equal(expandHomePath('/etc/overlay.json', '/home/alice'), '/etc/overlay.json')
+
+  let requestedPath = ''
+  const overlay = await loadLocalOverlay({
+    configPath: '~/.orca/team-flow-cockpit.local.json',
+    homeDir: '/Users/alice',
     readTextFile: async (filePath) => {
       requestedPath = filePath
       return JSON.stringify({ ownerName: 'Alice' })
     }
   })
   assert.equal(
-    requestedPath.replace(/\\/g, '/').endsWith('/.orca/team-flow-cockpit.local.json'),
-    true
+    requestedPath.replace(/\\/g, '/'),
+    '/Users/alice/.orca/team-flow-cockpit.local.json'
   )
-  assert.equal(
-    defaultLocalOverlayPath('/home/user').replace(/\\/g, '/').endsWith('/.orca/team-flow-cockpit.local.json'),
-    true
-  )
+  assert.equal(overlay.ownerName, 'Alice')
 })
 
 test('applyOverlayToBotRecord casa pasta, id e nome sem diferenciar caixa', () => {
@@ -152,4 +196,115 @@ test('overlay local converte PNG real de botAvatars via pngToDataUrl sem arquivo
     { baseDir: '/base', readAvatarFile: async () => png }
   )
   assert.match(overlay.botAvatars?.['bot-folder'] ?? '', /^data:image\/png;base64,/)
+})
+
+test('overlay local lê limiares numéricos opcionais válidos e respeita os limites', async () => {
+  const overlay = await parseLocalOverlay({
+    ownerName: 'Alice',
+    memoryWarnPct: 72,
+    memoryDangerPct: 90,
+    staleOutputSeconds: 240
+  })
+  assert.equal(overlay.memoryWarnPct, 72)
+  assert.equal(overlay.memoryDangerPct, 90)
+  assert.equal(overlay.staleOutputSeconds, 240)
+  assert.equal(overlay.ownerName, 'Alice')
+
+  const boundaries = await parseLocalOverlay({
+    memoryWarnPct: 50,
+    memoryDangerPct: 60,
+    staleOutputSeconds: 30
+  })
+  assert.equal(boundaries.memoryWarnPct, 50)
+  assert.equal(boundaries.memoryDangerPct, 60)
+  assert.equal(boundaries.staleOutputSeconds, 30)
+
+  const upper = await parseLocalOverlay({
+    memoryWarnPct: 95,
+    memoryDangerPct: 99,
+    staleOutputSeconds: 1800
+  })
+  assert.equal(upper.memoryWarnPct, 95)
+  assert.equal(upper.memoryDangerPct, 99)
+  assert.equal(upper.staleOutputSeconds, 1800)
+
+  const decimal = await parseLocalOverlay({ memoryWarnPct: 75.5, staleOutputSeconds: 90.5 })
+  assert.equal(decimal.memoryWarnPct, 75.5)
+  assert.equal(decimal.staleOutputSeconds, 90.5)
+})
+
+test('overlay local ignora silenciosamente limiares inválidos sem quebrar demais campos', async () => {
+  const overlay = await parseLocalOverlay({
+    ownerName: 'Alice',
+    remoteLabel: 'Workstation',
+    memoryWarnPct: 49,
+    memoryDangerPct: 100,
+    staleOutputSeconds: 29
+  })
+  assert.deepEqual(overlay, { ownerName: 'Alice', remoteLabel: 'Workstation' })
+
+  const wrongTypes = await parseLocalOverlay({
+    memoryWarnPct: '75',
+    memoryDangerPct: Number.NaN,
+    staleOutputSeconds: Number.POSITIVE_INFINITY
+  })
+  assert.deepEqual(wrongTypes, {})
+
+  const booleansAndNull = await parseLocalOverlay({
+    memoryWarnPct: true,
+    memoryDangerPct: null,
+    staleOutputSeconds: false
+  })
+  assert.deepEqual(booleansAndNull, {})
+
+  const tooHigh = await parseLocalOverlay({
+    memoryWarnPct: 96,
+    memoryDangerPct: 60,
+    staleOutputSeconds: 1801
+  })
+  assert.equal('memoryWarnPct' in tooHigh, false)
+  assert.equal(tooHigh.memoryDangerPct, 60)
+  assert.equal('staleOutputSeconds' in tooHigh, false)
+
+  const dangerTooLow = await parseLocalOverlay({
+    memoryWarnPct: 70,
+    memoryDangerPct: 59,
+    staleOutputSeconds: 300
+  })
+  assert.equal(dangerTooLow.memoryWarnPct, 70)
+  assert.equal('memoryDangerPct' in dangerTooLow, false)
+  assert.equal(dangerTooLow.staleOutputSeconds, 300)
+})
+
+test('overlay local ignora conflito memoryDangerPct <= memoryWarnPct sem afetar outros campos', async () => {
+  const equal = await parseLocalOverlay({
+    ownerName: 'Alice',
+    memoryWarnPct: 80,
+    memoryDangerPct: 80,
+    staleOutputSeconds: 120
+  })
+  assert.equal(equal.memoryWarnPct, 80)
+  assert.equal('memoryDangerPct' in equal, false)
+  assert.equal(equal.staleOutputSeconds, 120)
+  assert.equal(equal.ownerName, 'Alice')
+
+  const lower = await parseLocalOverlay({
+    memoryWarnPct: 90,
+    memoryDangerPct: 70,
+    staleOutputSeconds: 60
+  })
+  assert.equal(lower.memoryWarnPct, 90)
+  assert.equal('memoryDangerPct' in lower, false)
+  assert.equal(lower.staleOutputSeconds, 60)
+
+  const invalidWarnKeepsDanger = await parseLocalOverlay({
+    memoryWarnPct: 99,
+    memoryDangerPct: 70
+  })
+  assert.equal('memoryWarnPct' in invalidWarnKeepsDanger, false)
+  assert.equal(invalidWarnKeepsDanger.memoryDangerPct, 70)
+
+  const validPair = await parseLocalOverlay({ memoryWarnPct: 70, memoryDangerPct: 71 })
+  assert.equal(validPair.memoryWarnPct, 70)
+  assert.equal(validPair.memoryDangerPct, 71)
 })

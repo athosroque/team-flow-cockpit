@@ -1,6 +1,6 @@
 // Overlay local opcional: permite customizar papéis, cores, estágios, avatares e rótulos
-// sem embutir dados pessoais no repositório. O arquivo fica fora do repo (por padrão em
-// `~/.orca/team-flow-cockpit.local.json`) e qualquer ausência/erro é ignorada silenciosamente.
+// sem embutir dados pessoais no repositório. Desligado por padrão (só lê do disco quando
+// `localOverlayPath` é preenchido explicitamente); ausência/erro é ignorado silenciosamente.
 import { promises as fs } from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -15,8 +15,35 @@ export function defaultLocalOverlayPath(homeDir: string = os.homedir()): string 
   return path.join(homeDir, '.orca', LOCAL_OVERLAY_FILENAME)
 }
 
+/**
+ * Expande `~`, `~/...` e `~\...` com `os.homedir()` + `path.join()` de forma segura
+ * em Windows, macOS e Linux.
+ */
+export function expandHomePath(
+  rawPath: string | null | undefined,
+  homeDir: string = os.homedir()
+): string {
+  const trimmed = (rawPath ?? '').trim()
+  if (!trimmed) return ''
+  if (trimmed === '~') return homeDir
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    const rest = trimmed
+      .slice(2)
+      .split(/[/\\]+/)
+      .filter(Boolean)
+    return rest.length > 0 ? path.join(homeDir, ...rest) : homeDir
+  }
+  return trimmed
+}
+
 function textOf(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+function numberInRangeOf(value: unknown, min: number, max: number): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max
+    ? value
+    : undefined
 }
 
 function stringMapOf(value: unknown): Record<string, string> | undefined {
@@ -42,7 +69,7 @@ export interface ParseLocalOverlayOptions {
 }
 
 export interface LoadLocalOverlayOptions extends ParseLocalOverlayOptions {
-  /** Caminho explícito do JSON de overlay; quando ausente usa o caminho padrão em `homeDir`. */
+  /** Caminho explícito do JSON de overlay; quando vazio/ausente o overlay fica desligado (não lê disco). */
   configPath?: string | null
   homeDir?: string
   /** Injeção opcional de leitura do JSON (retorna `null`/lança quando não existe). */
@@ -51,14 +78,16 @@ export interface LoadLocalOverlayOptions extends ParseLocalOverlayOptions {
 
 async function resolveBotAvatars(
   raw: Record<string, string> | undefined,
-  options: ParseLocalOverlayOptions
+  options: ParseLocalOverlayOptions,
+  homeDir: string = os.homedir()
 ): Promise<Record<string, string> | undefined> {
   if (!raw) return undefined
   const baseDir = options.baseDir ?? process.cwd()
   const maxPx = options.maxAvatarPx ?? LOCAL_OVERLAY_MAX_AVATAR_PX
   const out: Record<string, string> = {}
   for (const [key, value] of Object.entries(raw)) {
-    const filePath = path.isAbsolute(value) ? value : path.resolve(baseDir, value)
+    const expanded = expandHomePath(value, homeDir)
+    const filePath = path.isAbsolute(expanded) ? expanded : path.resolve(baseDir, expanded)
     try {
       let dataUrl: string | null = null
       if (options.avatarDataUrl) {
@@ -94,6 +123,15 @@ export async function parseLocalOverlay(
   const remoteLabel = textOf(source.remoteLabel)
   const targetEnvironment = textOf(source.targetEnvironment)
   const ownerName = textOf(source.ownerName)
+  const memoryWarnPct = numberInRangeOf(source.memoryWarnPct, 50, 95)
+  const parsedMemoryDangerPct = numberInRangeOf(source.memoryDangerPct, 60, 99)
+  const memoryDangerPct =
+    memoryWarnPct != null &&
+    parsedMemoryDangerPct != null &&
+    parsedMemoryDangerPct <= memoryWarnPct
+      ? undefined
+      : parsedMemoryDangerPct
+  const staleOutputSeconds = numberInRangeOf(source.staleOutputSeconds, 30, 1800)
   return {
     ...(botRoles ? { botRoles } : {}),
     ...(botAccents ? { botAccents } : {}),
@@ -102,20 +140,24 @@ export async function parseLocalOverlay(
     ...(botAvatars ? { botAvatars } : {}),
     ...(remoteLabel ? { remoteLabel } : {}),
     ...(targetEnvironment ? { targetEnvironment } : {}),
-    ...(ownerName ? { ownerName } : {})
+    ...(ownerName ? { ownerName } : {}),
+    ...(memoryWarnPct != null ? { memoryWarnPct } : {}),
+    ...(memoryDangerPct != null ? { memoryDangerPct } : {}),
+    ...(staleOutputSeconds != null ? { staleOutputSeconds } : {})
   }
 }
 
 /**
- * Carrega o overlay local opcional do caminho configurado ou do padrão
- * `~/.orca/team-flow-cockpit.local.json`. Nunca lança: ausência/JSON inválido devolve `{}`.
+ * Carrega o overlay local opcional apenas quando `configPath` é explicitamente preenchido.
+ * Quando vazio/ausente, retorna `{}` sem acessar o disco. Expande `~` cross-OS e nunca lança.
  */
 export async function loadLocalOverlay(
   options: LoadLocalOverlayOptions = {}
 ): Promise<LocalOverlay> {
   try {
     const explicit = (options.configPath ?? '').trim()
-    const filePath = explicit || defaultLocalOverlayPath(options.homeDir)
+    if (!explicit) return {}
+    const filePath = expandHomePath(explicit, options.homeDir)
     const text = options.readTextFile
       ? await options.readTextFile(filePath)
       : await fs.readFile(filePath, 'utf8')
