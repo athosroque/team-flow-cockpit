@@ -21,6 +21,12 @@ orca plugin install athosroque.team-flow-cockpit
 
 After installing, open the **Team Flow** (`activity`) icon in Orca's sidebar.
 
+### What's new in 1.2.0
+
+- **Completed tab on demand:** browse finished items with `24h / 7d / 30d / All` windows and `Done / Cancelled` outcome filters, served from a 5-minute cache and reusing the existing item drawer (no extra buttons).
+- **PR / CI quick filters:** `CI failing`, `Ready to merge`, `CI running`, and `No PR` with strict anti-false-positive classification, plus a safe `Open Checks ↗` link for valid GitHub PRs only.
+- **Opt-in Desktop Alerts:** `notifyOnWorkerFailure` and `notifyOnStaleWorker` (both off by default) with anti-false-positive safeguards: initial baseline, 2-consecutive-poll hysteresis, post-suspend/clock-jump protection, retention under degraded data, a 15-minute cooldown, and a discreet `Snooze 30m` button.
+
 ### What's new in 1.1.1
 
 - `STRUCTWORKER_<UUID>` senders are humanized instead of showing the raw technical handle.
@@ -134,6 +140,12 @@ orca plugin install athosroque.team-flow-cockpit
 ```
 
 Após instalar, abra o ícone **Team Flow** (`activity`) na barra lateral do Orca.
+
+### Novidades da 1.2.0
+
+- **Aba Finalizados sob demanda:** navegue pelos itens concluídos com janelas `24h / 7d / 30d / Todos` e subfiltro `Concluídos / Cancelados`, em cache de 5 minutos e reutilizando o drawer atual de item (sem botões extras).
+- **Filtros rápidos PR / CI:** `CI falhando`, `Pronto p/ merge`, `CI rodando` e `Sem PR` com classificação estrita anti-falso-positivo, além do link seguro `Abrir Checks ↗` apenas para PRs válidos do GitHub.
+- **Alertas Desktop opt-in:** `notifyOnWorkerFailure` e `notifyOnStaleWorker` (ambos desligados por padrão) com proteções anti-falso-positivo: baseline inicial, histerese de 2 polls consecutivos, proteção pós-suspensão/salto de relógio, retenção em degradação, cooldown de 15 min e botão discreto `Silenciar 30m`.
 
 ### Novidades da 1.1.1
 

@@ -5,9 +5,11 @@ import path from 'node:path'
 import { assert, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { buildSnapshot } from './data/graph-builder'
-import { createBridge } from './data/orca-cli-bridge'
+import { createBridge, OrcaCliBridge, type BotListEntry } from './data/orca-cli-bridge'
+import { WorkerAlertTracker } from './data/worker-alerts'
 import { snapshotStructuralSignature } from './data/view-helpers'
 import activate, {
+  collectDoneHistory,
   deactivate,
   degradationWarningLines,
   gather,
@@ -21,8 +23,12 @@ import activate, {
   type Settings
 } from './worker'
 import type {
+  AlertsSnoozeState,
   BotFsRecord,
   BotNode,
+  DoneHistoryResult,
+  RawWorker,
+  RawWorktree,
   SnapshotDegradation,
   TaskFlowItem,
   TelemetrySnapshot
@@ -1065,6 +1071,466 @@ test('activate registra action:terminal-peek, action:terminal-focus e bridge:res
     assert.equal(reset.thresholds?.memoryWarnPct, 82)
     assert.equal(Array.isArray(reset.bots), true)
     assert.ok(reset.revision > first.revision)
+  } finally {
+    deactivate()
+  }
+})
+
+// --- Bloco B4A: alertas opt-in de workers, snooze e histórico sob demanda -------------
+
+function fakeAlertsGatherBridge(state: {
+  workers: () => RawWorker[]
+  worktrees: () => RawWorktree[]
+  bots?: () => BotListEntry[]
+}): {
+  bridge: ReturnType<typeof createBridge>
+  botItemsAllCalls: () => number
+} {
+  let botItemsAllCalls = 0
+  const bridge = {
+    configure: () => undefined,
+    botList: async () =>
+      state.bots ? state.bots() : [{ id: 'bot-1', name: 'Bot Um', agent: 'opencode' }],
+    botListLocalFailed: () => false,
+    botScopeFor: () => 'local',
+    botEnvironmentFor: () => null,
+    workerList: async () => state.workers(),
+    worktreePs: async () => state.worktrees(),
+    workerScopeFor: () => 'local',
+    worktreeScopeFor: () => 'local',
+    remoteHostId: async () => null,
+    botChats: async () => [],
+    botItems: async () => [],
+    botItemsAll: async () => {
+      botItemsAllCalls += 1
+      return { items: [], cached: false, truncated: false }
+    },
+    workerShow: async () => null,
+    workerListPaginationWarning: () => null,
+    diagnostics: () => undefined,
+    degradation: () => ({ degraded: false, sources: [] }),
+    listPairedServers: async () => []
+  } as unknown as ReturnType<typeof createBridge>
+  return { bridge, botItemsAllCalls: () => botItemsAllCalls }
+}
+
+function rawGatherWorker(dispatchId: string, workerState: string): RawWorker {
+  return {
+    dispatchId,
+    taskId: `task-${dispatchId}`,
+    state: workerState,
+    workspace: 'wt-1',
+    host: 'local',
+    startedAt: NOW - 1_000_000
+  }
+}
+
+function rawGatherWorktree(
+  status: string,
+  extra: Partial<RawWorktree> = {}
+): RawWorktree {
+  return {
+    worktreeId: 'wt-1',
+    bot: 'Bot Um',
+    hostId: 'local',
+    status,
+    displayName: 'feat-perm',
+    branch: 'feat-perm',
+    lastActivityAt: NOW - 10_000,
+    ...extra
+  }
+}
+
+function alertsGatherDeps(
+  bridge: ReturnType<typeof createBridge>,
+  tracker: WorkerAlertTracker,
+  now: () => number
+) {
+  return {
+    bridge,
+    loadBotRecords: async () => [localDiskBot('bot-1', 'Bot Um')],
+    loadRemoteBotRecords: async () => [] as BotFsRecord[],
+    loadLocalOverlay: async () => ({}),
+    readOpencodeGlobalModel: async () => null,
+    alertTracker: tracker,
+    now
+  }
+}
+
+test('B4A: readSettings lê notifyOnWorkerFailure/notifyOnStaleWorker com default false estrito', async () => {
+  const absent = await readSettings({
+    settings: { get: async () => ({}) }
+  } as unknown as OrcaWorkerApi)
+  assert.equal(absent.notifyOnWorkerFailure, false)
+  assert.equal(absent.notifyOnStaleWorker, false)
+
+  const configured = await readSettings({
+    settings: {
+      get: async () => ({ notifyOnWorkerFailure: true, notifyOnStaleWorker: true })
+    }
+  } as unknown as OrcaWorkerApi)
+  assert.equal(configured.notifyOnWorkerFailure, true)
+  assert.equal(configured.notifyOnStaleWorker, true)
+
+  const nonBoolean = await readSettings({
+    settings: {
+      get: async () => ({ notifyOnWorkerFailure: 'true', notifyOnStaleWorker: 1 })
+    }
+  } as unknown as OrcaWorkerApi)
+  assert.equal(nonBoolean.notifyOnWorkerFailure, false)
+  assert.equal(nonBoolean.notifyOnStaleWorker, false)
+})
+
+test('B4A: gather popula snapshot.alertsState e nunca chama botItemsAll no polling regular', async () => {
+  deactivate()
+  try {
+    const tracker = new WorkerAlertTracker()
+    let clock = NOW
+    const { bridge, botItemsAllCalls } = fakeAlertsGatherBridge({
+      workers: () => [],
+      worktrees: () => []
+    })
+    const deps = alertsGatherDeps(bridge, tracker, () => clock)
+
+    const optOut = await gather(
+      fakeWorkerOrca({ notifyOnNeedsYou: false }).orca,
+      baseSettings({ notifyOnWorkerFailure: false, notifyOnStaleWorker: false }),
+      true,
+      deps
+    )
+    assert.deepEqual(optOut.alertsState, {
+      failureOptIn: false,
+      staleOptIn: false,
+      snoozedUntilMs: null
+    })
+    assert.equal(botItemsAllCalls(), 0)
+
+    clock += 15_000
+    const optIn = await gather(
+      fakeWorkerOrca({ notifyOnNeedsYou: false }).orca,
+      baseSettings({ notifyOnWorkerFailure: true, notifyOnStaleWorker: true }),
+      true,
+      deps
+    )
+    assert.deepEqual(optIn.alertsState, {
+      failureOptIn: true,
+      staleOptIn: true,
+      snoozedUntilMs: null
+    })
+    assert.equal(botItemsAllCalls(), 0, 'polling regular nunca pode chamar botItemsAll')
+  } finally {
+    deactivate()
+  }
+})
+
+test('B4A: gather notifica bloqueio de permissão só com opt-in e após o baseline', async () => {
+  deactivate()
+  try {
+    const run = async (notifyOnWorkerFailure: boolean) => {
+      const tracker = new WorkerAlertTracker()
+      let clock = NOW
+      let worktreeStatus = 'working'
+      const { bridge } = fakeAlertsGatherBridge({
+        workers: () => [rawGatherWorker('dispatch-perm', 'working')],
+        worktrees: () => [rawGatherWorktree(worktreeStatus)]
+      })
+      const fake = fakeWorkerOrca({ notifyOnNeedsYou: false })
+      const deps = alertsGatherDeps(bridge, tracker, () => clock)
+      const settings = baseSettings({ notifyOnWorkerFailure })
+      await gather(fake.orca, settings, true, deps)
+      assert.equal(fake.notifications.length, 0, 'primeiro poll semeia o baseline')
+      clock += 15_000
+      worktreeStatus = 'permission'
+      await gather(fake.orca, settings, true, deps)
+      return fake.notifications
+    }
+
+    assert.equal((await run(false)).length, 0, 'opt-out não pode notificar')
+    const optIn = await run(true)
+    assert.equal(optIn.length, 1)
+    assert.equal(optIn[0].title, 'Worker falhou ou bloqueou permissão')
+    assert.match(String(optIn[0].body), /feat-perm/)
+  } finally {
+    deactivate()
+  }
+})
+
+test('B4A: gather notifica worker parado só após 2 polls confirmáveis (>=10s) com opt-in', async () => {
+  deactivate()
+  try {
+    const tracker = new WorkerAlertTracker()
+    let clock = NOW
+    // Saída fresca no baseline (170s < piso 180s) e acima do limiar já no 1º poll confirmável
+    const staleOutputAt = NOW - 170_000
+    const { bridge } = fakeAlertsGatherBridge({
+      workers: () => [rawGatherWorker('dispatch-stale', 'working')],
+      worktrees: () => [
+        rawGatherWorktree('working', {
+          displayName: 'feat-stale',
+          branch: 'feat-stale',
+          lastOutputAt: staleOutputAt,
+          lastActivityAt: staleOutputAt
+        })
+      ]
+    })
+    const fake = fakeWorkerOrca({ notifyOnNeedsYou: false })
+    const deps = alertsGatherDeps(bridge, tracker, () => clock)
+    const settings = baseSettings({ notifyOnWorkerFailure: false, notifyOnStaleWorker: true })
+
+    await gather(fake.orca, settings, true, deps)
+    assert.equal(fake.notifications.length, 0)
+    clock += 15_000
+    await gather(fake.orca, settings, true, deps)
+    assert.equal(fake.notifications.length, 0, '1º poll confirmável apenas arma a histerese')
+    clock += 5_000
+    await gather(fake.orca, settings, true, deps)
+    assert.equal(fake.notifications.length, 0, '<10s desde o 1º poll não confirma')
+    clock += 5_000
+    await gather(fake.orca, settings, true, deps)
+    assert.equal(fake.notifications.length, 1)
+    assert.equal(fake.notifications[0].title, 'Worker travado sem saída')
+    assert.match(String(fake.notifications[0].body), /feat-stale/)
+  } finally {
+    deactivate()
+  }
+})
+
+test('B4A: signatureOf inclui alertsState e ignora relógio/revisão voláteis', () => {
+  const base = needsYouSnapshot([])
+  const optOut: TelemetrySnapshot = {
+    ...base,
+    alertsState: { failureOptIn: false, staleOptIn: false, snoozedUntilMs: null }
+  }
+  const optIn: TelemetrySnapshot = {
+    ...base,
+    alertsState: { failureOptIn: true, staleOptIn: false, snoozedUntilMs: null }
+  }
+  const snoozed: TelemetrySnapshot = {
+    ...base,
+    alertsState: { failureOptIn: false, staleOptIn: false, snoozedUntilMs: NOW + 1_800_000 }
+  }
+  assert.notEqual(signatureOf(optOut), signatureOf(optIn))
+  assert.notEqual(signatureOf(optOut), signatureOf(snoozed))
+  assert.equal(
+    signatureOf(optOut),
+    signatureOf({ ...optOut, generatedAtMs: NOW + 10_000, revision: 7 })
+  )
+})
+
+test('B4A: activate registra items-history/snooze; items-history coleta, filtra janela e trata erro', async () => {
+  deactivate()
+  const originalBotList = OrcaCliBridge.prototype.botList
+  const originalBotItemsAll = OrcaCliBridge.prototype.botItemsAll
+  const calls: Array<{ name: string; force?: boolean; scope?: string; botId?: string }> = []
+  const now = Date.now()
+  const rawItems = [
+    { number: 1, title: 'Recente concluído', status: 'done', updatedAt: now - 60_000 },
+    { number: 2, title: 'Antigo concluído', status: 'done', updatedAt: now - 3 * 86_400_000 },
+    { number: 3, title: 'Recente cancelado', status: 'cancelled', updatedAt: now - 120_000 }
+  ]
+  OrcaCliBridge.prototype.botList = (async () => [
+    { id: 'bot-1', name: 'Bot Um', agent: 'opencode' }
+  ]) as unknown as typeof originalBotList
+  OrcaCliBridge.prototype.botItemsAll = (async function (
+    _name: string,
+    force?: boolean,
+    scope?: string,
+    botId?: string
+  ) {
+    calls.push({ name: _name, force, scope, botId })
+    return { items: rawItems, cached: true, truncated: true }
+  }) as unknown as typeof originalBotItemsAll
+  const fake = fakeActivateOrca({
+    notifyOnNeedsYou: false,
+    notifyOnWorkerFailure: true,
+    notifyOnStaleWorker: true,
+    localOverlayPath: path.join(os.tmpdir(), 'team-flow-b4a-missing-overlay.json'),
+    cliPath: fastFailingCliPath()
+  })
+  try {
+    activate(fake.orca)
+    assert.equal(fake.handlers.has('action:items-history'), true)
+    assert.equal(fake.handlers.has('action:alerts-snooze'), true)
+
+    const day = (await fake.handlers.get('action:items-history')?.({
+      window: '24h',
+      force: true
+    })) as DoneHistoryResult
+    assert.equal(day.ok, true)
+    assert.equal(day.cached, true)
+    assert.equal(day.truncated, true)
+    assert.equal(typeof day.fetchedAtMs, 'number')
+    assert.deepEqual(
+      day.items.map((item) => item.number).sort((a, b) => a - b),
+      [1, 3]
+    )
+    assert.equal(day.items.some((item) => item.title === 'Antigo concluído'), false)
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].name, 'Bot Um')
+    assert.equal(calls[0].force, true)
+    assert.equal(calls[0].botId, 'bot-1')
+
+    const week = (await fake.handlers.get('action:items-history')?.({
+      window: '7d'
+    })) as DoneHistoryResult
+    assert.equal(week.ok, true)
+    assert.equal(week.cached, true)
+    assert.deepEqual(
+      week.items.map((item) => item.number).sort((a, b) => a - b),
+      [1, 2, 3]
+    )
+    assert.equal(calls.length, 2)
+    assert.equal(calls[1].force, false)
+
+    OrcaCliBridge.prototype.botList = (async () => [
+      { id: 'bot-1', name: 'Bot Um', agent: 'opencode' },
+      { id: 'bot-2', name: 'Bot Falha', agent: 'opencode' }
+    ]) as unknown as typeof originalBotList
+    OrcaCliBridge.prototype.botItemsAll = (async function (
+      name: string,
+      force?: boolean,
+      scope?: string,
+      botId?: string
+    ) {
+      if (name === 'Bot Falha') throw new Error('falha isolada')
+      calls.push({ name, force, scope, botId })
+      return { items: rawItems, cached: true, truncated: false }
+    }) as unknown as typeof originalBotItemsAll
+    const partial = (await fake.handlers.get('action:items-history')?.({
+      window: '24h'
+    })) as DoneHistoryResult
+    assert.equal(partial.ok, true)
+    assert.equal(partial.cached, true)
+    assert.equal(partial.truncated, undefined)
+    assert.deepEqual(
+      partial.items.map((item) => item.number).sort((a, b) => a - b),
+      [1, 3]
+    )
+
+    OrcaCliBridge.prototype.botItemsAll = (async () => {
+      throw new Error('CLI indisponível')
+    }) as unknown as typeof originalBotItemsAll
+    const failed = (await fake.handlers.get('action:items-history')?.({
+      window: '7d'
+    })) as DoneHistoryResult
+    assert.equal(failed.ok, false)
+    assert.deepEqual(failed.items, [])
+    assert.equal(failed.cached, false)
+    assert.match(failed.error ?? '', /CLI indisponível/)
+    assert.equal(typeof failed.fetchedAtMs, 'number')
+  } finally {
+    OrcaCliBridge.prototype.botList = originalBotList
+    OrcaCliBridge.prototype.botItemsAll = originalBotItemsAll
+    deactivate()
+  }
+})
+
+test('B4A: collectDoneHistory usa bots do último snapshot sem chamar botList', async () => {
+  const bot: BotNode = {
+    ...localBotNode(),
+    id: 'bot-snap',
+    folder: 'bot-snap',
+    name: 'Bot Snapshot'
+  }
+  let botListCalls = 0
+  const collected: string[] = []
+  const fakeBridge = {
+    botList: async () => {
+      botListCalls += 1
+      return []
+    },
+    botItemsAll: async (name: string) => {
+      collected.push(name)
+      return {
+        items: [
+          {
+            number: 9,
+            title: 'Feito no snapshot',
+            status: 'done',
+            updatedAt: NOW - 1_000
+          }
+        ],
+        cached: false,
+        truncated: false
+      }
+    },
+    botScopeFor: () => 'local'
+  } as unknown as OrcaCliBridge
+  const result = await collectDoneHistory(
+    {} as OrcaWorkerApi,
+    { window: '24h' },
+    {
+      bridge: fakeBridge,
+      now: () => NOW,
+      getSnapshot: () => needsYouSnapshot([], undefined, [bot])
+    }
+  )
+  assert.equal(result.ok, true)
+  assert.equal(botListCalls, 0)
+  assert.deepEqual(collected, ['Bot Snapshot'])
+  assert.equal(result.cached, false)
+  assert.deepEqual(
+    result.items.map((item) => item.number),
+    [9]
+  )
+})
+
+test('B4A: action:alerts-snooze silencia por 30m e minutes 0 reativa republicando alertsState', async () => {
+  deactivate()
+  const fake = fakeActivateOrca({
+    notifyOnNeedsYou: false,
+    notifyOnWorkerFailure: true,
+    notifyOnStaleWorker: true,
+    localOverlayPath: path.join(os.tmpdir(), 'team-flow-b4a-missing-overlay.json'),
+    cliPath: fastFailingCliPath()
+  })
+  try {
+    activate(fake.orca)
+    await publishSnapshot(fake.orca, {
+      generatedAtMs: NOW,
+      revision: 0,
+      bots: [],
+      sessionBots: {},
+      items: [],
+      edges: [],
+      summary: {
+        needsYou: 0,
+        inProgress: 0,
+        waiting: 0,
+        activeWorkersLocal: 0,
+        activeWorkersSsh: 0
+      },
+      warnings: []
+    })
+    assert.equal(fake.posts.length, 1)
+
+    const before = Date.now()
+    const snoozed = (await fake.handlers.get('action:alerts-snooze')?.({
+      minutes: 30
+    })) as AlertsSnoozeState
+    const after = Date.now()
+    assert.ok(
+      typeof snoozed.snoozedUntilMs === 'number' &&
+        snoozed.snoozedUntilMs >= before + 30 * 60_000 &&
+        snoozed.snoozedUntilMs <= after + 30 * 60_000
+    )
+    assert.equal(fake.posts.length, 2)
+    assert.deepEqual(fake.posts[1].alertsState, {
+      failureOptIn: true,
+      staleOptIn: true,
+      snoozedUntilMs: snoozed.snoozedUntilMs
+    })
+
+    const resumed = (await fake.handlers.get('action:alerts-snooze')?.({
+      minutes: 0
+    })) as AlertsSnoozeState
+    assert.equal(resumed.snoozedUntilMs, null)
+    assert.equal(fake.posts.length, 3)
+    assert.deepEqual(fake.posts[2].alertsState, {
+      failureOptIn: true,
+      staleOptIn: true,
+      snoozedUntilMs: null
+    })
   } finally {
     deactivate()
   }

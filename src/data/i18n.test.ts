@@ -92,6 +92,82 @@ test('i18n: rótulos de Pedido e Retorno de worker_done em pt-BR e en', () => {
   assert.equal(translateUiTextToEnglish('Retorno'), 'Reply')
 })
 
+test('Fase 3: chaves i18n de histórico, PR/CI e alertas opt-in têm paridade pt-BR/en', () => {
+  const pt = getPanelStrings('pt-BR') as unknown as Record<string, unknown>
+  const en = getPanelStrings('en') as unknown as Record<string, unknown>
+  assert.deepEqual(Object.keys(pt).sort(), Object.keys(en).sort())
+  for (const key of Object.keys(pt)) {
+    const value = pt[key]
+    const translated = en[key]
+    assert.equal(typeof value, typeof translated, `tipo divergente em ${key}`)
+    if (typeof value === 'string') {
+      assert.ok(value.trim().length > 0, `pt-BR vazio em ${key}`)
+      assert.ok((translated as string).trim().length > 0, `en vazio em ${key}`)
+    } else if (typeof value === 'function') {
+      assert.equal(typeof translated, 'function', `função ausente em en para ${key}`)
+    }
+  }
+
+  const ptStrings = getPanelStrings('pt-BR')
+  const enStrings = getPanelStrings('en')
+  assert.equal(ptStrings.tabActive, 'Ativos')
+  assert.equal(enStrings.tabActive, 'Active')
+  assert.equal(ptStrings.tabCompleted, 'Finalizados')
+  assert.equal(enStrings.tabCompleted, 'Completed')
+  assert.equal(ptStrings.refreshButton, 'Atualizar')
+  assert.equal(enStrings.refreshButton, 'Refresh')
+  assert.equal(ptStrings.closeNoteLabel, 'Nota de fechamento')
+  assert.equal(enStrings.closeNoteLabel, 'Close note')
+  assert.equal(ptStrings.statusDone, 'Concluído')
+  assert.equal(enStrings.statusDone, 'Done')
+  assert.equal(ptStrings.statusCancelled, 'Cancelado')
+  assert.equal(enStrings.statusCancelled, 'Cancelled')
+  assert.equal(ptStrings.historyWindowAll, 'Todos')
+  assert.equal(enStrings.historyWindowAll, 'All')
+  assert.equal(ptStrings.historyOutcomeDone, 'Concluídos')
+  assert.equal(enStrings.historyOutcomeDone, 'Done')
+  assert.equal(ptStrings.historyOutcomeCancelled, 'Cancelados')
+  assert.equal(enStrings.historyOutcomeCancelled, 'Cancelled')
+  assert.equal(ptStrings.prCiGroup, 'PR / CI')
+  assert.equal(enStrings.prCiGroup, 'PR / CI')
+  assert.equal(ptStrings.prCiFailing, 'CI falhando')
+  assert.equal(enStrings.prCiFailing, 'CI failing')
+  assert.equal(ptStrings.prCiReady, 'Pronto p/ merge')
+  assert.equal(enStrings.prCiReady, 'Ready to merge')
+  assert.equal(ptStrings.prCiPending, 'CI rodando')
+  assert.equal(enStrings.prCiPending, 'CI running')
+  assert.equal(ptStrings.prCiNone, 'Sem PR')
+  assert.equal(enStrings.prCiNone, 'No PR')
+  assert.equal(ptStrings.openChecks, 'Abrir Checks ↗')
+  assert.equal(enStrings.openChecks, 'Open Checks ↗')
+  assert.equal(ptStrings.alertsSnooze30m, 'Silenciar 30m')
+  assert.equal(enStrings.alertsSnooze30m, 'Snooze 30m')
+  assert.equal(ptStrings.alertsResume, 'Reativar alertas')
+  assert.equal(enStrings.alertsResume, 'Resume alerts')
+  assert.ok(ptStrings.historyLoading.trim().length > 0)
+  assert.ok(enStrings.historyLoading.trim().length > 0)
+  assert.ok(ptStrings.historyEmpty.trim().length > 0)
+  assert.ok(enStrings.historyEmpty.trim().length > 0)
+  assert.ok(ptStrings.historyTruncated.trim().length > 0)
+  assert.ok(enStrings.historyTruncated.trim().length > 0)
+  assert.ok(ptStrings.historyError('timeout').includes('timeout'))
+  assert.ok(enStrings.historyError('timeout').includes('timeout'))
+  assert.ok(ptStrings.notifyWorkerFailureTitle.trim().length > 0)
+  assert.ok(enStrings.notifyWorkerFailureTitle.trim().length > 0)
+  assert.ok(ptStrings.notifyWorkerFailureBody('worker-1').includes('worker-1'))
+  assert.ok(enStrings.notifyWorkerFailureBody('worker-1').includes('worker-1'))
+  assert.ok(ptStrings.notifyStaleWorkerTitle.trim().length > 0)
+  assert.ok(enStrings.notifyStaleWorkerTitle.trim().length > 0)
+  assert.ok(ptStrings.notifyStaleWorkerBody('worker-1').includes('worker-1'))
+  assert.ok(enStrings.notifyStaleWorkerBody('worker-1').includes('worker-1'))
+  assert.ok(ptStrings.alertsSnoozed.trim().length > 0)
+  assert.ok(enStrings.alertsSnoozed.trim().length > 0)
+
+  assert.equal(translateUiTextToEnglish('Finalizados'), 'Completed')
+  assert.equal(translateUiTextToEnglish('Abrir Checks ↗'), 'Open Checks ↗')
+  assert.equal(translateUiTextToEnglish('Silenciar 30m'), 'Snooze 30m')
+})
+
 test('translatePanelDomToEnglish atualiza nós de texto e atributo title de refresh', () => {
   const textNode = { nodeType: 3, nodeValue: 'Itens ativos na esteira' }
   const attrs = new Map<string, string>([['title', 'Atualizar agora']])

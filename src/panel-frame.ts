@@ -46,6 +46,10 @@ import {
   buildSanitizedDiagnosticsJson,
   renderDiagnosticsPopoverHtml
 } from './data/diagnostics-export'
+import {
+  doneHistoryItemToDrawerItem,
+  filterDoneHistoryItems
+} from './data/done-history'
 import { buildHandoffCards, renderHandoffsStripHtml } from './data/handoff-view'
 import {
   getPanelStrings,
@@ -59,6 +63,13 @@ import {
   renderTerminalPeekHtml,
   type TerminalPeekViewState
 } from './data/terminal-peek-view'
+import {
+  buildPrCiContext,
+  classifyItemPrCi,
+  countPrCiFilters,
+  matchesPrCiFilter,
+  prChecksUrlFor
+} from './data/pr-ci-filters'
 import {
   formatInlinePlain,
   renderDescriptionHtml,
@@ -114,9 +125,13 @@ import {
 import type {
   AvatarSource,
   BotNode,
+  DoneHistoryItem,
+  DoneHistoryOutcome,
+  DoneHistoryWindow,
   ItemTimelineNode,
   MemoryDiagnosticsResult,
   MemoryDiagnosticsSide,
+  PrCiFilter,
   TaskFlowItem,
   TelemetrySnapshot,
   WorkerAttentionKind,
@@ -176,6 +191,17 @@ let sysMeasuring = false
 let diagPopoverOpen = false
 let searchQuery = ''
 let repoFilter = 'all'
+let itemsTab: 'active' | 'completed' = 'active'
+let doneHistoryWindow: DoneHistoryWindow = '7d'
+let doneHistoryOutcome: DoneHistoryOutcome = 'all'
+let doneHistoryItems: DoneHistoryItem[] = []
+let doneHistoryLoading = false
+let doneHistoryError: string | null = null
+let doneHistoryTruncated = false
+let doneHistoryLoadedWindow: DoneHistoryWindow | null = null
+let doneHistorySeq = 0
+let selectedDoneItem: DoneHistoryItem | null = null
+let prCiFilter: PrCiFilter = 'all'
 const openTerminalPeeks = new Map<string, TerminalPeekViewState>()
 const terminalPeekReqSeq = new Map<string, number>()
 let customBotOrder: string[] = loadSavedBotOrder()
@@ -477,13 +503,16 @@ function isTextEntryTarget(target: unknown): boolean {
 }
 
 function visibleItems(items: TaskFlowItem[], bots: BotNode[]): TaskFlowItem[] {
-  return filterVisibleItems(items, bots, {
+  const base = filterVisibleItems(items, bots, {
     selectedBotId,
     engineFilter,
     quickFilter,
     botStateFilter,
     excludeDone: true
   }).filter((item) => matchesItemSearch(item, searchQuery, repoFilter))
+  if (prCiFilter === 'all') return base
+  const prCiContext = buildPrCiContext(bots, items)
+  return base.filter((item) => matchesPrCiFilter(item, prCiFilter, prCiContext))
 }
 
 function botMatchesHostQuickFilter(bot: BotNode, kind: 'local' | 'ssh'): boolean {
@@ -543,6 +572,17 @@ function botFilterLabel(filter: BotStateFilter): string {
     default:
       return 'Todos'
   }
+}
+
+function alertsSnoozeControlHtml(snap: TelemetrySnapshot, str: PanelStrings): string {
+  const alertsState = snap.alertsState
+  if (!alertsState || (!alertsState.failureOptIn && !alertsState.staleOptIn)) return ''
+  const snoozed =
+    alertsState.snoozedUntilMs != null && alertsState.snoozedUntilMs > Date.now()
+  if (snoozed) {
+    return `<div class="tac-group tac-group-alerts" role="group" aria-label="${esc(str.alertsSnooze30m)}"><button type="button" class="fbtn subtle alerts-snooze is-snoozed" data-alerts-snooze="0" data-snoozed-until="${alertsState.snoozedUntilMs}" title="${esc(str.alertsResume)}">${esc(str.alertsResume)}</button></div>`
+  }
+  return `<div class="tac-group tac-group-alerts" role="group" aria-label="${esc(str.alertsSnooze30m)}"><button type="button" class="fbtn subtle alerts-snooze" data-alerts-snooze="30" title="${esc(str.alertsSnooze30m)}">${esc(str.alertsSnooze30m)}</button></div>`
 }
 
 function systemMetricsTitle(snap: TelemetrySnapshot): string {
@@ -647,6 +687,7 @@ function panelStrings(snap: TelemetrySnapshot | null = snapshot): PanelStrings {
 }
 
 function topBar(snap: TelemetrySnapshot): string {
+  const str = panelStrings(snap)
   const scopedBots = botsInScope(applyBotOrder(snap.bots, customBotOrder))
   const total = scopedBots.length
   const counts = countBotStateFilters(scopedBots, snap.items)
@@ -657,11 +698,26 @@ function topBar(snap: TelemetrySnapshot): string {
   const waitingCount = scopedItems.filter((item) => item.status === 'waiting').length
   const localCount = scopedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'local')).length
   const sshCount = scopedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'ssh')).length
-  const stateAllActive = botStateFilter === 'all' && selectedBotId === null && quickFilter === 'all' && engineFilter === 'all'
+  const baseActiveItems = filterVisibleItems(snap.items, snap.bots, {
+    selectedBotId,
+    engineFilter,
+    quickFilter,
+    botStateFilter,
+    excludeDone: true
+  }).filter((item) => matchesItemSearch(item, searchQuery, repoFilter))
+  const prCiContext = buildPrCiContext(snap.bots, snap.items)
+  const prCiCounts = countPrCiFilters(baseActiveItems, prCiContext)
+  const stateAllActive =
+    botStateFilter === 'all' &&
+    selectedBotId === null &&
+    quickFilter === 'all' &&
+    engineFilter === 'all' &&
+    prCiFilter === 'all'
   const activeFilterCount =
     (botStateFilter !== 'all' ? 1 : 0) +
     (engineFilter !== 'all' ? 1 : 0) +
-    (quickFilter !== 'all' ? 1 : 0)
+    (quickFilter !== 'all' ? 1 : 0) +
+    (prCiFilter !== 'all' ? 1 : 0)
   const chip = (
     key: typeof quickFilter,
     cls: string,
@@ -711,6 +767,14 @@ function topBar(snap: TelemetrySnapshot): string {
           <button class="fbtn eng-ag ${engineFilter === 'antigravity' ? 'active' : ''}" data-filter="antigravity" title="Filtrar pelo motor Antigravity">${engineIconTag('antigravity')}Antigravity</button>
           <button class="fbtn eng-oc ${engineFilter === 'opencode' ? 'active' : ''}" data-filter="opencode" title="Filtrar pelo motor OpenCode Go">${engineIconTag('opencode')}OpenCode Go</button>
         </div>
+        <div class="tac-group tac-group-prci" role="group" aria-label="${esc(str.prCiGroup)}">
+          <span class="tac-group-label">${esc(str.prCiGroup)}</span>
+          <button type="button" class="fbtn prci-btn${prCiFilter === 'failing' ? ' active' : ''}" data-pr-ci-filter="failing" aria-pressed="${prCiFilter === 'failing' ? 'true' : 'false'}" title="${esc(`${str.prCiFailing} (${prCiCounts.failing}) · clique para filtrar`)}">${esc(str.prCiFailing)} <span class="prci-count">${prCiCounts.failing}</span></button>
+          <button type="button" class="fbtn prci-btn${prCiFilter === 'ready' ? ' active' : ''}" data-pr-ci-filter="ready" aria-pressed="${prCiFilter === 'ready' ? 'true' : 'false'}" title="${esc(`${str.prCiReady} (${prCiCounts.ready}) · clique para filtrar`)}">${esc(str.prCiReady)} <span class="prci-count">${prCiCounts.ready}</span></button>
+          <button type="button" class="fbtn prci-btn${prCiFilter === 'pending' ? ' active' : ''}" data-pr-ci-filter="pending" aria-pressed="${prCiFilter === 'pending' ? 'true' : 'false'}" title="${esc(`${str.prCiPending} (${prCiCounts.pending}) · clique para filtrar`)}">${esc(str.prCiPending)} <span class="prci-count">${prCiCounts.pending}</span></button>
+          <button type="button" class="fbtn prci-btn${prCiFilter === 'no-pr' ? ' active' : ''}" data-pr-ci-filter="no-pr" aria-pressed="${prCiFilter === 'no-pr' ? 'true' : 'false'}" title="${esc(`${str.prCiNone} (${prCiCounts['no-pr']}) · clique para filtrar`)}">${esc(str.prCiNone)} <span class="prci-count">${prCiCounts['no-pr']}</span></button>
+        </div>
+        ${alertsSnoozeControlHtml(snap, str)}
       </div>
     </div>`
 }
@@ -829,16 +893,100 @@ function pipelineRow(item: TaskFlowItem, snap: TelemetrySnapshot): string {
     </div>`
 }
 
+function doneHistoryRowHtml(
+  item: DoneHistoryItem,
+  snap: TelemetrySnapshot,
+  str: PanelStrings,
+  now: number
+): string {
+  const bot = snap.bots.find((candidate) => candidate.id === item.ownerBotId)
+  const outcomeLabel = item.status === 'done' ? str.statusDone : str.statusCancelled
+  const outcomeClass = item.status === 'done' ? 'is-done' : 'is-cancelled'
+  const drawerItem = doneHistoryItemToDrawerItem(item, snap.bots)
+  const prLabel = prLabelForItem(drawerItem)
+  const prHtml = prLabel
+    ? `<span class="pr-pill ${prStateTone(drawerItem.linkedPrState)}">${esc(prLabel)}</span>`
+    : ''
+  const timestampMs = item.closedAtMs ?? item.updatedAtMs
+  const timeHtml =
+    timestampMs && timestampMs > 0
+      ? `<span class="done-row-time" data-relative-at="${timestampMs}" title="${esc(formatBrasiliaDateTime(timestampMs))}">${esc(relativeAgo(timestampMs, now))}</span>`
+      : ''
+  const repoHtml = item.repoName
+    ? `<span class="done-row-repo" title="Repositório: ${esc(item.repoName)}">${esc(item.repoName)}</span>`
+    : ''
+  const noteHtml = item.closeNote
+    ? `<span class="done-row-note" title="${esc(item.closeNote)}">${esc(item.closeNote)}</span>`
+    : ''
+  const ownerAvatar = bot ? avatarHtml(bot.avatar, bot.accentHex, bot.name, 'xs') : ''
+  const rowTitle = `#${item.number} · ${item.title}`
+  return `<button type="button" class="done-row" data-open-done-item="${esc(item.key)}" title="${esc(rowTitle)}">
+        <span class="done-row-main">
+          <span class="done-row-num">#${item.number}</span>
+          <span class="done-row-title">${esc(item.title)}</span>
+          <span class="pill done-outcome ${outcomeClass}">${esc(outcomeLabel)}</span>
+        </span>
+        <span class="done-row-meta">
+          <span class="done-row-owner">${ownerAvatar}${esc(item.ownerBotName)}</span>
+          ${repoHtml}
+          ${prHtml}
+          ${timeHtml}
+        </span>
+        ${noteHtml}
+      </button>`
+}
+
+function doneHistoryPanelHtml(snap: TelemetrySnapshot, str: PanelStrings): string {
+  const filtered = filterDoneHistoryItems(doneHistoryItems, {
+    window: doneHistoryWindow,
+    outcome: doneHistoryOutcome,
+    query: searchQuery,
+    repoFilter,
+    botId: selectedBotId,
+    now: Date.now()
+  })
+  const displayNow = relativeNow(snap)
+  const refreshButton = `<button type="button" class="fbtn history-refresh${doneHistoryLoading ? ' spinning' : ''}" data-refresh-history="1" title="${esc(str.refreshButton)}" aria-busy="${doneHistoryLoading ? 'true' : 'false'}">↻ ${esc(str.refreshButton)}</button>`
+  let stateHtml = ''
+  if (doneHistoryLoading) {
+    stateHtml = `<div class="empty-hint history-loading">${esc(str.historyLoading)}</div>`
+  } else if (doneHistoryError) {
+    stateHtml = `<div class="empty-hint history-error" role="alert">${esc(str.historyError(doneHistoryError))}</div>`
+  } else if (filtered.length === 0) {
+    stateHtml = `<div class="empty-hint history-empty">${esc(str.historyEmpty)}</div>`
+  } else {
+    stateHtml = `<div class="done-history-list" role="list">${filtered
+      .map((item) => doneHistoryRowHtml(item, snap, str, displayNow))
+      .join('')}</div>`
+  }
+  const truncatedHtml = doneHistoryTruncated
+    ? `<div class="history-truncated" role="status">${esc(str.historyTruncated)}</div>`
+    : ''
+  return `
+    <div class="history-toolbar" role="group" aria-label="${esc(str.tabCompleted)}">
+      <div class="history-control-group" role="group" aria-label="${esc(str.historyWindowAll)}">
+        <button type="button" class="fbtn history-window${doneHistoryWindow === '24h' ? ' active' : ''}" data-history-window="24h" aria-pressed="${doneHistoryWindow === '24h' ? 'true' : 'false'}">${esc(str.historyWindow24h)}</button>
+        <button type="button" class="fbtn history-window${doneHistoryWindow === '7d' ? ' active' : ''}" data-history-window="7d" aria-pressed="${doneHistoryWindow === '7d' ? 'true' : 'false'}">${esc(str.historyWindow7d)}</button>
+        <button type="button" class="fbtn history-window${doneHistoryWindow === '30d' ? ' active' : ''}" data-history-window="30d" aria-pressed="${doneHistoryWindow === '30d' ? 'true' : 'false'}">${esc(str.historyWindow30d)}</button>
+        <button type="button" class="fbtn history-window${doneHistoryWindow === 'all' ? ' active' : ''}" data-history-window="all" aria-pressed="${doneHistoryWindow === 'all' ? 'true' : 'false'}">${esc(str.historyWindowAll)}</button>
+      </div>
+      <div class="history-control-group" role="group" aria-label="${esc(str.historyOutcomeAll)}">
+        <button type="button" class="fbtn history-outcome${doneHistoryOutcome === 'all' ? ' active' : ''}" data-history-outcome="all" aria-pressed="${doneHistoryOutcome === 'all' ? 'true' : 'false'}">${esc(str.historyOutcomeAll)}</button>
+        <button type="button" class="fbtn history-outcome${doneHistoryOutcome === 'done' ? ' active' : ''}" data-history-outcome="done" aria-pressed="${doneHistoryOutcome === 'done' ? 'true' : 'false'}">${esc(str.historyOutcomeDone)}</button>
+        <button type="button" class="fbtn history-outcome${doneHistoryOutcome === 'cancelled' ? ' active' : ''}" data-history-outcome="cancelled" aria-pressed="${doneHistoryOutcome === 'cancelled' ? 'true' : 'false'}">${esc(str.historyOutcomeCancelled)}</button>
+      </div>
+      ${refreshButton}
+    </div>
+    ${truncatedHtml}
+    ${stateHtml}`
+}
+
 function pipeline(snap: TelemetrySnapshot): string {
+  const str = panelStrings(snap)
   const filtered = visibleItems(snap.items, snap.bots)
   const rows = filtered.map((item) => pipelineRow(item, snap)).join('')
-  return `
-    <div class="panel-box table-pipe-box">
-      <div class="section-head">
-        <div class="section-title">Itens ativos na esteira</div>
-        <span class="sub">${filtered.length} aberto(s)</span>
-      </div>
-      <div class="table-pipe" role="table" aria-label="Esteira de engenharia">
+  const activeTab = itemsTab === 'active'
+  const activeTable = `<div class="table-pipe" role="table" aria-label="Esteira de engenharia">
         <div class="pipe-head" role="row">
           <span role="columnheader">Status</span>
           <span role="columnheader">Item</span>
@@ -847,7 +995,21 @@ function pipeline(snap: TelemetrySnapshot): string {
           <span role="columnheader">Aberto há</span>
         </div>
         ${rows || '<div class="empty-hint">Sem itens no filtro atual.</div>'}
+      </div>`
+  const tabGroup = `<div class="items-tab-group" role="group" aria-label="${esc(str.tabActive)} / ${esc(str.tabCompleted)}">
+          <button type="button" class="fbtn items-tab${activeTab ? ' active' : ''}" data-items-tab="active" aria-pressed="${activeTab ? 'true' : 'false'}">${esc(str.tabActive)} (${filtered.length})</button>
+          <button type="button" class="fbtn items-tab${!activeTab ? ' active' : ''}" data-items-tab="completed" aria-pressed="${!activeTab ? 'true' : 'false'}">${esc(str.tabCompleted)}</button>
+        </div>`
+  return `
+    <div class="panel-box table-pipe-box">
+      <div class="section-head items-head">
+        <div class="items-head-main">
+          <div class="section-title">${activeTab ? 'Itens ativos na esteira' : esc(str.tabCompleted)}</div>
+          ${tabGroup}
+        </div>
+        ${activeTab ? `<span class="sub">${filtered.length} aberto(s)</span>` : ''}
       </div>
+      ${activeTab ? activeTable : doneHistoryPanelHtml(snap, str)}
     </div>`
 }
 
@@ -1704,6 +1866,23 @@ function currentViewKey(snap: TelemetrySnapshot): string {
     lastStructuralSignature,
     selectedBotId,
     selectedItem,
+    selectedDoneItem?.key ?? null,
+    itemsTab,
+    doneHistoryWindow,
+    doneHistoryOutcome,
+    doneHistoryItems.map((item) => [
+      item.key,
+      item.status,
+      item.closedAtMs ?? item.updatedAtMs
+    ]),
+    doneHistoryLoading,
+    doneHistoryError,
+    doneHistoryTruncated,
+    doneHistoryLoadedWindow,
+    prCiFilter,
+    snap.alertsState?.failureOptIn ?? false,
+    snap.alertsState?.staleOptIn ?? false,
+    snap.alertsState?.snoozedUntilMs ?? null,
     engineFilter,
     quickFilter,
     botStateFilter,
@@ -1824,7 +2003,7 @@ function render(): void {
     }
   }
   bindBotsGridHover()
-  if (selectedItem !== null) renderDrawer()
+  if (selectedItem !== null || selectedDoneItem !== null) renderDrawer()
 }
 
 type InspectorIconName =
@@ -2156,18 +2335,27 @@ function dispatchNodeFor(item: TaskFlowItem, dispatchId: string): ItemTimelineNo
 }
 
 function renderDrawer(): void {
-  if (!snapshot || selectedItem === null) {
+  if (!snapshot || (selectedItem === null && selectedDoneItem === null)) {
     drawer.hidden = true
     backdrop.hidden = true
     return
   }
-  const item = snapshot.items.find(
-    (candidate) => itemOpenKey(candidate, snapshot) === selectedItem
-  )
+  const activeItem =
+    selectedItem === null
+      ? undefined
+      : snapshot.items.find(
+          (candidate) => itemOpenKey(candidate, snapshot) === selectedItem
+        )
+  const doneItem = activeItem ? null : selectedDoneItem
+  const item = doneItem
+    ? doneHistoryItemToDrawerItem(doneItem, snapshot.bots)
+    : activeItem
   if (!item) {
     closeDrawer()
     return
   }
+  const str = panelStrings(snapshot)
+  const doneCloseNote = doneItem ? (doneItem.closeNote ?? '').trim() : ''
   const bot = snapshot.bots.find((candidate) => candidate.id === item.ownerBotId)
   const sessionWorker = (bot?.activeWorkers ?? []).find((worker) => worker.kind === 'session')
   const sessionChat = sessionWorker?.chatId
@@ -2215,7 +2403,7 @@ function renderDrawer(): void {
     : ''
   const chatButton =
     item.chatId && !itemChatIsHome ? botOpenButton('Abrir Chat ↗', item.chatId) : ''
-  const homeButton = bot ? botOpenButton('Home ↗', sessionChat) : ''
+  const homeButton = bot || doneItem ? botOpenButton('Home ↗', sessionChat) : ''
   const topActions = `${workspaceTopButton}${chatButton}${homeButton}`
   const dispatches = item.linkedDispatches.length
     ? `<span class="chip-list">${item.linkedDispatches
@@ -2233,8 +2421,22 @@ function renderDrawer(): void {
   const checksNote = item.linkedPrChecks
     ? ` <span class="prop-note" title="${esc(item.linkedPrChecks)}">checks: ${esc(translatePrChecks(item.linkedPrChecks))}</span>`
     : ''
+  const checksUrl = prChecksUrlFor(item.linkedPrUrl)
+  const prCiContext = buildPrCiContext(snapshot.bots, snapshot.items)
+  const prCiState = classifyItemPrCi(item, prCiContext)
+  const prCiNote =
+    prCiState === 'failing'
+      ? str.prCiFailing
+      : prCiState === 'ready'
+        ? str.prCiReady
+        : prCiState === 'pending'
+          ? str.prCiPending
+          : ''
+  const checksLink = checksUrl
+    ? `<a class="mini-btn pr-checks-link" data-open-external="${esc(checksUrl)}" title="${esc(prCiNote ? `${str.openChecks} · ${prCiNote}` : str.openChecks)}">${esc(str.openChecks)}</a>`
+    : ''
   const prValue = item.linkedPrUrl
-    ? `<a class="pr-pill ${prStateTone(item.linkedPrState)}" data-open-external="${esc(item.linkedPrUrl)}" title="${esc(item.linkedPrUrl)}">${esc(prLabel || 'PR')} ↗</a>${checksNote}`
+    ? `<a class="pr-pill ${prStateTone(item.linkedPrState)}" data-open-external="${esc(item.linkedPrUrl)}" title="${esc(item.linkedPrUrl)}">${esc(prLabel || 'PR')} ↗</a>${checksNote}${checksLink}`
     : prLabel
       ? `<span class="pr-pill ${prStateTone(item.linkedPrState)}" title="${esc(prLabel)}">${esc(prLabel)}</span>${checksNote}`
       : '<span class="muted">—</span>'
@@ -2299,23 +2501,36 @@ function renderDrawer(): void {
           : ''
       }
       ${
-        item.waitText && !waitRedundant
+        doneItem && doneCloseNote
+          ? `<div class="block done-close-note" title="${esc(doneCloseNote)}"><span class="k">${esc(str.closeNoteLabel)}</span><span>${esc(doneCloseNote)}</span></div>`
+          : ''
+      }
+      ${
+        !doneItem && item.waitText && !waitRedundant
           ? `<div class="block" title="${esc(fullWaitText)}"><span class="k">Motivo da espera</span><span>${esc(formatUtcTimesToBrasilia(item.waitText, item.updatedAtMs))}</span></div>`
           : ''
       }
-      <div class="block next-block" title="${esc(fullNextStepText)}"><span class="k">Próximo passo</span>${renderNextStepFlow(nextStepText)}</div>
+      ${
+        doneItem
+          ? ''
+          : `<div class="block next-block" title="${esc(fullNextStepText)}"><span class="k">Próximo passo</span>${renderNextStepFlow(nextStepText)}</div>`
+      }
       ${
         doneMeansText
           ? `<div class="block done-block" title="${esc(doneMeansText)}"><span class="k">Pronto quando</span>${renderDoneMeans(doneMeansText, item.status)}</div>`
           : ''
       }
-      ${descriptionBlock(item.fullDescription ?? item.description, descriptionHeading(item), descriptionOriginBadge(item), descriptionExpanded)}
+      ${
+        doneItem
+          ? ''
+          : descriptionBlock(item.fullDescription ?? item.description, descriptionHeading(item), descriptionOriginBadge(item), descriptionExpanded)
+      }
       ${
         item.snoozedUntilMs
           ? `<div class="block"><span class="k">Soneca até</span><span>${esc(formatBrasiliaDateTime(item.snoozedUntilMs))}</span></div>`
           : ''
       }
-      ${drawerExecutions(item, bot)}
+      ${doneItem ? '' : `${drawerExecutions(item, bot)}`}
       ${drawerFooter(item)}
     </div>`
   drawer.hidden = false
@@ -2324,6 +2539,7 @@ function renderDrawer(): void {
 
 function closeDrawer(): void {
   selectedItem = null
+  selectedDoneItem = null
   descriptionExpanded = false
   drawer.hidden = true
   backdrop.hidden = true
@@ -2551,6 +2767,59 @@ async function focusTerminal(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     showToast(str.terminalFocusFailed(message))
+  }
+}
+
+async function loadDoneHistory(force = false): Promise<void> {
+  if (!snapshot) return
+  const requestedWindow = doneHistoryWindow
+  if (!force && doneHistoryLoadedWindow === requestedWindow && !doneHistoryError) {
+    render()
+    return
+  }
+  doneHistorySeq += 1
+  const seq = doneHistorySeq
+  doneHistoryLoading = true
+  doneHistoryError = null
+  if (doneHistoryLoadedWindow !== requestedWindow) {
+    doneHistoryItems = []
+    doneHistoryTruncated = false
+  }
+  render()
+  try {
+    const result = await orca.plugin.request('action:items-history', {
+      window: requestedWindow,
+      force
+    })
+    if (seq !== doneHistorySeq) return
+    doneHistoryLoading = false
+    if (!result || result.ok === false) {
+      doneHistoryError = result?.error ?? 'erro ao carregar finalizados'
+      render()
+      return
+    }
+    doneHistoryItems = Array.isArray(result.items) ? result.items : []
+    doneHistoryTruncated = result.truncated === true
+    doneHistoryLoadedWindow = requestedWindow
+    render()
+  } catch (error) {
+    if (seq !== doneHistorySeq) return
+    doneHistoryLoading = false
+    doneHistoryError = error instanceof Error ? error.message : String(error)
+    render()
+  }
+}
+
+async function snoozeAlerts(minutes: number): Promise<void> {
+  try {
+    const result = await orca.plugin.request('action:alerts-snooze', { minutes })
+    if (snapshot?.alertsState) {
+      snapshot.alertsState.snoozedUntilMs = result?.snoozedUntilMs ?? null
+    }
+    render()
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    showToast(`Falha ao atualizar alertas: ${message}`)
   }
 }
 
@@ -2893,7 +3162,7 @@ document.addEventListener('keydown', (event) => {
   if (sysPopoverOpen) {
     closeSysPopover()
   }
-  if (selectedItem !== null) closeDrawer()
+  if (selectedItem !== null || selectedDoneItem !== null) closeDrawer()
 })
 
 document.addEventListener('click', (event) => {
@@ -2928,7 +3197,7 @@ root.addEventListener('change', (event) => {
 root.addEventListener('click', (event) => {
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-clear-search]'
+    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-clear-search],[data-items-tab],[data-history-window],[data-history-outcome],[data-refresh-history],[data-pr-ci-filter],[data-alerts-snooze]'
   )
   if (!target) return
   if (target.dataset.peekTerminal !== undefined) {
@@ -2972,6 +3241,43 @@ root.addEventListener('click', (event) => {
     searchQuery = ''
     repoFilter = 'all'
     render()
+    return
+  }
+  if (target.dataset.itemsTab) {
+    const nextTab = target.dataset.itemsTab === 'completed' ? 'completed' : 'active'
+    itemsTab = nextTab
+    if (nextTab === 'completed' && doneHistoryLoadedWindow !== doneHistoryWindow) {
+      void loadDoneHistory(false)
+    } else {
+      render()
+    }
+    return
+  }
+  if (target.dataset.historyWindow) {
+    const nextWindow = target.dataset.historyWindow as DoneHistoryWindow
+    if (nextWindow !== doneHistoryWindow) {
+      doneHistoryWindow = nextWindow
+      void loadDoneHistory(false)
+    }
+    return
+  }
+  if (target.dataset.historyOutcome) {
+    doneHistoryOutcome = target.dataset.historyOutcome as DoneHistoryOutcome
+    render()
+    return
+  }
+  if (target.dataset.refreshHistory) {
+    void loadDoneHistory(true)
+    return
+  }
+  if (target.dataset.prCiFilter) {
+    const nextPrCi = target.dataset.prCiFilter as PrCiFilter
+    prCiFilter = prCiFilter === nextPrCi ? 'all' : nextPrCi
+    render()
+    return
+  }
+  if (target.dataset.alertsSnooze !== undefined) {
+    void snoozeAlerts(Number(target.dataset.alertsSnooze) || 0)
     return
   }
   if (target.dataset.activatePaired) {
@@ -3037,6 +3343,7 @@ root.addEventListener('click', (event) => {
     botStateFilter = 'all'
     quickFilter = 'all'
     engineFilter = 'all'
+    prCiFilter = 'all'
     selectedBotId = null
     searchQuery = ''
     repoFilter = 'all'
@@ -3067,6 +3374,7 @@ root.addEventListener('click', (event) => {
       engineFilter = 'all'
       quickFilter = 'all'
       botStateFilter = 'all'
+      prCiFilter = 'all'
       selectedBotId = null
       searchQuery = ''
       repoFilter = 'all'
@@ -3082,8 +3390,18 @@ root.addEventListener('click', (event) => {
     const botId = target.dataset.selectBot
     selectedBotId = selectedBotId === botId ? null : botId
     render()
+  } else if (target.dataset.openDoneItem) {
+    const doneKey = target.dataset.openDoneItem
+    const doneItem = doneHistoryItems.find((entry) => entry.key === doneKey)
+    if (doneItem) {
+      selectedItem = null
+      selectedDoneItem = doneItem
+      descriptionExpanded = false
+      renderDrawer()
+    }
   } else if (target.dataset.openItem) {
     selectedItem = target.dataset.openItem
+    selectedDoneItem = null
     descriptionExpanded = false
     renderDrawer()
   } else if (target.dataset.openExternal) {

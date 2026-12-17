@@ -17,7 +17,25 @@ import {
   memorySeverityClass,
   titlesEquivalentForUi
 } from './data/view-helpers'
-import type { BotNode, TelemetrySnapshot, WorkerExecution } from './types'
+import {
+  doneHistoryItemToDrawerItem,
+  filterDoneHistoryItems
+} from './data/done-history'
+import {
+  buildPrCiContext,
+  classifyItemPrCi,
+  countPrCiFilters,
+  matchesPrCiFilter,
+  prChecksUrlFor
+} from './data/pr-ci-filters'
+import type {
+  BotNode,
+  DoneHistoryItem,
+  PrCiFilter,
+  TaskFlowItem,
+  TelemetrySnapshot,
+  WorkerExecution
+} from './types'
 
 const frame = readFileSync(resolve(import.meta.dirname, 'panel-frame.ts'), 'utf8')
 const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
@@ -2307,4 +2325,311 @@ test('P2: Peek fecha em voo sem reabrir e requisição concorrente antiga não s
   } finally {
     dom.dispose()
   }
+})
+
+test('Fase 3 B4B: aba Ativos (N)/Finalizados carrega histórico sob demanda com janela, desfecho, atualizar e sequência', () => {
+  assert.ok(frame.includes("let itemsTab: 'active' | 'completed' = 'active'"))
+  assert.ok(frame.includes("let doneHistoryWindow: DoneHistoryWindow = '7d'"))
+  assert.ok(frame.includes("let doneHistoryOutcome: DoneHistoryOutcome = 'all'"))
+  assert.ok(frame.includes('let doneHistorySeq = 0'))
+  assert.ok(frame.includes('let selectedDoneItem: DoneHistoryItem | null = null'))
+  assert.ok(frame.includes('data-items-tab="active"'))
+  assert.ok(frame.includes('data-items-tab="completed"'))
+  assert.ok(frame.includes('${esc(str.tabActive)} (${filtered.length})'))
+  assert.ok(frame.includes('${esc(str.tabCompleted)}'))
+  for (const attr of [
+    'data-history-window="24h"',
+    'data-history-window="7d"',
+    'data-history-window="30d"',
+    'data-history-window="all"',
+    'data-history-outcome="all"',
+    'data-history-outcome="done"',
+    'data-history-outcome="cancelled"',
+    'data-refresh-history="1"',
+    'data-open-done-item="${esc(item.key)}"'
+  ]) {
+    assert.ok(frame.includes(attr), `markup deveria conter ${attr}`)
+  }
+  const tabBlock = frame.slice(frame.indexOf('function pipeline('), frame.indexOf('function relativeAgo'))
+  assert.ok(tabBlock.includes('itemsTab === \'active\''))
+  assert.ok(tabBlock.indexOf('data-items-tab="active"') < tabBlock.indexOf('data-items-tab="completed"'))
+
+  const loadBlock = frame.slice(
+    frame.indexOf('async function loadDoneHistory'),
+    frame.indexOf('async function snoozeAlerts')
+  )
+  assert.ok(loadBlock.includes("orca.plugin.request('action:items-history', {"))
+  assert.ok(loadBlock.includes('window: requestedWindow,'))
+  assert.ok(loadBlock.includes('force'))
+  assert.ok(loadBlock.includes('const seq = doneHistorySeq'))
+  assert.ok(loadBlock.includes('doneHistoryLoading = true'))
+  assert.ok(loadBlock.includes('doneHistoryLoading = false'))
+  assert.ok(loadBlock.includes('doneHistoryError = null'))
+  assert.ok(loadBlock.includes('doneHistoryLoadedWindow = requestedWindow'))
+  assert.ok((loadBlock.match(/if \(seq !== doneHistorySeq\) return/g) ?? []).length >= 2)
+  assert.ok(loadBlock.includes('doneHistoryItems = Array.isArray(result.items) ? result.items : []'))
+  assert.ok(loadBlock.includes('doneHistoryTruncated = result.truncated === true'))
+
+  const panelBlock = frame.slice(
+    frame.indexOf('function doneHistoryPanelHtml'),
+    frame.indexOf('function pipeline(')
+  )
+  assert.ok(panelBlock.includes('filterDoneHistoryItems(doneHistoryItems, {'))
+  for (const piece of [
+    'window: doneHistoryWindow',
+    'outcome: doneHistoryOutcome',
+    'query: searchQuery',
+    'repoFilter',
+    'botId: selectedBotId',
+    'now: Date.now()'
+  ]) {
+    assert.ok(panelBlock.includes(piece), `filtro local deveria incluir ${piece}`)
+  }
+  assert.ok(panelBlock.includes('str.historyLoading'))
+  assert.ok(panelBlock.includes('str.historyError(doneHistoryError)'))
+  assert.ok(panelBlock.includes('str.historyEmpty'))
+  assert.ok(panelBlock.includes('str.historyTruncated'))
+  assert.ok(frame.includes('str.statusDone'))
+  assert.ok(frame.includes('str.statusCancelled'))
+
+  const clickBlock = frame.slice(
+    frame.indexOf("root.addEventListener('click'"),
+    frame.indexOf('function emptyMemorySide')
+  )
+  assert.ok(clickBlock.includes('target.dataset.itemsTab'))
+  assert.ok(clickBlock.includes('void loadDoneHistory(false)'))
+  assert.ok(clickBlock.includes('void loadDoneHistory(true)'))
+  assert.ok(clickBlock.includes('doneHistoryOutcome = target.dataset.historyOutcome as DoneHistoryOutcome'))
+
+  const closeBlock = frame.slice(frame.indexOf('function closeDrawer'), frame.indexOf('let toastEl'))
+  assert.ok(closeBlock.includes('selectedDoneItem = null'))
+  const renderDrawerBlock = frame.slice(
+    frame.indexOf('function renderDrawer'),
+    frame.indexOf('function closeDrawer')
+  )
+  assert.ok(renderDrawerBlock.includes('selectedDoneItem === null'))
+  assert.ok(renderDrawerBlock.includes('doneHistoryItemToDrawerItem(doneItem, snapshot.bots)'))
+  assert.ok(renderDrawerBlock.includes('doneItem && doneCloseNote'))
+  assert.ok(renderDrawerBlock.includes('str.closeNoteLabel'))
+  assert.ok(renderDrawerBlock.includes("botOpenButton('Home ↗', sessionChat)"))
+  assert.ok(frame.includes('if (selectedItem !== null || selectedDoneItem !== null) renderDrawer()'))
+  assert.equal(frame.includes('Exportar MD'), false)
+  assert.equal(renderDrawerBlock.includes('Exportar MD'), false)
+
+  const closedAt = Date.UTC(2026, 11, 14, 12, 0, 0)
+  const doneItem: DoneHistoryItem = {
+    key: 'bot#7',
+    number: 7,
+    title: 'Entrega concluída',
+    status: 'done',
+    ownerBotId: 'bot',
+    ownerBotName: 'Bot',
+    closeNote: 'Validado com sucesso',
+    repoName: 'acme/repo',
+    linkedPrUrl: 'https://github.com/acme/repo/pull/42',
+    linkedPrNumber: 42,
+    linkedPrState: 'merged',
+    createdAtMs: closedAt - 60_000,
+    updatedAtMs: closedAt,
+    closedAtMs: closedAt
+  }
+  const drawerItem = doneHistoryItemToDrawerItem(doneItem, [])
+  assert.equal(drawerItem.waitText, 'Validado com sucesso')
+  assert.equal(drawerItem.fullDescription, 'Validado com sucesso')
+  assert.equal(drawerItem.linkedPrUrl, 'https://github.com/acme/repo/pull/42')
+  assert.equal(
+    filterDoneHistoryItems([doneItem], {
+      window: '24h',
+      outcome: 'done',
+      query: 'Entrega',
+      repoFilter: 'acme/repo',
+      botId: 'bot',
+      now: closedAt + 3_600_000
+    }).length,
+    1
+  )
+  assert.equal(
+    filterDoneHistoryItems([doneItem], {
+      window: '24h',
+      outcome: 'cancelled',
+      now: closedAt + 3_600_000
+    }).length,
+    0
+  )
+})
+
+test('Fase 3 B4B: grupo PR/CI usa pr-ci-filters e drawer só expõe Abrir Checks para PR GitHub válido', () => {
+  assert.ok(frame.includes("let prCiFilter: PrCiFilter = 'all'"))
+  assert.ok(frame.includes('const prCiContext = buildPrCiContext(snap.bots, snap.items)'))
+  assert.ok(frame.includes('const prCiCounts = countPrCiFilters(baseActiveItems, prCiContext)'))
+  assert.ok(frame.includes("prCiFilter !== 'all' ? 1 : 0"))
+  assert.ok(frame.includes('prCiFilter = prCiFilter === nextPrCi ? \'all\' : nextPrCi'))
+  for (const filter of ['failing', 'ready', 'pending', 'no-pr'] as PrCiFilter[]) {
+    assert.ok(frame.includes(`data-pr-ci-filter="${filter}"`), `botão PR/CI ${filter}`)
+  }
+  for (const strKey of ['str.prCiGroup', 'str.prCiFailing', 'str.prCiReady', 'str.prCiPending', 'str.prCiNone']) {
+    assert.ok(frame.includes(strKey), strKey)
+  }
+  assert.ok(frame.includes("prCiFilter === 'failing' ? ' active' : ''"))
+  assert.ok(frame.includes("prCiFilter === 'no-pr' ? ' active' : ''"))
+  const visibleBlock = frame.slice(
+    frame.indexOf('function visibleItems'),
+    frame.indexOf('function botMatchesHostQuickFilter')
+  )
+  assert.ok(visibleBlock.includes('matchesPrCiFilter(item, prCiFilter, prCiContext)'))
+  assert.ok(visibleBlock.includes("if (prCiFilter === 'all') return base"))
+  const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
+  assert.ok(topBlock.includes('tac-group-prci'))
+  assert.ok(topBlock.includes("prCiCounts.failing"))
+  assert.ok(topBlock.includes("prCiCounts['no-pr']"))
+
+  const drawerBlock = frame.slice(
+    frame.indexOf('function renderDrawer'),
+    frame.indexOf('function closeDrawer')
+  )
+  assert.ok(drawerBlock.includes('const checksUrl = prChecksUrlFor(item.linkedPrUrl)'))
+  assert.ok(drawerBlock.includes('const checksLink = checksUrl'))
+  assert.ok(drawerBlock.includes('data-open-external="${esc(checksUrl)}"'))
+  assert.ok(drawerBlock.includes('str.openChecks'))
+  assert.ok(drawerBlock.includes("${checksNote}${checksLink}"))
+  assert.ok(drawerBlock.includes('const prCiState = classifyItemPrCi(item, prCiContext)'))
+
+  assert.equal(
+    prChecksUrlFor('https://github.com/acme/repo/pull/42'),
+    'https://github.com/acme/repo/pull/42/checks'
+  )
+  assert.equal(prChecksUrlFor('https://github.com/acme/repo/issues/42'), null)
+  assert.equal(prChecksUrlFor('https://gitlab.com/acme/repo/pull/42'), null)
+  assert.equal(prChecksUrlFor('javascript:alert(1)'), null)
+  assert.equal(prChecksUrlFor(null), null)
+
+  const base: TaskFlowItem = {
+    number: 1,
+    title: 'Falha CI',
+    ownerBotId: 'bot',
+    ownerBotName: 'Bot',
+    currentStage: 'pr',
+    nextStepLabel: 'Corrigir CI',
+    status: 'waiting',
+    progressPct: 50,
+    linkedDispatches: [],
+    linkedPrUrl: 'https://github.com/acme/repo/pull/1',
+    linkedPrNumber: 1,
+    linkedPrState: 'open',
+    linkedPrChecks: 'failure',
+    updatedAtMs: Date.UTC(2026, 11, 14, 12, 0, 0)
+  }
+  const readyItem: TaskFlowItem = {
+    ...base,
+    number: 2,
+    title: 'Pronto',
+    linkedPrUrl: 'https://github.com/acme/repo/pull/2',
+    linkedPrNumber: 2,
+    linkedPrChecks: 'success'
+  }
+  const pendingItem: TaskFlowItem = {
+    ...base,
+    number: 3,
+    title: 'Rodando CI',
+    linkedPrUrl: 'https://github.com/acme/repo/pull/3',
+    linkedPrNumber: 3,
+    linkedPrChecks: 'pending'
+  }
+  const noPrItem: TaskFlowItem = {
+    number: 4,
+    title: 'Sem PR',
+    ownerBotId: 'bot',
+    ownerBotName: 'Bot',
+    currentStage: 'author',
+    nextStepLabel: 'Abrir PR',
+    status: 'in-progress',
+    progressPct: 30,
+    linkedDispatches: [],
+    updatedAtMs: Date.UTC(2026, 11, 14, 12, 0, 0)
+  }
+  const items = [base, readyItem, pendingItem, noPrItem]
+  const context = buildPrCiContext([], items)
+  assert.equal(classifyItemPrCi(base, context), 'failing')
+  assert.equal(classifyItemPrCi(readyItem, context), 'ready')
+  assert.equal(classifyItemPrCi(pendingItem, context), 'pending')
+  assert.equal(classifyItemPrCi(noPrItem, context), 'no-pr')
+  assert.deepEqual(countPrCiFilters(items, context), {
+    all: 4,
+    failing: 1,
+    ready: 1,
+    pending: 1,
+    'no-pr': 1
+  })
+  for (const filter of ['failing', 'ready', 'pending', 'no-pr'] as PrCiFilter[]) {
+    const matched = items.filter((item) => matchesPrCiFilter(item, filter, context))
+    assert.equal(matched.length, 1, `filtro ${filter}`)
+  }
+  assert.equal(items.filter((item) => matchesPrCiFilter(item, 'all', context)).length, 4)
+})
+
+test('Fase 3 B4B: Silenciar 30m/Reativar alertas só aparece com opt-in ativo e chama action:alerts-snooze', () => {
+  assert.ok(frame.includes('const alertsState = snap.alertsState'))
+  assert.ok(
+    frame.includes("if (!alertsState || (!alertsState.failureOptIn && !alertsState.staleOptIn)) return ''")
+  )
+  assert.ok(frame.includes('alertsState.snoozedUntilMs != null && alertsState.snoozedUntilMs > Date.now()'))
+  assert.ok(frame.includes('data-alerts-snooze="30"'))
+  assert.ok(frame.includes('data-alerts-snooze="0"'))
+  assert.ok(frame.includes('str.alertsSnooze30m'))
+  assert.ok(frame.includes('str.alertsResume'))
+  const snoozeBlock = frame.slice(
+    frame.indexOf('async function snoozeAlerts'),
+    frame.indexOf('function closeTerminalPeek')
+  )
+  assert.ok(snoozeBlock.includes("orca.plugin.request('action:alerts-snooze', { minutes })"))
+  assert.ok(snoozeBlock.includes('snapshot.alertsState.snoozedUntilMs = result?.snoozedUntilMs ?? null'))
+  assert.ok(snoozeBlock.includes('render()'))
+  const clickBlock = frame.slice(
+    frame.indexOf("root.addEventListener('click'"),
+    frame.indexOf('function emptyMemorySide')
+  )
+  assert.ok(clickBlock.includes('target.dataset.alertsSnooze !== undefined'))
+  assert.ok(clickBlock.includes('void snoozeAlerts('))
+  const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
+  const actionsStart = topBlock.indexOf('<div class="tac-actions">')
+  const actionsEnd = topBlock.indexOf('</div>', actionsStart)
+  const actionsBlock = topBlock.slice(actionsStart, actionsEnd)
+  assert.equal(actionsBlock.includes('alerts-snooze'), false)
+  assert.equal(actionsBlock.includes('data-alerts-snooze'), false)
+  assert.ok(topBlock.includes('${alertsSnoozeControlHtml(snap, str)}'))
+})
+
+test('Fase 3 B4B regressão: zero alertas de modelo, zero Exportar MD e drawer de finalizado sem exportação', () => {
+  assert.equal(frame.includes('model-nonstandard'), false)
+  assert.equal(frame.includes('model-unspecified'), false)
+  assert.equal(frame.includes('botHasModelAttention'), false)
+  assert.equal(frame.includes('engineModelStatusClass'), false)
+  assert.equal(frame.includes("status === 'nonstandard'"), false)
+  assert.equal(frame.includes('is-warn'), false)
+  const displayBlock = frame.slice(
+    frame.indexOf('function workerModelDisplay'),
+    frame.indexOf('function workerModelHtml')
+  )
+  assert.equal(displayBlock.includes('⚠'), false)
+  assert.equal(displayBlock.includes('is-warn'), false)
+  assert.ok(displayBlock.includes("className: 'is-default'"))
+  assert.equal(css.includes('model-nonstandard'), false)
+  assert.equal(css.includes('.thread-model.is-warn'), false)
+  assert.equal(frame.includes('Exportar MD'), false)
+  assert.equal(frame.includes('data-export-item'), false)
+  assert.equal(frame.includes('buildItemDossierMarkdown'), false)
+  assert.equal(frame.includes('exportItemDossier'), false)
+  const renderDrawerBlock = frame.slice(
+    frame.indexOf('function renderDrawer'),
+    frame.indexOf('function closeDrawer')
+  )
+  assert.equal(renderDrawerBlock.includes('Exportar MD'), false)
+  assert.equal(renderDrawerBlock.includes('exportMd'), false)
+  const historyBlock = frame.slice(
+    frame.indexOf('function doneHistoryPanelHtml'),
+    frame.indexOf('function relativeAgo')
+  )
+  assert.equal(historyBlock.includes('Exportar MD'), false)
+  assert.equal(historyBlock.includes('exportMd'), false)
+  assert.ok(historyBlock.includes('doneHistoryRowHtml'))
 })

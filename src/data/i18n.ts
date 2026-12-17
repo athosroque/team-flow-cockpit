@@ -89,6 +89,40 @@ export interface PanelStrings {
   mailRequestLabel: string
   mailWorkerReturnLabel: string
   mailWorkerReturnTitle: string
+  // Fase 3 — aba de itens e histórico de finalizados
+  tabActive: string
+  tabCompleted: string
+  historyLoading: string
+  historyEmpty: string
+  historyError: (reason: string) => string
+  historyTruncated: string
+  refreshButton: string
+  closeNoteLabel: string
+  statusDone: string
+  statusCancelled: string
+  // Fase 3 — janelas e desfechos do histórico
+  historyWindow24h: string
+  historyWindow7d: string
+  historyWindow30d: string
+  historyWindowAll: string
+  historyOutcomeAll: string
+  historyOutcomeDone: string
+  historyOutcomeCancelled: string
+  // Fase 3 — filtros PR / CI
+  prCiGroup: string
+  prCiFailing: string
+  prCiReady: string
+  prCiPending: string
+  prCiNone: string
+  openChecks: string
+  // Fase 3 — alertas desktop opt-in
+  alertsSnooze30m: string
+  alertsResume: string
+  alertsSnoozed: string
+  notifyWorkerFailureTitle: string
+  notifyWorkerFailureBody: (worker: string) => string
+  notifyStaleWorkerTitle: string
+  notifyStaleWorkerBody: (worker: string) => string
 }
 
 const PT_BR: PanelStrings = {
@@ -160,7 +194,38 @@ const PT_BR: PanelStrings = {
   terminalFocusFailed: (reason) => `Não foi possível focar o terminal: ${reason}`,
   mailRequestLabel: 'Pedido',
   mailWorkerReturnLabel: 'Retorno',
-  mailWorkerReturnTitle: 'Retorno de worker'
+  mailWorkerReturnTitle: 'Retorno de worker',
+  tabActive: 'Ativos',
+  tabCompleted: 'Finalizados',
+  historyLoading: 'Carregando finalizados…',
+  historyEmpty: 'Nenhum item finalizado nesta janela.',
+  historyError: (reason) => `Não foi possível carregar finalizados: ${reason}`,
+  historyTruncated: 'Lista truncada — refine a janela para ver mais itens.',
+  refreshButton: 'Atualizar',
+  closeNoteLabel: 'Nota de fechamento',
+  statusDone: 'Concluído',
+  statusCancelled: 'Cancelado',
+  historyWindow24h: '24h',
+  historyWindow7d: '7d',
+  historyWindow30d: '30d',
+  historyWindowAll: 'Todos',
+  historyOutcomeAll: 'Todos',
+  historyOutcomeDone: 'Concluídos',
+  historyOutcomeCancelled: 'Cancelados',
+  prCiGroup: 'PR / CI',
+  prCiFailing: 'CI falhando',
+  prCiReady: 'Pronto p/ merge',
+  prCiPending: 'CI rodando',
+  prCiNone: 'Sem PR',
+  openChecks: 'Abrir Checks ↗',
+  alertsSnooze30m: 'Silenciar 30m',
+  alertsResume: 'Reativar alertas',
+  alertsSnoozed: 'Alertas silenciados',
+  notifyWorkerFailureTitle: 'Worker falhou ou bloqueou permissão',
+  notifyWorkerFailureBody: (worker) =>
+    `O worker ${worker} entrou em falha real ou bloqueio de permissão.`,
+  notifyStaleWorkerTitle: 'Worker travado sem saída',
+  notifyStaleWorkerBody: (worker) => `O worker ${worker} está sem saída acima do limiar.`
 }
 
 const EN: PanelStrings = {
@@ -232,7 +297,39 @@ const EN: PanelStrings = {
   terminalFocusFailed: (reason) => `Could not focus terminal: ${reason}`,
   mailRequestLabel: 'Request',
   mailWorkerReturnLabel: 'Reply',
-  mailWorkerReturnTitle: 'Worker report'
+  mailWorkerReturnTitle: 'Worker report',
+  tabActive: 'Active',
+  tabCompleted: 'Completed',
+  historyLoading: 'Loading completed items…',
+  historyEmpty: 'No completed items in this window.',
+  historyError: (reason) => `Could not load completed items: ${reason}`,
+  historyTruncated: 'List truncated — narrow the window to see more items.',
+  refreshButton: 'Refresh',
+  closeNoteLabel: 'Close note',
+  statusDone: 'Done',
+  statusCancelled: 'Cancelled',
+  historyWindow24h: '24h',
+  historyWindow7d: '7d',
+  historyWindow30d: '30d',
+  historyWindowAll: 'All',
+  historyOutcomeAll: 'All',
+  historyOutcomeDone: 'Done',
+  historyOutcomeCancelled: 'Cancelled',
+  prCiGroup: 'PR / CI',
+  prCiFailing: 'CI failing',
+  prCiReady: 'Ready to merge',
+  prCiPending: 'CI running',
+  prCiNone: 'No PR',
+  openChecks: 'Open Checks ↗',
+  alertsSnooze30m: 'Snooze 30m',
+  alertsResume: 'Resume alerts',
+  alertsSnoozed: 'Alerts snoozed',
+  notifyWorkerFailureTitle: 'Worker failed or blocked on permission',
+  notifyWorkerFailureBody: (worker) =>
+    `Worker ${worker} entered real failure or a permission block.`,
+  notifyStaleWorkerTitle: 'Worker stalled without output',
+  notifyStaleWorkerBody: (worker) =>
+    `Worker ${worker} has produced no output above the stale threshold.`
 }
 
 export function getPanelStrings(locale: PanelLocale): PanelStrings {
@@ -278,11 +375,27 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Falhou', 'Failed'],
   ['Abrir ↗', 'Open ↗'],
   ['Abrir Worktree ↗', 'Open Worktree ↗'],
+  ['Abrir Checks ↗', 'Open Checks ↗'],
   ['Fechar ✕', 'Close ✕'],
   ['Exportar MD', 'Export MD'],
   ['Pedido', 'Request'],
   ['Retorno', 'Reply'],
   ['Diagnóstico', 'Diagnostics'],
+  ['Ativos', 'Active'],
+  ['Finalizados', 'Completed'],
+  ['Atualizar', 'Refresh'],
+  ['Nota de fechamento', 'Close note'],
+  ['Cancelado', 'Cancelled'],
+  ['Concluídos', 'Done'],
+  ['Cancelados', 'Cancelled'],
+  ['Todos', 'All'],
+  ['CI falhando', 'CI failing'],
+  ['Pronto p/ merge', 'Ready to merge'],
+  ['CI rodando', 'CI running'],
+  ['Sem PR', 'No PR'],
+  ['Silenciar 30m', 'Snooze 30m'],
+  ['Reativar alertas', 'Resume alerts'],
+  ['Alertas silenciados', 'Alerts snoozed'],
   ['Exportar dossiê do item em Markdown', 'Export item dossier as Markdown'],
   ['● Você', '● You'],
   ['● Erro', '● Error'],

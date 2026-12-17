@@ -259,7 +259,9 @@ for (const entryPoint of ENTRY_POINTS) {
       'data/terminal-peek-view.ts',
       'data/cockpit-search.ts',
       'data/diagnostics-export.ts',
-      'data/handoff-view.ts'
+      'data/handoff-view.ts',
+      'data/done-history.ts',
+      'data/pr-ci-filters.ts'
     ]) {
       assert.ok(
         reachedNames.includes(browserSafeModule),
@@ -270,6 +272,48 @@ for (const entryPoint of ENTRY_POINTS) {
       reachedNames.every((name) => forbiddenName(name) === null),
       `nenhum módulo Node-only deveria ser alcançado: ${reachedNames.join(', ')}`
     )
+  })
+}
+
+for (const browserSafeModule of [
+  'data/done-history.ts',
+  'data/pr-ci-filters.ts',
+  'data/worker-alerts.ts'
+]) {
+  test(`${browserSafeModule}: módulo puro é 100% browser-safe (sem node:* nem módulos proibidos)`, () => {
+    const entry = join(SRC_DIR, browserSafeModule)
+    assert.ok(existsSync(entry), `${browserSafeModule} deveria existir em src/`)
+
+    const source = readFileSync(entry, 'utf8')
+    assert.equal(/\bfrom\s+['"]node:/.test(source), false, 'não pode importar node:*')
+    assert.equal(/\bimport\s+['"]node:/.test(source), false, 'não pode importar node:*')
+
+    const { reached, violations, unresolved } = walkFrom(entry)
+    assert.deepEqual(
+      unresolved.map((item) => `${item.specifier} (${relative(SRC_DIR, item.importedBy)})`),
+      [],
+      'todo import relativo deveria resolver para um arquivo real'
+    )
+    assert.equal(
+      violations.length,
+      0,
+      `${browserSafeModule} alcança módulo Node-only em runtime: ${describeViolations(violations)}`
+    )
+    const reachedNames = reached.map((file) =>
+      relative(SRC_DIR, file).split(sep).join('/')
+    )
+    assert.ok(
+      reachedNames.every((name) => forbiddenName(name) === null),
+      `nenhum módulo Node-only deveria ser alcançado: ${reachedNames.join(', ')}`
+    )
+    for (const forbidden of [
+      'data/orca-cli-bridge.ts',
+      'data/graph-builder.ts',
+      'data/bot-fs-reader.ts',
+      'data/terminal-peek.ts'
+    ]) {
+      assert.equal(reachedNames.includes(forbidden), false, `${browserSafeModule} não pode alcançar ${forbidden}`)
+    }
   })
 }
 

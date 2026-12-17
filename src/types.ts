@@ -397,6 +397,51 @@ export interface CockpitThresholds {
   staleOutputSeconds: number
 }
 
+export type DoneHistoryWindow = '24h' | '7d' | '30d' | 'all'
+
+export type DoneHistoryOutcome = 'all' | 'done' | 'cancelled'
+
+export interface DoneHistoryItem {
+  key: string
+  number: number
+  title: string
+  status: 'done' | 'cancelled'
+  ownerBotId: string
+  ownerBotName: string
+  hostKind?: HostKind
+  repoName?: string
+  linkedPrUrl?: string
+  linkedPrNumber?: number
+  linkedPrState?: string
+  linkedPrRef?: string
+  closeNote?: string
+  createdAtMs: number
+  updatedAtMs: number
+  closedAtMs?: number
+  chatId?: string
+}
+
+export interface DoneHistoryResult {
+  ok: boolean
+  items: DoneHistoryItem[]
+  fetchedAtMs: number
+  cached: boolean
+  truncated?: boolean
+  error?: string
+}
+
+export type PrCiFilter = 'all' | 'failing' | 'ready' | 'pending' | 'no-pr'
+
+export interface AlertsSnoozeState {
+  snoozedUntilMs: number | null
+}
+
+export interface TelemetryAlertsState {
+  failureOptIn: boolean
+  staleOptIn: boolean
+  snoozedUntilMs: number | null
+}
+
 export interface TelemetrySnapshot {
   generatedAtMs: number
   /** Sobe a cada snapshot diferente; o painel pode usar para pular repinturas. */
@@ -425,6 +470,8 @@ export interface TelemetrySnapshot {
   language?: PanelLanguageSetting
   /** Servidores pareados conhecidos localmente (preenchido no estado vazio para opt-in). */
   pairedServers?: PairedServerSummary[]
+  /** Estado dos alertas desktop opt-in e do silenciamento temporário. */
+  alertsState?: TelemetryAlertsState
 }
 
 export interface BotFsRecord {

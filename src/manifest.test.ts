@@ -58,7 +58,7 @@ function totalImageBytes(dir: string): number {
 test('manifesto: campos de publicação, licença, autor e publisher conforme v2', () => {
   const manifest = readManifest()
   assert.match(manifest.$schema ?? '', /^https:\/\/raw\.githubusercontent\.com\/stablyai\/orca\//)
-  assert.equal(manifest.version, '1.1.1')
+  assert.equal(manifest.version, '1.2.0')
   assert.equal(manifest.publisher === undefined || manifest.publisher === 'athosroque', true)
   assert.equal(manifest.license, 'MIT')
   assert.equal(manifest.author?.name, 'athosroque')
@@ -127,6 +127,26 @@ test('manifesto: thresholds opcionais preservam defaults atuais sem novas capabi
   assert.equal(staleOutput?.default, 180)
   assert.equal(staleOutput?.minimum, 30)
   assert.equal(staleOutput?.maximum, 1800)
+})
+
+test('Fase 3: settings opt-in de notificação desligados por padrão preservam versão e capabilities', () => {
+  const manifest = readManifest()
+  assert.equal(manifest.version, '1.2.0')
+  const kinds = (manifest.capabilities ?? []).map((entry) => entry.kind)
+  assert.deepEqual(kinds, [
+    'workspace:read',
+    'agent:read',
+    'notifications:show',
+    'settings:own',
+    'workspace:write'
+  ])
+  const notifyFailure = findSetting(manifest, 'notifyOnWorkerFailure')
+  assert.equal(notifyFailure?.type, 'boolean')
+  assert.equal(notifyFailure?.default, false)
+  const notifyStale = findSetting(manifest, 'notifyOnStaleWorker')
+  assert.equal(notifyStale?.type, 'boolean')
+  assert.equal(notifyStale?.default, false)
+  assert.equal(manifest.contributes?.settings?.length, 15)
 })
 
 test('licença MIT, ícone 256x256, cover 1600x1000 e screenshots dark/light dentro dos limites v2', () => {
