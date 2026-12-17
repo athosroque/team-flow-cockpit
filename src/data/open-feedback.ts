@@ -24,6 +24,11 @@ export function openSuccessFeedback(): null {
   return null
 }
 
+/** Orientação curta após abrir a worktree de uma execução já encerrada. */
+export function workspaceEndedExecutionNotice(dispatchId: string): string {
+  return `Worktree aberta no Orca. Execução ${dispatchId} encerrada — histórico: orca orchestration worker-show --dispatch ${dispatchId}`
+}
+
 /** Resultado `ok: false` do worker: mensagem clara e comando de fallback quando houver. */
 export function openFailureFeedback(
   kind: OpenActionKind,

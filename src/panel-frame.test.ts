@@ -269,6 +269,22 @@ test('falha na abertura exibe toast claro com mensagem e fallback', () => {
   assert.ok(frame.includes('data-dismiss-toast="1">Fechar'))
 })
 
+test('abertura de worktree de execução encerrada exibe orientação curta com worker-show', () => {
+  const openWsStart = frame.indexOf('async function runOpenWorkspace')
+  const openWsEnd = frame.indexOf('/** Fallback síncrono de cópia')
+  const openWsBlock = frame.slice(openWsStart, openWsEnd)
+  assert.ok(openWsBlock.includes('workspaceEndedExecutionNotice(dispatchId)'))
+  assert.ok(openWsBlock.includes("target.dataset.openExecState === 'ended'"))
+  assert.ok(openWsBlock.includes('target.dataset.openDispatch'))
+  assert.ok(frame.includes('workspaceEndedExecutionNotice'))
+  assert.ok(frame.includes('data-open-exec-state'))
+  const feedbackSource = readFileSync(
+    resolve(import.meta.dirname, 'data/open-feedback.ts'),
+    'utf8'
+  )
+  assert.ok(feedbackSource.includes('Worktree aberta no Orca. Execução ${dispatchId} encerrada'))
+})
+
 test('hostDisplayOfBot preserva SSH no bot quando bot.hostKind é ssh mesmo com activeWorkers[0] Local', () => {
   const localWorker: WorkerExecution = {
     dispatchId: 'ctx_nb',
@@ -510,14 +526,16 @@ test('Bloco A: pedido extraído de agent.prompt/chat.lastAsked no graph-builder 
   assert.ok(workerSource.includes('const EVENT_COALESCE_MS = 4_000'))
 })
 
-test('Bloco B: Drawer sem botão duplicado, Abrir Workspace no topo e Abrir Chat só para chat secundário', () => {
+test('Bloco B: Drawer sem botão duplicado, Abrir Worktree no topo e Abrir Chat só para chat secundário', () => {
   const drawerStart = frame.indexOf('function renderDrawer')
   const drawerEnd = frame.indexOf('function closeDrawer')
   const drawerBlock = frame.slice(drawerStart, drawerEnd)
   assert.ok(drawerBlock.includes('const itemChatIsHome'))
   assert.ok(drawerBlock.includes("botOpenButton('Home ↗', sessionChat)"))
   assert.ok(drawerBlock.includes("botOpenButton('Abrir Chat ↗', item.chatId)"))
-  assert.ok(drawerBlock.includes('>Abrir Workspace ↗</button>'))
+  assert.ok(drawerBlock.includes('>Abrir Worktree ↗</button>'))
+  assert.ok(drawerBlock.includes('Abrir worktree vinculada no Orca'))
+  assert.ok(drawerBlock.includes('para o chat do bot use Home ↗'))
   assert.equal(drawerBlock.includes('Abrir Chat do Item ↗'), false)
   assert.equal(drawerBlock.includes('Abrir Home ↗'), false)
 })
@@ -607,11 +625,18 @@ test('Drawer Opção A: lista compacta Execuções (N), destaque de falha e micr
   assert.ok(execBlock.includes("exec-row${failed ? ' is-failed' : ''}"))
   assert.ok(execBlock.includes('⚠ ${esc(failSummary'))
   assert.ok(execBlock.includes('reasonRaw'))
-  assert.ok(execBlock.includes('Abrir ↗'))
+  assert.ok(execBlock.includes('>Worktree ↗</button>'))
+  assert.equal(execBlock.includes('>Abrir ↗</button>'), false)
+  assert.ok(execBlock.includes('class="mini-btn exec-open drawer-open-btn"'))
   assert.ok(execBlock.includes('data-open-workspace="${esc(workspaceId)}"'))
   for (const attr of ['data-workspace-branch', 'data-workspace-identity', 'data-workspace-host']) {
     assert.ok(execBlock.includes(attr))
   }
+  assert.ok(execBlock.includes('data-open-dispatch="${esc(id)}"'))
+  assert.ok(execBlock.includes('data-open-exec-state="${executionActive ? \'active\' : \'ended\'}"'))
+  assert.ok(execBlock.includes('Abrir worktree da execução no Orca — execução ativa'))
+  assert.ok(execBlock.includes('Execução encerrada — abre a worktree/terminal no Orca (não o chat)'))
+  assert.ok(execBlock.includes('histórico: orca orchestration worker-show --dispatch ${id}'))
   assert.ok(execBlock.includes('data-relative-at="${timestampMs}"'))
   assert.ok(execBlock.includes('timelineAgentIcon'))
   assert.ok(execBlock.includes('formatBrasiliaDateTime(timestampMs)'))
