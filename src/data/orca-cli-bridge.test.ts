@@ -12,8 +12,10 @@ import {
   electronCliCandidates,
   environmentArgs,
   extractStdoutFailureDetail,
+  ITEM_HISTORY_TTL_MS,
   mapWithConcurrency,
   MAX_BRIDGE_STATE_ENTRIES,
+  MAX_ITEM_HISTORY_PAGES,
   parseCliJson,
   pruneStateMap,
   resolveOrcaCommand,
@@ -2296,4 +2298,226 @@ test('logTimes é podado acima do teto e volta a logar a falha antiga sem espera
   assert.match(logs[logs.length - 1] ?? '', /Bot 0/)
   await bridge.botItems(`Bot ${total - 1}`, true).catch(() => undefined)
   assert.equal(logs.length, total + 1, 'chave recente continua throttada no mesmo instante')
+})
+
+// --- Bloco B1: coleta sob demanda do histórico de finalizados (`botItemsAll`) ----------------
+
+test('botItemsAll pagina com --cursor, combina páginas e deduplica por number', async () => {
+  const calls: string[][] = []
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    calls.push(args)
+    const cursorIndex = args.indexOf('--cursor')
+    const cursor = cursorIndex >= 0 ? args[cursorIndex + 1] : null
+    if (!cursor) {
+      cb(
+        null,
+        JSON.stringify({
+          ok: true,
+          result: {
+            items: [
+              { number: 1, title: 'Primeiro', status: 'done' },
+              { number: 2, title: 'Segundo', status: 'done' }
+            ],
+            nextCursor: 'page-2'
+          }
+        }),
+        ''
+      )
+      return
+    }
+    cb(
+      null,
+      JSON.stringify({
+        ok: true,
+        result: {
+          items: [
+            { number: 2, title: 'Segundo repetido', status: 'done' },
+            { number: 3, title: 'Terceiro', status: 'cancelled' }
+          ],
+          next_cursor: null
+        }
+      }),
+      ''
+    )
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: '',
+    includeLocalBots: true
+  })
+  const result = await bridge.botItemsAll('Dev Bot')
+  assert.equal(result.cached, false)
+  assert.equal(result.truncated, false)
+  assert.deepEqual(
+    result.items.map((item) => item.number),
+    [1, 2, 3]
+  )
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[0], ['bot', 'item', 'list', '--all', '--bot', 'Dev Bot', '--json'])
+  assert.deepEqual(calls[1], [
+    'bot',
+    'item',
+    'list',
+    '--all',
+    '--bot',
+    'Dev Bot',
+    '--cursor',
+    'page-2',
+    '--json'
+  ])
+})
+
+test('botItemsAll marca truncated ao atingir MAX_ITEM_HISTORY_PAGES com nextCursor pendente', async () => {
+  const calls: string[][] = []
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    calls.push(args)
+    const cursorIndex = args.indexOf('--cursor')
+    const page =
+      cursorIndex >= 0 ? Number(String(args[cursorIndex + 1]).replace('page-', '')) : 1
+    cb(
+      null,
+      JSON.stringify({
+        ok: true,
+        result: {
+          items: [{ number: page, title: `Página ${page}`, status: 'done' }],
+          nextCursor: `page-${page + 1}`
+        }
+      }),
+      ''
+    )
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: '',
+    includeLocalBots: true
+  })
+  const result = await bridge.botItemsAll('Dev Bot')
+  assert.equal(MAX_ITEM_HISTORY_PAGES, 5)
+  assert.equal(result.truncated, true)
+  assert.equal(result.cached, false)
+  assert.equal(calls.length, MAX_ITEM_HISTORY_PAGES)
+  assert.deepEqual(
+    result.items.map((item) => item.number),
+    [1, 2, 3, 4, 5]
+  )
+})
+
+test('botItemsAll cacheia 5 min em chave items-all isolada de items: e force fura o cache', async () => {
+  const calls: string[][] = []
+  const clock = { now: 1_000_000 }
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    calls.push(args)
+    if (args.includes('--all')) {
+      cb(
+        null,
+        JSON.stringify({
+          ok: true,
+          result: {
+            items: [{ number: 7, title: 'Finalizado', status: 'done' }],
+            nextCursor: null
+          }
+        }),
+        ''
+      )
+      return
+    }
+    cb(
+      null,
+      JSON.stringify({
+        ok: true,
+        result: {
+          items: [{ number: 99, title: 'Ativo', status: 'in-progress' }],
+          nextCursor: null
+        }
+      }),
+      ''
+    )
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: '',
+    includeLocalBots: true,
+    now: () => clock.now
+  })
+  assert.equal(ITEM_HISTORY_TTL_MS, 300_000)
+
+  const first = await bridge.botItemsAll('Dev Bot')
+  assert.equal(first.cached, false)
+  assert.deepEqual(
+    first.items.map((item) => item.number),
+    [7]
+  )
+  assert.equal(calls.length, 1)
+
+  const active = await bridge.botItems('Dev Bot')
+  assert.deepEqual(
+    active.map((item) => item.number),
+    [99],
+    'botItems não herda os itens do histórico'
+  )
+  assert.equal(calls.length, 2)
+  await bridge.botItems('Dev Bot', true)
+  assert.equal(calls.length, 3)
+
+  clock.now += ITEM_HISTORY_TTL_MS - 1
+  const cached = await bridge.botItemsAll('Dev Bot')
+  assert.equal(cached.cached, true)
+  assert.equal(cached.truncated, false)
+  assert.deepEqual(
+    cached.items.map((item) => item.number),
+    [7]
+  )
+  assert.equal(calls.length, 3, 'cache de 5 min evita novo CLI')
+
+  bridge.invalidateEventCaches('agent.status.changed', ['bot-items'])
+  const afterEvent = await bridge.botItemsAll('Dev Bot')
+  assert.equal(afterEvent.cached, true)
+  assert.equal(calls.length, 3, 'invalidation de bot-items não derruba items-all')
+
+  clock.now += 2
+  const refreshed = await bridge.botItemsAll('Dev Bot')
+  assert.equal(refreshed.cached, false)
+  assert.equal(calls.length, 4, 'TTL dedicado expirado refaz a coleta')
+
+  const forced = await bridge.botItemsAll('Dev Bot', true)
+  assert.equal(forced.cached, false)
+  assert.equal(calls.length, 5, 'force fura o cache de items-all')
+})
+
+test('botItemsAll ignora cursor inseguro fora de SAFE_CURSOR_ARG sem spawnar outra página', async () => {
+  for (const malicious of ['bad&calc', 'x|y', '100%', 'a^b', 'a(b)', 'a!b', 'bad cursor', 'a"b']) {
+    const calls: string[][] = []
+    const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+      calls.push(args)
+      cb(
+        null,
+        JSON.stringify({
+          ok: true,
+          result: { items: [{ number: 1, title: 'Item', status: 'done' }], nextCursor: malicious }
+        }),
+        ''
+      )
+    }) as unknown as typeof execFile
+    const bridge = createBridge({
+      platform: 'linux',
+      command: 'orca',
+      execFile: exec,
+      targetEnvironment: '',
+      includeLocalBots: true
+    })
+    const result = await bridge.botItemsAll('Dev Bot')
+    assert.equal(result.truncated, false)
+    assert.deepEqual(
+      result.items.map((item) => item.number),
+      [1],
+      `cursor malicioso "${malicious}" não pode virar item inválido`
+    )
+    assert.equal(calls.length, 1, `cursor malicioso "${malicious}" não pode spawnar 2ª página`)
+  }
 })

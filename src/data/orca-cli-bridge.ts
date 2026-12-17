@@ -282,6 +282,22 @@ export const TTL = {
   botChats: 5_000
 } as const
 
+/** Teto de páginas da coleta sob demanda de itens finalizados (`bot item list --all --cursor`). */
+export const MAX_ITEM_HISTORY_PAGES = 5
+/** TTL dedicado do histórico de itens finalizados (5 minutos), isolado do cache `items:` de 60s. */
+export const ITEM_HISTORY_TTL_MS = 300_000
+
+export interface BotItemsAllResult {
+  items: RawItem[]
+  cached: boolean
+  truncated: boolean
+}
+
+interface BotItemsAllPayload {
+  items: RawItem[]
+  truncated: boolean
+}
+
 export interface BotServerRef {
   name?: string | null
   on?: string | null
@@ -1851,7 +1867,7 @@ export class OrcaCliBridge {
   }
 
   private botCacheKey(
-    prefix: 'items' | 'bot-chats',
+    prefix: 'items' | 'items-all' | 'bot-chats',
     target: { scope: CliScope; environment: string | null },
     botName: string
   ): string {
@@ -2097,6 +2113,148 @@ export class OrcaCliBridge {
     return arrayOrEmpty<RawItem>(
       result && typeof result === 'object' ? (result as { items?: unknown }).items : undefined
     )
+  }
+
+  private parseBotItemsPage(value: unknown): { items: RawItem[]; nextCursor: string | null } {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return { items: [], nextCursor: null }
+    }
+    const record = value as Record<string, unknown>
+    const items = arrayOrEmpty<RawItem>(record.items)
+    const rawCursor = record.nextCursor ?? record.next_cursor
+    const nextCursor =
+      typeof rawCursor === 'string' && rawCursor.trim() ? rawCursor.trim() : null
+    return { items, nextCursor }
+  }
+
+  private async fetchBotItemsAllPages(
+    botName: string,
+    target: { scope: CliScope; environment: string | null },
+    key: string
+  ): Promise<BotItemsAllPayload> {
+    const collected: RawItem[] = []
+    const seenNumbers = new Set<number>()
+    const seenCursors = new Set<string>()
+    let cursor: string | null = null
+    let truncated = false
+    for (let pageIndex = 0; pageIndex < MAX_ITEM_HISTORY_PAGES; pageIndex += 1) {
+      const args = [
+        'bot',
+        'item',
+        'list',
+        '--all',
+        '--bot',
+        botName,
+        ...(cursor ? ['--cursor', cursor] : [])
+      ]
+      const raw = await this.exec(this.argsFor(args, target.scope, target.environment), {
+        sourceKey: pageIndex === 0 ? key : `${key}:cursor:${cursor ?? ''}`
+      })
+      const page = this.parseBotItemsPage(raw)
+      for (const item of page.items) {
+        if (!item || typeof item !== 'object') continue
+        const number = (item as { number?: unknown }).number
+        if (typeof number === 'number' && Number.isFinite(number)) {
+          if (seenNumbers.has(number)) continue
+          seenNumbers.add(number)
+        }
+        collected.push(item)
+      }
+      const nextCursor = page.nextCursor
+      if (!nextCursor) break
+      if (nextCursor === cursor || seenCursors.has(nextCursor)) break
+      if (!SAFE_CURSOR_ARG.test(nextCursor)) break
+      seenCursors.add(nextCursor)
+      if (pageIndex === MAX_ITEM_HISTORY_PAGES - 1) {
+        truncated = true
+        break
+      }
+      cursor = nextCursor
+    }
+    return { items: collected, truncated }
+  }
+
+  /**
+   * Coleta sob demanda (paginada via `--cursor`) todos os itens de um bot, inclusive os
+   * finalizados antigos, com cache próprio de 5 minutos (`items-all:...`) isolado do cache
+   * curto `items:` usado pelo polling regular.
+   */
+  async botItemsAll(
+    botName: string,
+    force = false,
+    explicitScope?: CliScope,
+    botId?: string
+  ): Promise<BotItemsAllResult> {
+    const target = this.resolveBotCallTarget(botName, explicitScope, botId)
+    if (!target) return { items: [], cached: false, truncated: false }
+    const key = this.botCacheKey('items-all', target, botName)
+    const generation = this.generation
+    const existing = this.lastValid.get(key)
+    const cacheBefore = this.cache.get(key)
+    const hit = !force && Boolean(cacheBefore && cacheBefore.expires > this.now())
+    if (hit && cacheBefore) {
+      const value = cacheBefore.value as BotItemsAllPayload
+      return { items: value.items, cached: true, truncated: value.truncated }
+    }
+    if (!force) {
+      const pending = this.inflight.get(key) as Promise<BotItemsAllPayload> | undefined
+      if (pending) {
+        const value = await pending
+        return { items: value.items, cached: false, truncated: value.truncated }
+      }
+    }
+    if (force && this.inflight.has(key)) {
+      this.bumpKeyEpoch(key)
+    }
+    const epoch = this.epochOf(key)
+    let promise: Promise<BotItemsAllPayload>
+    promise = this.fetchBotItemsAllPages(botName, target, key)
+      .then((value) => {
+        if (
+          this.generation === generation &&
+          this.epochOf(key) === epoch &&
+          this.inflight.get(key) === (promise as unknown as Promise<unknown>)
+        ) {
+          this.cache.set(key, { expires: this.now() + ITEM_HISTORY_TTL_MS, value })
+          if (!(hit && existing)) {
+            setBoundedState(this.lastValid, key, {
+              value,
+              storedAt: this.now(),
+              ttlMs: ITEM_HISTORY_TTL_MS
+            })
+          }
+          this.degraded.delete(key)
+          this.expiredSources.delete(key)
+        }
+        return value
+      })
+      .finally(() => {
+        if (this.inflight.get(key) === (promise as unknown as Promise<unknown>)) {
+          this.inflight.delete(key)
+        }
+      })
+    this.inflight.set(key, promise)
+    try {
+      const value = await promise
+      return { items: value.items, cached: false, truncated: value.truncated }
+    } catch (error) {
+      if (this.generation !== generation || this.epochOf(key) !== epoch) throw error
+      const entry = this.lastValid.get(key)
+      if (entry) {
+        const now = this.now()
+        const ageMs = Math.max(0, now - entry.storedAt)
+        const maxAgeMs = entry.ttlMs * STALE_MAX_AGE_FACTOR
+        if (ageMs <= maxAgeMs) {
+          this.degraded.add(key)
+          const value = entry.value as BotItemsAllPayload
+          return { items: value.items, cached: true, truncated: value.truncated }
+        }
+        this.lastValid.delete(key)
+        this.degraded.delete(key)
+        this.expiredSources.set(key, { ageMs, maxAgeMs, ttlMs: entry.ttlMs, at: now })
+      }
+      throw error
+    }
   }
 
   /**
