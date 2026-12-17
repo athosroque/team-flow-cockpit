@@ -86,6 +86,9 @@ export interface PanelStrings {
   bridgeCacheReset: string
   bridgeCacheResetFailed: (reason: string) => string
   terminalFocusFailed: (reason: string) => string
+  mailRequestLabel: string
+  mailWorkerReturnLabel: string
+  mailWorkerReturnTitle: string
 }
 
 const PT_BR: PanelStrings = {
@@ -154,7 +157,10 @@ const PT_BR: PanelStrings = {
   exportFailed: 'Não foi possível exportar o arquivo.',
   bridgeCacheReset: 'Cache da ponte limpo e snapshot atualizado.',
   bridgeCacheResetFailed: (reason) => `Não foi possível limpar o cache da ponte: ${reason}`,
-  terminalFocusFailed: (reason) => `Não foi possível focar o terminal: ${reason}`
+  terminalFocusFailed: (reason) => `Não foi possível focar o terminal: ${reason}`,
+  mailRequestLabel: 'Pedido',
+  mailWorkerReturnLabel: 'Retorno',
+  mailWorkerReturnTitle: 'Retorno de worker'
 }
 
 const EN: PanelStrings = {
@@ -223,7 +229,10 @@ const EN: PanelStrings = {
   exportFailed: 'Could not export the file.',
   bridgeCacheReset: 'Bridge cache cleared and snapshot refreshed.',
   bridgeCacheResetFailed: (reason) => `Could not clear bridge cache: ${reason}`,
-  terminalFocusFailed: (reason) => `Could not focus terminal: ${reason}`
+  terminalFocusFailed: (reason) => `Could not focus terminal: ${reason}`,
+  mailRequestLabel: 'Request',
+  mailWorkerReturnLabel: 'Reply',
+  mailWorkerReturnTitle: 'Worker report'
 }
 
 export function getPanelStrings(locale: PanelLocale): PanelStrings {
@@ -271,6 +280,8 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Abrir Worktree ↗', 'Open Worktree ↗'],
   ['Fechar ✕', 'Close ✕'],
   ['Exportar MD', 'Export MD'],
+  ['Pedido', 'Request'],
+  ['Retorno', 'Reply'],
   ['Diagnóstico', 'Diagnostics'],
   ['Exportar dossiê do item em Markdown', 'Export item dossier as Markdown'],
   ['● Você', '● You'],
