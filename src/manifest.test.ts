@@ -58,7 +58,7 @@ function totalImageBytes(dir: string): number {
 test('manifesto: campos de publicação, licença, autor e publisher conforme v2', () => {
   const manifest = readManifest()
   assert.match(manifest.$schema ?? '', /^https:\/\/raw\.githubusercontent\.com\/stablyai\/orca\//)
-  assert.equal(manifest.version, '1.1.0')
+  assert.equal(manifest.version, '1.1.1')
   assert.equal(manifest.publisher === undefined || manifest.publisher === 'athosroque', true)
   assert.equal(manifest.license, 'MIT')
   assert.equal(manifest.author?.name, 'athosroque')
