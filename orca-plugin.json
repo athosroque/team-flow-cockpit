@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "team-flow-cockpit",
   "name": "Team Flow Cockpit",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Real-time read-only multi-bot cockpit for Orca: bot cards, live workers, human gates, and pipeline status across Windows, macOS, and Linux.",
   "license": "MIT",
   "author": {

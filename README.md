@@ -21,6 +21,11 @@ orca plugin install athosroque.team-flow-cockpit
 
 After installing, open the **Team Flow** (`activity`) icon in Orca's sidebar.
 
+### What's new in 1.1.1
+
+- `STRUCTWORKER_<UUID>` senders are humanized instead of showing the raw technical handle.
+- `worker_done` returns are labeled **Reply** in the mail block (localized in English and pt-BR).
+
 ### What's new in 1.1.0
 
 - Live Terminal Peek per worker with a Focus Terminal action.
@@ -129,6 +134,11 @@ orca plugin install athosroque.team-flow-cockpit
 ```
 
 Após instalar, abra o ícone **Team Flow** (`activity`) na barra lateral do Orca.
+
+### Novidades da 1.1.1
+
+- Remetentes `STRUCTWORKER_<UUID>` agora são humanizados, sem expor o handle técnico bruto.
+- Retornos `worker_done` recebem o rótulo **Retorno** no bloco de pedido (localizado em pt-BR e inglês).
 
 ### Novidades da 1.1.0
 
