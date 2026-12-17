@@ -6,7 +6,11 @@ import type {
   OpenBotInput,
   OpenWorkspaceInput,
   PairedServerSummary,
-  TelemetrySnapshot
+  TelemetrySnapshot,
+  TerminalFocusInput,
+  TerminalFocusResult,
+  TerminalPeekInput,
+  TerminalPeekResult
 } from './types'
 
 export {}
@@ -23,7 +27,13 @@ declare module 'orca' {
     'action:home-back': { input?: OpenBotInput; output: OpenActionResult }
     /** Abre um workspace no Orca (ou devolve comando de fallback quando pareado). */
     'action:open-workspace': { input: OpenWorkspaceInput; output: OpenActionResult }
+    /** Lê as últimas linhas do terminal associado a um workspace. */
+    'action:terminal-peek': { input: TerminalPeekInput; output: TerminalPeekResult }
+    /** Foca um terminal existente no Orca. */
+    'action:terminal-focus': { input: TerminalFocusInput; output: TerminalFocusResult }
     'action:diagnostics-memory': { output: MemoryDiagnosticsResult }
+    /** Limpa caches do bridge e devolve o snapshot atualizado. */
+    'bridge:reset-cache': { output: TelemetrySnapshot }
     /** Ativa um servidor pareado em opt-in (`targetEnvironment`) e recarrega o snapshot. */
     'settings:activate-paired-server': {
       input: { selector: string }

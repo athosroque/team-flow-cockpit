@@ -386,6 +386,13 @@ export interface PairedServerSummary {
   selector: string
 }
 
+/** Limiares do cockpit para alertas de memória e saída parada. */
+export interface CockpitThresholds {
+  memoryWarnPct: number
+  memoryDangerPct: number
+  staleOutputSeconds: number
+}
+
 export interface TelemetrySnapshot {
   generatedAtMs: number
   /** Sobe a cada snapshot diferente; o painel pode usar para pular repinturas. */
@@ -402,6 +409,8 @@ export interface TelemetrySnapshot {
   /** Metadado estruturado das fontes degradadas/expiradas no ciclo atual. */
   degradation?: SnapshotDegradation
   systemMetrics?: SystemMetricsSnapshot
+  /** Limiares configurados para alertas do cockpit (memória e saída parada). */
+  thresholds?: CockpitThresholds
   /** Nome de exibição do operador humano (setting/overlay local), quando configurado. */
   ownerName?: string
   /** Rótulo do ambiente remoto configurado (setting/overlay local), quando houver. */
@@ -642,6 +651,9 @@ export interface LocalOverlay {
   /** Ambiente remoto pareado usado quando o setting `targetEnvironment` está vazio. */
   targetEnvironment?: string
   ownerName?: string
+  memoryWarnPct?: number
+  memoryDangerPct?: number
+  staleOutputSeconds?: number
 }
 
 export interface BuildInput {
@@ -696,4 +708,36 @@ export interface OpenActionResult {
   workspaceId?: string
   fallbackCommand?: string
   message?: string
+}
+
+/** Pedido do painel para ler as últimas linhas do terminal de um workspace. */
+export interface TerminalPeekInput {
+  workspaceId: string
+  hostId?: string | null
+  maxLines?: number
+}
+
+/** Resultado da leitura de saída do terminal (sempre JSON-safe). */
+export interface TerminalPeekResult {
+  ok: boolean
+  terminalId?: string
+  terminalTitle?: string
+  lines: string[]
+  truncated?: boolean
+  capturedAtMs: number
+  error?: string
+}
+
+/** Pedido do painel para focar um terminal no Orca. */
+export interface TerminalFocusInput {
+  terminalId: string
+  workspaceId?: string
+  hostId?: string | null
+}
+
+/** Resultado do foco em um terminal (sempre JSON-safe). */
+export interface TerminalFocusResult {
+  ok: boolean
+  focused?: boolean
+  error?: string
 }

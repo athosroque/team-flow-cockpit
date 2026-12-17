@@ -11,6 +11,8 @@ interface ManifestSetting {
   enum?: unknown[]
   enumLabels?: string[]
   placeholder?: string
+  minimum?: number
+  maximum?: number
 }
 
 interface Manifest {
@@ -101,6 +103,30 @@ test('manifesto: settings cross-OS completos (cliPath, language, localOverlayPat
   assert.equal(findSetting(manifest, 'ownerName')?.default, '')
   assert.equal(findSetting(manifest, 'refreshIntervalSeconds')?.default, 15)
   assert.equal(findSetting(manifest, 'includeLocalBots')?.default, true)
+})
+
+test('manifesto: thresholds opcionais preservam defaults atuais sem novas capabilities', () => {
+  const manifest = readManifest()
+  const kinds = (manifest.capabilities ?? []).map((entry) => entry.kind)
+  assert.equal(kinds.length, 5)
+
+  const memoryWarn = findSetting(manifest, 'memoryWarnPct')
+  assert.equal(memoryWarn?.type, 'integer')
+  assert.equal(memoryWarn?.default, 75)
+  assert.equal(memoryWarn?.minimum, 50)
+  assert.equal(memoryWarn?.maximum, 95)
+
+  const memoryDanger = findSetting(manifest, 'memoryDangerPct')
+  assert.equal(memoryDanger?.type, 'integer')
+  assert.equal(memoryDanger?.default, 88)
+  assert.equal(memoryDanger?.minimum, 60)
+  assert.equal(memoryDanger?.maximum, 99)
+
+  const staleOutput = findSetting(manifest, 'staleOutputSeconds')
+  assert.equal(staleOutput?.type, 'integer')
+  assert.equal(staleOutput?.default, 180)
+  assert.equal(staleOutput?.minimum, 30)
+  assert.equal(staleOutput?.maximum, 1800)
 })
 
 test('licença MIT, ícone 256x256, cover 1600x1000 e screenshots dark/light dentro dos limites v2', () => {
