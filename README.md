@@ -21,6 +21,13 @@ orca plugin install athosroque.team-flow-cockpit
 
 After installing, open the **Team Flow** (`activity`) icon in Orca's sidebar.
 
+### What's new in 1.1.0
+
+- Live Terminal Peek per worker with a Focus Terminal action.
+- Quick Search (`/` and `Ctrl+K` / `Cmd+K`) and a Repository filter.
+- Bridge Health Popover with Cache Reset, plus Markdown Dossier and Sanitized Diagnostics JSON export (`files.saveAs`).
+- Bot Handoffs/Delegations strip and configurable RAM/Stale thresholds (settings and local overlay).
+
 ### Screenshots
 
 > **Note:** The cover and screenshots below are rendered using **100% fictional demo data** (*Team Lead*, *Frontend*, *QA*, *Docs* working on *Alpha App* and *Core API*).
@@ -70,6 +77,9 @@ orca bot create --offer --name 'Team Lead' --purpose 'Coordinate tasks, keep ite
 | `refreshIntervalSeconds` | integer (5–120) | `15` | Background safety refresh interval after first panel use. |
 | `notifyOnNeedsYou` | boolean | `true` | Show a desktop notification when a new item enters `Needs you`. |
 | `showDoneHours` | integer (1–168) | `24` | How long completed/cancelled items remain visible. |
+| `memoryWarnPct` | integer (50–95) | `75` | Host memory usage percentage that starts the amber warning state. |
+| `memoryDangerPct` | integer (60–99) | `88` | Host memory usage percentage that starts the red danger state. |
+| `staleOutputSeconds` | integer (30–1800) | `180` | Seconds without new output before a live worker is flagged as stale. |
 
 ### Permissions & Privacy
 
@@ -120,6 +130,13 @@ orca plugin install athosroque.team-flow-cockpit
 
 Após instalar, abra o ícone **Team Flow** (`activity`) na barra lateral do Orca.
 
+### Novidades da 1.1.0
+
+- Live Terminal Peek por worker com ação de focar o terminal.
+- Quick Search (`/` e `Ctrl+K` / `Cmd+K`) e filtro por repositório.
+- Bridge Health Popover com reset de cache, além de dossiê em Markdown e exportação de diagnóstico JSON sanitizado (`files.saveAs`).
+- Faixa de handoffs/delegações entre bots e thresholds configuráveis de RAM/staleness (settings e overlay local).
+
 ### Capturas de tela
 
 > **Nota:** A capa e os screenshots acima foram gerados com **dados 100% fictícios de demonstração** (*Team Lead*, *Frontend*, *QA*, *Docs* trabalhando em *Alpha App* e *Core API*).
@@ -146,6 +163,16 @@ orca bot create --offer --name 'Team Lead' --purpose 'Coordinate tasks, keep ite
 - **Overlay local opcional (`localOverlayPath`):**
   - Desligado/vazio por padrão (não lê nenhum arquivo do disco quando vazio).
   - Quando preenchido (ex.: `~/.orca/team-flow-cockpit.local.json`), expande `~` de forma segura com `os.homedir()` + `path.join()` em Windows, macOS e Linux.
+
+### Configurações
+
+| Chave | Tipo | Padrão | Descrição |
+| --- | --- | --- | --- |
+| `memoryWarnPct` | integer (50–95) | `75` | Percentual de uso de memória do host que inicia o estado de alerta âmbar. |
+| `memoryDangerPct` | integer (60–99) | `88` | Percentual de uso de memória do host que inicia o estado de perigo vermelho. |
+| `staleOutputSeconds` | integer (30–1800) | `180` | Segundos sem nova saída antes de marcar um worker ativo como stale. |
+
+As demais configurações seguem a mesma tabela da seção [Settings](#settings), com os mesmos defaults.
 
 ### Permissões e Privacidade
 
