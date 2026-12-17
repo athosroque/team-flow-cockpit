@@ -34,11 +34,29 @@ import {
 } from './data/bot-view'
 import { buildDemoSnapshot } from './data/demo-fixture'
 import {
+  extractRepoOptions,
+  matchesBotSearch,
+  matchesItemSearch,
+  renderSearchBarHtml
+} from './data/cockpit-search'
+import {
+  buildItemDossierMarkdown,
+  buildSanitizedDiagnosticsJson,
+  renderDiagnosticsPopoverHtml
+} from './data/diagnostics-export'
+import { buildHandoffCards, renderHandoffsStripHtml } from './data/handoff-view'
+import {
   getPanelStrings,
   resolvePanelLocale,
   translatePanelDomToEnglish,
+  type PanelLocale,
   type PanelStrings
 } from './data/i18n'
+import {
+  shouldOfferTerminalPeek,
+  renderTerminalPeekHtml,
+  type TerminalPeekViewState
+} from './data/terminal-peek-view'
 import {
   formatInlinePlain,
   renderDescriptionHtml,
@@ -77,6 +95,7 @@ import {
   prLabelForItem,
   prStateTone,
   resolveExecutionModel,
+  resolveThresholds,
   shortModelName,
   snapshotStructuralSignature,
   stageLongLabel,
@@ -152,6 +171,10 @@ let refreshing = false
 let sysPopoverOpen = false
 let sysMeasureResult: MemoryDiagnosticsResult | null = null
 let sysMeasuring = false
+let diagPopoverOpen = false
+let searchQuery = ''
+let repoFilter = 'all'
+const openTerminalPeeks = new Map<string, TerminalPeekViewState>()
 let customBotOrder: string[] = loadSavedBotOrder()
 let botOrderMode: BotOrderMode = loadSavedBotMode()
 let botsGridHovered = false
@@ -425,6 +448,31 @@ function openItemsOf(bot: BotNode): TaskFlowItem[] {
   )
 }
 
+function activePanelLocale(snap: TelemetrySnapshot | null = snapshot): PanelLocale {
+  return resolvePanelLocale(snap?.language)
+}
+
+function activeSearchInputElement(): HTMLInputElement | null {
+  if (typeof document === 'undefined') return null
+  const active = document.activeElement as
+    | (HTMLElement & { dataset?: DOMStringMap; matches?: (selector: string) => boolean })
+    | null
+  if (!active) return null
+  if (active.dataset?.searchInput === '1') return active as unknown as HTMLInputElement
+  if (typeof active.matches === 'function' && active.matches('[data-search-input]')) {
+    return active as unknown as HTMLInputElement
+  }
+  return null
+}
+
+function isTextEntryTarget(target: unknown): boolean {
+  if (!target || typeof target !== 'object') return false
+  const element = target as { tagName?: string; isContentEditable?: boolean }
+  const tag = String(element.tagName ?? '').toUpperCase()
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+  return element.isContentEditable === true
+}
+
 function visibleItems(items: TaskFlowItem[], bots: BotNode[]): TaskFlowItem[] {
   return filterVisibleItems(items, bots, {
     selectedBotId,
@@ -432,7 +480,7 @@ function visibleItems(items: TaskFlowItem[], bots: BotNode[]): TaskFlowItem[] {
     quickFilter,
     botStateFilter,
     excludeDone: true
-  })
+  }).filter((item) => matchesItemSearch(item, searchQuery, repoFilter))
 }
 
 function botMatchesHostQuickFilter(bot: BotNode, kind: 'local' | 'ssh'): boolean {
@@ -507,9 +555,10 @@ function systemMetricsTitle(snap: TelemetrySnapshot): string {
 }
 
 function sysChip(snap: TelemetrySnapshot): string {
+  const thresholds = resolveThresholds(snap.thresholds)
   const metrics = snap.systemMetrics
   const hasHost = Boolean(metrics && metrics.host.totalMemBytes > 0)
-  const ramTone = hasHost ? memorySeverityClass(metrics?.host.memoryUsagePercent) : ''
+  const ramTone = hasHost ? memorySeverityClass(metrics?.host.memoryUsagePercent, thresholds) : ''
   const toneClass = ramTone ? ` ${ramTone}` : ''
   const full = hasHost
     ? `RAM ${formatSystemPercent(metrics?.host.memoryUsagePercent)}`
@@ -520,6 +569,7 @@ function sysChip(snap: TelemetrySnapshot): string {
 
 function sysMeasureResultHtml(snap: TelemetrySnapshot): string {
   if (!sysMeasureResult) return ''
+  const thresholds = resolveThresholds(snap.thresholds)
   const result = sysMeasureResult
   const now = relativeNow()
   const measuredAgo = formatRelativeAgoMinute(result.measuredAtMs, now)
@@ -529,7 +579,7 @@ function sysMeasureResultHtml(snap: TelemetrySnapshot): string {
     ? `RAM ${formatSystemBytes(result.local.totalMemoryBytes)} · CPU ${formatCpuPercent(result.local.totalCpu)}`
     : result.local.error ?? 'Orca local indisponível'
   const remoteHost = result.remote.host
-  const remoteTone = memorySeverityClass(remoteHost?.memoryUsagePercent)
+  const remoteTone = memorySeverityClass(remoteHost?.memoryUsagePercent, thresholds)
   const remotePct =
     remoteHost && remoteHost.totalMemoryBytes != null
       ? `<span class="sys-pct${remoteTone ? ` ${remoteTone}` : ''}">${esc(formatSystemPercent(remoteHost.memoryUsagePercent))}</span>`
@@ -590,7 +640,7 @@ function sysPopoverHtml(snap: TelemetrySnapshot): string {
 }
 
 function panelStrings(snap: TelemetrySnapshot | null = snapshot): PanelStrings {
-  return getPanelStrings(resolvePanelLocale(snap?.language))
+  return getPanelStrings(activePanelLocale(snap))
 }
 
 function topBar(snap: TelemetrySnapshot): string {
@@ -672,6 +722,36 @@ function botFilterBanner(snap: TelemetrySnapshot): string {
       <span class="dot" style="background:${esc(bot.accentHex)}" title="Cor de destaque do bot"></span>
       <span>Filtrando por <strong>${esc(bot.name)}</strong></span>
       <button class="mini-btn" data-clear-bot="1">Limpar filtro</button>
+    </div>`
+}
+
+function searchBarHtml(snap: TelemetrySnapshot): string {
+  const activeLocale = activePanelLocale(snap)
+  const totalMatches =
+    visibleItems(snap.items, snap.bots).length + visibleBotsForFilters(snap).length
+  return renderSearchBarHtml(
+    { query: searchQuery, repoFilter, repos: extractRepoOptions(snap.items), totalMatches },
+    activeLocale
+  )
+}
+
+function handoffsStrip(snap: TelemetrySnapshot): string {
+  const activeLocale = activePanelLocale(snap)
+  const visibleBotIds = new Set(visibleBotsForFilters(snap).map((bot) => bot.id))
+  const handoffs = buildHandoffCards(snap, visibleBotIds)
+  return renderHandoffsStripHtml(handoffs, activeLocale)
+}
+
+function diagFooterHtml(snap: TelemetrySnapshot, noticeLines: string[]): string {
+  const activeLocale = activePanelLocale(snap)
+  const str = getPanelStrings(activeLocale)
+  const noticeText = noticeLines.join(' · ')
+  const hasNotices = noticeLines.length > 0
+  const label = hasNotices ? noticeText : str.diagBarLabel
+  const title = hasNotices ? noticeText : str.diagBarTitle
+  return `<div class="diag-area">
+      <div class="empty-hint diag" data-toggle-diag="1" role="button" tabindex="0" aria-expanded="${diagPopoverOpen ? 'true' : 'false'}" title="${esc(title)}">${esc(label)}</div>
+      ${diagPopoverOpen ? renderDiagnosticsPopoverHtml(snap, activeLocale) : ''}
     </div>`
 }
 
@@ -828,7 +908,9 @@ function refreshRelativeTimes(): void {
     for (const el of container.querySelectorAll<HTMLElement>('[data-stale-at]')) {
       const at = Number(el.dataset.staleAt)
       if (!Number.isFinite(at) || at <= 0) continue
-      el.hidden = now - at <= 180_000
+      const configured = Number(el.dataset.staleMs)
+      const thresholdMs = Number.isFinite(configured) && configured > 0 ? configured : 180_000
+      el.hidden = now - at <= thresholdMs
     }
   }
 }
@@ -887,10 +969,12 @@ function threadStatusTitle(worker: WorkerExecution): string {
 function staleHint(worker: WorkerExecution, now: number): string {
   if (worker.state !== 'working' || !worker.lastOutputAtMs) return ''
   // Sessões/workers estruturados sem PTY não têm stream de saída contínuo: o alerta de
-  // 3 min fica reservado a terminais PTY com saída, evitando falso positivo em OpenCode.
+  // saída parada fica reservado a terminais PTY com saída, evitando falso positivo em OpenCode.
   if (worker.structuredHostOwned === true) return ''
-  const stale = isStaleOutput(worker, now)
-  return `<span class="thread-stale" data-stale-at="${worker.lastOutputAtMs}"${stale ? '' : ' hidden'} title="Última saída em ${esc(formatBrasiliaDateTime(worker.lastOutputAtMs))}">⏱ Sem saída <span data-relative-at="${worker.lastOutputAtMs}">${esc(relativeAgo(worker.lastOutputAtMs, now))}</span></span>`
+  const thresholds = resolveThresholds(snapshot?.thresholds)
+  const staleThresholdMs = thresholds.staleOutputSeconds * 1000
+  const stale = isStaleOutput(worker, now, staleThresholdMs)
+  return `<span class="thread-stale" data-stale-at="${worker.lastOutputAtMs}" data-stale-ms="${staleThresholdMs}"${stale ? '' : ' hidden'} title="Última saída em ${esc(formatBrasiliaDateTime(worker.lastOutputAtMs))}">⏱ Sem saída <span data-relative-at="${worker.lastOutputAtMs}">${esc(relativeAgo(worker.lastOutputAtMs, now))}</span></span>`
 }
 
 /** Sub-nós recuados na linha vertical da thread (subagentes aninhados). */
@@ -1093,6 +1177,9 @@ function agentMailPedidoHtml(mail: ParsedAgentMail, fullPrompt: string): string 
 }
 
 function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode): string {
+  const activeLocale = activePanelLocale(snapshot)
+  const thresholds = resolveThresholds(snapshot?.thresholds)
+  const staleThresholdMs = thresholds.staleOutputSeconds * 1000
   const icon =
     worker.agentIconSrc
       ? `<img class="worker-icon" src="${esc(assetUrl(worker.agentIconSrc))}" alt="${esc(worker.modelLabel)}" title="${esc(worker.modelLabel)}" loading="lazy" draggable="false" />`
@@ -1224,6 +1311,13 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
         ${workspaceFoot}
       </div>`
     : ''
+  const peekState = worker.workspaceId ? openTerminalPeeks.get(worker.workspaceId) : undefined
+  const peekButton = shouldOfferTerminalPeek(worker, now, staleThresholdMs)
+    ? `<div class="thread-peek-trigger"><button type="button" class="mini-btn thread-peek-btn" data-peek-terminal="${esc(worker.workspaceId)}" data-peek-host="${esc(worker.hostId ?? '')}" title="${esc(getPanelStrings(activeLocale).terminalPeekTitle)}">Terminal</button></div>`
+    : ''
+  const peekHtml = peekState
+    ? `<div class="thread-peek-slot">${renderTerminalPeekHtml(peekState, activeLocale)}</div>`
+    : ''
   return `
     <div class="thread ${threadStatusClass(worker)}${attentionKind !== 'ok' ? ' permission' : ''}${isSession ? ' session' : ''}">
       <div class="thread-head">
@@ -1243,8 +1337,10 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
           ${staleHint(worker, now)}
         </div>
       </div>
+      ${peekButton}
       ${body}
-    </div>`
+    </div>
+    ${peekHtml}`
 }
 
 /** Resumo compacto de itens/espera para o subtítulo do card do bot. */
@@ -1457,6 +1553,14 @@ function orderedBotsForDisplay(snap: TelemetrySnapshot): BotNode[] {
   return resolveDisplayedBots(snap.bots, snap.items, customBotOrder, botOrderMode, frozen)
 }
 
+function visibleBotsForFilters(snap: TelemetrySnapshot): BotNode[] {
+  const orderedBots = orderedBotsForDisplay(snap)
+  const scopedBots = botsInScope(orderedBots)
+  return filterBotsByState(scopedBots, snap.items, botStateFilter).filter((bot) =>
+    matchesBotSearch(bot, snap.items, searchQuery, repoFilter)
+  )
+}
+
 function currentDisplayedBotIds(): string[] {
   const ids: string[] = []
   for (const card of root.querySelectorAll<HTMLElement>('.bots-grid .bot-card[data-bot-card]')) {
@@ -1505,7 +1609,9 @@ function botsSection(snap: TelemetrySnapshot): string {
   const orderedBots = orderedBotsForDisplay(snap)
   const scopedBots = botsInScope(orderedBots)
   const counts = countBotStateFilters(scopedBots, snap.items)
-  const visible = filterBotsByState(scopedBots, snap.items, botStateFilter)
+  const visible = filterBotsByState(scopedBots, snap.items, botStateFilter).filter((bot) =>
+    matchesBotSearch(bot, snap.items, searchQuery, repoFilter)
+  )
   const visibleBotIds = new Set(visible.map((bot) => bot.id))
   const openItemsCount = snap.items.filter(
     (item) => item.status !== 'done' && visibleBotIds.has(item.ownerBotId)
@@ -1584,6 +1690,14 @@ function currentViewKey(snap: TelemetrySnapshot): string {
     sysPopoverOpen,
     sysMeasuring,
     sysMeasureResult,
+    diagPopoverOpen,
+    searchQuery,
+    repoFilter,
+    [...openTerminalPeeks.entries()].map(([workspaceId, state]) => [
+      workspaceId,
+      state.loading === true,
+      state.result ?? null
+    ]),
     customBotOrder,
     botOrderMode,
     botsGridHovered,
@@ -1599,9 +1713,10 @@ function currentViewKey(snap: TelemetrySnapshot): string {
 function patchTelemetryDom(snap: TelemetrySnapshot): void {
   const chip = root.querySelector<HTMLElement>('[data-toggle-sys]')
   if (chip) {
+    const thresholds = resolveThresholds(snap.thresholds)
     const metrics = snap.systemMetrics
     const hasHost = Boolean(metrics && metrics.host.totalMemBytes > 0)
-    const ramTone = hasHost ? memorySeverityClass(metrics?.host.memoryUsagePercent) : ''
+    const ramTone = hasHost ? memorySeverityClass(metrics?.host.memoryUsagePercent, thresholds) : ''
     chip.className = `fbtn sys-chip${sysPopoverOpen ? ' is-open' : ''}${ramTone ? ` ${ramTone}` : ''}`
     chip.setAttribute('aria-expanded', sysPopoverOpen ? 'true' : 'false')
     chip.title = systemMetricsTitle(snap)
@@ -1644,24 +1759,47 @@ function render(): void {
     ...(snap.warnings ?? []),
     ...(snap.diagnostics ? [snap.diagnostics] : [])
   ].filter(Boolean)
-  const noticeText = noticeLines.join(' · ')
   const bodyHtml =
     snap.bots.length === 0
       ? emptyOnboardingCard(snap)
       : `
       ${botFilterBanner(snap)}
       ${humanGate(snap)}
+      ${handoffsStrip(snap)}
       ${pipeline(snap)}
       ${botsSection(snap)}
       ${legend(snap)}`
+  const focusedSearch = activeSearchInputElement()
+  const searchCaret = focusedSearch
+    ? {
+        start:
+          typeof focusedSearch.selectionStart === 'number'
+            ? focusedSearch.selectionStart
+            : searchQuery.length,
+        end:
+          typeof focusedSearch.selectionEnd === 'number'
+            ? focusedSearch.selectionEnd
+            : searchQuery.length
+      }
+    : null
   root.innerHTML = `
     <div class="cockpit">
       ${topBar(snap)}
+      ${snap.bots.length > 0 ? searchBarHtml(snap) : ''}
       ${bodyHtml}
-      ${noticeLines.length > 0 ? `<div class="empty-hint diag" title="${esc(noticeText)}">${esc(noticeText)}</div>` : ''}
+      ${diagFooterHtml(snap, noticeLines)}
     </div>`
   if (resolvePanelLocale(snap.language) === 'en') {
     translatePanelDomToEnglish(root)
+  }
+  if (searchCaret) {
+    const nextInput = root.querySelector<HTMLInputElement>('[data-search-input]')
+    if (nextInput) {
+      nextInput.focus()
+      if (typeof nextInput.setSelectionRange === 'function') {
+        nextInput.setSelectionRange(searchCaret.start, searchCaret.end)
+      }
+    }
   }
   bindBotsGridHover()
   if (selectedItem !== null) renderDrawer()
@@ -2056,7 +2194,11 @@ function renderDrawer(): void {
   const chatButton =
     item.chatId && !itemChatIsHome ? botOpenButton('Abrir Chat ↗', item.chatId) : ''
   const homeButton = bot ? botOpenButton('Home ↗', sessionChat) : ''
-  const topActions = `${workspaceTopButton}${chatButton}${homeButton}`
+  const itemKey = itemOpenKey(item, snapshot)
+  const exportMdLabel =
+    activePanelLocale(snapshot) === 'en' ? panelStrings(snapshot).exportMd : 'Exportar MD'
+  const exportMarkdownButton = `<button type="button" class="mini-btn" data-export-item="${esc(itemKey)}" title="${esc(panelStrings(snapshot).exportMdTitle)}">${esc(exportMdLabel)}</button>`
+  const topActions = `${workspaceTopButton}${chatButton}${homeButton}${exportMarkdownButton}`
   const dispatches = item.linkedDispatches.length
     ? `<span class="chip-list">${item.linkedDispatches
         .map((id) => {
@@ -2337,6 +2479,141 @@ async function runOpenWorkspace(target: HTMLElement): Promise<void> {
   }
 }
 
+async function loadTerminalPeek(
+  workspaceIdRaw: string,
+  hostIdRaw?: string | null
+): Promise<void> {
+  const workspaceId = (workspaceIdRaw ?? '').trim()
+  if (!workspaceId) return
+  const existing = openTerminalPeeks.get(workspaceId)
+  const hostId = (hostIdRaw ?? existing?.hostId ?? '').trim()
+  openTerminalPeeks.set(workspaceId, {
+    workspaceId,
+    hostId: hostId || null,
+    loading: true,
+    result: existing?.result ?? null
+  })
+  render()
+  try {
+    const result = await orca.plugin.request('action:terminal-peek', { workspaceId, hostId: hostId || null })
+    openTerminalPeeks.set(workspaceId, {
+      workspaceId,
+      hostId: hostId || null,
+      loading: false,
+      result
+    })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    openTerminalPeeks.set(workspaceId, {
+      workspaceId,
+      hostId: hostId || null,
+      loading: false,
+      result: { ok: false, lines: [], capturedAtMs: Date.now(), error: message }
+    })
+  }
+  render()
+}
+
+async function focusTerminal(
+  terminalId: string,
+  workspaceId: string,
+  hostId: string | null
+): Promise<void> {
+  if (!terminalId) return
+  const str = panelStrings(snapshot)
+  try {
+    const res = await orca.plugin.request('action:terminal-focus', { terminalId, workspaceId, hostId })
+    if (!res.ok) {
+      showToast(str.terminalFocusFailed(res.error ?? 'erro'))
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    showToast(str.terminalFocusFailed(message))
+  }
+}
+
+function closeTerminalPeek(workspaceId: string): void {
+  if (!workspaceId) return
+  openTerminalPeeks.delete(workspaceId)
+  render()
+}
+
+async function saveExportFile(
+  filename: string,
+  mimeType: string,
+  data: string
+): Promise<'saved' | 'cancelled' | 'unavailable' | 'failed'> {
+  try {
+    if (typeof orca === 'undefined' || typeof orca.files?.saveAs !== 'function') {
+      return 'unavailable'
+    }
+    const result = await orca.files?.saveAs({
+      suggestedName: filename,
+      mimeType,
+      data
+    })
+    if (!result) return 'unavailable'
+    return result.status === 'saved' ? 'saved' : 'cancelled'
+  } catch {
+    return 'failed'
+  }
+}
+
+async function exportDiagnosticsJson(): Promise<void> {
+  const snap = snapshot
+  if (!snap) return
+  const str = panelStrings(snap)
+  const data = buildSanitizedDiagnosticsJson(snap, sysMeasureResult)
+  const outcome = await saveExportFile(
+    'team-flow-diagnostics.json',
+    'application/json',
+    data
+  )
+  if (outcome === 'saved') showToast(str.diagExported)
+  else if (outcome === 'cancelled') showToast(str.exportCancelled)
+  else if (outcome === 'unavailable') showToast(str.exportUnavailable)
+  else showToast(str.exportFailed)
+}
+
+async function exportItemDossier(itemKey: string): Promise<void> {
+  const snap = snapshot
+  if (!snap) return
+  const str = panelStrings(snap)
+  const item = snap.items.find((candidate) => itemOpenKey(candidate, snap) === itemKey)
+  if (!item) {
+    showToast(str.exportUnavailable)
+    return
+  }
+  const ownerBot = snap.bots.find((bot) => bot.id === item.ownerBotId)
+  const activeLocale = activePanelLocale(snap)
+  const markdown = buildItemDossierMarkdown(item, ownerBot, snap, activeLocale)
+  const outcome = await saveExportFile(
+    `item-${item.number}-dossier.md`,
+    'text/markdown',
+    markdown
+  )
+  if (outcome === 'saved') showToast(str.dossierExported)
+  else if (outcome === 'cancelled') showToast(str.exportCancelled)
+  else if (outcome === 'unavailable') showToast(str.exportUnavailable)
+  else showToast(str.exportFailed)
+}
+
+async function resetBridgeCache(): Promise<void> {
+  const str = panelStrings(snapshot)
+  try {
+    const next = await orca.plugin.request('bridge:reset-cache')
+    if (isSnapshotPayload(next)) {
+      applyIncomingSnapshot(next)
+    }
+    diagPopoverOpen = false
+    render()
+    showToast(str.bridgeCacheReset)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    showToast(str.bridgeCacheResetFailed(message))
+  }
+}
+
 /** Fallback síncrono de cópia: `<textarea>` fora da tela + `execCommand('copy')`. */
 function legacyCopy(command: string): boolean {
   try {
@@ -2557,6 +2834,13 @@ root.addEventListener('keydown', (event) => {
   const key = (event as KeyboardEvent).key
   const isSpace = key === ' ' || key === 'Spacebar' || key === 'Space'
   if (key !== 'Enter' && !isSpace) return
+  const diagToggle = closestElementFromTarget(event.target, '[data-toggle-diag]')
+  if (diagToggle) {
+    if (isSpace) event.preventDefault()
+    diagPopoverOpen = !diagPopoverOpen
+    render()
+    return
+  }
   const target = closestElementFromTarget(event.target, '[data-open-item]')
   const openItem = target?.dataset.openItem
   if (!target || !openItem) return
@@ -2578,10 +2862,35 @@ function closeSysPopover(): void {
 }
 
 document.addEventListener('keydown', (event) => {
+  const keyboard = event as KeyboardEvent
+  const key = keyboard.key ?? ''
+  const withModifier = keyboard.ctrlKey === true || keyboard.metaKey === true
+  const isSlashShortcut = key === '/' && !withModifier
+  const isCtrlK = withModifier && key.toLowerCase() === 'k'
+  if (!isSlashShortcut && !isCtrlK) return
+  if (isSlashShortcut && isTextEntryTarget(document.activeElement)) return
+  const input = root.querySelector<HTMLInputElement>('[data-search-input]')
+  if (!input) return
+  event.preventDefault()
+  input.focus()
+  if (typeof input.select === 'function') input.select()
+})
+
+document.addEventListener('keydown', (event) => {
   if ((event as KeyboardEvent).key !== 'Escape') return
+  const activeSearch = activeSearchInputElement()
+  if (activeSearch) {
+    if (searchQuery !== '') searchQuery = ''
+    if (typeof activeSearch.blur === 'function') activeSearch.blur()
+    render()
+    return
+  }
+  if (diagPopoverOpen) {
+    diagPopoverOpen = false
+    if (!sysPopoverOpen) render()
+  }
   if (sysPopoverOpen) {
     closeSysPopover()
-    return
   }
   if (selectedItem !== null) closeDrawer()
 })
@@ -2593,12 +2902,69 @@ document.addEventListener('click', (event) => {
   closeSysPopover()
 })
 
+root.addEventListener('input', (event) => {
+  const target = event.target as HTMLElement | null
+  if (!target || target.dataset?.searchInput === undefined) return
+  searchQuery = (target as HTMLInputElement).value ?? ''
+  render()
+})
+
+root.addEventListener('change', (event) => {
+  const target = event.target as HTMLElement | null
+  if (!target || target.dataset?.repoFilter === undefined) return
+  repoFilter = (target as HTMLSelectElement).value || 'all'
+  render()
+})
+
 root.addEventListener('click', (event) => {
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired]'
+    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-clear-search]'
   )
   if (!target) return
+  if (target.dataset.peekTerminal !== undefined) {
+    void loadTerminalPeek(target.dataset.peekTerminal, target.dataset.peekHost ?? null)
+    return
+  }
+  if (target.dataset.focusTerminal) {
+    const peekEl = target.closest<HTMLElement>('.terminal-peek')
+    const workspaceId = peekEl?.dataset.peekWorkspace ?? ''
+    const state = workspaceId ? openTerminalPeeks.get(workspaceId) : undefined
+    void focusTerminal(
+      target.dataset.focusTerminal,
+      workspaceId || (state?.workspaceId ?? ''),
+      state?.hostId ?? null
+    )
+    return
+  }
+  if (target.dataset.closePeek !== undefined) {
+    closeTerminalPeek(target.dataset.closePeek)
+    return
+  }
+  if (target.hasAttribute('data-toggle-diag')) {
+    diagPopoverOpen = !diagPopoverOpen
+    render()
+    return
+  }
+  if (target.hasAttribute('data-close-diag')) {
+    diagPopoverOpen = false
+    render()
+    return
+  }
+  if (target.hasAttribute('data-reset-bridge-cache')) {
+    void resetBridgeCache()
+    return
+  }
+  if (target.hasAttribute('data-export-diag')) {
+    void exportDiagnosticsJson()
+    return
+  }
+  if (target.hasAttribute('data-clear-search')) {
+    searchQuery = ''
+    repoFilter = 'all'
+    render()
+    return
+  }
   if (target.dataset.activatePaired) {
     void activatePairedServer(
       target.dataset.activatePaired,
@@ -2663,6 +3029,8 @@ root.addEventListener('click', (event) => {
     quickFilter = 'all'
     engineFilter = 'all'
     selectedBotId = null
+    searchQuery = ''
+    repoFilter = 'all'
     render()
     return
   }
@@ -2691,6 +3059,8 @@ root.addEventListener('click', (event) => {
       quickFilter = 'all'
       botStateFilter = 'all'
       selectedBotId = null
+      searchQuery = ''
+      repoFilter = 'all'
     } else {
       engineFilter = engineFilter === next ? 'all' : next
     }
@@ -2785,7 +3155,7 @@ async function manualRefresh(): Promise<void> {
 
 drawer.addEventListener('click', (event) => {
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-toggle-description]'
+    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-toggle-description],[data-export-item]'
   )
   if (!target) return
   if (target.dataset.toggleDescription) {
@@ -2798,6 +3168,8 @@ drawer.addEventListener('click', (event) => {
     void copyCommand(target.dataset.copyText ?? target.dataset.copyCommand ?? '')
   } else if (target.dataset.openExternal) {
     openExternalUrl(target.dataset.openExternal)
+  } else if (target.dataset.exportItem) {
+    void exportItemDossier(target.dataset.exportItem)
   }
 })
 

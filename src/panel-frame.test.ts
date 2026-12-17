@@ -355,8 +355,13 @@ test('staleHint reserva 3 min para PTY e ignora worker estruturado sem PTY', () 
   const staleEnd = frame.indexOf('function childrenHtml')
   const staleBlock = frame.slice(staleStart, staleEnd)
   assert.ok(staleBlock.includes('worker.structuredHostOwned === true'))
-  assert.ok(staleBlock.includes('isStaleOutput(worker, now)'))
+  assert.ok(staleBlock.includes('isStaleOutput(worker, now, staleThresholdMs)'))
+  assert.ok(staleBlock.includes('resolveThresholds(snapshot?.thresholds)'))
+  assert.ok(staleBlock.includes('thresholds.staleOutputSeconds * 1000'))
+  assert.ok(staleBlock.includes('data-stale-ms="${staleThresholdMs}"'))
   assert.ok(frame.includes('isStaleOutput'))
+  const helpers = readFileSync(resolve(import.meta.dirname, 'data/view-helpers.ts'), 'utf8')
+  assert.ok(helpers.includes('thresholdMs = 180_000'))
 })
 
 test('modelo real aparece visível no subtítulo mono da thread e no card do bot em tom neutro, sem alerta de modelo', () => {
@@ -1282,14 +1287,16 @@ test('RAM semântica: faixas <75 neutro, 75–87 âmbar is-warn e >=88 vermelho 
   assert.equal(memorySeverityClass(Number.NaN), '')
 
   const chipBlock = frame.slice(frame.indexOf('function sysChip'), frame.indexOf('function sysMeasureResultHtml'))
-  assert.ok(chipBlock.includes('memorySeverityClass(metrics?.host.memoryUsagePercent)'))
+  assert.ok(chipBlock.includes('memorySeverityClass(metrics?.host.memoryUsagePercent, thresholds)'))
+  assert.ok(chipBlock.includes('resolveThresholds(snap.thresholds)'))
   assert.ok(chipBlock.includes('toneClass'))
   assert.ok(chipBlock.includes('class="fbtn sys-chip${sysPopoverOpen ? \' is-open\' : \'\'}${toneClass}"'))
   const resultBlock = frame.slice(
     frame.indexOf('function sysMeasureResultHtml'),
     frame.indexOf('function sysPopoverHtml')
   )
-  assert.ok(resultBlock.includes('memorySeverityClass(remoteHost?.memoryUsagePercent)'))
+  assert.ok(resultBlock.includes('memorySeverityClass(remoteHost?.memoryUsagePercent, thresholds)'))
+  assert.ok(resultBlock.includes('resolveThresholds(snap.thresholds)'))
   assert.ok(resultBlock.includes('class="sys-pct${remoteTone ? ` ${remoteTone}` : \'\'}"'))
   assert.ok(resultBlock.includes('formatSystemPercent(remoteHost.memoryUsagePercent)'))
 
@@ -1531,7 +1538,7 @@ test('UI genérica pt-BR: pendências/pedido/pergunta e medição remota condici
   assert.ok(css.includes('.tac-chip.host-remote'))
 })
 
-test('Barra superior .tac-actions contém apenas filtros, chip de sistema e refresh sem file input ou orca.files', () => {
+test('Barra superior .tac-actions contém apenas filtros, chip de sistema e refresh sem file input ou blueprint; exportações usam orca.files.saveAs', () => {
   const html = readFileSync(resolve(import.meta.dirname, 'panel.html'), 'utf8')
   const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
   const actionsStart = topBlock.indexOf('<div class="tac-actions">')
@@ -1541,9 +1548,15 @@ test('Barra superior .tac-actions contém apenas filtros, chip de sistema e refr
   assert.ok(actionsBlock.includes('data-toggle-filters="1"'))
   assert.ok(actionsBlock.includes('${sysChip(snap)}'))
   assert.ok(actionsBlock.includes('data-refresh="1"'))
-  assert.equal(frame.includes('orca.files'), false)
+  assert.equal(actionsBlock.includes('data-export-diag'), false)
+  assert.equal(actionsBlock.includes('data-export-item'), false)
+  assert.equal(actionsBlock.includes('bp-btn'), false)
+  assert.equal(actionsBlock.includes('type="file"'), false)
   assert.equal(html.includes('<input'), false)
   assert.equal(css.includes('.bp-btn'), false)
+  assert.ok(frame.includes('orca.files?.saveAs'))
+  assert.ok(frame.includes('buildSanitizedDiagnosticsJson(snap, sysMeasureResult)'))
+  assert.ok(frame.includes('buildItemDossierMarkdown(item, ownerBot, snap, activeLocale)'))
 })
 
 test('Estado vazio (0 bots): renderiza onboarding em 2 passos com Team Lead, servidores pareados opt-in e recarregar', () => {
@@ -1649,4 +1662,200 @@ test('Bloco D6: sem alertas visuais de modelo (⚠, is-warn, model-nonstandard e
   assert.equal(css.includes('.thread-model.is-warn'), false)
   assert.ok(css.includes('.thread-model {'))
   assert.ok(css.includes('.owner-model {'))
+})
+
+test('Fase 2 B5B: peek de terminal no worker usa estado em memória, render browser-safe e ações terminal-peek/focus/close', () => {
+  assert.ok(frame.includes("from './data/terminal-peek-view'"))
+  assert.ok(frame.includes('Map<string, TerminalPeekViewState>'))
+  assert.ok(frame.includes('openTerminalPeeks'))
+  assert.ok(frame.includes('shouldOfferTerminalPeek'))
+  const threadBlock = frame.slice(
+    frame.indexOf('function workerThread'),
+    frame.indexOf('function botCountSummary')
+  )
+  assert.ok(threadBlock.includes('shouldOfferTerminalPeek(worker, now, staleThresholdMs)'))
+  assert.ok(threadBlock.includes('data-peek-terminal="${esc(worker.workspaceId)}"'))
+  assert.ok(threadBlock.includes('data-peek-host="${esc(worker.hostId ?? \'\')}"'))
+  assert.ok(threadBlock.includes('>Terminal</button>'))
+  assert.ok(threadBlock.includes('renderTerminalPeekHtml(peekState, activeLocale)'))
+  assert.ok(threadBlock.indexOf('renderTerminalPeekHtml(peekState, activeLocale)') > threadBlock.indexOf('</div>'))
+
+  const peekStart = frame.indexOf('async function loadTerminalPeek')
+  const peekEnd = frame.indexOf('async function saveExportFile')
+  const peekBlock = frame.slice(peekStart, peekEnd)
+  assert.ok(peekBlock.includes("orca.plugin.request('action:terminal-peek'"))
+  assert.ok(peekBlock.includes('workspaceId,'))
+  assert.ok(peekBlock.includes('hostId: hostId || null'))
+  assert.ok(peekBlock.includes('loading: true'))
+  assert.ok(peekBlock.includes('loading: false'))
+  assert.ok(peekBlock.includes('result'))
+  assert.ok(peekBlock.includes('render()'))
+  assert.ok(peekBlock.includes("orca.plugin.request('action:terminal-focus'"))
+  assert.ok(peekBlock.includes('terminalId,'))
+  assert.ok(peekBlock.includes('showToast(str.terminalFocusFailed('))
+  assert.ok(peekBlock.includes('openTerminalPeeks.delete(workspaceId)'))
+  assert.ok(peekBlock.includes('function closeTerminalPeek'))
+
+  const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"), frame.indexOf('function emptyMemorySide'))
+  assert.ok(clickBlock.includes('[data-peek-terminal]'))
+  assert.ok(clickBlock.includes('[data-focus-terminal]'))
+  assert.ok(clickBlock.includes('[data-close-peek]'))
+  assert.ok(clickBlock.includes('loadTerminalPeek('))
+  assert.ok(clickBlock.includes('focusTerminal('))
+  assert.ok(clickBlock.includes('closeTerminalPeek('))
+})
+
+test('Fase 2 B5B: busca rápida, filtro de repositório, atalhos e preservação de foco/cursor entre renders', () => {
+  assert.ok(frame.includes("from './data/cockpit-search'"))
+  assert.ok(frame.includes("let searchQuery = ''"))
+  assert.ok(frame.includes("let repoFilter = 'all'"))
+  assert.ok(frame.includes('renderSearchBarHtml('))
+  assert.ok(frame.includes('extractRepoOptions(snap.items)'))
+  assert.ok(frame.includes('matchesItemSearch(item, searchQuery, repoFilter)'))
+  assert.ok(frame.includes('matchesBotSearch(bot, snap.items, searchQuery, repoFilter)'))
+  assert.ok(frame.includes('totalMatches'))
+  assert.ok(frame.includes('root.addEventListener(\'input\''))
+  assert.ok(frame.includes('root.addEventListener(\'change\''))
+  assert.ok(frame.includes('target.dataset?.searchInput'))
+  assert.ok(frame.includes("target.dataset?.repoFilter === undefined"))
+  assert.ok(frame.includes("repoFilter = (target as HTMLSelectElement).value || 'all'"))
+
+  const renderBlock = frame.slice(frame.indexOf('function render()'), frame.indexOf('type InspectorIconName'))
+  assert.ok(renderBlock.includes('activeSearchInputElement()'))
+  assert.ok(renderBlock.includes('selectionStart'))
+  assert.ok(renderBlock.includes('selectionEnd'))
+  assert.ok(renderBlock.includes('setSelectionRange'))
+  assert.ok(renderBlock.includes("root.querySelector<HTMLInputElement>('[data-search-input]')"))
+  assert.ok(renderBlock.includes('nextInput.focus()'))
+  assert.ok(renderBlock.includes('searchBarHtml(snap)'))
+
+  const shortcutsStart = frame.indexOf("document.addEventListener('keydown'")
+  const shortcutsEnd = frame.indexOf("document.addEventListener('click'")
+  const shortcutsBlock = frame.slice(shortcutsStart, shortcutsEnd)
+  assert.ok(shortcutsBlock.includes("key === '/'"))
+  assert.ok(shortcutsBlock.includes("key.toLowerCase() === 'k'"))
+  assert.ok(shortcutsBlock.includes('isTextEntryTarget(document.activeElement)'))
+  assert.ok(shortcutsBlock.includes('event.preventDefault()'))
+  assert.ok(shortcutsBlock.includes('input.focus()'))
+  assert.ok(shortcutsBlock.includes('input.select()'))
+  assert.ok(shortcutsBlock.includes('activeSearchInputElement()'))
+  assert.ok(shortcutsBlock.includes('searchQuery = \'\''))
+  assert.ok(shortcutsBlock.includes('activeSearch.blur()'))
+  assert.ok(shortcutsBlock.includes('closeSysPopover()'))
+  assert.ok(shortcutsBlock.includes('selectedItem !== null'))
+  assert.ok(shortcutsBlock.includes('closeDrawer()'))
+
+  const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"), frame.indexOf('function emptyMemorySide'))
+  assert.ok(clickBlock.includes('[data-clear-search]'))
+  assert.ok(clickBlock.includes("searchQuery = ''"))
+  assert.ok(clickBlock.includes("repoFilter = 'all'"))
+  const clearSearchBlock = clickBlock.slice(
+    clickBlock.indexOf("if (target.hasAttribute('data-clear-search'))"),
+    clickBlock.indexOf('if (target.dataset.activatePaired)')
+  )
+  assert.ok(clearSearchBlock.includes("searchQuery = ''"))
+  assert.ok(clearSearchBlock.includes("repoFilter = 'all'"))
+  assert.ok(clearSearchBlock.includes('render()'))
+})
+
+test('Fase 2 B5B: popover .diag clicável, reset de cache e exportação JSON/MD via orca.files.saveAs', () => {
+  assert.ok(frame.includes("from './data/diagnostics-export'"))
+  assert.ok(frame.includes('let diagPopoverOpen = false'))
+  assert.ok(frame.includes('data-toggle-diag="1"'))
+  assert.ok(frame.includes('role="button"'))
+  assert.ok(frame.includes('tabindex="0"'))
+  assert.ok(frame.includes('renderDiagnosticsPopoverHtml(snap, activeLocale)'))
+  assert.ok(frame.includes("orca.plugin.request('bridge:reset-cache')"))
+  assert.ok(frame.includes('buildSanitizedDiagnosticsJson(snap, sysMeasureResult)'))
+  assert.ok(frame.includes("'team-flow-diagnostics.json'"))
+  assert.ok(frame.includes("orca.files?.saveAs"))
+  assert.ok(frame.includes("outcome === 'unavailable'"))
+  assert.ok(frame.includes("outcome === 'cancelled'"))
+
+  const resetBlock = frame.slice(frame.indexOf('async function resetBridgeCache'), frame.indexOf('/** Fallback síncrono de cópia'))
+  assert.ok(resetBlock.includes("orca.plugin.request('bridge:reset-cache')"))
+  assert.ok(resetBlock.includes('isSnapshotPayload(next)'))
+  assert.ok(resetBlock.includes('applyIncomingSnapshot(next)'))
+  assert.ok(resetBlock.includes('diagPopoverOpen = false'))
+  assert.ok(resetBlock.includes('showToast(str.bridgeCacheReset)'))
+  assert.ok(resetBlock.includes('str.bridgeCacheResetFailed('))
+
+  const drawerBlock = frame.slice(frame.indexOf('function renderDrawer'), frame.indexOf('function closeDrawer'))
+  assert.ok(drawerBlock.includes('data-export-item="${esc(itemKey)}"'))
+  assert.ok(drawerBlock.includes("'Exportar MD'"))
+  const exportBlock = frame.slice(frame.indexOf('async function exportItemDossier'), frame.indexOf('async function resetBridgeCache'))
+  assert.ok(exportBlock.includes('buildItemDossierMarkdown(item, ownerBot, snap, activeLocale)'))
+  assert.ok(exportBlock.includes('`item-${item.number}-dossier.md`'))
+  assert.ok(exportBlock.includes('showToast(str.dossierExported)'))
+
+  const drawerClick = frame.slice(frame.indexOf("drawer.addEventListener('click'"))
+  assert.ok(drawerClick.includes('[data-export-item]'))
+  assert.ok(drawerClick.includes('exportItemDossier(target.dataset.exportItem)'))
+
+  const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"), frame.indexOf('function emptyMemorySide'))
+  for (const attr of ['[data-toggle-diag]', '[data-close-diag]', '[data-reset-bridge-cache]', '[data-export-diag]']) {
+    assert.ok(clickBlock.includes(attr), `handler raiz deveria cobrir ${attr}`)
+  }
+  assert.ok(clickBlock.includes('diagPopoverOpen = !diagPopoverOpen'))
+  assert.ok(clickBlock.includes('resetBridgeCache()'))
+  assert.ok(clickBlock.includes('exportDiagnosticsJson()'))
+})
+
+test('Fase 2 B5B: faixa de handoffs acima da esteira e limiares configuráveis em RAM e saída parada', () => {
+  assert.ok(frame.includes("from './data/handoff-view'"))
+  assert.ok(frame.includes('buildHandoffCards(snap, visibleBotIds)'))
+  assert.ok(frame.includes('renderHandoffsStripHtml(handoffs, activeLocale)'))
+  const renderBlock = frame.slice(frame.indexOf('function render()'), frame.indexOf('type InspectorIconName'))
+  assert.ok(renderBlock.indexOf('${handoffsStrip(snap)}') > 0)
+  assert.ok(renderBlock.indexOf('${handoffsStrip(snap)}') < renderBlock.indexOf('${pipeline(snap)}'))
+  const handoffsBlock = frame.slice(frame.indexOf('function handoffsStrip'), frame.indexOf('function diagFooterHtml'))
+  assert.ok(handoffsBlock.includes('visibleBotsForFilters(snap)'))
+  assert.ok(handoffsBlock.includes('visibleBotIds'))
+
+  assert.ok(frame.includes('const thresholds = resolveThresholds(snap.thresholds)'))
+  assert.ok(frame.includes('const staleThresholdMs = thresholds.staleOutputSeconds * 1000'))
+  assert.ok(frame.includes('memorySeverityClass(metrics?.host.memoryUsagePercent, thresholds)'))
+  assert.ok(frame.includes('memorySeverityClass(remoteHost?.memoryUsagePercent, thresholds)'))
+  assert.ok(frame.includes('isStaleOutput(worker, now, staleThresholdMs)'))
+  assert.ok(frame.includes('data-stale-ms="${staleThresholdMs}"'))
+  const tickBlock = frame.slice(frame.indexOf('function refreshRelativeTimes'), frame.indexOf('function stopRelativeTicker'))
+  assert.ok(tickBlock.includes('el.dataset.staleMs'))
+  assert.ok(tickBlock.includes('thresholdMs'))
+  assert.ok(frame.includes('thresholds.staleOutputSeconds * 1000'))
+})
+
+test('Fase 2 B5B: CSS cobre busca, handoffs, peek, popover diag e cursor sem introduzir alertas de modelo ou blueprint', () => {
+  for (const selector of [
+    '.search-bar',
+    '.search-input',
+    '.search-clear',
+    '.repo-select',
+    '.search-count',
+    '.handoffs-strip',
+    '.handoffs-strip-label',
+    '.handoff-pill',
+    '.handoff-pill.is-active',
+    '.terminal-peek',
+    '.terminal-peek-head',
+    '.terminal-peek-title',
+    '.terminal-peek-stamp',
+    '.terminal-peek-actions',
+    '.terminal-peek-out',
+    '.terminal-peek-loading',
+    '.terminal-peek-error',
+    '.terminal-peek-note',
+    '.diag-popover',
+    '.diag-header',
+    '.diag-sources',
+    '.diag-badge',
+    '.diag-popover-actions',
+    '.diag-action'
+  ]) {
+    assert.ok(css.includes(selector), `CSS deveria conter ${selector}`)
+  }
+  assert.match(css, /\.diag\s*\{[^}]*cursor:\s*pointer;/s)
+  assert.equal(css.includes('.bp-btn'), false)
+  assert.equal(css.includes('model-nonstandard'), false)
+  assert.equal(css.includes('model-unspecified'), false)
+  assert.equal(css.includes('.thread-model.is-warn'), false)
 })
