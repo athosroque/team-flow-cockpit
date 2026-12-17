@@ -1556,7 +1556,10 @@ test('Barra superior .tac-actions contém apenas filtros, chip de sistema e refr
   assert.equal(css.includes('.bp-btn'), false)
   assert.ok(frame.includes('orca.files?.saveAs'))
   assert.ok(frame.includes('buildSanitizedDiagnosticsJson(snap, sysMeasureResult)'))
-  assert.ok(frame.includes('buildItemDossierMarkdown(item, ownerBot, snap, activeLocale)'))
+  assert.equal(frame.includes('buildItemDossierMarkdown'), false)
+  assert.equal(frame.includes('data-export-item'), false)
+  assert.equal(frame.includes('Exportar MD'), false)
+  assert.equal(frame.includes('exportItemDossier'), false)
 })
 
 test('Estado vazio (0 bots): renderiza onboarding em 2 passos com Team Lead, servidores pareados opt-in e recarregar', () => {
@@ -1758,7 +1761,7 @@ test('Fase 2 B5B: busca rápida, filtro de repositório, atalhos e preservação
   assert.ok(clearSearchBlock.includes('render()'))
 })
 
-test('Fase 2 B5B: popover .diag clicável, reset de cache e exportação JSON/MD via orca.files.saveAs', () => {
+test('Fase 2 B5B: popover .diag clicável, reset de cache e exportação JSON via orca.files.saveAs', () => {
   assert.ok(frame.includes("from './data/diagnostics-export'"))
   assert.ok(frame.includes('let diagPopoverOpen = false'))
   assert.ok(frame.includes('data-toggle-diag="1"'))
@@ -1781,16 +1784,21 @@ test('Fase 2 B5B: popover .diag clicável, reset de cache e exportação JSON/MD
   assert.ok(resetBlock.includes('str.bridgeCacheResetFailed('))
 
   const drawerBlock = frame.slice(frame.indexOf('function renderDrawer'), frame.indexOf('function closeDrawer'))
-  assert.ok(drawerBlock.includes('data-export-item="${esc(itemKey)}"'))
-  assert.ok(drawerBlock.includes("'Exportar MD'"))
-  const exportBlock = frame.slice(frame.indexOf('async function exportItemDossier'), frame.indexOf('async function resetBridgeCache'))
-  assert.ok(exportBlock.includes('buildItemDossierMarkdown(item, ownerBot, snap, activeLocale)'))
-  assert.ok(exportBlock.includes('`item-${item.number}-dossier.md`'))
-  assert.ok(exportBlock.includes('showToast(str.dossierExported)'))
+  assert.ok(drawerBlock.includes('const topActions = `${workspaceTopButton}${chatButton}${homeButton}`'))
+  assert.equal(drawerBlock.includes('data-export-item'), false)
+  assert.equal(drawerBlock.includes('Exportar MD'), false)
+  assert.equal(drawerBlock.includes('exportMdLabel'), false)
+  assert.equal(drawerBlock.includes('exportMarkdownButton'), false)
+  assert.equal(drawerBlock.includes('exportItemDossier'), false)
+  assert.equal(frame.includes('data-export-item'), false)
+  assert.equal(frame.includes('Exportar MD'), false)
+  assert.equal(frame.includes('exportItemDossier'), false)
+  assert.equal(frame.includes('buildItemDossierMarkdown'), false)
 
   const drawerClick = frame.slice(frame.indexOf("drawer.addEventListener('click'"))
-  assert.ok(drawerClick.includes('[data-export-item]'))
-  assert.ok(drawerClick.includes('exportItemDossier(target.dataset.exportItem)'))
+  assert.equal(drawerClick.includes('[data-export-item]'), false)
+  assert.equal(drawerClick.includes('exportItemDossier'), false)
+  assert.equal(drawerClick.includes('target.dataset.exportItem'), false)
 
   const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"), frame.indexOf('function emptyMemorySide'))
   for (const attr of ['[data-toggle-diag]', '[data-close-diag]', '[data-reset-bridge-cache]', '[data-export-diag]']) {
