@@ -37,6 +37,8 @@ import {
   type OrcaCliBridge
 } from './data/orca-cli-bridge'
 import { goHomeBack, openBot, openWorkspace, type OpenHost } from './data/open-actions'
+import { focusWorkerTerminal, peekWorkerTerminal } from './data/terminal-peek'
+import { resolveThresholds } from './data/view-helpers'
 import {
   buildMemoryDiagnosticsResult,
   createSystemMetricsCollector,
@@ -151,11 +153,21 @@ export interface Settings {
   cliPath?: string
   /** Idioma do painel (`auto` | `en` | `pt-BR`). */
   language?: PanelLanguageSetting
+  /** Limiar percentual de memória para alerta; ausente permite overlay/default. */
+  memoryWarnPct?: number
+  /** Limiar percentual de memória para perigo; ausente permite overlay/default. */
+  memoryDangerPct?: number
+  /** Segundos sem saída para marcar worker vivo como parado; ausente permite overlay/default. */
+  staleOutputSeconds?: number
 }
 
 function normalizeLanguageSetting(value: unknown): PanelLanguageSetting {
   if (value === 'en' || value === 'pt-BR' || value === 'auto') return value
   return 'auto'
+}
+
+function finiteSettingNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
 export async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
@@ -192,7 +204,10 @@ export async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
     localOverlayPath,
     localConfigPath: localOverlayPath,
     cliPath: typeof raw.cliPath === 'string' ? raw.cliPath.trim() : '',
-    language: normalizeLanguageSetting(raw.language)
+    language: normalizeLanguageSetting(raw.language),
+    memoryWarnPct: finiteSettingNumber(raw.memoryWarnPct),
+    memoryDangerPct: finiteSettingNumber(raw.memoryDangerPct),
+    staleOutputSeconds: finiteSettingNumber(raw.staleOutputSeconds)
   }
 }
 
@@ -484,6 +499,7 @@ async function gatherWithDependencies(
   const overlay = await readOverlay({
     configPath: overlayPath || undefined
   }).catch(() => ({} as LocalOverlay))
+  const thresholds = resolveThresholds(settings, overlay)
   const effectiveTargetEnvironment = resolveEffectiveTargetEnvironment(
     settings.targetEnvironment,
     overlay.targetEnvironment
@@ -676,6 +692,7 @@ async function gatherWithDependencies(
     ...(effectiveRemoteLabel ? { remoteLabel: effectiveRemoteLabel } : {})
   })
   if (settings.language) snapshot.language = settings.language
+  snapshot.thresholds = thresholds
   if (pairedServers.length > 0) snapshot.pairedServers = pairedServers
   if (gatherWarnings.length > 0) {
     snapshot.warnings = [...(snapshot.warnings ?? []), ...gatherWarnings]
@@ -1219,6 +1236,22 @@ export default function activate(orca: OrcaWorkerApi): void {
   track(orca.panels.handle('action:open-bot', async (input) => openBot(host, input, log)))
   track(orca.panels.handle('action:home-back', async (input) => goHomeBack(host, input, log)))
   track(orca.panels.handle('action:open-workspace', async (input) => openWorkspace(host, input, log)))
+  track(
+    orca.panels.handle('action:terminal-peek', async (input) =>
+      peekWorkerTerminal(host, input)
+    )
+  )
+  track(
+    orca.panels.handle('action:terminal-focus', async (input) =>
+      focusWorkerTerminal(host, input)
+    )
+  )
+  track(
+    orca.panels.handle('bridge:reset-cache', async () => {
+      bridge.invalidate()
+      return refresh(orca, true)
+    })
+  )
 
   track(
     orca.panels.handle('hosts:list-paired', async () => {
