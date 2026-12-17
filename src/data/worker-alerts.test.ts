@@ -298,7 +298,7 @@ test('7. nova saída antes do 2º poll limpa a pendência e não alerta', () => 
 
 test('8. histerese exige 2 polls consecutivos >=10s e deduplica alerta', () => {
   const tracker = new WorkerAlertTracker()
-  const oldOutput = T0 - 200_000
+  const oldOutput = T0 - 175_000
   const bots = () => [
     makeBot([
       makeWorker({
@@ -381,12 +381,12 @@ test('9. piso mínimo de 180s ignora staleOutputSeconds menor e alerta acima de 
     []
   )
 
-  // 185s parado (acima do piso 180s), 2 polls com >=10s → 1 alerta
+  // 185s parado no 1º poll confirmável (acima do piso 180s), 2 polls com >=10s → 1 alerta
   const trackerLong = new WorkerAlertTracker()
   const stopped185 = () =>
     makeWorker({
       dispatchId: 'w-185',
-      lastOutputAtMs: T0 - 185_000,
+      lastOutputAtMs: T0 - 170_000,
       stateStartedAtMs: T0 - 400_000
     })
   const bots = () => [makeBot([stopped185()])]
@@ -400,7 +400,7 @@ test('9. piso mínimo de 180s ignora staleOutputSeconds menor e alerta acima de 
 
 test('10. cooldown de 15 min bloqueia stale após nova saída e libera em 900s', () => {
   const tracker = new WorkerAlertTracker()
-  const oldOutput = T0 - 200_000
+  const oldOutput = T0 - 175_000
   const newOutput = T0 + 30_000
   const snap = (lastOutputAtMs: number) => [
     makeBot([
@@ -488,7 +488,7 @@ test('11a. degradação local bloqueia falha local, retém knownFailureKeys e n�
 
 test('11b. degradação local/expired bloqueia stale local e limpa pendência sem bloquear remoto', () => {
   const tracker = new WorkerAlertTracker()
-  const oldOutput = T0 - 200_000
+  const oldOutput = T0 - 170_000
   const localWorker = () =>
     makeWorker({
       dispatchId: 'local-stale',
@@ -614,13 +614,14 @@ test('11d. fontes genéricas workers:all, workers e worktree-ps bloqueiam ambos 
   }
 })
 
-test('12. salto de relógio e retorno de suspensão zeram pendências e emitem 0 alertas', () => {
+test('12. salto de relógio e retorno de suspensão zeram pendências e emitem 0 alertas no salto', () => {
   const tracker = new WorkerAlertTracker()
+  const initialOutput = T0 - 170_000
   const staleWorker = (state: WorkerExecution['state'] = 'working') =>
     makeWorker({
       dispatchId: 'w-jump',
       state,
-      lastOutputAtMs: T0 - 200_000,
+      lastOutputAtMs: initialOutput,
       stateStartedAtMs: T0 - 400_000
     })
   assert.deepEqual(evaluate(tracker, T0, [makeBot([staleWorker('working')])]), [])
@@ -643,20 +644,26 @@ test('12. salto de relógio e retorno de suspensão zeram pendências e emitem 0
     evaluate(tracker, afterJump + 30_000, [makeBot([staleWorker('failed')])]),
     []
   )
-  // Voltando a working stale, precisa de 2 polls novos >= 10s
+  // Voltando a working stale, exige janela completa de carência pós-suspensão
   const workingBots = [makeBot([staleWorker('working')])]
   assert.deepEqual(evaluate(tracker, afterJump + 45_000, workingBots), [])
-  const events = evaluate(tracker, afterJump + 60_000, workingBots)
+  assert.deepEqual(evaluate(tracker, afterJump + 60_000, workingBots), [])
+  assert.deepEqual(evaluate(tracker, afterJump + 140_000, workingBots), [])
+  // Fim da carência: 1º poll apenas registra pendência
+  assert.deepEqual(evaluate(tracker, afterJump + 180_000, workingBots), [])
+  const events = evaluate(tracker, afterJump + 190_000, workingBots)
   assert.equal(events.length, 1)
   assert.equal(events[0].kind, 'stale')
+  assert.equal(events[0].lastOutputAtMs, initialOutput)
 
-  // Salto para trás (now < lastPollAtMs) também zera pendências
+  // Salto para trás (now < lastPollAtMs) também zera pendências e aplica carência
   const backwardTracker = new WorkerAlertTracker()
+  const backwardOutput = T0 - 175_000
   const backwardWorker = () =>
     makeWorker({
       dispatchId: 'w-backward',
       state: 'working',
-      lastOutputAtMs: T0 - 600_000,
+      lastOutputAtMs: backwardOutput,
       stateStartedAtMs: T0 - 900_000
     })
   const bots = [makeBot([backwardWorker()])]
@@ -664,7 +671,10 @@ test('12. salto de relógio e retorno de suspensão zeram pendências e emitem 0
   assert.deepEqual(evaluate(backwardTracker, T0 + 15_000, bots), [])
   assert.deepEqual(evaluate(backwardTracker, T0 - 60_000, bots), [])
   assert.deepEqual(evaluate(backwardTracker, T0 - 45_000, bots), [])
-  const backwardEvents = evaluate(backwardTracker, T0 - 30_000, bots)
+  assert.deepEqual(evaluate(backwardTracker, T0 - 30_000, bots), [])
+  assert.deepEqual(evaluate(backwardTracker, T0 + 60_000, bots), [])
+  assert.deepEqual(evaluate(backwardTracker, T0 + 120_000, bots), [])
+  const backwardEvents = evaluate(backwardTracker, T0 + 130_000, bots)
   assert.equal(backwardEvents.length, 1)
   assert.equal(backwardEvents[0].kind, 'stale')
 })
@@ -677,39 +687,49 @@ test('13. snooze suprime alertas sem retroativos e snooze(0) reativa imediatamen
       state,
       failureSummary: 'falha durante snooze'
     })
-  const staleWorker = () =>
+  const staleWorker = (lastOutputAtMs: number) =>
     makeWorker({
       dispatchId: 'w-snooze-stale',
-      lastOutputAtMs: T0 - 600_000,
+      lastOutputAtMs,
       stateStartedAtMs: T0 - 900_000
     })
-  const bots = (failedState: WorkerExecution['state']) => [
+  const bots = (failedState: WorkerExecution['state'], lastOutputAtMs: number) => [
     makeBot([failureWorker(failedState)], { id: 'bot-fail', name: 'Bot Falha' }),
-    makeBot([staleWorker()], { id: 'bot-stale', name: 'Bot Stale' })
+    makeBot([staleWorker(lastOutputAtMs)], { id: 'bot-stale', name: 'Bot Stale' })
   ]
-  assert.deepEqual(evaluate(tracker, T0, bots('working')), [])
+  assert.deepEqual(evaluate(tracker, T0, bots('working', T0)), [])
   assert.deepEqual(tracker.snooze(30, T0), { snoozedUntilMs: T0 + 30 * 60_000 })
   assert.equal(tracker.isSnoozed(T0), true)
   assert.equal(tracker.isSnoozed(T0 + 29 * 60_000), true)
 
   // Durante o snooze: falha nova e stale surgem; nada é emitido
-  assert.deepEqual(evaluate(tracker, T0 + 15_000, bots('failed')), [])
-  assert.deepEqual(evaluate(tracker, T0 + 30_000, bots('failed')), [])
-  assert.deepEqual(evaluate(tracker, T0 + 29 * 60_000, bots('failed')), [])
+  for (let offset = 100_000; offset <= 1_700_000; offset += 100_000) {
+    assert.deepEqual(evaluate(tracker, T0 + offset, bots('failed', T0)), [])
+  }
+  assert.deepEqual(evaluate(tracker, T0 + 29 * 60_000, bots('failed', T0)), [])
 
   // Expiração em T0+31min, com gap de exatamente 120s desde o último poll
   const afterExpiry = T0 + 29 * 60_000 + POLL_CLOCK_JUMP_MS
   assert.equal(afterExpiry, T0 + 31 * 60_000)
   assert.equal(tracker.isSnoozed(afterExpiry), false)
-  assert.deepEqual(evaluate(tracker, afterExpiry, bots('failed')), [])
+  assert.deepEqual(evaluate(tracker, afterExpiry, bots('failed', T0)), [])
   assert.equal(tracker.getSnoozeState().snoozedUntilMs, null)
 
-  // Confirmação fresca: <10s não alerta; >=10s pode alertar stale novo (falha antiga segue silenciosa)
-  assert.deepEqual(evaluate(tracker, afterExpiry + 5_000, bots('failed')), [])
-  const freshStale = evaluate(tracker, afterExpiry + 15_000, bots('failed'))
+  // Worker que ficou stale durante o snooze não dispara retroativo com a mesma assinatura
+  assert.deepEqual(evaluate(tracker, afterExpiry + 5_000, bots('failed', T0)), [])
+  assert.deepEqual(evaluate(tracker, afterExpiry + 15_000, bots('failed', T0)), [])
+  assert.deepEqual(evaluate(tracker, afterExpiry + 25_000, bots('failed', T0)), [])
+
+  // Nova saída após o snooze rearma o stale (falha antiga segue silenciosa)
+  const newOutput = afterExpiry + 60_000
+  assert.deepEqual(evaluate(tracker, afterExpiry + 60_000, bots('failed', newOutput)), [])
+  assert.deepEqual(evaluate(tracker, afterExpiry + 160_000, bots('failed', newOutput)), [])
+  assert.deepEqual(evaluate(tracker, afterExpiry + 245_000, bots('failed', newOutput)), [])
+  const freshStale = evaluate(tracker, afterExpiry + 255_000, bots('failed', newOutput))
   assert.equal(freshStale.length, 1)
   assert.equal(freshStale[0].kind, 'stale')
   assert.equal(freshStale[0].workerKey, 'w-snooze-stale')
+  assert.equal(freshStale[0].lastOutputAtMs, newOutput)
 
   // snooze(0) reativa imediatamente
   const immediate = new WorkerAlertTracker()
@@ -872,4 +892,96 @@ test('15. API pública: snooze/getSnoozeState/getAlertsState/reset e fallbacks d
     ),
     []
   )
+})
+
+test('16. P1 baseline: worker já stale no 1º poll não dispara nos polls 2 e 3 e nova saída rearma', () => {
+  const tracker = new WorkerAlertTracker()
+  const initialOutput = T0 - 600_000
+  const botsAt = (lastOutputAtMs: number) => [
+    makeBot([
+      makeWorker({
+        dispatchId: 'w-p1-baseline',
+        lastOutputAtMs,
+        stateStartedAtMs: T0 - 900_000
+      })
+    ])
+  ]
+  assert.deepEqual(evaluate(tracker, T0, botsAt(initialOutput), OPT_IN), [])
+  assert.deepEqual(evaluate(tracker, T0 + 15_000, botsAt(initialOutput), OPT_IN), [])
+  assert.deepEqual(evaluate(tracker, T0 + 30_000, botsAt(initialOutput), OPT_IN), [])
+
+  const newOutput = T0 + 40_000
+  assert.deepEqual(evaluate(tracker, T0 + 45_000, botsAt(newOutput), OPT_IN), [])
+  assert.deepEqual(evaluate(tracker, T0 + 145_000, botsAt(newOutput), OPT_IN), [])
+  assert.deepEqual(evaluate(tracker, T0 + 225_000, botsAt(newOutput), OPT_IN), [])
+  const events = evaluate(tracker, T0 + 235_000, botsAt(newOutput), OPT_IN)
+  assert.equal(events.length, 1)
+  assert.equal(events[0].kind, 'stale')
+  assert.equal(events[0].workerKey, 'w-p1-baseline')
+  assert.equal(events[0].lastOutputAtMs, newOutput)
+})
+
+test('17. P1 snooze: worker stale durante snooze não alerta retroativo e nova saída rearma', () => {
+  const tracker = new WorkerAlertTracker()
+  const initialOutput = T0
+  const botsAt = (lastOutputAtMs: number) => [
+    makeBot([
+      makeWorker({
+        dispatchId: 'w-p1-snooze',
+        lastOutputAtMs,
+        stateStartedAtMs: T0 - 900_000
+      })
+    ])
+  ]
+  assert.deepEqual(evaluate(tracker, T0, botsAt(initialOutput), OPT_IN), [])
+  assert.deepEqual(tracker.snooze(30, T0), { snoozedUntilMs: T0 + 30 * 60_000 })
+
+  for (let offset = 100_000; offset <= 1_700_000; offset += 100_000) {
+    assert.deepEqual(evaluate(tracker, T0 + offset, botsAt(initialOutput), OPT_IN), [])
+  }
+  assert.deepEqual(evaluate(tracker, T0 + 1_740_000, botsAt(initialOutput), OPT_IN), [])
+
+  const afterSnooze = T0 + 1_860_000
+  assert.equal(afterSnooze, T0 + 31 * 60_000)
+  assert.equal(tracker.isSnoozed(afterSnooze), false)
+  assert.deepEqual(evaluate(tracker, afterSnooze, botsAt(initialOutput), OPT_IN), [])
+  assert.deepEqual(evaluate(tracker, afterSnooze + 15_000, botsAt(initialOutput), OPT_IN), [])
+  assert.deepEqual(evaluate(tracker, afterSnooze + 30_000, botsAt(initialOutput), OPT_IN), [])
+
+  const newOutput = afterSnooze + 60_000
+  assert.deepEqual(evaluate(tracker, afterSnooze + 60_000, botsAt(newOutput), OPT_IN), [])
+  assert.deepEqual(evaluate(tracker, afterSnooze + 160_000, botsAt(newOutput), OPT_IN), [])
+  assert.deepEqual(evaluate(tracker, afterSnooze + 245_000, botsAt(newOutput), OPT_IN), [])
+  const events = evaluate(tracker, afterSnooze + 255_000, botsAt(newOutput), OPT_IN)
+  assert.equal(events.length, 1)
+  assert.equal(events[0].kind, 'stale')
+  assert.equal(events[0].workerKey, 'w-p1-snooze')
+  assert.equal(events[0].lastOutputAtMs, newOutput)
+})
+
+test('18. P1 suspensão: retorno pós-clockJump exige janela completa de carência e 2 polls', () => {
+  const tracker = new WorkerAlertTracker()
+  const preSuspendOutput = T0 - 60_000
+  const workersAt = () => [
+    makeBot([
+      makeWorker({
+        dispatchId: 'w-p1-suspend',
+        lastOutputAtMs: preSuspendOutput,
+        stateStartedAtMs: T0 - 400_000
+      })
+    ])
+  ]
+  assert.deepEqual(evaluate(tracker, T0, workersAt(), OPT_IN), [])
+  const wakeAt = T0 + 600_000
+  assert.deepEqual(evaluate(tracker, wakeAt, workersAt(), OPT_IN), [])
+  assert.deepEqual(evaluate(tracker, wakeAt + 12_000, workersAt(), OPT_IN), [])
+  assert.deepEqual(evaluate(tracker, wakeAt + 24_000, workersAt(), OPT_IN), [])
+  assert.deepEqual(evaluate(tracker, wakeAt + 100_000, workersAt(), OPT_IN), [])
+  assert.deepEqual(evaluate(tracker, wakeAt + 179_999, workersAt(), OPT_IN), [])
+  assert.deepEqual(evaluate(tracker, wakeAt + 180_000, workersAt(), OPT_IN), [])
+  const events = evaluate(tracker, wakeAt + 190_000, workersAt(), OPT_IN)
+  assert.equal(events.length, 1)
+  assert.equal(events[0].kind, 'stale')
+  assert.equal(events[0].workerKey, 'w-p1-suspend')
+  assert.equal(events[0].lastOutputAtMs, preSuspendOutput)
 })

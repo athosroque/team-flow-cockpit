@@ -1260,7 +1260,8 @@ test('B4A: gather notifica worker parado só após 2 polls confirmáveis (>=10s)
   try {
     const tracker = new WorkerAlertTracker()
     let clock = NOW
-    const staleOutputAt = NOW - 600_000
+    // Saída fresca no baseline (170s < piso 180s) e acima do limiar já no 1º poll confirmável
+    const staleOutputAt = NOW - 170_000
     const { bridge } = fakeAlertsGatherBridge({
       workers: () => [rawGatherWorker('dispatch-stale', 'working')],
       worktrees: () => [

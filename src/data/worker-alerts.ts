@@ -186,7 +186,8 @@ function staleLastOutputAtMs(
   entry: WorkerEntry,
   now: number,
   effectiveThresholdMs: number,
-  settings: WorkerAlertSettings
+  settings: WorkerAlertSettings,
+  lastClockJumpAtMs: number | null
 ): number | null {
   if (settings.notifyOnStaleWorker !== true) return null
   const worker = entry.worker
@@ -213,12 +214,20 @@ function staleLastOutputAtMs(
     if (now - stateStartedAtMs < effectiveThresholdMs) return null
   }
   if (now - lastOutputAtMs <= effectiveThresholdMs) return null
+  if (
+    lastClockJumpAtMs !== null &&
+    lastOutputAtMs <= lastClockJumpAtMs &&
+    now - lastClockJumpAtMs < effectiveThresholdMs
+  ) {
+    return null
+  }
   return lastOutputAtMs
 }
 
 export class WorkerAlertTracker {
   private initialized = false
   private lastPollAtMs = 0
+  private lastClockJumpAtMs: number | null = null
   private snoozedUntilMs: number | null = null
   private knownFailureKeys = new Set<string>()
   private pendingStale = new Map<string, PendingStaleConfirmation>()
@@ -237,12 +246,14 @@ export class WorkerAlertTracker {
     }
     const currentFailureKeys = collectCurrentFailureKeys(entries)
 
-    // 1º poll: apenas aprende o baseline de falhas/permissões, sem alertar.
+    // 1º poll: apenas aprende o baseline de falhas/permissões/stale, sem alertar.
     if (!this.initialized) {
       this.initialized = true
       this.lastPollAtMs = now
       this.pendingStale.clear()
       this.knownFailureKeys = new Set(currentFailureKeys)
+      const effectiveThresholdMs = effectiveStaleThresholdMs(input)
+      this.seedKnownStaleSignatures(entries, degraded, now, effectiveThresholdMs)
       return []
     }
 
@@ -251,6 +262,7 @@ export class WorkerAlertTracker {
     if (clockJumped) {
       this.pendingStale.clear()
       this.lastPollAtMs = now
+      this.lastClockJumpAtMs = now
       this.rebaseKnownFailureKeys(currentFailureKeys, degraded)
       return []
     }
@@ -260,6 +272,8 @@ export class WorkerAlertTracker {
       this.pendingStale.clear()
       this.lastPollAtMs = now
       this.rebaseKnownFailureKeys(currentFailureKeys, degraded)
+      const effectiveThresholdMs = effectiveStaleThresholdMs(input)
+      this.seedKnownStaleSignatures(entries, degraded, now, effectiveThresholdMs)
       return []
     }
 
@@ -315,7 +329,13 @@ export class WorkerAlertTracker {
       presentWorkerKeys.add(entry.workerKey)
       const lastOutputAtMs = degraded[entry.scope]
         ? null
-        : staleLastOutputAtMs(entry, now, effectiveThresholdMs, settings)
+        : staleLastOutputAtMs(
+            entry,
+            now,
+            effectiveThresholdMs,
+            settings,
+            this.lastClockJumpAtMs
+          )
       if (lastOutputAtMs === null) {
         this.pendingStale.delete(entry.workerKey)
         continue
@@ -391,12 +411,37 @@ export class WorkerAlertTracker {
   reset(): void {
     this.initialized = false
     this.lastPollAtMs = 0
+    this.lastClockJumpAtMs = null
     this.snoozedUntilMs = null
     this.knownFailureKeys.clear()
     this.pendingStale.clear()
     this.notifiedStaleSignature.clear()
     this.lastStaleAlertAtMs.clear()
     this.lastFailureAlertAtMs.clear()
+  }
+
+  private seedKnownStaleSignatures(
+    entries: WorkerEntry[],
+    degraded: ScopeDegradation,
+    now: number,
+    effectiveThresholdMs: number
+  ): void {
+    const settings: WorkerAlertSettings = {
+      notifyOnWorkerFailure: false,
+      notifyOnStaleWorker: true
+    }
+    for (const entry of entries) {
+      if (degraded[entry.scope]) continue
+      const lastOutputAtMs = staleLastOutputAtMs(
+        entry,
+        now,
+        effectiveThresholdMs,
+        settings,
+        this.lastClockJumpAtMs
+      )
+      if (lastOutputAtMs === null) continue
+      this.notifiedStaleSignature.set(entry.workerKey, lastOutputAtMs)
+    }
   }
 
   private rebaseKnownFailureKeys(
