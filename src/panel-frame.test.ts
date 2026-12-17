@@ -2745,7 +2745,8 @@ test('Drawer de Finalizados exibe todas as seções reais sem bloqueios doneItem
   assert.equal(drawerBlock.includes("doneItem ? '' :"), false)
   assert.equal(/doneItem\s*\?\s*''\s*:/.test(drawerBlock), false)
   assert.ok(drawerBlock.includes('<div class="block next-block"'))
-  assert.ok(drawerBlock.includes('descriptionBlock(item.fullDescription ?? item.description'))
+  assert.ok(drawerBlock.includes('descriptionBlock('))
+  assert.ok(drawerBlock.includes('descriptionHeading(item)'))
   assert.ok(drawerBlock.includes('${drawerExecutions(item, bot)}'))
   assert.ok(drawerBlock.includes('doneItem && doneCloseNote'))
   assert.ok(drawerBlock.includes('sessionValueHtml(item)'))
@@ -2799,4 +2800,24 @@ test('Drawer de Finalizados exibe todas as seções reais sem bloqueios doneItem
   assert.ok(rowBlock.includes('formatBrasiliaShortDateTime(timestampMs)'))
   assert.ok(rowBlock.includes('formatBrasiliaDateTime(timestampMs)'))
   assert.ok(rowBlock.includes('doneHistoryItemToDrawerItem(item, snap.bots)'))
+})
+
+test('Drawer de Finalizados evita duplicar closeNote em Descrição quando não há descrição real', () => {
+  const drawerBlock = frame.slice(
+    frame.indexOf('function renderDrawer'),
+    frame.indexOf('function closeDrawer')
+  )
+  assert.match(
+    drawerBlock,
+    /const hasRealDoneDescription = Boolean\(\s*\(doneItem\?\.fullDescription \?\? doneItem\?\.description \?\? ''\)\.trim\(\)\s*\)/
+  )
+  assert.match(
+    drawerBlock,
+    /descriptionBlock\(\s*doneItem && !hasRealDoneDescription && doneCloseNote\s*\?\s*undefined\s*:\s*item\.fullDescription \?\? item\.description/s
+  )
+  assert.ok(drawerBlock.includes('doneItem && doneCloseNote'))
+  assert.ok(drawerBlock.includes('done-close-note'))
+  assert.ok(drawerBlock.includes('str.closeNoteLabel'))
+  assert.ok(drawerBlock.includes(': item.fullDescription ?? item.description'))
+  assert.ok(drawerBlock.includes('? undefined'))
 })

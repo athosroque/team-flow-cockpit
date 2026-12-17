@@ -2304,6 +2304,9 @@ function renderDrawer(): void {
   }
   const str = panelStrings(snapshot)
   const doneCloseNote = doneItem ? (doneItem.closeNote ?? item.closeNote ?? '').trim() : ''
+  const hasRealDoneDescription = Boolean(
+    (doneItem?.fullDescription ?? doneItem?.description ?? '').trim()
+  )
   const bot = snapshot.bots.find((candidate) => candidate.id === item.ownerBotId)
   const sessionWorker = (bot?.activeWorkers ?? []).find((worker) => worker.kind === 'session')
   const sessionChat = sessionWorker?.chatId
@@ -2464,7 +2467,14 @@ function renderDrawer(): void {
           ? `<div class="block done-block" title="${esc(doneMeansText)}"><span class="k">Pronto quando</span>${renderDoneMeans(doneMeansText, item.status)}</div>`
           : ''
       }
-      ${descriptionBlock(item.fullDescription ?? item.description, descriptionHeading(item), descriptionOriginBadge(item), descriptionExpanded)}
+      ${descriptionBlock(
+        doneItem && !hasRealDoneDescription && doneCloseNote
+          ? undefined
+          : item.fullDescription ?? item.description,
+        descriptionHeading(item),
+        descriptionOriginBadge(item),
+        descriptionExpanded
+      )}
       ${
         item.snoozedUntilMs
           ? `<div class="block"><span class="k">Soneca até</span><span>${esc(formatBrasiliaDateTime(item.snoozedUntilMs))}</span></div>`
