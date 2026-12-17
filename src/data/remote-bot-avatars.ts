@@ -202,6 +202,12 @@ interface RemoteEnvironmentCache {
   avatars: Map<string, AvatarCacheEntry>
 }
 
+export interface RemoteAvatarErrorInfo {
+  target: string
+  stage: 'metadata' | 'avatars'
+  message: string
+}
+
 export interface LoadRemoteBotRecordsOptions {
   force?: boolean
   execFile?: typeof execFile
@@ -209,6 +215,8 @@ export interface LoadRemoteBotRecordsOptions {
   now?: () => number
   sshCommand?: string
   timeoutMs?: number
+  /** Diagnóstico opcional de falha SSH; nunca lança e preserva o fallback para o cache válido. */
+  onError?: (info: RemoteAvatarErrorInfo) => void
 }
 
 const remoteEnvironmentCache = new Map<string, RemoteEnvironmentCache>()
@@ -308,6 +316,24 @@ function runSsh(
       reject(error instanceof Error ? error : new Error(String(error)))
     }
   })
+}
+
+function errorMessageOf(error: unknown): string {
+  if (error instanceof Error && error.message.trim()) return error.message.trim()
+  const text = String(error ?? '').trim()
+  return text || 'erro desconhecido'
+}
+
+function notifyRemoteAvatarError(
+  handler: ((info: RemoteAvatarErrorInfo) => void) | undefined,
+  info: RemoteAvatarErrorInfo
+): void {
+  if (!handler) return
+  try {
+    handler(info)
+  } catch {
+    // Callback de diagnóstico nunca pode derrubar o fallback silencioso de cache.
+  }
 }
 
 function arrayFromParsed(parsed: unknown): unknown[] | null {
@@ -572,8 +598,13 @@ async function refreshRemoteBotRecords(
           toFetch,
           timeoutMs
         )
-      } catch {
+      } catch (error) {
         avatarFetchFailed = true
+        notifyRemoteAvatarError(options.onError, {
+          target,
+          stage: 'avatars',
+          message: errorMessageOf(error)
+        })
       }
       for (const folder of toFetch) {
         const key = keysByFolder.get(folder) as string
@@ -623,8 +654,13 @@ async function refreshRemoteBotRecords(
       })
     }
     return records
-  } catch {
+  } catch (error) {
     // Falha de SSH (metadados): não estende `fetchedAt`; preserva o último cache válido.
+    notifyRemoteAvatarError(options.onError, {
+      target,
+      stage: 'metadata',
+      message: errorMessageOf(error)
+    })
     if (cached) return cached.records
     return []
   }
@@ -661,7 +697,14 @@ export async function loadRemoteBotRecords(
     now,
     generation,
     requestId
-  ).catch(() => cached?.records ?? [])
+  ).catch((error: unknown) => {
+    notifyRemoteAvatarError(options.onError, {
+      target,
+      stage: 'metadata',
+      message: errorMessageOf(error)
+    })
+    return cached?.records ?? []
+  })
   let tracked: Promise<BotFsRecord[]>
   tracked = task.finally(() => {
     if (inflight.get(target) === tracked) inflight.delete(target)

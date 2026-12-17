@@ -43,41 +43,38 @@ export function isBotWorking(bot: BotNode): boolean {
 }
 
 export function isBotWaitingReview(bot: BotNode, items: readonly TaskFlowItem[]): boolean {
-  if (
-    bot.liveState === 'reviewing' ||
-    bot.liveState === 'waiting' ||
-    bot.liveState === 'needs-you'
-  ) {
-    return true
-  }
-  if (bot.needsYouCount > 0) return true
+  if (bot.liveState === 'reviewing') return true
   if (
     bot.activeWorkers.some(
       (worker) =>
-        worker.state === 'waiting' ||
+        String(worker.state) === 'permission' ||
         Boolean(worker.permissionBlocked) ||
-        (worker.attentionCategories ?? []).some((category) => category.toLowerCase() === 'permission')
+        worker.attentionKind === 'permission' ||
+        (worker.attentionCategories ?? []).some(
+          (category) => category.toLowerCase().includes('permission')
+        )
     )
   ) {
     return true
   }
-  return openItemsForBot(bot.id, items).some(
-    (item) =>
-      item.status === 'reviewing' ||
-      item.status === 'waiting' ||
-      item.status === 'needs-you'
-  )
+  return openItemsForBot(bot.id, items).some((item) => item.status === 'reviewing')
 }
+
+const NON_IDLE_ITEM_STATUSES = new Set<TaskFlowItem['status']>([
+  'in-progress',
+  'reviewing',
+  'waiting',
+  'blocked',
+  'needs-you'
+])
 
 export function isBotNonIdle(bot: BotNode, items: readonly TaskFlowItem[]): boolean {
   if (bot.liveState !== 'idle') return true
-  if (bot.needsYouCount > 0 || bot.openItemsCount > 0) return true
+  if (bot.needsYouCount > 0) return true
   if (isBotWorking(bot) || isBotWaitingReview(bot, items)) return true
+  if (bot.activeWorkers.length > 0) return true
   const open = openItemsForBot(bot.id, items)
-  return open.some((item) => {
-    const next = item.nextStepLabel.trim()
-    return next !== IDLE_NEXT_STEP_LABEL
-  })
+  return open.some((item) => NON_IDLE_ITEM_STATUSES.has(item.status))
 }
 
 export function matchesBotStateFilter(

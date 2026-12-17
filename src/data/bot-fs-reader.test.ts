@@ -89,17 +89,22 @@ test('modelLabelFor exibe provider/model real e nunca inventa DeepSeek quando au
   assert.equal(modelLabelFor(''), 'Agente')
 })
 
-test('modelStatusFor destaca padrão esperado, omissão e modelo gratuito/fora do padrão', () => {
+test('modelStatusFor: qualquer modelo explícito é standard e omissão vira unspecified', () => {
   assert.equal(modelStatusFor('opencode/opencode-go/deepseek-v4.1-flash'), 'standard')
   assert.equal(modelStatusFor('opencode-go/deepseek-v4.1-flash'), 'standard')
+  assert.equal(modelStatusFor('opencode/big-pickle'), 'standard')
+  assert.equal(modelStatusFor('opencode/opencode-go/subq-savant-1.4-free'), 'standard')
+  assert.equal(modelStatusFor('opencode/opencode/free-model'), 'standard')
+  assert.equal(modelStatusFor('opencode/opencode-go/outro-modelo'), 'standard')
+  assert.equal(modelStatusFor('claude/claude-opus-4-6'), 'standard')
+  assert.equal(modelStatusFor('antigravity/gemini-4-hydrogen'), 'standard')
   assert.equal(modelStatusFor('opencode'), 'unspecified')
   assert.equal(modelStatusFor('opencode/'), 'unspecified')
-  assert.equal(modelStatusFor('opencode/big-pickle'), 'nonstandard')
-  assert.equal(modelStatusFor('opencode/opencode-go/subq-savant-1.4-free'), 'nonstandard')
-  assert.equal(modelStatusFor('opencode/opencode/free-model'), 'nonstandard')
-  assert.equal(modelStatusFor('opencode/opencode-go/outro-modelo'), 'nonstandard')
   assert.equal(modelStatusFor('antigravity'), 'unspecified')
-  assert.equal(modelStatusFor('antigravity/gemini-4-hydrogen'), 'standard')
+  assert.equal(modelStatusFor(''), 'unspecified')
+  assert.equal(modelStatusFor('   '), 'unspecified')
+  assert.equal(modelStatusFor(null), 'unspecified')
+  assert.equal(modelStatusFor(undefined), 'unspecified')
 })
 
 function botRecord(overrides: {
@@ -241,6 +246,72 @@ test('mergeBotRecords: bot ssh casa remoteRecords por id e, sem id, por nome nor
     merged.find((record) => record.folder === 'crawler-bot')?.avatar.src,
     dataUrl('por-nome')
   )
+})
+
+test('mergeBotRecords: bot ssh nunca consome diskRecords local e preserva o homônimo local', () => {
+  const localDisk = [
+    botRecord({
+      id: 'local-profile',
+      name: 'Profile Bot',
+      folder: 'profileBot',
+      src: dataUrl('local-profile'),
+      avatarRaw: 'upload:local-profile',
+      agent: 'opencode',
+      rawAgent: 'opencode',
+      launchModel: 'opencode-go/deepseek-v4.1-flash',
+      launchEffort: 'high'
+    })
+  ]
+  // SSH vem primeiro: o antigo match por nome consumia o disco local e o bot local perdia avatar/pasta/launch.
+  const metas: BotMeta[] = [
+    { id: 'ssh-profile', name: 'Profile Bot', agent: 'opencode', hostKind: 'ssh' },
+    { id: 'local-profile', name: 'Profile Bot', agent: 'opencode', hostKind: 'local' }
+  ]
+  const merged = mergeBotRecords(localDisk, metas, { botListOk: true, remoteRecords: [] })
+  assert.equal(merged.length, 2)
+
+  const local = merged.find((record) => record.id === 'local-profile')
+  assert.equal(local?.folder, 'profileBot')
+  assert.equal(local?.avatar.kind, 'data')
+  assert.equal(local?.avatar.src, dataUrl('local-profile'))
+  assert.equal(local?.avatarRaw, 'upload:local-profile')
+  assert.equal(local?.launchModel, 'opencode-go/deepseek-v4.1-flash')
+  assert.equal(local?.launchEffort, 'high')
+
+  const ssh = merged.find((record) => record.id === 'ssh-profile')
+  assert.ok(ssh, 'bot ssh sem match remoto deve cair em recordFromMeta')
+  assert.equal(ssh?.folder, 'profile-bot')
+  assert.equal(ssh?.avatar.kind, 'asset')
+  assert.notEqual(ssh?.avatar.src, dataUrl('local-profile'))
+  assert.equal(ssh?.launchModel, undefined)
+  assert.equal(ssh?.launchEffort, undefined)
+
+  const remoteRecords = [
+    botRecord({
+      id: 'ssh-profile',
+      name: 'Profile Bot',
+      folder: 'profile-bot',
+      src: dataUrl('remote-profile')
+    })
+  ]
+  const withRemote = mergeBotRecords(localDisk, metas, { botListOk: true, remoteRecords })
+  assert.equal(
+    withRemote.find((record) => record.id === 'local-profile')?.avatar.src,
+    dataUrl('local-profile')
+  )
+  assert.equal(
+    withRemote.find((record) => record.id === 'ssh-profile')?.avatar.src,
+    dataUrl('remote-profile')
+  )
+
+  const sshByIdConflict = mergeBotRecords(
+    localDisk,
+    [{ id: 'local-profile', name: 'Profile Bot', agent: 'opencode', hostKind: 'ssh' }],
+    { botListOk: true, remoteRecords: [] }
+  )
+  assert.equal(sshByIdConflict.length, 1)
+  assert.equal(sshByIdConflict[0].folder, 'profile-bot')
+  assert.notEqual(sshByIdConflict[0].avatar.src, dataUrl('local-profile'))
 })
 
 test('mergeBotRecords: bots locais ignoram homônimo antigo em remoteRecords e usam só diskRecords', () => {
@@ -393,6 +464,31 @@ test('loadBotRecords lê launch.model e launch.options.effort reais do bot.json 
     assert.equal(records[0].rawAgent, 'claude')
     assert.equal(records[0].launchModel, 'claude-opus-4-6')
     assert.equal(records[0].launchEffort, 'high')
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('loadBotRecords lê paused booleano do bot.json', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-bot-paused-'))
+  try {
+    const pausedDir = path.join(root, 'bot-pausado')
+    const activeDir = path.join(root, 'bot-ativo')
+    await fs.mkdir(pausedDir, { recursive: true })
+    await fs.mkdir(activeDir, { recursive: true })
+    await fs.writeFile(
+      path.join(pausedDir, 'bot.json'),
+      JSON.stringify({ id: 'bot-pausado', name: 'Bot Pausado', agent: 'opencode', paused: true }),
+      'utf8'
+    )
+    await fs.writeFile(
+      path.join(activeDir, 'bot.json'),
+      JSON.stringify({ id: 'bot-ativo', name: 'Bot Ativo', agent: 'opencode' }),
+      'utf8'
+    )
+    const records = await loadBotRecords(root)
+    assert.equal(records.find((record) => record.id === 'bot-pausado')?.paused, true)
+    assert.equal(records.find((record) => record.id === 'bot-ativo')?.paused, undefined)
   } finally {
     await fs.rm(root, { recursive: true, force: true })
   }

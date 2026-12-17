@@ -281,13 +281,23 @@ export function formatUtcTimesToBrasilia(text?: string | null, referenceMs?: num
 }
 
 /**
- * Assinatura estrutural do snapshot para o painel: ignora relógio, revisão e métricas de
- * sistema voláteis, permitindo pular repinturas quando nada estrutural mudou.
+ * Assinatura estrutural do snapshot para o painel: ignora relógio, revisão, métricas de
+ * sistema e metadados de degradação voláteis (inclusive idades `(NNNs)` nos warnings),
+ * permitindo pular repinturas quando nada estrutural mudou.
  */
 export function snapshotStructuralSignature(snapshot: TelemetrySnapshot): string {
-  const { generatedAtMs: _generatedAtMs, revision: _revision, systemMetrics: _systemMetrics, ...rest } =
-    snapshot
-  return JSON.stringify(rest)
+  const {
+    generatedAtMs: _generatedAtMs,
+    revision: _revision,
+    systemMetrics: _systemMetrics,
+    degradation: _degradation,
+    warnings,
+    ...rest
+  } = snapshot
+  const normalizedWarnings = (warnings ?? []).map((warning) =>
+    String(warning).replace(/\(\d+s(?:\s*>\s*\d+s)?\)/g, '(…s)')
+  )
+  return JSON.stringify({ ...rest, warnings: normalizedWarnings })
 }
 /** Rótulo pt-BR do estado de um PR (`open` -> `Aberto`, etc.). */
 export function prStateLabel(state?: string | null): string {
@@ -914,7 +924,7 @@ export const ATTENTION_LABEL: Record<WorkerAttentionKind, string> = {
  * nunca dentro de IDs/hashes (`ctx_4025784e6e4e`, SHAs e afins).
  */
 const CREDIT_PATTERN =
-  /(credit|crédito|credito|quota|\bcotas?\b|balance|saldo|billing|insufficient|payment|rate[\s_-]?limit|limit[\s_-]?exceeded|(?<![a-z0-9_])(?:http\s*)?402(?![a-z0-9_]))/i
+  /(?:insufficient[\s_-]+(?:credits?|balance|funds|quota)|(?:credits?|cr[eé]ditos?)[\s_-]+(?:exhausted|depleted|limit|zero|esgotad[oa]s?)|quota[\s_-]+(?:exceeded|exhausted|depleted)|limit[\s_-]?exceeded|rate[\s_-]?limit|billing|saldo[\s_-]+(?:insuficiente|esgotado|zerado)|sem[\s_-]+cr[eé]ditos?|(?<![a-z0-9_])(?:http\s*)?402(?![a-z0-9_]))/i
 const PERMISSION_PATTERN =
   /(permission|permiss[aã]o|(?:approv(?:al|e|ed)|aprova(?:[cç][aã]o|do|da)?)[\s\w-]{0,20}?(?:command|comando|tool|ferramenta|terminal|execu\w*|run|rodar)|(?:command|comando|tool|ferramenta|terminal|execu\w*|run|rodar)[\s\w-]{0,20}?(?:approv(?:al|e|ed)|aprova(?:[cç][aã]o|do|da)?))/i
 const FAILURE_PATTERN =
@@ -960,12 +970,36 @@ export function classifyWorkerAttention(signal?: WorkerAttentionSignal | null): 
   const lastMessage = trimmed(signal?.lastMessage)
   const categoryText = categories.join(' ')
 
-  const permission =
+  const failedState = isFailedState(state)
+  // Alinhado a `ACTIVE_WORKER_STATES`: estados saudáveis nunca viram permissão/erro
+  // apenas por palavras soltas em `reason`/`outcome`/`lastMessage`.
+  const healthyState =
+    state === 'working' ||
+    state === 'waiting' ||
+    state === 'ready' ||
+    state === 'running' ||
+    state === 'active'
+  const successfulOutcome = SUCCESS_OUTCOME_PATTERN.test(outcome)
+  const outcomeFailure = Boolean(outcome) && !successfulOutcome
+  const categoryFailure = categories.some(
+    (category) => CREDIT_PATTERN.test(category) || FAILURE_PATTERN.test(category)
+  )
+  const explicitPermission =
     signal?.permissionBlocked === true ||
     state === 'permission' ||
-    categories.includes('permission') ||
-    PERMISSION_PATTERN.test(`${reason} ${outcome} ${categoryText}`)
-  if (permission) {
+    categories.some((category) => category.includes('permission'))
+  // `PERMISSION_PATTERN` em `reason`/`outcome` só vale com sinal real de espera,
+  // bloqueio ou falha — nunca em estado saudável sem `permissionBlocked`/categoria.
+  const permissionSignal =
+    failedState ||
+    state === 'blocked' ||
+    signal?.interrupted === true ||
+    outcomeFailure ||
+    categoryFailure ||
+    (!state && !successfulOutcome && (Boolean(reason) || Boolean(outcome)))
+  const textualPermission =
+    !healthyState && permissionSignal && PERMISSION_PATTERN.test(`${reason} ${outcome}`)
+  if (explicitPermission || textualPermission) {
     return {
       kind: 'permission',
       label: ATTENTION_LABEL.permission,
@@ -977,16 +1011,9 @@ export function classifyWorkerAttention(signal?: WorkerAttentionSignal | null): 
   // `lastMessage` só pode classificar crédito/falha quando há uma falha real:
   // mensagem de uma sessão saudável em execução não vira `💳 Sem crédito`/`⚠ Erro`
   // só por conter palavras (por exemplo um ID `ctx_402...`) no texto.
-  const failedState = isFailedState(state)
-  const healthyState = state === 'working' || state === 'waiting'
-  const categoryFailure = categories.some(
-    (category) => CREDIT_PATTERN.test(category) || FAILURE_PATTERN.test(category)
-  )
-  const successfulOutcome = SUCCESS_OUTCOME_PATTERN.test(outcome)
   // `reason`/`outcome` isolados nunca viram falha enquanto o worker segue em execução/espera:
   // só um estado de falha, categoria de falha, interrupção explícita ou outcome não-bem-sucedido
   // liberam `CREDIT_PATTERN` sobre `lastMessage` e o ramo de erro por texto.
-  const outcomeFailure = Boolean(outcome) && !successfulOutcome
   const failureSignal =
     failedState ||
     categoryFailure ||

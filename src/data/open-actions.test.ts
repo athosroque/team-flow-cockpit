@@ -1,7 +1,15 @@
 // Testes das ações de navegação alinhadas à Host API 1.11: `bot.open`/`workspace.open`
 // com `hostId` opcional (sem `chatId`), detecção por feature e fallback do CLI.
 import { assert, test } from 'orca/testing'
-import { goHomeBack, openBot, openWorkspace, type OpenHost } from './open-actions'
+import {
+  botFallback,
+  goHomeBack,
+  matchesBotWorkspace,
+  openBot,
+  openWorkspace,
+  workspaceFallback,
+  type OpenHost
+} from './open-actions'
 
 interface Call {
   method: string
@@ -10,7 +18,14 @@ interface Call {
 
 function fakeHost(options: {
   methods?: string[]
-  workspaces?: { id: string; name?: string; path?: string; branch?: string | null; hostId?: string | null }[]
+  workspaces?: {
+    id: string
+    name?: string
+    path?: string
+    kind?: string | null
+    branch?: string | null
+    hostId?: string | null
+  }[]
   onCall?: (method: string, params: unknown) => unknown
 }): { host: OpenHost; calls: Call[] } {
   const methods = new Set(options.methods ?? ['workspace.list', 'workspace.open'])
@@ -51,14 +66,14 @@ test('goHomeBack cai no openBot quando commands.run falha ou não existe', async
     }
   })
   const fromError = await goHomeBack(failed.host, botInput)
-  assert.deepEqual(fromError, { ok: false, reason: 'paired_bot_not_openable_yet', fallbackCommand: "orca bot chats --bot 'Profile Bot'", message: "O bot Profile Bot ainda não abre pelo painel; use o comando abaixo." })
+  assert.deepEqual(fromError, { ok: false, reason: 'paired_bot_not_openable_yet', fallbackCommand: botFallback(botInput, process.platform), message: "O bot Profile Bot ainda não abre pelo painel; use o comando abaixo." })
 
   const unavailable = fakeHost({ methods: ['workspace.list', 'workspace.open'], workspaces: [] })
   const result = await goHomeBack(unavailable.host, {
     ...botInput,
     chatId: 'home-1'
   })
-  assert.deepEqual(result, { ok: false, reason: 'paired_bot_not_openable_yet', fallbackCommand: "orca bot chats open 'home-1' --bot 'Profile Bot'", message: "O bot Profile Bot ainda não abre pelo painel; use o comando abaixo." })
+  assert.deepEqual(result, { ok: false, reason: 'paired_bot_not_openable_yet', fallbackCommand: botFallback({ ...botInput, chatId: 'home-1' }, process.platform), message: "O bot Profile Bot ainda não abre pelo painel; use o comando abaixo." })
   assert.equal(unavailable.calls.some((call) => call.method === 'commands.run'), false)
 })
 
@@ -124,7 +139,7 @@ test('openBot local sem hostId chama bot.open só com botId quando não há work
 
 test('openBot pareado devolve ok:false e comando de fallback concreto', async () => {
   const { host } = fakeHost({ workspaces: [] })
-  const result = await openBot(host, { ...botInput, chatId: 'chat-9' })
+  const result = await openBot(host, { ...botInput, chatId: 'chat-9' }, undefined, 'linux')
   assert.equal(result.ok, false)
   assert.equal(result.reason, 'paired_bot_not_openable_yet')
   assert.equal(
@@ -135,7 +150,7 @@ test('openBot pareado devolve ok:false e comando de fallback concreto', async ()
 
 test('openBot sem chat devolve o comando de listagem como fallback', async () => {
   const { host } = fakeHost({ workspaces: [] })
-  const result = await openBot(host, botInput)
+  const result = await openBot(host, botInput, undefined, 'linux')
   assert.equal(result.fallbackCommand, "orca bot chats --bot 'Profile Bot'")
 })
 
@@ -148,7 +163,7 @@ test('openBot cai no fallback quando bot.open falha', async () => {
       return { workspaces: [] }
     }
   })
-  const result = await openBot(host, botInput)
+  const result = await openBot(host, botInput, undefined, 'linux')
   assert.equal(result.ok, false)
   assert.equal(result.reason, 'action_failed')
   assert.equal(result.fallbackCommand, "orca bot chats --bot 'Profile Bot'")
@@ -199,7 +214,7 @@ test('openWorkspace pareado ausente de workspace.list abre com workspaceId + hos
 
 test('openWorkspace pareado sem hostId (Orca antigo) devolve ok:false e worktree activate', async () => {
   const { host } = fakeHost({ workspaces: [] })
-  const result = await openWorkspace(host, { workspaceId: 'folder:abc', host: 'ssh:remote' })
+  const result = await openWorkspace(host, { workspaceId: 'folder:abc', host: 'ssh:remote' }, undefined, 'linux')
   assert.equal(result.ok, false)
   assert.equal(result.reason, 'paired_workspace_not_openable_yet')
   assert.equal(result.fallbackCommand, "orca worktree activate --worktree 'folder:abc'")
@@ -207,7 +222,7 @@ test('openWorkspace pareado sem hostId (Orca antigo) devolve ok:false e worktree
 
 test('openWorkspace sem workspace.open nem bot.open na Host API devolve fallback', async () => {
   const { host } = fakeHost({ methods: ['workspace.list'], workspaces: [] })
-  const result = await openWorkspace(host, { workspaceId: 'wt-1', identityKey: 'repo-1::/w' })
+  const result = await openWorkspace(host, { workspaceId: 'wt-1', identityKey: 'repo-1::/w' }, undefined, 'linux')
   assert.equal(result.ok, false)
   assert.equal(result.fallbackCommand, "orca worktree activate --worktree 'identity:repo-1::/w'")
 })
@@ -222,7 +237,7 @@ test('openWorkspace cai no fallback quando workspace.open falha em Orca antigo',
       return { workspaces: [{ id: 'wt-1', name: 'feat/ui', branch: 'feat/ui', hostId: 'local' }] }
     }
   })
-  const result = await openWorkspace(host, { workspaceId: 'wt-1' })
+  const result = await openWorkspace(host, { workspaceId: 'wt-1' }, undefined, 'linux')
   assert.equal(result.ok, false)
   assert.equal(result.reason, 'action_failed')
   assert.equal(result.fallbackCommand, "orca worktree activate --worktree 'id:wt-1'")
@@ -238,7 +253,7 @@ test('openWorkspace pareado mapeia host_not_found para unavailable', async () =>
       return { workspaces: [] }
     }
   })
-  const result = await openWorkspace(host, { workspaceId: 'folder:abc', hostId: 'ssh:remote' })
+  const result = await openWorkspace(host, { workspaceId: 'folder:abc', hostId: 'ssh:remote' }, undefined, 'linux')
   assert.equal(result.ok, false)
   assert.equal(result.reason, 'unavailable')
   assert.equal(result.fallbackCommand, "orca worktree activate --worktree 'folder:abc'")
@@ -368,7 +383,14 @@ test('Host API 1.10 (!host.has("bot.open")): openWorkspace e openBot nunca envia
 
   const botRemote110 = fakeHost({
     methods: ['workspace.list', 'workspace.open'],
-    workspaces: [{ id: 'ws-bot-110', name: 'Profile Bot', hostId: 'runtime:abc' }]
+    workspaces: [
+      {
+        id: 'ws-bot-110',
+        name: 'Profile Bot',
+        path: 'C:\\Users\\user\\.orca\\bots\\profileBot',
+        hostId: 'runtime:abc'
+      }
+    ]
   })
   const resBot = await openBot(botRemote110.host, { ...botInput, hostId: 'runtime:abc' })
   assert.deepEqual(resBot, { ok: true, opened: 'workspace', workspaceId: 'ws-bot-110' })
@@ -488,4 +510,175 @@ test('openWorkspace casa identityKey com ou sem prefixo identity:', async () => 
   })
   assert.equal(prefixedInput.ok, true)
   assert.equal(prefixedInput.workspaceId, 'repo-1::/work/ui')
+})
+
+// --- Bloco B: descoberta de bots, modelos e ações de abertura ---------------------------
+
+test('matchesBotWorkspace rejeita repo git homônimo e aceita pasta/home de bot ou kind folder', () => {
+  const input = { botId: 'bot-profile', botName: 'Profile Bot', folder: 'profileBot' }
+  assert.equal(
+    matchesBotWorkspace(
+      { id: 'git-1', name: 'Profile Bot', path: 'C:\\work\\profile-bot', kind: 'repo' },
+      input
+    ),
+    false,
+    'repositório git comum com o mesmo nome do bot não pode casar'
+  )
+  assert.equal(
+    matchesBotWorkspace({ id: 'git-2', name: 'Profile Bot', path: '/home/user/repos/profile-bot' }, input),
+    false
+  )
+  assert.equal(
+    matchesBotWorkspace(
+      { id: 'ws-bot', name: 'Profile Bot', path: 'C:\\Users\\user\\.orca\\bots\\profileBot' },
+      input
+    ),
+    true
+  )
+  assert.equal(
+    matchesBotWorkspace({ id: 'ws-bot-2', name: 'Outro Nome', path: '/home/user/.orca/bots/profileBot' }, input),
+    true
+  )
+  assert.equal(
+    matchesBotWorkspace(
+      { id: 'ws-folder', name: 'Profile Bot', path: '/repo/profile-bot', kind: 'folder' },
+      input
+    ),
+    true
+  )
+  assert.equal(
+    matchesBotWorkspace(
+      { id: 'ws-folder-2', name: 'Outro Bot', path: '/repo/profile-bot', kind: 'folder' },
+      input
+    ),
+    false
+  )
+  assert.equal(
+    matchesBotWorkspace(
+      {
+        id: 'ws-outro-host',
+        name: 'Profile Bot',
+        path: 'C:\\Users\\user\\.orca\\bots\\profileBot',
+        hostId: 'runtime:abc'
+      },
+      { ...input, hostId: 'local' }
+    ),
+    false
+  )
+})
+
+test('openBot ignora repo git homônimo e escolhe a pasta de bot real', async () => {
+  const { host, calls } = fakeHost({
+    methods: ['workspace.list', 'workspace.open'],
+    workspaces: [
+      {
+        id: 'repo-git',
+        name: 'Profile Bot',
+        path: 'C:\\work\\profile-bot',
+        branch: 'main',
+        kind: 'repo'
+      },
+      {
+        id: 'ws-bot',
+        name: 'Profile Bot',
+        path: 'C:\\Users\\user\\.orca\\bots\\profileBot',
+        hostId: 'local'
+      }
+    ]
+  })
+  const result = await openBot(host, botInput)
+  assert.deepEqual(result, { ok: true, opened: 'workspace', workspaceId: 'ws-bot' })
+  assert.deepEqual(calls.at(-1), {
+    method: 'workspace.open',
+    params: { workspaceId: 'ws-bot' }
+  })
+})
+
+test('openBot não abre repo git homônimo quando não há workspace de bot', async () => {
+  const { host, calls } = fakeHost({
+    methods: ['workspace.list', 'workspace.open', 'bot.open'],
+    workspaces: [
+      {
+        id: 'repo-git',
+        name: 'Profile Bot',
+        path: '/home/user/work/profile-bot',
+        branch: 'main',
+        kind: 'repo'
+      }
+    ]
+  })
+  const result = await openBot(host, botInput)
+  assert.deepEqual(result, { ok: true, opened: 'bot' })
+  assert.equal(calls.some((call) => call.method === 'workspace.open'), false)
+  assert.deepEqual(calls.at(-1), { method: 'bot.open', params: { botId: 'bot-cur' } })
+})
+
+test('openWorkspace checa host.has("workspace.open") explicitamente antes de chamar workspace.open', async () => {
+  const { host, calls } = fakeHost({
+    methods: ['workspace.list', 'bot.open'],
+    workspaces: [{ id: 'wt-1', name: 'feat/ui', branch: 'feat/ui', hostId: 'local' }]
+  })
+  const result = await openWorkspace(host, { workspaceId: 'wt-1' }, undefined, 'win32')
+  assert.equal(result.ok, false)
+  assert.equal(result.reason, 'paired_workspace_not_openable_yet')
+  assert.equal(result.fallbackCommand, "orca.exe worktree activate --worktree 'id:wt-1'")
+  assert.equal(calls.some((call) => call.method === 'workspace.open'), false)
+})
+
+test('botFallback usa orca.exe com aspas simples escapadas no PowerShell e mantém POSIX nos demais SOs', () => {
+  const input = { botId: 'bot-profile', botName: "O'Brien Bot", chatId: "chat '1'" }
+  assert.equal(
+    botFallback(input, 'win32'),
+    "orca.exe bot chats open 'chat ''1''' --bot 'O''Brien Bot'"
+  )
+  assert.equal(
+    botFallback({ botId: 'bot-profile', botName: "O'Brien Bot" }, 'win32'),
+    "orca.exe bot chats --bot 'O''Brien Bot'"
+  )
+  assert.equal(
+    botFallback(input, 'linux'),
+    "orca bot chats open 'chat '\\''1'\\''' --bot 'O'\\''Brien Bot'"
+  )
+  assert.equal(
+    botFallback(input, 'darwin'),
+    "orca bot chats open 'chat '\\''1'\\''' --bot 'O'\\''Brien Bot'"
+  )
+})
+
+test('workspaceFallback usa orca.exe no PowerShell e orca nos demais SOs', () => {
+  assert.equal(
+    workspaceFallback({ workspaceId: 'ws-1', identityKey: "repo::/it's" }, 'win32'),
+    "orca.exe worktree activate --worktree 'identity:repo::/it''s'"
+  )
+  assert.equal(
+    workspaceFallback({ workspaceId: 'ws-1', identityKey: "repo::/it's" }, 'linux'),
+    "orca worktree activate --worktree 'identity:repo::/it'\\''s'"
+  )
+  assert.equal(
+    workspaceFallback({ workspaceId: 'folder:abc' }, 'win32'),
+    "orca.exe worktree activate --worktree 'folder:abc'"
+  )
+  assert.equal(
+    workspaceFallback({ workspaceId: 'folder:abc' }, 'darwin'),
+    "orca worktree activate --worktree 'folder:abc'"
+  )
+})
+
+test('openBot e openWorkspace aceitam platform injetável no fallback', async () => {
+  const botWin = fakeHost({ workspaces: [] })
+  const botWinResult = await openBot(botWin.host, botInput, undefined, 'win32')
+  assert.equal(botWinResult.fallbackCommand, "orca.exe bot chats --bot 'Profile Bot'")
+
+  const botPosix = fakeHost({ workspaces: [] })
+  const botPosixResult = await openBot(botPosix.host, botInput, undefined, 'linux')
+  assert.equal(botPosixResult.fallbackCommand, "orca bot chats --bot 'Profile Bot'")
+
+  const wsWin = fakeHost({ workspaces: [] })
+  const wsWinResult = await openWorkspace(
+    wsWin.host,
+    { workspaceId: 'folder:abc', host: 'ssh:remote' },
+    undefined,
+    'win32'
+  )
+  assert.equal(wsWinResult.fallbackCommand, "orca.exe worktree activate --worktree 'folder:abc'")
 })

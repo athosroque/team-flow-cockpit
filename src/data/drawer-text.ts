@@ -240,8 +240,11 @@ export function renderDoneMeans(text: string, status: string): string {
   return `<ul class="done-list">${items}</ul>`
 }
 
+// Restrição de verdade começa a frase/bullet (imperativo/marcador) ou usa marcador
+// explícito com dois-pontos; frases descritivas como "para não quebrar o layout" e
+// "que não altere o estado" seguem em parágrafo normal.
 const RESTRICTION_PATTERN =
-  /(?:^|[^A-Za-zÀ-ÿ0-9])(?:proibido|proibida|proibi[çc][ãa]o|restri[çc][ãa]o|restri[çc][õo]es|n[ãa]o\s+(?:alterar|mexer|tocar|modificar|editar|remover|apagar|quebrar|mudar|altere|mexa|toque|edite|remova|apague)|nunca\s+(?:alterar|mexer|tocar|modificar|editar)|vedado|evitar\s+alterar)/i
+  /(?:^(?:⚠\s*)?(?:proibido|proibida|proibi[çc][ãa]o|restri[çc][ãa]o|restri[çc][õo]es|vedado|evitar\s+alterar|n[ãa]o\s+(?:alterar|mexer|tocar|modificar|editar|remover|apagar|quebrar|mudar|altere|mexa|toque|edite|remova|apague)|nunca\s+(?:alterar|mexer|tocar|modificar|editar))\b|\b(?:proibido|proibida|proibi[çc][ãa]o|restri[çc][ãa]o|restri[çc][õo]es|vedado)\s*:)/i
 
 function restrictionHeadingText(line: string): string | null {
   const clean = line.trim().replace(/^⚠\s*/, '')
