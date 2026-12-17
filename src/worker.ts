@@ -11,7 +11,10 @@ import {
   mergeBotRecords
 } from './data/bot-fs-reader'
 import { loadLocalOverlay } from './data/local-overlay'
-import { loadRemoteBotRecords } from './data/remote-bot-avatars'
+import {
+  loadRemoteBotRecords,
+  type RemoteAvatarErrorInfo
+} from './data/remote-bot-avatars'
 import {
   buildSnapshot,
   compactSnapshotToByteBudget,
@@ -86,6 +89,34 @@ let previousNeedsYou: Set<string> | null = null
 let lastActiveWorkers = 0
 let pendingWarnings: string[] = []
 let disposables: Array<{ dispose(): void }> = []
+
+const REMOTE_AVATAR_ERROR_LOG_THROTTLE_MS = 60_000
+const MAX_REMOTE_AVATAR_ERROR_KEYS = 32
+const remoteAvatarErrorLogTimes = new Map<string, number>()
+
+/**
+ * Loga falhas de SSH dos avatares remotos com throttle por alvo/etapa para visibilidade
+ * no `orca.log` sem spam a cada ciclo de polling.
+ */
+function reportRemoteAvatarError(orca: OrcaWorkerApi, info: RemoteAvatarErrorInfo): void {
+  const now = Date.now()
+  const key = `${info.target}:${info.stage}`
+  const last = remoteAvatarErrorLogTimes.get(key)
+  if (last !== undefined && now - last < REMOTE_AVATAR_ERROR_LOG_THROTTLE_MS) return
+  remoteAvatarErrorLogTimes.delete(key)
+  remoteAvatarErrorLogTimes.set(key, now)
+  while (remoteAvatarErrorLogTimes.size > MAX_REMOTE_AVATAR_ERROR_KEYS) {
+    const oldest = remoteAvatarErrorLogTimes.keys().next()
+    if (oldest.done) break
+    remoteAvatarErrorLogTimes.delete(oldest.value)
+  }
+  const stageLabel = info.stage === 'metadata' ? 'metadados' : 'avatares'
+  try {
+    orca.log(`Avatares remotos (${info.target} · ${stageLabel}): ${info.message}`)
+  } catch {
+    // Log do host indisponível: diagnóstico opcional não pode derrubar o gather.
+  }
+}
 
 /** Chave estável para deduplicar warnings pendentes sem depender de contagens voláteis. */
 function pendingWarningKey(warning: string): string {
@@ -168,7 +199,14 @@ export async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
 /** Bots com worktree/agente em execução; só eles têm os chats consultados no ciclo. */
 export function workingBotNames(worktrees: RawWorktree[]): Set<string> {
   const names = new Set<string>()
-  const activeAgentStates = new Set(['working', 'permission', 'active', 'running', 'busy'])
+  const activeAgentStates = new Set([
+    'working',
+    'permission',
+    'waiting',
+    'active',
+    'running',
+    'busy'
+  ])
   for (const tree of worktrees) {
     const bot = (tree.bot ?? '').trim().toLowerCase()
     if (!bot) continue
@@ -271,9 +309,25 @@ function normalizeLocalWorker(raw: RawWorker): RawWorker {
   }
 }
 
+/**
+ * Caminho de WSL local no Windows (`\\wsl$\...`, `\\wsl.localhost\...`, `/mnt/...`):
+ * pertence ao próprio host e nunca deve virar rótulo/host SSH.
+ */
+function isLocalWslPath(value: string): boolean {
+  const normalized = value.trim().replace(/\\/g, '/').toLowerCase()
+  return normalized.startsWith('//wsl') || normalized.startsWith('/mnt/')
+}
+
 function isRemotePosixPath(value: string | null | undefined): boolean {
   const trimmed = (value ?? '').trim()
+  if (!trimmed || isLocalWslPath(trimmed)) return false
   return trimmed.startsWith('/home/') || trimmed.startsWith('/root/')
+}
+
+/** Indicador real de runtime remoto em `hostId`/`hostDetail` (`runtime:`/`ssh:`). */
+function hasRemoteHostIndicator(value: string | null | undefined): boolean {
+  const normalized = (value ?? '').trim().toLowerCase()
+  return normalized.startsWith('runtime:') || normalized.startsWith('ssh:')
 }
 
 function worktreePathCandidates(tree: RawWorktree): string[] {
@@ -295,8 +349,16 @@ function worktreePathCandidates(tree: RawWorktree): string[] {
 }
 
 /**
- * Worktree local: `local`/vazio vira `Local`; outro host pareado localmente ou caminho
- * POSIX remoto (`/home/`, `/root/`) no `win32` vira `SSH`.
+ * Worktree local: `local`/vazio vira `Local`; outro host pareado localmente vira `SSH`.
+ * No `win32`, caminho POSIX `/home/` ou `/root/` só vira `SSH` quando não é WSL local
+ * (`\\wsl` / `/mnt/`):
+ * - `hostId` vazio/ausente: herda o host remoto configurado (quando houver) ou fica `SSH`
+ *   sem `hostId` local;
+ * - `hostId: 'local'` explícito: só vira `SSH` com indicador remoto real no próprio
+ *   worktree (`runtime:`/`ssh:` em `tree.hostDetail`) ou em `worktreeId` composto com
+ *   caminho POSIX (`prefixo::/home/...`, contrato histórico); nunca usa o ambiente remoto
+ *   global (`remoteHostId`/`remoteHostDetail`) como indicador, permanecendo `Local` e sem
+ *   herdar esses valores.
  */
 export function normalizeLocalWorktree(
   tree: RawWorktree,
@@ -305,9 +367,24 @@ export function normalizeLocalWorktree(
   remoteHostDetail?: string | null
 ): RawWorktree {
   const hostId = (tree.hostId ?? '').trim()
+  const explicitLocal = hostId.toLowerCase() === 'local'
+  const rawCandidates = worktreePathCandidates(tree)
+  const wslLocal = rawCandidates.some(isLocalWslPath)
   const posixOnWindows =
-    platform === 'win32' && worktreePathCandidates(tree).some(isRemotePosixPath)
-  if (isLocalHostValue(hostId) && !posixOnWindows) {
+    platform === 'win32' && !wslLocal && rawCandidates.some(isRemotePosixPath)
+  const compositeId = (tree.worktreeId ?? '').trim()
+  const compositeSep = compositeId.indexOf('::')
+  const compositePosixOnWindows =
+    platform === 'win32' &&
+    !wslLocal &&
+    compositeSep >= 0 &&
+    isRemotePosixPath(compositeId.slice(compositeSep + 2))
+  // Indicador remoto vem só do próprio worktree: o ambiente remoto global configurado
+  // (`remoteHostId`/`remoteHostDetail`) não pode transformar worktree local em SSH.
+  const remoteIndicator = hasRemoteHostIndicator(tree.hostDetail)
+  const remoteByPosix =
+    posixOnWindows && (!explicitLocal || remoteIndicator || compositePosixOnWindows)
+  if (isLocalHostValue(hostId) && !remoteByPosix) {
     return { ...tree, hostLabel: 'Local', hostId: 'local' }
   }
   const resolvedHostId = !isLocalHostValue(hostId)
@@ -358,24 +435,33 @@ export interface GatherDependencies {
   loadBotRecords?: () => Promise<BotFsRecord[]>
   loadRemoteBotRecords?: (
     targetEnvironment: string,
-    options: { force: boolean }
+    options: { force: boolean; onError?: (info: RemoteAvatarErrorInfo) => void }
   ) => Promise<BotFsRecord[]>
   loadLocalOverlay?: typeof loadLocalOverlay
   readOpencodeGlobalModel?: () => Promise<string | null>
 }
 
 export async function gather(
-  _orca: OrcaWorkerApi,
+  orca: OrcaWorkerApi,
   settings: Settings,
   force: boolean,
   deps: GatherDependencies = {}
 ): Promise<TelemetrySnapshot> {
+  const remoteLoader = deps.loadRemoteBotRecords ?? loadRemoteBotRecords
+  const loadRemoteRecords: (
+    targetEnvironment: string,
+    options: { force: boolean }
+  ) => Promise<BotFsRecord[]> = (targetEnvironment, options) =>
+    remoteLoader(targetEnvironment, {
+      ...options,
+      onError: (info) => reportRemoteAvatarError(orca, info)
+    })
   return gatherWithDependencies(
     settings,
     force,
     deps.bridge ?? bridge,
     deps.loadBotRecords ?? loadBotRecords,
-    deps.loadRemoteBotRecords ?? loadRemoteBotRecords,
+    loadRemoteRecords,
     deps.loadLocalOverlay ?? loadLocalOverlay,
     deps.readOpencodeGlobalModel ?? readOpencodeGlobalModel
   )
@@ -631,12 +717,28 @@ export function degradationWarningLines(degradation: SnapshotDegradation | undef
   return lines
 }
 
-/** Assinatura estrutural: ignora relógio, revisão e `systemMetrics.atMs` (voláteis). */
+/**
+ * Remove apenas os contadores temporais `(Ns)` / `(Ns > Ms)` dos warnings de degradação
+ * para o cálculo da assinatura; o texto enviado ao painel permanece intacto.
+ */
+function normalizeDegradationWarningForSignature(warning: string): string {
+  return warning
+    .replace(/\(\d+s\s*>\s*(\d+s)\)/g, '(tempo > $1)')
+    .replace(/\(\d+s\)/g, '(tempo)')
+}
+
+/**
+ * Assinatura estrutural: ignora relógio, revisão e `systemMetrics.atMs` (voláteis).
+ * Também normaliza `degradation.ageMs` e os contadores `(Ns)` dos warnings gerados por
+ * `degradationWarningLines`, para uma fonte degradada não provocar wipe de DOM a cada ciclo.
+ */
 export function signatureOf(snapshot: TelemetrySnapshot): string {
   const {
     revision: _revision,
     generatedAtMs: _generatedAtMs,
     systemMetrics: metrics,
+    degradation,
+    warnings,
     ...rest
   } = snapshot
   const stableMetrics = metrics
@@ -645,10 +747,79 @@ export function signatureOf(snapshot: TelemetrySnapshot): string {
         return metricsRest
       })()
     : undefined
+  const stableDegradation = degradation
+    ? {
+        degraded: degradation.degraded,
+        sources: degradation.sources.map((source) => ({
+          key: source.key,
+          state: source.state,
+          maxAgeMs: source.maxAgeMs,
+          ttlMs: source.ttlMs
+        }))
+      }
+    : undefined
+  const stableWarnings = warnings?.map(normalizeDegradationWarningForSignature)
   return JSON.stringify({
     ...rest,
+    ...(stableWarnings !== undefined ? { warnings: stableWarnings } : {}),
+    ...(stableDegradation ? { degradation: stableDegradation } : {}),
     ...(stableMetrics ? { systemMetrics: stableMetrics } : {})
   })
+}
+
+function botNameFromItemsSourceKey(key: string): string | null {
+  const rest = key.slice('items:'.length)
+  if (rest.startsWith('local:')) return rest.slice('local:'.length).trim() || null
+  if (!rest.startsWith('remote:')) return null
+  const tail = rest.slice('remote:'.length)
+  if (tail.startsWith('env:')) {
+    const envBody = tail.slice('env:'.length)
+    const separator = envBody.indexOf(':')
+    return separator >= 0 ? envBody.slice(separator + 1).trim() || null : null
+  }
+  return tail.trim() || null
+}
+
+function needsYouKeyOwner(key: string): string {
+  const numberSeparator = key.lastIndexOf(':')
+  if (numberSeparator <= 0) return ''
+  const withoutNumber = key.slice(0, numberSeparator)
+  const ownerSeparator = withoutNumber.lastIndexOf(':')
+  return (ownerSeparator >= 0 ? withoutNumber.slice(ownerSeparator + 1) : withoutNumber)
+    .trim()
+    .toLowerCase()
+}
+
+function degradedItemsOwners(snapshot: TelemetrySnapshot): {
+  allOwners: boolean
+  owners: Set<string>
+} {
+  const owners = new Set<string>()
+  const itemSources = (snapshot.degradation?.sources ?? []).filter(
+    (source) =>
+      source.key.startsWith('items:') &&
+      (source.state === 'degraded' || source.state === 'expired')
+  )
+  if (itemSources.length === 0) return { allOwners: false, owners }
+  let allOwners = false
+  for (const source of itemSources) {
+    const botName = botNameFromItemsSourceKey(source.key)
+    const needle = (botName ?? '').trim().toLowerCase()
+    let matched = false
+    if (needle) {
+      for (const bot of snapshot.bots) {
+        const id = (bot.id ?? '').trim().toLowerCase()
+        const name = (bot.name ?? '').trim().toLowerCase()
+        if (id === needle || name === needle) {
+          if (id) owners.add(id)
+          if (name) owners.add(name)
+          matched = true
+        }
+      }
+    }
+    if (!matched) allOwners = true
+  }
+  return { allOwners, owners }
 }
 
 export interface PreparedSnapshotPush {
@@ -797,12 +968,13 @@ export async function publishSnapshot(
   const needsYouKeys = new Map(
     needsYou.map((item) => [itemCompositeKey(item, cachedSnapshot.bots), item])
   )
-  if (previousNeedsYou === null) {
+  const knownNeedsYou = previousNeedsYou
+  if (knownNeedsYou === null) {
     previousNeedsYou = new Set(needsYouKeys.keys())
   } else {
     if (settings.notifyOnNeedsYou) {
       const fresh = [...needsYouKeys.entries()]
-        .filter(([key]) => !previousNeedsYou?.has(key))
+        .filter(([key]) => !knownNeedsYou.has(key))
         .map(([, item]) => item)
       for (const item of fresh) {
         await orca.host
@@ -814,7 +986,19 @@ export async function publishSnapshot(
       }
     }
     // Atualiza sempre (mesmo com notificações desligadas) para não gerar rajada ao religar.
-    previousNeedsYou = new Set(needsYouKeys.keys())
+    // Com fonte `items:*` degradada/expirada no ciclo, retém as chaves antigas dos bots
+    // afetados (ou união conservadora quando o dono não é identificável) para não
+    // renotificar o mesmo item quando a rede/CLI voltar.
+    const retained = new Set(needsYouKeys.keys())
+    const itemsScope = degradedItemsOwners(cachedSnapshot)
+    if (itemsScope.allOwners) {
+      for (const key of knownNeedsYou) retained.add(key)
+    } else if (itemsScope.owners.size > 0) {
+      for (const key of knownNeedsYou) {
+        if (itemsScope.owners.has(needsYouKeyOwner(key))) retained.add(key)
+      }
+    }
+    previousNeedsYou = retained
   }
   return cachedSnapshot
 }
@@ -1161,6 +1345,7 @@ export function deactivate(): void {
   eventWindowStartedAt = null
   lastEventRefreshAt = 0
   pendingWarnings = []
+  remoteAvatarErrorLogTimes.clear()
   lastActiveWorkers = 0
   revision = 0
   for (const disposable of disposables) {

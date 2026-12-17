@@ -250,25 +250,9 @@ function avatarHtml(
   return `<span class="${cls}" style="background:${esc(accent)}">${fallbackText}</span>`
 }
 
-function modelStatusClass(status?: string): string {
-  if (status === 'nonstandard') return ' model-nonstandard'
-  if (status === 'unspecified') return ' model-unspecified'
-  return ''
-}
-
-function engineModelStatusClass(status?: string): string {
-  return status === 'nonstandard' ? ' model-nonstandard' : ''
-}
-
 function modelStatusHint(status?: string): string {
-  if (status === 'nonstandard') return 'Modelo fora do padrão (gratuito/não esperado)'
   if (status === 'unspecified') return 'Host não informou provider/model; usando o padrão do motor'
   return 'Modelo real informado pelo host'
-}
-
-function modelPill(label: string, status?: string, context = 'Modelo'): string {
-  const title = `${context}: ${label} · ${modelStatusHint(status)}`
-  return `<span class="pill model${modelStatusClass(status)}" title="${esc(title)}">${esc(label)}</span>`
 }
 
 /** Ícone oficial do motor (Antigravity/OpenCode Go e demais motores reais com ícone). */
@@ -318,7 +302,7 @@ function botEngineTitle(bot: BotNode): string {
 
 function enginePill(bot: BotNode): string {
   const title = botEngineTitle(bot)
-  const cls = `pill ${bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'}${engineModelStatusClass(bot.modelStatus)}`
+  const cls = `pill ${bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'}`
   const raw = (bot.rawAgent ?? '').trim()
   const label = raw
     ? `${engineIconTag(raw)}${esc(engineLabel(raw))}`
@@ -328,7 +312,7 @@ function enginePill(bot: BotNode): string {
 
 function engineShortPill(bot: BotNode): string {
   const title = botEngineTitle(bot)
-  const cls = `pill ${bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'}${engineModelStatusClass(bot.modelStatus)}`
+  const cls = `pill ${bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'}`
   const raw = (bot.rawAgent ?? '').trim()
   const label = raw
     ? `${engineIconTag(raw)}${esc(engineLabel(raw))}`
@@ -340,9 +324,8 @@ function botModelPill(bot: BotNode): string {
   const model = realBotModelText(bot)
   if (!model) return ''
   const effort = (bot.launchEffort ?? '').trim()
-  const nonstandard = bot.modelStatus === 'nonstandard'
-  const title = `Modelo real: ${bot.modelLabel}${effort ? ` · esforço: ${effort}` : ''}${nonstandard ? ' · fora do padrão' : ''}`
-  return `<span class="pill bot-model model${nonstandard ? ' model-nonstandard' : ''}" title="${esc(title)}">${esc(model)}</span>`
+  const title = `Modelo real: ${bot.modelLabel}${effort ? ` · esforço: ${effort}` : ''}`
+  return `<span class="pill bot-model model is-default" title="${esc(title)}">${esc(model)}</span>`
 }
 
 function statusPill(status: string): string {
@@ -1002,7 +985,7 @@ function isHomeSession(worker: WorkerExecution): boolean {
   return worker.kind === 'session' || worker.dispatchId.startsWith('session:')
 }
 
-/** Subtítulo monoespaçado do modelo real: discreto no padrão, destacado quando foge do padrão. */
+/** Subtítulo monoespaçado do modelo real, sempre em tom neutro (sem alerta visual de modelo). */
 function workerModelDisplay(worker: WorkerExecution): WorkerModelDisplay {
   const status = worker.modelStatus
   if (status === 'unspecified') {
@@ -1014,17 +997,10 @@ function workerModelDisplay(worker: WorkerExecution): WorkerModelDisplay {
       }
     }
     if (worker.agent === 'opencode') {
-      if (isHomeSession(worker)) {
-        return {
-          text: 'opencode · padrão',
-          className: 'is-default',
-          title: `Modelo: OpenCode · padrão do motor (${modelStatusHint(status)})`
-        }
-      }
       return {
-        text: '⚠ OpenCode · sem --model',
-        className: 'is-warn',
-        title: `Modelo fora do padrão: OpenCode sem --model · ${modelStatusHint(status)}`
+        text: 'opencode · padrão',
+        className: 'is-default',
+        title: `Modelo: OpenCode · padrão do motor (${modelStatusHint(status)})`
       }
     }
     const fallbackCompact = compactModelLabel(worker.modelLabel) || engineLabel(worker.agent)
@@ -1032,20 +1008,13 @@ function workerModelDisplay(worker: WorkerExecution): WorkerModelDisplay {
       ? fallbackCompact
       : shortModelName(fallbackCompact) || fallbackCompact
     return {
-      text: `⚠ ${fallbackText}`,
-      className: 'is-warn',
-      title: `Modelo não especificado pelo host · ${modelStatusHint(status)}`
+      text: fallbackText,
+      className: 'is-default',
+      title: `Modelo: ${fallbackText} · ${modelStatusHint(status)}`
     }
   }
   const compact = compactModelLabel(worker.modelLabel) || worker.modelLabel || engineLabel(worker.agent)
   const display = isHomeSession(worker) ? compact : shortModelName(compact) || compact
-  if (status === 'nonstandard') {
-    return {
-      text: `⚠ ${display}`,
-      className: 'is-warn',
-      title: `Modelo fora do padrão (gratuito/não esperado): ${worker.modelLabel}`
-    }
-  }
   return {
     text: display,
     className: 'is-default',
@@ -1283,8 +1252,8 @@ function botCountSummary(bot: BotNode): string {
   const waiting = open.filter((item) => item.status === 'waiting').length
   const planned = open.filter((item) => item.status === 'planned').length
   const active = open.filter((item) => item.status !== 'planned').length
-  if (waiting > 0) return `${waiting} espera`
   if (bot.needsYouCount > 0) return `${bot.needsYouCount} needs you`
+  if (waiting > 0) return `${waiting} espera`
   if (active > 0) return `${active} ${active === 1 ? 'item' : 'itens'}`
   if (planned > 0) return `${planned} planejado${planned === 1 ? '' : 's'}`
   return ''
@@ -1301,16 +1270,6 @@ function botSubtitleTitle(bot: BotNode): string {
   return counts ? `${role} · ${counts}` : role
 }
 
-/** Worker em modelo fora do padrão ou OpenCode sem `--model` pede atenção no card. */
-function botHasModelAttention(bot: BotNode): boolean {
-  if (bot.modelStatus === 'nonstandard') return true
-  return bot.activeWorkers.some(
-    (worker) =>
-      worker.modelStatus === 'nonstandard' ||
-      (worker.agent === 'opencode' && worker.modelStatus === 'unspecified' && !isHomeSession(worker))
-  )
-}
-
 type BotCardTone = 'work' | 'wait' | 'needs' | 'blocked' | 'idle'
 
 /** Borda esquerda do card: verde executando, azul espera, âmbar atenção, vermelho bloqueio. */
@@ -1323,7 +1282,7 @@ function botCardTone(bot: BotNode, attentionKinds: Set<WorkerAttentionKind>): Bo
   ) {
     return 'blocked'
   }
-  if (bot.needsYouCount > 0 || bot.liveState === 'needs-you' || botHasModelAttention(bot)) {
+  if (bot.needsYouCount > 0 || bot.liveState === 'needs-you') {
     return 'needs'
   }
   if (bot.paused === true) return 'idle'
@@ -1522,7 +1481,19 @@ function handleBotsGridLeave(): void {
 
 function bindBotsGridHover(): void {
   const grid = root.querySelector<HTMLElement>('.bots-grid')
-  if (!grid) return
+  if (!grid) {
+    botsGridHovered = false
+    frozenBotOrderIds = null
+    return
+  }
+  if (botsGridHovered && typeof grid.matches === 'function' && !grid.matches(':hover')) {
+    // O innerHTML de render() destruiu o grid anterior sem disparar mouseleave:
+    // solta o congelamento para botsGridHovered não ficar preso em true.
+    botsGridHovered = false
+    frozenBotOrderIds = null
+    render()
+    return
+  }
   grid.addEventListener('mouseenter', handleBotsGridEnter)
   grid.addEventListener('pointerenter', handleBotsGridEnter)
   grid.addEventListener('mouseleave', handleBotsGridLeave)
@@ -1802,7 +1773,7 @@ function ownerDisplayHtml(item: TaskFlowItem, bot: BotNode | undefined): string 
     : `Motor ${botEngineName(bot)} · ${modelStatusHint(bot.modelStatus)}`
   const cls = bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'
   const modelHtml = modelText
-    ? `<div class="owner-model${bot.modelStatus === 'nonstandard' ? ' model-nonstandard' : ''}" title="${esc(`Modelo real: ${bot.modelLabel}${effort ? ` · esforço: ${effort}` : ''}`)}">${esc(modelText)}</div>`
+    ? `<div class="owner-model is-default" title="${esc(`Modelo real: ${bot.modelLabel}${effort ? ` · esforço: ${effort}` : ''}`)}">${esc(modelText)}</div>`
     : ''
   return `<span class="owner-chip">${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'xs')}<span class="owner-ident"><span class="owner-name" title="${esc(bot.fullRoleLabel ?? bot.roleLabel)}">${esc(item.ownerBotName)}</span>${modelHtml}</span><span class="pill owner-engine ${cls}" title="${esc(title)}">${engineBadge}</span></span>`
 }
@@ -2026,8 +1997,7 @@ function renderDrawer(): void {
     (candidate) => itemOpenKey(candidate, snapshot) === selectedItem
   )
   if (!item) {
-    drawer.hidden = true
-    backdrop.hidden = true
+    closeDrawer()
     return
   }
   const bot = snapshot.bots.find((candidate) => candidate.id === item.ownerBotId)
@@ -2400,6 +2370,16 @@ async function copyCommand(command: string): Promise<void> {
   showToast('Não foi possível copiar; selecione o comando abaixo.', command)
 }
 
+/** Só abre links externos http(s); outros esquemas são bloqueados com aviso. */
+function openExternalUrl(url: string | null | undefined): void {
+  const target = (url ?? '').trim()
+  if (!/^https?:\/\//i.test(target)) {
+    showToast('Link externo bloqueado: apenas endereços http(s) são permitidos.')
+    return
+  }
+  void orca.host.call('shell.openExternal', { url: target }).catch(() => undefined)
+}
+
 function handleImageError(event: Event): void {
   const img = event.target
   if (img instanceof HTMLImageElement) {
@@ -2567,6 +2547,9 @@ root.addEventListener('keydown', (event) => {
   const target = closestElementFromTarget(event.target, '[data-open-item]')
   const openItem = target?.dataset.openItem
   if (!target || !openItem) return
+  // Botões/links nativos já disparam click no Enter: só deixa o clique abrir uma vez.
+  const nativeInteractive = Boolean(target.closest('button, a'))
+  if (key === 'Enter' && nativeInteractive) return
   if (isSpace) event.preventDefault()
   selectedItem = openItem
   descriptionExpanded = false
@@ -2583,7 +2566,10 @@ function closeSysPopover(): void {
 
 document.addEventListener('keydown', (event) => {
   if ((event as KeyboardEvent).key !== 'Escape') return
-  closeSysPopover()
+  if (sysPopoverOpen) {
+    closeSysPopover()
+    return
+  }
   if (selectedItem !== null) closeDrawer()
 })
 
@@ -2709,7 +2695,7 @@ root.addEventListener('click', (event) => {
     descriptionExpanded = false
     renderDrawer()
   } else if (target.dataset.openExternal) {
-    void orca.host.call('shell.openExternal', { url: target.dataset.openExternal }).catch(() => undefined)
+    openExternalUrl(target.dataset.openExternal)
   }
 })
 
@@ -2798,7 +2784,7 @@ drawer.addEventListener('click', (event) => {
   else if (target.dataset.copyCommand || target.dataset.copyText) {
     void copyCommand(target.dataset.copyText ?? target.dataset.copyCommand ?? '')
   } else if (target.dataset.openExternal) {
-    void orca.host.call('shell.openExternal', { url: target.dataset.openExternal }).catch(() => undefined)
+    openExternalUrl(target.dataset.openExternal)
   }
 })
 

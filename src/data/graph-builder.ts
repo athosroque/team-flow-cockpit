@@ -179,6 +179,12 @@ function cleanText(value: unknown): string | undefined {
   return text ? text : undefined
 }
 
+/** Só aceita URLs `http(s)`; ignora strings cruas e esquemas perigosos (`javascript:`, `file:`, `data:`...). */
+function httpUrl(value: unknown): string | undefined {
+  const clean = cleanText(value)
+  return clean && /^https?:\/\//i.test(clean) ? clean : undefined
+}
+
 /** Extrai o texto da pergunta aceitando string ou objeto `{ text?, gist? }`. */
 function extractQuestionText(question: RawItem['question']): string | undefined {
   if (typeof question === 'string') return cleanText(question)
@@ -207,7 +213,7 @@ export function extractPrInfo(item: RawItem): PrInfo | undefined {
   for (const link of item.links ?? []) {
     const pr = link.pr
     if (typeof pr === 'string') {
-      const url = cleanText(pr)
+      const url = httpUrl(pr)
       if (!url) continue
       const state = cleanText(link.state)
       const number = inferPrNumber(url)
@@ -219,7 +225,7 @@ export function extractPrInfo(item: RawItem): PrInfo | undefined {
     }
     if (pr && typeof pr === 'object') {
       const ref = cleanText(pr.ref)
-      const url = cleanText(pr.url) ?? cleanText(link.url) ?? prUrlFromRef(ref)
+      const url = httpUrl(pr.url) ?? httpUrl(link.url) ?? httpUrl(prUrlFromRef(ref))
       const number = inferPrNumber(pr.number, url, ref)
       const state = cleanText(pr.state) ?? cleanText(link.state)
       const checks = cleanText(pr.checks)
@@ -236,7 +242,7 @@ export function extractPrInfo(item: RawItem): PrInfo | undefined {
     }
     if (link.kind === 'pr' && (link.ref || link.url)) {
       const ref = cleanText(link.ref)
-      const url = cleanText(link.url) ?? prUrlFromRef(ref) ?? (/^https?:\/\//i.test(ref ?? '') ? ref : undefined)
+      const url = httpUrl(link.url) ?? httpUrl(prUrlFromRef(ref))
       const number = inferPrNumber(url, ref)
       const state = cleanText(link.state)
       if (!url && number == null && !ref) continue
@@ -303,10 +309,16 @@ function isFailed(link: RawItemLink | null): boolean {
 /** URL de uma issue vinculada ao item (`kind === 'issue'` ou `link.url` fora de PR/dispatch). */
 function issueLink(item: RawItem): string | undefined {
   for (const link of item.links ?? []) {
-    if (link.kind === 'issue' && (link.url || link.ref)) return link.url ?? link.ref
+    if (link.kind === 'issue' && (link.url || link.ref)) {
+      const url = httpUrl(link.url) ?? httpUrl(link.ref)
+      if (url) return url
+    }
   }
   for (const link of item.links ?? []) {
-    if (link.kind !== 'pr' && link.kind !== 'dispatch' && link.url) return link.url
+    if (link.kind !== 'pr' && link.kind !== 'dispatch') {
+      const url = httpUrl(link.url)
+      if (url) return url
+    }
   }
   return undefined
 }
@@ -358,14 +370,15 @@ export function deriveStage(
 
   const title = (item.title ?? '').toLowerCase()
   const doneMeans = (item.doneMeans ?? '').toLowerCase()
-  const text = `${title} ${doneMeans}`
   const hasPr = Boolean(prLink(item))
-  if (/\b(release|deploy|publica[cç][aã]o|publicar|rebuild|smoke|lideran[cç]a|leadership)\b/.test(text) && hasPr) {
-    return 'release'
-  }
-  if (/\b(merge|integr(?:a[cç][aã]o|ar|ate)|rebase|sync)\b/.test(text)) {
-    return 'integration'
-  }
+  const releasePattern = /\b(release|deploy|publica[cç][aã]o|publicar|rebuild|smoke|lideran[cç]a|leadership)\b/
+  const integrationPattern = /\b(merge|integr(?:a[cç][aã]o|ar|ate)|rebase|sync)\b/
+  // `title` manda no estágio; `doneMeans` só promove quando já existe PR (evita que
+  // "testado antes do merge" vire `integration`/`release` sem entrega aberta).
+  if (releasePattern.test(title) && hasPr) return 'release'
+  if (integrationPattern.test(title)) return 'integration'
+  if (hasPr && releasePattern.test(doneMeans)) return 'release'
+  if (hasPr && integrationPattern.test(doneMeans)) return 'integration'
   if (hasPr) return 'auditor'
   if (/\b(revis[aã]o|review|auditoria|auditar|audit\w*|veredito)\b/.test(title)) return 'auditor'
   if (/\b(spec|plano|design|proposta)\b/.test(title)) return 'spec'
@@ -423,6 +436,8 @@ export interface NextStepContext {
   currentTool?: string
   /** Nome do bot dono do item, para `aguardando revisão do <dono>`. */
   ownerBotName?: string
+  /** Dispatches ativos no snapshot, para não sobrepor `wait`/`question` residuais. */
+  activeDispatches?: ReadonlySet<string>
 }
 
 /** PR linkado ao item ou menção explícita a PR no título/critério de pronto. */
@@ -467,14 +482,16 @@ export function deriveNextStep(
       const worker = lastDispatch ? `Worker ${lastDispatch} executando` : 'Em execução'
       const tool = (context?.currentTool ?? '').trim()
       const workerWithTool = tool ? `${worker} (${short(tool, 40)})` : worker
+      const activeDispatch =
+        Boolean(tool) || Boolean(lastDispatch && context?.activeDispatches?.has(lastDispatch))
       if (stage === 'autor' || stage === 'review-local') {
         const waitText = cleanText(item.wait?.text)
-        if (waitText) {
+        if (waitText && !activeDispatch) {
           const wait = short(waitText, maxLength)
           return /^aguardando\b/i.test(wait) ? wait : `Aguardando ${wait}`
         }
         const question = extractQuestionText(item.question)
-        if (question) return `Aguardando sua decisão: ${short(question, maxLength)}`
+        if (question && !activeDispatch) return `Aguardando sua decisão: ${short(question, maxLength)}`
         if (itemHasPrReference(item)) return `${workerWithTool} · abrir PR / aguardar CI`
         const owner = (context?.ownerBotName ?? '').trim()
         if (owner) return `${workerWithTool} · aguardando revisão do ${owner}`
@@ -551,7 +568,7 @@ function earliestNamedMatch(
   return best?.name
 }
 
-/** Nome de bot imediatamente precedido por relação de handoff/via na descrição. */
+/** Nome de bot imediatamente precedido por relação explícita de handoff/pedido na descrição. */
 function knownViaInText(source: string, names: readonly string[]): string | undefined {
   const normalized = normalizeOriginText(source)
   const explicit = earliestNamedMatch(
@@ -561,10 +578,13 @@ function knownViaInText(source: string, names: readonly string[]): string | unde
       `(?:\\bvia\\s*:?\\s*|\\b(?:handoff|delegad[oa]|repassad[oa]|solicitad[oa]|enviad[oa])\\s+(?:por\\s+|de\\s+|do\\s+|da\\s+|via\\s+)?|\\bfrom\\s*:?\\s*)${escaped}\\b`
   )
   if (explicit) return explicit
+  // `por|de|do|da` isolado casava "Corrigir filtro do UI Bot"; exige verbo/substantivo
+  // explícito de pedido/delegação imediatamente antes da preposição.
   return earliestNamedMatch(
     normalized,
     names,
-    (escaped) => `\\b(?:por|de|do|da)\\s*:?\\s*${escaped}\\b`
+    (escaped) =>
+      `\\b(?:pedido|pedida|solicitad[oa]|solicita[cç][aã]o|requisitad[oa]|requisi[cç][aã]o|delegad[oa]|repassad[oa]|enviad[oa]|handoff|from|a\\s+pedido|criado\\s+por|criada\\s+por)\\s+(?:(?:feito|feita|enviado|enviada|delegado|delegada|repassado|repassada)\\s+)?(?:por\\s+|de\\s+|do\\s+|da\\s+|pelo\\s+|pela\\s+|via\\s+)?${escaped}\\b`
   )
 }
 
@@ -595,14 +615,78 @@ const VIA_STOPWORDS = new Set([
   'enviada'
 ])
 
-function captureViaName(source: string): string | undefined {
+const VIA_GENERIC_TARGETS = new Set([
+  'lan',
+  'tailscale',
+  'http',
+  'https',
+  'ssh',
+  'api',
+  'cli',
+  'local',
+  'remoto',
+  'remote',
+  'internet',
+  'rede',
+  'network',
+  'vpn',
+  'proxy',
+  'localhost',
+  'web',
+  'ui',
+  'ipc',
+  'mcp',
+  'orca',
+  'git',
+  'github',
+  'gitlab',
+  'discord',
+  'slack',
+  'telegram',
+  'whatsapp',
+  'email',
+  'e-mail',
+  'webhook',
+  'docker',
+  'kubernetes',
+  'k8s',
+  'ftp',
+  'sftp',
+  'tcp',
+  'udp',
+  'dns',
+  'tls',
+  'ssl',
+  'rest',
+  'json',
+  'ws',
+  'wss',
+  'rpc',
+  'grpc',
+  'shell',
+  'terminal',
+  'bash',
+  'powershell',
+  'cmd'
+])
+
+const VIA_DELEGATION_CUE =
+  /\b(?:delegad[oa]|repassad[oa]|enviad[oa]|solicitad[oa]|pedido|pedida|handoff|a\s+pedido|criado\s+por|criada\s+por)\b/i
+
+function captureViaName(source: string, knownBotNames: readonly string[] = []): string | undefined {
   const normalized = normalizeOriginText(source)
+  const knownKeys = new Set(
+    knownBotNames
+      .map((name) => name.trim().toLowerCase())
+      .filter(Boolean)
+  )
   const patterns = [
     /\bvia\s*:?\s+([A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9._-]*(?:\s+[A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9._-]*){0,3})/i,
     /\bfrom\s*:\s+([A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9._-]*(?:\s+[A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9._-]*){0,3})/i,
-    /\b(?:delegad[oa]|repassad[oa]|enviad[oa]|solicitad[oa])\s+(?:por|via|de)\s+([A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9._-]*(?:\s+[A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9._-]*){0,3})/i
+    /\b(?:delegad[oa]|repassad[oa]|enviad[oa]|solicitad[oa]|pedido(?:\s+direto)?)\s+(?:por|via|de|do|da)\s+([A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9._-]*(?:\s+[A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9._-]*){0,3})/i
   ]
-  for (const pattern of patterns) {
+  for (let index = 0; index < patterns.length; index += 1) {
+    const pattern = patterns[index]
     const match = pattern.exec(normalized)
     if (!match) continue
     const kept: string[] = []
@@ -611,7 +695,17 @@ function captureViaName(source: string): string | undefined {
       kept.push(token)
     }
     const candidate = kept.join(' ').replace(/[.,;:]+$/g, '').trim()
-    if (candidate.length >= 2) return candidate
+    if (candidate.length < 2) continue
+    const lower = candidate.toLowerCase()
+    const known = knownKeys.has(lower)
+    if (!known) {
+      const firstToken = lower.split(/\s+/)[0] ?? ''
+      if (VIA_GENERIC_TARGETS.has(firstToken)) continue
+      if (/^(?:https?|file|data|javascript)$/i.test(firstToken)) continue
+      // `via X` genérico só vale com pista explícita de delegação/pedido antes (ou nome conhecido).
+      if (index === 0 && !VIA_DELEGATION_CUE.test(normalized.slice(0, match.index))) continue
+    }
+    return candidate
   }
   return undefined
 }
@@ -663,7 +757,7 @@ export function deriveItemOrigin(
   }
   if (!via) {
     for (const source of sources) {
-      const captured = captureViaName(source)
+      const captured = captureViaName(source, names)
       if (captured) {
         via = names.find((name) => name.toLowerCase() === captured.toLowerCase()) ?? captured
         break
@@ -728,21 +822,62 @@ function repoNameFromPath(value: string | null | undefined): string | undefined 
   return tail
 }
 
+const REPO_BRANCH_PREFIXES = new Set([
+  'feat',
+  'feature',
+  'fix',
+  'bugfix',
+  'hotfix',
+  'chore',
+  'docs',
+  'doc',
+  'refactor',
+  'test',
+  'tests',
+  'release',
+  'wip',
+  'ci',
+  'build',
+  'perf',
+  'style',
+  'revert',
+  'merge'
+])
+
+const REPO_FILE_EXTENSION =
+  /\.(?:ts|tsx|js|jsx|mjs|cjs|json|md|mdx|css|scss|html|py|go|rs|rb|java|kt|swift|php|sh|ps1|bat|cmd|yml|yaml|toml|lock|txt|log)$/i
+
 function repoFromText(text: string): string | undefined {
   const source = cleanText(text)
   if (!source) return undefined
-  const explicit = /\b(?:reposit[oó]rio|repo)\s*[:=]?\s*([A-Za-z0-9][A-Za-z0-9._/-]{1,60})/i.exec(source)
-  if (explicit) return explicit[1].replace(/[.,;:]+$/g, '')
-  for (const token of source.match(/\b[A-Za-z0-9][A-Za-z0-9._-]*\b/g) ?? []) {
-    const lower = token.toLowerCase()
-    if (lower.length < 4) continue
-    if (!/[-_]/.test(lower) && !/\.[a-z]/.test(lower)) continue
-    if (REPO_STOP_TOKENS.has(lower)) continue
-    if (/^v?\d+(?:\.\d+)+/.test(lower)) continue
-    if (/^(?:deepseek|gpt|claude|cursor|copilot|opencode|antigravity)/.test(lower)) continue
-    return token
+  const explicit = /\b(?:reposit[oó]rio|repo)\s*[:=]\s*([A-Za-z0-9][A-Za-z0-9._/-]{1,60})/i.exec(source)
+  if (explicit) {
+    const candidate = explicit[1].replace(/[.,;:]+$/g, '')
+    const nextChar = source[explicit.index + explicit[0].length] ?? ''
+    if (
+      nextChar !== ':' &&
+      !REPO_FILE_EXTENSION.test(candidate) &&
+      !REPO_STOP_TOKENS.has(candidate.toLowerCase())
+    ) {
+      return candidate
+    }
   }
-  return undefined
+  // Sem menção explícita, só aceita token `owner/repo` válido — nunca hífen/underscore
+  // soltos em texto livre (`pt-BR`, `panel-frame.ts`, `err_timeout`).
+  const slug = /(?:^|[\s(`"'])([A-Za-z0-9][A-Za-z0-9._-]*)\/([A-Za-z0-9][A-Za-z0-9._-]*)(?=$|[\s)`"',.;:!?])/.exec(
+    source
+  )
+  if (!slug) return undefined
+  const owner = slug[1]
+  const repo = slug[2]
+  const token = `${owner}/${repo}`
+  const lower = token.toLowerCase()
+  if (REPO_STOP_TOKENS.has(lower)) return undefined
+  if (REPO_BRANCH_PREFIXES.has(owner.toLowerCase())) return undefined
+  if (REPO_FILE_EXTENSION.test(repo)) return undefined
+  if (/^v?\d+(?:\.\d+)+/.test(lower)) return undefined
+  if (/^(?:deepseek|gpt|claude|cursor|copilot|opencode|antigravity)\//.test(lower)) return undefined
+  return token
 }
 
 function deriveItemRepo(
@@ -1329,25 +1464,51 @@ function bucketScopeKey(input: BuildInput, bucketKey: string): string {
   return lowered
 }
 
+function isHiddenDoneRawItem(rawItem: RawItem, input: BuildInput): boolean {
+  const rawStatus = (rawItem.status ?? '').trim().toLowerCase()
+  if (rawStatus !== 'done' && rawStatus !== 'cancelled') return false
+  const updatedAtMs = validTimestamp(rawItem.updatedAt) ?? validTimestamp(rawItem.lastActivityAt) ?? 0
+  const horizon = input.showDoneHours * 3_600_000
+  return input.now - updatedAtMs > horizon
+}
+
 function dispatchItemContexts(input: BuildInput): Map<string, DispatchItemContext> {
   const byDispatch = new Map<string, DispatchItemContext>()
+  const fromDoneItem = new Set<string>()
   const seenItemKeys = new Set<string>()
   for (const [bucketKey, rawItems] of Object.entries(input.itemsByBotName ?? {})) {
     const scopeKey = bucketScopeKey(input, bucketKey)
     const bucketId = bucketKey.trim().toLowerCase()
     for (const rawItem of rawItems ?? []) {
+      // Item `done` fora da janela `showDoneHours` não aparece na esteira: não pode
+      // alimentar link `#N ↗` morto no card do worker.
+      if (isHiddenDoneRawItem(rawItem, input)) continue
       const itemKey = `${scopeKey}\u0000${bucketId}\u0000${rawItem.number}`
       if (seenItemKeys.has(itemKey)) continue
       seenItemKeys.add(itemKey)
+      const rawStatus = (rawItem.status ?? '').trim().toLowerCase()
+      const isDone = rawStatus === 'done' || rawStatus === 'cancelled'
       for (const link of rawItem.links ?? []) {
         if (link.kind !== 'dispatch' || !link.ref) continue
-        if (byDispatch.has(link.ref)) continue
+        if (byDispatch.has(link.ref)) {
+          if (fromDoneItem.has(link.ref) && !isDone) {
+            fromDoneItem.delete(link.ref)
+            byDispatch.set(link.ref, {
+              itemNumber: rawItem.number,
+              itemTitle: rawItem.title,
+              itemKey,
+              link
+            })
+          }
+          continue
+        }
         byDispatch.set(link.ref, {
           itemNumber: rawItem.number,
           itemTitle: rawItem.title,
           itemKey,
           link
         })
+        if (isDone) fromDoneItem.add(link.ref)
       }
     }
   }
@@ -2579,7 +2740,8 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
       const currentTool = currentToolForDispatch(input, last?.ref ?? dispatches[0])
       const nextStepContext: NextStepContext = {
         ...(currentTool ? { currentTool } : {}),
-        ownerBotName
+        ownerBotName,
+        activeDispatches
       }
       const formatReferenceMs = isValidTimestampMs(updatedAtMs) ? updatedAtMs : input.now
       const createdAtMs = validTimestamp(raw.createdAt)
@@ -2650,10 +2812,12 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         hostKind: meta?.hostKind,
         hostId: meta?.hostId
       })}\u0000${ownerBotId}\u0000${item.number}`
-      if (!itemByNumber.has(itemKey)) itemByNumber.set(itemKey, item)
-      const owned = itemsByBotId.get(ownerBotId) ?? []
-      owned.push(item)
-      itemsByBotId.set(ownerBotId, owned)
+      if (!itemByNumber.has(itemKey)) {
+        itemByNumber.set(itemKey, item)
+        const owned = itemsByBotId.get(ownerBotId) ?? []
+        owned.push(item)
+        itemsByBotId.set(ownerBotId, owned)
+      }
     }
   }
 

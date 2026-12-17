@@ -1,7 +1,7 @@
 // Testes dos helpers puros de apresentação compartilhados pelos painéis: padrão de permissão,
 // sinal de falha e filtros da esteira (erro por worker vinculado e host do próprio item).
 import { assert, test } from 'orca/testing'
-import type { BotNode, TaskFlowItem, WorkerExecution } from '../types'
+import type { BotNode, TaskFlowItem, TelemetrySnapshot, WorkerExecution } from '../types'
 import {
   classifyWorkerAttention,
   compactModelLabel,
@@ -11,6 +11,7 @@ import {
   itemHasAttentionError,
   resolveExecutionModel,
   shortModelName,
+  snapshotStructuralSignature,
   titlesEquivalentForUi,
   visibleItems,
   workerReadableTitle
@@ -111,6 +112,114 @@ test('reason benigno em worker working/waiting não vira falha nem libera crédi
   const interrupted = classifyWorkerAttention({ state: 'working', interrupted: true })
   assert.equal(interrupted.kind, 'error')
   assert.equal(interrupted.label, '⚠ Erro')
+})
+
+test('classifyWorkerAttention não marca permissão por texto em estados saudáveis ready/running/active/working/waiting', () => {
+  for (const state of ['ready', 'running', 'active', 'working', 'waiting']) {
+    const result = classifyWorkerAttention({
+      state,
+      reason: 'permission denied ao rodar comando',
+      outcome: 'aguardando aprovação de terminal'
+    })
+    assert.equal(result.kind, 'ok', `estado saudável ${state} não pode virar permission`)
+  }
+  assert.equal(
+    classifyWorkerAttention({ state: 'ready', permissionBlocked: true }).kind,
+    'permission'
+  )
+  assert.equal(
+    classifyWorkerAttention({ state: 'running', attentionCategories: ['permission'] }).kind,
+    'permission'
+  )
+  assert.equal(
+    classifyWorkerAttention({ state: 'failed', reason: 'permission denied ao rodar comando' }).kind,
+    'permission'
+  )
+  assert.equal(
+    classifyWorkerAttention({ state: 'stopped', reason: 'terminal approval required' }).kind,
+    'permission'
+  )
+})
+
+test('classifyWorkerAttention ignora termos genéricos de negócio em lastMessage sem contexto de cota/cobrança', () => {
+  const failedGeneric = classifyWorkerAttention({
+    state: 'failed',
+    lastMessage: 'Revisar balance e payment do cliente; saldo e credit ficaram no relatório.'
+  })
+  assert.equal(failedGeneric.kind, 'error')
+
+  const healthyGeneric = classifyWorkerAttention({
+    state: 'active',
+    lastMessage: 'Atualizar balance, payment, saldo e credit do módulo de relatórios.'
+  })
+  assert.equal(healthyGeneric.kind, 'ok')
+
+  for (const message of [
+    'insufficient balance to continue',
+    'credits exhausted on provider',
+    'credit limit zero',
+    'quota exceeded for today',
+    'rate-limit 429 from API',
+    'saldo insuficiente na conta',
+    'sem crédito para continuar',
+    'HTTP 402 payment required'
+  ]) {
+    const result = classifyWorkerAttention({ state: 'failed', lastMessage: message })
+    assert.equal(result.kind, 'credit', `deveria ser crédito para: ${message}`)
+  }
+})
+
+test('snapshotStructuralSignature ignora degradation e normaliza idades voláteis nos warnings', () => {
+  const snapshot = (overrides: Partial<TelemetrySnapshot> = {}): TelemetrySnapshot => ({
+    generatedAtMs: 1_700_000_000_000,
+    revision: 1,
+    bots: [],
+    sessionBots: {},
+    items: [],
+    edges: [],
+    summary: { needsYou: 0, inProgress: 0, waiting: 0, activeWorkersLocal: 0, activeWorkersSsh: 0 },
+    warnings: [],
+    ...overrides
+  })
+  const degraded12 = snapshot({
+    degradation: {
+      degraded: true,
+      sources: [
+        { key: 'items:remote:Bot', state: 'degraded', ageMs: 12_000, maxAgeMs: 300_000, ttlMs: 60_000 }
+      ]
+    },
+    warnings: ['Dados em cache degradados: 1 fonte(s) — items:remote:Bot (12s)']
+  })
+  const degraded48 = snapshot({
+    degradation: {
+      degraded: true,
+      sources: [
+        { key: 'items:remote:Bot', state: 'degraded', ageMs: 48_000, maxAgeMs: 300_000, ttlMs: 60_000 }
+      ]
+    },
+    warnings: ['Dados em cache degradados: 1 fonte(s) — items:remote:Bot (48s)']
+  })
+  const noDegradation = snapshot({
+    warnings: ['Dados em cache degradados: 1 fonte(s) — items:remote:Bot (99s)']
+  })
+  assert.equal(snapshotStructuralSignature(degraded12), snapshotStructuralSignature(degraded48))
+  assert.equal(snapshotStructuralSignature(degraded12), snapshotStructuralSignature(noDegradation))
+
+  const expired = snapshot({
+    degradation: {
+      degraded: true,
+      sources: [{ key: 'x', state: 'expired', ageMs: 301_000, maxAgeMs: 300_000, ttlMs: 1_000 }]
+    },
+    warnings: ['Fontes expiradas pela idade máxima: 1 — x (301s > 300s)']
+  })
+  const expiredOther = snapshot({
+    warnings: ['Fontes expiradas pela idade máxima: 1 — x (900s > 300s)']
+  })
+  assert.equal(snapshotStructuralSignature(expired), snapshotStructuralSignature(expiredOther))
+  assert.notEqual(
+    snapshotStructuralSignature(degraded12),
+    snapshotStructuralSignature(snapshot({ warnings: ['mudança estrutural real'] }))
+  )
 })
 
 test('erro da esteira considera só workers vinculados ao item, não o bot dono inteiro', () => {

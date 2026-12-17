@@ -13,7 +13,9 @@ import {
   environmentArgs,
   extractStdoutFailureDetail,
   mapWithConcurrency,
+  MAX_BRIDGE_STATE_ENTRIES,
   parseCliJson,
+  pruneStateMap,
   resolveOrcaCommand,
   siblingExe,
   TTL
@@ -2037,4 +2039,261 @@ test('bridge.configure atualiza cliPath em runtime e listPairedServers filtra ap
   const servers = await bridge.listPairedServers(true)
   assert.deepEqual(seenFiles, ['/custom/bin/orca'])
   assert.deepEqual(servers, [{ id: 'env-1', name: 'Workstation', selector: 'workstation' }])
+})
+
+// --- Bloco A: cursor Base64 no cmd.exe, escopo worker-list e poda de mapas de estado -------
+
+test('bridge(win32): --cursor aceita Base64/URL-safe no fallback cmd.exe e rejeita metacaracteres', async () => {
+  const cursor = 'YWJj+ZGVm/==_-'
+  const calls: Array<{ file: string; args: string[] }> = []
+  const exec = ((file: string, args: string[], _options: unknown, cb: Function) => {
+    calls.push({ file, args })
+    const line = args[args.length - 1] ?? ''
+    if (line.includes(`--cursor ${cursor}`)) {
+      cb(
+        null,
+        JSON.stringify({
+          ok: true,
+          result: {
+            workers: [{ dispatchId: 'd2', taskId: 't2', state: 'working' }],
+            nextCursor: null
+          }
+        }),
+        ''
+      )
+      return
+    }
+    cb(
+      null,
+      JSON.stringify({
+        ok: true,
+        result: {
+          workers: [{ dispatchId: 'd1', taskId: 't1', state: 'working' }],
+          nextCursor: cursor
+        }
+      }),
+      ''
+    )
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'win32',
+    command: 'C:\\Tools\\orca.cmd',
+    env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+    exists: () => false,
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: false
+  })
+  const workers = await bridge.workerList(true)
+  assert.deepEqual(
+    workers.map((worker) => worker.dispatchId),
+    ['d1', 'd2']
+  )
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].file, 'C:\\Windows\\System32\\cmd.exe')
+  assert.match(calls[1].args[3], /--cursor YWJj\+ZGVm\/==_-/)
+
+  for (const malicious of ['bad&calc', 'x|y', '100%', 'a^b', 'a(b)', 'a!b', 'a\nb', 'a"b']) {
+    const spawned: string[][] = []
+    const maliciousExec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+      spawned.push(args)
+      cb(
+        null,
+        JSON.stringify({
+          ok: true,
+          result: { workers: [], nextCursor: malicious }
+        }),
+        ''
+      )
+    }) as unknown as typeof execFile
+    const maliciousBridge = createBridge({
+      platform: 'win32',
+      command: 'C:\\Tools\\orca.cmd',
+      env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+      exists: () => false,
+      execFile: maliciousExec,
+      targetEnvironment: 'local',
+      includeLocalBots: false
+    })
+    await assert.rejects(maliciousBridge.workerList(true), /inválido/)
+    assert.equal(spawned.length, 1, `cursor malicioso "${malicious}" não pode spawnar 2ª página`)
+  }
+})
+
+test('workerList: consulta local omite --include-remote com escopo remoto ativo e respeita raw.host', async () => {
+  const calls: string[][] = []
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    calls.push(args)
+    if (args.includes('worker-list')) {
+      const remote = args.includes('--environment')
+      const workers = remote
+        ? [{ dispatchId: 'd-remote', taskId: 't', state: 'working', host: 'remote-host-x' }]
+        : [
+            {
+              dispatchId: 'd-local',
+              taskId: 't',
+              state: 'working',
+              host: 'local',
+              coordinatedFrom: 'backend'
+            },
+            { dispatchId: 'd-leak', taskId: 't', state: 'working', host: 'remote-host-y' }
+          ]
+      cb(null, JSON.stringify({ ok: true, result: { workers } }), '')
+      return
+    }
+    cb(null, JSON.stringify({ ok: true, result: {} }), '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: true
+  })
+  const workers = await bridge.workerList(true)
+  assert.equal(workers.length, 3)
+  const localCall = calls.find((args) => !args.includes('--environment'))
+  const remoteCall = calls.find((args) => args.includes('--environment'))
+  assert.ok(localCall)
+  assert.equal(
+    localCall.includes('--include-remote'),
+    false,
+    'consulta local não duplica workers remotos quando o escopo remote roda à parte'
+  )
+  assert.ok(remoteCall?.includes('--include-remote'))
+  assert.equal(bridge.workerScopeFor('d-local'), 'local')
+  assert.equal(bridge.workerScopeFor('d-remote'), 'remote')
+  assert.equal(
+    bridge.workerScopeFor('d-leak'),
+    'remote',
+    'raw.host remoto com escopo remote ativo registra workerScope remote'
+  )
+})
+
+test('pruneStateMap limita entradas mantendo as mais recentes', () => {
+  const map = new Map<number, number>()
+  for (let index = 0; index < MAX_BRIDGE_STATE_ENTRIES + 10; index += 1) {
+    map.set(index, index)
+  }
+  pruneStateMap(map)
+  assert.equal(map.size, MAX_BRIDGE_STATE_ENTRIES)
+  assert.equal(map.has(0), false)
+  assert.equal(map.has(9), false)
+  assert.equal(map.has(10), true)
+  assert.equal(map.has(MAX_BRIDGE_STATE_ENTRIES + 9), true)
+})
+
+test('workerScope/worktreeScope são podados acima do teto de estado', async () => {
+  let round = 0
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    if (args.includes('worker-list')) {
+      const remote = args.includes('--environment')
+      const base = round * 300
+      const workers = remote
+        ? []
+        : Array.from({ length: 300 }, (_, index) => ({
+            dispatchId: `d-local-${base + index}`,
+            taskId: 't',
+            state: 'working',
+            host: 'local'
+          }))
+      cb(null, JSON.stringify({ ok: true, result: { workers } }), '')
+      return
+    }
+    if (args.includes('worktree') && args.includes('ps')) {
+      const remote = args.includes('--environment')
+      const base = round * 300
+      const worktrees = remote
+        ? []
+        : Array.from({ length: 300 }, (_, index) => ({
+            worktreeId: `wt-local-${base + index}`,
+            bot: 'b',
+            hostId: 'local',
+            status: 'working'
+          }))
+      cb(null, JSON.stringify({ ok: true, result: { worktrees } }), '')
+      return
+    }
+    cb(null, '{"ok":true,"result":{}}', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: TARGET,
+    includeLocalBots: true
+  })
+  await bridge.workerList(true)
+  await bridge.worktreePs(true)
+  round = 1
+  await bridge.workerList(true)
+  await bridge.worktreePs(true)
+  // 600 entradas > 512: as 88 mais antigas saem e voltam ao default remoto.
+  assert.equal(bridge.workerScopeFor('d-local-0'), 'remote')
+  assert.equal(bridge.workerScopeFor('d-local-599'), 'local')
+  assert.equal(bridge.worktreeScopeFor('wt-local-0'), 'remote')
+  assert.equal(bridge.worktreeScopeFor('wt-local-599'), 'local')
+})
+
+test('lastValid é podado acima do teto e perde o fallback das chaves mais antigas', async () => {
+  let fail = false
+  const clock = { now: 1_000 }
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    if (fail) {
+      cb(Object.assign(new Error('falha sintética'), { code: 'EIO' }), '', '')
+      return
+    }
+    const botIndex = args.indexOf('--bot')
+    const botName = botIndex >= 0 ? args[botIndex + 1] : '?'
+    cb(
+      null,
+      JSON.stringify({ ok: true, result: { items: [{ number: 1, title: `Item ${botName}` }] } }),
+      ''
+    )
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: '',
+    includeLocalBots: true,
+    now: () => clock.now
+  })
+  const total = MAX_BRIDGE_STATE_ENTRIES + 8
+  for (let index = 0; index < total; index += 1) {
+    await bridge.botItems(`Bot ${index}`, true)
+  }
+  fail = true
+  clock.now += TTL.items + 1
+  await assert.rejects(bridge.botItems('Bot 0', true))
+  const stale = await bridge.botItems(`Bot ${total - 1}`, true)
+  assert.equal(stale.length, 1, 'chave recente ainda usa o último valor válido')
+})
+
+test('logTimes é podado acima do teto e volta a logar a falha antiga sem esperar o throttle', async () => {
+  const logs: string[] = []
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    const botIndex = args.indexOf('--bot')
+    const botName = botIndex >= 0 ? args[botIndex + 1] : '?'
+    cb(Object.assign(new Error(`falha ${botName}`), { code: 'EIO' }), '', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: '',
+    includeLocalBots: true,
+    now: () => 5_000
+  })
+  bridge.setLogger((line) => logs.push(line))
+  const total = MAX_BRIDGE_STATE_ENTRIES + 8
+  for (let index = 0; index < total; index += 1) {
+    await bridge.botItems(`Bot ${index}`, true).catch(() => undefined)
+  }
+  assert.equal(logs.length, total)
+  await bridge.botItems('Bot 0', true).catch(() => undefined)
+  assert.equal(logs.length, total + 1, 'chave antiga podada deve logar de novo')
+  assert.match(logs[logs.length - 1] ?? '', /Bot 0/)
+  await bridge.botItems(`Bot ${total - 1}`, true).catch(() => undefined)
+  assert.equal(logs.length, total + 1, 'chave recente continua throttada no mesmo instante')
 })

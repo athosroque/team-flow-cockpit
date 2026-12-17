@@ -269,19 +269,35 @@ test('filtro Trabalhando inclui bot needs-you quando ele também tem sessão/wor
     activeWorkers: [worker({ dispatchId: 's-1', parentBotId: 'b-dual', kind: 'session', state: 'working' })]
   })
   assert.equal(isBotWorking(dualBot), true)
-  assert.equal(isBotWaitingReview(dualBot, []), true)
+  assert.equal(isBotWaitingReview(dualBot, []), false)
 })
 
-test('filtro Aguardando revisão seleciona reviewing, waiting, needs-you e permissão, excluindo itens bloqueados', () => {
+test('filtro Aguardando revisão seleciona reviewing e permissão, sem misturar waiting externo nem needs-you', () => {
   const waitingReview = filterBotsByState(allBots, itemsFixture, 'waiting-review').map((b) => b.id)
-  assert.deepEqual(waitingReview, ['b-perm', 'b-rev', 'b-needs', 'b-wait'])
+  assert.deepEqual(waitingReview, ['b-perm', 'b-rev'])
+  assert.equal(isBotWaitingReview(needsYouBot, itemsFixture), false)
+  assert.equal(isBotWaitingReview(waitingBot, itemsFixture), false)
   assert.equal(isBotWaitingReview(blockedItemOnlyBot, itemsFixture), false)
   assert.equal(isBotWaitingReview(idleBot, itemsFixture), false)
   assert.equal(isBotWaitingReview(workingBot, itemsFixture), false)
   assert.equal(isBotWaitingReview(queuedBot, itemsFixture), false)
+
+  const externalWaitingWorkerBot = bot({
+    id: 'b-wait-worker',
+    name: 'WaitWorkerBot',
+    liveState: 'idle',
+    activeWorkers: [
+      worker({
+        dispatchId: 'd-wait-worker',
+        parentBotId: 'b-wait-worker',
+        state: 'waiting'
+      })
+    ]
+  })
+  assert.equal(isBotWaitingReview(externalWaitingWorkerBot, []), false)
 })
 
-test('filtro Não ociosos exclui apenas bots ociosos sem fila ou próximo passo ativo', () => {
+test('filtro Não ociosos exclui bots ociosos com itens planned parados', () => {
   const nonIdle = filterBotsByState(allBots, itemsFixture, 'non-idle').map((b) => b.id)
   assert.deepEqual(nonIdle, [
     'b-work',
@@ -290,11 +306,38 @@ test('filtro Não ociosos exclui apenas bots ociosos sem fila ou próximo passo 
     'b-rev',
     'b-needs',
     'b-wait',
-    'b-queued',
     'b-blocked'
   ])
   assert.equal(isBotNonIdle(idleBot, itemsFixture), false)
-  assert.equal(isBotNonIdle(queuedBot, itemsFixture), true)
+  assert.equal(isBotNonIdle(queuedBot, itemsFixture), false)
+})
+
+test('bot idle com item planned parado não é Não ocioso mesmo com próximo passo customizado', () => {
+  const planned = item({
+    number: 90,
+    ownerBotId: 'b-plan',
+    title: 'Planejado',
+    status: 'planned',
+    nextStepLabel: 'Avançar etapa'
+  })
+  const planBot = bot({ id: 'b-plan', name: 'PlanBot', liveState: 'idle', openItemsCount: 1 })
+  assert.equal(isBotNonIdle(planBot, [planned]), false)
+  const waitingItem = item({
+    number: 91,
+    ownerBotId: 'b-plan',
+    title: 'CI',
+    status: 'waiting',
+    nextStepLabel: 'Aguardando CI'
+  })
+  assert.equal(isBotNonIdle(planBot, [waitingItem]), true)
+  const blockedItem = item({
+    number: 92,
+    ownerBotId: 'b-plan',
+    title: 'Falha',
+    status: 'blocked',
+    nextStepLabel: 'Bloqueado'
+  })
+  assert.equal(isBotNonIdle(planBot, [blockedItem]), true)
 })
 
 test('countBotStateFilters e filtro Todos preservam contagem exata', () => {
@@ -302,8 +345,8 @@ test('countBotStateFilters e filtro Todos preservam contagem exata', () => {
   assert.deepEqual(counts, {
     all: 9,
     working: 2,
-    'waiting-review': 4,
-    'non-idle': 8
+    'waiting-review': 2,
+    'non-idle': 7
   })
   assert.equal(filterBotsByState(allBots, itemsFixture, 'all').length, 9)
 })
@@ -435,11 +478,11 @@ test('sortBotsByActivity ordena nos 4 níveis: executando, aguardando você, rec
       'b-needs-2',
       'b-needs-item',
       'b-needs-old',
-      'b-recent-queue',
       'b-recent-new',
       'b-recent-old',
       'b-idle-b',
-      'b-idle-a'
+      'b-idle-a',
+      'b-recent-queue'
     ]
   )
   assert.deepEqual(bots.map((entry) => entry.id), originalIds)
