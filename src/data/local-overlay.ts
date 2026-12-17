@@ -40,6 +40,12 @@ function textOf(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
 }
 
+function numberInRangeOf(value: unknown, min: number, max: number): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max
+    ? value
+    : undefined
+}
+
 function stringMapOf(value: unknown): Record<string, string> | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const out: Record<string, string> = {}
@@ -117,6 +123,15 @@ export async function parseLocalOverlay(
   const remoteLabel = textOf(source.remoteLabel)
   const targetEnvironment = textOf(source.targetEnvironment)
   const ownerName = textOf(source.ownerName)
+  const memoryWarnPct = numberInRangeOf(source.memoryWarnPct, 50, 95)
+  const parsedMemoryDangerPct = numberInRangeOf(source.memoryDangerPct, 60, 99)
+  const memoryDangerPct =
+    memoryWarnPct != null &&
+    parsedMemoryDangerPct != null &&
+    parsedMemoryDangerPct <= memoryWarnPct
+      ? undefined
+      : parsedMemoryDangerPct
+  const staleOutputSeconds = numberInRangeOf(source.staleOutputSeconds, 30, 1800)
   return {
     ...(botRoles ? { botRoles } : {}),
     ...(botAccents ? { botAccents } : {}),
@@ -125,7 +140,10 @@ export async function parseLocalOverlay(
     ...(botAvatars ? { botAvatars } : {}),
     ...(remoteLabel ? { remoteLabel } : {}),
     ...(targetEnvironment ? { targetEnvironment } : {}),
-    ...(ownerName ? { ownerName } : {})
+    ...(ownerName ? { ownerName } : {}),
+    ...(memoryWarnPct != null ? { memoryWarnPct } : {}),
+    ...(memoryDangerPct != null ? { memoryDangerPct } : {}),
+    ...(staleOutputSeconds != null ? { staleOutputSeconds } : {})
   }
 }
 

@@ -197,3 +197,114 @@ test('overlay local converte PNG real de botAvatars via pngToDataUrl sem arquivo
   )
   assert.match(overlay.botAvatars?.['bot-folder'] ?? '', /^data:image\/png;base64,/)
 })
+
+test('overlay local lê limiares numéricos opcionais válidos e respeita os limites', async () => {
+  const overlay = await parseLocalOverlay({
+    ownerName: 'Alice',
+    memoryWarnPct: 72,
+    memoryDangerPct: 90,
+    staleOutputSeconds: 240
+  })
+  assert.equal(overlay.memoryWarnPct, 72)
+  assert.equal(overlay.memoryDangerPct, 90)
+  assert.equal(overlay.staleOutputSeconds, 240)
+  assert.equal(overlay.ownerName, 'Alice')
+
+  const boundaries = await parseLocalOverlay({
+    memoryWarnPct: 50,
+    memoryDangerPct: 60,
+    staleOutputSeconds: 30
+  })
+  assert.equal(boundaries.memoryWarnPct, 50)
+  assert.equal(boundaries.memoryDangerPct, 60)
+  assert.equal(boundaries.staleOutputSeconds, 30)
+
+  const upper = await parseLocalOverlay({
+    memoryWarnPct: 95,
+    memoryDangerPct: 99,
+    staleOutputSeconds: 1800
+  })
+  assert.equal(upper.memoryWarnPct, 95)
+  assert.equal(upper.memoryDangerPct, 99)
+  assert.equal(upper.staleOutputSeconds, 1800)
+
+  const decimal = await parseLocalOverlay({ memoryWarnPct: 75.5, staleOutputSeconds: 90.5 })
+  assert.equal(decimal.memoryWarnPct, 75.5)
+  assert.equal(decimal.staleOutputSeconds, 90.5)
+})
+
+test('overlay local ignora silenciosamente limiares inválidos sem quebrar demais campos', async () => {
+  const overlay = await parseLocalOverlay({
+    ownerName: 'Alice',
+    remoteLabel: 'Workstation',
+    memoryWarnPct: 49,
+    memoryDangerPct: 100,
+    staleOutputSeconds: 29
+  })
+  assert.deepEqual(overlay, { ownerName: 'Alice', remoteLabel: 'Workstation' })
+
+  const wrongTypes = await parseLocalOverlay({
+    memoryWarnPct: '75',
+    memoryDangerPct: Number.NaN,
+    staleOutputSeconds: Number.POSITIVE_INFINITY
+  })
+  assert.deepEqual(wrongTypes, {})
+
+  const booleansAndNull = await parseLocalOverlay({
+    memoryWarnPct: true,
+    memoryDangerPct: null,
+    staleOutputSeconds: false
+  })
+  assert.deepEqual(booleansAndNull, {})
+
+  const tooHigh = await parseLocalOverlay({
+    memoryWarnPct: 96,
+    memoryDangerPct: 60,
+    staleOutputSeconds: 1801
+  })
+  assert.equal('memoryWarnPct' in tooHigh, false)
+  assert.equal(tooHigh.memoryDangerPct, 60)
+  assert.equal('staleOutputSeconds' in tooHigh, false)
+
+  const dangerTooLow = await parseLocalOverlay({
+    memoryWarnPct: 70,
+    memoryDangerPct: 59,
+    staleOutputSeconds: 300
+  })
+  assert.equal(dangerTooLow.memoryWarnPct, 70)
+  assert.equal('memoryDangerPct' in dangerTooLow, false)
+  assert.equal(dangerTooLow.staleOutputSeconds, 300)
+})
+
+test('overlay local ignora conflito memoryDangerPct <= memoryWarnPct sem afetar outros campos', async () => {
+  const equal = await parseLocalOverlay({
+    ownerName: 'Alice',
+    memoryWarnPct: 80,
+    memoryDangerPct: 80,
+    staleOutputSeconds: 120
+  })
+  assert.equal(equal.memoryWarnPct, 80)
+  assert.equal('memoryDangerPct' in equal, false)
+  assert.equal(equal.staleOutputSeconds, 120)
+  assert.equal(equal.ownerName, 'Alice')
+
+  const lower = await parseLocalOverlay({
+    memoryWarnPct: 90,
+    memoryDangerPct: 70,
+    staleOutputSeconds: 60
+  })
+  assert.equal(lower.memoryWarnPct, 90)
+  assert.equal('memoryDangerPct' in lower, false)
+  assert.equal(lower.staleOutputSeconds, 60)
+
+  const invalidWarnKeepsDanger = await parseLocalOverlay({
+    memoryWarnPct: 99,
+    memoryDangerPct: 70
+  })
+  assert.equal('memoryWarnPct' in invalidWarnKeepsDanger, false)
+  assert.equal(invalidWarnKeepsDanger.memoryDangerPct, 70)
+
+  const validPair = await parseLocalOverlay({ memoryWarnPct: 70, memoryDangerPct: 71 })
+  assert.equal(validPair.memoryWarnPct, 70)
+  assert.equal(validPair.memoryDangerPct, 71)
+})

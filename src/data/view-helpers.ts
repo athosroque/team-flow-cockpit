@@ -5,8 +5,10 @@
 import type {
   AgentEngine,
   BotNode,
+  CockpitThresholds,
   FlowStage,
   ItemTimelineNode,
+  LocalOverlay,
   ModelStatus,
   TaskFlowItem,
   TaskStatus,
@@ -142,10 +144,59 @@ export function formatLoadAverage(value: number | null | undefined): string {
   return value.toFixed(2).replace('.', ',')
 }
 
-export function memorySeverityClass(value: number | null | undefined): '' | 'is-warn' | 'is-danger' {
+export const DEFAULT_THRESHOLDS: CockpitThresholds = {
+  memoryWarnPct: 75,
+  memoryDangerPct: 88,
+  staleOutputSeconds: 180
+}
+
+function firstFiniteThreshold(...values: readonly (number | null | undefined)[]): number | undefined {
+  for (const value of values) {
+    if (typeof value === 'number' && Number.isFinite(value)) return value
+  }
+  return undefined
+}
+
+function clampThreshold(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
+export function resolveThresholds(
+  settings?: Partial<CockpitThresholds> | null,
+  overlay?: Pick<LocalOverlay, 'memoryWarnPct' | 'memoryDangerPct' | 'staleOutputSeconds'> | null
+): CockpitThresholds {
+  const rawWarn =
+    firstFiniteThreshold(
+      settings?.memoryWarnPct,
+      overlay?.memoryWarnPct,
+      DEFAULT_THRESHOLDS.memoryWarnPct
+    ) ?? DEFAULT_THRESHOLDS.memoryWarnPct
+  const rawDanger =
+    firstFiniteThreshold(
+      settings?.memoryDangerPct,
+      overlay?.memoryDangerPct,
+      DEFAULT_THRESHOLDS.memoryDangerPct
+    ) ?? DEFAULT_THRESHOLDS.memoryDangerPct
+  const rawStale =
+    firstFiniteThreshold(
+      settings?.staleOutputSeconds,
+      overlay?.staleOutputSeconds,
+      DEFAULT_THRESHOLDS.staleOutputSeconds
+    ) ?? DEFAULT_THRESHOLDS.staleOutputSeconds
+  const memoryWarnPct = clampThreshold(rawWarn, 50, 94)
+  const memoryDangerPct = clampThreshold(Math.max(rawDanger, memoryWarnPct + 5), 60, 99)
+  const staleOutputSeconds = clampThreshold(rawStale, 30, 1800)
+  return { memoryWarnPct, memoryDangerPct, staleOutputSeconds }
+}
+
+export function memorySeverityClass(
+  value: number | null | undefined,
+  thresholds?: Partial<CockpitThresholds> | null
+): '' | 'is-warn' | 'is-danger' {
   if (value == null || !Number.isFinite(value)) return ''
-  if (value >= 88) return 'is-danger'
-  if (value >= 75) return 'is-warn'
+  const resolved = resolveThresholds(thresholds)
+  if (value >= resolved.memoryDangerPct) return 'is-danger'
+  if (value >= resolved.memoryWarnPct) return 'is-warn'
   return ''
 }
 
