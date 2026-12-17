@@ -5,11 +5,14 @@ import type { BotNode, TaskFlowItem, TelemetrySnapshot, WorkerExecution } from '
 import {
   classifyWorkerAttention,
   compactModelLabel,
+  DEFAULT_THRESHOLDS,
   engineLabel,
   formatBrasiliaDateTime,
   formatUtcTimesToBrasilia,
   itemHasAttentionError,
+  memorySeverityClass,
   resolveExecutionModel,
+  resolveThresholds,
   shortModelName,
   snapshotStructuralSignature,
   titlesEquivalentForUi,
@@ -409,4 +412,123 @@ test('titlesEquivalentForUi tolera alta sobreposição de tokens significativos 
   assert.equal(titlesEquivalentForUi('Ajustar o Drawer', 'Ajustar o Dashboard'), false)
   assert.equal(titlesEquivalentForUi(linked, 'Corrigir upload de imagens no Drawer'), false)
   assert.equal(titlesEquivalentForUi('', 'Ajustar o Drawer'), false)
+})
+
+test('DEFAULT_THRESHOLDS expõe os limiares padrão do cockpit', () => {
+  assert.deepEqual(DEFAULT_THRESHOLDS, {
+    memoryWarnPct: 75,
+    memoryDangerPct: 88,
+    staleOutputSeconds: 180
+  })
+})
+
+test('resolveThresholds usa defaults e aplica precedência settings > overlay > default', () => {
+  assert.deepEqual(resolveThresholds(), {
+    memoryWarnPct: 75,
+    memoryDangerPct: 88,
+    staleOutputSeconds: 180
+  })
+  assert.deepEqual(resolveThresholds(null, null), {
+    memoryWarnPct: 75,
+    memoryDangerPct: 88,
+    staleOutputSeconds: 180
+  })
+  assert.deepEqual(resolveThresholds({}, {}), {
+    memoryWarnPct: 75,
+    memoryDangerPct: 88,
+    staleOutputSeconds: 180
+  })
+
+  assert.deepEqual(
+    resolveThresholds(
+      {},
+      { memoryWarnPct: 70, memoryDangerPct: 90, staleOutputSeconds: 300 }
+    ),
+    { memoryWarnPct: 70, memoryDangerPct: 90, staleOutputSeconds: 300 }
+  )
+
+  assert.deepEqual(
+    resolveThresholds(
+      { memoryWarnPct: 80, memoryDangerPct: 92, staleOutputSeconds: 45 },
+      { memoryWarnPct: 70, memoryDangerPct: 90, staleOutputSeconds: 300 }
+    ),
+    { memoryWarnPct: 80, memoryDangerPct: 92, staleOutputSeconds: 45 }
+  )
+
+  assert.deepEqual(
+    resolveThresholds(
+      { memoryWarnPct: 68 },
+      { memoryWarnPct: 70, memoryDangerPct: 90, staleOutputSeconds: 300 }
+    ),
+    { memoryWarnPct: 68, memoryDangerPct: 90, staleOutputSeconds: 300 }
+  )
+
+  assert.deepEqual(
+    resolveThresholds(
+      { memoryWarnPct: Number.NaN, memoryDangerPct: Number.POSITIVE_INFINITY },
+      { memoryWarnPct: 70, memoryDangerPct: 90, staleOutputSeconds: 300 }
+    ),
+    { memoryWarnPct: 70, memoryDangerPct: 90, staleOutputSeconds: 300 }
+  )
+})
+
+test('resolveThresholds aplica clamp seguro e mantém memoryDangerPct >= memoryWarnPct + 5', () => {
+  assert.deepEqual(
+    resolveThresholds({ memoryWarnPct: 10, memoryDangerPct: 20, staleOutputSeconds: 1 }),
+    { memoryWarnPct: 50, memoryDangerPct: 60, staleOutputSeconds: 30 }
+  )
+  assert.deepEqual(
+    resolveThresholds({ memoryWarnPct: 95, memoryDangerPct: 120, staleOutputSeconds: 5000 }),
+    { memoryWarnPct: 94, memoryDangerPct: 99, staleOutputSeconds: 1800 }
+  )
+  assert.deepEqual(
+    resolveThresholds({ memoryWarnPct: 80, memoryDangerPct: 80 }),
+    { memoryWarnPct: 80, memoryDangerPct: 85, staleOutputSeconds: 180 }
+  )
+  assert.deepEqual(
+    resolveThresholds({ memoryWarnPct: 80, memoryDangerPct: 82 }),
+    { memoryWarnPct: 80, memoryDangerPct: 85, staleOutputSeconds: 180 }
+  )
+  assert.deepEqual(
+    resolveThresholds({ memoryWarnPct: 90, memoryDangerPct: 60 }),
+    { memoryWarnPct: 90, memoryDangerPct: 95, staleOutputSeconds: 180 }
+  )
+
+  for (const warn of [40, 50, 60, 75, 88, 94, 95, 99]) {
+    for (const danger of [40, 60, 75, 88, 95, 99, 120]) {
+      const resolved = resolveThresholds({ memoryWarnPct: warn, memoryDangerPct: danger })
+      assert.ok(resolved.memoryWarnPct >= 50 && resolved.memoryWarnPct <= 94)
+      assert.ok(resolved.memoryDangerPct >= 60 && resolved.memoryDangerPct <= 99)
+      assert.ok(resolved.memoryDangerPct >= resolved.memoryWarnPct + 5)
+    }
+  }
+})
+
+test('memorySeverityClass mantém retrocompatibilidade 75/88 e aceita limiares customizados', () => {
+  assert.equal(memorySeverityClass(74.9), '')
+  assert.equal(memorySeverityClass(75), 'is-warn')
+  assert.equal(memorySeverityClass(87.9), 'is-warn')
+  assert.equal(memorySeverityClass(88), 'is-danger')
+  assert.equal(memorySeverityClass(null), '')
+  assert.equal(memorySeverityClass(undefined), '')
+  assert.equal(memorySeverityClass(Number.NaN), '')
+  assert.equal(memorySeverityClass(95, null), 'is-danger')
+
+  const custom = { memoryWarnPct: 60, memoryDangerPct: 70 }
+  assert.equal(memorySeverityClass(59.9, custom), '')
+  assert.equal(memorySeverityClass(60, custom), 'is-warn')
+  assert.equal(memorySeverityClass(69.9, custom), 'is-warn')
+  assert.equal(memorySeverityClass(70, custom), 'is-danger')
+
+  const dangerOnly = { memoryDangerPct: 92 }
+  assert.equal(memorySeverityClass(74, dangerOnly), '')
+  assert.equal(memorySeverityClass(75, dangerOnly), 'is-warn')
+  assert.equal(memorySeverityClass(91.9, dangerOnly), 'is-warn')
+  assert.equal(memorySeverityClass(92, dangerOnly), 'is-danger')
+
+  const warnOnly = { memoryWarnPct: 90 }
+  assert.equal(memorySeverityClass(89.9, warnOnly), '')
+  assert.equal(memorySeverityClass(90, warnOnly), 'is-warn')
+  assert.equal(memorySeverityClass(94.9, warnOnly), 'is-warn')
+  assert.equal(memorySeverityClass(95, warnOnly), 'is-danger')
 })
