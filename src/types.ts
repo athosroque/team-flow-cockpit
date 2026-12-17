@@ -290,6 +290,8 @@ export interface TaskFlowItem {
   chatTitle?: string
   /** `true` quando o chat do item é a Home do bot. */
   chatIsHome?: boolean
+  /** Nota de fechamento de item finalizado (`closeNote`). */
+  closeNote?: string
 }
 
 export interface FlowEdge {
@@ -413,12 +415,31 @@ export interface DoneHistoryItem {
   linkedPrUrl?: string
   linkedPrNumber?: number
   linkedPrState?: string
+  linkedPrChecks?: string
   linkedPrRef?: string
+  description?: string
+  fullDescription?: string
+  doneMeans?: string
+  fullDoneMeans?: string
   closeNote?: string
+  question?: string
+  waitText?: string
   createdAtMs: number
   updatedAtMs: number
   closedAtMs?: number
   chatId?: string
+  chatTitle?: string
+  chatIsHome?: boolean
+  assigneeBotName?: string
+  linkedIssueUrl?: string
+  linkedWorkspaceId?: string
+  linkedWorkspaceLabel?: string
+  linkedWorkspaceBranch?: string
+  linkedWorkspaceIdentityKey?: string
+  linkedWorkspaceHostId?: string
+  linkedDispatches?: string[]
+  lastWorkerState?: string
+  timelineNodes?: ItemTimelineNode[]
 }
 
 export interface DoneHistoryResult {
@@ -569,7 +590,7 @@ export interface RawItem {
   question?: string | RawItemQuestion | null
   wait?: { text?: string; at?: number } | null
   links?: RawItemLink[]
-  chat?: { id?: string; title?: string } | null
+  chat?: { id?: string; title?: string; kind?: string } | null
   assignee?: { kind?: string; botId?: string; name?: string } | null
   owner?: { botId?: string; name?: string } | null
   updatedAt?: number

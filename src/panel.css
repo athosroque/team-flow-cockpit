@@ -158,6 +158,8 @@ html, body {
   color: var(--tf-error-ink);
   border-color: color-mix(in srgb, var(--tf-error) 50%, var(--tf-border));
 }
+.sys-chip-metric.is-warn { color: var(--tf-needs-ink); }
+.sys-chip-metric.is-danger { color: var(--tf-error-ink); }
 .sys-chip-short { display: none; }
 .fbtn.sys-measure:disabled { opacity: .65; cursor: default; }
 .sys-popover {
@@ -1439,65 +1441,7 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .onboarding-desc { margin: 0; font-size: 11px; color: var(--tf-muted); flex: 1 1 auto; }
 .onboarding-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 
-/* ---------- Fase 2: busca, handoffs, peek de terminal e diagnóstico ---------- */
-.search-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  min-width: 0;
-  padding: 6px 8px;
-  border: 1px solid var(--tf-border);
-  border-radius: 8px;
-  background: var(--tf-card);
-}
-.search-input {
-  flex: 1 1 220px;
-  min-width: 0;
-  padding: 5px 8px;
-  border: 1px solid var(--tf-border);
-  border-radius: 6px;
-  background: var(--tf-bg);
-  color: var(--tf-fg);
-  font: inherit;
-  font-size: 11.5px;
-}
-.search-input:focus {
-  outline: 2px solid var(--orca-ring, var(--tf-wait));
-  outline-offset: -1px;
-  border-color: var(--tf-wait);
-}
-.search-input::placeholder { color: var(--tf-muted); }
-.search-clear {
-  border: 1px solid var(--tf-border);
-  background: var(--tf-bg);
-  color: var(--tf-muted);
-  border-radius: 6px;
-  padding: 4px 7px;
-  cursor: pointer;
-  font: inherit;
-  font-size: 10px;
-  line-height: 1.2;
-}
-.search-clear:hover { color: var(--tf-fg); border-color: var(--tf-muted); }
-.repo-select {
-  max-width: 100%;
-  min-width: 0;
-  padding: 4px 7px;
-  border: 1px solid var(--tf-border);
-  border-radius: 6px;
-  background: var(--tf-bg);
-  color: var(--tf-fg);
-  font: inherit;
-  font-size: 11px;
-}
-.search-count {
-  color: var(--tf-muted);
-  font-size: 10.5px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
+/* ---------- Fase 2: handoffs, peek de terminal e diagnóstico ---------- */
 .handoffs-strip {
   display: flex;
   align-items: center;
@@ -1782,7 +1726,8 @@ span.handoff-pill { cursor: default; }
   border-color: color-mix(in srgb, var(--tf-fg) 30%, var(--tf-border));
 }
 .fbtn.history-refresh { margin-left: auto; }
-.fbtn.history-refresh.spinning { animation: tf-spin 1s linear infinite; }
+.fbtn.history-refresh .refresh-glyph { display: inline-block; }
+.fbtn.history-refresh.spinning .refresh-glyph { animation: tf-spin 1s linear infinite; }
 .history-truncated {
   margin: 0 0 6px;
   padding: 5px 8px;
@@ -1875,21 +1820,6 @@ span.handoff-pill { cursor: default; }
   min-width: 0;
   max-width: 100%;
 }
-.prci-btn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; font-size: 10.5px; }
-.prci-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 14px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--tf-muted) 16%, transparent);
-  color: var(--tf-muted);
-  font-size: 9.5px;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-}
-.prci-btn.active .prci-count { background: color-mix(in srgb, var(--tf-fg) 18%, transparent); color: inherit; }
 .pr-checks-link {
   flex: 0 0 auto;
   padding: 2px 7px;

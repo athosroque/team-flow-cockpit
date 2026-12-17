@@ -2,6 +2,8 @@ import { assert, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
+  combineSeverityClass,
+  cpuSeverityClass,
   formatBrasiliaClock,
   formatBrasiliaFooterStamps,
   formatBrasiliaHourMinute,
@@ -94,13 +96,16 @@ test('hover do subtítulo do bot usa fullRoleLabel no title e não herda title d
   assert.ok(frame.includes('Clique para filtrar por este bot'))
 })
 
-test('handler data-clear-state limpa estado, busca, motor e seleção', () => {
+test('handler data-clear-state limpa estado, motor e seleção sem resíduos de busca/PR-CI', () => {
   const clearBlock = frame.slice(frame.indexOf("if (target.hasAttribute('data-clear-state'))"), frame.indexOf("if (target.dataset.filter)"))
   assert.ok(clearBlock.includes("botStateFilter = 'all'"))
   assert.ok(clearBlock.includes("quickFilter = 'all'"))
   assert.ok(clearBlock.includes("engineFilter = 'all'"))
   assert.ok(clearBlock.includes('selectedBotId = null'))
   assert.ok(clearBlock.includes('render()'))
+  assert.equal(clearBlock.includes('searchQuery'), false)
+  assert.equal(clearBlock.includes('repoFilter'), false)
+  assert.equal(clearBlock.includes('prCiFilter'), false)
 })
 
 test('painel não usa toLocale + String e mostra símbolos reais', () => {
@@ -1344,6 +1349,77 @@ test('RAM semântica: faixas <75 neutro, 75–87 âmbar is-warn e >=88 vermelho 
   assert.match(css, /\.sys-pct\.is-danger\s*\{[^}]*color:\s*var\(--tf-error-ink\);/s)
 })
 
+test('CPU semântica: faixas <70 neutro, 70–87 laranja is-warn e >=88 vermelho is-danger no chip, popover e botão', () => {
+  assert.equal(cpuSeverityClass(0), '')
+  assert.equal(cpuSeverityClass(69.9), '')
+  assert.equal(cpuSeverityClass(70), 'is-warn')
+  assert.equal(cpuSeverityClass(75), 'is-warn')
+  assert.equal(cpuSeverityClass(87.9), 'is-warn')
+  assert.equal(cpuSeverityClass(88), 'is-danger')
+  assert.equal(cpuSeverityClass(100), 'is-danger')
+  assert.equal(cpuSeverityClass(null), '')
+  assert.equal(cpuSeverityClass(undefined), '')
+  assert.equal(cpuSeverityClass(Number.NaN), '')
+  assert.equal(combineSeverityClass('', ''), '')
+  assert.equal(combineSeverityClass('', 'is-warn'), 'is-warn')
+  assert.equal(combineSeverityClass('is-warn', ''), 'is-warn')
+  assert.equal(combineSeverityClass('is-warn', 'is-danger'), 'is-danger')
+  assert.equal(combineSeverityClass('is-danger', 'is-warn'), 'is-danger')
+  assert.equal(combineSeverityClass('', null, undefined), '')
+
+  const helperStart = frame.indexOf('function sysChipMetricSpans')
+  const helperBlock = frame.slice(
+    helperStart,
+    frame.indexOf('function sysChip(snap', helperStart)
+  )
+  assert.ok(helperBlock.includes('class="sys-chip-metric${ramTone ? ` ${ramTone}` : \'\'}"'))
+  assert.ok(helperBlock.includes('class="sys-chip-metric${cpuTone ? ` ${cpuTone}` : \'\'}"'))
+  assert.ok(helperBlock.includes('RAM ${esc(ramPct)}'))
+  assert.ok(helperBlock.includes('CPU ${esc(cpuPct)}'))
+  assert.ok(helperBlock.includes('${ramText}</span> · <span'))
+  assert.ok(helperBlock.includes('${cpuText}</span>'))
+
+  const chipBlock = frame.slice(
+    frame.indexOf('function sysChip'),
+    frame.indexOf('function sysMeasureResultHtml')
+  )
+  assert.ok(chipBlock.includes('memorySeverityClass(metrics?.host.memoryUsagePercent, thresholds)'))
+  assert.ok(chipBlock.includes('cpuSeverityClass(metrics?.host.cpuPercent)'))
+  assert.ok(chipBlock.includes('combineSeverityClass(ramTone, cpuTone)'))
+  assert.ok(chipBlock.includes('formatSystemPercent(metrics?.host.cpuPercent)'))
+  assert.ok(chipBlock.includes('sysChipMetricSpans(ramPct, cpuPct, ramTone, cpuTone, true)'))
+  assert.ok(chipBlock.includes('sysChipMetricSpans(ramPct, cpuPct, ramTone, cpuTone, false)'))
+  assert.ok(chipBlock.includes('class="fbtn sys-chip${sysPopoverOpen ? \' is-open\' : \'\'}${toneClass}"'))
+  assert.ok(chipBlock.includes(": 'Sys'"))
+
+  const patchBlock = frame.slice(
+    frame.indexOf('function patchTelemetryDom'),
+    frame.indexOf('function render()')
+  )
+  assert.ok(patchBlock.includes('cpuSeverityClass(metrics?.host.cpuPercent)'))
+  assert.ok(patchBlock.includes('combineSeverityClass(ramTone, cpuTone)'))
+  assert.ok(patchBlock.includes('const full = chip.querySelector<HTMLElement>(\'.sys-chip-full\')'))
+  assert.ok(patchBlock.includes('const short = chip.querySelector<HTMLElement>(\'.sys-chip-short\')'))
+  assert.ok(patchBlock.includes('full.innerHTML = hasHost'))
+  assert.ok(patchBlock.includes('short.innerHTML = hasHost'))
+  assert.ok(patchBlock.includes('sysChipMetricSpans(ramPct, cpuPct, ramTone, cpuTone, true)'))
+  assert.ok(patchBlock.includes('sysChipMetricSpans(ramPct, cpuPct, ramTone, cpuTone, false)'))
+
+  const popoverBlock = frame.slice(
+    frame.indexOf('function sysPopoverHtml'),
+    frame.indexOf('function topBar')
+  )
+  assert.ok(popoverBlock.includes('memorySeverityClass(metrics.host.memoryUsagePercent, thresholds)'))
+  assert.ok(popoverBlock.includes('cpuSeverityClass(metrics.host.cpuPercent)'))
+  assert.ok(popoverBlock.includes('class="sys-pct${hostRamTone ? ` ${hostRamTone}` : \'\'}"'))
+  assert.ok(popoverBlock.includes('class="sys-pct${hostCpuTone ? ` ${hostCpuTone}` : \'\'}"'))
+
+  assert.match(css, /\.sys-chip-metric\.is-warn\s*\{\s*color:\s*var\(--tf-needs-ink\);\s*\}/s)
+  assert.match(css, /\.sys-chip-metric\.is-danger\s*\{\s*color:\s*var\(--tf-error-ink\);\s*\}/s)
+  assert.match(css, /\.fbtn\.sys-chip\.is-warn\s*\{[^}]*color:\s*var\(--tf-needs-ink\);/s)
+  assert.match(css, /\.fbtn\.sys-chip\.is-danger\s*\{[^}]*color:\s*var\(--tf-error-ink\);/s)
+})
+
 test('Bots do time: controle segmentado ⚡ Por atividade / ⋮⋮ Manual persiste modo e mostra ↺ Resetar só em Manual alterado', () => {
   const botsBlock = frame.slice(frame.indexOf('function botsSection'), frame.indexOf('function render'))
   assert.ok(botsBlock.includes('data-bot-order-mode="activity"'))
@@ -1746,57 +1822,51 @@ test('Fase 2 B5B: peek de terminal no worker usa estado em memória, render brow
   assert.ok(clickBlock.includes('closeTerminalPeek('))
 })
 
-test('Fase 2 B5B: busca rápida, filtro de repositório, atalhos e preservação de foco/cursor entre renders', () => {
-  assert.ok(frame.includes("from './data/cockpit-search'"))
-  assert.ok(frame.includes("let searchQuery = ''"))
-  assert.ok(frame.includes("let repoFilter = 'all'"))
-  assert.ok(frame.includes('renderSearchBarHtml('))
-  assert.ok(frame.includes('extractRepoOptions(snap.items)'))
-  assert.ok(frame.includes('matchesItemSearch(item, searchQuery, repoFilter)'))
-  assert.ok(frame.includes('matchesBotSearch(bot, snap.items, searchQuery, repoFilter)'))
-  assert.ok(frame.includes('totalMatches'))
-  assert.ok(frame.includes('root.addEventListener(\'input\''))
-  assert.ok(frame.includes('root.addEventListener(\'change\''))
-  assert.ok(frame.includes('target.dataset?.searchInput'))
-  assert.ok(frame.includes("target.dataset?.repoFilter === undefined"))
-  assert.ok(frame.includes("repoFilter = (target as HTMLSelectElement).value || 'all'"))
+test('Fase 2 B5B: barra de busca, filtro de repositório e atalhos / e Ctrl+K foram removidos da UI', () => {
+  assert.equal(frame.includes("from './data/cockpit-search'"), false)
+  assert.equal(frame.includes('let searchQuery'), false)
+  assert.equal(frame.includes('let repoFilter'), false)
+  assert.equal(frame.includes('renderSearchBarHtml'), false)
+  assert.equal(frame.includes('searchBarHtml'), false)
+  assert.equal(frame.includes('extractRepoOptions'), false)
+  assert.equal(frame.includes('matchesItemSearch'), false)
+  assert.equal(frame.includes('matchesBotSearch'), false)
+  assert.equal(frame.includes('data-search-input'), false)
+  assert.equal(frame.includes('data-clear-search'), false)
+  assert.equal(frame.includes("addEventListener('input'"), false)
+  assert.equal(frame.includes("addEventListener('change'"), false)
+  assert.equal(frame.includes('target.dataset?.searchInput'), false)
+  assert.equal(frame.includes("target.dataset?.repoFilter === undefined"), false)
+  assert.equal(frame.includes('activeSearchInputElement'), false)
+  assert.equal(frame.includes('isTextEntryTarget'), false)
+  assert.equal(frame.includes('isSlashShortcut'), false)
+  assert.equal(frame.includes('isCtrlK'), false)
+  assert.equal(frame.includes('Buscar #item, PR, repo, branch, bot'), false)
+  assert.equal(frame.includes('Todos os repos'), false)
+  assert.equal(frame.includes('data-pr-ci-filter'), false)
+  assert.equal(frame.includes('prci-btn'), false)
+  assert.equal(frame.includes('tac-group-prci'), false)
 
   const renderBlock = frame.slice(frame.indexOf('function render()'), frame.indexOf('type InspectorIconName'))
-  assert.ok(renderBlock.includes('activeSearchInputElement()'))
-  assert.ok(renderBlock.includes('selectionStart'))
-  assert.ok(renderBlock.includes('selectionEnd'))
-  assert.ok(renderBlock.includes('setSelectionRange'))
-  assert.ok(renderBlock.includes("root.querySelector<HTMLInputElement>('[data-search-input]')"))
-  assert.ok(renderBlock.includes('nextInput.focus()'))
-  assert.ok(renderBlock.includes('searchBarHtml(snap)'))
+  assert.equal(renderBlock.includes('activeSearchInputElement'), false)
+  assert.equal(renderBlock.includes('searchBarHtml'), false)
+  assert.equal(renderBlock.includes('data-search-input'), false)
+  assert.ok(renderBlock.includes('${bodyHtml}'))
 
   const shortcutsStart = frame.indexOf("document.addEventListener('keydown'")
   const shortcutsEnd = frame.indexOf("document.addEventListener('click'")
   const shortcutsBlock = frame.slice(shortcutsStart, shortcutsEnd)
-  assert.ok(shortcutsBlock.includes("key === '/'"))
-  assert.ok(shortcutsBlock.includes("key.toLowerCase() === 'k'"))
-  assert.ok(shortcutsBlock.includes('isTextEntryTarget(document.activeElement)'))
-  assert.ok(shortcutsBlock.includes('event.preventDefault()'))
-  assert.ok(shortcutsBlock.includes('input.focus()'))
-  assert.ok(shortcutsBlock.includes('input.select()'))
-  assert.ok(shortcutsBlock.includes('activeSearchInputElement()'))
-  assert.ok(shortcutsBlock.includes('searchQuery = \'\''))
-  assert.ok(shortcutsBlock.includes('activeSearch.blur()'))
+  assert.equal(shortcutsBlock.includes('searchQuery'), false)
+  assert.equal(shortcutsBlock.includes('data-search-input'), false)
+  assert.equal(shortcutsBlock.includes('activeSearchInputElement'), false)
+  assert.ok(shortcutsBlock.includes("key !== 'Escape'"))
   assert.ok(shortcutsBlock.includes('closeSysPopover()'))
   assert.ok(shortcutsBlock.includes('selectedItem !== null'))
   assert.ok(shortcutsBlock.includes('closeDrawer()'))
 
   const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"), frame.indexOf('function emptyMemorySide'))
-  assert.ok(clickBlock.includes('[data-clear-search]'))
-  assert.ok(clickBlock.includes("searchQuery = ''"))
-  assert.ok(clickBlock.includes("repoFilter = 'all'"))
-  const clearSearchBlock = clickBlock.slice(
-    clickBlock.indexOf("if (target.hasAttribute('data-clear-search'))"),
-    clickBlock.indexOf('if (target.dataset.activatePaired)')
-  )
-  assert.ok(clearSearchBlock.includes("searchQuery = ''"))
-  assert.ok(clearSearchBlock.includes("repoFilter = 'all'"))
-  assert.ok(clearSearchBlock.includes('render()'))
+  assert.equal(clickBlock.includes('data-clear-search'), false)
+  assert.equal(clickBlock.includes('data-pr-ci-filter'), false)
 })
 
 test('Fase 2 B5B: popover .diag clicável, reset de cache e exportação JSON via orca.files.saveAs', () => {
@@ -1870,13 +1940,20 @@ test('Fase 2 B5B: faixa de handoffs acima da esteira e limiares configuráveis e
   assert.ok(frame.includes('thresholds.staleOutputSeconds * 1000'))
 })
 
-test('Fase 2 B5B: CSS cobre busca, handoffs, peek, popover diag e cursor sem introduzir alertas de modelo ou blueprint', () => {
-  for (const selector of [
+test('Fase 2 B5B: CSS cobre handoffs, peek, popover diag e cursor sem busca/PR-CI, alertas de modelo ou blueprint', () => {
+  for (const removed of [
     '.search-bar',
     '.search-input',
     '.search-clear',
     '.repo-select',
     '.search-count',
+    '.prci-btn',
+    '.prci-count',
+    '.tac-group-prci'
+  ]) {
+    assert.equal(css.includes(removed), false, `CSS não deveria conter ${removed}`)
+  }
+  for (const selector of [
     '.handoffs-strip',
     '.handoffs-strip-label',
     '.handoff-pill',
@@ -1941,7 +2018,7 @@ test('P2: Peek de terminal guarda sequência por workspace e descarta resposta t
 
 test('P2: clique fora fecha .diag-popover com render único quando os popovers fecham juntos', () => {
   const clickStart = frame.indexOf("document.addEventListener('click'")
-  const clickBlock = frame.slice(clickStart, frame.indexOf("root.addEventListener('input'", clickStart))
+  const clickBlock = frame.slice(clickStart, frame.indexOf("root.addEventListener('click'", clickStart))
   assert.ok(clickStart > frame.indexOf("key !== 'Escape'"))
   assert.ok(clickBlock.includes('.diag-popover, [data-toggle-diag]'))
   assert.ok(clickBlock.includes('#tac-sys-popover'))
@@ -2378,13 +2455,13 @@ test('Fase 3 B4B: aba Ativos (N)/Finalizados carrega histórico sob demanda com 
   for (const piece of [
     'window: doneHistoryWindow',
     'outcome: doneHistoryOutcome',
-    'query: searchQuery',
-    'repoFilter',
     'botId: selectedBotId',
     'now: Date.now()'
   ]) {
     assert.ok(panelBlock.includes(piece), `filtro local deveria incluir ${piece}`)
   }
+  assert.equal(panelBlock.includes('query: searchQuery'), false)
+  assert.equal(panelBlock.includes('repoFilter'), false)
   assert.ok(panelBlock.includes('str.historyLoading'))
   assert.ok(panelBlock.includes('str.historyError(doneHistoryError)'))
   assert.ok(panelBlock.includes('str.historyEmpty'))
@@ -2458,30 +2535,35 @@ test('Fase 3 B4B: aba Ativos (N)/Finalizados carrega histórico sob demanda com 
   )
 })
 
-test('Fase 3 B4B: grupo PR/CI usa pr-ci-filters e drawer só expõe Abrir Checks para PR GitHub válido', () => {
-  assert.ok(frame.includes("let prCiFilter: PrCiFilter = 'all'"))
-  assert.ok(frame.includes('const prCiContext = buildPrCiContext(snap.bots, snap.items)'))
-  assert.ok(frame.includes('const prCiCounts = countPrCiFilters(baseActiveItems, prCiContext)'))
-  assert.ok(frame.includes("prCiFilter !== 'all' ? 1 : 0"))
-  assert.ok(frame.includes('prCiFilter = prCiFilter === nextPrCi ? \'all\' : nextPrCi'))
-  for (const filter of ['failing', 'ready', 'pending', 'no-pr'] as PrCiFilter[]) {
-    assert.ok(frame.includes(`data-pr-ci-filter="${filter}"`), `botão PR/CI ${filter}`)
+test('Fase 3 B4B: filtros PR/CI removidos da UI mantendo Abrir Checks e classificação pura do módulo', () => {
+  assert.equal(frame.includes('let prCiFilter'), false)
+  assert.equal(frame.includes('PrCiFilter'), false)
+  assert.equal(frame.includes('tac-group-prci'), false)
+  assert.equal(frame.includes('data-pr-ci-filter'), false)
+  assert.equal(frame.includes('prci-btn'), false)
+  assert.equal(frame.includes('prCiCounts'), false)
+  assert.equal(frame.includes('countPrCiFilters'), false)
+  assert.equal(frame.includes('matchesPrCiFilter'), false)
+  assert.equal(frame.includes('str.prCiGroup'), false)
+  for (const strKey of ['str.prCiFailing', 'str.prCiReady', 'str.prCiPending']) {
+    assert.ok(frame.includes(strKey), `${strKey} permanece no aviso do link Abrir Checks`)
   }
-  for (const strKey of ['str.prCiGroup', 'str.prCiFailing', 'str.prCiReady', 'str.prCiPending', 'str.prCiNone']) {
-    assert.ok(frame.includes(strKey), strKey)
-  }
-  assert.ok(frame.includes("prCiFilter === 'failing' ? ' active' : ''"))
-  assert.ok(frame.includes("prCiFilter === 'no-pr' ? ' active' : ''"))
   const visibleBlock = frame.slice(
     frame.indexOf('function visibleItems'),
     frame.indexOf('function botMatchesHostQuickFilter')
   )
-  assert.ok(visibleBlock.includes('matchesPrCiFilter(item, prCiFilter, prCiContext)'))
-  assert.ok(visibleBlock.includes("if (prCiFilter === 'all') return base"))
+  assert.equal(visibleBlock.includes('matchesPrCiFilter'), false)
+  assert.equal(visibleBlock.includes('if (prCiFilter'), false)
+  assert.ok(visibleBlock.includes('filterVisibleItems(items, bots, {'))
   const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
-  assert.ok(topBlock.includes('tac-group-prci'))
-  assert.ok(topBlock.includes("prCiCounts.failing"))
-  assert.ok(topBlock.includes("prCiCounts['no-pr']"))
+  assert.equal(topBlock.includes('tac-group-prci'), false)
+  assert.equal(topBlock.includes('data-pr-ci-filter'), false)
+  assert.ok(topBlock.includes('data-bot-filter="working"'))
+  assert.ok(topBlock.includes('data-filter="antigravity"'))
+  assert.ok(topBlock.includes('${alertsSnoozeControlHtml(snap, str)}'))
+  assert.equal(css.includes('.prci-btn'), false)
+  assert.equal(css.includes('.prci-count'), false)
+  assert.equal(css.includes('.tac-group-prci'), false)
 
   const drawerBlock = frame.slice(
     frame.indexOf('function renderDrawer'),
@@ -2632,4 +2714,110 @@ test('Fase 3 B4B regressão: zero alertas de modelo, zero Exportar MD e drawer d
   assert.equal(historyBlock.includes('Exportar MD'), false)
   assert.equal(historyBlock.includes('exportMd'), false)
   assert.ok(historyBlock.includes('doneHistoryRowHtml'))
+})
+
+test('Finalizados: botão Atualizar gira apenas o glifo ↻ dentro de .refresh-glyph', () => {
+  const panelBlock = frame.slice(
+    frame.indexOf('function doneHistoryPanelHtml'),
+    frame.indexOf('function pipeline(')
+  )
+  assert.ok(
+    panelBlock.includes(
+      "class=\"fbtn history-refresh${doneHistoryLoading ? ' spinning' : ''}\""
+    )
+  )
+  assert.ok(
+    panelBlock.includes('<span class="refresh-glyph" aria-hidden="true">↻</span> ${esc(str.refreshButton)}')
+  )
+  assert.match(css, /\.fbtn\.history-refresh \.refresh-glyph\s*\{\s*display:\s*inline-block;\s*\}/s)
+  assert.match(
+    css,
+    /\.fbtn\.history-refresh\.spinning \.refresh-glyph\s*\{[^}]*animation:\s*tf-spin 1s linear infinite;/s
+  )
+  assert.equal(/\.fbtn\.history-refresh\.spinning\s*\{/.test(css), false)
+})
+
+test('Drawer de Finalizados exibe todas as seções reais sem bloqueios doneItem e com sessão real', () => {
+  const drawerBlock = frame.slice(
+    frame.indexOf('function renderDrawer'),
+    frame.indexOf('function closeDrawer')
+  )
+  assert.equal(drawerBlock.includes("doneItem ? '' :"), false)
+  assert.equal(/doneItem\s*\?\s*''\s*:/.test(drawerBlock), false)
+  assert.ok(drawerBlock.includes('<div class="block next-block"'))
+  assert.ok(drawerBlock.includes('descriptionBlock('))
+  assert.ok(drawerBlock.includes('descriptionHeading(item)'))
+  assert.ok(drawerBlock.includes('${drawerExecutions(item, bot)}'))
+  assert.ok(drawerBlock.includes('doneItem && doneCloseNote'))
+  assert.ok(drawerBlock.includes('sessionValueHtml(item)'))
+  assert.ok(drawerBlock.includes('drawerFooter(item)'))
+  for (const label of [
+    'Status',
+    'Estágio',
+    'Dono',
+    'Atribuído a',
+    'Pull Request',
+    'Dispatches',
+    'Último worker',
+    'Sessão',
+    'Issue',
+    'Pronto quando'
+  ]) {
+    assert.ok(drawerBlock.includes(label), `drawer deveria incluir ${label}`)
+  }
+  assert.ok(drawerBlock.includes('str.closeNoteLabel'))
+  assert.ok(drawerBlock.includes('descriptionHeading(item)'))
+
+  const sessionHelper = frame.slice(
+    frame.indexOf('function sessionValueHtml'),
+    frame.indexOf('/** Ícone do nó do Grafo')
+  )
+  assert.ok(sessionHelper.includes("item.chatIsHome !== false ? 'Home Chat' : 'Chat dedicado'"))
+  assert.ok(sessionHelper.includes("const title = (item.chatTitle ?? '').trim()"))
+  assert.ok(sessionHelper.includes('const friendly = title || fallbackLabel'))
+
+  const execBlock = frame.slice(
+    frame.indexOf('function drawerExecutionRow'),
+    frame.indexOf('function dispatchNodeFor')
+  )
+  assert.ok(execBlock.includes('Execuções (${workerNodes.length})'))
+  assert.ok(execBlock.includes('Execuções (${fallbackIds.length})'))
+  const footerBlock = frame.slice(
+    frame.indexOf('function drawerFooter'),
+    frame.indexOf('function dispatchNodeFor')
+  )
+  assert.ok(footerBlock.includes('formatBrasiliaFooterStamps(item.createdAtMs, item.updatedAtMs)'))
+  assert.ok(footerBlock.includes('orca orchestration worker-show --dispatch ${dispatchId}'))
+  assert.ok(footerBlock.includes('Copiar worker-show'))
+  const rowBlock = frame.slice(
+    frame.indexOf('function doneHistoryRowHtml'),
+    frame.indexOf('function doneHistoryPanelHtml')
+  )
+  assert.ok(rowBlock.includes('done-row-repo'))
+  assert.ok(rowBlock.includes('pr-pill'))
+  assert.ok(rowBlock.includes('done-outcome'))
+  assert.ok(rowBlock.includes('done-row-note'))
+  assert.ok(rowBlock.includes('formatBrasiliaShortDateTime(timestampMs)'))
+  assert.ok(rowBlock.includes('formatBrasiliaDateTime(timestampMs)'))
+  assert.ok(rowBlock.includes('doneHistoryItemToDrawerItem(item, snap.bots)'))
+})
+
+test('Drawer de Finalizados evita duplicar closeNote em Descrição quando não há descrição real', () => {
+  const drawerBlock = frame.slice(
+    frame.indexOf('function renderDrawer'),
+    frame.indexOf('function closeDrawer')
+  )
+  assert.match(
+    drawerBlock,
+    /const hasRealDoneDescription = Boolean\(\s*\(doneItem\?\.fullDescription \?\? doneItem\?\.description \?\? ''\)\.trim\(\)\s*\)/
+  )
+  assert.match(
+    drawerBlock,
+    /descriptionBlock\(\s*doneItem && !hasRealDoneDescription && doneCloseNote\s*\?\s*undefined\s*:\s*item\.fullDescription \?\? item\.description/s
+  )
+  assert.ok(drawerBlock.includes('doneItem && doneCloseNote'))
+  assert.ok(drawerBlock.includes('done-close-note'))
+  assert.ok(drawerBlock.includes('str.closeNoteLabel'))
+  assert.ok(drawerBlock.includes(': item.fullDescription ?? item.description'))
+  assert.ok(drawerBlock.includes('? undefined'))
 })
