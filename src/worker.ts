@@ -33,9 +33,13 @@ import {
   MAX_WORKER_LIST_PAGES,
   mapWithConcurrency,
   WORKER_LIST_PAGE_SIZE,
+  type BotListEntry,
   type CliScope,
   type OrcaCliBridge
 } from './data/orca-cli-bridge'
+import { filterDoneHistoryItems, normalizeDoneHistoryItems } from './data/done-history'
+import { getPanelStrings, resolvePanelLocale } from './data/i18n'
+import { WorkerAlertTracker, type WorkerAlertEvent } from './data/worker-alerts'
 import { goHomeBack, openBot, openWorkspace, type OpenHost } from './data/open-actions'
 import { focusWorkerTerminal, peekWorkerTerminal } from './data/terminal-peek'
 import { resolveThresholds } from './data/view-helpers'
@@ -48,6 +52,9 @@ import {
 import type {
   BotFsRecord,
   BotMeta,
+  BotNode,
+  DoneHistoryResult,
+  DoneHistoryWindow,
   LocalOverlay,
   MemoryDiagnosticsSide,
   PanelLanguageSetting,
@@ -56,6 +63,7 @@ import type {
   RawWorker,
   RawWorktree,
   SnapshotDegradation,
+  TelemetryAlertsState,
   TelemetrySnapshot,
   WorkerShowInfo
 } from './types'
@@ -71,8 +79,10 @@ const DEFAULT_TARGET_ENVIRONMENT = 'local'
 
 const bridge = createBridge()
 const systemMetrics = createSystemMetricsCollector()
+const workerAlertTracker = new WorkerAlertTracker()
 
 let cached: TelemetrySnapshot | null = null
+let latestSnapshot: TelemetrySnapshot | null = null
 let revision = 0
 /** Geração do ciclo de vida; incrementa em `deactivate()`/`activate()` para barrar pushes antigos. */
 let generation = 0
@@ -159,6 +169,10 @@ export interface Settings {
   memoryDangerPct?: number
   /** Segundos sem saída para marcar worker vivo como parado; ausente permite overlay/default. */
   staleOutputSeconds?: number
+  /** Notificação desktop opt-in para falha real/bloqueio de permissão de worker. */
+  notifyOnWorkerFailure?: boolean
+  /** Notificação desktop opt-in para worker vivo sem saída acima do limiar. */
+  notifyOnStaleWorker?: boolean
 }
 
 function normalizeLanguageSetting(value: unknown): PanelLanguageSetting {
@@ -207,7 +221,9 @@ export async function readSettings(orca: OrcaWorkerApi): Promise<Settings> {
     language: normalizeLanguageSetting(raw.language),
     memoryWarnPct: finiteSettingNumber(raw.memoryWarnPct),
     memoryDangerPct: finiteSettingNumber(raw.memoryDangerPct),
-    staleOutputSeconds: finiteSettingNumber(raw.staleOutputSeconds)
+    staleOutputSeconds: finiteSettingNumber(raw.staleOutputSeconds),
+    notifyOnWorkerFailure: raw.notifyOnWorkerFailure === true,
+    notifyOnStaleWorker: raw.notifyOnStaleWorker === true
   }
 }
 
@@ -454,6 +470,8 @@ export interface GatherDependencies {
   ) => Promise<BotFsRecord[]>
   loadLocalOverlay?: typeof loadLocalOverlay
   readOpencodeGlobalModel?: () => Promise<string | null>
+  alertTracker?: WorkerAlertTracker
+  now?: () => number
 }
 
 export async function gather(
@@ -472,17 +490,21 @@ export async function gather(
       onError: (info) => reportRemoteAvatarError(orca, info)
     })
   return gatherWithDependencies(
+    orca,
     settings,
     force,
     deps.bridge ?? bridge,
     deps.loadBotRecords ?? loadBotRecords,
     loadRemoteRecords,
     deps.loadLocalOverlay ?? loadLocalOverlay,
-    deps.readOpencodeGlobalModel ?? readOpencodeGlobalModel
+    deps.readOpencodeGlobalModel ?? readOpencodeGlobalModel,
+    deps.alertTracker ?? workerAlertTracker,
+    deps.now ?? (() => Date.now())
   )
 }
 
 async function gatherWithDependencies(
+  orca: OrcaWorkerApi,
   settings: Settings,
   force: boolean,
   bridge: OrcaCliBridge,
@@ -492,9 +514,11 @@ async function gatherWithDependencies(
     options: { force: boolean }
   ) => Promise<BotFsRecord[]>,
   readOverlay: typeof loadLocalOverlay,
-  readGlobalModel: () => Promise<string | null>
+  readGlobalModel: () => Promise<string | null>,
+  alertTracker: WorkerAlertTracker,
+  readNow: () => number
 ): Promise<TelemetrySnapshot> {
-  const now = Date.now()
+  const now = readNow()
   const overlayPath = (settings.localOverlayPath || settings.localConfigPath || '').trim()
   const overlay = await readOverlay({
     configPath: overlayPath || undefined
@@ -705,7 +729,57 @@ async function gatherWithDependencies(
     snapshot.warnings = [...(snapshot.warnings ?? []), ...degradationWarningLines(degradation)]
   }
   snapshot.systemMetrics = systemMetrics.sample(Date.now())
+  const alertSettings = workerAlertSettings(settings)
+  const alertsNow = readNow()
+  snapshot.alertsState = alertTracker.getAlertsState(alertSettings, alertsNow)
+  const workerAlerts = alertTracker.evaluate({
+    snapshot,
+    settings: alertSettings,
+    thresholds: snapshot.thresholds,
+    now: alertsNow
+  })
+  if (workerAlerts.length > 0) {
+    await deliverWorkerAlertNotifications(orca, settings, workerAlerts)
+  }
+  latestSnapshot = snapshot
   return snapshot
+}
+
+function workerAlertSettings(settings: Settings): {
+  notifyOnWorkerFailure: boolean
+  notifyOnStaleWorker: boolean
+} {
+  return {
+    notifyOnWorkerFailure: settings.notifyOnWorkerFailure === true,
+    notifyOnStaleWorker: settings.notifyOnStaleWorker === true
+  }
+}
+
+async function deliverWorkerAlertNotifications(
+  orca: OrcaWorkerApi,
+  settings: Settings,
+  events: readonly WorkerAlertEvent[]
+): Promise<void> {
+  const strings = getPanelStrings(resolvePanelLocale(settings.language, 'pt-BR'))
+  for (const event of events) {
+    const title =
+      event.kind === 'stale'
+        ? strings.notifyStaleWorkerTitle
+        : strings.notifyWorkerFailureTitle
+    const body =
+      event.kind === 'stale'
+        ? strings.notifyStaleWorkerBody(event.workerLabel)
+        : strings.notifyWorkerFailureBody(event.workerLabel)
+    try {
+      const host = orca?.host as
+        | { call?: (method: string, payload: Record<string, unknown>) => Promise<unknown> }
+        | undefined
+      if (typeof host?.call !== 'function') continue
+      await host.call('notifications.show', { title, body })
+    } catch {
+      // Notificação desktop é opcional: nunca derruba o gather.
+    }
+  }
 }
 
 export function degradationWarningLines(degradation: SnapshotDegradation | undefined): string[] {
@@ -756,6 +830,7 @@ export function signatureOf(snapshot: TelemetrySnapshot): string {
     systemMetrics: metrics,
     degradation,
     warnings,
+    alertsState,
     ...rest
   } = snapshot
   const stableMetrics = metrics
@@ -776,10 +851,22 @@ export function signatureOf(snapshot: TelemetrySnapshot): string {
       }
     : undefined
   const stableWarnings = warnings?.map(normalizeDegradationWarningForSignature)
+  const stableAlertsState = alertsState
+    ? {
+        failureOptIn: alertsState.failureOptIn === true,
+        staleOptIn: alertsState.staleOptIn === true,
+        snoozedUntilMs:
+          typeof alertsState.snoozedUntilMs === 'number' &&
+          Number.isFinite(alertsState.snoozedUntilMs)
+            ? alertsState.snoozedUntilMs
+            : null
+      }
+    : undefined
   return JSON.stringify({
     ...rest,
     ...(stableWarnings !== undefined ? { warnings: stableWarnings } : {}),
     ...(stableDegradation ? { degradation: stableDegradation } : {}),
+    ...(stableAlertsState !== undefined ? { alertsState: stableAlertsState } : {}),
     ...(stableMetrics ? { systemMetrics: stableMetrics } : {})
   })
 }
@@ -962,6 +1049,7 @@ export async function publishSnapshot(
   candidate.revision = revision
   const published = toJsonSnapshot(candidate)
   cached = published
+  latestSnapshot = published
   pendingWarnings = []
 
   orca.panels.post('snapshot', published)
@@ -1051,6 +1139,239 @@ export function pendingRefreshDecision(
   eventPendingFlag: boolean
 ): { run: boolean; force: boolean } {
   return { run: forcePendingFlag || eventPendingFlag, force: forcePendingFlag }
+}
+
+export interface DoneHistoryBotTarget {
+  id: string
+  name: string
+  folder: string
+  scope: CliScope
+  node: BotNode
+}
+
+export interface DoneHistoryDependencies {
+  bridge?: OrcaCliBridge
+  now?: () => number
+  getSnapshot?: () => TelemetrySnapshot | null
+  listTargets?: (force: boolean) => Promise<DoneHistoryBotTarget[]>
+  loadBotRecords?: () => Promise<BotFsRecord[]>
+}
+
+function minimalBotNode(target: {
+  id: string
+  name: string
+  folder: string
+  scope: CliScope
+}): BotNode {
+  const hostKind = target.scope === 'remote' ? 'ssh' : 'local'
+  return {
+    id: target.id,
+    folder: target.folder,
+    name: target.name,
+    roleLabel: '',
+    agent: 'opencode',
+    modelLabel: '',
+    avatar: { kind: 'fallback', src: null },
+    accentHex: '#475569',
+    liveState: 'idle',
+    activeChatsCount: 0,
+    activeWorkers: [],
+    openItemsCount: 0,
+    needsYouCount: 0,
+    hostKind,
+    hostId: hostKind === 'local' ? 'local' : target.id
+  }
+}
+
+function normalizeDoneHistoryWindow(value: unknown): DoneHistoryWindow {
+  return value === '24h' || value === '7d' || value === '30d' || value === 'all'
+    ? value
+    : '7d'
+}
+
+async function resolveHistoryTargets(
+  historyBridge: OrcaCliBridge,
+  force: boolean,
+  deps: DoneHistoryDependencies
+): Promise<DoneHistoryBotTarget[]> {
+  if (deps.listTargets) return deps.listTargets(force)
+  const snapshot = deps.getSnapshot ? deps.getSnapshot() : latestSnapshot ?? cached
+  if (snapshot && Array.isArray(snapshot.bots) && snapshot.bots.length > 0) {
+    return snapshot.bots.map((bot) => {
+      const hostId = (bot.hostId ?? '').trim().toLowerCase()
+      const scope: CliScope =
+        bot.hostKind === 'ssh'
+          ? 'remote'
+          : bot.hostKind === 'local'
+            ? 'local'
+            : hostId && hostId !== 'local'
+              ? 'remote'
+              : 'local'
+      return { id: bot.id, name: bot.name, folder: bot.folder, scope, node: bot }
+    })
+  }
+
+  let listed: BotListEntry[] | null = null
+  try {
+    if (typeof historyBridge.botList === 'function') {
+      listed = await historyBridge.botList(force)
+    }
+  } catch {
+    listed = null
+  }
+  if (Array.isArray(listed) && listed.length > 0) {
+    const targets: DoneHistoryBotTarget[] = []
+    for (const entry of listed) {
+      if (!entry || isIgnoredBot(entry)) continue
+      const name = (entry.name ?? '').trim()
+      const id = (entry.id ?? '').trim() || name
+      if (!name && !id) continue
+      let scope: CliScope = 'local'
+      try {
+        if (typeof historyBridge.botScopeFor === 'function') {
+          const resolved = historyBridge.botScopeFor(name || id, id)
+          if (resolved === 'remote' || resolved === 'local') scope = resolved
+        }
+      } catch {
+        scope = 'local'
+      }
+      const folder = name || id
+      targets.push({
+        id,
+        name: name || id,
+        folder,
+        scope,
+        node: minimalBotNode({ id, name: name || id, folder, scope })
+      })
+    }
+    if (targets.length > 0) return targets
+  }
+
+  const readRecords = deps.loadBotRecords ?? loadBotRecords
+  const records = await readRecords().catch(() => [] as BotFsRecord[])
+  const targets: DoneHistoryBotTarget[] = []
+  for (const record of records) {
+    if (!record || isIgnoredBot(record)) continue
+    const name = (record.name ?? '').trim()
+    const id = (record.id ?? '').trim() || name
+    if (!name && !id) continue
+    const scope: CliScope = record.hostKind === 'ssh' ? 'remote' : 'local'
+    const folder = (record.folder ?? '').trim() || name || id
+    targets.push({
+      id,
+      name: name || id,
+      folder,
+      scope,
+      node: minimalBotNode({ id, name: name || id, folder, scope })
+    })
+  }
+  return targets
+}
+
+export async function collectDoneHistory(
+  orca: OrcaWorkerApi,
+  input: { window?: DoneHistoryWindow; force?: boolean } | undefined,
+  deps: DoneHistoryDependencies = {}
+): Promise<DoneHistoryResult> {
+  const now = deps.now ? deps.now() : Date.now()
+  const force = Boolean(input?.force)
+  const window = normalizeDoneHistoryWindow(input?.window)
+  const historyBridge = deps.bridge ?? bridge
+  try {
+    const targets = await resolveHistoryTargets(historyBridge, force, deps)
+    if (targets.length === 0) {
+      return { ok: true, items: [], fetchedAtMs: now, cached: false }
+    }
+    let successCount = 0
+    let allCached = true
+    let truncated = false
+    let lastError: string | null = null
+    const outcomes = await mapWithConcurrency(
+      targets,
+      CLI_CONCURRENCY,
+      async (target) => {
+        try {
+          const result = await historyBridge.botItemsAll(
+            target.name,
+            force,
+            target.scope,
+            target.id
+          )
+          successCount += 1
+          if (!result.cached) allCached = false
+          if (result.truncated) truncated = true
+          return Array.isArray(result.items) ? result.items : []
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          lastError = message
+          try {
+            orca?.log?.(`Histórico de finalizados (${target.name}): ${message}`)
+          } catch {
+            // Log do host indisponível: segue coletando os demais bots.
+          }
+          return null as RawItem[] | null
+        }
+      }
+    )
+    const rawByBot: Record<string, RawItem[]> = {}
+    outcomes.forEach((items, index) => {
+      if (items === null) return
+      const target = targets[index]
+      rawByBot[target.id || target.name] = items
+    })
+    if (successCount === 0) {
+      return {
+        ok: false,
+        items: [],
+        fetchedAtMs: now,
+        cached: false,
+        error: lastError ?? 'Não foi possível carregar os itens finalizados.'
+      }
+    }
+    const bots = targets.map((target) => target.node)
+    const normalized = normalizeDoneHistoryItems(rawByBot, bots)
+    const items = filterDoneHistoryItems(normalized, {
+      window,
+      outcome: 'all',
+      now
+    })
+    return {
+      ok: true,
+      items,
+      fetchedAtMs: now,
+      cached: allCached,
+      ...(truncated ? { truncated: true } : {})
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      items: [],
+      fetchedAtMs: now,
+      cached: false,
+      error: error instanceof Error ? error.message : String(error)
+    }
+  }
+}
+
+function applyAlertsStateToSnapshots(
+  orca: OrcaWorkerApi,
+  alertsState: TelemetryAlertsState
+): TelemetrySnapshot | null {
+  if (latestSnapshot) {
+    latestSnapshot = toJsonSnapshot({ ...latestSnapshot, alertsState })
+  }
+  if (!cached) return null
+  revision += 1
+  const updated = toJsonSnapshot({ ...cached, revision, alertsState })
+  cached = updated
+  latestSnapshot = updated
+  lastSignature = signatureOf(updated)
+  try {
+    orca.panels.post('snapshot', updated)
+  } catch {
+    // Painel indisponível: o estado já está no tracker para o próximo snapshot.
+  }
+  return updated
 }
 
 function fallbackSnapshot(): TelemetrySnapshot {
@@ -1344,6 +1665,52 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
 
   track(
+    orca.panels.handle('action:items-history', async (input) => {
+      try {
+        const settings = await readSettings(orca)
+        const overlayPath = (settings.localOverlayPath || settings.localConfigPath || '').trim()
+        const overlay = await loadLocalOverlay({
+          configPath: overlayPath || undefined
+        }).catch(() => ({} as LocalOverlay))
+        const effectiveTargetEnvironment = resolveEffectiveTargetEnvironment(
+          settings.targetEnvironment,
+          overlay.targetEnvironment
+        )
+        bridge.configure(effectiveTargetEnvironment, settings.includeLocalBots, settings.cliPath ?? '')
+      } catch {
+        // Configuração best-effort: collectDoneHistory devolve erro estruturado se a coleta falhar.
+      }
+      return collectDoneHistory(orca, input, { bridge })
+    })
+  )
+
+  track(
+    orca.panels.handle('action:alerts-snooze', async (input) => {
+      const now = Date.now()
+      const minutes =
+        typeof input?.minutes === 'number' && Number.isFinite(input.minutes)
+          ? input.minutes
+          : 0
+      const state = workerAlertTracker.snooze(minutes, now)
+      const settings = await readSettings(orca).catch(() => null)
+      const previous = cached?.alertsState ?? latestSnapshot?.alertsState
+      const alertsState = workerAlertTracker.getAlertsState(
+        {
+          notifyOnWorkerFailure: settings
+            ? settings.notifyOnWorkerFailure === true
+            : previous?.failureOptIn === true,
+          notifyOnStaleWorker: settings
+            ? settings.notifyOnStaleWorker === true
+            : previous?.staleOptIn === true
+        },
+        now
+      )
+      applyAlertsStateToSnapshots(orca, alertsState)
+      return state
+    })
+  )
+
+  track(
     orca.commands.register('team-flow.refresh', async () => {
       const snapshot = await refresh(orca, true)
       const needs = snapshot.summary.needsYou
@@ -1370,6 +1737,8 @@ export function deactivate(): void {
   debounceTimer = null
   timerStarted = false
   cached = null
+  latestSnapshot = null
+  workerAlertTracker.reset()
   lastSignature = ''
   previousNeedsYou = null
   refreshing = null
