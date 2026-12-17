@@ -234,7 +234,7 @@ function sanitizeDiagnosticValue(
   value: unknown,
   seen: WeakSet<object> = new WeakSet()
 ): unknown {
-  if (typeof value === 'string') return omitDataImageStrings(value)
+  if (typeof value === 'string') return redactSecrets(omitDataImageStrings(value))
   if (value === null || typeof value !== 'object') return value
   if (seen.has(value)) return null
   seen.add(value)

@@ -394,6 +394,47 @@ test('buildSanitizedDiagnosticsJson retorna JSON indentado, sanitizado e sem pro
   assert.equal('fullDescription' in parsed.memoryResult, false)
 })
 
+test('buildSanitizedDiagnosticsJson redige segredos em warnings, diagnostics e memoryResult.error', () => {
+  const secrets = [
+    'ghp_1234567890abcdefABCDEF',
+    'github_pat_11AAAAAA_abcdefghijklmnop',
+    'xoxb-1234567890-abcdef',
+    'sk-proj-abcdefghijklmnopqrstuvwx',
+    'Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig'
+  ]
+  const snapshot = makeSnapshot({
+    revision: 8,
+    warnings: [`token exposto: ${secrets[0]}`, `pat: ${secrets[1]}`, `bot: ${secrets[2]}`],
+    diagnostics: `chave ${secrets[3]} e cabecalho ${secrets[4]}`
+  })
+  const memoryResult = {
+    measuredAtMs: SNAPSHOT_TIME,
+    measuredAtBrt: '15/01/2026 12:30 BRT',
+    local: memorySide(),
+    remote: memorySide({ ok: false, error: `falha com ${secrets.join(' ')}` })
+  } as MemoryDiagnosticsResult
+
+  const raw = buildSanitizedDiagnosticsJson(snapshot, memoryResult)
+  for (const secret of secrets) {
+    assert.equal(raw.includes(secret), false, `segredo não deveria vazar: ${secret}`)
+  }
+  assert.equal(raw.includes('ghp_'), false)
+  assert.equal(raw.includes('github_pat_'), false)
+  assert.equal(raw.includes('xoxb-'), false)
+  assert.equal(raw.includes('sk-proj-'), false)
+  assert.equal(raw.includes('Bearer '), false)
+  assert.ok(raw.split('[redacted]').length - 1 >= 7)
+
+  const parsed = JSON.parse(raw) as Record<string, any>
+  assert.deepEqual(parsed.warnings, [
+    'token exposto: [redacted]',
+    'pat: [redacted]',
+    'bot: [redacted]'
+  ])
+  assert.equal(parsed.diagnostics, 'chave [redacted] e cabecalho [redacted]')
+  assert.equal(parsed.memoryResult.remote.error, 'falha com [redacted] [redacted] [redacted] [redacted] [redacted]')
+})
+
 test('buildSanitizedDiagnosticsJson usa padrões seguros quando campos opcionais não existem', () => {
   const parsed = JSON.parse(
     buildSanitizedDiagnosticsJson(makeSnapshot({ revision: 1 }))

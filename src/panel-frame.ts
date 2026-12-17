@@ -175,6 +175,7 @@ let diagPopoverOpen = false
 let searchQuery = ''
 let repoFilter = 'all'
 const openTerminalPeeks = new Map<string, TerminalPeekViewState>()
+const terminalPeekReqSeq = new Map<string, number>()
 let customBotOrder: string[] = loadSavedBotOrder()
 let botOrderMode: BotOrderMode = loadSavedBotMode()
 let botsGridHovered = false
@@ -2485,6 +2486,8 @@ async function loadTerminalPeek(
 ): Promise<void> {
   const workspaceId = (workspaceIdRaw ?? '').trim()
   if (!workspaceId) return
+  const reqSeq = (terminalPeekReqSeq.get(workspaceId) ?? 0) + 1
+  terminalPeekReqSeq.set(workspaceId, reqSeq)
   const existing = openTerminalPeeks.get(workspaceId)
   const hostId = (hostIdRaw ?? existing?.hostId ?? '').trim()
   openTerminalPeeks.set(workspaceId, {
@@ -2496,6 +2499,7 @@ async function loadTerminalPeek(
   render()
   try {
     const result = await orca.plugin.request('action:terminal-peek', { workspaceId, hostId: hostId || null })
+    if (terminalPeekReqSeq.get(workspaceId) !== reqSeq || !openTerminalPeeks.has(workspaceId)) return
     openTerminalPeeks.set(workspaceId, {
       workspaceId,
       hostId: hostId || null,
@@ -2503,6 +2507,7 @@ async function loadTerminalPeek(
       result
     })
   } catch (error) {
+    if (terminalPeekReqSeq.get(workspaceId) !== reqSeq || !openTerminalPeeks.has(workspaceId)) return
     const message = error instanceof Error ? error.message : String(error)
     openTerminalPeeks.set(workspaceId, {
       workspaceId,
@@ -2533,8 +2538,10 @@ async function focusTerminal(
 }
 
 function closeTerminalPeek(workspaceId: string): void {
-  if (!workspaceId) return
-  openTerminalPeeks.delete(workspaceId)
+  const id = (workspaceId ?? '').trim()
+  if (!id) return
+  terminalPeekReqSeq.set(id, (terminalPeekReqSeq.get(id) ?? 0) + 1)
+  openTerminalPeeks.delete(id)
   render()
 }
 
@@ -2896,10 +2903,18 @@ document.addEventListener('keydown', (event) => {
 })
 
 document.addEventListener('click', (event) => {
-  if (!sysPopoverOpen) return
-  const target = closestElementFromTarget(event.target, '#tac-sys-popover, [data-toggle-sys]')
-  if (target) return
-  closeSysPopover()
+  if (!sysPopoverOpen && !diagPopoverOpen) return
+  const sysTarget = closestElementFromTarget(
+    event.target,
+    '#tac-sys-popover, .sys-popover, [data-toggle-sys]'
+  )
+  const diagTarget = closestElementFromTarget(event.target, '.diag-popover, [data-toggle-diag]')
+  const closesSys = sysPopoverOpen && !sysTarget
+  const closesDiag = diagPopoverOpen && !diagTarget
+  if (!closesSys && !closesDiag) return
+  if (closesSys) sysPopoverOpen = SYS_POPOVER_CLOSED
+  if (closesDiag) diagPopoverOpen = false
+  render()
 })
 
 root.addEventListener('input', (event) => {

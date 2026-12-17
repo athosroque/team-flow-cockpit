@@ -17,7 +17,7 @@ import {
   memorySeverityClass,
   titlesEquivalentForUi
 } from './data/view-helpers'
-import type { BotNode, WorkerExecution } from './types'
+import type { BotNode, TelemetrySnapshot, WorkerExecution } from './types'
 
 const frame = readFileSync(resolve(import.meta.dirname, 'panel-frame.ts'), 'utf8')
 const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
@@ -1693,7 +1693,7 @@ test('Fase 2 B5B: peek de terminal no worker usa estado em memória, render brow
   assert.ok(peekBlock.includes("orca.plugin.request('action:terminal-focus'"))
   assert.ok(peekBlock.includes('terminalId,'))
   assert.ok(peekBlock.includes('showToast(str.terminalFocusFailed('))
-  assert.ok(peekBlock.includes('openTerminalPeeks.delete(workspaceId)'))
+  assert.ok(peekBlock.includes('openTerminalPeeks.delete(id)'))
   assert.ok(peekBlock.includes('function closeTerminalPeek'))
 
   const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"), frame.indexOf('function emptyMemorySide'))
@@ -1858,4 +1858,425 @@ test('Fase 2 B5B: CSS cobre busca, handoffs, peek, popover diag e cursor sem int
   assert.equal(css.includes('model-nonstandard'), false)
   assert.equal(css.includes('model-unspecified'), false)
   assert.equal(css.includes('.thread-model.is-warn'), false)
+})
+
+test('P2: Peek de terminal guarda sequência por workspace e descarta resposta tardia ou antiga', () => {
+  assert.ok(frame.includes('const terminalPeekReqSeq = new Map<string, number>()'))
+  const peekBlock = frame.slice(
+    frame.indexOf('async function loadTerminalPeek'),
+    frame.indexOf('async function focusTerminal')
+  )
+  assert.ok(peekBlock.includes("const workspaceId = (workspaceIdRaw ?? '').trim()"))
+  assert.ok(peekBlock.includes('if (!workspaceId) return'))
+  const seqIdx = peekBlock.indexOf('const reqSeq = (terminalPeekReqSeq.get(workspaceId) ?? 0) + 1')
+  const requestIdx = peekBlock.indexOf("orca.plugin.request('action:terminal-peek'")
+  assert.ok(seqIdx > 0 && requestIdx > seqIdx)
+  assert.ok(peekBlock.includes('terminalPeekReqSeq.set(workspaceId, reqSeq)'))
+  const staleGuard =
+    'if (terminalPeekReqSeq.get(workspaceId) !== reqSeq || !openTerminalPeeks.has(workspaceId)) return'
+  assert.equal(peekBlock.split(staleGuard).length - 1, 2)
+  const tryIdx = peekBlock.indexOf('try {')
+  const catchIdx = peekBlock.indexOf('} catch (error) {')
+  const tryBlock = peekBlock.slice(tryIdx, catchIdx)
+  const catchBlock = peekBlock.slice(catchIdx)
+  assert.ok(tryBlock.includes(staleGuard))
+  assert.ok(tryBlock.indexOf('loading: false') > tryBlock.indexOf(staleGuard))
+  assert.ok(catchBlock.includes(staleGuard))
+  assert.ok(catchBlock.indexOf('loading: false') > catchBlock.indexOf(staleGuard))
+
+  const closeStart = frame.indexOf('function closeTerminalPeek')
+  const closeBlock = frame.slice(closeStart, frame.indexOf('async function saveExportFile', closeStart))
+  assert.ok(closeBlock.includes("const id = (workspaceId ?? '').trim()"))
+  assert.ok(closeBlock.includes('if (!id) return'))
+  assert.ok(closeBlock.includes('terminalPeekReqSeq.set(id, (terminalPeekReqSeq.get(id) ?? 0) + 1)'))
+  assert.ok(closeBlock.includes('openTerminalPeeks.delete(id)'))
+  assert.ok(closeBlock.includes('render()'))
+})
+
+test('P2: clique fora fecha .diag-popover com render único quando os popovers fecham juntos', () => {
+  const clickStart = frame.indexOf("document.addEventListener('click'")
+  const clickBlock = frame.slice(clickStart, frame.indexOf("root.addEventListener('input'", clickStart))
+  assert.ok(clickStart > frame.indexOf("key !== 'Escape'"))
+  assert.ok(clickBlock.includes('.diag-popover, [data-toggle-diag]'))
+  assert.ok(clickBlock.includes('#tac-sys-popover'))
+  assert.ok(clickBlock.includes('[data-toggle-sys]'))
+  assert.ok(clickBlock.includes('diagPopoverOpen = false'))
+  assert.ok(clickBlock.includes('sysPopoverOpen = SYS_POPOVER_CLOSED'))
+  assert.equal((clickBlock.match(/render\(\)/g) ?? []).length, 1)
+})
+
+type FrameMockListener = (event: any) => void
+
+function frameCamelToKebab(value: string): string {
+  return value.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+}
+
+class FrameMockElement {
+  id = ''
+  dataset: Record<string, string> = {}
+  attributes = new Set<string>()
+  parentElement: FrameMockElement | null = null
+  textContent = ''
+  title = ''
+  className = ''
+  hidden = false
+  disabled = false
+  firstElementChild: FrameMockElement | null = null
+  style: Record<string, string> = {}
+  value = ''
+  listeners = new Map<string, FrameMockListener[]>()
+  renderCount = 0
+  classList = {
+    add: () => undefined,
+    remove: () => undefined,
+    contains: () => false
+  }
+  private html = ''
+
+  constructor(options: { id?: string; dataset?: Record<string, string>; className?: string } = {}) {
+    this.id = options.id ?? ''
+    this.dataset = { ...(options.dataset ?? {}) }
+    this.className = options.className ?? ''
+    for (const key of Object.keys(this.dataset)) {
+      this.attributes.add(`data-${frameCamelToKebab(key)}`)
+    }
+  }
+
+  get innerHTML(): string {
+    return this.html
+  }
+
+  set innerHTML(value: string) {
+    this.html = value
+    this.renderCount += 1
+  }
+
+  addEventListener(type: string, listener: FrameMockListener): void {
+    const list = this.listeners.get(type) ?? []
+    list.push(listener)
+    this.listeners.set(type, list)
+  }
+
+  removeEventListener(type: string, listener: FrameMockListener): void {
+    const list = this.listeners.get(type)
+    if (!list) return
+    this.listeners.set(
+      type,
+      list.filter((candidate) => candidate !== listener)
+    )
+  }
+
+  dispatch(type: string, event: any): void {
+    for (const listener of [...(this.listeners.get(type) ?? [])]) listener(event)
+  }
+
+  hasAttribute(name: string): boolean {
+    return this.attributes.has(name)
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes.add(name)
+    ;(this as unknown as Record<string, unknown>)[name] = value
+  }
+
+  removeAttribute(name: string): void {
+    this.attributes.delete(name)
+  }
+
+  querySelector(): FrameMockElement | null {
+    return null
+  }
+
+  querySelectorAll(): FrameMockElement[] {
+    return []
+  }
+
+  closest(selector: string): FrameMockElement | null {
+    const parts = selector
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
+    for (let node: FrameMockElement | null = this; node; node = node.parentElement) {
+      if (parts.some((part) => node?.matchesSelector(part))) return node
+    }
+    return null
+  }
+
+  matchesSelector(selector: string): boolean {
+    if (selector === '*') return true
+    const attributeMatch = /^\[([a-z0-9-]+)(?:="([^"]*)")?\]$/i.exec(selector)
+    if (attributeMatch) {
+      if (!this.attributes.has(attributeMatch[1])) return false
+      if (attributeMatch[2] === undefined) return true
+      const property = attributeMatch[1]
+        .slice(5)
+        .replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase())
+      return String((this as unknown as Record<string, unknown>)[property] ?? '') === attributeMatch[2]
+    }
+    if (selector.startsWith('#')) return this.id === selector.slice(1)
+    if (selector.startsWith('.')) {
+      return this.className.split(/\s+/).includes(selector.slice(1))
+    }
+    return false
+  }
+
+  appendChild(): void {
+    return undefined
+  }
+
+  remove(): void {
+    return undefined
+  }
+
+  contains(): boolean {
+    return false
+  }
+
+  focus(): void {
+    return undefined
+  }
+
+  replaceWith(): void {
+    return undefined
+  }
+}
+
+function createFrameDom(
+  initialSnapshot: TelemetrySnapshot,
+  request: (name: string, payload?: any) => Promise<unknown>
+): {
+  root: FrameMockElement
+  documentListeners: Map<string, FrameMockListener[]>
+  dispose: () => void
+} {
+  const root = new FrameMockElement()
+  const drawer = new FrameMockElement()
+  const backdrop = new FrameMockElement()
+  const elements = new Map<string, FrameMockElement>([
+    ['root', root],
+    ['drawer', drawer],
+    ['drawer-backdrop', backdrop]
+  ])
+  const documentListeners = new Map<string, FrameMockListener[]>()
+  const windowListeners = new Map<string, FrameMockListener[]>()
+  const documentMock = {
+    hidden: true,
+    activeElement: null,
+    body: new FrameMockElement(),
+    documentElement: { style: { setProperty: () => undefined } },
+    getElementById: (id: string) => elements.get(id) ?? null,
+    addEventListener: (type: string, listener: FrameMockListener) => {
+      const list = documentListeners.get(type) ?? []
+      list.push(listener)
+      documentListeners.set(type, list)
+    },
+    removeEventListener: (type: string, listener: FrameMockListener) => {
+      const list = documentListeners.get(type)
+      if (!list) return
+      documentListeners.set(
+        type,
+        list.filter((candidate) => candidate !== listener)
+      )
+    },
+    createElement: () => new FrameMockElement(),
+    getSelection: () => null,
+    execCommand: () => false
+  }
+  const windowMock = {
+    addEventListener: (type: string, listener: FrameMockListener) => {
+      const list = windowListeners.get(type) ?? []
+      list.push(listener)
+      windowListeners.set(type, list)
+    },
+    removeEventListener: () => undefined
+  }
+  const orcaMock = {
+    on: () => ({ dispose: () => undefined }),
+    host: { call: async () => undefined },
+    plugin: {
+      request: (name: string, payload?: any) => {
+        if (name === 'snapshot:initial') return Promise.resolve(initialSnapshot)
+        return request(name, payload)
+      },
+      on: () => ({ dispose: () => undefined })
+    }
+  }
+  const bindings = ['document', 'window', 'orca'] as const
+  const previous = new Map<string, unknown>()
+  for (const key of bindings) previous.set(key, (globalThis as Record<string, unknown>)[key])
+  ;(globalThis as Record<string, unknown>).document = documentMock
+  ;(globalThis as Record<string, unknown>).window = windowMock
+  ;(globalThis as Record<string, unknown>).orca = orcaMock
+  return {
+    root,
+    documentListeners,
+    dispose: () => {
+      for (const key of bindings) {
+        const value = previous.get(key)
+        if (value === undefined) delete (globalThis as Record<string, unknown>)[key]
+        else (globalThis as Record<string, unknown>)[key] = value
+      }
+    }
+  }
+}
+
+function dispatchFrameDocumentEvent(
+  listeners: Map<string, FrameMockListener[]>,
+  type: string,
+  event: any
+): void {
+  for (const listener of [...(listeners.get(type) ?? [])]) listener(event)
+}
+
+function peekPanelSnapshot(): TelemetrySnapshot {
+  const worker: WorkerExecution = {
+    dispatchId: 'ctx_demo_a',
+    taskId: 'task-demo-a',
+    parentBotId: 'bot-demo',
+    parentBotName: 'Bot Demo',
+    agent: 'opencode',
+    agentIconSrc: null,
+    modelLabel: 'OpenCode Go · modelo-demo',
+    host: 'Local',
+    hostId: 'local',
+    hostKind: 'local',
+    workspaceId: 'ws-demo-a',
+    workspaceLabel: 'feat-demo-a',
+    state: 'working',
+    startedAtMs: Date.UTC(2026, 0, 15, 12, 0, 0)
+  }
+  const bot: BotNode = {
+    id: 'bot-demo',
+    folder: 'bot-demo',
+    name: 'Bot Demo',
+    roleLabel: 'Bot do time',
+    fullRoleLabel: 'Bot do time',
+    agent: 'opencode',
+    modelLabel: 'OpenCode Go · modelo-demo',
+    modelStatus: 'standard',
+    avatar: { kind: 'fallback', src: null },
+    accentHex: '#0f766e',
+    liveState: 'working',
+    activeChatsCount: 0,
+    activeWorkers: [worker],
+    openItemsCount: 0,
+    needsYouCount: 0,
+    hostId: 'local',
+    hostKind: 'local'
+  }
+  return {
+    generatedAtMs: Date.UTC(2026, 0, 15, 12, 30, 0),
+    revision: 1,
+    bots: [bot],
+    sessionBots: {},
+    items: [],
+    edges: [],
+    summary: { needsYou: 0, inProgress: 0, waiting: 0, activeWorkersLocal: 1, activeWorkersSsh: 0 },
+    warnings: []
+  }
+}
+
+test('P2: Peek fecha em voo sem reabrir e requisição concorrente antiga não sobrescreve a mais recente', async () => {
+  const snapshot = peekPanelSnapshot()
+  const pendingPeeks: Array<{
+    workspaceId: string
+    resolve: (value: unknown) => void
+    reject: (error: unknown) => void
+  }> = []
+  const dom = createFrameDom(snapshot, async (name, payload) => {
+    if (name === 'action:terminal-peek') {
+      return new Promise((resolve, reject) => {
+        pendingPeeks.push({ workspaceId: String(payload?.workspaceId ?? ''), resolve, reject })
+      })
+    }
+    return { ok: true }
+  })
+  const settle = async (): Promise<void> => {
+    for (let turn = 0; turn < 4; turn += 1) await Promise.resolve()
+  }
+  const clickRoot = (target: FrameMockElement): void => dom.root.dispatch('click', { target })
+  const clickDocument = (target: FrameMockElement): void =>
+    dispatchFrameDocumentEvent(dom.documentListeners, 'click', { target })
+  const peekTarget = (workspaceId: string): FrameMockElement =>
+    new FrameMockElement({ dataset: { peekTerminal: workspaceId, peekHost: 'local' } })
+  try {
+    await import('./panel-frame.ts')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    assert.ok(dom.root.innerHTML.includes('cockpit'))
+
+    clickRoot(peekTarget('ws-demo-a'))
+    assert.equal(pendingPeeks.length, 1)
+    assert.ok(dom.root.innerHTML.includes('data-peek-workspace="ws-demo-a"'))
+    const closeTarget = new FrameMockElement({ dataset: { closePeek: 'ws-demo-a' } })
+    clickRoot(closeTarget)
+    assert.equal(dom.root.innerHTML.includes('data-peek-workspace="ws-demo-a"'), false)
+    const renderAfterResolveClose = dom.root.renderCount
+    pendingPeeks[0].resolve({ ok: true, lines: ['RESPOSTA-TARDIA'], capturedAtMs: Date.now() })
+    await settle()
+    assert.equal(dom.root.renderCount, renderAfterResolveClose)
+    assert.equal(dom.root.innerHTML.includes('RESPOSTA-TARDIA'), false)
+    assert.equal(dom.root.innerHTML.includes('data-peek-workspace="ws-demo-a"'), false)
+
+    clickRoot(peekTarget('ws-demo-a'))
+    assert.equal(pendingPeeks.length, 2)
+    clickRoot(closeTarget)
+    const renderAfterRejectClose = dom.root.renderCount
+    pendingPeeks[1].reject(new Error('falha tardia'))
+    await settle()
+    assert.equal(dom.root.renderCount, renderAfterRejectClose)
+    assert.equal(dom.root.innerHTML.includes('falha tardia'), false)
+    assert.equal(dom.root.innerHTML.includes('data-peek-workspace="ws-demo-a"'), false)
+
+    clickRoot(peekTarget('ws-demo-a'))
+    assert.equal(pendingPeeks.length, 3)
+    clickRoot(peekTarget('ws-demo-a'))
+    assert.equal(pendingPeeks.length, 4)
+    pendingPeeks[3].resolve({ ok: true, lines: ['MAIS-RECENTE'], capturedAtMs: Date.now() })
+    await settle()
+    assert.ok(dom.root.innerHTML.includes('MAIS-RECENTE'))
+    pendingPeeks[2].resolve({ ok: true, lines: ['ANTIGA'], capturedAtMs: Date.now() })
+    await settle()
+    assert.ok(dom.root.innerHTML.includes('MAIS-RECENTE'))
+    assert.equal(dom.root.innerHTML.includes('ANTIGA'), false)
+
+    const diagToggle = new FrameMockElement({ dataset: { toggleDiag: '1' } })
+    clickRoot(diagToggle)
+    assert.ok(dom.root.innerHTML.includes('class="diag-popover"'))
+    clickDocument(new FrameMockElement({ className: 'diag-popover' }))
+    assert.ok(dom.root.innerHTML.includes('class="diag-popover"'))
+    const renderBeforeOutside = dom.root.renderCount
+    clickDocument(new FrameMockElement())
+    assert.equal(dom.root.innerHTML.includes('class="diag-popover"'), false)
+    assert.equal(dom.root.renderCount, renderBeforeOutside + 1)
+
+    clickRoot(diagToggle)
+    clickDocument(diagToggle)
+    assert.ok(dom.root.innerHTML.includes('class="diag-popover"'))
+    clickRoot(diagToggle)
+    assert.equal(dom.root.innerHTML.includes('class="diag-popover"'), false)
+
+    const sysToggle = new FrameMockElement({ dataset: { toggleSys: '1' } })
+    clickRoot(sysToggle)
+    assert.ok(dom.root.innerHTML.includes('id="tac-sys-popover"'))
+    clickDocument(new FrameMockElement({ className: 'sys-popover' }))
+    assert.ok(dom.root.innerHTML.includes('id="tac-sys-popover"'))
+    const renderBeforeSysOutside = dom.root.renderCount
+    clickDocument(new FrameMockElement())
+    assert.equal(dom.root.innerHTML.includes('id="tac-sys-popover"'), false)
+    assert.equal(dom.root.renderCount, renderBeforeSysOutside + 1)
+
+    clickRoot(sysToggle)
+    clickRoot(diagToggle)
+    assert.ok(dom.root.innerHTML.includes('id="tac-sys-popover"'))
+    assert.ok(dom.root.innerHTML.includes('class="diag-popover"'))
+    const renderBeforeBothClose = dom.root.renderCount
+    clickDocument(new FrameMockElement())
+    assert.equal(dom.root.innerHTML.includes('id="tac-sys-popover"'), false)
+    assert.equal(dom.root.innerHTML.includes('class="diag-popover"'), false)
+    assert.equal(dom.root.renderCount, renderBeforeBothClose + 1)
+  } finally {
+    dom.dispose()
+  }
 })
