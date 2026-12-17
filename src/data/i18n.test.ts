@@ -79,6 +79,19 @@ test('Fase 2: i18n cobre rótulos e toasts de exportação, diagnóstico, cache 
   )
 })
 
+test('i18n: rótulos de Pedido e Retorno de worker_done em pt-BR e en', () => {
+  const en = getPanelStrings('en')
+  const pt = getPanelStrings('pt-BR')
+  assert.equal(pt.mailRequestLabel, 'Pedido')
+  assert.equal(en.mailRequestLabel, 'Request')
+  assert.equal(pt.mailWorkerReturnLabel, 'Retorno')
+  assert.equal(en.mailWorkerReturnLabel, 'Reply')
+  assert.equal(pt.mailWorkerReturnTitle, 'Retorno de worker')
+  assert.equal(en.mailWorkerReturnTitle, 'Worker report')
+  assert.equal(translateUiTextToEnglish('Pedido'), 'Request')
+  assert.equal(translateUiTextToEnglish('Retorno'), 'Reply')
+})
+
 test('translatePanelDomToEnglish atualiza nós de texto e atributo title de refresh', () => {
   const textNode = { nodeType: 3, nodeValue: 'Itens ativos na esteira' }
   const attrs = new Map<string, string>([['title', 'Atualizar agora']])

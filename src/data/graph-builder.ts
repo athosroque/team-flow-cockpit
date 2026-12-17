@@ -1662,6 +1662,8 @@ function buildWorkerExecutions(
       state: attention.permissionBlocked ? 'waiting' : baseState,
       startedAtMs,
       kind: 'worker',
+      ...(raw.terminal?.trim() ? { terminal: raw.terminal.trim() } : {}),
+      ...(raw.handle?.trim() ? { handle: raw.handle.trim() } : {}),
       ...(itemContext ? { itemNumber: itemContext.itemNumber, itemTitle: clampText(itemContext.itemTitle) } : {}),
       ...(taskTitle ? { title: short(taskTitle, 200), fullTitle: clampText(taskTitle) } : {}),
       ...(progressRaw ? { progressHint: short(progressRaw, 200), fullProgressHint: clampText(progressRaw) } : {}),

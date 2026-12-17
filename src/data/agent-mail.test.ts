@@ -1,8 +1,10 @@
 import { assert, test } from 'orca/testing'
 import {
   findAgentMailSenderBot,
+  isStructWorkerHandle,
   parseAgentMail,
-  resolveAgentMailSenderSession
+  resolveAgentMailSenderSession,
+  resolveAgentMailSenderWorker
 } from './agent-mail'
 
 test('agent mail: parser extrai remetente, tipo e assunto de handoff, question e status', () => {
@@ -281,6 +283,90 @@ test('agent mail: UUID de sessão desconhecido mantém fallback Agente Orca (AO)
     findAgentMailSenderBot(mail.senderName, bots, mail.senderBotId, mail.senderSessionId, sessionBots),
     undefined
   )
+})
+
+test('agent mail: STRUCTWORKER_<UUID> humaniza remetente, registra senderWorkerId e não vaza handle técnico', () => {
+  const workerId = '00000000-0000-4000-8000-0000000000a1'
+  const workerMail = parseAgentMail(
+    `──── From: STRUCTWORKER_${workerId.toUpperCase()} (structworker_${workerId}) (worker_done) ──── Subject: Subtarefa concluída`
+  )
+  assert.ok(workerMail)
+  assert.equal(workerMail.senderName, 'Worker')
+  assert.equal(workerMail.senderKind, 'worker')
+  assert.equal(workerMail.senderWorkerId, workerId)
+  assert.equal(workerMail.senderBotId, undefined)
+  assert.equal(workerMail.senderSessionId, undefined)
+  assert.equal(workerMail.mailType, 'worker_done')
+  assert.equal(workerMail.subject, 'Subtarefa concluída')
+  assert.equal(/structworker/i.test(workerMail.senderName), false)
+  assert.equal(/[()─-]/.test(workerMail.senderName), false)
+
+  const lowerHandle = parseAgentMail(
+    `──── From: structworker_${workerId} (worker_done) ──── Subject: Retorno seco`
+  )
+  assert.ok(lowerHandle)
+  assert.equal(lowerHandle.senderName, 'Worker')
+  assert.equal(lowerHandle.senderKind, 'worker')
+  assert.equal(lowerHandle.senderWorkerId, workerId)
+  assert.equal(lowerHandle.mailType, 'worker_done')
+  assert.equal(lowerHandle.subject, 'Retorno seco')
+
+  const customNameMail = parseAgentMail(
+    `──── From: Worker Revisor (STRUCTWORKER_${workerId}) (worker_done) ──── Subject: Revisão pronta`
+  )
+  assert.ok(customNameMail)
+  assert.equal(customNameMail.senderName, 'Worker Revisor')
+  assert.equal(customNameMail.senderKind, 'worker')
+  assert.equal(customNameMail.senderWorkerId, workerId)
+  assert.equal(customNameMail.mailType, 'worker_done')
+
+  assert.equal(isStructWorkerHandle(`STRUCTWORKER_${workerId.toUpperCase()}`), true)
+  assert.equal(isStructWorkerHandle('Worker'), false)
+})
+
+test('agent mail: resolve STRUCTWORKER_<UUID> para rótulo amigável do worker do snapshot ou fallback Worker', () => {
+  const workerId = '00000000-0000-4000-8000-0000000000a1'
+  const otherId = '00000000-0000-4000-8000-0000000000a2'
+  const mail = parseAgentMail(
+    `──── From: STRUCTWORKER_${workerId.toUpperCase()} (structworker_${workerId}) (worker_done) ──── Subject: Subtarefa concluída`
+  )
+  assert.ok(mail)
+
+  const withTaskTitle = resolveAgentMailSenderWorker(mail.senderWorkerId, [
+    {
+      dispatchId: 'ctx_demo_a',
+      terminal: `STRUCTWORKER_${workerId.toUpperCase()}`,
+      taskTitle: 'Ajustar o card do pedido',
+      agent: 'opencode'
+    }
+  ])
+  assert.ok(withTaskTitle)
+  assert.equal(withTaskTitle.name, 'Ajustar o card do pedido')
+  assert.equal(withTaskTitle.workerId, workerId)
+  assert.equal(withTaskTitle.dispatchId, 'ctx_demo_a')
+
+  const withAgentFallback = resolveAgentMailSenderWorker(mail.senderWorkerId, [
+    {
+      dispatchId: 'ctx_demo_b',
+      handle: `structworker_${otherId}`,
+      agent: 'opencode'
+    },
+    {
+      dispatchId: 'ctx_demo_c',
+      handle: `structworker_${workerId}`,
+      agent: 'antigravity'
+    }
+  ])
+  assert.ok(withAgentFallback)
+  assert.equal(withAgentFallback.name, 'Worker · Antigravity')
+  assert.equal(withAgentFallback.dispatchId, 'ctx_demo_c')
+
+  const unknownWorker = resolveAgentMailSenderWorker(mail.senderWorkerId, [
+    { dispatchId: 'ctx_demo_b', handle: `structworker_${otherId}`, agent: 'opencode' }
+  ])
+  assert.equal(unknownWorker, undefined)
+  assert.equal(resolveAgentMailSenderWorker(mail.senderWorkerId, []), undefined)
+  assert.equal(resolveAgentMailSenderWorker(null, []), undefined)
 })
 
 test('agent mail: lookup por senderBotId ganha do nome e devolve o bot real do snapshot', () => {

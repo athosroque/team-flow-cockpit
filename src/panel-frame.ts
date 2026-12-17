@@ -3,8 +3,11 @@
 import './protocol'
 import {
   findAgentMailSenderBot,
+  isStructWorkerHandle,
   parseAgentMail,
   resolveAgentMailSenderSession,
+  resolveAgentMailSenderWorker,
+  type AgentMailWorkerTarget,
   type ParsedAgentMail
 } from './data/agent-mail'
 import {
@@ -1122,7 +1125,7 @@ function workerHostDiffers(worker: WorkerExecution, bot: BotNode): boolean {
 function agentMailSenderBot(
   mail: ParsedAgentMail
 ): Pick<BotNode, 'name' | 'avatar' | 'accentHex'> | undefined {
-  if (mail.senderKind === 'owner-item') return undefined
+  if (mail.senderKind === 'owner-item' || mail.senderKind === 'worker') return undefined
   const sessionTarget = resolveAgentMailSenderSession(
     mail.senderSessionId,
     snapshot?.sessionBots,
@@ -1138,12 +1141,24 @@ function agentMailSenderBot(
   return findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId, mail.senderSessionId, snapshot?.sessionBots)
 }
 
+function agentMailWorkerTarget(mail: ParsedAgentMail): AgentMailWorkerTarget | undefined {
+  if (mail.senderKind !== 'worker') return undefined
+  const workers = (snapshot?.bots ?? []).flatMap((bot) => bot.activeWorkers ?? [])
+  return resolveAgentMailSenderWorker(mail.senderWorkerId, workers)
+}
+
 function agentMailOwnerName(): string {
   return snapshot?.ownerName?.trim() || 'Você'
 }
 
 function agentMailSenderName(mail: ParsedAgentMail): string {
   if (mail.senderKind === 'owner-item') return agentMailOwnerName()
+  if (mail.senderKind === 'worker') {
+    const targetName = agentMailWorkerTarget(mail)?.name?.trim()
+    if (targetName) return targetName
+    const parsed = mail.senderName?.trim()
+    return parsed && !isStructWorkerHandle(parsed) ? parsed : 'Worker'
+  }
   const botName = agentMailSenderBot(mail)?.name?.trim()
   return botName || mail.senderName
 }
@@ -1153,13 +1168,20 @@ function agentMailAvatarHtml(mail: ParsedAgentMail): string {
     const ownerLabel = agentMailOwnerName()
     return `<span class="pedido-mail-avatar-fallback" aria-hidden="true">${esc(initials(ownerLabel).slice(0, 1))}</span>`
   }
+  if (mail.senderKind === 'worker') {
+    return `<span class="pedido-mail-avatar-fallback" aria-hidden="true">WK</span>`
+  }
   const senderBot = agentMailSenderBot(mail)
   if (senderBot) return avatarHtml(senderBot.avatar, senderBot.accentHex, senderBot.name, 'xs')
   return `<span class="pedido-mail-avatar-fallback" aria-hidden="true">${esc(initials(mail.senderName))}</span>`
 }
 
 function agentMailPedidoHtml(mail: ParsedAgentMail, fullPrompt: string): string {
+  const str = panelStrings()
   const ownerItem = mail.senderKind === 'owner-item'
+  const workerReturn = mail.mailType === 'worker_done'
+  const blockLabel = workerReturn ? str.mailWorkerReturnLabel : str.mailRequestLabel
+  const blockTitle = workerReturn ? str.mailWorkerReturnTitle : str.mailRequestLabel
   const typeLabel = ownerItem
     ? mail.itemNumber != null
       ? `Item #${mail.itemNumber}`
@@ -1173,7 +1195,7 @@ function agentMailPedidoHtml(mail: ParsedAgentMail, fullPrompt: string): string 
     : ''
   const senderName = agentMailSenderName(mail)
   const subject = mail.subject || senderName
-  return `<div class="thread-line pedido-mail-line"><span class="k">Pedido</span><div class="pedido-mail"><div class="pedido-mail-sender"><span class="pedido-mail-avatar-slot">${agentMailAvatarHtml(mail)}</span><span class="pedido-mail-name" title="${esc(senderName)}">${esc(senderName)}</span>${typeChip}</div><span class="pedido-mail-subject" title="${esc(fullPrompt)}">${esc(subject)}</span></div></div>`
+  return `<div class="thread-line pedido-mail-line"><span class="k" title="${esc(blockTitle)}">${esc(blockLabel)}</span><div class="pedido-mail"><div class="pedido-mail-sender"><span class="pedido-mail-avatar-slot">${agentMailAvatarHtml(mail)}</span><span class="pedido-mail-name" title="${esc(senderName)}">${esc(senderName)}</span>${typeChip}</div><span class="pedido-mail-subject" title="${esc(fullPrompt)}">${esc(subject)}</span></div></div>`
 }
 
 function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode): string {
