@@ -102,13 +102,13 @@ test('os comandos recebem --environment na posição do subcomando', () => {
   }
 })
 
-test('botChats usa --all + --environment, tolera model e respeita cache curto e force', async () => {
+test('botChats usa --all + --environment, tolera model/effort e respeita cache curto e force', async () => {
   const calls: string[][] = []
   const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
     calls.push(args)
     cb(
       null,
-      '{"ok":true,"result":{"chats":[{"id":"c1","title":"Home","lastActivityAt":1,"model":"opencode-go/glm-5.3"},{"id":"c2","title":"Fechado","closed":true,"model":"opencode-go/deepseek-v4.1-flash"},{"id":"c3","title":"Sem modelo","model":null},{"id":"c4","title":"Ausente"}]}}',
+      '{"ok":true,"result":{"chats":[{"id":"c1","title":"Home","lastActivityAt":1,"model":"opencode-go/glm-5.3","effort":"HIGH"},{"id":"c2","title":"Fechado","closed":true,"model":"opencode-go/deepseek-v4.1-flash","effort":" MAX "},{"id":"c3","title":"Sem modelo","model":null,"effort":null},{"id":"c4","title":"Ausente"}]}}',
       ''
     )
   }) as unknown as typeof execFile
@@ -122,9 +122,13 @@ test('botChats usa --all + --environment, tolera model e respeita cache curto e 
   const first = await bridge.botChats('Lead Bot')
   assert.equal(first[0].id, 'c1')
   assert.equal(first[0].model, 'opencode-go/glm-5.3')
+  assert.equal(first[0].effort, 'HIGH')
   assert.equal(first[1].model, 'opencode-go/deepseek-v4.1-flash')
+  assert.equal(first[1].effort, 'MAX')
   assert.equal(first[2].model, null)
+  assert.equal(first[2].effort, null)
   assert.equal(first[3].model, null)
+  assert.equal(first[3].effort, null)
   await bridge.botChats('Lead Bot')
   assert.equal(calls.length, 1, 'segunda chamada sem force vem do cache')
   await bridge.botChats('Lead Bot', true)
@@ -141,20 +145,44 @@ test('botChats usa --all + --environment, tolera model e respeita cache curto e 
   ])
 })
 
-test('agentList lê model por orcaSessionId, tolera null e mantém o registro local rico no dedupeBy', async () => {
+test('agentList lê model/effort por orcaSessionId, tolera null e mantém o registro local rico no dedupeBy', async () => {
   const calls: string[][] = []
   const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
     calls.push(args)
     const remote = args.includes('--environment')
     const agents = remote
       ? [
-          { orcaSessionId: 'sess-dup', agent: 'opencode', model: null },
-          { orcaSessionId: 'sess-remote', agent: 'opencode', model: 'opencode-go/glm-5.3' }
+          { orcaSessionId: 'sess-dup', agent: 'opencode', model: null, effort: null },
+          { orcaSessionId: 'sess-remote', agent: 'opencode', model: 'opencode-go/glm-5.3', effort: 'HIGH' },
+          {
+            orcaSessionId: 'sess-effort-local',
+            agent: 'opencode',
+            model: 'opencode-go/glm-5.3',
+            effort: null
+          },
+          {
+            orcaSessionId: 'sess-effort-remote',
+            agent: 'opencode',
+            model: 'opencode-go/glm-5.3',
+            effort: 'LOW'
+          }
         ]
       : [
-          { orcaSessionId: 'sess-dup', agent: 'opencode', model: 'opencode-go/glm-5.3' },
-          { orcaSessionId: 'sess-null', agent: 'opencode', model: null },
-          { orcaSessionId: 'sess-absent', agent: 'opencode' }
+          { orcaSessionId: 'sess-dup', agent: 'opencode', model: 'opencode-go/glm-5.3', effort: 'MAX' },
+          { orcaSessionId: 'sess-null', agent: 'opencode', model: null, effort: null },
+          { orcaSessionId: 'sess-absent', agent: 'opencode' },
+          {
+            orcaSessionId: 'sess-effort-local',
+            agent: 'opencode',
+            model: 'opencode-go/glm-5.3',
+            effort: 'MEDIUM'
+          },
+          {
+            orcaSessionId: 'sess-effort-remote',
+            agent: 'opencode',
+            model: 'opencode-go/glm-5.3',
+            effort: null
+          }
         ]
     cb(null, JSON.stringify({ ok: true, result: { agents } }), '')
   }) as unknown as typeof execFile
@@ -168,9 +196,15 @@ test('agentList lê model por orcaSessionId, tolera null e mantém o registro lo
   const agents = await bridge.agentList()
   const byId = new Map(agents.map((agent) => [agent.orcaSessionId, agent]))
   assert.equal(byId.get('sess-dup')?.model, 'opencode-go/glm-5.3')
+  assert.equal(byId.get('sess-dup')?.effort, 'MAX')
   assert.equal(byId.get('sess-remote')?.model, 'opencode-go/glm-5.3')
+  assert.equal(byId.get('sess-remote')?.effort, 'HIGH')
+  assert.equal(byId.get('sess-effort-local')?.effort, 'MEDIUM')
+  assert.equal(byId.get('sess-effort-remote')?.effort, 'LOW')
   assert.equal(byId.get('sess-null')?.model, null)
+  assert.equal(byId.get('sess-null')?.effort, null)
   assert.equal(byId.get('sess-absent')?.model, undefined)
+  assert.equal(byId.get('sess-absent')?.effort, undefined)
   const remoteCall = calls.find((args) => args.includes('--environment'))
   const localCall = calls.find((args) => !args.includes('--environment'))
   assert.deepEqual(remoteCall?.slice(0, 5), ['agent', 'list', '--environment', TARGET, '--json'])

@@ -36,6 +36,7 @@ import {
   type BotStateFilter
 } from './data/bot-view'
 import { buildDemoSnapshot } from './data/demo-fixture'
+import { agentIconFor } from './data/agent-icons'
 import {
   buildSanitizedDiagnosticsJson,
   renderDiagnosticsPopoverHtml
@@ -76,6 +77,7 @@ import {
 } from './data/open-feedback'
 import {
   ageBand,
+  classifyEffort,
   classifyWorkerAttention,
   cleanDecorativeTitle,
   combineSeverityClass,
@@ -104,6 +106,7 @@ import {
   prStateTone,
   resolveExecutionModel,
   resolveThresholds,
+  shortModelDisplayName,
   shortModelName,
   snapshotStructuralSignature,
   stageLongLabel,
@@ -299,21 +302,9 @@ function modelStatusHint(status?: string): string {
   return 'Modelo real informado pelo host'
 }
 
-/** Ícone oficial do motor (Antigravity/OpenCode Go e demais motores reais com ícone). */
+/** Ícone oficial do agente (opencode, antigravity, claude e demais agentes com ícone). */
 function engineIconTag(agent: string | undefined): string {
-  const value = (agent ?? '').trim().toLowerCase()
-  let src = ''
-  if (value.startsWith('antigravity')) src = 'assets/agent-icons/antigravity.png'
-  else if (value.startsWith('opencode')) src = 'assets/agent-icons/opencode.png'
-  else if (
-    value.startsWith('claude') ||
-    value.startsWith('openclaude') ||
-    value.startsWith('anthropic')
-  ) {
-    src = 'assets/agent-icons/openclaude.png'
-  } else if (value.startsWith('copilot')) src = 'assets/agent-icons/copilot.png'
-  else if (value.startsWith('cursor')) src = 'assets/agent-icons/cursor.png'
-  else if (value.startsWith('gemini')) src = 'assets/agent-icons/gemini.png'
+  const src = agentIconFor(agent)
   if (!src) return ''
   return `<img class="engine-icon" src="${esc(assetUrl(src))}" alt="" loading="lazy" draggable="false" />`
 }
@@ -337,9 +328,9 @@ function realBotModelText(bot: BotNode): string | null {
 
 function botEngineTitle(bot: BotNode): string {
   const model = realBotModelText(bot)
-  const effort = (bot.launchEffort ?? '').trim()
+  const effort = classifyEffort(bot.effort)
   if (model) {
-    return `Motor ${botEngineName(bot)} · ${bot.modelLabel}${effort ? ` · esforço: ${effort}` : ''} · ${modelStatusHint(bot.modelStatus)}`
+    return `Motor ${botEngineName(bot)} · ${bot.modelLabel}${effort ? ` · esforço: ${effort.text}` : ''} · ${modelStatusHint(bot.modelStatus)}`
   }
   return `Motor ${botEngineName(bot)} · ${modelStatusHint(bot.modelStatus)}`
 }
@@ -356,20 +347,33 @@ function enginePill(bot: BotNode): string {
 
 function engineShortPill(bot: BotNode): string {
   const title = botEngineTitle(bot)
-  const cls = `pill ${bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'}`
   const raw = (bot.rawAgent ?? '').trim()
-  const label = raw
-    ? `${engineIconTag(raw)}${esc(engineLabel(raw))}`
-    : `${engineIconTag(bot.agent)}${esc(engineLabel(bot.agent))}`
-  return `<span class="${cls}" title="${esc(title)}">${label}</span>`
+  const src = agentIconFor(raw || bot.agent)
+  const glyph = src
+    ? `<img src="${esc(assetUrl(src))}" alt="" loading="lazy" draggable="false" />`
+    : '<span class="sym-fallback" aria-hidden="true">⚙</span>'
+  return `<span class="pill sym" title="${esc(title)}">${glyph}</span>`
 }
+
+const EFFORT_WARN_SVG =
+  '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.3 15.2 14H0.8L8 1.3zm-.75 4.7v4h1.5V6h-1.5zm0 5.2v1.5h1.5v-1.5h-1.5z"/></svg>'
 
 function botModelPill(bot: BotNode): string {
   const model = realBotModelText(bot)
   if (!model) return ''
-  const effort = (bot.launchEffort ?? '').trim()
-  const title = `Modelo real: ${bot.modelLabel}${effort ? ` · esforço: ${effort}` : ''}`
-  return `<span class="pill bot-model model is-default" title="${esc(title)}">${esc(model)}</span>`
+  const display = shortModelDisplayName(model) || model
+  const effort = classifyEffort(bot.effort)
+  const title = `Modelo real: ${bot.modelLabel}${effort ? ` · esforço: ${effort.text}` : ''}`
+  return `<span class="pill bot-model model is-default" title="${esc(title)}">${esc(display)}</span>`
+}
+
+function botEffortPill(bot: BotNode): string {
+  const effort = classifyEffort(bot.effort)
+  if (!effort) return ''
+  if (effort.tone === 'warn') {
+    return `<span class="pill eff-warn" title="${esc(`Esforço: ${effort.text} — abaixo do esperado (ideal HIGH ou MAX)`)}">${EFFORT_WARN_SVG}${esc(effort.text)}</span>`
+  }
+  return `<span class="pill eff-ok" title="${esc(`Esforço: ${effort.text}`)}">${esc(effort.text)}</span>`
 }
 
 function statusPill(status: string): string {
@@ -1225,7 +1229,8 @@ function workerModelDisplay(worker: WorkerExecution): WorkerModelDisplay {
       title: `Modelo: ${fallbackText} · ${modelStatusHint(status)}`
     }
   }
-  const display = isHomeSession(worker) ? compact : shortModelName(compact) || compact
+  const mapped = shortModelDisplayName(compact)
+  const display = mapped || (isHomeSession(worker) ? compact : shortModelName(compact) || compact)
   return {
     text: display,
     className: 'is-default',
@@ -1233,9 +1238,18 @@ function workerModelDisplay(worker: WorkerExecution): WorkerModelDisplay {
   }
 }
 
+function effortMiniPillHtml(effort: string | null | undefined): string {
+  const info = classifyEffort(effort)
+  if (!info) return ''
+  if (info.tone === 'warn') {
+    return `<span class="mini-warn" title="${esc(`Esforço: ${info.text} — abaixo do esperado (ideal HIGH ou MAX)`)}">${EFFORT_WARN_SVG}${esc(info.text)}</span>`
+  }
+  return `<span class="mini-ok" title="${esc(`Esforço: ${info.text}`)}">${esc(info.text)}</span>`
+}
+
 function workerModelHtml(worker: WorkerExecution): string {
   const display = workerModelDisplay(worker)
-  return `<span class="thread-model ${display.className}" title="${esc(display.title)}">${esc(display.text)}</span>`
+  return `<span class="thread-model-group"><span class="thread-model ${display.className}" title="${esc(display.title)}">${esc(display.text)}</span>${effortMiniPillHtml(worker.effort)}</span>`
 }
 
 /** Só repete o badge de host na thread quando ele difere do host do bot. */
@@ -1325,10 +1339,9 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   const activeLocale = activePanelLocale(snapshot)
   const thresholds = resolveThresholds(snapshot?.thresholds)
   const staleThresholdMs = thresholds.staleOutputSeconds * 1000
-  const icon =
-    worker.agentIconSrc
-      ? `<img class="worker-icon" src="${esc(assetUrl(worker.agentIconSrc))}" alt="${esc(worker.modelLabel)}" title="${esc(worker.modelLabel)}" loading="lazy" draggable="false" />`
-      : ''
+  const icon = worker.agentIconSrc
+    ? `<img class="worker-icon" src="${esc(assetUrl(worker.agentIconSrc))}" alt="${esc(worker.modelLabel)}" title="${esc(worker.modelLabel)}" loading="lazy" draggable="false" />`
+    : `<span class="worker-icon worker-icon-fallback" title="${esc(worker.modelLabel)}" aria-hidden="true">⚙</span>`
   const isSession = worker.kind === 'session'
   const rawBranch = (worker.worktreeBranch ?? '').trim()
   const branch = cleanBranchRef(rawBranch)
@@ -1589,7 +1602,7 @@ function botCard(bot: BotNode, hasSelectedBot: boolean, allowDrag: boolean, owne
         ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
       </div>
       <div class="bot-chips">
-        ${engineShortPill(bot)}${botModelPill(bot)}
+        ${engineShortPill(bot)}${botModelPill(bot)}${botEffortPill(bot)}
         ${host ? hostPill(host.host, host.hostDetail, host.hostKind) : ''}
         ${linked}
         ${badges}
@@ -2052,13 +2065,13 @@ function ownerDisplayHtml(item: TaskFlowItem, bot: BotNode | undefined): string 
     ? `${engineIconTag(rawEngine)}${esc(engineLabel(rawEngine))}`
     : `${engineIconTag(bot.agent)}${esc(engineLabel(bot.agent))}`
   const modelText = realBotModelText(bot)
-  const effort = (bot.launchEffort ?? '').trim()
+  const effort = classifyEffort(bot.effort)
   const title = modelText
-    ? `Motor ${botEngineName(bot)} · ${bot.modelLabel}${effort ? ` · esforço: ${effort}` : ''} · ${modelStatusHint(bot.modelStatus)}`
+    ? `Motor ${botEngineName(bot)} · ${bot.modelLabel}${effort ? ` · esforço: ${effort.text}` : ''} · ${modelStatusHint(bot.modelStatus)}`
     : `Motor ${botEngineName(bot)} · ${modelStatusHint(bot.modelStatus)}`
   const cls = bot.agent === 'antigravity' ? 'ag' : bot.agent === 'opencode' ? 'oc' : 'other'
   const modelHtml = modelText
-    ? `<div class="owner-model is-default" title="${esc(`Modelo real: ${bot.modelLabel}${effort ? ` · esforço: ${effort}` : ''}`)}">${esc(modelText)}</div>`
+    ? `<div class="owner-model is-default" title="${esc(`Modelo real: ${bot.modelLabel}${effort ? ` · esforço: ${effort.text}` : ''}`)}">${esc(modelText)}</div>`
     : ''
   return `<span class="owner-chip">${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'xs')}<span class="owner-ident"><span class="owner-name" title="${esc(bot.fullRoleLabel ?? bot.roleLabel)}">${esc(item.ownerBotName)}</span>${modelHtml}</span><span class="pill owner-engine ${cls}" title="${esc(title)}">${engineBadge}</span></span>`
 }
@@ -2077,17 +2090,7 @@ function sessionValueHtml(item: TaskFlowItem): string {
 /** Ícone do nó do Grafo: usa o ícone real vindo do worker quando presente. */
 function timelineAgentIcon(node: Pick<ItemTimelineNode, 'agent' | 'agentIconSrc'>): string | null {
   if (node.agentIconSrc) return node.agentIconSrc
-  const agent = (node.agent ?? '').trim().toLowerCase()
-  if (!agent || agent === 'other') return null
-  if (agent === 'antigravity') return 'assets/agent-icons/antigravity.png'
-  if (agent === 'opencode') return 'assets/agent-icons/opencode.png'
-  if (agent.startsWith('gemini')) return 'assets/agent-icons/gemini.png'
-  if (agent.startsWith('claude') || agent.startsWith('openclaude') || agent.startsWith('anthropic')) {
-    return 'assets/agent-icons/openclaude.png'
-  }
-  if (agent.startsWith('copilot')) return 'assets/agent-icons/copilot.png'
-  if (agent.startsWith('cursor')) return 'assets/agent-icons/cursor.png'
-  return null
+  return agentIconFor(node.agent ?? undefined)
 }
 
 function latestDispatchIdOf(item: TaskFlowItem): string {

@@ -917,6 +917,265 @@ test('BotNode usa chat fechado com model salvo e oculta pill quando chat vem sem
   assert.equal(weblab?.modelLabel, 'OpenCode · modelo não especificado (padrão)')
 })
 
+test('card usa effort do mesmo chat do model (Home aberto > Home fechado salvo > aberto recente) e ignora launchEffort', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({
+        folder: 'open-home',
+        id: 'bot-open-home',
+        name: 'Open Home',
+        agent: 'opencode',
+        launchEffort: 'high'
+      }),
+      record({
+        folder: 'closed-home',
+        id: 'bot-closed-home',
+        name: 'Closed Home',
+        agent: 'opencode',
+        launchEffort: 'high'
+      }),
+      record({
+        folder: 'open-fallback',
+        id: 'bot-open-fallback',
+        name: 'Open Fallback',
+        agent: 'opencode'
+      }),
+      record({
+        folder: 'no-effort',
+        id: 'bot-no-effort',
+        name: 'No Effort',
+        agent: 'opencode',
+        launchEffort: 'high'
+      })
+    ],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {},
+    botChats: {
+      'bot-open-home': [
+        {
+          id: 'chat-open-home',
+          title: 'Home',
+          home: true,
+          lastActivityAt: NOW,
+          model: 'opencode-go/deepseek-v4.1-flash',
+          effort: 'MAX'
+        },
+        {
+          id: 'chat-other',
+          title: 'Outro',
+          home: false,
+          lastActivityAt: NOW - 1_000,
+          model: 'opencode-go/glm-5.3',
+          effort: 'LOW'
+        }
+      ],
+      'bot-closed-home': [
+        {
+          id: 'chat-home-closed',
+          title: 'Home',
+          home: true,
+          closed: true,
+          lastActivityAt: NOW - 5_000,
+          model: 'opencode-go/deepseek-v4-pro',
+          effort: 'HIGH'
+        },
+        {
+          id: 'chat-open-newer',
+          title: 'Aberto',
+          lastActivityAt: NOW,
+          model: 'opencode-go/glm-5.3',
+          effort: 'LOW'
+        }
+      ],
+      'bot-open-fallback': [
+        {
+          id: 'chat-a',
+          title: 'A',
+          lastActivityAt: NOW - 10_000,
+          model: 'opencode-go/glm-5.3',
+          effort: 'HIGH'
+        },
+        {
+          id: 'chat-b',
+          title: 'B',
+          lastActivityAt: NOW,
+          model: 'opencode-go/deepseek-v4.1-flash',
+          effort: 'medium'
+        }
+      ],
+      'bot-no-effort': [
+        {
+          id: 'chat-no-effort',
+          title: 'Home',
+          home: true,
+          lastActivityAt: NOW,
+          model: 'opencode-go/glm-5.3'
+        }
+      ]
+    }
+  })
+  const byId = new Map(snap.bots.map((bot) => [bot.id, bot]))
+
+  const openHome = byId.get('bot-open-home')
+  assert.equal(openHome?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(openHome?.effort, 'MAX')
+  assert.equal(openHome?.launchEffort, 'high')
+
+  const closedHome = byId.get('bot-closed-home')
+  assert.equal(closedHome?.modelLabel, 'OpenCode Go · deepseek-v4-pro')
+  assert.equal(closedHome?.effort, 'HIGH')
+
+  const openFallback = byId.get('bot-open-fallback')
+  assert.equal(openFallback?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(openFallback?.effort, 'medium')
+
+  const noEffort = byId.get('bot-no-effort')
+  assert.equal(noEffort?.modelLabel, 'OpenCode Go · glm-5.3')
+  assert.equal(noEffort?.effort, undefined)
+  assert.equal(noEffort?.launchEffort, 'high')
+})
+
+test('worker dispatch e sessão Home casam effort pelo orcaSessionId/chatId no mapa do model', () => {
+  const workerSessionId = '44444444-4444-4444-8444-444444444444'
+  const chatSessionId = '55555555-5555-4555-8555-555555555555'
+  const mapSessionId = '66666666-6666-4666-8666-666666666666'
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' }),
+      record({ folder: 'lead-bot', id: 'bot-lead', name: 'Lead Bot', agent: 'opencode' }),
+      record({ folder: 'repo-bot', id: 'bot-repo', name: 'Repo Bot', agent: 'opencode' })
+    ],
+    botMeta: [],
+    itemsByBotName: {
+      'Lead Bot': [
+        item({
+          number: 95,
+          title: 'Worker com effort vivo',
+          status: 'in-progress',
+          links: [{ kind: 'dispatch', ref: 'ctx_effort', state: 'working' }]
+        })
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_effort',
+        taskId: 'task-effort',
+        state: 'working',
+        agent: 'opencode',
+        workspace: 'wt-effort',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-effort',
+        bot: 'Lead Bot',
+        hostId: 'local',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            orcaSessionId: workerSessionId,
+            address: `orca_session_id:${workerSessionId}`
+          }
+        ]
+      },
+      {
+        worktreeId: 'wt-home-effort',
+        bot: 'Frontend Bot',
+        botHome: true,
+        hostId: 'local',
+        status: 'working',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            orcaSessionId: chatSessionId,
+            address: `orca_session_id:${chatSessionId}`
+          }
+        ]
+      },
+      {
+        worktreeId: 'wt-map-effort',
+        bot: 'Repo Bot',
+        botHome: true,
+        hostId: 'local',
+        status: 'working',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            orcaSessionId: mapSessionId,
+            address: `orca_session_id:${mapSessionId}`
+          }
+        ]
+      }
+    ],
+    workerShows: {},
+    orcaAgents: [
+      {
+        orcaSessionId: workerSessionId,
+        agent: 'opencode',
+        model: 'opencode-go/deepseek-v4.1-flash',
+        effort: 'HIGH'
+      },
+      {
+        orcaSessionId: mapSessionId,
+        agent: 'opencode',
+        effort: 'LOW'
+      }
+    ],
+    botChats: {
+      'bot-fe': [
+        {
+          id: chatSessionId,
+          title: 'Home',
+          home: true,
+          lastActivityAt: NOW - 1_000,
+          model: 'opencode-go/deepseek-v4-pro',
+          effort: 'MAX'
+        }
+      ],
+      'bot-repo': [
+        {
+          id: mapSessionId,
+          title: 'Home',
+          home: true,
+          lastActivityAt: NOW - 1_000,
+          model: 'opencode-go/deepseek-v4.1-flash'
+        }
+      ]
+    }
+  })
+
+  const lead = snap.bots.find((bot) => bot.id === 'bot-lead')
+  const worker = lead?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_effort')
+  assert.equal(worker?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(worker?.effort, 'HIGH')
+  assert.equal(worker?.agentIconSrc, 'assets/agent-icons/opencode.png')
+
+  const frontend = snap.bots.find((bot) => bot.id === 'bot-fe')
+  const chatSession = frontend?.activeWorkers.find((entry) => entry.kind === 'session')
+  assert.equal(chatSession?.modelLabel, 'OpenCode Go · deepseek-v4-pro')
+  assert.equal(chatSession?.effort, 'MAX')
+  assert.equal(frontend?.modelLabel, 'OpenCode Go · deepseek-v4-pro')
+  assert.equal(frontend?.effort, 'MAX')
+
+  const repo = snap.bots.find((bot) => bot.id === 'bot-repo')
+  const mapSession = repo?.activeWorkers.find((entry) => entry.kind === 'session')
+  assert.equal(mapSession?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(mapSession?.effort, 'LOW')
+  assert.equal(repo?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(repo?.effort, 'LOW')
+})
+
 test('WorkerExecution usa provider/model real do worker-show quando worker-list só informa o motor', () => {
   const snap = buildSnapshot({
     now: NOW,
@@ -2522,14 +2781,17 @@ test('dispatch completed/succeeded com reason informativo não marca o item como
 
 // --- Novos comportamentos: ícones reais no grafo e bolinha vermelha de bloqueio -------------
 
-test('buildItemTimeline preserva o ícone real do agente (claude/copilot/cursor/gemini)', () => {
+test('buildItemTimeline preserva o ícone real do agente (claude/copilot/cursor/gemini/grok/kimi)', () => {
   const cases: { agent: string; icon: string }[] = [
     { agent: 'claude', icon: 'assets/agent-icons/openclaude.png' },
     { agent: 'copilot', icon: 'assets/agent-icons/copilot.png' },
     { agent: 'cursor', icon: 'assets/agent-icons/cursor.png' },
     { agent: 'gemini', icon: 'assets/agent-icons/gemini.png' },
     { agent: 'opencode', icon: 'assets/agent-icons/opencode.png' },
-    { agent: 'antigravity', icon: 'assets/agent-icons/antigravity.png' }
+    { agent: 'antigravity', icon: 'assets/agent-icons/antigravity.png' },
+    { agent: 'grok', icon: 'assets/agent-icons/grok.png' },
+    { agent: 'kimi', icon: 'assets/agent-icons/kimi.png' },
+    { agent: 'cline', icon: 'assets/agent-icons/cline.png' }
   ]
   for (const entry of cases) {
     const timeline = buildItemTimeline({

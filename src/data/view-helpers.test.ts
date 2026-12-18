@@ -3,6 +3,7 @@
 import { assert, test } from 'orca/testing'
 import type { BotNode, TaskFlowItem, TelemetrySnapshot, WorkerExecution } from '../types'
 import {
+  classifyEffort,
   classifyWorkerAttention,
   compactModelLabel,
   DEFAULT_THRESHOLDS,
@@ -13,6 +14,7 @@ import {
   memorySeverityClass,
   resolveExecutionModel,
   resolveThresholds,
+  shortModelDisplayName,
   shortModelName,
   snapshotStructuralSignature,
   titlesEquivalentForUi,
@@ -361,6 +363,30 @@ test('shortModelName remove o prefixo provider/ do subtítulo mantendo modelos s
   assert.equal(shortModelName('  provider/modelo  '), 'modelo')
   assert.equal(shortModelName(''), '')
   assert.equal(shortModelName(null), '')
+})
+
+test('shortModelDisplayName mapeia modelo conhecido com/sem prefixo e devolve vazio para id desconhecido', () => {
+  assert.equal(shortModelDisplayName('deepseek-v4.1-flash'), 'v4.1 Flash')
+  assert.equal(shortModelDisplayName('opencode-go/deepseek-v4.1-flash'), 'v4.1 Flash')
+  assert.equal(shortModelDisplayName('OpenCode Go · deepseek-v4.1-flash'), 'v4.1 Flash')
+  assert.equal(shortModelDisplayName('opencode/opencode-go/deepseek-v4.1-flash'), 'v4.1 Flash')
+  assert.equal(shortModelDisplayName('DEEPSEEK-V4.1-FLASH'), 'v4.1 Flash')
+  assert.equal(shortModelDisplayName('deepseek-v4-pro'), 'v4 Pro')
+  assert.equal(shortModelDisplayName('opencode-go/deepseek-v4-pro'), 'v4 Pro')
+  assert.equal(shortModelDisplayName('opencode-go/glm-5.3'), '')
+  assert.equal(shortModelDisplayName('OpenCode Go · big-pickle'), '')
+  assert.equal(shortModelDisplayName(''), '')
+  assert.equal(shortModelDisplayName(null), '')
+})
+
+test('classifyEffort classifica HIGH/MAX verde, MEDIUM/LOW alerta e resto oculto', () => {
+  assert.deepEqual(classifyEffort('high'), { text: 'HIGH', tone: 'ok' })
+  assert.deepEqual(classifyEffort(' MAX '), { text: 'MAX', tone: 'ok' })
+  assert.deepEqual(classifyEffort('Medium'), { text: 'MEDIUM', tone: 'warn' })
+  assert.deepEqual(classifyEffort('low'), { text: 'LOW', tone: 'warn' })
+  for (const value of [undefined, null, '', '   ', 'default', 'xhigh', 'other', 'none']) {
+    assert.equal(classifyEffort(value), null, `effort ${String(value)} deve ficar oculto`)
+  }
 })
 
 test('workerReadableTitle prioriza título, depois workspace, branch e dispatch como último recurso', () => {
