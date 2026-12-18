@@ -926,6 +926,12 @@ function preferLocalAgent(remote: RawAgentInfo, local: RawAgentInfo): boolean {
   const remoteEffort = typeof remote.effort === 'string' && remote.effort.trim()
   if (localEffort && !remoteEffort) return true
   if (!localEffort && remoteEffort) return false
+  const localEffortSource =
+    typeof local.effortSource === 'string' && local.effortSource.trim()
+  const remoteEffortSource =
+    typeof remote.effortSource === 'string' && remote.effortSource.trim()
+  if (localEffortSource && !remoteEffortSource) return true
+  if (!localEffortSource && remoteEffortSource) return false
   const localFields = Object.values(local).filter((value) => value != null && value !== '').length
   const remoteFields = Object.values(remote).filter((value) => value != null && value !== '').length
   return localFields > remoteFields
@@ -2303,7 +2309,12 @@ export class OrcaCliBridge {
       const rawEffort = (chat as { effort?: unknown }).effort
       const effort =
         typeof rawEffort === 'string' && rawEffort.trim() ? rawEffort.trim() : null
-      return { ...(chat as RawBotChat), model, effort }
+      const rawEffortSource = (chat as { effortSource?: unknown }).effortSource
+      const effortSource =
+        typeof rawEffortSource === 'string' && rawEffortSource.trim()
+          ? rawEffortSource.trim()
+          : null
+      return { ...(chat as RawBotChat), model, effort, effortSource }
     })
   }
 
@@ -2331,7 +2342,16 @@ export class OrcaCliBridge {
       undefined,
       preferLocalAgent
     )
-    return agents.filter((agent) => Boolean(agent) && typeof agent === 'object')
+    return agents
+      .filter((agent) => Boolean(agent) && typeof agent === 'object')
+      .map((agent) => {
+        const rawEffortSource = (agent as { effortSource?: unknown }).effortSource
+        const effortSource =
+          typeof rawEffortSource === 'string' && rawEffortSource.trim()
+            ? rawEffortSource.trim()
+            : null
+        return { ...agent, effortSource }
+      })
   }
 
   /** Warning da última consulta `worker-list` apenas quando o teto de paginação foi atingido. */

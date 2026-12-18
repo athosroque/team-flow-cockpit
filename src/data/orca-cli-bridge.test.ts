@@ -108,7 +108,7 @@ test('botChats usa --all + --environment, tolera model/effort e respeita cache c
     calls.push(args)
     cb(
       null,
-      '{"ok":true,"result":{"chats":[{"id":"c1","title":"Home","lastActivityAt":1,"model":"opencode-go/glm-5.3","effort":"HIGH"},{"id":"c2","title":"Fechado","closed":true,"model":"opencode-go/deepseek-v4.1-flash","effort":" MAX "},{"id":"c3","title":"Sem modelo","model":null,"effort":null},{"id":"c4","title":"Ausente"}]}}',
+      '{"ok":true,"result":{"chats":[{"id":"c1","title":"Home","lastActivityAt":1,"model":"opencode-go/glm-5.3","effort":"HIGH","effortSource":" default "},{"id":"c2","title":"Fechado","closed":true,"model":"opencode-go/deepseek-v4.1-flash","effort":" MAX ","effortSource":"  explicit  "},{"id":"c3","title":"Sem modelo","model":null,"effort":null,"effortSource":null},{"id":"c4","title":"Ausente"}]}}',
       ''
     )
   }) as unknown as typeof execFile
@@ -129,6 +129,10 @@ test('botChats usa --all + --environment, tolera model/effort e respeita cache c
   assert.equal(first[2].effort, null)
   assert.equal(first[3].model, null)
   assert.equal(first[3].effort, null)
+  assert.equal(first[0].effortSource, 'default')
+  assert.equal(first[1].effortSource, 'explicit')
+  assert.equal(first[2].effortSource, null)
+  assert.equal(first[3].effortSource, null)
   await bridge.botChats('Lead Bot')
   assert.equal(calls.length, 1, 'segunda chamada sem force vem do cache')
   await bridge.botChats('Lead Bot', true)
@@ -153,7 +157,13 @@ test('agentList lê model/effort por orcaSessionId, tolera null e mantém o regi
     const agents = remote
       ? [
           { orcaSessionId: 'sess-dup', agent: 'opencode', model: null, effort: null },
-          { orcaSessionId: 'sess-remote', agent: 'opencode', model: 'opencode-go/glm-5.3', effort: 'HIGH' },
+          {
+            orcaSessionId: 'sess-remote',
+            agent: 'opencode',
+            model: 'opencode-go/glm-5.3',
+            effort: 'HIGH',
+            effortSource: ' default '
+          },
           {
             orcaSessionId: 'sess-effort-local',
             agent: 'opencode',
@@ -165,11 +175,31 @@ test('agentList lê model/effort por orcaSessionId, tolera null e mantém o regi
             agent: 'opencode',
             model: 'opencode-go/glm-5.3',
             effort: 'LOW'
+          },
+          {
+            orcaSessionId: 'sess-src-local',
+            agent: 'opencode',
+            model: 'opencode-go/glm-5.3',
+            effort: 'MAX',
+            effortSource: null
+          },
+          {
+            orcaSessionId: 'sess-src-remote',
+            agent: 'opencode',
+            model: 'opencode-go/glm-5.3',
+            effort: 'MAX',
+            effortSource: 'default'
           }
         ]
       : [
           { orcaSessionId: 'sess-dup', agent: 'opencode', model: 'opencode-go/glm-5.3', effort: 'MAX' },
-          { orcaSessionId: 'sess-null', agent: 'opencode', model: null, effort: null },
+          {
+            orcaSessionId: 'sess-null',
+            agent: 'opencode',
+            model: null,
+            effort: null,
+            effortSource: null
+          },
           { orcaSessionId: 'sess-absent', agent: 'opencode' },
           {
             orcaSessionId: 'sess-effort-local',
@@ -182,6 +212,20 @@ test('agentList lê model/effort por orcaSessionId, tolera null e mantém o regi
             agent: 'opencode',
             model: 'opencode-go/glm-5.3',
             effort: null
+          },
+          {
+            orcaSessionId: 'sess-src-local',
+            agent: 'opencode',
+            model: 'opencode-go/glm-5.3',
+            effort: 'MAX',
+            effortSource: 'default'
+          },
+          {
+            orcaSessionId: 'sess-src-remote',
+            agent: 'opencode',
+            model: 'opencode-go/glm-5.3',
+            effort: 'MAX',
+            effortSource: null
           }
         ]
     cb(null, JSON.stringify({ ok: true, result: { agents } }), '')
@@ -205,6 +249,12 @@ test('agentList lê model/effort por orcaSessionId, tolera null e mantém o regi
   assert.equal(byId.get('sess-null')?.effort, null)
   assert.equal(byId.get('sess-absent')?.model, undefined)
   assert.equal(byId.get('sess-absent')?.effort, undefined)
+  assert.equal(byId.get('sess-dup')?.effortSource, null)
+  assert.equal(byId.get('sess-remote')?.effortSource, 'default')
+  assert.equal(byId.get('sess-null')?.effortSource, null)
+  assert.equal(byId.get('sess-absent')?.effortSource, null)
+  assert.equal(byId.get('sess-src-local')?.effortSource, 'default')
+  assert.equal(byId.get('sess-src-remote')?.effortSource, 'default')
   const remoteCall = calls.find((args) => args.includes('--environment'))
   const localCall = calls.find((args) => !args.includes('--environment'))
   assert.deepEqual(remoteCall?.slice(0, 5), ['agent', 'list', '--environment', TARGET, '--json'])

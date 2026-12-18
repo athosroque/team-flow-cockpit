@@ -78,6 +78,7 @@ import {
 import {
   ageBand,
   classifyEffort,
+  type ClassifiedEffort,
   classifyWorkerAttention,
   cleanDecorativeTitle,
   combineSeverityClass,
@@ -367,13 +368,24 @@ function botModelPill(bot: BotNode): string {
   return `<span class="pill bot-model model is-default" title="${esc(title)}">${esc(display)}</span>`
 }
 
+function effortPillTitle(effort: ClassifiedEffort, effortSource?: string | null): string {
+  if (effort.tone === 'warn') {
+    return `Esforço: ${effort.text} — abaixo do esperado (ideal HIGH ou MAX)`
+  }
+  const source = (effortSource ?? '').trim().toLowerCase()
+  return source === 'default'
+    ? `Esforço: ${effort.text} (padrão do modelo)`
+    : `Esforço: ${effort.text}`
+}
+
 function botEffortPill(bot: BotNode): string {
   const effort = classifyEffort(bot.effort)
   if (!effort) return ''
+  const title = effortPillTitle(effort, bot.effortSource)
   if (effort.tone === 'warn') {
-    return `<span class="pill eff-warn" title="${esc(`Esforço: ${effort.text} — abaixo do esperado (ideal HIGH ou MAX)`)}">${EFFORT_WARN_SVG}${esc(effort.text)}</span>`
+    return `<span class="pill eff-warn" title="${esc(title)}">${EFFORT_WARN_SVG}${esc(effort.text)}</span>`
   }
-  return `<span class="pill eff-ok" title="${esc(`Esforço: ${effort.text}`)}">${esc(effort.text)}</span>`
+  return `<span class="pill eff-neutral" title="${esc(title)}">${esc(effort.text)}</span>`
 }
 
 function statusPill(status: string): string {
@@ -1238,18 +1250,22 @@ function workerModelDisplay(worker: WorkerExecution): WorkerModelDisplay {
   }
 }
 
-function effortMiniPillHtml(effort: string | null | undefined): string {
+function effortMiniPillHtml(
+  effort: string | null | undefined,
+  effortSource?: string | null
+): string {
   const info = classifyEffort(effort)
   if (!info) return ''
+  const title = effortPillTitle(info, effortSource)
   if (info.tone === 'warn') {
-    return `<span class="mini-warn" title="${esc(`Esforço: ${info.text} — abaixo do esperado (ideal HIGH ou MAX)`)}">${EFFORT_WARN_SVG}${esc(info.text)}</span>`
+    return `<span class="mini-warn" title="${esc(title)}">${EFFORT_WARN_SVG}${esc(info.text)}</span>`
   }
-  return `<span class="mini-ok" title="${esc(`Esforço: ${info.text}`)}">${esc(info.text)}</span>`
+  return `<span class="mini-neutral" title="${esc(title)}">${esc(info.text)}</span>`
 }
 
 function workerModelHtml(worker: WorkerExecution): string {
   const display = workerModelDisplay(worker)
-  return `<span class="thread-model-group"><span class="thread-model ${display.className}" title="${esc(display.title)}">${esc(display.text)}</span>${effortMiniPillHtml(worker.effort)}</span>`
+  return `<span class="thread-model-group"><span class="thread-model ${display.className}" title="${esc(display.title)}">${esc(display.text)}</span>${effortMiniPillHtml(worker.effort, worker.effortSource)}</span>`
 }
 
 /** Só repete o badge de host na thread quando ele difere do host do bot. */
@@ -1368,6 +1384,9 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
     !isSession && hasTool
       ? `<span class="thread-head-tool">${toolPillHtml(worker.toolName, worker.toolInput, worker.fullToolText)}</span>`
       : ''
+  const headToolLineHtml = headToolHtml
+    ? `<div class="thread-tool-line">${headToolHtml}</div>`
+    : ''
   const toolLine =
     isSession && hasTool
       ? `<div class="thread-line"><span class="k">Ferramenta</span>${toolPillHtml(worker.toolName, worker.toolInput, worker.fullToolText)}</div>`
@@ -1486,7 +1505,7 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
           ${
             isSession
               ? workerModelHtml(worker)
-              : `<div class="thread-subline">${workerModelHtml(worker)}${headToolHtml}</div>`
+              : `<div class="thread-subline">${workerModelHtml(worker)}</div>${headToolLineHtml}`
           }
         </div>
         <div class="thread-head-meta">

@@ -2959,36 +2959,42 @@ test('Card v2: modelo curto v4.1 Flash/v4 Pro no card e na linha e id desconheci
   assert.ok(helpers.includes('export function shortModelDisplayName'))
 })
 
-test('Card v2: pill de esforço verde/vermelha no card e mini pill na linha, oculta sem dado', () => {
+test('Card v2: pill de esforço neutra/vermelha no card e mini pill na linha, oculta sem dado', () => {
   const effortBlock = frame.slice(
-    frame.indexOf('function botEffortPill'),
+    frame.indexOf('function effortPillTitle'),
     frame.indexOf('function statusPill')
   )
   assert.ok(effortBlock.includes('const effort = classifyEffort(bot.effort)'))
   assert.ok(effortBlock.includes("if (!effort) return ''"))
-  assert.ok(effortBlock.includes('class="pill eff-ok"'))
+  assert.ok(effortBlock.includes('class="pill eff-neutral"'))
   assert.ok(effortBlock.includes('class="pill eff-warn"'))
   assert.ok(effortBlock.includes('EFFORT_WARN_SVG'))
+  assert.ok(effortBlock.includes('bot.effortSource'))
+  assert.equal(effortBlock.includes('eff-ok'), false)
   const miniBlock = frame.slice(
     frame.indexOf('function effortMiniPillHtml'),
     frame.indexOf('function workerModelHtml')
   )
   assert.ok(miniBlock.includes('const info = classifyEffort(effort)'))
   assert.ok(miniBlock.includes("if (!info) return ''"))
-  assert.ok(miniBlock.includes('class="mini-ok"'))
+  assert.ok(miniBlock.includes('class="mini-neutral"'))
   assert.ok(miniBlock.includes('class="mini-warn"'))
+  assert.ok(miniBlock.includes('effortSource'))
+  assert.equal(miniBlock.includes('mini-ok'), false)
   const htmlBlock = frame.slice(
     frame.indexOf('function workerModelHtml'),
     frame.indexOf('function workerHostDiffers')
   )
-  assert.ok(htmlBlock.includes('effortMiniPillHtml(worker.effort)'))
+  assert.ok(htmlBlock.includes('effortMiniPillHtml(worker.effort, worker.effortSource)'))
   assert.ok(htmlBlock.includes('class="thread-model-group"'))
   assert.ok(frame.includes('class="pill eff-warn"') && frame.includes('EFFORT_WARN_SVG'))
   assert.ok(frame.includes('viewBox="0 0 16 16" fill="currentColor"'))
   assert.equal(frame.includes('launchEffort'), false)
+  assert.equal(css.includes('.pill.eff-ok'), false)
+  assert.equal(css.includes('.mini-ok'), false)
   assert.match(
     css,
-    /\.pill\.eff-ok\s*\{[^}]*border:\s*1px solid #2f9e44;[^}]*color:\s*#62d47d;[^}]*background:\s*#0f2115;[^}]*letter-spacing:\s*\.4px;/s
+    /\.pill\.eff-neutral\s*\{[^}]*border:\s*1px solid #55606b;[^}]*color:\s*#c9d1d9;[^}]*background:\s*#151a1f;[^}]*letter-spacing:\s*\.4px;/s
   )
   assert.match(
     css,
@@ -2997,11 +3003,67 @@ test('Card v2: pill de esforço verde/vermelha no card e mini pill na linha, ocu
   assert.match(css, /\.pill\.eff-warn svg\s*\{[^}]*width:\s*12px;[^}]*height:\s*12px;/s)
   assert.match(
     css,
-    /\.mini-ok\s*\{[^}]*border:\s*1px solid #2f9e44;[^}]*color:\s*#62d47d;[^}]*background:\s*#0f2115;[^}]*border-radius:\s*999px;[^}]*padding:\s*2px 8px;[^}]*font-size:\s*11px;[^}]*font-weight:\s*700;[^}]*letter-spacing:\s*\.4px;/s
+    /\.mini-neutral\s*\{[^}]*border:\s*1px solid #6b7480;[^}]*color:\s*#c9d1d9;[^}]*background:\s*#151a1f;[^}]*border-radius:\s*999px;[^}]*padding:\s*2px 8px;[^}]*font-size:\s*11px;[^}]*font-weight:\s*700;[^}]*letter-spacing:\s*\.4px;[^}]*text-transform:\s*uppercase;/s
   )
   assert.match(
     css,
-    /\.mini-warn\s*\{[^}]*border:\s*1px solid #e03131;[^}]*color:\s*#ff7b7b;[^}]*background:\s*#2a1213;[^}]*border-radius:\s*999px;[^}]*padding:\s*2px 8px;[^}]*font-size:\s*11px;[^}]*font-weight:\s*700;[^}]*letter-spacing:\s*\.4px;[^}]*gap:\s*5px;/s
+    /\.mini-warn\s*\{[^}]*border:\s*1px solid #e03131;[^}]*color:\s*#ff7b7b;[^}]*background:\s*#2a1213;[^}]*border-radius:\s*999px;[^}]*padding:\s*2px 8px;[^}]*font-size:\s*11px;[^}]*font-weight:\s*700;[^}]*letter-spacing:\s*\.4px;[^}]*gap:\s*5px;[^}]*flex:\s*0 0 auto;/s
   )
   assert.match(css, /\.mini-warn svg\s*\{[^}]*width:\s*10px;[^}]*height:\s*10px;/s)
+})
+
+test('Card v2: esforço DEFAULT cru e valor efetivo com effortSource default usam pill neutra e tooltip de padrão', () => {
+  const helpers = readFileSync(resolve(import.meta.dirname, 'data/view-helpers.ts'), 'utf8')
+  assert.ok(helpers.includes("value === 'default'"))
+  assert.ok(helpers.includes("tone: 'neutral'"))
+  const titleBlock = frame.slice(
+    frame.indexOf('function effortPillTitle'),
+    frame.indexOf('function botEffortPill')
+  )
+  assert.ok(titleBlock.includes("source === 'default'"))
+  assert.ok(titleBlock.includes('(padrão do modelo)'))
+  assert.ok(titleBlock.includes('abaixo do esperado'))
+  assert.ok(frame.includes('effortPillTitle(effort, bot.effortSource)'))
+  assert.ok(frame.includes('effortPillTitle(info, effortSource)'))
+  assert.ok(css.includes('.pill.eff-neutral'))
+  assert.ok(css.includes('.mini-neutral'))
+})
+
+test('Card v2 Opção C: ferramenta do worker em linha própria abaixo do modelo+esforço, sem encavalamento', () => {
+  const threadBlock = frame.slice(
+    frame.indexOf('function workerThread'),
+    frame.indexOf('function botCountSummary')
+  )
+  assert.ok(threadBlock.includes('const headToolLineHtml = headToolHtml'))
+  assert.ok(threadBlock.includes('<div class="thread-tool-line">${headToolHtml}</div>'))
+  assert.ok(
+    threadBlock.includes(
+      '<div class="thread-subline">${workerModelHtml(worker)}</div>${headToolLineHtml}'
+    )
+  )
+  assert.equal(threadBlock.includes('${workerModelHtml(worker)}${headToolHtml}'), false)
+  assert.ok(threadBlock.includes('? workerModelHtml(worker)'))
+  assert.match(
+    css,
+    /\.thread-tool-line\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*margin-top:\s*2px;[^}]*overflow:\s*hidden;/s
+  )
+  assert.match(
+    css,
+    /\.thread-tool-line\s+\.thread-head-tool\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s
+  )
+  assert.match(
+    css,
+    /\.thread-subline\s+\.thread-model-group\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;/s
+  )
+  assert.match(
+    css,
+    /\.thread-subline\s+\.thread-model-group\s+\.thread-model\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;[^}]*max-width:\s*none;/s
+  )
+  assert.equal(/\.thread-subline\s+\.thread-model\s*\{/.test(css), false)
+  assert.match(
+    css,
+    /\.tool-pill\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s
+  )
+  assert.match(css, /\.mini-neutral\s*\{[^}]*flex:\s*0 0 auto;/s)
+  assert.match(css, /\.mini-warn\s*\{[^}]*flex:\s*0 0 auto;/s)
 })

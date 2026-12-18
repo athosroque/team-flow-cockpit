@@ -948,6 +948,12 @@ test('card usa effort do mesmo chat do model (Home aberto > Home fechado salvo >
         name: 'No Effort',
         agent: 'opencode',
         launchEffort: 'high'
+      }),
+      record({
+        folder: 'default-raw',
+        id: 'bot-default-raw',
+        name: 'Default Raw',
+        agent: 'opencode'
       })
     ],
     botMeta: [],
@@ -963,7 +969,8 @@ test('card usa effort do mesmo chat do model (Home aberto > Home fechado salvo >
           home: true,
           lastActivityAt: NOW,
           model: 'opencode-go/deepseek-v4.1-flash',
-          effort: 'MAX'
+          effort: 'MAX',
+          effortSource: 'default'
         },
         {
           id: 'chat-other',
@@ -1014,7 +1021,18 @@ test('card usa effort do mesmo chat do model (Home aberto > Home fechado salvo >
           title: 'Home',
           home: true,
           lastActivityAt: NOW,
-          model: 'opencode-go/glm-5.3'
+          model: 'opencode-go/glm-5.3',
+          effortSource: 'default'
+        }
+      ],
+      'bot-default-raw': [
+        {
+          id: 'chat-default-raw',
+          title: 'Home',
+          home: true,
+          lastActivityAt: NOW,
+          model: 'opencode-go/glm-5.3',
+          effort: 'default'
         }
       ]
     }
@@ -1024,20 +1042,28 @@ test('card usa effort do mesmo chat do model (Home aberto > Home fechado salvo >
   const openHome = byId.get('bot-open-home')
   assert.equal(openHome?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
   assert.equal(openHome?.effort, 'MAX')
+  assert.equal(openHome?.effortSource, 'default')
   assert.equal(openHome?.launchEffort, 'high')
 
   const closedHome = byId.get('bot-closed-home')
   assert.equal(closedHome?.modelLabel, 'OpenCode Go · deepseek-v4-pro')
   assert.equal(closedHome?.effort, 'HIGH')
+  assert.equal(closedHome?.effortSource, undefined)
 
   const openFallback = byId.get('bot-open-fallback')
   assert.equal(openFallback?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
   assert.equal(openFallback?.effort, 'medium')
+  assert.equal(openFallback?.effortSource, undefined)
 
   const noEffort = byId.get('bot-no-effort')
   assert.equal(noEffort?.modelLabel, 'OpenCode Go · glm-5.3')
   assert.equal(noEffort?.effort, undefined)
+  assert.equal(noEffort?.effortSource, undefined)
   assert.equal(noEffort?.launchEffort, 'high')
+
+  const defaultRaw = byId.get('bot-default-raw')
+  assert.equal(defaultRaw?.effort, 'default')
+  assert.equal(defaultRaw?.effortSource, undefined)
 })
 
 test('worker dispatch e sessão Home casam effort pelo orcaSessionId/chatId no mapa do model', () => {
@@ -1124,7 +1150,8 @@ test('worker dispatch e sessão Home casam effort pelo orcaSessionId/chatId no m
         orcaSessionId: workerSessionId,
         agent: 'opencode',
         model: 'opencode-go/deepseek-v4.1-flash',
-        effort: 'HIGH'
+        effort: 'HIGH',
+        effortSource: 'default'
       },
       {
         orcaSessionId: mapSessionId,
@@ -1140,7 +1167,8 @@ test('worker dispatch e sessão Home casam effort pelo orcaSessionId/chatId no m
           home: true,
           lastActivityAt: NOW - 1_000,
           model: 'opencode-go/deepseek-v4-pro',
-          effort: 'MAX'
+          effort: 'MAX',
+          effortSource: 'default'
         }
       ],
       'bot-repo': [
@@ -1159,21 +1187,26 @@ test('worker dispatch e sessão Home casam effort pelo orcaSessionId/chatId no m
   const worker = lead?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_effort')
   assert.equal(worker?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
   assert.equal(worker?.effort, 'HIGH')
+  assert.equal(worker?.effortSource, 'default')
   assert.equal(worker?.agentIconSrc, 'assets/agent-icons/opencode.png')
 
   const frontend = snap.bots.find((bot) => bot.id === 'bot-fe')
   const chatSession = frontend?.activeWorkers.find((entry) => entry.kind === 'session')
   assert.equal(chatSession?.modelLabel, 'OpenCode Go · deepseek-v4-pro')
   assert.equal(chatSession?.effort, 'MAX')
+  assert.equal(chatSession?.effortSource, 'default')
   assert.equal(frontend?.modelLabel, 'OpenCode Go · deepseek-v4-pro')
   assert.equal(frontend?.effort, 'MAX')
+  assert.equal(frontend?.effortSource, 'default')
 
   const repo = snap.bots.find((bot) => bot.id === 'bot-repo')
   const mapSession = repo?.activeWorkers.find((entry) => entry.kind === 'session')
   assert.equal(mapSession?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
   assert.equal(mapSession?.effort, 'LOW')
+  assert.equal(mapSession?.effortSource, undefined)
   assert.equal(repo?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
   assert.equal(repo?.effort, 'LOW')
+  assert.equal(repo?.effortSource, undefined)
 })
 
 test('WorkerExecution usa provider/model real do worker-show quando worker-list só informa o motor', () => {
