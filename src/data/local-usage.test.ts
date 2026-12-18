@@ -58,7 +58,14 @@ function createFixture() {
       status TEXT NOT NULL,
       created_at INTEGER NOT NULL,
       closed_at INTEGER
-    )
+    );
+    CREATE TABLE item_links (
+      item_uid TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      ref TEXT NOT NULL,
+      added_event INTEGER NOT NULL DEFAULT 1,
+      PRIMARY KEY (item_uid, kind, ref)
+    );
   `)
   const orchDb = new DatabaseSync(paths.orchestrationDb)
   orchDb.exec(`
@@ -123,6 +130,14 @@ function createFixture() {
           input.createdAt,
           input.closedAt ?? null
         )
+    },
+    insertItemLink(itemUid: string, kind: string, ref: string) {
+      itemsDb
+        .prepare('INSERT INTO item_links (item_uid, kind, ref) VALUES (?, ?, ?)')
+        .run(itemUid, kind, ref)
+    },
+    dropItemLinks() {
+      itemsDb.exec('DROP TABLE item_links')
     },
     insertContext(input: ContextInput) {
       orchDb
@@ -508,6 +523,177 @@ test('stop_unknown não tem fim nem soma tempo; em andamento é parcial; tokens 
     assert.equal(summary.runningCount, 2)
     assert.equal(summary.noEndCount, 1)
     assert.equal(summary.completedMs, 15 * 60_000)
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('despacho ligado por item_links (kind=dispatch) soma worker + principal sem duplicar origin_ref', async () => {
+  const fx = createFixture()
+  try {
+    const created = t(1, 0)
+    const now = t(3, 0)
+    for (const [uid, number] of [
+      ['item-98', 98],
+      ['item-100', 100]
+    ] as const) {
+      fx.insertItem({
+        uid,
+        number,
+        ownerBotId: 'bot-a',
+        chatId: 'chat-main',
+        status: 'working',
+        createdAt: created,
+        closedAt: null
+      })
+    }
+    fx.insertItem({
+      uid: 'item-101',
+      number: 101,
+      ownerBotId: 'bot-a',
+      chatId: 'chat-main',
+      status: 'working',
+      createdAt: created,
+      closedAt: null
+    })
+    fx.insertItem({
+      uid: 'item-102',
+      number: 102,
+      ownerBotId: 'bot-a',
+      chatId: 'chat-main',
+      status: 'done',
+      createdAt: created,
+      closedAt: t(2, 0)
+    })
+    // Despacho em andamento com origin_ref no item 98 e vínculo explícito no item 100.
+    fx.insertContext({
+      id: 'ctx_e0a8',
+      assignee: 'sess-worker',
+      creator: 'chat-main',
+      dispatchedAt: '2026-12-18 01:10:00',
+      completedAt: null,
+      status: 'dispatched',
+      originRef: 'bot-item:item-98',
+      workerState: 'ready'
+    })
+    fx.insertItemLink('item-98', 'dispatch', 'ctx_e0a8')
+    fx.insertItemLink('item-100', 'dispatch', 'ctx_e0a8')
+    // Vínculo que aponta para despacho inexistente em dispatch_contexts é ignorado.
+    fx.insertItemLink('item-100', 'dispatch', 'ctx_inexistente')
+    // Despacho concluído sem origin_ref, ligado só por item_links ao item 102.
+    fx.insertContext({
+      id: 'ctx_done2',
+      assignee: 'sess-done',
+      creator: 'chat-done',
+      dispatchedAt: '2026-12-18 01:10:00',
+      completedAt: '2026-12-18T01:40:00.000Z',
+      status: 'completed',
+      workerState: 'succeeded'
+    })
+    fx.insertItemLink('item-102', 'dispatch', 'ctx_done2')
+    // Despacho que só aparece em vínculos de outros kinds não deve entrar no item 101.
+    fx.insertContext({
+      id: 'ctx_pr',
+      assignee: 'sess-pr',
+      creator: 'chat-pr',
+      dispatchedAt: '2026-12-18 01:10:00',
+      completedAt: '2026-12-18T01:20:00.000Z',
+      status: 'completed',
+      workerState: 'succeeded'
+    })
+    fx.insertItemLink('item-101', 'pr', 'ctx_pr')
+    fx.insertItemLink('item-101', 'url', 'ctx_pr')
+    fx.insertItemLink('item-101', 'file', 'ctx_pr')
+    fx.insertItemLink('item-101', 'automation', 'ctx_pr')
+
+    fx.insertDomainRecord('sess-worker', ['ses_worker'])
+    fx.insertDomainRecord('chat-main', ['ses_main'])
+    fx.insertDomainRecord('sess-done', ['ses_done'])
+    fx.insertDomainRecord('chat-done', ['ses_chat_done'])
+    fx.insertDomainRecord('sess-pr', ['ses_pr'])
+    fx.insertMessage('ses_worker', t(0, 50), { input: 7, output: 7 })
+    fx.insertMessage('ses_worker', t(1, 20), { input: 100, output: 20 })
+    fx.insertMessage('ses_main', t(0, 59, 59), { input: 1, output: 1 })
+    fx.insertMessage('ses_main', t(1, 30), { input: 30, output: 3 })
+    fx.insertMessage('ses_main', t(2, 59), { input: 5, output: 1 })
+    fx.insertMessage('ses_done', t(1, 20), { input: 50, output: 5 })
+    fx.insertMessage('ses_done', t(2, 10), { input: 999, output: 999 })
+    fx.insertMessage('ses_chat_done', t(1, 5), { input: 10, output: 1 })
+    fx.insertMessage('ses_chat_done', t(2, 0), { input: 20, output: 2 })
+    fx.insertMessage('ses_pr', t(1, 15), { input: 777, output: 77 })
+
+    const usage = await readLocalUsage(fx.options(now))
+
+    const worker = usage.dispatches.ctx_e0a8
+    assert.deepEqual(worker?.tokens, {
+      input: 100,
+      output: 20,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0
+    })
+    assert.equal(worker?.tokensPartial, true)
+    assert.equal(worker?.itemUid, 'item-98')
+
+    const expectedRunning = {
+      input: 135,
+      output: 24,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0
+    }
+    const origin = usage.itemsByKey['bot-a#98']
+    const linked = usage.itemsByKey['bot-a#100']
+    assert.ok(origin)
+    assert.ok(linked)
+    assert.deepEqual(linked?.tokens, expectedRunning)
+    assert.equal(linked?.tokensPartial, true)
+    assert.deepEqual(linked?.principal, {
+      chatId: 'chat-main',
+      tokens: { input: 35, output: 4, reasoning: 0, cacheRead: 0, cacheWrite: 0 }
+    })
+    assert.deepEqual(linked?.dispatchIds, ['ctx_e0a8'])
+    // Item com origin_ref + item_links do mesmo despacho não duplica worker nem principal.
+    assert.deepEqual(origin?.tokens, expectedRunning)
+    assert.equal(origin?.tokensPartial, true)
+    assert.deepEqual(origin?.principal, {
+      chatId: 'chat-main',
+      tokens: { input: 35, output: 4, reasoning: 0, cacheRead: 0, cacheWrite: 0 }
+    })
+    assert.deepEqual(origin?.dispatchIds, ['ctx_e0a8'])
+
+    const closedLinked = usage.itemsByKey['bot-a#102']
+    assert.deepEqual(closedLinked?.tokens, {
+      input: 80,
+      output: 8,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0
+    })
+    assert.equal(closedLinked?.tokensPartial, undefined)
+    assert.deepEqual(closedLinked?.principal, {
+      chatId: 'chat-done',
+      tokens: { input: 30, output: 3, reasoning: 0, cacheRead: 0, cacheWrite: 0 }
+    })
+    assert.deepEqual(closedLinked?.dispatchIds, ['ctx_done2'])
+
+    const otherKinds = usage.itemsByKey['bot-a#101']
+    assert.ok(otherKinds)
+    assert.equal(otherKinds?.tokens, undefined)
+    assert.equal(otherKinds?.principal, undefined)
+    assert.equal(otherKinds?.dispatchIds, undefined)
+
+    // Schema sem item_links degrada para "sem vínculos": origin_ref continua igual.
+    fx.dropItemLinks()
+    const withoutLinks = await readLocalUsage(fx.options(now))
+    const linkedAfterDrop = withoutLinks.itemsByKey['bot-a#100']
+    assert.ok(linkedAfterDrop)
+    assert.equal(linkedAfterDrop?.tokens, undefined)
+    assert.equal(linkedAfterDrop?.principal, undefined)
+    assert.equal(linkedAfterDrop?.dispatchIds, undefined)
+    assert.deepEqual(withoutLinks.itemsByKey['bot-a#98']?.tokens, expectedRunning)
+    assert.deepEqual(withoutLinks.itemsByKey['bot-a#98']?.dispatchIds, ['ctx_e0a8'])
+    assert.equal(withoutLinks.itemsByKey['bot-a#102']?.tokens, undefined)
   } finally {
     fx.cleanup()
   }

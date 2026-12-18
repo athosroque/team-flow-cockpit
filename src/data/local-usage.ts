@@ -250,6 +250,11 @@ interface WorkerDispatchDbRow {
   state?: unknown
 }
 
+interface ItemLinkDbRow {
+  item_uid?: unknown
+  ref?: unknown
+}
+
 interface DomainDbRow {
   session_id?: unknown
   record_json?: unknown
@@ -319,6 +324,24 @@ function readContexts(db: SqliteDatabase | null): ContextDbRow[] {
     db,
     'SELECT id, task_id, assignee_orca_session_id, creator_orca_session_id, dispatched_at, completed_at, status, origin_ref FROM dispatch_contexts'
   )
+}
+
+/** Vínculos explícitos `orca bot item link` (`kind='dispatch'`); schema ausente degrada para vazio. */
+function readDispatchItemLinks(db: SqliteDatabase | null): Map<string, string[]> {
+  const rows = queryRows<ItemLinkDbRow>(
+    db,
+    "SELECT item_uid, ref FROM item_links WHERE kind = 'dispatch'"
+  )
+  const links = new Map<string, string[]>()
+  for (const row of rows) {
+    const itemUid = nonEmptyString(row.item_uid)
+    const dispatchId = nonEmptyString(row.ref)
+    if (!itemUid || !dispatchId) continue
+    const list = links.get(itemUid) ?? []
+    if (!list.includes(dispatchId)) list.push(dispatchId)
+    links.set(itemUid, list)
+  }
+  return links
 }
 
 function readWorkerStates(db: SqliteDatabase | null): Map<string, string> {
@@ -545,6 +568,7 @@ export async function readLocalUsage(
     const items = readItems(botItemsDb)
     const itemsByUid = new Map<string, ParsedItemRow>()
     for (const item of items) itemsByUid.set(item.uid, item)
+    const dispatchLinksByItemUid = readDispatchItemLinks(botItemsDb)
 
     const contexts = readContexts(orchestrationDb)
     const workerStates = readWorkerStates(orchestrationDb)
@@ -625,15 +649,14 @@ export async function readLocalUsage(
     for (const starts of startsByNative.values()) starts.sort((a, b) => a - b)
 
     // 3) Tempo e tokens de cada worker, recortados pela janela do despacho.
-    const contextsByItemUid = new Map<
-      string,
-      Array<{
-        dispatchId: string
-        creatorSessionId?: string
-        dispatchedAtMs?: number
-        completedAtMs?: number
-      }>
-    >()
+    interface ItemContextEntry {
+      dispatchId: string
+      creatorSessionId?: string
+      dispatchedAtMs?: number
+      completedAtMs?: number
+    }
+    const contextsByItemUid = new Map<string, ItemContextEntry[]>()
+    const contextsById = new Map<string, ItemContextEntry>()
     for (const ctx of parsedContexts) {
       if (!ctx.dispatchId) continue
       const item = ctx.itemUid ? itemsByUid.get(ctx.itemUid) : undefined
@@ -684,14 +707,16 @@ export async function readLocalUsage(
         ...(tokensPartial ? { tokensPartial: true } : {})
       }
       snapshot.dispatches[ctx.dispatchId] = record
+      const entry: ItemContextEntry = {
+        dispatchId: ctx.dispatchId,
+        ...(ctx.creatorSessionId ? { creatorSessionId: ctx.creatorSessionId } : {}),
+        ...(ctx.dispatchedAtMs !== undefined ? { dispatchedAtMs: ctx.dispatchedAtMs } : {}),
+        ...(ctx.completedAtMs !== undefined ? { completedAtMs: ctx.completedAtMs } : {})
+      }
+      contextsById.set(ctx.dispatchId, entry)
       if (ctx.itemUid) {
         const list = contextsByItemUid.get(ctx.itemUid) ?? []
-        list.push({
-          dispatchId: ctx.dispatchId,
-          ...(ctx.creatorSessionId ? { creatorSessionId: ctx.creatorSessionId } : {}),
-          ...(ctx.dispatchedAtMs !== undefined ? { dispatchedAtMs: ctx.dispatchedAtMs } : {}),
-          ...(ctx.completedAtMs !== undefined ? { completedAtMs: ctx.completedAtMs } : {})
-        })
+        list.push(entry)
         contextsByItemUid.set(ctx.itemUid, list)
       }
     }
@@ -707,14 +732,23 @@ export async function readLocalUsage(
       ) {
         timeStatus = 'running'
       }
-      const itemContexts = (contextsByItemUid.get(item.uid) ?? [])
-        .slice()
-        .sort(
-          (a, b) =>
-            (a.dispatchedAtMs ?? Number.POSITIVE_INFINITY) -
-              (b.dispatchedAtMs ?? Number.POSITIVE_INFINITY) ||
-            a.dispatchId.localeCompare(b.dispatchId)
-        )
+      // União origin_ref ∪ item_links(kind='dispatch'), deduplicada por dispatchId;
+      // vínculos que não existem em dispatch_contexts são ignorados.
+      const mergedContexts = new Map<string, ItemContextEntry>()
+      for (const entry of contextsByItemUid.get(item.uid) ?? []) {
+        mergedContexts.set(entry.dispatchId, entry)
+      }
+      for (const dispatchId of dispatchLinksByItemUid.get(item.uid) ?? []) {
+        if (mergedContexts.has(dispatchId)) continue
+        const entry = contextsById.get(dispatchId)
+        if (entry) mergedContexts.set(dispatchId, entry)
+      }
+      const itemContexts = [...mergedContexts.values()].sort(
+        (a, b) =>
+          (a.dispatchedAtMs ?? Number.POSITIVE_INFINITY) -
+            (b.dispatchedAtMs ?? Number.POSITIVE_INFINITY) ||
+          a.dispatchId.localeCompare(b.dispatchId)
+      )
       const dispatchIds = itemContexts.map((entry) => entry.dispatchId)
       const totalTokens = emptyTokens()
       let hasAnyTokens = false
