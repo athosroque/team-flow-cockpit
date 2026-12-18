@@ -12,6 +12,7 @@ import type {
   RawItemPrLink,
   TaskFlowItem
 } from '../types'
+import { agentIconFor } from './agent-icons'
 import { normalizeSearchQuery } from './cockpit-search'
 import {
   engineLabel,
@@ -283,24 +284,6 @@ function normalizeAgent(rawAgent: string | undefined): AgentEngine | undefined {
   return 'other'
 }
 
-function agentIconSrcFor(rawAgent: string | undefined): string | null {
-  const agent = (rawAgent ?? '').trim().toLowerCase()
-  if (!agent || agent === 'other') return null
-  if (agent.startsWith('antigravity')) return 'assets/agent-icons/antigravity.png'
-  if (agent.startsWith('opencode')) return 'assets/agent-icons/opencode.png'
-  if (agent.startsWith('gemini')) return 'assets/agent-icons/gemini.png'
-  if (
-    agent.startsWith('claude') ||
-    agent.startsWith('openclaude') ||
-    agent.startsWith('anthropic')
-  ) {
-    return 'assets/agent-icons/openclaude.png'
-  }
-  if (agent.startsWith('copilot')) return 'assets/agent-icons/copilot.png'
-  if (agent.startsWith('cursor')) return 'assets/agent-icons/cursor.png'
-  return null
-}
-
 function isFailureState(state: string): boolean {
   const value = state.trim().toLowerCase()
   return (
@@ -382,7 +365,7 @@ function buildDoneTimelineNodes(
       badge: stateLabel,
       tone: failed ? 'failure' : 'worker',
       ...(agent ? { agent } : {}),
-      agentIconSrc: agentIconSrcFor(rawAgent),
+      agentIconSrc: agentIconFor(rawAgent),
       ...(title ? { taskTitle: title } : {}),
       dispatchId,
       ...(timestampMs != null ? { timestampMs } : {}),

@@ -41,24 +41,7 @@ export function isIgnoredBot(entry: { name?: string; id?: string; folder?: strin
 
 const AVATAR_MAX_PX = 64
 
-/** Arquivo de ícone real do agente a partir do motor/prefixo normalizado. */
-function agentIconFile(agent: string | null | undefined): string | null {
-  const value = (agent ?? '').trim().toLowerCase()
-  if (!value) return null
-  if (value.startsWith('opencode')) return 'opencode.png'
-  if (value.startsWith('antigravity')) return 'antigravity.png'
-  if (value.startsWith('gemini')) return 'gemini.png'
-  if (
-    value.startsWith('claude') ||
-    value.startsWith('openclaude') ||
-    value.startsWith('anthropic')
-  ) {
-    return 'openclaude.png'
-  }
-  if (value.startsWith('copilot')) return 'copilot.png'
-  if (value.startsWith('cursor')) return 'cursor.png'
-  return null
-}
+export { agentIconFor } from './agent-icons'
 
 /** Rótulo do papel: `specialty` viva do CLI vence; sem ela usa fallback genérico. */
 export function fullRoleLabelFor(_folder: string, specialty?: string): string {
@@ -221,15 +204,6 @@ export function modelStatusFor(agent: string | null | undefined): ModelStatus {
     if (!value.includes('/') || parts.length < 2) return 'unspecified'
   }
   return 'standard'
-}
-
-/**
- * O ícone real do agente executor, relativo à raiz do plugin.
- * Agente desconhecido devolve `null` — nunca fingir que é OpenCode.
- */
-export function agentIconFor(agent: string | null | undefined): string | null {
-  const file = agentIconFile(agent)
-  return file ? `assets/agent-icons/${file}` : null
 }
 
 /**

@@ -31,6 +31,7 @@ import {
   prChecksUrlFor
 } from './data/pr-ci-filters'
 import { getPanelStrings, type PanelStrings } from './data/i18n'
+import { agentIconFor } from './data/agent-icons'
 import type {
   BotNode,
   DoneHistoryItem,
@@ -111,9 +112,12 @@ test('handler data-clear-state limpa estado, motor e seleção sem resíduos de 
 
 test('painel não usa toLocale + String e mostra símbolos reais', () => {
   const helpers = readFileSync(resolve(import.meta.dirname, 'data/view-helpers.ts'), 'utf8')
+  const agentIcons = readFileSync(resolve(import.meta.dirname, 'data/agent-icons.ts'), 'utf8')
   assert.equal(frame.includes('toLocale' + 'String'), false)
-  assert.ok(frame.includes('assets/agent-icons/antigravity.png'))
-  assert.ok(frame.includes('assets/agent-icons/opencode.png'))
+  assert.ok(frame.includes('agentIconFor'))
+  assert.ok(agentIcons.includes('assets/agent-icons'))
+  assert.ok(agentIcons.includes('antigravity.png'))
+  assert.ok(agentIcons.includes('opencode.png'))
   assert.ok(frame.includes('↺ Resetar'))
   assert.ok(frame.includes('⋮⋮'))
   assert.ok(helpers.includes('—'))
@@ -407,9 +411,12 @@ test('modelo real aparece visível no subtítulo mono da thread e no card do bot
   assert.equal(frame.includes('model-nonstandard'), false)
   assert.equal(frame.includes('model-unspecified'), false)
   const shortPillStart = frame.indexOf('function engineShortPill')
-  const shortPillEnd = frame.indexOf('function statusPill')
+  const shortPillEnd = frame.indexOf('function botModelPill')
   const shortPillBlock = frame.slice(shortPillStart, shortPillEnd)
-  assert.ok(shortPillBlock.includes('esc(engineLabel(bot.agent))'))
+  assert.ok(shortPillBlock.includes('class="pill sym"'))
+  assert.ok(shortPillBlock.includes('agentIconFor(raw || bot.agent)'))
+  assert.ok(shortPillBlock.includes('sym-fallback'))
+  assert.equal(shortPillBlock.includes('esc(engineLabel(bot.agent))'), false)
   assert.equal(shortPillBlock.includes('modelo não especificado'), false)
   assert.equal(css.includes('.pill.model-nonstandard'), false)
   assert.equal(css.includes('.pill.model-unspecified'), false)
@@ -500,9 +507,12 @@ test('Bloco A: ícones oficiais substituem ✦/⚡ nas pills e filtros de motor 
   const pillStart = frame.indexOf('function engineIconTag')
   const pillEnd = frame.indexOf('function statusPill')
   const pillBlock = frame.slice(pillStart, pillEnd)
-  assert.ok(pillBlock.includes('assets/agent-icons/antigravity.png'))
-  assert.ok(pillBlock.includes('assets/agent-icons/opencode.png'))
+  const agentIcons = readFileSync(resolve(import.meta.dirname, 'data/agent-icons.ts'), 'utf8')
+  assert.ok(agentIcons.includes('antigravity.png'))
+  assert.ok(agentIcons.includes('opencode.png'))
+  assert.ok(pillBlock.includes('agentIconFor(agent)'))
   assert.ok(pillBlock.includes('class="engine-icon"'))
+  assert.ok(pillBlock.includes('class="pill sym"'))
   assert.ok(pillBlock.includes('engineIconTag(bot.agent)'))
   assert.ok(frame.includes('${engineIconTag(\'antigravity\')}Antigravity'))
   assert.ok(frame.includes('${engineIconTag(\'opencode\')}OpenCode Go'))
@@ -1542,11 +1552,17 @@ test('Bots do time e Dono: modelo real só aparece quando confirmado e motor rea
   assert.ok(botModelBlock.includes('class="pill bot-model model'))
   assert.ok(botModelBlock.includes('is-default'))
   assert.equal(botModelBlock.includes('model-nonstandard'), false)
-  assert.ok(botModelBlock.includes('bot.launchEffort'))
+  assert.ok(botModelBlock.includes('bot.effort'))
+  assert.equal(botModelBlock.includes('launchEffort'), false)
   const cardStart = frame.indexOf('function botCard')
   const cardEnd = frame.indexOf('interface LegendState')
   const cardBlock = frame.slice(cardStart, cardEnd)
-  assert.ok(cardBlock.includes('${engineShortPill(bot)}${botModelPill(bot)}'))
+  assert.ok(
+    cardBlock.includes('${engineShortPill(bot)}${botModelPill(bot)}${botEffortPill(bot)}')
+  )
+  assert.ok(cardBlock.indexOf('${engineShortPill(bot)}') < cardBlock.indexOf('${botModelPill(bot)}'))
+  assert.ok(cardBlock.indexOf('${botModelPill(bot)}') < cardBlock.indexOf('${botEffortPill(bot)}'))
+  assert.ok(cardBlock.indexOf('${botEffortPill(bot)}') < cardBlock.indexOf('hostPill('))
   const ownerStart = frame.indexOf('function ownerDisplayHtml')
   const ownerEnd = frame.indexOf('function sessionValueHtml')
   const ownerBlock = frame.slice(ownerStart, ownerEnd)
@@ -1555,17 +1571,19 @@ test('Bots do time e Dono: modelo real só aparece quando confirmado e motor rea
   assert.equal(ownerBlock.includes("bot.modelStatus === 'nonstandard'"), false)
   assert.equal(ownerBlock.includes('model-nonstandard'), false)
   assert.ok(ownerBlock.includes('${modelHtml}'))
-  assert.ok(ownerBlock.includes('bot.launchEffort'))
+  assert.ok(ownerBlock.includes('bot.effort'))
+  assert.equal(ownerBlock.includes('launchEffort'), false)
   assert.ok(ownerBlock.includes('rawEngine'))
   assert.ok(ownerBlock.includes('${engineIconTag(bot.agent)}${esc(engineLabel(bot.agent))}'))
   const helpers = readFileSync(resolve(import.meta.dirname, 'data/view-helpers.ts'), 'utf8')
+  const agentIcons = readFileSync(resolve(import.meta.dirname, 'data/agent-icons.ts'), 'utf8')
   assert.ok(helpers.includes("if (!value || value === 'other' || value === 'motor') return 'Motor'"))
   assert.ok(helpers.includes("value.startsWith('claude')"))
   assert.ok(helpers.includes("value.startsWith('codex')"))
-  assert.ok(frame.includes('assets/agent-icons/openclaude.png'))
-  assert.ok(frame.includes('assets/agent-icons/copilot.png'))
-  assert.ok(frame.includes('assets/agent-icons/cursor.png'))
-  assert.ok(frame.includes('assets/agent-icons/gemini.png'))
+  assert.ok(agentIcons.includes('openclaude.png'))
+  assert.ok(agentIcons.includes('copilot.png'))
+  assert.ok(agentIcons.includes('cursor.png'))
+  assert.ok(agentIcons.includes('gemini.png'))
   assert.ok(css.includes('.owner-model'))
   assert.equal(css.includes('model-nonstandard'), false)
   assert.ok(css.includes('--tf-needs'))
@@ -2877,4 +2895,113 @@ test('Finalizados: barra de filtros renderiza "Todos" exatamente uma vez', () =>
   )
   assert.ok(clickBlock.includes('const nextOutcome = target.dataset.historyOutcome as DoneHistoryOutcome'))
   assert.ok(clickBlock.includes("doneHistoryOutcome = doneHistoryOutcome === nextOutcome ? 'all' : nextOutcome"))
+})
+
+test('Card v2: chip only-icon do agente usa PNG oficial/glifo neutro e não exibe texto de provedor', () => {
+  const symbolBlock = frame.slice(
+    frame.indexOf('function engineShortPill'),
+    frame.indexOf('function botModelPill')
+  )
+  assert.ok(symbolBlock.includes('class="pill sym"'))
+  assert.ok(symbolBlock.includes('agentIconFor(raw || bot.agent)'))
+  assert.ok(symbolBlock.includes('<img src="${esc(assetUrl(src))}" alt=""'))
+  assert.ok(symbolBlock.includes('class="sym-fallback"') && symbolBlock.includes('⚙'))
+  assert.equal(symbolBlock.includes('engineLabel('), false)
+  assert.equal(symbolBlock.includes('engineIconTag('), false)
+  assert.equal(symbolBlock.includes('oc">'), false)
+  assert.equal(symbolBlock.includes('ag">'), false)
+  assert.ok(symbolBlock.includes('title="${esc(title)}"'))
+  assert.equal(agentIconFor('opencode'), 'assets/agent-icons/opencode.png')
+  assert.equal(agentIconFor('claude'), 'assets/agent-icons/openclaude.png')
+  assert.equal(agentIconFor('copilot'), 'assets/agent-icons/copilot.png')
+  assert.equal(agentIconFor('cursor'), 'assets/agent-icons/cursor.png')
+  assert.equal(agentIconFor('gemini'), 'assets/agent-icons/gemini.png')
+  assert.equal(agentIconFor('antigravity'), 'assets/agent-icons/antigravity.png')
+  assert.equal(agentIconFor('grok'), 'assets/agent-icons/grok.png')
+  assert.equal(agentIconFor('kimi'), 'assets/agent-icons/kimi.png')
+  assert.equal(agentIconFor('agente-desconhecido'), null)
+  const threadBlock = frame.slice(
+    frame.indexOf('function workerThread'),
+    frame.indexOf('function botCountSummary')
+  )
+  assert.ok(threadBlock.includes('worker-icon-fallback'))
+  assert.ok(css.includes('.worker-icon-fallback'))
+  assert.match(
+    css,
+    /\.pill\.sym\s*\{[^}]*width:\s*28px;[^}]*height:\s*28px;[^}]*border-radius:\s*50%;[^}]*background:\s*#e6ebf0;[^}]*border:\s*1px solid #5a6570;/s
+  )
+  assert.match(
+    css,
+    /\.pill\.sym img\s*\{[^}]*width:\s*17px;[^}]*height:\s*17px;[^}]*object-fit:\s*contain;/s
+  )
+})
+
+test('Card v2: modelo curto v4.1 Flash/v4 Pro no card e na linha e id desconhecido mantém id cru', () => {
+  const modelBlock = frame.slice(
+    frame.indexOf('function botModelPill'),
+    frame.indexOf('function botEffortPill')
+  )
+  assert.ok(modelBlock.includes('const display = shortModelDisplayName(model) || model'))
+  assert.ok(modelBlock.includes('esc(display)'))
+  const displayBlock = frame.slice(
+    frame.indexOf('function workerModelDisplay'),
+    frame.indexOf('function workerModelHtml')
+  )
+  assert.ok(displayBlock.includes('const mapped = shortModelDisplayName(compact)'))
+  assert.ok(
+    displayBlock.includes(
+      'mapped || (isHomeSession(worker) ? compact : shortModelName(compact) || compact)'
+    )
+  )
+  const helpers = readFileSync(resolve(import.meta.dirname, 'data/view-helpers.ts'), 'utf8')
+  assert.ok(helpers.includes("'deepseek-v4.1-flash': 'v4.1 Flash'"))
+  assert.ok(helpers.includes("'deepseek-v4-pro': 'v4 Pro'"))
+  assert.ok(helpers.includes('export function shortModelDisplayName'))
+})
+
+test('Card v2: pill de esforço verde/vermelha no card e mini pill na linha, oculta sem dado', () => {
+  const effortBlock = frame.slice(
+    frame.indexOf('function botEffortPill'),
+    frame.indexOf('function statusPill')
+  )
+  assert.ok(effortBlock.includes('const effort = classifyEffort(bot.effort)'))
+  assert.ok(effortBlock.includes("if (!effort) return ''"))
+  assert.ok(effortBlock.includes('class="pill eff-ok"'))
+  assert.ok(effortBlock.includes('class="pill eff-warn"'))
+  assert.ok(effortBlock.includes('EFFORT_WARN_SVG'))
+  const miniBlock = frame.slice(
+    frame.indexOf('function effortMiniPillHtml'),
+    frame.indexOf('function workerModelHtml')
+  )
+  assert.ok(miniBlock.includes('const info = classifyEffort(effort)'))
+  assert.ok(miniBlock.includes("if (!info) return ''"))
+  assert.ok(miniBlock.includes('class="mini-ok"'))
+  assert.ok(miniBlock.includes('class="mini-warn"'))
+  const htmlBlock = frame.slice(
+    frame.indexOf('function workerModelHtml'),
+    frame.indexOf('function workerHostDiffers')
+  )
+  assert.ok(htmlBlock.includes('effortMiniPillHtml(worker.effort)'))
+  assert.ok(htmlBlock.includes('class="thread-model-group"'))
+  assert.ok(frame.includes('class="pill eff-warn"') && frame.includes('EFFORT_WARN_SVG'))
+  assert.ok(frame.includes('viewBox="0 0 16 16" fill="currentColor"'))
+  assert.equal(frame.includes('launchEffort'), false)
+  assert.match(
+    css,
+    /\.pill\.eff-ok\s*\{[^}]*border:\s*1px solid #2f9e44;[^}]*color:\s*#62d47d;[^}]*background:\s*#0f2115;[^}]*letter-spacing:\s*\.4px;/s
+  )
+  assert.match(
+    css,
+    /\.pill\.eff-warn\s*\{[^}]*border:\s*1px solid #e03131;[^}]*color:\s*#ff7b7b;[^}]*background:\s*#2a1213;[^}]*letter-spacing:\s*\.4px;/s
+  )
+  assert.match(css, /\.pill\.eff-warn svg\s*\{[^}]*width:\s*12px;[^}]*height:\s*12px;/s)
+  assert.match(
+    css,
+    /\.mini-ok\s*\{[^}]*border:\s*1px solid #2f9e44;[^}]*color:\s*#62d47d;[^}]*background:\s*#0f2115;[^}]*border-radius:\s*999px;[^}]*padding:\s*2px 8px;[^}]*font-size:\s*11px;[^}]*font-weight:\s*700;[^}]*letter-spacing:\s*\.4px;/s
+  )
+  assert.match(
+    css,
+    /\.mini-warn\s*\{[^}]*border:\s*1px solid #e03131;[^}]*color:\s*#ff7b7b;[^}]*background:\s*#2a1213;[^}]*border-radius:\s*999px;[^}]*padding:\s*2px 8px;[^}]*font-size:\s*11px;[^}]*font-weight:\s*700;[^}]*letter-spacing:\s*\.4px;[^}]*gap:\s*5px;/s
+  )
+  assert.match(css, /\.mini-warn svg\s*\{[^}]*width:\s*10px;[^}]*height:\s*10px;/s)
 })

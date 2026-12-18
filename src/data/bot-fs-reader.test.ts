@@ -20,16 +20,115 @@ import { deterministicAccentFor, deterministicMascotFor, MASCOT_CODES } from './
 import type { BotFsRecord, BotMeta } from '../types'
 
 test('agentIconFor: motor/prefixo normalizado vira o ícone real do agente', () => {
-  assert.equal(agentIconFor('opencode'), 'assets/agent-icons/opencode.png')
-  assert.equal(agentIconFor('opencode-go'), 'assets/agent-icons/opencode.png')
-  assert.equal(agentIconFor('antigravity'), 'assets/agent-icons/antigravity.png')
-  assert.equal(agentIconFor('antigravity/gemini-pro'), 'assets/agent-icons/antigravity.png')
-  assert.equal(agentIconFor('gemini-2.5-pro'), 'assets/agent-icons/gemini.png')
-  assert.equal(agentIconFor('claude'), 'assets/agent-icons/openclaude.png')
-  assert.equal(agentIconFor('openclaude'), 'assets/agent-icons/openclaude.png')
-  assert.equal(agentIconFor('anthropic/claude-sonnet'), 'assets/agent-icons/openclaude.png')
-  assert.equal(agentIconFor('copilot'), 'assets/agent-icons/copilot.png')
-  assert.equal(agentIconFor('cursor'), 'assets/agent-icons/cursor.png')
+  const cases: Array<[string, string]> = [
+    ['opencode', 'opencode.png'],
+    ['opencode-go', 'opencode.png'],
+    ['opencode/opencode-go/deepseek-v4.1-flash', 'opencode.png'],
+    ['antigravity', 'antigravity.png'],
+    ['antigravity/gemini-pro', 'antigravity.png'],
+    ['gemini-2.5-pro', 'gemini.png'],
+    ['claude', 'openclaude.png'],
+    ['claude/claude-opus-4-6', 'openclaude.png'],
+    ['openclaude', 'openclaude.png'],
+    ['anthropic/claude-sonnet', 'openclaude.png'],
+    ['copilot', 'copilot.png'],
+    ['github-copilot', 'copilot.png'],
+    ['cursor', 'cursor.png'],
+    ['grok', 'grok.png'],
+    ['xai/grok-4', 'grok.png'],
+    ['kimi', 'kimi.png'],
+    ['kimi-k2', 'kimi.png'],
+    ['moonshot/kimi', 'kimi.png'],
+    ['kilo', 'kilo.png'],
+    ['cline', 'cline.png'],
+    ['qwen-code', 'qwen-code.png'],
+    ['qwen3-coder', 'qwen-code.png'],
+    ['qoder', 'qoder.png'],
+    ['qoder-cn', 'qoder-cn.png'],
+    ['rovo', 'rovo.png'],
+    ['droid', 'droid.png'],
+    ['hermes', 'hermes.png'],
+    ['devin', 'devin.png'],
+    ['goose', 'goose.png'],
+    ['crush', 'crush.png'],
+    ['muse', 'muse.png'],
+    ['trae', 'trae.png'],
+    ['zcode', 'zcode.png'],
+    ['dsh', 'dsh.png'],
+    ['dsb', 'dsh.png'],
+    ['jcode', 'jcode.png'],
+    ['codebuddy', 'codebuddy.png'],
+    ['codebuff', 'codebuff.png'],
+    ['command-code', 'command-code.png'],
+    ['continue', 'continue.png'],
+    ['freebuff', 'freebuff.png'],
+    ['autohand', 'autohand.png'],
+    ['reasonix', 'reasonix.png'],
+    ['kiro', 'kiro.png'],
+    ['mimo-code', 'mimo-code.png'],
+    ['minimax-code', 'minimax-code.png'],
+    ['mistral-vibe', 'mistral-vibe.png'],
+    ['prime-agent', 'prime-agent.png'],
+    ['amp', 'amp.png'],
+    ['ante', 'ante.png'],
+    ['aug', 'aug.png'],
+    ['openclaw', 'openclaw.png']
+  ]
+  for (const [agent, file] of cases) {
+    assert.equal(agentIconFor(agent), `assets/agent-icons/${file}`, agent)
+  }
+})
+
+test('agentIconFor: todos os PNGs mapeados existem em assets/agent-icons', async () => {
+  const dir = path.join(import.meta.dirname, '..', '..', 'assets', 'agent-icons')
+  const files = new Set(await fs.readdir(dir))
+  const agents = [
+    'opencode',
+    'antigravity',
+    'gemini',
+    'claude',
+    'copilot',
+    'cursor',
+    'grok',
+    'kimi',
+    'kilo',
+    'cline',
+    'qwen-code',
+    'qoder',
+    'qoder-cn',
+    'rovo',
+    'hermes',
+    'droid',
+    'devin',
+    'goose',
+    'crush',
+    'muse',
+    'trae',
+    'zcode',
+    'dsh',
+    'jcode',
+    'codebuddy',
+    'codebuff',
+    'command-code',
+    'continue',
+    'freebuff',
+    'autohand',
+    'reasonix',
+    'kiro',
+    'mimo-code',
+    'minimax-code',
+    'mistral-vibe',
+    'prime-agent',
+    'amp',
+    'ante',
+    'aug',
+    'openclaw'
+  ]
+  for (const agent of agents) {
+    const src = agentIconFor(agent)
+    assert.ok(src, `ícone de ${agent}`)
+    assert.ok(files.has(src.split('/').pop() as string), `PNG ausente: ${src}`)
+  }
 })
 
 test('agentIconFor: agente desconhecido/vazio/other nunca vira opencode.png', () => {

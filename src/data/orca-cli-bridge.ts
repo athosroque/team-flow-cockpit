@@ -916,12 +916,16 @@ function preferActiveBot(current: BotListEntry, candidate: BotListEntry): boolea
   return current.paused === true && candidate.paused !== true
 }
 
-/** Mantém o registro local quando ele traz modelo/sessão mais rica que o remoto. */
+/** Mantém o registro local quando ele traz modelo/esforço/sessão mais rica que o remoto. */
 function preferLocalAgent(remote: RawAgentInfo, local: RawAgentInfo): boolean {
   const localModel = typeof local.model === 'string' && local.model.trim()
   const remoteModel = typeof remote.model === 'string' && remote.model.trim()
   if (localModel && !remoteModel) return true
   if (!localModel && remoteModel) return false
+  const localEffort = typeof local.effort === 'string' && local.effort.trim()
+  const remoteEffort = typeof remote.effort === 'string' && remote.effort.trim()
+  if (localEffort && !remoteEffort) return true
+  if (!localEffort && remoteEffort) return false
   const localFields = Object.values(local).filter((value) => value != null && value !== '').length
   const remoteFields = Object.values(remote).filter((value) => value != null && value !== '').length
   return localFields > remoteFields
@@ -2296,7 +2300,10 @@ export class OrcaCliBridge {
       if (!chat || typeof chat !== 'object') return chat
       const rawModel = (chat as { model?: unknown }).model
       const model = typeof rawModel === 'string' && rawModel.trim() ? rawModel.trim() : null
-      return { ...(chat as RawBotChat), model }
+      const rawEffort = (chat as { effort?: unknown }).effort
+      const effort =
+        typeof rawEffort === 'string' && rawEffort.trim() ? rawEffort.trim() : null
+      return { ...(chat as RawBotChat), model, effort }
     })
   }
 

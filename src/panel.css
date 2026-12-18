@@ -482,6 +482,15 @@ html, body {
 .pill.stage-pill { background: color-mix(in srgb, var(--tf-review) 14%, transparent); color: var(--tf-review-ink); }
 .pill.model { font-family: var(--tf-mono); font-weight: 700; }
 .pill.bot-model { font-family: var(--tf-mono); font-weight: 700; }
+.pill.sym { padding: 0; width: 28px; height: 28px; border-radius: 50%; background: #e6ebf0; border: 1px solid #5a6570; justify-content: center; flex: 0 0 auto; }
+.pill.sym img { width: 17px; height: 17px; object-fit: contain; display: block; }
+.pill.sym .sym-fallback { display: inline-flex; align-items: center; justify-content: center; color: #3a424a; font-size: 14px; line-height: 1; }
+.pill.eff-ok { border: 1px solid #2f9e44; color: #62d47d; background: #0f2115; letter-spacing: .4px; text-transform: uppercase; }
+.pill.eff-warn { border: 1px solid #e03131; color: #ff7b7b; background: #2a1213; letter-spacing: .4px; text-transform: uppercase; }
+.pill.eff-warn svg { width: 12px; height: 12px; display: inline-block; }
+.mini-ok { border: 1px solid #2f9e44; color: #62d47d; background: #0f2115; border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 700; letter-spacing: .4px; display: inline-flex; align-items: center; white-space: nowrap; flex: 0 0 auto; }
+.mini-warn { border: 1px solid #e03131; color: #ff7b7b; background: #2a1213; border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 700; letter-spacing: .4px; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; flex: 0 0 auto; }
+.mini-warn svg { width: 10px; height: 10px; display: inline-block; }
 
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: 0 0 auto; }
 
@@ -495,6 +504,7 @@ html, body {
 .avatar.sm { width: 24px; height: 24px; font-size: 9px; }
 .avatar.xs { width: 16px; height: 16px; font-size: 7px; }
 .worker-icon { width: 20px; height: 20px; border-radius: 5px; object-fit: contain; flex: 0 0 auto; background: var(--tf-card); }
+.worker-icon-fallback { display: inline-flex; align-items: center; justify-content: center; color: var(--tf-muted); font-size: 12px; line-height: 1; }
 
 /* ---------- Legenda semântica ---------- */
 .legend {
@@ -1006,6 +1016,10 @@ a.pr-pill:hover { filter: brightness(1.08); }
 }
 .thread-subline .thread-model {
   flex: 0 0 auto; min-width: 0; max-width: 62%;
+}
+.thread-model-group {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-width: 0; max-width: 100%;
 }
 .thread-head-tool {
   display: inline-flex; align-items: center;

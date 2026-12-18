@@ -935,6 +935,37 @@ export function compactModelLabel(label?: string | null): string {
   return clean.includes('/') ? clean : ''
 }
 
+const MODEL_SHORT_NAMES: Record<string, string> = {
+  'deepseek-v4.1-flash': 'v4.1 Flash',
+  'deepseek-v4-pro': 'v4 Pro'
+}
+
+/** Nome curto de exibição para model ids conhecidos (com/sem prefixo, case-insensitive); vazio se desconhecido. */
+export function shortModelDisplayName(label?: string | null): string {
+  const clean = (label ?? '').trim()
+  if (!clean) return ''
+  const compact = compactModelLabel(clean) || clean
+  const lastSlash = compact.lastIndexOf('/')
+  const bare = (lastSlash >= 0 ? compact.slice(lastSlash + 1) : compact).trim()
+  if (!bare) return ''
+  return MODEL_SHORT_NAMES[bare.toLowerCase()] ?? ''
+}
+
+export type EffortTone = 'ok' | 'warn'
+
+export interface ClassifiedEffort {
+  text: string
+  tone: EffortTone
+}
+
+/** Classifica o esforço vindo do CLI: HIGH/MAX verde, MEDIUM/LOW alerta, resto oculto. */
+export function classifyEffort(effort?: string | null): ClassifiedEffort | null {
+  const value = (effort ?? '').trim().toLowerCase()
+  if (value === 'high' || value === 'max') return { text: value.toUpperCase(), tone: 'ok' }
+  if (value === 'medium' || value === 'low') return { text: value.toUpperCase(), tone: 'warn' }
+  return null
+}
+
 export interface ModelDisplaySource {
   agent?: AgentEngine | string | null
   modelLabel?: string | null
