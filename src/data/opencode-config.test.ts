@@ -127,7 +127,7 @@ test('readOpencodeGlobalModel usa cache em memória por TTL curto', async () => 
   clearOpencodeConfigCache()
 })
 
-test('integração: model lido do opencode.jsonc resolve sessão Home e snapshot fica sem alerta', async () => {
+test('integração: model global do opencode.jsonc não vira pill de sessão sem model no chat', async () => {
   clearOpencodeConfigCache()
   const paths = opencodeConfigPaths('/home/test-integration')
   const raw = `{
@@ -175,7 +175,7 @@ test('integração: model lido do opencode.jsonc resolve sessão Home e snapshot
   const session = snap.bots
     .find((entry) => entry.name === 'Repo Bot')
     ?.activeWorkers.find((worker) => worker.kind === 'session')
-  assert.equal(session?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
-  assert.equal(session?.modelStatus, 'standard')
+  assert.equal(session?.modelStatus, 'unspecified')
+  assert.equal(session?.modelLabel.includes('deepseek'), false)
   clearOpencodeConfigCache()
 })

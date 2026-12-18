@@ -1199,7 +1199,8 @@ function isHomeSession(worker: WorkerExecution): boolean {
 /** Subtítulo monoespaçado do modelo real, sempre em tom neutro (sem alerta visual de modelo). */
 function workerModelDisplay(worker: WorkerExecution): WorkerModelDisplay {
   const status = worker.modelStatus
-  if (status === 'unspecified') {
+  const compact = status === 'unspecified' ? '' : compactModelLabel(worker.modelLabel)
+  if (!compact) {
     if (worker.agent === 'antigravity') {
       return {
         text: 'antigravity · padrão',
@@ -1224,7 +1225,6 @@ function workerModelDisplay(worker: WorkerExecution): WorkerModelDisplay {
       title: `Modelo: ${fallbackText} · ${modelStatusHint(status)}`
     }
   }
-  const compact = compactModelLabel(worker.modelLabel) || worker.modelLabel || engineLabel(worker.agent)
   const display = isHomeSession(worker) ? compact : shortModelName(compact) || compact
   return {
     text: display,

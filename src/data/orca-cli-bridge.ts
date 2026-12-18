@@ -15,6 +15,7 @@ import { clearRemoteBotAvatarCache } from './remote-bot-avatars'
 import type {
   DegradationSourceInfo,
   MemoryDiagnosticsParsed,
+  RawAgentInfo,
   RawBotChat,
   RawItem,
   RawWorker,
@@ -409,6 +410,7 @@ function cacheGroupOfKey(key: string): BridgeCacheGroup | null {
   if (key.startsWith('workers:')) return 'workers'
   if (key.startsWith('bot-chats:')) return 'bot-chats'
   if (key.startsWith('worker-show:')) return 'worker-show'
+  if (key.startsWith('agent-list:')) return 'workers'
   return null
 }
 
@@ -912,6 +914,17 @@ function preferLocalBot(remote: BotListEntry, local: BotListEntry): boolean {
 /** Um bot candidato deve substituir o já escolhido na deduplicação por nome? */
 function preferActiveBot(current: BotListEntry, candidate: BotListEntry): boolean {
   return current.paused === true && candidate.paused !== true
+}
+
+/** Mantém o registro local quando ele traz modelo/sessão mais rica que o remoto. */
+function preferLocalAgent(remote: RawAgentInfo, local: RawAgentInfo): boolean {
+  const localModel = typeof local.model === 'string' && local.model.trim()
+  const remoteModel = typeof remote.model === 'string' && remote.model.trim()
+  if (localModel && !remoteModel) return true
+  if (!localModel && remoteModel) return false
+  const localFields = Object.values(local).filter((value) => value != null && value !== '').length
+  const remoteFields = Object.values(remote).filter((value) => value != null && value !== '').length
+  return localFields > remoteFields
 }
 
 /**
@@ -2258,8 +2271,9 @@ export class OrcaCliBridge {
   }
 
   /**
-   * Chats de um bot (`orca bot chats --bot '<nome>'`), nos escopos ativos. TTL curto e
+   * Chats de um bot (`orca bot chats --all --bot '<nome>'`), nos escopos ativos. TTL curto e
    * coalescing evitam uma chamada por bot a cada render; `force` fura o cache no refresh manual.
+   * `--all` inclui chats fechados (com `model` salvo) para o card/linhas não herdarem um default.
    */
   async botChats(
     botName: string,
@@ -2271,13 +2285,46 @@ export class OrcaCliBridge {
     if (!target) return []
     const result = await this.staleCached<{ chats?: unknown }>(
       this.botCacheKey('bot-chats', target, botName),
-      this.argsFor(['bot', 'chats', '--bot', botName], target.scope, target.environment),
+      this.argsFor(['bot', 'chats', '--all', '--bot', botName], target.scope, target.environment),
       TTL.botChats,
       force
     )
-    return arrayOrEmpty<RawBotChat>(
+    const chats = arrayOrEmpty<RawBotChat>(
       result && typeof result === 'object' ? (result as { chats?: unknown }).chats : undefined
     )
+    return chats.map((chat) => {
+      if (!chat || typeof chat !== 'object') return chat
+      const rawModel = (chat as { model?: unknown }).model
+      const model = typeof rawModel === 'string' && rawModel.trim() ? rawModel.trim() : null
+      return { ...(chat as RawBotChat), model }
+    })
+  }
+
+  /**
+   * Agentes/chats vivos (`orca agent list --json`): modelo vivo/salvo por `orcaSessionId`.
+   * Uma consulta global por escopo evita um spawn por sessão; `model` ausente/null é tolerado.
+   */
+  async agentList(force = false): Promise<RawAgentInfo[]> {
+    const agents = await this.scoped<RawAgentInfo>(
+      'agent-list',
+      ['agent', 'list'],
+      TTL.workers,
+      force,
+      (value) =>
+        arrayOrEmpty<RawAgentInfo>(
+          value && typeof value === 'object'
+            ? (value as { agents?: unknown }).agents
+            : undefined
+        ),
+      (agent) =>
+        agent && typeof agent.orcaSessionId === 'string' && agent.orcaSessionId.trim()
+          ? agent.orcaSessionId.trim()
+          : null,
+      undefined,
+      undefined,
+      preferLocalAgent
+    )
+    return agents.filter((agent) => Boolean(agent) && typeof agent === 'object')
   }
 
   /** Warning da última consulta `worker-list` apenas quando o teto de paginação foi atingido. */

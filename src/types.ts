@@ -701,6 +701,26 @@ export interface RawBotChat {
   lastSaid?: string | null
   /** SessionId do Orca do chat (`orca_session_id:<uuid>` ou UUID), quando o host envia. */
   orcaSessionId?: string | null
+  /** Modelo vivo/salvo do chat (`orca bot chats --json`); null/ausente quando desconhecido. */
+  model?: string | null
+}
+
+/** Um agente/chat listado por `orca agent list --json`. */
+export interface RawAgentInfo {
+  orcaSessionId?: string | null
+  kind?: string | null
+  agent?: string | null
+  state?: string | null
+  worktreeId?: string | null
+  workspace?: string | null
+  repo?: string | null
+  hostId?: string | null
+  paneKey?: string | null
+  title?: string | null
+  lastAssistantMessage?: string | null
+  /** Modelo vivo/salvo da sessão (`orca agent list --json`); null/ausente quando desconhecido. */
+  model?: string | null
+  updatedAt?: number | null
 }
 
 export interface WorkerShowInfo {
@@ -740,11 +760,16 @@ export interface BuildInput {
   workers: RawWorker[]
   worktrees: RawWorktree[]
   workerShows: Record<string, WorkerShowInfo>
-  /** Chats por nome do bot; só é consultado para bots com sessão viva. */
+  /** Chats por bot (id/escopo:nome): título/prompt da sessão viva e `model` do card. */
   botChats?: Record<string, RawBotChat[]>
+  /** Agentes/chats de `orca agent list --json` (modelo vivo/salvo por sessão). */
+  orcaAgents?: RawAgentInfo[]
   /** Mapa `sessionId -> bot` do snapshot anterior, reaproveitado para não multiplicar spawns. */
   previousSessionBots?: Record<string, BotSessionRef>
-  /** `"model"` global lido de `~/.config/opencode/opencode.jsonc` (backend), se houver. */
+  /**
+   * Legado: `"model"` global lido de `~/.config/opencode/opencode.jsonc`, se houver.
+   * Não é mais usado na pill do card nem nas linhas de subagente (modelo vem do CLI).
+   */
   opencodeGlobalModel?: string | null
   /** Overlay local opcional (papéis, cores, estágios, avatares, rótulos). */
   localOverlay?: LocalOverlay
