@@ -379,12 +379,19 @@ test('shortModelDisplayName mapeia modelo conhecido com/sem prefixo e devolve va
   assert.equal(shortModelDisplayName(null), '')
 })
 
-test('classifyEffort classifica HIGH/MAX verde, MEDIUM/LOW alerta e resto oculto', () => {
-  assert.deepEqual(classifyEffort('high'), { text: 'HIGH', tone: 'ok' })
-  assert.deepEqual(classifyEffort(' MAX '), { text: 'MAX', tone: 'ok' })
-  assert.deepEqual(classifyEffort('Medium'), { text: 'MEDIUM', tone: 'warn' })
+test('classifyEffort classifica LOW alerta e HIGH/MAX/MEDIUM/XHIGH/DEFAULT neutro, resto oculto', () => {
   assert.deepEqual(classifyEffort('low'), { text: 'LOW', tone: 'warn' })
-  for (const value of [undefined, null, '', '   ', 'default', 'xhigh', 'other', 'none']) {
+  const neutral: Array<[string, string]> = [
+    ['high', 'HIGH'],
+    [' MAX ', 'MAX'],
+    ['Medium', 'MEDIUM'],
+    ['xhigh', 'XHIGH'],
+    ['default', 'DEFAULT']
+  ]
+  for (const [value, text] of neutral) {
+    assert.deepEqual(classifyEffort(value), { text, tone: 'neutral' })
+  }
+  for (const value of [undefined, null, '', '   ', 'other', 'none', 'ultra']) {
     assert.equal(classifyEffort(value), null, `effort ${String(value)} deve ficar oculto`)
   }
 })

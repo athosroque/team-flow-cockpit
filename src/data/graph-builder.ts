@@ -189,6 +189,7 @@ function cleanModelValue(value: unknown): string | null {
 interface LiveSessionModel {
   model?: string
   effort?: string
+  effortSource?: string
   agent?: string
 }
 
@@ -205,6 +206,13 @@ function storeSessionModelEntry(
   const merged: LiveSessionModel = { ...existing }
   if (!merged.model && info.model) merged.model = info.model
   if (!merged.effort && info.effort) merged.effort = info.effort
+  if (
+    !merged.effortSource &&
+    info.effortSource &&
+    (!info.effort || info.effort === merged.effort)
+  ) {
+    merged.effortSource = info.effortSource
+  }
   if (!merged.agent && info.agent) merged.agent = info.agent
   map.set(key, merged)
 }
@@ -217,10 +225,12 @@ function buildSessionModelMap(input: BuildInput): Map<string, LiveSessionModel> 
     const model = cleanModelValue(agent.model)
     const effort = cleanModelValue(agent.effort)
     if (!model && !effort) continue
+    const effortSource = cleanModelValue(agent.effortSource)
     const agentName = cleanModelValue(agent.agent)
     const info: LiveSessionModel = {
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
+      ...(effortSource ? { effortSource } : {}),
       ...(agentName ? { agent: agentName } : {})
     }
     for (const id of sessionIdsFromFields(agent as unknown as Record<string, unknown>)) {
@@ -233,9 +243,11 @@ function buildSessionModelMap(input: BuildInput): Map<string, LiveSessionModel> 
       const model = cleanModelValue(chat.model)
       const effort = cleanModelValue(chat.effort)
       if (!model && !effort) continue
+      const effortSource = cleanModelValue(chat.effortSource)
       const info: LiveSessionModel = {
         ...(model ? { model } : {}),
-        ...(effort ? { effort } : {})
+        ...(effort ? { effort } : {}),
+        ...(effortSource ? { effortSource } : {})
       }
       for (const id of sessionIdsFromChat(chat)) {
         storeSessionModelEntry(map, id.toLowerCase(), info)
@@ -259,19 +271,29 @@ function sessionModelSourceFromMap(
   return null
 }
 
-function sessionEffortFromMap(
+interface LiveSessionEffort {
+  effort: string | null
+  effortSource: string | null
+}
+
+function sessionEffortInfoFromMap(
   map: ReadonlyMap<string, LiveSessionModel>,
   sessionIds: readonly string[]
-): string | null {
+): LiveSessionEffort {
   for (const id of sessionIds) {
-    const effort = map.get(id.toLowerCase())?.effort
-    if (effort) return effort
+    const entry = map.get(id.toLowerCase())
+    if (!entry?.effort) continue
+    return { effort: entry.effort, effortSource: entry.effortSource ?? null }
   }
-  return null
+  return { effort: null, effortSource: null }
 }
 
 function effortFromChat(chat: RawBotChat | undefined): string | null {
   return cleanModelValue(chat?.effort)
+}
+
+function effortSourceFromChat(chat: RawBotChat | undefined): string | null {
+  return cleanModelValue(chat?.effortSource)
 }
 
 function modelSourceFromChat(
@@ -1366,20 +1388,22 @@ function sessionAgentSource(
   return candidates.find((value) => value.includes('/')) ?? candidates[0] ?? null
 }
 
-function sessionEffortSource(
+function sessionEffortInfo(
   agentModels: ReadonlyMap<string, LiveSessionModel>,
   workingAgent: RawWorktreeAgent | undefined,
   chat: RawBotChat | undefined
-): string | null {
+): LiveSessionEffort {
   const chatEffort = effortFromChat(chat)
-  if (chatEffort) return chatEffort
+  if (chatEffort) {
+    return { effort: chatEffort, effortSource: effortSourceFromChat(chat) }
+  }
   const sessionIds = [
     ...(workingAgent
       ? sessionIdsFromFields(workingAgent as unknown as Record<string, unknown>)
       : []),
     ...(chat ? sessionIdsFromChat(chat) : [])
   ]
-  return sessionEffortFromMap(agentModels, sessionIds)
+  return sessionEffortInfoFromMap(agentModels, sessionIds)
 }
 
 /** Sessão viva (chat aberto sem Item/dispatch) que deve aparecer como execução no card. */
@@ -1422,7 +1446,7 @@ function buildLiveSessions(
       bot.agent,
       agentModels
     )
-    const effortSource = sessionEffortSource(agentModels, workingAgent, chat)
+    const effortInfo = sessionEffortInfo(agentModels, workingAgent, chat)
     const agent = agentEngine(modelSource ?? undefined)
     const botFallbackLabel =
       bot.hostKind === 'ssh' ? 'SSH' : bot.hostKind === 'local' ? 'Local' : undefined
@@ -1455,7 +1479,10 @@ function buildLiveSessions(
       agentIconSrc: agentIconFor(modelSource ?? bot.agent),
       modelLabel: modelLabelFor(modelSource ?? bot.agent),
       modelStatus: modelStatusFor(modelSource ?? undefined),
-      ...(effortSource ? { effort: effortSource } : {}),
+      ...(effortInfo.effort ? { effort: effortInfo.effort } : {}),
+      ...(effortInfo.effort && effortInfo.effortSource
+        ? { effortSource: effortInfo.effortSource }
+        : {}),
       host: hostDisplay.host,
       ...(resolvedHostId ? { hostId: resolvedHostId } : {}),
       hostKind: hostDisplay.hostKind,
@@ -1767,7 +1794,7 @@ function buildWorkerExecutions(
       ? sessionIdsFromFields(worktreeAgent as unknown as Record<string, unknown>)
       : []
     const liveModelSource = sessionModelSourceFromMap(agentModels, workerSessionIds, engineHint)
-    const liveEffort = sessionEffortFromMap(agentModels, workerSessionIds)
+    const liveEffort = sessionEffortInfoFromMap(agentModels, workerSessionIds)
     const agentSource = pickWorkerAgentSource(
       liveModelSource,
       raw.agent,
@@ -1824,7 +1851,10 @@ function buildWorkerExecutions(
       agentIconSrc: agentSource ? agentIconFor(agentSource) : '',
       modelLabel: agentSource ? modelLabelFor(agentSource) : 'Worker',
       modelStatus: modelStatusFor(agentSource ?? undefined),
-      ...(liveEffort ? { effort: liveEffort } : {}),
+      ...(liveEffort.effort ? { effort: liveEffort.effort } : {}),
+      ...(liveEffort.effort && liveEffort.effortSource
+        ? { effortSource: liveEffort.effortSource }
+        : {}),
       host: hostDisplay.host,
       ...(hostId ? { hostId } : {}),
       hostKind: hostDisplay.hostKind,
@@ -1902,6 +1932,7 @@ function composeBotNode(
   const cardChat = modelChatForBot(botChats)
   const chatSource = modelSourceFromChat(cardChat, record.agent)
   const chatEffort = effortFromChat(cardChat)
+  const chatEffortSource = effortSourceFromChat(cardChat)
   // O modelo/esforço exibidos no card vêm do chat real (CLI); `launch.model`/`launchEffort`/global ficam como
   // metadado histórico e nunca viram pill quando o chat não informa modelo/esforço.
   const agentModelSource = (record.agent ?? '').trim().includes('/')
@@ -1921,6 +1952,7 @@ function composeBotNode(
     ...(launchModel ? { launchModel } : {}),
     ...(launchEffort ? { launchEffort } : {}),
     ...(chatEffort ? { effort: chatEffort } : {}),
+    ...(chatEffort && chatEffortSource ? { effortSource: chatEffortSource } : {}),
     modelLabel,
     modelStatus,
     avatar: record.avatar,
@@ -3028,7 +3060,11 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
     if (session) {
       bot.modelLabel = session.modelLabel
       bot.modelStatus = session.modelStatus
-      if (session.effort) bot.effort = session.effort
+      if (session.effort) {
+        bot.effort = session.effort
+        if (session.effortSource) bot.effortSource = session.effortSource
+        else delete bot.effortSource
+      }
     }
     bot.activeChatsCount = Math.max(bot.activeChatsCount, sessionsByParent.get(bot.id)?.length ?? 0)
     bot.liveState = liveStateFor(

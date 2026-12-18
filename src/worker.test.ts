@@ -361,7 +361,8 @@ test('gather: card usa model do chat Home e linha de subagente usa model vivo do
         home: true,
         lastActivityAt: Date.now() - 1_000,
         model: 'opencode-go/glm-5.3',
-        effort: 'HIGH'
+        effort: 'HIGH',
+        effortSource: 'default'
       }
     ],
     agentList: async () => [
@@ -369,7 +370,8 @@ test('gather: card usa model do chat Home e linha de subagente usa model vivo do
         orcaSessionId: sessionId,
         agent: 'opencode',
         model: 'opencode-go/deepseek-v4.1-flash',
-        effort: 'MAX'
+        effort: 'MAX',
+        effortSource: 'default'
       }
     ],
     botItems: async () => [
@@ -398,10 +400,12 @@ test('gather: card usa model do chat Home e linha de subagente usa model vivo do
   assert.equal(bot?.modelLabel, 'OpenCode Go · glm-5.3')
   assert.equal(bot?.modelStatus, 'standard')
   assert.equal(bot?.effort, 'HIGH')
+  assert.equal(bot?.effortSource, 'default')
   const worker = bot?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_live')
   assert.equal(worker?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
   assert.equal(worker?.modelStatus, 'standard')
   assert.equal(worker?.effort, 'MAX')
+  assert.equal(worker?.effortSource, 'default')
 })
 
 test('readSettings lê cliPath, language, localOverlayPath e targetEnvironment padrão local', async () => {

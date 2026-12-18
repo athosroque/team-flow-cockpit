@@ -121,6 +121,8 @@ export interface WorkerExecution {
   modelStatus?: ModelStatus
   /** Esforço vivo/salvo da sessão (`orca agent list`/`bot chats`); nunca vem de config/bot.json. */
   effort?: string | null
+  /** Origem do esforço (`default` = padrão do modelo); nulo/ausente em builds antigos. */
+  effortSource?: string | null
   /** Rótulo genérico do host: `Local` ou `SSH`. */
   host: string
   /** Id do host na Host API (`local`, `runtime:<envId>`, ...), usado em `workspace.open({ hostId })`. */
@@ -204,6 +206,8 @@ export interface BotNode {
   launchEffort?: string
   /** Esforço vivo/salvo do chat (`orca bot chats`/`orca agent list`); nunca vem de config/bot.json. */
   effort?: string | null
+  /** Origem do esforço (`default` = padrão do modelo); nulo/ausente em builds antigos. */
+  effortSource?: string | null
   modelLabel: string
   /** Classificação visual do modelo real (`provider/model`) para destaque no painel. */
   modelStatus?: ModelStatus
@@ -709,6 +713,8 @@ export interface RawBotChat {
   model?: string | null
   /** Esforço vivo/salvo do chat (`orca bot chats --json`); null/ausente quando desconhecido. */
   effort?: string | null
+  /** Origem do esforço (`default` = padrão do modelo); null/ausente quando desconhecido. */
+  effortSource?: string | null
 }
 
 /** Um agente/chat listado por `orca agent list --json`. */
@@ -728,6 +734,8 @@ export interface RawAgentInfo {
   model?: string | null
   /** Esforço vivo/salvo da sessão (`orca agent list --json`); null/ausente quando desconhecido. */
   effort?: string | null
+  /** Origem do esforço (`default` = padrão do modelo); null/ausente quando desconhecido. */
+  effortSource?: string | null
   updatedAt?: number | null
 }
 

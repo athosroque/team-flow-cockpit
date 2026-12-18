@@ -951,18 +951,26 @@ export function shortModelDisplayName(label?: string | null): string {
   return MODEL_SHORT_NAMES[bare.toLowerCase()] ?? ''
 }
 
-export type EffortTone = 'ok' | 'warn'
+export type EffortTone = 'neutral' | 'warn'
 
 export interface ClassifiedEffort {
   text: string
   tone: EffortTone
 }
 
-/** Classifica o esforço vindo do CLI: HIGH/MAX verde, MEDIUM/LOW alerta, resto oculto. */
+/** Classifica o esforço vindo do CLI: LOW alerta; HIGH/MAX/MEDIUM/XHIGH/DEFAULT neutro; resto oculto. */
 export function classifyEffort(effort?: string | null): ClassifiedEffort | null {
   const value = (effort ?? '').trim().toLowerCase()
-  if (value === 'high' || value === 'max') return { text: value.toUpperCase(), tone: 'ok' }
-  if (value === 'medium' || value === 'low') return { text: value.toUpperCase(), tone: 'warn' }
+  if (value === 'low') return { text: 'LOW', tone: 'warn' }
+  if (
+    value === 'high' ||
+    value === 'max' ||
+    value === 'medium' ||
+    value === 'xhigh' ||
+    value === 'default'
+  ) {
+    return { text: value.toUpperCase(), tone: 'neutral' }
+  }
   return null
 }
 
