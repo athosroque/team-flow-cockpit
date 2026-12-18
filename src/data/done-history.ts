@@ -963,6 +963,7 @@ export function doneHistoryItemToDrawerItem(
       : {}),
     ...(linkedWorkspaceHostId ? { linkedWorkspaceHostId } : {}),
     ...(lastWorkerState ? { lastWorkerState } : {}),
-    ...(timelineNodes.length > 0 ? { timelineNodes } : {})
+    ...(timelineNodes.length > 0 ? { timelineNodes } : {}),
+    ...(doneItem.usage ? { usage: doneItem.usage } : {})
   }
 }

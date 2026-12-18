@@ -1,0 +1,800 @@
+// Leitura somente leitura das fontes locais de tempo e tokens do Orca/OpenCode.
+// Nunca usa `orca-opencode-usage.json` nem percentuais de cota; cada recorte de tokens
+// é feito por janela (`message.time_created`) para não atribuir a sessão inteira a um worker.
+import { existsSync } from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import type {
+  DispatchTimingStatus,
+  ItemPrincipalUsage,
+  LocalDispatchUsageRecord,
+  LocalItemUsageRecord,
+  LocalUsageSnapshot,
+  TokenUsageSummary
+} from '../types'
+import { hasTokenUsage } from './usage-format'
+
+const MIN_VALID_MS = Date.UTC(2020, 0, 1)
+
+interface SqliteStatement {
+  all(...params: unknown[]): unknown[]
+  get(...params: unknown[]): unknown
+}
+
+interface SqliteDatabase {
+  prepare(sql: string): SqliteStatement
+  close(): void
+}
+
+interface SqliteModule {
+  DatabaseSync: new (
+    file: string,
+    options?: { readOnly?: boolean; timeout?: number }
+  ) => SqliteDatabase
+}
+
+export interface LocalUsageDbPaths {
+  orchestrationDb: string
+  botItemsDb: string
+  opencodeDb: string
+  agentSessionDomainDb: string
+}
+
+export interface LocalUsageReadOptions {
+  now?: number
+  homedir?: string
+  platform?: NodeJS.Platform
+  env?: NodeJS.ProcessEnv
+  paths?: Partial<LocalUsageDbPaths>
+  orcaDataDir?: string
+  opencodeDbPath?: string
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed ? trimmed : undefined
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'bigint') {
+    const asNumber = Number(value)
+    return Number.isFinite(asNumber) ? asNumber : undefined
+  }
+  return undefined
+}
+
+/** Converte timestamps UTC heterogêneos (`YYYY-MM-DD HH:MM:SS` sem TZ e ISO `Z`) em ms UTC. */
+export function parseUtcTimestampMs(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value >= MIN_VALID_MS ? value : undefined
+  }
+  if (typeof value !== 'string') return undefined
+  const raw = value.trim()
+  if (!raw) return undefined
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(raw)) {
+    const ms = Date.parse(`${raw.replace(' ', 'T')}Z`)
+    return Number.isFinite(ms) && ms >= MIN_VALID_MS ? ms : undefined
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(raw)) {
+    const ms = Date.parse(`${raw}Z`)
+    return Number.isFinite(ms) && ms >= MIN_VALID_MS ? ms : undefined
+  }
+  const ms = Date.parse(raw)
+  return Number.isFinite(ms) && ms >= MIN_VALID_MS ? ms : undefined
+}
+
+function uniqueExistingDir(candidates: readonly string[]): string {
+  for (const candidate of candidates) {
+    if (!candidate) continue
+    try {
+      if (existsSync(path.join(candidate, 'orchestration.db'))) return candidate
+    } catch {
+      // diretório inacessível: segue para o próximo candidato
+    }
+  }
+  return candidates.find(Boolean) ?? ''
+}
+
+function uniqueExistingFile(candidates: readonly string[]): string {
+  for (const candidate of candidates) {
+    if (!candidate) continue
+    try {
+      if (existsSync(candidate)) return candidate
+    } catch {
+      // arquivo inacessível: segue para o próximo candidato
+    }
+  }
+  return candidates.find(Boolean) ?? ''
+}
+
+function orcaDataDirCandidates(
+  homedir: string,
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv
+): string[] {
+  const candidates: string[] = []
+  if (platform === 'win32') {
+    const appData = env.APPDATA?.trim() || path.join(homedir, 'AppData', 'Roaming')
+    candidates.push(path.join(appData, 'orca'), path.join(appData, 'Orca'))
+  } else if (platform === 'darwin') {
+    candidates.push(
+      path.join(homedir, 'Library', 'Application Support', 'orca'),
+      path.join(homedir, 'Library', 'Application Support', 'Orca')
+    )
+  }
+  const xdgConfig = env.XDG_CONFIG_HOME?.trim() || path.join(homedir, '.config')
+  const xdgData = env.XDG_DATA_HOME?.trim() || path.join(homedir, '.local', 'share')
+  candidates.push(
+    path.join(xdgConfig, 'orca'),
+    path.join(xdgConfig, 'Orca'),
+    path.join(xdgData, 'orca'),
+    path.join(homedir, '.orca')
+  )
+  return [...new Set(candidates)]
+}
+
+function opencodeDbCandidates(
+  homedir: string,
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv
+): string[] {
+  const candidates: string[] = []
+  const xdgData = env.XDG_DATA_HOME?.trim() || path.join(homedir, '.local', 'share')
+  const appData = env.APPDATA?.trim() || path.join(homedir, 'AppData', 'Roaming')
+  candidates.push(
+    path.join(xdgData, 'opencode', 'opencode.db'),
+    path.join(homedir, '.local', 'share', 'opencode', 'opencode.db'),
+    path.join(appData, 'opencode', 'opencode.db')
+  )
+  if (platform === 'darwin') {
+    candidates.push(
+      path.join(homedir, 'Library', 'Application Support', 'opencode', 'opencode.db')
+    )
+  }
+  candidates.push(path.join(homedir, '.opencode', 'opencode.db'))
+  return [...new Set(candidates)]
+}
+
+/** Resolve caminhos padrão cross-OS (sem caminho pessoal fixo); permite overrides para testes. */
+export function resolveLocalUsagePaths(options: LocalUsageReadOptions = {}): LocalUsageDbPaths {
+  const homedir = options.homedir?.trim() || os.homedir()
+  const platform = options.platform ?? process.platform
+  const env = options.env ?? process.env
+  const orcaDir =
+    options.orcaDataDir?.trim() ||
+    uniqueExistingDir(orcaDataDirCandidates(homedir, platform, env))
+  const opencodeDb =
+    options.opencodeDbPath?.trim() ||
+    uniqueExistingFile(opencodeDbCandidates(homedir, platform, env))
+  return {
+    orchestrationDb: path.join(orcaDir, 'orchestration.db'),
+    botItemsDb: path.join(orcaDir, 'bot-items.sqlite'),
+    agentSessionDomainDb: path.join(orcaDir, 'agent-session-domain.db'),
+    opencodeDb,
+    ...options.paths
+  }
+}
+
+export function emptyLocalUsageSnapshot(): LocalUsageSnapshot {
+  return { chatTokens: {}, dispatches: {}, itemsByUid: {}, itemsByKey: {} }
+}
+
+async function loadSqliteModule(): Promise<SqliteModule | null> {
+  try {
+    // Especificador dinâmico evita exigir typings de `node:sqlite` em builds antigos.
+    const specifier = ['node', 'sqlite'].join(':')
+    const mod = (await import(specifier)) as Partial<SqliteModule> | null
+    return mod && typeof mod.DatabaseSync === 'function' ? (mod as SqliteModule) : null
+  } catch {
+    return null
+  }
+}
+
+function openReadOnly(sqlite: SqliteModule | null, file: string | undefined): SqliteDatabase | null {
+  if (!sqlite || !file) return null
+  try {
+    if (!existsSync(file)) return null
+    return new sqlite.DatabaseSync(file, { readOnly: true, timeout: 1000 })
+  } catch {
+    return null
+  }
+}
+
+function closeQuietly(db: SqliteDatabase | null): void {
+  if (!db) return
+  try {
+    db.close()
+  } catch {
+    // banco já fechado/indisponível: nada a fazer
+  }
+}
+
+function queryRows<T>(db: SqliteDatabase | null, sql: string, params: unknown[] = []): T[] {
+  if (!db) return []
+  try {
+    return db.prepare(sql).all(...params) as T[]
+  } catch {
+    return []
+  }
+}
+
+interface ItemDbRow {
+  uid?: unknown
+  number?: unknown
+  owner_bot_id?: unknown
+  chat_id?: unknown
+  status?: unknown
+  created_at?: unknown
+  closed_at?: unknown
+}
+
+interface ContextDbRow {
+  id?: unknown
+  task_id?: unknown
+  assignee_orca_session_id?: unknown
+  creator_orca_session_id?: unknown
+  dispatched_at?: unknown
+  completed_at?: unknown
+  status?: unknown
+  origin_ref?: unknown
+}
+
+interface WorkerDispatchDbRow {
+  dispatch_id?: unknown
+  state?: unknown
+}
+
+interface DomainDbRow {
+  session_id?: unknown
+  record_json?: unknown
+}
+
+interface SessionTotalsDbRow {
+  tokens_input?: unknown
+  tokens_output?: unknown
+  tokens_reasoning?: unknown
+  tokens_cache_read?: unknown
+  tokens_cache_write?: unknown
+  cost?: unknown
+}
+
+interface WindowTotalsDbRow {
+  message_count?: unknown
+  input?: unknown
+  output?: unknown
+  reasoning?: unknown
+  cache_read?: unknown
+  cache_write?: unknown
+  cost?: unknown
+}
+
+interface ParsedItemRow {
+  uid: string
+  number: number
+  ownerBotId: string
+  chatId?: string
+  status: string
+  createdAtMs?: number
+  closedAtMs?: number
+}
+
+function readItems(db: SqliteDatabase | null): ParsedItemRow[] {
+  const rows = queryRows<ItemDbRow>(
+    db,
+    'SELECT uid, number, owner_bot_id, chat_id, status, created_at, closed_at FROM items'
+  )
+  const items: ParsedItemRow[] = []
+  for (const row of rows) {
+    const uid = nonEmptyString(row.uid)
+    const number = finiteNumber(row.number)
+    const ownerBotId = nonEmptyString(row.owner_bot_id)
+    if (!uid || number === undefined || !ownerBotId) continue
+    const createdAtRaw = finiteNumber(row.created_at)
+    const closedAtRaw = finiteNumber(row.closed_at)
+    const createdAtMs =
+      createdAtRaw !== undefined && createdAtRaw >= MIN_VALID_MS ? createdAtRaw : undefined
+    const closedAtMs =
+      closedAtRaw !== undefined && closedAtRaw >= MIN_VALID_MS ? closedAtRaw : undefined
+    items.push({
+      uid,
+      number,
+      ownerBotId,
+      ...(nonEmptyString(row.chat_id) ? { chatId: nonEmptyString(row.chat_id) } : {}),
+      status: (nonEmptyString(row.status) ?? '').toLowerCase(),
+      ...(createdAtMs !== undefined ? { createdAtMs } : {}),
+      ...(closedAtMs !== undefined ? { closedAtMs } : {})
+    })
+  }
+  return items
+}
+
+function readContexts(db: SqliteDatabase | null): ContextDbRow[] {
+  return queryRows<ContextDbRow>(
+    db,
+    'SELECT id, task_id, assignee_orca_session_id, creator_orca_session_id, dispatched_at, completed_at, status, origin_ref FROM dispatch_contexts'
+  )
+}
+
+function readWorkerStates(db: SqliteDatabase | null): Map<string, string> {
+  const rows = queryRows<WorkerDispatchDbRow>(db, 'SELECT dispatch_id, state FROM worker_dispatches')
+  const states = new Map<string, string>()
+  for (const row of rows) {
+    const dispatchId = nonEmptyString(row.dispatch_id)
+    const state = nonEmptyString(row.state)
+    if (dispatchId && state) states.set(dispatchId, state)
+  }
+  return states
+}
+
+function extractNativeIds(recordJson: unknown): string[] {
+  let parsed: unknown = recordJson
+  if (typeof recordJson === 'string') {
+    try {
+      parsed = JSON.parse(recordJson)
+    } catch {
+      return []
+    }
+  }
+  if (!isRecord(parsed)) return []
+  const chain = parsed.providerHandleChain
+  if (!Array.isArray(chain)) return []
+  const ids: string[] = []
+  const seen = new Set<string>()
+  for (const entry of chain) {
+    if (!isRecord(entry)) continue
+    const handle = entry.handle
+    if (!isRecord(handle)) continue
+    const nativeId = nonEmptyString(handle.nativeId)
+    if (!nativeId || seen.has(nativeId)) continue
+    seen.add(nativeId)
+    ids.push(nativeId)
+  }
+  return ids
+}
+
+function readNativeMap(db: SqliteDatabase | null): Map<string, string[]> {
+  const rows = queryRows<DomainDbRow>(
+    db,
+    'SELECT session_id, record_json FROM agent_session_records'
+  )
+  const map = new Map<string, string[]>()
+  for (const row of rows) {
+    const sessionId = nonEmptyString(row.session_id)?.toLowerCase()
+    if (!sessionId) continue
+    const natives = extractNativeIds(row.record_json)
+    if (natives.length > 0) map.set(sessionId, natives)
+  }
+  return map
+}
+
+function emptyTokens(): TokenUsageSummary {
+  return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 }
+}
+
+function sanitizeCount(value: unknown): number {
+  const n = finiteNumber(value)
+  return n !== undefined && n > 0 ? n : 0
+}
+
+function addTokenTotals(
+  target: TokenUsageSummary,
+  source: TokenUsageSummary
+): TokenUsageSummary {
+  target.input += source.input
+  target.output += source.output
+  target.cacheRead += source.cacheRead
+  target.cacheWrite += source.cacheWrite
+  target.reasoning += source.reasoning
+  if (typeof source.cost === 'number' && Number.isFinite(source.cost) && source.cost > 0) {
+    target.cost = (target.cost ?? 0) + source.cost
+  }
+  return target
+}
+
+function finalizeTokens(totals: TokenUsageSummary): TokenUsageSummary | undefined {
+  if (!hasTokenUsage(totals)) return undefined
+  const result: TokenUsageSummary = {
+    input: Math.round(totals.input),
+    output: Math.round(totals.output),
+    cacheRead: Math.round(totals.cacheRead),
+    cacheWrite: Math.round(totals.cacheWrite),
+    reasoning: Math.round(totals.reasoning)
+  }
+  if (typeof totals.cost === 'number' && Number.isFinite(totals.cost) && totals.cost > 0) {
+    result.cost = totals.cost
+  }
+  return result
+}
+
+function sessionTokensFromRow(row: SessionTotalsDbRow | undefined): TokenUsageSummary | undefined {
+  if (!row) return undefined
+  const totals = emptyTokens()
+  totals.input = sanitizeCount(row.tokens_input)
+  totals.output = sanitizeCount(row.tokens_output)
+  totals.reasoning = sanitizeCount(row.tokens_reasoning)
+  totals.cacheRead = sanitizeCount(row.tokens_cache_read)
+  totals.cacheWrite = sanitizeCount(row.tokens_cache_write)
+  const cost = finiteNumber(row.cost)
+  if (cost !== undefined && cost > 0) totals.cost = cost
+  return finalizeTokens(totals)
+}
+
+function queryWindowTokens(
+  db: SqliteDatabase | null,
+  nativeIds: readonly string[],
+  fromMs: number,
+  toMs: number
+): TokenUsageSummary | undefined {
+  if (!db || nativeIds.length === 0) return undefined
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs < fromMs) return undefined
+  const totals = emptyTokens()
+  let messages = 0
+  try {
+    const statement = db.prepare(
+      `SELECT
+         COUNT(*) AS message_count,
+         COALESCE(SUM(CAST(json_extract(data, '$.tokens.input') AS INTEGER)), 0) AS input,
+         COALESCE(SUM(CAST(json_extract(data, '$.tokens.output') AS INTEGER)), 0) AS output,
+         COALESCE(SUM(CAST(json_extract(data, '$.tokens.reasoning') AS INTEGER)), 0) AS reasoning,
+         COALESCE(SUM(CAST(json_extract(data, '$.tokens.cache.read') AS INTEGER)), 0) AS cache_read,
+         COALESCE(SUM(CAST(json_extract(data, '$.tokens.cache.write') AS INTEGER)), 0) AS cache_write,
+         COALESCE(SUM(CAST(json_extract(data, '$.cost') AS REAL)), 0) AS cost
+       FROM message
+       WHERE session_id = ? AND time_created >= ? AND time_created <= ? AND json_valid(data)`
+    )
+    for (const nativeId of nativeIds) {
+      const row = statement.get(nativeId, fromMs, toMs) as WindowTotalsDbRow | undefined
+      if (!row) continue
+      const count = sanitizeCount(row.message_count)
+      if (count <= 0) continue
+      messages += count
+      totals.input += sanitizeCount(row.input)
+      totals.output += sanitizeCount(row.output)
+      totals.reasoning += sanitizeCount(row.reasoning)
+      totals.cacheRead += sanitizeCount(row.cache_read)
+      totals.cacheWrite += sanitizeCount(row.cache_write)
+      const cost = finiteNumber(row.cost)
+      if (cost !== undefined && cost > 0) totals.cost = (totals.cost ?? 0) + cost
+    }
+  } catch {
+    return undefined
+  }
+  if (messages <= 0) return undefined
+  return finalizeTokens(totals)
+}
+
+function lookupNatives(map: Map<string, string[]>, sessionId: unknown): string[] {
+  const key = nonEmptyString(sessionId)?.toLowerCase()
+  if (!key) return []
+  return map.get(key) ?? []
+}
+
+function resolveDispatchTiming(input: {
+  dispatchedAtMs?: number
+  completedAtMs?: number
+  workerState?: string
+  dispatchStatus?: string
+  itemClosed: boolean
+}): DispatchTimingStatus {
+  const { dispatchedAtMs, completedAtMs } = input
+  if (
+    dispatchedAtMs !== undefined &&
+    completedAtMs !== undefined &&
+    completedAtMs >= dispatchedAtMs
+  ) {
+    return 'completed'
+  }
+  if (dispatchedAtMs === undefined) return 'no-end'
+  if (input.itemClosed) return 'no-end'
+  const status = (input.dispatchStatus ?? '').trim().toLowerCase()
+  const state = (input.workerState ?? '').trim().toLowerCase()
+  const activeContext = status === '' || status === 'pending' || status === 'dispatched'
+  const terminalState =
+    state === 'succeeded' ||
+    state === 'failed' ||
+    state === 'stopped' ||
+    state === 'abandoned' ||
+    state === 'stop_unknown' ||
+    state === 'start_unknown'
+  if (activeContext && !terminalState) return 'running'
+  return 'no-end'
+}
+
+function nextDispatchStartMs(
+  startsByNative: Map<string, number[]>,
+  nativeIds: readonly string[],
+  dispatchedAtMs: number
+): number | undefined {
+  let next: number | undefined
+  for (const nativeId of nativeIds) {
+    const starts = startsByNative.get(nativeId)
+    if (!starts) continue
+    for (const start of starts) {
+      if (start > dispatchedAtMs && (next === undefined || start < next)) next = start
+    }
+  }
+  return next
+}
+
+/**
+ * Lê os quatro bancos locais (somente leitura) e devolve tempo/tokens recortados por janela.
+ * Qualquer banco ausente, ilegível ou schema divergente degrada para "sem dado" (nunca lança).
+ */
+export async function readLocalUsage(
+  options: LocalUsageReadOptions = {}
+): Promise<LocalUsageSnapshot> {
+  const snapshot = emptyLocalUsageSnapshot()
+  const sqlite = await loadSqliteModule()
+  if (!sqlite) return snapshot
+  const now =
+    typeof options.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now()
+  const paths = resolveLocalUsagePaths(options)
+
+  const botItemsDb = openReadOnly(sqlite, paths.botItemsDb)
+  const orchestrationDb = openReadOnly(sqlite, paths.orchestrationDb)
+  const domainDb = openReadOnly(sqlite, paths.agentSessionDomainDb)
+  const opencodeDb = openReadOnly(sqlite, paths.opencodeDb)
+
+  try {
+    const items = readItems(botItemsDb)
+    const itemsByUid = new Map<string, ParsedItemRow>()
+    for (const item of items) itemsByUid.set(item.uid, item)
+
+    const contexts = readContexts(orchestrationDb)
+    const workerStates = readWorkerStates(orchestrationDb)
+    const nativeMap = readNativeMap(domainDb)
+
+    // 1) Tokens acumulados da sessão nativa por chat Orca (Home/chat aberto).
+    const sessionStmt = opencodeDb
+      ? (() => {
+          try {
+            return opencodeDb.prepare(
+              'SELECT tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write, cost FROM session WHERE id = ?'
+            )
+          } catch {
+            return null
+          }
+        })()
+      : null
+    const sessionTotalsCache = new Map<string, TokenUsageSummary | undefined>()
+    const sessionTotalsFor = (nativeId: string): TokenUsageSummary | undefined => {
+      if (sessionTotalsCache.has(nativeId)) return sessionTotalsCache.get(nativeId)
+      if (!sessionStmt) {
+        sessionTotalsCache.set(nativeId, undefined)
+        return undefined
+      }
+      let tokens: TokenUsageSummary | undefined
+      try {
+        const row = sessionStmt.get(nativeId) as SessionTotalsDbRow | undefined
+        tokens = sessionTokensFromRow(row)
+      } catch {
+        tokens = undefined
+      }
+      sessionTotalsCache.set(nativeId, tokens)
+      return tokens
+    }
+    for (const [chatId, nativeIds] of nativeMap) {
+      const totals = emptyTokens()
+      let any = false
+      for (const nativeId of nativeIds) {
+        const tokens = sessionTotalsFor(nativeId)
+        if (!tokens) continue
+        any = true
+        addTokenTotals(totals, tokens)
+      }
+      if (!any) continue
+      const finalized = finalizeTokens(totals)
+      if (finalized) snapshot.chatTokens[chatId] = finalized
+    }
+
+    // 2) Índice de janelas de despacho: inícios por sessão nativa para limitar trechos abertos.
+    const parsedContexts = contexts.map((row) => {
+      const dispatchId = nonEmptyString(row.id)
+      const originRef = nonEmptyString(row.origin_ref)
+      const itemUid = originRef?.startsWith('bot-item:')
+        ? originRef.slice('bot-item:'.length).trim() || undefined
+        : undefined
+      return {
+        dispatchId,
+        itemUid,
+        taskId: nonEmptyString(row.task_id),
+        assigneeSessionId: nonEmptyString(row.assignee_orca_session_id),
+        creatorSessionId: nonEmptyString(row.creator_orca_session_id),
+        dispatchedAtMs: parseUtcTimestampMs(row.dispatched_at),
+        completedAtMs: parseUtcTimestampMs(row.completed_at),
+        dispatchStatus: nonEmptyString(row.status),
+        originRef
+      }
+    })
+    const startsByNative = new Map<string, number[]>()
+    for (const ctx of parsedContexts) {
+      if (!ctx.dispatchId || ctx.dispatchedAtMs === undefined) continue
+      const natives = lookupNatives(nativeMap, ctx.assigneeSessionId)
+      for (const nativeId of natives) {
+        const starts = startsByNative.get(nativeId) ?? []
+        starts.push(ctx.dispatchedAtMs)
+        startsByNative.set(nativeId, starts)
+      }
+    }
+    for (const starts of startsByNative.values()) starts.sort((a, b) => a - b)
+
+    // 3) Tempo e tokens de cada worker, recortados pela janela do despacho.
+    const contextsByItemUid = new Map<
+      string,
+      Array<{
+        dispatchId: string
+        creatorSessionId?: string
+        dispatchedAtMs?: number
+        completedAtMs?: number
+      }>
+    >()
+    for (const ctx of parsedContexts) {
+      if (!ctx.dispatchId) continue
+      const item = ctx.itemUid ? itemsByUid.get(ctx.itemUid) : undefined
+      const itemClosed = Boolean(item?.closedAtMs !== undefined)
+      const workerState = workerStates.get(ctx.dispatchId)
+      const timingStatus = resolveDispatchTiming({
+        dispatchedAtMs: ctx.dispatchedAtMs,
+        completedAtMs: ctx.completedAtMs,
+        workerState,
+        dispatchStatus: ctx.dispatchStatus,
+        itemClosed
+      })
+      const assigneeNatives = lookupNatives(nativeMap, ctx.assigneeSessionId)
+      let windowTokens: TokenUsageSummary | undefined
+      if (ctx.dispatchedAtMs !== undefined && assigneeNatives.length > 0) {
+        const nextStart = nextDispatchStartMs(
+          startsByNative,
+          assigneeNatives,
+          ctx.dispatchedAtMs
+        )
+        let endMs: number | undefined
+        if (ctx.completedAtMs !== undefined && ctx.completedAtMs >= ctx.dispatchedAtMs) {
+          endMs = ctx.completedAtMs
+        } else if (item?.closedAtMs !== undefined) {
+          endMs = Math.min(now, item.closedAtMs)
+        } else {
+          endMs = now
+        }
+        if (nextStart !== undefined) {
+          const capped = nextStart - 1
+          if (capped >= ctx.dispatchedAtMs) endMs = Math.min(endMs, capped)
+        }
+        if (endMs !== undefined && endMs >= ctx.dispatchedAtMs) {
+          windowTokens = queryWindowTokens(opencodeDb, assigneeNatives, ctx.dispatchedAtMs, endMs)
+        }
+      }
+      const tokensPartial = Boolean(windowTokens) && timingStatus !== 'completed'
+      const record: LocalDispatchUsageRecord = {
+        dispatchId: ctx.dispatchId,
+        ...(ctx.itemUid ? { itemUid: ctx.itemUid } : {}),
+        ...(item ? { itemNumber: item.number } : {}),
+        ...(ctx.dispatchedAtMs !== undefined ? { dispatchedAtMs: ctx.dispatchedAtMs } : {}),
+        ...(ctx.completedAtMs !== undefined ? { completedAtMs: ctx.completedAtMs } : {}),
+        timingStatus,
+        ...(workerState ? { workerState } : {}),
+        ...(ctx.dispatchStatus ? { dispatchStatus: ctx.dispatchStatus } : {}),
+        ...(windowTokens ? { tokens: windowTokens } : {}),
+        ...(tokensPartial ? { tokensPartial: true } : {})
+      }
+      snapshot.dispatches[ctx.dispatchId] = record
+      if (ctx.itemUid) {
+        const list = contextsByItemUid.get(ctx.itemUid) ?? []
+        list.push({
+          dispatchId: ctx.dispatchId,
+          ...(ctx.creatorSessionId ? { creatorSessionId: ctx.creatorSessionId } : {}),
+          ...(ctx.dispatchedAtMs !== undefined ? { dispatchedAtMs: ctx.dispatchedAtMs } : {}),
+          ...(ctx.completedAtMs !== undefined ? { completedAtMs: ctx.completedAtMs } : {})
+        })
+        contextsByItemUid.set(ctx.itemUid, list)
+      }
+    }
+
+    // 4) Tempo/tokens do item: workers por janela + chat do bot principal na janela do item.
+    for (const item of items) {
+      let timeStatus: LocalItemUsageRecord['timeStatus'] = 'unknown'
+      if (item.createdAtMs !== undefined && item.closedAtMs !== undefined) timeStatus = 'closed'
+      else if (
+        item.createdAtMs !== undefined &&
+        item.status !== 'done' &&
+        item.status !== 'canceled'
+      ) {
+        timeStatus = 'running'
+      }
+      const itemContexts = (contextsByItemUid.get(item.uid) ?? [])
+        .slice()
+        .sort(
+          (a, b) =>
+            (a.dispatchedAtMs ?? Number.POSITIVE_INFINITY) -
+              (b.dispatchedAtMs ?? Number.POSITIVE_INFINITY) ||
+            a.dispatchId.localeCompare(b.dispatchId)
+        )
+      const dispatchIds = itemContexts.map((entry) => entry.dispatchId)
+      const totalTokens = emptyTokens()
+      let hasAnyTokens = false
+      let tokensPartial = false
+      for (const dispatchId of dispatchIds) {
+        const dispatch = snapshot.dispatches[dispatchId]
+        if (!dispatch?.tokens) continue
+        addTokenTotals(totalTokens, dispatch.tokens)
+        hasAnyTokens = true
+        if (dispatch.tokensPartial) tokensPartial = true
+      }
+
+      const creatorSessions: string[] = []
+      const seenCreators = new Set<string>()
+      for (const entry of itemContexts) {
+        const creator = entry.creatorSessionId?.trim()
+        if (!creator) continue
+        const key = creator.toLowerCase()
+        if (seenCreators.has(key)) continue
+        seenCreators.add(key)
+        creatorSessions.push(creator)
+      }
+      let principal: ItemPrincipalUsage | undefined
+      if (creatorSessions.length > 0) {
+        principal = { chatId: creatorSessions[0] }
+        if (item.createdAtMs !== undefined) {
+          const windowEnd = item.closedAtMs ?? now
+          if (windowEnd >= item.createdAtMs) {
+            const principalTokens = emptyTokens()
+            let anyPrincipal = false
+            for (const creator of creatorSessions) {
+              const natives = lookupNatives(nativeMap, creator)
+              if (natives.length === 0) continue
+              const tokens = queryWindowTokens(
+                opencodeDb,
+                natives,
+                item.createdAtMs,
+                windowEnd
+              )
+              if (!tokens) continue
+              anyPrincipal = true
+              addTokenTotals(principalTokens, tokens)
+            }
+            if (anyPrincipal) {
+              const finalized = finalizeTokens(principalTokens)
+              if (finalized) {
+                principal.tokens = finalized
+                addTokenTotals(totalTokens, finalized)
+                hasAnyTokens = true
+                if (timeStatus === 'running') tokensPartial = true
+              }
+            }
+          }
+        }
+      }
+      if (hasAnyTokens && timeStatus === 'running') tokensPartial = true
+      const finalizedTotal = hasAnyTokens ? finalizeTokens(totalTokens) : undefined
+      const record: LocalItemUsageRecord = {
+        uid: item.uid,
+        number: item.number,
+        ownerBotId: item.ownerBotId,
+        ...(item.chatId ? { chatId: item.chatId } : {}),
+        ...(item.createdAtMs !== undefined ? { createdAtMs: item.createdAtMs } : {}),
+        ...(item.closedAtMs !== undefined ? { closedAtMs: item.closedAtMs } : {}),
+        timeStatus,
+        ...(principal ? { principal } : {}),
+        ...(finalizedTotal ? { tokens: finalizedTotal } : {}),
+        ...(tokensPartial && finalizedTotal ? { tokensPartial: true } : {}),
+        ...(dispatchIds.length > 0 ? { dispatchIds } : {})
+      }
+      snapshot.itemsByUid[item.uid] = record
+      snapshot.itemsByKey[`${item.ownerBotId.toLowerCase()}#${item.number}`] = record
+    }
+  } catch {
+    return snapshot
+  } finally {
+    closeQuietly(botItemsDb)
+    closeQuietly(orchestrationDb)
+    closeQuietly(domainDb)
+    closeQuietly(opencodeDb)
+  }
+  return snapshot
+}

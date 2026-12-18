@@ -38,6 +38,8 @@ import {
   type OrcaCliBridge
 } from './data/orca-cli-bridge'
 import { filterDoneHistoryItems, normalizeDoneHistoryItems } from './data/done-history'
+import { emptyLocalUsageSnapshot, readLocalUsage } from './data/local-usage'
+import { applyLocalUsageToDoneHistory } from './data/usage-enrich'
 import { getPanelStrings, resolvePanelLocale } from './data/i18n'
 import { WorkerAlertTracker, type WorkerAlertEvent } from './data/worker-alerts'
 import { goHomeBack, openBot, openWorkspace, type OpenHost } from './data/open-actions'
@@ -56,6 +58,7 @@ import type {
   DoneHistoryResult,
   DoneHistoryWindow,
   LocalOverlay,
+  LocalUsageSnapshot,
   MemoryDiagnosticsSide,
   PanelLanguageSetting,
   RawAgentInfo,
@@ -471,6 +474,8 @@ export interface GatherDependencies {
   ) => Promise<BotFsRecord[]>
   loadLocalOverlay?: typeof loadLocalOverlay
   readOpencodeGlobalModel?: () => Promise<string | null>
+  /** Leitura local (somente leitura) de tempo/tokens; injetável em testes. */
+  readLocalUsage?: (options?: { now?: number }) => Promise<LocalUsageSnapshot>
   alertTracker?: WorkerAlertTracker
   now?: () => number
 }
@@ -482,6 +487,7 @@ export async function gather(
   deps: GatherDependencies = {}
 ): Promise<TelemetrySnapshot> {
   const remoteLoader = deps.loadRemoteBotRecords ?? loadRemoteBotRecords
+  const readUsage = deps.readLocalUsage ?? readLocalUsage
   const loadRemoteRecords: (
     targetEnvironment: string,
     options: { force: boolean }
@@ -500,7 +506,8 @@ export async function gather(
     deps.loadLocalOverlay ?? loadLocalOverlay,
     deps.readOpencodeGlobalModel ?? readOpencodeGlobalModel,
     deps.alertTracker ?? workerAlertTracker,
-    deps.now ?? (() => Date.now())
+    deps.now ?? (() => Date.now()),
+    (now) => readUsage({ now })
   )
 }
 
@@ -517,7 +524,8 @@ async function gatherWithDependencies(
   readOverlay: typeof loadLocalOverlay,
   readGlobalModel: () => Promise<string | null>,
   alertTracker: WorkerAlertTracker,
-  readNow: () => number
+  readNow: () => number,
+  readUsage: (now: number) => Promise<LocalUsageSnapshot>
 ): Promise<TelemetrySnapshot> {
   const now = readNow()
   const overlayPath = (settings.localOverlayPath || settings.localConfigPath || '').trim()
@@ -551,7 +559,8 @@ async function gatherWithDependencies(
     rawWorktrees,
     remoteHostId,
     opencodeGlobalModel,
-    orcaAgents
+    orcaAgents,
+    localUsage
   ] = await Promise.all([
     readBotRecords().catch(() => []),
     remoteAvatarsEnabled
@@ -567,7 +576,8 @@ async function gatherWithDependencies(
     bridge.worktreePs(force).catch(() => [] as RawWorktree[]),
     bridge.remoteHostId(force).catch(() => null),
     readGlobalModel().catch(() => null),
-    readAgents()
+    readAgents(),
+    readUsage(now).catch(() => emptyLocalUsageSnapshot())
   ])
 
   const workers = rawWorkers.map((raw) =>
@@ -731,6 +741,7 @@ async function gatherWithDependencies(
     ...(cached?.sessionBots ? { previousSessionBots: cached.sessionBots } : {}),
     opencodeGlobalModel,
     localOverlay: overlay,
+    localUsage,
     ...(effectiveOwnerName ? { ownerName: effectiveOwnerName } : {}),
     ...(effectiveRemoteLabel ? { remoteLabel: effectiveRemoteLabel } : {})
   })
@@ -1174,6 +1185,8 @@ export interface DoneHistoryDependencies {
   getSnapshot?: () => TelemetrySnapshot | null
   listTargets?: (force: boolean) => Promise<DoneHistoryBotTarget[]>
   loadBotRecords?: () => Promise<BotFsRecord[]>
+  /** Leitura local (somente leitura) de tempo/tokens para os itens finalizados. */
+  readLocalUsage?: (options?: { now?: number }) => Promise<LocalUsageSnapshot>
 }
 
 function minimalBotNode(target: {
@@ -1349,7 +1362,10 @@ export async function collectDoneHistory(
     }
     const bots = targets.map((target) => target.node)
     const normalized = normalizeDoneHistoryItems(rawByBot, bots)
-    const items = filterDoneHistoryItems(normalized, {
+    const usageReader = deps.readLocalUsage ?? readLocalUsage
+    const localUsage = await usageReader({ now }).catch(() => emptyLocalUsageSnapshot())
+    const enriched = applyLocalUsageToDoneHistory(normalized, localUsage)
+    const items = filterDoneHistoryItems(enriched, {
       window,
       outcome: 'all',
       now

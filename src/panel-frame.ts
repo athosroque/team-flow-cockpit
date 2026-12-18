@@ -71,6 +71,16 @@ import {
   resolveDescriptionOrigin
 } from './data/drawer-text'
 import {
+  formatDispatchDuration,
+  formatDurationCoarse,
+  formatItemDuration,
+  formatTokenCount,
+  formatTokenUsageBreakdown,
+  formatTokenUsageInline,
+  hasTokenUsage,
+  summarizeDispatchDurations
+} from './data/usage-format'
+import {
   openErrorFeedback,
   openFailureFeedback,
   workspaceEndedExecutionNotice
@@ -124,14 +134,17 @@ import {
 import type {
   AvatarSource,
   BotNode,
+  DispatchUsage,
   DoneHistoryItem,
   DoneHistoryOutcome,
   DoneHistoryWindow,
   ItemTimelineNode,
+  ItemUsage,
   MemoryDiagnosticsResult,
   MemoryDiagnosticsSide,
   TaskFlowItem,
   TelemetrySnapshot,
+  TokenUsageSummary,
   WorkerAttentionKind,
   WorkerExecution
 } from './types'
@@ -370,7 +383,7 @@ function botModelPill(bot: BotNode): string {
 
 function effortPillTitle(effort: ClassifiedEffort, effortSource?: string | null): string {
   if (effort.tone === 'warn') {
-    return `Esforço: ${effort.text} — abaixo do esperado (ideal HIGH ou MAX)`
+    return `Esforço: ${effort.text} — abaixo do esperado`
   }
   const source = (effortSource ?? '').trim().toLowerCase()
   return source === 'default'
@@ -386,6 +399,15 @@ function botEffortPill(bot: BotNode): string {
     return `<span class="pill eff-warn" title="${esc(title)}">${EFFORT_WARN_SVG}${esc(effort.text)}</span>`
   }
   return `<span class="pill eff-neutral" title="${esc(title)}">${esc(effort.text)}</span>`
+}
+
+function botTokensPill(bot: BotNode): string {
+  const tokens = bot.chatTokens
+  if (!tokens || !hasTokenUsage(tokens)) return ''
+  const label = formatTokenUsageInline(tokens)
+  const chatLabel = bot.chatUsageId ? ` do chat ${bot.chatUsageId}` : ''
+  const title = `Tokens acumulados da sessão nativa${chatLabel}: ${formatTokenUsageBreakdown(tokens)}`
+  return `<span class="pill tks bot-tokens" title="${esc(title)}">${esc(label)}</span>`
 }
 
 function statusPill(status: string): string {
@@ -1047,6 +1069,14 @@ function refreshRelativeTimes(): void {
       el.classList.remove('age-fresh', 'age-medium', 'age-old', 'age-none')
       el.classList.add(`age-${band}`)
     }
+    for (const el of container.querySelectorAll<HTMLElement>('[data-usage-duration]')) {
+      const start = Number(el.dataset.usageStart)
+      if (!Number.isFinite(start) || start <= 0) continue
+      const kind = el.dataset.usageDuration
+      if (kind === 'dispatch-running' || kind === 'item-running') {
+        el.textContent = formatDurationCoarse(now - start)
+      }
+    }
     for (const el of container.querySelectorAll<HTMLElement>('[data-stale-at]')) {
       const at = Number(el.dataset.staleAt)
       if (!Number.isFinite(at) || at <= 0) continue
@@ -1263,9 +1293,62 @@ function effortMiniPillHtml(
   return `<span class="mini-neutral" title="${esc(title)}">${esc(info.text)}</span>`
 }
 
+function shortBrtTime(ms: number | undefined): string {
+  const formatted = formatBrasiliaHourMinute(ms)
+  return formatted.endsWith(' BRT') ? formatted.slice(0, -4) : formatted
+}
+
+function brtTimeRangeText(usage: DispatchUsage): string {
+  if (usage.timingStatus === 'completed') {
+    return `${shortBrtTime(usage.dispatchedAtMs)} → ${shortBrtTime(usage.completedAtMs)} BRT`
+  }
+  if (usage.timingStatus === 'running') {
+    return `${shortBrtTime(usage.dispatchedAtMs)} → em andamento`
+  }
+  const state = usage.workerState ? ` (${usage.workerState})` : ''
+  return `${shortBrtTime(usage.dispatchedAtMs)} → sem fim registrado${state}`
+}
+
+function dumpPartialTitle(usage: DispatchUsage, prefix: string): string {
+  const state = usage.workerState ?? ''
+  if (usage.timingStatus === 'completed') {
+    return `${prefix}: ${formatBrasiliaHourMinute(usage.dispatchedAtMs)} → ${formatBrasiliaHourMinute(usage.completedAtMs)}${state ? ` · estado ${state}` : ''}`
+  }
+  if (usage.timingStatus === 'running') {
+    return `${prefix}: ${formatBrasiliaHourMinute(usage.dispatchedAtMs)} → em andamento (parcial)${state ? ` · estado ${state}` : ''}`
+  }
+  return `${prefix}: ${formatBrasiliaHourMinute(usage.dispatchedAtMs)} → sem fim registrado${state ? ` (${state})` : ''} — não soma tempo`
+}
+
+function workerUsageTimePill(worker: WorkerExecution): string {
+  if (isHomeSession(worker)) return ''
+  const usage = worker.usage
+  if (!usage) return ''
+  const now = relativeNow()
+  const duration = formatDispatchDuration(usage, now)
+  const title = dumpPartialTitle(usage, 'Tempo do worker')
+  const liveAttrs =
+    usage.timingStatus === 'running' && typeof usage.dispatchedAtMs === 'number'
+      ? ` data-usage-duration="dispatch-running" data-usage-start="${usage.dispatchedAtMs}"`
+      : ''
+  const cls = `mini-time${usage.timingStatus === 'no-end' ? ' is-dim' : ''}`
+  return `<span class="${cls}"${liveAttrs} title="${esc(title)}">${esc(duration)}</span>`
+}
+
+function workerUsageTokensPill(worker: WorkerExecution): string {
+  const tokens = worker.usage?.tokens
+  if (!tokens || !hasTokenUsage(tokens)) return ''
+  const partialWarn = worker.usage?.timingStatus === 'no-end'
+  const partialLabel =
+    partialWarn || worker.usage?.tokensPartial ? ' (parciais)' : ''
+  const scope = isHomeSession(worker) ? 'Tokens do chat' : 'Tokens do worker'
+  const title = `${scope}${partialLabel}: ${formatTokenUsageBreakdown(tokens)}`
+  return `<span class="mini-tokens${partialWarn ? ' tokens-warn' : ''}" title="${esc(title)}">${esc(formatTokenUsageInline(tokens))}</span>`
+}
+
 function workerModelHtml(worker: WorkerExecution): string {
   const display = workerModelDisplay(worker)
-  return `<span class="thread-model-group"><span class="thread-model ${display.className}" title="${esc(display.title)}">${esc(display.text)}</span>${effortMiniPillHtml(worker.effort, worker.effortSource)}</span>`
+  return `<span class="thread-model-group"><span class="thread-model ${display.className}" title="${esc(display.title)}">${esc(display.text)}</span>${effortMiniPillHtml(worker.effort, worker.effortSource)}</span>${workerUsageTimePill(worker)}${workerUsageTokensPill(worker)}`
 }
 
 /** Só repete o badge de host na thread quando ele difere do host do bot. */
@@ -1621,7 +1704,7 @@ function botCard(bot: BotNode, hasSelectedBot: boolean, allowDrag: boolean, owne
         ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
       </div>
       <div class="bot-chips">
-        ${engineShortPill(bot)}${botModelPill(bot)}${botEffortPill(bot)}
+        ${engineShortPill(bot)}${botModelPill(bot)}${botEffortPill(bot)}${botTokensPill(bot)}
         ${host ? hostPill(host.host, host.hostDetail, host.hostKind) : ''}
         ${linked}
         ${badges}
@@ -1993,6 +2076,7 @@ type InspectorIconName =
   | 'chat'
   | 'issue'
   | 'clock'
+  | 'tokens'
   | 'file'
   | 'target'
   | 'external'
@@ -2009,6 +2093,7 @@ const INSPECTOR_ICONS: Record<InspectorIconName, string> = {
   issue:
     '<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="1.2" fill="currentColor" stroke="none"/>',
   clock: '<circle cx="8" cy="8" r="5.5"/><path d="M8 4.5V8l2.5 1.5"/>',
+  tokens: '<ellipse cx="8" cy="5" rx="4.5" ry="2.2"/><path d="M3.5 5v3c0 1.2 2 2.2 4.5 2.2s4.5-1 4.5-2.2V5"/><path d="M3.5 8v3c0 1.2 2 2.2 4.5 2.2s4.5-1 4.5-2.2V8"/>',
   file: '<path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/>',
   target: '<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2.5"/>',
   external: '<path d="M6.5 3.5h-3v9h9v-3"/><path d="M9 3.5h4v4M13 3.5 7.5 9"/>'
@@ -2160,12 +2245,137 @@ function drawerExecutionState(
   }
 }
 
+function itemUsageStamps(usage: ItemUsage): string {
+  const parts: string[] = []
+  if (typeof usage.createdAtMs === 'number' && usage.createdAtMs > 0) {
+    parts.push(`criado ${formatBrasiliaShortDateTime(usage.createdAtMs)}`)
+  }
+  if (typeof usage.closedAtMs === 'number' && usage.closedAtMs > 0) {
+    parts.push(`fechado ${formatBrasiliaShortDateTime(usage.closedAtMs)}`)
+  }
+  return parts.join(' → ')
+}
+
+function itemTimeValueHtml(item: TaskFlowItem): string {
+  const usage = item.usage
+  if (!usage || usage.timeStatus === 'unknown' || typeof usage.createdAtMs !== 'number') {
+    return '<span class="muted" title="Sem dado local de criação/fechamento">—</span>'
+  }
+  const now = relativeNow()
+  const duration = formatItemDuration(usage, now)
+  if (usage.timeStatus === 'running') {
+    const title = `Em andamento (parcial) · criado ${formatBrasiliaDateTime(usage.createdAtMs)}`
+    return `<span class="usage-duration" data-usage-duration="item-running" data-usage-start="${usage.createdAtMs}" title="${esc(title)}">${esc(duration)}</span><span class="prop-note">criado ${esc(formatBrasiliaShortDateTime(usage.createdAtMs))}</span><span class="pill usage-partial" title="Tempo parcial: item ainda em andamento">parcial</span>`
+  }
+  if (usage.timeStatus !== 'closed' || typeof usage.closedAtMs !== 'number') {
+    return '<span class="muted" title="Sem dado local de fechamento">—</span>'
+  }
+  const stamps = itemUsageStamps(usage)
+  return `<span class="usage-duration" title="${esc(`Finalizado · ${stamps}`)}">${esc(duration)}</span><span class="prop-note">${esc(stamps)}</span>`
+}
+
+function usageCacheVisibleNote(tokens: TokenUsageSummary): string {
+  const parts: string[] = []
+  if (Number.isFinite(tokens.cacheRead) && tokens.cacheRead > 0) {
+    parts.push(`cache lido ${formatTokenCount(tokens.cacheRead)}`)
+  }
+  if (Number.isFinite(tokens.cacheWrite) && tokens.cacheWrite > 0) {
+    parts.push(`cache escrito ${formatTokenCount(tokens.cacheWrite)}`)
+  }
+  return parts.join(' · ')
+}
+
+function itemTokensValueHtml(item: TaskFlowItem): string {
+  const usage = item.usage
+  const tokens = usage?.tokens
+  if (!usage || !tokens || !hasTokenUsage(tokens)) {
+    return '<span class="muted" title="Sem tokens locais para este item">—</span>'
+  }
+  const partial = usage.tokensPartial === true
+  const titleParts = [formatTokenUsageBreakdown(tokens)]
+  if (usage.principal?.chatId) titleParts.push(`bot principal: chat ${usage.principal.chatId}`)
+  if (usage.principal?.tokens && hasTokenUsage(usage.principal.tokens)) {
+    titleParts.push(`bot principal: ${formatTokenUsageInline(usage.principal.tokens)}`)
+  }
+  const cacheNote = usageCacheVisibleNote(tokens)
+  return `<span class="usage-tokens${partial ? ' is-partial' : ''}" title="${esc(titleParts.join(' · '))}">${esc(formatTokenUsageInline(tokens))}</span>${cacheNote ? `<span class="prop-note">${esc(cacheNote)}</span>` : ''}${partial ? '<span class="pill usage-partial" title="Inclui trecho parcial (worker em andamento ou sem fim registrado)">parcial</span>' : ''}`
+}
+
+function dispatchUsageHtml(usage: DispatchUsage | undefined): string {
+  if (!usage) return ''
+  const now = relativeNow()
+  const duration = formatDispatchDuration(usage, now)
+  const windowText = brtTimeRangeText(usage)
+  const title = dumpPartialTitle(usage, 'Tempo do worker')
+  const liveAttrs =
+    usage.timingStatus === 'running' && typeof usage.dispatchedAtMs === 'number'
+      ? ` data-usage-duration="dispatch-running" data-usage-start="${usage.dispatchedAtMs}"`
+      : ''
+  const timeClass = usage.timingStatus === 'no-end' ? ' is-dim' : ''
+  const timeHtml = `<span class="exec-time${timeClass}"${liveAttrs} title="${esc(title)}">${esc(duration)}</span>`
+  const tokens = usage.tokens
+  let tokensHtml = ''
+  if (tokens && hasTokenUsage(tokens)) {
+    const warn = usage.timingStatus === 'no-end'
+    const scope = warn || usage.tokensPartial ? 'Tokens do worker (parciais)' : 'Tokens do worker'
+    tokensHtml = `<span class="exec-tokens${warn ? ' tokens-warn' : ''}" title="${esc(`${scope}: ${formatTokenUsageBreakdown(tokens)}`)}">${esc(formatTokenUsageInline(tokens))}</span>`
+  }
+  return `<span class="exec-usage">${timeHtml}<span class="exec-window" title="${esc(dumpPartialTitle(usage, 'Janela'))}">${esc(windowText)}</span>${tokensHtml}</span>`
+}
+
+function drawerUsageSummaryHtml(item: TaskFlowItem): string {
+  const dispatches = item.usage?.dispatches
+  if (!dispatches) return ''
+  const summary = summarizeDispatchDurations(Object.values(dispatches))
+  const total = summary.completedCount + summary.runningCount + summary.noEndCount
+  if (total === 0) return ''
+  const parts: string[] = [`${total} worker(s)`]
+  if (summary.completedCount > 0) {
+    parts.push(
+      `${summary.completedCount} concluído(s) (${formatDurationCoarse(summary.completedMs)} somados)`
+    )
+  }
+  if (summary.runningCount > 0) parts.push(`${summary.runningCount} em andamento (parcial)`)
+  if (summary.noEndCount > 0) {
+    parts.push(`${summary.noEndCount} sem fim registrado (não soma tempo)`)
+  }
+  return `<div class="exec-summary" title="A soma dos workers é exibida separada do tempo total do item">${esc(parts.join(' · '))}</div>`
+}
+
+function drawerPrincipalRowHtml(item: TaskFlowItem, ownerBot: BotNode | undefined): string {
+  const usage = item.usage
+  const principal = usage?.principal
+  if (!usage || !principal) return ''
+  const tokens = principal.tokens
+  const tokensHtml =
+    tokens && hasTokenUsage(tokens)
+      ? `<span class="exec-tokens${usage.tokensPartial ? ' tokens-warn' : ''}" title="${esc(`Tokens do bot principal na janela do item: ${formatTokenUsageBreakdown(tokens)}`)}">${esc(formatTokenUsageInline(tokens))}</span>`
+      : '<span class="muted exec-time" title="Sem sessão nativa/tokens do bot principal nesta janela">—</span>'
+  const start =
+    typeof usage.createdAtMs === 'number' ? formatBrasiliaShortDateTime(usage.createdAtMs) : ''
+  const end =
+    typeof usage.closedAtMs === 'number'
+      ? formatBrasiliaShortDateTime(usage.closedAtMs)
+      : 'agora'
+  const windowLabel = start ? `${start} → ${end}` : ''
+  const chatId = principal.chatId ?? ''
+  const shortChat = chatId.length > 8 ? chatId.slice(0, 8) : chatId
+  const ownerName = ownerBot?.name ?? item.ownerBotName
+  return `<div class="exec-row exec-principal">
+    <span class="exec-icon-slot" title="Bot principal que tocou o item"><span class="exec-bot-dot" aria-hidden="true"></span></span>
+    <span class="exec-principal-name" title="Bot principal · ${esc(ownerName)}">Bot principal · ${esc(ownerName)}</span>
+    <span class="exec-sub" title="${esc(chatId ? `Chat ${chatId}` : 'Chat sem sessão nativa')}">${chatId ? `chat ${esc(shortChat)}` : 'chat sem sessão'}</span>
+    <span class="exec-usage">${tokensHtml}${windowLabel ? `<span class="exec-window" title="${esc(`Janela do item em BRT: ${start} → ${end}`)}">${esc(windowLabel)}</span>` : ''}</span>
+  </div>`
+}
+
 function drawerExecutionRow(
   node: ItemTimelineNode | undefined,
   dispatchId: string,
   ownerBot: BotNode | undefined,
   now: number,
-  failureNode: ItemTimelineNode | undefined
+  failureNode: ItemTimelineNode | undefined,
+  dispatchUsage?: DispatchUsage
 ): string {
   const activeWorker = ownerBot?.activeWorkers.find(
     (worker) => worker.kind !== 'session' && worker.dispatchId === dispatchId
@@ -2241,6 +2451,7 @@ function drawerExecutionRow(
     <span class="exec-sub"${subTitle ? ` title="${esc(subTitle)}"` : ''}>${subParts.join(' · ') || '<span class="muted">—</span>'}</span>
     <span class="pill exec-state ${state.tone}" title="${esc(state.title)}">${esc(state.label)}</span>
     ${openWorkspace}
+    ${dispatchUsageHtml(dispatchUsage)}
     ${failHtml}
     ${rawDetails}
   </div>`
@@ -2254,20 +2465,29 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
     .sort((a, b) => (b.timestampMs ?? 0) - (a.timestampMs ?? 0) || b.order - a.order)
   const failureNodes = nodes.filter((node) => node.kind === 'failure-branch')
   const now = relativeNow()
+  const dispatchUsages = item.usage?.dispatches ?? {}
+  const summaryHtml = drawerUsageSummaryHtml(item)
+  const principalHtml = drawerPrincipalRowHtml(item, ownerBot)
   if (workerNodes.length === 0) {
     const fallbackIds = item.linkedDispatches.filter(Boolean).slice().reverse()
     if (fallbackIds.length === 0) {
-      return '<div class="exec-empty muted">Nenhuma execução registrada ainda</div>'
+      if (!principalHtml) return '<div class="exec-empty muted">Nenhuma execução registrada ainda</div>'
+      return `<div class="block exec-block">
+      <div class="exec-head"><span class="k">Execuções (0)</span></div>
+      ${summaryHtml}
+      <div class="exec-list">${principalHtml}</div>
+    </div>`
     }
     const rows = fallbackIds
       .map((dispatchId) => {
         const failureNode = failureNodes.find((failure) => failure.dispatchId === dispatchId)
-        return drawerExecutionRow(undefined, dispatchId, ownerBot, now, failureNode)
+        return drawerExecutionRow(undefined, dispatchId, ownerBot, now, failureNode, dispatchUsages[dispatchId])
       })
       .join('')
     return `<div class="block exec-block">
       <div class="exec-head"><span class="k">Execuções (${fallbackIds.length})</span></div>
-      <div class="exec-list">${rows}</div>
+      ${summaryHtml}
+      <div class="exec-list">${rows}${principalHtml}</div>
     </div>`
   }
   const rows = workerNodes
@@ -2278,12 +2498,20 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
         (node.tone === 'failure'
           ? failureNodes.find((failure) => !failure.dispatchId)
           : undefined)
-      return drawerExecutionRow(node, dispatchId, ownerBot, now, failureNode)
+      return drawerExecutionRow(
+        node,
+        dispatchId,
+        ownerBot,
+        now,
+        failureNode,
+        dispatchUsages[dispatchId]
+      )
     })
     .join('')
   return `<div class="block exec-block">
     <div class="exec-head"><span class="k">Execuções (${workerNodes.length})</span></div>
-    <div class="exec-list">${rows}</div>
+    ${summaryHtml}
+    <div class="exec-list">${rows}${principalHtml}</div>
   </div>`
 }
 
@@ -2459,6 +2687,8 @@ function renderDrawer(): void {
       <div class="prop-table" role="table" aria-label="Propriedades do item">
         ${propRow('status', 'Status', `${statusPill(item.status)} <span class="prop-pct">(${item.progressPct}%)</span>`)}
         ${propRow('stage', 'Estágio', `<span class="pill stage-pill" title="${esc(stageLongLabel(item.currentStage, snapshot.stageLabels))}">${esc(stageLongLabel(item.currentStage, snapshot.stageLabels))}</span>`)}
+        ${propRow('clock', 'Tempo do item', itemTimeValueHtml(item))}
+        ${propRow('tokens', 'Tokens do item', itemTokensValueHtml(item))}
         ${propRow('owner', 'Dono', ownerValue)}
         ${item.assigneeBotName ? propRow('owner', 'Atribuído a', `<span class="pill st-idle" title="${esc(item.assigneeBotName)}">${esc(item.assigneeBotName)}</span>`) : ''}
         ${propRow('pr', 'Pull Request', prValue)}

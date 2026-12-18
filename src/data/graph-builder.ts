@@ -30,6 +30,7 @@ import {
   PR_REF_PATTERN
 } from './view-helpers'
 import { extractOrcaSessionIds, normalizeOrcaSessionId } from './orca-session'
+import { buildItemUsage, chatTokensFor, findItemUsageRecord, publicDispatchUsage } from './usage-enrich'
 import type {
   AgentEngine,
   BotLiveState,
@@ -1460,6 +1461,7 @@ function buildLiveSessions(
       (workingAgent?.prompt?.trim() || chat?.lastAsked?.trim() || '').trim()
     )
     const attention = attentionFor(tree, workingAgent, undefined)
+    const sessionChatTokens = chatTokensFor(input.localUsage, chat?.id)
     const resolvedHostId =
       tree.hostId?.trim() ||
       (bot.hostKind === hostDisplay.hostKind ? bot.hostId?.trim() : undefined)
@@ -1502,6 +1504,7 @@ function buildLiveSessions(
       ...(attentionSignal.kind !== 'ok' ? { attentionKind: attentionSignal.kind } : {}),
       ...(attentionSignal.summary ? { failureSummary: attentionSignal.summary } : {}),
       ...(chat?.id ? { chatId: chat.id } : {}),
+      ...(sessionChatTokens ? { usage: { tokens: sessionChatTokens } } : {}),
       title: short(title, 200),
       fullTitle: clampText(title),
       ...(promptRaw ? { prompt: short(promptRaw, 200), fullPrompt: promptRaw } : {}),
@@ -1880,6 +1883,8 @@ function buildWorkerExecutions(
       ...(worktree?.branch?.trim() ? { worktreeBranch: worktree.branch.trim() } : {}),
       ...(worktree?.identity?.key?.trim() ? { worktreeIdentityKey: worktree.identity.key.trim() } : {})
     }
+    const workerUsage = publicDispatchUsage(input.localUsage?.dispatches[raw.dispatchId])
+    if (workerUsage) execution.usage = workerUsage
     const list = byParent.get(parent.id) ?? []
     list.push(execution)
     byParent.set(parent.id, list)
@@ -3028,6 +3033,26 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
   }
 
   const items = [...itemByNumber.values()]
+  if (input.localUsage) {
+    for (const item of items) {
+      const meta = botMetaById.get(item.ownerBotId)
+      const ownerRecord = bots.find((record) => record.id === item.ownerBotId)
+      const remoteOwner =
+        meta?.hostKind === 'ssh' ||
+        ownerRecord?.hostKind === 'ssh' ||
+        (item.linkedWorkspaceHostId != null &&
+          hostKindOf(undefined, item.linkedWorkspaceHostId) === 'ssh')
+      if (remoteOwner) continue
+      const usageRecord = findItemUsageRecord(
+        input.localUsage,
+        item.ownerBotId,
+        item.number,
+        item.linkedDispatches
+      )
+      if (!usageRecord) continue
+      item.usage = buildItemUsage(usageRecord, input.localUsage, item.linkedDispatches)
+    }
+  }
   const agentModels = buildSessionModelMap(input)
 
   const botNodes: BotNode[] = bots.map((record) => {
@@ -3072,6 +3097,22 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
       workers,
       items.filter((item) => item.ownerBotId === bot.id)
     )
+    if (input.localUsage) {
+      const meta = botMetaById.get(bot.id)
+      const record = bots.find((candidate) => candidate.id === bot.id)
+      const remoteBot =
+        meta?.hostKind === 'ssh' || record?.hostKind === 'ssh' || bot.hostKind === 'ssh'
+      if (!remoteBot) {
+        const chats = botChatsByBotId.get(bot.id) ?? []
+        const session = workers.find((worker) => worker.kind === 'session')
+        const chatId = session?.chatId || modelChatForBot(chats)?.id
+        const tokens = chatTokensFor(input.localUsage, chatId)
+        if (tokens) {
+          bot.chatTokens = tokens
+          if (chatId) bot.chatUsageId = chatId
+        }
+      }
+    }
   }
 
   const allWorkers = botNodes.flatMap((bot) => bot.activeWorkers)

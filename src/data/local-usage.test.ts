@@ -1,0 +1,608 @@
+// Regressão da leitura local (SQLite somente leitura): tempo/tokens por janela real.
+import { DatabaseSync } from 'node:sqlite'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import * as path from 'node:path'
+import { assert, test } from 'orca/testing'
+import type { LocalUsageDbPaths, LocalUsageReadOptions } from './local-usage'
+import { parseUtcTimestampMs, readLocalUsage, resolveLocalUsagePaths } from './local-usage'
+import { formatDispatchDuration, formatItemDuration, summarizeDispatchDurations } from './usage-format'
+import { formatBrasiliaHourMinute } from './view-helpers'
+
+interface MessageTokenInput {
+  input?: number
+  output?: number
+  reasoning?: number
+  cacheRead?: number
+  cacheWrite?: number
+  cost?: number
+}
+
+interface ContextInput {
+  id: string
+  taskId?: string
+  assignee?: string
+  creator?: string
+  dispatchedAt: string
+  completedAt?: string | null
+  status?: string
+  originRef?: string
+  workerState?: string
+}
+
+interface ItemInput {
+  uid: string
+  number: number
+  ownerBotId: string
+  chatId?: string
+  status: string
+  createdAt: number
+  closedAt?: number | null
+}
+
+function createFixture() {
+  const dir = mkdtempSync(path.join(tmpdir(), 'tfc-usage-'))
+  const paths: LocalUsageDbPaths = {
+    orchestrationDb: path.join(dir, 'orchestration.db'),
+    botItemsDb: path.join(dir, 'bot-items.sqlite'),
+    agentSessionDomainDb: path.join(dir, 'agent-session-domain.db'),
+    opencodeDb: path.join(dir, 'opencode.db')
+  }
+  const itemsDb = new DatabaseSync(paths.botItemsDb)
+  itemsDb.exec(`
+    CREATE TABLE items (
+      uid TEXT PRIMARY KEY,
+      number INTEGER NOT NULL UNIQUE,
+      owner_bot_id TEXT NOT NULL,
+      chat_id TEXT,
+      status TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      closed_at INTEGER
+    )
+  `)
+  const orchDb = new DatabaseSync(paths.orchestrationDb)
+  orchDb.exec(`
+    CREATE TABLE dispatch_contexts (
+      id TEXT PRIMARY KEY,
+      task_id TEXT,
+      assignee_orca_session_id TEXT,
+      creator_orca_session_id TEXT,
+      dispatched_at TEXT,
+      completed_at TEXT,
+      status TEXT,
+      origin_ref TEXT
+    );
+    CREATE TABLE worker_dispatches (
+      dispatch_id TEXT PRIMARY KEY,
+      state TEXT NOT NULL
+    );
+  `)
+  const domainDb = new DatabaseSync(paths.agentSessionDomainDb)
+  domainDb.exec(`
+    CREATE TABLE agent_session_records (
+      session_id TEXT PRIMARY KEY,
+      record_json TEXT NOT NULL
+    )
+  `)
+  const opencodeDb = new DatabaseSync(paths.opencodeDb)
+  opencodeDb.exec(`
+    CREATE TABLE session (
+      id TEXT PRIMARY KEY,
+      tokens_input INTEGER NOT NULL DEFAULT 0,
+      tokens_output INTEGER NOT NULL DEFAULT 0,
+      tokens_reasoning INTEGER NOT NULL DEFAULT 0,
+      tokens_cache_read INTEGER NOT NULL DEFAULT 0,
+      tokens_cache_write INTEGER NOT NULL DEFAULT 0,
+      cost REAL NOT NULL DEFAULT 0
+    );
+    CREATE TABLE message (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      time_created INTEGER NOT NULL,
+      time_updated INTEGER NOT NULL,
+      data TEXT NOT NULL
+    );
+    CREATE INDEX message_session_time_created_id_idx ON message (session_id, time_created, id);
+  `)
+  let messageSeq = 0
+  return {
+    dir,
+    paths,
+    options: (now: number): LocalUsageReadOptions => ({ now, paths }),
+    insertItem(input: ItemInput) {
+      itemsDb
+        .prepare(
+          'INSERT INTO items (uid, number, owner_bot_id, chat_id, status, created_at, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        )
+        .run(
+          input.uid,
+          input.number,
+          input.ownerBotId,
+          input.chatId ?? null,
+          input.status,
+          input.createdAt,
+          input.closedAt ?? null
+        )
+    },
+    insertContext(input: ContextInput) {
+      orchDb
+        .prepare(
+          'INSERT INTO dispatch_contexts (id, task_id, assignee_orca_session_id, creator_orca_session_id, dispatched_at, completed_at, status, origin_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        )
+        .run(
+          input.id,
+          input.taskId ?? `task-${input.id}`,
+          input.assignee ?? null,
+          input.creator ?? null,
+          input.dispatchedAt,
+          input.completedAt ?? null,
+          input.status ?? 'completed',
+          input.originRef ?? null
+        )
+      if (input.workerState) {
+        orchDb
+          .prepare('INSERT INTO worker_dispatches (dispatch_id, state) VALUES (?, ?)')
+          .run(input.id, input.workerState)
+      }
+    },
+    insertDomainRecord(orcaSessionId: string, nativeIds: string[]) {
+      const record = {
+        schemaVersion: 2,
+        sessionId: orcaSessionId,
+        providerHandleChain: nativeIds.map((nativeId) => ({
+          linkId: `link-${nativeId}`,
+          handle: { transport: 'acp', agent: 'opencode', nativeId }
+        }))
+      }
+      domainDb
+        .prepare('INSERT INTO agent_session_records (session_id, record_json) VALUES (?, ?)')
+        .run(orcaSessionId, JSON.stringify(record))
+    },
+    insertSessionTotals(
+      id: string,
+      totals: {
+        input?: number
+        output?: number
+        reasoning?: number
+        cacheRead?: number
+        cacheWrite?: number
+        cost?: number
+      }
+    ) {
+      opencodeDb
+        .prepare(
+          'INSERT INTO session (id, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write, cost) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        )
+        .run(
+          id,
+          totals.input ?? 0,
+          totals.output ?? 0,
+          totals.reasoning ?? 0,
+          totals.cacheRead ?? 0,
+          totals.cacheWrite ?? 0,
+          totals.cost ?? 0
+        )
+    },
+    insertMessage(sessionId: string, atMs: number, tokenInput: MessageTokenInput) {
+      messageSeq += 1
+      const data = {
+        role: 'assistant',
+        tokens: {
+          input: tokenInput.input ?? 0,
+          output: tokenInput.output ?? 0,
+          reasoning: tokenInput.reasoning ?? 0,
+          cache: {
+            read: tokenInput.cacheRead ?? 0,
+            write: tokenInput.cacheWrite ?? 0
+          }
+        },
+        cost: tokenInput.cost ?? 0
+      }
+      opencodeDb
+        .prepare(
+          'INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)'
+        )
+        .run(`msg_${messageSeq}`, sessionId, atMs, atMs, JSON.stringify(data))
+    },
+    cleanup() {
+      itemsDb.close()
+      orchDb.close()
+      domainDb.close()
+      opencodeDb.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+}
+
+const t = (h: number, m: number, s = 0, ms = 0): number =>
+  Date.UTC(2026, 11, 18, h, m, s, ms)
+
+test('UTC heterogêneo vira ms UTC e exibe em BRT (GMT-3)', () => {
+  assert.equal(parseUtcTimestampMs('2026-12-18 03:08:19'), t(3, 8, 19))
+  assert.equal(parseUtcTimestampMs('2026-12-18T04:32:01.332Z'), t(4, 32, 1, 332))
+  assert.equal(parseUtcTimestampMs('2026-12-18T04:32:01'), t(4, 32, 1))
+  assert.equal(parseUtcTimestampMs(''), undefined)
+  assert.equal(parseUtcTimestampMs('1970-01-01 00:00:00'), undefined)
+  assert.equal(parseUtcTimestampMs('invalid'), undefined)
+  assert.equal(formatBrasiliaHourMinute(parseUtcTimestampMs('2026-12-18 03:08:19')), '00:08 BRT')
+  assert.equal(formatBrasiliaHourMinute(parseUtcTimestampMs('2026-12-18 04:32:01.332Z')), '01:32 BRT')
+})
+
+test('sessão reaproveitada: recorte por janela separa workers e nunca usa o total da sessão', async () => {
+  const fx = createFixture()
+  try {
+    const created = t(1, 0)
+    const closed = t(3, 0)
+    fx.insertItem({
+      uid: 'item-90',
+      number: 90,
+      ownerBotId: 'bot-a',
+      chatId: 'chat-main',
+      status: 'done',
+      createdAt: created,
+      closedAt: closed
+    })
+    fx.insertContext({
+      id: 'ctx_w1',
+      assignee: 'sess-worker',
+      creator: 'chat-main',
+      dispatchedAt: '2026-12-18 01:10:00',
+      completedAt: '2026-12-18T02:00:00.000Z',
+      status: 'completed',
+      originRef: 'bot-item:item-90',
+      workerState: 'succeeded'
+    })
+    fx.insertContext({
+      id: 'ctx_w2',
+      assignee: 'sess-worker',
+      creator: 'chat-main',
+      dispatchedAt: '2026-12-18 02:10:00',
+      completedAt: '2026-12-18T02:40:00.000Z',
+      status: 'completed',
+      originRef: 'bot-item:item-90',
+      workerState: 'succeeded'
+    })
+    fx.insertDomainRecord('sess-worker', ['ses_worker'])
+    fx.insertDomainRecord('chat-main', ['ses_main'])
+    fx.insertSessionTotals('ses_worker', { input: 9999, output: 999 })
+    fx.insertSessionTotals('ses_main', {
+      input: 1000,
+      output: 200,
+      reasoning: 50,
+      cacheRead: 5000
+    })
+    // Mensagens da sessão reaproveitada: cada worker só leva sua janela.
+    fx.insertMessage('ses_worker', t(1, 9, 59), { input: 1, output: 1 })
+    fx.insertMessage('ses_worker', t(1, 10), {
+      input: 100,
+      output: 10,
+      reasoning: 7,
+      cacheRead: 1000,
+      cacheWrite: 5,
+      cost: 0.01
+    })
+    fx.insertMessage('ses_worker', t(1, 30), { input: 50, output: 5 })
+    fx.insertMessage('ses_worker', t(1, 59, 59), { input: 25, output: 2 })
+    fx.insertMessage('ses_worker', t(2, 5), { input: 500, output: 50 })
+    fx.insertMessage('ses_worker', t(2, 10), { input: 70, output: 7 })
+    fx.insertMessage('ses_worker', t(2, 40), { input: 30, output: 3 })
+    fx.insertMessage('ses_worker', t(2, 40, 1), { input: 999, output: 999 })
+    // Mensagens do bot principal na janela do item (created_at..closed_at inclusivo).
+    fx.insertMessage('ses_main', t(0, 59, 59), { input: 1, output: 1 })
+    fx.insertMessage('ses_main', t(1, 0), {
+      input: 200,
+      output: 20,
+      reasoning: 3,
+      cacheRead: 2000
+    })
+    fx.insertMessage('ses_main', t(2, 0), { input: 100, output: 10 })
+    fx.insertMessage('ses_main', t(3, 0), { input: 300, output: 30 })
+    fx.insertMessage('ses_main', t(3, 0, 1), { input: 400, output: 40 })
+
+    const usage = await readLocalUsage(fx.options(closed + 60_000))
+
+    const w1 = usage.dispatches.ctx_w1
+    const w2 = usage.dispatches.ctx_w2
+    assert.equal(w1?.dispatchedAtMs, t(1, 10))
+    assert.equal(w1?.completedAtMs, t(2, 0))
+    assert.equal(w1?.timingStatus, 'completed')
+    assert.equal(w1?.workerState, 'succeeded')
+    assert.equal(w1?.dispatchStatus, 'completed')
+    assert.deepEqual(w1?.tokens, {
+      input: 175,
+      output: 17,
+      reasoning: 7,
+      cacheRead: 1000,
+      cacheWrite: 5,
+      cost: 0.01
+    })
+    assert.equal(w1?.tokensPartial, undefined)
+    // Mesmo com a sessão total 9999, o segundo despacho recebe apenas sua janela.
+    assert.deepEqual(w2?.tokens, {
+      input: 100,
+      output: 10,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0
+    })
+
+    const item = usage.itemsByKey['bot-a#90']
+    assert.ok(item)
+    assert.equal(item?.uid, 'item-90')
+    assert.equal(item?.timeStatus, 'closed')
+    assert.equal(item?.createdAtMs, created)
+    assert.equal(item?.closedAtMs, closed)
+    assert.equal(item?.principal?.chatId, 'chat-main')
+    assert.deepEqual(item?.principal?.tokens, {
+      input: 600,
+      output: 60,
+      reasoning: 3,
+      cacheRead: 2000,
+      cacheWrite: 0
+    })
+    assert.deepEqual(item?.tokens, {
+      input: 875,
+      output: 87,
+      reasoning: 10,
+      cacheRead: 3000,
+      cacheWrite: 5,
+      cost: 0.01
+    })
+    assert.equal(item?.tokensPartial, undefined)
+    assert.deepEqual(item?.dispatchIds, ['ctx_w1', 'ctx_w2'])
+    assert.equal(usage.itemsByUid['item-90'], item)
+
+    // Chip do card do bot = acumulado da sessão nativa (não o recorte da janela).
+    assert.deepEqual(usage.chatTokens['chat-main'], {
+      input: 1000,
+      output: 200,
+      reasoning: 50,
+      cacheRead: 5000,
+      cacheWrite: 0
+    })
+    assert.equal(formatItemDuration(item, closed + 60_000), '2h')
+    assert.equal(formatDispatchDuration(w1, closed), '50m0s')
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('stop_unknown não tem fim nem soma tempo; em andamento é parcial; tokens do trecho aparecem marcados', async () => {
+  const fx = createFixture()
+  try {
+    const created = t(1, 0)
+    const now = t(3, 0)
+    fx.insertItem({
+      uid: 'item-98',
+      number: 98,
+      ownerBotId: 'bot-a',
+      chatId: 'chat-main',
+      status: 'working',
+      createdAt: created,
+      closedAt: null
+    })
+    fx.insertContext({
+      id: 'ctx_done',
+      assignee: 'sess-done',
+      creator: 'chat-main',
+      dispatchedAt: '2026-12-18 01:05:00',
+      completedAt: '2026-12-18T01:20:00.000Z',
+      status: 'completed',
+      originRef: 'bot-item:item-98',
+      workerState: 'succeeded'
+    })
+    fx.insertContext({
+      id: 'ctx_stop',
+      assignee: 'sess-stop',
+      creator: 'chat-main',
+      dispatchedAt: '2026-12-18 01:30:00',
+      completedAt: null,
+      status: 'dispatched',
+      originRef: 'bot-item:item-98',
+      workerState: 'stop_unknown'
+    })
+    fx.insertContext({
+      id: 'ctx_later',
+      assignee: 'sess-stop',
+      creator: 'chat-main',
+      dispatchedAt: '2026-12-18 02:30:00',
+      completedAt: null,
+      status: 'dispatched',
+      originRef: 'bot-item:item-98',
+      workerState: 'ready'
+    })
+    fx.insertContext({
+      id: 'ctx_run',
+      assignee: 'sess-run',
+      creator: 'chat-main',
+      dispatchedAt: '2026-12-18 02:00:00',
+      completedAt: null,
+      status: 'dispatched',
+      originRef: 'bot-item:item-98',
+      workerState: 'ready'
+    })
+    fx.insertDomainRecord('sess-done', ['ses_done'])
+    fx.insertDomainRecord('sess-stop', ['ses_stop'])
+    fx.insertDomainRecord('sess-run', ['ses_run'])
+    fx.insertDomainRecord('chat-main', ['ses_main'])
+    fx.insertMessage('ses_done', t(1, 10), { input: 100, output: 10 })
+    fx.insertMessage('ses_stop', t(1, 40), { input: 400, output: 40 })
+    // Mensagem depois do próximo despacho na mesma sessão: o trecho aberto de ctx_stop para em 02:30.
+    fx.insertMessage('ses_stop', t(2, 35), { input: 50, output: 5 })
+    fx.insertMessage('ses_run', t(2, 5), { input: 70, output: 7 })
+    fx.insertMessage('ses_run', t(2, 55), { input: 20, output: 2 })
+    fx.insertMessage('ses_main', t(1, 30), { input: 10, output: 1 })
+    fx.insertMessage('ses_main', t(2, 59), { input: 5, output: 1 })
+
+    const usage = await readLocalUsage(fx.options(now))
+    const done = usage.dispatches.ctx_done
+    const stop = usage.dispatches.ctx_stop
+    const later = usage.dispatches.ctx_later
+    const run = usage.dispatches.ctx_run
+
+    assert.equal(done?.timingStatus, 'completed')
+    assert.deepEqual(done?.tokens, {
+      input: 100,
+      output: 10,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0
+    })
+    assert.equal(formatDispatchDuration(done, now), '15m0s')
+
+    assert.equal(stop?.timingStatus, 'no-end')
+    assert.equal(stop?.dispatchedAtMs, t(1, 30))
+    assert.equal(stop?.completedAtMs, undefined)
+    assert.equal(stop?.workerState, 'stop_unknown')
+    assert.deepEqual(stop?.tokens, {
+      input: 400,
+      output: 40,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0
+    })
+    assert.equal(stop?.tokensPartial, true)
+    assert.equal(formatDispatchDuration(stop, now), '—')
+
+    assert.equal(later?.timingStatus, 'running')
+    assert.deepEqual(later?.tokens, {
+      input: 50,
+      output: 5,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0
+    })
+    assert.equal(later?.tokensPartial, true)
+    assert.equal(formatDispatchDuration(later, now), '30m')
+
+    assert.equal(run?.timingStatus, 'running')
+    assert.deepEqual(run?.tokens, {
+      input: 90,
+      output: 9,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0
+    })
+
+    const item = usage.itemsByKey['bot-a#98']
+    assert.equal(item?.timeStatus, 'running')
+    assert.equal(item?.createdAtMs, created)
+    assert.equal(item?.closedAtMs, undefined)
+    assert.equal(formatItemDuration(item, now), '2h')
+    // Total inclui o trecho parcial de stop_unknown, mas o tempo somado dos workers não.
+    assert.deepEqual(item?.tokens, {
+      input: 655,
+      output: 66,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0
+    })
+    assert.equal(item?.tokensPartial, true)
+    assert.deepEqual(item?.principal, {
+      chatId: 'chat-main',
+      tokens: { input: 15, output: 2, reasoning: 0, cacheRead: 0, cacheWrite: 0 }
+    })
+    const itemUsages = (item?.dispatchIds ?? []).map((id) => usage.dispatches[id])
+    const summary = summarizeDispatchDurations(itemUsages, now)
+    assert.equal(summary.completedCount, 1)
+    assert.equal(summary.runningCount, 2)
+    assert.equal(summary.noEndCount, 1)
+    assert.equal(summary.completedMs, 15 * 60_000)
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('sem nativo no handle chain e sessão sem uso ficam ocultos (sem inventar zero); banco ausente degrada para sem dado', async () => {
+  const fx = createFixture()
+  try {
+    const created = t(1, 0)
+    const closed = t(2, 0)
+    fx.insertItem({
+      uid: 'item-87',
+      number: 87,
+      ownerBotId: 'bot-b',
+      chatId: 'chat-old',
+      status: 'done',
+      createdAt: created,
+      closedAt: closed
+    })
+    fx.insertContext({
+      id: 'ctx_old',
+      assignee: 'sess-unknown',
+      creator: 'chat-old',
+      dispatchedAt: '2026-12-18 01:10:00',
+      completedAt: '2026-12-18T01:30:00.000Z',
+      status: 'completed',
+      originRef: 'bot-item:item-87',
+      workerState: 'succeeded'
+    })
+    // Chat antigo: a cadeia atual só tem uma sessão nativa criada depois da janela do item.
+    fx.insertDomainRecord('chat-old', ['ses_new'])
+    fx.insertDomainRecord('chat-zero', ['ses_zero'])
+    fx.insertSessionTotals('ses_new', { input: 500, output: 50 })
+    fx.insertSessionTotals('ses_zero', { input: 0, output: 0 })
+    fx.insertMessage('ses_new', t(5, 0), { input: 500, output: 50 })
+
+    const usage = await readLocalUsage(fx.options(t(6, 0)))
+    const item = usage.itemsByKey['bot-b#87']
+    assert.ok(item)
+    assert.equal(item?.timeStatus, 'closed')
+    assert.equal(item?.tokens, undefined)
+    assert.deepEqual(item?.principal, { chatId: 'chat-old' })
+    const dispatch = usage.dispatches.ctx_old
+    // Tempo real existe mesmo sem sessão nativa; tokens do worker ficam ocultos.
+    assert.equal(dispatch?.timingStatus, 'completed')
+    assert.deepEqual(dispatch?.tokens, undefined)
+    assert.equal(formatDispatchDuration(dispatch, t(6, 0)), '20m0s')
+    // Acumulado do chat usa a sessão atual; sessão sem uso não gera chip.
+    assert.deepEqual(usage.chatTokens['chat-old'], {
+      input: 500,
+      output: 50,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0
+    })
+    assert.equal(usage.chatTokens['chat-zero'], undefined)
+
+    // Sem o opencode.db: tempo continua vindo de bot-items/orchestration; tokens ficam ocultos.
+    const noOpencode = await readLocalUsage({
+      now: t(6, 0),
+      paths: { ...fx.paths, opencodeDb: path.join(fx.dir, 'nao-existe.db') }
+    })
+    assert.equal(noOpencode.itemsByKey['bot-b#87']?.timeStatus, 'closed')
+    assert.equal(noOpencode.itemsByKey['bot-b#87']?.tokens, undefined)
+    assert.equal(noOpencode.dispatches.ctx_old?.tokens, undefined)
+    assert.deepEqual(noOpencode.chatTokens, {})
+
+    // Arquivo inválido/schema quebrado nunca lança: devolve snapshot vazio.
+    const invalidFile = path.join(fx.dir, 'broken.sqlite')
+    writeFileSync(invalidFile, 'not a sqlite database')
+    const broken = await readLocalUsage({
+      now: t(6, 0),
+      paths: {
+        orchestrationDb: invalidFile,
+        botItemsDb: invalidFile,
+        agentSessionDomainDb: invalidFile,
+        opencodeDb: path.join(fx.dir, 'missing.db')
+      }
+    })
+    assert.deepEqual(broken, { chatTokens: {}, dispatches: {}, itemsByUid: {}, itemsByKey: {} })
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('resolveLocalUsagePaths respeita override de diretórios e arquivos', () => {
+  const paths = resolveLocalUsagePaths({
+    homedir: '/home/teste',
+    platform: 'linux',
+    env: {},
+    orcaDataDir: '/tmp/orca-data',
+    opencodeDbPath: '/tmp/opencode/opencode.db'
+  })
+  assert.equal(paths.orchestrationDb, path.join('/tmp/orca-data', 'orchestration.db'))
+  assert.equal(paths.botItemsDb, path.join('/tmp/orca-data', 'bot-items.sqlite'))
+  assert.equal(paths.agentSessionDomainDb, path.join('/tmp/orca-data', 'agent-session-domain.db'))
+  assert.equal(paths.opencodeDb, '/tmp/opencode/opencode.db')
+})

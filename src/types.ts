@@ -40,6 +40,87 @@ export type WorkerAttentionKind = 'permission' | 'credit' | 'error' | 'ok'
 /** `Local` é o runtime onde o Orca Desktop roda; `SSH` é um host remoto pareado. */
 export type HostKind = 'local' | 'ssh'
 
+/**
+ * Tokens de uma sessão/trecho: `input` é entrada nova (sem cache), `output` é saída;
+ * cache lido/escrito, raciocínio e custo ficam separados de entrada/saída.
+ */
+export interface TokenUsageSummary {
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite: number
+  reasoning: number
+  cost?: number
+}
+
+/** `completed` = fim registrado; `running` = em andamento (parcial); `no-end` = sem fim registrado. */
+export type DispatchTimingStatus = 'completed' | 'running' | 'no-end'
+
+/** Tempo e tokens de um despacho/worker, recortados pela janela real do despacho. */
+export interface DispatchUsage {
+  dispatchedAtMs?: number
+  completedAtMs?: number
+  timingStatus?: DispatchTimingStatus
+  /** Estado bruto de `worker_dispatches.state` (ex.: `succeeded`, `stop_unknown`). */
+  workerState?: string
+  /** Estado bruto de `dispatch_contexts.status` (`completed`, `failed`, `dispatched`, ...). */
+  dispatchStatus?: string
+  tokens?: TokenUsageSummary
+  /** `true` quando os tokens cobrem trecho parcial (em andamento ou sem fim registrado). */
+  tokensPartial?: boolean
+}
+
+/** Chat do bot principal que tocou o item (`creator_orca_session_id` dos despachos). */
+export interface ItemPrincipalUsage {
+  chatId?: string
+  tokens?: TokenUsageSummary
+}
+
+/** Tempo e tokens de um item (em andamento ou finalizado), sempre a partir das fontes reais. */
+export interface ItemUsage {
+  /** Criação real em `bot-items.sqlite` (ms UTC). */
+  createdAtMs?: number
+  /** Fechamento real em `bot-items.sqlite` (ms UTC). */
+  closedAtMs?: number
+  /** `running` (em andamento), `closed` (finalizado) ou `unknown` (sem dado). */
+  timeStatus?: 'running' | 'closed' | 'unknown'
+  /** Total do item = soma dos workers (por janela) + chat do bot principal (janela do item). */
+  tokens?: TokenUsageSummary
+  /** `true` quando algum componente do total é parcial. */
+  tokensPartial?: boolean
+  principal?: ItemPrincipalUsage
+  /** Usos por dispatch ligado ao item (tempo/tokens de cada worker). */
+  dispatches?: Record<string, DispatchUsage>
+}
+
+/** Registro de dispatch lido das fontes locais (inclui vínculo com o item). */
+export interface LocalDispatchUsageRecord extends DispatchUsage {
+  dispatchId: string
+  itemUid?: string
+  itemNumber?: number
+}
+
+/** Registro de item lido das fontes locais (tempo, tokens, principal e dispatches). */
+export interface LocalItemUsageRecord extends ItemUsage {
+  uid: string
+  number: number
+  ownerBotId: string
+  chatId?: string
+  dispatchIds?: string[]
+}
+
+/** Dados locais de tempo/tokens agregados pelo worker (JSON puro; nunca vai inteiro ao painel). */
+export interface LocalUsageSnapshot {
+  /** chatId (lowercase) -> tokens acumulados da(s) sessão(ões) nativa(s) do chat. */
+  chatTokens: Record<string, TokenUsageSummary>
+  /** dispatchId -> tempo/tokens recortados pela janela do despacho. */
+  dispatches: Record<string, LocalDispatchUsageRecord>
+  /** uid do item -> uso do item. */
+  itemsByUid: Record<string, LocalItemUsageRecord>
+  /** `${ownerBotId.toLowerCase()}#${number}` -> uso do item. */
+  itemsByKey: Record<string, LocalItemUsageRecord>
+}
+
 export type TimelineNodeKind = 'owner' | 'worker' | 'failure-branch' | 'pr' | 'stage'
 
 export type TimelineTone = 'owner' | 'worker' | 'failure' | 'pr' | 'stage'
@@ -188,6 +269,8 @@ export interface WorkerExecution {
   terminal?: string
   /** Handle alternativo do worker (`structworker_<uuid>`), quando o host reporta. */
   handle?: string
+  /** Tempo/tokens reais do worker (fontes locais; ausente quando não há dado). */
+  usage?: DispatchUsage
 }
 
 export interface BotNode {
@@ -228,6 +311,10 @@ export interface BotNode {
   hostKind?: HostKind
   /** Nome real do ambiente remoto, para tooltip. */
   hostDetail?: string
+  /** Tokens acumulados da sessão nativa do chat exibido no card (Home ou chat aberto). */
+  chatTokens?: TokenUsageSummary
+  /** Chat cuja sessão nativa originou `chatTokens`, para tooltip. */
+  chatUsageId?: string
 }
 
 export interface TaskFlowItem {
@@ -300,6 +387,8 @@ export interface TaskFlowItem {
   chatIsHome?: boolean
   /** Nota de fechamento de item finalizado (`closeNote`). */
   closeNote?: string
+  /** Tempo/tokens reais do item (por worker e bot principal), quando houver dado local. */
+  usage?: ItemUsage
 }
 
 export interface FlowEdge {
@@ -448,6 +537,8 @@ export interface DoneHistoryItem {
   linkedDispatches?: string[]
   lastWorkerState?: string
   timelineNodes?: ItemTimelineNode[]
+  /** Tempo/tokens reais do item finalizado, quando houver dado local. */
+  usage?: ItemUsage
 }
 
 export interface DoneHistoryResult {
@@ -793,6 +884,8 @@ export interface BuildInput {
   ownerName?: string
   /** Rótulo do ambiente remoto vindo de settings/overlay. */
   remoteLabel?: string
+  /** Dados locais de tempo/tokens (somente leitura dos DBs do runtime local). */
+  localUsage?: LocalUsageSnapshot
 }
 
 /** Pedido do painel para abrir o Home/chat de um bot. */
