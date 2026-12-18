@@ -731,7 +731,7 @@ test('modelLabelFor extrai provider/model dinamicamente e não assume DeepSeek s
   assert.equal(modelLabelFor('antigravity'), 'Antigravity · modelo não especificado (padrão)')
 })
 
-test('BotNode usa launch.model real para antigravity/claude/codex/opencode e preserva rawAgent/effort', () => {
+test('BotNode usa model do chat real (não launch.model) e preserva rawAgent/launchModel/effort', () => {
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
@@ -772,7 +772,15 @@ test('BotNode usa launch.model real para antigravity/claude/codex/opencode e pre
     itemsByBotName: {},
     workers: [],
     worktrees: [],
-    workerShows: {}
+    workerShows: {},
+    botChats: {
+      'bot-ag': [{ id: 'chat-ag', title: 'Home', home: true, model: 'gemini-4-hydrogen' }],
+      'bot-claude': [{ id: 'chat-claude', title: 'Home', home: true, model: 'claude-opus-4-6' }],
+      'bot-codex': [{ id: 'chat-codex', title: 'Home', home: true, model: 'gpt-5.4' }],
+      'bot-oc': [
+        { id: 'chat-oc', title: 'Home', home: true, model: 'opencode-go/deepseek-v4.1-flash' }
+      ]
+    }
   })
   const byId = new Map(snap.bots.map((bot) => [bot.id, bot]))
 
@@ -802,7 +810,7 @@ test('BotNode usa launch.model real para antigravity/claude/codex/opencode e pre
   assert.equal(opencode?.modelStatus, 'standard')
 })
 
-test('BotNode sem launch.model: antigravity/claude/codex ficam unspecified; opencode local usa global; remoto não inventa', () => {
+test('BotNode sem model no chat ignora launch.model/global do OpenCode e fica neutro', () => {
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
@@ -813,7 +821,8 @@ test('BotNode sem launch.model: antigravity/claude/codex ficam unspecified; open
         id: 'bot-claude',
         name: 'Claude Bot',
         agent: 'claude',
-        rawAgent: 'claude'
+        rawAgent: 'claude',
+        launchModel: 'claude-opus-4-6'
       }),
       record({
         folder: 'codex-bot',
@@ -849,6 +858,8 @@ test('BotNode sem launch.model: antigravity/claude/codex ficam unspecified; open
   assert.equal(claude?.rawAgent, 'claude')
   assert.equal(claude?.modelStatus, 'unspecified')
   assert.equal(claude?.modelLabel, 'Claude')
+  assert.equal(claude?.modelLabel.includes('claude-opus-4-6'), false)
+  assert.equal(claude?.launchModel, 'claude-opus-4-6')
 
   const codex = byId.get('bot-codex')
   assert.equal(codex?.rawAgent, 'codex')
@@ -856,13 +867,54 @@ test('BotNode sem launch.model: antigravity/claude/codex ficam unspecified; open
   assert.equal(codex?.modelLabel, 'Codex')
 
   const local = byId.get('bot-oc-local')
-  assert.equal(local?.modelStatus, 'standard')
-  assert.equal(local?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(local?.modelStatus, 'unspecified')
+  assert.equal(local?.modelLabel, 'OpenCode · modelo não especificado (padrão)')
+  assert.equal(local?.modelLabel?.includes('deepseek') ?? false, false)
 
   const remote = byId.get('bot-oc-remote')
   assert.equal(remote?.rawAgent, 'opencode')
   assert.equal(remote?.modelStatus, 'unspecified')
   assert.equal(remote?.modelLabel?.includes('deepseek') ?? false, false)
+})
+
+test('BotNode usa chat fechado com model salvo e oculta pill quando chat vem sem model', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'lead-3d', id: 'bot-lead3d', name: 'Team lead-3D', agent: 'opencode' }),
+      record({ folder: 'weblab', id: 'bot-weblab', name: 'WebLab-3D', agent: 'opencode' })
+    ],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {},
+    botChats: {
+      'bot-lead3d': [
+        {
+          id: 'chat-home-closed',
+          title: 'Home',
+          home: true,
+          closed: true,
+          model: 'opencode-go/glm-5.3'
+        }
+      ],
+      'bot-weblab': [
+        { id: 'chat-home-null', title: 'Home', home: true, model: null },
+        { id: 'chat-other', title: 'Outra', home: false, model: 'opencode-go/deepseek-v4.1-flash' }
+      ]
+    }
+  })
+  const byId = new Map(snap.bots.map((bot) => [bot.id, bot]))
+  const lead = byId.get('bot-lead3d')
+  assert.equal(lead?.modelLabel, 'OpenCode Go · glm-5.3')
+  assert.equal(lead?.modelStatus, 'standard')
+
+  const weblab = byId.get('bot-weblab')
+  assert.equal(weblab?.modelStatus, 'unspecified')
+  assert.equal(weblab?.modelLabel?.includes('deepseek') ?? false, false)
+  assert.equal(weblab?.modelLabel, 'OpenCode · modelo não especificado (padrão)')
 })
 
 test('WorkerExecution usa provider/model real do worker-show quando worker-list só informa o motor', () => {
@@ -1005,7 +1057,7 @@ test('sessão viva exibe metadado real do agente do worktree e rótulo honesto q
   assert.equal(sessionUnknown?.modelLabel.includes('DeepSeek'), false)
 })
 
-test('sessão Home de bot opencode sem modelo usa o model global do opencode.jsonc sem alerta', () => {
+test('sessão Home sem model no chat ignora model global do opencode.jsonc e fica neutra', () => {
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
@@ -1028,35 +1080,202 @@ test('sessão Home de bot opencode sem modelo usa o model global do opencode.jso
   const session = snap.bots
     .find((bot) => bot.name === 'Repo Bot')
     ?.activeWorkers.find((worker) => worker.kind === 'session')
-  assert.equal(session?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
-  assert.equal(session?.modelStatus, 'standard')
+  assert.equal(session?.modelLabel, 'OpenCode · modelo não especificado (padrão)')
+  assert.equal(session?.modelStatus, 'unspecified')
+  assert.equal(session?.modelLabel.includes('deepseek'), false)
 })
 
-test('sessão Home usa model global explícito e mantém modelStatus standard', () => {
+test('sessão Home usa model do chat (liveModel) e ignora global/launch mesmo quando divergem', () => {
+  const sessionId = '11111111-1111-4111-8111-111111111111'
   const snap = buildSnapshot({
     now: NOW,
     showDoneHours: 24,
-    bots: [record({ folder: 'integration', id: 'bot-repo', name: 'Repo Bot', agent: 'opencode' })],
+    bots: [
+      record({
+        folder: 'integration',
+        id: 'bot-repo',
+        name: 'Repo Bot',
+        agent: 'opencode',
+        launchModel: 'opencode-go/deepseek-v4.1-flash'
+      })
+    ],
     botMeta: [],
     itemsByBotName: {},
     workers: [],
     worktrees: [
       {
-        worktreeId: 'wt-home-free-global',
+        worktreeId: 'wt-home-live',
         bot: 'Repo Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            orcaSessionId: sessionId,
+            address: `orca_session_id:${sessionId}`
+          }
+        ]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'bot-repo': [
+        {
+          id: sessionId,
+          title: 'Home',
+          home: true,
+          lastActivityAt: NOW - 1_000,
+          model: 'opencode-go/glm-5.3'
+        }
+      ]
+    },
+    opencodeGlobalModel: 'opencode-go/deepseek-v4.1-flash'
+  })
+  const bot = snap.bots.find((entry) => entry.name === 'Repo Bot')
+  const session = bot?.activeWorkers.find((worker) => worker.kind === 'session')
+  assert.equal(session?.modelLabel, 'OpenCode Go · glm-5.3')
+  assert.equal(session?.modelStatus, 'standard')
+  assert.equal(session?.chatId, sessionId)
+  assert.equal(bot?.modelLabel, 'OpenCode Go · glm-5.3')
+  assert.equal(bot?.modelStatus, 'standard')
+})
+
+test('sessão viva usa model de agent list e cai em neutro quando chat/sessão não informam', () => {
+  const sessionId = '22222222-2222-4222-8222-222222222222'
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })
+    ],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-agent-list',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            orcaSessionId: sessionId,
+            address: `orca_session_id:${sessionId}`
+          }
+        ]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'bot-fe': [
+        { id: sessionId, title: 'Home', home: true, lastActivityAt: NOW - 1_000, model: null }
+      ]
+    },
+    orcaAgents: [
+      {
+        orcaSessionId: sessionId,
+        agent: 'opencode',
+        model: 'opencode-go/glm-5.3'
+      }
+    ]
+  })
+  const session = snap.bots
+    .find((bot) => bot.name === 'Frontend Bot')
+    ?.activeWorkers.find((worker) => worker.kind === 'session')
+  assert.equal(session?.modelLabel, 'OpenCode Go · glm-5.3')
+  assert.equal(session?.modelStatus, 'standard')
+})
+
+test('linha de subagente usa model vivo da sessão em agent list e fica neutra sem model', () => {
+  const liveSessionId = '33333333-3333-4333-8333-333333333333'
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })
+    ],
+    botMeta: [],
+    itemsByBotName: {
+      'Frontend Bot': [
+        item({
+          number: 90,
+          title: 'Subagente com modelo vivo',
+          status: 'in-progress',
+          links: [
+            { kind: 'dispatch', ref: 'ctx_live', state: 'working' },
+            { kind: 'dispatch', ref: 'ctx_unknown', state: 'working' }
+          ]
+        })
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_live',
+        taskId: 'task-live',
+        state: 'working',
+        agent: 'opencode/opencode-go/deepseek-v4.1-flash',
+        workspace: 'wt-live',
+        host: 'local'
+      },
+      {
+        dispatchId: 'ctx_unknown',
+        taskId: 'task-unknown',
+        state: 'working',
+        agent: 'opencode',
+        workspace: 'wt-unknown',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-live',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            orcaSessionId: liveSessionId,
+            address: `orca_session_id:${liveSessionId}`
+          }
+        ]
+      },
+      {
+        worktreeId: 'wt-unknown',
+        bot: 'Frontend Bot',
         hostId: 'local',
         status: 'working',
         agents: [{ state: 'working', agentType: 'opencode' }]
       }
     ],
-    workerShows: {},
-    opencodeGlobalModel: 'opencode/big-pickle'
+    workerShows: {
+      ctx_live: {
+        dispatchId: 'ctx_live',
+        providerModel: 'opencode/opencode-go/deepseek-v4.1-flash'
+      }
+    },
+    orcaAgents: [
+      {
+        orcaSessionId: liveSessionId,
+        agent: 'opencode',
+        model: 'opencode-go/glm-5.3'
+      }
+    ],
+    opencodeGlobalModel: 'opencode-go/deepseek-v4.1-flash'
   })
-  const session = snap.bots
-    .find((bot) => bot.name === 'Repo Bot')
-    ?.activeWorkers.find((worker) => worker.kind === 'session')
-  assert.equal(session?.modelLabel, 'OpenCode · big-pickle')
-  assert.equal(session?.modelStatus, 'standard')
+  const workers = snap.bots.find((bot) => bot.name === 'Frontend Bot')?.activeWorkers ?? []
+  const live = workers.find((worker) => worker.dispatchId === 'ctx_live')
+  assert.equal(live?.modelLabel, 'OpenCode Go · glm-5.3')
+  assert.equal(live?.modelStatus, 'standard')
+
+  const unknown = workers.find((worker) => worker.dispatchId === 'ctx_unknown')
+  assert.equal(unknown?.modelLabel, modelLabelFor('opencode'))
+  assert.equal(unknown?.modelStatus, 'unspecified')
+  assert.equal(unknown?.modelLabel.includes('deepseek'), false)
 })
 
 test('modelo global do opencode.jsonc nunca sobrescreve worker supervisionado nem sessão com modelo explícito', () => {

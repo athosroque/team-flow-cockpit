@@ -2823,6 +2823,33 @@ test('Drawer de Finalizados evita duplicar closeNote em Descrição quando não 
   assert.ok(drawerBlock.includes('? undefined'))
 })
 
+test('Modelo no card/linha: estado nulo fica neutro/oculto e só exibe model confirmado', () => {
+  const realBlock = frame.slice(
+    frame.indexOf('function realBotModelText'),
+    frame.indexOf('function botEngineTitle')
+  )
+  assert.ok(realBlock.includes("bot.modelStatus === 'unspecified'"))
+  assert.ok(realBlock.includes('return null'))
+  const botPill = frame.slice(
+    frame.indexOf('function botModelPill'),
+    frame.indexOf('function statusPill')
+  )
+  assert.ok(botPill.includes("if (!model) return ''"))
+  const displayBlock = frame.slice(
+    frame.indexOf('function workerModelDisplay'),
+    frame.indexOf('function workerModelHtml')
+  )
+  assert.ok(
+    displayBlock.includes(
+      "const compact = status === 'unspecified' ? '' : compactModelLabel(worker.modelLabel)"
+    )
+  )
+  assert.ok(displayBlock.includes('if (!compact)'))
+  assert.ok(displayBlock.includes("text: 'opencode · padrão'"))
+  assert.ok(displayBlock.includes("text: 'antigravity · padrão'"))
+  assert.equal(displayBlock.includes('worker.modelLabel ||'), false)
+})
+
 test('Finalizados: barra de filtros renderiza "Todos" exatamente uma vez', () => {
   const panelBlock = frame.slice(
     frame.indexOf('function doneHistoryPanelHtml'),

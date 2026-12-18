@@ -141,7 +141,7 @@ function localDiskBot(id: string, name: string): BotFsRecord {
 
 test('signatureOf e snapshotStructuralSignature detectam troca de motor ou modelo real do bot', () => {
   const NOW = 1_800_000_000_000
-  const snapshotFor = (overrides: Partial<BotFsRecord>) =>
+  const snapshotFor = (overrides: Partial<BotFsRecord>, model?: string | null) =>
     buildSnapshot({
       now: NOW,
       showDoneHours: 24,
@@ -157,21 +157,20 @@ test('signatureOf e snapshotStructuralSignature detectam troca de motor ou model
       itemsByBotName: {},
       workers: [],
       worktrees: [],
-      workerShows: {}
+      workerShows: {},
+      ...(model !== undefined
+        ? {
+            botChats: {
+              'bot-x': [{ id: 'chat-x', title: 'Home', home: true, model }]
+            }
+          }
+        : {})
     })
 
   const base = snapshotFor({})
   const engineChanged = snapshotFor({ agent: 'claude', rawAgent: 'claude' })
-  const modelA = snapshotFor({
-    agent: 'opencode',
-    rawAgent: 'opencode',
-    launchModel: 'opencode-go/deepseek-v4.1-flash'
-  })
-  const modelB = snapshotFor({
-    agent: 'opencode',
-    rawAgent: 'opencode',
-    launchModel: 'opencode/big-pickle'
-  })
+  const modelA = snapshotFor({ agent: 'opencode', rawAgent: 'opencode' }, 'opencode-go/deepseek-v4.1-flash')
+  const modelB = snapshotFor({ agent: 'opencode', rawAgent: 'opencode' }, 'opencode/big-pickle')
 
   assert.equal(base.bots[0].modelStatus, 'unspecified')
   assert.notEqual(signatureOf(base), signatureOf(engineChanged))
@@ -316,6 +315,89 @@ test('gather: fallback local preserva bots do disco e consulta itens/chats sem -
     assert.ok(args.includes('--environment'))
     assert.equal(args[args.indexOf('--environment') + 1], 'remote-host-a')
   }
+})
+
+test('gather: card usa model do chat Home e linha de subagente usa model vivo do agent list', async () => {
+  const sessionId = '44444444-4444-4444-8444-444444444444'
+  const bridge = {
+    configure: () => undefined,
+    botList: async () => [{ id: 'bot-lead', name: 'Team lead-3D', agent: 'opencode' }],
+    botListLocalFailed: () => false,
+    botScopeFor: () => 'local',
+    botEnvironmentFor: () => null,
+    workerList: async () => [
+      {
+        dispatchId: 'ctx_live',
+        taskId: 'task-live',
+        state: 'working',
+        agent: 'opencode',
+        workspace: 'wt-live',
+        host: 'local'
+      }
+    ],
+    worktreePs: async () => [
+      {
+        worktreeId: 'wt-live',
+        bot: 'Team lead-3D',
+        hostId: 'local',
+        status: 'working',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            orcaSessionId: sessionId,
+            address: `orca_session_id:${sessionId}`
+          }
+        ]
+      }
+    ],
+    workerScopeFor: () => 'local',
+    worktreeScopeFor: () => 'local',
+    remoteHostId: async () => 'local',
+    botChats: async () => [
+      {
+        id: 'home-chat',
+        title: 'Home',
+        home: true,
+        lastActivityAt: Date.now() - 1_000,
+        model: 'opencode-go/glm-5.3'
+      }
+    ],
+    agentList: async () => [
+      {
+        orcaSessionId: sessionId,
+        agent: 'opencode',
+        model: 'opencode-go/deepseek-v4.1-flash'
+      }
+    ],
+    botItems: async () => [
+      {
+        number: 1,
+        title: 'Tarefa com worker',
+        status: 'in-progress',
+        links: [{ kind: 'dispatch', ref: 'ctx_live', state: 'working' }]
+      }
+    ],
+    botItemsAll: async () => ({ items: [], cached: false, truncated: false }),
+    workerShow: async () => null,
+    workerListPaginationWarning: () => null,
+    diagnostics: () => undefined,
+    degradation: () => ({ degraded: false, sources: [] }),
+    listPairedServers: async () => []
+  } as unknown as ReturnType<typeof createBridge>
+  const snapshot = await gather({} as OrcaWorkerApi, baseSettings(), true, {
+    bridge,
+    loadBotRecords: async () => [],
+    loadRemoteBotRecords: async () => [],
+    loadLocalOverlay: async () => ({}),
+    readOpencodeGlobalModel: async () => 'opencode-go/modelo-global-errado'
+  })
+  const bot = snapshot.bots.find((entry) => entry.name === 'Team lead-3D')
+  assert.equal(bot?.modelLabel, 'OpenCode Go · glm-5.3')
+  assert.equal(bot?.modelStatus, 'standard')
+  const worker = bot?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_live')
+  assert.equal(worker?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(worker?.modelStatus, 'standard')
 })
 
 test('readSettings lê cliPath, language, localOverlayPath e targetEnvironment padrão local', async () => {

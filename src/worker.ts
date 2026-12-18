@@ -58,6 +58,7 @@ import type {
   LocalOverlay,
   MemoryDiagnosticsSide,
   PanelLanguageSetting,
+  RawAgentInfo,
   RawBotChat,
   RawItem,
   RawWorker,
@@ -71,7 +72,7 @@ import type {
 export const MAX_POST_BYTES = 256 * 1024
 export const MAX_WORKER_SHOWS = 6
 /** Teto suave de `bot chats` para bots não vivos (bots vivos nunca são cortados). */
-export const MAX_BOT_CHATS = 12
+export const MAX_BOT_CHATS = 24
 const DEBOUNCE_MS = 350
 const EVENT_COALESCE_MS = 4_000
 const DEFAULT_REFRESH_SECONDS = 15
@@ -535,6 +536,13 @@ async function gatherWithDependencies(
     ? overlay.remoteLabel?.trim() || settings.remoteLabel.trim() || remoteTarget
     : ''
   const effectiveOwnerName = overlay.ownerName?.trim() || settings.ownerName.trim() || ''
+  const readAgents = (): Promise<RawAgentInfo[]> => {
+    const listAgents = (bridge as { agentList?: (force?: boolean) => Promise<RawAgentInfo[]> })
+      .agentList
+    return typeof listAgents === 'function'
+      ? listAgents.call(bridge, force).catch(() => [] as RawAgentInfo[])
+      : Promise.resolve([] as RawAgentInfo[])
+  }
   const [
     diskRecords,
     remoteRecords,
@@ -542,7 +550,8 @@ async function gatherWithDependencies(
     rawWorkers,
     rawWorktrees,
     remoteHostId,
-    opencodeGlobalModel
+    opencodeGlobalModel,
+    orcaAgents
   ] = await Promise.all([
     readBotRecords().catch(() => []),
     remoteAvatarsEnabled
@@ -557,7 +566,8 @@ async function gatherWithDependencies(
     bridge.workerList(force).catch(() => [] as RawWorker[]),
     bridge.worktreePs(force).catch(() => [] as RawWorktree[]),
     bridge.remoteHostId(force).catch(() => null),
-    readGlobalModel().catch(() => null)
+    readGlobalModel().catch(() => null),
+    readAgents()
   ])
 
   const workers = rawWorkers.map((raw) =>
@@ -646,19 +656,27 @@ async function gatherWithDependencies(
   const workingNames = workingBotNames(worktrees)
   // Bots vivos (por id, nome ou pasta) nunca são cortados no teto: se um remetente ativo
   // precisa de resolução, seus chats seguem sendo consultados. Sessões já conhecidas são
-  // reaproveitadas no mapa `sessionBots` sem novos spawns.
+  // reaproveitadas no mapa `sessionBots` sem novos spawns; os demais bots entram no teto
+  // restante para o card exibir o modelo do chat (Home/vivo) em vez de um default antigo.
   const workingTargets = records.filter((record) => recordMatchesBotKeys(record, workingNames))
+  const workingTargetSet = new Set(workingTargets)
   const knownSessionBotIds = new Set(
     Object.values(cached?.sessionBots ?? {}).map((entry) => entry.botId.trim().toLowerCase())
   )
   const knownTargets = records
     .filter(
       (record) =>
-        !workingTargets.includes(record) &&
+        !workingTargetSet.has(record) &&
         knownSessionBotIds.has(record.id.trim().toLowerCase())
     )
     .slice(0, MAX_BOT_CHATS)
-  const chatTargets = [...workingTargets, ...knownTargets]
+  const knownTargetSet = new Set(knownTargets)
+  // O card do bot exibe o modelo do chat (Home/vivo) de cada bot; chats fechados trazem o
+  // modelo salvo (`--all`), então os demais bots entram enquanto houver espaço no teto.
+  const remainingTargets = records
+    .filter((record) => !workingTargetSet.has(record) && !knownTargetSet.has(record))
+    .slice(0, Math.max(0, MAX_BOT_CHATS - knownTargets.length))
+  const chatTargets = [...workingTargets, ...knownTargets, ...remainingTargets]
   const chatLists = await mapWithConcurrency(chatTargets, CLI_CONCURRENCY, (record) =>
     bridge
       .botChats(record.name, force, scopeForRecord(record), record.id)
@@ -709,6 +727,7 @@ async function gatherWithDependencies(
     worktrees,
     workerShows,
     botChats,
+    ...(orcaAgents.length > 0 ? { orcaAgents } : {}),
     ...(cached?.sessionBots ? { previousSessionBots: cached.sessionBots } : {}),
     opencodeGlobalModel,
     localOverlay: overlay,

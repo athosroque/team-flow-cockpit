@@ -179,6 +179,87 @@ function cleanText(value: unknown): string | undefined {
   return text ? text : undefined
 }
 
+/** Valor de `model` do CLI normalizado; `null` para ausente/vazio/não-string. */
+function cleanModelValue(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed ? trimmed : null
+}
+
+interface LiveSessionModel {
+  model: string
+  agent?: string
+}
+
+/** Mapa `orcaSessionId/chatId -> modelo` a partir de `orcaAgents` e `botChats` do CLI. */
+function buildSessionModelMap(input: BuildInput): Map<string, LiveSessionModel> {
+  const map = new Map<string, LiveSessionModel>()
+  for (const agent of input.orcaAgents ?? []) {
+    if (!agent || typeof agent !== 'object') continue
+    const model = cleanModelValue(agent.model)
+    if (!model) continue
+    const agentName = cleanModelValue(agent.agent)
+    const info: LiveSessionModel = { model, ...(agentName ? { agent: agentName } : {}) }
+    for (const id of sessionIdsFromFields(agent as unknown as Record<string, unknown>)) {
+      const key = id.toLowerCase()
+      if (!map.has(key)) map.set(key, info)
+    }
+  }
+  for (const chats of Object.values(input.botChats ?? {})) {
+    for (const chat of chats ?? []) {
+      if (!chat || typeof chat !== 'object') continue
+      const model = cleanModelValue(chat.model)
+      if (!model) continue
+      for (const id of sessionIdsFromChat(chat)) {
+        const key = id.toLowerCase()
+        if (!map.has(key)) map.set(key, { model })
+      }
+    }
+  }
+  return map
+}
+
+function sessionModelSourceFromMap(
+  map: ReadonlyMap<string, LiveSessionModel>,
+  sessionIds: readonly string[],
+  engineHint: string | null | undefined
+): string | null {
+  for (const id of sessionIds) {
+    const entry = map.get(id.toLowerCase())
+    if (!entry) continue
+    const source = modelSourceForLaunch(entry.agent ?? engineHint, entry.model)
+    if (source) return source
+  }
+  return null
+}
+
+function modelSourceFromChat(
+  chat: RawBotChat | undefined,
+  agent: string | null | undefined
+): string | null {
+  const model = cleanModelValue(chat?.model)
+  if (!model) return null
+  return modelSourceForLaunch(agent, model)
+}
+
+function latestChatByActivity(chats: readonly RawBotChat[]): RawBotChat | undefined {
+  if (chats.length === 0) return undefined
+  return chats.reduce((latest, chat) =>
+    (chat.lastActivityAt ?? 0) >= (latest.lastActivityAt ?? 0) ? chat : latest
+  )
+}
+
+/** Chat do bot que define o modelo do card: Home (aberto ou fechado salvo) ou o aberto mais recente. */
+function modelChatForBot(chats: readonly RawBotChat[]): RawBotChat | undefined {
+  if (chats.length === 0) return undefined
+  const open = chats.filter((chat) => !chat.closed)
+  const openHome = open.filter((chat) => chat.home === true)
+  if (openHome.length > 0) return latestChatByActivity(openHome)
+  const home = chats.filter((chat) => chat.home === true)
+  if (home.length > 0) return latestChatByActivity(home)
+  return latestChatByActivity(open.length > 0 ? open : chats)
+}
+
 /** Só aceita URLs `http(s)`; ignora strings cruas e esquemas perigosos (`javascript:`, `file:`, `data:`...). */
 function httpUrl(value: unknown): string | undefined {
   const clean = cleanText(value)
@@ -1201,15 +1282,33 @@ function workspaceMatchesWorktree(workspace: string | null | undefined, worktree
 }
 
 /**
- * Modelo real da sessão viva: metadado do agente do worktree, worker ativo do
+ * Modelo real da sessão viva: `model` do chat correspondente (`bot chats`),
+ * `model` da sessão em `agent list`, metadado do agente do worktree, worker ativo do
  * `worker-list`/`worker-show` no mesmo workspace ou, por último, o motor do bot.
+ * Nunca usa `launch.model` nem o modelo global do OpenCode como fallback.
  */
 function sessionAgentSource(
   input: BuildInput,
   tree: RawWorktree,
   workingAgent: RawWorktreeAgent | undefined,
-  botAgent: string
+  chat: RawBotChat | undefined,
+  botAgent: string,
+  agentModels: ReadonlyMap<string, LiveSessionModel>
 ): string | null {
+  const chatSource = modelSourceFromChat(chat, botAgent)
+  if (chatSource) return chatSource
+  const sessionIds = [
+    ...(workingAgent
+      ? sessionIdsFromFields(workingAgent as unknown as Record<string, unknown>)
+      : []),
+    ...(chat ? sessionIdsFromChat(chat) : [])
+  ]
+  const liveSource = sessionModelSourceFromMap(
+    agentModels,
+    sessionIds,
+    workingAgent?.agent ?? workingAgent?.agentType ?? botAgent
+  )
+  if (liveSource) return liveSource
   const candidates: string[] = []
   const push = (value: string | null | undefined) => {
     const trimmed = typeof value === 'string' ? value.trim() : ''
@@ -1231,7 +1330,8 @@ function buildLiveSessions(
   input: BuildInput,
   botNodes: BotNode[],
   workersByParent: Map<string, WorkerExecution[]>,
-  items: TaskFlowItem[]
+  items: TaskFlowItem[],
+  agentModels: ReadonlyMap<string, LiveSessionModel>
 ): Map<string, WorkerExecution[]> {
   const byBot = new Map<string, WorkerExecution[]>()
   for (const bot of botNodes) {
@@ -1257,8 +1357,15 @@ function buildLiveSessions(
     const chats = lookupBotData(input.botChats, bot) ?? []
     const workingAgent = pickWorktreeAgent(tree.agents)
     const chat = chatForWorktreeAgent(chats, workingAgent)
-    const agentSource = sessionAgentSource(input, tree, workingAgent, bot.agent)
-    const agent = agentEngine(agentSource ?? undefined)
+    const modelSource = sessionAgentSource(
+      input,
+      tree,
+      workingAgent,
+      chat,
+      bot.agent,
+      agentModels
+    )
+    const agent = agentEngine(modelSource ?? undefined)
     const botFallbackLabel =
       bot.hostKind === 'ssh' ? 'SSH' : bot.hostKind === 'local' ? 'Local' : undefined
     const hostDisplay = resolveHostDisplay({
@@ -1266,17 +1373,6 @@ function buildLiveSessions(
       hostLabel: tree.hostLabel ?? botFallbackLabel,
       hostDetail: tree.hostDetail ?? bot.hostDetail
     })
-    // Sessão Home sem modelo explícito usa o `"model"` global do OpenCode local (inclusive
-    // quando não-padrão); sessões de host remoto/SSH nunca herdam config local do Windows.
-    let modelSource = agentSource
-    if (
-      agent === 'opencode' &&
-      hostDisplay.hostKind === 'local' &&
-      modelStatusFor(modelSource) === 'unspecified'
-    ) {
-      const globalModel = (input.opencodeGlobalModel ?? '').trim()
-      if (globalModel) modelSource = globalModel
-    }
     const title = chat?.title?.trim() || `${bot.name} · Home`
     const promptRaw = clampText(
       (workingAgent?.prompt?.trim() || chat?.lastAsked?.trim() || '').trim()
@@ -1298,9 +1394,9 @@ function buildLiveSessions(
       parentBotId: bot.id,
       parentBotName: bot.name,
       agent,
-      agentIconSrc: agentIconFor(agentSource),
-      modelLabel: modelLabelFor(modelSource),
-      modelStatus: modelStatusFor(modelSource),
+      agentIconSrc: agentIconFor(modelSource ?? bot.agent),
+      modelLabel: modelLabelFor(modelSource ?? bot.agent),
+      modelStatus: modelStatusFor(modelSource ?? undefined),
       host: hostDisplay.host,
       ...(resolvedHostId ? { hostId: resolvedHostId } : {}),
       hostKind: hostDisplay.hostKind,
@@ -1516,13 +1612,14 @@ function dispatchItemContexts(input: BuildInput): Map<string, DispatchItemContex
 }
 
 function pickWorkerAgentSource(
+  liveModelSource: string | null | undefined,
   rawAgent: string | null | undefined,
   linkAgent: string | null | undefined,
   worktreeAgentType: string | null | undefined,
   fallback: string | null | undefined,
   showAgent?: string | null
 ): string | null {
-  const candidates = [rawAgent, linkAgent, showAgent, worktreeAgentType]
+  const candidates = [liveModelSource, rawAgent, linkAgent, showAgent, worktreeAgentType]
     .map((value) => (typeof value === 'string' ? value.trim() : ''))
     .filter(Boolean)
   const specific = candidates.find((value) => value.includes('/'))
@@ -1543,7 +1640,8 @@ function buildWorkerExecutions(
   input: BuildInput,
   botNodes: BotNode[],
   botByFolder: Record<string, BotFsRecord>,
-  itemsByBotId: Map<string, TaskFlowItem[]>
+  itemsByBotId: Map<string, TaskFlowItem[]>,
+  agentModels: ReadonlyMap<string, LiveSessionModel>
 ): Map<string, WorkerExecution[]> {
   const byParent = new Map<string, WorkerExecution[]>()
   const dispatchItems = dispatchItemContexts(input)
@@ -1599,7 +1697,19 @@ function buildWorkerExecutions(
     const link = itemContext?.link
     const show = input.workerShows[raw.dispatchId]
     const worktreeAgent = pickWorktreeAgent(worktree?.agents)
+    const engineHint =
+      worktreeAgent?.agent ??
+      worktreeAgent?.agentType ??
+      raw.agent ??
+      link?.agent ??
+      parent.rawAgent ??
+      parent.agent
+    const workerSessionIds = worktreeAgent
+      ? sessionIdsFromFields(worktreeAgent as unknown as Record<string, unknown>)
+      : []
+    const liveModelSource = sessionModelSourceFromMap(agentModels, workerSessionIds, engineHint)
     const agentSource = pickWorkerAgentSource(
+      liveModelSource,
       raw.agent,
       link?.agent,
       worktreeAgentModelSource(worktreeAgent),
@@ -1719,7 +1829,7 @@ function composeBotNode(
   meta: BotMeta | undefined,
   items: TaskFlowItem[],
   workers: WorkerExecution[],
-  opencodeGlobalModel?: string | null
+  botChats: readonly RawBotChat[] = []
 ): BotNode {
   const open = items.filter((item) => item.status !== 'done')
   const needsYou = open.filter((item) => item.status === 'needs-you').length
@@ -1728,17 +1838,13 @@ function composeBotNode(
   const rawAgent = (record.rawAgent ?? record.agent ?? '').trim()
   const launchModel = (record.launchModel ?? '').trim()
   const launchEffort = (record.launchEffort ?? '').trim()
-  const hostKind = record.hostKind ?? meta?.hostKind
-  const globalModel = (opencodeGlobalModel ?? '').trim()
-  let modelSource: string | null = null
-  if (launchModel) {
-    modelSource = modelSourceForLaunch(record.agent, launchModel)
-  } else if (agent === 'opencode' && hostKind !== 'ssh' && globalModel) {
-    modelSource = globalModel
-  } else if ((record.agent ?? '').trim().includes('/')) {
-    // O próprio `agent` do CLI já traz provider/model real (ex.: `opencode/opencode-go/...`).
-    modelSource = record.agent.trim()
-  }
+  const chatSource = modelSourceFromChat(modelChatForBot(botChats), record.agent)
+  // O modelo exibido no card vem do chat real (CLI); `launch.model`/global ficam como
+  // metadado histórico e nunca viram pill quando o chat não informa modelo.
+  const agentModelSource = (record.agent ?? '').trim().includes('/')
+    ? record.agent.trim()
+    : null
+  const modelSource = chatSource ?? agentModelSource
   const modelStatus: ModelStatus = modelSource ? modelStatusFor(modelSource) : 'unspecified'
   const modelLabel = modelLabelFor(modelSource ?? record.agent)
   return {
@@ -2654,6 +2760,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
 
   const itemByNumber = new Map<string, TaskFlowItem>()
   const itemsByBotId = new Map<string, TaskFlowItem[]>()
+  const botChatsByBotId = new Map<string, RawBotChat[]>()
 
   for (const record of bots) {
     const ownerEngine = agentEngine(record.agent)
@@ -2671,6 +2778,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         name: record.name,
         hostKind: meta?.hostKind
       }) ?? []
+    botChatsByBotId.set(record.id, botChats)
     const rawItems =
       lookupBotData(input.itemsByBotName, {
         id: record.id,
@@ -2824,21 +2932,39 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
   }
 
   const items = [...itemByNumber.values()]
+  const agentModels = buildSessionModelMap(input)
 
   const botNodes: BotNode[] = bots.map((record) => {
     const meta = botMetaById.get(record.id)
     const botItems = items.filter((item) => item.ownerBotId === record.id)
-    return composeBotNode(record, meta, botItems, [], input.opencodeGlobalModel)
+    return composeBotNode(
+      record,
+      meta,
+      botItems,
+      [],
+      botChatsByBotId.get(record.id) ?? []
+    )
   })
 
-  const workersByParent = buildWorkerExecutions(input, botNodes, botByFolder, itemsByBotId)
-  const sessionsByParent = buildLiveSessions(input, botNodes, workersByParent, items)
+  const workersByParent = buildWorkerExecutions(
+    input,
+    botNodes,
+    botByFolder,
+    itemsByBotId,
+    agentModels
+  )
+  const sessionsByParent = buildLiveSessions(input, botNodes, workersByParent, items, agentModels)
   for (const bot of botNodes) {
     const workers = [
       ...(workersByParent.get(bot.id) ?? []),
       ...(sessionsByParent.get(bot.id) ?? [])
     ].sort((a, b) => b.startedAtMs - a.startedAtMs)
     bot.activeWorkers = workers
+    const session = workers.find((worker) => worker.kind === 'session')
+    if (session) {
+      bot.modelLabel = session.modelLabel
+      bot.modelStatus = session.modelStatus
+    }
     bot.activeChatsCount = Math.max(bot.activeChatsCount, sessionsByParent.get(bot.id)?.length ?? 0)
     bot.liveState = liveStateFor(
       bot.needsYouCount,
