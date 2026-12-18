@@ -1,0 +1,69 @@
+name: Team Flow Cockpit CI
+
+on:
+  pull_request:
+    branches: [master, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plugin-checks:
+    name: Plugin validate / test / check
+    runs-on: windows-latest
+    env:
+      ORCA_VERSION: "1.4.313"
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install Orca CLI
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'orca-windows-setup.exe'
+          $url = "https://github.com/stablyai/orca/releases/download/v$env:ORCA_VERSION/orca-windows-setup.exe"
+          curl.exe -fsSL -o $setup $url
+          $proc = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Orca installer exited with code $($proc.ExitCode)" }
+          $candidates = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\orca\resources\bin\orca.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Programs\Orca\resources\bin\orca.exe'),
+            (Join-Path $env:ProgramFiles 'Orca\resources\bin\orca.exe')
+          )
+          $orca = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $orca) {
+            $orca = Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'Programs') -Filter 'orca.exe' -Recurse -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match 'resources\\bin\\orca\.exe$' } |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $orca) {
+            Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'Programs') -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName
+            throw 'orca.exe not found after Orca CLI install'
+          }
+          "ORCA_EXE=$orca" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          (Split-Path -Parent $orca) | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & $orca --version
+
+      - name: Generate plugin typings
+        run: '& $env:ORCA_EXE plugin types .'
+
+      - name: Validate plugin manifest
+        run: '& $env:ORCA_EXE plugin validate . --json'
+
+      - name: Run plugin test suite
+        run: '& $env:ORCA_EXE plugin test . --json'
+
+      - name: Check plugin panel
+        run: '& $env:ORCA_EXE plugin check . --json'

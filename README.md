@@ -132,6 +132,10 @@ orca plugin check . --json
 orca plugin inspect . --json
 ```
 
+- Deliveries go through a PR to `master`; the **Team Flow Cockpit CI** workflow runs `orca plugin validate/test/check` once per PR (no `push` trigger).
+- Merge requires CI green on the same PR head SHA; with CI green the reviewer does not mechanically re-run the suite (only if CI is red, missing, or suspicious).
+- Live validation is behavioral/visual only: minimal smoke + screenshots; the delivery validator never re-runs suites.
+
 ### License
 
 [MIT](./LICENSE) © 2026 athosroque
@@ -236,6 +240,12 @@ Garantias de privacidade:
 - **Zero rede no painel HTML** (CSP restritiva `default-src 'none'; connect-src 'none'`).
 - **Zero escrita automática em `~/.orca/bots/`** — a criação de bots sempre acontece por comandos `orca bot create --offer` copiados e executados por você.
 - **Apenas assets originais sob licença MIT** — ícone do plugin, badges geométricos de motor (`assets/agent-icons/*.png`) e avatares geométricos (`assets/bot-mascots/*.svg`) sem logotipos de terceiros.
+
+### Desenvolvimento e Validação
+
+- Entregas via PR para `master`; o workflow **Team Flow Cockpit CI** roda `orca plugin validate/test/check` uma vez por PR (sem gatilho `push`).
+- Merge exige CI verde no mesmo head_sha do PR; com CI verde o revisor não repete mecanicamente a suíte (só se o CI estiver vermelho, ausente ou suspeito).
+- Validação no ar é comportamental/visual: smoke mínimo + prints; o Validador-Entregas não reexecuta suítes.
 
 ### Licença
 
