@@ -20,6 +20,7 @@ import {
   compactSnapshotToByteBudget,
   isActiveWorker,
   itemCompositeKey,
+  modelChatForBot,
   utf8ByteLength
 } from './data/graph-builder'
 import { toJsonSnapshot } from './data/json-snapshot'
@@ -475,7 +476,10 @@ export interface GatherDependencies {
   loadLocalOverlay?: typeof loadLocalOverlay
   readOpencodeGlobalModel?: () => Promise<string | null>
   /** Leitura local (somente leitura) de tempo/tokens; injetável em testes. */
-  readLocalUsage?: (options?: { now?: number }) => Promise<LocalUsageSnapshot>
+  readLocalUsage?: (options?: {
+    now?: number
+    chatIds?: readonly string[]
+  }) => Promise<LocalUsageSnapshot>
   alertTracker?: WorkerAlertTracker
   now?: () => number
 }
@@ -507,7 +511,7 @@ export async function gather(
     deps.readOpencodeGlobalModel ?? readOpencodeGlobalModel,
     deps.alertTracker ?? workerAlertTracker,
     deps.now ?? (() => Date.now()),
-    (now) => readUsage({ now })
+    (options) => readUsage(options)
   )
 }
 
@@ -525,7 +529,10 @@ async function gatherWithDependencies(
   readGlobalModel: () => Promise<string | null>,
   alertTracker: WorkerAlertTracker,
   readNow: () => number,
-  readUsage: (now: number) => Promise<LocalUsageSnapshot>
+  readUsage: (options: {
+    now: number
+    chatIds?: readonly string[]
+  }) => Promise<LocalUsageSnapshot>
 ): Promise<TelemetrySnapshot> {
   const now = readNow()
   const overlayPath = (settings.localOverlayPath || settings.localConfigPath || '').trim()
@@ -559,8 +566,7 @@ async function gatherWithDependencies(
     rawWorktrees,
     remoteHostId,
     opencodeGlobalModel,
-    orcaAgents,
-    localUsage
+    orcaAgents
   ] = await Promise.all([
     readBotRecords().catch(() => []),
     remoteAvatarsEnabled
@@ -576,8 +582,7 @@ async function gatherWithDependencies(
     bridge.worktreePs(force).catch(() => [] as RawWorktree[]),
     bridge.remoteHostId(force).catch(() => null),
     readGlobalModel().catch(() => null),
-    readAgents(),
-    readUsage(now).catch(() => emptyLocalUsageSnapshot())
+    readAgents()
   ])
 
   const workers = rawWorkers.map((raw) =>
@@ -696,6 +701,29 @@ async function gatherWithDependencies(
   chatTargets.forEach((record, index) => {
     botChats[record.id] = chatLists[index] ?? []
   })
+  // Rodadas do card só são necessárias para os chats candidatos dos bots (Home/modelo do
+  // card e chats abertos que podem ser a sessão viva); os tokens acumulados por chat
+  // continuam sendo lidos para todos (consulta leve na tabela session).
+  const candidateChatIds: string[] = []
+  const seenCandidateChatIds = new Set<string>()
+  const addCandidateChatId = (chatIdRaw: string | undefined): void => {
+    const chatId = (chatIdRaw ?? '').trim()
+    if (!chatId) return
+    const key = chatId.toLowerCase()
+    if (seenCandidateChatIds.has(key)) return
+    seenCandidateChatIds.add(key)
+    candidateChatIds.push(chatId)
+  }
+  for (const chatList of Object.values(botChats)) {
+    addCandidateChatId(modelChatForBot(chatList)?.id)
+    for (const chat of chatList) {
+      if (chat && chat.closed !== true) addCandidateChatId(chat.id)
+    }
+  }
+  const localUsagePromise = readUsage({
+    now,
+    chatIds: candidateChatIds
+  }).catch(() => emptyLocalUsageSnapshot())
 
   const itemLists = await mapWithConcurrency(records, CLI_CONCURRENCY, (record) =>
     bridge
@@ -727,6 +755,7 @@ async function gatherWithDependencies(
       ? await bridge.listPairedServers(force).catch(() => [])
       : []
 
+  const localUsage = await localUsagePromise
   const snapshot = buildSnapshot({
     now,
     showDoneHours: settings.showDoneHours,
@@ -1186,7 +1215,10 @@ export interface DoneHistoryDependencies {
   listTargets?: (force: boolean) => Promise<DoneHistoryBotTarget[]>
   loadBotRecords?: () => Promise<BotFsRecord[]>
   /** Leitura local (somente leitura) de tempo/tokens para os itens finalizados. */
-  readLocalUsage?: (options?: { now?: number }) => Promise<LocalUsageSnapshot>
+  readLocalUsage?: (options?: {
+    now?: number
+    chatIds?: readonly string[]
+  }) => Promise<LocalUsageSnapshot>
 }
 
 function minimalBotNode(target: {
@@ -1363,7 +1395,10 @@ export async function collectDoneHistory(
     const bots = targets.map((target) => target.node)
     const normalized = normalizeDoneHistoryItems(rawByBot, bots)
     const usageReader = deps.readLocalUsage ?? readLocalUsage
-    const localUsage = await usageReader({ now }).catch(() => emptyLocalUsageSnapshot())
+    // Histórico de itens não usa séries de chat: evita consultar mensagens de todos os chats.
+    const localUsage = await usageReader({ now, chatIds: [] }).catch(() =>
+      emptyLocalUsageSnapshot()
+    )
     const enriched = applyLocalUsageToDoneHistory(normalized, localUsage)
     const items = filterDoneHistoryItems(enriched, {
       window,

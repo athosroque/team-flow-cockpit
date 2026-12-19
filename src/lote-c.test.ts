@@ -272,7 +272,39 @@ function panelSnapshot(): TelemetrySnapshot {
     activeWorkers: [],
     openItemsCount: 2,
     needsYouCount: 1,
-    hostKind: 'local'
+    hostKind: 'local',
+    chatTokens: {
+      input: 1_303_798,
+      output: 62_158,
+      cacheRead: 43_962_112,
+      cacheWrite: 0,
+      reasoning: 111_197
+    },
+    chatRounds: {
+      rounds: [
+        {
+          atMs: NOW - 60_000,
+          input: 529,
+          cacheRead: 375_552,
+          cacheWrite: 0,
+          context: 376_081,
+          output: 5
+        },
+        {
+          atMs: NOW - 30_000,
+          input: 370_159,
+          cacheRead: 2_048,
+          cacheWrite: 0,
+          context: 372_207,
+          output: 798
+        }
+      ],
+      total: 184,
+      medianContext: 264_588,
+      peakContext: 376_081,
+      peakRound: 183,
+      lastContext: 372_207
+    }
   }
   const needsItem: TaskFlowItem = {
     number: 1,
@@ -297,9 +329,60 @@ function panelSnapshot(): TelemetrySnapshot {
     nextStepLabel: 'Avançar etapa fictícia',
     status: 'in-progress',
     progressPct: 40,
-    linkedDispatches: [],
+    linkedDispatches: ['ctx_ficticio'],
     updatedAtMs: NOW - 60_000,
-    createdAtMs: NOW - 60_000
+    createdAtMs: NOW - 60_000,
+    usage: {
+      timeStatus: 'running',
+      createdAtMs: NOW - 3_600_000,
+      tokens: {
+        input: 362_216,
+        output: 78_490,
+        cacheRead: 43_286_528,
+        cacheWrite: 0,
+        reasoning: 113_306
+      },
+      dispatches: {
+        ctx_ficticio: {
+          dispatchedAtMs: NOW - 3_600_000,
+          completedAtMs: NOW - 60_000,
+          timingStatus: 'completed',
+          workerState: 'succeeded',
+          tokens: {
+            input: 362_216,
+            output: 78_490,
+            cacheRead: 43_286_528,
+            cacheWrite: 0,
+            reasoning: 113_306
+          },
+          rounds: {
+            rounds: [
+              {
+                atMs: NOW - 3_500_000,
+                input: 2_660,
+                cacheRead: 528_896,
+                cacheWrite: 0,
+                context: 531_556,
+                output: 1_009
+              },
+              {
+                atMs: NOW - 3_400_000,
+                input: 177,
+                cacheRead: 532_736,
+                cacheWrite: 0,
+                context: 532_913,
+                output: 69
+              }
+            ],
+            total: 114,
+            medianContext: 421_448,
+            peakContext: 532_913,
+            peakRound: 114,
+            lastContext: 532_913
+          }
+        }
+      }
+    }
   }
   return {
     generatedAtMs: NOW,
@@ -347,6 +430,22 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
       dom.root.innerHTML,
       /<div class="pipe-row[^"]*" data-open-item="[^"]+" role="button" tabindex="0"/
     )
+    // Card do bot: ♻ no pill, ctx/medidor com marcas e mini barras empilhadas.
+    assert.ok(dom.root.innerHTML.includes('↑1,30M ♻43,96M ↓62,2k'))
+    assert.ok(dom.root.innerHTML.includes('372,2k / 1M · 37%'))
+    assert.ok(dom.root.innerHTML.includes('ctx-tone-ok'))
+    assert.ok(dom.root.innerHTML.includes('class="rr-bar'))
+    assert.ok(dom.root.innerHTML.includes('rr-bar-new'))
+    assert.ok(dom.root.innerHTML.includes('style="left:50%"'))
+    assert.ok(dom.root.innerHTML.includes('style="left:75%"'))
+    assert.ok(dom.root.innerHTML.includes('mediana 264,6k · pico 376,1k'))
+    assert.ok(dom.root.innerHTML.includes('data-context-limit="512000"'))
+
+    // Seletor 1M/512k/256k: re-renderiza valores e faixas de cor.
+    const limitTarget = new MockElement({ dataset: { contextLimit: '512000' } })
+    dom.root.dispatch('click', { target: limitTarget })
+    assert.ok(dom.root.innerHTML.includes('372,2k / 512k · 73%'))
+    assert.ok(dom.root.innerHTML.includes('ctx-tone-warn'))
 
     const gateKey = itemCompositeKey(snapshot.items[0], snapshot.bots)
     const gateTarget = new MockElement({ dataset: { openItem: gateKey } })
@@ -374,6 +473,14 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     })
     assert.equal(spacePrevented, true)
     assert.match(dom.drawer.innerHTML, /Item da esteira fictício/)
+    // Linha do worker no Drawer: ♻ + contagem de rodadas, barras e mediana/pico coloridos (limite 512k).
+    assert.ok(dom.drawer.innerHTML.includes('↑362,2k ♻43,29M ↓78,5k · 114 rodadas'))
+    assert.ok(dom.drawer.innerHTML.includes('exec-rounds'))
+    assert.ok(dom.drawer.innerHTML.includes('rounds-bars worker'))
+    assert.ok(dom.drawer.innerHTML.includes('mediana'))
+    assert.ok(dom.drawer.innerHTML.includes('421,4k'))
+    assert.ok(dom.drawer.innerHTML.includes('532,9k · 104%'))
+    assert.ok(dom.drawer.innerHTML.includes('crítico'))
 
     const sysTarget = new MockElement({ dataset: { toggleSys: '1' } })
     dom.root.dispatch('click', { target: sysTarget })

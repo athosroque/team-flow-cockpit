@@ -198,11 +198,17 @@ function createFixture() {
           totals.cost ?? 0
         )
     },
-    insertMessage(sessionId: string, atMs: number, tokenInput: MessageTokenInput) {
+    insertMessage(
+      sessionId: string,
+      atMs: number,
+      tokenInput: MessageTokenInput,
+      options: { role?: string; total?: number } = {}
+    ) {
       messageSeq += 1
       const data = {
-        role: 'assistant',
+        role: options.role ?? 'assistant',
         tokens: {
+          ...(options.total !== undefined ? { total: options.total } : {}),
           input: tokenInput.input ?? 0,
           output: tokenInput.output ?? 0,
           reasoning: tokenInput.reasoning ?? 0,
@@ -323,23 +329,34 @@ test('sessão reaproveitada: recorte por janela separa workers e nunca usa o tot
     assert.equal(w1?.timingStatus, 'completed')
     assert.equal(w1?.workerState, 'succeeded')
     assert.equal(w1?.dispatchStatus, 'completed')
+    // Recorte `[dispatched_at, início do próximo despacho da mesma nativa)` ou até agora:
+    // w1 vai até 02:10 (inclui a chamada de 02:05) e w2 segue até agora (inclui 02:40:01).
     assert.deepEqual(w1?.tokens, {
-      input: 175,
-      output: 17,
+      input: 675,
+      output: 67,
       reasoning: 7,
       cacheRead: 1000,
       cacheWrite: 5,
       cost: 0.01
     })
     assert.equal(w1?.tokensPartial, undefined)
+    assert.equal(w1?.rounds?.total, 4)
+    assert.equal(w1?.rounds?.medianContext, 275)
+    assert.equal(w1?.rounds?.peakContext, 1105)
+    assert.equal(w1?.rounds?.peakRound, 1)
+    assert.equal(w1?.rounds?.lastContext, 500)
     // Mesmo com a sessão total 9999, o segundo despacho recebe apenas sua janela.
     assert.deepEqual(w2?.tokens, {
-      input: 100,
-      output: 10,
+      input: 1099,
+      output: 1009,
       reasoning: 0,
       cacheRead: 0,
       cacheWrite: 0
     })
+    assert.equal(w2?.rounds?.total, 3)
+    assert.equal(w2?.rounds?.medianContext, 70)
+    assert.equal(w2?.rounds?.peakContext, 999)
+    assert.equal(w2?.rounds?.peakRound, 3)
 
     const item = usage.itemsByKey['bot-a#90']
     assert.ok(item)
@@ -356,8 +373,8 @@ test('sessão reaproveitada: recorte por janela separa workers e nunca usa o tot
       cacheWrite: 0
     })
     assert.deepEqual(item?.tokens, {
-      input: 875,
-      output: 87,
+      input: 2374,
+      output: 1136,
       reasoning: 10,
       cacheRead: 3000,
       cacheWrite: 5,
@@ -375,6 +392,12 @@ test('sessão reaproveitada: recorte por janela separa workers e nunca usa o tot
       cacheRead: 5000,
       cacheWrite: 0
     })
+    // Rodadas do card = mensagens assistant com tokens da sessão nativa atual do chat.
+    assert.equal(usage.chatRounds['chat-main']?.total, 5)
+    assert.equal(usage.chatRounds['chat-main']?.medianContext, 300)
+    assert.equal(usage.chatRounds['chat-main']?.peakContext, 2200)
+    assert.equal(usage.chatRounds['chat-main']?.peakRound, 2)
+    assert.equal(usage.chatRounds['chat-main']?.lastContext, 400)
     assert.equal(formatItemDuration(item, closed + 60_000), '2h')
     assert.equal(formatDispatchDuration(w1, closed), '50m0s')
   } finally {
@@ -476,6 +499,8 @@ test('stop_unknown não tem fim nem soma tempo; em andamento é parcial; tokens 
       cacheRead: 0,
       cacheWrite: 0
     })
+    assert.equal(stop?.rounds?.total, 1)
+    assert.equal(stop?.rounds?.lastContext, 400)
     assert.equal(stop?.tokensPartial, true)
     assert.equal(formatDispatchDuration(stop, now), '—')
 
@@ -663,13 +688,15 @@ test('despacho ligado por item_links (kind=dispatch) soma worker + principal sem
     assert.deepEqual(origin?.dispatchIds, ['ctx_e0a8'])
 
     const closedLinked = usage.itemsByKey['bot-a#102']
+    // Sem próximo despacho na mesma nativa, o recorte vai até agora (inclui a chamada 30 min depois).
     assert.deepEqual(closedLinked?.tokens, {
-      input: 80,
-      output: 8,
+      input: 1079,
+      output: 1007,
       reasoning: 0,
       cacheRead: 0,
       cacheWrite: 0
     })
+    assert.equal(usage.dispatches.ctx_done2?.rounds?.total, 2)
     assert.equal(closedLinked?.tokensPartial, undefined)
     assert.deepEqual(closedLinked?.principal, {
       chatId: 'chat-done',
@@ -749,7 +776,10 @@ test('sem nativo no handle chain e sessão sem uso ficam ocultos (sem inventar z
       cacheRead: 0,
       cacheWrite: 0
     })
+    assert.equal(usage.chatRounds['chat-old']?.total, 1)
+    assert.equal(usage.chatRounds['chat-old']?.lastContext, 500)
     assert.equal(usage.chatTokens['chat-zero'], undefined)
+    assert.equal(usage.chatRounds['chat-zero'], undefined)
 
     // Sem o opencode.db: tempo continua vindo de bot-items/orchestration; tokens ficam ocultos.
     const noOpencode = await readLocalUsage({
@@ -760,6 +790,7 @@ test('sem nativo no handle chain e sessão sem uso ficam ocultos (sem inventar z
     assert.equal(noOpencode.itemsByKey['bot-b#87']?.tokens, undefined)
     assert.equal(noOpencode.dispatches.ctx_old?.tokens, undefined)
     assert.deepEqual(noOpencode.chatTokens, {})
+    assert.deepEqual(noOpencode.chatRounds, {})
 
     // Arquivo inválido/schema quebrado nunca lança: devolve snapshot vazio.
     const invalidFile = path.join(fx.dir, 'broken.sqlite')
@@ -773,7 +804,93 @@ test('sem nativo no handle chain e sessão sem uso ficam ocultos (sem inventar z
         opencodeDb: path.join(fx.dir, 'missing.db')
       }
     })
-    assert.deepEqual(broken, { chatTokens: {}, dispatches: {}, itemsByUid: {}, itemsByKey: {} })
+    assert.deepEqual(broken, {
+      chatTokens: {},
+      chatRounds: {},
+      dispatches: {},
+      itemsByUid: {},
+      itemsByKey: {}
+    })
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('rodadas: assistant com tokens, contexto soma cache.write, reasoning fora de output e payload limitado', async () => {
+  const fx = createFixture()
+  try {
+    const now = t(4, 0)
+    fx.insertDomainRecord('chat-r', ['ses_rounds'])
+    fx.insertSessionTotals('ses_rounds', { input: 130, output: 16, cacheRead: 1090, cacheWrite: 50 })
+    // User com tokens e assistant sem tokens não viram rodada.
+    fx.insertMessage(
+      'ses_rounds',
+      t(1, 0),
+      { input: 999, output: 999 },
+      { role: 'user', total: 1998 }
+    )
+    fx.insertMessage('ses_rounds', t(1, 1), { input: 0, output: 0 }, { total: 0 })
+    // Contexto = input 100 + cache.read 1000 + cache.write 50 = 1150; reasoning 7 fica fora de output.
+    fx.insertMessage(
+      'ses_rounds',
+      t(1, 2),
+      { input: 100, output: 10, reasoning: 7, cacheRead: 1000, cacheWrite: 50, cost: 0.02 },
+      { total: 1167 }
+    )
+    fx.insertMessage(
+      'ses_rounds',
+      t(1, 3),
+      { input: 20, output: 4, cacheRead: 90 },
+      { total: 114 }
+    )
+    fx.insertMessage(
+      'ses_rounds',
+      t(1, 4),
+      { input: 10, output: 2, cacheRead: 0, cacheWrite: 0 },
+      { total: 12 }
+    )
+    fx.insertDomainRecord('chat-many', ['ses_many'])
+    fx.insertSessionTotals('ses_many', { input: 820, output: 40 })
+    for (let index = 1; index <= 40; index += 1) {
+      fx.insertMessage(
+        'ses_many',
+        t(2, 0, index),
+        { input: index, output: 1 },
+        { total: index + 1 }
+      )
+    }
+
+    const usage = await readLocalUsage(fx.options(now))
+
+    assert.deepEqual(usage.chatTokens['chat-r'], {
+      input: 130,
+      output: 16,
+      reasoning: 0,
+      cacheRead: 1090,
+      cacheWrite: 50
+    })
+    const series = usage.chatRounds['chat-r']
+    assert.ok(series)
+    assert.equal(series?.total, 3)
+    assert.deepEqual(
+      series?.rounds.map((round) => round.context),
+      [1150, 110, 10]
+    )
+    assert.equal(series?.rounds[0]?.cacheWrite, 50)
+    assert.equal(series?.rounds[0]?.output, 10)
+    assert.equal(series?.medianContext, 110)
+    assert.equal(series?.peakContext, 1150)
+    assert.equal(series?.peakRound, 1)
+    assert.equal(series?.lastContext, 10)
+
+    // Payload guarda as últimas 32 rodadas, mas o total/resumo cobrem as 40.
+    const many = usage.chatRounds['chat-many']
+    assert.ok(many)
+    assert.equal(many?.total, 40)
+    assert.equal(many?.rounds.length, 32)
+    assert.equal(many?.rounds[0]?.input, 9)
+    assert.equal(many?.rounds[31]?.input, 40)
+    assert.equal(many?.lastContext, 40)
   } finally {
     fx.cleanup()
   }

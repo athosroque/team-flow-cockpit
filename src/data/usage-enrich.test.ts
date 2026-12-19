@@ -8,13 +8,15 @@ import type {
   RawItem,
   RawWorker,
   RawWorktree,
+  TokenRoundSeries,
   TokenUsageSummary
 } from '../types'
 import { doneHistoryItemToDrawerItem } from './done-history'
-import { buildSnapshot } from './graph-builder'
+import { buildSnapshot, compactSnapshotToByteBudget } from './graph-builder'
 import {
   applyLocalUsageToDoneHistory,
   buildItemUsage,
+  chatRoundsFor,
   chatTokensFor,
   findItemUsageRecord,
   publicDispatchUsage
@@ -51,6 +53,27 @@ function record(overrides: Partial<BotFsRecord>): BotFsRecord {
   }
 }
 
+function roundSeries(overrides: Partial<TokenRoundSeries> = {}): TokenRoundSeries {
+  return {
+    rounds: [
+      {
+        atMs: NOW - 3 * 3_600_000,
+        input: 1000,
+        cacheRead: 24_000,
+        cacheWrite: 0,
+        context: 25_000,
+        output: 120
+      }
+    ],
+    total: 1,
+    medianContext: 25_000,
+    peakContext: 25_000,
+    peakRound: 1,
+    lastContext: 25_000,
+    ...overrides
+  }
+}
+
 function usageFixture(): LocalUsageSnapshot {
   const dispatch = {
     dispatchId: 'ctx_w1',
@@ -61,7 +84,8 @@ function usageFixture(): LocalUsageSnapshot {
     timingStatus: 'completed' as const,
     workerState: 'succeeded',
     dispatchStatus: 'completed',
-    tokens: tokens({ input: 376_200, output: 43_400, cacheRead: 25_690_000, reasoning: 51_000 })
+    tokens: tokens({ input: 376_200, output: 43_400, cacheRead: 25_690_000, reasoning: 51_000 }),
+    rounds: roundSeries()
   }
   const item = {
     uid: 'item-95',
@@ -97,6 +121,7 @@ function usageFixture(): LocalUsageSnapshot {
         reasoning: 124_483
       })
     },
+    chatRounds: { 'chat-main': roundSeries({ total: 7, medianContext: 260_000, peakContext: 376_081, peakRound: 6, lastContext: 372_207 }) },
     dispatches: { ctx_w1: dispatch },
     itemsByUid: { 'item-95': item },
     itemsByKey: { 'bot-a#95': item }
@@ -177,6 +202,9 @@ test('buildSnapshot: tokens do card do bot/Home, usage do worker ativo e usage d
     reasoning: 124_483
   })
   assert.equal(localBot?.chatUsageId, 'chat-main')
+  assert.equal(localBot?.chatRounds?.total, 7)
+  assert.equal(localBot?.chatRounds?.peakContext, 376_081)
+  assert.equal(localBot?.chatRounds?.lastContext, 372_207)
   const localWorker = localBot?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_w1')
   assert.equal(localWorker?.usage?.timingStatus, 'completed')
   assert.deepEqual(localWorker?.usage?.tokens, {
@@ -186,6 +214,8 @@ test('buildSnapshot: tokens do card do bot/Home, usage do worker ativo e usage d
     cacheWrite: 0,
     reasoning: 51_000
   })
+  assert.equal(localWorker?.usage?.rounds?.total, 1)
+  assert.equal(localWorker?.usage?.rounds?.rounds[0]?.input, 1000)
 
   const localItem = snapshot.items.find(
     (entry) => entry.ownerBotId === 'bot-a' && entry.number === 95
@@ -201,10 +231,12 @@ test('buildSnapshot: tokens do card do bot/Home, usage do worker ativo e usage d
     cacheWrite: 0,
     reasoning: 51_000
   })
+  assert.equal(localItem?.usage?.dispatches?.ctx_w1?.rounds?.total, 1)
 
   // Item e bot remotos nunca herdam os bancos locais, mesmo com número/chat coincidentes.
   const remoteBot = snapshot.bots.find((bot) => bot.id === 'bot-remote')
   assert.equal(remoteBot?.chatTokens, undefined)
+  assert.equal(remoteBot?.chatRounds, undefined)
   const remoteItem = snapshot.items.find((entry) => entry.ownerBotId === 'bot-remote')
   assert.equal(remoteItem?.usage, undefined)
 })
@@ -232,9 +264,13 @@ test('buildSnapshot sem dado local não inventa usage (campos ausentes)', () => 
     botChats: { 'bot-a': [{ id: 'chat-main', home: true }] }
   })
   assert.equal(snapshot.bots[0]?.chatTokens, undefined)
+  assert.equal(snapshot.bots[0]?.chatRounds, undefined)
   assert.equal(snapshot.items[0]?.usage, undefined)
   assert.equal(chatTokensFor(undefined, 'chat-main'), undefined)
   assert.equal(chatTokensFor(usageFixture(), undefined), undefined)
+  assert.equal(chatRoundsFor(undefined, 'chat-main'), undefined)
+  assert.equal(chatRoundsFor(usageFixture(), undefined), undefined)
+  assert.equal(chatRoundsFor(usageFixture(), 'CHAT-MAIN')?.total, 7)
 })
 
 test('DoneHistory finalizado recebe usage local, mantém o do Drawer e ignora host remoto', () => {
@@ -262,6 +298,89 @@ test('DoneHistory finalizado recebe usage local, mantém o do Drawer e ignora ho
   const drawer = doneHistoryItemToDrawerItem(enriched[0] as DoneHistoryItem, [])
   assert.equal(drawer.usage?.tokens?.output, 97_900)
   assert.equal(drawer.usage?.dispatches?.ctx_w1?.timingStatus, 'completed')
+  assert.equal(drawer.usage?.dispatches?.ctx_w1?.rounds?.total, 1)
+})
+
+test('compactação do snapshot limita rodadas por série sem perder total/resumo', () => {
+  const manyRounds = (total: number): TokenRoundSeries =>
+    roundSeries({
+      total,
+      medianContext: 20_000,
+      peakContext: 30_000,
+      peakRound: total,
+      lastContext: 22_000,
+      rounds: Array.from({ length: total }, (_, index) => ({
+        atMs: NOW - (total - index) * 60_000,
+        input: 1_000,
+        cacheRead: 20_000,
+        cacheWrite: 0,
+        context: 21_000,
+        output: 50
+      }))
+    })
+  const base = usageFixture()
+  const dispatch = base.dispatches.ctx_w1
+  const usage: LocalUsageSnapshot = {
+    ...base,
+    chatRounds: { 'chat-main': manyRounds(20) },
+    dispatches: { ctx_w1: { ...dispatch, rounds: manyRounds(20) } },
+    itemsByUid: {
+      'item-95': { ...base.itemsByUid['item-95'], dispatchIds: ['ctx_w1'] }
+    },
+    itemsByKey: {
+      'bot-a#95': { ...base.itemsByUid['item-95'], dispatchIds: ['ctx_w1'] }
+    }
+  }
+  const snapshot = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({})],
+    botMeta: [{ id: 'bot-a', name: 'Orca-Dev', agent: 'opencode', hostKind: 'local' }],
+    itemsByBotName: {
+      'bot-a': [
+        {
+          number: 95,
+          title: 'Rodadas',
+          status: 'in-progress',
+          createdAt: NOW - 60_000,
+          updatedAt: NOW,
+          owner: { botId: 'bot-a', name: 'Orca-Dev' },
+          chat: { id: 'chat-main', title: 'Home' },
+          links: [{ kind: 'dispatch', ref: 'ctx_w1', state: 'working', startedAt: NOW - 60_000 }]
+        }
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_w1',
+        taskId: 'task-w1',
+        state: 'ready',
+        agent: 'opencode',
+        workspace: 'wt-1',
+        host: 'local',
+        startedAt: NOW - 60_000
+      }
+    ],
+    worktrees: [],
+    workerShows: {},
+    botChats: { 'bot-a': [{ id: 'chat-main', title: 'Home', home: true, lastActivityAt: NOW }] },
+    localUsage: usage
+  })
+  assert.equal(snapshot.bots[0]?.chatRounds?.rounds.length, 20)
+  assert.equal(snapshot.items[0]?.usage?.dispatches?.ctx_w1?.rounds?.rounds.length, 20)
+  const compacted = compactSnapshotToByteBudget(snapshot, 1)
+  assert.equal(compacted.compacted, true)
+  const botRounds = compacted.snapshot.bots[0]?.chatRounds
+  assert.equal(botRounds?.total, 20)
+  assert.equal(botRounds?.rounds.length, 4)
+  assert.equal(botRounds?.lastContext, 22_000)
+  const itemRounds = compacted.snapshot.items[0]?.usage?.dispatches?.ctx_w1?.rounds
+  assert.equal(itemRounds?.total, 20)
+  assert.equal(itemRounds?.rounds.length, 4)
+  const workerRounds = compacted.snapshot.bots[0]?.activeWorkers.find(
+    (worker) => worker.dispatchId === 'ctx_w1'
+  )?.usage?.rounds
+  assert.equal(workerRounds?.rounds.length, 4)
 })
 
 test('findItemUsageRecord usa fallback por dispatch e publicDispatchUsage remove campos internos', () => {
@@ -277,6 +396,8 @@ test('findItemUsageRecord usa fallback por dispatch e publicDispatchUsage remove
   assert.equal(publicUsage?.timingStatus, 'completed')
   assert.equal('dispatchId' in (publicUsage ?? {}), false)
   assert.equal('itemUid' in (publicUsage ?? {}), false)
+  assert.equal(publicUsage?.rounds?.total, 1)
+  assert.notEqual(publicUsage?.rounds, usage.dispatches.ctx_w1.rounds)
   const sourceItem = usage.itemsByUid['item-95']
   assert.ok(sourceItem)
   const built = buildItemUsage(
