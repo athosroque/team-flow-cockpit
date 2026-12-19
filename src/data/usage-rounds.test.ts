@@ -1,18 +1,12 @@
-// Regressão dos helpers browser-safe de contexto/rodada (limite, faixas, formatação e storage).
+// Regressão dos helpers browser-safe de contexto/rodada (teto real, faixas e formatação).
 import { assert, test } from 'orca/testing'
-import type { StorageLike } from './bot-view'
 import type { TokenRound, TokenRoundSeries, TokenUsageSummary } from '../types'
 import {
-  CONTEXT_LIMIT_OPTIONS,
-  CONTEXT_LIMIT_STORAGE_KEY,
   DEFAULT_CONTEXT_LIMIT,
   DEFAULT_ROUND_BARS,
   botContextHealth,
   botTokenUsageParts,
-  computeSharedChartScale,
-  contextLimitLabel,
   contextPercentValue,
-  contextReferenceThreshold,
   contextTier,
   contextTierLabel,
   detectCacheMissRound,
@@ -28,24 +22,8 @@ import {
   formatRoundTooltip,
   formatSeriesSummary,
   formatTokenUsageWithCache,
-  loadSavedContextLimit,
-  normalizeContextLimit,
-  roundNumberAt,
-  saveContextLimit
+  roundNumberAt
 } from './usage-rounds'
-
-function memoryStorage(initial: Record<string, string> = {}): StorageLike {
-  const data = new Map<string, string>(Object.entries(initial))
-  return {
-    getItem: (key) => data.get(key) ?? null,
-    setItem: (key, value) => {
-      data.set(key, value)
-    },
-    removeItem: (key) => {
-      data.delete(key)
-    }
-  }
-}
 
 function round(overrides: Partial<TokenRound> = {}): TokenRound {
   return {
@@ -59,36 +37,12 @@ function round(overrides: Partial<TokenRound> = {}): TokenRound {
   }
 }
 
-test('contexto: limite normalizável/persistido e rótulos 1M/512k/256k', () => {
-  assert.deepEqual([...CONTEXT_LIMIT_OPTIONS], [1_000_000, 512_000, 256_000])
+test('contexto: teto padrão 1M e rótulos de escala pelo teto real', () => {
   assert.equal(DEFAULT_CONTEXT_LIMIT, 1_000_000)
-  assert.equal(normalizeContextLimit(512_000), 512_000)
-  assert.equal(normalizeContextLimit('256000'), 256_000)
-  assert.equal(normalizeContextLimit(123), 1_000_000)
-  assert.equal(normalizeContextLimit('abc'), 1_000_000)
-  assert.equal(contextLimitLabel(1_000_000), '1M')
-  assert.equal(contextLimitLabel(512_000), '512k')
-  assert.equal(contextLimitLabel(256_000), '256k')
-
-  const storage = memoryStorage()
-  assert.equal(loadSavedContextLimit(storage), 1_000_000)
-  assert.equal(saveContextLimit(512_000, storage), true)
-  assert.equal(storage.getItem(CONTEXT_LIMIT_STORAGE_KEY), '512000')
-  assert.equal(loadSavedContextLimit(storage), 512_000)
-  // Valor inválido persistido degrada para o default sem lançar.
-  const corrupted = memoryStorage({ [CONTEXT_LIMIT_STORAGE_KEY]: 'nope' })
-  assert.equal(loadSavedContextLimit(corrupted), 1_000_000)
-  const broken: StorageLike = {
-    getItem: () => {
-      throw new Error('blocked')
-    },
-    setItem: () => {
-      throw new Error('blocked')
-    }
-  }
-  assert.equal(loadSavedContextLimit(broken), 1_000_000)
-  assert.equal(saveContextLimit(256_000, broken), false)
-  assert.equal(saveContextLimit(256_000, null), false)
+  assert.equal(formatCapLabel(1_000_000), '1M')
+  assert.equal(formatCapLabel(512_000), '512k')
+  assert.equal(formatCapLabel(256_000), '256k')
+  assert.equal(formatCapLabel(200_000), '200k')
 })
 
 test('faixas de contexto: <50% ok/verde, >=50% laranja, >=75% vermelho', () => {
@@ -164,7 +118,7 @@ test('formatação: pill ctx, percentual, tokens com ♻ e resumo de rodadas', (
   assert.ok(tooltip.includes('↓ saída: 798'))
 })
 
-test('Opção B: teto efetivo, rótulo de teto e saúde prática (verde/amarelo/laranja)', () => {
+test('Opção B: teto real do modelo (1M padrão, janela real quando conhecida) e rótulo de teto', () => {
   assert.equal(formatCapLabel(1_000_000), '1M')
   assert.equal(formatCapLabel(512_000), '512k')
   assert.equal(formatCapLabel(390_000), '390k')
@@ -172,39 +126,31 @@ test('Opção B: teto efetivo, rótulo de teto e saúde prática (verde/amarelo/
   assert.equal(formatCapLabel(1_048_576), '1,05M')
   assert.equal(formatCapLabel(0), '—')
 
-  assert.equal(effectiveContextCap(1_000_000, undefined), 1_000_000)
-  assert.equal(effectiveContextCap(1_000_000, 200_000), 200_000)
-  assert.equal(effectiveContextCap(256_000, 1_000_000), 256_000)
-  assert.equal(effectiveContextCap(512_000, 100_000), 100_000)
-
-  assert.equal(botContextHealth(149_999, 1_000_000), 'green')
-  assert.equal(botContextHealth(150_000, 1_000_000), 'yellow')
-  assert.equal(botContextHealth(249_999, 1_000_000), 'yellow')
-  assert.equal(botContextHealth(250_000, 1_000_000), 'orange')
-  assert.equal(botContextHealth(90_000, 150_000), 'yellow')
-  assert.equal(botContextHealth(89_999, 150_000), 'green')
-  assert.equal(botContextHealth(119_999, 200_000), 'green')
-  assert.equal(botContextHealth(120_000, 200_000), 'yellow')
-  assert.equal(botContextHealth(149_000, 200_000), 'yellow')
-  assert.equal(botContextHealth(150_000, 200_000), 'orange')
-  assert.equal(botContextHealth(138_000, 200_000), 'yellow')
-  assert.equal(botContextHealth(0, 200_000), 'green')
-
-  assert.equal(contextReferenceThreshold(1_000_000), 250_000)
-  assert.equal(contextReferenceThreshold(512_000), 250_000)
-  assert.equal(contextReferenceThreshold(256_000), 250_000)
-  assert.equal(contextReferenceThreshold(200_000), 150_000)
-  assert.equal(contextReferenceThreshold(100_000), 75_000)
+  assert.equal(effectiveContextCap(undefined), 1_000_000)
+  assert.equal(effectiveContextCap(null), 1_000_000)
+  assert.equal(effectiveContextCap(200_000), 200_000)
+  assert.equal(effectiveContextCap(1_048_576), 1_048_576)
+  assert.equal(effectiveContextCap(0), 1_000_000)
+  assert.equal(effectiveContextCap(-1), 1_000_000)
 })
 
-test('Opção B: escala comum dos mini-gráficos (piso 260k, ~15% acima do pico, arredondada e limitada ao CTX)', () => {
-  assert.equal(computeSharedChartScale([], 1_000_000), 300_000)
-  assert.equal(computeSharedChartScale([54_000, 129_434, 127_448], 1_000_000), 300_000)
-  assert.equal(computeSharedChartScale([54_000, 129_434, 333_394], 1_000_000), 390_000)
-  assert.equal(computeSharedChartScale([317_399], 1_000_000), 370_000)
-  assert.equal(computeSharedChartScale([54_000, 333_394], 512_000), 390_000)
-  assert.equal(computeSharedChartScale([54_000, 333_394], 256_000), 256_000)
-  assert.equal(computeSharedChartScale([500_000], 1_000_000), 580_000)
+test('Opção B: saúde prática do ctx só por % do teto real (45/60/90)', () => {
+  assert.equal(botContextHealth(450_000, 1_000_000), 'green')
+  assert.equal(botContextHealth(450_100, 1_000_000), 'yellow')
+  assert.equal(botContextHealth(600_000, 1_000_000), 'yellow')
+  assert.equal(botContextHealth(600_100, 1_000_000), 'orange')
+  assert.equal(botContextHealth(900_000, 1_000_000), 'orange')
+  assert.equal(botContextHealth(900_100, 1_000_000), 'red')
+  assert.equal(botContextHealth(90_000, 200_000), 'green')
+  assert.equal(botContextHealth(90_100, 200_000), 'yellow')
+  assert.equal(botContextHealth(120_000, 200_000), 'yellow')
+  assert.equal(botContextHealth(120_100, 200_000), 'orange')
+  assert.equal(botContextHealth(180_000, 200_000), 'orange')
+  assert.equal(botContextHealth(180_100, 200_000), 'red')
+  assert.equal(botContextHealth(138_000, 200_000), 'orange')
+  assert.equal(botContextHealth(0, 200_000), 'green')
+  assert.equal(botContextHealth(-1, 1_000_000), 'green')
+  assert.equal(botContextHealth(100_000, 0), 'green')
 })
 
 test('Opção B: pílula de tokens com separadores e resumo de contexto pelo teto efetivo', () => {

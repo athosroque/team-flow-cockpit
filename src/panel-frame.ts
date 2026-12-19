@@ -81,15 +81,11 @@ import {
   summarizeDispatchDurations
 } from './data/usage-format'
 import {
-  BOT_CONTEXT_ORANGE_TOKENS,
-  CONTEXT_LIMIT_OPTIONS,
+  DEFAULT_CONTEXT_LIMIT,
   DEFAULT_ROUND_BARS,
   botContextHealth,
   botTokenUsageParts,
-  computeSharedChartScale,
-  contextLimitLabel,
   contextPercentValue,
-  contextReferenceThreshold,
   contextTier,
   contextTierLabel,
   detectCacheMissRound,
@@ -103,10 +99,7 @@ import {
   formatRoundTooltip,
   formatSeriesSummary,
   formatTokenUsageWithCache,
-  loadSavedContextLimit,
-  normalizeContextLimit,
   roundNumberAt,
-  saveContextLimit,
   type BotContextHealth
 } from './data/usage-rounds'
 import {
@@ -247,7 +240,6 @@ const openTerminalPeeks = new Map<string, TerminalPeekViewState>()
 const terminalPeekReqSeq = new Map<string, number>()
 let customBotOrder: string[] = loadSavedBotOrder()
 let botOrderMode: BotOrderMode = loadSavedBotMode()
-let contextLimit: number = loadSavedContextLimit()
 let botsGridHovered = false
 let frozenBotOrderIds: string[] | null = null
 let draggingBotId: string | null = null
@@ -544,7 +536,8 @@ function botTokensPill(bot: BotNode, scopeLabel = botScopeLabel(bot)): string {
 }
 
 function botContextHealthLabel(health: BotContextHealth): string {
-  if (health === 'orange') return 'alerta (reciclar)'
+  if (health === 'red') return 'crítico'
+  if (health === 'orange') return 'alerta'
   if (health === 'yellow') return 'atenção'
   return 'ok'
 }
@@ -555,24 +548,20 @@ function botContextPill(bot: BotNode, effectiveCap: number): string {
   const context = series.lastContext
   const health = botContextHealth(context, effectiveCap)
   const scopeLabel = botScopeLabel(bot)
-  const recycle = context >= BOT_CONTEXT_ORANGE_TOKENS
   const lastAt = botLastActivityMs(bot)
   const titleParts = [
     `Contexto da última rodada (sessão ${scopeLabel} atual) vs teto efetivo ${formatCapLabel(effectiveCap)}: ${formatBotContextSummary(context, effectiveCap)}`,
     `mediana ${formatRoundToken(series.medianContext)} · pico ${formatRoundToken(series.peakContext)} (#${series.peakRound} · ${formatContextPercent(series.peakContext, effectiveCap)} do teto)`,
     `saúde ${botContextHealthLabel(health)}`,
-    ...(lastAt ? [`última rodada ${formatBrasiliaDateTime(lastAt)}`] : []),
-    ...(recycle ? ['reciclar: contexto >= 250k'] : [])
+    ...(lastAt ? [`última rodada ${formatBrasiliaDateTime(lastAt)}`] : [])
   ]
-  return `<span class="pill ctx-pill ctx-tone-${health}" title="${esc(titleParts.join(' · '))}"><span class="ctx-k">ctx</span> <span class="ctx-value">${esc(formatBotContextSummary(context, effectiveCap))}</span>${recycle ? ' <span class="ctx-recycle">· reciclar</span>' : ''}</span>`
+  return `<span class="pill ctx-pill ctx-tone-${health}" title="${esc(titleParts.join(' · '))}"><span class="ctx-k">ctx</span> <span class="ctx-value">${esc(formatBotContextSummary(context, effectiveCap))}</span></span>`
 }
 
-function botModelCapPill(bot: BotNode, selectedLimit: number): string {
+function botModelCapPill(bot: BotNode): string {
   const cap = bot.modelContextLimit
-  if (typeof cap !== 'number' || !Number.isFinite(cap) || cap <= 0 || cap >= selectedLimit) {
-    return ''
-  }
-  return `<span class="pill model-cap" title="Janela real do modelo selecionado: ${esc(formatCapLabel(cap))} (menor que o CTX padrão ${esc(contextLimitLabel(selectedLimit))}); a barra e o contexto usam esse teto real">janela real ${esc(formatCapLabel(cap))}</span>`
+  if (typeof cap !== 'number' || !Number.isFinite(cap) || cap <= 0) return ''
+  return `<span class="pill model-cap" title="Janela real do modelo selecionado: ${esc(formatCapLabel(cap))}; a barra e o contexto usam esse teto real">janela real ${esc(formatCapLabel(cap))}</span>`
 }
 
 function botMissBadge(series: TokenRoundSeries): string {
@@ -589,15 +578,11 @@ function botHbarHtml(
 ): string {
   const percent = contextPercentValue(lastContext, effectiveCap)
   const width = Math.min(100, Math.max(0, percent))
-  const refTokens = contextReferenceThreshold(effectiveCap)
-  const markPct = Math.min(97, (refTokens / effectiveCap) * 100)
-  const showMark = refTokens < effectiveCap
   const aria = `Última rodada: ${formatRoundToken(lastContext)} de ${formatCapLabel(effectiveCap)} (${formatContextPercent(lastContext, effectiveCap)})`
   return `<div class="bot-hbar-wrap${inactive ? ' bot-metrics-dim' : ''}" title="${esc(aria)}">
       <span class="bot-hbar-label">última rodada</span>
       <div class="bot-hbar-track" role="img" aria-label="${esc(aria)}">
         <div class="bot-hbar-fill ctx-fill-${health}" style="width:${width.toFixed(1)}%"></div>
-        ${showMark ? `<div class="bot-hbar-mark" style="left:${markPct.toFixed(1)}%" data-lbl="${esc(formatCapLabel(refTokens))}"></div>` : ''}
       </div>
       <span class="bot-hbar-label">${esc(formatCapLabel(effectiveCap))}</span>
     </div>`
@@ -619,12 +604,11 @@ function botChartHtml(
   bot: BotNode,
   series: TokenRoundSeries,
   effectiveCap: number,
-  chartScale: number,
   inactive: boolean
 ): string {
   const visible = series.rounds.slice(-DEFAULT_ROUND_BARS)
   const startIndex = series.rounds.length - visible.length
-  const scale = chartScale > 0 ? chartScale : effectiveCap
+  const scale = effectiveCap
   const bars = visible
     .map((round, offset) => {
       const index = startIndex + offset
@@ -649,20 +633,15 @@ function botChartHtml(
       return `<div class="bot-bar-col${isLast ? ' is-last' : ''}" title="${esc(tooltip)}"><div class="bot-bar-stack" style="height:${heightPct.toFixed(1)}%">${stackInner}</div></div>`
     })
     .join('')
-  const refTokens = contextReferenceThreshold(effectiveCap)
-  const showRef = refTokens <= scale
-  const refPct = Math.min(96, Math.max(8, (refTokens / scale) * 100))
   const scopeLabel = botScopeLabel(bot)
   const shown = Math.min(DEFAULT_ROUND_BARS, series.rounds.length)
   const footerLeft = `<strong>${esc(scopeLabel)} · sessão #${series.total}</strong> · med ${esc(formatRoundToken(series.medianContext))} · pico ${esc(formatRoundToken(series.peakContext))} (${esc(formatContextPercent(series.peakContext, effectiveCap))})`
   const footerRight = `últimas ${shown} ${shown === 1 ? 'rodada' : 'rodadas'}`
   const footerLeftTitle = `Escopo ${scopeLabel} · ${series.total} rodadas · mediana ${formatRoundToken(series.medianContext)} · pico ${formatRoundToken(series.peakContext)} (${formatContextPercent(series.peakContext, effectiveCap)} do teto ${formatCapLabel(effectiveCap)})`
   const footerRightTitle = `Exibindo as últimas ${shown} rodadas de ${series.total} da sessão ${scopeLabel}`
-  const chartTitle = `Últimas ${visible.length} rodadas em escala comum até ${formatCapLabel(scale)} · referência ${formatCapLabel(refTokens)} · sessão ${scopeLabel}`
+  const chartTitle = `Últimas ${visible.length} rodadas até ${formatCapLabel(scale)} · sessão ${scopeLabel}`
   return `<div class="bot-chart-block${inactive ? ' bot-metrics-dim' : ''}">
-      <div class="bot-chart-meta"><span class="bot-scale-tag">escala comum ${esc(formatCapLabel(scale))}</span></div>
       <div class="bot-chart-area" role="img" aria-label="${esc(chartTitle)}">
-        ${showRef ? `<div class="bot-ref-line" style="bottom:${refPct.toFixed(1)}%"><span class="bot-ref-tag">${esc(formatCapLabel(refTokens))}</span></div>` : ''}
         ${bars}
       </div>
       <div class="bot-chart-foot">
@@ -677,17 +656,7 @@ function botsLegendHtml(): string {
       <span class="bot-legend-item"><span class="bot-swatch cache" aria-hidden="true"></span>cache (reaproveitado)</span>
       <span class="bot-legend-item"><span class="bot-swatch new" aria-hidden="true"></span>novo</span>
       <span class="bot-legend-item"><span class="bot-swatch miss" aria-hidden="true"></span>cache miss</span>
-      <span class="bot-legend-item" title="Linha tracejada de alerta: 250k ou 75% do teto real do modelo"><span class="bot-swatch ref" aria-hidden="true"></span>alerta 250k</span>
     </div>`
-}
-
-function contextLimitControlHtml(limit: number): string {
-  const buttons = CONTEXT_LIMIT_OPTIONS.map((option) => {
-    const label = contextLimitLabel(option)
-    const active = option === limit
-    return `<button type="button" class="ctx-limit-btn${active ? ' active' : ''}" data-context-limit="${option}" aria-pressed="${active ? 'true' : 'false'}" title="Limite de contexto: ${label} (janela do modelo)">${esc(label)}</button>`
-  }).join('')
-  return `<div class="ctx-limit-control" role="group" aria-label="Limite de contexto (janela do modelo)" title="Limite de contexto do medidor e do contorno das barras (1M / 512k / 256k)"><span class="ctx-limit-label">CTX PADRÃO</span><span class="ctx-limit-seg">${buttons}</span></div>`
 }
 
 function statusPill(status: string): string {
@@ -1959,8 +1928,7 @@ function botCard(
   bot: BotNode,
   hasSelectedBot: boolean,
   allowDrag: boolean,
-  ownerLabel = 'você',
-  chartScale = contextLimit
+  ownerLabel = 'você'
 ): string {
   const now = relativeNow()
   const isSelected = selectedBotId === bot.id
@@ -2006,8 +1974,8 @@ function botCard(
     bot.modelContextLimit > 0
       ? bot.modelContextLimit
       : undefined
-  const effectiveCap = effectiveContextCap(contextLimit, modelCap)
-  const showRealWindow = Boolean(modelCap && modelCap < contextLimit)
+  const effectiveCap = effectiveContextCap(modelCap)
+  const showRealWindow = Boolean(modelCap && modelCap !== DEFAULT_CONTEXT_LIMIT)
   const lastContext = series?.lastContext ?? 0
   const health: BotContextHealth = series
     ? botContextHealth(lastContext, effectiveCap)
@@ -2025,10 +1993,10 @@ function botCard(
   const providerBadge = botProviderBadgeHtml(bot)
   const effortPill = botEffortPill(bot)
   const telemetryPills = series
-    ? `${botContextPill(bot, effectiveCap)}${showRealWindow ? botModelCapPill(bot, contextLimit) : ''}${botTokensPill(bot, scopeLabel)}${botMissBadge(series)}`
+    ? `${botContextPill(bot, effectiveCap)}${showRealWindow ? botModelCapPill(bot) : ''}${botTokensPill(bot, scopeLabel)}${botMissBadge(series)}`
     : `${hasTokens ? botTokensPill(bot, scopeLabel) : ''}${botEmptyTelemetryTag(bot)}`
   const hbarHtml = series ? botHbarHtml(lastContext, effectiveCap, health, recency.stale) : ''
-  const chartHtml = series ? botChartHtml(bot, series, effectiveCap, chartScale, recency.stale) : ''
+  const chartHtml = series ? botChartHtml(bot, series, effectiveCap, recency.stale) : ''
   const roleText = formatInlinePlain(bot.roleLabel || bot.fullRoleLabel || '')
   const roleTitle = formatInlinePlain(botSubtitleTitle(bot))
   return `
@@ -2261,25 +2229,9 @@ function botsSection(snap: TelemetrySnapshot): string {
     ${engineFilter !== 'all' || quickFilter !== 'all' || selectedBotId ? '<button class="mini-btn" data-filter="all">Limpar filtros</button>' : ''}
   </div>`
 
-  const chartPeaks = visible.flatMap((bot) =>
-    bot.chatRounds && bot.chatRounds.total > 0 && bot.chatRounds.rounds.length > 0
-      ? [bot.chatRounds.peakContext]
-      : []
-  )
-  const chartScale = computeSharedChartScale(chartPeaks, contextLimit)
-  const scaleCaption =
-    chartPeaks.length > 0
-      ? `<span class="sub bots-scale-caption" title="Os mini-gráficos dos bots visíveis usam a mesma escala; a barra fina superior continua no teto real de cada modelo">Escala comum entre bots (até ${esc(formatCapLabel(chartScale))}) + barra superior no teto real do modelo</span>`
-      : ''
   const cards = visible
     .map((bot) =>
-      botCard(
-        bot,
-        hasActiveBotSelection,
-        botOrderMode === 'manual',
-        ownerDisplayName(snap),
-        chartScale
-      )
+      botCard(bot, hasActiveBotSelection, botOrderMode === 'manual', ownerDisplayName(snap))
     )
     .join('')
 
@@ -2294,10 +2246,8 @@ function botsSection(snap: TelemetrySnapshot): string {
           ${botsLegendHtml()}
         </div>
         <div class="bots-toolbar">
-          ${contextLimitControlHtml(contextLimit)}
           ${orderModeControl}
           ${resetOrderButton}
-          ${scaleCaption}
         </div>
       </div>
       ${selectionWarning}
@@ -2346,7 +2296,6 @@ function currentViewKey(snap: TelemetrySnapshot): string {
     ]),
     customBotOrder,
     botOrderMode,
-    contextLimit,
     botsGridHovered,
     frozenBotOrderIds,
     activatingPairedServer,
@@ -2701,10 +2650,11 @@ function dispatchUsageHtml(usage: DispatchUsage | undefined): string {
   }
   let roundsHtml = ''
   if (series && series.rounds.length > 0) {
-    const medianTier = contextTier(series.medianContext, contextLimit)
-    const peakTier = contextTier(series.peakContext, contextLimit)
-    const summary = formatSeriesSummary(series, contextLimit)
-    roundsHtml = `<span class="exec-rounds" title="${esc(`Contexto por rodada do worker: ${summary}`)}">${roundBarsHtml(series, contextLimit, DEFAULT_ROUND_BARS, 'worker')}<span class="rr-stats">mediana <b class="ctx-text-${medianTier}">${esc(formatRoundToken(series.medianContext))}</b> · pico <b class="ctx-text-${peakTier}">${esc(formatRoundToken(series.peakContext))} · ${esc(formatContextPercent(series.peakContext, contextLimit))}</b> <span class="rr-badge ctx-tone-${peakTier}">${esc(contextTierLabel(peakTier))}</span></span></span>`
+    const workerCap = DEFAULT_CONTEXT_LIMIT
+    const medianTier = contextTier(series.medianContext, workerCap)
+    const peakTier = contextTier(series.peakContext, workerCap)
+    const summary = formatSeriesSummary(series, workerCap)
+    roundsHtml = `<span class="exec-rounds" title="${esc(`Contexto por rodada do worker: ${summary}`)}">${roundBarsHtml(series, workerCap, DEFAULT_ROUND_BARS, 'worker')}<span class="rr-stats">mediana <b class="ctx-text-${medianTier}">${esc(formatRoundToken(series.medianContext))}</b> · pico <b class="ctx-text-${peakTier}">${esc(formatRoundToken(series.peakContext))} · ${esc(formatContextPercent(series.peakContext, workerCap))}</b> <span class="rr-badge ctx-tone-${peakTier}">${esc(contextTierLabel(peakTier))}</span></span></span>`
   }
   return `<span class="exec-usage">${timeHtml}<span class="exec-window" title="${esc(dumpPartialTitle(usage, 'Janela'))}">${esc(windowText)}</span>${tokensHtml}${roundsHtml}</span>`
 }
@@ -3784,18 +3734,9 @@ document.addEventListener('click', (event) => {
 root.addEventListener('click', (event) => {
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-context-limit],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze]'
+    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze]'
   )
   if (!target) return
-  if (target.dataset.contextLimit) {
-    const nextLimit = normalizeContextLimit(Number(target.dataset.contextLimit))
-    if (nextLimit !== contextLimit) {
-      contextLimit = nextLimit
-      saveContextLimit(nextLimit)
-      render()
-    }
-    return
-  }
   if (target.dataset.peekTerminal !== undefined) {
     void loadTerminalPeek(target.dataset.peekTerminal, target.dataset.peekHost ?? null)
     return

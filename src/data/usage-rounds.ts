@@ -1,39 +1,14 @@
 // Helpers browser-safe para o gráfico rodada a rodada: limite de contexto, faixas de cor,
 // formatação das pills/tooltips e persistência local da preferência (mesmo padrão do bot-view).
 import type { TokenRound, TokenRoundSeries, TokenUsageSummary } from '../types'
-import type { StorageLike } from './bot-view'
 
-export const CONTEXT_LIMIT_OPTIONS = [1_000_000, 512_000, 256_000] as const
-export type ContextLimit = (typeof CONTEXT_LIMIT_OPTIONS)[number]
-export const DEFAULT_CONTEXT_LIMIT: ContextLimit = 1_000_000
-export const CONTEXT_LIMIT_STORAGE_KEY = 'team-flow-cockpit:context-limit:v1'
+export const DEFAULT_CONTEXT_LIMIT = 1_000_000
 export const DEFAULT_ROUND_BARS = 16
 export type ContextTier = 'ok' | 'warn' | 'bad'
-export type BotContextHealth = 'green' | 'yellow' | 'orange'
-export const BOT_CONTEXT_YELLOW_TOKENS = 150_000
-export const BOT_CONTEXT_ORANGE_TOKENS = 250_000
-export const BOT_CONTEXT_YELLOW_PCT = 60
-export const BOT_CONTEXT_ORANGE_PCT = 75
-export const BOT_REFERENCE_ALERT_TOKENS = 250_000
-export const BOT_SHARED_SCALE_FLOOR_TOKENS = 260_000
-export const BOT_SHARED_SCALE_MARGIN = 1.15
-
-function defaultStorage(): StorageLike | null {
-  try {
-    if (typeof globalThis === 'undefined') return null
-    const candidate = (globalThis as { localStorage?: StorageLike }).localStorage
-    if (
-      !candidate ||
-      typeof candidate.getItem !== 'function' ||
-      typeof candidate.setItem !== 'function'
-    ) {
-      return null
-    }
-    return candidate
-  } catch {
-    return null
-  }
-}
+export type BotContextHealth = 'green' | 'yellow' | 'orange' | 'red'
+export const BOT_CONTEXT_GREEN_MAX_PCT = 45
+export const BOT_CONTEXT_YELLOW_MAX_PCT = 60
+export const BOT_CONTEXT_ORANGE_MAX_PCT = 90
 
 function decimalComma(value: number, digits: number): string {
   return value.toFixed(digits).replace('.', ',')
@@ -48,47 +23,6 @@ export function formatRoundToken(value: number | null | undefined): string {
   }
   if (value >= 1_000) return `${decimalComma(value / 1_000, 1)}k`
   return String(Math.round(value))
-}
-
-export function normalizeContextLimit(value: unknown): ContextLimit {
-  const numeric = typeof value === 'number' ? value : Number(value)
-  for (const option of CONTEXT_LIMIT_OPTIONS) {
-    if (numeric === option) return option
-  }
-  return DEFAULT_CONTEXT_LIMIT
-}
-
-export function contextLimitLabel(limit: number): string {
-  if (limit === 1_000_000) return '1M'
-  if (limit === 512_000) return '512k'
-  if (limit === 256_000) return '256k'
-  return formatRoundToken(limit)
-}
-
-export function loadSavedContextLimit(storage?: StorageLike | null): ContextLimit {
-  const target = storage === undefined ? defaultStorage() : storage
-  if (!target) return DEFAULT_CONTEXT_LIMIT
-  try {
-    const raw = target.getItem(CONTEXT_LIMIT_STORAGE_KEY)
-    if (!raw) return DEFAULT_CONTEXT_LIMIT
-    return normalizeContextLimit(Number(raw))
-  } catch {
-    return DEFAULT_CONTEXT_LIMIT
-  }
-}
-
-export function saveContextLimit(
-  limit: number,
-  storage?: StorageLike | null
-): boolean {
-  const target = storage === undefined ? defaultStorage() : storage
-  if (!target) return false
-  try {
-    target.setItem(CONTEXT_LIMIT_STORAGE_KEY, String(normalizeContextLimit(limit)))
-    return true
-  } catch {
-    return false
-  }
 }
 
 /** Faixas contratadas: `<50%` ok/verde, `>=50%` laranja, `>=75%` vermelho. */
@@ -135,7 +69,7 @@ export function formatContextPercent(context: number, limit: number): string {
 
 /** Texto do pill/medidor: `372,2k / 1M · 37%`. */
 export function formatContextSummary(context: number, limit: number): string {
-  return `${formatRoundToken(context)} / ${contextLimitLabel(limit)} · ${formatContextPercent(context, limit)}`
+  return `${formatRoundToken(context)} / ${formatCapLabel(limit)} · ${formatContextPercent(context, limit)}`
 }
 
 /** Pill de tokens com cache reaproveitado: `↑1,30M ♻43,96M ↓62,2k`. */
@@ -158,7 +92,7 @@ export function formatSeriesSummary(series: TokenRoundSeries, limit: number): st
   return [
     formatRoundCount(series.total),
     `mediana ${formatRoundToken(series.medianContext)}`,
-    `pico ${formatRoundToken(series.peakContext)} (#${series.peakRound} · ${formatContextPercent(series.peakContext, limit)} de ${contextLimitLabel(limit)})`,
+    `pico ${formatRoundToken(series.peakContext)} (#${series.peakRound} · ${formatContextPercent(series.peakContext, limit)} de ${formatCapLabel(limit)})`,
     `última ${formatRoundToken(series.lastContext)} (${formatContextPercent(series.lastContext, limit)})`
   ].join(' · ')
 }
@@ -176,7 +110,7 @@ export function formatRoundTooltip(
     `Rodada #${roundNumber}${when}`,
     `♻ da rodada passada: ${formatRoundToken(round.cacheRead)}`,
     `+ novo: ${formatRoundToken(round.input)}`,
-    `= contexto: ${formatRoundToken(round.context)} (${formatContextPercent(round.context, limit)} de ${contextLimitLabel(limit)}) · ${contextTierLabel(tier)}`,
+    `= contexto: ${formatRoundToken(round.context)} (${formatContextPercent(round.context, limit)} de ${formatCapLabel(limit)}) · ${contextTierLabel(tier)}`,
     `↓ saída: ${formatRoundToken(round.output)}`
   ].join('\n')
 }
@@ -194,58 +128,35 @@ export function formatCapLabel(tokens: number): string {
   return `${decimalComma(thousands, 1)}k`
 }
 
-/** Teto efetivo do card: menor entre o CTX selecionado e a janela real do modelo. */
-export function effectiveContextCap(
-  selectedLimit: number,
-  modelContextLimit?: number | null
-): number {
-  const base =
-    Number.isFinite(selectedLimit) && selectedLimit > 0 ? selectedLimit : DEFAULT_CONTEXT_LIMIT
+/** Teto real do card: janela do modelo quando conhecida; 1M como padrão. */
+export function effectiveContextCap(modelContextLimit?: number | null): number {
   if (
     typeof modelContextLimit === 'number' &&
     Number.isFinite(modelContextLimit) &&
     modelContextLimit > 0
   ) {
-    return Math.min(base, modelContextLimit)
+    return modelContextLimit
   }
-  return base
+  return DEFAULT_CONTEXT_LIMIT
 }
 
-/** Saúde prática de contexto: verde <150k e <60%; amarelo 150k–250k ou 60%–75%; laranja >=250k ou >=75%. */
+/** Saúde prática de contexto por % do teto real: verde <=45%, amarelo <=60%, laranja <=90%, vermelho >90%. */
 export function botContextHealth(
   context: number,
   effectiveCap: number
 ): BotContextHealth {
-  if (!Number.isFinite(context) || context < 0) return 'green'
-  const pct =
-    Number.isFinite(effectiveCap) && effectiveCap > 0 ? (context / effectiveCap) * 100 : 0
-  if (context >= BOT_CONTEXT_ORANGE_TOKENS || pct >= BOT_CONTEXT_ORANGE_PCT) return 'orange'
-  if (context >= BOT_CONTEXT_YELLOW_TOKENS || pct >= BOT_CONTEXT_YELLOW_PCT) return 'yellow'
-  return 'green'
-}
-
-/** Referência de alerta: 250k ou 75% do teto real quando o teto é menor que 250k. */
-export function contextReferenceThreshold(effectiveCap: number): number {
-  const cap =
-    Number.isFinite(effectiveCap) && effectiveCap > 0 ? effectiveCap : DEFAULT_CONTEXT_LIMIT
-  return cap < BOT_REFERENCE_ALERT_TOKENS
-    ? Math.round(cap * (BOT_CONTEXT_ORANGE_PCT / 100))
-    : BOT_REFERENCE_ALERT_TOKENS
-}
-
-/** Escala comum dos mini-gráficos: piso 260k, ~15% acima do maior pico visível, arredondada para 10k, limitada ao CTX. */
-export function computeSharedChartScale(
-  peaks: readonly (number | null | undefined)[],
-  selectedLimit: number
-): number {
-  const base =
-    Number.isFinite(selectedLimit) && selectedLimit > 0 ? selectedLimit : DEFAULT_CONTEXT_LIMIT
-  let maxPeak = BOT_SHARED_SCALE_FLOOR_TOKENS
-  for (const peak of peaks) {
-    if (typeof peak === 'number' && Number.isFinite(peak) && peak > maxPeak) maxPeak = peak
+  if (
+    !Number.isFinite(context) ||
+    context < 0 ||
+    !Number.isFinite(effectiveCap) ||
+    effectiveCap <= 0
+  ) {
+    return 'green'
   }
-  const rounded = Math.ceil((maxPeak * BOT_SHARED_SCALE_MARGIN) / 10_000) * 10_000
-  return Math.min(base, rounded)
+  if (context * 100 > effectiveCap * BOT_CONTEXT_ORANGE_MAX_PCT) return 'red'
+  if (context * 100 > effectiveCap * BOT_CONTEXT_YELLOW_MAX_PCT) return 'orange'
+  if (context * 100 > effectiveCap * BOT_CONTEXT_GREEN_MAX_PCT) return 'yellow'
+  return 'green'
 }
 
 export interface BotTokenUsageParts {
