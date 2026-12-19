@@ -10,11 +10,15 @@ import type {
   LocalDispatchUsageRecord,
   LocalItemUsageRecord,
   LocalUsageSnapshot,
+  TokenRound,
+  TokenRoundSeries,
   TokenUsageSummary
 } from '../types'
 import { hasTokenUsage } from './usage-format'
 
 const MIN_VALID_MS = Date.UTC(2020, 0, 1)
+/** Teto de rodadas enviadas por escopo no snapshot (o resumo cobre todas as rodadas). */
+export const MAX_ROUNDS_PAYLOAD = 32
 
 interface SqliteStatement {
   all(...params: unknown[]): unknown[]
@@ -48,6 +52,8 @@ export interface LocalUsageReadOptions {
   paths?: Partial<LocalUsageDbPaths>
   orcaDataDir?: string
   opencodeDbPath?: string
+  /** Restringe as séries de rodadas de chat a estes chatIds (vazio = nenhuma; ausente = todas). */
+  chatIds?: readonly string[]
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -182,7 +188,7 @@ export function resolveLocalUsagePaths(options: LocalUsageReadOptions = {}): Loc
 }
 
 export function emptyLocalUsageSnapshot(): LocalUsageSnapshot {
-  return { chatTokens: {}, dispatches: {}, itemsByUid: {}, itemsByKey: {} }
+  return { chatTokens: {}, chatRounds: {}, dispatches: {}, itemsByUid: {}, itemsByKey: {} }
 }
 
 async function loadSqliteModule(): Promise<SqliteModule | null> {
@@ -448,6 +454,160 @@ function sessionTokensFromRow(row: SessionTotalsDbRow | undefined): TokenUsageSu
   return finalizeTokens(totals)
 }
 
+interface MessageRoundDbRow {
+  id?: unknown
+  time_created?: unknown
+  data?: unknown
+}
+
+interface ParsedTokenRound {
+  id: string
+  round: TokenRound
+  reasoning: number
+  cost: number
+}
+
+/**
+ * Rodadas (`message.data.role === 'assistant'` com tokens, total > 0) de uma ou mais
+ * sessões nativas em `[fromMs, endExclusiveMs)`; ordenadas por `time_created` e id.
+ */
+function queryRoundsInRange(
+  db: SqliteDatabase | null,
+  nativeIds: readonly string[],
+  fromMs: number,
+  endExclusiveMs: number
+): ParsedTokenRound[] {
+  if (!db || nativeIds.length === 0) return []
+  if (!Number.isFinite(fromMs) || !Number.isFinite(endExclusiveMs) || endExclusiveMs <= fromMs) {
+    return []
+  }
+  let statement: SqliteStatement
+  try {
+    statement = db.prepare(
+      `SELECT id, time_created, data
+       FROM message
+       WHERE session_id = ? AND time_created >= ? AND time_created < ? AND json_valid(data)
+         AND json_extract(data, '$.role') = 'assistant'
+         AND (
+           CAST(COALESCE(json_extract(data, '$.tokens.total'), 0) AS INTEGER) > 0
+           OR (
+             CAST(COALESCE(json_extract(data, '$.tokens.input'), 0) AS INTEGER)
+             + CAST(COALESCE(json_extract(data, '$.tokens.output'), 0) AS INTEGER)
+             + CAST(COALESCE(json_extract(data, '$.tokens.reasoning'), 0) AS INTEGER)
+             + CAST(COALESCE(json_extract(data, '$.tokens.cache.read'), 0) AS INTEGER)
+             + CAST(COALESCE(json_extract(data, '$.tokens.cache.write'), 0) AS INTEGER)
+           ) > 0
+         )
+       ORDER BY time_created ASC, id ASC`
+    )
+  } catch {
+    return []
+  }
+  const parsedRounds: ParsedTokenRound[] = []
+  const seen = new Set<string>()
+  for (const nativeId of nativeIds) {
+    let rows: MessageRoundDbRow[]
+    try {
+      rows = statement.all(nativeId, fromMs, endExclusiveMs) as MessageRoundDbRow[]
+    } catch {
+      continue
+    }
+    for (const row of rows) {
+      const atMs = finiteNumber(row.time_created)
+      if (atMs === undefined || atMs < MIN_VALID_MS) continue
+      let parsed: unknown = row.data
+      if (typeof row.data === 'string') {
+        try {
+          parsed = JSON.parse(row.data)
+        } catch {
+          continue
+        }
+      }
+      if (!isRecord(parsed) || nonEmptyString(parsed.role) !== 'assistant') continue
+      const tokens = isRecord(parsed.tokens) ? parsed.tokens : undefined
+      if (!tokens) continue
+      const cache = isRecord(tokens.cache) ? tokens.cache : undefined
+      const input = sanitizeCount(tokens.input)
+      const output = sanitizeCount(tokens.output)
+      const reasoning = sanitizeCount(tokens.reasoning)
+      const cacheRead = sanitizeCount(cache?.read)
+      const cacheWrite = sanitizeCount(cache?.write)
+      const reportedTotal = sanitizeCount(tokens.total)
+      if (reportedTotal <= 0 && input + output + reasoning + cacheRead + cacheWrite <= 0) {
+        continue
+      }
+      const rowId = nonEmptyString(row.id)
+      const idKey = rowId ?? `${nativeId}:${atMs}:${parsedRounds.length}`
+      if (seen.has(idKey)) continue
+      seen.add(idKey)
+      const rawCost = finiteNumber(parsed.cost)
+      parsedRounds.push({
+        id: `${atMs}:${idKey}`,
+        round: {
+          atMs,
+          input,
+          cacheRead,
+          cacheWrite,
+          context: input + cacheRead + cacheWrite,
+          output
+        },
+        reasoning,
+        cost: rawCost !== undefined && rawCost > 0 ? rawCost : 0
+      })
+    }
+  }
+  parsedRounds.sort(
+    (a, b) => a.round.atMs - b.round.atMs || a.id.localeCompare(b.id)
+  )
+  return parsedRounds
+}
+
+function tokensFromRounds(rounds: readonly ParsedTokenRound[]): TokenUsageSummary | undefined {
+  if (rounds.length === 0) return undefined
+  const totals = emptyTokens()
+  for (const entry of rounds) {
+    totals.input += entry.round.input
+    totals.output += entry.round.output
+    totals.cacheRead += entry.round.cacheRead
+    totals.cacheWrite += entry.round.cacheWrite
+    totals.reasoning += entry.reasoning
+    if (entry.cost > 0) totals.cost = (totals.cost ?? 0) + entry.cost
+  }
+  return finalizeTokens(totals)
+}
+
+function medianOf(values: readonly number[]): number {
+  if (values.length === 0) return 0
+  const sorted = [...values].sort((a, b) => a - b)
+  const middle = Math.floor(sorted.length / 2)
+  if (sorted.length % 2 === 1) return sorted[middle]
+  return (sorted[middle - 1] + sorted[middle]) / 2
+}
+
+function buildRoundSeries(
+  parsedRounds: readonly ParsedTokenRound[]
+): TokenRoundSeries | undefined {
+  if (parsedRounds.length === 0) return undefined
+  const contexts = parsedRounds.map((entry) => entry.round.context)
+  let peakContext = contexts[0]
+  let peakRound = 1
+  for (let index = 1; index < contexts.length; index += 1) {
+    if (contexts[index] > peakContext) {
+      peakContext = contexts[index]
+      peakRound = index + 1
+    }
+  }
+  const lastRound = parsedRounds[parsedRounds.length - 1].round
+  return {
+    rounds: parsedRounds.slice(-MAX_ROUNDS_PAYLOAD).map((entry) => ({ ...entry.round })),
+    total: parsedRounds.length,
+    medianContext: medianOf(contexts),
+    peakContext,
+    peakRound,
+    lastContext: lastRound.context
+  }
+}
+
 function queryWindowTokens(
   db: SqliteDatabase | null,
   nativeIds: readonly string[],
@@ -558,6 +718,13 @@ export async function readLocalUsage(
   const now =
     typeof options.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now()
   const paths = resolveLocalUsagePaths(options)
+  const chatIdFilter = Array.isArray(options.chatIds)
+    ? new Set(
+        options.chatIds
+          .map((chatId) => (typeof chatId === 'string' ? chatId.trim().toLowerCase() : ''))
+          .filter(Boolean)
+      )
+    : null
 
   const botItemsDb = openReadOnly(sqlite, paths.botItemsDb)
   const orchestrationDb = openReadOnly(sqlite, paths.orchestrationDb)
@@ -614,7 +781,13 @@ export async function readLocalUsage(
       }
       if (!any) continue
       const finalized = finalizeTokens(totals)
-      if (finalized) snapshot.chatTokens[chatId] = finalized
+      if (!finalized) continue
+      snapshot.chatTokens[chatId] = finalized
+      if (chatIdFilter && !chatIdFilter.has(chatId)) continue
+      const chatSeries = buildRoundSeries(
+        queryRoundsInRange(opencodeDb, nativeIds, 0, now + 1)
+      )
+      if (chatSeries) snapshot.chatRounds[chatId] = chatSeries
     }
 
     // 2) Índice de janelas de despacho: inícios por sessão nativa para limitar trechos abertos.
@@ -671,26 +844,25 @@ export async function readLocalUsage(
       })
       const assigneeNatives = lookupNatives(nativeMap, ctx.assigneeSessionId)
       let windowTokens: TokenUsageSummary | undefined
+      let windowRounds: TokenRoundSeries | undefined
       if (ctx.dispatchedAtMs !== undefined && assigneeNatives.length > 0) {
         const nextStart = nextDispatchStartMs(
           startsByNative,
           assigneeNatives,
           ctx.dispatchedAtMs
         )
-        let endMs: number | undefined
-        if (ctx.completedAtMs !== undefined && ctx.completedAtMs >= ctx.dispatchedAtMs) {
-          endMs = ctx.completedAtMs
-        } else if (item?.closedAtMs !== undefined) {
-          endMs = Math.min(now, item.closedAtMs)
-        } else {
-          endMs = now
-        }
-        if (nextStart !== undefined) {
-          const capped = nextStart - 1
-          if (capped >= ctx.dispatchedAtMs) endMs = Math.min(endMs, capped)
-        }
-        if (endMs !== undefined && endMs >= ctx.dispatchedAtMs) {
-          windowTokens = queryWindowTokens(opencodeDb, assigneeNatives, ctx.dispatchedAtMs, endMs)
+        // Recorte contratado: `[dispatched_at, início do próximo despacho da mesma nativa)`
+        // ou até agora; nunca o total da sessão e sem corte estrito em `completed_at`.
+        const endExclusiveMs = nextStart !== undefined ? nextStart : now + 1
+        if (endExclusiveMs > ctx.dispatchedAtMs) {
+          const parsedRounds = queryRoundsInRange(
+            opencodeDb,
+            assigneeNatives,
+            ctx.dispatchedAtMs,
+            endExclusiveMs
+          )
+          windowTokens = tokensFromRounds(parsedRounds)
+          windowRounds = buildRoundSeries(parsedRounds)
         }
       }
       const tokensPartial = Boolean(windowTokens) && timingStatus !== 'completed'
@@ -704,6 +876,7 @@ export async function readLocalUsage(
         ...(workerState ? { workerState } : {}),
         ...(ctx.dispatchStatus ? { dispatchStatus: ctx.dispatchStatus } : {}),
         ...(windowTokens ? { tokens: windowTokens } : {}),
+        ...(windowRounds ? { rounds: windowRounds } : {}),
         ...(tokensPartial ? { tokensPartial: true } : {})
       }
       snapshot.dispatches[ctx.dispatchId] = record

@@ -30,7 +30,13 @@ import {
   PR_REF_PATTERN
 } from './view-helpers'
 import { extractOrcaSessionIds, normalizeOrcaSessionId } from './orca-session'
-import { buildItemUsage, chatTokensFor, findItemUsageRecord, publicDispatchUsage } from './usage-enrich'
+import {
+  buildItemUsage,
+  chatRoundsFor,
+  chatTokensFor,
+  findItemUsageRecord,
+  publicDispatchUsage
+} from './usage-enrich'
 import type {
   AgentEngine,
   BotLiveState,
@@ -314,7 +320,7 @@ function latestChatByActivity(chats: readonly RawBotChat[]): RawBotChat | undefi
 }
 
 /** Chat do bot que define o modelo do card: Home (aberto ou fechado salvo) ou o aberto mais recente. */
-function modelChatForBot(chats: readonly RawBotChat[]): RawBotChat | undefined {
+export function modelChatForBot(chats: readonly RawBotChat[]): RawBotChat | undefined {
   if (chats.length === 0) return undefined
   const open = chats.filter((chat) => !chat.closed)
   const openHome = open.filter((chat) => chat.home === true)
@@ -2583,13 +2589,15 @@ interface SnapshotCompactionLevel {
   timelineNodesMax?: number
   edgesMax?: number
   itemsMax?: number
+  /** Máximo de rodadas (barras) mantidas por série no payload compactado. */
+  roundsMax?: number
 }
 
 const SNAPSHOT_COMPACTION_LEVELS: readonly SnapshotCompactionLevel[] = [
-  { full: 1_500, text: 1_000, sessionBotsMax: 128, timelineNodesMax: 24, edgesMax: 600 },
-  { full: 500, text: 400, sessionBotsMax: 64, timelineNodesMax: 12, edgesMax: 500 },
-  { full: 150, text: 200, sessionBotsMax: 48, timelineNodesMax: 8, edgesMax: 350, itemsMax: 1_400 },
-  { full: 0, text: 80, sessionBotsMax: 32, timelineNodesMax: 4, edgesMax: 250, itemsMax: 1_000 }
+  { full: 1_500, text: 1_000, sessionBotsMax: 128, timelineNodesMax: 24, edgesMax: 600, roundsMax: 24 },
+  { full: 500, text: 400, sessionBotsMax: 64, timelineNodesMax: 12, edgesMax: 500, roundsMax: 16 },
+  { full: 150, text: 200, sessionBotsMax: 48, timelineNodesMax: 8, edgesMax: 350, itemsMax: 1_400, roundsMax: 8 },
+  { full: 0, text: 80, sessionBotsMax: 32, timelineNodesMax: 4, edgesMax: 250, itemsMax: 1_000, roundsMax: 4 }
 ]
 
 const ITEM_COMPACTION_PRIORITY: Record<string, number> = {
@@ -2658,6 +2666,13 @@ function compactRecordText(
   if (next !== value) record[key] = next
 }
 
+function trimRoundSeriesForBudget(value: unknown, max: number): void {
+  if (!value || typeof value !== 'object' || max <= 0) return
+  const series = value as { rounds?: unknown }
+  if (!Array.isArray(series.rounds) || series.rounds.length <= max) return
+  series.rounds = series.rounds.slice(-max)
+}
+
 function applySnapshotCompactionLevel(
   snapshot: TelemetrySnapshot,
   level: SnapshotCompactionLevel
@@ -2690,9 +2705,11 @@ function applySnapshotCompactionLevel(
     compactRecordText(botRecord, 'fullRoleLabel', level.full)
     compactRecordText(botRecord, 'roleLabel', level.text, true)
     compactRecordText(botRecord, 'hostDetail', level.text)
+    if (level.roundsMax) trimRoundSeriesForBudget(bot.chatRounds, level.roundsMax)
     for (const worker of bot.activeWorkers ?? []) {
       const workerRecord = worker as unknown as Record<string, unknown>
       delete workerRecord.parentBotAvatar
+      if (level.roundsMax) trimRoundSeriesForBudget(worker.usage?.rounds, level.roundsMax)
       for (const key of ['fullTitle', 'fullProgressHint', 'fullToolText', 'fullLastMessage', 'fullPrompt']) {
         compactRecordText(workerRecord, key, level.full)
       }
@@ -2711,6 +2728,11 @@ function applySnapshotCompactionLevel(
   }
   for (const item of next.items ?? []) {
     const itemRecord = item as unknown as Record<string, unknown>
+    if (level.roundsMax && item.usage?.dispatches) {
+      for (const dispatchUsage of Object.values(item.usage.dispatches)) {
+        trimRoundSeriesForBudget(dispatchUsage?.rounds, level.roundsMax)
+      }
+    }
     for (const key of ['fullNextStepLabel', 'fullWaitText', 'fullDescription', 'fullDoneMeans']) {
       compactRecordText(itemRecord, key, level.full)
     }
@@ -3111,6 +3133,8 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
           bot.chatTokens = tokens
           if (chatId) bot.chatUsageId = chatId
         }
+        const rounds = chatRoundsFor(input.localUsage, chatId)
+        if (rounds) bot.chatRounds = rounds
       }
     }
   }

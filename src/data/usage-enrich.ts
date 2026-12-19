@@ -7,8 +7,21 @@ import type {
   LocalDispatchUsageRecord,
   LocalItemUsageRecord,
   LocalUsageSnapshot,
+  TokenRoundSeries,
   TokenUsageSummary
 } from '../types'
+
+function cloneRoundSeries(series: TokenRoundSeries | undefined): TokenRoundSeries | undefined {
+  if (!series) return undefined
+  return {
+    rounds: series.rounds.map((round) => ({ ...round })),
+    total: series.total,
+    medianContext: series.medianContext,
+    peakContext: series.peakContext,
+    peakRound: series.peakRound,
+    lastContext: series.lastContext
+  }
+}
 
 function cloneTokens(tokens: TokenUsageSummary | undefined): TokenUsageSummary | undefined {
   if (!tokens) return undefined
@@ -38,6 +51,8 @@ export function publicDispatchUsage(
   if (record.dispatchStatus) usage.dispatchStatus = record.dispatchStatus
   const tokens = cloneTokens(record.tokens)
   if (tokens) usage.tokens = tokens
+  const rounds = cloneRoundSeries(record.rounds)
+  if (rounds) usage.rounds = rounds
   if (record.tokensPartial) usage.tokensPartial = true
   return Object.keys(usage).length > 0 ? usage : undefined
 }
@@ -113,6 +128,17 @@ export function chatTokensFor(
   const key = chatId.trim().toLowerCase()
   if (!key) return undefined
   return cloneTokens(localUsage.chatTokens[key])
+}
+
+/** Rodadas (assistant com tokens) da sessão nativa atual do chat; nunca usa sessão órfã. */
+export function chatRoundsFor(
+  localUsage: LocalUsageSnapshot | undefined,
+  chatId: string | undefined | null
+): TokenRoundSeries | undefined {
+  if (!localUsage || !chatId) return undefined
+  const key = chatId.trim().toLowerCase()
+  if (!key) return undefined
+  return cloneRoundSeries(localUsage.chatRounds?.[key])
 }
 
 /** Enriquecimento dos itens finalizados (DoneHistory) com tempo/tokens locais; remoto fica intocado. */

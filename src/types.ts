@@ -53,6 +53,38 @@ export interface TokenUsageSummary {
   cost?: number
 }
 
+/** Uma rodada (mensagem assistant com tokens) de uma sessão nativa do opencode. */
+export interface TokenRound {
+  /** `message.time_created` em ms UTC. */
+  atMs: number
+  /** Entrada nova (`tokens.input`). */
+  input: number
+  /** Cache lido (`tokens.cache.read`): contexto reaproveitado da rodada passada. */
+  cacheRead: number
+  /** Cache escrito (`tokens.cache.write`), somado ao contexto da rodada. */
+  cacheWrite: number
+  /** Contexto da rodada = `input + cacheRead + cacheWrite`. */
+  context: number
+  /** Saída (`tokens.output`); raciocínio é campo separado e nunca entra aqui. */
+  output: number
+}
+
+/** Série de rodadas de um escopo (chat nativo atual ou janela de um worker). */
+export interface TokenRoundSeries {
+  /** Últimas rodadas em ordem cronológica (limitadas no payload; `total` conta todas). */
+  rounds: TokenRound[]
+  /** Total de rodadas do escopo (não só as enviadas em `rounds`). */
+  total: number
+  /** Mediana do contexto da rodada em todas as rodadas do escopo. */
+  medianContext: number
+  /** Pico do contexto da rodada no escopo. */
+  peakContext: number
+  /** Número (1-based) da rodada do pico. */
+  peakRound: number
+  /** Contexto da última rodada do escopo. */
+  lastContext: number
+}
+
 /** `completed` = fim registrado; `running` = em andamento (parcial); `no-end` = sem fim registrado. */
 export type DispatchTimingStatus = 'completed' | 'running' | 'no-end'
 
@@ -66,6 +98,8 @@ export interface DispatchUsage {
   /** Estado bruto de `dispatch_contexts.status` (`completed`, `failed`, `dispatched`, ...). */
   dispatchStatus?: string
   tokens?: TokenUsageSummary
+  /** Rodadas (assistant com tokens) da janela do worker, para o mini gráfico individual. */
+  rounds?: TokenRoundSeries
   /** `true` quando os tokens cobrem trecho parcial (em andamento ou sem fim registrado). */
   tokensPartial?: boolean
 }
@@ -113,6 +147,8 @@ export interface LocalItemUsageRecord extends ItemUsage {
 export interface LocalUsageSnapshot {
   /** chatId (lowercase) -> tokens acumulados da(s) sessão(ões) nativa(s) do chat. */
   chatTokens: Record<string, TokenUsageSummary>
+  /** chatId (lowercase) -> rodadas da(s) sessão(ões) nativa(s) atual(is) do chat. */
+  chatRounds: Record<string, TokenRoundSeries>
   /** dispatchId -> tempo/tokens recortados pela janela do despacho. */
   dispatches: Record<string, LocalDispatchUsageRecord>
   /** uid do item -> uso do item. */
@@ -313,6 +349,8 @@ export interface BotNode {
   hostDetail?: string
   /** Tokens acumulados da sessão nativa do chat exibido no card (Home ou chat aberto). */
   chatTokens?: TokenUsageSummary
+  /** Rodadas da sessão nativa atual do chat exibido (mesmo escopo de `chatTokens`). */
+  chatRounds?: TokenRoundSeries
   /** Chat cuja sessão nativa originou `chatTokens`, para tooltip. */
   chatUsageId?: string
 }
