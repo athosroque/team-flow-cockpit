@@ -9,6 +9,14 @@ export const DEFAULT_CONTEXT_LIMIT: ContextLimit = 1_000_000
 export const CONTEXT_LIMIT_STORAGE_KEY = 'team-flow-cockpit:context-limit:v1'
 export const DEFAULT_ROUND_BARS = 16
 export type ContextTier = 'ok' | 'warn' | 'bad'
+export type BotContextHealth = 'green' | 'yellow' | 'orange'
+export const BOT_CONTEXT_YELLOW_TOKENS = 150_000
+export const BOT_CONTEXT_ORANGE_TOKENS = 250_000
+export const BOT_CONTEXT_YELLOW_PCT = 60
+export const BOT_CONTEXT_ORANGE_PCT = 75
+export const BOT_REFERENCE_ALERT_TOKENS = 250_000
+export const BOT_SHARED_SCALE_FLOOR_TOKENS = 260_000
+export const BOT_SHARED_SCALE_MARGIN = 1.15
 
 function defaultStorage(): StorageLike | null {
   try {
@@ -171,4 +179,164 @@ export function formatRoundTooltip(
     `= contexto: ${formatRoundToken(round.context)} (${formatContextPercent(round.context, limit)} de ${contextLimitLabel(limit)}) · ${contextTierLabel(tier)}`,
     `↓ saída: ${formatRoundToken(round.output)}`
   ].join('\n')
+}
+
+/** Rótulo de teto/escala: `1M`, `512k`, `390k`, `200k`, `1,05M`. */
+export function formatCapLabel(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return '—'
+  if (tokens >= 1_000_000) {
+    const millions = tokens / 1_000_000
+    if (Math.abs(millions - Math.round(millions)) < 0.005) return `${Math.round(millions)}M`
+    return `${decimalComma(millions, millions >= 10 ? 1 : 2)}M`
+  }
+  const thousands = tokens / 1000
+  if (Math.abs(thousands - Math.round(thousands)) < 0.05) return `${Math.round(thousands)}k`
+  return `${decimalComma(thousands, 1)}k`
+}
+
+/** Teto efetivo do card: menor entre o CTX selecionado e a janela real do modelo. */
+export function effectiveContextCap(
+  selectedLimit: number,
+  modelContextLimit?: number | null
+): number {
+  const base =
+    Number.isFinite(selectedLimit) && selectedLimit > 0 ? selectedLimit : DEFAULT_CONTEXT_LIMIT
+  if (
+    typeof modelContextLimit === 'number' &&
+    Number.isFinite(modelContextLimit) &&
+    modelContextLimit > 0
+  ) {
+    return Math.min(base, modelContextLimit)
+  }
+  return base
+}
+
+/** Saúde prática de contexto: verde <150k e <60%; amarelo 150k–250k ou 60%–75%; laranja >=250k ou >=75%. */
+export function botContextHealth(
+  context: number,
+  effectiveCap: number
+): BotContextHealth {
+  if (!Number.isFinite(context) || context < 0) return 'green'
+  const pct =
+    Number.isFinite(effectiveCap) && effectiveCap > 0 ? (context / effectiveCap) * 100 : 0
+  if (context >= BOT_CONTEXT_ORANGE_TOKENS || pct >= BOT_CONTEXT_ORANGE_PCT) return 'orange'
+  if (context >= BOT_CONTEXT_YELLOW_TOKENS || pct >= BOT_CONTEXT_YELLOW_PCT) return 'yellow'
+  return 'green'
+}
+
+/** Referência de alerta: 250k ou 75% do teto real quando o teto é menor que 250k. */
+export function contextReferenceThreshold(effectiveCap: number): number {
+  const cap =
+    Number.isFinite(effectiveCap) && effectiveCap > 0 ? effectiveCap : DEFAULT_CONTEXT_LIMIT
+  return cap < BOT_REFERENCE_ALERT_TOKENS
+    ? Math.round(cap * (BOT_CONTEXT_ORANGE_PCT / 100))
+    : BOT_REFERENCE_ALERT_TOKENS
+}
+
+/** Escala comum dos mini-gráficos: piso 260k, ~15% acima do maior pico visível, arredondada para 10k, limitada ao CTX. */
+export function computeSharedChartScale(
+  peaks: readonly (number | null | undefined)[],
+  selectedLimit: number
+): number {
+  const base =
+    Number.isFinite(selectedLimit) && selectedLimit > 0 ? selectedLimit : DEFAULT_CONTEXT_LIMIT
+  let maxPeak = BOT_SHARED_SCALE_FLOOR_TOKENS
+  for (const peak of peaks) {
+    if (typeof peak === 'number' && Number.isFinite(peak) && peak > maxPeak) maxPeak = peak
+  }
+  const rounded = Math.ceil((maxPeak * BOT_SHARED_SCALE_MARGIN) / 10_000) * 10_000
+  return Math.min(base, rounded)
+}
+
+export interface BotTokenUsageParts {
+  up: string
+  cache: string
+  down: string
+}
+
+export function botTokenUsageParts(tokens: TokenUsageSummary): BotTokenUsageParts {
+  return {
+    up: formatRoundToken(tokens.input),
+    cache: formatRoundToken(tokens.cacheRead),
+    down: formatRoundToken(tokens.output)
+  }
+}
+
+/** Pílula de tokens do card: `↑ 302,0k · ↻ 5,27M · ↓ 25,0k`. */
+export function formatBotTokenUsage(tokens: TokenUsageSummary): string {
+  const parts = botTokenUsageParts(tokens)
+  return `↑ ${parts.up} · ↻ ${parts.cache} · ↓ ${parts.down}`
+}
+
+/** Texto do pill/medidor do card: `138,0k / 200k · 69%`. */
+export function formatBotContextSummary(context: number, effectiveCap: number): string {
+  return `${formatRoundToken(context)} / ${formatCapLabel(effectiveCap)} · ${formatContextPercent(context, effectiveCap)}`
+}
+
+interface CacheMissRoundLike {
+  input: number
+  cacheRead: number
+  context: number
+}
+
+/**
+ * Cache miss real: rodada > 1 cujo contexto foi quase todo reenviado como entrada nova
+ * e o cache_read caiu bruscamente (>=75% de queda sobre cache relevante) ou a rodada
+ * anterior já era miss e o cache atual segue mínimo. Nunca marca a 1ª rodada.
+ */
+export function detectCacheMissRound(
+  round: CacheMissRoundLike,
+  previous: CacheMissRoundLike | undefined,
+  roundNumber: number,
+  previousWasMiss = false
+): boolean {
+  if (!Number.isFinite(roundNumber) || roundNumber <= 1 || !previous) return false
+  if (!Number.isFinite(round.context) || round.context <= 0) return false
+  if (!Number.isFinite(round.input) || !Number.isFinite(round.cacheRead)) return false
+  const inputRatio = round.input / round.context
+  const cacheRatio = round.cacheRead / round.context
+  if (inputRatio < 0.6 || cacheRatio > 0.35) return false
+  if (
+    Number.isFinite(previous.cacheRead) &&
+    previous.cacheRead >= 4096 &&
+    round.cacheRead <= previous.cacheRead * 0.25
+  ) {
+    return true
+  }
+  return previousWasMiss && cacheRatio <= 0.15
+}
+
+export interface BotRoundTooltipOptions {
+  cacheMiss?: boolean
+  firstTurn?: boolean
+  timeText?: string
+}
+
+/** Tooltip de uma barra do card: rodada, horário BRT, contexto/teto, cache, novo e explicação de cache miss. */
+export function formatBotRoundTooltip(
+  botName: string,
+  roundNumber: number,
+  round: Pick<TokenRound, 'input' | 'cacheRead' | 'cacheWrite' | 'context' | 'output'>,
+  effectiveCap: number,
+  options: BotRoundTooltipOptions = {}
+): string {
+  const when = options.timeText ? ` · ${options.timeText}` : ''
+  const lines = [
+    `${botName} · Rodada #${roundNumber}${when}`,
+    `Contexto: ${formatRoundToken(round.context)} (${formatContextPercent(round.context, effectiveCap)} de ${formatCapLabel(effectiveCap)})`,
+    [
+      `Cache reaproveitado: ${formatRoundToken(round.cacheRead)}`,
+      `Novo: ${formatRoundToken(round.input)}`,
+      ...(round.cacheWrite > 0 ? [`Cache escrito: ${formatRoundToken(round.cacheWrite)}`] : []),
+      `Saída: ${formatRoundToken(round.output)}`
+    ].join(' · ')
+  ]
+  if (options.cacheMiss) {
+    lines.push(
+      '⚠ Cache miss: contexto reenviado como entrada nova (cache anterior não reaproveitado).'
+    )
+  } else if (options.firstTurn) {
+    lines.push('1ª rodada da sessão (normal não ter cache ainda).')
+  }
+  return lines.join('\n')
 }

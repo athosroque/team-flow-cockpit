@@ -306,6 +306,9 @@ function panelSnapshot(): TelemetrySnapshot {
       lastContext: 372_207
     }
   }
+  const realNow = Date.now()
+  bot.chatRounds.rounds[0].atMs = realNow - 60_000
+  bot.chatRounds.rounds[1].atMs = realNow - 5_000
   const needsItem: TaskFlowItem = {
     number: 1,
     title: 'Item pendente fictício',
@@ -438,10 +441,106 @@ function panelSnapshot(): TelemetrySnapshot {
       }
     }
   }
+  const bot200k: BotNode = {
+    id: 'bot-200k',
+    folder: 'bot-200k',
+    name: 'Frontend-200k',
+    roleLabel: 'Protótipos em `C:/tmp` e **testes** de janela menor',
+    fullRoleLabel: 'Protótipos em `C:/tmp` e **testes** de janela menor',
+    agent: 'opencode',
+    rawAgent: 'opencode',
+    liveProvider: 'opencode',
+    modelLabel: 'OpenCode · claude-haiku-4-5',
+    modelStatus: 'standard',
+    modelContextLimit: 200_000,
+    chatScopeLabel: 'Home',
+    chatLastActivityAtMs: Date.now() - 20_000,
+    avatar: { kind: 'fallback', src: null },
+    accentHex: '#1d4ed8',
+    liveState: 'idle',
+    activeChatsCount: 0,
+    activeWorkers: [],
+    openItemsCount: 0,
+    needsYouCount: 0,
+    chatTokens: {
+      input: 184_200,
+      output: 19_800,
+      cacheRead: 2_040_000,
+      cacheWrite: 0,
+      reasoning: 1_000
+    },
+    chatRounds: {
+      rounds: [
+        {
+          atMs: NOW - 50_000,
+          input: 3_000,
+          cacheRead: 100_000,
+          cacheWrite: 0,
+          context: 103_000,
+          output: 200
+        },
+        {
+          atMs: NOW - 20_000,
+          input: 4_000,
+          cacheRead: 134_000,
+          cacheWrite: 0,
+          context: 138_000,
+          output: 150
+        }
+      ],
+      total: 24,
+      medianContext: 92_400,
+      peakContext: 138_000,
+      peakRound: 24,
+      lastContext: 138_000,
+      missCount: 0
+    }
+  }
+  const botAntigravity: BotNode = {
+    id: 'bot-antigravity',
+    folder: 'bot-antigravity',
+    name: 'Team lead-3D',
+    roleLabel: 'Coordenação geral',
+    fullRoleLabel: 'Coordenação geral',
+    agent: 'antigravity',
+    rawAgent: 'antigravity',
+    liveProvider: 'antigravity',
+    modelLabel: 'Antigravity · gemini-4-neon',
+    modelStatus: 'standard',
+    chatScopeLabel: 'Home',
+    chatLastActivityAtMs: Date.now() - 30 * 60_000,
+    avatar: { kind: 'fallback', src: null },
+    accentHex: '#0f766e',
+    liveState: 'idle',
+    activeChatsCount: 0,
+    activeWorkers: [],
+    openItemsCount: 0,
+    needsYouCount: 0
+  }
+  const botClean: BotNode = {
+    id: 'bot-clean',
+    folder: 'bot-clean',
+    name: 'Auditor-3D',
+    roleLabel: 'Auditoria independente',
+    fullRoleLabel: 'Auditoria independente',
+    agent: 'opencode',
+    rawAgent: 'opencode',
+    liveProvider: 'opencode',
+    modelLabel: 'OpenCode Go · deepseek-v4.1-flash',
+    modelStatus: 'standard',
+    chatScopeLabel: 'Home',
+    avatar: { kind: 'fallback', src: null },
+    accentHex: '#1d4ed8',
+    liveState: 'idle',
+    activeChatsCount: 0,
+    activeWorkers: [],
+    openItemsCount: 0,
+    needsYouCount: 0
+  }
   return {
     generatedAtMs: NOW,
     revision: 1,
-    bots: [bot],
+    bots: [bot, bot200k, botAntigravity, botClean],
     sessionBots: {},
     items: [needsItem, pipelineItem],
     edges: [],
@@ -484,22 +583,64 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
       dom.root.innerHTML,
       /<div class="pipe-row[^"]*" data-open-item="[^"]+" role="button" tabindex="0"/
     )
-    // Card do bot: ♻ no pill, ctx/medidor com marcas e mini barras empilhadas.
-    assert.ok(dom.root.innerHTML.includes('↑1,30M ♻43,96M ↓62,2k'))
+    // Card Opção B: pílula de tokens com separadores, ctx pela saúde prática, barra fina e mini barras.
+    assert.ok(dom.root.innerHTML.includes('↑ 1,30M'))
+    assert.ok(dom.root.innerHTML.includes('↻ 43,96M'))
+    assert.ok(dom.root.innerHTML.includes('↓ 62,2k'))
+    assert.ok(dom.root.innerHTML.includes('Tokens acumulados da sessão Home atual (#184 rodadas)'))
     assert.ok(dom.root.innerHTML.includes('372,2k / 1M · 37%'))
-    assert.ok(dom.root.innerHTML.includes('ctx-tone-ok'))
-    assert.ok(dom.root.innerHTML.includes('class="rr-bar'))
-    assert.ok(dom.root.innerHTML.includes('rr-bar-new'))
-    assert.ok(dom.root.innerHTML.includes('style="left:50%"'))
-    assert.ok(dom.root.innerHTML.includes('style="left:75%"'))
-    assert.ok(dom.root.innerHTML.includes('mediana 264,6k · pico 376,1k'))
+    assert.ok(dom.root.innerHTML.includes('ctx-tone-orange'))
+    assert.ok(dom.root.innerHTML.includes('bot-hbar-fill ctx-fill-orange'))
+    assert.ok(dom.root.innerHTML.includes('bot-hbar-mark'))
+    assert.ok(dom.root.innerHTML.includes('data-lbl="250k"'))
+    assert.ok(dom.root.innerHTML.includes('bot-chart-area'))
+    assert.ok(dom.root.innerHTML.includes('escala comum 440k'))
+    assert.ok(dom.root.innerHTML.includes('bot-seg-new'))
+    assert.ok(dom.root.innerHTML.includes('bot-seg-cache'))
+    assert.ok(dom.root.innerHTML.includes('Home · sessão #184'))
+    assert.ok(dom.root.innerHTML.includes('med 264,6k'))
+    assert.ok(dom.root.innerHTML.includes('pico 376,1k (38%)'))
+    assert.ok(dom.root.innerHTML.includes('últimas 2 rodadas'))
+    assert.ok(dom.root.innerHTML.includes('cache (reaproveitado)'))
+    assert.ok(dom.root.innerHTML.includes('alerta 250k'))
     assert.ok(dom.root.innerHTML.includes('data-context-limit="512000"'))
+    assert.ok(dom.root.innerHTML.includes('2 itens'))
 
-    // Seletor 1M/512k/256k: re-renderiza valores e faixas de cor.
+    // Modelo com janela real menor que o CTX (200k): teto efetivo, badge e saúde prática.
+    assert.ok(dom.root.innerHTML.includes('138,0k / 200k · 69%'))
+    assert.ok(dom.root.innerHTML.includes('ctx-tone-yellow'))
+    assert.ok(dom.root.innerHTML.includes('ctx-fill-yellow'))
+    assert.ok(dom.root.innerHTML.includes('janela real 200k'))
+    assert.ok(dom.root.innerHTML.includes('data-lbl="150k"'))
+    assert.ok(dom.root.innerHTML.includes('style="left:75.0%"'))
+    assert.ok(dom.root.innerHTML.includes('width:69.0%'))
+    assert.ok(dom.root.innerHTML.includes('↑ 184,2k'))
+    assert.ok(dom.root.innerHTML.includes('↻ 2,04M'))
+    assert.ok(dom.root.innerHTML.includes('↓ 19,8k'))
+    assert.ok(dom.root.innerHTML.includes('Home · sessão #24'))
+    assert.ok(dom.root.innerHTML.includes('med 92,4k'))
+    assert.ok(dom.root.innerHTML.includes('pico 138,0k (69%)'))
+    assert.ok(dom.root.innerHTML.includes('últimas 2 rodadas'))
+    // Markdown cru da descrição do bot é limpo na linha exibida.
+    assert.ok(dom.root.innerHTML.includes('Protótipos em C:/tmp e testes de janela menor'))
+    assert.equal(dom.root.innerHTML.includes('`C:/tmp`'), false)
+    assert.equal(dom.root.innerHTML.includes('**testes**'), false)
+    // Sem telemetria local: estado explícito em vez de card vazio.
+    assert.ok(dom.root.innerHTML.includes('Antigravity · sem telemetria local'))
+    assert.ok(dom.root.innerHTML.includes('Home limpo · 0 rodadas'))
+    assert.ok(dom.root.innerHTML.includes('há 30 min'))
+    assert.ok(dom.root.innerHTML.includes('class="pill bot-recency bot-recency-live"'))
+    assert.ok(dom.root.innerHTML.includes('BRT'))
+    assert.ok(dom.root.innerHTML.includes('escala comum 440k'))
+
+    // Seletor 1M/512k/256k: re-renderiza valores e faixas de cor (200k permanece no teto real).
     const limitTarget = new MockElement({ dataset: { contextLimit: '512000' } })
     dom.root.dispatch('click', { target: limitTarget })
     assert.ok(dom.root.innerHTML.includes('372,2k / 512k · 73%'))
-    assert.ok(dom.root.innerHTML.includes('ctx-tone-warn'))
+    assert.ok(dom.root.innerHTML.includes('ctx-tone-orange'))
+    assert.ok(dom.root.innerHTML.includes('138,0k / 200k · 69%'))
+    assert.ok(dom.root.innerHTML.includes('janela real 200k'))
+    assert.ok(dom.root.innerHTML.includes('escala comum 440k'))
 
     const gateKey = itemCompositeKey(snapshot.items[0], snapshot.bots)
     const gateTarget = new MockElement({ dataset: { openItem: gateKey } })

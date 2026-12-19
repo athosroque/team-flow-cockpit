@@ -408,6 +408,101 @@ test('gather: card usa model do chat Home e linha de subagente usa model vivo do
   assert.equal(worker?.effortSource, 'default')
 })
 
+test('gather: modelo/provedor selecionado no chat Home vem do banco local sem nova mensagem e aplica teto real', async () => {
+  const now = 1_800_000_000_000
+  const makeBridge = (): ReturnType<typeof createBridge> =>
+    ({
+      configure: () => undefined,
+      botList: async () => [{ id: 'bot-x', name: 'Team lead-3D', agent: 'antigravity' }],
+      botListLocalFailed: () => false,
+      botScopeFor: () => 'local',
+      botEnvironmentFor: () => null,
+      workerList: async () => [],
+      worktreePs: async () => [],
+      workerScopeFor: () => 'local',
+      worktreeScopeFor: () => 'local',
+      remoteHostId: async () => 'local',
+      botChats: async () => [
+        {
+          id: 'home-chat',
+          title: 'Home',
+          home: true,
+          lastActivityAt: now - 60_000
+        }
+      ],
+      agentList: async () => [],
+      botItems: async () => [],
+      botItemsAll: async () => ({ items: [], cached: false, truncated: false }),
+      workerShow: async () => null,
+      workerListPaginationWarning: () => null,
+      diagnostics: () => undefined,
+      degradation: () => ({ degraded: false, sources: [] }),
+      listPairedServers: async () => []
+    }) as unknown as ReturnType<typeof createBridge>
+
+  const runGather = async (sessionModels: Record<string, unknown>) => {
+    const requestedSources: string[][] = []
+    const snapshot = await gather({} as OrcaWorkerApi, baseSettings(), true, {
+      bridge: makeBridge(),
+      loadBotRecords: async () => [],
+      loadRemoteBotRecords: async () => [],
+      loadLocalOverlay: async () => ({}),
+      readOpencodeGlobalModel: async () => null,
+      now: () => now,
+      readLocalUsage: async () => ({
+        sessionModels: sessionModels as any,
+        chatTokens: {},
+        chatRounds: {},
+        dispatches: {},
+        itemsByUid: {},
+        itemsByKey: {}
+      }),
+      resolveModelContextLimits: (sources) => {
+        requestedSources.push([...sources])
+        const limits: Record<string, number> = {}
+        for (const source of sources) {
+          if (source === 'opencode/claude-haiku-4-5') limits[source] = 200_000
+          if (source === 'opencode/opencode-go/deepseek-v4.1-flash') limits[source] = 1_000_000
+        }
+        return limits
+      }
+    })
+    return { snapshot, requestedSources }
+  }
+
+  const first = await runGather({
+    'home-chat': {
+      provider: 'opencode',
+      model: 'opencode/claude-haiku-4-5',
+      effort: 'high',
+      effortSource: 'saved',
+      lastTurnAtMs: now - 90_000
+    }
+  })
+  const bot = first.snapshot.bots.find((entry) => entry.name === 'Team lead-3D')
+  assert.deepEqual(first.requestedSources, [['opencode/claude-haiku-4-5']])
+  assert.equal(bot?.modelLabel, 'OpenCode · claude-haiku-4-5')
+  assert.equal(bot?.modelStatus, 'standard')
+  assert.equal(bot?.liveProvider, 'opencode')
+  assert.equal(bot?.effort, 'high')
+  assert.equal(bot?.effortSource, 'saved')
+  assert.equal(bot?.modelContextLimit, 200_000)
+  assert.equal(bot?.chatScopeLabel, 'Home')
+  assert.equal(bot?.chatLastActivityAtMs, now - 90_000)
+
+  const second = await runGather({
+    'home-chat': {
+      provider: 'opencode',
+      model: 'opencode-go/deepseek-v4.1-flash',
+      lastTurnAtMs: now - 30_000
+    }
+  })
+  const switched = second.snapshot.bots.find((entry) => entry.name === 'Team lead-3D')
+  assert.equal(switched?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(switched?.modelContextLimit, 1_000_000)
+  assert.notEqual(signatureOf(first.snapshot), signatureOf(second.snapshot))
+})
+
 test('readSettings lê cliPath, language, localOverlayPath e targetEnvironment padrão local', async () => {
   const empty = await readSettings({
     settings: { get: async () => ({}) }

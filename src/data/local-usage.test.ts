@@ -160,18 +160,29 @@ function createFixture() {
           .run(input.id, input.workerState)
       }
     },
-    insertDomainRecord(orcaSessionId: string, nativeIds: string[]) {
+    insertDomainRecord(
+      orcaSessionId: string,
+      nativeIds: string[],
+      extra: Record<string, unknown> = {}
+    ) {
       const record = {
         schemaVersion: 2,
         sessionId: orcaSessionId,
         providerHandleChain: nativeIds.map((nativeId) => ({
           linkId: `link-${nativeId}`,
           handle: { transport: 'acp', agent: 'opencode', nativeId }
-        }))
+        })),
+        ...extra
       }
       domainDb
         .prepare('INSERT INTO agent_session_records (session_id, record_json) VALUES (?, ?)')
         .run(orcaSessionId, JSON.stringify(record))
+    },
+    enableSessionModelColumn() {
+      opencodeDb.exec('ALTER TABLE session ADD COLUMN model TEXT')
+    },
+    setSessionModel(id: string, model: string) {
+      opencodeDb.prepare('UPDATE session SET model = ? WHERE id = ?').run(model, id)
     },
     insertSessionTotals(
       id: string,
@@ -805,12 +816,117 @@ test('sem nativo no handle chain e sessão sem uso ficam ocultos (sem inventar z
       }
     })
     assert.deepEqual(broken, {
+      sessionModels: {},
       chatTokens: {},
       chatRounds: {},
       dispatches: {},
       itemsByUid: {},
       itemsByKey: {}
     })
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('sessões: modelo/provedor vivo vem de agent-session-domain.db e cai para session.model do OpenCode sem sobrescrever o registro', async () => {
+  const fx = createFixture()
+  try {
+    const now = t(6, 0)
+    fx.insertDomainRecord('chat-live', ['ses_live'], {
+      provider: 'opencode',
+      options: { model: 'opencode-go/deepseek-v4.1-flash', effort: 'high' },
+      lastTurn: { state: 'settled', at: t(4, 0) }
+    })
+    fx.insertSessionTotals('ses_live', { input: 100, output: 10, cacheRead: 50 })
+    fx.enableSessionModelColumn()
+    fx.setSessionModel('ses_live', JSON.stringify({ id: 'outro/modelo', providerID: 'x' }))
+
+    fx.insertDomainRecord('chat-antigravity', ['ses_ag'], {
+      provider: 'antigravity',
+      options: { model: 'gemini-4-neon' }
+    })
+
+    fx.insertDomainRecord('chat-fallback', ['ses_fallback'], {
+      provider: 'opencode',
+      lastTurn: { state: 'settled', at: t(5, 0) }
+    })
+    fx.insertSessionTotals('ses_fallback', { input: 20, output: 5, cacheRead: 10 })
+    fx.setSessionModel(
+      'ses_fallback',
+      JSON.stringify({ id: 'deepseek-v4.1-flash', providerID: 'opencode-go', variant: 'max' })
+    )
+
+    fx.insertDomainRecord('chat-sem-modelo', ['ses_sem'])
+
+    const usage = await readLocalUsage(fx.options(now))
+    assert.deepEqual(usage.sessionModels?.['chat-live'], {
+      provider: 'opencode',
+      model: 'opencode-go/deepseek-v4.1-flash',
+      effort: 'high',
+      lastTurnAtMs: t(4, 0)
+    })
+    assert.deepEqual(usage.sessionModels?.['chat-antigravity'], {
+      provider: 'antigravity',
+      model: 'gemini-4-neon'
+    })
+    assert.deepEqual(usage.sessionModels?.['chat-fallback'], {
+      provider: 'opencode',
+      model: 'opencode-go/deepseek-v4.1-flash',
+      effort: 'max',
+      effortSource: 'saved',
+      lastTurnAtMs: t(5, 0)
+    })
+    assert.equal(usage.sessionModels?.['chat-sem-modelo'], undefined)
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('cache miss: marca só rodadas > 1 com perda real de cache (inclusive além das 32 do payload) e nunca a 1ª rodada', async () => {
+  const fx = createFixture()
+  try {
+    const now = t(6, 0)
+    fx.insertDomainRecord('chat-miss', ['ses_miss'])
+    fx.insertSessionTotals('ses_miss', { input: 500_000, output: 3_000, cacheRead: 500_000 })
+    fx.insertMessage('ses_miss', t(1, 0), { input: 35_608, cacheRead: 1_792, output: 24 })
+    fx.insertMessage('ses_miss', t(1, 1), { input: 35_372, cacheRead: 10_240, output: 212 })
+    fx.insertMessage('ses_miss', t(1, 2), { input: 509, cacheRead: 46_592, output: 100 })
+    fx.insertMessage('ses_miss', t(1, 3), { input: 101_552, cacheRead: 1_792, output: 97 })
+    fx.insertMessage('ses_miss', t(1, 4), { input: 800, cacheRead: 101_000, output: 50 })
+    fx.insertMessage('ses_miss', t(1, 5), { input: 106_000, cacheRead: 1_792, output: 60 })
+    fx.insertMessage('ses_miss', t(1, 6), { input: 109_000, cacheRead: 12_288, output: 70 })
+
+    fx.insertDomainRecord('chat-long', ['ses_long'])
+    fx.insertSessionTotals('ses_long', { input: 900_000, output: 3_000, cacheRead: 900_000 })
+    fx.insertMessage('ses_long', t(2, 0), { input: 30_000, cacheRead: 5_000, output: 20 })
+    fx.insertMessage('ses_long', t(2, 1), { input: 50_000, cacheRead: 1_000, output: 30 })
+    for (let index = 2; index < 35; index += 1) {
+      fx.insertMessage('ses_long', t(2, 2 + index), {
+        input: 500,
+        cacheRead: 40_000 + index * 100,
+        output: 10
+      })
+    }
+
+    const usage = await readLocalUsage(fx.options(now))
+    const series = usage.chatRounds['chat-miss']
+    assert.ok(series)
+    assert.equal(series.missCount, 3)
+    assert.equal(series.total, 7)
+    assert.equal(series.rounds[0]?.cacheMiss, undefined)
+    assert.equal(series.rounds[1]?.cacheMiss, undefined)
+    assert.equal(series.rounds[2]?.cacheMiss, undefined)
+    assert.equal(series.rounds[3]?.cacheMiss, true)
+    assert.equal(series.rounds[4]?.cacheMiss, undefined)
+    assert.equal(series.rounds[5]?.cacheMiss, true)
+    assert.equal(series.rounds[6]?.cacheMiss, true)
+
+    const longSeries = usage.chatRounds['chat-long']
+    assert.ok(longSeries)
+    assert.equal(longSeries.total, 35)
+    assert.equal(longSeries.rounds.length, 32)
+    assert.equal(longSeries.missCount, 1)
+    assert.equal(longSeries.rounds[0]?.cacheMiss, undefined)
   } finally {
     fx.cleanup()
   }
