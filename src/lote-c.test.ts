@@ -583,18 +583,19 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
       dom.root.innerHTML,
       /<div class="pipe-row[^"]*" data-open-item="[^"]+" role="button" tabindex="0"/
     )
-    // Card Opção B: pílula de tokens com separadores, ctx pela saúde prática, barra fina e mini barras.
+    // Card Opção B: pílula de tokens com separadores, ctx por % do teto real, barra fina e mini barras.
     assert.ok(dom.root.innerHTML.includes('↑ 1,30M'))
     assert.ok(dom.root.innerHTML.includes('↻ 43,96M'))
     assert.ok(dom.root.innerHTML.includes('↓ 62,2k'))
     assert.ok(dom.root.innerHTML.includes('Tokens acumulados da sessão Home atual (#184 rodadas)'))
     assert.ok(dom.root.innerHTML.includes('372,2k / 1M · 37%'))
-    assert.ok(dom.root.innerHTML.includes('ctx-tone-orange'))
-    assert.ok(dom.root.innerHTML.includes('bot-hbar-fill ctx-fill-orange'))
-    assert.ok(dom.root.innerHTML.includes('bot-hbar-mark'))
-    assert.ok(dom.root.innerHTML.includes('data-lbl="250k"'))
+    assert.ok(dom.root.innerHTML.includes('ctx-pill ctx-tone-green'))
+    assert.ok(dom.root.innerHTML.includes('bot-hbar-fill ctx-fill-green'))
+    assert.equal(dom.root.innerHTML.includes('bot-hbar-mark'), false)
+    assert.equal(dom.root.innerHTML.includes('data-lbl='), false)
     assert.ok(dom.root.innerHTML.includes('bot-chart-area'))
-    assert.ok(dom.root.innerHTML.includes('escala comum 440k'))
+    assert.equal(dom.root.innerHTML.includes('escala comum'), false)
+    assert.equal(dom.root.innerHTML.includes('bot-ref-line'), false)
     assert.ok(dom.root.innerHTML.includes('bot-seg-new'))
     assert.ok(dom.root.innerHTML.includes('bot-seg-cache'))
     assert.ok(dom.root.innerHTML.includes('Home · sessão #184'))
@@ -602,17 +603,21 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(dom.root.innerHTML.includes('pico 376,1k (38%)'))
     assert.ok(dom.root.innerHTML.includes('últimas 2 rodadas'))
     assert.ok(dom.root.innerHTML.includes('cache (reaproveitado)'))
-    assert.ok(dom.root.innerHTML.includes('alerta 250k'))
-    assert.ok(dom.root.innerHTML.includes('data-context-limit="512000"'))
+    assert.equal(dom.root.innerHTML.includes('alerta 250k'), false)
+    assert.equal(dom.root.innerHTML.includes('250k'), false)
+    assert.equal(dom.root.innerHTML.includes('CTX PADRÃO'), false)
+    assert.equal(dom.root.innerHTML.includes('data-context-limit'), false)
+    assert.equal(dom.root.innerHTML.includes('ctx-recycle'), false)
+    assert.equal(dom.root.innerHTML.includes('reciclar'), false)
     assert.ok(dom.root.innerHTML.includes('2 itens'))
 
-    // Modelo com janela real menor que o CTX (200k): teto efetivo, badge e saúde prática.
+    // Modelo com janela real 200k: teto real do card, badge e saúde por % (69% => laranja).
     assert.ok(dom.root.innerHTML.includes('138,0k / 200k · 69%'))
-    assert.ok(dom.root.innerHTML.includes('ctx-tone-yellow'))
-    assert.ok(dom.root.innerHTML.includes('ctx-fill-yellow'))
+    assert.ok(dom.root.innerHTML.includes('ctx-pill ctx-tone-orange'))
+    assert.ok(dom.root.innerHTML.includes('bot-hbar-fill ctx-fill-orange'))
     assert.ok(dom.root.innerHTML.includes('janela real 200k'))
-    assert.ok(dom.root.innerHTML.includes('data-lbl="150k"'))
-    assert.ok(dom.root.innerHTML.includes('style="left:75.0%"'))
+    assert.equal(dom.root.innerHTML.includes('data-lbl="150k"'), false)
+    assert.equal(dom.root.innerHTML.includes('style="left:75.0%"'), false)
     assert.ok(dom.root.innerHTML.includes('width:69.0%'))
     assert.ok(dom.root.innerHTML.includes('↑ 184,2k'))
     assert.ok(dom.root.innerHTML.includes('↻ 2,04M'))
@@ -631,16 +636,6 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(dom.root.innerHTML.includes('há 30 min'))
     assert.ok(dom.root.innerHTML.includes('class="pill bot-recency bot-recency-live"'))
     assert.ok(dom.root.innerHTML.includes('BRT'))
-    assert.ok(dom.root.innerHTML.includes('escala comum 440k'))
-
-    // Seletor 1M/512k/256k: re-renderiza valores e faixas de cor (200k permanece no teto real).
-    const limitTarget = new MockElement({ dataset: { contextLimit: '512000' } })
-    dom.root.dispatch('click', { target: limitTarget })
-    assert.ok(dom.root.innerHTML.includes('372,2k / 512k · 73%'))
-    assert.ok(dom.root.innerHTML.includes('ctx-tone-orange'))
-    assert.ok(dom.root.innerHTML.includes('138,0k / 200k · 69%'))
-    assert.ok(dom.root.innerHTML.includes('janela real 200k'))
-    assert.ok(dom.root.innerHTML.includes('escala comum 440k'))
 
     const gateKey = itemCompositeKey(snapshot.items[0], snapshot.bots)
     const gateTarget = new MockElement({ dataset: { openItem: gateKey } })
@@ -668,14 +663,14 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     })
     assert.equal(spacePrevented, true)
     assert.match(dom.drawer.innerHTML, /Item da esteira fictício/)
-    // Linha do worker no Drawer: ♻ + contagem de rodadas, barras e mediana/pico coloridos (limite 512k).
+    // Linha do worker no Drawer: ♻ + contagem de rodadas, barras e mediana/pico coloridos (teto padrão 1M).
     assert.ok(dom.drawer.innerHTML.includes('↑362,2k ♻43,29M ↓78,5k · 114 rodadas'))
     assert.ok(dom.drawer.innerHTML.includes('exec-rounds'))
     assert.ok(dom.drawer.innerHTML.includes('rounds-bars worker'))
     assert.ok(dom.drawer.innerHTML.includes('mediana'))
     assert.ok(dom.drawer.innerHTML.includes('421,4k'))
-    assert.ok(dom.drawer.innerHTML.includes('532,9k · 104%'))
-    assert.ok(dom.drawer.innerHTML.includes('crítico'))
+    assert.ok(dom.drawer.innerHTML.includes('532,9k · 53%'))
+    assert.ok(dom.drawer.innerHTML.includes('atenção'))
     // Worker stop_unknown sem completed_at só em usage.dispatches (fora de timelineNodes):
     // aparece na lista sem duplicar o worker que está nos dois, com tempo "—" e parciais.
     assert.ok(dom.drawer.innerHTML.includes('Execuções (2)'))
@@ -688,7 +683,7 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(dom.drawer.innerHTML.includes('class="exec-tokens tokens-warn"'))
     assert.ok(dom.drawer.innerHTML.includes('↑946,0k ♻14,26M ↓19,0k · 34 rodadas'))
     assert.ok(dom.drawer.innerHTML.includes('451,2k'))
-    assert.ok(dom.drawer.innerHTML.includes('495,0k · 97%'))
+    assert.ok(dom.drawer.innerHTML.includes('495,0k · 50%'))
 
     const sysTarget = new MockElement({ dataset: { toggleSys: '1' } })
     dom.root.dispatch('click', { target: sysTarget })
