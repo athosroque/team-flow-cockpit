@@ -3,12 +3,14 @@
 import { assert, test } from 'orca/testing'
 import type { BotNode, TaskFlowItem, TelemetrySnapshot, WorkerExecution } from '../types'
 import {
+  BOT_INACTIVE_HOURS,
   classifyEffort,
   classifyWorkerAttention,
   compactModelLabel,
   DEFAULT_THRESHOLDS,
   engineLabel,
   formatBrasiliaDateTime,
+  formatRoundRecency,
   formatUtcTimesToBrasilia,
   itemHasAttentionError,
   memorySeverityClass,
@@ -564,4 +566,48 @@ test('memorySeverityClass mantém retrocompatibilidade 75/88 e aceita limiares c
   assert.equal(memorySeverityClass(90, warnOnly), 'is-warn')
   assert.equal(memorySeverityClass(94.9, warnOnly), 'is-warn')
   assert.equal(memorySeverityClass(95, warnOnly), 'is-danger')
+})
+
+test('formatRoundRecency: ativo agora, minutos/horas/dias, inativa após 12h e sem atividade', () => {
+  const now = Date.UTC(2026, 11, 19, 19, 0, 0)
+  assert.equal(BOT_INACTIVE_HOURS, 12)
+
+  const liveNow = formatRoundRecency(now - 30_000, now)
+  assert.equal(liveNow.label, 'ativo agora')
+  assert.equal(liveNow.tone, 'live')
+  assert.equal(liveNow.stale, false)
+
+  const workingOld = formatRoundRecency(now - 30 * 3_600_000, now, { activeNow: true })
+  assert.equal(workingOld.label, 'ativo agora')
+  assert.equal(workingOld.tone, 'live')
+  assert.equal(workingOld.stale, false)
+  assert.equal(workingOld.lastAtMs, now - 30 * 3_600_000)
+
+  const minutes = formatRoundRecency(now - 4 * 60_000, now)
+  assert.equal(minutes.label, 'há 4 min')
+  assert.equal(minutes.tone, 'idle')
+  assert.equal(minutes.stale, false)
+
+  const recentHours = formatRoundRecency(now - 2 * 3_600_000, now)
+  assert.equal(recentHours.label, 'há 2h')
+  assert.equal(recentHours.stale, false)
+
+  const justUnder = formatRoundRecency(now - (12 * 3_600_000 - 1), now)
+  assert.equal(justUnder.stale, false)
+  assert.equal(justUnder.label, 'há 11h')
+
+  const stale = formatRoundRecency(now - 19 * 3_600_000, now)
+  assert.equal(stale.label, 'há 19h (inativa)')
+  assert.equal(stale.tone, 'stale')
+  assert.equal(stale.stale, true)
+
+  const staleDays = formatRoundRecency(now - 80 * 3_600_000, now)
+  assert.equal(staleDays.label, 'há 3d (inativa)')
+  assert.equal(staleDays.stale, true)
+
+  const none = formatRoundRecency(undefined, now)
+  assert.equal(none.label, 'sem atividade recente')
+  assert.equal(none.tone, 'none')
+  assert.equal(none.stale, false)
+  assert.equal(none.lastAtMs, undefined)
 })

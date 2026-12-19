@@ -707,6 +707,54 @@ export function formatRelativeAgoMinute(atMs: number | undefined, now: number): 
   return compact ? `há ${compact}` : ''
 }
 
+export const BOT_INACTIVE_HOURS = 12
+export type RoundRecencyTone = 'live' | 'idle' | 'stale' | 'none'
+
+export interface RoundRecency {
+  label: string
+  tone: RoundRecencyTone
+  stale: boolean
+  activeNow: boolean
+  lastAtMs?: number
+}
+
+/** Recência da última rodada: `ativo agora`, `há 4 min`, `há 19h (inativa)`, `sem atividade recente`. */
+export function formatRoundRecency(
+  lastAtMs: number | null | undefined,
+  now: number,
+  options: { activeNow?: boolean; inactiveHours?: number } = {}
+): RoundRecency {
+  const valid = isValidTimestampMs(lastAtMs)
+  if (options.activeNow === true) {
+    return {
+      label: 'ativo agora',
+      tone: 'live',
+      stale: false,
+      activeNow: true,
+      ...(valid ? { lastAtMs } : {})
+    }
+  }
+  if (!valid) {
+    return { label: 'sem atividade recente', tone: 'none', stale: false, activeNow: false }
+  }
+  const diff = Math.max(0, now - lastAtMs)
+  const minutes = Math.floor(diff / 60_000)
+  const hours = diff / 3_600_000
+  const threshold =
+    typeof options.inactiveHours === 'number' && options.inactiveHours > 0
+      ? options.inactiveHours
+      : BOT_INACTIVE_HOURS
+  const stale = hours >= threshold
+  let label: string
+  if (minutes < 1) label = 'ativo agora'
+  else if (minutes < 60) label = `há ${minutes} min`
+  else if (hours < 72) label = `há ${Math.floor(hours)}h`
+  else label = `há ${Math.floor(hours / 24)}d`
+  if (stale) label += ' (inativa)'
+  const tone: RoundRecencyTone = minutes < 1 ? 'live' : stale ? 'stale' : 'idle'
+  return { label, tone, stale, activeNow: minutes < 1, lastAtMs }
+}
+
 export interface StaleOutputSubject {
   state?: string
   lastOutputAtMs?: number

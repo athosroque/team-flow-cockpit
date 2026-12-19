@@ -19,7 +19,8 @@ function cloneRoundSeries(series: TokenRoundSeries | undefined): TokenRoundSerie
     medianContext: series.medianContext,
     peakContext: series.peakContext,
     peakRound: series.peakRound,
-    lastContext: series.lastContext
+    lastContext: series.lastContext,
+    ...(typeof series.missCount === 'number' ? { missCount: series.missCount } : {})
   }
 }
 

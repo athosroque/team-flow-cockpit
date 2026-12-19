@@ -13,6 +13,7 @@ import { applyOverlayToBotRecord, overlayLookup } from './local-overlay'
 import {
   classifyWorkerAttention,
   cleanDecorativeTitle,
+  compactModelLabel,
   engineLabel,
   formatPrLabel,
   formatUtcTimesToBrasilia,
@@ -251,10 +252,12 @@ function buildSessionModelMap(input: BuildInput): Map<string, LiveSessionModel> 
       const effort = cleanModelValue(chat.effort)
       if (!model && !effort) continue
       const effortSource = cleanModelValue(chat.effortSource)
+      const provider = cleanModelValue(chat.provider)
       const info: LiveSessionModel = {
         ...(model ? { model } : {}),
         ...(effort ? { effort } : {}),
-        ...(effortSource ? { effortSource } : {})
+        ...(effortSource ? { effortSource } : {}),
+        ...(provider ? { agent: provider } : {})
       }
       for (const id of sessionIdsFromChat(chat)) {
         storeSessionModelEntry(map, id.toLowerCase(), info)
@@ -305,11 +308,35 @@ function effortSourceFromChat(chat: RawBotChat | undefined): string | null {
 
 function modelSourceFromChat(
   chat: RawBotChat | undefined,
-  agent: string | null | undefined
+  agent: string | null | undefined,
+  provider?: string | null
 ): string | null {
   const model = cleanModelValue(chat?.model)
   if (!model) return null
-  return modelSourceForLaunch(agent, model)
+  return modelSourceForLaunch(provider ?? agent, model)
+}
+
+function chatScopeLabelFor(chat: RawBotChat | undefined): string {
+  if (!chat) return 'Home'
+  if (chat.home === true) return 'Home'
+  const title = cleanText(chat.title)
+  return title || 'Chat'
+}
+
+function findModelContextLimit(
+  limits: Record<string, number> | undefined,
+  source: string | null | undefined,
+  modelLabel: string
+): number | undefined {
+  if (!limits) return undefined
+  if (source && typeof limits[source] === 'number' && Number.isFinite(limits[source])) {
+    return limits[source]
+  }
+  const compact = compactModelLabel(modelLabel)
+  if (compact && typeof limits[compact] === 'number' && Number.isFinite(limits[compact])) {
+    return limits[compact]
+  }
+  return undefined
 }
 
 function latestChatByActivity(chats: readonly RawBotChat[]): RawBotChat | undefined {
@@ -1365,7 +1392,7 @@ function sessionAgentSource(
   botAgent: string,
   agentModels: ReadonlyMap<string, LiveSessionModel>
 ): string | null {
-  const chatSource = modelSourceFromChat(chat, botAgent)
+  const chatSource = modelSourceFromChat(chat, botAgent, cleanModelValue(chat?.provider))
   if (chatSource) return chatSource
   const sessionIds = [
     ...(workingAgent
@@ -1931,7 +1958,8 @@ function composeBotNode(
   meta: BotMeta | undefined,
   items: TaskFlowItem[],
   workers: WorkerExecution[],
-  botChats: readonly RawBotChat[] = []
+  botChats: readonly RawBotChat[] = [],
+  modelContextLimits?: Record<string, number>
 ): BotNode {
   const open = items.filter((item) => item.status !== 'done')
   const needsYou = open.filter((item) => item.status === 'needs-you').length
@@ -1941,17 +1969,21 @@ function composeBotNode(
   const launchModel = (record.launchModel ?? '').trim()
   const launchEffort = (record.launchEffort ?? '').trim()
   const cardChat = modelChatForBot(botChats)
-  const chatSource = modelSourceFromChat(cardChat, record.agent)
+  const chatProvider = cleanModelValue(cardChat?.provider)
+  const chatSource = modelSourceFromChat(cardChat, record.agent, chatProvider)
   const chatEffort = effortFromChat(cardChat)
   const chatEffortSource = effortSourceFromChat(cardChat)
-  // O modelo/esforço exibidos no card vêm do chat real (CLI); `launch.model`/`launchEffort`/global ficam como
+  // O modelo/esforço exibidos no card vêm do chat real (CLI/registro da sessão); `launch.model`/`launchEffort`/global ficam como
   // metadado histórico e nunca viram pill quando o chat não informa modelo/esforço.
   const agentModelSource = (record.agent ?? '').trim().includes('/')
     ? record.agent.trim()
     : null
   const modelSource = chatSource ?? agentModelSource
+  const sourceAgent = chatProvider ?? record.agent
   const modelStatus: ModelStatus = modelSource ? modelStatusFor(modelSource) : 'unspecified'
-  const modelLabel = modelLabelFor(modelSource ?? record.agent)
+  const modelLabel = modelLabelFor(modelSource ?? sourceAgent)
+  const modelContextLimit = findModelContextLimit(modelContextLimits, modelSource, modelLabel)
+  const chatLastActivityAtMs = validTimestamp(cardChat?.lastActivityAt)
   return {
     id: record.id,
     folder: record.folder,
@@ -1966,6 +1998,10 @@ function composeBotNode(
     ...(chatEffort && chatEffortSource ? { effortSource: chatEffortSource } : {}),
     modelLabel,
     modelStatus,
+    ...(chatProvider ? { liveProvider: chatProvider } : {}),
+    ...(modelContextLimit !== undefined ? { modelContextLimit } : {}),
+    chatScopeLabel: chatScopeLabelFor(cardChat),
+    ...(chatLastActivityAtMs !== undefined ? { chatLastActivityAtMs } : {}),
     avatar: record.avatar,
     accentHex: record.avatarColor || accentForFolder(record.folder),
     liveState: liveStateFor(needsYou, workers, open),
@@ -3085,7 +3121,8 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
       meta,
       botItems,
       [],
-      botChatsByBotId.get(record.id) ?? []
+      botChatsByBotId.get(record.id) ?? [],
+      input.modelContextLimits
     )
   })
 
@@ -3107,6 +3144,12 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
     if (session) {
       bot.modelLabel = session.modelLabel
       bot.modelStatus = session.modelStatus
+      const liveContextLimit = findModelContextLimit(
+        input.modelContextLimits,
+        null,
+        bot.modelLabel
+      )
+      if (liveContextLimit !== undefined) bot.modelContextLimit = liveContextLimit
       if (session.effort) {
         bot.effort = session.effort
         if (session.effortSource) bot.effortSource = session.effortSource
@@ -3128,6 +3171,14 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         const chats = botChatsByBotId.get(bot.id) ?? []
         const session = workers.find((worker) => worker.kind === 'session')
         const chatId = session?.chatId || modelChatForBot(chats)?.id
+        const telemetryChat = chats.find(
+          (chat) => (chat.id ?? '').trim().toLowerCase() === (chatId ?? '').trim().toLowerCase()
+        )
+        if (telemetryChat) {
+          bot.chatScopeLabel = chatScopeLabelFor(telemetryChat)
+          const chatActivity = validTimestamp(telemetryChat.lastActivityAt)
+          if (chatActivity !== undefined) bot.chatLastActivityAtMs = chatActivity
+        }
         const tokens = chatTokensFor(input.localUsage, chatId)
         if (tokens) {
           bot.chatTokens = tokens

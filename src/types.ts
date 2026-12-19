@@ -67,6 +67,8 @@ export interface TokenRound {
   context: number
   /** Saída (`tokens.output`); raciocínio é campo separado e nunca entra aqui. */
   output: number
+  /** `true` quando a rodada (> 1) perdeu o prompt cache e reenviou o contexto como entrada nova. */
+  cacheMiss?: boolean
 }
 
 /** Série de rodadas de um escopo (chat nativo atual ou janela de um worker). */
@@ -83,6 +85,8 @@ export interface TokenRoundSeries {
   peakRound: number
   /** Contexto da última rodada do escopo. */
   lastContext: number
+  /** Quantidade de rodadas (> 1) com perda real de prompt cache no escopo. */
+  missCount?: number
 }
 
 /** `completed` = fim registrado; `running` = em andamento (parcial); `no-end` = sem fim registrado. */
@@ -143,8 +147,20 @@ export interface LocalItemUsageRecord extends ItemUsage {
   dispatchIds?: string[]
 }
 
+/** Modelo/provedor atualmente selecionado numa sessão/chat do Orca. */
+export interface SessionModelInfo {
+  provider?: string
+  model?: string
+  effort?: string
+  effortSource?: string
+  /** `lastTurn.at` (ms UTC) da sessão, quando registrado. */
+  lastTurnAtMs?: number
+}
+
 /** Dados locais de tempo/tokens agregados pelo worker (JSON puro; nunca vai inteiro ao painel). */
 export interface LocalUsageSnapshot {
+  /** chatId (lowercase) -> modelo/provedor selecionado na sessão do Orca. */
+  sessionModels?: Record<string, SessionModelInfo>
   /** chatId (lowercase) -> tokens acumulados da(s) sessão(ões) nativa(s) do chat. */
   chatTokens: Record<string, TokenUsageSummary>
   /** chatId (lowercase) -> rodadas da(s) sessão(ões) nativa(s) atual(is) do chat. */
@@ -353,6 +369,14 @@ export interface BotNode {
   chatRounds?: TokenRoundSeries
   /** Chat cuja sessão nativa originou `chatTokens`, para tooltip. */
   chatUsageId?: string
+  /** Provedor vivo do chat Home (`opencode`, `antigravity`, `claude`, ...), quando conhecido. */
+  liveProvider?: string
+  /** Teto real de contexto (tokens) do modelo selecionado, quando conhecido. */
+  modelContextLimit?: number
+  /** Escopo de exibição das métricas (`Home` ou título do chat). */
+  chatScopeLabel?: string
+  /** Última atividade conhecida do chat de escopo (ms UTC). */
+  chatLastActivityAtMs?: number
 }
 
 export interface TaskFlowItem {
@@ -844,6 +868,8 @@ export interface RawBotChat {
   effort?: string | null
   /** Origem do esforço (`default` = padrão do modelo); null/ausente quando desconhecido. */
   effortSource?: string | null
+  /** Provedor vivo do chat (`records.options.model` em `agent-session-domain.db`), quando conhecido. */
+  provider?: string | null
 }
 
 /** Um agente/chat listado por `orca agent list --json`. */
@@ -924,6 +950,8 @@ export interface BuildInput {
   remoteLabel?: string
   /** Dados locais de tempo/tokens (somente leitura dos DBs do runtime local). */
   localUsage?: LocalUsageSnapshot
+  /** Teto real de contexto (tokens) por fonte `motor/modelo` (ex.: `opencode/opencode-go/deepseek-v4.1-flash`). */
+  modelContextLimits?: Record<string, number>
 }
 
 /** Pedido do painel para abrir o Home/chat de um bot. */

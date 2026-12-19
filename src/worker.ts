@@ -8,8 +8,11 @@ import {
   clearAvatarCache,
   isIgnoredBot,
   loadBotRecords,
-  mergeBotRecords
+  mergeBotRecords,
+  modelLabelFor,
+  modelSourceForLaunch
 } from './data/bot-fs-reader'
+import { readModelContextLimits } from './data/model-context'
 import { loadLocalOverlay } from './data/local-overlay'
 import {
   loadRemoteBotRecords,
@@ -45,7 +48,7 @@ import { getPanelStrings, resolvePanelLocale } from './data/i18n'
 import { WorkerAlertTracker, type WorkerAlertEvent } from './data/worker-alerts'
 import { goHomeBack, openBot, openWorkspace, type OpenHost } from './data/open-actions'
 import { focusWorkerTerminal, peekWorkerTerminal } from './data/terminal-peek'
-import { resolveThresholds } from './data/view-helpers'
+import { compactModelLabel, resolveThresholds } from './data/view-helpers'
 import {
   buildMemoryDiagnosticsResult,
   createSystemMetricsCollector,
@@ -65,6 +68,7 @@ import type {
   RawAgentInfo,
   RawBotChat,
   RawItem,
+  SessionModelInfo,
   RawWorker,
   RawWorktree,
   SnapshotDegradation,
@@ -480,8 +484,63 @@ export interface GatherDependencies {
     now?: number
     chatIds?: readonly string[]
   }) => Promise<LocalUsageSnapshot>
+  resolveModelContextLimits?: (
+    sources: readonly string[]
+  ) => Promise<Record<string, number>> | Record<string, number>
   alertTracker?: WorkerAlertTracker
   now?: () => number
+}
+
+function enrichBotChatsWithSessionModels(
+  botChats: Record<string, RawBotChat[]>,
+  sessionModels: Record<string, SessionModelInfo> | undefined
+): void {
+  if (!sessionModels) return
+  for (const chatList of Object.values(botChats)) {
+    for (const chat of chatList) {
+      const chatId = (chat?.id ?? '').trim().toLowerCase()
+      if (!chatId) continue
+      const live = sessionModels[chatId]
+      if (!live) continue
+      if (live.model) chat.model = live.model
+      if (live.effort) {
+        chat.effort = live.effort
+        chat.effortSource = live.effortSource ?? 'saved'
+      }
+      if (live.provider) chat.provider = live.provider
+      if (
+        typeof live.lastTurnAtMs === 'number' &&
+        Number.isFinite(live.lastTurnAtMs) &&
+        (chat.lastActivityAt == null ||
+          (typeof chat.lastActivityAt === 'number' &&
+            live.lastTurnAtMs < chat.lastActivityAt))
+      ) {
+        chat.lastActivityAt = live.lastTurnAtMs
+      }
+    }
+  }
+}
+
+function collectBotModelSources(
+  records: readonly BotFsRecord[],
+  botChats: Record<string, RawBotChat[]>
+): string[] {
+  const sources: string[] = []
+  const add = (value: string | null | undefined) => {
+    const clean = (value ?? '').trim()
+    if (clean && !sources.includes(clean)) sources.push(clean)
+  }
+  for (const record of records) {
+    const chats = botChats[record.id] ?? []
+    for (const chat of chats) {
+      const model = (chat?.model ?? '').trim()
+      if (!model) continue
+      add(modelSourceForLaunch((chat.provider ?? '').trim() || record.agent, model))
+    }
+    const cardModel = (modelChatForBot(chats)?.model ?? '').trim()
+    if (!cardModel && (record.agent ?? '').trim().includes('/')) add(record.agent.trim())
+  }
+  return sources
 }
 
 export async function gather(
@@ -511,7 +570,8 @@ export async function gather(
     deps.readOpencodeGlobalModel ?? readOpencodeGlobalModel,
     deps.alertTracker ?? workerAlertTracker,
     deps.now ?? (() => Date.now()),
-    (options) => readUsage(options)
+    (options) => readUsage(options),
+    deps.resolveModelContextLimits ?? ((sources) => readModelContextLimits(sources))
   )
 }
 
@@ -532,7 +592,10 @@ async function gatherWithDependencies(
   readUsage: (options: {
     now: number
     chatIds?: readonly string[]
-  }) => Promise<LocalUsageSnapshot>
+  }) => Promise<LocalUsageSnapshot>,
+  readContextLimits: (
+    sources: readonly string[]
+  ) => Promise<Record<string, number>> | Record<string, number>
 ): Promise<TelemetrySnapshot> {
   const now = readNow()
   const overlayPath = (settings.localOverlayPath || settings.localConfigPath || '').trim()
@@ -756,6 +819,21 @@ async function gatherWithDependencies(
       : []
 
   const localUsage = await localUsagePromise
+  enrichBotChatsWithSessionModels(botChats, localUsage.sessionModels)
+  const modelSources = collectBotModelSources(records, botChats)
+  const resolvedContextLimits =
+    modelSources.length > 0
+      ? await Promise.resolve(readContextLimits(modelSources)).catch(
+          () => ({} as Record<string, number>)
+        )
+      : {}
+  const modelContextLimits: Record<string, number> = { ...resolvedContextLimits }
+  for (const source of modelSources) {
+    const limit = resolvedContextLimits[source]
+    if (typeof limit !== 'number' || !Number.isFinite(limit) || limit <= 0) continue
+    const compact = compactModelLabel(modelLabelFor(source))
+    if (compact && modelContextLimits[compact] === undefined) modelContextLimits[compact] = limit
+  }
   const snapshot = buildSnapshot({
     now,
     showDoneHours: settings.showDoneHours,
@@ -771,6 +849,7 @@ async function gatherWithDependencies(
     opencodeGlobalModel,
     localOverlay: overlay,
     localUsage,
+    ...(Object.keys(modelContextLimits).length > 0 ? { modelContextLimits } : {}),
     ...(effectiveOwnerName ? { ownerName: effectiveOwnerName } : {}),
     ...(effectiveRemoteLabel ? { remoteLabel: effectiveRemoteLabel } : {})
   })

@@ -10,11 +10,13 @@ import type {
   LocalDispatchUsageRecord,
   LocalItemUsageRecord,
   LocalUsageSnapshot,
+  SessionModelInfo,
   TokenRound,
   TokenRoundSeries,
   TokenUsageSummary
 } from '../types'
 import { hasTokenUsage } from './usage-format'
+import { detectCacheMissRound } from './usage-rounds'
 
 const MIN_VALID_MS = Date.UTC(2020, 0, 1)
 /** Teto de rodadas enviadas por escopo no snapshot (o resumo cobre todas as rodadas). */
@@ -188,7 +190,14 @@ export function resolveLocalUsagePaths(options: LocalUsageReadOptions = {}): Loc
 }
 
 export function emptyLocalUsageSnapshot(): LocalUsageSnapshot {
-  return { chatTokens: {}, chatRounds: {}, dispatches: {}, itemsByUid: {}, itemsByKey: {} }
+  return {
+    sessionModels: {},
+    chatTokens: {},
+    chatRounds: {},
+    dispatches: {},
+    itemsByUid: {},
+    itemsByKey: {}
+  }
 }
 
 async function loadSqliteModule(): Promise<SqliteModule | null> {
@@ -361,17 +370,8 @@ function readWorkerStates(db: SqliteDatabase | null): Map<string, string> {
   return states
 }
 
-function extractNativeIds(recordJson: unknown): string[] {
-  let parsed: unknown = recordJson
-  if (typeof recordJson === 'string') {
-    try {
-      parsed = JSON.parse(recordJson)
-    } catch {
-      return []
-    }
-  }
-  if (!isRecord(parsed)) return []
-  const chain = parsed.providerHandleChain
+function extractNativeIds(record: Record<string, unknown>): string[] {
+  const chain = record.providerHandleChain
   if (!Array.isArray(chain)) return []
   const ids: string[] = []
   const seen = new Set<string>()
@@ -387,19 +387,97 @@ function extractNativeIds(recordJson: unknown): string[] {
   return ids
 }
 
-function readNativeMap(db: SqliteDatabase | null): Map<string, string[]> {
+interface DomainRecordsRead {
+  nativeMap: Map<string, string[]>
+  sessionModels: Record<string, SessionModelInfo>
+}
+
+function readDomainRecords(db: SqliteDatabase | null): DomainRecordsRead {
+  const nativeMap = new Map<string, string[]>()
+  const sessionModels: Record<string, SessionModelInfo> = {}
   const rows = queryRows<DomainDbRow>(
     db,
     'SELECT session_id, record_json FROM agent_session_records'
   )
-  const map = new Map<string, string[]>()
   for (const row of rows) {
     const sessionId = nonEmptyString(row.session_id)?.toLowerCase()
     if (!sessionId) continue
-    const natives = extractNativeIds(row.record_json)
-    if (natives.length > 0) map.set(sessionId, natives)
+    let parsed: unknown = row.record_json
+    if (typeof row.record_json === 'string') {
+      try {
+        parsed = JSON.parse(row.record_json)
+      } catch {
+        continue
+      }
+    }
+    if (!isRecord(parsed)) continue
+    const natives = extractNativeIds(parsed)
+    if (natives.length > 0) nativeMap.set(sessionId, natives)
+    const provider = nonEmptyString(parsed.provider)
+    const options = isRecord(parsed.options) ? parsed.options : undefined
+    const model = nonEmptyString(options?.model)
+    const effort = nonEmptyString(options?.effort)
+    const effortSource = nonEmptyString(options?.effortSource)
+    const lastTurn = isRecord(parsed.lastTurn) ? parsed.lastTurn : undefined
+    const lastTurnRaw = finiteNumber(lastTurn?.at)
+    const lastTurnAtMs =
+      lastTurnRaw !== undefined && lastTurnRaw >= MIN_VALID_MS ? lastTurnRaw : undefined
+    if (provider || model || effort || lastTurnAtMs !== undefined) {
+      sessionModels[sessionId] = {
+        ...(provider ? { provider } : {}),
+        ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
+        ...(effortSource ? { effortSource } : {}),
+        ...(lastTurnAtMs !== undefined ? { lastTurnAtMs } : {})
+      }
+    }
   }
-  return map
+  return { nativeMap, sessionModels }
+}
+
+interface OpencodeSessionModelRow {
+  model?: unknown
+}
+
+function parseOpencodeSessionModel(
+  raw: unknown
+): { model: string; effort?: string } | undefined {
+  const text = nonEmptyString(raw)
+  if (!text) return undefined
+  if (text.startsWith('{')) {
+    try {
+      const parsed: unknown = JSON.parse(text)
+      if (!isRecord(parsed)) return undefined
+      const id = nonEmptyString(parsed.id)
+      if (!id) return undefined
+      const providerId = nonEmptyString(parsed.providerID)
+      const variant = nonEmptyString(parsed.variant)
+      return {
+        model: providerId ? `${providerId}/${id}` : id,
+        ...(variant && variant.toLowerCase() !== 'default' ? { effort: variant } : {})
+      }
+    } catch {
+      return undefined
+    }
+  }
+  return { model: text }
+}
+
+function readOpencodeSessionModel(
+  stmt: SqliteStatement | null,
+  nativeIds: readonly string[]
+): { model: string; effort?: string } | undefined {
+  if (!stmt) return undefined
+  for (const nativeId of [...nativeIds].reverse()) {
+    try {
+      const row = stmt.get(nativeId) as OpencodeSessionModelRow | undefined
+      const parsed = parseOpencodeSessionModel(row?.model)
+      if (parsed) return parsed
+    } catch {
+      continue
+    }
+  }
+  return undefined
 }
 
 function emptyTokens(): TokenUsageSummary {
@@ -598,13 +676,29 @@ function buildRoundSeries(
     }
   }
   const lastRound = parsedRounds[parsedRounds.length - 1].round
+  const cacheMissFlags: boolean[] = new Array(parsedRounds.length).fill(false)
+  let missCount = 0
+  for (let index = 1; index < parsedRounds.length; index += 1) {
+    const previous = parsedRounds[index - 1].round
+    const current = parsedRounds[index].round
+    if (detectCacheMissRound(current, previous, index + 1, cacheMissFlags[index - 1])) {
+      cacheMissFlags[index] = true
+      missCount += 1
+    }
+  }
+  const payloadStart = Math.max(0, parsedRounds.length - MAX_ROUNDS_PAYLOAD)
+  const rounds = parsedRounds.slice(payloadStart).map((entry, offset) => {
+    const flagged = cacheMissFlags[payloadStart + offset]
+    return flagged ? { ...entry.round, cacheMiss: true } : { ...entry.round }
+  })
   return {
-    rounds: parsedRounds.slice(-MAX_ROUNDS_PAYLOAD).map((entry) => ({ ...entry.round })),
+    rounds,
     total: parsedRounds.length,
     medianContext: medianOf(contexts),
     peakContext,
     peakRound,
-    lastContext: lastRound.context
+    lastContext: lastRound.context,
+    missCount
   }
 }
 
@@ -739,7 +833,8 @@ export async function readLocalUsage(
 
     const contexts = readContexts(orchestrationDb)
     const workerStates = readWorkerStates(orchestrationDb)
-    const nativeMap = readNativeMap(domainDb)
+    const { nativeMap, sessionModels } = readDomainRecords(domainDb)
+    snapshot.sessionModels = sessionModels
 
     // 1) Tokens acumulados da sessão nativa por chat Orca (Home/chat aberto).
     const sessionStmt = opencodeDb
@@ -770,7 +865,42 @@ export async function readLocalUsage(
       sessionTotalsCache.set(nativeId, tokens)
       return tokens
     }
+    const opencodeModelStmt = opencodeDb
+      ? (() => {
+          try {
+            return opencodeDb.prepare('SELECT model FROM session WHERE id = ?')
+          } catch {
+            return null
+          }
+        })()
+      : null
     for (const [chatId, nativeIds] of nativeMap) {
+      const existingModel = snapshot.sessionModels?.[chatId]
+      if (!existingModel?.model) {
+        const fallback = readOpencodeSessionModel(opencodeModelStmt, nativeIds)
+        if (fallback) {
+          snapshot.sessionModels = {
+            ...(snapshot.sessionModels ?? {}),
+            [chatId]: {
+              provider: existingModel?.provider ?? 'opencode',
+              model: fallback.model,
+              ...(existingModel?.effort
+                ? { effort: existingModel.effort }
+                : fallback.effort
+                  ? { effort: fallback.effort }
+                  : {}),
+              ...(existingModel?.effortSource
+                ? { effortSource: existingModel.effortSource }
+                : fallback.effort
+                  ? { effortSource: 'saved' }
+                  : {}),
+              ...(existingModel?.lastTurnAtMs !== undefined
+                ? { lastTurnAtMs: existingModel.lastTurnAtMs }
+                : {})
+            }
+          }
+        }
+      }
       const totals = emptyTokens()
       let any = false
       for (const nativeId of nativeIds) {
