@@ -2577,8 +2577,30 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
   const dispatchUsages = item.usage?.dispatches ?? {}
   const summaryHtml = drawerUsageSummaryHtml(item)
   const principalHtml = drawerPrincipalRowHtml(item, ownerBot)
+  // Execuções presentes em `usage.dispatches` mas ausentes de `timelineNodes` (ex.: worker
+  // `stop_unknown` sem `completed_at`, que não entra no timeline) também precisam aparecer;
+  // deduplica pelos dispatchIds já representados nos nós do timeline.
+  const timelineDispatchIds = new Set(
+    workerNodes.map((node) => (node.dispatchId ?? '').trim()).filter(Boolean)
+  )
+  const usageOnlyDispatches = Object.entries(dispatchUsages)
+    .filter(([dispatchId]) => {
+      const id = dispatchId.trim()
+      return Boolean(id) && !timelineDispatchIds.has(id)
+    })
+    .sort((a, b) => {
+      const aMs = typeof a[1]?.dispatchedAtMs === 'number' ? a[1].dispatchedAtMs : 0
+      const bMs = typeof b[1]?.dispatchedAtMs === 'number' ? b[1].dispatchedAtMs : 0
+      return bMs - aMs || a[0].localeCompare(b[0])
+    })
   if (workerNodes.length === 0) {
     const fallbackIds = item.linkedDispatches.filter(Boolean).slice().reverse()
+    const fallbackSeen = new Set(fallbackIds)
+    for (const [dispatchId] of usageOnlyDispatches) {
+      if (fallbackSeen.has(dispatchId)) continue
+      fallbackSeen.add(dispatchId)
+      fallbackIds.push(dispatchId)
+    }
     if (fallbackIds.length === 0) {
       if (!principalHtml) return '<div class="exec-empty muted">Nenhuma execução registrada ainda</div>'
       return `<div class="block exec-block">
@@ -2617,10 +2639,24 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
       )
     })
     .join('')
+  const usageOnlyRows = usageOnlyDispatches
+    .map(([dispatchId, dispatchUsage]) => {
+      const failureNode = failureNodes.find((failure) => failure.dispatchId === dispatchId)
+      return drawerExecutionRow(
+        undefined,
+        dispatchId,
+        ownerBot,
+        now,
+        failureNode,
+        dispatchUsage
+      )
+    })
+    .join('')
+  const executionCount = workerNodes.length + usageOnlyDispatches.length
   return `<div class="block exec-block">
-    <div class="exec-head"><span class="k">Execuções (${workerNodes.length})</span></div>
+    <div class="exec-head"><span class="k">Execuções (${executionCount})</span></div>
     ${summaryHtml}
-    <div class="exec-list">${rows}${principalHtml}</div>
+    <div class="exec-list">${rows}${usageOnlyRows}${principalHtml}</div>
   </div>`
 }
 

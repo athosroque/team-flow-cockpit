@@ -654,12 +654,37 @@ test('ajustes do card: pill de motor sólida, cabeçalho da thread em linha úni
   assert.match(css, /\.selected-pill\s*\{[^}]*padding:\s*1px 5px;[^}]*font-size:\s*9\.5px;/s)
 })
 
+test('Drawer inclui worker de usage.dispatches ausente de timelineNodes (stop_unknown) sem duplicar', () => {
+  const execBlock = frame.slice(
+    frame.indexOf('function drawerExecutions'),
+    frame.indexOf('function drawerFooter')
+  )
+  assert.ok(execBlock.includes('const timelineDispatchIds = new Set('))
+  assert.ok(execBlock.includes('const usageOnlyDispatches = Object.entries(dispatchUsages)'))
+  assert.ok(execBlock.includes('!timelineDispatchIds.has(id)'))
+  assert.ok(execBlock.includes('const usageOnlyRows = usageOnlyDispatches'))
+  assert.ok(execBlock.includes('drawerExecutionRow(\n        undefined,\n        dispatchId,'))
+  assert.ok(execBlock.includes('const executionCount = workerNodes.length + usageOnlyDispatches.length'))
+  assert.ok(execBlock.includes('Execuções (${executionCount})'))
+  assert.ok(execBlock.includes('<div class="exec-list">${rows}${usageOnlyRows}${principalHtml}</div>'))
+  const fallbackBlock = execBlock.slice(
+    execBlock.indexOf('if (workerNodes.length === 0)'),
+    execBlock.indexOf('const rows = workerNodes')
+  )
+  assert.ok(fallbackBlock.includes('const fallbackSeen = new Set(fallbackIds)'))
+  assert.ok(fallbackBlock.includes('if (fallbackSeen.has(dispatchId)) continue'))
+  assert.ok(fallbackBlock.includes('fallbackIds.push(dispatchId)'))
+})
+
 test('Drawer Opção A: lista compacta Execuções (N), destaque de falha e micro-rodapé em BRT', () => {
   const execStart = frame.indexOf('function drawerExecutionRow')
   const execEnd = frame.indexOf('function dispatchNodeFor')
   const execBlock = frame.slice(execStart, execEnd)
-  assert.ok(execBlock.includes('Execuções (${workerNodes.length})'))
+  assert.ok(execBlock.includes('Execuções (${executionCount})'))
   assert.ok(execBlock.includes('Execuções (${fallbackIds.length})'))
+  assert.ok(execBlock.includes('usageOnlyDispatches'))
+  assert.ok(execBlock.includes('usageOnlyRows'))
+  assert.ok(execBlock.includes('timelineDispatchIds'))
   assert.ok(execBlock.includes('Nenhuma execução registrada ainda'))
   assert.ok(execBlock.includes("exec-row${failed ? ' is-failed' : ''}"))
   assert.ok(execBlock.includes('⚠ ${esc(failSummary'))
@@ -2799,7 +2824,7 @@ test('Drawer de Finalizados exibe todas as seções reais sem bloqueios doneItem
     frame.indexOf('function drawerExecutionRow'),
     frame.indexOf('function dispatchNodeFor')
   )
-  assert.ok(execBlock.includes('Execuções (${workerNodes.length})'))
+  assert.ok(execBlock.includes('Execuções (${executionCount})'))
   assert.ok(execBlock.includes('Execuções (${fallbackIds.length})'))
   const footerBlock = frame.slice(
     frame.indexOf('function drawerFooter'),

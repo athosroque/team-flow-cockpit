@@ -332,6 +332,20 @@ function panelSnapshot(): TelemetrySnapshot {
     linkedDispatches: ['ctx_ficticio'],
     updatedAtMs: NOW - 60_000,
     createdAtMs: NOW - 60_000,
+    timelineNodes: [
+      {
+        id: 'worker:ctx_ficticio',
+        kind: 'worker',
+        order: 0,
+        title: 'Worker fictício concluído',
+        subtitle: '',
+        badge: 'Concluído',
+        tone: 'worker',
+        dispatchId: 'ctx_ficticio',
+        agent: 'opencode',
+        timestampMs: NOW - 60_000
+      }
+    ],
     usage: {
       timeStatus: 'running',
       createdAtMs: NOW - 3_600_000,
@@ -379,6 +393,46 @@ function panelSnapshot(): TelemetrySnapshot {
             peakContext: 532_913,
             peakRound: 114,
             lastContext: 532_913
+          }
+        },
+        // stop_unknown sem completed_at presente em usage.dispatches e fora de timelineNodes.
+        ctx_sem_fim: {
+          dispatchedAtMs: NOW - 2 * 3_600_000,
+          timingStatus: 'no-end',
+          workerState: 'stop_unknown',
+          dispatchStatus: 'dispatched',
+          tokensPartial: true,
+          tokens: {
+            input: 946_043,
+            output: 19_049,
+            cacheRead: 14_256_512,
+            cacheWrite: 0,
+            reasoning: 5_000
+          },
+          rounds: {
+            rounds: [
+              {
+                atMs: NOW - 2 * 3_600_000 + 60_000,
+                input: 200_000,
+                cacheRead: 250_154,
+                cacheWrite: 0,
+                context: 450_154,
+                output: 100
+              },
+              {
+                atMs: NOW - 2 * 3_600_000 + 120_000,
+                input: 195_011,
+                cacheRead: 300_000,
+                cacheWrite: 0,
+                context: 495_011,
+                output: 69
+              }
+            ],
+            total: 34,
+            medianContext: 451_154.5,
+            peakContext: 495_011,
+            peakRound: 34,
+            lastContext: 495_011
           }
         }
       }
@@ -481,6 +535,19 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(dom.drawer.innerHTML.includes('421,4k'))
     assert.ok(dom.drawer.innerHTML.includes('532,9k · 104%'))
     assert.ok(dom.drawer.innerHTML.includes('crítico'))
+    // Worker stop_unknown sem completed_at só em usage.dispatches (fora de timelineNodes):
+    // aparece na lista sem duplicar o worker que está nos dois, com tempo "—" e parciais.
+    assert.ok(dom.drawer.innerHTML.includes('Execuções (2)'))
+    assert.ok(dom.drawer.innerHTML.includes('2 worker(s)'))
+    assert.ok(dom.drawer.innerHTML.includes('1 sem fim registrado (não soma tempo)'))
+    assert.ok(dom.drawer.innerHTML.includes('>ctx_sem_fim</code>'))
+    assert.equal((dom.drawer.innerHTML.match(/>ctx_ficticio<\/code>/g) ?? []).length, 1)
+    assert.equal((dom.drawer.innerHTML.match(/>ctx_sem_fim<\/code>/g) ?? []).length, 1)
+    assert.ok(dom.drawer.innerHTML.includes('class="exec-time is-dim"'))
+    assert.ok(dom.drawer.innerHTML.includes('class="exec-tokens tokens-warn"'))
+    assert.ok(dom.drawer.innerHTML.includes('↑946,0k ♻14,26M ↓19,0k · 34 rodadas'))
+    assert.ok(dom.drawer.innerHTML.includes('451,2k'))
+    assert.ok(dom.drawer.innerHTML.includes('495,0k · 97%'))
 
     const sysTarget = new MockElement({ dataset: { toggleSys: '1' } })
     dom.root.dispatch('click', { target: sysTarget })
