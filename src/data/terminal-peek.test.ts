@@ -91,6 +91,7 @@ test('peekWorkerTerminal devolve erro amigável quando terminal.list ou terminal
     ok: false,
     lines: [],
     capturedAtMs: 1_800_000_000_000,
+    capabilityDenied: true,
     error: 'Leitura de terminal indisponível neste Orca.'
   })
   assert.equal(noList.calls.length, 0)
@@ -101,9 +102,51 @@ test('peekWorkerTerminal devolve erro amigável quando terminal.list ou terminal
     ok: false,
     lines: [],
     capturedAtMs: 1_800_000_000_000,
+    capabilityDenied: true,
     error: 'Leitura de terminal indisponível neste Orca.'
   })
   assert.equal(noRead.calls.length, 0)
+})
+
+test('peekWorkerTerminal trata recusa de terminal:read com mensagem limpa e marca capabilityDenied', async () => {
+  const { host } = fakeHost({
+    terminals: { terminals: [{ id: 'term-1', title: 'opencode', isActive: true }] },
+    onCall: (method) => {
+      if (method !== 'terminal.read') return undefined
+      const error = new Error('plugin does not have the "terminal:read" capability') as Error & {
+        code: string
+      }
+      error.code = 'capability_denied'
+      throw error
+    }
+  })
+  const result = await peekWorkerTerminal(host, { workspaceId: 'ws-1' }, fixedNow)
+  assert.equal(result.ok, false)
+  assert.equal(result.capabilityDenied, true)
+  assert.equal(result.error, 'Leitura de terminal indisponível neste Orca.')
+  assert.equal(/plugin does not have|capability_denied/i.test(result.error ?? ''), false)
+  assert.deepEqual(result.lines, [])
+})
+
+test('peekWorkerTerminal lê terminal PTY real quando o host concede terminal:read', async () => {
+  const { host, calls } = fakeHost({
+    terminals: {
+      terminals: [
+        { id: 'term-worker', title: 'opencode worker', isActive: true },
+        { id: 'term-bash', title: 'bash' }
+      ]
+    },
+    readResult: { lines: ['\x1b[32mPRONTO\x1b[0m', 'linha 2'], truncated: false }
+  })
+  const result = await peekWorkerTerminal(host, { workspaceId: 'ws-1' }, fixedNow)
+  assert.equal(result.ok, true)
+  assert.equal(result.capabilityDenied, undefined)
+  assert.equal(result.terminalId, 'term-worker')
+  assert.deepEqual(result.lines, ['PRONTO', 'linha 2'])
+  assert.deepEqual(calls.at(-1), {
+    method: 'terminal.read',
+    params: { terminalId: 'term-worker', maxLines: 35 }
+  })
 })
 
 test('peekWorkerTerminal informa quando não há terminal aberto no workspace', async () => {

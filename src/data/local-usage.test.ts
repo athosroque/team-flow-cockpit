@@ -27,6 +27,7 @@ interface ContextInput {
   completedAt?: string | null
   status?: string
   originRef?: string
+  forMessageId?: string
   workerState?: string
 }
 
@@ -66,6 +67,14 @@ function createFixture() {
       added_event INTEGER NOT NULL DEFAULT 1,
       PRIMARY KEY (item_uid, kind, ref)
     );
+    CREATE TABLE item_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_uid TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      actor TEXT NOT NULL DEFAULT '',
+      data TEXT NOT NULL,
+      created_at INTEGER NOT NULL DEFAULT 0
+    );
   `)
   const orchDb = new DatabaseSync(paths.orchestrationDb)
   orchDb.exec(`
@@ -77,11 +86,50 @@ function createFixture() {
       dispatched_at TEXT,
       completed_at TEXT,
       status TEXT,
-      origin_ref TEXT
+      origin_ref TEXT,
+      for_message_id TEXT
     );
     CREATE TABLE worker_dispatches (
       dispatch_id TEXT PRIMARY KEY,
       state TEXT NOT NULL
+    );
+    CREATE TABLE worker_dock_facts (
+      dispatch_id TEXT PRIMARY KEY,
+      source TEXT,
+      home TEXT NOT NULL DEFAULT '',
+      state TEXT NOT NULL,
+      changed_at INTEGER,
+      report_id TEXT,
+      settlement TEXT,
+      result_lost_at INTEGER,
+      model TEXT,
+      reason TEXT
+    );
+    CREATE TABLE worker_presence (
+      dispatch_id TEXT PRIMARY KEY,
+      presence TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE worker_dock_delegations (
+      source TEXT NOT NULL,
+      target TEXT NOT NULL,
+      last_at INTEGER NOT NULL,
+      message_id TEXT NOT NULL,
+      PRIMARY KEY (source, target)
+    );
+    CREATE TABLE messages (
+      id TEXT NOT NULL PRIMARY KEY,
+      from_handle TEXT NOT NULL,
+      to_handle TEXT NOT NULL,
+      subject TEXT NOT NULL DEFAULT '',
+      body TEXT NOT NULL DEFAULT '',
+      type TEXT NOT NULL DEFAULT 'status',
+      created_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE tasks (
+      id TEXT PRIMARY KEY,
+      task_title TEXT,
+      display_name TEXT
     );
   `)
   const domainDb = new DatabaseSync(paths.agentSessionDomainDb)
@@ -169,7 +217,7 @@ function createFixture() {
     insertContext(input: ContextInput) {
       orchDb
         .prepare(
-          'INSERT INTO dispatch_contexts (id, task_id, assignee_orca_session_id, creator_orca_session_id, dispatched_at, completed_at, status, origin_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+          'INSERT INTO dispatch_contexts (id, task_id, assignee_orca_session_id, creator_orca_session_id, dispatched_at, completed_at, status, origin_ref, for_message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
         )
         .run(
           input.id,
@@ -179,13 +227,73 @@ function createFixture() {
           input.dispatchedAt,
           input.completedAt ?? null,
           input.status ?? 'completed',
-          input.originRef ?? null
+          input.originRef ?? null,
+          input.forMessageId ?? null
         )
       if (input.workerState) {
         orchDb
           .prepare('INSERT INTO worker_dispatches (dispatch_id, state) VALUES (?, ?)')
           .run(input.id, input.workerState)
       }
+    },
+    insertItemEvent(itemUid: string, kind: string, data: unknown, createdAt = 0) {
+      itemsDb
+        .prepare(
+          'INSERT INTO item_events (item_uid, kind, actor, data, created_at) VALUES (?, ?, ?, ?, ?)'
+        )
+        .run(itemUid, kind, 'test', JSON.stringify(data), createdAt)
+    },
+    insertDelegation(source: string, target: string, messageId: string, lastAt = 0) {
+      orchDb
+        .prepare(
+          'INSERT OR REPLACE INTO worker_dock_delegations (source, target, last_at, message_id) VALUES (?, ?, ?, ?)'
+        )
+        .run(source, target, lastAt, messageId)
+    },
+    insertMessageRecord(input: {
+      id: string
+      fromHandle: string
+      toHandle: string
+      type?: string
+      subject?: string
+      createdAt?: string
+    }) {
+      orchDb
+        .prepare(
+          'INSERT OR REPLACE INTO messages (id, from_handle, to_handle, subject, body, type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        )
+        .run(
+          input.id,
+          input.fromHandle,
+          input.toHandle,
+          input.subject ?? '',
+          '',
+          input.type ?? 'handoff',
+          input.createdAt ?? ''
+        )
+    },
+    insertDockFact(dispatchId: string, state: string, model?: string) {
+      orchDb
+        .prepare(
+          'INSERT OR REPLACE INTO worker_dock_facts (dispatch_id, state, model) VALUES (?, ?, ?)'
+        )
+        .run(dispatchId, state, model ?? null)
+    },
+    insertPresence(dispatchId: string, presence: string) {
+      orchDb
+        .prepare('INSERT OR REPLACE INTO worker_presence (dispatch_id, presence) VALUES (?, ?)')
+        .run(dispatchId, presence)
+    },
+    insertTask(id: string, title: string) {
+      orchDb
+        .prepare('INSERT OR REPLACE INTO tasks (id, task_title, display_name) VALUES (?, ?, ?)')
+        .run(id, title, title)
+    },
+    dropDelegationTables() {
+      orchDb.exec(
+        'DROP TABLE worker_dock_delegations; DROP TABLE messages; DROP TABLE worker_dock_facts; DROP TABLE worker_presence; DROP TABLE tasks;'
+      )
+      itemsDb.exec('DROP TABLE item_events;')
     },
     insertDomainRecord(
       orcaSessionId: string,
@@ -1619,6 +1727,229 @@ test('OpenCode não regride ao lado de sessões Antigravity', async () => {
     })
     assert.equal(usage.chatRounds['chat-ag']?.lastContext, 10_000)
     assert.equal(usage.chatTelemetryAvailable?.['chat-ag'], true)
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('item #115: msg_<id> -> handoff -> workers delegados soma tokens sem duplicação', async () => {
+  const fx = createFixture()
+  try {
+    const OWNER_CHAT = '28c735de-83bd-47a0-b3aa-cf77d2bc1f7c'
+    const DEV_CHAT = 'af7463c1-75ef-4e9f-9316-68f1a636da00'
+    const VAL_CHAT = 'db9aaa6a-8663-493c-aff2-57756c777f8e'
+    const OTHER_CHAT = '11111111-2222-4333-8444-555555555555'
+    const DEV_SESSION = 'ffdcea99-8775-43b3-819e-64626c4749dc'
+    const VAL_SESSION = '99999999-8888-4777-8666-555555555555'
+    const OTHER_SESSION = '00000000-1111-4222-8333-444444444444'
+    const created = t(1, 0)
+    const closed = t(3, 0)
+    fx.insertItem({
+      uid: 'item-115',
+      number: 115,
+      ownerBotId: 'bot-lead',
+      chatId: OWNER_CHAT,
+      status: 'done',
+      createdAt: created,
+      closedAt: closed
+    })
+    fx.insertItemEvent('item-115', 'commented', {
+      text: `Orca-Dev (msg_handoff_1) e Validador (msg_sub); msg_handoff_1 repetido.`
+    })
+    fx.insertItemEvent('item-115', 'status', {
+      note: 'Aguardando Orca-Dev (msg_handoff_1) concluir.'
+    })
+    fx.insertMessageRecord({
+      id: 'msg_handoff_1',
+      fromHandle: `orca_session_id:${OWNER_CHAT}`,
+      toHandle: `orca_session_id:${DEV_CHAT}`,
+      subject: 'Implementar telemetria',
+      createdAt: '2026-12-18 01:10:00'
+    })
+    fx.insertMessageRecord({
+      id: 'msg_sub',
+      fromHandle: `orca_session_id:${DEV_CHAT}`,
+      toHandle: `orca_session_id:${VAL_CHAT}`,
+      subject: 'Validar PR',
+      type: 'handoff',
+      createdAt: '2026-12-18 01:40:00'
+    })
+    fx.insertMessageRecord({
+      id: 'msg_nao_ligada_ignorada',
+      fromHandle: `orca_session_id:${OWNER_CHAT}`,
+      toHandle: `orca_session_id:${OTHER_CHAT}`,
+      subject: 'Outro handoff',
+      createdAt: '2026-12-18 00:05:00'
+    })
+    // worker_dock_delegations guarda o último msg do par; o msg explícito do item
+    // (msg_handoff_1) resolve pelo fallback da tabela `messages`.
+    fx.insertDelegation(OWNER_CHAT, DEV_CHAT, 'msg_newer_do_par', t(2, 30))
+    fx.insertDelegation(DEV_CHAT, VAL_CHAT, 'msg_sub', t(2, 10))
+    fx.insertDelegation(OWNER_CHAT, OTHER_CHAT, 'msg_nao_ligada_ignorada', t(0, 5))
+    fx.insertTask('task-ctx_47c6d9e7bae6', 'Telemetria no cockpit')
+    fx.insertTask('task-ctx_valworker', 'Validar PR')
+    fx.insertContext({
+      id: 'ctx_47c6d9e7bae6',
+      taskId: 'task-ctx_47c6d9e7bae6',
+      assignee: DEV_SESSION,
+      creator: DEV_CHAT,
+      dispatchedAt: '2026-12-18 01:10:30',
+      completedAt: '2026-12-18T01:30:00.000Z',
+      status: 'completed',
+      workerState: 'succeeded'
+    })
+    fx.insertDockFact('ctx_47c6d9e7bae6', 'succeeded', 'opencode-go/deepseek-v4.1-flash#high')
+    fx.insertPresence('ctx_47c6d9e7bae6', 'working')
+    fx.insertContext({
+      id: 'ctx_valworker',
+      taskId: 'task-ctx_valworker',
+      assignee: VAL_SESSION,
+      creator: VAL_CHAT,
+      dispatchedAt: '2026-12-18 01:40:30',
+      completedAt: '2026-12-18T01:50:00.000Z',
+      status: 'completed',
+      workerState: 'succeeded'
+    })
+    fx.insertDockFact('ctx_valworker', 'succeeded', 'opencode-go/deepseek-v4.1-flash')
+    fx.insertPresence('ctx_valworker', 'gone')
+    fx.insertContext({
+      id: 'ctx_outro',
+      assignee: OTHER_SESSION,
+      creator: OTHER_CHAT,
+      dispatchedAt: '2026-12-18 00:30:00',
+      completedAt: '2026-12-18T00:40:00.000Z',
+      status: 'completed',
+      workerState: 'succeeded'
+    })
+    fx.insertDomainRecord(OWNER_CHAT, ['ses_owner'])
+    fx.insertDomainRecord(DEV_CHAT, ['ses_devhandoff'], {
+      options: { model: 'opencode-go/deepseek-v4.1-flash', effort: 'high' }
+    })
+    fx.insertDomainRecord(VAL_CHAT, ['ses_valhandoff'], {
+      options: { model: 'opencode-go/deepseek-v4.1-flash', effort: 'max' }
+    })
+    fx.insertDomainRecord(DEV_SESSION, ['ses_worker47'])
+    fx.insertDomainRecord(VAL_SESSION, ['ses_valworker'])
+    fx.insertDomainRecord(OTHER_CHAT, ['ses_other'])
+    fx.insertDomainRecord(OTHER_SESSION, ['ses_other_worker'])
+    fx.insertMessage('ses_owner', t(0, 59, 59), { input: 999, output: 999 })
+    fx.insertMessage('ses_owner', t(1, 30), { input: 100, output: 10, cacheRead: 1000 })
+    fx.insertMessage('ses_devhandoff', t(1, 15), { input: 200, output: 20 })
+    fx.insertMessage('ses_devhandoff', t(2, 0), { input: 30, output: 3 })
+    fx.insertMessage('ses_valhandoff', t(1, 45), { input: 40, output: 4 })
+    fx.insertMessage('ses_worker47', t(1, 10, 29), { input: 999, output: 999 })
+    fx.insertMessage('ses_worker47', t(1, 11), { input: 50, output: 5 })
+    fx.insertMessage('ses_valworker', t(1, 41), { input: 60, output: 6 })
+    fx.insertMessage('ses_other', t(0, 10), { input: 700, output: 70 })
+    fx.insertMessage('ses_other_worker', t(0, 31), { input: 800, output: 80 })
+
+    const usage = await readLocalUsage(fx.options(closed + 60_000))
+    const item = usage.itemsByKey['bot-lead#115']
+    assert.ok(item)
+    assert.deepEqual(item?.dispatchIds, ['ctx_47c6d9e7bae6', 'ctx_valworker'])
+    assert.equal(item?.principal?.chatId, OWNER_CHAT)
+    assert.deepEqual(item?.principal?.tokens, {
+      input: 100,
+      output: 10,
+      reasoning: 0,
+      cacheRead: 1000,
+      cacheWrite: 0
+    })
+
+    const devDispatch = usage.dispatches['ctx_47c6d9e7bae6']
+    assert.equal(devDispatch?.model, 'opencode-go/deepseek-v4.1-flash')
+    assert.equal(devDispatch?.effort, 'high')
+    assert.equal(devDispatch?.dockState, 'succeeded')
+    assert.equal(devDispatch?.presence, 'working')
+    assert.equal(devDispatch?.taskTitle, 'Telemetria no cockpit')
+    assert.deepEqual(devDispatch?.tokens, {
+      input: 50,
+      output: 5,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0
+    })
+    assert.equal(devDispatch?.tokensPartial, undefined)
+
+    const delegated = item?.delegatedSessions ?? []
+    assert.deepEqual(
+      delegated.map((session) => [session.sessionId, session.depth, session.messageId]),
+      [
+        [DEV_CHAT, 1, 'msg_handoff_1'],
+        [VAL_CHAT, 2, 'msg_sub']
+      ]
+    )
+    assert.equal(delegated[0]?.model, 'opencode-go/deepseek-v4.1-flash')
+    assert.equal(delegated[0]?.effort, 'high')
+    assert.equal(delegated[0]?.modelLabel, 'OpenCode Go → deepseek-v4.1-flash')
+    assert.equal(delegated[0]?.subject, 'Implementar telemetria')
+    assert.deepEqual(delegated[0]?.tokens, {
+      input: 230,
+      output: 23,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0
+    })
+    assert.deepEqual(delegated[0]?.workerDispatchIds, ['ctx_47c6d9e7bae6'])
+    assert.equal(delegated[1]?.effort, 'max')
+    assert.deepEqual(delegated[1]?.tokens, {
+      input: 40,
+      output: 4,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0
+    })
+    assert.deepEqual(delegated[1]?.workerDispatchIds, ['ctx_valworker'])
+    assert.equal(delegated.some((session) => session.sessionId === OTHER_CHAT), false)
+
+    // Total = dono (100/10/1000) + handoffs (230/23 + 40/4) + workers (50/5 + 60/6).
+    assert.deepEqual(item?.tokens, {
+      input: 480,
+      output: 48,
+      reasoning: 0,
+      cacheRead: 1000,
+      cacheWrite: 0
+    })
+    assert.equal(item?.tokensPartial, undefined)
+    // Dispatch não vinculado ao item não é somado nem tocado.
+    assert.equal(item?.dispatchIds?.includes('ctx_outro'), false)
+    assert.equal(usage.dispatches['ctx_outro']?.tokens?.input, 800)
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('leitura local degrada sem quebrar quando tabelas de delegação não existem', async () => {
+  const fx = createFixture()
+  try {
+    const created = t(1, 0)
+    const closed = t(2, 0)
+    fx.insertItem({
+      uid: 'item-old',
+      number: 12,
+      ownerBotId: 'bot-a',
+      chatId: 'chat-main',
+      status: 'done',
+      createdAt: created,
+      closedAt: closed
+    })
+    fx.insertContext({
+      id: 'ctx_w1',
+      assignee: 'sess-worker',
+      creator: 'chat-main',
+      dispatchedAt: '2026-12-18 01:10:00',
+      completedAt: '2026-12-18T01:20:00.000Z',
+      status: 'completed',
+      originRef: 'bot-item:item-old',
+      workerState: 'succeeded'
+    })
+    fx.insertDomainRecord('sess-worker', ['ses_worker'])
+    fx.insertDomainRecord('chat-main', ['ses_main'])
+    fx.insertMessage('ses_worker', t(1, 15), { input: 10, output: 1 })
+    fx.dropDelegationTables()
+    const usage = await readLocalUsage(fx.options(closed + 60_000))
+    assert.deepEqual(usage.itemsByUid['item-old']?.dispatchIds, ['ctx_w1'])
+    assert.equal(usage.itemsByUid['item-old']?.tokens?.input, 10)
   } finally {
     fx.cleanup()
   }

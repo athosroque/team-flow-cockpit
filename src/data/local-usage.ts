@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import type {
+  DelegatedSessionUsage,
   DispatchTimingStatus,
   ItemPrincipalUsage,
   LocalDispatchUsageRecord,
@@ -15,6 +16,13 @@ import type {
   TokenRoundSeries,
   TokenUsageSummary
 } from '../types'
+import {
+  createItemDelegationResolver,
+  modelLabelForModelSource,
+  parseModelWithEffort,
+  type DelegationEdgeRef,
+  type DelegationMessageRef
+} from './item-delegations'
 import { hasTokenUsage } from './usage-format'
 import { detectCacheMissRound } from './usage-rounds'
 import {
@@ -246,6 +254,16 @@ function queryRows<T>(db: SqliteDatabase | null, sql: string, params: unknown[] 
   }
 }
 
+function tableColumns(db: SqliteDatabase | null, table: string): Set<string> {
+  const rows = queryRows<{ name?: unknown }>(db, `PRAGMA table_info(${table})`)
+  const columns = new Set<string>()
+  for (const row of rows) {
+    const name = nonEmptyString(row.name)
+    if (name) columns.add(name.toLowerCase())
+  }
+  return columns
+}
+
 interface ItemDbRow {
   uid?: unknown
   number?: unknown
@@ -265,16 +283,59 @@ interface ContextDbRow {
   completed_at?: unknown
   status?: unknown
   origin_ref?: unknown
+  for_message_id?: unknown
 }
 
-interface WorkerDispatchDbRow {
-  dispatch_id?: unknown
-  state?: unknown
+interface ItemEventDbRow {
+  item_uid?: unknown
+  kind?: unknown
+  data?: unknown
 }
 
 interface ItemLinkDbRow {
   item_uid?: unknown
   ref?: unknown
+  kind?: unknown
+}
+
+interface WorkerDockDelegationDbRow {
+  source?: unknown
+  target?: unknown
+  last_at?: unknown
+  message_id?: unknown
+}
+
+interface MessageDbRow {
+  id?: unknown
+  from_handle?: unknown
+  to_handle?: unknown
+  type?: unknown
+  subject?: unknown
+  created_at?: unknown
+}
+
+interface WorkerDockFactDbRow {
+  dispatch_id?: unknown
+  state?: unknown
+  model?: unknown
+  changed_at?: unknown
+}
+
+interface WorkerPresenceDbRow {
+  dispatch_id?: unknown
+  presence?: unknown
+  updated_at?: unknown
+}
+
+interface TaskTitleDbRow {
+  id?: unknown
+  task_title?: unknown
+  display_name?: unknown
+}
+
+interface WorkerDispatchDbRow {
+  dispatch_id?: unknown
+  state?: unknown
 }
 
 interface DomainDbRow {
@@ -342,9 +403,13 @@ function readItems(db: SqliteDatabase | null): ParsedItemRow[] {
 }
 
 function readContexts(db: SqliteDatabase | null): ContextDbRow[] {
+  const columns = tableColumns(db, 'dispatch_contexts')
+  const forMessageExpr = columns.has('for_message_id')
+    ? 'for_message_id'
+    : 'NULL AS for_message_id'
   return queryRows<ContextDbRow>(
     db,
-    'SELECT id, task_id, assignee_orca_session_id, creator_orca_session_id, dispatched_at, completed_at, status, origin_ref FROM dispatch_contexts'
+    `SELECT id, task_id, assignee_orca_session_id, creator_orca_session_id, dispatched_at, completed_at, status, origin_ref, ${forMessageExpr} FROM dispatch_contexts`
   )
 }
 
@@ -364,6 +429,167 @@ function readDispatchItemLinks(db: SqliteDatabase | null): Map<string, string[]>
     links.set(itemUid, list)
   }
   return links
+}
+
+/** Todos os refs de `item_links` por item (`kind:ref`), inclusive `file:msg_...` e `dispatch:ctx_...`. */
+function readAllItemLinkRefs(db: SqliteDatabase | null): Map<string, string[]> {
+  const rows = queryRows<ItemLinkDbRow>(db, 'SELECT item_uid, kind, ref FROM item_links')
+  const links = new Map<string, string[]>()
+  for (const row of rows) {
+    const itemUid = nonEmptyString(row.item_uid)
+    const ref = nonEmptyString(row.ref)
+    if (!itemUid || !ref) continue
+    const kind = (nonEmptyString(row.kind) ?? '').toLowerCase()
+    let value = ref
+    if (kind === 'dispatch') {
+      value = /^dispatch:/i.test(ref) ? ref : `dispatch:${ref}`
+    } else if (!/^dispatch:/i.test(ref) && !/\bmsg_/i.test(ref)) {
+      // Outros kinds (pr/url/file/automation) não viram vínculo de dispatch por conter ctx_ solto.
+      continue
+    }
+    const list = links.get(itemUid) ?? []
+    if (!list.includes(value)) list.push(value)
+    links.set(itemUid, list)
+  }
+  return links
+}
+
+function collectJsonStrings(value: unknown, out: string[], depth = 0): void {
+  if (depth > 5 || out.length >= 80) return
+  if (typeof value === 'string') {
+    const text = value.trim()
+    if (text) out.push(text)
+    return
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectJsonStrings(item, out, depth + 1)
+    return
+  }
+  if (!isRecord(value)) return
+  for (const entry of Object.values(value)) collectJsonStrings(entry, out, depth + 1)
+}
+
+/** Textos de eventos/comentários/notas (`item_events.data`) por item, em ordem cronológica. */
+function readItemEventTexts(db: SqliteDatabase | null): Map<string, string[]> {
+  const rows = queryRows<ItemEventDbRow>(
+    db,
+    'SELECT item_uid, kind, data FROM item_events ORDER BY id ASC'
+  )
+  const texts = new Map<string, string[]>()
+  for (const row of rows) {
+    const itemUid = nonEmptyString(row.item_uid)
+    if (!itemUid) continue
+    const collected: string[] = []
+    if (typeof row.data === 'string') {
+      try {
+        collectJsonStrings(JSON.parse(row.data), collected)
+      } catch {
+        collected.push(row.data)
+      }
+    } else if (isRecord(row.data)) {
+      collectJsonStrings(row.data, collected)
+    }
+    if (collected.length === 0) continue
+    const list = texts.get(itemUid) ?? []
+    list.push(...collected)
+    texts.set(itemUid, list)
+  }
+  return texts
+}
+
+function readWorkerDockDelegations(db: SqliteDatabase | null): DelegationEdgeRef[] {
+  const rows = queryRows<WorkerDockDelegationDbRow>(
+    db,
+    'SELECT source, target, last_at, message_id FROM worker_dock_delegations'
+  )
+  const edges: DelegationEdgeRef[] = []
+  for (const row of rows) {
+    const source = nonEmptyString(row.source)
+    const target = nonEmptyString(row.target)
+    const messageId = nonEmptyString(row.message_id)
+    if (!source || !target || !messageId) continue
+    const lastAt = finiteNumber(row.last_at)
+    edges.push({
+      source,
+      target,
+      messageId,
+      ...(lastAt !== undefined ? { lastAtMs: lastAt } : {})
+    })
+  }
+  return edges
+}
+
+function readDelegationMessages(db: SqliteDatabase | null): DelegationMessageRef[] {
+  const rows = queryRows<MessageDbRow>(
+    db,
+    'SELECT id, from_handle, to_handle, type, subject, created_at FROM messages'
+  )
+  const messages: DelegationMessageRef[] = []
+  for (const row of rows) {
+    const id = nonEmptyString(row.id)
+    if (!id) continue
+    const createdAtMs = parseUtcTimestampMs(row.created_at)
+    messages.push({
+      id,
+      ...(nonEmptyString(row.from_handle) ? { fromHandle: nonEmptyString(row.from_handle) } : {}),
+      ...(nonEmptyString(row.to_handle) ? { toHandle: nonEmptyString(row.to_handle) } : {}),
+      ...(nonEmptyString(row.type) ? { type: nonEmptyString(row.type) } : {}),
+      ...(nonEmptyString(row.subject) ? { subject: nonEmptyString(row.subject) } : {}),
+      ...(createdAtMs !== undefined ? { createdAtMs } : {})
+    })
+  }
+  return messages
+}
+
+interface WorkerDockFactInfo {
+  state?: string
+  model?: string
+}
+
+function readWorkerDockFacts(db: SqliteDatabase | null): Map<string, WorkerDockFactInfo> {
+  const rows = queryRows<WorkerDockFactDbRow>(
+    db,
+    'SELECT dispatch_id, state, model FROM worker_dock_facts'
+  )
+  const facts = new Map<string, WorkerDockFactInfo>()
+  for (const row of rows) {
+    const dispatchId = nonEmptyString(row.dispatch_id)
+    if (!dispatchId) continue
+    facts.set(dispatchId, {
+      ...(nonEmptyString(row.state) ? { state: nonEmptyString(row.state) } : {}),
+      ...(nonEmptyString(row.model) ? { model: nonEmptyString(row.model) } : {})
+    })
+  }
+  return facts
+}
+
+function readWorkerPresences(db: SqliteDatabase | null): Map<string, string> {
+  const rows = queryRows<WorkerPresenceDbRow>(
+    db,
+    'SELECT dispatch_id, presence FROM worker_presence'
+  )
+  const presences = new Map<string, string>()
+  for (const row of rows) {
+    const dispatchId = nonEmptyString(row.dispatch_id)
+    const presence = nonEmptyString(row.presence)
+    if (dispatchId && presence) presences.set(dispatchId, presence)
+  }
+  return presences
+}
+
+function readTaskTitles(db: SqliteDatabase | null): Map<string, string> {
+  const rows = queryRows<TaskTitleDbRow>(
+    db,
+    'SELECT id, task_title, display_name FROM tasks'
+  )
+  const titles = new Map<string, string>()
+  for (const row of rows) {
+    const id = nonEmptyString(row.id)
+    if (!id) continue
+    const title = nonEmptyString(row.task_title) ?? nonEmptyString(row.display_name)
+    if (title) titles.set(id, title)
+  }
+  return titles
 }
 
 function readWorkerStates(db: SqliteDatabase | null): Map<string, string> {
@@ -931,9 +1157,16 @@ export async function readLocalUsage(
     const itemsByUid = new Map<string, ParsedItemRow>()
     for (const item of items) itemsByUid.set(item.uid, item)
     const dispatchLinksByItemUid = readDispatchItemLinks(botItemsDb)
+    const allLinksByItemUid = readAllItemLinkRefs(botItemsDb)
+    const itemEventTextsByUid = readItemEventTexts(botItemsDb)
 
     const contexts = readContexts(orchestrationDb)
     const workerStates = readWorkerStates(orchestrationDb)
+    const dockFacts = readWorkerDockFacts(orchestrationDb)
+    const presences = readWorkerPresences(orchestrationDb)
+    const taskTitles = readTaskTitles(orchestrationDb)
+    const dockDelegations = readWorkerDockDelegations(orchestrationDb)
+    const delegationMessages = readDelegationMessages(orchestrationDb)
     const { nativeMap, cardChainMap, sessionModels, antigravityNativeIds } =
       readDomainRecords(domainDb)
     snapshot.sessionModels = sessionModels
@@ -1196,6 +1429,7 @@ export async function readLocalUsage(
         taskId: nonEmptyString(row.task_id),
         assigneeSessionId: nonEmptyString(row.assignee_orca_session_id),
         creatorSessionId: nonEmptyString(row.creator_orca_session_id),
+        forMessageId: nonEmptyString(row.for_message_id),
         dispatchedAtMs: parseUtcTimestampMs(row.dispatched_at),
         completedAtMs: parseUtcTimestampMs(row.completed_at),
         dispatchStatus: nonEmptyString(row.status),
@@ -1258,15 +1492,25 @@ export async function readLocalUsage(
         }
       }
       const tokensPartial = Boolean(windowTokens) && timingStatus !== 'completed'
+      const facts = dockFacts.get(ctx.dispatchId)
+      const dockModel = parseModelWithEffort(facts?.model)
+      const presence = presences.get(ctx.dispatchId)
+      const taskTitle = ctx.taskId ? taskTitles.get(ctx.taskId) : undefined
       const record: LocalDispatchUsageRecord = {
         dispatchId: ctx.dispatchId,
         ...(ctx.itemUid ? { itemUid: ctx.itemUid } : {}),
         ...(item ? { itemNumber: item.number } : {}),
+        ...(ctx.creatorSessionId ? { creatorSessionId: ctx.creatorSessionId } : {}),
         ...(ctx.dispatchedAtMs !== undefined ? { dispatchedAtMs: ctx.dispatchedAtMs } : {}),
         ...(ctx.completedAtMs !== undefined ? { completedAtMs: ctx.completedAtMs } : {}),
         timingStatus,
         ...(workerState ? { workerState } : {}),
         ...(ctx.dispatchStatus ? { dispatchStatus: ctx.dispatchStatus } : {}),
+        ...(facts?.state ? { dockState: facts.state } : {}),
+        ...(presence ? { presence } : {}),
+        ...(dockModel.model ? { model: dockModel.model } : {}),
+        ...(dockModel.effort ? { effort: dockModel.effort } : {}),
+        ...(taskTitle ? { taskTitle } : {}),
         ...(windowTokens ? { tokens: windowTokens } : {}),
         ...(windowRounds ? { rounds: windowRounds } : {}),
         ...(tokensPartial ? { tokensPartial: true } : {})
@@ -1286,7 +1530,30 @@ export async function readLocalUsage(
       }
     }
 
-    // 4) Tempo/tokens do item: workers por janela + chat do bot principal na janela do item.
+    const assigneeNativesByDispatch = new Map<string, string[]>()
+    for (const ctx of parsedContexts) {
+      if (!ctx.dispatchId) continue
+      const natives = lookupNatives(nativeMap, ctx.assigneeSessionId)
+      if (natives.length > 0) assigneeNativesByDispatch.set(ctx.dispatchId, natives)
+    }
+    const delegationResolver = createItemDelegationResolver({
+      contexts: parsedContexts
+        .filter((ctx) => Boolean(ctx.dispatchId))
+        .map((ctx) => ({
+          id: ctx.dispatchId as string,
+          ...(ctx.taskId ? { taskId: ctx.taskId } : {}),
+          ...(ctx.creatorSessionId ? { creatorSessionId: ctx.creatorSessionId } : {}),
+          ...(ctx.assigneeSessionId ? { assigneeSessionId: ctx.assigneeSessionId } : {}),
+          ...(ctx.dispatchStatus ? { status: ctx.dispatchStatus } : {}),
+          ...(ctx.forMessageId ? { forMessageId: ctx.forMessageId } : {}),
+          ...(ctx.dispatchedAtMs !== undefined ? { dispatchedAtMs: ctx.dispatchedAtMs } : {}),
+          ...(ctx.completedAtMs !== undefined ? { completedAtMs: ctx.completedAtMs } : {})
+        })),
+      delegations: dockDelegations,
+      messages: delegationMessages
+    })
+
+    // 4) Tempo/tokens do item: workers (diretos + delegados por msg) + bot principal + handoffs.
     for (const item of items) {
       let timeStatus: LocalItemUsageRecord['timeStatus'] = 'unknown'
       if (item.createdAtMs !== undefined && item.closedAtMs !== undefined) timeStatus = 'closed'
@@ -1297,13 +1564,40 @@ export async function readLocalUsage(
       ) {
         timeStatus = 'running'
       }
-      // União origin_ref ∪ item_links(kind='dispatch'), deduplicada por dispatchId;
-      // vínculos que não existem em dispatch_contexts são ignorados.
-      const mergedContexts = new Map<string, ItemContextEntry>()
+      // Vínculo direto: origin_ref ∪ item_links(kind='dispatch'). Depois: refs explícitos
+      // (ctx_/dispatch:) e cadeia determinística msg_<id> -> handoff -> dispatch_contexts.
+      const directContexts = new Map<string, ItemContextEntry>()
       for (const entry of contextsByItemUid.get(item.uid) ?? []) {
-        mergedContexts.set(entry.dispatchId, entry)
+        directContexts.set(entry.dispatchId, entry)
       }
       for (const dispatchId of dispatchLinksByItemUid.get(item.uid) ?? []) {
+        if (directContexts.has(dispatchId)) continue
+        const entry = contextsById.get(dispatchId)
+        if (entry) directContexts.set(dispatchId, entry)
+      }
+      const directCreators: string[] = []
+      const seenDirectCreators = new Set<string>()
+      for (const entry of directContexts.values()) {
+        const creator = entry.creatorSessionId?.trim()
+        if (!creator) continue
+        const key = creator.toLowerCase()
+        if (seenDirectCreators.has(key)) continue
+        seenDirectCreators.add(key)
+        directCreators.push(creator)
+      }
+      const resolved = delegationResolver({
+        linkRefs: allLinksByItemUid.get(item.uid) ?? [],
+        eventTexts: itemEventTextsByUid.get(item.uid) ?? [],
+        rootSessions: [...(item.chatId ? [item.chatId] : []), ...directCreators]
+      })
+      const delegatedSessionIds = new Set(
+        resolved.delegatedSessions.map((session) => session.sessionId.toLowerCase())
+      )
+      const mergedContexts = new Map<string, ItemContextEntry>(directContexts)
+      for (const dispatchId of [
+        ...resolved.explicitDispatchIds,
+        ...resolved.delegatedDispatchIds
+      ]) {
         if (mergedContexts.has(dispatchId)) continue
         const entry = contextsById.get(dispatchId)
         if (entry) mergedContexts.set(dispatchId, entry)
@@ -1315,6 +1609,12 @@ export async function readLocalUsage(
           a.dispatchId.localeCompare(b.dispatchId)
       )
       const dispatchIds = itemContexts.map((entry) => entry.dispatchId)
+      const dispatchNativeIds = new Set<string>()
+      for (const dispatchId of dispatchIds) {
+        for (const nativeId of assigneeNativesByDispatch.get(dispatchId) ?? []) {
+          dispatchNativeIds.add(nativeId)
+        }
+      }
       const totalTokens = emptyTokens()
       let hasAnyTokens = false
       let tokensPartial = false
@@ -1326,44 +1626,121 @@ export async function readLocalUsage(
         if (dispatch.tokensPartial) tokensPartial = true
       }
 
-      const creatorSessions: string[] = []
-      const seenCreators = new Set<string>()
-      for (const entry of itemContexts) {
+      const principalChatIds: string[] = []
+      const seenPrincipal = new Set<string>()
+      const addPrincipal = (chatId: string | undefined): void => {
+        const clean = chatId?.trim()
+        if (!clean) return
+        const key = clean.toLowerCase()
+        if (seenPrincipal.has(key)) return
+        seenPrincipal.add(key)
+        principalChatIds.push(clean)
+      }
+      // Preserva a semântica existente: criadores dos despachos diretos são o bot principal.
+      for (const entry of directContexts.values()) {
         const creator = entry.creatorSessionId?.trim()
         if (!creator) continue
-        const key = creator.toLowerCase()
-        if (seenCreators.has(key)) continue
-        seenCreators.add(key)
-        creatorSessions.push(creator)
+        if (delegatedSessionIds.has(creator.toLowerCase())) continue
+        addPrincipal(creator)
       }
+      if (principalChatIds.length === 0) {
+        for (const entry of itemContexts) {
+          const creator = entry.creatorSessionId?.trim()
+          if (!creator) continue
+          if (delegatedSessionIds.has(creator.toLowerCase())) continue
+          addPrincipal(creator)
+        }
+      }
+      // Item delegado só por handoff (sem despacho direto): o bot dono entra pelo chat do item.
+      if (
+        principalChatIds.length === 0 &&
+        (dispatchIds.length > 0 || resolved.delegatedSessions.length > 0)
+      ) {
+        addPrincipal(item.chatId)
+      }
+      const claimedSessionNatives = new Set<string>()
       let principal: ItemPrincipalUsage | undefined
-      if (creatorSessions.length > 0) {
-        principal = { chatId: creatorSessions[0] }
+      if (principalChatIds.length > 0) {
+        principal = { chatId: principalChatIds[0] }
         if (item.createdAtMs !== undefined) {
           const windowEnd = item.closedAtMs ?? now
           if (windowEnd >= item.createdAtMs) {
-            const principalTokens = emptyTokens()
-            let anyPrincipal = false
-            for (const creator of creatorSessions) {
-              const natives = lookupNatives(nativeMap, creator)
-              if (natives.length === 0) continue
-              const tokens = windowTokensForNatives(natives, item.createdAtMs, windowEnd)
-              if (!tokens) continue
-              anyPrincipal = true
-              addTokenTotals(principalTokens, tokens)
-            }
-            if (anyPrincipal) {
-              const finalized = finalizeTokens(principalTokens)
-              if (finalized) {
-                principal.tokens = finalized
-                addTokenTotals(totalTokens, finalized)
-                hasAnyTokens = true
-                if (timeStatus === 'running') tokensPartial = true
+            const principalNatives: string[] = []
+            for (const chatId of principalChatIds) {
+              for (const nativeId of lookupNatives(nativeMap, chatId)) {
+                if (claimedSessionNatives.has(nativeId) || dispatchNativeIds.has(nativeId)) {
+                  continue
+                }
+                claimedSessionNatives.add(nativeId)
+                principalNatives.push(nativeId)
               }
+            }
+            const tokens = windowTokensForNatives(principalNatives, item.createdAtMs, windowEnd)
+            if (tokens) {
+              principal.tokens = tokens
+              addTokenTotals(totalTokens, tokens)
+              hasAnyTokens = true
+              if (timeStatus === 'running') tokensPartial = true
             }
           }
         }
       }
+
+      const delegatedSessions: DelegatedSessionUsage[] = []
+      const delegatedWindowEnd = item.closedAtMs ?? now
+      for (const resolvedSession of resolved.delegatedSessions) {
+        const sessionId = resolvedSession.sessionId
+        const key = sessionId.toLowerCase()
+        if (seenPrincipal.has(key)) continue
+        const natives: string[] = []
+        for (const nativeId of lookupNatives(nativeMap, sessionId)) {
+          if (claimedSessionNatives.has(nativeId) || dispatchNativeIds.has(nativeId)) continue
+          claimedSessionNatives.add(nativeId)
+          natives.push(nativeId)
+        }
+        const fromMs = resolvedSession.createdAtMs ?? item.createdAtMs
+        let sessionTokens: TokenUsageSummary | undefined
+        let sessionRounds: TokenRoundSeries | undefined
+        if (fromMs !== undefined && delegatedWindowEnd >= fromMs && natives.length > 0) {
+          sessionTokens = windowTokensForNatives(natives, fromMs, delegatedWindowEnd)
+          if (sessionTokens) {
+            if (chatIdFilter === null || chatIdFilter.has(key)) {
+              sessionRounds = buildRoundSeries(
+                parseRoundsInRange(natives, fromMs, delegatedWindowEnd + 1)
+              )
+            }
+            addTokenTotals(totalTokens, sessionTokens)
+            hasAnyTokens = true
+            if (timeStatus === 'running') tokensPartial = true
+          }
+        }
+        const sessionModel = sessionModels[key]
+        const parsedSessionModel = parseModelWithEffort(sessionModel?.model)
+        const modelLabel = modelLabelForModelSource(sessionModel?.model)
+        const effort = parsedSessionModel.effort ?? sessionModel?.effort
+        delegatedSessions.push({
+          sessionId,
+          messageId: resolvedSession.messageId,
+          ...(resolvedSession.sourceSessionId
+            ? { sourceSessionId: resolvedSession.sourceSessionId }
+            : {}),
+          ...(resolvedSession.subject ? { subject: resolvedSession.subject } : {}),
+          depth: resolvedSession.depth,
+          ...(resolvedSession.createdAtMs !== undefined
+            ? { createdAtMs: resolvedSession.createdAtMs }
+            : {}),
+          ...(parsedSessionModel.model ? { model: parsedSessionModel.model } : {}),
+          ...(effort ? { effort } : {}),
+          ...(modelLabel ? { modelLabel } : {}),
+          ...(sessionTokens ? { tokens: sessionTokens } : {}),
+          ...(sessionRounds ? { rounds: sessionRounds } : {}),
+          ...(sessionTokens && timeStatus === 'running' ? { tokensPartial: true } : {}),
+          ...(resolvedSession.workerDispatchIds.length > 0
+            ? { workerDispatchIds: resolvedSession.workerDispatchIds }
+            : {})
+        })
+      }
+
       if (hasAnyTokens && timeStatus === 'running') tokensPartial = true
       const finalizedTotal = hasAnyTokens ? finalizeTokens(totalTokens) : undefined
       const record: LocalItemUsageRecord = {
@@ -1377,7 +1754,8 @@ export async function readLocalUsage(
         ...(principal ? { principal } : {}),
         ...(finalizedTotal ? { tokens: finalizedTotal } : {}),
         ...(tokensPartial && finalizedTotal ? { tokensPartial: true } : {}),
-        ...(dispatchIds.length > 0 ? { dispatchIds } : {})
+        ...(dispatchIds.length > 0 ? { dispatchIds } : {}),
+        ...(delegatedSessions.length > 0 ? { delegatedSessions } : {})
       }
       snapshot.itemsByUid[item.uid] = record
       snapshot.itemsByKey[`${item.ownerBotId.toLowerCase()}#${item.number}`] = record

@@ -1,0 +1,514 @@
+// Resolução determinística da cadeia item -> msg_<id> -> chat de handoff -> workers delegados.
+// Módulo puro (sem node:*): usado pelo leitor local (orchestration.db/bot-items.sqlite),
+// pelo graph-builder e pelo enriquecimento de finalizados, além dos testes.
+import type { DispatchUsage, RawItemLink } from '../types'
+
+/** Profundidade máxima de sub-delegações seguidas por mensagens explícitas do item. */
+export const MAX_DELEGATION_DEPTH = 4
+
+export interface DelegationContextRef {
+  id: string
+  taskId?: string
+  creatorSessionId?: string
+  assigneeSessionId?: string
+  status?: string
+  forMessageId?: string
+  dispatchedAtMs?: number
+  completedAtMs?: number
+}
+
+export interface DelegationEdgeRef {
+  source: string
+  target: string
+  messageId: string
+  lastAtMs?: number
+}
+
+export interface DelegationMessageRef {
+  id: string
+  fromHandle?: string
+  toHandle?: string
+  type?: string
+  subject?: string
+  createdAtMs?: number
+}
+
+export interface ItemRefsInput {
+  /** Refs dos links do item (`kind:ref` ou ref cru, ex.: `file:msg_...`, `dispatch:ctx_...`). */
+  linkRefs?: readonly string[]
+  /** Textos de eventos/comentários/notas do item (em ordem cronológica). */
+  eventTexts?: readonly string[]
+  /** Nota `wait` do item, quando disponível separadamente. */
+  waitNote?: string
+  /** Sessões do próprio item (chat dono + criadores diretos) que nunca contam como handoff. */
+  rootSessions?: readonly string[]
+}
+
+export interface ResolvedDelegatedSession {
+  sessionId: string
+  messageId: string
+  sourceSessionId?: string
+  subject?: string
+  createdAtMs?: number
+  depth: number
+  workerDispatchIds: string[]
+}
+
+export interface ResolvedItemDelegation {
+  explicitMessageIds: string[]
+  explicitDispatchIds: string[]
+  delegatedSessions: ResolvedDelegatedSession[]
+  delegatedDispatchIds: string[]
+}
+
+export interface DelegationResolverData {
+  contexts: readonly DelegationContextRef[]
+  delegations: readonly DelegationEdgeRef[]
+  messages: readonly DelegationMessageRef[]
+  /** Limite de profundidade (default `MAX_DELEGATION_DEPTH`). */
+  maxDepth?: number
+}
+
+export interface ItemDelegationResolver {
+  (input: ItemRefsInput): ResolvedItemDelegation
+  readonly maxDepth: number
+}
+
+const MESSAGE_REF_RE = /\bmsg_[a-z0-9_]+\b/gi
+const CTX_REF_RE = /\bctx_[a-z0-9_]+\b/gi
+const DISPATCH_PREFIX_REF_RE = /(?:^|[^a-z0-9_])dispatch:([a-z0-9_.:-]+)/gi
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed || undefined
+}
+
+function normalizeMessageId(value: unknown): string | undefined {
+  return nonEmptyString(value)?.toLowerCase()
+}
+
+function normalizeDispatchId(value: unknown): string | undefined {
+  const raw = nonEmptyString(value)?.toLowerCase()
+  if (!raw) return undefined
+  const withoutPrefix = raw.startsWith('dispatch:') ? raw.slice('dispatch:'.length) : raw
+  return withoutPrefix || undefined
+}
+
+/** Normaliza UUID de sessão Orca (com ou sem `orca_session_id:`); `undefined` se não for UUID. */
+export function normalizeDelegationSessionId(value: unknown): string | undefined {
+  const raw = nonEmptyString(value)
+  if (!raw) return undefined
+  if (/^orca_session_id:/i.test(raw)) {
+    const stripped = raw.slice('orca_session_id:'.length).trim()
+    return UUID_RE.test(stripped) ? stripped.toLowerCase() : undefined
+  }
+  return UUID_RE.test(raw) ? raw.toLowerCase() : undefined
+}
+
+function sessionFromHandle(handle: unknown): string | undefined {
+  const raw = nonEmptyString(handle)
+  if (!raw) return undefined
+  if (/^orca_session_id:/i.test(raw) || UUID_RE.test(raw)) {
+    return normalizeDelegationSessionId(raw)
+  }
+  return undefined
+}
+
+function addUnique(list: string[], seen: Set<string>, value: string | undefined): void {
+  if (!value) return
+  const key = value.toLowerCase()
+  if (seen.has(key)) return
+  seen.add(key)
+  list.push(value)
+}
+
+/** Extrai referências explícitas `msg_<id>`, `ctx_<id>` e `dispatch:<id>` de um texto. */
+export function extractDelegationRefs(text: string | null | undefined): {
+  messageIds: string[]
+  dispatchIds: string[]
+} {
+  const source = typeof text === 'string' ? text : ''
+  const messageIds: string[] = []
+  const dispatchIds: string[] = []
+  const seenMessages = new Set<string>()
+  const seenDispatches = new Set<string>()
+  for (const match of source.matchAll(MESSAGE_REF_RE)) {
+    addUnique(messageIds, seenMessages, match[0].toLowerCase())
+  }
+  for (const match of source.matchAll(CTX_REF_RE)) {
+    addUnique(dispatchIds, seenDispatches, match[0].toLowerCase())
+  }
+  for (const match of source.matchAll(DISPATCH_PREFIX_REF_RE)) {
+    const token = match[1].replace(/[.,;:)\]]+$/g, '')
+    const normalized = normalizeDispatchId(token)
+    if (normalized) addUnique(dispatchIds, seenDispatches, normalized)
+  }
+  return { messageIds, dispatchIds }
+}
+
+function compareContexts(a: DelegationContextRef, b: DelegationContextRef): number {
+  const aMs = typeof a.dispatchedAtMs === 'number' ? a.dispatchedAtMs : Number.POSITIVE_INFINITY
+  const bMs = typeof b.dispatchedAtMs === 'number' ? b.dispatchedAtMs : Number.POSITIVE_INFINITY
+  if (aMs !== bMs) return aMs - bMs
+  return a.id.localeCompare(b.id)
+}
+
+/**
+ * Cria um resolvedor reutilizável (índices montados uma vez) para vários itens do mesmo ciclo.
+ * Somente mensagens explicitamente citadas no item são resolvidas; nunca há busca por janela
+ * de tempo ou por sessão solta no Home.
+ */
+export function createItemDelegationResolver(data: DelegationResolverData): ItemDelegationResolver {
+  const maxDepth =
+    typeof data.maxDepth === 'number' && Number.isFinite(data.maxDepth)
+      ? Math.max(1, Math.trunc(data.maxDepth))
+      : MAX_DELEGATION_DEPTH
+  const contextsById = new Map<string, DelegationContextRef>()
+  const contextsByCreator = new Map<string, DelegationContextRef[]>()
+  const contextsByForMessage = new Map<string, DelegationContextRef[]>()
+  for (const context of data.contexts ?? []) {
+    const id = normalizeDispatchId(context.id)
+    if (!id) continue
+    contextsById.set(id, context)
+    const creator = normalizeDelegationSessionId(context.creatorSessionId)
+    if (creator) {
+      const list = contextsByCreator.get(creator) ?? []
+      list.push(context)
+      contextsByCreator.set(creator, list)
+    }
+    const forMessage = normalizeMessageId(context.forMessageId)
+    if (forMessage) {
+      const list = contextsByForMessage.get(forMessage) ?? []
+      list.push(context)
+      contextsByForMessage.set(forMessage, list)
+    }
+  }
+  for (const list of contextsByCreator.values()) list.sort(compareContexts)
+  for (const list of contextsByForMessage.values()) list.sort(compareContexts)
+
+  const delegationsByMessage = new Map<string, DelegationEdgeRef[]>()
+  for (const edge of data.delegations ?? []) {
+    const messageId = normalizeMessageId(edge.messageId)
+    const target = normalizeDelegationSessionId(edge.target)
+    const source = normalizeDelegationSessionId(edge.source)
+    if (!messageId || !target || !source) continue
+    const list = delegationsByMessage.get(messageId) ?? []
+    list.push({ ...edge, source, target, messageId })
+    delegationsByMessage.set(messageId, list)
+  }
+  for (const list of delegationsByMessage.values()) {
+    list.sort(
+      (a, b) =>
+        a.source.localeCompare(b.source) ||
+        a.target.localeCompare(b.target) ||
+        a.messageId.localeCompare(b.messageId)
+    )
+  }
+
+  const messagesById = new Map<string, DelegationMessageRef>()
+  for (const message of data.messages ?? []) {
+    const id = normalizeMessageId(message.id)
+    if (!id) continue
+    messagesById.set(id, message)
+  }
+
+  const resolve = (input: ItemRefsInput): ResolvedItemDelegation => {
+    const messageIds: string[] = []
+    const dispatchRefs: string[] = []
+    const seenMessages = new Set<string>()
+    const seenDispatches = new Set<string>()
+    const consume = (text: string | null | undefined): void => {
+      const refs = extractDelegationRefs(text)
+      for (const id of refs.messageIds) addUnique(messageIds, seenMessages, id)
+      for (const id of refs.dispatchIds) addUnique(dispatchRefs, seenDispatches, id)
+    }
+    for (const ref of input.linkRefs ?? []) consume(ref)
+    for (const text of input.eventTexts ?? []) consume(text)
+    consume(input.waitNote)
+
+    const rootSessions = new Set<string>()
+    for (const session of input.rootSessions ?? []) {
+      const normalized = normalizeDelegationSessionId(session)
+      if (normalized) rootSessions.add(normalized)
+    }
+
+    const explicitDispatchIds: string[] = []
+    for (const dispatchId of dispatchRefs) {
+      if (contextsById.has(dispatchId)) explicitDispatchIds.push(dispatchId)
+    }
+
+    interface Candidate {
+      target: string
+      source?: string
+      messageId: string
+      createdAtMs?: number
+      subject?: string
+    }
+    const candidatesFor = (messageId: string, requiredSource?: string): Candidate[] => {
+      const candidates: Candidate[] = []
+      const message = messagesById.get(messageId)
+      const edges = delegationsByMessage.get(messageId) ?? []
+      for (const edge of edges) {
+        if (requiredSource && edge.source !== requiredSource) continue
+        if (rootSessions.has(edge.target)) continue
+        if (edge.target === edge.source) continue
+        candidates.push({
+          target: edge.target,
+          source: edge.source,
+          messageId,
+          ...(message?.createdAtMs !== undefined
+            ? { createdAtMs: message.createdAtMs }
+            : typeof edge.lastAtMs === 'number' && Number.isFinite(edge.lastAtMs)
+              ? { createdAtMs: edge.lastAtMs }
+              : {}),
+          ...(message?.subject ? { subject: message.subject } : {})
+        })
+      }
+      if (message && edges.length === 0) {
+        const type = (message.type ?? '').trim().toLowerCase()
+        if (!type || type === 'handoff' || type === 'dispatch') {
+          const target = sessionFromHandle(message.toHandle)
+          const source = sessionFromHandle(message.fromHandle)
+          if (
+            target &&
+            !rootSessions.has(target) &&
+            target !== source &&
+            (!requiredSource || source === requiredSource) &&
+            !candidates.some((candidate) => candidate.target === target)
+          ) {
+            candidates.push({
+              target,
+              ...(source ? { source } : {}),
+              messageId,
+              ...(message.createdAtMs !== undefined ? { createdAtMs: message.createdAtMs } : {}),
+              ...(message.subject ? { subject: message.subject } : {})
+            })
+          }
+        }
+      }
+      return candidates
+    }
+
+    const delegatedSessions: ResolvedDelegatedSession[] = []
+    const delegatedDispatchIds: string[] = []
+    const claimedDispatches = new Set<string>()
+    const visitedSessions = new Set<string>()
+    const queuedSessions = new Set<string>()
+    const queue: ResolvedDelegatedSession[] = []
+    const enqueue = (candidate: Candidate, depth: number): void => {
+      if (depth > maxDepth) return
+      if (visitedSessions.has(candidate.target) || queuedSessions.has(candidate.target)) return
+      queuedSessions.add(candidate.target)
+      queue.push({
+        sessionId: candidate.target,
+        messageId: candidate.messageId,
+        ...(candidate.source ? { sourceSessionId: candidate.source } : {}),
+        ...(candidate.subject ? { subject: candidate.subject } : {}),
+        ...(candidate.createdAtMs !== undefined ? { createdAtMs: candidate.createdAtMs } : {}),
+        depth,
+        workerDispatchIds: []
+      })
+    }
+    for (const messageId of messageIds) {
+      for (const candidate of candidatesFor(messageId)) {
+        // Com sessões-raiz conhecidas, só um handoff partindo delas (ou sem origem
+        // resolvível) é nível 1; sub-handoffs são alcançados pela recursão.
+        if (rootSessions.size > 0 && candidate.source && !rootSessions.has(candidate.source)) {
+          continue
+        }
+        enqueue(candidate, 1)
+      }
+    }
+    while (queue.length > 0) {
+      const node = queue.shift() as ResolvedDelegatedSession
+      if (visitedSessions.has(node.sessionId)) continue
+      visitedSessions.add(node.sessionId)
+      for (const context of contextsByCreator.get(node.sessionId) ?? []) {
+        const id = normalizeDispatchId(context.id)
+        if (!id || claimedDispatches.has(id)) continue
+        claimedDispatches.add(id)
+        delegatedDispatchIds.push(id)
+        node.workerDispatchIds.push(id)
+      }
+      if (node.depth < maxDepth) {
+        for (const messageId of messageIds) {
+          for (const candidate of candidatesFor(messageId, node.sessionId)) {
+            enqueue(candidate, node.depth + 1)
+          }
+        }
+      }
+      delegatedSessions.push(node)
+    }
+    for (const messageId of messageIds) {
+      for (const context of contextsByForMessage.get(messageId) ?? []) {
+        const id = normalizeDispatchId(context.id)
+        if (!id || claimedDispatches.has(id)) continue
+        claimedDispatches.add(id)
+        delegatedDispatchIds.push(id)
+      }
+    }
+    return { explicitMessageIds: messageIds, explicitDispatchIds, delegatedSessions, delegatedDispatchIds }
+  }
+  return Object.assign(resolve, { maxDepth })
+}
+
+/** Conveniência para um único item (índices montados na hora). */
+export function resolveItemDelegation(
+  input: ItemRefsInput & DelegationResolverData
+): ResolvedItemDelegation {
+  return createItemDelegationResolver(input)(input)
+}
+
+const PROVIDER_LABELS: Record<string, string> = {
+  'opencode-go': 'OpenCode Go',
+  opencode: 'OpenCode',
+  antigravity: 'Antigravity',
+  gemini: 'Gemini',
+  anthropic: 'Anthropic',
+  openai: 'OpenAI',
+  openrouter: 'OpenRouter'
+}
+
+/** Separa `provider/model#effort` em modelo e esforço (ex.: `opencode-go/x#high`). */
+export function parseModelWithEffort(raw: string | null | undefined): {
+  model?: string
+  effort?: string
+} {
+  const clean = (raw ?? '').trim()
+  if (!clean) return {}
+  const hash = clean.lastIndexOf('#')
+  if (hash > 0 && hash < clean.length - 1) {
+    const model = clean.slice(0, hash).trim()
+    const effort = clean.slice(hash + 1).trim()
+    return {
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {})
+    }
+  }
+  return { model: clean }
+}
+
+/** Rótulo amigável de modelo (`opencode-go/deepseek-v4.1-flash` -> `OpenCode Go → deepseek-v4.1-flash`). */
+export function modelLabelForModelSource(raw: string | null | undefined): string | undefined {
+  const { model } = parseModelWithEffort(raw)
+  if (!model) return undefined
+  const parts = model.split('/').filter(Boolean)
+  if (parts.length < 2) return model
+  const modelName = parts[parts.length - 1]
+  const provider = parts[parts.length - 2]
+  const providerLabel =
+    PROVIDER_LABELS[provider.toLowerCase()] ??
+    provider
+      .replace(/[-_]+/g, ' ')
+      .split(' ')
+      .filter(Boolean)
+      .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+      .join(' ')
+  return `${providerLabel} → ${modelName}`
+}
+
+/** Estado de exibição do worker delegado a partir de facts/presence/worker_dispatches/dispatch_contexts. */
+export function resolveDispatchLifecycleState(usage: DispatchUsage | undefined): string | undefined {
+  if (!usage) return undefined
+  const dock = (usage.dockState ?? '').trim().toLowerCase()
+  const worker = (usage.workerState ?? '').trim().toLowerCase()
+  const status = (usage.dispatchStatus ?? '').trim().toLowerCase()
+  const presence = (usage.presence ?? '').trim().toLowerCase()
+  const terminal = new Set(['succeeded', 'failed', 'stopped', 'abandoned', 'stop_unknown', 'start_unknown'])
+  const normalizeTerminal = (state: string): string =>
+    state === 'stop_unknown' || state === 'start_unknown' ? 'stopped' : state
+  if (dock && terminal.has(dock)) return normalizeTerminal(dock)
+  if (dock === 'ready' || dock === 'running' || dock === 'working') return 'working'
+  if (worker && terminal.has(worker)) return normalizeTerminal(worker)
+  if (worker === 'ready' || worker === 'running' || worker === 'working') return 'working'
+  if (status === 'failed' || status === 'circuit_broken') return 'failed'
+  if (status === 'completed') return dock || worker || 'succeeded'
+  if (status === 'dispatched' || status === 'pending') {
+    if (presence === 'working' || presence === 'prompt') return 'working'
+    return 'waiting'
+  }
+  if (presence === 'working' || presence === 'prompt') return 'working'
+  return dock || worker || undefined
+}
+
+/** Link sintético determinístico para um dispatch resolvido pela cadeia de handoff. */
+export function buildDelegatedDispatchLink(
+  dispatchId: string,
+  usage: DispatchUsage | undefined
+): RawItemLink {
+  const state = resolveDispatchLifecycleState(usage)
+  return {
+    kind: 'dispatch',
+    ref: dispatchId,
+    ...(usage?.taskTitle ? { title: usage.taskTitle } : {}),
+    ...(state ? { state } : {}),
+    ...(usage?.model ? { agent: usage.model } : {}),
+    ...(typeof usage?.dispatchedAtMs === 'number' ? { startedAt: usage.dispatchedAtMs } : {}),
+    ...(typeof usage?.completedAtMs === 'number' ? { settledAt: usage.completedAtMs } : {})
+  }
+}
+
+/** Junta links diretos com links sintéticos dos dispatches resolvidos, sem duplicar refs. */
+export function mergeDispatchLinksWithUsage(
+  rawLinks: readonly RawItemLink[] | undefined,
+  dispatchIds: readonly string[] | undefined,
+  dispatches: Record<string, DispatchUsage> | undefined
+): RawItemLink[] {
+  const links = rawLinks ? rawLinks.slice() : []
+  const existing = new Set<string>()
+  for (const link of links) {
+    if (link.kind !== 'dispatch') continue
+    const ref = nonEmptyString(link.ref)
+    if (ref) existing.add(ref)
+  }
+  const missing: string[] = []
+  for (const rawId of dispatchIds ?? []) {
+    const id = nonEmptyString(rawId)
+    if (!id || existing.has(id) || missing.includes(id)) continue
+    missing.push(id)
+  }
+  missing.sort((a, b) => {
+    const aMs = dispatches?.[a]?.dispatchedAtMs ?? Number.POSITIVE_INFINITY
+    const bMs = dispatches?.[b]?.dispatchedAtMs ?? Number.POSITIVE_INFINITY
+    if (aMs !== bMs) return aMs - bMs
+    return a.localeCompare(b)
+  })
+  for (const id of missing) {
+    links.push(buildDelegatedDispatchLink(id, dispatches?.[id]))
+    existing.add(id)
+  }
+  return links
+}
+
+/** Lista de dispatchIds (existentes + resolvidos) sem duplicação, preservando ordem e cronologia. */
+export function mergeLinkedDispatchIds(
+  existingIds: readonly string[] | undefined,
+  addedIds: readonly string[] | undefined,
+  dispatches: Record<string, DispatchUsage> | undefined
+): string[] {
+  const result: string[] = []
+  const seen = new Set<string>()
+  const add = (id: string | undefined): void => {
+    const clean = nonEmptyString(id)
+    if (!clean || seen.has(clean)) return
+    seen.add(clean)
+    result.push(clean)
+  }
+  for (const id of existingIds ?? []) add(id)
+  const missing: string[] = []
+  for (const rawId of addedIds ?? []) {
+    const id = nonEmptyString(rawId)
+    if (!id || seen.has(id) || missing.includes(id)) continue
+    missing.push(id)
+  }
+  missing.sort((a, b) => {
+    const aMs = dispatches?.[a]?.dispatchedAtMs ?? Number.POSITIVE_INFINITY
+    const bMs = dispatches?.[b]?.dispatchedAtMs ?? Number.POSITIVE_INFINITY
+    if (aMs !== bMs) return aMs - bMs
+    return a.localeCompare(b)
+  })
+  for (const id of missing) add(id)
+  return result
+}

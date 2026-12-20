@@ -8,6 +8,7 @@ import type {
   TerminalPeekResult
 } from '../types'
 import type { OpenHost, WorkspaceRow } from './open-actions'
+import { isTerminalCapabilityError } from './terminal-peek-view'
 
 const DEFAULT_MAX_LINES = 35
 const MIN_MAX_LINES = 5
@@ -256,6 +257,7 @@ export async function peekWorkerTerminal(
       ok: false,
       lines: [],
       capturedAtMs,
+      capabilityDenied: true,
       error: 'Leitura de terminal indisponível neste Orca.'
     }
   }
@@ -326,6 +328,15 @@ export async function peekWorkerTerminal(
       capturedAtMs
     }
   } catch (error) {
+    if (isTerminalCapabilityError(error)) {
+      return {
+        ok: false,
+        lines: [],
+        capturedAtMs,
+        capabilityDenied: true,
+        error: 'Leitura de terminal indisponível neste Orca.'
+      }
+    }
     return {
       ok: false,
       lines: [],

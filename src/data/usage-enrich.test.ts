@@ -422,3 +422,137 @@ test('findItemUsageRecord usa fallback por dispatch e publicDispatchUsage remove
   assert.equal(built.timeStatus, 'closed')
   assert.equal(built.dispatches?.ctx_w1?.dispatchStatus, 'completed')
 })
+
+test('item delegado: snapshot e Finalizados preenchem Dispatches, Último worker, sessões e tokens', () => {
+  const ownerChat = '28c735de-83bd-47a0-b3aa-cf77d2bc1f7c'
+  const devChat = 'af7463c1-75ef-4e9f-9316-68f1a636da00'
+  const dispatch = {
+    dispatchId: 'ctx_47c6d9e7bae6',
+    itemUid: 'item-115',
+    itemNumber: 115,
+    dispatchedAtMs: NOW - 2 * 3_600_000,
+    completedAtMs: NOW - 1 * 3_600_000,
+    timingStatus: 'completed' as const,
+    workerState: 'succeeded',
+    dispatchStatus: 'completed',
+    dockState: 'succeeded',
+    presence: 'working',
+    model: 'opencode-go/deepseek-v4.1-flash',
+    effort: 'high',
+    taskTitle: 'Telemetria no cockpit',
+    tokens: tokens({ input: 50, output: 5 })
+  }
+  const itemRecord = {
+    uid: 'item-115',
+    number: 115,
+    ownerBotId: 'bot-lead',
+    chatId: ownerChat,
+    createdAtMs: NOW - 3 * 3_600_000,
+    closedAtMs: NOW - 1 * 3_600_000,
+    timeStatus: 'closed' as const,
+    tokens: tokens({ input: 480, output: 48 }),
+    principal: { chatId: ownerChat, tokens: tokens({ input: 100, output: 10 }) },
+    dispatchIds: ['ctx_47c6d9e7bae6'],
+    delegatedSessions: [
+      {
+        sessionId: devChat,
+        messageId: 'msg_410e431e9717',
+        sourceSessionId: ownerChat,
+        subject: 'Implementar telemetria',
+        depth: 1,
+        createdAtMs: NOW - 2.5 * 3_600_000,
+        model: 'opencode-go/deepseek-v4.1-flash',
+        effort: 'high',
+        modelLabel: 'OpenCode Go → deepseek-v4.1-flash',
+        tokens: tokens({ input: 230, output: 23 }),
+        workerDispatchIds: ['ctx_47c6d9e7bae6']
+      }
+    ]
+  }
+  const usage: LocalUsageSnapshot = {
+    chatTokens: {},
+    chatRounds: {},
+    dispatches: { ctx_47c6d9e7bae6: dispatch },
+    itemsByUid: { 'item-115': itemRecord },
+    itemsByKey: { 'bot-lead#115': itemRecord }
+  }
+  const rawItem: RawItem = {
+    number: 115,
+    title: 'Telemetria local do Antigravity',
+    status: 'done',
+    createdAt: NOW - 3 * 3_600_000,
+    updatedAt: NOW - 1 * 3_600_000,
+    owner: { botId: 'bot-lead', name: 'Team lead-3D' },
+    chat: { id: ownerChat, title: 'Home' },
+    links: [{ kind: 'pr', ref: 'athosroque/team-flow-cockpit#13' }]
+  }
+  const snapshot = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ id: 'bot-lead', folder: 'team-lead-3d', name: 'Team lead-3D', agent: 'antigravity' })],
+    botMeta: [{ id: 'bot-lead', name: 'Team lead-3D', agent: 'antigravity', hostKind: 'local' }],
+    itemsByBotName: { 'bot-lead': [rawItem] },
+    workers: [
+      {
+        dispatchId: 'ctx_47c6d9e7bae6',
+        taskId: 'task_7943fe0e44f2',
+        state: 'succeeded',
+        agent: 'opencode/opencode-go/deepseek-v4.1-flash',
+        workspace: 'wt-ag',
+        host: 'local',
+        startedAt: NOW - 2 * 3_600_000
+      }
+    ],
+    worktrees: [],
+    workerShows: {},
+    botChats: {
+      'bot-lead': [{ id: ownerChat, title: 'Home', home: true, lastActivityAt: NOW }]
+    },
+    localUsage: usage
+  })
+  const snapshotItem = snapshot.items.find((entry) => entry.number === 115)
+  assert.ok(snapshotItem)
+  assert.deepEqual(snapshotItem?.linkedDispatches, ['ctx_47c6d9e7bae6'])
+  assert.equal(snapshotItem?.lastWorkerState, 'succeeded')
+  const workerNode = snapshotItem?.timelineNodes?.find((node) => node.dispatchId === 'ctx_47c6d9e7bae6')
+  assert.ok(workerNode)
+  assert.equal(workerNode?.badge, 'Concluído')
+  assert.ok((workerNode?.modelLabel ?? '').includes('deepseek-v4.1-flash'))
+  assert.equal(snapshotItem?.usage?.dispatches?.ctx_47c6d9e7bae6?.model, 'opencode-go/deepseek-v4.1-flash')
+  assert.equal(snapshotItem?.usage?.dispatches?.ctx_47c6d9e7bae6?.effort, 'high')
+  assert.equal(snapshotItem?.usage?.delegatedSessions?.length, 1)
+  assert.equal(snapshotItem?.usage?.delegatedSessions?.[0]?.sessionId, devChat)
+  assert.equal(snapshotItem?.usage?.tokens?.input, 480)
+  assert.equal(snapshotItem?.usage?.tokens?.output, 48)
+
+  const done: DoneHistoryItem = {
+    key: 'bot-lead#115',
+    number: 115,
+    title: rawItem.title,
+    status: 'done',
+    ownerBotId: 'bot-lead',
+    ownerBotName: 'Team lead-3D',
+    hostKind: 'local',
+    createdAtMs: NOW - 3 * 3_600_000,
+    updatedAtMs: NOW - 1 * 3_600_000,
+    closedAtMs: NOW - 1 * 3_600_000,
+    chatId: ownerChat
+  }
+  const enriched = applyLocalUsageToDoneHistory([done], usage)
+  assert.deepEqual(enriched[0]?.linkedDispatches, ['ctx_47c6d9e7bae6'])
+  assert.equal(enriched[0]?.lastWorkerState, 'succeeded')
+  const doneNode = enriched[0]?.timelineNodes?.find((node) => node.dispatchId === 'ctx_47c6d9e7bae6')
+  assert.ok(doneNode)
+  assert.equal(doneNode?.badge, 'Concluído')
+  assert.equal(doneNode?.modelLabel, 'OpenCode Go → deepseek-v4.1-flash')
+  assert.ok((doneNode?.subtitle ?? '').includes('Telemetria no cockpit'))
+  assert.equal(enriched[0]?.usage?.delegatedSessions?.length, 1)
+  assert.equal(enriched[0]?.usage?.dispatches?.ctx_47c6d9e7bae6?.dockState, 'succeeded')
+  assert.equal('creatorSessionId' in (enriched[0]?.usage?.dispatches?.ctx_47c6d9e7bae6 ?? {}), false)
+  assert.equal('dispatchId' in (enriched[0]?.usage?.dispatches?.ctx_47c6d9e7bae6 ?? {}), false)
+  const drawer = doneHistoryItemToDrawerItem(enriched[0] as DoneHistoryItem, snapshot.bots)
+  assert.deepEqual(drawer.linkedDispatches, ['ctx_47c6d9e7bae6'])
+  assert.equal(drawer.lastWorkerState, 'succeeded')
+  assert.equal(drawer.usage?.delegatedSessions?.[0]?.messageId, 'msg_410e431e9717')
+  assert.equal(drawer.usage?.tokens?.input, 480)
+})

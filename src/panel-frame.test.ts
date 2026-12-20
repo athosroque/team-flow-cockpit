@@ -667,7 +667,7 @@ test('Drawer inclui worker de usage.dispatches ausente de timelineNodes (stop_un
   assert.ok(execBlock.includes('drawerExecutionRow(\n        undefined,\n        dispatchId,'))
   assert.ok(execBlock.includes('const executionCount = workerNodes.length + usageOnlyDispatches.length'))
   assert.ok(execBlock.includes('Execuções (${executionCount})'))
-  assert.ok(execBlock.includes('<div class="exec-list">${rows}${usageOnlyRows}${principalHtml}</div>'))
+  assert.ok(execBlock.includes('<div class="exec-list">${rows}${usageOnlyRows}${principalHtml}${sessionRows}</div>'))
   const fallbackBlock = execBlock.slice(
     execBlock.indexOf('if (workerNodes.length === 0)'),
     execBlock.indexOf('const rows = workerNodes')

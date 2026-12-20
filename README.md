@@ -112,6 +112,7 @@ Exact capabilities declared in [`orca-plugin.json`](orca-plugin.json):
 | --- | --- |
 | `workspace:read` | Read workspace/worktree list (`workspace.list`) and subscribe to workspace events to resolve hosts and open linked workspaces. |
 | `agent:read` | Subscribe to `agent.status.changed` and aggregate read-only bot/worker status. |
+| `terminal:read` | Read the latest output of a workspace terminal (`terminal.read`) only when the **Terminal** peek button on a PTY worker is clicked; structured sessions (`structworker_*`) never offer the button. |
 | `notifications:show` | Show optional desktop notifications when a new item enters **Needs you**. |
 | `settings:own` | Read plugin settings (`cliPath`, `language`, `localOverlayPath`, `targetEnvironment`, refresh interval) and update `targetEnvironment` only when you click to opt in to a paired server. |
 | `workspace:write` | Used **only** on explicit user clicks to focus/navigate in Orca: `bot.open`, `workspace.open`, and `commands.run` (`worktree.history.back`) in `src/data/open-actions.ts`. Never modifies files, workspaces, or bots. |
@@ -230,6 +231,7 @@ Tabela exata de capabilities em [`orca-plugin.json`](orca-plugin.json):
 | --- | --- |
 | `workspace:read` | Ler lista de workspaces/worktrees (`workspace.list`) e escutar eventos de workspace para resolver hosts e abrir workspaces vinculados. |
 | `agent:read` | Escutar `agent.status.changed` e agregar telemetria somente leitura de bots e workers. |
+| `terminal:read` | Ler as últimas linhas do terminal do workspace (`terminal.read`) somente quando o botão **Terminal** de um worker PTY é clicado; sessões estruturadas (`structworker_*`) não oferecem o botão. |
 | `notifications:show` | Mostrar notificação desktop opcional quando um item novo entra em **Needs you**. |
 | `settings:own` | Ler configurações do plugin (`cliPath`, `language`, `localOverlayPath`, `targetEnvironment`, intervalo) e gravar `targetEnvironment` apenas quando você opta por ativar um servidor pareado. |
 | `workspace:write` | Usada **somente** em cliques explícitos do usuário para navegar/focar no Orca: `bot.open`, `workspace.open` e `commands.run` (`worktree.history.back`) em `src/data/open-actions.ts`. Nunca altera arquivos, workspaces ou bots. |
