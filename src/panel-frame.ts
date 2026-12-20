@@ -54,6 +54,7 @@ import {
   type PanelStrings
 } from './data/i18n'
 import {
+  isTerminalCapabilityError,
   shouldOfferTerminalPeek,
   renderTerminalPeekHtml,
   type TerminalPeekViewState
@@ -159,6 +160,7 @@ import {
 import type {
   AvatarSource,
   BotNode,
+  DelegatedSessionUsage,
   DispatchUsage,
   DoneHistoryItem,
   DoneHistoryOutcome,
@@ -2750,6 +2752,12 @@ function itemTokensValueHtml(item: TaskFlowItem): string {
   if (usage.principal?.tokens && hasTokenUsage(usage.principal.tokens)) {
     titleParts.push(`bot principal: ${formatTokenUsageInline(usage.principal.tokens)}`)
   }
+  const handoffCount = Array.isArray(usage.delegatedSessions)
+    ? usage.delegatedSessions.length
+    : 0
+  if (handoffCount > 0) {
+    titleParts.push(`${handoffCount} sessão(ões) de handoff incluída(s) no total, sem duplicação`)
+  }
   const cacheNote = usageCacheVisibleNote(tokens)
   return `<span class="usage-tokens${partial ? ' is-partial' : ''}" title="${esc(titleParts.join(' · '))}">${esc(formatTokenUsageInline(tokens))}</span>${cacheNote ? `<span class="prop-note">${esc(cacheNote)}</span>` : ''}${partial ? '<span class="pill usage-partial" title="Inclui trecho parcial (worker em andamento ou sem fim registrado)">parcial</span>' : ''}`
 }
@@ -2832,6 +2840,83 @@ function drawerPrincipalRowHtml(item: TaskFlowItem, ownerBot: BotNode | undefine
   </div>`
 }
 
+function findActiveWorkerForDispatch(
+  dispatchId: string,
+  ownerBot: BotNode | undefined
+): WorkerExecution | undefined {
+  const direct = ownerBot?.activeWorkers.find(
+    (worker) => worker.kind !== 'session' && worker.dispatchId === dispatchId
+  )
+  if (direct) return direct
+  for (const bot of snapshot?.bots ?? []) {
+    if (bot.id === ownerBot?.id) continue
+    const found = bot.activeWorkers.find(
+      (worker) => worker.kind !== 'session' && worker.dispatchId === dispatchId
+    )
+    if (found) return found
+  }
+  return undefined
+}
+
+function delegatedSessionBotName(sessionId: string): string | undefined {
+  const key = (sessionId ?? '').trim().toLowerCase()
+  if (!key) return undefined
+  const ref = snapshot?.sessionBots?.[key]
+  const name = (ref?.botName ?? '').trim()
+  return name || undefined
+}
+
+function drawerDelegatedSessionRow(
+  session: DelegatedSessionUsage,
+  item: TaskFlowItem,
+  now: number
+): string {
+  const sessionId = (session.sessionId ?? '').trim()
+  const shortId = sessionId.length > 8 ? sessionId.slice(0, 8) : sessionId
+  const botName = delegatedSessionBotName(sessionId)
+  const label = botName ? `Handoff · ${botName}` : 'Handoff'
+  const depth = typeof session.depth === 'number' && session.depth > 1 ? `nível ${session.depth}` : ''
+  const subject = (session.subject ?? '').trim()
+  const modelLabel = (session.modelLabel ?? session.model ?? '').trim()
+  const resolvedModel = resolveExecutionModel(
+    modelLabel ? [{ modelLabel, modelStatus: 'standard' }] : []
+  )
+  const modelShort = resolvedModel.short
+  const tokens = session.tokens
+  const tokensHtml =
+    tokens && hasTokenUsage(tokens)
+      ? `<span class="exec-tokens${session.tokensPartial ? ' tokens-warn' : ''}" title="${esc(`Tokens do chat de handoff na janela do item: ${formatTokenUsageBreakdown(tokens)}`)}">${esc(formatTokenUsageInline(tokens))}</span>`
+      : '<span class="muted exec-time" title="Sem tokens locais desta sessão de handoff">—</span>'
+  const countLabel =
+    session.rounds && session.rounds.total > 0 ? formatRoundCount(session.rounds.total) : ''
+  const startMs =
+    typeof session.createdAtMs === 'number' ? session.createdAtMs : item.usage?.createdAtMs
+  const endMs = typeof item.usage?.closedAtMs === 'number' ? item.usage.closedAtMs : now
+  const windowLabel =
+    typeof startMs === 'number' && startMs > 0
+      ? `${formatBrasiliaShortDateTime(startMs)} → ${formatBrasiliaShortDateTime(endMs)}`
+      : ''
+  const subParts = [
+    session.messageId,
+    shortId ? `chat ${shortId}` : '',
+    depth
+  ].filter(Boolean)
+  const subTitle = [subject, session.messageId, sessionId, depth].filter(Boolean).join(' · ')
+  return `<div class="exec-row exec-principal exec-delegated-session" data-delegated-session="${esc(sessionId)}" data-delegated-msg="${esc(session.messageId)}">
+    <span class="exec-icon-slot" title="${esc(depth || 'Chat de handoff delegado')}"><span class="exec-bot-dot" aria-hidden="true"></span></span>
+    <span class="exec-principal-name" title="${esc(`${label}${subject ? ` · ${subject}` : ''}`)}">${esc(label)}</span>
+    <span class="exec-sub" title="${esc(subTitle)}">${esc(subParts.join(' · ') || 'handoff')}</span>
+    <span class="pill exec-state st-rev" title="${esc(`Sessão de handoff delegada${subject ? `: ${subject}` : ''}`)}">Handoff</span>
+    <span class="exec-usage">${modelShort ? `<span class="exec-window" title="${esc(`Modelo da sessão: ${resolvedModel.label || modelShort}`)}">${esc(modelShort)}</span>` : ''}${tokensHtml}${countLabel ? `<span class="exec-window" title="Rodadas de assistant com tokens nesta sessão">${esc(countLabel)}</span>` : ''}${windowLabel ? `<span class="exec-window" title="${esc(`Janela do handoff em BRT: ${windowLabel}`)}">${esc(windowLabel)}</span>` : ''}</span>
+  </div>`
+}
+
+function drawerDelegatedSessionsHtml(item: TaskFlowItem, now: number): string {
+  const sessions = item.usage?.delegatedSessions
+  if (!Array.isArray(sessions) || sessions.length === 0) return ''
+  return sessions.map((session) => drawerDelegatedSessionRow(session, item, now)).join('')
+}
+
 function drawerExecutionRow(
   node: ItemTimelineNode | undefined,
   dispatchId: string,
@@ -2840,9 +2925,7 @@ function drawerExecutionRow(
   failureNode: ItemTimelineNode | undefined,
   dispatchUsage?: DispatchUsage
 ): string {
-  const activeWorker = ownerBot?.activeWorkers.find(
-    (worker) => worker.kind !== 'session' && worker.dispatchId === dispatchId
-  )
+  const activeWorker = findActiveWorkerForDispatch(dispatchId, ownerBot)
   const iconSource = node ?? activeWorker
   const iconSrc = iconSource ? timelineAgentIcon(iconSource) : null
   const iconHtml = iconSrc
@@ -2931,6 +3014,10 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
   const dispatchUsages = item.usage?.dispatches ?? {}
   const summaryHtml = drawerUsageSummaryHtml(item)
   const principalHtml = drawerPrincipalRowHtml(item, ownerBot)
+  const sessionRows = drawerDelegatedSessionsHtml(item, now)
+  const sessionCount = Array.isArray(item.usage?.delegatedSessions)
+    ? item.usage.delegatedSessions.length
+    : 0
   // Execuções presentes em `usage.dispatches` mas ausentes de `timelineNodes` (ex.: worker
   // `stop_unknown` sem `completed_at`, que não entra no timeline) também precisam aparecer;
   // deduplica pelos dispatchIds já representados nos nós do timeline.
@@ -2956,11 +3043,11 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
       fallbackIds.push(dispatchId)
     }
     if (fallbackIds.length === 0) {
-      if (!principalHtml) return '<div class="exec-empty muted">Nenhuma execução registrada ainda</div>'
+      if (!principalHtml && !sessionRows) return '<div class="exec-empty muted">Nenhuma execução registrada ainda</div>'
       return `<div class="block exec-block">
-      <div class="exec-head"><span class="k">Execuções (0)</span></div>
+      <div class="exec-head"><span class="k">Execuções (${sessionCount})</span></div>
       ${summaryHtml}
-      <div class="exec-list">${principalHtml}</div>
+      <div class="exec-list">${principalHtml}${sessionRows}</div>
     </div>`
     }
     const rows = fallbackIds
@@ -2972,7 +3059,7 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
     return `<div class="block exec-block">
       <div class="exec-head"><span class="k">Execuções (${fallbackIds.length})</span></div>
       ${summaryHtml}
-      <div class="exec-list">${rows}${principalHtml}</div>
+      <div class="exec-list">${rows}${principalHtml}${sessionRows}</div>
     </div>`
   }
   const rows = workerNodes
@@ -3010,7 +3097,7 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
   return `<div class="block exec-block">
     <div class="exec-head"><span class="k">Execuções (${executionCount})</span></div>
     ${summaryHtml}
-    <div class="exec-list">${rows}${usageOnlyRows}${principalHtml}</div>
+    <div class="exec-list">${rows}${usageOnlyRows}${principalHtml}${sessionRows}</div>
   </div>`
 }
 
@@ -3442,11 +3529,19 @@ async function loadTerminalPeek(
   } catch (error) {
     if (terminalPeekReqSeq.get(workspaceId) !== reqSeq || !openTerminalPeeks.has(workspaceId)) return
     const message = error instanceof Error ? error.message : String(error)
+    const capabilityDenied = isTerminalCapabilityError(error)
     openTerminalPeeks.set(workspaceId, {
       workspaceId,
       hostId: hostId || null,
       loading: false,
-      result: { ok: false, lines: [], capturedAtMs: Date.now(), error: message }
+      result: {
+        ok: false,
+        lines: [],
+        capturedAtMs: Date.now(),
+        ...(capabilityDenied
+          ? { capabilityDenied: true, error: 'Leitura de terminal indisponível neste Orca.' }
+          : { error: message })
+      }
     })
   }
   render()

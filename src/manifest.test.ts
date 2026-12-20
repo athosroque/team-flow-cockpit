@@ -75,6 +75,7 @@ test('manifesto: capabilities mínimas de leitura/notificação/settings e works
   assert.deepEqual(kinds, [
     'workspace:read',
     'agent:read',
+    'terminal:read',
     'notifications:show',
     'settings:own',
     'workspace:write'
@@ -108,7 +109,8 @@ test('manifesto: settings cross-OS completos (cliPath, language, localOverlayPat
 test('manifesto: thresholds opcionais preservam defaults atuais sem novas capabilities', () => {
   const manifest = readManifest()
   const kinds = (manifest.capabilities ?? []).map((entry) => entry.kind)
-  assert.equal(kinds.length, 5)
+  assert.equal(kinds.length, 6)
+  assert.equal(kinds.includes('terminal:read'), true)
 
   const memoryWarn = findSetting(manifest, 'memoryWarnPct')
   assert.equal(memoryWarn?.type, 'integer')
@@ -136,6 +138,7 @@ test('Fase 3: settings opt-in de notificação desligados por padrão preservam 
   assert.deepEqual(kinds, [
     'workspace:read',
     'agent:read',
+    'terminal:read',
     'notifications:show',
     'settings:own',
     'workspace:write'
@@ -210,6 +213,7 @@ test('README bilíngue completo e painel com CSP sem rede (connect-src none)', (
   for (const capability of [
     'workspace:read',
     'agent:read',
+    'terminal:read',
     'notifications:show',
     'settings:own',
     'workspace:write'

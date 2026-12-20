@@ -5,15 +5,46 @@ import type { PanelLocale } from './i18n'
 import { formatBrasiliaClock, isStaleOutput } from './view-helpers'
 
 const DEFAULT_STALE_THRESHOLD_MS = 180_000
+const STRUCTURED_WORKER_HANDLE_RE = /^structworker[_:-]/i
+
+export function isStructuredWorkerHandle(value: string | null | undefined): boolean {
+  return STRUCTURED_WORKER_HANDLE_RE.test((value ?? '').trim())
+}
+
+/** Detecta a recusa de capability do host (`plugin does not have the "terminal:read" capability`). */
+export function isTerminalCapabilityError(error: unknown): boolean {
+  if (!error) return false
+  if (typeof error === 'object') {
+    const record = error as { code?: unknown; message?: unknown }
+    const code = typeof record.code === 'string' ? record.code.trim().toLowerCase() : ''
+    const message = typeof record.message === 'string' ? record.message : ''
+    if (code === 'capability_denied' && /terminal/i.test(message)) return true
+    if (/\bterminal:read\b/i.test(message)) return true
+    if (/does not have the ["']?terminal:read/i.test(message)) return true
+    return false
+  }
+  const text = String(error)
+  if (/\bterminal:read\b/i.test(text)) return true
+  return /does not have the ["']?terminal:read/i.test(text)
+}
 
 export function shouldOfferTerminalPeek(
-  worker: Pick<WorkerExecution, 'workspaceId' | 'state' | 'permissionBlocked' | 'lastOutputAtMs'> & {
+  worker: Pick<
+    WorkerExecution,
+    'workspaceId' | 'state' | 'permissionBlocked' | 'lastOutputAtMs' | 'kind' | 'handle' | 'terminal'
+  > & {
     structuredHostOwned?: boolean
   },
   nowMs?: number,
   staleThresholdMs?: number
 ): boolean {
   if (!worker.workspaceId?.trim()) return false
+  // Sessões estruturadas/chats de handoff e workers `structworker_*` não têm PTY legível:
+  // nunca oferecer um botão que só levaria a erro de terminal.
+  if (worker.kind === 'session') return false
+  if (worker.structuredHostOwned === true) return false
+  if (isStructuredWorkerHandle(worker.handle)) return false
+  if (isStructuredWorkerHandle(worker.terminal)) return false
   if (
     worker.state === 'working' ||
     worker.state === 'waiting' ||
@@ -49,6 +80,7 @@ interface PeekStrings {
   empty: string
   truncated: string
   errorFallback: string
+  capabilityUnavailable: string
 }
 
 function peekStrings(locale: PanelLocale): PeekStrings {
@@ -61,7 +93,8 @@ function peekStrings(locale: PanelLocale): PeekStrings {
       loading: 'Loading terminal output…',
       empty: 'No recent terminal output.',
       truncated: 'Output truncated — showing the latest lines.',
-      errorFallback: 'Could not read the terminal.'
+      errorFallback: 'Could not read the terminal.',
+      capabilityUnavailable: 'Terminal preview is unavailable in this Orca (terminal:read permission not granted).'
     }
   }
   return {
@@ -72,7 +105,8 @@ function peekStrings(locale: PanelLocale): PeekStrings {
     loading: 'Carregando saída do terminal…',
     empty: 'Sem saída recente do terminal.',
     truncated: 'Saída truncada — exibindo as últimas linhas.',
-    errorFallback: 'Não foi possível ler o terminal.'
+    errorFallback: 'Não foi possível ler o terminal.',
+    capabilityUnavailable: 'Leitura do terminal indisponível neste Orca (permissão terminal:read não concedida).'
   }
 }
 
@@ -114,9 +148,15 @@ export function renderTerminalPeekHtml(
   if (state.loading) {
     parts.push(`<div class="terminal-peek-loading">${escapeHtml(strings.loading)}</div>`)
   } else if (result && !result.ok) {
-    const message =
-      (typeof result.error === 'string' ? result.error.trim() : '') || strings.errorFallback
-    parts.push(`<div class="terminal-peek-error">${escapeHtml(message)}</div>`)
+    if (result.capabilityDenied) {
+      parts.push(
+        `<div class="terminal-peek-note terminal-peek-unavailable">${escapeHtml(strings.capabilityUnavailable)}</div>`
+      )
+    } else {
+      const message =
+        (typeof result.error === 'string' ? result.error.trim() : '') || strings.errorFallback
+      parts.push(`<div class="terminal-peek-error">${escapeHtml(message)}</div>`)
+    }
   } else if (result && result.ok) {
     const lines = Array.isArray(result.lines) ? result.lines : []
     const safeLines = lines

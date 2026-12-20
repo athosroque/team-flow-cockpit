@@ -31,6 +31,7 @@ import {
   PR_REF_PATTERN
 } from './view-helpers'
 import { extractOrcaSessionIds, normalizeOrcaSessionId } from './orca-session'
+import { mergeDispatchLinksWithUsage } from './item-delegations'
 import {
   buildItemUsage,
   chatRoundsFor,
@@ -3016,10 +3017,32 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
             : undefined
         }
       })
-      const dispatches = (raw.links ?? [])
+      const directDispatches = (raw.links ?? [])
         .filter((link) => link.kind === 'dispatch' && link.ref)
         .map((link) => link.ref as string)
-      const last = lastDispatchLink(raw)
+      const ownerMeta = botMetaById.get(ownerBotId)
+      const ownerRecord = bots.find((candidate) => candidate.id === ownerBotId)
+      const prWorktree = rawPrWorktreeId(raw)
+      const prWorktreeHostId = prWorktree
+        ? workspaceFromReference(prWorktree, input.worktrees).hostId
+        : undefined
+      const remoteOwnerForUsage =
+        ownerMeta?.hostKind === 'ssh' ||
+        ownerRecord?.hostKind === 'ssh' ||
+        (prWorktreeHostId != null && hostKindOf(undefined, prWorktreeHostId) === 'ssh')
+      const usageRecordForLinks =
+        !remoteOwnerForUsage && input.localUsage
+          ? findItemUsageRecord(input.localUsage, ownerBotId, raw.number, directDispatches)
+          : undefined
+      const mergedLinks = mergeDispatchLinksWithUsage(
+        raw.links,
+        usageRecordForLinks?.dispatchIds,
+        input.localUsage?.dispatches
+      )
+      const dispatches = mergedLinks
+        .filter((link) => link.kind === 'dispatch' && link.ref)
+        .map((link) => link.ref as string)
+      const last = lastDispatchLink({ ...raw, links: mergedLinks })
       const waitText = cleanText(raw.wait?.text)
       const questionText = extractQuestionText(raw.question)
       const descriptionText = cleanText(raw.description)
@@ -3098,7 +3121,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         ...(last?.state != null ? { lastWorkerState: last.state } : {})
       }
       const timeline = buildItemTimeline({
-        item: raw,
+        item: { ...raw, links: mergedLinks },
         status,
         stage,
         nextStepLabel: item.nextStepLabel,

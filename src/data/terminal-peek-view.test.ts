@@ -3,6 +3,7 @@
 import { assert, test } from 'orca/testing'
 import type { TerminalPeekResult, WorkerExecution } from '../types'
 import {
+  isTerminalCapabilityError,
   renderTerminalPeekHtml,
   shouldOfferTerminalPeek,
   type TerminalPeekViewState
@@ -11,7 +12,10 @@ import { formatBrasiliaClock } from './view-helpers'
 
 function peekWorker(
   overrides: Partial<
-    Pick<WorkerExecution, 'workspaceId' | 'state' | 'permissionBlocked' | 'lastOutputAtMs'>
+    Pick<
+      WorkerExecution,
+      'workspaceId' | 'state' | 'permissionBlocked' | 'lastOutputAtMs' | 'kind' | 'handle' | 'terminal'
+    >
   > & { structuredHostOwned?: boolean } = {}
 ) {
   return {
@@ -70,6 +74,55 @@ test('shouldOfferTerminalPeek decide por estado, permissão, stale e workspace',
     ),
     false
   )
+})
+
+test('shouldOfferTerminalPeek nunca oferece Terminal para sessão estruturada/sem PTY ou structworker', () => {
+  const now = 1_800_000_000_000
+  assert.equal(shouldOfferTerminalPeek(peekWorker({ kind: 'session' }), now), false)
+  assert.equal(shouldOfferTerminalPeek(peekWorker({ structuredHostOwned: true }), now), false)
+  assert.equal(
+    shouldOfferTerminalPeek(
+      peekWorker({ handle: 'structworker_9822882d-a5b7-47f6-9fcc-ab9d087aa210' }),
+      now
+    ),
+    false
+  )
+  assert.equal(
+    shouldOfferTerminalPeek(
+      peekWorker({ terminal: 'STRUCTWORKER_9822882D-A5B7-47F6-9FCC-AB9D087AA210' }),
+      now
+    ),
+    false
+  )
+  // Worker PTY real (sem handle estruturado) continua oferecendo o botão.
+  assert.equal(
+    shouldOfferTerminalPeek(peekWorker({ state: 'working', handle: 'terminal-1' }), now),
+    true
+  )
+  assert.equal(
+    shouldOfferTerminalPeek(
+      peekWorker({ state: 'waiting', permissionBlocked: true, terminal: 'terminal-2' }),
+      now
+    ),
+    true
+  )
+})
+
+test('isTerminalCapabilityError reconhece a recusa de terminal:read e ignora erro genérico', () => {
+  assert.equal(
+    isTerminalCapabilityError(new Error('plugin does not have the "terminal:read" capability')),
+    true
+  )
+  assert.equal(
+    isTerminalCapabilityError({
+      code: 'capability_denied',
+      message: 'plugin does not have the "terminal:read" capability'
+    }),
+    true
+  )
+  assert.equal(isTerminalCapabilityError(new Error('Nenhum terminal aberto neste workspace.')), false)
+  assert.equal(isTerminalCapabilityError('timeout ao ler terminal'), false)
+  assert.equal(isTerminalCapabilityError(null), false)
 })
 
 test('renderTerminalPeekHtml renderiza loading bilíngue com botões de atualizar e fechar', () => {
@@ -166,6 +219,29 @@ test('renderTerminalPeekHtml exibe estado de erro bilíngue sem pre', () => {
     'en'
   )
   assert.ok(noMessage.includes('Could not read the terminal.'))
+})
+
+test('renderTerminalPeekHtml mostra recusa de capability como nota limpa (sem erro vermelho)', () => {
+  const state: TerminalPeekViewState = {
+    workspaceId: 'ws-1',
+    result: {
+      ok: false,
+      lines: [],
+      capturedAtMs: CAPTURED_AT,
+      capabilityDenied: true,
+      error: 'plugin does not have the "terminal:read" capability'
+    }
+  }
+  const pt = renderTerminalPeekHtml(state, 'pt-BR')
+  assert.ok(pt.includes('terminal-peek-note terminal-peek-unavailable'))
+  assert.ok(pt.includes('permissão terminal:read não concedida'))
+  assert.equal(pt.includes('terminal-peek-error'), false)
+  assert.equal(pt.includes('plugin does not have'), false)
+
+  const en = renderTerminalPeekHtml(state, 'en')
+  assert.ok(en.includes('terminal:read permission not granted'))
+  assert.equal(en.includes('terminal-peek-error'), false)
+  assert.equal(en.includes('plugin does not have'), false)
 })
 
 test('renderTerminalPeekHtml escapa HTML contra XSS em título, linhas, workspace, host e erro', () => {

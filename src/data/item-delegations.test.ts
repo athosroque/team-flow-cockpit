@@ -1,0 +1,330 @@
+// Testes da cadeia determinística item -> msg_<id> -> handoff -> dispatch_contexts.
+import { assert, test } from 'orca/testing'
+import type { DispatchUsage } from '../types'
+import {
+  MAX_DELEGATION_DEPTH,
+  buildDelegatedDispatchLink,
+  createItemDelegationResolver,
+  extractDelegationRefs,
+  mergeDispatchLinksWithUsage,
+  mergeLinkedDispatchIds,
+  modelLabelForModelSource,
+  parseModelWithEffort,
+  resolveDispatchLifecycleState,
+  resolveItemDelegation,
+  type DelegationContextRef,
+  type DelegationEdgeRef,
+  type DelegationMessageRef
+} from './item-delegations'
+
+const OWNER = '28c735de-83bd-47a0-b3aa-cf77d2bc1f7c'
+const DEV = 'af7463c1-75ef-4e9f-9316-68f1a636da00'
+const VALIDATOR = 'db9aaa6a-8663-493c-aff2-57756c777f8e'
+const OTHER = '11111111-2222-4333-8444-555555555555'
+const CYCLE_B = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+const CYCLE_C = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff'
+
+const context = (
+  id: string,
+  creator: string | undefined,
+  overrides: Partial<DelegationContextRef> = {}
+): DelegationContextRef => ({
+  id,
+  ...(creator ? { creatorSessionId: creator } : {}),
+  status: 'completed',
+  dispatchedAtMs: 1_797_801_000_000,
+  ...overrides
+})
+
+const handoffMessage = (
+  id: string,
+  from: string,
+  to: string,
+  overrides: Partial<DelegationMessageRef> = {}
+): DelegationMessageRef => ({
+  id,
+  fromHandle: `orca_session_id:${from}`,
+  toHandle: `orca_session_id:${to}`,
+  type: 'handoff',
+  subject: `Handoff ${id}`,
+  createdAtMs: 1_797_801_280_000,
+  ...overrides
+})
+
+test('extractDelegationRefs extrai msg_, ctx_ e dispatch: de links/eventos/nota wait', () => {
+  const refs = extractDelegationRefs(
+    'Handoff (msg_410e431e9717) e item (msg_4fc1fab06221); worker ctx_47c6d9e7bae6; dispatch:ctx_41e25f6b7b73.'
+  )
+  assert.deepEqual(refs.messageIds, ['msg_410e431e9717', 'msg_4fc1fab06221'])
+  assert.deepEqual(refs.dispatchIds, ['ctx_47c6d9e7bae6', 'ctx_41e25f6b7b73'])
+  assert.deepEqual(extractDelegationRefs('sem refs aqui').messageIds, [])
+  assert.deepEqual(extractDelegationRefs(null).dispatchIds, [])
+  const fromLink = extractDelegationRefs('file:file:msg_07369e2601c9')
+  assert.deepEqual(fromLink.messageIds, ['msg_07369e2601c9'])
+})
+
+test('item #115 real: msg_410e431e9717 resolve handoff Orca-Dev e worker ctx_47c6d9e7bae6', () => {
+  const contexts = [
+    context('ctx_47c6d9e7bae6', DEV, {
+      taskId: 'task_7943fe0e44f2',
+      status: 'completed',
+      dispatchedAtMs: 1_797_801_354_000,
+      completedAtMs: 1_797_802_499_000
+    }),
+    context('ctx_unrelated', OTHER, { dispatchedAtMs: 1_797_800_000_000 })
+  ]
+  const messages = [
+    handoffMessage('msg_410e431e9717', OWNER, DEV, {
+      subject: 'Telemetria local do Antigravity no Team Flow Cockpit'
+    }),
+    handoffMessage('msg_unrelated', OWNER, OTHER, {
+      createdAtMs: 1_797_799_000_000
+    })
+  ]
+  // worker_dock_delegations guarda o último message_id do par (mais novo); o msg explícito
+  // do item é mais antigo e precisa cair no fallback de `messages`.
+  const delegations: DelegationEdgeRef[] = [
+    {
+      source: OWNER,
+      target: DEV,
+      messageId: 'msg_ddb2ede6eff4',
+      lastAtMs: 1_797_803_218_991
+    },
+    {
+      source: OWNER,
+      target: OTHER,
+      messageId: 'msg_unrelated',
+      lastAtMs: 1_797_799_000_000
+    }
+  ]
+  const resolved = resolveItemDelegation({
+    contexts,
+    delegations,
+    messages,
+    eventTexts: [
+      'Orca-Dev (msg_410e431e9717) para implementar; replies acordam.',
+      'msg_410e431e9717 repetido não pode duplicar.'
+    ],
+    rootSessions: [OWNER]
+  })
+  assert.deepEqual(resolved.explicitMessageIds, ['msg_410e431e9717'])
+  assert.deepEqual(resolved.delegatedSessions, [
+    {
+      sessionId: DEV,
+      messageId: 'msg_410e431e9717',
+      sourceSessionId: OWNER,
+      subject: 'Telemetria local do Antigravity no Team Flow Cockpit',
+      createdAtMs: 1_797_801_280_000,
+      depth: 1,
+      workerDispatchIds: ['ctx_47c6d9e7bae6']
+    }
+  ])
+  assert.deepEqual(resolved.delegatedDispatchIds, ['ctx_47c6d9e7bae6'])
+  assert.deepEqual(resolved.explicitDispatchIds, [])
+
+  // Sem referência explícita no item, nada é inferido (nem por tempo nem pelo Home).
+  const empty = resolveItemDelegation({
+    contexts,
+    delegations,
+    messages,
+    linkRefs: [],
+    eventTexts: [],
+    waitNote: '',
+    rootSessions: [OWNER]
+  })
+  assert.deepEqual(empty.delegatedSessions, [])
+  assert.deepEqual(empty.delegatedDispatchIds, [])
+})
+
+test('cadeia multi-nível segue sub-handoffs por msg explícito, protege ciclo e respeita profundidade', () => {
+  const contexts = [
+    context('ctx_a', DEV, { dispatchedAtMs: 1_797_801_000_000 }),
+    context('ctx_b', VALIDATOR, { dispatchedAtMs: 1_797_802_000_000 }),
+    context('ctx_c', CYCLE_C, { dispatchedAtMs: 1_797_803_000_000 }),
+    context('ctx_for_msg', OTHER, { forMessageId: 'msg_for_ctx' })
+  ]
+  const messages = [
+    handoffMessage('msg_1', OWNER, DEV, { createdAtMs: 1_797_800_900_000 }),
+    handoffMessage('msg_2', DEV, VALIDATOR, { createdAtMs: 1_797_801_900_000 }),
+    handoffMessage('msg_3', VALIDATOR, DEV, { createdAtMs: 1_797_802_900_000 }),
+    handoffMessage('msg_4', VALIDATOR, CYCLE_B, { createdAtMs: 1_797_802_950_000 }),
+    handoffMessage('msg_5', CYCLE_B, CYCLE_C, { createdAtMs: 1_797_802_990_000 })
+  ]
+  const events = [
+    'handoff nivel 1 msg_1; sub-handoff nivel 2 msg_2; ciclo msg_3; nivel 3 msg_4; nivel 4 msg_5; msg_for_ctx; ctx explícito ctx_for_msg e dispatch:ctx_a'
+  ]
+  const resolved = resolveItemDelegation({
+    contexts,
+    delegations: [],
+    messages,
+    eventTexts: events,
+    rootSessions: [OWNER]
+  })
+  assert.deepEqual(
+    resolved.delegatedSessions.map((session) => [session.sessionId, session.depth]),
+    [
+      [DEV, 1],
+      [VALIDATOR, 2],
+      [CYCLE_B, 3],
+      [CYCLE_C, 4]
+    ]
+  )
+  const bySession = new Map(resolved.delegatedSessions.map((session) => [session.sessionId, session]))
+  assert.deepEqual(bySession.get(DEV)?.workerDispatchIds, ['ctx_a'])
+  assert.deepEqual(bySession.get(VALIDATOR)?.workerDispatchIds, ['ctx_b'])
+  assert.deepEqual(bySession.get(CYCLE_C)?.workerDispatchIds, ['ctx_c'])
+  // Ciclo VALIDADOR -> DEV não duplica a sessão nem o worker.
+  assert.equal(resolved.delegatedSessions.filter((s) => s.sessionId === DEV).length, 1)
+  // Contexto ligado por `for_message_id` e ctx citado no evento entram sem duplicar.
+  assert.equal(resolved.delegatedDispatchIds.includes('ctx_for_msg'), true)
+  assert.equal(resolved.explicitDispatchIds.includes('ctx_for_msg'), true)
+  assert.equal(resolved.explicitDispatchIds.includes('ctx_a'), true)
+  assert.equal(resolved.delegatedDispatchIds.includes('ctx_a'), true)
+
+  const limited = createItemDelegationResolver({
+    contexts,
+    delegations: [],
+    messages,
+    maxDepth: 2
+  })({ eventTexts: events, rootSessions: [OWNER] })
+  assert.deepEqual(
+    limited.delegatedSessions.map((session) => [session.sessionId, session.depth]),
+    [
+      [DEV, 1],
+      [VALIDATOR, 2]
+    ]
+  )
+  assert.deepEqual(limited.delegatedDispatchIds.sort(), ['ctx_a', 'ctx_b', 'ctx_for_msg'].sort())
+  assert.equal(limited.delegatedDispatchIds.includes('ctx_c'), false)
+  assert.equal(MAX_DELEGATION_DEPTH, 4)
+})
+
+test('não gera falso positivo para msg não vinculada, sessão-raiz ou sub-handoff sem origem delegada', () => {
+  const contexts = [
+    context('ctx_owner', OWNER),
+    context('ctx_dev', DEV),
+    context('ctx_orphan', OTHER)
+  ]
+  const messages = [
+    handoffMessage('msg_root', OWNER, DEV),
+    handoffMessage('msg_to_owner', DEV, OWNER),
+    handoffMessage('msg_orphan', OTHER, CYCLE_B),
+    handoffMessage('msg_not_linked', OWNER, CYCLE_C)
+  ]
+  const delegations: DelegationEdgeRef[] = [
+    { source: OWNER, target: DEV, messageId: 'msg_root', lastAtMs: 1 },
+    { source: DEV, target: OWNER, messageId: 'msg_to_owner', lastAtMs: 2 },
+    { source: OTHER, target: CYCLE_B, messageId: 'msg_orphan', lastAtMs: 3 },
+    { source: OWNER, target: CYCLE_C, messageId: 'msg_not_linked', lastAtMs: 4 }
+  ]
+  const resolver = createItemDelegationResolver({ contexts, delegations, messages })
+  const resolved = resolver({
+    eventTexts: ['handoff ao dev msg_root; retorno msg_to_owner; msg_orphan de outra sessão'],
+    rootSessions: [OWNER]
+  })
+  assert.deepEqual(
+    resolved.delegatedSessions.map((session) => session.sessionId),
+    [DEV]
+  )
+  assert.deepEqual(resolved.delegatedDispatchIds, ['ctx_dev'])
+  // Contexto da própria sessão-raiz nunca é tratado como delegado.
+  assert.equal(resolved.delegatedDispatchIds.includes('ctx_owner'), false)
+  // msg_not_linked não citada no item não puxa a sessão CYCLE_C.
+  assert.equal(resolved.delegatedSessions.some((s) => s.sessionId === CYCLE_C), false)
+  // Sub-handoff cuja origem não é uma sessão delegada do item não é seguido.
+  assert.equal(resolved.delegatedSessions.some((s) => s.sessionId === CYCLE_B), false)
+  assert.equal(resolved.delegatedDispatchIds.includes('ctx_orphan'), false)
+})
+
+test('links/wait note também alimentam a cadeia e mensagens sem origem usam fallback do to_handle', () => {
+  const contexts = [context('ctx_worker', DEV)]
+  const messages = [
+    handoffMessage('msg_link', OWNER, DEV),
+    handoffMessage('msg_wait', OWNER, DEV, { subject: 'Via wait note' })
+  ]
+  const fromLink = resolveItemDelegation({
+    contexts,
+    delegations: [],
+    messages,
+    linkRefs: ['file:file:msg_link'],
+    rootSessions: [OWNER]
+  })
+  assert.equal(fromLink.delegatedSessions[0]?.sessionId, DEV)
+  assert.equal(fromLink.delegatedSessions[0]?.messageId, 'msg_link')
+  assert.deepEqual(fromLink.delegatedDispatchIds, ['ctx_worker'])
+
+  const fromWait = resolveItemDelegation({
+    contexts,
+    delegations: [],
+    messages,
+    waitNote: 'Aguardando Orca-Dev (msg_wait) concluir.',
+    rootSessions: [OWNER]
+  })
+  assert.equal(fromWait.delegatedSessions[0]?.messageId, 'msg_wait')
+  assert.equal(fromWait.delegatedSessions[0]?.subject, 'Via wait note')
+})
+
+test('helpers de modelo, estado vivo e merge de links são determinísticos', () => {
+  assert.deepEqual(parseModelWithEffort('opencode-go/deepseek-v4.1-flash#high'), {
+    model: 'opencode-go/deepseek-v4.1-flash',
+    effort: 'high'
+  })
+  assert.deepEqual(parseModelWithEffort('gemini-4-neon'), { model: 'gemini-4-neon' })
+  assert.equal(
+    modelLabelForModelSource('opencode-go/deepseek-v4.1-flash#high'),
+    'OpenCode Go → deepseek-v4.1-flash'
+  )
+  assert.equal(
+    resolveDispatchLifecycleState({
+      dockState: 'succeeded',
+      presence: 'working',
+      dispatchStatus: 'completed'
+    }),
+    'succeeded'
+  )
+  assert.equal(
+    resolveDispatchLifecycleState({ dockState: 'ready', presence: 'working', dispatchStatus: 'dispatched' }),
+    'working'
+  )
+  assert.equal(
+    resolveDispatchLifecycleState({ dispatchStatus: 'dispatched', presence: 'resting' }),
+    'waiting'
+  )
+  assert.equal(resolveDispatchLifecycleState({ dispatchStatus: 'failed' }), 'failed')
+  assert.equal(resolveDispatchLifecycleState(undefined), undefined)
+
+  const dispatches: Record<string, DispatchUsage> = {
+    ctx_late: {
+      dispatchedAtMs: 200,
+      completedAtMs: 300,
+      dockState: 'succeeded',
+      model: 'opencode-go/deepseek-v4.1-flash',
+      taskTitle: 'Tarefa tarde'
+    },
+    ctx_early: { dispatchedAtMs: 100, dockState: 'ready', presence: 'working' }
+  }
+  const directLink = { kind: 'dispatch', ref: 'ctx_direct', state: 'working' }
+  const merged = mergeDispatchLinksWithUsage(
+    [directLink],
+    ['ctx_late', 'ctx_direct', 'ctx_early', 'ctx_late'],
+    dispatches
+  )
+  assert.deepEqual(
+    merged.map((link) => link.ref),
+    ['ctx_direct', 'ctx_early', 'ctx_late']
+  )
+  const synthetic = merged.find((link) => link.ref === 'ctx_late')
+  assert.equal(synthetic?.agent, 'opencode-go/deepseek-v4.1-flash')
+  assert.equal(synthetic?.state, 'succeeded')
+  assert.equal(synthetic?.title, 'Tarefa tarde')
+  assert.equal(synthetic?.startedAt, 200)
+  assert.equal(synthetic?.settledAt, 300)
+  assert.deepEqual(buildDelegatedDispatchLink('ctx_none', undefined), {
+    kind: 'dispatch',
+    ref: 'ctx_none'
+  })
+  assert.deepEqual(
+    mergeLinkedDispatchIds(['ctx_direct'], ['ctx_late', 'ctx_direct', 'ctx_early'], dispatches),
+    ['ctx_direct', 'ctx_early', 'ctx_late']
+  )
+})

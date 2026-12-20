@@ -1,8 +1,10 @@
 // Enriquecimento puro de tempo/tokens locais nos modelos do snapshot/Drawer.
 // Sem `node:*`: pode ser usado pelo graph-builder, done-history e testes sem I/O.
 import type {
+  DelegatedSessionUsage,
   DispatchUsage,
   DoneHistoryItem,
+  ItemTimelineNode,
   ItemUsage,
   LocalDispatchUsageRecord,
   LocalItemUsageRecord,
@@ -10,6 +12,13 @@ import type {
   TokenRoundSeries,
   TokenUsageSummary
 } from '../types'
+import { agentIconFor } from './agent-icons'
+import {
+  mergeLinkedDispatchIds,
+  modelLabelForModelSource,
+  resolveDispatchLifecycleState
+} from './item-delegations'
+import { engineLabel, workerStateLabel } from './view-helpers'
 
 function cloneRoundSeries(series: TokenRoundSeries | undefined): TokenRoundSeries | undefined {
   if (!series) return undefined
@@ -50,12 +59,28 @@ export function publicDispatchUsage(
   if (record.timingStatus) usage.timingStatus = record.timingStatus
   if (record.workerState) usage.workerState = record.workerState
   if (record.dispatchStatus) usage.dispatchStatus = record.dispatchStatus
+  if (record.dockState) usage.dockState = record.dockState
+  if (record.presence) usage.presence = record.presence
+  if (record.model) usage.model = record.model
+  if (record.effort) usage.effort = record.effort
+  if (record.taskTitle) usage.taskTitle = record.taskTitle
   const tokens = cloneTokens(record.tokens)
   if (tokens) usage.tokens = tokens
   const rounds = cloneRoundSeries(record.rounds)
   if (rounds) usage.rounds = rounds
   if (record.tokensPartial) usage.tokensPartial = true
   return Object.keys(usage).length > 0 ? usage : undefined
+}
+
+function cloneDelegatedSession(session: DelegatedSessionUsage): DelegatedSessionUsage {
+  const tokens = cloneTokens(session.tokens)
+  const rounds = cloneRoundSeries(session.rounds)
+  return {
+    ...session,
+    ...(tokens ? { tokens } : {}),
+    ...(rounds ? { rounds } : {}),
+    ...(session.workerDispatchIds ? { workerDispatchIds: [...session.workerDispatchIds] } : {})
+  }
 }
 
 function itemUsageKey(ownerBotId: string, number: number): string {
@@ -117,6 +142,8 @@ export function buildItemUsage(
     if (publicUsage) dispatches[id] = publicUsage
   }
   if (Object.keys(dispatches).length > 0) usage.dispatches = dispatches
+  const sessions = (record.delegatedSessions ?? []).map(cloneDelegatedSession)
+  if (sessions.length > 0) usage.delegatedSessions = sessions
   return usage
 }
 
@@ -154,6 +181,48 @@ export function chatTelemetryAvailableFor(
   return typeof value === 'boolean' ? value : undefined
 }
 
+function delegatedAgentEngine(source: string | undefined): 'opencode' | 'antigravity' | 'other' {
+  const value = (source ?? '').trim().toLowerCase()
+  if (value.startsWith('antigravity') || value.startsWith('gemini')) return 'antigravity'
+  if (value.startsWith('opencode')) return 'opencode'
+  return 'other'
+}
+
+function buildDelegatedDoneTimelineNode(
+  dispatchId: string,
+  usage: DispatchUsage | undefined,
+  order: number
+): ItemTimelineNode {
+  const state = resolveDispatchLifecycleState(usage)
+  const stateLabel = state ? workerStateLabel(state) : '—'
+  const failed = state === 'failed' || state === 'stopped'
+  const agentSource = usage?.model
+  const agent = delegatedAgentEngine(agentSource)
+  const modelLabel = modelLabelForModelSource(usage?.model)
+  const title = (usage?.taskTitle ?? '').trim()
+  const timestampMs =
+    typeof usage?.dispatchedAtMs === 'number'
+      ? usage.dispatchedAtMs
+      : typeof usage?.completedAtMs === 'number'
+        ? usage.completedAtMs
+        : undefined
+  return {
+    id: `worker:${dispatchId}`,
+    kind: 'worker',
+    order,
+    title: `${engineLabel(agentSource ?? agent)} — ${dispatchId}${title ? ` · ${title}` : ''}`,
+    subtitle: [title, stateLabel].filter(Boolean).join(' · ') || '—',
+    badge: stateLabel,
+    tone: failed ? 'failure' : 'worker',
+    agent,
+    agentIconSrc: agentSource ? agentIconFor(agentSource) : null,
+    ...(modelLabel ? { modelLabel, modelStatus: 'standard' as const } : {}),
+    ...(title ? { taskTitle: title } : {}),
+    dispatchId,
+    ...(timestampMs !== undefined ? { timestampMs } : {})
+  }
+}
+
 /** Enriquecimento dos itens finalizados (DoneHistory) com tempo/tokens locais; remoto fica intocado. */
 export function applyLocalUsageToDoneHistory(
   items: readonly DoneHistoryItem[],
@@ -162,16 +231,57 @@ export function applyLocalUsageToDoneHistory(
   if (!localUsage) return [...items]
   return items.map((item) => {
     if (item.hostKind === 'ssh') return item
-    const record = findItemUsageRecord(
-      localUsage,
-      item.ownerBotId,
-      item.number,
-      item.linkedDispatches ?? []
-    )
+    const existingDispatches = item.linkedDispatches ?? []
+    const record = findItemUsageRecord(localUsage, item.ownerBotId, item.number, existingDispatches)
     if (!record) return item
+    const usage = buildItemUsage(record, localUsage, existingDispatches)
+    const linkedDispatches = mergeLinkedDispatchIds(
+      existingDispatches,
+      record.dispatchIds ?? [],
+      usage.dispatches
+    )
+    const existingNodes = item.timelineNodes ? item.timelineNodes.slice() : []
+    const existingWorkerIds = new Set(
+      existingNodes
+        .filter((node) => node.kind === 'worker' && node.dispatchId)
+        .map((node) => node.dispatchId as string)
+    )
+    const addedNodes: ItemTimelineNode[] = []
+    let nextOrder = existingNodes.reduce((max, node) => Math.max(max, node.order), -1) + 1
+    for (const dispatchId of linkedDispatches) {
+      if (existingWorkerIds.has(dispatchId)) continue
+      existingWorkerIds.add(dispatchId)
+      addedNodes.push(
+        buildDelegatedDoneTimelineNode(dispatchId, usage.dispatches?.[dispatchId], nextOrder)
+      )
+      nextOrder += 1
+    }
+    const timelineNodes = addedNodes.length > 0 ? [...existingNodes, ...addedNodes] : existingNodes
+    let latestId: string | undefined
+    let latestAt = -1
+    for (const dispatchId of linkedDispatches) {
+      const dispatch = usage.dispatches?.[dispatchId]
+      const at =
+        typeof dispatch?.dispatchedAtMs === 'number'
+          ? dispatch.dispatchedAtMs
+          : typeof dispatch?.completedAtMs === 'number'
+            ? dispatch.completedAtMs
+            : -1
+      if (latestId === undefined || at > latestAt || (at === latestAt && dispatchId > latestId)) {
+        latestAt = at
+        latestId = dispatchId
+      }
+    }
+    const derivedState = latestId
+      ? resolveDispatchLifecycleState(usage.dispatches?.[latestId])
+      : undefined
+    const lastWorkerState = derivedState ?? item.lastWorkerState
     return {
       ...item,
-      usage: buildItemUsage(record, localUsage, item.linkedDispatches ?? [])
+      ...(linkedDispatches.length > 0 ? { linkedDispatches } : {}),
+      ...(lastWorkerState ? { lastWorkerState } : {}),
+      ...(timelineNodes.length > 0 ? { timelineNodes } : {}),
+      usage
     }
   })
 }

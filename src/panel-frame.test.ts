@@ -655,6 +655,31 @@ test('ajustes do card: pill de motor sólida, cabeçalho da thread em linha úni
   assert.match(css, /\.selected-pill\s*\{[^}]*padding:\s*1px 5px;[^}]*font-size:\s*9\.5px;/s)
 })
 
+test('Drawer lista sessões/handoffs delegados e trata recusa de terminal:read sem erro de plugin', () => {
+  const sessionBlock = frame.slice(
+    frame.indexOf('function drawerDelegatedSessionRow'),
+    frame.indexOf('function drawerExecutionRow')
+  )
+  assert.ok(sessionBlock.includes('exec-delegated-session'))
+  assert.ok(sessionBlock.includes('data-delegated-session="${esc(sessionId)}"'))
+  assert.ok(sessionBlock.includes('data-delegated-msg="${esc(session.messageId)}"'))
+  assert.ok(sessionBlock.includes('Handoff'))
+  assert.ok(sessionBlock.includes('delegatedSessions'))
+  assert.ok(frame.includes('drawerDelegatedSessionsHtml(item, now)'))
+  assert.ok(frame.includes('${principalHtml}${sessionRows}'))
+  const execBlock = frame.slice(
+    frame.indexOf('function drawerExecutions'),
+    frame.indexOf('function drawerFooter')
+  )
+  assert.ok(execBlock.includes('const sessionCount = Array.isArray(item.usage?.delegatedSessions)'))
+  const peekCatch = frame.slice(
+    frame.indexOf('async function loadTerminalPeek'),
+    frame.indexOf('async function focusTerminal')
+  )
+  assert.ok(peekCatch.includes('isTerminalCapabilityError(error)'))
+  assert.ok(peekCatch.includes('capabilityDenied: true'))
+})
+
 test('Drawer inclui worker de usage.dispatches ausente de timelineNodes (stop_unknown) sem duplicar', () => {
   const execBlock = frame.slice(
     frame.indexOf('function drawerExecutions'),
@@ -667,7 +692,7 @@ test('Drawer inclui worker de usage.dispatches ausente de timelineNodes (stop_un
   assert.ok(execBlock.includes('drawerExecutionRow(\n        undefined,\n        dispatchId,'))
   assert.ok(execBlock.includes('const executionCount = workerNodes.length + usageOnlyDispatches.length'))
   assert.ok(execBlock.includes('Execuções (${executionCount})'))
-  assert.ok(execBlock.includes('<div class="exec-list">${rows}${usageOnlyRows}${principalHtml}</div>'))
+  assert.ok(execBlock.includes('<div class="exec-list">${rows}${usageOnlyRows}${principalHtml}${sessionRows}</div>'))
   const fallbackBlock = execBlock.slice(
     execBlock.indexOf('if (workerNodes.length === 0)'),
     execBlock.indexOf('const rows = workerNodes')

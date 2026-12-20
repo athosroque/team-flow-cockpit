@@ -101,11 +101,40 @@ export interface DispatchUsage {
   workerState?: string
   /** Estado bruto de `dispatch_contexts.status` (`completed`, `failed`, `dispatched`, ...). */
   dispatchStatus?: string
+  /** Estado vivo reportado em `worker_dock_facts.state` (`ready`, `succeeded`, `failed`, ...). */
+  dockState?: string
+  /** Presença viva reportada em `worker_presence.presence` (`working`, `resting`, `prompt`, `gone`). */
+  presence?: string
+  /** Modelo real de `worker_dock_facts.model` sem o sufixo de esforço. */
+  model?: string
+  /** Esforço real separado do sufixo `#high`/`#max` de `worker_dock_facts.model`. */
+  effort?: string
+  /** Título da tarefa (`tasks.task_title`/`display_name`), quando registrado. */
+  taskTitle?: string
   tokens?: TokenUsageSummary
   /** Rodadas (assistant com tokens) da janela do worker, para o mini gráfico individual. */
   rounds?: TokenRoundSeries
   /** `true` quando os tokens cobrem trecho parcial (em andamento ou sem fim registrado). */
   tokensPartial?: boolean
+}
+
+/** Chat de handoff delegado por `msg_<id>` (sessão criada no bot destinatário). */
+export interface DelegatedSessionUsage {
+  sessionId: string
+  messageId: string
+  sourceSessionId?: string
+  subject?: string
+  depth?: number
+  createdAtMs?: number
+  /** Modelo real da sessão de handoff (`agent-session-domain.db`), quando conhecido. */
+  model?: string
+  effort?: string
+  modelLabel?: string
+  tokens?: TokenUsageSummary
+  /** Rodadas (assistant com tokens) do chat de handoff na janela do item. */
+  rounds?: TokenRoundSeries
+  tokensPartial?: boolean
+  workerDispatchIds?: string[]
 }
 
 /** Chat do bot principal que tocou o item (`creator_orca_session_id` dos despachos). */
@@ -122,13 +151,15 @@ export interface ItemUsage {
   closedAtMs?: number
   /** `running` (em andamento), `closed` (finalizado) ou `unknown` (sem dado). */
   timeStatus?: 'running' | 'closed' | 'unknown'
-  /** Total do item = soma dos workers (por janela) + chat do bot principal (janela do item). */
+  /** Total do item = soma dos workers (por janela) + bot principal + chats de handoff (sem duplicação). */
   tokens?: TokenUsageSummary
   /** `true` quando algum componente do total é parcial. */
   tokensPartial?: boolean
   principal?: ItemPrincipalUsage
-  /** Usos por dispatch ligado ao item (tempo/tokens de cada worker). */
+  /** Usos por dispatch ligado ao item (tempo/tokens de cada worker, direto ou delegado). */
   dispatches?: Record<string, DispatchUsage>
+  /** Sessões/chats de handoff delegados por `msg_<id>` vinculados ao item. */
+  delegatedSessions?: DelegatedSessionUsage[]
 }
 
 /** Registro de dispatch lido das fontes locais (inclui vínculo com o item). */
@@ -136,6 +167,7 @@ export interface LocalDispatchUsageRecord extends DispatchUsage {
   dispatchId: string
   itemUid?: string
   itemNumber?: number
+  creatorSessionId?: string
 }
 
 /** Registro de item lido das fontes locais (tempo, tokens, principal e dispatches). */
@@ -286,6 +318,8 @@ export interface WorkerExecution {
   stateStartedAtMs?: number
   /** Última saída de texto do worktree, para detectar trava. */
   lastOutputAtMs?: number
+  /** `true` quando roda em sessão estruturada/host-owned sem PTY legível (`structworker_*`). */
+  structuredHostOwned?: boolean
   /** Worktree em `status: "permission"` (aguardando aprovação no Terminal). */
   permissionBlocked?: boolean
   /** Agente marcado como `interrupted`. */
@@ -1018,6 +1052,8 @@ export interface TerminalPeekResult {
   truncated?: boolean
   capturedAtMs: number
   error?: string
+  /** `true` quando o host não oferece ou recusa `terminal:read` (mensagem limpa, sem erro de plugin). */
+  capabilityDenied?: boolean
 }
 
 /** Pedido do painel para focar um terminal no Orca. */
