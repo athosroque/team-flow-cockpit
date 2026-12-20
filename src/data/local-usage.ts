@@ -370,30 +370,70 @@ function readWorkerStates(db: SqliteDatabase | null): Map<string, string> {
   return states
 }
 
-function extractNativeIds(record: Record<string, unknown>): string[] {
+interface HandleChainEntry {
+  nativeId: string
+  fence?: number
+}
+
+interface ContextBoundary {
+  afterFence: number
+  clearedAtMs?: number
+}
+
+function extractHandleEntries(record: Record<string, unknown>): HandleChainEntry[] {
   const chain = record.providerHandleChain
   if (!Array.isArray(chain)) return []
-  const ids: string[] = []
-  const seen = new Set<string>()
+  const entries: HandleChainEntry[] = []
   for (const entry of chain) {
     if (!isRecord(entry)) continue
     const handle = entry.handle
     if (!isRecord(handle)) continue
     const nativeId = nonEmptyString(handle.nativeId)
-    if (!nativeId || seen.has(nativeId)) continue
-    seen.add(nativeId)
-    ids.push(nativeId)
+    if (!nativeId) continue
+    const fence = finiteNumber(entry.mintedAtFence)
+    entries.push({ nativeId, ...(fence !== undefined ? { fence } : {}) })
+  }
+  return entries
+}
+
+function uniqueNativeIds(entries: readonly HandleChainEntry[]): string[] {
+  const ids: string[] = []
+  const seen = new Set<string>()
+  for (const entry of entries) {
+    if (seen.has(entry.nativeId)) continue
+    seen.add(entry.nativeId)
+    ids.push(entry.nativeId)
   }
   return ids
 }
 
+/** `providerContextBoundary` real do Orca: `{ operationId, afterFence, clearedAt }`. */
+function parseContextBoundary(value: unknown): ContextBoundary | undefined {
+  if (!isRecord(value)) return undefined
+  const afterFence = finiteNumber(value.afterFence)
+  if (afterFence === undefined || afterFence < 0) return undefined
+  const clearedAtRaw = finiteNumber(value.clearedAt)
+  const clearedAtMs =
+    clearedAtRaw !== undefined && clearedAtRaw >= MIN_VALID_MS ? clearedAtRaw : undefined
+  return { afterFence, ...(clearedAtMs !== undefined ? { clearedAtMs } : {}) }
+}
+
+interface CardSessionChain {
+  activeNativeIds: string[]
+  preBoundaryNativeIds: ReadonlySet<string>
+  clearedAtMs?: number
+  hasBoundary: boolean
+}
+
 interface DomainRecordsRead {
   nativeMap: Map<string, string[]>
+  cardChainMap: Map<string, CardSessionChain>
   sessionModels: Record<string, SessionModelInfo>
 }
 
 function readDomainRecords(db: SqliteDatabase | null): DomainRecordsRead {
   const nativeMap = new Map<string, string[]>()
+  const cardChainMap = new Map<string, CardSessionChain>()
   const sessionModels: Record<string, SessionModelInfo> = {}
   const rows = queryRows<DomainDbRow>(
     db,
@@ -411,8 +451,32 @@ function readDomainRecords(db: SqliteDatabase | null): DomainRecordsRead {
       }
     }
     if (!isRecord(parsed)) continue
-    const natives = extractNativeIds(parsed)
+    const entries = extractHandleEntries(parsed)
+    const natives = uniqueNativeIds(entries)
     if (natives.length > 0) nativeMap.set(sessionId, natives)
+    const boundary = parseContextBoundary(parsed.providerContextBoundary)
+    if (boundary) {
+      const activeNativeIds = uniqueNativeIds(
+        entries.filter((entry) => entry.fence !== undefined && entry.fence > boundary.afterFence)
+      )
+      const preBoundaryNativeIds = new Set(
+        entries
+          .filter((entry) => entry.fence === undefined || entry.fence <= boundary.afterFence)
+          .map((entry) => entry.nativeId)
+      )
+      cardChainMap.set(sessionId, {
+        activeNativeIds,
+        preBoundaryNativeIds,
+        ...(boundary.clearedAtMs !== undefined ? { clearedAtMs: boundary.clearedAtMs } : {}),
+        hasBoundary: true
+      })
+    } else if (natives.length > 0) {
+      cardChainMap.set(sessionId, {
+        activeNativeIds: natives,
+        preBoundaryNativeIds: new Set<string>(),
+        hasBoundary: false
+      })
+    }
     const provider = nonEmptyString(parsed.provider)
     const options = isRecord(parsed.options) ? parsed.options : undefined
     const model = nonEmptyString(options?.model)
@@ -432,7 +496,7 @@ function readDomainRecords(db: SqliteDatabase | null): DomainRecordsRead {
       }
     }
   }
-  return { nativeMap, sessionModels }
+  return { nativeMap, cardChainMap, sessionModels }
 }
 
 interface OpencodeSessionModelRow {
@@ -833,7 +897,7 @@ export async function readLocalUsage(
 
     const contexts = readContexts(orchestrationDb)
     const workerStates = readWorkerStates(orchestrationDb)
-    const { nativeMap, sessionModels } = readDomainRecords(domainDb)
+    const { nativeMap, cardChainMap, sessionModels } = readDomainRecords(domainDb)
     snapshot.sessionModels = sessionModels
 
     // 1) Tokens acumulados da sessão nativa por chat Orca (Home/chat aberto).
@@ -874,10 +938,11 @@ export async function readLocalUsage(
           }
         })()
       : null
-    for (const [chatId, nativeIds] of nativeMap) {
+    for (const [chatId, card] of cardChainMap) {
+      const activeNativeIds = card.activeNativeIds
       const existingModel = snapshot.sessionModels?.[chatId]
       if (!existingModel?.model) {
-        const fallback = readOpencodeSessionModel(opencodeModelStmt, nativeIds)
+        const fallback = readOpencodeSessionModel(opencodeModelStmt, activeNativeIds)
         if (fallback) {
           snapshot.sessionModels = {
             ...(snapshot.sessionModels ?? {}),
@@ -901,21 +966,36 @@ export async function readLocalUsage(
           }
         }
       }
-      const totals = emptyTokens()
-      let any = false
-      for (const nativeId of nativeIds) {
-        const tokens = sessionTotalsFor(nativeId)
-        if (!tokens) continue
-        any = true
-        addTokenTotals(totals, tokens)
+      // Sem handle nativo pós-boundary (clear/reset sem nova mensagem): card limpo, sem uso pré-clear.
+      if (activeNativeIds.length === 0) continue
+      const fromMs = card.hasBoundary ? (card.clearedAtMs ?? 0) : 0
+      const reusesPreBoundaryNative =
+        card.hasBoundary &&
+        activeNativeIds.some((nativeId) => card.preBoundaryNativeIds.has(nativeId))
+      let parsedRounds: ParsedTokenRound[] | undefined
+      if (reusesPreBoundaryNative) {
+        // Mesma sessão nativa sobreviveu ao clear: totais acumulados misturariam o pré-clear.
+        parsedRounds = queryRoundsInRange(opencodeDb, activeNativeIds, fromMs, now + 1)
+        const derived = tokensFromRounds(parsedRounds)
+        if (!derived) continue
+        snapshot.chatTokens[chatId] = derived
+      } else {
+        const totals = emptyTokens()
+        let any = false
+        for (const nativeId of activeNativeIds) {
+          const tokens = sessionTotalsFor(nativeId)
+          if (!tokens) continue
+          any = true
+          addTokenTotals(totals, tokens)
+        }
+        if (!any) continue
+        const finalized = finalizeTokens(totals)
+        if (!finalized) continue
+        snapshot.chatTokens[chatId] = finalized
       }
-      if (!any) continue
-      const finalized = finalizeTokens(totals)
-      if (!finalized) continue
-      snapshot.chatTokens[chatId] = finalized
       if (chatIdFilter && !chatIdFilter.has(chatId)) continue
       const chatSeries = buildRoundSeries(
-        queryRoundsInRange(opencodeDb, nativeIds, 0, now + 1)
+        parsedRounds ?? queryRoundsInRange(opencodeDb, activeNativeIds, fromMs, now + 1)
       )
       if (chatSeries) snapshot.chatRounds[chatId] = chatSeries
     }
