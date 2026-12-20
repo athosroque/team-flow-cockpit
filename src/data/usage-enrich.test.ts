@@ -17,6 +17,7 @@ import {
   applyLocalUsageToDoneHistory,
   buildItemUsage,
   chatRoundsFor,
+  chatTelemetryAvailableFor,
   chatTokensFor,
   findItemUsageRecord,
   publicDispatchUsage
@@ -122,6 +123,7 @@ function usageFixture(): LocalUsageSnapshot {
       })
     },
     chatRounds: { 'chat-main': roundSeries({ total: 7, medianContext: 260_000, peakContext: 376_081, peakRound: 6, lastContext: 372_207 }) },
+    chatTelemetryAvailable: { 'chat-main': true },
     dispatches: { ctx_w1: dispatch },
     itemsByUid: { 'item-95': item },
     itemsByKey: { 'bot-a#95': item }
@@ -205,6 +207,7 @@ test('buildSnapshot: tokens do card do bot/Home, usage do worker ativo e usage d
   assert.equal(localBot?.chatRounds?.total, 7)
   assert.equal(localBot?.chatRounds?.peakContext, 376_081)
   assert.equal(localBot?.chatRounds?.lastContext, 372_207)
+  assert.equal(localBot?.chatTelemetryAvailable, true)
   const localWorker = localBot?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_w1')
   assert.equal(localWorker?.usage?.timingStatus, 'completed')
   assert.deepEqual(localWorker?.usage?.tokens, {
@@ -237,6 +240,7 @@ test('buildSnapshot: tokens do card do bot/Home, usage do worker ativo e usage d
   const remoteBot = snapshot.bots.find((bot) => bot.id === 'bot-remote')
   assert.equal(remoteBot?.chatTokens, undefined)
   assert.equal(remoteBot?.chatRounds, undefined)
+  assert.equal(remoteBot?.chatTelemetryAvailable, undefined)
   const remoteItem = snapshot.items.find((entry) => entry.ownerBotId === 'bot-remote')
   assert.equal(remoteItem?.usage, undefined)
 })
@@ -265,12 +269,17 @@ test('buildSnapshot sem dado local não inventa usage (campos ausentes)', () => 
   })
   assert.equal(snapshot.bots[0]?.chatTokens, undefined)
   assert.equal(snapshot.bots[0]?.chatRounds, undefined)
+  assert.equal(snapshot.bots[0]?.chatTelemetryAvailable, undefined)
   assert.equal(snapshot.items[0]?.usage, undefined)
   assert.equal(chatTokensFor(undefined, 'chat-main'), undefined)
   assert.equal(chatTokensFor(usageFixture(), undefined), undefined)
   assert.equal(chatRoundsFor(undefined, 'chat-main'), undefined)
   assert.equal(chatRoundsFor(usageFixture(), undefined), undefined)
   assert.equal(chatRoundsFor(usageFixture(), 'CHAT-MAIN')?.total, 7)
+  assert.equal(chatTelemetryAvailableFor(undefined, 'chat-main'), undefined)
+  assert.equal(chatTelemetryAvailableFor(usageFixture(), undefined), undefined)
+  assert.equal(chatTelemetryAvailableFor(usageFixture(), 'CHAT-MAIN'), true)
+  assert.equal(chatTelemetryAvailableFor(usageFixture(), 'chat-missing'), undefined)
 })
 
 test('DoneHistory finalizado recebe usage local, mantém o do Drawer e ignora host remoto', () => {

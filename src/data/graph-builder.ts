@@ -34,6 +34,7 @@ import { extractOrcaSessionIds, normalizeOrcaSessionId } from './orca-session'
 import {
   buildItemUsage,
   chatRoundsFor,
+  chatTelemetryAvailableFor,
   chatTokensFor,
   findItemUsageRecord,
   publicDispatchUsage
@@ -3215,6 +3216,8 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         }
         const rounds = chatRoundsFor(input.localUsage, chatId)
         if (rounds) bot.chatRounds = rounds
+        const telemetryAvailable = chatTelemetryAvailableFor(input.localUsage, chatId)
+        if (telemetryAvailable !== undefined) bot.chatTelemetryAvailable = telemetryAvailable
       }
     }
   }

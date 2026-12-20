@@ -121,6 +121,11 @@ function lookupModelContext(
     const byBase = models.get(withoutDate)
     if (byBase !== undefined) return byBase
   }
+  const withoutEffort = withoutDate.replace(/-(?:minimal|low|medium|high|max|xhigh)$/, '')
+  if (withoutEffort !== withoutDate) {
+    const byEffortBase = models.get(withoutEffort)
+    if (byEffortBase !== undefined) return byEffortBase
+  }
   return undefined
 }
 
