@@ -190,12 +190,6 @@ function isBotExecutingNow(bot: BotNode): boolean {
   return bot.liveState === 'working' || bot.activeWorkers.some(isExecutingWorker)
 }
 
-function latestExecutionActivityAtMs(bot: BotNode): number {
-  let latest = 0
-  for (const worker of bot.activeWorkers) latest = Math.max(latest, workerActivityAtMs(worker))
-  return latest
-}
-
 function latestBotActivityAtMs(bot: BotNode, items: readonly TaskFlowItem[]): number {
   let latest = 0
   for (const worker of bot.activeWorkers) latest = Math.max(latest, workerActivityAtMs(worker))
@@ -217,26 +211,49 @@ function needsYouCountForBot(bot: BotNode, items: readonly TaskFlowItem[]): numb
 interface BotActivityRank {
   bot: BotNode
   level: 1 | 2 | 3 | 4
-  manualIndex: number
-  executionAtMs: number
+  manualPosition: number
   needsYou: number
   activityAtMs: number
 }
 
+function manualOrderPositions(savedOrder: readonly string[]): Map<string, number> {
+  const positions = new Map<string, number>()
+  normalizeBotOrderIds(savedOrder).forEach((id, index) => positions.set(id, index))
+  return positions
+}
+
+function compareBotIdentity(a: BotNode, b: BotNode): number {
+  const nameA = a.name.trim().toLowerCase()
+  const nameB = b.name.trim().toLowerCase()
+  if (nameA !== nameB) return nameA < nameB ? -1 : 1
+  if (a.name !== b.name) return a.name < b.name ? -1 : 1
+  if (a.id !== b.id) return a.id < b.id ? -1 : 1
+  return 0
+}
+
+function compareBotTieBreak(a: BotActivityRank, b: BotActivityRank): number {
+  if (a.manualPosition !== b.manualPosition) {
+    return a.manualPosition < b.manualPosition ? -1 : 1
+  }
+  return compareBotIdentity(a.bot, b.bot)
+}
+
 /**
  * Ordenação dinâmica em 4 níveis (sem mutar a entrada):
- * 1. Em execução agora (mais recente primeiro);
+ * 1. Em execução agora (ordem estável: posição manual salva e depois nome/id,
+ *    sem usar timestamps de atividade para evitar ping-pong entre bots ativos);
  * 2. Aguardando você (maior quantidade, depois atividade mais recente);
  * 3. Recém-ativos (atividade mais recente primeiro);
- * 4. Ociosos (mantendo a ordem manual salva como desempate estável).
+ * 4. Ociosos (atividade mais recente primeiro).
+ * Empates preservam a posição da ordem manual salva e, sem ela, usam nome/id.
  */
 export function sortBotsByActivity(
   bots: readonly BotNode[],
   items: readonly TaskFlowItem[],
   savedOrder: readonly string[] = []
 ): BotNode[] {
-  const manualOrdered = applyBotOrder(bots, savedOrder)
-  const ranked: BotActivityRank[] = manualOrdered.map((bot, manualIndex) => {
+  const manualPositions = manualOrderPositions(savedOrder)
+  const ranked: BotActivityRank[] = bots.map((bot) => {
     const needsYou = needsYouCountForBot(bot, items)
     const level: BotActivityRank['level'] = isBotExecutingNow(bot)
       ? 1
@@ -248,25 +265,18 @@ export function sortBotsByActivity(
     return {
       bot,
       level,
-      manualIndex,
-      executionAtMs: level === 1 ? latestExecutionActivityAtMs(bot) : 0,
+      manualPosition: manualPositions.get(bot.id) ?? Number.POSITIVE_INFINITY,
       needsYou,
-      activityAtMs: latestBotActivityAtMs(bot, items)
+      activityAtMs: level === 1 ? 0 : latestBotActivityAtMs(bot, items)
     }
   })
   ranked.sort((a, b) => {
     if (a.level !== b.level) return a.level - b.level
-    if (a.level === 1 && b.executionAtMs !== a.executionAtMs) {
-      return b.executionAtMs - a.executionAtMs
-    }
-    if (a.level === 2) {
-      if (b.needsYou !== a.needsYou) return b.needsYou - a.needsYou
+    if (a.level >= 2) {
+      if (a.level === 2 && b.needsYou !== a.needsYou) return b.needsYou - a.needsYou
       if (b.activityAtMs !== a.activityAtMs) return b.activityAtMs - a.activityAtMs
     }
-    if (a.level === 3 && b.activityAtMs !== a.activityAtMs) {
-      return b.activityAtMs - a.activityAtMs
-    }
-    return a.manualIndex - b.manualIndex
+    return compareBotTieBreak(a, b)
   })
   return ranked.map((entry) => entry.bot)
 }
