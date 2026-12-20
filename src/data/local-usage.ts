@@ -1593,11 +1593,24 @@ export async function readLocalUsage(
       const delegatedSessionIds = new Set(
         resolved.delegatedSessions.map((session) => session.sessionId.toLowerCase())
       )
+      const rootSessionIds = new Set(
+        [...(item.chatId ? [item.chatId] : []), ...directCreators].map((session) =>
+          session.toLowerCase()
+        )
+      )
+      const delegatedDispatchIdSet = new Set(resolved.delegatedDispatchIds)
       const mergedContexts = new Map<string, ItemContextEntry>(directContexts)
-      for (const dispatchId of [
-        ...resolved.explicitDispatchIds,
-        ...resolved.delegatedDispatchIds
-      ]) {
+      for (const dispatchId of resolved.explicitDispatchIds) {
+        if (mergedContexts.has(dispatchId) || delegatedDispatchIdSet.has(dispatchId)) continue
+        const entry = contextsById.get(dispatchId)
+        if (!entry) continue
+        // Menção solta a `ctx_<id>` em comentário de outro item não puxa worker alheio:
+        // só entra se o criador for a sessão-raiz do item ou uma sessão delegada por msg.
+        const creator = entry.creatorSessionId?.trim().toLowerCase()
+        if (creator && !rootSessionIds.has(creator) && !delegatedSessionIds.has(creator)) continue
+        mergedContexts.set(dispatchId, entry)
+      }
+      for (const dispatchId of resolved.delegatedDispatchIds) {
         if (mergedContexts.has(dispatchId)) continue
         const entry = contextsById.get(dispatchId)
         if (entry) mergedContexts.set(dispatchId, entry)

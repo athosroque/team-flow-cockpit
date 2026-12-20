@@ -318,6 +318,8 @@ export interface WorkerExecution {
   stateStartedAtMs?: number
   /** Última saída de texto do worktree, para detectar trava. */
   lastOutputAtMs?: number
+  /** `true` quando roda em sessão estruturada/host-owned sem PTY legível (`structworker_*`). */
+  structuredHostOwned?: boolean
   /** Worktree em `status: "permission"` (aguardando aprovação no Terminal). */
   permissionBlocked?: boolean
   /** Agente marcado como `interrupted`. */

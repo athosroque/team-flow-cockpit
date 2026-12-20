@@ -1754,7 +1754,7 @@ test('item #115: msg_<id> -> handoff -> workers delegados soma tokens sem duplic
       closedAt: closed
     })
     fx.insertItemEvent('item-115', 'commented', {
-      text: `Orca-Dev (msg_handoff_1) e Validador (msg_sub); msg_handoff_1 repetido.`
+      text: `Orca-Dev (msg_handoff_1) e Validador (msg_sub); msg_handoff_1 repetido; referência solta a worker de outro item ctx_outro.`
     })
     fx.insertItemEvent('item-115', 'status', {
       note: 'Aguardando Orca-Dev (msg_handoff_1) concluir.'
