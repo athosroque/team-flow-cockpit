@@ -17,6 +17,11 @@ import type {
 } from '../types'
 import { hasTokenUsage } from './usage-format'
 import { detectCacheMissRound } from './usage-rounds'
+import {
+  readAntigravityTranscript,
+  resolveAntigravitySessionsDir,
+  type AntigravityTranscriptRound
+} from './antigravity-telemetry'
 
 const MIN_VALID_MS = Date.UTC(2020, 0, 1)
 /** Teto de rodadas enviadas por escopo no snapshot (o resumo cobre todas as rodadas). */
@@ -54,6 +59,8 @@ export interface LocalUsageReadOptions {
   paths?: Partial<LocalUsageDbPaths>
   orcaDataDir?: string
   opencodeDbPath?: string
+  /** Override do diretório raiz de `agy-sessions` (Antigravity); default resolvido por SO. */
+  antigravitySessionsDir?: string
   /** Restringe as séries de rodadas de chat a estes chatIds (vazio = nenhuma; ausente = todas). */
   chatIds?: readonly string[]
 }
@@ -373,11 +380,24 @@ function readWorkerStates(db: SqliteDatabase | null): Map<string, string> {
 interface HandleChainEntry {
   nativeId: string
   fence?: number
+  agent?: string
 }
 
 interface ContextBoundary {
   afterFence: number
   clearedAtMs?: number
+}
+
+function isAntigravityProvider(value: string | undefined): boolean {
+  const clean = (value ?? '').trim().toLowerCase()
+  if (!clean) return false
+  return (
+    clean === 'antigravity' ||
+    clean.startsWith('antigravity/') ||
+    clean === 'gemini' ||
+    clean.startsWith('gemini/') ||
+    clean.startsWith('gemini-')
+  )
 }
 
 function extractHandleEntries(record: Record<string, unknown>): HandleChainEntry[] {
@@ -391,7 +411,12 @@ function extractHandleEntries(record: Record<string, unknown>): HandleChainEntry
     const nativeId = nonEmptyString(handle.nativeId)
     if (!nativeId) continue
     const fence = finiteNumber(entry.mintedAtFence)
-    entries.push({ nativeId, ...(fence !== undefined ? { fence } : {}) })
+    const agent = nonEmptyString(handle.agent)
+    entries.push({
+      nativeId,
+      ...(fence !== undefined ? { fence } : {}),
+      ...(agent ? { agent } : {})
+    })
   }
   return entries
 }
@@ -423,18 +448,21 @@ interface CardSessionChain {
   preBoundaryNativeIds: ReadonlySet<string>
   clearedAtMs?: number
   hasBoundary: boolean
+  provider?: string
 }
 
 interface DomainRecordsRead {
   nativeMap: Map<string, string[]>
   cardChainMap: Map<string, CardSessionChain>
   sessionModels: Record<string, SessionModelInfo>
+  antigravityNativeIds: ReadonlySet<string>
 }
 
 function readDomainRecords(db: SqliteDatabase | null): DomainRecordsRead {
   const nativeMap = new Map<string, string[]>()
   const cardChainMap = new Map<string, CardSessionChain>()
   const sessionModels: Record<string, SessionModelInfo> = {}
+  const antigravityNativeIds = new Set<string>()
   const rows = queryRows<DomainDbRow>(
     db,
     'SELECT session_id, record_json FROM agent_session_records'
@@ -454,6 +482,14 @@ function readDomainRecords(db: SqliteDatabase | null): DomainRecordsRead {
     const entries = extractHandleEntries(parsed)
     const natives = uniqueNativeIds(entries)
     if (natives.length > 0) nativeMap.set(sessionId, natives)
+    const provider = nonEmptyString(parsed.provider)
+    if (isAntigravityProvider(provider)) {
+      for (const nativeId of natives) antigravityNativeIds.add(nativeId)
+    } else {
+      for (const entry of entries) {
+        if (isAntigravityProvider(entry.agent)) antigravityNativeIds.add(entry.nativeId)
+      }
+    }
     const boundary = parseContextBoundary(parsed.providerContextBoundary)
     if (boundary) {
       const activeNativeIds = uniqueNativeIds(
@@ -468,16 +504,17 @@ function readDomainRecords(db: SqliteDatabase | null): DomainRecordsRead {
         activeNativeIds,
         preBoundaryNativeIds,
         ...(boundary.clearedAtMs !== undefined ? { clearedAtMs: boundary.clearedAtMs } : {}),
-        hasBoundary: true
+        hasBoundary: true,
+        ...(provider ? { provider } : {})
       })
     } else if (natives.length > 0) {
       cardChainMap.set(sessionId, {
         activeNativeIds: natives,
         preBoundaryNativeIds: new Set<string>(),
-        hasBoundary: false
+        hasBoundary: false,
+        ...(provider ? { provider } : {})
       })
     }
-    const provider = nonEmptyString(parsed.provider)
     const options = isRecord(parsed.options) ? parsed.options : undefined
     const model = nonEmptyString(options?.model)
     const effort = nonEmptyString(options?.effort)
@@ -496,7 +533,7 @@ function readDomainRecords(db: SqliteDatabase | null): DomainRecordsRead {
       }
     }
   }
-  return { nativeMap, cardChainMap, sessionModels }
+  return { nativeMap, cardChainMap, sessionModels, antigravityNativeIds }
 }
 
 interface OpencodeSessionModelRow {
@@ -897,8 +934,115 @@ export async function readLocalUsage(
 
     const contexts = readContexts(orchestrationDb)
     const workerStates = readWorkerStates(orchestrationDb)
-    const { nativeMap, cardChainMap, sessionModels } = readDomainRecords(domainDb)
+    const { nativeMap, cardChainMap, sessionModels, antigravityNativeIds } =
+      readDomainRecords(domainDb)
     snapshot.sessionModels = sessionModels
+    const antigravitySessionsDir = resolveAntigravitySessionsDir({
+      homedir: options.homedir,
+      platform: options.platform,
+      env: options.env,
+      orcaDataDir: options.orcaDataDir,
+      sessionsDir: options.antigravitySessionsDir
+    })
+    const antigravityTranscriptFor = (nativeId: string) => {
+      try {
+        return readAntigravityTranscript(nativeId, {
+          sessionsDir: antigravitySessionsDir,
+          now
+        })
+      } catch {
+        return null
+      }
+    }
+    const toParsedAntigravityRounds = (
+      nativeId: string,
+      rounds: readonly AntigravityTranscriptRound[],
+      fromMs: number,
+      endMs: number,
+      inclusiveEnd = false
+    ): ParsedTokenRound[] => {
+      const parsed: ParsedTokenRound[] = []
+      for (let index = 0; index < rounds.length; index += 1) {
+        const round = rounds[index]
+        if (round.atMs < fromMs) continue
+        if (inclusiveEnd ? round.atMs > endMs : round.atMs >= endMs) continue
+        parsed.push({
+          id: `ag:${nativeId}:${round.atMs}:${index}`,
+          round: {
+            atMs: round.atMs,
+            input: round.input,
+            cacheRead: round.cacheRead,
+            cacheWrite: 0,
+            context: round.input + round.cacheRead,
+            output: round.output
+          },
+          reasoning: 0,
+          cost: 0
+        })
+      }
+      return parsed
+    }
+    const parseRoundsInRange = (
+      nativeIds: readonly string[],
+      fromMs: number,
+      endExclusiveMs: number
+    ): ParsedTokenRound[] => {
+      if (nativeIds.length === 0) return []
+      const ocNatives: string[] = []
+      const agNatives: string[] = []
+      for (const nativeId of nativeIds) {
+        if (antigravityNativeIds.has(nativeId)) agNatives.push(nativeId)
+        else ocNatives.push(nativeId)
+      }
+      const rounds = queryRoundsInRange(opencodeDb, ocNatives, fromMs, endExclusiveMs)
+      for (const nativeId of agNatives) {
+        const transcript = antigravityTranscriptFor(nativeId)
+        if (!transcript) continue
+        rounds.push(
+          ...toParsedAntigravityRounds(nativeId, transcript.rounds, fromMs, endExclusiveMs)
+        )
+      }
+      rounds.sort((a, b) => a.round.atMs - b.round.atMs || a.id.localeCompare(b.id))
+      return rounds
+    }
+    const windowTokensForNatives = (
+      nativeIds: readonly string[],
+      fromMs: number,
+      toMs: number
+    ): TokenUsageSummary | undefined => {
+      if (nativeIds.length === 0) return undefined
+      if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs < fromMs) return undefined
+      const ocNatives: string[] = []
+      const agNatives: string[] = []
+      for (const nativeId of nativeIds) {
+        if (antigravityNativeIds.has(nativeId)) agNatives.push(nativeId)
+        else ocNatives.push(nativeId)
+      }
+      const totals = emptyTokens()
+      let any = false
+      const ocTokens = queryWindowTokens(opencodeDb, ocNatives, fromMs, toMs)
+      if (ocTokens) {
+        addTokenTotals(totals, ocTokens)
+        any = true
+      }
+      if (agNatives.length > 0) {
+        const agRounds: ParsedTokenRound[] = []
+        for (const nativeId of agNatives) {
+          const transcript = antigravityTranscriptFor(nativeId)
+          if (!transcript) continue
+          agRounds.push(
+            ...toParsedAntigravityRounds(nativeId, transcript.rounds, fromMs, toMs, true)
+          )
+        }
+        const agTokens = tokensFromRounds(agRounds)
+        if (agTokens) {
+          addTokenTotals(totals, agTokens)
+          any = true
+        }
+      }
+      if (!any) return undefined
+      return finalizeTokens(totals)
+    }
 
     // 1) Tokens acumulados da sessão nativa por chat Orca (Home/chat aberto).
     const sessionStmt = opencodeDb
@@ -966,6 +1110,45 @@ export async function readLocalUsage(
           }
         }
       }
+      const cardProvider = snapshot.sessionModels?.[chatId]?.provider ?? card.provider
+      const cardIsAntigravity =
+        isAntigravityProvider(cardProvider) ||
+        activeNativeIds.some((nativeId) => antigravityNativeIds.has(nativeId)) ||
+        [...card.preBoundaryNativeIds].some((nativeId) => antigravityNativeIds.has(nativeId))
+      if (cardIsAntigravity) {
+        const fromMs = card.hasBoundary ? (card.clearedAtMs ?? 0) : 0
+        let available = false
+        const parsedAntigravityRounds: ParsedTokenRound[] = []
+        for (const nativeId of activeNativeIds) {
+          const transcript = antigravityTranscriptFor(nativeId)
+          if (!transcript) continue
+          available = true
+          parsedAntigravityRounds.push(
+            ...toParsedAntigravityRounds(nativeId, transcript.rounds, fromMs, now + 1)
+          )
+        }
+        if (!available) {
+          for (const nativeId of card.preBoundaryNativeIds) {
+            if (!antigravityTranscriptFor(nativeId)) continue
+            available = true
+            break
+          }
+        }
+        snapshot.chatTelemetryAvailable = {
+          ...(snapshot.chatTelemetryAvailable ?? {}),
+          [chatId]: available
+        }
+        if (!available) continue
+        parsedAntigravityRounds.sort(
+          (a, b) => a.round.atMs - b.round.atMs || a.id.localeCompare(b.id)
+        )
+        const derivedTokens = tokensFromRounds(parsedAntigravityRounds)
+        if (derivedTokens) snapshot.chatTokens[chatId] = derivedTokens
+        if (chatIdFilter && !chatIdFilter.has(chatId)) continue
+        const chatSeries = buildRoundSeries(parsedAntigravityRounds)
+        if (chatSeries) snapshot.chatRounds[chatId] = chatSeries
+        continue
+      }
       // Sem handle nativo pós-boundary (clear/reset sem nova mensagem): card limpo, sem uso pré-clear.
       if (activeNativeIds.length === 0) continue
       const fromMs = card.hasBoundary ? (card.clearedAtMs ?? 0) : 0
@@ -975,7 +1158,7 @@ export async function readLocalUsage(
       let parsedRounds: ParsedTokenRound[] | undefined
       if (reusesPreBoundaryNative) {
         // Mesma sessão nativa sobreviveu ao clear: totais acumulados misturariam o pré-clear.
-        parsedRounds = queryRoundsInRange(opencodeDb, activeNativeIds, fromMs, now + 1)
+        parsedRounds = parseRoundsInRange(activeNativeIds, fromMs, now + 1)
         const derived = tokensFromRounds(parsedRounds)
         if (!derived) continue
         snapshot.chatTokens[chatId] = derived
@@ -995,7 +1178,7 @@ export async function readLocalUsage(
       }
       if (chatIdFilter && !chatIdFilter.has(chatId)) continue
       const chatSeries = buildRoundSeries(
-        parsedRounds ?? queryRoundsInRange(opencodeDb, activeNativeIds, fromMs, now + 1)
+        parsedRounds ?? parseRoundsInRange(activeNativeIds, fromMs, now + 1)
       )
       if (chatSeries) snapshot.chatRounds[chatId] = chatSeries
     }
@@ -1065,8 +1248,7 @@ export async function readLocalUsage(
         // ou até agora; nunca o total da sessão e sem corte estrito em `completed_at`.
         const endExclusiveMs = nextStart !== undefined ? nextStart : now + 1
         if (endExclusiveMs > ctx.dispatchedAtMs) {
-          const parsedRounds = queryRoundsInRange(
-            opencodeDb,
+          const parsedRounds = parseRoundsInRange(
             assigneeNatives,
             ctx.dispatchedAtMs,
             endExclusiveMs
@@ -1165,12 +1347,7 @@ export async function readLocalUsage(
             for (const creator of creatorSessions) {
               const natives = lookupNatives(nativeMap, creator)
               if (natives.length === 0) continue
-              const tokens = queryWindowTokens(
-                opencodeDb,
-                natives,
-                item.createdAtMs,
-                windowEnd
-              )
+              const tokens = windowTokensForNatives(natives, item.createdAtMs, windowEnd)
               if (!tokens) continue
               anyPrincipal = true
               addTokenTotals(principalTokens, tokens)

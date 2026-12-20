@@ -47,6 +47,8 @@ test('model-context: resolve teto real por fonte motor/provedor/modelo com alias
   )
   assert.equal(contextLimitForModelSource(catalog, 'opencode-go/deepseek-v4.1-flash'), 1_000_000)
   assert.equal(contextLimitForModelSource(catalog, 'antigravity/gemini-4-neon'), 1_048_576)
+  assert.equal(contextLimitForModelSource(catalog, 'antigravity/gemini-4-neon-high'), 1_048_576)
+  assert.equal(contextLimitForModelSource(catalog, 'gemini/gemini-4-neon-high'), 1_048_576)
   assert.equal(contextLimitForModelSource(catalog, 'opencode/claude-haiku-4-5'), 200_000)
   assert.equal(contextLimitForModelSource(catalog, 'opencode/deepseek-v4.1-flash-free'), 200_000)
   assert.equal(

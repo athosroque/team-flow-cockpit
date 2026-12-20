@@ -721,6 +721,72 @@ function panelSnapshot(): TelemetrySnapshot {
 
 test('Lote C painel: gate-card acessível, keydown em data-open-item e fechamento do popover', async () => {
   const snapshot = panelSnapshot()
+  const agBase = snapshot.bots.find((entry) => entry.id === 'bot-antigravity')
+  if (agBase) {
+    snapshot.bots.push(
+      {
+        ...agBase,
+        id: 'bot-ag-metrics',
+        folder: 'bot-ag-metrics',
+        name: 'Team lead-Anti',
+        modelLabel: 'Antigravity · gemini-4-neon',
+        modelStatus: 'standard',
+        modelContextLimit: 1_048_576,
+        chatTelemetryAvailable: true,
+        chatTokens: {
+          input: 33_000,
+          output: 300,
+          cacheRead: 30_000,
+          cacheWrite: 0,
+          reasoning: 0
+        },
+        chatRounds: {
+          rounds: [
+            {
+              atMs: NOW - 60_000,
+              input: 30_000,
+              cacheRead: 0,
+              cacheWrite: 0,
+              context: 30_000,
+              output: 100
+            },
+            {
+              atMs: NOW - 30_000,
+              input: 3_000,
+              cacheRead: 30_000,
+              cacheWrite: 0,
+              context: 33_000,
+              output: 200
+            }
+          ],
+          total: 2,
+          medianContext: 31_500,
+          peakContext: 33_000,
+          peakRound: 2,
+          lastContext: 33_000,
+          missCount: 0
+        }
+      },
+      {
+        ...agBase,
+        id: 'bot-ag-clean',
+        folder: 'bot-ag-clean',
+        name: 'Team lead-Limpo',
+        chatTelemetryAvailable: true,
+        chatTokens: undefined,
+        chatRounds: undefined
+      },
+      {
+        ...agBase,
+        id: 'bot-ag-missing',
+        folder: 'bot-ag-missing',
+        name: 'Team lead-Sem',
+        chatTelemetryAvailable: false,
+        chatTokens: undefined,
+        chatRounds: undefined
+      }
+    )
+  }
   const dom = createPanelDom(snapshot)
   try {
     await import('./panel-frame.ts')
@@ -791,6 +857,31 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(dom.root.innerHTML.includes('há 30 min'))
     assert.ok(dom.root.innerHTML.includes('class="pill bot-recency bot-recency-live"'))
     assert.ok(dom.root.innerHTML.includes('BRT'))
+
+    // Antigravity com transcript local: mesmo visual/métricas do OpenCode (teto real e faixas de cor).
+    assert.ok(dom.root.innerHTML.includes('↑ 33,0k'))
+    assert.ok(dom.root.innerHTML.includes('↻ 30,0k'))
+    assert.ok(dom.root.innerHTML.includes('↓ 300'))
+    assert.ok(dom.root.innerHTML.includes('33,0k / 1,05M · 3,1%'))
+    assert.ok(dom.root.innerHTML.includes('Home · 2 rodadas'))
+    assert.ok(dom.root.innerHTML.includes('med 31,5k'))
+    assert.ok(dom.root.innerHTML.includes('pico 33,0k (3,1%)'))
+    const agMetricsCard = dom.root.innerHTML.slice(
+      dom.root.innerHTML.indexOf('data-bot-card="bot-ag-metrics"'),
+      dom.root.innerHTML.indexOf('data-bot-card="bot-ag-clean"')
+    )
+    assert.ok(agMetricsCard.includes('ctx-pill ctx-tone-green'))
+    assert.ok(agMetricsCard.includes('bot-hbar-fill ctx-fill-green'))
+    assert.ok(agMetricsCard.includes('bot-chart-area'))
+    const agCleanCard = dom.root.innerHTML.slice(
+      dom.root.innerHTML.indexOf('data-bot-card="bot-ag-clean"'),
+      dom.root.innerHTML.indexOf('data-bot-card="bot-ag-missing"')
+    )
+    assert.ok(agCleanCard.includes('Home limpo · 0 rodadas'))
+    const agMissingCard = dom.root.innerHTML.slice(
+      dom.root.innerHTML.indexOf('data-bot-card="bot-ag-missing"')
+    )
+    assert.ok(agMissingCard.includes('Antigravity · sem telemetria local'))
 
     // Item 113: topo fixo no Home + subcards com métricas isoladas e dropdown integrado (Opção A).
     assert.ok(dom.root.innerHTML.includes('Somente Home'))

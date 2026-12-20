@@ -165,6 +165,8 @@ export interface LocalUsageSnapshot {
   chatTokens: Record<string, TokenUsageSummary>
   /** chatId (lowercase) -> rodadas da(s) sessão(ões) nativa(s) atual(is) do chat. */
   chatRounds: Record<string, TokenRoundSeries>
+  /** chatId (lowercase) -> `true` quando a fonte local do provedor (transcript Antigravity) foi lida. */
+  chatTelemetryAvailable?: Record<string, boolean>
   /** dispatchId -> tempo/tokens recortados pela janela do despacho. */
   dispatches: Record<string, LocalDispatchUsageRecord>
   /** uid do item -> uso do item. */
@@ -380,6 +382,11 @@ export interface BotNode {
   chatRounds?: TokenRoundSeries
   /** Chat cuja sessão nativa originou `chatTokens`, para tooltip. */
   chatUsageId?: string
+  /**
+   * `true` quando o chat Home tem fonte local de telemetria legível (transcript Antigravity);
+   * `false` quando o transcript não existe/não pôde ser lido. Ausente em snapshots antigos.
+   */
+  chatTelemetryAvailable?: boolean
   /** Provedor vivo do chat Home (`opencode`, `antigravity`, `claude`, ...), quando conhecido. */
   liveProvider?: string
   /** Teto real de contexto (tokens) do modelo selecionado, quando conhecido. */

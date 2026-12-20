@@ -142,6 +142,18 @@ export function chatRoundsFor(
   return cloneRoundSeries(localUsage.chatRounds?.[key])
 }
 
+/** Disponibilidade da fonte local do chat (`true` legível, `false` ausente/ilegível, `undefined` sem dado). */
+export function chatTelemetryAvailableFor(
+  localUsage: LocalUsageSnapshot | undefined,
+  chatId: string | undefined | null
+): boolean | undefined {
+  if (!localUsage || !chatId) return undefined
+  const key = chatId.trim().toLowerCase()
+  if (!key) return undefined
+  const value = localUsage.chatTelemetryAvailable?.[key]
+  return typeof value === 'boolean' ? value : undefined
+}
+
 /** Enriquecimento dos itens finalizados (DoneHistory) com tempo/tokens locais; remoto fica intocado. */
 export function applyLocalUsageToDoneHistory(
   items: readonly DoneHistoryItem[],

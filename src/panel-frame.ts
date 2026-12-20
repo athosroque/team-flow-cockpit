@@ -498,16 +498,31 @@ function botProviderBadgeHtml(bot: BotNode): string {
   return `<span class="bot-provider-badge" title="${esc(title)}">${iconHtml}<span class="bot-provider-label">${esc(label)}</span></span>`
 }
 
+function isAntigravityProviderLabel(value: string): boolean {
+  const clean = value.trim().toLowerCase()
+  return (
+    clean === 'antigravity' ||
+    clean.startsWith('antigravity/') ||
+    clean === 'gemini' ||
+    clean.startsWith('gemini/') ||
+    clean.startsWith('gemini-')
+  )
+}
+
 function botSupportsLocalTelemetry(bot: BotNode): boolean {
   const { rawAgent } = botProviderDisplay(bot)
-  return rawAgent.trim().toLowerCase().startsWith('opencode')
+  return rawAgent.trim().toLowerCase().startsWith('opencode') || isAntigravityProviderLabel(rawAgent)
 }
 
 function botEmptyTelemetryTag(bot: BotNode): string {
+  const { rawAgent } = botProviderDisplay(bot)
   if (botSupportsLocalTelemetry(bot)) {
+    if (isAntigravityProviderLabel(rawAgent) && bot.chatTelemetryAvailable !== true) {
+      const providerLabel = engineLabel(rawAgent || bot.agent)
+      return `<span class="pill bot-state-tag state-muted" title="Transcript local do Antigravity (transcript.jsonl) ausente ou ilegível">${esc(`${providerLabel} · sem telemetria local`)}</span>`
+    }
     return '<span class="pill bot-state-tag state-muted" title="Chat Home limpo: nenhuma rodada registrada na sessão nativa atual">Home limpo · 0 rodadas</span>'
   }
-  const { rawAgent } = botProviderDisplay(bot)
   const providerLabel = engineLabel(rawAgent || bot.agent)
   return `<span class="pill bot-state-tag state-muted" title="Este provedor não expõe rodadas/tokens na telemetria local (bancos do OpenCode)">${esc(`${providerLabel} · sem telemetria local`)}</span>`
 }
