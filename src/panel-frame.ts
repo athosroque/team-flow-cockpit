@@ -37,6 +37,16 @@ import {
 } from './data/bot-view'
 import { buildDemoSnapshot } from './data/demo-fixture'
 import { agentIconFor } from './data/agent-icons'
+import { morphElement, patchContainerHtml } from './data/dom-patch'
+import {
+  buildWorkerOrdinalIndex,
+  friendlyDispatchLabel,
+  friendlyWorkerLabel,
+  resolveLinkedItemForWorker,
+  reviewStatusForItem,
+  technicalIdCopyTitle,
+  type WorkerOrdinalIndex
+} from './data/subcard-view'
 import {
   buildSanitizedDiagnosticsJson,
   renderDiagnosticsPopoverHtml
@@ -149,7 +159,6 @@ import {
   stageLongLabel,
   taskStatusLabel,
   taskStatusPillLabel,
-  titlesEquivalentForUi,
   translatePrChecks,
   visibleItems as filterVisibleItems,
   workerAttentionKind,
@@ -258,6 +267,18 @@ let lastStructuralSignature = ''
 const expandedThreads = new Set<string>()
 const RELATIVE_TICK_MS = 15_000
 let relativeTicker: ReturnType<typeof setInterval> | null = null
+let ordinalIndexSnapshot: TelemetrySnapshot | null = null
+let ordinalIndexCache: WorkerOrdinalIndex = buildWorkerOrdinalIndex(null)
+const boundHoverGrids = new WeakSet<HTMLElement>()
+
+/** Numeracao Worker #N estavel por snapshot (item/bot, ordem cronologica; ctx_ intacto). */
+function currentWorkerOrdinalIndex(): WorkerOrdinalIndex {
+  if (ordinalIndexSnapshot !== snapshot) {
+    ordinalIndexSnapshot = snapshot
+    ordinalIndexCache = buildWorkerOrdinalIndex(snapshot)
+  }
+  return ordinalIndexCache
+}
 
 /** `generatedAtMs` fica só no carimbo "atualizado em"; tempos relativos usam o relógio local. */
 function relativeNow(snap: TelemetrySnapshot | null = snapshot): number {
@@ -598,7 +619,7 @@ function botHbarHtml(
   const percent = contextPercentValue(lastContext, effectiveCap)
   const width = Math.min(100, Math.max(0, percent))
   const aria = `Última rodada: ${formatRoundToken(lastContext)} de ${formatCapLabel(effectiveCap)} (${formatContextPercent(lastContext, effectiveCap)})`
-  return `<div class="bot-hbar-wrap${inactive ? ' bot-metrics-dim' : ''}" title="${esc(aria)}">
+  return `<div class="bot-hbar-wrap${inactive ? ' bot-metrics-dim' : ''}" data-dom-key="bot-hbar" title="${esc(aria)}">
       <span class="bot-hbar-label">última rodada</span>
       <div class="bot-hbar-track" role="img" aria-label="${esc(aria)}">
         <div class="bot-hbar-fill ctx-fill-${health}" style="width:${width.toFixed(1)}%"></div>
@@ -659,7 +680,7 @@ function botChartHtml(
   const footerLeftTitle = `Escopo ${scopeLabel} · ${series.total} rodadas · mediana ${formatRoundToken(series.medianContext)} · pico ${formatRoundToken(series.peakContext)} (${formatContextPercent(series.peakContext, effectiveCap)} do teto ${formatCapLabel(effectiveCap)})`
   const footerRightTitle = `Exibindo as últimas ${shown} rodadas de ${series.total} da sessão ${scopeLabel}`
   const chartTitle = `Últimas ${visible.length} rodadas até ${formatCapLabel(scale)} · sessão ${scopeLabel}`
-  return `<div class="bot-chart-block${inactive ? ' bot-metrics-dim' : ''}">
+  return `<div class="bot-chart-block${inactive ? ' bot-metrics-dim' : ''}" data-dom-key="bot-chart">
       <div class="bot-chart-area" role="img" aria-label="${esc(chartTitle)}">
         ${bars}
       </div>
@@ -1065,7 +1086,7 @@ function botFilterBanner(snap: TelemetrySnapshot): string {
   const bot = snap.bots.find((candidate) => candidate.id === selectedBotId)
   if (!bot) return ''
   return `
-    <div class="bot-filter-banner" role="status">
+    <div class="bot-filter-banner" data-dom-key="bot-filter-banner" role="status">
       <span class="dot" style="background:${esc(bot.accentHex)}" title="Cor de destaque do bot"></span>
       <span>Filtrando por <strong>${esc(bot.name)}</strong></span>
       <button class="mini-btn" data-clear-bot="1">Limpar filtro</button>
@@ -1086,7 +1107,7 @@ function diagFooterHtml(snap: TelemetrySnapshot, noticeLines: string[]): string 
   const hasNotices = noticeLines.length > 0
   const label = hasNotices ? noticeText : str.diagBarLabel
   const title = hasNotices ? noticeText : str.diagBarTitle
-  return `<div class="diag-area">
+  return `<div class="diag-area" data-dom-key="diag-area">
       <div class="empty-hint diag" data-toggle-diag="1" role="button" tabindex="0" aria-expanded="${diagPopoverOpen ? 'true' : 'false'}" title="${esc(title)}">${esc(label)}</div>
       ${diagPopoverOpen ? renderDiagnosticsPopoverHtml(snap, activeLocale) : ''}
     </div>`
@@ -1106,7 +1127,7 @@ function humanGate(snap: TelemetrySnapshot): string {
       const avatar = bot?.avatar ?? { kind: 'fallback', src: null }
       const openKey = itemOpenKey(item, snap)
       return `
-        <div class="gate-card" data-open-item="${esc(openKey)}" role="button" tabindex="0">
+        <div class="gate-card" data-dom-key="gate:${esc(openKey)}" data-open-item="${esc(openKey)}" role="button" tabindex="0">
           <div class="gate-top">
             <div class="gate-bot">
               ${avatarHtml(avatar, accent, item.ownerBotName, 'sm')}
@@ -1121,7 +1142,7 @@ function humanGate(snap: TelemetrySnapshot): string {
     })
     .join('')
   return `
-    <div class="human-gate">
+    <div class="human-gate" data-dom-key="human-gate">
       <div class="section-head">
         <div class="section-title" style="color:var(--tf-needs)">● Pendências que dependem de ${esc(ownerDisplayName(snap))}</div>
         <span class="pill st-needs">Ação humana</span>
@@ -1144,7 +1165,7 @@ function pipelineRow(item: TaskFlowItem, snap: TelemetrySnapshot): string {
   const ageTitle = `${createdMs ? `Criado em ${formatBrasiliaDateTime(createdMs)}` : 'Data de criação desconhecida'} · Estágio: ${stageLabel} · ${item.progressPct}%`
   const openKey = itemOpenKey(item, snap)
   return `
-    <div class="pipe-row${stateClass}" data-open-item="${esc(openKey)}" role="button" tabindex="0" title="${esc(formatUtcTimesToBrasilia(item.fullNextStepLabel ?? item.nextStepLabel, item.updatedAtMs))}">
+    <div class="pipe-row${stateClass}" data-open-item="${esc(openKey)}" role="button" tabindex="0" data-dom-key="pipe:${esc(openKey)}" title="${esc(formatUtcTimesToBrasilia(item.fullNextStepLabel ?? item.nextStepLabel, item.updatedAtMs))}">
       <span class="pipe-stage">${statusStageBadge(item, snap.stageLabels)}</span>
       <span class="pipe-item">
         <span class="pipe-num">#${item.number}</span>
@@ -1190,7 +1211,7 @@ function doneHistoryRowHtml(
     : ''
   const ownerAvatar = bot ? avatarHtml(bot.avatar, bot.accentHex, bot.name, 'xs') : ''
   const rowTitle = `#${item.number} · ${item.title}`
-  return `<button type="button" class="done-row" data-open-done-item="${esc(item.key)}" title="${esc(rowTitle)}">
+  return `<button type="button" class="done-row" data-dom-key="done:${esc(item.key)}" data-open-done-item="${esc(item.key)}" title="${esc(rowTitle)}">
         <span class="done-row-main">
           <span class="done-row-num">#${item.number}</span>
           <span class="done-row-title">${esc(item.title)}</span>
@@ -1268,7 +1289,7 @@ function pipeline(snap: TelemetrySnapshot): string {
           <button type="button" class="fbtn items-tab${!activeTab ? ' active' : ''}" data-items-tab="completed" aria-pressed="${!activeTab ? 'true' : 'false'}">${esc(str.tabCompleted)}</button>
         </div>`
   return `
-    <div class="panel-box table-pipe-box">
+    <div class="panel-box table-pipe-box" data-dom-key="pipeline">
       <div class="section-head items-head">
         <div class="items-head-main">
           <div class="section-title">${activeTab ? 'Itens ativos na esteira' : esc(str.tabCompleted)}</div>
@@ -1455,7 +1476,7 @@ function childrenHtml(worker: WorkerExecution): string {
       </div>`
     )
     .join('')
-  return `<div class="thread-children">${nodes}</div>`
+  return `<div class="thread-children" data-dom-key="thread-children:${esc(worker.dispatchId)}">${nodes}</div>`
 }
 
 /** Uma execução renderizada como thread: linha vertical + cabeçalho compacto + corpo recolhível. */
@@ -1712,14 +1733,15 @@ function workerTokensBreakdownPill(tokens: TokenUsageSummary, kindLabel: string)
 }
 
 /** Bloco completo de telemetria integrado ao subcard aberto (mesmo componente visual do topo). */
-function workerTelemetryHtml(worker: WorkerExecution): string {
+function workerTelemetryHtml(worker: WorkerExecution, friendlyLabel?: string): string {
   const series = workerIsolatedSeries(worker)
   const tokens = workerIsolatedTokens(worker)
   const hasTokens = Boolean(tokens && hasTokenUsage(tokens))
   const kindLabel = isHomeSession(worker) ? 'Chat' : 'Worker'
+  const chartLabel = friendlyLabel || kindLabel
   if (!series) {
     if (!hasTokens || !tokens) return ''
-    return `<div class="worker-telemetry"><div class="worker-telemetry-row">${workerTokensBreakdownPill(tokens, kindLabel)}</div></div>`
+    return `<div class="worker-telemetry" data-dom-key="thread-telemetry:${esc(worker.dispatchId)}"><div class="worker-telemetry-row">${workerTokensBreakdownPill(tokens, kindLabel)}</div></div>`
   }
   const cap = workerContextCap(worker)
   const lastContext = series.lastContext
@@ -1738,10 +1760,10 @@ function workerTelemetryHtml(worker: WorkerExecution): string {
     misses > 0
       ? `<span class="pill miss-alert" title="${esc(`Queda de prompt cache em ${misses} rodada${misses === 1 ? '' : 's'} desta execução (> 1) ao longo da série: contexto reenviado como entrada nova`)}">⚠ ${misses}× cache miss</span>`
       : ''
-  return `<div class="worker-telemetry">
+  return `<div class="worker-telemetry" data-dom-key="thread-telemetry:${esc(worker.dispatchId)}">
       <div class="worker-telemetry-row">${ctxPill}${tokensPill}${missPill}</div>
       ${botHbarHtml(lastContext, cap, health, false)}
-      ${botChartHtml({ name: kindLabel, chatScopeLabel: kindLabel }, series, cap, false)}
+      ${botChartHtml({ name: chartLabel, chatScopeLabel: chartLabel }, series, cap, false)}
     </div>`
 }
 
@@ -1806,8 +1828,9 @@ function agentMailAvatarHtml(mail: ParsedAgentMail): string {
   return `<span class="pedido-mail-avatar-fallback" aria-hidden="true">${esc(initials(mail.senderName))}</span>`
 }
 
-function agentMailPedidoHtml(mail: ParsedAgentMail, fullPrompt: string): string {
+function agentMailPedidoHtml(mail: ParsedAgentMail, fullPrompt: string, domKey?: string): string {
   const str = panelStrings()
+  const keyAttr = domKey ? ` data-dom-key="${esc(domKey)}"` : ''
   const ownerItem = mail.senderKind === 'owner-item'
   const workerReturn = mail.mailType === 'worker_done'
   const blockLabel = workerReturn ? str.mailWorkerReturnLabel : str.mailRequestLabel
@@ -1825,8 +1848,11 @@ function agentMailPedidoHtml(mail: ParsedAgentMail, fullPrompt: string): string 
     : ''
   const senderName = agentMailSenderName(mail)
   const subject = mail.subject || senderName
-  return `<div class="thread-line pedido-mail-line"><span class="k" title="${esc(blockTitle)}">${esc(blockLabel)}</span><div class="pedido-mail"><div class="pedido-mail-sender"><span class="pedido-mail-avatar-slot">${agentMailAvatarHtml(mail)}</span><span class="pedido-mail-name" title="${esc(senderName)}">${esc(senderName)}</span>${typeChip}</div><span class="pedido-mail-subject" title="${esc(fullPrompt)}">${esc(subject)}</span></div></div>`
+  return `<div class="thread-line pedido-mail-line"${keyAttr}><span class="k" title="${esc(blockTitle)}">${esc(blockLabel)}</span><div class="pedido-mail"><div class="pedido-mail-sender"><span class="pedido-mail-avatar-slot">${agentMailAvatarHtml(mail)}</span><span class="pedido-mail-name" title="${esc(senderName)}">${esc(senderName)}</span>${typeChip}</div><span class="pedido-mail-subject" title="${esc(fullPrompt)}">${esc(subject)}</span></div></div>`
 }
+
+const ITEM_BADGE_SVG =
+  '<svg class="thread-item-badge-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/></svg>'
 
 function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode): string {
   const activeLocale = activePanelLocale(snapshot)
@@ -1851,6 +1877,11 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
       : `${workerTitleFullRaw} · ${worker.dispatchId}`
   const expanded = isThreadExpanded(worker)
   const arrow = expanded ? '▾' : '▸'
+  const ordinals = currentWorkerOrdinalIndex()
+  const linkedItem = resolveLinkedItemForWorker(worker, snapshot)
+  const linkedItemKey = linkedItem ? itemOpenKey(linkedItem, snapshot) : ''
+  const friendlyLabel = friendlyWorkerLabel(worker, ordinals, { linkedItem: Boolean(linkedItem) })
+  const technicalCopyTitle = technicalIdCopyTitle(worker.dispatchId)
   const startedAt = worker.stateStartedAtMs ?? worker.startedAtMs
   const elapsed = elapsedCompact(startedAt, now)
   const stateTitle = `${threadStatusTitle(worker)}${elapsed ? ` · ${elapsed}` : ''}`
@@ -1865,11 +1896,8 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
     : ''
   const toolLine =
     isSession && hasTool
-      ? `<div class="thread-line"><span class="k">Ferramenta</span>${toolPillHtml(worker.toolName, worker.toolInput, worker.fullToolText)}</div>`
+      ? `<div class="thread-line" data-dom-key="thread-tool:${esc(worker.dispatchId)}"><span class="k">Ferramenta</span>${toolPillHtml(worker.toolName, worker.toolInput, worker.fullToolText)}</div>`
       : ''
-  const execMetaLine = !isSession
-    ? `<div class="thread-line thread-exec-meta"><span class="k">Execução</span><code class="thread-exec-id" title="${esc(worker.dispatchId)}">${esc(worker.dispatchId)}</code></div>`
-    : ''
   const stateTimeHtml = elapsed
     ? `<span data-relative-at="${startedAt}" data-relative-kind="elapsed"${stateStartTitle ? ` title="${esc(stateStartTitle)}"` : ''}>${esc(elapsed)}</span>`
     : ''
@@ -1880,18 +1908,18 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
       : `● ${esc(threadStatusLabel(worker))}`
   const messageFull = worker.fullLastMessage ?? worker.lastMessage ?? ''
   const messageLine = worker.lastMessage
-    ? `<div class="thread-line"><span class="k">Última mensagem</span><span title="${esc(messageFull)}">${esc(worker.lastMessage)}</span></div>`
+    ? `<div class="thread-line" data-dom-key="thread-message:${esc(worker.dispatchId)}"><span class="k">Última mensagem</span><span title="${esc(messageFull)}">${esc(worker.lastMessage)}</span></div>`
     : ''
   const attentionKind = workerAttentionKind(worker)
   const attentionSummary = workerAttentionSummary(worker)
   const alertTitle = attentionSummary || messageFull
   const attentionAlert =
     attentionKind === 'permission'
-      ? `<div class="thread-alert" title="${esc(alertTitle || 'Esperando permissão no Terminal')}">🔐 Esperando permissão no Terminal${worker.interrupted ? ' · interrompido' : ''}</div>`
+      ? `<div class="thread-alert" data-dom-key="thread-attention:${esc(worker.dispatchId)}" title="${esc(alertTitle || 'Esperando permissão no Terminal')}">🔐 Esperando permissão no Terminal${worker.interrupted ? ' · interrompido' : ''}</div>`
       : attentionKind === 'credit'
-        ? `<div class="thread-alert" title="${esc(alertTitle || 'Sem crédito')}">💳 Sem crédito${attentionSummary ? ` · ${esc(attentionSummary)}` : ''}</div>`
+        ? `<div class="thread-alert" data-dom-key="thread-attention:${esc(worker.dispatchId)}" title="${esc(alertTitle || 'Sem crédito')}">💳 Sem crédito${attentionSummary ? ` · ${esc(attentionSummary)}` : ''}</div>`
         : attentionKind === 'error'
-          ? `<div class="thread-alert" title="${esc(alertTitle || 'Erro')}">⚠ Erro${attentionSummary ? ` · ${esc(attentionSummary)}` : ''}</div>`
+          ? `<div class="thread-alert" data-dom-key="thread-attention:${esc(worker.dispatchId)}" title="${esc(alertTitle || 'Erro')}">⚠ Erro${attentionSummary ? ` · ${esc(attentionSummary)}` : ''}</div>`
           : ''
   const branchRedundant = isRedundantWorkspaceBranch(wsLabelDisplay, branch)
   const wsTitle = [
@@ -1903,41 +1931,34 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   const workspaceButton = worker.workspaceId
     ? `<button class="mini-btn thread-open-ws" data-open-workspace="${esc(worker.workspaceId)}" data-workspace-branch="${esc(worker.worktreeBranch ?? '')}" ${worker.worktreeIdentityKey ? `data-workspace-identity="${esc(worker.worktreeIdentityKey)}"` : ''} ${worker.hostId ? `data-workspace-host="${esc(worker.hostId)}"` : ''} title="Ir para o workspace desta execução (${esc(wsTitle)})">Abrir ↗</button>`
     : ''
-  const workspaceFoot =
-    worker.workspaceId || wsLabelDisplay
-      ? `<div class="thread-foot">
-          <span class="thread-ws" title="${esc(wsTitle || worker.workspaceId || wsLabelDisplay)}"><span class="k">Workspace:</span> <span class="thread-ws-name">${esc(wsLabelDisplay || '—')}</span>${branch && !branchRedundant ? ` <code title="${esc(rawBranch)}">${esc(branch)}</code>` : ''}</span>
-          ${workspaceButton}
-        </div>`
-      : ''
-  const showHost = workerHostDiffers(worker, parentBot)
-  const hasLinkedItem = worker.itemNumber != null && !isSession
-  const linkedItemTitle = (worker.itemTitle ?? '').trim()
-  const taskTitle = (worker.fullTitle ?? worker.title ?? '').trim()
-  const mergedTitleShort = (linkedItemTitle || worker.title || '').trim()
-  const mergedTitleFull = (linkedItemTitle || taskTitle).trim()
-  const taskIsDistinct = Boolean(
-    linkedItemTitle && taskTitle && !titlesEquivalentForUi(linkedItemTitle, taskTitle)
-  )
-  const linkedItemKey = hasLinkedItem ? workerItemOpenKey(worker, parentBot) : ''
-  const itemLine = hasLinkedItem
-    ? `<button type="button" class="thread-line thread-item-task thread-item-open" data-open-item="${esc(linkedItemKey)}" title="${esc(`#${worker.itemNumber}${mergedTitleFull ? ` · ${mergedTitleFull}` : ''}`)}"><span class="k">Item</span><span class="thread-item-ref"><strong>#${worker.itemNumber}</strong> ↗</span>${mergedTitleShort ? `<span class="thread-item-title" title="${esc(mergedTitleFull)}">${esc(mergedTitleShort)}</span>` : ''}</button>`
+  const workerIdentityHtml = isSession
+    ? `<span class="thread-worker-name" title="${esc(linkedItem ? 'Chat de handoff vinculado ao item' : 'Chat')}">💬 ${esc(friendlyLabel)}</span>`
+    : `<span class="thread-worker-name">⚙ ${esc(friendlyLabel)}</span><button type="button" class="thread-copy-id" data-copy-dispatch-id="${esc(worker.dispatchId)}" title="${esc(technicalCopyTitle)}" aria-label="${esc(technicalCopyTitle)}">⧉</button>`
+  const worktreeInline = wsLabelDisplay || branch
+    ? `<span class="thread-foot-sep" aria-hidden="true">·</span><span class="thread-ws" title="${esc(wsTitle || worker.workspaceId || wsLabelDisplay)}">🌿 <span class="thread-ws-name">${esc(wsLabelDisplay || branch || '—')}</span>${branch && !branchRedundant ? ` <code title="${esc(rawBranch)}">${esc(branch)}</code>` : ''}</span>`
     : ''
-  const taskLine =
-    worker.title && !isSession && (!hasLinkedItem || taskIsDistinct)
-      ? `<div class="thread-line"><span class="k">Tarefa</span><span title="${esc(taskTitle)}">${esc(worker.title)}</span></div>`
-      : ''
-  const hasItemLine = hasLinkedItem
-  const hasTaskLine = Boolean(worker.title && !isSession && (!hasLinkedItem || taskIsDistinct))
+  const workspaceFoot = `<div class="thread-foot" data-dom-key="thread-foot:${esc(worker.dispatchId)}">
+      <span class="thread-foot-left">${workerIdentityHtml}${worktreeInline}</span>
+      ${workspaceButton}
+    </div>`
+  const showHost = workerHostDiffers(worker, parentBot)
+  const reviewStatus = linkedItem ? reviewStatusForItem(linkedItem) : null
+  const itemBadgeHtml = linkedItem
+    ? `<button type="button" class="thread-item-badge" data-open-item="${esc(linkedItemKey)}" title="${esc(`Abrir item #${linkedItem.number}${linkedItem.title ? ` · ${linkedItem.title}` : ''}`)}">${ITEM_BADGE_SVG}<span>#${linkedItem.number}</span></button>`
+    : ''
+  const reviewStatusHtml = reviewStatus
+    ? `<span class="pill thread-review-status ${reviewStatus.tone}" title="${esc(reviewStatus.title)}">${esc(reviewStatus.label)}</span>`
+    : ''
+  const headBadgesHtml = linkedItem
+    ? `<div class="thread-head-badges" data-dom-key="thread-badges:${esc(worker.dispatchId)}">${itemBadgeHtml}${reviewStatusHtml}</div>`
+    : ''
   const promptFull = (worker.fullPrompt ?? worker.prompt ?? '').trim()
-  const showPedido = Boolean(
-    isSession && worker.state === 'working' && !hasItemLine && !hasTaskLine && promptFull
-  )
+  const showPedido = Boolean(isSession && worker.state === 'working' && promptFull)
   const pedidoMail = showPedido ? parseAgentMail(promptFull) : null
   const pedidoLine = showPedido
     ? pedidoMail
-      ? agentMailPedidoHtml(pedidoMail, promptFull)
-      : `<div class="thread-line"><span class="k">Pedido</span><span class="pedido-text" title="${esc(promptFull)}">${esc(worker.prompt ?? promptFull)}</span></div>`
+      ? agentMailPedidoHtml(pedidoMail, promptFull, `thread-pedido:${worker.dispatchId}`)
+      : `<div class="thread-line" data-dom-key="thread-pedido:${esc(worker.dispatchId)}"><span class="k">Pedido</span><span class="pedido-text" title="${esc(promptFull)}">${esc(worker.prompt ?? promptFull)}</span></div>`
     : ''
   const progressShort = (worker.progressHint ?? '').trim()
   const progressFull = (worker.fullProgressHint ?? worker.progressHint ?? '').trim()
@@ -1948,16 +1969,13 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
     progressShort !== taskShort &&
     (!taskFull || progressFull !== taskFull)
   const progressLine = showProgress
-    ? `<div class="thread-line"><span class="k">Progresso</span><span title="${esc(progressFull)}">${esc(worker.progressHint ?? '')}</span></div>`
+    ? `<div class="thread-line" data-dom-key="thread-progress:${esc(worker.dispatchId)}"><span class="k">Progresso</span><span title="${esc(progressFull)}">${esc(worker.progressHint ?? '')}</span></div>`
     : ''
-  const telemetryHtml = expanded ? workerTelemetryHtml(worker) : ''
+  const telemetryHtml = expanded ? workerTelemetryHtml(worker, friendlyLabel) : ''
   const body = expanded
-    ? `<div class="thread-body">
+    ? `<div class="thread-body" data-dom-key="thread-body:${esc(worker.dispatchId)}">
         ${telemetryHtml}
         ${attentionAlert}
-        ${itemLine}
-        ${taskLine}
-        ${execMetaLine}
         ${pedidoLine}
         ${toolLine}
         ${messageLine}
@@ -1974,11 +1992,12 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
     ? `<div class="thread-peek-slot">${renderTerminalPeekHtml(peekState, activeLocale)}</div>`
     : ''
   return `
-    <div class="thread ${threadStatusClass(worker)}${attentionKind !== 'ok' ? ' permission' : ''}${isSession ? ' session' : ''}">
+    <div class="thread ${threadStatusClass(worker)}${attentionKind !== 'ok' ? ' permission' : ''}${isSession ? ' session' : ''}" data-dom-key="thread:${esc(worker.dispatchId)}" data-thread-key="${esc(worker.dispatchId)}">
       <div class="thread-head">
         <button class="thread-toggle" data-toggle-thread="${esc(worker.dispatchId)}" title="${expanded ? 'Recolher' : 'Expandir'} thread">${arrow}</button>
         ${icon}
         <div class="thread-head-main">
+          ${headBadgesHtml}
           <span class="thread-title" title="${esc(`${worker.parentBotName} · ${titleFull}`)}">${title}</span>
           ${
             isSession
@@ -2128,7 +2147,7 @@ function botCard(
   const roleText = formatInlinePlain(bot.roleLabel || bot.fullRoleLabel || '')
   const roleTitle = formatInlinePlain(botSubtitleTitle(bot))
   return `
-    <div class="bot-card bot-state-${cardTone} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed} ${recency.stale ? 'bot-inactive' : ''}" data-bot-card="${esc(bot.id)}">
+    <div class="bot-card bot-state-${cardTone} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed} ${recency.stale ? 'bot-inactive' : ''}" data-dom-key="bot:${esc(bot.id)}" data-bot-card="${esc(bot.id)}">
       <div class="bot-head">
         <span class="bot-avatar-hit" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot">
           ${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'sm')}
@@ -2248,7 +2267,7 @@ function legend(snap: TelemetrySnapshot): string {
     const attr = entry.filter ? `data-filter="${entry.filter}"` : `data-quick="${entry.quick}"`
     return `<button type="button" class="leg-chip ${active ? 'active' : ''}" style="--chip:${entry.color}" ${attr} title="${esc(`${entry.title} · clique para filtrar`)}">${entry.icon ? engineIconTag(entry.icon) : ''}${esc(entry.label)}</button>`
   }
-  return `<div class="legend">
+  return `<div class="legend" data-dom-key="legend">
     <div class="leg-group">${states.map(stateItem).join('')}</div>
     <div class="leg-group leg-engines">${engines.map(chip).join('')}</div>
     <div class="leg-group leg-hosts">${hosts.map(chip).join('')}</div>
@@ -2305,10 +2324,13 @@ function bindBotsGridHover(): void {
     render()
     return
   }
-  grid.addEventListener('mouseenter', handleBotsGridEnter)
-  grid.addEventListener('pointerenter', handleBotsGridEnter)
-  grid.addEventListener('mouseleave', handleBotsGridLeave)
-  grid.addEventListener('pointerleave', handleBotsGridLeave)
+  if (!boundHoverGrids.has(grid)) {
+    boundHoverGrids.add(grid)
+    grid.addEventListener('mouseenter', handleBotsGridEnter)
+    grid.addEventListener('pointerenter', handleBotsGridEnter)
+    grid.addEventListener('mouseleave', handleBotsGridLeave)
+    grid.addEventListener('pointerleave', handleBotsGridLeave)
+  }
 }
 
 function botsSection(snap: TelemetrySnapshot): string {
@@ -2343,7 +2365,7 @@ function botsSection(snap: TelemetrySnapshot): string {
 
   const selectionWarning =
     selectedBot && selectedHidden
-      ? `<div class="bots-selection-bar warn">
+      ? `<div class="bots-selection-bar warn" data-dom-key="bots-selection-warning">
           <span>⚠ O bot selecionado (<strong>${esc(selectedBot.name)}</strong>) está oculto pelo filtro “${esc(botFilterLabel(botStateFilter))}”.</span>
           <div class="bots-selection-actions">
             <button class="mini-btn" data-clear-bot="1">Limpar seleção</button>
@@ -2365,7 +2387,7 @@ function botsSection(snap: TelemetrySnapshot): string {
     .join('')
 
   return `
-    <div class="panel-box">
+    <div class="panel-box" data-dom-key="bots-section">
       <div class="section-head bots-head">
         <div class="bots-head-row">
           <div class="bots-title-row">
@@ -2380,7 +2402,7 @@ function botsSection(snap: TelemetrySnapshot): string {
         </div>
       </div>
       ${selectionWarning}
-      <div class="bots-grid bots-grid-mode-${botOrderMode}" data-bot-order-current="${botOrderMode}">${cards || emptyState}</div>
+      <div class="bots-grid bots-grid-mode-${botOrderMode}" data-dom-key="bots-grid" data-bot-order-current="${botOrderMode}">${cards || emptyState}</div>
     </div>`
 }
 
@@ -2473,11 +2495,17 @@ function patchTelemetryDom(snap: TelemetrySnapshot): void {
   const holder = document.createElement('div')
   holder.innerHTML = sysPopoverHtml(snap).trim()
   const next = holder.firstElementChild as HTMLElement | null
-  if (next) {
-    popover.replaceWith(next)
+  if (!next) return
+  if (popover.tagName === next.tagName) {
+    morphElement(popover, next)
     if (shouldRestoreMeasureFocus) {
-      next.querySelector<HTMLElement>('[data-measure-mem]')?.focus()
+      popover.querySelector<HTMLElement>('[data-measure-mem]')?.focus()
     }
+    return
+  }
+  popover.replaceWith(next)
+  if (shouldRestoreMeasureFocus) {
+    next.querySelector<HTMLElement>('[data-measure-mem]')?.focus()
   }
 }
 
@@ -2491,6 +2519,7 @@ function render(): void {
   if (viewKey === lastRenderedViewKey && root.firstElementChild) {
     patchTelemetryDom(snap)
     refreshRelativeTimes()
+    if (selectedItem !== null || selectedDoneItem !== null) renderDrawer()
     return
   }
   lastRenderedViewKey = viewKey
@@ -2508,12 +2537,15 @@ function render(): void {
       ${pipeline(snap)}
       ${botsSection(snap)}
       ${legend(snap)}`
-  root.innerHTML = `
+  patchContainerHtml(
+    root,
+    `
     <div class="cockpit">
       ${topBar(snap)}
       ${bodyHtml}
       ${diagFooterHtml(snap, noticeLines)}
     </div>`
+  )
   if (resolvePanelLocale(snap.language) === 'en') {
     translatePanelDomToEnglish(root)
   }
@@ -2559,7 +2591,7 @@ function inspectorIcon(name: InspectorIconName): string {
 }
 
 function propRow(name: InspectorIconName, label: string, value: string): string {
-  return `<div class="prop-row" role="row">${inspectorIcon(name)}<span class="prop-label" role="cell">${esc(label)}</span><span class="prop-value" role="cell">${value}</span></div>`
+  return `<div class="prop-row" data-dom-key="prop:${esc(name)}:${esc(label)}" role="row">${inspectorIcon(name)}<span class="prop-label" role="cell">${esc(label)}</span><span class="prop-value" role="cell">${value}</span></div>`
 }
 
 function descriptionOrigin(item: TaskFlowItem): { requester?: string; via?: string } {
@@ -2590,13 +2622,13 @@ function descriptionBlock(
   const long = description.length > 180
   const head = `<div class="desc-head"><span class="k">${esc(heading)}</span>${originBadge}</div>`
   if (!long) {
-    return `<div class="block desc-block">${head}<div class="desc-full desc-short">${renderDescriptionHtml(description)}</div></div>`
+    return `<div class="block desc-block" data-dom-key="drawer-description">${head}<div class="desc-full desc-short">${renderDescriptionHtml(description)}</div></div>`
   }
   const body = expanded
     ? `<div class="desc-full">${renderDescriptionHtml(description)}</div>`
     : `<p class="desc-preview" title="${esc(previewText)}">${esc(previewText)}</p>`
   const toggle = `<button type="button" class="desc-toggle" data-toggle-description="1" aria-expanded="${expanded ? 'true' : 'false'}" title="${esc(previewText)}">${expanded ? 'Recolher descrição ▴' : 'Ver descrição completa ▾'}</button>`
-  return `<div class="block desc-block">${head}${body}${toggle}</div>`
+  return `<div class="block desc-block" data-dom-key="drawer-description">${head}${body}${toggle}</div>`
 }
 
 function originBadgeHtml(item: TaskFlowItem): string {
@@ -2832,7 +2864,7 @@ function drawerPrincipalRowHtml(item: TaskFlowItem, ownerBot: BotNode | undefine
   const chatId = principal.chatId ?? ''
   const shortChat = chatId.length > 8 ? chatId.slice(0, 8) : chatId
   const ownerName = ownerBot?.name ?? item.ownerBotName
-  return `<div class="exec-row exec-principal">
+  return `<div class="exec-row exec-principal" data-dom-key="principal:${esc(item.number)}">
     <span class="exec-icon-slot" title="Bot principal que tocou o item"><span class="exec-bot-dot" aria-hidden="true"></span></span>
     <span class="exec-principal-name" title="Bot principal · ${esc(ownerName)}">Bot principal · ${esc(ownerName)}</span>
     <span class="exec-sub" title="${esc(chatId ? `Chat ${chatId}` : 'Chat sem sessão nativa')}">${chatId ? `chat ${esc(shortChat)}` : 'chat sem sessão'}</span>
@@ -2902,7 +2934,7 @@ function drawerDelegatedSessionRow(
     depth
   ].filter(Boolean)
   const subTitle = [subject, session.messageId, sessionId, depth].filter(Boolean).join(' · ')
-  return `<div class="exec-row exec-principal exec-delegated-session" data-delegated-session="${esc(sessionId)}" data-delegated-msg="${esc(session.messageId)}">
+  return `<div class="exec-row exec-principal exec-delegated-session" data-dom-key="delegated:${esc(sessionId)}" data-delegated-session="${esc(sessionId)}" data-delegated-msg="${esc(session.messageId)}">
     <span class="exec-icon-slot" title="${esc(depth || 'Chat de handoff delegado')}"><span class="exec-bot-dot" aria-hidden="true"></span></span>
     <span class="exec-principal-name" title="${esc(`${label}${subject ? ` · ${subject}` : ''}`)}">${esc(label)}</span>
     <span class="exec-sub" title="${esc(subTitle)}">${esc(subParts.join(' · ') || 'handoff')}</span>
@@ -2923,7 +2955,8 @@ function drawerExecutionRow(
   ownerBot: BotNode | undefined,
   now: number,
   failureNode: ItemTimelineNode | undefined,
-  dispatchUsage?: DispatchUsage
+  dispatchUsage?: DispatchUsage,
+  ordinals?: WorkerOrdinalIndex
 ): string {
   const activeWorker = findActiveWorkerForDispatch(dispatchId, ownerBot)
   const iconSource = node ?? activeWorker
@@ -2970,6 +3003,8 @@ function drawerExecutionRow(
   const hostId = node?.hostId ?? activeWorker?.hostId
   const workspaceLabel = node?.workspaceLabel ?? activeWorker?.workspaceLabel ?? ''
   const id = dispatchId || node?.dispatchId || ''
+  const friendlyLabel = friendlyDispatchLabel(id, ordinals)
+  const copyTitle = technicalIdCopyTitle(id)
   const executionActive = Boolean(activeWorker)
   const workspaceDetail = [workspaceLabel || workspaceId, worktreeBranch ? `branch: ${worktreeBranch}` : '']
     .filter(Boolean)
@@ -2991,9 +3026,9 @@ function drawerExecutionRow(
     failed && failureNode?.reasonRaw && failureNode.reasonRaw !== failureNode.subtitle
       ? `<details class="exec-raw"><summary title="${esc(failureNode.reasonRaw)}">Mensagem técnica</summary><code title="${esc(failureNode.reasonRaw)}">${esc(failureNode.reasonRaw)}</code></details>`
       : ''
-  return `<div class="exec-row${failed ? ' is-failed' : ''}">
+  return `<div class="exec-row${failed ? ' is-failed' : ''}" data-dom-key="exec:${esc(id || 'unknown')}" data-exec-dispatch="${esc(id)}">
     <span class="exec-icon-slot" title="${esc(engineLabel(node?.agent ?? activeWorker?.agent))}">${iconHtml}</span>
-    <code class="exec-id" title="${esc(node?.title || id)}">${esc(id)}</code>
+    <span class="exec-id exec-worker-id" title="${esc(node?.title || friendlyLabel)}" data-exec-dispatch="${esc(id)}"><span class="exec-worker-name">${esc(friendlyLabel)}</span>${id ? `<button type="button" class="exec-copy-id" data-copy-dispatch-id="${esc(id)}" title="${esc(copyTitle)}" aria-label="${esc(copyTitle)}">⧉</button>` : ''}</span>
     <span class="exec-sub"${subTitle ? ` title="${esc(subTitle)}"` : ''}>${subParts.join(' · ') || '<span class="muted">—</span>'}</span>
     <span class="pill exec-state ${state.tone}" title="${esc(state.title)}">${esc(state.label)}</span>
     ${openWorkspace}
@@ -3011,6 +3046,7 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
     .sort((a, b) => (b.timestampMs ?? 0) - (a.timestampMs ?? 0) || b.order - a.order)
   const failureNodes = nodes.filter((node) => node.kind === 'failure-branch')
   const now = relativeNow()
+  const ordinals = currentWorkerOrdinalIndex()
   const dispatchUsages = item.usage?.dispatches ?? {}
   const summaryHtml = drawerUsageSummaryHtml(item)
   const principalHtml = drawerPrincipalRowHtml(item, ownerBot)
@@ -3044,7 +3080,7 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
     }
     if (fallbackIds.length === 0) {
       if (!principalHtml && !sessionRows) return '<div class="exec-empty muted">Nenhuma execução registrada ainda</div>'
-      return `<div class="block exec-block">
+      return `<div class="block exec-block" data-dom-key="exec-block:${esc(item.number)}">
       <div class="exec-head"><span class="k">Execuções (${sessionCount})</span></div>
       ${summaryHtml}
       <div class="exec-list">${principalHtml}${sessionRows}</div>
@@ -3053,10 +3089,10 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
     const rows = fallbackIds
       .map((dispatchId) => {
         const failureNode = failureNodes.find((failure) => failure.dispatchId === dispatchId)
-        return drawerExecutionRow(undefined, dispatchId, ownerBot, now, failureNode, dispatchUsages[dispatchId])
+        return drawerExecutionRow(undefined, dispatchId, ownerBot, now, failureNode, dispatchUsages[dispatchId], ordinals)
       })
       .join('')
-    return `<div class="block exec-block">
+    return `<div class="block exec-block" data-dom-key="exec-block:${esc(item.number)}">
       <div class="exec-head"><span class="k">Execuções (${fallbackIds.length})</span></div>
       ${summaryHtml}
       <div class="exec-list">${rows}${principalHtml}${sessionRows}</div>
@@ -3076,7 +3112,8 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
         ownerBot,
         now,
         failureNode,
-        dispatchUsages[dispatchId]
+        dispatchUsages[dispatchId],
+        ordinals
       )
     })
     .join('')
@@ -3089,12 +3126,13 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
         ownerBot,
         now,
         failureNode,
-        dispatchUsage
+        dispatchUsage,
+        ordinals
       )
     })
     .join('')
   const executionCount = workerNodes.length + usageOnlyDispatches.length
-  return `<div class="block exec-block">
+  return `<div class="block exec-block" data-dom-key="exec-block:${esc(item.number)}">
     <div class="exec-head"><span class="k">Execuções (${executionCount})</span></div>
     ${summaryHtml}
     <div class="exec-list">${rows}${usageOnlyRows}${principalHtml}${sessionRows}</div>
@@ -3108,7 +3146,7 @@ function drawerFooter(item: TaskFlowItem): string {
   const copyButton = command
     ? `<button type="button" class="ghost-btn" data-copy-command="${esc(command)}" title="Copiar ${esc(command)}">⎘ Copiar worker-show</button>`
     : ''
-  return `<div class="drawer-footer"><span class="drawer-stamps">${esc(stamps)}</span>${copyButton}</div>`
+  return `<div class="drawer-footer" data-dom-key="drawer-footer"><span class="drawer-stamps">${esc(stamps)}</span>${copyButton}</div>`
 }
 
 function dispatchNodeFor(item: TaskFlowItem, dispatchId: string): ItemTimelineNode | undefined {
@@ -3191,15 +3229,17 @@ function renderDrawer(): void {
     item.chatId && !itemChatIsHome ? botOpenButton('Abrir Chat ↗', item.chatId) : ''
   const homeButton = bot || doneItem ? botOpenButton('Home ↗', sessionChat) : ''
   const topActions = `${workspaceTopButton}${chatButton}${homeButton}`
+  const dispatchOrdinals = currentWorkerOrdinalIndex()
   const dispatches = item.linkedDispatches.length
     ? `<span class="chip-list">${item.linkedDispatches
         .map((id) => {
           const node = dispatchNodeFor(item, id)
           const command = `orca orchestration worker-show --dispatch ${id}`
+          const label = friendlyDispatchLabel(id, dispatchOrdinals)
           if (node?.workspaceId) {
-            return `<span class="chip-group"><button class="chip-cmd" data-open-workspace="${esc(node.workspaceId)}" data-workspace-branch="${esc(node.worktreeBranch ?? '')}" ${node.worktreeIdentityKey ? `data-workspace-identity="${esc(node.worktreeIdentityKey)}"` : ''} ${node.hostId ? `data-workspace-host="${esc(node.hostId)}"` : ''} title="Abrir workspace do dispatch ${esc(id)}">${esc(id)}</button><button class="chip-copy" data-copy-text="${esc(command)}" title="Copiar: ${esc(command)}">⎘</button></span>`
+            return `<span class="chip-group" data-dom-key="dispatch-chip:${esc(id)}"><button class="chip-cmd" data-open-workspace="${esc(node.workspaceId)}" data-workspace-branch="${esc(node.worktreeBranch ?? '')}" ${node.worktreeIdentityKey ? `data-workspace-identity="${esc(node.worktreeIdentityKey)}"` : ''} ${node.hostId ? `data-workspace-host="${esc(node.hostId)}"` : ''} data-dispatch-id="${esc(id)}" title="Abrir workspace de ${esc(label)} (${esc(id)})">${esc(label)}</button><button class="chip-copy" data-copy-text="${esc(command)}" title="Copiar: ${esc(command)}">⎘</button></span>`
           }
-          return `<button class="chip-cmd" data-copy-text="${esc(command)}" title="Copiar: ${esc(command)}">${esc(id)}</button>`
+          return `<button class="chip-cmd" data-copy-text="${esc(command)}" data-dispatch-id="${esc(id)}" title="Copiar: ${esc(command)}">${esc(label)}</button>`
         })
         .join('')}</span>`
     : '<span class="muted">—</span>'
@@ -3252,25 +3292,27 @@ function renderDrawer(): void {
   const repoBadge = item.repoName
     ? `<span class="pill drawer-badge repo" title="Repositório: ${esc(item.repoName)}">📦 ${esc(item.repoName)}</span>`
     : ''
-  const drawerBadges = `<div class="drawer-badges">${originBadge}${repoBadge}${hostPill(drawerHost.host, drawerHost.hostDetail, drawerHost.hostKind)}</div>`
+  const drawerBadges = `<div class="drawer-badges" data-dom-key="drawer-badges">${originBadge}${repoBadge}${hostPill(drawerHost.host, drawerHost.hostDetail, drawerHost.hostKind)}</div>`
   const waitRedundant = isRedundantNextStep(item.waitText, item.nextStepLabel)
   const fullQuestionText = item.question ? formatUtcTimesToBrasilia(item.question, item.updatedAtMs) : ''
   const fullWaitText = item.waitText ? formatUtcTimesToBrasilia(item.fullWaitText ?? item.waitText, item.updatedAtMs) : ''
   const nextStepText = formatUtcTimesToBrasilia(item.nextStepLabel, item.updatedAtMs)
   const fullNextStepText = formatUtcTimesToBrasilia(item.fullNextStepLabel ?? item.nextStepLabel, item.updatedAtMs)
   const doneMeansText = item.fullDoneMeans ?? item.doneMeans ?? ''
-  drawer.innerHTML = `
-    <div class="inspector-top">
+  patchContainerHtml(
+    drawer,
+    `
+    <div class="inspector-top" data-dom-key="drawer-inspector-top">
       <span class="inspector-label">ITEM #${item.number}</span>
       <div class="inspector-actions">
         ${topActions}
         <button class="close" data-close-drawer="1">Fechar ✕</button>
       </div>
     </div>
-    <div class="drawer-content">
+    <div class="drawer-content" data-dom-key="drawer-content">
       <h2 class="drawer-title" title="${esc(item.title)}">${esc(item.title)}</h2>
       ${drawerBadges}
-      <div class="prop-table" role="table" aria-label="Propriedades do item">
+      <div class="prop-table" data-dom-key="drawer-props" role="table" aria-label="Propriedades do item">
         ${propRow('status', 'Status', `${statusPill(item.status)} <span class="prop-pct">(${item.progressPct}%)</span>`)}
         ${propRow('stage', 'Estágio', `<span class="pill stage-pill" title="${esc(stageLongLabel(item.currentStage, snapshot.stageLabels))}">${esc(stageLongLabel(item.currentStage, snapshot.stageLabels))}</span>`)}
         ${propRow('clock', 'Tempo do item', itemTimeValueHtml(item))}
@@ -3285,23 +3327,23 @@ function renderDrawer(): void {
       </div>
       ${
         item.question
-          ? `<div class="block" title="${esc(fullQuestionText)}"><span class="k">Pergunta para você</span><span>${esc(fullQuestionText)}</span></div>`
+          ? `<div class="block" data-dom-key="drawer-question" title="${esc(fullQuestionText)}"><span class="k">Pergunta para você</span><span>${esc(fullQuestionText)}</span></div>`
           : ''
       }
       ${
         doneItem && doneCloseNote
-          ? `<div class="block done-close-note" title="${esc(doneCloseNote)}"><span class="k">${esc(str.closeNoteLabel)}</span><span>${esc(doneCloseNote)}</span></div>`
+          ? `<div class="block done-close-note" data-dom-key="drawer-close-note" title="${esc(doneCloseNote)}"><span class="k">${esc(str.closeNoteLabel)}</span><span>${esc(doneCloseNote)}</span></div>`
           : ''
       }
       ${
         !doneItem && item.waitText && !waitRedundant
-          ? `<div class="block" title="${esc(fullWaitText)}"><span class="k">Motivo da espera</span><span>${esc(formatUtcTimesToBrasilia(item.waitText, item.updatedAtMs))}</span></div>`
+          ? `<div class="block" data-dom-key="drawer-wait" title="${esc(fullWaitText)}"><span class="k">Motivo da espera</span><span>${esc(formatUtcTimesToBrasilia(item.waitText, item.updatedAtMs))}</span></div>`
           : ''
       }
-      <div class="block next-block" title="${esc(fullNextStepText)}"><span class="k">Próximo passo</span>${renderNextStepFlow(nextStepText)}</div>
+      <div class="block next-block" data-dom-key="drawer-next" title="${esc(fullNextStepText)}"><span class="k">Próximo passo</span>${renderNextStepFlow(nextStepText)}</div>
       ${
         doneMeansText
-          ? `<div class="block done-block" title="${esc(doneMeansText)}"><span class="k">Pronto quando</span>${renderDoneMeans(doneMeansText, item.status)}</div>`
+          ? `<div class="block done-block" data-dom-key="drawer-done" title="${esc(doneMeansText)}"><span class="k">Pronto quando</span>${renderDoneMeans(doneMeansText, item.status)}</div>`
           : ''
       }
       ${descriptionBlock(
@@ -3314,12 +3356,13 @@ function renderDrawer(): void {
       )}
       ${
         item.snoozedUntilMs
-          ? `<div class="block"><span class="k">Soneca até</span><span>${esc(formatBrasiliaDateTime(item.snoozedUntilMs))}</span></div>`
+          ? `<div class="block" data-dom-key="drawer-snooze"><span class="k">Soneca até</span><span>${esc(formatBrasiliaDateTime(item.snoozedUntilMs))}</span></div>`
           : ''
       }
       ${drawerExecutions(item, bot)}
       ${drawerFooter(item)}
     </div>`
+  )
   drawer.hidden = false
   backdrop.hidden = false
 }
@@ -3348,7 +3391,7 @@ function emptyOnboardingCard(snap: TelemetrySnapshot): string {
       : `<p class="onboarding-desc">${esc(str.emptyStep2DescReload)}</p><div class="onboarding-actions"><button type="button" class="mini-btn" data-refresh="1">↻ ${esc(str.emptyStep2Reload)}</button></div>`
 
   return `
-    <div class="panel-box onboarding-card" data-empty-onboarding="1" role="region" aria-label="${esc(str.emptyTitle)}">
+    <div class="panel-box onboarding-card" data-dom-key="onboarding" data-empty-onboarding="1" role="region" aria-label="${esc(str.emptyTitle)}">
       <div class="onboarding-head">
         <h2 class="onboarding-title">${esc(str.emptyTitle)}</h2>
         <p class="onboarding-sub">${esc(str.emptySubtitle)}</p>
@@ -3726,6 +3769,39 @@ async function copyCommand(command: string): Promise<void> {
 }
 
 /** Só abre links externos http(s); outros esquemas são bloqueados com aviso. */
+async function copyTechnicalIdText(value: string): Promise<boolean> {
+  if (!value) return false
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value)
+      return true
+    }
+  } catch {
+    // Sandbox do iframe pode rejeitar a Clipboard API; tenta o fallback abaixo.
+  }
+  return legacyCopy(value)
+}
+
+/** Copia o ID tecnico (`ctx_...`) real sem trocar chaves internas; feedback breve no proprio botao. */
+async function copyTechnicalId(control: HTMLElement, dispatchId: string): Promise<void> {
+  if (!dispatchId) return
+  const copied = await copyTechnicalIdText(dispatchId)
+  if (!copied) {
+    showToast('Não foi possível copiar o ID técnico.', dispatchId)
+    return
+  }
+  if (control.dataset.copyBusy === '1') return
+  control.dataset.copyBusy = '1'
+  const idleLabel = control.textContent ?? '⧉'
+  control.textContent = '✓'
+  control.classList.add('is-copied')
+  setTimeout(() => {
+    if (control.textContent === '✓') control.textContent = idleLabel
+    control.classList.remove('is-copied')
+    control.dataset.copyBusy = ''
+  }, 1100)
+}
+
 function openExternalUrl(url: string | null | undefined): void {
   const target = (url ?? '').trim()
   if (!/^https?:\/\//i.test(target)) {
@@ -3956,7 +4032,7 @@ document.addEventListener('click', (event) => {
 root.addEventListener('click', (event) => {
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze]'
+    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze]'
   )
   if (!target) return
   if (target.dataset.peekTerminal !== undefined) {
@@ -4073,6 +4149,10 @@ root.addEventListener('click', (event) => {
   }
   if (target.dataset.openWorkspace !== undefined && target.dataset.openWorkspace !== null && target.hasAttribute('data-open-workspace')) {
     void runOpenWorkspace(target)
+    return
+  }
+  if (target.dataset.copyDispatchId) {
+    void copyTechnicalId(target, target.dataset.copyDispatchId)
     return
   }
   if (target.dataset.copyCommand || target.dataset.copyText) {
@@ -4224,7 +4304,7 @@ async function manualRefresh(): Promise<void> {
 
 drawer.addEventListener('click', (event) => {
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-toggle-description]'
+    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-toggle-description]'
   )
   if (!target) return
   if (target.dataset.toggleDescription) {
@@ -4233,7 +4313,9 @@ drawer.addEventListener('click', (event) => {
   } else if (target.dataset.closeDrawer) closeDrawer()
   else if (target.dataset.openBot) void runOpenBot(target)
   else if (target.hasAttribute('data-open-workspace')) void runOpenWorkspace(target)
-  else if (target.dataset.copyCommand || target.dataset.copyText) {
+  else if (target.dataset.copyDispatchId) {
+    void copyTechnicalId(target, target.dataset.copyDispatchId)
+  } else if (target.dataset.copyCommand || target.dataset.copyText) {
     void copyCommand(target.dataset.copyText ?? target.dataset.copyCommand ?? '')
   } else if (target.dataset.openExternal) {
     openExternalUrl(target.dataset.openExternal)
