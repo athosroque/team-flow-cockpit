@@ -3071,7 +3071,7 @@ test('Card v2 Opção C: ferramenta do worker em linha própria abaixo do modelo
     )
   )
   assert.equal(threadBlock.includes('${workerModelHtml(worker)}${headToolHtml}'), false)
-  assert.ok(threadBlock.includes('? workerModelHtml(worker)'))
+  assert.ok(threadBlock.includes('? `<div class="thread-subline thread-subline-session">${workerModelHtml(worker)}</div>`'))
   assert.match(
     css,
     /\.thread-tool-line\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*margin-top:\s*2px;[^}]*overflow:\s*hidden;/s
@@ -3156,7 +3156,7 @@ test('Opção B: card do bot usa pílula de tokens com separadores, ctx por teto
   assert.ok(chartFn.includes('formatBotRoundTooltip'))
   assert.ok(chartFn.includes('cacheMiss'))
   assert.ok(chartFn.includes('firstTurn: roundNumber === 1'))
-  assert.ok(chartFn.includes('sessão #${series.total}'))
+  assert.ok(chartFn.includes('formatRoundCount(series.total)'))
   assert.ok(chartFn.includes('med ${esc(formatRoundToken(series.medianContext))}'))
   assert.ok(chartFn.includes('pico ${esc(formatRoundToken(series.peakContext))}'))
   assert.ok(chartFn.includes('últimas ${shown}'))

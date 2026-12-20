@@ -46,6 +46,7 @@ import type {
   BotFsRecord,
   BotSessionRef,
   BuildInput,
+  DispatchUsage,
   ExecutionKind,
   FlowEdge,
   FlowStage,
@@ -1494,7 +1495,22 @@ function buildLiveSessions(
       (workingAgent?.prompt?.trim() || chat?.lastAsked?.trim() || '').trim()
     )
     const attention = attentionFor(tree, workingAgent, undefined)
-    const sessionChatTokens = chatTokensFor(input.localUsage, chat?.id)
+    const localTelemetryAllowed = hostDisplay.hostKind !== 'ssh'
+    const sessionChatTokens = localTelemetryAllowed
+      ? chatTokensFor(input.localUsage, chat?.id)
+      : undefined
+    const sessionChatRounds = localTelemetryAllowed
+      ? chatRoundsFor(input.localUsage, chat?.id)
+      : undefined
+    const sessionModelLabel = modelLabelFor(modelSource ?? bot.agent)
+    const sessionContextLimit = findModelContextLimit(
+      input.modelContextLimits,
+      modelSource,
+      sessionModelLabel
+    )
+    const sessionUsage: DispatchUsage = {}
+    if (sessionChatTokens) sessionUsage.tokens = sessionChatTokens
+    if (sessionChatRounds) sessionUsage.rounds = sessionChatRounds
     const resolvedHostId =
       tree.hostId?.trim() ||
       (bot.hostKind === hostDisplay.hostKind ? bot.hostId?.trim() : undefined)
@@ -1512,7 +1528,7 @@ function buildLiveSessions(
       parentBotName: bot.name,
       agent,
       agentIconSrc: agentIconFor(modelSource ?? bot.agent),
-      modelLabel: modelLabelFor(modelSource ?? bot.agent),
+      modelLabel: sessionModelLabel,
       modelStatus: modelStatusFor(modelSource ?? undefined),
       ...(effortInfo.effort ? { effort: effortInfo.effort } : {}),
       ...(effortInfo.effort && effortInfo.effortSource
@@ -1537,7 +1553,11 @@ function buildLiveSessions(
       ...(attentionSignal.kind !== 'ok' ? { attentionKind: attentionSignal.kind } : {}),
       ...(attentionSignal.summary ? { failureSummary: attentionSignal.summary } : {}),
       ...(chat?.id ? { chatId: chat.id } : {}),
-      ...(sessionChatTokens ? { usage: { tokens: sessionChatTokens } } : {}),
+      ...(sessionChatTokens ? { tokens: sessionChatTokens } : {}),
+      ...(sessionChatRounds ? { rounds: sessionChatRounds } : {}),
+      ...(sessionContextLimit !== undefined ? { modelContextLimit: sessionContextLimit } : {}),
+      ...(sessionChatRounds ? { cacheMisses: sessionChatRounds.missCount ?? 0 } : {}),
+      ...(sessionUsage.tokens || sessionUsage.rounds ? { usage: sessionUsage } : {}),
       title: short(title, 200),
       fullTitle: clampText(title),
       ...(promptRaw ? { prompt: short(promptRaw, 200), fullPrompt: promptRaw } : {}),
@@ -1878,6 +1898,12 @@ function buildWorkerExecutions(
       lastMessage: worktreeAgent?.lastAssistantMessage
     })
 
+    const workerModelLabel = agentSource ? modelLabelFor(agentSource) : 'Worker'
+    const workerContextLimit = findModelContextLimit(
+      input.modelContextLimits,
+      agentSource,
+      workerModelLabel
+    )
     const execution: WorkerExecution = {
       dispatchId: raw.dispatchId,
       taskId: raw.taskId,
@@ -1885,7 +1911,7 @@ function buildWorkerExecutions(
       parentBotName: parent.name,
       agent,
       agentIconSrc: agentSource ? agentIconFor(agentSource) : '',
-      modelLabel: agentSource ? modelLabelFor(agentSource) : 'Worker',
+      modelLabel: workerModelLabel,
       modelStatus: modelStatusFor(agentSource ?? undefined),
       ...(liveEffort.effort ? { effort: liveEffort.effort } : {}),
       ...(liveEffort.effort && liveEffort.effortSource
@@ -1914,10 +1940,23 @@ function buildWorkerExecutions(
           ? { workspaceId: raw.workspace }
           : {}),
       ...(worktree?.branch?.trim() ? { worktreeBranch: worktree.branch.trim() } : {}),
-      ...(worktree?.identity?.key?.trim() ? { worktreeIdentityKey: worktree.identity.key.trim() } : {})
+      ...(worktree?.identity?.key?.trim() ? { worktreeIdentityKey: worktree.identity.key.trim() } : {}),
+      ...(workerContextLimit !== undefined ? { modelContextLimit: workerContextLimit } : {})
     }
-    const workerUsage = publicDispatchUsage(input.localUsage?.dispatches[raw.dispatchId])
-    if (workerUsage) execution.usage = workerUsage
+    // Telemetria isolada do worker: só a janela `[dispatched_at, próximo despacho)` dele.
+    // Host remoto (SSH) degrada limpo, sem herdar os bancos locais.
+    const workerUsage =
+      hostDisplay.hostKind === 'ssh'
+        ? undefined
+        : publicDispatchUsage(input.localUsage?.dispatches[raw.dispatchId])
+    if (workerUsage) {
+      execution.usage = workerUsage
+      if (workerUsage.tokens) execution.tokens = workerUsage.tokens
+      if (workerUsage.rounds) {
+        execution.rounds = workerUsage.rounds
+        execution.cacheMisses = workerUsage.rounds.missCount ?? 0
+      }
+    }
     const list = byParent.get(parent.id) ?? []
     list.push(execution)
     byParent.set(parent.id, list)
@@ -2745,7 +2784,10 @@ function applySnapshotCompactionLevel(
     for (const worker of bot.activeWorkers ?? []) {
       const workerRecord = worker as unknown as Record<string, unknown>
       delete workerRecord.parentBotAvatar
-      if (level.roundsMax) trimRoundSeriesForBudget(worker.usage?.rounds, level.roundsMax)
+      if (level.roundsMax) {
+        trimRoundSeriesForBudget(worker.rounds, level.roundsMax)
+        trimRoundSeriesForBudget(worker.usage?.rounds, level.roundsMax)
+      }
       for (const key of ['fullTitle', 'fullProgressHint', 'fullToolText', 'fullLastMessage', 'fullPrompt']) {
         compactRecordText(workerRecord, key, level.full)
       }
@@ -3140,22 +3182,9 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
       ...(sessionsByParent.get(bot.id) ?? [])
     ].sort((a, b) => b.startedAtMs - a.startedAtMs)
     bot.activeWorkers = workers
-    const session = workers.find((worker) => worker.kind === 'session')
-    if (session) {
-      bot.modelLabel = session.modelLabel
-      bot.modelStatus = session.modelStatus
-      const liveContextLimit = findModelContextLimit(
-        input.modelContextLimits,
-        null,
-        bot.modelLabel
-      )
-      if (liveContextLimit !== undefined) bot.modelContextLimit = liveContextLimit
-      if (session.effort) {
-        bot.effort = session.effort
-        if (session.effortSource) bot.effortSource = session.effortSource
-        else delete bot.effortSource
-      }
-    }
+    // Topo do card fixo no chat Home: modelo/esforço/teto vêm de `composeBotNode`
+    // (chat Home via `modelChatForBot`) e nunca são sobrescritos por uma sessão viva
+    // de handoff/chat secundário nem por worker algum.
     bot.activeChatsCount = Math.max(bot.activeChatsCount, sessionsByParent.get(bot.id)?.length ?? 0)
     bot.liveState = liveStateFor(
       bot.needsYouCount,
@@ -3169,8 +3198,8 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         meta?.hostKind === 'ssh' || record?.hostKind === 'ssh' || bot.hostKind === 'ssh'
       if (!remoteBot) {
         const chats = botChatsByBotId.get(bot.id) ?? []
-        const session = workers.find((worker) => worker.kind === 'session')
-        const chatId = session?.chatId || modelChatForBot(chats)?.id
+        // Somente o chat Home (ou fallback histórico do `modelChatForBot`) alimenta o topo.
+        const chatId = modelChatForBot(chats)?.id
         const telemetryChat = chats.find(
           (chat) => (chat.id ?? '').trim().toLowerCase() === (chatId ?? '').trim().toLowerCase()
         )

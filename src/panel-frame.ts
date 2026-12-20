@@ -462,7 +462,7 @@ function roundBarsHtml(
   return `<span class="rounds-bars ${kind}" role="img" aria-label="${esc(`${formatRoundCount(series.total)}: ${summary}`)}" title="${esc(title)}">${bars}</span>`
 }
 
-function botScopeLabel(bot: BotNode): string {
+function botScopeLabel(bot: Pick<BotNode, 'chatScopeLabel'>): string {
   return (bot.chatScopeLabel ?? '').trim() || 'Home'
 }
 
@@ -530,7 +530,9 @@ function botTokensPill(bot: BotNode, scopeLabel = botScopeLabel(bot)): string {
   const parts = botTokenUsageParts(tokens)
   const rounds = bot.chatRounds?.total
   const sessionPart =
-    typeof rounds === 'number' && rounds > 0 ? ` (#${rounds} rodadas)` : ''
+    typeof rounds === 'number' && rounds > 0
+      ? ` · ${rounds} ${rounds === 1 ? 'rodada' : 'rodadas'}`
+      : ''
   const title = `Tokens acumulados da sessão ${scopeLabel} atual${sessionPart}: ${formatTokenUsageBreakdown(tokens)}`
   return `<span class="bot-tokens" title="${esc(title)}"><span class="t-up">↑ ${esc(parts.up)}</span> <span class="sep">·</span> <span class="t-cache">↻ ${esc(parts.cache)}</span> <span class="sep">·</span> <span class="t-down">↓ ${esc(parts.down)}</span></span>`
 }
@@ -601,7 +603,7 @@ function botRoundCacheMiss(series: TokenRoundSeries, index: number): boolean {
 }
 
 function botChartHtml(
-  bot: BotNode,
+  bot: Pick<BotNode, 'name' | 'chatScopeLabel'>,
   series: TokenRoundSeries,
   effectiveCap: number,
   inactive: boolean
@@ -635,7 +637,7 @@ function botChartHtml(
     .join('')
   const scopeLabel = botScopeLabel(bot)
   const shown = Math.min(DEFAULT_ROUND_BARS, series.rounds.length)
-  const footerLeft = `<strong>${esc(scopeLabel)} · sessão #${series.total}</strong> · med ${esc(formatRoundToken(series.medianContext))} · pico ${esc(formatRoundToken(series.peakContext))} (${esc(formatContextPercent(series.peakContext, effectiveCap))})`
+  const footerLeft = `<strong>${esc(scopeLabel)} · ${esc(formatRoundCount(series.total))}</strong> · med ${esc(formatRoundToken(series.medianContext))} · pico ${esc(formatRoundToken(series.peakContext))} (${esc(formatContextPercent(series.peakContext, effectiveCap))})`
   const footerRight = `últimas ${shown} ${shown === 1 ? 'rodada' : 'rodadas'}`
   const footerLeftTitle = `Escopo ${scopeLabel} · ${series.total} rodadas · mediana ${formatRoundToken(series.medianContext)} · pico ${formatRoundToken(series.peakContext)} (${formatContextPercent(series.peakContext, effectiveCap)} do teto ${formatCapLabel(effectiveCap)})`
   const footerRightTitle = `Exibindo as últimas ${shown} rodadas de ${series.total} da sessão ${scopeLabel}`
@@ -1604,7 +1606,7 @@ function workerUsageTimePill(worker: WorkerExecution): string {
 }
 
 function workerUsageTokensPill(worker: WorkerExecution): string {
-  const tokens = worker.usage?.tokens
+  const tokens = workerIsolatedTokens(worker)
   if (!tokens || !hasTokenUsage(tokens)) return ''
   const partialWarn = worker.usage?.timingStatus === 'no-end'
   const partialLabel =
@@ -1616,7 +1618,114 @@ function workerUsageTokensPill(worker: WorkerExecution): string {
 
 function workerModelHtml(worker: WorkerExecution): string {
   const display = workerModelDisplay(worker)
-  return `<span class="thread-model-group"><span class="thread-model ${display.className}" title="${esc(display.title)}">${esc(display.text)}</span>${effortMiniPillHtml(worker.effort, worker.effortSource)}</span>${workerUsageTimePill(worker)}${workerUsageTokensPill(worker)}`
+  return `<span class="thread-model-group"><span class="thread-model ${display.className}" title="${esc(display.title)}">${esc(display.text)}</span>${effortMiniPillHtml(worker.effort, worker.effortSource)}</span>${workerUsageTimePill(worker)}${workerMetricsToggleHtml(worker)}${workerMissCompactHtml(worker)}${workerUsageTokensPill(worker)}`
+}
+
+/** Estado compartilhado do subcard (chevron e pílula `ctx … ▾` alternam o mesmo id). */
+function isThreadExpanded(worker: WorkerExecution): boolean {
+  return (
+    expandedThreads.has(worker.dispatchId) ||
+    Boolean(worker.permissionBlocked) ||
+    Boolean(worker.interrupted)
+  )
+}
+
+/** Série isolada da execução (nunca herda `bot.chatRounds` nem outra execução). */
+function workerIsolatedSeries(worker: WorkerExecution): TokenRoundSeries | undefined {
+  const series = worker.rounds ?? worker.usage?.rounds
+  if (!series || series.total <= 0 || series.rounds.length === 0) return undefined
+  return series
+}
+
+function workerIsolatedTokens(worker: WorkerExecution): TokenUsageSummary | undefined {
+  return worker.tokens ?? worker.usage?.tokens
+}
+
+function workerIsolatedMisses(
+  worker: WorkerExecution,
+  series: TokenRoundSeries | undefined
+): number {
+  if (typeof worker.cacheMisses === 'number' && Number.isFinite(worker.cacheMisses)) {
+    return worker.cacheMisses
+  }
+  return typeof series?.missCount === 'number' && Number.isFinite(series.missCount)
+    ? series.missCount
+    : 0
+}
+
+function workerContextCap(worker: WorkerExecution): number {
+  const cap = worker.modelContextLimit
+  return effectiveContextCap(
+    typeof cap === 'number' && Number.isFinite(cap) && cap > 0 ? cap : undefined
+  )
+}
+
+/** Pílula de saúde clicável do subcard: `ctx 275,0k · 28% · 64r ▾`. */
+function workerMetricsToggleHtml(worker: WorkerExecution): string {
+  const series = workerIsolatedSeries(worker)
+  if (!series) return ''
+  const cap = workerContextCap(worker)
+  const health = botContextHealth(series.lastContext, cap)
+  const expanded = isThreadExpanded(worker)
+  const label = `ctx ${formatRoundToken(series.lastContext)} · ${formatContextPercent(series.lastContext, cap)} · ${series.total}r`
+  const kindLabel = isHomeSession(worker) ? 'Chat' : 'Worker'
+  const title = [
+    `${kindLabel} · métricas isoladas desta execução (${formatSeriesSummary(series, cap)})`,
+    `saúde ${botContextHealthLabel(health)}`,
+    expanded ? 'Clique para recolher' : 'Clique para expandir o bloco completo'
+  ].join(' · ')
+  return `<button type="button" class="pill metrics-dd-btn ctx-pill ctx-tone-${health}" data-toggle-thread="${esc(worker.dispatchId)}" aria-expanded="${expanded ? 'true' : 'false'}" title="${esc(title)}">${esc(label)} <span class="metrics-dd-caret" aria-hidden="true">▾</span></button>`
+}
+
+/** Badge compacto de cache miss só no subcard fechado (aberto usa o bloco completo). */
+function workerMissCompactHtml(worker: WorkerExecution): string {
+  const series = workerIsolatedSeries(worker)
+  if (!series || isThreadExpanded(worker)) return ''
+  const misses = workerIsolatedMisses(worker, series)
+  if (misses <= 0) return ''
+  const title = `Queda de prompt cache em ${misses} rodada${misses === 1 ? '' : 's'} desta execução: contexto reenviado como entrada nova`
+  return `<span class="pill miss-alert worker-miss-badge" title="${esc(title)}">⚠ ${misses}×</span>`
+}
+
+function workerTokensBreakdownPill(tokens: TokenUsageSummary, kindLabel: string): string {
+  if (!hasTokenUsage(tokens)) return ''
+  const parts = botTokenUsageParts(tokens)
+  const title = `Tokens isolados ${kindLabel}: ${formatTokenUsageBreakdown(tokens)}`
+  return `<span class="bot-tokens" title="${esc(title)}"><span class="t-up">↑ ${esc(parts.up)}</span> <span class="sep">·</span> <span class="t-cache">↻ ${esc(parts.cache)}</span> <span class="sep">·</span> <span class="t-down">↓ ${esc(parts.down)}</span></span>`
+}
+
+/** Bloco completo de telemetria integrado ao subcard aberto (mesmo componente visual do topo). */
+function workerTelemetryHtml(worker: WorkerExecution): string {
+  const series = workerIsolatedSeries(worker)
+  const tokens = workerIsolatedTokens(worker)
+  const hasTokens = Boolean(tokens && hasTokenUsage(tokens))
+  const kindLabel = isHomeSession(worker) ? 'Chat' : 'Worker'
+  if (!series) {
+    if (!hasTokens || !tokens) return ''
+    return `<div class="worker-telemetry"><div class="worker-telemetry-row">${workerTokensBreakdownPill(tokens, kindLabel)}</div></div>`
+  }
+  const cap = workerContextCap(worker)
+  const lastContext = series.lastContext
+  const health = botContextHealth(lastContext, cap)
+  const misses = workerIsolatedMisses(worker, series)
+  const lastAt = series.rounds.length > 0 ? series.rounds[series.rounds.length - 1]?.atMs : undefined
+  const ctxTitle = [
+    `Contexto da última rodada (${kindLabel} isolado) vs teto efetivo ${formatCapLabel(cap)}: ${formatBotContextSummary(lastContext, cap)}`,
+    `mediana ${formatRoundToken(series.medianContext)} · pico ${formatRoundToken(series.peakContext)} (#${series.peakRound} · ${formatContextPercent(series.peakContext, cap)} do teto)`,
+    `saúde ${botContextHealthLabel(health)}`,
+    ...(lastAt ? [`última rodada ${formatBrasiliaDateTime(lastAt)}`] : [])
+  ].join(' · ')
+  const ctxPill = `<span class="pill ctx-pill ctx-tone-${health}" title="${esc(ctxTitle)}"><span class="ctx-k">ctx</span> <span class="ctx-value">${esc(formatBotContextSummary(lastContext, cap))}</span></span>`
+  const tokensPill = hasTokens && tokens ? workerTokensBreakdownPill(tokens, kindLabel) : ''
+  const missPill =
+    misses > 0
+      ? `<span class="pill miss-alert" title="${esc(`Queda de prompt cache em ${misses} rodada${misses === 1 ? '' : 's'} desta execução (> 1) ao longo da série: contexto reenviado como entrada nova`)}">⚠ ${misses}× cache miss</span>`
+      : ''
+  return `<div class="worker-telemetry">
+      <div class="worker-telemetry-row">${ctxPill}${tokensPill}${missPill}</div>
+      ${botHbarHtml(lastContext, cap, health, false)}
+      ${botChartHtml({ name: kindLabel, chatScopeLabel: kindLabel }, series, cap, false)}
+    </div>`
 }
 
 /** Só repete o badge de host na thread quando ele difere do host do bot. */
@@ -1723,8 +1832,7 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
     : workerTitleFullRaw === worker.dispatchId
       ? worker.dispatchId
       : `${workerTitleFullRaw} · ${worker.dispatchId}`
-  const expanded =
-    expandedThreads.has(worker.dispatchId) || Boolean(worker.permissionBlocked) || Boolean(worker.interrupted)
+  const expanded = isThreadExpanded(worker)
   const arrow = expanded ? '▾' : '▸'
   const startedAt = worker.stateStartedAtMs ?? worker.startedAtMs
   const elapsed = elapsedCompact(startedAt, now)
@@ -1825,8 +1933,10 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   const progressLine = showProgress
     ? `<div class="thread-line"><span class="k">Progresso</span><span title="${esc(progressFull)}">${esc(worker.progressHint ?? '')}</span></div>`
     : ''
+  const telemetryHtml = expanded ? workerTelemetryHtml(worker) : ''
   const body = expanded
     ? `<div class="thread-body">
+        ${telemetryHtml}
         ${attentionAlert}
         ${itemLine}
         ${taskLine}
@@ -1855,7 +1965,7 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
           <span class="thread-title" title="${esc(`${worker.parentBotName} · ${titleFull}`)}">${title}</span>
           ${
             isSession
-              ? workerModelHtml(worker)
+              ? `<div class="thread-subline thread-subline-session">${workerModelHtml(worker)}</div>`
               : `<div class="thread-subline">${workerModelHtml(worker)}</div>${headToolLineHtml}`
           }
         </div>
@@ -1990,6 +2100,7 @@ function botCard(
       ? `<span class="pill bot-items" title="${esc(`${openCount} ${openCount === 1 ? 'item aberto' : 'itens abertos'} de ${bot.name}`)}">${openCount} ${openCount === 1 ? 'item' : 'itens'}</span>`
       : ''
   const recencyPill = `<span class="pill bot-recency bot-recency-${recency.tone}" data-bot-recency-at="${lastAtMs ?? ''}" data-bot-recency-active="${workingNow ? '1' : '0'}" title="${esc(recencyTitle)}">${esc(recency.label)}</span>`
+  const scopeFixedPill = `<span class="pill bot-scope-fixed" title="Métricas do topo do card fixas no chat Home: não mudam com chats de handoff nem workers">Somente Home</span>`
   const providerBadge = botProviderBadgeHtml(bot)
   const effortPill = botEffortPill(bot)
   const telemetryPills = series
@@ -2011,6 +2122,7 @@ function botCard(
             <span class="bot-name" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot: ${esc(bot.name)}">${esc(bot.name)}</span>
             ${itemPill}
             ${recencyPill}
+            ${scopeFixedPill}
           </div>
           <div class="bot-role bot-desc" title="${esc(roleTitle)}">${esc(roleText)}</div>
         </div>

@@ -1255,6 +1255,45 @@ test('providerContextBoundary malformado é ignorado defensivamente (mantém com
   }
 })
 
+test('providerContextBoundary zera só o Home e preserva rodadas/tokens do chat de handoff', async () => {
+  const fx = createFixture()
+  try {
+    const clearedAt = t(10, 0)
+    const now = t(11, 0)
+    fx.insertDomainRecord('chat-home', [], {
+      provider: 'opencode',
+      options: { model: 'opencode-go/deepseek-v4.1-flash', effort: 'high' },
+      providerHandleChain: [handleEntry('ses_home_old', 10, 'created')],
+      providerContextBoundary: { operationId: 'clear-home', afterFence: 10, clearedAt }
+    })
+    fx.insertSessionTotals('ses_home_old', { input: 900, output: 90, cacheRead: 9000 })
+    fx.insertMessage('ses_home_old', t(9, 0), { input: 900, output: 90, cacheRead: 9000 })
+
+    fx.insertDomainRecord('chat-handoff', ['ses_handoff'], {
+      provider: 'opencode',
+      options: { model: 'opencode-go/deepseek-v4-pro', effort: 'max' }
+    })
+    fx.insertSessionTotals('ses_handoff', { input: 300, output: 30, cacheRead: 700 })
+    fx.insertMessage('ses_handoff', t(10, 5), { input: 100, output: 10, cacheRead: 200 })
+    fx.insertMessage('ses_handoff', t(10, 6), { input: 200, output: 20, cacheRead: 500 })
+
+    const usage = await readLocalUsage(fx.options(now))
+    assert.equal(usage.chatTokens['chat-home'], undefined)
+    assert.equal(usage.chatRounds['chat-home'], undefined)
+    assert.equal(usage.chatRounds['chat-handoff']?.total, 2)
+    assert.equal(usage.chatRounds['chat-handoff']?.lastContext, 700)
+    assert.deepEqual(usage.chatTokens['chat-handoff'], {
+      input: 300,
+      output: 30,
+      reasoning: 0,
+      cacheRead: 700,
+      cacheWrite: 0
+    })
+  } finally {
+    fx.cleanup()
+  }
+})
+
 test('resolveLocalUsagePaths respeita override de diretórios e arquivos', () => {
   const paths = resolveLocalUsagePaths({
     homedir: '/home/teste',

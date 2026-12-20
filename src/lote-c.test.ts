@@ -26,7 +26,10 @@ import type {
   BotFsRecord,
   BotNode,
   TaskFlowItem,
-  TelemetrySnapshot
+  TelemetrySnapshot,
+  TokenRoundSeries,
+  TokenUsageSummary,
+  WorkerExecution
 } from './types'
 
 const NOW = Date.UTC(2026, 11, 15, 12, 0, 0)
@@ -256,6 +259,148 @@ function dispatchDocumentEvent(
 }
 
 function panelSnapshot(): TelemetrySnapshot {
+  const realNow = Date.now()
+  const isoSeries = (
+    total: number,
+    lastContext: number,
+    missCount = 0,
+    roundOverrides: Array<{ input: number; cacheRead: number; context: number; output: number; cacheMiss?: boolean }> = []
+  ): TokenRoundSeries => ({
+    rounds:
+      roundOverrides.length > 0
+        ? roundOverrides.map((round, index) => ({
+            atMs: realNow - (roundOverrides.length - index) * 10_000,
+            cacheWrite: 0,
+            ...round
+          }))
+        : [
+            {
+              atMs: realNow - 60_000,
+              input: 1000,
+              cacheRead: lastContext - 1000,
+              cacheWrite: 0,
+              context: lastContext,
+              output: 100
+            }
+          ],
+    total,
+    medianContext: Math.round(lastContext / 2),
+    peakContext: lastContext,
+    peakRound: total,
+    lastContext,
+    missCount
+  })
+  const isoTokens = (
+    input: number,
+    output: number,
+    cacheRead: number
+  ): TokenUsageSummary => ({
+    input,
+    output,
+    cacheRead,
+    cacheWrite: 0,
+    reasoning: 0
+  })
+  const isoWorker = (
+    dispatchId: string,
+    context: number,
+    total: number,
+    missCount: number
+  ): WorkerExecution => {
+    const tokens = isoTokens(context, 1000, context * 20)
+    const rounds = isoSeries(total, context, missCount)
+    return {
+      dispatchId,
+      taskId: `task-${dispatchId}`,
+      parentBotId: 'bot-teste',
+      parentBotName: 'Bot Teste',
+      agent: 'opencode',
+      agentIconSrc: null,
+      modelLabel: 'OpenCode Go · deepseek-v4.1-flash',
+      modelStatus: 'standard',
+      effort: 'MAX',
+      host: 'Local',
+      hostId: 'local',
+      hostKind: 'local',
+      workspaceId: `ws-${dispatchId}`,
+      workspaceLabel: `workspace-${dispatchId}`,
+      state: 'working',
+      startedAtMs: realNow - 60_000,
+      kind: 'worker',
+      title: `Worker isolado ${dispatchId}`,
+      fullTitle: `Worker isolado ${dispatchId}`,
+      modelContextLimit: 1_000_000,
+      cacheMisses: missCount,
+      tokens,
+      rounds,
+      usage: { timingStatus: 'running', dispatchedAtMs: realNow - 60_000, tokens, rounds }
+    }
+  }
+  const ctxIsoWorker = isoWorker('ctx_iso_worker', 275_000, 64, 2)
+  ctxIsoWorker.tokens = isoTokens(275_000, 16_100, 6_340_000)
+  ctxIsoWorker.usage!.tokens = ctxIsoWorker.tokens
+  ctxIsoWorker.rounds = isoSeries(64, 275_000, 2, [
+    { input: 18_000, cacheRead: 158_000, context: 176_000, output: 300 },
+    { input: 24_000, cacheRead: 224_000, context: 248_000, output: 400, cacheMiss: true },
+    { input: 25_000, cacheRead: 250_000, context: 275_000, output: 500, cacheMiss: true }
+  ])
+  ctxIsoWorker.usage!.rounds = ctxIsoWorker.rounds
+  const handoffTokens = isoTokens(49_200, 456, 76_800)
+  const handoffRounds = isoSeries(3, 50_900, 0, [
+    { input: 340, cacheRead: 0, context: 340, output: 30 },
+    { input: 9_000, cacheRead: 38_000, context: 47_000, output: 70 },
+    { input: 700, cacheRead: 44_000, context: 50_900, output: 56 }
+  ])
+  const handoffSession: WorkerExecution = {
+    dispatchId: 'session:bot-teste:chat-handoff',
+    taskId: '',
+    parentBotId: 'bot-teste',
+    parentBotName: 'Bot Teste',
+    agent: 'opencode',
+    agentIconSrc: null,
+    modelLabel: 'OpenCode Go · deepseek-v4.1-flash',
+    modelStatus: 'standard',
+    effort: 'HIGH',
+    host: 'Local',
+    hostId: 'local',
+    hostKind: 'local',
+    workspaceId: 'ws-handoff',
+    workspaceLabel: 'handoff-112',
+    state: 'working',
+    startedAtMs: realNow - 52_000,
+    kind: 'session',
+    chatId: 'chat-handoff',
+    title: 'Chat de handoff do item 112',
+    fullTitle: 'Chat de handoff do item 112',
+    prompt: 'Team lead: zerar card do bot após /clear',
+    fullPrompt: 'Team lead: zerar card do bot após /clear',
+    modelContextLimit: 1_000_000,
+    cacheMisses: 0,
+    tokens: handoffTokens,
+    rounds: handoffRounds,
+    usage: { tokens: handoffTokens, rounds: handoffRounds }
+  }
+  const remoteWorker: WorkerExecution = {
+    dispatchId: 'ctx_iso_remote',
+    taskId: 'task-remote',
+    parentBotId: 'bot-teste',
+    parentBotName: 'Bot Teste',
+    agent: 'opencode',
+    agentIconSrc: null,
+    modelLabel: 'OpenCode Go · deepseek-v4.1-flash',
+    modelStatus: 'standard',
+    host: 'SSH',
+    hostId: 'runtime:paired',
+    hostKind: 'ssh',
+    hostDetail: 'paired-workstation',
+    workspaceId: 'ws-remote',
+    workspaceLabel: 'remote-ws',
+    state: 'working',
+    startedAtMs: realNow - 30_000,
+    kind: 'worker',
+    title: 'Worker remoto SSH sem telemetria local',
+    fullTitle: 'Worker remoto SSH sem telemetria local'
+  }
   const bot: BotNode = {
     id: 'bot-teste',
     folder: 'bot-teste',
@@ -269,7 +414,15 @@ function panelSnapshot(): TelemetrySnapshot {
     accentHex: '#0f766e',
     liveState: 'needs-you',
     activeChatsCount: 0,
-    activeWorkers: [],
+    activeWorkers: [
+      ctxIsoWorker,
+      isoWorker('ctx_iso_green_edge', 450_000, 12, 0),
+      isoWorker('ctx_iso_yellow', 600_000, 12, 0),
+      isoWorker('ctx_iso_orange', 900_000, 12, 0),
+      isoWorker('ctx_iso_red', 950_000, 12, 0),
+      handoffSession,
+      remoteWorker
+    ],
     openItemsCount: 2,
     needsYouCount: 1,
     hostKind: 'local',
@@ -306,7 +459,6 @@ function panelSnapshot(): TelemetrySnapshot {
       lastContext: 372_207
     }
   }
-  const realNow = Date.now()
   bot.chatRounds.rounds[0].atMs = realNow - 60_000
   bot.chatRounds.rounds[1].atMs = realNow - 5_000
   const needsItem: TaskFlowItem = {
@@ -533,7 +685,7 @@ function panelSnapshot(): TelemetrySnapshot {
     accentHex: '#1d4ed8',
     liveState: 'idle',
     activeChatsCount: 0,
-    activeWorkers: [],
+    activeWorkers: [isoWorker('ctx_clean_worker', 100_000, 5, 0)],
     openItemsCount: 0,
     needsYouCount: 0
   }
@@ -587,7 +739,7 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(dom.root.innerHTML.includes('↑ 1,30M'))
     assert.ok(dom.root.innerHTML.includes('↻ 43,96M'))
     assert.ok(dom.root.innerHTML.includes('↓ 62,2k'))
-    assert.ok(dom.root.innerHTML.includes('Tokens acumulados da sessão Home atual (#184 rodadas)'))
+    assert.ok(dom.root.innerHTML.includes('Tokens acumulados da sessão Home atual · 184 rodadas'))
     assert.ok(dom.root.innerHTML.includes('372,2k / 1M · 37%'))
     assert.ok(dom.root.innerHTML.includes('ctx-pill ctx-tone-green'))
     assert.ok(dom.root.innerHTML.includes('bot-hbar-fill ctx-fill-green'))
@@ -598,7 +750,8 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.equal(dom.root.innerHTML.includes('bot-ref-line'), false)
     assert.ok(dom.root.innerHTML.includes('bot-seg-new'))
     assert.ok(dom.root.innerHTML.includes('bot-seg-cache'))
-    assert.ok(dom.root.innerHTML.includes('Home · sessão #184'))
+    assert.ok(dom.root.innerHTML.includes('Home · 184 rodadas'))
+    assert.equal(dom.root.innerHTML.includes('sessão #184'), false)
     assert.ok(dom.root.innerHTML.includes('med 264,6k'))
     assert.ok(dom.root.innerHTML.includes('pico 376,1k (38%)'))
     assert.ok(dom.root.innerHTML.includes('últimas 2 rodadas'))
@@ -622,7 +775,7 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(dom.root.innerHTML.includes('↑ 184,2k'))
     assert.ok(dom.root.innerHTML.includes('↻ 2,04M'))
     assert.ok(dom.root.innerHTML.includes('↓ 19,8k'))
-    assert.ok(dom.root.innerHTML.includes('Home · sessão #24'))
+    assert.ok(dom.root.innerHTML.includes('Home · 24 rodadas'))
     assert.ok(dom.root.innerHTML.includes('med 92,4k'))
     assert.ok(dom.root.innerHTML.includes('pico 138,0k (69%)'))
     assert.ok(dom.root.innerHTML.includes('últimas 2 rodadas'))
@@ -633,9 +786,89 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     // Sem telemetria local: estado explícito em vez de card vazio.
     assert.ok(dom.root.innerHTML.includes('Antigravity · sem telemetria local'))
     assert.ok(dom.root.innerHTML.includes('Home limpo · 0 rodadas'))
+    // Pós-/clear (PR #11): Home limpo no topo mesmo com worker ativo abaixo, que mantém sua pílula isolada.
+    assert.ok(dom.root.innerHTML.includes('ctx 100,0k · 10% · 5r'))
     assert.ok(dom.root.innerHTML.includes('há 30 min'))
     assert.ok(dom.root.innerHTML.includes('class="pill bot-recency bot-recency-live"'))
     assert.ok(dom.root.innerHTML.includes('BRT'))
+
+    // Item 113: topo fixo no Home + subcards com métricas isoladas e dropdown integrado (Opção A).
+    assert.ok(dom.root.innerHTML.includes('Somente Home'))
+    assert.ok(dom.root.innerHTML.includes('class="pill metrics-dd-btn ctx-pill ctx-tone-green" data-toggle-thread="ctx_iso_worker" aria-expanded="false"'))
+    assert.ok(dom.root.innerHTML.includes('ctx 275,0k · 28% · 64r'))
+    assert.ok(dom.root.innerHTML.includes('⚠ 2×'))
+    assert.ok(dom.root.innerHTML.includes('ctx 50,9k · 5,1% · 3r'))
+    assert.ok(dom.root.innerHTML.includes('ctx-tone-green" data-toggle-thread="ctx_iso_green_edge"'))
+    assert.ok(dom.root.innerHTML.includes('ctx 450,0k · 45% · 12r'))
+    assert.ok(dom.root.innerHTML.includes('ctx-tone-yellow" data-toggle-thread="ctx_iso_yellow"'))
+    assert.ok(dom.root.innerHTML.includes('ctx 600,0k · 60% · 12r'))
+    assert.ok(dom.root.innerHTML.includes('ctx-tone-orange" data-toggle-thread="ctx_iso_orange"'))
+    assert.ok(dom.root.innerHTML.includes('ctx 900,0k · 90% · 12r'))
+    assert.ok(dom.root.innerHTML.includes('ctx-tone-red" data-toggle-thread="ctx_iso_red"'))
+    assert.ok(dom.root.innerHTML.includes('ctx 950,0k · 95% · 12r'))
+    assert.equal(dom.root.innerHTML.includes('worker-telemetry'), false)
+    assert.equal(
+      /metrics-dd-btn[^>]*data-toggle-thread="ctx_iso_remote"/.test(dom.root.innerHTML),
+      false,
+      'worker remoto SSH sem telemetria local não pode exibir pílula ctx falsa'
+    )
+
+    // Toggle do subcard do worker: fechado -> aberto (telemetria + detalhes) -> fechado.
+    const toggleWorker = new MockElement({ dataset: { toggleThread: 'ctx_iso_worker' } })
+    dom.root.dispatch('click', { target: toggleWorker })
+    let html = dom.root.innerHTML
+    assert.ok(html.includes('class="worker-telemetry"'))
+    assert.ok(html.includes('aria-expanded="true"'))
+    assert.ok(html.includes('275,0k / 1M · 28%'))
+    assert.ok(html.includes('↑ 275,0k'))
+    assert.ok(html.includes('↻ 6,34M'))
+    assert.ok(html.includes('↓ 16,1k'))
+    assert.ok(html.includes('⚠ 2× cache miss'))
+    assert.ok(html.includes('Worker · 64 rodadas'))
+    assert.ok(html.includes('últimas 3 rodadas'))
+    assert.ok(html.includes('bot-hbar-fill ctx-fill-green'))
+    assert.ok(html.includes('bot-seg-miss'))
+    assert.ok(html.includes('title="Worker · Rodada #64'))
+    assert.ok(html.includes('thread-exec-id" title="ctx_iso_worker"'))
+    assert.ok(html.includes('Workspace:') && html.includes('>Abrir ↗</button>'))
+    assert.equal(html.includes('worker-miss-badge'), false)
+
+    dom.root.dispatch('click', { target: toggleWorker })
+    html = dom.root.innerHTML
+    assert.equal(html.includes('worker-telemetry'), false)
+    assert.equal(html.includes('Worker · 64 rodadas'), false)
+    assert.ok(html.includes('aria-expanded="false"'))
+    assert.ok(html.includes('worker-miss-badge'))
+
+    // Toggle do subcard do chat de handoff: métricas isoladas do chat (nunca do Home/worker).
+    const toggleSession = new MockElement({
+      dataset: { toggleThread: 'session:bot-teste:chat-handoff' }
+    })
+    dom.root.dispatch('click', { target: toggleSession })
+    html = dom.root.innerHTML
+    assert.ok(html.includes('class="worker-telemetry"'))
+    assert.ok(html.includes('Chat · 3 rodadas'))
+    assert.ok(html.includes('50,9k / 1M · 5,1%'))
+    assert.ok(html.includes('↑ 49,2k'))
+    assert.ok(html.includes('↻ 76,8k'))
+    assert.ok(html.includes('↓ 456'))
+    assert.ok(html.includes('Chat de handoff do item 112'))
+    assert.ok(html.includes('<span class="k">Pedido</span>'))
+    assert.ok(html.includes('Workspace:') && html.includes('>Abrir ↗</button>'))
+    assert.equal(html.includes('Worker · 64 rodadas'), false)
+    dom.root.dispatch('click', { target: toggleSession })
+    assert.equal(dom.root.innerHTML.includes('worker-telemetry'), false)
+
+    // Worker remoto SSH sem telemetria local: chevron abre só os detalhes operacionais.
+    const toggleRemote = new MockElement({ dataset: { toggleThread: 'ctx_iso_remote' } })
+    dom.root.dispatch('click', { target: toggleRemote })
+    html = dom.root.innerHTML
+    assert.ok(html.includes('thread-exec-id" title="ctx_iso_remote"'))
+    assert.ok(html.includes('Worker remoto SSH sem telemetria local'))
+    assert.equal(html.includes('worker-telemetry'), false)
+    assert.equal(html.includes('ctx 950,0k · 95% · 12r'), true)
+    dom.root.dispatch('click', { target: toggleRemote })
+    assert.equal(dom.root.innerHTML.includes('thread-exec-id" title="ctx_iso_remote"'), false)
 
     const gateKey = itemCompositeKey(snapshot.items[0], snapshot.bots)
     const gateTarget = new MockElement({ dataset: { openItem: gateKey } })

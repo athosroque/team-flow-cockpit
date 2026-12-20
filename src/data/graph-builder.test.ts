@@ -34,7 +34,17 @@ import {
   workerStateTone
 } from './graph-builder'
 import { resolveAvatarSource, modelLabelFor } from './bot-fs-reader'
-import type { BotFsRecord, ItemTimelineNode, RawItem, RawWorker, RawWorktree, TaskFlowItem } from '../types'
+import type {
+  BotFsRecord,
+  ItemTimelineNode,
+  LocalUsageSnapshot,
+  RawItem,
+  RawWorker,
+  RawWorktree,
+  TaskFlowItem,
+  TokenRoundSeries,
+  TokenUsageSummary
+} from '../types'
 
 const NOW = 1_800_000_000_000
 
@@ -1205,7 +1215,8 @@ test('worker dispatch e sessão Home casam effort pelo orcaSessionId/chatId no m
   assert.equal(mapSession?.effort, 'LOW')
   assert.equal(mapSession?.effortSource, undefined)
   assert.equal(repo?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
-  assert.equal(repo?.effort, 'LOW')
+  // Topo do card lê só o chat Home: effort do agent list não vaza para o topo.
+  assert.equal(repo?.effort, undefined)
   assert.equal(repo?.effortSource, undefined)
 })
 
@@ -4332,4 +4343,275 @@ test('Bloco C: bots duplicados não duplicam item no snapshot', () => {
     workerShows: {}
   })
   assert.equal(snap.items.filter((entry) => entry.number === 1060).length, 1)
+})
+
+function item113Tokens(overrides: Partial<TokenUsageSummary> = {}): TokenUsageSummary {
+  return {
+    input: 1000,
+    output: 100,
+    cacheRead: 5000,
+    cacheWrite: 0,
+    reasoning: 0,
+    ...overrides
+  }
+}
+
+function item113Series(overrides: Partial<TokenRoundSeries> = {}): TokenRoundSeries {
+  const total = overrides.total ?? 1
+  const lastContext = overrides.lastContext ?? 50_000
+  return {
+    rounds: [
+      {
+        atMs: NOW - 60_000,
+        input: 1000,
+        cacheRead: 49_000,
+        cacheWrite: 0,
+        context: 50_000,
+        output: 100
+      }
+    ],
+    total,
+    medianContext: lastContext,
+    peakContext: lastContext,
+    peakRound: total,
+    lastContext,
+    missCount: 0,
+    ...overrides
+  }
+}
+
+function item113Snapshot(homeCleared: boolean): ReturnType<typeof buildSnapshot> {
+  const homeTokens = item113Tokens({ input: 439_700, output: 25_600, cacheRead: 5_540_000 })
+  const handoffTokens = item113Tokens({ input: 49_200, output: 456, cacheRead: 76_800 })
+  const workerTokens = item113Tokens({ input: 275_000, output: 16_100, cacheRead: 6_340_000 })
+  const homeRounds = item113Series({
+    total: 66,
+    medianContext: 88_900,
+    peakContext: 136_200,
+    peakRound: 66,
+    lastContext: 136_200,
+    missCount: 3
+  })
+  const handoffRounds = item113Series({
+    total: 3,
+    medianContext: 49_000,
+    peakContext: 50_900,
+    peakRound: 3,
+    lastContext: 50_900
+  })
+  const workerRounds = item113Series({
+    total: 64,
+    medianContext: 118_400,
+    peakContext: 275_000,
+    peakRound: 64,
+    lastContext: 275_000,
+    missCount: 2,
+    rounds: [
+      {
+        atMs: NOW - 50_000,
+        input: 18_000,
+        cacheRead: 158_000,
+        cacheWrite: 0,
+        context: 176_000,
+        output: 300,
+        cacheMiss: true
+      },
+      {
+        atMs: NOW - 40_000,
+        input: 24_000,
+        cacheRead: 224_000,
+        cacheWrite: 0,
+        context: 248_000,
+        output: 400,
+        cacheMiss: true
+      }
+    ]
+  })
+  const localUsage: LocalUsageSnapshot = {
+    chatTokens: {
+      ...(homeCleared ? {} : { 'chat-home': homeTokens }),
+      'chat-handoff': handoffTokens
+    },
+    chatRounds: {
+      ...(homeCleared ? {} : { 'chat-home': homeRounds }),
+      'chat-handoff': handoffRounds
+    },
+    dispatches: {
+      ctx_handoff: {
+        dispatchId: 'ctx_handoff',
+        dispatchedAtMs: NOW - 20_000,
+        completedAtMs: NOW - 5_000,
+        timingStatus: 'completed',
+        workerState: 'succeeded',
+        dispatchStatus: 'completed',
+        tokens: workerTokens,
+        rounds: workerRounds
+      }
+    },
+    itemsByUid: {},
+    itemsByKey: {}
+  }
+  return buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'orca-dev', id: 'bot-orca', name: 'Orca-Dev', agent: 'opencode' })],
+    botMeta: [{ id: 'bot-orca', name: 'Orca-Dev', agent: 'opencode', hostKind: 'local' }],
+    itemsByBotName: {
+      'bot-orca': [
+        item({
+          number: 113,
+          title: 'Item 113: Home fixo + métricas isoladas',
+          status: 'in-progress',
+          links: [{ kind: 'dispatch', ref: 'ctx_handoff', state: 'working', startedAt: NOW - 20_000 }]
+        })
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_handoff',
+        taskId: 'task-handoff',
+        state: 'working',
+        agent: 'opencode/opencode-go/deepseek-v4.1-flash',
+        workspace: 'wt-worker',
+        host: 'local',
+        startedAt: NOW - 20_000
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-handoff',
+        bot: 'Orca-Dev',
+        botHome: true,
+        hostId: 'local',
+        status: 'working',
+        displayName: 'handoff-112',
+        agents: [{ state: 'working', agentType: 'opencode', prompt: 'Pedido do handoff' }]
+      },
+      {
+        worktreeId: 'wt-worker',
+        bot: 'Orca-Dev',
+        hostId: 'local',
+        status: 'working',
+        displayName: 'item-113-worker',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'bot-orca': [
+        {
+          id: 'chat-home',
+          title: 'Home',
+          home: true,
+          lastActivityAt: NOW - 10_000,
+          model: 'opencode-go/deepseek-v4.1-flash',
+          effort: 'HIGH',
+          effortSource: 'default',
+          provider: 'opencode'
+        },
+        {
+          id: 'chat-handoff',
+          title: 'Team lead-3D: Item 112',
+          home: false,
+          lastActivityAt: NOW - 1_000,
+          model: 'opencode-go/deepseek-v4-pro',
+          effort: 'MAX',
+          effortSource: 'default',
+          provider: 'opencode'
+        }
+      ]
+    },
+    modelContextLimits: {
+      'opencode/opencode-go/deepseek-v4.1-flash': 1_000_000,
+      'opencode/opencode-go/deepseek-v4-pro': 200_000
+    },
+    localUsage
+  })
+}
+
+test('item 113: topo do card fixo no chat Home mesmo com chat de handoff e worker ativos', () => {
+  const snap = item113Snapshot(false)
+  const bot = snap.bots.find((entry) => entry.id === 'bot-orca')
+  assert.ok(bot)
+  assert.equal(bot?.chatScopeLabel, 'Home')
+  assert.equal(bot?.chatUsageId, 'chat-home')
+  assert.equal(bot?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(bot?.effort, 'HIGH')
+  assert.equal(bot?.effortSource, 'default')
+  assert.equal(bot?.modelContextLimit, 1_000_000)
+  assert.equal(bot?.chatLastActivityAtMs, NOW - 10_000)
+  assert.deepEqual(
+    bot?.chatTokens,
+    item113Tokens({ input: 439_700, output: 25_600, cacheRead: 5_540_000 })
+  )
+  assert.equal(bot?.chatRounds?.total, 66)
+  assert.equal(bot?.chatRounds?.lastContext, 136_200)
+  assert.equal(bot?.liveState, 'working')
+  assert.equal(bot?.openItemsCount, 1)
+
+  const session = bot?.activeWorkers.find((entry) => entry.kind === 'session')
+  assert.ok(session, 'sessão viva do chat de handoff deve aparecer em activeWorkers')
+  assert.equal(session?.chatId, 'chat-handoff')
+  assert.equal(session?.title, 'Team lead-3D: Item 112')
+  assert.equal(session?.modelLabel, 'OpenCode Go · deepseek-v4-pro')
+  assert.equal(session?.effort, 'MAX')
+  assert.equal(session?.modelContextLimit, 200_000)
+  assert.deepEqual(
+    session?.tokens,
+    item113Tokens({ input: 49_200, output: 456, cacheRead: 76_800 })
+  )
+  assert.deepEqual(
+    session?.usage?.tokens,
+    item113Tokens({ input: 49_200, output: 456, cacheRead: 76_800 })
+  )
+  assert.equal(session?.rounds?.total, 3)
+  assert.equal(session?.rounds?.lastContext, 50_900)
+  assert.equal(session?.usage?.rounds?.total, 3)
+  assert.equal(session?.cacheMisses, 0)
+  assert.equal(session?.rounds?.lastContext === bot?.chatRounds?.lastContext, false)
+
+  const worker = bot?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_handoff')
+  assert.ok(worker, 'worker ativo deve aparecer em activeWorkers')
+  assert.equal(worker?.kind, 'worker')
+  assert.equal(worker?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(worker?.modelContextLimit, 1_000_000)
+  assert.deepEqual(
+    worker?.tokens,
+    item113Tokens({ input: 275_000, output: 16_100, cacheRead: 6_340_000 })
+  )
+  assert.deepEqual(
+    worker?.usage?.tokens,
+    item113Tokens({ input: 275_000, output: 16_100, cacheRead: 6_340_000 })
+  )
+  assert.equal(worker?.rounds?.total, 64)
+  assert.equal(worker?.rounds?.lastContext, 275_000)
+  assert.equal(worker?.usage?.rounds?.total, 64)
+  assert.equal(worker?.cacheMisses, 2)
+  assert.equal(worker?.rounds?.rounds[1]?.cacheMiss, true)
+  assert.equal(worker?.tokens?.input === bot?.chatTokens?.input, false)
+})
+
+test('item 113: pós-/clear preserva Home limpo no topo sem herdar métricas do handoff nem do worker', () => {
+  const snap = item113Snapshot(true)
+  const bot = snap.bots.find((entry) => entry.id === 'bot-orca')
+  assert.ok(bot)
+  assert.equal(bot?.chatScopeLabel, 'Home')
+  assert.equal(bot?.chatTokens, undefined)
+  assert.equal(bot?.chatRounds, undefined)
+  assert.equal(bot?.chatUsageId, undefined)
+  // Modelo/esforço vivos do Home continuam (pós-/clear não é modelo vazio).
+  assert.equal(bot?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(bot?.effort, 'HIGH')
+  assert.equal(bot?.modelContextLimit, 1_000_000)
+
+  const session = bot?.activeWorkers.find((entry) => entry.kind === 'session')
+  assert.ok(session)
+  assert.equal(session?.chatId, 'chat-handoff')
+  assert.equal(session?.rounds?.total, 3)
+  assert.equal(session?.tokens?.input, 49_200)
+  const worker = bot?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_handoff')
+  assert.ok(worker)
+  assert.equal(worker?.rounds?.total, 64)
+  assert.equal(worker?.tokens?.input, 275_000)
+  assert.equal(worker?.cacheMisses, 2)
 })
