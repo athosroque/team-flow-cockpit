@@ -384,7 +384,7 @@ test('reorderBotIds move cards para frente e para trás no grid sem no-ops nem q
   assert.equal(resolveDropSide(base, 'a', 'a'), null)
 })
 
-test('sortBotsByActivity ordena nos 4 níveis: executando, aguardando você, recém-ativos e ociosos com desempate manual', () => {
+test('sortBotsByActivity ordena nos 4 níveis: executando, aguardando você, recém-ativos e ociosos por recência', () => {
   const at = (offset: number) => 1_700_000_000_000 + offset * 1000
   const bots = [
     bot({ id: 'b-idle-a', name: 'Idle A', liveState: 'idle' }),
@@ -480,12 +480,164 @@ test('sortBotsByActivity ordena nos 4 níveis: executando, aguardando você, rec
       'b-needs-old',
       'b-recent-new',
       'b-recent-old',
+      'b-recent-queue',
       'b-idle-b',
-      'b-idle-a',
-      'b-recent-queue'
+      'b-idle-a'
     ]
   )
   assert.deepEqual(bots.map((entry) => entry.id), originalIds)
+})
+
+test('sortBotsByActivity mantém ordem estável entre bots trabalhando simultaneamente quando timestamps de atividade alternam', () => {
+  const at = (offset: number) => 1_700_000_000_000 + offset * 1000
+  const makeWorking = (id: string, name: string, outputAtMs: number) =>
+    bot({
+      id,
+      name,
+      liveState: 'working',
+      openItemsCount: 1,
+      activeWorkers: [
+        worker({
+          dispatchId: `d-${id}`,
+          parentBotId: id,
+          state: 'working',
+          startedAtMs: outputAtMs,
+          lastOutputAtMs: outputAtMs
+        })
+      ]
+    })
+  const idle = bot({ id: 'b-idle', name: 'Bot Ocioso', liveState: 'idle' })
+  const expected = ['b-alfa', 'b-beta', 'b-idle']
+
+  const round1 = [
+    makeWorking('b-beta', 'Bot Beta', at(20)),
+    makeWorking('b-alfa', 'Bot Alfa', at(10)),
+    idle
+  ]
+  const round2 = [
+    makeWorking('b-beta', 'Bot Beta', at(10)),
+    makeWorking('b-alfa', 'Bot Alfa', at(30)),
+    idle
+  ]
+  const round3 = [
+    makeWorking('b-beta', 'Bot Beta', at(40)),
+    makeWorking('b-alfa', 'Bot Alfa', at(40)),
+    idle
+  ]
+  const round4 = [
+    makeWorking('b-alfa', 'Bot Alfa', at(50)),
+    makeWorking('b-beta', 'Bot Beta', at(5)),
+    idle
+  ]
+
+  for (const snapshot of [round1, round2, round3, round4]) {
+    assert.deepEqual(
+      sortBotsByActivity(snapshot, []).map((entry) => entry.id),
+      expected
+    )
+  }
+
+  assert.deepEqual(
+    sortBotsByActivity(round2, [], ['b-beta', 'b-alfa']).map((entry) => entry.id),
+    ['b-beta', 'b-alfa', 'b-idle']
+  )
+})
+
+test('sortBotsByActivity mantém trabalhando no topo e ociosos por recência com desempate determinístico por nome/id', () => {
+  const at = (offset: number) => 1_700_000_000_000 + offset * 1000
+  const working = bot({
+    id: 'b-work',
+    name: 'Zulu Trabalhando',
+    liveState: 'working',
+    openItemsCount: 1,
+    activeWorkers: [
+      worker({
+        dispatchId: 'd-work',
+        parentBotId: 'b-work',
+        state: 'working',
+        startedAtMs: at(1),
+        lastOutputAtMs: at(1)
+      })
+    ]
+  })
+  const idleRecente = bot({
+    id: 'b-idle-recente',
+    name: 'Ocioso Recente',
+    liveState: 'idle',
+    openItemsCount: 1
+  })
+  const idleAntigo = bot({
+    id: 'b-idle-antigo',
+    name: 'Ocioso Antigo',
+    liveState: 'idle',
+    openItemsCount: 1
+  })
+  const idleEmpateZ = bot({ id: 'b-idle-z', name: 'Zulu Ocioso', liveState: 'idle' })
+  const idleEmpateA = bot({ id: 'b-idle-a', name: 'Alfa Ocioso', liveState: 'idle' })
+  const items = [
+    item({
+      number: 1,
+      title: 'Atividade recente',
+      ownerBotId: 'b-idle-recente',
+      status: 'planned',
+      updatedAtMs: at(30)
+    }),
+    item({
+      number: 2,
+      title: 'Atividade antiga',
+      ownerBotId: 'b-idle-antigo',
+      status: 'planned',
+      updatedAtMs: at(10)
+    })
+  ]
+
+  const ordered = sortBotsByActivity(
+    [idleEmpateZ, idleAntigo, working, idleEmpateA, idleRecente],
+    items
+  )
+  assert.deepEqual(
+    ordered.map((entry) => entry.id),
+    ['b-work', 'b-idle-recente', 'b-idle-antigo', 'b-idle-a', 'b-idle-z']
+  )
+})
+
+test('resolveDisplayedBots em modo Manual preserva a ordem salva independente de atividade e execução', () => {
+  const at = (offset: number) => 1_700_000_000_000 + offset * 1000
+  const workingAlfa = bot({
+    id: 'b-alfa',
+    name: 'Bot Alfa',
+    liveState: 'working',
+    activeWorkers: [
+      worker({
+        dispatchId: 'd-alfa',
+        parentBotId: 'b-alfa',
+        state: 'working',
+        lastOutputAtMs: at(50)
+      })
+    ]
+  })
+  const workingBeta = bot({
+    id: 'b-beta',
+    name: 'Bot Beta',
+    liveState: 'working',
+    activeWorkers: [
+      worker({
+        dispatchId: 'd-beta',
+        parentBotId: 'b-beta',
+        state: 'working',
+        lastOutputAtMs: at(10)
+      })
+    ]
+  })
+  const idle = bot({ id: 'b-idle', name: 'Bot Ocioso', liveState: 'idle' })
+  const savedOrder = ['b-idle', 'b-beta', 'b-alfa']
+
+  assert.deepEqual(
+    resolveDisplayedBots([workingAlfa, workingBeta, idle], [], savedOrder, 'manual').map(
+      (entry) => entry.id
+    ),
+    savedOrder
+  )
 })
 
 test('resolveDisplayedBots congela ordem visual durante hover e aplica a nova ordenação ao sair', () => {
