@@ -381,6 +381,11 @@ test('compactação do snapshot limita rodadas por série sem perder total/resum
     (worker) => worker.dispatchId === 'ctx_w1'
   )?.usage?.rounds
   assert.equal(workerRounds?.rounds.length, 4)
+  const workerTopRounds = compacted.snapshot.bots[0]?.activeWorkers.find(
+    (worker) => worker.dispatchId === 'ctx_w1'
+  )?.rounds
+  assert.equal(workerTopRounds?.total, 20)
+  assert.equal(workerTopRounds?.rounds.length, 4)
 })
 
 test('findItemUsageRecord usa fallback por dispatch e publicDispatchUsage remove campos internos', () => {

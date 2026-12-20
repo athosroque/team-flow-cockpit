@@ -323,6 +323,17 @@ export interface WorkerExecution {
   handle?: string
   /** Tempo/tokens reais do worker (fontes locais; ausente quando não há dado). */
   usage?: DispatchUsage
+  /**
+   * Série isolada de rodadas desta execução apenas: janela do dispatch (worker) ou
+   * chat nativo do handoff (`kind === 'session'`), nunca somada/emprestada do Home ou de outra execução.
+   */
+  rounds?: TokenRoundSeries
+  /** Tokens isolados desta execução (mesma janela/fonte de `rounds`). */
+  tokens?: TokenUsageSummary
+  /** Teto real de contexto (tokens) do modelo desta execução, quando conhecido. */
+  modelContextLimit?: number
+  /** Rodadas com perda real de prompt cache nesta execução (0 quando há série). */
+  cacheMisses?: number
 }
 
 export interface BotNode {
