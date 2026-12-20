@@ -884,7 +884,7 @@ test('P1-10: painel usa itemCompositeKey em selectedItem e data-open-item', () =
   assert.ok(helperBlock.includes('workerItemOpenKey'))
   assert.ok(frame.includes('const openKey = itemOpenKey(item, snap)'))
   assert.ok(frame.includes('data-open-item="${esc(openKey)}"'))
-  assert.ok(frame.includes('const linkedItemKey = hasLinkedItem ? workerItemOpenKey(worker, parentBot) : \'\''))
+  assert.ok(frame.includes('const linkedItemKey = linkedItem ? itemOpenKey(linkedItem, snapshot) : \'\''))
   assert.ok(frame.includes('data-open-item="${esc(linkedItemKey)}"'))
   assert.match(frame, /itemOpenKey\(candidate, snapshot\) === selectedItem/)
   assert.ok(frame.includes('selectedItem = target.dataset.openItem'))

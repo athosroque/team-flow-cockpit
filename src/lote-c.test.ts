@@ -173,6 +173,8 @@ function createPanelDom(initialSnapshot: TelemetrySnapshot): {
   windowMock: Record<string, unknown>
   orcaMock: Record<string, unknown>
   documentListeners: Map<string, MockListener[]>
+  pluginListeners: Map<string, MockListener[]>
+  emitPluginEvent: (type: string, payload: unknown) => void
   dispose: () => void
 } {
   const root = new MockElement()
@@ -215,6 +217,7 @@ function createPanelDom(initialSnapshot: TelemetrySnapshot): {
     },
     removeEventListener: () => undefined
   }
+  const pluginListeners = new Map<string, MockListener[]>()
   const orcaMock = {
     on: () => ({ dispose: () => undefined }),
     host: { call: async () => undefined },
@@ -223,7 +226,17 @@ function createPanelDom(initialSnapshot: TelemetrySnapshot): {
         if (name === 'snapshot:initial') return initialSnapshot
         return initialSnapshot
       },
-      on: () => ({ dispose: () => undefined })
+      on: (type: string, listener: MockListener) => {
+        const list = pluginListeners.get(type) ?? []
+        list.push(listener)
+        pluginListeners.set(type, list)
+        return {
+          dispose: () => {
+            const entries = pluginListeners.get(type)
+            if (entries) pluginListeners.set(type, entries.filter((entry) => entry !== listener))
+          }
+        }
+      }
     }
   }
   const bindings = ['document', 'window', 'orca'] as const
@@ -240,6 +253,10 @@ function createPanelDom(initialSnapshot: TelemetrySnapshot): {
     windowMock,
     orcaMock,
     documentListeners,
+    pluginListeners,
+    emitPluginEvent: (type: string, payload: unknown) => {
+      for (const listener of [...(pluginListeners.get(type) ?? [])]) listener(payload)
+    },
     dispose: () => {
       for (const key of bindings) {
         const value = previous.get(key)
@@ -795,7 +812,7 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     }
     assert.match(
       dom.root.innerHTML,
-      /<div class="gate-card" data-open-item="[^"]+" role="button" tabindex="0">/
+      /<div class="gate-card"[^>]*data-open-item="[^"]+"[^>]*role="button" tabindex="0">/
     )
     assert.match(
       dom.root.innerHTML,
@@ -915,19 +932,27 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(html.includes('↻ 6,34M'))
     assert.ok(html.includes('↓ 16,1k'))
     assert.ok(html.includes('⚠ 2× cache miss'))
-    assert.ok(html.includes('Worker · 64 rodadas'))
+    assert.ok(html.includes('Worker #4 · 64 rodadas'))
     assert.ok(html.includes('últimas 3 rodadas'))
     assert.ok(html.includes('bot-hbar-fill ctx-fill-green'))
     assert.ok(html.includes('bot-seg-miss'))
-    assert.ok(html.includes('title="Worker · Rodada #64'))
-    assert.ok(html.includes('thread-exec-id" title="ctx_iso_worker"'))
-    assert.ok(html.includes('Workspace:') && html.includes('>Abrir ↗</button>'))
+    assert.ok(html.includes('title="Worker #4 · Rodada #64'))
+    assert.ok(html.includes('data-copy-dispatch-id="ctx_iso_worker"'))
+    assert.ok(html.includes('title="Copiar ID técnico: ctx_iso_worker"'))
+    assert.ok(html.includes('class="thread-worker-name"'))
+    assert.ok(html.includes('class="thread-foot"'))
+    assert.ok(html.includes('🌿 <span class="thread-ws-name">'))
+    assert.equal(html.includes('Workspace:'), false)
+    assert.ok(html.includes('>Abrir ↗</button>'))
+    assert.equal(html.includes('<span class="k">Tarefa</span>'), false)
+    assert.equal(html.includes('>ctx_iso_worker</code>'), false)
+    assert.equal(html.includes('<span class="k">Execução</span>'), false)
     assert.equal(html.includes('worker-miss-badge'), false)
 
     dom.root.dispatch('click', { target: toggleWorker })
     html = dom.root.innerHTML
     assert.equal(html.includes('worker-telemetry'), false)
-    assert.equal(html.includes('Worker · 64 rodadas'), false)
+    assert.equal(html.includes('Worker #4 · 64 rodadas'), false)
     assert.ok(html.includes('aria-expanded="false"'))
     assert.ok(html.includes('worker-miss-badge'))
 
@@ -945,8 +970,10 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(html.includes('↓ 456'))
     assert.ok(html.includes('Chat de handoff do item 112'))
     assert.ok(html.includes('<span class="k">Pedido</span>'))
-    assert.ok(html.includes('Workspace:') && html.includes('>Abrir ↗</button>'))
-    assert.equal(html.includes('Worker · 64 rodadas'), false)
+    assert.ok(html.includes('class="thread-foot"') && html.includes('>Abrir ↗</button>'))
+    assert.ok(html.includes('🌿 <span class="thread-ws-name">'))
+    assert.equal(html.includes('Workspace:'), false)
+    assert.equal(html.includes('Worker #4 · 64 rodadas'), false)
     dom.root.dispatch('click', { target: toggleSession })
     assert.equal(dom.root.innerHTML.includes('worker-telemetry'), false)
 
@@ -954,12 +981,12 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     const toggleRemote = new MockElement({ dataset: { toggleThread: 'ctx_iso_remote' } })
     dom.root.dispatch('click', { target: toggleRemote })
     html = dom.root.innerHTML
-    assert.ok(html.includes('thread-exec-id" title="ctx_iso_remote"'))
+    assert.ok(html.includes('data-copy-dispatch-id="ctx_iso_remote"'))
     assert.ok(html.includes('Worker remoto SSH sem telemetria local'))
     assert.equal(html.includes('worker-telemetry'), false)
-    assert.equal(html.includes('ctx 950,0k · 95% · 12r'), true)
+    assert.equal(html.includes('ctx 950,0k'), true)
     dom.root.dispatch('click', { target: toggleRemote })
-    assert.equal(dom.root.innerHTML.includes('thread-exec-id" title="ctx_iso_remote"'), false)
+    assert.equal(dom.root.innerHTML.includes('data-copy-dispatch-id="ctx_iso_remote"'), false)
 
     const gateKey = itemCompositeKey(snapshot.items[0], snapshot.bots)
     const gateTarget = new MockElement({ dataset: { openItem: gateKey } })
@@ -1000,9 +1027,14 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(dom.drawer.innerHTML.includes('Execuções (2)'))
     assert.ok(dom.drawer.innerHTML.includes('2 worker(s)'))
     assert.ok(dom.drawer.innerHTML.includes('1 sem fim registrado (não soma tempo)'))
-    assert.ok(dom.drawer.innerHTML.includes('>ctx_sem_fim</code>'))
-    assert.equal((dom.drawer.innerHTML.match(/>ctx_ficticio<\/code>/g) ?? []).length, 1)
-    assert.equal((dom.drawer.innerHTML.match(/>ctx_sem_fim<\/code>/g) ?? []).length, 1)
+    assert.ok(dom.drawer.innerHTML.includes('data-copy-dispatch-id="ctx_sem_fim"'))
+    assert.ok(dom.drawer.innerHTML.includes('title="Copiar ID técnico: ctx_sem_fim"'))
+    assert.equal((dom.drawer.innerHTML.match(/data-copy-dispatch-id="ctx_ficticio"/g) ?? []).length, 1)
+    assert.equal((dom.drawer.innerHTML.match(/data-copy-dispatch-id="ctx_sem_fim"/g) ?? []).length, 1)
+    assert.ok(dom.drawer.innerHTML.includes('Worker #1'))
+    assert.ok(dom.drawer.innerHTML.includes('Worker #2'))
+    assert.equal(dom.drawer.innerHTML.includes('>ctx_sem_fim<'), false)
+    assert.equal(dom.drawer.innerHTML.includes('>ctx_ficticio<'), false)
     assert.ok(dom.drawer.innerHTML.includes('class="exec-time is-dim"'))
     assert.ok(dom.drawer.innerHTML.includes('class="exec-tokens tokens-warn"'))
     assert.ok(dom.drawer.innerHTML.includes('↑946,0k ♻14,26M ↓19,0k · 34 rodadas'))
@@ -1029,6 +1061,65 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
       preventDefault: () => undefined
     })
     assert.equal(dom.root.innerHTML.includes('id="tac-sys-popover"'), false)
+
+    // Sem item vinculado nos workers ativos deste fixture: nenhum badge/pílula inventado.
+    assert.equal(dom.root.innerHTML.includes('thread-item-badge'), false)
+    assert.equal(dom.root.innerHTML.includes('thread-review-status'), false)
+
+    // Preservação de UI aberta em ciclos de snapshot:refresh (drawer + dropdown + badges).
+    const openPipe = new MockElement({ dataset: { openItem: pipeKey } })
+    dom.root.dispatch('click', { target: openPipe })
+    const toggleWorkerAgain = new MockElement({ dataset: { toggleThread: 'ctx_iso_worker' } })
+    dom.root.dispatch('click', { target: toggleWorkerAgain })
+    assert.equal(dom.drawer.hidden, false)
+    assert.ok(dom.root.innerHTML.includes('class="worker-telemetry"'))
+    assert.ok(
+      dom.root.innerHTML.includes('data-toggle-thread="ctx_iso_worker" aria-expanded="true"')
+    )
+
+    const refreshed = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
+    refreshed.revision = (refreshed.revision ?? 0) + 1
+    const refreshedItem = refreshed.items.find((entry) => entry.number === 2)
+    assert.ok(refreshedItem)
+    refreshedItem.title = 'Item atualizado ao vivo'
+    refreshedItem.status = 'reviewing'
+    refreshedItem.currentStage = 'auditor'
+    const refreshedWorker = refreshed.bots
+      .find((entry) => entry.id === 'bot-teste')
+      ?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_iso_worker')
+    assert.ok(refreshedWorker)
+    refreshedWorker.itemNumber = 2
+    refreshedWorker.itemTitle = refreshedItem.title
+    dom.emitPluginEvent('snapshot', refreshed)
+
+    assert.equal(dom.drawer.hidden, false, 'drawer precisa continuar aberto após snapshot:refresh')
+    assert.ok(dom.drawer.innerHTML.includes('Item atualizado ao vivo'))
+    assert.ok(dom.drawer.innerHTML.includes('Revisando'))
+    assert.ok(
+      dom.root.innerHTML.includes('data-toggle-thread="ctx_iso_worker" aria-expanded="true"'),
+      'dropdown expandido precisa sobreviver ao refresh'
+    )
+    assert.ok(dom.root.innerHTML.includes('class="worker-telemetry"'))
+    assert.ok(dom.root.innerHTML.includes('class="thread-item-badge"'))
+    assert.ok(dom.root.innerHTML.includes('🔍 Em validação'))
+    assert.ok(dom.root.innerHTML.includes('Worker #3'))
+    assert.ok(dom.root.innerHTML.includes('data-copy-dispatch-id="ctx_iso_worker"'))
+    assert.ok(dom.root.innerHTML.includes('title="Copiar ID técnico: ctx_iso_worker"'))
+    assert.equal(dom.root.innerHTML.includes('>ctx_iso_worker</code>'), false)
+    assert.equal(dom.root.innerHTML.includes('id="tac-sys-popover"'), false)
+
+    const refreshed2 = JSON.parse(JSON.stringify(refreshed)) as TelemetrySnapshot
+    refreshed2.revision = refreshed.revision + 1
+    const refreshedItem2 = refreshed2.items.find((entry) => entry.number === 2)
+    assert.ok(refreshedItem2)
+    refreshedItem2.title = 'Item atualizado 2'
+    refreshedItem2.status = 'done'
+    refreshedItem2.linkedPrState = 'merged'
+    dom.emitPluginEvent('snapshot', refreshed2)
+    assert.equal(dom.drawer.hidden, false)
+    assert.ok(dom.drawer.innerHTML.includes('Item atualizado 2'))
+    assert.ok(dom.root.innerHTML.includes('data-toggle-thread="ctx_iso_worker" aria-expanded="true"'))
+    assert.ok(dom.root.innerHTML.includes('✓ Aprovado'))
   } finally {
     dom.dispose()
   }

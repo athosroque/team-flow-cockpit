@@ -147,15 +147,18 @@ test('topBar calcula contadores e Bloqueados a partir de botsInScope(applyBotOrd
   assert.ok(topBarBlock.includes('const blockedCount = scopedBots.filter('))
 })
 
-test('sub-card do worker mostra Item clicável com data-open-item e linha Tarefa', () => {
+test('sub-card do worker exibe badge clicável do item no topo e não repete a linha Tarefa', () => {
   const threadStart = frame.indexOf('function workerThread')
   const threadEnd = frame.indexOf('function botCountSummary')
   const threadBlock = frame.slice(threadStart, threadEnd)
+  assert.ok(threadBlock.includes('resolveLinkedItemForWorker(worker, snapshot)'))
+  assert.ok(threadBlock.includes('const reviewStatus = linkedItem ? reviewStatusForItem(linkedItem) : null'))
+  assert.ok(threadBlock.includes('const headBadgesHtml = linkedItem'))
   assert.ok(threadBlock.includes('data-open-item="${esc(linkedItemKey)}"'))
-  assert.ok(threadBlock.includes('#${worker.itemNumber}'))
-  assert.ok(threadBlock.includes('worker.itemTitle'))
-  assert.ok(threadBlock.includes("worker.title && !isSession"))
-  assert.ok(threadBlock.includes('<span class="k">Tarefa</span>'))
+  assert.ok(threadBlock.includes('class="thread-item-badge"'))
+  assert.ok(threadBlock.includes('#${linkedItem.number}'))
+  assert.ok(threadBlock.includes('thread-head-badges'))
+  assert.equal(threadBlock.includes('<span class="k">Tarefa</span>'), false)
   assert.ok(threadBlock.includes('workerModelHtml(worker)'))
   assert.equal(threadBlock.includes('<span class="k">Modelo</span>'), false)
   const clickStart = frame.indexOf("root.addEventListener('click'")
@@ -169,8 +172,10 @@ test('botão Item no sub-card do worker expõe title completo com número e tít
   const threadEnd = frame.indexOf('function botCountSummary')
   const threadBlock = frame.slice(threadStart, threadEnd)
   assert.ok(threadBlock.includes('data-open-item="${esc(linkedItemKey)}"'))
-  assert.ok(threadBlock.includes('title="${esc(`#${worker.itemNumber}${mergedTitleFull ? ` · ${mergedTitleFull}` : \'\'}`)}"'))
-  assert.ok(threadBlock.includes('class="thread-item-title" title="${esc(mergedTitleFull)}"'))
+  assert.ok(threadBlock.includes('class="thread-item-badge"'))
+  assert.ok(threadBlock.includes('Abrir item #${linkedItem.number}'))
+  assert.ok(threadBlock.includes('linkedItem.title'))
+  assert.ok(threadBlock.includes('class="thread-title" title="${esc(`${worker.parentBotName} · ${titleFull}`)}"'))
 })
 
 test('CSS do sub-card de worker contém contenção e truncamento para evitar estouro horizontal', () => {
@@ -201,7 +206,9 @@ test('Workspace remove refs/heads/ visualmente preservando data-workspace-branch
   const threadBlock = frame.slice(threadStart, threadEnd)
   assert.ok(threadBlock.includes('data-workspace-branch="${esc(worker.worktreeBranch ?? \'\')}"'))
   assert.ok(threadBlock.includes('>Abrir ↗</button>'))
-  assert.ok(threadBlock.includes('<span class="k">Workspace:</span>'))
+  assert.equal(threadBlock.includes('<span class="k">Workspace:</span>'), false)
+  assert.equal(threadBlock.includes('Workspace:'), false)
+  assert.ok(threadBlock.includes('🌿 <span class="thread-ws-name">'))
   assert.ok(threadBlock.includes('<code title="${esc(rawBranch)}">${esc(branch)}</code>'))
 })
 
@@ -489,17 +496,23 @@ test('Proposta 3: thread com modelo mono abaixo do título, badge estado+tempo e
   assert.ok(css.includes('font-family: var(--tf-mono)'))
 })
 
-test('Proposta 3: rodapé unificado com Workspace à esquerda, Abrir ↗ à direita e chip Ferramenta intacto', () => {
+test('Proposta 3: rodapé compacto em 1 linha com Worker #N copiável, worktree e Abrir ↗ à direita', () => {
   const threadStart = frame.indexOf('function workerThread')
   const threadEnd = frame.indexOf('function botCountSummary')
   const threadBlock = frame.slice(threadStart, threadEnd)
-  assert.ok(threadBlock.includes('<div class="thread-foot">'))
-  assert.ok(threadBlock.includes('<span class="k">Workspace:</span>'))
+  assert.ok(threadBlock.includes('data-dom-key="thread-foot:${esc(worker.dispatchId)}"'))
+  assert.ok(threadBlock.includes('thread-foot-left'))
+  assert.ok(threadBlock.includes('thread-worker-name'))
+  assert.ok(threadBlock.includes('data-copy-dispatch-id="${esc(worker.dispatchId)}"'))
+  assert.ok(threadBlock.includes('title="${esc(technicalCopyTitle)}"'))
+  assert.ok(threadBlock.includes('🌿 <span class="thread-ws-name">'))
+  assert.equal(threadBlock.includes('Workspace:'), false)
   assert.ok(threadBlock.includes('>Abrir ↗</button>'))
   for (const attr of ['data-open-workspace', 'data-workspace-identity', 'data-workspace-branch', 'data-workspace-host']) {
     assert.ok(threadBlock.includes(attr))
   }
-  assert.ok(threadBlock.includes('<div class="thread-line"><span class="k">Ferramenta</span>${toolPillHtml(worker.toolName, worker.toolInput, worker.fullToolText)}</div>'))
+  assert.ok(threadBlock.includes('data-dom-key="thread-tool:${esc(worker.dispatchId)}"'))
+  assert.ok(threadBlock.includes('<span class="k">Ferramenta</span>${toolPillHtml(worker.toolName, worker.toolInput, worker.fullToolText)}</div>'))
   assert.ok(css.includes('.thread-foot .mini-btn'))
   assert.ok(css.includes('justify-content: space-between'))
 })
@@ -522,15 +535,15 @@ test('Bloco A: ícones oficiais substituem ✦/⚡ nas pills e filtros de motor 
   assert.match(css, /\.pill\s+\.engine-icon\s*\{[^}]*margin-right:\s*0;/s)
 })
 
-test('Bloco A: sessão Home executando sem Item/Tarefa exibe Pedido acima de Ferramenta com clamp de 2 linhas', () => {
+test('Bloco A: sessão Home executando sem Tarefa exibe Pedido acima de Ferramenta com clamp de 2 linhas', () => {
   const threadStart = frame.indexOf('function workerThread')
   const threadEnd = frame.indexOf('function botCountSummary')
   const threadBlock = frame.slice(threadStart, threadEnd)
   assert.ok(threadBlock.includes('worker.fullPrompt ?? worker.prompt'))
   assert.ok(threadBlock.includes("isSession && worker.state === 'working'"))
-  assert.ok(threadBlock.includes('!hasItemLine && !hasTaskLine'))
+  assert.ok(threadBlock.includes('isSession && worker.state === \'working\' && promptFull'))
   assert.ok(threadBlock.includes('<span class="k">Pedido</span><span class="pedido-text"'))
-  assert.ok(threadBlock.indexOf('${pedidoLine}') > threadBlock.indexOf('${taskLine}'))
+  assert.equal(threadBlock.includes('taskLine'), false)
   assert.ok(threadBlock.indexOf('${pedidoLine}') < threadBlock.indexOf('${toolLine}'))
   assert.match(css, /\.pedido-text\s*\{[^}]*display:\s*-webkit-box;[^}]*-webkit-line-clamp:\s*2;[^}]*-webkit-box-orient:\s*vertical;[^}]*overflow:\s*hidden;/s)
 })
@@ -764,36 +777,32 @@ test('Drawer Opção A: lista compacta Execuções (N), destaque de falha e micr
   assert.ok(css.includes('.ghost-btn'))
 })
 
-test('Sub-card: Item e Tarefa fundidos em #<N> ↗ com título truncado e deduplicação tolerante', () => {
+test('Sub-card: badge do item no topo + status de revisão, sem linha Tarefa duplicada', () => {
   const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
-  assert.ok(threadBlock.includes('thread-item-task'))
-  assert.ok(threadBlock.includes('data-open-item="${esc(linkedItemKey)}"'))
-  assert.ok(threadBlock.includes('<span class="thread-item-ref"><strong>#${worker.itemNumber}</strong> ↗</span>'))
-  assert.ok(threadBlock.includes('class="thread-item-title" title="${esc(mergedTitleFull)}"'))
-  assert.ok(threadBlock.includes('titlesEquivalentForUi(linkedItemTitle, taskTitle)'))
-  assert.ok(threadBlock.includes('worker.title && !isSession && (!hasLinkedItem || taskIsDistinct)'))
-  assert.match(
-    css,
-    /\.thread-line \.thread-item-title\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s
-  )
+  assert.ok(threadBlock.includes('thread-head-badges'))
+  assert.ok(threadBlock.includes('class="thread-item-badge" data-open-item="${esc(linkedItemKey)}"'))
+  assert.ok(threadBlock.includes('#${linkedItem.number}'))
+  assert.ok(threadBlock.includes('reviewStatusForItem(linkedItem)'))
+  assert.ok(threadBlock.includes('thread-review-status'))
+  assert.equal(threadBlock.includes('Tarefa</span>'), false)
+  assert.equal(threadBlock.includes('taskLine'), false)
+  assert.ok(threadBlock.includes('friendlyWorkerLabel(worker, ordinals'))
   assert.equal(titlesEquivalentForUi('Pedido: Ajustar o Drawer!', 'pedido ajustar o drawer'), true)
   assert.equal(titlesEquivalentForUi('  Ajustar  o   Drawer...', 'Ajustar o drawer'), true)
   assert.equal(titlesEquivalentForUi('Pedido: Pedido: Ajustar o Drawer', 'Ajustar o Drawer'), true)
   assert.equal(titlesEquivalentForUi('Ajustar o Drawer', 'Ajustar o Dashboard'), false)
 })
 
-test('Sub-card: linha inteira do Item é clicável/acessível com data-open-item e destaque forte no #N', () => {
+test('Sub-card: badge do Item é clicável/acessível com data-open-item e SVG limpo', () => {
   const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
   assert.ok(
     threadBlock.includes(
-      '<button type="button" class="thread-line thread-item-task thread-item-open" data-open-item="${esc(linkedItemKey)}"'
+      '<button type="button" class="thread-item-badge" data-open-item="${esc(linkedItemKey)}"'
     )
   )
-  assert.ok(threadBlock.includes('<span class="k">Item</span>'))
-  assert.ok(threadBlock.includes('<span class="thread-item-ref"><strong>#${worker.itemNumber}</strong> ↗</span>'))
-  assert.ok(threadBlock.includes('class="thread-item-title" title="${esc(mergedTitleFull)}"'))
-  assert.ok(threadBlock.includes('title="${esc(`#${worker.itemNumber}${mergedTitleFull ? ` · ${mergedTitleFull}` : \'\'}`)}"'))
-  // a linha e qualquer filho dela resolvem [data-open-item] no clique e no teclado
+  assert.ok(threadBlock.includes('ITEM_BADGE_SVG'))
+  assert.ok(threadBlock.includes('title="${esc(`Abrir item #${linkedItem.number}'))
+  // o badge e qualquer filho dele resolvem [data-open-item] no clique e no teclado
   const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"))
   assert.ok(clickBlock.includes('[data-open-item]'))
   assert.ok(clickBlock.includes('target.dataset.openItem'))
@@ -802,14 +811,11 @@ test('Sub-card: linha inteira do Item é clicável/acessível com data-open-item
   assert.ok(keydownBlock.includes("closestElementFromTarget(event.target, '[data-open-item]')"))
   assert.ok(keydownBlock.includes("const isSpace = key === ' ' || key === 'Spacebar' || key === 'Space'"))
   assert.ok(keydownBlock.includes('renderDrawer()'))
-  // CSS: linha clicável, hover/focus visíveis e destaque do número
-  assert.match(css, /\.thread-item-open\s*\{[^}]*cursor:\s*pointer;/s)
-  assert.match(css, /\.thread-item-open\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s)
-  assert.match(css, /\.thread-item-open:hover\s*\{/)
-  assert.match(css, /\.thread-item-open:focus-visible\s*\{/)
-  assert.match(css, /\.thread-item-open:hover\s+\.thread-item-title,[^{]*\{[^}]*text-decoration:\s*underline;/s)
-  assert.match(css, /\.thread-item-ref\s*\{[^}]*font-family:\s*var\(--tf-mono\);[^}]*font-weight:\s*800;[^}]*border:\s*1px solid/s)
-  assert.ok(css.includes('.thread-item-ref strong'))
+  // CSS: badge clicável, hover/focus visíveis
+  assert.match(css, /\.thread-item-badge\s*\{[^}]*cursor:\s*pointer;/s)
+  assert.match(css, /\.thread-item-badge:hover\s*\{/)
+  assert.match(css, /\.thread-item-badge:focus-visible\s*\{/)
+  assert.match(css, /\.thread-item-badge-icon\s*\{/)
 })
 
 test('Rodapé Workspace omite branch redundante mantendo-a no tooltip e preserva data-* do Abrir', () => {
@@ -850,7 +856,7 @@ test('Opção 2: bloco Pedido reconhece agent mail com avatar do remetente em sn
   const threadEnd = frame.indexOf('function botCountSummary')
   const threadBlock = frame.slice(threadStart, threadEnd)
   assert.ok(threadBlock.includes('const pedidoMail = showPedido ? parseAgentMail(promptFull) : null'))
-  assert.ok(threadBlock.includes('agentMailPedidoHtml(pedidoMail, promptFull)'))
+  assert.ok(threadBlock.includes('agentMailPedidoHtml(pedidoMail, promptFull, `thread-pedido:${worker.dispatchId}`)'))
   assert.ok(threadBlock.includes('<span class="k">Pedido</span><span class="pedido-text" title="${esc(promptFull)}">${esc(worker.prompt ?? promptFull)}</span>'))
   assert.match(css, /\.pedido-mail\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;/s)
   assert.match(css, /\.pedido-mail-subject\s*\{[^}]*display:\s*-webkit-box;[^}]*-webkit-line-clamp:\s*2;[^}]*-webkit-box-orient:\s*vertical;[^}]*overflow:\s*hidden;/s)
@@ -1648,7 +1654,7 @@ test('Bots do time e Dono: modelo real só aparece quando confirmado e motor rea
   assert.equal(shortBlock.includes('gemini-4-hydrogen'), false)
 })
 
-test('Polimento 2: worker (!isSession) exibe título legível, modelo curto sem provider, ferramenta no cabeçalho e ctx_ só no corpo', () => {
+test('Polimento 2: worker (!isSession) exibe título legível, modelo curto sem provider, ferramenta no cabeçalho e worker amigável copiável', () => {
   const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
   assert.ok(threadBlock.includes("const isSession = worker.kind === 'session'"))
   assert.ok(threadBlock.includes('const workerFallbackTitle = workerReadableTitle(worker)'))
@@ -1662,9 +1668,12 @@ test('Polimento 2: worker (!isSession) exibe título legível, modelo curto sem 
   assert.ok(threadBlock.includes('!isSession && hasTool'))
   assert.ok(threadBlock.includes('toolPillHtml(worker.toolName, worker.toolInput, worker.fullToolText)'))
   assert.ok(threadBlock.includes('isSession && hasTool'))
-  assert.ok(threadBlock.includes('const execMetaLine = !isSession'))
-  assert.ok(threadBlock.includes('thread-exec-meta'))
-  assert.ok(threadBlock.includes('class="thread-exec-id" title="${esc(worker.dispatchId)}"'))
+  assert.ok(threadBlock.includes('friendlyWorkerLabel(worker, ordinals'))
+  assert.ok(threadBlock.includes('data-copy-dispatch-id="${esc(worker.dispatchId)}"'))
+  assert.ok(threadBlock.includes('title="${esc(technicalCopyTitle)}"'))
+  assert.equal(threadBlock.includes('const execMetaLine = !isSession'), false)
+  assert.equal(threadBlock.includes('<span class="k">Execução</span>'), false)
+  assert.equal(threadBlock.includes('class="thread-exec-id"'), false)
   assert.ok(threadBlock.includes('data-toggle-thread="${esc(worker.dispatchId)}"'))
   const displayBlock = frame.slice(frame.indexOf('function workerModelDisplay'), frame.indexOf('function workerModelHtml'))
   assert.ok(displayBlock.includes('isHomeSession(worker) ? compact : shortModelName(compact) || compact'))
@@ -1678,16 +1687,15 @@ test('Polimento 2: worker (!isSession) exibe título legível, modelo curto sem 
     css,
     /\.thread-head-tool\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s
   )
-  assert.match(
-    css,
-    /\.thread-exec-id\s*\{[^}]*font-family:\s*var\(--tf-mono\);[^}]*color:\s*var\(--tf-muted\);[^}]*font-size:\s*10px;/s
-  )
+  assert.ok(css.includes('.thread-copy-id'))
+  assert.ok(css.includes('.thread-worker-name'))
 })
 
-test('Polimento 3: títulos quase idênticos não duplicam a linha Tarefa e títulos diferentes continuam exibindo', () => {
+test('Polimento 3: título fica só no topo do subcard (linha Tarefa removida em todos os casos)', () => {
   const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
-  assert.ok(threadBlock.includes('titlesEquivalentForUi(linkedItemTitle, taskTitle)'))
-  assert.ok(threadBlock.includes('worker.title && !isSession && (!hasLinkedItem || taskIsDistinct)'))
+  assert.equal(threadBlock.includes('Tarefa</span>'), false)
+  assert.equal(threadBlock.includes('taskLine'), false)
+  assert.equal(threadBlock.includes('taskIsDistinct'), false)
   const linked = 'Team Flow Cockpit: ler avatares reais dos bots remotos do Remote via SSH'
   const task = 'Team Flow Cockpit: avatares reais de bots remotos via SSH'
   assert.equal(titlesEquivalentForUi(linked, task), true)
@@ -1773,8 +1781,9 @@ test('Bloco D1: hover do grid é reconciliado com o DOM após render() para não
   assert.ok(bindBlock.includes('frozenBotOrderIds = null'))
   assert.ok(bindBlock.includes('render()'))
   const renderBlock = frame.slice(frame.indexOf('function render()'), frame.indexOf('type InspectorIconName'))
-  assert.ok(renderBlock.includes('root.innerHTML'))
-  assert.ok(renderBlock.indexOf('root.innerHTML') < renderBlock.indexOf('bindBotsGridHover()'))
+  assert.ok(renderBlock.includes('patchContainerHtml('))
+  assert.equal(renderBlock.includes('root.innerHTML ='), false)
+  assert.ok(renderBlock.indexOf('patchContainerHtml(') < renderBlock.indexOf('bindBotsGridHover()'))
 })
 
 test('Bloco D2: Escape fecha popover e Drawer, e renderDrawer limpa selectedItem órfão via closeDrawer', () => {
@@ -3268,4 +3277,32 @@ test('Rodada a rodada: worker do Drawer exibe barras, ♻, contagem e mediana/pi
   assert.ok(css.includes('.exec-rounds'))
   assert.ok(css.includes('.rr-stats'))
   assert.ok(css.includes('.rounds-bars.worker'))
+})
+
+test('Refresh preserva UI aberta: reconciliacao de DOM em root/drawer/popover e chaves estaveis', () => {
+  const renderBlock = frame.slice(frame.indexOf('function render(): void'), frame.indexOf('type InspectorIconName'))
+  assert.ok(renderBlock.includes('patchContainerHtml('))
+  assert.equal(renderBlock.includes('root.innerHTML ='), false)
+  assert.ok(renderBlock.includes('if (selectedItem !== null || selectedDoneItem !== null) renderDrawer()'))
+  const drawerBlock = frame.slice(
+    frame.indexOf('function renderDrawer'),
+    frame.indexOf('function closeDrawer')
+  )
+  assert.ok(drawerBlock.includes('patchContainerHtml('))
+  assert.equal(drawerBlock.includes('drawer.innerHTML ='), false)
+  assert.ok(drawerBlock.includes('drawer.hidden = false'))
+  const popoverBlock = frame.slice(
+    frame.indexOf('function patchTelemetryDom'),
+    frame.indexOf('function render(): void')
+  )
+  assert.ok(popoverBlock.includes('morphElement(popover, next)'))
+  assert.ok(frame.includes('data-dom-key="bot:${esc(bot.id)}"'))
+  assert.ok(frame.includes('data-dom-key="thread:${esc(worker.dispatchId)}"'))
+  assert.ok(frame.includes('data-dom-key="thread-body:${esc(worker.dispatchId)}"'))
+  assert.ok(frame.includes('data-dom-key="thread-foot:${esc(worker.dispatchId)}"'))
+  assert.ok(frame.includes('data-dom-key="thread-telemetry:${esc(worker.dispatchId)}"'))
+  assert.ok(frame.includes('data-dom-key="exec:${esc(id || \'unknown\')}"'))
+  assert.ok(frame.includes('expandedThreads.has(worker.dispatchId)'))
+  assert.ok(frame.includes('selectedItem = target.dataset.openItem'))
+  assert.ok(frame.includes('boundHoverGrids.has(grid)'))
 })
