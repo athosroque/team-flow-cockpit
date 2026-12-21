@@ -1,4 +1,4 @@
-import type { BotNode, FlowEdge, TaskFlowItem, TelemetrySnapshot } from '../types'
+import type { AvatarSource, BotNode, FlowEdge, TaskFlowItem, TelemetrySnapshot } from '../types'
 import type { PanelLocale } from './i18n'
 import { itemCompositeKey } from './view-helpers'
 
@@ -11,6 +11,14 @@ export interface HandoffCard {
   kind: FlowEdge['kind']
   active: boolean
   label: string
+  fromAvatar?: AvatarSource
+  fromAccent?: string
+  toAvatar?: AvatarSource
+  toAccent?: string
+  fromFolder?: string
+  toFolder?: string
+  fromHostId?: string
+  toHostId?: string
   itemNumber?: number
   itemTitle?: string
   itemOpenKey?: string
@@ -70,6 +78,8 @@ export function buildHandoffCards(
     if (!fromBotId.trim() || !toBotId.trim()) continue
     if (visible && !visible.has(fromBotId) && !visible.has(toBotId)) continue
     const item = findItemForEdge(edge, items)
+    const fromNode = bots.find((bot) => bot.id === fromBotId)
+    const toNode = bots.find((bot) => bot.id === toBotId)
     cards.push({
       id: edge.id,
       fromBotId,
@@ -79,6 +89,14 @@ export function buildHandoffCards(
       kind: edge.kind,
       active: edge.active === true,
       label: edge.label ?? '',
+      ...(fromNode?.avatar ? { fromAvatar: fromNode.avatar } : {}),
+      ...(fromNode?.accentHex ? { fromAccent: fromNode.accentHex } : {}),
+      ...(toNode?.avatar ? { toAvatar: toNode.avatar } : {}),
+      ...(toNode?.accentHex ? { toAccent: toNode.accentHex } : {}),
+      ...(fromNode?.folder ? { fromFolder: fromNode.folder } : {}),
+      ...(toNode?.folder ? { toFolder: toNode.folder } : {}),
+      ...(fromNode?.hostId ? { fromHostId: fromNode.hostId } : {}),
+      ...(toNode?.hostId ? { toHostId: toNode.hostId } : {}),
       ...(edge.itemNumber != null ? { itemNumber: edge.itemNumber } : {}),
       ...(item
         ? { itemTitle: item.title, itemOpenKey: itemCompositeKey(item, bots) }
@@ -97,9 +115,36 @@ function escapeHandoffHtml(value: unknown): string {
     .replace(/'/g, '&#39;')
 }
 
-function renderHandoffPillHtml(card: HandoffCard): string {
-  const route = `${escapeHandoffHtml(card.fromBot)} → ${escapeHandoffHtml(card.toBot)}`
-  const numberSuffix = card.itemNumber != null ? ` · #${escapeHandoffHtml(card.itemNumber)}` : ''
+function initials(name: string): string {
+  const parts = name
+    .split(/[\s_-]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+  return parts.map((part) => part.charAt(0).toUpperCase()).join('') || '?'
+}
+
+function assetUrl(src: string | null | undefined): string {
+  if (!src) return ''
+  if (/^(data:|https?:)/.test(src)) return src
+  return `../${src.replace(/^\.\//, '')}`
+}
+
+function handoffAvatarHtml(
+  avatar: AvatarSource | undefined,
+  accent: string | undefined,
+  name: string,
+  extraClass: string
+): string {
+  const bg = accent || '#475569'
+  const fallback = escapeHandoffHtml(initials(name))
+  const cls = `avatar xs ${extraClass}`.trim()
+  if (avatar?.src) {
+    return `<span class="${cls}" style="background:${escapeHandoffHtml(bg)}" data-fallback="${fallback}"><img src="${escapeHandoffHtml(assetUrl(avatar.src))}" alt="" loading="lazy" draggable="false" /></span>`
+  }
+  return `<span class="${cls}" style="background:${escapeHandoffHtml(bg)}">${fallback}</span>`
+}
+
+function handoffTitle(card: HandoffCard): string {
   const itemDetail = card.itemTitle
     ? card.itemNumber != null
       ? `#${card.itemNumber} · ${card.itemTitle}`
@@ -111,27 +156,86 @@ function renderHandoffPillHtml(card: HandoffCard): string {
     .map((part) => (part ?? '').trim())
     .filter(Boolean)
     .join(' · ')
-  const title = escapeHandoffHtml(titleSource || `${card.fromBot} → ${card.toBot}`)
-  const activeClass = card.active ? ' is-active' : ''
-  if (card.itemOpenKey) {
-    return `<button type="button" class="handoff-pill${activeClass}" data-open-item="${escapeHandoffHtml(card.itemOpenKey)}" title="${title}">${route}${numberSuffix}</button>`
-  }
-  return `<span class="handoff-pill${activeClass}" title="${title}">${route}${numberSuffix}</span>`
+  return escapeHandoffHtml(titleSource || `${card.fromBot} → ${card.toBot}`)
 }
 
-export function renderHandoffsStripHtml(
+function handoffPillBodyHtml(card: HandoffCard): string {
+  const fromName = escapeHandoffHtml(card.fromBot)
+  const toName = escapeHandoffHtml(card.toBot)
+  const fromAvatar = handoffAvatarHtml(card.fromAvatar, card.fromAccent, card.fromBot, 'handoff-avatar')
+  const toAvatar = handoffAvatarHtml(card.toAvatar, card.toAccent, card.toBot, 'handoff-avatar')
+  const itemBadge =
+    card.itemNumber != null
+      ? `<span class="handoff-item-badge">#${escapeHandoffHtml(card.itemNumber)}</span>`
+      : ''
+  return `<span class="handoff-bot">${fromAvatar}<span class="handoff-bot-name">${fromName}</span></span><span class="handoff-arrow" aria-hidden="true">→</span><span class="handoff-bot">${toAvatar}<span class="handoff-bot-name">${toName}</span></span>${itemBadge}`
+}
+
+function renderHandoffPillHtml(card: HandoffCard): string {
+  const activeClass = card.active ? ' is-active' : ''
+  const attrs = `data-handoff-from="${escapeHandoffHtml(card.fromBotId)}" data-handoff-to="${escapeHandoffHtml(card.toBotId)}" data-handoff-id="${escapeHandoffHtml(card.id)}"`
+  const title = handoffTitle(card)
+  const body = handoffPillBodyHtml(card)
+  if (card.itemOpenKey) {
+    return `<button type="button" class="handoff-pill${activeClass}" ${attrs} data-open-item="${escapeHandoffHtml(card.itemOpenKey)}" title="${title}">${body}</button>`
+  }
+  if (card.toBotId.trim()) {
+    const folderAttr = card.toFolder ? ` data-bot-folder="${escapeHandoffHtml(card.toFolder)}"` : ''
+    const hostAttr = card.toHostId ? ` data-host-id="${escapeHandoffHtml(card.toHostId)}"` : ''
+    return `<button type="button" class="handoff-pill${activeClass}" ${attrs} data-open-bot="${escapeHandoffHtml(card.toBotId)}" data-bot-name="${escapeHandoffHtml(card.toBot)}"${folderAttr}${hostAttr} title="${title}">${body}</button>`
+  }
+  return `<span class="handoff-pill${activeClass}" ${attrs} title="${title}">${body}</span>`
+}
+
+/** Barra compacta `● Em handoff (N)` dentro de BOTS DO TIME; oculta quando não há handoff ativo. */
+export function renderHandoffsBarHtml(
   handoffs: readonly HandoffCard[],
   locale: PanelLocale = 'pt-BR'
 ): string {
-  if (!handoffs || handoffs.length === 0) return ''
-  const activeCount = handoffs.filter((card) => card.active).length
+  const active = (handoffs ?? []).filter((card) => card.active)
+  if (active.length === 0) return ''
   const isEnglish = locale === 'en'
-  const label =
-    activeCount > 0
-      ? isEnglish
-        ? `Active handoffs (${activeCount})`
-        : `Handoffs ativos (${activeCount})`
-      : `Handoffs (${handoffs.length})`
-  const pills = handoffs.map(renderHandoffPillHtml).join('')
-  return `<div class="handoffs-strip"><span class="handoffs-strip-label">${escapeHandoffHtml(label)}</span>${pills}</div>`
+  const label = isEnglish ? `● In handoff (${active.length})` : `● Em handoff (${active.length})`
+  const pills = active.map(renderHandoffPillHtml).join('')
+  return `<div class="handoffs-bar" data-dom-key="handoffs-bar" role="region" aria-label="${escapeHandoffHtml(isEnglish ? 'Handoffs in progress' : 'Handoffs em andamento')}"><span class="handoffs-bar-label">${escapeHandoffHtml(label)}</span><span class="handoffs-bar-pills">${pills}</span></div>`
+}
+
+/** Pílula compacta da coluna VÍNCULO: `<sigla remetente> → <sigla destino> <nome destino>`. */
+export function renderHandoffLinkPillHtml(card: HandoffCard): string {
+  const titleParts = [
+    `${card.fromBot} → ${card.toBot}`,
+    card.itemNumber != null ? `#${card.itemNumber}` : '',
+    card.itemTitle ?? '',
+    card.label
+  ]
+    .map((part) => (part ?? '').trim())
+    .filter(Boolean)
+  const title = escapeHandoffHtml(titleParts.join(' · '))
+  const fromAvatar = handoffAvatarHtml(card.fromAvatar, card.fromAccent, card.fromBot, 'handoff-mini-avatar')
+  const toAvatar = handoffAvatarHtml(card.toAvatar, card.toAccent, card.toBot, 'handoff-mini-avatar')
+  return `<span class="handoff-link-pill" data-handoff-from="${escapeHandoffHtml(card.fromBotId)}" data-handoff-to="${escapeHandoffHtml(card.toBotId)}" title="${title}">${fromAvatar}<span class="handoff-arrow" aria-hidden="true">→</span>${toAvatar}<span class="handoff-link-name">${escapeHandoffHtml(card.toBot)}</span></span>`
+}
+
+export function findActiveHandoffForItem(
+  handoffs: readonly HandoffCard[],
+  item: Pick<TaskFlowItem, 'number' | 'ownerBotId'>,
+  itemKey?: string
+): HandoffCard | undefined {
+  const active = (handoffs ?? []).filter((card) => card.active)
+  if (itemKey) {
+    const byKey = active.find((card) => card.itemOpenKey === itemKey)
+    if (byKey) return byKey
+  }
+  return active.find(
+    (card) =>
+      card.itemNumber === item.number &&
+      (card.fromBotId === item.ownerBotId || card.toBotId === item.ownerBotId)
+  )
+}
+
+export function handoffRelatedBotIds(card: Pick<HandoffCard, 'fromBotId' | 'toBotId'>): string[] {
+  const ids: string[] = []
+  if (card.fromBotId) ids.push(card.fromBotId)
+  if (card.toBotId && card.toBotId !== card.fromBotId) ids.push(card.toBotId)
+  return ids
 }

@@ -326,6 +326,15 @@ function chatScopeLabelFor(chat: RawBotChat | undefined): string {
   return title || 'Chat'
 }
 
+/** `true` quando o registro do chat é a Home do bot (`home: true` ou título Home legado). */
+function chatRecordIsHome(chat: RawBotChat | undefined): boolean {
+  if (!chat) return false
+  if (chat.home === true) return true
+  if (chat.home === false) return false
+  const title = (chat.title ?? '').trim().toLowerCase()
+  return title === 'home' || title === 'home chat'
+}
+
 function findModelContextLimit(
   limits: Record<string, number> | undefined,
   source: string | null | undefined,
@@ -1493,6 +1502,7 @@ function buildLiveSessions(
       hostDetail: tree.hostDetail ?? bot.hostDetail
     })
     const title = chat?.title?.trim() || `${bot.name} · Home`
+    const sessionIsHome = chat ? chatRecordIsHome(chat) : isHomeWorktree(tree)
     const promptRaw = clampText(
       (workingAgent?.prompt?.trim() || chat?.lastAsked?.trim() || '').trim()
     )
@@ -1550,6 +1560,7 @@ function buildLiveSessions(
         validTimestamp(tree.lastActivityAt) ??
         0,
       kind: 'session',
+      ...(sessionIsHome ? { homeChat: true } : {}),
       ...executionRichness(workingAgent, tree, 'session', chat?.lastActivityAt),
       ...attention,
       ...(attentionSignal.kind !== 'ok' ? { attentionKind: attentionSignal.kind } : {}),
@@ -2030,6 +2041,7 @@ function composeBotNode(
   const modelLabel = modelLabelFor(modelSource ?? sourceAgent)
   const modelContextLimit = findModelContextLimit(modelContextLimits, modelSource, modelLabel)
   const chatLastActivityAtMs = validTimestamp(cardChat?.lastActivityAt)
+  const chatLastAsked = (cardChat?.lastAsked ?? '').trim()
   return {
     id: record.id,
     folder: record.folder,
@@ -2048,6 +2060,7 @@ function composeBotNode(
     ...(modelContextLimit !== undefined ? { modelContextLimit } : {}),
     chatScopeLabel: chatScopeLabelFor(cardChat),
     ...(chatLastActivityAtMs !== undefined ? { chatLastActivityAtMs } : {}),
+    ...(chatLastAsked ? { chatLastAsked: clampText(chatLastAsked) } : {}),
     avatar: record.avatar,
     accentHex: record.avatarColor || accentForFolder(record.folder),
     liveState: liveStateFor(needsYou, workers, open),
@@ -2075,17 +2088,23 @@ function buildEdges(bots: BotNode[], items: TaskFlowItem[], workers: WorkerExecu
     return bots.find((bot) => bot.name.trim().toLowerCase() === clean)
   }
   const ownerByDispatch = new Map<string, string>()
+  const itemByDispatch = new Map<string, TaskFlowItem>()
   for (const item of items) {
-    for (const dispatch of item.linkedDispatches) ownerByDispatch.set(dispatch, item.ownerBotId)
+    for (const dispatch of item.linkedDispatches) {
+      ownerByDispatch.set(dispatch, item.ownerBotId)
+      if (!itemByDispatch.has(dispatch)) itemByDispatch.set(dispatch, item)
+    }
   }
 
   for (const worker of workers) {
     if (worker.kind === 'session') continue
+    const item = itemByDispatch.get(worker.dispatchId)
     const owner = ownerByDispatch.get(worker.dispatchId) ?? worker.parentBotId
     add({
       id: `worker:${worker.dispatchId}`,
-      fromBotId: worker.parentBotId,
-      toBotId: owner,
+      fromBotId: owner,
+      toBotId: worker.parentBotId,
+      ...(item ? { itemNumber: item.number } : {}),
       kind: 'worker-delegation',
       active: worker.state === 'working',
       label: `${worker.dispatchId} · ${worker.host}`
@@ -2803,6 +2822,7 @@ function applySnapshotCompactionLevel(
     compactRecordText(botRecord, 'fullRoleLabel', level.full)
     compactRecordText(botRecord, 'roleLabel', level.text, true)
     compactRecordText(botRecord, 'hostDetail', level.text)
+    compactRecordText(botRecord, 'chatLastAsked', level.text)
     if (level.roundsMax) trimRoundSeriesForBudget(bot.chatRounds, level.roundsMax)
     for (const worker of bot.activeWorkers ?? []) {
       const workerRecord = worker as unknown as Record<string, unknown>

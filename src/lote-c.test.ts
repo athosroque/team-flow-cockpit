@@ -900,8 +900,19 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     )
     assert.ok(agMissingCard.includes('Antigravity · sem telemetria local'))
 
-    // Item 113: topo fixo no Home + subcards com métricas isoladas e dropdown integrado (Opção A).
-    assert.ok(dom.root.innerHTML.includes('Somente Home'))
+    // Item 113/121: topo fixo no Home + subcards com métricas isoladas e dropdown integrado (Opção A).
+    const botTesteCard = dom.root.innerHTML.slice(
+      dom.root.innerHTML.indexOf('data-bot-card="bot-teste"'),
+      dom.root.innerHTML.indexOf('data-bot-card="bot-200k"')
+    )
+    assert.equal(botTesteCard.includes('Somente Home'), false, 'com workers/chats paralelos não exibe Somente Home')
+    assert.ok(botTesteCard.includes('6 workers ativos · 1 chat paralelo'))
+    assert.ok(botTesteCard.includes('data-thread-key="session:bot-teste:chat-handoff"'))
+    const bot200kCard = dom.root.innerHTML.slice(
+      dom.root.innerHTML.indexOf('data-bot-card="bot-200k"'),
+      dom.root.innerHTML.indexOf('data-bot-card="bot-antigravity"')
+    )
+    assert.ok(bot200kCard.includes('Somente Home'), 'sem subcards paralelos mantém Somente Home')
     assert.ok(dom.root.innerHTML.includes('class="pill metrics-dd-btn ctx-pill ctx-tone-green" data-toggle-thread="ctx_iso_worker" aria-expanded="false"'))
     assert.ok(dom.root.innerHTML.includes('ctx 275,0k · 28% · 64r'))
     assert.ok(dom.root.innerHTML.includes('⚠ 2×'))
@@ -932,7 +943,13 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(html.includes('↻ 6,34M'))
     assert.ok(html.includes('↓ 16,1k'))
     assert.ok(html.includes('⚠ 2× cache miss'))
-    assert.ok(html.includes('Worker #4 · 64 rodadas'))
+    // Item 121 (6): expandido oculta as pílulas compactas do cabeçalho (sem ctx/↑↓ duplicados).
+    assert.equal(html.includes('metrics-dd-btn ctx-pill ctx-tone-green" data-toggle-thread="ctx_iso_worker"'), false)
+    assert.equal(html.includes('ctx 275,0k · 28% · 64r'), false)
+    assert.equal(html.includes('↑275,0k ↓16,1k'), false)
+    // Item 121 (7): legenda do gráfico sem repetir Worker #N; (8): últimas N só com total > 16.
+    assert.equal(html.includes('Worker #4 · 64 rodadas'), false)
+    assert.ok(html.includes('64 rodadas</strong> · med '))
     assert.ok(html.includes('últimas 3 rodadas'))
     assert.ok(html.includes('bot-hbar-fill ctx-fill-green'))
     assert.ok(html.includes('bot-seg-miss'))
@@ -963,7 +980,9 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     dom.root.dispatch('click', { target: toggleSession })
     html = dom.root.innerHTML
     assert.ok(html.includes('class="worker-telemetry"'))
-    assert.ok(html.includes('Chat · 3 rodadas'))
+    assert.equal(html.includes('Chat · 3 rodadas'), false)
+    assert.ok(html.includes('3 rodadas</strong> · med '))
+    assert.equal(html.includes('últimas 3 rodadas'), false, 'total 3 <= 16 não repete últimas N')
     assert.ok(html.includes('50,9k / 1M · 5,1%'))
     assert.ok(html.includes('↑ 49,2k'))
     assert.ok(html.includes('↻ 76,8k'))
@@ -1101,7 +1120,12 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     )
     assert.ok(dom.root.innerHTML.includes('class="worker-telemetry"'))
     assert.ok(dom.root.innerHTML.includes('class="thread-item-badge"'))
-    assert.ok(dom.root.innerHTML.includes('🔍 Em validação'))
+    assert.ok(dom.root.innerHTML.includes('Item #2 · Revisando'))
+    assert.equal(
+      dom.root.innerHTML.includes('thread-review-status'),
+      false,
+      'worker executando ativamente não mostra pílula de status do item ao lado do #N'
+    )
     assert.ok(dom.root.innerHTML.includes('Worker #3'))
     assert.ok(dom.root.innerHTML.includes('data-copy-dispatch-id="ctx_iso_worker"'))
     assert.ok(dom.root.innerHTML.includes('title="Copiar ID técnico: ctx_iso_worker"'))
@@ -1119,7 +1143,12 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.equal(dom.drawer.hidden, false)
     assert.ok(dom.drawer.innerHTML.includes('Item atualizado 2'))
     assert.ok(dom.root.innerHTML.includes('data-toggle-thread="ctx_iso_worker" aria-expanded="true"'))
-    assert.ok(dom.root.innerHTML.includes('✓ Aprovado'))
+    assert.ok(dom.root.innerHTML.includes('Item #2 · Concluído'))
+    assert.equal(
+      dom.root.innerHTML.includes('✓ Aprovado'),
+      false,
+      'worker executando ativamente mantém o status do item só no tooltip do badge'
+    )
   } finally {
     dom.dispose()
   }

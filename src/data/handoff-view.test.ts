@@ -1,6 +1,13 @@
 import { assert, test } from 'orca/testing'
 import type { BotNode, FlowEdge, TaskFlowItem } from '../types'
-import { buildHandoffCards, renderHandoffsStripHtml, type HandoffCard } from './handoff-view'
+import {
+  buildHandoffCards,
+  findActiveHandoffForItem,
+  handoffRelatedBotIds,
+  renderHandoffLinkPillHtml,
+  renderHandoffsBarHtml,
+  type HandoffCard
+} from './handoff-view'
 
 function bot(overrides: Partial<BotNode> & { id: string; name: string }): BotNode {
   return {
@@ -156,9 +163,9 @@ test('buildHandoffCards filtra por visibleBotIds em Set, array, vazio e nulo', (
   assert.equal(buildHandoffCards(snapshot).length, 3)
 })
 
-test('renderHandoffsStripHtml oculta faixa vazia e renderiza pílulas clicáveis e spans', () => {
-  assert.equal(renderHandoffsStripHtml([]), '')
-  assert.equal(renderHandoffsStripHtml([], 'en'), '')
+test('renderHandoffsBarHtml oculta com 0 handoffs ativos e renderiza avatar/sigla, nomes, seta e #item', () => {
+  assert.equal(renderHandoffsBarHtml([]), '')
+  assert.equal(renderHandoffsBarHtml([], 'en'), '')
 
   const cards: HandoffCard[] = [
     {
@@ -172,7 +179,9 @@ test('renderHandoffsStripHtml oculta faixa vazia e renderiza pílulas clicáveis
       label: 'Revisão',
       itemNumber: 7,
       itemTitle: 'Ajustar painel',
-      itemOpenKey: 'local:bot-b:7'
+      itemOpenKey: 'local:bot-b:7',
+      toFolder: 'bot-beta',
+      toHostId: 'local'
     },
     {
       id: 'h2',
@@ -186,30 +195,142 @@ test('renderHandoffsStripHtml oculta faixa vazia e renderiza pílulas clicáveis
     }
   ]
 
-  const pt = renderHandoffsStripHtml(cards, 'pt-BR')
-  assert.match(pt, /<div class="handoffs-strip">/)
-  assert.match(pt, /Handoffs ativos \(1\)/)
-  assert.match(
-    pt,
-    /<button type="button" class="handoff-pill is-active" data-open-item="local:bot-b:7" title="Revisão · #7 · Ajustar painel">Bot Alfa → Bot Beta · #7<\/button>/
-  )
-  assert.match(
-    pt,
-    /<span class="handoff-pill" title="Retorno">Bot Beta → Bot Gama<\/span>/
-  )
+  // Sem nenhum ativo a barra some por completo (mesmo havendo handoff inativo).
+  assert.equal(renderHandoffsBarHtml([cards[1]], 'pt-BR'), '')
+  assert.equal(renderHandoffsBarHtml([cards[1]], 'en'), '')
 
-  const en = renderHandoffsStripHtml(cards, 'en')
-  assert.match(en, /Active handoffs \(1\)/)
+  const pt = renderHandoffsBarHtml(cards, 'pt-BR')
+  assert.match(pt, /<div class="handoffs-bar" data-dom-key="handoffs-bar" role="region"/)
+  assert.ok(pt.includes('● Em handoff (1)'))
+  assert.ok(pt.includes('data-handoff-from="bot-a"'))
+  assert.ok(pt.includes('data-handoff-to="bot-b"'))
+  assert.ok(pt.includes('data-open-item="local:bot-b:7"'))
+  assert.ok(pt.includes('>BA</span>'), 'sigla do remetente quando não há imagem')
+  assert.ok(pt.includes('>BB</span>'), 'sigla do destinatário quando não há imagem')
+  assert.ok(pt.indexOf('Bot Alfa') < pt.indexOf('→'))
+  assert.ok(pt.indexOf('→') < pt.indexOf('Bot Beta'))
+  assert.ok(pt.includes('<span class="handoff-item-badge">#7</span>'))
+  assert.ok(pt.includes('title="Revisão · #7 · Ajustar painel"'))
+  assert.equal(pt.includes('Bot Gama'), false, 'handoff inativo fora da barra')
 
-  const inactiveOnly = renderHandoffsStripHtml([cards[1]], 'pt-BR')
-  assert.match(inactiveOnly, /Handoffs \(1\)/)
-  assert.equal(inactiveOnly.includes('Handoffs ativos'), false)
-  const inactiveEn = renderHandoffsStripHtml([cards[1]], 'en')
-  assert.match(inactiveEn, /Handoffs \(1\)/)
-  assert.equal(inactiveEn.includes('Active handoffs'), false)
+  const en = renderHandoffsBarHtml(cards, 'en')
+  assert.ok(en.includes('● In handoff (1)'))
 })
 
-test('renderHandoffsStripHtml escapa todo texto dinâmico contra XSS', () => {
+test('buildHandoffCards usa direção remetente → destinatário e resolve avatar/sigla dos bots', () => {
+  const cards = buildHandoffCards({
+    bots: [
+      bot({ id: 'bot-lead', name: 'Team lead-3D', accentHex: '#111111', hostId: 'local' }),
+      bot({ id: 'bot-dev', name: 'Orca-Dev', accentHex: '#222222', hostId: 'local' })
+    ],
+    items: [item({ number: 121, title: 'Card e handoffs', ownerBotId: 'bot-lead' })],
+    edges: [
+      edge({
+        id: 'worker:ctx_1',
+        fromBotId: 'bot-lead',
+        toBotId: 'bot-dev',
+        kind: 'worker-delegation',
+        itemNumber: 121
+      })
+    ]
+  })
+  assert.equal(cards.length, 1)
+  const card = cards[0]
+  assert.equal(card.fromBot, 'Team lead-3D')
+  assert.equal(card.toBot, 'Orca-Dev')
+  assert.equal(card.fromAccent, '#111111')
+  assert.equal(card.toAccent, '#222222')
+  assert.equal(card.itemNumber, 121)
+  assert.equal(card.itemOpenKey, 'local:bot-lead:121')
+  const html = renderHandoffsBarHtml(cards, 'pt-BR')
+  assert.ok(html.indexOf('Team lead-3D') < html.indexOf('→'))
+  assert.ok(html.indexOf('→') < html.indexOf('Orca-Dev'))
+  assert.ok(html.includes('>TL</span>'))
+  assert.ok(html.includes('>OD</span>'))
+  assert.ok(html.includes('#121'))
+})
+
+test('renderHandoffLinkPillHtml exibe siglas e direção remetente → destinatário no VÍNCULO', () => {
+  const card: HandoffCard = {
+    id: 'worker:ctx_1',
+    fromBotId: 'bot-lead',
+    fromBot: 'Team lead-3D',
+    toBotId: 'bot-dev',
+    toBot: 'Orca-Dev',
+    kind: 'worker-delegation',
+    active: true,
+    label: 'ctx_1 · Local',
+    itemNumber: 121,
+    itemTitle: 'Card e handoffs',
+    itemOpenKey: 'local:bot-lead:121'
+  }
+  const html = renderHandoffLinkPillHtml(card)
+  const body = html.replace(/title="[^"]*"/, '')
+  assert.ok(html.includes('>TL</span>'))
+  assert.ok(html.includes('>OD</span>'))
+  assert.ok(body.indexOf('>TL</span>') < body.indexOf('→'))
+  assert.ok(body.indexOf('→') < body.indexOf('>OD</span>'))
+  assert.ok(html.includes('>Orca-Dev</span>'))
+  assert.ok(html.includes('title="Team lead-3D → Orca-Dev · #121 · Card e handoffs · ctx_1 · Local"'))
+})
+
+test('findActiveHandoffForItem e handoffRelatedBotIds resolvem o item e os dois bots', () => {
+  const active: HandoffCard = {
+    id: 'h-active',
+    fromBotId: 'bot-lead',
+    fromBot: 'Team lead-3D',
+    toBotId: 'bot-dev',
+    toBot: 'Orca-Dev',
+    kind: 'worker-delegation',
+    active: true,
+    label: '',
+    itemNumber: 121,
+    itemOpenKey: 'local:bot-lead:121'
+  }
+  const inactive: HandoffCard = { ...active, id: 'h-off', active: false }
+  const cards = [inactive, active]
+  const found = findActiveHandoffForItem(
+    cards,
+    { number: 121, ownerBotId: 'bot-lead' },
+    'local:bot-lead:121'
+  )
+  assert.equal(found?.id, 'h-active')
+  assert.equal(
+    findActiveHandoffForItem([inactive], { number: 121, ownerBotId: 'bot-lead' }, 'local:bot-lead:121'),
+    undefined
+  )
+  assert.equal(
+    findActiveHandoffForItem(cards, { number: 999, ownerBotId: 'bot-lead' }, 'local:bot-lead:999'),
+    undefined
+  )
+  assert.deepEqual(handoffRelatedBotIds(active), ['bot-lead', 'bot-dev'])
+  assert.deepEqual(handoffRelatedBotIds({ fromBotId: 'bot-a', toBotId: 'bot-a' }), ['bot-a'])
+  assert.deepEqual(handoffRelatedBotIds({ fromBotId: '', toBotId: '' }), [])
+})
+
+test('pílula de handoff sem item vinculado vira botão que abre o chat do destinatário', () => {
+  const card: HandoffCard = {
+    id: 'h-chat',
+    fromBotId: 'bot-lead',
+    fromBot: 'Team lead-3D',
+    toBotId: 'bot-dev',
+    toBot: 'Orca-Dev',
+    kind: 'worker-delegation',
+    active: true,
+    label: 'Handoff',
+    toFolder: 'orca-dev',
+    toHostId: 'local'
+  }
+  const html = renderHandoffsBarHtml([card], 'pt-BR')
+  assert.ok(html.includes('data-open-bot="bot-dev"'))
+  assert.ok(html.includes('data-bot-name="Orca-Dev"'))
+  assert.ok(html.includes('data-bot-folder="orca-dev"'))
+  assert.ok(html.includes('data-host-id="local"'))
+  assert.ok(html.includes('title="Handoff"'))
+  assert.equal(html.includes('data-open-item'), false)
+})
+
+test('renderHandoffsBarHtml e renderHandoffLinkPillHtml escapam todo texto dinâmico contra XSS', () => {
   const malicious: HandoffCard = {
     id: 'h-xss',
     fromBotId: 'bot-a',
@@ -223,14 +344,17 @@ test('renderHandoffsStripHtml escapa todo texto dinâmico contra XSS', () => {
     itemTitle: '<script>alert(1)</script>',
     itemOpenKey: `local:"><svg onload=alert(1)>:3`
   }
-  const html = renderHandoffsStripHtml([malicious], 'pt-BR')
-  assert.equal(html.includes('<img'), false)
-  assert.equal(html.includes('<script'), false)
-  assert.equal(html.includes('<svg'), false)
-  assert.equal(html.includes('<b>'), false)
-  assert.ok(html.includes('&lt;img src=x onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp;'))
-  assert.ok(html.includes('Dev &gt; Ops'))
-  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'))
-  assert.ok(html.includes('data-open-item="local:&quot;&gt;&lt;svg onload=alert(1)&gt;:3"'))
-  assert.ok(html.includes('title="&quot;x&quot; &lt;b&gt;label&lt;/b&gt; · #3 · &lt;script&gt;'))
+  for (const html of [renderHandoffsBarHtml([malicious], 'pt-BR'), renderHandoffLinkPillHtml(malicious)]) {
+    assert.equal(html.includes('<img'), false)
+    assert.equal(html.includes('<script'), false)
+    assert.equal(html.includes('<svg'), false)
+    assert.equal(html.includes('<b>'), false)
+    assert.ok(html.includes('&lt;img src=x onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp;'))
+    assert.ok(html.includes('Dev &gt; Ops'))
+  }
+  const bar = renderHandoffsBarHtml([malicious], 'pt-BR')
+  assert.ok(bar.includes('data-open-item="local:&quot;&gt;&lt;svg onload=alert(1)&gt;:3"'))
+  assert.ok(bar.includes('title="&quot;x&quot; &lt;b&gt;label&lt;/b&gt; · #3 · &lt;script&gt;'))
+  const link = renderHandoffLinkPillHtml(malicious)
+  assert.ok(link.includes('title="&lt;img src=x onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp; → Dev &gt; Ops'))
 })
