@@ -402,7 +402,7 @@ test('Item 121 parte 3: barra Em handoff em BOTS DO TIME, hover nos bots, VÍNCU
       row121.indexOf('<span class="pipe-link">'),
       row121.indexOf('<span class="pipe-age')
     )
-    assert.equal(linkColumn121.includes('1·Autor + Worker'), false)
+    assert.equal(linkColumn121.includes('1·Execução'), false)
     assert.equal(linkColumn121.includes('pipe-empty-link'), false)
     const linkBody = row121.slice(row121.indexOf('handoff-link-pill')).replace(/title="[^"]*"/, '')
     assert.ok(linkBody.indexOf('>TL</span>') < linkBody.indexOf('→'))
@@ -416,7 +416,7 @@ test('Item 121 parte 3: barra Em handoff em BOTS DO TIME, hover nos bots, VÍNCU
       row122.indexOf('<span class="pipe-link">'),
       row122.indexOf('<span class="pipe-age')
     )
-    assert.ok(linkColumn122.includes('1·Autor + Worker'))
+    assert.ok(linkColumn122.includes('1·Execução'))
     assert.ok(linkColumn122.includes('pipe-empty-link'))
     assert.equal(linkColumn122.includes('handoff-link-pill'), false)
 

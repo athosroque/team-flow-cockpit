@@ -308,6 +308,8 @@ export interface WorkerExecution {
   hostDetail?: string
   workspaceLabel: string
   state: WorkerState
+  /** Liveness bruto de `orchestration worker-list` (`live`, `exited`, ...); ausente em snapshots antigos. */
+  liveness?: string
   startedAtMs: number
   progressHint?: string
   /** Progresso integral (sem corte), para tooltip. */
@@ -468,8 +470,14 @@ export interface TaskFlowItem {
   linkedPrState?: string
   /** Estado dos checks do PR (`pending`, `passed`, `failed`, ...). */
   linkedPrChecks?: string
+  /** Revisão registrada no PR (`links[].pr.review`, ex.: `approved`), quando veio no JSON. */
+  linkedPrReview?: string
   /** Ref textual do PR (`owner/repo#123`), quando veio no JSON. */
   linkedPrRef?: string
+  /** Workers ativos agora (liveness live/estado ativo) vinculados ao item. */
+  activeWorkerCount?: number
+  /** Bot destino do handoff/atribuição atual quando difere do dono do item. */
+  handoffTargetName?: string
   linkedDispatches: string[]
   chatId?: string
   updatedAtMs: number

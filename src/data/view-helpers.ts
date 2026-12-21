@@ -610,12 +610,12 @@ export function isRedundantNextStep(
 }
 
 const STAGE_SHORT: Record<FlowStage, string> = {
-  spec: '1·AUT',
-  autor: '1·AUT',
-  'review-local': '1·AUT',
+  spec: '1·EXE',
+  autor: '1·EXE',
+  'review-local': '1·EXE',
   auditor: '2·REV',
   integration: '3·INT',
-  release: '4·LID',
+  release: '4·VAL',
   'human-gate': 'GATE'
 }
 
@@ -625,12 +625,12 @@ export function stageShortLabel(stage: FlowStage): string {
 }
 
 const STAGE_LONG: Record<FlowStage, string> = {
-  spec: '1·Autor + Worker',
-  autor: '1·Autor + Worker',
-  'review-local': '1·Autor + Worker',
+  spec: '1·Execução',
+  autor: '1·Execução',
+  'review-local': '1·Execução',
   auditor: '2·Revisão',
   integration: '3·Integração',
-  release: '4·Liderança',
+  release: '4·Validação',
   'human-gate': 'Decisão humana'
 }
 

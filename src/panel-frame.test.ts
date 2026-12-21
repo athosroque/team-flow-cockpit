@@ -1990,7 +1990,7 @@ test('Fase 2 B5B: popover .diag clicável, reset de cache e exportação JSON vi
   assert.ok(resetBlock.includes('str.bridgeCacheResetFailed('))
 
   const drawerBlock = frame.slice(frame.indexOf('function renderDrawer'), frame.indexOf('function closeDrawer'))
-  assert.ok(drawerBlock.includes('const topActions = `${workspaceTopButton}${chatButton}${homeButton}`'))
+  assert.ok(drawerBlock.includes('const topActions = `${workspaceTopButton}${chatButton}${homeButton}${backlogButton}`'))
   assert.equal(drawerBlock.includes('data-export-item'), false)
   assert.equal(drawerBlock.includes('Exportar MD'), false)
   assert.equal(drawerBlock.includes('exportMdLabel'), false)
@@ -2510,14 +2510,16 @@ test('P2: Peek fecha em voo sem reabrir e requisição concorrente antiga não s
 })
 
 test('Fase 3 B4B: aba Ativos (N)/Finalizados carrega histórico sob demanda com janela, desfecho, atualizar e sequência', () => {
-  assert.ok(frame.includes("let itemsTab: 'active' | 'completed' = 'active'"))
+  assert.ok(frame.includes("let itemsTab: 'active' | 'backlog' | 'completed' = 'active'"))
   assert.ok(frame.includes("let doneHistoryWindow: DoneHistoryWindow = '7d'"))
   assert.ok(frame.includes("let doneHistoryOutcome: DoneHistoryOutcome = 'all'"))
   assert.ok(frame.includes('let doneHistorySeq = 0'))
   assert.ok(frame.includes('let selectedDoneItem: DoneHistoryItem | null = null'))
   assert.ok(frame.includes('data-items-tab="active"'))
   assert.ok(frame.includes('data-items-tab="completed"'))
-  assert.ok(frame.includes('${esc(str.tabActive)} (${filtered.length})'))
+  assert.ok(frame.includes('${esc(str.tabActive)} (${activeItems.length})'))
+  assert.ok(frame.includes('data-items-tab="backlog"'))
+  assert.ok(frame.includes('Backlog (${backlogEntries.length})'))
   assert.ok(frame.includes('${esc(str.tabCompleted)}'))
   for (const attr of [
     'data-history-window="24h"',

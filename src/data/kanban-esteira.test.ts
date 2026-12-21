@@ -96,7 +96,7 @@ test('Kanban: agrupa pelos estágios reais do domínio, na ordem do funil, mescl
   const columns = groupItemsByStage(items)
   assert.deepEqual(
     columns.map((column) => column.label),
-    ['1·Autor + Worker', '2·Revisão', '3·Integração', '4·Liderança', 'Decisão humana']
+    ['1·Execução', '2·Revisão', '3·Integração', '4·Validação', 'Decisão humana']
   )
   assert.deepEqual(
     columns.map((column) => column.tone),
@@ -130,10 +130,10 @@ test('Kanban: colunas vazias colapsam e podem ser expandidas manualmente; coluna
   assert.deepEqual(
     columns.map((column) => [column.label, column.items.length, column.collapsed]),
     [
-      ['1·Autor + Worker', 1, false],
+      ['1·Execução', 1, false],
       ['2·Revisão', 0, true],
       ['3·Integração', 0, true],
-      ['4·Liderança', 1, false],
+      ['4·Validação', 1, false],
       ['Decisão humana', 0, true]
     ]
   )
