@@ -342,6 +342,7 @@ function workerReportInputFor(
   node?: ItemTimelineNode
 ): WorkerReportInput {
   const activeWorker = findActiveWorkerForDispatch(dispatchId, ownerBot)
+  const executionActive = Boolean(activeWorker)
   const usage = item.usage?.dispatches?.[dispatchId]
   const workspaceId =
     activeWorker?.workspaceId ?? node?.workspaceId ?? item.linkedWorkspaceId
@@ -364,6 +365,7 @@ function workerReportInputFor(
   const workspaceLabel = node?.workspaceLabel ?? activeWorker?.workspaceLabel
   return {
     dispatchId,
+    executionActive,
     workerLabel: friendlyDispatchLabel(dispatchId, ordinals),
     ...(Number.isFinite(item.number) ? { itemNumber: item.number } : {}),
     ...(item.title ? { itemTitle: item.title } : {}),
@@ -3166,6 +3168,37 @@ function findActiveWorkerForDispatch(
   return undefined
 }
 
+function itemDispatchIds(item: TaskFlowItem): string[] {
+  const ids: string[] = []
+  const seen = new Set<string>()
+  const add = (value: string | null | undefined): void => {
+    const clean = (value ?? '').trim()
+    if (!clean || seen.has(clean)) return
+    seen.add(clean)
+    ids.push(clean)
+  }
+  for (const id of item.linkedDispatches ?? []) add(id)
+  for (const node of item.timelineNodes ?? []) {
+    if (node.kind === 'worker') add(node.dispatchId)
+  }
+  for (const id of Object.keys(item.usage?.dispatches ?? {})) add(id)
+  for (const session of item.usage?.delegatedSessions ?? []) {
+    for (const id of session.workerDispatchIds ?? []) add(id)
+  }
+  return ids
+}
+
+function findActiveWorkerForItem(
+  item: TaskFlowItem,
+  ownerBot: BotNode | undefined
+): WorkerExecution | undefined {
+  for (const dispatchId of itemDispatchIds(item)) {
+    const worker = findActiveWorkerForDispatch(dispatchId, ownerBot)
+    if (worker) return worker
+  }
+  return undefined
+}
+
 function delegatedSessionBotTarget(sessionId: string): {
   botId: string
   botName: string
@@ -3311,16 +3344,13 @@ function drawerExecutionRow(
     Boolean(id) &&
     openWorkerReport?.dispatchId === id &&
     openWorkerReport.itemKey === currentDrawerItemKey()
-  const worktreeExists = node?.worktreeExists ?? activeWorker?.worktreeExists
-  const showWorktree = Boolean(workspaceId) && (executionActive || worktreeExists === true)
+  const showWorktree = Boolean(workspaceId) && executionActive
   const workspaceDetail = [workspaceLabel || workspaceId, worktreeBranch ? `branch: ${worktreeBranch}` : '']
     .filter(Boolean)
     .join(' · ')
-  const workspaceOpenTitle = executionActive
-    ? `Abrir worktree da execução no Orca — execução ativa${id ? ` (${id})` : ''}${workspaceDetail ? ` · ${workspaceDetail}` : ''}`
-    : `Execução encerrada — abre a worktree/terminal no Orca (não o chat)${id ? ` · histórico: orca orchestration worker-show --dispatch ${id}` : ''}${workspaceDetail ? ` · ${workspaceDetail}` : ''}`
+  const workspaceOpenTitle = `Abrir worktree da execução no Orca — execução ativa${id ? ` (${id})` : ''}${workspaceDetail ? ` · ${workspaceDetail}` : ''}`
   const openWorkspace = showWorktree
-    ? `<button type="button" class="mini-btn exec-open drawer-open-btn" data-open-workspace="${esc(workspaceId)}" data-workspace-branch="${esc(worktreeBranch)}" ${identityKey ? `data-workspace-identity="${esc(identityKey)}"` : ''} ${hostId ? `data-workspace-host="${esc(hostId)}"` : ''} data-open-dispatch="${esc(id)}" data-open-exec-state="${executionActive ? 'active' : 'ended'}" title="${esc(workspaceOpenTitle)}">Worktree ↗</button>`
+    ? `<button type="button" class="mini-btn exec-open drawer-open-btn" data-open-workspace="${esc(workspaceId)}" data-workspace-branch="${esc(worktreeBranch)}" ${identityKey ? `data-workspace-identity="${esc(identityKey)}"` : ''} ${hostId ? `data-workspace-host="${esc(hostId)}"` : ''} data-open-dispatch="${esc(id)}" data-open-exec-state="active" title="${esc(workspaceOpenTitle)}">Worktree ↗</button>`
     : ''
   const workerNameControl =
     executionActive && workspaceId
@@ -3504,6 +3534,8 @@ function renderDrawer(): void {
     (worker) =>
       worker.kind !== 'session' && item.linkedDispatches.includes(worker.dispatchId)
   )
+  const activeItemWorker = actionWorker ?? findActiveWorkerForItem(item, bot)
+  const itemHasActiveTerminal = Boolean(activeItemWorker)
   const linkedWorkspace = item.linkedWorkspaceId
     ? {
         workspaceId: item.linkedWorkspaceId,
@@ -3517,13 +3549,13 @@ function renderDrawer(): void {
   // nunca usar o workspace da sessão Home do bot como destino do botão Abrir.
   const workspaceTarget =
     linkedWorkspace ??
-    (actionWorker?.workspaceId
+    (activeItemWorker?.workspaceId
       ? {
-          workspaceId: actionWorker.workspaceId,
-          label: actionWorker.workspaceLabel,
-          branch: actionWorker.worktreeBranch,
-          identityKey: actionWorker.worktreeIdentityKey,
-          hostId: actionWorker.hostId
+          workspaceId: activeItemWorker.workspaceId,
+          label: activeItemWorker.workspaceLabel,
+          branch: activeItemWorker.worktreeBranch,
+          identityKey: activeItemWorker.worktreeIdentityKey,
+          hostId: activeItemWorker.hostId
         }
       : undefined)
   const workspaceBranchClean = cleanBranchRef(workspaceTarget?.branch)
@@ -3533,7 +3565,7 @@ function renderDrawer(): void {
   const itemChatIsHome = Boolean(
     item.chatId && (item.chatIsHome === true || item.chatId === sessionChat)
   )
-  const workspaceTopButton = workspaceTarget && item.linkedWorkspaceExists !== false
+  const workspaceTopButton = workspaceTarget && itemHasActiveTerminal && item.linkedWorkspaceExists !== false
     ? `<button class="mini-btn" data-open-workspace="${esc(workspaceTarget.workspaceId)}" data-workspace-branch="${esc(workspaceTarget.branch ?? '')}" ${workspaceTarget.identityKey ? `data-workspace-identity="${esc(workspaceTarget.identityKey)}"` : ''} ${workspaceTarget.hostId ? `data-workspace-host="${esc(workspaceTarget.hostId)}"` : ''} title="Abrir worktree vinculada no Orca — abre a worktree/terminal; para o chat do bot use Home ↗${workspaceTitleDetail ? ` (${esc(workspaceTitleDetail)})` : ''}">Abrir Worktree ↗</button>`
     : ''
   const chatButton =

@@ -378,6 +378,25 @@ function makeSnapshot(): TelemetrySnapshot {
 }
 
 function reportDetailsFor(dispatchId: string): WorkerReportDetails {
+  if (dispatchId === 'ctx_active') {
+    return {
+      dispatchId,
+      found: true,
+      workerLabel: 'Worker #1',
+      itemNumber: 121,
+      title: 'Worker ativo',
+      subject: 'Executando',
+      body: 'Trabalho em andamento.',
+      statusRaw: 'working',
+      dockState: 'working',
+      workerState: 'working',
+      dispatchStatus: 'dispatched',
+      worktreeId: 'ws-active',
+      worktreePath: 'C:/active',
+      worktreeExists: true,
+      branch: 'feat/active'
+    }
+  }
   if (dispatchId === 'ctx_ended_wt') {
     return {
       dispatchId,
@@ -505,12 +524,13 @@ test('Drawer: Worker #N ativo abre workspace; encerrado abre relatório/fallback
       root.dispatch('click', { target })
     }
 
-    // Item 119: Worker único sempre numerado Worker #1, sem botão Worktree (worktree removida).
+    // Item 119: Worker único sempre numerado Worker #1, sem botão Worktree (encerrado e worktree removida).
     openItem(currentSnapshot.items[0])
     let drawerHtml = drawer.innerHTML
     assert.ok(drawerHtml.includes('Worker #1'))
     assert.equal(/>Worker</.test(drawerHtml), false)
     assert.equal(drawerHtml.includes('Worktree ↗'), false)
+    assert.equal(drawerHtml.includes('Abrir Worktree ↗'), false)
     assert.equal(drawerHtml.includes('data-open-workspace'), false)
     // Handoff · Orca-Dev com Abrir chat ↗ e Bot principal com Abrir chat ↗.
     assert.ok(drawerHtml.includes('Handoff · Orca-Dev'))
@@ -555,11 +575,12 @@ test('Drawer: Worker #N ativo abre workspace; encerrado abre relatório/fallback
       reportRequestsBefore
     )
 
-    // Item 120: worker encerrado com worktree em disco abre relatório com dados reais e Worktree separado.
+    // Item 120: worker encerrado com worktree em disco não mostra botões de worktree (sem terminal ativo).
     openItem(currentSnapshot.items[1])
     drawerHtml = drawer.innerHTML
-    assert.ok(drawerHtml.includes('Worktree ↗'))
-    assert.ok(drawerHtml.includes('data-open-workspace="repo::C:/work/release-v1.3.0"'))
+    assert.equal(drawerHtml.includes('Worktree ↗'), false)
+    assert.equal(drawerHtml.includes('Abrir Worktree ↗'), false)
+    assert.equal(drawerHtml.includes('data-open-workspace'), false)
     const wsBefore = requests.filter((r) => r.name === 'action:open-workspace').length
     clickDrawer({ toggleWorkerReport: 'ctx_ended_wt' })
     await flush()
@@ -570,6 +591,8 @@ test('Drawer: Worker #N ativo abre workspace; encerrado abre relatório/fallback
       'clicar em Worker #N encerrado não pode abrir workspace/terminal'
     )
     assert.ok(drawerHtml.includes('data-worker-report="ctx_ended_wt"'))
+    assert.equal(drawerHtml.includes('Worktree ↗'), false)
+    assert.equal(drawerHtml.includes('data-open-workspace'), false)
     assert.ok(drawerHtml.includes('Entrega pronta'))
     assert.ok(drawerHtml.includes('<strong>tudo</strong>'))
     assert.ok(drawerHtml.includes('Concluído'))
@@ -593,10 +616,25 @@ test('Drawer: Worker #N ativo abre workspace; encerrado abre relatório/fallback
     assert.ok(drawer.innerHTML.includes('Entrega pronta'))
     assert.ok(drawer.innerHTML.includes('<strong>tudo</strong>'))
 
-    // Item 121: Worker #1 ativo abre/foca o workspace pelo mecanismo seguro existente.
+    // Item 121: Worker #1 ativo mantém Abrir Worktree no topo e Worktree no card/report.
     openItem(currentSnapshot.items[2])
     drawerHtml = drawer.innerHTML
     assert.ok(drawerHtml.includes('Worker #1'))
+    assert.ok(drawerHtml.includes('Abrir Worktree ↗'))
+    assert.ok(drawerHtml.includes('>Worktree ↗</button>'))
+    assert.ok(drawerHtml.includes('data-open-workspace="ws-active"'))
+    clickDrawer({ toggleWorkerReport: 'ctx_active' })
+    await flush()
+    drawerHtml = drawer.innerHTML
+    assert.ok(drawerHtml.includes('data-worker-report="ctx_active"'))
+    assert.ok(drawerHtml.includes('>Worktree ↗</button>'))
+    assert.ok(drawerHtml.includes('data-open-exec-state="active"'))
+    clickDrawer({ closeWorkerReport: '1' })
+    await flush()
+    const activeReportRequests =
+      requests.filter(
+        (r) => r.name === 'action:worker-report' && r.input?.dispatchId === 'ctx_active'
+      ).length
     const openWsTarget = new MockElement({
       dataset: {
         openWorkspace: 'ws-active',
@@ -615,13 +653,13 @@ test('Drawer: Worker #N ativo abre workspace; encerrado abre relatório/fallback
       )
     )
     assert.equal(
-      requests.some(
+      requests.filter(
         (r) =>
           r.name === 'action:worker-report' &&
           r.input?.dispatchId === 'ctx_active'
-      ),
-      false,
-      'worker ativo não deve abrir relatório de encerrado'
+      ).length,
+      activeReportRequests,
+      'clicar no workspace do worker ativo não deve abrir relatório de encerrado'
     )
   } finally {
     for (const key of bindings) {

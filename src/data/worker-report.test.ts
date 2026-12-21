@@ -252,7 +252,7 @@ test('worker-report-reader: lê worker_done, status, modelo, tempos BRT, worktre
   }
 })
 
-test('worker-report-view: renderiza relatório salvo com metadados e link do PR; worktree só quando existe', () => {
+test('worker-report-view: renderiza relatório salvo com metadados e link do PR; worktree só com worker ativo e worktree existente', () => {
   const details = {
     dispatchId: 'ctx_report',
     found: true,
@@ -296,10 +296,28 @@ test('worker-report-view: renderiza relatório salvo com metadados e link do PR;
   assert.ok(html.includes('release-v1.3.0'))
   assert.ok(html.includes('branch release-v1.3.0'))
   assert.ok(html.includes('https://github.com/athosroque/team-flow-cockpit/pull/17'))
-  assert.ok(html.includes('data-open-workspace="repo::C:/work/release-v1.3.0"'))
-  assert.ok(html.includes('>Worktree ↗</button>'))
+  assert.equal(html.includes('>Worktree ↗</button>'), false)
+  assert.equal(html.includes('data-open-workspace'), false)
   assert.ok(html.includes('data-copy-dispatch-id="ctx_report"'))
   assert.ok(html.includes('data-close-worker-report="1"'))
+
+  const activeByState = renderWorkerReportHtml(
+    { ...details, workerState: 'working', dockState: 'working', dispatchStatus: 'dispatched' },
+    input
+  )
+  assert.ok(activeByState.includes('data-open-workspace="repo::C:/work/release-v1.3.0"'))
+  assert.ok(activeByState.includes('>Worktree ↗</button>'))
+  assert.ok(activeByState.includes('data-open-exec-state="active"'))
+
+  const activeBySnapshot = renderWorkerReportHtml(details, { ...input, executionActive: true })
+  assert.ok(activeBySnapshot.includes('>Worktree ↗</button>'))
+
+  const endedBySnapshot = renderWorkerReportHtml(
+    { ...details, workerState: 'working', dockState: 'working' },
+    { ...input, executionActive: false }
+  )
+  assert.equal(endedBySnapshot.includes('>Worktree ↗</button>'), false)
+  assert.equal(endedBySnapshot.includes('data-open-workspace'), false)
 
   const removed = renderWorkerReportHtml({ ...details, worktreeExists: false }, input)
   assert.equal(removed.includes('>Worktree ↗</button>'), false)
