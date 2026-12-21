@@ -3285,7 +3285,8 @@ function delegatedSessionBotName(sessionId: string): string | undefined {
 function drawerDelegatedSessionRow(
   session: DelegatedSessionUsage,
   item: TaskFlowItem,
-  now: number
+  now: number,
+  ownerBot?: BotNode
 ): string {
   const sessionId = (session.sessionId ?? '').trim()
   const shortId = sessionId.length > 8 ? sessionId.slice(0, 8) : sessionId
@@ -3299,12 +3300,30 @@ function drawerDelegatedSessionRow(
   )
   const modelShort = resolvedModel.short
   const tokens = session.tokens
+  const series =
+    session.rounds && session.rounds.total > 0 && session.rounds.rounds.length > 0
+      ? session.rounds
+      : undefined
+  const sessionCap = effectiveContextCap(
+    session.modelContextLimit ??
+      (typeof ownerBot?.modelContextLimit === 'number' &&
+      Number.isFinite(ownerBot.modelContextLimit) &&
+      ownerBot.modelContextLimit > 0
+        ? ownerBot.modelContextLimit
+        : undefined)
+  )
+  const countLabel = series ? ` · ${formatRoundCount(series.total)}` : ''
   const tokensHtml =
     tokens && hasTokenUsage(tokens)
-      ? `<span class="exec-tokens${session.tokensPartial ? ' tokens-warn' : ''}" title="${esc(`Tokens do chat de handoff na janela do item: ${formatTokenUsageBreakdown(tokens)}`)}">${esc(formatTokenUsageInline(tokens))}</span>`
+      ? `<span class="exec-tokens${session.tokensPartial ? ' tokens-warn' : ''}" title="${esc(`Tokens do chat de handoff na janela do item: ${formatTokenUsageBreakdown(tokens)}`)}">${esc(`${formatTokenUsageWithCache(tokens)}${countLabel}`)}</span>`
       : '<span class="muted exec-time" title="Sem tokens locais desta sessão de handoff">—</span>'
-  const countLabel =
-    session.rounds && session.rounds.total > 0 ? formatRoundCount(session.rounds.total) : ''
+  let roundsHtml = ''
+  if (series) {
+    const medianTier = contextTier(series.medianContext, sessionCap)
+    const peakTier = contextTier(series.peakContext, sessionCap)
+    const summary = formatSeriesSummary(series, sessionCap)
+    roundsHtml = `<span class="exec-rounds" title="${esc(`Contexto por rodada do chat de handoff: ${summary}`)}">${roundBarsHtml(series, sessionCap, DEFAULT_ROUND_BARS, 'worker')}<span class="rr-stats">mediana <b class="ctx-text-${medianTier}">${esc(formatRoundToken(series.medianContext))}</b> · pico <b class="ctx-text-${peakTier}">${esc(formatRoundToken(series.peakContext))} · ${esc(formatContextPercent(series.peakContext, sessionCap))}</b> <span class="rr-badge ctx-tone-${peakTier}">${esc(contextTierLabel(peakTier))}</span></span></span>`
+  }
   const startMs =
     typeof session.createdAtMs === 'number' ? session.createdAtMs : item.usage?.createdAtMs
   const endMs = typeof item.usage?.closedAtMs === 'number' ? item.usage.closedAtMs : now
@@ -3327,14 +3346,20 @@ function drawerDelegatedSessionRow(
     <span class="exec-principal-name" title="${esc(`${label}${subject ? ` · ${subject}` : ''}`)}">${esc(label)}</span>
     <span class="exec-sub" title="${esc(subTitle)}">${esc(subParts.join(' · ') || 'handoff')}</span>
     <span class="pill exec-state st-rev" title="${esc(`Sessão de handoff delegada${subject ? `: ${subject}` : ''}`)}">Handoff</span>
-    <span class="exec-usage">${chatButton}${modelShort ? `<span class="exec-window" title="${esc(`Modelo da sessão: ${resolvedModel.label || modelShort}`)}">${esc(modelShort)}</span>` : ''}${tokensHtml}${countLabel ? `<span class="exec-window" title="Rodadas de assistant com tokens nesta sessão">${esc(countLabel)}</span>` : ''}${windowLabel ? `<span class="exec-window" title="${esc(`Janela do handoff em BRT: ${windowLabel}`)}">${esc(windowLabel)}</span>` : ''}</span>
+    <span class="exec-usage">${chatButton}${modelShort ? `<span class="exec-window" title="${esc(`Modelo da sessão: ${resolvedModel.label || modelShort}`)}">${esc(modelShort)}</span>` : ''}${tokensHtml}${roundsHtml}${windowLabel ? `<span class="exec-window" title="${esc(`Janela do handoff em BRT: ${windowLabel}`)}">${esc(windowLabel)}</span>` : ''}</span>
   </div>`
 }
 
-function drawerDelegatedSessionsHtml(item: TaskFlowItem, now: number): string {
+function drawerDelegatedSessionsHtml(
+  item: TaskFlowItem,
+  now: number,
+  ownerBot?: BotNode
+): string {
   const sessions = item.usage?.delegatedSessions
   if (!Array.isArray(sessions) || sessions.length === 0) return ''
-  return sessions.map((session) => drawerDelegatedSessionRow(session, item, now)).join('')
+  return sessions
+    .map((session) => drawerDelegatedSessionRow(session, item, now, ownerBot))
+    .join('')
 }
 
 function drawerExecutionRow(
@@ -3445,7 +3470,7 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
   const dispatchUsages = item.usage?.dispatches ?? {}
   const summaryHtml = drawerUsageSummaryHtml(item)
   const principalHtml = drawerPrincipalRowHtml(item, ownerBot)
-  const sessionRows = drawerDelegatedSessionsHtml(item, now)
+  const sessionRows = drawerDelegatedSessionsHtml(item, now, ownerBot)
   const sessionCount = Array.isArray(item.usage?.delegatedSessions)
     ? item.usage.delegatedSessions.length
     : 0

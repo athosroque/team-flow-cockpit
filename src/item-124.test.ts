@@ -336,7 +336,22 @@ function makeSnapshot(): TelemetrySnapshot {
           workerState: 'working',
           model: 'opencode-go/deepseek-v4.1-flash'
         }
-      }
+      },
+      delegatedSessions: [
+        {
+          sessionId: 'e64ba8b2-1111-4222-8333-444444444444',
+          messageId: 'msg_5091e765f579',
+          subject: 'Validar entrega',
+          depth: 1,
+          createdAtMs: NOW - 60_000,
+          model: 'opencode-go/deepseek-v4.1-flash',
+          effort: 'high',
+          modelLabel: 'OpenCode Go → deepseek-v4.1-flash',
+          tokens: tokens({ input: 134_700, output: 11_000, cacheRead: 1_200_000 }),
+          rounds: rounds([40_000, 110_000]),
+          modelContextLimit: 200_000
+        }
+      ]
     }
   }
   const item123: TaskFlowItem = {
@@ -388,7 +403,18 @@ function makeSnapshot(): TelemetrySnapshot {
           workerState: 'waiting',
           model: 'antigravity/gemini-4-neon'
         }
-      }
+      },
+      delegatedSessions: [
+        {
+          sessionId: 'a11ba8b2-3333-4222-8333-444444444444',
+          messageId: 'msg_tokens_sem_serie',
+          subject: 'Tokens sem série',
+          depth: 1,
+          createdAtMs: NOW - 1_800_000,
+          tokens: tokens({ input: 2_000, output: 200, cacheRead: 50_000 }),
+          modelContextLimit: 1_000_000
+        }
+      ]
     }
   }
   const item124: TaskFlowItem = {
@@ -411,14 +437,40 @@ function makeSnapshot(): TelemetrySnapshot {
         tokens: tokens({ input: 2_000, output: 200, cacheRead: 50_000 }),
         rounds: { rounds: [], total: 0, medianContext: 0, peakContext: 0, peakRound: 0, lastContext: 0 },
         modelContextLimit: 200_000
-      }
+      },
+      delegatedSessions: [
+        {
+          sessionId: 'f00ba8b2-2222-4222-8333-444444444444',
+          messageId: 'msg_sem_telemetria',
+          subject: 'Sem telemetria local',
+          depth: 1,
+          createdAtMs: NOW - 600_000,
+          model: 'gemini-4-neon'
+        }
+      ]
     }
   }
   return {
     generatedAtMs: NOW,
     revision: 1,
     bots: [botTeam],
-    sessionBots: {},
+    sessionBots: {
+      'e64ba8b2-1111-4222-8333-444444444444': {
+        botId: 'bot-val',
+        botName: 'Validador-Entregas',
+        accentHex: '#7c3aed'
+      },
+      'a11ba8b2-3333-4222-8333-444444444444': {
+        botId: 'bot-qa',
+        botName: 'QA',
+        accentHex: '#0f766e'
+      },
+      'f00ba8b2-2222-4222-8333-444444444444': {
+        botId: 'bot-qa',
+        botName: 'QA',
+        accentHex: '#0f766e'
+      }
+    },
     items: [item119, item122, item123, item124],
     edges: [],
     summary: {
@@ -444,6 +496,14 @@ function principalRowSlice(html: string, itemNumber: number): string {
   const marker = `data-dom-key="principal:${itemNumber}"`
   const start = html.indexOf(marker)
   assert.ok(start >= 0, `linha Bot principal do item ${itemNumber} deveria existir`)
+  const end = html.indexOf('data-dom-key="', start + marker.length)
+  return html.slice(start, end > start ? end : html.length)
+}
+
+function delegatedRowSlice(html: string, sessionId: string): string {
+  const marker = `data-dom-key="delegated:${sessionId}"`
+  const start = html.indexOf(marker)
+  assert.ok(start >= 0, `linha Handoff ${sessionId} deveria existir`)
   const end = html.indexOf('data-dom-key="', start + marker.length)
   return html.slice(start, end > start ? end : html.length)
 }
@@ -546,6 +606,22 @@ test('Item 124: Bot principal no drawer mostra rodadas OpenCode/Antigravity com 
     assert.ok(principal.includes('pico <b class="ctx-text-warn">110,0k · 55%</b>'))
     assert.ok(principal.includes('rr-badge ctx-tone-warn">atenção'))
 
+    // Item 122: linha Handoff · <Bot> com o mesmo padrão completo de rodadas e teto real do chat.
+    const handoffRow = delegatedRowSlice(drawer.innerHTML, 'e64ba8b2-1111-4222-8333-444444444444')
+    assert.ok(handoffRow.includes('Handoff · Validador-Entregas'))
+    assert.ok(handoffRow.includes('msg_5091e765f579'))
+    assert.ok(handoffRow.includes('chat e64ba8b2'))
+    assert.ok(handoffRow.includes('>Handoff</span>'))
+    assert.ok(handoffRow.includes('Abrir chat ↗'))
+    assert.ok(handoffRow.includes('↑134,7k ♻1,20M ↓11,0k · 2 rodadas'))
+    assert.ok(handoffRow.includes('exec-rounds'))
+    assert.ok(handoffRow.includes('rounds-bars worker'))
+    assert.ok(handoffRow.includes('mediana <b class="ctx-text-ok">75,0k</b>'))
+    assert.ok(handoffRow.includes('pico <b class="ctx-text-warn">110,0k · 55%</b>'))
+    assert.ok(handoffRow.includes('rr-badge ctx-tone-warn">atenção'))
+    assert.ok(handoffRow.includes('21/12 08:42 BRT → '))
+    assert.match(handoffRow, /21\/12 08:42 BRT → \d{2}\/\d{2} \d{2}:\d{2} BRT/)
+
     // Item 123 (Antigravity): 1 rodada, teto real 1M e pílula de revisão preservada no subcard.
     openItem(currentSnapshot.items[2])
     principal = principalRowSlice(drawer.innerHTML, 123)
@@ -555,6 +631,13 @@ test('Item 124: Bot principal no drawer mostra rodadas OpenCode/Antigravity com 
     assert.ok(principal.includes('rounds-bars worker'))
     assert.ok(principal.includes('pico <b class="ctx-text-ok">300,0k · 30%</b>'))
     assert.ok(principal.includes('rr-badge ctx-tone-ok">ok'))
+    const handoffNoRounds = delegatedRowSlice(drawer.innerHTML, 'a11ba8b2-3333-4222-8333-444444444444')
+    assert.ok(handoffNoRounds.includes('Handoff · QA'))
+    assert.ok(handoffNoRounds.includes('Abrir chat ↗'))
+    assert.ok(handoffNoRounds.includes('↑2,0k ♻50,0k ↓200'))
+    assert.equal(handoffNoRounds.includes('rodada'), false)
+    assert.equal(handoffNoRounds.includes('exec-rounds'), false)
+    assert.equal(handoffNoRounds.includes('rr-badge'), false)
     const waitingThread = threadSlice(root.innerHTML, 'ctx_waiting')
     assert.ok(waitingThread.includes('class="thread-title thread-title-link" data-open-item="'))
     assert.ok(waitingThread.includes('Item 123: aguardando revisão'))
@@ -570,6 +653,15 @@ test('Item 124: Bot principal no drawer mostra rodadas OpenCode/Antigravity com 
     assert.equal(principal.includes('exec-rounds'), false)
     assert.equal(principal.includes('rounds-bars'), false)
     assert.equal(principal.includes('rr-badge'), false)
+    const handoffEmpty = delegatedRowSlice(drawer.innerHTML, 'f00ba8b2-2222-4222-8333-444444444444')
+    assert.ok(handoffEmpty.includes('Handoff · QA'))
+    assert.ok(handoffEmpty.includes('Abrir chat ↗'))
+    assert.ok(handoffEmpty.includes('Sem tokens locais desta sessão de handoff'))
+    assert.ok(handoffEmpty.includes('—'))
+    assert.equal(handoffEmpty.includes('rodada'), false)
+    assert.equal(handoffEmpty.includes('exec-rounds'), false)
+    assert.equal(handoffEmpty.includes('rounds-bars'), false)
+    assert.equal(handoffEmpty.includes('rr-badge'), false)
 
     // Subcard: título clicável sem pílula #N separada; sem item vinculado continua texto normal.
     const activeThread = threadSlice(root.innerHTML, 'ctx_active')

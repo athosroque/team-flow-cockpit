@@ -133,6 +133,8 @@ export interface DelegatedSessionUsage {
   tokens?: TokenUsageSummary
   /** Rodadas (assistant com tokens) do chat de handoff na janela do item. */
   rounds?: TokenRoundSeries
+  /** Teto real de contexto (tokens) do modelo da sessão de handoff, quando conhecido. */
+  modelContextLimit?: number
   tokensPartial?: boolean
   workerDispatchIds?: string[]
 }

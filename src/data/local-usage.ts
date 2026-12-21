@@ -1723,11 +1723,11 @@ export async function readLocalUsage(
         if (fromMs !== undefined && delegatedWindowEnd >= fromMs && natives.length > 0) {
           sessionTokens = windowTokensForNatives(natives, fromMs, delegatedWindowEnd)
           if (sessionTokens) {
-            if (chatIdFilter === null || chatIdFilter.has(key)) {
-              sessionRounds = buildRoundSeries(
-                parseRoundsInRange(natives, fromMs, delegatedWindowEnd + 1)
-              )
-            }
+            // Rodadas reais do chat de handoff na mesma janela (OpenCode e Antigravity),
+            // independentes do filtro de chats dos cards; 0 rodadas degrada sem série.
+            sessionRounds = buildRoundSeries(
+              parseRoundsInRange(natives, fromMs, delegatedWindowEnd + 1)
+            )
             addTokenTotals(totalTokens, sessionTokens)
             hasAnyTokens = true
             if (timeStatus === 'running') tokensPartial = true

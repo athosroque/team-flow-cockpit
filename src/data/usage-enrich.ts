@@ -104,6 +104,18 @@ function sessionModelSource(
   return `${motor}/${cleanModel}`
 }
 
+function resolveModelContextLimitCandidates(
+  modelContextLimits: Record<string, number> | undefined,
+  candidates: Iterable<string>
+): number | undefined {
+  if (!modelContextLimits) return undefined
+  for (const candidate of candidates) {
+    const limit = modelContextLimits[candidate]
+    if (typeof limit === 'number' && Number.isFinite(limit) && limit > 0) return limit
+  }
+  return undefined
+}
+
 function resolvePrincipalContextLimit(
   localUsage: LocalUsageSnapshot | undefined,
   chatId: string | undefined,
@@ -118,11 +130,25 @@ function resolvePrincipalContextLimit(
   if (!source) return undefined
   const candidates = new Set<string>([source, info.model.trim()])
   if (!(info.provider ?? '').trim()) candidates.add(`opencode/${info.model.trim()}`)
-  for (const candidate of candidates) {
-    const limit = modelContextLimits[candidate]
-    if (typeof limit === 'number' && Number.isFinite(limit) && limit > 0) return limit
-  }
-  return undefined
+  return resolveModelContextLimitCandidates(modelContextLimits, candidates)
+}
+
+function resolveDelegatedContextLimit(
+  localUsage: LocalUsageSnapshot | undefined,
+  session: DelegatedSessionUsage,
+  modelContextLimits: Record<string, number> | undefined
+): number | undefined {
+  if (!modelContextLimits) return undefined
+  const fromChat = resolvePrincipalContextLimit(localUsage, session.sessionId, modelContextLimits)
+  if (fromChat !== undefined) return fromChat
+  const model = (session.model ?? '').trim()
+  if (!model) return undefined
+  const candidates = new Set<string>([model])
+  const source = sessionModelSource(undefined, model)
+  if (source) candidates.add(source)
+  candidates.add(`opencode/${model}`)
+  candidates.add(`antigravity/${model}`)
+  return resolveModelContextLimitCandidates(modelContextLimits, candidates)
 }
 
 /** Localiza o registro local do item por `(dono, número)` com fallback pelos dispatches ligados. */
@@ -190,7 +216,16 @@ export function buildItemUsage(
     if (publicUsage) dispatches[id] = publicUsage
   }
   if (Object.keys(dispatches).length > 0) usage.dispatches = dispatches
-  const sessions = (record.delegatedSessions ?? []).map(cloneDelegatedSession)
+  const sessions = (record.delegatedSessions ?? []).map((session) => {
+    const cloned = cloneDelegatedSession(session)
+    const limit =
+      typeof cloned.modelContextLimit === 'number' &&
+      Number.isFinite(cloned.modelContextLimit) &&
+      cloned.modelContextLimit > 0
+        ? cloned.modelContextLimit
+        : resolveDelegatedContextLimit(localUsage, cloned, modelContextLimits)
+    return limit !== undefined ? { ...cloned, modelContextLimit: limit } : cloned
+  })
   if (sessions.length > 0) usage.delegatedSessions = sessions
   return usage
 }

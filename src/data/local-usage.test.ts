@@ -1937,6 +1937,14 @@ test('item #115: msg_<id> -> handoff -> workers delegados soma tokens sem duplic
       cacheRead: 0,
       cacheWrite: 0
     })
+    assert.equal(delegated[0]?.rounds?.total, 2)
+    assert.deepEqual(
+      delegated[0]?.rounds?.rounds.map((round) => round.context),
+      [200, 30]
+    )
+    assert.equal(delegated[0]?.rounds?.medianContext, 115)
+    assert.equal(delegated[0]?.rounds?.peakContext, 200)
+    assert.equal(delegated[0]?.rounds?.lastContext, 30)
     assert.deepEqual(delegated[0]?.workerDispatchIds, ['ctx_47c6d9e7bae6'])
     assert.equal(delegated[1]?.effort, 'max')
     assert.deepEqual(delegated[1]?.tokens, {
@@ -1946,7 +1954,20 @@ test('item #115: msg_<id> -> handoff -> workers delegados soma tokens sem duplic
       cacheRead: 0,
       cacheWrite: 0
     })
+    assert.equal(delegated[1]?.rounds?.total, 1)
+    assert.equal(delegated[1]?.rounds?.lastContext, 40)
     assert.deepEqual(delegated[1]?.workerDispatchIds, ['ctx_valworker'])
+
+    // O filtro de chats dos cards (ex.: chatIds: [] no histórico de finalizados) não
+    // suprime as rodadas do chat principal nem as das sessões de handoff do item.
+    const filteredUsage = await readLocalUsage({
+      ...fx.options(closed + 60_000),
+      chatIds: []
+    })
+    const filteredItem = filteredUsage.itemsByKey['bot-lead#115']
+    assert.equal(filteredItem?.principal?.rounds?.total, 1)
+    assert.equal(filteredItem?.delegatedSessions?.[0]?.rounds?.total, 2)
+    assert.equal(filteredItem?.delegatedSessions?.[1]?.rounds?.total, 1)
     assert.equal(delegated.some((session) => session.sessionId === OTHER_CHAT), false)
 
     // Total = dono (100/10/1000) + handoffs (230/23 + 40/4) + workers (50/5 + 60/6).

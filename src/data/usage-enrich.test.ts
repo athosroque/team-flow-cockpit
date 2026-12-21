@@ -666,6 +666,40 @@ test('principal: buildItemUsage clona rounds e resolve o teto real do chat (Open
   )
   assert.equal(done[0]?.usage?.principal?.rounds?.total, 2)
   assert.equal(done[0]?.usage?.principal?.modelContextLimit, 1_000_000)
+
+  const delegated = buildItemUsage(
+    {
+      ...baseRecord,
+      uid: 'item-132',
+      number: 132,
+      principal: undefined,
+      delegatedSessions: [
+        {
+          sessionId: 'chat-ag',
+          messageId: 'msg_1',
+          depth: 1,
+          model: 'gemini-4-neon',
+          modelLabel: 'Antigravity → gemini-4-neon',
+          tokens: tokens({ input: 50, output: 5 }),
+          rounds
+        },
+        {
+          sessionId: 'chat-oc',
+          messageId: 'msg_2',
+          depth: 1,
+          model: 'opencode-go/deepseek-v4.1-flash',
+          tokens: tokens({ input: 10, output: 1 })
+        }
+      ]
+    },
+    localUsage,
+    [],
+    modelContextLimits
+  )
+  assert.equal(delegated.delegatedSessions?.[0]?.modelContextLimit, 200_000)
+  assert.equal(delegated.delegatedSessions?.[0]?.rounds?.total, 2)
+  assert.equal(delegated.delegatedSessions?.[1]?.modelContextLimit, 1_000_000)
+  assert.equal(delegated.delegatedSessions?.[1]?.rounds, undefined)
 })
 
 test('buildSnapshot: usage.principal do item recebe rounds e teto real do chat principal', () => {

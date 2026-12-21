@@ -685,7 +685,10 @@ test('Drawer lista sessões/handoffs delegados e trata recusa de terminal:read s
   assert.ok(sessionBlock.includes('data-delegated-msg="${esc(session.messageId)}"'))
   assert.ok(sessionBlock.includes('Handoff'))
   assert.ok(sessionBlock.includes('delegatedSessions'))
-  assert.ok(frame.includes('drawerDelegatedSessionsHtml(item, now)'))
+  assert.ok(frame.includes('drawerDelegatedSessionsHtml(item, now, ownerBot)'))
+  assert.ok(sessionBlock.includes('exec-rounds'))
+  assert.ok(sessionBlock.includes('roundBarsHtml(series, sessionCap, DEFAULT_ROUND_BARS, \'worker\')'))
+  assert.ok(sessionBlock.includes('formatTokenUsageWithCache(tokens)'))
   assert.ok(frame.includes('${principalHtml}${sessionRows}'))
   const execBlock = frame.slice(
     frame.indexOf('function drawerExecutions'),
