@@ -425,8 +425,15 @@ test('Esteira por sinais reais + aba Backlog: colunas, Mover/Trazer, localStorag
   ;(globalThis as Record<string, unknown>).window = windowMock
   ;(globalThis as Record<string, unknown>).orca = orcaMock
   ;(globalThis as Record<string, unknown>).localStorage = storage
+  let lastClickStopped = false
   const clickRoot = (dataset: Record<string, string>): void => {
-    root.dispatch('click', { target: new MockElement({ dataset }), stopPropagation: () => undefined })
+    lastClickStopped = false
+    root.dispatch('click', {
+      target: new MockElement({ dataset }),
+      stopPropagation: () => {
+        lastClickStopped = true
+      }
+    })
   }
   const clickDrawer = (dataset: Record<string, string>): void => {
     drawer.dispatch('click', { target: new MockElement({ dataset }), stopPropagation: () => undefined })
@@ -480,11 +487,16 @@ test('Esteira por sinais reais + aba Backlog: colunas, Mover/Trazer, localStorag
     // Card e drawer possuem ação compacta com tooltip claro.
     assert.ok(reviewCol.includes('data-backlog-action="backlog"'))
     assert.ok(reviewCol.includes('data-backlog-key="local:bot-orca:6"'))
-    assert.ok(reviewCol.includes('Mover p/ Backlog'))
-    assert.ok(reviewCol.includes('title="Mover para o Backlog'))
+    assert.ok(reviewCol.includes('title="Mover para Backlog">Backlog</button>'))
+    assert.equal(reviewCol.includes('Mover p/ Backlog'), false)
+    // Worktree/branch ficam só no tooltip do card (sem pílula/slug visível).
+    assert.equal(reviewCol.includes('kb-pill-repo'), false)
+    assert.ok(reviewCol.includes('Worktree: pr67413-resolve-conflict'))
+    assert.ok(reviewCol.includes('Branch: refs/heads/athosroque/pr67413-resolve-conflict'))
 
-    // 3) Mover p/ Backlog pelo card persiste em localStorage e não abre o Drawer.
+    // 3) Mover p/ Backlog pelo card persiste em localStorage, para a propagação e não abre o Drawer.
     clickRoot({ backlogAction: 'backlog', backlogKey: 'local:bot-orca:6' })
+    assert.equal(lastClickStopped, true)
     html = root.innerHTML
     assert.equal(drawer.hidden, true)
     assert.deepEqual(storedList(storage, BACKLOG_STORAGE_KEY), ['local:bot-orca:6'])
