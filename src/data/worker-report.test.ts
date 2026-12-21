@@ -107,6 +107,8 @@ function createFixture() {
     dir,
     paths,
     worktreeDir,
+    orchDb,
+    itemsDb,
     insertReportDispatch() {
       orchDb
         .prepare(
@@ -350,6 +352,185 @@ test('worker-report-reader: dispatch ausente degrada para fallback sem lançar',
     })
     assert.ok(html.includes('Relatório final não registrado'))
     assert.ok(html.includes('orca orchestration worker-show --dispatch ctx_missing'))
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test('worker-report-reader: handle reutilizado não herda worker_done de outro dispatch e usa fallback copiável', async () => {
+  const fx = createFixture()
+  try {
+    const handle = 'structworker_shared'
+    const insertCtx = fx.orchDb.prepare(
+      'INSERT INTO dispatch_contexts (id, task_id, assignee_handle, dispatched_at, completed_at, status, origin_ref, progress_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+    const insertDispatch = fx.orchDb.prepare(
+      'INSERT INTO worker_dispatches (dispatch_id, state, stage, worktree_id, agent_terminal_handle, start_options, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+    const insertFacts = fx.orchDb.prepare(
+      'INSERT INTO worker_dock_facts (dispatch_id, state, report_id, model, changed_at, settlement) VALUES (?, ?, ?, ?, ?, ?)'
+    )
+    const insertMessage = fx.orchDb.prepare(
+      'INSERT INTO messages (id, from_handle, to_handle, subject, body, type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    )
+    const insertProvenance = fx.orchDb.prepare(
+      'INSERT INTO message_dispatch_provenance (message_id, dispatch_id, task_id) VALUES (?, ?, ?)'
+    )
+
+    for (const [id, taskId, state, status] of [
+      ['ctx_reused_stopped', 'task_reused_stopped', 'stopped', 'failed'],
+      ['ctx_reused_escalated', 'task_reused_escalated', 'failed', 'failed'],
+      ['ctx_reused_provenance', 'task_reused_provenance', 'succeeded', 'completed']
+    ] as const) {
+      insertCtx.run(
+        id,
+        taskId,
+        handle,
+        '2026-12-21 01:27:30',
+        '2026-12-21T01:29:24.842Z',
+        status,
+        null,
+        null
+      )
+      insertDispatch.run(
+        id,
+        state,
+        'settled',
+        'repo::C:/reused/worktree',
+        handle,
+        '{}',
+        '2026-12-21 01:27:30',
+        '2026-12-21T01:29:24.841Z'
+      )
+    }
+    insertCtx.run(
+      'ctx_reused_owner',
+      'task_reused_owner',
+      handle,
+      '2026-12-20 23:00:00',
+      '2026-12-21T01:30:00Z',
+      'completed',
+      null,
+      null
+    )
+    insertDispatch.run(
+      'ctx_reused_owner',
+      'succeeded',
+      'settled',
+      'repo::C:/reused/worktree',
+      handle,
+      '{}',
+      '2026-12-20 23:00:00',
+      '2026-12-21T01:30:00Z'
+    )
+
+    insertFacts.run(
+      'ctx_reused_owner',
+      'succeeded',
+      'msg_owner_report',
+      'opencode-go/deepseek-v4.1-flash',
+      Date.UTC(2026, 11, 21, 1, 30, 0),
+      null
+    )
+    insertFacts.run('ctx_reused_provenance', 'succeeded', null, null, Date.UTC(2026, 11, 21, 1, 10, 0), null)
+    insertFacts.run('ctx_reused_stopped', 'stopped', null, null, Date.UTC(2026, 11, 21, 1, 29, 24), 'stopped')
+    insertFacts.run('ctx_reused_escalated', 'failed', null, null, Date.UTC(2026, 11, 21, 1, 29, 24), 'failed')
+
+    insertMessage.run(
+      'msg_provenance_report',
+      handle,
+      'run:run_x',
+      'Relatório próprio via provenance',
+      'Corpo próprio do dispatch retomado',
+      'worker_done',
+      '2026-12-21 01:10:00'
+    )
+    insertProvenance.run('msg_provenance_report', 'ctx_reused_provenance', 'task_reused_provenance')
+    insertMessage.run(
+      'msg_reused_escalation',
+      handle,
+      'run:run_x',
+      'Worker lost without reporting',
+      'escalation do worker perdido',
+      'escalation',
+      '2026-12-21 01:29:20'
+    )
+    insertProvenance.run('msg_reused_escalation', 'ctx_reused_escalated', 'task_reused_escalated')
+    insertMessage.run(
+      'msg_owner_report',
+      handle,
+      'run:run_x',
+      'PR #18 pronto com CI verde e plugin dev no ar',
+      'Corpo do Worker #2',
+      'worker_done',
+      '2026-12-21 01:30:00'
+    )
+    insertProvenance.run('msg_owner_report', 'ctx_reused_owner', 'task_reused_owner')
+
+    const stopped = await readWorkerReport(
+      { dispatchId: 'ctx_reused_stopped', workerLabel: 'Worker #3' },
+      { paths: fx.paths }
+    )
+    assert.equal(stopped.found, true)
+    assert.equal(stopped.subject, undefined)
+    assert.equal(stopped.body, undefined)
+    assert.equal(stopped.reportMessageId, undefined)
+    const stoppedHtml = renderWorkerReportHtml(stopped, {
+      dispatchId: 'ctx_reused_stopped',
+      workerLabel: 'Worker #3'
+    })
+    assert.ok(stoppedHtml.includes('Relatório final não registrado'))
+    assert.ok(
+      stoppedHtml.includes(
+        'data-copy-command="orca orchestration worker-show --dispatch ctx_reused_stopped"'
+      )
+    )
+    assert.equal(stoppedHtml.includes('PR #18 pronto com CI verde e plugin dev no ar'), false)
+    assert.equal(stoppedHtml.includes('Corpo do Worker #2'), false)
+
+    const escalated = await readWorkerReport(
+      { dispatchId: 'ctx_reused_escalated', workerLabel: 'Worker #1' },
+      { paths: fx.paths }
+    )
+    assert.equal(escalated.subject, undefined)
+    assert.equal(escalated.body, undefined)
+    assert.equal(escalated.reportMessageId, undefined)
+    const escalatedHtml = renderWorkerReportHtml(escalated, {
+      dispatchId: 'ctx_reused_escalated',
+      workerLabel: 'Worker #1'
+    })
+    assert.ok(escalatedHtml.includes('Relatório final não registrado'))
+    assert.ok(
+      escalatedHtml.includes(
+        'data-copy-command="orca orchestration worker-show --dispatch ctx_reused_escalated"'
+      )
+    )
+    assert.equal(escalatedHtml.includes('Worker lost without reporting'), false)
+    assert.equal(escalatedHtml.includes('PR #18 pronto com CI verde e plugin dev no ar'), false)
+
+    const own = await readWorkerReport(
+      { dispatchId: 'ctx_reused_provenance', workerLabel: 'Worker #1' },
+      { paths: fx.paths }
+    )
+    assert.equal(own.subject, 'Relatório próprio via provenance')
+    assert.equal(own.body, 'Corpo próprio do dispatch retomado')
+    assert.equal(own.reportMessageId, 'msg_provenance_report')
+    assert.equal(own.reportType, 'worker_done')
+
+    const owner = await readWorkerReport(
+      { dispatchId: 'ctx_reused_owner', workerLabel: 'Worker #2' },
+      { paths: fx.paths }
+    )
+    assert.equal(owner.subject, 'PR #18 pronto com CI verde e plugin dev no ar')
+    assert.equal(owner.body, 'Corpo do Worker #2')
+    assert.equal(owner.reportMessageId, 'msg_owner_report')
+    const ownerHtml = renderWorkerReportHtml(owner, {
+      dispatchId: 'ctx_reused_owner',
+      workerLabel: 'Worker #2'
+    })
+    assert.ok(ownerHtml.includes('PR #18 pronto com CI verde e plugin dev no ar'))
+    assert.ok(ownerHtml.includes('Corpo do Worker #2'))
   } finally {
     fx.close()
     rmSync(fx.dir, { recursive: true, force: true })

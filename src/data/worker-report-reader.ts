@@ -201,8 +201,7 @@ function messageColumns(): string[] {
 
 function readReportMessage(
   db: SqliteDatabase | null,
-  dispatch: Record<string, unknown> | undefined,
-  ctx: Record<string, unknown> | undefined,
+  dispatchId: string,
   facts: Record<string, unknown> | undefined
 ): Record<string, unknown> | undefined {
   const reportId = nonEmptyString(facts?.report_id)
@@ -210,37 +209,23 @@ function readReportMessage(
     const row = queryFirst(db, 'messages', messageColumns(), 'id = ?', [reportId])
     if (row) return row
   }
-  const handle =
-    nonEmptyString(dispatch?.agent_terminal_handle) ?? nonEmptyString(ctx?.assignee_handle)
-  if (handle) {
-    const available = tableColumns(db, 'messages')
-    if (available.size > 0) {
-      const selected = messageColumns()
-        .map((column) => (available.has(column) ? column : `NULL AS ${column}`))
-        .join(', ')
-      const rows = queryRows<Record<string, unknown>>(
-        db,
-        `SELECT ${selected} FROM messages
-         WHERE from_handle = ? AND type = 'worker_done'
-         ORDER BY created_at DESC, sequence DESC LIMIT 1`,
-        [handle]
-      )
-      if (rows[0]) return rows[0]
-    }
-  }
-  const provenance = queryFirst(
+  // Handle pode ser reutilizado por retomadas: só aceita worker_done cuja
+  // proveniência aponte para este dispatch; nunca herda relatório de outro dispatch.
+  const available = tableColumns(db, 'messages')
+  if (available.size === 0) return undefined
+  const selected = messageColumns()
+    .map((column) => (available.has(column) ? `m.${column}` : `NULL AS ${column}`))
+    .join(', ')
+  const rows = queryRows<Record<string, unknown>>(
     db,
-    'message_dispatch_provenance',
-    ['message_id'],
-    'dispatch_id = ?',
-    [nonEmptyString(ctx?.id) ?? nonEmptyString(dispatch?.dispatch_id) ?? '']
+    `SELECT ${selected}
+     FROM messages m
+     JOIN message_dispatch_provenance p ON p.message_id = m.id
+     WHERE m.type = 'worker_done' AND p.dispatch_id = ?
+     ORDER BY m.created_at DESC, m.sequence DESC LIMIT 1`,
+    [dispatchId]
   )
-  const messageId = nonEmptyString(provenance?.message_id)
-  if (messageId) {
-    const row = queryFirst(db, 'messages', messageColumns(), 'id = ?', [messageId])
-    if (row) return row
-  }
-  return undefined
+  return rows[0]
 }
 
 export async function readWorkerReport(
@@ -331,7 +316,7 @@ export async function readWorkerReport(
           [taskId]
         )
       : undefined
-    const reportRow = readReportMessage(orchDb, dispatch, ctx, facts)
+    const reportRow = readReportMessage(orchDb, dispatchId, facts)
 
     const originRef = nonEmptyString(ctx?.origin_ref)
     const originUid = originRef?.startsWith('bot-item:')
