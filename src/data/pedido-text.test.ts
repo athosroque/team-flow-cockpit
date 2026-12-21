@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { cleanPedidoText, selectPedidoText } from './pedido-text'
+import { cleanPedidoText, cleanPedidoTooltip, selectPedidoText } from './pedido-text'
 
 const STATUS_ENVELOPE =
   '──── From: ORCA_SESSION_ID:6FC2B1EB-7517-4449-B026-BCE2D3BB9EB5 (orca_session_id:6fc2b1eb-7517-4449-b026-bce2d3bb9eb5) (status) ──── Subject: Re: team-flow-cockpit: padronizar pilulas de tokens em estilo neutro no drawer\nItem 125 concluido\ne [Payload: {"requestId":"msg_1","botAnswer":{"from":"Orca-Dev"}}]'
@@ -96,4 +96,32 @@ test('pedido-text: pedido humano comum permanece intacto', () => {
     cleanPedidoText('  Pedido com  espaços\n  e quebra de linha  '),
     'Pedido com espaços e quebra de linha'
   )
+})
+
+test('pedido-text: cleanPedidoTooltip mantém tooltip legível e remove envelope, ORCA_SESSION_ID e marcadores técnicos', () => {
+  assert.equal(
+    cleanPedidoTooltip('Validador-Entregas (status): Re: Validar item 132/PR #29 (team-flow-cockpit): Opção B c'),
+    'Validador-Entregas (status): Re: Validar item 132/PR #29 (team-flow-cockpit): Opção B c'
+  )
+  assert.equal(
+    cleanPedidoTooltip(STATUS_ENVELOPE),
+    'team-flow-cockpit: padronizar pilulas de tokens em estilo neutro no drawer'
+  )
+  const dirty = `Validador-Entregas (status): Re: Validar item 132
+──── From: ORCA_SESSION_ID:24AE9AFA-C66B-44B1-B700-046DBD22EE12 (orca_session_id:24ae9afa-c66b-44b1-b700-046dbd22ee12) (status) ────
+[Payload: {"requestId":"msg_9"}]
+[Orca: your other chats active in the last 48 h.]
+<<<
+chat:abc (untitled) 9h ago
+>>>
+[Reply: {"ok":true}]`
+  const out = cleanPedidoTooltip(dirty) ?? ''
+  assert.equal(out.includes('ORCA_SESSION_ID'), false)
+  assert.equal(out.includes('orca_session_id'), false)
+  assert.equal(out.includes('──── From:'), false)
+  assert.equal(out.includes('[Payload:'), false)
+  assert.equal(out.includes('[Reply:'), false)
+  assert.equal(out.includes('[Orca:'), false)
+  assert.equal(out.includes('<<<'), false)
+  assert.ok(out.includes('Validador-Entregas (status): Re: Validar item 132'))
 })

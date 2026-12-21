@@ -76,6 +76,7 @@ function cleanEnvelopeValue(value: string): string {
     stripTechnicalMarkers(value)
       .replace(/[─]+/g, ' ')
       .replace(/\bORCA_SESSION_ID:\s*\S+/gi, ' ')
+      .replace(/\(?\borca_session_id\s*:\s*[^)\s]+\s*\)?/gi, ' ')
       .replace(/\bSTRUCTWORKER_[0-9a-f-]+\b/gi, ' ')
       .replace(/\s+ORCA:ITEMS\s*$/i, '')
   )
@@ -164,6 +165,15 @@ function stripStrayEnvelopeLines(text: string): string {
     .join('\n')
 }
 
+function stripResidualTechnicalArtifacts(text: string): string {
+  return text
+    .replace(/[─—–]{2,}\s*From\s*:[^\n]*/gi, ' ')
+    .replace(/\bORCA_SESSION_ID\s*:\s*[^\s)\]]+/gi, ' ')
+    .replace(/\(?\borca_session_id\s*:\s*[^)\s]+\s*\)?/gi, ' ')
+    .replace(/\bSTRUCTWORKER_[0-9a-f-]+\b/gi, ' ')
+    .replace(/\bORCA:ITEMS(?::[^\s)\]]*)?/gi, ' ')
+}
+
 /**
  * Limpa o texto exibido na linha `Pedido:` dos cards de bots.
  * Devolve `undefined` quando o texto é só envelope/status/ruído técnico.
@@ -194,7 +204,25 @@ export function cleanPedidoText(raw: string | null | undefined): string | undefi
     return undefined
   }
 
-  const plain = collapse(stripStrayEnvelopeLines(stripTechnicalMarkers(text)))
+  const plain = collapse(stripResidualTechnicalArtifacts(stripStrayEnvelopeLines(stripTechnicalMarkers(text))))
+  return plain || undefined
+}
+
+/** Sanitiza qualquer texto de pedido (inclusive já limpo) para uso em tooltip/title. */
+export function cleanPedidoTooltip(raw: string | null | undefined): string | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined
+  const text = normalizeNewlines(raw)
+  const envelope = envelopeInfoOf(text)
+  if (envelope) {
+    const subject = subjectFromEnvelope(text, envelope)
+    if (subject) return subject
+  }
+  let cleaned = stripOrcaInjectedBlocks(text)
+  cleaned = stripWrappers(cleaned)
+  cleaned = stripTechnicalMarkers(cleaned)
+  cleaned = stripStrayEnvelopeLines(cleaned)
+  cleaned = stripResidualTechnicalArtifacts(cleaned)
+  const plain = collapse(cleaned)
   return plain || undefined
 }
 
