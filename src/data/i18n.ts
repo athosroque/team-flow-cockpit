@@ -403,7 +403,11 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['● Revisão', '● Review'],
   ['● Aguard.', '● Waiting'],
   ['○ Planej.', '○ Planned'],
-  ['● Feito', '● Done']
+  ['● Feito', '● Done'],
+  ['Lista', 'List'],
+  ['Kanban', 'Kanban'],
+  ['Decidir ↗', 'Decide ↗'],
+  ['Sem itens neste estágio.', 'No items in this stage.']
 ]
 
 const EXACT_EN_LOOKUP = new Map<string, string>(EXACT_EN_MAP)
@@ -450,7 +454,7 @@ export function translatePanelDomToEnglish(container: {
   }>
 }): void {
   const selector =
-    '.tac-chip, .tac-group-label, .fbtn, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint'
+    '.tac-chip, .tac-group-label, .fbtn, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty'
   for (const el of container.querySelectorAll(selector)) {
     if (el.childNodes) {
       for (const node of el.childNodes) {
