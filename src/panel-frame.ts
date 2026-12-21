@@ -37,6 +37,7 @@ import {
 } from './data/bot-view'
 import { buildDemoSnapshot } from './data/demo-fixture'
 import { agentIconFor } from './data/agent-icons'
+import { selectPedidoText } from './data/pedido-text'
 import { morphElement, patchContainerHtml } from './data/dom-patch'
 import {
   buildWorkerOrdinalIndex,
@@ -2354,12 +2355,11 @@ function botHomePromptLine(
   stale: boolean
 ): string {
   if (stale) return ''
-  const prompt = (
-    homeSession?.fullPrompt ??
-    homeSession?.prompt ??
-    bot.chatLastAsked ??
-    ''
-  ).trim()
+  const prompt = selectPedidoText([
+    homeSession?.fullPrompt,
+    homeSession?.prompt,
+    bot.chatLastAsked
+  ])
   if (!prompt) return ''
   const plain = formatInlinePlain(prompt).replace(/\s+/g, ' ').trim() || prompt.replace(/\s+/g, ' ')
   return `<div class="bot-home-prompt" data-dom-key="bot-home-prompt" title="${esc(prompt)}"><span class="k">Pedido:</span> <span class="bot-home-prompt-text">${esc(plain)}</span></div>`

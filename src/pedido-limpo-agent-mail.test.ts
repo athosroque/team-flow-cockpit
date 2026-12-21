@@ -1,0 +1,401 @@
+import { assert, test } from 'orca/testing'
+import type {
+  BotNode,
+  TelemetrySnapshot,
+  TokenRoundSeries,
+  TokenUsageSummary,
+  WorkerExecution
+} from './types'
+
+type MockListener = (event: any) => void
+
+function camelToKebab(value: string): string {
+  return value.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+}
+
+class MockElement {
+  id = ''
+  dataset: Record<string, string> = {}
+  attributes = new Set<string>()
+  parentElement: MockElement | null = null
+  innerHTML = ''
+  textContent = ''
+  title = ''
+  className = ''
+  hidden = false
+  disabled = false
+  firstElementChild: MockElement | null = null
+  style: Record<string, string> = {}
+  value = ''
+  listeners = new Map<string, MockListener[]>()
+  classSet = new Set<string>()
+  classList = {
+    add: (name: string) => {
+      this.classSet.add(name)
+    },
+    remove: (name: string) => {
+      this.classSet.delete(name)
+    },
+    contains: (name: string) => this.classSet.has(name),
+    toggle: (name: string, force?: boolean) => {
+      const next = force === undefined ? !this.classSet.has(name) : force
+      if (next) this.classSet.add(name)
+      else this.classSet.delete(name)
+      return next
+    }
+  }
+
+  constructor(options: { id?: string; dataset?: Record<string, string>; className?: string } = {}) {
+    this.id = options.id ?? ''
+    this.className = options.className ?? ''
+    this.dataset = { ...(options.dataset ?? {}) }
+    for (const name of this.className.split(/\s+/).filter(Boolean)) this.classSet.add(name)
+    for (const key of Object.keys(this.dataset)) {
+      this.attributes.add(`data-${camelToKebab(key)}`)
+    }
+  }
+
+  addEventListener(type: string, listener: MockListener): void {
+    const list = this.listeners.get(type) ?? []
+    list.push(listener)
+    this.listeners.set(type, list)
+  }
+
+  removeEventListener(type: string, listener: MockListener): void {
+    const list = this.listeners.get(type)
+    if (!list) return
+    this.listeners.set(
+      type,
+      list.filter((candidate) => candidate !== listener)
+    )
+  }
+
+  dispatch(type: string, event: any): void {
+    for (const listener of [...(this.listeners.get(type) ?? [])]) listener(event)
+  }
+
+  hasAttribute(name: string): boolean {
+    return this.attributes.has(name)
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes.add(name)
+    ;(this as unknown as Record<string, unknown>)[name] = value
+  }
+
+  removeAttribute(name: string): void {
+    this.attributes.delete(name)
+  }
+
+  querySelector(): MockElement | null {
+    return null
+  }
+
+  querySelectorAll(_selector?: string): MockElement[] {
+    return []
+  }
+
+  closest(): MockElement | null {
+    return null
+  }
+
+  matchesSelector(): boolean {
+    return false
+  }
+
+  appendChild(): void {
+    return undefined
+  }
+
+  remove(): void {
+    return undefined
+  }
+
+  contains(): boolean {
+    return false
+  }
+
+  focus(): void {
+    return undefined
+  }
+}
+
+function createDom(initialSnapshot: TelemetrySnapshot): {
+  root: MockElement
+  dispose: () => void
+} {
+  const root = new MockElement()
+  const drawer = new MockElement()
+  const backdrop = new MockElement()
+  const elements = new Map<string, MockElement>([
+    ['root', root],
+    ['drawer', drawer],
+    ['drawer-backdrop', backdrop]
+  ])
+  const documentMock = {
+    hidden: true,
+    activeElement: null,
+    body: new MockElement(),
+    documentElement: { style: { setProperty: () => undefined } },
+    getElementById: (id: string) => elements.get(id) ?? null,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    createElement: () => new MockElement(),
+    getSelection: () => null,
+    execCommand: () => false
+  }
+  const windowMock = {
+    location: { search: '' },
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined
+  }
+  const orcaMock = {
+    on: () => ({ dispose: () => undefined }),
+    host: { call: async () => undefined },
+    plugin: {
+      request: async () => initialSnapshot,
+      on: () => ({ dispose: () => undefined })
+    }
+  }
+  const bindings = ['document', 'window', 'orca'] as const
+  const previous = new Map<string, unknown>()
+  for (const key of bindings) previous.set(key, (globalThis as Record<string, unknown>)[key])
+  ;(globalThis as Record<string, unknown>).document = documentMock
+  ;(globalThis as Record<string, unknown>).window = windowMock
+  ;(globalThis as Record<string, unknown>).orca = orcaMock
+  return {
+    root,
+    dispose: () => {
+      for (const key of bindings) {
+        const value = previous.get(key)
+        if (value === undefined) delete (globalThis as Record<string, unknown>)[key]
+        else (globalThis as Record<string, unknown>)[key] = value
+      }
+    }
+  }
+}
+
+function roundSeries(now: number): TokenRoundSeries {
+  const contexts = [40_000, 46_000, 52_000]
+  const rounds = contexts.map((context, index) => ({
+    atMs: now - (contexts.length - index) * 5_000,
+    input: Math.round(context * 0.15),
+    cacheRead: context - Math.round(context * 0.15),
+    cacheWrite: 0,
+    context,
+    output: 100
+  }))
+  return {
+    rounds,
+    total: 3,
+    medianContext: 46_000,
+    peakContext: 52_000,
+    peakRound: 3,
+    lastContext: 52_000,
+    missCount: 0
+  }
+}
+
+function tokens(): TokenUsageSummary {
+  return { input: 15_000, output: 900, cacheRead: 120_000, cacheWrite: 0, reasoning: 0 }
+}
+
+function makeHome(
+  botId: string,
+  botName: string,
+  agent: 'opencode' | 'antigravity',
+  prompt: string,
+  now: number
+): WorkerExecution {
+  return {
+    dispatchId: `session:${botId}:chat-home`,
+    taskId: '',
+    parentBotId: botId,
+    parentBotName: botName,
+    agent,
+    agentIconSrc: null,
+    modelLabel: agent === 'antigravity' ? 'Antigravity · Gemini' : 'OpenCode Go · deepseek',
+    modelStatus: 'standard',
+    host: 'Local',
+    hostId: 'local',
+    hostKind: 'local',
+    workspaceId: `ws-${botId}`,
+    workspaceLabel: 'Home',
+    state: 'working',
+    startedAtMs: now - 20_000,
+    stateStartedAtMs: now - 20_000,
+    kind: 'session',
+    homeChat: true,
+    chatId: `chat-${botId}`,
+    title: 'Home',
+    fullTitle: 'Home',
+    prompt,
+    fullPrompt: prompt
+  }
+}
+
+function buildSnapshot(now: number): TelemetrySnapshot {
+  const series = roundSeries(now)
+  const chatTokens = tokens()
+  const statusEnvelope = (subject: string) =>
+    `──── From: ORCA_SESSION_ID:6FC2B1EB-7517-4449-B026-BCE2D3BB9EB5 (orca_session_id:6fc2b1eb-7517-4449-b026-bce2d3bb9eb5) (status) ──── Subject: Re: ${subject}\n[Payload: {"requestId":"msg_1","botAnswer":{"from":"Orca-Dev"}}]`
+  const makeBot = (
+    id: string,
+    name: string,
+    agent: 'opencode' | 'antigravity',
+    prompt: string,
+    chatLastAsked: string
+  ): BotNode => ({
+    id,
+    folder: id,
+    name,
+    roleLabel: 'Bot do time',
+    fullRoleLabel: 'Bot do time',
+    agent,
+    modelLabel: agent === 'antigravity' ? 'Antigravity · Gemini' : 'OpenCode Go · deepseek',
+    modelStatus: 'standard',
+    avatar: { kind: 'fallback', src: null },
+    accentHex: '#0f766e',
+    liveState: 'working',
+    activeChatsCount: 1,
+    activeWorkers: [makeHome(id, name, agent, prompt, now)],
+    openItemsCount: 0,
+    needsYouCount: 0,
+    hostId: 'local',
+    hostKind: 'local',
+    chatScopeLabel: 'Home',
+    chatLastActivityAtMs: now - 5_000,
+    chatTokens,
+    chatRounds: series,
+    modelContextLimit: 1_000_000,
+    chatLastAsked
+  })
+
+  const bots = [
+    makeBot(
+      'bot-oc-status',
+      'Bot OpenCode',
+      'opencode',
+      statusEnvelope('pedido antigo OpenCode'),
+      'Ajustar a linha Pedido do card OpenCode'
+    ),
+    makeBot(
+      'bot-ag-status',
+      'Bot Antigravity',
+      'antigravity',
+      statusEnvelope('pedido antigo Antigravity'),
+      'Revisar o rodapé do card Antigravity'
+    ),
+    makeBot(
+      'bot-orca-blocks',
+      'Bot Bloco Orca',
+      'opencode',
+      `[Orca: your other chats active in the last 48 h, newest first.]\n<<<\nchat:dc658763-c7e3-474d-8b86-c186fb1cca7c  (untitled)  9h ago\n>>>\n\n[Orca: you have no live work now: no open items or running workers.]\n\nAjustar o gráfico da Home`,
+      ''
+    ),
+    makeBot(
+      'bot-handoff',
+      'Bot Handoff',
+      'antigravity',
+      `──── From: ORCA_SESSION_ID:11111111-1111-4111-8111-111111111111 (orca_session_id:11111111-1111-4111-8111-111111111111) (handoff) ────\nSubject: Revisar PR 42 do cockpit\n[Payload: {"requestId":"msg_2"}]\n[Agent mail. From: ORCA_SESSION_ID:11111111-1111-4111-8111-111111111111 (handoff)]`,
+      ''
+    ),
+    makeBot(
+      'bot-only-status',
+      'Bot Só Status',
+      'opencode',
+      statusEnvelope('apenas ruído técnico'),
+      `──── From: ORCA_SESSION_ID:22222222-2222-4222-8222-222222222222 (orca_session_id:22222222-2222-4222-8222-222222222222) (status) ──── Subject: Re: outro status\n[Payload: {"requestId":"msg_3","botAnswer":{"from":"Outro"}}]`
+    )
+  ]
+
+  return {
+    generatedAtMs: now,
+    revision: 1,
+    bots,
+    sessionBots: {},
+    items: [],
+    edges: [],
+    summary: {
+      needsYou: 0,
+      inProgress: 0,
+      waiting: 0,
+      activeWorkersLocal: bots.length,
+      activeWorkersSsh: 0
+    },
+    warnings: []
+  }
+}
+
+function cardSlice(html: string, botId: string): string {
+  const token = `data-bot-card="${botId}"`
+  const start = html.indexOf(token)
+  assert.ok(start >= 0, `card ${botId} deveria existir`)
+  const next = html.indexOf('data-bot-card="', start + token.length)
+  return html.slice(start, next > start ? next : html.length)
+}
+
+test('Pedido limpo nos cards de bots (DOM): 5 cenários OpenCode/Antigravity, blocos Orca, handoff e só status', async () => {
+  const now = Date.now() + 3_600_000
+  const snapshot = buildSnapshot(now)
+  const dom = createDom(snapshot)
+  try {
+    await import('./panel-frame.ts')
+    for (let turn = 0; turn < 8 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    const html = dom.root.innerHTML
+    assert.ok(html.includes('cockpit'))
+
+    const opencodeCard = cardSlice(html, 'bot-oc-status')
+    assert.ok(
+      opencodeCard.includes('Ajustar a linha Pedido do card OpenCode'),
+      'cenário 1 (OpenCode): pedido humano anterior deve prevalecer sobre status'
+    )
+    assert.equal(opencodeCard.includes('ORCA_SESSION_ID'), false)
+    assert.equal(opencodeCard.includes('──── From:'), false)
+    assert.ok(opencodeCard.includes('bot-chart-block'))
+    assert.ok(opencodeCard.includes('bot-hbar-wrap'))
+
+    const antigravityCard = cardSlice(html, 'bot-ag-status')
+    assert.ok(
+      antigravityCard.includes('Revisar o rodapé do card Antigravity'),
+      'cenário 2 (Antigravity): pedido humano anterior deve prevalecer sobre status'
+    )
+    assert.equal(antigravityCard.includes('ORCA_SESSION_ID'), false)
+    assert.equal(antigravityCard.includes('──── From:'), false)
+    assert.ok(antigravityCard.includes('bot-chart-block'))
+    assert.ok(antigravityCard.includes('bot-hbar-wrap'))
+
+    const orcaBlocksCard = cardSlice(html, 'bot-orca-blocks')
+    assert.ok(
+      orcaBlocksCard.includes('Ajustar o gráfico da Home'),
+      'cenário 3: texto real após blocos [Orca] deve aparecer'
+    )
+    assert.equal(orcaBlocksCard.includes('[Orca:'), false)
+    assert.equal(orcaBlocksCard.includes('<<<'), false)
+    assert.equal(orcaBlocksCard.includes('>>>'), false)
+
+    const handoffCard = cardSlice(html, 'bot-handoff')
+    assert.ok(
+      handoffCard.includes('Revisar PR 42 do cockpit'),
+      'cenário 4: handoff de entrada deve virar assunto limpo'
+    )
+    assert.equal(handoffCard.includes('ORCA_SESSION_ID'), false)
+    assert.equal(handoffCard.includes('──── From:'), false)
+    assert.equal(handoffCard.includes('[Payload:'), false)
+    assert.equal(handoffCard.includes('[Agent mail.'), false)
+
+    const onlyStatusCard = cardSlice(html, 'bot-only-status')
+    assert.equal(
+      onlyStatusCard.includes('bot-home-prompt'),
+      false,
+      'cenário 5: sessão só com status deve omitir a linha Pedido'
+    )
+    assert.equal(onlyStatusCard.includes('<span class="k">Pedido:</span>'), false)
+    assert.equal(onlyStatusCard.includes('ORCA_SESSION_ID'), false)
+    assert.equal(onlyStatusCard.includes('──── From:'), false)
+  } finally {
+    dom.dispose()
+  }
+})
