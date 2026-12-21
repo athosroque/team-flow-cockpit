@@ -57,7 +57,14 @@ import {
   doneHistoryItemToDrawerItem,
   filterDoneHistoryItems
 } from './data/done-history'
-import { buildHandoffCards, renderHandoffsStripHtml } from './data/handoff-view'
+import {
+  buildHandoffCards,
+  findActiveHandoffForItem,
+  handoffRelatedBotIds,
+  renderHandoffLinkPillHtml,
+  renderHandoffsBarHtml,
+  type HandoffCard
+} from './data/handoff-view'
 import {
   getPanelStrings,
   resolvePanelLocale,
@@ -793,11 +800,17 @@ function botRoundCacheMiss(series: TokenRoundSeries, index: number): boolean {
   return detectCacheMissRound(round, previous, roundNumber, previousWasMiss)
 }
 
+interface BotChartOptions {
+  hideScopePrefix?: boolean
+  rightLabel?: string
+}
+
 function botChartHtml(
   bot: Pick<BotNode, 'name' | 'chatScopeLabel'>,
   series: TokenRoundSeries,
   effectiveCap: number,
-  inactive: boolean
+  inactive: boolean,
+  options: BotChartOptions = {}
 ): string {
   const visible = series.rounds.slice(-DEFAULT_ROUND_BARS)
   const startIndex = series.rounds.length - visible.length
@@ -828,10 +841,20 @@ function botChartHtml(
     .join('')
   const scopeLabel = botScopeLabel(bot)
   const shown = Math.min(DEFAULT_ROUND_BARS, series.rounds.length)
-  const footerLeft = `<strong>${esc(scopeLabel)} · ${esc(formatRoundCount(series.total))}</strong> · med ${esc(formatRoundToken(series.medianContext))} · pico ${esc(formatRoundToken(series.peakContext))} (${esc(formatContextPercent(series.peakContext, effectiveCap))})`
-  const footerRight = `últimas ${shown} ${shown === 1 ? 'rodada' : 'rodadas'}`
-  const footerLeftTitle = `Escopo ${scopeLabel} · ${series.total} rodadas · mediana ${formatRoundToken(series.medianContext)} · pico ${formatRoundToken(series.peakContext)} (${formatContextPercent(series.peakContext, effectiveCap)} do teto ${formatCapLabel(effectiveCap)})`
-  const footerRightTitle = `Exibindo as últimas ${shown} rodadas de ${series.total} da sessão ${scopeLabel}`
+  const medianPart = `med ${esc(formatRoundToken(series.medianContext))} · pico ${esc(formatRoundToken(series.peakContext))} (${esc(formatContextPercent(series.peakContext, effectiveCap))})`
+  const footerLeft = options.hideScopePrefix
+    ? `<strong>${esc(formatRoundCount(series.total))}</strong> · ${medianPart}`
+    : `<strong>${esc(scopeLabel)} · ${esc(formatRoundCount(series.total))}</strong> · ${medianPart}`
+  const truncated = series.total > DEFAULT_ROUND_BARS
+  const footerRight = truncated
+    ? `últimas ${shown} ${shown === 1 ? 'rodada' : 'rodadas'}`
+    : options.rightLabel ?? ''
+  const footerLeftTitle = options.hideScopePrefix
+    ? `${series.total} rodadas · mediana ${formatRoundToken(series.medianContext)} · pico ${formatRoundToken(series.peakContext)} (${formatContextPercent(series.peakContext, effectiveCap)} do teto ${formatCapLabel(effectiveCap)})`
+    : `Escopo ${scopeLabel} · ${series.total} rodadas · mediana ${formatRoundToken(series.medianContext)} · pico ${formatRoundToken(series.peakContext)} (${formatContextPercent(series.peakContext, effectiveCap)} do teto ${formatCapLabel(effectiveCap)})`
+  const footerRightTitle = truncated
+    ? `Exibindo as últimas ${shown} rodadas de ${series.total} da sessão ${scopeLabel}`
+    : footerRight
   const chartTitle = `Últimas ${visible.length} rodadas até ${formatCapLabel(scale)} · sessão ${scopeLabel}`
   return `<div class="bot-chart-block${inactive ? ' bot-metrics-dim' : ''}" data-dom-key="bot-chart">
       <div class="bot-chart-area" role="img" aria-label="${esc(chartTitle)}">
@@ -839,7 +862,7 @@ function botChartHtml(
       </div>
       <div class="bot-chart-foot">
         <span class="bot-chart-summary" title="${esc(footerLeftTitle)}">${footerLeft}</span>
-        <span class="bot-chart-count" title="${esc(footerRightTitle)}">${footerRight}</span>
+        <span class="bot-chart-count"${footerRightTitle ? ` title="${esc(footerRightTitle)}"` : ''}>${esc(footerRight)}</span>
       </div>
     </div>`
 }
@@ -1246,13 +1269,6 @@ function botFilterBanner(snap: TelemetrySnapshot): string {
     </div>`
 }
 
-function handoffsStrip(snap: TelemetrySnapshot): string {
-  const activeLocale = activePanelLocale(snap)
-  const visibleBotIds = new Set(visibleBotsForFilters(snap).map((bot) => bot.id))
-  const handoffs = buildHandoffCards(snap, visibleBotIds)
-  return renderHandoffsStripHtml(handoffs, activeLocale)
-}
-
 function diagFooterHtml(snap: TelemetrySnapshot, noticeLines: string[]): string {
   const activeLocale = activePanelLocale(snap)
   const str = getPanelStrings(activeLocale)
@@ -1304,10 +1320,21 @@ function humanGate(snap: TelemetrySnapshot): string {
     </div>`
 }
 
-function pipelineRow(item: TaskFlowItem, snap: TelemetrySnapshot): string {
+function pipelineRow(
+  item: TaskFlowItem,
+  snap: TelemetrySnapshot,
+  handoffs: readonly HandoffCard[]
+): string {
   const bot = snap.bots.find((candidate) => candidate.id === item.ownerBotId)
   const stageLabel = stageLongLabel(item.currentStage, snap.stageLabels)
-  const link = prPill(item) || `<span class="pipe-empty-link" title="${esc(stageLabel)}">${esc(stageLabel)}</span>`
+  const openKey = itemOpenKey(item, snap)
+  const prHtml = prPill(item)
+  const activeHandoff = findActiveHandoffForItem(handoffs, item, openKey)
+  const handoffPillHtml = activeHandoff ? renderHandoffLinkPillHtml(activeHandoff) : ''
+  const link =
+    prHtml || handoffPillHtml
+      ? `${prHtml}${handoffPillHtml}`
+      : `<span class="pipe-empty-link" title="${esc(stageLabel)}">${esc(stageLabel)}</span>`
   const inlinePr = prPill(item)
   const stateClass =
     item.status === 'needs-you' ? ' needs' : item.status === 'blocked' ? ' blocked' : ''
@@ -1316,7 +1343,6 @@ function pipelineRow(item: TaskFlowItem, snap: TelemetrySnapshot): string {
   const age = formatAgeCompact(createdMs, now)
   const band = ageBand(createdMs, now)
   const ageTitle = `${createdMs ? `Criado em ${formatBrasiliaDateTime(createdMs)}` : 'Data de criação desconhecida'} · Estágio: ${stageLabel} · ${item.progressPct}%`
-  const openKey = itemOpenKey(item, snap)
   return `
     <div class="pipe-row${stateClass}" data-open-item="${esc(openKey)}" role="button" tabindex="0" data-dom-key="pipe:${esc(openKey)}" title="${esc(formatUtcTimesToBrasilia(item.fullNextStepLabel ?? item.nextStepLabel, item.updatedAtMs))}">
       <span class="pipe-stage">${statusStageBadge(item, snap.stageLabels)}</span>
@@ -1425,7 +1451,8 @@ function doneHistoryPanelHtml(snap: TelemetrySnapshot, str: PanelStrings): strin
 function pipeline(snap: TelemetrySnapshot): string {
   const str = panelStrings(snap)
   const filtered = visibleItems(snap.items, snap.bots)
-  const rows = filtered.map((item) => pipelineRow(item, snap)).join('')
+  const handoffs = buildHandoffCards(snap)
+  const rows = filtered.map((item) => pipelineRow(item, snap, handoffs)).join('')
   const activeTab = itemsTab === 'active'
   const activeTable = `<div class="table-pipe" role="table" aria-label="Esteira de engenharia">
         <div class="pipe-head" role="row">
@@ -1781,21 +1808,6 @@ function dumpPartialTitle(usage: DispatchUsage, prefix: string): string {
   return `${prefix}: ${formatBrasiliaHourMinute(usage.dispatchedAtMs)} → sem fim registrado${state ? ` (${state})` : ''} — não soma tempo`
 }
 
-function workerUsageTimePill(worker: WorkerExecution): string {
-  if (isHomeSession(worker)) return ''
-  const usage = worker.usage
-  if (!usage) return ''
-  const now = relativeNow()
-  const duration = formatDispatchDuration(usage, now)
-  const title = dumpPartialTitle(usage, 'Tempo do worker')
-  const liveAttrs =
-    usage.timingStatus === 'running' && typeof usage.dispatchedAtMs === 'number'
-      ? ` data-usage-duration="dispatch-running" data-usage-start="${usage.dispatchedAtMs}"`
-      : ''
-  const cls = `mini-time${usage.timingStatus === 'no-end' ? ' is-dim' : ''}`
-  return `<span class="${cls}"${liveAttrs} title="${esc(title)}">${esc(duration)}</span>`
-}
-
 function workerUsageTokensPill(worker: WorkerExecution): string {
   const tokens = workerIsolatedTokens(worker)
   if (!tokens || !hasTokenUsage(tokens)) return ''
@@ -1807,9 +1819,20 @@ function workerUsageTokensPill(worker: WorkerExecution): string {
   return `<span class="mini-tokens${partialWarn ? ' tokens-warn' : ''}" title="${esc(title)}">${esc(formatTokenUsageInline(tokens))}</span>`
 }
 
+/** Duração total da sessão/worker (fica só no tooltip do timer e no canto do gráfico expandido). */
+function workerTotalDurationText(worker: WorkerExecution): string {
+  if (isHomeSession(worker) || !worker.usage) return ''
+  const duration = formatDispatchDuration(worker.usage, relativeNow())
+  return duration && duration !== '—' ? `total ${duration}` : ''
+}
+
 function workerModelHtml(worker: WorkerExecution): string {
   const display = workerModelDisplay(worker)
-  return `<span class="thread-model-group"><span class="thread-model ${display.className}" title="${esc(display.title)}">${esc(display.text)}</span>${effortMiniPillHtml(worker.effort, worker.effortSource)}</span>${workerUsageTimePill(worker)}${workerMetricsToggleHtml(worker)}${workerMissCompactHtml(worker)}${workerUsageTokensPill(worker)}`
+  const expanded = isThreadExpanded(worker)
+  const compactPills = expanded
+    ? ''
+    : `${workerMetricsToggleHtml(worker)}${workerMissCompactHtml(worker)}${workerUsageTokensPill(worker)}`
+  return `<span class="thread-model-group"><span class="thread-model ${display.className}" title="${esc(display.title)}">${esc(display.text)}</span>${effortMiniPillHtml(worker.effort, worker.effortSource)}</span>${compactPills}`
 }
 
 /** Estado compartilhado do subcard (chevron e pílula `ctx … ▾` alternam o mesmo id). */
@@ -1916,7 +1939,10 @@ function workerTelemetryHtml(worker: WorkerExecution, friendlyLabel?: string): s
   return `<div class="worker-telemetry" data-dom-key="thread-telemetry:${esc(worker.dispatchId)}">
       <div class="worker-telemetry-row">${ctxPill}${tokensPill}${missPill}</div>
       ${botHbarHtml(lastContext, cap, health, false)}
-      ${botChartHtml({ name: chartLabel, chatScopeLabel: chartLabel }, series, cap, false)}
+      ${botChartHtml({ name: chartLabel, chatScopeLabel: chartLabel }, series, cap, false, {
+        hideScopePrefix: true,
+        rightLabel: workerTotalDurationText(worker)
+      })}
     </div>`
 }
 
@@ -2037,7 +2063,8 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   const technicalCopyTitle = technicalIdCopyTitle(worker.dispatchId)
   const startedAt = worker.stateStartedAtMs ?? worker.startedAtMs
   const elapsed = elapsedCompact(startedAt, now)
-  const stateTitle = `${threadStatusTitle(worker)}${elapsed ? ` · ${elapsed}` : ''}`
+  const totalDuration = workerTotalDurationText(worker)
+  const stateTitle = `${threadStatusTitle(worker)}${elapsed ? ` · ${elapsed}` : ''}${totalDuration ? ` · ${totalDuration}` : ''}`
   const stateStartTitle = startedAt ? `Início: ${formatBrasiliaDateTime(startedAt)}` : ''
   const hasTool = Boolean(worker.toolName || worker.toolInput)
   const headToolHtml =
@@ -2064,6 +2091,8 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
     ? `<div class="thread-line" data-dom-key="thread-message:${esc(worker.dispatchId)}"><span class="k">Última mensagem</span><span title="${esc(messageFull)}">${esc(worker.lastMessage)}</span></div>`
     : ''
   const attentionKind = workerAttentionKind(worker)
+  const activelyExecuting =
+    worker.state === 'working' && !worker.permissionBlocked && attentionKind === 'ok'
   const attentionSummary = workerAttentionSummary(worker)
   const alertTitle = attentionSummary || messageFull
   const attentionAlert =
@@ -2096,12 +2125,16 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
     </div>`
   const showHost = workerHostDiffers(worker, parentBot)
   const reviewStatus = linkedItem ? reviewStatusForItem(linkedItem) : null
+  const itemBadgeTitle = linkedItem
+    ? `Item #${linkedItem.number} · ${taskStatusLabel(linkedItem.status)}${linkedItem.title ? ` · ${linkedItem.title}` : ''}`
+    : ''
   const itemBadgeHtml = linkedItem
-    ? `<button type="button" class="thread-item-badge" data-open-item="${esc(linkedItemKey)}" title="${esc(`Abrir item #${linkedItem.number}${linkedItem.title ? ` · ${linkedItem.title}` : ''}`)}">${ITEM_BADGE_SVG}<span>#${linkedItem.number}</span></button>`
+    ? `<button type="button" class="thread-item-badge" data-open-item="${esc(linkedItemKey)}" title="${esc(itemBadgeTitle)}">${ITEM_BADGE_SVG}<span>#${linkedItem.number}</span></button>`
     : ''
-  const reviewStatusHtml = reviewStatus
-    ? `<span class="pill thread-review-status ${reviewStatus.tone}" title="${esc(reviewStatus.title)}">${esc(reviewStatus.label)}</span>`
-    : ''
+  const reviewStatusHtml =
+    reviewStatus && !activelyExecuting
+      ? `<span class="pill thread-review-status ${reviewStatus.tone}" title="${esc(reviewStatus.title)}">${esc(reviewStatus.label)}</span>`
+      : ''
   const headBadgesHtml = linkedItem
     ? `<div class="thread-head-badges" data-dom-key="thread-badges:${esc(worker.dispatchId)}">${itemBadgeHtml}${reviewStatusHtml}</div>`
     : ''
@@ -2147,7 +2180,7 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   return `
     <div class="thread ${threadStatusClass(worker)}${attentionKind !== 'ok' ? ' permission' : ''}${isSession ? ' session' : ''}" data-dom-key="thread:${esc(worker.dispatchId)}" data-thread-key="${esc(worker.dispatchId)}">
       <div class="thread-head">
-        <button class="thread-toggle" data-toggle-thread="${esc(worker.dispatchId)}" title="${expanded ? 'Recolher' : 'Expandir'} thread">${arrow}</button>
+        <button class="thread-toggle" data-toggle-thread="${esc(worker.dispatchId)}" aria-expanded="${expanded ? 'true' : 'false'}" title="${expanded ? 'Recolher' : 'Expandir'} thread">${arrow}</button>
         ${icon}
         <div class="thread-head-main">
           ${headBadgesHtml}
@@ -2223,6 +2256,78 @@ function botCardTone(bot: BotNode, attentionKinds: Set<WorkerAttentionKind>): Bo
   return 'idle'
 }
 
+/** Sessão Home do próprio bot: já aparece no topo do card e nunca vira subcard duplicado. */
+function isOwnHomeSession(worker: WorkerExecution, bot: BotNode): boolean {
+  if (!isHomeSession(worker)) return false
+  if (worker.homeChat === true) return true
+  if (worker.dispatchId === `session:${bot.id}:home`) return true
+  if (bot.chatUsageId && worker.chatId && worker.chatId === bot.chatUsageId) return true
+  const title = (worker.title ?? '').trim()
+  return title === 'Home' || title === `${bot.name} · Home`
+}
+
+function botHomeSession(bot: BotNode): WorkerExecution | undefined {
+  return bot.activeWorkers.find((worker) => isOwnHomeSession(worker, bot))
+}
+
+/** Subcards renderizados abaixo do card: workers e chats/handoffs paralelos, nunca a Home. */
+function botParallelSubcards(bot: BotNode): WorkerExecution[] {
+  return bot.activeWorkers.filter((worker) => !isOwnHomeSession(worker, bot))
+}
+
+function botScopePill(subcards: readonly WorkerExecution[]): string {
+  if (subcards.length === 0) {
+    return `<span class="pill bot-scope-fixed" title="Métricas do topo do card fixas no chat Home: não mudam com chats de handoff nem workers">Somente Home</span>`
+  }
+  let workers = 0
+  let chats = 0
+  for (const worker of subcards) {
+    if (isHomeSession(worker)) chats += 1
+    else workers += 1
+  }
+  const parts: string[] = []
+  if (workers > 0) parts.push(`${workers} ${workers === 1 ? 'worker ativo' : 'workers ativos'}`)
+  if (chats > 0) parts.push(`${chats} ${chats === 1 ? 'chat paralelo' : 'chats paralelos'}`)
+  const label = parts.join(' · ')
+  return `<span class="pill bot-scope-fixed bot-scope-count" title="${esc(`Métricas do topo do card fixas no chat Home · subcards paralelos: ${label}`)}">${esc(label)}</span>`
+}
+
+/** Pílula viva da Home executando: substitui `ativo agora` e mostra o timer da execução atual. */
+function botHomeLivePill(homeSession: WorkerExecution, now: number): string {
+  const startedAt = homeSession.stateStartedAtMs ?? homeSession.startedAtMs
+  const elapsed = elapsedCompact(startedAt, now)
+  const title = [
+    `Home executando${homeSession.toolName ? ` · ferramenta: ${homeSession.toolName}` : ''}`,
+    startedAt ? `início: ${formatBrasiliaDateTime(startedAt)}` : '',
+    homeSession.usage ? dumpPartialTitle(homeSession.usage, 'Tempo total') : ''
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const timer =
+    startedAt && elapsed
+      ? ` · <span data-relative-at="${startedAt}" data-relative-kind="elapsed">${esc(elapsed)}</span>`
+      : ''
+  return `<span class="pill bot-home-live st-work" data-bot-home-live="1" title="${esc(title)}">● Executando${timer}</span>`
+}
+
+/** Linha compacta e discreta do último pedido ativo/recente da Home, abaixo do gráfico. */
+function botHomePromptLine(
+  bot: BotNode,
+  homeSession: WorkerExecution | undefined,
+  stale: boolean
+): string {
+  if (stale) return ''
+  const prompt = (
+    homeSession?.fullPrompt ??
+    homeSession?.prompt ??
+    bot.chatLastAsked ??
+    ''
+  ).trim()
+  if (!prompt) return ''
+  const plain = formatInlinePlain(prompt).replace(/\s+/g, ' ').trim() || prompt.replace(/\s+/g, ' ')
+  return `<div class="bot-home-prompt" data-dom-key="bot-home-prompt" title="${esc(prompt)}"><span class="k">Pedido:</span> <span class="bot-home-prompt-text">${esc(plain)}</span></div>`
+}
+
 function botCard(
   bot: BotNode,
   hasSelectedBot: boolean,
@@ -2235,7 +2340,9 @@ function botCard(
   const attentionKinds = botAttentionKinds(bot)
   const host = hostDisplayOfBot(bot)
   const cardTone = botCardTone(bot, attentionKinds)
-  const session = bot.activeWorkers.find((worker) => worker.kind === 'session')
+  const homeSession = botHomeSession(bot)
+  const subcards = botParallelSubcards(bot)
+  const session = homeSession ?? bot.activeWorkers.find((worker) => worker.kind === 'session')
   const openButton = `<button class="mini-btn bot-home" data-open-bot="${esc(bot.id)}" data-bot-name="${esc(bot.name)}" data-bot-folder="${esc(bot.folder)}" ${session?.chatId ? `data-chat-id="${esc(session.chatId)}"` : ''} ${(bot.hostId ?? session?.hostId) ? `data-host-id="${esc(bot.hostId ?? session?.hostId ?? '')}"` : ''} title="Abrir Home/chat de ${esc(bot.name)}">Home ↗</button>`
   const badges = [
     bot.needsYouCount > 0
@@ -2258,8 +2365,8 @@ function botCard(
     .map((name) => `<span class="pill conn" title="Conector vinculado: ${esc(name)}">${esc(name)}</span>`)
     .join('')
   const threads =
-    bot.activeWorkers.length > 0
-      ? `<div class="threads">${bot.activeWorkers.map((worker) => workerThread(worker, now, bot)).join('')}</div>`
+    subcards.length > 0
+      ? `<div class="threads">${subcards.map((worker) => workerThread(worker, now, bot)).join('')}</div>`
       : ''
   const series =
     bot.chatRounds && bot.chatRounds.total > 0 && bot.chatRounds.rounds.length > 0
@@ -2288,8 +2395,15 @@ function botCard(
     openCount > 0
       ? `<span class="pill bot-items" title="${esc(`${openCount} ${openCount === 1 ? 'item aberto' : 'itens abertos'} de ${bot.name}`)}">${openCount} ${openCount === 1 ? 'item' : 'itens'}</span>`
       : ''
-  const recencyPill = `<span class="pill bot-recency bot-recency-${recency.tone}" data-bot-recency-at="${lastAtMs ?? ''}" data-bot-recency-active="${workingNow ? '1' : '0'}" title="${esc(recencyTitle)}">${esc(recency.label)}</span>`
-  const scopeFixedPill = `<span class="pill bot-scope-fixed" title="Métricas do topo do card fixas no chat Home: não mudam com chats de handoff nem workers">Somente Home</span>`
+  const homeExecuting = Boolean(
+    homeSession && homeSession.state === 'working' && !homeSession.permissionBlocked
+  )
+  const homeLivePill = homeExecuting && homeSession ? botHomeLivePill(homeSession, now) : ''
+  const recencyPill =
+    homeLivePill ||
+    `<span class="pill bot-recency bot-recency-${recency.tone}" data-bot-recency-at="${lastAtMs ?? ''}" data-bot-recency-active="${workingNow ? '1' : '0'}" title="${esc(recencyTitle)}">${esc(recency.label)}</span>`
+  const scopeFixedPill = botScopePill(subcards)
+  const homePromptLine = botHomePromptLine(bot, homeSession, recency.stale)
   const providerBadge = botProviderBadgeHtml(bot)
   const effortPill = botEffortPill(bot)
   const telemetryPills = series
@@ -2330,6 +2444,7 @@ function botCard(
       </div>
       ${hbarHtml}
       ${chartHtml}
+      ${homePromptLine}
       ${threads}
     </div>`
 }
@@ -2538,6 +2653,8 @@ function botsSection(snap: TelemetrySnapshot): string {
       botCard(bot, hasActiveBotSelection, botOrderMode === 'manual', ownerDisplayName(snap))
     )
     .join('')
+  const handoffs = buildHandoffCards(snap, visibleBotIds)
+  const handoffsBar = renderHandoffsBarHtml(handoffs, activePanelLocale(snap))
 
   return `
     <div class="panel-box" data-dom-key="bots-section">
@@ -2555,6 +2672,7 @@ function botsSection(snap: TelemetrySnapshot): string {
         </div>
       </div>
       ${selectionWarning}
+      ${handoffsBar}
       <div class="bots-grid bots-grid-mode-${botOrderMode}" data-dom-key="bots-grid" data-bot-order-current="${botOrderMode}">${cards || emptyState}</div>
     </div>`
 }
@@ -2686,7 +2804,6 @@ function render(): void {
       : `
       ${botFilterBanner(snap)}
       ${humanGate(snap)}
-      ${handoffsStrip(snap)}
       ${pipeline(snap)}
       ${botsSection(snap)}
       ${legend(snap)}`
@@ -4175,6 +4292,24 @@ function closestElementFromTarget(
   if (!candidate || typeof candidate.closest !== 'function') return null
   return (candidate.closest(selector) as HTMLElement | null) ?? null
 }
+
+/** Hover na pílula de handoff destaca os dois cards de bot envolvidos (origem e destino). */
+function updateHandoffHighlight(target: EventTarget | null): void {
+  const pill = closestElementFromTarget(target, '[data-handoff-from]')
+  const related = handoffRelatedBotIds({
+    fromBotId: pill?.dataset.handoffFrom ?? '',
+    toBotId: pill?.dataset.handoffTo ?? ''
+  })
+  for (const card of root.querySelectorAll<HTMLElement>('.bot-card[data-bot-card]')) {
+    const botId = card.dataset.botCard ?? ''
+    card.classList.toggle('handoff-highlight', related.includes(botId))
+  }
+}
+
+root.addEventListener('mouseover', (event) => updateHandoffHighlight(event.target))
+root.addEventListener('mouseout', (event) =>
+  updateHandoffHighlight((event as MouseEvent).relatedTarget ?? null)
+)
 
 root.addEventListener('keydown', (event) => {
   const key = (event as KeyboardEvent).key

@@ -338,6 +338,8 @@ export interface WorkerExecution {
   kind?: ExecutionKind
   /** Chat aberto que originou uma sessão viva. */
   chatId?: string
+  /** `true` quando a sessão é a Home do próprio bot (já exibida no topo do card, sem subcard). */
+  homeChat?: boolean
   /** Título do chat/sessão ou da tarefa do worker, vindo de `orca bot chats` / `links[].title`. */
   title?: string
   /** Título integral (sem corte), para tooltip. */
@@ -433,6 +435,8 @@ export interface BotNode {
   chatScopeLabel?: string
   /** Última atividade conhecida do chat de escopo (ms UTC). */
   chatLastActivityAtMs?: number
+  /** Último pedido conhecido no chat Home (`chat.lastAsked`), para a linha compacta do card. */
+  chatLastAsked?: string
 }
 
 export interface TaskFlowItem {

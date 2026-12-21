@@ -332,7 +332,7 @@ html, body {
 .pipe-pr-inline { display: none; flex: 0 0 auto; }
 .pipe-owner { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--tf-muted); }
 .pipe-owner-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pipe-link { min-width: 0; overflow: hidden; }
+.pipe-link { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
 .pipe-empty-link { color: var(--tf-muted); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: inline-block; max-width: 100%; }
 .pipe-age { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--tf-muted); }
 .pipe-age-text { font-weight: 800; font-variant-numeric: tabular-nums; flex: 0 0 auto; min-width: 28px; text-align: right; }
@@ -522,6 +522,8 @@ html, body {
 .bot-recency-stale { background: color-mix(in srgb, var(--tf-muted) 14%, transparent); border-color: color-mix(in srgb, var(--tf-muted) 34%, var(--tf-border)); color: var(--tf-muted); }
 .bot-recency-none { background: transparent; border-color: var(--tf-border); color: var(--tf-muted); }
 .pill.bot-scope-fixed { border-color: rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.1); color: #7dd3fc; font-size: 9.5px; font-weight: 600; }
+.pill.bot-scope-fixed.bot-scope-count { border-color: var(--tf-border); background: color-mix(in srgb, var(--tf-muted) 10%, transparent); color: var(--tf-fg); }
+.pill.bot-home-live { padding: 1px 6px; font-size: 9.5px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bot-meta-row { gap: 4px; }
 .bot-metrics { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; transition: opacity 0.15s ease; }
 .bot-metrics-dim { opacity: 0.72; }
@@ -562,6 +564,10 @@ html, body {
 .bot-chart-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-top: 1px; font-size: 10px; color: var(--tf-muted); min-width: 0; }
 .bot-chart-foot strong { color: var(--tf-fg); font-weight: 700; }
 .bot-chart-summary, .bot-chart-count { min-width: 0; overflow-wrap: anywhere; }
+.bot-chart-count:empty { display: none; }
+.bot-home-prompt { display: flex; align-items: baseline; gap: 4px; min-width: 0; font-size: 10px; color: var(--tf-muted); }
+.bot-home-prompt .k { flex: 0 0 auto; font-weight: 700; color: var(--tf-muted); }
+.bot-home-prompt-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .pills { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .pill {
@@ -1702,47 +1708,87 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .onboarding-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 
 /* ---------- Fase 2: handoffs, peek de terminal e diagnóstico ---------- */
-.handoffs-strip {
+.handoffs-bar {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex-wrap: wrap;
   min-width: 0;
-  padding: 5px 9px;
+  margin: 0 0 7px;
+  padding: 5px 8px;
   border: 1px solid color-mix(in srgb, var(--tf-review) 30%, var(--tf-border));
   border-radius: 8px;
-  background: color-mix(in srgb, var(--tf-review) 7%, transparent);
+  background: color-mix(in srgb, var(--tf-review) 6%, transparent);
 }
-.handoffs-strip-label {
+.handoffs-bar-label {
   font-size: 9.5px;
   font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: .05em;
+  letter-spacing: .02em;
   color: var(--tf-review-ink);
   white-space: nowrap;
 }
+.handoffs-bar-pills { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .handoff-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   border: 1px solid color-mix(in srgb, var(--tf-review) 35%, var(--tf-border));
   background: var(--tf-bg);
   color: var(--tf-fg);
   border-radius: 999px;
-  padding: 2px 8px;
+  padding: 2px 8px 2px 4px;
   font: inherit;
   font-size: 10px;
   font-weight: 700;
   cursor: pointer;
   max-width: 100%;
+  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 span.handoff-pill { cursor: default; }
 .handoff-pill.is-active {
   border-color: var(--tf-review);
-  background: color-mix(in srgb, var(--tf-review) 16%, transparent);
+  background: color-mix(in srgb, var(--tf-review) 14%, transparent);
   color: var(--tf-review-ink);
 }
-.handoff-pill:hover { filter: brightness(1.08); }
+.handoff-pill:hover, .handoff-pill:focus-visible { filter: brightness(1.08); outline: none; border-color: var(--tf-review); }
+.handoff-bot { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
+.handoff-bot-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 120px; }
+.handoff-arrow { color: var(--tf-review-ink); font-weight: 800; flex: 0 0 auto; }
+.handoff-item-badge {
+  flex: 0 0 auto;
+  border-radius: 999px;
+  padding: 0 5px;
+  font-size: 9px;
+  font-weight: 800;
+  background: color-mix(in srgb, var(--tf-review) 18%, transparent);
+  color: var(--tf-review-ink);
+  border: 1px solid color-mix(in srgb, var(--tf-review) 30%, var(--tf-border));
+}
+.handoff-avatar.avatar { width: 15px; height: 15px; font-size: 7px; flex: 0 0 auto; }
+.handoff-link-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 6px 1px 3px;
+  border: 1px solid color-mix(in srgb, var(--tf-review) 35%, var(--tf-border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tf-review) 10%, transparent);
+  color: var(--tf-fg);
+  font-size: 9.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.handoff-link-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 110px; }
+.handoff-mini-avatar.avatar { width: 14px; height: 14px; font-size: 6.5px; flex: 0 0 auto; }
+.bot-card.handoff-highlight {
+  border-color: var(--tf-review);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--tf-review) 45%, transparent),
+    0 0 12px color-mix(in srgb, var(--tf-review) 28%, transparent);
+}
 
 .thread-peek-trigger { display: flex; align-items: center; gap: 5px; margin-top: 3px; }
 .thread-peek-btn {

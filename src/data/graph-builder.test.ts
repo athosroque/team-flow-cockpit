@@ -4614,4 +4614,117 @@ test('item 113: pós-/clear preserva Home limpo no topo sem herdar métricas do 
   assert.equal(worker?.rounds?.total, 64)
   assert.equal(worker?.tokens?.input, 275_000)
   assert.equal(worker?.cacheMisses, 2)
+  // Sessão de chat de handoff (home: false) não é marcada como Home.
+  assert.equal(session?.homeChat, undefined)
+})
+
+test('Item 121 (1): sessão da Home do bot recebe homeChat=true e chat de handoff não', () => {
+  const homeSnap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'team-lead', id: 'bot-lead', name: 'Team lead-3D', agent: 'antigravity' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-home',
+        bot: 'Team lead-3D',
+        botHome: true,
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'antigravity' }]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'bot-lead': [{ id: 'chat-home', title: 'Home', home: true, lastActivityAt: NOW - 1_000 }]
+    }
+  })
+  const homeSession = homeSnap.bots[0]?.activeWorkers.find((entry) => entry.kind === 'session')
+  assert.equal(homeSession?.homeChat, true)
+  assert.equal(homeSession?.chatId, 'chat-home')
+
+  const handoffSnap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'team-lead', id: 'bot-lead', name: 'Team lead-3D', agent: 'antigravity' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-home',
+        bot: 'Team lead-3D',
+        botHome: true,
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'antigravity' }]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'bot-lead': [
+        { id: 'chat-home', title: 'Home', home: true, lastActivityAt: NOW - 5_000 },
+        {
+          id: 'chat-handoff',
+          title: 'Team lead-3D: Item 112',
+          home: false,
+          lastActivityAt: NOW - 1_000
+        }
+      ]
+    }
+  })
+  const handoffSession = handoffSnap.bots[0]?.activeWorkers.find((entry) => entry.kind === 'session')
+  assert.equal(handoffSession?.chatId, 'chat-handoff')
+  assert.equal(handoffSession?.homeChat, undefined)
+})
+
+test('Item 121 (9): worker-delegation sai do remetente (dono do item) para o destinatário (bot do worker) com itemNumber', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'team-lead', id: 'bot-lead', name: 'Team lead-3D', agent: 'antigravity' }),
+      record({ folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev', agent: 'opencode' })
+    ],
+    botMeta: [],
+    itemsByBotName: {
+      'Team lead-3D': [
+        item({
+          number: 121,
+          title: 'Remover redundâncias no card da Home',
+          status: 'in-progress',
+          links: [{ kind: 'dispatch', ref: 'ctx_worker', state: 'working', startedAt: NOW - 20_000 }]
+        })
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_worker',
+        taskId: 'task-worker',
+        state: 'working',
+        agent: 'opencode',
+        workspace: 'wt-orca-dev',
+        host: 'local',
+        startedAt: NOW - 20_000
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-orca-dev',
+        bot: 'Orca-Dev',
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {}
+  })
+  const edge = snap.edges.find((entry) => entry.kind === 'worker-delegation')
+  assert.ok(edge, 'deveria existir handoff worker-delegation')
+  assert.equal(edge?.fromBotId, 'bot-lead', 'remetente é o dono do item (Team lead-3D)')
+  assert.equal(edge?.toBotId, 'bot-dev', 'destinatário é o bot que executa o worker (Orca-Dev)')
+  assert.equal(edge?.itemNumber, 121)
+  assert.equal(edge?.active, true)
 })

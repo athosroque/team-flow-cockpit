@@ -173,7 +173,7 @@ test('botão Item no sub-card do worker expõe title completo com número e tít
   const threadBlock = frame.slice(threadStart, threadEnd)
   assert.ok(threadBlock.includes('data-open-item="${esc(linkedItemKey)}"'))
   assert.ok(threadBlock.includes('class="thread-item-badge"'))
-  assert.ok(threadBlock.includes('Abrir item #${linkedItem.number}'))
+  assert.ok(threadBlock.includes('Item #${linkedItem.number} · ${taskStatusLabel(linkedItem.status)}'))
   assert.ok(threadBlock.includes('linkedItem.title'))
   assert.ok(threadBlock.includes('class="thread-title" title="${esc(`${worker.parentBotName} · ${titleFull}`)}"'))
 })
@@ -801,7 +801,8 @@ test('Sub-card: badge do Item é clicável/acessível com data-open-item e SVG l
     )
   )
   assert.ok(threadBlock.includes('ITEM_BADGE_SVG'))
-  assert.ok(threadBlock.includes('title="${esc(`Abrir item #${linkedItem.number}'))
+  assert.ok(threadBlock.includes('const itemBadgeTitle = linkedItem'))
+  assert.ok(threadBlock.includes('title="${esc(itemBadgeTitle)}"'))
   // o badge e qualquer filho dele resolvem [data-open-item] no clique e no teclado
   const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"))
   assert.ok(clickBlock.includes('[data-open-item]'))
@@ -1999,16 +2000,17 @@ test('Fase 2 B5B: popover .diag clicável, reset de cache e exportação JSON vi
   assert.ok(clickBlock.includes('exportDiagnosticsJson()'))
 })
 
-test('Fase 2 B5B: faixa de handoffs acima da esteira e limiares configuráveis em RAM e saída parada', () => {
+test('Fase 2 B5B: barra Em handoff dentro de BOTS DO TIME, sem faixa solta acima da esteira, e limiares configuráveis', () => {
   assert.ok(frame.includes("from './data/handoff-view'"))
   assert.ok(frame.includes('buildHandoffCards(snap, visibleBotIds)'))
-  assert.ok(frame.includes('renderHandoffsStripHtml(handoffs, activeLocale)'))
+  assert.ok(frame.includes('renderHandoffsBarHtml(handoffs, activePanelLocale(snap))'))
   const renderBlock = frame.slice(frame.indexOf('function render()'), frame.indexOf('type InspectorIconName'))
-  assert.ok(renderBlock.indexOf('${handoffsStrip(snap)}') > 0)
-  assert.ok(renderBlock.indexOf('${handoffsStrip(snap)}') < renderBlock.indexOf('${pipeline(snap)}'))
-  const handoffsBlock = frame.slice(frame.indexOf('function handoffsStrip'), frame.indexOf('function diagFooterHtml'))
-  assert.ok(handoffsBlock.includes('visibleBotsForFilters(snap)'))
-  assert.ok(handoffsBlock.includes('visibleBotIds'))
+  assert.equal(renderBlock.includes('handoffsStrip'), false)
+  assert.equal(renderBlock.includes('HANDOFFS ATIVOS'), false)
+  const botsSectionBlock = frame.slice(frame.indexOf('function botsSection'), frame.indexOf('function currentViewKey'))
+  assert.ok(botsSectionBlock.includes('${handoffsBar}'))
+  assert.ok(botsSectionBlock.indexOf('${handoffsBar}') < botsSectionBlock.indexOf('class="bots-grid'))
+  assert.equal(frame.includes('renderHandoffsStripHtml'), false)
 
   assert.ok(frame.includes('const thresholds = resolveThresholds(snap.thresholds)'))
   assert.ok(frame.includes('const staleThresholdMs = thresholds.staleOutputSeconds * 1000'))
@@ -2036,10 +2038,16 @@ test('Fase 2 B5B: CSS cobre handoffs, peek, popover diag e cursor sem busca/PR-C
     assert.equal(css.includes(removed), false, `CSS não deveria conter ${removed}`)
   }
   for (const selector of [
-    '.handoffs-strip',
-    '.handoffs-strip-label',
+    '.handoffs-bar',
+    '.handoffs-bar-label',
+    '.handoffs-bar-pills',
     '.handoff-pill',
     '.handoff-pill.is-active',
+    '.handoff-item-badge',
+    '.handoff-link-pill',
+    '.bot-home-live',
+    '.bot-home-prompt',
+    '.bot-card.handoff-highlight',
     '.terminal-peek',
     '.terminal-peek-head',
     '.terminal-peek-title',
@@ -3305,4 +3313,38 @@ test('Refresh preserva UI aberta: reconciliacao de DOM em root/drawer/popover e 
   assert.ok(frame.includes('expandedThreads.has(worker.dispatchId)'))
   assert.ok(frame.includes('selectedItem = target.dataset.openItem'))
   assert.ok(frame.includes('boundHoverGrids.has(grid)'))
+})
+
+test('Item 121: Home sem subcard, 1 timer, status do item condicional, últimas só com total > 16 e hover de handoff', () => {
+  const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
+  assert.ok(frame.includes('function isOwnHomeSession'))
+  assert.ok(frame.includes('worker.homeChat === true'))
+  assert.ok(frame.includes('function botParallelSubcards'))
+  assert.ok(frame.includes('botParallelSubcards(bot)'))
+  assert.ok(frame.includes('function botHomeLivePill'))
+  assert.ok(frame.includes('function botHomePromptLine'))
+  assert.ok(frame.includes('homeLivePill ||'))
+  assert.ok(frame.includes('${homePromptLine}'))
+  assert.ok(frame.includes('function botScopePill'))
+  assert.ok(frame.includes('Somente Home'))
+  assert.ok(frame.includes("workers === 1 ? 'worker ativo' : 'workers ativos'"))
+  assert.ok(frame.includes("chats === 1 ? 'chat paralelo' : 'chats paralelos'"))
+  assert.ok(threadBlock.includes('const activelyExecuting ='))
+  assert.ok(threadBlock.includes('worker.state === \'working\' && !worker.permissionBlocked && attentionKind === \'ok\''))
+  assert.ok(threadBlock.includes('reviewStatus && !activelyExecuting'))
+  assert.ok(threadBlock.includes("Item #${linkedItem.number} · ${taskStatusLabel(linkedItem.status)}"))
+  assert.equal(threadBlock.includes('workerUsageTimePill'), false)
+  assert.ok(threadBlock.includes('totalDuration'))
+  const modelBlock = frame.slice(frame.indexOf('function workerModelHtml'), frame.indexOf('function isThreadExpanded'))
+  assert.ok(modelBlock.includes('const compactPills = expanded'))
+  assert.ok(modelBlock.includes('? \'\''))
+  const chartBlock = frame.slice(frame.indexOf('function botChartHtml'), frame.indexOf('function botsLegendHtml'))
+  assert.ok(chartBlock.includes('const truncated = series.total > DEFAULT_ROUND_BARS'))
+  assert.ok(chartBlock.includes('options.hideScopePrefix'))
+  assert.ok(chartBlock.includes('options.rightLabel'))
+  assert.ok(frame.includes('hideScopePrefix: true'))
+  assert.ok(frame.includes('function updateHandoffHighlight'))
+  assert.ok(frame.includes("root.addEventListener('mouseover'"))
+  assert.ok(frame.includes("root.addEventListener('mouseout'"))
+  assert.ok(frame.includes('card.classList.toggle(\'handoff-highlight\''))
 })
