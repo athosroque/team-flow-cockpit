@@ -58,7 +58,7 @@ function totalImageBytes(dir: string): number {
 test('manifesto: campos de publicação, licença, autor e publisher conforme v2', () => {
   const manifest = readManifest()
   assert.match(manifest.$schema ?? '', /^https:\/\/raw\.githubusercontent\.com\/stablyai\/orca\//)
-  assert.equal(manifest.version, '1.2.2')
+  assert.equal(manifest.version, '1.3.0')
   assert.equal(manifest.publisher === undefined || manifest.publisher === 'athosroque', true)
   assert.equal(manifest.license, 'MIT')
   assert.equal(manifest.author?.name, 'athosroque')
@@ -133,7 +133,7 @@ test('manifesto: thresholds opcionais preservam defaults atuais sem novas capabi
 
 test('Fase 3: settings opt-in de notificação desligados por padrão preservam versão e capabilities', () => {
   const manifest = readManifest()
-  assert.equal(manifest.version, '1.2.2')
+  assert.equal(manifest.version, '1.3.0')
   const kinds = (manifest.capabilities ?? []).map((entry) => entry.kind)
   assert.deepEqual(kinds, [
     'workspace:read',

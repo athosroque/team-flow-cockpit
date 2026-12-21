@@ -21,6 +21,16 @@ orca plugin install athosroque.team-flow-cockpit
 
 After installing, open the **Team Flow** (`activity`) icon in Orca's sidebar.
 
+### What's new in 1.3.0
+
+- **Real local telemetry (OpenCode + Antigravity):** bot cards and worker rows read each round's real telemetry from the local transcript (`transcript.jsonl`), using the model's real context ceiling, percentage-based colors, cache-miss detection, and immediate `/clear` reset.
+- **Rounds, tokens, and time:** per-worker and per-item time, input/output tokens per bot, worker, and item, and a round-by-round chart with per-bot/worker context breakdown; delegated workers and handoffs now appear in the item drawer.
+- **Fixed Home + per-worker dropdown:** the Home card stays pinned at the top and each worker or chat opens an inline dropdown with isolated metrics and a round count.
+- **Stable `By activity` filter:** bots working at the same time no longer swap positions on every refresh.
+- **Subcard Option A + flicker-free refresh:** compact single-line footer with `Worker #N`, quick copy of `ctx_...`, clickable item badge, and DOM reconciliation that preserves open tooltips, dropdowns, `<details>`, and the drawer during live updates.
+- **Agent card v2 + Terminal button:** live short model and effort on the agent card, worker tool on its own line, and the Terminal peek offered only to real PTY workers.
+- **CI as a PR gate:** `Team Flow Cockpit CI` runs plugin `validate`, `test`, and `check` on every pull request.
+
 ### What's new in 1.2.2
 
 - **Completed tab filters:** removed the duplicate `Todos` button from the filter bar; the period filter (`24h / 7d / 30d / Todos`) and the outcome filters (`Concluídos / Cancelados`) remain.
@@ -155,6 +165,16 @@ orca plugin install athosroque.team-flow-cockpit
 ```
 
 Após instalar, abra o ícone **Team Flow** (`activity`) na barra lateral do Orca.
+
+### Novidades da 1.3.0
+
+- **Telemetria local real (OpenCode + Antigravity):** cards de bots e linhas de worker leem a telemetria real de cada rodada direto do transcript local (`transcript.jsonl`), com teto real do modelo, cores por porcentagem, cache miss e `/clear` zerando o card na hora.
+- **Rodadas, tokens e tempo:** tempo por worker e por item, tokens de entrada/saída por bot, worker e item, gráfico rodada a rodada com recorte de contexto por bot/worker; workers delegados e handoffs aparecem no drawer do item.
+- **Home fixo + dropdown por worker:** o card do Home fica fixo no topo e cada worker ou chat abre um dropdown integrado com métricas isoladas e contagem de rodadas.
+- **Filtro `Por atividade` com ordem estável:** bots trabalhando ao mesmo tempo não trocam mais de posição a cada atualização.
+- **Subcard Opção A + refresh sem piscar:** rodapé compacto em uma linha com `Worker #N`, cópia rápida do `ctx_...`, badge clicável do item e reconciliação do DOM que preserva balões, dropdowns, `<details>` abertos e o drawer durante atualizações ao vivo.
+- **Card do agente v2 + botão Terminal:** modelo curto ao vivo e esforço no card, ferramenta do worker em linha própria e o Terminal oferecido somente para workers com PTY real.
+- **CI como gate de PR:** o workflow `Team Flow Cockpit CI` roda `validate`, `test` e `check` do plugin em todo pull request.
 
 ### Novidades da 1.2.2
 
