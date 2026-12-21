@@ -1943,6 +1943,11 @@ function buildWorkerExecutions(
           : {}),
       ...(worktree?.branch?.trim() ? { worktreeBranch: worktree.branch.trim() } : {}),
       ...(worktree?.identity?.key?.trim() ? { worktreeIdentityKey: worktree.identity.key.trim() } : {}),
+      ...(worktree?.pathExists !== undefined
+        ? { worktreeExists: worktree.pathExists }
+        : raw.workspacePathExists !== undefined
+          ? { worktreeExists: raw.workspacePathExists }
+          : {}),
       ...(workerContextLimit !== undefined ? { modelContextLimit: workerContextLimit } : {})
     }
     // Telemetria isolada do worker: só a janela `[dispatched_at, próximo despacho)` dele.
@@ -2122,6 +2127,7 @@ export interface ResolvedWorkspace {
   hostId?: string
   hostLabel?: string
   hostDetail?: string
+  worktreeExists?: boolean
 }
 
 function workspaceFromTree(tree: RawWorktree): ResolvedWorkspace {
@@ -2134,7 +2140,8 @@ function workspaceFromTree(tree: RawWorktree): ResolvedWorkspace {
     ...(tree.identity?.key?.trim() ? { identityKey: tree.identity.key.trim() } : {}),
     ...(tree.hostId?.trim() ? { hostId: tree.hostId.trim() } : {}),
     ...(tree.hostLabel?.trim() ? { hostLabel: tree.hostLabel.trim() } : {}),
-    ...(tree.hostDetail?.trim() ? { hostDetail: tree.hostDetail.trim() } : {})
+    ...(tree.hostDetail?.trim() ? { hostDetail: tree.hostDetail.trim() } : {}),
+    ...(typeof tree.pathExists === 'boolean' ? { worktreeExists: tree.pathExists } : {})
   }
 }
 
@@ -2255,6 +2262,7 @@ export interface ItemTimeline {
   linkedWorkspaceBranch?: string
   linkedWorkspaceIdentityKey?: string
   linkedWorkspaceHostId?: string
+  linkedWorkspaceExists?: boolean
 }
 
 /**
@@ -2294,7 +2302,12 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
     const workspace = tree
       ? workspaceFromTree(tree)
       : workspaceFromReference(rawWorker?.workspace, worktrees)
-    if (workspace.workspaceId) latestWorkspace = workspace
+    if (workspace.workspaceId) {
+      if (workspace.worktreeExists === undefined && rawWorker?.workspacePathExists !== undefined) {
+        workspace.worktreeExists = rawWorker.workspacePathExists
+      }
+      latestWorkspace = workspace
+    }
     const worktreeAgent = pickWorktreeAgent(tree?.agents)
     const show = input.workerShows[dispatchId]
     const agentSource = pickWorkerAgentSource(
@@ -2366,6 +2379,11 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       ...(workspace.worktreeBranch ? { worktreeBranch: workspace.worktreeBranch } : {}),
       ...(workspace.identityKey ? { worktreeIdentityKey: workspace.identityKey } : {}),
       ...(workspace.hostId ? { hostId: workspace.hostId } : {}),
+      ...(workspace.worktreeExists !== undefined
+        ? { worktreeExists: workspace.worktreeExists }
+        : rawWorker?.workspacePathExists !== undefined
+          ? { worktreeExists: rawWorker.workspacePathExists }
+          : {}),
       dispatchId,
       ...(validTimestamp(link.startedAt) != null
         ? { timestampMs: validTimestamp(link.startedAt) as number }
@@ -2459,7 +2477,10 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
     ...(latestWorkspace.identityKey
       ? { linkedWorkspaceIdentityKey: latestWorkspace.identityKey }
       : {}),
-    ...(latestWorkspace.hostId ? { linkedWorkspaceHostId: latestWorkspace.hostId } : {})
+    ...(latestWorkspace.hostId ? { linkedWorkspaceHostId: latestWorkspace.hostId } : {}),
+    ...(latestWorkspace.worktreeExists !== undefined
+      ? { linkedWorkspaceExists: latestWorkspace.worktreeExists }
+      : {})
   }
 }
 
@@ -3140,6 +3161,9 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         item.linkedWorkspaceIdentityKey = timeline.linkedWorkspaceIdentityKey
       }
       if (timeline.linkedWorkspaceHostId) item.linkedWorkspaceHostId = timeline.linkedWorkspaceHostId
+      if (timeline.linkedWorkspaceExists !== undefined) {
+        item.linkedWorkspaceExists = timeline.linkedWorkspaceExists
+      }
       const repoName = deriveItemRepo(raw, input, timeline)
       if (repoName) item.repoName = repoName
       const itemKey = `${itemHostScopeKey({

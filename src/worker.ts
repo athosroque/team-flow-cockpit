@@ -2,6 +2,7 @@
 // (CLI `orca ... --json`, com cache), monta o snapshot via graph-builder e alimenta os painéis,
 // a barra de status e as notificações. A ativação NÃO chama o CLI: o primeiro snapshot só é
 // montado no primeiro uso (request, evento, comando ou timer de segurança).
+import { existsSync } from 'node:fs'
 import type { OrcaWorkerApi } from 'orca/worker'
 import './protocol'
 import {
@@ -48,6 +49,7 @@ import { getPanelStrings, resolvePanelLocale } from './data/i18n'
 import { WorkerAlertTracker, type WorkerAlertEvent } from './data/worker-alerts'
 import { goHomeBack, openBot, openWorkspace, type OpenHost } from './data/open-actions'
 import { focusWorkerTerminal, peekWorkerTerminal } from './data/terminal-peek'
+import { readWorkerReport } from './data/worker-report-reader'
 import { compactModelLabel, resolveThresholds } from './data/view-helpers'
 import {
   buildMemoryDiagnosticsResult,
@@ -114,6 +116,60 @@ let disposables: Array<{ dispose(): void }> = []
 const REMOTE_AVATAR_ERROR_LOG_THROTTLE_MS = 60_000
 const MAX_REMOTE_AVATAR_ERROR_KEYS = 32
 const remoteAvatarErrorLogTimes = new Map<string, number>()
+
+/** Caminho local de um id composto de worktree (`id::C:/path` ou path absoluto). */
+export function worktreePathFromId(value: string | null | undefined): string {
+  const raw = (value ?? '').trim()
+  if (!raw) return ''
+  const sep = raw.indexOf('::')
+  if (sep >= 0) return raw.slice(sep + 2).trim()
+  return /^[A-Za-z]:[\\/]|^\//.test(raw) ? raw : ''
+}
+
+function safePathExists(candidate: string): boolean {
+  try {
+    return Boolean(candidate) && existsSync(candidate)
+  } catch {
+    return false
+  }
+}
+
+/** Confere no disco local (nunca em host remoto) se a worktree ainda existe. */
+function annotateWorktreesDisk(trees: RawWorktree[]): RawWorktree[] {
+  return trees.map((tree) => {
+    const hostId = (tree.hostId ?? '').trim().toLowerCase()
+    const remote = tree.hostLabel === 'SSH' || (hostId !== '' && hostId !== 'local')
+    if (remote) return tree
+    const candidate = worktreePathFromId(tree.path) || worktreePathFromId(tree.worktreeId)
+    if (!candidate) return tree
+    return { ...tree, pathExists: safePathExists(candidate) }
+  })
+}
+
+function annotateWorkersDisk(workers: RawWorker[]): RawWorker[] {
+  return workers.map((worker) => {
+    const hostId = (worker.hostId ?? '').trim().toLowerCase()
+    const host = (worker.host ?? '').trim().toLowerCase()
+    const remote =
+      worker.hostLabel === 'SSH' ||
+      (hostId !== '' && hostId !== 'local') ||
+      (host !== '' && host !== 'local')
+    if (remote) return worker
+    const candidate = worktreePathFromId(worker.workspace)
+    if (!candidate) return worker
+    return { ...worker, workspacePathExists: safePathExists(candidate) }
+  })
+}
+
+function annotateDoneHistoryDisk(items: DoneHistoryResult['items']): DoneHistoryResult['items'] {
+  return items.map((item) => {
+    if (item.hostKind === 'ssh') return item
+    const candidate =
+      worktreePathFromId(item.linkedWorkspacePath) || worktreePathFromId(item.linkedWorkspaceId)
+    if (!candidate) return item
+    return { ...item, linkedWorkspaceExists: safePathExists(candidate) }
+  })
+}
 
 /**
  * Loga falhas de SSH dos avatares remotos com throttle por alvo/etapa para visibilidade
@@ -648,16 +704,20 @@ async function gatherWithDependencies(
     readAgents()
   ])
 
-  const workers = rawWorkers.map((raw) =>
-    bridge.workerScopeFor(raw.dispatchId) === 'remote'
-      ? normalizeRemoteWorker(raw, remoteHostId, effectiveTargetEnvironment)
-      : normalizeLocalWorker(raw)
+  const workers = annotateWorkersDisk(
+    rawWorkers.map((raw) =>
+      bridge.workerScopeFor(raw.dispatchId) === 'remote'
+        ? normalizeRemoteWorker(raw, remoteHostId, effectiveTargetEnvironment)
+        : normalizeLocalWorker(raw)
+    )
   )
   const remoteDetail = environmentDetail(effectiveTargetEnvironment)
-  const worktrees = rawWorktrees.map((tree) =>
-    bridge.worktreeScopeFor(tree.worktreeId) === 'remote'
-      ? normalizeRemoteWorktree(tree, remoteHostId, effectiveTargetEnvironment)
-      : normalizeLocalWorktree(tree, process.platform, remoteHostId, remoteDetail)
+  const worktrees = annotateWorktreesDisk(
+    rawWorktrees.map((tree) =>
+      bridge.worktreeScopeFor(tree.worktreeId) === 'remote'
+        ? normalizeRemoteWorktree(tree, remoteHostId, effectiveTargetEnvironment)
+        : normalizeLocalWorktree(tree, process.platform, remoteHostId, remoteDetail)
+    )
   )
 
   const botList = botListOutcome.value.filter((entry) => !isIgnoredBot(entry))
@@ -1479,11 +1539,13 @@ export async function collectDoneHistory(
       emptyLocalUsageSnapshot()
     )
     const enriched = applyLocalUsageToDoneHistory(normalized, localUsage)
-    const items = filterDoneHistoryItems(enriched, {
-      window,
-      outcome: 'all',
-      now
-    })
+    const items = annotateDoneHistoryDisk(
+      filterDoneHistoryItems(enriched, {
+        window,
+        outcome: 'all',
+        now
+      })
+    )
     return {
       ok: true,
       items,
@@ -1703,7 +1765,20 @@ export default function activate(orca: OrcaWorkerApi): void {
       // log do host indisponível: a ação ainda devolve o fallback ao painel.
     }
   }
-  track(orca.panels.handle('action:open-bot', async (input) => openBot(host, input, log)))
+  track(
+    orca.panels.handle('action:open-bot', async (input) => {
+      const chatId = (input?.chatId ?? '').trim()
+      const botName = (input?.botName ?? '').trim()
+      const hostId = (input?.hostId ?? '').trim().toLowerCase()
+      const localChat = chatId && botName && (hostId === '' || hostId === 'local')
+      if (localChat && typeof bridge.openBotChat === 'function') {
+        const opened = await bridge.openBotChat(botName, chatId)
+        if (opened.ok) return { ok: true, opened: 'bot' }
+        log(`Abrir chat ${chatId} de ${botName} via CLI falhou: ${opened.error ?? 'erro'}`)
+      }
+      return openBot(host, input, log)
+    })
+  )
   track(orca.panels.handle('action:home-back', async (input) => goHomeBack(host, input, log)))
   track(orca.panels.handle('action:open-workspace', async (input) => openWorkspace(host, input, log)))
   track(
@@ -1715,6 +1790,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     orca.panels.handle('action:terminal-focus', async (input) =>
       focusWorkerTerminal(host, input)
     )
+  )
+  track(
+    orca.panels.handle('action:worker-report', async (input) => readWorkerReport(input))
   )
   track(
     orca.panels.handle('bridge:reset-cache', async () => {

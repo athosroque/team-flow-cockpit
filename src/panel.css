@@ -1448,6 +1448,46 @@ a.pr-pill:hover { filter: brightness(1.08); }
 }
 .exec-copy-id:hover { color: var(--tf-fg); border-color: var(--tf-muted); }
 .exec-copy-id.is-copied { color: var(--tf-work-ink); border-color: var(--tf-work); }
+.exec-worker-open {
+  border: 0; background: transparent; color: inherit; font: inherit;
+  padding: 0; margin: 0; cursor: pointer; text-align: left;
+  text-decoration: none; min-width: 0;
+}
+.exec-worker-open:hover { color: var(--tf-wait-ink); text-decoration: underline; }
+.exec-worker-open:focus-visible { outline: 2px solid var(--orca-ring, var(--tf-wait)); outline-offset: 1px; border-radius: 3px; }
+.exec-worker-open[aria-expanded="true"] { color: var(--tf-wait-ink); text-decoration: underline; }
+.exec-usage .mini-btn { padding: 1px 6px; font-size: 10px; line-height: 1.35; }
+.worker-report-block {
+  gap: 8px;
+  border-color: color-mix(in srgb, var(--tf-wait) 35%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-wait) 4%, transparent);
+}
+.worker-report-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.worker-report-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-left: auto; }
+.worker-report-ident { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-family: var(--tf-mono); font-size: 10px; color: var(--tf-muted); }
+.worker-report-title { overflow-wrap: anywhere; }
+.worker-report-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 7px; min-width: 0; font-size: 10.5px; }
+.worker-report-meta-item { color: var(--tf-muted); font-size: 10px; font-weight: 600; overflow-wrap: anywhere; }
+.worker-report-wt-gone { color: var(--tf-needs-ink); }
+.worker-report-subject { font-size: 12px; font-weight: 800; line-height: 1.35; overflow-wrap: anywhere; }
+.worker-report-body {
+  max-height: 320px; overflow-y: auto; min-width: 0;
+  padding: 7px 8px; border: 1px solid var(--tf-border); border-radius: 7px;
+  background: var(--tf-card); font-size: 11.5px; line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.worker-report-loading { font-size: 11px; color: var(--tf-muted); }
+.worker-report-empty {
+  display: flex; flex-direction: column; gap: 5px; align-items: flex-start;
+  padding: 7px 8px; border: 1px dashed var(--tf-border); border-radius: 7px;
+  font-size: 11px; color: var(--tf-muted);
+}
+.worker-report-empty strong { color: var(--tf-fg); }
+.worker-report-empty code {
+  display: block; width: 100%; box-sizing: border-box; padding: 4px 6px;
+  border-radius: 5px; background: color-mix(in srgb, var(--tf-muted) 10%, transparent);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
 
 /* Pill visual da ferramenta ativa no sub-card do worker */
 .tool-pill {

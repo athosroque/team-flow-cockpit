@@ -235,6 +235,8 @@ export interface ItemTimelineNode {
   worktreeBranch?: string
   /** `worktree.identity.key`, para abrir o workspace com precisão. */
   worktreeIdentityKey?: string
+  /** `true`/`false` quando o disco foi conferido; ausente em snapshots antigos. */
+  worktreeExists?: boolean
   hostId?: string
   prUrl?: string
   reasonSummary?: string
@@ -353,6 +355,8 @@ export interface WorkerExecution {
   worktreeBranch?: string
   /** `worktree.identity.key`, para abrir o workspace com precisão. */
   worktreeIdentityKey?: string
+  /** `true`/`false` quando a existência da worktree foi conferida no disco local. */
+  worktreeExists?: boolean
   /** Terminal/handle associado ao worker (`structworker_<uuid>`), quando o host reporta. */
   terminal?: string
   /** Handle alternativo do worker (`structworker_<uuid>`), quando o host reporta. */
@@ -485,6 +489,10 @@ export interface TaskFlowItem {
   /** `worktree.identity.key` do workspace vinculado, para abrir com precisão. */
   linkedWorkspaceIdentityKey?: string
   linkedWorkspaceHostId?: string
+  /** Caminho da worktree vinculada (`id::path`), para conferir existência no disco. */
+  linkedWorkspacePath?: string
+  /** `true`/`false` quando a existência da worktree vinculada foi conferida no disco local. */
+  linkedWorkspaceExists?: boolean
   /** Origem/solicitante inferido do handoff/descrição (ex.: `Pedido de Alice via Bot Revisor`). */
   originLabel?: string
   /** Solicitante identificado quando `ownerName` está configurado. */
@@ -648,6 +656,10 @@ export interface DoneHistoryItem {
   linkedWorkspaceBranch?: string
   linkedWorkspaceIdentityKey?: string
   linkedWorkspaceHostId?: string
+  /** Caminho da worktree vinculada (`id::path`), para conferir existência no disco. */
+  linkedWorkspacePath?: string
+  /** `true`/`false` quando a existência da worktree vinculada foi conferida no disco local. */
+  linkedWorkspaceExists?: boolean
   linkedDispatches?: string[]
   lastWorkerState?: string
   timelineNodes?: ItemTimelineNode[]
@@ -831,6 +843,8 @@ export interface RawWorker {
   terminal?: string | null
   /** Handle do worker (`structworker_<uuid>`), quando o host expõe. */
   handle?: string | null
+  /** `true`/`false` quando o caminho da worktree do worker foi conferido no disco local. */
+  workspacePathExists?: boolean
   /** Origem da coordenação (ex.: `backend`), quando reportada. */
   coordinatedFrom?: string | null
   startedAt?: number | null
@@ -882,6 +896,8 @@ export interface RawWorktree {
   identity?: { key?: string | null } | null
   branch?: string | null
   displayName?: string | null
+  /** `true`/`false` quando o caminho da worktree foi conferido no disco local. */
+  pathExists?: boolean
   /** `status: "working"` (ou similar) reportado por `orca worktree ps`. */
   status?: RawWorktreeStatus | string | null
   workspaceStatus?: string | null
@@ -1067,5 +1083,61 @@ export interface TerminalFocusInput {
 export interface TerminalFocusResult {
   ok: boolean
   focused?: boolean
+  error?: string
+}
+
+/** Pedido do painel para ler o relatório final e metadados de um worker encerrado. */
+export interface WorkerReportInput {
+  dispatchId: string
+  /** Rótulo amigável já numerado (`Worker #1`), preservado na resposta. */
+  workerLabel?: string
+  itemNumber?: number
+  itemTitle?: string
+  title?: string
+  model?: string
+  modelLabel?: string
+  status?: string
+  startedAtMs?: number
+  completedAtMs?: number
+  workspaceId?: string
+  workspaceLabel?: string
+  worktreeBranch?: string
+  worktreeIdentityKey?: string
+  hostId?: string
+  prUrl?: string
+  prLabel?: string
+}
+
+/** Detalhes reais do worker (orchestration.db + snapshot) exibidos no drawer. */
+export interface WorkerReportDetails {
+  dispatchId: string
+  /** `true` quando alguma linha real do dispatch foi encontrada no banco local. */
+  found: boolean
+  workerLabel?: string
+  itemNumber?: number
+  itemTitle?: string
+  title?: string
+  subject?: string
+  body?: string
+  reportMessageId?: string
+  reportType?: string
+  reportAtMs?: number
+  statusRaw?: string
+  workerState?: string
+  dispatchStatus?: string
+  dockState?: string
+  outcome?: string
+  model?: string
+  modelLabel?: string
+  effort?: string
+  startedAtMs?: number
+  completedAtMs?: number
+  durationMs?: number
+  worktreeId?: string
+  worktreePath?: string
+  worktreeExists?: boolean
+  branch?: string
+  prUrl?: string
+  prLabel?: string
   error?: string
 }

@@ -13,7 +13,9 @@ import type {
   TerminalFocusInput,
   TerminalFocusResult,
   TerminalPeekInput,
-  TerminalPeekResult
+  TerminalPeekResult,
+  WorkerReportDetails,
+  WorkerReportInput
 } from './types'
 
 export {}
@@ -34,6 +36,8 @@ declare module 'orca' {
     'action:terminal-peek': { input: TerminalPeekInput; output: TerminalPeekResult }
     /** Foca um terminal existente no Orca. */
     'action:terminal-focus': { input: TerminalFocusInput; output: TerminalFocusResult }
+    /** Lê relatório final e metadados reais de um worker no orchestration.db/snapshot. */
+    'action:worker-report': { input: WorkerReportInput; output: WorkerReportDetails }
     'action:diagnostics-memory': { output: MemoryDiagnosticsResult }
     /** Limpa caches do bridge e devolve o snapshot atualizado. */
     'bridge:reset-cache': { output: TelemetrySnapshot }

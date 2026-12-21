@@ -118,7 +118,10 @@ function setOrdinal(index: WorkerOrdinalIndex, dispatchId: string, ordinal: numb
  * direta ou indiretamente pelo grafo) e, para workers sem item, dentro do proprio bot.
  * O dispatchId nunca e alterado; ele segue como chave interna/copia tecnica.
  */
-export function buildWorkerOrdinalIndex(snapshot: TelemetrySnapshot | null | undefined): WorkerOrdinalIndex {
+export function buildWorkerOrdinalIndex(
+  snapshot: TelemetrySnapshot | null | undefined,
+  extraItems: readonly TaskFlowItem[] = []
+): WorkerOrdinalIndex {
   const index: WorkerOrdinalIndex = {
     byDispatchId: new Map(),
     byLowerDispatchId: new Map()
@@ -138,7 +141,9 @@ export function buildWorkerOrdinalIndex(snapshot: TelemetrySnapshot | null | und
       }
     }
   }
-  const items = (snapshot.items ?? []).slice().sort((a, b) => a.number - b.number || a.ownerBotId.localeCompare(b.ownerBotId))
+  const items = [...(snapshot.items ?? []), ...extraItems]
+    .slice()
+    .sort((a, b) => a.number - b.number || a.ownerBotId.localeCompare(b.ownerBotId))
   for (const item of items) {
     const itemIds = itemDispatchIds(item)
     const seenItemIds = new Set(itemIds.map((id) => id.toLowerCase()))
@@ -208,7 +213,7 @@ export function friendlyWorkerLabel(
 ): string {
   if (isSessionExecution(worker)) return options.linkedItem ? 'Chat de handoff' : 'Chat'
   const ordinal = workerOrdinalFor(index, worker.dispatchId)
-  return ordinal ? `Worker #${ordinal}` : 'Worker'
+  return `Worker #${ordinal ?? 1}`
 }
 
 /** Rotulo amigavel para um dispatch tecnico (`ctx_...`) em listas/metricas. */
@@ -217,7 +222,7 @@ export function friendlyDispatchLabel(
   index: WorkerOrdinalIndex | null | undefined
 ): string {
   const ordinal = workerOrdinalFor(index, dispatchId)
-  return ordinal ? `Worker #${ordinal}` : 'Worker'
+  return `Worker #${ordinal ?? 1}`
 }
 
 export function technicalIdCopyTitle(dispatchId: string): string {

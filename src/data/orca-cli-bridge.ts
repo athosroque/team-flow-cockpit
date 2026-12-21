@@ -2281,6 +2281,31 @@ export class OrcaCliBridge {
   }
 
   /**
+   * Abre/foca um chat específico de um bot local (`orca bot chats open <chatId> --bot <nome> --focus`).
+   * Usado pelo botão Abrir chat das linhas de Handoff/Bot principal; falha degrada para `openBot`.
+   */
+  async openBotChat(
+    botName: string,
+    chatId: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    const bot = botName.trim()
+    const chat = chatId.trim()
+    if (!bot || !chat) return { ok: false, error: 'bot/chat não informado' }
+    try {
+      await this.exec(
+        ['bot', 'chats', 'open', chat, '--bot', bot, '--focus'],
+        { sourceKey: `bot-chats-open:${chat}` }
+      )
+      return { ok: true }
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error)
+      }
+    }
+  }
+
+  /**
    * Chats de um bot (`orca bot chats --all --bot '<nome>'`), nos escopos ativos. TTL curto e
    * coalescing evitam uma chamada por bot a cada render; `force` fura o cache no refresh manual.
    * `--all` inclui chats fechados (com `model` salvo) para o card/linhas não herdarem um default.

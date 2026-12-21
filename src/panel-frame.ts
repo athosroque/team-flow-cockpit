@@ -45,8 +45,10 @@ import {
   resolveLinkedItemForWorker,
   reviewStatusForItem,
   technicalIdCopyTitle,
+  workerOrdinalFor,
   type WorkerOrdinalIndex
 } from './data/subcard-view'
+import { renderWorkerReportHtml } from './data/worker-report-view'
 import {
   buildSanitizedDiagnosticsJson,
   renderDiagnosticsPopoverHtml
@@ -183,7 +185,9 @@ import type {
   TokenRoundSeries,
   TokenUsageSummary,
   WorkerAttentionKind,
-  WorkerExecution
+  WorkerExecution,
+  WorkerReportDetails,
+  WorkerReportInput
 } from './types'
 
 /** Paleta semântica: âmbar=humano, vermelho=erro, verde=executando, violeta=revisão, azul=espera. */
@@ -249,6 +253,10 @@ let doneHistorySeq = 0
 let selectedDoneItem: DoneHistoryItem | null = null
 const openTerminalPeeks = new Map<string, TerminalPeekViewState>()
 const terminalPeekReqSeq = new Map<string, number>()
+let openWorkerReport: { itemKey: string; dispatchId: string } | null = null
+const workerReportCache = new Map<string, WorkerReportDetails>()
+const workerReportLoading = new Map<string, number>()
+let workerReportSeq = 0
 let customBotOrder: string[] = loadSavedBotOrder()
 let botOrderMode: BotOrderMode = loadSavedBotMode()
 let botsGridHovered = false
@@ -278,6 +286,151 @@ function currentWorkerOrdinalIndex(): WorkerOrdinalIndex {
     ordinalIndexCache = buildWorkerOrdinalIndex(snapshot)
   }
   return ordinalIndexCache
+}
+
+/** Inclui o item aberto no Drawer (ex.: Finalizados fora do snapshot) na numeracao Worker #N. */
+function currentWorkerOrdinalIndexForItem(item?: TaskFlowItem | null): WorkerOrdinalIndex {
+  const base = currentWorkerOrdinalIndex()
+  if (!item || !snapshot) return base
+  const ids: string[] = []
+  for (const id of item.linkedDispatches ?? []) ids.push(id)
+  for (const id of Object.keys(item.usage?.dispatches ?? {})) ids.push(id)
+  for (const node of item.timelineNodes ?? []) {
+    if (node.kind === 'worker' && node.dispatchId) ids.push(node.dispatchId)
+  }
+  for (const session of item.usage?.delegatedSessions ?? []) {
+    for (const id of session.workerDispatchIds ?? []) ids.push(id)
+  }
+  const missing = ids.some((id) => id.trim() && workerOrdinalFor(base, id) === undefined)
+  if (!missing) return base
+  const items = [
+    ...(snapshot.items ?? []).filter(
+      (candidate) => !(candidate.number === item.number && candidate.ownerBotId === item.ownerBotId)
+    ),
+    item
+  ]
+  return buildWorkerOrdinalIndex({ ...snapshot, items })
+}
+
+function currentDrawerItem(): TaskFlowItem | null {
+  if (!snapshot) return null
+  const activeItem =
+    selectedItem === null
+      ? undefined
+      : snapshot.items.find((candidate) => itemOpenKey(candidate, snapshot) === selectedItem)
+  if (activeItem) return activeItem
+  return selectedDoneItem ? doneHistoryItemToDrawerItem(selectedDoneItem, snapshot.bots) : null
+}
+
+function currentDrawerItemKey(): string {
+  if (selectedItem !== null) return selectedItem
+  return selectedDoneItem ? `done:${selectedDoneItem.key}` : ''
+}
+
+function workerReportInputFor(
+  item: TaskFlowItem,
+  dispatchId: string,
+  ownerBot: BotNode | undefined,
+  ordinals: WorkerOrdinalIndex,
+  node?: ItemTimelineNode
+): WorkerReportInput {
+  const activeWorker = findActiveWorkerForDispatch(dispatchId, ownerBot)
+  const usage = item.usage?.dispatches?.[dispatchId]
+  const workspaceId =
+    activeWorker?.workspaceId ?? node?.workspaceId ?? item.linkedWorkspaceId
+  const branch =
+    activeWorker?.worktreeBranch ?? node?.worktreeBranch ?? item.linkedWorkspaceBranch
+  const identityKey =
+    activeWorker?.worktreeIdentityKey ?? node?.worktreeIdentityKey ?? item.linkedWorkspaceIdentityKey
+  const hostId = activeWorker?.hostId ?? node?.hostId ?? item.linkedWorkspaceHostId
+  const prUrl = node?.prUrl ?? item.linkedPrUrl
+  const prLabel = prLabelForItem(item)
+  const title = node?.taskTitle ?? usage?.taskTitle
+  const modelLabel = node?.modelLabel ?? activeWorker?.modelLabel
+  const status = usage?.workerState ?? usage?.dockState ?? node?.badge
+  const startedAtMs =
+    typeof usage?.dispatchedAtMs === 'number'
+      ? usage.dispatchedAtMs
+      : typeof node?.timestampMs === 'number'
+        ? node.timestampMs
+        : undefined
+  const workspaceLabel = node?.workspaceLabel ?? activeWorker?.workspaceLabel
+  return {
+    dispatchId,
+    workerLabel: friendlyDispatchLabel(dispatchId, ordinals),
+    ...(Number.isFinite(item.number) ? { itemNumber: item.number } : {}),
+    ...(item.title ? { itemTitle: item.title } : {}),
+    ...(title ? { title } : {}),
+    ...(usage?.model ? { model: usage.model } : {}),
+    ...(modelLabel ? { modelLabel } : {}),
+    ...(status ? { status } : {}),
+    ...(startedAtMs !== undefined ? { startedAtMs } : {}),
+    ...(typeof usage?.completedAtMs === 'number' ? { completedAtMs: usage.completedAtMs } : {}),
+    ...(workspaceId ? { workspaceId } : {}),
+    ...(workspaceLabel ? { workspaceLabel } : {}),
+    ...(branch ? { worktreeBranch: branch } : {}),
+    ...(identityKey ? { worktreeIdentityKey: identityKey } : {}),
+    ...(hostId ? { hostId } : {}),
+    ...(prUrl ? { prUrl } : {}),
+    ...(prLabel ? { prLabel } : {})
+  }
+}
+
+async function loadWorkerReport(dispatchId: string, input: WorkerReportInput): Promise<void> {
+  const seq = ++workerReportSeq
+  workerReportLoading.set(dispatchId, seq)
+  renderDrawer()
+  try {
+    const result = await orca.plugin.request('action:worker-report', input)
+    if (result && typeof result === 'object') {
+      workerReportCache.set(dispatchId, result as WorkerReportDetails)
+    }
+  } catch (error) {
+    workerReportCache.set(dispatchId, {
+      ...input,
+      dispatchId,
+      found: false,
+      error: error instanceof Error ? error.message : String(error)
+    })
+  } finally {
+    if (workerReportLoading.get(dispatchId) === seq) workerReportLoading.delete(dispatchId)
+    if (openWorkerReport?.dispatchId === dispatchId) renderDrawer()
+  }
+}
+
+function toggleWorkerReport(dispatchIdRaw: string): void {
+  const dispatchId = (dispatchIdRaw ?? '').trim()
+  if (!dispatchId || !snapshot) return
+  const item = currentDrawerItem()
+  if (!item) return
+  const itemKey = currentDrawerItemKey()
+  if (openWorkerReport?.dispatchId === dispatchId && openWorkerReport.itemKey === itemKey) {
+    openWorkerReport = null
+    renderDrawer()
+    return
+  }
+  openWorkerReport = { itemKey, dispatchId }
+  const ordinals = currentWorkerOrdinalIndexForItem(item)
+  const node = dispatchNodeFor(item, dispatchId)
+  const ownerBot = snapshot.bots.find((candidate) => candidate.id === item.ownerBotId)
+  const input = workerReportInputFor(item, dispatchId, ownerBot, ordinals, node)
+  renderDrawer()
+  void loadWorkerReport(dispatchId, input)
+}
+
+function workerReportBlockHtml(
+  item: TaskFlowItem,
+  ownerBot: BotNode | undefined,
+  ordinals: WorkerOrdinalIndex
+): string {
+  if (!openWorkerReport) return ''
+  if (openWorkerReport.itemKey !== currentDrawerItemKey()) return ''
+  const dispatchId = openWorkerReport.dispatchId
+  const node = dispatchNodeFor(item, dispatchId)
+  const input = workerReportInputFor(item, dispatchId, ownerBot, ordinals, node)
+  const details = workerReportCache.get(dispatchId)
+  const loading = workerReportLoading.has(dispatchId)
+  return renderWorkerReportHtml(details, input, { loading })
 }
 
 /** `generatedAtMs` fica só no carimbo "atualizado em"; tempos relativos usam o relógio local. */
@@ -2864,11 +3017,17 @@ function drawerPrincipalRowHtml(item: TaskFlowItem, ownerBot: BotNode | undefine
   const chatId = principal.chatId ?? ''
   const shortChat = chatId.length > 8 ? chatId.slice(0, 8) : chatId
   const ownerName = ownerBot?.name ?? item.ownerBotName
+  const principalBotId = ownerBot?.id ?? item.ownerBotId
+  const principalBotFolder = ownerBot?.folder ?? ''
+  const principalHostId = ownerBot?.hostId ?? item.linkedWorkspaceHostId
+  const principalChatButton = chatId
+    ? `<button type="button" class="mini-btn exec-open" data-open-bot="${esc(principalBotId)}" data-bot-name="${esc(ownerName)}" data-bot-folder="${esc(principalBotFolder)}" data-chat-id="${esc(chatId)}"${principalHostId ? ` data-host-id="${esc(principalHostId)}"` : ''} title="Abrir chat ${esc(chatId)} de ${esc(ownerName)} no Orca">Abrir chat ↗</button>`
+    : ''
   return `<div class="exec-row exec-principal" data-dom-key="principal:${esc(item.number)}">
     <span class="exec-icon-slot" title="Bot principal que tocou o item"><span class="exec-bot-dot" aria-hidden="true"></span></span>
     <span class="exec-principal-name" title="Bot principal · ${esc(ownerName)}">Bot principal · ${esc(ownerName)}</span>
     <span class="exec-sub" title="${esc(chatId ? `Chat ${chatId}` : 'Chat sem sessão nativa')}">${chatId ? `chat ${esc(shortChat)}` : 'chat sem sessão'}</span>
-    <span class="exec-usage">${tokensHtml}${windowLabel ? `<span class="exec-window" title="${esc(`Janela do item em BRT: ${start} → ${end}`)}">${esc(windowLabel)}</span>` : ''}</span>
+    <span class="exec-usage">${principalChatButton}${tokensHtml}${windowLabel ? `<span class="exec-window" title="${esc(`Janela do item em BRT: ${start} → ${end}`)}">${esc(windowLabel)}</span>` : ''}</span>
   </div>`
 }
 
@@ -2888,6 +3047,27 @@ function findActiveWorkerForDispatch(
     if (found) return found
   }
   return undefined
+}
+
+function delegatedSessionBotTarget(sessionId: string): {
+  botId: string
+  botName: string
+  folder: string
+  hostId?: string
+} | undefined {
+  const key = (sessionId ?? '').trim().toLowerCase()
+  if (!key) return undefined
+  const ref = snapshot?.sessionBots?.[key]
+  const bot = ref ? snapshot?.bots?.find((candidate) => candidate.id === ref.botId) : undefined
+  const botName = (ref?.botName ?? bot?.name ?? '').trim()
+  if (!ref?.botId || !botName) return undefined
+  const hostId = (bot?.hostId ?? '').trim()
+  return {
+    botId: ref.botId,
+    botName,
+    folder: bot?.folder ?? '',
+    ...(hostId ? { hostId } : {})
+  }
 }
 
 function delegatedSessionBotName(sessionId: string): string | undefined {
@@ -2934,12 +3114,16 @@ function drawerDelegatedSessionRow(
     depth
   ].filter(Boolean)
   const subTitle = [subject, session.messageId, sessionId, depth].filter(Boolean).join(' · ')
+  const target = delegatedSessionBotTarget(sessionId)
+  const chatButton = target
+    ? `<button type="button" class="mini-btn exec-open" data-open-bot="${esc(target.botId)}" data-bot-name="${esc(target.botName)}" data-bot-folder="${esc(target.folder)}" data-chat-id="${esc(sessionId)}"${target.hostId ? ` data-host-id="${esc(target.hostId)}"` : ''} title="Abrir chat ${esc(sessionId)} de ${esc(target.botName)} no Orca">Abrir chat ↗</button>`
+    : ''
   return `<div class="exec-row exec-principal exec-delegated-session" data-dom-key="delegated:${esc(sessionId)}" data-delegated-session="${esc(sessionId)}" data-delegated-msg="${esc(session.messageId)}">
     <span class="exec-icon-slot" title="${esc(depth || 'Chat de handoff delegado')}"><span class="exec-bot-dot" aria-hidden="true"></span></span>
     <span class="exec-principal-name" title="${esc(`${label}${subject ? ` · ${subject}` : ''}`)}">${esc(label)}</span>
     <span class="exec-sub" title="${esc(subTitle)}">${esc(subParts.join(' · ') || 'handoff')}</span>
     <span class="pill exec-state st-rev" title="${esc(`Sessão de handoff delegada${subject ? `: ${subject}` : ''}`)}">Handoff</span>
-    <span class="exec-usage">${modelShort ? `<span class="exec-window" title="${esc(`Modelo da sessão: ${resolvedModel.label || modelShort}`)}">${esc(modelShort)}</span>` : ''}${tokensHtml}${countLabel ? `<span class="exec-window" title="Rodadas de assistant com tokens nesta sessão">${esc(countLabel)}</span>` : ''}${windowLabel ? `<span class="exec-window" title="${esc(`Janela do handoff em BRT: ${windowLabel}`)}">${esc(windowLabel)}</span>` : ''}</span>
+    <span class="exec-usage">${chatButton}${modelShort ? `<span class="exec-window" title="${esc(`Modelo da sessão: ${resolvedModel.label || modelShort}`)}">${esc(modelShort)}</span>` : ''}${tokensHtml}${countLabel ? `<span class="exec-window" title="Rodadas de assistant com tokens nesta sessão">${esc(countLabel)}</span>` : ''}${windowLabel ? `<span class="exec-window" title="${esc(`Janela do handoff em BRT: ${windowLabel}`)}">${esc(windowLabel)}</span>` : ''}</span>
   </div>`
 }
 
@@ -3006,15 +3190,25 @@ function drawerExecutionRow(
   const friendlyLabel = friendlyDispatchLabel(id, ordinals)
   const copyTitle = technicalIdCopyTitle(id)
   const executionActive = Boolean(activeWorker)
+  const reportOpen =
+    Boolean(id) &&
+    openWorkerReport?.dispatchId === id &&
+    openWorkerReport.itemKey === currentDrawerItemKey()
+  const worktreeExists = node?.worktreeExists ?? activeWorker?.worktreeExists
+  const showWorktree = Boolean(workspaceId) && (executionActive || worktreeExists === true)
   const workspaceDetail = [workspaceLabel || workspaceId, worktreeBranch ? `branch: ${worktreeBranch}` : '']
     .filter(Boolean)
     .join(' · ')
   const workspaceOpenTitle = executionActive
     ? `Abrir worktree da execução no Orca — execução ativa${id ? ` (${id})` : ''}${workspaceDetail ? ` · ${workspaceDetail}` : ''}`
     : `Execução encerrada — abre a worktree/terminal no Orca (não o chat)${id ? ` · histórico: orca orchestration worker-show --dispatch ${id}` : ''}${workspaceDetail ? ` · ${workspaceDetail}` : ''}`
-  const openWorkspace = workspaceId
+  const openWorkspace = showWorktree
     ? `<button type="button" class="mini-btn exec-open drawer-open-btn" data-open-workspace="${esc(workspaceId)}" data-workspace-branch="${esc(worktreeBranch)}" ${identityKey ? `data-workspace-identity="${esc(identityKey)}"` : ''} ${hostId ? `data-workspace-host="${esc(hostId)}"` : ''} data-open-dispatch="${esc(id)}" data-open-exec-state="${executionActive ? 'active' : 'ended'}" title="${esc(workspaceOpenTitle)}">Worktree ↗</button>`
     : ''
+  const workerNameControl =
+    executionActive && workspaceId
+      ? `<button type="button" class="exec-worker-name exec-worker-open" data-open-workspace="${esc(workspaceId)}" data-workspace-branch="${esc(worktreeBranch)}" ${identityKey ? `data-workspace-identity="${esc(identityKey)}"` : ''} ${hostId ? `data-workspace-host="${esc(hostId)}"` : ''} data-open-dispatch="${esc(id)}" data-open-exec-state="active" title="${esc(`Abrir/focar sessão do ${friendlyLabel} no Orca${workspaceDetail ? ` · ${workspaceDetail}` : ''}`)}">${esc(friendlyLabel)}</button>`
+      : `<button type="button" class="exec-worker-name exec-worker-open" data-toggle-worker-report="${esc(id)}" aria-expanded="${reportOpen ? 'true' : 'false'}" title="${esc(`Abrir relatório final do ${friendlyLabel}${id ? ` (${id})` : ''}`)}">${esc(friendlyLabel)}</button>`
   const failSummary =
     failureNode?.subtitle || failureNode?.reasonSummary || node?.reasonSummary || ''
   const failTitle = failureNode?.title || ''
@@ -3028,7 +3222,7 @@ function drawerExecutionRow(
       : ''
   return `<div class="exec-row${failed ? ' is-failed' : ''}" data-dom-key="exec:${esc(id || 'unknown')}" data-exec-dispatch="${esc(id)}">
     <span class="exec-icon-slot" title="${esc(engineLabel(node?.agent ?? activeWorker?.agent))}">${iconHtml}</span>
-    <span class="exec-id exec-worker-id" title="${esc(node?.title || friendlyLabel)}" data-exec-dispatch="${esc(id)}"><span class="exec-worker-name">${esc(friendlyLabel)}</span>${id ? `<button type="button" class="exec-copy-id" data-copy-dispatch-id="${esc(id)}" title="${esc(copyTitle)}" aria-label="${esc(copyTitle)}">⧉</button>` : ''}</span>
+    <span class="exec-id exec-worker-id" title="${esc(node?.title || friendlyLabel)}" data-exec-dispatch="${esc(id)}">${workerNameControl}${id ? `<button type="button" class="exec-copy-id" data-copy-dispatch-id="${esc(id)}" title="${esc(copyTitle)}" aria-label="${esc(copyTitle)}">⧉</button>` : ''}</span>
     <span class="exec-sub"${subTitle ? ` title="${esc(subTitle)}"` : ''}>${subParts.join(' · ') || '<span class="muted">—</span>'}</span>
     <span class="pill exec-state ${state.tone}" title="${esc(state.title)}">${esc(state.label)}</span>
     ${openWorkspace}
@@ -3046,7 +3240,7 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
     .sort((a, b) => (b.timestampMs ?? 0) - (a.timestampMs ?? 0) || b.order - a.order)
   const failureNodes = nodes.filter((node) => node.kind === 'failure-branch')
   const now = relativeNow()
-  const ordinals = currentWorkerOrdinalIndex()
+  const ordinals = currentWorkerOrdinalIndexForItem(item)
   const dispatchUsages = item.usage?.dispatches ?? {}
   const summaryHtml = drawerUsageSummaryHtml(item)
   const principalHtml = drawerPrincipalRowHtml(item, ownerBot)
@@ -3222,24 +3416,33 @@ function renderDrawer(): void {
   const itemChatIsHome = Boolean(
     item.chatId && (item.chatIsHome === true || item.chatId === sessionChat)
   )
-  const workspaceTopButton = workspaceTarget
+  const workspaceTopButton = workspaceTarget && item.linkedWorkspaceExists !== false
     ? `<button class="mini-btn" data-open-workspace="${esc(workspaceTarget.workspaceId)}" data-workspace-branch="${esc(workspaceTarget.branch ?? '')}" ${workspaceTarget.identityKey ? `data-workspace-identity="${esc(workspaceTarget.identityKey)}"` : ''} ${workspaceTarget.hostId ? `data-workspace-host="${esc(workspaceTarget.hostId)}"` : ''} title="Abrir worktree vinculada no Orca — abre a worktree/terminal; para o chat do bot use Home ↗${workspaceTitleDetail ? ` (${esc(workspaceTitleDetail)})` : ''}">Abrir Worktree ↗</button>`
     : ''
   const chatButton =
     item.chatId && !itemChatIsHome ? botOpenButton('Abrir Chat ↗', item.chatId) : ''
   const homeButton = bot || doneItem ? botOpenButton('Home ↗', sessionChat) : ''
   const topActions = `${workspaceTopButton}${chatButton}${homeButton}`
-  const dispatchOrdinals = currentWorkerOrdinalIndex()
+  const dispatchOrdinals = currentWorkerOrdinalIndexForItem(item)
   const dispatches = item.linkedDispatches.length
     ? `<span class="chip-list">${item.linkedDispatches
         .map((id) => {
           const node = dispatchNodeFor(item, id)
-          const command = `orca orchestration worker-show --dispatch ${id}`
+          const activeWorker = findActiveWorkerForDispatch(id, bot)
+          const activeWorkspaceId = activeWorker?.workspaceId ?? node?.workspaceId
+          const activeBranch = activeWorker?.worktreeBranch ?? node?.worktreeBranch ?? ''
+          const activeIdentity = activeWorker?.worktreeIdentityKey ?? node?.worktreeIdentityKey
+          const activeHostId = activeWorker?.hostId ?? node?.hostId
           const label = friendlyDispatchLabel(id, dispatchOrdinals)
-          if (node?.workspaceId) {
-            return `<span class="chip-group" data-dom-key="dispatch-chip:${esc(id)}"><button class="chip-cmd" data-open-workspace="${esc(node.workspaceId)}" data-workspace-branch="${esc(node.worktreeBranch ?? '')}" ${node.worktreeIdentityKey ? `data-workspace-identity="${esc(node.worktreeIdentityKey)}"` : ''} ${node.hostId ? `data-workspace-host="${esc(node.hostId)}"` : ''} data-dispatch-id="${esc(id)}" title="Abrir workspace de ${esc(label)} (${esc(id)})">${esc(label)}</button><button class="chip-copy" data-copy-text="${esc(command)}" title="Copiar: ${esc(command)}">⎘</button></span>`
+          const command = `orca orchestration worker-show --dispatch ${id}`
+          const copyButton = `<button type="button" class="chip-copy" data-copy-text="${esc(command)}" title="Copiar: ${esc(command)}">⎘</button>`
+          if (activeWorker && activeWorkspaceId) {
+            return `<span class="chip-group" data-dom-key="dispatch-chip:${esc(id)}"><button type="button" class="chip-cmd" data-open-workspace="${esc(activeWorkspaceId)}" data-workspace-branch="${esc(activeBranch)}" ${node?.worktreeIdentityKey ? `data-workspace-identity="${esc(node.worktreeIdentityKey)}"` : activeIdentity ? `data-workspace-identity="${esc(activeIdentity)}"` : ''} ${activeHostId ? `data-workspace-host="${esc(activeHostId)}"` : ''} data-dispatch-id="${esc(id)}" data-open-dispatch="${esc(id)}" data-open-exec-state="active" title="Abrir/focar sessão de ${esc(label)} no Orca (${esc(id)})">${esc(label)}</button>${copyButton}</span>`
           }
-          return `<button class="chip-cmd" data-copy-text="${esc(command)}" data-dispatch-id="${esc(id)}" title="Copiar: ${esc(command)}">${esc(label)}</button>`
+          const reportOpen =
+            openWorkerReport?.dispatchId === id &&
+            openWorkerReport.itemKey === currentDrawerItemKey()
+          return `<span class="chip-group" data-dom-key="dispatch-chip:${esc(id)}"><button type="button" class="chip-cmd" data-toggle-worker-report="${esc(id)}" aria-expanded="${reportOpen ? 'true' : 'false'}" data-dispatch-id="${esc(id)}" title="Abrir relatório final de ${esc(label)} (${esc(id)})">${esc(label)}</button>${copyButton}</span>`
         })
         .join('')}</span>`
     : '<span class="muted">—</span>'
@@ -3360,6 +3563,7 @@ function renderDrawer(): void {
           : ''
       }
       ${drawerExecutions(item, bot)}
+      ${workerReportBlockHtml(item, bot, dispatchOrdinals)}
       ${drawerFooter(item)}
     </div>`
   )
@@ -3370,6 +3574,7 @@ function renderDrawer(): void {
 function closeDrawer(): void {
   selectedItem = null
   selectedDoneItem = null
+  openWorkerReport = null
   descriptionExpanded = false
   drawer.hidden = true
   backdrop.hidden = true
@@ -3990,6 +4195,7 @@ root.addEventListener('keydown', (event) => {
   if (key === 'Enter' && nativeInteractive) return
   if (isSpace) event.preventDefault()
   selectedItem = openItem
+  openWorkerReport = null
   descriptionExpanded = false
   renderDrawer()
 })
@@ -4218,12 +4424,14 @@ root.addEventListener('click', (event) => {
     if (doneItem) {
       selectedItem = null
       selectedDoneItem = doneItem
+      openWorkerReport = null
       descriptionExpanded = false
       renderDrawer()
     }
   } else if (target.dataset.openItem) {
     selectedItem = target.dataset.openItem
     selectedDoneItem = null
+    openWorkerReport = null
     descriptionExpanded = false
     renderDrawer()
   } else if (target.dataset.openExternal) {
@@ -4304,16 +4512,24 @@ async function manualRefresh(): Promise<void> {
 
 drawer.addEventListener('click', (event) => {
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-toggle-description]'
+    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-toggle-description],[data-toggle-worker-report],[data-close-worker-report]'
   )
   if (!target) return
   if (target.dataset.toggleDescription) {
     descriptionExpanded = !descriptionExpanded
     renderDrawer()
+  } else if (target.dataset.toggleWorkerReport) {
+    event.stopPropagation?.()
+    toggleWorkerReport(target.dataset.toggleWorkerReport)
+  } else if (target.hasAttribute('data-close-worker-report')) {
+    event.stopPropagation?.()
+    openWorkerReport = null
+    renderDrawer()
   } else if (target.dataset.closeDrawer) closeDrawer()
   else if (target.dataset.openBot) void runOpenBot(target)
   else if (target.hasAttribute('data-open-workspace')) void runOpenWorkspace(target)
   else if (target.dataset.copyDispatchId) {
+    event.stopPropagation?.()
     void copyTechnicalId(target, target.dataset.copyDispatchId)
   } else if (target.dataset.copyCommand || target.dataset.copyText) {
     void copyCommand(target.dataset.copyText ?? target.dataset.copyCommand ?? '')

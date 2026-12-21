@@ -145,6 +145,7 @@ interface DoneWorkspaceInfo {
   branch?: string
   identityKey?: string
   hostId?: string
+  path?: string
 }
 
 function extractQuestionText(question: RawItem['question']): string | undefined {
@@ -172,7 +173,7 @@ function extractIssueLink(raw: RawItem): string | undefined {
   return undefined
 }
 
-function workspaceParts(workspace: string | null | undefined): { id?: string; label?: string } {
+function workspaceParts(workspace: string | null | undefined): { id?: string; label?: string; path?: string } {
   const value = (workspace ?? '').trim()
   if (!value) return {}
   if (value.startsWith('folder:')) return { id: value, label: 'Pasta' }
@@ -182,6 +183,7 @@ function workspaceParts(workspace: string | null | undefined): { id?: string; la
   const tail = path.split('/').filter(Boolean).pop()
   return {
     ...(id ? { id } : {}),
+    ...(path ? { path } : {}),
     ...(tail ? { label: tail } : id && !path && !value.includes('::') ? { label: id } : {})
   }
 }
@@ -247,7 +249,8 @@ function extractDoneWorkspace(
     ...(label ?? parts.label ? { label: label ?? parts.label } : {}),
     ...(branch ? { branch } : {}),
     ...(identityKey ? { identityKey } : {}),
-    ...(hostId ? { hostId } : {})
+    ...(hostId ? { hostId } : {}),
+    ...(parts.path ? { path: parts.path } : {})
   }
 }
 
@@ -715,6 +718,7 @@ export function normalizeDoneHistoryItems(
           ? { linkedWorkspaceIdentityKey: workspace.identityKey }
           : {}),
         ...(workspace?.hostId ? { linkedWorkspaceHostId: workspace.hostId } : {}),
+        ...(workspace?.path ? { linkedWorkspacePath: workspace.path } : {}),
         ...(linkedDispatches.length > 0 ? { linkedDispatches } : {}),
         ...(lastWorkerState ? { lastWorkerState } : {}),
         ...(timelineNodes.length > 0 ? { timelineNodes } : {}),
@@ -895,12 +899,19 @@ export function doneHistoryItemToDrawerItem(
   const linkedWorkspaceBranch = nonEmptyString(doneItem.linkedWorkspaceBranch)
   const linkedWorkspaceIdentityKey = nonEmptyString(doneItem.linkedWorkspaceIdentityKey)
   const linkedWorkspaceHostId = nonEmptyString(doneItem.linkedWorkspaceHostId)
+  const linkedWorkspacePath = nonEmptyString(doneItem.linkedWorkspacePath)
   const linkedDispatches = Array.isArray(doneItem.linkedDispatches)
     ? doneItem.linkedDispatches.filter((id): id is string => typeof id === 'string')
     : []
   const lastWorkerState = nonEmptyString(doneItem.lastWorkerState)
   const timelineNodes = Array.isArray(doneItem.timelineNodes)
-    ? doneItem.timelineNodes.slice()
+    ? doneItem.timelineNodes.map((node) =>
+        node.kind === 'worker' &&
+        node.worktreeExists === undefined &&
+        typeof doneItem.linkedWorkspaceExists === 'boolean'
+          ? { ...node, worktreeExists: doneItem.linkedWorkspaceExists }
+          : node
+      )
     : []
   const hasPr = Boolean(safePrUrl || prNumber != null || linkedPrRef)
   const currentStage = deriveDoneStage({
@@ -962,6 +973,10 @@ export function doneHistoryItemToDrawerItem(
       ? { linkedWorkspaceIdentityKey }
       : {}),
     ...(linkedWorkspaceHostId ? { linkedWorkspaceHostId } : {}),
+    ...(linkedWorkspacePath ? { linkedWorkspacePath } : {}),
+    ...(typeof doneItem.linkedWorkspaceExists === 'boolean'
+      ? { linkedWorkspaceExists: doneItem.linkedWorkspaceExists }
+      : {}),
     ...(lastWorkerState ? { lastWorkerState } : {}),
     ...(timelineNodes.length > 0 ? { timelineNodes } : {}),
     ...(doneItem.usage ? { usage: doneItem.usage } : {})

@@ -86,7 +86,7 @@ test('Worker #N: numeracao deterministica cronologica por item/bot mantendo ctx_
   assert.equal(friendlyWorkerLabel(activeWorkers[0], index), 'Worker #3')
   assert.equal(friendlyWorkerLabel(activeWorkers[1], index), 'Worker #1')
   assert.equal(friendlyDispatchLabel('ctx_c', index), 'Worker #1')
-  assert.equal(friendlyDispatchLabel('ctx_missing', index), 'Worker')
+  assert.equal(friendlyDispatchLabel('ctx_missing', index), 'Worker #1')
   assert.equal(friendlyWorkerLabel(activeWorkers[3], index), 'Worker #1')
   assert.equal(friendlyWorkerLabel(activeWorkers[4], index, { linkedItem: true }), 'Chat de handoff')
   assert.equal(friendlyWorkerLabel(activeWorkers[4], index), 'Chat')
