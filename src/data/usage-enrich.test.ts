@@ -329,15 +329,23 @@ test('compactação do snapshot limita rodadas por série sem perder total/resum
     })
   const base = usageFixture()
   const dispatch = base.dispatches.ctx_w1
+  const principalWithRounds = {
+    ...base.itemsByUid['item-95'],
+    principal: {
+      ...(base.itemsByUid['item-95'].principal ?? {}),
+      rounds: manyRounds(20)
+    },
+    dispatchIds: ['ctx_w1']
+  }
   const usage: LocalUsageSnapshot = {
     ...base,
     chatRounds: { 'chat-main': manyRounds(20) },
     dispatches: { ctx_w1: { ...dispatch, rounds: manyRounds(20) } },
     itemsByUid: {
-      'item-95': { ...base.itemsByUid['item-95'], dispatchIds: ['ctx_w1'] }
+      'item-95': principalWithRounds
     },
     itemsByKey: {
-      'bot-a#95': { ...base.itemsByUid['item-95'], dispatchIds: ['ctx_w1'] }
+      'bot-a#95': principalWithRounds
     }
   }
   const snapshot = buildSnapshot({
@@ -386,6 +394,9 @@ test('compactação do snapshot limita rodadas por série sem perder total/resum
   const itemRounds = compacted.snapshot.items[0]?.usage?.dispatches?.ctx_w1?.rounds
   assert.equal(itemRounds?.total, 20)
   assert.equal(itemRounds?.rounds.length, 4)
+  const principalRounds = compacted.snapshot.items[0]?.usage?.principal?.rounds
+  assert.equal(principalRounds?.total, 20)
+  assert.equal(principalRounds?.rounds.length, 4)
   const workerRounds = compacted.snapshot.bots[0]?.activeWorkers.find(
     (worker) => worker.dispatchId === 'ctx_w1'
   )?.usage?.rounds
@@ -555,4 +566,194 @@ test('item delegado: snapshot e Finalizados preenchem Dispatches, Último worker
   assert.equal(drawer.lastWorkerState, 'succeeded')
   assert.equal(drawer.usage?.delegatedSessions?.[0]?.messageId, 'msg_410e431e9717')
   assert.equal(drawer.usage?.tokens?.input, 480)
+})
+
+test('principal: buildItemUsage clona rounds e resolve o teto real do chat (OpenCode e Antigravity) sem inventar telemetria', () => {
+  const rounds = roundSeries({
+    total: 2,
+    medianContext: 1000,
+    peakContext: 2000,
+    peakRound: 2,
+    lastContext: 2000
+  })
+  const baseRecord = {
+    uid: 'item-130',
+    number: 130,
+    ownerBotId: 'bot-a',
+    chatId: 'chat-oc',
+    createdAtMs: NOW - 3_600_000,
+    closedAtMs: NOW,
+    timeStatus: 'closed' as const,
+    principal: {
+      chatId: 'chat-oc',
+      tokens: tokens({ input: 100, output: 10 }),
+      rounds
+    }
+  }
+  const localUsage: LocalUsageSnapshot = {
+    sessionModels: {
+      'chat-oc': { provider: 'opencode', model: 'opencode-go/deepseek-v4.1-flash' },
+      'chat-ag': { provider: 'antigravity', model: 'gemini-4-neon' }
+    },
+    chatTokens: {},
+    chatRounds: {},
+    dispatches: {},
+    itemsByUid: { 'item-130': baseRecord },
+    itemsByKey: { 'bot-a#130': baseRecord }
+  }
+  const modelContextLimits = {
+    'opencode/opencode-go/deepseek-v4.1-flash': 1_000_000,
+    'antigravity/gemini-4-neon': 200_000
+  }
+  const built = buildItemUsage(baseRecord, localUsage, [], modelContextLimits)
+  assert.equal(built.principal?.rounds?.total, 2)
+  assert.equal(built.principal?.rounds?.lastContext, 2000)
+  assert.notEqual(built.principal?.rounds, rounds)
+  assert.equal(built.principal?.modelContextLimit, 1_000_000)
+
+  const antigravity = buildItemUsage(
+    {
+      ...baseRecord,
+      uid: 'item-131',
+      number: 131,
+      principal: {
+        chatId: 'chat-ag',
+        tokens: tokens({ input: 50, output: 5 }),
+        rounds
+      }
+    },
+    localUsage,
+    [],
+    modelContextLimits
+  )
+  assert.equal(antigravity.principal?.modelContextLimit, 200_000)
+  assert.equal(antigravity.principal?.rounds?.total, 2)
+
+  const noLimits = buildItemUsage(baseRecord, localUsage, [], undefined)
+  assert.equal(noLimits.principal?.modelContextLimit, undefined)
+  assert.equal(noLimits.principal?.rounds?.total, 2)
+
+  const noTelemetry = buildItemUsage(
+    {
+      ...baseRecord,
+      principal: { chatId: 'chat-missing' }
+    },
+    localUsage,
+    [],
+    modelContextLimits
+  )
+  assert.deepEqual(noTelemetry.principal, { chatId: 'chat-missing' })
+
+  const done = applyLocalUsageToDoneHistory(
+    [
+      {
+        key: 'bot-a#130',
+        number: 130,
+        title: 'Principal com rodadas',
+        status: 'done',
+        ownerBotId: 'bot-a',
+        ownerBotName: 'Orca-Dev',
+        hostKind: 'local',
+        createdAtMs: NOW - 3_600_000,
+        updatedAtMs: NOW,
+        closedAtMs: NOW,
+        linkedDispatches: [],
+        chatId: 'chat-oc'
+      }
+    ],
+    localUsage,
+    modelContextLimits
+  )
+  assert.equal(done[0]?.usage?.principal?.rounds?.total, 2)
+  assert.equal(done[0]?.usage?.principal?.modelContextLimit, 1_000_000)
+
+  const delegated = buildItemUsage(
+    {
+      ...baseRecord,
+      uid: 'item-132',
+      number: 132,
+      principal: undefined,
+      delegatedSessions: [
+        {
+          sessionId: 'chat-ag',
+          messageId: 'msg_1',
+          depth: 1,
+          model: 'gemini-4-neon',
+          modelLabel: 'Antigravity → gemini-4-neon',
+          tokens: tokens({ input: 50, output: 5 }),
+          rounds
+        },
+        {
+          sessionId: 'chat-oc',
+          messageId: 'msg_2',
+          depth: 1,
+          model: 'opencode-go/deepseek-v4.1-flash',
+          tokens: tokens({ input: 10, output: 1 })
+        }
+      ]
+    },
+    localUsage,
+    [],
+    modelContextLimits
+  )
+  assert.equal(delegated.delegatedSessions?.[0]?.modelContextLimit, 200_000)
+  assert.equal(delegated.delegatedSessions?.[0]?.rounds?.total, 2)
+  assert.equal(delegated.delegatedSessions?.[1]?.modelContextLimit, 1_000_000)
+  assert.equal(delegated.delegatedSessions?.[1]?.rounds, undefined)
+})
+
+test('buildSnapshot: usage.principal do item recebe rounds e teto real do chat principal', () => {
+  const rounds = roundSeries({
+    total: 3,
+    medianContext: 1000,
+    peakContext: 3000,
+    peakRound: 3,
+    lastContext: 3000
+  })
+  const base = usageFixture()
+  const itemRecord = {
+    ...base.itemsByUid['item-95'],
+    chatId: 'chat-ag',
+    principal: {
+      chatId: 'chat-ag',
+      tokens: tokens({ input: 200, output: 20 }),
+      rounds
+    }
+  }
+  const usage: LocalUsageSnapshot = {
+    ...base,
+    sessionModels: { 'chat-ag': { provider: 'antigravity', model: 'gemini-4-neon' } },
+    itemsByUid: { 'item-95': itemRecord },
+    itemsByKey: { 'bot-a#95': itemRecord }
+  }
+  const snapshot = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ agent: 'antigravity' })],
+    botMeta: [{ id: 'bot-a', name: 'Orca-Dev', agent: 'antigravity', hostKind: 'local' }],
+    itemsByBotName: {
+      'bot-a': [
+        {
+          number: 95,
+          title: 'Principal com rodadas',
+          status: 'in-progress',
+          createdAt: NOW - 3_600_000,
+          updatedAt: NOW,
+          owner: { botId: 'bot-a', name: 'Orca-Dev' },
+          chat: { id: 'chat-ag', title: 'Home' },
+          links: [{ kind: 'dispatch', ref: 'ctx_w1', state: 'working', startedAt: NOW - 60_000 }]
+        }
+      ]
+    },
+    workers: [],
+    worktrees: [],
+    workerShows: {},
+    botChats: { 'bot-a': [{ id: 'chat-ag', title: 'Home', home: true }] },
+    localUsage: usage,
+    modelContextLimits: { 'antigravity/gemini-4-neon': 200_000 }
+  })
+  const snapshotItem = snapshot.items.find((entry) => entry.number === 95)
+  assert.equal(snapshotItem?.usage?.principal?.rounds?.total, 3)
+  assert.equal(snapshotItem?.usage?.principal?.rounds?.lastContext, 3000)
+  assert.equal(snapshotItem?.usage?.principal?.modelContextLimit, 200_000)
 })

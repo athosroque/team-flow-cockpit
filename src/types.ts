@@ -133,6 +133,8 @@ export interface DelegatedSessionUsage {
   tokens?: TokenUsageSummary
   /** Rodadas (assistant com tokens) do chat de handoff na janela do item. */
   rounds?: TokenRoundSeries
+  /** Teto real de contexto (tokens) do modelo da sessão de handoff, quando conhecido. */
+  modelContextLimit?: number
   tokensPartial?: boolean
   workerDispatchIds?: string[]
 }
@@ -141,6 +143,10 @@ export interface DelegatedSessionUsage {
 export interface ItemPrincipalUsage {
   chatId?: string
   tokens?: TokenUsageSummary
+  /** Rodadas (assistant com tokens) do chat principal na janela do item. */
+  rounds?: TokenRoundSeries
+  /** Teto real de contexto (tokens) do modelo do chat principal, quando conhecido. */
+  modelContextLimit?: number
 }
 
 /** Tempo e tokens de um item (em andamento ou finalizado), sempre a partir das fontes reais. */

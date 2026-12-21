@@ -1695,6 +1695,12 @@ export async function readLocalUsage(
               hasAnyTokens = true
               if (timeStatus === 'running') tokensPartial = true
             }
+            // Rodadas reais do chat principal na mesma janela do item (OpenCode e Antigravity),
+            // sem herdar séries de outros chats; 0 rodadas/sem telemetria degrada sem série.
+            const principalRounds = buildRoundSeries(
+              parseRoundsInRange(principalNatives, item.createdAtMs, windowEnd + 1)
+            )
+            if (principalRounds) principal.rounds = principalRounds
           }
         }
       }
@@ -1717,11 +1723,11 @@ export async function readLocalUsage(
         if (fromMs !== undefined && delegatedWindowEnd >= fromMs && natives.length > 0) {
           sessionTokens = windowTokensForNatives(natives, fromMs, delegatedWindowEnd)
           if (sessionTokens) {
-            if (chatIdFilter === null || chatIdFilter.has(key)) {
-              sessionRounds = buildRoundSeries(
-                parseRoundsInRange(natives, fromMs, delegatedWindowEnd + 1)
-              )
-            }
+            // Rodadas reais do chat de handoff na mesma janela (OpenCode e Antigravity),
+            // independentes do filtro de chats dos cards; 0 rodadas degrada sem série.
+            sessionRounds = buildRoundSeries(
+              parseRoundsInRange(natives, fromMs, delegatedWindowEnd + 1)
+            )
             addTokenTotals(totalTokens, sessionTokens)
             hasAnyTokens = true
             if (timeStatus === 'running') tokensPartial = true

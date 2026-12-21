@@ -520,10 +520,11 @@ test('Item 121 partes 1-2: Home integrada sem subcard duplicado, 2 dados únicos
       return html.slice(start, next > start ? next : html.length)
     }
 
-    // (4) Item Aguardando não briga com worker executando: badge #120 mantém status no tooltip.
+    // (4) Item Aguardando não briga com worker executando: título clicável mantém status no tooltip.
     let subThread = threadSlice(initial, 'ctx_sub')
-    assert.ok(subThread.includes('class="thread-item-badge" data-open-item="'))
-    assert.ok(subThread.includes('Item #120 · Aguardando · Drawer do item: Worker #N clicável'))
+    assert.equal(subThread.includes('thread-item-badge'), false)
+    assert.ok(subThread.includes('class="thread-title thread-title-link" data-open-item="'))
+    assert.ok(subThread.includes('Item #120 · Aguardando'))
     assert.equal(subThread.includes('thread-review-status'), false)
     assert.equal(subThread.includes('⏳ Aguardando'), false)
 

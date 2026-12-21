@@ -1358,6 +1358,10 @@ export interface DoneHistoryDependencies {
     now?: number
     chatIds?: readonly string[]
   }) => Promise<LocalUsageSnapshot>
+  /** Teto real de contexto (tokens) por fonte `motor/modelo` (injetável em testes). */
+  resolveModelContextLimits?: (
+    sources: readonly string[]
+  ) => Promise<Record<string, number>> | Record<string, number>
 }
 
 function minimalBotNode(target: {
@@ -1538,7 +1542,28 @@ export async function collectDoneHistory(
     const localUsage = await usageReader({ now, chatIds: [] }).catch(() =>
       emptyLocalUsageSnapshot()
     )
-    const enriched = applyLocalUsageToDoneHistory(normalized, localUsage)
+    const sessionModelSources = new Set<string>()
+    for (const info of Object.values(localUsage.sessionModels ?? {})) {
+      if (!info?.model) continue
+      const source = modelSourceForLaunch(info.provider ?? 'opencode', info.model)
+      if (source) sessionModelSources.add(source)
+    }
+    const sourceList = [...sessionModelSources]
+    const resolvedLimits =
+      sourceList.length > 0
+        ? await Promise.resolve(
+            (deps.resolveModelContextLimits ??
+              ((sources) => readModelContextLimits(sources)))(sourceList)
+          ).catch(() => ({} as Record<string, number>))
+        : {}
+    const modelContextLimits: Record<string, number> = { ...resolvedLimits }
+    for (const source of sourceList) {
+      const limit = resolvedLimits[source]
+      if (typeof limit !== 'number' || !Number.isFinite(limit) || limit <= 0) continue
+      const compact = compactModelLabel(modelLabelFor(source))
+      if (compact && modelContextLimits[compact] === undefined) modelContextLimits[compact] = limit
+    }
+    const enriched = applyLocalUsageToDoneHistory(normalized, localUsage, modelContextLimits)
     const items = annotateDoneHistoryDisk(
       filterDoneHistoryItems(enriched, {
         window,

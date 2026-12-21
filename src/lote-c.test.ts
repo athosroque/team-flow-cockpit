@@ -1083,8 +1083,9 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     })
     assert.equal(dom.root.innerHTML.includes('id="tac-sys-popover"'), false)
 
-    // Sem item vinculado nos workers ativos deste fixture: nenhum badge/pílula inventado.
+    // Sem item vinculado nos workers ativos deste fixture: nenhum título clicável/pílula inventado.
     assert.equal(dom.root.innerHTML.includes('thread-item-badge'), false)
+    assert.equal(dom.root.innerHTML.includes('thread-title-link'), false)
     assert.equal(dom.root.innerHTML.includes('thread-review-status'), false)
 
     // Preservação de UI aberta em ciclos de snapshot:refresh (drawer + dropdown + badges).
@@ -1121,12 +1122,13 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
       'dropdown expandido precisa sobreviver ao refresh'
     )
     assert.ok(dom.root.innerHTML.includes('class="worker-telemetry"'))
-    assert.ok(dom.root.innerHTML.includes('class="thread-item-badge"'))
+    assert.ok(dom.root.innerHTML.includes('class="thread-title thread-title-link" data-open-item="'))
+    assert.equal(dom.root.innerHTML.includes('thread-item-badge'), false)
     assert.ok(dom.root.innerHTML.includes('Item #2 · Revisando'))
     assert.equal(
       dom.root.innerHTML.includes('thread-review-status'),
       false,
-      'worker executando ativamente não mostra pílula de status do item ao lado do #N'
+      'worker executando ativamente não mostra pílula de status do item no título'
     )
     assert.ok(dom.root.innerHTML.includes('Worker #3'))
     assert.ok(dom.root.innerHTML.includes('data-copy-dispatch-id="ctx_iso_worker"'))
@@ -1149,7 +1151,7 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.equal(
       dom.root.innerHTML.includes('✓ Aprovado'),
       false,
-      'worker executando ativamente mantém o status do item só no tooltip do badge'
+      'worker executando ativamente mantém o status do item só no tooltip do título clicável'
     )
   } finally {
     dom.dispose()
