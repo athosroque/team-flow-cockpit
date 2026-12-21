@@ -31,6 +31,11 @@ import {
   PR_REF_PATTERN
 } from './view-helpers'
 import { extractOrcaSessionIds, normalizeOrcaSessionId } from './orca-session'
+import {
+  classifyEsteiraSignals,
+  handoffTargetKindOf,
+  type HandoffTargetKind
+} from './esteira-classificacao'
 import { mergeDispatchLinksWithUsage } from './item-delegations'
 import {
   buildItemUsage,
@@ -179,6 +184,8 @@ export interface PrInfo {
   number?: number
   state?: string
   checks?: string
+  /** Revisão registrada no PR (`links[].pr.review`), ex.: `approved`. */
+  review?: string
   ref?: string
   /** Worktree vinculado ao PR (`links[].pr.worktreeId`), para recuperar o workspace. */
   worktreeId?: string
@@ -419,6 +426,7 @@ export function extractPrInfo(item: RawItem): PrInfo | undefined {
       const number = inferPrNumber(pr.number, url, ref)
       const state = cleanText(pr.state) ?? cleanText(link.state)
       const checks = cleanText(pr.checks)
+      const review = cleanText(pr.review)
       const worktreeId = cleanText(pr.worktreeId)
       if (!url && number == null && !ref) continue
       return {
@@ -426,6 +434,7 @@ export function extractPrInfo(item: RawItem): PrInfo | undefined {
         ...(number != null ? { number } : {}),
         ...(state ? { state } : {}),
         ...(checks ? { checks } : {}),
+        ...(review ? { review } : {}),
         ...(ref ? { ref } : {}),
         ...(worktreeId ? { worktreeId } : {})
       }
@@ -445,10 +454,6 @@ export function extractPrInfo(item: RawItem): PrInfo | undefined {
     }
   }
   return undefined
-}
-
-function prLink(item: RawItem): PrInfo | undefined {
-  return extractPrInfo(item)
 }
 
 /** Estados de falha/interrupção explícitos de um dispatch. */
@@ -529,22 +534,48 @@ export function normalizeFlowStage(value: string | undefined | null): FlowStage 
   return FLOW_STAGES.has(clean as FlowStage) ? (clean as FlowStage) : undefined
 }
 
+export interface DeriveStageSignals {
+  /** Nome/id do bot destino do handoff quando difere do dono do item. */
+  handoffTargetName?: string | null
+  /** Papel do bot destino (quando conhecido) para reconhecer Auditor/Repo-Xeon/Validador. */
+  handoffTargetRole?: string | null
+  /** Classificação do destino já resolvida pelo coletor, quando houver. */
+  handoffTargetKind?: HandoffTargetKind | null
+  /** Quantidade de workers ativos agora vinculados ao item (liveness live/estado ativo). */
+  activeWorkerCount?: number
+  /** `true` quando existe worker ativo do autor/dono rodando no item. */
+  activeAuthorWorker?: boolean
+  /** Handoff especializado com worker ativo agora (Validador/Repo-Xeon/Auditor). */
+  activeHandoffTarget?: HandoffTargetKind | null
+  ownerBotId?: string | null
+  ownerBotName?: string | null
+}
+
 export interface DeriveStageOptions {
   /** Mapa opcional `bot/pasta/nome -> estágio` vindo do overlay local. */
   botStages?: Record<string, string>
   /** Resolve estágio pelo bot informado no item (assignee/owner). */
   botStageLookup?: (candidate: { name?: string | null; botId?: string | null }) => FlowStage | undefined
+  /** Sinais reais do snapshot (workers/liveness, PR, handoff) usados na classificação. */
+  signals?: DeriveStageSignals
 }
 
-/** Estágio genérico no fluxo: overlay local -> heurísticas por PR/título/link. */
+/**
+ * Estágio determinístico do item: overlay local (fallback explícito) + sinais reais
+ * (status, workers ativos, estado/revisão do PR, handoff/assignee). Título, branch e
+ * nome de worktree nunca promovem estágio.
+ */
 export function deriveStage(
   item: RawItem,
   status: TaskStatus,
   options: DeriveStageOptions = {}
 ): FlowStage {
-  if (status === 'needs-you') return 'human-gate'
   const assignee = item.assignee ?? {}
   const owner = item.owner ?? {}
+  const signals = options.signals ?? {}
+  const ownerBotId = cleanText(signals.ownerBotId) ?? cleanText(owner.botId) ?? ''
+  const ownerBotName = cleanText(signals.ownerBotName) ?? cleanText(owner.name) ?? ''
+  let overlayStage: FlowStage | undefined
   const overrideCandidates: Array<{ name?: string | null; botId?: string | null }> = [
     { name: assignee.name, botId: assignee.botId },
     { name: owner.name, botId: owner.botId }
@@ -553,26 +584,42 @@ export function deriveStage(
     const direct = normalizeFlowStage(
       overlayLookup(options.botStages, [candidate.name, candidate.botId])
     )
-    if (direct) return direct
+    if (direct) {
+      overlayStage = direct
+      break
+    }
     const resolved = options.botStageLookup?.(candidate)
-    if (resolved) return resolved
+    if (resolved) {
+      overlayStage = resolved
+      break
+    }
   }
-
-  const title = (item.title ?? '').toLowerCase()
-  const doneMeans = (item.doneMeans ?? '').toLowerCase()
-  const hasPr = Boolean(prLink(item))
-  const releasePattern = /\b(release|deploy|publica[cç][aã]o|publicar|rebuild|smoke|lideran[cç]a|leadership)\b/
-  const integrationPattern = /\b(merge|integr(?:a[cç][aã]o|ar|ate)|rebase|sync)\b/
-  // `title` manda no estágio; `doneMeans` só promove quando já existe PR (evita que
-  // "testado antes do merge" vire `integration`/`release` sem entrega aberta).
-  if (releasePattern.test(title) && hasPr) return 'release'
-  if (integrationPattern.test(title)) return 'integration'
-  if (hasPr && releasePattern.test(doneMeans)) return 'release'
-  if (hasPr && integrationPattern.test(doneMeans)) return 'integration'
-  if (hasPr) return 'auditor'
-  if (/\b(revis[aã]o|review|auditoria|auditar|audit\w*|veredito)\b/.test(title)) return 'auditor'
-  if (/\b(spec|plano|design|proposta)\b/.test(title)) return 'spec'
-  return 'autor'
+  const assigneeName = cleanText(assignee.name)
+  const assigneeId = cleanText(assignee.botId)
+  const assigneeIsOwner =
+    (assigneeId && ownerBotId && assigneeId.toLowerCase() === ownerBotId.toLowerCase()) ||
+    (assigneeName && ownerBotName && assigneeName.toLowerCase() === ownerBotName.toLowerCase())
+  const handoffTargetName =
+    cleanText(signals.handoffTargetName) ??
+    (assigneeIsOwner ? undefined : assigneeName ?? assigneeId)
+  const handoffTargetKind =
+    signals.handoffTargetKind ??
+    (handoffTargetName
+      ? handoffTargetKindOf([handoffTargetName, signals.handoffTargetRole])
+      : null)
+  const pr = extractPrInfo(item)
+  const classification = classifyEsteiraSignals({
+    status,
+    activeWorkerCount: signals.activeWorkerCount ?? 0,
+    activeAuthorWorker: signals.activeAuthorWorker === true,
+    activeHandoffTarget: signals.activeHandoffTarget ?? null,
+    handoffTarget: handoffTargetKind,
+    hasAnyPr: Boolean(pr?.url || pr?.number != null || pr?.ref),
+    prState: pr?.state ?? null,
+    prReview: pr?.review ?? null,
+    overlayStage: overlayStage ?? null
+  })
+  return classification.stage
 }
 
 /** Status visual. Ordem: needs-you, waiting, done, e então o estado do dispatch mais recente. */
@@ -1151,6 +1198,8 @@ const ACTIVE_WORKER_STATES = new Set([
 ])
 
 export function isActiveWorker(raw: RawWorker): boolean {
+  const liveness = (raw.liveness ?? '').trim().toLowerCase()
+  if (liveness === 'live') return true
   const state = (raw.state ?? '').trim().toLowerCase()
   return ACTIVE_WORKER_STATES.has(state)
 }
@@ -1936,6 +1985,7 @@ function buildWorkerExecutions(
       ...(hostDisplay.hostDetail ? { hostDetail: hostDisplay.hostDetail } : {}),
       workspaceLabel: workspaceLabelFor(raw, worktree),
       state: attention.permissionBlocked ? 'waiting' : baseState,
+      ...(raw.liveness?.trim() ? { liveness: raw.liveness.trim() } : {}),
       startedAtMs,
       kind: 'worker',
       ...(raw.terminal?.trim() ? { terminal: raw.terminal.trim() } : {}),
@@ -3041,26 +3091,6 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
       }
       const ownerBotId = raw.owner?.botId ?? record.id
       const ownerBotName = raw.owner?.name ?? botNameById.get(ownerBotId) ?? record.name
-      const stage = deriveStage(raw, status, {
-        botStages: overlay?.botStages,
-        botStageLookup: (candidate) => {
-          const byOverlay = normalizeFlowStage(
-            overlayLookup(overlay?.botStages, [candidate.name, candidate.botId])
-          )
-          if (byOverlay) return byOverlay
-          const rec = bots.find(
-            (candidateRecord) =>
-              (candidate.botId && candidateRecord.id === candidate.botId) ||
-              (candidate.name &&
-                candidateRecord.name.trim().toLowerCase() === candidate.name.trim().toLowerCase())
-          )
-          return rec
-            ? normalizeFlowStage(
-                overlayLookup(overlay?.botStages, [rec.folder, rec.id, rec.name])
-              )
-            : undefined
-        }
-      })
       const directDispatches = (raw.links ?? [])
         .filter((link) => link.kind === 'dispatch' && link.ref)
         .map((link) => link.ref as string)
@@ -3094,10 +3124,92 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
       const pr = extractPrInfo(raw)
       const linkedIssueUrl = issueLink(raw)
       const assigneeName = cleanText(raw.assignee?.name)
+      const assigneeId = cleanText(raw.assignee?.botId)
       const assigneeBotName =
         assigneeName && assigneeName.toLowerCase() !== ownerBotName.toLowerCase()
           ? assigneeName
           : undefined
+      const handoffTargetName =
+        assigneeBotName ??
+        (assigneeId && assigneeId.toLowerCase() !== ownerBotId.toLowerCase()
+          ? assigneeId
+          : undefined)
+      const handoffBotRecord = handoffTargetName
+        ? bots.find(
+            (candidateRecord) =>
+              candidateRecord.id.toLowerCase() === handoffTargetName.toLowerCase() ||
+              candidateRecord.name.trim().toLowerCase() === handoffTargetName.toLowerCase()
+          )
+        : undefined
+      const handoffTargetKind = handoffTargetName
+        ? handoffTargetKindOf([
+            handoffTargetName,
+            handoffBotRecord?.name,
+            handoffBotRecord?.fullRoleLabel
+          ])
+        : null
+      const activeItemWorkers = input.workers.filter(
+        (worker) => isActiveWorker(worker) && dispatches.includes(worker.dispatchId)
+      )
+      let activeAuthorWorker = false
+      let activeHandoffTarget: HandoffTargetKind | null = null
+      const handoffRank: Record<HandoffTargetKind, number> = {
+        auditor: 1,
+        integration: 2,
+        validation: 3
+      }
+      for (const worker of activeItemWorkers) {
+        const tree = worker.workspace ? findWorktree(input.worktrees, worker.workspace) : undefined
+        const parentBotRaw = cleanText(tree?.bot) ?? ''
+        const parentKey = parentBotRaw.toLowerCase()
+        const parentIsOwner =
+          Boolean(parentKey) &&
+          (parentKey === ownerBotName.trim().toLowerCase() ||
+            parentKey === ownerBotId.trim().toLowerCase() ||
+            (ownerRecord
+              ? parentKey === ownerRecord.folder.trim().toLowerCase() ||
+                parentKey === ownerRecord.name.trim().toLowerCase()
+              : false))
+        const targetKind =
+          parentBotRaw && !parentIsOwner ? handoffTargetKindOf([parentBotRaw]) : null
+        if (targetKind) {
+          if (!activeHandoffTarget || handoffRank[targetKind] > handoffRank[activeHandoffTarget]) {
+            activeHandoffTarget = targetKind
+          }
+        } else {
+          activeAuthorWorker = true
+        }
+      }
+      const stage = deriveStage(raw, status, {
+        botStages: overlay?.botStages,
+        botStageLookup: (candidate) => {
+          const byOverlay = normalizeFlowStage(
+            overlayLookup(overlay?.botStages, [candidate.name, candidate.botId])
+          )
+          if (byOverlay) return byOverlay
+          const rec = bots.find(
+            (candidateRecord) =>
+              (candidate.botId && candidateRecord.id === candidate.botId) ||
+              (candidate.name &&
+                candidateRecord.name.trim().toLowerCase() === candidate.name.trim().toLowerCase())
+          )
+          return rec
+            ? normalizeFlowStage(
+                overlayLookup(overlay?.botStages, [rec.folder, rec.id, rec.name])
+              )
+            : undefined
+        },
+        signals: {
+          handoffTargetName,
+          handoffTargetRole: handoffBotRecord?.fullRoleLabel ?? null,
+          handoffTargetKind,
+          activeWorkerCount: activeItemWorkers.length,
+          activeAuthorWorker,
+          activeHandoffTarget,
+          ownerBotId,
+          ownerBotName
+        }
+      })
       const origin = deriveItemOrigin(raw, ownerBotName, knownBotNames, {
         ownerName: effectiveOwnerName
       })
@@ -3142,7 +3254,10 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         ...(pr?.number != null ? { linkedPrNumber: pr.number } : {}),
         ...(pr?.state ? { linkedPrState: pr.state } : {}),
         ...(pr?.checks ? { linkedPrChecks: pr.checks } : {}),
+        ...(pr?.review ? { linkedPrReview: pr.review } : {}),
         ...(pr?.ref ? { linkedPrRef: pr.ref } : {}),
+        activeWorkerCount: activeItemWorkers.length,
+        ...(handoffTargetName ? { handoffTargetName } : {}),
         ...(linkedIssueUrl !== undefined ? { linkedIssueUrl } : {}),
         ...(descriptionText ? { description: short(descriptionText, 300), fullDescription: clampText(descriptionText) } : {}),
         ...(doneMeansText ? { doneMeans: short(doneMeansText, 300), fullDoneMeans: clampText(doneMeansText) } : {}),

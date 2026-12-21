@@ -427,7 +427,7 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     assert.ok(strip.includes('data-open-item="runtime:remote-1:bot-lead:118"'))
 
     // 3) Colunas pelos estágios reais do domínio, na ordem do funil.
-    const labels = ['1·Autor + Worker', '2·Revisão', '3·Integração', '4·Liderança', 'Decisão humana']
+    const labels = ['1·Execução', '2·Revisão', '3·Integração', '4·Validação', 'Decisão humana']
     let cursor = -1
     for (const label of labels) {
       const idx = html.indexOf(`>${label}<`)
@@ -524,6 +524,7 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     assert.ok(html.includes('data-kb-needs-strip'))
 
     // 8) snapshot:refresh reconcilia DOM ao vivo sem fechar o Drawer nem voltar para Lista.
+    // Regra de ouro: worker ativo mantém o item em 1·Execução mesmo com currentStage=integration.
     const refreshed = kanbanSnapshot(2)
     const moved = refreshed.items.find((item) => item.number === 127)
     assert.ok(moved)
@@ -535,13 +536,31 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     assert.equal(html.includes('class="table-pipe"'), false)
     assert.ok(html.includes('data-pipe-view="kanban" aria-pressed="true"'))
     assert.equal(html.includes('data-kb-item="local:bot-orca:127"'), true)
-    const movedCol = columnSlice(html, 'stage:integration')
-    assert.ok(movedCol.includes('data-kb-count="1"'))
-    assert.ok(movedCol.includes('data-kb-item="local:bot-orca:127"'))
-    assert.ok(movedCol.includes('(em integração)'))
+    const autorStill = columnSlice(html, 'stage:spec+autor+review-local')
+    assert.ok(autorStill.includes('data-kb-count="1"'))
+    assert.ok(autorStill.includes('(em integração)'))
+    const integrationAfter = columnSlice(html, 'stage:integration')
+    assert.ok(integrationAfter.includes('data-kb-collapsed="1"'))
+    assert.equal(integrationAfter.includes('kb-card'), false)
+    assert.equal(drawer.hidden, false)
+    assert.match(drawer.innerHTML, /Aprovar preço\/capa do suporte Headphone/)
+
+    // Sem worker ativo e com PR mergeado, o mesmo item vai para 4·Validação.
+    const settled = kanbanSnapshot(3)
+    const settledMoved = settled.items.find((item) => item.number === 127)
+    assert.ok(settledMoved)
+    settledMoved.status = 'waiting'
+    settledMoved.linkedPrState = 'merged'
+    const orcaBot = settled.bots.find((bot) => bot.id === 'bot-orca')
+    assert.ok(orcaBot)
+    orcaBot.activeWorkers = []
+    emitSnapshot(settled)
+    html = root.innerHTML
     const autorAfter = columnSlice(html, 'stage:spec+autor+review-local')
     assert.ok(autorAfter.includes('data-kb-collapsed="1"'))
-    assert.equal(autorAfter.includes('kb-card'), false)
+    const movedCol = columnSlice(html, 'stage:release')
+    assert.ok(movedCol.includes('data-kb-count="2"'))
+    assert.ok(movedCol.includes('data-kb-item="local:bot-orca:127"'))
     assert.equal(drawer.hidden, false)
     assert.match(drawer.innerHTML, /Aprovar preço\/capa do suporte Headphone/)
 
@@ -601,8 +620,8 @@ test('Kanban da esteira: marcação, chaves de reconciliação e CSS da Opção 
 
   // Filtros existentes da esteira alimentam o Kanban (mesma lista filtrada da tabela).
   const pipelineBlock = frame.slice(frame.indexOf('function pipeline('), frame.indexOf('function relativeAgo'))
-  assert.ok(pipelineBlock.includes('const filtered = visibleItems(snap.items, snap.bots)'))
-  assert.ok(pipelineBlock.includes('kanbanBoard(filtered, snap)'))
+  assert.ok(pipelineBlock.includes('const visible = visibleItems(snap.items, snap.bots)'))
+  assert.ok(pipelineBlock.includes('kanbanBoard(activeItems, snap)'))
   assert.ok(pipelineBlock.includes('pipelineRow(item, snap, handoffs)'))
   const boardBlock = frame.slice(frame.indexOf('function kanbanBoard('), frame.indexOf('function pipeline('))
   assert.ok(boardBlock.includes('needsYouItems(filtered)'))

@@ -382,7 +382,14 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Retorno', 'Reply'],
   ['Diagnóstico', 'Diagnostics'],
   ['Ativos', 'Active'],
+  ['Backlog', 'Backlog'],
   ['Finalizados', 'Completed'],
+  ['Itens no backlog', 'Backlog items'],
+  ['Mover p/ Backlog', 'Move to Backlog'],
+  ['Trazer p/ Ativos', 'Bring to Active'],
+  ['Planejado', 'Planned'],
+  ['Estacionado', 'Parked'],
+  ['Nenhum item no backlog.', 'No items in backlog.'],
   ['Atualizar', 'Refresh'],
   ['Nota de fechamento', 'Close note'],
   ['Cancelado', 'Cancelled'],
@@ -425,6 +432,7 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/^⚙\s+Filtros(\s*\(\d+\))?(\s*[▴▾])?$/, '⚙ Filters$1$2')
     .replace(/^Todos\s*\((\d+)\)$/, 'All ($1)')
     .replace(/^Ativos\s*\((\d+)\)$/, 'Active ($1)')
+    .replace(/^(\d+)\s+no backlog$/, '$1 in backlog')
     .replace(/^Revisão\s*\((\d+)\)$/, 'Review ($1)')
     .replace(/^Não ociosos\s*\((\d+)\)$/, 'Non-idle ($1)')
     .replace(/^Bloq\.\s*\((\d+)\)$/, 'Blocked ($1)')

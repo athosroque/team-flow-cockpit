@@ -281,7 +281,7 @@ html, body {
 .table-pipe { display: flex; flex-direction: column; gap: 2px; }
 .pipe-head, .pipe-row {
   display: grid;
-  grid-template-columns: 74px minmax(0, 1fr) 128px 118px 92px;
+  grid-template-columns: 74px minmax(0, 1fr) 128px 118px 92px auto;
   gap: 8px;
   align-items: center;
 }
@@ -345,6 +345,25 @@ html, body {
 .pipe-age.age-old .age-fill { background: var(--tf-needs); }
 .pipe-age.age-old .pipe-age-text { color: var(--tf-needs-ink); }
 .pipe-age.age-none .age-fill { background: color-mix(in srgb, var(--tf-muted) 30%, transparent); }
+.pipe-action { display: flex; align-items: center; justify-content: flex-end; min-width: 0; }
+.pipe-backlog-btn, .kb-backlog-btn, .backlog-bring-btn, .drawer-backlog-btn {
+  border: 1px solid var(--tf-border);
+  background: transparent;
+  color: var(--tf-muted);
+  border-radius: 6px;
+  padding: 1px 6px;
+  font: inherit;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.pipe-backlog-btn:hover, .kb-backlog-btn:hover, .backlog-bring-btn:hover, .drawer-backlog-btn:hover {
+  color: var(--tf-fg);
+  border-color: color-mix(in srgb, var(--tf-fg) 35%, var(--tf-border));
+}
 
 /* ---------- Grid denso de bots ---------- */
 .bots-head { flex-wrap: wrap; align-items: center; row-gap: 8px; }
@@ -2307,3 +2326,35 @@ span.handoff-pill { cursor: default; }
 .kb-owner { display: inline-flex; align-items: center; gap: 5px; min-width: 0; font-weight: 600; color: var(--tf-muted); }
 .kb-owner-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kb-card-foot .pill.host { flex: 0 0 auto; padding: 1px 6px; font-size: 9.5px; }
+.kb-card-actions { display: flex; justify-content: flex-end; min-width: 0; }
+.kb-backlog-btn { opacity: .78; }
+.kb-backlog-btn:hover { opacity: 1; }
+
+/* ---------- Aba Backlog: lista limpa de planejados/estacionados ---------- */
+.backlog-panel { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.backlog-row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto 140px 44px auto;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--tf-border);
+  border-radius: 7px;
+  background: var(--tf-bg);
+  cursor: pointer;
+  font-size: 11px;
+}
+.backlog-row:hover {
+  border-color: color-mix(in srgb, var(--tf-muted) 50%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-fg) 4%, var(--tf-bg));
+}
+.backlog-num { font-family: var(--tf-mono); font-size: 10.5px; font-weight: 800; color: var(--tf-muted); font-variant-numeric: tabular-nums; }
+.backlog-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.pill.backlog-kind.is-planned { background: color-mix(in srgb, var(--tf-muted) 14%, transparent); color: var(--tf-muted); }
+.pill.backlog-kind.is-stalled { background: color-mix(in srgb, var(--tf-wait) 14%, transparent); color: var(--tf-wait-ink); }
+.backlog-owner { display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: var(--tf-muted); }
+.backlog-owner-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.backlog-age { font-family: var(--tf-mono); font-size: 10px; color: var(--tf-muted); text-align: right; white-space: nowrap; }
+.backlog-empty { padding: 8px 4px; }
+.drawer-backlog-btn { flex: 0 0 auto; }

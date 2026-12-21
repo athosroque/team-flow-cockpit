@@ -45,6 +45,21 @@ import {
   type KanbanStageColumn,
   type PipelineViewMode
 } from './data/kanban-esteira'
+import {
+  classifyTaskFlowItem,
+  withEffectiveStage,
+  type EsteiraClassification
+} from './data/esteira-classificacao'
+import {
+  bringItemToActive,
+  decideBacklogPlacement,
+  loadBacklogState,
+  moveItemToBacklog,
+  reconcileBacklogState,
+  saveBacklogState,
+  type BacklogDecision,
+  type BacklogKind
+} from './data/backlog-esteira'
 import { selectPedidoText } from './data/pedido-text'
 import { morphElement, patchContainerHtml } from './data/dom-patch'
 import {
@@ -257,8 +272,10 @@ let sysPopoverOpen = false
 let sysMeasureResult: MemoryDiagnosticsResult | null = null
 let sysMeasuring = false
 let diagPopoverOpen = false
-let itemsTab: 'active' | 'completed' = 'active'
+let itemsTab: 'active' | 'backlog' | 'completed' = 'active'
 let pipelineViewMode: PipelineViewMode = loadSavedPipelineViewMode()
+/** Backlog manual + overrides de `planned` trazidos para Ativos (persistidos em localStorage). */
+const backlogState = loadBacklogState()
 /** Colunas vazias do Kanban expandidas manualmente para inspeção (o padrão é colapsar). */
 const expandedEmptyKanbanColumns = new Set<string>()
 let doneHistoryWindow: DoneHistoryWindow = '7d'
@@ -464,6 +481,84 @@ function itemOpenKey(
   snap: TelemetrySnapshot | null = snapshot
 ): string {
   return itemCompositeKey(item, snap?.bots ?? [])
+}
+
+function classificationOfItem(
+  item: TaskFlowItem,
+  snap: TelemetrySnapshot | null = snapshot
+): EsteiraClassification {
+  return classifyTaskFlowItem(item, {
+    bots: snap?.bots ?? [],
+    edges: snap?.edges ?? []
+  })
+}
+
+function effectiveItem(item: TaskFlowItem, snap: TelemetrySnapshot | null = snapshot): TaskFlowItem {
+  return withEffectiveStage(item, { bots: snap?.bots ?? [], edges: snap?.edges ?? [] })
+}
+
+function backlogDecisionOfItem(
+  item: TaskFlowItem,
+  snap: TelemetrySnapshot | null = snapshot
+): BacklogDecision {
+  const classification = classificationOfItem(item, snap)
+  return decideBacklogPlacement(
+    {
+      status: item.status,
+      key: itemOpenKey(item, snap),
+      activeWorkerNow: classification.hasActiveWorker
+    },
+    backlogState
+  )
+}
+
+/** Reconcilia o Backlog com o snapshot: fechados somem e itens urgentes/ativos voltam para Ativos. */
+function syncBacklogState(snap: TelemetrySnapshot | null = snapshot): void {
+  if (!snap) return
+  const entries = snap.items.map((item) => ({
+    key: itemOpenKey(item, snap),
+    status: item.status,
+    activeWorkerNow: classificationOfItem(item, snap).hasActiveWorker
+  }))
+  if (reconcileBacklogState(backlogState, entries)) {
+    saveBacklogState(backlogState)
+  }
+}
+
+function backlogActionButtonHtml(
+  item: TaskFlowItem,
+  key: string,
+  inBacklog: boolean,
+  className: string
+): string {
+  const action = inBacklog ? 'active' : 'backlog'
+  const label = inBacklog ? 'Trazer p/ Ativos' : 'Mover p/ Backlog'
+  const title = inBacklog
+    ? 'Trazer para Ativos (sai do Backlog; não altera o item no bot)'
+    : 'Mover para o Backlog (some da aba Ativos sem alterar o item no bot)'
+  return `<button type="button" class="${esc(className)}" data-backlog-action="${action}" data-backlog-key="${esc(key)}" title="${esc(title)}">${esc(label)}</button>`
+}
+
+function applyItemBacklogAction(item: TaskFlowItem, action: 'backlog' | 'active'): boolean {
+  const key = itemOpenKey(item, snapshot)
+  const changed =
+    action === 'backlog'
+      ? moveItemToBacklog(backlogState, key)
+      : bringItemToActive(backlogState, key, item.status)
+  if (changed) saveBacklogState(backlogState)
+  return changed
+}
+
+function handleBacklogActionTarget(target: HTMLElement, event: Event): boolean {
+  const action = target.dataset.backlogAction
+  if (!action) return false
+  event.stopPropagation?.()
+  const key = target.dataset.backlogKey ?? ''
+  const item = key && snapshot ? snapshot.items.find((candidate) => itemOpenKey(candidate, snapshot) === key) : undefined
+  if (!item) return true
+  applyItemBacklogAction(item, action === 'active' ? 'active' : 'backlog')
+  render()
+  return true
 }
 
 function workerItemOpenKey(worker: WorkerExecution, parentBot: BotNode): string {
@@ -1351,6 +1446,7 @@ function pipelineRow(
   const age = formatAgeCompact(createdMs, now)
   const band = ageBand(createdMs, now)
   const ageTitle = `${createdMs ? `Criado em ${formatBrasiliaDateTime(createdMs)}` : 'Data de criação desconhecida'} · Estágio: ${stageLabel} · ${item.progressPct}%`
+  const backlogBtn = backlogActionButtonHtml(item, openKey, false, 'pipe-backlog-btn')
   return `
     <div class="pipe-row${stateClass}" data-open-item="${esc(openKey)}" role="button" tabindex="0" data-dom-key="pipe:${esc(openKey)}" title="${esc(formatUtcTimesToBrasilia(item.fullNextStepLabel ?? item.nextStepLabel, item.updatedAtMs))}">
       <span class="pipe-stage">${statusStageBadge(item, snap.stageLabels)}</span>
@@ -1368,6 +1464,7 @@ function pipelineRow(
         <span class="pipe-age-text" data-relative-at="${createdMs ?? ''}" data-relative-kind="compact">${esc(age || '—')}</span>
         <span class="age-bar"><span class="age-fill"></span></span>
       </span>
+      <span class="pipe-action">${backlogBtn}</span>
     </div>`
 }
 
@@ -1538,6 +1635,7 @@ function kanbanCard(
   const avatar = ownerBot ? avatarHtml(ownerBot.avatar, ownerBot.accentHex, ownerBot.name, 'xs') : ''
   const accentClass =
     item.status === 'needs-you' ? ' kb-card-needs' : liveWorker ? ' kb-card-live' : ''
+  const backlogBtn = backlogActionButtonHtml(item, openKey, false, 'kb-backlog-btn')
   return `
     <div class="kb-card${accentClass}" data-dom-key="kb-card:${esc(openKey)}" data-open-item="${esc(openKey)}" data-kb-item="${esc(openKey)}" role="button" tabindex="0">
       <div class="kb-card-top">
@@ -1550,6 +1648,7 @@ function kanbanCard(
         <span class="kb-owner">${avatar}<span class="kb-owner-name" title="${esc(item.ownerBotName)}">${esc(item.ownerBotName)}</span></span>
         ${hostPill(host.host, host.hostDetail, host.hostKind)}
       </div>
+      <div class="kb-card-actions">${backlogBtn}</div>
     </div>`
 }
 
@@ -1625,12 +1724,82 @@ function kanbanBoard(filtered: readonly TaskFlowItem[], snap: TelemetrySnapshot)
     </div>`
 }
 
+interface BacklogEntry {
+  item: TaskFlowItem
+  decision: BacklogDecision
+}
+
+function backlogKindLabel(kind: BacklogKind | null): string {
+  return kind === 'planned' ? 'Planejado' : 'Estacionado'
+}
+
+function backlogKindTitle(kind: BacklogKind | null): string {
+  return kind === 'planned'
+    ? 'Status nativo planejado: entra automaticamente no Backlog enquanto não há worker ativo'
+    : 'Estacionado manualmente no Backlog'
+}
+
+function backlogRowHtml(
+  entry: BacklogEntry,
+  snap: TelemetrySnapshot,
+  now: number
+): string {
+  const item = entry.item
+  const bot = snap.bots.find((candidate) => candidate.id === item.ownerBotId)
+  const openKey = itemOpenKey(item, snap)
+  const kindLabel = backlogKindLabel(entry.decision.kind)
+  const kindClass = entry.decision.kind === 'planned' ? 'is-planned' : 'is-stalled'
+  const avatar = bot ? avatarHtml(bot.avatar, bot.accentHex, bot.name, 'xs') : ''
+  const age = formatAgeCompact(item.createdAtMs ?? item.updatedAtMs, now)
+  const bringButton = backlogActionButtonHtml(item, openKey, true, 'mini-btn backlog-bring-btn')
+  const rowTitle = `#${item.number} · ${item.title}`
+  return `<div class="backlog-row" data-dom-key="backlog:${esc(openKey)}" data-open-item="${esc(openKey)}" data-backlog-item="${esc(openKey)}" role="button" tabindex="0" title="${esc(rowTitle)}">
+        <span class="backlog-num">#${item.number}</span>
+        <span class="backlog-title" title="${esc(item.title)}">${esc(item.title)}</span>
+        <span class="pill backlog-kind ${kindClass}" title="${esc(backlogKindTitle(entry.decision.kind))}">${esc(kindLabel)}</span>
+        <span class="backlog-owner">${avatar}<span class="backlog-owner-name" title="${esc(item.ownerBotName)}">${esc(item.ownerBotName)}</span></span>
+        <span class="backlog-age">${esc(age || '—')}</span>
+        ${bringButton}
+      </div>`
+}
+
+function backlogPanelHtml(entries: readonly BacklogEntry[], snap: TelemetrySnapshot): string {
+  if (entries.length === 0) {
+    return `<div class="backlog-panel" data-dom-key="backlog-panel" role="list"><div class="empty-hint backlog-empty" data-dom-key="backlog-empty">Nenhum item no backlog.</div></div>`
+  }
+  const now = relativeNow(snap)
+  return `<div class="backlog-panel" data-dom-key="backlog-panel" role="list">${entries
+    .map((entry) => backlogRowHtml(entry, snap, now))
+    .join('')}</div>`
+}
+
 function pipeline(snap: TelemetrySnapshot): string {
   const str = panelStrings(snap)
-  const filtered = visibleItems(snap.items, snap.bots)
+  const visible = visibleItems(snap.items, snap.bots)
+  const classified = visible.map((item) => {
+    const classification = classificationOfItem(item, snap)
+    const placement = decideBacklogPlacement(
+      {
+        status: item.status,
+        key: itemOpenKey(item, snap),
+        activeWorkerNow: classification.hasActiveWorker
+      },
+      backlogState
+    )
+    const effective =
+      item.currentStage === classification.stage
+        ? item
+        : { ...item, currentStage: classification.stage }
+    return { item: effective, classification, placement }
+  })
+  const activeItems = classified.filter((entry) => !entry.placement.inBacklog).map((entry) => entry.item)
+  const backlogEntries: BacklogEntry[] = classified
+    .filter((entry) => entry.placement.inBacklog)
+    .map((entry) => ({ item: entry.item, decision: entry.placement }))
   const handoffs = buildHandoffCards(snap)
-  const rows = filtered.map((item) => pipelineRow(item, snap, handoffs)).join('')
+  const rows = activeItems.map((item) => pipelineRow(item, snap, handoffs)).join('')
   const activeTab = itemsTab === 'active'
+  const backlogTab = itemsTab === 'backlog'
   const activeTable = `<div class="table-pipe" role="table" aria-label="Esteira de engenharia">
         <div class="pipe-head" role="row">
           <span role="columnheader">Status</span>
@@ -1638,12 +1807,14 @@ function pipeline(snap: TelemetrySnapshot): string {
           <span role="columnheader">Dono</span>
           <span role="columnheader">Vínculo</span>
           <span role="columnheader">Aberto há</span>
+          <span role="columnheader">Backlog</span>
         </div>
         ${rows || '<div class="empty-hint">Sem itens no filtro atual.</div>'}
       </div>`
-  const tabGroup = `<div class="items-tab-group" role="group" aria-label="${esc(str.tabActive)} / ${esc(str.tabCompleted)}">
-          <button type="button" class="fbtn items-tab${activeTab ? ' active' : ''}" data-items-tab="active" aria-pressed="${activeTab ? 'true' : 'false'}">${esc(str.tabActive)} (${filtered.length})</button>
-          <button type="button" class="fbtn items-tab${!activeTab ? ' active' : ''}" data-items-tab="completed" aria-pressed="${!activeTab ? 'true' : 'false'}">${esc(str.tabCompleted)}</button>
+  const tabGroup = `<div class="items-tab-group" role="group" aria-label="${esc(str.tabActive)} / Backlog / ${esc(str.tabCompleted)}">
+          <button type="button" class="fbtn items-tab${activeTab ? ' active' : ''}" data-items-tab="active" aria-pressed="${activeTab ? 'true' : 'false'}">${esc(str.tabActive)} (${activeItems.length})</button>
+          <button type="button" class="fbtn items-tab${backlogTab ? ' active' : ''}" data-items-tab="backlog" aria-pressed="${backlogTab ? 'true' : 'false'}">Backlog (${backlogEntries.length})</button>
+          <button type="button" class="fbtn items-tab${itemsTab === 'completed' ? ' active' : ''}" data-items-tab="completed" aria-pressed="${itemsTab === 'completed' ? 'true' : 'false'}">${esc(str.tabCompleted)}</button>
         </div>`
   const viewToggle = activeTab
     ? `<div class="pipe-view-toggle" data-dom-key="pipe-view-toggle" role="group" aria-label="Modo de visualização">
@@ -1651,21 +1822,36 @@ function pipeline(snap: TelemetrySnapshot): string {
           <button type="button" class="pipe-view-btn${pipelineViewMode === 'kanban' ? ' active' : ''}" data-pipe-view="kanban" aria-pressed="${pipelineViewMode === 'kanban' ? 'true' : 'false'}">Kanban</button>
         </div>`
     : ''
-  const activeContent =
-    pipelineViewMode === 'kanban' ? kanbanBoard(filtered, snap) : activeTable
+  const activeContent = activeTab
+    ? pipelineViewMode === 'kanban'
+      ? kanbanBoard(activeItems, snap)
+      : activeTable
+    : backlogTab
+      ? backlogPanelHtml(backlogEntries, snap)
+      : doneHistoryPanelHtml(snap, str)
+  const sectionTitle = activeTab
+    ? 'Itens ativos na esteira'
+    : backlogTab
+      ? 'Itens no backlog'
+      : str.tabCompleted
+  const sideCount = activeTab
+    ? `<span class="sub">${activeItems.length} aberto(s)</span>`
+    : backlogTab
+      ? `<span class="sub">${backlogEntries.length} no backlog</span>`
+      : ''
   return `
     <div class="panel-box table-pipe-box" data-dom-key="pipeline">
       <div class="section-head items-head">
         <div class="items-head-main">
-          <div class="section-title">${activeTab ? 'Itens ativos na esteira' : esc(str.tabCompleted)}</div>
+          <div class="section-title">${esc(sectionTitle)}</div>
           ${tabGroup}
         </div>
         <div class="items-head-side">
           ${viewToggle}
-          ${activeTab ? `<span class="sub">${filtered.length} aberto(s)</span>` : ''}
+          ${sideCount}
         </div>
       </div>
-      ${activeTab ? activeContent : doneHistoryPanelHtml(snap, str)}
+      ${activeContent}
     </div>`
 }
 
@@ -2916,6 +3102,8 @@ function currentViewKey(snap: TelemetrySnapshot): string {
     selectedDoneItem?.key ?? null,
     itemsTab,
     pipelineViewMode,
+    [...backlogState.stalled].sort(),
+    [...backlogState.activeOverrides].sort(),
     [...expandedEmptyKanbanColumns].sort(),
     doneHistoryWindow,
     doneHistoryOutcome,
@@ -3015,6 +3203,7 @@ function render(): void {
   if (selectedBotId && !snap.bots.some((bot) => bot.id === selectedBotId)) {
     selectedBotId = null
   }
+  syncBacklogState(snap)
   const viewKey = currentViewKey(snap)
   if (viewKey === lastRenderedViewKey && root.firstElementChild) {
     patchTelemetryDom(snap)
@@ -3785,10 +3974,13 @@ function renderDrawer(): void {
   const item = doneItem
     ? doneHistoryItemToDrawerItem(doneItem, snapshot.bots)
     : activeItem
+      ? effectiveItem(activeItem, snapshot)
+      : undefined
   if (!item) {
     closeDrawer()
     return
   }
+  const drawerBacklogDecision = !doneItem && activeItem ? backlogDecisionOfItem(activeItem, snapshot) : null
   const str = panelStrings(snapshot)
   const doneCloseNote = doneItem ? (doneItem.closeNote ?? item.closeNote ?? '').trim() : ''
   const hasRealDoneDescription = Boolean(
@@ -3844,7 +4036,15 @@ function renderDrawer(): void {
   const chatButton =
     item.chatId && !itemChatIsHome ? botOpenButton('Abrir Chat ↗', item.chatId) : ''
   const homeButton = bot || doneItem ? botOpenButton('Home ↗', sessionChat) : ''
-  const topActions = `${workspaceTopButton}${chatButton}${homeButton}`
+  const backlogButton = !doneItem
+    ? backlogActionButtonHtml(
+        item,
+        itemOpenKey(item, snapshot),
+        drawerBacklogDecision?.inBacklog === true,
+        'mini-btn drawer-backlog-btn'
+      )
+    : ''
+  const topActions = `${workspaceTopButton}${chatButton}${homeButton}${backlogButton}`
   const dispatchOrdinals = currentWorkerOrdinalIndexForItem(item)
   const dispatches = item.linkedDispatches.length
     ? `<span class="chip-list">${item.linkedDispatches
@@ -4627,6 +4827,8 @@ root.addEventListener('keydown', (event) => {
     render()
     return
   }
+  const backlogAction = closestElementFromTarget(event.target, '[data-backlog-action]')
+  if (backlogAction) return
   const target = closestElementFromTarget(event.target, '[data-open-item]')
   const openItem = target?.dataset.openItem
   if (!target || !openItem) return
@@ -4678,9 +4880,13 @@ document.addEventListener('click', (event) => {
 root.addEventListener('click', (event) => {
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-kb-col-toggle],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze]'
+    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-kb-col-toggle],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action]'
   )
   if (!target) return
+  if (target.dataset.backlogAction !== undefined) {
+    handleBacklogActionTarget(target, event)
+    return
+  }
   if (target.dataset.peekTerminal !== undefined) {
     void loadTerminalPeek(target.dataset.peekTerminal, target.dataset.peekHost ?? null)
     return
@@ -4735,7 +4941,12 @@ root.addEventListener('click', (event) => {
     return
   }
   if (target.dataset.itemsTab) {
-    const nextTab = target.dataset.itemsTab === 'completed' ? 'completed' : 'active'
+    const nextTab: 'active' | 'backlog' | 'completed' =
+      target.dataset.itemsTab === 'completed'
+        ? 'completed'
+        : target.dataset.itemsTab === 'backlog'
+          ? 'backlog'
+          : 'active'
     itemsTab = nextTab
     if (nextTab === 'completed' && doneHistoryLoadedWindow !== doneHistoryWindow) {
       void loadDoneHistory(false)
@@ -4970,9 +5181,13 @@ async function manualRefresh(): Promise<void> {
 
 drawer.addEventListener('click', (event) => {
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-toggle-description],[data-toggle-worker-report],[data-close-worker-report]'
+    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-toggle-description],[data-toggle-worker-report],[data-close-worker-report],[data-backlog-action]'
   )
   if (!target) return
+  if (target.dataset.backlogAction !== undefined) {
+    handleBacklogActionTarget(target, event)
+    return
+  }
   if (target.dataset.toggleDescription) {
     descriptionExpanded = !descriptionExpanded
     renderDrawer()

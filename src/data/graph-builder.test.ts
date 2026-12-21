@@ -540,19 +540,29 @@ test('worker PTY sem structuredHostOwned continua usando lastOutputAt do worktre
   assert.equal(semSaida(worker, NOW), true)
 })
 
-test('deriveStage para liderança com PR e título de release', () => {
+test('deriveStage não promove por título release; PR aberto vira auditor e worker ativo vence tudo', () => {
   const status = 'waiting' as const
-  const stage = deriveStage(
-    item({
-      number: 13,
-      title: 'Release e deploy da loja',
-      status: 'waiting',
-      links: [{ kind: 'pr', ref: 'https://example.com/pr/1' }],
-      assignee: { kind: 'bot', botId: 'bot-lead', name: 'Lead Bot' }
+  const withPr = item({
+    number: 13,
+    title: 'Release e deploy da loja',
+    status: 'waiting',
+    links: [
+      {
+        kind: 'pr',
+        ref: 'https://example.com/pr/1',
+        pr: { number: 1, url: 'https://example.com/pr/1', state: 'open' }
+      }
+    ],
+    assignee: { kind: 'bot', botId: 'bot-lead', name: 'Lead Bot' }
+  })
+  assert.equal(deriveStage(withPr, status), 'auditor')
+  assert.equal(
+    deriveStage(withPr, status, {
+      signals: { activeAuthorWorker: true, activeWorkerCount: 1, ownerBotId: 'bot-fe', ownerBotName: 'Frontend Bot' }
     }),
-    status
+    'autor'
   )
-  assert.equal(stage, 'release')
+  assert.equal(deriveStage({ ...withPr, links: [] }, status), 'autor')
 })
 
 test('bug: Home inativa com workspaceStatus in-progress não vira execução viva', () => {
@@ -2087,16 +2097,16 @@ test('isRedundantNextStep deduplica waitText e nextStepLabel próximos', () => {
 })
 
 test('stageShortLabel e stageLongLabel mapeiam os quatro estágios e o human gate', () => {
-  assert.equal(stageShortLabel('autor'), '1·AUT')
-  assert.equal(stageShortLabel('spec'), '1·AUT')
+  assert.equal(stageShortLabel('autor'), '1·EXE')
+  assert.equal(stageShortLabel('spec'), '1·EXE')
   assert.equal(stageShortLabel('auditor'), '2·REV')
   assert.equal(stageShortLabel('integration'), '3·INT')
-  assert.equal(stageShortLabel('release'), '4·LID')
+  assert.equal(stageShortLabel('release'), '4·VAL')
   assert.equal(stageShortLabel('human-gate'), 'GATE')
-  assert.equal(stageLongLabel('autor'), '1·Autor + Worker')
+  assert.equal(stageLongLabel('autor'), '1·Execução')
   assert.equal(stageLongLabel('auditor'), '2·Revisão')
   assert.equal(stageLongLabel('integration'), '3·Integração')
-  assert.equal(stageLongLabel('release'), '4·Liderança')
+  assert.equal(stageLongLabel('release'), '4·Validação')
   assert.equal(stageLongLabel('human-gate'), 'Decisão humana')
 })
 
@@ -4009,16 +4019,61 @@ test('overlay local aplica papéis, cores, avatar, estágios, rótulos, ownerNam
   assert.equal(stageLongLabel('integration', snap.stageLabels), '3·Entrega customizada')
 })
 
-test('derivação de estágio usa heurísticas genéricas e botStages sem hardcodar nomes de bots', () => {
+test('derivação de estágio usa sinais reais (PR, worker, handoff) e botStages como override explícito', () => {
   const prItem = item({
     number: 92,
     title: 'Revisar PR',
     status: 'in-progress',
-    links: [{ kind: 'pr', ref: 'https://github.com/acme/repo/pull/12' }]
+    links: [
+      {
+        kind: 'pr',
+        ref: 'https://github.com/acme/repo/pull/12',
+        pr: { number: 12, url: 'https://github.com/acme/repo/pull/12', state: 'open' }
+      }
+    ]
   })
   assert.equal(deriveStage(prItem, 'in-progress'), 'auditor')
-  assert.equal(deriveStage({ ...prItem, title: 'Merge da integração', links: [] }, 'in-progress'), 'integration')
-  assert.equal(deriveStage({ ...prItem, title: 'Deploy de release' }, 'in-progress'), 'release')
+  assert.equal(deriveStage({ ...prItem, title: 'Merge da integração', links: [] }, 'in-progress'), 'autor')
+  assert.equal(
+    deriveStage(
+      {
+        ...prItem,
+        title: 'Deploy de release',
+        links: [
+          {
+            kind: 'pr',
+            ref: 'https://github.com/acme/repo/pull/12',
+            pr: { number: 12, url: 'https://github.com/acme/repo/pull/12', state: 'merged' }
+          }
+        ]
+      },
+      'in-progress'
+    ),
+    'release'
+  )
+  assert.equal(
+    deriveStage(prItem, 'in-progress', {
+      signals: {
+        activeAuthorWorker: true,
+        activeWorkerCount: 1,
+        ownerBotId: 'bot-fe',
+        ownerBotName: 'Frontend Bot'
+      }
+    }),
+    'autor'
+  )
+  assert.equal(
+    deriveStage(prItem, 'in-progress', {
+      signals: { handoffTargetName: 'Repo-Xeon', handoffTargetKind: 'integration' }
+    }),
+    'integration'
+  )
+  assert.equal(
+    deriveStage(prItem, 'in-progress', {
+      signals: { handoffTargetName: 'Validador-Entregas', handoffTargetKind: 'validation' }
+    }),
+    'release'
+  )
   assert.equal(
     deriveStage(
       { ...prItem, title: 'Tarefa qualquer', links: [], assignee: { name: 'Bot Custom' } },
@@ -4052,7 +4107,7 @@ test('origem genérica: pedido direto sem ownerName e requester quando ownerName
 
 // --- Bloco C: reconciliação pura, classificação e falsos positivos ----------------------
 
-test('Bloco C: deriveStage só promove merge/release do doneMeans com PR e prioriza o título', () => {
+test('Bloco C: título/doneMeans não promovem estágio; PR aberto vira auditor e PR mergeado vira release', () => {
   const doneOnly = item({
     number: 1001,
     title: 'Ajustar card do drawer',
@@ -4061,28 +4116,41 @@ test('Bloco C: deriveStage só promove merge/release do doneMeans com PR e prior
   })
   assert.equal(deriveStage(doneOnly, 'in-progress'), 'autor')
 
-  const doneWithPr = item({
-    ...doneOnly,
-    number: 1002,
-    links: [{ kind: 'pr', ref: 'https://github.com/acme/repo/pull/42' }]
-  })
-  assert.equal(deriveStage(doneWithPr, 'in-progress'), 'integration')
-
   const titleMerge = item({
     number: 1003,
-    title: 'Merge da entrega',
-    status: 'in-progress',
+    title: 'Merge da entrega · resolve-conflict',
+    status: 'waiting',
     doneMeans: 'Testado antes do merge.'
   })
-  assert.equal(deriveStage(titleMerge, 'in-progress'), 'integration')
+  assert.equal(deriveStage(titleMerge, 'waiting'), 'autor')
 
-  const titleRelease = item({
+  const openPr = item({
+    number: 1002,
+    title: 'Deploy de release app.asar',
+    status: 'waiting',
+    links: [
+      {
+        kind: 'pr',
+        ref: 'https://github.com/acme/repo/pull/42',
+        pr: { number: 42, url: 'https://github.com/acme/repo/pull/42', state: 'open' }
+      }
+    ]
+  })
+  assert.equal(deriveStage(openPr, 'waiting'), 'auditor')
+
+  const mergedPr = item({
     number: 1004,
     title: 'Release de produção',
-    status: 'in-progress',
-    links: [{ kind: 'pr', ref: 'https://github.com/acme/repo/pull/43' }]
+    status: 'waiting',
+    links: [
+      {
+        kind: 'pr',
+        ref: 'https://github.com/acme/repo/pull/43',
+        pr: { number: 43, url: 'https://github.com/acme/repo/pull/43', state: 'merged' }
+      }
+    ]
   })
-  assert.equal(deriveStage(titleRelease, 'in-progress'), 'release')
+  assert.equal(deriveStage(mergedPr, 'waiting'), 'release')
 
   const doneReleaseNoPr = item({
     number: 1005,
