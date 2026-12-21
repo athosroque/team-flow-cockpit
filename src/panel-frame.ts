@@ -760,12 +760,6 @@ function botContextPill(bot: BotNode, effectiveCap: number): string {
   return `<span class="pill ctx-pill ctx-tone-${health}" title="${esc(titleParts.join(' · '))}"><span class="ctx-k">ctx</span> <span class="ctx-value">${esc(formatBotContextSummary(context, effectiveCap))}</span></span>`
 }
 
-function botModelCapPill(bot: BotNode): string {
-  const cap = bot.modelContextLimit
-  if (typeof cap !== 'number' || !Number.isFinite(cap) || cap <= 0) return ''
-  return `<span class="pill model-cap" title="Janela real do modelo selecionado: ${esc(formatCapLabel(cap))}; a barra e o contexto usam esse teto real">janela real ${esc(formatCapLabel(cap))}</span>`
-}
-
 function botMissBadge(series: TokenRoundSeries): string {
   const missCount = typeof series.missCount === 'number' ? series.missCount : 0
   if (missCount <= 0) return ''
@@ -2383,7 +2377,6 @@ function botCard(
       ? bot.modelContextLimit
       : undefined
   const effectiveCap = effectiveContextCap(modelCap)
-  const showRealWindow = Boolean(modelCap && modelCap !== DEFAULT_CONTEXT_LIMIT)
   const lastContext = series?.lastContext ?? 0
   const health: BotContextHealth = series
     ? botContextHealth(lastContext, effectiveCap)
@@ -2409,7 +2402,7 @@ function botCard(
   const providerBadge = botProviderBadgeHtml(bot)
   const effortPill = botEffortPill(bot)
   const telemetryPills = series
-    ? `${botContextPill(bot, effectiveCap)}${showRealWindow ? botModelCapPill(bot) : ''}${botTokensPill(bot, scopeLabel)}${botMissBadge(series)}`
+    ? `${botContextPill(bot, effectiveCap)}${botTokensPill(bot, scopeLabel)}${botMissBadge(series)}`
     : `${hasTokens ? botTokensPill(bot, scopeLabel) : ''}${botEmptyTelemetryTag(bot)}`
   const hbarHtml = series ? botHbarHtml(lastContext, effectiveCap, health, recency.stale) : ''
   const chartHtml = series ? botChartHtml(bot, series, effectiveCap, recency.stale) : ''

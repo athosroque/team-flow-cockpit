@@ -847,11 +847,13 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.equal(dom.root.innerHTML.includes('reciclar'), false)
     assert.ok(dom.root.innerHTML.includes('2 itens'))
 
-    // Modelo com janela real 200k: teto real do card, badge e saúde por % (69% => laranja).
+    // Modelo com teto real 200k: teto exibido no ctx e na barra, sem pílula duplicada "janela real".
     assert.ok(dom.root.innerHTML.includes('138,0k / 200k · 69%'))
     assert.ok(dom.root.innerHTML.includes('ctx-pill ctx-tone-orange'))
     assert.ok(dom.root.innerHTML.includes('bot-hbar-fill ctx-fill-orange'))
-    assert.ok(dom.root.innerHTML.includes('janela real 200k'))
+    assert.ok(dom.root.innerHTML.includes('<span class="bot-hbar-label">200k</span>'))
+    assert.equal(dom.root.innerHTML.includes('janela real'), false)
+    assert.equal(dom.root.innerHTML.includes('model-cap'), false)
     assert.equal(dom.root.innerHTML.includes('data-lbl="150k"'), false)
     assert.equal(dom.root.innerHTML.includes('style="left:75.0%"'), false)
     assert.ok(dom.root.innerHTML.includes('width:69.0%'))
