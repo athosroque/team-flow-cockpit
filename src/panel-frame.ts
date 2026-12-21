@@ -60,7 +60,7 @@ import {
   type BacklogDecision,
   type BacklogKind
 } from './data/backlog-esteira'
-import { selectPedidoText } from './data/pedido-text'
+import { cleanPedidoText, cleanPedidoTooltip, selectPedidoText } from './data/pedido-text'
 import { morphElement, patchContainerHtml } from './data/dom-patch'
 import {
   buildWorkerOrdinalIndex,
@@ -2386,7 +2386,7 @@ function agentMailAvatarHtml(mail: ParsedAgentMail): string {
   return `<span class="pedido-mail-avatar-fallback" aria-hidden="true">${esc(initials(mail.senderName))}</span>`
 }
 
-function agentMailPedidoHtml(mail: ParsedAgentMail, fullPrompt: string, domKey?: string): string {
+function agentMailPedidoHtml(mail: ParsedAgentMail, domKey?: string): string {
   const str = panelStrings()
   const keyAttr = domKey ? ` data-dom-key="${esc(domKey)}"` : ''
   const ownerItem = mail.senderKind === 'owner-item'
@@ -2404,9 +2404,11 @@ function agentMailPedidoHtml(mail: ParsedAgentMail, fullPrompt: string, domKey?:
   const typeChip = typeLabel
     ? `<span class="pedido-mail-type" title="${esc(typeTitle)}">${esc(typeLabel)}</span>`
     : ''
-  const senderName = agentMailSenderName(mail)
-  const subject = mail.subject || senderName
-  return `<div class="thread-line pedido-mail-line"${keyAttr}><span class="k" title="${esc(blockTitle)}">${esc(blockLabel)}</span><div class="pedido-mail"><div class="pedido-mail-sender"><span class="pedido-mail-avatar-slot">${agentMailAvatarHtml(mail)}</span><span class="pedido-mail-name" title="${esc(senderName)}">${esc(senderName)}</span>${typeChip}</div><span class="pedido-mail-subject" title="${esc(fullPrompt)}">${esc(subject)}</span></div></div>`
+  const senderName = cleanPedidoTooltip(agentMailSenderName(mail)) ?? 'Agente'
+  const subject = cleanPedidoTooltip(mail.subject) || senderName
+  const tooltip =
+    cleanPedidoTooltip(`${senderName}${typeLabel ? ` (${typeLabel})` : ''}: ${subject}`) ?? senderName
+  return `<div class="thread-line pedido-mail-line"${keyAttr}><span class="k" title="${esc(blockTitle)}">${esc(blockLabel)}</span><div class="pedido-mail"><div class="pedido-mail-sender"><span class="pedido-mail-avatar-slot">${agentMailAvatarHtml(mail)}</span><span class="pedido-mail-name" title="${esc(senderName)}">${esc(senderName)}</span>${typeChip}</div><span class="pedido-mail-subject" title="${esc(tooltip)}">${esc(subject)}</span></div></div>`
 }
 
 interface WorkerWorkspaceTarget {
@@ -2561,10 +2563,15 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   const promptFull = (worker.fullPrompt ?? worker.prompt ?? '').trim()
   const showPedido = Boolean(isSession && worker.state === 'working' && promptFull)
   const pedidoMail = showPedido ? parseAgentMail(promptFull) : null
+  const pedidoTitle = showPedido && !pedidoMail ? cleanPedidoTooltip(promptFull) : undefined
+  const pedidoVisible =
+    showPedido && !pedidoMail ? cleanPedidoText(worker.prompt) ?? cleanPedidoText(promptFull) : undefined
   const pedidoLine = showPedido
     ? pedidoMail
-      ? agentMailPedidoHtml(pedidoMail, promptFull, `thread-pedido:${worker.dispatchId}`)
-      : `<div class="thread-line" data-dom-key="thread-pedido:${esc(worker.dispatchId)}"><span class="k">Pedido</span><span class="pedido-text" title="${esc(promptFull)}">${esc(worker.prompt ?? promptFull)}</span></div>`
+      ? agentMailPedidoHtml(pedidoMail, `thread-pedido:${worker.dispatchId}`)
+      : pedidoVisible && pedidoTitle
+        ? `<div class="thread-line" data-dom-key="thread-pedido:${esc(worker.dispatchId)}"><span class="k">Pedido</span><span class="pedido-text" title="${esc(pedidoTitle)}">${esc(pedidoVisible)}</span></div>`
+        : ''
     : ''
   const progressShort = (worker.progressHint ?? '').trim()
   const progressFull = (worker.fullProgressHint ?? worker.progressHint ?? '').trim()
@@ -2737,11 +2744,9 @@ function botHomePromptLine(
   stale: boolean
 ): string {
   if (stale) return ''
-  const prompt = selectPedidoText([
-    homeSession?.fullPrompt,
-    homeSession?.prompt,
-    bot.chatLastAsked
-  ])
+  const prompt = cleanPedidoTooltip(
+    selectPedidoText([homeSession?.fullPrompt, homeSession?.prompt, bot.chatLastAsked])
+  )
   if (!prompt) return ''
   const plain = formatInlinePlain(prompt).replace(/\s+/g, ' ').trim() || prompt.replace(/\s+/g, ' ')
   return `<div class="bot-home-prompt" data-dom-key="bot-home-prompt" title="${esc(prompt)}"><span class="k">Pedido:</span> <span class="bot-home-prompt-text">${esc(plain)}</span></div>`
