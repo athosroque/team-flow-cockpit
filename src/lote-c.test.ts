@@ -916,6 +916,28 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
       dom.root.innerHTML.indexOf('data-bot-card="bot-antigravity"')
     )
     assert.ok(bot200kCard.includes('Somente Home'), 'sem subcards paralelos mantém Somente Home')
+    // Opção B (item 132): pílula do bot mostra só o modelo; provedor · modelo completo fica no tooltip.
+    assert.ok(botTesteCard.includes('<span class="bot-provider-label">modelo-ficticio</span>'))
+    assert.ok(botTesteCard.includes('Provedor e modelo selecionados agora no chat Home: OpenCode Go · modelo-ficticio'))
+    assert.equal(botTesteCard.includes('<span class="bot-provider-label">OpenCode Go · modelo-ficticio</span>'), false)
+    assert.equal(botTesteCard.includes('class="pill eff-'), false, 'bot sem esforço não exibe pílula de esforço')
+    assert.ok(bot200kCard.includes('<span class="bot-provider-label">claude-haiku-4-5</span>'))
+    assert.ok(bot200kCard.includes('Provedor e modelo selecionados agora no chat Home: OpenCode · claude-haiku-4-5'))
+    const agCardStart = dom.root.innerHTML.indexOf('data-bot-card="bot-antigravity"')
+    const agCardNext = dom.root.innerHTML.indexOf('data-bot-card="', agCardStart + 10)
+    const botAntigravityCard = dom.root.innerHTML.slice(
+      agCardStart,
+      agCardNext > agCardStart ? agCardNext : dom.root.innerHTML.length
+    )
+    assert.ok(botAntigravityCard.includes('<span class="bot-provider-label">gemini-4-neon</span>'))
+    assert.ok(botAntigravityCard.includes('Provedor e modelo selecionados agora no chat Home: Antigravity · gemini-4-neon'))
+    // Esforço permanece em pílula separada e compacta na linha do worker, ao lado do rótulo do modelo.
+    assert.ok(
+      dom.root.innerHTML.includes(
+        '<span class="thread-model is-default" title="Modelo real: OpenCode Go · deepseek-v4.1-flash">v4.1 Flash</span><span class="mini-neutral" title="Esforço: MAX">MAX</span>'
+      )
+    )
+    assert.ok(dom.root.innerHTML.includes('class="mini-neutral" title="Esforço: HIGH">HIGH</span>'))
     assert.ok(dom.root.innerHTML.includes('class="pill metrics-dd-btn ctx-pill ctx-tone-green" data-toggle-thread="ctx_iso_worker" aria-expanded="false"'))
     assert.ok(dom.root.innerHTML.includes('ctx 275,0k · 28% · 64r'))
     assert.ok(dom.root.innerHTML.includes('⚠ 2×'))
