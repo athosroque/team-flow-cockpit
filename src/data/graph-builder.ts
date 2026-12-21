@@ -2854,6 +2854,9 @@ function applySnapshotCompactionLevel(
         trimRoundSeriesForBudget(dispatchUsage?.rounds, level.roundsMax)
       }
     }
+    if (level.roundsMax) {
+      trimRoundSeriesForBudget(item.usage?.principal?.rounds, level.roundsMax)
+    }
     for (const key of ['fullNextStepLabel', 'fullWaitText', 'fullDescription', 'fullDoneMeans']) {
       compactRecordText(itemRecord, key, level.full)
     }
@@ -3218,7 +3221,12 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         item.linkedDispatches
       )
       if (!usageRecord) continue
-      item.usage = buildItemUsage(usageRecord, input.localUsage, item.linkedDispatches)
+      item.usage = buildItemUsage(
+        usageRecord,
+        input.localUsage,
+        item.linkedDispatches,
+        input.modelContextLimits
+      )
     }
   }
   const agentModels = buildSessionModelMap(input)

@@ -532,6 +532,16 @@ test('sessão reaproveitada: recorte por janela separa workers e nunca usa o tot
       cacheRead: 2000,
       cacheWrite: 0
     })
+    // Rodadas do bot principal recortadas pela janela do item (não a sessão inteira).
+    assert.equal(item?.principal?.rounds?.total, 3)
+    assert.deepEqual(
+      item?.principal?.rounds?.rounds.map((round) => round.context),
+      [2200, 100, 300]
+    )
+    assert.equal(item?.principal?.rounds?.medianContext, 300)
+    assert.equal(item?.principal?.rounds?.peakContext, 2200)
+    assert.equal(item?.principal?.rounds?.peakRound, 1)
+    assert.equal(item?.principal?.rounds?.lastContext, 300)
     assert.deepEqual(item?.tokens, {
       input: 2374,
       output: 1136,
@@ -698,10 +708,18 @@ test('stop_unknown não tem fim nem soma tempo; em andamento é parcial; tokens 
       cacheWrite: 0
     })
     assert.equal(item?.tokensPartial, true)
-    assert.deepEqual(item?.principal, {
-      chatId: 'chat-main',
-      tokens: { input: 15, output: 2, reasoning: 0, cacheRead: 0, cacheWrite: 0 }
+    assert.equal(item?.principal?.chatId, 'chat-main')
+    assert.deepEqual(item?.principal?.tokens, {
+      input: 15,
+      output: 2,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0
     })
+    assert.equal(item?.principal?.rounds?.total, 2)
+    assert.equal(item?.principal?.rounds?.medianContext, 7.5)
+    assert.equal(item?.principal?.rounds?.peakContext, 10)
+    assert.equal(item?.principal?.rounds?.lastContext, 5)
     const itemUsages = (item?.dispatchIds ?? []).map((id) => usage.dispatches[id])
     const summary = summarizeDispatchDurations(itemUsages, now)
     assert.equal(summary.completedCount, 1)
@@ -833,18 +851,30 @@ test('despacho ligado por item_links (kind=dispatch) soma worker + principal sem
     assert.ok(linked)
     assert.deepEqual(linked?.tokens, expectedRunning)
     assert.equal(linked?.tokensPartial, true)
-    assert.deepEqual(linked?.principal, {
-      chatId: 'chat-main',
-      tokens: { input: 35, output: 4, reasoning: 0, cacheRead: 0, cacheWrite: 0 }
+    assert.equal(linked?.principal?.chatId, 'chat-main')
+    assert.deepEqual(linked?.principal?.tokens, {
+      input: 35,
+      output: 4,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0
     })
+    assert.equal(linked?.principal?.rounds?.total, 2)
+    assert.equal(linked?.principal?.rounds?.peakContext, 30)
+    assert.equal(linked?.principal?.rounds?.lastContext, 5)
     assert.deepEqual(linked?.dispatchIds, ['ctx_e0a8'])
     // Item com origin_ref + item_links do mesmo despacho não duplica worker nem principal.
     assert.deepEqual(origin?.tokens, expectedRunning)
     assert.equal(origin?.tokensPartial, true)
-    assert.deepEqual(origin?.principal, {
-      chatId: 'chat-main',
-      tokens: { input: 35, output: 4, reasoning: 0, cacheRead: 0, cacheWrite: 0 }
+    assert.equal(origin?.principal?.chatId, 'chat-main')
+    assert.deepEqual(origin?.principal?.tokens, {
+      input: 35,
+      output: 4,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0
     })
+    assert.equal(origin?.principal?.rounds?.total, 2)
     assert.deepEqual(origin?.dispatchIds, ['ctx_e0a8'])
 
     const closedLinked = usage.itemsByKey['bot-a#102']
@@ -858,10 +888,17 @@ test('despacho ligado por item_links (kind=dispatch) soma worker + principal sem
     })
     assert.equal(usage.dispatches.ctx_done2?.rounds?.total, 2)
     assert.equal(closedLinked?.tokensPartial, undefined)
-    assert.deepEqual(closedLinked?.principal, {
-      chatId: 'chat-done',
-      tokens: { input: 30, output: 3, reasoning: 0, cacheRead: 0, cacheWrite: 0 }
+    assert.equal(closedLinked?.principal?.chatId, 'chat-done')
+    assert.deepEqual(closedLinked?.principal?.tokens, {
+      input: 30,
+      output: 3,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0
     })
+    assert.equal(closedLinked?.principal?.rounds?.total, 2)
+    assert.equal(closedLinked?.principal?.rounds?.peakContext, 20)
+    assert.equal(closedLinked?.principal?.rounds?.peakRound, 2)
     assert.deepEqual(closedLinked?.dispatchIds, ['ctx_done2'])
 
     const otherKinds = usage.itemsByKey['bot-a#101']
@@ -1681,6 +1718,16 @@ test('antigravity: recorte por janela em worker e chat principal filtra created_
       cacheWrite: 0,
       reasoning: 0
     })
+    // Rodadas do chat principal Antigravity recortadas pela janela do item.
+    assert.equal(item?.principal?.rounds?.total, 2)
+    assert.deepEqual(
+      item?.principal?.rounds?.rounds.map((round) => round.context),
+      [40_400, 50_500]
+    )
+    assert.equal(item?.principal?.rounds?.medianContext, 45_450)
+    assert.equal(item?.principal?.rounds?.peakContext, 50_500)
+    assert.equal(item?.principal?.rounds?.peakRound, 2)
+    assert.equal(item?.principal?.rounds?.lastContext, 50_500)
     assert.equal(item?.tokens?.input, 300 + 300 + 900)
     assert.equal(item?.tokens?.output, 30 + 30 + 90)
     assert.equal(item?.tokens?.cacheRead, 30_000 + 30_000 + 90_000)

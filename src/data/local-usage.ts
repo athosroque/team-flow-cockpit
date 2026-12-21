@@ -1695,6 +1695,12 @@ export async function readLocalUsage(
               hasAnyTokens = true
               if (timeStatus === 'running') tokensPartial = true
             }
+            // Rodadas reais do chat principal na mesma janela do item (OpenCode e Antigravity),
+            // sem herdar séries de outros chats; 0 rodadas/sem telemetria degrada sem série.
+            const principalRounds = buildRoundSeries(
+              parseRoundsInRange(principalNatives, item.createdAtMs, windowEnd + 1)
+            )
+            if (principalRounds) principal.rounds = principalRounds
           }
         }
       }

@@ -147,16 +147,18 @@ test('topBar calcula contadores e Bloqueados a partir de botsInScope(applyBotOrd
   assert.ok(topBarBlock.includes('const blockedCount = scopedBots.filter('))
 })
 
-test('sub-card do worker exibe badge clicável do item no topo e não repete a linha Tarefa', () => {
+test('sub-card do worker torna o título clicável para abrir o item vinculado (sem pílula #N separada) e não repete a linha Tarefa', () => {
   const threadStart = frame.indexOf('function workerThread')
   const threadEnd = frame.indexOf('function botCountSummary')
   const threadBlock = frame.slice(threadStart, threadEnd)
   assert.ok(threadBlock.includes('resolveLinkedItemForWorker(worker, snapshot)'))
   assert.ok(threadBlock.includes('const reviewStatus = linkedItem ? reviewStatusForItem(linkedItem) : null'))
-  assert.ok(threadBlock.includes('const headBadgesHtml = linkedItem'))
+  assert.ok(threadBlock.includes('const titleHtml = linkedItem'))
   assert.ok(threadBlock.includes('data-open-item="${esc(linkedItemKey)}"'))
-  assert.ok(threadBlock.includes('class="thread-item-badge"'))
-  assert.ok(threadBlock.includes('#${linkedItem.number}'))
+  assert.ok(threadBlock.includes('class="thread-title thread-title-link"'))
+  assert.equal(threadBlock.includes('thread-item-badge'), false)
+  assert.equal(threadBlock.includes('ITEM_BADGE_SVG'), false)
+  assert.equal(threadBlock.includes('<span>#${linkedItem.number}</span>'), false)
   assert.ok(threadBlock.includes('thread-head-badges'))
   assert.equal(threadBlock.includes('<span class="k">Tarefa</span>'), false)
   assert.ok(threadBlock.includes('workerModelHtml(worker)'))
@@ -165,14 +167,15 @@ test('sub-card do worker exibe badge clicável do item no topo e não repete a l
   const clickBlock = frame.slice(clickStart)
   assert.ok(clickBlock.includes('[data-open-item]'))
   assert.ok(clickBlock.includes('target.dataset.openItem'))
+  assert.ok(clickBlock.includes('event.stopPropagation?.()'))
 })
 
-test('botão Item no sub-card do worker expõe title completo com número e título para hover quando truncado', () => {
+test('título do sub-card do worker expõe title completo com número e título do item para hover quando truncado', () => {
   const threadStart = frame.indexOf('function workerThread')
   const threadEnd = frame.indexOf('function botCountSummary')
   const threadBlock = frame.slice(threadStart, threadEnd)
   assert.ok(threadBlock.includes('data-open-item="${esc(linkedItemKey)}"'))
-  assert.ok(threadBlock.includes('class="thread-item-badge"'))
+  assert.ok(threadBlock.includes('class="thread-title thread-title-link"'))
   assert.ok(threadBlock.includes('Item #${linkedItem.number} · ${taskStatusLabel(linkedItem.status)}'))
   assert.ok(threadBlock.includes('linkedItem.title'))
   assert.ok(threadBlock.includes('class="thread-title" title="${esc(`${worker.parentBotName} · ${titleFull}`)}"'))
@@ -204,7 +207,8 @@ test('Workspace remove refs/heads/ visualmente preservando data-workspace-branch
   const threadStart = frame.indexOf('function workerThread')
   const threadEnd = frame.indexOf('function botCountSummary')
   const threadBlock = frame.slice(threadStart, threadEnd)
-  assert.ok(threadBlock.includes('data-workspace-branch="${esc(worker.worktreeBranch ?? \'\')}"'))
+  assert.ok(frame.includes('branch: worker.worktreeBranch ?? \'\''))
+  assert.ok(frame.includes('data-workspace-branch="${esc(target.branch)}"'))
   assert.ok(threadBlock.includes('>Abrir ↗</button>'))
   assert.equal(threadBlock.includes('<span class="k">Workspace:</span>'), false)
   assert.equal(threadBlock.includes('Workspace:'), false)
@@ -378,7 +382,8 @@ test('hostDisplayOfBot preserva SSH no bot quando bot.hostKind é ssh mesmo com 
 })
 
 test('identityKey propaga para botões data-open-workspace e para action:open-workspace', () => {
-  assert.ok(frame.includes('data-workspace-identity="${esc(worker.worktreeIdentityKey)}"'))
+  assert.ok(frame.includes('data-workspace-identity="${esc(target.identityKey)}"'))
+  assert.ok(frame.includes('worker.worktreeIdentityKey ? { identityKey: worker.worktreeIdentityKey }'))
   assert.ok(frame.includes('data-workspace-identity="${esc(node.worktreeIdentityKey)}"'))
   assert.ok(frame.includes('data-workspace-identity="${esc(workspaceTarget.identityKey)}"'))
   assert.ok(frame.includes('identityKey: target.dataset.workspaceIdentity || null'))
@@ -508,8 +513,9 @@ test('Proposta 3: rodapé compacto em 1 linha com Worker #N copiável, worktree 
   assert.ok(threadBlock.includes('🌿 <span class="thread-ws-name">'))
   assert.equal(threadBlock.includes('Workspace:'), false)
   assert.ok(threadBlock.includes('>Abrir ↗</button>'))
+  assert.ok(threadBlock.includes('${workspaceAttrs}'))
   for (const attr of ['data-open-workspace', 'data-workspace-identity', 'data-workspace-branch', 'data-workspace-host']) {
-    assert.ok(threadBlock.includes(attr))
+    assert.ok(frame.includes(attr))
   }
   assert.ok(threadBlock.includes('data-dom-key="thread-tool:${esc(worker.dispatchId)}"'))
   assert.ok(threadBlock.includes('<span class="k">Ferramenta</span>${toolPillHtml(worker.toolName, worker.toolInput, worker.fullToolText)}</div>'))
@@ -778,11 +784,11 @@ test('Drawer Opção A: lista compacta Execuções (N), destaque de falha e micr
   assert.ok(css.includes('.ghost-btn'))
 })
 
-test('Sub-card: badge do item no topo + status de revisão, sem linha Tarefa duplicada', () => {
+test('Sub-card: título do item clicável + status de revisão, sem linha Tarefa duplicada', () => {
   const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
   assert.ok(threadBlock.includes('thread-head-badges'))
-  assert.ok(threadBlock.includes('class="thread-item-badge" data-open-item="${esc(linkedItemKey)}"'))
-  assert.ok(threadBlock.includes('#${linkedItem.number}'))
+  assert.ok(threadBlock.includes('class="thread-title thread-title-link" data-open-item="${esc(linkedItemKey)}"'))
+  assert.equal(threadBlock.includes('thread-item-badge'), false)
   assert.ok(threadBlock.includes('reviewStatusForItem(linkedItem)'))
   assert.ok(threadBlock.includes('thread-review-status'))
   assert.equal(threadBlock.includes('Tarefa</span>'), false)
@@ -794,30 +800,34 @@ test('Sub-card: badge do item no topo + status de revisão, sem linha Tarefa dup
   assert.equal(titlesEquivalentForUi('Ajustar o Drawer', 'Ajustar o Dashboard'), false)
 })
 
-test('Sub-card: badge do Item é clicável/acessível com data-open-item e SVG limpo', () => {
+test('Sub-card: título do Item é clicável/acessível com data-open-item e sem pílula #N separada', () => {
   const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
   assert.ok(
     threadBlock.includes(
-      '<button type="button" class="thread-item-badge" data-open-item="${esc(linkedItemKey)}"'
+      '<button type="button" class="thread-title thread-title-link" data-open-item="${esc(linkedItemKey)}"'
     )
   )
-  assert.ok(threadBlock.includes('ITEM_BADGE_SVG'))
+  assert.equal(threadBlock.includes('ITEM_BADGE_SVG'), false)
+  assert.equal(threadBlock.includes('class="thread-item-badge"'), false)
   assert.ok(threadBlock.includes('const itemBadgeTitle = linkedItem'))
-  assert.ok(threadBlock.includes('title="${esc(itemBadgeTitle)}"'))
-  // o badge e qualquer filho dele resolvem [data-open-item] no clique e no teclado
+  assert.ok(threadBlock.includes('title="${esc(`${itemBadgeTitle} · Abrir drawer do item`)}"'))
+  assert.ok(threadBlock.includes('const titleHtml = linkedItem'))
+  // sem item vinculado o título continua texto normal (não clicável)
+  assert.ok(threadBlock.includes('<span class="thread-title" title="${esc(`${worker.parentBotName} · ${titleFull}`)}">${title}</span>'))
+  // o título e qualquer filho dele resolvem [data-open-item] no clique e no teclado
   const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"))
   assert.ok(clickBlock.includes('[data-open-item]'))
   assert.ok(clickBlock.includes('target.dataset.openItem'))
+  assert.ok(clickBlock.includes('event.stopPropagation?.()'))
   assert.ok(clickBlock.includes('renderDrawer()'))
   const keydownBlock = frame.slice(frame.indexOf("root.addEventListener('keydown'"), frame.indexOf('const SYS_POPOVER_CLOSED'))
   assert.ok(keydownBlock.includes("closestElementFromTarget(event.target, '[data-open-item]')"))
   assert.ok(keydownBlock.includes("const isSpace = key === ' ' || key === 'Spacebar' || key === 'Space'"))
   assert.ok(keydownBlock.includes('renderDrawer()'))
-  // CSS: badge clicável, hover/focus visíveis
-  assert.match(css, /\.thread-item-badge\s*\{[^}]*cursor:\s*pointer;/s)
-  assert.match(css, /\.thread-item-badge:hover\s*\{/)
-  assert.match(css, /\.thread-item-badge:focus-visible\s*\{/)
-  assert.match(css, /\.thread-item-badge-icon\s*\{/)
+  // CSS: título clicável, hover/focus visíveis
+  assert.match(css, /\.thread-title-link\s*\{[^}]*cursor:\s*pointer;/s)
+  assert.match(css, /\.thread-title-link:hover\s*\{/)
+  assert.match(css, /\.thread-title-link:focus-visible\s*\{/)
 })
 
 test('Rodapé Workspace omite branch redundante mantendo-a no tooltip e preserva data-* do Abrir', () => {
@@ -826,10 +836,11 @@ test('Rodapé Workspace omite branch redundante mantendo-a no tooltip e preserva
   assert.ok(threadBlock.includes('branch && !branchRedundant'))
   assert.ok(threadBlock.includes('Worktree: ${wsLabelDisplay}'))
   assert.ok(threadBlock.includes('Branch: ${rawBranch}'))
-  assert.ok(threadBlock.includes('data-open-workspace="${esc(worker.workspaceId)}"'))
-  assert.ok(threadBlock.includes('data-workspace-branch="${esc(worker.worktreeBranch ?? \'\')}"'))
+  assert.ok(threadBlock.includes('${workspaceAttrs}'))
+  assert.ok(frame.includes('data-open-workspace="${esc(target.workspaceId)}"'))
+  assert.ok(frame.includes('data-workspace-branch="${esc(target.branch)}"'))
   for (const attr of ['data-workspace-identity', 'data-workspace-host']) {
-    assert.ok(threadBlock.includes(attr))
+    assert.ok(frame.includes(attr))
   }
   assert.equal(isRedundantWorkspaceBranch('feat-cockpit-pedido-agent-mail', 'example-org/feat-cockpit-pedido-agent-mail'), true)
   assert.equal(isRedundantWorkspaceBranch('refs/heads/feat-x', 'owner/feat-x'), true)

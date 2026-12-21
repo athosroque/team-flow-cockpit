@@ -87,6 +87,44 @@ function itemUsageKey(ownerBotId: string, number: number): string {
   return `${ownerBotId.trim().toLowerCase()}#${number}`
 }
 
+function sessionModelSource(
+  provider: string | undefined,
+  model: string | undefined
+): string | undefined {
+  const cleanModel = (model ?? '').trim()
+  if (!cleanModel) return undefined
+  const rawProvider = (provider ?? '').trim().toLowerCase()
+  const motor = rawProvider.startsWith('antigravity')
+    ? 'antigravity'
+    : rawProvider.startsWith('opencode')
+      ? 'opencode'
+      : rawProvider
+  if (!motor) return cleanModel
+  if (cleanModel.toLowerCase().startsWith(`${motor}/`)) return cleanModel
+  return `${motor}/${cleanModel}`
+}
+
+function resolvePrincipalContextLimit(
+  localUsage: LocalUsageSnapshot | undefined,
+  chatId: string | undefined,
+  modelContextLimits: Record<string, number> | undefined
+): number | undefined {
+  if (!localUsage || !modelContextLimits) return undefined
+  const key = (chatId ?? '').trim().toLowerCase()
+  if (!key) return undefined
+  const info = localUsage.sessionModels?.[key]
+  if (!info?.model) return undefined
+  const source = sessionModelSource(info.provider, info.model)
+  if (!source) return undefined
+  const candidates = new Set<string>([source, info.model.trim()])
+  if (!(info.provider ?? '').trim()) candidates.add(`opencode/${info.model.trim()}`)
+  for (const candidate of candidates) {
+    const limit = modelContextLimits[candidate]
+    if (typeof limit === 'number' && Number.isFinite(limit) && limit > 0) return limit
+  }
+  return undefined
+}
+
 /** Localiza o registro local do item por `(dono, número)` com fallback pelos dispatches ligados. */
 export function findItemUsageRecord(
   localUsage: LocalUsageSnapshot | undefined,
@@ -118,7 +156,8 @@ export function findItemUsageRecord(
 export function buildItemUsage(
   record: LocalItemUsageRecord,
   localUsage: LocalUsageSnapshot | undefined,
-  linkedDispatches: readonly string[] = []
+  linkedDispatches: readonly string[] = [],
+  modelContextLimits?: Record<string, number>
 ): ItemUsage {
   const usage: ItemUsage = {}
   if (typeof record.createdAtMs === 'number') usage.createdAtMs = record.createdAtMs
@@ -129,9 +168,18 @@ export function buildItemUsage(
   if (record.tokensPartial) usage.tokensPartial = true
   if (record.principal) {
     const principalTokens = cloneTokens(record.principal.tokens)
+    const principalRounds = cloneRoundSeries(record.principal.rounds)
+    const principalLimit =
+      typeof record.principal.modelContextLimit === 'number' &&
+      Number.isFinite(record.principal.modelContextLimit) &&
+      record.principal.modelContextLimit > 0
+        ? record.principal.modelContextLimit
+        : resolvePrincipalContextLimit(localUsage, record.principal.chatId, modelContextLimits)
     usage.principal = {
       ...(record.principal.chatId ? { chatId: record.principal.chatId } : {}),
-      ...(principalTokens ? { tokens: principalTokens } : {})
+      ...(principalTokens ? { tokens: principalTokens } : {}),
+      ...(principalRounds ? { rounds: principalRounds } : {}),
+      ...(principalLimit !== undefined ? { modelContextLimit: principalLimit } : {})
     }
   }
   const dispatches: Record<string, DispatchUsage> = {}
@@ -228,7 +276,8 @@ function buildDelegatedDoneTimelineNode(
 /** Enriquecimento dos itens finalizados (DoneHistory) com tempo/tokens locais; remoto fica intocado. */
 export function applyLocalUsageToDoneHistory(
   items: readonly DoneHistoryItem[],
-  localUsage: LocalUsageSnapshot | undefined
+  localUsage: LocalUsageSnapshot | undefined,
+  modelContextLimits?: Record<string, number>
 ): DoneHistoryItem[] {
   if (!localUsage) return [...items]
   return items.map((item) => {
@@ -236,7 +285,7 @@ export function applyLocalUsageToDoneHistory(
     const existingDispatches = item.linkedDispatches ?? []
     const record = findItemUsageRecord(localUsage, item.ownerBotId, item.number, existingDispatches)
     if (!record) return item
-    const usage = buildItemUsage(record, localUsage, existingDispatches)
+    const usage = buildItemUsage(record, localUsage, existingDispatches, modelContextLimits)
     const linkedDispatches = mergeLinkedDispatchIds(
       existingDispatches,
       record.dispatchIds ?? [],

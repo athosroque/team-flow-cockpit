@@ -2026,16 +2026,55 @@ function agentMailPedidoHtml(mail: ParsedAgentMail, fullPrompt: string, domKey?:
   return `<div class="thread-line pedido-mail-line"${keyAttr}><span class="k" title="${esc(blockTitle)}">${esc(blockLabel)}</span><div class="pedido-mail"><div class="pedido-mail-sender"><span class="pedido-mail-avatar-slot">${agentMailAvatarHtml(mail)}</span><span class="pedido-mail-name" title="${esc(senderName)}">${esc(senderName)}</span>${typeChip}</div><span class="pedido-mail-subject" title="${esc(fullPrompt)}">${esc(subject)}</span></div></div>`
 }
 
-const ITEM_BADGE_SVG =
-  '<svg class="thread-item-badge-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/></svg>'
+interface WorkerWorkspaceTarget {
+  workspaceId: string
+  branch: string
+  identityKey?: string
+  hostId?: string
+}
+
+/** Workspace abrível do subcard: exige execução ativa e worktree válida (nunca encerrado/removido). */
+function workerWorkspaceTarget(worker: WorkerExecution): WorkerWorkspaceTarget | undefined {
+  const workspaceId = (worker.workspaceId ?? '').trim()
+  if (!workspaceId) return undefined
+  if (worker.state === 'succeeded' || worker.state === 'failed') return undefined
+  if (worker.worktreeExists === false) return undefined
+  return {
+    workspaceId,
+    branch: worker.worktreeBranch ?? '',
+    ...(worker.worktreeIdentityKey ? { identityKey: worker.worktreeIdentityKey } : {}),
+    ...(worker.hostId ? { hostId: worker.hostId } : {})
+  }
+}
+
+function workerWorkspaceDataAttrs(worker: WorkerExecution, target: WorkerWorkspaceTarget): string {
+  return [
+    `data-open-workspace="${esc(target.workspaceId)}"`,
+    `data-workspace-branch="${esc(target.branch)}"`,
+    ...(target.identityKey ? [`data-workspace-identity="${esc(target.identityKey)}"`] : []),
+    ...(target.hostId ? [`data-workspace-host="${esc(target.hostId)}"`] : []),
+    `data-open-dispatch="${esc(worker.dispatchId)}"`,
+    'data-open-exec-state="active"'
+  ].join(' ')
+}
 
 function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode): string {
   const activeLocale = activePanelLocale(snapshot)
   const thresholds = resolveThresholds(snapshot?.thresholds)
   const staleThresholdMs = thresholds.staleOutputSeconds * 1000
-  const icon = worker.agentIconSrc
-    ? `<img class="worker-icon" src="${esc(assetUrl(worker.agentIconSrc))}" alt="${esc(worker.modelLabel)}" title="${esc(worker.modelLabel)}" loading="lazy" draggable="false" />`
-    : `<span class="worker-icon worker-icon-fallback" title="${esc(worker.modelLabel)}" aria-hidden="true">⚙</span>`
+  const workspaceTarget = workerWorkspaceTarget(worker)
+  const workspaceAttrs = workspaceTarget
+    ? workerWorkspaceDataAttrs(worker, workspaceTarget)
+    : ''
+  const workspaceOpenTitle = 'Abrir workspace do worker'
+  const iconCore = worker.agentIconSrc
+    ? `<img class="worker-icon" src="${esc(assetUrl(worker.agentIconSrc))}" alt="${esc(worker.modelLabel)}" loading="lazy" draggable="false" />`
+    : `<span class="worker-icon worker-icon-fallback" aria-hidden="true">⚙</span>`
+  const icon = workspaceTarget
+    ? `<button type="button" class="worker-icon-btn" ${workspaceAttrs} title="${esc(workspaceOpenTitle)}" aria-label="${esc(workspaceOpenTitle)}">${iconCore}</button>`
+    : worker.agentIconSrc
+      ? `<img class="worker-icon" src="${esc(assetUrl(worker.agentIconSrc))}" alt="${esc(worker.modelLabel)}" title="${esc(worker.modelLabel)}" loading="lazy" draggable="false" />`
+      : `<span class="worker-icon worker-icon-fallback" title="${esc(worker.modelLabel)}" aria-hidden="true">⚙</span>`
   const isSession = worker.kind === 'session'
   const rawBranch = (worker.worktreeBranch ?? '').trim()
   const branch = cleanBranchRef(rawBranch)
@@ -2106,12 +2145,14 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   ]
     .filter(Boolean)
     .join(' · ')
-  const workspaceButton = worker.workspaceId
-    ? `<button class="mini-btn thread-open-ws" data-open-workspace="${esc(worker.workspaceId)}" data-workspace-branch="${esc(worker.worktreeBranch ?? '')}" ${worker.worktreeIdentityKey ? `data-workspace-identity="${esc(worker.worktreeIdentityKey)}"` : ''} ${worker.hostId ? `data-workspace-host="${esc(worker.hostId)}"` : ''} title="Ir para o workspace desta execução (${esc(wsTitle)})">Abrir ↗</button>`
+  const workspaceButton = workspaceTarget
+    ? `<button class="mini-btn thread-open-ws" ${workspaceAttrs} title="Ir para o workspace desta execução (${esc(wsTitle)})">Abrir ↗</button>`
     : ''
   const workerIdentityHtml = isSession
     ? `<span class="thread-worker-name" title="${esc(linkedItem ? 'Chat de handoff vinculado ao item' : 'Chat')}">💬 ${esc(friendlyLabel)}</span>`
-    : `<span class="thread-worker-name">⚙ ${esc(friendlyLabel)}</span><button type="button" class="thread-copy-id" data-copy-dispatch-id="${esc(worker.dispatchId)}" title="${esc(technicalCopyTitle)}" aria-label="${esc(technicalCopyTitle)}">⧉</button>`
+    : workspaceTarget
+      ? `<button type="button" class="thread-worker-name" ${workspaceAttrs} title="${esc(workspaceOpenTitle)}">⚙ ${esc(friendlyLabel)}</button><button type="button" class="thread-copy-id" data-copy-dispatch-id="${esc(worker.dispatchId)}" title="${esc(technicalCopyTitle)}" aria-label="${esc(technicalCopyTitle)}">⧉</button>`
+      : `<span class="thread-worker-name">⚙ ${esc(friendlyLabel)}</span><button type="button" class="thread-copy-id" data-copy-dispatch-id="${esc(worker.dispatchId)}" title="${esc(technicalCopyTitle)}" aria-label="${esc(technicalCopyTitle)}">⧉</button>`
   const worktreeInline = wsLabelDisplay || branch
     ? `<span class="thread-foot-sep" aria-hidden="true">·</span><span class="thread-ws" title="${esc(wsTitle || worker.workspaceId || wsLabelDisplay)}">🌿 <span class="thread-ws-name">${esc(wsLabelDisplay || branch || '—')}</span>${branch && !branchRedundant ? ` <code title="${esc(rawBranch)}">${esc(branch)}</code>` : ''}</span>`
     : ''
@@ -2124,15 +2165,15 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   const itemBadgeTitle = linkedItem
     ? `Item #${linkedItem.number} · ${taskStatusLabel(linkedItem.status)}${linkedItem.title ? ` · ${linkedItem.title}` : ''}`
     : ''
-  const itemBadgeHtml = linkedItem
-    ? `<button type="button" class="thread-item-badge" data-open-item="${esc(linkedItemKey)}" title="${esc(itemBadgeTitle)}">${ITEM_BADGE_SVG}<span>#${linkedItem.number}</span></button>`
-    : ''
+  const titleHtml = linkedItem
+    ? `<button type="button" class="thread-title thread-title-link" data-open-item="${esc(linkedItemKey)}" title="${esc(`${itemBadgeTitle} · Abrir drawer do item`)}">${title}</button>`
+    : `<span class="thread-title" title="${esc(`${worker.parentBotName} · ${titleFull}`)}">${title}</span>`
   const reviewStatusHtml =
     reviewStatus && !activelyExecuting
       ? `<span class="pill thread-review-status ${reviewStatus.tone}" title="${esc(reviewStatus.title)}">${esc(reviewStatus.label)}</span>`
       : ''
-  const headBadgesHtml = linkedItem
-    ? `<div class="thread-head-badges" data-dom-key="thread-badges:${esc(worker.dispatchId)}">${itemBadgeHtml}${reviewStatusHtml}</div>`
+  const headBadgesHtml = reviewStatusHtml
+    ? `<div class="thread-head-badges" data-dom-key="thread-badges:${esc(worker.dispatchId)}">${reviewStatusHtml}</div>`
     : ''
   const promptFull = (worker.fullPrompt ?? worker.prompt ?? '').trim()
   const showPedido = Boolean(isSession && worker.state === 'working' && promptFull)
@@ -2180,7 +2221,7 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
         ${icon}
         <div class="thread-head-main">
           ${headBadgesHtml}
-          <span class="thread-title" title="${esc(`${worker.parentBotName} · ${titleFull}`)}">${title}</span>
+          ${titleHtml}
           ${
             isSession
               ? `<div class="thread-subline thread-subline-session">${workerModelHtml(worker)}</div>`
@@ -3115,10 +3156,30 @@ function drawerPrincipalRowHtml(item: TaskFlowItem, ownerBot: BotNode | undefine
   const principal = usage?.principal
   if (!usage || !principal) return ''
   const tokens = principal.tokens
+  const series =
+    principal.rounds && principal.rounds.total > 0 && principal.rounds.rounds.length > 0
+      ? principal.rounds
+      : undefined
+  const principalCap = effectiveContextCap(
+    principal.modelContextLimit ??
+      (typeof ownerBot?.modelContextLimit === 'number' &&
+      Number.isFinite(ownerBot.modelContextLimit) &&
+      ownerBot.modelContextLimit > 0
+        ? ownerBot.modelContextLimit
+        : undefined)
+  )
+  const countLabel = series ? ` · ${formatRoundCount(series.total)}` : ''
   const tokensHtml =
     tokens && hasTokenUsage(tokens)
-      ? `<span class="exec-tokens${usage.tokensPartial ? ' tokens-warn' : ''}" title="${esc(`Tokens do bot principal na janela do item: ${formatTokenUsageBreakdown(tokens)}`)}">${esc(formatTokenUsageInline(tokens))}</span>`
+      ? `<span class="exec-tokens${usage.tokensPartial ? ' tokens-warn' : ''}" title="${esc(`Tokens do bot principal na janela do item: ${formatTokenUsageBreakdown(tokens)}`)}">${esc(`${formatTokenUsageWithCache(tokens)}${countLabel}`)}</span>`
       : '<span class="muted exec-time" title="Sem sessão nativa/tokens do bot principal nesta janela">—</span>'
+  let roundsHtml = ''
+  if (series) {
+    const medianTier = contextTier(series.medianContext, principalCap)
+    const peakTier = contextTier(series.peakContext, principalCap)
+    const summary = formatSeriesSummary(series, principalCap)
+    roundsHtml = `<span class="exec-rounds" title="${esc(`Contexto por rodada do bot principal: ${summary}`)}">${roundBarsHtml(series, principalCap, DEFAULT_ROUND_BARS, 'worker')}<span class="rr-stats">mediana <b class="ctx-text-${medianTier}">${esc(formatRoundToken(series.medianContext))}</b> · pico <b class="ctx-text-${peakTier}">${esc(formatRoundToken(series.peakContext))} · ${esc(formatContextPercent(series.peakContext, principalCap))}</b> <span class="rr-badge ctx-tone-${peakTier}">${esc(contextTierLabel(peakTier))}</span></span></span>`
+  }
   const start =
     typeof usage.createdAtMs === 'number' ? formatBrasiliaShortDateTime(usage.createdAtMs) : ''
   const end =
@@ -3139,7 +3200,7 @@ function drawerPrincipalRowHtml(item: TaskFlowItem, ownerBot: BotNode | undefine
     <span class="exec-icon-slot" title="Bot principal que tocou o item"><span class="exec-bot-dot" aria-hidden="true"></span></span>
     <span class="exec-principal-name" title="Bot principal · ${esc(ownerName)}">Bot principal · ${esc(ownerName)}</span>
     <span class="exec-sub" title="${esc(chatId ? `Chat ${chatId}` : 'Chat sem sessão nativa')}">${chatId ? `chat ${esc(shortChat)}` : 'chat sem sessão'}</span>
-    <span class="exec-usage">${principalChatButton}${tokensHtml}${windowLabel ? `<span class="exec-window" title="${esc(`Janela do item em BRT: ${start} → ${end}`)}">${esc(windowLabel)}</span>` : ''}</span>
+    <span class="exec-usage">${principalChatButton}${tokensHtml}${roundsHtml}${windowLabel ? `<span class="exec-window" title="${esc(`Janela do item em BRT: ${start} → ${end}`)}">${esc(windowLabel)}</span>` : ''}</span>
   </div>`
 }
 
@@ -4514,6 +4575,7 @@ root.addEventListener('click', (event) => {
     return
   }
   if (target.dataset.openWorkspace !== undefined && target.dataset.openWorkspace !== null && target.hasAttribute('data-open-workspace')) {
+    event.stopPropagation?.()
     void runOpenWorkspace(target)
     return
   }
@@ -4589,6 +4651,7 @@ root.addEventListener('click', (event) => {
       renderDrawer()
     }
   } else if (target.dataset.openItem) {
+    event.stopPropagation?.()
     selectedItem = target.dataset.openItem
     selectedDoneItem = null
     openWorkerReport = null
