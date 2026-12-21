@@ -17,6 +17,7 @@ import {
   hostDisplayOfBot,
   isRedundantWorkspaceBranch,
   memorySeverityClass,
+  shortProviderModelLabel,
   titlesEquivalentForUi
 } from './data/view-helpers'
 import {
@@ -3082,20 +3083,20 @@ test('Card v2: pill de esforço neutra/vermelha no card e mini pill na linha, oc
   assert.equal(css.includes('.mini-ok'), false)
   assert.match(
     css,
-    /\.pill\.eff-neutral\s*\{[^}]*border:\s*1px solid #55606b;[^}]*color:\s*#c9d1d9;[^}]*background:\s*#151a1f;[^}]*letter-spacing:\s*\.4px;/s
+    /\.pill\.eff-neutral\s*\{[^}]*border:\s*1px solid #55606b;[^}]*color:\s*#c9d1d9;[^}]*background:\s*#151a1f;[^}]*font-size:\s*9\.5px;[^}]*padding:\s*1\.5px 6px;[^}]*line-height:\s*1\.35;[^}]*letter-spacing:\s*\.4px;[^}]*text-transform:\s*uppercase;/s
   )
   assert.match(
     css,
-    /\.pill\.eff-warn\s*\{[^}]*border:\s*1px solid #e03131;[^}]*color:\s*#ff7b7b;[^}]*background:\s*#2a1213;[^}]*letter-spacing:\s*\.4px;/s
+    /\.pill\.eff-warn\s*\{[^}]*border:\s*1px solid #e03131;[^}]*color:\s*#ff7b7b;[^}]*background:\s*#2a1213;[^}]*font-size:\s*9\.5px;[^}]*padding:\s*1\.5px 6px;[^}]*line-height:\s*1\.35;[^}]*letter-spacing:\s*\.4px;[^}]*text-transform:\s*uppercase;/s
   )
-  assert.match(css, /\.pill\.eff-warn svg\s*\{[^}]*width:\s*12px;[^}]*height:\s*12px;/s)
+  assert.match(css, /\.pill\.eff-warn svg\s*\{[^}]*width:\s*10px;[^}]*height:\s*10px;/s)
   assert.match(
     css,
-    /\.mini-neutral\s*\{[^}]*border:\s*1px solid #6b7480;[^}]*color:\s*#c9d1d9;[^}]*background:\s*#151a1f;[^}]*border-radius:\s*999px;[^}]*padding:\s*2px 8px;[^}]*font-size:\s*11px;[^}]*font-weight:\s*700;[^}]*letter-spacing:\s*\.4px;[^}]*text-transform:\s*uppercase;/s
+    /\.mini-neutral\s*\{[^}]*border:\s*1px solid #6b7480;[^}]*color:\s*#c9d1d9;[^}]*background:\s*#151a1f;[^}]*border-radius:\s*999px;[^}]*font-size:\s*9\.5px;[^}]*padding:\s*1\.5px 6px;[^}]*line-height:\s*1\.35;[^}]*letter-spacing:\s*\.4px;[^}]*text-transform:\s*uppercase;/s
   )
   assert.match(
     css,
-    /\.mini-warn\s*\{[^}]*border:\s*1px solid #e03131;[^}]*color:\s*#ff7b7b;[^}]*background:\s*#2a1213;[^}]*border-radius:\s*999px;[^}]*padding:\s*2px 8px;[^}]*font-size:\s*11px;[^}]*font-weight:\s*700;[^}]*letter-spacing:\s*\.4px;[^}]*gap:\s*5px;[^}]*flex:\s*0 0 auto;/s
+    /\.mini-warn\s*\{[^}]*border:\s*1px solid #e03131;[^}]*color:\s*#ff7b7b;[^}]*background:\s*#2a1213;[^}]*border-radius:\s*999px;[^}]*font-size:\s*9\.5px;[^}]*padding:\s*1\.5px 6px;[^}]*line-height:\s*1\.35;[^}]*letter-spacing:\s*\.4px;[^}]*text-transform:\s*uppercase;[^}]*gap:\s*4px;[^}]*flex:\s*0 0 auto;/s
   )
   assert.match(css, /\.mini-warn svg\s*\{[^}]*width:\s*10px;[^}]*height:\s*10px;/s)
 })
@@ -3396,4 +3397,70 @@ test('Pilulas de tokens neutras e consistentes no drawer, no subcard e no CSS', 
   assert.ok(css.includes('.usage-partial'))
   assert.ok(css.includes('.pill.miss-alert'))
   assert.ok(css.includes('.bot-tokens'))
+})
+
+test('Opção B: pílula do bot exibe só o modelo e mantém provedor · modelo no title', () => {
+  assert.equal(shortProviderModelLabel('OpenCode Go · deepseek-v4.1-flash'), 'deepseek-v4.1-flash')
+  assert.equal(shortProviderModelLabel('Antigravity · gemini-4-neon'), 'gemini-4-neon')
+  assert.equal(shortProviderModelLabel('OpenCode Go — deepseek-v4.1-flash'), 'deepseek-v4.1-flash')
+  assert.equal(shortProviderModelLabel('OpenCode Go'), 'OpenCode Go')
+  assert.equal(shortProviderModelLabel(''), '')
+  assert.equal(shortProviderModelLabel(null), '')
+  const providerBlock = frame.slice(
+    frame.indexOf('function botProviderBadgeHtml'),
+    frame.indexOf('function isAntigravityProviderLabel')
+  )
+  assert.ok(providerBlock.includes('const shortLabel = shortProviderModelLabel(label) || label'))
+  assert.ok(providerBlock.includes('Provedor e modelo selecionados agora no chat ${botScopeLabel(bot)}: ${label}'))
+  assert.ok(providerBlock.includes('<span class="bot-provider-label">${esc(shortLabel)}</span>'))
+  assert.equal(providerBlock.includes('<span class="bot-provider-label">${esc(label)}</span>'), false)
+  assert.match(
+    css,
+    /\.bot-provider-badge\s*\{[^}]*padding:\s*2px 7px;[^}]*border-radius:\s*6px;[^}]*font-size:\s*10\.5px;[^}]*line-height:\s*1\.35;/s
+  )
+  assert.match(css, /\.bot-provider-icon\s*\{[^}]*width:\s*13px;[^}]*height:\s*13px;/s)
+  assert.match(css, /\.bot-provider-icon\s+\.engine-icon\s*\{[^}]*width:\s*12px;[^}]*height:\s*12px;/s)
+})
+
+test('Opção B: esforço segue em pílula separada e compacta no bot e no worker; rótulo do worker em 10.5px', () => {
+  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
+  assert.ok(cardBlock.includes('${providerBadge}${effortPill}'))
+  const modelHtmlBlock = frame.slice(
+    frame.indexOf('function workerModelHtml'),
+    frame.indexOf('function isThreadExpanded')
+  )
+  assert.ok(modelHtmlBlock.includes('</span>${effortMiniPillHtml(worker.effort, worker.effortSource)}</span>'))
+  assert.match(css, /\.thread-model\s*\{[^}]*font-size:\s*10\.5px;[^}]*line-height:\s*1\.35;/s)
+  assert.match(
+    css,
+    /\.pill\.eff-neutral\s*\{[^}]*font-size:\s*9\.5px;[^}]*padding:\s*1\.5px 6px;[^}]*line-height:\s*1\.35;/s
+  )
+  assert.match(
+    css,
+    /\.mini-neutral\s*\{[^}]*font-size:\s*9\.5px;[^}]*padding:\s*1\.5px 6px;[^}]*line-height:\s*1\.35;/s
+  )
+  assert.match(
+    css,
+    /\.mini-warn\s*\{[^}]*font-size:\s*9\.5px;[^}]*padding:\s*1\.5px 6px;[^}]*line-height:\s*1\.35;/s
+  )
+})
+
+test('Opção B sem regressão: cards sem esforço ou sem modelo continuam sem pílulas vazias', () => {
+  const effortBlock = frame.slice(frame.indexOf('function botEffortPill'), frame.indexOf('function roundBarsHtml'))
+  assert.ok(effortBlock.includes("if (!effort) return ''"))
+  const miniBlock = frame.slice(
+    frame.indexOf('function effortMiniPillHtml'),
+    frame.indexOf('function shortBrtTime')
+  )
+  assert.ok(miniBlock.includes("if (!info) return ''"))
+  const providerBlock = frame.slice(
+    frame.indexOf('function botProviderDisplay'),
+    frame.indexOf('function botProviderBadgeHtml')
+  )
+  assert.ok(providerBlock.includes('const label = modelLabel || engineLabel(rawAgent || bot.agent)'))
+  const badgeBlock = frame.slice(
+    frame.indexOf('function botProviderBadgeHtml'),
+    frame.indexOf('function isAntigravityProviderLabel')
+  )
+  assert.ok(badgeBlock.includes('const shortLabel = shortProviderModelLabel(label) || label'))
 })

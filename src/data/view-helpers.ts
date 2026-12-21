@@ -983,6 +983,15 @@ export function compactModelLabel(label?: string | null): string {
   return clean.includes('/') ? clean : ''
 }
 
+/** Nome curto do modelo na pílula do card: remove o prefixo `Provedor · ` (provedor fica no ícone e no tooltip). */
+export function shortProviderModelLabel(label?: string | null): string {
+  const clean = (label ?? '').trim()
+  if (!clean) return ''
+  const match = /^(.+?)\s*(?:·|—)\s+(.+)$/.exec(clean)
+  const model = match?.[2]?.trim()
+  return model || clean
+}
+
 const MODEL_SHORT_NAMES: Record<string, string> = {
   'deepseek-v4.1-flash': 'v4.1 Flash',
   'deepseek-v4-pro': 'v4 Pro'

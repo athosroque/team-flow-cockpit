@@ -188,6 +188,7 @@ import {
   resolveThresholds,
   shortModelDisplayName,
   shortModelName,
+  shortProviderModelLabel,
   snapshotStructuralSignature,
   stageLongLabel,
   taskStatusLabel,
@@ -777,6 +778,7 @@ function botProviderDisplay(bot: BotNode): { rawAgent: string; label: string } {
 
 function botProviderBadgeHtml(bot: BotNode): string {
   const { rawAgent, label } = botProviderDisplay(bot)
+  const shortLabel = shortProviderModelLabel(label) || label
   const effort = classifyEffort(bot.effort)
   const model = realBotModelText(bot)
   const title = [
@@ -788,7 +790,7 @@ function botProviderBadgeHtml(bot: BotNode): string {
   const iconHtml = icon
     ? `<span class="bot-provider-icon" aria-hidden="true">${icon}</span>`
     : '<span class="bot-provider-icon bot-provider-fallback" aria-hidden="true">⚙</span>'
-  return `<span class="bot-provider-badge" title="${esc(title)}">${iconHtml}<span class="bot-provider-label">${esc(label)}</span></span>`
+  return `<span class="bot-provider-badge" title="${esc(title)}">${iconHtml}<span class="bot-provider-label">${esc(shortLabel)}</span></span>`
 }
 
 function isAntigravityProviderLabel(value: string): boolean {
