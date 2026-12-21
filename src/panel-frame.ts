@@ -276,8 +276,6 @@ let itemsTab: 'active' | 'backlog' | 'completed' = 'active'
 let pipelineViewMode: PipelineViewMode = loadSavedPipelineViewMode()
 /** Backlog manual + overrides de `planned` trazidos para Ativos (persistidos em localStorage). */
 const backlogState = loadBacklogState()
-/** Colunas vazias do Kanban expandidas manualmente para inspeção (o padrão é colapsar). */
-const expandedEmptyKanbanColumns = new Set<string>()
 let doneHistoryWindow: DoneHistoryWindow = '7d'
 let doneHistoryOutcome: DoneHistoryOutcome = 'all'
 let doneHistoryItems: DoneHistoryItem[] = []
@@ -529,13 +527,16 @@ function backlogActionButtonHtml(
   item: TaskFlowItem,
   key: string,
   inBacklog: boolean,
-  className: string
+  className: string,
+  compact = false
 ): string {
   const action = inBacklog ? 'active' : 'backlog'
-  const label = inBacklog ? 'Trazer p/ Ativos' : 'Mover p/ Backlog'
+  const label = inBacklog ? 'Trazer p/ Ativos' : compact ? 'Backlog' : 'Mover p/ Backlog'
   const title = inBacklog
     ? 'Trazer para Ativos (sai do Backlog; não altera o item no bot)'
-    : 'Mover para o Backlog (some da aba Ativos sem alterar o item no bot)'
+    : compact
+      ? 'Mover para Backlog'
+      : 'Mover para o Backlog (some da aba Ativos sem alterar o item no bot)'
   return `<button type="button" class="${esc(className)}" data-backlog-action="${action}" data-backlog-key="${esc(key)}" title="${esc(title)}">${esc(label)}</button>`
 }
 
@@ -1582,6 +1583,8 @@ function kanbanCard(
       ? activeWorker
       : undefined
   const createdMs = item.createdAtMs ?? item.updatedAtMs
+  const tokens = item.usage?.tokens
+  const tokenUsage = tokens && hasTokenUsage(tokens) ? tokens : undefined
   let timeHtml = ''
   if (liveWorker) {
     const ordinals = currentWorkerOrdinalIndex()
@@ -1594,7 +1597,13 @@ function kanbanCard(
     timeHtml = `<span class="kb-live-pill" title="${esc(`Worker rodando ao vivo · ${label}`)}">● ${esc(label)}${durationHtml}</span>`
   } else {
     const age = formatAgeCompact(createdMs, now)
-    timeHtml = `<span class="kb-card-time" data-relative-at="${createdMs ?? ''}" data-relative-kind="compact" title="${esc(createdMs ? `Criado em ${formatBrasiliaDateTime(createdMs)}` : 'Tempo do item')}">${esc(age || '—')}</span>`
+    const timePart = `<span class="kb-card-time" data-relative-at="${createdMs ?? ''}" data-relative-kind="compact" title="${esc(createdMs ? `Criado em ${formatBrasiliaDateTime(createdMs)}` : 'Tempo do item')}">${esc(age || '—')}</span>`
+    if (tokenUsage) {
+      const upTokens = tokenUsage.input > 0 ? tokenUsage.input : tokenUsage.output
+      timeHtml = `<span class="kb-card-summary" title="${esc(`Tokens do item: ${formatTokenUsageBreakdown(tokenUsage)}`)}"><span class="kb-card-tokens">↑${esc(formatTokenCount(upTokens))}</span><span class="kb-sum-sep"> · </span>${timePart}</span>`
+    } else {
+      timeHtml = `<span class="kb-card-summary">${timePart}</span>`
+    }
   }
   const meta: string[] = []
   if (item.linkedPrNumber != null || item.linkedPrRef || item.linkedPrUrl) {
@@ -1604,24 +1613,9 @@ function kanbanCard(
       `<span class="kb-pill kb-pill-pr ${prStateTone(item.linkedPrState)}" title="${esc(item.linkedPrUrl ?? prFull)}">${esc(prShort)}</span>`
     )
   }
-  if (item.repoName) {
-    meta.push(
-      `<span class="kb-pill kb-pill-repo" title="${esc(`Repositório: ${item.repoName}`)}">${esc(item.repoName)}</span>`
-    )
-  } else if (item.linkedWorkspaceLabel) {
-    meta.push(
-      `<span class="kb-pill kb-pill-repo" title="${esc(`Worktree: ${item.linkedWorkspaceLabel}`)}">${esc(item.linkedWorkspaceLabel)}</span>`
-    )
-  }
   meta.push(
     `<span class="stage-badge sb-${kanbanStatusTone(item.status)}" title="${esc(`Status do item: ${taskStatusLabel(item.status)}`)}">${esc(taskStatusPillLabel(item.status))}</span>`
   )
-  const tokens = item.usage?.tokens
-  if (tokens && hasTokenUsage(tokens)) {
-    meta.push(
-      `<span class="kb-pill kb-pill-tokens" title="${esc(`Tokens do item: ${formatTokenUsageBreakdown(tokens)}`)}">${esc(formatTokenUsageInline(tokens))}</span>`
-    )
-  }
   const hostKind = ownerBot
     ? hostDisplayOfBot(ownerBot).hostKind
     : hostKindOf(undefined, item.linkedWorkspaceHostId)
@@ -1635,9 +1629,16 @@ function kanbanCard(
   const avatar = ownerBot ? avatarHtml(ownerBot.avatar, ownerBot.accentHex, ownerBot.name, 'xs') : ''
   const accentClass =
     item.status === 'needs-you' ? ' kb-card-needs' : liveWorker ? ' kb-card-live' : ''
-  const backlogBtn = backlogActionButtonHtml(item, openKey, false, 'kb-backlog-btn')
+  const backlogBtn = backlogActionButtonHtml(item, openKey, false, 'kb-backlog-btn', true)
+  const worktreeDetails = [
+    item.repoName ? `Repositório: ${item.repoName}` : '',
+    item.linkedWorkspaceLabel ? `Worktree: ${item.linkedWorkspaceLabel}` : '',
+    item.linkedWorkspaceBranch ? `Branch: ${item.linkedWorkspaceBranch}` : ''
+  ].filter(Boolean)
+  const cardTitle = [item.title, ...worktreeDetails, 'Clique para abrir o Drawer'].join(' · ')
+  const ownerTitle = [item.ownerBotName, host.host, host.hostDetail].filter(Boolean).join(' · ')
   return `
-    <div class="kb-card${accentClass}" data-dom-key="kb-card:${esc(openKey)}" data-open-item="${esc(openKey)}" data-kb-item="${esc(openKey)}" role="button" tabindex="0">
+    <div class="kb-card${accentClass}" data-dom-key="kb-card:${esc(openKey)}" data-open-item="${esc(openKey)}" data-kb-item="${esc(openKey)}" role="button" tabindex="0" title="${esc(cardTitle)}">
       <div class="kb-card-top">
         <span class="kb-card-id">#${item.number}</span>
         ${timeHtml}
@@ -1645,10 +1646,9 @@ function kanbanCard(
       <div class="kb-card-title" title="${esc(item.title)}">${esc(item.title)}</div>
       <div class="kb-card-meta">${meta.join('')}</div>
       <div class="kb-card-foot">
-        <span class="kb-owner">${avatar}<span class="kb-owner-name" title="${esc(item.ownerBotName)}">${esc(item.ownerBotName)}</span></span>
-        ${hostPill(host.host, host.hostDetail, host.hostKind)}
+        <span class="kb-owner" title="${esc(ownerTitle)}">${avatar}<span class="kb-owner-name" title="${esc(item.ownerBotName)}">${esc(item.ownerBotName)}</span></span>
+        ${backlogBtn}
       </div>
-      <div class="kb-card-actions">${backlogBtn}</div>
     </div>`
 }
 
@@ -1672,6 +1672,22 @@ function kanbanNeedsStrip(needs: readonly TaskFlowItem[], snap: TelemetrySnapsho
     </div>`
 }
 
+function kanbanFunnel(columns: readonly KanbanStageColumn[]): string {
+  const chips = columns
+    .filter((column) => {
+      const isHumanGate = column.stage === 'human-gate' || column.stages.includes('human-gate')
+      return !isHumanGate || column.items.length > 0
+    })
+    .map((column) => {
+      const count = column.items.length
+      const state = count > 0 ? 'has' : 'empty'
+      const countLabel = `${count} ${count === 1 ? 'item' : 'itens'}`
+      return `<span class="kb-funnel-chip ${state}" data-dom-key="kb-funnel:${esc(column.id)}" data-kb-funnel="${esc(column.id)}" data-kb-funnel-count="${count}" role="listitem" aria-label="${esc(`${column.label} ${count}`)}" title="${esc(`${column.label} · ${countLabel}`)}"><span class="kb-dot kb-dot-${column.tone}" aria-hidden="true"></span><span class="kb-funnel-label">${esc(column.label)}</span><span class="kb-funnel-count">${count}</span></span>`
+    })
+    .join('')
+  return `<div class="kb-funnel-strip" data-dom-key="kb-funnel" data-kb-funnel-strip="1" role="list" aria-label="Funil da esteira">${chips}</div>`
+}
+
 function kanbanColumn(
   column: KanbanStageColumn,
   snap: TelemetrySnapshot,
@@ -1681,34 +1697,20 @@ function kanbanColumn(
   const count = column.items.length
   const countLabel = `${count} ${count === 1 ? 'item' : 'itens'}`
   const titleAttr = `${column.label} · ${countLabel}`
-  if (column.collapsed) {
-    return `<div class="kb-col kb-col-collapsed kb-tone-${column.tone}" data-dom-key="kb-col:${esc(column.id)}" data-kb-col="${esc(column.id)}" data-kb-collapsed="1">
-        <button type="button" class="kb-col-collapsed-btn" data-kb-col-toggle="${esc(column.id)}" title="${esc(`${titleAttr} · coluna vazia recolhida · clique para expandir`)}" aria-expanded="false">
-          <span class="kb-col-count">0</span>
-          <span class="kb-col-vert">${esc(column.label)}</span>
-        </button>
-      </div>`
-  }
   const cards = column.items
     .map((item) => kanbanCard(item, snap, ownerByBotId.get(item.ownerBotId), now))
     .join('')
-  const body = cards || '<div class="kb-col-empty">Sem itens neste estágio.</div>'
   const headContent = `<span class="kb-col-title" title="${esc(titleAttr)}"><span class="kb-dot kb-dot-${column.tone}" aria-hidden="true"></span><span class="kb-col-label">${esc(column.label)}</span></span><span class="kb-col-count">${count}</span>`
-  const head =
-    count === 0
-      ? `<button type="button" class="kb-col-head kb-col-head-btn" data-kb-col-toggle="${esc(column.id)}" title="${esc(`${titleAttr} · clique para recolher`)}" aria-expanded="true">${headContent}</button>`
-      : `<div class="kb-col-head">${headContent}</div>`
-  return `<div class="kb-col kb-tone-${column.tone}${count === 0 ? ' kb-col-empty-expanded' : ''}" data-dom-key="kb-col:${esc(column.id)}" data-kb-col="${esc(column.id)}" data-kb-count="${count}">
-        ${head}
-        <div class="kb-col-body">${body}</div>
+  return `<div class="kb-col kb-tone-${column.tone}" data-dom-key="kb-col:${esc(column.id)}" data-kb-col="${esc(column.id)}" data-kb-count="${count}">
+        <div class="kb-col-head">${headContent}</div>
+        <div class="kb-col-body">${cards}</div>
       </div>`
 }
 
 function kanbanBoard(filtered: readonly TaskFlowItem[], snap: TelemetrySnapshot): string {
   const needs = needsYouItems(filtered)
-  const columns = groupItemsByStage(filtered, snap.stageLabels, {
-    expandedEmptyColumns: expandedEmptyKanbanColumns
-  })
+  const columns = groupItemsByStage(filtered, snap.stageLabels)
+  const activeColumns = columns.filter((column) => column.items.length > 0)
   const ownerByBotId = new Map(snap.bots.map((bot) => [bot.id, bot]))
   const now = relativeNow(snap)
   const emptyHint =
@@ -1717,9 +1719,10 @@ function kanbanBoard(filtered: readonly TaskFlowItem[], snap: TelemetrySnapshot)
       : ''
   return `<div class="kb-wrap" data-dom-key="kb-wrap">
       ${kanbanNeedsStrip(needs, snap)}
+      ${kanbanFunnel(columns)}
       ${emptyHint}
       <div class="kb-board" data-dom-key="kb-board" role="list" aria-label="Kanban da esteira">
-        ${columns.map((column) => kanbanColumn(column, snap, ownerByBotId, now)).join('')}
+        ${activeColumns.map((column) => kanbanColumn(column, snap, ownerByBotId, now)).join('')}
       </div>
     </div>`
 }
@@ -3104,7 +3107,6 @@ function currentViewKey(snap: TelemetrySnapshot): string {
     pipelineViewMode,
     [...backlogState.stalled].sort(),
     [...backlogState.activeOverrides].sort(),
-    [...expandedEmptyKanbanColumns].sort(),
     doneHistoryWindow,
     doneHistoryOutcome,
     doneHistoryItems.map((item) => [
@@ -4880,7 +4882,7 @@ document.addEventListener('click', (event) => {
 root.addEventListener('click', (event) => {
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-kb-col-toggle],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action]'
+    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action]'
   )
   if (!target) return
   if (target.dataset.backlogAction !== undefined) {
@@ -4931,13 +4933,6 @@ root.addEventListener('click', (event) => {
       savePipelineViewMode(next)
       render()
     }
-    return
-  }
-  if (target.dataset.kbColToggle) {
-    const columnId = target.dataset.kbColToggle
-    if (expandedEmptyKanbanColumns.has(columnId)) expandedEmptyKanbanColumns.delete(columnId)
-    else expandedEmptyKanbanColumns.add(columnId)
-    render()
     return
   }
   if (target.dataset.itemsTab) {

@@ -266,7 +266,10 @@ function kanbanSnapshot(revision = 1): TelemetrySnapshot {
       createdAtMs: now - 6 * 86_400_000,
       linkedPrNumber: 69926,
       linkedPrState: 'open',
-      linkedPrUrl: 'https://github.com/athosroque/team-flow-cockpit/pull/69926'
+      linkedPrUrl: 'https://github.com/athosroque/team-flow-cockpit/pull/69926',
+      usage: {
+        tokens: tokens({ input: 1_240_000, output: 120_000 })
+      }
     },
     {
       number: 126,
@@ -416,17 +419,41 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     // Faixa global de pendências sai de cena no Kanban (a faixa fixa Needs you assume).
     assert.equal(html.includes('data-dom-key="human-gate"'), false)
 
-    // 2) Faixa fixa Needs you no topo do board, com badge, resumo e ação clicável.
+    // 2) Faixa fixa Needs you no topo + barra de funil logo abaixo, antes do board.
     const stripIdx = html.indexOf('data-dom-key="kb-needs-strip"')
+    const funnelIdx = html.indexOf('data-dom-key="kb-funnel"')
     const boardIdx = html.indexOf('data-dom-key="kb-board"')
-    assert.ok(stripIdx >= 0 && boardIdx > stripIdx)
-    const strip = html.slice(stripIdx, boardIdx)
+    assert.ok(stripIdx >= 0 && funnelIdx > stripIdx && boardIdx > funnelIdx)
+    const strip = html.slice(stripIdx, funnelIdx)
     assert.ok(strip.includes('Needs you · 1'))
     assert.ok(strip.includes('#118 · Aprovar preço/capa do suporte Headphone'))
     assert.ok(strip.includes('Decidir ↗'))
     assert.ok(strip.includes('data-open-item="runtime:remote-1:bot-lead:118"'))
 
-    // 3) Colunas pelos estágios reais do domínio, na ordem do funil.
+    const funnel = html.slice(funnelIdx, boardIdx)
+    for (const [id, label, count] of [
+      ['stage:spec+autor+review-local', '1·Execução', 1],
+      ['stage:auditor', '2·Revisão', 1],
+      ['stage:integration', '3·Integração', 0],
+      ['stage:release', '4·Validação', 1],
+      ['stage:human-gate', 'Decisão humana', 1]
+    ] as const) {
+      const chipStart = funnel.indexOf(`data-dom-key="kb-funnel:${id}"`)
+      assert.ok(chipStart >= 0, `funil deveria ter chip ${label}`)
+      const nextChip = funnel.indexOf('data-dom-key="kb-funnel:', chipStart + 1)
+      const chip = funnel.slice(chipStart, nextChip < 0 ? undefined : nextChip)
+      assert.ok(chip.includes(`>${label}<`), `chip ${label} deveria ter o rótulo`)
+      assert.ok(chip.includes(`<span class="kb-funnel-count">${count}</span>`))
+      assert.ok(chip.includes(`aria-label="${label} ${count}"`))
+      assert.ok(
+        funnel.includes(
+          `<span class="kb-funnel-chip ${count > 0 ? 'has' : 'empty'}" data-dom-key="kb-funnel:${id}"`
+        ),
+        `chip ${label} deveria ter estado ${count > 0 ? 'has' : 'empty'}`
+      )
+    }
+
+    // 3) Colunas pelos estágios reais do domínio, na ordem do funil, só com itens no corpo.
     const labels = ['1·Execução', '2·Revisão', '3·Integração', '4·Validação', 'Decisão humana']
     let cursor = -1
     for (const label of labels) {
@@ -439,40 +466,83 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     assert.ok(html.includes('kb-dot kb-dot-release'))
     assert.ok(html.includes('kb-dot kb-dot-gate'))
 
-    // 4) Coluna vazia (3·Integração) colapsa em faixa estreita com contador 0 e título vertical.
-    const integrationCollapsed = columnSlice(html, 'stage:integration')
-    assert.ok(integrationCollapsed.includes('kb-col-collapsed'))
-    assert.ok(integrationCollapsed.includes('data-kb-collapsed="1"'))
-    assert.ok(integrationCollapsed.includes('<span class="kb-col-count">0</span>'))
-    assert.ok(integrationCollapsed.includes('<span class="kb-col-vert">3·Integração</span>'))
-    assert.equal(integrationCollapsed.includes('kb-card'), false)
+    // 4) Coluna vazia (3·Integração) fica só no funil com contador 0; corpo só tem colunas ativas.
+    assert.equal(html.includes('data-kb-col="stage:integration"'), false)
+    assert.equal(html.includes('kb-col-collapsed'), false)
+    assert.equal(html.includes('kb-col-vert'), false)
+    assert.equal(html.includes('data-kb-collapsed'), false)
+    for (const id of [
+      'stage:spec+autor+review-local',
+      'stage:auditor',
+      'stage:release',
+      'stage:human-gate'
+    ]) {
+      assert.ok(html.includes(`data-kb-col="${id}"`), `coluna ativa ${id} deveria estar no board`)
+    }
 
     // Colunas com itens ficam abertas com contador numérico.
     const autorCol = columnSlice(html, 'stage:spec+autor+review-local')
     assert.ok(autorCol.includes('data-kb-count="1"'))
+    assert.ok(autorCol.includes('<span class="kb-col-count">1</span>'))
     assert.ok(autorCol.includes('data-dom-key="kb-card:local:bot-orca:127"'))
     assert.ok(autorCol.includes('kb-card kb-card-live'))
     assert.ok(autorCol.includes('● Worker #1'))
     assert.ok(autorCol.includes('data-relative-kind="elapsed"'))
     assert.ok(autorCol.includes('title="Kanban de itens ativos na esteira do cockpit"'))
     assert.ok(autorCol.includes('PR #42'))
-    assert.ok(autorCol.includes('team-flow-cockpit'))
-    assert.ok(autorCol.includes('↑42,0k ↓3,0k'))
+    assert.ok(autorCol.includes('● Ativo'))
+    assert.equal(autorCol.includes('kb-card-tokens'), false)
     assert.ok(autorCol.includes('../assets/bot-mascots/A1.svg'))
-    assert.ok(autorCol.includes('Local'))
     assert.ok(autorCol.includes('data-open-item="local:bot-orca:127"'))
+    // Slug/linha extra de worktree sai da linha visível; worktree/repo ficam no tooltip do card.
+    assert.equal(autorCol.includes('kb-pill-repo'), false)
+    assert.ok(autorCol.includes('Repositório: team-flow-cockpit'))
+    // Rodapé inline: dono + botão compacto Backlog (sem linha extra de ações).
+    assert.equal(autorCol.includes('kb-card-actions'), false)
+    assert.equal(autorCol.includes('Mover p/ Backlog'), false)
+    assert.ok(autorCol.includes('data-backlog-action="backlog"'))
+    assert.ok(autorCol.includes('data-backlog-key="local:bot-orca:127"'))
+    assert.ok(autorCol.includes('title="Mover para Backlog">Backlog</button>'))
+    const autorFootStart = autorCol.indexOf('<div class="kb-card-foot">')
+    const autorFootEnd = autorCol.indexOf('</div>', autorFootStart)
+    const autorFoot = autorCol.slice(autorFootStart, autorFootEnd)
+    assert.ok(autorFoot.includes('kb-owner'))
+    assert.ok(autorFoot.includes('title="Orca-Dev · Local"'))
+    assert.ok(autorFoot.includes('kb-backlog-btn'))
+    assert.ok(autorFoot.indexOf('kb-owner') < autorFoot.indexOf('kb-backlog-btn'))
+    assert.equal(autorCol.includes('pill host'), false)
+
     const auditorCol = columnSlice(html, 'stage:auditor')
     assert.ok(auditorCol.includes('data-kb-count="1"'))
     assert.ok(auditorCol.includes('PR #69926'))
+    assert.ok(auditorCol.includes('● Revisão'))
+    assert.ok(auditorCol.includes('kb-card-tokens'))
+    assert.ok(auditorCol.includes('↑1,24M'))
+    assert.ok(auditorCol.includes('data-relative-kind="compact"'))
+    assert.ok(auditorCol.includes('>6d<'))
     assert.equal(auditorCol.includes('kb-live-pill'), false)
     const releaseCol = columnSlice(html, 'stage:release')
     assert.ok(releaseCol.includes('data-kb-count="1"'))
     assert.ok(releaseCol.includes('data-dom-key="kb-card:runtime:remote-1:bot-lead:126"'))
     assert.ok(releaseCol.includes('PR #25'))
-    assert.ok(releaseCol.includes('SSH'))
+    assert.ok(releaseCol.includes('● Aguard.'))
+    assert.ok(releaseCol.includes('title="Team lead-3D · SSH · paired-env"'))
+    assert.equal(releaseCol.includes('pill host'), false)
     const gateCol = columnSlice(html, 'stage:human-gate')
     assert.ok(gateCol.includes('kb-card kb-card-needs'))
     assert.ok(gateCol.includes('data-dom-key="kb-card:runtime:remote-1:bot-lead:118"'))
+    assert.ok(gateCol.includes('● Você'))
+
+    // Clique no botão Backlog (mesmo sem item correspondente) para a propagação e não abre o Drawer.
+    let stopped = false
+    root.dispatch('click', {
+      target: new MockElement({ dataset: { backlogAction: 'backlog', backlogKey: 'chave-inexistente' } }),
+      stopPropagation: () => {
+        stopped = true
+      }
+    })
+    assert.equal(stopped, true)
+    assert.equal(drawer.hidden, true)
 
     // 5) Clique no card abre o mesmo Drawer detalhado do item (data-open-item).
     clickRoot({ openItem: 'local:bot-orca:10' })
@@ -481,15 +551,9 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     clickRoot({ openItem: 'runtime:remote-1:bot-lead:118' })
     assert.match(drawer.innerHTML, /Aprovar preço\/capa do suporte Headphone/)
 
-    // 6) Coluna vazia pode ser inspecionada (expande) e recolhida de novo.
-    clickRoot({ kbColToggle: 'stage:integration' })
-    html = root.innerHTML
-    assert.ok(html.includes('data-kb-col="stage:integration" data-kb-count="0"'))
-    assert.ok(columnSlice(html, 'stage:integration').includes('Sem itens neste estágio.'))
-    assert.ok(columnSlice(html, 'stage:integration').includes('kb-dot kb-dot-integration'))
-    clickRoot({ kbColToggle: 'stage:integration' })
-    html = root.innerHTML
-    assert.ok(html.includes('data-kb-col="stage:integration" data-kb-collapsed="1"'))
+    // 6) Coluna vazia não volta como tira vertical: só o chip 0 no funil, sem corpo de coluna.
+    assert.equal(columnSlice(html, 'stage:integration'), '')
+    assert.equal(html.includes('data-kb-col="stage:integration"'), false)
 
     // 7) Filtros da esteira valem também no Kanban: quick filter `needs` deixa só o Needs you.
     clickRoot({ quick: 'needs' })
@@ -498,7 +562,12 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     assert.equal(html.includes('data-kb-item="local:bot-orca:127"'), false)
     assert.equal(html.includes('data-kb-item="local:bot-orca:10"'), false)
     assert.ok(html.includes('Needs you · 1'))
-    assert.equal((html.match(/data-kb-collapsed="1"/g) ?? []).length, 4)
+    assert.ok(html.includes('data-kb-col="stage:human-gate"'))
+    assert.equal(html.includes('data-kb-col="stage:spec+autor+review-local"'), false)
+    assert.equal(html.includes('data-kb-col="stage:auditor"'), false)
+    assert.equal(html.includes('data-kb-col="stage:release"'), false)
+    assert.equal((html.match(/data-kb-funnel-count="0"/g) ?? []).length, 4)
+    assert.ok(html.includes('data-kb-funnel-count="1"'))
     clickRoot({ quick: 'needs' })
     html = root.innerHTML
     assert.ok(html.includes('data-kb-item="local:bot-orca:127"'))
@@ -514,14 +583,18 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     html = root.innerHTML
     assert.ok(html.includes('data-kb-item="local:bot-orca:127"'))
 
-    // Sem item needs-you no filtro atual, a faixa Needs you some por completo.
+    // Sem item needs-you no filtro atual, a faixa Needs you e o chip Decisão humana somem.
     clickRoot({ selectBot: 'bot-orca' })
     html = root.innerHTML
     assert.equal(html.includes('data-kb-needs-strip'), false)
+    assert.equal(html.includes('data-kb-funnel="stage:human-gate"'), false)
+    assert.equal(html.includes('Decisão humana'), false)
+    assert.equal(html.includes('data-kb-col="stage:release"'), false)
     assert.ok(html.includes('data-kb-item="local:bot-orca:127"'))
     clickRoot({ selectBot: 'bot-orca' })
     html = root.innerHTML
     assert.ok(html.includes('data-kb-needs-strip'))
+    assert.ok(html.includes('data-kb-funnel="stage:human-gate"'))
 
     // 8) snapshot:refresh reconcilia DOM ao vivo sem fechar o Drawer nem voltar para Lista.
     // Regra de ouro: worker ativo mantém o item em 1·Execução mesmo com currentStage=integration.
@@ -539,9 +612,8 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     const autorStill = columnSlice(html, 'stage:spec+autor+review-local')
     assert.ok(autorStill.includes('data-kb-count="1"'))
     assert.ok(autorStill.includes('(em integração)'))
-    const integrationAfter = columnSlice(html, 'stage:integration')
-    assert.ok(integrationAfter.includes('data-kb-collapsed="1"'))
-    assert.equal(integrationAfter.includes('kb-card'), false)
+    assert.equal(html.includes('data-kb-col="stage:integration"'), false)
+    assert.equal((html.match(/data-kb-funnel-count="0"/g) ?? []).length, 1)
     assert.equal(drawer.hidden, false)
     assert.match(drawer.innerHTML, /Aprovar preço\/capa do suporte Headphone/)
 
@@ -556,8 +628,7 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     orcaBot.activeWorkers = []
     emitSnapshot(settled)
     html = root.innerHTML
-    const autorAfter = columnSlice(html, 'stage:spec+autor+review-local')
-    assert.ok(autorAfter.includes('data-kb-collapsed="1"'))
+    assert.equal(html.includes('data-kb-col="stage:spec+autor+review-local"'), false)
     const movedCol = columnSlice(html, 'stage:release')
     assert.ok(movedCol.includes('data-kb-count="2"'))
     assert.ok(movedCol.includes('data-kb-item="local:bot-orca:127"'))
@@ -582,6 +653,18 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     assert.ok(html.includes('data-dom-key="kb-board"'))
     assert.ok(html.includes('data-kb-item="local:bot-orca:127"'))
     assert.equal(drawer.hidden, false)
+
+    // 10) Sem nenhum item ativo (0): estado vazio limpo, funil zerado sem Decisão humana.
+    const emptySnap = kanbanSnapshot(4)
+    emptySnap.items = []
+    emptySnap.summary = { needsYou: 0, inProgress: 0, waiting: 0, activeWorkersLocal: 0, activeWorkersSsh: 0 }
+    emitSnapshot(emptySnap)
+    html = root.innerHTML
+    assert.ok(html.includes('Sem itens no filtro atual.'))
+    assert.equal(html.includes('data-kb-item="'), false)
+    assert.equal(html.includes('data-kb-col="'), false)
+    assert.equal((html.match(/data-kb-funnel-count="0"/g) ?? []).length, 4)
+    assert.equal(html.includes('data-kb-funnel="stage:human-gate"'), false)
   } finally {
     for (const key of bindings) {
       const value = previous.get(key)
@@ -601,12 +684,14 @@ test('Kanban da esteira: marcação, chaves de reconciliação e CSS da Opção 
   assert.ok(frame.includes('data-pipe-view="list"'))
   assert.ok(frame.includes('data-pipe-view="kanban"'))
   assert.ok(frame.includes('[data-pipe-view]'))
-  assert.ok(frame.includes('data-kb-col-toggle'))
+  assert.equal(frame.includes('data-kb-col-toggle'), false)
 
-  // Board/cards/faixa com chaves estáveis para a reconciliação DOM sem piscar.
+  // Board/cards/faixa/funil com chaves estáveis para a reconciliação DOM sem piscar.
   for (const key of [
     'data-dom-key="kb-wrap"',
     'data-dom-key="kb-board"',
+    'data-dom-key="kb-funnel"',
+    'data-dom-key="kb-funnel:${esc(column.id)}"',
     'data-dom-key="kb-needs-strip"',
     'data-dom-key="kb-needs:${esc(openKey)}"',
     'data-dom-key="kb-col:${esc(column.id)}"',
@@ -617,6 +702,7 @@ test('Kanban da esteira: marcação, chaves de reconciliação e CSS da Opção 
   assert.ok(frame.includes('data-open-item="${esc(openKey)}"'))
   assert.ok(frame.includes('data-kb-item="${esc(openKey)}"'))
   assert.equal(frame.includes('draggable="true"'), false)
+  assert.equal(frame.includes('data-kb-col-toggle'), false)
 
   // Filtros existentes da esteira alimentam o Kanban (mesma lista filtrada da tabela).
   const pipelineBlock = frame.slice(frame.indexOf('function pipeline('), frame.indexOf('function relativeAgo'))
@@ -626,13 +712,22 @@ test('Kanban da esteira: marcação, chaves de reconciliação e CSS da Opção 
   const boardBlock = frame.slice(frame.indexOf('function kanbanBoard('), frame.indexOf('function pipeline('))
   assert.ok(boardBlock.includes('needsYouItems(filtered)'))
   assert.ok(boardBlock.includes('groupItemsByStage(filtered, snap.stageLabels'))
+  assert.ok(boardBlock.includes('columns.filter((column) => column.items.length > 0)'))
+  assert.ok(boardBlock.includes('kanbanFunnel(columns)'))
+  assert.ok(boardBlock.includes('activeColumns.map((column) => kanbanColumn('))
 
-  // CSS: colunas ~205–230px, vazia colapsada ~40px, título em 2 linhas e acentos de borda.
-  assert.match(css, /\.kb-board\s*\{[^}]*overflow-x:\s*auto;[^}]*scroll-behavior:\s*smooth;/s)
-  assert.match(css, /\.kb-col\s*\{[^}]*flex:\s*1 0 210px;[^}]*min-width:\s*205px;[^}]*max-width:\s*230px;/s)
-  assert.match(css, /\.kb-col\.kb-col-collapsed\s*\{[^}]*flex:\s*0 0 40px;[^}]*min-width:\s*40px;[^}]*max-width:\s*40px;/s)
-  assert.match(css, /\.kb-col-vert\s*\{[^}]*writing-mode:\s*vertical-rl;[^}]*transform:\s*rotate\(180deg\);/s)
+  // CSS: grid fluido só com colunas ativas, sem scroll horizontal, funil discreto e card compacto.
+  assert.match(css, /\.kb-funnel-strip\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/s)
+  assert.match(css, /\.kb-funnel-chip\.empty\s*\{[^}]*opacity:\s*\.5;/s)
+  assert.match(css, /\.kb-funnel-chip\.has\s*\{[^}]*border-color:\s*var\(--tf-border\);/s)
+  assert.match(css, /\.kb-board\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(220px,\s*1fr\)\);[^}]*gap:\s*10px;/s)
+  assert.match(css, /@container cockpit\s*\(min-width:\s*800px\)\s*\{\s*\.kb-board\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(190px,\s*1fr\)\);/s)
+  assert.equal(/\.kb-board\s*\{[^}]*overflow-x:\s*auto;/s.test(css), false)
+  assert.equal(/\.kb-col\.kb-col-collapsed\b/.test(css), false)
+  assert.equal(/\.kb-col-vert\b/.test(css), false)
   assert.match(css, /\.kb-card-title\s*\{[^}]*-webkit-line-clamp:\s*2;[^}]*-webkit-box-orient:\s*vertical;[^}]*overflow:\s*hidden;/s)
   assert.match(css, /\.kb-card\.kb-card-live\s*\{\s*border-left-color:\s*var\(--tf-work\);\s*\}/s)
   assert.match(css, /\.kb-card\.kb-card-needs\s*\{[^}]*border-left-color:\s*var\(--tf-needs\);/s)
+  assert.match(css, /\.kb-card-foot\s*\{[^}]*justify-content:\s*space-between;/s)
+  assert.equal(/\.kb-card-actions\b/.test(css), false)
 })
