@@ -1093,6 +1093,8 @@ export interface TerminalFocusResult {
 /** Pedido do painel para ler o relatório final e metadados de um worker encerrado. */
 export interface WorkerReportInput {
   dispatchId: string
+  /** `true`/`false` conforme o snapshot classifica o worker como vivo/encerrado. */
+  executionActive?: boolean
   /** Rótulo amigável já numerado (`Worker #1`), preservado na resposta. */
   workerLabel?: string
   itemNumber?: number

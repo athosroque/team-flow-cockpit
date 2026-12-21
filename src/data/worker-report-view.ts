@@ -80,10 +80,36 @@ function reportModelText(
   return base
 }
 
-function worktreeButtonHtml(
+const LIVE_REPORT_STATES = new Set(['working', 'waiting', 'active', 'running', 'ready'])
+
+function reportLifecycleState(
+  details: WorkerReportDetails | null | undefined
+): string | undefined {
+  const dockState = (details?.dockState ?? '').trim()
+  const workerState = (details?.workerState ?? '').trim()
+  const dispatchStatus = (details?.dispatchStatus ?? '').trim()
+  return resolveDispatchLifecycleState({
+    ...(dockState ? { dockState } : {}),
+    ...(workerState ? { workerState } : {}),
+    ...(dispatchStatus ? { dispatchStatus } : {})
+  })
+}
+
+function isReportExecutionActive(
   details: WorkerReportDetails | null | undefined,
   input: WorkerReportInput
+): boolean {
+  if (typeof input.executionActive === 'boolean') return input.executionActive
+  const lifecycle = (reportLifecycleState(details) ?? details?.statusRaw ?? '').trim().toLowerCase()
+  return lifecycle ? LIVE_REPORT_STATES.has(lifecycle) : false
+}
+
+function worktreeButtonHtml(
+  details: WorkerReportDetails | null | undefined,
+  input: WorkerReportInput,
+  executionActive: boolean
 ): string {
+  if (!executionActive) return ''
   if (details?.worktreeExists !== true) return ''
   const workspaceId = (details.worktreeId ?? input.workspaceId ?? '').trim()
   if (!workspaceId) return ''
@@ -92,7 +118,7 @@ function worktreeButtonHtml(
   const hostId = input.hostId ?? ''
   const label = details.workerLabel ?? input.workerLabel ?? 'Worker'
   const title = `Abrir worktree do ${label} no Orca${branch ? ` · branch: ${branch}` : ''}`
-  return `<button type="button" class="mini-btn exec-open drawer-open-btn" data-open-workspace="${escapeHtml(workspaceId)}" data-workspace-branch="${escapeHtml(branch)}"${identity ? ` data-workspace-identity="${escapeHtml(identity)}"` : ''}${hostId ? ` data-workspace-host="${escapeHtml(hostId)}"` : ''} data-open-dispatch="${escapeHtml(details.dispatchId || input.dispatchId)}" data-open-exec-state="ended" title="${escapeHtml(title)}">Worktree ↗</button>`
+  return `<button type="button" class="mini-btn exec-open drawer-open-btn" data-open-workspace="${escapeHtml(workspaceId)}" data-workspace-branch="${escapeHtml(branch)}"${identity ? ` data-workspace-identity="${escapeHtml(identity)}"` : ''}${hostId ? ` data-workspace-host="${escapeHtml(hostId)}"` : ''} data-open-dispatch="${escapeHtml(details.dispatchId || input.dispatchId)}" data-open-exec-state="active" title="${escapeHtml(title)}">Worktree ↗</button>`
 }
 
 function reportBodyHtml(
@@ -131,6 +157,7 @@ export function renderWorkerReportHtml(
 ): string {
   const dispatchId = (details?.dispatchId ?? input.dispatchId ?? '').trim()
   const workerLabel = details?.workerLabel ?? input.workerLabel ?? 'Worker #1'
+  const executionActive = isReportExecutionActive(details, input)
   const status = reportStatus(details, input)
   const modelText = reportModelText(details, input)
   const startedAtMs =
@@ -203,7 +230,7 @@ export function renderWorkerReportHtml(
     <div class="worker-report-head">
       <span class="k">Relatório final · ${escapeHtml(workerLabel)}</span>
       <div class="worker-report-actions">
-        ${worktreeButtonHtml(details, input)}
+        ${worktreeButtonHtml(details, input, executionActive)}
         <button type="button" class="mini-btn" data-close-worker-report="1" title="Fechar relatório do worker">Fechar ✕</button>
       </div>
     </div>
