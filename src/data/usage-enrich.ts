@@ -191,7 +191,8 @@ function delegatedAgentEngine(source: string | undefined): 'opencode' | 'antigra
 function buildDelegatedDoneTimelineNode(
   dispatchId: string,
   usage: DispatchUsage | undefined,
-  order: number
+  order: number,
+  worktreeExists?: boolean
 ): ItemTimelineNode {
   const state = resolveDispatchLifecycleState(usage)
   const stateLabel = state ? workerStateLabel(state) : '—'
@@ -219,6 +220,7 @@ function buildDelegatedDoneTimelineNode(
     ...(modelLabel ? { modelLabel, modelStatus: 'standard' as const } : {}),
     ...(title ? { taskTitle: title } : {}),
     dispatchId,
+    ...(worktreeExists !== undefined ? { worktreeExists } : {}),
     ...(timestampMs !== undefined ? { timestampMs } : {})
   }
 }
@@ -252,7 +254,12 @@ export function applyLocalUsageToDoneHistory(
       if (existingWorkerIds.has(dispatchId)) continue
       existingWorkerIds.add(dispatchId)
       addedNodes.push(
-        buildDelegatedDoneTimelineNode(dispatchId, usage.dispatches?.[dispatchId], nextOrder)
+        buildDelegatedDoneTimelineNode(
+          dispatchId,
+          usage.dispatches?.[dispatchId],
+          nextOrder,
+          item.linkedWorkspaceExists
+        )
       )
       nextOrder += 1
     }
