@@ -3161,7 +3161,7 @@ test('Opção B: card do bot usa pílula de tokens com separadores, ctx por teto
   assert.ok(barsFn.includes('role="img"'))
   const ctxPillFn = frame.slice(
     frame.indexOf('function botContextPill'),
-    frame.indexOf('function botModelCapPill')
+    frame.indexOf('function botMissBadge')
   )
   assert.ok(ctxPillFn.includes('formatBotContextSummary(context, effectiveCap)'))
   assert.ok(ctxPillFn.includes('botContextHealth(context, effectiveCap)'))
@@ -3216,7 +3216,9 @@ test('Opção B: card do bot usa pílula de tokens com separadores, ctx por teto
   const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
   assert.ok(cardBlock.includes('effectiveContextCap(modelCap)'))
   assert.ok(cardBlock.includes('${botContextPill(bot, effectiveCap)}'))
-  assert.ok(cardBlock.includes('botModelCapPill(bot)'))
+  assert.equal(cardBlock.includes('botModelCapPill'), false)
+  assert.equal(cardBlock.includes('model-cap'), false)
+  assert.equal(cardBlock.includes('showRealWindow'), false)
   assert.ok(cardBlock.includes('botHbarHtml(lastContext, effectiveCap, health, recency.stale)'))
   assert.ok(cardBlock.includes('botChartHtml(bot, series, effectiveCap, recency.stale)'))
   assert.ok(cardBlock.includes('botEmptyTelemetryTag(bot)'))

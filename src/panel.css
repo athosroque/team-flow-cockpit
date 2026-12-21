@@ -545,7 +545,6 @@ html, body {
 .ctx-fill-yellow { background: var(--tf-ctx-yellow); }
 .ctx-fill-orange { background: var(--tf-ctx-orange); }
 .ctx-fill-red { background: var(--tf-ctx-bad); }
-.pill.model-cap { background: color-mix(in srgb, var(--tf-token-cache) 12%, transparent); border: 1px solid color-mix(in srgb, var(--tf-token-cache) 34%, var(--tf-border)); color: var(--tf-token-cache-ink); font-family: var(--tf-font); font-weight: 600; }
 .pill.miss-alert { background: color-mix(in srgb, var(--tf-token-miss) 16%, transparent); border: 1px solid color-mix(in srgb, var(--tf-token-miss) 45%, var(--tf-border)); color: color-mix(in srgb, var(--tf-token-miss) 64%, var(--tf-fg)); font-weight: 700; }
 .pill.state-muted, .pill.bot-state-tag { background: color-mix(in srgb, var(--tf-muted) 9%, transparent); border: 1px solid var(--tf-border); color: var(--tf-muted); font-weight: 600; }
 .bot-hbar-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 2px; }
