@@ -323,6 +323,7 @@ function makeSnapshot(): TelemetrySnapshot {
     usage: {
       timeStatus: 'running',
       createdAtMs: NOW - 60_000,
+      tokensPartial: true,
       principal: {
         chatId: '28c735de-83bd-47a0-b3aa-cf77d2bc1f7c',
         tokens: tokens({ input: 12_000, output: 1_200, cacheRead: 240_000 }),
@@ -349,7 +350,8 @@ function makeSnapshot(): TelemetrySnapshot {
           modelLabel: 'OpenCode Go → deepseek-v4.1-flash',
           tokens: tokens({ input: 134_700, output: 11_000, cacheRead: 1_200_000 }),
           rounds: rounds([40_000, 110_000]),
-          modelContextLimit: 200_000
+          modelContextLimit: 200_000,
+          tokensPartial: true
         }
       ]
     }
@@ -600,6 +602,9 @@ test('Item 124: Bot principal no drawer mostra rodadas OpenCode/Antigravity com 
     assert.ok(principal.includes('chat 28c735de'))
     assert.ok(principal.includes('21/12 08:42 BRT → agora'))
     assert.ok(principal.includes('↑12,0k ♻240,0k ↓1,2k · 2 rodadas'))
+    assert.ok(principal.includes('class="exec-tokens"'))
+    assert.equal(principal.includes('tokens-warn'), false)
+    assert.equal(principal.includes('usage-tokens'), false)
     assert.ok(principal.includes('exec-rounds'))
     assert.ok(principal.includes('rounds-bars worker'))
     assert.ok(principal.includes('mediana <b class="ctx-text-ok">96,0k</b>'))
@@ -614,6 +619,9 @@ test('Item 124: Bot principal no drawer mostra rodadas OpenCode/Antigravity com 
     assert.ok(handoffRow.includes('>Handoff</span>'))
     assert.ok(handoffRow.includes('Abrir chat ↗'))
     assert.ok(handoffRow.includes('↑134,7k ♻1,20M ↓11,0k · 2 rodadas'))
+    assert.ok(handoffRow.includes('class="exec-tokens"'))
+    assert.equal(handoffRow.includes('tokens-warn'), false)
+    assert.equal(handoffRow.includes('usage-tokens'), false)
     assert.ok(handoffRow.includes('exec-rounds'))
     assert.ok(handoffRow.includes('rounds-bars worker'))
     assert.ok(handoffRow.includes('mediana <b class="ctx-text-ok">75,0k</b>'))

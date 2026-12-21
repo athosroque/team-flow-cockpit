@@ -521,6 +521,7 @@ function panelSnapshot(): TelemetrySnapshot {
     usage: {
       timeStatus: 'running',
       createdAtMs: NOW - 3_600_000,
+      tokensPartial: true,
       tokens: {
         input: 362_216,
         output: 78_490,
@@ -1057,7 +1058,22 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.equal(dom.drawer.innerHTML.includes('>ctx_sem_fim<'), false)
     assert.equal(dom.drawer.innerHTML.includes('>ctx_ficticio<'), false)
     assert.ok(dom.drawer.innerHTML.includes('class="exec-time is-dim"'))
-    assert.ok(dom.drawer.innerHTML.includes('class="exec-tokens tokens-warn"'))
+    assert.equal(dom.drawer.innerHTML.includes('tokens-warn'), false)
+    assert.ok(dom.drawer.innerHTML.includes('class="exec-tokens"'))
+    const itemTokensRowStart = dom.drawer.innerHTML.indexOf('data-dom-key="prop:tokens:Tokens do item"')
+    assert.ok(itemTokensRowStart >= 0)
+    const itemTokensRowEnd = dom.drawer.innerHTML.indexOf('class="prop-row"', itemTokensRowStart + 1)
+    const itemTokensRow = dom.drawer.innerHTML.slice(
+      itemTokensRowStart,
+      itemTokensRowEnd > itemTokensRowStart ? itemTokensRowEnd : undefined
+    )
+    assert.ok(itemTokensRow.includes('class="exec-tokens"'))
+    assert.ok(itemTokensRow.includes('↑362,2k ↓78,5k'))
+    assert.ok(itemTokensRow.includes('class="pill usage-partial"'))
+    assert.ok(itemTokensRow.includes('>parcial<'))
+    assert.equal(itemTokensRow.includes('usage-tokens'), false)
+    assert.equal(itemTokensRow.includes('is-partial'), false)
+    assert.equal(itemTokensRow.includes('tokens-warn'), false)
     assert.ok(dom.drawer.innerHTML.includes('↑946,0k ♻14,26M ↓19,0k · 34 rodadas'))
     assert.ok(dom.drawer.innerHTML.includes('451,2k'))
     assert.ok(dom.drawer.innerHTML.includes('495,0k · 50%'))

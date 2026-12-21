@@ -1812,7 +1812,7 @@ function workerUsageTokensPill(worker: WorkerExecution): string {
     partialWarn || worker.usage?.tokensPartial ? ' (parciais)' : ''
   const scope = isHomeSession(worker) ? 'Tokens do chat' : 'Tokens do worker'
   const title = `${scope}${partialLabel}: ${formatTokenUsageBreakdown(tokens)}`
-  return `<span class="mini-tokens${partialWarn ? ' tokens-warn' : ''}" title="${esc(title)}">${esc(formatTokenUsageInline(tokens))}</span>`
+  return `<span class="mini-tokens" title="${esc(title)}">${esc(formatTokenUsageInline(tokens))}</span>`
 }
 
 /** Duração total da sessão/worker (fica só no tooltip do timer e no canto do gráfico expandido). */
@@ -3097,7 +3097,7 @@ function itemTokensValueHtml(item: TaskFlowItem): string {
     titleParts.push(`${handoffCount} sessão(ões) de handoff incluída(s) no total, sem duplicação`)
   }
   const cacheNote = usageCacheVisibleNote(tokens)
-  return `<span class="usage-tokens${partial ? ' is-partial' : ''}" title="${esc(titleParts.join(' · '))}">${esc(formatTokenUsageInline(tokens))}</span>${cacheNote ? `<span class="prop-note">${esc(cacheNote)}</span>` : ''}${partial ? '<span class="pill usage-partial" title="Inclui trecho parcial (worker em andamento ou sem fim registrado)">parcial</span>' : ''}`
+  return `<span class="exec-tokens" title="${esc(titleParts.join(' · '))}">${esc(formatTokenUsageInline(tokens))}</span>${cacheNote ? `<span class="prop-note">${esc(cacheNote)}</span>` : ''}${partial ? '<span class="pill usage-partial" title="Inclui trecho parcial (worker em andamento ou sem fim registrado)">parcial</span>' : ''}`
 }
 
 function dispatchUsageHtml(usage: DispatchUsage | undefined): string {
@@ -3119,7 +3119,7 @@ function dispatchUsageHtml(usage: DispatchUsage | undefined): string {
     const warn = usage.timingStatus === 'no-end'
     const scope = warn || usage.tokensPartial ? 'Tokens do worker (parciais)' : 'Tokens do worker'
     const countLabel = series && series.total > 0 ? ` · ${formatRoundCount(series.total)}` : ''
-    tokensHtml = `<span class="exec-tokens${warn ? ' tokens-warn' : ''}" title="${esc(`${scope} (janela do worker): ${formatTokenUsageBreakdown(tokens)}`)}">${esc(`${formatTokenUsageWithCache(tokens)}${countLabel}`)}</span>`
+    tokensHtml = `<span class="exec-tokens" title="${esc(`${scope} (janela do worker): ${formatTokenUsageBreakdown(tokens)}`)}">${esc(`${formatTokenUsageWithCache(tokens)}${countLabel}`)}</span>`
   }
   let roundsHtml = ''
   if (series && series.rounds.length > 0) {
@@ -3171,7 +3171,7 @@ function drawerPrincipalRowHtml(item: TaskFlowItem, ownerBot: BotNode | undefine
   const countLabel = series ? ` · ${formatRoundCount(series.total)}` : ''
   const tokensHtml =
     tokens && hasTokenUsage(tokens)
-      ? `<span class="exec-tokens${usage.tokensPartial ? ' tokens-warn' : ''}" title="${esc(`Tokens do bot principal na janela do item: ${formatTokenUsageBreakdown(tokens)}`)}">${esc(`${formatTokenUsageWithCache(tokens)}${countLabel}`)}</span>`
+      ? `<span class="exec-tokens" title="${esc(`Tokens do bot principal na janela do item: ${formatTokenUsageBreakdown(tokens)}`)}">${esc(`${formatTokenUsageWithCache(tokens)}${countLabel}`)}</span>`
       : '<span class="muted exec-time" title="Sem sessão nativa/tokens do bot principal nesta janela">—</span>'
   let roundsHtml = ''
   if (series) {
@@ -3315,7 +3315,7 @@ function drawerDelegatedSessionRow(
   const countLabel = series ? ` · ${formatRoundCount(series.total)}` : ''
   const tokensHtml =
     tokens && hasTokenUsage(tokens)
-      ? `<span class="exec-tokens${session.tokensPartial ? ' tokens-warn' : ''}" title="${esc(`Tokens do chat de handoff na janela do item: ${formatTokenUsageBreakdown(tokens)}`)}">${esc(`${formatTokenUsageWithCache(tokens)}${countLabel}`)}</span>`
+      ? `<span class="exec-tokens" title="${esc(`Tokens do chat de handoff na janela do item: ${formatTokenUsageBreakdown(tokens)}`)}">${esc(`${formatTokenUsageWithCache(tokens)}${countLabel}`)}</span>`
       : '<span class="muted exec-time" title="Sem tokens locais desta sessão de handoff">—</span>'
   let roundsHtml = ''
   if (series) {
