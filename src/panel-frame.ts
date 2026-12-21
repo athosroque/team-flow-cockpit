@@ -37,6 +37,14 @@ import {
 } from './data/bot-view'
 import { buildDemoSnapshot } from './data/demo-fixture'
 import { agentIconFor } from './data/agent-icons'
+import {
+  groupItemsByStage,
+  loadSavedPipelineViewMode,
+  needsYouItems,
+  savePipelineViewMode,
+  type KanbanStageColumn,
+  type PipelineViewMode
+} from './data/kanban-esteira'
 import { selectPedidoText } from './data/pedido-text'
 import { morphElement, patchContainerHtml } from './data/dom-patch'
 import {
@@ -250,6 +258,9 @@ let sysMeasureResult: MemoryDiagnosticsResult | null = null
 let sysMeasuring = false
 let diagPopoverOpen = false
 let itemsTab: 'active' | 'completed' = 'active'
+let pipelineViewMode: PipelineViewMode = loadSavedPipelineViewMode()
+/** Colunas vazias do Kanban expandidas manualmente para inspeção (o padrão é colapsar). */
+const expandedEmptyKanbanColumns = new Set<string>()
 let doneHistoryWindow: DoneHistoryWindow = '7d'
 let doneHistoryOutcome: DoneHistoryOutcome = 'all'
 let doneHistoryItems: DoneHistoryItem[] = []
@@ -1445,6 +1456,175 @@ function doneHistoryPanelHtml(snap: TelemetrySnapshot, str: PanelStrings): strin
     ${stateHtml}`
 }
 
+function kanbanStatusTone(status: string): string {
+  return status === 'needs-you'
+    ? 'needs'
+    : status === 'blocked'
+      ? 'error'
+      : status === 'reviewing'
+        ? 'rev'
+        : status === 'waiting'
+          ? 'wait'
+          : status === 'in-progress'
+            ? 'work'
+            : status === 'done'
+              ? 'done'
+              : 'idle'
+}
+
+function kanbanCard(
+  item: TaskFlowItem,
+  snap: TelemetrySnapshot,
+  ownerBot: BotNode | undefined,
+  now: number
+): string {
+  const openKey = itemOpenKey(item, snap)
+  const activeWorker = findActiveWorkerForItem(item, ownerBot)
+  const liveWorker =
+    activeWorker && activeWorker.state === 'working' && !activeWorker.permissionBlocked
+      ? activeWorker
+      : undefined
+  const createdMs = item.createdAtMs ?? item.updatedAtMs
+  let timeHtml = ''
+  if (liveWorker) {
+    const ordinals = currentWorkerOrdinalIndex()
+    const label = friendlyDispatchLabel(liveWorker.dispatchId, ordinals)
+    const startedMs = liveWorker.startedAtMs
+    const durationHtml =
+      typeof startedMs === 'number' && Number.isFinite(startedMs) && startedMs > 0
+        ? ` · <span data-relative-at="${startedMs}" data-relative-kind="elapsed">${esc(elapsedCompact(startedMs, now))}</span>`
+        : ''
+    timeHtml = `<span class="kb-live-pill" title="${esc(`Worker rodando ao vivo · ${label}`)}">● ${esc(label)}${durationHtml}</span>`
+  } else {
+    const age = formatAgeCompact(createdMs, now)
+    timeHtml = `<span class="kb-card-time" data-relative-at="${createdMs ?? ''}" data-relative-kind="compact" title="${esc(createdMs ? `Criado em ${formatBrasiliaDateTime(createdMs)}` : 'Tempo do item')}">${esc(age || '—')}</span>`
+  }
+  const meta: string[] = []
+  if (item.linkedPrNumber != null || item.linkedPrRef || item.linkedPrUrl) {
+    const prShort = prLabelShort(item)
+    const prFull = prLabelForItem(item) || prShort
+    meta.push(
+      `<span class="kb-pill kb-pill-pr ${prStateTone(item.linkedPrState)}" title="${esc(item.linkedPrUrl ?? prFull)}">${esc(prShort)}</span>`
+    )
+  }
+  if (item.repoName) {
+    meta.push(
+      `<span class="kb-pill kb-pill-repo" title="${esc(`Repositório: ${item.repoName}`)}">${esc(item.repoName)}</span>`
+    )
+  } else if (item.linkedWorkspaceLabel) {
+    meta.push(
+      `<span class="kb-pill kb-pill-repo" title="${esc(`Worktree: ${item.linkedWorkspaceLabel}`)}">${esc(item.linkedWorkspaceLabel)}</span>`
+    )
+  }
+  meta.push(
+    `<span class="stage-badge sb-${kanbanStatusTone(item.status)}" title="${esc(`Status do item: ${taskStatusLabel(item.status)}`)}">${esc(taskStatusPillLabel(item.status))}</span>`
+  )
+  const tokens = item.usage?.tokens
+  if (tokens && hasTokenUsage(tokens)) {
+    meta.push(
+      `<span class="kb-pill kb-pill-tokens" title="${esc(`Tokens do item: ${formatTokenUsageBreakdown(tokens)}`)}">${esc(formatTokenUsageInline(tokens))}</span>`
+    )
+  }
+  const hostKind = ownerBot
+    ? hostDisplayOfBot(ownerBot).hostKind
+    : hostKindOf(undefined, item.linkedWorkspaceHostId)
+  const host: { host: 'Local' | 'SSH'; hostKind: 'local' | 'ssh'; hostDetail?: string } = ownerBot
+    ? hostDisplayOfBot(ownerBot)
+    : {
+        host: hostKind === 'ssh' ? 'SSH' : 'Local',
+        hostKind,
+        ...(item.linkedWorkspaceHostId ? { hostDetail: item.linkedWorkspaceHostId } : {})
+      }
+  const avatar = ownerBot ? avatarHtml(ownerBot.avatar, ownerBot.accentHex, ownerBot.name, 'xs') : ''
+  const accentClass =
+    item.status === 'needs-you' ? ' kb-card-needs' : liveWorker ? ' kb-card-live' : ''
+  return `
+    <div class="kb-card${accentClass}" data-dom-key="kb-card:${esc(openKey)}" data-open-item="${esc(openKey)}" data-kb-item="${esc(openKey)}" role="button" tabindex="0">
+      <div class="kb-card-top">
+        <span class="kb-card-id">#${item.number}</span>
+        ${timeHtml}
+      </div>
+      <div class="kb-card-title" title="${esc(item.title)}">${esc(item.title)}</div>
+      <div class="kb-card-meta">${meta.join('')}</div>
+      <div class="kb-card-foot">
+        <span class="kb-owner">${avatar}<span class="kb-owner-name" title="${esc(item.ownerBotName)}">${esc(item.ownerBotName)}</span></span>
+        ${hostPill(host.host, host.hostDetail, host.hostKind)}
+      </div>
+    </div>`
+}
+
+function kanbanNeedsStrip(needs: readonly TaskFlowItem[], snap: TelemetrySnapshot): string {
+  if (needs.length === 0) return ''
+  const rows = needs
+    .map((item) => {
+      const openKey = itemOpenKey(item, snap)
+      const summary = `#${item.number} · ${item.title}`
+      return `<div class="kb-needs-row" data-dom-key="kb-needs:${esc(openKey)}" data-open-item="${esc(openKey)}" role="button" tabindex="0" title="${esc(summary)}">
+        <span class="kb-needs-text">#${item.number} · ${esc(item.title)}</span>
+        <span class="kb-needs-cta">Decidir ↗</span>
+      </div>`
+    })
+    .join('')
+  return `<div class="kb-needs-strip" data-dom-key="kb-needs-strip" data-kb-needs-strip="1" role="region" aria-label="Needs you">
+      <div class="kb-needs-head">
+        <span class="kb-needs-badge">Needs you · ${needs.length}</span>
+      </div>
+      <div class="kb-needs-list">${rows}</div>
+    </div>`
+}
+
+function kanbanColumn(
+  column: KanbanStageColumn,
+  snap: TelemetrySnapshot,
+  ownerByBotId: Map<string, BotNode>,
+  now: number
+): string {
+  const count = column.items.length
+  const countLabel = `${count} ${count === 1 ? 'item' : 'itens'}`
+  const titleAttr = `${column.label} · ${countLabel}`
+  if (column.collapsed) {
+    return `<div class="kb-col kb-col-collapsed kb-tone-${column.tone}" data-dom-key="kb-col:${esc(column.id)}" data-kb-col="${esc(column.id)}" data-kb-collapsed="1">
+        <button type="button" class="kb-col-collapsed-btn" data-kb-col-toggle="${esc(column.id)}" title="${esc(`${titleAttr} · coluna vazia recolhida · clique para expandir`)}" aria-expanded="false">
+          <span class="kb-col-count">0</span>
+          <span class="kb-col-vert">${esc(column.label)}</span>
+        </button>
+      </div>`
+  }
+  const cards = column.items
+    .map((item) => kanbanCard(item, snap, ownerByBotId.get(item.ownerBotId), now))
+    .join('')
+  const body = cards || '<div class="kb-col-empty">Sem itens neste estágio.</div>'
+  const headContent = `<span class="kb-col-title" title="${esc(titleAttr)}"><span class="kb-dot kb-dot-${column.tone}" aria-hidden="true"></span><span class="kb-col-label">${esc(column.label)}</span></span><span class="kb-col-count">${count}</span>`
+  const head =
+    count === 0
+      ? `<button type="button" class="kb-col-head kb-col-head-btn" data-kb-col-toggle="${esc(column.id)}" title="${esc(`${titleAttr} · clique para recolher`)}" aria-expanded="true">${headContent}</button>`
+      : `<div class="kb-col-head">${headContent}</div>`
+  return `<div class="kb-col kb-tone-${column.tone}${count === 0 ? ' kb-col-empty-expanded' : ''}" data-dom-key="kb-col:${esc(column.id)}" data-kb-col="${esc(column.id)}" data-kb-count="${count}">
+        ${head}
+        <div class="kb-col-body">${body}</div>
+      </div>`
+}
+
+function kanbanBoard(filtered: readonly TaskFlowItem[], snap: TelemetrySnapshot): string {
+  const needs = needsYouItems(filtered)
+  const columns = groupItemsByStage(filtered, snap.stageLabels, {
+    expandedEmptyColumns: expandedEmptyKanbanColumns
+  })
+  const ownerByBotId = new Map(snap.bots.map((bot) => [bot.id, bot]))
+  const now = relativeNow(snap)
+  const emptyHint =
+    filtered.length === 0
+      ? '<div class="empty-hint kb-empty">Sem itens no filtro atual.</div>'
+      : ''
+  return `<div class="kb-wrap" data-dom-key="kb-wrap">
+      ${kanbanNeedsStrip(needs, snap)}
+      ${emptyHint}
+      <div class="kb-board" data-dom-key="kb-board" role="list" aria-label="Kanban da esteira">
+        ${columns.map((column) => kanbanColumn(column, snap, ownerByBotId, now)).join('')}
+      </div>
+    </div>`
+}
+
 function pipeline(snap: TelemetrySnapshot): string {
   const str = panelStrings(snap)
   const filtered = visibleItems(snap.items, snap.bots)
@@ -1465,6 +1645,14 @@ function pipeline(snap: TelemetrySnapshot): string {
           <button type="button" class="fbtn items-tab${activeTab ? ' active' : ''}" data-items-tab="active" aria-pressed="${activeTab ? 'true' : 'false'}">${esc(str.tabActive)} (${filtered.length})</button>
           <button type="button" class="fbtn items-tab${!activeTab ? ' active' : ''}" data-items-tab="completed" aria-pressed="${!activeTab ? 'true' : 'false'}">${esc(str.tabCompleted)}</button>
         </div>`
+  const viewToggle = activeTab
+    ? `<div class="pipe-view-toggle" data-dom-key="pipe-view-toggle" role="group" aria-label="Modo de visualização">
+          <button type="button" class="pipe-view-btn${pipelineViewMode === 'list' ? ' active' : ''}" data-pipe-view="list" aria-pressed="${pipelineViewMode === 'list' ? 'true' : 'false'}">Lista</button>
+          <button type="button" class="pipe-view-btn${pipelineViewMode === 'kanban' ? ' active' : ''}" data-pipe-view="kanban" aria-pressed="${pipelineViewMode === 'kanban' ? 'true' : 'false'}">Kanban</button>
+        </div>`
+    : ''
+  const activeContent =
+    pipelineViewMode === 'kanban' ? kanbanBoard(filtered, snap) : activeTable
   return `
     <div class="panel-box table-pipe-box" data-dom-key="pipeline">
       <div class="section-head items-head">
@@ -1472,9 +1660,12 @@ function pipeline(snap: TelemetrySnapshot): string {
           <div class="section-title">${activeTab ? 'Itens ativos na esteira' : esc(str.tabCompleted)}</div>
           ${tabGroup}
         </div>
-        ${activeTab ? `<span class="sub">${filtered.length} aberto(s)</span>` : ''}
+        <div class="items-head-side">
+          ${viewToggle}
+          ${activeTab ? `<span class="sub">${filtered.length} aberto(s)</span>` : ''}
+        </div>
       </div>
-      ${activeTab ? activeTable : doneHistoryPanelHtml(snap, str)}
+      ${activeTab ? activeContent : doneHistoryPanelHtml(snap, str)}
     </div>`
 }
 
@@ -2724,6 +2915,8 @@ function currentViewKey(snap: TelemetrySnapshot): string {
     selectedItem,
     selectedDoneItem?.key ?? null,
     itemsTab,
+    pipelineViewMode,
+    [...expandedEmptyKanbanColumns].sort(),
     doneHistoryWindow,
     doneHistoryOutcome,
     doneHistoryItems.map((item) => [
@@ -2834,12 +3027,13 @@ function render(): void {
     ...(snap.warnings ?? []),
     ...(snap.diagnostics ? [snap.diagnostics] : [])
   ].filter(Boolean)
+  const hideHumanGate = pipelineViewMode === 'kanban' && itemsTab === 'active'
   const bodyHtml =
     snap.bots.length === 0
       ? emptyOnboardingCard(snap)
       : `
       ${botFilterBanner(snap)}
-      ${humanGate(snap)}
+      ${hideHumanGate ? '' : humanGate(snap)}
       ${pipeline(snap)}
       ${botsSection(snap)}
       ${legend(snap)}`
@@ -4484,7 +4678,7 @@ document.addEventListener('click', (event) => {
 root.addEventListener('click', (event) => {
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze]'
+    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-kb-col-toggle],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze]'
   )
   if (!target) return
   if (target.dataset.peekTerminal !== undefined) {
@@ -4522,6 +4716,22 @@ root.addEventListener('click', (event) => {
   }
   if (target.hasAttribute('data-export-diag')) {
     void exportDiagnosticsJson()
+    return
+  }
+  if (target.dataset.pipeView) {
+    const next: PipelineViewMode = target.dataset.pipeView === 'kanban' ? 'kanban' : 'list'
+    if (next !== pipelineViewMode) {
+      pipelineViewMode = next
+      savePipelineViewMode(next)
+      render()
+    }
+    return
+  }
+  if (target.dataset.kbColToggle) {
+    const columnId = target.dataset.kbColToggle
+    if (expandedEmptyKanbanColumns.has(columnId)) expandedEmptyKanbanColumns.delete(columnId)
+    else expandedEmptyKanbanColumns.add(columnId)
+    render()
     return
   }
   if (target.dataset.itemsTab) {
