@@ -19,6 +19,10 @@ import {
 
 export const MAX_ACTIVITY_FEED_EVENTS = 25
 export const MAX_ACTIVITY_FEED_SUMMARY = 110
+export const MAX_ACTIVITY_FEED_DETAIL = 900
+export const MAX_ACTIVITY_FEED_DETAIL_TOTAL_BYTES = 20_000
+const MAX_WORKER_SHORT_NAME = 48
+const MAX_WORKER_SPEC_EXCERPT = 500
 
 const EXCLUDED_MESSAGE_TYPES = new Set(['status', 'dispatch', 'heartbeat'])
 const INCLUDED_MESSAGE_TYPES = new Set<ActivityFeedEventKind>([
@@ -51,6 +55,8 @@ export interface ActivityFeedKnownBot {
   id?: string
   name?: string
   chatId?: string
+  folder?: string
+  hostId?: string
   sessionIds?: readonly string[]
 }
 
@@ -59,12 +65,28 @@ export interface ActivityFeedSessionBotRef {
   botName?: string
 }
 
+export interface ActivityFeedWorkerMeta {
+  ordinal?: number
+  label?: string
+  workspaceId?: string
+  worktreeId?: string
+  worktreeName?: string
+  worktreeBranch?: string
+  worktreeIdentityKey?: string
+  hostId?: string
+  botId?: string
+  chatId?: string
+  taskTitle?: string
+}
+
 export interface ActivityFeedMessageRow {
   id?: unknown
   from_handle?: unknown
   to_handle?: unknown
   type?: unknown
   subject?: unknown
+  body?: unknown
+  run_id?: unknown
   created_at?: unknown
 }
 
@@ -74,23 +96,33 @@ export interface ActivityFeedContextRow {
   assignee_handle?: unknown
   assignee_orca_session_id?: unknown
   creator_orca_session_id?: unknown
+  creator_handle?: unknown
   dispatched_at?: unknown
   completed_at?: unknown
   status?: unknown
   origin_ref?: unknown
   for_message_id?: unknown
+  progress_note?: unknown
+  brief_context?: unknown
+  last_failure?: unknown
+  termination_reason?: unknown
 }
 
 export interface ActivityFeedWorkerStateRow {
   dispatch_id?: unknown
   state?: unknown
   agent_terminal_handle?: unknown
+  worktree_id?: unknown
+  stage?: unknown
+  last_error?: unknown
 }
 
 export interface ActivityFeedTaskRow {
   id?: unknown
   task_title?: unknown
   display_name?: unknown
+  spec?: unknown
+  status?: unknown
 }
 
 export interface ActivityFeedItemRow {
@@ -136,6 +168,8 @@ export interface ActivityFeedRawData {
   domainRecords?: readonly ActivityFeedDomainRecordRow[]
   knownBots?: readonly ActivityFeedKnownBot[]
   sessionBots?: Record<string, ActivityFeedSessionBotRef>
+  workerMeta?: Record<string, ActivityFeedWorkerMeta>
+  workerOrdinals?: Record<string, number>
   resolveHandle?: (handle: string) => string | undefined
 }
 
@@ -143,6 +177,8 @@ export interface ActivityFeedReadOptions extends LocalRuntimeReadOptions {
   paths?: Partial<LocalUsageDbPaths>
   knownBots?: readonly ActivityFeedKnownBot[]
   sessionBots?: Record<string, ActivityFeedSessionBotRef>
+  workerMeta?: Record<string, ActivityFeedWorkerMeta>
+  workerOrdinals?: Record<string, number>
   resolveHandle?: (handle: string) => string | undefined
 }
 
@@ -192,6 +228,89 @@ export function truncateFeedText(value: unknown, maxChars = MAX_ACTIVITY_FEED_SU
   return `${clean.slice(0, maxChars - 1)}…`
 }
 
+/** Limpa e trunca texto multilinha do detalhe, preservando quebras úteis. */
+export function formatActivityDetail(
+  value: unknown,
+  maxChars = MAX_ACTIVITY_FEED_DETAIL
+): string {
+  const raw = typeof value === 'string' ? value : ''
+  if (!raw.trim() || maxChars <= 0) return ''
+  const lines = raw
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+  const kept: string[] = []
+  for (const line of lines) {
+    if (!line) {
+      if (kept.length > 0 && kept[kept.length - 1] !== '') kept.push('')
+      continue
+    }
+    kept.push(line)
+  }
+  while (kept.length > 0 && kept[kept.length - 1] === '') kept.pop()
+  const clean = kept.join('\n')
+  if (clean.length <= maxChars) return clean
+  if (maxChars === 1) return '…'
+  let end = maxChars - 1
+  const last = clean.charCodeAt(end - 1)
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1
+  return `${clean.slice(0, end)}…`
+}
+
+function utf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).length
+}
+
+function truncateUtf8(value: string, maxBytes: number): string | undefined {
+  if (maxBytes <= 0) return undefined
+  if (utf8ByteLength(value) <= maxBytes) return value
+  const ellipsis = '…'
+  const budget = maxBytes - utf8ByteLength(ellipsis)
+  if (budget <= 0) return undefined
+  let out = ''
+  let used = 0
+  for (const char of value) {
+    const bytes = utf8ByteLength(char)
+    if (used + bytes > budget) break
+    out += char
+    used += bytes
+  }
+  return out ? `${out}${ellipsis}` : undefined
+}
+
+function feedDetailFromLines(lines: readonly (string | undefined | null | false)[]): string | undefined {
+  const text = lines.filter((line): line is string => typeof line === 'string' && line.trim() !== '').join('\n')
+  const clean = formatActivityDetail(text)
+  return clean || undefined
+}
+
+function withDetail(event: ActivityFeedEvent, detail: string | undefined): ActivityFeedEvent {
+  const clean = formatActivityDetail(detail)
+  return clean ? { ...event, detailText: clean } : event
+}
+
+function applyActivityDetailBudget(events: ActivityFeedEvent[]): ActivityFeedEvent[] {
+  let usedBytes = 0
+  return events.map((event) => {
+    const detail = event.detailText
+    if (!detail) return event
+    const bytes = utf8ByteLength(detail)
+    const remaining = MAX_ACTIVITY_FEED_DETAIL_TOTAL_BYTES - usedBytes
+    if (bytes <= remaining) {
+      usedBytes += bytes
+      return event
+    }
+    const fitted = truncateUtf8(detail, remaining)
+    if (!fitted) {
+      const copy: ActivityFeedEvent = { ...event }
+      delete copy.detailText
+      return copy
+    }
+    usedBytes += utf8ByteLength(fitted)
+    return { ...event, detailText: fitted }
+  })
+}
+
 export function shortHandleId(handle: string): string {
   const raw = handle.trim()
   if (!raw) return '???'
@@ -204,37 +323,191 @@ export function unknownHandleLabel(handle: string): string {
   return `desconhecido (${shortHandleId(handle)})`
 }
 
+interface BotIdentity {
+  label?: string
+  botId?: string
+  chatId?: string
+  folder?: string
+  hostId?: string
+}
+
+interface ParsedTaskInfo {
+  id: string
+  title?: string
+  displayName?: string
+  spec?: string
+  status?: string
+}
+
+interface ParsedDispatch {
+  dispatchId: string
+  taskId?: string
+  assigneeHandle?: string
+  assigneeSessionId?: string
+  creatorSessionId?: string
+  creatorHandle?: string
+  originRef?: string
+  itemUid?: string
+  dispatchedAtMs?: number
+  completedAtMs?: number
+  status?: string
+  progressNote?: string
+  briefContext?: string
+  lastFailure?: string
+  terminationReason?: string
+  taskTitle?: string
+  taskSpec?: string
+  taskStatus?: string
+  workerState?: string
+  workerStage?: string
+  workerLastError?: string
+  worktreeId?: string
+  worktreeName?: string
+  worktreeBranch?: string
+  worktreeIdentityKey?: string
+  hostId?: string
+  metaLabel?: string
+  ordinal?: number
+  label: string
+  item?: ParsedItemInfo
+  ownerBot?: BotIdentity
+  creatorBot?: BotIdentity
+  botId?: string
+  chatId?: string
+  sessionId?: string
+}
+
 interface HandleResolver {
   resolve: (handle: string) => string
   resolveBotIdentity: (botId?: string, chatId?: string) => string
+  resolveBotIdentityInfo: (botId?: string, chatId?: string) => BotIdentity
+  resolveBotInfoForHandle: (handle: string) => BotIdentity
+  resolveDispatch: (handle: string) => ParsedDispatch | undefined
+  dispatchById: (dispatchId: string | undefined) => ParsedDispatch | undefined
+  creatorLabel: (dispatch: ParsedDispatch) => string
+  dispatchFields: (dispatch: ParsedDispatch | undefined) => Partial<ActivityFeedEvent>
+  dispatchDetailLines: (dispatch: ParsedDispatch) => (string | undefined)[]
 }
 
-function buildHandleResolver(data: ActivityFeedRawData): HandleResolver {
-  const sessionLabels = new Map<string, string>()
-  const botIdLabels = new Map<string, string>()
+function hasIdentity(info: BotIdentity | undefined): info is BotIdentity {
+  return Boolean(
+    info &&
+      (info.label || info.botId || info.chatId || info.folder || info.hostId)
+  )
+}
 
-  const addSessionLabel = (sessionId: string | undefined, label: string | undefined): void => {
-    const key = sessionId?.trim().toLowerCase()
-    const cleanLabel = label?.trim()
-    if (!key || !cleanLabel) return
-    if (!sessionLabels.has(key)) sessionLabels.set(key, cleanLabel)
+function pickIdentity(
+  sources: readonly (BotIdentity | undefined)[],
+  explicit: { botId?: string; chatId?: string } = {}
+): BotIdentity {
+  const result: BotIdentity = {}
+  const label = sources.find((source) => source?.label)?.label
+  if (label) result.label = label
+  const botId = explicit.botId ?? sources.find((source) => source?.botId)?.botId
+  if (botId) result.botId = botId
+  const chatId = explicit.chatId ?? sources.find((source) => source?.chatId)?.chatId
+  if (chatId) result.chatId = chatId
+  const folder = sources.find((source) => source?.folder)?.folder
+  if (folder) result.folder = folder
+  const hostId = sources.find((source) => source?.hostId)?.hostId
+  if (hostId) result.hostId = hostId
+  return result
+}
+
+function worktreePathTail(value: string | undefined): string | undefined {
+  const raw = (value ?? '').trim()
+  if (!raw) return undefined
+  if (raw.startsWith('folder:')) return 'Pasta'
+  const separator = raw.indexOf('::')
+  const pathPart = separator >= 0 ? raw.slice(separator + 2) : raw
+  const tail = pathPart.split(/[\\/]/).filter(Boolean).pop()
+  if (tail) return tail
+  if (separator >= 0) return undefined
+  return raw.length <= 60 && !/^[0-9a-f-]{16,}$/i.test(raw) ? raw : undefined
+}
+
+function shortWorkerName(value: unknown): string | undefined {
+  const clean = truncateFeedText(value, MAX_WORKER_SHORT_NAME)
+  return clean || undefined
+}
+
+function composeWorkerLabel(dispatch: ParsedDispatch): string | undefined {
+  if (dispatch.metaLabel) return dispatch.metaLabel
+  const itemTag = dispatch.item ? `(#${dispatch.item.number})` : undefined
+  const taskName = shortWorkerName(dispatch.taskTitle)
+  const worktreeName = shortWorkerName(dispatch.worktreeName ?? dispatch.worktreeBranch)
+  const shortName = taskName ?? worktreeName
+  if (dispatch.ordinal !== undefined) {
+    if (itemTag) return `Worker #${dispatch.ordinal} ${itemTag}`
+    return shortName ? `Worker #${dispatch.ordinal} · ${shortName}` : `Worker #${dispatch.ordinal}`
   }
-  const addBotIdLabel = (botId: string | undefined, label: string | undefined): void => {
-    const key = botId?.trim().toLowerCase()
-    const cleanLabel = label?.trim()
-    if (!key || !cleanLabel) return
-    if (!botIdLabels.has(key)) botIdLabels.set(key, cleanLabel)
+  if (shortName) return itemTag ? `${shortName} ${itemTag}` : shortName
+  if (itemTag) return `Worker ${itemTag}`
+  const botLabel = dispatch.ownerBot?.label ?? dispatch.creatorBot?.label
+  if (botLabel) return `Worker · ${botLabel}`
+  return undefined
+}
+
+function sessionIdFromHandle(handle: string | undefined): string | undefined {
+  const raw = (handle ?? '').trim()
+  if (raw.toLowerCase().startsWith('orca_session_id:')) {
+    return nonEmptyString(raw.slice('orca_session_id:'.length))
+  }
+  return undefined
+}
+
+function buildHandleResolver(
+  data: ActivityFeedRawData,
+  items: Map<string, ParsedItemInfo>,
+  dispatchToItem: Map<string, string>
+): HandleResolver {
+  const sessionInfo = new Map<string, BotIdentity>()
+  const botInfo = new Map<string, BotIdentity>()
+
+  const mergeInfo = (
+    map: Map<string, BotIdentity>,
+    keyRaw: string | undefined,
+    rawInfo: BotIdentity
+  ): void => {
+    const key = keyRaw?.trim().toLowerCase()
+    if (!key) return
+    const info = pickIdentity([rawInfo])
+    const existing = map.get(key)
+    if (!existing) {
+      map.set(key, info)
+      return
+    }
+    const merged: BotIdentity = { ...existing }
+    if ((!merged.label || merged.label === merged.botId) && info.label) merged.label = info.label
+    if (!merged.botId && info.botId) merged.botId = info.botId
+    if (!merged.chatId && info.chatId) merged.chatId = info.chatId
+    if (!merged.folder && info.folder) merged.folder = info.folder
+    if (!merged.hostId && info.hostId) merged.hostId = info.hostId
+    map.set(key, merged)
   }
 
   for (const [sessionId, ref] of Object.entries(data.sessionBots ?? {})) {
-    addSessionLabel(sessionId, nonEmptyString(ref?.botName) ?? nonEmptyString(ref?.botId))
+    const botId = nonEmptyString(ref?.botId)
+    const label = nonEmptyString(ref?.botName) ?? botId
+    if (!label && !botId) continue
+    const info: BotIdentity = { ...(label ? { label } : {}), ...(botId ? { botId } : {}) }
+    mergeInfo(sessionInfo, sessionId, info)
+    if (botId) mergeInfo(botInfo, botId, info)
   }
   for (const bot of data.knownBots ?? []) {
-    const label = nonEmptyString(bot.name) ?? nonEmptyString(bot.id)
+    const botId = nonEmptyString(bot.id)
+    const label = nonEmptyString(bot.name) ?? botId
     if (!label) continue
-    addBotIdLabel(nonEmptyString(bot.id), label)
-    addSessionLabel(nonEmptyString(bot.chatId), label)
-    for (const sessionId of bot.sessionIds ?? []) addSessionLabel(sessionId, label)
+    const info: BotIdentity = {
+      label,
+      ...(botId ? { botId } : {}),
+      ...(nonEmptyString(bot.chatId) ? { chatId: nonEmptyString(bot.chatId) } : {}),
+      ...(nonEmptyString(bot.folder) ? { folder: nonEmptyString(bot.folder) } : {}),
+      ...(nonEmptyString(bot.hostId) ? { hostId: nonEmptyString(bot.hostId) } : {})
+    }
+    if (botId) mergeInfo(botInfo, botId, info)
+    mergeInfo(sessionInfo, nonEmptyString(bot.chatId), info)
+    for (const sessionId of bot.sessionIds ?? []) mergeInfo(sessionInfo, sessionId, info)
   }
 
   const nativeToSession = new Map<string, string>()
@@ -257,77 +530,378 @@ function buildHandleResolver(data: ActivityFeedRawData): HandleResolver {
     }
   }
 
-  const handleToSession = new Map<string, string>()
-  const dispatchSessions = new Map<string, string>()
-  for (const context of data.contexts ?? []) {
-    const dispatchId = nonEmptyString(context.id)
-    const sessionId = nonEmptyString(context.assignee_orca_session_id)
-    if (dispatchId && sessionId) dispatchSessions.set(dispatchId, sessionId)
-    const assigneeHandle = nonEmptyString(context.assignee_handle)
-    if (assigneeHandle && sessionId) {
-      handleToSession.set(assigneeHandle.toLowerCase(), sessionId)
+  const resolveBotInfoForHandle = (handleRaw: string): BotIdentity => {
+    const handle = (handleRaw ?? '').trim()
+    if (!handle) return {}
+    const explicit = nonEmptyString(data.resolveHandle?.(handle))
+    if (explicit) return { label: explicit }
+    const lowered = handle.toLowerCase()
+    const direct = sessionInfo.get(lowered) ?? botInfo.get(lowered)
+    if (direct) return direct
+    if (lowered.startsWith('orca_session_id:')) {
+      const token = handle.slice('orca_session_id:'.length).trim()
+      const key = token.toLowerCase()
+      const via = sessionInfo.get(key) ?? botInfo.get(key)
+      if (via) return via
+      const nativeSession = nativeToSession.get(key)
+      if (nativeSession) {
+        const fromNative = sessionInfo.get(nativeSession) ?? botInfo.get(nativeSession)
+        if (fromNative) return fromNative
+      }
     }
-  }
-  for (const worker of data.workerStates ?? []) {
-    const dispatchId = nonEmptyString(worker.dispatch_id)
-    const sessionId = dispatchId ? dispatchSessions.get(dispatchId) : undefined
-    const terminalHandle = nonEmptyString(worker.agent_terminal_handle)
-    if (terminalHandle && sessionId) {
-      handleToSession.set(terminalHandle.toLowerCase(), sessionId)
+    if (lowered.startsWith('bot:')) {
+      const key = handle.slice('bot:'.length).trim().toLowerCase()
+      const via = botInfo.get(key) ?? sessionInfo.get(key)
+      if (via) return via
     }
+    const nativeSession = nativeToSession.get(lowered)
+    if (nativeSession) {
+      const fromNative = sessionInfo.get(nativeSession) ?? botInfo.get(nativeSession)
+      if (fromNative) return fromNative
+    }
+    return {}
   }
 
-  const labelForSession = (sessionId: string | undefined): string | undefined => {
-    const key = sessionId?.trim().toLowerCase()
-    if (!key) return undefined
-    return sessionLabels.get(key) ?? botIdLabels.get(key)
+  const resolveBotIdentityInfo = (botIdRaw?: string, chatIdRaw?: string): BotIdentity => {
+    const botId = nonEmptyString(botIdRaw)
+    const chatId = nonEmptyString(chatIdRaw)
+    const chatKey = chatId?.toLowerCase()
+    const botKey = botId?.toLowerCase()
+    const sources = [
+      chatKey ? sessionInfo.get(chatKey) ?? botInfo.get(chatKey) : undefined,
+      botKey ? botInfo.get(botKey) : undefined,
+      botKey ? sessionInfo.get(botKey) : undefined
+    ]
+    return pickIdentity(sources, {
+      ...(botId ? { botId } : {}),
+      ...(chatId ? { chatId } : {})
+    })
   }
 
   const resolveBotIdentity = (botIdRaw?: string, chatIdRaw?: string): string => {
-    const chatId = nonEmptyString(chatIdRaw)
     const botId = nonEmptyString(botIdRaw)
-    const label =
-      labelForSession(chatId) ??
-      (botId ? botIdLabels.get(botId.toLowerCase()) : undefined) ??
-      labelForSession(botId)
-    if (label) return label
+    const chatId = nonEmptyString(chatIdRaw)
+    const info = resolveBotIdentityInfo(botId, chatId)
+    if (info.label) return info.label
     return unknownHandleLabel(botId ?? chatId ?? '')
+  }
+
+  const taskById = new Map<string, ParsedTaskInfo>()
+  for (const row of data.tasks ?? []) {
+    const id = nonEmptyString(row.id)
+    if (!id) continue
+    taskById.set(id, {
+      id,
+      ...(nonEmptyString(row.task_title) ? { title: nonEmptyString(row.task_title) } : {}),
+      ...(nonEmptyString(row.display_name) ? { displayName: nonEmptyString(row.display_name) } : {}),
+      ...(nonEmptyString(row.spec) ? { spec: nonEmptyString(row.spec) } : {}),
+      ...(nonEmptyString(row.status) ? { status: nonEmptyString(row.status) } : {})
+    })
+  }
+
+  const stateByDispatch = new Map<string, ActivityFeedWorkerStateRow>()
+  const stateByTerminal = new Map<string, ActivityFeedWorkerStateRow>()
+  for (const row of data.workerStates ?? []) {
+    const dispatchId = nonEmptyString(row.dispatch_id)?.toLowerCase()
+    if (dispatchId && !stateByDispatch.has(dispatchId)) stateByDispatch.set(dispatchId, row)
+    const terminal = nonEmptyString(row.agent_terminal_handle)?.toLowerCase()
+    if (terminal && !stateByTerminal.has(terminal)) stateByTerminal.set(terminal, row)
+  }
+
+  const metaByDispatch = new Map<string, ActivityFeedWorkerMeta>()
+  for (const [dispatchId, meta] of Object.entries(data.workerMeta ?? {})) {
+    const key = dispatchId.trim().toLowerCase()
+    if (key && meta) metaByDispatch.set(key, meta)
+  }
+  const ordinalOverrides = new Map<string, number>()
+  for (const [dispatchId, ordinal] of Object.entries(data.workerOrdinals ?? {})) {
+    if (typeof ordinal === 'number' && Number.isFinite(ordinal) && ordinal > 0) {
+      ordinalOverrides.set(dispatchId.trim().toLowerCase(), ordinal)
+    }
+  }
+
+  const dispatchById = new Map<string, ParsedDispatch>()
+  const dispatchByHandle = new Map<string, ParsedDispatch>()
+  const dispatchBySession = new Map<string, ParsedDispatch>()
+
+  for (const row of data.contexts ?? []) {
+    const dispatchId = nonEmptyString(row.id)
+    if (!dispatchId) continue
+    const dispatchKey = dispatchId.toLowerCase()
+    const assigneeHandle = nonEmptyString(row.assignee_handle)
+    const stateRow =
+      stateByDispatch.get(dispatchKey) ??
+      (assigneeHandle ? stateByTerminal.get(assigneeHandle.toLowerCase()) : undefined)
+    const meta = metaByDispatch.get(dispatchKey)
+    const taskId = nonEmptyString(row.task_id)
+    const task = taskId ? taskById.get(taskId) : undefined
+    const originRef = nonEmptyString(row.origin_ref)
+    const originItemUid =
+      originRef?.startsWith('bot-item:')
+        ? nonEmptyString(originRef.slice('bot-item:'.length))
+        : undefined
+    const itemUid =
+      (originItemUid && items.has(originItemUid) ? originItemUid : undefined) ??
+      dispatchToItem.get(dispatchId)
+    const item = itemUid ? items.get(itemUid) : undefined
+    const assigneeSessionId = nonEmptyString(row.assignee_orca_session_id)
+    const creatorSessionId = nonEmptyString(row.creator_orca_session_id)
+    const creatorHandle = nonEmptyString(row.creator_handle)
+    const worktreeId =
+      nonEmptyString(meta?.workspaceId) ??
+      nonEmptyString(meta?.worktreeId) ??
+      nonEmptyString(stateRow?.worktree_id)
+    const worktreeName =
+      nonEmptyString(meta?.worktreeName) ?? worktreePathTail(worktreeId)
+    const worktreeBranch = nonEmptyString(meta?.worktreeBranch) ?? worktreePathTail(worktreeId)
+    const taskTitle =
+      nonEmptyString(task?.title) ??
+      nonEmptyString(task?.displayName) ??
+      nonEmptyString(meta?.taskTitle)
+    const ownerBot = item ? resolveBotIdentityInfo(item.ownerBotId, item.chatId) : {}
+    const creatorBot = pickIdentity([
+      creatorSessionId ? resolveBotIdentityInfo(undefined, creatorSessionId) : undefined,
+      creatorHandle ? resolveBotInfoForHandle(creatorHandle) : undefined,
+      hasIdentity(ownerBot) ? ownerBot : undefined
+    ])
+    const dispatchedAtMs = parseUtcTimestampMs(row.dispatched_at)
+    const completedAtMs = parseUtcTimestampMs(row.completed_at)
+    const dispatch: ParsedDispatch = {
+      dispatchId,
+      ...(taskId ? { taskId } : {}),
+      ...(assigneeHandle ? { assigneeHandle } : {}),
+      ...(assigneeSessionId ? { assigneeSessionId } : {}),
+      ...(creatorSessionId ? { creatorSessionId } : {}),
+      ...(creatorHandle ? { creatorHandle } : {}),
+      ...(originRef ? { originRef } : {}),
+      ...(itemUid ? { itemUid } : {}),
+      ...(dispatchedAtMs !== undefined ? { dispatchedAtMs } : {}),
+      ...(completedAtMs !== undefined ? { completedAtMs } : {}),
+      ...(nonEmptyString(row.status) ? { status: nonEmptyString(row.status) } : {}),
+      ...(nonEmptyString(row.progress_note) ? { progressNote: nonEmptyString(row.progress_note) } : {}),
+      ...(nonEmptyString(row.brief_context) ? { briefContext: nonEmptyString(row.brief_context) } : {}),
+      ...(nonEmptyString(row.last_failure) ? { lastFailure: nonEmptyString(row.last_failure) } : {}),
+      ...(nonEmptyString(row.termination_reason)
+        ? { terminationReason: nonEmptyString(row.termination_reason) }
+        : {}),
+      ...(taskTitle ? { taskTitle } : {}),
+      ...(nonEmptyString(task?.spec) ? { taskSpec: nonEmptyString(task?.spec) } : {}),
+      ...(nonEmptyString(task?.status) ? { taskStatus: nonEmptyString(task?.status) } : {}),
+      ...(stateRow && nonEmptyString(stateRow.state)
+        ? { workerState: nonEmptyString(stateRow.state) }
+        : {}),
+      ...(stateRow && nonEmptyString(stateRow.stage)
+        ? { workerStage: nonEmptyString(stateRow.stage) }
+        : {}),
+      ...(stateRow && nonEmptyString(stateRow.last_error)
+        ? { workerLastError: nonEmptyString(stateRow.last_error) }
+        : {}),
+      ...(worktreeId ? { worktreeId } : {}),
+      ...(worktreeName ? { worktreeName } : {}),
+      ...(worktreeBranch ? { worktreeBranch } : {}),
+      ...(nonEmptyString(meta?.worktreeIdentityKey)
+        ? { worktreeIdentityKey: nonEmptyString(meta?.worktreeIdentityKey) }
+        : {}),
+      ...(nonEmptyString(meta?.hostId) ? { hostId: nonEmptyString(meta?.hostId) } : {}),
+      ...(nonEmptyString(meta?.label) ? { metaLabel: nonEmptyString(meta?.label) } : {}),
+      ...(item ? { item } : {}),
+      ...(hasIdentity(ownerBot) ? { ownerBot } : {}),
+      ...(hasIdentity(creatorBot) ? { creatorBot } : {}),
+      botId:
+        item?.ownerBotId ??
+        nonEmptyString(meta?.botId) ??
+        creatorBot.botId ??
+        ownerBot.botId,
+      chatId:
+        item?.chatId ??
+        nonEmptyString(meta?.chatId) ??
+        creatorBot.chatId ??
+        ownerBot.chatId,
+      sessionId: assigneeSessionId,
+      label: ''
+    }
+    const explicitOrdinal =
+      meta?.ordinal !== undefined ? meta.ordinal : ordinalOverrides.get(dispatchKey)
+    if (typeof explicitOrdinal === 'number' && Number.isFinite(explicitOrdinal) && explicitOrdinal > 0) {
+      dispatch.ordinal = explicitOrdinal
+    }
+    dispatchById.set(dispatchKey, dispatch)
+    for (const key of [
+      assigneeHandle,
+      nonEmptyString(stateRow?.agent_terminal_handle),
+      `dispatch:${dispatchId}`
+    ]) {
+      const lowered = key?.trim().toLowerCase()
+      if (lowered && !dispatchByHandle.has(lowered)) dispatchByHandle.set(lowered, dispatch)
+    }
+    const sessionKey = assigneeSessionId?.toLowerCase()
+    if (sessionKey && !dispatchBySession.has(sessionKey)) {
+      dispatchBySession.set(sessionKey, dispatch)
+    }
+  }
+
+  for (const row of data.workerStates ?? []) {
+    const dispatchId = nonEmptyString(row.dispatch_id)
+    if (!dispatchId) continue
+    const dispatchKey = dispatchId.toLowerCase()
+    if (dispatchById.has(dispatchKey)) continue
+    const meta = metaByDispatch.get(dispatchKey)
+    const terminalHandle = nonEmptyString(row.agent_terminal_handle)
+    const worktreeId =
+      nonEmptyString(meta?.workspaceId) ??
+      nonEmptyString(meta?.worktreeId) ??
+      nonEmptyString(row.worktree_id)
+    const worktreeName = nonEmptyString(meta?.worktreeName) ?? worktreePathTail(worktreeId)
+    const worktreeBranch = nonEmptyString(meta?.worktreeBranch) ?? worktreePathTail(worktreeId)
+    const dispatch: ParsedDispatch = {
+      dispatchId,
+      ...(terminalHandle ? { assigneeHandle: terminalHandle } : {}),
+      ...(nonEmptyString(row.state) ? { workerState: nonEmptyString(row.state) } : {}),
+      ...(nonEmptyString(row.stage) ? { workerStage: nonEmptyString(row.stage) } : {}),
+      ...(nonEmptyString(row.last_error) ? { workerLastError: nonEmptyString(row.last_error) } : {}),
+      ...(worktreeId ? { worktreeId } : {}),
+      ...(worktreeName ? { worktreeName } : {}),
+      ...(worktreeBranch ? { worktreeBranch } : {}),
+      ...(nonEmptyString(meta?.worktreeIdentityKey)
+        ? { worktreeIdentityKey: nonEmptyString(meta?.worktreeIdentityKey) }
+        : {}),
+      ...(nonEmptyString(meta?.hostId) ? { hostId: nonEmptyString(meta?.hostId) } : {}),
+      ...(nonEmptyString(meta?.label) ? { metaLabel: nonEmptyString(meta?.label) } : {}),
+      ...(nonEmptyString(meta?.taskTitle) ? { taskTitle: nonEmptyString(meta?.taskTitle) } : {}),
+      label: ''
+    }
+    const explicitOrdinal =
+      meta?.ordinal !== undefined ? meta.ordinal : ordinalOverrides.get(dispatchKey)
+    if (typeof explicitOrdinal === 'number' && Number.isFinite(explicitOrdinal) && explicitOrdinal > 0) {
+      dispatch.ordinal = explicitOrdinal
+    }
+    dispatchById.set(dispatchKey, dispatch)
+    for (const key of [terminalHandle, `dispatch:${dispatchId}`]) {
+      const lowered = key?.trim().toLowerCase()
+      if (lowered && !dispatchByHandle.has(lowered)) dispatchByHandle.set(lowered, dispatch)
+    }
+  }
+
+  for (const dispatch of dispatchById.values()) {
+    dispatch.label =
+      composeWorkerLabel(dispatch) ??
+      unknownHandleLabel(
+        dispatch.assigneeHandle ?? dispatch.assigneeSessionId ?? dispatch.dispatchId
+      )
+  }
+
+  const resolveDispatch = (handleRaw: string): ParsedDispatch | undefined => {
+    const handle = (handleRaw ?? '').trim()
+    if (!handle) return undefined
+    const lowered = handle.toLowerCase()
+    if (lowered.startsWith('dispatch:')) {
+      return dispatchById.get(lowered.slice('dispatch:'.length).trim())
+    }
+    const byHandle = dispatchByHandle.get(lowered)
+    if (byHandle) return byHandle
+    const byId = dispatchById.get(lowered)
+    if (byId) return byId
+    if (lowered.startsWith('orca_session_id:')) {
+      const token = lowered.slice('orca_session_id:'.length).trim()
+      const bySession = dispatchBySession.get(token)
+      if (bySession) return bySession
+    }
+    return dispatchBySession.get(lowered)
+  }
+
+  const dispatchByIdLookup = (dispatchId: string | undefined): ParsedDispatch | undefined => {
+    const key = nonEmptyString(dispatchId)?.toLowerCase()
+    return key ? dispatchById.get(key) : undefined
+  }
+
+  const creatorLabel = (dispatch: ParsedDispatch): string => {
+    const label = dispatch.creatorBot?.label ?? dispatch.ownerBot?.label
+    if (label) return label
+    const fallbackId =
+      dispatch.creatorSessionId ??
+      dispatch.creatorHandle ??
+      dispatch.ownerBot?.botId ??
+      dispatch.item?.ownerBotId ??
+      dispatch.botId ??
+      ''
+    return unknownHandleLabel(fallbackId)
+  }
+
+  const dispatchFields = (dispatch: ParsedDispatch | undefined): Partial<ActivityFeedEvent> => {
+    if (!dispatch) return {}
+    return {
+      ...(dispatch.botId ? { botId: dispatch.botId } : {}),
+      ...(dispatch.chatId ? { chatId: dispatch.chatId } : {}),
+      ...(dispatch.sessionId ? { sessionId: dispatch.sessionId } : {}),
+      ...(dispatch.worktreeId ? { workspaceId: dispatch.worktreeId } : {}),
+      ...(dispatch.worktreeBranch ? { worktreeBranch: dispatch.worktreeBranch } : {}),
+      ...(dispatch.worktreeIdentityKey
+        ? { worktreeIdentityKey: dispatch.worktreeIdentityKey }
+        : {}),
+      ...(dispatch.hostId ? { hostId: dispatch.hostId } : {}),
+      ...(dispatch.label ? { workerLabel: dispatch.label } : {}),
+      ...(dispatch.item
+        ? {
+            itemUid: dispatch.item.uid,
+            itemNumber: dispatch.item.number,
+            itemOwnerBotId: dispatch.item.ownerBotId
+          }
+        : {})
+    }
+  }
+
+  const dispatchDetailLines = (dispatch: ParsedDispatch): (string | undefined)[] => {
+    const lines: (string | undefined)[] = [`Worker: ${dispatch.label}`]
+    if (dispatch.taskTitle) lines.push(`Tarefa: ${dispatch.taskTitle}`)
+    if (dispatch.item) lines.push(`Item #${dispatch.item.number}: ${dispatch.item.title}`)
+    if (dispatch.worktreeName || dispatch.worktreeBranch) {
+      const parts = [dispatch.worktreeName, dispatch.worktreeBranch].filter(
+        (part, index, all): part is string =>
+          Boolean(part) && all.indexOf(part) === index
+      )
+      lines.push(`Worktree: ${parts.join(' · ')}`)
+    }
+    if (dispatch.progressNote) lines.push(`Progresso: ${dispatch.progressNote}`)
+    if (dispatch.briefContext) lines.push(`Contexto: ${dispatch.briefContext}`)
+    const failure = dispatch.lastFailure ?? dispatch.workerLastError
+    if (failure) lines.push(`Falha: ${failure}`)
+    if (dispatch.terminationReason) lines.push(`Encerramento: ${dispatch.terminationReason}`)
+    const hasNoteOrError = Boolean(
+      dispatch.progressNote ||
+        dispatch.briefContext ||
+        dispatch.lastFailure ||
+        dispatch.terminationReason ||
+        dispatch.workerLastError
+    )
+    if (!hasNoteOrError && dispatch.taskSpec) {
+      lines.push(`Spec: ${formatActivityDetail(dispatch.taskSpec, MAX_WORKER_SPEC_EXCERPT)}`)
+    }
+    return lines
   }
 
   const resolve = (handleRaw: string): string => {
     const handle = (handleRaw ?? '').trim()
     if (!handle) return unknownHandleLabel('')
-    const explicit = data.resolveHandle?.(handle)
-    const explicitClean = nonEmptyString(explicit)
-    if (explicitClean) return explicitClean
-    const lowered = handle.toLowerCase()
-    const direct =
-      sessionLabels.get(lowered) ??
-      botIdLabels.get(lowered) ??
-      labelForSession(lowered)
-    if (direct) return direct
-    if (lowered.startsWith('orca_session_id:')) {
-      const sessionLabel = labelForSession(handle.slice('orca_session_id:'.length))
-      if (sessionLabel) return sessionLabel
-    }
-    if (lowered.startsWith('bot:')) {
-      const botLabel = botIdLabels.get(lowered.slice('bot:'.length))
-      if (botLabel) return botLabel
-    }
-    const viaHandle = handleToSession.get(lowered)
-    if (viaHandle) {
-      const label = labelForSession(viaHandle)
-      if (label) return label
-    }
-    const nativeSession = nativeToSession.get(lowered)
-    if (nativeSession) {
-      const label = labelForSession(nativeSession)
-      if (label) return label
-    }
+    const explicit = nonEmptyString(data.resolveHandle?.(handle))
+    if (explicit) return explicit
+    const dispatch = resolveDispatch(handle)
+    if (dispatch) return dispatch.label
+    const bot = resolveBotInfoForHandle(handle)
+    if (bot.label) return bot.label
     return unknownHandleLabel(handle)
   }
 
-  return { resolve, resolveBotIdentity }
+  return {
+    resolve,
+    resolveBotIdentity,
+    resolveBotIdentityInfo,
+    resolveBotInfoForHandle,
+    resolveDispatch,
+    dispatchById: dispatchByIdLookup,
+    creatorLabel,
+    dispatchFields,
+    dispatchDetailLines
+  }
 }
 
 interface ParsedItemInfo {
@@ -488,15 +1062,79 @@ function eventsFromMessages(
     if (!INCLUDED_MESSAGE_TYPES.has(typeRaw as ActivityFeedEventKind)) continue
     const timestampMs = parseUtcTimestampMs(row.created_at)
     if (timestampMs === undefined) continue
-    const actorLabel = resolver.resolve(nonEmptyString(row.from_handle) ?? '')
-    const targetLabel = resolver.resolve(nonEmptyString(row.to_handle) ?? '')
+    const fromHandle = nonEmptyString(row.from_handle) ?? ''
+    const toHandle = nonEmptyString(row.to_handle) ?? ''
+    const actorDispatch = resolver.resolveDispatch(fromHandle)
+    const targetIsRun = toHandle.toLowerCase().startsWith('run:')
+    const targetDispatch = targetIsRun ? undefined : resolver.resolveDispatch(toHandle)
+
+    let actorLabel = ''
+    let targetLabel = ''
+    let fields: Partial<ActivityFeedEvent> = {}
+
+    if (actorDispatch) {
+      actorLabel = actorDispatch.label
+      fields = resolver.dispatchFields(actorDispatch)
+      if (targetIsRun) {
+        targetLabel = resolver.creatorLabel(actorDispatch)
+      } else if (targetDispatch) {
+        targetLabel = targetDispatch.label
+      } else {
+        const targetInfo = resolver.resolveBotInfoForHandle(toHandle)
+        targetLabel = targetInfo.label ?? resolver.resolve(toHandle)
+      }
+    } else if (targetDispatch) {
+      const actorInfo = resolver.resolveBotInfoForHandle(fromHandle)
+      actorLabel = actorInfo.label ?? resolver.resolve(fromHandle)
+      targetLabel = targetDispatch.label
+      const actorSession = sessionIdFromHandle(fromHandle)
+      fields = {
+        ...(actorInfo.botId ? { botId: actorInfo.botId } : {}),
+        ...(actorInfo.chatId ? { chatId: actorInfo.chatId } : {}),
+        ...(actorSession ? { sessionId: actorSession } : {}),
+        ...(actorInfo.hostId ? { hostId: actorInfo.hostId } : {})
+      }
+    } else {
+      const actorInfo = resolver.resolveBotInfoForHandle(fromHandle)
+      actorLabel = actorInfo.label ?? resolver.resolve(fromHandle)
+      if (targetIsRun) {
+        targetLabel = resolver.resolve(toHandle)
+      } else {
+        const targetInfo = resolver.resolveBotInfoForHandle(toHandle)
+        targetLabel = targetInfo.label ?? resolver.resolve(toHandle)
+      }
+      const actorSession = sessionIdFromHandle(fromHandle)
+      fields = {
+        ...(actorInfo.botId ? { botId: actorInfo.botId } : {}),
+        ...(actorInfo.chatId ? { chatId: actorInfo.chatId } : {}),
+        ...(actorSession ? { sessionId: actorSession } : {}),
+        ...(actorInfo.hostId ? { hostId: actorInfo.hostId } : {})
+      }
+    }
+
+    const subjectFull = typeof row.subject === 'string' ? row.subject.trim() : ''
+    const bodyFull = typeof row.body === 'string' ? row.body.trim() : ''
+    const detail = [subjectFull, bodyFull].filter(Boolean).join('\n\n')
     const subject = truncateFeedText(row.subject, MAX_ACTIVITY_FEED_SUMMARY)
     const summary = subject || typeRaw
+    const linkUid =
+      messageToItem.get(id) ??
+      actorDispatch?.item?.uid ??
+      targetDispatch?.item?.uid
     const event: ActivityFeedEvent = {
-      ...baseEvent(`msg:${id}`, 'handoffs', typeRaw as ActivityFeedEventKind, timestampMs, actorLabel, targetLabel, summary),
-      ...itemLinkFields(items, messageToItem.get(id))
+      ...baseEvent(
+        `msg:${id}`,
+        'handoffs',
+        typeRaw as ActivityFeedEventKind,
+        timestampMs,
+        actorLabel,
+        targetLabel,
+        summary
+      ),
+      ...fields,
+      ...itemLinkFields(items, linkUid)
     }
-    events.push(event)
+    events.push(withDetail(event, detail))
   }
   return events
 }
@@ -511,6 +1149,16 @@ function sessionLabel(
   const cleanHandle = nonEmptyString(handle)
   if (cleanHandle) return resolver.resolve(cleanHandle)
   return resolver.resolve('')
+}
+
+function workerTitleSuffix(workerLabel: string, taskTitle: string | undefined): string {
+  if (!taskTitle) return ''
+  const short = shortWorkerName(taskTitle)
+  if (short) {
+    const prefix = short.replace(/…$/, '').toLowerCase()
+    if (prefix && workerLabel.toLowerCase().includes(prefix)) return ''
+  }
+  return ` · ${taskTitle}`
 }
 
 function eventsFromContexts(
@@ -538,66 +1186,98 @@ function eventsFromContexts(
   for (const row of contexts) {
     const dispatchId = nonEmptyString(row.id)
     if (!dispatchId) continue
+    const dispatch = resolver.dispatchById(dispatchId)
     const taskTitle = titleByTask.get(nonEmptyString(row.task_id) ?? '')
-    const creatorLabel = sessionLabel(
-      nonEmptyString(row.creator_orca_session_id),
-      undefined,
-      resolver
-    )
-    const assigneeLabel = sessionLabel(
-      nonEmptyString(row.assignee_orca_session_id),
-      nonEmptyString(row.assignee_handle),
-      resolver
-    )
+    const creatorLabel = dispatch
+      ? resolver.creatorLabel(dispatch)
+      : sessionLabel(nonEmptyString(row.creator_orca_session_id), undefined, resolver)
+    const assigneeLabel = dispatch
+      ? dispatch.label
+      : sessionLabel(
+          nonEmptyString(row.assignee_orca_session_id),
+          nonEmptyString(row.assignee_handle),
+          resolver
+        )
     const link = itemLinkFields(items, dispatchToItem.get(dispatchId))
-    const titleSuffix = taskTitle ? ` · ${taskTitle}` : ''
+    const titleSuffix = workerTitleSuffix(assigneeLabel, taskTitle)
+    const detail = dispatch ? feedDetailFromLines(resolver.dispatchDetailLines(dispatch)) : undefined
+    const sharedFields: Partial<ActivityFeedEvent> = {
+      dispatchId,
+      ...link,
+      ...(dispatch ? resolver.dispatchFields(dispatch) : {})
+    }
 
     const dispatchedAtMs = parseUtcTimestampMs(row.dispatched_at)
     if (dispatchedAtMs !== undefined) {
-      events.push({
-        ...baseEvent(
-          `worker:start:${dispatchId}`,
-          'workers',
-          'worker_start',
-          dispatchedAtMs,
-          creatorLabel,
-          assigneeLabel,
-          `Worker iniciado · ${dispatchId}${titleSuffix}`
-        ),
-        dispatchId,
-        ...link
-      })
+      events.push(
+        withDetail(
+          {
+            ...baseEvent(
+              `worker:start:${dispatchId}`,
+              'workers',
+              'worker_start',
+              dispatchedAtMs,
+              creatorLabel,
+              assigneeLabel,
+              `Worker iniciado · ${assigneeLabel}${titleSuffix}`
+            ),
+            ...sharedFields
+          },
+          detail
+        )
+      )
     }
 
     const completedAtMs = parseUtcTimestampMs(row.completed_at)
     const state = stateByDispatch.get(dispatchId)
     if (completedAtMs !== undefined && state !== 'stop_unknown') {
       const stateSuffix = state ? ` (${state})` : ''
-      events.push({
-        ...baseEvent(
-          `worker:finish:${dispatchId}`,
-          'workers',
-          'worker_finish',
-          completedAtMs,
-          creatorLabel,
-          assigneeLabel,
-          `Worker finalizado${stateSuffix} · ${dispatchId}${titleSuffix}`
-        ),
-        dispatchId,
-        ...link
-      })
+      events.push(
+        withDetail(
+          {
+            ...baseEvent(
+              `worker:finish:${dispatchId}`,
+              'workers',
+              'worker_finish',
+              completedAtMs,
+              creatorLabel,
+              assigneeLabel,
+              `Worker finalizado${stateSuffix} · ${assigneeLabel}${titleSuffix}`
+            ),
+            ...sharedFields
+          },
+          detail
+        )
+      )
     }
   }
   return events
 }
 
-function actorLabelFromEventData(
+interface ActivityActorInfo {
+  label?: string
+  botId?: string
+  chatId?: string
+  sessionId?: string
+  hostId?: string
+}
+
+function actorInfoFromEventData(
   rawActor: unknown,
   resolver: HandleResolver
-): string | undefined {
+): ActivityActorInfo | undefined {
   if (typeof rawActor === 'string' && !rawActor.trim().startsWith('{')) {
     const clean = rawActor.trim()
-    return clean ? resolver.resolve(clean) : undefined
+    if (!clean) return undefined
+    const info = resolver.resolveBotInfoForHandle(clean)
+    const sessionId = sessionIdFromHandle(clean)
+    return {
+      label: info.label ?? resolver.resolve(clean),
+      ...(info.botId ? { botId: info.botId } : {}),
+      ...(info.chatId ? { chatId: info.chatId } : {}),
+      ...(sessionId ? { sessionId } : {}),
+      ...(info.hostId ? { hostId: info.hostId } : {})
+    }
   }
   const actor = parseJsonRecord(rawActor)
   if (!actor) return undefined
@@ -605,13 +1285,53 @@ function actorLabelFromEventData(
   const chatId = nonEmptyString(actor.chatId)
   if (!botId && !chatId) {
     const sessionId = nonEmptyString(actor.sessionId) ?? nonEmptyString(actor.session_id)
-    return sessionId ? resolver.resolve(`orca_session_id:${sessionId}`) : undefined
+    return sessionId
+      ? { label: resolver.resolve(`orca_session_id:${sessionId}`), sessionId }
+      : undefined
   }
-  return resolver.resolveBotIdentity(botId, chatId)
+  const info = resolver.resolveBotIdentityInfo(botId, chatId)
+  const resolvedBotId = info.botId ?? botId
+  const resolvedChatId = info.chatId ?? chatId
+  return {
+    label: info.label ?? resolver.resolveBotIdentity(botId, chatId),
+    ...(resolvedBotId ? { botId: resolvedBotId } : {}),
+    ...(resolvedChatId ? { chatId: resolvedChatId } : {}),
+    ...(info.hostId ? { hostId: info.hostId } : {})
+  }
 }
 
 function statusLabel(value: string | undefined): string {
   return truncateFeedText(value ?? '?', 32)
+}
+
+function itemOwnerInfo(
+  info: ParsedItemInfo,
+  resolver: HandleResolver
+): { label: string; botId?: string; chatId?: string; hostId?: string } {
+  const owner = resolver.resolveBotIdentityInfo(info.ownerBotId, info.chatId)
+  return {
+    label: owner.label ?? resolver.resolveBotIdentity(info.ownerBotId, info.chatId),
+    botId: owner.botId ?? info.ownerBotId,
+    ...(owner.chatId ?? info.chatId ? { chatId: owner.chatId ?? info.chatId } : {}),
+    ...(owner.hostId ? { hostId: owner.hostId } : {})
+  }
+}
+
+function itemEventFields(
+  link: Pick<ActivityFeedEvent, 'itemUid' | 'itemNumber' | 'itemOwnerBotId'>,
+  owner: { botId?: string; chatId?: string; hostId?: string },
+  actor: ActivityActorInfo | undefined
+): Partial<ActivityFeedEvent> {
+  const botId = actor?.botId ?? owner.botId
+  const chatId = actor?.chatId ?? owner.chatId
+  const hostId = actor?.hostId ?? owner.hostId
+  return {
+    ...link,
+    ...(botId ? { botId } : {}),
+    ...(chatId ? { chatId } : {}),
+    ...(actor?.sessionId ? { sessionId: actor.sessionId } : {}),
+    ...(hostId ? { hostId } : {})
+  }
 }
 
 function eventsFromItems(
@@ -642,7 +1362,9 @@ function eventsFromItems(
       return at - bt || (finiteNumber(a.id) ?? 0) - (finiteNumber(b.id) ?? 0)
     })
     const link = itemLinkFields(items, uid)
-    const ownerLabel = resolver.resolveBotIdentity(info.ownerBotId, info.chatId)
+    const owner = itemOwnerInfo(info, resolver)
+    const ownerLabel = owner.label
+    const titleLine = `Item #${info.number}: ${info.title}`
 
     let madeEvent: ActivityFeedItemEventRow | undefined
     let hasCloseEvent = false
@@ -660,104 +1382,151 @@ function eventsFromItems(
 
     const madeTimestamp = madeEvent ? validMs(madeEvent.created_at) : undefined
     if (madeEvent && madeTimestamp !== undefined) {
-      const actor = actorLabelFromEventData(madeEvent.actor, resolver) ?? ownerLabel
-      events.push({
-        ...baseEvent(
-          `item:made:${finiteNumber(madeEvent.id) ?? uid}`,
-          'items',
-          'item_created',
-          madeTimestamp,
-          actor,
-          ownerLabel,
-          `Item #${info.number} criado: ${info.title}`
-        ),
-        ...link
-      })
+      const actor = actorInfoFromEventData(madeEvent.actor, resolver)
+      const actorLabel = actor?.label ?? ownerLabel
+      events.push(
+        withDetail(
+          {
+            ...baseEvent(
+              `item:made:${finiteNumber(madeEvent.id) ?? uid}`,
+              'items',
+              'item_created',
+              madeTimestamp,
+              actorLabel,
+              ownerLabel,
+              `Item #${info.number} criado: ${info.title}`
+            ),
+            ...itemEventFields(link, owner, actor)
+          },
+          titleLine
+        )
+      )
     } else if (info.createdAtMs !== undefined) {
-      events.push({
-        ...baseEvent(
-          `item:created:${uid}`,
-          'items',
-          'item_created',
-          info.createdAtMs,
-          ownerLabel,
-          ownerLabel,
-          `Item #${info.number} criado: ${info.title}`
-        ),
-        ...link
-      })
+      events.push(
+        withDetail(
+          {
+            ...baseEvent(
+              `item:created:${uid}`,
+              'items',
+              'item_created',
+              info.createdAtMs,
+              ownerLabel,
+              ownerLabel,
+              `Item #${info.number} criado: ${info.title}`
+            ),
+            ...itemEventFields(link, owner, undefined)
+          },
+          titleLine
+        )
+      )
     }
 
     for (const eventRow of sortedEvents) {
       const kind = (nonEmptyString(eventRow.kind) ?? '').toLowerCase()
       const timestampMs = validMs(eventRow.created_at)
       if (timestampMs === undefined) continue
-      const actor = actorLabelFromEventData(eventRow.actor, resolver) ?? ownerLabel
+      const actor = actorInfoFromEventData(eventRow.actor, resolver)
+      const actorLabel = actor?.label ?? ownerLabel
       const eventId = finiteNumber(eventRow.id) ?? `${uid}:${timestampMs}`
+      const fields = itemEventFields(link, owner, actor)
       if (kind === 'status') {
         const data = parseJsonRecord(eventRow.data)
-        const from = nonEmptyString(data?.from)
-        const to = nonEmptyString(data?.to)
-        const toLower = to?.toLowerCase()
-        const note = truncateFeedText(data?.note, 70)
+        const fromRaw = nonEmptyString(data?.from)
+        const toRaw = nonEmptyString(data?.to)
+        const toLower = toRaw?.toLowerCase()
+        const noteRaw = typeof data?.note === 'string' ? data.note.trim() : ''
+        const noteSummary = truncateFeedText(noteRaw, MAX_ACTIVITY_FEED_SUMMARY)
         if (toLower && CLOSING_ITEM_STATUSES.has(toLower)) {
-          events.push({
-            ...baseEvent(
-              `item:event:${eventId}`,
-              'items',
-              'item_closed',
-              timestampMs,
-              actor,
-              ownerLabel,
-              `Item #${info.number} fechado (${statusLabel(to)})${note ? ` · ${note}` : ''}`
-            ),
-            ...link
-          })
+          events.push(
+            withDetail(
+              {
+                ...baseEvent(
+                  `item:event:${eventId}`,
+                  'items',
+                  'item_closed',
+                  timestampMs,
+                  actorLabel,
+                  ownerLabel,
+                  `Item #${info.number} fechado (${statusLabel(toRaw)})${noteSummary ? ` · ${noteSummary}` : ''}`
+                ),
+                ...fields
+              },
+              feedDetailFromLines([
+                titleLine,
+                `Fechado (${toRaw ?? fromRaw ?? 'done'})`,
+                noteRaw ? `Nota: ${noteRaw}` : undefined
+              ])
+            )
+          )
         } else {
-          events.push({
-            ...baseEvent(
-              `item:event:${eventId}`,
-              'items',
-              'item_status',
-              timestampMs,
-              actor,
-              ownerLabel,
-              `Item #${info.number}: ${statusLabel(from)} → ${statusLabel(to)}${note ? ` · ${note}` : ''}`
-            ),
-            ...link
-          })
+          events.push(
+            withDetail(
+              {
+                ...baseEvent(
+                  `item:event:${eventId}`,
+                  'items',
+                  'item_status',
+                  timestampMs,
+                  actorLabel,
+                  ownerLabel,
+                  `Item #${info.number}: ${statusLabel(fromRaw)} → ${statusLabel(toRaw)}${noteSummary ? ` · ${noteSummary}` : ''}`
+                ),
+                ...fields
+              },
+              feedDetailFromLines([
+                titleLine,
+                `Status: ${fromRaw ?? '—'} → ${toRaw ?? '—'}`,
+                noteRaw ? `Nota: ${noteRaw}` : undefined
+              ])
+            )
+          )
         }
       } else if (kind === 'closed') {
         const data = parseJsonRecord(eventRow.data)
-        const note = truncateFeedText(data?.note, 70)
-        events.push({
-          ...baseEvent(
-            `item:event:${eventId}`,
-            'items',
-            'item_closed',
-            timestampMs,
-            actor,
-            ownerLabel,
-            `Item #${info.number} fechado${note ? ` · ${note}` : ''}`
-          ),
-          ...link
-        })
+        const noteRaw = typeof data?.note === 'string' ? data.note.trim() : ''
+        const noteSummary = truncateFeedText(noteRaw, MAX_ACTIVITY_FEED_SUMMARY)
+        events.push(
+          withDetail(
+            {
+              ...baseEvent(
+                `item:event:${eventId}`,
+                'items',
+                'item_closed',
+                timestampMs,
+                actorLabel,
+                ownerLabel,
+                `Item #${info.number} fechado${noteSummary ? ` · ${noteSummary}` : ''}`
+              ),
+              ...fields
+            },
+            feedDetailFromLines([
+              titleLine,
+              'Fechado',
+              noteRaw ? `Nota: ${noteRaw}` : undefined
+            ])
+          )
+        )
       }
     }
 
     if (!hasCloseEvent && info.closedAtMs !== undefined) {
-      events.push({
-        ...baseEvent(
-          `item:closed:${uid}`,
-          'items',
-          'item_closed',
-          info.closedAtMs,
-          ownerLabel,
-          ownerLabel,
-          `Item #${info.number} fechado: ${info.title}`
-        ),
-        ...link
-      })
+      events.push(
+        withDetail(
+          {
+            ...baseEvent(
+              `item:closed:${uid}`,
+              'items',
+              'item_closed',
+              info.closedAtMs,
+              ownerLabel,
+              ownerLabel,
+              `Item #${info.number} fechado: ${info.title}`
+            ),
+            ...itemEventFields(link, owner, undefined)
+          },
+          titleLine
+        )
+      )
     }
   }
   return events
@@ -769,8 +1538,8 @@ export function buildActivityFeed(data: ActivityFeedRawData): ActivityFeedEvent[
   const contexts = data.contexts ?? []
   const itemEvents = data.itemEvents ?? []
   const itemLinks = data.itemLinks ?? []
-  const resolver = buildHandleResolver(data)
   const { dispatchToItem, messageToItem } = buildItemLinks(items, contexts, itemLinks, itemEvents)
+  const resolver = buildHandleResolver(data, items, dispatchToItem)
 
   const drafts: FeedDraft[] = [
     ...eventsFromMessages(data.messages ?? [], items, resolver, messageToItem),
@@ -791,9 +1560,10 @@ export function buildActivityFeed(data: ActivityFeedRawData): ActivityFeedEvent[
     if (!Number.isFinite(event.timestampMs) || event.timestampMs < MIN_VALID_TIMESTAMP_MS) continue
     if (!byId.has(event.id)) byId.set(event.id, event)
   }
-  return [...byId.values()]
+  const sorted = [...byId.values()]
     .sort((a, b) => b.timestampMs - a.timestampMs || a.id.localeCompare(b.id))
     .slice(0, MAX_ACTIVITY_FEED_EVENTS)
+  return applyActivityDetailBudget(sorted)
 }
 
 async function loadSqliteModule(): Promise<SqliteModule | null> {
@@ -878,7 +1648,7 @@ async function readRawDataFromDatabases(
       messages: selectRows<ActivityFeedMessageRow>(
         orchestrationDb,
         'messages',
-        ['id', 'from_handle', 'to_handle', 'type', 'subject', 'created_at'],
+        ['id', 'from_handle', 'to_handle', 'type', 'subject', 'body', 'run_id', 'created_at'],
         { orderBy: 'created_at', limit: 600 }
       ),
       contexts: selectRows<ActivityFeedContextRow>(
@@ -890,24 +1660,29 @@ async function readRawDataFromDatabases(
           'assignee_handle',
           'assignee_orca_session_id',
           'creator_orca_session_id',
+          'creator_handle',
           'dispatched_at',
           'completed_at',
           'status',
           'origin_ref',
-          'for_message_id'
+          'for_message_id',
+          'progress_note',
+          'brief_context',
+          'last_failure',
+          'termination_reason'
         ],
         { limit: 1_500 }
       ),
       workerStates: selectRows<ActivityFeedWorkerStateRow>(
         orchestrationDb,
         'worker_dispatches',
-        ['dispatch_id', 'state', 'agent_terminal_handle'],
+        ['dispatch_id', 'state', 'agent_terminal_handle', 'worktree_id', 'stage', 'last_error'],
         { limit: 1_500 }
       ),
       tasks: selectRows<ActivityFeedTaskRow>(
         orchestrationDb,
         'tasks',
-        ['id', 'task_title', 'display_name'],
+        ['id', 'task_title', 'display_name', 'spec', 'status'],
         { limit: 1_500 }
       ),
       items: selectRows<ActivityFeedItemRow>(
@@ -936,6 +1711,8 @@ async function readRawDataFromDatabases(
       ),
       knownBots: options.knownBots,
       sessionBots: options.sessionBots,
+      workerMeta: options.workerMeta,
+      workerOrdinals: options.workerOrdinals,
       resolveHandle: options.resolveHandle
     }
   } finally {

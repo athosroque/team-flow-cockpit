@@ -643,12 +643,21 @@ export function stageLongLabel(
   return custom || STAGE_LONG[stage] || stage
 }
 
+function normalizeStatusKey(value: unknown): string {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-')
+}
+
 /** Rótulo semântico pt-BR de status de item. */
 export function taskStatusLabel(status: TaskStatus | string): string {
-  switch (status) {
+  const key = normalizeStatusKey(status)
+  switch (key) {
     case 'needs-you':
       return 'Needs you'
     case 'in-progress':
+    case 'inprogress':
       return 'Em execução'
     case 'reviewing':
       return 'Revisando'
@@ -660,8 +669,18 @@ export function taskStatusLabel(status: TaskStatus | string): string {
       return 'Concluído'
     case 'blocked':
       return 'Bloqueado'
+    case 'stopped':
+    case 'stop-unknown':
+    case 'interrupted':
+    case 'abandoned':
+    case 'evicted':
+      return 'Interrompido'
+    case 'failed':
+    case 'error':
+    case 'errored':
+      return 'Falhou'
     default:
-      return String(status)
+      return String(status ?? '')
   }
 }
 
@@ -670,12 +689,13 @@ export function taskStatusLabel(status: TaskStatus | string): string {
  * do rodapé, em vez das siglas `1-AUT` / `2-AUD`. O estágio continua no tooltip e no Drawer.
  */
 export function taskStatusPillLabel(status: TaskStatus | string): string {
-  switch (status) {
+  switch (normalizeStatusKey(status)) {
     case 'needs-you':
       return '● Você'
     case 'blocked':
       return '● Erro'
     case 'in-progress':
+    case 'inprogress':
       return '● Ativo'
     case 'reviewing':
       return '● Revisão'
@@ -686,7 +706,7 @@ export function taskStatusPillLabel(status: TaskStatus | string): string {
     case 'done':
       return '● Feito'
     default:
-      return String(status)
+      return String(status ?? '')
   }
 }
 
@@ -915,27 +935,82 @@ export function planTimelineRows(
 
 /** Rótulo legível do último estado do worker (`succeeded` -> `Concluído`). */
 export function workerStateLabel(state?: string | null): string {
-  const value = (state ?? '').trim().toLowerCase()
+  const value = normalizeStatusKey(state)
   if (!value) return '—'
   if (value === 'succeeded' || value === 'completed' || value === 'success' || value === 'done') {
     return 'Concluído'
   }
-  if (value === 'stopped' || value === 'evicted' || value === 'abandoned') return 'Interrompido'
-  if (value === 'failed' || value === 'error') return 'Falhou'
-  if (value === 'working' || value === 'running' || value === 'ready') return 'Executando'
-  if (value === 'waiting' || value === 'pending' || value === 'blocked') return 'Aguardando'
-  return state?.trim() ?? '—'
+  if (
+    value === 'stopped' ||
+    value === 'stop-unknown' ||
+    value === 'evicted' ||
+    value === 'abandoned' ||
+    value === 'interrupted'
+  ) {
+    return 'Interrompido'
+  }
+  if (
+    value === 'failed' ||
+    value === 'error' ||
+    value === 'errored' ||
+    value === 'timeout' ||
+    value === 'timed-out'
+  ) {
+    return 'Falhou'
+  }
+  if (
+    value === 'working' ||
+    value === 'running' ||
+    value === 'ready' ||
+    value === 'active' ||
+    value === 'in-progress' ||
+    value === 'inprogress'
+  ) {
+    return 'Executando'
+  }
+  if (value === 'waiting' || value === 'pending' || value === 'blocked' || value === 'queued') {
+    return 'Aguardando'
+  }
+  return state?.trim() || '—'
 }
 
 /** Tom semântico do estado do worker para classes `pill st-*`. */
 export function workerStateTone(state?: string | null): 'done' | 'error' | 'work' | 'wait' | 'idle' {
-  const value = (state ?? '').trim().toLowerCase()
+  const value = normalizeStatusKey(state)
   if (value === 'succeeded' || value === 'completed' || value === 'success' || value === 'done') {
     return 'done'
   }
-  if (value === 'failed' || value === 'error') return 'error'
-  if (value === 'working' || value === 'running' || value === 'ready') return 'work'
-  if (value === 'waiting' || value === 'pending' || value === 'blocked') return 'wait'
+  if (
+    value === 'failed' ||
+    value === 'error' ||
+    value === 'errored' ||
+    value === 'timeout' ||
+    value === 'timed-out'
+  ) {
+    return 'error'
+  }
+  if (
+    value === 'stopped' ||
+    value === 'stop-unknown' ||
+    value === 'evicted' ||
+    value === 'abandoned' ||
+    value === 'interrupted'
+  ) {
+    return 'wait'
+  }
+  if (
+    value === 'working' ||
+    value === 'running' ||
+    value === 'ready' ||
+    value === 'active' ||
+    value === 'in-progress' ||
+    value === 'inprogress'
+  ) {
+    return 'work'
+  }
+  if (value === 'waiting' || value === 'pending' || value === 'blocked' || value === 'queued') {
+    return 'wait'
+  }
   return 'idle'
 }
 

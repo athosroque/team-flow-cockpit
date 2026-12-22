@@ -2,8 +2,11 @@ import type {
   ActivityFeedCategory,
   ActivityFeedEvent,
   ActivityFeedEventKind,
-  TelemetrySnapshot
+  BotNode,
+  TelemetrySnapshot,
+  WorkerExecution
 } from '../types'
+import { formatBrtClockParts } from './brt-time'
 import type { StorageLike } from './bot-view'
 import { itemCompositeKey } from './view-helpers'
 
@@ -128,4 +131,197 @@ export function resolveActivityEventItemKey(
   )
   if (!match) return undefined
   return itemCompositeKey(match, bots)
+}
+
+const DATE_BRT_PATTERN = /^(\d{2})\/(\d{2})\/(\d{4})$/
+
+function cleanText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed ? trimmed : undefined
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+function previousDateBrt(dateBrt: string): string | undefined {
+  const match = DATE_BRT_PATTERN.exec(dateBrt.trim())
+  if (!match) return undefined
+  const day = Number(match[1])
+  const month = Number(match[2])
+  const year = Number(match[3])
+  const date = new Date(Date.UTC(year, month - 1, day - 1))
+  if (!Number.isFinite(date.getTime())) return undefined
+  return `${pad2(date.getUTCDate())}/${pad2(date.getUTCMonth() + 1)}/${date.getUTCFullYear()}`
+}
+
+export function activityDateDividerLabel(dateBrt: string, nowMs: number = Date.now()): string {
+  const raw = (dateBrt ?? '').trim()
+  const match = DATE_BRT_PATTERN.exec(raw)
+  if (!match) return raw
+  const today = Number.isFinite(nowMs) ? formatBrtClockParts(nowMs).dateBrt : ''
+  if (!DATE_BRT_PATTERN.test(today)) return raw
+  const dayMonth = `${match[1]}/${match[2]}`
+  if (raw === today) return `Hoje · ${dayMonth}`
+  if (raw === previousDateBrt(today)) return `Ontem · ${dayMonth}`
+  if (match[3] === today.slice(6)) return dayMonth
+  return raw
+}
+
+export function formatActivityFullDateTimeBrt(
+  event: Pick<ActivityFeedEvent, 'dateBrt' | 'timeBrt'>
+): string {
+  const date = (event.dateBrt ?? '').trim().replace(/\s*BRT$/i, '').trim()
+  const time = (event.timeBrt ?? '').trim().replace(/\s*BRT$/i, '').trim()
+  const parts = [date, time].filter(Boolean)
+  return parts.length > 0 ? `${parts.join(' ')} BRT` : ''
+}
+
+export type ActivityEventOpenTarget =
+  | {
+      kind: 'workspace'
+      workspaceId: string
+      identityKey?: string
+      branch?: string
+      hostId?: string
+      label: string
+    }
+  | {
+      kind: 'bot'
+      botId: string
+      botName?: string
+      folder?: string
+      chatId?: string
+      hostId?: string
+      label: string
+    }
+
+type ActivityOpenEventFields = Partial<
+  Pick<
+    ActivityFeedEvent,
+    | 'workspaceId'
+    | 'worktreeBranch'
+    | 'worktreeIdentityKey'
+    | 'hostId'
+    | 'workerLabel'
+    | 'dispatchId'
+    | 'botId'
+    | 'chatId'
+    | 'sessionId'
+    | 'itemOwnerBotId'
+    | 'itemNumber'
+    | 'itemKey'
+  >
+>
+
+function findSnapshotWorker(
+  snapshot: Pick<TelemetrySnapshot, 'bots'> | null | undefined,
+  dispatchId: string
+): { bot: BotNode; worker: WorkerExecution } | undefined {
+  const target = dispatchId.trim().toLowerCase()
+  if (!target) return undefined
+  for (const bot of snapshot?.bots ?? []) {
+    for (const worker of bot.activeWorkers ?? []) {
+      if ((worker.dispatchId ?? '').trim().toLowerCase() === target) return { bot, worker }
+    }
+  }
+  return undefined
+}
+
+function findSessionBotRef(
+  snapshot: Pick<TelemetrySnapshot, 'sessionBots'> | null | undefined,
+  sessionId: string
+): { botId: string; botName?: string } | undefined {
+  const entries = Object.entries(snapshot?.sessionBots ?? {})
+  const target = sessionId.trim().toLowerCase()
+  const direct = entries.find(([key]) => key.trim().toLowerCase() === target)?.[1]
+  const botId = cleanText(direct?.botId)
+  if (!botId) return undefined
+  return { botId, botName: cleanText(direct?.botName) }
+}
+
+export function resolveActivityEventOpenTarget(
+  event: ActivityOpenEventFields,
+  snapshot:
+    | (Pick<TelemetrySnapshot, 'bots' | 'sessionBots'> & Partial<Pick<TelemetrySnapshot, 'items'>>)
+    | null
+    | undefined
+): ActivityEventOpenTarget | null {
+  const workerEntry = event.dispatchId ? findSnapshotWorker(snapshot, event.dispatchId) : undefined
+  const worker = workerEntry?.worker
+  const workspaceId = cleanText(event.workspaceId) ?? cleanText(worker?.workspaceId)
+  if (workspaceId) {
+    const identityKey =
+      cleanText(event.worktreeIdentityKey) ?? cleanText(worker?.worktreeIdentityKey)
+    const branch = cleanText(event.worktreeBranch) ?? cleanText(worker?.worktreeBranch)
+    const workspaceHostId = cleanText(event.hostId) ?? cleanText(worker?.hostId)
+    return {
+      kind: 'workspace',
+      workspaceId,
+      ...(identityKey ? { identityKey } : {}),
+      ...(branch ? { branch } : {}),
+      ...(workspaceHostId ? { hostId: workspaceHostId } : {}),
+      label:
+        cleanText(event.workerLabel) ??
+        cleanText(worker?.title) ??
+        cleanText(worker?.workspaceLabel) ??
+        workspaceId
+    }
+  }
+
+  const sessionId = cleanText(event.sessionId)
+  const chatId = cleanText(event.chatId)
+  const sessionRef =
+    (sessionId ? findSessionBotRef(snapshot, sessionId) : undefined) ??
+    (chatId ? findSessionBotRef(snapshot, chatId) : undefined)
+  let itemOwnerBotId = cleanText(event.itemOwnerBotId)
+  let itemChatId: string | undefined
+  if (
+    !itemOwnerBotId &&
+    typeof event.itemNumber === 'number' &&
+    Number.isFinite(event.itemNumber)
+  ) {
+    const item = (snapshot?.items ?? []).find(
+      (candidate) =>
+        candidate.number === event.itemNumber &&
+        (!event.itemKey || itemCompositeKey(candidate, snapshot?.bots ?? []) === event.itemKey)
+    )
+    if (item) {
+      itemOwnerBotId = item.ownerBotId
+      itemChatId = cleanText(item.chatId)
+    }
+  }
+  if (!itemOwnerBotId && chatId) {
+    const chatKey = chatId.toLowerCase()
+    const itemByChat = (snapshot?.items ?? []).find(
+      (candidate) => cleanText(candidate.chatId)?.toLowerCase() === chatKey
+    )
+    if (itemByChat) {
+      itemOwnerBotId = itemByChat.ownerBotId
+      itemChatId = cleanText(itemByChat.chatId)
+    }
+  }
+  const botId =
+    cleanText(event.botId) ??
+    sessionRef?.botId ??
+    cleanText(worker?.parentBotId) ??
+    cleanText(workerEntry?.bot.id) ??
+    itemOwnerBotId
+  if (!botId) return null
+  const bot = (snapshot?.bots ?? []).find((candidate) => candidate.id === botId)
+  const botName =
+    cleanText(bot?.name) ??
+    (sessionRef?.botId === botId ? cleanText(sessionRef?.botName) : undefined)
+  const resolvedChatId = chatId ?? itemChatId ?? cleanText(worker?.chatId)
+  const hostId = cleanText(event.hostId) ?? cleanText(bot?.hostId) ?? cleanText(worker?.hostId)
+  return {
+    kind: 'bot',
+    botId,
+    ...(botName ? { botName } : {}),
+    ...(cleanText(bot?.folder) ? { folder: cleanText(bot?.folder) } : {}),
+    ...(resolvedChatId ? { chatId: resolvedChatId } : {}),
+    ...(hostId ? { hostId } : {}),
+    label: cleanText(event.workerLabel) ?? botName ?? botId
+  }
 }
