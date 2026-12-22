@@ -875,7 +875,7 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     // Pós-/clear (PR #11): Home limpo no topo mesmo com worker ativo abaixo, que mantém sua pílula isolada.
     assert.ok(dom.root.innerHTML.includes('ctx 100,0k · 10% · 5r'))
     assert.ok(dom.root.innerHTML.includes('há 30 min'))
-    assert.ok(dom.root.innerHTML.includes('class="pill bot-recency bot-recency-live"'))
+    assert.ok(dom.root.innerHTML.includes('class="bot-meta-text bot-recency bot-recency-live"'))
     assert.ok(dom.root.innerHTML.includes('BRT'))
 
     // Antigravity com transcript local: mesmo visual/métricas do OpenCode (teto real e faixas de cor).
@@ -897,7 +897,9 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
       dom.root.innerHTML.indexOf('data-bot-card="bot-ag-clean"'),
       dom.root.innerHTML.indexOf('data-bot-card="bot-ag-missing"')
     )
-    assert.ok(agCleanCard.includes('Home limpo · 0 rodadas'))
+    assert.ok(agCleanCard.includes('data-idle-compact="1"'))
+    assert.ok(agCleanCard.includes('Team lead-Limpo'))
+    assert.ok(agCleanCard.includes('Home ↗'))
     const agMissingCard = dom.root.innerHTML.slice(
       dom.root.innerHTML.indexOf('data-bot-card="bot-ag-missing"')
     )

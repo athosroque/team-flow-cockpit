@@ -249,3 +249,42 @@ test('patchContainerHtml cai para innerHTML em container sem DOM real (mock) e e
   patchContainerHtml(mock, '<div>ok</div>')
   assert.equal((mock as unknown as { innerHTML: string }).innerHTML, '<div>ok</div>')
 })
+
+test('chaves estaveis preservam nos de cards, toggles e popover entre ciclos de snapshot', () => {
+  const doc = createFakeDocument()
+  const focusToggle = el(doc, 'button', {
+    class: 'fbtn focus-toggle',
+    'data-dom-key': 'focus-toggle',
+    'aria-pressed': 'false'
+  }, [new FakeText('Modo Foco')])
+  const card = el(doc, 'div', {
+    class: 'bot-card bot-card-compact',
+    'data-dom-key': 'bot:bot-1',
+    'data-bot-card': 'bot-1',
+    'data-idle-compact': '1'
+  }, [new FakeText('Ocioso')])
+  const root = el(doc, 'div', {}, [focusToggle, card])
+
+  const nextToggle = el(doc, 'button', {
+    class: 'fbtn focus-toggle active',
+    'data-dom-key': 'focus-toggle',
+    'aria-pressed': 'true'
+  }, [new FakeText('Modo Foco')])
+  const nextCard = el(doc, 'div', {
+    class: 'bot-card bot-card-idle-expanded',
+    'data-dom-key': 'bot:bot-1',
+    'data-bot-card': 'bot-1',
+    'data-idle-expanded': '1'
+  }, [new FakeText('Expandido')])
+  const incoming = el(doc, 'div', {}, [nextToggle, nextCard])
+
+  morphChildren(root, incoming)
+
+  assert.equal(root.childNodes[0], focusToggle, 'toggle de foco mantem o mesmo no')
+  assert.equal(focusToggle.getAttribute('class'), 'fbtn focus-toggle active')
+  assert.equal(focusToggle.getAttribute('aria-pressed'), 'true')
+  assert.equal(root.childNodes[1], card, 'card do bot mantem o mesmo no ao compactar/expandir')
+  assert.equal(card.getAttribute('class'), 'bot-card bot-card-idle-expanded')
+  assert.equal(card.hasAttribute('data-idle-compact'), false)
+  assert.equal(card.getAttribute('data-idle-expanded'), '1')
+})
