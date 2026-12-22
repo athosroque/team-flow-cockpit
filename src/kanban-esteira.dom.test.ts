@@ -247,6 +247,7 @@ function kanbanSnapshot(revision = 1): TelemetrySnapshot {
       repoName: 'team-flow-cockpit',
       linkedPrNumber: 42,
       linkedPrState: 'open',
+      linkedPrChecks: 'failure',
       linkedPrUrl: 'https://github.com/athosroque/team-flow-cockpit/pull/42',
       usage: {
         tokens: tokens({ input: 42_000, output: 3_000, cacheRead: 12_000 })
@@ -266,6 +267,7 @@ function kanbanSnapshot(revision = 1): TelemetrySnapshot {
       createdAtMs: now - 6 * 86_400_000,
       linkedPrNumber: 69926,
       linkedPrState: 'open',
+      linkedPrChecks: 'pending',
       linkedPrUrl: 'https://github.com/athosroque/team-flow-cockpit/pull/69926',
       usage: {
         tokens: tokens({ input: 1_240_000, output: 120_000 })
@@ -489,8 +491,14 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     assert.ok(autorCol.includes('● Worker #1'))
     assert.ok(autorCol.includes('data-relative-kind="elapsed"'))
     assert.ok(autorCol.includes('title="Kanban de itens ativos na esteira do cockpit"'))
-    assert.ok(autorCol.includes('PR #42'))
-    assert.ok(autorCol.includes('● Ativo'))
+    assert.ok(autorCol.includes('PR #42 · CI ✗'))
+    assert.ok(autorCol.includes('kb-pill-pr') && autorCol.includes('ci-fail'))
+    assert.ok(autorCol.includes('title="PR #42 · Aberto · CI: falharam"'))
+    assert.equal(autorCol.includes('● Ativo'), false)
+    assert.ok(autorCol.includes('data-toggle-kb-menu="local:bot-orca:127"'))
+    assert.ok(autorCol.includes('aria-expanded="false"'))
+    assert.ok(autorCol.includes('data-dom-key="kb-menu-wrap:local:bot-orca:127"'))
+    assert.ok(autorCol.includes('data-dom-key="kb-menu:local:bot-orca:127" hidden>'))
     assert.equal(autorCol.includes('kb-card-tokens'), false)
     assert.ok(autorCol.includes('../assets/bot-mascots/A1.svg'))
     assert.ok(autorCol.includes('data-open-item="local:bot-orca:127"'))
@@ -503,6 +511,7 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     assert.ok(autorCol.includes('data-backlog-action="backlog"'))
     assert.ok(autorCol.includes('data-backlog-key="local:bot-orca:127"'))
     assert.ok(autorCol.includes('title="Mover para Backlog">Backlog</button>'))
+    assert.equal(autorCol.includes('Mover p/ Backlog'), false)
     const autorFootStart = autorCol.indexOf('<div class="kb-card-foot">')
     const autorFootEnd = autorCol.indexOf('</div>', autorFootStart)
     const autorFoot = autorCol.slice(autorFootStart, autorFootEnd)
@@ -514,7 +523,8 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
 
     const auditorCol = columnSlice(html, 'stage:auditor')
     assert.ok(auditorCol.includes('data-kb-count="1"'))
-    assert.ok(auditorCol.includes('PR #69926'))
+    assert.ok(auditorCol.includes('PR #69926 · CI …'))
+    assert.ok(auditorCol.includes('title="PR #69926 · Aberto · CI: pendentes"'))
     assert.ok(auditorCol.includes('● Revisão'))
     assert.ok(auditorCol.includes('kb-card-tokens'))
     assert.ok(auditorCol.includes('↑1,24M'))
@@ -524,7 +534,7 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     const releaseCol = columnSlice(html, 'stage:release')
     assert.ok(releaseCol.includes('data-kb-count="1"'))
     assert.ok(releaseCol.includes('data-dom-key="kb-card:runtime:remote-1:bot-lead:126"'))
-    assert.ok(releaseCol.includes('PR #25'))
+    assert.ok(releaseCol.includes('PR #25 · CI —'))
     assert.ok(releaseCol.includes('● Aguard.'))
     assert.ok(releaseCol.includes('title="Team lead-3D · SSH · paired-env"'))
     assert.equal(releaseCol.includes('pill host'), false)
@@ -532,6 +542,41 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     assert.ok(gateCol.includes('kb-card kb-card-needs'))
     assert.ok(gateCol.includes('data-dom-key="kb-card:runtime:remote-1:bot-lead:118"'))
     assert.ok(gateCol.includes('● Você'))
+
+    // Menu ⋯: abre só o menu sem abrir o Drawer, fica aberto em clique interno e fecha em clique fora/Esc.
+    let menuToggleStopped = false
+    root.dispatch('click', {
+      target: new MockElement({ dataset: { toggleKbMenu: 'local:bot-orca:127' } }),
+      stopPropagation: () => {
+        menuToggleStopped = true
+      }
+    })
+    assert.equal(menuToggleStopped, true)
+    assert.equal(drawer.hidden, true)
+    html = root.innerHTML
+    assert.ok(html.includes('data-dom-key="kb-menu:local:bot-orca:127">'))
+    assert.ok(html.includes('data-toggle-kb-menu="local:bot-orca:127" aria-haspopup="menu" aria-expanded="true"'))
+    let menuInsideStopped = false
+    root.dispatch('click', {
+      target: new MockElement({ dataset: { kbMenu: '1' } }),
+      stopPropagation: () => {
+        menuInsideStopped = true
+      }
+    })
+    assert.equal(menuInsideStopped, true)
+    assert.equal(drawer.hidden, true)
+    assert.ok(root.innerHTML.includes('data-dom-key="kb-menu:local:bot-orca:127">'))
+    for (const listener of [...(documentListeners.get('click') ?? [])]) listener({ target: new MockElement() })
+    html = root.innerHTML
+    assert.equal(html.includes('data-dom-key="kb-menu:local:bot-orca:127">'), false)
+    assert.ok(html.includes('data-dom-key="kb-menu:local:bot-orca:127" hidden>'))
+    assert.ok(html.includes('aria-expanded="false"'))
+    clickRoot({ toggleKbMenu: 'local:bot-orca:127' })
+    assert.ok(root.innerHTML.includes('data-dom-key="kb-menu:local:bot-orca:127">'))
+    for (const listener of [...(documentListeners.get('keydown') ?? [])]) listener({ key: 'Escape' })
+    html = root.innerHTML
+    assert.equal(html.includes('data-dom-key="kb-menu:local:bot-orca:127">'), false)
+    assert.ok(html.includes('data-toggle-kb-menu="local:bot-orca:127" aria-haspopup="menu" aria-expanded="false"'))
 
     // Clique no botão Backlog (mesmo sem item correspondente) para a propagação e não abre o Drawer.
     let stopped = false
@@ -635,6 +680,28 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     assert.equal(drawer.hidden, false)
     assert.match(drawer.innerHTML, /Aprovar preço\/capa do suporte Headphone/)
 
+    // Item em andamento sem worker vivo mantém o badge ● Ativo visível (não há ● Worker #N redundante).
+    const noWorkerSnap = kanbanSnapshot(4)
+    const noWorkerItem = noWorkerSnap.items.find((item) => item.number === 127)
+    assert.ok(noWorkerItem)
+    noWorkerItem.status = 'in-progress'
+    noWorkerItem.linkedPrState = 'open'
+    noWorkerItem.linkedPrChecks = 'failure'
+    const noWorkerOrca = noWorkerSnap.bots.find((bot) => bot.id === 'bot-orca')
+    assert.ok(noWorkerOrca)
+    noWorkerOrca.activeWorkers = []
+    emitSnapshot(noWorkerSnap)
+    html = root.innerHTML
+    const noWorkerCol = columnSlice(html, 'stage:auditor')
+    assert.ok(noWorkerCol.includes('data-kb-item="local:bot-orca:127"'))
+    const noWorkerCardStart = noWorkerCol.indexOf('data-dom-key="kb-card:local:bot-orca:127"')
+    assert.ok(noWorkerCardStart >= 0)
+    const noWorkerCard = noWorkerCol.slice(noWorkerCardStart)
+    assert.ok(noWorkerCard.includes('● Ativo'))
+    assert.equal(noWorkerCard.includes('● Worker #'), false)
+    assert.equal(noWorkerCard.includes('kb-card-live'), false)
+    assert.ok(noWorkerCard.includes('PR #42 · CI ✗'))
+
     // 9) Toggle Lista preserva o modo Lista atual (tabela + linhas clicáveis) e persiste a escolha.
     clickRoot({ pipeView: 'list' })
     html = root.innerHTML
@@ -655,7 +722,7 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     assert.equal(drawer.hidden, false)
 
     // 10) Sem nenhum item ativo (0): estado vazio limpo, funil zerado sem Decisão humana.
-    const emptySnap = kanbanSnapshot(4)
+    const emptySnap = kanbanSnapshot(6)
     emptySnap.items = []
     emptySnap.summary = { needsYou: 0, inProgress: 0, waiting: 0, activeWorkersLocal: 0, activeWorkersSsh: 0 }
     emitSnapshot(emptySnap)

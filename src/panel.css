@@ -814,7 +814,12 @@ html, body {
 .prop-icon svg { width: 13px; height: 13px; display: block; }
 .prop-label { color: var(--tf-muted); font-weight: 700; min-width: 0; }
 .prop-value { min-width: 0; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-.prop-pct { color: var(--tf-muted); font-weight: 700; font-variant-numeric: tabular-nums; }
+.flow-stepper { display: inline-flex; align-items: center; gap: 3px; min-width: 0; vertical-align: middle; }
+.flow-step { display: inline-block; width: 12px; height: 4px; border-radius: 999px; background: color-mix(in srgb, var(--tf-muted) 24%, transparent); }
+.flow-step.is-done { background: color-mix(in srgb, var(--tf-work) 55%, transparent); }
+.flow-step.is-current { background: var(--tf-work); box-shadow: 0 0 0 2px color-mix(in srgb, var(--tf-work) 22%, transparent); }
+.flow-step.is-pending { background: color-mix(in srgb, var(--tf-muted) 24%, transparent); }
+.flow-stepper[data-flow-stage="human-gate"] .flow-step.is-current { background: var(--tf-needs); box-shadow: 0 0 0 2px color-mix(in srgb, var(--tf-needs) 22%, transparent); }
 .prop-note { color: var(--tf-muted); font-size: 10.5px; font-weight: 600; }
 .chip-list { display: inline-flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .chip-cmd {
@@ -2404,6 +2409,26 @@ span.handoff-pill { cursor: default; }
   border-color: color-mix(in srgb, var(--tf-wait) 40%, var(--tf-border));
   background: color-mix(in srgb, var(--tf-wait) 10%, transparent);
 }
+.kb-pill-pr.ci-ok {
+  color: var(--tf-work-ink);
+  border-color: color-mix(in srgb, var(--tf-work) 40%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-work) 10%, transparent);
+}
+.kb-pill-pr.ci-fail {
+  color: var(--tf-error-ink);
+  border-color: color-mix(in srgb, var(--tf-error) 42%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-error) 10%, transparent);
+}
+.kb-pill-pr.ci-pending {
+  color: var(--tf-wait-ink);
+  border-color: color-mix(in srgb, var(--tf-wait) 42%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-wait) 10%, transparent);
+}
+.kb-pill-pr.ci-unknown, .kb-pill-pr.ci-closed {
+  color: var(--tf-muted);
+  border-color: var(--tf-border);
+  background: color-mix(in srgb, var(--tf-muted) 9%, transparent);
+}
 .kb-card-foot {
   display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0;
   padding-top: 5px; border-top: 1px solid color-mix(in srgb, var(--tf-border) 70%, transparent);
@@ -2422,6 +2447,26 @@ span.handoff-pill { cursor: default; }
   border-color: color-mix(in srgb, var(--tf-fg) 35%, var(--tf-border));
   color: var(--tf-fg);
 }
+.kb-menu-wrap { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; }
+.kb-menu-toggle {
+  flex: 0 0 auto; appearance: none; border: 1px solid var(--tf-border);
+  background: color-mix(in srgb, var(--tf-fg) 4%, var(--tf-bg)); color: var(--tf-muted);
+  border-radius: 5px; padding: 1px 6px; font: inherit; font-size: 11px;
+  line-height: 1.15; cursor: pointer;
+}
+.kb-menu-toggle:hover, .kb-menu-toggle[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--tf-fg) 35%, var(--tf-border));
+  color: var(--tf-fg);
+}
+.kb-menu {
+  position: absolute; top: calc(100% + 4px); right: 0; z-index: 8;
+  display: flex; flex-direction: column; gap: 3px; min-width: 150px;
+  padding: 5px; border: 1px solid var(--tf-border); border-radius: 8px;
+  background: var(--orca-popover, var(--tf-bg));
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.22);
+}
+.kb-menu[hidden] { display: none !important; }
+.kb-menu-item { width: 100%; text-align: left; flex: 0 0 auto; }
 
 /* ---------- Aba Backlog: lista limpa de planejados/estacionados ---------- */
 .backlog-panel { display: flex; flex-direction: column; gap: 4px; min-width: 0; }

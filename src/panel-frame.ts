@@ -38,6 +38,7 @@ import {
 import { buildDemoSnapshot } from './data/demo-fixture'
 import { agentIconFor } from './data/agent-icons'
 import {
+  KANBAN_STAGE_ORDER,
   groupItemsByStage,
   loadSavedPipelineViewMode,
   needsYouItems,
@@ -106,7 +107,8 @@ import {
 import {
   buildPrCiContext,
   classifyItemPrCi,
-  prChecksUrlFor
+  prChecksUrlFor,
+  type PrCiContext
 } from './data/pr-ci-filters'
 import {
   formatInlinePlain,
@@ -328,6 +330,8 @@ let focusMode = loadSavedFocusMode()
 const expandedIdleBots = new Set<string>()
 let itemsTab: 'active' | 'backlog' | 'completed' = 'active'
 let pipelineViewMode: PipelineViewMode = loadSavedPipelineViewMode()
+/** Card do Kanban com o menu ⋯ aberto (chave composta estável do item) ou null. */
+let kanbanMenuOpenKey: string | null = null
 /** Backlog manual + overrides de `planned` trazidos para Ativos (persistidos em localStorage). */
 const backlogState = loadBacklogState()
 let doneHistoryWindow: DoneHistoryWindow = '7d'
@@ -608,6 +612,7 @@ function handleBacklogActionTarget(target: HTMLElement, event: Event): boolean {
   const action = target.dataset.backlogAction
   if (!action) return false
   event.stopPropagation?.()
+  kanbanMenuOpenKey = null
   const key = target.dataset.backlogKey ?? ''
   const item = key && snapshot ? snapshot.items.find((candidate) => itemOpenKey(candidate, snapshot) === key) : undefined
   if (!item) return true
@@ -1085,6 +1090,59 @@ function statusStageBadge(item: TaskFlowItem, stageLabels?: Record<string, strin
   return `<span class="stage-badge sb-${tone}" title="${esc(title)}">${esc(taskStatusPillLabel(item.status))}</span>`
 }
 
+interface FlowStepperStep {
+  label: string
+  stages: string[]
+}
+
+const FLOW_STEPPER_STATE_LABELS: Record<'done' | 'current' | 'pending', string> = {
+  done: 'concluído',
+  current: 'atual',
+  pending: 'pendente'
+}
+
+/** Passos do stepper derivados dos estágios reais do domínio, agrupados pelo rótulo do funil. */
+function flowStepperSteps(stageLabels?: Record<string, string>): FlowStepperStep[] {
+  const steps: FlowStepperStep[] = []
+  const byLabel = new Map<string, FlowStepperStep>()
+  for (const stage of KANBAN_STAGE_ORDER) {
+    const label = stageLongLabel(stage, stageLabels)
+    const existing = byLabel.get(label)
+    if (existing) {
+      existing.stages.push(stage)
+      continue
+    }
+    const step: FlowStepperStep = { label, stages: [stage] }
+    steps.push(step)
+    byLabel.set(label, step)
+  }
+  return steps
+}
+
+/** Stepper visual compacto do estágio real do item (concluído / atual / pendente). */
+function flowStepperHtml(item: TaskFlowItem, stageLabels?: Record<string, string>): string {
+  const currentStage = String(item.currentStage ?? '')
+  const includeHumanGate = currentStage === 'human-gate' || item.status === 'needs-you'
+  const steps = flowStepperSteps(stageLabels).filter(
+    (step) => includeHumanGate || !step.stages.includes('human-gate')
+  )
+  let currentIndex = steps.findIndex((step) => step.stages.includes(currentStage))
+  if (currentIndex < 0) {
+    steps.push({ label: stageLongLabel(item.currentStage, stageLabels), stages: [currentStage] })
+    currentIndex = steps.length - 1
+  }
+  const currentLabel = steps[currentIndex]?.label ?? stageLongLabel(item.currentStage, stageLabels)
+  const ariaLabel = `Estágio atual: ${currentLabel} (${currentIndex + 1} de ${steps.length})`
+  const segments = steps
+    .map((step, index) => {
+      const state = index < currentIndex ? 'done' : index === currentIndex ? 'current' : 'pending'
+      const stepTitle = `${step.label} · ${FLOW_STEPPER_STATE_LABELS[state]}`
+      return `<span class="flow-step is-${state}" data-flow-step="${index + 1}" data-flow-step-state="${state}" title="${esc(stepTitle)}" aria-hidden="true"></span>`
+    })
+    .join('')
+  return `<span class="flow-stepper" role="img" data-dom-key="drawer-stage-stepper" data-flow-stepper="1" data-flow-stage="${esc(currentStage)}" aria-label="${esc(ariaLabel)}" title="${esc(ariaLabel)}">${segments}</span>`
+}
+
 function prLabelShort(item: TaskFlowItem): string {
   if (item.linkedPrNumber != null) return `PR #${item.linkedPrNumber}`
   return prLabelForItem(item) || 'PR'
@@ -1526,7 +1584,7 @@ function pipelineRow(
   const createdMs = item.createdAtMs ?? item.updatedAtMs
   const age = formatAgeCompact(createdMs, now)
   const band = ageBand(createdMs, now)
-  const ageTitle = `${createdMs ? `Criado em ${formatBrasiliaDateTime(createdMs)}` : 'Data de criação desconhecida'} · Estágio: ${stageLabel} · ${item.progressPct}%`
+  const ageTitle = `${createdMs ? `Criado em ${formatBrasiliaDateTime(createdMs)}` : 'Data de criação desconhecida'} · Estágio: ${stageLabel}`
   const backlogBtn = backlogActionButtonHtml(item, openKey, false, 'pipe-backlog-btn')
   return `
     <div class="pipe-row${stateClass}" data-open-item="${esc(openKey)}" role="button" tabindex="0" data-dom-key="pipe:${esc(openKey)}" title="${esc(formatUtcTimesToBrasilia(item.fullNextStepLabel ?? item.nextStepLabel, item.updatedAtMs))}">
@@ -1650,11 +1708,40 @@ function kanbanStatusTone(status: string): string {
               : 'idle'
 }
 
+function kanbanPrCiInfo(
+  item: TaskFlowItem,
+  prCiContext: PrCiContext
+): { tone: string; glyph: string; label: string } {
+  const state = classifyItemPrCi(item, prCiContext)
+  const checksLabel = translatePrChecks(item.linkedPrChecks)
+  if (state === 'failing') return { tone: 'fail', glyph: '✗', label: checksLabel || 'falharam' }
+  if (state === 'pending') return { tone: 'pending', glyph: '…', label: checksLabel || 'pendentes' }
+  if (state === 'closed') return { tone: 'closed', glyph: '—', label: checksLabel || 'encerrado' }
+  if (state === 'ready') return { tone: 'ok', glyph: '✓', label: checksLabel || 'aprovados' }
+  if (checksLabel === 'falharam') return { tone: 'fail', glyph: '✗', label: checksLabel }
+  if (checksLabel === 'pendentes' || checksLabel === 'na fila' || checksLabel === 'em andamento') {
+    return { tone: 'pending', glyph: '…', label: checksLabel }
+  }
+  if (checksLabel === 'aprovados') return { tone: 'ok', glyph: '✓', label: checksLabel }
+  return { tone: 'unknown', glyph: '?', label: checksLabel || 'sem status' }
+}
+
+/** Pílula compacta `PR #N · CI <estado>` lida só do snapshot (sem polling). */
+function kanbanPrCiPill(item: TaskFlowItem, prCiContext: PrCiContext): string {
+  if (item.linkedPrNumber == null && !item.linkedPrRef && !item.linkedPrUrl) return ''
+  const prShort = prLabelShort(item)
+  const prFull = prLabelForItem(item) || prShort
+  const info = kanbanPrCiInfo(item, prCiContext)
+  const title = `${prFull} · CI: ${info.label}`
+  return `<span class="kb-pill kb-pill-pr kb-pr-ci ${prStateTone(item.linkedPrState)} ci-${info.tone}" title="${esc(title)}" aria-label="${esc(`${prShort} · CI ${info.label}`)}">${esc(prShort)} · CI ${esc(info.glyph)}</span>`
+}
+
 function kanbanCard(
   item: TaskFlowItem,
   snap: TelemetrySnapshot,
   ownerBot: BotNode | undefined,
-  now: number
+  now: number,
+  prCiContext: PrCiContext
 ): string {
   const openKey = itemOpenKey(item, snap)
   const activeWorker = findActiveWorkerForItem(item, ownerBot)
@@ -1686,16 +1773,13 @@ function kanbanCard(
     }
   }
   const meta: string[] = []
-  if (item.linkedPrNumber != null || item.linkedPrRef || item.linkedPrUrl) {
-    const prShort = prLabelShort(item)
-    const prFull = prLabelForItem(item) || prShort
+  const prCiPill = kanbanPrCiPill(item, prCiContext)
+  if (prCiPill) meta.push(prCiPill)
+  if (!(item.status === 'in-progress' && liveWorker)) {
     meta.push(
-      `<span class="kb-pill kb-pill-pr ${prStateTone(item.linkedPrState)}" title="${esc(item.linkedPrUrl ?? prFull)}">${esc(prShort)}</span>`
+      `<span class="stage-badge sb-${kanbanStatusTone(item.status)}" title="${esc(`Status do item: ${taskStatusLabel(item.status)}`)}">${esc(taskStatusPillLabel(item.status))}</span>`
     )
   }
-  meta.push(
-    `<span class="stage-badge sb-${kanbanStatusTone(item.status)}" title="${esc(`Status do item: ${taskStatusLabel(item.status)}`)}">${esc(taskStatusPillLabel(item.status))}</span>`
-  )
   const hostKind = ownerBot
     ? hostDisplayOfBot(ownerBot).hostKind
     : hostKindOf(undefined, item.linkedWorkspaceHostId)
@@ -1709,7 +1793,9 @@ function kanbanCard(
   const avatar = ownerBot ? avatarHtml(ownerBot.avatar, ownerBot.accentHex, ownerBot.name, 'xs') : ''
   const accentClass =
     item.status === 'needs-you' ? ' kb-card-needs' : liveWorker ? ' kb-card-live' : ''
-  const backlogBtn = backlogActionButtonHtml(item, openKey, false, 'kb-backlog-btn', true)
+  const menuOpen = kanbanMenuOpenKey === openKey
+  const backlogBtn = backlogActionButtonHtml(item, openKey, false, 'kb-backlog-btn kb-menu-item', true)
+  const backlogMenu = `<div class="kb-menu-wrap" data-dom-key="kb-menu-wrap:${esc(openKey)}"><button type="button" class="kb-menu-toggle" data-toggle-kb-menu="${esc(openKey)}" aria-haspopup="menu" aria-expanded="${menuOpen ? 'true' : 'false'}" title="Mais ações do item" aria-label="Mais ações do item">⋯</button><div class="kb-menu" role="menu" data-kb-menu="1" data-dom-key="kb-menu:${esc(openKey)}"${menuOpen ? '' : ' hidden'}>${backlogBtn}</div></div>`
   const worktreeDetails = [
     item.repoName ? `Repositório: ${item.repoName}` : '',
     item.linkedWorkspaceLabel ? `Worktree: ${item.linkedWorkspaceLabel}` : '',
@@ -1727,7 +1813,7 @@ function kanbanCard(
       <div class="kb-card-meta">${meta.join('')}</div>
       <div class="kb-card-foot">
         <span class="kb-owner" title="${esc(ownerTitle)}">${avatar}<span class="kb-owner-name" title="${esc(item.ownerBotName)}">${esc(item.ownerBotName)}</span></span>
-        ${backlogBtn}
+        ${backlogMenu}
       </div>
     </div>`
 }
@@ -1772,13 +1858,14 @@ function kanbanColumn(
   column: KanbanStageColumn,
   snap: TelemetrySnapshot,
   ownerByBotId: Map<string, BotNode>,
-  now: number
+  now: number,
+  prCiContext: PrCiContext
 ): string {
   const count = column.items.length
   const countLabel = `${count} ${count === 1 ? 'item' : 'itens'}`
   const titleAttr = `${column.label} · ${countLabel}`
   const cards = column.items
-    .map((item) => kanbanCard(item, snap, ownerByBotId.get(item.ownerBotId), now))
+    .map((item) => kanbanCard(item, snap, ownerByBotId.get(item.ownerBotId), now, prCiContext))
     .join('')
   const headContent = `<span class="kb-col-title" title="${esc(titleAttr)}"><span class="kb-dot kb-dot-${column.tone}" aria-hidden="true"></span><span class="kb-col-label">${esc(column.label)}</span></span><span class="kb-col-count">${count}</span>`
   return `<div class="kb-col kb-tone-${column.tone}" data-dom-key="kb-col:${esc(column.id)}" data-kb-col="${esc(column.id)}" data-kb-count="${count}">
@@ -1793,6 +1880,7 @@ function kanbanBoard(filtered: readonly TaskFlowItem[], snap: TelemetrySnapshot)
   const activeColumns = columns.filter((column) => column.items.length > 0)
   const ownerByBotId = new Map(snap.bots.map((bot) => [bot.id, bot]))
   const now = relativeNow(snap)
+  const prCiContext = buildPrCiContext(snap.bots, snap.items)
   const emptyHint =
     filtered.length === 0
       ? '<div class="empty-hint kb-empty">Sem itens no filtro atual.</div>'
@@ -1802,7 +1890,7 @@ function kanbanBoard(filtered: readonly TaskFlowItem[], snap: TelemetrySnapshot)
       ${kanbanFunnel(columns)}
       ${emptyHint}
       <div class="kb-board" data-dom-key="kb-board" role="list" aria-label="Kanban da esteira">
-        ${activeColumns.map((column) => kanbanColumn(column, snap, ownerByBotId, now)).join('')}
+        ${activeColumns.map((column) => kanbanColumn(column, snap, ownerByBotId, now, prCiContext)).join('')}
       </div>
     </div>`
 }
@@ -3335,6 +3423,7 @@ function currentViewKey(snap: TelemetrySnapshot): string {
     botStateFilter,
     focusMode,
     [...expandedIdleBots].sort(),
+    kanbanMenuOpenKey,
     filtersExpanded,
     descriptionExpanded,
     sysPopoverOpen,
@@ -4427,7 +4516,7 @@ function renderDrawer(): void {
       <h2 class="drawer-title" title="${esc(item.title)}">${esc(item.title)}</h2>
       ${drawerBadges}
       <div class="prop-table" data-dom-key="drawer-props" role="table" aria-label="Propriedades do item">
-        ${propRow('status', 'Status', `${statusPill(item.status)} <span class="prop-pct">(${item.progressPct}%)</span>`)}
+        ${propRow('status', 'Status', `${statusPill(item.status)} ${flowStepperHtml(item, snapshot.stageLabels)}`)}
         ${propRow('stage', 'Estágio', `<span class="pill stage-pill" title="${esc(stageLongLabel(item.currentStage, snapshot.stageLabels))}">${esc(stageLongLabel(item.currentStage, snapshot.stageLabels))}</span>`)}
         ${propRow('clock', 'Tempo do item', itemTimeValueHtml(item))}
         ${propRow('tokens', 'Tokens do item', itemTokensValueHtml(item))}
@@ -5088,6 +5177,13 @@ function closestElementFromTarget(
   return (candidate.closest(selector) as HTMLElement | null) ?? null
 }
 
+function closeKanbanMenuIfOutside(target: EventTarget | null): void {
+  if (kanbanMenuOpenKey === null) return
+  if (closestElementFromTarget(target, '.kb-menu-wrap')) return
+  kanbanMenuOpenKey = null
+  render()
+}
+
 /** Hover na pílula de handoff destaca os dois cards de bot envolvidos (origem e destino). */
 function updateHandoffHighlight(target: EventTarget | null): void {
   const pill = closestElementFromTarget(target, '[data-handoff-from]')
@@ -5126,6 +5222,8 @@ root.addEventListener('keydown', (event) => {
   }
   const backlogAction = closestElementFromTarget(event.target, '[data-backlog-action]')
   if (backlogAction) return
+  const kbMenuToggle = closestElementFromTarget(event.target, '[data-toggle-kb-menu]')
+  if (kbMenuToggle) return
   const target = closestElementFromTarget(event.target, '[data-open-item]')
   const openItem = target?.dataset.openItem
   if (!target || !openItem) return
@@ -5156,6 +5254,11 @@ document.addEventListener('keydown', (event) => {
     renderDrawer()
     return
   }
+  if (kanbanMenuOpenKey !== null) {
+    kanbanMenuOpenKey = null
+    render()
+    return
+  }
   const hadLegend = legendPopoverOpen
   const hadDiag = diagPopoverOpen
   if (legendPopoverOpen) legendPopoverOpen = false
@@ -5168,6 +5271,7 @@ document.addEventListener('keydown', (event) => {
 })
 
 document.addEventListener('click', (event) => {
+  closeKanbanMenuIfOutside(event.target)
   if (!drawerMenuOpen) return
   const menuTarget = closestElementFromTarget(event.target, '.inspector-menu-wrap')
   if (menuTarget) return
@@ -5199,11 +5303,22 @@ document.addEventListener('click', (event) => {
 root.addEventListener('click', (event) => {
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action]'
+    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
   )
   if (!target) return
   if (target.dataset.backlogAction !== undefined) {
     handleBacklogActionTarget(target, event)
+    return
+  }
+  if (target.dataset.toggleKbMenu !== undefined) {
+    event.stopPropagation?.()
+    const key = target.dataset.toggleKbMenu
+    kanbanMenuOpenKey = kanbanMenuOpenKey === key ? null : key
+    render()
+    return
+  }
+  if (target.hasAttribute('data-kb-menu')) {
+    event.stopPropagation?.()
     return
   }
   if (target.dataset.peekTerminal !== undefined) {
@@ -5265,6 +5380,7 @@ root.addEventListener('click', (event) => {
     const next: PipelineViewMode = target.dataset.pipeView === 'kanban' ? 'kanban' : 'list'
     if (next !== pipelineViewMode) {
       pipelineViewMode = next
+      kanbanMenuOpenKey = null
       savePipelineViewMode(next)
       render()
     }
@@ -5278,6 +5394,7 @@ root.addEventListener('click', (event) => {
           ? 'backlog'
           : 'active'
     itemsTab = nextTab
+    kanbanMenuOpenKey = null
     if (nextTab === 'completed' && doneHistoryLoadedWindow !== doneHistoryWindow) {
       void loadDoneHistory(false)
     } else {
@@ -5429,6 +5546,7 @@ root.addEventListener('click', (event) => {
     }
   } else if (target.dataset.openItem) {
     event.stopPropagation?.()
+    kanbanMenuOpenKey = null
     selectedItem = target.dataset.openItem
     selectedDoneItem = null
     openWorkerReport = null
