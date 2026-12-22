@@ -1,0 +1,601 @@
+import { assert, test } from 'orca/testing'
+import type {
+  BotNode,
+  TelemetrySnapshot,
+  TokenRoundSeries,
+  TokenUsageSummary,
+  WorkerExecution
+} from './types'
+
+const NOW = Date.UTC(2026, 11, 21, 12, 0, 0)
+const FOCUS_KEY = 'team-flow-cockpit:focus-mode:v1'
+
+type MockListener = (event: any) => void
+
+function camelToKebab(value: string): string {
+  return value.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+}
+
+class MockElement {
+  id = ''
+  dataset: Record<string, string> = {}
+  attributes = new Set<string>()
+  parentElement: MockElement | null = null
+  innerHTML = ''
+  textContent = ''
+  title = ''
+  className = ''
+  hidden = false
+  disabled = false
+  firstElementChild: MockElement | null = null
+  style: Record<string, string> = {}
+  value = ''
+  listeners = new Map<string, MockListener[]>()
+  classList = {
+    add: () => undefined,
+    remove: () => undefined,
+    toggle: () => undefined,
+    contains: () => false
+  }
+
+  constructor(options: { id?: string; dataset?: Record<string, string>; className?: string } = {}) {
+    this.id = options.id ?? ''
+    this.dataset = { ...(options.dataset ?? {}) }
+    this.className = options.className ?? ''
+    for (const key of Object.keys(this.dataset)) {
+      this.attributes.add(`data-${camelToKebab(key)}`)
+    }
+  }
+
+  addEventListener(type: string, listener: MockListener): void {
+    const list = this.listeners.get(type) ?? []
+    list.push(listener)
+    this.listeners.set(type, list)
+  }
+
+  removeEventListener(type: string, listener: MockListener): void {
+    const list = this.listeners.get(type)
+    if (!list) return
+    this.listeners.set(
+      type,
+      list.filter((candidate) => candidate !== listener)
+    )
+  }
+
+  dispatch(type: string, event: any): void {
+    for (const listener of [...(this.listeners.get(type) ?? [])]) listener(event)
+  }
+
+  hasAttribute(name: string): boolean {
+    return this.attributes.has(name)
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes.add(name)
+    ;(this as unknown as Record<string, unknown>)[name] = value
+  }
+
+  removeAttribute(name: string): void {
+    this.attributes.delete(name)
+  }
+
+  querySelector(): MockElement | null {
+    return null
+  }
+
+  querySelectorAll(): MockElement[] {
+    return []
+  }
+
+  closest(selector: string): MockElement | null {
+    const parts = selector
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
+    for (let node: MockElement | null = this; node; node = node.parentElement) {
+      if (parts.some((part) => node?.matchesSelector(part))) return node
+    }
+    return null
+  }
+
+  matchesSelector(selector: string): boolean {
+    if (selector === '*') return true
+    const attributeMatch = /^\[([a-z0-9-]+)(?:="([^"]*)")?\]$/i.exec(selector)
+    if (attributeMatch) {
+      if (!this.attributes.has(attributeMatch[1])) return false
+      if (attributeMatch[2] === undefined) return true
+      const property = attributeMatch[1]
+        .slice(5)
+        .replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase())
+      return String((this as unknown as Record<string, unknown>)[property] ?? '') === attributeMatch[2]
+    }
+    if (selector.startsWith('#')) return this.id === selector.slice(1)
+    if (selector.startsWith('.')) {
+      return this.className.split(/\s+/).includes(selector.slice(1))
+    }
+    return false
+  }
+
+  appendChild(): void {
+    return undefined
+  }
+
+  remove(): void {
+    return undefined
+  }
+
+  contains(): boolean {
+    return false
+  }
+
+  focus(): void {
+    return undefined
+  }
+}
+
+function tokens(partial: Partial<TokenUsageSummary> = {}): TokenUsageSummary {
+  return {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    reasoning: 0,
+    ...partial
+  }
+}
+
+function rounds(contexts: readonly number[]): TokenRoundSeries {
+  const sorted = [...contexts].sort((a, b) => a - b)
+  const median =
+    sorted.length % 2 === 1
+      ? sorted[(sorted.length - 1) / 2]
+      : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2
+  let peak = contexts[0] ?? 0
+  let peakRound = 1
+  contexts.forEach((context, index) => {
+    if (context > peak) {
+      peak = context
+      peakRound = index + 1
+    }
+  })
+  return {
+    rounds: contexts.map((context, index) => ({
+      atMs: NOW - (contexts.length - index) * 10_000,
+      input: Math.max(1, Math.round(context * 0.1)),
+      cacheRead: Math.max(0, context - Math.max(1, Math.round(context * 0.1))),
+      cacheWrite: 0,
+      context,
+      output: 100
+    })),
+    total: contexts.length,
+    medianContext: median,
+    peakContext: peak,
+    peakRound,
+    lastContext: contexts[contexts.length - 1] ?? 0,
+    missCount: 0
+  }
+}
+
+function makeBot(overrides: Partial<BotNode> & { id: string; name: string }): BotNode {
+  return {
+    folder: overrides.id,
+    roleLabel: 'Bot do time',
+    fullRoleLabel: 'Bot do time',
+    agent: 'opencode',
+    rawAgent: 'opencode',
+    liveProvider: 'opencode',
+    modelLabel: 'OpenCode Go · deepseek-v4.1-flash',
+    modelStatus: 'standard',
+    avatar: { kind: 'fallback', src: null },
+    accentHex: '#1f6feb',
+    liveState: 'idle',
+    activeChatsCount: 0,
+    activeWorkers: [],
+    openItemsCount: 0,
+    needsYouCount: 0,
+    hostId: 'local',
+    hostKind: 'local',
+    ...overrides
+  }
+}
+
+function pr2Snapshot(): TelemetrySnapshot {
+  const liveWorker: WorkerExecution = {
+    dispatchId: 'ctx_pr2_live',
+    taskId: 'task-pr2-live',
+    parentBotId: 'bot-active',
+    parentBotName: 'Bot Ativo',
+    agent: 'opencode',
+    agentIconSrc: null,
+    modelLabel: 'OpenCode Go · deepseek-v4.1-flash',
+    host: 'Local',
+    hostId: 'local',
+    hostKind: 'local',
+    workspaceId: 'ws-pr2-live',
+    workspaceLabel: 'pr2-live',
+    state: 'working',
+    startedAtMs: NOW - 60_000
+  }
+  const activeBot = makeBot({
+    id: 'bot-active',
+    name: 'Bot Ativo',
+    liveState: 'working',
+    activeWorkers: [liveWorker],
+    linked: ['GitHub'],
+    avatar: { kind: 'asset', src: 'assets/bot-mascots/A1.svg' },
+    chatLastActivityAtMs: NOW - 5_000
+  })
+  const idleCleanLocal = makeBot({
+    id: 'bot-idle',
+    name: 'Auditor Ocioso',
+    avatar: { kind: 'asset', src: 'assets/bot-mascots/B1.svg' },
+    accentHex: '#0f766e',
+    chatLastActivityAtMs: NOW - 15 * 60_000
+  })
+  const idleCleanSsh = makeBot({
+    id: 'bot-ssh',
+    name: 'Validador SSH',
+    avatar: { kind: 'asset', src: 'assets/bot-mascots/D1.svg' },
+    hostId: 'runtime:paired-env',
+    hostKind: 'ssh',
+    hostDetail: 'paired-env',
+    chatLastActivityAtMs: NOW - 20 * 60_000
+  })
+  const busyIdleBot = makeBot({
+    id: 'bot-busy',
+    name: 'QA Rodadas',
+    avatar: { kind: 'asset', src: 'assets/bot-mascots/E1.svg' },
+    modelLabel: 'OpenCode Go · deepseek-v4.1-pro',
+    chatTokens: tokens({ input: 1_800, output: 300, cacheRead: 8_200 }),
+    chatRounds: rounds([5_000, 10_000]),
+    chatLastActivityAtMs: NOW - 30_000
+  })
+  return {
+    generatedAtMs: NOW,
+    revision: 1,
+    bots: [activeBot, idleCleanLocal, idleCleanSsh, busyIdleBot],
+    sessionBots: {},
+    items: [],
+    edges: [],
+    summary: {
+      needsYou: 0,
+      inProgress: 1,
+      waiting: 0,
+      activeWorkersLocal: 1,
+      activeWorkersSsh: 0
+    },
+    warnings: []
+  }
+}
+
+function sliceCard(html: string, botId: string): string {
+  const marker = `data-bot-card="${botId}"`
+  const markerIndex = html.indexOf(marker)
+  assert.ok(markerIndex >= 0, `card ${botId} deveria existir`)
+  const start = html.lastIndexOf('<div', markerIndex)
+  const next = html.indexOf('data-bot-card="', markerIndex + marker.length)
+  return html.slice(start, next > start ? html.lastIndexOf('<div', next) : html.length)
+}
+
+function createPr2Dom(snapshot: TelemetrySnapshot): {
+  root: MockElement
+  documentListeners: Map<string, MockListener[]>
+  emitSnapshot: (next: TelemetrySnapshot) => void
+  storage: {
+    map: Map<string, string>
+    failWrites: boolean
+    failReads: boolean
+    getItem: (key: string) => string | null
+    setItem: (key: string, value: string) => void
+    removeItem: (key: string) => void
+  }
+  dispose: () => void
+} {
+  const root = new MockElement({ id: 'root' })
+  const drawer = new MockElement({ id: 'drawer' })
+  const backdrop = new MockElement({ id: 'drawer-backdrop' })
+  drawer.hidden = true
+  backdrop.hidden = true
+  const elements = new Map<string, MockElement>([
+    ['root', root],
+    ['drawer', drawer],
+    ['drawer-backdrop', backdrop]
+  ])
+  const documentListeners = new Map<string, MockListener[]>()
+  const documentMock = {
+    hidden: true,
+    activeElement: null,
+    body: new MockElement(),
+    documentElement: { style: { setProperty: () => undefined } },
+    getElementById: (id: string) => elements.get(id) ?? null,
+    addEventListener: (type: string, listener: MockListener) => {
+      const list = documentListeners.get(type) ?? []
+      list.push(listener)
+      documentListeners.set(type, list)
+    },
+    removeEventListener: () => undefined,
+    createElement: () => new MockElement(),
+    getSelection: () => null,
+    execCommand: () => false
+  }
+  const windowMock = {
+    location: { search: '' },
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined
+  }
+  const pluginListeners = new Map<string, MockListener[]>()
+  const orcaMock = {
+    on: () => ({ dispose: () => undefined }),
+    host: { call: async () => undefined },
+    plugin: {
+      request: async (name: string) => {
+        if (name === 'snapshot:initial' || name === 'snapshot:refresh') return snapshot
+        return snapshot
+      },
+      on: (type: string, listener: MockListener) => {
+        const list = pluginListeners.get(type) ?? []
+        list.push(listener)
+        pluginListeners.set(type, list)
+        return { dispose: () => undefined }
+      }
+    }
+  }
+  const storageMap = new Map<string, string>()
+  const storage = {
+    map: storageMap,
+    failWrites: false,
+    failReads: false,
+    getItem(key: string): string | null {
+      if (storage.failReads) throw new Error('storage bloqueado')
+      return storageMap.get(key) ?? null
+    },
+    setItem(key: string, value: string): void {
+      if (storage.failWrites) throw new Error('storage bloqueado')
+      storageMap.set(key, value)
+    },
+    removeItem(key: string): void {
+      storageMap.delete(key)
+    }
+  }
+  const bindings = ['document', 'window', 'orca', 'localStorage'] as const
+  const previous = new Map<string, unknown>()
+  for (const key of bindings) previous.set(key, (globalThis as Record<string, unknown>)[key])
+  ;(globalThis as Record<string, unknown>).document = documentMock
+  ;(globalThis as Record<string, unknown>).window = windowMock
+  ;(globalThis as Record<string, unknown>).orca = orcaMock
+  ;(globalThis as Record<string, unknown>).localStorage = storage
+  return {
+    root,
+    documentListeners,
+    emitSnapshot: (next: TelemetrySnapshot) => {
+      for (const listener of [...(pluginListeners.get('snapshot') ?? [])]) listener(next)
+    },
+    storage,
+    dispose: () => {
+      for (const key of bindings) {
+        const value = previous.get(key)
+        if (value === undefined) delete (globalThis as Record<string, unknown>)[key]
+        else (globalThis as Record<string, unknown>)[key] = value
+      }
+    }
+  }
+}
+
+function dispatchDocumentEvent(
+  listeners: Map<string, MockListener[]>,
+  type: string,
+  event: any
+): void {
+  for (const listener of [...(listeners.get(type) ?? [])]) listener(event)
+}
+
+test('PR2 Estágio 1: painel principal com bots compactos, Modo Foco, header separado e popover Legenda', async () => {
+  const dom = createPr2Dom(pr2Snapshot())
+  dom.storage.failReads = true
+  const clickRoot = (target: MockElement): void => {
+    dom.root.dispatch('click', { target })
+  }
+  const clickDocument = (target: MockElement): void => {
+    dispatchDocumentEvent(dom.documentListeners, 'click', { target })
+  }
+  const target = (dataset: Record<string, string>, className = ''): MockElement =>
+    new MockElement({ dataset, className })
+  try {
+    await import('./panel-frame.ts')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    let html = dom.root.innerHTML
+    assert.ok(html.includes('cockpit'))
+    assert.ok(html.includes('aria-pressed="false"'))
+    dom.storage.failReads = false
+
+    // 1) Bots ociosos com Home limpo nascem compactos em ~1 linha, preservando mascote, nome,
+    // modelo confirmado, último acesso em BRT e Home ↗.
+    const idleCard = sliceCard(html, 'bot-idle')
+    assert.ok(idleCard.includes('class="bot-card bot-card-compact'))
+    assert.ok(idleCard.includes('data-idle-compact="1"'))
+    assert.ok(idleCard.includes('../assets/bot-mascots/B1.svg'))
+    assert.ok(idleCard.includes('Auditor Ocioso'))
+    assert.ok(idleCard.includes('deepseek-v4.1-flash'))
+    assert.ok(idleCard.includes('último acesso'))
+    assert.ok(idleCard.includes('BRT'))
+    assert.ok(idleCard.includes('Home ↗'))
+    assert.equal(idleCard.includes('bot-head'), false)
+    assert.equal(idleCard.includes('bot-chart-block'), false)
+    assert.equal(idleCard.includes('bot-hbar-wrap'), false)
+
+    const sshCard = sliceCard(html, 'bot-ssh')
+    assert.ok(sshCard.includes('data-idle-compact="1"'))
+    assert.ok(sshCard.includes('../assets/bot-mascots/D1.svg'))
+
+    const busyCard = sliceCard(html, 'bot-busy')
+    assert.equal(busyCard.includes('data-idle-compact="1"'), false)
+    assert.ok(busyCard.includes('bot-head'))
+    assert.ok(busyCard.includes('ctx-pill'))
+    assert.ok(busyCard.includes('deepseek-v4.1-pro'))
+
+    const activeCard = sliceCard(html, 'bot-active')
+    assert.equal(activeCard.includes('data-idle-compact="1"'), false)
+    assert.ok(activeCard.includes('bot-head'))
+    assert.ok(activeCard.includes('../assets/bot-mascots/A1.svg'))
+
+    // 2) Metadados secundários sem borda de pílula; pílulas ficam para estado/alerta.
+    assert.ok(activeCard.includes('class="bot-chips bot-meta-row"'))
+    assert.ok(activeCard.includes('host-meta local'))
+    assert.equal(activeCard.includes('class="pill host'), false)
+    assert.ok(activeCard.includes('bot-linked'))
+    assert.ok(activeCard.includes('GitHub'))
+    assert.equal(activeCard.includes('class="pill conn'), false)
+    assert.ok(activeCard.includes('bot-state-tag'))
+    assert.ok(activeCard.includes('Home limpo · 0 rodadas'))
+    assert.equal(activeCard.includes('class="pill bot-state-tag'), false)
+    assert.ok(activeCard.includes('bot-meta-text bot-recency'))
+    assert.equal(activeCard.includes('class="pill bot-recency'), false)
+    assert.ok(activeCard.includes('bot-provider-badge'))
+    assert.ok(busyCard.includes('class="pill ctx-pill'))
+
+    // Expansão e recolhimento do bot ocioso mantendo o estado por bot.
+    clickRoot(target({ toggleIdleBot: 'bot-idle' }))
+    html = dom.root.innerHTML
+    const expandedIdle = sliceCard(html, 'bot-idle')
+    assert.equal(expandedIdle.includes('data-idle-compact="1"'), false)
+    assert.ok(expandedIdle.includes('data-idle-expanded="1"'))
+    assert.ok(expandedIdle.includes('bot-head'))
+    assert.ok(expandedIdle.includes('../assets/bot-mascots/B1.svg'))
+    assert.ok(expandedIdle.includes('Auditor Ocioso'))
+    assert.ok(expandedIdle.includes('deepseek-v4.1-flash'))
+    assert.ok(expandedIdle.includes('Recolher ▴'))
+    assert.ok(expandedIdle.includes(`data-toggle-idle-bot="bot-idle"`))
+    assert.ok(expandedIdle.includes('aria-expanded="true"'))
+
+    // Expandir não afeta o texto compacto dos demais ociosos nem some com o drag manual.
+    clickRoot(target({ botOrderMode: 'manual' }))
+    html = dom.root.innerHTML
+    assert.ok(sliceCard(html, 'bot-idle').includes('Recolher ▴'))
+    assert.ok(sliceCard(html, 'bot-ssh').includes('bot-drag-handle'))
+    clickRoot(target({ botOrderMode: 'activity' }))
+
+    // Estado expandido sobrevive a um ciclo de snapshot/refresh (dom-patch/render estável).
+    const refreshed = JSON.parse(JSON.stringify(pr2Snapshot())) as TelemetrySnapshot
+    refreshed.revision = 2
+    dom.emitSnapshot(refreshed)
+    html = dom.root.innerHTML
+    const refreshedIdle = sliceCard(html, 'bot-idle')
+    assert.equal(refreshedIdle.includes('data-idle-compact="1"'), false)
+    assert.ok(refreshedIdle.includes('data-idle-expanded="1"'))
+    assert.ok(refreshedIdle.includes('Recolher ▴'))
+
+    clickRoot(target({ toggleIdleBot: 'bot-idle' }))
+    html = dom.root.innerHTML
+    assert.ok(sliceCard(html, 'bot-idle').includes('data-idle-compact="1"'))
+
+    // 3) Modo Foco oculta ociosos, mostra contador N ocultos e persiste em localStorage.
+    clickRoot(target({ toggleFocusMode: '1' }))
+    html = dom.root.innerHTML
+    assert.equal(dom.storage.map.get(FOCUS_KEY), '1')
+    assert.equal(html.includes('data-bot-card="bot-idle"'), false)
+    assert.equal(html.includes('data-bot-card="bot-ssh"'), false)
+    assert.ok(html.includes('data-bot-card="bot-active"'))
+    assert.ok(html.includes('data-bot-card="bot-busy"'))
+    assert.ok(html.includes('Modo Foco'))
+    assert.ok(html.includes('2 ocultos'))
+    assert.ok(html.includes('data-toggle-focus-mode="1"'))
+    assert.ok(html.includes('aria-pressed="true"'))
+
+    // Clicar no contador também retorna rapidamente (toggle).
+    clickRoot(target({ toggleFocusMode: '1' }))
+    html = dom.root.innerHTML
+    assert.equal(dom.storage.map.get(FOCUS_KEY), '0')
+    assert.ok(html.includes('data-bot-card="bot-idle"'))
+    assert.ok(html.includes('data-bot-card="bot-ssh"'))
+    assert.equal(html.includes('2 ocultos'), false)
+    assert.ok(html.includes('aria-pressed="false"'))
+
+    // localStorage bloqueado não derruba o painel (try/catch).
+    dom.storage.failWrites = true
+    clickRoot(target({ toggleFocusMode: '1' }))
+    html = dom.root.innerHTML
+    assert.ok(html.includes('2 ocultos'))
+    assert.equal(dom.storage.map.get(FOCUS_KEY), '0')
+    clickRoot(target({ toggleFocusMode: '1' }))
+    dom.storage.failWrites = false
+
+    // 4) Header separa KPIs de status e chips de host; contadores de host são globais.
+    html = dom.root.innerHTML
+    assert.ok(html.includes('tac-chip-group tac-chip-group-status'))
+    assert.ok(html.includes('tac-chip-group tac-chip-group-host'))
+    assert.ok(html.includes('Local 3'))
+    assert.ok(html.includes('SSH 1'))
+
+    clickRoot(target({ quick: 'local' }))
+    html = dom.root.innerHTML
+    assert.ok(html.includes('Local 3'))
+    assert.ok(html.includes('SSH 1'))
+    assert.equal(html.includes('SSH 0'), false)
+    assert.ok(html.includes('data-bot-card="bot-active"'))
+    assert.equal(html.includes('data-bot-card="bot-ssh"'), false)
+
+    clickRoot(target({ quick: 'ssh' }))
+    html = dom.root.innerHTML
+    assert.ok(html.includes('Local 3'))
+    assert.ok(html.includes('SSH 1'))
+    assert.equal(html.includes('Local 0'), false)
+    assert.ok(html.includes('data-bot-card="bot-ssh"'))
+    assert.equal(html.includes('data-bot-card="bot-active"'), false)
+    clickRoot(target({ quick: 'ssh' }))
+    assert.ok(dom.root.innerHTML.includes('data-bot-card="bot-active"'))
+
+    // 5) Rodapé fino com ? Legenda e popover; filtros dentro continuam clicáveis.
+    html = dom.root.innerHTML
+    assert.ok(html.includes('class="footer-bar"'))
+    assert.ok(html.includes('data-toggle-legend="1"'))
+    assert.ok(html.includes('? Legenda'))
+    assert.ok(html.includes('data-toggle-diag="1"'))
+    assert.equal(html.includes('class="legend-popover"'), false)
+    assert.equal(html.includes('class="legend"'), false)
+
+    clickRoot(target({ toggleLegend: '1' }))
+    html = dom.root.innerHTML
+    assert.ok(html.includes('class="legend-popover"'))
+    assert.ok(html.includes('id="tac-legend-popover"'))
+    assert.ok(html.includes('data-dom-key="legend"'))
+    assert.ok(html.includes('data-quick="working"'))
+    assert.ok(html.includes('data-quick="local"'))
+    assert.ok(html.includes('data-filter="opencode"'))
+
+    const legendPopover = new MockElement({ className: 'legend-popover' })
+    const filterTarget = target({ quick: 'working' }, 'leg-item')
+    filterTarget.parentElement = legendPopover
+    clickRoot(filterTarget)
+    clickDocument(filterTarget)
+    html = dom.root.innerHTML
+    assert.ok(html.includes('class="legend-popover"'))
+    assert.ok(html.includes('data-bot-card="bot-active"'))
+    assert.equal(html.includes('data-bot-card="bot-idle"'), false)
+
+    clickRoot(filterTarget)
+    clickDocument(filterTarget)
+    assert.ok(dom.root.innerHTML.includes('data-bot-card="bot-idle"'))
+
+    // Clique fora fecha o popover.
+    clickDocument(new MockElement())
+    assert.equal(dom.root.innerHTML.includes('class="legend-popover"'), false)
+
+    // Esc também fecha.
+    clickRoot(target({ toggleLegend: '1' }))
+    assert.ok(dom.root.innerHTML.includes('class="legend-popover"'))
+    dispatchDocumentEvent(dom.documentListeners, 'keydown', { key: 'Escape' })
+    assert.equal(dom.root.innerHTML.includes('class="legend-popover"'), false)
+
+    // Popover de Diagnóstico continua funcionando e independente.
+    clickRoot(target({ toggleDiag: '1' }))
+    assert.ok(dom.root.innerHTML.includes('class="diag-popover"'))
+    clickDocument(new MockElement({ className: 'diag-popover' }))
+    assert.ok(dom.root.innerHTML.includes('class="diag-popover"'))
+    clickDocument(new MockElement())
+    assert.equal(dom.root.innerHTML.includes('class="diag-popover"'), false)
+  } finally {
+    dom.dispose()
+  }
+})

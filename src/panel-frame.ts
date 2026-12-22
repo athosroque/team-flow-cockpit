@@ -38,6 +38,7 @@ import {
 import { buildDemoSnapshot } from './data/demo-fixture'
 import { agentIconFor } from './data/agent-icons'
 import {
+  KANBAN_STAGE_ORDER,
   groupItemsByStage,
   loadSavedPipelineViewMode,
   needsYouItems,
@@ -106,7 +107,8 @@ import {
 import {
   buildPrCiContext,
   classifyItemPrCi,
-  prChecksUrlFor
+  prChecksUrlFor,
+  type PrCiContext
 } from './data/pr-ci-filters'
 import {
   formatInlinePlain,
@@ -262,6 +264,51 @@ type QuickFilter =
   | 'local'
   | 'ssh'
 
+const FOCUS_MODE_STORAGE_KEY = 'team-flow-cockpit:focus-mode:v1'
+
+interface FocusModeStorageLike {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+}
+
+function focusModeStorage(): FocusModeStorageLike | null {
+  try {
+    if (typeof globalThis === 'undefined') return null
+    const candidate = (globalThis as { localStorage?: Partial<FocusModeStorageLike> }).localStorage
+    if (
+      !candidate ||
+      typeof candidate.getItem !== 'function' ||
+      typeof candidate.setItem !== 'function'
+    ) {
+      return null
+    }
+    return candidate as FocusModeStorageLike
+  } catch {
+    return null
+  }
+}
+
+function loadSavedFocusMode(): boolean {
+  const storage = focusModeStorage()
+  if (!storage) return false
+  try {
+    const raw = storage.getItem(FOCUS_MODE_STORAGE_KEY)
+    return raw === '1' || raw === 'true'
+  } catch {
+    return false
+  }
+}
+
+function saveFocusMode(enabled: boolean): void {
+  const storage = focusModeStorage()
+  if (!storage) return
+  try {
+    storage.setItem(FOCUS_MODE_STORAGE_KEY, enabled ? '1' : '0')
+  } catch {
+    return
+  }
+}
+
 let snapshot: TelemetrySnapshot | null = null
 let engineFilter: 'all' | 'antigravity' | 'opencode' = 'all'
 let quickFilter: QuickFilter = 'all'
@@ -278,8 +325,13 @@ let sysPopoverOpen = false
 let sysMeasureResult: MemoryDiagnosticsResult | null = null
 let sysMeasuring = false
 let diagPopoverOpen = false
+let legendPopoverOpen = false
+let focusMode = loadSavedFocusMode()
+const expandedIdleBots = new Set<string>()
 let itemsTab: 'active' | 'backlog' | 'completed' = 'active'
 let pipelineViewMode: PipelineViewMode = loadSavedPipelineViewMode()
+/** Card do Kanban com o menu ⋯ aberto (chave composta estável do item) ou null. */
+let kanbanMenuOpenKey: string | null = null
 /** Backlog manual + overrides de `planned` trazidos para Ativos (persistidos em localStorage). */
 const backlogState = loadBacklogState()
 let doneHistoryWindow: DoneHistoryWindow = '7d'
@@ -560,6 +612,7 @@ function handleBacklogActionTarget(target: HTMLElement, event: Event): boolean {
   const action = target.dataset.backlogAction
   if (!action) return false
   event.stopPropagation?.()
+  kanbanMenuOpenKey = null
   const key = target.dataset.backlogKey ?? ''
   const item = key && snapshot ? snapshot.items.find((candidate) => itemOpenKey(candidate, snapshot) === key) : undefined
   if (!item) return true
@@ -819,12 +872,12 @@ function botEmptyTelemetryTag(bot: BotNode): string {
   if (botSupportsLocalTelemetry(bot)) {
     if (isAntigravityProviderLabel(rawAgent) && bot.chatTelemetryAvailable !== true) {
       const providerLabel = engineLabel(rawAgent || bot.agent)
-      return `<span class="pill bot-state-tag state-muted" title="Transcript local do Antigravity (transcript.jsonl) ausente ou ilegível">${esc(`${providerLabel} · sem telemetria local`)}</span>`
+      return `<span class="bot-meta-text bot-state-tag state-muted" title="Transcript local do Antigravity (transcript.jsonl) ausente ou ilegível">${esc(`${providerLabel} · sem telemetria local`)}</span>`
     }
-    return '<span class="pill bot-state-tag state-muted" title="Chat Home limpo: nenhuma rodada registrada na sessão nativa atual">Home limpo · 0 rodadas</span>'
+    return '<span class="bot-meta-text bot-state-tag state-muted" title="Chat Home limpo: nenhuma rodada registrada na sessão nativa atual">Home limpo · 0 rodadas</span>'
   }
   const providerLabel = engineLabel(rawAgent || bot.agent)
-  return `<span class="pill bot-state-tag state-muted" title="Este provedor não expõe rodadas/tokens na telemetria local (bancos do OpenCode)">${esc(`${providerLabel} · sem telemetria local`)}</span>`
+  return `<span class="bot-meta-text bot-state-tag state-muted" title="Este provedor não expõe rodadas/tokens na telemetria local (bancos do OpenCode)">${esc(`${providerLabel} · sem telemetria local`)}</span>`
 }
 
 function botRecencyTitle(recency: RoundRecency, scopeLabel: string): string {
@@ -847,7 +900,7 @@ function cacheHitPillHtml(
   if (!info) return ''
   const label = formatCacheHitLabel(info)
   const title = formatCacheHitTooltip(info, tokens, scopeLabel)
-  return `<span class="pill cache-hit-pill${info.partial ? ' is-partial' : ''}" title="${esc(title)}">${esc(label)}</span>`
+  return `<span class="bot-meta-text cache-hit-pill${info.partial ? ' is-partial' : ''}" title="${esc(title)}">${esc(label)}</span>`
 }
 
 function botTokensPill(bot: BotNode, scopeLabel = botScopeLabel(bot)): string {
@@ -1037,6 +1090,59 @@ function statusStageBadge(item: TaskFlowItem, stageLabels?: Record<string, strin
   return `<span class="stage-badge sb-${tone}" title="${esc(title)}">${esc(taskStatusPillLabel(item.status))}</span>`
 }
 
+interface FlowStepperStep {
+  label: string
+  stages: string[]
+}
+
+const FLOW_STEPPER_STATE_LABELS: Record<'done' | 'current' | 'pending', string> = {
+  done: 'concluído',
+  current: 'atual',
+  pending: 'pendente'
+}
+
+/** Passos do stepper derivados dos estágios reais do domínio, agrupados pelo rótulo do funil. */
+function flowStepperSteps(stageLabels?: Record<string, string>): FlowStepperStep[] {
+  const steps: FlowStepperStep[] = []
+  const byLabel = new Map<string, FlowStepperStep>()
+  for (const stage of KANBAN_STAGE_ORDER) {
+    const label = stageLongLabel(stage, stageLabels)
+    const existing = byLabel.get(label)
+    if (existing) {
+      existing.stages.push(stage)
+      continue
+    }
+    const step: FlowStepperStep = { label, stages: [stage] }
+    steps.push(step)
+    byLabel.set(label, step)
+  }
+  return steps
+}
+
+/** Stepper visual compacto do estágio real do item (concluído / atual / pendente). */
+function flowStepperHtml(item: TaskFlowItem, stageLabels?: Record<string, string>): string {
+  const currentStage = String(item.currentStage ?? '')
+  const includeHumanGate = currentStage === 'human-gate' || item.status === 'needs-you'
+  const steps = flowStepperSteps(stageLabels).filter(
+    (step) => includeHumanGate || !step.stages.includes('human-gate')
+  )
+  let currentIndex = steps.findIndex((step) => step.stages.includes(currentStage))
+  if (currentIndex < 0) {
+    steps.push({ label: stageLongLabel(item.currentStage, stageLabels), stages: [currentStage] })
+    currentIndex = steps.length - 1
+  }
+  const currentLabel = steps[currentIndex]?.label ?? stageLongLabel(item.currentStage, stageLabels)
+  const ariaLabel = `Estágio atual: ${currentLabel} (${currentIndex + 1} de ${steps.length})`
+  const segments = steps
+    .map((step, index) => {
+      const state = index < currentIndex ? 'done' : index === currentIndex ? 'current' : 'pending'
+      const stepTitle = `${step.label} · ${FLOW_STEPPER_STATE_LABELS[state]}`
+      return `<span class="flow-step is-${state}" data-flow-step="${index + 1}" data-flow-step-state="${state}" title="${esc(stepTitle)}" aria-hidden="true"></span>`
+    })
+    .join('')
+  return `<span class="flow-stepper" role="img" data-dom-key="drawer-stage-stepper" data-flow-stepper="1" data-flow-stage="${esc(currentStage)}" aria-label="${esc(ariaLabel)}" title="${esc(ariaLabel)}">${segments}</span>`
+}
+
 function prLabelShort(item: TaskFlowItem): string {
   if (item.linkedPrNumber != null) return `PR #${item.linkedPrNumber}`
   return prLabelForItem(item) || 'PR'
@@ -1059,7 +1165,7 @@ function hostPill(host: string, hostDetail?: string, hostKind?: 'local' | 'ssh')
     kind === 'ssh'
       ? `Host SSH (remoto pareado)${hostDetail ? ` · ${hostDetail}` : ''}`
       : 'Runtime local (onde o Orca Desktop roda)'
-  return `<span class="pill host ${kind}" title="${esc(title)}">${icon} ${esc(host)}</span>`
+  return `<span class="bot-meta-text host-meta ${kind}" title="${esc(title)}">${icon} ${esc(host)}</span>`
 }
 
 /** Tipo de host de um worker (`hostKind` explícito ou inferido do rótulo legado). */
@@ -1307,7 +1413,8 @@ function panelStrings(snap: TelemetrySnapshot | null = snapshot): PanelStrings {
 
 function topBar(snap: TelemetrySnapshot): string {
   const str = panelStrings(snap)
-  const scopedBots = botsInScope(applyBotOrder(snap.bots, customBotOrder))
+  const orderedBots = applyBotOrder(snap.bots, customBotOrder)
+  const scopedBots = botsInScope(orderedBots)
   const total = scopedBots.length
   const counts = countBotStateFilters(scopedBots, snap.items)
   const blockedCount = scopedBots.filter((bot) => botMatchesErrorQuickFilter(bot)).length
@@ -1315,8 +1422,8 @@ function topBar(snap: TelemetrySnapshot): string {
   const scopedItems = snap.items.filter((item) => scopedBotIds.has(item.ownerBotId))
   const needsCount = scopedItems.filter((item) => item.status === 'needs-you').length
   const waitingCount = scopedItems.filter((item) => item.status === 'waiting').length
-  const localCount = scopedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'local')).length
-  const sshCount = scopedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'ssh')).length
+  const localCount = orderedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'local')).length
+  const sshCount = orderedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'ssh')).length
   const stateAllActive =
     botStateFilter === 'all' &&
     selectedBotId === null &&
@@ -1348,11 +1455,15 @@ function topBar(snap: TelemetrySnapshot): string {
           <span class="tac-title">Team Flow</span>
         </div>
         <div class="tac-chips" role="group" aria-label="Resumo do fluxo; clique para filtrar">
-          ${chip('needs', 'needs', needsCount, `${needsCount} Você`, `Itens que dependem de ${ownerDisplayName(snap)}`)}
-          ${chip('working', 'work', counts.working, `${counts.working} Ativo`, 'Bots trabalhando agora (mesmo escopo dos filtros)')}
-          ${chip('waiting', 'wait', waitingCount, `${waitingCount} Espera`, 'Itens aguardando externo (PR/CI)')}
-          ${chip('local', 'host-local', localCount, `Local ${localCount}`, 'Bots no runtime local (mesmo escopo do filtro Local)')}
-          ${chip('ssh', 'host-ssh', sshCount, `SSH ${sshCount}`, 'Bots em host remoto pareado via SSH (mesmo escopo do filtro SSH)')}
+          <div class="tac-chip-group tac-chip-group-status" role="group" aria-label="Status">
+            ${chip('needs', 'needs', needsCount, `${needsCount} Você`, `Itens que dependem de ${ownerDisplayName(snap)}`)}
+            ${chip('working', 'work', counts.working, `${counts.working} Ativo`, 'Bots trabalhando agora (mesmo escopo dos filtros)')}
+            ${chip('waiting', 'wait', waitingCount, `${waitingCount} Espera`, 'Itens aguardando externo (PR/CI)')}
+          </div>
+          <div class="tac-chip-group tac-chip-group-host" role="group" aria-label="Host">
+            ${chip('local', 'host-local', localCount, `Local ${localCount}`, 'Bots no runtime local (contagem global do snapshot)')}
+            ${chip('ssh', 'host-ssh', sshCount, `SSH ${sshCount}`, 'Bots em host remoto pareado via SSH (contagem global do snapshot)')}
+          </div>
         </div>
         <div class="tac-actions">
           <button class="fbtn filters-toggle${activeFilterCount > 0 ? ' has-filters' : ''}" data-toggle-filters="1" aria-expanded="${filtersExpanded ? 'true' : 'false'}" aria-controls="tac-filters" title="${esc(filtersTitle)}">⚙ Filtros${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''} ${filtersExpanded ? '▴' : '▾'}</button>
@@ -1400,8 +1511,15 @@ function diagFooterHtml(snap: TelemetrySnapshot, noticeLines: string[]): string 
   const hasNotices = noticeLines.length > 0
   const label = hasNotices ? noticeText : str.diagBarLabel
   const title = hasNotices ? noticeText : str.diagBarTitle
-  return `<div class="diag-area" data-dom-key="diag-area">
-      <div class="empty-hint diag" data-toggle-diag="1" role="button" tabindex="0" aria-expanded="${diagPopoverOpen ? 'true' : 'false'}" title="${esc(title)}">${esc(label)}</div>
+  return `<div class="diag-footer" data-dom-key="diag-footer">
+      <div class="footer-bar" data-dom-key="footer-bar">
+        <button type="button" class="footer-btn legend-toggle${legendPopoverOpen ? ' active' : ''}" data-toggle-legend="1" data-dom-key="legend-toggle" aria-expanded="${legendPopoverOpen ? 'true' : 'false'}" aria-controls="tac-legend-popover" title="Abrir legenda e filtros rápidos">? Legenda</button>
+        <span class="footer-sep" aria-hidden="true">·</span>
+        <div class="diag-area" data-dom-key="diag-area">
+          <button type="button" class="footer-btn diag${diagPopoverOpen ? ' active' : ''}" data-toggle-diag="1" data-dom-key="diag-toggle" role="button" aria-expanded="${diagPopoverOpen ? 'true' : 'false'}" title="${esc(title)}">${esc(label)}</button>
+        </div>
+      </div>
+      ${legendPopoverOpen ? legendPopoverHtml(snap) : ''}
       ${diagPopoverOpen ? renderDiagnosticsPopoverHtml(snap, activeLocale) : ''}
     </div>`
 }
@@ -1466,7 +1584,7 @@ function pipelineRow(
   const createdMs = item.createdAtMs ?? item.updatedAtMs
   const age = formatAgeCompact(createdMs, now)
   const band = ageBand(createdMs, now)
-  const ageTitle = `${createdMs ? `Criado em ${formatBrasiliaDateTime(createdMs)}` : 'Data de criação desconhecida'} · Estágio: ${stageLabel} · ${item.progressPct}%`
+  const ageTitle = `${createdMs ? `Criado em ${formatBrasiliaDateTime(createdMs)}` : 'Data de criação desconhecida'} · Estágio: ${stageLabel}`
   const backlogBtn = backlogActionButtonHtml(item, openKey, false, 'pipe-backlog-btn')
   return `
     <div class="pipe-row${stateClass}" data-open-item="${esc(openKey)}" role="button" tabindex="0" data-dom-key="pipe:${esc(openKey)}" title="${esc(formatUtcTimesToBrasilia(item.fullNextStepLabel ?? item.nextStepLabel, item.updatedAtMs))}">
@@ -1590,11 +1708,40 @@ function kanbanStatusTone(status: string): string {
               : 'idle'
 }
 
+function kanbanPrCiInfo(
+  item: TaskFlowItem,
+  prCiContext: PrCiContext
+): { tone: string; glyph: string; label: string } {
+  const state = classifyItemPrCi(item, prCiContext)
+  const checksLabel = translatePrChecks(item.linkedPrChecks)
+  if (state === 'failing') return { tone: 'fail', glyph: '✗', label: checksLabel || 'falharam' }
+  if (state === 'pending') return { tone: 'pending', glyph: '…', label: checksLabel || 'pendentes' }
+  if (state === 'closed') return { tone: 'closed', glyph: '—', label: checksLabel || 'encerrado' }
+  if (state === 'ready') return { tone: 'ok', glyph: '✓', label: checksLabel || 'aprovados' }
+  if (checksLabel === 'falharam') return { tone: 'fail', glyph: '✗', label: checksLabel }
+  if (checksLabel === 'pendentes' || checksLabel === 'na fila' || checksLabel === 'em andamento') {
+    return { tone: 'pending', glyph: '…', label: checksLabel }
+  }
+  if (checksLabel === 'aprovados') return { tone: 'ok', glyph: '✓', label: checksLabel }
+  return { tone: 'unknown', glyph: '?', label: checksLabel || 'sem status' }
+}
+
+/** Pílula compacta `PR #N · CI <estado>` lida só do snapshot (sem polling). */
+function kanbanPrCiPill(item: TaskFlowItem, prCiContext: PrCiContext): string {
+  if (item.linkedPrNumber == null && !item.linkedPrRef && !item.linkedPrUrl) return ''
+  const prShort = prLabelShort(item)
+  const prFull = prLabelForItem(item) || prShort
+  const info = kanbanPrCiInfo(item, prCiContext)
+  const title = `${prFull} · CI: ${info.label}`
+  return `<span class="kb-pill kb-pill-pr kb-pr-ci ${prStateTone(item.linkedPrState)} ci-${info.tone}" title="${esc(title)}" aria-label="${esc(`${prShort} · CI ${info.label}`)}">${esc(prShort)} · CI ${esc(info.glyph)}</span>`
+}
+
 function kanbanCard(
   item: TaskFlowItem,
   snap: TelemetrySnapshot,
   ownerBot: BotNode | undefined,
-  now: number
+  now: number,
+  prCiContext: PrCiContext
 ): string {
   const openKey = itemOpenKey(item, snap)
   const activeWorker = findActiveWorkerForItem(item, ownerBot)
@@ -1626,16 +1773,13 @@ function kanbanCard(
     }
   }
   const meta: string[] = []
-  if (item.linkedPrNumber != null || item.linkedPrRef || item.linkedPrUrl) {
-    const prShort = prLabelShort(item)
-    const prFull = prLabelForItem(item) || prShort
+  const prCiPill = kanbanPrCiPill(item, prCiContext)
+  if (prCiPill) meta.push(prCiPill)
+  if (!(item.status === 'in-progress' && liveWorker)) {
     meta.push(
-      `<span class="kb-pill kb-pill-pr ${prStateTone(item.linkedPrState)}" title="${esc(item.linkedPrUrl ?? prFull)}">${esc(prShort)}</span>`
+      `<span class="stage-badge sb-${kanbanStatusTone(item.status)}" title="${esc(`Status do item: ${taskStatusLabel(item.status)}`)}">${esc(taskStatusPillLabel(item.status))}</span>`
     )
   }
-  meta.push(
-    `<span class="stage-badge sb-${kanbanStatusTone(item.status)}" title="${esc(`Status do item: ${taskStatusLabel(item.status)}`)}">${esc(taskStatusPillLabel(item.status))}</span>`
-  )
   const hostKind = ownerBot
     ? hostDisplayOfBot(ownerBot).hostKind
     : hostKindOf(undefined, item.linkedWorkspaceHostId)
@@ -1649,7 +1793,9 @@ function kanbanCard(
   const avatar = ownerBot ? avatarHtml(ownerBot.avatar, ownerBot.accentHex, ownerBot.name, 'xs') : ''
   const accentClass =
     item.status === 'needs-you' ? ' kb-card-needs' : liveWorker ? ' kb-card-live' : ''
-  const backlogBtn = backlogActionButtonHtml(item, openKey, false, 'kb-backlog-btn', true)
+  const menuOpen = kanbanMenuOpenKey === openKey
+  const backlogBtn = backlogActionButtonHtml(item, openKey, false, 'kb-backlog-btn kb-menu-item', true)
+  const backlogMenu = `<div class="kb-menu-wrap" data-dom-key="kb-menu-wrap:${esc(openKey)}"><button type="button" class="kb-menu-toggle" data-toggle-kb-menu="${esc(openKey)}" aria-haspopup="menu" aria-expanded="${menuOpen ? 'true' : 'false'}" title="Mais ações do item" aria-label="Mais ações do item">⋯</button><div class="kb-menu" role="menu" data-kb-menu="1" data-dom-key="kb-menu:${esc(openKey)}"${menuOpen ? '' : ' hidden'}>${backlogBtn}</div></div>`
   const worktreeDetails = [
     item.repoName ? `Repositório: ${item.repoName}` : '',
     item.linkedWorkspaceLabel ? `Worktree: ${item.linkedWorkspaceLabel}` : '',
@@ -1667,7 +1813,7 @@ function kanbanCard(
       <div class="kb-card-meta">${meta.join('')}</div>
       <div class="kb-card-foot">
         <span class="kb-owner" title="${esc(ownerTitle)}">${avatar}<span class="kb-owner-name" title="${esc(item.ownerBotName)}">${esc(item.ownerBotName)}</span></span>
-        ${backlogBtn}
+        ${backlogMenu}
       </div>
     </div>`
 }
@@ -1712,13 +1858,14 @@ function kanbanColumn(
   column: KanbanStageColumn,
   snap: TelemetrySnapshot,
   ownerByBotId: Map<string, BotNode>,
-  now: number
+  now: number,
+  prCiContext: PrCiContext
 ): string {
   const count = column.items.length
   const countLabel = `${count} ${count === 1 ? 'item' : 'itens'}`
   const titleAttr = `${column.label} · ${countLabel}`
   const cards = column.items
-    .map((item) => kanbanCard(item, snap, ownerByBotId.get(item.ownerBotId), now))
+    .map((item) => kanbanCard(item, snap, ownerByBotId.get(item.ownerBotId), now, prCiContext))
     .join('')
   const headContent = `<span class="kb-col-title" title="${esc(titleAttr)}"><span class="kb-dot kb-dot-${column.tone}" aria-hidden="true"></span><span class="kb-col-label">${esc(column.label)}</span></span><span class="kb-col-count">${count}</span>`
   return `<div class="kb-col kb-tone-${column.tone}" data-dom-key="kb-col:${esc(column.id)}" data-kb-col="${esc(column.id)}" data-kb-count="${count}">
@@ -1733,6 +1880,7 @@ function kanbanBoard(filtered: readonly TaskFlowItem[], snap: TelemetrySnapshot)
   const activeColumns = columns.filter((column) => column.items.length > 0)
   const ownerByBotId = new Map(snap.bots.map((bot) => [bot.id, bot]))
   const now = relativeNow(snap)
+  const prCiContext = buildPrCiContext(snap.bots, snap.items)
   const emptyHint =
     filtered.length === 0
       ? '<div class="empty-hint kb-empty">Sem itens no filtro atual.</div>'
@@ -1742,7 +1890,7 @@ function kanbanBoard(filtered: readonly TaskFlowItem[], snap: TelemetrySnapshot)
       ${kanbanFunnel(columns)}
       ${emptyHint}
       <div class="kb-board" data-dom-key="kb-board" role="list" aria-label="Kanban da esteira">
-        ${activeColumns.map((column) => kanbanColumn(column, snap, ownerByBotId, now)).join('')}
+        ${activeColumns.map((column) => kanbanColumn(column, snap, ownerByBotId, now, prCiContext)).join('')}
       </div>
     </div>`
 }
@@ -2730,7 +2878,7 @@ function botParallelSubcards(bot: BotNode): WorkerExecution[] {
 
 function botScopePill(subcards: readonly WorkerExecution[]): string {
   if (subcards.length === 0) {
-    return `<span class="pill bot-scope-fixed" title="Métricas do topo do card fixas no chat Home: não mudam com chats de handoff nem workers">Somente Home</span>`
+    return `<span class="bot-meta-text bot-scope-fixed" title="Métricas do topo do card fixas no chat Home: não mudam com chats de handoff nem workers">Somente Home</span>`
   }
   let workers = 0
   let chats = 0
@@ -2742,7 +2890,7 @@ function botScopePill(subcards: readonly WorkerExecution[]): string {
   if (workers > 0) parts.push(`${workers} ${workers === 1 ? 'worker ativo' : 'workers ativos'}`)
   if (chats > 0) parts.push(`${chats} ${chats === 1 ? 'chat paralelo' : 'chats paralelos'}`)
   const label = parts.join(' · ')
-  return `<span class="pill bot-scope-fixed bot-scope-count" title="${esc(`Métricas do topo do card fixas no chat Home · subcards paralelos: ${label}`)}">${esc(label)}</span>`
+  return `<span class="bot-meta-text bot-scope-fixed bot-scope-count" title="${esc(`Métricas do topo do card fixas no chat Home · subcards paralelos: ${label}`)}">${esc(label)}</span>`
 }
 
 /** Pílula viva da Home executando: substitui `ativo agora` e mostra o timer da execução atual. */
@@ -2778,6 +2926,87 @@ function botHomePromptLine(
   return `<div class="bot-home-prompt" data-dom-key="bot-home-prompt" title="${esc(prompt)}"><span class="k">Pedido:</span> <span class="bot-home-prompt-text">${esc(plain)}</span></div>`
 }
 
+function botHasActiveWorker(bot: BotNode): boolean {
+  return bot.activeWorkers.length > 0
+}
+
+/** Home limpo: sem rodadas/contexto ativo e sem telemetria ausente que impeça afirmar isso. */
+function botHomeIsClean(bot: BotNode): boolean {
+  const series = bot.chatRounds
+  if (
+    series &&
+    ((series.total ?? 0) > 0 ||
+      (series.rounds?.length ?? 0) > 0 ||
+      (series.lastContext ?? 0) > 0)
+  ) {
+    return false
+  }
+  if (bot.chatTokens && hasTokenUsage(bot.chatTokens)) return false
+  if (!botSupportsLocalTelemetry(bot)) return false
+  const { rawAgent } = botProviderDisplay(bot)
+  if (isAntigravityProviderLabel(rawAgent) && bot.chatTelemetryAvailable !== true) return false
+  return true
+}
+
+/** Critério exato de bot ocioso compacto: sem worker ativo e com Home limpo. */
+function isIdleCleanBot(bot: BotNode): boolean {
+  if (botHasActiveWorker(bot)) return false
+  if (isBotWorking(bot)) return false
+  return botHomeIsClean(bot)
+}
+
+function botCompactAlertsHtml(bot: BotNode, ownerLabel: string): string {
+  const pills = [
+    bot.needsYouCount > 0
+      ? `<span class="pill st-needs" title="Itens que dependem de ${esc(ownerLabel)}">${bot.needsYouCount} needs you</span>`
+      : '',
+    bot.paused === true
+      ? '<span class="pill st-idle" title="Bot pausado no Orca">⏸ Pausado</span>'
+      : ''
+  ].filter(Boolean)
+  return pills.join('')
+}
+
+function botCompactCard(
+  bot: BotNode,
+  hasSelectedBot: boolean,
+  allowDrag: boolean,
+  ownerLabel = 'você'
+): string {
+  const isSelected = selectedBotId === bot.id
+  const dimmed = hasSelectedBot && !isSelected ? 'dimmed' : ''
+  const attentionKinds = botAttentionKinds(bot)
+  const cardTone = botCardTone(bot, attentionKinds)
+  const session = botHomeSession(bot) ?? bot.activeWorkers.find((worker) => worker.kind === 'session')
+  const openButton = `<button class="mini-btn bot-home" data-open-bot="${esc(bot.id)}" data-bot-name="${esc(bot.name)}" data-bot-folder="${esc(bot.folder)}" ${session?.chatId ? `data-chat-id="${esc(session.chatId)}"` : ''} ${(bot.hostId ?? session?.hostId) ? `data-host-id="${esc(bot.hostId ?? session?.hostId ?? '')}"` : ''} title="Abrir Home/chat de ${esc(bot.name)}">Home ↗</button>`
+  const model = realBotModelText(bot)
+  const modelHtml = model
+    ? `<span class="bot-compact-model" title="${esc(`Modelo real: ${bot.modelLabel}`)}">${esc(model)}</span>`
+    : ''
+  const lastAtMs = botLastActivityMs(bot)
+  const lastAccess = formatBrasiliaShortDateTime(lastAtMs)
+  const lastAccessTitle = lastAtMs
+    ? `Último acesso (BRT): ${formatBrasiliaDateTime(lastAtMs)}`
+    : 'Sem atividade registrada no chat Home'
+  return `
+    <div class="bot-card bot-card-compact bot-state-${cardTone} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed}" data-dom-key="bot:${esc(bot.id)}" data-bot-card="${esc(bot.id)}" data-idle-compact="1" data-toggle-idle-bot="${esc(bot.id)}">
+      <div class="bot-compact-row">
+        <button type="button" class="bot-compact-toggle" data-toggle-idle-bot="${esc(bot.id)}" data-dom-key="bot-idle-toggle:${esc(bot.id)}" aria-expanded="false" title="Expandir card de ${esc(bot.name)}">
+          <span class="bot-avatar-hit">
+            ${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'sm')}
+            <span class="bot-status-dot ${LIVE_CLASS[bot.liveState] ?? 'st-idle'}" title="Estado: ${esc(LIVE_LABEL[bot.liveState] ?? bot.liveState)}"></span>
+          </span>
+          <span class="bot-name">${esc(bot.name)}</span>
+          ${modelHtml}
+          ${botCompactAlertsHtml(bot, ownerLabel)}
+          <span class="bot-meta-text bot-compact-last-access" title="${esc(lastAccessTitle)}">último acesso ${esc(lastAccess)}</span>
+        </button>
+        ${openButton}
+        ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
+      </div>
+    </div>`
+}
+
 function botCard(
   bot: BotNode,
   hasSelectedBot: boolean,
@@ -2785,6 +3014,10 @@ function botCard(
   ownerLabel = 'você'
 ): string {
   const now = relativeNow()
+  const idleClean = isIdleCleanBot(bot)
+  if (idleClean && !expandedIdleBots.has(bot.id)) {
+    return botCompactCard(bot, hasSelectedBot, allowDrag, ownerLabel)
+  }
   const isSelected = selectedBotId === bot.id
   const dimmed = hasSelectedBot && !isSelected ? 'dimmed' : ''
   const attentionKinds = botAttentionKinds(bot)
@@ -2794,6 +3027,9 @@ function botCard(
   const subcards = botParallelSubcards(bot)
   const session = homeSession ?? bot.activeWorkers.find((worker) => worker.kind === 'session')
   const openButton = `<button class="mini-btn bot-home" data-open-bot="${esc(bot.id)}" data-bot-name="${esc(bot.name)}" data-bot-folder="${esc(bot.folder)}" ${session?.chatId ? `data-chat-id="${esc(session.chatId)}"` : ''} ${(bot.hostId ?? session?.hostId) ? `data-host-id="${esc(bot.hostId ?? session?.hostId ?? '')}"` : ''} title="Abrir Home/chat de ${esc(bot.name)}">Home ↗</button>`
+  const collapseButton = idleClean
+    ? `<button type="button" class="mini-btn bot-collapse" data-toggle-idle-bot="${esc(bot.id)}" data-dom-key="bot-idle-toggle-expanded:${esc(bot.id)}" aria-expanded="true" title="Recolher para linha compacta">Recolher ▴</button>`
+    : ''
   const badges = [
     bot.needsYouCount > 0
       ? `<span class="pill st-needs" title="Itens que dependem de ${esc(ownerLabel)}">${bot.needsYouCount} needs you</span>`
@@ -2812,7 +3048,7 @@ function botCard(
     .filter(Boolean)
     .join('')
   const linked = (bot.linked ?? [])
-    .map((name) => `<span class="pill conn" title="Conector vinculado: ${esc(name)}">${esc(name)}</span>`)
+    .map((name) => `<span class="bot-meta-text bot-linked" title="Conector vinculado: ${esc(name)}">${esc(name)}</span>`)
     .join('')
   const threads =
     subcards.length > 0
@@ -2842,7 +3078,7 @@ function botCard(
   const openCount = openItemsOf(bot).length
   const itemPill =
     openCount > 0
-      ? `<span class="pill bot-items" title="${esc(`${openCount} ${openCount === 1 ? 'item aberto' : 'itens abertos'} de ${bot.name}`)}">${openCount} ${openCount === 1 ? 'item' : 'itens'}</span>`
+      ? `<span class="bot-meta-text bot-items" title="${esc(`${openCount} ${openCount === 1 ? 'item aberto' : 'itens abertos'} de ${bot.name}`)}">${openCount} ${openCount === 1 ? 'item' : 'itens'}</span>`
       : ''
   const homeExecuting = Boolean(
     homeSession && homeSession.state === 'working' && !homeSession.permissionBlocked
@@ -2850,7 +3086,7 @@ function botCard(
   const homeLivePill = homeExecuting && homeSession ? botHomeLivePill(homeSession, now) : ''
   const recencyPill =
     homeLivePill ||
-    `<span class="pill bot-recency bot-recency-${recency.tone}" data-bot-recency-at="${lastAtMs ?? ''}" data-bot-recency-active="${workingNow ? '1' : '0'}" title="${esc(recencyTitle)}">${esc(recency.label)}</span>`
+    `<span class="bot-meta-text bot-recency bot-recency-${recency.tone}" data-bot-recency-at="${lastAtMs ?? ''}" data-bot-recency-active="${workingNow ? '1' : '0'}" title="${esc(recencyTitle)}">${esc(recency.label)}</span>`
   const scopeFixedPill = botScopePill(subcards)
   const homePromptLine = botHomePromptLine(bot, homeSession, recency.stale)
   const providerBadge = botProviderBadgeHtml(bot)
@@ -2875,7 +3111,7 @@ function botCard(
   const roleText = formatInlinePlain(bot.roleLabel || bot.fullRoleLabel || '')
   const roleTitle = formatInlinePlain(botSubtitleTitle(bot))
   return `
-    <div class="bot-card bot-state-${cardTone} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed} ${recency.stale ? 'bot-inactive' : ''}" data-dom-key="bot:${esc(bot.id)}" data-bot-card="${esc(bot.id)}">
+    <div class="bot-card bot-state-${cardTone} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed} ${recency.stale ? 'bot-inactive' : ''}${idleClean ? ' bot-card-idle-expanded' : ''}" data-dom-key="bot:${esc(bot.id)}" data-bot-card="${esc(bot.id)}" data-idle-expanded="${idleClean ? '1' : '0'}">
       <div class="bot-head">
         <span class="bot-avatar-hit" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot">
           ${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'sm')}
@@ -2884,24 +3120,25 @@ function botCard(
         <div class="bot-head-text">
           <div class="bot-name-line">
             <span class="bot-name" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot: ${esc(bot.name)}">${esc(bot.name)}</span>
-            ${itemPill}
-            ${recencyPill}
-            ${scopeFixedPill}
+            ${badges}
+            ${isSelected ? '<span class="pill selected-pill" title="Filtro ativo neste bot">filtro ativo</span>' : ''}
           </div>
           <div class="bot-role bot-desc" title="${esc(roleTitle)}">${esc(roleText)}</div>
         </div>
         <div class="bot-actions">
+          ${collapseButton}
           ${openButton}
           ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
         </div>
       </div>
       <div class="bot-chips bot-meta-row">
         ${providerBadge}${effortPill}
+        ${itemPill}
+        ${recencyPill}
+        ${scopeFixedPill}
         <span class="bot-metrics${recency.stale ? ' bot-metrics-dim' : ''}">${telemetryPills}</span>
         ${host ? hostPill(host.host, host.hostDetail, host.hostKind) : ''}
         ${linked}
-        ${badges}
-        ${isSelected ? '<span class="pill selected-pill" title="Filtro ativo neste bot">filtro ativo</span>' : ''}
       </div>
       ${hbarHtml}
       ${chartHtml}
@@ -3003,6 +3240,10 @@ function legend(snap: TelemetrySnapshot): string {
   </div>`
 }
 
+function legendPopoverHtml(snap: TelemetrySnapshot): string {
+  return `<div class="legend-popover" id="tac-legend-popover" data-legend-popover="1" role="region" aria-label="Legenda e filtros rápidos">${legend(snap)}</div>`
+}
+
 function orderedBotsForDisplay(snap: TelemetrySnapshot): BotNode[] {
   const frozen =
     botOrderMode === 'activity' && botsGridHovered ? frozenBotOrderIds : null
@@ -3068,6 +3309,10 @@ function botsSection(snap: TelemetrySnapshot): string {
   const counts = countBotStateFilters(scopedBots, snap.items)
   const visible = filterBotsByState(scopedBots, snap.items, botStateFilter)
   const visibleBotIds = new Set(visible.map((bot) => bot.id))
+  const idleBotsInView = visible.filter((bot) => isIdleCleanBot(bot))
+  const focusHiddenIds = focusMode ? new Set(idleBotsInView.map((bot) => bot.id)) : new Set<string>()
+  const displayedBots = visible.filter((bot) => !focusHiddenIds.has(bot.id))
+  const hiddenByFocusCount = idleBotsInView.length
   const openItemsCount = snap.items.filter(
     (item) => item.status !== 'done' && visibleBotIds.has(item.ownerBotId)
   ).length
@@ -3076,17 +3321,16 @@ function botsSection(snap: TelemetrySnapshot): string {
   const selectedHidden = Boolean(selectedBot && !visible.some((bot) => bot.id === selectedBot.id))
   const hasActiveBotSelection = Boolean(selectedBot)
 
-  const filterButtons: { key: BotStateFilter; label: string; count: number }[] = [
-    { key: 'all', label: 'Todos', count: counts.all },
-    { key: 'working', label: 'Trabalhando', count: counts.working },
-    { key: 'waiting-review', label: 'Aguardando revisão', count: counts['waiting-review'] },
-    { key: 'non-idle', label: 'Não ociosos', count: counts['non-idle'] }
-  ]
-
   const orderModeControl = `<div class="bot-order-mode" role="group" aria-label="Ordenação dos bots">
       <button type="button" class="bot-order-mode-btn${botOrderMode === 'activity' ? ' active' : ''}" data-bot-order-mode="activity" aria-pressed="${botOrderMode === 'activity' ? 'true' : 'false'}" title="Ordenar por atividade: executando, aguardando você, recém-ativos e ociosos">⚡ Por atividade</button>
       <button type="button" class="bot-order-mode-btn${botOrderMode === 'manual' ? ' active' : ''}" data-bot-order-mode="manual" aria-pressed="${botOrderMode === 'manual' ? 'true' : 'false'}" title="Ordenação manual: arraste pelo grip ⋮⋮ para reordenar">⋮⋮ Manual</button>
     </div>`
+
+  const focusToggle = `<button type="button" class="fbtn focus-toggle${focusMode ? ' active' : ''}" data-toggle-focus-mode="1" data-dom-key="focus-toggle" aria-pressed="${focusMode ? 'true' : 'false'}" title="Modo Foco: oculta bots ociosos com Home limpo">Modo Foco</button>`
+
+  const focusHiddenCounter = focusMode
+    ? `<button type="button" class="fbtn subtle focus-hidden" data-toggle-focus-mode="1" data-dom-key="focus-hidden-count" title="${esc(`${hiddenByFocusCount} ${hiddenByFocusCount === 1 ? 'bot ocioso oculto' : 'bots ociosos ocultos'} pelo Modo Foco · clique para mostrar`)}">${hiddenByFocusCount} ${hiddenByFocusCount === 1 ? 'oculto' : 'ocultos'}</button>`
+    : ''
 
   const resetOrderButton = resetOrderVisible
     ? `<button class="fbtn subtle" data-reset-bot-order="1" title="Voltar para a ordem padrão dos bots">↺ Resetar</button>`
@@ -3103,13 +3347,19 @@ function botsSection(snap: TelemetrySnapshot): string {
         </div>`
       : ''
 
+  const focusEmptyState = `<div class="empty-hint bots-empty focus-empty">
+    <span>${hiddenByFocusCount} ${hiddenByFocusCount === 1 ? 'bot ocioso oculto' : 'bots ociosos ocultos'} pelo Modo Foco.</span>
+    <button class="mini-btn" data-toggle-focus-mode="1">Mostrar todos os bots</button>
+    ${engineFilter !== 'all' || quickFilter !== 'all' || selectedBotId ? '<button class="mini-btn" data-filter="all">Limpar filtros</button>' : ''}
+  </div>`
+
   const emptyState = `<div class="empty-hint bots-empty">
     <span>Nenhum bot corresponde ao filtro atual.</span>
     ${botStateFilter !== 'all' ? '<button class="mini-btn" data-bot-filter="all">Mostrar todos os bots</button>' : ''}
     ${engineFilter !== 'all' || quickFilter !== 'all' || selectedBotId ? '<button class="mini-btn" data-filter="all">Limpar filtros</button>' : ''}
   </div>`
 
-  const cards = visible
+  const cards = displayedBots
     .map((bot) =>
       botCard(bot, hasActiveBotSelection, botOrderMode === 'manual', ownerDisplayName(snap))
     )
@@ -3123,18 +3373,20 @@ function botsSection(snap: TelemetrySnapshot): string {
         <div class="bots-head-row">
           <div class="bots-title-row">
             <div class="section-title">Bots do time</div>
-            <span class="sub bots-counter">${visible.length} de ${snap.bots.length} visíveis · ${openItemsCount} itens abertos</span>
+            <span class="sub bots-counter">${displayedBots.length} de ${snap.bots.length} visíveis · ${openItemsCount} itens abertos</span>
           </div>
           ${botsLegendHtml()}
         </div>
         <div class="bots-toolbar">
           ${orderModeControl}
+          ${focusToggle}
+          ${focusHiddenCounter}
           ${resetOrderButton}
         </div>
       </div>
       ${selectionWarning}
       ${handoffsBar}
-      <div class="bots-grid bots-grid-mode-${botOrderMode}" data-dom-key="bots-grid" data-bot-order-current="${botOrderMode}">${cards || emptyState}</div>
+      <div class="bots-grid bots-grid-mode-${botOrderMode}" data-dom-key="bots-grid" data-bot-order-current="${botOrderMode}">${cards || (focusMode && hiddenByFocusCount > 0 ? focusEmptyState : emptyState)}</div>
     </div>`
 }
 
@@ -3169,12 +3421,16 @@ function currentViewKey(snap: TelemetrySnapshot): string {
     engineFilter,
     quickFilter,
     botStateFilter,
+    focusMode,
+    [...expandedIdleBots].sort(),
+    kanbanMenuOpenKey,
     filtersExpanded,
     descriptionExpanded,
     sysPopoverOpen,
     sysMeasuring,
     sysMeasureResult,
     diagPopoverOpen,
+    legendPopoverOpen,
     [...openTerminalPeeks.entries()].map(([workspaceId, state]) => [
       workspaceId,
       state.loading === true,
@@ -3271,8 +3527,7 @@ function render(): void {
       ${botFilterBanner(snap)}
       ${hideHumanGate ? '' : humanGate(snap)}
       ${pipeline(snap)}
-      ${botsSection(snap)}
-      ${legend(snap)}`
+      ${botsSection(snap)}`
   patchContainerHtml(
     root,
     `
@@ -4261,7 +4516,7 @@ function renderDrawer(): void {
       <h2 class="drawer-title" title="${esc(item.title)}">${esc(item.title)}</h2>
       ${drawerBadges}
       <div class="prop-table" data-dom-key="drawer-props" role="table" aria-label="Propriedades do item">
-        ${propRow('status', 'Status', `${statusPill(item.status)} <span class="prop-pct">(${item.progressPct}%)</span>`)}
+        ${propRow('status', 'Status', `${statusPill(item.status)} ${flowStepperHtml(item, snapshot.stageLabels)}`)}
         ${propRow('stage', 'Estágio', `<span class="pill stage-pill" title="${esc(stageLongLabel(item.currentStage, snapshot.stageLabels))}">${esc(stageLongLabel(item.currentStage, snapshot.stageLabels))}</span>`)}
         ${propRow('clock', 'Tempo do item', itemTimeValueHtml(item))}
         ${propRow('tokens', 'Tokens do item', itemTokensValueHtml(item))}
@@ -4922,6 +5177,13 @@ function closestElementFromTarget(
   return (candidate.closest(selector) as HTMLElement | null) ?? null
 }
 
+function closeKanbanMenuIfOutside(target: EventTarget | null): void {
+  if (kanbanMenuOpenKey === null) return
+  if (closestElementFromTarget(target, '.kb-menu-wrap')) return
+  kanbanMenuOpenKey = null
+  render()
+}
+
 /** Hover na pílula de handoff destaca os dois cards de bot envolvidos (origem e destino). */
 function updateHandoffHighlight(target: EventTarget | null): void {
   const pill = closestElementFromTarget(target, '[data-handoff-from]')
@@ -4951,8 +5213,17 @@ root.addEventListener('keydown', (event) => {
     render()
     return
   }
+  const legendToggle = closestElementFromTarget(event.target, '[data-toggle-legend]')
+  if (legendToggle) {
+    if (isSpace) event.preventDefault()
+    legendPopoverOpen = !legendPopoverOpen
+    render()
+    return
+  }
   const backlogAction = closestElementFromTarget(event.target, '[data-backlog-action]')
   if (backlogAction) return
+  const kbMenuToggle = closestElementFromTarget(event.target, '[data-toggle-kb-menu]')
+  if (kbMenuToggle) return
   const target = closestElementFromTarget(event.target, '[data-open-item]')
   const openItem = target?.dataset.openItem
   if (!target || !openItem) return
@@ -4983,10 +5254,16 @@ document.addEventListener('keydown', (event) => {
     renderDrawer()
     return
   }
-  if (diagPopoverOpen) {
-    diagPopoverOpen = false
-    if (!sysPopoverOpen) render()
+  if (kanbanMenuOpenKey !== null) {
+    kanbanMenuOpenKey = null
+    render()
+    return
   }
+  const hadLegend = legendPopoverOpen
+  const hadDiag = diagPopoverOpen
+  if (legendPopoverOpen) legendPopoverOpen = false
+  if (diagPopoverOpen) diagPopoverOpen = false
+  if ((hadLegend || hadDiag) && !sysPopoverOpen) render()
   if (sysPopoverOpen) {
     closeSysPopover()
   }
@@ -4994,6 +5271,7 @@ document.addEventListener('keydown', (event) => {
 })
 
 document.addEventListener('click', (event) => {
+  closeKanbanMenuIfOutside(event.target)
   if (!drawerMenuOpen) return
   const menuTarget = closestElementFromTarget(event.target, '.inspector-menu-wrap')
   if (menuTarget) return
@@ -5002,28 +5280,45 @@ document.addEventListener('click', (event) => {
 })
 
 document.addEventListener('click', (event) => {
-  if (!sysPopoverOpen && !diagPopoverOpen) return
+  if (!sysPopoverOpen && !diagPopoverOpen && !legendPopoverOpen) return
   const sysTarget = closestElementFromTarget(
     event.target,
     '#tac-sys-popover, .sys-popover, [data-toggle-sys]'
   )
   const diagTarget = closestElementFromTarget(event.target, '.diag-popover, [data-toggle-diag]')
+  const legendTarget = closestElementFromTarget(
+    event.target,
+    '.legend-popover, .legend, [data-toggle-legend], .leg-item, .leg-chip'
+  )
   const closesSys = sysPopoverOpen && !sysTarget
   const closesDiag = diagPopoverOpen && !diagTarget
-  if (!closesSys && !closesDiag) return
+  const closesLegend = legendPopoverOpen && !legendTarget
+  if (!closesSys && !closesDiag && !closesLegend) return
   if (closesSys) sysPopoverOpen = SYS_POPOVER_CLOSED
   if (closesDiag) diagPopoverOpen = false
+  if (closesLegend) legendPopoverOpen = false
   render()
 })
 
 root.addEventListener('click', (event) => {
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action]'
+    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
   )
   if (!target) return
   if (target.dataset.backlogAction !== undefined) {
     handleBacklogActionTarget(target, event)
+    return
+  }
+  if (target.dataset.toggleKbMenu !== undefined) {
+    event.stopPropagation?.()
+    const key = target.dataset.toggleKbMenu
+    kanbanMenuOpenKey = kanbanMenuOpenKey === key ? null : key
+    render()
+    return
+  }
+  if (target.hasAttribute('data-kb-menu')) {
+    event.stopPropagation?.()
     return
   }
   if (target.dataset.peekTerminal !== undefined) {
@@ -5043,6 +5338,24 @@ root.addEventListener('click', (event) => {
   }
   if (target.dataset.closePeek !== undefined) {
     closeTerminalPeek(target.dataset.closePeek)
+    return
+  }
+  if (target.hasAttribute('data-toggle-legend')) {
+    legendPopoverOpen = !legendPopoverOpen
+    render()
+    return
+  }
+  if (target.hasAttribute('data-toggle-focus-mode')) {
+    focusMode = !focusMode
+    saveFocusMode(focusMode)
+    render()
+    return
+  }
+  if (target.dataset.toggleIdleBot) {
+    const botId = target.dataset.toggleIdleBot
+    if (expandedIdleBots.has(botId)) expandedIdleBots.delete(botId)
+    else expandedIdleBots.add(botId)
+    render()
     return
   }
   if (target.hasAttribute('data-toggle-diag')) {
@@ -5067,6 +5380,7 @@ root.addEventListener('click', (event) => {
     const next: PipelineViewMode = target.dataset.pipeView === 'kanban' ? 'kanban' : 'list'
     if (next !== pipelineViewMode) {
       pipelineViewMode = next
+      kanbanMenuOpenKey = null
       savePipelineViewMode(next)
       render()
     }
@@ -5080,6 +5394,7 @@ root.addEventListener('click', (event) => {
           ? 'backlog'
           : 'active'
     itemsTab = nextTab
+    kanbanMenuOpenKey = null
     if (nextTab === 'completed' && doneHistoryLoadedWindow !== doneHistoryWindow) {
       void loadDoneHistory(false)
     } else {
@@ -5231,6 +5546,7 @@ root.addEventListener('click', (event) => {
     }
   } else if (target.dataset.openItem) {
     event.stopPropagation?.()
+    kanbanMenuOpenKey = null
     selectedItem = target.dataset.openItem
     selectedDoneItem = null
     openWorkerReport = null
