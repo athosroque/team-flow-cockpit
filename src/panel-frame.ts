@@ -35,6 +35,18 @@ import {
   type BotOrderMode,
   type BotStateFilter
 } from './data/bot-view'
+import {
+  ACTIVITY_FILTERS,
+  activityActorsText,
+  activityEventTone,
+  activityKindLabel,
+  filterActivityFeed,
+  loadSavedActivityFilter,
+  normalizeActivityFilter,
+  resolveActivityEventItemKey,
+  saveActivityFilter,
+  type ActivityFilter
+} from './data/activity-view'
 import { buildDemoSnapshot } from './data/demo-fixture'
 import { agentIconFor } from './data/agent-icons'
 import {
@@ -207,6 +219,7 @@ import {
   workerStateTone
 } from './data/view-helpers'
 import type {
+  ActivityFeedEvent,
   AvatarSource,
   BotNode,
   DelegatedSessionUsage,
@@ -225,7 +238,9 @@ import type {
   WorkerAttentionKind,
   WorkerExecution,
   WorkerReportDetails,
-  WorkerReportInput
+  WorkerReportInput,
+  WorkerToolLogEntry,
+  WorkerToolLogStatus
 } from './types'
 
 /** Paleta semântica: âmbar=humano, vermelho=erro, verde=executando, violeta=revisão, azul=espera. */
@@ -330,8 +345,10 @@ let focusMode = loadSavedFocusMode()
 const expandedIdleBots = new Set<string>()
 let itemsTab: 'active' | 'backlog' | 'completed' = 'active'
 let pipelineViewMode: PipelineViewMode = loadSavedPipelineViewMode()
+let activityFilter: ActivityFilter = loadSavedActivityFilter()
 /** Card do Kanban com o menu ⋯ aberto (chave composta estável do item) ou null. */
 let kanbanMenuOpenKey: string | null = null
+const expandedToolLogs = new Set<string>()
 /** Backlog manual + overrides de `planned` trazidos para Ativos (persistidos em localStorage). */
 const backlogState = loadBacklogState()
 let doneHistoryWindow: DoneHistoryWindow = '7d'
@@ -1971,6 +1988,8 @@ function pipeline(snap: TelemetrySnapshot): string {
   const rows = activeItems.map((item) => pipelineRow(item, snap, handoffs)).join('')
   const activeTab = itemsTab === 'active'
   const backlogTab = itemsTab === 'backlog'
+  const activityTab = activeTab && pipelineViewMode === 'activity'
+  const activityEvents = activityTab ? filterActivityFeed(snap.activityFeed, activityFilter) : []
   const activeTable = `<div class="table-pipe" role="table" aria-label="Esteira de engenharia">
         <div class="pipe-head" role="row">
           <span role="columnheader">Status</span>
@@ -1991,22 +2010,29 @@ function pipeline(snap: TelemetrySnapshot): string {
     ? `<div class="pipe-view-toggle" data-dom-key="pipe-view-toggle" role="group" aria-label="Modo de visualização">
           <button type="button" class="pipe-view-btn${pipelineViewMode === 'list' ? ' active' : ''}" data-pipe-view="list" aria-pressed="${pipelineViewMode === 'list' ? 'true' : 'false'}">Lista</button>
           <button type="button" class="pipe-view-btn${pipelineViewMode === 'kanban' ? ' active' : ''}" data-pipe-view="kanban" aria-pressed="${pipelineViewMode === 'kanban' ? 'true' : 'false'}">Kanban</button>
+          <button type="button" class="pipe-view-btn${pipelineViewMode === 'activity' ? ' active' : ''}" data-pipe-view="activity" aria-pressed="${pipelineViewMode === 'activity' ? 'true' : 'false'}">Atividade</button>
         </div>`
     : ''
   const activeContent = activeTab
-    ? pipelineViewMode === 'kanban'
-      ? kanbanBoard(activeItems, snap)
-      : activeTable
+    ? pipelineViewMode === 'activity'
+      ? activityFeedHtml(snap, activityEvents)
+      : pipelineViewMode === 'kanban'
+        ? kanbanBoard(activeItems, snap)
+        : activeTable
     : backlogTab
       ? backlogPanelHtml(backlogEntries, snap)
       : doneHistoryPanelHtml(snap, str)
   const sectionTitle = activeTab
-    ? 'Itens ativos na esteira'
+    ? pipelineViewMode === 'activity'
+      ? 'Atividade recente (BRT)'
+      : 'Itens ativos na esteira'
     : backlogTab
       ? 'Itens no backlog'
       : str.tabCompleted
   const sideCount = activeTab
-    ? `<span class="sub">${activeItems.length} aberto(s)</span>`
+    ? pipelineViewMode === 'activity'
+      ? `<span class="sub">${activityEvents.length} evento${activityEvents.length === 1 ? '' : 's'}</span>`
+      : `<span class="sub">${activeItems.length} aberto(s)</span>`
     : backlogTab
       ? `<span class="sub">${backlogEntries.length} no backlog</span>`
       : ''
@@ -2036,6 +2062,56 @@ function relativeAgo(atMs: number | undefined, now: number): string {
   const hours = Math.floor(minutes / 60)
   if (hours < 24) return `há ${hours}h`
   return `há ${Math.floor(hours / 24)}d`
+}
+
+function activityTimeText(event: ActivityFeedEvent): string {
+  const time = (event.timeBrt ?? '').trim()
+  if (!time) return ''
+  return /brt/i.test(time) ? time : `${time} BRT`
+}
+
+function activityTimeTitle(event: ActivityFeedEvent): string {
+  const date = (event.dateBrt ?? '').trim()
+  const time = activityTimeText(event)
+  if (date && time) return `${date} ${time}`
+  return date || time
+}
+
+function activityEventHtml(event: ActivityFeedEvent, snap: TelemetrySnapshot): string {
+  const openKey = resolveActivityEventItemKey(event, snap)
+  const tone = activityEventTone(event.category)
+  const kindLabel = activityKindLabel(event.kind)
+  const actors = activityActorsText(event)
+  const summary = event.summary ?? ''
+  const timeText = activityTimeText(event)
+  const timeTitle = activityTimeTitle(event)
+  const inner = `<span class="act-time" title="${esc(timeTitle)}">${esc(timeText)}</span>
+      <span class="act-badge act-${esc(tone)}">${esc(kindLabel)}</span>
+      <span class="act-actors" title="${esc(actors)}">${esc(actors)}</span>
+      <span class="act-summary" title="${esc(summary)}">${esc(summary)}</span>`
+  const domKey = `act:${esc(event.id)}`
+  if (openKey) {
+    return `<button type="button" class="act-row act-row-link" data-dom-key="${domKey}" data-activity-id="${esc(event.id)}" data-open-item="${esc(openKey)}" title="Abrir item no Drawer">${inner}</button>`
+  }
+  return `<div class="act-row" data-dom-key="${domKey}" data-activity-id="${esc(event.id)}">${inner}</div>`
+}
+
+function activityFeedHtml(
+  snap: TelemetrySnapshot,
+  events: readonly ActivityFeedEvent[]
+): string {
+  const filterButtons = ACTIVITY_FILTERS.map(
+    (option) =>
+      `<button type="button" class="act-filter${activityFilter === option.id ? ' active' : ''}" data-activity-filter="${esc(option.id)}" aria-pressed="${activityFilter === option.id ? 'true' : 'false'}">${esc(option.label)}</button>`
+  ).join('')
+  const rows = events.map((event) => activityEventHtml(event, snap)).join('')
+  const content = rows
+    ? `<div class="activity-list" data-dom-key="activity-list">${rows}</div>`
+    : `<div class="empty-hint activity-empty" data-dom-key="activity-empty">Nenhum evento recente neste filtro.</div>`
+  return `<div class="activity-feed" data-dom-key="activity-feed" data-activity-filter-active="${esc(activityFilter)}">
+      <div class="activity-filters" data-dom-key="activity-filters" role="group" aria-label="Filtros do feed de atividade">${filterButtons}</div>
+      ${content}
+    </div>`
 }
 
 /** Duração compacta decorrida desde `atMs` (`37s`, `5m`, `2h`, `3d`). */
@@ -2617,6 +2693,75 @@ function workerWorkspaceDataAttrs(worker: WorkerExecution, target: WorkerWorkspa
   ].join(' ')
 }
 
+function hasWorkerToolLog(worker: WorkerExecution): boolean {
+  if (worker.kind !== 'worker') return false
+  return worker.state === 'working' || worker.state === 'waiting'
+}
+
+function workerToolLogKey(worker: WorkerExecution): string {
+  const dispatchId = typeof worker.dispatchId === 'string' ? worker.dispatchId.trim() : ''
+  if (dispatchId) return dispatchId
+  const legacyId = (worker as unknown as { id?: unknown }).id
+  return typeof legacyId === 'string' ? legacyId.trim() : ''
+}
+
+function toolLogStatusLabel(status: WorkerToolLogStatus): string {
+  if (status === 'live') return 'vivo'
+  if (status === 'error') return 'erro'
+  return 'ok'
+}
+
+function toolLogEntryTimeText(entry: WorkerToolLogEntry): string {
+  const time = (entry.timeBrt ?? '').trim()
+  if (!time) return ''
+  return /brt/i.test(time) ? time : `${time} BRT`
+}
+
+function toolLogEntryHtml(entry: WorkerToolLogEntry, workerKey: string, index: number): string {
+  const targetRaw = entry.target ?? ''
+  const targetShort = shortTarget(targetRaw, 42)
+  const statusLabel = toolLogStatusLabel(entry.status)
+  return `<div class="tool-log-entry" data-dom-key="tool-log-entry:${esc(workerKey)}:${index}" data-tool-log-status="${esc(entry.status)}">
+      <span class="tool-log-time">${esc(toolLogEntryTimeText(entry))}</span>
+      <span class="tool-log-tool" title="${esc(entry.tool)}">${esc(entry.tool)}</span>
+      <span class="tool-log-target" title="${esc(targetRaw)}">${esc(targetShort || '—')}</span>
+      <span class="tool-log-status is-${esc(entry.status)}">${esc(statusLabel)}</span>
+    </div>`
+}
+
+function workerToolLogToggleHtml(worker: WorkerExecution): string {
+  if (!hasWorkerToolLog(worker)) return ''
+  const key = workerToolLogKey(worker)
+  if (!key) return ''
+  const expanded = expandedToolLogs.has(key)
+  const arrow = expanded ? '▾' : '▸'
+  const title = expanded
+    ? 'Recolher mini-log das últimas tools'
+    : 'Expandir mini-log das últimas 5 tools'
+  return `<div class="thread-tool-log-line" data-dom-key="thread-tool-log-line:${esc(key)}"><button type="button" class="thread-tool-log-toggle" data-toggle-tool-log="${esc(key)}" aria-expanded="${expanded ? 'true' : 'false'}" title="${esc(title)}">${arrow} Tools</button></div>`
+}
+
+function workerToolLogPanelHtml(worker: WorkerExecution): string {
+  if (!hasWorkerToolLog(worker)) return ''
+  const key = workerToolLogKey(worker)
+  if (!key || !expandedToolLogs.has(key)) return ''
+  const toolLog = worker.toolLog
+  const entries = Array.isArray(toolLog?.entries) ? toolLog.entries.slice(0, 5) : []
+  let body: string
+  if (!toolLog || toolLog.telemetryAvailable === false) {
+    const liveEntries = entries.filter((entry) => entry.status === 'live')
+    const liveHtml = liveEntries.length
+      ? `<div class="tool-log-entries">${liveEntries.map((entry, index) => toolLogEntryHtml(entry, key, index)).join('')}</div>`
+      : ''
+    body = `<div class="tool-log-warn" data-dom-key="tool-log-warn:${esc(key)}">Sem telemetria local de histórico de tools</div>${liveHtml}`
+  } else if (entries.length === 0) {
+    body = `<div class="tool-log-empty" data-dom-key="tool-log-empty:${esc(key)}">Nenhuma tool registrada neste despacho ainda</div>`
+  } else {
+    body = `<div class="tool-log-entries">${entries.map((entry, index) => toolLogEntryHtml(entry, key, index)).join('')}</div>`
+  }
+  return `<div class="thread-tool-log" data-dom-key="thread-tool-log:${esc(key)}" data-tool-log-worker="${esc(key)}">${body}</div>`
+}
+
 function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode): string {
   const activeLocale = activePanelLocale(snapshot)
   const thresholds = resolveThresholds(snapshot?.thresholds)
@@ -2668,6 +2813,8 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   const headToolLineHtml = headToolHtml
     ? `<div class="thread-tool-line">${headToolHtml}</div>`
     : ''
+  const toolLogToggleHtml = isSession ? '' : workerToolLogToggleHtml(worker)
+  const toolLogPanelHtml = isSession ? '' : workerToolLogPanelHtml(worker)
   const toolLine =
     isSession && hasTool
       ? `<div class="thread-line" data-dom-key="thread-tool:${esc(worker.dispatchId)}"><span class="k">Ferramenta</span>${toolPillHtml(worker.toolName, worker.toolInput, worker.fullToolText)}</div>`
@@ -2789,7 +2936,7 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
           ${
             isSession
               ? `<div class="thread-subline thread-subline-session">${workerModelHtml(worker)}</div>`
-              : `<div class="thread-subline">${workerModelHtml(worker)}</div>${headToolLineHtml}`
+              : `<div class="thread-subline">${workerModelHtml(worker)}</div>${headToolLineHtml}${toolLogToggleHtml}`
           }
         </div>
         <div class="thread-head-meta">
@@ -2799,6 +2946,7 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
         </div>
       </div>
       ${peekButton}
+      ${toolLogPanelHtml}
       ${body}
     </div>
     ${peekHtml}`
@@ -3402,6 +3550,7 @@ function currentViewKey(snap: TelemetrySnapshot): string {
     selectedDoneItem?.key ?? null,
     itemsTab,
     pipelineViewMode,
+    activityFilter,
     [...backlogState.stalled].sort(),
     [...backlogState.activeOverrides].sort(),
     doneHistoryWindow,
@@ -3443,7 +3592,8 @@ function currentViewKey(snap: TelemetrySnapshot): string {
     activatingPairedServer,
     snap.language ?? '',
     snap.pairedServers ?? [],
-    [...expandedThreads].sort()
+    [...expandedThreads].sort(),
+    [...expandedToolLogs].sort()
   ])
 }
 
@@ -5303,7 +5453,7 @@ document.addEventListener('click', (event) => {
 root.addEventListener('click', (event) => {
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
+    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
   )
   if (!target) return
   if (target.dataset.backlogAction !== undefined) {
@@ -5377,13 +5527,31 @@ root.addEventListener('click', (event) => {
     return
   }
   if (target.dataset.pipeView) {
-    const next: PipelineViewMode = target.dataset.pipeView === 'kanban' ? 'kanban' : 'list'
+    const rawView = target.dataset.pipeView
+    const next: PipelineViewMode =
+      rawView === 'kanban' ? 'kanban' : rawView === 'activity' ? 'activity' : 'list'
     if (next !== pipelineViewMode) {
       pipelineViewMode = next
       kanbanMenuOpenKey = null
       savePipelineViewMode(next)
       render()
     }
+    return
+  }
+  if (target.dataset.activityFilter) {
+    const next = normalizeActivityFilter(target.dataset.activityFilter)
+    if (next !== activityFilter) {
+      activityFilter = next
+      saveActivityFilter(next)
+      render()
+    }
+    return
+  }
+  if (target.dataset.toggleToolLog) {
+    const key = target.dataset.toggleToolLog
+    if (expandedToolLogs.has(key)) expandedToolLogs.delete(key)
+    else expandedToolLogs.add(key)
+    render()
     return
   }
   if (target.dataset.itemsTab) {

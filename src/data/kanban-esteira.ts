@@ -4,7 +4,7 @@ import type { FlowStage, TaskFlowItem } from '../types'
 import type { StorageLike } from './bot-view'
 import { stageLongLabel } from './view-helpers'
 
-export type PipelineViewMode = 'list' | 'kanban'
+export type PipelineViewMode = 'list' | 'kanban' | 'activity'
 
 export const PIPELINE_VIEW_STORAGE_KEY = 'team-flow-cockpit:pipeline-view:v1'
 export const DEFAULT_PIPELINE_VIEW_MODE: PipelineViewMode = 'list'
@@ -77,7 +77,9 @@ function defaultStorage(): StorageLike | null {
 }
 
 export function normalizePipelineViewMode(value: unknown): PipelineViewMode {
-  return value === 'kanban' ? 'kanban' : 'list'
+  if (value === 'kanban') return 'kanban'
+  if (value === 'activity') return 'activity'
+  return 'list'
 }
 
 export function loadSavedPipelineViewMode(storage?: StorageLike | null): PipelineViewMode {
