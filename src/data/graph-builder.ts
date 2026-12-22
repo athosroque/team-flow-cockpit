@@ -677,12 +677,11 @@ export interface NextStepContext {
   activeDispatches?: ReadonlySet<string>
 }
 
-/** PR linkado ao item ou menção explícita a PR no título/critério de pronto. */
+/** PR real linkado ao item (`url`/`number`/`state`); nunca heurística por título/doneMeans. */
 function itemHasPrReference(item: RawItem): boolean {
   const pr = extractPrInfo(item)
-  if (pr?.url || pr?.number != null || pr?.ref) return true
-  const text = `${item.title ?? ''} ${item.doneMeans ?? ''}`
-  return /(?:^|[^A-Za-zÀ-ÿ0-9])PR(?=$|[^A-Za-zÀ-ÿ0-9])|pull\s*request/i.test(text)
+  if (!pr) return false
+  return Boolean(pr.url || pr.number != null || pr.state)
 }
 
 /** Próximo passo explícito em pt-BR, fiel ao estado real do item/worker. */
@@ -2016,7 +2015,10 @@ function buildWorkerExecutions(
     const workerUsage =
       hostDisplay.hostKind === 'ssh'
         ? undefined
-        : publicDispatchUsage(input.localUsage?.dispatches[raw.dispatchId])
+        : publicDispatchUsage(input.localUsage?.dispatches[raw.dispatchId], {
+            ...(workerContextLimit !== undefined ? { modelContextLimit: workerContextLimit } : {}),
+            ...(input.modelContextLimits ? { modelContextLimits: input.modelContextLimits } : {})
+          })
     if (workerUsage) {
       execution.usage = workerUsage
       if (workerUsage.tokens) execution.tokens = workerUsage.tokens
@@ -2322,6 +2324,7 @@ export interface TimelineBuildInput {
   worktrees: readonly RawWorktree[]
   workerShows: Record<string, WorkerShowInfo>
   stageLabels?: Record<string, string>
+  modelContextLimits?: Record<string, number>
 }
 
 export interface ItemTimeline {
@@ -2390,6 +2393,11 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
     const modelStatus = agentSource ? modelStatusFor(agentSource) : undefined
     const modelLabel =
       agentSource && modelStatus !== 'unspecified' ? modelLabelFor(agentSource) : undefined
+    const modelContextLimit = findModelContextLimit(
+      input.modelContextLimits,
+      agentSource,
+      modelLabel ?? ''
+    )
     const hostDisplay = resolveHostDisplay({
       host: rawWorker?.host,
       hostId: rawWorker?.hostId ?? workspace.hostId ?? tree?.hostId,
@@ -2440,6 +2448,7 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       // Ícone real do agente (claude/copilot/cursor/gemini/...) preservado no nó do Grafo; nunca herda ownerEngine sem metadado real.
       agentIconSrc: agentSource ? agentIconFor(agentSource) : null,
       ...(modelLabel ? { modelLabel, modelStatus } : modelStatus ? { modelStatus } : {}),
+      ...(modelContextLimit !== undefined ? { modelContextLimit } : {}),
       host: hostDisplay.host,
       ...(taskTitle ? { taskTitle } : {}),
       ...(hostDisplay.hostDetail ? { hostDetail: hostDisplay.hostDetail } : {}),
@@ -3289,7 +3298,8 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         workers: input.workers,
         worktrees: input.worktrees,
         workerShows: input.workerShows,
-        stageLabels
+        stageLabels,
+        ...(input.modelContextLimits ? { modelContextLimits: input.modelContextLimits } : {})
       })
       if (timeline.nodes.length > 0) item.timelineNodes = timeline.nodes
       if (timeline.linkedWorkspaceId) item.linkedWorkspaceId = timeline.linkedWorkspaceId

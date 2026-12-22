@@ -66,6 +66,7 @@ import {
   buildWorkerOrdinalIndex,
   friendlyDispatchLabel,
   friendlyWorkerLabel,
+  humanizeDispatchText,
   resolveLinkedItemForWorker,
   reviewStatusForItem,
   technicalIdCopyTitle,
@@ -125,10 +126,10 @@ import {
   summarizeDispatchDurations
 } from './data/usage-format'
 import {
-  DEFAULT_CONTEXT_LIMIT,
   DEFAULT_ROUND_BARS,
   botContextHealth,
   botTokenUsageParts,
+  cacheHitRate,
   contextPercentValue,
   contextTier,
   contextTierLabel,
@@ -136,6 +137,8 @@ import {
   effectiveContextCap,
   formatBotContextSummary,
   formatBotRoundTooltip,
+  formatCacheHitLabel,
+  formatCacheHitTooltip,
   formatCapLabel,
   formatContextPercent,
   formatRoundCount,
@@ -144,7 +147,8 @@ import {
   formatSeriesSummary,
   formatTokenUsageWithCache,
   roundNumberAt,
-  type BotContextHealth
+  type BotContextHealth,
+  type CacheHitRate
 } from './data/usage-rounds'
 import {
   openErrorFeedback,
@@ -268,6 +272,7 @@ let selectedItem: string | null = null
 let activatingPairedServer: string | null = null
 let filtersExpanded = false
 let descriptionExpanded = false
+let drawerMenuOpen = false
 let refreshing = false
 let sysPopoverOpen = false
 let sysMeasureResult: MemoryDiagnosticsResult | null = null
@@ -747,8 +752,8 @@ function roundBarsHtml(
         limit,
         formatBrasiliaHourMinute(round.atMs)
       )
-      const borderClass = tier === 'ok' ? '' : ` ctx-border-${tier}`
-      return `<span class="rr-bar${borderClass}" style="height:${height}px" title="${esc(title)}"><span class="rr-bar-new" style="height:${newHeight}px"></span></span>`
+      const borderClass = tier === 'green' ? '' : ` ctx-border-${tier}`
+      return `<span class="rr-bar${borderClass}" data-round="${number}" data-ctx-tier="${tier}" style="height:${height}px" title="${esc(title)}"><span class="rr-bar-new" style="height:${newHeight}px"></span></span>`
     })
     .join('')
   const summary = formatSeriesSummary(series, limit)
@@ -834,6 +839,17 @@ function botRecencyTitle(recency: RoundRecency, scopeLabel: string): string {
   return `Última rodada no chat ${scopeLabel}: ${when}${suffix}`
 }
 
+function cacheHitPillHtml(
+  info: CacheHitRate | null,
+  tokens: Pick<TokenUsageSummary, 'input' | 'cacheRead'> | null | undefined,
+  scopeLabel: string
+): string {
+  if (!info) return ''
+  const label = formatCacheHitLabel(info)
+  const title = formatCacheHitTooltip(info, tokens, scopeLabel)
+  return `<span class="pill cache-hit-pill${info.partial ? ' is-partial' : ''}" title="${esc(title)}">${esc(label)}</span>`
+}
+
 function botTokensPill(bot: BotNode, scopeLabel = botScopeLabel(bot)): string {
   const tokens = bot.chatTokens
   if (!tokens || !hasTokenUsage(tokens)) return ''
@@ -890,7 +906,7 @@ function botHbarHtml(
       <div class="bot-hbar-track" role="img" aria-label="${esc(aria)}">
         <div class="bot-hbar-fill ctx-fill-${health}" style="width:${width.toFixed(1)}%"></div>
       </div>
-      <span class="bot-hbar-label">${esc(formatCapLabel(effectiveCap))}</span>
+      <span class="bot-hbar-label">${esc(`${formatContextPercent(lastContext, effectiveCap)} de ${formatCapLabel(effectiveCap)}`)}</span>
     </div>`
 }
 
@@ -920,13 +936,15 @@ function botChartHtml(
 ): string {
   const visible = series.rounds.slice(-DEFAULT_ROUND_BARS)
   const startIndex = series.rounds.length - visible.length
-  const scale = effectiveCap
+  // Autoescala visual pelo pico das rodadas visíveis; cor/faixa segue sempre sobre o teto real.
+  const visualMax = Math.max(...visible.map((round) => Math.max(0, round.context)), 1)
   const bars = visible
     .map((round, offset) => {
       const index = startIndex + offset
       const roundNumber = roundNumberAt(series, index)
       const total = Math.max(0, round.context)
-      const heightPct = total <= 0 ? 6 : Math.max(6, Math.min(100, (total / scale) * 100))
+      const health = botContextHealth(total, effectiveCap)
+      const heightPct = total <= 0 ? 6 : Math.max(6, Math.min(100, (total / visualMax) * 100))
       const cacheMiss = botRoundCacheMiss(series, index)
       const isLast = offset === visible.length - 1
       let stackInner: string
@@ -942,7 +960,7 @@ function botChartHtml(
         firstTurn: roundNumber === 1,
         timeText: formatBrasiliaShortDateTime(round.atMs)
       })
-      return `<div class="bot-bar-col${isLast ? ' is-last' : ''}" title="${esc(tooltip)}"><div class="bot-bar-stack" style="height:${heightPct.toFixed(1)}%">${stackInner}</div></div>`
+      return `<div class="bot-bar-col ctx-bar-${health}${isLast ? ' is-last' : ''}" data-round="${roundNumber}" data-ctx-tier="${health}" title="${esc(tooltip)}"><div class="bot-bar-stack" style="height:${heightPct.toFixed(1)}%">${stackInner}</div></div>`
     })
     .join('')
   const scopeLabel = botScopeLabel(bot)
@@ -961,7 +979,7 @@ function botChartHtml(
   const footerRightTitle = truncated
     ? `Exibindo as últimas ${shown} rodadas de ${series.total} da sessão ${scopeLabel}`
     : footerRight
-  const chartTitle = `Últimas ${visible.length} rodadas até ${formatCapLabel(scale)} · sessão ${scopeLabel}`
+  const chartTitle = `Últimas ${visible.length} rodadas · autoescala pelo pico ${formatRoundToken(visualMax)} · teto real ${formatCapLabel(effectiveCap)} · sessão ${scopeLabel}`
   return `<div class="bot-chart-block${inactive ? ' bot-metrics-dim' : ''}" data-dom-key="bot-chart">
       <div class="bot-chart-area" role="img" aria-label="${esc(chartTitle)}">
         ${bars}
@@ -2311,12 +2329,20 @@ function workerTelemetryHtml(worker: WorkerExecution, friendlyLabel?: string): s
   ].join(' · ')
   const ctxPill = `<span class="pill ctx-pill ctx-tone-${health}" title="${esc(ctxTitle)}"><span class="ctx-k">ctx</span> <span class="ctx-value">${esc(formatBotContextSummary(lastContext, cap))}</span></span>`
   const tokensPill = hasTokens && tokens ? workerTokensBreakdownPill(tokens, kindLabel) : ''
+  const cacheHitHtml = cacheHitPillHtml(
+    cacheHitRate(tokens, {
+      roundCount: series.total,
+      partial: worker.usage?.tokensPartial === true
+    }),
+    tokens,
+    `Cache hit do ${kindLabel} isolado`
+  )
   const missPill =
     misses > 0
       ? `<span class="pill miss-alert" title="${esc(`Queda de prompt cache em ${misses} rodada${misses === 1 ? '' : 's'} desta execução (> 1) ao longo da série: contexto reenviado como entrada nova`)}">⚠ ${misses}× cache miss</span>`
       : ''
   return `<div class="worker-telemetry" data-dom-key="thread-telemetry:${esc(worker.dispatchId)}">
-      <div class="worker-telemetry-row">${ctxPill}${tokensPill}${missPill}</div>
+      <div class="worker-telemetry-row">${ctxPill}${tokensPill}${cacheHitHtml}${missPill}</div>
       ${botHbarHtml(lastContext, cap, health, false)}
       ${botChartHtml({ name: chartLabel, chatScopeLabel: chartLabel }, series, cap, false, {
         hideScopePrefix: true,
@@ -2829,11 +2855,23 @@ function botCard(
   const homePromptLine = botHomePromptLine(bot, homeSession, recency.stale)
   const providerBadge = botProviderBadgeHtml(bot)
   const effortPill = botEffortPill(bot)
-  const telemetryPills = series
-    ? `${botContextPill(bot, effectiveCap)}${botTokensPill(bot, scopeLabel)}${botMissBadge(series)}`
-    : `${hasTokens ? botTokensPill(bot, scopeLabel) : ''}${botEmptyTelemetryTag(bot)}`
   const hbarHtml = series ? botHbarHtml(lastContext, effectiveCap, health, recency.stale) : ''
   const chartHtml = series ? botChartHtml(bot, series, effectiveCap, recency.stale) : ''
+  const cacheHit = series
+    ? cacheHitRate(bot.chatTokens, {
+        roundCount: series.total,
+        telemetryAvailable: bot.chatTelemetryAvailable,
+        afterContextBoundary: series.contextBoundary === true
+      })
+    : null
+  const cacheHitPill = cacheHitPillHtml(
+    cacheHit,
+    bot.chatTokens,
+    `Cache hit da sessão ${scopeLabel}`
+  )
+  const telemetryPills = series
+    ? `${botContextPill(bot, effectiveCap)}${cacheHitPill}${botTokensPill(bot, scopeLabel)}${botMissBadge(series)}`
+    : `${hasTokens ? botTokensPill(bot, scopeLabel) : ''}${botEmptyTelemetryTag(bot)}`
   const roleText = formatInlinePlain(bot.roleLabel || bot.fullRoleLabel || '')
   const roleTitle = formatInlinePlain(botSubtitleTitle(bot))
   return `
@@ -3492,7 +3530,10 @@ function itemTokensValueHtml(item: TaskFlowItem): string {
   return `<span class="exec-tokens" title="${esc(titleParts.join(' · '))}">${esc(formatTokenUsageInline(tokens))}</span>${cacheNote ? `<span class="prop-note">${esc(cacheNote)}</span>` : ''}${partial ? '<span class="pill usage-partial" title="Inclui trecho parcial (worker em andamento ou sem fim registrado)">parcial</span>' : ''}`
 }
 
-function dispatchUsageHtml(usage: DispatchUsage | undefined): string {
+function dispatchUsageHtml(
+  usage: DispatchUsage | undefined,
+  workerContextLimit?: number
+): string {
   if (!usage) return ''
   const now = relativeNow()
   const duration = formatDispatchDuration(usage, now)
@@ -3513,15 +3554,25 @@ function dispatchUsageHtml(usage: DispatchUsage | undefined): string {
     const countLabel = series && series.total > 0 ? ` · ${formatRoundCount(series.total)}` : ''
     tokensHtml = `<span class="exec-tokens" title="${esc(`${scope} (janela do worker): ${formatTokenUsageBreakdown(tokens)}`)}">${esc(`${formatTokenUsageWithCache(tokens)}${countLabel}`)}</span>`
   }
+  const cacheHitHtml = series && series.rounds.length > 0
+    ? cacheHitPillHtml(
+        cacheHitRate(tokens, {
+          roundCount: series.total,
+          partial: usage.tokensPartial === true
+        }),
+        tokens,
+        'Cache hit do worker (janela do worker)'
+      )
+    : ''
   let roundsHtml = ''
   if (series && series.rounds.length > 0) {
-    const workerCap = DEFAULT_CONTEXT_LIMIT
+    const workerCap = effectiveContextCap(workerContextLimit ?? usage.modelContextLimit)
     const medianTier = contextTier(series.medianContext, workerCap)
     const peakTier = contextTier(series.peakContext, workerCap)
     const summary = formatSeriesSummary(series, workerCap)
     roundsHtml = `<span class="exec-rounds" title="${esc(`Contexto por rodada do worker: ${summary}`)}">${roundBarsHtml(series, workerCap, DEFAULT_ROUND_BARS, 'worker')}<span class="rr-stats">mediana <b class="ctx-text-${medianTier}">${esc(formatRoundToken(series.medianContext))}</b> · pico <b class="ctx-text-${peakTier}">${esc(formatRoundToken(series.peakContext))} · ${esc(formatContextPercent(series.peakContext, workerCap))}</b> <span class="rr-badge ctx-tone-${peakTier}">${esc(contextTierLabel(peakTier))}</span></span></span>`
   }
-  return `<span class="exec-usage">${timeHtml}<span class="exec-window" title="${esc(dumpPartialTitle(usage, 'Janela'))}">${esc(windowText)}</span>${tokensHtml}${roundsHtml}</span>`
+  return `<span class="exec-usage">${timeHtml}<span class="exec-window" title="${esc(dumpPartialTitle(usage, 'Janela'))}">${esc(windowText)}</span>${tokensHtml}${cacheHitHtml}${roundsHtml}</span>`
 }
 
 function drawerUsageSummaryHtml(item: TaskFlowItem): string {
@@ -3565,6 +3616,16 @@ function drawerPrincipalRowHtml(item: TaskFlowItem, ownerBot: BotNode | undefine
     tokens && hasTokenUsage(tokens)
       ? `<span class="exec-tokens" title="${esc(`Tokens do bot principal na janela do item: ${formatTokenUsageBreakdown(tokens)}`)}">${esc(`${formatTokenUsageWithCache(tokens)}${countLabel}`)}</span>`
       : '<span class="muted exec-time" title="Sem sessão nativa/tokens do bot principal nesta janela">—</span>'
+  const cacheHitHtml = series
+    ? cacheHitPillHtml(
+        cacheHitRate(tokens, {
+          roundCount: series.total,
+          partial: usage.tokensPartial === true
+        }),
+        tokens,
+        'Cache hit do bot principal na janela do item'
+      )
+    : ''
   let roundsHtml = ''
   if (series) {
     const medianTier = contextTier(series.medianContext, principalCap)
@@ -3592,7 +3653,8 @@ function drawerPrincipalRowHtml(item: TaskFlowItem, ownerBot: BotNode | undefine
     <span class="exec-icon-slot" title="Bot principal que tocou o item"><span class="exec-bot-dot" aria-hidden="true"></span></span>
     <span class="exec-principal-name" title="Bot principal · ${esc(ownerName)}">Bot principal · ${esc(ownerName)}</span>
     <span class="exec-sub" title="${esc(chatId ? `Chat ${chatId}` : 'Chat sem sessão nativa')}">${chatId ? `chat ${esc(shortChat)}` : 'chat sem sessão'}</span>
-    <span class="exec-usage">${principalChatButton}${tokensHtml}${roundsHtml}${windowLabel ? `<span class="exec-window" title="${esc(`Janela do item em BRT: ${start} → ${end}`)}">${esc(windowLabel)}</span>` : ''}</span>
+    <span class="exec-actions">${principalChatButton}</span>
+    <span class="exec-usage">${tokensHtml}${cacheHitHtml}${roundsHtml}${windowLabel ? `<span class="exec-window" title="${esc(`Janela do item em BRT: ${start} → ${end}`)}">${esc(windowLabel)}</span>` : ''}</span>
   </div>`
 }
 
@@ -3690,7 +3752,9 @@ function drawerDelegatedSessionRow(
   const resolvedModel = resolveExecutionModel(
     modelLabel ? [{ modelLabel, modelStatus: 'standard' }] : []
   )
-  const modelShort = resolvedModel.short
+  const modelShort = resolvedModel.label
+    ? shortModelDisplayName(resolvedModel.label) || shortModelName(resolvedModel.short)
+    : ''
   const tokens = session.tokens
   const series =
     session.rounds && session.rounds.total > 0 && session.rounds.rounds.length > 0
@@ -3709,6 +3773,16 @@ function drawerDelegatedSessionRow(
     tokens && hasTokenUsage(tokens)
       ? `<span class="exec-tokens" title="${esc(`Tokens do chat de handoff na janela do item: ${formatTokenUsageBreakdown(tokens)}`)}">${esc(`${formatTokenUsageWithCache(tokens)}${countLabel}`)}</span>`
       : '<span class="muted exec-time" title="Sem tokens locais desta sessão de handoff">—</span>'
+  const cacheHitHtml = series
+    ? cacheHitPillHtml(
+        cacheHitRate(tokens, {
+          roundCount: series.total,
+          partial: session.tokensPartial === true
+        }),
+        tokens,
+        'Cache hit do chat de handoff na janela do item'
+      )
+    : ''
   let roundsHtml = ''
   if (series) {
     const medianTier = contextTier(series.medianContext, sessionCap)
@@ -3738,7 +3812,8 @@ function drawerDelegatedSessionRow(
     <span class="exec-principal-name" title="${esc(`${label}${subject ? ` · ${subject}` : ''}`)}">${esc(label)}</span>
     <span class="exec-sub" title="${esc(subTitle)}">${esc(subParts.join(' · ') || 'handoff')}</span>
     <span class="pill exec-state st-rev" title="${esc(`Sessão de handoff delegada${subject ? `: ${subject}` : ''}`)}">Handoff</span>
-    <span class="exec-usage">${chatButton}${modelShort ? `<span class="exec-window" title="${esc(`Modelo da sessão: ${resolvedModel.label || modelShort}`)}">${esc(modelShort)}</span>` : ''}${tokensHtml}${roundsHtml}${windowLabel ? `<span class="exec-window" title="${esc(`Janela do handoff em BRT: ${windowLabel}`)}">${esc(windowLabel)}</span>` : ''}</span>
+    <span class="exec-actions">${chatButton}</span>
+    <span class="exec-usage">${modelShort ? `<span class="exec-window exec-model" title="${esc(`Modelo da sessão: ${resolvedModel.label}`)}">${esc(modelShort)}</span>` : ''}${tokensHtml}${cacheHitHtml}${roundsHtml}${windowLabel ? `<span class="exec-window" title="${esc(`Janela do handoff em BRT: ${windowLabel}`)}">${esc(windowLabel)}</span>` : ''}</span>
   </div>`
 }
 
@@ -3784,7 +3859,15 @@ function drawerExecutionRow(
     }
   ])
   const modelLabel = resolvedModel.label
-  const modelShort = resolvedModel.short
+  const modelShort = resolvedModel.label
+    ? shortModelDisplayName(resolvedModel.label) || shortModelName(resolvedModel.short)
+    : ''
+  const workerContextLimit =
+    typeof activeWorker?.modelContextLimit === 'number' &&
+    Number.isFinite(activeWorker.modelContextLimit) &&
+    activeWorker.modelContextLimit > 0
+      ? activeWorker.modelContextLimit
+      : node?.modelContextLimit ?? dispatchUsage?.modelContextLimit
   const host = node?.host ?? activeWorker?.host ?? ''
   const hostDetail = node?.hostDetail ?? activeWorker?.hostDetail ?? ''
   const timestampMs = node?.timestampMs
@@ -3843,11 +3926,31 @@ function drawerExecutionRow(
     <span class="exec-id exec-worker-id" title="${esc(node?.title || friendlyLabel)}" data-exec-dispatch="${esc(id)}">${workerNameControl}${id ? `<button type="button" class="exec-copy-id" data-copy-dispatch-id="${esc(id)}" title="${esc(copyTitle)}" aria-label="${esc(copyTitle)}">⧉</button>` : ''}</span>
     <span class="exec-sub"${subTitle ? ` title="${esc(subTitle)}"` : ''}>${subParts.join(' · ') || '<span class="muted">—</span>'}</span>
     <span class="pill exec-state ${state.tone}" title="${esc(state.title)}">${esc(state.label)}</span>
-    ${openWorkspace}
-    ${dispatchUsageHtml(dispatchUsage)}
+    <span class="exec-actions">${openWorkspace}</span>
+    ${dispatchUsageHtml(dispatchUsage, workerContextLimit)}
     ${failHtml}
     ${rawDetails}
   </div>`
+}
+
+interface ExecutionSectionCounts {
+  workers: number
+  principal: number
+  handoffs: number
+}
+
+/** Contagem factual coerente com todos os blocos renderizados (workers, principal e handoffs). */
+function executionCountsLabel(counts: ExecutionSectionCounts): string {
+  const parts: string[] = []
+  if (counts.workers > 0) parts.push(`Workers (${counts.workers})`)
+  if (counts.principal > 0) parts.push(`Bot principal (${counts.principal})`)
+  if (counts.handoffs > 0) parts.push(`Handoffs (${counts.handoffs})`)
+  return parts.join(' · ')
+}
+
+function executionHeadHtml(counts: ExecutionSectionCounts): string {
+  const summary = executionCountsLabel(counts)
+  return `<div class="exec-head"><span class="k">Execuções</span>${summary ? `<span class="exec-counts" title="Blocos renderizados nesta seção">${esc(summary)}</span>` : ''}</div>`
 }
 
 function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): string {
@@ -3866,6 +3969,8 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
   const sessionCount = Array.isArray(item.usage?.delegatedSessions)
     ? item.usage.delegatedSessions.length
     : 0
+  const principalCount = principalHtml ? 1 : 0
+  const handoffCount = sessionRows ? sessionCount : 0
   // Execuções presentes em `usage.dispatches` mas ausentes de `timelineNodes` (ex.: worker
   // `stop_unknown` sem `completed_at`, que não entra no timeline) também precisam aparecer;
   // deduplica pelos dispatchIds já representados nos nós do timeline.
@@ -3893,7 +3998,7 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
     if (fallbackIds.length === 0) {
       if (!principalHtml && !sessionRows) return '<div class="exec-empty muted">Nenhuma execução registrada ainda</div>'
       return `<div class="block exec-block" data-dom-key="exec-block:${esc(item.number)}">
-      <div class="exec-head"><span class="k">Execuções (${sessionCount})</span></div>
+      ${executionHeadHtml({ workers: 0, principal: principalCount, handoffs: handoffCount })}
       ${summaryHtml}
       <div class="exec-list">${principalHtml}${sessionRows}</div>
     </div>`
@@ -3905,7 +4010,7 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
       })
       .join('')
     return `<div class="block exec-block" data-dom-key="exec-block:${esc(item.number)}">
-      <div class="exec-head"><span class="k">Execuções (${fallbackIds.length})</span></div>
+      ${executionHeadHtml({ workers: fallbackIds.length, principal: principalCount, handoffs: handoffCount })}
       ${summaryHtml}
       <div class="exec-list">${rows}${principalHtml}${sessionRows}</div>
     </div>`
@@ -3945,7 +4050,7 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
     .join('')
   const executionCount = workerNodes.length + usageOnlyDispatches.length
   return `<div class="block exec-block" data-dom-key="exec-block:${esc(item.number)}">
-    <div class="exec-head"><span class="k">Execuções (${executionCount})</span></div>
+    ${executionHeadHtml({ workers: executionCount, principal: principalCount, handoffs: handoffCount })}
     ${summaryHtml}
     <div class="exec-list">${rows}${usageOnlyRows}${principalHtml}${sessionRows}</div>
   </div>`
@@ -4050,10 +4155,13 @@ function renderDrawer(): void {
         item,
         itemOpenKey(item, snapshot),
         drawerBacklogDecision?.inBacklog === true,
-        'mini-btn drawer-backlog-btn'
+        'mini-btn drawer-backlog-btn inspector-menu-item'
       )
     : ''
-  const topActions = `${workspaceTopButton}${chatButton}${homeButton}${backlogButton}`
+  const backlogMenu = !doneItem
+    ? `<div class="inspector-menu-wrap" data-dom-key="drawer-menu-wrap"><button type="button" class="mini-btn inspector-menu-toggle" data-toggle-drawer-menu="1" aria-haspopup="menu" aria-expanded="${drawerMenuOpen ? 'true' : 'false'}" title="Mais ações do item" aria-label="Mais ações do item">⋯</button><div class="inspector-menu" role="menu" data-dom-key="drawer-menu"${drawerMenuOpen ? '' : ' hidden'}>${backlogButton}</div></div>`
+    : ''
+  const topActions = `${workspaceTopButton}${chatButton}${homeButton}${backlogMenu}`
   const dispatchOrdinals = currentWorkerOrdinalIndexForItem(item)
   const dispatches = item.linkedDispatches.length
     ? `<span class="chip-list">${item.linkedDispatches
@@ -4130,8 +4238,14 @@ function renderDrawer(): void {
   const waitRedundant = isRedundantNextStep(item.waitText, item.nextStepLabel)
   const fullQuestionText = item.question ? formatUtcTimesToBrasilia(item.question, item.updatedAtMs) : ''
   const fullWaitText = item.waitText ? formatUtcTimesToBrasilia(item.fullWaitText ?? item.waitText, item.updatedAtMs) : ''
-  const nextStepText = formatUtcTimesToBrasilia(item.nextStepLabel, item.updatedAtMs)
-  const fullNextStepText = formatUtcTimesToBrasilia(item.fullNextStepLabel ?? item.nextStepLabel, item.updatedAtMs)
+  const nextStepText = humanizeDispatchText(
+    formatUtcTimesToBrasilia(item.nextStepLabel, item.updatedAtMs),
+    dispatchOrdinals
+  )
+  const fullNextStepText = humanizeDispatchText(
+    formatUtcTimesToBrasilia(item.fullNextStepLabel ?? item.nextStepLabel, item.updatedAtMs),
+    dispatchOrdinals
+  )
   const doneMeansText = item.fullDoneMeans ?? item.doneMeans ?? ''
   patchContainerHtml(
     drawer,
@@ -4140,8 +4254,8 @@ function renderDrawer(): void {
       <span class="inspector-label">ITEM #${item.number}</span>
       <div class="inspector-actions">
         ${topActions}
-        <button class="close" data-close-drawer="1">Fechar ✕</button>
       </div>
+      <button class="close" data-close-drawer="1" title="Fechar" aria-label="Fechar">✕</button>
     </div>
     <div class="drawer-content" data-dom-key="drawer-content">
       <h2 class="drawer-title" title="${esc(item.title)}">${esc(item.title)}</h2>
@@ -4207,6 +4321,7 @@ function closeDrawer(): void {
   selectedDoneItem = null
   openWorkerReport = null
   descriptionExpanded = false
+  drawerMenuOpen = false
   drawer.hidden = true
   backdrop.hidden = true
 }
@@ -4846,8 +4961,10 @@ root.addEventListener('keydown', (event) => {
   if (key === 'Enter' && nativeInteractive) return
   if (isSpace) event.preventDefault()
   selectedItem = openItem
+  selectedDoneItem = null
   openWorkerReport = null
   descriptionExpanded = false
+  drawerMenuOpen = false
   renderDrawer()
 })
 
@@ -4861,6 +4978,11 @@ function closeSysPopover(): void {
 
 document.addEventListener('keydown', (event) => {
   if ((event as KeyboardEvent).key !== 'Escape') return
+  if (drawerMenuOpen) {
+    drawerMenuOpen = false
+    renderDrawer()
+    return
+  }
   if (diagPopoverOpen) {
     diagPopoverOpen = false
     if (!sysPopoverOpen) render()
@@ -4869,6 +4991,14 @@ document.addEventListener('keydown', (event) => {
     closeSysPopover()
   }
   if (selectedItem !== null || selectedDoneItem !== null) closeDrawer()
+})
+
+document.addEventListener('click', (event) => {
+  if (!drawerMenuOpen) return
+  const menuTarget = closestElementFromTarget(event.target, '.inspector-menu-wrap')
+  if (menuTarget) return
+  drawerMenuOpen = false
+  renderDrawer()
 })
 
 document.addEventListener('click', (event) => {
@@ -5096,6 +5226,7 @@ root.addEventListener('click', (event) => {
       selectedDoneItem = doneItem
       openWorkerReport = null
       descriptionExpanded = false
+      drawerMenuOpen = false
       renderDrawer()
     }
   } else if (target.dataset.openItem) {
@@ -5104,6 +5235,7 @@ root.addEventListener('click', (event) => {
     selectedDoneItem = null
     openWorkerReport = null
     descriptionExpanded = false
+    drawerMenuOpen = false
     renderDrawer()
   } else if (target.dataset.openExternal) {
     openExternalUrl(target.dataset.openExternal)
@@ -5183,10 +5315,17 @@ async function manualRefresh(): Promise<void> {
 
 drawer.addEventListener('click', (event) => {
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-toggle-description],[data-toggle-worker-report],[data-close-worker-report],[data-backlog-action]'
+    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-toggle-description],[data-toggle-worker-report],[data-close-worker-report],[data-backlog-action],[data-toggle-drawer-menu]'
   )
   if (!target) return
+  if (target.dataset.toggleDrawerMenu !== undefined) {
+    event.stopPropagation?.()
+    drawerMenuOpen = !drawerMenuOpen
+    renderDrawer()
+    return
+  }
   if (target.dataset.backlogAction !== undefined) {
+    drawerMenuOpen = false
     handleBacklogActionTarget(target, event)
     return
   }

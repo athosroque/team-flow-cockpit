@@ -5,8 +5,10 @@ import {
   buildWorkerOrdinalIndex,
   friendlyDispatchLabel,
   friendlyWorkerLabel,
+  humanizeDispatchText,
   resolveLinkedItemForWorker,
   reviewStatusForItem,
+  shortDispatchFallbackId,
   technicalIdCopyTitle
 } from './subcard-view'
 
@@ -173,4 +175,44 @@ test('Pilula de status/revisao deriva do estado real do item e do PR', () => {
   assert.equal(reviewStatusForItem(base({ number: 1, status: 'in-progress' })).tone, 'st-work')
   assert.equal(reviewStatusForItem(base({ number: 2, status: 'reviewing' })).tone, 'st-rev')
   assert.equal(reviewStatusForItem(base({ number: 4, status: 'needs-you' })).tone, 'st-needs')
+})
+
+test('humanizeDispatchText: ctx indexado vira Worker #N e desconhecido usa ID curto (nunca Worker #1)', () => {
+  const item = makeItem({
+    number: 140,
+    linkedDispatches: ['ctx_known'],
+    usage: {
+      timeStatus: 'completed',
+      dispatches: {
+        ctx_known: { dispatchedAtMs: 1_000, timingStatus: 'completed', completedAtMs: 2_000 }
+      }
+    }
+  })
+  const snapshot = {
+    bots: [],
+    items: [item],
+    sessionBots: {}
+  } as unknown as TelemetrySnapshot
+  const index = buildWorkerOrdinalIndex(snapshot)
+  assert.equal(
+    humanizeDispatchText('Worker ctx_known executando (bash) · aguardando revisão do Dev', index),
+    'Worker #1 executando (bash) · aguardando revisão do Dev'
+  )
+  assert.equal(
+    humanizeDispatchText('Bloqueado: worker ctx_known falhou — revisar', index),
+    'Bloqueado: Worker #1 falhou — revisar'
+  )
+  const unknown = humanizeDispatchText(
+    'Worker ctx_9e206ba8c2cd executando (edit) · aguardando revisão',
+    index
+  )
+  assert.equal(unknown.includes('Worker #1'), false)
+  assert.ok(unknown.includes('Worker ctx_9e206b…'))
+  assert.equal(shortDispatchFallbackId('ctx_9e206ba8c2cd'), 'ctx_9e206b…')
+  assert.equal(shortDispatchFallbackId('ctx_abc'), 'ctx_abc')
+  assert.equal(shortDispatchFallbackId(''), '')
+  assert.equal(
+    humanizeDispatchText('Sem dispatch', index),
+    'Sem dispatch'
+  )
 })

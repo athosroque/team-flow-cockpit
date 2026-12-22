@@ -4,8 +4,8 @@ import type { TokenRound, TokenRoundSeries, TokenUsageSummary } from '../types'
 
 export const DEFAULT_CONTEXT_LIMIT = 1_000_000
 export const DEFAULT_ROUND_BARS = 16
-export type ContextTier = 'ok' | 'warn' | 'bad'
 export type BotContextHealth = 'green' | 'yellow' | 'orange' | 'red'
+export type ContextTier = BotContextHealth
 export const BOT_CONTEXT_GREEN_MAX_PCT = 45
 export const BOT_CONTEXT_YELLOW_MAX_PCT = 60
 export const BOT_CONTEXT_ORANGE_MAX_PCT = 90
@@ -25,24 +25,15 @@ export function formatRoundToken(value: number | null | undefined): string {
   return String(Math.round(value))
 }
 
-/** Faixas contratadas: `<50%` ok/verde, `>=50%` laranja, `>=75%` vermelho. */
+/** Faixas unificadas (card, subcard e Drawer): verde <=45%, amarelo <=60%, laranja <=90%, vermelho >90%. */
 export function contextTier(context: number, limit: number): ContextTier {
-  if (
-    !Number.isFinite(context) ||
-    !Number.isFinite(limit) ||
-    limit <= 0 ||
-    context < 0
-  ) {
-    return 'ok'
-  }
-  if (context >= limit * 0.75) return 'bad'
-  if (context >= limit * 0.5) return 'warn'
-  return 'ok'
+  return botContextHealth(context, limit)
 }
 
 export function contextTierLabel(tier: ContextTier): string {
-  if (tier === 'warn') return 'atenção'
-  if (tier === 'bad') return 'crítico'
+  if (tier === 'red') return 'crítico'
+  if (tier === 'orange') return 'alerta'
+  if (tier === 'yellow') return 'atenção'
   return 'ok'
 }
 
@@ -97,7 +88,7 @@ export function formatSeriesSummary(series: TokenRoundSeries, limit: number): st
   ].join(' · ')
 }
 
-/** Tooltip de uma barra: rodada, horário BRT (quando informado), ♻, novo, contexto e saída. */
+/** Tooltip de uma barra: `#N`, horário BRT, ctx, ↑ novo, ↻ cache, ↓ saída e faixa. */
 export function formatRoundTooltip(
   roundNumber: number,
   round: TokenRound,
@@ -108,10 +99,10 @@ export function formatRoundTooltip(
   const tier = contextTier(round.context, limit)
   return [
     `Rodada #${roundNumber}${when}`,
-    `♻ da rodada passada: ${formatRoundToken(round.cacheRead)}`,
-    `+ novo: ${formatRoundToken(round.input)}`,
-    `= contexto: ${formatRoundToken(round.context)} (${formatContextPercent(round.context, limit)} de ${formatCapLabel(limit)}) · ${contextTierLabel(tier)}`,
-    `↓ saída: ${formatRoundToken(round.output)}`
+    `ctx: ${formatRoundToken(round.context)} (${formatContextPercent(round.context, limit)} de ${formatCapLabel(limit)}) · ${contextTierLabel(tier)}`,
+    `↑ novo: ${formatRoundToken(round.input)} · ↻ cache: ${formatRoundToken(round.cacheRead)} · ↓ saída: ${formatRoundToken(round.output)}`,
+    ...(round.cacheMiss ? ['⚠ cache miss: contexto reenviado como entrada nova (cache anterior não reaproveitado).'] : []),
+    ...(roundNumber === 1 ? ['1ª rodada da sessão (normal não ter cache ainda).'] : [])
   ].join('\n')
 }
 
@@ -223,7 +214,7 @@ export interface BotRoundTooltipOptions {
   timeText?: string
 }
 
-/** Tooltip de uma barra do card: rodada, horário BRT, contexto/teto, cache, novo e explicação de cache miss. */
+/** Tooltip de uma barra do card: `#N`, BRT, ctx/teto, ↑ novo, ↻ cache, ↓ saída, cache miss/1ª rodada. */
 export function formatBotRoundTooltip(
   botName: string,
   roundNumber: number,
@@ -232,22 +223,92 @@ export function formatBotRoundTooltip(
   options: BotRoundTooltipOptions = {}
 ): string {
   const when = options.timeText ? ` · ${options.timeText}` : ''
+  const health = botContextHealth(round.context, effectiveCap)
   const lines = [
     `${botName} · Rodada #${roundNumber}${when}`,
-    `Contexto: ${formatRoundToken(round.context)} (${formatContextPercent(round.context, effectiveCap)} de ${formatCapLabel(effectiveCap)})`,
-    [
-      `Cache reaproveitado: ${formatRoundToken(round.cacheRead)}`,
-      `Novo: ${formatRoundToken(round.input)}`,
-      ...(round.cacheWrite > 0 ? [`Cache escrito: ${formatRoundToken(round.cacheWrite)}`] : []),
-      `Saída: ${formatRoundToken(round.output)}`
-    ].join(' · ')
+    `ctx: ${formatRoundToken(round.context)} (${formatContextPercent(round.context, effectiveCap)} de ${formatCapLabel(effectiveCap)}) · ${contextTierLabel(health)}`,
+    `↑ novo: ${formatRoundToken(round.input)} · ↻ cache: ${formatRoundToken(round.cacheRead)} · ↓ saída: ${formatRoundToken(round.output)}`,
+    ...(round.cacheWrite > 0 ? [`Cache escrito: ${formatRoundToken(round.cacheWrite)}`] : [])
   ]
   if (options.cacheMiss) {
-    lines.push(
-      '⚠ Cache miss: contexto reenviado como entrada nova (cache anterior não reaproveitado).'
-    )
+    lines.push('⚠ cache miss: contexto reenviado como entrada nova (cache anterior não reaproveitado).')
   } else if (options.firstTurn) {
     lines.push('1ª rodada da sessão (normal não ter cache ainda).')
   }
   return lines.join('\n')
+}
+
+export interface CacheHitRateOptions {
+  /** Total de rodadas do escopo; `<= 1` oculta (1ª rodada/sem cache ainda, nunca 0% falso). */
+  roundCount?: number | null
+  /** `false` quando a fonte de telemetria local não está disponível (ex.: transcript ausente). */
+  telemetryAvailable?: boolean | null
+  /** `true` quando a série foi recortada por `/clear` (`providerContextBoundary`). */
+  afterContextBoundary?: boolean
+  /** `true` quando os tokens cobrem trecho parcial (em andamento ou `stop_unknown`). */
+  partial?: boolean
+}
+
+export interface CacheHitRate {
+  percent: number
+  text: string
+  partial: boolean
+}
+
+export function formatCacheHitPercent(percent: number): string {
+  if (!Number.isFinite(percent) || percent < 0) return '—'
+  if (percent >= 100) return '100%'
+  if (percent === 0) return '0%'
+  const digits = percent >= 10 ? 0 : 1
+  return `${percent.toFixed(digits).replace('.', ',')}%`
+}
+
+/**
+ * `%` de cache hit contratado: `cacheRead / (input + cacheRead)`.
+ * `cacheWrite` nunca entra (nem no numerador nem no denominador). Retorna `null`
+ * (oculto) na 1ª rodada, pós-`/clear` sem rodada seguinte, sem telemetria confiável
+ * ou sem denominador válido.
+ */
+export function cacheHitRate(
+  tokens: Pick<TokenUsageSummary, 'input' | 'cacheRead'> | null | undefined,
+  options: CacheHitRateOptions = {}
+): CacheHitRate | null {
+  if (!tokens) return null
+  if (options.telemetryAvailable === false) return null
+  const input = Number(tokens.input)
+  const cacheRead = Number(tokens.cacheRead)
+  if (!Number.isFinite(input) || !Number.isFinite(cacheRead) || input < 0 || cacheRead < 0) {
+    return null
+  }
+  const denominator = input + cacheRead
+  if (denominator <= 0) return null
+  const rounds = options.roundCount
+  if (rounds !== undefined && rounds !== null) {
+    if (!Number.isFinite(rounds) || rounds <= 1) return null
+  } else if (options.afterContextBoundary === true) {
+    return null
+  }
+  const percent = (cacheRead / denominator) * 100
+  return {
+    percent,
+    text: formatCacheHitPercent(percent),
+    partial: options.partial === true
+  }
+}
+
+/** Rótulo curto com aviso explícito de parcial: `cache hit 72% · parcial`. */
+export function formatCacheHitLabel(info: CacheHitRate | null | undefined): string {
+  if (!info) return ''
+  return `cache hit ${info.text}${info.partial ? ' · parcial' : ''}`
+}
+
+/** Tooltip factual com a fórmula explícita (sem `cacheWrite`) e o aviso de parcial. */
+export function formatCacheHitTooltip(
+  info: CacheHitRate | null | undefined,
+  tokens: Pick<TokenUsageSummary, 'input' | 'cacheRead'> | null | undefined,
+  scopeLabel = 'Cache hit'
+): string {
+  if (!info || !tokens) return ''
+  const base = `${scopeLabel}: ${info.text} = cache lido ${formatRoundToken(tokens.cacheRead)} / (novo ${formatRoundToken(tokens.input)} + cache lido ${formatRoundToken(tokens.cacheRead)})`
+  return info.partial ? `${base} · parcial (em andamento ou sem fim registrado)` : base
 }

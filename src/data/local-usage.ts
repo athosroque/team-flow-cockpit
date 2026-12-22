@@ -990,7 +990,8 @@ function medianOf(values: readonly number[]): number {
 }
 
 function buildRoundSeries(
-  parsedRounds: readonly ParsedTokenRound[]
+  parsedRounds: readonly ParsedTokenRound[],
+  contextBoundary = false
 ): TokenRoundSeries | undefined {
   if (parsedRounds.length === 0) return undefined
   const contexts = parsedRounds.map((entry) => entry.round.context)
@@ -1025,7 +1026,8 @@ function buildRoundSeries(
     peakContext,
     peakRound,
     lastContext: lastRound.context,
-    missCount
+    missCount,
+    ...(contextBoundary ? { contextBoundary: true } : {})
   }
 }
 
@@ -1378,7 +1380,7 @@ export async function readLocalUsage(
         const derivedTokens = tokensFromRounds(parsedAntigravityRounds)
         if (derivedTokens) snapshot.chatTokens[chatId] = derivedTokens
         if (chatIdFilter && !chatIdFilter.has(chatId)) continue
-        const chatSeries = buildRoundSeries(parsedAntigravityRounds)
+        const chatSeries = buildRoundSeries(parsedAntigravityRounds, card.hasBoundary)
         if (chatSeries) snapshot.chatRounds[chatId] = chatSeries
         continue
       }
@@ -1411,7 +1413,8 @@ export async function readLocalUsage(
       }
       if (chatIdFilter && !chatIdFilter.has(chatId)) continue
       const chatSeries = buildRoundSeries(
-        parsedRounds ?? parseRoundsInRange(activeNativeIds, fromMs, now + 1)
+        parsedRounds ?? parseRoundsInRange(activeNativeIds, fromMs, now + 1),
+        card.hasBoundary
       )
       if (chatSeries) snapshot.chatRounds[chatId] = chatSeries
     }

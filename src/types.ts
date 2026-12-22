@@ -87,6 +87,8 @@ export interface TokenRoundSeries {
   lastContext: number
   /** Quantidade de rodadas (> 1) com perda real de prompt cache no escopo. */
   missCount?: number
+  /** `true` quando a série começa após um `/clear` (`providerContextBoundary`). */
+  contextBoundary?: boolean
 }
 
 /** `completed` = fim registrado; `running` = em andamento (parcial); `no-end` = sem fim registrado. */
@@ -116,6 +118,8 @@ export interface DispatchUsage {
   rounds?: TokenRoundSeries
   /** `true` quando os tokens cobrem trecho parcial (em andamento ou sem fim registrado). */
   tokensPartial?: boolean
+  /** Teto real de contexto (tokens) do modelo deste worker, quando conhecido. */
+  modelContextLimit?: number
 }
 
 /** Chat de handoff delegado por `msg_<id>` (sessão criada no bot destinatário). */
@@ -252,6 +256,8 @@ export interface ItemTimelineNode {
   modelLabel?: string
   /** Classificação visual do modelo: esperado, não especificado ou fora do padrão. */
   modelStatus?: ModelStatus
+  /** Teto real de contexto (tokens) do modelo deste dispatch, quando conhecido. */
+  modelContextLimit?: number
   /** Mensagem técnica crua do daemon, preservada atrás de `<details>` no ramo de falha. */
   reasonRaw?: string
 }
