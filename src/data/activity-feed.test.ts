@@ -1,0 +1,679 @@
+import { DatabaseSync } from 'node:sqlite'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import * as path from 'node:path'
+import { assert, test } from 'orca/testing'
+import { buildSnapshot, utf8ByteLength } from './graph-builder'
+import { MAX_POST_BYTES, prepareSnapshotCandidate } from '../worker'
+import { emptyLocalUsageSnapshot, type LocalUsageDbPaths } from './local-usage'
+import {
+  buildActivityFeed,
+  readActivityFeed,
+  truncateFeedText,
+  type ActivityFeedKnownBot
+} from './activity-feed'
+import type { ActivityFeedEvent, BotFsRecord, RawWorker, RawWorktree, TelemetrySnapshot } from '../types'
+
+const T = (hourUtc: number, minute: number, second = 0, day = 22) =>
+  Date.UTC(2026, 11, day, hourUtc, minute, second)
+
+function createFixture() {
+  const dir = mkdtempSync(path.join(tmpdir(), 'tfc-feed-'))
+  const paths: LocalUsageDbPaths = {
+    orchestrationDb: path.join(dir, 'orchestration.db'),
+    botItemsDb: path.join(dir, 'bot-items.sqlite'),
+    agentSessionDomainDb: path.join(dir, 'agent-session-domain.db'),
+    opencodeDb: path.join(dir, 'opencode.db')
+  }
+  const orch = new DatabaseSync(paths.orchestrationDb)
+  orch.exec(`
+    CREATE TABLE messages (
+      id TEXT PRIMARY KEY,
+      from_handle TEXT NOT NULL,
+      to_handle TEXT NOT NULL,
+      type TEXT NOT NULL,
+      subject TEXT NOT NULL DEFAULT '',
+      created_at TEXT
+    );
+    CREATE TABLE dispatch_contexts (
+      id TEXT PRIMARY KEY,
+      task_id TEXT,
+      assignee_handle TEXT,
+      assignee_orca_session_id TEXT,
+      creator_orca_session_id TEXT,
+      dispatched_at TEXT,
+      completed_at TEXT,
+      status TEXT,
+      origin_ref TEXT,
+      for_message_id TEXT
+    );
+    CREATE TABLE worker_dispatches (
+      dispatch_id TEXT PRIMARY KEY,
+      state TEXT,
+      agent_terminal_handle TEXT
+    );
+    CREATE TABLE tasks (id TEXT PRIMARY KEY, task_title TEXT, display_name TEXT);
+  `)
+  const items = new DatabaseSync(paths.botItemsDb)
+  items.exec(`
+    CREATE TABLE items (
+      uid TEXT PRIMARY KEY,
+      number INTEGER NOT NULL UNIQUE,
+      owner_bot_id TEXT NOT NULL,
+      chat_id TEXT,
+      title TEXT NOT NULL,
+      status TEXT,
+      created_at INTEGER,
+      closed_at INTEGER,
+      updated_at INTEGER
+    );
+    CREATE TABLE item_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_uid TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      actor TEXT NOT NULL DEFAULT '',
+      data TEXT NOT NULL DEFAULT '{}',
+      created_at INTEGER
+    );
+    CREATE TABLE item_links (item_uid TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL);
+  `)
+  const domain = new DatabaseSync(paths.agentSessionDomainDb)
+  domain.exec(`
+    CREATE TABLE agent_session_records (session_id TEXT PRIMARY KEY, record_json TEXT NOT NULL);
+  `)
+
+  const actorJson = JSON.stringify({ kind: 'bot', botId: 'bot-lead', chatId: 'sess-lead' })
+
+  orch.prepare('INSERT INTO tasks (id, task_title, display_name) VALUES (?, ?, ?)').run(
+    'task-1',
+    'Entrega principal',
+    'display'
+  )
+  const insertMessage = orch.prepare(
+    'INSERT INTO messages (id, from_handle, to_handle, type, subject, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+  )
+  insertMessage.run(
+    'msg_handoff01',
+    'orca_session_id:sess-lead',
+    'orca_session_id:sess-dev',
+    'handoff',
+    `Assunto muito longo\ncom quebra de linha ${'x'.repeat(200)}`,
+    '2026-12-22 12:30:00'
+  )
+  insertMessage.run(
+    'msg_status01',
+    'orca_session_id:sess-lead',
+    'orca_session_id:sess-dev',
+    'status',
+    'Status automático ruidoso',
+    '2026-12-22 12:29:00'
+  )
+  insertMessage.run(
+    'msg_question01',
+    'native-abc',
+    'orca_session_id:deadbeef-1234-4abc-8def-1234567890ab',
+    'question',
+    'Pergunta real',
+    '2026-12-22T12:31:00.000Z'
+  )
+  insertMessage.run(
+    'msg_badtime01',
+    'orca_session_id:sess-lead',
+    'orca_session_id:sess-dev',
+    'handoff',
+    'Sem timestamp válido',
+    ''
+  )
+  insertMessage.run(
+    'msg_worker_done01',
+    'structworker_worker1-abcd',
+    'orca_session_id:sess-lead',
+    'worker_done',
+    'Worker concluiu',
+    '2026-12-22 12:20:00'
+  )
+  insertMessage.run(
+    'msg_link01',
+    'orca_session_id:sess-lead',
+    'orca_session_id:sess-dev',
+    'handoff',
+    'Handoff vinculado ao item 2',
+    '2026-12-22 12:10:00'
+  )
+
+  const insertContext = orch.prepare(
+    `INSERT INTO dispatch_contexts
+      (id, task_id, assignee_handle, assignee_orca_session_id, creator_orca_session_id, dispatched_at, completed_at, status, origin_ref, for_message_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+  insertContext.run(
+    'ctx_main',
+    'task-1',
+    'structworker_worker1-abcd',
+    'sess-worker',
+    'sess-lead',
+    '2026-12-22 12:00:00',
+    '2026-12-22T12:05:00.000Z',
+    'completed',
+    'bot-item:item-1',
+    null
+  )
+  insertContext.run(
+    'ctx_stop',
+    'task-1',
+    'structworker_worker2',
+    'sess-stop',
+    'sess-lead',
+    '2026-12-22 12:02:00',
+    '2026-12-22T12:08:00.000Z',
+    'failed',
+    'bot-item:item-1',
+    null
+  )
+  insertContext.run(
+    'ctx_open',
+    'task-2',
+    'structworker_worker3',
+    'sess-open',
+    'sess-lead',
+    '2026-12-22 12:15:00',
+    null,
+    'dispatched',
+    null,
+    null
+  )
+  insertContext.run(
+    'ctx_bad',
+    'task-1',
+    'structworker_worker4',
+    'sess-bad',
+    'sess-lead',
+    'invalid-date',
+    null,
+    'dispatched',
+    'bot-item:item-1',
+    null
+  )
+  const insertWorker = orch.prepare(
+    'INSERT INTO worker_dispatches (dispatch_id, state, agent_terminal_handle) VALUES (?, ?, ?)'
+  )
+  insertWorker.run('ctx_main', 'succeeded', 'structworker_worker1-abcd')
+  insertWorker.run('ctx_stop', 'stop_unknown', 'structworker_worker2')
+  insertWorker.run('ctx_open', 'ready', 'structworker_worker3')
+  insertWorker.run('ctx_bad', 'ready', 'structworker_worker4')
+
+  const insertItem = items.prepare(
+    `INSERT INTO items (uid, number, owner_bot_id, chat_id, title, status, created_at, closed_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+  insertItem.run(
+    'item-1',
+    1,
+    'bot-lead',
+    'sess-lead',
+    'Time Flow: Feed Temporal',
+    'done',
+    T(10, 0),
+    T(10, 0, 20),
+    T(10, 0, 20)
+  )
+  insertItem.run(
+    'item-2',
+    2,
+    'bot-lead',
+    'sess-lead',
+    'Item sem eventos',
+    'done',
+    T(10, 1),
+    T(10, 1, 30),
+    T(10, 1, 30)
+  )
+  insertItem.run(
+    'item-3',
+    3,
+    'bot-lead',
+    'sess-lead',
+    'Item vinculado por links',
+    'working',
+    T(10, 2),
+    null,
+    T(10, 2)
+  )
+  const insertEvent = items.prepare(
+    'INSERT INTO item_events (item_uid, kind, actor, data, created_at) VALUES (?, ?, ?, ?, ?)'
+  )
+  insertEvent.run('item-1', 'made', actorJson, JSON.stringify({ title: 'Time Flow: Feed Temporal' }), T(10, 0))
+  insertEvent.run(
+    'item-1',
+    'status',
+    actorJson,
+    JSON.stringify({ from: 'planned', to: 'working' }),
+    T(10, 0, 10)
+  )
+  insertEvent.run(
+    'item-1',
+    'status',
+    actorJson,
+    JSON.stringify({ from: 'waiting', to: 'done', note: 'PR mergeado' }),
+    T(10, 0, 20)
+  )
+  insertEvent.run('item-1', 'commented', actorJson, JSON.stringify({ text: 'ruído' }), T(10, 0, 25))
+  const insertLink = items.prepare('INSERT INTO item_links (item_uid, kind, ref) VALUES (?, ?, ?)')
+  insertLink.run('item-3', 'dispatch', 'ctx_open')
+  insertLink.run('item-2', 'file', 'msg_link01')
+
+  domain
+    .prepare('INSERT INTO agent_session_records (session_id, record_json) VALUES (?, ?)')
+    .run(
+      'sess-ag',
+      JSON.stringify({
+        provider: 'antigravity',
+        providerHandleChain: [
+          { handle: { transport: 'acp', agent: 'antigravity', nativeId: 'native-abc' } }
+        ]
+      })
+    )
+
+  const knownBots: ActivityFeedKnownBot[] = [
+    { id: 'bot-lead', name: 'Team lead-3D', sessionIds: ['sess-lead'] },
+    { id: 'bot-dev', name: 'Orca-Dev', sessionIds: ['sess-dev'] },
+    { id: 'bot-ag', name: 'Ag-Bot', sessionIds: ['sess-ag'] }
+  ]
+  return {
+    dir,
+    paths,
+    knownBots,
+    close() {
+      orch.close()
+      items.close()
+      domain.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+}
+
+test('feed: projeta mensagens/workers/itens em BRT com vínculo real, filtros e dedupe', async () => {
+  const fx = createFixture()
+  try {
+    const events = await readActivityFeed({
+      paths: fx.paths,
+      knownBots: fx.knownBots,
+      sessionBots: { 'sess-dev': { botId: 'bot-dev', botName: 'Orca-Dev' } }
+    })
+
+    const byId = new Map(events.map((event) => [event.id, event]))
+    assert.equal(events.length <= 25, true)
+    assert.deepEqual(
+      events.map((event) => event.timestampMs),
+      [...events].sort((a, b) => b.timestampMs - a.timestampMs || a.id.localeCompare(b.id)).map((event) => event.timestampMs)
+    )
+
+    const handoff = byId.get('msg:msg_handoff01')
+    assert.ok(handoff)
+    assert.equal(handoff?.category, 'handoffs')
+    assert.equal(handoff?.kind, 'handoff')
+    assert.equal(handoff?.timestampMs, T(12, 30))
+    assert.equal(handoff?.timeBrt, '09:30:00')
+    assert.equal(handoff?.dateBrt, '22/12/2026')
+    assert.equal(handoff?.actorLabel, 'Team lead-3D')
+    assert.equal(handoff?.targetLabel, 'Orca-Dev')
+    assert.ok(handoff?.summary && handoff.summary.length <= 110)
+    assert.equal(handoff?.summary.includes('\n'), false)
+
+    assert.equal(byId.has('msg:msg_status01'), false, 'mensagem status deve ser excluída')
+    assert.equal(byId.has('msg:msg_badtime01'), false, 'timestamp inválido não vira evento nem usa agora')
+
+    const question = byId.get('msg:msg_question01')
+    assert.ok(question)
+    assert.equal(question?.actorLabel, 'Ag-Bot')
+    assert.equal(question?.targetLabel, 'desconhecido (deadbeef)')
+    assert.equal(question?.timeBrt, '09:31:00')
+
+    const workerDone = byId.get('msg:msg_worker_done01')
+    assert.ok(workerDone)
+    assert.equal(workerDone?.actorLabel, 'desconhecido (worker1-)')
+    assert.equal(workerDone?.targetLabel, 'Team lead-3D')
+
+    const linkedMessage = byId.get('msg:msg_link01')
+    assert.equal(linkedMessage?.itemUid, 'item-2')
+    assert.equal(linkedMessage?.itemNumber, 2)
+    assert.equal(linkedMessage?.itemOwnerBotId, 'bot-lead')
+
+    const start = byId.get('worker:start:ctx_main')
+    assert.ok(start)
+    assert.equal(start?.category, 'workers')
+    assert.equal(start?.kind, 'worker_start')
+    assert.equal(start?.timeBrt, '09:00:00')
+    assert.equal(start?.actorLabel, 'Team lead-3D')
+    assert.equal(start?.targetLabel, 'desconhecido (sess-wor)')
+    assert.ok(start?.summary.includes('Entrega principal'))
+    assert.equal(start?.itemNumber, 1)
+    assert.equal(start?.itemUid, 'item-1')
+    assert.equal(start?.dispatchId, 'ctx_main')
+
+    const finish = byId.get('worker:finish:ctx_main')
+    assert.ok(finish)
+    assert.equal(finish?.kind, 'worker_finish')
+    assert.equal(finish?.timeBrt, '09:05:00')
+    assert.ok(finish?.summary.includes('succeeded'))
+    assert.equal(finish?.itemNumber, 1)
+
+    assert.ok(byId.has('worker:start:ctx_stop'))
+    assert.equal(byId.has('worker:finish:ctx_stop'), false, 'stop_unknown não inventa fim')
+    assert.equal(byId.has('worker:finish:ctx_open'), false, 'completed_at nulo não inventa fim')
+    assert.equal(byId.has('worker:start:ctx_bad'), false, 'dispatched_at inválido não vira evento')
+    const openStart = byId.get('worker:start:ctx_open')
+    assert.equal(openStart?.itemNumber, 3, 'vínculo via item_links kind=dispatch')
+
+    const created = events.filter((event) => event.kind === 'item_created' && event.itemUid === 'item-1')
+    assert.equal(created.length, 1, 'criação de item não duplica made + created_at')
+    assert.equal(created[0]?.id.startsWith('item:made:'), true)
+    assert.equal(created[0]?.summary, 'Item #1 criado: Time Flow: Feed Temporal')
+    const closedItem1 = events.filter((event) => event.kind === 'item_closed' && event.itemUid === 'item-1')
+    assert.equal(closedItem1.length, 1, 'fechamento não duplica status done + closed_at')
+    assert.ok(closedItem1[0]?.summary.includes('PR mergeado'))
+    assert.equal(byId.has('item:closed:item-1'), false)
+
+    const statusEvent = events.find((event) => event.kind === 'item_status' && event.itemUid === 'item-1')
+    assert.equal(statusEvent?.summary, 'Item #1: planned → working')
+    assert.equal(statusEvent?.timeBrt, '07:00:10')
+
+    assert.ok(byId.has('item:created:item-2'))
+    assert.ok(byId.has('item:closed:item-2'))
+    assert.equal(byId.has('item:created:item-3'), true)
+    assert.equal(byId.has('item:closed:item-3'), false)
+  } finally {
+    fx.close()
+  }
+})
+
+test('feed: resolução de handles é apenas por vínculo real; sem palpite por pasta/nome/horário', async () => {
+  const fx = createFixture()
+  try {
+    const events = await readActivityFeed({
+      paths: fx.paths,
+      knownBots: fx.knownBots
+    })
+    const question = events.find((event) => event.id === 'msg:msg_question01')
+    assert.equal(question?.actorLabel, 'Ag-Bot', 'nativeId do agent_session_records resolve via sessão -> bot')
+    assert.equal(question?.targetLabel, 'desconhecido (deadbeef)')
+
+    const pure = buildActivityFeed({
+      messages: [
+        {
+          id: 'msg_x',
+          from_handle: 'orca_session_id:orca-dev',
+          to_handle: 'structworker_pasta-bot-sem-vinculo',
+          type: 'handoff',
+          subject: 'Teste',
+          created_at: '2026-12-22 12:00:00'
+        }
+      ],
+      knownBots: [{ id: 'bot-dev', name: 'Orca-Dev', sessionIds: ['sess-dev'] }]
+    })
+    assert.equal(pure.length, 1)
+    assert.equal(pure[0]?.actorLabel, 'desconhecido (orca-dev)')
+    assert.equal(pure[0]?.targetLabel, 'desconhecido (pasta-bo)')
+  } finally {
+    fx.close()
+  }
+})
+
+test('feed: limite rígido de 25, ordem estável e resumo truncado em 110 chars', () => {
+  const messages = Array.from({ length: 30 }, (_, index) => ({
+    id: `msg_${String(index).padStart(3, '0')}`,
+    from_handle: 'sess-a',
+    to_handle: 'sess-b',
+    type: 'handoff',
+    subject: `Evento ${index}`,
+    created_at: new Date(T(12, 0, index)).toISOString()
+  }))
+  const events = buildActivityFeed({ messages })
+  assert.equal(events.length, 25)
+  assert.equal(events[0]?.id, 'msg:msg_029')
+  assert.equal(events[24]?.id, 'msg:msg_005')
+  for (let index = 1; index < events.length; index += 1) {
+    assert.ok((events[index - 1]?.timestampMs ?? 0) >= (events[index]?.timestampMs ?? 0))
+  }
+
+  const tie = buildActivityFeed({
+    messages: [
+      { id: 'msg_b', type: 'handoff', subject: 'B', created_at: '2026-12-22 12:00:00' },
+      { id: 'msg_a', type: 'handoff', subject: 'A', created_at: '2026-12-22 12:00:00' }
+    ]
+  })
+  assert.deepEqual(tie.map((event) => event.id), ['msg:msg_a', 'msg:msg_b'])
+
+  const noTimestamp = buildActivityFeed({
+    messages: [{ id: 'msg_none', type: 'handoff', subject: 'Sem hora', created_at: null }]
+  })
+  assert.deepEqual(noTimestamp, [])
+
+  const long = truncateFeedText(`"${'a'.repeat(120)}\n b"`)
+  assert.equal(long.length, 110)
+  assert.equal(long.includes('\n'), false)
+  assert.equal(long.endsWith('…'), true)
+})
+
+test('feed: DB ausente ou corrompido degrada para lista vazia (nunca lança)', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'tfc-feed-empty-'))
+  try {
+    const broken = path.join(dir, 'broken.db')
+    writeFileSync(broken, 'not a sqlite database', 'utf8')
+    const missing = await readActivityFeed({
+      paths: {
+        orchestrationDb: path.join(dir, 'missing-orch.db'),
+        botItemsDb: path.join(dir, 'missing-items.db'),
+        agentSessionDomainDb: path.join(dir, 'missing-domain.db'),
+        opencodeDb: path.join(dir, 'missing-oc.db')
+      }
+    })
+    assert.deepEqual(missing, [])
+    const corrupt = await readActivityFeed({
+      paths: {
+        orchestrationDb: broken,
+        botItemsDb: broken,
+        agentSessionDomainDb: broken,
+        opencodeDb: broken
+      }
+    })
+    assert.deepEqual(corrupt, [])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+function botRecord(id: string, name: string): BotFsRecord {
+  return {
+    folder: id,
+    id,
+    name,
+    agent: 'opencode',
+    avatarRaw: null,
+    avatarColor: null,
+    generatedOverMascot: null,
+    avatarRevision: null,
+    avatarPngPath: null,
+    avatarMtimeMs: null,
+    avatarSize: null,
+    avatar: { kind: 'fallback', src: null }
+  }
+}
+
+test('snapshot: 25 eventos + vários workers ativos com 5 tools cabem folgados em 256KB', () => {
+  const now = T(13, 0)
+  const bot = botRecord('bot-1', 'Bot 1')
+  const workers: RawWorker[] = Array.from({ length: 6 }, (_, index) => ({
+    dispatchId: `ctx_${index}`,
+    taskId: `task_${index}`,
+    state: 'working',
+    agent: 'opencode',
+    workspace: 'wt-1',
+    host: 'local',
+    startedAt: now - 60_000
+  }))
+  const worktrees: RawWorktree[] = [
+    {
+      worktreeId: 'wt-1',
+      bot: 'Bot 1',
+      hostId: 'local',
+      status: 'working',
+      agents: [
+        {
+          state: 'working',
+          agentType: 'opencode',
+          toolName: 'bash',
+          toolInput: 'npm test',
+          updatedAt: now - 5_000,
+          startedAt: now - 60_000
+        }
+      ]
+    }
+  ]
+  const feed: ActivityFeedEvent[] = Array.from({ length: 25 }, (_, index) => ({
+    id: `msg:feed_${index}`,
+    category: index % 2 === 0 ? 'handoffs' : 'workers',
+    kind: index % 2 === 0 ? 'handoff' : 'worker_start',
+    timestampMs: now - index * 1_000,
+    timeBrt: '09:59:55',
+    dateBrt: '22/12/2026',
+    actorLabel: 'Bot 1',
+    targetLabel: 'Bot 2',
+    summary: `Evento ${index} ${'x'.repeat(90)}`,
+    ...(index === 0 ? { itemUid: 'item-1', itemNumber: 1, itemOwnerBotId: 'bot-1' } : {})
+  }))
+  const toolLogs = Object.fromEntries(
+    workers.map((worker) => [
+      worker.dispatchId,
+      {
+        telemetryAvailable: true,
+        entries: Array.from({ length: 5 }, (_, index) => ({
+          timestampMs: now - index * 1_000,
+          timeBrt: '09:59:55',
+          tool: 'bash',
+          target: `npm run test -- ${index} ${'y'.repeat(40)}`,
+          status: index === 0 ? ('live' as const) : ('ok' as const)
+        }))
+      }
+    ])
+  )
+  const localUsage = {
+    ...emptyLocalUsageSnapshot(),
+    dispatches: Object.fromEntries(
+      workers.map((worker) => [
+        worker.dispatchId,
+        { dispatchId: worker.dispatchId, dispatchedAtMs: now - 60_000 }
+      ])
+    ),
+    activityFeed: feed,
+    workerToolLogs: toolLogs
+  }
+  const snapshot = buildSnapshot({
+    now,
+    showDoneHours: 24,
+    bots: [bot],
+    botMeta: [],
+    itemsByBotName: {
+      'Bot 1': [
+        {
+          number: 1,
+          title: 'Item vinculado',
+          status: 'in-progress',
+          updatedAt: now - 1_000,
+          links: [{ kind: 'dispatch', ref: 'ctx_0', state: 'working' }]
+        }
+      ]
+    },
+    workers,
+    worktrees,
+    workerShows: {},
+    localUsage
+  })
+  assert.equal(snapshot.activityFeed?.length, 25)
+  assert.ok(snapshot.activityFeed?.[0]?.itemKey, 'evento vinculado recebe itemKey do Drawer')
+  const active = snapshot.bots[0]?.activeWorkers ?? []
+  assert.equal(active.length, 6)
+  for (const worker of active) {
+    assert.equal(worker.toolLog?.telemetryAvailable, true)
+    assert.equal(worker.toolLog?.entries.length, 5)
+    assert.equal(worker.toolLog?.entries[0]?.status, 'live')
+  }
+  const bytes = utf8ByteLength(JSON.stringify(snapshot))
+  assert.ok(bytes < MAX_POST_BYTES / 4, `payload deveria ficar bem abaixo de 256KB (${bytes} bytes)`)
+  const prepared = prepareSnapshotCandidate(snapshot, MAX_POST_BYTES)
+  assert.equal(prepared.withinBudget, true)
+  assert.equal(prepared.compacted, false)
+  assert.ok(prepared.bytes < MAX_POST_BYTES)
+})
+
+test('snapshot: compactação de orçamento poda feed e mini-log de forma segura', () => {
+  const now = T(13, 0)
+  const bot = botRecord('bot-1', 'Bot 1')
+  const worker: RawWorker = {
+    dispatchId: 'ctx_0',
+    taskId: 'task_0',
+    state: 'working',
+    agent: 'opencode',
+    workspace: 'wt-1',
+    host: 'local',
+    startedAt: now - 60_000
+  }
+  const worktrees: RawWorktree[] = [
+    { worktreeId: 'wt-1', bot: 'Bot 1', hostId: 'local', status: 'working', agents: [] }
+  ]
+  const feed: ActivityFeedEvent[] = Array.from({ length: 25 }, (_, index) => ({
+    id: `msg:big_${index}`,
+    category: 'handoffs',
+    kind: 'handoff',
+    timestampMs: now - index * 1_000,
+    timeBrt: '09:59:55',
+    dateBrt: '22/12/2026',
+    actorLabel: 'Bot 1',
+    targetLabel: 'Bot 2',
+    summary: `Evento ${index} ${'z'.repeat(100)}`
+  }))
+  const localUsage = {
+    ...emptyLocalUsageSnapshot(),
+    dispatches: { ctx_0: { dispatchId: 'ctx_0', dispatchedAtMs: now - 60_000 } },
+    activityFeed: feed,
+    workerToolLogs: {
+      ctx_0: {
+        telemetryAvailable: true,
+        entries: Array.from({ length: 5 }, (_, index) => ({
+          timestampMs: now - index * 1_000,
+          timeBrt: '09:59:55',
+          tool: 'bash',
+          target: `tool ${index} ${'w'.repeat(50)}`,
+          status: 'ok' as const
+        }))
+      }
+    }
+  }
+  const snapshot = buildSnapshot({
+    now,
+    showDoneHours: 24,
+    bots: [bot],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [worker],
+    worktrees,
+    workerShows: {},
+    localUsage
+  })
+  const rawBytes = utf8ByteLength(JSON.stringify(snapshot))
+  const budget = Math.max(5_000, Math.floor(rawBytes * 0.6))
+  const prepared = prepareSnapshotCandidate(snapshot, budget)
+  assert.equal(prepared.compacted, true)
+  assert.equal(prepared.withinBudget, true)
+  assert.ok(prepared.bytes <= budget)
+  const compacted = prepared.snapshot as TelemetrySnapshot
+  assert.ok((compacted.activityFeed?.length ?? 25) < 25)
+  assert.ok((compacted.bots[0]?.activeWorkers[0]?.toolLog?.entries.length ?? 5) < 5)
+  assert.ok(utf8ByteLength(JSON.stringify(compacted)) <= budget)
+
+  const hugeWarnings: TelemetrySnapshot = { ...snapshot, warnings: [`Aviso ${'x'.repeat(300_000)}`] }
+  const preparedHuge = prepareSnapshotCandidate(hugeWarnings, MAX_POST_BYTES)
+  assert.equal(preparedHuge.compacted, true)
+  assert.equal(preparedHuge.withinBudget, true)
+  assert.ok(preparedHuge.bytes <= MAX_POST_BYTES)
+})

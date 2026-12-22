@@ -43,7 +43,11 @@ import {
   type OrcaCliBridge
 } from './data/orca-cli-bridge'
 import { filterDoneHistoryItems, normalizeDoneHistoryItems } from './data/done-history'
-import { emptyLocalUsageSnapshot, readLocalUsage } from './data/local-usage'
+import {
+  emptyLocalUsageSnapshot,
+  readLocalUsage,
+  type LocalUsageReadOptions
+} from './data/local-usage'
 import { applyLocalUsageToDoneHistory } from './data/usage-enrich'
 import { getPanelStrings, resolvePanelLocale } from './data/i18n'
 import { WorkerAlertTracker, type WorkerAlertEvent } from './data/worker-alerts'
@@ -536,10 +540,7 @@ export interface GatherDependencies {
   loadLocalOverlay?: typeof loadLocalOverlay
   readOpencodeGlobalModel?: () => Promise<string | null>
   /** Leitura local (somente leitura) de tempo/tokens; injetável em testes. */
-  readLocalUsage?: (options?: {
-    now?: number
-    chatIds?: readonly string[]
-  }) => Promise<LocalUsageSnapshot>
+  readLocalUsage?: (options?: LocalUsageReadOptions) => Promise<LocalUsageSnapshot>
   resolveModelContextLimits?: (
     sources: readonly string[]
   ) => Promise<Record<string, number>> | Record<string, number>
@@ -645,10 +646,7 @@ async function gatherWithDependencies(
   readGlobalModel: () => Promise<string | null>,
   alertTracker: WorkerAlertTracker,
   readNow: () => number,
-  readUsage: (options: {
-    now: number
-    chatIds?: readonly string[]
-  }) => Promise<LocalUsageSnapshot>,
+  readUsage: (options: LocalUsageReadOptions) => Promise<LocalUsageSnapshot>,
   readContextLimits: (
     sources: readonly string[]
   ) => Promise<Record<string, number>> | Record<string, number>
@@ -843,9 +841,31 @@ async function gatherWithDependencies(
       if (chat && chat.closed !== true) addCandidateChatId(chat.id)
     }
   }
+  const activeWorkers = workers.filter(isActiveWorker)
+  const knownBots = records.map((record) => {
+    const chats = botChats[record.id] ?? []
+    const sessionIds: string[] = []
+    for (const chat of chats) {
+      for (const value of [chat.id, chat.orcaSessionId]) {
+        const id = (value ?? '').trim()
+        if (id && !sessionIds.includes(id)) sessionIds.push(id)
+      }
+    }
+    return {
+      id: record.id,
+      name: record.name,
+      ...(sessionIds.length > 0 ? { sessionIds } : {})
+    }
+  })
   const localUsagePromise = readUsage({
     now,
-    chatIds: candidateChatIds
+    chatIds: candidateChatIds,
+    knownBots,
+    ...(cached?.sessionBots ? { sessionBots: cached.sessionBots } : {}),
+    activeWorkers: activeWorkers.map((worker) => ({
+      dispatchId: worker.dispatchId,
+      ...(worker.agent ? { agent: worker.agent } : {})
+    }))
   }).catch(() => emptyLocalUsageSnapshot())
 
   const itemLists = await mapWithConcurrency(records, CLI_CONCURRENCY, (record) =>
@@ -858,7 +878,6 @@ async function gatherWithDependencies(
     itemsByBotName[record.id] = itemLists[index] ?? []
   })
 
-  const activeWorkers = workers.filter(isActiveWorker)
   const showTargets = activeWorkers.slice(0, MAX_WORKER_SHOWS)
   const shows = await Promise.all(
     showTargets.map((worker) => bridge.workerShow(worker.dispatchId, force).catch(() => null))
@@ -909,6 +928,7 @@ async function gatherWithDependencies(
     opencodeGlobalModel,
     localOverlay: overlay,
     localUsage,
+    activityFeed: localUsage.activityFeed ?? [],
     ...(Object.keys(modelContextLimits).length > 0 ? { modelContextLimits } : {}),
     ...(effectiveOwnerName ? { ownerName: effectiveOwnerName } : {}),
     ...(effectiveRemoteLabel ? { remoteLabel: effectiveRemoteLabel } : {})

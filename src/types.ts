@@ -199,6 +199,68 @@ export interface SessionModelInfo {
   lastTurnAtMs?: number
 }
 
+/** Categoria do Feed Temporal (a UI ainda aplica o filtro `all`). */
+export type ActivityFeedCategory = 'handoffs' | 'workers' | 'items'
+
+export type ActivityFeedEventKind =
+  | 'handoff'
+  | 'question'
+  | 'worker_done'
+  | 'escalation'
+  | 'decision_gate'
+  | 'merge_ready'
+  | 'worker_start'
+  | 'worker_finish'
+  | 'item_created'
+  | 'item_status'
+  | 'item_closed'
+
+/** Evento factual do Feed Temporal, sempre com timestamp real convertido para BRT. */
+export interface ActivityFeedEvent {
+  id: string
+  category: ActivityFeedCategory
+  kind: ActivityFeedEventKind
+  /** Epoch ms UTC; nunca preenchido com "agora". */
+  timestampMs: number
+  /** `HH:MM:SS` em America/Sao_Paulo (GMT-3). */
+  timeBrt: string
+  /** `DD/MM/YYYY` em America/Sao_Paulo (GMT-3). */
+  dateBrt: string
+  /** Bot/handle resolvido por vínculo real no DB/snapshot; senão `desconhecido (<id curto>)`. */
+  actorLabel: string
+  targetLabel: string
+  /** Resumo factual em 1 linha (<=110 chars). */
+  summary: string
+  /** Vínculo factual com item (somente quando existe no DB). */
+  itemUid?: string
+  itemNumber?: number
+  itemOwnerBotId?: string
+  /** Chave composta do Drawer (`itemCompositeKey`) quando o item está no snapshot. */
+  itemKey?: string
+  dispatchId?: string
+}
+
+export type WorkerToolLogStatus = 'live' | 'ok' | 'error'
+
+/** Entrada factual do mini-log de tools de um worker ativo. */
+export interface WorkerToolLogEntry {
+  timestampMs: number
+  /** `HH:MM:SS` em America/Sao_Paulo (GMT-3). */
+  timeBrt: string
+  tool: string
+  /** Argumento/alvo principal em 1 linha (<=70 chars). */
+  target: string
+  /** `live` só para a ação ao vivo do `worktree ps`; `ok`/`error` pelo registro real da tool. */
+  status: WorkerToolLogStatus
+}
+
+/** `telemetryAvailable: false` = sem telemetria local (nunca significa "0 ações"). */
+export interface WorkerToolLogState {
+  telemetryAvailable: boolean
+  /** Até 5 entradas, ordenadas da mais recente para a mais antiga. */
+  entries: WorkerToolLogEntry[]
+}
+
 /** Dados locais de tempo/tokens agregados pelo worker (JSON puro; nunca vai inteiro ao painel). */
 export interface LocalUsageSnapshot {
   /** chatId (lowercase) -> modelo/provedor selecionado na sessão do Orca. */
@@ -215,6 +277,10 @@ export interface LocalUsageSnapshot {
   itemsByUid: Record<string, LocalItemUsageRecord>
   /** `${ownerBotId.toLowerCase()}#${number}` -> uso do item. */
   itemsByKey: Record<string, LocalItemUsageRecord>
+  /** Últimos até 25 eventos do Feed Temporal (mais recente primeiro). */
+  activityFeed?: ActivityFeedEvent[]
+  /** Mini-log das últimas 5 tools por dispatchId de worker ativo. */
+  workerToolLogs?: Record<string, WorkerToolLogState>
 }
 
 export type TimelineNodeKind = 'owner' | 'worker' | 'failure-branch' | 'pr' | 'stage'
@@ -390,6 +456,8 @@ export interface WorkerExecution {
   modelContextLimit?: number
   /** Rodadas com perda real de prompt cache nesta execução (0 quando há série). */
   cacheMisses?: number
+  /** Mini-log das últimas 5 tools (somente workers ativos; `telemetryAvailable` explícito). */
+  toolLog?: WorkerToolLogState
 }
 
 export interface BotNode {
@@ -727,6 +795,8 @@ export interface TelemetrySnapshot {
   diagnostics?: string
   /** Metadado estruturado das fontes degradadas/expiradas no ciclo atual. */
   degradation?: SnapshotDegradation
+  /** Últimos até 25 eventos do Feed Temporal BRT (mais recente primeiro). */
+  activityFeed?: ActivityFeedEvent[]
   systemMetrics?: SystemMetricsSnapshot
   /** Limiares configurados para alertas do cockpit (memória e saída parada). */
   thresholds?: CockpitThresholds
@@ -1042,6 +1112,10 @@ export interface BuildInput {
   remoteLabel?: string
   /** Dados locais de tempo/tokens (somente leitura dos DBs do runtime local). */
   localUsage?: LocalUsageSnapshot
+  /** Feed Temporal já projetado (read-only) para anexar ao snapshot; default usa `localUsage.activityFeed`. */
+  activityFeed?: ActivityFeedEvent[]
+  /** Mini-log por dispatchId de worker ativo; default usa `localUsage.workerToolLogs`. */
+  workerToolLogs?: Record<string, WorkerToolLogState>
   /** Teto real de contexto (tokens) por fonte `motor/modelo` (ex.: `opencode/opencode-go/deepseek-v4.1-flash`). */
   modelContextLimits?: Record<string, number>
 }

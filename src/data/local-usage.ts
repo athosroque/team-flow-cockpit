@@ -2,9 +2,8 @@
 // Nunca usa `orca-opencode-usage.json` nem percentuais de cota; cada recorte de tokens
 // é feito por janela (`message.time_created`) para não atribuir a sessão inteira a um worker.
 import { existsSync } from 'node:fs'
-import * as os from 'node:os'
-import * as path from 'node:path'
 import type {
+  ActivityFeedEvent,
   DelegatedSessionUsage,
   DispatchTimingStatus,
   ItemPrincipalUsage,
@@ -14,7 +13,8 @@ import type {
   SessionModelInfo,
   TokenRound,
   TokenRoundSeries,
-  TokenUsageSummary
+  TokenUsageSummary,
+  WorkerToolLogState
 } from '../types'
 import {
   createItemDelegationResolver,
@@ -30,8 +30,26 @@ import {
   resolveAntigravitySessionsDir,
   type AntigravityTranscriptRound
 } from './antigravity-telemetry'
+import {
+  readActivityFeed,
+  type ActivityFeedKnownBot,
+  type ActivityFeedSessionBotRef
+} from './activity-feed'
+import {
+  readWorkerToolLogs,
+  type WorkerToolLogInput
+} from './worker-tool-log'
+import {
+  MIN_VALID_TIMESTAMP_MS as MIN_VALID_MS,
+  parseUtcTimestampMs,
+  resolveLocalUsagePaths,
+  type LocalRuntimeReadOptions,
+  type LocalUsageDbPaths
+} from './local-runtime'
 
-const MIN_VALID_MS = Date.UTC(2020, 0, 1)
+export { parseUtcTimestampMs, resolveLocalUsagePaths } from './local-runtime'
+export type { LocalUsageDbPaths } from './local-runtime'
+
 /** Teto de rodadas enviadas por escopo no snapshot (o resumo cobre todas as rodadas). */
 export const MAX_ROUNDS_PAYLOAD = 32
 
@@ -52,25 +70,20 @@ interface SqliteModule {
   ) => SqliteDatabase
 }
 
-export interface LocalUsageDbPaths {
-  orchestrationDb: string
-  botItemsDb: string
-  opencodeDb: string
-  agentSessionDomainDb: string
-}
-
-export interface LocalUsageReadOptions {
+export interface LocalUsageReadOptions extends LocalRuntimeReadOptions {
   now?: number
-  homedir?: string
-  platform?: NodeJS.Platform
-  env?: NodeJS.ProcessEnv
-  paths?: Partial<LocalUsageDbPaths>
-  orcaDataDir?: string
-  opencodeDbPath?: string
   /** Override do diretório raiz de `agy-sessions` (Antigravity); default resolvido por SO. */
   antigravitySessionsDir?: string
   /** Restringe as séries de rodadas de chat a estes chatIds (vazio = nenhuma; ausente = todas). */
   chatIds?: readonly string[]
+  /** Bots conhecidos (snapshot) para resolver handles do Feed Temporal por vínculo real. */
+  knownBots?: readonly ActivityFeedKnownBot[]
+  /** Mapa `sessionId -> bot` (snapshot) para resolver handles do Feed Temporal. */
+  sessionBots?: Record<string, ActivityFeedSessionBotRef>
+  /** Workers ativos cujo mini-log de tools será coletado; vazio/ausente = nenhum. */
+  activeWorkers?: readonly WorkerToolLogInput[]
+  /** Desliga a projeção do Feed Temporal (default: ligada). */
+  includeActivityFeed?: boolean
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -90,118 +103,6 @@ function finiteNumber(value: unknown): number | undefined {
     return Number.isFinite(asNumber) ? asNumber : undefined
   }
   return undefined
-}
-
-/** Converte timestamps UTC heterogêneos (`YYYY-MM-DD HH:MM:SS` sem TZ e ISO `Z`) em ms UTC. */
-export function parseUtcTimestampMs(value: unknown): number | undefined {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return value >= MIN_VALID_MS ? value : undefined
-  }
-  if (typeof value !== 'string') return undefined
-  const raw = value.trim()
-  if (!raw) return undefined
-  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(raw)) {
-    const ms = Date.parse(`${raw.replace(' ', 'T')}Z`)
-    return Number.isFinite(ms) && ms >= MIN_VALID_MS ? ms : undefined
-  }
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(raw)) {
-    const ms = Date.parse(`${raw}Z`)
-    return Number.isFinite(ms) && ms >= MIN_VALID_MS ? ms : undefined
-  }
-  const ms = Date.parse(raw)
-  return Number.isFinite(ms) && ms >= MIN_VALID_MS ? ms : undefined
-}
-
-function uniqueExistingDir(candidates: readonly string[]): string {
-  for (const candidate of candidates) {
-    if (!candidate) continue
-    try {
-      if (existsSync(path.join(candidate, 'orchestration.db'))) return candidate
-    } catch {
-      // diretório inacessível: segue para o próximo candidato
-    }
-  }
-  return candidates.find(Boolean) ?? ''
-}
-
-function uniqueExistingFile(candidates: readonly string[]): string {
-  for (const candidate of candidates) {
-    if (!candidate) continue
-    try {
-      if (existsSync(candidate)) return candidate
-    } catch {
-      // arquivo inacessível: segue para o próximo candidato
-    }
-  }
-  return candidates.find(Boolean) ?? ''
-}
-
-function orcaDataDirCandidates(
-  homedir: string,
-  platform: NodeJS.Platform,
-  env: NodeJS.ProcessEnv
-): string[] {
-  const candidates: string[] = []
-  if (platform === 'win32') {
-    const appData = env.APPDATA?.trim() || path.join(homedir, 'AppData', 'Roaming')
-    candidates.push(path.join(appData, 'orca'), path.join(appData, 'Orca'))
-  } else if (platform === 'darwin') {
-    candidates.push(
-      path.join(homedir, 'Library', 'Application Support', 'orca'),
-      path.join(homedir, 'Library', 'Application Support', 'Orca')
-    )
-  }
-  const xdgConfig = env.XDG_CONFIG_HOME?.trim() || path.join(homedir, '.config')
-  const xdgData = env.XDG_DATA_HOME?.trim() || path.join(homedir, '.local', 'share')
-  candidates.push(
-    path.join(xdgConfig, 'orca'),
-    path.join(xdgConfig, 'Orca'),
-    path.join(xdgData, 'orca'),
-    path.join(homedir, '.orca')
-  )
-  return [...new Set(candidates)]
-}
-
-function opencodeDbCandidates(
-  homedir: string,
-  platform: NodeJS.Platform,
-  env: NodeJS.ProcessEnv
-): string[] {
-  const candidates: string[] = []
-  const xdgData = env.XDG_DATA_HOME?.trim() || path.join(homedir, '.local', 'share')
-  const appData = env.APPDATA?.trim() || path.join(homedir, 'AppData', 'Roaming')
-  candidates.push(
-    path.join(xdgData, 'opencode', 'opencode.db'),
-    path.join(homedir, '.local', 'share', 'opencode', 'opencode.db'),
-    path.join(appData, 'opencode', 'opencode.db')
-  )
-  if (platform === 'darwin') {
-    candidates.push(
-      path.join(homedir, 'Library', 'Application Support', 'opencode', 'opencode.db')
-    )
-  }
-  candidates.push(path.join(homedir, '.opencode', 'opencode.db'))
-  return [...new Set(candidates)]
-}
-
-/** Resolve caminhos padrão cross-OS (sem caminho pessoal fixo); permite overrides para testes. */
-export function resolveLocalUsagePaths(options: LocalUsageReadOptions = {}): LocalUsageDbPaths {
-  const homedir = options.homedir?.trim() || os.homedir()
-  const platform = options.platform ?? process.platform
-  const env = options.env ?? process.env
-  const orcaDir =
-    options.orcaDataDir?.trim() ||
-    uniqueExistingDir(orcaDataDirCandidates(homedir, platform, env))
-  const opencodeDb =
-    options.opencodeDbPath?.trim() ||
-    uniqueExistingFile(opencodeDbCandidates(homedir, platform, env))
-  return {
-    orchestrationDb: path.join(orcaDir, 'orchestration.db'),
-    botItemsDb: path.join(orcaDir, 'bot-items.sqlite'),
-    agentSessionDomainDb: path.join(orcaDir, 'agent-session-domain.db'),
-    opencodeDb,
-    ...options.paths
-  }
 }
 
 export function emptyLocalUsageSnapshot(): LocalUsageSnapshot {
@@ -1783,12 +1684,33 @@ export async function readLocalUsage(
       snapshot.itemsByKey[`${item.ownerBotId.toLowerCase()}#${item.number}`] = record
     }
   } catch {
-    return snapshot
+    // schema divergente/erro parcial: mantém o que já foi agregado e segue para o feed/tools
   } finally {
     closeQuietly(botItemsDb)
     closeQuietly(orchestrationDb)
     closeQuietly(domainDb)
     closeQuietly(opencodeDb)
+  }
+  try {
+    if (options.includeActivityFeed !== false) {
+      const feed: ActivityFeedEvent[] = await readActivityFeed({
+        ...options,
+        paths
+      })
+      if (feed.length > 0) snapshot.activityFeed = feed
+    }
+    const activeWorkers = options.activeWorkers ?? []
+    if (activeWorkers.length > 0) {
+      const toolLogs: Record<string, WorkerToolLogState> = await readWorkerToolLogs({
+        ...options,
+        paths,
+        now,
+        workers: activeWorkers
+      })
+      snapshot.workerToolLogs = toolLogs
+    }
+  } catch {
+    // leitura complementar (feed/mini-log) nunca derruba o snapshot local
   }
   return snapshot
 }

@@ -38,14 +38,18 @@ import {
 } from './esteira-classificacao'
 import { mergeDispatchLinksWithUsage } from './item-delegations'
 import {
+  activityFeedFor,
   buildItemUsage,
   chatRoundsFor,
   chatTelemetryAvailableFor,
   chatTokensFor,
   findItemUsageRecord,
-  publicDispatchUsage
+  publicDispatchUsage,
+  workerToolLogFor
 } from './usage-enrich'
+import { mergeLiveActionIntoToolLog } from './worker-tool-log'
 import type {
+  ActivityFeedEvent,
   AgentEngine,
   BotLiveState,
   BotMeta,
@@ -2027,6 +2031,24 @@ function buildWorkerExecutions(
         execution.cacheMisses = workerUsage.rounds.missCount ?? 0
       }
     }
+    if (input.localUsage || input.workerToolLogs) {
+      const storedToolLog =
+        workerToolLogFor(input.localUsage, raw.dispatchId) ??
+        input.workerToolLogs?.[raw.dispatchId]
+      const liveAction =
+        execution.toolName || execution.toolInput
+          ? {
+              toolName: execution.toolName,
+              toolInput: execution.toolInput,
+              timestampMs: execution.lastOutputAtMs ?? execution.stateStartedAtMs
+            }
+          : undefined
+      const dispatchedAtMs = input.localUsage?.dispatches[raw.dispatchId]?.dispatchedAtMs
+      execution.toolLog = mergeLiveActionIntoToolLog(storedToolLog, liveAction, {
+        ...(dispatchedAtMs !== undefined ? { startMs: dispatchedAtMs } : {}),
+        nowMs: input.now
+      })
+    }
     const list = byParent.get(parent.id) ?? []
     list.push(execution)
     byParent.set(parent.id, list)
@@ -2767,13 +2789,16 @@ interface SnapshotCompactionLevel {
   itemsMax?: number
   /** Máximo de rodadas (barras) mantidas por série no payload compactado. */
   roundsMax?: number
+  /** Máximo de eventos do Feed Temporal e entradas de mini-log por worker no payload. */
+  activityFeedMax?: number
+  toolLogEntriesMax?: number
 }
 
 const SNAPSHOT_COMPACTION_LEVELS: readonly SnapshotCompactionLevel[] = [
-  { full: 1_500, text: 1_000, sessionBotsMax: 128, timelineNodesMax: 24, edgesMax: 600, roundsMax: 24 },
-  { full: 500, text: 400, sessionBotsMax: 64, timelineNodesMax: 12, edgesMax: 500, roundsMax: 16 },
-  { full: 150, text: 200, sessionBotsMax: 48, timelineNodesMax: 8, edgesMax: 350, itemsMax: 1_400, roundsMax: 8 },
-  { full: 0, text: 80, sessionBotsMax: 32, timelineNodesMax: 4, edgesMax: 250, itemsMax: 1_000, roundsMax: 4 }
+  { full: 1_500, text: 1_000, sessionBotsMax: 128, timelineNodesMax: 24, edgesMax: 600, roundsMax: 24, activityFeedMax: 25, toolLogEntriesMax: 5 },
+  { full: 500, text: 400, sessionBotsMax: 64, timelineNodesMax: 12, edgesMax: 500, roundsMax: 16, activityFeedMax: 16, toolLogEntriesMax: 4 },
+  { full: 150, text: 200, sessionBotsMax: 48, timelineNodesMax: 8, edgesMax: 350, itemsMax: 1_400, roundsMax: 8, activityFeedMax: 8, toolLogEntriesMax: 2 },
+  { full: 0, text: 80, sessionBotsMax: 32, timelineNodesMax: 4, edgesMax: 250, itemsMax: 1_000, roundsMax: 4, activityFeedMax: 4, toolLogEntriesMax: 1 }
 ]
 
 const ITEM_COMPACTION_PRIORITY: Record<string, number> = {
@@ -2966,6 +2991,27 @@ function applySnapshotCompactionLevel(
       level.edgesMax,
       (edge) => (edge.active ? 0 : 1e9)
     )
+  }
+  if (next.activityFeed && level.activityFeedMax) {
+    if (next.activityFeed.length > level.activityFeedMax) {
+      next.activityFeed = next.activityFeed.slice(0, level.activityFeedMax)
+    }
+    for (const event of next.activityFeed) {
+      const eventRecord = event as unknown as Record<string, unknown>
+      compactRecordText(eventRecord, 'summary', Math.min(110, level.text), true)
+      compactRecordText(eventRecord, 'actorLabel', level.text)
+      compactRecordText(eventRecord, 'targetLabel', level.text)
+    }
+  }
+  if (level.toolLogEntriesMax) {
+    for (const bot of next.bots ?? []) {
+      for (const worker of bot.activeWorkers ?? []) {
+        const entries = worker.toolLog?.entries
+        if (Array.isArray(entries) && entries.length > level.toolLogEntriesMax) {
+          worker.toolLog!.entries = entries.slice(0, level.toolLogEntriesMax)
+        }
+      }
+    }
   }
   return next
 }
@@ -3429,16 +3475,42 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
     const byEngine = engineRank(a) - engineRank(b)
     return byEngine !== 0 ? byEngine : a.name.localeCompare(b.name, 'pt-BR')
   })
+  const sortedItems = sortItems(items)
+  const feedSource = input.activityFeed ?? input.localUsage?.activityFeed
+  let activityFeed: ActivityFeedEvent[] | undefined
+  if (feedSource !== undefined) {
+    const publicFeed = input.activityFeed
+      ? input.activityFeed.slice(0, 25).map((event) => ({ ...event }))
+      : activityFeedFor(input.localUsage)
+    activityFeed = publicFeed.map((event) => {
+      if (event.itemNumber === undefined) return event
+      const linkedItem = sortedItems.find(
+        (candidate) =>
+          candidate.number === event.itemNumber &&
+          (!event.itemOwnerBotId ||
+            candidate.ownerBotId.trim().toLowerCase() ===
+              event.itemOwnerBotId.trim().toLowerCase())
+      )
+      if (!linkedItem) return event
+      return {
+        ...event,
+        itemNumber: linkedItem.number,
+        itemOwnerBotId: linkedItem.ownerBotId,
+        itemKey: itemCompositeKey(linkedItem, orderedBots)
+      }
+    })
+  }
 
   return {
     generatedAtMs: input.now,
     revision: 0,
     bots: orderedBots,
     sessionBots: buildSessionBotMap(orderedBots, input),
-    items: sortItems(items),
+    items: sortedItems,
     edges: buildEdges(orderedBots, items, allWorkers),
     summary: summarize(items, allWorkers),
     warnings: [],
+    ...(activityFeed !== undefined ? { activityFeed } : {}),
     ...(effectiveOwnerName ? { ownerName: effectiveOwnerName } : {}),
     ...(effectiveRemoteLabel ? { remoteLabel: effectiveRemoteLabel } : {}),
     ...(stageLabels ? { stageLabels } : {})

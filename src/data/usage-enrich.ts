@@ -1,6 +1,7 @@
 // Enriquecimento puro de tempo/tokens locais nos modelos do snapshot/Drawer.
 // Sem `node:*`: pode ser usado pelo graph-builder, done-history e testes sem I/O.
 import type {
+  ActivityFeedEvent,
   DelegatedSessionUsage,
   DispatchUsage,
   DoneHistoryItem,
@@ -10,7 +11,8 @@ import type {
   LocalItemUsageRecord,
   LocalUsageSnapshot,
   TokenRoundSeries,
-  TokenUsageSummary
+  TokenUsageSummary,
+  WorkerToolLogState
 } from '../types'
 import { agentIconFor } from './agent-icons'
 import {
@@ -294,6 +296,35 @@ export function chatTelemetryAvailableFor(
   if (!key) return undefined
   const value = localUsage.chatTelemetryAvailable?.[key]
   return typeof value === 'boolean' ? value : undefined
+}
+
+const MAX_PUBLIC_ACTIVITY_FEED = 25
+const MAX_PUBLIC_TOOL_LOG_ENTRIES = 5
+
+/** Copia pública do Feed Temporal (até 25 eventos, sem mutar a fonte local). */
+export function activityFeedFor(
+  localUsage: LocalUsageSnapshot | undefined,
+  maxEvents = MAX_PUBLIC_ACTIVITY_FEED
+): ActivityFeedEvent[] {
+  const feed = localUsage?.activityFeed
+  if (!Array.isArray(feed) || feed.length === 0) return []
+  const limit = Number.isFinite(maxEvents) && maxEvents > 0 ? Math.floor(maxEvents) : MAX_PUBLIC_ACTIVITY_FEED
+  return feed.slice(0, limit).map((event) => ({ ...event }))
+}
+
+/** Copia pública do mini-log de um dispatch ativo (até 5 entradas), se coletado. */
+export function workerToolLogFor(
+  localUsage: LocalUsageSnapshot | undefined,
+  dispatchId: string | undefined | null
+): WorkerToolLogState | undefined {
+  const key = (dispatchId ?? '').trim()
+  if (!localUsage || !key) return undefined
+  const state = localUsage.workerToolLogs?.[key]
+  if (!state) return undefined
+  return {
+    telemetryAvailable: state.telemetryAvailable === true,
+    entries: (state.entries ?? []).slice(0, MAX_PUBLIC_TOOL_LOG_ENTRIES).map((entry) => ({ ...entry }))
+  }
 }
 
 function delegatedAgentEngine(source: string | undefined): 'opencode' | 'antigravity' | 'other' {
