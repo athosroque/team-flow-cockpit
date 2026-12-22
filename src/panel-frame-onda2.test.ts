@@ -2,6 +2,7 @@ import { assert, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { PIPELINE_VIEW_STORAGE_KEY } from './data/kanban-esteira'
+import { formatBrtClockParts } from './data/brt-time'
 import {
   ACTIVITY_FILTER_STORAGE_KEY,
   activityActorsText,
@@ -231,6 +232,8 @@ function feedEvents(now: number): ActivityFeedEvent[] {
       actorLabel: 'Bot Orca',
       targetLabel: 'Validador-Entregas',
       summary: 'Handoff recebido para revisão do PR',
+      detailText:
+        'Handoff recebido para revisão do PR com contexto completo.\nLinha 2: revisar diff de src/panel-frame.ts e confirmar BRT.',
       itemUid: 'uid-70',
       itemNumber: 70,
       itemOwnerBotId: 'bot-active',
@@ -245,7 +248,8 @@ function feedEvents(now: number): ActivityFeedEvent[] {
       dateBrt: '22/12/2026',
       actorLabel: 'desconhecido (abc123)',
       targetLabel: '',
-      summary: 'Pergunta sem vínculo de item'
+      summary: 'Pergunta sem vínculo de item',
+      detailText: 'Pergunta sem vínculo de item · texto completo para leitura inline.'
     },
     {
       id: 'ev:worker',
@@ -257,6 +261,8 @@ function feedEvents(now: number): ActivityFeedEvent[] {
       actorLabel: 'Bot Orca',
       targetLabel: 'Worker #1',
       summary: 'Worker iniciado · ctx_tools_live',
+      detailText: 'Worker iniciado · ctx_tools_live · tarefa completa do feed.',
+      workerLabel: 'Worker #1',
       itemNumber: 70,
       itemOwnerBotId: 'bot-active',
       dispatchId: 'ctx_tools_live'
@@ -271,6 +277,7 @@ function feedEvents(now: number): ActivityFeedEvent[] {
       actorLabel: 'Worker #1',
       targetLabel: 'Bot Orca',
       summary: 'Worker concluído · ctx_closed',
+      detailText: 'Worker concluído · ctx_closed · sem item vinculado no snapshot.',
       itemKey: 'local:bot-active:999'
     },
     {
@@ -283,6 +290,7 @@ function feedEvents(now: number): ActivityFeedEvent[] {
       actorLabel: 'desconhecido (xyz789)',
       targetLabel: 'desconhecido (xyz789)',
       summary: 'Item #70: in-progress → reviewing',
+      detailText: 'Item #70: in-progress → reviewing (detalhe completo).',
       itemKey: 'local:bot-active:70'
     },
     {
@@ -294,7 +302,8 @@ function feedEvents(now: number): ActivityFeedEvent[] {
       dateBrt: '22/12/2026',
       actorLabel: 'Bot Ativo',
       targetLabel: 'Bot Ativo',
-      summary: 'Item #71 criado sem vínculo no snapshot'
+      summary: 'Item #71 criado sem vínculo no snapshot',
+      detailText: 'Item #71 criado sem vínculo no snapshot (detalhe expandido).'
     }
   ]
 }
@@ -305,6 +314,10 @@ function onda2Snapshot(revision = 1): TelemetrySnapshot {
     dispatchId: 'ctx_tools_live',
     kind: 'worker',
     state: 'working',
+    workspaceId: 'ws-live',
+    worktreeBranch: 'athos/cockpit-pos-onda2-ux',
+    worktreeIdentityKey: 'id-live',
+    hostId: 'local',
     toolName: 'bash',
     toolInput: 'npm test',
     itemNumber: 70,
@@ -452,10 +465,18 @@ function activityRowSlice(html: string, id: string): string {
   const marker = `data-dom-key="act:${id}"`
   const markerStart = html.indexOf(marker)
   if (markerStart < 0) return ''
-  const start = html.lastIndexOf('<', markerStart)
-  const endTag = html.startsWith('<button', start) ? '</button>' : '</div>'
-  const end = html.indexOf(endTag, markerStart)
-  return html.slice(start, end < 0 ? undefined : end + endTag.length)
+  const start = html.lastIndexOf('<div class="act-row', markerStart)
+  if (start < 0) return ''
+  const afterMarker = markerStart + marker.length
+  const candidates = [
+    html.indexOf('<div class="act-row"', afterMarker),
+    html.indexOf('<div class="act-row act-row-expanded"', afterMarker),
+    html.indexOf('<div class="act-date-sep"', afterMarker),
+    html.indexOf('</div>\n    </div>', afterMarker),
+    html.indexOf('data-dom-key="activity-empty"', afterMarker)
+  ].filter((idx) => idx >= 0)
+  const end = candidates.length > 0 ? Math.min(...candidates) : html.length
+  return html.slice(start, end)
 }
 
 function threadSlice(html: string, key: string): string {
@@ -569,6 +590,8 @@ test('Onda 2 UI: 3a aba Atividade (feed BRT + filtros persistidos + Drawer) e mi
     assert.ok(html.includes('data-pipe-view="activity" aria-pressed="true">Atividade</button>'))
     assert.ok(html.includes('data-dom-key="activity-feed"'))
     assert.ok(html.includes('data-activity-filter-active="all"'))
+    assert.equal(html.includes('data-items-tab="active"'), false)
+    assert.equal(html.includes('items-tab-group'), false)
     for (const [id, label] of [
       ['all', 'Todos'],
       ['handoffs', 'Handoffs'],
@@ -583,9 +606,16 @@ test('Onda 2 UI: 3a aba Atividade (feed BRT + filtros persistidos + Drawer) e mi
     assert.ok(html.includes('Atividade recente (BRT)'))
 
     // 2) Renderização factual: BRT nunca UTC, badge por tipo, atores preservados e vínculo real.
+    assert.equal((html.match(/class="act-date-sep" role="separator"/g) ?? []).length, 1)
     const handoffRow = activityRowSlice(html, 'ev:handoff')
-    assert.ok(handoffRow.includes('class="act-row act-row-link"'))
-    assert.ok(handoffRow.includes('data-open-item="local:bot-active:70"'))
+    assert.ok(handoffRow.includes('class="act-row"'))
+    assert.ok(handoffRow.includes('data-toggle-activity="ev:handoff"'))
+    assert.ok(handoffRow.includes('role="button"'))
+    assert.ok(handoffRow.includes('tabindex="0"'))
+    assert.ok(handoffRow.includes('aria-expanded="false"'))
+    assert.ok(handoffRow.includes('>▸<'))
+    assert.equal(handoffRow.includes('data-open-item'), false)
+    assert.equal(handoffRow.includes('act-detail'), false)
     assert.ok(handoffRow.includes('10:32:10 BRT'))
     assert.ok(handoffRow.includes('title="22/12/2026 10:32:10 BRT"'))
     assert.ok(handoffRow.includes('>Handoff<'))
@@ -595,35 +625,121 @@ test('Onda 2 UI: 3a aba Atividade (feed BRT + filtros persistidos + Drawer) e mi
 
     const questionRow = activityRowSlice(html, 'ev:question')
     assert.ok(questionRow.includes('class="act-row"'))
+    assert.ok(questionRow.includes('data-toggle-activity="ev:question"'))
     assert.equal(questionRow.includes('data-open-item'), false)
     assert.ok(questionRow.includes('desconhecido (abc123)'))
     assert.ok(questionRow.includes('>Pergunta<'))
 
     const workerRow = activityRowSlice(html, 'ev:worker')
-    assert.ok(workerRow.includes('data-open-item="local:bot-active:70"'))
+    assert.ok(workerRow.includes('data-toggle-activity="ev:worker"'))
+    assert.equal(workerRow.includes('data-open-item'), false)
     assert.ok(workerRow.includes('>Worker<'))
     assert.ok(workerRow.includes('Bot Orca → Worker #1'))
 
     const doneRow = activityRowSlice(html, 'ev:worker_done')
     assert.ok(doneRow.includes('class="act-row"'))
+    assert.ok(doneRow.includes('data-toggle-activity="ev:worker_done"'))
     assert.equal(doneRow.includes('data-open-item'), false)
     assert.ok(doneRow.includes('>Concluído<'))
     assert.equal(doneRow.includes('Worker #1 → Bot Orca'), true)
 
     const itemRow = activityRowSlice(html, 'ev:item')
-    assert.ok(itemRow.includes('data-open-item="local:bot-active:70"'))
+    assert.ok(itemRow.includes('data-toggle-activity="ev:item"'))
+    assert.equal(itemRow.includes('data-open-item'), false)
     assert.ok(itemRow.includes('>Item<'))
     assert.ok(itemRow.includes('desconhecido (xyz789)'))
     assert.equal(itemRow.includes('desconhecido (xyz789) → desconhecido (xyz789)'), false)
 
     const unlinkedRow = activityRowSlice(html, 'ev:item_created')
+    assert.ok(unlinkedRow.includes('data-toggle-activity="ev:item_created"'))
     assert.equal(unlinkedRow.includes('data-open-item'), false)
     assert.ok(unlinkedRow.includes('Item #71 criado sem vínculo no snapshot'))
 
-    // 3) Clique no evento vinculado abre o Drawer do item.
+    // 2b) Accordion inline: clique no cabeçalho expande detalhes completos sem abrir Drawer.
+    clickRoot({ toggleActivity: 'ev:handoff' })
+    html = root.innerHTML
+    assert.equal(drawer.hidden, true)
+    const handoffExpanded = activityRowSlice(html, 'ev:handoff')
+    assert.ok(handoffExpanded.includes('class="act-row act-row-expanded"'))
+    assert.ok(handoffExpanded.includes('aria-expanded="true"'))
+    assert.ok(handoffExpanded.includes('>▾<'))
+    assert.ok(handoffExpanded.includes('class="act-detail"'))
+    assert.ok(handoffExpanded.includes('class="act-detail-text"'))
+    assert.ok(
+      handoffExpanded.includes(
+        'Handoff recebido para revisão do PR com contexto completo.\nLinha 2: revisar diff de src/panel-frame.ts e confirmar BRT.'
+      )
+    )
+    assert.ok(handoffExpanded.includes('22/12/2026 10:32:10 BRT'))
+    assert.ok(handoffExpanded.includes('Bot Orca → Validador-Entregas'))
+    assert.ok(handoffExpanded.includes('class="act-detail-actions"'))
+    assert.ok(handoffExpanded.includes('data-open-item="local:bot-active:70"'))
+    assert.ok(handoffExpanded.includes('>Abrir Item #70</button>'))
+    assert.ok(handoffExpanded.includes('Abrir worker/chat ↗'))
+    assert.ok(handoffExpanded.includes('data-open-bot="bot-active"'))
+    assert.ok(handoffExpanded.includes('data-bot-name="Bot Ativo"'))
+    assert.equal(handoffExpanded.includes('data-open-workspace'), false)
+
+    // Accordion por teclado (Enter expande, Space recolhe) e sem botão morto quando não há alvo.
+    const toggleQuestion = new MockElement({ dataset: { toggleActivity: 'ev:question' } })
+    root.dispatch('keydown', { key: 'Enter', target: toggleQuestion, preventDefault: () => undefined })
+    html = root.innerHTML
+    const questionExpanded = activityRowSlice(html, 'ev:question')
+    assert.ok(questionExpanded.includes('aria-expanded="true"'))
+    assert.ok(questionExpanded.includes('>▾<'))
+    assert.ok(questionExpanded.includes('Pergunta sem vínculo de item · texto completo para leitura inline.'))
+    assert.ok(questionExpanded.includes('22/12/2026 10:32:00 BRT'))
+    assert.equal(questionExpanded.includes('data-open-item'), false)
+    assert.equal(questionExpanded.includes('Abrir worker/chat'), false)
+    assert.equal(questionExpanded.includes('act-detail-actions'), false)
+    let spacePrevented = false
+    root.dispatch('keydown', {
+      key: ' ',
+      target: toggleQuestion,
+      preventDefault: () => {
+        spacePrevented = true
+      }
+    })
+    assert.equal(spacePrevented, true)
+    html = root.innerHTML
+    assert.ok(activityRowSlice(html, 'ev:question').includes('aria-expanded="false"'))
+
+    // Worker expandido mostra item + workspace (data-open-workspace com atributos do runOpenWorkspace).
+    clickRoot({ toggleActivity: 'ev:worker' })
+    html = root.innerHTML
+    const workerExpanded = activityRowSlice(html, 'ev:worker')
+    assert.ok(workerExpanded.includes('data-open-item="local:bot-active:70"'))
+    assert.ok(workerExpanded.includes('>Abrir Item #70</button>'))
+    assert.ok(workerExpanded.includes('data-open-workspace="ws-live"'))
+    assert.ok(workerExpanded.includes('data-workspace-branch="athos/cockpit-pos-onda2-ux"'))
+    assert.ok(workerExpanded.includes('data-workspace-identity="id-live"'))
+    assert.ok(workerExpanded.includes('data-workspace-host="local"'))
+    assert.ok(workerExpanded.includes('Abrir worker/chat ↗'))
+    assert.ok(workerExpanded.includes('Branch: <code>athos/cockpit-pos-onda2-ux</code>'))
+    assert.ok(workerExpanded.includes('Workspace: <code>ws-live</code>'))
+    assert.equal(workerExpanded.includes('data-open-bot'), false)
+
+    // Item com itemKey resolve o número pelo snapshot; sem vínculo/alvo omite ações.
+    clickRoot({ toggleActivity: 'ev:item' })
+    html = root.innerHTML
+    const itemExpanded = activityRowSlice(html, 'ev:item')
+    assert.ok(itemExpanded.includes('data-open-item="local:bot-active:70"'))
+    assert.ok(itemExpanded.includes('>Abrir Item #70</button>'))
+    assert.equal(itemExpanded.includes('Abrir worker/chat'), false)
+    clickRoot({ toggleActivity: 'ev:item_created' })
+    html = root.innerHTML
+    const unlinkedExpanded = activityRowSlice(html, 'ev:item_created')
+    assert.ok(unlinkedExpanded.includes('Item #71 criado sem vínculo no snapshot (detalhe expandido).'))
+    assert.equal(unlinkedExpanded.includes('act-detail-actions'), false)
+    assert.equal(unlinkedExpanded.includes('Abrir worker/chat'), false)
+
+    // 3) Clique no evento vinculado abre o Drawer do item sem colapsar o accordion.
     clickRoot({ openItem: 'local:bot-active:70' })
     assert.equal(drawer.hidden, false)
     assert.ok(drawer.innerHTML.includes('Item com vínculo para o Drawer'))
+    html = root.innerHTML
+    assert.ok(activityRowSlice(html, 'ev:handoff').includes('aria-expanded="true"'))
+    assert.ok(activityRowSlice(html, 'ev:handoff').includes('class="act-detail"'))
 
     // 4) Filtros filtram por categoria, persistem em localStorage e atualizam currentViewKey/render.
     clickRoot({ activityFilter: 'handoffs' })
@@ -671,6 +787,91 @@ test('Onda 2 UI: 3a aba Atividade (feed BRT + filtros persistidos + Drawer) e mi
     assert.ok(html.includes('data-dom-key="act:ev:handoff"'))
     assert.ok(html.includes('data-dom-key="act:ev:item_created"'))
 
+    // 4b) Separadores de data em BRT: Hoje · DD/MM, Ontem · DD/MM e DD/MM ao cruzar o dia.
+    const sepNow = Date.now()
+    const todayDate = formatBrtClockParts(sepNow).dateBrt
+    const yesterdayDate = formatBrtClockParts(sepNow - 86_400_000).dateBrt
+    const olderDate = formatBrtClockParts(sepNow - 2 * 86_400_000).dateBrt
+    const dateSnap = onda2Snapshot(31)
+    dateSnap.activityFeed = [
+      {
+        id: 'ev:d1',
+        category: 'items',
+        kind: 'item_status',
+        timestampMs: sepNow - 1_000,
+        timeBrt: '09:00:00',
+        dateBrt: todayDate,
+        actorLabel: 'Bot Ativo',
+        targetLabel: 'Bot Ativo',
+        summary: 'Evento de hoje A'
+      },
+      {
+        id: 'ev:d2',
+        category: 'items',
+        kind: 'item_status',
+        timestampMs: sepNow - 2_000,
+        timeBrt: '08:59:00',
+        dateBrt: todayDate,
+        actorLabel: 'Bot Ativo',
+        targetLabel: 'Bot Ativo',
+        summary: 'Evento de hoje B'
+      },
+      {
+        id: 'ev:d3',
+        category: 'items',
+        kind: 'item_status',
+        timestampMs: sepNow - 3_000,
+        timeBrt: '23:59:00',
+        dateBrt: yesterdayDate,
+        actorLabel: 'Bot Ativo',
+        targetLabel: 'Bot Ativo',
+        summary: 'Evento de ontem'
+      },
+      {
+        id: 'ev:d4',
+        category: 'items',
+        kind: 'item_status',
+        timestampMs: sepNow - 4_000,
+        timeBrt: '12:00:00',
+        dateBrt: olderDate,
+        actorLabel: 'Bot Ativo',
+        targetLabel: 'Bot Ativo',
+        summary: 'Evento mais antigo'
+      }
+    ]
+    emitSnapshot(dateSnap)
+    html = root.innerHTML
+    const labelToday = `Hoje · ${todayDate.slice(0, 5)}`
+    const labelYesterday = `Ontem · ${yesterdayDate.slice(0, 5)}`
+    const labelOlder = olderDate.slice(0, 5)
+    assert.equal((html.match(/class="act-date-sep" role="separator"/g) ?? []).length, 3)
+    assert.ok(
+      html.includes(
+        `class="act-date-sep" role="separator" aria-label="${labelToday}"><span>${labelToday}</span></div>`
+      )
+    )
+    assert.ok(
+      html.includes(
+        `class="act-date-sep" role="separator" aria-label="${labelYesterday}"><span>${labelYesterday}</span></div>`
+      )
+    )
+    assert.ok(
+      html.includes(
+        `class="act-date-sep" role="separator" aria-label="${labelOlder}"><span>${labelOlder}</span></div>`
+      )
+    )
+    const todaySepIdx = html.indexOf(`aria-label="${labelToday}"`)
+    const yesterdaySepIdx = html.indexOf(`aria-label="${labelYesterday}"`)
+    const olderSepIdx = html.indexOf(`aria-label="${labelOlder}"`)
+    assert.ok(todaySepIdx >= 0 && todaySepIdx < yesterdaySepIdx && yesterdaySepIdx < olderSepIdx)
+    assert.equal(
+      (html.slice(todaySepIdx, yesterdaySepIdx).match(/class="act-date-sep"/g) ?? []).length,
+      1
+    )
+    const dateFeedSlice = html.slice(html.indexOf('data-dom-key="activity-feed"'), olderSepIdx + 2500)
+    assert.equal(/timestampMs/.test(dateFeedSlice), false)
+    emitSnapshot(onda2Snapshot(32))
+
     // 5) Lista/Kanban não renderizam o feed; aba persiste; localStorage com erro não derruba.
     clickRoot({ pipeView: 'list' })
     html = root.innerHTML
@@ -679,6 +880,9 @@ test('Onda 2 UI: 3a aba Atividade (feed BRT + filtros persistidos + Drawer) e mi
     assert.equal(html.includes('data-dom-key="activity-feed"'), false)
     assert.equal(html.includes('data-activity-filter='), false)
     assert.ok(html.includes('data-pipe-view="list" aria-pressed="true">Lista</button>'))
+    assert.ok(html.includes('data-items-tab="active"'))
+    assert.ok(html.includes('Ativos ('))
+    assert.ok(html.includes('data-items-tab="active" aria-pressed="true"'))
 
     clickRoot({ pipeView: 'kanban' })
     html = root.innerHTML
@@ -686,11 +890,14 @@ test('Onda 2 UI: 3a aba Atividade (feed BRT + filtros persistidos + Drawer) e mi
     assert.ok(html.includes('data-dom-key="kb-board"'))
     assert.equal(html.includes('data-dom-key="activity-feed"'), false)
     assert.equal(html.includes('data-activity-filter='), false)
+    assert.ok(html.includes('data-items-tab="active"'))
 
     clickRoot({ pipeView: 'activity' })
     html = root.innerHTML
     assert.equal(storage.dump()[PIPELINE_VIEW_STORAGE_KEY], 'activity')
     assert.ok(html.includes('data-dom-key="activity-feed"'))
+    assert.equal(html.includes('data-items-tab="active"'), false)
+    assert.equal(html.includes('items-tab-group'), false)
 
     storage.setThrowOnWrite(true)
     const beforeThrow = storage.dump()
@@ -702,6 +909,7 @@ test('Onda 2 UI: 3a aba Atividade (feed BRT + filtros persistidos + Drawer) e mi
     html = root.innerHTML
     assert.equal(storage.dump()[PIPELINE_VIEW_STORAGE_KEY], 'activity')
     assert.ok(html.includes('class="table-pipe"'))
+    assert.ok(html.includes('data-items-tab="active"'))
     storage.setThrowOnWrite(false)
 
     clickRoot({ activityFilter: 'all' })
@@ -747,7 +955,7 @@ test('Onda 2 UI: 3a aba Atividade (feed BRT + filtros persistidos + Drawer) e mi
     assert.ok(activeThread.includes('tool-log-status is-ok">ok</span>'))
     assert.ok(activeThread.includes('tool-log-status is-error">erro</span>'))
 
-    const refreshSnapshot = onda2Snapshot(4)
+    const refreshSnapshot = onda2Snapshot(33)
     refreshSnapshot.items[0].title = 'Item com vínculo para o Drawer (atualizado)'
     refreshSnapshot.activityFeed = feedEvents(Date.now())
     refreshSnapshot.bots[0].activeWorkers[0].toolLog?.entries.unshift({
@@ -803,6 +1011,62 @@ test('Onda 2 UI: 3a aba Atividade (feed BRT + filtros persistidos + Drawer) e mi
     assert.equal(emptyPanel.includes('%'), false)
     const feedSlice = html.slice(html.indexOf('data-dom-key="activity-feed"'))
     assert.equal(/travad|stall/i.test(feedSlice), false)
+
+    // 10) Worker stopped/failed/errored: badge âmbar/vermelho (nunca verde Implementando) e sem in_progress cru.
+    const statusSnap = onda2Snapshot(41)
+    statusSnap.bots[0].activeWorkers = [
+      makeWorker({
+        dispatchId: 'ctx_stopped',
+        kind: 'worker',
+        state: 'waiting',
+        rawState: 'stopped',
+        attentionKind: 'ok',
+        itemNumber: 70
+      }),
+      makeWorker({
+        dispatchId: 'ctx_failed',
+        kind: 'worker',
+        state: 'failed',
+        rawState: 'failed',
+        attentionKind: 'error',
+        failureSummary: 'processo terminou em in_progress',
+        itemNumber: 70
+      }),
+      makeWorker({
+        dispatchId: 'ctx_errored',
+        kind: 'worker',
+        state: 'waiting',
+        rawState: 'errored',
+        attentionKind: 'error',
+        itemNumber: 70
+      }),
+      makeWorker({
+        dispatchId: 'ctx_raw_progress',
+        kind: 'worker',
+        state: 'in_progress' as WorkerExecution['state'],
+        itemNumber: 70
+      })
+    ]
+    emitSnapshot(statusSnap)
+    html = root.innerHTML
+    const stoppedThread = threadSlice(html, 'ctx_stopped')
+    assert.ok(stoppedThread.includes('thread-review-status st-wait'))
+    assert.ok(stoppedThread.includes('⏸ Interrompido'))
+    assert.equal(stoppedThread.includes('⚙ Implementando'), false)
+    const failedThread = threadSlice(html, 'ctx_failed')
+    assert.ok(failedThread.includes('thread-review-status st-error'))
+    assert.ok(failedThread.includes('⚠ Erro'))
+    assert.equal(failedThread.includes('⚙ Implementando'), false)
+    assert.equal(failedThread.includes('in_progress'), false)
+    assert.ok(failedThread.includes('processo terminou em Executando'))
+    const erroredThread = threadSlice(html, 'ctx_errored')
+    assert.ok(erroredThread.includes('thread-review-status st-error'))
+    assert.ok(erroredThread.includes('⚠ Erro'))
+    assert.equal(erroredThread.includes('⚙ Implementando'), false)
+    const progressThread = threadSlice(html, 'ctx_raw_progress')
+    assert.ok(progressThread.includes('Executando'))
+    assert.equal(progressThread.includes('>in_progress<'), false)
+    assert.equal(html.includes('>in_progress<'), false)
   } finally {
     for (const key of bindings) {
       const value = previous.get(key)
@@ -833,18 +1097,34 @@ test('Onda 2 UI: contratos estáticos de Atividade, mini-log e CSS sem regressõ
   assert.ok(pipelineBlock.includes('kanbanBoard(activeItems, snap)'))
   assert.ok(pipelineBlock.includes('pipelineRow(item, snap, handoffs)'))
   assert.ok(pipelineBlock.includes("pipelineViewMode === 'activity'\n      ? 'Atividade recente (BRT)'"))
+  assert.ok(pipelineBlock.includes("${activityTab ? '' : tabGroup}"))
 
   const viewKeyBlock = frame.slice(frame.indexOf('function currentViewKey'), frame.indexOf('function patchTelemetryDom'))
   assert.ok(viewKeyBlock.includes('activityFilter,'))
-  assert.ok(viewKeyBlock.includes('[...expandedToolLogs].sort()'))
+  assert.ok(viewKeyBlock.includes('[...expandedToolLogs].sort(),'))
+  assert.ok(viewKeyBlock.includes('[...expandedActivityIds].sort()'))
   assert.ok(viewKeyBlock.includes('kanbanMenuOpenKey,'))
 
   assert.ok(frame.includes('let kanbanMenuOpenKey: string | null = null'))
   assert.ok(frame.includes('const expandedToolLogs = new Set<string>()'))
+  assert.ok(frame.includes('const expandedActivityIds = new Set<string>()'))
   assert.ok(frame.includes('data-toggle-tool-log="${esc(key)}"'))
   assert.ok(frame.includes('aria-expanded="${expanded ? \'true\' : \'false\'}"'))
   assert.ok(frame.includes('[data-toggle-tool-log]'))
   assert.ok(frame.includes('[data-activity-filter]'))
+  assert.ok(frame.includes('[data-toggle-activity]'))
+  assert.ok(frame.includes('function toggleActivityExpanded'))
+  assert.ok(frame.includes('data-toggle-activity="${esc(event.id)}"'))
+  assert.ok(frame.includes('class="act-detail"'))
+  assert.ok(frame.includes('class="act-detail-actions"'))
+  assert.ok(frame.includes('Abrir worker/chat ↗'))
+  assert.ok(frame.includes('formatActivityFullDateTimeBrt(event)'))
+  assert.ok(frame.includes('resolveActivityEventOpenTarget(event, snap)'))
+  assert.ok(frame.includes('function activityOpenTargetButtonHtml'))
+  assert.ok(frame.includes('activityDateDividerLabel(dateBrt, now)'))
+  assert.ok(frame.includes('class="act-date-sep" role="separator" aria-label="${esc(label)}"><span>${esc(label)}</span></div>'))
+  assert.ok(frame.includes('reviewStatusForItem(linkedItem, worker)'))
+  assert.equal(frame.includes('reviewStatusForItem(linkedItem)'), false)
   assert.ok(frame.includes('Sem telemetria local de histórico de tools'))
   assert.ok(frame.includes('Nenhuma tool registrada neste despacho ainda'))
   assert.ok(frame.includes('function hasWorkerToolLog'))
@@ -867,6 +1147,47 @@ test('Onda 2 UI: contratos estáticos de Atividade, mini-log e CSS sem regressõ
   assert.equal(activityBlock.includes('data-open-item="${esc(openKey)}"'), true)
   assert.ok(activityBlock.includes('title="${esc(summary)}"'))
   assert.ok(activityBlock.includes('title="${esc(timeTitle)}"'))
+  assert.ok(activityBlock.includes("event.detailText ?? ''"))
+  assert.ok(activityBlock.includes('resolveActivityEventItemKey(event, snap)'))
+
+  // Ponto 4: metadados/badges do card do bot quebram sem nowrap+overflow:hidden cortando palavras.
+  const botMetaRowRule = /\.bot-meta-row\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.ok(botMetaRowRule.includes('flex-wrap: wrap;'))
+  assert.ok(botMetaRowRule.includes('overflow: visible;'))
+  assert.equal(botMetaRowRule.includes('nowrap'), false)
+  assert.equal(botMetaRowRule.includes('overflow: hidden'), false)
+  const botMetricsRule = /\.bot-metrics\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.ok(botMetricsRule.includes('flex-wrap: wrap;'))
+  assert.ok(botMetricsRule.includes('overflow: visible;'))
+  assert.equal(botMetricsRule.includes('nowrap'), false)
+  assert.equal(botMetricsRule.includes('overflow: hidden'), false)
+  const botMetaTextRule = /\.bot-meta-text\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.ok(botMetaTextRule.includes('flex: 0 0 auto;'))
+  assert.ok(botMetaTextRule.includes('white-space: normal;'))
+  assert.ok(botMetaTextRule.includes('overflow-wrap: anywhere;'))
+  assert.equal(botMetaTextRule.includes('overflow: hidden'), false)
+  assert.equal(botMetaTextRule.includes('text-overflow: ellipsis'), false)
+  const botChipsPillRule = /\.bot-chips \.pill\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.ok(botChipsPillRule.includes('flex: 0 0 auto;'))
+  assert.equal(botChipsPillRule.includes('overflow: hidden'), false)
+  assert.equal(botChipsPillRule.includes('text-overflow: ellipsis'), false)
+  for (const cls of ['bot-provider-badge', 'bot-tokens', 'cache-hit-pill', 'bot-state-tag', 'bot-scope-fixed']) {
+    const rule = new RegExp(`\\.${cls}\\s*\\{([^}]*)\\}`, 's').exec(css)?.[1] ?? ''
+    assert.ok(rule.includes('flex: 0 0 auto;'), `${cls} deveria ser atômico (flex: 0 0 auto)`)
+    assert.equal(rule.includes('overflow: hidden'), false, `${cls} não deve cortar com overflow:hidden`)
+    assert.equal(rule.includes('text-overflow: ellipsis'), false, `${cls} não deve cortar com ellipsis`)
+  }
+  const botStateTagRule = /\.bot-state-tag\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.ok(botStateTagRule.includes('white-space: normal;'))
+  assert.ok(botStateTagRule.includes('overflow-wrap: anywhere;'))
+  const botScopeRule = /\.bot-scope-fixed\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.ok(botScopeRule.includes('white-space: normal;'))
+  assert.ok(botScopeRule.includes('overflow-wrap: anywhere;'))
+  const compactRowRule = /\.bot-compact-row\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.ok(compactRowRule.includes('flex-wrap: wrap;'))
+  const compactModelRule = /\.bot-compact-model\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.equal(compactModelRule.includes('overflow: hidden'), false)
+  assert.equal(compactModelRule.includes('text-overflow: ellipsis'), false)
 
   assert.equal(/\bfrom\s+['"]node:/.test(activityView), false)
   assert.equal(/\bimport\s+['"]node:/.test(activityView), false)
@@ -877,6 +1198,10 @@ test('Onda 2 UI: contratos estáticos de Atividade, mini-log e CSS sem regressõ
   assert.match(css, /\.act-row-link\s*\{[^}]*cursor:\s*pointer;/s)
   assert.match(css, /\.act-badge\.act-handoff\s*\{[^}]*var\(--tf-wait\)/s)
   assert.match(css, /\.act-badge\.act-worker\s*\{[^}]*var\(--tf-work\)/s)
+  assert.match(css, /\.act-detail-text\s*\{[^}]*white-space:\s*pre-wrap;[^}]*overflow-wrap:\s*anywhere;/s)
+  assert.match(css, /\.act-date-sep\s*\{[^}]*var\(--tf-muted\)/s)
+  assert.match(css, /\.thread-review-status\.st-error\s*\{[^}]*var\(--tf-error\)/s)
+  assert.match(css, /\.thread-review-status\.st-wait\s*\{[^}]*var\(--tf-needs\)/s)
   assert.match(css, /\.thread-tool-log-toggle\s*\{[^}]*cursor:\s*pointer;/s)
   assert.match(css, /\.thread-tool-log-toggle:focus-visible\s*\{[^}]*outline:/s)
   assert.match(css, /\.tool-log-warn\s*\{[^}]*var\(--tf-needs\)/s)

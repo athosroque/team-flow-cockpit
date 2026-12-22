@@ -328,8 +328,77 @@ export function resolveLinkedItemForWorker(
   return matches[0]
 }
 
-/** Pilula compacta de status/estagio de revisao derivada do estado real do item/PR. */
-export function reviewStatusForItem(item: TaskFlowItem): ReviewStatusPill {
+const FAILED_WORKER_RAW_STATES = new Set(['failed', 'errored', 'error', 'timeout', 'timed-out'])
+const INTERRUPTED_WORKER_RAW_STATES = new Set([
+  'stopped',
+  'stop-unknown',
+  'abandoned',
+  'evicted',
+  'interrupted'
+])
+
+function normalizeWorkerRawState(value: unknown): string {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-')
+}
+
+function normalizeReviewDetail(value: string | undefined): string | undefined {
+  if (!value) return value
+  return value.replace(/\b(?:in[_\s-]?progress)\b/gi, 'Executando')
+}
+
+function workerReviewOverride(
+  worker: WorkerExecution
+): { label: string; tone: ReviewStatusTone; detail?: string } | null {
+  const attention = worker.attentionKind ?? 'ok'
+  if (attention === 'permission' || worker.permissionBlocked === true) {
+    return {
+      label: '🔒 Permissão',
+      tone: 'st-wait',
+      detail: normalizeReviewDetail(worker.failureSummary)
+    }
+  }
+  if (attention === 'credit') {
+    return {
+      label: '💳 Sem crédito',
+      tone: 'st-wait',
+      detail: normalizeReviewDetail(worker.failureSummary)
+    }
+  }
+  const rawState = normalizeWorkerRawState(worker.rawState)
+  const rawFailed = FAILED_WORKER_RAW_STATES.has(rawState)
+  const rawInterrupted = INTERRUPTED_WORKER_RAW_STATES.has(rawState)
+  const fatalError =
+    worker.state === 'failed' ||
+    rawFailed ||
+    (attention === 'error' && !rawInterrupted)
+  if (fatalError) {
+    return {
+      label: '⚠ Erro',
+      tone: 'st-error',
+      detail: normalizeReviewDetail(worker.failureSummary ?? (rawState || undefined))
+    }
+  }
+  if (rawInterrupted || worker.interrupted === true) {
+    return {
+      label: '⏸ Interrompido',
+      tone: 'st-wait',
+      detail: normalizeReviewDetail(worker.failureSummary)
+    }
+  }
+  return null
+}
+
+/** Pilula compacta de status/estagio de revisao derivada do estado real do item/PR e do worker. */
+export function reviewStatusForItem(
+  item: TaskFlowItem,
+  worker?: Pick<
+    WorkerExecution,
+    'state' | 'rawState' | 'attentionKind' | 'permissionBlocked' | 'interrupted' | 'failureSummary'
+  > | null
+): ReviewStatusPill {
   const status = (item.status ?? '').trim().toLowerCase()
   const stage = item.currentStage
   const prState = (item.linkedPrState ?? '').trim().toLowerCase()
@@ -342,7 +411,21 @@ export function reviewStatusForItem(item: TaskFlowItem): ReviewStatusPill {
   if (item.linkedPrChecks) {
     titleParts.push(`checks: ${translatePrChecks(item.linkedPrChecks)}`)
   }
-  const title = titleParts.join(' · ')
+  const baseTitle = titleParts.join(' · ')
+  if (worker) {
+    const override = workerReviewOverride(worker as WorkerExecution)
+    if (override) {
+      const detail = override.detail?.trim()
+      return {
+        label: override.label,
+        tone: override.tone,
+        title: detail
+          ? `${baseTitle} · ${override.label}: ${detail}`
+          : `${baseTitle} · ${override.label}`
+      }
+    }
+  }
+  const title = baseTitle
   if (prState === 'merged') {
     return { label: '✓ Aprovado', tone: 'st-done', title }
   }
@@ -364,7 +447,7 @@ export function reviewStatusForItem(item: TaskFlowItem): ReviewStatusPill {
   if (status === 'planned') {
     return { label: '○ Planejado', tone: 'st-idle', title }
   }
-  if (status === 'in-progress') {
+  if (status === 'in-progress' || status === 'in_progress') {
     return { label: '⚙ Implementando', tone: 'st-work', title }
   }
   return { label: taskStatusLabel(item.status), tone: 'st-idle', title }

@@ -1988,6 +1988,7 @@ function buildWorkerExecutions(
       ...(hostDisplay.hostDetail ? { hostDetail: hostDisplay.hostDetail } : {}),
       workspaceLabel: workspaceLabelFor(raw, worktree),
       state: attention.permissionBlocked ? 'waiting' : baseState,
+      ...(raw.state?.trim() ? { rawState: raw.state.trim() } : {}),
       ...(raw.liveness?.trim() ? { liveness: raw.liveness.trim() } : {}),
       startedAtMs,
       kind: 'worker',
@@ -2792,13 +2793,15 @@ interface SnapshotCompactionLevel {
   /** Máximo de eventos do Feed Temporal e entradas de mini-log por worker no payload. */
   activityFeedMax?: number
   toolLogEntriesMax?: number
+  /** Teto de `detailText` por evento do feed; `0` remove o campo. */
+  detailTextMax?: number
 }
 
 const SNAPSHOT_COMPACTION_LEVELS: readonly SnapshotCompactionLevel[] = [
-  { full: 1_500, text: 1_000, sessionBotsMax: 128, timelineNodesMax: 24, edgesMax: 600, roundsMax: 24, activityFeedMax: 25, toolLogEntriesMax: 5 },
-  { full: 500, text: 400, sessionBotsMax: 64, timelineNodesMax: 12, edgesMax: 500, roundsMax: 16, activityFeedMax: 16, toolLogEntriesMax: 4 },
-  { full: 150, text: 200, sessionBotsMax: 48, timelineNodesMax: 8, edgesMax: 350, itemsMax: 1_400, roundsMax: 8, activityFeedMax: 8, toolLogEntriesMax: 2 },
-  { full: 0, text: 80, sessionBotsMax: 32, timelineNodesMax: 4, edgesMax: 250, itemsMax: 1_000, roundsMax: 4, activityFeedMax: 4, toolLogEntriesMax: 1 }
+  { full: 1_500, text: 1_000, sessionBotsMax: 128, timelineNodesMax: 24, edgesMax: 600, roundsMax: 24, activityFeedMax: 25, toolLogEntriesMax: 5, detailTextMax: 600 },
+  { full: 500, text: 400, sessionBotsMax: 64, timelineNodesMax: 12, edgesMax: 500, roundsMax: 16, activityFeedMax: 16, toolLogEntriesMax: 4, detailTextMax: 280 },
+  { full: 150, text: 200, sessionBotsMax: 48, timelineNodesMax: 8, edgesMax: 350, itemsMax: 1_400, roundsMax: 8, activityFeedMax: 8, toolLogEntriesMax: 2, detailTextMax: 0 },
+  { full: 0, text: 80, sessionBotsMax: 32, timelineNodesMax: 4, edgesMax: 250, itemsMax: 1_000, roundsMax: 4, activityFeedMax: 4, toolLogEntriesMax: 1, detailTextMax: 0 }
 ]
 
 const ITEM_COMPACTION_PRIORITY: Record<string, number> = {
@@ -3001,6 +3004,8 @@ function applySnapshotCompactionLevel(
       compactRecordText(eventRecord, 'summary', Math.min(110, level.text), true)
       compactRecordText(eventRecord, 'actorLabel', level.text)
       compactRecordText(eventRecord, 'targetLabel', level.text)
+      compactRecordText(eventRecord, 'workerLabel', level.text)
+      compactRecordText(eventRecord, 'detailText', level.detailTextMax ?? 0)
     }
   }
   if (level.toolLogEntriesMax) {
@@ -3483,20 +3488,41 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
       ? input.activityFeed.slice(0, 25).map((event) => ({ ...event }))
       : activityFeedFor(input.localUsage)
     activityFeed = publicFeed.map((event) => {
-      if (event.itemNumber === undefined) return event
+      let nextEvent: ActivityFeedEvent = event
+      if (event.dispatchId) {
+        const worker = allWorkers.find((candidate) => candidate.dispatchId === event.dispatchId)
+        if (worker) {
+          nextEvent = {
+            ...nextEvent,
+            ...(!nextEvent.workspaceId && worker.workspaceId ? { workspaceId: worker.workspaceId } : {}),
+            ...(!nextEvent.worktreeBranch && worker.worktreeBranch
+              ? { worktreeBranch: worker.worktreeBranch }
+              : {}),
+            ...(!nextEvent.worktreeIdentityKey && worker.worktreeIdentityKey
+              ? { worktreeIdentityKey: worker.worktreeIdentityKey }
+              : {}),
+            ...(!nextEvent.hostId && worker.hostId ? { hostId: worker.hostId } : {}),
+            ...(!nextEvent.botId && worker.parentBotId ? { botId: worker.parentBotId } : {}),
+            ...(!nextEvent.chatId && worker.chatId ? { chatId: worker.chatId } : {})
+          }
+        }
+      }
+      if (nextEvent.itemNumber === undefined) return nextEvent
       const linkedItem = sortedItems.find(
         (candidate) =>
-          candidate.number === event.itemNumber &&
-          (!event.itemOwnerBotId ||
+          candidate.number === nextEvent.itemNumber &&
+          (!nextEvent.itemOwnerBotId ||
             candidate.ownerBotId.trim().toLowerCase() ===
-              event.itemOwnerBotId.trim().toLowerCase())
+              nextEvent.itemOwnerBotId.trim().toLowerCase())
       )
-      if (!linkedItem) return event
+      if (!linkedItem) return nextEvent
       return {
-        ...event,
+        ...nextEvent,
         itemNumber: linkedItem.number,
         itemOwnerBotId: linkedItem.ownerBotId,
-        itemKey: itemCompositeKey(linkedItem, orderedBots)
+        itemKey: itemCompositeKey(linkedItem, orderedBots),
+        ...(!nextEvent.botId ? { botId: linkedItem.ownerBotId } : {}),
+        ...(!nextEvent.chatId && linkedItem.chatId ? { chatId: linkedItem.chatId } : {})
       }
     })
   }

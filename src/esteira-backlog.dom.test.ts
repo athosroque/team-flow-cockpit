@@ -487,7 +487,12 @@ test('Esteira por sinais reais + aba Backlog: colunas, Mover/Trazer, localStorag
     // Card e drawer possuem ação compacta com tooltip claro.
     assert.ok(reviewCol.includes('data-backlog-action="backlog"'))
     assert.ok(reviewCol.includes('data-backlog-key="local:bot-orca:6"'))
-    assert.ok(reviewCol.includes('title="Mover para Backlog">Backlog</button>'))
+    assert.ok(
+      reviewCol.includes(
+        'title="Mover para o Backlog local do cockpit (não altera o status do item no Orca)">Backlog</button>'
+      )
+    )
+    assert.ok(reviewCol.includes('Backlog local do cockpit'))
     assert.equal(reviewCol.includes('Mover p/ Backlog'), false)
     // Worktree/branch ficam só no tooltip do card (sem pílula/slug visível).
     assert.equal(reviewCol.includes('kb-pill-repo'), false)

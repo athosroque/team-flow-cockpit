@@ -216,3 +216,44 @@ test('humanizeDispatchText: ctx indexado vira Worker #N e desconhecido usa ID cu
     'Sem dispatch'
   )
 })
+
+test('reviewStatusForItem com worker: erro vira vermelho, parado/permissão/crédito vira âmbar, nunca Implementando verde', () => {
+  const item = makeItem({ number: 11, status: 'in-progress', currentStage: 'autor' })
+  const failed = reviewStatusForItem(item, { state: 'failed' })
+  assert.equal(failed.label, '⚠ Erro')
+  assert.equal(failed.tone, 'st-error')
+  assert.ok(failed.title.includes('Item #11'))
+
+  const attentionError = reviewStatusForItem(item, { state: 'waiting', attentionKind: 'error' })
+  assert.equal(attentionError.tone, 'st-error')
+  assert.equal(attentionError.label, '⚠ Erro')
+
+  const rawErrored = reviewStatusForItem(item, { state: 'waiting', rawState: 'errored' })
+  assert.equal(rawErrored.tone, 'st-error')
+
+  for (const rawState of ['stopped', 'stop_unknown', 'abandoned', 'evicted']) {
+    const stopped = reviewStatusForItem(item, { state: 'waiting', rawState })
+    assert.equal(stopped.tone, 'st-wait', `${rawState} deveria ser âmbar`)
+    assert.equal(stopped.label, '⏸ Interrompido')
+  }
+
+  const stoppedWithErrorAttention = reviewStatusForItem(item, {
+    state: 'waiting',
+    rawState: 'stopped',
+    attentionKind: 'error'
+  })
+  assert.equal(stoppedWithErrorAttention.label, '⏸ Interrompido')
+  assert.equal(stoppedWithErrorAttention.tone, 'st-wait')
+
+  const permission = reviewStatusForItem(item, { state: 'waiting', attentionKind: 'permission' })
+  assert.equal(permission.label, '🔒 Permissão')
+  assert.equal(permission.tone, 'st-wait')
+
+  const credit = reviewStatusForItem(item, { state: 'failed', attentionKind: 'credit' })
+  assert.equal(credit.label, '💳 Sem crédito')
+  assert.equal(credit.tone, 'st-wait')
+
+  const working = reviewStatusForItem(item, { state: 'working' })
+  assert.equal(working.label, '⚙ Implementando')
+  assert.equal(working.tone, 'st-work')
+})

@@ -38,13 +38,17 @@ import {
 import {
   ACTIVITY_FILTERS,
   activityActorsText,
+  activityDateDividerLabel,
   activityEventTone,
   activityKindLabel,
   filterActivityFeed,
+  formatActivityFullDateTimeBrt,
   loadSavedActivityFilter,
   normalizeActivityFilter,
   resolveActivityEventItemKey,
+  resolveActivityEventOpenTarget,
   saveActivityFilter,
+  type ActivityEventOpenTarget,
   type ActivityFilter
 } from './data/activity-view'
 import { buildDemoSnapshot } from './data/demo-fixture'
@@ -349,6 +353,7 @@ let activityFilter: ActivityFilter = loadSavedActivityFilter()
 /** Card do Kanban com o menu ⋯ aberto (chave composta estável do item) ou null. */
 let kanbanMenuOpenKey: string | null = null
 const expandedToolLogs = new Set<string>()
+const expandedActivityIds = new Set<string>()
 /** Backlog manual + overrides de `planned` trazidos para Ativos (persistidos em localStorage). */
 const backlogState = loadBacklogState()
 let doneHistoryWindow: DoneHistoryWindow = '7d'
@@ -608,10 +613,10 @@ function backlogActionButtonHtml(
   const action = inBacklog ? 'active' : 'backlog'
   const label = inBacklog ? 'Trazer p/ Ativos' : compact ? 'Backlog' : 'Mover p/ Backlog'
   const title = inBacklog
-    ? 'Trazer para Ativos (sai do Backlog; não altera o item no bot)'
+    ? 'Trazer para Ativos (Backlog local do cockpit; não altera o status do item no Orca)'
     : compact
-      ? 'Mover para Backlog'
-      : 'Mover para o Backlog (some da aba Ativos sem alterar o item no bot)'
+      ? 'Mover para o Backlog local do cockpit (não altera o status do item no Orca)'
+      : 'Mover para o Backlog local do cockpit (some da aba Ativos; não altera o status do item no Orca)'
   return `<button type="button" class="${esc(className)}" data-backlog-action="${action}" data-backlog-key="${esc(key)}" title="${esc(title)}">${esc(label)}</button>`
 }
 
@@ -1191,8 +1196,8 @@ function workerHostKind(worker: WorkerExecution): 'local' | 'ssh' {
 }
 
 function workerAttentionSummary(worker: WorkerExecution): string {
-  if (worker.failureSummary) return worker.failureSummary
-  return (
+  if (worker.failureSummary) return normalizeWorkerAlertText(worker.failureSummary)
+  return normalizeWorkerAlertText(
     classifyWorkerAttention({
       state: worker.state,
       attentionCategories: worker.attentionCategories,
@@ -2041,7 +2046,7 @@ function pipeline(snap: TelemetrySnapshot): string {
       <div class="section-head items-head">
         <div class="items-head-main">
           <div class="section-title">${esc(sectionTitle)}</div>
-          ${tabGroup}
+          ${activityTab ? '' : tabGroup}
         </div>
         <div class="items-head-side">
           ${viewToggle}
@@ -2077,6 +2082,80 @@ function activityTimeTitle(event: ActivityFeedEvent): string {
   return date || time
 }
 
+function toggleActivityExpanded(id: string): void {
+  if (!id) return
+  if (expandedActivityIds.has(id)) expandedActivityIds.delete(id)
+  else expandedActivityIds.add(id)
+  render()
+}
+
+function activityLinkedItemNumber(
+  event: ActivityFeedEvent,
+  snap: TelemetrySnapshot,
+  openKey: string | undefined
+): number | undefined {
+  if (typeof event.itemNumber === 'number' && Number.isFinite(event.itemNumber)) {
+    return event.itemNumber
+  }
+  if (!openKey) return undefined
+  const match = (snap.items ?? []).find(
+    (item) => itemCompositeKey(item, snap.bots ?? []) === openKey
+  )
+  return match?.number
+}
+
+function activityOpenTargetButtonHtml(target: ActivityEventOpenTarget | null): string {
+  if (!target) return ''
+  if (target.kind === 'workspace') {
+    const attrs = [
+      `data-open-workspace="${esc(target.workspaceId)}"`,
+      `data-workspace-branch="${esc(target.branch ?? '')}"`,
+      ...(target.identityKey ? [`data-workspace-identity="${esc(target.identityKey)}"`] : []),
+      ...(target.hostId ? [`data-workspace-host="${esc(target.hostId)}"`] : [])
+    ].join(' ')
+    return `<button type="button" class="act-detail-btn" ${attrs} title="Abrir workspace/worker no Orca">Abrir worker/chat ↗</button>`
+  }
+  const attrs = [
+    `data-open-bot="${esc(target.botId)}"`,
+    `data-bot-name="${esc(target.botName ?? '')}"`,
+    `data-bot-folder="${esc(target.folder ?? '')}"`,
+    ...(target.chatId ? [`data-chat-id="${esc(target.chatId)}"`] : []),
+    ...(target.hostId ? [`data-host-id="${esc(target.hostId)}"`] : [])
+  ].join(' ')
+  return `<button type="button" class="act-detail-btn" ${attrs} title="Abrir bot/chat no Orca">Abrir worker/chat ↗</button>`
+}
+
+function activityDetailMetaHtml(
+  event: ActivityFeedEvent,
+  actors: string,
+  target: ActivityEventOpenTarget | null
+): string {
+  const parts: string[] = []
+  const fullDateTime = formatActivityFullDateTimeBrt(event)
+  if (fullDateTime) {
+    parts.push(`<span class="act-detail-time">${esc(fullDateTime)}</span>`)
+  }
+  if (actors) {
+    parts.push(`<span class="act-detail-actors">${esc(actors)}</span>`)
+  }
+  if (event.workerLabel) {
+    parts.push(`<span class="act-detail-meta">Worker: ${esc(event.workerLabel)}</span>`)
+  }
+  const branch =
+    event.worktreeBranch ?? (target?.kind === 'workspace' ? target.branch : undefined)
+  if (branch) {
+    parts.push(`<span class="act-detail-meta">Branch: <code>${esc(branch)}</code></span>`)
+  }
+  const workspaceId =
+    event.workspaceId ?? (target?.kind === 'workspace' ? target.workspaceId : undefined)
+  if (workspaceId) {
+    parts.push(
+      `<span class="act-detail-meta">Workspace: <code>${esc(workspaceId)}</code></span>`
+    )
+  }
+  return parts.join('')
+}
+
 function activityEventHtml(event: ActivityFeedEvent, snap: TelemetrySnapshot): string {
   const openKey = resolveActivityEventItemKey(event, snap)
   const tone = activityEventTone(event.category)
@@ -2085,15 +2164,35 @@ function activityEventHtml(event: ActivityFeedEvent, snap: TelemetrySnapshot): s
   const summary = event.summary ?? ''
   const timeText = activityTimeText(event)
   const timeTitle = activityTimeTitle(event)
-  const inner = `<span class="act-time" title="${esc(timeTitle)}">${esc(timeText)}</span>
+  const isExpanded = expandedActivityIds.has(event.id)
+  const detailText = (event.detailText ?? '').trim() || summary
+  const domKey = `act:${esc(event.id)}`
+  const head = `<div class="act-row-head act-row-link" data-toggle-activity="${esc(event.id)}" role="button" tabindex="0" aria-expanded="${isExpanded ? 'true' : 'false'}" title="${esc(isExpanded ? 'Recolher detalhes do evento' : 'Expandir detalhes do evento')}">
+      <span class="act-caret" aria-hidden="true">${isExpanded ? '▾' : '▸'}</span>
+      <span class="act-time" title="${esc(timeTitle)}">${esc(timeText)}</span>
       <span class="act-badge act-${esc(tone)}">${esc(kindLabel)}</span>
       <span class="act-actors" title="${esc(actors)}">${esc(actors)}</span>
-      <span class="act-summary" title="${esc(summary)}">${esc(summary)}</span>`
-  const domKey = `act:${esc(event.id)}`
-  if (openKey) {
-    return `<button type="button" class="act-row act-row-link" data-dom-key="${domKey}" data-activity-id="${esc(event.id)}" data-open-item="${esc(openKey)}" title="Abrir item no Drawer">${inner}</button>`
+      <span class="act-summary" title="${esc(summary)}">${esc(summary)}</span>
+    </div>`
+  if (!isExpanded) {
+    return `<div class="act-row" data-dom-key="${domKey}" data-activity-id="${esc(event.id)}">${head}</div>`
   }
-  return `<div class="act-row" data-dom-key="${domKey}" data-activity-id="${esc(event.id)}">${inner}</div>`
+  const openNumber = activityLinkedItemNumber(event, snap, openKey)
+  const openTarget = resolveActivityEventOpenTarget(event, snap)
+  const openItemButton = openKey
+    ? `<button type="button" class="act-detail-btn" data-open-item="${esc(openKey)}" title="Abrir item no Drawer">${esc(openNumber !== undefined ? `Abrir Item #${openNumber}` : 'Abrir Item')}</button>`
+    : ''
+  const openTargetButton = activityOpenTargetButtonHtml(openTarget)
+  const actions =
+    openItemButton || openTargetButton
+      ? `<div class="act-detail-actions">${openItemButton}${openTargetButton}</div>`
+      : ''
+  const detail = `<div class="act-detail" data-dom-key="act-detail:${esc(event.id)}">
+      <div class="act-detail-text">${esc(detailText)}</div>
+      <div class="act-detail-meta">${activityDetailMetaHtml(event, actors, openTarget)}</div>
+      ${actions}
+    </div>`
+  return `<div class="act-row act-row-expanded" data-dom-key="${domKey}" data-activity-id="${esc(event.id)}">${head}${detail}</div>`
 }
 
 function activityFeedHtml(
@@ -2104,7 +2203,20 @@ function activityFeedHtml(
     (option) =>
       `<button type="button" class="act-filter${activityFilter === option.id ? ' active' : ''}" data-activity-filter="${esc(option.id)}" aria-pressed="${activityFilter === option.id ? 'true' : 'false'}">${esc(option.label)}</button>`
   ).join('')
-  const rows = events.map((event) => activityEventHtml(event, snap)).join('')
+  const now = relativeNow()
+  let lastDateBrt = ''
+  const rows = events
+    .map((event) => {
+      const dateBrt = (event.dateBrt ?? '').trim()
+      let separator = ''
+      if (dateBrt && dateBrt !== lastDateBrt) {
+        const label = activityDateDividerLabel(dateBrt, now)
+        separator = `<div class="act-date-sep" role="separator" aria-label="${esc(label)}"><span>${esc(label)}</span></div>`
+        lastDateBrt = dateBrt
+      }
+      return `${separator}${activityEventHtml(event, snap)}`
+    })
+    .join('')
   const content = rows
     ? `<div class="activity-list" data-dom-key="activity-list">${rows}</div>`
     : `<div class="empty-hint activity-empty" data-dom-key="activity-empty">Nenhum evento recente neste filtro.</div>`
@@ -2228,7 +2340,11 @@ function threadStatusLabel(worker: WorkerExecution): string {
   if (worker.state === 'waiting') return 'Aguardando'
   if (worker.state === 'succeeded') return 'Concluído'
   if (worker.state === 'failed') return 'Falhou'
-  return worker.state
+  return workerStateLabel(worker.state)
+}
+
+function normalizeWorkerAlertText(value: string): string {
+  return value.replace(/\b(?:in[_\s-]?progress)\b/gi, 'Executando')
 }
 
 function threadStatusClass(worker: WorkerExecution): string {
@@ -2867,7 +2983,7 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
       ${workspaceButton}
     </div>`
   const showHost = workerHostDiffers(worker, parentBot)
-  const reviewStatus = linkedItem ? reviewStatusForItem(linkedItem) : null
+  const reviewStatus = linkedItem ? reviewStatusForItem(linkedItem, worker) : null
   const itemBadgeTitle = linkedItem
     ? `Item #${linkedItem.number} · ${taskStatusLabel(linkedItem.status)}${linkedItem.title ? ` · ${linkedItem.title}` : ''}`
     : ''
@@ -3593,7 +3709,8 @@ function currentViewKey(snap: TelemetrySnapshot): string {
     snap.language ?? '',
     snap.pairedServers ?? [],
     [...expandedThreads].sort(),
-    [...expandedToolLogs].sort()
+    [...expandedToolLogs].sort(),
+    [...expandedActivityIds].sort()
   ])
 }
 
@@ -5374,6 +5491,12 @@ root.addEventListener('keydown', (event) => {
   if (backlogAction) return
   const kbMenuToggle = closestElementFromTarget(event.target, '[data-toggle-kb-menu]')
   if (kbMenuToggle) return
+  const activityToggle = closestElementFromTarget(event.target, '[data-toggle-activity]')
+  if (activityToggle) {
+    if (isSpace) event.preventDefault()
+    toggleActivityExpanded(activityToggle.dataset.toggleActivity ?? '')
+    return
+  }
   const target = closestElementFromTarget(event.target, '[data-open-item]')
   const openItem = target?.dataset.openItem
   if (!target || !openItem) return
@@ -5453,7 +5576,7 @@ document.addEventListener('click', (event) => {
 root.addEventListener('click', (event) => {
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
+    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-activity],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
   )
   if (!target) return
   if (target.dataset.backlogAction !== undefined) {
@@ -5629,6 +5752,11 @@ root.addEventListener('click', (event) => {
     if (expandedThreads.has(id)) expandedThreads.delete(id)
     else expandedThreads.add(id)
     render()
+    return
+  }
+  if (target.dataset.toggleActivity !== undefined) {
+    event.stopPropagation?.()
+    toggleActivityExpanded(target.dataset.toggleActivity)
     return
   }
   if (target.dataset.openBot) {

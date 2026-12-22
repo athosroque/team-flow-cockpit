@@ -48,6 +48,7 @@ import {
   readLocalUsage,
   type LocalUsageReadOptions
 } from './data/local-usage'
+import type { ActivityFeedWorkerMeta } from './data/activity-feed'
 import { applyLocalUsageToDoneHistory } from './data/usage-enrich'
 import { getPanelStrings, resolvePanelLocale } from './data/i18n'
 import { WorkerAlertTracker, type WorkerAlertEvent } from './data/worker-alerts'
@@ -632,6 +633,34 @@ export async function gather(
   )
 }
 
+function activityWorkerMetaFor(
+  workers: readonly RawWorker[],
+  worktrees: readonly RawWorktree[]
+): Record<string, ActivityFeedWorkerMeta> {
+  const meta: Record<string, ActivityFeedWorkerMeta> = {}
+  const worktreeById = new Map(worktrees.map((tree) => [tree.worktreeId, tree]))
+  for (const worker of workers) {
+    const workspace = (worker.workspace ?? '').trim()
+    const base = workspace.split('::')[0]
+    const tree =
+      worktreeById.get(workspace) ??
+      worktreeById.get(base) ??
+      worktrees.find((candidate) => candidate.worktreeId.split('::')[0] === base) ??
+      worktrees.find((candidate) => workspace.startsWith(`${candidate.worktreeId}::`))
+    const entry: ActivityFeedWorkerMeta = {}
+    const workspaceId = tree?.worktreeId ?? workspace
+    if (workspaceId) entry.workspaceId = workspaceId
+    const name = tree?.displayName?.trim() || tree?.branch?.trim()
+    if (name) entry.worktreeName = name
+    if (tree?.branch?.trim()) entry.worktreeBranch = tree.branch.trim()
+    if (tree?.identity?.key?.trim()) entry.worktreeIdentityKey = tree.identity.key.trim()
+    const hostId = (worker.hostId ?? tree?.hostId ?? '').trim()
+    if (hostId) entry.hostId = hostId
+    if (Object.keys(entry).length > 0) meta[worker.dispatchId] = entry
+  }
+  return meta
+}
+
 async function gatherWithDependencies(
   orca: OrcaWorkerApi,
   settings: Settings,
@@ -842,6 +871,7 @@ async function gatherWithDependencies(
     }
   }
   const activeWorkers = workers.filter(isActiveWorker)
+  const botMetaById = new Map(botMeta.map((meta) => [meta.id, meta]))
   const knownBots = records.map((record) => {
     const chats = botChats[record.id] ?? []
     const sessionIds: string[] = []
@@ -851,16 +881,24 @@ async function gatherWithDependencies(
         if (id && !sessionIds.includes(id)) sessionIds.push(id)
       }
     }
+    const homeChat = chats.find((chat) => chat.home === true) ?? chats[0]
+    const homeChatId = (homeChat?.id ?? '').trim()
+    const hostId = (botMetaById.get(record.id)?.hostId ?? '').trim()
     return {
       id: record.id,
       name: record.name,
+      folder: record.folder,
+      ...(homeChatId ? { chatId: homeChatId } : {}),
+      ...(hostId ? { hostId } : {}),
       ...(sessionIds.length > 0 ? { sessionIds } : {})
     }
   })
+  const workerMeta = activityWorkerMetaFor(workers, worktrees)
   const localUsagePromise = readUsage({
     now,
     chatIds: candidateChatIds,
     knownBots,
+    workerMeta,
     ...(cached?.sessionBots ? { sessionBots: cached.sessionBots } : {}),
     activeWorkers: activeWorkers.map((worker) => ({
       dispatchId: worker.dispatchId,

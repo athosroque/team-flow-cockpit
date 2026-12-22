@@ -33,7 +33,8 @@ import {
 import {
   readActivityFeed,
   type ActivityFeedKnownBot,
-  type ActivityFeedSessionBotRef
+  type ActivityFeedSessionBotRef,
+  type ActivityFeedWorkerMeta
 } from './activity-feed'
 import {
   readWorkerToolLogs,
@@ -80,6 +81,10 @@ export interface LocalUsageReadOptions extends LocalRuntimeReadOptions {
   knownBots?: readonly ActivityFeedKnownBot[]
   /** Mapa `sessionId -> bot` (snapshot) para resolver handles do Feed Temporal. */
   sessionBots?: Record<string, ActivityFeedSessionBotRef>
+  /** Metadados de worktree/branch/ordinal por dispatchId para o Feed Temporal. */
+  workerMeta?: Record<string, ActivityFeedWorkerMeta>
+  /** Ordinais explícitos `dispatchId -> N` vindos do snapshot/worker. */
+  workerOrdinals?: Record<string, number>
   /** Workers ativos cujo mini-log de tools será coletado; vazio/ausente = nenhum. */
   activeWorkers?: readonly WorkerToolLogInput[]
   /** Desliga a projeção do Feed Temporal (default: ligada). */

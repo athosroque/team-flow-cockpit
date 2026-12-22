@@ -238,6 +238,17 @@ export interface ActivityFeedEvent {
   /** Chave composta do Drawer (`itemCompositeKey`) quando o item está no snapshot. */
   itemKey?: string
   dispatchId?: string
+  /** Texto completo legível do evento (cap por evento e orçamento global no feed). */
+  detailText?: string
+  /** Vínculo factual para abrir o Drawer/Worker/Chat no Orca. */
+  botId?: string
+  chatId?: string
+  sessionId?: string
+  workspaceId?: string
+  worktreeBranch?: string
+  worktreeIdentityKey?: string
+  hostId?: string
+  workerLabel?: string
 }
 
 export type WorkerToolLogStatus = 'live' | 'ok' | 'error'
@@ -380,6 +391,8 @@ export interface WorkerExecution {
   hostDetail?: string
   workspaceLabel: string
   state: WorkerState
+  /** Estado bruto original do worker/dispatch (`stopped`, `stop_unknown`, `in_progress`, ...). */
+  rawState?: string
   /** Liveness bruto de `orchestration worker-list` (`live`, `exited`, ...); ausente em snapshots antigos. */
   liveness?: string
   startedAtMs: number
