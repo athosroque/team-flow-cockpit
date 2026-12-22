@@ -510,7 +510,11 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     assert.equal(autorCol.includes('Mover p/ Backlog'), false)
     assert.ok(autorCol.includes('data-backlog-action="backlog"'))
     assert.ok(autorCol.includes('data-backlog-key="local:bot-orca:127"'))
-    assert.ok(autorCol.includes('title="Mover para Backlog">Backlog</button>'))
+    assert.ok(
+    autorCol.includes(
+      'title="Mover para o Backlog local do cockpit (não altera o status do item no Orca)">Backlog</button>'
+    )
+  )
     assert.equal(autorCol.includes('Mover p/ Backlog'), false)
     const autorFootStart = autorCol.indexOf('<div class="kb-card-foot">')
     const autorFootEnd = autorCol.indexOf('</div>', autorFootStart)

@@ -344,15 +344,28 @@ function normalizeWorkerRawState(value: unknown): string {
     .replace(/[\s_]+/g, '-')
 }
 
+function normalizeReviewDetail(value: string | undefined): string | undefined {
+  if (!value) return value
+  return value.replace(/\b(?:in[_\s-]?progress)\b/gi, 'Executando')
+}
+
 function workerReviewOverride(
   worker: WorkerExecution
 ): { label: string; tone: ReviewStatusTone; detail?: string } | null {
   const attention = worker.attentionKind ?? 'ok'
   if (attention === 'permission' || worker.permissionBlocked === true) {
-    return { label: '🔒 Permissão', tone: 'st-wait', detail: worker.failureSummary }
+    return {
+      label: '🔒 Permissão',
+      tone: 'st-wait',
+      detail: normalizeReviewDetail(worker.failureSummary)
+    }
   }
   if (attention === 'credit') {
-    return { label: '💳 Sem crédito', tone: 'st-wait', detail: worker.failureSummary }
+    return {
+      label: '💳 Sem crédito',
+      tone: 'st-wait',
+      detail: normalizeReviewDetail(worker.failureSummary)
+    }
   }
   const rawState = normalizeWorkerRawState(worker.rawState)
   const rawFailed = FAILED_WORKER_RAW_STATES.has(rawState)
@@ -365,11 +378,15 @@ function workerReviewOverride(
     return {
       label: '⚠ Erro',
       tone: 'st-error',
-      detail: worker.failureSummary ?? (rawState || undefined)
+      detail: normalizeReviewDetail(worker.failureSummary ?? (rawState || undefined))
     }
   }
   if (rawInterrupted || worker.interrupted === true) {
-    return { label: '⏸ Interrompido', tone: 'st-wait', detail: worker.failureSummary }
+    return {
+      label: '⏸ Interrompido',
+      tone: 'st-wait',
+      detail: normalizeReviewDetail(worker.failureSummary)
+    }
   }
   return null
 }
