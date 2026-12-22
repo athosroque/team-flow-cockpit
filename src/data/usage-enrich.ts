@@ -29,7 +29,8 @@ function cloneRoundSeries(series: TokenRoundSeries | undefined): TokenRoundSerie
     peakContext: series.peakContext,
     peakRound: series.peakRound,
     lastContext: series.lastContext,
-    ...(typeof series.missCount === 'number' ? { missCount: series.missCount } : {})
+    ...(typeof series.missCount === 'number' ? { missCount: series.missCount } : {}),
+    ...(series.contextBoundary === true ? { contextBoundary: true } : {})
   }
 }
 
@@ -48,9 +49,29 @@ function cloneTokens(tokens: TokenUsageSummary | undefined): TokenUsageSummary |
   return clone
 }
 
+function resolveDispatchContextLimit(
+  record: Pick<DispatchUsage, 'model'> | undefined,
+  modelContextLimits: Record<string, number> | undefined
+): number | undefined {
+  if (!modelContextLimits) return undefined
+  const model = (record?.model ?? '').trim()
+  if (!model) return undefined
+  const candidates = new Set<string>([model])
+  const source = sessionModelSource(undefined, model)
+  if (source) candidates.add(source)
+  candidates.add(`opencode/${model}`)
+  candidates.add(`antigravity/${model}`)
+  candidates.add(`opencode-go/${model}`)
+  return resolveModelContextLimitCandidates(modelContextLimits, candidates)
+}
+
 /** Copia apenas os campos públicos de uso de um dispatch (remove vínculo interno com item). */
 export function publicDispatchUsage(
-  record: LocalDispatchUsageRecord | DispatchUsage | undefined
+  record: LocalDispatchUsageRecord | DispatchUsage | undefined,
+  options: {
+    modelContextLimit?: number
+    modelContextLimits?: Record<string, number>
+  } = {}
 ): DispatchUsage | undefined {
   if (!record) return undefined
   const usage: DispatchUsage = {}
@@ -69,6 +90,17 @@ export function publicDispatchUsage(
   const rounds = cloneRoundSeries(record.rounds)
   if (rounds) usage.rounds = rounds
   if (record.tokensPartial) usage.tokensPartial = true
+  const limit =
+    typeof options.modelContextLimit === 'number' &&
+    Number.isFinite(options.modelContextLimit) &&
+    options.modelContextLimit > 0
+      ? options.modelContextLimit
+      : typeof record.modelContextLimit === 'number' &&
+          Number.isFinite(record.modelContextLimit) &&
+          record.modelContextLimit > 0
+        ? record.modelContextLimit
+        : resolveDispatchContextLimit(record, options.modelContextLimits)
+  if (limit !== undefined) usage.modelContextLimit = limit
   return Object.keys(usage).length > 0 ? usage : undefined
 }
 
@@ -212,7 +244,7 @@ export function buildItemUsage(
   const ids = new Set<string>(record.dispatchIds ?? [])
   for (const id of linkedDispatches) ids.add(id)
   for (const id of ids) {
-    const publicUsage = publicDispatchUsage(localUsage?.dispatches[id])
+    const publicUsage = publicDispatchUsage(localUsage?.dispatches[id], { modelContextLimits })
     if (publicUsage) dispatches[id] = publicUsage
   }
   if (Object.keys(dispatches).length > 0) usage.dispatches = dispatches

@@ -434,6 +434,27 @@ test('findItemUsageRecord usa fallback por dispatch e publicDispatchUsage remove
   assert.equal(built.dispatches?.ctx_w1?.dispatchStatus, 'completed')
 })
 
+test('dispatch: publicDispatchUsage/buildItemUsage resolvem o teto real do modelo do worker', () => {
+  const usage = usageFixture()
+  const dispatch = { ...usage.dispatches.ctx_w1, model: 'opencode-go/deepseek-v4.1-flash' }
+  const withModel: LocalUsageSnapshot = {
+    ...usage,
+    dispatches: { ...usage.dispatches, ctx_w1: dispatch }
+  }
+  const limits = { 'opencode-go/deepseek-v4.1-flash': 200_000 }
+  const pub = publicDispatchUsage(dispatch, { modelContextLimits: limits })
+  assert.equal(pub?.modelContextLimit, 200_000)
+  const built = buildItemUsage(usage.itemsByUid['item-95'], withModel, ['ctx_w1'], limits)
+  assert.equal(built.dispatches?.ctx_w1?.modelContextLimit, 200_000)
+  const noLimit = buildItemUsage(usage.itemsByUid['item-95'], withModel, ['ctx_w1'], undefined)
+  assert.equal(noLimit.dispatches?.ctx_w1?.modelContextLimit, undefined)
+  const override = publicDispatchUsage(dispatch, {
+    modelContextLimit: 512_000,
+    modelContextLimits: limits
+  })
+  assert.equal(override?.modelContextLimit, 512_000)
+})
+
 test('item delegado: snapshot e Finalizados preenchem Dispatches, Último worker, sessões e tokens', () => {
   const ownerChat = '28c735de-83bd-47a0-b3aa-cf77d2bc1f7c'
   const devChat = 'af7463c1-75ef-4e9f-9316-68f1a636da00'

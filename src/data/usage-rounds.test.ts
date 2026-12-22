@@ -6,6 +6,7 @@ import {
   DEFAULT_ROUND_BARS,
   botContextHealth,
   botTokenUsageParts,
+  cacheHitRate,
   contextPercentValue,
   contextTier,
   contextTierLabel,
@@ -14,6 +15,8 @@ import {
   formatBotContextSummary,
   formatBotRoundTooltip,
   formatBotTokenUsage,
+  formatCacheHitLabel,
+  formatCacheHitTooltip,
   formatCapLabel,
   formatContextPercent,
   formatContextSummary,
@@ -45,19 +48,31 @@ test('contexto: teto padrão 1M e rótulos de escala pelo teto real', () => {
   assert.equal(formatCapLabel(200_000), '200k')
 })
 
-test('faixas de contexto: <50% ok/verde, >=50% laranja, >=75% vermelho', () => {
-  assert.equal(contextTier(499_999, 1_000_000), 'ok')
-  assert.equal(contextTier(500_000, 1_000_000), 'warn')
-  assert.equal(contextTier(749_999, 1_000_000), 'warn')
-  assert.equal(contextTier(750_000, 1_000_000), 'bad')
-  assert.equal(contextTier(532_913, 1_000_000), 'warn')
-  assert.equal(contextTier(532_913, 512_000), 'bad')
-  assert.equal(contextTier(421_448, 1_000_000), 'ok')
-  assert.equal(contextTier(0, 1_000_000), 'ok')
-  assert.equal(contextTier(100, 0), 'ok')
-  assert.equal(contextTierLabel('ok'), 'ok')
-  assert.equal(contextTierLabel('warn'), 'atenção')
-  assert.equal(contextTierLabel('bad'), 'crítico')
+test('faixas de contexto unificadas (4 cores): verde <=45%, amarelo <=60%, laranja <=90%, vermelho >90%', () => {
+  assert.equal(contextTier(450_000, 1_000_000), 'green')
+  assert.equal(contextTier(450_100, 1_000_000), 'yellow')
+  assert.equal(contextTier(499_999, 1_000_000), 'yellow')
+  assert.equal(contextTier(600_000, 1_000_000), 'yellow')
+  assert.equal(contextTier(600_100, 1_000_000), 'orange')
+  assert.equal(contextTier(749_999, 1_000_000), 'orange')
+  assert.equal(contextTier(750_000, 1_000_000), 'orange')
+  assert.equal(contextTier(900_000, 1_000_000), 'orange')
+  assert.equal(contextTier(900_100, 1_000_000), 'red')
+  assert.equal(contextTier(532_913, 1_000_000), 'yellow')
+  assert.equal(contextTier(532_913, 512_000), 'red')
+  assert.equal(contextTier(421_448, 1_000_000), 'green')
+  assert.equal(contextTier(90_000, 200_000), 'green')
+  assert.equal(contextTier(90_100, 200_000), 'yellow')
+  assert.equal(contextTier(120_000, 200_000), 'yellow')
+  assert.equal(contextTier(120_100, 200_000), 'orange')
+  assert.equal(contextTier(180_000, 200_000), 'orange')
+  assert.equal(contextTier(180_100, 200_000), 'red')
+  assert.equal(contextTier(0, 1_000_000), 'green')
+  assert.equal(contextTier(100, 0), 'green')
+  assert.equal(contextTierLabel('green'), 'ok')
+  assert.equal(contextTierLabel('yellow'), 'atenção')
+  assert.equal(contextTierLabel('orange'), 'alerta')
+  assert.equal(contextTierLabel('red'), 'crítico')
   assert.equal(contextPercentValue(372_207, 1_000_000), 37.2207)
 })
 
@@ -112,10 +127,9 @@ test('formatação: pill ctx, percentual, tokens com ♻ e resumo de rodadas', (
   assert.ok(summary.includes('última 372,2k (37%)'))
   const tooltip = formatRoundTooltip(184, round(), 1_000_000, '19:36 BRT')
   assert.ok(tooltip.includes('Rodada #184 · 19:36 BRT'))
-  assert.ok(tooltip.includes('♻ da rodada passada: 2,0k'))
-  assert.ok(tooltip.includes('+ novo: 370,2k'))
-  assert.ok(tooltip.includes('= contexto: 372,2k (37% de 1M) · ok'))
-  assert.ok(tooltip.includes('↓ saída: 798'))
+  assert.ok(tooltip.includes('ctx: 372,2k (37% de 1M) · ok'))
+  assert.ok(tooltip.includes('↑ novo: 370,2k · ↻ cache: 2,0k · ↓ saída: 798'))
+  assert.equal(tooltip.includes('1ª rodada'), false)
 })
 
 test('Opção B: teto real do modelo (1M padrão, janela real quando conhecida) e rótulo de teto', () => {
@@ -208,12 +222,10 @@ test('Opção B: tooltip da barra informa rodada, BRT, contexto/teto, cache, nov
     { firstTurn: true, timeText: '17/12 20:47 BRT' }
   )
   assert.ok(firstTooltip.includes('Genesys-Cloud · Rodada #1 · 17/12 20:47 BRT'))
-  assert.ok(firstTooltip.includes('Contexto: 37,4k (3,7% de 1M)'))
-  assert.ok(firstTooltip.includes('Cache reaproveitado: 1,8k'))
-  assert.ok(firstTooltip.includes('Novo: 35,6k'))
-  assert.ok(firstTooltip.includes('Saída: 24'))
+  assert.ok(firstTooltip.includes('ctx: 37,4k (3,7% de 1M) · ok'))
+  assert.ok(firstTooltip.includes('↑ novo: 35,6k · ↻ cache: 1,8k · ↓ saída: 24'))
   assert.ok(firstTooltip.includes('1ª rodada da sessão (normal não ter cache ainda).'))
-  assert.equal(firstTooltip.includes('Cache miss:'), false)
+  assert.equal(firstTooltip.includes('cache miss'), false)
 
   const missTooltip = formatBotRoundTooltip(
     'WebLab-3D',
@@ -222,6 +234,84 @@ test('Opção B: tooltip da barra informa rodada, BRT, contexto/teto, cache, nov
     200_000,
     { cacheMiss: true, timeText: '15/12 13:25 BRT' }
   )
-  assert.ok(missTooltip.includes('Contexto: 103,3k (52% de 200k)'))
-  assert.ok(missTooltip.includes('⚠ Cache miss: contexto reenviado como entrada nova'))
+  assert.ok(missTooltip.includes('ctx: 103,3k (52% de 200k) · atenção'))
+  assert.ok(missTooltip.includes('↑ novo: 101,6k · ↻ cache: 1,8k · ↓ saída: 97'))
+  assert.ok(missTooltip.includes('⚠ cache miss: contexto reenviado como entrada nova'))
+})
+
+test('% cache hit: fórmula cacheRead / (input + cacheRead); cacheWrite nunca entra', () => {
+  const hit = cacheHitRate({ input: 250, cacheRead: 750, cacheWrite: 9_000 }, { roundCount: 2 })
+  assert.ok(hit)
+  assert.equal(hit?.percent, 75)
+  assert.equal(hit?.text, '75%')
+  assert.equal(hit?.partial, false)
+  const withWrite = cacheHitRate({ input: 250, cacheRead: 750, cacheWrite: 100_000 }, { roundCount: 5 })
+  assert.equal(withWrite?.percent, 75)
+  assert.equal(formatCacheHitLabel(hit), 'cache hit 75%')
+  assert.equal(cacheHitRate({ input: 1000, cacheRead: 0 }, { roundCount: 2 })?.text, '0%')
+  assert.equal(cacheHitRate({ input: 0, cacheRead: 0 }, { roundCount: 2 }), null)
+  assert.equal(cacheHitRate({ input: -1, cacheRead: 50 }, { roundCount: 2 }), null)
+  assert.equal(cacheHitRate({ input: 50, cacheRead: Number.NaN }, { roundCount: 2 }), null)
+  assert.equal(cacheHitRate(undefined, { roundCount: 2 }), null)
+})
+
+test('% cache hit: 1ª rodada oculta (sem cache ainda, nunca 0% falso)', () => {
+  assert.equal(cacheHitRate({ input: 1000, cacheRead: 0 }, { roundCount: 1 }), null)
+  assert.equal(cacheHitRate({ input: 1000, cacheRead: 5 }, { roundCount: 1 }), null)
+  assert.equal(cacheHitRate({ input: 1000, cacheRead: 500 }, { roundCount: 0 }), null)
+})
+
+test('% cache hit: chatTelemetryAvailable === false oculta mesmo com tokens e rodadas', () => {
+  assert.equal(
+    cacheHitRate(
+      { input: 1000, cacheRead: 1000 },
+      { roundCount: 3, telemetryAvailable: false }
+    ),
+    null
+  )
+  assert.equal(
+    cacheHitRate(
+      { input: 1000, cacheRead: 1000 },
+      { roundCount: 3, telemetryAvailable: true }
+    )?.text,
+    '50%'
+  )
+})
+
+test('% cache hit: tokensPartial === true rotula parcial explicitamente', () => {
+  const partial = cacheHitRate(
+    { input: 100, cacheRead: 900 },
+    { roundCount: 4, partial: true }
+  )
+  assert.ok(partial)
+  assert.equal(partial?.partial, true)
+  assert.equal(partial?.text, '90%')
+  assert.ok(formatCacheHitLabel(partial).includes('parcial'))
+  assert.ok(formatCacheHitLabel(partial).includes('90%'))
+  const tip = formatCacheHitTooltip(partial, { input: 100, cacheRead: 900 })
+  assert.ok(tip.includes('cache lido 900 / (novo 100 + cache lido 900)'))
+  assert.ok(tip.includes('parcial'))
+  const closed = cacheHitRate({ input: 100, cacheRead: 900 }, { roundCount: 4 })
+  assert.equal(formatCacheHitLabel(closed), 'cache hit 90%')
+})
+
+test('% cache hit: pós-/clear (providerContextBoundary) oculta na 1ª rodada e calcula após a 2ª', () => {
+  assert.equal(
+    cacheHitRate(
+      { input: 500, cacheRead: 0 },
+      { roundCount: 1, afterContextBoundary: true }
+    ),
+    null
+  )
+  assert.equal(
+    cacheHitRate(
+      { input: 500, cacheRead: 500 },
+      { roundCount: 2, afterContextBoundary: true }
+    )?.percent,
+    50
+  )
+  assert.equal(
+    cacheHitRate({ input: 500, cacheRead: 500 }, { afterContextBoundary: true }),
+    null
+  )
 })

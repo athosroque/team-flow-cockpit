@@ -3408,7 +3408,7 @@ test('worktree.identity.key propaga para worker, timeline e linkedWorkspace do i
   assert.equal(workerNode?.worktreeIdentityKey, 'repo-1::/work/ui')
 })
 
-test('Bloco B: próximo passo em 1·Autor não cita PR/CI sem PR linkado ou menção explícita', () => {
+test('Bloco B: próximo passo em 1·Autor só cita PR/CI com PR real linkado (sem chute por regex)', () => {
   const plain = item({ number: 601, title: 'Implementar refinamentos', status: 'in-progress' })
   assert.equal(
     deriveNextStep(plain, 'in-progress', 'autor', 'ctx_a'),
@@ -3435,13 +3435,30 @@ test('Bloco B: próximo passo em 1·Autor não cita PR/CI sem PR linkado ou men�
 
   const mentionedPr = item({
     number: 603,
-    title: 'Ajustes finais',
+    title: 'Ajustes finais do PR',
     status: 'in-progress',
     doneMeans: 'PR aprovado e CI verde.'
   })
-  assert.match(
+  assert.equal(
     deriveNextStep(mentionedPr, 'in-progress', 'autor', 'ctx_c'),
-    /abrir PR \/ aguardar CI/
+    'Worker ctx_c executando'
+  )
+  assert.equal(
+    deriveNextStep(mentionedPr, 'in-progress', 'autor', 'ctx_c', 240, {
+      ownerBotName: 'Frontend Bot'
+    }),
+    'Worker ctx_c executando · aguardando revisão do Frontend Bot'
+  )
+
+  const linkedPrNumber = item({
+    number: 606,
+    title: 'Ajustes finais',
+    status: 'in-progress',
+    links: [{ kind: 'pr', pr: { number: 42, state: 'open' } }]
+  })
+  assert.equal(
+    deriveNextStep(linkedPrNumber, 'in-progress', 'autor', 'ctx_f'),
+    'Worker ctx_f executando · abrir PR / aguardar CI'
   )
 
   const withWait = item({

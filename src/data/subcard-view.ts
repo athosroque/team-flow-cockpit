@@ -225,6 +225,33 @@ export function friendlyDispatchLabel(
   return `Worker #${ordinal ?? 1}`
 }
 
+/** Fallback seguro para dispatch nao indexado: ID curto, nunca `Worker #1` inventado. */
+export function shortDispatchFallbackId(dispatchId: string | null | undefined): string {
+  const clean = normalizeId(dispatchId)
+  if (!clean) return ''
+  if (clean.length <= 10) return clean
+  return `${clean.slice(0, 10)}…`
+}
+
+/**
+ * Troca IDs tecnicos (`ctx_...`) no texto do Drawer por `Worker #N` somente quando o
+ * ordinal existe no indice real; desconhecido mantem o ID curto (nunca `Worker #1`).
+ */
+export function humanizeDispatchText(
+  text: string,
+  index: WorkerOrdinalIndex | null | undefined
+): string {
+  return String(text ?? '').replace(
+    /(^|[^A-Za-z0-9_])(?:(Worker|worker|WORKER)\s+)?(ctx_[A-Za-z0-9_-]+)/g,
+    (match, lead: string, workerWord: string | undefined, id: string) => {
+      const ordinal = workerOrdinalFor(index, id)
+      if (ordinal !== undefined) return `${lead}Worker #${ordinal}`
+      const shortId = shortDispatchFallbackId(id)
+      return workerWord ? `${lead}${workerWord} ${shortId}` : `${lead}${shortId}`
+    }
+  )
+}
+
 export function technicalIdCopyTitle(dispatchId: string): string {
   return `${TECHNICAL_ID_COPY_PREFIX}${dispatchId}`
 }

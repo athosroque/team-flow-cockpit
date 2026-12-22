@@ -852,7 +852,7 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(dom.root.innerHTML.includes('138,0k / 200k · 69%'))
     assert.ok(dom.root.innerHTML.includes('ctx-pill ctx-tone-orange'))
     assert.ok(dom.root.innerHTML.includes('bot-hbar-fill ctx-fill-orange'))
-    assert.ok(dom.root.innerHTML.includes('<span class="bot-hbar-label">200k</span>'))
+    assert.ok(dom.root.innerHTML.includes('<span class="bot-hbar-label">69% de 200k</span>'))
     assert.equal(dom.root.innerHTML.includes('janela real'), false)
     assert.equal(dom.root.innerHTML.includes('model-cap'), false)
     assert.equal(dom.root.innerHTML.includes('data-lbl="150k"'), false)
@@ -1068,7 +1068,8 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(dom.drawer.innerHTML.includes('atenção'))
     // Worker stop_unknown sem completed_at só em usage.dispatches (fora de timelineNodes):
     // aparece na lista sem duplicar o worker que está nos dois, com tempo "—" e parciais.
-    assert.ok(dom.drawer.innerHTML.includes('Execuções (2)'))
+    assert.ok(dom.drawer.innerHTML.includes('<span class="k">Execuções</span>'))
+    assert.ok(dom.drawer.innerHTML.includes('Workers (2)'))
     assert.ok(dom.drawer.innerHTML.includes('2 worker(s)'))
     assert.ok(dom.drawer.innerHTML.includes('1 sem fim registrado (não soma tempo)'))
     assert.ok(dom.drawer.innerHTML.includes('data-copy-dispatch-id="ctx_sem_fim"'))
