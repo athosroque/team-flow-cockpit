@@ -20,7 +20,8 @@ import {
   modelLabelForModelSource,
   resolveDispatchLifecycleState
 } from './item-delegations'
-import { engineLabel, workerStateLabel } from './view-helpers'
+import { engineLabel, isValidTimestampMs, workerStateLabel } from './view-helpers'
+import { hasTokenUsage } from './usage-format'
 
 function cloneRoundSeries(series: TokenRoundSeries | undefined): TokenRoundSeries | undefined {
   if (!series) return undefined
@@ -296,6 +297,51 @@ export function chatTelemetryAvailableFor(
   if (!key) return undefined
   const value = localUsage.chatTelemetryAvailable?.[key]
   return typeof value === 'boolean' ? value : undefined
+}
+
+/** `true` quando o chat tem telemetria local válida (tokens, rodadas ou transcript lido). */
+export function chatHasLocalTelemetryFor(
+  localUsage: LocalUsageSnapshot | undefined,
+  chatId: string | undefined | null
+): boolean {
+  if (!localUsage || !chatId) return false
+  const key = chatId.trim().toLowerCase()
+  if (!key) return false
+  const tokens = localUsage.chatTokens?.[key]
+  if (tokens && hasTokenUsage(tokens)) return true
+  const series = localUsage.chatRounds?.[key]
+  if (series && (series.total > 0 || series.rounds.length > 0)) return true
+  return localUsage.chatTelemetryAvailable?.[key] === true
+}
+
+/** Último timestamp real (ms UTC) das rodadas locais de um chat, quando houver. */
+export function chatTelemetryLastAtMs(
+  localUsage: LocalUsageSnapshot | undefined,
+  chatId: string | undefined | null
+): number | undefined {
+  if (!localUsage || !chatId) return undefined
+  const key = chatId.trim().toLowerCase()
+  if (!key) return undefined
+  const rounds = localUsage.chatRounds?.[key]?.rounds
+  if (!Array.isArray(rounds)) return undefined
+  let latest: number | undefined
+  for (const round of rounds) {
+    if (!round || !isValidTimestampMs(round.atMs)) continue
+    if (latest === undefined || round.atMs > latest) latest = round.atMs
+  }
+  return latest
+}
+
+/** Último turno registrado da sessão do chat (`agent-session-domain.db`), em ms UTC. */
+export function chatSessionLastTurnAtMs(
+  localUsage: LocalUsageSnapshot | undefined,
+  chatId: string | undefined | null
+): number | undefined {
+  if (!localUsage || !chatId) return undefined
+  const key = chatId.trim().toLowerCase()
+  if (!key) return undefined
+  const value = localUsage.sessionModels?.[key]?.lastTurnAtMs
+  return isValidTimestampMs(value) ? value : undefined
 }
 
 const MAX_PUBLIC_ACTIVITY_FEED = 25

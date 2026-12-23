@@ -682,3 +682,40 @@ test('openBot e openWorkspace aceitam platform injetável no fallback', async ()
   )
   assert.equal(wsWinResult.fallbackCommand, "orca.exe worktree activate --worktree 'folder:abc'")
 })
+
+test('Host API verificada (.orca/types 1.10): sem método nativo de chat específico; openBot mantém a Home via workspace.open sem chamar método inexistente', async () => {
+  const { host, calls } = fakeHost({
+    methods: ['workspace.list', 'workspace.open'],
+    workspaces: [
+      {
+        id: 'ws-home',
+        name: 'Profile Bot',
+        path: 'C:\\Users\\user\\.orca\\bots\\profileBot',
+        kind: 'folder'
+      }
+    ]
+  })
+  assert.equal(host.has('bot.open'), false)
+  assert.equal(host.has('bots.chats.open'), false)
+
+  const result = await openBot(host, {
+    ...botInput,
+    chatId: 'chat-new-especifico',
+    hostId: 'local'
+  })
+  assert.deepEqual(result, { ok: true, opened: 'workspace', workspaceId: 'ws-home' })
+  assert.deepEqual(calls.at(-1), {
+    method: 'workspace.open',
+    params: { workspaceId: 'ws-home' }
+  })
+  assert.equal(
+    calls.some(
+      (call) =>
+        call.method === 'bot.open' ||
+        call.method === 'bots.chats.open' ||
+        call.method === 'bots.chat.open' ||
+        call.method.includes('chat')
+    ),
+    false
+  )
+})

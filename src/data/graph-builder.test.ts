@@ -4,6 +4,7 @@ import { assert, test } from 'orca/testing'
 import {
   buildItemTimeline,
   buildSnapshot,
+  compactSnapshotToByteBudget,
   ageBand,
   classifyWorkerAttention,
   deriveItemOrigin,
@@ -34,6 +35,7 @@ import {
   workerStateTone
 } from './graph-builder'
 import { resolveAvatarSource, modelLabelFor } from './bot-fs-reader'
+import { toJsonSnapshot } from './json-snapshot'
 import type {
   BotFsRecord,
   ItemTimelineNode,
@@ -4625,23 +4627,34 @@ function item113Snapshot(homeCleared: boolean): ReturnType<typeof buildSnapshot>
   })
 }
 
-test('item 113: topo do card fixo no chat Home mesmo com chat de handoff e worker ativos', () => {
+test('item 113: card segue o chat mais recente com telemetria e isola métricas do worker', () => {
   const snap = item113Snapshot(false)
   const bot = snap.bots.find((entry) => entry.id === 'bot-orca')
   assert.ok(bot)
-  assert.equal(bot?.chatScopeLabel, 'Home')
-  assert.equal(bot?.chatUsageId, 'chat-home')
+  // Home tem telemetria, mas o chat de handoff (home:false) é mais recente e vence a seleção.
+  assert.equal(bot?.chatScopeLabel, 'Team lead-3D: Item 112')
+  assert.equal(bot?.chatUsageId, 'chat-handoff')
+  // Modelo/esforço do topo seguem o chat de modelo (Home) sem mudança de escopo.
   assert.equal(bot?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
   assert.equal(bot?.effort, 'HIGH')
   assert.equal(bot?.effortSource, 'default')
   assert.equal(bot?.modelContextLimit, 1_000_000)
-  assert.equal(bot?.chatLastActivityAtMs, NOW - 10_000)
+  assert.equal(bot?.chatLastActivityAtMs, NOW - 1_000)
   assert.deepEqual(
     bot?.chatTokens,
-    item113Tokens({ input: 439_700, output: 25_600, cacheRead: 5_540_000 })
+    item113Tokens({ input: 49_200, output: 456, cacheRead: 76_800 })
   )
-  assert.equal(bot?.chatRounds?.total, 66)
-  assert.equal(bot?.chatRounds?.lastContext, 136_200)
+  assert.equal(bot?.chatRounds?.total, 3)
+  assert.equal(bot?.chatRounds?.lastContext, 50_900)
+  assert.equal(bot?.telemetryChat?.sessionId, 'chat-handoff')
+  assert.equal(bot?.telemetryChat?.isHome, false)
+  assert.equal(bot?.telemetryChat?.hasLocalTelemetry, true)
+  assert.equal(bot?.telemetryChat?.lastActivityAtMs, NOW - 1_000)
+  assert.match(bot?.telemetryChat?.lastActivityAt ?? '', /BRT$/)
+  assert.equal(bot?.latestChat?.sessionId, 'chat-handoff')
+  assert.equal(bot?.hasLocalTelemetry, true)
+  assert.equal(bot?.lastActivityAtMs, NOW - 1_000)
+  assert.match(bot?.lastActivityAt ?? '', /BRT$/)
   assert.equal(bot?.liveState, 'working')
   assert.equal(bot?.openItemsCount, 1)
 
@@ -4664,7 +4677,6 @@ test('item 113: topo do card fixo no chat Home mesmo com chat de handoff e worke
   assert.equal(session?.rounds?.lastContext, 50_900)
   assert.equal(session?.usage?.rounds?.total, 3)
   assert.equal(session?.cacheMisses, 0)
-  assert.equal(session?.rounds?.lastContext === bot?.chatRounds?.lastContext, false)
 
   const worker = bot?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_handoff')
   assert.ok(worker, 'worker ativo deve aparecer em activeWorkers')
@@ -4685,16 +4697,28 @@ test('item 113: topo do card fixo no chat Home mesmo com chat de handoff e worke
   assert.equal(worker?.cacheMisses, 2)
   assert.equal(worker?.rounds?.rounds[1]?.cacheMiss, true)
   assert.equal(worker?.tokens?.input === bot?.chatTokens?.input, false)
+  assert.equal(worker?.rounds?.lastContext === session?.rounds?.lastContext, false)
 })
 
-test('item 113: pós-/clear preserva Home limpo no topo sem herdar métricas do handoff nem do worker', () => {
+test('item 113: Home limpa/vazia não zera o card quando o chat mais recente (--chat new/handoff) tem telemetria', () => {
   const snap = item113Snapshot(true)
   const bot = snap.bots.find((entry) => entry.id === 'bot-orca')
   assert.ok(bot)
-  assert.equal(bot?.chatScopeLabel, 'Home')
-  assert.equal(bot?.chatTokens, undefined)
-  assert.equal(bot?.chatRounds, undefined)
-  assert.equal(bot?.chatUsageId, undefined)
+  assert.equal(bot?.chatScopeLabel, 'Team lead-3D: Item 112')
+  assert.equal(bot?.chatUsageId, 'chat-handoff')
+  assert.deepEqual(
+    bot?.chatTokens,
+    item113Tokens({ input: 49_200, output: 456, cacheRead: 76_800 })
+  )
+  assert.equal(bot?.chatRounds?.total, 3)
+  assert.equal(bot?.chatRounds?.lastContext, 50_900)
+  assert.equal(bot?.telemetryChat?.sessionId, 'chat-handoff')
+  assert.equal(bot?.telemetryChat?.isHome, false)
+  assert.equal(bot?.telemetryChat?.hasLocalTelemetry, true)
+  assert.equal(bot?.latestChat?.sessionId, 'chat-handoff')
+  assert.equal(bot?.hasLocalTelemetry, true)
+  assert.equal(bot?.chatLastActivityAtMs, NOW - 1_000)
+  assert.equal(bot?.lastActivityAtMs, NOW - 1_000)
   // Modelo/esforço vivos do Home continuam (pós-/clear não é modelo vazio).
   assert.equal(bot?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
   assert.equal(bot?.effort, 'HIGH')
@@ -4823,4 +4847,412 @@ test('Item 121 (9): worker-delegation sai do remetente (dono do item) para o des
   assert.equal(edge?.toBotId, 'bot-dev', 'destinatário é o bot que executa o worker (Orca-Dev)')
   assert.equal(edge?.itemNumber, 121)
   assert.equal(edge?.active, true)
+})
+
+// --- Estágio 1: telemetria multi-chat e última atividade real -----------------------------
+
+function emptyUsageSnapshot(): LocalUsageSnapshot {
+  return {
+    chatTokens: {},
+    chatRounds: {},
+    dispatches: {},
+    itemsByUid: {},
+    itemsByKey: {}
+  }
+}
+
+function addChatTelemetry(
+  usage: LocalUsageSnapshot,
+  chatId: string,
+  lastRoundAtMs: number,
+  context = 32_000
+): void {
+  usage.chatTokens[chatId] = {
+    input: 12_000,
+    output: 900,
+    cacheRead: 40_000,
+    cacheWrite: 0,
+    reasoning: 100
+  }
+  usage.chatRounds[chatId] = {
+    rounds: [
+      {
+        atMs: lastRoundAtMs - 60_000,
+        input: 5_000,
+        cacheRead: 15_000,
+        cacheWrite: 0,
+        context: 20_000,
+        output: 400
+      },
+      {
+        atMs: lastRoundAtMs,
+        input: 7_000,
+        cacheRead: 25_000,
+        cacheWrite: 0,
+        context,
+        output: 500
+      }
+    ],
+    total: 2,
+    medianContext: context,
+    peakContext: context,
+    peakRound: 2,
+    lastContext: context,
+    missCount: 0
+  }
+}
+
+test('telemetria: Home limpa/parada + --chat new recente (OpenCode) seleciona o chat novo sem sinal falso de ausência', () => {
+  const usage = emptyUsageSnapshot()
+  addChatTelemetry(usage, 'chat-new', NOW - 10_000)
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'oc-bot', id: 'bot-oc', name: 'OC Bot', agent: 'opencode' })],
+    botMeta: [{ id: 'bot-oc', name: 'OC Bot', agent: 'opencode', hostKind: 'local' }],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {},
+    botChats: {
+      'bot-oc': [
+        {
+          id: 'chat-home',
+          title: 'Home',
+          home: true,
+          lastActivityAt: NOW - 43 * 3_600_000
+        },
+        {
+          id: 'chat-new',
+          title: 'Nova sessão',
+          home: false,
+          lastActivityAt: NOW - 5_000
+        }
+      ]
+    },
+    localUsage: usage
+  })
+  const bot = snap.bots[0]
+  assert.equal(bot?.telemetryChat?.sessionId, 'chat-new')
+  assert.equal(bot?.telemetryChat?.title, 'Nova sessão')
+  assert.equal(bot?.telemetryChat?.isHome, false)
+  assert.equal(bot?.telemetryChat?.hasLocalTelemetry, true)
+  assert.equal(bot?.telemetryChat?.lastActivityAtMs, NOW - 5_000)
+  assert.match(bot?.telemetryChat?.lastActivityAt ?? '', /BRT$/)
+  assert.equal(bot?.latestChat?.sessionId, 'chat-new')
+  assert.equal(bot?.latestChat?.isHome, false)
+  assert.equal(bot?.hasLocalTelemetry, true)
+  assert.equal(bot?.chatScopeLabel, 'Nova sessão')
+  assert.equal(bot?.chatUsageId, 'chat-new')
+  assert.equal(bot?.chatRounds?.total, 2)
+  assert.equal(bot?.chatRounds?.lastContext, 32_000)
+  assert.deepEqual(bot?.chatTokens, {
+    input: 12_000,
+    output: 900,
+    cacheRead: 40_000,
+    cacheWrite: 0,
+    reasoning: 100
+  })
+  assert.equal(bot?.chatTelemetryAvailable, undefined)
+  assert.equal(bot?.chatLastActivityAtMs, NOW - 5_000)
+  assert.equal(bot?.lastActivityAtMs, NOW - 5_000)
+  assert.match(bot?.lastActivityAt ?? '', /BRT$/)
+})
+
+test('telemetria: Home sem transcript/antiga + --chat new recente (Antigravity) seleciona o chat com transcript válido', () => {
+  const usage = emptyUsageSnapshot()
+  addChatTelemetry(usage, 'chat-ag-new', NOW - 20_000)
+  usage.chatTelemetryAvailable = { 'chat-home': false, 'chat-ag-new': true }
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'ag-bot', id: 'bot-ag', name: 'Ag Bot', agent: 'antigravity' })],
+    botMeta: [{ id: 'bot-ag', name: 'Ag Bot', agent: 'antigravity', hostKind: 'local' }],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {},
+    botChats: {
+      'bot-ag': [
+        {
+          id: 'chat-home',
+          title: 'Home',
+          home: true,
+          lastActivityAt: NOW - 30 * 3_600_000
+        },
+        {
+          id: 'chat-ag-new',
+          title: 'Nova sessão AG',
+          home: false,
+          lastActivityAt: NOW - 8_000
+        }
+      ]
+    },
+    localUsage: usage
+  })
+  const bot = snap.bots[0]
+  assert.equal(bot?.telemetryChat?.sessionId, 'chat-ag-new')
+  assert.equal(bot?.telemetryChat?.isHome, false)
+  assert.equal(bot?.telemetryChat?.hasLocalTelemetry, true)
+  assert.equal(bot?.telemetryChat?.lastActivityAtMs, NOW - 8_000)
+  assert.equal(bot?.latestChat?.sessionId, 'chat-ag-new')
+  assert.equal(bot?.hasLocalTelemetry, true)
+  assert.equal(bot?.chatScopeLabel, 'Nova sessão AG')
+  assert.equal(bot?.chatUsageId, 'chat-ag-new')
+  assert.equal(bot?.chatTelemetryAvailable, true)
+  assert.equal(bot?.chatRounds?.total, 2)
+  assert.equal(bot?.chatTokens?.input, 12_000)
+  assert.equal(bot?.chatLastActivityAtMs, NOW - 8_000)
+  assert.equal(bot?.lastActivityAtMs, NOW - 8_000)
+})
+
+test('telemetria: Home como único chat ou mais recente continua selecionada (isHome=true) sem regressão', () => {
+  const onlyUsage = emptyUsageSnapshot()
+  addChatTelemetry(onlyUsage, 'chat-home', NOW - 20_000)
+  onlyUsage.chatTelemetryAvailable = { 'chat-home': true }
+  const onlySnap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'ag-bot', id: 'bot-ag', name: 'Ag Bot', agent: 'antigravity' })],
+    botMeta: [{ id: 'bot-ag', name: 'Ag Bot', agent: 'antigravity', hostKind: 'local' }],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {},
+    botChats: {
+      'bot-ag': [
+        { id: 'chat-home', title: 'Home', home: true, lastActivityAt: NOW - 10_000 }
+      ]
+    },
+    localUsage: onlyUsage
+  })
+  const onlyBot = onlySnap.bots[0]
+  assert.equal(onlyBot?.telemetryChat?.sessionId, 'chat-home')
+  assert.equal(onlyBot?.telemetryChat?.isHome, true)
+  assert.equal(onlyBot?.telemetryChat?.hasLocalTelemetry, true)
+  assert.equal(onlyBot?.latestChat?.sessionId, 'chat-home')
+  assert.equal(onlyBot?.latestChat?.isHome, true)
+  assert.equal(onlyBot?.hasLocalTelemetry, true)
+  assert.equal(onlyBot?.chatScopeLabel, 'Home')
+  assert.equal(onlyBot?.chatUsageId, 'chat-home')
+  assert.equal(onlyBot?.chatTelemetryAvailable, true)
+  assert.equal(onlyBot?.lastActivityAtMs, NOW - 10_000)
+
+  const bothUsage = emptyUsageSnapshot()
+  addChatTelemetry(bothUsage, 'chat-home', NOW - 30_000)
+  addChatTelemetry(bothUsage, 'chat-other', NOW - 120_000)
+  bothUsage.chatTelemetryAvailable = { 'chat-home': true, 'chat-other': true }
+  const bothSnap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'ag-bot', id: 'bot-ag', name: 'Ag Bot', agent: 'antigravity' })],
+    botMeta: [{ id: 'bot-ag', name: 'Ag Bot', agent: 'antigravity', hostKind: 'local' }],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {},
+    botChats: {
+      'bot-ag': [
+        { id: 'chat-home', title: 'Home', home: true, lastActivityAt: NOW - 1_000 },
+        {
+          id: 'chat-other',
+          title: 'Chat anterior',
+          home: false,
+          lastActivityAt: NOW - 60_000
+        }
+      ]
+    },
+    localUsage: bothUsage
+  })
+  const bothBot = bothSnap.bots[0]
+  assert.equal(bothBot?.telemetryChat?.sessionId, 'chat-home')
+  assert.equal(bothBot?.telemetryChat?.isHome, true)
+  assert.equal(bothBot?.latestChat?.sessionId, 'chat-home')
+  assert.equal(bothBot?.hasLocalTelemetry, true)
+  assert.equal(bothBot?.chatScopeLabel, 'Home')
+  assert.equal(bothBot?.chatUsageId, 'chat-home')
+  assert.equal(bothBot?.lastActivityAtMs, NOW - 1_000)
+})
+
+test('telemetria: sem nenhuma telemetria local em nenhum chat sinaliza ausência factual sem inventar números nem modelo', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'ag-empty', id: 'bot-empty', name: 'Empty Bot', agent: 'antigravity' })],
+    botMeta: [{ id: 'bot-empty', name: 'Empty Bot', agent: 'antigravity', hostKind: 'local' }],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {},
+    botChats: {
+      'bot-empty': [
+        {
+          id: 'chat-home',
+          title: 'Home',
+          home: true,
+          lastActivityAt: NOW - 30 * 3_600_000
+        },
+        {
+          id: 'chat-new',
+          title: 'Chat novo',
+          home: false,
+          lastActivityAt: NOW - 5_000
+        }
+      ]
+    },
+    localUsage: {
+      chatTokens: {},
+      chatRounds: {},
+      chatTelemetryAvailable: { 'chat-home': false, 'chat-new': false },
+      dispatches: {},
+      itemsByUid: {},
+      itemsByKey: {}
+    }
+  })
+  const bot = snap.bots[0]
+  assert.equal(bot?.hasLocalTelemetry, false)
+  assert.equal(bot?.telemetryChat?.sessionId, 'chat-home')
+  assert.equal(bot?.telemetryChat?.isHome, true)
+  assert.equal(bot?.telemetryChat?.hasLocalTelemetry, false)
+  assert.equal(bot?.latestChat?.sessionId, 'chat-new')
+  assert.equal(bot?.latestChat?.lastActivityAtMs, NOW - 5_000)
+  assert.equal(bot?.lastActivityAtMs, NOW - 5_000)
+  assert.equal(bot?.chatTokens, undefined)
+  assert.equal(bot?.chatRounds, undefined)
+  assert.equal(bot?.chatUsageId, undefined)
+  assert.equal(bot?.chatTelemetryAvailable, false)
+  assert.equal(bot?.modelStatus, 'unspecified')
+  assert.equal((bot?.modelLabel ?? '').toLowerCase().includes('deepseek'), false)
+  assert.equal((bot?.modelLabel ?? '').toLowerCase().includes('gemini'), false)
+})
+
+test('telemetria: worker e dispatch ativos mais recentes que os chats alimentam lastActivityAtMs do bot', () => {
+  const workerSnap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'dev-bot', id: 'bot-dev', name: 'Dev Bot', agent: 'opencode' })],
+    botMeta: [{ id: 'bot-dev', name: 'Dev Bot', agent: 'opencode', hostKind: 'local' }],
+    itemsByBotName: {},
+    workers: [
+      {
+        dispatchId: 'ctx_active',
+        taskId: 'task-active',
+        state: 'working',
+        agent: 'opencode',
+        workspace: 'wt-active',
+        host: 'local',
+        startedAt: NOW - 40_000
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-active',
+        bot: 'Dev Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            updatedAt: NOW - 2_000,
+            startedAt: NOW - 40_000
+          }
+        ]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'bot-dev': [
+        { id: 'chat-home', title: 'Home', home: true, lastActivityAt: NOW - 60_000 }
+      ]
+    }
+  })
+  const workerBot = workerSnap.bots[0]
+  assert.ok(workerBot?.activeWorkers.some((entry) => entry.dispatchId === 'ctx_active'))
+  assert.equal(workerBot?.latestChat?.lastActivityAtMs, NOW - 60_000)
+  assert.equal(workerBot?.lastActivityAtMs, NOW - 2_000)
+  assert.match(workerBot?.lastActivityAt ?? '', /BRT$/)
+
+  const dispatchUsage = emptyUsageSnapshot()
+  dispatchUsage.dispatches.ctx_recent = {
+    dispatchId: 'ctx_recent',
+    creatorSessionId: 'chat-home',
+    dispatchedAtMs: NOW - 100_000,
+    completedAtMs: NOW - 500,
+    timingStatus: 'completed'
+  }
+  const dispatchSnap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'dev-bot', id: 'bot-dev', name: 'Dev Bot', agent: 'opencode' })],
+    botMeta: [{ id: 'bot-dev', name: 'Dev Bot', agent: 'opencode', hostKind: 'local' }],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {},
+    botChats: {
+      'bot-dev': [
+        { id: 'chat-home', title: 'Home', home: true, lastActivityAt: NOW - 60_000 }
+      ]
+    },
+    localUsage: dispatchUsage
+  })
+  assert.equal(dispatchSnap.bots[0]?.lastActivityAtMs, NOW - 500)
+  assert.match(dispatchSnap.bots[0]?.lastActivityAt ?? '', /BRT$/)
+})
+
+test('telemetria: compactSnapshotToByteBudget e toJsonSnapshot preservam novos campos no teto de 256 KB', () => {
+  const usage = emptyUsageSnapshot()
+  addChatTelemetry(usage, 'chat-new', NOW - 10_000)
+  const heavyItems = Array.from({ length: 80 }, (_, index) =>
+    item({
+      number: 900 + index,
+      title: `Item grande ${index}`,
+      status: 'in-progress',
+      description: 'Descrição longa '.repeat(80),
+      doneMeans: 'Critério de pronto '.repeat(120)
+    })
+  )
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'oc-bot', id: 'bot-oc', name: 'OC Bot', agent: 'opencode' })],
+    botMeta: [{ id: 'bot-oc', name: 'OC Bot', agent: 'opencode', hostKind: 'local' }],
+    itemsByBotName: { 'bot-oc': heavyItems },
+    workers: [],
+    worktrees: [],
+    workerShows: {},
+    botChats: {
+      'bot-oc': [
+        { id: 'chat-home', title: 'Home', home: true, lastActivityAt: NOW - 43 * 3_600_000 },
+        { id: 'chat-new', title: 'Nova sessão', home: false, lastActivityAt: NOW - 5_000 }
+      ]
+    },
+    localUsage: usage
+  })
+  const compiled = compactSnapshotToByteBudget(snap, 256 * 1024)
+  assert.equal(compiled.compacted, true)
+  assert.equal(compiled.withinBudget, true)
+  assert.ok(compiled.bytes <= 256 * 1024)
+  const bot = compiled.snapshot.bots[0]
+  assert.equal(bot?.telemetryChat?.sessionId, 'chat-new')
+  assert.equal(bot?.telemetryChat?.isHome, false)
+  assert.equal(bot?.telemetryChat?.hasLocalTelemetry, true)
+  assert.equal(bot?.telemetryChat?.lastActivityAtMs, NOW - 5_000)
+  assert.equal(bot?.latestChat?.sessionId, 'chat-new')
+  assert.equal(bot?.hasLocalTelemetry, true)
+  assert.equal(bot?.lastActivityAtMs, NOW - 5_000)
+  assert.match(bot?.lastActivityAt ?? '', /BRT$/)
+  assert.equal(bot?.chatRounds?.total, 2)
+
+  const clean = toJsonSnapshot({
+    ...(bot as NonNullable<typeof bot>),
+    absentField: undefined
+  }) as Record<string, unknown>
+  assert.equal(Object.prototype.hasOwnProperty.call(clean, 'absentField'), false)
+  assert.equal((clean.telemetryChat as { sessionId?: string } | undefined)?.sessionId, 'chat-new')
+  assert.equal((clean.latestChat as { sessionId?: string } | undefined)?.sessionId, 'chat-new')
+  assert.equal(clean.hasLocalTelemetry, true)
+  assert.equal(clean.lastActivityAtMs, NOW - 5_000)
+  assert.match(String(clean.lastActivityAt ?? ''), /BRT$/)
 })

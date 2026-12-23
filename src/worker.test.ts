@@ -27,6 +27,7 @@ import type {
   BotFsRecord,
   BotNode,
   DoneHistoryResult,
+  LocalUsageSnapshot,
   RawWorker,
   RawWorktree,
   SnapshotDegradation,
@@ -501,6 +502,90 @@ test('gather: modelo/provedor selecionado no chat Home vem do banco local sem no
   assert.equal(switched?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
   assert.equal(switched?.modelContextLimit, 1_000_000)
   assert.notEqual(signatureOf(first.snapshot), signatureOf(second.snapshot))
+})
+
+test('gather: telemetria multi-chat lê todos os chats (Home + --chat new) e escolhe o mais recente com telemetria', async () => {
+  const now = 1_800_000_000_000
+  const capturedChatIds: string[][] = []
+  const bridge = {
+    configure: () => undefined,
+    botList: async () => [{ id: 'bot-x', name: 'Orca-Dev', agent: 'antigravity' }],
+    botListLocalFailed: () => false,
+    botScopeFor: () => 'local',
+    botEnvironmentFor: () => null,
+    workerList: async () => [],
+    worktreePs: async () => [],
+    workerScopeFor: () => 'local',
+    worktreeScopeFor: () => 'local',
+    remoteHostId: async () => 'local',
+    botChats: async () => [
+      { id: 'chat-home', title: 'Home', home: true, lastActivityAt: now - 43 * 3_600_000 },
+      { id: 'chat-new', title: 'Nova sessão', home: false, lastActivityAt: now - 5_000 },
+      { id: 'chat-closed', title: 'Fechado', closed: true, lastActivityAt: now - 90 * 3_600_000 }
+    ],
+    agentList: async () => [],
+    botItems: async () => [],
+    botItemsAll: async () => ({ items: [], cached: false, truncated: false }),
+    workerShow: async () => null,
+    workerListPaginationWarning: () => null,
+    diagnostics: () => undefined,
+    degradation: () => ({ degraded: false, sources: [] }),
+    listPairedServers: async () => []
+  } as unknown as ReturnType<typeof createBridge>
+  const localUsage: LocalUsageSnapshot = {
+    sessionModels: {},
+    chatTokens: {
+      'chat-new': { input: 12_000, output: 900, cacheRead: 40_000, cacheWrite: 0, reasoning: 100 }
+    },
+    chatRounds: {
+      'chat-new': {
+        rounds: [
+          {
+            atMs: now - 12_000,
+            input: 12_000,
+            cacheRead: 40_000,
+            cacheWrite: 0,
+            context: 52_000,
+            output: 900
+          }
+        ],
+        total: 1,
+        medianContext: 52_000,
+        peakContext: 52_000,
+        peakRound: 1,
+        lastContext: 52_000,
+        missCount: 0
+      }
+    },
+    chatTelemetryAvailable: { 'chat-home': false, 'chat-new': true, 'chat-closed': false },
+    dispatches: {},
+    itemsByUid: {},
+    itemsByKey: {}
+  }
+  const snapshot = await gather({} as OrcaWorkerApi, baseSettings(), true, {
+    bridge,
+    loadBotRecords: async () => [],
+    loadRemoteBotRecords: async () => [],
+    loadLocalOverlay: async () => ({}),
+    readOpencodeGlobalModel: async () => null,
+    readLocalUsage: async (options) => {
+      capturedChatIds.push([...(options?.chatIds ?? [])])
+      return localUsage
+    },
+    now: () => now
+  })
+  assert.ok(capturedChatIds[0]?.includes('chat-home'))
+  assert.ok(capturedChatIds[0]?.includes('chat-new'))
+  assert.ok(capturedChatIds[0]?.includes('chat-closed'))
+  const bot = snapshot.bots.find((entry) => entry.id === 'bot-x')
+  assert.equal(bot?.telemetryChat?.sessionId, 'chat-new')
+  assert.equal(bot?.telemetryChat?.isHome, false)
+  assert.equal(bot?.telemetryChat?.hasLocalTelemetry, true)
+  assert.equal(bot?.hasLocalTelemetry, true)
+  assert.equal(bot?.chatTelemetryAvailable, true)
+  assert.equal(bot?.chatScopeLabel, 'Nova sessão')
+  assert.equal(bot?.chatUsageId, 'chat-new')
+  assert.equal(bot?.lastActivityAtMs, now - 5_000)
 })
 
 test('readSettings lê cliPath, language, localOverlayPath e targetEnvironment padrão local', async () => {

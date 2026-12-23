@@ -15,6 +15,7 @@ import {
   cleanDecorativeTitle,
   compactModelLabel,
   engineLabel,
+  formatBrasiliaDateTime,
   formatPrLabel,
   formatUtcTimesToBrasilia,
   hostKindOf,
@@ -40,8 +41,11 @@ import { mergeDispatchLinksWithUsage } from './item-delegations'
 import {
   activityFeedFor,
   buildItemUsage,
+  chatHasLocalTelemetryFor,
   chatRoundsFor,
+  chatSessionLastTurnAtMs,
   chatTelemetryAvailableFor,
+  chatTelemetryLastAtMs,
   chatTokensFor,
   findItemUsageRecord,
   publicDispatchUsage,
@@ -51,6 +55,7 @@ import { mergeLiveActionIntoToolLog } from './worker-tool-log'
 import type {
   ActivityFeedEvent,
   AgentEngine,
+  BotChatRef,
   BotLiveState,
   BotMeta,
   BotNode,
@@ -63,6 +68,7 @@ import type {
   FlowStage,
   FlowSummary,
   LocalOverlay,
+  LocalUsageSnapshot,
   HostKind,
   ItemTimelineNode,
   ModelStatus,
@@ -75,6 +81,8 @@ import type {
   TaskFlowItem,
   TaskStatus,
   TelemetrySnapshot,
+  TokenRoundSeries,
+  TokenUsageSummary,
   WorkerChild,
   WorkerExecution,
   WorkerShowInfo,
@@ -378,6 +386,206 @@ export function modelChatForBot(chats: readonly RawBotChat[]): RawBotChat | unde
   const home = chats.filter((chat) => chat.home === true)
   if (home.length > 0) return latestChatByActivity(home)
   return latestChatByActivity(open.length > 0 ? open : chats)
+}
+
+function chatSessionIdOf(chat: RawBotChat | undefined): string | undefined {
+  if (!chat) return undefined
+  const id = cleanText(chat.id)
+  if (id) return id
+  return normalizeOrcaSessionId(chat.orcaSessionId)
+}
+
+/** Atividade real do chat: máximo entre `lastActivityAt`, último turno e última rodada local. */
+function chatActivityAtMs(
+  chat: RawBotChat,
+  localUsage: LocalUsageSnapshot | undefined
+): number | undefined {
+  const sessionId = chatSessionIdOf(chat)
+  return latestTimestamp(
+    validTimestamp(chat.lastActivityAt),
+    sessionId ? chatSessionLastTurnAtMs(localUsage, sessionId) : undefined,
+    sessionId ? chatTelemetryLastAtMs(localUsage, sessionId) : undefined
+  )
+}
+
+interface BotChatSignal {
+  chat: RawBotChat
+  sessionId: string
+  title?: string
+  isHome: boolean
+  activityAtMs?: number
+  hasLocalTelemetry?: boolean
+}
+
+export interface BotChatSelection {
+  telemetryChat?: BotChatRef
+  latestChat?: BotChatRef
+  hasLocalTelemetry?: boolean
+  latestChatActivityAtMs?: number
+  chatScopeLabel?: string
+  chatTokens?: TokenUsageSummary
+  chatRounds?: TokenRoundSeries
+  chatUsageId?: string
+  chatTelemetryAvailable?: boolean
+  chatLastActivityAtMs?: number
+}
+
+function botChatSignals(
+  chats: readonly RawBotChat[],
+  localUsage: LocalUsageSnapshot | undefined,
+  telemetryChecked: boolean
+): BotChatSignal[] {
+  const signals: BotChatSignal[] = []
+  for (const chat of chats) {
+    if (!chat || typeof chat !== 'object') continue
+    const sessionId = chatSessionIdOf(chat)
+    if (!sessionId) continue
+    const title = cleanText(chat.title)
+    const activityAtMs = chatActivityAtMs(chat, localUsage)
+    const hasLocalTelemetry = telemetryChecked
+      ? chatHasLocalTelemetryFor(localUsage, sessionId)
+      : undefined
+    signals.push({
+      chat,
+      sessionId,
+      ...(title ? { title } : {}),
+      isHome: chatRecordIsHome(chat),
+      ...(activityAtMs !== undefined ? { activityAtMs } : {}),
+      ...(hasLocalTelemetry !== undefined ? { hasLocalTelemetry } : {})
+    })
+  }
+  return signals
+}
+
+function botChatRefFor(signal: BotChatSignal): BotChatRef {
+  return {
+    sessionId: signal.sessionId,
+    ...(signal.title ? { title: short(signal.title, 200) } : {}),
+    isHome: signal.isHome,
+    ...(signal.activityAtMs !== undefined
+      ? {
+          lastActivityAtMs: signal.activityAtMs,
+          lastActivityAt: formatBrasiliaDateTime(signal.activityAtMs)
+        }
+      : {}),
+    ...(signal.hasLocalTelemetry !== undefined
+      ? { hasLocalTelemetry: signal.hasLocalTelemetry }
+      : {})
+  }
+}
+
+function latestChatSignal(signals: readonly BotChatSignal[]): BotChatSignal | undefined {
+  let latest: BotChatSignal | undefined
+  for (const signal of signals) {
+    if (signal.activityAtMs === undefined) continue
+    if (!latest || (latest.activityAtMs ?? -1) < signal.activityAtMs) latest = signal
+  }
+  return latest ?? signals[0]
+}
+
+/**
+ * Seleciona o chat de telemetria/gráfico: o mais recente com telemetria local válida
+ * (Home só quando for o mais recente ou o único); sem telemetria em nenhum chat, cai no
+ * chat de modelo/Home e marca `hasLocalTelemetry: false` de forma factual.
+ */
+export function selectBotChats(
+  chats: readonly RawBotChat[],
+  localUsage: LocalUsageSnapshot | undefined,
+  options: { telemetryChecked: boolean; fallbackChat?: RawBotChat }
+): BotChatSelection {
+  const signals = botChatSignals(chats, localUsage, options.telemetryChecked)
+  if (signals.length === 0) return {}
+  const fallbackId = chatSessionIdOf(options.fallbackChat)
+  const fallbackSignal =
+    (fallbackId
+      ? signals.find(
+          (signal) => signal.sessionId.toLowerCase() === fallbackId.toLowerCase()
+        )
+      : undefined) ?? signals[0]
+  const latest = latestChatSignal(signals)
+  const latestChatActivityAtMs = signals.reduce<number | undefined>((max, signal) => {
+    if (signal.activityAtMs === undefined) return max
+    return max === undefined || signal.activityAtMs > max ? signal.activityAtMs : max
+  }, undefined)
+  let telemetry: BotChatSignal | undefined
+  if (options.telemetryChecked) {
+    for (const signal of signals) {
+      if (signal.hasLocalTelemetry !== true) continue
+      if (!telemetry || (signal.activityAtMs ?? -1) > (telemetry.activityAtMs ?? -1)) {
+        telemetry = signal
+      }
+    }
+  }
+  const selected = telemetry ?? fallbackSignal
+  const result: BotChatSelection = {
+    ...(latest ? { latestChat: botChatRefFor(latest) } : {}),
+    ...(selected ? { telemetryChat: botChatRefFor(selected) } : {}),
+    ...(latestChatActivityAtMs !== undefined ? { latestChatActivityAtMs } : {})
+  }
+  if (!options.telemetryChecked) return result
+  result.hasLocalTelemetry = Boolean(telemetry)
+  if (!selected) return result
+  result.chatScopeLabel = chatScopeLabelFor(selected.chat)
+  if (selected.activityAtMs !== undefined) result.chatLastActivityAtMs = selected.activityAtMs
+  const tokens = chatTokensFor(localUsage, selected.sessionId)
+  if (tokens) {
+    result.chatTokens = tokens
+    result.chatUsageId = selected.sessionId
+  }
+  const rounds = chatRoundsFor(localUsage, selected.sessionId)
+  if (rounds) result.chatRounds = rounds
+  const telemetryAvailable = chatTelemetryAvailableFor(localUsage, selected.sessionId)
+  if (telemetryAvailable !== undefined) result.chatTelemetryAvailable = telemetryAvailable
+  return result
+}
+
+function roundSeriesLastAtMs(series: TokenRoundSeries | undefined): number | undefined {
+  if (!series) return undefined
+  let latest: number | undefined
+  for (const round of series.rounds) {
+    if (!round || !isValidTimestampMs(round.atMs)) continue
+    if (latest === undefined || round.atMs > latest) latest = round.atMs
+  }
+  return latest
+}
+
+/** Maior timestamp real de uma execução ativa (worker PTY, sessão ou dispatch). */
+function workerExecutionActivityAtMs(worker: WorkerExecution): number | undefined {
+  const logTimes = (worker.toolLog?.entries ?? []).map((entry) => entry.timestampMs)
+  return latestTimestamp(
+    worker.lastOutputAtMs,
+    worker.stateStartedAtMs,
+    worker.startedAtMs,
+    worker.usage?.dispatchedAtMs,
+    worker.usage?.completedAtMs,
+    roundSeriesLastAtMs(worker.rounds),
+    roundSeriesLastAtMs(worker.usage?.rounds),
+    ...logTimes
+  )
+}
+
+/** Maior timestamp real dos dispatches locais ligados ao bot (criador/sessão ou item do bot). */
+function botDispatchesActivityAtMs(
+  localUsage: LocalUsageSnapshot | undefined,
+  botId: string,
+  chatSessionIds: ReadonlySet<string>
+): number | undefined {
+  if (!localUsage) return undefined
+  const botKey = botId.trim().toLowerCase()
+  let latest: number | undefined
+  for (const dispatch of Object.values(localUsage.dispatches ?? {})) {
+    if (!dispatch) continue
+    const creator = (dispatch.creatorSessionId ?? '').trim().toLowerCase()
+    const itemUid = dispatch.itemUid?.trim()
+    const itemOwner = itemUid
+      ? (localUsage.itemsByUid?.[itemUid]?.ownerBotId ?? '').trim().toLowerCase()
+      : ''
+    const belongs = (creator !== '' && chatSessionIds.has(creator)) || (itemOwner !== '' && itemOwner === botKey)
+    if (!belongs) continue
+    const at = latestTimestamp(dispatch.dispatchedAtMs, dispatch.completedAtMs)
+    if (at !== undefined && (latest === undefined || at > latest)) latest = at
+  }
+  return latest
 }
 
 /** Só aceita URLs `http(s)`; ignora strings cruas e esquemas perigosos (`javascript:`, `file:`, `data:`...). */
@@ -3443,33 +3651,55 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
       workers,
       items.filter((item) => item.ownerBotId === bot.id)
     )
-    if (input.localUsage) {
-      const meta = botMetaById.get(bot.id)
-      const record = bots.find((candidate) => candidate.id === bot.id)
-      const remoteBot =
-        meta?.hostKind === 'ssh' || record?.hostKind === 'ssh' || bot.hostKind === 'ssh'
-      if (!remoteBot) {
-        const chats = botChatsByBotId.get(bot.id) ?? []
-        // Somente o chat Home (ou fallback histórico do `modelChatForBot`) alimenta o topo.
-        const chatId = modelChatForBot(chats)?.id
-        const telemetryChat = chats.find(
-          (chat) => (chat.id ?? '').trim().toLowerCase() === (chatId ?? '').trim().toLowerCase()
-        )
-        if (telemetryChat) {
-          bot.chatScopeLabel = chatScopeLabelFor(telemetryChat)
-          const chatActivity = validTimestamp(telemetryChat.lastActivityAt)
-          if (chatActivity !== undefined) bot.chatLastActivityAtMs = chatActivity
-        }
-        const tokens = chatTokensFor(input.localUsage, chatId)
-        if (tokens) {
-          bot.chatTokens = tokens
-          if (chatId) bot.chatUsageId = chatId
-        }
-        const rounds = chatRoundsFor(input.localUsage, chatId)
-        if (rounds) bot.chatRounds = rounds
-        const telemetryAvailable = chatTelemetryAvailableFor(input.localUsage, chatId)
-        if (telemetryAvailable !== undefined) bot.chatTelemetryAvailable = telemetryAvailable
+    const meta = botMetaById.get(bot.id)
+    const record = bots.find((candidate) => candidate.id === bot.id)
+    const remoteBot =
+      meta?.hostKind === 'ssh' || record?.hostKind === 'ssh' || bot.hostKind === 'ssh'
+    const localUsage = remoteBot ? undefined : input.localUsage
+    const telemetryChecked = Boolean(localUsage)
+    const chats = botChatsByBotId.get(bot.id) ?? []
+    const selection = selectBotChats(chats, localUsage, {
+      telemetryChecked,
+      fallbackChat: modelChatForBot(chats)
+    })
+    if (selection.telemetryChat) bot.telemetryChat = selection.telemetryChat
+    if (selection.latestChat) bot.latestChat = selection.latestChat
+    if (telemetryChecked) bot.hasLocalTelemetry = selection.hasLocalTelemetry === true
+    if (telemetryChecked) {
+      if (selection.chatScopeLabel) bot.chatScopeLabel = selection.chatScopeLabel
+      if (selection.chatLastActivityAtMs !== undefined) {
+        bot.chatLastActivityAtMs = selection.chatLastActivityAtMs
+      } else {
+        delete bot.chatLastActivityAtMs
       }
+      if (selection.chatTokens) {
+        bot.chatTokens = selection.chatTokens
+        if (selection.chatUsageId) bot.chatUsageId = selection.chatUsageId
+      } else {
+        delete bot.chatTokens
+        delete bot.chatUsageId
+      }
+      if (selection.chatRounds) bot.chatRounds = selection.chatRounds
+      else delete bot.chatRounds
+      if (selection.chatTelemetryAvailable !== undefined) {
+        bot.chatTelemetryAvailable = selection.chatTelemetryAvailable
+      } else {
+        delete bot.chatTelemetryAvailable
+      }
+    }
+    const chatSessionIds = new Set<string>()
+    for (const chat of chats) {
+      const sessionId = chatSessionIdOf(chat)
+      if (sessionId) chatSessionIds.add(sessionId.toLowerCase())
+    }
+    const lastActivityAtMs = latestTimestamp(
+      selection.latestChatActivityAtMs,
+      ...bot.activeWorkers.map((worker) => workerExecutionActivityAtMs(worker)),
+      botDispatchesActivityAtMs(localUsage, bot.id, chatSessionIds)
+    )
+    if (lastActivityAtMs !== undefined) {
+      bot.lastActivityAtMs = lastActivityAtMs
+      bot.lastActivityAt = formatBrasiliaDateTime(lastActivityAtMs)
     }
   }
 

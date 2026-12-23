@@ -179,7 +179,28 @@ function maxTimestamp(values: readonly (number | undefined)[]): number {
 }
 
 function workerActivityAtMs(worker: WorkerExecution): number {
-  return maxTimestamp([worker.lastOutputAtMs, worker.stateStartedAtMs, worker.startedAtMs])
+  return maxTimestamp([
+    worker.lastOutputAtMs,
+    worker.stateStartedAtMs,
+    worker.startedAtMs,
+    worker.usage?.dispatchedAtMs,
+    worker.usage?.completedAtMs,
+    ...(worker.toolLog?.entries ?? []).map((entry) => entry.timestampMs)
+  ])
+}
+
+function roundSeriesActivityAtMs(series: { rounds?: { atMs?: number }[] } | undefined): number {
+  return maxTimestamp((series?.rounds ?? []).map((round) => round.atMs))
+}
+
+function botChatActivityAtMs(bot: BotNode): number {
+  return maxTimestamp([
+    bot.lastActivityAtMs,
+    bot.latestChat?.lastActivityAtMs,
+    bot.telemetryChat?.lastActivityAtMs,
+    bot.chatLastActivityAtMs,
+    roundSeriesActivityAtMs(bot.chatRounds)
+  ])
 }
 
 function isExecutingWorker(worker: WorkerExecution): boolean {
@@ -191,7 +212,7 @@ function isBotExecutingNow(bot: BotNode): boolean {
 }
 
 function latestBotActivityAtMs(bot: BotNode, items: readonly TaskFlowItem[]): number {
-  let latest = 0
+  let latest = botChatActivityAtMs(bot)
   for (const worker of bot.activeWorkers) latest = Math.max(latest, workerActivityAtMs(worker))
   for (const item of items) {
     if (item.ownerBotId !== bot.id || item.status === 'done') continue
