@@ -1485,3 +1485,135 @@ test('feed: readActivityFeed lê payload/outcome do banco real e mantém categor
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('feed: worker_done succeeded ignora cancelamento citado no body e respeita resumo no subject', () => {
+  const events = buildActivityFeed({
+    messages: [
+      {
+        id: 'msg_7f4783f72407',
+        from_handle: 'structworker_desvio1',
+        to_handle: 'run:run_desvio1',
+        type: 'worker_done',
+        subject: 'Desvios 1 e 2 corrigidos, CI verde e prova ao vivo',
+        body: 'A prova ao vivo mostrou msg:msg_0b01f72fc751 com outcome canceled e resumo Cancelado a pedido do usuario.',
+        payload: JSON.stringify({ outcome: 'succeeded' }),
+        created_at: '2026-12-23 10:55:16'
+      },
+      {
+        id: 'msg_desvio1_original',
+        from_handle: 'structworker_original',
+        to_handle: 'run:run_original',
+        type: 'worker_done',
+        subject: 'Cancelado a pedido do usuário',
+        body: 'Detalhes do pedido.',
+        payload: JSON.stringify({ outcome: 'succeeded' }),
+        created_at: '2026-12-23 10:54:00'
+      },
+      {
+        id: 'msg_empty_subject_body_cancel',
+        from_handle: 'structworker_empty_cancel',
+        to_handle: 'run:run_empty_cancel',
+        type: 'worker_done',
+        subject: '',
+        body: 'Cancelado a pedido do usuário\nDetalhes...',
+        payload: JSON.stringify({ outcome: 'succeeded' }),
+        created_at: '2026-12-23 10:53:00'
+      },
+      {
+        id: 'msg_empty_subject_body_done',
+        from_handle: 'structworker_empty_done',
+        to_handle: 'run:run_empty_done',
+        type: 'worker_done',
+        subject: '',
+        body: 'Tudo concluído.\nA prova mostrou Cancelado a pedido do usuario.',
+        payload: JSON.stringify({ outcome: 'succeeded' }),
+        created_at: '2026-12-23 10:52:00'
+      },
+      {
+        id: 'msg_subject_error_build',
+        from_handle: 'structworker_build',
+        to_handle: 'run:run_build',
+        type: 'worker_done',
+        subject: 'Falha no build',
+        body: 'O build quebrou antes do deploy.',
+        payload: JSON.stringify({ outcome: 'succeeded' }),
+        created_at: '2026-12-23 10:51:00'
+      },
+      {
+        id: 'msg_subject_error_ci',
+        from_handle: 'structworker_ci',
+        to_handle: 'run:run_ci',
+        type: 'worker_done',
+        subject: 'Erro: suíte quebrou no CI',
+        body: 'Falhou ao rodar os testes.',
+        payload: JSON.stringify({ outcome: 'succeeded' }),
+        created_at: '2026-12-23 10:50:00'
+      },
+      {
+        id: 'msg_anti_falso_positivo',
+        from_handle: 'structworker_fp',
+        to_handle: 'run:run_fp',
+        type: 'worker_done',
+        subject: 'Corrigi erro de digitação e abri o PR',
+        body: 'A prova mostrou outcome canceled e Cancelado a pedido do usuario; o CI teve erro citado.',
+        payload: JSON.stringify({ outcome: 'succeeded' }),
+        created_at: '2026-12-23 10:49:00'
+      }
+    ]
+  })
+  const byId = new Map(events.map((event) => [event.id, event]))
+
+  const regression = byId.get('msg:msg_7f4783f72407')
+  assert.equal(regression?.outcome, 'done')
+  assert.equal(activityBadgeLabel(regression!), 'Concluído')
+  assert.equal(activityBadgeTone(regression!), 'done')
+
+  const original = byId.get('msg:msg_desvio1_original')
+  assert.equal(original?.outcome, 'canceled')
+  assert.equal(activityBadgeLabel(original!), 'Cancelado')
+
+  const emptySubjectCancel = byId.get('msg:msg_empty_subject_body_cancel')
+  assert.equal(emptySubjectCancel?.outcome, 'canceled')
+  assert.equal(activityBadgeLabel(emptySubjectCancel!), 'Cancelado')
+
+  const emptySubjectDone = byId.get('msg:msg_empty_subject_body_done')
+  assert.equal(emptySubjectDone?.outcome, 'done')
+  assert.equal(activityBadgeLabel(emptySubjectDone!), 'Concluído')
+
+  const subjectErrorBuild = byId.get('msg:msg_subject_error_build')
+  assert.equal(subjectErrorBuild?.outcome, 'error')
+  assert.equal(activityBadgeLabel(subjectErrorBuild!), 'Erro')
+
+  const subjectErrorCi = byId.get('msg:msg_subject_error_ci')
+  assert.equal(subjectErrorCi?.outcome, 'error')
+  assert.equal(activityBadgeTone(subjectErrorCi!), 'error')
+
+  const antiFalsePositive = byId.get('msg:msg_anti_falso_positivo')
+  assert.equal(antiFalsePositive?.outcome, 'done')
+  assert.equal(activityBadgeLabel(antiFalsePositive!), 'Concluído')
+  assert.equal(activityBadgeTone(antiFalsePositive!), 'done')
+
+  const finishEvents = buildActivityFeed({
+    contexts: [
+      {
+        id: 'ctx_finish',
+        assignee_handle: 'structworker_finish',
+        creator_orca_session_id: 'sess-lead',
+        dispatched_at: '2026-12-23 10:50:00',
+        completed_at: '2026-12-23 10:55:00',
+        status: 'completed',
+        progress_note: 'Desvios 1 e 2 corrigidos.\nA prova mostrou Cancelado a pedido do usuario.'
+      }
+    ],
+    workerStates: [
+      {
+        dispatch_id: 'ctx_finish',
+        state: 'succeeded',
+        agent_terminal_handle: 'structworker_finish'
+      }
+    ]
+  })
+  const finish = finishEvents.find((event) => event.id === 'worker:finish:ctx_finish')
+  assert.equal(finish?.outcome, 'done')
+  assert.equal(activityBadgeLabel(finish!), 'Concluído')
+})

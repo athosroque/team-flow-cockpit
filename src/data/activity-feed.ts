@@ -321,6 +321,8 @@ interface WorkerOutcomeSources {
   terminationReason?: string | undefined
   lastFailure?: string | undefined
   lastError?: string | undefined
+  subject?: unknown
+  body?: unknown
   text?: string | undefined
 }
 
@@ -393,6 +395,28 @@ function classifyOutcomeText(value: string | undefined): ActivityFeedOutcome | u
   return undefined
 }
 
+function firstNonEmptyLine(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  for (const line of value.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (trimmed) return trimmed
+  }
+  return undefined
+}
+
+function summaryOutcomeSource(sources: WorkerOutcomeSources): string | undefined {
+  const subject = nonEmptyString(sources.subject)
+  if (subject) return subject
+  return firstNonEmptyLine(sources.body) ?? firstNonEmptyLine(sources.text)
+}
+
+function fullOutcomeTextSources(sources: WorkerOutcomeSources): (string | undefined)[] {
+  const subject = nonEmptyString(sources.subject)
+  const body = typeof sources.body === 'string' && sources.body.trim() ? sources.body : undefined
+  const text = typeof sources.text === 'string' && sources.text.trim() ? sources.text : undefined
+  return [subject, body, text]
+}
+
 function resolveWorkerOutcome(sources: WorkerOutcomeSources): ActivityFeedOutcome | undefined {
   const structured: (ActivityFeedOutcome | undefined)[] = [
     payloadOutcome(sources.payload),
@@ -403,9 +427,14 @@ function resolveWorkerOutcome(sources: WorkerOutcomeSources): ActivityFeedOutcom
   ]
   const failure = structured.find((outcome) => outcome === 'canceled' || outcome === 'error')
   if (failure) return failure
-  const fromText = classifyOutcomeText(sources.text)
-  if (structured.includes('done')) return fromText ?? 'done'
-  return fromText
+  if (structured.includes('done')) {
+    return classifyOutcomeText(summaryOutcomeSource(sources)) ?? 'done'
+  }
+  for (const text of fullOutcomeTextSources(sources)) {
+    const fromText = classifyOutcomeText(text)
+    if (fromText) return fromText
+  }
+  return undefined
 }
 
 function isWorkerHandle(handle: string): boolean {
@@ -1330,7 +1359,8 @@ function eventsFromMessages(
         ? resolveWorkerOutcome({
             payload,
             ...dispatchOutcomeSources(actorDispatch ?? targetDispatch),
-            text: [subjectFull, bodyFull].filter(Boolean).join('\n')
+            subject: subjectFull,
+            body: bodyFull
           }) ?? 'done'
         : undefined
     const linkUid =
@@ -1454,7 +1484,7 @@ function eventsFromContexts(
         resolveWorkerOutcome({
           ...dispatchOutcomeSources(dispatch),
           workerState: dispatch?.workerState ?? state,
-          text: nonEmptyString(row.progress_note)
+          body: nonEmptyString(row.progress_note)
         }) ?? 'done'
       events.push(
         withDetail(
