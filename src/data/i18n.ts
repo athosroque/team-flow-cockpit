@@ -47,6 +47,12 @@ export interface PanelStrings {
   colLink: string
   colAge: string
   emptyFilterItems: string
+  emptyBeltActive: (count: number) => string
+  emptyBeltBacklog: (count: number) => string
+  openBacklogShortcut: (count: number) => string
+  expandColumns: string
+  collapseEmptyBelt: string
+  hideChart: string
   humanGatePrefix: string
   humanActionBadge: string
   nextStepPrefix: string
@@ -149,6 +155,12 @@ const PT_BR: PanelStrings = {
   colLink: 'Vínculo',
   colAge: 'Aberto há',
   emptyFilterItems: 'Sem itens no filtro atual.',
+  emptyBeltActive: (count) => `${count} aberto(s) em Ativos · Sem itens no filtro atual.`,
+  emptyBeltBacklog: (count) => `${count} no backlog · Sem itens no filtro atual.`,
+  openBacklogShortcut: (count) => `Abrir Backlog (${count}) →`,
+  expandColumns: 'Expandir colunas',
+  collapseEmptyBelt: 'Recolher faixa vazia',
+  hideChart: 'Ocultar gráfico',
   humanGatePrefix: 'Pendências que dependem de',
   humanActionBadge: 'Ação humana',
   nextStepPrefix: 'Próximo passo:',
@@ -252,6 +264,12 @@ const EN: PanelStrings = {
   colLink: 'Link',
   colAge: 'Open for',
   emptyFilterItems: 'No items match the current filter.',
+  emptyBeltActive: (count) => `${count} open in Active · No items match the current filter.`,
+  emptyBeltBacklog: (count) => `${count} in backlog · No items match the current filter.`,
+  openBacklogShortcut: (count) => `Open Backlog (${count}) →`,
+  expandColumns: 'Expand columns',
+  collapseEmptyBelt: 'Collapse empty strip',
+  hideChart: 'Hide chart',
   humanGatePrefix: 'Waiting on',
   humanActionBadge: 'Human action',
   nextStepPrefix: 'Next step:',
@@ -351,6 +369,11 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['⋮⋮ Manual', '⋮⋮ Manual'],
   ['↺ Resetar', '↺ Reset'],
   ['Sem itens no filtro atual.', 'No items match the current filter.'],
+  ['Expandir colunas', 'Expand columns'],
+  ['Recolher faixa vazia', 'Collapse empty strip'],
+  ['▾ Ocultar gráfico', '▾ Hide chart'],
+  ['⚡ Atividade', '⚡ Activity'],
+  ['Modo Foco', 'Focus Mode'],
   ['Nenhum bot corresponde ao filtro atual.', 'No bots match the current filter.'],
   ['Mostrar todos os bots', 'Show all bots'],
   ['Limpar filtros', 'Clear filters'],
@@ -455,6 +478,10 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/^Não ociosos\s*\((\d+)\)$/, 'Non-idle ($1)')
     .replace(/^Bloq\.\s*\((\d+)\)$/, 'Blocked ($1)')
     .replace(/^(\d+)\s+aberto\(s\)$/, '$1 open')
+    .replace(/^(\d+)\s+aberto\(s\) em Ativos · Sem itens no filtro atual\.$/, '$1 open in Active · No items match the current filter.')
+    .replace(/^(\d+)\s+no backlog · Sem itens no filtro atual\.$/, '$1 in backlog · No items match the current filter.')
+    .replace(/^Abrir Backlog \((\d+)\) →$/, 'Open Backlog ($1) →')
+    .replace(/^(\d+)\s+ocultos?$/, '$1 hidden')
     .replace(/^(\d+)\s+de\s+(\d+)\s+visíveis\s+·\s+(\d+)\s+itens abertos$/, '$1 of $2 visible · $3 open items')
     .replace(/^●\s+Pendências que dependem de\s+você$/i, '● Waiting on you')
     .replace(/^●\s+Pendências que dependem de\s+(.+)$/, '● Waiting on $1')
@@ -486,7 +513,7 @@ export function translatePanelDomToEnglish(container: {
   }>
 }): void {
   const selector =
-    '.tac-chip, .tac-group-label, .fbtn, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong'
+    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong'
   for (const el of container.querySelectorAll(selector)) {
     if (el.childNodes) {
       for (const node of el.childNodes) {
