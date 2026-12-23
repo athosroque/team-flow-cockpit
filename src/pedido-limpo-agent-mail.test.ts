@@ -355,7 +355,7 @@ test('Pedido limpo nos cards de bots (DOM): 5 cenários OpenCode/Antigravity, bl
     assert.equal(opencodeCard.includes('ORCA_SESSION_ID'), false)
     assert.equal(opencodeCard.includes('──── From:'), false)
     assert.ok(opencodeCard.includes('bot-chart-block'))
-    assert.ok(opencodeCard.includes('bot-hbar-wrap'))
+    assert.equal(opencodeCard.includes('bot-hbar'), false)
 
     const antigravityCard = cardSlice(html, 'bot-ag-status')
     assert.ok(
@@ -365,7 +365,7 @@ test('Pedido limpo nos cards de bots (DOM): 5 cenários OpenCode/Antigravity, bl
     assert.equal(antigravityCard.includes('ORCA_SESSION_ID'), false)
     assert.equal(antigravityCard.includes('──── From:'), false)
     assert.ok(antigravityCard.includes('bot-chart-block'))
-    assert.ok(antigravityCard.includes('bot-hbar-wrap'))
+    assert.equal(antigravityCard.includes('bot-hbar'), false)
 
     const orcaBlocksCard = cardSlice(html, 'bot-orca-blocks')
     assert.ok(
