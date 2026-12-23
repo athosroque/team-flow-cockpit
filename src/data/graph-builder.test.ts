@@ -4049,6 +4049,40 @@ test('overlay local aplica papéis, cores, avatar, estágios, rótulos, ownerNam
   assert.equal(stageLongLabel('integration', snap.stageLabels), '3·Entrega customizada')
 })
 
+test('BotNode preserva fullRoleLabel do SOUL.md vencendo specialty truncado do CLI', () => {
+  const soulParagraph =
+    'Contribuir e dar suporte ao Orca e ao team-flow-cockpit diretamente no Windows, com workspaces locais e validações Linux delegadas ao Xeon via --on homelab-backend-tailscale, mantendo entrega verificável, registro de SHA e evidências em cada PR.'
+  const cliSpecialty = `${soulParagraph.slice(0, 111)}…`
+  assert.ok(soulParagraph.length >= 220)
+  assert.equal(cliSpecialty.length, 112)
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({
+        folder: 'orca-dev',
+        id: 'bot-orca-dev',
+        name: 'Orca-Dev',
+        agent: 'opencode',
+        fullRoleLabel: soulParagraph
+      })
+    ],
+    botMeta: [
+      { id: 'bot-orca-dev', name: 'Orca-Dev', agent: 'opencode', specialty: cliSpecialty }
+    ],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  const bot = snap.bots.find((entry) => entry.id === 'bot-orca-dev')
+  assert.equal(bot?.fullRoleLabel, soulParagraph)
+  assert.equal(bot?.fullRoleLabel?.includes('…'), false)
+  assert.equal(bot?.fullRoleLabel === cliSpecialty, false)
+  assert.equal(bot?.roleLabel.length, 120)
+  assert.equal(bot?.roleLabel.endsWith('…'), true)
+})
+
 test('derivação de estágio usa sinais reais (PR, worker, handoff) e botStages como override explícito', () => {
   const prItem = item({
     number: 92,

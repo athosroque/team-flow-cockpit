@@ -10,6 +10,9 @@ import type {
 
 const NOW = Date.now() + 3_600_000
 const FOCUS_KEY = 'team-flow-cockpit:focus-mode:v1'
+const SOUL_FULL_ROLE =
+  'Contribuir e dar suporte ao Orca e ao team-flow-cockpit diretamente no Windows, com workspaces locais e validações Linux delegadas ao Xeon via --on homelab-backend-tailscale, mantendo entrega verificável, registro de SHA e evidências em cada PR.'
+const SOUL_CLI_TRUNCATED_ROLE = `${SOUL_FULL_ROLE.slice(0, 111)}…`
 
 function brt(ms: number): string {
   return formatBrasiliaDateTime(ms)
@@ -293,15 +296,15 @@ function stage2Snapshot(): TelemetrySnapshot {
     makeBot({
       id: 'bot-home-only',
       name: 'Bot Home',
-      roleLabel: 'Descrição completa do SOUL.md para tooltip',
-      fullRoleLabel: 'Descrição completa do SOUL.md para tooltip',
+      roleLabel: SOUL_CLI_TRUNCATED_ROLE,
+      fullRoleLabel: SOUL_FULL_ROLE,
       linked: ['GitHub'],
       chatScopeLabel: 'Home',
       telemetryChat: homeRef,
       latestChat: homeRef,
       hasLocalTelemetry: true,
       chatTokens: tokens({ input: 2_000, output: 400, cacheRead: 6_000 }),
-      chatRounds: rounds([20_000, 22_000], NOW - 4 * 60_000),
+      chatRounds: { ...rounds([20_000, 22_000], NOW - 4 * 60_000), missCount: 5 },
       modelContextLimit: 200_000,
       lastActivityAtMs: NOW - 4 * 60_000,
       lastActivityAt: brt(NOW - 4 * 60_000)
@@ -570,34 +573,47 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     assert.ok(toggled.includes('▸ Gráfico'))
     assert.equal(toggled.includes('bot-chart-area'), false)
 
-    // 4) Bot local não exibe badge Local e integra GitHub na linha de metadados; SSH preserva host.
+    // 4) Bot local não exibe badge Local e integra GitHub no cabeçalho (nunca solto na linha de metadados); SSH preserva host.
     assert.equal(homeOnly.includes('host-meta local'), false)
     assert.equal(homeOnly.includes('>🖥 Local<'), false)
     assert.ok(homeOnly.includes('class="bot-meta-text bot-linked"'))
     assert.ok(homeOnly.includes('GitHub'))
+    const metaRowStart = homeOnly.indexOf('<div class="bot-chips bot-meta-row">')
+    assert.ok(metaRowStart > 0)
+    const headPart = homeOnly.slice(0, metaRowStart)
+    const metaRowPart = homeOnly.slice(metaRowStart)
+    assert.ok(headPart.includes('<div class="bot-head">'))
+    assert.ok(headPart.includes('class="bot-meta-text bot-linked"'))
+    assert.ok(headPart.includes('>GitHub<'))
+    assert.ok(metaRowPart.includes('miss-alert'))
+    assert.ok(metaRowPart.includes('5× cache miss'))
+    assert.ok(metaRowPart.includes('ctx-pill'))
+    assert.equal(metaRowPart.includes('bot-linked'), false)
+    assert.equal(metaRowPart.includes('GitHub'), false)
     const sshCard = sliceCard(html, 'bot-ssh')
     assert.ok(sshCard.includes('host-meta ssh'))
     assert.ok(sshCard.includes('SSH'))
     assert.ok(sshCard.includes('paired-env'))
     assert.equal(sshCard.includes('host-meta local'), false)
 
-    // 4) Modo Foco: some a descrição do corpo e o texto completo vai para o title do nome/cabeçalho.
+    // 4) Modo Foco: some a descrição do corpo e o texto completo do SOUL.md vai para o title do nome/cabeçalho.
     assert.ok(homeOnly.includes('class="bot-role bot-desc"'))
     click({ toggleFocusMode: '1' })
     html = dom.root.innerHTML
     assert.equal(dom.storage.get(FOCUS_KEY), '1')
     const focusCard = sliceCard(html, 'bot-home-only')
     assert.equal(focusCard.includes('class="bot-role bot-desc"'), false)
-    assert.equal(focusCard.includes('>Descrição completa do SOUL.md para tooltip<'), false)
+    assert.equal(focusCard.includes(`>${SOUL_FULL_ROLE}<`), false)
+    assert.equal(focusCard.includes(SOUL_CLI_TRUNCATED_ROLE), false)
     assert.ok(
-      focusCard.includes('title="Descrição completa do SOUL.md para tooltip"'),
-      'Modo Foco deve mover a descrição completa para o title do nome do bot'
+      focusCard.includes(`title="${SOUL_FULL_ROLE}"`),
+      'Modo Foco deve usar o 1º parágrafo completo do SOUL.md no title do nome do bot, sem o corte do CLI'
     )
     click({ toggleFocusMode: '1' })
     html = dom.root.innerHTML
     const normalCard = sliceCard(html, 'bot-home-only')
     assert.ok(normalCard.includes('class="bot-role bot-desc"'))
-    assert.ok(normalCard.includes('>Descrição completa do SOUL.md para tooltip<'))
+    assert.ok(normalCard.includes(SOUL_CLI_TRUNCATED_ROLE))
 
     // 5) Sem nenhuma telemetria local: aviso factual de ausência.
     const noTelemetry = sliceCard(html, 'bot-no-telemetry')

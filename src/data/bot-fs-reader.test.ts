@@ -8,6 +8,7 @@ import {
   agentIconFor,
   canonicalAgentKey,
   fullRoleLabelFor,
+  firstSoulParagraph,
   loadBotRecords,
   mergeBotRecords,
   modelLabelFor,
@@ -160,6 +161,87 @@ test('roleLabelFor: sem specialty usa fallback genérico independente da pasta',
 })
 
 
+test('firstSoulParagraph extrai o 1º parágrafo descritivo do SOUL.md', () => {
+  const paragraph =
+    'Contribuir e dar suporte ao Orca e ao team-flow-cockpit diretamente no Windows, com workspaces locais e validações Linux delegadas ao Xeon via --on homelab-backend-tailscale.'
+  const markdown = `# Orca-Dev\n\n${paragraph.replace(' e ao ', ' e ao\n')}\n\n## How I work\n\n- Watches: issues\n- Does: corrige\n`
+  assert.equal(firstSoulParagraph(markdown), paragraph)
+  assert.equal(firstSoulParagraph('# Só título\n\n## How I work\n\n- item\n'), undefined)
+  assert.equal(firstSoulParagraph('# T\n\n## Sem parágrafo\n\n1. lista\n'), undefined)
+  const long = 'palavra '.repeat(120).trim()
+  const capped = firstSoulParagraph(`# T\n\n${long}`)
+  assert.ok(capped)
+  assert.ok(capped.length <= 500)
+  assert.ok(capped.endsWith('…'))
+})
+
+test('loadBotRecords lê 1º parágrafo integral do SOUL.md para fullRoleLabel', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cockpit-bot-soul-'))
+  try {
+    const botDir = path.join(root, 'team-lead-3d')
+    const semSoulDir = path.join(root, 'bot-sem-soul')
+    await fs.mkdir(botDir, { recursive: true })
+    await fs.mkdir(semSoulDir, { recursive: true })
+    const soulParagraph =
+      'Coordenação, operação de catálogo/staging e release management da Fábrica 3D diretamente no Windows via MCP fabrica-3d, priorizando best-sellers comprovados, cálculos determinísticos em Python/Decimal e exigindo aprovação humana obrigatória antes de qualquer publicação em produção.'
+    assert.ok(soulParagraph.length >= 220)
+    await fs.writeFile(
+      path.join(botDir, 'bot.json'),
+      JSON.stringify({ id: 'bot-lead-3d', name: 'Team lead-3D', agent: 'antigravity' }),
+      'utf8'
+    )
+    await fs.writeFile(
+      path.join(botDir, 'SOUL.md'),
+      `# Team lead-3D\n\n${soulParagraph}\n\n## How I work\n\n- Onde olho: catálogo\n- Como opero: fluxo linear\n`,
+      'utf8'
+    )
+    await fs.writeFile(
+      path.join(semSoulDir, 'bot.json'),
+      JSON.stringify({ id: 'bot-sem-soul', name: 'Bot sem SOUL', agent: 'opencode' }),
+      'utf8'
+    )
+    const records = await loadBotRecords(root)
+    const lead = records.find((record) => record.id === 'bot-lead-3d')
+    const semSoul = records.find((record) => record.id === 'bot-sem-soul')
+    assert.equal(lead?.fullRoleLabel, soulParagraph)
+    assert.equal(lead?.fullRoleLabel?.includes('…'), false)
+    assert.equal(semSoul?.fullRoleLabel, undefined)
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('mergeBotRecords preserva fullRoleLabel do SOUL.md vencendo specialty truncado do CLI', () => {
+  const soulParagraph =
+    'Coordenação, operação de catálogo/staging e release management da Fábrica 3D diretamente no Windows via MCP fabrica-3d, priorizando best-sellers comprovados, cálculos determinísticos em Python/Decimal e exigindo aprovação humana obrigatória antes de qualquer publicação em produção.'
+  const cliTruncated = `${soulParagraph.slice(0, 116)}…`
+  assert.ok(soulParagraph.length >= 220)
+  assert.equal(cliTruncated.length, 117)
+  const disk = [
+    botRecord({
+      id: 'bot-lead-3d',
+      name: 'Team lead-3D',
+      folder: 'team-lead-3d',
+      src: dataUrl('bot-lead-3d'),
+      fullRoleLabel: soulParagraph
+    })
+  ]
+  const merged = mergeBotRecords(
+    disk,
+    [{ id: 'bot-lead-3d', name: 'Team lead-3D', agent: 'antigravity', specialty: cliTruncated }],
+    { botListOk: true }
+  )
+  assert.equal(merged[0].fullRoleLabel, soulParagraph)
+  assert.notEqual(merged[0].fullRoleLabel, cliTruncated)
+
+  const withoutSoul = mergeBotRecords(
+    [botRecord({ id: 'bot-sem-soul', name: 'Bot sem SOUL', folder: 'bot-sem-soul', src: dataUrl('x') })],
+    [{ id: 'bot-sem-soul', name: 'Bot sem SOUL', agent: 'opencode', specialty: cliTruncated }],
+    { botListOk: true }
+  )
+  assert.equal(withoutSoul[0].fullRoleLabel, cliTruncated)
+})
+
 test('fullRoleLabelFor preserva specialty completa sem truncar em 120 chars', () => {
   const longa = 'A'.repeat(180)
   assert.equal(fullRoleLabelFor('frontend-bot', longa), longa)
@@ -220,6 +302,7 @@ function botRecord(overrides: {
   avatarRevision?: number | null
   avatarMtimeMs?: number | null
   avatarSize?: number | null
+  fullRoleLabel?: string
 }): BotFsRecord {
   return {
     folder: overrides.folder,
@@ -229,6 +312,7 @@ function botRecord(overrides: {
     ...(overrides.rawAgent ? { rawAgent: overrides.rawAgent } : {}),
     ...(overrides.launchModel ? { launchModel: overrides.launchModel } : {}),
     ...(overrides.launchEffort ? { launchEffort: overrides.launchEffort } : {}),
+    ...(overrides.fullRoleLabel ? { fullRoleLabel: overrides.fullRoleLabel } : {}),
     avatarRaw: overrides.avatarRaw === undefined ? 'upload:remoto' : overrides.avatarRaw,
     avatarColor: overrides.avatarColor === undefined ? '#0284c7' : overrides.avatarColor,
     generatedOverMascot: null,

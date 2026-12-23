@@ -3202,7 +3202,7 @@ function botSubtitle(bot: BotNode): string {
 }
 
 function botSubtitleTitle(bot: BotNode): string {
-  const role = bot.fullRoleLabel ?? bot.roleLabel
+  const role = (bot.fullRoleLabel ?? bot.roleLabel ?? '').trim() || bot.roleLabel
   const counts = botCountSummary(bot)
   return counts ? `${role} · ${counts}` : role
 }
@@ -3495,8 +3495,9 @@ function botCard(
     : `${hasTokens ? botTokensPill(bot, scopeLabel) : ''}${botEmptyTelemetryTag(bot)}`
   const roleText = formatInlinePlain(bot.roleLabel || bot.fullRoleLabel || '')
   const roleTitle = formatInlinePlain(botSubtitleTitle(bot))
+  const focusNameTitle = formatInlinePlain((bot.fullRoleLabel ?? '').trim() || bot.roleLabel || '')
   const botNameTitle = focusMode
-    ? roleTitle || roleText || bot.name
+    ? roleTitle || focusNameTitle || roleText || bot.name
     : `Clique para filtrar por este bot: ${bot.name}`
   const descriptionHtml = focusMode
     ? ''
@@ -3517,6 +3518,7 @@ function botCard(
           ${descriptionHtml}
         </div>
         <div class="bot-actions">
+          ${linked}
           ${collapseButton}
           ${openButton}
           ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
@@ -3529,7 +3531,6 @@ function botCard(
         ${scopeFixedPill}
         <span class="bot-metrics${recency.stale ? ' bot-metrics-dim' : ''}">${telemetryPills}</span>
         ${hostBadge}
-        ${linked}
       </div>
       ${hbarHtml}
       ${chartHtml}

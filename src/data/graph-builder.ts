@@ -2303,7 +2303,10 @@ function composeBotNode(
 ): BotNode {
   const open = items.filter((item) => item.status !== 'done')
   const needsYou = open.filter((item) => item.status === 'needs-you').length
-  const fullRole = record.fullRoleLabel ?? fullRoleLabelFor(record.folder, meta?.specialty)
+  // O 1º parágrafo integral do `SOUL.md` (vindo do disco em `fullRoleLabel`) nunca é
+  // sobrescrito pelo `specialty` truncado do CLI; o CLI só entra como fallback.
+  const recordFullRole = (record.fullRoleLabel ?? '').replace(/\s+/g, ' ').trim()
+  const fullRole = recordFullRole || fullRoleLabelFor(record.folder, meta?.specialty)
   const agent = agentEngine(record.agent)
   const rawAgent = (record.rawAgent ?? record.agent ?? '').trim()
   const launchModel = (record.launchModel ?? '').trim()

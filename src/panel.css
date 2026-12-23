@@ -589,7 +589,11 @@ html, body {
   color: var(--tf-muted); font-size: 10px; font-weight: 600; line-height: 1.35;
   white-space: normal; overflow-wrap: anywhere;
 }
-.bot-linked { flex: 0 1 auto; }
+.bot-linked {
+  flex: 0 0 auto; white-space: nowrap; overflow-wrap: normal; max-width: none;
+  font-size: 10px; font-weight: 600; line-height: 1.35; color: var(--tf-muted);
+}
+.bot-actions .bot-linked { padding: 0; border: 0; background: transparent; }
 .host-meta { flex: 0 0 auto; }
 .host-meta.local { color: var(--tf-muted); }
 .host-meta.ssh { color: var(--tf-muted); }
