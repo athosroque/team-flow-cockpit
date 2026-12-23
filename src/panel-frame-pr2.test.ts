@@ -442,7 +442,8 @@ test('PR2 Estágio 1: painel principal com bots compactos, Modo Foco, header sep
 
     // 2) Metadados secundários sem borda de pílula; pílulas ficam para estado/alerta.
     assert.ok(activeCard.includes('class="bot-chips bot-meta-row"'))
-    assert.ok(activeCard.includes('host-meta local'))
+    assert.equal(activeCard.includes('host-meta local'), false)
+    assert.ok(sshCard.includes('host-meta ssh'))
     assert.equal(activeCard.includes('class="pill host'), false)
     assert.ok(activeCard.includes('bot-linked'))
     assert.ok(activeCard.includes('GitHub'))

@@ -851,9 +851,8 @@ async function gatherWithDependencies(
   chatTargets.forEach((record, index) => {
     botChats[record.id] = chatLists[index] ?? []
   })
-  // Rodadas do card só são necessárias para os chats candidatos dos bots (Home/modelo do
-  // card e chats abertos que podem ser a sessão viva); os tokens acumulados por chat
-  // continuam sendo lidos para todos (consulta leve na tabela session).
+  // Rodadas do card cobrem todos os chats do bot (Home + `--chat new`, abertos ou fechados):
+  // a seleção de telemetria por atividade real escolhe o chat mais recente com dados válidos.
   const candidateChatIds: string[] = []
   const seenCandidateChatIds = new Set<string>()
   const addCandidateChatId = (chatIdRaw: string | undefined): void => {
@@ -865,10 +864,7 @@ async function gatherWithDependencies(
     candidateChatIds.push(chatId)
   }
   for (const chatList of Object.values(botChats)) {
-    addCandidateChatId(modelChatForBot(chatList)?.id)
-    for (const chat of chatList) {
-      if (chat && chat.closed !== true) addCandidateChatId(chat.id)
-    }
+    for (const chat of chatList) addCandidateChatId(chat?.id)
   }
   const activeWorkers = workers.filter(isActiveWorker)
   const botMetaById = new Map(botMeta.map((meta) => [meta.id, meta]))

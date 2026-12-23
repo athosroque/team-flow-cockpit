@@ -55,6 +55,39 @@ export function roleLabelFor(folder: string, specialty?: string): string {
   return full.length <= 120 ? full : `${full.slice(0, 119)}…`
 }
 
+const SOUL_ROLE_MAX_CHARS = 500
+
+/**
+ * Extrai o 1º parágrafo descritivo do `SOUL.md` (texto não-vazio após o título `# ...`,
+ * ignorando cabeçalhos `## ...`, listas e linhas em branco), normalizando espaços e
+ * limitando com segurança a ~500 chars para preservar o orçamento do snapshot.
+ */
+export function firstSoulParagraph(markdown: string): string | undefined {
+  const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n')
+  const parts: string[] = []
+  let started = false
+  for (const rawLine of lines) {
+    const line = rawLine.trim()
+    if (!started) {
+      if (!line) continue
+      if (/^#{1,6}\s/.test(line)) continue
+      if (/^[-*+]\s/.test(line) || /^\d+[.)]\s/.test(line)) continue
+      started = true
+      parts.push(line)
+      continue
+    }
+    if (!line) break
+    if (/^#{1,6}\s/.test(line)) break
+    if (/^[-*+]\s/.test(line) || /^\d+[.)]\s/.test(line)) break
+    parts.push(line)
+  }
+  const paragraph = parts.join(' ').replace(/\s+/g, ' ').trim()
+  if (!paragraph) return undefined
+  return paragraph.length <= SOUL_ROLE_MAX_CHARS
+    ? paragraph
+    : `${paragraph.slice(0, SOUL_ROLE_MAX_CHARS - 1)}…`
+}
+
 /** Cor de destaque determinística por pasta/id quando o CLI não informa cor. */
 export function accentForFolder(folder: string): string {
   return deterministicAccentFor(folder)
@@ -324,6 +357,13 @@ export async function loadBotRecords(botsRoot = BOTS_ROOT): Promise<BotFsRecord[
       const agent =
         typeof config.agent === 'string' && config.agent.trim() ? config.agent.trim() : 'other'
       const launch = launchFieldsFromBotConfig(config)
+      let fullRoleLabel: string | undefined
+      try {
+        const soul = await fs.readFile(path.join(dir, 'SOUL.md'), 'utf8')
+        fullRoleLabel = firstSoulParagraph(soul)
+      } catch {
+        fullRoleLabel = undefined
+      }
       records.push({
         folder,
         id,
@@ -331,6 +371,7 @@ export async function loadBotRecords(botsRoot = BOTS_ROOT): Promise<BotFsRecord[
         agent,
         rawAgent: agent,
         ...launch,
+        ...(fullRoleLabel ? { fullRoleLabel } : {}),
         avatarRaw,
         avatarColor: typeof config.avatarColor === 'string' ? config.avatarColor : null,
         generatedOverMascot: generated,
@@ -505,12 +546,20 @@ export function mergeBotRecords(
       const liveEngineKey = liveAgent ? canonicalAgentKey(liveAgent) : ''
       const keepLaunch =
         !liveAgent || (liveEngineKey !== '' && liveEngineKey === sourceEngineKey)
+      // `SOUL.md` (lido do disco em `loadBotRecords`) vence o `specialty` truncado do CLI;
+      // o CLI só preenche quando o disco não tem papel descritivo algum.
+      const sourceFullRole = (source.fullRoleLabel ?? '').replace(/\s+/g, ' ').trim()
+      const liveFullRole = meta.specialty?.trim()
+        ? fullRoleLabelFor(source.folder || folder, meta.specialty)
+        : ''
+      const mergedFullRole = sourceFullRole || liveFullRole
       const enriched: BotFsRecord = {
         ...sourceRest,
         // Ao casar por nome, id/host/paused/linked do CLI são autoritativos (nunca o id antigo do disco).
         ...(meta.id?.trim() ? { id: meta.id.trim() } : {}),
         ...(liveAgent ? { agent: liveAgent } : {}),
         rawAgent: liveAgent || source.rawAgent || source.agent,
+        ...(mergedFullRole ? { fullRoleLabel: mergedFullRole } : {}),
         ...(keepLaunch && sourceLaunchModel ? { launchModel: sourceLaunchModel } : {}),
         ...(keepLaunch && sourceLaunchEffort ? { launchEffort: sourceLaunchEffort } : {}),
         ...(meta.hostKind ? { hostKind: meta.hostKind } : {}),

@@ -31,7 +31,12 @@ import {
   matchesPrCiFilter,
   prChecksUrlFor
 } from './data/pr-ci-filters'
-import { getPanelStrings, type PanelStrings } from './data/i18n'
+import {
+  getPanelStrings,
+  translateUiTextToEnglish,
+  type PanelStrings
+} from './data/i18n'
+import { resolveBotVisualState } from './data/bot-view'
 import { agentIconFor } from './data/agent-icons'
 import type {
   BotNode,
@@ -260,7 +265,7 @@ test('elementos truncados da Esteira, cards de bot e Drawer expõem title comple
   assert.ok(frame.includes('<span class="pipe-owner-name" title="${esc(item.ownerBotName)}">'))
   assert.ok(frame.includes('const stageLabel = stageLongLabel(item.currentStage, snap.stageLabels)'))
   assert.ok(frame.includes('<span class="pipe-empty-link" title="${esc(stageLabel)}">'))
-  assert.ok(frame.includes('class="bot-name" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot: ${esc(bot.name)}"'))
+  assert.ok(frame.includes('class="bot-name" data-select-bot="${esc(bot.id)}" title="${esc(botNameTitle)}"'))
   assert.ok(frame.includes('class="bot-role bot-desc" title="${esc(roleTitle)}"'))
   assert.ok(frame.includes('botSubtitleTitle(bot)'))
   assert.ok(frame.includes('class="bot-chips bot-meta-row"'))
@@ -460,10 +465,15 @@ test('Proposta 3: borda esquerda colorida de estado no card do bot', () => {
   assert.ok(css.includes('--tf-needs: #f59e0b;'))
   assert.ok(css.includes('--tf-error: #ef4444;'))
   assert.ok(frame.includes('class="bot-card bot-state-${cardTone}'))
-  assert.ok(frame.includes('function botCardTone'))
+  assert.ok(frame.includes('function botVisualStateFor'))
+  assert.ok(frame.includes('resolveBotVisualState(bot'))
   assert.equal(frame.includes('function botHasModelAttention'), false)
   assert.equal(frame.includes('botHasModelAttention'), false)
-  const toneBlock = frame.slice(frame.indexOf('function botCardTone'), frame.indexOf('function botCard('))
+  const botViewSource = readFileSync(resolve(import.meta.dirname, 'data/bot-view.ts'), 'utf8')
+  const toneBlock = botViewSource.slice(
+    botViewSource.indexOf('export function resolveBotVisualState'),
+    botViewSource.indexOf('export function isBotWaitingReview')
+  )
   assert.ok(toneBlock.includes('bot.needsYouCount > 0'))
   assert.equal(toneBlock.includes('modelStatus'), false)
   assert.equal(frame.includes("worker.modelStatus === 'nonstandard'"), false)
@@ -1653,7 +1663,7 @@ test('Bots do time e Dono: modelo real só aparece quando confirmado e motor rea
   assert.ok(cardBlock.includes('const effortPill = botEffortPill(bot)'))
   assert.ok(cardBlock.includes('${providerBadge}${effortPill}'))
   assert.ok(cardBlock.indexOf('${providerBadge}') < cardBlock.indexOf('${effortPill}'))
-  assert.ok(cardBlock.indexOf('${effortPill}') < cardBlock.indexOf('${host ? hostPill('))
+  assert.ok(cardBlock.indexOf('${effortPill}') < cardBlock.indexOf('${hostBadge}'))
   assert.equal(cardBlock.includes('engineShortPill(bot)'), false)
   assert.equal(cardBlock.includes('botModelPill(bot)'), false)
   const ownerStart = frame.indexOf('function ownerDisplayHtml')
@@ -3261,7 +3271,7 @@ test('Opção B: card do bot usa pílula de tokens com separadores, ctx por teto
   assert.equal(cardBlock.includes('model-cap'), false)
   assert.equal(cardBlock.includes('showRealWindow'), false)
   assert.ok(cardBlock.includes('botHbarHtml(lastContext, effectiveCap, health, recency.stale)'))
-  assert.ok(cardBlock.includes('botChartHtml(bot, series, effectiveCap, recency.stale)'))
+  assert.ok(cardBlock.includes('botChartHtml(bot, series, effectiveCap, recency.stale, {'))
   assert.ok(cardBlock.includes('botEmptyTelemetryTag(bot)'))
   assert.ok(cardBlock.includes('botMissBadge(series)'))
   const botsSectionBlock = frame.slice(frame.indexOf('function botsSection'), frame.indexOf('function currentViewKey'))
@@ -3379,7 +3389,7 @@ test('Item 121: Home sem subcard, 1 timer, status do item condicional, últimas 
   assert.ok(frame.includes('homeLivePill ||'))
   assert.ok(frame.includes('${homePromptLine}'))
   assert.ok(frame.includes('function botScopePill'))
-  assert.ok(frame.includes('Somente Home'))
+  assert.equal(frame.includes('Somente Home'), false)
   assert.ok(frame.includes("workers === 1 ? 'worker ativo' : 'workers ativos'"))
   assert.ok(frame.includes("chats === 1 ? 'chat paralelo' : 'chats paralelos'"))
   assert.ok(threadBlock.includes('const activelyExecuting ='))
@@ -3739,8 +3749,9 @@ test('PR2 Estágio 1 bloco 2: metadados sem borda de pílula em linha única e p
   assert.ok(cardBlock.includes('class="bot-meta-text bot-recency bot-recency-${recency.tone}"'))
   assert.equal(cardBlock.includes('class="pill bot-recency'), false)
   const scopeBlock = frame.slice(frame.indexOf('function botScopePill'), frame.indexOf('function botHomeLivePill'))
-  assert.ok(scopeBlock.includes('class="bot-meta-text bot-scope-fixed"'))
+  assert.ok(scopeBlock.includes('class="bot-meta-text bot-scope-fixed bot-scope-count"'))
   assert.equal(scopeBlock.includes('class="pill bot-scope-fixed'), false)
+  assert.equal(scopeBlock.includes('Somente Home'), false)
   const cacheBlock = frame.slice(frame.indexOf('function cacheHitPillHtml'), frame.indexOf('function botTokensPill'))
   assert.ok(cacheBlock.includes('bot-meta-text cache-hit-pill'))
   assert.equal(cacheBlock.includes('pill cache-hit-pill'), false)
@@ -3922,4 +3933,96 @@ test('Atividade: badges semânticos, atores separados, contagens nas pills e che
     css,
     /\.act-row-link:hover \.act-caret,\s*\.act-row-expanded \.act-caret\s*\{[^}]*color:\s*var\(--tf-fg\);/s
   )
+})
+
+test('Estágio 2: i18n do chat mais recente/gráfico, estado visual único e toggle preservado', () => {
+  assert.equal(translateUiTextToEnglish('Último chat · 1 rodada'), 'Latest chat · 1 round')
+  assert.equal(translateUiTextToEnglish('Último chat · 3 rodadas'), 'Latest chat · 3 rounds')
+  assert.equal(translateUiTextToEnglish('Home · 2 rodadas'), 'Home · 2 rounds')
+  assert.equal(translateUiTextToEnglish('▸ Gráfico'), '▸ Chart')
+  assert.equal(translateUiTextToEnglish('▾ Gráfico'), '▾ Chart')
+  assert.ok(frame.includes('const expandedBotCharts = new Set<string>()'))
+  assert.ok(frame.includes('[...expandedBotCharts].sort()'))
+  assert.ok(frame.includes('data-bot-chart-toggle="${esc(options.toggleId)}"'))
+  assert.ok(frame.includes('expandedBotCharts.has(bot.id)'))
+  assert.ok(frame.includes('resolveBotVisualState(bot'))
+  assert.ok(frame.includes("host.hostKind === 'ssh' ? hostPill("))
+  assert.ok(frame.includes("bot.telemetryChat?.isHome === false"))
+  assert.ok(css.includes('.bot-chart-toggle'))
+  assert.ok(css.includes('.bot-chart-collapsed'))
+  assert.ok(css.includes('.bot-chart-scope'))
+
+  const baseBot: BotNode = {
+    id: 'bot-visual',
+    folder: 'bot-visual',
+    name: 'Bot Visual',
+    roleLabel: 'Bot do time',
+    fullRoleLabel: 'Bot do time',
+    agent: 'opencode',
+    rawAgent: 'opencode',
+    liveProvider: 'opencode',
+    modelLabel: 'OpenCode Go · deepseek-v4.1-flash',
+    modelStatus: 'standard',
+    avatar: { kind: 'fallback', src: null },
+    accentHex: '#1f6feb',
+    liveState: 'idle',
+    activeChatsCount: 0,
+    activeWorkers: [],
+    openItemsCount: 0,
+    needsYouCount: 0,
+    hostId: 'local',
+    hostKind: 'local'
+  }
+  const now = Date.UTC(2026, 11, 23, 12, 0, 0)
+  const inactive = resolveBotVisualState(
+    { ...baseBot, liveState: 'waiting' },
+    { lastActivityAtMs: now - 20 * 3_600_000, now }
+  )
+  assert.equal(inactive.key, 'inactive')
+  assert.equal(inactive.tone, 'idle')
+  assert.equal(inactive.dotClass, 'st-idle')
+  assert.equal(inactive.stateLabel, 'Inativa')
+  assert.equal(inactive.isInactive, true)
+  assert.equal(inactive.collapseChartByDefault, true)
+  assert.equal(inactive.tone === 'wait' || inactive.dotClass === 'st-wait', false)
+
+  const executing = resolveBotVisualState(
+    {
+      ...baseBot,
+      activeWorkers: [
+        {
+          dispatchId: 'ctx_visual',
+          taskId: 'task-visual',
+          parentBotId: baseBot.id,
+          parentBotName: baseBot.name,
+          agent: 'opencode',
+          agentIconSrc: null,
+          modelLabel: 'OpenCode Go · deepseek-v4.1-flash',
+          host: 'Local',
+          workspaceLabel: 'ws',
+          state: 'working',
+          startedAtMs: now - 10_000
+        }
+      ]
+    },
+    { lastActivityAtMs: now - 5_000, now }
+  )
+  assert.equal(executing.key, 'active')
+  assert.equal(executing.tone, 'work')
+  assert.equal(executing.dotClass, 'st-work')
+  assert.equal(executing.stateLabel, 'Ativo')
+  assert.equal(executing.isExecuting, true)
+  assert.equal(executing.isActive, true)
+  assert.equal(executing.collapseChartByDefault, false)
+
+  const idleRecent = resolveBotVisualState(
+    { ...baseBot, liveState: 'idle' },
+    { lastActivityAtMs: now - 60_000, now }
+  )
+  assert.equal(idleRecent.key, 'idle')
+  assert.equal(idleRecent.tone, 'idle')
+  assert.equal(idleRecent.dotClass, 'st-idle')
+  assert.equal(idleRecent.stateLabel, 'Ocioso')
+  assert.equal(idleRecent.isInactive, false)
+  assert.equal(idleRecent.collapseChartByDefault, true)
 })

@@ -16,8 +16,11 @@ import { buildSnapshot, compactSnapshotToByteBudget } from './graph-builder'
 import {
   applyLocalUsageToDoneHistory,
   buildItemUsage,
+  chatHasLocalTelemetryFor,
   chatRoundsFor,
+  chatSessionLastTurnAtMs,
   chatTelemetryAvailableFor,
+  chatTelemetryLastAtMs,
   chatTokensFor,
   findItemUsageRecord,
   publicDispatchUsage
@@ -280,6 +283,37 @@ test('buildSnapshot sem dado local não inventa usage (campos ausentes)', () => 
   assert.equal(chatTelemetryAvailableFor(usageFixture(), undefined), undefined)
   assert.equal(chatTelemetryAvailableFor(usageFixture(), 'CHAT-MAIN'), true)
   assert.equal(chatTelemetryAvailableFor(usageFixture(), 'chat-missing'), undefined)
+})
+
+test('telemetria por chat: validade, último timestamp de rodada e último turno sem inventar dado', () => {
+  const usage = usageFixture()
+  usage.sessionModels = {
+    'chat-main': { provider: 'opencode', model: 'opencode-go/deepseek-v4.1-flash', lastTurnAtMs: NOW - 5_000 }
+  }
+  usage.chatRounds['chat-main'] = roundSeries({
+    rounds: [
+      { atMs: NOW - 30_000, input: 100, cacheRead: 1000, cacheWrite: 0, context: 1100, output: 10 },
+      { atMs: NOW - 12_000, input: 200, cacheRead: 1100, cacheWrite: 0, context: 1300, output: 20 }
+    ]
+  })
+  usage.chatTelemetryAvailable = { 'chat-main': true, 'chat-empty': false }
+  assert.equal(chatHasLocalTelemetryFor(usage, 'chat-main'), true)
+  assert.equal(chatHasLocalTelemetryFor(usage, 'CHAT-MAIN'), true)
+  assert.equal(chatHasLocalTelemetryFor(usage, 'chat-empty'), false)
+  assert.equal(chatHasLocalTelemetryFor(usage, 'chat-missing'), false)
+  assert.equal(chatHasLocalTelemetryFor(undefined, 'chat-main'), false)
+  assert.equal(chatTelemetryLastAtMs(usage, 'chat-main'), NOW - 12_000)
+  assert.equal(chatTelemetryLastAtMs(usage, 'CHAT-MAIN'), NOW - 12_000)
+  assert.equal(chatTelemetryLastAtMs(usage, 'chat-missing'), undefined)
+  assert.equal(chatTelemetryLastAtMs(undefined, 'chat-main'), undefined)
+  assert.equal(chatSessionLastTurnAtMs(usage, 'chat-main'), NOW - 5_000)
+  assert.equal(chatSessionLastTurnAtMs(usage, 'CHAT-MAIN'), NOW - 5_000)
+  assert.equal(chatSessionLastTurnAtMs(usage, 'chat-missing'), undefined)
+
+  const onlyTranscript = { ...usage, chatTokens: {}, chatRounds: {}, chatTelemetryAvailable: { 'chat-ag': true } }
+  assert.equal(chatHasLocalTelemetryFor(onlyTranscript, 'chat-ag'), true)
+  const noTelemetry = { ...usage, chatTokens: {}, chatRounds: {}, chatTelemetryAvailable: { 'chat-ag': false } }
+  assert.equal(chatHasLocalTelemetryFor(noTelemetry, 'chat-ag'), false)
 })
 
 test('DoneHistory finalizado recebe usage local, mantém o do Drawer e ignora host remoto', () => {

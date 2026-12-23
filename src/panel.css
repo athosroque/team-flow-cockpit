@@ -589,7 +589,11 @@ html, body {
   color: var(--tf-muted); font-size: 10px; font-weight: 600; line-height: 1.35;
   white-space: normal; overflow-wrap: anywhere;
 }
-.bot-linked { flex: 0 1 auto; }
+.bot-linked {
+  flex: 0 0 auto; white-space: nowrap; overflow-wrap: normal; max-width: none;
+  font-size: 10px; font-weight: 600; line-height: 1.35; color: var(--tf-muted);
+}
+.bot-actions .bot-linked { padding: 0; border: 0; background: transparent; }
 .host-meta { flex: 0 0 auto; }
 .host-meta.local { color: var(--tf-muted); }
 .host-meta.ssh { color: var(--tf-muted); }
@@ -624,6 +628,14 @@ html, body {
 .bot-hbar-track { flex: 1 1 80px; height: 6px; min-width: 36px; border-radius: 999px; background: color-mix(in srgb, var(--tf-muted) 16%, transparent); position: relative; overflow: visible; }
 .bot-hbar-fill { height: 100%; border-radius: 999px; transition: width 0.2s ease; }
 .bot-chart-block { display: flex; flex-direction: column; gap: 3px; margin-top: 2px; min-width: 0; }
+.bot-chart-collapsed { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 0; }
+.bot-chart-scope { min-width: 0; overflow-wrap: anywhere; font-size: 10px; font-weight: 600; color: var(--tf-muted); }
+.bot-chart-toggle {
+  align-self: flex-start; border: 0; background: transparent; color: var(--tf-muted);
+  font: inherit; font-size: 10px; font-weight: 600; line-height: 1.35; padding: 0; cursor: pointer;
+}
+.bot-chart-toggle:hover { color: var(--tf-fg); text-decoration: underline; }
+.bot-chart-toggle:focus-visible { outline: 2px solid var(--orca-ring, var(--tf-wait)); outline-offset: 1px; border-radius: 3px; }
 .bot-chart-area { position: relative; height: 44px; display: flex; align-items: flex-end; gap: 3px; padding: 4px 4px 0 4px; background: color-mix(in srgb, var(--tf-muted) 8%, var(--tf-bg)); border: 1px solid var(--tf-border); border-radius: 6px; }
 .bot-bar-col { flex: 1 1 0; max-width: 18px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; position: relative; min-width: 0; z-index: 3; }
 .bot-bar-stack { width: 100%; display: flex; flex-direction: column; justify-content: flex-end; border-radius: 2px 2px 0 0; overflow: hidden; min-height: 2px; transition: height 0.2s ease, opacity 0.15s; }

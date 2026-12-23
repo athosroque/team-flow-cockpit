@@ -804,3 +804,67 @@ test('persistência da ordem em storage versionado trata ausência, bloqueio e J
   assert.equal(clearSavedBotOrder(ok), true)
   assert.deepEqual(loadSavedBotOrder(ok), [])
 })
+
+test('sortBotsByActivity usa a última atividade real do bot (chats/workers) além dos itens', () => {
+  const at = (offset: number) => 1_700_000_000_000 + offset * 1000
+  const comChatNovo = bot({
+    id: 'b-chat',
+    name: 'Chat Novo',
+    liveState: 'idle',
+    latestChat: { sessionId: 'c1', isHome: false, lastActivityAtMs: at(30) }
+  })
+  const comLastActivity = bot({
+    id: 'b-last',
+    name: 'Last Real',
+    liveState: 'idle',
+    lastActivityAtMs: at(20)
+  })
+  const comItem = bot({
+    id: 'b-item',
+    name: 'Item Antigo',
+    liveState: 'idle',
+    openItemsCount: 1
+  })
+  const items = [
+    item({
+      number: 1,
+      ownerBotId: 'b-item',
+      title: 'Item antigo',
+      status: 'planned',
+      updatedAtMs: at(10)
+    })
+  ]
+  const ordered = sortBotsByActivity([comItem, comLastActivity, comChatNovo], items)
+  assert.deepEqual(ordered.map((entry) => entry.id), ['b-chat', 'b-last', 'b-item'])
+
+  const workerNovo = bot({
+    id: 'b-wnew',
+    name: 'Worker Novo',
+    liveState: 'idle',
+    activeWorkers: [
+      worker({
+        dispatchId: 'd-work-new',
+        parentBotId: 'b-wnew',
+        state: 'waiting',
+        startedAtMs: at(5),
+        lastOutputAtMs: at(55)
+      })
+    ]
+  })
+  const workerComChat = bot({
+    id: 'b-wold',
+    name: 'Worker Antigo',
+    liveState: 'idle',
+    latestChat: { sessionId: 'c2', isHome: true, lastActivityAtMs: at(30) },
+    activeWorkers: [
+      worker({
+        dispatchId: 'd-work-old',
+        parentBotId: 'b-wold',
+        state: 'waiting',
+        startedAtMs: at(5)
+      })
+    ]
+  })
+  const orderedByWorker = sortBotsByActivity([workerComChat, workerNovo], [])
+  assert.deepEqual(orderedByWorker.map((entry) => entry.id), ['b-wnew', 'b-wold'])
+})

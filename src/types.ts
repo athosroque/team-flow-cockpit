@@ -479,6 +479,22 @@ export interface WorkerExecution {
   toolLog?: WorkerToolLogState
 }
 
+/** Metadados factuais de um chat do bot (Home ou chat paralelo `--chat new`). */
+export interface BotChatRef {
+  /** Id da sessão/chat (`bot chats --all --json`) usado para abrir o chat e casar telemetria. */
+  sessionId: string
+  /** Título factual do chat, limitado para o payload. */
+  title?: string
+  /** `true` somente para a Home do bot (`home: true` ou título Home legado). */
+  isHome: boolean
+  /** Última atividade real do chat em BRT (`DD/MM/YYYY HH:MM BRT`, America/Sao_Paulo). */
+  lastActivityAt?: string
+  /** Mesmo instante em ms UTC (epoch), para ordenação/comparação. */
+  lastActivityAtMs?: number
+  /** `true`/`false` quando a telemetria local foi conferida; ausente em host remoto/sem leitura local. */
+  hasLocalTelemetry?: boolean
+}
+
 export interface BotNode {
   id: string
   folder: string
@@ -538,6 +554,22 @@ export interface BotNode {
   chatLastActivityAtMs?: number
   /** Último pedido conhecido no chat Home (`chat.lastAsked`), para a linha compacta do card. */
   chatLastAsked?: string
+  /**
+   * Chat selecionado para a telemetria/gráfico principal do card: o mais recente com
+   * telemetria local válida (Home só quando for o mais recente ou o único).
+   */
+  telemetryChat?: BotChatRef
+  /** Chat mais recente do bot por atividade real; pode não ter telemetria e diferir de `telemetryChat`. */
+  latestChat?: BotChatRef
+  /**
+   * Indicador factual de telemetria local: `false` só quando nenhum chat/sessão do bot
+   * tem telemetria local válida; `true` quando ao menos um tem; ausente em host remoto/sem leitura.
+   */
+  hasLocalTelemetry?: boolean
+  /** Última atividade real do bot em ms UTC (máximo entre todos os chats e workers/dispatches). */
+  lastActivityAtMs?: number
+  /** Última atividade real do bot em BRT (`DD/MM/YYYY HH:MM BRT`). */
+  lastActivityAt?: string
 }
 
 export interface TaskFlowItem {
