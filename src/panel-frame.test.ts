@@ -3845,3 +3845,81 @@ test('PR2 Estágio 1 bloco 4: rodapé fino com ? Legenda em popover mantendo fil
   assert.ok(css.includes('.legend-popover'))
   assert.ok(css.includes('.diag-popover'))
 })
+
+test('Atividade: badges semânticos, atores separados, contagens nas pills e chevron com contraste', () => {
+  assert.ok(frame.includes('activityBadgeLabel(event)'))
+  assert.ok(frame.includes('activityBadgeTone(event)'))
+  assert.ok(frame.includes('activityActorParts(event)'))
+  assert.ok(frame.includes('actorParts.targetTruncatable'))
+  assert.ok(frame.includes("'act-actors act-actors-target-long'"))
+  assert.ok(frame.includes('<span class="${actorsClass}" title="${esc(actors)}">${actorsHtml}</span>'))
+  assert.equal(frame.includes('<span class="act-actors act-actors-target-long" title'), false)
+  assert.ok(frame.includes('countActivityFilters(snap.activityFeed)'))
+  assert.ok(frame.includes('<span class="act-badge act-${esc(tone)}">${esc(badgeLabel)}</span>'))
+  assert.ok(frame.includes('<span class="act-actor-from">${esc(actorParts.actor)}</span>'))
+  assert.ok(frame.includes('<span class="act-actor-to">→ ${esc(actorParts.target)}</span>'))
+  assert.ok(frame.includes('data-activity-count="${count}"'))
+  assert.ok(frame.includes('aria-label="${esc(`${option.label} (${count})`)}"'))
+  assert.equal(frame.includes('activityEventTone(event.category)'), false)
+  assert.equal(frame.includes('activityKindLabel(event.kind)'), false)
+
+  const actorsRule = /\.act-actors\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.ok(actorsRule.includes('display: inline-flex;'))
+  assert.ok(actorsRule.includes('align-items: baseline;'))
+  assert.ok(actorsRule.includes('min-width: 0;'))
+  assert.ok(actorsRule.includes('max-width: 58%;'))
+  assert.ok(actorsRule.includes('overflow: hidden;'))
+  assert.equal(actorsRule.includes('max-width: 32%'), false)
+  const actorFromRule = /\.act-actor-from\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.ok(actorFromRule.includes('flex: 0 1 auto;'))
+  assert.ok(actorFromRule.includes('min-width: 0;'))
+  assert.ok(actorFromRule.includes('overflow: hidden;'))
+  assert.ok(actorFromRule.includes('text-overflow: ellipsis;'))
+  assert.ok(actorFromRule.includes('white-space: nowrap;'))
+  const actorToRule = /\.act-actor-to\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.ok(actorToRule.includes('flex-shrink: 0;'))
+  assert.ok(actorToRule.includes('white-space: nowrap;'))
+  const longFromRule =
+    /\.act-actors-target-long\s+\.act-actor-from\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.ok(longFromRule.includes('flex-shrink: 0;'))
+  assert.ok(longFromRule.includes('white-space: nowrap;'))
+  const longToRule =
+    /\.act-actors-target-long\s+\.act-actor-to\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.ok(longToRule.includes('flex: 0 1 auto;'))
+  assert.ok(longToRule.includes('min-width: 0;'))
+  assert.ok(longToRule.includes('overflow: hidden;'))
+  assert.ok(longToRule.includes('text-overflow: ellipsis;'))
+  assert.ok(longToRule.includes('white-space: nowrap;'))
+  const headRule = /\.act-row-head\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.ok(headRule.includes('display: flex;'))
+  assert.ok(headRule.includes('align-items: center;'))
+  assert.ok(headRule.includes('min-width: 0;'))
+  assert.ok(headRule.includes('overflow: hidden;'))
+  const summaryRule = /\.act-summary\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.match(summaryRule, /flex:\s*1 1 /)
+  assert.ok(summaryRule.includes('min-width: 0;'))
+  assert.ok(summaryRule.includes('overflow: hidden;'))
+  assert.ok(summaryRule.includes('text-overflow: ellipsis;'))
+  assert.ok(summaryRule.includes('white-space: nowrap;'))
+
+  for (const tone of ['handoff', 'done', 'canceled', 'error', 'question', 'reply']) {
+    assert.match(css, new RegExp(`--tf-act-${tone}:\\s*#[0-9a-fA-F]{6};`))
+    assert.match(
+      css,
+      new RegExp(
+        `--tf-act-${tone}-ink:\\s*color-mix\\(in srgb, var\\(--tf-act-${tone}\\) [^;]*var\\(--tf-fg\\)\\);`
+      )
+    )
+    assert.match(css, new RegExp(`\\.act-badge\\.act-${tone}\\s*\\{[^}]*var\\(--tf-act-${tone}-ink`))
+  }
+  for (const cls of ['worker', 'item', 'neutral']) {
+    assert.match(css, new RegExp(`\\.act-badge\\.act-${cls}\\s*\\{`))
+  }
+  assert.match(css, /\.act-filter::after\s*\{[^}]*content:\s*" \(" attr\(data-activity-count\) "\)";/s)
+  const caretRule = /\.act-caret\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.match(caretRule, /color:\s*color-mix\(in srgb, var\(--tf-fg\)/)
+  assert.match(
+    css,
+    /\.act-row-link:hover \.act-caret,\s*\.act-row-expanded \.act-caret\s*\{[^}]*color:\s*var\(--tf-fg\);/s
+  )
+})

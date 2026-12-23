@@ -2,6 +2,7 @@ import type {
   ActivityFeedCategory,
   ActivityFeedEvent,
   ActivityFeedEventKind,
+  ActivityFeedOutcome,
   BotNode,
   TelemetrySnapshot,
   WorkerExecution
@@ -26,6 +27,7 @@ export const ACTIVITY_FILTERS: readonly { id: ActivityFilter; label: string }[] 
 const ACTIVITY_KIND_LABELS: Record<ActivityFeedEventKind, string> = {
   handoff: 'Handoff',
   question: 'Pergunta',
+  reply: 'Resposta',
   worker_done: 'Concluído',
   escalation: 'Escalação',
   decision_gate: 'Decisão',
@@ -35,6 +37,29 @@ const ACTIVITY_KIND_LABELS: Record<ActivityFeedEventKind, string> = {
   item_created: 'Item',
   item_status: 'Item',
   item_closed: 'Item fechado'
+}
+
+const ACTIVITY_OUTCOME_LABELS: Record<ActivityFeedOutcome, string> = {
+  done: 'Concluído',
+  canceled: 'Cancelado',
+  error: 'Erro'
+}
+
+export type ActivityBadgeTone =
+  | 'handoff'
+  | 'done'
+  | 'canceled'
+  | 'error'
+  | 'question'
+  | 'reply'
+  | 'worker'
+  | 'item'
+  | 'neutral'
+
+const ACTIVITY_OUTCOME_TONES: Record<ActivityFeedOutcome, ActivityBadgeTone> = {
+  done: 'done',
+  canceled: 'canceled',
+  error: 'error'
 }
 
 function defaultStorage(): StorageLike | null {
@@ -82,17 +107,75 @@ export function saveActivityFilter(
   }
 }
 
+function windowedActivityFeed(
+  feed: readonly ActivityFeedEvent[] | undefined
+): ActivityFeedEvent[] {
+  return [...(feed ?? [])].slice(0, MAX_ACTIVITY_FEED_RENDERED)
+}
+
 export function filterActivityFeed(
   feed: readonly ActivityFeedEvent[] | undefined,
   filter: ActivityFilter
 ): ActivityFeedEvent[] {
-  const events = [...(feed ?? [])].slice(0, MAX_ACTIVITY_FEED_RENDERED)
+  const events = windowedActivityFeed(feed)
   if (filter === 'all') return events
   return events.filter((event) => event.category === filter)
 }
 
+export interface ActivityFilterCounts {
+  all: number
+  handoffs: number
+  workers: number
+  items: number
+}
+
+export function countActivityFilters(
+  feed: readonly ActivityFeedEvent[] | undefined
+): ActivityFilterCounts {
+  const events = windowedActivityFeed(feed)
+  const counts: ActivityFilterCounts = { all: events.length, handoffs: 0, workers: 0, items: 0 }
+  for (const event of events) {
+    if (event.category === 'handoffs') counts.handoffs += 1
+    else if (event.category === 'workers') counts.workers += 1
+    else if (event.category === 'items') counts.items += 1
+  }
+  return counts
+}
+
 export function activityKindLabel(kind: ActivityFeedEventKind): string {
   return ACTIVITY_KIND_LABELS[kind] ?? String(kind)
+}
+
+export function activityOutcomeLabel(outcome: ActivityFeedOutcome | undefined): string | undefined {
+  return outcome ? ACTIVITY_OUTCOME_LABELS[outcome] : undefined
+}
+
+export function activityBadgeLabel(
+  event: Pick<ActivityFeedEvent, 'kind' | 'outcome'>
+): string {
+  return activityOutcomeLabel(event.outcome) ?? activityKindLabel(event.kind)
+}
+
+export function activityBadgeTone(
+  event: Pick<ActivityFeedEvent, 'category' | 'kind' | 'outcome'>
+): ActivityBadgeTone {
+  if (event.outcome) return ACTIVITY_OUTCOME_TONES[event.outcome]
+  if (event.kind === 'worker_done') return 'done'
+  if (event.kind === 'handoff') return 'handoff'
+  if (event.kind === 'question') return 'question'
+  if (event.kind === 'reply') return 'reply'
+  if (event.kind === 'worker_start' || event.kind === 'worker_finish') return 'worker'
+  if (
+    event.kind === 'item_created' ||
+    event.kind === 'item_status' ||
+    event.kind === 'item_closed'
+  ) {
+    return 'item'
+  }
+  if (event.category === 'workers') return 'worker'
+  if (event.category === 'handoffs') return 'handoff'
+  if (event.category === 'items') return 'item'
+  return 'neutral'
 }
 
 export function activityEventTone(category: ActivityFeedCategory): 'handoff' | 'worker' | 'item' {
@@ -101,15 +184,37 @@ export function activityEventTone(category: ActivityFeedCategory): 'handoff' | '
   return 'item'
 }
 
-export function activityActorsText(
-  event: Pick<ActivityFeedEvent, 'actorLabel' | 'targetLabel'>
-): string {
+export interface ActivityActorParts {
+  actor: string
+  target: string
+  hasTarget: boolean
+  targetTruncatable: boolean
+}
+
+export type ActivityActorEvent = Pick<ActivityFeedEvent, 'actorLabel' | 'targetLabel'> & {
+  kind?: ActivityFeedEventKind
+}
+
+export function activityActorParts(event: ActivityActorEvent): ActivityActorParts {
   const actor = event.actorLabel ?? ''
   const target = event.targetLabel ?? ''
   const actorTrim = actor.trim()
   const targetTrim = target.trim()
-  if (!targetTrim || targetTrim === actorTrim) return actor
-  return actorTrim ? `${actor} → ${target}` : target
+  if (!actorTrim && !targetTrim) {
+    return { actor: '', target: '', hasTarget: false, targetTruncatable: false }
+  }
+  if (!actorTrim) {
+    return { actor: target, target: '', hasTarget: false, targetTruncatable: false }
+  }
+  const hasTarget = Boolean(targetTrim) && targetTrim !== actorTrim
+  const targetTruncatable =
+    hasTarget && (event.kind === 'worker_start' || event.kind === 'worker_finish')
+  return { actor, target: hasTarget ? target : '', hasTarget, targetTruncatable }
+}
+
+export function activityActorsText(event: ActivityActorEvent): string {
+  const parts = activityActorParts(event)
+  return parts.hasTarget ? `${parts.actor} → ${parts.target}` : parts.actor
 }
 
 export function resolveActivityEventItemKey(

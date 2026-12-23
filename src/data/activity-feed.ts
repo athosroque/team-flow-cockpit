@@ -6,7 +6,8 @@ import { existsSync } from 'node:fs'
 import type {
   ActivityFeedCategory,
   ActivityFeedEvent,
-  ActivityFeedEventKind
+  ActivityFeedEventKind,
+  ActivityFeedOutcome
 } from '../types'
 import { formatBrtClockParts } from './brt-time'
 import {
@@ -28,6 +29,7 @@ const EXCLUDED_MESSAGE_TYPES = new Set(['status', 'dispatch', 'heartbeat'])
 const INCLUDED_MESSAGE_TYPES = new Set<ActivityFeedEventKind>([
   'handoff',
   'question',
+  'reply',
   'worker_done',
   'escalation',
   'decision_gate',
@@ -88,6 +90,7 @@ export interface ActivityFeedMessageRow {
   body?: unknown
   run_id?: unknown
   created_at?: unknown
+  payload?: unknown
 }
 
 export interface ActivityFeedContextRow {
@@ -111,6 +114,7 @@ export interface ActivityFeedContextRow {
 export interface ActivityFeedWorkerStateRow {
   dispatch_id?: unknown
   state?: unknown
+  status?: unknown
   agent_terminal_handle?: unknown
   worktree_id?: unknown
   stage?: unknown
@@ -217,6 +221,224 @@ function parseJsonRecord(value: unknown): Record<string, unknown> | undefined {
   } catch {
     return undefined
   }
+}
+
+function jsonRecordFromText(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed.startsWith('{') ? parseJsonRecord(trimmed) : undefined
+}
+
+function workerStateValue(row: ActivityFeedWorkerStateRow | undefined): string | undefined {
+  if (!row) return undefined
+  return nonEmptyString(row.state) ?? nonEmptyString(row.status)
+}
+
+const SUCCESS_OUTCOME_TOKENS = new Set([
+  'succeeded',
+  'success',
+  'successful',
+  'completed',
+  'complete',
+  'done',
+  'ok',
+  'finished'
+])
+const ERROR_OUTCOME_TOKENS = new Set([
+  'failed',
+  'fail',
+  'failure',
+  'errored',
+  'error',
+  'timeout',
+  'timed_out',
+  'timedout',
+  'crashed',
+  'exception'
+])
+const CANCELED_OUTCOME_TOKENS = new Set([
+  'canceled',
+  'cancelled',
+  'cancel',
+  'stopped',
+  'aborted',
+  'abort',
+  'interrupted',
+  'interrupt',
+  'abandoned',
+  'abandon',
+  'evicted',
+  'eviction',
+  'stop_unknown',
+  'start_unknown',
+  'operator_close'
+])
+
+function normalizeOutcomeValue(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_')
+}
+
+function classifyOutcomeValue(value: unknown): ActivityFeedOutcome | undefined {
+  const raw = nonEmptyString(value)
+  if (!raw) return undefined
+  const token = normalizeOutcomeValue(raw)
+  if (SUCCESS_OUTCOME_TOKENS.has(token)) return 'done'
+  if (ERROR_OUTCOME_TOKENS.has(token)) return 'error'
+  if (CANCELED_OUTCOME_TOKENS.has(token)) return 'canceled'
+  const words = token.replace(/_/g, ' ')
+  if (/\b(?:failed|fail|failure|errored|error|timed? out|timeout|crashed|exception)\b/.test(words)) {
+    return 'error'
+  }
+  if (
+    /\b(?:cancel(?:l)?(?:ed)?|stopped|abort(?:ed)?|interrupt(?:ed)?|abandoned|evicted|stop unknown|start unknown|operator close)\b/.test(
+      words
+    )
+  ) {
+    return 'canceled'
+  }
+  if (/\b(?:succeeded|success|completed?|done|finished|ok)\b/.test(words)) return 'done'
+  return undefined
+}
+
+function payloadOutcome(payload: Record<string, unknown> | undefined): ActivityFeedOutcome | undefined {
+  if (!payload) return undefined
+  for (const key of ['outcome', 'turnOutcome', 'status', 'state', 'result'] as const) {
+    const outcome = classifyOutcomeValue(payload[key])
+    if (outcome) return outcome
+  }
+  return nonEmptyString(payload.error) ? 'error' : undefined
+}
+
+interface WorkerOutcomeSources {
+  payload?: Record<string, unknown> | undefined
+  workerState?: string | undefined
+  dispatchStatus?: string | undefined
+  terminationReason?: string | undefined
+  lastFailure?: string | undefined
+  lastError?: string | undefined
+  subject?: unknown
+  body?: unknown
+  text?: string | undefined
+}
+
+function dispatchOutcomeSources(dispatch: ParsedDispatch | undefined): WorkerOutcomeSources {
+  if (!dispatch) return {}
+  return {
+    workerState: dispatch.workerState,
+    dispatchStatus: dispatch.status,
+    terminationReason: dispatch.terminationReason,
+    lastFailure: dispatch.lastFailure,
+    lastError: dispatch.workerLastError
+  }
+}
+
+const OUTCOME_LABEL_LINE_RE =
+  /\b(?:status|outcome|resultado|state|estado|result)\s*[:=]\s*([a-z][a-z0-9_-]*)/
+const LEADING_FAILURE_RE =
+  /^(?:(?:worker|tarefa|execucao|dispatch|job|run)\s+)?(?:failed|falhou|falha|failure|erros?|erro|error|errored|timeout|timed out|timed_out|tempo esgotado|excecao|exception)\b/
+const LEADING_CANCELED_RE =
+  /^(?:(?:worker|tarefa|execucao|dispatch|job|run)\s+)?(?:cancelad[oa]|cancel(?:l)?ed|interrompid[oa]|interrupted|abortad[oa]|aborted|parado|parada|stopped)\b/
+const FAILURE_PHRASE_RE =
+  /\b(?:worker|tarefa|execucao|dispatch|job)\s+(?:falhou|failed|errored|parou\s+com\s+(?:erro|falha)|terminou\s+com\s+(?:erro|falha)|finalizou\s+com\s+(?:erro|falha)|encerrou\s+com\s+(?:erro|falha)|stopped\s+on\s+an\s+error)\b|\bfalhou\s+ao\b|\bfailed\s+to\b|\b(?:terminou|finalizou|encerrou|acabou)\s+com\s+(?:erro|falha|timeout)\b/
+const CANCELED_PHRASE_RE =
+  /\b(?:worker|tarefa|execucao|dispatch|job)\s+(?:foi\s+)?(?:cancelad[oa]|cancel(?:l)?ed|interrompid[oa]|interrupted|abortad[oa]|aborted|parado|parada|stopped)\b|\b(?:cancelad[oa]|interrompid[oa]|abortad[oa]|parado|parada)\s+(?:pelo|pela|por)\s+(?:usuario|operador|operadora|sistema|solicitacao)\b|\b(?:cancel(?:l)?ed|aborted|interrupted|stopped)\s+by\s+(?:the\s+)?(?:user|operator|request|system)\b|\b(?:cancelad[oa]|interrompid[oa])\s+a\s+pedido\b/
+
+function foldOutcomeText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+}
+
+function neutralizeSuccessMentions(value: string): string {
+  return value
+    .replace(
+      /\b(?:sem|without|no|zero|nenhum|nenhuma|nao houve|nao houveram)\s+(?:(?:nenhum|nenhuma|um|uma|any)\s+)?(?:erros?|falhas?|errors?|failures?|problemas?)\b/g,
+      ' '
+    )
+    .replace(
+      /\b(?:erros?|falhas?|errors?|failures?)\s+(?:corrigid[oa]s?|resolvid[oa]s?|fixed|resolved)\b/g,
+      ' '
+    )
+    .replace(
+      /\b(?:corrigid[oa]s?|resolvid[oa]s?|fixed|resolved)\s+(?:(?:os|as|the)\s+)?(?:erros?|falhas?|errors?|failures?)\b/g,
+      ' '
+    )
+    .replace(
+      /\bcorrig(?:i|u|mos|ndo)\b[^.;\n]{0,60}\b(?:erros?|falhas?|errors?|failures?)\b/g,
+      ' '
+    )
+}
+
+function classifyOutcomeText(value: string | undefined): ActivityFeedOutcome | undefined {
+  const raw = typeof value === 'string' ? value.trim() : ''
+  if (!raw) return undefined
+  const folded = neutralizeSuccessMentions(foldOutcomeText(raw))
+  const lines = folded
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  for (const line of lines) {
+    const labeled = OUTCOME_LABEL_LINE_RE.exec(line)
+    if (labeled) {
+      const outcome = classifyOutcomeValue(labeled[1])
+      if (outcome) return outcome
+    }
+    if (LEADING_FAILURE_RE.test(line) || FAILURE_PHRASE_RE.test(line)) return 'error'
+    if (LEADING_CANCELED_RE.test(line) || CANCELED_PHRASE_RE.test(line)) return 'canceled'
+  }
+  return undefined
+}
+
+function firstNonEmptyLine(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  for (const line of value.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (trimmed) return trimmed
+  }
+  return undefined
+}
+
+function summaryOutcomeSource(sources: WorkerOutcomeSources): string | undefined {
+  const subject = nonEmptyString(sources.subject)
+  if (subject) return subject
+  return firstNonEmptyLine(sources.body) ?? firstNonEmptyLine(sources.text)
+}
+
+function fullOutcomeTextSources(sources: WorkerOutcomeSources): (string | undefined)[] {
+  const subject = nonEmptyString(sources.subject)
+  const body = typeof sources.body === 'string' && sources.body.trim() ? sources.body : undefined
+  const text = typeof sources.text === 'string' && sources.text.trim() ? sources.text : undefined
+  return [subject, body, text]
+}
+
+function resolveWorkerOutcome(sources: WorkerOutcomeSources): ActivityFeedOutcome | undefined {
+  const structured: (ActivityFeedOutcome | undefined)[] = [
+    payloadOutcome(sources.payload),
+    classifyOutcomeValue(sources.workerState),
+    classifyOutcomeValue(sources.terminationReason),
+    classifyOutcomeValue(sources.dispatchStatus),
+    nonEmptyString(sources.lastFailure) || nonEmptyString(sources.lastError) ? 'error' : undefined
+  ]
+  const failure = structured.find((outcome) => outcome === 'canceled' || outcome === 'error')
+  if (failure) return failure
+  if (structured.includes('done')) {
+    return classifyOutcomeText(summaryOutcomeSource(sources)) ?? 'done'
+  }
+  for (const text of fullOutcomeTextSources(sources)) {
+    const fromText = classifyOutcomeText(text)
+    if (fromText) return fromText
+  }
+  return undefined
+}
+
+function isWorkerHandle(handle: string): boolean {
+  return /^(?:structworker[_:.-]|dispatch:)/i.test(handle.trim())
 }
 
 /** Colapsa quebras de linha/espaços e trunca em 1 linha limpa. */
@@ -687,9 +909,7 @@ function buildHandleResolver(
       ...(taskTitle ? { taskTitle } : {}),
       ...(nonEmptyString(task?.spec) ? { taskSpec: nonEmptyString(task?.spec) } : {}),
       ...(nonEmptyString(task?.status) ? { taskStatus: nonEmptyString(task?.status) } : {}),
-      ...(stateRow && nonEmptyString(stateRow.state)
-        ? { workerState: nonEmptyString(stateRow.state) }
-        : {}),
+      ...(workerStateValue(stateRow) ? { workerState: workerStateValue(stateRow) } : {}),
       ...(stateRow && nonEmptyString(stateRow.stage)
         ? { workerStage: nonEmptyString(stateRow.stage) }
         : {}),
@@ -756,7 +976,7 @@ function buildHandleResolver(
     const dispatch: ParsedDispatch = {
       dispatchId,
       ...(terminalHandle ? { assigneeHandle: terminalHandle } : {}),
-      ...(nonEmptyString(row.state) ? { workerState: nonEmptyString(row.state) } : {}),
+      ...(workerStateValue(row) ? { workerState: workerStateValue(row) } : {}),
       ...(nonEmptyString(row.stage) ? { workerStage: nonEmptyString(row.stage) } : {}),
       ...(nonEmptyString(row.last_error) ? { workerLastError: nonEmptyString(row.last_error) } : {}),
       ...(worktreeId ? { worktreeId } : {}),
@@ -1062,11 +1282,28 @@ function eventsFromMessages(
     if (!INCLUDED_MESSAGE_TYPES.has(typeRaw as ActivityFeedEventKind)) continue
     const timestampMs = parseUtcTimestampMs(row.created_at)
     if (timestampMs === undefined) continue
+    const payload = parseJsonRecord(row.payload) ?? jsonRecordFromText(row.body)
+    const payloadDispatchId =
+      nonEmptyString(payload?.dispatchId) ?? nonEmptyString(payload?.dispatch_id)
+    const payloadDispatch = payloadDispatchId ? resolver.dispatchById(payloadDispatchId) : undefined
     const fromHandle = nonEmptyString(row.from_handle) ?? ''
     const toHandle = nonEmptyString(row.to_handle) ?? ''
-    const actorDispatch = resolver.resolveDispatch(fromHandle)
+    const actorDispatch =
+      resolver.resolveDispatch(fromHandle) ??
+      (payloadDispatch && (isWorkerHandle(fromHandle) || typeRaw === 'worker_done')
+        ? payloadDispatch
+        : undefined)
     const targetIsRun = toHandle.toLowerCase().startsWith('run:')
     const targetDispatch = targetIsRun ? undefined : resolver.resolveDispatch(toHandle)
+    const category: ActivityFeedCategory =
+      typeRaw === 'worker_done' ||
+      Boolean(actorDispatch) ||
+      Boolean(targetDispatch) ||
+      Boolean(payloadDispatch) ||
+      isWorkerHandle(fromHandle) ||
+      isWorkerHandle(toHandle)
+        ? 'workers'
+        : 'handoffs'
 
     let actorLabel = ''
     let targetLabel = ''
@@ -1117,14 +1354,24 @@ function eventsFromMessages(
     const detail = [subjectFull, bodyFull].filter(Boolean).join('\n\n')
     const subject = truncateFeedText(row.subject, MAX_ACTIVITY_FEED_SUMMARY)
     const summary = subject || typeRaw
+    const outcome =
+      typeRaw === 'worker_done'
+        ? resolveWorkerOutcome({
+            payload,
+            ...dispatchOutcomeSources(actorDispatch ?? targetDispatch),
+            subject: subjectFull,
+            body: bodyFull
+          }) ?? 'done'
+        : undefined
     const linkUid =
       messageToItem.get(id) ??
       actorDispatch?.item?.uid ??
-      targetDispatch?.item?.uid
+      targetDispatch?.item?.uid ??
+      payloadDispatch?.item?.uid
     const event: ActivityFeedEvent = {
       ...baseEvent(
         `msg:${id}`,
-        'handoffs',
+        category,
         typeRaw as ActivityFeedEventKind,
         timestampMs,
         actorLabel,
@@ -1132,7 +1379,8 @@ function eventsFromMessages(
         summary
       ),
       ...fields,
-      ...itemLinkFields(items, linkUid)
+      ...itemLinkFields(items, linkUid),
+      ...(outcome ? { outcome } : {})
     }
     events.push(withDetail(event, detail))
   }
@@ -1172,7 +1420,7 @@ function eventsFromContexts(
   const stateByDispatch = new Map<string, string>()
   for (const row of workerStates) {
     const dispatchId = nonEmptyString(row.dispatch_id)
-    const state = nonEmptyString(row.state)?.toLowerCase()
+    const state = workerStateValue(row)?.toLowerCase()
     if (dispatchId && state) stateByDispatch.set(dispatchId, state)
   }
   const titleByTask = new Map<string, string>()
@@ -1232,6 +1480,12 @@ function eventsFromContexts(
     const state = stateByDispatch.get(dispatchId)
     if (completedAtMs !== undefined && state !== 'stop_unknown') {
       const stateSuffix = state ? ` (${state})` : ''
+      const outcome =
+        resolveWorkerOutcome({
+          ...dispatchOutcomeSources(dispatch),
+          workerState: dispatch?.workerState ?? state,
+          body: nonEmptyString(row.progress_note)
+        }) ?? 'done'
       events.push(
         withDetail(
           {
@@ -1244,7 +1498,8 @@ function eventsFromContexts(
               assigneeLabel,
               `Worker finalizado${stateSuffix} · ${assigneeLabel}${titleSuffix}`
             ),
-            ...sharedFields
+            ...sharedFields,
+            outcome
           },
           detail
         )
@@ -1648,7 +1903,7 @@ async function readRawDataFromDatabases(
       messages: selectRows<ActivityFeedMessageRow>(
         orchestrationDb,
         'messages',
-        ['id', 'from_handle', 'to_handle', 'type', 'subject', 'body', 'run_id', 'created_at'],
+        ['id', 'from_handle', 'to_handle', 'type', 'subject', 'body', 'run_id', 'created_at', 'payload'],
         { orderBy: 'created_at', limit: 600 }
       ),
       contexts: selectRows<ActivityFeedContextRow>(
@@ -1676,7 +1931,7 @@ async function readRawDataFromDatabases(
       workerStates: selectRows<ActivityFeedWorkerStateRow>(
         orchestrationDb,
         'worker_dispatches',
-        ['dispatch_id', 'state', 'agent_terminal_handle', 'worktree_id', 'stage', 'last_error'],
+        ['dispatch_id', 'state', 'status', 'agent_terminal_handle', 'worktree_id', 'stage', 'last_error'],
         { limit: 1_500 }
       ),
       tasks: selectRows<ActivityFeedTaskRow>(

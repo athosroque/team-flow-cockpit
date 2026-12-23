@@ -393,9 +393,21 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Atualizar', 'Refresh'],
   ['Nota de fechamento', 'Close note'],
   ['Cancelado', 'Cancelled'],
+  ['Erro', 'Error'],
+  ['Pergunta', 'Question'],
+  ['Resposta', 'Reply'],
+  ['Escalação', 'Escalation'],
+  ['Decisão', 'Decision'],
+  ['Item fechado', 'Item closed'],
   ['Concluídos', 'Done'],
   ['Cancelados', 'Cancelled'],
   ['Todos', 'All'],
+  ['Handoffs', 'Handoffs'],
+  ['Workers', 'Workers'],
+  ['Itens', 'Items'],
+  ['Atividade', 'Activity'],
+  ['Atividade recente (BRT)', 'Recent activity (BRT)'],
+  ['Nenhum evento recente neste filtro.', 'No recent events in this filter.'],
   ['CI falhando', 'CI failing'],
   ['Pronto p/ merge', 'Ready to merge'],
   ['CI rodando', 'CI running'],
@@ -431,6 +443,7 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/^(\d+)\s+Espera$/, '$1 Waiting')
     .replace(/^⚙\s+Filtros(\s*\(\d+\))?(\s*[▴▾])?$/, '⚙ Filters$1$2')
     .replace(/^Todos\s*\((\d+)\)$/, 'All ($1)')
+    .replace(/^Itens\s*\((\d+)\)$/, 'Items ($1)')
     .replace(/^Ativos\s*\((\d+)\)$/, 'Active ($1)')
     .replace(/^(\d+)\s+no backlog$/, '$1 in backlog')
     .replace(/^Revisão\s*\((\d+)\)$/, 'Review ($1)')
@@ -462,7 +475,7 @@ export function translatePanelDomToEnglish(container: {
   }>
 }): void {
   const selector =
-    '.tac-chip, .tac-group-label, .fbtn, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty'
+    '.tac-chip, .tac-group-label, .fbtn, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge'
   for (const el of container.querySelectorAll(selector)) {
     if (el.childNodes) {
       for (const node of el.childNodes) {
@@ -476,6 +489,11 @@ export function translatePanelDomToEnglish(container: {
     if (title === 'Atualizar agora') {
       el.setAttribute?.('title', 'Refresh now')
       el.setAttribute?.('aria-label', 'Refresh now')
+    }
+    const ariaLabel = el.getAttribute?.('aria-label')
+    if (ariaLabel) {
+      const translated = translateUiTextToEnglish(ariaLabel)
+      if (translated !== ariaLabel) el.setAttribute?.('aria-label', translated)
     }
   }
 }
