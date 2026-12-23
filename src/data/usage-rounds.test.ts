@@ -2,13 +2,20 @@
 import { assert, test } from 'orca/testing'
 import type { TokenRound, TokenRoundSeries, TokenUsageSummary } from '../types'
 import {
+  CONTEXT_RING_CENTER,
+  CONTEXT_RING_CIRCUMFERENCE,
+  CONTEXT_RING_RADIUS,
+  CONTEXT_RING_SIZE,
   DEFAULT_CONTEXT_LIMIT,
   DEFAULT_ROUND_BARS,
   botContextHealth,
   botTokenUsageParts,
+  buildContextRingModel,
   cacheHitRate,
   cacheHitTone,
   contextPercentValue,
+  contextRingDashArray,
+  contextRingToneClass,
   contextTier,
   contextTierLabel,
   detectCacheMissRound,
@@ -357,4 +364,117 @@ test('% cache hit: pós-/clear (providerContextBoundary) oculta na 1ª rodada e 
     cacheHitRate({ input: 500, cacheRead: 500 }, { afterContextBoundary: true }),
     null
   )
+})
+
+function ringSeries(lastContext: number, total = 3): Pick<TokenRoundSeries, 'total' | 'lastContext'> {
+  return { total, lastContext }
+}
+
+test('Anel radial de contexto: 4 faixas reais, percentuais e leitura lateral', () => {
+  assert.equal(CONTEXT_RING_SIZE, 46)
+  assert.equal(CONTEXT_RING_CENTER, 23)
+  assert.equal(CONTEXT_RING_RADIUS, 18)
+  assert.equal(Number(CONTEXT_RING_CIRCUMFERENCE.toFixed(4)), Number((2 * Math.PI * 18).toFixed(4)))
+
+  const green = buildContextRingModel(ringSeries(96_500), 1_000_000)
+  assert.equal(green.tier, 'green')
+  assert.equal(green.percentText, '9,7%')
+  assert.equal(green.readoutText, 'ctx 96,5k / 1M')
+  assert.equal(green.hasData, true)
+  assert.equal(green.isEmpty, false)
+  assert.equal(contextRingToneClass(green.tier), 'ctx-tone-green')
+  assert.equal(contextRingDashArray(green), '10.9 113.1')
+
+  const greenWithRealCap = buildContextRingModel(ringSeries(101_500), 1_048_576)
+  assert.equal(greenWithRealCap.tier, 'green')
+  assert.equal(greenWithRealCap.percentText, '9,7%')
+  assert.equal(greenWithRealCap.readoutText, 'ctx 101,5k / 1,05M')
+  assert.equal(contextRingToneClass(greenWithRealCap.tier), 'ctx-tone-green')
+
+  const small = buildContextRingModel(ringSeries(43_000), 1_048_576)
+  assert.equal(small.tier, 'green')
+  assert.equal(small.percentText, '4,1%')
+  assert.equal(contextRingToneClass(small.tier), 'ctx-tone-green')
+  assert.equal(contextRingDashArray(small).includes('NaN'), false)
+
+  const exact15 = buildContextRingModel(ringSeries(150_000), 1_000_000)
+  assert.equal(exact15.tier, 'green')
+  assert.equal(exact15.percentText, '15%')
+  assert.equal(exact15.readoutText, 'ctx 150,0k / 1M')
+  assert.equal(contextRingToneClass(exact15.tier), 'ctx-tone-green')
+
+  const yellow = buildContextRingModel(ringSeries(500_000), 1_000_000)
+  assert.equal(yellow.tier, 'yellow')
+  assert.equal(yellow.percentText, '50%')
+  assert.equal(contextRingToneClass(yellow.tier), 'ctx-tone-yellow')
+  assert.equal(contextRingDashArray(yellow), '56.5 113.1')
+
+  const orange = buildContextRingModel(ringSeries(750_000), 1_000_000)
+  assert.equal(orange.tier, 'orange')
+  assert.equal(orange.percentText, '75%')
+  assert.equal(contextRingToneClass(orange.tier), 'ctx-tone-orange')
+  assert.equal(contextRingDashArray(orange), '84.8 113.1')
+
+  const red = buildContextRingModel(ringSeries(950_000), 1_000_000)
+  assert.equal(red.tier, 'red')
+  assert.equal(red.percentText, '95%')
+  assert.equal(contextRingToneClass(red.tier), 'ctx-tone-red')
+  assert.equal(contextRingDashArray(red), '107.4 113.1')
+
+  assert.equal(contextRingDashArray({ dash: 1, circumference: 100 }), '1.0 100.0')
+  assert.equal(contextRingDashArray({ dash: 500, circumference: 100 }), '100.0 100.0')
+  assert.equal(contextRingDashArray({ dash: -10, circumference: 100 }), '0.0 100.0')
+})
+
+test('Anel radial: sem dados, série vazia, teto inválido, contexto 0 ou NaN nunca geram NaN', () => {
+  const emptyCases = [
+    buildContextRingModel(null, 1_000_000),
+    buildContextRingModel(undefined, 1_000_000),
+    buildContextRingModel({ total: 0, lastContext: 100_000 }, 1_000_000),
+    buildContextRingModel({ total: Number.NaN, lastContext: 100_000 }, 1_000_000),
+    buildContextRingModel({ total: 2, lastContext: Number.NaN }, 1_000_000),
+    buildContextRingModel({ total: 2, lastContext: -1 }, 1_000_000)
+  ]
+  for (const model of emptyCases) {
+    assert.equal(model.hasData, false)
+    assert.equal(model.isEmpty, true)
+    assert.equal(model.tier, null)
+    assert.equal(model.percent, 0)
+    assert.equal(model.dash, 0)
+    assert.equal(model.percentText, '—')
+    assert.equal(model.readoutText, 'ctx —')
+    assert.equal(model.summaryText, '—')
+    assert.equal(contextRingToneClass(model.tier), 'ctx-tone-neutral')
+    assert.equal(contextRingDashArray(model), '0.0 113.1')
+    assert.equal(contextRingDashArray(model).includes('NaN'), false)
+  }
+
+  for (const limit of [null, undefined, 0, -10, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const model = buildContextRingModel(ringSeries(80_000), limit as number | null | undefined)
+    assert.equal(model.hasData, true)
+    assert.equal(model.isEmpty, true)
+    assert.equal(model.tier, null)
+    assert.equal(model.percent, 0)
+    assert.equal(model.dash, 0)
+    assert.equal(model.percentText, '—')
+    assert.equal(model.readoutText, 'ctx 80,0k / —')
+    assert.equal(contextRingToneClass(model.tier), 'ctx-tone-neutral')
+    assert.equal(contextRingDashArray(model), '0.0 113.1')
+  }
+
+  const zero = buildContextRingModel(ringSeries(0), 1_000_000)
+  assert.equal(zero.hasData, true)
+  assert.equal(zero.isEmpty, true)
+  assert.equal(zero.tier, null)
+  assert.equal(zero.percent, 0)
+  assert.equal(zero.dash, 0)
+  assert.equal(zero.percentText, '0,0%')
+  assert.equal(zero.readoutText, 'ctx 0 / 1M')
+  assert.equal(contextRingToneClass(zero.tier), 'ctx-tone-neutral')
+  assert.equal(contextRingDashArray(zero), '0.0 113.1')
+  assert.equal(contextRingDashArray(zero).includes('NaN'), false)
+
+  assert.equal(contextRingDashArray({ dash: Number.NaN, circumference: Number.NaN }), '0.0 113.1')
+  assert.equal(contextRingDashArray({ dash: 10, circumference: Number.NaN }), '10.0 113.1')
+  assert.equal(contextRingDashArray({ dash: Number.POSITIVE_INFINITY, circumference: 100 }), '0.0 100.0')
 })

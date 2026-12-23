@@ -1054,10 +1054,12 @@ function botContextTitle(bot: BotNode, effectiveCap: number): string {
 
 function botContextRingHtml(bot: BotNode, ring: ContextRingModel, title: string): string {
   const classes = [
+    'pill',
+    'ctx-pill',
+    contextRingToneClass(ring.tier),
     'pc-ring-wrap',
     'pa-ctx-ring',
     'bot-ctx-ring',
-    contextRingToneClass(ring.tier),
     ring.tier === null ? 'is-neutral' : '',
     ring.isEmpty ? 'is-empty' : ''
   ]
@@ -1595,22 +1597,21 @@ function topBar(snap: TelemetrySnapshot): string {
     engineFilter === 'all'
   const updatedAgo = snap.generatedAtMs ? relativeAgo(snap.generatedAtMs, relativeNow(snap)) : ''
   const liveTitle = `Tempo real · atualizado ${updatedAgo || 'agora'}`
-  const queueChip = (
-    key: 'needs' | 'working' | 'waiting',
+  const chip = (
+    key: 'needs' | 'working' | 'waiting' | 'local' | 'ssh',
     cls: string,
     count: number,
     text: string,
     title: string
-  ): string =>
-    `<button type="button" class="pa-seg tac-chip ${cls}${count > 0 ? ' has-count' : ' is-zero'} ${quickFilter === key ? 'active' : ''}" data-quick="${key}" title="${esc(title)}">${text}</button>`
-  const hostChip = (
-    key: 'local' | 'ssh',
-    cls: string,
-    count: number,
-    text: string,
-    title: string
-  ): string =>
-    `<button type="button" class="pa-hud-chip tac-chip mono ${cls}${key === 'local' ? ' blue' : ''}${count === 0 ? ' is-zero' : ''} ${quickFilter === key ? 'active' : ''}" data-quick="${key}" title="${esc(title)}">${text}</button>`
+  ): string => {
+    const isHost = key === 'local' || key === 'ssh'
+    const stateClass = isHost
+      ? `${count === 0 ? ' is-zero' : ''}`
+      : `${count > 0 ? ' has-count' : ' is-zero'}`
+    const base = isHost ? 'pa-hud-chip tac-chip mono' : 'pa-seg tac-chip'
+    const localClass = key === 'local' ? ' blue' : ''
+    return `<button type="button" class="${base} ${cls}${localClass}${stateClass} ${quickFilter === key ? 'active' : ''}" data-quick="${key}" title="${esc(title)}">${text}</button>`
+  }
   return `
     <div class="tac-bar pa-top-wrap">
       <div class="tac-row tac-row-1 pa-top">
@@ -1619,9 +1620,9 @@ function topBar(snap: TelemetrySnapshot): string {
           <span class="tac-title">Team Flow</span>
         </div>
         <div class="pa-hud tac-actions">
-          <div class="pa-hud-group" role="group" aria-label="Host">
-            ${hostChip('local', 'host-local', localCount, `Local ${localCount}`, 'Bots no runtime local (contagem global do snapshot)')}
-            ${hostChip('ssh', 'host-ssh', sshCount, `SSH ${sshCount}`, 'Bots em host remoto pareado via SSH (contagem global do snapshot)')}
+          <div class="pa-hud-group tac-chip-group tac-chip-group-host" role="group" aria-label="Host">
+            ${chip('local', 'host-local', localCount, `Local ${localCount}`, 'Bots no runtime local (contagem global do snapshot)')}
+            ${chip('ssh', 'host-ssh', sshCount, `SSH ${sshCount}`, 'Bots em host remoto pareado via SSH (contagem global do snapshot)')}
           </div>
           <span class="pa-hud-sep" aria-hidden="true">|</span>
           ${sysChip(snap)}
@@ -1632,9 +1633,9 @@ function topBar(snap: TelemetrySnapshot): string {
       ${sysPopoverOpen ? sysPopoverHtml(snap) : ''}
       <div class="tac-row tac-row-2 open pa-filterbar" id="tac-filters" data-dom-key="top-filters">
         <div class="pa-segs pa-segs-queue tac-chip-group tac-chip-group-status" role="group" aria-label="Resumo do fluxo; clique para filtrar">
-          ${queueChip('needs', 'needs', needsCount, `${needsCount} Você`, `Itens que dependem de ${ownerDisplayName(snap)}`)}
-          ${queueChip('working', 'work', counts.working, `${counts.working} Ativo`, 'Bots trabalhando agora (mesmo escopo dos filtros)')}
-          ${queueChip('waiting', 'wait', waitingCount, `${waitingCount} Espera`, 'Itens aguardando externo (PR/CI)')}
+          ${chip('needs', 'needs', needsCount, `${needsCount} Você`, `Itens que dependem de ${ownerDisplayName(snap)}`)}
+          ${chip('working', 'work', counts.working, `${counts.working} Ativo`, 'Bots trabalhando agora (mesmo escopo dos filtros)')}
+          ${chip('waiting', 'wait', waitingCount, `${waitingCount} Espera`, 'Itens aguardando externo (PR/CI)')}
         </div>
         <span class="pa-filter-sep" aria-hidden="true">|</span>
         <div class="pa-segs pa-segs-state tac-group" role="group" aria-label="Filtros de estado">
@@ -2185,14 +2186,18 @@ function pipeline(snap: TelemetrySnapshot): string {
     activeEmpty && backlogEntries.length > 0
       ? `<button type="button" class="fbtn subtle tf-btn ghost pa-belt-link" data-items-tab="backlog" data-belt-backlog-shortcut="1" title="${esc(str.openBacklogShortcut(backlogEntries.length))}">${esc(str.openBacklogShortcut(backlogEntries.length))}</button>`
       : ''
+  const collapsedFunnel =
+    beltCollapsed && activeEmpty && pipelineViewMode === 'kanban'
+      ? kanbanFunnel(groupItemsByStage(activeItems, snap.stageLabels))
+      : ''
   const beltCollapsedBar = beltCollapsed
-    ? `<div class="pa-belt-empty-inline" data-dom-key="belt-empty-inline" data-belt-empty-collapsed="1" role="status">
+    ? `<div class="pa-belt-empty-inline" data-dom-key="belt-empty-inline" data-belt-empty-collapsed="1" role="status"${backlogEmpty ? ' title="Nenhum item no backlog."' : ''}>
         <span class="pa-belt-empty-text">${esc(emptyStripText)}</span>
         <div class="pa-belt-empty-actions">
           ${backlogShortcut}
           <button type="button" class="fbtn subtle tf-btn ghost pa-belt-expand" data-toggle-empty-belt="1" aria-expanded="false" title="Expandir a esteira vazia mostrando colunas e cabeçalho">${esc(str.expandColumns)}</button>
         </div>
-      </div>`
+      </div>${collapsedFunnel}`
     : ''
   const manualEmptyBar =
     collapsibleEmpty && beltExpandedEmpty
@@ -3353,7 +3358,7 @@ function botHomePromptLine(
   )
   if (!prompt) return ''
   const plain = formatInlinePlain(prompt).replace(/\s+/g, ' ').trim() || prompt.replace(/\s+/g, ' ')
-  return `<div class="bot-home-prompt pa-pedido" data-dom-key="bot-home-prompt" title="${esc(prompt)}"><span class="k">Pedido:</span> <span class="bot-home-prompt-text">${esc(plain)}</span></div>`
+  return `<div class="bot-home-prompt" data-dom-key="bot-home-prompt" title="${esc(prompt)}"><span class="k">Pedido:</span> <span class="bot-home-prompt-text">${esc(plain)}</span></div>`
 }
 
 function botHasActiveWorker(bot: BotNode): boolean {
@@ -3542,7 +3547,7 @@ function botCard(
   const homeLivePill = homeExecuting && homeSession ? botHomeLivePill(homeSession, now) : ''
   const recencyPill =
     homeLivePill ||
-    `<span class="bot-meta-text bot-recency bot-recency-${recency.tone} pa-age" data-bot-recency-at="${lastAtMs ?? ''}" data-bot-recency-active="${workingNow ? '1' : '0'}" title="${esc(recencyTitle)}">${esc(recency.label)}</span>`
+    `<span class="bot-meta-text bot-recency bot-recency-${recency.tone}" data-bot-recency-at="${lastAtMs ?? ''}" data-bot-recency-active="${workingNow ? '1' : '0'}" title="${esc(recencyTitle)}">${esc(recency.label)}</span>`
   const scopeFixedPill = botScopePill(subcards)
   const homePromptLine = botHomePromptLine(bot, homeSession, recency.stale)
   const providerBadge = botProviderBadgeHtml(bot)
@@ -3614,7 +3619,7 @@ function botCard(
               ${hostBadge}
               ${scopeFixedPill}
             </div>
-            <div class="bot-chips bot-meta-row pa-sub">
+            <div class="bot-chips bot-meta-row">
               ${providerBadge}${effortPill}${missBadge}${emptyTelemetryTag}${descriptionHtml}
             </div>
           </div>
@@ -3634,8 +3639,8 @@ function botCard(
         <span class="bot-chart-scope pa-row-scope" title="${esc(scopeTitle)}">${esc(scopeSummary)}</span>
         ${chartToggle}
       </div>
-      ${homePromptLine}
       ${chartHtml}
+      ${homePromptLine}
       ${threads}
     </div>`
 }
@@ -5868,7 +5873,7 @@ document.addEventListener('click', (event) => {
 root.addEventListener('click', (event) => {
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-bot-chart-toggle],[data-toggle-empty-belt],[data-select-bot],[data-refresh],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-activity],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
+    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-bot-chart-toggle],[data-toggle-empty-belt],[data-belt-backlog-shortcut],[data-select-bot],[data-refresh],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-activity],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
   )
   if (!target) return
   if (target.dataset.backlogAction !== undefined) {
@@ -5925,7 +5930,9 @@ root.addEventListener('click', (event) => {
   }
   if (target.dataset.botChartToggle) {
     const botId = target.dataset.botChartToggle
-    const isExpanded = target.getAttribute('aria-expanded') === 'true'
+    const isExpanded =
+      typeof target.getAttribute === 'function' &&
+      target.getAttribute('aria-expanded') === 'true'
     if (isExpanded) {
       expandedBotCharts.delete(botId)
       collapsedBotCharts.add(botId)
@@ -5938,6 +5945,13 @@ root.addEventListener('click', (event) => {
   }
   if (target.hasAttribute('data-toggle-empty-belt')) {
     beltExpandedEmpty = !beltExpandedEmpty
+    render()
+    return
+  }
+  if (target.hasAttribute('data-belt-backlog-shortcut')) {
+    itemsTab = 'backlog'
+    beltExpandedEmpty = false
+    kanbanMenuOpenKey = null
     render()
     return
   }

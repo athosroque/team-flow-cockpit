@@ -2783,7 +2783,7 @@ span.handoff-pill { cursor: default; }
   color: var(--tf-text-2);
   font-size: 11.5px;
 }
-.pa-hud-group { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
+.pa-hud-group { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; padding-left: 0; margin-left: 0; border-left: 0; }
 .pa-hud-sep {
   flex: 0 0 auto;
   color: var(--tf-border-strong);
@@ -3349,11 +3349,11 @@ span.handoff-pill { cursor: default; }
   line-height: 1.35;
   white-space: nowrap;
 }
-.pa-bot-list .pa-age {
+.pa-bot-list .bot-recency {
   font-size: 10.5px;
   color: var(--tf-text-3);
 }
-.pa-bot-list .pa-sub {
+.pa-bot-list .bot-chips.bot-meta-row {
   margin-top: 3px;
   gap: 4px 6px;
   align-items: center;
@@ -3590,7 +3590,7 @@ span.handoff-pill { cursor: default; }
   color: var(--tf-fg);
 }
 
-.pa-pedido {
+.bot-home-prompt {
   display: flex;
   align-items: baseline;
   gap: 4px;
@@ -3605,12 +3605,12 @@ span.handoff-pill { cursor: default; }
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-.pa-pedido .k {
+.bot-home-prompt .k {
   flex: 0 0 auto;
   font-weight: 700;
   color: var(--tf-text-3);
 }
-.pa-pedido .bot-home-prompt-text {
+.bot-home-prompt .bot-home-prompt-text {
   white-space: normal;
   overflow: visible;
   text-overflow: clip;
@@ -3689,7 +3689,7 @@ span.handoff-pill { cursor: default; }
     justify-content: flex-start;
   }
   .pa-row-foot { padding-left: 0; }
-  .pa-pedido { margin-left: 0; }
+  .bot-home-prompt { margin-left: 0; }
   .pa-bot-list .bot-chart-block:not(.bot-chart-collapsed) { margin-left: 0; }
   .pa-bot-list .threads { padding-left: 0; }
 }
@@ -3719,7 +3719,7 @@ span.handoff-pill { cursor: default; }
   .pa-bot-list .pa-actions { gap: 4px; }
   .pa-row-foot { gap: 4px 8px; font-size: 10.5px; }
   .pa-row-foot .pa-row-scope { font-size: 10.5px; }
-  .pa-pedido { padding: 4px 7px; font-size: 11px; }
+  .bot-home-prompt { padding: 4px 7px; font-size: 11px; }
   .pa-bot-list .bot-chart-block:not(.bot-chart-collapsed) { padding: 8px 9px 9px; }
   .pa-bot-list .bot-chart-area { height: 42px; }
 }
