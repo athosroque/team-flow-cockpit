@@ -1,4 +1,6 @@
 import { assert, test } from 'orca/testing'
+import { copyFileSync, rmSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { formatBrasiliaDateTime } from './data/view-helpers'
 import type {
   BotNode,
@@ -1250,10 +1252,22 @@ function clickDom(
   dom.root.dispatch('click', { target })
 }
 
+async function mountPanelFrameFresh(tag: string): Promise<void> {
+  const dir = import.meta.dirname
+  const copyName = `.panel-frame-stage3-${tag}-${process.pid}-${Date.now()}.ts`
+  const copyPath = resolve(dir, copyName)
+  copyFileSync(resolve(dir, 'panel-frame.ts'), copyPath)
+  try {
+    await import(`./${copyName}`)
+  } finally {
+    rmSync(copyPath, { force: true })
+  }
+}
+
 test('Estágio 3: topo slim em 2 faixas com HUD, fila, Estado, Motor e popover de sistema', async () => {
   const dom = createDom(stage3TopSnapshot())
   try {
-    await import('./panel-frame.ts?stage3=top')
+    await mountPanelFrameFresh('top')
     for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
       await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
     }
@@ -1319,7 +1333,7 @@ test('Estágio 3: topo slim em 2 faixas com HUD, fila, Estado, Motor e popover d
 test('Estágio 3: esteira elástica — colapso, atalho Backlog, expandir/recolher e edge cases', async () => {
   const dom = createDom(stage3BeltSnapshot({ planned: 4 }))
   try {
-    await import('./panel-frame.ts?stage3=belt')
+    await mountPanelFrameFresh('belt')
     for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
       await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
     }
@@ -1407,7 +1421,7 @@ test('Estágio 3: anel radial SVG atualiza in-place via patchTelemetryDom sem fe
   const snapshot = stage3RingSnapshot()
   const dom = createDom(snapshot)
   try {
-    await import('./panel-frame.ts?stage3=ring')
+    await mountPanelFrameFresh('ring')
     for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
       await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
     }
@@ -1484,7 +1498,7 @@ test('Estágio 3: anel radial SVG atualiza in-place via patchTelemetryDom sem fe
 test('Estágio 3: legenda fica dentro do dropdown Gráfico, ausente no cabeçalho e no card recolhido', async () => {
   const dom = createDom(stage3RingSnapshot())
   try {
-    await import('./panel-frame.ts?stage3=legend')
+    await mountPanelFrameFresh('legend')
     for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
       await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
     }
