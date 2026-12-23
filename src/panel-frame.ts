@@ -130,6 +130,7 @@ import {
   type PrCiContext
 } from './data/pr-ci-filters'
 import {
+  escapeHtml,
   formatInlinePlain,
   renderDescriptionHtml,
   renderDoneMeans,
@@ -244,6 +245,7 @@ import type {
   ItemUsage,
   MemoryDiagnosticsResult,
   MemoryDiagnosticsSide,
+  RecentNonHomeChat,
   TaskFlowItem,
   TelemetrySnapshot,
   TokenRoundSeries,
@@ -851,6 +853,84 @@ function botScopeLabel(bot: Pick<BotNode, 'chatScopeLabel'>): string {
   return (bot.chatScopeLabel ?? '').trim() || 'Home'
 }
 
+/** `true` quando a série da Home é explicitamente limpa (pós-`/clear` ou sessão virgem). */
+function botCleanHome(bot: Pick<BotNode, 'chatRounds'>): boolean {
+  return bot.chatRounds?.clean === true
+}
+
+function botCleanHomeTitle(bot: BotNode): string {
+  const cap = botEffectiveContextCap(bot)
+  const clearedAtMs = bot.chatRounds?.clearedAtMs
+  const clearedPart =
+    typeof clearedAtMs === 'number' && Number.isFinite(clearedAtMs)
+      ? ` · pós-/clear em ${formatBrasiliaDateTime(clearedAtMs)}`
+      : ''
+  return `Home limpa${clearedPart} · 0% do teto efetivo ${formatCapLabel(cap)} · 0 rodadas`
+}
+
+/** Contexto e rodadas factuais do chat secundário `--chat new` (nunca NaN/undefined/separador órfão). */
+function recentNonHomeChatMeta(chat: RecentNonHomeChat): string {
+  const rawRounds = chat.roundsCount
+  const rounds =
+    typeof rawRounds === 'number' && Number.isFinite(rawRounds) && rawRounds > 0
+      ? Math.round(rawRounds)
+      : 0
+  if (rounds === 0) return chat.isActive ? 'ativo · 0 rod.' : '0 rod.'
+  const roundsPart = `${rounds} rod.`
+  const pct = chat.contextPct
+  if (typeof pct === 'number' && Number.isFinite(pct) && pct >= 0) {
+    return `${Math.round(pct)}% · ${roundsPart}`
+  }
+  const contextTokens = chat.contextTokens
+  if (
+    typeof contextTokens === 'number' &&
+    Number.isFinite(contextTokens) &&
+    contextTokens >= 0
+  ) {
+    return `ctx ${formatRoundToken(contextTokens)} · ${roundsPart}`
+  }
+  return roundsPart
+}
+
+function recentNonHomeChatHtml(bot: BotNode): string {
+  const chat = bot.recentNonHomeChat
+  if (!chat) return ''
+  const sessionId = (chat.chatId || chat.sessionId || '').trim()
+  if (!sessionId) return ''
+  const titleRaw = (chat.title ?? '').trim()
+  const displayTitle = titleRaw || 'Chat sem título'
+  const statusLabel = chat.isActive ? 'Chat ativo' : 'Chat recente'
+  const meta = recentNonHomeChatMeta(chat)
+  const hostId = (chat.hostId ?? bot.hostId ?? '').trim()
+  const tooltip = [
+    `Abrir chat ${chat.isActive ? 'ativo' : 'recente'} de ${bot.name}: ${titleRaw || sessionId}`,
+    meta,
+    chat.activityAt ? `última atividade ${chat.activityAt}` : '',
+    chat.modelLabel ? `modelo ${chat.modelLabel}` : '',
+    `sessão ${sessionId}`
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  return `<button type="button" class="bot-secondary-chat-btn" data-open-bot="${esc(bot.id)}" data-bot-name="${esc(bot.name)}" data-bot-folder="${esc(bot.folder)}" data-chat-id="${esc(sessionId)}"${hostId ? ` data-host-id="${esc(hostId)}"` : ''} data-open-recent-chat="${esc(sessionId)}" title="${escapeHtml(tooltip)}" aria-label="${escapeHtml(tooltip)}">
+        <span class="bot-secondary-chat-tag"><span class="bot-secondary-chat-icon" aria-hidden="true">💬</span>${esc(statusLabel)}</span>
+        <span class="bot-secondary-chat-title" title="${escapeHtml(tooltip)}">${escapeHtml(displayTitle)}</span>
+        <span class="bot-secondary-chat-meta">${esc(meta)}</span>
+        <span class="bot-secondary-chat-arrow" aria-hidden="true">↗</span>
+      </button>`
+}
+
+function recentNonHomeChatSlotHtml(bot: BotNode): string {
+  return `<div class="bot-recent-chat-slot" data-recent-chat-slot="${esc(bot.id)}">${recentNonHomeChatHtml(bot)}</div>`
+}
+
+function botStateSlotHtml(bot: BotNode): string {
+  const roundsTotal =
+    bot.chatRounds && Number.isFinite(bot.chatRounds.total) && bot.chatRounds.total > 0
+      ? bot.chatRounds.total
+      : null
+  return roundsTotal === null ? botEmptyTelemetryTag(bot) : ''
+}
+
 function parseBrtDateTimeMs(value: string | undefined): number | undefined {
   const match = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2})(?: BRT)?$/.exec((value ?? '').trim())
   if (!match) return undefined
@@ -933,7 +1013,7 @@ function botHasTelemetryEvidence(bot: BotNode): boolean {
   if (bot.telemetryChat?.hasLocalTelemetry === true) return true
   if (bot.latestChat?.hasLocalTelemetry === true) return true
   const series = bot.chatRounds
-  if (series && ((series.total ?? 0) > 0 || (series.rounds?.length ?? 0) > 0)) return true
+  if (series && (series.clean === true || (series.total ?? 0) > 0 || (series.rounds?.length ?? 0) > 0)) return true
   return Boolean(bot.chatTokens && hasTokenUsage(bot.chatTokens))
 }
 
@@ -957,6 +1037,9 @@ function botEmptyTelemetryTag(bot: BotNode): string {
       ? 'Nenhum chat/sessão do bot tem telemetria local legível (transcript.jsonl ausente ou ilegível)'
       : 'Nenhum chat/sessão do bot expõe rodadas/tokens na telemetria local (bancos do OpenCode)'
     return `<span class="bot-meta-text bot-state-tag state-muted" title="${esc(title)}">${esc(`${providerLabel} · sem telemetria local`)}</span>`
+  }
+  if (botCleanHome(bot)) {
+    return `<span class="bot-meta-text bot-state-tag state-muted" data-clean-home="1" title="${esc(botCleanHomeTitle(bot))}">Home limpa · 0 rodadas</span>`
   }
   if (botHasTokensOnly(bot)) return ''
   if (botSupportsLocalTelemetry(bot)) {
@@ -1027,6 +1110,12 @@ function botContextTitle(bot: BotNode, effectiveCap: number): string {
   const series = bot.chatRounds
   const lastAt = botLastActivityMs(bot)
   const lastPart = lastAt ? [`última rodada ${formatBrasiliaDateTime(lastAt)}`] : []
+  if (botCleanHome(bot)) {
+    return [
+      `Contexto da última rodada (sessão ${scopeLabel} atual): ${botCleanHomeTitle(bot)}`,
+      ...lastPart
+    ].join(' · ')
+  }
   const context = series?.lastContext
   const hasContext = Boolean(
     series &&
@@ -1060,13 +1149,14 @@ function botContextRingHtml(bot: BotNode, ring: ContextRingModel, title: string)
     'pc-ring-wrap',
     'pa-ctx-ring',
     'bot-ctx-ring',
+    ring.clean ? 'is-clean' : '',
     ring.tier === null ? 'is-neutral' : '',
     ring.isEmpty ? 'is-empty' : ''
   ]
     .filter(Boolean)
     .join(' ')
   const dash = contextRingDashArray(ring)
-  return `<div class="${classes}" data-dom-key="ctx-ring" data-ctx-ring="${esc(bot.id)}" data-ctx-tier="${ring.tier ?? 'neutral'}" data-ctx-has-data="${ring.hasData ? '1' : '0'}" title="${esc(title)}" role="img" aria-label="${esc(title)}">
+  return `<div class="${classes}" data-dom-key="ctx-ring" data-ctx-ring="${esc(bot.id)}" data-ctx-tier="${ring.tier ?? 'neutral'}" data-ctx-has-data="${ring.hasData ? '1' : '0'}" data-ctx-clean="${ring.clean ? '1' : '0'}" title="${esc(title)}" role="img" aria-label="${esc(title)}">
       <svg class="pc-ring-svg bot-ctx-ring-svg" width="${CONTEXT_RING_SIZE}" height="${CONTEXT_RING_SIZE}" viewBox="0 0 ${CONTEXT_RING_SIZE} ${CONTEXT_RING_SIZE}" aria-hidden="true" focusable="false">
         <circle class="pc-ring-track bot-ctx-ring-track" cx="${CONTEXT_RING_CENTER}" cy="${CONTEXT_RING_CENTER}" r="${CONTEXT_RING_RADIUS}" fill="none" stroke="currentColor" stroke-width="4"></circle>
         <circle class="pc-ring-progress bot-ctx-ring-progress" cx="${CONTEXT_RING_CENTER}" cy="${CONTEXT_RING_CENTER}" r="${CONTEXT_RING_RADIUS}" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-dasharray="${dash}" transform="rotate(-90 ${CONTEXT_RING_CENTER} ${CONTEXT_RING_CENTER})"></circle>
@@ -1076,6 +1166,7 @@ function botContextRingHtml(bot: BotNode, ring: ContextRingModel, title: string)
 }
 
 function botMissBadge(series: TokenRoundSeries): string {
+  if (series.clean === true) return ''
   const missCount = typeof series.missCount === 'number' ? series.missCount : 0
   if (missCount <= 0) return ''
   return `<span class="pill miss-alert" title="Queda de prompt cache em ${missCount} rodada${missCount === 1 ? '' : 's'} (> 1) ao longo da sessão: contexto reenviado como entrada nova (marcadas em âmbar quando exibidas nas últimas rodadas)">⚠ ${missCount}× cache miss</span>`
@@ -1105,10 +1196,13 @@ interface BotChartOptions {
 type BotChartBotRef = Pick<BotNode, 'name' | 'chatScopeLabel'> &
   Partial<Pick<BotNode, 'id' | 'telemetryChat'>>
 
-function botChartScopeInfo(bot: Pick<BotNode, 'chatScopeLabel' | 'telemetryChat'>): {
+function botChartScopeInfo(
+  bot: Pick<BotNode, 'chatScopeLabel' | 'telemetryChat' | 'chatRounds'>
+): {
   label: string
   detail: string
 } {
+  if (botCleanHome(bot)) return { label: 'Home limpa', detail: '' }
   const chat = bot.telemetryChat
   if (chat && chat.isHome === false) {
     const title = formatInlinePlain(chat.title ?? '').trim()
@@ -1142,6 +1236,17 @@ function botChartHtml(
     options.showToggle && options.toggleId
       ? `<button type="button" class="bot-chart-toggle" data-bot-chart-toggle="${esc(options.toggleId)}" aria-expanded="${options.collapsed ? 'false' : 'true'}" title="${options.collapsed ? 'Expandir gráfico de rodadas do chat' : 'Recolher gráfico de rodadas do chat'}">${options.collapsed ? '▸ Gráfico' : '▾ Gráfico'}</button>`
       : ''
+  if (series.clean === true) {
+    const cleanTitle = `Home limpa · 0 rodadas · 0% do teto efetivo ${formatCapLabel(effectiveCap)}`
+    const cleanSummary = `<span class="bot-chart-clean-state" title="${esc(cleanTitle)}">Home limpa · 0 rodadas</span>`
+    if (options.collapsed) {
+      return `<div class="bot-chart-block bot-chart-collapsed bot-chart-clean" data-dom-key="bot-chart">${options.hideScopePrefix ? '' : cleanSummary}${toggleHtml}</div>`
+    }
+    return `<div class="bot-chart-block bot-chart-clean" data-dom-key="bot-chart">
+      ${toggleHtml}
+      ${cleanSummary}
+    </div>`
+  }
   if (options.collapsed) {
     const collapsedSummary = options.hideScopePrefix
       ? ''
@@ -3388,6 +3493,7 @@ function botHomeIsClean(bot: BotNode): boolean {
 function isIdleCleanBot(bot: BotNode): boolean {
   if (botHasActiveWorker(bot)) return false
   if (isBotWorking(bot)) return false
+  if (bot.recentNonHomeChat) return false
   return botHomeIsClean(bot)
 }
 
@@ -3471,6 +3577,7 @@ function botCompactCard(
         ${openButton}
         ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
       </div>
+      ${recentNonHomeChatSlotHtml(bot)}
     </div>`
 }
 
@@ -3522,7 +3629,10 @@ function botCard(
       ? `<div class="threads">${subcards.map((worker) => workerThread(worker, now, bot)).join('')}</div>`
       : ''
   const series =
-    bot.chatRounds && bot.chatRounds.total > 0 && bot.chatRounds.rounds.length > 0
+    bot.chatRounds &&
+    bot.chatRounds.clean !== true &&
+    bot.chatRounds.total > 0 &&
+    bot.chatRounds.rounds.length > 0
       ? bot.chatRounds
       : undefined
   const scopeLabel = botScopeLabel(bot)
@@ -3567,23 +3677,28 @@ function botCard(
   const chartTelemetryHtml = series
     ? `${cacheHitPillHtml(cacheHit, bot.chatTokens, `Cache hit da sessão ${scopeLabel}`)}${botTokensPill(bot, scopeLabel)}`
     : ''
+  const cleanHome = botCleanHome(bot)
   const chartHtml =
-    series && chartExpanded
-      ? botChartHtml(bot, series, effectiveCap, recency.stale, {
-          telemetryHtml: chartTelemetryHtml
-        })
-      : ''
+    cleanHome && bot.chatRounds
+      ? botChartHtml(bot, bot.chatRounds, effectiveCap, recency.stale, {})
+      : series && chartExpanded
+        ? botChartHtml(bot, series, effectiveCap, recency.stale, {
+            telemetryHtml: chartTelemetryHtml
+          })
+        : ''
   const scopeInfo = botChartScopeInfo(bot)
   const roundsTotal =
     bot.chatRounds && Number.isFinite(bot.chatRounds.total) && bot.chatRounds.total > 0
       ? bot.chatRounds.total
       : null
-  const scopeSummary =
-    roundsTotal !== null
+  const scopeSummary = cleanHome
+    ? 'Home limpa · 0 rodadas'
+    : roundsTotal !== null
       ? `${scopeInfo.label} · ${formatRoundCount(roundsTotal)}`
       : scopeInfo.label
-  const scopeTitle =
-    roundsTotal !== null
+  const scopeTitle = cleanHome
+    ? 'Escopo Home limpa · 0 rodadas'
+    : roundsTotal !== null
       ? `Escopo ${scopeInfo.label}${scopeInfo.detail ? ` (${scopeInfo.detail})` : ''} · ${formatRoundCount(roundsTotal)}`
       : `Escopo ${scopeInfo.label}${scopeInfo.detail ? ` (${scopeInfo.detail})` : ''}`
   const chartToggle = series
@@ -3620,7 +3735,7 @@ function botCard(
               ${scopeFixedPill}
             </div>
             <div class="bot-chips bot-meta-row">
-              ${providerBadge}${effortPill}${missBadge}${emptyTelemetryTag}${descriptionHtml}
+              ${providerBadge}${effortPill}<div class="bot-miss-slot" data-bot-miss-slot="${esc(bot.id)}">${missBadge}</div><div class="bot-state-slot" data-bot-state-slot="${esc(bot.id)}">${emptyTelemetryTag}</div>${descriptionHtml}
             </div>
           </div>
         </div>
@@ -3635,11 +3750,12 @@ function botCard(
           ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
         </div>
       </div>
-      <div class="pa-row-foot bot-row-foot">
+      <div class="pa-row-foot bot-row-foot" data-bot-row-foot="${esc(bot.id)}">
         <span class="bot-chart-scope pa-row-scope" title="${esc(scopeTitle)}">${esc(scopeSummary)}</span>
         ${chartToggle}
       </div>
-      ${chartHtml}
+      ${recentNonHomeChatSlotHtml(bot)}
+      <div class="bot-chart-slot" data-bot-chart-slot="${esc(bot.id)}">${chartHtml}</div>
       ${homePromptLine}
       ${threads}
     </div>`
@@ -3969,10 +4085,13 @@ function syncContextRingClasses(el: HTMLElement, ring: ContextRingModel): void {
   const neutral = ring.tier === null
   if (el.classList.contains('is-neutral') !== neutral) el.classList.toggle('is-neutral', neutral)
   if (el.classList.contains('is-empty') !== ring.isEmpty) el.classList.toggle('is-empty', ring.isEmpty)
+  if (el.classList.contains('is-clean') !== ring.clean) el.classList.toggle('is-clean', ring.clean)
   const tier = ring.tier ?? 'neutral'
   if (el.getAttribute('data-ctx-tier') !== tier) el.setAttribute('data-ctx-tier', tier)
   const hasData = ring.hasData ? '1' : '0'
   if (el.getAttribute('data-ctx-has-data') !== hasData) el.setAttribute('data-ctx-has-data', hasData)
+  const cleanAttr = ring.clean ? '1' : '0'
+  if (el.getAttribute('data-ctx-clean') !== cleanAttr) el.setAttribute('data-ctx-clean', cleanAttr)
 }
 
 function syncContextRingNode(el: HTMLElement, ring: ContextRingModel, title: string): void {
@@ -3988,6 +4107,121 @@ function syncContextRingNode(el: HTMLElement, ring: ContextRingModel, title: str
   }
   const value = el.querySelector<HTMLElement>('.bot-ctx-ring-val')
   if (value && value.textContent !== ring.percentText) value.textContent = ring.percentText
+}
+
+function botFootInnerHtml(bot: BotNode, now: number): string {
+  const cleanHome = botCleanHome(bot)
+  const scopeInfo = botChartScopeInfo(bot)
+  const roundsTotal =
+    bot.chatRounds && Number.isFinite(bot.chatRounds.total) && bot.chatRounds.total > 0
+      ? bot.chatRounds.total
+      : null
+  const scopeSummary = cleanHome
+    ? 'Home limpa · 0 rodadas'
+    : roundsTotal !== null
+      ? `${scopeInfo.label} · ${formatRoundCount(roundsTotal)}`
+      : scopeInfo.label
+  const scopeTitle = cleanHome
+    ? 'Escopo Home limpa · 0 rodadas'
+    : roundsTotal !== null
+      ? `Escopo ${scopeInfo.label}${scopeInfo.detail ? ` (${scopeInfo.detail})` : ''} · ${formatRoundCount(roundsTotal)}`
+      : `Escopo ${scopeInfo.label}${scopeInfo.detail ? ` (${scopeInfo.detail})` : ''}`
+  const series =
+    !cleanHome &&
+    bot.chatRounds &&
+    Number.isFinite(bot.chatRounds.total) &&
+    bot.chatRounds.total > 0 &&
+    bot.chatRounds.rounds.length > 0
+      ? bot.chatRounds
+      : undefined
+  const attentionKinds = botAttentionKinds(bot)
+  const visual = botVisualStateFor(bot, attentionKinds, now)
+  const chartExpanded = collapsedBotCharts.has(bot.id)
+    ? false
+    : !visual.isIdle || expandedBotCharts.has(bot.id)
+  const chartToggle = series
+    ? `<button type="button" class="bot-chart-toggle tf-btn ghost pa-chart-toggle${chartExpanded ? ' active' : ''}" data-bot-chart-toggle="${esc(bot.id)}" aria-expanded="${chartExpanded ? 'true' : 'false'}" title="${chartExpanded ? 'Recolher gráfico de rodadas do chat' : 'Expandir gráfico de rodadas do chat'}">${chartExpanded ? '▾ Ocultar gráfico' : '▸ Gráfico'}</button>`
+    : ''
+  return `
+        <span class="bot-chart-scope pa-row-scope" title="${esc(scopeTitle)}">${esc(scopeSummary)}</span>
+        ${chartToggle}
+      `
+}
+
+function botChartAreaForPatch(bot: BotNode, now: number): string {
+  const cleanHome = botCleanHome(bot)
+  const attentionKinds = botAttentionKinds(bot)
+  const visual = botVisualStateFor(bot, attentionKinds, now)
+  const lastAtMs = botLastActivityMs(bot)
+  const recency = formatRoundRecency(lastAtMs, now, {
+    activeNow: visual.isExecuting,
+    inactiveHours: visual.isInactive ? undefined : Number.MAX_SAFE_INTEGER
+  })
+  const effectiveCap = botEffectiveContextCap(bot)
+  if (cleanHome && bot.chatRounds) {
+    return botChartHtml(bot, bot.chatRounds, effectiveCap, recency.stale, {})
+  }
+  const series =
+    bot.chatRounds &&
+    Number.isFinite(bot.chatRounds.total) &&
+    bot.chatRounds.total > 0 &&
+    bot.chatRounds.rounds.length > 0
+      ? bot.chatRounds
+      : undefined
+  if (!series) return ''
+  const chartExpanded = collapsedBotCharts.has(bot.id)
+    ? false
+    : !visual.isIdle || expandedBotCharts.has(bot.id)
+  if (!chartExpanded) return ''
+  const scopeLabel = botScopeLabel(bot)
+  const cacheHit = cacheHitRate(bot.chatTokens, {
+    roundCount: series.total,
+    telemetryAvailable: bot.chatTelemetryAvailable,
+    afterContextBoundary: series.contextBoundary === true
+  })
+  const chartTelemetryHtml = `${cacheHitPillHtml(cacheHit, bot.chatTokens, `Cache hit da sessão ${scopeLabel}`)}${botTokensPill(bot, scopeLabel)}`
+  return botChartHtml(bot, series, effectiveCap, recency.stale, {
+    telemetryHtml: chartTelemetryHtml
+  })
+}
+
+const patchedSlotHtml = new WeakMap<object, string>()
+
+function patchSlotHtml(slot: HTMLElement, html: string): void {
+  if (patchedSlotHtml.get(slot) === html) return
+  patchContainerHtml(slot, html)
+  patchedSlotHtml.set(slot, html)
+}
+
+/** Atualiza estado limpo, selo de miss, rodapé, gráfico e chat secundário sem repintar o card. */
+function updateTelemetrySlotsDom(snap: TelemetrySnapshot): void {
+  const botsById = new Map(snap.bots.map((bot) => [bot.id, bot]))
+  const now = relativeNow(snap)
+  for (const el of root.querySelectorAll<HTMLElement>('[data-bot-state-slot]')) {
+    const bot = botsById.get(el.getAttribute('data-bot-state-slot') ?? '')
+    if (!bot) continue
+    patchSlotHtml(el, botStateSlotHtml(bot))
+  }
+  for (const el of root.querySelectorAll<HTMLElement>('[data-bot-miss-slot]')) {
+    const bot = botsById.get(el.getAttribute('data-bot-miss-slot') ?? '')
+    if (!bot) continue
+    patchSlotHtml(el, bot.chatRounds ? botMissBadge(bot.chatRounds) : '')
+  }
+  for (const el of root.querySelectorAll<HTMLElement>('[data-bot-row-foot]')) {
+    const bot = botsById.get(el.getAttribute('data-bot-row-foot') ?? '')
+    if (!bot) continue
+    patchSlotHtml(el, botFootInnerHtml(bot, now))
+  }
+  for (const el of root.querySelectorAll<HTMLElement>('[data-recent-chat-slot]')) {
+    const bot = botsById.get(el.getAttribute('data-recent-chat-slot') ?? '')
+    if (!bot) continue
+    patchSlotHtml(el, recentNonHomeChatHtml(bot))
+  }
+  for (const el of root.querySelectorAll<HTMLElement>('[data-bot-chart-slot]')) {
+    const bot = botsById.get(el.getAttribute('data-bot-chart-slot') ?? '')
+    if (!bot) continue
+    patchSlotHtml(el, botChartAreaForPatch(bot, now))
+  }
 }
 
 function updateContextRingsDom(snap: TelemetrySnapshot): void {
@@ -4013,6 +4247,7 @@ function updateContextRingsDom(snap: TelemetrySnapshot): void {
 /** Atualiza só o micro-chip/popover de telemetria sem repintar o DOM inteiro. */
 function patchTelemetryDom(snap: TelemetrySnapshot): void {
   updateContextRingsDom(snap)
+  updateTelemetrySlotsDom(snap)
   const chip = root.querySelector<HTMLElement>('[data-toggle-sys]')
   if (chip) {
     const thresholds = resolveThresholds(snap.thresholds)

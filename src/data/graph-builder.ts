@@ -52,6 +52,7 @@ import {
   workerToolLogFor
 } from './usage-enrich'
 import { mergeLiveActionIntoToolLog } from './worker-tool-log'
+import { hasTokenUsage } from './usage-format'
 import type {
   ActivityFeedEvent,
   AgentEngine,
@@ -78,6 +79,7 @@ import type {
   RawWorker,
   RawWorktree,
   RawWorktreeAgent,
+  RecentNonHomeChat,
   TaskFlowItem,
   TaskStatus,
   TelemetrySnapshot,
@@ -420,6 +422,7 @@ interface BotChatSignal {
 export interface BotChatSelection {
   telemetryChat?: BotChatRef
   latestChat?: BotChatRef
+  recentNonHomeChat?: RecentNonHomeChat
   hasLocalTelemetry?: boolean
   latestChatActivityAtMs?: number
   chatScopeLabel?: string
@@ -457,7 +460,10 @@ function botChatSignals(
   return signals
 }
 
-function botChatRefFor(signal: BotChatSignal): BotChatRef {
+function botChatRefFor(
+  signal: BotChatSignal,
+  hasLocalTelemetry: boolean | undefined = signal.hasLocalTelemetry
+): BotChatRef {
   return {
     sessionId: signal.sessionId,
     ...(signal.title ? { title: short(signal.title, 200) } : {}),
@@ -468,9 +474,7 @@ function botChatRefFor(signal: BotChatSignal): BotChatRef {
           lastActivityAt: formatBrasiliaDateTime(signal.activityAtMs)
         }
       : {}),
-    ...(signal.hasLocalTelemetry !== undefined
-      ? { hasLocalTelemetry: signal.hasLocalTelemetry }
-      : {})
+    ...(hasLocalTelemetry !== undefined ? { hasLocalTelemetry } : {})
   }
 }
 
@@ -483,15 +487,183 @@ function latestChatSignal(signals: readonly BotChatSignal[]): BotChatSignal | un
   return latest ?? signals[0]
 }
 
+function cleanRoundSeries(
+  clearedAtMs?: number,
+  contextBoundary = false
+): TokenRoundSeries {
+  return {
+    rounds: [],
+    total: 0,
+    medianContext: 0,
+    peakContext: 0,
+    peakRound: 0,
+    lastContext: 0,
+    missCount: 0,
+    clean: true,
+    ...(contextBoundary || clearedAtMs !== undefined ? { contextBoundary: true } : {}),
+    ...(clearedAtMs !== undefined ? { clearedAtMs } : {})
+  }
+}
+
+interface ChatTelemetrySnapshot {
+  tokens?: TokenUsageSummary
+  rounds?: TokenRoundSeries
+  available?: boolean
+  tokensUsed: boolean
+  hasRoundsData: boolean
+  clean: boolean
+}
+
+function chatTelemetrySnapshotFor(
+  localUsage: LocalUsageSnapshot | undefined,
+  signal: BotChatSignal
+): ChatTelemetrySnapshot {
+  const tokens = chatTokensFor(localUsage, signal.sessionId)
+  const rounds = chatRoundsFor(localUsage, signal.sessionId)
+  const available = chatTelemetryAvailableFor(localUsage, signal.sessionId)
+  const tokensUsed = hasTokenUsage(tokens)
+  const hasRoundsData = Boolean(
+    rounds &&
+      ((Number.isFinite(rounds.total) && rounds.total > 0) ||
+        (Array.isArray(rounds.rounds) && rounds.rounds.length > 0))
+  )
+  return {
+    ...(tokens ? { tokens } : {}),
+    ...(rounds ? { rounds } : {}),
+    ...(available !== undefined ? { available } : {}),
+    tokensUsed,
+    hasRoundsData,
+    clean: rounds?.clean === true
+  }
+}
+
+interface SelectBotChatsOptions {
+  telemetryChecked: boolean
+  fallbackChat?: RawBotChat
+  botAgent?: string
+  modelContextLimits?: Record<string, number>
+  activeChatIds?: ReadonlySet<string>
+  workspaceIdBySessionId?: ReadonlyMap<string, string>
+  hostId?: string
+}
+
+function chatModelDetailsFor(
+  signal: BotChatSignal,
+  localUsage: LocalUsageSnapshot | undefined,
+  options: Pick<SelectBotChatsOptions, 'botAgent' | 'modelContextLimits'>
+): { modelLabel?: string; contextLimit?: number } {
+  const key = signal.sessionId.toLowerCase()
+  const sessionModel = localUsage?.sessionModels?.[key]
+  const provider =
+    cleanModelValue(signal.chat.provider) ??
+    cleanModelValue(sessionModel?.provider) ??
+    cleanModelValue(options.botAgent)
+  const rawModel =
+    cleanModelValue(signal.chat.model) ?? cleanModelValue(sessionModel?.model)
+  const source = rawModel ? modelSourceForLaunch(provider, rawModel) : null
+  const fallbackAgent = provider ?? options.botAgent
+  const modelLabel = source
+    ? modelLabelFor(source)
+    : fallbackAgent
+      ? modelLabelFor(fallbackAgent)
+      : undefined
+  const contextLimit = findModelContextLimit(
+    options.modelContextLimits,
+    source,
+    modelLabel ?? ''
+  )
+  return {
+    ...(modelLabel ? { modelLabel } : {}),
+    ...(contextLimit !== undefined ? { contextLimit } : {})
+  }
+}
+
+function pickRecentNonHomeChat(
+  signals: readonly BotChatSignal[],
+  localUsage: LocalUsageSnapshot | undefined,
+  options: SelectBotChatsOptions
+): RecentNonHomeChat | undefined {
+  interface Candidate {
+    signal: BotChatSignal
+    telemetry: ChatTelemetrySnapshot
+    hasTelemetry: boolean
+    isActive: boolean
+    roundsCount: number
+  }
+  const candidates: Candidate[] = []
+  for (const signal of signals) {
+    if (signal.isHome) continue
+    const telemetry = chatTelemetrySnapshotFor(localUsage, signal)
+    const hasTelemetry =
+      telemetry.tokensUsed || telemetry.hasRoundsData || telemetry.available === true
+    const key = signal.sessionId.toLowerCase()
+    const isActive =
+      signal.chat.closed !== true &&
+      ((options.activeChatIds?.has(key) ?? false) || signal.activityAtMs !== undefined)
+    if (!hasTelemetry && !isActive) continue
+    const roundsCount = telemetry.rounds
+      ? Number.isFinite(telemetry.rounds.total) && telemetry.rounds.total > 0
+        ? telemetry.rounds.total
+        : telemetry.rounds.rounds.length
+      : 0
+    candidates.push({ signal, telemetry, hasTelemetry, isActive, roundsCount })
+  }
+  if (candidates.length === 0) return undefined
+  candidates.sort((a, b) => {
+    if (a.hasTelemetry !== b.hasTelemetry) return a.hasTelemetry ? -1 : 1
+    const activity = (b.signal.activityAtMs ?? -1) - (a.signal.activityAtMs ?? -1)
+    if (activity !== 0) return activity
+    if (a.roundsCount !== b.roundsCount) return b.roundsCount - a.roundsCount
+    return a.signal.sessionId.localeCompare(b.signal.sessionId)
+  })
+  const chosen = candidates[0]
+  const { signal, telemetry, isActive, roundsCount } = chosen
+  const modelDetails = chatModelDetailsFor(signal, localUsage, options)
+  const rawContext = telemetry.rounds?.lastContext
+  const contextTokens =
+    typeof rawContext === 'number' && Number.isFinite(rawContext) && rawContext >= 0
+      ? rawContext
+      : undefined
+  const contextLimit = modelDetails.contextLimit
+  const contextPct =
+    contextTokens !== undefined && contextLimit !== undefined && contextLimit > 0
+      ? (contextTokens / contextLimit) * 100
+      : undefined
+  const workspaceId = options.workspaceIdBySessionId?.get(signal.sessionId.toLowerCase())
+  return {
+    sessionId: signal.sessionId,
+    chatId: signal.sessionId,
+    ...(signal.title ? { title: short(signal.title, 200) } : {}),
+    ...(workspaceId ? { workspaceId } : {}),
+    ...(options.hostId ? { hostId: options.hostId } : {}),
+    ...(contextTokens !== undefined ? { contextTokens } : {}),
+    ...(contextLimit !== undefined ? { contextLimit } : {}),
+    ...(contextPct !== undefined ? { contextPct } : {}),
+    roundsCount,
+    ...(telemetry.tokens && telemetry.tokensUsed ? { tokens: telemetry.tokens } : {}),
+    ...(telemetry.rounds ? { rounds: telemetry.rounds } : {}),
+    ...(signal.activityAtMs !== undefined
+      ? {
+          activityAtMs: signal.activityAtMs,
+          activityAt: formatBrasiliaDateTime(signal.activityAtMs)
+        }
+      : {}),
+    isActive,
+    status: isActive ? 'active' : 'recent',
+    ...(modelDetails.modelLabel ? { modelLabel: modelDetails.modelLabel } : {})
+  }
+}
+
 /**
- * Seleciona o chat de telemetria/gráfico: o mais recente com telemetria local válida
- * (Home só quando for o mais recente ou o único); sem telemetria em nenhum chat, cai no
- * chat de modelo/Home e marca `hasLocalTelemetry: false` de forma factual.
+ * Seleciona o chat de telemetria/gráfico: quando o bot tem Home, ancora exclusivamente
+ * nela (pós-`/clear` ou virgem = Home limpa `0%`/0 rodadas, sem fallback para `--chat new`).
+ * Sem Home, usa o mais recente com telemetria local válida ou o chat de modelo/Home.
+ * Chats `--chat new` elegíveis ficam expostos separadamente em `recentNonHomeChat`.
  */
 export function selectBotChats(
   chats: readonly RawBotChat[],
   localUsage: LocalUsageSnapshot | undefined,
-  options: { telemetryChecked: boolean; fallbackChat?: RawBotChat }
+  options: SelectBotChatsOptions
 ): BotChatSelection {
   const signals = botChatSignals(chats, localUsage, options.telemetryChecked)
   if (signals.length === 0) return {}
@@ -507,35 +679,70 @@ export function selectBotChats(
     if (signal.activityAtMs === undefined) return max
     return max === undefined || signal.activityAtMs > max ? signal.activityAtMs : max
   }, undefined)
-  let telemetry: BotChatSignal | undefined
-  if (options.telemetryChecked) {
-    for (const signal of signals) {
-      if (signal.hasLocalTelemetry !== true) continue
-      if (!telemetry || (signal.activityAtMs ?? -1) > (telemetry.activityAtMs ?? -1)) {
-        telemetry = signal
-      }
+  const homeSignals = signals.filter((signal) => signal.isHome)
+  const homeSignal = homeSignals.length > 0 ? latestChatSignal(homeSignals) : undefined
+  if (!options.telemetryChecked) {
+    const selected = homeSignal ?? fallbackSignal
+    return {
+      ...(latest ? { latestChat: botChatRefFor(latest) } : {}),
+      ...(selected ? { telemetryChat: botChatRefFor(selected) } : {}),
+      ...(latestChatActivityAtMs !== undefined ? { latestChatActivityAtMs } : {})
     }
   }
-  const selected = telemetry ?? fallbackSignal
+  let selected: BotChatSignal | undefined = homeSignal
+  if (!selected) {
+    let telemetrySignal: BotChatSignal | undefined
+    for (const signal of signals) {
+      if (signal.hasLocalTelemetry !== true) continue
+      if (!telemetrySignal || (signal.activityAtMs ?? -1) > (telemetrySignal.activityAtMs ?? -1)) {
+        telemetrySignal = signal
+      }
+    }
+    selected = telemetrySignal ?? fallbackSignal
+  }
+  const telemetry = chatTelemetrySnapshotFor(localUsage, selected)
+  const explicitUnavailable = telemetry.available === false
+  const hasRealTelemetry = telemetry.tokensUsed || telemetry.hasRoundsData
+  const cleanState =
+    telemetry.clean || (selected.isHome && !explicitUnavailable && !hasRealTelemetry)
+  const selectedHasLocalTelemetry =
+    cleanState || hasRealTelemetry || telemetry.available === true
   const result: BotChatSelection = {
     ...(latest ? { latestChat: botChatRefFor(latest) } : {}),
-    ...(selected ? { telemetryChat: botChatRefFor(selected) } : {}),
-    ...(latestChatActivityAtMs !== undefined ? { latestChatActivityAtMs } : {})
+    telemetryChat: botChatRefFor(selected, selectedHasLocalTelemetry),
+    ...(latestChatActivityAtMs !== undefined ? { latestChatActivityAtMs } : {}),
+    hasLocalTelemetry:
+      selectedHasLocalTelemetry || signals.some((signal) => signal.hasLocalTelemetry === true),
+    chatScopeLabel: chatScopeLabelFor(selected.chat)
   }
-  if (!options.telemetryChecked) return result
-  result.hasLocalTelemetry = Boolean(telemetry)
-  if (!selected) return result
-  result.chatScopeLabel = chatScopeLabelFor(selected.chat)
   if (selected.activityAtMs !== undefined) result.chatLastActivityAtMs = selected.activityAtMs
-  const tokens = chatTokensFor(localUsage, selected.sessionId)
-  if (tokens) {
-    result.chatTokens = tokens
-    result.chatUsageId = selected.sessionId
+  if (cleanState) {
+    result.chatRounds =
+      telemetry.clean && telemetry.rounds
+        ? telemetry.rounds
+        : cleanRoundSeries(
+            telemetry.rounds?.clearedAtMs,
+            telemetry.rounds?.contextBoundary === true
+          )
+    if (telemetry.available !== undefined) {
+      result.chatTelemetryAvailable = telemetry.available
+    }
+  } else if (hasRealTelemetry) {
+    if (telemetry.tokens && telemetry.tokensUsed) {
+      result.chatTokens = telemetry.tokens
+      result.chatUsageId = selected.sessionId
+    }
+    if (telemetry.rounds) result.chatRounds = telemetry.rounds
+    if (telemetry.available !== undefined) {
+      result.chatTelemetryAvailable = telemetry.available
+    }
+  } else if (telemetry.available !== undefined) {
+    result.chatTelemetryAvailable = telemetry.available
   }
-  const rounds = chatRoundsFor(localUsage, selected.sessionId)
-  if (rounds) result.chatRounds = rounds
-  const telemetryAvailable = chatTelemetryAvailableFor(localUsage, selected.sessionId)
-  if (telemetryAvailable !== undefined) result.chatTelemetryAvailable = telemetryAvailable
+  if (homeSignal) {
+    const recentNonHome = pickRecentNonHomeChat(signals, localUsage, options)
+    if (recentNonHome) result.recentNonHomeChat = recentNonHome
+  }
   return result
 }
 
@@ -3122,6 +3329,11 @@ function applySnapshotCompactionLevel(
     compactRecordText(botRecord, 'hostDetail', level.text)
     compactRecordText(botRecord, 'chatLastAsked', level.text)
     if (level.roundsMax) trimRoundSeriesForBudget(bot.chatRounds, level.roundsMax)
+    if (bot.recentNonHomeChat) {
+      const recentRecord = bot.recentNonHomeChat as unknown as Record<string, unknown>
+      compactRecordText(recentRecord, 'title', level.text)
+      if (level.roundsMax) trimRoundSeriesForBudget(bot.recentNonHomeChat.rounds, level.roundsMax)
+    }
     for (const worker of bot.activeWorkers ?? []) {
       const workerRecord = worker as unknown as Record<string, unknown>
       delete workerRecord.parentBotAvatar
@@ -3617,6 +3829,17 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
     }
   }
   const agentModels = buildSessionModelMap(input)
+  const workspaceBySessionId = new Map<string, string>()
+  for (const tree of input.worktrees ?? []) {
+    if (!tree?.worktreeId) continue
+    for (const agent of tree.agents ?? []) {
+      if (!agent) continue
+      for (const sessionId of sessionIdsFromFields(agent as unknown as Record<string, unknown>)) {
+        const key = sessionId.toLowerCase()
+        if (!workspaceBySessionId.has(key)) workspaceBySessionId.set(key, tree.worktreeId)
+      }
+    }
+  }
 
   const botNodes: BotNode[] = bots.map((record) => {
     const meta = botMetaById.get(record.id)
@@ -3661,12 +3884,28 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
     const localUsage = remoteBot ? undefined : input.localUsage
     const telemetryChecked = Boolean(localUsage)
     const chats = botChatsByBotId.get(bot.id) ?? []
+    const activeChatIds = new Set<string>()
+    const chatWorkspaceIds = new Map(workspaceBySessionId)
+    for (const worker of bot.activeWorkers) {
+      if (!worker.chatId) continue
+      const key = worker.chatId.toLowerCase()
+      activeChatIds.add(key)
+      if (worker.workspaceId && !chatWorkspaceIds.has(key)) {
+        chatWorkspaceIds.set(key, worker.workspaceId)
+      }
+    }
     const selection = selectBotChats(chats, localUsage, {
       telemetryChecked,
-      fallbackChat: modelChatForBot(chats)
+      fallbackChat: modelChatForBot(chats),
+      botAgent: bot.rawAgent ?? bot.agent,
+      ...(input.modelContextLimits ? { modelContextLimits: input.modelContextLimits } : {}),
+      ...(activeChatIds.size > 0 ? { activeChatIds } : {}),
+      ...(chatWorkspaceIds.size > 0 ? { workspaceIdBySessionId: chatWorkspaceIds } : {}),
+      ...(bot.hostId ? { hostId: bot.hostId } : {})
     })
     if (selection.telemetryChat) bot.telemetryChat = selection.telemetryChat
     if (selection.latestChat) bot.latestChat = selection.latestChat
+    if (selection.recentNonHomeChat) bot.recentNonHomeChat = selection.recentNonHomeChat
     if (telemetryChecked) bot.hasLocalTelemetry = selection.hasLocalTelemetry === true
     if (telemetryChecked) {
       if (selection.chatScopeLabel) bot.chatScopeLabel = selection.chatScopeLabel

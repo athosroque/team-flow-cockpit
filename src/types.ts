@@ -89,6 +89,10 @@ export interface TokenRoundSeries {
   missCount?: number
   /** `true` quando a série começa após um `/clear` (`providerContextBoundary`). */
   contextBoundary?: boolean
+  /** `true` quando o escopo está limpo (pós-`/clear` ou virgem): 0 rodadas, contexto 0, sem cache residual. */
+  clean?: boolean
+  /** `providerContextBoundary.clearedAt` real (ms UTC) quando a limpeza veio de `/clear`. */
+  clearedAtMs?: number
 }
 
 /** `completed` = fim registrado; `running` = em andamento (parcial); `no-end` = sem fim registrado. */
@@ -284,9 +288,9 @@ export interface LocalUsageSnapshot {
   sessionModels?: Record<string, SessionModelInfo>
   /** chatId (lowercase) -> tokens acumulados da(s) sessão(ões) nativa(s) do chat. */
   chatTokens: Record<string, TokenUsageSummary>
-  /** chatId (lowercase) -> rodadas da(s) sessão(ões) nativa(s) atual(is) do chat. */
+  /** chatId (lowercase) -> rodadas da(s) sessão(ões) nativa(s) atual(is) do chat; `clean: true` = pós-`/clear`/virgem (0 rodadas). */
   chatRounds: Record<string, TokenRoundSeries>
-  /** chatId (lowercase) -> `true` quando a fonte local do provedor (transcript Antigravity) foi lida. */
+  /** chatId (lowercase) -> `true` quando a fonte local foi lida ou a sessão está limpa (pós-`/clear`/virgem). */
   chatTelemetryAvailable?: Record<string, boolean>
   /** dispatchId -> tempo/tokens recortados pela janela do despacho. */
   dispatches: Record<string, LocalDispatchUsageRecord>
@@ -495,6 +499,42 @@ export interface BotChatRef {
   hasLocalTelemetry?: boolean
 }
 
+/** Chat paralelo `--chat new` (nunca a Home) mais recente/ativo com telemetria local. */
+export interface RecentNonHomeChat {
+  /** Id do chat/sessão (`bot chats --all --json`), usado em `bot.open({ chatId })`. */
+  sessionId: string
+  /** Alias explícito do mesmo id para ações que usam `chatId` (`open-actions.ts`). */
+  chatId: string
+  /** Título real do chat no Orca. */
+  title?: string
+  /** Workspace vinculado ao chat quando resolvível (`workspace.open`). */
+  workspaceId?: string
+  /** Host do bot/chat para `bot.open({ hostId })`. */
+  hostId?: string
+  /** Contexto da última rodada (tokens) do chat, quando há rodadas. */
+  contextTokens?: number
+  /** Teto real de contexto do modelo do chat, quando conhecido. */
+  contextLimit?: number
+  /** Percentual do teto usado na última rodada (`contextTokens / contextLimit * 100`). */
+  contextPct?: number
+  /** Total de rodadas do chat (`0` quando só ativo/sem rodadas). */
+  roundsCount: number
+  /** Tokens acumulados do chat, quando houver. */
+  tokens?: TokenUsageSummary
+  /** Série de rodadas do chat para o indicador secundário. */
+  rounds?: TokenRoundSeries
+  /** Última atividade real do chat em ms UTC. */
+  activityAtMs?: number
+  /** Última atividade real do chat em BRT (`DD/MM/YYYY HH:MM BRT`). */
+  activityAt?: string
+  /** `true` quando o chat está aberto/ativo no Orca. */
+  isActive: boolean
+  /** `active` (chat aberto/ativo) ou `recent` (chat fechado com telemetria). */
+  status: 'active' | 'recent'
+  /** Rótulo do modelo real do chat, quando conhecido. */
+  modelLabel?: string
+}
+
 export interface BotNode {
   id: string
   folder: string
@@ -540,8 +580,9 @@ export interface BotNode {
   /** Chat cuja sessão nativa originou `chatTokens`, para tooltip. */
   chatUsageId?: string
   /**
-   * `true` quando o chat Home tem fonte local de telemetria legível (transcript Antigravity);
-   * `false` quando o transcript não existe/não pôde ser lido. Ausente em snapshots antigos.
+   * `true` quando o chat de escopo tem fonte local de telemetria legível ou está limpo
+   * (pós-`/clear`/virgem); `false` quando a fonte não existe/não pôde ser lida.
+   * Ausente em snapshots antigos.
    */
   chatTelemetryAvailable?: boolean
   /** Provedor vivo do chat Home (`opencode`, `antigravity`, `claude`, ...), quando conhecido. */
@@ -555,15 +596,22 @@ export interface BotNode {
   /** Último pedido conhecido no chat Home (`chat.lastAsked`), para a linha compacta do card. */
   chatLastAsked?: string
   /**
-   * Chat selecionado para a telemetria/gráfico principal do card: o mais recente com
-   * telemetria local válida (Home só quando for o mais recente ou o único).
+   * Chat da telemetria/gráfico principal do card: sempre a Home quando o bot tem Home
+   * (pós-`/clear` ou virgem = Home limpa `0%`/0 rodadas); sem Home, o mais recente com
+   * telemetria local válida. Nunca cai em `--chat new` quando há Home.
    */
   telemetryChat?: BotChatRef
   /** Chat mais recente do bot por atividade real; pode não ter telemetria e diferir de `telemetryChat`. */
   latestChat?: BotChatRef
   /**
+   * Chat `--chat new` (não-Home) mais recente/ativo com telemetria local, exposto separado
+   * da telemetria principal (sempre ancorada na Home). Ausente quando não há elegível.
+   */
+  recentNonHomeChat?: RecentNonHomeChat
+  /**
    * Indicador factual de telemetria local: `false` só quando nenhum chat/sessão do bot
-   * tem telemetria local válida; `true` quando ao menos um tem; ausente em host remoto/sem leitura.
+   * tem telemetria local válida; `true` quando ao menos um tem (inclusive Home limpa
+   * pós-`/clear` ou virgem); ausente em host remoto/sem leitura.
    */
   hasLocalTelemetry?: boolean
   /** Última atividade real do bot em ms UTC (máximo entre todos os chats e workers/dispatches). */

@@ -567,12 +567,17 @@ function uniqueNativeIds(entries: readonly HandleChainEntry[]): string[] {
 /** `providerContextBoundary` real do Orca: `{ operationId, afterFence, clearedAt }`. */
 function parseContextBoundary(value: unknown): ContextBoundary | undefined {
   if (!isRecord(value)) return undefined
-  const afterFence = finiteNumber(value.afterFence)
-  if (afterFence === undefined || afterFence < 0) return undefined
+  const afterFenceRaw = finiteNumber(value.afterFence)
+  const afterFence =
+    afterFenceRaw !== undefined && afterFenceRaw >= 0 ? afterFenceRaw : undefined
   const clearedAtRaw = finiteNumber(value.clearedAt)
   const clearedAtMs =
     clearedAtRaw !== undefined && clearedAtRaw >= MIN_VALID_MS ? clearedAtRaw : undefined
-  return { afterFence, ...(clearedAtMs !== undefined ? { clearedAtMs } : {}) }
+  if (afterFence === undefined && clearedAtMs === undefined) return undefined
+  return {
+    afterFence: afterFence ?? -1,
+    ...(clearedAtMs !== undefined ? { clearedAtMs } : {})
+  }
 }
 
 interface CardSessionChain {
@@ -639,7 +644,7 @@ function readDomainRecords(db: SqliteDatabase | null): DomainRecordsRead {
         hasBoundary: true,
         ...(provider ? { provider } : {})
       })
-    } else if (natives.length > 0) {
+    } else if (natives.length > 0 || provider) {
       cardChainMap.set(sessionId, {
         activeNativeIds: natives,
         preBoundaryNativeIds: new Set<string>(),
@@ -895,9 +900,28 @@ function medianOf(values: readonly number[]): number {
   return (sorted[middle - 1] + sorted[middle]) / 2
 }
 
+function buildCleanRoundSeries(options: {
+  contextBoundary?: boolean
+  clearedAtMs?: number
+} = {}): TokenRoundSeries {
+  return {
+    rounds: [],
+    total: 0,
+    medianContext: 0,
+    peakContext: 0,
+    peakRound: 0,
+    lastContext: 0,
+    missCount: 0,
+    clean: true,
+    ...(options.contextBoundary ? { contextBoundary: true } : {}),
+    ...(options.clearedAtMs !== undefined ? { clearedAtMs: options.clearedAtMs } : {})
+  }
+}
+
 function buildRoundSeries(
   parsedRounds: readonly ParsedTokenRound[],
-  contextBoundary = false
+  contextBoundary = false,
+  clearedAtMs?: number
 ): TokenRoundSeries | undefined {
   if (parsedRounds.length === 0) return undefined
   const contexts = parsedRounds.map((entry) => entry.round.context)
@@ -933,7 +957,8 @@ function buildRoundSeries(
     peakRound,
     lastContext: lastRound.context,
     missCount,
-    ...(contextBoundary ? { contextBoundary: true } : {})
+    ...(contextBoundary ? { contextBoundary: true } : {}),
+    ...(contextBoundary && clearedAtMs !== undefined ? { clearedAtMs } : {})
   }
 }
 
@@ -1223,6 +1248,20 @@ export async function readLocalUsage(
           }
         })()
       : null
+    const setChatTelemetryAvailable = (chatId: string, available: boolean): void => {
+      snapshot.chatTelemetryAvailable = {
+        ...(snapshot.chatTelemetryAvailable ?? {}),
+        [chatId]: available
+      }
+    }
+    const markCleanChat = (
+      chatId: string,
+      boundary: { contextBoundary?: boolean; clearedAtMs?: number } = {}
+    ): void => {
+      setChatTelemetryAvailable(chatId, true)
+      if (chatIdFilter && !chatIdFilter.has(chatId)) return
+      snapshot.chatRounds[chatId] = buildCleanRoundSeries(boundary)
+    }
     for (const [chatId, card] of cardChainMap) {
       const activeNativeIds = card.activeNativeIds
       const existingModel = snapshot.sessionModels?.[chatId]
@@ -1256,6 +1295,10 @@ export async function readLocalUsage(
         isAntigravityProvider(cardProvider) ||
         activeNativeIds.some((nativeId) => antigravityNativeIds.has(nativeId)) ||
         [...card.preBoundaryNativeIds].some((nativeId) => antigravityNativeIds.has(nativeId))
+      const boundaryOptions = {
+        contextBoundary: card.hasBoundary,
+        ...(card.clearedAtMs !== undefined ? { clearedAtMs: card.clearedAtMs } : {})
+      }
       if (cardIsAntigravity) {
         const fromMs = card.hasBoundary ? (card.clearedAtMs ?? 0) : 0
         let available = false
@@ -1275,10 +1318,15 @@ export async function readLocalUsage(
             break
           }
         }
-        snapshot.chatTelemetryAvailable = {
-          ...(snapshot.chatTelemetryAvailable ?? {}),
-          [chatId]: available
+        // Pós-/clear sem rodadas novas, Home virgem (sem handle) ou fonte legível sem rodadas: limpo.
+        if (
+          parsedAntigravityRounds.length === 0 &&
+          (card.hasBoundary || activeNativeIds.length === 0 || available)
+        ) {
+          markCleanChat(chatId, boundaryOptions)
+          continue
         }
+        setChatTelemetryAvailable(chatId, available)
         if (!available) continue
         parsedAntigravityRounds.sort(
           (a, b) => a.round.atMs - b.round.atMs || a.id.localeCompare(b.id)
@@ -1286,12 +1334,19 @@ export async function readLocalUsage(
         const derivedTokens = tokensFromRounds(parsedAntigravityRounds)
         if (derivedTokens) snapshot.chatTokens[chatId] = derivedTokens
         if (chatIdFilter && !chatIdFilter.has(chatId)) continue
-        const chatSeries = buildRoundSeries(parsedAntigravityRounds, card.hasBoundary)
+        const chatSeries = buildRoundSeries(
+          parsedAntigravityRounds,
+          card.hasBoundary,
+          card.clearedAtMs
+        )
         if (chatSeries) snapshot.chatRounds[chatId] = chatSeries
         continue
       }
-      // Sem handle nativo pós-boundary (clear/reset sem nova mensagem): card limpo, sem uso pré-clear.
-      if (activeNativeIds.length === 0) continue
+      // Sem handle nativo pós-boundary ou Home virgem (chain vazia/ausente): sessão limpa.
+      if (activeNativeIds.length === 0) {
+        markCleanChat(chatId, boundaryOptions)
+        continue
+      }
       const fromMs = card.hasBoundary ? (card.clearedAtMs ?? 0) : 0
       const reusesPreBoundaryNative =
         card.hasBoundary &&
@@ -1301,7 +1356,10 @@ export async function readLocalUsage(
         // Mesma sessão nativa sobreviveu ao clear: totais acumulados misturariam o pré-clear.
         parsedRounds = parseRoundsInRange(activeNativeIds, fromMs, now + 1)
         const derived = tokensFromRounds(parsedRounds)
-        if (!derived) continue
+        if (!derived) {
+          if (card.hasBoundary && parsedRounds.length === 0) markCleanChat(chatId, boundaryOptions)
+          continue
+        }
         snapshot.chatTokens[chatId] = derived
       } else {
         const totals = emptyTokens()
@@ -1312,15 +1370,18 @@ export async function readLocalUsage(
           any = true
           addTokenTotals(totals, tokens)
         }
-        if (!any) continue
-        const finalized = finalizeTokens(totals)
-        if (!finalized) continue
+        const finalized = any ? finalizeTokens(totals) : undefined
+        if (!finalized) {
+          if (card.hasBoundary) markCleanChat(chatId, boundaryOptions)
+          continue
+        }
         snapshot.chatTokens[chatId] = finalized
       }
       if (chatIdFilter && !chatIdFilter.has(chatId)) continue
       const chatSeries = buildRoundSeries(
         parsedRounds ?? parseRoundsInRange(activeNativeIds, fromMs, now + 1),
-        card.hasBoundary
+        card.hasBoundary,
+        card.clearedAtMs
       )
       if (chatSeries) snapshot.chatRounds[chatId] = chatSeries
     }

@@ -453,6 +453,11 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Último chat', 'Latest chat'],
   ['▸ Gráfico', '▸ Chart'],
   ['▾ Gráfico', '▾ Chart'],
+  ['Home limpa', 'Clean Home'],
+  ['Home limpa · 0 rodadas', 'Clean Home · 0 rounds'],
+  ['Chat ativo', 'Active chat'],
+  ['Chat recente', 'Recent chat'],
+  ['Chat sem título', 'Untitled chat'],
   ['Home limpo · 0 rodadas', 'Clean Home · 0 rounds'],
   ['Último chat limpo · 0 rodadas', 'Clean latest chat · 0 rounds']
 ]
@@ -498,6 +503,8 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/\s·\s(\d+)\splanejado(s?)$/, ' · $1 planned')
     .replace(/^Último chat · (\d+) rodada$/, 'Latest chat · $1 round')
     .replace(/^Último chat · (\d+) rodadas$/, 'Latest chat · $1 rounds')
+    .replace(/^Home limpa · (\d+) rodada$/, 'Clean Home · $1 round')
+    .replace(/^Home limpa · (\d+) rodadas$/, 'Clean Home · $1 rounds')
     .replace(/^Home · (\d+) rodada$/, 'Home · $1 round')
     .replace(/^Home · (\d+) rodadas$/, 'Home · $1 rounds')
     .replace(/^▸ Gráfico$/, '▸ Chart')
@@ -513,7 +520,7 @@ export function translatePanelDomToEnglish(container: {
   }>
 }): void {
   const selector =
-    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong'
+    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-chart-clean-state, .bot-state-tag, .bot-secondary-chat-tag'
   for (const el of container.querySelectorAll(selector)) {
     if (el.childNodes) {
       for (const node of el.childNodes) {

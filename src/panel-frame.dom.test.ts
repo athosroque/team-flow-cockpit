@@ -1,9 +1,10 @@
 import { assert, test } from 'orca/testing'
-import { copyFileSync, rmSync } from 'node:fs'
+import { copyFileSync, readFileSync, rmSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { formatBrasiliaDateTime } from './data/view-helpers'
 import type {
   BotNode,
+  RecentNonHomeChat,
   TaskFlowItem,
   TelemetrySnapshot,
   TokenRoundSeries,
@@ -40,6 +41,7 @@ class ParsedElement {
   attributes: Map<string, string>
   children: ParsedElement[] = []
   textContent = ''
+  innerHTML = ''
   id = ''
   title = ''
   constructor(tagName: string, attributes: Map<string, string>, textContent = '') {
@@ -119,6 +121,40 @@ interface ParsedSnapshot {
   rings: ParsedElement[]
   readouts: ParsedElement[]
   sysChip: ParsedElement | null
+  stateSlots: ParsedElement[]
+  missSlots: ParsedElement[]
+  recentSlots: ParsedElement[]
+  chartSlots: ParsedElement[]
+  footSlots: ParsedElement[]
+}
+
+function parseDivSlots(html: string, attribute: string): ParsedElement[] {
+  const slots: ParsedElement[] = []
+  const openRe = new RegExp(`<div\\b([^>]*\\b${attribute}="[^"]*"[^>]*)>`, 'g')
+  let match: RegExpExecArray | null
+  while ((match = openRe.exec(html))) {
+    const contentStart = openRe.lastIndex
+    let depth = 1
+    let cursor = contentStart
+    while (cursor < html.length && depth > 0) {
+      const nextOpen = html.indexOf('<div', cursor)
+      const nextClose = html.indexOf('</div>', cursor)
+      if (nextClose < 0) break
+      if (nextOpen >= 0 && nextOpen < nextClose) {
+        depth += 1
+        cursor = nextOpen + 4
+      } else {
+        depth -= 1
+        cursor = nextClose + 6
+      }
+    }
+    const contentEnd = depth === 0 ? cursor - 6 : html.length
+    const el = new ParsedElement('div', attributeMapOf(match[1]), '')
+    el.innerHTML = html.slice(contentStart, contentEnd)
+    slots.push(el)
+    openRe.lastIndex = depth === 0 ? contentEnd + 6 : html.length
+  }
+  return slots
 }
 
 function parseVirtualElements(html: string): ParsedSnapshot {
@@ -143,7 +179,12 @@ function parseVirtualElements(html: string): ParsedSnapshot {
   return {
     rings,
     readouts,
-    sysChip: chip ? new ParsedElement('button', attributeMapOf(chip[1])) : null
+    sysChip: chip ? new ParsedElement('button', attributeMapOf(chip[1])) : null,
+    stateSlots: parseDivSlots(html, 'data-bot-state-slot'),
+    missSlots: parseDivSlots(html, 'data-bot-miss-slot'),
+    recentSlots: parseDivSlots(html, 'data-recent-chat-slot'),
+    chartSlots: parseDivSlots(html, 'data-bot-chart-slot'),
+    footSlots: parseDivSlots(html, 'data-bot-row-foot')
   }
 }
 
@@ -249,13 +290,30 @@ class MockElement {
     if (selector === '[data-ctx-readout]') {
       return (parsed.readouts[0] as unknown as MockElement) ?? null
     }
-    return null
+    const firstSlot =
+      selector === '[data-bot-state-slot]'
+        ? parsed.stateSlots[0]
+        : selector === '[data-bot-miss-slot]'
+          ? parsed.missSlots[0]
+          : selector === '[data-recent-chat-slot]'
+            ? parsed.recentSlots[0]
+            : selector === '[data-bot-chart-slot]'
+              ? parsed.chartSlots[0]
+              : selector === '[data-bot-row-foot]'
+                ? parsed.footSlots[0]
+                : undefined
+    return (firstSlot as unknown as MockElement) ?? null
   }
 
   querySelectorAll(selector: string): MockElement[] {
     const parsed = this.parsedNodes()
     if (selector === '[data-ctx-ring]') return parsed.rings as unknown as MockElement[]
     if (selector === '[data-ctx-readout]') return parsed.readouts as unknown as MockElement[]
+    if (selector === '[data-bot-state-slot]') return parsed.stateSlots as unknown as MockElement[]
+    if (selector === '[data-bot-miss-slot]') return parsed.missSlots as unknown as MockElement[]
+    if (selector === '[data-recent-chat-slot]') return parsed.recentSlots as unknown as MockElement[]
+    if (selector === '[data-bot-chart-slot]') return parsed.chartSlots as unknown as MockElement[]
+    if (selector === '[data-bot-row-foot]') return parsed.footSlots as unknown as MockElement[]
     return []
   }
 
@@ -425,14 +483,41 @@ function stage2Snapshot(): TelemetrySnapshot {
     makeBot({
       id: 'bot-chat-new',
       name: 'Bot Chat Novo',
-      liveState: 'idle',
-      chatScopeLabel: 'Nova sessão',
-      chatLastActivityAtMs: NOW - 3 * 3_600_000,
-      telemetryChat: chatNewRef,
+      liveState: 'working',
+      chatScopeLabel: 'Home',
+      telemetryChat: homeRef,
       latestChat: chatNewRef,
+      recentNonHomeChat: {
+        sessionId: 'chat-new',
+        chatId: 'chat-new',
+        title: 'Nova sessão',
+        workspaceId: 'ws-nova-sessao',
+        hostId: 'local',
+        contextTokens: 18_000,
+        contextLimit: 200_000,
+        contextPct: 9,
+        roundsCount: 3,
+        tokens: tokens({ input: 1_200, output: 340, cacheRead: 5_000 }),
+        activityAtMs: NOW - 2 * 60_000,
+        activityAt: brt(NOW - 2 * 60_000),
+        isActive: true,
+        status: 'active',
+        modelLabel: 'OpenCode Go · deepseek-v4.1-flash'
+      },
       hasLocalTelemetry: true,
-      chatTokens: tokens({ input: 1_200, output: 340, cacheRead: 5_000 }),
-      chatRounds: rounds([12_000, 15_000, 18_000], NOW - 3 * 3_600_000),
+      chatTelemetryAvailable: true,
+      chatRounds: {
+        rounds: [],
+        total: 0,
+        medianContext: 0,
+        peakContext: 0,
+        peakRound: 0,
+        lastContext: 0,
+        missCount: 0,
+        clean: true,
+        contextBoundary: true,
+        clearedAtMs: NOW - 3_600_000
+      },
       modelContextLimit: 200_000,
       lastActivityAtMs: NOW - 2 * 60_000,
       lastActivityAt: brt(NOW - 2 * 60_000)
@@ -444,13 +529,36 @@ function stage2Snapshot(): TelemetrySnapshot {
       rawAgent: 'antigravity',
       liveProvider: 'antigravity',
       modelLabel: 'Antigravity · gemini-4-neon',
-      chatScopeLabel: 'Nova sessão AG',
-      telemetryChat: agChatNewRef,
+      liveState: 'working',
+      chatScopeLabel: 'Home',
+      telemetryChat: homeRef,
       latestChat: agChatNewRef,
+      recentNonHomeChat: {
+        sessionId: 'chat-ag-new',
+        chatId: 'chat-ag-new',
+        title: 'Nova sessão AG',
+        hostId: 'local',
+        contextTokens: 32_000,
+        roundsCount: 2,
+        tokens: tokens({ input: 4_000, output: 500, cacheRead: 2_000 }),
+        activityAtMs: NOW - 5 * 60_000,
+        activityAt: brt(NOW - 5 * 60_000),
+        isActive: true,
+        status: 'active',
+        modelLabel: 'Antigravity · gemini-4-neon'
+      },
       hasLocalTelemetry: true,
       chatTelemetryAvailable: true,
-      chatTokens: tokens({ input: 4_000, output: 500, cacheRead: 2_000 }),
-      chatRounds: rounds([10_000, 14_000], NOW - 3_600_000),
+      chatRounds: {
+        rounds: [],
+        total: 0,
+        medianContext: 0,
+        peakContext: 0,
+        peakRound: 0,
+        lastContext: 0,
+        missCount: 0,
+        clean: true
+      },
       modelContextLimit: 1_048_576,
       lastActivityAtMs: NOW - 5 * 60_000,
       lastActivityAt: brt(NOW - 5 * 60_000)
@@ -580,6 +688,7 @@ function createDom(snapshot: TelemetrySnapshot): {
   root: MockElement
   emitSnapshot: (next: TelemetrySnapshot) => void
   storage: Map<string, string>
+  requests: Array<{ name: string; input: unknown }>
   dispose: () => void
 } {
   const root = new MockElement({ id: 'root' })
@@ -610,14 +719,19 @@ function createDom(snapshot: TelemetrySnapshot): {
     removeEventListener: () => undefined
   }
   const pluginListeners = new Map<string, MockListener[]>()
+  const requests: Array<{ name: string; input: unknown }> = []
   const orcaMock = {
     on: () => ({ dispose: () => undefined }),
     host: { call: async () => undefined },
     plugin: {
-      request: async (name?: string) =>
-        name === 'action:items-history'
-          ? { ok: true, items: [], fetchedAtMs: Date.now(), cached: false }
-          : snapshot,
+      request: async (name?: string, input?: unknown) => {
+        requests.push({ name: name ?? '', input })
+        if (name === 'action:items-history') {
+          return { ok: true, items: [], fetchedAtMs: Date.now(), cached: false }
+        }
+        if (name === 'action:open-bot' || name === 'action:open-workspace') return { ok: true }
+        return snapshot
+      },
       on: (type: string, listener: MockListener) => {
         const list = pluginListeners.get(type) ?? []
         list.push(listener)
@@ -646,6 +760,7 @@ function createDom(snapshot: TelemetrySnapshot): {
   return {
     root,
     storage,
+    requests,
     emitSnapshot: (next: TelemetrySnapshot) => {
       for (const listener of [...(pluginListeners.get('snapshot') ?? [])]) listener(next)
     },
@@ -681,32 +796,46 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     let html = dom.root.innerHTML
     assert.ok(html.includes('cockpit'))
 
-    // 1) Home limpa/vazia + --chat new recente com telemetria (OpenCode e Antigravity):
-    // rótulo Último chat, atividade real mais recente, sem Somente Home e sem falso sem telemetria.
-    for (const [botId, label, recent] of [
-      ['bot-chat-new', 'Último chat · 3 rodadas', 'há 2 min'],
-      ['bot-ag-chat-new', 'Último chat · 2 rodadas', 'há 5 min']
-    ] as const) {
-      const card = sliceCard(html, botId)
-      assert.ok(card.includes(label), `${botId} deveria exibir ${label}`)
-      assert.ok(card.includes(recent), `${botId} deveria exibir atividade real ${recent}`)
-      assert.equal(card.includes('Somente Home'), false)
-      assert.equal(card.includes('sem telemetria local'), false)
-      assert.ok(card.includes('bot-chart-scope'))
-    }
+    // 1) Home limpa (pós-/clear e virgem) + --chat new separado (OpenCode e Antigravity):
+    // anel 0%/Home limpa na Home, secundário discreto com título real e contexto/rodadas, sem fallback.
     const chatNewCard = sliceCard(html, 'bot-chat-new')
-    assert.ok(chatNewCard.includes('chat Nova sessão'))
-    assert.ok(chatNewCard.includes('BRT'))
-    assert.ok(chatNewCard.includes('aria-expanded="false"'))
-    assert.equal(chatNewCard.includes('bot-chart-area'), false)
     assert.ok(chatNewCard.includes('bot-ctx-ring'))
     assert.ok(chatNewCard.includes('data-ctx-ring="bot-chat-new"'))
     assert.ok(chatNewCard.includes('ctx-tone-green'))
-    assert.ok(chatNewCard.includes('pa-ctx-readout'))
-    assert.ok(chatNewCard.includes('ctx 18,0k / 200k'))
+    assert.ok(chatNewCard.includes('data-ctx-clean="1"'))
+    assert.ok(chatNewCard.includes('>0%</span>'))
+    assert.ok(chatNewCard.includes('ctx 0 / 200k'))
+    assert.ok(chatNewCard.includes('Home limpa · 0 rodadas'))
+    assert.ok(chatNewCard.includes('bot-chart-clean-state'))
+    assert.ok(chatNewCard.includes('bot-chart-scope'))
+    assert.equal(chatNewCard.includes('Último chat'), false)
     assert.equal(chatNewCard.includes('cache-hit-pill'), false)
     assert.equal(chatNewCard.includes('bot-tokens'), false)
+    assert.equal(chatNewCard.includes('cache miss'), false)
     assert.equal(chatNewCard.includes('↑ '), false)
+    assert.equal(chatNewCard.includes('bot-chart-area'), false)
+    assert.ok(chatNewCard.includes('data-recent-chat-slot="bot-chat-new"'))
+    assert.ok(chatNewCard.includes('bot-secondary-chat-btn'))
+    assert.ok(chatNewCard.includes('data-open-bot="bot-chat-new"'))
+    assert.ok(chatNewCard.includes('data-chat-id="chat-new"'))
+    assert.ok(chatNewCard.includes('data-host-id="local"'))
+    assert.ok(chatNewCard.includes('Nova sessão'))
+    assert.ok(chatNewCard.includes('9% · 3 rod.'))
+    assert.ok(chatNewCard.includes('Chat ativo'))
+    assert.ok(chatNewCard.includes('pa-ctx-readout'))
+    assert.ok(chatNewCard.includes('↗'))
+    const agChatNewCard = sliceCard(html, 'bot-ag-chat-new')
+    assert.ok(agChatNewCard.includes('data-ctx-ring="bot-ag-chat-new"'))
+    assert.ok(agChatNewCard.includes('ctx-tone-green'))
+    assert.ok(agChatNewCard.includes('data-ctx-clean="1"'))
+    assert.ok(agChatNewCard.includes('ctx 0 / 1,05M'))
+    assert.ok(agChatNewCard.includes('Home limpa · 0 rodadas'))
+    assert.equal(agChatNewCard.includes('Último chat'), false)
+    assert.equal(agChatNewCard.includes('cache-hit-pill'), false)
+    assert.equal(agChatNewCard.includes('bot-tokens'), false)
+    assert.equal(agChatNewCard.includes('↑ '), false)
+    assert.ok(agChatNewCard.includes('Nova sessão AG'))
+    assert.ok(agChatNewCard.includes('ctx 32,0k · 2 rod.'))
 
     // 3) Home como único chat/mais recente: Home · N rodadas; ocioso recolhe, ativo expande.
     const homeOnly = sliceCard(html, 'bot-home-only')
@@ -1547,6 +1676,578 @@ test('Estágio 3: legenda fica dentro do dropdown Gráfico, ausente no cabeçalh
     )
     assert.equal(headAfter.includes('bots-legend'), false)
     assert.equal(headAfter.includes('cache (reaproveitado)'), false)
+  } finally {
+    dom.dispose()
+  }
+})
+
+function item145CleanSeries(clearedAtMs?: number): TokenRoundSeries {
+  return {
+    rounds: [],
+    total: 0,
+    medianContext: 0,
+    peakContext: 0,
+    peakRound: 0,
+    lastContext: 0,
+    missCount: 0,
+    clean: true,
+    ...(clearedAtMs !== undefined ? { contextBoundary: true, clearedAtMs } : {})
+  }
+}
+
+function item145HomeRef(sessionId: string, activityAtMs: number) {
+  return {
+    sessionId,
+    title: 'Home',
+    isHome: true,
+    lastActivityAt: brt(activityAtMs),
+    lastActivityAtMs: activityAtMs,
+    hasLocalTelemetry: true
+  }
+}
+
+function item145Worker(
+  botId: string,
+  botName: string,
+  dispatchId: string,
+  agent: 'opencode' | 'antigravity',
+  title: string
+): WorkerExecution {
+  return {
+    dispatchId,
+    taskId: `task-${dispatchId}`,
+    parentBotId: botId,
+    parentBotName: botName,
+    agent,
+    agentIconSrc: null,
+    modelLabel:
+      agent === 'opencode'
+        ? 'OpenCode Go · deepseek-v4.1-flash'
+        : 'Antigravity · gemini-4-neon',
+    host: 'Local',
+    hostId: 'local',
+    hostKind: 'local',
+    workspaceId: `ws-${dispatchId}`,
+    workspaceLabel: `ws-${dispatchId}`,
+    state: 'working',
+    startedAtMs: NOW - 60_000,
+    lastOutputAtMs: NOW - 5_000,
+    kind: 'worker',
+    title,
+    fullTitle: title
+  }
+}
+
+function item145Snapshot(): TelemetrySnapshot {
+  const clearHome = item145HomeRef('chat-home-clear', NOW - 60_000)
+  const virginHome = item145HomeRef('chat-home-virgin', NOW - 120_000)
+  const parallelHome = item145HomeRef('chat-home-parallel', NOW - 90_000)
+  const workersHome = item145HomeRef('chat-home-workers', NOW - 90_000)
+  const activeZeroHome = item145HomeRef('chat-home-active-zero', NOW - 90_000)
+  const xssHome = item145HomeRef('chat-home-xss', NOW - 90_000)
+  const bots: BotNode[] = [
+    makeBot({
+      id: 'bot-clear',
+      name: 'Bot Clear',
+      liveState: 'working',
+      chatScopeLabel: 'Home',
+      telemetryChat: clearHome,
+      latestChat: clearHome,
+      hasLocalTelemetry: true,
+      chatTelemetryAvailable: true,
+      chatRounds: item145CleanSeries(NOW - 60_000),
+      modelContextLimit: 200_000,
+      lastActivityAtMs: NOW - 60_000,
+      lastActivityAt: brt(NOW - 60_000)
+    }),
+    makeBot({
+      id: 'bot-virgin',
+      name: 'Bot Virgem',
+      agent: 'antigravity',
+      rawAgent: 'antigravity',
+      liveProvider: 'antigravity',
+      modelLabel: 'Antigravity · gemini-4-neon',
+      liveState: 'working',
+      chatScopeLabel: 'Home',
+      telemetryChat: virginHome,
+      latestChat: virginHome,
+      hasLocalTelemetry: true,
+      chatTelemetryAvailable: true,
+      chatRounds: item145CleanSeries(),
+      modelContextLimit: 1_048_576,
+      lastActivityAtMs: NOW - 120_000,
+      lastActivityAt: brt(NOW - 120_000)
+    }),
+    makeBot({
+      id: 'bot-parallel',
+      name: 'Bot Paralelo',
+      liveState: 'working',
+      chatScopeLabel: 'Home',
+      telemetryChat: parallelHome,
+      latestChat: parallelHome,
+      hasLocalTelemetry: true,
+      chatTelemetryAvailable: true,
+      chatRounds: item145CleanSeries(NOW - 90_000),
+      modelContextLimit: 200_000,
+      activeWorkers: [
+        item145Worker('bot-parallel', 'Bot Paralelo', 'ctx_oc_parallel', 'opencode', 'Worker OpenCode independente'),
+        item145Worker('bot-parallel', 'Bot Paralelo', 'ctx_ag_parallel', 'antigravity', 'Worker Antigravity independente')
+      ],
+      recentNonHomeChat: {
+        sessionId: 'chat-side-42',
+        chatId: 'chat-side-42',
+        title: 'Investigar PR 67413',
+        workspaceId: 'ws-side',
+        hostId: 'local',
+        contextTokens: 84_000,
+        contextLimit: 200_000,
+        contextPct: 42,
+        roundsCount: 12,
+        tokens: tokens({ input: 8_000, output: 1_200, cacheRead: 40_000 }),
+        activityAtMs: NOW - 60_000,
+        activityAt: brt(NOW - 60_000),
+        isActive: true,
+        status: 'active',
+        modelLabel: 'OpenCode Go · deepseek-v4.1-flash'
+      },
+      lastActivityAtMs: NOW - 90_000,
+      lastActivityAt: brt(NOW - 90_000)
+    }),
+    makeBot({
+      id: 'bot-workers-only',
+      name: 'Bot Workers',
+      liveState: 'working',
+      chatScopeLabel: 'Home',
+      telemetryChat: workersHome,
+      latestChat: workersHome,
+      hasLocalTelemetry: true,
+      chatTelemetryAvailable: true,
+      chatRounds: item145CleanSeries(),
+      modelContextLimit: 200_000,
+      activeWorkers: [
+        item145Worker('bot-workers-only', 'Bot Workers', 'ctx_oc_only', 'opencode', 'Worker sem chat OC'),
+        item145Worker('bot-workers-only', 'Bot Workers', 'ctx_ag_only', 'antigravity', 'Worker sem chat AG')
+      ],
+      lastActivityAtMs: NOW - 90_000,
+      lastActivityAt: brt(NOW - 90_000)
+    }),
+    makeBot({
+      id: 'bot-active-no-rounds',
+      name: 'Bot Ativo Zero',
+      liveState: 'working',
+      chatScopeLabel: 'Home',
+      telemetryChat: activeZeroHome,
+      latestChat: activeZeroHome,
+      hasLocalTelemetry: true,
+      chatTelemetryAvailable: true,
+      chatRounds: item145CleanSeries(),
+      modelContextLimit: 200_000,
+      recentNonHomeChat: {
+        sessionId: 'chat-active-zero',
+        chatId: 'chat-active-zero',
+        title: 'Chat ativo sem rodadas',
+        hostId: 'local',
+        roundsCount: 0,
+        isActive: true,
+        status: 'active'
+      },
+      lastActivityAtMs: NOW - 90_000,
+      lastActivityAt: brt(NOW - 90_000)
+    }),
+    makeBot({
+      id: 'bot-xss',
+      name: 'Bot XSS',
+      liveState: 'working',
+      chatScopeLabel: 'Home',
+      telemetryChat: xssHome,
+      latestChat: xssHome,
+      hasLocalTelemetry: true,
+      chatTelemetryAvailable: true,
+      chatRounds: item145CleanSeries(),
+      modelContextLimit: 200_000,
+      recentNonHomeChat: {
+        sessionId: 'chat-xss',
+        chatId: 'chat-xss',
+        title: `Revisar <img src=x onerror="alert(1)"> & "fim" ${'T'.repeat(240)}`,
+        hostId: 'local',
+        contextTokens: 12_000,
+        contextLimit: 200_000,
+        contextPct: 6,
+        roundsCount: 4,
+        isActive: false,
+        status: 'recent'
+      },
+      lastActivityAtMs: NOW - 90_000,
+      lastActivityAt: brt(NOW - 90_000)
+    })
+  ]
+  return {
+    generatedAtMs: NOW,
+    revision: 7,
+    bots,
+    sessionBots: {},
+    items: [],
+    edges: [],
+    summary: {
+      needsYou: 0,
+      inProgress: 0,
+      waiting: 0,
+      activeWorkersLocal: 2,
+      activeWorkersSsh: 0
+    },
+    warnings: []
+  }
+}
+
+function parsedSlot(
+  dom: ReturnType<typeof createDom>,
+  selector: string,
+  attribute: string,
+  botId: string
+): ParsedElement {
+  const slots = dom.root.querySelectorAll(selector) as unknown as ParsedElement[]
+  const match = slots.find((slot) => slot.getAttribute(attribute) === botId)
+  assert.ok(match, `slot ${selector} de ${botId} deveria existir`)
+  return match!
+}
+
+test('Item 145 Estágio 2: Home limpa pós-/clear e virgem exibem 0% / Home limpa sem cache miss residual nem fallback', async () => {
+  const dom = createDom(item145Snapshot())
+  try {
+    await mountPanelFrameFresh('item145-clean')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    const html = dom.root.innerHTML
+    const clearCard = sliceCard(html, 'bot-clear')
+    assert.ok(clearCard.includes('data-ctx-ring="bot-clear"'))
+    assert.ok(clearCard.includes('ctx-tone-green'))
+    assert.ok(clearCard.includes('data-ctx-clean="1"'))
+    assert.ok(clearCard.includes('stroke-dasharray="0.0 113.1"'))
+    assert.ok(clearCard.includes('>0%</span>'))
+    assert.ok(clearCard.includes('ctx 0 / 200k'))
+    assert.ok(clearCard.includes('Home limpa · 0 rodadas'))
+    assert.ok(clearCard.includes('bot-chart-clean-state'))
+    assert.ok(clearCard.includes('pós-/clear em'))
+    assert.ok(clearCard.includes('BRT'))
+    assert.equal(clearCard.includes('Último chat'), false)
+    assert.equal(clearCard.includes('Somente Home'), false)
+    assert.equal(clearCard.includes('cache-hit-pill'), false)
+    assert.equal(clearCard.includes('miss-alert'), false)
+    assert.equal(clearCard.includes('cache miss'), false)
+    assert.equal(clearCard.includes('bot-tokens'), false)
+    assert.equal(clearCard.includes('bot-chart-area'), false)
+    assert.equal(clearCard.includes('bot-seg-miss'), false)
+    assert.equal(clearCard.includes('bot-secondary-chat-btn'), false)
+    assert.equal(clearCard.includes('data-open-recent-chat'), false)
+    assert.ok(clearCard.includes('data-recent-chat-slot="bot-clear"></div>'))
+
+    const virginCard = sliceCard(html, 'bot-virgin')
+    assert.ok(virginCard.includes('data-ctx-ring="bot-virgin"'))
+    assert.ok(virginCard.includes('ctx-tone-green'))
+    assert.ok(virginCard.includes('data-ctx-clean="1"'))
+    assert.ok(virginCard.includes('>0%</span>'))
+    assert.ok(virginCard.includes('ctx 0 / 1,05M'))
+    assert.ok(virginCard.includes('Home limpa · 0 rodadas'))
+    assert.equal(virginCard.includes('pós-/clear'), false)
+    assert.equal(virginCard.includes('Último chat'), false)
+    assert.equal(virginCard.includes('cache-hit-pill'), false)
+    assert.equal(virginCard.includes('miss-alert'), false)
+    assert.equal(virginCard.includes('bot-tokens'), false)
+    assert.equal(virginCard.includes('bot-secondary-chat-btn'), false)
+  } finally {
+    dom.dispose()
+  }
+})
+
+test('Item 145 Estágio 2: Home limpa + recentNonHomeChat separado, título real, contexto/rodadas, clique real e workers preservados', async () => {
+  const dom = createDom(item145Snapshot())
+  try {
+    await mountPanelFrameFresh('item145-secondary')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    const html = dom.root.innerHTML
+    const parallel = sliceCard(html, 'bot-parallel')
+    assert.ok(parallel.includes('data-ctx-clean="1"'))
+    assert.ok(parallel.includes('>0%</span>'))
+    assert.ok(parallel.includes('ctx 0 / 200k'))
+    assert.ok(parallel.includes('Home limpa · 0 rodadas'))
+    assert.equal(parallel.includes('Último chat'), false)
+    assert.ok(parallel.includes('data-recent-chat-slot="bot-parallel"'))
+    assert.ok(parallel.includes('<button type="button" class="bot-secondary-chat-btn"'))
+    assert.ok(parallel.includes('data-open-bot="bot-parallel"'))
+    assert.ok(parallel.includes('data-bot-name="Bot Paralelo"'))
+    assert.ok(parallel.includes('data-bot-folder="bot-parallel"'))
+    assert.ok(parallel.includes('data-chat-id="chat-side-42"'))
+    assert.ok(parallel.includes('data-host-id="local"'))
+    assert.ok(parallel.includes('data-open-recent-chat="chat-side-42"'))
+    assert.ok(parallel.includes('Chat ativo'))
+    assert.ok(parallel.includes('Investigar PR 67413'))
+    assert.ok(parallel.includes('42% · 12 rod.'))
+    assert.ok(parallel.includes('↗'))
+    assert.ok(parallel.includes('title="Abrir chat ativo de Bot Paralelo: Investigar PR 67413 · 42% · 12 rod.'))
+    assert.ok(parallel.indexOf('data-bot-row-foot="bot-parallel"') < parallel.indexOf('data-recent-chat-slot="bot-parallel"'))
+    assert.ok(parallel.indexOf('data-recent-chat-slot="bot-parallel"') < parallel.indexOf('data-bot-chart-slot="bot-parallel"'))
+    assert.ok(parallel.includes('class="threads"'))
+    assert.ok(parallel.includes('Worker OpenCode independente'))
+    assert.ok(parallel.includes('Worker Antigravity independente'))
+    assert.ok(parallel.indexOf('data-recent-chat-slot="bot-parallel"') < parallel.indexOf('class="threads"'))
+
+    const workersOnly = sliceCard(html, 'bot-workers-only')
+    assert.equal(workersOnly.includes('bot-secondary-chat-btn'), false)
+    assert.equal(workersOnly.includes('data-open-recent-chat'), false)
+    assert.ok(workersOnly.includes('data-recent-chat-slot="bot-workers-only"></div>'))
+    assert.ok(workersOnly.includes('Worker sem chat OC'))
+    assert.ok(workersOnly.includes('Worker sem chat AG'))
+
+    const activeZero = sliceCard(html, 'bot-active-no-rounds')
+    assert.ok(activeZero.includes('Chat ativo sem rodadas'))
+    assert.ok(activeZero.includes('ativo · 0 rod.'))
+    assert.equal(activeZero.includes('undefined'), false)
+    assert.equal(activeZero.includes('NaN'), false)
+
+    dom.requests.length = 0
+    const target = new MockElement({
+      dataset: {
+        openBot: 'bot-parallel',
+        botName: 'Bot Paralelo',
+        botFolder: 'bot-parallel',
+        chatId: 'chat-side-42',
+        hostId: 'local',
+        openRecentChat: 'chat-side-42'
+      }
+    })
+    dom.root.dispatch('click', { target })
+    await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    const openRequest = dom.requests.find((request) => request.name === 'action:open-bot')
+    assert.ok(openRequest, 'clique do chat secundário deveria abrir via action:open-bot')
+    assert.deepEqual(openRequest.input, {
+      botId: 'bot-parallel',
+      botName: 'Bot Paralelo',
+      folder: 'bot-parallel',
+      chatId: 'chat-side-42',
+      hostId: 'local'
+    })
+  } finally {
+    dom.dispose()
+  }
+})
+
+test('Item 145 Estágio 2: título longo com HTML especial é escapado sem XSS e sem colisão geométrica', async () => {
+  const dom = createDom(item145Snapshot())
+  try {
+    await mountPanelFrameFresh('item145-xss')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    const card = sliceCard(dom.root.innerHTML, 'bot-xss')
+    assert.equal(card.includes('<img src=x'), false)
+    assert.equal(card.includes('onerror="alert(1)"'), false)
+    assert.ok(card.includes('Revisar &lt;img src=x onerror=&quot;alert(1)&quot;&gt; &amp; &quot;fim&quot;'))
+    assert.ok(card.includes('title="Abrir chat recente de Bot XSS: Revisar &lt;img src=x'))
+    assert.ok(card.includes('Chat recente'))
+    assert.ok(card.includes('6% · 4 rod.'))
+    assert.ok(card.indexOf('data-bot-row-foot="bot-xss"') < card.indexOf('data-recent-chat-slot="bot-xss"'))
+
+    const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+    const titleRule = /\.bot-secondary-chat-title\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+    assert.ok(titleRule.includes('min-width: 0;'))
+    assert.ok(titleRule.includes('overflow: hidden;'))
+    assert.ok(titleRule.includes('text-overflow: ellipsis;'))
+    assert.ok(titleRule.includes('white-space: nowrap;'))
+    const buttonRule = /\.bot-secondary-chat-btn\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+    assert.ok(buttonRule.includes('display: flex;'))
+    assert.ok(buttonRule.includes('max-width: 100%;'))
+    assert.ok(buttonRule.includes('min-width: 0;'))
+    assert.equal(/position:\s*(absolute|fixed)/.test(buttonRule), false)
+    const slotRule = /\.pa-bot-list \.bot-recent-chat-slot\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+    assert.ok(slotRule.includes('min-width: 0;'))
+    const emptyRule =
+      /\.bot-state-slot:empty,\s*\.bot-miss-slot:empty,\s*\.bot-chart-slot:empty,\s*\.bot-recent-chat-slot:empty\s*\{([^}]*)\}/s.exec(
+        css
+      )?.[1] ?? ''
+    assert.ok(emptyRule.includes('display: none;'))
+  } finally {
+    dom.dispose()
+  }
+})
+
+function item145ReactSnapshot(): TelemetrySnapshot {
+  const homeRef = item145HomeRef('chat-home-react', NOW - 30_000)
+  return {
+    generatedAtMs: NOW,
+    revision: 9,
+    bots: [
+      makeBot({
+        id: 'bot-react',
+        name: 'Bot React',
+        liveState: 'working',
+        chatScopeLabel: 'Home',
+        telemetryChat: homeRef,
+        latestChat: homeRef,
+        hasLocalTelemetry: true,
+        chatTelemetryAvailable: true,
+        chatTokens: tokens({ input: 3_000, output: 600, cacheRead: 8_000 }),
+        chatRounds: { ...rounds([20_000, 30_000], NOW - 30_000), missCount: 2 },
+        modelContextLimit: 200_000,
+        activeWorkers: [
+          item145Worker('bot-react', 'Bot React', 'ctx_react_worker', 'opencode', 'Worker do React')
+        ],
+        lastActivityAtMs: NOW - 30_000,
+        lastActivityAt: brt(NOW - 30_000)
+      })
+    ],
+    sessionBots: {},
+    items: [],
+    edges: [],
+    summary: {
+      needsYou: 0,
+      inProgress: 0,
+      waiting: 0,
+      activeWorkersLocal: 1,
+      activeWorkersSsh: 0
+    },
+    warnings: []
+  }
+}
+
+test('Item 145 Estágio 2: patchTelemetryDom atualiza Home limpa, anel/readout e recentNonHomeChat in-place sem fechar o gráfico', async () => {
+  const initial = item145ReactSnapshot()
+  const dom = createDom(initial)
+  try {
+    await mountPanelFrameFresh('item145-patch')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    const htmlInitial = dom.root.innerHTML
+    assert.ok(htmlInitial.includes('data-ctx-ring="bot-react"'))
+    assert.ok(htmlInitial.includes('ctx 30,0k / 200k'))
+    assert.ok(htmlInitial.includes('>15%</span>'))
+    assert.ok(htmlInitial.includes('Home · 2 rodadas'))
+    assert.ok(htmlInitial.includes('data-bot-chart-toggle="bot-react" aria-expanded="true"'))
+    assert.ok(htmlInitial.includes('bot-chart-area'))
+    assert.ok(htmlInitial.includes('miss-alert'))
+    assert.equal(htmlInitial.includes('bot-secondary-chat-btn'), false)
+    const chartBefore = parsedSlot(dom, '[data-bot-chart-slot]', 'data-bot-chart-slot', 'bot-react').innerHTML
+    assert.ok(chartBefore.includes('bot-chart-area'))
+    assert.ok(chartBefore.includes('cache-hit-pill'))
+
+    const recentChat = (
+      title: string,
+      sessionId: string,
+      pct: number,
+      count: number
+    ): RecentNonHomeChat => ({
+      sessionId,
+      chatId: sessionId,
+      title,
+      hostId: 'local',
+      contextTokens: pct * 2_000,
+      contextLimit: 200_000,
+      contextPct: pct,
+      roundsCount: count,
+      activityAtMs: NOW - 10_000,
+      activityAt: brt(NOW - 10_000),
+      isActive: true,
+      status: 'active'
+    })
+
+    const next1 = JSON.parse(JSON.stringify(initial)) as TelemetrySnapshot
+    next1.generatedAtMs = NOW + 5_000
+    next1.bots[0].recentNonHomeChat = recentChat('Chat secundário A', 'chat-a', 42, 12)
+    dom.emitSnapshot(next1)
+    assert.equal(dom.root.innerHTML, htmlInitial)
+    assert.ok(
+      parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-react').innerHTML.includes(
+        'Chat secundário A'
+      )
+    )
+    assert.ok(
+      parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-react').innerHTML.includes(
+        '42% · 12 rod.'
+      )
+    )
+    assert.ok(
+      parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-react').innerHTML.includes(
+        'data-chat-id="chat-a"'
+      )
+    )
+    assert.equal(
+      parsedSlot(dom, '[data-bot-chart-slot]', 'data-bot-chart-slot', 'bot-react').innerHTML,
+      chartBefore
+    )
+    assert.ok(dom.root.innerHTML.includes('aria-expanded="true"'))
+
+    const next2 = JSON.parse(JSON.stringify(next1)) as TelemetrySnapshot
+    next2.generatedAtMs = NOW + 10_000
+    next2.bots[0].recentNonHomeChat = recentChat('Chat secundário B', 'chat-b', 55, 7)
+    dom.emitSnapshot(next2)
+    const updated = parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-react').innerHTML
+    assert.ok(updated.includes('Chat secundário B'))
+    assert.ok(updated.includes('55% · 7 rod.'))
+    assert.equal(updated.includes('Chat secundário A'), false)
+    assert.equal(
+      parsedSlot(dom, '[data-bot-chart-slot]', 'data-bot-chart-slot', 'bot-react').innerHTML,
+      chartBefore
+    )
+
+    const next3 = JSON.parse(JSON.stringify(next2)) as TelemetrySnapshot
+    next3.generatedAtMs = NOW + 15_000
+    delete next3.bots[0].recentNonHomeChat
+    dom.emitSnapshot(next3)
+    assert.equal(
+      parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-react').innerHTML,
+      ''
+    )
+    assert.equal(
+      parsedSlot(dom, '[data-bot-chart-slot]', 'data-bot-chart-slot', 'bot-react').innerHTML,
+      chartBefore
+    )
+
+    const next4 = JSON.parse(JSON.stringify(next3)) as TelemetrySnapshot
+    next4.generatedAtMs = NOW + 20_000
+    const bot4 = next4.bots[0]
+    bot4.chatRounds = item145CleanSeries(NOW + 15_000)
+    delete bot4.chatTokens
+    bot4.chatTelemetryAvailable = true
+    bot4.recentNonHomeChat = recentChat('Chat pós-clear', 'chat-clean', 10, 2)
+    dom.emitSnapshot(next4)
+    assert.equal(dom.root.innerHTML, htmlInitial)
+    const ring = dom.root.querySelectorAll('[data-ctx-ring]')[0]
+    assert.equal(ring.getAttribute('data-ctx-tier'), 'green')
+    assert.equal(ring.getAttribute('data-ctx-clean'), '1')
+    assert.equal(ring.classList.contains('ctx-tone-green'), true)
+    const progress = ring.querySelector('.bot-ctx-ring-progress')
+    const val = ring.querySelector('.bot-ctx-ring-val')
+    assert.equal(progress!.getAttribute('stroke-dasharray'), '0.0 113.1')
+    assert.equal(val!.textContent, '0%')
+    assert.ok((ring.getAttribute('title') ?? '').includes('Home limpa'))
+    const readout = dom.root.querySelectorAll('[data-ctx-readout]')[0]
+    assert.equal(readout.textContent, 'ctx 0 / 200k')
+    const stateSlot = parsedSlot(dom, '[data-bot-state-slot]', 'data-bot-state-slot', 'bot-react')
+    assert.ok(stateSlot.innerHTML.includes('Home limpa · 0 rodadas'))
+    assert.ok(stateSlot.innerHTML.includes('data-clean-home="1"'))
+    assert.equal(
+      parsedSlot(dom, '[data-bot-miss-slot]', 'data-bot-miss-slot', 'bot-react').innerHTML,
+      ''
+    )
+    const footSlot = parsedSlot(dom, '[data-bot-row-foot]', 'data-bot-row-foot', 'bot-react')
+    assert.ok(footSlot.innerHTML.includes('Home limpa · 0 rodadas'))
+    assert.equal(footSlot.innerHTML.includes('bot-chart-toggle'), false)
+    const chartAfter = parsedSlot(dom, '[data-bot-chart-slot]', 'data-bot-chart-slot', 'bot-react').innerHTML
+    assert.ok(chartAfter.includes('Home limpa · 0 rodadas'))
+    assert.ok(chartAfter.includes('bot-chart-clean-state'))
+    assert.equal(chartAfter.includes('bot-chart-area'), false)
+    assert.equal(chartAfter.includes('cache-hit-pill'), false)
+    assert.equal(chartAfter.includes('bot-tokens'), false)
+    assert.equal(chartAfter.includes('cache miss'), false)
+    assert.ok(
+      parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-react').innerHTML.includes(
+        'Chat pós-clear'
+      )
+    )
+    assert.ok(dom.root.innerHTML.includes('Worker do React'))
   } finally {
     dom.dispose()
   }
