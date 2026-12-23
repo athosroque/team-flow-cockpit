@@ -37,6 +37,7 @@ import {
   type PanelStrings
 } from './data/i18n'
 import { resolveBotVisualState } from './data/bot-view'
+import { BOT_CARD_DRAG_SELECTOR, BOT_DRAG_GRIP_SELECTOR } from './data/bot-drag'
 import { agentIconFor } from './data/agent-icons'
 import type {
   BotNode,
@@ -87,7 +88,7 @@ test('barra unificada no topo em 2 linhas com grupos Estado e Motor e sem barra 
   assert.equal(botsSection.includes('data-bot-filter="working"'), false)
   assert.equal(botsSection.includes('Aguardando revisão ('), false)
   assert.equal(botsSection.includes('Não ociosos ('), false)
-  assert.ok(botsSection.includes('⚡ Por atividade'))
+  assert.ok(botsSection.includes('⚡ Atividade'))
   assert.ok(botsSection.includes('⋮⋮ Manual'))
   assert.equal(botsSection.includes('↺ Ordem padrão'), false)
   assert.ok(botsSection.includes('↺ Resetar'))
@@ -98,7 +99,7 @@ test('barra unificada no topo em 2 linhas com grupos Estado e Motor e sem barra 
 test('hover do subtítulo do bot usa fullRoleLabel no title e não herda title do bot-head', () => {
   assert.ok(frame.includes('bot.fullRoleLabel ?? bot.roleLabel'))
   assert.ok(frame.includes('function botSubtitleTitle'))
-  assert.ok(frame.includes('class="bot-role bot-desc"'))
+  assert.ok(frame.includes('class="bot-role bot-desc pa-role"'))
   // bot-head não deve mais carregar o title de filtro
   assert.equal(/class="bot-head"[^>]*title=/.test(frame), false)
   assert.ok(frame.includes('Clique para filtrar por este bot'))
@@ -265,8 +266,8 @@ test('elementos truncados da Esteira, cards de bot e Drawer expõem title comple
   assert.ok(frame.includes('<span class="pipe-owner-name" title="${esc(item.ownerBotName)}">'))
   assert.ok(frame.includes('const stageLabel = stageLongLabel(item.currentStage, snap.stageLabels)'))
   assert.ok(frame.includes('<span class="pipe-empty-link" title="${esc(stageLabel)}">'))
-  assert.ok(frame.includes('class="bot-name" data-select-bot="${esc(bot.id)}" title="${esc(botNameTitle)}"'))
-  assert.ok(frame.includes('class="bot-role bot-desc" title="${esc(roleTitle)}"'))
+  assert.ok(frame.includes('class="bot-name pa-name" data-select-bot="${esc(bot.id)}" title="${esc(botNameTitle)}"'))
+  assert.ok(frame.includes('class="bot-role bot-desc pa-role" title="${esc(roleTitle)}"'))
   assert.ok(frame.includes('botSubtitleTitle(bot)'))
   assert.ok(frame.includes('class="bot-chips bot-meta-row"'))
   assert.ok(frame.includes('<h2 class="drawer-title" title="${esc(item.title)}">'))
@@ -464,7 +465,7 @@ test('Proposta 3: borda esquerda colorida de estado no card do bot', () => {
   assert.ok(css.includes('--tf-wait: #38bdf8;'))
   assert.ok(css.includes('--tf-needs: #f59e0b;'))
   assert.ok(css.includes('--tf-error: #ef4444;'))
-  assert.ok(frame.includes('class="bot-card bot-state-${cardTone}'))
+  assert.ok(frame.includes('class="bot-card pa-row bot-row-precision bot-state-${cardTone}'))
   assert.ok(frame.includes('function botVisualStateFor'))
   assert.ok(frame.includes('resolveBotVisualState(bot'))
   assert.equal(frame.includes('function botHasModelAttention'), false)
@@ -483,8 +484,8 @@ test('Proposta 3: cabeçalho do bot compacto em 2 linhas com Home e grip no topo
   const cardStart = frame.indexOf('function botCard')
   const cardEnd = frame.indexOf('interface LegendState')
   const cardBlock = frame.slice(cardStart, cardEnd)
-  assert.ok(cardBlock.includes('<div class="bot-head">'))
-  assert.ok(cardBlock.includes('<div class="bot-head-text">'))
+  assert.ok(cardBlock.includes('<div class="bot-head pa-row-main">'))
+  assert.ok(cardBlock.includes('<div class="bot-head-text pa-name-wrap">'))
   assert.ok(cardBlock.includes('${openButton}'))
   assert.ok(cardBlock.includes('class="bot-drag-handle"'))
   assert.ok(cardBlock.indexOf('${openButton}') < cardBlock.indexOf('class="bot-drag-handle"'))
@@ -1030,72 +1031,66 @@ test('Topo responsivo: KPIs zerados ficam discretos com .is-zero e mantêm cor s
   assert.match(css, /\.tac-chip\.is-zero\s*\{[^}]*color:\s*var\(--tf-muted\);/s)
 })
 
-test('Topo responsivo: toggle ⚙ Filtros abre/fecha, persiste entre renders e destaca filtro ativo', () => {
+test('Topo slim em 2 faixas: fila, Estado e Motor sempre visíveis, sem toggle ⚙ Filtros', () => {
   const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
-  assert.ok(topBlock.includes('data-toggle-filters="1"'))
-  assert.ok(topBlock.includes("aria-expanded=\"${filtersExpanded ? 'true' : 'false'}\""))
-  assert.ok(topBlock.includes("filtersExpanded ? '▴' : '▾'"))
-  assert.ok(topBlock.includes('aria-controls="tac-filters"'))
-  assert.ok(topBlock.includes("class=\"tac-row tac-row-2${filtersExpanded ? ' open' : ''}\""))
-  assert.ok(topBlock.includes('activeFilterCount'))
-  assert.ok(topBlock.includes("(botStateFilter !== 'all' ? 1 : 0)"))
-  assert.ok(topBlock.includes("(engineFilter !== 'all' ? 1 : 0)"))
-  assert.ok(topBlock.includes("(quickFilter !== 'all' ? 1 : 0)"))
-  assert.ok(topBlock.includes("activeFilterCount > 0 ? ' has-filters' : ''"))
-  assert.ok(topBlock.includes("⚙ Filtros${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}"))
-  assert.ok(frame.includes('let filtersExpanded = false'))
-  assert.equal((frame.match(/filtersExpanded = false/g) ?? []).length, 1)
+  assert.ok(topBlock.includes('class="tac-bar pa-top-wrap"'))
+  assert.ok(topBlock.includes('class="tac-row tac-row-1 pa-top"'))
+  assert.ok(topBlock.includes('class="tac-row tac-row-2 open pa-filterbar"'))
+  assert.ok(topBlock.includes('id="tac-filters"'))
+  assert.ok(topBlock.includes('data-dom-key="top-filters"'))
+  assert.ok(topBlock.includes('class="pa-hud tac-actions"'))
+  assert.ok(topBlock.includes('class="pa-segs pa-segs-queue tac-chip-group tac-chip-group-status"'))
+  assert.ok(topBlock.includes('class="pa-segs pa-segs-state tac-group"'))
+  assert.ok(topBlock.includes('class="pa-segs pa-segs-engine tac-group"'))
+  assert.ok(topBlock.includes("chip('needs', 'needs', needsCount"))
+  assert.ok(topBlock.includes("chip('working', 'work', counts.working"))
+  assert.ok(topBlock.includes("chip('waiting', 'wait', waitingCount"))
+  assert.ok(topBlock.includes("chip('local', 'host-local', localCount"))
+  assert.ok(topBlock.includes("chip('ssh', 'host-ssh', sshCount"))
+  assert.equal(topBlock.includes('data-toggle-filters'), false)
+  assert.equal(topBlock.includes('⚙ Filtros'), false)
+  assert.equal(frame.includes('let filtersExpanded'), false)
+  assert.equal(frame.includes('filtersExpanded ='), false)
   const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"))
-  assert.ok(clickBlock.includes('[data-toggle-filters]'))
-  assert.ok(clickBlock.includes('filtersExpanded = !filtersExpanded'))
-  assert.ok(css.includes('.fbtn.filters-toggle { display: none; }'))
-  assert.ok(css.includes('.fbtn.filters-toggle.has-filters'))
-  assert.ok(css.includes('.tac-row-2.open'))
+  assert.equal(clickBlock.includes('[data-toggle-filters]'), false)
+  assert.match(css, /\.pa-top-wrap \.pa-filterbar\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*row;[^}]*flex-wrap:\s*wrap;/s)
+  assert.match(css, /\.pa-filterbar \.pa-seg\s*\{[^}]*background:\s*transparent;/s)
+  assert.match(css, /\.pa-segs-queue \.pa-seg\.has-count\.needs\s*\{/)
+  assert.match(css, /\.pa-segs-queue \.pa-seg\.is-zero\s*\{/)
 })
 
-test('Topo responsivo: ações ⚙ Filtros e ↻ preservadas sem 🏠 Bots com layout em 1 linha e faixa intermediária', () => {
+test('Topo slim: ações ↻ preservadas sem 🏠 Bots e responsividade por container query 600px', () => {
   const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
   assert.equal(topBlock.includes('data-home-bots'), false)
   assert.equal(topBlock.includes('🏠 Bots'), false)
   assert.equal(topBlock.includes('homeFallbackBot'), false)
-  assert.ok(topBlock.includes('data-toggle-filters="1"'))
-  assert.ok(topBlock.includes('⚙ Filtros'))
   assert.ok(topBlock.includes('data-refresh="1"'))
   assert.ok(topBlock.includes('title="Atualizar agora"'))
   assert.ok(topBlock.includes('aria-label="Atualizar agora"'))
   assert.ok(topBlock.includes('>↻</button>'))
   assert.ok(topBlock.includes("refreshing ? 'spinning' : ''"))
-  assert.ok(topBlock.includes('class="tac-actions"'))
+  assert.ok(topBlock.includes('class="pa-hud tac-actions"'))
+  assert.ok(topBlock.includes('class="pa-hud-group tac-chip-group tac-chip-group-host"'))
+  assert.ok(topBlock.indexOf('pa-hud-group') < topBlock.indexOf('${sysChip(snap)}'))
+  assert.ok(topBlock.indexOf('${sysChip(snap)}') < topBlock.indexOf('data-refresh="1"'))
   assert.equal(frame.includes("'action:home-back'"), false)
   assert.ok(css.includes('.tac-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; margin-left: auto; }'))
-  assert.match(css, /@media\s*\(max-width:\s*600px\)\s*\{/)
   assert.match(css, /@container\s+cockpit\s*\(max-width:\s*600px\)\s*\{/)
-  assert.match(css, /@container\s+cockpit\s*\(max-width:\s*600px\)\s*\{[\s\S]*?\.tac-chips\s*\{[^}]*order:\s*3;[^}]*flex:\s*1 0 100%;/s)
-  assert.match(css, /@media\s*\(max-width:\s*600px\)\s*\{[\s\S]*?\.tac-chips\s*\{[^}]*order:\s*3;[^}]*flex:\s*1 0 100%;/s)
+  assert.match(css, /@container\s+cockpit\s*\(max-width:\s*600px\)\s*\{[\s\S]*?\.pa-top-wrap \.pa-filterbar\s*\{[^}]*padding:\s*7px 0 8px;/s)
+  assert.match(css, /@container\s+cockpit\s*\(max-width:\s*600px\)\s*\{[\s\S]*?\.pa-filter-sep\s*\{\s*display:\s*none;\s*\}/s)
+  assert.match(css, /@container\s+cockpit\s*\(max-width:\s*600px\)\s*\{[\s\S]*?\.pa-bot-list \.bot-head\.pa-row-main\s*\{[^}]*grid-template-columns:\s*1fr auto;/s)
 })
 
-test('Topo responsivo: <=440px usa faixa de KPIs rolável com fade e filtros retráteis recolhidos por padrão', () => {
-  assert.match(css, /@media\s*\(max-width:\s*440px\)\s*\{/)
+test('Topo slim ≤440px: container queries compactam HUD, filtros, anel e esteira sem overflow', () => {
   assert.match(css, /@container\s+cockpit\s*\(max-width:\s*440px\)\s*\{/)
-  for (const prefix of ['@media', '@container cockpit']) {
-    const re = new RegExp(
-      `${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\(max-width:\\s*440px\\)\\s*\\{[\\s\\S]*?\\.tac-chips\\s*\\{[^}]*flex-wrap:\\s*nowrap;[^}]*overflow-x:\\s*auto;[^}]*scrollbar-width:\\s*none;[^}]*mask-image:\\s*linear-gradient`,
-      's'
-    )
-    assert.match(css, re)
-    const toggleRe = new RegExp(
-      `${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\(max-width:\\s*440px\\)\\s*\\{[\\s\\S]*?\\.fbtn\\.filters-toggle\\s*\\{[^}]*display:\\s*inline-flex;`,
-      's'
-    )
-    assert.match(css, toggleRe)
-    const drawerRe = new RegExp(
-      `${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\(max-width:\\s*440px\\)\\s*\\{[\\s\\S]*?\\.tac-row-2\\s*\\{[^}]*display:\\s*none;`,
-      's'
-    )
-    assert.match(css, drawerRe)
-  }
-  assert.ok(css.includes('.tac-row-2.open { display: flex; flex-direction: column;'))
-  assert.ok(css.includes('.tac-chips::-webkit-scrollbar { display: none; }'))
+  assert.match(css, /@container\s+cockpit\s*\(max-width:\s*440px\)\s*\{[\s\S]*?\.pa-top-wrap \.pa-top\s*\{[^}]*padding:\s*7px 0 8px;/s)
+  assert.match(css, /@container\s+cockpit\s*\(max-width:\s*440px\)\s*\{[\s\S]*?\.pa-top \.pa-hud-sep\s*\{\s*display:\s*none;\s*\}/s)
+  assert.match(css, /@container\s+cockpit\s*\(max-width:\s*440px\)\s*\{[\s\S]*?\.pa-hud-chip\s*\{[^}]*padding:\s*2px 6px;[^}]*font-size:\s*10px;/s)
+  assert.match(css, /@container\s+cockpit\s*\(max-width:\s*440px\)\s*\{[\s\S]*?\.pa-filterbar \.pa-seg\s*\{[^}]*padding:\s*3px 6px;[^}]*font-size:\s*10\.5px;/s)
+  assert.match(css, /@container\s+cockpit\s*\(max-width:\s*440px\)\s*\{[\s\S]*?\.pa-belt-empty-inline\s*\{[^}]*padding:\s*6px 9px;/s)
+  assert.match(css, /@container\s+cockpit\s*\(max-width:\s*440px\)\s*\{[\s\S]*?\.pa-ctx-readout\s*\{\s*font-size:\s*10px;\s*\}/s)
+  assert.match(css, /@container\s+cockpit\s*\(max-width:\s*440px\)\s*\{[\s\S]*?\.pa-bot-list \.bot-chart-area\s*\{\s*height:\s*42px;\s*\}/s)
+  assert.match(css, /@container\s+cockpit\s*\(max-width:\s*600px\)\s*\{[\s\S]*?\.pa-bot-list \.pa-ctx-col\s*\{[^}]*grid-column:\s*1 \/ -1;[^}]*grid-row:\s*2;/s)
 })
 
 test('Topo responsivo: pills de Estado/Motor concisas preservam filtros, contagens, tooltips e ícones oficiais', () => {
@@ -1166,28 +1161,35 @@ test('Modelo Home: sessão/worker opencode sem modelo cai em fallback neutro sem
   assert.equal(toneBlock.includes('modelStatus'), false)
 })
 
-test('Micro-chip CPU/RAM: .tac-chips mantém os 5 chips em grupos status/host e micro-chip fica em .tac-actions', () => {
-  const chipsStart = frame.indexOf('<div class="tac-chips"')
-  const chipsEnd = frame.indexOf('<div class="tac-actions">', chipsStart)
-  const chipsBlock = frame.slice(chipsStart, chipsEnd)
-  const chipKeys = [...chipsBlock.matchAll(/chip\('([^']+)'/g)].map((match) => match[1])
-  assert.deepEqual(chipKeys, ['needs', 'working', 'waiting', 'local', 'ssh'])
-  const statusIdx = chipsBlock.indexOf('tac-chip-group-status')
-  const hostIdx = chipsBlock.indexOf('tac-chip-group-host')
-  assert.ok(statusIdx >= 0 && hostIdx > statusIdx)
-  assert.ok(chipsBlock.indexOf("chip('local'") > hostIdx)
-  assert.equal(chipsBlock.includes('data-toggle-sys'), false)
-  assert.equal(chipsBlock.includes('sys-chip'), false)
-
+test('Topo slim: HUD de host, micro-chip CPU/RAM e fila/Estado/Motor em 2 faixas', () => {
   const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
-  const actionsStart = topBlock.indexOf('<div class="tac-actions">')
-  const actionsEnd = topBlock.indexOf('</div>', actionsStart)
-  const actionsBlock = topBlock.slice(actionsStart, actionsEnd)
-  assert.equal(actionsBlock.includes('data-home-bots'), false)
-  assert.ok(actionsBlock.includes('data-toggle-filters="1"'))
-  assert.ok(actionsBlock.includes('${sysChip(snap)}'))
-  assert.ok(actionsBlock.includes('data-refresh="1"'))
-  assert.ok(actionsBlock.indexOf('${sysChip(snap)}') < actionsBlock.indexOf('data-refresh="1"'))
+  const row1Start = topBlock.indexOf('<div class="tac-row tac-row-1 pa-top">')
+  const row2Start = topBlock.indexOf('<div class="tac-row tac-row-2 open pa-filterbar"')
+  assert.ok(row1Start >= 0 && row2Start > row1Start)
+  const row1 = topBlock.slice(row1Start, row2Start)
+  const row2 = topBlock.slice(row2Start)
+  assert.ok(row1.includes('class="pa-hud tac-actions"'))
+  assert.ok(row1.includes('class="pa-hud-group tac-chip-group tac-chip-group-host"'))
+  assert.ok(row1.includes("chip('local', 'host-local', localCount"))
+  assert.ok(row1.includes("chip('ssh', 'host-ssh', sshCount"))
+  assert.ok(row1.includes('${sysChip(snap)}'))
+  assert.ok(row1.includes('data-refresh="1"'))
+  assert.ok(row1.indexOf("chip('local'") < row1.indexOf('${sysChip(snap)}'))
+  assert.ok(row1.indexOf('${sysChip(snap)}') < row1.indexOf('data-refresh="1"'))
+  assert.equal(row1.includes('data-home-bots'), false)
+
+  assert.ok(row2.includes('class="pa-segs pa-segs-queue tac-chip-group tac-chip-group-status"'))
+  assert.deepEqual(
+    [...row2.matchAll(/chip\('([^']+)'/g)].map((match) => match[1]),
+    ['needs', 'working', 'waiting']
+  )
+  assert.ok(row2.includes("chip('needs', 'needs', needsCount"))
+  assert.ok(row2.includes("chip('working', 'work', counts.working"))
+  assert.ok(row2.includes("chip('waiting', 'wait', waitingCount"))
+  assert.ok(row2.includes('class="pa-segs pa-segs-state tac-group"'))
+  assert.ok(row2.includes('class="pa-segs pa-segs-engine tac-group"'))
+  assert.equal(row2.includes('data-toggle-sys'), false)
+  assert.equal(row2.includes('sys-chip'), false)
 
   const chipBlock = frame.slice(frame.indexOf('function sysChip'), frame.indexOf('function sysMeasureResultHtml'))
   assert.ok(chipBlock.includes('class="fbtn sys-chip'))
@@ -1444,7 +1446,7 @@ test('RAM semântica: faixas <75 neutro, 75–87 âmbar is-warn e >=88 vermelho 
   assert.ok(chipBlock.includes('memorySeverityClass(metrics?.host.memoryUsagePercent, thresholds)'))
   assert.ok(chipBlock.includes('resolveThresholds(snap.thresholds)'))
   assert.ok(chipBlock.includes('toneClass'))
-  assert.ok(chipBlock.includes('class="fbtn sys-chip${sysPopoverOpen ? \' is-open\' : \'\'}${toneClass}"'))
+  assert.ok(chipBlock.includes('class="fbtn sys-chip pa-hud-metrics mono${sysPopoverOpen ? \' is-open\' : \'\'}${toneClass}"'))
   const resultBlock = frame.slice(
     frame.indexOf('function sysMeasureResultHtml'),
     frame.indexOf('function sysPopoverHtml')
@@ -1500,7 +1502,7 @@ test('CPU semântica: faixas <70 neutro, 70–87 laranja is-warn e >=88 vermelho
   assert.ok(chipBlock.includes('formatSystemPercent(metrics?.host.cpuPercent)'))
   assert.ok(chipBlock.includes('sysChipMetricSpans(ramPct, cpuPct, ramTone, cpuTone, true)'))
   assert.ok(chipBlock.includes('sysChipMetricSpans(ramPct, cpuPct, ramTone, cpuTone, false)'))
-  assert.ok(chipBlock.includes('class="fbtn sys-chip${sysPopoverOpen ? \' is-open\' : \'\'}${toneClass}"'))
+  assert.ok(chipBlock.includes('class="fbtn sys-chip pa-hud-metrics mono${sysPopoverOpen ? \' is-open\' : \'\'}${toneClass}"'))
   assert.ok(chipBlock.includes(": 'Sys'"))
 
   const patchBlock = frame.slice(
@@ -1535,7 +1537,7 @@ test('Bots do time: controle segmentado ⚡ Por atividade / ⋮⋮ Manual persis
   const botsBlock = frame.slice(frame.indexOf('function botsSection'), frame.indexOf('function render'))
   assert.ok(botsBlock.includes('data-bot-order-mode="activity"'))
   assert.ok(botsBlock.includes('data-bot-order-mode="manual"'))
-  assert.ok(botsBlock.includes('⚡ Por atividade'))
+  assert.ok(botsBlock.includes('⚡ Atividade'))
   assert.ok(botsBlock.includes('⋮⋮ Manual'))
   assert.ok(botsBlock.includes("aria-pressed=\"${botOrderMode === 'activity' ? 'true' : 'false'}\""))
   assert.ok(botsBlock.includes("aria-pressed=\"${botOrderMode === 'manual' ? 'true' : 'false'}\""))
@@ -1602,24 +1604,27 @@ test('Anti-pulo: hover no grid pausa reordenação no modo Por atividade e saíd
   assert.ok(renderBlock.includes('bindBotsGridHover()'))
 })
 
-test('Barra superior .tac-bar sem botão 🏠 Bots (data-home-bots), preservando Team Flow, .tac-chips, ⚙ Filtros, micro-chip RAM e ↻', () => {
+test('Barra superior .tac-bar pa-top-wrap sem botão 🏠 Bots, preservando Team Flow, HUD Local/SSH, chip RAM e ↻', () => {
   const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
-  const barStart = topBlock.indexOf('<div class="tac-bar">')
+  const barStart = topBlock.indexOf('<div class="tac-bar pa-top-wrap">')
   assert.ok(barStart >= 0)
   const barBlock = topBlock.slice(barStart)
   assert.equal(barBlock.includes('data-home-bots'), false)
   assert.equal(barBlock.includes('🏠 Bots'), false)
   assert.equal(barBlock.includes('home-back'), false)
+  assert.ok(barBlock.includes('<span class="live-dot pa-live-dot"></span>'))
   assert.ok(barBlock.includes('<span class="tac-title">Team Flow</span>'))
-  assert.ok(barBlock.includes('class="tac-chips"'))
+  assert.ok(barBlock.includes('class="tac-row tac-row-1 pa-top"'))
+  assert.ok(barBlock.includes('class="tac-row tac-row-2 open pa-filterbar"'))
   for (const key of ['needs', 'working', 'waiting', 'local', 'ssh']) {
     assert.ok(barBlock.includes(`chip('${key}'`))
   }
-  assert.ok(barBlock.includes('data-toggle-filters="1"'))
-  assert.ok(barBlock.includes('⚙ Filtros'))
   assert.ok(barBlock.includes('${sysChip(snap)}'))
   assert.ok(barBlock.includes('data-refresh="1"'))
   assert.ok(barBlock.includes('>↻</button>'))
+  assert.equal(barBlock.includes('data-toggle-filters'), false)
+  assert.equal(barBlock.includes('⚙ Filtros'), false)
+  assert.equal(barBlock.includes('class="tac-chips"'), false)
 })
 
 test('Polimento 1: badge #<n> não encolhe e só o título do item trunca com ellipsis', () => {
@@ -1663,7 +1668,8 @@ test('Bots do time e Dono: modelo real só aparece quando confirmado e motor rea
   assert.ok(cardBlock.includes('const effortPill = botEffortPill(bot)'))
   assert.ok(cardBlock.includes('${providerBadge}${effortPill}'))
   assert.ok(cardBlock.indexOf('${providerBadge}') < cardBlock.indexOf('${effortPill}'))
-  assert.ok(cardBlock.indexOf('${effortPill}') < cardBlock.indexOf('${hostBadge}'))
+  assert.ok(cardBlock.indexOf('${hostBadge}') > 0)
+  assert.ok(cardBlock.indexOf('${hostBadge}') < cardBlock.indexOf('<div class="bot-chips bot-meta-row">'))
   assert.equal(cardBlock.includes('engineShortPill(bot)'), false)
   assert.equal(cardBlock.includes('botModelPill(bot)'), false)
   const ownerStart = frame.indexOf('function ownerDisplayHtml')
@@ -1776,16 +1782,19 @@ test('UI genérica pt-BR: pendências/pedido/pergunta e medição remota condici
   assert.ok(css.includes('.tac-chip.host-remote'))
 })
 
-test('Barra superior .tac-actions contém apenas filtros, chip de sistema e refresh sem file input ou blueprint; exportações usam orca.files.saveAs', () => {
+test('Barra superior .pa-hud tac-actions mantém host, chip de sistema e refresh sem file input ou blueprint; exportações usam orca.files.saveAs', () => {
   const html = readFileSync(resolve(import.meta.dirname, 'panel.html'), 'utf8')
   const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
-  const actionsStart = topBlock.indexOf('<div class="tac-actions">')
-  const actionsEnd = topBlock.indexOf('</div>', actionsStart)
+  const actionsStart = topBlock.indexOf('<div class="pa-hud tac-actions">')
+  assert.ok(actionsStart >= 0)
+  const actionsEnd = topBlock.indexOf("${sysPopoverOpen ? sysPopoverHtml(snap) : ''}", actionsStart)
+  assert.ok(actionsEnd > actionsStart)
   const actionsBlock = topBlock.slice(actionsStart, actionsEnd)
-  assert.equal((actionsBlock.match(/<button\b/g) ?? []).length, 2)
-  assert.ok(actionsBlock.includes('data-toggle-filters="1"'))
+  assert.ok(actionsBlock.includes('class="pa-hud-group tac-chip-group tac-chip-group-host"'))
   assert.ok(actionsBlock.includes('${sysChip(snap)}'))
+  assert.ok(actionsBlock.includes('${alertsSnoozeControlHtml(snap, str)}'))
   assert.ok(actionsBlock.includes('data-refresh="1"'))
+  assert.equal(actionsBlock.includes('data-toggle-filters'), false)
   assert.equal(actionsBlock.includes('data-export-diag'), false)
   assert.equal(actionsBlock.includes('data-export-item'), false)
   assert.equal(actionsBlock.includes('bp-btn'), false)
@@ -2812,8 +2821,9 @@ test('Fase 3 B4B: Silenciar 30m/Reativar alertas só aparece com opt-in ativo e 
   assert.ok(clickBlock.includes('target.dataset.alertsSnooze !== undefined'))
   assert.ok(clickBlock.includes('void snoozeAlerts('))
   const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
-  const actionsStart = topBlock.indexOf('<div class="tac-actions">')
-  const actionsEnd = topBlock.indexOf('</div>', actionsStart)
+  const actionsStart = topBlock.indexOf('<div class="pa-hud tac-actions">')
+  assert.ok(actionsStart >= 0)
+  const actionsEnd = topBlock.indexOf("${sysPopoverOpen ? sysPopoverHtml(snap) : ''}", actionsStart)
   const actionsBlock = topBlock.slice(actionsStart, actionsEnd)
   assert.equal(actionsBlock.includes('alerts-snooze'), false)
   assert.equal(actionsBlock.includes('data-alerts-snooze'), false)
@@ -3088,8 +3098,8 @@ test('Card v2: pill de esforço neutra/vermelha no card e mini pill na linha, oc
   )
   assert.ok(effortBlock.includes('const effort = classifyEffort(bot.effort)'))
   assert.ok(effortBlock.includes("if (!effort) return ''"))
-  assert.ok(effortBlock.includes('class="pill eff-neutral"'))
-  assert.ok(effortBlock.includes('class="pill eff-warn"'))
+  assert.ok(effortBlock.includes('class="pill eff-neutral pa-effort"'))
+  assert.ok(effortBlock.includes('class="pill eff-warn pa-effort"'))
   assert.ok(effortBlock.includes('EFFORT_WARN_SVG'))
   assert.ok(effortBlock.includes('bot.effortSource'))
   assert.equal(effortBlock.includes('eff-ok'), false)
@@ -3109,7 +3119,7 @@ test('Card v2: pill de esforço neutra/vermelha no card e mini pill na linha, oc
   )
   assert.ok(htmlBlock.includes('effortMiniPillHtml(worker.effort, worker.effortSource)'))
   assert.ok(htmlBlock.includes('class="thread-model-group"'))
-  assert.ok(frame.includes('class="pill eff-warn"') && frame.includes('EFFORT_WARN_SVG'))
+  assert.ok(frame.includes('class="pill eff-warn pa-effort"') && frame.includes('EFFORT_WARN_SVG'))
   assert.ok(frame.includes('viewBox="0 0 16 16" fill="currentColor"'))
   assert.equal(frame.includes('launchEffort'), false)
   assert.equal(css.includes('.pill.eff-ok'), false)
@@ -3210,19 +3220,29 @@ test('Opção B: card do bot usa pílula de tokens com separadores, ctx por teto
   assert.ok(barsFn.includes('ctx-border-'))
   assert.ok(barsFn.includes('formatBrasiliaHourMinute(round.atMs)'))
   assert.ok(barsFn.includes('role="img"'))
-  const ctxPillFn = frame.slice(
-    frame.indexOf('function botContextPill'),
+  const ringFn = frame.slice(
+    frame.indexOf('function botContextRingHtml'),
     frame.indexOf('function botMissBadge')
   )
-  assert.ok(ctxPillFn.includes('formatBotContextSummary(context, effectiveCap)'))
-  assert.ok(ctxPillFn.includes('botContextHealth(context, effectiveCap)'))
-  assert.ok(ctxPillFn.includes('ctx-tone-${health}'))
-  assert.ok(ctxPillFn.includes('ctx-k'))
-  assert.ok(ctxPillFn.includes('formatBrasiliaDateTime(lastAt)'))
-  assert.equal(ctxPillFn.includes('ctx-recycle'), false)
-  assert.equal(ctxPillFn.includes('BOT_CONTEXT_ORANGE_TOKENS'), false)
-  assert.equal(ctxPillFn.includes('reciclar'), false)
-  assert.equal(ctxPillFn.includes('250k'), false)
+  assert.ok(ringFn.includes('contextRingToneClass(ring.tier)'))
+  assert.ok(ringFn.includes('contextRingDashArray(ring)'))
+  assert.ok(ringFn.includes('bot-ctx-ring-progress'))
+  assert.ok(ringFn.includes('bot-ctx-ring-val'))
+  assert.ok(ringFn.includes('data-ctx-ring="${esc(bot.id)}"'))
+  assert.ok(ringFn.includes('data-ctx-tier="${ring.tier ?? \'neutral\'}"'))
+  assert.ok(ringFn.includes('data-ctx-has-data="${ring.hasData ? \'1\' : \'0\'}"'))
+  assert.equal(ringFn.includes('ctx-recycle'), false)
+  assert.equal(ringFn.includes('BOT_CONTEXT_ORANGE_TOKENS'), false)
+  assert.equal(ringFn.includes('reciclar'), false)
+  assert.equal(ringFn.includes('250k'), false)
+  const threadTelemetryFn = frame.slice(
+    frame.indexOf('function workerTelemetryHtml'),
+    frame.indexOf('function workerHostDiffers')
+  )
+  assert.ok(threadTelemetryFn.includes('formatBotContextSummary(lastContext, cap)'))
+  assert.ok(threadTelemetryFn.includes('botContextHealth(lastContext, cap)'))
+  assert.ok(threadTelemetryFn.includes('ctx-tone-${health}'))
+  assert.ok(threadTelemetryFn.includes('ctx-k'))
   assert.equal(frame.includes('function botHbarHtml'), false)
   assert.equal(frame.includes('bot-hbar-wrap'), false)
   const chartFn = frame.slice(
@@ -3246,6 +3266,7 @@ test('Opção B: card do bot usa pílula de tokens com separadores, ctx por teto
   assert.ok(chartFn.includes('pico ${esc(formatRoundToken(series.peakContext))}'))
   assert.ok(chartFn.includes('últimas ${shown}'))
   assert.ok(chartFn.includes('formatBrasiliaShortDateTime(round.atMs)'))
+  assert.ok(chartFn.includes('${botsLegendHtml(true)}'))
   const legendFn = frame.slice(
     frame.indexOf('function botsLegendHtml'),
     frame.indexOf('function statusPill')
@@ -3257,17 +3278,20 @@ test('Opção B: card do bot usa pílula de tokens com separadores, ctx por teto
   assert.equal(legendFn.includes('alerta 250k'), false)
   assert.equal(legendFn.includes('bot-swatch ref'), false)
   const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
-  assert.ok(cardBlock.includes('effectiveContextCap(modelCap)'))
-  assert.ok(cardBlock.includes('${botContextPill(bot, effectiveCap)}'))
+  assert.ok(cardBlock.includes('botEffectiveContextCap(bot)'))
+  assert.ok(cardBlock.includes('buildContextRingModel(bot.chatRounds, effectiveCap)'))
+  assert.ok(cardBlock.includes('botContextRingHtml(bot, contextRing, contextTitle)'))
+  assert.ok(cardBlock.includes('pa-ctx-readout'))
+  assert.equal(cardBlock.includes('botContextPill'), false)
   assert.equal(cardBlock.includes('botModelCapPill'), false)
   assert.equal(cardBlock.includes('model-cap'), false)
   assert.equal(cardBlock.includes('showRealWindow'), false)
   assert.equal(cardBlock.includes('botHbarHtml(lastContext, effectiveCap, health, recency.stale)'), false)
   assert.ok(cardBlock.includes('botChartHtml(bot, series, effectiveCap, recency.stale, {'))
   assert.ok(cardBlock.includes('botEmptyTelemetryTag(bot)'))
-  assert.ok(cardBlock.includes('botMissBadge(series)'))
+  assert.ok(cardBlock.includes('botMissBadge(bot.chatRounds)'))
   const botsSectionBlock = frame.slice(frame.indexOf('function botsSection'), frame.indexOf('function currentViewKey'))
-  assert.ok(botsSectionBlock.includes('${botsLegendHtml()}'))
+  assert.equal(botsSectionBlock.includes('botsLegendHtml'), false)
   assert.equal(botsSectionBlock.includes('contextLimit'), false)
   assert.equal(botsSectionBlock.includes('chartScale'), false)
   assert.equal(botsSectionBlock.includes('computeSharedChartScale'), false)
@@ -3749,7 +3773,7 @@ test('PR2 Estágio 1 bloco 2: metadados sem borda de pílula em linha única e p
   const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
   assert.ok(cardBlock.includes('class="bot-meta-text bot-linked"'))
   assert.equal(cardBlock.includes('class="pill conn"'), false)
-  assert.ok(cardBlock.includes('class="bot-meta-text bot-items"'))
+  assert.ok(cardBlock.includes('class="bot-meta-text bot-items pa-items-tag"'))
   assert.equal(cardBlock.includes('class="pill bot-items"'), false)
   assert.ok(cardBlock.includes('class="bot-meta-text bot-recency bot-recency-${recency.tone}"'))
   assert.equal(cardBlock.includes('class="pill bot-recency'), false)
@@ -3760,8 +3784,9 @@ test('PR2 Estágio 1 bloco 2: metadados sem borda de pílula em linha única e p
   const cacheBlock = frame.slice(frame.indexOf('function cacheHitPillHtml'), frame.indexOf('function botTokensPill'))
   assert.ok(cacheBlock.includes('bot-meta-text cache-hit-pill'))
   assert.equal(cacheBlock.includes('pill cache-hit-pill'), false)
-  assert.ok(cardBlock.includes('botContextPill(bot, effectiveCap)'))
-  assert.ok(cardBlock.includes('botMissBadge(series)'))
+  assert.ok(cardBlock.includes('botContextRingHtml(bot, contextRing, contextTitle)'))
+  assert.ok(cardBlock.includes('botContextTitle(bot, effectiveCap)'))
+  assert.ok(cardBlock.includes('botMissBadge(bot.chatRounds)'))
   assert.ok(frame.includes('class="pill ctx-pill ctx-tone-${health}"'))
   assert.ok(frame.includes('class="pill miss-alert"'))
   assert.ok(cardBlock.includes('avatarHtml(bot.avatar, bot.accentHex, bot.name, \'sm\')'))
@@ -3795,7 +3820,7 @@ test('PR2 Estágio 1 bloco 3: header separa status e host com contadores globais
   assert.ok(topBlock.includes("chip('ssh', 'host-ssh', sshCount"))
   assert.ok(topBlock.includes('tac-chip-group tac-chip-group-status'))
   assert.ok(topBlock.includes('tac-chip-group tac-chip-group-host'))
-  assert.ok(topBlock.indexOf('tac-chip-group-status') < topBlock.indexOf('tac-chip-group-host'))
+  assert.ok(topBlock.indexOf('tac-chip-group-host') < topBlock.indexOf('tac-chip-group-status'))
   const scopeBlock = frame.slice(frame.indexOf('function botsInScope'), frame.indexOf('function botFilterLabel'))
   assert.ok(scopeBlock.includes("botMatchesHostQuickFilter(bot, quickFilter)"))
   assert.match(css, /\.tac-chip-group\s*\{[^}]*display:\s*inline-flex;[^}]*flex-wrap:\s*nowrap;/s)
@@ -4044,9 +4069,18 @@ test('Item 141: cache hit e contadores saem da linha principal e entram no bloco
     chartFn.indexOf('const visible = series.rounds.slice')
   )
   assert.equal(collapsedBranch.includes('telemetryHtml'), false)
+  assert.equal(collapsedBranch.includes('botsLegendHtml'), false)
   assert.ok(
     chartFn.indexOf('${toggleHtml}') < chartFn.indexOf('${telemetryHtml}'),
     'métricas devem ficar abaixo do toggle do gráfico'
+  )
+  assert.ok(
+    chartFn.indexOf('${telemetryHtml}') < chartFn.indexOf('${botsLegendHtml(true)}'),
+    'legenda inline deve ficar junto da telemetria dentro do gráfico'
+  )
+  assert.ok(
+    chartFn.indexOf('${botsLegendHtml(true)}') < chartFn.indexOf('class="bot-chart-area"'),
+    'legenda inline deve ficar acima das barras do gráfico'
   )
   assert.ok(
     chartFn.indexOf('${telemetryHtml}') < chartFn.indexOf('class="bot-chart-area"'),
@@ -4058,19 +4092,75 @@ test('Item 141: cache hit e contadores saem da linha principal e entram no bloco
   assert.ok(cardBlock.includes('cacheHitPillHtml(cacheHit, bot.chatTokens'))
   assert.ok(cardBlock.includes('${botTokensPill(bot, scopeLabel)}'))
   assert.ok(cardBlock.includes('telemetryHtml: chartTelemetryHtml'))
-  const telemetryLine = cardBlock.slice(
-    cardBlock.indexOf('const telemetryPills = series'),
-    cardBlock.indexOf('const roleText')
+  const metaLine = cardBlock.slice(
+    cardBlock.indexOf('<div class="bot-chips bot-meta-row'),
+    cardBlock.indexOf('<div class="pa-ctx-col')
   )
-  assert.ok(telemetryLine.includes('botContextPill(bot, effectiveCap)'))
-  assert.ok(telemetryLine.includes('botMissBadge(series)'))
-  assert.equal(telemetryLine.includes('cacheHitPill'), false)
-  assert.equal(telemetryLine.includes('botTokensPill'), false)
-  assert.equal(telemetryLine.includes('hasTokens'), false)
+  assert.ok(metaLine.includes('${missBadge}'))
+  assert.equal(metaLine.includes('cacheHitPill'), false)
+  assert.equal(metaLine.includes('botTokensPill'), false)
+  assert.equal(metaLine.includes('botContextPill'), false)
+  assert.equal(cardBlock.includes('const telemetryPills = series'), false)
 
   const telemetryRule = /\.bot-chart-telemetry\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
   assert.ok(telemetryRule.includes('display: flex;'))
   assert.ok(telemetryRule.includes('flex-wrap: wrap;'))
   assert.ok(telemetryRule.includes('align-items: center;'))
   assert.ok(telemetryRule.includes('min-width: 0;'))
+})
+
+test('Estágio 3: CSS Precision Ops, anel radial transparente, legenda inline e responsividade', () => {
+  for (const selector of [
+    '.pa-top-wrap',
+    '.pa-filterbar',
+    '.pa-belt-empty-inline',
+    '.pa-belt-manual-bar',
+    '.pc-ring-wrap.bot-ctx-ring',
+    '.bot-ctx-ring-progress',
+    '.bot-ctx-ring-val',
+    '.pa-ctx-readout',
+    '.bots-legend.bots-legend-inline',
+    '.pa-row'
+  ]) {
+    assert.ok(css.includes(selector), `CSS deveria conter ${selector}`)
+  }
+  for (const tone of ['green', 'yellow', 'orange', 'red', 'neutral']) {
+    assert.match(
+      css,
+      new RegExp(`\\.bot-ctx-ring\\.ctx-tone-${tone}\\s*\\{[^}]*background:\\s*transparent;[^}]*border:\\s*none;`, 's'),
+      `anel ${tone} deveria ter fundo/borda transparentes`
+    )
+  }
+  assert.match(css, /\.tac-bar\.pa-top-wrap\s*\{[^}]*background:\s*transparent;[^}]*border:\s*0;/s)
+  assert.match(css, /\.pa-filterbar \.pa-seg\s*\{[^}]*border:\s*1px solid transparent;[^}]*background:\s*transparent;[^}]*color:/s)
+  assert.match(css, /\.pa-belt-empty-inline\s*\{[^}]*display:\s*flex;[^}]*border-top:\s*1px solid/s)
+  assert.match(css, /\.pa-bot-list \.bots-legend\.bots-legend-inline\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/s)
+  assert.ok(css.includes('@container cockpit (max-width: 600px)'))
+  assert.ok(css.includes('@container cockpit (max-width: 440px)'))
+})
+
+test('Estágio 3: drag-and-drop manual e rodapé ? Legenda · Diagnóstico preservados', () => {
+  assert.equal(BOT_CARD_DRAG_SELECTOR, '.bot-card[data-bot-card]')
+  assert.equal(BOT_DRAG_GRIP_SELECTOR, '.bot-drag-handle')
+  assert.ok(frame.includes('class="bot-card pa-row bot-row-precision'))
+  assert.ok(frame.includes('data-bot-card="${esc(bot.id)}"'))
+  assert.ok(frame.includes('class="bot-drag-handle"'))
+  assert.ok(frame.includes('armBotCardFromTarget'))
+  assert.ok(frame.includes('canStartBotDrag'))
+  assert.ok(frame.includes('data-toggle-empty-belt'))
+  assert.ok(frame.includes('data-belt-backlog-shortcut'))
+  const footerBlock = frame.slice(frame.indexOf('function diagFooterHtml'), frame.indexOf('function ownerDisplayName'))
+  assert.ok(footerBlock.includes('? Legenda'))
+  assert.ok(footerBlock.includes('data-toggle-diag="1"'))
+  assert.ok(footerBlock.indexOf('? Legenda') < footerBlock.indexOf('data-toggle-diag="1"'))
+  assert.equal(getPanelStrings('pt-BR').diagBarLabel, 'Diagnóstico')
+})
+
+test('Esteira responsiva 520–640px: oculta cabeçalho e empilha linha em 2 faixas sem colisão', () => {
+  assert.ok(css.includes('@container cockpit (max-width: 519px)'))
+  const block = /@container cockpit \(min-width: 520px\) and \(max-width: 640px\)\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
+  assert.ok(block.includes('.pipe-head { display: none; }'))
+  assert.match(block, /\.pipe-row\s*\{[^}]*grid-template-columns:\s*auto minmax\(0,\s*1fr\) auto;/s)
+  assert.match(block, /\.pipe-row\s*\{[^}]*grid-template-areas:\s*"stage item action"\s*"owner link age";/s)
+  assert.match(block, /\.pipe-title\s*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/s)
 })

@@ -4,6 +4,10 @@ import type { TokenRound, TokenRoundSeries, TokenUsageSummary } from '../types'
 
 export const DEFAULT_CONTEXT_LIMIT = 1_000_000
 export const DEFAULT_ROUND_BARS = 16
+export const CONTEXT_RING_SIZE = 46
+export const CONTEXT_RING_CENTER = 23
+export const CONTEXT_RING_RADIUS = 18
+export const CONTEXT_RING_CIRCUMFERENCE = 2 * Math.PI * CONTEXT_RING_RADIUS
 export type BotContextHealth = 'green' | 'yellow' | 'orange' | 'red'
 export type ContextTier = BotContextHealth
 export const BOT_CONTEXT_GREEN_MAX_PCT = 45
@@ -173,6 +177,107 @@ export function formatBotTokenUsage(tokens: TokenUsageSummary): string {
 /** Texto do pill/medidor do card: `138,0k / 200k · 69%`. */
 export function formatBotContextSummary(context: number, effectiveCap: number): string {
   return `${formatRoundToken(context)} / ${formatCapLabel(effectiveCap)} · ${formatContextPercent(context, effectiveCap)}`
+}
+
+export interface ContextRingModel {
+  hasData: boolean
+  isEmpty: boolean
+  tier: ContextTier | null
+  percent: number
+  dash: number
+  circumference: number
+  percentText: string
+  readoutText: string
+  summaryText: string
+}
+
+export function contextRingToneClass(tier: ContextTier | null): string {
+  return tier ? `ctx-tone-${tier}` : 'ctx-tone-neutral'
+}
+
+export function contextRingDashArray(
+  model: Pick<ContextRingModel, 'dash' | 'circumference'>
+): string {
+  const circumference =
+    Number.isFinite(model.circumference) && model.circumference > 0
+      ? model.circumference
+      : CONTEXT_RING_CIRCUMFERENCE
+  const rawDash = Number.isFinite(model.dash) ? model.dash : 0
+  const dash = Math.min(circumference, Math.max(0, rawDash))
+  return `${dash.toFixed(1)} ${circumference.toFixed(1)}`
+}
+
+/**
+ * Modelo do anel radial de contexto (Opção C): usa apenas dados reais da série.
+ * Sem dados/teto inválido cai em estado neutro (`—`) e nunca produz NaN no `stroke-dasharray`.
+ */
+export function buildContextRingModel(
+  series: Pick<TokenRoundSeries, 'total' | 'lastContext'> | null | undefined,
+  limit: number | null | undefined
+): ContextRingModel {
+  const circumference = CONTEXT_RING_CIRCUMFERENCE
+  const cap = typeof limit === 'number' && Number.isFinite(limit) && limit > 0 ? limit : null
+  const rawContext = series?.lastContext
+  const hasSeries = Boolean(series && Number.isFinite(series.total) && series.total > 0)
+  const context =
+    hasSeries && typeof rawContext === 'number' && Number.isFinite(rawContext) && rawContext >= 0
+      ? rawContext
+      : null
+  if (context === null) {
+    return {
+      hasData: false,
+      isEmpty: true,
+      tier: null,
+      percent: 0,
+      dash: 0,
+      circumference,
+      percentText: '—',
+      readoutText: 'ctx —',
+      summaryText: '—'
+    }
+  }
+  if (cap === null) {
+    const used = formatRoundToken(context)
+    return {
+      hasData: true,
+      isEmpty: true,
+      tier: null,
+      percent: 0,
+      dash: 0,
+      circumference,
+      percentText: '—',
+      readoutText: `ctx ${used} / —`,
+      summaryText: `${used} / —`
+    }
+  }
+  const summary = `${formatRoundToken(context)} / ${formatCapLabel(cap)}`
+  if (context <= 0) {
+    return {
+      hasData: true,
+      isEmpty: true,
+      tier: null,
+      percent: 0,
+      dash: 0,
+      circumference,
+      percentText: formatContextPercent(context, cap),
+      readoutText: `ctx ${summary}`,
+      summaryText: summary
+    }
+  }
+  const percentRaw = (context / cap) * 100
+  const percent = Math.min(100, Math.max(0, percentRaw))
+  const visualPercent = Math.max(3, percent)
+  return {
+    hasData: true,
+    isEmpty: false,
+    tier: contextTier(context, cap),
+    percent,
+    dash: (visualPercent / 100) * circumference,
+    circumference,
+    percentText: formatContextPercent(context, cap),
+    readoutText: `ctx ${summary}`,
+    summaryText: summary
+  }
 }
 
 interface CacheMissRoundLike {
