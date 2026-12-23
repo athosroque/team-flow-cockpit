@@ -187,3 +187,37 @@ test('translatePanelDomToEnglish atualiza nós de texto e atributo title de refr
   assert.equal(attrs.get('title'), 'Refresh now')
   assert.equal(attrs.get('aria-label'), 'Refresh now')
 })
+
+test('i18n da aba Atividade cobre badges, filtros com contagem e seção em pt-BR/en', () => {
+  assert.equal(translateUiTextToEnglish('Concluído'), 'Done')
+  assert.equal(translateUiTextToEnglish('Cancelado'), 'Cancelled')
+  assert.equal(translateUiTextToEnglish('Erro'), 'Error')
+  assert.equal(translateUiTextToEnglish('Handoff'), 'Handoff')
+  assert.equal(translateUiTextToEnglish('Pergunta'), 'Question')
+  assert.equal(translateUiTextToEnglish('Resposta'), 'Reply')
+  assert.equal(translateUiTextToEnglish('Todos (6)'), 'All (6)')
+  assert.equal(translateUiTextToEnglish('Itens (2)'), 'Items (2)')
+  assert.equal(translateUiTextToEnglish('Handoffs (2)'), 'Handoffs (2)')
+  assert.equal(translateUiTextToEnglish('Workers (2)'), 'Workers (2)')
+  assert.equal(translateUiTextToEnglish('Atividade recente (BRT)'), 'Recent activity (BRT)')
+  assert.equal(
+    translateUiTextToEnglish('Nenhum evento recente neste filtro.'),
+    'No recent events in this filter.'
+  )
+
+  const labelNode = { nodeType: 3, nodeValue: 'Itens' }
+  const attrs = new Map<string, string>([['aria-label', 'Itens (2)']])
+  translatePanelDomToEnglish({
+    querySelectorAll: () => [
+      {
+        childNodes: [labelNode],
+        getAttribute: (key: string) => attrs.get(key) ?? null,
+        setAttribute: (key: string, value: string) => {
+          attrs.set(key, value)
+        }
+      }
+    ]
+  })
+  assert.equal(labelNode.nodeValue, 'Items')
+  assert.equal(attrs.get('aria-label'), 'Items (2)')
+})

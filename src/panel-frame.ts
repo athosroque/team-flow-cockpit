@@ -37,10 +37,12 @@ import {
 } from './data/bot-view'
 import {
   ACTIVITY_FILTERS,
+  activityActorParts,
   activityActorsText,
+  activityBadgeLabel,
+  activityBadgeTone,
   activityDateDividerLabel,
-  activityEventTone,
-  activityKindLabel,
+  countActivityFilters,
   filterActivityFeed,
   formatActivityFullDateTimeBrt,
   loadSavedActivityFilter,
@@ -2158,9 +2160,17 @@ function activityDetailMetaHtml(
 
 function activityEventHtml(event: ActivityFeedEvent, snap: TelemetrySnapshot): string {
   const openKey = resolveActivityEventItemKey(event, snap)
-  const tone = activityEventTone(event.category)
-  const kindLabel = activityKindLabel(event.kind)
+  const tone = activityBadgeTone(event)
+  const badgeLabel = activityBadgeLabel(event)
   const actors = activityActorsText(event)
+  const actorParts = activityActorParts(event)
+  const actorFrom = actorParts.actor
+    ? `<span class="act-actor-from">${esc(actorParts.actor)}</span>`
+    : ''
+  const actorTo = actorParts.hasTarget
+    ? `<span class="act-actor-to">→ ${esc(actorParts.target)}</span>`
+    : ''
+  const actorsHtml = actorFrom || actorTo ? `${actorFrom}${actorTo}` : ''
   const summary = event.summary ?? ''
   const timeText = activityTimeText(event)
   const timeTitle = activityTimeTitle(event)
@@ -2170,8 +2180,8 @@ function activityEventHtml(event: ActivityFeedEvent, snap: TelemetrySnapshot): s
   const head = `<div class="act-row-head act-row-link" data-toggle-activity="${esc(event.id)}" role="button" tabindex="0" aria-expanded="${isExpanded ? 'true' : 'false'}" title="${esc(isExpanded ? 'Recolher detalhes do evento' : 'Expandir detalhes do evento')}">
       <span class="act-caret" aria-hidden="true">${isExpanded ? '▾' : '▸'}</span>
       <span class="act-time" title="${esc(timeTitle)}">${esc(timeText)}</span>
-      <span class="act-badge act-${esc(tone)}">${esc(kindLabel)}</span>
-      <span class="act-actors" title="${esc(actors)}">${esc(actors)}</span>
+      <span class="act-badge act-${esc(tone)}">${esc(badgeLabel)}</span>
+      <span class="act-actors" title="${esc(actors)}">${actorsHtml}</span>
       <span class="act-summary" title="${esc(summary)}">${esc(summary)}</span>
     </div>`
   if (!isExpanded) {
@@ -2199,10 +2209,12 @@ function activityFeedHtml(
   snap: TelemetrySnapshot,
   events: readonly ActivityFeedEvent[]
 ): string {
-  const filterButtons = ACTIVITY_FILTERS.map(
-    (option) =>
-      `<button type="button" class="act-filter${activityFilter === option.id ? ' active' : ''}" data-activity-filter="${esc(option.id)}" aria-pressed="${activityFilter === option.id ? 'true' : 'false'}">${esc(option.label)}</button>`
-  ).join('')
+  const counts = countActivityFilters(snap.activityFeed)
+  const filterButtons = ACTIVITY_FILTERS.map((option) => {
+    const count = counts[option.id]
+    const active = activityFilter === option.id
+    return `<button type="button" class="act-filter${active ? ' active' : ''}" data-activity-count="${count}" aria-label="${esc(`${option.label} (${count})`)}" data-activity-filter="${esc(option.id)}" aria-pressed="${active ? 'true' : 'false'}">${esc(option.label)}</button>`
+  }).join('')
   const now = relativeNow()
   let lastDateBrt = ''
   const rows = events
