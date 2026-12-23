@@ -4033,3 +4033,44 @@ test('Estágio 2: i18n do chat mais recente/gráfico, estado visual único e tog
   assert.equal(idleRecent.isInactive, false)
   assert.equal(idleRecent.collapseChartByDefault, true)
 })
+
+test('Item 141: cache hit e contadores saem da linha principal e entram no bloco expandido do Gráfico', () => {
+  const chartFn = frame.slice(frame.indexOf('function botChartHtml'), frame.indexOf('function botsLegendHtml'))
+  assert.ok(frame.includes('telemetryHtml?: string'))
+  assert.ok(chartFn.includes('options.telemetryHtml'))
+  assert.ok(chartFn.includes('class="bot-chart-telemetry"'))
+  const collapsedBranch = chartFn.slice(
+    chartFn.indexOf('if (options.collapsed) {'),
+    chartFn.indexOf('const visible = series.rounds.slice')
+  )
+  assert.equal(collapsedBranch.includes('telemetryHtml'), false)
+  assert.ok(
+    chartFn.indexOf('${toggleHtml}') < chartFn.indexOf('${telemetryHtml}'),
+    'métricas devem ficar abaixo do toggle do gráfico'
+  )
+  assert.ok(
+    chartFn.indexOf('${telemetryHtml}') < chartFn.indexOf('class="bot-chart-area"'),
+    'métricas devem ficar acima das barras do gráfico'
+  )
+
+  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
+  assert.ok(cardBlock.includes('const chartTelemetryHtml = series'))
+  assert.ok(cardBlock.includes('cacheHitPillHtml(cacheHit, bot.chatTokens'))
+  assert.ok(cardBlock.includes('${botTokensPill(bot, scopeLabel)}'))
+  assert.ok(cardBlock.includes('telemetryHtml: chartTelemetryHtml'))
+  const telemetryLine = cardBlock.slice(
+    cardBlock.indexOf('const telemetryPills = series'),
+    cardBlock.indexOf('const roleText')
+  )
+  assert.ok(telemetryLine.includes('botContextPill(bot, effectiveCap)'))
+  assert.ok(telemetryLine.includes('botMissBadge(series)'))
+  assert.equal(telemetryLine.includes('cacheHitPill'), false)
+  assert.equal(telemetryLine.includes('botTokensPill'), false)
+  assert.equal(telemetryLine.includes('hasTokens'), false)
+
+  const telemetryRule = /\.bot-chart-telemetry\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.ok(telemetryRule.includes('display: flex;'))
+  assert.ok(telemetryRule.includes('flex-wrap: wrap;'))
+  assert.ok(telemetryRule.includes('align-items: center;'))
+  assert.ok(telemetryRule.includes('min-width: 0;'))
+})

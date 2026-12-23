@@ -526,14 +526,21 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     assert.ok(chatNewCard.includes('BRT'))
     assert.ok(chatNewCard.includes('aria-expanded="false"'))
     assert.equal(chatNewCard.includes('bot-chart-area'), false)
+    assert.ok(chatNewCard.includes('ctx-pill'))
+    assert.equal(chatNewCard.includes('cache-hit-pill'), false)
+    assert.equal(chatNewCard.includes('bot-tokens'), false)
+    assert.equal(chatNewCard.includes('↑ '), false)
 
     // 3) Home como único chat/mais recente: Home · N rodadas; ocioso recolhe, ativo expande.
     const homeOnly = sliceCard(html, 'bot-home-only')
     const agNewCard = sliceCard(html, 'bot-ag-chat-new')
-    assert.ok(chatNewCard.includes('cache-hit-pill is-ok'))
-    assert.ok(homeOnly.includes('cache-hit-pill is-warn'))
-    assert.ok(agNewCard.includes('cache-hit-pill is-bad'))
-    assert.equal(homeOnly.includes('cache-hit-pill is-partial'), false)
+    assert.ok(homeOnly.includes('ctx-pill'))
+    assert.equal(homeOnly.includes('cache-hit-pill'), false)
+    assert.equal(homeOnly.includes('bot-tokens'), false)
+    assert.equal(homeOnly.includes('↑ '), false)
+    assert.equal(agNewCard.includes('cache-hit-pill'), false)
+    assert.equal(agNewCard.includes('bot-tokens'), false)
+    assert.equal(agNewCard.includes('↑ '), false)
     assert.ok(homeOnly.includes('Home · 2 rodadas'))
     assert.ok(homeOnly.includes('▸ Gráfico'))
     assert.ok(homeOnly.includes('data-bot-chart-toggle="bot-home-only"'))
@@ -543,10 +550,13 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     assert.ok(homeActive.includes('bot-chart-area'))
     assert.equal(homeActive.includes('data-bot-chart-toggle'), false)
     assert.ok(homeActive.includes('ativo agora'))
+    assert.ok(homeActive.includes('bot-chart-telemetry'))
+    assert.ok(homeActive.includes('cache-hit-pill is-warn'))
+    assert.ok(homeActive.includes('bot-tokens'))
+    assert.ok(homeActive.indexOf('bot-chart-telemetry') < homeActive.indexOf('cache-hit-pill'))
+    assert.ok(homeActive.indexOf('cache-hit-pill') < homeActive.indexOf('bot-chart-area'))
 
     // 2) Gráfico recolhido de bot ocioso: toggle expande, patchTelemetryDom preserva, 2º clique recolhe.
-    assert.ok(homeOnly.includes('ctx-pill'))
-    assert.ok(homeOnly.includes('cache-hit-pill'))
     click({ botChartToggle: 'bot-home-only' })
     html = dom.root.innerHTML
     let toggled = sliceCard(html, 'bot-home-only')
@@ -554,6 +564,15 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     assert.ok(toggled.includes('aria-expanded="true"'))
     assert.ok(toggled.includes('bot-chart-area'))
     assert.ok(toggled.includes('Home · 2 rodadas'))
+    assert.ok(toggled.includes('bot-chart-telemetry'))
+    assert.ok(toggled.includes('cache-hit-pill is-warn'))
+    assert.ok(toggled.includes('Cache hit da sessão Home: 75% = cache lido'))
+    assert.ok(toggled.includes('bot-tokens'))
+    assert.ok(toggled.includes('Tokens acumulados da sessão Home atual · 2 rodadas'))
+    assert.equal(toggled.includes('cache-hit-pill is-partial'), false)
+    assert.ok(toggled.indexOf('bot-chart-telemetry') < toggled.indexOf('cache-hit-pill'))
+    assert.ok(toggled.indexOf('cache-hit-pill') < toggled.indexOf('bot-chart-area'))
+    assert.ok(toggled.indexOf('bot-tokens') < toggled.indexOf('bot-chart-area'))
     const patched = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
     patched.revision = snapshot.revision
     patched.generatedAtMs = NOW + 5_000
@@ -572,11 +591,17 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     toggled = sliceCard(html, 'bot-home-only')
     assert.ok(toggled.includes('▾ Gráfico'))
     assert.ok(toggled.includes('bot-chart-area'))
+    assert.ok(toggled.includes('cache-hit-pill is-warn'))
+    assert.ok(toggled.includes('bot-tokens'))
+    assert.ok(toggled.indexOf('bot-chart-telemetry') < toggled.indexOf('cache-hit-pill'))
     click({ botChartToggle: 'bot-home-only' })
     html = dom.root.innerHTML
     toggled = sliceCard(html, 'bot-home-only')
     assert.ok(toggled.includes('▸ Gráfico'))
     assert.equal(toggled.includes('bot-chart-area'), false)
+    assert.equal(toggled.includes('cache-hit-pill'), false)
+    assert.equal(toggled.includes('bot-tokens'), false)
+    assert.equal(toggled.includes('↑ '), false)
 
     // 4) Bot local não exibe badge Local e integra GitHub no cabeçalho (nunca solto na linha de metadados); SSH preserva host.
     assert.equal(homeOnly.includes('host-meta local'), false)
@@ -593,6 +618,9 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     assert.ok(metaRowPart.includes('miss-alert'))
     assert.ok(metaRowPart.includes('5× cache miss'))
     assert.ok(metaRowPart.includes('ctx-pill'))
+    assert.equal(metaRowPart.includes('cache-hit-pill'), false)
+    assert.equal(metaRowPart.includes('bot-tokens'), false)
+    assert.equal(metaRowPart.includes('↑ '), false)
     assert.equal(metaRowPart.includes('bot-linked'), false)
     assert.equal(metaRowPart.includes('GitHub'), false)
     const sshCard = sliceCard(html, 'bot-ssh')
@@ -640,7 +668,176 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     assert.ok(activeWorkerCard.includes('Estado: Ativo'))
     assert.ok(activeWorkerCard.includes('ativo agora'))
     assert.equal(activeWorkerCard.includes('inativa'), false)
+
+    dom.emitSnapshot(item141EdgeSnapshot())
+    assertItem141EdgeCases(dom)
   } finally {
     dom.dispose()
   }
 })
+
+function item141EdgeSnapshot(): TelemetrySnapshot {
+  const recentRef = {
+    sessionId: 'chat-edge',
+    title: 'Home',
+    isHome: true,
+    lastActivityAt: brt(NOW - 60_000),
+    lastActivityAtMs: NOW - 60_000,
+    hasLocalTelemetry: true
+  }
+  const bots: BotNode[] = [
+    makeBot({
+      id: 'bot-edge-active',
+      name: 'Bot Edge Ativo',
+      liveState: 'working',
+      telemetryChat: recentRef,
+      latestChat: recentRef,
+      hasLocalTelemetry: true,
+      chatTokens: tokens({ input: 1_000, output: 300, cacheRead: 9_000 }),
+      chatRounds: { ...rounds([20_000, 22_000], NOW - 30_000), missCount: 2 },
+      modelContextLimit: 200_000,
+      lastActivityAtMs: NOW - 30_000,
+      lastActivityAt: brt(NOW - 30_000)
+    }),
+    makeBot({
+      id: 'bot-edge-one-round',
+      name: 'Bot Edge 1 Rodada',
+      telemetryChat: recentRef,
+      latestChat: recentRef,
+      hasLocalTelemetry: true,
+      chatTelemetryAvailable: true,
+      chatTokens: tokens({ input: 1_000, output: 100, cacheRead: 5_000 }),
+      chatRounds: rounds([12_000], NOW - 60_000),
+      modelContextLimit: 200_000,
+      lastActivityAtMs: NOW - 60_000,
+      lastActivityAt: brt(NOW - 60_000)
+    }),
+    makeBot({
+      id: 'bot-edge-no-tokens',
+      name: 'Bot Edge Sem Tokens',
+      telemetryChat: recentRef,
+      latestChat: recentRef,
+      hasLocalTelemetry: true,
+      chatTelemetryAvailable: true,
+      chatRounds: rounds([14_000, 16_000], NOW - 60_000),
+      modelContextLimit: 200_000,
+      lastActivityAtMs: NOW - 60_000,
+      lastActivityAt: brt(NOW - 60_000)
+    }),
+    makeBot({
+      id: 'bot-edge-tokens-only',
+      name: 'Bot Edge Só Tokens',
+      telemetryChat: recentRef,
+      latestChat: recentRef,
+      hasLocalTelemetry: true,
+      chatTelemetryAvailable: true,
+      chatTokens: tokens({ input: 500, output: 50, cacheRead: 0 }),
+      lastActivityAtMs: NOW - 60_000,
+      lastActivityAt: brt(NOW - 60_000)
+    })
+  ]
+  return {
+    generatedAtMs: NOW,
+    revision: 2,
+    bots,
+    sessionBots: {},
+    items: [],
+    edges: [],
+    summary: {
+      needsYou: 0,
+      inProgress: 1,
+      waiting: 0,
+      activeWorkersLocal: 0,
+      activeWorkersSsh: 0
+    },
+    warnings: [],
+    systemMetrics: {
+      atMs: NOW,
+      worker: { rssBytes: 1024, cpuPercent: 0 },
+      host: {
+        totalMemBytes: 2048,
+        freeMemBytes: 1024,
+        usedMemBytes: 1024,
+        memoryUsagePercent: 50,
+        cpuPercent: 0,
+        cpuCount: 2
+      }
+    }
+  }
+}
+
+function assertItem141EdgeCases(dom: ReturnType<typeof createDom>): void {
+  const click = (dataset: Record<string, string>): void => {
+    dom.root.dispatch('click', { target: new MockElement({ dataset }) })
+  }
+  let html = dom.root.innerHTML
+
+  const activeCard = sliceCard(html, 'bot-edge-active')
+  assert.ok(activeCard.includes('ctx-pill'))
+  assert.ok(activeCard.includes('bot-chart-telemetry'))
+  assert.ok(activeCard.includes('cache-hit-pill is-ok'))
+  assert.ok(activeCard.includes('bot-tokens'))
+  assert.ok(activeCard.includes('↑ 1,0k'))
+  assert.ok(activeCard.includes('↻ 9,0k'))
+  assert.ok(activeCard.includes('↓ 300'))
+  assert.ok(activeCard.indexOf('cache-hit-pill') < activeCard.indexOf('bot-chart-area'))
+  assert.ok(activeCard.indexOf('bot-tokens') < activeCard.indexOf('bot-chart-area'))
+  assert.ok(activeCard.includes('miss-alert'))
+
+  const oneRound = sliceCard(html, 'bot-edge-one-round')
+  assert.ok(oneRound.includes('ctx-pill'))
+  assert.equal(oneRound.includes('cache-hit-pill'), false)
+  assert.equal(oneRound.includes('bot-tokens'), false)
+  assert.equal(oneRound.includes('bot-chart-telemetry'), false)
+  click({ botChartToggle: 'bot-edge-one-round' })
+  html = dom.root.innerHTML
+  const oneRoundOpen = sliceCard(html, 'bot-edge-one-round')
+  assert.ok(oneRoundOpen.includes('bot-chart-area'))
+  assert.ok(oneRoundOpen.includes('bot-chart-telemetry'))
+  assert.equal(oneRoundOpen.includes('cache-hit-pill'), false)
+  assert.ok(oneRoundOpen.includes('bot-tokens'))
+  assert.ok(oneRoundOpen.includes('↑ 1,0k'))
+  assert.ok(oneRoundOpen.includes('Tokens acumulados da sessão Home atual · 1 rodada'))
+  const oneRoundTelemetry = oneRoundOpen.slice(
+    oneRoundOpen.indexOf('bot-chart-telemetry'),
+    oneRoundOpen.indexOf('bot-chart-area')
+  )
+  assert.equal(oneRoundTelemetry.includes('cache-hit-pill'), false)
+  assert.ok(oneRoundTelemetry.includes('<span class="bot-tokens"'))
+
+  const noTokens = sliceCard(html, 'bot-edge-no-tokens')
+  assert.ok(noTokens.includes('ctx-pill'))
+  assert.equal(noTokens.includes('cache-hit-pill'), false)
+  assert.equal(noTokens.includes('bot-tokens'), false)
+  assert.equal(noTokens.includes('bot-chart-telemetry'), false)
+  click({ botChartToggle: 'bot-edge-no-tokens' })
+  html = dom.root.innerHTML
+  const noTokensOpen = sliceCard(html, 'bot-edge-no-tokens')
+  assert.ok(noTokensOpen.includes('bot-chart-area'))
+  assert.equal(noTokensOpen.includes('bot-chart-telemetry'), false)
+  assert.equal(noTokensOpen.includes('cache-hit-pill'), false)
+  assert.equal(noTokensOpen.includes('bot-tokens'), false)
+
+  const tokensOnly = sliceCard(html, 'bot-edge-tokens-only')
+  assert.equal(tokensOnly.includes('bot-tokens'), false)
+  assert.equal(tokensOnly.includes('cache-hit-pill'), false)
+  assert.equal(tokensOnly.includes('bot-chart-block'), false)
+
+  for (const modeClick of [
+    { toggleFocusMode: '1' },
+    { botOrderMode: 'activity' },
+    { botOrderMode: 'manual' }
+  ]) {
+    click(modeClick)
+    html = dom.root.innerHTML
+    const modeActive = sliceCard(html, 'bot-edge-active')
+    assert.ok(modeActive.includes('cache-hit-pill is-ok'))
+    assert.ok(modeActive.includes('bot-tokens'))
+    assert.ok(modeActive.indexOf('cache-hit-pill') < modeActive.indexOf('bot-chart-area'))
+    const modeNoTokens = sliceCard(html, 'bot-edge-no-tokens')
+    assert.ok(modeNoTokens.includes('ctx-pill'))
+    assert.equal(modeNoTokens.includes('cache-hit-pill'), false)
+    assert.equal(modeNoTokens.includes('bot-tokens'), false)
+  }
+  click({ toggleFocusMode: '1' })
+}
