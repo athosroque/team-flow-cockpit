@@ -95,6 +95,7 @@ Arquivos de teste (`*.test.ts` e `*.dom.test.ts`) ficam ao lado dos módulos e s
 - **Datas e horas sempre em BRT**: `brt-time.ts` usa `America/Sao_Paulo` com fallback fixo GMT-3; `view-helpers.ts` expõe `formatBrasiliaDateTime`, `formatBrasiliaClock` e `formatUtcTimesToBrasilia`; feed, Drawer, tool-log e relatórios exibem sufixo `BRT`, sem UTC cru.
 - **UTF-8 sem BOM + LF**: arquivos de texto em UTF-8 sem BOM com quebra LF; `.gitattributes` usa `* -text` e qualquer arquivo novo deve ser gravado em UTF-8 sem BOM e `\n`.
 - **Sem stubs em `node_modules/orca`**: os testes importam `orca/testing` e `orca/worker`; `orca plugin test` resolve `orca` para os arquivos que o Orca distribui, e `node_modules/` está no `.gitignore` — não criar `node_modules/orca`.
+- **Sem `?query` em imports dinâmicos de teste**: testes não usam sufixo de query string (ex.: `?t=...`/`?v=...`) em `import(...)` dinâmico, pois quebra o runner do CI (`orca plugin test`).
 - **Privacidade e read-only**: CSP do painel tem `default-src 'none'` e `connect-src 'none'`; nenhum banco é aberto para escrita; não há escrita automática em `~/.orca/bots/`; `workspace:write` só é usado em clique explícito (`open-actions.ts`).
 
 ## 5. Limitações factuais
