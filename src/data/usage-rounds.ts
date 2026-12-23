@@ -249,10 +249,20 @@ export interface CacheHitRateOptions {
   partial?: boolean
 }
 
+export type CacheHitTone = 'ok' | 'warn' | 'bad'
+
 export interface CacheHitRate {
   percent: number
   text: string
   partial: boolean
+  tone: CacheHitTone
+}
+
+export function cacheHitTone(percent: number): CacheHitTone {
+  if (!Number.isFinite(percent)) return 'bad'
+  if (percent >= 80) return 'ok'
+  if (percent >= 50) return 'warn'
+  return 'bad'
 }
 
 export function formatCacheHitPercent(percent: number): string {
@@ -292,7 +302,8 @@ export function cacheHitRate(
   return {
     percent,
     text: formatCacheHitPercent(percent),
-    partial: options.partial === true
+    partial: options.partial === true,
+    tone: cacheHitTone(percent)
   }
 }
 

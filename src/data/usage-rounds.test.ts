@@ -7,6 +7,7 @@ import {
   botContextHealth,
   botTokenUsageParts,
   cacheHitRate,
+  cacheHitTone,
   contextPercentValue,
   contextTier,
   contextTierLabel,
@@ -293,6 +294,48 @@ test('% cache hit: tokensPartial === true rotula parcial explicitamente', () => 
   assert.ok(tip.includes('parcial'))
   const closed = cacheHitRate({ input: 100, cacheRead: 900 }, { roundCount: 4 })
   assert.equal(formatCacheHitLabel(closed), 'cache hit 90%')
+})
+
+test('% cache hit: tom semântico segue o percentual (>=80 saudável, 50-79 atenção, <50 crítico) e não partial', () => {
+  assert.equal(cacheHitTone(100), 'ok')
+  assert.equal(cacheHitTone(80), 'ok')
+  assert.equal(cacheHitTone(79), 'warn')
+  assert.equal(cacheHitTone(50), 'warn')
+  assert.equal(cacheHitTone(49), 'bad')
+  assert.equal(cacheHitTone(0), 'bad')
+  const healthyPartial = cacheHitRate(
+    { input: 4, cacheRead: 96 },
+    { roundCount: 3, partial: true }
+  )
+  assert.equal(healthyPartial?.tone, 'ok')
+  assert.equal(healthyPartial?.partial, true)
+  assert.equal(formatCacheHitLabel(healthyPartial), 'cache hit 96% · parcial')
+  const warnClosed = cacheHitRate({ input: 28, cacheRead: 72 }, { roundCount: 3 })
+  assert.equal(warnClosed?.tone, 'warn')
+  assert.equal(warnClosed?.partial, false)
+  assert.equal(formatCacheHitLabel(warnClosed), 'cache hit 72%')
+  const warnPartial = cacheHitRate(
+    { input: 28, cacheRead: 72 },
+    { roundCount: 3, partial: true }
+  )
+  assert.equal(warnPartial?.tone, 'warn')
+  assert.equal(formatCacheHitLabel(warnPartial), 'cache hit 72% · parcial')
+  const critical = cacheHitRate({ input: 65, cacheRead: 35 }, { roundCount: 3 })
+  assert.equal(critical?.tone, 'bad')
+  assert.equal(critical?.partial, false)
+  const criticalPartial = cacheHitRate(
+    { input: 65, cacheRead: 35 },
+    { roundCount: 3, partial: true }
+  )
+  assert.equal(criticalPartial?.tone, 'bad')
+  assert.equal(cacheHitRate({ input: 4, cacheRead: 96 }, { roundCount: 1, partial: true }), null)
+  assert.equal(
+    cacheHitRate(
+      { input: 4, cacheRead: 96 },
+      { roundCount: 3, telemetryAvailable: false, partial: true }
+    ),
+    null
+  )
 })
 
 test('% cache hit: pós-/clear (providerContextBoundary) oculta na 1ª rodada e calcula após a 2ª', () => {
