@@ -1044,6 +1044,7 @@ interface BotChartOptions {
   showToggle?: boolean
   collapsed?: boolean
   toggleId?: string
+  telemetryHtml?: string
 }
 
 type BotChartBotRef = Pick<BotNode, 'name' | 'chatScopeLabel'> &
@@ -1137,8 +1138,12 @@ function botChartHtml(
     ? `Exibindo as últimas ${shown} rodadas de ${series.total} da sessão ${scopeLabel}`
     : footerRight
   const chartTitle = `Últimas ${visible.length} rodadas · autoescala pelo pico ${formatRoundToken(visualMax)} · teto real ${formatCapLabel(effectiveCap)} · sessão ${scopeLabel}${scopeDetail}`
+  const telemetryHtml = options.telemetryHtml
+    ? `<div class="bot-chart-telemetry">${options.telemetryHtml}</div>`
+    : ''
   return `<div class="bot-chart-block${inactive ? ' bot-metrics-dim' : ''}" data-dom-key="bot-chart">
       ${toggleHtml}
+      ${telemetryHtml}
       <div class="bot-chart-area" role="img" aria-label="${esc(chartTitle)}">
         ${bars}
       </div>
@@ -3435,7 +3440,6 @@ function botCard(
     bot.chatRounds && bot.chatRounds.total > 0 && bot.chatRounds.rounds.length > 0
       ? bot.chatRounds
       : undefined
-  const hasTokens = Boolean(bot.chatTokens && hasTokenUsage(bot.chatTokens))
   const scopeLabel = botScopeLabel(bot)
   const modelCap =
     typeof bot.modelContextLimit === 'number' &&
@@ -3470,13 +3474,6 @@ function botCard(
   const host = hostDisplayOfBot(bot)
   const hostBadge = host.hostKind === 'ssh' ? hostPill(host.host, host.hostDetail, host.hostKind) : ''
   const chartExpanded = !visual.isIdle || expandedBotCharts.has(bot.id)
-  const chartHtml = series
-    ? botChartHtml(bot, series, effectiveCap, recency.stale, {
-        showToggle: visual.isIdle,
-        collapsed: visual.isIdle && !chartExpanded,
-        toggleId: bot.id
-      })
-    : ''
   const cacheHit = series
     ? cacheHitRate(bot.chatTokens, {
         roundCount: series.total,
@@ -3484,14 +3481,20 @@ function botCard(
         afterContextBoundary: series.contextBoundary === true
       })
     : null
-  const cacheHitPill = cacheHitPillHtml(
-    cacheHit,
-    bot.chatTokens,
-    `Cache hit da sessão ${scopeLabel}`
-  )
+  const chartTelemetryHtml = series
+    ? `${cacheHitPillHtml(cacheHit, bot.chatTokens, `Cache hit da sessão ${scopeLabel}`)}${botTokensPill(bot, scopeLabel)}`
+    : ''
+  const chartHtml = series
+    ? botChartHtml(bot, series, effectiveCap, recency.stale, {
+        showToggle: visual.isIdle,
+        collapsed: visual.isIdle && !chartExpanded,
+        toggleId: bot.id,
+        telemetryHtml: chartTelemetryHtml
+      })
+    : ''
   const telemetryPills = series
-    ? `${botContextPill(bot, effectiveCap)}${cacheHitPill}${botTokensPill(bot, scopeLabel)}${botMissBadge(series)}`
-    : `${hasTokens ? botTokensPill(bot, scopeLabel) : ''}${botEmptyTelemetryTag(bot)}`
+    ? `${botContextPill(bot, effectiveCap)}${botMissBadge(series)}`
+    : botEmptyTelemetryTag(bot)
   const roleText = formatInlinePlain(bot.roleLabel || bot.fullRoleLabel || '')
   const roleTitle = formatInlinePlain(botSubtitleTitle(bot))
   const focusNameTitle = formatInlinePlain((bot.fullRoleLabel ?? '').trim() || bot.roleLabel || '')
