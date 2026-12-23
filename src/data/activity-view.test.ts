@@ -261,38 +261,33 @@ test('activity-view: badge semântico distingue desfecho de worker e tipos bot�
 })
 
 test('activity-view: origem e destino separados preservam activityActorsText', () => {
-  assert.deepEqual(activityActorParts({ actorLabel: 'Bot Orca', targetLabel: 'Validador' }), {
-    actor: 'Bot Orca',
-    target: 'Validador',
-    hasTarget: true
-  })
-  assert.deepEqual(activityActorParts({ actorLabel: 'Bot Orca', targetLabel: 'Bot Orca' }), {
-    actor: 'Bot Orca',
-    target: '',
-    hasTarget: false
-  })
-  assert.deepEqual(activityActorParts({ actorLabel: 'desconhecido (abc123)', targetLabel: '' }), {
-    actor: 'desconhecido (abc123)',
-    target: '',
-    hasTarget: false
-  })
-  assert.deepEqual(activityActorParts({ actorLabel: '', targetLabel: 'Bot Destino' }), {
-    actor: 'Bot Destino',
-    target: '',
-    hasTarget: false
-  })
-  assert.deepEqual(activityActorParts({ actorLabel: '  ', targetLabel: '  ' }), {
-    actor: '',
-    target: '',
-    hasTarget: false
-  })
+  assert.deepEqual(
+    activityActorParts({ actorLabel: 'Bot Orca', targetLabel: 'Validador', kind: 'handoff' }),
+    { actor: 'Bot Orca', target: 'Validador', hasTarget: true, targetTruncatable: false }
+  )
+  assert.deepEqual(
+    activityActorParts({ actorLabel: 'Bot Orca', targetLabel: 'Bot Orca', kind: 'worker_start' }),
+    { actor: 'Bot Orca', target: '', hasTarget: false, targetTruncatable: false }
+  )
+  assert.deepEqual(
+    activityActorParts({ actorLabel: 'desconhecido (abc123)', targetLabel: '', kind: 'worker_done' }),
+    { actor: 'desconhecido (abc123)', target: '', hasTarget: false, targetTruncatable: false }
+  )
+  assert.deepEqual(
+    activityActorParts({ actorLabel: '', targetLabel: 'Bot Destino', kind: 'worker_done' }),
+    { actor: 'Bot Destino', target: '', hasTarget: false, targetTruncatable: false }
+  )
+  assert.deepEqual(
+    activityActorParts({ actorLabel: '  ', targetLabel: '  ', kind: 'worker_start' }),
+    { actor: '', target: '', hasTarget: false, targetTruncatable: false }
+  )
 
   assert.equal(
-    activityActorsText({ actorLabel: 'Bot Orca', targetLabel: 'Validador' }),
+    activityActorsText({ actorLabel: 'Bot Orca', targetLabel: 'Validador', kind: 'handoff' }),
     'Bot Orca → Validador'
   )
   assert.equal(
-    activityActorsText({ actorLabel: 'Bot Orca', targetLabel: 'Bot Orca' }),
+    activityActorsText({ actorLabel: 'Bot Orca', targetLabel: 'Bot Orca', kind: 'worker_start' }),
     'Bot Orca'
   )
   assert.equal(
@@ -300,6 +295,51 @@ test('activity-view: origem e destino separados preservam activityActorsText', (
     'desconhecido (abc123)'
   )
   assert.equal(activityActorsText({ actorLabel: 'Bot Orca', targetLabel: '  ' }), 'Bot Orca')
+})
+
+test('activity-view: alvo truncável apenas em worker_start/worker_finish', () => {
+  const longWorkerTitle = 'team-flow-cockpit Atividade (Estagio 2/2): UI/CSS/DOM (#140)'
+  for (const kind of ['worker_start', 'worker_finish'] as ActivityFeedEventKind[]) {
+    const parts = activityActorParts({
+      actorLabel: 'Orca-Dev',
+      targetLabel: longWorkerTitle,
+      kind
+    })
+    assert.equal(parts.hasTarget, true)
+    assert.equal(parts.target, longWorkerTitle)
+    assert.equal(parts.targetTruncatable, true, `${kind} deve permitir truncar o alvo longo`)
+  }
+  const fixedTargetKinds: ActivityFeedEventKind[] = [
+    'worker_done',
+    'handoff',
+    'question',
+    'reply',
+    'escalation',
+    'decision_gate',
+    'merge_ready'
+  ]
+  for (const kind of fixedTargetKinds) {
+    const parts = activityActorParts({
+      actorLabel: longWorkerTitle,
+      targetLabel: 'Orca-Dev',
+      kind
+    })
+    assert.equal(parts.hasTarget, true)
+    assert.equal(parts.target, 'Orca-Dev')
+    assert.equal(parts.targetTruncatable, false, `${kind} não deve truncar o destino`)
+  }
+  assert.equal(
+    activityActorParts({ actorLabel: 'Orca-Dev', targetLabel: longWorkerTitle }).targetTruncatable,
+    false
+  )
+  assert.equal(
+    activityActorParts({
+      actorLabel: 'Orca-Dev',
+      targetLabel: 'Orca-Dev',
+      kind: 'worker_finish'
+    }).targetTruncatable,
+    false
+  )
 })
 
 test('activity-view: countActivityFilters é coerente com filterActivityFeed e com a janela de 25', () => {

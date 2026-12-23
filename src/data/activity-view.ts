@@ -188,24 +188,31 @@ export interface ActivityActorParts {
   actor: string
   target: string
   hasTarget: boolean
+  targetTruncatable: boolean
 }
 
-export function activityActorParts(
-  event: Pick<ActivityFeedEvent, 'actorLabel' | 'targetLabel'>
-): ActivityActorParts {
+export type ActivityActorEvent = Pick<ActivityFeedEvent, 'actorLabel' | 'targetLabel'> & {
+  kind?: ActivityFeedEventKind
+}
+
+export function activityActorParts(event: ActivityActorEvent): ActivityActorParts {
   const actor = event.actorLabel ?? ''
   const target = event.targetLabel ?? ''
   const actorTrim = actor.trim()
   const targetTrim = target.trim()
-  if (!actorTrim && !targetTrim) return { actor: '', target: '', hasTarget: false }
-  if (!actorTrim) return { actor: target, target: '', hasTarget: false }
+  if (!actorTrim && !targetTrim) {
+    return { actor: '', target: '', hasTarget: false, targetTruncatable: false }
+  }
+  if (!actorTrim) {
+    return { actor: target, target: '', hasTarget: false, targetTruncatable: false }
+  }
   const hasTarget = Boolean(targetTrim) && targetTrim !== actorTrim
-  return { actor, target: hasTarget ? target : '', hasTarget }
+  const targetTruncatable =
+    hasTarget && (event.kind === 'worker_start' || event.kind === 'worker_finish')
+  return { actor, target: hasTarget ? target : '', hasTarget, targetTruncatable }
 }
 
-export function activityActorsText(
-  event: Pick<ActivityFeedEvent, 'actorLabel' | 'targetLabel'>
-): string {
+export function activityActorsText(event: ActivityActorEvent): string {
   const parts = activityActorParts(event)
   return parts.hasTarget ? `${parts.actor} → ${parts.target}` : parts.actor
 }

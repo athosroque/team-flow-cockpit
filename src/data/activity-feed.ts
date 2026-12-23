@@ -394,18 +394,18 @@ function classifyOutcomeText(value: string | undefined): ActivityFeedOutcome | u
 }
 
 function resolveWorkerOutcome(sources: WorkerOutcomeSources): ActivityFeedOutcome | undefined {
-  const fromPayload = payloadOutcome(sources.payload)
-  if (fromPayload) return fromPayload
-  const fromState = classifyOutcomeValue(sources.workerState)
-  if (fromState === 'done') return 'done'
-  const fromReason = classifyOutcomeValue(sources.terminationReason)
-  if (fromReason === 'canceled') return 'canceled'
-  if (fromState) return fromState
-  if (fromReason) return fromReason
-  const fromStatus = classifyOutcomeValue(sources.dispatchStatus)
-  if (fromStatus) return fromStatus
-  if (nonEmptyString(sources.lastFailure) || nonEmptyString(sources.lastError)) return 'error'
-  return classifyOutcomeText(sources.text)
+  const structured: (ActivityFeedOutcome | undefined)[] = [
+    payloadOutcome(sources.payload),
+    classifyOutcomeValue(sources.workerState),
+    classifyOutcomeValue(sources.terminationReason),
+    classifyOutcomeValue(sources.dispatchStatus),
+    nonEmptyString(sources.lastFailure) || nonEmptyString(sources.lastError) ? 'error' : undefined
+  ]
+  const failure = structured.find((outcome) => outcome === 'canceled' || outcome === 'error')
+  if (failure) return failure
+  const fromText = classifyOutcomeText(sources.text)
+  if (structured.includes('done')) return fromText ?? 'done'
+  return fromText
 }
 
 function isWorkerHandle(handle: string): boolean {

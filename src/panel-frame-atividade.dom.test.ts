@@ -400,6 +400,23 @@ test('Atividade UI: badges semânticos, origem/destino sem corte, contagens nas 
     )
     assert.ok(handoffRow.includes('<span class="act-actor-from">Bot Orca</span>'))
     assert.ok(handoffRow.includes('<span class="act-actor-to">→ Validador-Entregas</span>'))
+    assert.ok(handoffRow.includes('class="act-actors"'))
+    assert.equal(handoffRow.includes('act-actors-target-long'), false)
+
+    for (const targetLongId of ['ev:worker', 'ev:canceled']) {
+      const targetLongRow = activityRowSlice(html, targetLongId)
+      assert.ok(targetLongRow.includes('class="act-actors act-actors-target-long"'))
+    }
+    for (const fixedTargetId of ['ev:done', 'ev:error', 'ev:question', 'ev:reply']) {
+      const fixedTargetRow = activityRowSlice(html, fixedTargetId)
+      assert.ok(fixedTargetRow.includes('class="act-actors"'))
+      assert.equal(
+        fixedTargetRow.includes('act-actors-target-long'),
+        false,
+        `${fixedTargetId} não deve truncar o destino`
+      )
+    }
+
     const itemRow = activityRowSlice(html, 'ev:item')
     assert.ok(itemRow.includes('<span class="act-actor-from">Bot Ativo</span>'))
     assert.equal(itemRow.includes('act-actor-to'), false)
@@ -409,8 +426,11 @@ test('Atividade UI: badges semânticos, origem/destino sem corte, contagens nas 
     assert.ok(actorsRule.includes('align-items: baseline;'))
     assert.ok(actorsRule.includes('gap:'))
     assert.ok(actorsRule.includes('min-width: 0;'))
+    assert.ok(actorsRule.includes('max-width: 58%;'))
+    assert.ok(actorsRule.includes('overflow: hidden;'))
     assert.equal(actorsRule.includes('max-width: 32%'), false)
     const actorFromRule = cssRule(css, '.act-actor-from')
+    assert.ok(actorFromRule.includes('flex: 0 1 auto;'))
     assert.ok(actorFromRule.includes('min-width: 0;'))
     assert.ok(actorFromRule.includes('overflow: hidden;'))
     assert.ok(actorFromRule.includes('text-overflow: ellipsis;'))
@@ -418,6 +438,20 @@ test('Atividade UI: badges semânticos, origem/destino sem corte, contagens nas 
     const actorToRule = cssRule(css, '.act-actor-to')
     assert.ok(actorToRule.includes('flex-shrink: 0;'))
     assert.ok(actorToRule.includes('white-space: nowrap;'))
+    const longFromRule = cssRule(css, '.act-actors-target-long .act-actor-from')
+    assert.ok(longFromRule.includes('flex-shrink: 0;'))
+    assert.ok(longFromRule.includes('white-space: nowrap;'))
+    const longToRule = cssRule(css, '.act-actors-target-long .act-actor-to')
+    assert.ok(longToRule.includes('flex: 0 1 auto;'))
+    assert.ok(longToRule.includes('min-width: 0;'))
+    assert.ok(longToRule.includes('overflow: hidden;'))
+    assert.ok(longToRule.includes('text-overflow: ellipsis;'))
+    assert.ok(longToRule.includes('white-space: nowrap;'))
+    const headRule = cssRule(css, '.act-row-head')
+    assert.ok(headRule.includes('display: flex;'))
+    assert.ok(headRule.includes('align-items: center;'))
+    assert.ok(headRule.includes('min-width: 0;'))
+    assert.ok(headRule.includes('overflow: hidden;'))
     const summaryRule = cssRule(css, '.act-summary')
     assert.match(summaryRule, /flex:\s*1 1 /)
     assert.ok(summaryRule.includes('min-width: 0;'))

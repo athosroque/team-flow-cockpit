@@ -1195,7 +1195,18 @@ test('feed: desfecho semântico de worker_done/worker_finish e categoria workers
         type: 'worker_done',
         subject: 'Erro: suíte quebrou no CI',
         body: 'Falhou ao rodar os testes.',
+        payload: JSON.stringify({ outcome: 'succeeded', dispatchId: 'ctx_text' }),
         created_at: '2026-12-22 12:08:10'
+      },
+      {
+        id: 'msg_done_build_failure',
+        from_handle: 'structworker_text',
+        to_handle: 'run:run_text',
+        type: 'worker_done',
+        subject: 'Falha no build',
+        body: 'O build quebrou antes do deploy.',
+        payload: JSON.stringify({ outcome: 'succeeded', dispatchId: 'ctx_text' }),
+        created_at: '2026-12-22 12:08:15'
       },
       {
         id: 'msg_done_text_cancel',
@@ -1213,6 +1224,7 @@ test('feed: desfecho semântico de worker_done/worker_finish e categoria workers
         type: 'worker_done',
         subject: 'Corrigi erro de digitação e abri o PR',
         body: 'Tudo verde, sem erros. Também tratei o cancelamento do item 2.',
+        payload: JSON.stringify({ outcome: 'succeeded', dispatchId: 'ctx_text' }),
         created_at: '2026-12-22 12:08:20'
       },
       {
@@ -1268,12 +1280,12 @@ test('feed: desfecho semântico de worker_done/worker_finish e categoria workers
 
   assert.ok(events.length <= 25)
 
-  const doneMessage = outcomeOf('msg:msg_done_ok')
-  assert.equal(doneMessage?.category, 'workers')
-  assert.equal(doneMessage?.outcome, 'done')
-  assert.equal(activityBadgeLabel(doneMessage!), 'Concluído')
-  assert.equal(activityBadgeTone(doneMessage!), 'done')
-  assert.ok(doneMessage?.summary.includes('Cancelado'), 'texto do resumo é preservado sem virar o desfecho')
+  const canceledBySubject = outcomeOf('msg:msg_done_ok')
+  assert.equal(canceledBySubject?.category, 'workers')
+  assert.equal(canceledBySubject?.outcome, 'canceled')
+  assert.equal(activityBadgeLabel(canceledBySubject!), 'Cancelado')
+  assert.equal(activityBadgeTone(canceledBySubject!), 'canceled')
+  assert.ok(canceledBySubject?.summary.includes('Cancelado'), 'cancelamento explícito no texto prevalece sobre payload succeeded')
 
   const doneFinish = outcomeOf('worker:finish:ctx_ok')
   assert.equal(doneFinish?.category, 'workers')
@@ -1306,6 +1318,12 @@ test('feed: desfecho semântico de worker_done/worker_finish e categoria workers
   const textError = outcomeOf('msg:msg_done_text_error')
   assert.equal(textError?.outcome, 'error')
   assert.equal(activityBadgeLabel(textError!), 'Erro')
+  assert.equal(activityBadgeTone(textError!), 'error')
+
+  const buildError = outcomeOf('msg:msg_done_build_failure')
+  assert.equal(buildError?.outcome, 'error')
+  assert.equal(activityBadgeLabel(buildError!), 'Erro')
+  assert.equal(activityBadgeTone(buildError!), 'error')
 
   const textCancel = outcomeOf('msg:msg_done_text_cancel')
   assert.equal(textCancel?.outcome, 'canceled')
@@ -1314,6 +1332,7 @@ test('feed: desfecho semântico de worker_done/worker_finish e categoria workers
   const textSuccess = outcomeOf('msg:msg_done_text_success')
   assert.equal(textSuccess?.outcome, 'done')
   assert.equal(activityBadgeLabel(textSuccess!), 'Concluído')
+  assert.equal(activityBadgeTone(textSuccess!), 'done')
 
   const start = outcomeOf('worker:start:ctx_ok')
   assert.equal(start?.category, 'workers')
@@ -1392,6 +1411,28 @@ test('feed: readActivityFeed lê payload/outcome do banco real e mantém categor
       JSON.stringify({ outcome: 'succeeded', dispatchId: 'ctx_inexistente' })
     )
     insert.run(
+      'msg_payload_error_text',
+      'structworker_payload3',
+      'run:run_payload',
+      'worker_done',
+      'Falha no build',
+      'CI quebrou no deploy.',
+      'run_payload',
+      '2026-12-22 12:01:20',
+      JSON.stringify({ outcome: 'succeeded', dispatchId: 'ctx_inexistente' })
+    )
+    insert.run(
+      'msg_payload_done_positive',
+      'structworker_payload4',
+      'run:run_payload',
+      'worker_done',
+      'Corrigi erro de digitação e abri o PR',
+      'Tudo verde, sem erros. Também tratei o cancelamento do item 2.',
+      'run_payload',
+      '2026-12-22 12:01:40',
+      JSON.stringify({ outcome: 'succeeded', dispatchId: 'ctx_inexistente' })
+    )
+    insert.run(
       'msg_payload_handoff',
       'orca_session_id:sess-lead',
       'orca_session_id:sess-dev',
@@ -1427,8 +1468,16 @@ test('feed: readActivityFeed lê payload/outcome do banco real e mantém categor
     assert.equal(activityBadgeLabel(failed!), 'Erro')
     const success = byId.get('msg:msg_payload_success')
     assert.equal(success?.category, 'workers')
-    assert.equal(success?.outcome, 'done')
-    assert.equal(activityBadgeLabel(success!), 'Concluído')
+    assert.equal(success?.outcome, 'canceled')
+    assert.equal(activityBadgeLabel(success!), 'Cancelado')
+    const errorText = byId.get('msg:msg_payload_error_text')
+    assert.equal(errorText?.category, 'workers')
+    assert.equal(errorText?.outcome, 'error')
+    assert.equal(activityBadgeLabel(errorText!), 'Erro')
+    const positiveDone = byId.get('msg:msg_payload_done_positive')
+    assert.equal(positiveDone?.category, 'workers')
+    assert.equal(positiveDone?.outcome, 'done')
+    assert.equal(activityBadgeLabel(positiveDone!), 'Concluído')
     assert.equal(byId.get('msg:msg_payload_handoff')?.category, 'handoffs')
     assert.equal(byId.get('msg:msg_payload_escalation')?.category, 'workers')
   } finally {

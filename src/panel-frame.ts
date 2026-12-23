@@ -2164,6 +2164,9 @@ function activityEventHtml(event: ActivityFeedEvent, snap: TelemetrySnapshot): s
   const badgeLabel = activityBadgeLabel(event)
   const actors = activityActorsText(event)
   const actorParts = activityActorParts(event)
+  const actorsClass = actorParts.targetTruncatable
+    ? 'act-actors act-actors-target-long'
+    : 'act-actors'
   const actorFrom = actorParts.actor
     ? `<span class="act-actor-from">${esc(actorParts.actor)}</span>`
     : ''
@@ -2181,7 +2184,7 @@ function activityEventHtml(event: ActivityFeedEvent, snap: TelemetrySnapshot): s
       <span class="act-caret" aria-hidden="true">${isExpanded ? '▾' : '▸'}</span>
       <span class="act-time" title="${esc(timeTitle)}">${esc(timeText)}</span>
       <span class="act-badge act-${esc(tone)}">${esc(badgeLabel)}</span>
-      <span class="act-actors" title="${esc(actors)}">${actorsHtml}</span>
+      <span class="${actorsClass}" title="${esc(actors)}">${actorsHtml}</span>
       <span class="act-summary" title="${esc(summary)}">${esc(summary)}</span>
     </div>`
   if (!isExpanded) {
