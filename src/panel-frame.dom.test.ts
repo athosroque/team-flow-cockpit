@@ -529,6 +529,11 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
 
     // 3) Home como único chat/mais recente: Home · N rodadas; ocioso recolhe, ativo expande.
     const homeOnly = sliceCard(html, 'bot-home-only')
+    const agNewCard = sliceCard(html, 'bot-ag-chat-new')
+    assert.ok(chatNewCard.includes('cache-hit-pill is-ok'))
+    assert.ok(homeOnly.includes('cache-hit-pill is-warn'))
+    assert.ok(agNewCard.includes('cache-hit-pill is-bad'))
+    assert.equal(homeOnly.includes('cache-hit-pill is-partial'), false)
     assert.ok(homeOnly.includes('Home · 2 rodadas'))
     assert.ok(homeOnly.includes('▸ Gráfico'))
     assert.ok(homeOnly.includes('data-bot-chart-toggle="bot-home-only"'))

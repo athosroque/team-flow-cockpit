@@ -611,8 +611,9 @@ html, body {
 .bot-tokens .t-down { color: var(--tf-ctx-ok-ink); }
 .bot-tokens .sep { color: var(--tf-muted); opacity: 0.65; }
 .cache-hit-pill { flex: 0 0 auto; max-width: 100%; border: 0; background: transparent; color: var(--tf-muted); font-family: var(--tf-mono); font-weight: 600; font-size: 10px; padding: 0; border-radius: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.cache-hit-pill .cache-hit-partial { margin-left: 3px; color: var(--tf-needs-ink); font-weight: 700; }
-.cache-hit-pill.is-partial { border: 1px solid color-mix(in srgb, var(--tf-needs) 55%, var(--tf-border)); background: color-mix(in srgb, var(--tf-needs) 14%, transparent); color: var(--tf-needs-ink); font-weight: 700; padding: 2px 7px; border-radius: 999px; }
+.cache-hit-pill.is-ok { border: 1px solid color-mix(in srgb, var(--tf-ctx-ok) 38%, var(--tf-border)); background: color-mix(in srgb, var(--tf-ctx-ok) 12%, transparent); color: var(--tf-ctx-ok-ink); font-weight: 700; padding: 2px 7px; border-radius: 999px; }
+.cache-hit-pill.is-warn { border: 1px solid color-mix(in srgb, var(--tf-needs) 55%, var(--tf-border)); background: color-mix(in srgb, var(--tf-needs) 14%, transparent); color: var(--tf-needs-ink); font-weight: 700; padding: 2px 7px; border-radius: 999px; }
+.cache-hit-pill.is-bad { border: 1px solid color-mix(in srgb, var(--tf-ctx-bad) 52%, var(--tf-border)); background: color-mix(in srgb, var(--tf-ctx-bad) 15%, transparent); color: var(--tf-ctx-bad-ink); font-weight: 700; padding: 2px 7px; border-radius: 999px; }
 .ctx-pill.ctx-tone-green { color: var(--tf-ctx-ok-ink); background: color-mix(in srgb, var(--tf-ctx-ok) 12%, transparent); border-color: color-mix(in srgb, var(--tf-ctx-ok) 38%, var(--tf-border)); font-weight: 700; }
 .ctx-pill.ctx-tone-yellow { color: var(--tf-ctx-yellow-ink); background: color-mix(in srgb, var(--tf-ctx-yellow) 13%, transparent); border-color: color-mix(in srgb, var(--tf-ctx-yellow) 42%, var(--tf-border)); font-weight: 700; }
 .ctx-pill.ctx-tone-orange { color: var(--tf-ctx-orange-ink); background: color-mix(in srgb, var(--tf-ctx-orange) 15%, transparent); border-color: color-mix(in srgb, var(--tf-ctx-orange) 46%, var(--tf-border)); font-weight: 700; }

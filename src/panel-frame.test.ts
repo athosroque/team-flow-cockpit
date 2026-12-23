@@ -3599,6 +3599,17 @@ test('PR1: % cache hit aplica fórmula e guardas no card, subcard e Drawer (tele
   assert.ok(roundsSource.includes('if (!Number.isFinite(rounds) || rounds <= 1) return null'))
 })
 
+test('cache hit: classe visual segue o percentual e não o estado parcial (96% parcial não é âmbar)', () => {
+  const helper = frame.slice(frame.indexOf('function cacheHitPillHtml'), frame.indexOf('function botTokensPill'))
+  assert.ok(helper.includes('cache-hit-pill is-${info.tone}'))
+  assert.ok(helper.includes("' is-partial'"))
+  assert.match(css, /\.cache-hit-pill\.is-ok\s*\{[^}]*color:\s*var\(--tf-ctx-ok-ink\)/s)
+  assert.match(css, /\.cache-hit-pill\.is-ok\s*\{[^}]*background:\s*color-mix\(in srgb, var\(--tf-ctx-ok\)/s)
+  assert.match(css, /\.cache-hit-pill\.is-warn\s*\{[^}]*color:\s*var\(--tf-needs-ink\)/s)
+  assert.match(css, /\.cache-hit-pill\.is-bad\s*\{[^}]*color:\s*var\(--tf-ctx-bad-ink\)/s)
+  assert.equal(/\.cache-hit-pill[^{]*is-partial[^{]*\{[^}]*--tf-needs/s.test(css), false)
+})
+
 test('PR1: Drawer com topo em 1 linha, menu ⋯ Backlog discreto e fechamento por clique fora/Esc preservado', () => {
   const drawerBlock = frame.slice(frame.indexOf('function renderDrawer'), frame.indexOf('function closeDrawer'))
   assert.ok(drawerBlock.includes('<button class="close" data-close-drawer="1" title="Fechar" aria-label="Fechar">✕</button>'))
@@ -3769,7 +3780,9 @@ test('PR2 Estágio 1 bloco 2: metadados sem borda de pílula em linha única e p
   assert.equal(/\.bot-meta-row\s*\{[^}]*overflow:\s*hidden;/s.test(css), false)
   assert.match(css, /\.bot-recency\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;/s)
   assert.match(css, /\.bot-tokens\s*\{[^}]*border-radius:\s*0;[^}]*background:\s*transparent;[^}]*border:\s*0;/s)
-  assert.match(css, /\.cache-hit-pill\.is-partial\s*\{[^}]*border:\s*1px solid/s)
+  assert.match(css, /\.cache-hit-pill\.is-ok\s*\{[^}]*border:\s*1px solid/s)
+  assert.match(css, /\.cache-hit-pill\.is-warn\s*\{[^}]*border:\s*1px solid/s)
+  assert.match(css, /\.cache-hit-pill\.is-bad\s*\{[^}]*border:\s*1px solid/s)
   assert.match(css, /\.bot-provider-badge\s*\{[^}]*padding:\s*2px 7px;[^}]*border-radius:\s*6px;[^}]*font-size:\s*10\.5px;[^}]*line-height:\s*1\.35;/s)
   for (const tone of ['green', 'yellow', 'orange', 'red']) {
     assert.ok(css.includes(`.ctx-pill.ctx-tone-${tone}`))

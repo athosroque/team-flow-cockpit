@@ -982,7 +982,7 @@ function cacheHitPillHtml(
   if (!info) return ''
   const label = formatCacheHitLabel(info)
   const title = formatCacheHitTooltip(info, tokens, scopeLabel)
-  return `<span class="bot-meta-text cache-hit-pill${info.partial ? ' is-partial' : ''}" title="${esc(title)}">${esc(label)}</span>`
+  return `<span class="bot-meta-text cache-hit-pill is-${info.tone}${info.partial ? ' is-partial' : ''}" title="${esc(title)}">${esc(label)}</span>`
 }
 
 function botTokensPill(bot: BotNode, scopeLabel = botScopeLabel(bot)): string {
