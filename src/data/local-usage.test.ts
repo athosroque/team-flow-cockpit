@@ -1270,14 +1270,38 @@ test('providerContextBoundary sem handle pós-clear zera card imediatamente e pr
 
     const usage = await readLocalUsage(fx.options(now))
     assert.equal(usage.chatTokens['chat-home'], undefined)
-    assert.equal(usage.chatRounds['chat-home'], undefined)
+    assert.deepEqual(usage.chatRounds['chat-home'], {
+      rounds: [],
+      total: 0,
+      medianContext: 0,
+      peakContext: 0,
+      peakRound: 0,
+      lastContext: 0,
+      missCount: 0,
+      clean: true,
+      contextBoundary: true,
+      clearedAtMs: clearedAt
+    })
+    assert.equal(usage.chatTelemetryAvailable?.['chat-home'], true)
     assert.deepEqual(usage.sessionModels?.['chat-home'], {
       provider: 'opencode',
       model: 'opencode-go/deepseek-v4.1-flash',
       effort: 'high'
     })
     assert.equal(usage.chatTokens['chat-home-nomsg'], undefined)
-    assert.equal(usage.chatRounds['chat-home-nomsg'], undefined)
+    assert.deepEqual(usage.chatRounds['chat-home-nomsg'], {
+      rounds: [],
+      total: 0,
+      medianContext: 0,
+      peakContext: 0,
+      peakRound: 0,
+      lastContext: 0,
+      missCount: 0,
+      clean: true,
+      contextBoundary: true,
+      clearedAtMs: clearedAt
+    })
+    assert.equal(usage.chatTelemetryAvailable?.['chat-home-nomsg'], true)
     assert.deepEqual(usage.sessionModels?.['chat-home-nomsg'], {
       provider: 'opencode',
       model: 'opencode-go/deepseek-v4.1-flash',
@@ -1451,9 +1475,23 @@ test('providerContextBoundary zera só o Home e preserva rodadas/tokens do chat 
 
     const usage = await readLocalUsage(fx.options(now))
     assert.equal(usage.chatTokens['chat-home'], undefined)
-    assert.equal(usage.chatRounds['chat-home'], undefined)
+    assert.deepEqual(usage.chatRounds['chat-home'], {
+      rounds: [],
+      total: 0,
+      medianContext: 0,
+      peakContext: 0,
+      peakRound: 0,
+      lastContext: 0,
+      missCount: 0,
+      clean: true,
+      contextBoundary: true,
+      clearedAtMs: clearedAt
+    })
+    assert.equal(usage.chatTelemetryAvailable?.['chat-home'], true)
     assert.equal(usage.chatRounds['chat-handoff']?.total, 2)
     assert.equal(usage.chatRounds['chat-handoff']?.lastContext, 700)
+    assert.equal(usage.chatRounds['chat-handoff']?.clean, undefined)
+    assert.equal(usage.chatRounds['chat-handoff']?.contextBoundary, undefined)
     assert.deepEqual(usage.chatTokens['chat-handoff'], {
       input: 300,
       output: 30,
@@ -1605,13 +1643,27 @@ test('antigravity: /clear respeita providerContextBoundary (Home limpo) e ausên
     ])
 
     const usage = await readLocalUsage(fx.options(now))
-    // Sessão pós-boundary sem rodadas válidas: Home limpo, fonte lida.
+    // Sessão pós-boundary sem rodadas válidas: Home limpo explícito (0 rodadas/0 ctx).
     assert.equal(usage.chatTelemetryAvailable?.['chat-ag-clear'], true)
     assert.equal(usage.chatTokens['chat-ag-clear'], undefined)
-    assert.equal(usage.chatRounds['chat-ag-clear'], undefined)
-    // Só as rodadas posteriores ao clearedAt entram no card.
+    assert.deepEqual(usage.chatRounds['chat-ag-clear'], {
+      rounds: [],
+      total: 0,
+      medianContext: 0,
+      peakContext: 0,
+      peakRound: 0,
+      lastContext: 0,
+      missCount: 0,
+      clean: true,
+      contextBoundary: true,
+      clearedAtMs: clearedAt
+    })
+    // Só as rodadas posteriores ao clearedAt entram no card (sem herdar nada do pré-clear).
     assert.equal(usage.chatTelemetryAvailable?.['chat-ag-post'], true)
     assert.equal(usage.chatRounds['chat-ag-post']?.total, 2)
+    assert.equal(usage.chatRounds['chat-ag-post']?.clean, undefined)
+    assert.equal(usage.chatRounds['chat-ag-post']?.contextBoundary, true)
+    assert.equal(usage.chatRounds['chat-ag-post']?.clearedAtMs, t(10, 30))
     assert.deepEqual(
       usage.chatRounds['chat-ag-post']?.rounds.map((round) => round.context),
       [50_000, 50_700]
@@ -1623,13 +1675,24 @@ test('antigravity: /clear respeita providerContextBoundary (Home limpo) e ausên
       cacheWrite: 0,
       reasoning: 0
     })
-    // Sem transcript.jsonl: única condição para "sem telemetria local".
+    // Sem transcript.jsonl e sem boundary: única condição para "sem telemetria local".
     assert.equal(usage.chatTelemetryAvailable?.['chat-ag-missing'], false)
     assert.equal(usage.chatTokens['chat-ag-missing'], undefined)
     assert.equal(usage.chatRounds['chat-ag-missing'], undefined)
-    // Boundary com handle antigo no preBoundary e transcript existente: fonte legível, 0 rodadas.
+    // Boundary com handle antigo no preBoundary e transcript existente: Home limpo, 0 rodadas.
     assert.equal(usage.chatTelemetryAvailable?.['chat-ag-preonly'], true)
-    assert.equal(usage.chatRounds['chat-ag-preonly'], undefined)
+    assert.deepEqual(usage.chatRounds['chat-ag-preonly'], {
+      rounds: [],
+      total: 0,
+      medianContext: 0,
+      peakContext: 0,
+      peakRound: 0,
+      lastContext: 0,
+      missCount: 0,
+      clean: true,
+      contextBoundary: true,
+      clearedAtMs: t(11, 30)
+    })
   } finally {
     fx.cleanup()
   }
@@ -2018,6 +2081,200 @@ test('leitura local degrada sem quebrar quando tabelas de delegação não exist
     const usage = await readLocalUsage(fx.options(closed + 60_000))
     assert.deepEqual(usage.itemsByUid['item-old']?.dispatchIds, ['ctx_w1'])
     assert.equal(usage.itemsByUid['item-old']?.tokens?.input, 10)
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('OpenCode: providerHandleChain vazio ou ausente é sessão virgem limpa (0 rodadas/0 contexto)', async () => {
+  const fx = createFixture()
+  try {
+    const now = t(12, 0)
+    fx.insertDomainRecord('chat-virgin', [], {
+      provider: 'opencode',
+      options: { model: 'opencode-go/deepseek-v4.1-flash', effort: 'high' },
+      providerHandleChain: []
+    })
+    fx.insertDomainRecord('chat-virgin-absent', [], {
+      provider: 'opencode',
+      options: { model: 'opencode-go/glm-5.3' },
+      providerHandleChain: undefined
+    })
+
+    const usage = await readLocalUsage(fx.options(now))
+    for (const chatId of ['chat-virgin', 'chat-virgin-absent']) {
+      assert.equal(usage.chatTelemetryAvailable?.[chatId], true)
+      assert.equal(usage.chatTokens[chatId], undefined)
+      assert.deepEqual(usage.chatRounds[chatId], {
+        rounds: [],
+        total: 0,
+        medianContext: 0,
+        peakContext: 0,
+        peakRound: 0,
+        lastContext: 0,
+        missCount: 0,
+        clean: true
+      })
+    }
+    assert.deepEqual(usage.sessionModels?.['chat-virgin'], {
+      provider: 'opencode',
+      model: 'opencode-go/deepseek-v4.1-flash',
+      effort: 'high'
+    })
+    assert.deepEqual(usage.sessionModels?.['chat-virgin-absent'], {
+      provider: 'opencode',
+      model: 'opencode-go/glm-5.3'
+    })
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('OpenCode: pós-/clear sem afterFence lê clearedAt e marca Home limpa preservando o modelo', async () => {
+  const fx = createFixture()
+  try {
+    const clearedAt = t(10, 0)
+    const now = t(12, 0)
+    fx.insertDomainRecord('chat-cleared', [], {
+      provider: 'opencode',
+      options: { model: 'opencode-go/deepseek-v4.1-flash', effort: 'max' },
+      providerHandleChain: [],
+      providerContextBoundary: { operationId: 'clear-no-fence', clearedAt }
+    })
+
+    const usage = await readLocalUsage(fx.options(now))
+    assert.equal(usage.chatTelemetryAvailable?.['chat-cleared'], true)
+    assert.equal(usage.chatTokens['chat-cleared'], undefined)
+    assert.deepEqual(usage.chatRounds['chat-cleared'], {
+      rounds: [],
+      total: 0,
+      medianContext: 0,
+      peakContext: 0,
+      peakRound: 0,
+      lastContext: 0,
+      missCount: 0,
+      clean: true,
+      contextBoundary: true,
+      clearedAtMs: clearedAt
+    })
+    assert.deepEqual(usage.sessionModels?.['chat-cleared'], {
+      provider: 'opencode',
+      model: 'opencode-go/deepseek-v4.1-flash',
+      effort: 'max'
+    })
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('OpenCode: pós-/clear com novas rodadas mede só o pós-clear e não herda cache miss antigo', async () => {
+  const fx = createFixture()
+  try {
+    const clearedAt = t(10, 0)
+    const now = t(12, 0)
+    fx.insertDomainRecord('chat-home', [], {
+      provider: 'opencode',
+      options: { model: 'opencode-go/deepseek-v4.1-flash', effort: 'high' },
+      providerHandleChain: [
+        handleEntry('ses_old', 10, 'created'),
+        handleEntry('ses_new', 11, 'created')
+      ],
+      providerContextBoundary: { operationId: 'clear-new-rounds', afterFence: 10, clearedAt }
+    })
+    // Pré-clear teria cache miss se fosse herdado (2ª rodada reenvia contexto como entrada nova).
+    fx.insertSessionTotals('ses_old', { input: 90_000, output: 500, cacheRead: 20_000 })
+    fx.insertMessage('ses_old', t(9, 0), { input: 300, output: 30, cacheRead: 90_000 })
+    fx.insertMessage('ses_old', t(9, 30), { input: 80_000, output: 50, cacheRead: 500 })
+    // Pós-clear: novas rodadas normais, sem cache miss residual.
+    fx.insertSessionTotals('ses_new', { input: 300, output: 30, cacheRead: 300 })
+    fx.insertMessage('ses_new', t(10, 1), { input: 100, output: 10, cacheRead: 0 })
+    fx.insertMessage('ses_new', t(10, 2), { input: 200, output: 20, cacheRead: 300 })
+
+    const usage = await readLocalUsage(fx.options(now))
+    assert.deepEqual(usage.chatTokens['chat-home'], {
+      input: 300,
+      output: 30,
+      reasoning: 0,
+      cacheRead: 300,
+      cacheWrite: 0
+    })
+    const series = usage.chatRounds['chat-home']
+    assert.ok(series)
+    assert.equal(series?.clean, undefined)
+    assert.equal(series?.contextBoundary, true)
+    assert.equal(series?.clearedAtMs, clearedAt)
+    assert.equal(series?.total, 2)
+    assert.equal(series?.missCount, 0)
+    assert.deepEqual(
+      series?.rounds.map((round) => round.context),
+      [100, 500]
+    )
+    assert.equal(series?.rounds.some((round) => round.cacheMiss === true), false)
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('antigravity: providerHandleChain vazio/ausente + clearedAt marca Home limpa com clearedAtMs', async () => {
+  const fx = createFixture()
+  try {
+    const now = t(12, 0)
+    const clearedEmpty = t(10, 0)
+    const clearedAbsent = t(11, 0)
+    fx.insertDomainRecord('chat-ag-empty', [], {
+      provider: 'antigravity',
+      options: { model: 'gemini-4-neon' },
+      providerHandleChain: [],
+      providerContextBoundary: { operationId: 'clear-empty', clearedAt: clearedEmpty }
+    })
+    fx.insertDomainRecord('chat-ag-absent', [], {
+      provider: 'antigravity',
+      options: { model: 'gemini-4-hydrogen' },
+      providerHandleChain: undefined,
+      providerContextBoundary: {
+        operationId: 'clear-absent',
+        afterFence: 4,
+        clearedAt: clearedAbsent
+      }
+    })
+
+    const usage = await readLocalUsage(fx.options(now))
+    assert.equal(usage.chatTelemetryAvailable?.['chat-ag-empty'], true)
+    assert.equal(usage.chatTokens['chat-ag-empty'], undefined)
+    assert.deepEqual(usage.chatRounds['chat-ag-empty'], {
+      rounds: [],
+      total: 0,
+      medianContext: 0,
+      peakContext: 0,
+      peakRound: 0,
+      lastContext: 0,
+      missCount: 0,
+      clean: true,
+      contextBoundary: true,
+      clearedAtMs: clearedEmpty
+    })
+    assert.equal(usage.chatTelemetryAvailable?.['chat-ag-absent'], true)
+    assert.equal(usage.chatTokens['chat-ag-absent'], undefined)
+    assert.deepEqual(usage.chatRounds['chat-ag-absent'], {
+      rounds: [],
+      total: 0,
+      medianContext: 0,
+      peakContext: 0,
+      peakRound: 0,
+      lastContext: 0,
+      missCount: 0,
+      clean: true,
+      contextBoundary: true,
+      clearedAtMs: clearedAbsent
+    })
+    assert.deepEqual(usage.sessionModels?.['chat-ag-empty'], {
+      provider: 'antigravity',
+      model: 'gemini-4-neon'
+    })
+    assert.deepEqual(usage.sessionModels?.['chat-ag-absent'], {
+      provider: 'antigravity',
+      model: 'gemini-4-hydrogen'
+    })
   } finally {
     fx.cleanup()
   }

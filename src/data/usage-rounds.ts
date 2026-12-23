@@ -182,6 +182,10 @@ export function formatBotContextSummary(context: number, effectiveCap: number): 
 export interface ContextRingModel {
   hasData: boolean
   isEmpty: boolean
+  /** `true` quando a série é uma sessão limpa (pós-`/clear` ou virgem): `0%`, 0 rodadas. */
+  clean: boolean
+  /** `providerContextBoundary.clearedAt` (ms UTC) quando a limpeza veio de `/clear`. */
+  clearedAtMs?: number
   tier: ContextTier | null
   percent: number
   dash: number
@@ -212,12 +216,36 @@ export function contextRingDashArray(
  * Sem dados/teto inválido cai em estado neutro (`—`) e nunca produz NaN no `stroke-dasharray`.
  */
 export function buildContextRingModel(
-  series: Pick<TokenRoundSeries, 'total' | 'lastContext'> | null | undefined,
+  series:
+    | (Pick<TokenRoundSeries, 'total' | 'lastContext'> &
+        Partial<Pick<TokenRoundSeries, 'clean' | 'clearedAtMs' | 'contextBoundary'>>)
+    | null
+    | undefined,
   limit: number | null | undefined
 ): ContextRingModel {
   const circumference = CONTEXT_RING_CIRCUMFERENCE
   const cap = typeof limit === 'number' && Number.isFinite(limit) && limit > 0 ? limit : null
   const rawContext = series?.lastContext
+  const clearedAtMs =
+    typeof series?.clearedAtMs === 'number' && Number.isFinite(series.clearedAtMs)
+      ? series.clearedAtMs
+      : undefined
+  if (series?.clean === true) {
+    const summary = cap === null ? '0 / —' : `0 / ${formatCapLabel(cap)}`
+    return {
+      hasData: true,
+      isEmpty: false,
+      clean: true,
+      ...(clearedAtMs !== undefined ? { clearedAtMs } : {}),
+      tier: 'green',
+      percent: 0,
+      dash: 0,
+      circumference,
+      percentText: '0%',
+      readoutText: `ctx ${summary}`,
+      summaryText: summary
+    }
+  }
   const hasSeries = Boolean(series && Number.isFinite(series.total) && series.total > 0)
   const context =
     hasSeries && typeof rawContext === 'number' && Number.isFinite(rawContext) && rawContext >= 0
@@ -227,6 +255,8 @@ export function buildContextRingModel(
     return {
       hasData: false,
       isEmpty: true,
+      clean: false,
+      ...(clearedAtMs !== undefined ? { clearedAtMs } : {}),
       tier: null,
       percent: 0,
       dash: 0,
@@ -241,6 +271,8 @@ export function buildContextRingModel(
     return {
       hasData: true,
       isEmpty: true,
+      clean: false,
+      ...(clearedAtMs !== undefined ? { clearedAtMs } : {}),
       tier: null,
       percent: 0,
       dash: 0,
@@ -255,6 +287,8 @@ export function buildContextRingModel(
     return {
       hasData: true,
       isEmpty: true,
+      clean: false,
+      ...(clearedAtMs !== undefined ? { clearedAtMs } : {}),
       tier: null,
       percent: 0,
       dash: 0,
@@ -270,6 +304,8 @@ export function buildContextRingModel(
   return {
     hasData: true,
     isEmpty: false,
+    clean: false,
+    ...(clearedAtMs !== undefined ? { clearedAtMs } : {}),
     tier: contextTier(context, cap),
     percent,
     dash: (visualPercent / 100) * circumference,

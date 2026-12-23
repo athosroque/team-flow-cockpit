@@ -504,7 +504,7 @@ test('gather: modelo/provedor selecionado no chat Home vem do banco local sem no
   assert.notEqual(signatureOf(first.snapshot), signatureOf(second.snapshot))
 })
 
-test('gather: telemetria multi-chat lê todos os chats (Home + --chat new) e escolhe o mais recente com telemetria', async () => {
+test('gather: telemetria multi-chat lê todos os chats (Home + --chat new), ancora o primário na Home e expõe o chat novo separado', async () => {
   const now = 1_800_000_000_000
   const capturedChatIds: string[][] = []
   const bridge = {
@@ -578,13 +578,21 @@ test('gather: telemetria multi-chat lê todos os chats (Home + --chat new) e esc
   assert.ok(capturedChatIds[0]?.includes('chat-new'))
   assert.ok(capturedChatIds[0]?.includes('chat-closed'))
   const bot = snapshot.bots.find((entry) => entry.id === 'bot-x')
-  assert.equal(bot?.telemetryChat?.sessionId, 'chat-new')
-  assert.equal(bot?.telemetryChat?.isHome, false)
-  assert.equal(bot?.telemetryChat?.hasLocalTelemetry, true)
+  assert.equal(bot?.telemetryChat?.sessionId, 'chat-home')
+  assert.equal(bot?.telemetryChat?.isHome, true)
+  assert.equal(bot?.telemetryChat?.hasLocalTelemetry, false)
   assert.equal(bot?.hasLocalTelemetry, true)
-  assert.equal(bot?.chatTelemetryAvailable, true)
-  assert.equal(bot?.chatScopeLabel, 'Nova sessão')
-  assert.equal(bot?.chatUsageId, 'chat-new')
+  assert.equal(bot?.chatTelemetryAvailable, false)
+  assert.equal(bot?.chatScopeLabel, 'Home')
+  assert.equal(bot?.chatUsageId, undefined)
+  assert.equal(bot?.chatTokens, undefined)
+  assert.equal(bot?.chatRounds, undefined)
+  assert.equal(bot?.recentNonHomeChat?.sessionId, 'chat-new')
+  assert.equal(bot?.recentNonHomeChat?.title, 'Nova sessão')
+  assert.equal(bot?.recentNonHomeChat?.contextTokens, 52_000)
+  assert.equal(bot?.recentNonHomeChat?.roundsCount, 1)
+  assert.equal(bot?.recentNonHomeChat?.activityAtMs, now - 5_000)
+  assert.equal(bot?.recentNonHomeChat?.isActive, true)
   assert.equal(bot?.lastActivityAtMs, now - 5_000)
 })
 

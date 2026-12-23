@@ -478,3 +478,58 @@ test('Anel radial: sem dados, série vazia, teto inválido, contexto 0 ou NaN nu
   assert.equal(contextRingDashArray({ dash: 10, circumference: Number.NaN }), '10.0 113.1')
   assert.equal(contextRingDashArray({ dash: Number.POSITIVE_INFINITY, circumference: 100 }), '0.0 100.0')
 })
+
+test('Anel radial: Home limpa (pós-/clear ou virgem) mostra 0% verde, 0 rodadas, sem cache miss residual', () => {
+  const clearedAtMs = Date.UTC(2026, 11, 18, 12, 0, 0)
+  const clean = buildContextRingModel(
+    { total: 0, lastContext: 0, clean: true, contextBoundary: true, clearedAtMs },
+    1_000_000
+  )
+  assert.equal(clean.hasData, true)
+  assert.equal(clean.clean, true)
+  assert.equal(clean.clearedAtMs, clearedAtMs)
+  assert.equal(clean.isEmpty, false)
+  assert.equal(clean.tier, 'green')
+  assert.equal(clean.percent, 0)
+  assert.equal(clean.dash, 0)
+  assert.equal(clean.percentText, '0%')
+  assert.equal(clean.readoutText, 'ctx 0 / 1M')
+  assert.equal(clean.summaryText, '0 / 1M')
+  assert.equal(contextRingToneClass(clean.tier), 'ctx-tone-green')
+  assert.equal(contextRingDashArray(clean), '0.0 113.1')
+  assert.equal(botContextHealth(0, 1_000_000), 'green')
+  assert.equal(botContextHealth(0, 200_000), 'green')
+
+  const cleanUnknownCap = buildContextRingModel({ total: 0, lastContext: 0, clean: true }, null)
+  assert.equal(cleanUnknownCap.hasData, true)
+  assert.equal(cleanUnknownCap.clean, true)
+  assert.equal(cleanUnknownCap.tier, 'green')
+  assert.equal(cleanUnknownCap.percentText, '0%')
+  assert.equal(cleanUnknownCap.readoutText, 'ctx 0 / —')
+  assert.equal(cleanUnknownCap.clearedAtMs, undefined)
+
+  // Série vazia sem marcador `clean` continua neutra (não vira 0% falso).
+  const emptyNeutral = buildContextRingModel({ total: 0, lastContext: 100_000 }, 1_000_000)
+  assert.equal(emptyNeutral.hasData, false)
+  assert.equal(emptyNeutral.clean, false)
+  assert.equal(emptyNeutral.percentText, '—')
+})
+
+test('Home limpa: 1ª rodada pós-/clear nunca vira cache miss e cache hit fica oculto sem rodadas', () => {
+  const hugeFirstPostClear = { input: 120_000, cacheRead: 0, context: 120_000 }
+  assert.equal(detectCacheMissRound(hugeFirstPostClear, undefined, 1), false)
+  assert.equal(
+    detectCacheMissRound(hugeFirstPostClear, undefined, 1, true),
+    false
+  )
+  const secondWithoutCache = { input: 120_000, cacheRead: 0, context: 120_000 }
+  assert.equal(
+    detectCacheMissRound(secondWithoutCache, hugeFirstPostClear, 2, false),
+    false
+  )
+  assert.equal(cacheHitRate(undefined, { roundCount: 0, afterContextBoundary: true }), null)
+  assert.equal(
+    cacheHitRate({ input: 0, cacheRead: 0 }, { roundCount: 0, afterContextBoundary: true }),
+    null
+  )
+})

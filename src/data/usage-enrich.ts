@@ -33,7 +33,9 @@ function cloneRoundSeries(series: TokenRoundSeries | undefined): TokenRoundSerie
     peakRound: series.peakRound,
     lastContext: series.lastContext,
     ...(typeof series.missCount === 'number' ? { missCount: series.missCount } : {}),
-    ...(series.contextBoundary === true ? { contextBoundary: true } : {})
+    ...(series.contextBoundary === true ? { contextBoundary: true } : {}),
+    ...(series.clean === true ? { clean: true } : {}),
+    ...(typeof series.clearedAtMs === 'number' ? { clearedAtMs: series.clearedAtMs } : {})
   }
 }
 
@@ -299,7 +301,7 @@ export function chatTelemetryAvailableFor(
   return typeof value === 'boolean' ? value : undefined
 }
 
-/** `true` quando o chat tem telemetria local válida (tokens, rodadas ou transcript lido). */
+/** `true` quando o chat tem telemetria local válida (tokens, rodadas, sessão limpa ou transcript lido). */
 export function chatHasLocalTelemetryFor(
   localUsage: LocalUsageSnapshot | undefined,
   chatId: string | undefined | null
@@ -311,6 +313,7 @@ export function chatHasLocalTelemetryFor(
   if (tokens && hasTokenUsage(tokens)) return true
   const series = localUsage.chatRounds?.[key]
   if (series && (series.total > 0 || series.rounds.length > 0)) return true
+  if (series?.clean === true) return true
   return localUsage.chatTelemetryAvailable?.[key] === true
 }
 

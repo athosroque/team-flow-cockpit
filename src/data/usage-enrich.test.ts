@@ -314,6 +314,35 @@ test('telemetria por chat: validade, último timestamp de rodada e último turno
   assert.equal(chatHasLocalTelemetryFor(onlyTranscript, 'chat-ag'), true)
   const noTelemetry = { ...usage, chatTokens: {}, chatRounds: {}, chatTelemetryAvailable: { 'chat-ag': false } }
   assert.equal(chatHasLocalTelemetryFor(noTelemetry, 'chat-ag'), false)
+
+  const clearedAtMs = NOW - 60_000
+  const cleanSeries: TokenRoundSeries = {
+    rounds: [],
+    total: 0,
+    medianContext: 0,
+    peakContext: 0,
+    peakRound: 0,
+    lastContext: 0,
+    missCount: 0,
+    clean: true,
+    contextBoundary: true,
+    clearedAtMs
+  }
+  const cleanUsage: LocalUsageSnapshot = {
+    ...usage,
+    chatTokens: {},
+    chatRounds: { 'chat-clean': cleanSeries },
+    chatTelemetryAvailable: {}
+  }
+  assert.equal(chatHasLocalTelemetryFor(cleanUsage, 'chat-clean'), true)
+  assert.equal(chatHasLocalTelemetryFor(cleanUsage, 'CHAT-CLEAN'), true)
+  const clonedClean = chatRoundsFor(cleanUsage, 'chat-clean')
+  assert.deepEqual(clonedClean, cleanSeries)
+  assert.equal(clonedClean?.clean, true)
+  assert.equal(clonedClean?.clearedAtMs, clearedAtMs)
+  assert.equal(clonedClean?.contextBoundary, true)
+  assert.equal(clonedClean?.missCount, 0)
+  assert.notEqual(clonedClean, cleanSeries)
 })
 
 test('DoneHistory finalizado recebe usage local, mantém o do Drawer e ignora host remoto', () => {
