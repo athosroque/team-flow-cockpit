@@ -1156,11 +1156,12 @@ test('Onda 2 UI: contratos estáticos de Atividade, mini-log e CSS sem regressõ
   assert.ok(botMetaRowRule.includes('overflow: visible;'))
   assert.equal(botMetaRowRule.includes('nowrap'), false)
   assert.equal(botMetaRowRule.includes('overflow: hidden'), false)
-  const botMetricsRule = /\.bot-metrics\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
-  assert.ok(botMetricsRule.includes('flex-wrap: wrap;'))
-  assert.ok(botMetricsRule.includes('overflow: visible;'))
-  assert.equal(botMetricsRule.includes('nowrap'), false)
-  assert.equal(botMetricsRule.includes('overflow: hidden'), false)
+  const chartTelemetryRule = /\.bot-chart-telemetry\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.ok(chartTelemetryRule.includes('flex-wrap: wrap;'))
+  assert.ok(chartTelemetryRule.includes('min-width: 0;'))
+  assert.equal(chartTelemetryRule.includes('nowrap'), false)
+  assert.equal(chartTelemetryRule.includes('overflow: hidden'), false)
+  assert.equal(/\.bot-metrics\s*\{/.test(css), false)
   const botMetaTextRule = /\.bot-meta-text\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
   assert.ok(botMetaTextRule.includes('flex: 0 0 auto;'))
   assert.ok(botMetaTextRule.includes('white-space: normal;'))

@@ -199,7 +199,7 @@ test('CSS do sub-card de worker contém contenção e truncamento para evitar es
   assert.match(css, /\.thread\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s)
   assert.match(css, /\.thread-body\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;/s)
   assert.match(css, /\.thread-line\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s)
-  assert.match(css, /\.worker-actions[^{]*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s)
+  assert.match(css, /\.toast-actions[^{]*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s)
   assert.match(
     css,
     /\.thread-body\s+\.mini-btn\s*\{[^}]*max-width:\s*100%;[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;[^}]*flex:\s*0 1 auto;/
@@ -1292,7 +1292,7 @@ test('CSS do micro-chip/popover cobre popover contido em <=440px e compacta o la
     css,
     /\.sys-result-line\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/s
   )
-  for (const prefix of ['@media', '@container cockpit']) {
+  for (const prefix of ['@container cockpit']) {
     const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     assert.match(
       css,
@@ -1418,7 +1418,7 @@ test('Medição sob demanda: Orca local e Remote usam grade de 2 colunas .sys-me
   assert.match(css, /\.sys-meter\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*78px minmax\(0,\s*1fr\);/s)
   assert.match(css, /\.sys-meter-label\s*\{[^}]*color:\s*var\(--tf-muted\);/s)
   assert.match(css, /\.sys-meter-value\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/s)
-  for (const prefix of ['@media', '@container cockpit']) {
+  for (const prefix of ['@container cockpit']) {
     const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     assert.match(
       css,
@@ -1555,7 +1555,7 @@ test('Bots do time: controle segmentado ⚡ Por atividade / ⋮⋮ Manual persis
   assert.match(css, /\.bot-order-mode-btn\s*\{[^}]*padding:\s*2px 7px;[^}]*font-size:\s*10px;/s)
   assert.match(css, /\.bot-order-mode-btn\.active\s*\{/)
   assert.match(css, /\.bots-grid-mode-activity \.bot-drag-handle\s*\{\s*display:\s*none;\s*\}/s)
-  for (const prefix of ['@media', '@container cockpit']) {
+  for (const prefix of ['@container cockpit']) {
     const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     assert.match(
       css,
@@ -1627,21 +1627,12 @@ test('Barra superior .tac-bar pa-top-wrap sem botão 🏠 Bots, preservando Team
   assert.equal(barBlock.includes('class="tac-chips"'), false)
 })
 
-test('Polimento 1: badge #<n> não encolhe e só o título do item trunca com ellipsis', () => {
-  assert.match(css, /\.thread-item-task\s*\{[^}]*min-width:\s*0;/s)
-  assert.match(css, /\.thread-item-ref\s*\{[^}]*flex-shrink:\s*0;[^}]*white-space:\s*nowrap;/s)
-  assert.match(
-    css,
-    /\.thread-body\s+\.mini-btn\.thread-item-ref\s*\{[^}]*flex-shrink:\s*0;[^}]*white-space:\s*nowrap;/s
-  )
-  assert.match(
-    css,
-    /\.thread-line\s+\.thread-item-title\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s
-  )
-  assert.equal(
-    /\.thread-item-ref\s*\{[^}]*text-overflow:\s*ellipsis;/s.test(css),
-    false
-  )
+test('Polimento 1: nome do worker não encolhe e só o título truncado usa ellipsis', () => {
+  assert.match(css, /\.thread-worker-name\s*\{[^}]*white-space:\s*nowrap;[^}]*flex:\s*0 0 auto;/s)
+  assert.match(css, /\.thread-title\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s)
+  assert.match(css, /\.thread-copy-id\s*\{[^}]*flex:\s*0 0 auto;/s)
+  assert.equal(/\.thread-item-(task|open|ref|title)\b/.test(css), false)
+  assert.equal(/\.thread-exec-(meta|id)\b/.test(css), false)
 })
 
 test('Bots do time e Dono: modelo real só aparece quando confirmado e motor real vem de rawAgent', () => {
