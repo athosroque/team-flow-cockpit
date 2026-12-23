@@ -27,6 +27,7 @@ import {
   loadSavedBotMode,
   loadSavedBotOrder,
   reorderBotIds,
+  resolveBotVisualState,
   resolveDisplayedBots,
   resolveDropSide,
   saveBotOrder,
@@ -349,6 +350,7 @@ let diagPopoverOpen = false
 let legendPopoverOpen = false
 let focusMode = loadSavedFocusMode()
 const expandedIdleBots = new Set<string>()
+const expandedBotCharts = new Set<string>()
 let itemsTab: 'active' | 'backlog' | 'completed' = 'active'
 let pipelineViewMode: PipelineViewMode = loadSavedPipelineViewMode()
 let activityFilter: ActivityFilter = loadSavedActivityFilter()
@@ -842,12 +844,39 @@ function botScopeLabel(bot: Pick<BotNode, 'chatScopeLabel'>): string {
   return (bot.chatScopeLabel ?? '').trim() || 'Home'
 }
 
+function parseBrtDateTimeMs(value: string | undefined): number | undefined {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2})(?: BRT)?$/.exec((value ?? '').trim())
+  if (!match) return undefined
+  const stamp = Date.UTC(
+    Number(match[3]),
+    Number(match[2]) - 1,
+    Number(match[1]),
+    Number(match[4]) + 3,
+    Number(match[5])
+  )
+  return Number.isFinite(stamp) ? stamp : undefined
+}
+
 function botLastActivityMs(bot: BotNode): number | undefined {
+  const candidates = [
+    bot.lastActivityAtMs,
+    parseBrtDateTimeMs(bot.lastActivityAt),
+    bot.latestChat?.lastActivityAtMs,
+    parseBrtDateTimeMs(bot.latestChat?.lastActivityAt),
+    bot.telemetryChat?.lastActivityAtMs,
+    parseBrtDateTimeMs(bot.telemetryChat?.lastActivityAt),
+    bot.chatLastActivityAtMs
+  ]
+  let latest = 0
+  for (const candidate of candidates) {
+    if (typeof candidate === 'number' && Number.isFinite(candidate) && candidate > latest) {
+      latest = candidate
+    }
+  }
   const series = bot.chatRounds
   const lastRound = series?.rounds?.[series.rounds.length - 1]
-  if (lastRound && Number.isFinite(lastRound.atMs) && lastRound.atMs > 0) return lastRound.atMs
-  const stamp = bot.chatLastActivityAtMs
-  return typeof stamp === 'number' && Number.isFinite(stamp) && stamp > 0 ? stamp : undefined
+  if (lastRound && Number.isFinite(lastRound.atMs) && lastRound.atMs > latest) latest = lastRound.atMs
+  return latest > 0 ? latest : undefined
 }
 
 function botProviderDisplay(bot: BotNode): { rawAgent: string; label: string } {
@@ -891,16 +920,45 @@ function botSupportsLocalTelemetry(bot: BotNode): boolean {
   return rawAgent.trim().toLowerCase().startsWith('opencode') || isAntigravityProviderLabel(rawAgent)
 }
 
+function botHasTelemetryEvidence(bot: BotNode): boolean {
+  if (bot.hasLocalTelemetry === true) return true
+  if (bot.chatTelemetryAvailable === true) return true
+  if (bot.telemetryChat?.hasLocalTelemetry === true) return true
+  if (bot.latestChat?.hasLocalTelemetry === true) return true
+  const series = bot.chatRounds
+  if (series && ((series.total ?? 0) > 0 || (series.rounds?.length ?? 0) > 0)) return true
+  return Boolean(bot.chatTokens && hasTokenUsage(bot.chatTokens))
+}
+
+function botLocalTelemetryAbsent(bot: BotNode): boolean {
+  if (botHasTelemetryEvidence(bot)) return false
+  if (bot.hasLocalTelemetry === false) return true
+  if (!botSupportsLocalTelemetry(bot)) return true
+  const { rawAgent } = botProviderDisplay(bot)
+  return isAntigravityProviderLabel(rawAgent) && bot.chatTelemetryAvailable !== true
+}
+
+function botHasTokensOnly(bot: BotNode): boolean {
+  return Boolean(bot.chatTokens && hasTokenUsage(bot.chatTokens))
+}
+
 function botEmptyTelemetryTag(bot: BotNode): string {
   const { rawAgent } = botProviderDisplay(bot)
-  if (botSupportsLocalTelemetry(bot)) {
-    if (isAntigravityProviderLabel(rawAgent) && bot.chatTelemetryAvailable !== true) {
-      const providerLabel = engineLabel(rawAgent || bot.agent)
-      return `<span class="bot-meta-text bot-state-tag state-muted" title="Transcript local do Antigravity (transcript.jsonl) ausente ou ilegível">${esc(`${providerLabel} · sem telemetria local`)}</span>`
-    }
-    return '<span class="bot-meta-text bot-state-tag state-muted" title="Chat Home limpo: nenhuma rodada registrada na sessão nativa atual">Home limpo · 0 rodadas</span>'
-  }
   const providerLabel = engineLabel(rawAgent || bot.agent)
+  if (botLocalTelemetryAbsent(bot)) {
+    const title = isAntigravityProviderLabel(rawAgent)
+      ? 'Nenhum chat/sessão do bot tem telemetria local legível (transcript.jsonl ausente ou ilegível)'
+      : 'Nenhum chat/sessão do bot expõe rodadas/tokens na telemetria local (bancos do OpenCode)'
+    return `<span class="bot-meta-text bot-state-tag state-muted" title="${esc(title)}">${esc(`${providerLabel} · sem telemetria local`)}</span>`
+  }
+  if (botHasTokensOnly(bot)) return ''
+  if (botSupportsLocalTelemetry(bot)) {
+    const emptyLabel =
+      bot.telemetryChat?.isHome === false
+        ? 'Último chat limpo · 0 rodadas'
+        : 'Home limpo · 0 rodadas'
+    return `<span class="bot-meta-text bot-state-tag state-muted" title="Chat sem rodadas registradas na sessão nativa atual">${esc(emptyLabel)}</span>`
+  }
   return `<span class="bot-meta-text bot-state-tag state-muted" title="Este provedor não expõe rodadas/tokens na telemetria local (bancos do OpenCode)">${esc(`${providerLabel} · sem telemetria local`)}</span>`
 }
 
@@ -908,12 +966,12 @@ function botRecencyTitle(recency: RoundRecency, scopeLabel: string): string {
   const when = recency.lastAtMs ? formatBrasiliaDateTime(recency.lastAtMs) : ''
   if (recency.activeNow) {
     return when
-      ? `Atividade em andamento agora · última rodada no chat ${scopeLabel}: ${when}`
+      ? `Atividade em andamento agora · última atividade do bot (chat ${scopeLabel}): ${when}`
       : `Atividade em andamento agora no chat ${scopeLabel}`
   }
-  if (!recency.lastAtMs) return `Sem atividade registrada no chat ${scopeLabel}`
+  if (!recency.lastAtMs) return 'Sem atividade registrada para este bot'
   const suffix = recency.stale ? ` · inativa há ${BOT_INACTIVE_HOURS}h ou mais` : ''
-  return `Última rodada no chat ${scopeLabel}: ${when}${suffix}`
+  return `Última atividade real do bot: ${when}${suffix}`
 }
 
 function cacheHitPillHtml(
@@ -1002,15 +1060,57 @@ function botRoundCacheMiss(series: TokenRoundSeries, index: number): boolean {
 interface BotChartOptions {
   hideScopePrefix?: boolean
   rightLabel?: string
+  showToggle?: boolean
+  collapsed?: boolean
+  toggleId?: string
+}
+
+type BotChartBotRef = Pick<BotNode, 'name' | 'chatScopeLabel'> &
+  Partial<Pick<BotNode, 'id' | 'telemetryChat'>>
+
+function botChartScopeInfo(bot: Pick<BotNode, 'chatScopeLabel' | 'telemetryChat'>): {
+  label: string
+  detail: string
+} {
+  const chat = bot.telemetryChat
+  if (chat && chat.isHome === false) {
+    const title = formatInlinePlain(chat.title ?? '').trim()
+    const when =
+      chat.lastActivityAt?.trim() ||
+      (typeof chat.lastActivityAtMs === 'number' && Number.isFinite(chat.lastActivityAtMs)
+        ? formatBrasiliaDateTime(chat.lastActivityAtMs)
+        : '')
+    const detail = [
+      title ? `chat ${title}` : '',
+      when ? `última atividade ${when}` : ''
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    return { label: 'Último chat', detail }
+  }
+  return { label: botScopeLabel(bot), detail: '' }
 }
 
 function botChartHtml(
-  bot: Pick<BotNode, 'name' | 'chatScopeLabel'>,
+  bot: BotChartBotRef,
   series: TokenRoundSeries,
   effectiveCap: number,
   inactive: boolean,
   options: BotChartOptions = {}
 ): string {
+  const scope = botChartScopeInfo(bot)
+  const scopeLabel = scope.label
+  const scopeDetail = scope.detail ? ` (${scope.detail})` : ''
+  const toggleHtml =
+    options.showToggle && options.toggleId
+      ? `<button type="button" class="bot-chart-toggle" data-bot-chart-toggle="${esc(options.toggleId)}" aria-expanded="${options.collapsed ? 'false' : 'true'}" title="${options.collapsed ? 'Expandir gráfico de rodadas do chat' : 'Recolher gráfico de rodadas do chat'}">${options.collapsed ? '▸ Gráfico' : '▾ Gráfico'}</button>`
+      : ''
+  if (options.collapsed) {
+    const collapsedSummary = options.hideScopePrefix
+      ? ''
+      : `<span class="bot-chart-scope" title="${esc(`Escopo ${scopeLabel}${scopeDetail} · ${formatRoundCount(series.total)}`)}">${esc(scopeLabel)} · ${esc(formatRoundCount(series.total))}</span>`
+    return `<div class="bot-chart-block bot-chart-collapsed" data-dom-key="bot-chart">${collapsedSummary}${toggleHtml}</div>`
+  }
   const visible = series.rounds.slice(-DEFAULT_ROUND_BARS)
   const startIndex = series.rounds.length - visible.length
   // Autoescala visual pelo pico das rodadas visíveis; cor/faixa segue sempre sobre o teto real.
@@ -1040,7 +1140,6 @@ function botChartHtml(
       return `<div class="bot-bar-col ctx-bar-${health}${isLast ? ' is-last' : ''}" data-round="${roundNumber}" data-ctx-tier="${health}" title="${esc(tooltip)}"><div class="bot-bar-stack" style="height:${heightPct.toFixed(1)}%">${stackInner}</div></div>`
     })
     .join('')
-  const scopeLabel = botScopeLabel(bot)
   const shown = Math.min(DEFAULT_ROUND_BARS, series.rounds.length)
   const medianPart = `med ${esc(formatRoundToken(series.medianContext))} · pico ${esc(formatRoundToken(series.peakContext))} (${esc(formatContextPercent(series.peakContext, effectiveCap))})`
   const footerLeft = options.hideScopePrefix
@@ -1052,12 +1151,13 @@ function botChartHtml(
     : options.rightLabel ?? ''
   const footerLeftTitle = options.hideScopePrefix
     ? `${series.total} rodadas · mediana ${formatRoundToken(series.medianContext)} · pico ${formatRoundToken(series.peakContext)} (${formatContextPercent(series.peakContext, effectiveCap)} do teto ${formatCapLabel(effectiveCap)})`
-    : `Escopo ${scopeLabel} · ${series.total} rodadas · mediana ${formatRoundToken(series.medianContext)} · pico ${formatRoundToken(series.peakContext)} (${formatContextPercent(series.peakContext, effectiveCap)} do teto ${formatCapLabel(effectiveCap)})`
+    : `Escopo ${scopeLabel}${scopeDetail} · ${series.total} rodadas · mediana ${formatRoundToken(series.medianContext)} · pico ${formatRoundToken(series.peakContext)} (${formatContextPercent(series.peakContext, effectiveCap)} do teto ${formatCapLabel(effectiveCap)})`
   const footerRightTitle = truncated
     ? `Exibindo as últimas ${shown} rodadas de ${series.total} da sessão ${scopeLabel}`
     : footerRight
-  const chartTitle = `Últimas ${visible.length} rodadas · autoescala pelo pico ${formatRoundToken(visualMax)} · teto real ${formatCapLabel(effectiveCap)} · sessão ${scopeLabel}`
+  const chartTitle = `Últimas ${visible.length} rodadas · autoescala pelo pico ${formatRoundToken(visualMax)} · teto real ${formatCapLabel(effectiveCap)} · sessão ${scopeLabel}${scopeDetail}`
   return `<div class="bot-chart-block${inactive ? ' bot-metrics-dim' : ''}" data-dom-key="bot-chart">
+      ${toggleHtml}
       <div class="bot-chart-area" role="img" aria-label="${esc(chartTitle)}">
         ${bars}
       </div>
@@ -3107,33 +3207,21 @@ function botSubtitleTitle(bot: BotNode): string {
   return counts ? `${role} · ${counts}` : role
 }
 
-type BotCardTone = 'work' | 'wait' | 'needs' | 'blocked' | 'idle'
+/** Estado visual unificado: bolinha, borda, rótulo e recolhimento do gráfico. */
+function botVisualStateFor(bot: BotNode, attentionKinds: Set<WorkerAttentionKind>, now: number) {
+  return resolveBotVisualState(bot, {
+    items: snapshot?.items ?? [],
+    attentionKinds,
+    lastActivityAtMs: botLastActivityMs(bot),
+    now
+  })
+}
 
-/** Borda esquerda do card: verde executando, azul espera, âmbar atenção, vermelho bloqueio. */
-function botCardTone(bot: BotNode, attentionKinds: Set<WorkerAttentionKind>): BotCardTone {
-  const open = openItemsOf(bot)
-  if (
-    bot.liveState === 'blocked' ||
-    attentionKinds.size > 0 ||
-    open.some((item) => item.status === 'blocked')
-  ) {
-    return 'blocked'
-  }
-  if (bot.needsYouCount > 0 || bot.liveState === 'needs-you') {
-    return 'needs'
-  }
-  if (bot.paused === true) return 'idle'
-  if (
-    bot.liveState === 'working' ||
-    bot.liveState === 'reviewing' ||
-    bot.activeWorkers.some((worker) => worker.state === 'working')
-  ) {
-    return 'work'
-  }
-  if (bot.liveState === 'waiting' || open.some((item) => item.status === 'waiting')) {
-    return 'wait'
-  }
-  return 'idle'
+function botStatusDotHtml(
+  visual: ReturnType<typeof botVisualStateFor>,
+  hiddenFromA11y = true
+): string {
+  return `<span class="bot-status-dot ${visual.dotClass}" title="Estado: ${esc(visual.stateLabel)}"${hiddenFromA11y ? ' aria-hidden="true"' : ''}></span>`
 }
 
 /** Sessão Home do próprio bot: já aparece no topo do card e nunca vira subcard duplicado. */
@@ -3156,9 +3244,7 @@ function botParallelSubcards(bot: BotNode): WorkerExecution[] {
 }
 
 function botScopePill(subcards: readonly WorkerExecution[]): string {
-  if (subcards.length === 0) {
-    return `<span class="bot-meta-text bot-scope-fixed" title="Métricas do topo do card fixas no chat Home: não mudam com chats de handoff nem workers">Somente Home</span>`
-  }
+  if (subcards.length === 0) return ''
   let workers = 0
   let chats = 0
   for (const worker of subcards) {
@@ -3169,7 +3255,7 @@ function botScopePill(subcards: readonly WorkerExecution[]): string {
   if (workers > 0) parts.push(`${workers} ${workers === 1 ? 'worker ativo' : 'workers ativos'}`)
   if (chats > 0) parts.push(`${chats} ${chats === 1 ? 'chat paralelo' : 'chats paralelos'}`)
   const label = parts.join(' · ')
-  return `<span class="bot-meta-text bot-scope-fixed bot-scope-count" title="${esc(`Métricas do topo do card fixas no chat Home · subcards paralelos: ${label}`)}">${esc(label)}</span>`
+  return `<span class="bot-meta-text bot-scope-fixed bot-scope-count" title="${esc(`Subcards paralelos do bot: ${label}`)}">${esc(label)}</span>`
 }
 
 /** Pílula viva da Home executando: substitui `ativo agora` e mostra o timer da execução atual. */
@@ -3211,6 +3297,7 @@ function botHasActiveWorker(bot: BotNode): boolean {
 
 /** Home limpo: sem rodadas/contexto ativo e sem telemetria ausente que impeça afirmar isso. */
 function botHomeIsClean(bot: BotNode): boolean {
+  if (bot.hasLocalTelemetry === false) return false
   const series = bot.chatRounds
   if (
     series &&
@@ -3254,8 +3341,13 @@ function botCompactCard(
 ): string {
   const isSelected = selectedBotId === bot.id
   const dimmed = hasSelectedBot && !isSelected ? 'dimmed' : ''
+  const now = relativeNow()
   const attentionKinds = botAttentionKinds(bot)
-  const cardTone = botCardTone(bot, attentionKinds)
+  const visual = botVisualStateFor(bot, attentionKinds, now)
+  const cardTone = visual.tone
+  const host = hostDisplayOfBot(bot)
+  const hostBadge = host.hostKind === 'ssh' ? hostPill(host.host, host.hostDetail, host.hostKind) : ''
+  const roleTitle = formatInlinePlain(botSubtitleTitle(bot)) || formatInlinePlain(bot.roleLabel || '')
   const session = botHomeSession(bot) ?? bot.activeWorkers.find((worker) => worker.kind === 'session')
   const openButton = `<button class="mini-btn bot-home" data-open-bot="${esc(bot.id)}" data-bot-name="${esc(bot.name)}" data-bot-folder="${esc(bot.folder)}" ${session?.chatId ? `data-chat-id="${esc(session.chatId)}"` : ''} ${(bot.hostId ?? session?.hostId) ? `data-host-id="${esc(bot.hostId ?? session?.hostId ?? '')}"` : ''} title="Abrir Home/chat de ${esc(bot.name)}">Home ↗</button>`
   const model = realBotModelText(bot)
@@ -3265,18 +3357,20 @@ function botCompactCard(
   const lastAtMs = botLastActivityMs(bot)
   const lastAccess = formatBrasiliaShortDateTime(lastAtMs)
   const lastAccessTitle = lastAtMs
-    ? `Último acesso (BRT): ${formatBrasiliaDateTime(lastAtMs)}`
-    : 'Sem atividade registrada no chat Home'
+    ? `Última atividade real do bot (BRT): ${formatBrasiliaDateTime(lastAtMs)}`
+    : 'Sem atividade registrada para este bot'
+  const toggleTitle = focusMode && roleTitle ? roleTitle : `Expandir card de ${bot.name}`
   return `
     <div class="bot-card bot-card-compact bot-state-${cardTone} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed}" data-dom-key="bot:${esc(bot.id)}" data-bot-card="${esc(bot.id)}" data-idle-compact="1" data-toggle-idle-bot="${esc(bot.id)}">
       <div class="bot-compact-row">
-        <button type="button" class="bot-compact-toggle" data-toggle-idle-bot="${esc(bot.id)}" data-dom-key="bot-idle-toggle:${esc(bot.id)}" aria-expanded="false" title="Expandir card de ${esc(bot.name)}">
+        <button type="button" class="bot-compact-toggle" data-toggle-idle-bot="${esc(bot.id)}" data-dom-key="bot-idle-toggle:${esc(bot.id)}" aria-expanded="false" title="${esc(toggleTitle)}">
           <span class="bot-avatar-hit">
             ${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'sm')}
-            <span class="bot-status-dot ${LIVE_CLASS[bot.liveState] ?? 'st-idle'}" title="Estado: ${esc(LIVE_LABEL[bot.liveState] ?? bot.liveState)}"></span>
+            ${botStatusDotHtml(visual, false)}
           </span>
           <span class="bot-name">${esc(bot.name)}</span>
           ${modelHtml}
+          ${hostBadge}
           ${botCompactAlertsHtml(bot, ownerLabel)}
           <span class="bot-meta-text bot-compact-last-access" title="${esc(lastAccessTitle)}">último acesso ${esc(lastAccess)}</span>
         </button>
@@ -3300,8 +3394,8 @@ function botCard(
   const isSelected = selectedBotId === bot.id
   const dimmed = hasSelectedBot && !isSelected ? 'dimmed' : ''
   const attentionKinds = botAttentionKinds(bot)
-  const host = hostDisplayOfBot(bot)
-  const cardTone = botCardTone(bot, attentionKinds)
+  const visual = botVisualStateFor(bot, attentionKinds, now)
+  const cardTone = visual.tone
   const homeSession = botHomeSession(bot)
   const subcards = botParallelSubcards(bot)
   const session = homeSession ?? bot.activeWorkers.find((worker) => worker.kind === 'session')
@@ -3351,8 +3445,11 @@ function botCard(
     ? botContextHealth(lastContext, effectiveCap)
     : 'green'
   const lastAtMs = botLastActivityMs(bot)
-  const workingNow = isBotWorking(bot)
-  const recency = formatRoundRecency(lastAtMs, now, { activeNow: workingNow })
+  const workingNow = visual.isExecuting
+  const recency = formatRoundRecency(lastAtMs, now, {
+    activeNow: workingNow,
+    inactiveHours: visual.isInactive ? undefined : Number.MAX_SAFE_INTEGER
+  })
   const recencyTitle = botRecencyTitle(recency, scopeLabel)
   const openCount = openItemsOf(bot).length
   const itemPill =
@@ -3370,8 +3467,17 @@ function botCard(
   const homePromptLine = botHomePromptLine(bot, homeSession, recency.stale)
   const providerBadge = botProviderBadgeHtml(bot)
   const effortPill = botEffortPill(bot)
+  const host = hostDisplayOfBot(bot)
+  const hostBadge = host.hostKind === 'ssh' ? hostPill(host.host, host.hostDetail, host.hostKind) : ''
   const hbarHtml = series ? botHbarHtml(lastContext, effectiveCap, health, recency.stale) : ''
-  const chartHtml = series ? botChartHtml(bot, series, effectiveCap, recency.stale) : ''
+  const chartExpanded = !visual.isIdle || expandedBotCharts.has(bot.id)
+  const chartHtml = series
+    ? botChartHtml(bot, series, effectiveCap, recency.stale, {
+        showToggle: visual.isIdle,
+        collapsed: visual.isIdle && !chartExpanded,
+        toggleId: bot.id
+      })
+    : ''
   const cacheHit = series
     ? cacheHitRate(bot.chatTokens, {
         roundCount: series.total,
@@ -3389,20 +3495,26 @@ function botCard(
     : `${hasTokens ? botTokensPill(bot, scopeLabel) : ''}${botEmptyTelemetryTag(bot)}`
   const roleText = formatInlinePlain(bot.roleLabel || bot.fullRoleLabel || '')
   const roleTitle = formatInlinePlain(botSubtitleTitle(bot))
+  const botNameTitle = focusMode
+    ? roleTitle || roleText || bot.name
+    : `Clique para filtrar por este bot: ${bot.name}`
+  const descriptionHtml = focusMode
+    ? ''
+    : `<div class="bot-role bot-desc" title="${esc(roleTitle)}">${esc(roleText)}</div>`
   return `
-    <div class="bot-card bot-state-${cardTone} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed} ${recency.stale ? 'bot-inactive' : ''}${idleClean ? ' bot-card-idle-expanded' : ''}" data-dom-key="bot:${esc(bot.id)}" data-bot-card="${esc(bot.id)}" data-idle-expanded="${idleClean ? '1' : '0'}">
+    <div class="bot-card bot-state-${cardTone} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed} ${recency.stale ? 'bot-inactive' : ''}${idleClean ? ' bot-card-idle-expanded' : ''}" data-dom-key="bot:${esc(bot.id)}" data-bot-card="${esc(bot.id)}" data-idle-expanded="${idleClean ? '1' : '0'}" data-bot-visual-state="${esc(visual.key)}">
       <div class="bot-head">
         <span class="bot-avatar-hit" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot">
           ${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'sm')}
-          <span class="bot-status-dot ${LIVE_CLASS[bot.liveState] ?? 'st-idle'}" title="Estado: ${esc(LIVE_LABEL[bot.liveState] ?? bot.liveState)}" aria-hidden="true"></span>
+          ${botStatusDotHtml(visual)}
         </span>
         <div class="bot-head-text">
           <div class="bot-name-line">
-            <span class="bot-name" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot: ${esc(bot.name)}">${esc(bot.name)}</span>
+            <span class="bot-name" data-select-bot="${esc(bot.id)}" title="${esc(botNameTitle)}">${esc(bot.name)}</span>
             ${badges}
             ${isSelected ? '<span class="pill selected-pill" title="Filtro ativo neste bot">filtro ativo</span>' : ''}
           </div>
-          <div class="bot-role bot-desc" title="${esc(roleTitle)}">${esc(roleText)}</div>
+          ${descriptionHtml}
         </div>
         <div class="bot-actions">
           ${collapseButton}
@@ -3416,7 +3528,7 @@ function botCard(
         ${recencyPill}
         ${scopeFixedPill}
         <span class="bot-metrics${recency.stale ? ' bot-metrics-dim' : ''}">${telemetryPills}</span>
-        ${host ? hostPill(host.host, host.hostDetail, host.hostKind) : ''}
+        ${hostBadge}
         ${linked}
       </div>
       ${hbarHtml}
@@ -3703,6 +3815,7 @@ function currentViewKey(snap: TelemetrySnapshot): string {
     botStateFilter,
     focusMode,
     [...expandedIdleBots].sort(),
+    [...expandedBotCharts].sort(),
     kanbanMenuOpenKey,
     filtersExpanded,
     descriptionExpanded,
@@ -5591,7 +5704,7 @@ document.addEventListener('click', (event) => {
 root.addEventListener('click', (event) => {
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-activity],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
+    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-bot-chart-toggle],[data-select-bot],[data-refresh],[data-toggle-filters],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-activity],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
   )
   if (!target) return
   if (target.dataset.backlogAction !== undefined) {
@@ -5643,6 +5756,13 @@ root.addEventListener('click', (event) => {
     const botId = target.dataset.toggleIdleBot
     if (expandedIdleBots.has(botId)) expandedIdleBots.delete(botId)
     else expandedIdleBots.add(botId)
+    render()
+    return
+  }
+  if (target.dataset.botChartToggle) {
+    const botId = target.dataset.botChartToggle
+    if (expandedBotCharts.has(botId)) expandedBotCharts.delete(botId)
+    else expandedBotCharts.add(botId)
     render()
     return
   }

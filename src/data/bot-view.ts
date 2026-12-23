@@ -1,6 +1,11 @@
 // Funções puras de visualização dos bots: filtros de estado ("Todos", "Trabalhando",
 // "Aguardando revisão", "Não ociosos") e ordenação/persistência segura para drag-and-drop.
-import type { BotNode, TaskFlowItem, WorkerExecution } from '../types'
+import type {
+  BotNode,
+  TaskFlowItem,
+  WorkerAttentionKind,
+  WorkerExecution
+} from '../types'
 
 export type BotStateFilter = 'all' | 'working' | 'waiting-review' | 'non-idle'
 export type BotOrderMode = 'activity' | 'manual'
@@ -40,6 +45,151 @@ export function isBotWorking(bot: BotNode): boolean {
   return bot.activeWorkers.some(
     (worker) => worker.state === 'working' && !worker.permissionBlocked
   )
+}
+
+export type BotVisualTone = 'work' | 'wait' | 'needs' | 'blocked' | 'idle'
+export type BotVisualDotClass =
+  | 'st-work'
+  | 'st-rev'
+  | 'st-wait'
+  | 'st-needs'
+  | 'st-error'
+  | 'st-idle'
+export type BotVisualKey =
+  | 'active'
+  | 'reviewing'
+  | 'waiting'
+  | 'needs'
+  | 'blocked'
+  | 'paused'
+  | 'inactive'
+  | 'idle'
+
+export interface BotVisualState {
+  key: BotVisualKey
+  tone: BotVisualTone
+  dotClass: BotVisualDotClass
+  stateLabel: string
+  isExecuting: boolean
+  isActive: boolean
+  isIdle: boolean
+  isInactive: boolean
+  collapseChartByDefault: boolean
+}
+
+export interface ResolveBotVisualStateOptions {
+  items?: readonly TaskFlowItem[]
+  attentionKinds?: ReadonlySet<WorkerAttentionKind>
+  lastActivityAtMs?: number
+  now?: number
+  inactiveHours?: number
+}
+
+/** Fonte de verdade única do estado visual do bot: bolinha, borda, rótulo e gráfico recolhido. */
+export function resolveBotVisualState(
+  bot: BotNode,
+  options: ResolveBotVisualStateOptions = {}
+): BotVisualState {
+  const items = options.items ?? []
+  const open = items.length > 0 ? openItemsForBot(bot.id, items) : []
+  const attentionKinds =
+    options.attentionKinds ??
+    new Set(
+      bot.activeWorkers
+        .map((worker) => worker.attentionKind)
+        .filter(
+          (kind): kind is WorkerAttentionKind =>
+            kind === 'permission' || kind === 'credit' || kind === 'error'
+        )
+    )
+  const executing = isBotWorking(bot)
+  const hasActiveWorker = bot.activeWorkers.length > 0
+  const isIdle = !executing && !hasActiveWorker
+  const now =
+    typeof options.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now()
+  const lastAt = options.lastActivityAtMs
+  const inactiveHours =
+    typeof options.inactiveHours === 'number' && options.inactiveHours > 0
+      ? options.inactiveHours
+      : 12
+  const hasLast = typeof lastAt === 'number' && Number.isFinite(lastAt) && lastAt > 0
+  const stale = hasLast && (now - (lastAt as number)) / 3_600_000 >= inactiveHours
+  const blocked =
+    bot.liveState === 'blocked' ||
+    attentionKinds.size > 0 ||
+    open.some((item) => item.status === 'blocked')
+  const needs = bot.needsYouCount > 0 || bot.liveState === 'needs-you'
+
+  let key: BotVisualKey
+  let tone: BotVisualTone
+  let dotClass: BotVisualDotClass
+  let stateLabel: string
+  if (blocked) {
+    key = 'blocked'
+    tone = 'blocked'
+    dotClass = 'st-error'
+    stateLabel = 'Bloqueado'
+  } else if (needs) {
+    key = 'needs'
+    tone = 'needs'
+    dotClass = 'st-needs'
+    stateLabel = 'Needs you'
+  } else if (bot.paused === true) {
+    key = 'paused'
+    tone = 'idle'
+    dotClass = 'st-idle'
+    stateLabel = 'Pausado'
+  } else if (executing) {
+    key = 'active'
+    tone = 'work'
+    dotClass = 'st-work'
+    stateLabel = 'Ativo'
+  } else if (isIdle && stale) {
+    key = 'inactive'
+    tone = 'idle'
+    dotClass = 'st-idle'
+    stateLabel = 'Inativa'
+  } else if (bot.liveState === 'reviewing') {
+    key = 'reviewing'
+    tone = 'work'
+    dotClass = 'st-rev'
+    stateLabel = 'Revisando'
+  } else if (bot.liveState === 'waiting' || open.some((item) => item.status === 'waiting')) {
+    key = 'waiting'
+    tone = 'wait'
+    dotClass = 'st-wait'
+    stateLabel = 'Aguardando'
+  } else if (isIdle) {
+    key = 'idle'
+    tone = 'idle'
+    dotClass = 'st-idle'
+    stateLabel = 'Ocioso'
+  } else {
+    const hasWaitingWorker = bot.activeWorkers.some((worker) => worker.state === 'waiting')
+    if (hasWaitingWorker) {
+      key = 'waiting'
+      tone = 'wait'
+      dotClass = 'st-wait'
+      stateLabel = 'Aguardando'
+    } else {
+      key = 'idle'
+      tone = 'idle'
+      dotClass = 'st-idle'
+      stateLabel = 'Ocioso'
+    }
+  }
+
+  return {
+    key,
+    tone,
+    dotClass,
+    stateLabel,
+    isExecuting: executing,
+    isActive: !isIdle,
+    isIdle,
+    isInactive: key === 'inactive',
+    collapseChartByDefault: isIdle
+  }
 }
 
 export function isBotWaitingReview(bot: BotNode, items: readonly TaskFlowItem[]): boolean {

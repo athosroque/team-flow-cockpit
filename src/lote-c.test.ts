@@ -861,6 +861,11 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(dom.root.innerHTML.includes('↑ 184,2k'))
     assert.ok(dom.root.innerHTML.includes('↻ 2,04M'))
     assert.ok(dom.root.innerHTML.includes('↓ 19,8k'))
+    // Bot ocioso: gráfico recolhido por padrão; clique no toggle expande e preserva o estado.
+    assert.equal(dom.root.innerHTML.includes('data-bot-chart-toggle="bot-200k"'), true)
+    dom.root.dispatch('click', {
+      target: new MockElement({ dataset: { botChartToggle: 'bot-200k' } })
+    })
     assert.ok(dom.root.innerHTML.includes('Home · 24 rodadas'))
     assert.ok(dom.root.innerHTML.includes('med 92,4k'))
     assert.ok(dom.root.innerHTML.includes('pico 138,0k (69%)'))
@@ -879,6 +884,9 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(dom.root.innerHTML.includes('BRT'))
 
     // Antigravity com transcript local: mesmo visual/métricas do OpenCode (teto real e faixas de cor).
+    dom.root.dispatch('click', {
+      target: new MockElement({ dataset: { botChartToggle: 'bot-ag-metrics' } })
+    })
     assert.ok(dom.root.innerHTML.includes('↑ 33,0k'))
     assert.ok(dom.root.innerHTML.includes('↻ 30,0k'))
     assert.ok(dom.root.innerHTML.includes('↓ 300'))
@@ -917,7 +925,7 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
       dom.root.innerHTML.indexOf('data-bot-card="bot-200k"'),
       dom.root.innerHTML.indexOf('data-bot-card="bot-antigravity"')
     )
-    assert.ok(bot200kCard.includes('Somente Home'), 'sem subcards paralelos mantém Somente Home')
+    assert.equal(bot200kCard.includes('Somente Home'), false, 'sem subcards paralelos não exibe Somente Home')
     // Opção B (item 132): pílula do bot mostra só o modelo; provedor · modelo completo fica no tooltip.
     assert.ok(botTesteCard.includes('<span class="bot-provider-label">modelo-ficticio</span>'))
     assert.ok(botTesteCard.includes('Provedor e modelo selecionados agora no chat Home: OpenCode Go · modelo-ficticio'))

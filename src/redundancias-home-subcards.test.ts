@@ -501,7 +501,7 @@ test('Item 121 partes 1-2: Home integrada sem subcard duplicado, 2 dados únicos
     assert.ok(subCard.includes('2 workers ativos'))
     assert.ok(subCard.includes('1 worker ativo') === false)
     const soloCard = cardHtml(initial, 'bot-solo')
-    assert.ok(soloCard.includes('Somente Home'))
+    assert.equal(soloCard.includes('Somente Home'), false)
     assert.equal(soloCard.includes('worker ativo'), false)
     assert.equal(soloCard.includes('chat paralelo'), false)
     // Fallback de pedido recente da Home via chat.lastAsked (sem sessão viva): 1 linha discreta.

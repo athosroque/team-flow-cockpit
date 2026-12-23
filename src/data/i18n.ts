@@ -426,7 +426,12 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Lista', 'List'],
   ['Kanban', 'Kanban'],
   ['Decidir ↗', 'Decide ↗'],
-  ['Sem itens neste estágio.', 'No items in this stage.']
+  ['Sem itens neste estágio.', 'No items in this stage.'],
+  ['Último chat', 'Latest chat'],
+  ['▸ Gráfico', '▸ Chart'],
+  ['▾ Gráfico', '▾ Chart'],
+  ['Home limpo · 0 rodadas', 'Clean Home · 0 rounds'],
+  ['Último chat limpo · 0 rodadas', 'Clean latest chat · 0 rounds']
 ]
 
 const EXACT_EN_LOOKUP = new Map<string, string>(EXACT_EN_MAP)
@@ -464,6 +469,12 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/\s·\s(\d+)\sespera$/, ' · $1 waiting')
     .replace(/\s·\s(\d+)\sitens$/, ' · $1 items')
     .replace(/\s·\s(\d+)\splanejado(s?)$/, ' · $1 planned')
+    .replace(/^Último chat · (\d+) rodada$/, 'Latest chat · $1 round')
+    .replace(/^Último chat · (\d+) rodadas$/, 'Latest chat · $1 rounds')
+    .replace(/^Home · (\d+) rodada$/, 'Home · $1 round')
+    .replace(/^Home · (\d+) rodadas$/, 'Home · $1 rounds')
+    .replace(/^▸ Gráfico$/, '▸ Chart')
+    .replace(/^▾ Gráfico$/, '▾ Chart')
 }
 
 /** Aplica tradução `en` nos cabeçalhos, chips, estados e botões principais no DOM renderizado. */
@@ -475,7 +486,7 @@ export function translatePanelDomToEnglish(container: {
   }>
 }): void {
   const selector =
-    '.tac-chip, .tac-group-label, .fbtn, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge'
+    '.tac-chip, .tac-group-label, .fbtn, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong'
   for (const el of container.querySelectorAll(selector)) {
     if (el.childNodes) {
       for (const node of el.childNodes) {
