@@ -1690,6 +1690,26 @@ button.thread-worker-name:focus-visible { outline: 2px solid var(--orca-ring, va
   .prop-row { grid-template-columns: 14px 82px minmax(0, 1fr); padding: 5px 8px; }
 }
 
+/* Faixa intermediária 520–640px: esteira em 2 linhas para não espremer as 6 colunas. */
+@container cockpit (min-width: 520px) and (max-width: 640px) {
+  .pa-belt-body.pa-belt-table { padding: 8px 10px 9px; }
+  .pipe-head { display: none; }
+  .pipe-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "stage item action"
+      "owner link age";
+    gap: 5px 8px;
+  }
+  .pipe-stage { grid-area: stage; }
+  .pipe-item { grid-area: item; align-items: flex-start; }
+  .pipe-action { grid-area: action; }
+  .pipe-owner { grid-area: owner; }
+  .pipe-link { grid-area: link; overflow: visible; }
+  .pipe-age { grid-area: age; }
+  .pipe-title { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+}
+
 @container cockpit (min-width: 300px) {
   .bots-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

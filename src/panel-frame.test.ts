@@ -4155,3 +4155,12 @@ test('Estágio 3: drag-and-drop manual e rodapé ? Legenda · Diagnóstico prese
   assert.ok(footerBlock.indexOf('? Legenda') < footerBlock.indexOf('data-toggle-diag="1"'))
   assert.equal(getPanelStrings('pt-BR').diagBarLabel, 'Diagnóstico')
 })
+
+test('Esteira responsiva 520–640px: oculta cabeçalho e empilha linha em 2 faixas sem colisão', () => {
+  assert.ok(css.includes('@container cockpit (max-width: 519px)'))
+  const block = /@container cockpit \(min-width: 520px\) and \(max-width: 640px\)\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
+  assert.ok(block.includes('.pipe-head { display: none; }'))
+  assert.match(block, /\.pipe-row\s*\{[^}]*grid-template-columns:\s*auto minmax\(0,\s*1fr\) auto;/s)
+  assert.match(block, /\.pipe-row\s*\{[^}]*grid-template-areas:\s*"stage item action"\s*"owner link age";/s)
+  assert.match(block, /\.pipe-title\s*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/s)
+})
