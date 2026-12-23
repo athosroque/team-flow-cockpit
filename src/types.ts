@@ -205,6 +205,7 @@ export type ActivityFeedCategory = 'handoffs' | 'workers' | 'items'
 export type ActivityFeedEventKind =
   | 'handoff'
   | 'question'
+  | 'reply'
   | 'worker_done'
   | 'escalation'
   | 'decision_gate'
@@ -214,6 +215,9 @@ export type ActivityFeedEventKind =
   | 'item_created'
   | 'item_status'
   | 'item_closed'
+
+/** Desfecho semântico de encerramento de worker no Feed Temporal. */
+export type ActivityFeedOutcome = 'done' | 'canceled' | 'error'
 
 /** Evento factual do Feed Temporal, sempre com timestamp real convertido para BRT. */
 export interface ActivityFeedEvent {
@@ -240,6 +244,8 @@ export interface ActivityFeedEvent {
   dispatchId?: string
   /** Texto completo legível do evento (cap por evento e orçamento global no feed). */
   detailText?: string
+  /** Desfecho semântico real de encerramento de worker (`worker_done`/`worker_finish`). */
+  outcome?: ActivityFeedOutcome
   /** Vínculo factual para abrir o Drawer/Worker/Chat no Orca. */
   botId?: string
   chatId?: string

@@ -1,10 +1,40 @@
 import { assert, test } from 'orca/testing'
-import type { ActivityFeedEvent, BotNode, TelemetrySnapshot, WorkerExecution } from '../types'
+import type {
+  ActivityFeedCategory,
+  ActivityFeedEvent,
+  ActivityFeedEventKind,
+  ActivityFeedOutcome,
+  BotNode,
+  TelemetrySnapshot,
+  WorkerExecution
+} from '../types'
 import {
+  activityActorsText,
+  activityActorParts,
+  activityBadgeLabel,
+  activityBadgeTone,
   activityDateDividerLabel,
+  activityKindLabel,
+  countActivityFilters,
+  filterActivityFeed,
   formatActivityFullDateTimeBrt,
   resolveActivityEventOpenTarget
 } from './activity-view'
+
+function feedEvent(overrides: Partial<ActivityFeedEvent> = {}): ActivityFeedEvent {
+  return {
+    id: 'ev:1',
+    category: 'workers',
+    kind: 'worker_start',
+    timestampMs: Date.UTC(2026, 11, 22, 12, 0, 0),
+    timeBrt: '09:00:00',
+    dateBrt: '22/12/2026',
+    actorLabel: 'Bot Um',
+    targetLabel: 'Worker #1',
+    summary: 'Evento',
+    ...overrides
+  }
+}
 
 function botNode(overrides: Partial<BotNode> = {}): BotNode {
   return {
@@ -162,4 +192,144 @@ test('activity-view: alvo de abertura prioriza workspace, depois bot/chat e reto
 
   const event: Partial<ActivityFeedEvent> = { workerLabel: 'Worker #1' }
   assert.equal(resolveActivityEventOpenTarget(event, snapshot), null)
+})
+
+test('activity-view: badge semântico distingue desfecho de worker e tipos bot↔bot', () => {
+  const workerOutcome = (kind: ActivityFeedEventKind, outcome: ActivityFeedOutcome): ActivityFeedEvent =>
+    feedEvent({ kind, category: 'workers', outcome })
+
+  const done = workerOutcome('worker_done', 'done')
+  assert.equal(activityBadgeLabel(done), 'Concluído')
+  assert.equal(activityBadgeTone(done), 'done')
+
+  const canceled = workerOutcome('worker_done', 'canceled')
+  assert.equal(activityBadgeLabel(canceled), 'Cancelado')
+  assert.equal(activityBadgeTone(canceled), 'canceled')
+
+  const failed = workerOutcome('worker_done', 'error')
+  assert.equal(activityBadgeLabel(failed), 'Erro')
+  assert.equal(activityBadgeTone(failed), 'error')
+
+  const finishDone = workerOutcome('worker_finish', 'done')
+  assert.equal(activityBadgeLabel(finishDone), 'Concluído')
+  assert.equal(activityBadgeTone(finishDone), 'done')
+
+  const finishCanceled = workerOutcome('worker_finish', 'canceled')
+  assert.equal(activityBadgeLabel(finishCanceled), 'Cancelado')
+  assert.equal(activityBadgeTone(finishCanceled), 'canceled')
+
+  const finishFailed = workerOutcome('worker_finish', 'error')
+  assert.equal(activityBadgeLabel(finishFailed), 'Erro')
+  assert.equal(activityBadgeTone(finishFailed), 'error')
+
+  const legacyDone = feedEvent({ kind: 'worker_done', category: 'workers' })
+  assert.equal(activityBadgeLabel(legacyDone), 'Concluído')
+  assert.equal(activityBadgeTone(legacyDone), 'done')
+
+  assert.equal(activityKindLabel('worker_done'), 'Concluído')
+  assert.equal(activityKindLabel('reply'), 'Resposta')
+
+  const start = feedEvent({ kind: 'worker_start', category: 'workers' })
+  assert.equal(activityBadgeLabel(start), 'Worker')
+  assert.equal(activityBadgeTone(start), 'worker')
+
+  const handoff = feedEvent({ kind: 'handoff', category: 'handoffs' })
+  assert.equal(activityBadgeLabel(handoff), 'Handoff')
+  assert.equal(activityBadgeTone(handoff), 'handoff')
+
+  const question = feedEvent({ kind: 'question', category: 'handoffs' })
+  assert.equal(activityBadgeLabel(question), 'Pergunta')
+  assert.equal(activityBadgeTone(question), 'question')
+
+  const reply = feedEvent({ kind: 'reply', category: 'handoffs' })
+  assert.equal(activityBadgeLabel(reply), 'Resposta')
+  assert.equal(activityBadgeTone(reply), 'reply')
+
+  const item = feedEvent({ kind: 'item_closed', category: 'items' })
+  assert.equal(activityBadgeLabel(item), 'Item fechado')
+  assert.equal(activityBadgeTone(item), 'item')
+
+  const workerEscalation = feedEvent({ kind: 'escalation', category: 'workers' })
+  assert.equal(activityBadgeLabel(workerEscalation), 'Escalação')
+  assert.equal(activityBadgeTone(workerEscalation), 'worker')
+
+  const neutral = feedEvent({
+    kind: 'desconhecido' as ActivityFeedEventKind,
+    category: 'outros' as ActivityFeedCategory
+  })
+  assert.equal(activityBadgeTone(neutral), 'neutral')
+})
+
+test('activity-view: origem e destino separados preservam activityActorsText', () => {
+  assert.deepEqual(activityActorParts({ actorLabel: 'Bot Orca', targetLabel: 'Validador' }), {
+    actor: 'Bot Orca',
+    target: 'Validador',
+    hasTarget: true
+  })
+  assert.deepEqual(activityActorParts({ actorLabel: 'Bot Orca', targetLabel: 'Bot Orca' }), {
+    actor: 'Bot Orca',
+    target: '',
+    hasTarget: false
+  })
+  assert.deepEqual(activityActorParts({ actorLabel: 'desconhecido (abc123)', targetLabel: '' }), {
+    actor: 'desconhecido (abc123)',
+    target: '',
+    hasTarget: false
+  })
+  assert.deepEqual(activityActorParts({ actorLabel: '', targetLabel: 'Bot Destino' }), {
+    actor: 'Bot Destino',
+    target: '',
+    hasTarget: false
+  })
+  assert.deepEqual(activityActorParts({ actorLabel: '  ', targetLabel: '  ' }), {
+    actor: '',
+    target: '',
+    hasTarget: false
+  })
+
+  assert.equal(
+    activityActorsText({ actorLabel: 'Bot Orca', targetLabel: 'Validador' }),
+    'Bot Orca → Validador'
+  )
+  assert.equal(
+    activityActorsText({ actorLabel: 'Bot Orca', targetLabel: 'Bot Orca' }),
+    'Bot Orca'
+  )
+  assert.equal(
+    activityActorsText({ actorLabel: 'desconhecido (abc123)', targetLabel: '' }),
+    'desconhecido (abc123)'
+  )
+  assert.equal(activityActorsText({ actorLabel: 'Bot Orca', targetLabel: '  ' }), 'Bot Orca')
+})
+
+test('activity-view: countActivityFilters é coerente com filterActivityFeed e com a janela de 25', () => {
+  const events: ActivityFeedEvent[] = [
+    feedEvent({ id: 'h1', category: 'handoffs', kind: 'handoff' }),
+    feedEvent({ id: 'h2', category: 'handoffs', kind: 'question' }),
+    feedEvent({ id: 'w1', category: 'workers', kind: 'worker_start' }),
+    feedEvent({ id: 'w2', category: 'workers', kind: 'worker_done', outcome: 'done' }),
+    feedEvent({ id: 'w3', category: 'workers', kind: 'worker_finish', outcome: 'canceled' }),
+    feedEvent({ id: 'i1', category: 'items', kind: 'item_status' })
+  ]
+  const counts = countActivityFilters(events)
+  assert.deepEqual(counts, { all: 6, handoffs: 2, workers: 3, items: 1 })
+  assert.equal(counts.all, filterActivityFeed(events, 'all').length)
+  assert.equal(counts.handoffs, filterActivityFeed(events, 'handoffs').length)
+  assert.equal(counts.workers, filterActivityFeed(events, 'workers').length)
+  assert.equal(counts.items, filterActivityFeed(events, 'items').length)
+  assert.deepEqual(countActivityFilters(undefined), { all: 0, handoffs: 0, workers: 0, items: 0 })
+
+  const overflow = Array.from({ length: 30 }, (_, index) =>
+    feedEvent({
+      id: `ev:${index}`,
+      category: index < 10 ? 'handoffs' : index < 20 ? 'workers' : 'items',
+      kind: index < 10 ? 'handoff' : index < 20 ? 'worker_start' : 'item_status'
+    })
+  )
+  const capped = countActivityFilters(overflow)
+  assert.deepEqual(capped, { all: 25, handoffs: 10, workers: 10, items: 5 })
+  assert.equal(capped.all, filterActivityFeed(overflow, 'all').length)
+  assert.equal(capped.handoffs, filterActivityFeed(overflow, 'handoffs').length)
+  assert.equal(capped.workers, filterActivityFeed(overflow, 'workers').length)
+  assert.equal(capped.items, filterActivityFeed(overflow, 'items').length)
 })

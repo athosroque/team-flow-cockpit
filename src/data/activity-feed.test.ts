@@ -15,6 +15,7 @@ import {
   truncateFeedText,
   type ActivityFeedKnownBot
 } from './activity-feed'
+import { activityBadgeLabel, activityBadgeTone } from './activity-view'
 import type { ActivityFeedEvent, BotFsRecord, RawWorker, RawWorktree, TelemetrySnapshot } from '../types'
 
 const T = (hourUtc: number, minute: number, second = 0, day = 22) =>
@@ -1083,4 +1084,355 @@ test('snapshot: WorkerExecution preserva rawState do worker parado/erro', () => 
   const worker = snapshot.bots[0]?.activeWorkers.find((candidate) => candidate.dispatchId === 'ctx_paused')
   assert.ok(worker)
   assert.equal(worker?.rawState, 'stop_unknown')
+})
+
+test('feed: desfecho semântico de worker_done/worker_finish e categoria workers fora de handoffs', () => {
+  const events = buildActivityFeed({
+    knownBots: [
+      { id: 'bot-lead', name: 'Team lead-3D', chatId: 'sess-lead', sessionIds: ['sess-lead'] },
+      { id: 'bot-dev', name: 'Orca-Dev', chatId: 'sess-dev', sessionIds: ['sess-dev'] }
+    ],
+    contexts: [
+      {
+        id: 'ctx_ok',
+        assignee_handle: 'structworker_ok',
+        assignee_orca_session_id: 'sess-worker-ok',
+        creator_orca_session_id: 'sess-lead',
+        dispatched_at: '2026-12-22 12:00:00',
+        completed_at: '2026-12-22 12:05:00',
+        status: 'completed'
+      },
+      {
+        id: 'ctx_cancel',
+        assignee_handle: 'structworker_cancel',
+        assignee_orca_session_id: 'sess-worker-cancel',
+        creator_orca_session_id: 'sess-lead',
+        dispatched_at: '2026-12-22 12:01:00',
+        completed_at: '2026-12-22 12:06:00',
+        status: 'failed',
+        termination_reason: 'stopped'
+      },
+      {
+        id: 'ctx_err',
+        assignee_handle: 'structworker_err',
+        assignee_orca_session_id: 'sess-worker-err',
+        creator_orca_session_id: 'sess-lead',
+        dispatched_at: '2026-12-22 12:02:00',
+        completed_at: '2026-12-22 12:07:00',
+        status: 'failed',
+        last_failure: 'timeout no CI'
+      },
+      {
+        id: 'ctx_text',
+        assignee_handle: 'structworker_text',
+        assignee_orca_session_id: 'sess-worker-text',
+        creator_orca_session_id: 'sess-lead',
+        dispatched_at: '2026-12-22 12:03:00',
+        status: 'dispatched'
+      },
+      {
+        id: 'ctx_text_cancel',
+        assignee_handle: 'structworker_text_cancel',
+        assignee_orca_session_id: 'sess-worker-tc',
+        creator_orca_session_id: 'sess-lead',
+        dispatched_at: '2026-12-22 12:04:00',
+        status: 'dispatched'
+      }
+    ],
+    workerStates: [
+      { dispatch_id: 'ctx_ok', state: 'succeeded', agent_terminal_handle: 'structworker_ok', stage: 'settled' },
+      { dispatch_id: 'ctx_cancel', state: 'stopped', agent_terminal_handle: 'structworker_cancel', stage: 'process_stopped' },
+      {
+        dispatch_id: 'ctx_err',
+        state: 'failed',
+        agent_terminal_handle: 'structworker_err',
+        stage: 'process_exited',
+        last_error: 'timeout no CI'
+      },
+      { dispatch_id: 'ctx_text', state: 'ready', agent_terminal_handle: 'structworker_text', stage: 'input_accepted' },
+      {
+        dispatch_id: 'ctx_text_cancel',
+        state: 'ready',
+        agent_terminal_handle: 'structworker_text_cancel',
+        stage: 'input_accepted'
+      }
+    ],
+    messages: [
+      {
+        id: 'msg_done_ok',
+        from_handle: 'structworker_ok',
+        to_handle: 'run:run_ok',
+        type: 'worker_done',
+        subject: 'Cancelado a pedido do usuário',
+        body: 'Corrigi erro de digitação; sem erros. O usuário pediu cancelamento do item 2.',
+        payload: JSON.stringify({ outcome: 'succeeded', dispatchId: 'ctx_ok' }),
+        created_at: '2026-12-22 12:05:10'
+      },
+      {
+        id: 'msg_done_cancel',
+        from_handle: 'structworker_cancel',
+        to_handle: 'run:run_cancel',
+        type: 'worker_done',
+        subject: 'Tarefa interrompida',
+        body: 'Worker cancelado pelo operador antes de concluir.',
+        payload: JSON.stringify({ outcome: 'cancelled', dispatchId: 'ctx_cancel' }),
+        created_at: '2026-12-22 12:06:10'
+      },
+      {
+        id: 'msg_done_error',
+        from_handle: 'structworker_err',
+        to_handle: 'run:run_err',
+        type: 'worker_done',
+        subject: 'Falha no build',
+        body: 'Falhou ao rodar a suíte de testes.',
+        payload: JSON.stringify({ outcome: 'failed', dispatchId: 'ctx_err' }),
+        created_at: '2026-12-22 12:07:10'
+      },
+      {
+        id: 'msg_done_text_error',
+        from_handle: 'structworker_text',
+        to_handle: 'run:run_text',
+        type: 'worker_done',
+        subject: 'Erro: suíte quebrou no CI',
+        body: 'Falhou ao rodar os testes.',
+        created_at: '2026-12-22 12:08:10'
+      },
+      {
+        id: 'msg_done_text_cancel',
+        from_handle: 'structworker_text_cancel',
+        to_handle: 'run:run_tc',
+        type: 'worker_done',
+        subject: 'Interrompido pelo operador',
+        body: 'Execução cancelada a pedido do usuário.',
+        created_at: '2026-12-22 12:09:10'
+      },
+      {
+        id: 'msg_done_text_success',
+        from_handle: 'structworker_text',
+        to_handle: 'run:run_text',
+        type: 'worker_done',
+        subject: 'Corrigi erro de digitação e abri o PR',
+        body: 'Tudo verde, sem erros. Também tratei o cancelamento do item 2.',
+        created_at: '2026-12-22 12:08:20'
+      },
+      {
+        id: 'msg_bot_handoff',
+        from_handle: 'orca_session_id:sess-lead',
+        to_handle: 'orca_session_id:sess-dev',
+        type: 'handoff',
+        subject: 'Handoff bot a bot',
+        body: 'Contexto',
+        created_at: '2026-12-22 12:10:00'
+      },
+      {
+        id: 'msg_bot_question',
+        from_handle: 'orca_session_id:sess-dev',
+        to_handle: 'orca_session_id:sess-lead',
+        type: 'question',
+        subject: 'Pergunta bot a bot',
+        body: 'Qual caminho?',
+        created_at: '2026-12-22 12:10:10'
+      },
+      {
+        id: 'msg_bot_reply',
+        from_handle: 'orca_session_id:sess-lead',
+        to_handle: 'orca_session_id:sess-dev',
+        type: 'reply',
+        subject: 'Resposta bot a bot',
+        body: 'Siga pelo caminho A.',
+        created_at: '2026-12-22 12:10:20'
+      },
+      {
+        id: 'msg_bot_escalation',
+        from_handle: 'orca_session_id:sess-dev',
+        to_handle: 'orca_session_id:sess-lead',
+        type: 'escalation',
+        subject: 'Escalação bot a bot',
+        body: 'Preciso de decisão.',
+        created_at: '2026-12-22 12:10:30'
+      },
+      {
+        id: 'msg_worker_escalation',
+        from_handle: 'structworker_err',
+        to_handle: 'run:run_err',
+        type: 'escalation',
+        subject: 'Worker stopped on an error without reporting',
+        body: 'Sem detalhes',
+        payload: JSON.stringify({ turnOutcome: 'failure', dispatchId: 'ctx_err', error: 'boom' }),
+        created_at: '2026-12-22 12:10:40'
+      }
+    ]
+  })
+  const byId = new Map(events.map((event) => [event.id, event]))
+  const outcomeOf = (id: string) => byId.get(id)
+
+  assert.ok(events.length <= 25)
+
+  const doneMessage = outcomeOf('msg:msg_done_ok')
+  assert.equal(doneMessage?.category, 'workers')
+  assert.equal(doneMessage?.outcome, 'done')
+  assert.equal(activityBadgeLabel(doneMessage!), 'Concluído')
+  assert.equal(activityBadgeTone(doneMessage!), 'done')
+  assert.ok(doneMessage?.summary.includes('Cancelado'), 'texto do resumo é preservado sem virar o desfecho')
+
+  const doneFinish = outcomeOf('worker:finish:ctx_ok')
+  assert.equal(doneFinish?.category, 'workers')
+  assert.equal(doneFinish?.outcome, 'done')
+  assert.equal(activityBadgeLabel(doneFinish!), 'Concluído')
+  assert.equal(activityBadgeTone(doneFinish!), 'done')
+
+  const canceledMessage = outcomeOf('msg:msg_done_cancel')
+  assert.equal(canceledMessage?.category, 'workers')
+  assert.equal(canceledMessage?.outcome, 'canceled')
+  assert.equal(activityBadgeLabel(canceledMessage!), 'Cancelado')
+  assert.equal(activityBadgeTone(canceledMessage!), 'canceled')
+
+  const canceledFinish = outcomeOf('worker:finish:ctx_cancel')
+  assert.equal(canceledFinish?.outcome, 'canceled')
+  assert.equal(activityBadgeLabel(canceledFinish!), 'Cancelado')
+  assert.equal(activityBadgeTone(canceledFinish!), 'canceled')
+
+  const errorMessage = outcomeOf('msg:msg_done_error')
+  assert.equal(errorMessage?.category, 'workers')
+  assert.equal(errorMessage?.outcome, 'error')
+  assert.equal(activityBadgeLabel(errorMessage!), 'Erro')
+  assert.equal(activityBadgeTone(errorMessage!), 'error')
+
+  const errorFinish = outcomeOf('worker:finish:ctx_err')
+  assert.equal(errorFinish?.outcome, 'error')
+  assert.equal(activityBadgeLabel(errorFinish!), 'Erro')
+  assert.equal(activityBadgeTone(errorFinish!), 'error')
+
+  const textError = outcomeOf('msg:msg_done_text_error')
+  assert.equal(textError?.outcome, 'error')
+  assert.equal(activityBadgeLabel(textError!), 'Erro')
+
+  const textCancel = outcomeOf('msg:msg_done_text_cancel')
+  assert.equal(textCancel?.outcome, 'canceled')
+  assert.equal(activityBadgeLabel(textCancel!), 'Cancelado')
+
+  const textSuccess = outcomeOf('msg:msg_done_text_success')
+  assert.equal(textSuccess?.outcome, 'done')
+  assert.equal(activityBadgeLabel(textSuccess!), 'Concluído')
+
+  const start = outcomeOf('worker:start:ctx_ok')
+  assert.equal(start?.category, 'workers')
+  assert.equal(start?.outcome, undefined)
+  assert.equal(activityBadgeLabel(start!), 'Worker')
+
+  assert.equal(byId.get('msg:msg_bot_handoff')?.category, 'handoffs')
+  assert.equal(byId.get('msg:msg_bot_handoff')?.actorLabel, 'Team lead-3D')
+  assert.equal(byId.get('msg:msg_bot_handoff')?.targetLabel, 'Orca-Dev')
+  assert.equal(byId.get('msg:msg_bot_question')?.category, 'handoffs')
+  assert.equal(byId.get('msg:msg_bot_question')?.kind, 'question')
+  assert.equal(byId.get('msg:msg_bot_reply')?.category, 'handoffs')
+  assert.equal(byId.get('msg:msg_bot_reply')?.kind, 'reply')
+  assert.equal(byId.get('msg:msg_bot_escalation')?.category, 'handoffs')
+  assert.equal(byId.get('msg:msg_worker_escalation')?.category, 'workers')
+  assert.equal(byId.get('msg:msg_worker_escalation')?.outcome, undefined)
+
+  const handoffIds = events
+    .filter((event) => event.category === 'handoffs')
+    .map((event) => event.id)
+    .sort()
+  assert.deepEqual(handoffIds, [
+    'msg:msg_bot_escalation',
+    'msg:msg_bot_handoff',
+    'msg:msg_bot_question',
+    'msg:msg_bot_reply'
+  ])
+})
+
+test('feed: readActivityFeed lê payload/outcome do banco real e mantém categoria workers', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'tfc-feed-payload-'))
+  const paths: LocalUsageDbPaths = {
+    orchestrationDb: path.join(dir, 'orchestration.db'),
+    botItemsDb: path.join(dir, 'bot-items.sqlite'),
+    agentSessionDomainDb: path.join(dir, 'agent-session-domain.db'),
+    opencodeDb: path.join(dir, 'opencode.db')
+  }
+  const orch = new DatabaseSync(paths.orchestrationDb)
+  try {
+    orch.exec(`
+      CREATE TABLE messages (
+        id TEXT PRIMARY KEY,
+        from_handle TEXT NOT NULL,
+        to_handle TEXT NOT NULL,
+        type TEXT NOT NULL,
+        subject TEXT NOT NULL DEFAULT '',
+        body TEXT NOT NULL DEFAULT '',
+        run_id TEXT,
+        created_at TEXT,
+        payload TEXT
+      );
+    `)
+    const insert = orch.prepare(
+      'INSERT INTO messages (id, from_handle, to_handle, type, subject, body, run_id, created_at, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+    insert.run(
+      'msg_payload_failed',
+      'structworker_payload1',
+      'run:run_payload',
+      'worker_done',
+      'PR aberto e CI verde',
+      'Tudo certo no texto, mas o envelope registra falha.',
+      'run_payload',
+      '2026-12-22 12:00:00',
+      JSON.stringify({ outcome: 'failed', dispatchId: 'ctx_inexistente' })
+    )
+    insert.run(
+      'msg_payload_success',
+      'structworker_payload2',
+      'run:run_payload',
+      'worker_done',
+      'Cancelado a pedido do usuario',
+      'O usuario pediu cancelamento; sem erros no restante.',
+      'run_payload',
+      '2026-12-22 12:01:00',
+      JSON.stringify({ outcome: 'succeeded', dispatchId: 'ctx_inexistente' })
+    )
+    insert.run(
+      'msg_payload_handoff',
+      'orca_session_id:sess-lead',
+      'orca_session_id:sess-dev',
+      'handoff',
+      'Handoff entre bots',
+      'Contexto bot a bot',
+      'run_handoff',
+      '2026-12-22 12:02:00',
+      null
+    )
+    insert.run(
+      'msg_payload_escalation',
+      'structworker_payload1',
+      'run:run_payload',
+      'escalation',
+      'Worker stopped on an error without reporting',
+      'Sem detalhes',
+      'run_payload',
+      '2026-12-22 12:03:00',
+      JSON.stringify({ turnOutcome: 'failure', dispatchId: 'ctx_inexistente' })
+    )
+    const events = await readActivityFeed({
+      paths,
+      knownBots: [
+        { id: 'bot-lead', name: 'Team lead-3D', chatId: 'sess-lead', sessionIds: ['sess-lead'] },
+        { id: 'bot-dev', name: 'Orca-Dev', chatId: 'sess-dev', sessionIds: ['sess-dev'] }
+      ]
+    })
+    const byId = new Map(events.map((event) => [event.id, event]))
+    const failed = byId.get('msg:msg_payload_failed')
+    assert.equal(failed?.category, 'workers')
+    assert.equal(failed?.outcome, 'error')
+    assert.equal(activityBadgeLabel(failed!), 'Erro')
+    const success = byId.get('msg:msg_payload_success')
+    assert.equal(success?.category, 'workers')
+    assert.equal(success?.outcome, 'done')
+    assert.equal(activityBadgeLabel(success!), 'Concluído')
+    assert.equal(byId.get('msg:msg_payload_handoff')?.category, 'handoffs')
+    assert.equal(byId.get('msg:msg_payload_escalation')?.category, 'workers')
+  } finally {
+    orch.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
