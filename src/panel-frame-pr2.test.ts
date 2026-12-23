@@ -1,13 +1,14 @@
 import { assert, test } from 'orca/testing'
 import type {
   BotNode,
+  TaskFlowItem,
   TelemetrySnapshot,
   TokenRoundSeries,
   TokenUsageSummary,
   WorkerExecution
 } from './types'
 
-const NOW = Date.UTC(2026, 11, 21, 12, 0, 0)
+const NOW = Date.now() + 3_600_000
 const FOCUS_KEY = 'team-flow-cockpit:focus-mode:v1'
 
 type MockListener = (event: any) => void
@@ -144,7 +145,7 @@ function tokens(partial: Partial<TokenUsageSummary> = {}): TokenUsageSummary {
   }
 }
 
-function rounds(contexts: readonly number[]): TokenRoundSeries {
+function rounds(contexts: readonly number[], lastAtMs = NOW): TokenRoundSeries {
   const sorted = [...contexts].sort((a, b) => a - b)
   const median =
     sorted.length % 2 === 1
@@ -160,7 +161,7 @@ function rounds(contexts: readonly number[]): TokenRoundSeries {
   })
   return {
     rounds: contexts.map((context, index) => ({
-      atMs: NOW - (contexts.length - index) * 10_000,
+      atMs: lastAtMs - (contexts.length - index) * 10_000,
       input: Math.max(1, Math.round(context * 0.1)),
       cacheRead: Math.max(0, context - Math.max(1, Math.round(context * 0.1))),
       cacheWrite: 0,
@@ -230,7 +231,7 @@ function pr2Snapshot(): TelemetrySnapshot {
     name: 'Auditor Ocioso',
     avatar: { kind: 'asset', src: 'assets/bot-mascots/B1.svg' },
     accentHex: '#0f766e',
-    chatLastActivityAtMs: NOW - 15 * 60_000
+    chatLastActivityAtMs: NOW - 15 * 3_600_000
   })
   const idleCleanSsh = makeBot({
     id: 'bot-ssh',
@@ -239,7 +240,7 @@ function pr2Snapshot(): TelemetrySnapshot {
     hostId: 'runtime:paired-env',
     hostKind: 'ssh',
     hostDetail: 'paired-env',
-    chatLastActivityAtMs: NOW - 20 * 60_000
+    chatLastActivityAtMs: NOW - 20 * 3_600_000
   })
   const busyIdleBot = makeBot({
     id: 'bot-busy',
@@ -262,6 +263,176 @@ function pr2Snapshot(): TelemetrySnapshot {
       inProgress: 1,
       waiting: 0,
       activeWorkersLocal: 1,
+      activeWorkersSsh: 0
+    },
+    warnings: []
+  }
+}
+
+function focusEdgeSnapshot(): TelemetrySnapshot {
+  const staleTelemetryChat = {
+    sessionId: 'chat-stale-home',
+    title: 'Home',
+    isHome: true,
+    lastActivityAtMs: NOW - 67 * 3_600_000,
+    hasLocalTelemetry: true
+  }
+  const staleRounds = rounds(
+    Array.from({ length: 34 }, (_, index) => (index === 33 ? 86_200 : 50_000 + index * 500)),
+    NOW - 67 * 3_600_000
+  )
+  const activeWorker: WorkerExecution = {
+    dispatchId: 'ctx_focus_worker',
+    taskId: 'task-focus-worker',
+    parentBotId: 'bot-focus-working',
+    parentBotName: 'Bot Executando',
+    agent: 'opencode',
+    agentIconSrc: null,
+    modelLabel: 'OpenCode Go · deepseek-v4.1-flash',
+    host: 'Local',
+    hostId: 'local',
+    hostKind: 'local',
+    workspaceId: 'ws-focus-worker',
+    workspaceLabel: 'focus-worker',
+    state: 'working',
+    startedAtMs: NOW - 60_000,
+    lastOutputAtMs: NOW - 5_000,
+    rounds: rounds([40_000, 50_000], NOW - 30_000),
+    tokens: tokens({ input: 1_000, output: 200, cacheRead: 4_000 }),
+    modelContextLimit: 200_000
+  }
+  const errorWorker: WorkerExecution = {
+    ...activeWorker,
+    dispatchId: 'ctx_focus_error',
+    taskId: 'task-focus-error',
+    parentBotId: 'bot-focus-error',
+    parentBotName: 'Bot Erro',
+    state: 'failed',
+    attentionKind: 'error'
+  }
+  const bots: BotNode[] = [
+    makeBot({
+      id: 'bot-stale-history',
+      name: 'Bot Histórico 67h',
+      liveState: 'idle',
+      chatScopeLabel: 'Home',
+      telemetryChat: staleTelemetryChat,
+      latestChat: staleTelemetryChat,
+      hasLocalTelemetry: true,
+      chatTokens: tokens({ input: 8_000, output: 1_200, cacheRead: 30_000 }),
+      chatRounds: staleRounds,
+      modelContextLimit: 1_048_576,
+      chatLastActivityAtMs: NOW - 67 * 3_600_000,
+      lastActivityAtMs: NOW - 67 * 3_600_000
+    }),
+    makeBot({
+      id: 'bot-frontend-3d',
+      name: 'Frontend-3D',
+      liveState: 'idle',
+      chatScopeLabel: 'Home',
+      telemetryChat: staleTelemetryChat,
+      latestChat: staleTelemetryChat,
+      hasLocalTelemetry: true,
+      chatTokens: tokens({ input: 6_000, output: 900, cacheRead: 22_000 }),
+      chatRounds: staleRounds,
+      modelContextLimit: 1_048_576,
+      chatLastActivityAtMs: NOW - 72 * 3_600_000,
+      lastActivityAtMs: NOW - 72 * 3_600_000
+    }),
+    makeBot({
+      id: 'bot-paused-stale',
+      name: 'Bot Pausado Antigo',
+      liveState: 'idle',
+      paused: true,
+      chatLastActivityAtMs: NOW - 3 * 24 * 3_600_000
+    }),
+    makeBot({
+      id: 'bot-focus-working',
+      name: 'Bot Executando',
+      liveState: 'working',
+      activeWorkers: [activeWorker],
+      chatScopeLabel: 'Home',
+      telemetryChat: staleTelemetryChat,
+      latestChat: staleTelemetryChat,
+      hasLocalTelemetry: true,
+      chatTokens: tokens({ input: 5_000, output: 500, cacheRead: 20_000 }),
+      chatRounds: rounds([40_000, 50_000, 60_000], NOW - 60_000),
+      modelContextLimit: 1_048_576,
+      chatLastActivityAtMs: NOW - 3 * 24 * 3_600_000,
+      lastActivityAtMs: NOW - 3 * 24 * 3_600_000
+    }),
+    makeBot({
+      id: 'bot-focus-needs',
+      name: 'Bot Needs You',
+      needsYouCount: 1,
+      chatLastActivityAtMs: NOW - 4 * 24 * 3_600_000
+    }),
+    makeBot({
+      id: 'bot-focus-blocked',
+      name: 'Bot Bloqueado',
+      liveState: 'idle',
+      chatLastActivityAtMs: NOW - 4 * 24 * 3_600_000
+    }),
+    makeBot({
+      id: 'bot-focus-error',
+      name: 'Bot Erro',
+      liveState: 'idle',
+      activeWorkers: [errorWorker],
+      chatLastActivityAtMs: NOW - 4 * 24 * 3_600_000
+    }),
+    makeBot({
+      id: 'bot-focus-recent',
+      name: 'Bot Recente 10 min',
+      liveState: 'idle',
+      chatLastActivityAtMs: NOW - 10 * 60_000,
+      lastActivityAtMs: NOW - 10 * 60_000
+    }),
+    makeBot({
+      id: 'bot-paused-recent',
+      name: 'Bot Pausado Recente',
+      liveState: 'idle',
+      paused: true,
+      chatLastActivityAtMs: NOW - 10 * 60_000
+    })
+  ]
+  const items: TaskFlowItem[] = [
+    {
+      number: 901,
+      title: 'Backlog sem execução ativa',
+      ownerBotId: 'bot-frontend-3d',
+      ownerBotName: 'Frontend-3D',
+      currentStage: 'spec',
+      nextStepLabel: 'Aguardando priorização',
+      status: 'planned',
+      progressPct: 0,
+      linkedDispatches: [],
+      updatedAtMs: NOW - 60_000
+    },
+    {
+      number: 902,
+      title: 'Item bloqueado',
+      ownerBotId: 'bot-focus-blocked',
+      ownerBotName: 'Bot Bloqueado',
+      currentStage: 'autor',
+      nextStepLabel: 'Destravar item',
+      status: 'blocked',
+      progressPct: 20,
+      linkedDispatches: [],
+      updatedAtMs: NOW - 4 * 24 * 3_600_000
+    }
+  ]
+  return {
+    generatedAtMs: NOW,
+    revision: 3,
+    bots,
+    items,
+    sessionBots: {},
+    edges: [],
+    summary: {
+      needsYou: 1,
+      inProgress: 1,
+      waiting: 1,
+      activeWorkersLocal: 2,
       activeWorkersSsh: 0
     },
     warnings: []
@@ -596,6 +767,107 @@ test('PR2 Estágio 1: painel principal com bots compactos, Modo Foco, header sep
     assert.ok(dom.root.innerHTML.includes('class="diag-popover"'))
     clickDocument(new MockElement())
     assert.equal(dom.root.innerHTML.includes('class="diag-popover"'), false)
+
+    // 6) Modo Foco: inativos/ociosos com telemetria histórica ficam ocultos; ativos,
+    // alertas, recentes e pausados recentes seguem visíveis.
+    dom.emitSnapshot(focusEdgeSnapshot())
+    html = dom.root.innerHTML
+    assert.ok(html.includes('9 de 9 visíveis'))
+    const staleHistoryCard = sliceCard(html, 'bot-stale-history')
+    assert.ok(staleHistoryCard.includes('86,2k'))
+    assert.ok(staleHistoryCard.includes('34 rodadas'))
+    const frontendCard = sliceCard(html, 'bot-frontend-3d')
+    assert.ok(frontendCard.includes('1 item'))
+    assert.ok(frontendCard.includes('34 rodadas'))
+
+    // Barra horizontal `última rodada` removida do card e do subcard, mantendo pílulas e gráfico.
+    const workingCard = sliceCard(html, 'bot-focus-working')
+    assert.ok(workingCard.includes('ctx-pill'))
+    assert.ok(workingCard.includes('cache-hit-pill'))
+    assert.ok(workingCard.includes('bot-tokens'))
+    assert.ok(workingCard.includes('↑ '))
+    assert.ok(workingCard.includes('↻ '))
+    assert.ok(workingCard.includes('↓ '))
+    assert.ok(workingCard.includes('bot-chart-area'))
+    assert.equal(workingCard.includes('bot-hbar'), false)
+    assert.equal(workingCard.includes('bot-hbar-label'), false)
+    assert.equal(workingCard.includes('>última rodada<'), false)
+
+    clickRoot(target({ toggleThread: 'ctx_focus_worker' }))
+    html = dom.root.innerHTML
+    const threadStart = html.indexOf('data-dom-key="thread:ctx_focus_worker"')
+    assert.ok(threadStart >= 0, 'subcard do worker deveria existir')
+    const nextThread = html.indexOf('data-dom-key="thread:', threadStart + 10)
+    const subcard = html.slice(threadStart, nextThread > threadStart ? nextThread : html.length)
+    assert.ok(subcard.includes('worker-telemetry'))
+    assert.ok(subcard.includes('ctx-pill'))
+    assert.ok(subcard.includes('cache-hit-pill'))
+    assert.ok(subcard.includes('bot-tokens'))
+    assert.ok(subcard.includes('↑ '))
+    assert.ok(subcard.includes('↻ '))
+    assert.ok(subcard.includes('↓ '))
+    assert.ok(subcard.includes('bot-chart-area'))
+    assert.equal(subcard.includes('bot-hbar'), false)
+    assert.equal(subcard.includes('bot-hbar-label'), false)
+    assert.equal(subcard.includes('>última rodada<'), false)
+
+    clickRoot(target({ toggleFocusMode: '1' }))
+    html = dom.root.innerHTML
+    assert.equal(dom.storage.map.get(FOCUS_KEY), '1')
+    assert.ok(html.includes('title="Modo Foco: oculta bots ociosos/inativos sem atividade recente"'))
+    assert.equal(html.includes('data-bot-card="bot-stale-history"'), false)
+    assert.equal(html.includes('data-bot-card="bot-frontend-3d"'), false)
+    assert.equal(html.includes('data-bot-card="bot-paused-stale"'), false)
+    for (const visibleId of [
+      'bot-focus-working',
+      'bot-focus-needs',
+      'bot-focus-blocked',
+      'bot-focus-error',
+      'bot-focus-recent',
+      'bot-paused-recent'
+    ]) {
+      assert.ok(html.includes(`data-bot-card="${visibleId}"`), `${visibleId} deveria permanecer visível`)
+    }
+    assert.ok(html.includes('6 de 9 visíveis'))
+    assert.ok(html.includes('3 ocultos'))
+
+    // 7) Desligar o Modo Foco volta a exibir todos os bots.
+    clickRoot(target({ toggleFocusMode: '1' }))
+    html = dom.root.innerHTML
+    assert.equal(dom.storage.map.get(FOCUS_KEY), '0')
+    for (const botId of [
+      'bot-stale-history',
+      'bot-frontend-3d',
+      'bot-paused-stale',
+      'bot-focus-working',
+      'bot-focus-needs',
+      'bot-focus-blocked',
+      'bot-focus-error',
+      'bot-focus-recent',
+      'bot-paused-recent'
+    ]) {
+      assert.ok(html.includes(`data-bot-card="${botId}"`), `${botId} deveria reaparecer sem foco`)
+    }
+    assert.ok(html.includes('9 de 9 visíveis'))
+    assert.equal(html.includes('3 ocultos'), false)
+
+    // 8) Bot filtrado por selectedBotId permanece visível mesmo inativo no Modo Foco.
+    clickRoot(target({ selectBot: 'bot-stale-history' }))
+    html = dom.root.innerHTML
+    assert.ok(sliceCard(html, 'bot-stale-history').includes('selected'))
+    clickRoot(target({ toggleFocusMode: '1' }))
+    html = dom.root.innerHTML
+    assert.ok(html.includes('data-bot-card="bot-stale-history"'))
+    assert.equal(html.includes('data-bot-card="bot-frontend-3d"'), false)
+    assert.equal(html.includes('data-bot-card="bot-paused-stale"'), false)
+    assert.ok(html.includes('7 de 9 visíveis'))
+    assert.ok(html.includes('2 ocultos'))
+    clickRoot(target({ selectBot: 'bot-stale-history' }))
+    html = dom.root.innerHTML
+    assert.equal(html.includes('data-bot-card="bot-stale-history"'), false)
+    assert.ok(html.includes('6 de 9 visíveis'))
+    assert.ok(html.includes('3 ocultos'))
+    clickRoot(target({ toggleFocusMode: '1' }))
   } finally {
     dom.dispose()
   }

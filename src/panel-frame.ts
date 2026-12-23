@@ -151,7 +151,6 @@ import {
   botContextHealth,
   botTokenUsageParts,
   cacheHitRate,
-  contextPercentValue,
   contextTier,
   contextTierLabel,
   detectCacheMissRound,
@@ -1025,24 +1024,6 @@ function botMissBadge(series: TokenRoundSeries): string {
   const missCount = typeof series.missCount === 'number' ? series.missCount : 0
   if (missCount <= 0) return ''
   return `<span class="pill miss-alert" title="Queda de prompt cache em ${missCount} rodada${missCount === 1 ? '' : 's'} (> 1) ao longo da sessão: contexto reenviado como entrada nova (marcadas em âmbar quando exibidas nas últimas rodadas)">⚠ ${missCount}× cache miss</span>`
-}
-
-function botHbarHtml(
-  lastContext: number,
-  effectiveCap: number,
-  health: BotContextHealth,
-  inactive: boolean
-): string {
-  const percent = contextPercentValue(lastContext, effectiveCap)
-  const width = Math.min(100, Math.max(0, percent))
-  const aria = `Última rodada: ${formatRoundToken(lastContext)} de ${formatCapLabel(effectiveCap)} (${formatContextPercent(lastContext, effectiveCap)})`
-  return `<div class="bot-hbar-wrap${inactive ? ' bot-metrics-dim' : ''}" data-dom-key="bot-hbar" title="${esc(aria)}">
-      <span class="bot-hbar-label">última rodada</span>
-      <div class="bot-hbar-track" role="img" aria-label="${esc(aria)}">
-        <div class="bot-hbar-fill ctx-fill-${health}" style="width:${width.toFixed(1)}%"></div>
-      </div>
-      <span class="bot-hbar-label">${esc(`${formatContextPercent(lastContext, effectiveCap)} de ${formatCapLabel(effectiveCap)}`)}</span>
-    </div>`
 }
 
 function botRoundCacheMiss(series: TokenRoundSeries, index: number): boolean {
@@ -2798,7 +2779,6 @@ function workerTelemetryHtml(worker: WorkerExecution, friendlyLabel?: string): s
       : ''
   return `<div class="worker-telemetry" data-dom-key="thread-telemetry:${esc(worker.dispatchId)}">
       <div class="worker-telemetry-row">${ctxPill}${tokensPill}${cacheHitHtml}${missPill}</div>
-      ${botHbarHtml(lastContext, cap, health, false)}
       ${botChartHtml({ name: chartLabel, chatScopeLabel: chartLabel }, series, cap, false, {
         hideScopePrefix: true,
         rightLabel: workerTotalDurationText(worker)
@@ -3321,6 +3301,30 @@ function isIdleCleanBot(bot: BotNode): boolean {
   return botHomeIsClean(bot)
 }
 
+/** Modo Foco oculta inativos/ociosos sem atividade recente, mesmo com telemetria histórica. */
+function isHiddenByFocusMode(bot: BotNode): boolean {
+  if (selectedBotId === bot.id) return false
+  if (botHasActiveWorker(bot) || isBotWorking(bot)) return false
+  if (bot.needsYouCount > 0 || bot.liveState === 'blocked') return false
+  const attentionKinds = botAttentionKinds(bot)
+  if (attentionKinds.size > 0) return false
+  const now = relativeNow()
+  const visual = botVisualStateFor(bot, attentionKinds, now)
+  if (visual.isInactive) return true
+  if (
+    visual.key === 'blocked' ||
+    visual.key === 'needs' ||
+    visual.key === 'active' ||
+    visual.key === 'reviewing' ||
+    visual.key === 'waiting'
+  ) {
+    return false
+  }
+  const lastAtMs = botLastActivityMs(bot)
+  if (!lastAtMs) return true
+  return formatRoundRecency(lastAtMs, now).stale
+}
+
 function botCompactAlertsHtml(bot: BotNode, ownerLabel: string): string {
   const pills = [
     bot.needsYouCount > 0
@@ -3440,10 +3444,6 @@ function botCard(
       ? bot.modelContextLimit
       : undefined
   const effectiveCap = effectiveContextCap(modelCap)
-  const lastContext = series?.lastContext ?? 0
-  const health: BotContextHealth = series
-    ? botContextHealth(lastContext, effectiveCap)
-    : 'green'
   const lastAtMs = botLastActivityMs(bot)
   const workingNow = visual.isExecuting
   const recency = formatRoundRecency(lastAtMs, now, {
@@ -3469,7 +3469,6 @@ function botCard(
   const effortPill = botEffortPill(bot)
   const host = hostDisplayOfBot(bot)
   const hostBadge = host.hostKind === 'ssh' ? hostPill(host.host, host.hostDetail, host.hostKind) : ''
-  const hbarHtml = series ? botHbarHtml(lastContext, effectiveCap, health, recency.stale) : ''
   const chartExpanded = !visual.isIdle || expandedBotCharts.has(bot.id)
   const chartHtml = series
     ? botChartHtml(bot, series, effectiveCap, recency.stale, {
@@ -3532,7 +3531,6 @@ function botCard(
         <span class="bot-metrics${recency.stale ? ' bot-metrics-dim' : ''}">${telemetryPills}</span>
         ${hostBadge}
       </div>
-      ${hbarHtml}
       ${chartHtml}
       ${homePromptLine}
       ${threads}
@@ -3701,10 +3699,11 @@ function botsSection(snap: TelemetrySnapshot): string {
   const counts = countBotStateFilters(scopedBots, snap.items)
   const visible = filterBotsByState(scopedBots, snap.items, botStateFilter)
   const visibleBotIds = new Set(visible.map((bot) => bot.id))
-  const idleBotsInView = visible.filter((bot) => isIdleCleanBot(bot))
-  const focusHiddenIds = focusMode ? new Set(idleBotsInView.map((bot) => bot.id)) : new Set<string>()
+  const focusHiddenIds = focusMode
+    ? new Set(visible.filter((bot) => isHiddenByFocusMode(bot)).map((bot) => bot.id))
+    : new Set<string>()
   const displayedBots = visible.filter((bot) => !focusHiddenIds.has(bot.id))
-  const hiddenByFocusCount = idleBotsInView.length
+  const hiddenByFocusCount = focusHiddenIds.size
   const openItemsCount = snap.items.filter(
     (item) => item.status !== 'done' && visibleBotIds.has(item.ownerBotId)
   ).length
@@ -3718,7 +3717,7 @@ function botsSection(snap: TelemetrySnapshot): string {
       <button type="button" class="bot-order-mode-btn${botOrderMode === 'manual' ? ' active' : ''}" data-bot-order-mode="manual" aria-pressed="${botOrderMode === 'manual' ? 'true' : 'false'}" title="Ordenação manual: arraste pelo grip ⋮⋮ para reordenar">⋮⋮ Manual</button>
     </div>`
 
-  const focusToggle = `<button type="button" class="fbtn focus-toggle${focusMode ? ' active' : ''}" data-toggle-focus-mode="1" data-dom-key="focus-toggle" aria-pressed="${focusMode ? 'true' : 'false'}" title="Modo Foco: oculta bots ociosos com Home limpo">Modo Foco</button>`
+  const focusToggle = `<button type="button" class="fbtn focus-toggle${focusMode ? ' active' : ''}" data-toggle-focus-mode="1" data-dom-key="focus-toggle" aria-pressed="${focusMode ? 'true' : 'false'}" title="Modo Foco: oculta bots ociosos/inativos sem atividade recente">Modo Foco</button>`
 
   const focusHiddenCounter = focusMode
     ? `<button type="button" class="fbtn subtle focus-hidden" data-toggle-focus-mode="1" data-dom-key="focus-hidden-count" title="${esc(`${hiddenByFocusCount} ${hiddenByFocusCount === 1 ? 'bot ocioso oculto' : 'bots ociosos ocultos'} pelo Modo Foco · clique para mostrar`)}">${hiddenByFocusCount} ${hiddenByFocusCount === 1 ? 'oculto' : 'ocultos'}</button>`
