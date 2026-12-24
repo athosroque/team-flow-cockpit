@@ -261,13 +261,19 @@ for (const entryPoint of ENTRY_POINTS) {
       'data/diagnostics-export.ts',
       'data/handoff-view.ts',
       'data/done-history.ts',
-      'data/pr-ci-filters.ts'
+      'data/pr-ci-filters.ts',
+      'data/task-checklist-view.ts'
     ]) {
       assert.ok(
         reachedNames.includes(browserSafeModule),
         `${entryPoint} deveria alcançar ${browserSafeModule} em runtime browser-safe`
       )
     }
+    assert.equal(
+      reachedNames.includes('data/session-tasks.ts'),
+      false,
+      'session-tasks.ts é Node-only e não pode entrar no grafo do painel'
+    )
     assert.ok(
       reachedNames.every((name) => forbiddenName(name) === null),
       `nenhum módulo Node-only deveria ser alcançado: ${reachedNames.join(', ')}`
@@ -278,7 +284,8 @@ for (const entryPoint of ENTRY_POINTS) {
 for (const browserSafeModule of [
   'data/done-history.ts',
   'data/pr-ci-filters.ts',
-  'data/worker-alerts.ts'
+  'data/worker-alerts.ts',
+  'data/task-checklist-view.ts'
 ]) {
   test(`${browserSafeModule}: módulo puro é 100% browser-safe (sem node:* nem módulos proibidos)`, () => {
     const entry = join(SRC_DIR, browserSafeModule)
@@ -310,12 +317,23 @@ for (const browserSafeModule of [
       'data/orca-cli-bridge.ts',
       'data/graph-builder.ts',
       'data/bot-fs-reader.ts',
-      'data/terminal-peek.ts'
+      'data/terminal-peek.ts',
+      'data/session-tasks.ts'
     ]) {
       assert.equal(reachedNames.includes(forbidden), false, `${browserSafeModule} não pode alcançar ${forbidden}`)
     }
   })
 }
+
+test('data/session-tasks.ts é Node-only (importa node:*) e não é alcançável pelo painel', () => {
+  const entry = join(SRC_DIR, 'data/session-tasks.ts')
+  assert.ok(existsSync(entry), 'data/session-tasks.ts deveria existir em src/')
+  const source = readFileSync(entry, 'utf8')
+  assert.equal(/\bfrom\s+['"]node:/.test(source), true, 'session-tasks deve importar node:*')
+  const { reached } = walkFrom(join(SRC_DIR, 'panel-frame.ts'))
+  const reachedNames = reached.map((file) => relative(SRC_DIR, file).split(sep).join('/'))
+  assert.equal(reachedNames.includes('data/session-tasks.ts'), false)
+})
 
 interface EsbuildLike {
   build(options: Record<string, unknown>): Promise<{ outputFiles?: { contents: Uint8Array }[] }>
