@@ -602,8 +602,7 @@ function pickRecentNonHomeChat(
     const isActive =
       signal.chat.closed !== true &&
       ((options.activeChatIds?.has(key) ?? false) || signal.activityAtMs !== undefined)
-    const isRunning =
-      (options.activeChatIds?.has(key) ?? false) || (options.runningChatIds?.has(key) ?? false)
+    const isRunning = options.runningChatIds?.has(key) ?? false
     if (!hasTelemetry && !isActive && !isRunning) continue
     const roundsCount = telemetry.rounds
       ? Number.isFinite(telemetry.rounds.total) && telemetry.rounds.total > 0

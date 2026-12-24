@@ -5467,6 +5467,47 @@ test('Item 148 Opção C: --chat new com sessão ativa (working) marca isRunning
   assert.equal(bot?.recentNonHomeChat?.isRunning, true)
 })
 
+test('Item 148 Opção C: --chat new com sessão idle nunca marca isRunning', () => {
+  const usage = emptyUsageSnapshot()
+  addChatTelemetry(usage, 'chat-new', NOW - 10_000)
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'oc-bot', id: 'bot-oc', name: 'OC Bot', agent: 'opencode' })],
+    botMeta: [{ id: 'bot-oc', name: 'OC Bot', agent: 'opencode', hostKind: 'local' }],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-chat-new',
+        bot: 'OC Bot',
+        hostId: 'local',
+        status: 'idle',
+        lastActivityAt: NOW - 10_000,
+        agents: [
+          {
+            state: 'idle',
+            agentType: 'opencode',
+            orcaSessionId: 'chat-new',
+            address: 'orca_session_id:chat-new'
+          }
+        ]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'bot-oc': [
+        { id: 'chat-home', title: 'Home', home: true, lastActivityAt: NOW - 43 * 3_600_000 },
+        { id: 'chat-new', title: 'Nova sessão', home: false, closed: false, lastActivityAt: NOW - 5_000 }
+      ]
+    },
+    localUsage: usage
+  })
+  const bot = snap.bots[0]
+  assert.equal(bot?.recentNonHomeChat?.sessionId, 'chat-new')
+  assert.equal(bot?.recentNonHomeChat?.isRunning, false)
+})
+
 test('telemetria: múltiplos --chat new escolhe o elegível mais recente com telemetria, nunca a Home, e omite quando não há elegível', () => {
   const usage = emptyUsageSnapshot()
   usage.chatTelemetryAvailable = { 'chat-home': false }

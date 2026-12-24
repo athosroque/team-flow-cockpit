@@ -948,8 +948,9 @@ function chatAgoPillText(atMs: number | undefined, now: number): string {
 
 function chatAgoStateText(chat: RecentNonHomeChat, now: number): string {
   const atMs = recentChatActivityMs(chat)
+  const age = formatAgeCompact(atMs, now)
   if (chat.isRunning === true) {
-    return `● Executando${atMs ? ` · ${chatAgoText(atMs, now)}` : ''}`
+    return age ? `● Executando · ${age}` : '● Executando'
   }
   return chatAgoPillText(atMs, now)
 }
@@ -2615,9 +2616,12 @@ function refreshRelativeTimes(): void {
       if (!Number.isFinite(at) || at <= 0) continue
       const kind = el.dataset.relativeKind
       if (kind === 'chat-ago') {
+        const age = formatAgeCompact(at, now)
         const label =
           el.dataset.chatRunning === '1'
-            ? `● Executando · ${chatAgoText(at, now)}`
+            ? age
+              ? `● Executando · ${age}`
+              : '● Executando'
             : chatAgoPillText(at, now)
         el.textContent =
           activePanelLocale() === 'en' ? translateUiTextToEnglish(label) : label
