@@ -30,11 +30,13 @@ export const CLICKABLE_CURSOR_SELECTORS = [
   '.bot-home-name',
   '.thread-title-link',
   '.thread-chat-title',
-  '.bot-secondary-chat-title-btn',
+  '.bot-secondary-chat-link',
   '.thread-item-link',
   '.bots-host-btn',
   '[data-copy-dispatch-id]'
 ]
+
+export const STATIC_CONTROL_SELECTORS = ['.worker-icon', '.thread-worker-name']
 
 export const DASHED_BORDER_SELECTORS = ['.bot-card', '.pa-row', '.thread', '.bot-secondary-chat-row']
 
@@ -188,7 +190,25 @@ const CLICK_PROBES = {
     {
       id: 'ended-chat-title-open-bot',
       kind: 'open-bot',
-      selector: '.bot-card[data-bot-card="bot-chefe-entrega"] .bot-secondary-chat-title-btn',
+      selector: '.bot-card[data-bot-card="bot-chefe-entrega"] .bot-secondary-chat-link',
+      expected: { botId: 'bot-chefe-entrega', chatId: 'a1530001-0000-4000-8000-000000000002' }
+    },
+    {
+      id: 'ended-chat-avatar-open-bot',
+      kind: 'open-bot',
+      selector: '.bot-card[data-bot-card="bot-chefe-entrega"] .bot-secondary-chat-link .chat-origin-avatar',
+      expected: { botId: 'bot-chefe-entrega', chatId: 'a1530001-0000-4000-8000-000000000002' }
+    },
+    {
+      id: 'ended-chat-clean-title-open-bot',
+      kind: 'open-bot',
+      selector: '.bot-card[data-bot-card="bot-chefe-entrega"] .bot-secondary-chat-link .bot-secondary-chat-title',
+      expected: { botId: 'bot-chefe-entrega', chatId: 'a1530001-0000-4000-8000-000000000002' }
+    },
+    {
+      id: 'ended-chat-pill-open-bot',
+      kind: 'open-bot',
+      selector: '.bot-card[data-bot-card="bot-chefe-entrega"] .bot-secondary-chat-link .bot-secondary-chat-meta',
       expected: { botId: 'bot-chefe-entrega', chatId: 'a1530001-0000-4000-8000-000000000002' }
     },
     {
@@ -211,6 +231,16 @@ const CLICK_PROBES = {
       selector:
         '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-legend [data-copy-dispatch-id="ctx_ui153_orca_dev_w2"]',
       expected: { dispatchId: 'ctx_ui153_orca_dev_w2' }
+    },
+    {
+      id: 'worker2-static-icon-no-action',
+      kind: 'static',
+      selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-head > .worker-icon'
+    },
+    {
+      id: 'worker2-static-worker-label-no-action',
+      kind: 'static',
+      selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-legend .thread-worker-name'
     },
     toggleProbe('worker2-toggle-open', 'ctx_ui153_orca_dev_w2', '.thread-toggle', true),
     toggleProbe('worker2-toggle-close', 'ctx_ui153_orca_dev_w2', '.thread-toggle', false),
@@ -248,7 +278,7 @@ const CLICK_PROBES = {
     {
       id: 'ended-chat-title-open-bot',
       kind: 'open-bot',
-      selector: '.bot-card[data-bot-card="bot-team-lead-3d"] .bot-secondary-chat-title-btn',
+      selector: '.bot-card[data-bot-card="bot-team-lead-3d"] .bot-secondary-chat-link',
       expected: { botId: 'bot-team-lead-3d', chatId: 'a1530004-0000-4000-8000-000000000002' }
     },
     {
@@ -279,8 +309,18 @@ const CLICK_PROBES = {
     {
       id: 'arquiteto-ended-chat',
       kind: 'open-bot',
-      selector: '.bot-card[data-bot-card="bot-arquiteto-cloud"] .bot-secondary-chat-title-btn',
+      selector: '.bot-card[data-bot-card="bot-arquiteto-cloud"] .bot-secondary-chat-link',
       expected: { botId: 'bot-arquiteto-cloud', chatId: 'a1530005-0000-4000-8000-000000000002' }
+    },
+    {
+      id: 'arquiteto-static-icon-no-action',
+      kind: 'static',
+      selector: '.thread[data-thread-key="ctx_ui153_arquiteto_w1"] .thread-head > .worker-icon'
+    },
+    {
+      id: 'arquiteto-static-worker-label-no-action',
+      kind: 'static',
+      selector: '.thread[data-thread-key="ctx_ui153_arquiteto_w1"] .thread-legend .thread-worker-name'
     },
     {
       id: 'integrador-running-chat',
@@ -322,7 +362,7 @@ const CLICK_PROBES = {
     {
       id: 'platform-ended-chat',
       kind: 'open-bot',
-      selector: '.bot-card[data-bot-card="bot-platform-dev"] .bot-secondary-chat-title-btn',
+      selector: '.bot-card[data-bot-card="bot-platform-dev"] .bot-secondary-chat-link',
       expected: { botId: 'bot-platform-dev', chatId: 'a1530006-0000-4000-8000-000000000004' }
     },
     {
@@ -578,6 +618,11 @@ export function evaluateClickContract(input = {}) {
         requireDropdownUnchanged()
         break
       }
+      case 'static': {
+        requireNoNavigation()
+        requireDropdownUnchanged()
+        break
+      }
       default:
         addIssue(`kind de probe desconhecido: ${kind}`)
     }
@@ -650,11 +695,33 @@ export function findSiblingCollisions(groups) {
 
 export function evaluateCssGeometry(input = {}) {
   const clickableCursors = Array.isArray(input.clickableCursors) ? input.clickableCursors : []
+  const staticControls = Array.isArray(input.staticControls) ? input.staticControls : []
   const dashedBorders = Array.isArray(input.dashedBorders) ? input.dashedBorders : []
   const overflow = Array.isArray(input.overflow) ? input.overflow : []
   const siblingGroups = Array.isArray(input.siblingGroups) ? input.siblingGroups : []
   const issues = []
   const results = []
+
+  const staticIssues = []
+  for (const entry of staticControls) {
+    const cursor = String(entry?.cursor ?? '')
+    const tagName = String(entry?.tagName ?? '').toLowerCase()
+    const interactive = entry?.interactive === true || cursor === 'pointer' || tagName === 'button'
+    if (interactive) {
+      staticIssues.push(entry)
+      issues.push({
+        rule: 'static-not-clickable',
+        message: `${entry?.viewport ? `[${entry.viewport}] ` : ''}${entry?.selector ?? ''} (${entry?.label ?? ''}) deveria ser estático, mas tem cursor "${cursor}"${tagName ? ` e tag <${tagName}>` : ''}${entry?.interactive === true ? ' e atributo/handler clicável' : ''}`,
+        selector: entry?.selector ?? '',
+        cursor
+      })
+    }
+  }
+  results.push({
+    id: 'static-not-clickable',
+    ok: staticIssues.length === 0,
+    detail: `${staticControls.length} controle(s) estático(s) verificado(s)`
+  })
 
   const cursorIssues = []
   for (const entry of clickableCursors) {

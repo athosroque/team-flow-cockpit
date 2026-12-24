@@ -9,6 +9,7 @@ import {
   CLICKABLE_CURSOR_SELECTORS,
   DASHED_BORDER_SELECTORS,
   HOST_FILTER_TOOLBAR_SELECTORS,
+  STATIC_CONTROL_SELECTORS,
   evaluateAntiDuplication,
   evaluateClickContract,
   evaluateCssGeometry,
@@ -276,6 +277,16 @@ async function evaluateChecks(page, checks) {
           issues.push(`atributo ${name} !== ${value}`)
         }
       }
+      for (const [name, needle] of Object.entries(check.attrIncludes ?? {})) {
+        if (!nodes.some((node) => (node.getAttribute(name) ?? '').includes(needle))) {
+          issues.push(`atributo ${name} não contém "${needle}"`)
+        }
+      }
+      for (const [name, needle] of Object.entries(check.attrNotIncludes ?? {})) {
+        if (nodes.some((node) => (node.getAttribute(name) ?? '').includes(needle))) {
+          issues.push(`atributo ${name} contém "${needle}"`)
+        }
+      }
       return {
         id: check.id ?? check.selector,
         ok: issues.length === 0,
@@ -427,7 +438,7 @@ async function collectAntiDuplicationData(page) {
 
 async function collectCssGeometryData(page, viewportLabel, selectors) {
   return page.evaluate(
-    ({ viewport, clickableSelectors, dashedSelectors, hostToolbarSelectors }) => {
+    ({ viewport, clickableSelectors, staticSelectors, dashedSelectors, hostToolbarSelectors }) => {
       const isVisible = (el) => {
         const style = getComputedStyle(el)
         if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
@@ -463,6 +474,22 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
             selector,
             label: labelOf(el),
             cursor: getComputedStyle(el).cursor
+          })
+        }
+      }
+
+      const staticControls = []
+      for (const selector of staticSelectors) {
+        for (const el of document.querySelectorAll(selector)) {
+          if (!isVisible(el)) continue
+          const clickableAncestor = el.closest('button, a, [data-open-bot], [data-open-workspace], [data-open-item], [data-open-external], [data-toggle-thread]')
+          staticControls.push({
+            viewport,
+            selector,
+            label: labelOf(el),
+            tagName: el.tagName,
+            cursor: getComputedStyle(el).cursor,
+            interactive: Boolean(clickableAncestor)
           })
         }
       }
@@ -633,11 +660,12 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         addGroup('drawer-insights-notes', drawerInsights.querySelector('.insights-notes'))
       }
 
-      return { clickableCursors, dashedBorders, overflow, siblingGroups }
+      return { clickableCursors, staticControls, dashedBorders, overflow, siblingGroups }
     },
     {
       viewport: viewportLabel,
       clickableSelectors: selectors.clickable,
+      staticSelectors: selectors.static ?? STATIC_CONTROL_SELECTORS,
       dashedSelectors: selectors.dashed,
       hostToolbarSelectors: selectors.hostToolbar ?? HOST_FILTER_TOOLBAR_SELECTORS
     }
@@ -667,6 +695,7 @@ async function runScenario(browser, origin, scenario, outDir) {
   const snapshotBytes = utf8ByteLength(snapshotSerialized)
   const viewportSelectors = {
     clickable: CLICKABLE_CURSOR_SELECTORS,
+    static: STATIC_CONTROL_SELECTORS,
     dashed: DASHED_BORDER_SELECTORS,
     hostToolbar: HOST_FILTER_TOOLBAR_SELECTORS
   }
@@ -906,6 +935,7 @@ async function runScenario(browser, origin, scenario, outDir) {
     }
     const combined = {
       clickableCursors: cssParts.flatMap((part) => part.clickableCursors),
+      staticControls: cssParts.flatMap((part) => part.staticControls),
       dashedBorders: cssParts.flatMap((part) => part.dashedBorders),
       overflow: cssParts.flatMap((part) => part.overflow),
       siblingGroups: cssParts.flatMap((part) => part.siblingGroups)

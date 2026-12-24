@@ -456,7 +456,7 @@ function buildCleanHomeIdle() {
     latestChat: homeChatRef(homeId, clearedAtMs),
     recentNonHomeChat: recentChat({
       chatId: endedChatId,
-      title: 'Revisar checklist de deploy',
+      title: 'Auditor-Noturno: Revisar checklist de deploy',
       atMs: endedAtMs,
       roundsCount: 4,
       contextPct: 9
@@ -540,7 +540,53 @@ function buildCleanHomeIdle() {
         scopeBot: 'bot-chefe-entrega',
         selector: '.bot-secondary-chat-title',
         count: 1,
-        textIncludes: ['Revisar checklist de deploy']
+        textIncludes: ['Revisar checklist de deploy'],
+        textNotIncludes: ['Auditor-Noturno:', '💬']
+      },
+      {
+        id: 'ended-parallel-chat-link',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.bot-secondary-chat-link',
+        count: 1,
+        attrIncludes: {
+          title: 'Passado por Auditor-Noturno',
+          'aria-label': 'Passado por Auditor-Noturno'
+        },
+        attrs: {
+          'data-open-bot': 'bot-chefe-entrega',
+          'data-chat-id': 'a1530001-0000-4000-8000-000000000002',
+          'data-host-id': 'local'
+        }
+      },
+      {
+        id: 'ended-parallel-chat-sender-avatar',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.bot-secondary-chat-link .chat-origin-avatar',
+        count: 1,
+        attrs: {
+          'data-chat-origin-bot': 'bot-auditor-noturno',
+          title: 'Passado por Auditor-Noturno'
+        }
+      },
+      {
+        id: 'ended-parallel-chat-sender-avatar-src',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.bot-secondary-chat-link .chat-origin-avatar img',
+        count: 1,
+        attrs: { src: '../assets/bot-mascots/B1.svg' }
+      },
+      {
+        id: 'ended-parallel-chat-pill-inside-link',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.bot-secondary-chat-link .bot-secondary-chat-meta',
+        count: 1,
+        textIncludes: ['9% · 4r']
+      },
+      {
+        id: 'no-redundant-open-button',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.bot-secondary-chat-open, .thread-chat-open',
+        maxCount: 0
       },
       {
         id: 'clean-home-has-no-chart',
@@ -762,14 +808,47 @@ function buildWorkerPlusChatRunning() {
         selector: '.thread.session[data-thread-key="session:bot-orca-dev:a1530002-0000-4000-8000-000000000002"] .thread-chat-title',
         count: 1,
         textIncludes: ['Revisar logs do harness em paralelo'],
+        textNotIncludes: ['Abrir chat'],
         attrs: { 'data-chat-id': 'a1530002-0000-4000-8000-000000000002' }
       },
       {
-        id: 'session-subcard-open-button',
+        id: 'session-subcard-fallback-avatar',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread.session .thread-chat-title .chat-origin-avatar-fallback',
+        count: 1,
+        textIncludes: ['💬']
+      },
+      {
+        id: 'session-subcard-open-button-absent',
         scopeBot: 'bot-orca-dev',
         selector: '.thread.session .thread-chat-open',
+        maxCount: 0
+      },
+      {
+        id: 'worker2-static-icon-visible',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-head > .worker-icon',
+        count: 1
+      },
+      {
+        id: 'worker2-worker-label-static',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-legend .thread-worker-name',
         count: 1,
-        textIncludes: ['Abrir chat ↗']
+        textIncludes: ['Worker #2']
+      },
+      {
+        id: 'worker2-title-link-preserved',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-title-link',
+        count: 1
+      },
+      {
+        id: 'worker2-static-controls-not-clickable',
+        scopeBot: 'bot-orca-dev',
+        selector:
+          '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .worker-icon-btn, .thread[data-thread-key="ctx_ui153_orca_dev_w2"] button.thread-worker-name, .thread[data-thread-key="ctx_ui153_orca_dev_w2"] .worker-icon[data-open-workspace], .thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-worker-name[data-open-workspace], .thread-chat-open, .bot-secondary-chat-open',
+        maxCount: 0
       },
       {
         id: 'no-duplicate-secondary-chat-row',
@@ -908,14 +987,21 @@ function buildParallelChatRunning() {
         selector: '.thread.session .thread-chat-title',
         count: 1,
         textIncludes: ['Validar entregas do lote 153 em paralelo'],
+        textNotIncludes: ['Abrir chat'],
         attrs: { 'data-chat-id': 'a1530003-0000-4000-8000-000000000002' }
       },
       {
-        id: 'running-chat-subcard-open-button',
+        id: 'running-chat-subcard-fallback-avatar',
         scopeBot: 'bot-validador-entregas',
-        selector: '.thread.session .thread-chat-open',
+        selector: '.thread.session .thread-chat-title .chat-origin-avatar-fallback',
         count: 1,
-        textIncludes: ['Abrir chat ↗']
+        textIncludes: ['💬']
+      },
+      {
+        id: 'running-chat-subcard-open-button-absent',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.thread.session .thread-chat-open, .bot-secondary-chat-open',
+        maxCount: 0
       },
       {
         id: 'zero-duplication-with-secondary-row',
@@ -1091,7 +1177,31 @@ function buildHomeActiveWithChart() {
         scopeBot: 'bot-team-lead-3d',
         selector: '.bot-secondary-chat-title',
         count: 1,
-        textIncludes: ['Auditoria de release v1.3']
+        textIncludes: ['Auditoria de release v1.3'],
+        textNotIncludes: ['💬']
+      },
+      {
+        id: 'old-ended-chat-fallback-avatar',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-secondary-chat-link .chat-origin-avatar-fallback',
+        count: 1,
+        textIncludes: ['💬']
+      },
+      {
+        id: 'old-ended-chat-link-no-sender',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-secondary-chat-link',
+        count: 1,
+        attrNotIncludes: {
+          title: 'Passado por',
+          'aria-label': 'Passado por'
+        }
+      },
+      {
+        id: 'old-ended-chat-open-button-absent',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-secondary-chat-open, .thread-chat-open',
+        maxCount: 0
       },
       {
         id: 'home-task-checklist-card',
@@ -1255,8 +1365,8 @@ function buildNarrowVsWide() {
       state: 'working',
       startedAtMs: minutesAgo(6),
       lastOutputAtMs: secondsAgo(10),
-      title: 'Validar contrato da API v2',
-      fullTitle: 'Validar contrato da API v2',
+      title: 'Arquiteto-Cloud: Validar contrato da API v2',
+      fullTitle: 'Arquiteto-Cloud: Validar contrato da API v2',
       prompt: 'Validar o contrato da API v2 em paralelo',
       fullPrompt: 'Validar o contrato da API v2 em paralelo'
     })
@@ -1446,6 +1556,20 @@ function buildNarrowVsWide() {
         textIncludes: ['○ Há 40m']
       },
       {
+        id: 'arquiteto-ended-chat-fallback-avatar',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector: '.bot-secondary-chat-link .chat-origin-avatar-fallback',
+        count: 1,
+        textIncludes: ['💬']
+      },
+      {
+        id: 'arquiteto-worker-static-controls',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector:
+          '.thread[data-thread-key="ctx_ui153_arquiteto_w1"] .worker-icon-btn, .thread[data-thread-key="ctx_ui153_arquiteto_w1"] button.thread-worker-name, .thread[data-thread-key="ctx_ui153_arquiteto_w1"] .worker-icon[data-open-workspace], .thread[data-thread-key="ctx_ui153_arquiteto_w1"] .thread-worker-name[data-open-workspace]',
+        maxCount: 0
+      },
+      {
         id: 'analista-compact',
         scopeBot: 'bot-analista-qa',
         selector: '[data-idle-compact="1"]',
@@ -1456,12 +1580,37 @@ function buildNarrowVsWide() {
         scopeBot: 'bot-integrador-api',
         selector: '.thread.session .thread-chat-title',
         count: 1,
-        textIncludes: ['Validar contrato da API v2']
+        textIncludes: ['Validar contrato da API v2'],
+        textNotIncludes: ['Arquiteto-Cloud:', '💬'],
+        attrIncludes: {
+          title: 'Passado por Arquiteto-Cloud',
+          'aria-label': 'Passado por Arquiteto-Cloud'
+        },
+        attrs: { 'data-chat-id': 'a1530005-0000-4000-8000-000000000005' }
+      },
+      {
+        id: 'integrador-running-chat-avatar',
+        scopeBot: 'bot-integrador-api',
+        selector: '.thread.session .thread-chat-title .chat-origin-avatar',
+        count: 1,
+        attrs: { 'data-chat-origin-bot': 'bot-arquiteto-cloud' }
+      },
+      {
+        id: 'integrador-running-chat-avatar-src',
+        scopeBot: 'bot-integrador-api',
+        selector: '.thread.session .thread-chat-title .chat-origin-avatar img',
+        count: 1,
+        attrs: { src: '../assets/bot-mascots/D1.svg' }
       },
       {
         id: 'integrador-no-duplicate-row',
         scopeBot: 'bot-integrador-api',
         selector: '.bot-secondary-chat-row',
+        maxCount: 0
+      },
+      {
+        id: 'no-redundant-open-buttons-wide',
+        selector: '.thread-chat-open, .bot-secondary-chat-open',
         maxCount: 0
       },
       {
@@ -1564,7 +1713,7 @@ function buildLightThemeAndEn() {
     latestChat: homeChatRef(releaseHomeId, minutesAgo(20)),
     recentNonHomeChat: recentChat({
       chatId: releaseEndedId,
-      title: 'Post-release checklist follow-up',
+      title: 'Platform Dev: Post-release checklist follow-up',
       atMs: minutesAgo(10),
       roundsCount: 3,
       contextPct: 5,
@@ -1724,6 +1873,35 @@ function buildLightThemeAndEn() {
         textNotIncludes: ['Há']
       },
       {
+        id: 'release-ended-chat-sent-by-en',
+        scopeBot: 'bot-release-captain',
+        selector: '.bot-secondary-chat-link',
+        count: 1,
+        attrIncludes: {
+          title: 'Sent by Platform Dev',
+          'aria-label': 'Sent by Platform Dev'
+        },
+        attrNotIncludes: {
+          title: 'Passado por',
+          'aria-label': 'Passado por'
+        }
+      },
+      {
+        id: 'release-ended-chat-sender-avatar-en',
+        scopeBot: 'bot-release-captain',
+        selector: '.bot-secondary-chat-link .chat-origin-avatar img',
+        count: 1,
+        attrs: { src: '../assets/bot-mascots/D1.svg' }
+      },
+      {
+        id: 'release-ended-chat-clean-title-en',
+        scopeBot: 'bot-release-captain',
+        selector: '.bot-secondary-chat-link .bot-secondary-chat-title',
+        count: 1,
+        textIncludes: ['Post-release checklist follow-up'],
+        textNotIncludes: ['Platform Dev:', '💬']
+      },
+      {
         id: 'platform-chart-scope-en',
         scopeBot: 'bot-platform-dev',
         selector: '.bot-chart-scope',
@@ -1777,6 +1955,39 @@ function buildLightThemeAndEn() {
         count: 1,
         textIncludes: ['1h ago'],
         textNotIncludes: ['Há']
+      },
+      {
+        id: 'platform-ended-chat-no-sender-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-secondary-chat-link',
+        count: 1,
+        attrIncludes: {
+          title: 'Open chat of Platform Dev',
+          'aria-label': 'Open chat of Platform Dev'
+        },
+        attrNotIncludes: {
+          title: 'Passado por',
+          'aria-label': 'Sent by'
+        }
+      },
+      {
+        id: 'platform-ended-chat-fallback-avatar-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-secondary-chat-link .chat-origin-avatar-fallback',
+        count: 1,
+        textIncludes: ['💬']
+      },
+      {
+        id: 'platform-worker-static-controls',
+        scopeBot: 'bot-platform-dev',
+        selector:
+          '.thread[data-thread-key="ctx_ui153_platform_w1"] .worker-icon-btn, .thread[data-thread-key="ctx_ui153_platform_w1"] button.thread-worker-name, .thread[data-thread-key="ctx_ui153_platform_w1"] .worker-icon[data-open-workspace], .thread[data-thread-key="ctx_ui153_platform_w1"] .thread-worker-name[data-open-workspace]',
+        maxCount: 0
+      },
+      {
+        id: 'no-redundant-open-buttons-en',
+        selector: '.thread-chat-open, .bot-secondary-chat-open',
+        maxCount: 0
       },
       {
         id: 'validator-clean-home-en-absent',

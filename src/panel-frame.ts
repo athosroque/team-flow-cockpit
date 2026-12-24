@@ -142,6 +142,7 @@ import {
   type PanelLocale,
   type PanelStrings
 } from './data/i18n'
+import { resolveChatOrigin, type ChatOriginResult, type ChatOriginSource } from './data/chat-origin'
 import {
   isTerminalCapabilityError,
   shouldOfferTerminalPeek,
@@ -889,6 +890,13 @@ function avatarHtml(
   return `<span class="${cls}" style="background:${esc(accent)}">${fallbackText}</span>`
 }
 
+function chatOriginAvatarHtml(origin: ChatOriginResult): string {
+  if (origin.sender) {
+    return `<span class="avatar chat-origin-avatar" style="background:${esc(origin.sender.accentHex)}" title="${esc(origin.sentByLabel)}" aria-hidden="true" data-chat-origin-bot="${esc(origin.sender.id)}"><img src="${esc(assetUrl(origin.sender.avatarSrc))}" alt="" loading="lazy" draggable="false" /></span>`
+  }
+  return '<span class="avatar chat-origin-avatar chat-origin-avatar-fallback" aria-hidden="true">💬</span>'
+}
+
 function modelStatusHint(status?: string): string {
   if (status === 'unspecified') return 'Host não informou provider/model; usando o padrão do motor'
   return 'Modelo real informado pelo host'
@@ -1119,14 +1127,17 @@ function recentChatListedInSubcards(bot: BotNode, chatId: string): boolean {
   })
 }
 
-function recentNonHomeChatHtml(bot: BotNode, now: number = relativeNow()): string {
+function recentNonHomeChatHtml(
+  bot: BotNode,
+  now: number = relativeNow(),
+  bots: readonly BotNode[] = snapshot?.bots ?? []
+): string {
   const chat = bot.recentNonHomeChat
   if (!chat) return ''
   const sessionId = (chat.chatId || chat.sessionId || '').trim()
-  if (!sessionId) return ''
-  if (recentChatListedInSubcards(bot, sessionId)) return ''
-  const titleRaw = (chat.title ?? '').trim()
-  const displayTitle = titleRaw || 'Chat sem título'
+  if (sessionId && recentChatListedInSubcards(bot, sessionId)) return ''
+  const origin = resolveChatOrigin(chat, bots, activePanelLocale(snapshot))
+  const displayTitle = origin.subject
   const meta = recentNonHomeChatMeta(chat)
   const atMs = recentChatActivityMs(chat)
   const isRunning = chat.isRunning === true
@@ -1140,7 +1151,8 @@ function recentNonHomeChatHtml(bot: BotNode, now: number = relativeNow()): strin
     ? `Última atividade real do chat: ${formatBrasiliaDateTime(atMs)}`
     : 'Sem atividade registrada para este chat'
   const tooltip = [
-    `Abrir chat de ${bot.name}: ${titleRaw || sessionId}`,
+    origin.sentByLabel,
+    `Abrir chat de ${bot.name}: ${displayTitle}`,
     meta,
     chat.activityAt
       ? `última atividade ${chat.activityAt}`
@@ -1148,10 +1160,25 @@ function recentNonHomeChatHtml(bot: BotNode, now: number = relativeNow()): strin
         ? `última atividade ${formatBrasiliaDateTime(atMs)}`
         : '',
     chat.modelLabel ? `modelo ${chat.modelLabel}` : '',
-    `sessão ${sessionId}`
+    sessionId ? `sessão ${sessionId}` : ''
   ]
     .filter(Boolean)
     .join(' · ')
+  const avatar = chatOriginAvatarHtml(origin)
+  const titleSpan = `<span class="bot-secondary-chat-title" title="${escapeHtml(displayTitle)}">${escapeHtml(displayTitle)}</span>`
+  const metaSpan = `<span class="bot-secondary-chat-meta" title="${esc(meta)}">${esc(meta)}</span>`
+  const stateSpan = `<span class="${stateClass}"${stateAttrs} title="${esc(stateTitle)}">${esc(stateLabel)}</span>`
+  const rowKey = sessionId ? `recent-chat:${esc(sessionId)}` : `recent-chat:${esc(bot.id)}`
+  if (!sessionId) {
+    return `<div class="bot-secondary-chat-row bot-secondary-chat-row-static" data-dom-key="${rowKey}">
+        <span class="bot-secondary-chat-main bot-secondary-chat-static" title="${escapeHtml(origin.sentByLabel || displayTitle)}">
+          ${avatar}
+          ${titleSpan}
+          ${metaSpan}
+        </span>
+        ${stateSpan}
+      </div>`
+  }
   const openAttrs = [
     `data-open-bot="${esc(bot.id)}"`,
     `data-bot-name="${esc(bot.name)}"`,
@@ -1162,17 +1189,14 @@ function recentNonHomeChatHtml(bot: BotNode, now: number = relativeNow()): strin
   ]
     .filter(Boolean)
     .join(' ')
-  const openTitle = `Abrir chat ${sessionId} de ${bot.name} no Orca`
-  return `<div class="bot-secondary-chat-row" data-dom-key="recent-chat:${esc(sessionId)}" data-recent-chat-row="${esc(sessionId)}">
-        <span class="bot-secondary-chat-main">
-          <button type="button" class="bot-secondary-chat-title-btn" ${openAttrs} title="${escapeHtml(tooltip)}" aria-label="${escapeHtml(tooltip)}">
-            <span class="bot-secondary-chat-title" title="${escapeHtml(titleRaw || displayTitle)}">💬 ${escapeHtml(displayTitle)}</span>
-            <span class="bot-secondary-chat-arrow" aria-hidden="true">↗</span>
-          </button>
-          <span class="bot-secondary-chat-meta" title="${esc(meta)}">${esc(meta)}</span>
-        </span>
-        <span class="${stateClass}"${stateAttrs} title="${esc(stateTitle)}">${esc(stateLabel)}</span>
-        <button type="button" class="mini-btn bot-secondary-chat-open" ${openAttrs} title="${esc(openTitle)}" aria-label="${esc(openTitle)}">Abrir chat ↗</button>
+  return `<div class="bot-secondary-chat-row" data-dom-key="${rowKey}" data-recent-chat-row="${esc(sessionId)}">
+        <button type="button" class="bot-secondary-chat-main bot-secondary-chat-link" ${openAttrs} title="${escapeHtml(tooltip)}" aria-label="${escapeHtml(tooltip)}">
+          ${avatar}
+          ${titleSpan}
+          <span class="bot-secondary-chat-arrow" aria-hidden="true">↗</span>
+          ${metaSpan}
+        </button>
+        ${stateSpan}
       </div>`
 }
 
@@ -3746,25 +3770,42 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
     ? workerWorkspaceDataAttrs(worker, workspaceTarget)
     : ''
   const workspaceOpenTitle = 'Abrir workspace do worker'
-  const iconCore = worker.agentIconSrc
-    ? `<img class="worker-icon" src="${esc(assetUrl(worker.agentIconSrc))}" alt="${esc(worker.modelLabel)}" loading="lazy" draggable="false" />`
-    : `<span class="worker-icon worker-icon-fallback" aria-hidden="true">⚙</span>`
-  const icon = workspaceTarget
-    ? `<button type="button" class="worker-icon-btn" ${workspaceAttrs} title="${esc(workspaceOpenTitle)}" aria-label="${esc(workspaceOpenTitle)}">${iconCore}</button>`
-    : worker.agentIconSrc
-      ? `<img class="worker-icon" src="${esc(assetUrl(worker.agentIconSrc))}" alt="${esc(worker.modelLabel)}" title="${esc(worker.modelLabel)}" loading="lazy" draggable="false" />`
-      : `<span class="worker-icon worker-icon-fallback" title="${esc(worker.modelLabel)}" aria-hidden="true">⚙</span>`
+  const iconTitle = worker.modelLabel || engineLabel(worker.agent)
+  const icon = worker.agentIconSrc
+    ? `<img class="worker-icon" src="${esc(assetUrl(worker.agentIconSrc))}" alt="${esc(worker.modelLabel)}" title="${esc(iconTitle)}" loading="lazy" draggable="false" />`
+    : `<span class="worker-icon worker-icon-fallback" title="${esc(iconTitle)}" aria-hidden="true">⚙</span>`
   const isSession = worker.kind === 'session'
+  const originBots = snapshot?.bots ?? []
+  const sessionTitleRaw = worker.title ?? worker.fullTitle ?? 'Sessão viva'
+  const sessionFullTitleRaw = worker.fullTitle ?? worker.title ?? 'Sessão viva'
+  const chatOrigin = isSession
+    ? resolveChatOrigin(
+        { ...(worker as unknown as ChatOriginSource), title: sessionTitleRaw },
+        originBots,
+        activeLocale
+      )
+    : undefined
+  const chatOriginFull =
+    isSession && sessionFullTitleRaw !== sessionTitleRaw
+      ? resolveChatOrigin(
+          { ...(worker as unknown as ChatOriginSource), title: sessionFullTitleRaw },
+          originBots,
+          activeLocale
+        )
+      : chatOrigin
+  const sessionSubject = chatOrigin?.subject ?? sessionTitleRaw
+  const sessionSubjectFull = chatOriginFull?.subject ?? sessionFullTitleRaw
   const rawBranch = (worker.worktreeBranch ?? '').trim()
   const branch = cleanBranchRef(rawBranch)
   const wsLabelDisplay = cleanBranchRef(worker.workspaceLabel)
   const workerFallbackTitle = workerReadableTitle(worker)
   const workerTitleFullRaw = (worker.fullTitle ?? worker.title ?? '').trim() || workerFallbackTitle
-  const title = isSession
-    ? `💬 ${esc(worker.title ?? 'Sessão viva')}`
-    : esc(workerFallbackTitle)
+  const title = isSession ? '' : esc(workerFallbackTitle)
+  const titleText = isSession
+    ? `<span class="thread-title-text">${esc(sessionSubject)}</span>`
+    : `<span class="thread-title-text">${title}</span>`
   const titleFull = isSession
-    ? (worker.fullTitle ?? worker.title ?? 'Sessão viva')
+    ? sessionSubjectFull
     : workerTitleFullRaw === worker.dispatchId
       ? worker.dispatchId
       : `${workerTitleFullRaw} · ${worker.dispatchId}`
@@ -3834,29 +3875,27 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   const itemBadgeTitle = linkedItem
     ? `Item #${linkedItem.number} · ${taskStatusLabel(linkedItem.status)}${linkedItem.title ? ` · ${linkedItem.title}` : ''}`
     : ''
-  const titleInner = `<span class="thread-title-text">${title}</span><span class="thread-open-arrow" aria-hidden="true">↗</span>`
+  const titleAvatar = isSession && chatOrigin ? chatOriginAvatarHtml(chatOrigin) : ''
+  const titleInner = `${titleAvatar}${titleText}<span class="thread-open-arrow" aria-hidden="true">↗</span>`
   const chatOpenTitle = chatOpenTarget
-    ? `Abrir chat de ${parentBot.name}: ${titleFull}`
+    ? `${chatOrigin?.sentByLabel ? `${chatOrigin.sentByLabel} · ` : ''}Abrir chat de ${parentBot.name}: ${titleFull}`
     : ''
+  const chatTitleStaticTitle = chatOrigin?.sentByLabel
+    ? `${chatOrigin.sentByLabel} · ${worker.parentBotName} · ${titleFull}`
+    : `${worker.parentBotName} · ${titleFull}`
   const titleHtml = isSession
     ? chatOpenTarget
       ? `<button type="button" class="thread-title thread-title-link thread-chat-title" ${chatOpenTarget.attrs} title="${esc(chatOpenTitle)}" aria-label="${esc(chatOpenTitle)}">${titleInner}</button>`
-      : `<span class="thread-title" title="${esc(`${worker.parentBotName} · ${titleFull}`)}">${title}</span>`
+      : `<span class="thread-title thread-title-static" title="${esc(chatTitleStaticTitle)}">${titleAvatar}${titleText}</span>`
     : workspaceTarget
       ? `<button type="button" class="thread-title thread-title-link" ${workspaceAttrs} title="${esc(`${workspaceOpenTitle}: ${titleFull}`)}" aria-label="${esc(`${workspaceOpenTitle}: ${titleFull}`)}">${titleInner}</button>`
       : `<span class="thread-title" title="${esc(`${worker.parentBotName} · ${titleFull}`)}">${title}</span>`
   const itemButtonHtml = linkedItem
     ? `<button type="button" class="mini-btn thread-item-link" data-open-item="${esc(linkedItemKey)}" title="${esc(`${itemBadgeTitle} · Abrir drawer do item`)}" aria-label="${esc(`Abrir Item #${linkedItem.number} no drawer`)}">Item #${esc(linkedItem.number)}</button>`
     : ''
-  const chatOpenButtonHtml =
-    isSession && chatOpenTarget
-      ? `<button type="button" class="mini-btn thread-chat-open" ${chatOpenTarget.attrs} title="${esc(`Abrir chat ${chatOpenTarget.chatId} de ${parentBot.name} no Orca`)}" aria-label="${esc(`Abrir chat ${chatOpenTarget.chatId} de ${parentBot.name} no Orca`)}">Abrir chat ↗</button>`
-      : ''
   const workerIdentityHtml = isSession
     ? `<span class="thread-worker-name" title="${esc(linkedItem ? 'Chat de handoff vinculado ao item' : 'Chat')}">💬 ${esc(friendlyLabel)}</span>`
-    : workspaceTarget
-      ? `<button type="button" class="thread-worker-name" ${workspaceAttrs} title="${esc(workspaceOpenTitle)}" aria-label="${esc(workspaceOpenTitle)}">⚙ ${esc(friendlyLabel)}</button>`
-      : `<span class="thread-worker-name">⚙ ${esc(friendlyLabel)}</span>`
+    : `<span class="thread-worker-name">⚙ ${esc(friendlyLabel)}</span>`
   const copyButtonHtml = copyableDispatchId
     ? `<button type="button" class="thread-copy-id" data-copy-dispatch-id="${esc(copyableDispatchId)}" title="${esc(technicalCopyTitle)}" aria-label="${esc(technicalCopyTitle)}">⧉</button>`
     : ''
@@ -3916,7 +3955,6 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
           <div class="thread-title-row">
             ${titleHtml}
             ${itemButtonHtml}
-            ${chatOpenButtonHtml}
           </div>
           ${legendHtml}
           ${
@@ -4827,7 +4865,7 @@ function updateTelemetrySlotsDom(snap: TelemetrySnapshot): void {
   for (const el of root.querySelectorAll<HTMLElement>('[data-recent-chat-slot]')) {
     const bot = botsById.get(el.getAttribute('data-recent-chat-slot') ?? '')
     if (!bot) continue
-    patchSlotHtml(el, recentNonHomeChatHtml(bot, now), translate)
+    patchSlotHtml(el, recentNonHomeChatHtml(bot, now, snap.bots), translate)
   }
   for (const el of root.querySelectorAll<HTMLElement>('[data-bot-chart-slot]')) {
     const bot = botsById.get(el.getAttribute('data-bot-chart-slot') ?? '')

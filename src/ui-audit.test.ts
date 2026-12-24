@@ -21,6 +21,7 @@ import {
   PRODUCTION_PT_LEAK_TERMS,
   PRODUCTION_WARNING_CODES,
   SECONDARY_PT_TERMS,
+  STATIC_CONTROL_SELECTORS,
   countOccurrences,
   evaluateAntiDuplication,
   evaluateClickContract,
@@ -768,8 +769,93 @@ test('css-geometry: colisão geométrica > 1px entre irmãos falha e absolute é
 test('css-geometry: caso positivo limpo retorna PASS', () => {
   const result = evaluateCssGeometry(geometryInput())
   assert.equal(result.ok, true)
-  assert.equal(result.results.length, 4)
+  assert.equal(result.results.length, 5)
   assert.ok(result.results.every((item) => item.ok))
+})
+
+test('css-geometry: ícone do motor e Worker #N estáticos falham se virarem clicáveis', () => {
+  assert.deepEqual(STATIC_CONTROL_SELECTORS, ['.worker-icon', '.thread-worker-name'])
+  const clean = evaluateCssGeometry(
+    geometryInput({
+      staticControls: [
+        { viewport: '420px', selector: '.worker-icon', label: 'img.worker-icon', tagName: 'IMG', cursor: 'default', interactive: false },
+        { viewport: '420px', selector: '.thread-worker-name', label: 'span.thread-worker-name', tagName: 'SPAN', cursor: 'auto', interactive: false }
+      ]
+    })
+  )
+  assert.equal(clean.ok, true)
+  assert.equal(clean.results.find((item) => item.id === 'static-not-clickable').ok, true)
+
+  for (const entry of [
+    { viewport: '420px', selector: '.worker-icon', label: 'button.worker-icon', tagName: 'BUTTON', cursor: 'pointer', interactive: true },
+    { viewport: '420px', selector: '.thread-worker-name', label: 'button.thread-worker-name', tagName: 'BUTTON', cursor: 'pointer', interactive: true },
+    { viewport: '420px', selector: '.worker-icon', label: 'img.worker-icon', tagName: 'IMG', cursor: 'pointer', interactive: false }
+  ]) {
+    const result = evaluateCssGeometry(geometryInput({ staticControls: [entry] }))
+    assert.equal(result.ok, false)
+    assert.equal(result.results.find((item) => item.id === 'static-not-clickable').ok, false)
+    assert.ok(result.issues.some((issue) => issue.rule === 'static-not-clickable'))
+  }
+})
+
+test('click-contract: probe static exige zero navegação e dropdown preservado', () => {
+  const clean = clickContract([
+    clickProbe({ id: 'static-worker-label', kind: 'static', selector: '.thread-worker-name', actions: [] })
+  ])
+  assert.equal(clean.ok, true)
+
+  const navigates = clickContract([
+    clickProbe({
+      id: 'static-worker-label',
+      kind: 'static',
+      selector: '.thread-worker-name',
+      actions: [action('action:open-workspace', { workspaceId: 'ws-1' })]
+    })
+  ])
+  assert.equal(navigates.ok, false)
+  assert.ok(navigates.issues.some((issue) => issue.message.includes('navegação inesperada')))
+})
+
+test('fixtures item 158: chat de origem com remetente, fallback discreto, estáticos e i18n', () => {
+  const scenarios = loadScenarios()
+  const clean = scenarios.find((scenario) => scenario.id === 'clean-home-idle')
+  const cleanChat = clean.snapshot.bots.find((bot) => bot.id === 'bot-chefe-entrega').recentNonHomeChat
+  assert.equal(cleanChat.title, 'Auditor-Noturno: Revisar checklist de deploy')
+  assert.ok(clean.checks.some((check) => check.id === 'ended-parallel-chat-sender-avatar'))
+  assert.ok(clean.checks.some((check) => check.id === 'ended-parallel-chat-link'))
+  assert.ok(clean.checks.some((check) => check.id === 'no-redundant-open-button'))
+  const cleanProbes = getClickProbes('clean-home-idle')
+  for (const id of ['ended-chat-avatar-open-bot', 'ended-chat-clean-title-open-bot', 'ended-chat-pill-open-bot']) {
+    const probe = cleanProbes.find((entry) => entry.id === id)
+    assert.ok(probe, id)
+    assert.equal(probe.expected.botId, 'bot-chefe-entrega')
+    assert.equal(probe.expected.chatId, 'a1530001-0000-4000-8000-000000000002')
+  }
+
+  const workerScenario = scenarios.find((scenario) => scenario.id === 'worker-plus-chat-running')
+  assert.ok(workerScenario.checks.some((check) => check.id === 'worker2-static-controls-not-clickable'))
+  assert.ok(workerScenario.checks.some((check) => check.id === 'session-subcard-open-button-absent'))
+  const workerProbes = getClickProbes('worker-plus-chat-running')
+  assert.equal(workerProbes.filter((probe) => probe.kind === 'static').length, 2)
+  assert.ok(workerProbes.some((probe) => probe.id === 'worker2-title-closed' && probe.kind === 'open-workspace'))
+  assert.ok(workerProbes.some((probe) => probe.id === 'worker2-copy-dispatch' && probe.kind === 'copy'))
+
+  const activeChart = scenarios.find((scenario) => scenario.id === 'home-active-with-chart')
+  assert.ok(activeChart.checks.some((check) => check.id === 'old-ended-chat-fallback-avatar'))
+  assert.ok(activeChart.checks.some((check) => check.id === 'old-ended-chat-link-no-sender'))
+
+  const wide = scenarios.find((scenario) => scenario.id === 'narrow-vs-wide')
+  const integrador = wide.snapshot.bots.find((bot) => bot.id === 'bot-integrador-api')
+  assert.equal(integrador.activeWorkers[0].title, 'Arquiteto-Cloud: Validar contrato da API v2')
+  assert.ok(wide.checks.some((check) => check.id === 'integrador-running-chat-avatar'))
+  assert.ok(wide.checks.some((check) => check.id === 'arquiteto-worker-static-controls'))
+
+  const english = scenarios.find((scenario) => scenario.id === 'light-theme-and-en')
+  const releaseChat = english.snapshot.bots.find((bot) => bot.id === 'bot-release-captain').recentNonHomeChat
+  assert.equal(releaseChat.title, 'Platform Dev: Post-release checklist follow-up')
+  assert.ok(english.checks.some((check) => check.id === 'release-ended-chat-sent-by-en'))
+  assert.ok(english.checks.some((check) => check.id === 'release-ended-chat-clean-title-en'))
+  assert.ok(english.checks.some((check) => check.id === 'platform-ended-chat-fallback-avatar-en'))
 })
 
 test('i18n-payload: vazamento PT bloqueado em cenário en falha (Home limpa, Abrir chat, rodadas etc.)', () => {
