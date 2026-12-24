@@ -1379,3 +1379,129 @@ export interface WorkerReportDetails {
   prLabel?: string
   error?: string
 }
+
+/** Pedido do Drawer para ler insights sob demanda de um item (nunca entra no snapshot). */
+export interface ItemInsightsInput {
+  itemNumber: number
+  ownerBotId?: string
+  linkedDispatches?: string[]
+  chatId?: string
+  updatedAtMs?: number
+}
+
+export interface ItemInsightWorker {
+  dispatchId: string
+  taskId?: string
+  stageLabel?: string
+  title?: string
+  model?: string
+  effort?: string
+  status?: string
+  startedAtMs?: number
+  completedAtMs?: number
+  durationMs?: number
+  peakContextTokens?: number
+  contextLimit?: number
+  contextAlert: boolean
+  tokensTotal?: number
+  source: 'item-link' | 'origin-ref' | 'event-ref' | 'input'
+}
+
+export interface ItemInsightStage {
+  index: number
+  title: string
+  model?: string
+  effort?: string
+  skillsPrescribed: string[]
+  status?: string
+}
+
+export interface ItemInsightPrescribedSkill {
+  name: string
+  path?: string
+  source: 'task-spec' | 'manifesto'
+}
+
+export interface ItemInsightReadSkill {
+  sessionId: string
+  dispatchId?: string
+  name: string
+  path: string
+  readAtMs?: number
+  outputBytes: number
+  truncated50k: boolean
+  partial: boolean
+  sourceTool: 'read' | 'skill'
+}
+
+export interface ItemInsightSkillComparison {
+  name: string
+  status: 'read' | 'unread' | 'extra'
+  prescribedBy: Array<'task-spec' | 'manifesto'>
+  readCount: number
+  truncated50k: boolean
+  partial: boolean
+  maxOutputBytes: number
+  sourceTools: Array<'read' | 'skill'>
+}
+
+export interface ItemInsightLongRead {
+  sessionId: string
+  dispatchId?: string
+  path: string
+  outputBytes: number
+  truncated50k: boolean
+  readAtMs?: number
+}
+
+export interface ItemInsightTimeBucket {
+  key: 'workers' | 'validator' | 'ci' | 'coordination'
+  ms?: number
+  pct?: number
+  intervalCount: number
+  unavailable?: boolean
+}
+
+export interface ItemInsightTime {
+  windowStartMs?: number
+  windowEndMs?: number
+  totalMs?: number
+  buckets: ItemInsightTimeBucket[]
+  overlapsResolvedByUnion: boolean
+  notes?: string[]
+}
+
+export interface ItemInsightSkills {
+  prescribed: ItemInsightPrescribedSkill[]
+  read: ItemInsightReadSkill[]
+  comparison: ItemInsightSkillComparison[]
+  longReads: ItemInsightLongRead[]
+}
+
+export interface ItemInsightTriage {
+  found: boolean
+  sourceEventIds: number[]
+  profile?: 'P' | 'M' | 'G'
+  scout: 'used' | 'skipped' | 'unknown'
+  strategy?: string
+  stages: ItemInsightStage[]
+}
+
+export interface ItemInsightWorkers {
+  total: number
+  highContextCount: number
+  items: ItemInsightWorker[]
+}
+
+/** Insights reais do Drawer lidos sob demanda (browser-safe, sem saída de tools). */
+export interface ItemInsights {
+  itemNumber: number
+  found: boolean
+  generatedAtMs: number
+  unavailable?: string[]
+  error?: string
+  workers: ItemInsightWorkers
+  triage: ItemInsightTriage
+  skills: ItemInsightSkills
+  time: ItemInsightTime
+}

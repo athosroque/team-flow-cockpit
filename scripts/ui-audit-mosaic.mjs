@@ -3,6 +3,10 @@ import path from 'node:path'
 import { BATTERY_IDS, BATTERY_LABELS, formatBrtDateTime } from './ui-audit-checks.mjs'
 
 export const MOSAIC_WIDTH = 1800
+const MOSAIC_PADDING = 16
+const MOSAIC_GAP = 8
+const PANEL_CHROME = 16
+const SCORECARD_MIN_WIDTH = 320
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -42,7 +46,41 @@ function panelHtml(scenario, index, image) {
   </section>`
 }
 
-function scorecardHtml(report, batteries) {
+export function panelOuterWidth(width) {
+  return width + PANEL_CHROME
+}
+
+export function planMosaicRows(scenarios, mosaicWidth = MOSAIC_WIDTH) {
+  const usableWidth = mosaicWidth - MOSAIC_PADDING * 2
+  const rows = []
+  let current = []
+  let used = 0
+  scenarios.forEach((scenario, index) => {
+    const outer = panelOuterWidth(scenario.width)
+    const nextUsed = current.length === 0 ? outer : used + MOSAIC_GAP + outer
+    if (current.length > 0 && nextUsed > usableWidth) {
+      rows.push({ indices: current, used, scorecardWidth: null })
+      current = [index]
+      used = outer
+    } else {
+      current.push(index)
+      used = nextUsed
+    }
+  })
+  if (current.length > 0) rows.push({ indices: current, used, scorecardWidth: null })
+  if (rows.length === 0) rows.push({ indices: [], used: 0, scorecardWidth: null })
+
+  const last = rows[rows.length - 1]
+  const remaining = usableWidth - last.used - (last.indices.length > 0 ? MOSAIC_GAP : 0)
+  if (last.indices.length === 0 || remaining >= SCORECARD_MIN_WIDTH) {
+    last.scorecardWidth = remaining
+  } else {
+    rows.push({ indices: [], used: 0, scorecardWidth: usableWidth })
+  }
+  return { usableWidth, rows }
+}
+
+export function scorecardHtml(report, batteries, width) {
   const scenarios = report.scenarios ?? []
   const warnings = report.warnings ?? []
   const batteriesHtml = BATTERY_IDS.map((batteryId) => {
@@ -70,7 +108,8 @@ function scorecardHtml(report, batteries) {
           .join('')
       : '<div class="warn-row muted">Nenhum warning registrado</div>'
   const moreWarnings = warnings.length > 8 ? `<div class="warn-row muted">+${warnings.length - 8} warning(s)</div>` : ''
-  return `<aside class="scorecard">
+  const scorecardStyle = Number.isFinite(width) ? ` style="flex:0 0 ${width}px;width:${width}px"` : ''
+  return `<aside class="scorecard"${scorecardStyle}>
     <div class="score-head">
       <h2>Scorecard</h2>
       <span class="badge ${report.ok ? 'pass' : 'fail'}">${report.ok ? 'PASS' : 'FAIL'}</span>
@@ -88,11 +127,16 @@ function scorecardHtml(report, batteries) {
 export function buildMosaicHtml({ report, screenshots, generatedAtMs = report.generatedAtMs ?? Date.now() }) {
   const scenarios = report.scenarios ?? []
   const batteries = report.batteries ?? {}
-  const firstRow = scenarios.slice(0, 4).map((scenario, index) => panelHtml(scenario, index, screenshots[scenario.id])).join('')
-  const secondRow = scenarios
-    .slice(4)
-    .map((scenario, offset) => panelHtml(scenario, offset + 4, screenshots[scenario.id]))
-    .join('')
+  const { rows } = planMosaicRows(scenarios)
+  const rowsHtml = rows
+    .map((row) => {
+      const panels = row.indices
+        .map((index) => panelHtml(scenarios[index], index, screenshots[scenarios[index].id]))
+        .join('')
+      const card = row.scorecardWidth !== null ? scorecardHtml(report, batteries, row.scorecardWidth) : ''
+      return `<div class="row">${panels}${card}</div>`
+    })
+    .join('\n  ')
   const generatedBrt = formatBrtDateTime(generatedAtMs)
   const overall = report.ok ? 'PASS' : 'FAIL'
   return `<!doctype html>
@@ -104,7 +148,7 @@ export function buildMosaicHtml({ report, screenshots, generatedAtMs = report.ge
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: #0f172a; color: #e2e8f0; }
   body { font-family: "Segoe UI", system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
-  .mosaic { width: ${MOSAIC_WIDTH}px; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+  .mosaic { width: ${MOSAIC_WIDTH}px; padding: ${MOSAIC_PADDING}px; display: flex; flex-direction: column; gap: 16px; }
   .top { background: #f8fafc; color: #0f172a; border-radius: 12px; padding: 16px 22px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
   .top h1 { margin: 0 0 4px; font-size: 24px; letter-spacing: -0.01em; }
   .top .subtitle { margin: 0; font-size: 12px; color: #475569; }
@@ -156,8 +200,7 @@ export function buildMosaicHtml({ report, screenshots, generatedAtMs = report.ge
       <span class="badge big ${report.ok ? 'pass' : 'fail'}">${overall}</span>
     </div>
   </header>
-  <div class="row">${firstRow}</div>
-  <div class="row">${secondRow}${scorecardHtml(report, batteries)}</div>
+  ${rowsHtml}
 </div>
 </body>
 </html>`

@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  DRAWER_MID_WIDTH,
   NARROW_WIDTH,
   NOW_ISO,
   NOW_MS,
@@ -8,6 +9,11 @@ import {
   WIDE_WIDTH,
   loadScenarios
 } from '../scripts/ui-audit-fixtures.mjs'
+import {
+  MOSAIC_WIDTH,
+  buildMosaicHtml,
+  planMosaicRows
+} from '../scripts/ui-audit-mosaic.mjs'
 import {
   BATTERY_IDS,
   PRODUCTION_PT_LEAK_TERMS,
@@ -32,7 +38,8 @@ const EXPECTED_SCENARIO_IDS = [
   'parallel-chat-running',
   'home-active-with-chart',
   'narrow-vs-wide',
-  'light-theme-and-en'
+  'light-theme-and-en',
+  'drawer-item-insights'
 ]
 
 function assertJsonPure(value, path = 'root') {
@@ -119,13 +126,14 @@ function geometryInput(overrides = {}) {
   }
 }
 
-test('fixtures: 6 cenários determinísticos, ids corretos, JSON puro e abaixo de 256 KiB', () => {
+test('fixtures: 7 cenários determinísticos, ids corretos, JSON puro e abaixo de 256 KiB', () => {
   const first = loadScenarios()
   const second = loadScenarios()
 
   assert.equal(NOW_ISO, '2026-12-23T15:00:00-03:00')
   assert.equal(NOW_MS, Date.parse(NOW_ISO))
   assert.equal(NARROW_WIDTH, 420)
+  assert.equal(DRAWER_MID_WIDTH, 560)
   assert.equal(WIDE_WIDTH, 920)
   assert.equal(SNAPSHOT_BYTE_LIMIT, 262144)
   assert.deepEqual(first.map((scenario) => scenario.id), EXPECTED_SCENARIO_IDS)
@@ -163,6 +171,110 @@ test('fixtures: 6 cenários determinísticos, ids corretos, JSON puro e abaixo d
   assert.ok(worker)
   assert.ok(notesEquivalent(worker.lastMessage, worker.progressHint))
   assert.ok(getClickProbes('worker-plus-chat-running').some((probe) => probe.id === 'worker2-toggle-final-open'))
+})
+
+test('fixtures: drawer-item-insights cobre os 4 blocos, checklist 1/2 e viewports 420/560/920', () => {
+  const scenario = loadScenarios().find((entry) => entry.id === 'drawer-item-insights')
+  assert.ok(scenario)
+  assert.equal(scenario.width, NARROW_WIDTH)
+  assert.deepEqual(scenario.drawerViewports, [NARROW_WIDTH, DRAWER_MID_WIDTH, WIDE_WIDTH])
+  assertJsonPure(scenario.itemInsights)
+
+  const insights = scenario.itemInsights
+  assert.equal(insights.itemNumber, 143)
+  assert.equal(insights.found, true)
+  assert.equal(insights.workers.total, 3)
+  assert.equal(insights.workers.highContextCount, 1)
+  assert.equal(insights.workers.items.length, 3)
+  assert.ok(
+    insights.workers.items.some((item) => item.peakContextTokens === 342_000 && item.contextAlert === true)
+  )
+  assert.equal(insights.triage.found, true)
+  assert.equal(insights.triage.profile, 'M')
+  assert.equal(insights.triage.scout, 'skipped')
+  assert.equal(insights.triage.stages.length, 3)
+  assert.ok(insights.skills.comparison.some((skill) => skill.status === 'read' && skill.truncated50k === true))
+  assert.ok(insights.skills.comparison.some((skill) => skill.status === 'unread'))
+  assert.ok(insights.skills.comparison.some((skill) => skill.status === 'extra' && skill.partial === true))
+  assert.equal(insights.skills.longReads.length, 2)
+  assert.ok(insights.skills.longReads.every((read) => read.outputBytes >= 32 * 1024))
+  assert.ok(insights.skills.longReads.some((read) => read.truncated50k === true))
+  assert.equal(insights.time.overlapsResolvedByUnion, true)
+  const buckets = Object.fromEntries(insights.time.buckets.map((bucket) => [bucket.key, bucket]))
+  assert.equal(buckets.workers.pct, 58.4)
+  assert.equal(buckets.validator.pct, 24.1)
+  assert.equal(buckets.ci.unavailable, true)
+  assert.equal(buckets.coordination.pct, 17.5)
+
+  const item = scenario.snapshot.items[0]
+  assert.equal(item.number, 143)
+  assert.equal(item.tasks.done, 1)
+  assert.equal(item.tasks.total, 2)
+  const probes = getClickProbes('drawer-item-insights')
+  const drawerProbe = probes.find((probe) => probe.kind === 'open-item-drawer')
+  assert.ok(drawerProbe)
+  assert.ok(drawerProbe.waitFor.includes('drawer-insights'))
+  assert.equal(drawerProbe.expected.itemNumber, 143)
+})
+
+test('mosaico: 7 cenários separados em linhas dentro de 1800px com scorecard legível', () => {
+  const scenarios = loadScenarios().map((scenario) => ({
+    ...scenario,
+    ok: true,
+    snapshotBytes: 12_345
+  }))
+  const { usableWidth, rows } = planMosaicRows(scenarios)
+  assert.equal(usableWidth, MOSAIC_WIDTH - 32)
+  assert.deepEqual(
+    rows.map((row) => row.indices),
+    [
+      [0, 1, 2, 3],
+      [4, 5],
+      [6]
+    ]
+  )
+  for (const row of rows) {
+    const panelsWidth =
+      row.indices.reduce((sum, index) => sum + scenarios[index].width + 16, 0) +
+      Math.max(0, row.indices.length - 1) * 8
+    const total =
+      panelsWidth + (row.scorecardWidth !== null ? 8 + row.scorecardWidth : 0)
+    assert.ok(total <= usableWidth, `linha estoura ${usableWidth}px: ${total}`)
+  }
+  const scorecardRow = rows.find((row) => row.scorecardWidth !== null)
+  assert.ok(scorecardRow)
+  assert.ok(scorecardRow!.scorecardWidth! >= 320)
+  assert.equal(scorecardRow!.indices.includes(6), true)
+
+  const report = {
+    ok: true,
+    generatedAtMs: NOW_MS,
+    durationMs: 1000,
+    totals: { ok: 7, scenarios: 7 },
+    batteries: {},
+    warnings: [],
+    scenarios
+  }
+  const screenshots = Object.fromEntries(
+    scenarios.map((scenario) => [
+      scenario.id,
+      { dataUrl: 'data:image/png;base64,', width: scenario.width, height: scenario.height }
+    ])
+  )
+  const html = buildMosaicHtml({ report, screenshots, generatedAtMs: NOW_MS })
+  const rowChunks = html.split('<div class="row">').slice(1)
+  assert.equal(rowChunks.length, 3)
+  for (const chunk of rowChunks) {
+    const panelCount = (chunk.match(/<section class="panel">/g) ?? []).length
+    assert.ok(panelCount <= 4, `linha com ${panelCount} painéis`)
+  }
+  const narrowedRow = rowChunks.find((chunk) => chunk.includes('#5 narrow-vs-wide'))
+  assert.ok(narrowedRow)
+  assert.equal(narrowedRow!.includes('drawer-item-insights'), false)
+  assert.equal(narrowedRow!.includes('class="scorecard"'), false)
+  const drawerRow = rowChunks.find((chunk) => chunk.includes('drawer-item-insights'))
+  assert.ok(drawerRow)
+  assert.ok(drawerRow!.includes('class="scorecard"'))
 })
 
 test('anti-duplication: Home limpa/Clean Home em card falha (rótulo deve ser ausente)', () => {
@@ -332,6 +444,93 @@ test('click-contract: toggle precisa alternar o DOM e falha se não abrir/fechar
   ])
   assert.equal(clickError.ok, false)
   assert.ok(clickError.issues.some((issue) => issue.message.includes('clique real falhou')))
+})
+
+test('click-contract: open-item-drawer exige ui.drawer.open e RPC action:item-insights', () => {
+  const openProbe = (actions, expected = { itemNumber: 143, itemTitleIncludes: 'Drawer com insights' }) =>
+    clickProbe({
+      id: 'open-drawer',
+      kind: 'open-item-drawer',
+      selector: '.pipe-row[data-open-item="local:bot-orca-insights:143"]',
+      expected,
+      before: closed(false),
+      after: closed(false),
+      actions
+    })
+  const opened = clickContract([
+    openProbe([
+      action('action:item-insights', { itemNumber: 143, ownerBotId: 'bot-orca-insights' }),
+      action('ui.drawer.open', { open: true, itemTitle: 'Drawer com insights de workers' }, 'ui.drawer')
+    ])
+  ])
+  assert.equal(opened.ok, true)
+  assert.equal(opened.results[0].kind, 'open-item-drawer')
+
+  const missingDrawerOpen = clickContract([
+    openProbe([action('action:item-insights', { itemNumber: 143 })])
+  ])
+  assert.equal(missingDrawerOpen.ok, false)
+  assert.ok(missingDrawerOpen.issues.some((issue) => issue.message.includes('ui.drawer.open ausente')))
+
+  const missingInsightsRpc = clickContract([
+    openProbe([action('ui.drawer.open', { open: true, itemTitle: 'Drawer com insights' }, 'ui.drawer')])
+  ])
+  assert.equal(missingInsightsRpc.ok, false)
+  assert.ok(missingInsightsRpc.issues.some((issue) => issue.message.includes('action:item-insights ausente')))
+
+  const wrongItem = clickContract([
+    openProbe([
+      action('action:item-insights', { itemNumber: 999 }),
+      action('ui.drawer.open', { open: true, itemTitle: 'Drawer com insights' }, 'ui.drawer')
+    ])
+  ])
+  assert.equal(wrongItem.ok, false)
+  assert.ok(wrongItem.issues.some((issue) => issue.message.includes('esperado 143')))
+
+  const extraNavigation = clickContract([
+    openProbe([
+      action('action:item-insights', { itemNumber: 143 }),
+      action('ui.drawer.open', { open: true, itemTitle: 'Drawer com insights' }, 'ui.drawer'),
+      action('action:open-bot', { botId: 'bot-orca-insights', chatId: null })
+    ])
+  ])
+  assert.equal(extraNavigation.ok, false)
+  assert.ok(extraNavigation.issues.some((issue) => issue.message.includes('navegação inesperada')))
+})
+
+test('css-geometry: overflow do Drawer aponta seletor e colisão dentro dos insights falha', () => {
+  const overflow = evaluateCssGeometry(
+    geometryInput({
+      overflow: [
+        { viewport: '420px', clientWidth: 420, scrollWidth: 420 },
+        {
+          viewport: '560px',
+          selector: '.drawer .insights-section',
+          clientWidth: 416,
+          scrollWidth: 444
+        }
+      ]
+    })
+  )
+  assert.equal(overflow.ok, false)
+  assert.ok(overflow.issues.some((issue) => issue.message.includes('.drawer .insights-section')))
+
+  const collision = evaluateCssGeometry(
+    geometryInput({
+      siblingGroups: [
+        {
+          viewport: '420px',
+          group: 'drawer-insights-time-row:workers',
+          items: [
+            { label: 'swatch', position: 'static', rect: { left: 0, top: 0, right: 8, bottom: 8 } },
+            { label: 'label', position: 'static', rect: { left: 6, top: 0, right: 90, bottom: 14 } }
+          ]
+        }
+      ]
+    })
+  )
+  assert.equal(collision.ok, false)
+  assert.equal(collision.results.find((item) => item.id === 'no-sibling-collision').ok, false)
 })
 
 test('click-contract: casos positivos limpos retornam PASS', () => {

@@ -124,6 +124,34 @@ function installBridge() {
           remoteEnvironment: 'local'
         }
       }
+      case 'action:item-insights': {
+        const requested =
+          input && typeof input.itemNumber === 'number' && Number.isFinite(input.itemNumber)
+            ? input.itemNumber
+            : 0
+        const byNumber = config.itemInsightsByNumber
+        if (byNumber && typeof byNumber === 'object') {
+          const mapped = byNumber[String(requested)] ?? byNumber[requested]
+          if (mapped && typeof mapped === 'object') return clone(mapped)
+        }
+        const single = config.itemInsights
+        if (
+          single &&
+          typeof single === 'object' &&
+          (single.itemNumber === undefined || Number(single.itemNumber) === requested)
+        ) {
+          return clone(single)
+        }
+        return {
+          found: false,
+          itemNumber: requested,
+          generatedAtMs: config.nowMs ?? 0,
+          workers: { total: 0, highContextCount: 0, items: [] },
+          triage: { found: false, sourceEventIds: [], scout: 'unknown', stages: [] },
+          skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+          time: { buckets: [], overlapsResolvedByUnion: false }
+        }
+      }
       case 'action:items-history':
         return { ok: true, items: [], fetchedAtMs: Date.now(), cached: false }
       case 'action:alerts-snooze': {

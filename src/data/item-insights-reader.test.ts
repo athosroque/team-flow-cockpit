@@ -1,0 +1,1433 @@
+import { DatabaseSync } from 'node:sqlite'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import * as path from 'node:path'
+import { assert, test } from 'orca/testing'
+import type { LocalUsageDbPaths } from './local-runtime'
+import {
+  buildSkillsComparison,
+  classifyOpencodeReadPart,
+  computeItemTimeBreakdown,
+  extractPrescribedSkillsFromText,
+  extractStageLabel,
+  mergeTimeIntervals,
+  parseManifestoFromEvents
+} from './item-insights-parser'
+import { readItemInsights } from './item-insights-reader'
+
+const T = (h: number, m: number, s: number, ms = 0): number =>
+  Date.UTC(2026, 11, 23, h, m, s, ms)
+const sqlUtc = (ms: number): string => new Date(ms).toISOString().slice(0, 19).replace('T', ' ')
+const isoUtc = (ms: number): string => new Date(ms).toISOString()
+const roundPct = (ms: number, totalMs: number): number =>
+  Math.round((ms / totalMs) * 1000) / 10
+
+function createFixture(options: { withOpencode?: boolean } = {}) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'tfc-item-insights-'))
+  const paths: LocalUsageDbPaths = {
+    orchestrationDb: path.join(dir, 'orchestration.db'),
+    botItemsDb: path.join(dir, 'bot-items.sqlite'),
+    agentSessionDomainDb: path.join(dir, 'agent-session-domain.db'),
+    opencodeDb: path.join(dir, 'opencode.db')
+  }
+  const botItemsDb = new DatabaseSync(paths.botItemsDb)
+  botItemsDb.exec(`
+    CREATE TABLE items (
+      uid TEXT PRIMARY KEY,
+      number INTEGER NOT NULL UNIQUE,
+      owner_bot_id TEXT NOT NULL,
+      chat_id TEXT,
+      title TEXT,
+      description TEXT,
+      done_means TEXT,
+      status TEXT,
+      created_at INTEGER,
+      updated_at INTEGER,
+      closed_at INTEGER,
+      last_activity_at INTEGER
+    );
+    CREATE TABLE item_links (
+      item_uid TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      ref TEXT NOT NULL,
+      added_event INTEGER NOT NULL DEFAULT 1,
+      PRIMARY KEY (item_uid, kind, ref)
+    );
+    CREATE TABLE item_events (
+      id INTEGER PRIMARY KEY,
+      item_uid TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      actor TEXT,
+      data TEXT,
+      mail TEXT,
+      action INTEGER,
+      created_at INTEGER NOT NULL
+    );
+  `)
+  const orchDb = new DatabaseSync(paths.orchestrationDb)
+  orchDb.exec(`
+    CREATE TABLE dispatch_contexts (
+      id TEXT PRIMARY KEY,
+      task_id TEXT,
+      assignee_handle TEXT,
+      assignee_orca_session_id TEXT,
+      creator_orca_session_id TEXT,
+      status TEXT,
+      dispatched_at TEXT,
+      completed_at TEXT,
+      created_at TEXT,
+      origin_ref TEXT,
+      for_message_id TEXT,
+      progress_note TEXT
+    );
+    CREATE TABLE tasks (
+      id TEXT PRIMARY KEY,
+      task_title TEXT,
+      display_name TEXT,
+      spec TEXT,
+      status TEXT,
+      created_at TEXT,
+      completed_at TEXT
+    );
+    CREATE TABLE worker_dock_facts (
+      dispatch_id TEXT PRIMARY KEY,
+      state TEXT,
+      model TEXT
+    );
+    CREATE TABLE messages (
+      id TEXT PRIMARY KEY,
+      from_handle TEXT NOT NULL,
+      to_handle TEXT NOT NULL,
+      subject TEXT NOT NULL DEFAULT '',
+      body TEXT NOT NULL DEFAULT '',
+      type TEXT NOT NULL DEFAULT 'status',
+      thread_id TEXT,
+      reply_to TEXT,
+      created_at TEXT NOT NULL DEFAULT '',
+      sequence INTEGER
+    );
+  `)
+  const domainDb = new DatabaseSync(paths.agentSessionDomainDb)
+  domainDb.exec(`
+    CREATE TABLE agent_session_records (
+      session_id TEXT PRIMARY KEY,
+      record_json TEXT NOT NULL
+    );
+  `)
+  let opencodeDb: DatabaseSync | null = null
+  if (options.withOpencode !== false) {
+    opencodeDb = new DatabaseSync(paths.opencodeDb)
+    opencodeDb.exec(`
+      CREATE TABLE session (
+        id TEXT PRIMARY KEY,
+        directory TEXT,
+        title TEXT,
+        model TEXT
+      );
+      CREATE TABLE message (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        time_created INTEGER NOT NULL,
+        data TEXT NOT NULL
+      );
+      CREATE TABLE part (
+        id TEXT PRIMARY KEY,
+        message_id TEXT,
+        session_id TEXT NOT NULL,
+        time_created INTEGER NOT NULL,
+        data TEXT NOT NULL
+      );
+    `)
+  }
+  return {
+    dir,
+    paths,
+    botItemsDb,
+    orchDb,
+    domainDb,
+    opencodeDb,
+    close() {
+      for (const db of [opencodeDb, domainDb, orchDb, botItemsDb]) {
+        try {
+          db?.close()
+        } catch {}
+      }
+    }
+  }
+}
+
+type Fixture = ReturnType<typeof createFixture>
+
+function insertItem(
+  fx: Fixture,
+  item: {
+    uid: string
+    number: number
+    ownerBotId?: string
+    title?: string
+    createdAtMs?: number
+    updatedAtMs?: number
+    closedAtMs?: number
+    lastActivityAtMs?: number
+  }
+): void {
+  fx.botItemsDb
+    .prepare(
+      'INSERT INTO items (uid, number, owner_bot_id, chat_id, title, status, created_at, updated_at, closed_at, last_activity_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+    .run(
+      item.uid,
+      item.number,
+      item.ownerBotId ?? 'bot-team-lead',
+      'chat-main',
+      item.title ?? 'Item de teste',
+      'working',
+      item.createdAtMs ?? T(10, 0, 0),
+      item.updatedAtMs ?? item.lastActivityAtMs ?? T(10, 5, 0),
+      item.closedAtMs ?? null,
+      item.lastActivityAtMs ?? T(10, 5, 0)
+    )
+}
+
+function insertEvent(
+  fx: Fixture,
+  event: { id: number; uid: string; kind: string; data?: unknown; createdAtMs?: number }
+): void {
+  fx.botItemsDb
+    .prepare(
+      'INSERT INTO item_events (id, item_uid, kind, data, created_at) VALUES (?, ?, ?, ?, ?)'
+    )
+    .run(
+      event.id,
+      event.uid,
+      event.kind,
+      JSON.stringify(event.data ?? {}),
+      event.createdAtMs ?? T(10, 0, 0)
+    )
+}
+
+function insertLink(fx: Fixture, uid: string, kind: string, ref: string): void {
+  fx.botItemsDb
+    .prepare('INSERT INTO item_links (item_uid, kind, ref) VALUES (?, ?, ?)')
+    .run(uid, kind, ref)
+}
+
+function insertTask(
+  fx: Fixture,
+  task: { id: string; title?: string; spec?: string; createdAtMs?: number; completedAtMs?: number }
+): void {
+  fx.orchDb
+    .prepare(
+      'INSERT INTO tasks (id, task_title, display_name, spec, status, created_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    )
+    .run(
+      task.id,
+      task.title ?? null,
+      null,
+      task.spec ?? '',
+      'completed',
+      task.createdAtMs !== undefined ? isoUtc(task.createdAtMs) : null,
+      task.completedAtMs !== undefined ? isoUtc(task.completedAtMs) : null
+    )
+}
+
+function insertContext(
+  fx: Fixture,
+  context: {
+    id: string
+    taskId?: string
+    sessionId?: string
+    status?: string
+    dispatchedAtMs?: number
+    completedAtMs?: number
+    originRef?: string
+  }
+): void {
+  fx.orchDb
+    .prepare(
+      'INSERT INTO dispatch_contexts (id, task_id, assignee_handle, assignee_orca_session_id, status, dispatched_at, completed_at, origin_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+    .run(
+      context.id,
+      context.taskId ?? null,
+      `structworker_${context.id}`,
+      context.sessionId ?? null,
+      context.status ?? 'completed',
+      context.dispatchedAtMs !== undefined ? sqlUtc(context.dispatchedAtMs) : null,
+      context.completedAtMs !== undefined ? isoUtc(context.completedAtMs) : null,
+      context.originRef ?? null
+    )
+}
+
+function insertFacts(fx: Fixture, dispatchId: string, model: string, state = 'succeeded'): void {
+  fx.orchDb
+    .prepare('INSERT INTO worker_dock_facts (dispatch_id, state, model) VALUES (?, ?, ?)')
+    .run(dispatchId, state, model)
+}
+
+function insertDomainRecord(fx: Fixture, sessionId: string, record: Record<string, unknown>): void {
+  fx.domainDb
+    .prepare('INSERT INTO agent_session_records (session_id, record_json) VALUES (?, ?)')
+    .run(sessionId, JSON.stringify(record))
+}
+
+function insertMessage(
+  fx: Fixture,
+  message: {
+    id: string
+    from: string
+    to: string
+    subject: string
+    body?: string
+    type: string
+    createdAtMs: number
+    threadId?: string
+    replyTo?: string
+    sequence?: number
+  }
+): void {
+  fx.orchDb
+    .prepare(
+      'INSERT INTO messages (id, from_handle, to_handle, subject, body, type, thread_id, reply_to, created_at, sequence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+    .run(
+      message.id,
+      message.from,
+      message.to,
+      message.subject,
+      message.body ?? '',
+      message.type,
+      message.threadId ?? null,
+      message.replyTo ?? null,
+      sqlUtc(message.createdAtMs),
+      message.sequence ?? null
+    )
+}
+
+function insertOpencodeSession(
+  fx: Fixture,
+  id: string,
+  model: Record<string, unknown>
+): void {
+  fx.opencodeDb!
+    .prepare('INSERT INTO session (id, directory, title, model) VALUES (?, ?, ?, ?)')
+    .run(id, 'C:/work/repo', `Sessão ${id}`, JSON.stringify(model))
+}
+
+function insertOpencodeMessage(
+  fx: Fixture,
+  id: string,
+  sessionId: string,
+  createdAtMs: number,
+  tokensTotal: number
+): void {
+  const data = {
+    role: 'assistant',
+    tokens: {
+      total: tokensTotal,
+      input: Math.floor(tokensTotal / 4),
+      output: 1000,
+      reasoning: 0,
+      cache: { read: tokensTotal - Math.floor(tokensTotal / 4) - 1000, write: 0 }
+    }
+  }
+  fx.opencodeDb!
+    .prepare('INSERT INTO message (id, session_id, time_created, data) VALUES (?, ?, ?, ?)')
+    .run(id, sessionId, createdAtMs, JSON.stringify(data))
+}
+
+function insertOpencodePart(
+  fx: Fixture,
+  id: string,
+  sessionId: string,
+  createdAtMs: number,
+  data: Record<string, unknown>
+): void {
+  fx.opencodeDb!
+    .prepare('INSERT INTO part (id, message_id, session_id, time_created, data) VALUES (?, ?, ?, ?, ?)')
+    .run(id, `msg_${id}`, sessionId, createdAtMs, JSON.stringify(data))
+}
+
+const MANIFESTO_TABLE = `## Manifesto de Divisão — Item #142 (Perfil M → 3 Estágios Sequenciais na Mesma Worktree)
+
+**Mapa Vivo:** \`docs/CODEBASE_MAP.md\` cobre 100% da área → **Scout dispensado**.
+
+| Estágio | Modo / Modelo | Arquivos permitidos | Skills \`vudovn\` | Status |
+|---|---|---|---|---|
+| **Estágio 1 — Markup, Estado & Interação** | \`opencode\` → \`opencode-go/deepseek-v4.1-flash\` (\`#max\`) | src/panel-frame.ts | \`clean-code\`, \`frontend-design\` | 🔄 Em andamento |
+| **Estágio 2 — Estilos Precision Ops** | \`opencode\` → \`opencode-go/deepseek-v4.1-flash\` (\`#high\`) | src/panel.css | \`frontend-design\`, \`testing-patterns\` | ⏳ Aguardando Estágio 1 |
+| **Estágio 3 — Testes e PR** | \`opencode\` → \`opencode-go/deepseek-v4.1-flash\` (\`#max\`) | src/data/* | \`testing-patterns\`, \`verify-changes\` | ⏳ Aguardando Estágio 2 |`
+
+const MANIFESTO_UPDATE = `Atualização do Manifesto (Item #142):
+- Estágio 1 — Markup: ✅ concluído em 19:09 BRT.
+- Estágio 2 — Estilos: 🔄 em andamento.
+- Estágio 3 — Testes: ⏳ aguardando Estágio 2.`
+
+test('item-insights-reader: fluxo completo com workers, manifesto, skills, validador, CI e união de tempos', async () => {
+  const fx = createFixture()
+  try {
+    const createdAt = T(18, 51, 15)
+    const lastActivity = T(20, 29, 2)
+    insertItem(fx, {
+      uid: 'uid-142',
+      number: 142,
+      title: 'Repaginação Team Flow',
+      createdAtMs: createdAt,
+      updatedAtMs: lastActivity,
+      closedAtMs: lastActivity,
+      lastActivityAtMs: lastActivity
+    })
+    insertLink(fx, 'uid-142', 'dispatch', 'ctx_a1')
+    insertLink(fx, 'uid-142', 'pr', 'athosroque/team-flow-cockpit#42')
+
+    insertTask(fx, {
+      id: 'task_stage1',
+      title: 'Estagio 1/3: Markup, estado e interação',
+      spec: '- **Skills obrigatórias a ler antes de editar:**\n  - `C:\\Users\\athos\\.agents\\skills\\clean-code\\SKILL.md`\n  - `C:\\Users\\athos\\.agents\\skills\\testing-patterns\\SKILL.md`'
+    })
+    insertTask(fx, {
+      id: 'task_stage2',
+      title: 'Estagio 2/3: Estilos e acessibilidade',
+      spec: '- **Skills obrigatórias:**\n  - `C:\\Users\\athos\\.agents\\skills\\frontend-design\\SKILL.md`\n  - `C:\\Users\\athos\\.agents\\skills\\testing-patterns\\SKILL.md`'
+    })
+    insertTask(fx, {
+      id: 'task_stage3',
+      title: 'Estagio 3/3: Testes e validação',
+      spec: '- **Skills obrigatórias:**\n  - `C:\\Users\\athos\\.agents\\skills\\testing-patterns\\SKILL.md`\n  - `C:\\Users\\athos\\.agents\\skills\\verify-changes\\SKILL.md`'
+    })
+    insertTask(fx, {
+      id: 'task_event',
+      title: 'Micro-fix pós-Validador',
+      spec: 'Ajustes pontuais no relatório.'
+    })
+    insertTask(fx, {
+      id: 'task_input',
+      title: 'Paralelo A: documentação',
+      spec: 'Atualizar docs.'
+    })
+
+    const session1 = '11111111-1111-1111-1111-111111111111'
+    const session2 = '22222222-2222-2222-2222-222222222222'
+    insertContext(fx, {
+      id: 'ctx_a1',
+      taskId: 'task_stage1',
+      sessionId: session1,
+      dispatchedAtMs: T(18, 51, 15),
+      completedAtMs: T(19, 9, 4, 397),
+      originRef: 'bot-item:uid-142'
+    })
+    insertContext(fx, {
+      id: 'ctx_b2',
+      taskId: 'task_stage2',
+      sessionId: session2,
+      dispatchedAtMs: T(19, 10, 6),
+      completedAtMs: T(19, 23, 40),
+      originRef: 'bot-item:uid-142'
+    })
+    insertContext(fx, {
+      id: 'ctx_c3',
+      taskId: 'task_event',
+      dispatchedAtMs: T(19, 24, 44),
+      completedAtMs: T(19, 47, 33)
+    })
+    insertContext(fx, {
+      id: 'ctx_d4',
+      taskId: 'task_input',
+      dispatchedAtMs: T(19, 48, 46),
+      completedAtMs: T(19, 51, 30)
+    })
+
+    insertFacts(fx, 'ctx_a1', 'opencode-go/deepseek-v4.1-flash#max')
+    insertFacts(fx, 'ctx_b2', 'opencode-go/deepseek-v4.1-flash#high')
+    insertFacts(fx, 'ctx_c3', 'opencode-go/deepseek-v4.1-flash#high')
+    insertFacts(fx, 'ctx_d4', 'opencode-go/deepseek-v4.1-flash#max')
+
+    insertDomainRecord(fx, session1, {
+      provider: 'opencode',
+      options: { model: 'opencode-go/deepseek-v4.1-flash#max' },
+      location: { launchDirectory: 'C:\\work\\repo' },
+      providerHandleChain: [{ handle: { nativeId: 'ses_stage1' } }]
+    })
+    insertDomainRecord(fx, session2, {
+      provider: 'opencode',
+      options: { model: 'opencode-go/deepseek-v4.1-flash', effort: 'high' },
+      location: { launchDirectory: 'C:\\work\\repo' },
+      providerHandleChain: [{ handle: { nativeId: 'ses_stage2' } }]
+    })
+    const validatorSession = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
+    insertDomainRecord(fx, validatorSession, {
+      provider: 'opencode',
+      options: { model: 'opencode-go/deepseek-v4.1-flash#high' },
+      location: { launchDirectory: 'C:\\Users\\athos\\.orca\\bots\\validador-entregas' },
+      providerHandleChain: [{ handle: { nativeId: 'ses_val' } }]
+    })
+
+    insertOpencodeSession(fx, 'ses_stage1', {
+      id: 'deepseek-v4.1-flash',
+      providerID: 'opencode-go',
+      variant: 'max'
+    })
+    insertOpencodeSession(fx, 'ses_stage2', {
+      id: 'deepseek-v4.1-flash',
+      providerID: 'opencode-go',
+      variant: 'high'
+    })
+    insertOpencodeMessage(fx, 'msg_old', 'ses_stage1', T(18, 40, 0), 999_999)
+    insertOpencodeMessage(fx, 'msg_1a', 'ses_stage1', T(18, 55, 0), 120_000)
+    insertOpencodeMessage(fx, 'msg_1b', 'ses_stage1', T(18, 58, 0), 310_000)
+    insertOpencodeMessage(fx, 'msg_2a', 'ses_stage2', T(19, 12, 0), 82_000)
+
+    insertOpencodePart(fx, 'part_1', 'ses_stage1', T(18, 52, 0), {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        status: 'completed',
+        input: { filePath: 'C:\\Users\\athos\\.agents\\skills\\clean-code\\SKILL.md' },
+        output: 'x'.repeat(15_000),
+        metadata: { truncated: false }
+      }
+    })
+    insertOpencodePart(fx, 'part_2', 'ses_stage1', T(18, 53, 0), {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        status: 'completed',
+        input: { filePath: 'C:\\Users\\athos\\.agents\\skills\\frontend-design\\SKILL.md' },
+        output: `${'y'.repeat(52_000)}\n(Output capped at 50 KB. Showing lines 1-605. Use offset=606 to continue.)`,
+        metadata: { truncated: true }
+      }
+    })
+    insertOpencodePart(fx, 'part_3', 'ses_stage1', T(18, 54, 0), {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        status: 'completed',
+        input: { filePath: 'C:\\work\\repo\\docs\\CODEBASE_MAP.md' },
+        output: 'z'.repeat(34_000),
+        metadata: { truncated: false }
+      }
+    })
+    insertOpencodePart(fx, 'part_4', 'ses_stage1', T(18, 54, 30), {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        status: 'completed',
+        input: { filePath: 'C:\\work\\repo\\src\\data\\local-usage.ts', offset: 585, limit: 160 },
+        output: `${'a'.repeat(10_000)}\n(Showing lines 585-744 of 1823. Use offset=745 to continue.)`,
+        metadata: { truncated: true }
+      }
+    })
+    insertOpencodePart(fx, 'part_5', 'ses_stage2', T(19, 12, 30), {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        status: 'completed',
+        input: { filePath: 'C:\\Users\\athos\\.agents\\skills\\clean-code\\SKILL.md', offset: 1, limit: 20 },
+        output: 'b'.repeat(9_000),
+        metadata: { truncated: true }
+      }
+    })
+    const longTestingPath = `C:\\Users\\athos\\${'deep\\'.repeat(25)}testing-patterns\\SKILL.md`
+    insertOpencodePart(fx, 'part_6', 'ses_stage2', T(19, 13, 0), {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        status: 'completed',
+        input: { filePath: longTestingPath },
+        output: 't'.repeat(12_000),
+        metadata: { truncated: false }
+      }
+    })
+    insertOpencodePart(fx, 'part_7', 'ses_stage1', T(18, 55, 30), {
+      type: 'tool',
+      tool: 'skill',
+      state: {
+        status: 'completed',
+        input: { name: 'orca-cli' },
+        output: '<skill_content name="orca-cli">ok</skill_content>'
+      }
+    })
+    insertOpencodePart(fx, 'part_8', 'ses_stage1', T(18, 56, 0), {
+      type: 'tool',
+      tool: 'bash',
+      state: { status: 'completed', input: { command: 'ls' }, output: 'files' }
+    })
+
+    insertEvent(fx, {
+      id: 1600,
+      uid: 'uid-142',
+      kind: 'made',
+      data: { title: 'Repaginação', status: 'planned', doneMeans: 'Seguir o Manifesto de Divisão.' },
+      createdAtMs: T(18, 50, 0)
+    })
+    insertEvent(fx, {
+      id: 1621,
+      uid: 'uid-142',
+      kind: 'commented',
+      data: { text: MANIFESTO_TABLE },
+      createdAtMs: T(19, 49, 0)
+    })
+    insertEvent(fx, {
+      id: 1624,
+      uid: 'uid-142',
+      kind: 'made',
+      data: { title: 'divisão', doneMeans: 'Manifesto de Divisão' },
+      createdAtMs: T(19, 50, 0)
+    })
+    insertEvent(fx, {
+      id: 1625,
+      uid: 'uid-142',
+      kind: 'commented',
+      data: { text: MANIFESTO_UPDATE },
+      createdAtMs: T(20, 19, 30)
+    })
+    insertEvent(fx, {
+      id: 1626,
+      uid: 'uid-142',
+      kind: 'commented',
+      data: {
+        text: 'Anotação em memória: lembrar que o Manifesto de Divisão do item foi revisado antes do merge.'
+      },
+      createdAtMs: T(20, 20, 0)
+    })
+    insertEvent(fx, {
+      id: 1633,
+      uid: 'uid-142',
+      kind: 'commented',
+      data: {
+        text: 'Handoff ao Validador-Entregas via msg_val_q1; dispatch ctx_c3 acionado e CI acompanhando.'
+      },
+      createdAtMs: T(20, 24, 0)
+    })
+    insertEvent(fx, {
+      id: 1701,
+      uid: 'uid-142',
+      kind: 'linked',
+      data: {
+        links: ['automation:auto-ci-1'],
+        automations: [
+          {
+            id: 'auto-ci-1',
+            name: 'CI PR #42 (Item 142)',
+            on: [{ source: 'github', event: 'ci_finished', subject: 'github:1:2:42' }]
+          }
+        ]
+      },
+      createdAtMs: T(19, 52, 24)
+    })
+    insertEvent(fx, {
+      id: 1702,
+      uid: 'uid-142',
+      kind: 'wait_ended',
+      data: {
+        id: 'auto-ci-1',
+        name: 'CI PR #42 (Item 142)',
+        ending: { kind: 'event', at: T(19, 55, 51), event: { source: 'github', event: 'ci_finished' } }
+      },
+      createdAtMs: T(19, 55, 52)
+    })
+    insertEvent(fx, {
+      id: 1703,
+      uid: 'uid-142',
+      kind: 'linked',
+      data: {
+        links: ['automation:auto-ci-2'],
+        automations: [
+          {
+            id: 'auto-ci-2',
+            name: 'CI PR #42 (Item 142)',
+            on: [{ source: 'github', event: 'ci_finished', subject: 'github:1:2:42' }]
+          }
+        ]
+      },
+      createdAtMs: T(20, 23, 14)
+    })
+    insertEvent(fx, {
+      id: 1704,
+      uid: 'uid-142',
+      kind: 'wait_ended',
+      data: {
+        id: 'auto-ci-2',
+        name: 'CI PR #42 (Item 142)',
+        ending: { kind: 'event', at: T(20, 26, 51), event: { source: 'github', event: 'ci_finished' } }
+      },
+      createdAtMs: T(20, 26, 52)
+    })
+
+    const coordHandle = 'orca_session_id:33333333-3333-3333-3333-333333333333'
+    const validatorHandle = `orca_session_id:${validatorSession}`
+    insertMessage(fx, {
+      id: 'msg_val_q0',
+      from: coordHandle,
+      to: validatorHandle,
+      subject: 'Validar Item #14',
+      body: 'Validar item antigo',
+      type: 'question',
+      createdAtMs: T(18, 0, 0)
+    })
+    insertMessage(fx, {
+      id: 'msg_val_r0',
+      from: validatorHandle,
+      to: coordHandle,
+      subject: 'Re: Validar Item #14',
+      body: 'ok',
+      type: 'status',
+      threadId: 'msg_val_q0',
+      replyTo: 'msg_val_q0',
+      createdAtMs: T(18, 5, 0)
+    })
+    insertMessage(fx, {
+      id: 'msg_val_q1',
+      from: coordHandle,
+      to: validatorHandle,
+      subject: 'Validar PR #42 (team-flow-cockpit)',
+      body: 'Item #142 pronto para revisão.',
+      type: 'question',
+      createdAtMs: T(19, 55, 32)
+    })
+    insertMessage(fx, {
+      id: 'msg_val_r1',
+      from: validatorHandle,
+      to: coordHandle,
+      subject: 'Re: Validar PR #42',
+      body: 'Aprovado com ressalvas.',
+      type: 'status',
+      threadId: 'msg_val_q1',
+      replyTo: 'msg_val_q1',
+      createdAtMs: T(20, 19, 12)
+    })
+    insertMessage(fx, {
+      id: 'msg_val_q2',
+      from: coordHandle,
+      to: validatorHandle,
+      subject: 'Revalidar entrega',
+      body: 'PR #42 após micro-fix.',
+      type: 'question',
+      createdAtMs: T(20, 25, 56)
+    })
+    insertMessage(fx, {
+      id: 'msg_val_r2',
+      from: validatorHandle,
+      to: coordHandle,
+      subject: 'Re: Revalidar entrega',
+      body: 'Ok.',
+      type: 'status',
+      threadId: 'msg_val_q2',
+      replyTo: 'msg_val_q2',
+      createdAtMs: T(20, 29, 2)
+    })
+
+    const result = await readItemInsights(
+      { itemNumber: 142, ownerBotId: 'bot-team-lead', linkedDispatches: ['ctx_d4'] },
+      {
+        paths: fx.paths,
+        nowMs: T(21, 0, 0),
+        contextLimits: new Map([['opencode-go/deepseek-v4.1-flash', 1_000_000]])
+      }
+    )
+
+    assert.equal(result.found, true)
+    assert.equal(result.itemNumber, 142)
+    assert.equal(result.unavailable, undefined)
+
+    assert.equal(result.workers.total, 4)
+    assert.equal(result.workers.highContextCount, 1)
+    const [w1, w2, w3, w4] = result.workers.items
+    assert.equal(w1.dispatchId, 'ctx_a1')
+    assert.equal(w1.source, 'item-link')
+    assert.equal(w1.stageLabel, 'Estágio 1/3')
+    assert.equal(w1.model, 'opencode-go/deepseek-v4.1-flash')
+    assert.equal(w1.effort, 'max')
+    assert.equal(w1.status, 'completed')
+    assert.equal(w1.startedAtMs, T(18, 51, 15))
+    assert.equal(w1.completedAtMs, T(19, 9, 4, 397))
+    assert.equal(w1.durationMs, T(19, 9, 4, 397) - T(18, 51, 15))
+    assert.equal(w1.peakContextTokens, 310_000)
+    assert.equal(w1.tokensTotal, 430_000)
+    assert.equal(w1.contextAlert, true)
+    assert.equal(w1.contextLimit, 1_000_000)
+    assert.equal(w2.dispatchId, 'ctx_b2')
+    assert.equal(w2.source, 'origin-ref')
+    assert.equal(w2.effort, 'high')
+    assert.equal(w2.peakContextTokens, 82_000)
+    assert.equal(w2.contextAlert, false)
+    assert.equal(w3.dispatchId, 'ctx_c3')
+    assert.equal(w3.source, 'event-ref')
+    assert.equal(w3.stageLabel, 'Micro-fix')
+    assert.equal(w4.dispatchId, 'ctx_d4')
+    assert.equal(w4.source, 'input')
+    assert.equal(w4.stageLabel, 'Paralelo A')
+
+    assert.equal(result.triage.found, true)
+    assert.equal(result.triage.profile, 'M')
+    assert.equal(result.triage.scout, 'skipped')
+    assert.equal(result.triage.stages.length, 3)
+    assert.deepEqual(
+      result.triage.sourceEventIds.slice().sort((a, b) => a - b),
+      [1621, 1625]
+    )
+    assert.equal(result.triage.stages[0].model, 'opencode-go/deepseek-v4.1-flash')
+    assert.equal(result.triage.stages[0].effort, 'max')
+    assert.deepEqual(result.triage.stages[0].skillsPrescribed, ['clean-code', 'frontend-design'])
+    assert.equal(result.triage.stages[0].status, 'concluído')
+    assert.equal(result.triage.stages[1].effort, 'high')
+    assert.equal(result.triage.stages[1].status, 'em andamento')
+    assert.equal(result.triage.stages[2].status?.toLowerCase().startsWith('aguardando'), true)
+
+    const prescribedNames = [...new Set(result.skills.prescribed.map((entry) => entry.name))].sort()
+    assert.deepEqual(prescribedNames, [
+      'clean-code',
+      'frontend-design',
+      'testing-patterns',
+      'verify-changes'
+    ])
+    const cleanCode = result.skills.comparison.find((entry) => entry.name === 'clean-code')
+    assert.ok(cleanCode)
+    assert.equal(cleanCode?.status, 'read')
+    assert.deepEqual(cleanCode?.prescribedBy, ['task-spec', 'manifesto'])
+    assert.equal(cleanCode?.readCount, 2)
+    assert.equal(cleanCode?.partial, true)
+    assert.equal(cleanCode?.truncated50k, false)
+    assert.equal(cleanCode?.maxOutputBytes, 15_000)
+    assert.deepEqual(cleanCode?.sourceTools, ['read'])
+    const frontend = result.skills.comparison.find((entry) => entry.name === 'frontend-design')
+    assert.ok(frontend)
+    assert.equal(frontend?.status, 'read')
+    assert.equal(frontend?.truncated50k, true)
+    assert.equal(frontend?.partial, false)
+    assert.equal((frontend?.maxOutputBytes ?? 0) >= 50_000, true)
+    const testing = result.skills.comparison.find((entry) => entry.name === 'testing-patterns')
+    assert.ok(testing)
+    assert.equal(testing?.status, 'read')
+    assert.equal(testing?.readCount, 1)
+    assert.equal(testing?.truncated50k, false)
+    const verify = result.skills.comparison.find((entry) => entry.name === 'verify-changes')
+    assert.ok(verify)
+    assert.equal(verify?.status, 'unread')
+    assert.equal(verify?.readCount, 0)
+    assert.equal(verify?.maxOutputBytes, 0)
+    assert.deepEqual(verify?.prescribedBy, ['manifesto'])
+    const orcaCli = result.skills.comparison.find((entry) => entry.name === 'orca-cli')
+    assert.ok(orcaCli)
+    assert.equal(orcaCli?.status, 'extra')
+    assert.deepEqual(orcaCli?.prescribedBy, [])
+    assert.deepEqual(orcaCli?.sourceTools, ['skill'])
+    assert.equal(result.skills.read.length, 5)
+    for (const entry of result.skills.read) {
+      assert.equal(entry.path.length <= 140, true)
+    }
+    const testingRead = result.skills.read.find((entry) => entry.name === 'testing-patterns')
+    assert.ok(testingRead)
+    assert.equal(testingRead?.path.endsWith('testing-patterns\\SKILL.md'), true)
+    assert.equal(result.skills.longReads.length, 2)
+    const longPaths = result.skills.longReads.map((entry) => entry.path).join('\n')
+    assert.ok(longPaths.includes('CODEBASE_MAP.md'))
+    assert.ok(longPaths.includes('frontend-design'))
+    assert.ok(JSON.stringify(result).length < 30_000)
+
+    const totalMs = lastActivity - createdAt
+    assert.equal(result.time.windowStartMs, createdAt)
+    assert.equal(result.time.windowEndMs, lastActivity)
+    assert.equal(result.time.totalMs, totalMs)
+    assert.equal(result.time.overlapsResolvedByUnion, true)
+    const bucket = (key: string) => result.time.buckets.find((entry) => entry.key === key)
+    const workersBucket = bucket('workers')
+    const validatorBucket = bucket('validator')
+    const ciBucket = bucket('ci')
+    const coordBucket = bucket('coordination')
+    assert.ok(workersBucket && validatorBucket && ciBucket && coordBucket)
+    assert.equal(workersBucket?.unavailable, undefined)
+    assert.equal(workersBucket?.ms, 3_416_397)
+    assert.equal(workersBucket?.intervalCount, 4)
+    assert.equal(workersBucket?.pct, roundPct(3_416_397, totalMs))
+    assert.equal(validatorBucket?.ms, 1_606_000)
+    assert.equal(validatorBucket?.intervalCount, 2)
+    assert.equal(validatorBucket?.pct, roundPct(1_606_000, totalMs))
+    assert.equal(ciBucket?.ms, 424_000)
+    assert.equal(ciBucket?.intervalCount, 2)
+    assert.equal(ciBucket?.pct, roundPct(424_000, totalMs))
+    assert.equal(coordBucket?.ms, totalMs - 5_372_397)
+    assert.equal(coordBucket?.pct, roundPct(totalMs - 5_372_397, totalMs))
+    assert.equal(workersBucket?.pct, 58.2)
+    assert.equal(validatorBucket?.pct, 27.4)
+    assert.equal(ciBucket?.pct, 7.2)
+    assert.equal(coordBucket?.pct, 8.4)
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test('item-insights-parser: manifesto em bullets com atualização e em lista numerada', () => {
+  const bullets = `## Manifesto de Divisão — Perfil M (2 estágios sequenciais na mesma worktree, sem Scout)
+
+- **Mapa Vivo consultado:** \`docs/CODEBASE_MAP.md\` (Scout dispensado).
+- **Estratégia:** 1 PR consolidado com 2 estágios sequenciais.
+
+### Estágio 1 — Dados, desfecho e helpers (\`🔄\` em andamento)
+- **Modelo:** \`opencode\` / \`opencode-go/deepseek-v4.1-flash\` (\`#max\` padrão)
+- **Skills:** \`clean-code\`, \`testing-patterns\`
+- **Status:** Em andamento
+
+### Estágio 2 — UI e testes
+- **Modelo:** \`opencode\` / \`opencode-go/deepseek-v4.1-flash\` (\`#high\`)
+- **Skills obrigatórias:**
+  - \`C:\\Users\\athos\\.agents\\skills\\clean-code\\SKILL.md\`
+  - \`C:\\Users\\athos\\.agents\\skills\\testing-patterns\\SKILL.md\``
+  const parsed = parseManifestoFromEvents([
+    { id: 1, kind: 'commented', data: { text: bullets }, createdAtMs: 1000 },
+    {
+      id: 2,
+      kind: 'commented',
+      data: {
+        text: 'Atualização do Manifesto (Item #142):\n- Estágio 1 — Dados: ✅ concluído.\n- Estágio 2 — UI: 🔄 em andamento.'
+      },
+      createdAtMs: 2000
+    }
+  ])
+  assert.equal(parsed.found, true)
+  assert.equal(parsed.profile, 'M')
+  assert.equal(parsed.scout, 'skipped')
+  assert.equal(parsed.strategy, '1 PR consolidado com 2 estágios sequenciais.')
+  assert.deepEqual(parsed.sourceEventIds, [1, 2])
+  assert.equal(parsed.stages.length, 2)
+  assert.equal(parsed.stages[0].title, 'Estágio 1 — Dados, desfecho e helpers')
+  assert.equal(parsed.stages[0].model, 'opencode-go/deepseek-v4.1-flash')
+  assert.equal(parsed.stages[0].effort, 'max')
+  assert.deepEqual(parsed.stages[0].skillsPrescribed, ['clean-code', 'testing-patterns'])
+  assert.equal(parsed.stages[0].status, 'concluído')
+  assert.equal(parsed.stages[1].effort, 'high')
+  assert.deepEqual(parsed.stages[1].skillsPrescribed, ['clean-code', 'testing-patterns'])
+  assert.equal(parsed.stages[1].status, 'em andamento')
+
+  const numbered = parseManifestoFromEvents([
+    {
+      id: 10,
+      kind: 'commented',
+      data: {
+        text: `24/12/2026 13:12 BRT — Manifesto de Divisão e Frentes Paralelas disparadas:
+
+1. **Mapa Vivo \`homelab/docs/CODEBASE_MAP.md\` (Perfil P — Docs, 1 worker OpenCode \`#high\`):**
+   - Worktree descartável: \`docs-codebase-map-homelab\`
+   - Skill indicada: \`clean-code/SKILL.md\` (opcional, <= 20 KB)
+2. **Propagação anti-item-espelho (\`--type question --chat new\`):**
+   - \`Frontend-3D\` ... \`msg_653e4555157f\`
+   - Skill indicada: \`testing-patterns/SKILL.md\``
+      },
+      createdAtMs: 10
+    }
+  ])
+  assert.equal(numbered.found, true)
+  assert.equal(numbered.profile, 'P')
+  assert.equal(numbered.scout, 'unknown')
+  assert.equal(numbered.stages.length, 2)
+  assert.equal(numbered.stages[0].index, 1)
+  assert.equal(numbered.stages[0].title.includes('Mapa Vivo'), true)
+  assert.equal(numbered.stages[0].effort, 'high')
+  assert.deepEqual(numbered.stages[0].skillsPrescribed, ['clean-code'])
+  assert.equal(numbered.stages[1].index, 2)
+  assert.deepEqual(numbered.stages[1].skillsPrescribed, ['testing-patterns'])
+})
+
+test('item-insights-parser: ignora falsos positivos de Manifesto (made e comentário solto)', () => {
+  const parsed = parseManifestoFromEvents([
+    { id: 1, kind: 'made', data: { doneMeans: 'Manifesto de Divisão do item' }, createdAtMs: 1 },
+    {
+      id: 2,
+      kind: 'commented',
+      data: {
+        text: 'Anotação em memória: lembrar que o Manifesto de Divisão do item foi revisado antes do merge.'
+      },
+      createdAtMs: 2
+    },
+    {
+      id: 3,
+      kind: 'commented',
+      data: { text: 'Manifesto de Divisão não será usado neste item.' },
+      createdAtMs: 3
+    },
+    {
+      id: 4,
+      kind: 'commented',
+      data: { text: 'Discussão sobre Perfil P sem estrutura de manifesto.' },
+      createdAtMs: 4
+    }
+  ])
+  assert.equal(parsed.found, false)
+  assert.deepEqual(parsed.sourceEventIds, [])
+  assert.deepEqual(parsed.stages, [])
+  assert.equal(parsed.scout, 'unknown')
+  assert.equal(parsed.profile, undefined)
+})
+
+test('item-insights-parser: citações negativas de skills não entram como prescritas', () => {
+  const spec = `- **Skills obrigatórias a ler antes de editar:** apenas as liberadas.
+  - \`C:\\Users\\athos\\.agents\\skills\\clean-code\\SKILL.md\`
+  - \`C:\\Users\\athos\\.agents\\skills\\testing-patterns\\SKILL.md\`
+- **NÃO leia \`frontend-design/SKILL.md\`.**
+- **NÃO usar a skill \`web-design-guidelines\` nesta etapa.**
+- Skill **NÃO** usar \`i18n-localization\`.
+- **NÃO ler:**
+  - \`C:\\Users\\athos\\.agents\\skills\\seo-fundamentals\\SKILL.md\`
+- Skills indicadas: clean-code, verify-changes`
+  const entries = extractPrescribedSkillsFromText(spec, 'task-spec')
+  const names = entries.map((entry) => entry.name).sort()
+  assert.deepEqual(names, ['clean-code', 'testing-patterns', 'verify-changes'])
+  const cleanCode = entries.find((entry) => entry.name === 'clean-code')
+  assert.ok(cleanCode?.path?.endsWith('clean-code\\SKILL.md'))
+  const negatives = extractPrescribedSkillsFromText(
+    'NÃO leia frontend-design/SKILL.md. NÃO usar a skill `web-design-guidelines`. Nunca prescrever `i18n-localization`.',
+    'task-spec'
+  )
+  assert.deepEqual(negatives, [])
+})
+
+test('item-insights-parser: classifyOpencodeReadPart distingue cap 50 KB, parcial e leitura longa', () => {
+  const full = classifyOpencodeReadPart(
+    {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        input: { filePath: 'C:\\Users\\athos\\.agents\\skills\\clean-code\\SKILL.md' },
+        output: 'x'.repeat(15_000),
+        metadata: { truncated: false }
+      }
+    },
+    'ses_1',
+    'ctx_1',
+    1000
+  )
+  assert.equal(full?.readSkill?.name, 'clean-code')
+  assert.equal(full?.readSkill?.sourceTool, 'read')
+  assert.equal(full?.readSkill?.outputBytes, 15_000)
+  assert.equal(full?.readSkill?.truncated50k, false)
+  assert.equal(full?.readSkill?.partial, false)
+  assert.equal(full?.longRead, undefined)
+
+  const partial = classifyOpencodeReadPart(
+    JSON.stringify({
+      type: 'tool',
+      tool: 'read',
+      state: {
+        input: { filepath: 'C:\\x\\clean-code\\SKILL.md', offset: 10, limit: 20 },
+        output: 'partial content',
+        metadata: { truncated: true }
+      }
+    }),
+    'ses_1',
+    undefined,
+    2000
+  )
+  assert.equal(partial?.readSkill?.partial, true)
+  assert.equal(partial?.readSkill?.truncated50k, false)
+  assert.equal(partial?.longRead, undefined)
+
+  const cappedOutput = `${'y'.repeat(52_000)}\n(Output capped at 50 KB. Showing lines 1-605. Use offset=606 to continue.)`
+  const capped = classifyOpencodeReadPart(
+    {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        input: { filePath: '/home/a/.agents/skills/frontend-design/SKILL.md' },
+        output: cappedOutput,
+        metadata: { truncated: true }
+      }
+    },
+    'ses_1',
+    'ctx_1',
+    3000
+  )
+  assert.equal(capped?.readSkill?.truncated50k, true)
+  assert.equal(capped?.readSkill?.partial, false)
+  assert.equal(capped?.longRead?.truncated50k, true)
+  assert.equal((capped?.longRead?.outputBytes ?? 0) >= 32 * 1024, true)
+
+  const longDoc = classifyOpencodeReadPart(
+    {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        input: { path: 'C:\\repo\\docs\\CODEBASE_MAP.md' },
+        output: 'z'.repeat(33 * 1024),
+        metadata: { truncated: false }
+      }
+    },
+    'ses_2',
+    'ctx_2',
+    4000
+  )
+  assert.equal(longDoc?.readSkill, undefined)
+  assert.equal(longDoc?.longRead?.path, 'C:\\repo\\docs\\CODEBASE_MAP.md')
+  assert.equal(longDoc?.longRead?.truncated50k, false)
+  assert.equal((longDoc?.longRead?.outputBytes ?? 0) >= 32 * 1024, true)
+
+  const skillTool = classifyOpencodeReadPart(
+    {
+      type: 'tool',
+      tool: 'skill',
+      state: { input: { name: 'orca-cli' }, output: '<skill_content name="orca-cli">' }
+    },
+    'ses_1',
+    'ctx_1',
+    5000
+  )
+  assert.equal(skillTool?.readSkill?.name, 'orca-cli')
+  assert.equal(skillTool?.readSkill?.sourceTool, 'skill')
+  assert.equal(skillTool?.readSkill?.path, 'skill:orca-cli')
+  assert.equal(skillTool?.readSkill?.truncated50k, false)
+  assert.equal(skillTool?.longRead, undefined)
+
+  const ignored = classifyOpencodeReadPart(
+    { type: 'tool', tool: 'bash', state: { input: { command: 'ls' }, output: 'x' } },
+    'ses_1',
+    'ctx_1',
+    6000
+  )
+  assert.equal(ignored, null)
+  assert.equal(classifyOpencodeReadPart('not-json', 'ses_1'), null)
+})
+
+test('item-insights-parser: buildSkillsComparison cruza prescritas e lidas por nome normalizado', () => {
+  const comparison = buildSkillsComparison(
+    [
+      { name: 'Clean-Code', source: 'task-spec' },
+      { name: 'clean-code', source: 'manifesto' },
+      { name: 'verify-changes', source: 'task-spec' }
+    ],
+    [
+      {
+        sessionId: 's1',
+        name: 'clean-code',
+        path: '/a/clean-code/SKILL.md',
+        outputBytes: 1000,
+        truncated50k: true,
+        partial: false,
+        sourceTool: 'read'
+      },
+      {
+        sessionId: 's2',
+        name: 'clean-code',
+        path: 'skill:clean-code',
+        outputBytes: 200,
+        truncated50k: false,
+        partial: true,
+        sourceTool: 'skill'
+      },
+      {
+        sessionId: 's2',
+        name: 'verify-changes',
+        path: 'skill:verify-changes',
+        outputBytes: 500,
+        truncated50k: false,
+        partial: false,
+        sourceTool: 'skill'
+      },
+      {
+        sessionId: 's1',
+        name: 'orca-cli',
+        path: 'skill:orca-cli',
+        outputBytes: 300,
+        truncated50k: false,
+        partial: false,
+        sourceTool: 'skill'
+      }
+    ]
+  )
+  const cleanCode = comparison.find((entry) => entry.name === 'Clean-Code')
+  assert.ok(cleanCode)
+  assert.equal(cleanCode?.status, 'read')
+  assert.deepEqual(cleanCode?.prescribedBy, ['task-spec', 'manifesto'])
+  assert.equal(cleanCode?.readCount, 2)
+  assert.equal(cleanCode?.truncated50k, true)
+  assert.equal(cleanCode?.partial, true)
+  assert.equal(cleanCode?.maxOutputBytes, 1000)
+  assert.deepEqual(cleanCode?.sourceTools, ['read', 'skill'])
+  const verify = comparison.find((entry) => entry.name === 'verify-changes')
+  assert.equal(verify?.status, 'read')
+  assert.equal(verify?.readCount, 1)
+  const extra = comparison.find((entry) => entry.name === 'orca-cli')
+  assert.equal(extra?.status, 'extra')
+  assert.deepEqual(extra?.prescribedBy, [])
+  assert.deepEqual(extra?.sourceTools, ['skill'])
+})
+
+test('item-insights-parser: mergeTimeIntervals e computeItemTimeBreakdown com união e degradação', () => {
+  const intervals = [
+    { startMs: 0, endMs: 10 },
+    { startMs: 5, endMs: 15 },
+    { startMs: 20, endMs: 25 },
+    { startMs: 25, endMs: 30 },
+    { startMs: 5, endMs: 3 },
+    { startMs: Number.NaN, endMs: 10 }
+  ]
+  const snapshot = JSON.parse(JSON.stringify(intervals))
+  const merged = mergeTimeIntervals(intervals)
+  assert.deepEqual(merged, [
+    { startMs: 0, endMs: 15 },
+    { startMs: 20, endMs: 30 }
+  ])
+  assert.deepEqual(JSON.parse(JSON.stringify(intervals)), snapshot)
+  assert.deepEqual(mergeTimeIntervals([]), [])
+  assert.deepEqual(mergeTimeIntervals(null), [])
+
+  const breakdown = computeItemTimeBreakdown({
+    windowStartMs: 0,
+    windowEndMs: 100,
+    workerIntervals: [
+      { startMs: 0, endMs: 40 },
+      { startMs: 30, endMs: 50 }
+    ],
+    validatorIntervals: [{ startMs: 40, endMs: 60 }],
+    ciIntervals: [{ startMs: 70, endMs: 80 }]
+  })
+  const buckets = (key: string) => breakdown.buckets.find((entry) => entry.key === key)
+  assert.equal(breakdown.totalMs, 100)
+  assert.equal(breakdown.overlapsResolvedByUnion, true)
+  assert.equal(buckets('workers')?.ms, 50)
+  assert.equal(buckets('workers')?.pct, 50)
+  assert.equal(buckets('workers')?.intervalCount, 2)
+  assert.equal(buckets('validator')?.ms, 20)
+  assert.equal(buckets('validator')?.unavailable, undefined)
+  assert.equal(buckets('ci')?.ms, 10)
+  assert.equal(buckets('coordination')?.ms, 30)
+  assert.equal(buckets('coordination')?.pct, 30)
+
+  const missingSources = computeItemTimeBreakdown({
+    windowStartMs: 0,
+    windowEndMs: 100,
+    workerIntervals: [],
+    validatorIntervals: [],
+    ciIntervals: []
+  })
+  for (const key of ['workers', 'validator', 'ci']) {
+    const bucket = missingSources.buckets.find((entry) => entry.key === key)
+    assert.equal(bucket?.unavailable, true)
+    assert.equal(bucket?.intervalCount, 0)
+    assert.equal('ms' in (bucket ?? {}), false)
+    assert.equal('pct' in (bucket ?? {}), false)
+  }
+  assert.equal(missingSources.overlapsResolvedByUnion, false)
+
+  const invalidWindow = computeItemTimeBreakdown({
+    windowStartMs: 100,
+    windowEndMs: 50,
+    workerIntervals: [{ startMs: 60, endMs: 70 }],
+    validatorIntervals: [{ startMs: 60, endMs: 70 }],
+    ciIntervals: [{ startMs: 60, endMs: 70 }]
+  })
+  assert.equal(invalidWindow.totalMs, undefined)
+  for (const bucket of invalidWindow.buckets) {
+    assert.equal(bucket.unavailable, true)
+    assert.equal(bucket.intervalCount, 0)
+    assert.equal('ms' in bucket, false)
+    assert.equal('pct' in bucket, false)
+  }
+  assert.equal(invalidWindow.overlapsResolvedByUnion, false)
+})
+
+test('item-insights-parser: extractStageLabel extrai rótulos reais sem inventar', () => {
+  assert.equal(extractStageLabel('Estagio 1/3: Markup e estado', ''), 'Estágio 1/3')
+  assert.equal(extractStageLabel('Estágio 2 — UI', undefined), 'Estágio 2')
+  assert.equal(extractStageLabel('Scout do Item #143: insights do Drawer', ''), 'Scout')
+  assert.equal(extractStageLabel('Micro-fix pós-Validador', ''), 'Micro-fix')
+  assert.equal(extractStageLabel('Frente Paralela A: docs', ''), 'Paralelo A')
+  assert.equal(extractStageLabel('Tarefa comum', '## Estágio 2 — UI\nconteúdo'), 'Estágio 2')
+  assert.equal(extractStageLabel('Tarefa comum', 'Prompt sem cabeçalho de estágio'), undefined)
+  assert.equal(extractStageLabel('Documentação paralela', ''), undefined)
+  assert.equal(extractStageLabel(null, null), undefined)
+})
+
+test('item-insights-reader: item antigo degrada sem Manifesto, dispatches, opencode, CI ou Validador', async () => {
+  const fx = createFixture({ withOpencode: false })
+  try {
+    insertItem(fx, {
+      uid: 'uid-old',
+      number: 10,
+      title: 'Item antigo',
+      createdAtMs: T(10, 0, 0),
+      updatedAtMs: T(10, 5, 0),
+      lastActivityAtMs: T(10, 5, 0)
+    })
+    insertEvent(fx, {
+      id: 1,
+      uid: 'uid-old',
+      kind: 'made',
+      data: { doneMeans: 'Manifesto de Divisão do item' },
+      createdAtMs: T(10, 0, 30)
+    })
+    insertEvent(fx, {
+      id: 2,
+      uid: 'uid-old',
+      kind: 'commented',
+      data: { text: 'Anotação em memória: o Manifesto de Divisão foi revisado.' },
+      createdAtMs: T(10, 1, 0)
+    })
+
+    const result = await readItemInsights({ itemNumber: 10 }, { paths: fx.paths, nowMs: T(11, 0, 0) })
+    assert.equal(result.found, true)
+    assert.equal(result.workers.total, 0)
+    assert.deepEqual(result.workers.items, [])
+    assert.equal(result.triage.found, false)
+    assert.deepEqual(result.triage.stages, [])
+    assert.deepEqual(result.skills.prescribed, [])
+    assert.deepEqual(result.skills.read, [])
+    assert.deepEqual(result.skills.comparison, [])
+    assert.deepEqual(result.skills.longReads, [])
+    assert.ok(result.unavailable?.includes('opencode-db'))
+    assert.ok(result.unavailable?.includes('manifesto'))
+    assert.ok(result.unavailable?.includes('validator'))
+    assert.ok(result.unavailable?.includes('ci'))
+    assert.equal(result.time.totalMs, 5 * 60 * 1000)
+    for (const key of ['workers', 'validator', 'ci']) {
+      const bucket = result.time.buckets.find((entry) => entry.key === key)
+      assert.equal(bucket?.unavailable, true)
+      assert.equal(bucket?.intervalCount, 0)
+      assert.equal('ms' in (bucket ?? {}), false)
+      assert.equal('pct' in (bucket ?? {}), false)
+    }
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test('item-insights-reader: boundary numérico do Validador não casa Item #14 com Item #142', async () => {
+  const fx = createFixture()
+  try {
+    const validatorSession = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+    insertDomainRecord(fx, validatorSession, {
+      provider: 'opencode',
+      location: { launchDirectory: 'C:\\Users\\athos\\.orca\\bots\\validador-entregas' }
+    })
+    const coord = 'orca_session_id:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+    const validator = `orca_session_id:${validatorSession}`
+    insertMessage(fx, {
+      id: 'msg_q142',
+      from: coord,
+      to: validator,
+      subject: 'Validar Item #142',
+      body: 'Item #142 pronto',
+      type: 'question',
+      createdAtMs: T(10, 10, 0)
+    })
+    insertMessage(fx, {
+      id: 'msg_r142',
+      from: validator,
+      to: coord,
+      subject: 'Re: Validar Item #142',
+      body: 'ok',
+      type: 'status',
+      threadId: 'msg_q142',
+      replyTo: 'msg_q142',
+      createdAtMs: T(10, 15, 0)
+    })
+    insertItem(fx, {
+      uid: 'uid-14',
+      number: 14,
+      title: 'Item 14',
+      createdAtMs: T(10, 0, 0),
+      lastActivityAtMs: T(10, 30, 0)
+    })
+    insertItem(fx, {
+      uid: 'uid-142',
+      number: 142,
+      title: 'Item 142',
+      createdAtMs: T(10, 0, 0),
+      lastActivityAtMs: T(10, 30, 0)
+    })
+
+    const item14 = await readItemInsights({ itemNumber: 14 }, { paths: fx.paths, nowMs: T(10, 30, 0) })
+    assert.equal(item14.found, true)
+    assert.ok(item14.unavailable?.includes('validator'))
+    const validator14 = item14.time.buckets.find((entry) => entry.key === 'validator')
+    assert.equal(validator14?.unavailable, true)
+    assert.equal('ms' in (validator14 ?? {}), false)
+
+    const item142 = await readItemInsights(
+      { itemNumber: 142 },
+      { paths: fx.paths, nowMs: T(10, 30, 0) }
+    )
+    assert.equal(item142.found, true)
+    assert.equal(item142.unavailable?.includes('validator') ?? false, false)
+    const validator142 = item142.time.buckets.find((entry) => entry.key === 'validator')
+    assert.equal(validator142?.unavailable, undefined)
+    assert.equal(validator142?.ms, 5 * 60 * 1000)
+    assert.equal(validator142?.intervalCount, 1)
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test('item-insights-reader: spec com citação negativa e provider Antigravity degradam corretamente', async () => {
+  const fx = createFixture()
+  try {
+    insertItem(fx, {
+      uid: 'uid-neg',
+      number: 20,
+      title: 'Item com spec negativa',
+      createdAtMs: T(10, 0, 0),
+      lastActivityAtMs: T(10, 30, 0)
+    })
+    insertTask(fx, {
+      id: 'task_neg',
+      title: 'Estágio 1 — Ajustes',
+      spec: `**Skills obrigatórias:**
+- \`C:\\Users\\athos\\.agents\\skills\\clean-code\\SKILL.md\`
+- NÃO ler \`C:\\Users\\athos\\.agents\\skills\\frontend-design\\SKILL.md\`
+- NÃO usar a skill \`testing-patterns\`
+Skills indicadas: clean-code, verify-changes`
+    })
+    insertContext(fx, {
+      id: 'ctx_neg',
+      taskId: 'task_neg',
+      sessionId: 'cccccccc-cccc-cccc-cccc-cccccccccccc',
+      dispatchedAtMs: T(10, 0, 0),
+      completedAtMs: T(10, 10, 0),
+      originRef: 'bot-item:uid-neg'
+    })
+    insertFacts(fx, 'ctx_neg', 'opencode-go/deepseek-v4.1-flash#high')
+    insertDomainRecord(fx, 'cccccccc-cccc-cccc-cccc-cccccccccccc', {
+      provider: 'antigravity',
+      options: { model: 'antigravity/gemini-pro#high' },
+      providerHandleChain: [{ handle: { nativeId: 'agy-native-1' } }]
+    })
+    const negative = await readItemInsights(
+      { itemNumber: 20 },
+      { paths: fx.paths, nowMs: T(10, 30, 0) }
+    )
+    assert.equal(negative.found, true)
+    const prescribedNames = negative.skills.prescribed.map((entry) => entry.name).sort()
+    assert.deepEqual(prescribedNames, ['clean-code', 'verify-changes'])
+    assert.equal(negative.triage.found, false)
+    assert.ok(negative.unavailable?.includes('antigravity-skills'))
+    assert.ok(negative.unavailable?.includes('manifesto'))
+    assert.equal(negative.skills.read.length, 0)
+    assert.equal(negative.workers.total, 1)
+    assert.equal(negative.workers.items[0].effort, 'high')
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test('item-insights-reader: item inexistente e itemNumber inválido retornam estrutura válida', async () => {
+  const fx = createFixture()
+  try {
+    const missing = await readItemInsights({ itemNumber: 999 }, { paths: fx.paths, nowMs: T(10, 0, 0) })
+    assert.equal(missing.found, false)
+    assert.equal(missing.itemNumber, 999)
+    assert.equal(missing.workers.total, 0)
+    assert.equal(missing.triage.found, false)
+    assert.equal(missing.time.buckets.length, 4)
+    const invalid = await readItemInsights(
+      { itemNumber: 0 },
+      { paths: fx.paths, nowMs: T(10, 0, 0) }
+    )
+    assert.equal(invalid.found, false)
+    assert.ok(invalid.error)
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})

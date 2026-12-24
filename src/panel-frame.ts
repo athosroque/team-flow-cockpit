@@ -93,6 +93,7 @@ import {
   workerOrdinalFor,
   type WorkerOrdinalIndex
 } from './data/subcard-view'
+import { renderItemInsightsHtml } from './data/item-insights-view'
 import { renderWorkerReportHtml } from './data/worker-report-view'
 import {
   hasTaskChecklist,
@@ -251,6 +252,8 @@ import type {
   DoneHistoryItem,
   DoneHistoryOutcome,
   DoneHistoryWindow,
+  ItemInsights,
+  ItemInsightsInput,
   ItemTimelineNode,
   ItemUsage,
   MemoryDiagnosticsResult,
@@ -395,6 +398,15 @@ let openWorkerReport: { itemKey: string; dispatchId: string } | null = null
 const workerReportCache = new Map<string, WorkerReportDetails>()
 const workerReportLoading = new Map<string, number>()
 let workerReportSeq = 0
+const ITEM_INSIGHTS_TTL_MS = 20_000
+interface ItemInsightsCacheEntry {
+  fetchedAtMs: number
+  updatedAtMs?: number
+  data: ItemInsights
+}
+const itemInsightsCache = new Map<string, ItemInsightsCacheEntry>()
+let itemInsightsLoadingKey: string | null = null
+let itemInsightsReqSeq = 0
 let customBotOrder: string[] = loadSavedBotOrder()
 let botOrderMode: BotOrderMode = loadSavedBotMode()
 let botsGridHovered = false
@@ -573,6 +585,133 @@ function workerReportBlockHtml(
   const details = workerReportCache.get(dispatchId)
   const loading = workerReportLoading.has(dispatchId)
   return renderWorkerReportHtml(details, input, { loading })
+}
+
+function itemInsightsKeyFor(item: TaskFlowItem): string {
+  return `${item.ownerBotId ?? ''}:${item.number}`
+}
+
+function itemInsightsUpdatedAtMs(item: TaskFlowItem): number | undefined {
+  return typeof item.updatedAtMs === 'number' && Number.isFinite(item.updatedAtMs)
+    ? item.updatedAtMs
+    : undefined
+}
+
+function itemInsightsInputFor(item: TaskFlowItem): ItemInsightsInput {
+  const updatedAtMs = itemInsightsUpdatedAtMs(item)
+  return {
+    itemNumber: item.number,
+    ...(item.ownerBotId ? { ownerBotId: item.ownerBotId } : {}),
+    ...(item.linkedDispatches && item.linkedDispatches.length > 0
+      ? { linkedDispatches: [...item.linkedDispatches] }
+      : {}),
+    ...(item.chatId ? { chatId: item.chatId } : {}),
+    ...(updatedAtMs !== undefined ? { updatedAtMs } : {})
+  }
+}
+
+function emptyItemInsightsFallback(item: TaskFlowItem, error?: string): ItemInsights {
+  return {
+    itemNumber: item.number,
+    found: false,
+    generatedAtMs: Date.now(),
+    ...(error ? { error } : {}),
+    workers: { total: 0, highContextCount: 0, items: [] },
+    triage: { found: false, sourceEventIds: [], scout: 'unknown', stages: [] },
+    skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+    time: {
+      buckets: [
+        { key: 'workers', intervalCount: 0, unavailable: true },
+        { key: 'validator', intervalCount: 0, unavailable: true },
+        { key: 'ci', intervalCount: 0, unavailable: true },
+        { key: 'coordination', intervalCount: 0, unavailable: true }
+      ],
+      overlapsResolvedByUnion: false
+    }
+  }
+}
+
+function isItemInsightsPayload(value: unknown): value is ItemInsights {
+  if (!value || typeof value !== 'object') return false
+  const candidate = value as Partial<ItemInsights>
+  return (
+    typeof candidate.found === 'boolean' &&
+    Boolean(candidate.workers && typeof candidate.workers === 'object') &&
+    Boolean(candidate.triage && typeof candidate.triage === 'object') &&
+    Boolean(candidate.skills && typeof candidate.skills === 'object') &&
+    Boolean(candidate.time && typeof candidate.time === 'object')
+  )
+}
+
+function itemInsightsCacheIsFresh(
+  entry: ItemInsightsCacheEntry | undefined,
+  item: TaskFlowItem
+): boolean {
+  if (!entry) return false
+  if (Date.now() - entry.fetchedAtMs > ITEM_INSIGHTS_TTL_MS) return false
+  return entry.updatedAtMs === itemInsightsUpdatedAtMs(item)
+}
+
+function resetItemInsightsLoading(): void {
+  itemInsightsReqSeq += 1
+  itemInsightsLoadingKey = null
+}
+
+async function ensureItemInsightsLoaded(item: TaskFlowItem): Promise<void> {
+  const key = itemInsightsKeyFor(item)
+  if (itemInsightsCacheIsFresh(itemInsightsCache.get(key), item)) return
+  if (itemInsightsLoadingKey === key) return
+  const seq = ++itemInsightsReqSeq
+  itemInsightsLoadingKey = key
+  const input = itemInsightsInputFor(item)
+  const updatedAtMs = input.updatedAtMs
+  const storeFallback = (error?: string): void => {
+    itemInsightsCache.set(key, {
+      fetchedAtMs: Date.now(),
+      ...(updatedAtMs !== undefined ? { updatedAtMs } : {}),
+      data: emptyItemInsightsFallback(item, error)
+    })
+  }
+  try {
+    // Cede o turno para não reentrar em renderDrawer() se o request lançar de forma síncrona.
+    await Promise.resolve()
+    if (itemInsightsReqSeq !== seq || itemInsightsLoadingKey !== key) return
+    const result = await orca.plugin.request('action:item-insights', input)
+    if (itemInsightsReqSeq !== seq || itemInsightsLoadingKey !== key) return
+    if (isItemInsightsPayload(result)) {
+      itemInsightsCache.set(key, {
+        fetchedAtMs: Date.now(),
+        ...(updatedAtMs !== undefined ? { updatedAtMs } : {}),
+        data: result
+      })
+    } else {
+      storeFallback()
+    }
+  } catch (error) {
+    if (itemInsightsReqSeq !== seq || itemInsightsLoadingKey !== key) return
+    storeFallback(error instanceof Error ? error.message : String(error))
+  } finally {
+    if (itemInsightsReqSeq === seq && itemInsightsLoadingKey === key) {
+      itemInsightsLoadingKey = null
+      const drawerItem = currentDrawerItem()
+      if (drawerItem && itemInsightsKeyFor(drawerItem) === key) renderDrawer()
+    }
+  }
+}
+
+function drawerItemInsightsHtml(item: TaskFlowItem, str: PanelStrings): string {
+  const key = itemInsightsKeyFor(item)
+  const entry = itemInsightsCache.get(key)
+  const fresh = itemInsightsCacheIsFresh(entry, item)
+  if (!fresh && itemInsightsLoadingKey !== key) void ensureItemInsightsLoaded(item)
+  const loading = !fresh && itemInsightsLoadingKey === key
+  return renderItemInsightsHtml(
+    {
+      loading,
+      ...(fresh && entry ? { insights: entry.data } : {})
+    },
+    str
+  )
 }
 
 /** `generatedAtMs` fica só no carimbo "atualizado em"; tempos relativos usam o relógio local. */
@@ -5744,6 +5883,7 @@ function renderDrawer(): void {
           : ''
       }
       ${drawerExecutions(item, bot)}
+      ${drawerItemInsightsHtml(item, str)}
       ${drawerTaskChecklistSlotHtml(item, bot, str)}
       ${workerReportBlockHtml(item, bot, dispatchOrdinals)}
       ${drawerFooter(item)}
@@ -5757,6 +5897,8 @@ function closeDrawer(): void {
   selectedItem = null
   selectedDoneItem = null
   openWorkerReport = null
+  resetItemInsightsLoading()
+  itemInsightsCache.clear()
   descriptionExpanded = false
   drawerMenuOpen = false
   drawer.hidden = true
@@ -6428,6 +6570,7 @@ root.addEventListener('keydown', (event) => {
   selectedItem = openItem
   selectedDoneItem = null
   openWorkerReport = null
+  resetItemInsightsLoading()
   descriptionExpanded = false
   drawerMenuOpen = false
   renderDrawer()
@@ -6793,6 +6936,7 @@ root.addEventListener('click', (event) => {
       selectedItem = null
       selectedDoneItem = doneItem
       openWorkerReport = null
+      resetItemInsightsLoading()
       descriptionExpanded = false
       drawerMenuOpen = false
       renderDrawer()
@@ -6804,6 +6948,7 @@ root.addEventListener('click', (event) => {
     selectedItem = target.dataset.openItem
     selectedDoneItem = null
     openWorkerReport = null
+    resetItemInsightsLoading()
     descriptionExpanded = false
     drawerMenuOpen = false
     renderDrawer()

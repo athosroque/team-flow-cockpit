@@ -3710,3 +3710,396 @@ span.handoff-pill { cursor: default; }
   .task-checklist-item { font-size: 11.5px; gap: 6px; }
   .task-checklist-more { padding-left: 21px; font-size: 10px; }
 }
+
+/* ---------- Drawer Insights (Item #143) ---------- */
+.drawer .insights-section {
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.drawer .insights-section * {
+  box-sizing: border-box;
+}
+.drawer .insights-loading,
+.drawer .insights-empty {
+  color: var(--tf-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.drawer .insights-empty-line {
+  color: var(--tf-muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.drawer .insights-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--tf-border) 82%, transparent);
+}
+.drawer .insights-block:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.drawer .insights-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.drawer .insights-block-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.drawer .insights-model-pill,
+.drawer .insights-ctx-pill,
+.drawer .insights-alert-pill,
+.drawer .insights-profile-badge,
+.drawer .insights-scout-badge,
+.drawer .insights-skill-status,
+.drawer .insights-badge,
+.drawer .insights-skill-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--tf-border);
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 10px;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--tf-text-2);
+  background: color-mix(in srgb, var(--tf-fg) 5%, transparent);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.drawer .insights-model-pill {
+  font-family: var(--tf-mono);
+  color: var(--tf-wait-ink);
+  border-color: color-mix(in srgb, var(--tf-wait) 32%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-wait) 10%, transparent);
+}
+.drawer .insights-ctx-pill {
+  font-family: var(--tf-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--tf-text-2);
+}
+.drawer .insights-ctx-alert {
+  color: var(--tf-error-ink);
+  border-color: color-mix(in srgb, var(--tf-error) 58%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-error) 14%, transparent);
+  font-weight: 800;
+}
+.drawer .insights-alert-pill {
+  color: var(--tf-error-ink);
+  border-color: color-mix(in srgb, var(--tf-error) 48%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-error) 12%, transparent);
+  font-weight: 800;
+}
+.drawer .insights-profile-badge {
+  color: var(--tf-review-ink);
+  border-color: color-mix(in srgb, var(--tf-review) 42%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-review) 12%, transparent);
+  font-weight: 800;
+}
+.drawer .insights-scout-badge {
+  color: var(--tf-text-2);
+}
+.drawer .insights-scout-badge.is-used {
+  color: var(--tf-work-ink);
+  border-color: color-mix(in srgb, var(--tf-work) 38%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-work) 10%, transparent);
+}
+.drawer .insights-scout-badge.is-skipped {
+  color: var(--tf-needs-ink);
+  border-color: color-mix(in srgb, var(--tf-needs) 40%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-needs) 10%, transparent);
+}
+.drawer .insights-skill-status.is-read {
+  color: var(--tf-work-ink);
+  border-color: color-mix(in srgb, var(--tf-work) 42%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-work) 11%, transparent);
+  font-weight: 700;
+}
+.drawer .insights-skill-status.is-unread {
+  color: var(--tf-text-2);
+  border-color: color-mix(in srgb, var(--tf-muted) 46%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-muted) 12%, transparent);
+  font-weight: 700;
+}
+.drawer .insights-skill-status.is-extra {
+  color: var(--tf-review-ink);
+  border-color: color-mix(in srgb, var(--tf-review) 42%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-review) 11%, transparent);
+  font-weight: 700;
+}
+.drawer .insights-badge-trunc {
+  color: var(--tf-needs-ink);
+  border-color: color-mix(in srgb, var(--tf-needs) 58%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-needs) 16%, transparent);
+  font-weight: 800;
+}
+.drawer .insights-badge-partial {
+  color: var(--tf-wait-ink);
+  border-color: color-mix(in srgb, var(--tf-wait) 42%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-wait) 10%, transparent);
+  font-weight: 700;
+}
+.drawer .insights-skill-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--tf-text-2);
+  padding: 1px 5px;
+}
+.drawer .insights-worker-list,
+.drawer .insights-stage-list,
+.drawer .insights-skill-list,
+.drawer .insights-long-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.drawer .insights-worker-row,
+.drawer .insights-skill-row,
+.drawer .insights-long-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+  padding: 4px 7px;
+  border: 1px solid color-mix(in srgb, var(--tf-border) 85%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--tf-fg) 2.5%, transparent);
+  font-size: 10.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.drawer .insights-worker-stage {
+  min-width: 0;
+  flex: 1 1 120px;
+  font-weight: 700;
+  color: var(--tf-fg);
+  overflow-wrap: anywhere;
+}
+.drawer .insights-worker-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.drawer .insights-duration {
+  color: var(--tf-muted);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.drawer .insights-triage-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+}
+.drawer .insights-strategy {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--tf-text-2);
+  font-size: 10.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.drawer .insights-stage-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 5px;
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--tf-fg) 3%, transparent);
+  font-size: 10.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.drawer .insights-stage-index {
+  flex: 0 0 auto;
+  font-weight: 700;
+  color: var(--tf-text-2);
+  white-space: nowrap;
+}
+.drawer .insights-stage-sep {
+  flex: 0 0 auto;
+  color: var(--tf-muted);
+}
+.drawer .insights-stage-title {
+  min-width: 0;
+  flex: 1 1 100px;
+  overflow-wrap: anywhere;
+}
+.drawer .insights-stage-status {
+  min-width: 0;
+  color: var(--tf-muted);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+.drawer .insights-skill-name {
+  min-width: 0;
+  flex: 1 1 110px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.drawer .insights-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.drawer .insights-subblock {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.drawer .insights-subhead {
+  min-width: 0;
+  color: var(--tf-muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .03em;
+  overflow-wrap: anywhere;
+}
+.drawer .insights-long-path {
+  min-width: 0;
+  flex: 1 1 120px;
+  font-family: var(--tf-mono);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.drawer .insights-long-size {
+  flex: 0 0 auto;
+  color: var(--tf-text-2);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.drawer .insights-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.drawer .insights-note {
+  min-width: 0;
+  color: var(--tf-muted);
+  font-size: 10px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.drawer .insights-time-bar {
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+  height: 8px;
+  min-width: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--tf-muted) 16%, var(--tf-border));
+}
+.drawer .insights-time-seg {
+  display: block;
+  flex: 0 0 auto;
+  height: 100%;
+  min-width: 2px;
+}
+.drawer .insights-time-swatch {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.drawer .insights-time-seg.is-workers,
+.drawer .insights-time-swatch.is-workers {
+  background: color-mix(in srgb, var(--tf-wait) 82%, var(--tf-fg));
+}
+.drawer .insights-time-seg.is-validator,
+.drawer .insights-time-swatch.is-validator {
+  background: color-mix(in srgb, var(--tf-review) 82%, var(--tf-fg));
+}
+.drawer .insights-time-seg.is-ci,
+.drawer .insights-time-swatch.is-ci {
+  background: color-mix(in srgb, var(--tf-needs) 82%, var(--tf-fg));
+}
+.drawer .insights-time-seg.is-coordination,
+.drawer .insights-time-swatch.is-coordination {
+  background: color-mix(in srgb, var(--tf-work) 82%, var(--tf-fg));
+}
+.drawer .insights-time-legend {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  min-width: 0;
+}
+.drawer .insights-time-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+  min-width: 0;
+  font-size: 10.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.drawer .insights-time-label {
+  min-width: 0;
+  flex: 1 1 72px;
+  color: var(--tf-fg);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.drawer .insights-time-value {
+  min-width: 0;
+  flex: 0 1 auto;
+  color: var(--tf-text-2);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.drawer .insights-time-row.is-unavailable .insights-time-value {
+  color: var(--tf-muted);
+  font-weight: 500;
+}
+@media (max-width: 480px) {
+  .drawer .insights-section { gap: 6px; }
+  .drawer .insights-worker-row,
+  .drawer .insights-skill-row,
+  .drawer .insights-long-row { padding: 4px 6px; gap: 3px 5px; }
+  .drawer .insights-model-pill,
+  .drawer .insights-ctx-pill,
+  .drawer .insights-badge { font-size: 9.5px; padding: 1px 5px; }
+  .drawer .insights-time-label { flex-basis: 64px; }
+}
