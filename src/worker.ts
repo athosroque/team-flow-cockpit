@@ -24,6 +24,7 @@ import {
   compactSnapshotToByteBudget,
   isActiveWorker,
   itemCompositeKey,
+  MAX_SNAPSHOT_BYTES,
   modelChatForBot,
   utf8ByteLength
 } from './data/graph-builder'
@@ -84,7 +85,7 @@ import type {
   WorkerShowInfo
 } from './types'
 
-export const MAX_POST_BYTES = 256 * 1024
+export const MAX_POST_BYTES = MAX_SNAPSHOT_BYTES
 export const MAX_WORKER_SHOWS = 6
 /** Teto suave de `bot chats` para bots não vivos (bots vivos nunca são cortados). */
 export const MAX_BOT_CHATS = 24
@@ -1192,6 +1193,7 @@ export function prepareSnapshotCandidate(
   maxBytes = MAX_POST_BYTES
 ): PreparedSnapshotPush {
   const base = toJsonSnapshot(snapshot)
+  const rawBytes = utf8ByteLength(JSON.stringify(base))
   const budget = compactSnapshotToByteBudget(base, maxBytes)
   if (!budget.withinBudget) {
     return {
@@ -1201,12 +1203,12 @@ export function prepareSnapshotCandidate(
       compacted: budget.compacted
     }
   }
-  if (!budget.compacted) {
+  if (!budget.compacted || rawBytes <= maxBytes) {
     return {
       snapshot: budget.snapshot,
       bytes: budget.bytes,
       withinBudget: true,
-      compacted: false
+      compacted: budget.compacted
     }
   }
   const warning = `Snapshot compactado para caber no limite de ${maxBytes} bytes; textos longos truncados`
@@ -1652,7 +1654,13 @@ function applyAlertsStateToSnapshots(
   }
   if (!cached) return null
   revision += 1
-  const updated = toJsonSnapshot({ ...cached, revision, alertsState })
+  const candidate = toJsonSnapshot({ ...cached, revision, alertsState })
+  const prepared = prepareSnapshotCandidate(candidate, MAX_POST_BYTES)
+  if (!prepared.withinBudget) {
+    revision -= 1
+    return null
+  }
+  const updated = toJsonSnapshot(prepared.snapshot)
   cached = updated
   latestSnapshot = updated
   lastSignature = signatureOf(updated)
