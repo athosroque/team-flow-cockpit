@@ -134,6 +134,48 @@ export interface PanelStrings {
   tasksCollapse: string
   tasksMoreSteps: (count: number) => string
   tasksSummaryOnlyHint: string
+  // Item #143 — Insights do Drawer (sob demanda)
+  insightsSectionTitle: string
+  insightsLoading: string
+  insightsEmpty: string
+  insightsWorkersTitle: (count: number) => string
+  insightsHighContextPill: (count: number) => string
+  insightsHighContextTitle: (count: number) => string
+  insightsWorkersEmpty: string
+  insightsModelTitle: (model: string) => string
+  insightsCtxPeakTitle: (tokens: string) => string
+  insightsDurationTitle: string
+  insightsTriageTitle: string
+  insightsProfileBadge: (profile: string) => string
+  insightsProfileTitle: string
+  insightsScoutBadge: (value: string) => string
+  insightsScoutUsed: string
+  insightsScoutSkipped: string
+  insightsScoutUnknown: string
+  insightsStrategyLine: (text: string) => string
+  insightsTriageNotFound: string
+  insightsStageIndex: (index: number) => string
+  insightsNoStages: string
+  insightsSkillsTitle: string
+  insightsSkillRead: string
+  insightsSkillUnread: string
+  insightsSkillExtra: string
+  insightsReadCountTitle: (count: number) => string
+  insightsBadgeTruncated: string
+  insightsBadgePartial: string
+  insightsLongReadsTitle: string
+  insightsLongReadTruncated: string
+  insightsSkillsEmpty: string
+  insightsUnavailableAntigravity: string
+  insightsUnavailableOpencodeDb: string
+  insightsTimeTitle: string
+  insightsTimeBarLabel: string
+  insightsBucketWorkers: string
+  insightsBucketValidator: string
+  insightsBucketCi: string
+  insightsBucketCoordination: string
+  insightsTimeNoData: string
+  insightsOverlapNote: string
 }
 
 const PT_BR: PanelStrings = {
@@ -247,7 +289,48 @@ const PT_BR: PanelStrings = {
   tasksExpand: 'Expandir tarefas',
   tasksCollapse: 'Recolher tarefas',
   tasksMoreSteps: (count) => `+${count} etapas`,
-  tasksSummaryOnlyHint: 'Resumo compactado pelo orçamento do snapshot'
+  tasksSummaryOnlyHint: 'Resumo compactado pelo orçamento do snapshot',
+  insightsSectionTitle: 'Insights do item',
+  insightsLoading: 'Carregando telemetria do item...',
+  insightsEmpty: 'Sem telemetria detalhada registrada para este item',
+  insightsWorkersTitle: (count) => `Workers acionados (${count})`,
+  insightsHighContextPill: (count) => `⚠ ${count} > 300k`,
+  insightsHighContextTitle: (count) => `${count} worker(s) com pico de contexto > 300k`,
+  insightsWorkersEmpty: 'Nenhum worker registrado para este item',
+  insightsModelTitle: (model) => `Modelo real: ${model}`,
+  insightsCtxPeakTitle: (tokens) => `Pico de contexto: ${tokens}`,
+  insightsDurationTitle: 'Duração do worker',
+  insightsTriageTitle: 'Triagem / Fatiamento',
+  insightsProfileBadge: (profile) => `Perfil ${profile}`,
+  insightsProfileTitle: 'Perfil do Manifesto',
+  insightsScoutBadge: (value) => `Scout: ${value}`,
+  insightsScoutUsed: 'Usado',
+  insightsScoutSkipped: 'Dispensado',
+  insightsScoutUnknown: 'Não informado',
+  insightsStrategyLine: (text) => `Estratégia: ${text}`,
+  insightsTriageNotFound: 'Sem Manifesto de Divisão registrado',
+  insightsStageIndex: (index) => `Estágio ${index}`,
+  insightsNoStages: 'Sem estágios no manifesto',
+  insightsSkillsTitle: 'Skills (Prescritas vs. Lidas)',
+  insightsSkillRead: 'Lida',
+  insightsSkillUnread: 'Não lida',
+  insightsSkillExtra: 'Extra',
+  insightsReadCountTitle: (count) => `Lida ${count} vezes`,
+  insightsBadgeTruncated: 'Truncado > 50 KB',
+  insightsBadgePartial: 'Parcial',
+  insightsLongReadsTitle: 'Leituras longas / docs grandes',
+  insightsLongReadTruncated: '> 50 KB (truncado)',
+  insightsSkillsEmpty: 'Nenhuma skill ou leitura longa registrada',
+  insightsUnavailableAntigravity: 'Skills do Antigravity indisponíveis — nenhuma leitura inferida.',
+  insightsUnavailableOpencodeDb: 'Banco do OpenCode indisponível — leituras não verificadas.',
+  insightsTimeTitle: 'Distribuição de tempo',
+  insightsTimeBarLabel: 'Distribuição de tempo por categoria',
+  insightsBucketWorkers: 'Workers',
+  insightsBucketValidator: 'Validador',
+  insightsBucketCi: 'CI',
+  insightsBucketCoordination: 'Coordenação',
+  insightsTimeNoData: '— sem dados',
+  insightsOverlapNote: 'Sobreposições resolvidas por união de intervalos'
 }
 
 const EN: PanelStrings = {
@@ -362,7 +445,48 @@ const EN: PanelStrings = {
   tasksExpand: 'Expand tasks',
   tasksCollapse: 'Collapse tasks',
   tasksMoreSteps: (count) => `+${count} more steps`,
-  tasksSummaryOnlyHint: 'Compact summary due to snapshot budget'
+  tasksSummaryOnlyHint: 'Compact summary due to snapshot budget',
+  insightsSectionTitle: 'Item insights',
+  insightsLoading: 'Loading item telemetry...',
+  insightsEmpty: 'No detailed telemetry recorded for this item',
+  insightsWorkersTitle: (count) => `Workers dispatched (${count})`,
+  insightsHighContextPill: (count) => `⚠ ${count} > 300k`,
+  insightsHighContextTitle: (count) => `${count} worker(s) with context peak > 300k`,
+  insightsWorkersEmpty: 'No workers recorded for this item',
+  insightsModelTitle: (model) => `Actual model: ${model}`,
+  insightsCtxPeakTitle: (tokens) => `Context peak: ${tokens}`,
+  insightsDurationTitle: 'Worker duration',
+  insightsTriageTitle: 'Triage / Breakdown',
+  insightsProfileBadge: (profile) => `Profile ${profile}`,
+  insightsProfileTitle: 'Manifest profile',
+  insightsScoutBadge: (value) => `Scout: ${value}`,
+  insightsScoutUsed: 'Used',
+  insightsScoutSkipped: 'Skipped',
+  insightsScoutUnknown: 'Unknown',
+  insightsStrategyLine: (text) => `Strategy: ${text}`,
+  insightsTriageNotFound: 'No breakdown manifest recorded',
+  insightsStageIndex: (index) => `Stage ${index}`,
+  insightsNoStages: 'No stages in the manifest',
+  insightsSkillsTitle: 'Skills (Prescribed vs. Read)',
+  insightsSkillRead: 'Read',
+  insightsSkillUnread: 'Unread',
+  insightsSkillExtra: 'Extra',
+  insightsReadCountTitle: (count) => `Read ${count} times`,
+  insightsBadgeTruncated: 'Truncated > 50 KB',
+  insightsBadgePartial: 'Partial',
+  insightsLongReadsTitle: 'Long reads / large docs',
+  insightsLongReadTruncated: '> 50 KB (truncated)',
+  insightsSkillsEmpty: 'No skills or long reads recorded',
+  insightsUnavailableAntigravity: 'Antigravity skills unavailable — no reads inferred.',
+  insightsUnavailableOpencodeDb: 'OpenCode database unavailable — reads not verified.',
+  insightsTimeTitle: 'Time distribution',
+  insightsTimeBarLabel: 'Time distribution by category',
+  insightsBucketWorkers: 'Workers',
+  insightsBucketValidator: 'Validator',
+  insightsBucketCi: 'CI',
+  insightsBucketCoordination: 'Coordination',
+  insightsTimeNoData: '— no data',
+  insightsOverlapNote: 'Overlaps resolved by interval union'
 }
 
 export function getPanelStrings(locale: PanelLocale): PanelStrings {
@@ -485,7 +609,33 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Tarefas', 'Tasks'],
   ['Expandir tarefas', 'Expand tasks'],
   ['Recolher tarefas', 'Collapse tasks'],
-  ['Resumo compactado pelo orçamento do snapshot', 'Compact summary due to snapshot budget']
+  ['Resumo compactado pelo orçamento do snapshot', 'Compact summary due to snapshot budget'],
+  ['Insights do item', 'Item insights'],
+  ['Carregando telemetria do item...', 'Loading item telemetry...'],
+  ['Sem telemetria detalhada registrada para este item', 'No detailed telemetry recorded for this item'],
+  ['Nenhum worker registrado para este item', 'No workers recorded for this item'],
+  ['Triagem / Fatiamento', 'Triage / Breakdown'],
+  ['Sem Manifesto de Divisão registrado', 'No breakdown manifest recorded'],
+  ['Sem estágios no manifesto', 'No stages in the manifest'],
+  ['Skills (Prescritas vs. Lidas)', 'Skills (Prescribed vs. Read)'],
+  ['Lida', 'Read'],
+  ['Não lida', 'Unread'],
+  ['Extra', 'Extra'],
+  ['Truncado > 50 KB', 'Truncated > 50 KB'],
+  ['Parcial', 'Partial'],
+  ['Leituras longas / docs grandes', 'Long reads / large docs'],
+  ['> 50 KB (truncado)', '> 50 KB (truncated)'],
+  ['Nenhuma skill ou leitura longa registrada', 'No skills or long reads recorded'],
+  ['Skills do Antigravity indisponíveis — nenhuma leitura inferida.', 'Antigravity skills unavailable — no reads inferred.'],
+  ['Banco do OpenCode indisponível — leituras não verificadas.', 'OpenCode database unavailable — reads not verified.'],
+  ['Distribuição de tempo', 'Time distribution'],
+  ['Validador', 'Validator'],
+  ['Coordenação', 'Coordination'],
+  ['— sem dados', '— no data'],
+  ['Sobreposições resolvidas por união de intervalos', 'Overlaps resolved by interval union'],
+  ['Usado', 'Used'],
+  ['Dispensado', 'Skipped'],
+  ['Não informado', 'Unknown']
 ]
 
 const EXACT_EN_LOOKUP = new Map<string, string>(EXACT_EN_MAP)
@@ -561,6 +711,15 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/^▸ Gráfico$/, '▸ Chart')
     .replace(/^▾ Gráfico$/, '▾ Chart')
     .replace(/^\+(\d+)\s+etapas$/, '+$1 more steps')
+    .replace(/^Workers acionados \((\d+)\)$/, 'Workers dispatched ($1)')
+    .replace(/^Perfil ([PMG])$/, 'Profile $1')
+    .replace(/^Scout: Usado$/, 'Scout: Used')
+    .replace(/^Scout: Dispensado$/, 'Scout: Skipped')
+    .replace(/^Scout: Não informado$/, 'Scout: Unknown')
+    .replace(/^Estágio (\d+)$/, 'Stage $1')
+    .replace(/^Estratégia: (.+)$/, 'Strategy: $1')
+    .replace(/^Modelo real: (.+)$/, 'Actual model: $1')
+    .replace(/^Pico de contexto: (.+)$/, 'Context peak: $1')
 }
 
 /** Aplica tradução `en` nos cabeçalhos, chips, estados e botões principais no DOM renderizado. */
@@ -572,7 +731,7 @@ export function translatePanelDomToEnglish(container: {
   }>
 }): void {
   const selector =
-    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .pipe-backlog-btn, .kb-backlog-btn, .drawer-backlog-btn, .backlog-bring-btn, .bot-recency, .bot-scope-count, .bot-legend-item, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-home-name, .bot-secondary-chat-row, .bot-secondary-chat-title, .bot-secondary-chat-title-btn, .bot-secondary-chat-open, .bot-secondary-chat-meta, .bot-secondary-chat-state, .thread-title-link, .thread-worker-name, .thread-copy-id, .task-checklist-head, .task-checklist-label, .task-checklist-current, .task-checklist-count, .task-checklist-text, .task-checklist-more, .task-checklist-head-right'
+    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .pipe-backlog-btn, .kb-backlog-btn, .drawer-backlog-btn, .backlog-bring-btn, .bot-recency, .bot-scope-count, .bot-legend-item, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-home-name, .bot-secondary-chat-row, .bot-secondary-chat-title, .bot-secondary-chat-title-btn, .bot-secondary-chat-open, .bot-secondary-chat-meta, .bot-secondary-chat-state, .thread-title-link, .thread-worker-name, .thread-copy-id, .task-checklist-head, .task-checklist-label, .task-checklist-current, .task-checklist-count, .task-checklist-text, .task-checklist-more, .task-checklist-head-right, .insights-block-title, .insights-loading, .insights-empty, .insights-empty-line, .insights-worker-stage, .insights-duration, .insights-model-pill, .insights-ctx-pill, .insights-alert-pill, .insights-profile-badge, .insights-scout-badge, .insights-strategy, .insights-stage-index, .insights-stage-title, .insights-stage-status, .insights-skill-name, .insights-skill-status, .insights-badge-trunc, .insights-badge-partial, .insights-skill-count, .insights-note, .insights-subhead, .insights-long-path, .insights-long-size, .insights-time-label, .insights-time-value'
   for (const el of container.querySelectorAll(selector)) {
     if (el.childNodes) {
       for (const node of el.childNodes) {
