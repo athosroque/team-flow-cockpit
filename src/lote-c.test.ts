@@ -910,7 +910,9 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     )
     assert.ok(agCleanCard.includes('data-idle-compact="1"'))
     assert.ok(agCleanCard.includes('Team lead-Limpo'))
-    assert.ok(agCleanCard.includes('Home ↗'))
+    assert.equal(agCleanCard.includes('Home ↗'), false)
+    assert.ok(agCleanCard.includes('class="bot-name pa-name bot-home-name"'))
+    assert.ok(agCleanCard.includes('data-open-bot="bot-ag-clean"'))
     const agMissingCard = dom.root.innerHTML.slice(
       dom.root.innerHTML.indexOf('data-bot-card="bot-ag-missing"')
     )
