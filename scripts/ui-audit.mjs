@@ -1,0 +1,1081 @@
+import fs from 'node:fs'
+import http from 'node:http'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { buildBridgeScript } from './ui-audit-bridge.mjs'
+import { resolveChromiumExecutable } from './ui-audit-chromium.mjs'
+import {
+  BATTERY_IDS,
+  CLICKABLE_CURSOR_SELECTORS,
+  DASHED_BORDER_SELECTORS,
+  evaluateAntiDuplication,
+  evaluateClickContract,
+  evaluateCssGeometry,
+  evaluateI18nPayload,
+  formatBrtDateTime,
+  getClickProbes,
+  summarizeBatteries,
+  utf8ByteLength
+} from './ui-audit-checks.mjs'
+import { loadEsbuild, loadUiAuditDeps } from './ui-audit-deps.mjs'
+import {
+  NARROW_WIDTH,
+  SNAPSHOT_BYTE_LIMIT,
+  WIDE_WIDTH,
+  loadScenarios
+} from './ui-audit-fixtures.mjs'
+import { readPngDimensions, renderMosaicPng } from './ui-audit-mosaic.mjs'
+import { buildMarkdownReport } from './ui-audit-report.mjs'
+
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = path.resolve(SCRIPT_DIR, '..')
+const DEFAULT_OUT_DIR = path.join('.tmp', 'ui-audit')
+const PANEL_MODULE_TAG = '<script type="module" src="./panel-frame.ts"></script>'
+const MIME_TYPES = {
+  '.css': 'text/css; charset=utf-8',
+  '.gif': 'image/gif',
+  '.html': 'text/html; charset=utf-8',
+  '.jpeg': 'image/jpeg',
+  '.jpg': 'image/jpeg',
+  '.js': 'text/javascript; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.webp': 'image/webp'
+}
+const THEME_BACKGROUNDS = { dark: '#0f1117', light: '#ffffff' }
+
+function parseArgs(argv) {
+  let outDir = DEFAULT_OUT_DIR
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index]
+    if (arg === '--out-dir') {
+      const value = argv[index + 1]
+      if (!value) throw new Error('--out-dir exige um caminho')
+      outDir = value
+      index += 1
+    } else if (arg.startsWith('--out-dir=')) {
+      outDir = arg.slice('--out-dir='.length)
+      if (!outDir) throw new Error('--out-dir exige um caminho')
+    } else {
+      throw new Error(`Argumento desconhecido: ${arg}`)
+    }
+  }
+  return { outDir: path.resolve(process.cwd(), outDir) }
+}
+
+export async function compilePanelBundle(repoRoot = REPO_ROOT, deps = null) {
+  const startedAt = performance.now()
+  const esbuild = deps?.esbuild ?? (await loadEsbuild({ repoRoot }))
+  const result = await esbuild.build({
+    absWorkingDir: repoRoot,
+    entryPoints: [path.join(repoRoot, 'src', 'panel-frame.ts')],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'browser',
+    target: ['chrome120'],
+    charset: 'utf8',
+    legalComments: 'none',
+    logLevel: 'silent'
+  })
+  const file = result.outputFiles?.[0]
+  if (!file) throw new Error('esbuild não gerou bundle para src/panel-frame.ts')
+  return {
+    code: file.text,
+    bytes: Buffer.byteLength(file.text, 'utf8'),
+    compileMs: Math.round(performance.now() - startedAt)
+  }
+}
+
+function buildConfigScript(scenario) {
+  const config = {
+    scenarioId: scenario.id,
+    theme: scenario.theme,
+    lang: scenario.lang,
+    nowMs: scenario.nowMs,
+    snapshot: scenario.snapshot
+  }
+  const json = JSON.stringify(config)
+    .replace(/</g, '\\u003c')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
+  return `window.__UI_AUDIT_CONFIG__ = ${json};\n`
+}
+
+function sendBuffer(res, status, contentType, buffer, includeBody = true) {
+  res.writeHead(status, {
+    'Content-Type': contentType,
+    'Content-Length': buffer.length,
+    'Cache-Control': 'no-store'
+  })
+  res.end(includeBody ? buffer : undefined)
+}
+
+function sendText(res, status, contentType, text, includeBody = true) {
+  sendBuffer(res, status, contentType, Buffer.from(text, 'utf8'), includeBody)
+}
+
+export async function createAuditServer(options) {
+  const repoRoot = options.repoRoot ?? REPO_ROOT
+  const bundleCode = options.bundleCode
+  const bridgeScript = options.bridgeScript ?? buildBridgeScript()
+  const scenariosById = new Map((options.scenarios ?? []).map((scenario) => [scenario.id, scenario]))
+  const assetsRoot = path.resolve(repoRoot, 'assets')
+  const assetCache = new Map()
+  let panelHtmlTemplate = null
+  let panelCss = null
+
+  const getPanelHtml = () => {
+    if (panelHtmlTemplate === null) {
+      panelHtmlTemplate = fs.readFileSync(path.join(repoRoot, 'src', 'panel.html'), 'utf8')
+    }
+    return panelHtmlTemplate
+  }
+  const getPanelCss = () => {
+    if (panelCss === null) {
+      panelCss = fs.readFileSync(path.join(repoRoot, 'src', 'panel.css'), 'utf8')
+    }
+    return panelCss
+  }
+  const renderPanelHtml = (scenarioId) => {
+    const template = getPanelHtml()
+    if (!template.includes(PANEL_MODULE_TAG)) {
+      throw new Error('src/panel.html não contém a tag esperada do painel')
+    }
+    const injection = [
+      `<script src="/__ui_audit__/config.js?scenario=${encodeURIComponent(scenarioId)}"></script>`,
+      '<script src="/__ui_audit__/bridge.js"></script>',
+      '<script type="module" src="/__ui_audit__/panel-frame.js"></script>'
+    ].join('\n    ')
+    return template.replace(PANEL_MODULE_TAG, injection)
+  }
+  const readAsset = (relativePath) => {
+    const resolved = path.resolve(assetsRoot, relativePath)
+    if (!resolved.startsWith(assetsRoot + path.sep)) return null
+    if (assetCache.has(resolved)) return assetCache.get(resolved)
+    try {
+      const buffer = fs.readFileSync(resolved)
+      const entry = { buffer, contentType: MIME_TYPES[path.extname(resolved).toLowerCase()] ?? 'application/octet-stream' }
+      assetCache.set(resolved, entry)
+      return entry
+    } catch {
+      return null
+    }
+  }
+
+  const server = http.createServer((req, res) => {
+    try {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        sendText(res, 405, 'text/plain; charset=utf-8', 'Method Not Allowed')
+        return
+      }
+      const includeBody = req.method !== 'HEAD'
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      const pathname = decodeURIComponent(url.pathname)
+      if (pathname === '/favicon.ico') {
+        res.writeHead(204, { 'Cache-Control': 'no-store' })
+        res.end()
+        return
+      }
+      if (pathname === '/src/panel.html') {
+        const scenarioId = url.searchParams.get('scenario') ?? ''
+        if (!scenariosById.has(scenarioId)) {
+          sendText(res, 404, 'text/plain; charset=utf-8', 'cenário desconhecido', includeBody)
+          return
+        }
+        sendText(res, 200, MIME_TYPES['.html'], renderPanelHtml(scenarioId), includeBody)
+        return
+      }
+      if (pathname === '/src/panel.css') {
+        sendText(res, 200, MIME_TYPES['.css'], getPanelCss(), includeBody)
+        return
+      }
+      if (pathname === '/__ui_audit__/panel-frame.js') {
+        sendText(res, 200, MIME_TYPES['.js'], bundleCode, includeBody)
+        return
+      }
+      if (pathname === '/__ui_audit__/bridge.js') {
+        sendText(res, 200, MIME_TYPES['.js'], bridgeScript, includeBody)
+        return
+      }
+      if (pathname === '/__ui_audit__/config.js') {
+        const scenario = scenariosById.get(url.searchParams.get('scenario') ?? '')
+        if (!scenario) {
+          sendText(res, 404, 'text/plain; charset=utf-8', 'cenário desconhecido', includeBody)
+          return
+        }
+        sendText(res, 200, MIME_TYPES['.js'], buildConfigScript(scenario), includeBody)
+        return
+      }
+      if (pathname.startsWith('/assets/')) {
+        const asset = readAsset(pathname.slice('/assets/'.length))
+        if (!asset) {
+          sendText(res, 404, 'text/plain; charset=utf-8', 'asset não encontrado', includeBody)
+          return
+        }
+        sendBuffer(res, 200, asset.contentType, asset.buffer, includeBody)
+        return
+      }
+      sendText(res, 404, 'text/plain; charset=utf-8', 'not found', includeBody)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      sendText(res, 500, 'text/plain; charset=utf-8', message)
+    }
+  })
+
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  const address = server.address()
+  const port = address && typeof address === 'object' ? address.port : 0
+  return {
+    server,
+    port,
+    origin: `http://127.0.0.1:${port}`,
+    close: () =>
+      new Promise((resolve) => {
+        server.close(() => resolve())
+      })
+  }
+}
+
+async function evaluateChecks(page, checks) {
+  return page.evaluate((checkList) => {
+    return checkList.map((check) => {
+      const issues = []
+      let scopeEl = null
+      if (check.scopeBot) {
+        scopeEl = document.querySelector(`.bot-card[data-bot-card="${CSS.escape(check.scopeBot)}"]`)
+        if (!scopeEl) issues.push(`card do bot ausente: ${check.scopeBot}`)
+      }
+      const searchRoot = check.scopeBot ? scopeEl : document
+      let nodes = []
+      if (searchRoot) {
+        nodes = Array.from(searchRoot.querySelectorAll(check.selector))
+        if (scopeEl && scopeEl.matches(check.selector)) nodes.unshift(scopeEl)
+      }
+      const count = nodes.length
+      const texts = nodes.map((node) => (node.textContent || '').replace(/\s+/g, ' ').trim())
+      const combined = texts.join(' | ')
+      if (check.count !== undefined && count !== check.count) issues.push(`count ${count} !== ${check.count}`)
+      if (check.minCount !== undefined && count < check.minCount) issues.push(`count ${count} < ${check.minCount}`)
+      if (check.maxCount !== undefined && count > check.maxCount) issues.push(`count ${count} > ${check.maxCount}`)
+      for (const needle of check.textIncludes ?? []) {
+        if (!combined.includes(needle)) issues.push(`texto não contém "${needle}"`)
+      }
+      for (const needle of check.textNotIncludes ?? []) {
+        if (combined.includes(needle)) issues.push(`texto contém "${needle}"`)
+      }
+      for (const [name, value] of Object.entries(check.attrs ?? {})) {
+        if (!nodes.some((node) => node.getAttribute(name) === value)) {
+          issues.push(`atributo ${name} !== ${value}`)
+        }
+      }
+      return {
+        id: check.id ?? check.selector,
+        ok: issues.length === 0,
+        count,
+        textSample: combined.slice(0, 240),
+        issues
+      }
+    })
+  }, checks)
+}
+
+async function readDropdownState(page) {
+  return page.evaluate(() => {
+    const state = {}
+    for (const thread of document.querySelectorAll('.thread[data-thread-key]')) {
+      const key = thread.getAttribute('data-thread-key') || ''
+      if (!key) continue
+      const body = thread.querySelector('.thread-body')
+      const toggle = thread.querySelector('.thread-toggle')
+      const pill = thread.querySelector('.metrics-dd-btn')
+      state[key] = {
+        body: Boolean(body),
+        toggleAria: toggle ? toggle.getAttribute('aria-expanded') === 'true' : null,
+        pillAria: pill ? pill.getAttribute('aria-expanded') === 'true' : null
+      }
+    }
+    return state
+  })
+}
+
+async function runClickProbes(page, scenarioId) {
+  const specs = getClickProbes(scenarioId)
+  const initialMethods = await page.evaluate(() =>
+    Array.isArray(window.__uiAuditActions)
+      ? window.__uiAuditActions.map((entry) => entry.method)
+      : []
+  )
+  let exists = false
+  let hasReset = false
+  let allResetWorked = specs.length > 0
+  const probes = []
+  for (const spec of specs) {
+    const resetState = await page.evaluate(() => {
+      const existsNow = Array.isArray(window.__uiAuditActions)
+      const hasResetNow = typeof window.__uiAuditResetActions === 'function'
+      let returned = null
+      if (hasResetNow) returned = window.__uiAuditResetActions()
+      const lengthAfter = existsNow ? window.__uiAuditActions.length : -1
+      return {
+        exists: existsNow,
+        hasReset: hasResetNow,
+        returnedEmpty: Array.isArray(returned) && returned.length === 0,
+        lengthAfter
+      }
+    })
+    exists = resetState.exists
+    hasReset = resetState.hasReset
+    if (!resetState.exists || !resetState.hasReset || !resetState.returnedEmpty || resetState.lengthAfter !== 0) {
+      allResetWorked = false
+    }
+    const before = await readDropdownState(page)
+    let clickError = null
+    try {
+      await page.click(spec.selector, { timeout: 5_000 })
+      await page.waitForTimeout(10)
+    } catch (error) {
+      clickError = error instanceof Error ? error.message : String(error)
+    }
+    const after = await readDropdownState(page)
+    const actions = await page.evaluate(() =>
+      Array.isArray(window.__uiAuditActions)
+        ? window.__uiAuditActions.map((entry) => ({
+            type: entry.type,
+            method: entry.method,
+            payload: entry.payload
+          }))
+        : []
+    )
+    probes.push({
+      ...spec,
+      before: { dropdowns: before },
+      after: { dropdowns: after },
+      actions,
+      ...(clickError ? { clickError } : {})
+    })
+  }
+  return {
+    probes,
+    health: {
+      exists,
+      hasReset,
+      allResetWorked,
+      resetCount: specs.length,
+      initialMethods
+    }
+  }
+}
+
+async function collectAntiDuplicationData(page) {
+  return page.evaluate(() => {
+    const cards = Array.from(document.querySelectorAll('.bot-card[data-bot-card]')).map((card) => {
+      const botId = card.getAttribute('data-bot-card') || ''
+      const text = (card.innerText || card.textContent || '').replace(/\s+/g, ' ').trim()
+      const activeChatIds = []
+      for (const thread of card.querySelectorAll('.threads .thread.session')) {
+        const direct = thread.querySelector('[data-chat-id]')
+        let chatId = direct?.getAttribute('data-chat-id') || ''
+        if (!chatId) {
+          const key = thread.getAttribute('data-thread-key') || ''
+          const prefix = `session:${botId}:`
+          if (key.startsWith(prefix)) chatId = key.slice(prefix.length)
+        }
+        if (chatId) activeChatIds.push(chatId)
+      }
+      const secondaryChatIds = Array.from(card.querySelectorAll('.bot-secondary-chat-row'))
+        .map((row) => {
+          const rowId = row.getAttribute('data-recent-chat-row') || ''
+          if (rowId) return rowId
+          return row.querySelector('[data-chat-id]')?.getAttribute('data-chat-id') || ''
+        })
+        .filter(Boolean)
+      return { botId, text, activeChatIds, secondaryChatIds }
+    })
+    const dropdowns = []
+    for (const body of document.querySelectorAll('.thread .thread-body')) {
+      const thread = body.closest('.thread')
+      const dispatchId = thread?.getAttribute('data-thread-key') || ''
+      const messageEl = body.querySelector('[data-dom-key^="thread-message:"]')
+      const progressEl = body.querySelector('[data-dom-key^="thread-progress:"]')
+      const valueOf = (el) => {
+        if (!el) return null
+        const spans = Array.from(el.children).filter((child) => !child.classList.contains('k'))
+        if (spans.length > 0) return spans.map((span) => span.textContent || '').join(' ').trim()
+        return (el.textContent || '').replace(/^\s*(Última mensagem|Progresso)\s*/, '').trim()
+      }
+      dropdowns.push({
+        dispatchId,
+        open: true,
+        messageText: valueOf(messageEl),
+        progressText: valueOf(progressEl)
+      })
+    }
+    return { cards, dropdowns }
+  })
+}
+
+async function collectCssGeometryData(page, viewportLabel, selectors) {
+  return page.evaluate(
+    ({ viewport, clickableSelectors, dashedSelectors }) => {
+      const isVisible = (el) => {
+        const style = getComputedStyle(el)
+        if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
+          return false
+        }
+        if (el.getClientRects().length === 0) return false
+        const rect = el.getBoundingClientRect()
+        return rect.width > 0 && rect.height > 0
+      }
+      const labelOf = (el) => {
+        const tag = el.tagName ? el.tagName.toLowerCase() : '?'
+        const id = el.id ? `#${el.id}` : ''
+        const className =
+          typeof el.className === 'string' && el.className.trim()
+            ? `.${el.className.trim().split(/\s+/).slice(0, 3).join('.')}`
+            : ''
+        const data =
+          el.getAttribute('data-bot-card') ||
+          el.getAttribute('data-thread-key') ||
+          el.getAttribute('data-copy-dispatch-id') ||
+          el.getAttribute('data-dom-key') ||
+          ''
+        const text = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 36)
+        return `${tag}${id}${className}${data ? ` [${data}]` : ''}${text ? ` "${text}"` : ''}`
+      }
+
+      const clickableCursors = []
+      for (const selector of clickableSelectors) {
+        for (const el of document.querySelectorAll(selector)) {
+          if (!isVisible(el)) continue
+          clickableCursors.push({
+            viewport,
+            selector,
+            label: labelOf(el),
+            cursor: getComputedStyle(el).cursor
+          })
+        }
+      }
+
+      const dashedBorders = []
+      const seenDashed = new Set()
+      for (const selector of dashedSelectors) {
+        for (const el of document.querySelectorAll(selector)) {
+          if (seenDashed.has(el)) continue
+          seenDashed.add(el)
+          if (!isVisible(el)) continue
+          const style = getComputedStyle(el)
+          dashedBorders.push({
+            viewport,
+            selector,
+            label: labelOf(el),
+            sides: {
+              top: style.borderTopStyle,
+              right: style.borderRightStyle,
+              bottom: style.borderBottomStyle,
+              left: style.borderLeftStyle
+            }
+          })
+        }
+      }
+
+      const docEl = document.documentElement
+      const overflow = [
+        {
+          viewport,
+          clientWidth: docEl.clientWidth,
+          scrollWidth: Math.max(docEl.scrollWidth, document.body ? document.body.scrollWidth : 0),
+          innerWidth: window.innerWidth
+        }
+      ]
+
+      const siblingGroups = []
+      const seenContainers = new Set()
+      const rectOf = (el) => {
+        const r = el.getBoundingClientRect()
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }
+      }
+      const addGroup = (groupName, container) => {
+        if (!container || seenContainers.has(container)) return
+        seenContainers.add(container)
+        const containerStyle = getComputedStyle(container)
+        if (containerStyle.display === 'none' || containerStyle.visibility === 'hidden') return
+        const containerRect = container.getBoundingClientRect()
+        if (containerRect.width <= 0 || containerRect.height <= 0) return
+        const items = []
+        for (const child of Array.from(container.children)) {
+          const childStyle = getComputedStyle(child)
+          if (childStyle.display === 'none' || childStyle.visibility === 'hidden') continue
+          const rect = child.getBoundingClientRect()
+          if (rect.width <= 0 || rect.height <= 0) continue
+          items.push({ label: labelOf(child), position: childStyle.position, rect: rectOf(child) })
+        }
+        if (items.length < 2) return
+        siblingGroups.push({
+          viewport,
+          group: groupName,
+          container: labelOf(container),
+          items
+        })
+      }
+
+      for (const card of document.querySelectorAll('.bot-card[data-bot-card]')) {
+        const botId = card.getAttribute('data-bot-card') || ''
+        addGroup(`bot-card:${botId}`, card)
+        const head = card.querySelector(':scope > .bot-head')
+        if (head) {
+          addGroup(`bot-head:${botId}`, head)
+          addGroup(`bot-head-main:${botId}`, head.querySelector('.pa-id'))
+          addGroup(`bot-head-actions:${botId}`, head.querySelector('.bot-actions'))
+          const idBlock = head.querySelector('.pa-id')
+          if (idBlock) addGroup(`bot-head-text:${botId}`, idBlock.querySelector('.bot-head-text'))
+          addGroup(`bot-name-line:${botId}`, head.querySelector('.bot-name-line'))
+          addGroup(`bot-chips:${botId}`, head.querySelector('.bot-chips'))
+        }
+        const compactRow = card.querySelector('.bot-compact-row')
+        if (compactRow) {
+          addGroup(`bot-compact-row:${botId}`, compactRow)
+          addGroup(`bot-compact-toggle:${botId}`, compactRow.querySelector('.bot-compact-toggle'))
+        }
+        addGroup(`bot-row-foot:${botId}`, card.querySelector(':scope > .bot-row-foot'))
+        for (const thread of card.querySelectorAll('.thread')) {
+          const threadKey = thread.getAttribute('data-thread-key') || ''
+          const threadHead = thread.querySelector(':scope > .thread-head')
+          if (!threadHead) continue
+          addGroup(`thread-head:${botId}:${threadKey}`, threadHead)
+          addGroup(`thread-head-main:${botId}:${threadKey}`, threadHead.querySelector('.thread-head-main'))
+          addGroup(`thread-title-row:${botId}:${threadKey}`, threadHead.querySelector('.thread-title-row'))
+          addGroup(`thread-legend:${botId}:${threadKey}`, threadHead.querySelector('.thread-legend'))
+          addGroup(`thread-head-meta:${botId}:${threadKey}`, threadHead.querySelector('.thread-head-meta'))
+        }
+        for (const row of card.querySelectorAll('.bot-secondary-chat-row')) {
+          const rowKey = row.getAttribute('data-recent-chat-row') || ''
+          addGroup(`secondary-chat-row:${botId}:${rowKey}`, row)
+          addGroup(`secondary-chat-main:${botId}:${rowKey}`, row.querySelector('.bot-secondary-chat-main'))
+        }
+      }
+      for (const row of document.querySelectorAll('.pa-row')) {
+        if (row.closest('.bot-card[data-bot-card]')) continue
+        if (!isVisible(row)) continue
+        addGroup(`pa-row:${labelOf(row).slice(0, 60)}`, row)
+      }
+
+      return { clickableCursors, dashedBorders, overflow, siblingGroups }
+    },
+    {
+      viewport: viewportLabel,
+      clickableSelectors: selectors.clickable,
+      dashedSelectors: selectors.dashed
+    }
+  )
+}
+
+async function collectLayout(page) {
+  return page.evaluate(() => ({
+    innerWidth: window.innerWidth,
+    innerHeight: window.innerHeight,
+    clientWidth: document.documentElement.clientWidth,
+    scrollWidth: document.documentElement.scrollWidth,
+    bodyScrollWidth: document.body.scrollWidth,
+    scrollHeight: document.documentElement.scrollHeight
+  }))
+}
+
+async function runScenario(browser, origin, scenario, outDir) {
+  const startedAt = performance.now()
+  const screenshotRel = `scenarios/${scenario.id}.png`
+  const screenshotPath = path.join(outDir, screenshotRel)
+  const consoleErrors = []
+  const pageErrors = []
+  const failedRequests = []
+  const httpErrors = []
+  const snapshotSerialized = JSON.stringify(scenario.snapshot)
+  const snapshotBytes = utf8ByteLength(snapshotSerialized)
+  const viewportSelectors = { clickable: CLICKABLE_CURSOR_SELECTORS, dashed: DASHED_BORDER_SELECTORS }
+  let context = null
+  let page = null
+  let fatalError = null
+  let checks = []
+  let themeInfo = null
+  let actionsState = null
+  let images = []
+  let layout = null
+  let narrowLayout = null
+  let assetInfo = null
+  let renderedBotIds = []
+  let readyMs = 0
+  let screenshotBytes = 0
+  let screenshotWidth = 0
+  let screenshotHeight = 0
+  let clickResult = { ok: false, issues: [{ message: 'bateria de clique não executada' }], warnings: [], results: [] }
+  let antiDupResult = { ok: false, issues: [{ message: 'bateria anti-duplicação não executada' }], results: [] }
+  let cssResult = { ok: false, issues: [{ message: 'bateria CSS/geometria não executada' }], results: [] }
+  let i18nResult = { ok: false, issues: [{ message: 'bateria i18n/payload não executada' }], warnings: [], results: [] }
+
+  try {
+    context = await browser.newContext({
+      viewport: { width: scenario.width, height: scenario.height },
+      deviceScaleFactor: 1,
+      locale: scenario.lang === 'en' ? 'en-US' : 'pt-BR',
+      colorScheme: scenario.theme,
+      timezoneId: 'America/Sao_Paulo',
+      reducedMotion: 'reduce'
+    })
+    page = await context.newPage()
+    page.on('console', (message) => {
+      if (message.type() === 'error') consoleErrors.push(message.text())
+    })
+    page.on('pageerror', (error) => {
+      pageErrors.push(error instanceof Error ? error.message : String(error))
+    })
+    page.on('requestfailed', (request) => {
+      failedRequests.push({
+        url: request.url(),
+        method: request.method(),
+        errorText: request.failure()?.errorText ?? ''
+      })
+    })
+    page.on('response', (response) => {
+      if (response.status() >= 400) {
+        httpErrors.push({ url: response.url(), status: response.status() })
+      }
+    })
+    await page.clock.setFixedTime(new Date(scenario.nowMs))
+    await page.goto(`${origin}/src/panel.html?scenario=${encodeURIComponent(scenario.id)}`, {
+      waitUntil: 'load',
+      timeout: 20_000
+    })
+    await page.waitForSelector('.cockpit', { timeout: 15_000 })
+    await page.waitForFunction(
+      (expectedIds) =>
+        expectedIds.every((id) => document.querySelector(`.bot-card[data-bot-card="${id}"]`)),
+      scenario.expectedBotIds,
+      { timeout: 10_000 }
+    )
+    for (const dispatchId of scenario.setup?.expandThreads ?? []) {
+      const toggleSelector = `.thread[data-thread-key="${dispatchId}"] .thread-toggle`
+      await page.waitForSelector(toggleSelector, { timeout: 5_000 })
+      await page.click(toggleSelector)
+      await page.waitForSelector(`.thread[data-thread-key="${dispatchId}"] .thread-body`, {
+        timeout: 5_000
+      })
+    }
+    for (const botId of scenario.setup?.expandCharts ?? []) {
+      const toggleSelector = `.bot-card[data-bot-card="${botId}"] [data-bot-chart-toggle]`
+      await page.waitForSelector(toggleSelector, { timeout: 5_000 })
+      await page.click(toggleSelector)
+      await page.waitForSelector(`.bot-card[data-bot-card="${botId}"] .bot-chart-block`, {
+        timeout: 5_000
+      })
+    }
+    await page.waitForTimeout(80)
+    readyMs = Math.round(performance.now() - startedAt)
+
+    await page.evaluate(async () => {
+      const step = Math.max(240, Math.floor(window.innerHeight * 0.8))
+      const maxY = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)
+      for (let y = 0; y <= maxY; y += step) {
+        window.scrollTo(0, y)
+        await new Promise((resolve) => setTimeout(resolve, 15))
+      }
+      window.scrollTo(0, 0)
+    })
+    try {
+      await page.waitForFunction(
+        () => Array.from(document.images).every((image) => image.complete),
+        null,
+        { timeout: 8_000 }
+      )
+    } catch {}
+    await page.evaluate(() => document.fonts?.ready)
+
+    const clickRun = await runClickProbes(page, scenario.id)
+    clickResult = evaluateClickContract({ scenarioId: scenario.id, probes: clickRun.probes })
+
+    const antiDupData = await collectAntiDuplicationData(page)
+    antiDupResult = evaluateAntiDuplication(antiDupData)
+
+    const visibleText = await page.evaluate(() => document.body.innerText || '')
+    i18nResult = evaluateI18nPayload({
+      lang: scenario.lang,
+      visibleText,
+      snapshotBytes,
+      limit: SNAPSHOT_BYTE_LIMIT
+    })
+
+    const baseViewportLabel = `${scenario.width}px`
+    const cssBase = await collectCssGeometryData(page, baseViewportLabel, viewportSelectors)
+    const cssViewports = [baseViewportLabel]
+
+    images = await page.evaluate(() =>
+      Array.from(document.images).map((image) => ({
+        src: image.getAttribute('src') ?? '',
+        complete: image.complete,
+        naturalWidth: image.naturalWidth,
+        naturalHeight: image.naturalHeight
+      }))
+    )
+    assetInfo = await page.evaluate(() => ({
+      styleSheets: Array.from(document.styleSheets).map((sheet) => sheet.href || 'inline'),
+      panelCssLoaded: Array.from(document.styleSheets).some(
+        (sheet) => (sheet.href || '').includes('/src/panel.css') && sheet.cssRules.length > 0
+      )
+    }))
+    themeInfo = await page.evaluate(() => {
+      const root = document.documentElement
+      const style = getComputedStyle(root)
+      return {
+        htmlLang: root.lang,
+        colorScheme: style.colorScheme,
+        themeAttr: root.getAttribute('data-ui-audit-theme'),
+        orcaBackground: style.getPropertyValue('--orca-background').trim(),
+        tfBackground: style.getPropertyValue('--tf-bg').trim(),
+        bodyBackground: getComputedStyle(document.body).backgroundColor,
+        bodyColor: getComputedStyle(document.body).color
+      }
+    })
+    layout = await collectLayout(page)
+    renderedBotIds = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('.bots-grid .bot-card[data-bot-card]')).map(
+        (card) => card.getAttribute('data-bot-card') ?? ''
+      )
+    )
+    checks = await evaluateChecks(page, scenario.checks ?? [])
+    const finalActions = await page.evaluate(() => {
+      const list = Array.isArray(window.__uiAuditActions) ? window.__uiAuditActions : null
+      return {
+        exists: Boolean(list),
+        hasReset: typeof window.__uiAuditResetActions === 'function',
+        actions: list
+          ? list.map((entry) => ({
+              type: entry.type,
+              method: entry.method,
+              ts: entry.ts,
+              payload: entry.payload
+            }))
+          : []
+      }
+    })
+    actionsState = {
+      exists: Boolean(clickRun.health.exists && finalActions.exists),
+      hasReset: Boolean(clickRun.health.hasReset && finalActions.hasReset),
+      before: clickRun.health.initialMethods.length,
+      initialMethods: clickRun.health.initialMethods,
+      resetWorked: clickRun.health.allResetWorked,
+      resetCount: clickRun.health.resetCount,
+      actions: finalActions.actions
+    }
+
+    await page
+      .waitForFunction(
+        () =>
+          Array.from(document.querySelectorAll('[data-copy-dispatch-id]')).every(
+            (el) => el.dataset.copyBusy !== '1'
+          ),
+        null,
+        { timeout: 2_000 }
+      )
+      .catch(() => undefined)
+
+    fs.mkdirSync(path.dirname(screenshotPath), { recursive: true })
+    const png = await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' })
+    fs.writeFileSync(screenshotPath, png)
+    screenshotBytes = png.length
+    const dims = readPngDimensions(png)
+    screenshotWidth = dims?.width ?? scenario.width
+    screenshotHeight = dims?.height ?? scenario.height
+
+    if (scenario.id === 'narrow-vs-wide' && scenario.narrowWidth && scenario.narrowWidth !== scenario.width) {
+      await page.setViewportSize({ width: scenario.narrowWidth, height: scenario.height })
+      await page.waitForTimeout(80)
+      const narrowLabel = `${scenario.narrowWidth}px`
+      const cssNarrow = await collectCssGeometryData(page, narrowLabel, viewportSelectors)
+      narrowLayout = await collectLayout(page)
+      cssViewports.push(narrowLabel)
+      const combined = {
+        clickableCursors: [...cssBase.clickableCursors, ...cssNarrow.clickableCursors],
+        dashedBorders: [...cssBase.dashedBorders, ...cssNarrow.dashedBorders],
+        overflow: [...cssBase.overflow, ...cssNarrow.overflow],
+        siblingGroups: [...cssBase.siblingGroups, ...cssNarrow.siblingGroups]
+      }
+      cssResult = { ...evaluateCssGeometry(combined), viewports: cssViewports }
+    } else {
+      cssResult = { ...evaluateCssGeometry(cssBase), viewports: cssViewports }
+    }
+  } catch (error) {
+    fatalError = error instanceof Error ? error.message : String(error)
+  } finally {
+    if (page) await page.close().catch(() => undefined)
+    if (context) await context.close().catch(() => undefined)
+  }
+
+  const batteries = {
+    'anti-duplication': antiDupResult,
+    'click-contract': clickResult,
+    'css-geometry': cssResult,
+    'i18n-payload': i18nResult
+  }
+  const scenarioWarnings = [
+    ...(clickResult.warnings ?? []).map((warning) => ({ scenarioId: scenario.id, ...warning })),
+    ...(i18nResult.warnings ?? []).map((warning) => ({ scenarioId: scenario.id, ...warning }))
+  ]
+  const brokenImages = images.filter((image) => !image.complete || image.naturalWidth <= 0).map((image) => image.src)
+  const themeOk =
+    Boolean(themeInfo) &&
+    themeInfo.htmlLang === scenario.lang &&
+    String(themeInfo.colorScheme).includes(scenario.theme) &&
+    themeInfo.orcaBackground.toLowerCase() === THEME_BACKGROUNDS[scenario.theme]
+  const expectedBotsOk =
+    scenario.expectedBotIds.every((id) => renderedBotIds.includes(id)) &&
+    renderedBotIds.length === scenario.expectedBotIds.length
+  const actionsOk = Boolean(
+    actionsState &&
+      actionsState.exists &&
+      actionsState.hasReset &&
+      actionsState.resetWorked &&
+      actionsState.initialMethods.includes('snapshot:initial')
+  )
+  const checksOk = checks.length > 0 && checks.every((check) => check.ok)
+  const batteriesOk = BATTERY_IDS.every((batteryId) => batteries[batteryId]?.ok === true)
+  const noProtocolErrors =
+    consoleErrors.length === 0 &&
+    pageErrors.length === 0 &&
+    failedRequests.length === 0 &&
+    httpErrors.length === 0
+  const ok =
+    !fatalError &&
+    noProtocolErrors &&
+    brokenImages.length === 0 &&
+    Boolean(assetInfo?.panelCssLoaded) &&
+    themeOk &&
+    expectedBotsOk &&
+    checksOk &&
+    actionsOk &&
+    snapshotBytes < SNAPSHOT_BYTE_LIMIT &&
+    batteriesOk
+
+  return {
+    id: scenario.id,
+    title: scenario.title,
+    purpose: scenario.purpose,
+    ok,
+    width: scenario.width,
+    height: scenario.height,
+    narrowWidth: scenario.narrowWidth ?? NARROW_WIDTH,
+    wideWidth: scenario.wideWidth ?? WIDE_WIDTH,
+    theme: scenario.theme,
+    lang: scenario.lang,
+    nowMs: scenario.nowMs,
+    nowBrt: formatBrtDateTime(scenario.nowMs),
+    snapshotBytes,
+    snapshotWithinLimit: snapshotBytes < SNAPSHOT_BYTE_LIMIT,
+    readyMs,
+    durationMs: Math.round(performance.now() - startedAt),
+    screenshot: screenshotRel,
+    screenshotBytes,
+    screenshotWidth,
+    screenshotHeight,
+    fatalError,
+    consoleErrors,
+    pageErrors,
+    failedRequests,
+    httpErrors,
+    images: {
+      total: images.length,
+      loaded: images.filter((image) => image.complete && image.naturalWidth > 0).length,
+      brokenImages
+    },
+    assetInfo,
+    themeInfo,
+    layout,
+    narrowLayout,
+    expectedBotIds: scenario.expectedBotIds,
+    renderedBotIds,
+    expectedBotsOk,
+    checks: {
+      ok: checksOk,
+      results: checks
+    },
+    actions: actionsState,
+    actionsOk,
+    batteries,
+    warnings: scenarioWarnings
+  }
+}
+
+function printScenarioSummary(result) {
+  const status = result.ok ? 'ok' : 'FALHOU'
+  const checksOk = result.checks.results.filter((check) => check.ok).length
+  const batterySummary = BATTERY_IDS.map(
+    (batteryId) => `${batteryId}=${result.batteries?.[batteryId]?.ok ? 'PASS' : 'FAIL'}`
+  ).join(' ')
+  console.log(
+    `ui-audit: [${status}] ${result.id} ${result.width}x${result.height} ${result.theme} ${result.lang} snapshot=${result.snapshotBytes}B render=${result.readyMs}ms duration=${result.durationMs}ms checks=${checksOk}/${result.checks.results.length} ${batterySummary}`
+  )
+  if (result.fatalError) console.log(`  fatalError: ${result.fatalError}`)
+  for (const error of result.consoleErrors) console.log(`  console.error: ${error}`)
+  for (const error of result.pageErrors) console.log(`  pageerror: ${error}`)
+  for (const failure of result.failedRequests) {
+    console.log(`  requestFailed: ${failure.method} ${failure.url} (${failure.errorText})`)
+  }
+  for (const error of result.httpErrors) console.log(`  httpError: ${error.status} ${error.url}`)
+  if (result.images.brokenImages.length > 0) {
+    console.log(`  brokenImages: ${result.images.brokenImages.join(', ')}`)
+  }
+  for (const check of result.checks.results.filter((item) => !item.ok)) {
+    console.log(`  check ${check.id}: ${check.issues.join('; ')}`)
+  }
+  if (!result.actionsOk) {
+    console.log('  actions: window.__uiAuditActions/reset ou snapshot:initial ausente')
+  }
+  if (!result.expectedBotsOk) {
+    console.log(
+      `  bots esperados=${JSON.stringify(result.expectedBotIds)} renderizados=${JSON.stringify(result.renderedBotIds)}`
+    )
+  }
+  for (const batteryId of BATTERY_IDS) {
+    const battery = result.batteries?.[batteryId]
+    if (!battery || battery.ok) continue
+    for (const issue of battery.issues ?? []) {
+      const text = typeof issue === 'string' ? issue : issue.message ?? JSON.stringify(issue)
+      console.log(`  bateria ${batteryId}: ${text}`)
+    }
+  }
+  for (const warning of result.warnings ?? []) {
+    console.log(`  warning ${warning.code}: ${warning.message}`)
+  }
+}
+
+export async function runAudit(options = {}) {
+  const startedAt = performance.now()
+  const outDir = options.outDir ?? path.resolve(process.cwd(), DEFAULT_OUT_DIR)
+  const repoRoot = options.repoRoot ?? REPO_ROOT
+  const scenarios = options.scenarios ?? loadScenarios()
+  const deps = options.deps ?? (await loadUiAuditDeps({ repoRoot }))
+  const bundle = await compilePanelBundle(repoRoot, deps)
+  const bridgeScript = buildBridgeScript()
+  const chromium = await resolveChromiumExecutable(process.env, { playwright: deps.playwright })
+  const auditServer = await createAuditServer({ repoRoot, bundleCode: bundle.code, bridgeScript, scenarios })
+  let browser = null
+  const results = []
+  let browserVersion = ''
+  try {
+    browser = await deps.playwright.chromium.launch({
+      executablePath: chromium.path,
+      headless: true,
+      args: [
+        '--disable-gpu',
+        '--force-device-scale-factor=1',
+        '--no-first-run',
+        '--no-default-browser-check'
+      ]
+    })
+    browserVersion = browser.version()
+    for (const scenario of scenarios) {
+      const result = await runScenario(browser, auditServer.origin, scenario, outDir)
+      results.push(result)
+      printScenarioSummary(result)
+    }
+    const batteries = summarizeBatteries(results)
+    const warnings = results.flatMap((result) => result.warnings ?? [])
+    const totals = {
+      scenarios: results.length,
+      ok: results.filter((result) => result.ok).length,
+      failed: results.filter((result) => !result.ok).length,
+      warnings: warnings.length
+    }
+    const durationMs = Math.round(performance.now() - startedAt)
+    const generatedAtMs = Date.now()
+    const generatedAtBrt = formatBrtDateTime(generatedAtMs)
+    const ok =
+      results.length === scenarios.length &&
+      results.every((result) => result.ok) &&
+      BATTERY_IDS.every((batteryId) => batteries[batteryId]?.ok === true)
+    const report = {
+      ok,
+      generatedAtMs,
+      generatedAtBrt,
+      durationMs,
+      outDir,
+      snapshotByteLimit: SNAPSHOT_BYTE_LIMIT,
+      widths: { narrow: NARROW_WIDTH, wide: WIDE_WIDTH },
+      bundle: { bytes: bundle.bytes, compileMs: bundle.compileMs },
+      browser: {
+        executablePath: chromium.path,
+        source: chromium.source,
+        version: browserVersion
+      },
+      totals,
+      batteries,
+      warnings,
+      artifacts: {
+        mosaic: 'ui-audit-mosaic.png',
+        reportJson: 'ui-audit-report.json',
+        reportMd: 'ui-audit-report.md'
+      },
+      scenarios: results
+    }
+    fs.mkdirSync(outDir, { recursive: true })
+    const mosaicPath = path.join(outDir, 'ui-audit-mosaic.png')
+    const mosaic = await renderMosaicPng({
+      browser,
+      outDir,
+      report,
+      outPath: mosaicPath,
+      generatedAtMs
+    })
+    report.mosaic = { width: mosaic.width, height: mosaic.height, bytes: mosaic.bytes }
+    const reportJsonPath = path.join(outDir, 'ui-audit-report.json')
+    fs.writeFileSync(reportJsonPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8')
+    const reportMdPath = path.join(outDir, 'ui-audit-report.md')
+    fs.writeFileSync(reportMdPath, buildMarkdownReport(report), 'utf8')
+    console.log(
+      `ui-audit: bundle=${bundle.bytes}B esbuild=${bundle.compileMs}ms chromium=${chromium.source} ${browserVersion}`
+    )
+    console.log(
+      `ui-audit: ${totals.ok}/${totals.scenarios} cenários ok em ${durationMs}ms; warnings=${warnings.length}; ${BATTERY_IDS.map((batteryId) => `${batteryId}=${batteries[batteryId].passed}/${batteries[batteryId].total}`).join(' ')}`
+    )
+    console.log(`ui-audit: mosaico=${mosaicPath} (${mosaic.width}x${mosaic.height}, ${mosaic.bytes}B)`)
+    console.log(`ui-audit: relatórios=${reportJsonPath} e ${reportMdPath}`)
+    return {
+      ok,
+      report,
+      reportPath: reportJsonPath,
+      reportMdPath,
+      mosaicPath
+    }
+  } finally {
+    if (browser) await browser.close().catch(() => undefined)
+    await auditServer.close()
+  }
+}
+
+async function main() {
+  let args
+  try {
+    args = parseArgs(process.argv.slice(2))
+  } catch (error) {
+    console.error(`ui-audit: ${error instanceof Error ? error.message : String(error)}`)
+    console.error('uso: node scripts/ui-audit.mjs [--out-dir <dir>]')
+    process.exitCode = 1
+    return
+  }
+  try {
+    const { ok } = await runAudit({ outDir: args.outDir, scenarios: loadScenarios(), repoRoot: REPO_ROOT })
+    process.exitCode = ok ? 0 : 1
+  } catch (error) {
+    if (process.env.UI_AUDIT_DEBUG === '1' && error instanceof Error) {
+      console.error(error.stack ?? error.message)
+    } else {
+      console.error(`ui-audit: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    process.exitCode = 1
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  await main()
+}

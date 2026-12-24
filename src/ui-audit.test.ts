@@ -1,0 +1,565 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  NARROW_WIDTH,
+  NOW_ISO,
+  NOW_MS,
+  SNAPSHOT_BYTE_LIMIT,
+  WIDE_WIDTH,
+  loadScenarios
+} from '../scripts/ui-audit-fixtures.mjs'
+import {
+  BATTERY_IDS,
+  PRODUCTION_PT_LEAK_TERMS,
+  PRODUCTION_WARNING_CODES,
+  SECONDARY_PT_TERMS,
+  countOccurrences,
+  evaluateAntiDuplication,
+  evaluateClickContract,
+  evaluateCssGeometry,
+  evaluateI18nPayload,
+  findTermMatches,
+  formatBrtDateTime,
+  getClickProbes,
+  normalizeNoteText,
+  notesEquivalent,
+  utf8ByteLength
+} from '../scripts/ui-audit-checks.mjs'
+
+const EXPECTED_SCENARIO_IDS = [
+  'clean-home-idle',
+  'worker-plus-chat-running',
+  'parallel-chat-running',
+  'home-active-with-chart',
+  'narrow-vs-wide',
+  'light-theme-and-en'
+]
+
+function assertJsonPure(value, path = 'root') {
+  if (value === null) return
+  const kind = typeof value
+  if (kind === 'string' || kind === 'boolean') return
+  if (kind === 'number') {
+    assert.ok(Number.isFinite(value), `${path} deve ser número finito`)
+    return
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => assertJsonPure(item, `${path}[${index}]`))
+    return
+  }
+  if (kind === 'object') {
+    assert.equal(Object.getPrototypeOf(value), Object.prototype, `${path} deve ser objeto JSON puro`)
+    for (const [key, item] of Object.entries(value)) assertJsonPure(item, `${path}.${key}`)
+    return
+  }
+  assert.fail(`${path} tem tipo não JSON: ${kind}`)
+}
+
+function action(method, payload, type = 'plugin.request') {
+  return { type, method, payload }
+}
+
+function dropdowns(entries) {
+  const result = {}
+  for (const [key, value] of Object.entries(entries)) {
+    result[key] = { body: value.body, toggleAria: value.toggleAria, pillAria: value.pillAria }
+  }
+  return { dropdowns: result }
+}
+
+function closed(open = false) {
+  return dropdowns({
+    t1: { body: open, toggleAria: open, pillAria: open ? null : false }
+  })
+}
+
+function clickProbe(overrides = {}) {
+  return {
+    id: overrides.id ?? 'probe',
+    kind: overrides.kind ?? 'open-bot',
+    selector: overrides.selector ?? '.probe',
+    threadKey: overrides.threadKey,
+    expected: overrides.expected ?? {},
+    before: overrides.before ?? closed(false),
+    after: overrides.after ?? closed(false),
+    actions: overrides.actions ?? [],
+    ...(overrides.clickError ? { clickError: overrides.clickError } : {})
+  }
+}
+
+function clickContract(probes) {
+  return evaluateClickContract({ scenarioId: 'synthetic', probes })
+}
+
+function geometryInput(overrides = {}) {
+  return {
+    clickableCursors: [
+      { viewport: '420px', selector: '.bot-home-name', label: 'button.bot-home-name', cursor: 'pointer' }
+    ],
+    dashedBorders: [
+      {
+        viewport: '420px',
+        selector: '.bot-card',
+        label: 'div.bot-card',
+        sides: { top: 'solid', right: 'solid', bottom: 'solid', left: 'solid' }
+      }
+    ],
+    overflow: [{ viewport: '420px', clientWidth: 420, scrollWidth: 420 }],
+    siblingGroups: [
+      {
+        viewport: '420px',
+        group: 'bot-head:b1',
+        items: [
+          { label: 'a', position: 'static', rect: { left: 0, top: 0, right: 100, bottom: 40 } },
+          { label: 'b', position: 'static', rect: { left: 100, top: 0, right: 200, bottom: 40 } }
+        ]
+      }
+    ],
+    ...overrides
+  }
+}
+
+test('fixtures: 6 cenários determinísticos, ids corretos, JSON puro e abaixo de 256 KiB', () => {
+  const first = loadScenarios()
+  const second = loadScenarios()
+
+  assert.equal(NOW_ISO, '2026-12-23T15:00:00-03:00')
+  assert.equal(NOW_MS, Date.parse(NOW_ISO))
+  assert.equal(NARROW_WIDTH, 420)
+  assert.equal(WIDE_WIDTH, 920)
+  assert.equal(SNAPSHOT_BYTE_LIMIT, 262144)
+  assert.deepEqual(first.map((scenario) => scenario.id), EXPECTED_SCENARIO_IDS)
+  assert.notEqual(first, second)
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(first)),
+    JSON.parse(JSON.stringify(second))
+  )
+  assert.equal(BATTERY_IDS.length, 4)
+
+  for (const scenario of first) {
+    assert.equal(scenario.width, scenario.id === 'narrow-vs-wide' ? WIDE_WIDTH : NARROW_WIDTH)
+    assert.equal(scenario.height, 900)
+    assert.equal(scenario.narrowWidth, NARROW_WIDTH)
+    assert.equal(scenario.wideWidth, WIDE_WIDTH)
+    assert.equal(scenario.nowMs, NOW_MS)
+    assert.ok(['dark', 'light'].includes(scenario.theme))
+    assert.ok(['pt-BR', 'en'].includes(scenario.lang))
+    assert.ok(Array.isArray(scenario.expectedBotIds) && scenario.expectedBotIds.length > 0)
+    assert.ok(Array.isArray(scenario.checks) && scenario.checks.length > 0)
+    assert.ok(getClickProbes(scenario.id).length > 0, `${scenario.id} sem cliques reais`)
+
+    const serialized = JSON.stringify(scenario.snapshot)
+    assert.equal(typeof serialized, 'string')
+    assert.deepEqual(JSON.parse(serialized), scenario.snapshot)
+    assertJsonPure(scenario.snapshot)
+    const bytes = utf8ByteLength(serialized)
+    assert.ok(bytes > 0 && bytes < SNAPSHOT_BYTE_LIMIT, `${scenario.id}: ${bytes} B`)
+  }
+
+  const workerScenario = first.find((scenario) => scenario.id === 'worker-plus-chat-running')
+  const worker = workerScenario.snapshot.bots[0].activeWorkers.find(
+    (entry) => entry.dispatchId === 'ctx_ui153_orca_dev_w2'
+  )
+  assert.ok(worker)
+  assert.ok(notesEquivalent(worker.lastMessage, worker.progressHint))
+  assert.ok(getClickProbes('worker-plus-chat-running').some((probe) => probe.id === 'worker2-toggle-final-open'))
+})
+
+test('anti-duplication: Home limpa/Clean Home 2× no mesmo card falha', () => {
+  const pt = evaluateAntiDuplication({
+    cards: [{ botId: 'bot-a', text: 'Home limpa · Home limpa', activeChatIds: [], secondaryChatIds: [] }],
+    dropdowns: []
+  })
+  assert.equal(pt.ok, false)
+  assert.equal(pt.results.find((result) => result.id === 'clean-home-once').ok, false)
+
+  const en = evaluateAntiDuplication({
+    cards: [{ botId: 'bot-b', text: 'Clean Home · Clean Home', activeChatIds: [], secondaryChatIds: [] }],
+    dropdowns: []
+  })
+  assert.equal(en.ok, false)
+  assert.equal(countOccurrences('Clean Home Clean Home', 'Clean Home'), 2)
+})
+
+test('anti-duplication: chat paralelo duplicado em .threads e .bot-secondary-chat-row falha', () => {
+  const result = evaluateAntiDuplication({
+    cards: [
+      {
+        botId: 'bot-b',
+        text: 'Home limpa',
+        activeChatIds: ['chat-paralelo-1'],
+        secondaryChatIds: ['chat-paralelo-1']
+      }
+    ],
+    dropdowns: []
+  })
+  assert.equal(result.ok, false)
+  assert.equal(result.results.find((item) => item.id === 'parallel-chat-not-duplicated').ok, false)
+  assert.deepEqual(result.issues[0].chatIds, ['chat-paralelo-1'])
+})
+
+test('anti-duplication: Última mensagem e Progresso equivalentes/prefixo no mesmo dropdown falham', () => {
+  const message = 'Implementando o servidor local do harness de UI Audit com fixtures determinísticas'
+  const progress = 'Implementando o servidor local do harness de UI Audit'
+  const result = evaluateAntiDuplication({
+    cards: [],
+    dropdowns: [{ dispatchId: 'ctx_w2', open: true, messageText: message, progressText: progress }]
+  })
+  assert.equal(result.ok, false)
+  assert.equal(result.results.find((item) => item.id === 'worker-notes-deduplicated').ok, false)
+  assert.ok(notesEquivalent('Texto  com   reticências...', 'texto com reticências …'))
+  assert.ok(normalizeNoteText('Algo ... feito').includes('algo feito'))
+  assert.equal(notesEquivalent('Mensagem distinta', 'Outro progresso'), false)
+
+  const ignoredClosed = evaluateAntiDuplication({
+    cards: [],
+    dropdowns: [{ dispatchId: 'ctx_w2', open: false, messageText: message, progressText: progress }]
+  })
+  assert.equal(ignoredClosed.ok, true)
+})
+
+test('anti-duplication: caso positivo limpo retorna PASS', () => {
+  const result = evaluateAntiDuplication({
+    cards: [
+      {
+        botId: 'bot-ok',
+        text: 'Home limpa · ctx 0 / 1M',
+        activeChatIds: ['chat-running'],
+        secondaryChatIds: ['chat-ended']
+      }
+    ],
+    dropdowns: [{ dispatchId: 'ctx_ok', open: true, messageText: 'Mensagem real', progressText: null }]
+  })
+  assert.equal(result.ok, true)
+  assert.ok(result.results.every((item) => item.ok))
+})
+
+test('click-contract: título de bot/chat não pode alternar dropdown e seta não pode navegar', () => {
+  const titleChangesDropdown = clickContract([
+    clickProbe({
+      id: 'title',
+      kind: 'open-bot',
+      expected: { botId: 'bot-1', chatId: 'chat-1' },
+      before: closed(false),
+      after: closed(true),
+      actions: [action('action:open-bot', { botId: 'bot-1', chatId: 'chat-1' })]
+    })
+  ])
+  assert.equal(titleChangesDropdown.ok, false)
+  assert.match(titleChangesDropdown.issues[0].message, /dropdown alterado/)
+
+  const toggleNavigates = clickContract([
+    clickProbe({
+      id: 'toggle',
+      kind: 'toggle',
+      threadKey: 't1',
+      expected: { open: true },
+      before: closed(false),
+      after: closed(true),
+      actions: [action('action:open-workspace', { workspaceId: 'ws-1' })]
+    })
+  ])
+  assert.equal(toggleNavigates.ok, false)
+  assert.ok(toggleNavigates.issues.some((issue) => issue.message.includes('navegação inesperada')))
+
+  const copyNavigates = clickContract([
+    clickProbe({
+      id: 'copy',
+      kind: 'copy',
+      expected: { dispatchId: 'ctx_1' },
+      actions: [
+        action('navigator.clipboard.writeText', { text: 'ctx_1' }, 'clipboard.writeText'),
+        action('action:open-bot', { botId: 'bot-1', chatId: null })
+      ]
+    })
+  ])
+  assert.equal(copyNavigates.ok, false)
+  assert.ok(copyNavigates.issues.some((issue) => issue.message.includes('navegação inesperada')))
+})
+
+test('click-contract: bot-home-name valida botId, chat encerrado e registra warning do achado de produção', () => {
+  const wrongBot = clickContract([
+    clickProbe({
+      id: 'bot-name',
+      kind: 'bot-home-name',
+      expected: { botId: 'bot-1' },
+      actions: [action('action:open-bot', { botId: 'bot-2', chatId: null })]
+    })
+  ])
+  assert.equal(wrongBot.ok, false)
+  assert.ok(wrongBot.issues.some((issue) => issue.message.includes('botId diferente')))
+
+  const inheritedEnded = clickContract([
+    clickProbe({
+      id: 'bot-name',
+      kind: 'bot-home-name',
+      expected: { botId: 'bot-1', forbiddenChatId: 'chat-ended' },
+      actions: [action('action:open-bot', { botId: 'bot-1', chatId: 'chat-ended' })]
+    })
+  ])
+  assert.equal(inheritedEnded.ok, false)
+
+  const inheritedParallel = clickContract([
+    clickProbe({
+      id: 'bot-name',
+      kind: 'bot-home-name',
+      expected: { botId: 'bot-1', parallelChatId: 'chat-running' },
+      actions: [action('action:open-bot', { botId: 'bot-1', chatId: 'chat-running' })]
+    })
+  ])
+  assert.equal(inheritedParallel.ok, true)
+  assert.equal(inheritedParallel.warnings.length, 1)
+  assert.equal(inheritedParallel.warnings[0].code, PRODUCTION_WARNING_CODES.botHomeInheritsParallelChatId)
+})
+
+test('click-contract: toggle precisa alternar o DOM e falha se não abrir/fechar', () => {
+  const notFlipped = clickContract([
+    clickProbe({
+      id: 'toggle',
+      kind: 'toggle',
+      threadKey: 't1',
+      expected: { open: true },
+      before: closed(false),
+      after: closed(false),
+      actions: []
+    })
+  ])
+  assert.equal(notFlipped.ok, false)
+  assert.ok(notFlipped.issues.some((issue) => issue.message.includes('deveria ficar aberto')))
+
+  const clickError = clickContract([
+    clickProbe({ id: 'missing', clickError: 'locator não encontrado' })
+  ])
+  assert.equal(clickError.ok, false)
+  assert.ok(clickError.issues.some((issue) => issue.message.includes('clique real falhou')))
+})
+
+test('click-contract: casos positivos limpos retornam PASS', () => {
+  const clean = clickContract([
+    clickProbe({
+      id: 'bot-title',
+      kind: 'open-bot',
+      expected: { botId: 'bot-1', chatId: 'chat-1' },
+      actions: [action('action:open-bot', { botId: 'bot-1', chatId: 'chat-1' })]
+    }),
+    clickProbe({
+      id: 'worker-title',
+      kind: 'open-workspace',
+      expected: { workspaceId: 'ws-1' },
+      actions: [action('action:open-workspace', { workspaceId: 'ws-1' })]
+    }),
+    clickProbe({
+      id: 'copy',
+      kind: 'copy',
+      expected: { dispatchId: 'ctx_1' },
+      actions: [action('navigator.clipboard.writeText', { text: 'ctx_1' }, 'clipboard.writeText')]
+    }),
+    clickProbe({
+      id: 'toggle',
+      kind: 'toggle',
+      threadKey: 't1',
+      expected: { open: true },
+      before: closed(false),
+      after: closed(true),
+      actions: []
+    }),
+    clickProbe({
+      id: 'bot-name',
+      kind: 'bot-home-name',
+      expected: { botId: 'bot-1', forbiddenChatId: 'chat-ended' },
+      actions: [action('action:open-bot', { botId: 'bot-1', chatId: null })]
+    })
+  ])
+  assert.equal(clean.ok, true)
+  assert.equal(clean.issues.length, 0)
+  assert.equal(clean.results.length, 5)
+})
+
+test('css-geometry: cursor text/default em clicável falha e exige pointer', () => {
+  for (const cursor of ['text', 'default', 'auto']) {
+    const result = evaluateCssGeometry(
+      geometryInput({
+        clickableCursors: [{ viewport: '420px', selector: '.thread-title-link', label: 'button', cursor }]
+      })
+    )
+    assert.equal(result.ok, false, `cursor ${cursor} deveria falhar`)
+    assert.equal(result.results.find((item) => item.id === 'clickable-cursor').ok, false)
+  }
+})
+
+test('css-geometry: qualquer lado dashed em card/chat falha', () => {
+  for (const side of ['top', 'right', 'bottom', 'left']) {
+    const sides = { top: 'solid', right: 'solid', bottom: 'solid', left: 'solid', [side]: 'dashed' }
+    const result = evaluateCssGeometry(
+      geometryInput({
+        dashedBorders: [{ viewport: '420px', selector: '.bot-card', label: 'div.bot-card', sides }]
+      })
+    )
+    assert.equal(result.ok, false, `dashed em ${side} deveria falhar`)
+    assert.equal(result.results.find((item) => item.id === 'no-dashed-borders').ok, false)
+  }
+})
+
+test('css-geometry: overflow horizontal > clientWidth + 2 falha em 420px e 920px', () => {
+  const fine = evaluateCssGeometry(
+    geometryInput({ overflow: [{ viewport: '420px', clientWidth: 420, scrollWidth: 422 }] })
+  )
+  assert.equal(fine.ok, true)
+
+  const overflow420 = evaluateCssGeometry(
+    geometryInput({ overflow: [{ viewport: '420px', clientWidth: 420, scrollWidth: 423 }] })
+  )
+  assert.equal(overflow420.ok, false)
+  assert.equal(overflow420.results.find((item) => item.id === 'no-horizontal-overflow').ok, false)
+
+  const overflow920 = evaluateCssGeometry(
+    geometryInput({
+      overflow: [
+        { viewport: '920px', clientWidth: 900, scrollWidth: 903 },
+        { viewport: '420px', clientWidth: 420, scrollWidth: 420 }
+      ]
+    })
+  )
+  assert.equal(overflow920.ok, false)
+  assert.ok(overflow920.issues.some((issue) => issue.message.includes('[920px]')))
+})
+
+test('css-geometry: colisão geométrica > 1px entre irmãos falha e absolute é ignorado', () => {
+  const colliding = evaluateCssGeometry(
+    geometryInput({
+      siblingGroups: [
+        {
+          viewport: '920px',
+          group: 'thread-head:b1:t1',
+          items: [
+            { label: 'a', position: 'static', rect: { left: 0, top: 0, right: 100, bottom: 40 } },
+            { label: 'b', position: 'static', rect: { left: 90, top: 10, right: 180, bottom: 50 } }
+          ]
+        }
+      ]
+    })
+  )
+  assert.equal(colliding.ok, false)
+  assert.equal(colliding.results.find((item) => item.id === 'no-sibling-collision').ok, false)
+
+  const almostTouching = evaluateCssGeometry(
+    geometryInput({
+      siblingGroups: [
+        {
+          viewport: '420px',
+          group: 'bot-head:b1',
+          items: [
+            { label: 'a', position: 'static', rect: { left: 0, top: 0, right: 100, bottom: 40 } },
+            { label: 'b', position: 'static', rect: { left: 99, top: 0, right: 200, bottom: 40 } }
+          ]
+        }
+      ]
+    })
+  )
+  assert.equal(almostTouching.ok, true)
+
+  const decorativeAbsolute = evaluateCssGeometry(
+    geometryInput({
+      siblingGroups: [
+        {
+          viewport: '420px',
+          group: 'bot-head:b1',
+          items: [
+            { label: 'a', position: 'static', rect: { left: 0, top: 0, right: 100, bottom: 40 } },
+            { label: 'dot', position: 'absolute', rect: { left: 50, top: 5, right: 70, bottom: 25 } }
+          ]
+        }
+      ]
+    })
+  )
+  assert.equal(decorativeAbsolute.ok, true)
+})
+
+test('css-geometry: caso positivo limpo retorna PASS', () => {
+  const result = evaluateCssGeometry(geometryInput())
+  assert.equal(result.ok, true)
+  assert.equal(result.results.length, 4)
+  assert.ok(result.results.every((item) => item.ok))
+})
+
+test('i18n-payload: vazamento PT bloqueado em cenário en falha (Home limpa, Abrir chat, rodadas etc.)', () => {
+  const leaks = ['Home limpa aqui', 'Use Abrir chat ↗', 'Home · 14 rodadas', 'Último chat · 3 rodadas', '● Executando']
+  for (const visibleText of leaks) {
+    const result = evaluateI18nPayload({
+      lang: 'en',
+      visibleText: `Clean Home · ${visibleText}`,
+      snapshotBytes: 10_000
+    })
+    assert.equal(result.ok, false, `"${visibleText}" deveria falhar`)
+    assert.equal(result.results.find((item) => item.id === 'i18n-no-pt-leak').ok, false)
+  }
+
+  const caseInsensitive = evaluateI18nPayload({
+    lang: 'en',
+    visibleText: 'clean home but HOME LIMPA leaked',
+    snapshotBytes: 10_000
+  })
+  assert.equal(caseInsensitive.ok, false)
+
+  const bounded = evaluateI18nPayload({
+    lang: 'en',
+    visibleText: 'rodadasx Abrirachats Executandox',
+    snapshotBytes: 10_000
+  })
+  assert.equal(bounded.ok, true)
+  assert.equal(findTermMatches('rodadasx', 'rodadas'), 0)
+  assert.equal(findTermMatches('x rodadas!', 'rodadas'), 1)
+  assert.equal(PRODUCTION_PT_LEAK_TERMS.length, 5)
+})
+
+test('i18n-payload: strings PT secundárias gera somente warnings, sem derrubar a bateria', () => {
+  const result = evaluateI18nPayload({
+    lang: 'en',
+    visibleText: 'Clean Home · cache (reaproveitado) · ativo agora · 1 worker ativo · 1 chat paralelo',
+    snapshotBytes: 10_000
+  })
+  assert.equal(result.ok, true)
+  assert.equal(result.results.find((item) => item.id === 'i18n-no-pt-leak').ok, true)
+  assert.equal(result.results.find((item) => item.id === 'i18n-secondary-pt-diagnostic').ok, true)
+  assert.equal(result.warnings.length, 4)
+  assert.ok(result.warnings.every((warning) => warning.code === 'i18n-secondary-pt'))
+  assert.equal(SECONDARY_PT_TERMS.length, 6)
+})
+
+test('i18n-payload: orçamento de payload falha em >= 256 KiB e passa abaixo', () => {
+  const atLimit = evaluateI18nPayload({
+    lang: 'pt-BR',
+    visibleText: 'Home limpa',
+    snapshotBytes: SNAPSHOT_BYTE_LIMIT
+  })
+  assert.equal(atLimit.ok, false)
+  assert.equal(atLimit.results.find((item) => item.id === 'payload-budget').ok, false)
+
+  const aboveLimit = evaluateI18nPayload({
+    lang: 'pt-BR',
+    visibleText: 'Home limpa',
+    snapshotBytes: SNAPSHOT_BYTE_LIMIT + 1
+  })
+  assert.equal(aboveLimit.ok, false)
+
+  const belowLimit = evaluateI18nPayload({
+    lang: 'pt-BR',
+    visibleText: 'Home limpa',
+    snapshotBytes: SNAPSHOT_BYTE_LIMIT - 1
+  })
+  assert.equal(belowLimit.ok, true)
+  assert.equal(belowLimit.results.find((item) => item.id === 'payload-budget').ok, true)
+})
+
+test('i18n-payload e utilidades: caso positivo limpo retorna PASS e datas saem em BRT', () => {
+  const result = evaluateI18nPayload({
+    lang: 'en',
+    visibleText: 'Clean Home · 14 rounds · Working · Open chat ↗ · 10m ago',
+    snapshotBytes: 10_895
+  })
+  assert.equal(result.ok, true)
+  assert.equal(result.warnings.length, 0)
+  assert.ok(result.results.every((item) => item.ok))
+  assert.equal(formatBrtDateTime(NOW_MS), '23/12/2026 15:00:00 BRT')
+  assert.equal(utf8ByteLength('ção'), 5)
+})
