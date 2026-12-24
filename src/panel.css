@@ -1432,7 +1432,7 @@ button.thread-worker-name:focus-visible { outline: 2px solid var(--orca-ring, va
 /* ---------- Container queries: adapta à largura real do painel ---------- */
 @container cockpit (max-width: 519px) {
   .pipe-head { display: none; }
-  .pipe-row { grid-template-columns: 64px minmax(0, 1fr) 48px; gap: 6px; }
+  .pipe-row { grid-template-columns: 64px minmax(0, 1fr) auto max-content; gap: 6px; }
   .pipe-owner, .pipe-link { display: none; }
   .pipe-pr-inline { display: inline-flex; }
   .pipe-age .age-bar { display: none; }
