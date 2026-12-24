@@ -134,3 +134,9 @@ $orca = "C:\Users\athos\AppData\Local\Programs\orca\resources\bin\orca.exe"
 - Módulos auxiliares: `scripts/ui-audit-checks.mjs` (4 baterias puras `anti-duplication`, `click-contract`, `css-geometry`, `i18n-payload`), `scripts/ui-audit-fixtures.mjs`, `scripts/ui-audit-bridge.mjs` (mock `orca`), `scripts/ui-audit-deps.mjs` (resolução resiliente de `esbuild`/`playwright-core`), `scripts/ui-audit-chromium.mjs`, `scripts/ui-audit-mosaic.mjs` e `scripts/ui-audit-report.mjs`; cobertos por `src/ui-audit.test.ts` via `node:test`.
 - Saídas em `.tmp/ui-audit/`: `ui-audit-mosaic.png` (mosaico único de 1800px), `ui-audit-report.json`, `ui-audit-report.md` (pt-BR, horários BRT) e `scenarios/<id>.png`; `.tmp/` e `node_modules/` são ignorados pelo git e nenhum arquivo de `src/` ou `.github/workflows/` é alterado pelo harness.
 - `package.json` privado serve apenas ao harness local (`devDependencies` `esbuild`/`playwright-core` e script `ui:audit`); o carregamento oficial do plugin segue sem etapa de build e o `orca plugin test` importa só os módulos Node puros do harness (sem Chromium).
+
+## 7. Orçamento de snapshot (item 149)
+
+- A compactação progressiva mira margem segura de 80% de `MAX_POST_BYTES` (~205 KiB) para carga típica e aplica fallback determinístico até o teto duro de 256 KiB em snapshots com bots (reduzindo avatares data URL, rodadas, sessões, feed, timeline e itens por prioridade antes de degradar o essencial).
+- Na origem, `recentNonHomeChat.rounds` mantém apenas o resumo da série (sem rodadas detalhadas), `WorkerExecution` expõe `rounds`/`tokens` no topo sem duplicá-los em `usage`, e republicações de `alertsState` passam pelo mesmo orçamento antes de `panels.post('snapshot', ...)`.
+- O gráfico mantém até 16 rodadas por série nos níveis de compactação; o teto de 4 rodadas anterior só é aplicado no fallback extremo de estresse.

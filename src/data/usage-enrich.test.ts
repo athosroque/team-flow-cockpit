@@ -213,15 +213,17 @@ test('buildSnapshot: tokens do card do bot/Home, usage do worker ativo e usage d
   assert.equal(localBot?.chatTelemetryAvailable, true)
   const localWorker = localBot?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_w1')
   assert.equal(localWorker?.usage?.timingStatus, 'completed')
-  assert.deepEqual(localWorker?.usage?.tokens, {
+  assert.deepEqual(localWorker?.tokens, {
     input: 376_200,
     output: 43_400,
     cacheRead: 25_690_000,
     cacheWrite: 0,
     reasoning: 51_000
   })
-  assert.equal(localWorker?.usage?.rounds?.total, 1)
-  assert.equal(localWorker?.usage?.rounds?.rounds[0]?.input, 1000)
+  assert.equal(localWorker?.usage?.tokens, undefined)
+  assert.equal(localWorker?.rounds?.total, 1)
+  assert.equal(localWorker?.rounds?.rounds[0]?.input, 1000)
+  assert.equal(localWorker?.usage?.rounds, undefined)
 
   const localItem = snapshot.items.find(
     (entry) => entry.ownerBotId === 'bot-a' && entry.number === 95
@@ -452,23 +454,23 @@ test('compactação do snapshot limita rodadas por série sem perder total/resum
   assert.equal(compacted.compacted, true)
   const botRounds = compacted.snapshot.bots[0]?.chatRounds
   assert.equal(botRounds?.total, 20)
-  assert.equal(botRounds?.rounds.length, 4)
+  assert.equal(botRounds?.rounds.length, 16)
   assert.equal(botRounds?.lastContext, 22_000)
   const itemRounds = compacted.snapshot.items[0]?.usage?.dispatches?.ctx_w1?.rounds
   assert.equal(itemRounds?.total, 20)
-  assert.equal(itemRounds?.rounds.length, 4)
+  assert.equal(itemRounds?.rounds.length, 16)
   const principalRounds = compacted.snapshot.items[0]?.usage?.principal?.rounds
   assert.equal(principalRounds?.total, 20)
-  assert.equal(principalRounds?.rounds.length, 4)
+  assert.equal(principalRounds?.rounds.length, 16)
   const workerRounds = compacted.snapshot.bots[0]?.activeWorkers.find(
     (worker) => worker.dispatchId === 'ctx_w1'
-  )?.usage?.rounds
-  assert.equal(workerRounds?.rounds.length, 4)
-  const workerTopRounds = compacted.snapshot.bots[0]?.activeWorkers.find(
-    (worker) => worker.dispatchId === 'ctx_w1'
   )?.rounds
-  assert.equal(workerTopRounds?.total, 20)
-  assert.equal(workerTopRounds?.rounds.length, 4)
+  assert.equal(workerRounds?.total, 20)
+  assert.equal(workerRounds?.rounds.length, 16)
+  const workerUsageRounds = compacted.snapshot.bots[0]?.activeWorkers.find(
+    (worker) => worker.dispatchId === 'ctx_w1'
+  )?.usage?.rounds
+  assert.equal(workerUsageRounds, undefined)
 })
 
 test('findItemUsageRecord usa fallback por dispatch e publicDispatchUsage remove campos internos', () => {

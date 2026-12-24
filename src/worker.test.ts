@@ -14,6 +14,7 @@ import activate, {
   degradationWarningLines,
   gather,
   getWorkerLifecycleState,
+  MAX_POST_BYTES,
   normalizeLocalWorktree,
   publishSnapshot,
   readSettings,
@@ -1812,4 +1813,61 @@ test('B4A: action:alerts-snooze silencia por 30m e minutes 0 reativa republicand
   } finally {
     deactivate()
   }
+})
+
+test('item 149: publishSnapshot publica snapshot pesado dentro do teto sem overflow', async () => {
+  deactivate()
+  const fake = fakeWorkerOrca()
+  const bots: BotFsRecord[] = Array.from({ length: 9 }, (_, index) => ({
+    folder: `bot-folder-${index + 1}`,
+    id: `bot-${index + 1}`,
+    name: `Bot ${index + 1}`,
+    agent: 'opencode',
+    avatarRaw: null,
+    avatarColor: null,
+    generatedOverMascot: null,
+    avatarRevision: null,
+    avatarPngPath: null,
+    avatarMtimeMs: null,
+    avatarSize: null,
+    avatar: { kind: 'fallback' as const, src: null }
+  }))
+  const itemsByBotName: Record<string, Array<Record<string, unknown>>> = {}
+  for (let index = 0; index < bots.length; index += 1) {
+    const number = index + 1
+    itemsByBotName[`bot-${number}`] = Array.from({ length: 12 }, (_, offset) => ({
+      number: number * 100 + offset + 1,
+      title: `Item pesado ${number}-${offset + 1}`,
+      status: offset === 0 ? 'needs-you' : offset % 2 === 0 ? 'in-progress' : 'waiting',
+      description: `Descrição longa ${'é'.repeat(2_500)}`,
+      doneMeans: `Critério longo ${'ç'.repeat(2_500)}`,
+      ...(offset === 0 ? { question: `Pergunta ${'ã'.repeat(1_500)}` } : {}),
+      updatedAt: NOW - index * 10_000 - offset,
+      createdAt: NOW - 3_600_000
+    }))
+  }
+  const snapshot = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots,
+    botMeta: [],
+    itemsByBotName: itemsByBotName as never,
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  const rawBytes = Buffer.byteLength(JSON.stringify(snapshot), 'utf8')
+  assert.ok(rawBytes > MAX_POST_BYTES, `fixture precisa exceder o teto (${rawBytes})`)
+  await publishSnapshot(fake.orca, snapshot)
+  assert.equal(fake.posts.length, 1)
+  const posted = fake.posts[0]
+  const postedBytes = Buffer.byteLength(JSON.stringify(posted), 'utf8')
+  assert.ok(postedBytes <= MAX_POST_BYTES)
+  assert.equal(posted.bots.length, 9)
+  assert.equal(posted.items.length, 108)
+  assert.ok(posted.items.some((item) => item.status === 'needs-you'))
+  assert.equal(fake.logs.some((line) => line.includes('excede o limite')), false)
+  assert.equal(getWorkerLifecycleState().pendingWarnings.length, 0)
+  assert.equal(getWorkerLifecycleState().cached, true)
+  deactivate()
 })

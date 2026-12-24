@@ -52,6 +52,7 @@ import {
   workerToolLogFor
 } from './usage-enrich'
 import { mergeLiveActionIntoToolLog } from './worker-tool-log'
+import { decodePng, downscale, encodePng } from './png'
 import { hasTokenUsage } from './usage-format'
 import type {
   ActivityFeedEvent,
@@ -505,6 +506,10 @@ function cleanRoundSeries(
   }
 }
 
+function roundSeriesSummary(series: TokenRoundSeries): TokenRoundSeries {
+  return { ...series, rounds: [] }
+}
+
 interface ChatTelemetrySnapshot {
   tokens?: TokenUsageSummary
   rounds?: TokenRoundSeries
@@ -644,7 +649,7 @@ function pickRecentNonHomeChat(
     ...(contextPct !== undefined ? { contextPct } : {}),
     roundsCount,
     ...(telemetry.tokens && telemetry.tokensUsed ? { tokens: telemetry.tokens } : {}),
-    ...(telemetry.rounds ? { rounds: telemetry.rounds } : {}),
+    ...(telemetry.rounds ? { rounds: roundSeriesSummary(telemetry.rounds) } : {}),
     ...(signal.activityAtMs !== undefined
       ? {
           activityAtMs: signal.activityAtMs,
@@ -1992,9 +1997,6 @@ function buildLiveSessions(
       modelSource,
       sessionModelLabel
     )
-    const sessionUsage: DispatchUsage = {}
-    if (sessionChatTokens) sessionUsage.tokens = sessionChatTokens
-    if (sessionChatRounds) sessionUsage.rounds = sessionChatRounds
     const resolvedHostId =
       tree.hostId?.trim() ||
       (bot.hostKind === hostDisplay.hostKind ? bot.hostId?.trim() : undefined)
@@ -2042,7 +2044,6 @@ function buildLiveSessions(
       ...(sessionChatRounds ? { rounds: sessionChatRounds } : {}),
       ...(sessionContextLimit !== undefined ? { modelContextLimit: sessionContextLimit } : {}),
       ...(sessionChatRounds ? { cacheMisses: sessionChatRounds.missCount ?? 0 } : {}),
-      ...(sessionUsage.tokens || sessionUsage.rounds ? { usage: sessionUsage } : {}),
       title: short(title, 200),
       fullTitle: clampText(title),
       ...(promptRaw ? { prompt: short(promptRaw, 200), fullPrompt: promptRaw } : {}),
@@ -2445,11 +2446,12 @@ function buildWorkerExecutions(
             ...(input.modelContextLimits ? { modelContextLimits: input.modelContextLimits } : {})
           })
     if (workerUsage) {
-      execution.usage = workerUsage
-      if (workerUsage.tokens) execution.tokens = workerUsage.tokens
-      if (workerUsage.rounds) {
-        execution.rounds = workerUsage.rounds
-        execution.cacheMisses = workerUsage.rounds.missCount ?? 0
+      const { tokens, rounds, ...usageMeta } = workerUsage
+      if (Object.keys(usageMeta).length > 0) execution.usage = usageMeta
+      if (tokens) execution.tokens = tokens
+      if (rounds) {
+        execution.rounds = rounds
+        execution.cacheMisses = rounds.missCount ?? 0
       }
     }
     if (input.localUsage || input.workerToolLogs) {
@@ -3218,13 +3220,15 @@ interface SnapshotCompactionLevel {
   toolLogEntriesMax?: number
   /** Teto de `detailText` por evento do feed; `0` remove o campo. */
   detailTextMax?: number
+  /** Maior lado (px) do avatar data URL após redução; ausente mantém o avatar. */
+  avatarMaxPx?: number
 }
 
 const SNAPSHOT_COMPACTION_LEVELS: readonly SnapshotCompactionLevel[] = [
-  { full: 1_500, text: 1_000, sessionBotsMax: 128, timelineNodesMax: 24, edgesMax: 600, roundsMax: 24, activityFeedMax: 25, toolLogEntriesMax: 5, detailTextMax: 600 },
-  { full: 500, text: 400, sessionBotsMax: 64, timelineNodesMax: 12, edgesMax: 500, roundsMax: 16, activityFeedMax: 16, toolLogEntriesMax: 4, detailTextMax: 280 },
-  { full: 150, text: 200, sessionBotsMax: 48, timelineNodesMax: 8, edgesMax: 350, itemsMax: 1_400, roundsMax: 8, activityFeedMax: 8, toolLogEntriesMax: 2, detailTextMax: 0 },
-  { full: 0, text: 80, sessionBotsMax: 32, timelineNodesMax: 4, edgesMax: 250, itemsMax: 1_000, roundsMax: 4, activityFeedMax: 4, toolLogEntriesMax: 1, detailTextMax: 0 }
+  { full: 1_500, text: 1_000, sessionBotsMax: 128, timelineNodesMax: 24, edgesMax: 600, roundsMax: 16, activityFeedMax: 25, toolLogEntriesMax: 5, detailTextMax: 600 },
+  { full: 500, text: 400, sessionBotsMax: 64, timelineNodesMax: 12, edgesMax: 500, roundsMax: 16, activityFeedMax: 16, toolLogEntriesMax: 4, detailTextMax: 280, avatarMaxPx: 48 },
+  { full: 150, text: 200, sessionBotsMax: 48, timelineNodesMax: 8, edgesMax: 350, itemsMax: 1_400, roundsMax: 16, activityFeedMax: 8, toolLogEntriesMax: 2, detailTextMax: 0, avatarMaxPx: 40 },
+  { full: 0, text: 80, sessionBotsMax: 32, timelineNodesMax: 4, edgesMax: 250, itemsMax: 1_000, roundsMax: 16, activityFeedMax: 4, toolLogEntriesMax: 1, detailTextMax: 0, avatarMaxPx: 32 }
 ]
 
 const ITEM_COMPACTION_PRIORITY: Record<string, number> = {
@@ -3294,10 +3298,50 @@ function compactRecordText(
 }
 
 function trimRoundSeriesForBudget(value: unknown, max: number): void {
-  if (!value || typeof value !== 'object' || max <= 0) return
+  if (!value || typeof value !== 'object' || max < 0) return
   const series = value as { rounds?: unknown }
-  if (!Array.isArray(series.rounds) || series.rounds.length <= max) return
+  if (!Array.isArray(series.rounds)) return
+  if (max === 0) {
+    series.rounds = []
+    return
+  }
+  if (series.rounds.length <= max) return
   series.rounds = series.rounds.slice(-max)
+}
+
+const PNG_DATA_URL_PREFIX = 'data:image/png;base64,'
+const AVATAR_SHRINK_CACHE_MAX = 96
+const shrunkAvatarCache = new Map<string, string>()
+
+function shrinkAvatarDataUrl(src: string, maxPx: number): string {
+  if (!src.startsWith(PNG_DATA_URL_PREFIX)) return src
+  const cacheKey = `${maxPx}:${src}`
+  const cached = shrunkAvatarCache.get(cacheKey)
+  if (cached !== undefined) return cached
+  let result = src
+  try {
+    const image = decodePng(Buffer.from(src.slice(PNG_DATA_URL_PREFIX.length), 'base64'))
+    if (Math.max(image.width, image.height) > maxPx) {
+      result = `${PNG_DATA_URL_PREFIX}${encodePng(downscale(image, maxPx)).toString('base64')}`
+    }
+  } catch {
+    result = src
+  }
+  if (shrunkAvatarCache.size >= AVATAR_SHRINK_CACHE_MAX) {
+    const oldest = shrunkAvatarCache.keys().next().value
+    if (oldest !== undefined) shrunkAvatarCache.delete(oldest)
+  }
+  shrunkAvatarCache.set(cacheKey, result)
+  return result
+}
+
+function shrinkBotAvatars(bots: readonly BotNode[] | undefined, maxPx: number): void {
+  for (const bot of bots ?? []) {
+    const avatar = bot.avatar
+    if (!avatar || avatar.kind !== 'data' || typeof avatar.src !== 'string') continue
+    const next = shrinkAvatarDataUrl(avatar.src, maxPx)
+    if (next !== avatar.src) avatar.src = next
+  }
 }
 
 function applySnapshotCompactionLevel(
@@ -3446,8 +3490,13 @@ function applySnapshotCompactionLevel(
       }
     }
   }
+  if (level.avatarMaxPx) shrinkBotAvatars(next.bots, level.avatarMaxPx)
   return next
 }
+
+export const MAX_SNAPSHOT_BYTES = 256 * 1024
+export const SAFE_SNAPSHOT_BYTES = Math.floor(MAX_SNAPSHOT_BYTES * 0.8)
+const MIN_HARD_CAP_BUDGET_BYTES = 16 * 1024
 
 export interface SnapshotBudgetResult {
   snapshot: TelemetrySnapshot
@@ -3494,11 +3543,402 @@ function stripResidualAvatarRefs(snapshot: TelemetrySnapshot): {
   return { snapshot: next, changed }
 }
 
+function snapshotBytesOf(snapshot: TelemetrySnapshot): number {
+  return utf8ByteLength(JSON.stringify(snapshot))
+}
+
+function stripWorkerOverviewCopies(snapshot: TelemetrySnapshot): void {
+  for (const bot of snapshot.bots ?? []) {
+    if (bot.recentNonHomeChat?.rounds) {
+      bot.recentNonHomeChat.rounds = roundSeriesSummary(bot.recentNonHomeChat.rounds)
+    }
+    for (const worker of bot.activeWorkers ?? []) {
+      const record = worker as unknown as Record<string, unknown>
+      delete record.parentBotAvatar
+      const usage = worker.usage
+      if (!usage) continue
+      if (worker.rounds && usage.rounds) delete usage.rounds
+      if (worker.tokens && usage.tokens) delete usage.tokens
+    }
+  }
+}
+
+function trimSessionBotsTo(snapshot: TelemetrySnapshot, max: number): void {
+  const entries = Object.entries(snapshot.sessionBots ?? {})
+  if (entries.length <= max) return
+  entries.sort(
+    (a, b) =>
+      (b[1]?.lastSeenAtMs ?? 0) - (a[1]?.lastSeenAtMs ?? 0) || a[0].localeCompare(b[0])
+  )
+  snapshot.sessionBots = Object.fromEntries(entries.slice(0, Math.max(0, max)))
+}
+
+function trimActivityFeedTo(snapshot: TelemetrySnapshot, max: number): void {
+  if (!Array.isArray(snapshot.activityFeed)) return
+  if (max <= 0) {
+    delete snapshot.activityFeed
+    return
+  }
+  if (snapshot.activityFeed.length > max) snapshot.activityFeed = snapshot.activityFeed.slice(0, max)
+}
+
+function trimWarningsTo(snapshot: TelemetrySnapshot, max: number): void {
+  if (!Array.isArray(snapshot.warnings) || snapshot.warnings.length <= max) return
+  snapshot.warnings = snapshot.warnings.slice(-max)
+}
+
+function trimToolLogsTo(snapshot: TelemetrySnapshot, max: number): void {
+  for (const bot of snapshot.bots ?? []) {
+    for (const worker of bot.activeWorkers ?? []) {
+      if (!worker.toolLog) continue
+      if (max <= 0) {
+        delete worker.toolLog
+        continue
+      }
+      if (worker.toolLog.entries.length > max) {
+        worker.toolLog.entries = worker.toolLog.entries.slice(0, max)
+      }
+    }
+  }
+}
+
+function trimTimelineNodesTo(snapshot: TelemetrySnapshot, max: number): void {
+  for (const item of snapshot.items ?? []) {
+    if (!item.timelineNodes) continue
+    if (max <= 0) {
+      delete item.timelineNodes
+      continue
+    }
+    if (item.timelineNodes.length > max) {
+      item.timelineNodes = pruneTimelineNodes(item.timelineNodes, max)
+    }
+  }
+}
+
+function trimEdgesTo(snapshot: TelemetrySnapshot, max: number): void {
+  if (!Array.isArray(snapshot.edges) || snapshot.edges.length <= max) return
+  snapshot.edges =
+    max <= 0
+      ? []
+      : pruneCollectionByPriority(snapshot.edges, max, (edge) => (edge.active ? 0 : 1e9))
+}
+
+function trimItemUsageRoundsTo(snapshot: TelemetrySnapshot, max: number): void {
+  for (const item of snapshot.items ?? []) {
+    trimRoundSeriesForBudget(item.usage?.principal?.rounds, max)
+    for (const dispatch of Object.values(item.usage?.dispatches ?? {})) {
+      trimRoundSeriesForBudget(dispatch?.rounds, max)
+    }
+    for (const session of item.usage?.delegatedSessions ?? []) {
+      trimRoundSeriesForBudget(session?.rounds, max)
+    }
+  }
+}
+
+function trimWorkerRoundsTo(snapshot: TelemetrySnapshot, max: number): void {
+  for (const bot of snapshot.bots ?? []) {
+    for (const worker of bot.activeWorkers ?? []) {
+      trimRoundSeriesForBudget(worker.rounds, max)
+      trimRoundSeriesForBudget(worker.usage?.rounds, max)
+    }
+  }
+}
+
+function trimAllRoundSeriesTo(snapshot: TelemetrySnapshot, max: number): void {
+  for (const bot of snapshot.bots ?? []) {
+    trimRoundSeriesForBudget(bot.chatRounds, max)
+    trimRoundSeriesForBudget(bot.recentNonHomeChat?.rounds, max)
+  }
+  trimWorkerRoundsTo(snapshot, max)
+  trimItemUsageRoundsTo(snapshot, max)
+}
+
+const ITEM_LIGHT_OPTIONAL_FIELDS = [
+  'repoName',
+  'chatTitle',
+  'linkedWorkspaceLabel',
+  'linkedWorkspaceBranch',
+  'linkedWorkspaceIdentityKey',
+  'linkedWorkspaceHostId',
+  'linkedWorkspacePath',
+  'originLabel',
+  'originRequester',
+  'originDirect',
+  'originVia',
+  'assigneeBotName',
+  'handoffTargetName',
+  'linkedPrChecks',
+  'linkedPrReview',
+  'linkedPrState',
+  'linkedPrRef'
+]
+
+function stripItemLightFields(snapshot: TelemetrySnapshot): void {
+  for (const item of snapshot.items ?? []) {
+    const record = item as unknown as Record<string, unknown>
+    for (const key of ITEM_LIGHT_OPTIONAL_FIELDS) delete record[key]
+  }
+}
+
+function compactTextsTo(snapshot: TelemetrySnapshot, cap: number): void {
+  for (const bot of snapshot.bots ?? []) {
+    const botRecord = bot as unknown as Record<string, unknown>
+    compactRecordText(botRecord, 'roleLabel', cap, true)
+    compactRecordText(botRecord, 'chatLastAsked', cap)
+    for (const worker of bot.activeWorkers ?? []) {
+      const workerRecord = worker as unknown as Record<string, unknown>
+      compactRecordText(workerRecord, 'title', cap, true)
+      compactRecordText(workerRecord, 'workspaceLabel', cap, true)
+      for (const key of ['progressHint', 'toolInput', 'lastMessage', 'failureSummary', 'itemTitle']) {
+        compactRecordText(workerRecord, key, cap)
+      }
+      for (const child of worker.children ?? []) {
+        const childRecord = child as unknown as Record<string, unknown>
+        compactRecordText(childRecord, 'name', cap, true)
+        compactRecordText(childRecord, 'toolInput', cap)
+      }
+    }
+  }
+  for (const item of snapshot.items ?? []) {
+    const itemRecord = item as unknown as Record<string, unknown>
+    compactRecordText(itemRecord, 'title', cap, true)
+    compactRecordText(itemRecord, 'nextStepLabel', cap, true)
+    compactRecordText(itemRecord, 'ownerBotName', cap, true)
+    for (const key of [
+      'waitingReason',
+      'waitText',
+      'question',
+      'description',
+      'doneMeans',
+      'lastWorkerState'
+    ]) {
+      compactRecordText(itemRecord, key, cap)
+    }
+  }
+}
+
+function stripWorkerSecondaryFields(snapshot: TelemetrySnapshot): void {
+  for (const bot of snapshot.bots ?? []) {
+    for (const worker of bot.activeWorkers ?? []) {
+      const record = worker as unknown as Record<string, unknown>
+      for (const key of [
+        'children',
+        'usage',
+        'toolLog',
+        'rounds',
+        'tokens',
+        'toolInput',
+        'lastMessage',
+        'failureSummary',
+        'attentionCategories',
+        'prompt',
+        'handle',
+        'terminal',
+        'hostDetail',
+        'worktreeBranch',
+        'worktreeIdentityKey',
+        'worktreeExists'
+      ]) {
+        delete record[key]
+      }
+    }
+  }
+}
+
+function stripBotSecondaryFields(snapshot: TelemetrySnapshot): void {
+  for (const bot of snapshot.bots ?? []) {
+    const record = bot as unknown as Record<string, unknown>
+    for (const key of [
+      'chatLastAsked',
+      'latestChat',
+      'linked',
+      'hostDetail',
+      'launchModel',
+      'launchEffort',
+      'effort',
+      'effortSource',
+      'rawAgent',
+      'modelStatus',
+      'modelContextLimit',
+      'chatTokens',
+      'chatUsageId',
+      'chatTelemetryAvailable',
+      'chatLastActivityAtMs',
+      'chatScopeLabel',
+      'hasLocalTelemetry',
+      'lastActivityAtMs',
+      'lastActivityAt',
+      'liveProvider'
+    ]) {
+      delete record[key]
+    }
+  }
+}
+
+function pruneItemsToFit(snapshot: TelemetrySnapshot, maxBytes: number): void {
+  const original = snapshot.items
+  if (!Array.isArray(original) || original.length <= 1) return
+  const ordered = [...original].sort(
+    (a, b) =>
+      (ITEM_COMPACTION_PRIORITY[a.status] ?? 9) - (ITEM_COMPACTION_PRIORITY[b.status] ?? 9) ||
+      (Number.isFinite(b.updatedAtMs) ? b.updatedAtMs : 0) -
+        (Number.isFinite(a.updatedAtMs) ? a.updatedAtMs : 0) ||
+      a.number - b.number
+  )
+  let low = 0
+  let high = ordered.length
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    const keep = new Set(ordered.slice(0, middle))
+    snapshot.items = original.filter((item) => keep.has(item))
+    if (snapshotBytesOf(snapshot) <= maxBytes) low = middle
+    else high = middle - 1
+  }
+  const keep = new Set(ordered.slice(0, low))
+  snapshot.items = original.filter((item) => keep.has(item))
+}
+
+function minimizeSnapshotShell(snapshot: TelemetrySnapshot): void {
+  snapshot.sessionBots = {}
+  snapshot.edges = []
+  delete snapshot.activityFeed
+  delete snapshot.diagnostics
+  snapshot.bots = (snapshot.bots ?? []).map((bot) => ({
+    id: bot.id,
+    folder: bot.folder,
+    name: bot.name,
+    roleLabel: bot.roleLabel,
+    agent: bot.agent,
+    modelLabel: bot.modelLabel,
+    avatar: bot.avatar,
+    accentHex: bot.accentHex,
+    liveState: bot.liveState,
+    activeChatsCount: bot.activeChatsCount,
+    activeWorkers: (bot.activeWorkers ?? []).map((worker) => ({
+      dispatchId: worker.dispatchId,
+      taskId: worker.taskId,
+      parentBotId: worker.parentBotId,
+      parentBotName: worker.parentBotName,
+      agent: worker.agent,
+      agentIconSrc: worker.agentIconSrc,
+      modelLabel: worker.modelLabel,
+      host: worker.host,
+      workspaceLabel: worker.workspaceLabel,
+      state: worker.state,
+      startedAtMs: worker.startedAtMs,
+      ...(worker.kind ? { kind: worker.kind } : {}),
+      ...(worker.title ? { title: worker.title } : {}),
+      ...(worker.chatId ? { chatId: worker.chatId } : {})
+    })),
+    openItemsCount: bot.openItemsCount,
+    needsYouCount: bot.needsYouCount,
+    ...(bot.hostId ? { hostId: bot.hostId } : {}),
+    ...(bot.hostKind ? { hostKind: bot.hostKind } : {}),
+    ...(bot.paused === true ? { paused: true } : {})
+  }))
+  snapshot.items = (snapshot.items ?? []).map((item) => ({
+    number: item.number,
+    title: item.title,
+    ownerBotId: item.ownerBotId,
+    ownerBotName: item.ownerBotName,
+    currentStage: item.currentStage,
+    nextStepLabel: item.nextStepLabel,
+    status: item.status,
+    progressPct: item.progressPct,
+    linkedDispatches: item.linkedDispatches ?? [],
+    updatedAtMs: item.updatedAtMs,
+    ...(item.chatId ? { chatId: item.chatId } : {})
+  }))
+}
+
+function pruneBotsToFit(snapshot: TelemetrySnapshot, maxBytes: number): void {
+  const original = snapshot.bots ?? []
+  if (original.length <= 1) return
+  const ordered = [...original].sort((a, b) => {
+    const score = (bot: BotNode): number =>
+      (bot.needsYouCount > 0 ? 0 : 1e12) +
+      (bot.activeWorkers.length > 0 ? 0 : 1e11) +
+      (bot.liveState !== 'idle' ? 0 : 1e10) -
+      (bot.lastActivityAtMs ?? 0)
+    return score(a) - score(b) || a.id.localeCompare(b.id)
+  })
+  let low = 1
+  let high = ordered.length
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    const keep = new Set(ordered.slice(0, middle))
+    snapshot.bots = original.filter((bot) => keep.has(bot))
+    const keptIds = new Set(snapshot.bots.map((bot) => bot.id))
+    snapshot.items = (snapshot.items ?? []).filter((item) => keptIds.has(item.ownerBotId))
+    if (snapshotBytesOf(snapshot) <= maxBytes) low = middle
+    else high = middle - 1
+  }
+  const keep = new Set(ordered.slice(0, low))
+  snapshot.bots = original.filter((bot) => keep.has(bot))
+  const keptIds = new Set(snapshot.bots.map((bot) => bot.id))
+  snapshot.items = (snapshot.items ?? []).filter((item) => keptIds.has(item.ownerBotId))
+}
+
+function compactSnapshotToHardBudget(
+  snapshot: TelemetrySnapshot,
+  maxBytes: number,
+  goalBytes: number
+): SnapshotBudgetResult {
+  const next = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
+  let bytes = snapshotBytesOf(next)
+  const done = (): SnapshotBudgetResult => ({
+    snapshot: next,
+    bytes,
+    compacted: true,
+    withinBudget: bytes <= maxBytes
+  })
+  if (bytes <= goalBytes) return done()
+  const step = (mutate: () => void): boolean => {
+    mutate()
+    bytes = snapshotBytesOf(next)
+    return bytes <= goalBytes
+  }
+  if (step(() => stripWorkerOverviewCopies(next))) return done()
+  if (step(() => shrinkBotAvatars(next.bots, 24))) return done()
+  if (step(() => trimSessionBotsTo(next, 24))) return done()
+  if (step(() => trimActivityFeedTo(next, 2))) return done()
+  if (step(() => trimToolLogsTo(next, 0))) return done()
+  if (step(() => trimTimelineNodesTo(next, 2))) return done()
+  if (step(() => trimEdgesTo(next, 100))) return done()
+  if (step(() => stripItemLightFields(next))) return done()
+  if (step(() => compactTextsTo(next, 48))) return done()
+  if (step(() => trimItemUsageRoundsTo(next, 8))) return done()
+  if (step(() => trimWorkerRoundsTo(next, 8))) return done()
+  if (step(() => shrinkBotAvatars(next.bots, 16))) return done()
+  if (step(() => trimSessionBotsTo(next, 8))) return done()
+  if (step(() => trimTimelineNodesTo(next, 0))) return done()
+  if (step(() => compactTextsTo(next, 32))) return done()
+  if (step(() => trimItemUsageRoundsTo(next, 4))) return done()
+  if (step(() => trimWorkerRoundsTo(next, 4))) return done()
+  if (step(() => pruneItemsToFit(next, maxBytes))) return done()
+  if (step(() => trimItemUsageRoundsTo(next, 0))) return done()
+  if (step(() => trimWorkerRoundsTo(next, 0))) return done()
+  if (step(() => stripWorkerSecondaryFields(next))) return done()
+  if (step(() => stripBotSecondaryFields(next))) return done()
+  if (step(() => trimActivityFeedTo(next, 0))) return done()
+  if (step(() => trimWarningsTo(next, 8))) return done()
+  if (step(() => trimSessionBotsTo(next, 0))) return done()
+  if (step(() => trimEdgesTo(next, 0))) return done()
+  if (step(() => compactTextsTo(next, 16))) return done()
+  if (step(() => trimAllRoundSeriesTo(next, 8))) return done()
+  if (step(() => trimAllRoundSeriesTo(next, 4))) return done()
+  if (step(() => trimAllRoundSeriesTo(next, 1))) return done()
+  if (step(() => minimizeSnapshotShell(next))) return done()
+  if (step(() => pruneItemsToFit(next, maxBytes))) return done()
+  if (step(() => pruneBotsToFit(next, maxBytes))) return done()
+  return done()
+}
+
 /**
  * Compacta progressivamente textos longos (`full*`, prompts, descrições, notes) e poda
  * estrutural (sessionBots/timelineNodes/itens/edges) até o snapshot serializado em UTF-8
- * caber em `maxBytes`. Nunca mente sobre o resultado: `withinBudget` é `false` se nem o
- * nível mais agressivo couber.
+ * caber no alvo (margem confortável em 256 KiB) ou, no pior caso, no teto duro `maxBytes`.
+ * Nunca mente sobre o resultado: `withinBudget` é `false` quando o teto não é atingido.
  */
 export function compactSnapshotToByteBudget(
   snapshot: TelemetrySnapshot,
@@ -3506,18 +3946,25 @@ export function compactSnapshotToByteBudget(
 ): SnapshotBudgetResult {
   const stripped = stripResidualAvatarRefs(snapshot)
   let candidate = stripped.snapshot
-  let bytes = utf8ByteLength(JSON.stringify(candidate))
-  if (bytes <= maxBytes) {
+  let bytes = snapshotBytesOf(candidate)
+  const targetBytes =
+    maxBytes === MAX_SNAPSHOT_BYTES ? Math.min(maxBytes, SAFE_SNAPSHOT_BYTES) : maxBytes
+  if (bytes <= targetBytes) {
     return { snapshot: candidate, bytes, compacted: stripped.changed, withinBudget: true }
   }
   for (const level of SNAPSHOT_COMPACTION_LEVELS) {
     candidate = applySnapshotCompactionLevel(candidate, level)
-    bytes = utf8ByteLength(JSON.stringify(candidate))
-    if (bytes <= maxBytes) {
+    bytes = snapshotBytesOf(candidate)
+    if (bytes <= targetBytes) {
       return { snapshot: candidate, bytes, compacted: true, withinBudget: true }
     }
   }
-  return { snapshot: candidate, bytes, compacted: true, withinBudget: false }
+  const eligible =
+    maxBytes >= MIN_HARD_CAP_BUDGET_BYTES && (candidate.bots?.length ?? 0) > 0
+  if (eligible) {
+    return compactSnapshotToHardBudget(candidate, maxBytes, targetBytes)
+  }
+  return { snapshot: candidate, bytes, compacted: true, withinBudget: bytes <= maxBytes }
 }
 
 /** Monta o snapshot completo. Determinístico para a mesma entrada. */
