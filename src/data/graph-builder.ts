@@ -2279,20 +2279,83 @@ function fullToolTextOf(toolName?: string | null, toolInput?: string | null): st
   return input ? `${name || 'tool'}: ${input}` : name
 }
 
+interface WorkerCreatorMaps {
+  byDispatch: Map<string, string>
+  byTask: Map<string, string>
+}
+
+function buildWorkerCreatorMaps(localUsage: LocalUsageSnapshot | undefined): WorkerCreatorMaps {
+  const byDispatch = new Map<string, string>()
+  const byTask = new Map<string, { creator: string; atMs: number; dispatchId: string }>()
+  for (const [key, record] of Object.entries(localUsage?.dispatches ?? {})) {
+    const creator = normalizeOrcaSessionId(record.creatorSessionId)
+    if (!creator) continue
+    for (const id of [key, record.dispatchId]) {
+      const dispatchKey = (id ?? '').trim().toLowerCase()
+      if (dispatchKey) byDispatch.set(dispatchKey, creator)
+    }
+    const taskId = (record.taskId ?? '').trim().toLowerCase()
+    if (!taskId) continue
+    const atMs =
+      typeof record.dispatchedAtMs === 'number' && Number.isFinite(record.dispatchedAtMs)
+        ? record.dispatchedAtMs
+        : Number.NEGATIVE_INFINITY
+    const dispatchId = (record.dispatchId ?? key).trim().toLowerCase()
+    const existing = byTask.get(taskId)
+    if (
+      !existing ||
+      atMs > existing.atMs ||
+      (atMs === existing.atMs && dispatchId > existing.dispatchId)
+    ) {
+      byTask.set(taskId, { creator, atMs, dispatchId })
+    }
+  }
+  return {
+    byDispatch,
+    byTask: new Map([...byTask].map(([taskId, entry]) => [taskId, entry.creator]))
+  }
+}
+
+function botForWorkerCreator(
+  raw: RawWorker,
+  creatorMaps: WorkerCreatorMaps,
+  sessionBotMap: Record<string, BotSessionRef>,
+  botNodes: BotNode[],
+  botById: Map<string, BotNode>
+): BotNode | undefined {
+  const dispatchId = (raw.dispatchId ?? '').trim().toLowerCase()
+  const taskId = (raw.taskId ?? '').trim().toLowerCase()
+  const creator =
+    (dispatchId ? creatorMaps.byDispatch.get(dispatchId) : undefined) ??
+    (taskId ? creatorMaps.byDispatch.get(taskId) : undefined) ??
+    (taskId ? creatorMaps.byTask.get(taskId) : undefined)
+  if (!creator) return undefined
+  const ref = sessionBotMap[creator]
+  if (!ref) return undefined
+  const botKey = (ref.botId ?? '').trim().toLowerCase()
+  if (!botKey) return undefined
+  return botById.get(ref.botId) ?? botNodes.find((bot) => bot.id.trim().toLowerCase() === botKey)
+}
+
 function buildWorkerExecutions(
   input: BuildInput,
   botNodes: BotNode[],
   botByFolder: Record<string, BotFsRecord>,
   itemsByBotId: Map<string, TaskFlowItem[]>,
-  agentModels: ReadonlyMap<string, LiveSessionModel>
+  agentModels: ReadonlyMap<string, LiveSessionModel>,
+  sessionBotMap: Record<string, BotSessionRef>
 ): Map<string, WorkerExecution[]> {
   const byParent = new Map<string, WorkerExecution[]>()
+  const assignedDispatches = new Set<string>()
   const dispatchItems = dispatchItemContexts(input)
+  const creatorMaps = buildWorkerCreatorMaps(input.localUsage)
 
   const byId = new Map(botNodes.map((bot) => [bot.id, bot]))
 
   for (const raw of input.workers) {
     if (!isActiveWorker(raw)) continue
+    const dispatchId = raw.dispatchId
+    if (dispatchId && assignedDispatches.has(dispatchId)) continue
     const worktree = findWorktree(input.worktrees, raw.workspace)
     let parent = worktree ? botForWorktree(worktree, botNodes) : undefined
 
@@ -2334,7 +2397,11 @@ function buildWorkerExecutions(
         if (parent) break
       }
     }
+    if (!parent) {
+      parent = botForWorkerCreator(raw, creatorMaps, sessionBotMap, botNodes, byId)
+    }
     if (!parent) continue
+    if (dispatchId) assignedDispatches.add(dispatchId)
 
     const itemContext = dispatchItems.get(raw.dispatchId)
     const link = itemContext?.link
@@ -2493,6 +2560,7 @@ function buildWorkerExecutions(
     ])
     if (workerTaskChecklist) execution.tasks = workerTaskChecklist
     const list = byParent.get(parent.id) ?? []
+    if (list.some((worker) => worker.dispatchId === execution.dispatchId)) continue
     list.push(execution)
     byParent.set(parent.id, list)
   }
@@ -4689,12 +4757,20 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
     )
   })
 
+  const orderedBots = [...botNodes].sort((a, b) => {
+    const engineRank = (bot: BotNode) => (bot.agent === 'antigravity' ? 0 : 1)
+    const byEngine = engineRank(a) - engineRank(b)
+    return byEngine !== 0 ? byEngine : a.name.localeCompare(b.name, 'pt-BR')
+  })
+  const sessionBots = buildSessionBotMap(orderedBots, input)
+
   const workersByParent = buildWorkerExecutions(
     input,
     botNodes,
     botByFolder,
     itemsByBotId,
-    agentModels
+    agentModels,
+    sessionBots
   )
   const sessionsByParent = buildLiveSessions(input, botNodes, workersByParent, items, agentModels)
   for (const bot of botNodes) {
@@ -4801,11 +4877,6 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
   const allWorkers = botNodes.flatMap((bot) => bot.activeWorkers)
   attachItemTaskChecklists(items, allWorkers, input.localUsage)
 
-  const orderedBots = [...botNodes].sort((a, b) => {
-    const engineRank = (bot: BotNode) => (bot.agent === 'antigravity' ? 0 : 1)
-    const byEngine = engineRank(a) - engineRank(b)
-    return byEngine !== 0 ? byEngine : a.name.localeCompare(b.name, 'pt-BR')
-  })
   const sortedItems = sortItems(items)
   const feedSource = input.activityFeed ?? input.localUsage?.activityFeed
   let activityFeed: ActivityFeedEvent[] | undefined
@@ -4857,7 +4928,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
     generatedAtMs: input.now,
     revision: 0,
     bots: orderedBots,
-    sessionBots: buildSessionBotMap(orderedBots, input),
+    sessionBots,
     items: sortedItems,
     edges: buildEdges(orderedBots, items, allWorkers),
     summary: summarize(items, allWorkers),
