@@ -109,7 +109,7 @@ Arquivos de teste (`*.test.ts` e `*.dom.test.ts`) ficam ao lado dos módulos e s
 - **Servidores pareados**: `targetEnvironment` é `local` por padrão (remoto só por opt-in); ações em ambiente pareado podem retornar comando de fallback em vez de abrir; avatares remotos usam SSH com cache de 120 s e timeout de 6 s.
 - **Terminal**: o peek só é oferecido para worker com PTY real; sessões e workers estruturados (`structworker_*`) nunca exibem o botão.
 - **Abrir chat específico**: Host API 1.10 só expõe `workspace.open({ workspaceId })`, sem `bot.open`/`bots.chats.open`; cards abrem a Home pelo nome clicável do bot.
-- **Sem `package.json`/build**: o repositório não tem `package.json` nem etapa de build; arquivos `.ts/.tsx/.mts/.jsx` são carregados diretamente pelo Orca e a validação oficial é feita pelo CLI (ver abaixo).
+- **Sem build de runtime**: o `package.json` privado só declara `devDependencies` e o script `ui:audit` do harness local; não há etapa de build do plugin, arquivos `.ts/.tsx/.mts/.jsx` são carregados diretamente pelo Orca e a validação oficial é feita pelo CLI (ver abaixo).
 
 ## 6. Comandos oficiais (Windows/PowerShell)
 
@@ -130,3 +130,7 @@ $orca = "C:\Users\athos\AppData\Local\Programs\orca\resources\bin\orca.exe"
 
 - `dev load` pode exigir `--approve <fingerprint>`; o Orca recarrega automaticamente ao mudar arquivos, e `dev reload` força a recarga quando necessário. Não existe comando `plugin build` nem `npm run build` neste repositório: o carregamento de `.ts` dispensa build.
 - No CI (`Team Flow Cockpit CI`, `windows-latest`, Node 24, Orca `1.4.313`), o gate de PR roda `plugin types`, `plugin validate --json`, `plugin test --json` e `plugin check --json` em `pull_request` para `master`/`main` (sem gatilho `push`).
+- **Harness local de UI Audit (item 153)**: `npm run ui:audit` ou `node scripts/ui-audit.mjs --out-dir <dir>` (padrão `.tmp/ui-audit`) compila `src/panel-frame.ts` em memória com `esbuild`, serve `src/panel.html`/`panel.css`/`assets` em `127.0.0.1` e roda o Chromium headless sobre 6 fixtures determinísticas, isolado do bundle do plugin e do CI.
+- Módulos auxiliares: `scripts/ui-audit-checks.mjs` (4 baterias puras `anti-duplication`, `click-contract`, `css-geometry`, `i18n-payload`), `scripts/ui-audit-fixtures.mjs`, `scripts/ui-audit-bridge.mjs` (mock `orca`), `scripts/ui-audit-deps.mjs` (resolução resiliente de `esbuild`/`playwright-core`), `scripts/ui-audit-chromium.mjs`, `scripts/ui-audit-mosaic.mjs` e `scripts/ui-audit-report.mjs`; cobertos por `src/ui-audit.test.ts` via `node:test`.
+- Saídas em `.tmp/ui-audit/`: `ui-audit-mosaic.png` (mosaico único de 1800px), `ui-audit-report.json`, `ui-audit-report.md` (pt-BR, horários BRT) e `scenarios/<id>.png`; `.tmp/` e `node_modules/` são ignorados pelo git e nenhum arquivo de `src/` ou `.github/workflows/` é alterado pelo harness.
+- `package.json` privado serve apenas ao harness local (`devDependencies` `esbuild`/`playwright-core` e script `ui:audit`); o carregamento oficial do plugin segue sem etapa de build e o `orca plugin test` importa só os módulos Node puros do harness (sem Chromium).

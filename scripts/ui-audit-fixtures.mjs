@@ -168,6 +168,18 @@ function buildRoundSeries(options) {
   }
 }
 
+function workerRoundSeries(options) {
+  return buildRoundSeries({
+    nowMs: options.nowMs ?? NOW_MS,
+    total: options.total,
+    payload: options.payload ?? options.total,
+    startContext: options.startContext,
+    endContext: options.endContext,
+    missRound: options.missRound,
+    stepMinutes: options.stepMinutes ?? 2
+  }).series
+}
+
 function chartFields(options) {
   const built = buildRoundSeries(options)
   const homeId = options.homeChatId
@@ -570,7 +582,15 @@ function buildWorkerPlusChatRunning() {
     lastMessage,
     fullLastMessage: lastMessage,
     progressHint,
-    fullProgressHint: progressHint
+    fullProgressHint: progressHint,
+    rounds: workerRoundSeries({
+      nowMs: NOW_MS,
+      total: 3,
+      payload: 3,
+      startContext: 48_000,
+      endContext: 72_000,
+      stepMinutes: 2
+    })
   })
   const session = createSessionWorker(orcaDev, {
     chatId,
@@ -617,7 +637,7 @@ function buildWorkerPlusChatRunning() {
     ...scenarioBase(
       'worker-plus-chat-running',
       'Worker #2 + chat paralelo em execução',
-      'Bot Orca-Dev com Worker #2 (ctx_..., branch real na legenda fora do dropdown) + chat paralelo em execução; Última mensagem e Progresso equivalentes provam a deduplicação. Dropdown do Worker #2 aberto na captura via setup.expandThreads.',
+      'Bot Orca-Dev com Worker #2 (ctx_..., branch real na legenda fora do dropdown) + chat paralelo em execução; Última mensagem e Progresso equivalentes provam a deduplicação. Dropdown do Worker #2 fechado no início e aberto pelos cliques reais antes da captura final.',
       NARROW_WIDTH,
       'dark',
       'pt-BR'
@@ -627,7 +647,7 @@ function buildWorkerPlusChatRunning() {
       bots: [orcaDev],
       items: [item]
     }),
-    setup: { expandThreads: ['ctx_ui153_orca_dev_w2'] },
+    setup: {},
     expectedBotIds: ['bot-orca-dev'],
     checks: [
       {
@@ -981,7 +1001,15 @@ function buildNarrowVsWide() {
     toolName: 'bash',
     toolInput: 'npm test -- worker-pool',
     lastMessage: 'Pool de workers ajustado e testes rodando',
-    fullLastMessage: 'Pool de workers ajustado e testes rodando'
+    fullLastMessage: 'Pool de workers ajustado e testes rodando',
+    rounds: workerRoundSeries({
+      nowMs: NOW_MS,
+      total: 4,
+      payload: 4,
+      startContext: 52_000,
+      endContext: 96_000,
+      stepMinutes: 3
+    })
   })
   arquiteto.activeWorkers = [arquitetoWorker]
 
@@ -1200,7 +1228,15 @@ function buildLightThemeAndEn() {
       toolName: 'edit_file',
       toolInput: 'src/retry.ts',
       lastMessage: 'Retry budget implemented and unit tests green',
-      fullLastMessage: 'Retry budget implemented and unit tests green'
+      fullLastMessage: 'Retry budget implemented and unit tests green',
+      rounds: workerRoundSeries({
+        nowMs: NOW_MS,
+        total: 4,
+        payload: 4,
+        startContext: 44_000,
+        endContext: 88_000,
+        stepMinutes: 2
+      })
     })
   ]
 

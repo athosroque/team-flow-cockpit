@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { loadPlaywrightCore } from './ui-audit-deps.mjs'
 
 function isFile(candidate) {
   try {
@@ -117,7 +118,7 @@ function installedBrowserCandidates(env) {
   })
 }
 
-export async function resolveChromiumExecutable(env = process.env) {
+export async function resolveChromiumExecutable(env = process.env, options = {}) {
   const override = (env.UI_AUDIT_CHROMIUM_PATH ?? '').trim()
   if (override) {
     const resolved = path.resolve(override)
@@ -131,8 +132,8 @@ export async function resolveChromiumExecutable(env = process.env) {
   const installed = installedBrowserCandidates(env)[0]
   if (installed) return { path: installed.path, source: installed.source }
   try {
-    const { chromium } = await import('playwright-core')
-    const fallback = chromium.executablePath()
+    const playwright = options.playwright ?? (await loadPlaywrightCore({ env }))
+    const fallback = playwright.chromium?.executablePath?.()
     if (fallback && isFile(fallback)) return { path: fallback, source: 'playwright-default' }
   } catch {}
   throw new Error(

@@ -1,0 +1,766 @@
+import { SNAPSHOT_BYTE_LIMIT } from './ui-audit-fixtures.mjs'
+
+export const BATTERY_IDS = ['anti-duplication', 'click-contract', 'css-geometry', 'i18n-payload']
+
+export const BATTERY_LABELS = {
+  'anti-duplication': 'Anti-duplicação',
+  'click-contract': 'Contrato de clique real',
+  'css-geometry': 'CSS & Geometria',
+  'i18n-payload': 'i18n & Payload'
+}
+
+export const PRODUCTION_PT_LEAK_TERMS = [
+  'Home limpa',
+  'Último chat',
+  'Executando',
+  'rodadas',
+  'Abrir chat'
+]
+
+export const SECONDARY_PT_TERMS = [
+  'cache (reaproveitado)',
+  'ativo agora',
+  'worker ativo',
+  'chat paralelo',
+  'Última mensagem',
+  'Progresso'
+]
+
+export const CLICKABLE_CURSOR_SELECTORS = [
+  '.bot-home-name',
+  '.thread-title-link',
+  '.thread-chat-title',
+  '.bot-secondary-chat-title-btn',
+  '.thread-item-link',
+  '[data-copy-dispatch-id]'
+]
+
+export const DASHED_BORDER_SELECTORS = ['.bot-card', '.pa-row', '.thread', '.bot-secondary-chat-row']
+
+export const PRODUCTION_WARNING_CODES = {
+  botHomeInheritsParallelChatId: 'known-prod-finding: bot-home-name-inherits-parallel-chat-id'
+}
+
+const NAVIGATION_METHODS = ['action:open-bot', 'action:open-workspace', 'ui.drawer.open']
+const BRT_FORMATTER = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false
+})
+
+export function utf8ByteLength(text) {
+  return new TextEncoder().encode(String(text ?? '')).length
+}
+
+export function formatBrtDateTime(ms) {
+  const date = new Date(Number.isFinite(ms) ? ms : Date.now())
+  const parts = Object.fromEntries(BRT_FORMATTER.formatToParts(date).map((part) => [part.type, part.value]))
+  return `${parts.day}/${parts.month}/${parts.year} ${parts.hour}:${parts.minute}:${parts.second} BRT`
+}
+
+function escapeRegExp(term) {
+  return String(term).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+export function findTermMatches(text, term) {
+  const source = String(text ?? '').replace(/\s+/g, ' ')
+  const pattern = `(?<![\\p{L}\\p{N}])${escapeRegExp(term)}(?![\\p{L}\\p{N}])`
+  const matches = source.match(new RegExp(pattern, 'giu'))
+  return matches ? matches.length : 0
+}
+
+export function countOccurrences(text, term) {
+  return findTermMatches(text, term)
+}
+
+export function normalizeNoteText(text) {
+  return String(text ?? '')
+    .replace(/\u2026/g, ' ')
+    .replace(/\.{3,}/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+}
+
+export function notesEquivalent(leftText, rightText) {
+  const left = normalizeNoteText(leftText)
+  const right = normalizeNoteText(rightText)
+  if (!left || !right) return false
+  return left === right || left.includes(right) || right.includes(left)
+}
+
+export function evaluateAntiDuplication(input = {}) {
+  const cards = Array.isArray(input.cards) ? input.cards : []
+  const dropdowns = Array.isArray(input.dropdowns) ? input.dropdowns : []
+  const issues = []
+  const ruleResults = []
+
+  const cleanHomeIssues = []
+  for (const card of cards) {
+    const botId = card?.botId ?? ''
+    const text = card?.text ?? ''
+    const count = countOccurrences(text, 'Home limpa') + countOccurrences(text, 'Clean Home')
+    if (count > 1) {
+      cleanHomeIssues.push({ botId, count })
+      issues.push({
+        rule: 'clean-home-once',
+        message: `card ${botId}: rótulo de Home limpa aparece ${count}×`,
+        botId,
+        count
+      })
+    }
+  }
+  ruleResults.push({
+    id: 'clean-home-once',
+    ok: cleanHomeIssues.length === 0,
+    detail: `${cards.length} card(s) verificado(s)`
+  })
+
+  const duplicateIssues = []
+  for (const card of cards) {
+    const botId = card?.botId ?? ''
+    const active = Array.from(new Set((card?.activeChatIds ?? []).filter(Boolean)))
+    const secondary = Array.from(new Set((card?.secondaryChatIds ?? []).filter(Boolean)))
+    const overlap = active.filter((chatId) => secondary.includes(chatId))
+    if (overlap.length > 0) {
+      duplicateIssues.push({ botId, chatIds: overlap })
+      issues.push({
+        rule: 'parallel-chat-not-duplicated',
+        message: `card ${botId}: chat paralelo duplicado em .threads e .bot-secondary-chat-row (${overlap.join(', ')})`,
+        botId,
+        chatIds: overlap
+      })
+    }
+  }
+  ruleResults.push({
+    id: 'parallel-chat-not-duplicated',
+    ok: duplicateIssues.length === 0,
+    detail: `${cards.length} card(s) verificado(s)`
+  })
+
+  const noteIssues = []
+  const openDropdowns = dropdowns.filter((dropdown) => dropdown && dropdown.open !== false)
+  for (const dropdown of openDropdowns) {
+    const dispatchId = dropdown.dispatchId ?? ''
+    const { messageText, progressText } = dropdown
+    const hasMessage = typeof messageText === 'string' && messageText.trim().length > 0
+    const hasProgress = typeof progressText === 'string' && progressText.trim().length > 0
+    if (hasMessage && hasProgress && notesEquivalent(messageText, progressText)) {
+      noteIssues.push({ dispatchId })
+      issues.push({
+        rule: 'worker-notes-deduplicated',
+        message: `dropdown ${dispatchId}: Última mensagem e Progresso com texto equivalente/contido`,
+        dispatchId
+      })
+    }
+  }
+  ruleResults.push({
+    id: 'worker-notes-deduplicated',
+    ok: noteIssues.length === 0,
+    detail: `${openDropdowns.length} dropdown(s) aberto(s) verificado(s)`
+  })
+
+  return { ok: issues.length === 0, issues, results: ruleResults }
+}
+
+function toggleProbe(id, dispatchId, selectorSuffix, open, extra = {}) {
+  return {
+    id,
+    kind: 'toggle',
+    selector: `.thread[data-thread-key="${dispatchId}"] ${selectorSuffix}`,
+    threadKey: dispatchId,
+    expected: { open },
+    ...extra
+  }
+}
+
+const CLICK_PROBES = {
+  'clean-home-idle': () => [
+    {
+      id: 'ended-chat-title-open-bot',
+      kind: 'open-bot',
+      selector: '.bot-card[data-bot-card="bot-chefe-entrega"] .bot-secondary-chat-title-btn',
+      expected: { botId: 'bot-chefe-entrega', chatId: 'a1530001-0000-4000-8000-000000000002' }
+    },
+    {
+      id: 'bot-home-name',
+      kind: 'bot-home-name',
+      selector: '.bot-card[data-bot-card="bot-chefe-entrega"] .bot-home-name',
+      expected: { botId: 'bot-chefe-entrega', forbiddenChatId: 'a1530001-0000-4000-8000-000000000002' }
+    }
+  ],
+  'worker-plus-chat-running': () => [
+    {
+      id: 'worker2-title-closed',
+      kind: 'open-workspace',
+      selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-title-link',
+      expected: { workspaceId: 'ws-ui153-team-flow' }
+    },
+    {
+      id: 'worker2-copy-dispatch',
+      kind: 'copy',
+      selector:
+        '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-legend [data-copy-dispatch-id="ctx_ui153_orca_dev_w2"]',
+      expected: { dispatchId: 'ctx_ui153_orca_dev_w2' }
+    },
+    toggleProbe('worker2-toggle-open', 'ctx_ui153_orca_dev_w2', '.thread-toggle', true),
+    toggleProbe('worker2-toggle-close', 'ctx_ui153_orca_dev_w2', '.thread-toggle', false),
+    toggleProbe('worker2-metrics-open', 'ctx_ui153_orca_dev_w2', '.metrics-dd-btn', true),
+    toggleProbe('worker2-metrics-toggle-close', 'ctx_ui153_orca_dev_w2', '.thread-toggle', false),
+    {
+      id: 'session-title-open-bot',
+      kind: 'open-bot',
+      selector: '.bot-card[data-bot-card="bot-orca-dev"] .thread.session .thread-chat-title',
+      expected: { botId: 'bot-orca-dev', chatId: 'a1530002-0000-4000-8000-000000000002' }
+    },
+    {
+      id: 'bot-home-name',
+      kind: 'bot-home-name',
+      selector: '.bot-card[data-bot-card="bot-orca-dev"] .bot-home-name',
+      expected: { botId: 'bot-orca-dev', parallelChatId: 'a1530002-0000-4000-8000-000000000002' }
+    },
+    toggleProbe('worker2-toggle-final-open', 'ctx_ui153_orca_dev_w2', '.thread-toggle', true)
+  ],
+  'parallel-chat-running': () => [
+    {
+      id: 'session-title-open-bot',
+      kind: 'open-bot',
+      selector: '.bot-card[data-bot-card="bot-validador-entregas"] .thread.session .thread-chat-title',
+      expected: { botId: 'bot-validador-entregas', chatId: 'a1530003-0000-4000-8000-000000000002' }
+    },
+    {
+      id: 'bot-home-name',
+      kind: 'bot-home-name',
+      selector: '.bot-card[data-bot-card="bot-validador-entregas"] .bot-home-name',
+      expected: { botId: 'bot-validador-entregas', parallelChatId: 'a1530003-0000-4000-8000-000000000002' }
+    }
+  ],
+  'home-active-with-chart': () => [
+    {
+      id: 'ended-chat-title-open-bot',
+      kind: 'open-bot',
+      selector: '.bot-card[data-bot-card="bot-team-lead-3d"] .bot-secondary-chat-title-btn',
+      expected: { botId: 'bot-team-lead-3d', chatId: 'a1530004-0000-4000-8000-000000000002' }
+    },
+    {
+      id: 'bot-home-name',
+      kind: 'bot-home-name',
+      selector: '.bot-card[data-bot-card="bot-team-lead-3d"] .bot-home-name',
+      expected: { botId: 'bot-team-lead-3d', forbiddenChatId: 'a1530004-0000-4000-8000-000000000002' }
+    }
+  ],
+  'narrow-vs-wide': () => [
+    {
+      id: 'arquiteto-worker-title-closed',
+      kind: 'open-workspace',
+      selector: '.thread[data-thread-key="ctx_ui153_arquiteto_w1"] .thread-title-link',
+      expected: { workspaceId: 'ws-ui153-infra' }
+    },
+    {
+      id: 'arquiteto-copy-dispatch',
+      kind: 'copy',
+      selector:
+        '.thread[data-thread-key="ctx_ui153_arquiteto_w1"] .thread-legend [data-copy-dispatch-id="ctx_ui153_arquiteto_w1"]',
+      expected: { dispatchId: 'ctx_ui153_arquiteto_w1' }
+    },
+    toggleProbe('arquiteto-toggle-open', 'ctx_ui153_arquiteto_w1', '.thread-toggle', true),
+    toggleProbe('arquiteto-toggle-close', 'ctx_ui153_arquiteto_w1', '.thread-toggle', false),
+    toggleProbe('arquiteto-metrics-open', 'ctx_ui153_arquiteto_w1', '.metrics-dd-btn', true),
+    toggleProbe('arquiteto-metrics-toggle-close', 'ctx_ui153_arquiteto_w1', '.thread-toggle', false),
+    {
+      id: 'arquiteto-ended-chat',
+      kind: 'open-bot',
+      selector: '.bot-card[data-bot-card="bot-arquiteto-cloud"] .bot-secondary-chat-title-btn',
+      expected: { botId: 'bot-arquiteto-cloud', chatId: 'a1530005-0000-4000-8000-000000000002' }
+    },
+    {
+      id: 'integrador-running-chat',
+      kind: 'open-bot',
+      selector: '.bot-card[data-bot-card="bot-integrador-api"] .thread.session .thread-chat-title',
+      expected: { botId: 'bot-integrador-api', chatId: 'a1530005-0000-4000-8000-000000000005' }
+    },
+    {
+      id: 'analista-bot-home-name',
+      kind: 'bot-home-name',
+      selector: '.bot-card[data-bot-card="bot-analista-qa"] .bot-home-name',
+      expected: { botId: 'bot-analista-qa' }
+    },
+    {
+      id: 'integrador-bot-home-name',
+      kind: 'bot-home-name',
+      selector: '.bot-card[data-bot-card="bot-integrador-api"] .bot-home-name',
+      expected: { botId: 'bot-integrador-api', parallelChatId: 'a1530005-0000-4000-8000-000000000005' }
+    }
+  ],
+  'light-theme-and-en': () => [
+    {
+      id: 'platform-worker-title-closed',
+      kind: 'open-workspace',
+      selector: '.thread[data-thread-key="ctx_ui153_platform_w1"] .thread-title-link',
+      expected: { workspaceId: 'ws-ui153-telemetry' }
+    },
+    {
+      id: 'platform-copy-dispatch',
+      kind: 'copy',
+      selector:
+        '.thread[data-thread-key="ctx_ui153_platform_w1"] .thread-legend [data-copy-dispatch-id="ctx_ui153_platform_w1"]',
+      expected: { dispatchId: 'ctx_ui153_platform_w1' }
+    },
+    toggleProbe('platform-toggle-open', 'ctx_ui153_platform_w1', '.thread-toggle', true),
+    toggleProbe('platform-toggle-close', 'ctx_ui153_platform_w1', '.thread-toggle', false),
+    toggleProbe('platform-metrics-open', 'ctx_ui153_platform_w1', '.metrics-dd-btn', true),
+    toggleProbe('platform-metrics-toggle-close', 'ctx_ui153_platform_w1', '.thread-toggle', false),
+    {
+      id: 'platform-ended-chat',
+      kind: 'open-bot',
+      selector: '.bot-card[data-bot-card="bot-platform-dev"] .bot-secondary-chat-title-btn',
+      expected: { botId: 'bot-platform-dev', chatId: 'a1530006-0000-4000-8000-000000000004' }
+    },
+    {
+      id: 'validator-running-chat',
+      kind: 'open-bot',
+      selector: '.bot-card[data-bot-card="bot-delivery-validator"] .thread.session .thread-chat-title',
+      expected: { botId: 'bot-delivery-validator', chatId: 'a1530006-0000-4000-8000-000000000006' }
+    },
+    {
+      id: 'release-bot-home-name',
+      kind: 'bot-home-name',
+      selector: '.bot-card[data-bot-card="bot-release-captain"] .bot-home-name',
+      expected: { botId: 'bot-release-captain', forbiddenChatId: 'a1530006-0000-4000-8000-000000000002' }
+    },
+    {
+      id: 'validator-bot-home-name',
+      kind: 'bot-home-name',
+      selector: '.bot-card[data-bot-card="bot-delivery-validator"] .bot-home-name',
+      expected: { botId: 'bot-delivery-validator', parallelChatId: 'a1530006-0000-4000-8000-000000000006' }
+    }
+  ]
+}
+
+export function getClickProbes(scenarioId) {
+  const factory = CLICK_PROBES[scenarioId]
+  if (!factory) return []
+  return factory().map((probe) => ({
+    ...probe,
+    expected: { ...(probe.expected ?? {}) }
+  }))
+}
+
+function normalizeDropdownStateMap(dropdowns) {
+  const source = dropdowns && typeof dropdowns === 'object' ? dropdowns : {}
+  const normalized = {}
+  for (const key of Object.keys(source).sort()) {
+    const item = source[key] ?? {}
+    normalized[key] = {
+      body: Boolean(item.body),
+      toggleAria: item.toggleAria === null || item.toggleAria === undefined ? null : Boolean(item.toggleAria),
+      pillAria: item.pillAria === null || item.pillAria === undefined ? null : Boolean(item.pillAria)
+    }
+  }
+  return normalized
+}
+
+function diffDropdownStates(beforeDropdowns, afterDropdowns) {
+  const before = normalizeDropdownStateMap(beforeDropdowns)
+  const after = normalizeDropdownStateMap(afterDropdowns)
+  const keys = Array.from(new Set([...Object.keys(before), ...Object.keys(after)])).sort()
+  const changed = []
+  for (const key of keys) {
+    if (JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null)) changed.push(key)
+  }
+  return { before, after, changed }
+}
+
+export function evaluateClickContract(input = {}) {
+  const scenarioId = input.scenarioId ?? ''
+  const probes = Array.isArray(input.probes) ? input.probes : []
+  const issues = []
+  const warnings = []
+  const results = []
+
+  for (const probe of probes) {
+    const probeIssues = []
+    const id = probe?.id ?? probe?.selector ?? 'probe'
+    const kind = probe?.kind ?? ''
+    if (probe?.clickError) {
+      const message = `${id}: clique real falhou (${probe.clickError})`
+      issues.push({ probeId: id, message })
+      results.push({
+        id,
+        kind,
+        selector: probe?.selector ?? '',
+        ok: false,
+        issues: [message],
+        actions: []
+      })
+      continue
+    }
+    const expected = probe?.expected ?? {}
+    const actions = Array.isArray(probe?.actions) ? probe.actions : []
+    const beforeDropdowns = probe?.before?.dropdowns ?? probe?.before ?? {}
+    const afterDropdowns = probe?.after?.dropdowns ?? probe?.after ?? {}
+    const { before, after, changed } = diffDropdownStates(beforeDropdowns, afterDropdowns)
+    const addIssue = (message) => probeIssues.push(`${id}: ${message}`)
+    const openBotActions = actions.filter((action) => action?.method === 'action:open-bot')
+    const openWorkspaceActions = actions.filter((action) => action?.method === 'action:open-workspace')
+    const navigationActions = actions.filter((action) => NAVIGATION_METHODS.includes(action?.method))
+    const clipboardActions = actions.filter(
+      (action) =>
+        action?.type === 'clipboard.writeText' || action?.method === 'navigator.clipboard.writeText'
+    )
+    const requireDropdownUnchanged = () => {
+      if (changed.length > 0) {
+        addIssue(`dropdown alterado sem permissão (${changed.join(', ')})`)
+      }
+    }
+    const requireNoNavigation = () => {
+      if (navigationActions.length > 0) {
+        addIssue(`ação de navegação inesperada: ${navigationActions.map((action) => action.method).join(', ')}`)
+      }
+    }
+
+    switch (kind) {
+      case 'bot-home-name': {
+        if (openBotActions.length === 0) addIssue('ação action:open-bot ausente')
+        const wrongBot = openBotActions.filter((action) => (action.payload?.botId ?? '') !== (expected.botId ?? ''))
+        if (wrongBot.length > 0) {
+          addIssue(`action:open-bot com botId diferente do esperado (${expected.botId ?? ''})`)
+        }
+        requireDropdownUnchanged()
+        const chatIds = openBotActions.map((action) => action.payload?.chatId ?? null)
+        if (expected.forbiddenChatId && chatIds.includes(expected.forbiddenChatId)) {
+          addIssue(`payload.chatId herdou o chat encerrado ${expected.forbiddenChatId}`)
+        }
+        if (expected.parallelChatId && chatIds.includes(expected.parallelChatId)) {
+          warnings.push({
+            code: PRODUCTION_WARNING_CODES.botHomeInheritsParallelChatId,
+            scenarioId,
+            probeId: id,
+            selector: probe.selector ?? '',
+            chatId: expected.parallelChatId,
+            message:
+              'bot-home-name herdou o chatId do chat paralelo (achado #1 do Estágio 1; lock de src/)'
+          })
+        }
+        break
+      }
+      case 'open-bot': {
+        if (openBotActions.length === 0) {
+          addIssue('ação action:open-bot ausente')
+        } else {
+          for (const action of openBotActions) {
+            if ((action.payload?.chatId ?? null) !== (expected.chatId ?? null)) {
+              addIssue(`action:open-bot com chatId ${action.payload?.chatId ?? null}, esperado ${expected.chatId ?? null}`)
+            }
+            if (expected.botId && (action.payload?.botId ?? '') !== expected.botId) {
+              addIssue(`action:open-bot com botId ${action.payload?.botId ?? ''}, esperado ${expected.botId}`)
+            }
+          }
+        }
+        requireDropdownUnchanged()
+        break
+      }
+      case 'open-workspace': {
+        if (openWorkspaceActions.length === 0) {
+          addIssue('ação action:open-workspace ausente')
+        } else {
+          for (const action of openWorkspaceActions) {
+            if ((action.payload?.workspaceId ?? '') !== (expected.workspaceId ?? '')) {
+              addIssue(
+                `action:open-workspace com workspaceId ${action.payload?.workspaceId ?? ''}, esperado ${expected.workspaceId ?? ''}`
+              )
+            }
+          }
+        }
+        requireDropdownUnchanged()
+        break
+      }
+      case 'toggle': {
+        const threadKey = probe?.threadKey ?? ''
+        if (!threadKey) addIssue('threadKey ausente no probe de toggle')
+        const expectedOpen = Boolean(expected.open)
+        const beforeState = before[threadKey] ?? null
+        const afterState = after[threadKey] ?? null
+        if (!beforeState || !afterState) {
+          addIssue(`thread ${threadKey} não encontrado no estado de dropdowns`)
+        } else {
+          if (beforeState.body === expectedOpen) {
+            addIssue(`dropdown já estava ${expectedOpen ? 'aberto' : 'fechado'} antes do clique`)
+          }
+          if (afterState.body !== expectedOpen) {
+            addIssue(`dropdown deveria ficar ${expectedOpen ? 'aberto' : 'fechado'} após o clique`)
+          }
+          if (afterState.toggleAria !== null && afterState.toggleAria !== expectedOpen) {
+            addIssue(`aria-expanded do .thread-toggle=${afterState.toggleAria}, esperado ${expectedOpen}`)
+          }
+          if (afterState.pillAria !== null && afterState.pillAria !== expectedOpen) {
+            addIssue(`aria-expanded do .metrics-dd-btn=${afterState.pillAria}, esperado ${expectedOpen}`)
+          }
+        }
+        if (changed.length !== 1 || changed[0] !== threadKey) {
+          addIssue(`dropdowns alterados deveriam ser só ${threadKey}, mas foram: ${changed.join(', ') || 'nenhum'}`)
+        }
+        requireNoNavigation()
+        break
+      }
+      case 'copy': {
+        if (clipboardActions.length === 0) {
+          addIssue('clipboard.writeText ausente')
+        } else {
+          for (const action of clipboardActions) {
+            if ((action.payload?.text ?? '') !== (expected.dispatchId ?? '')) {
+              addIssue(
+                `clipboard.writeText copiou "${action.payload?.text ?? ''}", esperado "${expected.dispatchId ?? ''}"`
+              )
+            }
+          }
+        }
+        requireNoNavigation()
+        requireDropdownUnchanged()
+        break
+      }
+      default:
+        addIssue(`kind de probe desconhecido: ${kind}`)
+    }
+
+    for (const message of probeIssues) issues.push({ probeId: id, message })
+    results.push({
+      id,
+      kind,
+      selector: probe?.selector ?? '',
+      ok: probeIssues.length === 0,
+      issues: probeIssues,
+      actions: actions.map((action) => action?.method ?? '')
+    })
+  }
+
+  if (probes.length === 0) {
+    issues.push({ probeId: '', message: 'nenhum clique real executado neste cenário' })
+  }
+  return { ok: probes.length > 0 && issues.length === 0, issues, warnings, results }
+}
+
+function normalizeGroups(groups) {
+  return (Array.isArray(groups) ? groups : []).map((group) => ({
+    group: group?.group ?? '',
+    viewport: group?.viewport ?? '',
+    items: (Array.isArray(group?.items) ? group.items : [])
+      .filter((item) => {
+        const position = String(item?.position ?? '')
+        if (position === 'absolute' || position === 'fixed') return false
+        const rect = item?.rect ?? {}
+        const width = Number(rect.width ?? Number(rect.right ?? 0) - Number(rect.left ?? 0))
+        const height = Number(rect.height ?? Number(rect.bottom ?? 0) - Number(rect.top ?? 0))
+        return Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
+      })
+      .map((item) => {
+        const rect = item.rect ?? {}
+        const left = Number(rect.left ?? 0)
+        const top = Number(rect.top ?? 0)
+        const right = Number(rect.right ?? left + Number(rect.width ?? 0))
+        const bottom = Number(rect.bottom ?? top + Number(rect.height ?? 0))
+        return { label: item?.label ?? '', rect: { left, top, right, bottom } }
+      })
+  }))
+}
+
+export function findSiblingCollisions(groups) {
+  const collisions = []
+  for (const group of normalizeGroups(groups)) {
+    const items = group.items
+    for (let first = 0; first < items.length; first += 1) {
+      for (let second = first + 1; second < items.length; second += 1) {
+        const a = items[first]
+        const b = items[second]
+        const overlapX = Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left)
+        const overlapY = Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top)
+        if (overlapX > 1 && overlapY > 1) {
+          collisions.push({
+            group: group.group,
+            viewport: group.viewport,
+            pair: [a.label, b.label],
+            overlapX: Math.round(overlapX * 100) / 100,
+            overlapY: Math.round(overlapY * 100) / 100
+          })
+        }
+      }
+    }
+  }
+  return collisions
+}
+
+export function evaluateCssGeometry(input = {}) {
+  const clickableCursors = Array.isArray(input.clickableCursors) ? input.clickableCursors : []
+  const dashedBorders = Array.isArray(input.dashedBorders) ? input.dashedBorders : []
+  const overflow = Array.isArray(input.overflow) ? input.overflow : []
+  const siblingGroups = Array.isArray(input.siblingGroups) ? input.siblingGroups : []
+  const issues = []
+  const results = []
+
+  const cursorIssues = []
+  for (const entry of clickableCursors) {
+    const cursor = String(entry?.cursor ?? '')
+    if (cursor !== 'pointer') {
+      cursorIssues.push(entry)
+      issues.push({
+        rule: 'clickable-cursor',
+        message: `${entry?.viewport ? `[${entry.viewport}] ` : ''}cursor "${cursor}" em ${entry?.selector ?? ''} (${entry?.label ?? ''}); exigido pointer`,
+        selector: entry?.selector ?? '',
+        cursor
+      })
+    }
+  }
+  results.push({
+    id: 'clickable-cursor',
+    ok: cursorIssues.length === 0,
+    detail: `${clickableCursors.length} elemento(s) clicável(is) verificado(s)`
+  })
+
+  const dashedIssues = []
+  for (const entry of dashedBorders) {
+    const sides = entry?.sides ?? {}
+    const dashedSides = ['top', 'right', 'bottom', 'left'].filter((side) => sides[side] === 'dashed')
+    if (dashedSides.length > 0) {
+      dashedIssues.push({ entry, dashedSides })
+      issues.push({
+        rule: 'no-dashed-borders',
+        message: `${entry?.viewport ? `[${entry.viewport}] ` : ''}border-style dashed em ${dashedSides.join('/')} de ${entry?.selector ?? ''} (${entry?.label ?? ''})`,
+        selector: entry?.selector ?? '',
+        sides: dashedSides
+      })
+    }
+  }
+  results.push({
+    id: 'no-dashed-borders',
+    ok: dashedIssues.length === 0,
+    detail: `${dashedBorders.length} elemento(s) de card/chat verificado(s)`
+  })
+
+  const overflowIssues = []
+  for (const entry of overflow) {
+    const clientWidth = Number(entry?.clientWidth ?? 0)
+    const scrollWidth = Number(entry?.scrollWidth ?? 0)
+    if (!Number.isFinite(clientWidth) || !Number.isFinite(scrollWidth) || scrollWidth > clientWidth + 2) {
+      overflowIssues.push(entry)
+      issues.push({
+        rule: 'no-horizontal-overflow',
+        message: `[${entry?.viewport ?? ''}] overflow horizontal: scrollWidth ${scrollWidth} > clientWidth ${clientWidth} + 2`
+      })
+    }
+  }
+  results.push({
+    id: 'no-horizontal-overflow',
+    ok: overflowIssues.length === 0,
+    detail: `${overflow.length} viewport(s) verificado(s)`
+  })
+
+  const collisions = findSiblingCollisions(siblingGroups)
+  for (const collision of collisions) {
+    issues.push({
+      rule: 'no-sibling-collision',
+      message: `[${collision.viewport || 'viewport'}] colisão em ${collision.group}: ${collision.pair[0]} × ${collision.pair[1]} (${collision.overlapX}×${collision.overlapY}px)`
+    })
+  }
+  results.push({
+    id: 'no-sibling-collision',
+    ok: collisions.length === 0,
+    detail: `${siblingGroups.length} grupo(s) de irmãos verificado(s)`
+  })
+
+  return { ok: issues.length === 0, issues, results, collisions }
+}
+
+export function evaluateI18nPayload(input = {}) {
+  const lang = String(input.lang ?? '')
+  const visibleText = String(input.visibleText ?? '')
+  const snapshotBytes = Number(input.snapshotBytes)
+  const limit = Number(input.limit ?? SNAPSHOT_BYTE_LIMIT)
+  const issues = []
+  const warnings = []
+  const results = []
+
+  const payloadOk =
+    Number.isFinite(snapshotBytes) && snapshotBytes >= 0 && Number.isFinite(limit) && snapshotBytes < limit
+  if (!payloadOk) {
+    issues.push({
+      rule: 'payload-budget',
+      message: `snapshot com ${Number.isFinite(snapshotBytes) ? snapshotBytes : '?'} B >= limite ${limit} B (256 KiB)`
+    })
+  }
+  results.push({
+    id: 'payload-budget',
+    ok: payloadOk,
+    detail: `${Number.isFinite(snapshotBytes) ? snapshotBytes : '?'} B < ${limit} B`,
+    snapshotBytes: Number.isFinite(snapshotBytes) ? snapshotBytes : null,
+    limit
+  })
+
+  const leakMatches = []
+  if (lang === 'en') {
+    for (const term of PRODUCTION_PT_LEAK_TERMS) {
+      const count = findTermMatches(visibleText, term)
+      if (count > 0) {
+        leakMatches.push({ term, count })
+        issues.push({
+          rule: 'i18n-no-pt-leak',
+          message: `texto visível em en contém "${term}" ${count}×`,
+          term,
+          count
+        })
+      }
+    }
+  }
+  results.push({
+    id: 'i18n-no-pt-leak',
+    ok: leakMatches.length === 0,
+    detail: lang === 'en' ? `${leakMatches.length} termo(s) PT bloqueado(s) encontrado(s)` : `não aplicável (lang=${lang || '?'})`,
+    matches: leakMatches
+  })
+
+  const secondaryMatches = []
+  if (lang === 'en') {
+    for (const term of SECONDARY_PT_TERMS) {
+      const count = findTermMatches(visibleText, term)
+      if (count > 0) {
+        secondaryMatches.push({ term, count })
+        warnings.push({
+          code: 'i18n-secondary-pt',
+          term,
+          count,
+          message: `string PT secundária visível em en: "${term}" ${count}× (diagnóstico não bloqueante)`
+        })
+      }
+    }
+  }
+  results.push({
+    id: 'i18n-secondary-pt-diagnostic',
+    ok: true,
+    detail:
+      lang === 'en'
+        ? `${secondaryMatches.length} termo(s) PT secundário(s) encontrado(s)`
+        : `não aplicável (lang=${lang || '?'})`,
+    matches: secondaryMatches
+  })
+
+  return { ok: payloadOk && leakMatches.length === 0, issues, warnings, results }
+}
+
+export function summarizeBatteries(scenarios) {
+  const summary = {}
+  for (const batteryId of BATTERY_IDS) {
+    const entries = (scenarios ?? []).map((scenario) => scenario?.batteries?.[batteryId]).filter(Boolean)
+    const passed = entries.filter((entry) => entry.ok).length
+    summary[batteryId] = {
+      ok: entries.length > 0 && passed === entries.length,
+      passed,
+      total: entries.length,
+      failed: entries.length - passed
+    }
+  }
+  return summary
+}
