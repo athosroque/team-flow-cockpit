@@ -525,7 +525,8 @@ test('Item 121 partes 1-2: Home integrada sem subcard duplicado, 2 dados únicos
     // (4) Item Aguardando não briga com worker executando: título clicável mantém status no tooltip.
     let subThread = threadSlice(initial, 'ctx_sub')
     assert.equal(subThread.includes('thread-item-badge'), false)
-    assert.ok(subThread.includes('class="thread-title thread-title-link" data-open-item="'))
+    assert.ok(subThread.includes('class="mini-btn thread-item-link" data-open-item="'))
+    assert.ok(subThread.includes('class="thread-title thread-title-link"'))
     assert.ok(subThread.includes('Item #120 · Aguardando'))
     assert.equal(subThread.includes('thread-review-status'), false)
     assert.equal(subThread.includes('⏳ Aguardando'), false)

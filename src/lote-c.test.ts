@@ -998,10 +998,10 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(html.includes('data-copy-dispatch-id="ctx_iso_worker"'))
     assert.ok(html.includes('title="Copiar ID técnico: ctx_iso_worker"'))
     assert.ok(html.includes('class="thread-worker-name"'))
-    assert.ok(html.includes('class="thread-foot"'))
+    assert.ok(html.includes('class="thread-legend"'))
     assert.ok(html.includes('🌿 <span class="thread-ws-name">'))
     assert.equal(html.includes('Workspace:'), false)
-    assert.ok(html.includes('>Abrir ↗</button>'))
+    assert.ok(html.includes('thread-open-arrow'))
     assert.equal(html.includes('<span class="k">Tarefa</span>'), false)
     assert.equal(html.includes('>ctx_iso_worker</code>'), false)
     assert.equal(html.includes('<span class="k">Execução</span>'), false)
@@ -1030,7 +1030,7 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(html.includes('↓ 456'))
     assert.ok(html.includes('Chat de handoff do item 112'))
     assert.ok(html.includes('<span class="k">Pedido</span>'))
-    assert.ok(html.includes('class="thread-foot"') && html.includes('>Abrir ↗</button>'))
+    assert.ok(html.includes('class="thread-legend"') && html.includes('thread-title-link'))
     assert.ok(html.includes('🌿 <span class="thread-ws-name">'))
     assert.equal(html.includes('Workspace:'), false)
     assert.equal(html.includes('Worker #4 · 64 rodadas'), false)
@@ -1046,7 +1046,8 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.equal(html.includes('worker-telemetry'), false)
     assert.equal(html.includes('ctx 950,0k'), true)
     dom.root.dispatch('click', { target: toggleRemote })
-    assert.equal(dom.root.innerHTML.includes('data-copy-dispatch-id="ctx_iso_remote"'), false)
+    assert.equal(dom.root.innerHTML.includes('data-copy-dispatch-id="ctx_iso_remote"'), true)
+    assert.ok(dom.root.innerHTML.includes('thread-legend:ctx_iso_remote'))
 
     const gateKey = itemCompositeKey(snapshot.items[0], snapshot.bots)
     const gateTarget = new MockElement({ dataset: { openItem: gateKey } })
@@ -1140,7 +1141,7 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
 
     // Sem item vinculado nos workers ativos deste fixture: nenhum título clicável/pílula inventado.
     assert.equal(dom.root.innerHTML.includes('thread-item-badge'), false)
-    assert.equal(dom.root.innerHTML.includes('thread-title-link'), false)
+    assert.equal(dom.root.innerHTML.includes('thread-item-link'), false)
     assert.equal(dom.root.innerHTML.includes('thread-review-status'), false)
 
     // Preservação de UI aberta em ciclos de snapshot:refresh (drawer + dropdown + badges).
@@ -1177,7 +1178,8 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
       'dropdown expandido precisa sobreviver ao refresh'
     )
     assert.ok(dom.root.innerHTML.includes('class="worker-telemetry"'))
-    assert.ok(dom.root.innerHTML.includes('class="thread-title thread-title-link" data-open-item="'))
+    assert.ok(dom.root.innerHTML.includes('class="mini-btn thread-item-link" data-open-item="'))
+    assert.ok(dom.root.innerHTML.includes('class="thread-title thread-title-link"'))
     assert.equal(dom.root.innerHTML.includes('thread-item-badge'), false)
     assert.ok(dom.root.innerHTML.includes('Item #2 · Revisando'))
     assert.equal(
