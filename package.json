@@ -1,0 +1,12 @@
+{
+  "name": "team-flow-cockpit",
+  "version": "1.3.0",
+  "private": true,
+  "scripts": {
+    "ui:audit": "node scripts/ui-audit.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.0"
+  }
+}

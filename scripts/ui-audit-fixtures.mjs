@@ -1,0 +1,1387 @@
+export const NOW_ISO = '2026-12-23T15:00:00-03:00'
+export const NOW_MS = Date.parse(NOW_ISO)
+export const NARROW_WIDTH = 420
+export const WIDE_WIDTH = 920
+export const SNAPSHOT_BYTE_LIMIT = 256 * 1024
+
+const MINUTE_MS = 60_000
+const HOUR_MS = 60 * MINUTE_MS
+const DAY_MS = 24 * HOUR_MS
+const DEFAULT_CONTEXT_LIMIT = 1_000_000
+
+const OPENCODE = {
+  agent: 'opencode',
+  rawAgent: 'opencode/opencode-go/deepseek-v4.1-flash',
+  launchModel: 'opencode-go/deepseek-v4.1-flash',
+  modelLabel: 'OpenCode Go · deepseek-v4.1-flash',
+  effort: 'HIGH',
+  liveProvider: 'opencode'
+}
+
+const ANTIGRAVITY = {
+  agent: 'antigravity',
+  rawAgent: 'antigravity/gemini-pro',
+  launchModel: 'gemini-pro',
+  modelLabel: 'Antigravity · gemini-pro',
+  effort: 'MAX',
+  liveProvider: 'antigravity'
+}
+
+function minutesAgo(minutes, nowMs = NOW_MS) {
+  return nowMs - minutes * MINUTE_MS
+}
+
+function secondsAgo(seconds, nowMs = NOW_MS) {
+  return nowMs - seconds * 1000
+}
+
+function hoursAgo(hours, nowMs = NOW_MS) {
+  return nowMs - hours * HOUR_MS
+}
+
+function daysAgo(days, nowMs = NOW_MS) {
+  return nowMs - days * DAY_MS
+}
+
+function formatBrt(ms) {
+  const shifted = new Date(ms - 3 * HOUR_MS)
+  const pad = (value) => String(value).padStart(2, '0')
+  return `${pad(shifted.getUTCDate())}/${pad(shifted.getUTCMonth() + 1)}/${shifted.getUTCFullYear()} ${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())} BRT`
+}
+
+function cleanHomeSeries(clearedAtMs) {
+  return {
+    rounds: [],
+    total: 0,
+    medianContext: 0,
+    peakContext: 0,
+    peakRound: 0,
+    lastContext: 0,
+    missCount: 0,
+    clean: true,
+    clearedAtMs
+  }
+}
+
+function homeChatRef(chatId, atMs) {
+  return {
+    sessionId: chatId,
+    title: 'Home',
+    isHome: true,
+    lastActivityAtMs: atMs,
+    lastActivityAt: formatBrt(atMs),
+    hasLocalTelemetry: true
+  }
+}
+
+function recentChat(options) {
+  const limit = options.contextLimit ?? DEFAULT_CONTEXT_LIMIT
+  const contextPct = options.contextPct
+  const contextTokens = Math.round((contextPct / 100) * limit)
+  return {
+    sessionId: options.chatId,
+    chatId: options.chatId,
+    title: options.title,
+    contextTokens,
+    contextLimit: limit,
+    contextPct,
+    roundsCount: options.roundsCount,
+    activityAtMs: options.atMs,
+    lastActivityAtMs: options.atMs,
+    activityAt: formatBrt(options.atMs),
+    isActive: options.isRunning === true,
+    isRunning: options.isRunning === true,
+    status: options.isRunning === true ? 'active' : 'recent',
+    modelLabel: options.modelLabel ?? OPENCODE.modelLabel
+  }
+}
+
+function buildRoundSeries(options) {
+  const {
+    nowMs = NOW_MS,
+    total,
+    payload,
+    startContext,
+    endContext,
+    missRound,
+    stepMinutes = 3
+  } = options
+  const rounds = []
+  for (let roundNumber = 1; roundNumber <= total; roundNumber += 1) {
+    const atMs = nowMs - (total - roundNumber) * stepMinutes * MINUTE_MS
+    const ratio = total <= 1 ? 1 : (roundNumber - 1) / (total - 1)
+    const context = Math.round(startContext + (endContext - startContext) * ratio)
+    const isMiss = typeof missRound === 'number' && roundNumber === missRound && roundNumber > 1
+    let input
+    let cacheRead
+    if (isMiss) {
+      input = Math.round(context * 0.94)
+      cacheRead = Math.round(context * 0.02)
+    } else if (roundNumber === 1) {
+      input = context
+      cacheRead = 0
+    } else {
+      cacheRead = Math.round(context * 0.94)
+      input = Math.round(context * 0.045)
+    }
+    const cacheWrite = Math.max(0, context - input - cacheRead)
+    const output = 850 + ((roundNumber * 137) % 900)
+    const round = { atMs, input, cacheRead, cacheWrite, context, output }
+    if (isMiss) round.cacheMiss = true
+    rounds.push(round)
+  }
+  const sortedContexts = rounds.map((round) => round.context).sort((a, b) => a - b)
+  const middle = Math.floor(sortedContexts.length / 2)
+  const medianContext =
+    sortedContexts.length % 2 === 0
+      ? Math.round((sortedContexts[middle - 1] + sortedContexts[middle]) / 2)
+      : sortedContexts[middle]
+  let peakContext = 0
+  let peakRound = 1
+  rounds.forEach((round, index) => {
+    if (round.context > peakContext) {
+      peakContext = round.context
+      peakRound = index + 1
+    }
+  })
+  const lastContext = rounds[rounds.length - 1].context
+  const missCount = rounds.filter((round) => round.cacheMiss === true).length
+  const sum = (key) => rounds.reduce((totalValue, round) => totalValue + round[key], 0)
+  const tokens = {
+    input: sum('input'),
+    output: sum('output'),
+    cacheRead: sum('cacheRead'),
+    cacheWrite: sum('cacheWrite'),
+    reasoning: Math.round(sum('output') * 0.18)
+  }
+  return {
+    series: {
+      rounds: rounds.slice(-payload),
+      total,
+      medianContext,
+      peakContext,
+      peakRound,
+      lastContext,
+      missCount
+    },
+    tokens
+  }
+}
+
+function chartFields(options) {
+  const built = buildRoundSeries(options)
+  const homeId = options.homeChatId
+  return {
+    chatRounds: built.series,
+    chatTokens: built.tokens,
+    chatUsageId: homeId,
+    telemetryChat: homeChatRef(homeId, options.nowMs ?? NOW_MS),
+    latestChat: homeChatRef(homeId, options.nowMs ?? NOW_MS),
+    lastActivityAtMs: options.lastActivityAtMs ?? options.nowMs ?? NOW_MS
+  }
+}
+
+function createBot(options) {
+  const provider = options.provider ?? OPENCODE
+  const bot = {
+    id: options.id,
+    folder: options.folder,
+    name: options.name,
+    roleLabel: options.roleLabel,
+    fullRoleLabel: options.roleLabel,
+    ...provider,
+    modelStatus: 'standard',
+    avatar: { kind: 'asset', src: options.avatarSrc },
+    accentHex: options.accentHex,
+    liveState: options.liveState ?? 'idle',
+    activeChatsCount: options.activeChatsCount ?? 0,
+    activeWorkers: options.activeWorkers ?? [],
+    openItemsCount: options.openItemsCount ?? 0,
+    needsYouCount: options.needsYouCount ?? 0,
+    linked: options.linked ?? ['GitHub'],
+    hostId: 'local',
+    hostKind: 'local',
+    chatTelemetryAvailable: options.chatTelemetryAvailable ?? true,
+    modelContextLimit: options.modelContextLimit ?? DEFAULT_CONTEXT_LIMIT,
+    chatScopeLabel: 'Home',
+    hasLocalTelemetry: options.hasLocalTelemetry ?? true
+  }
+  if (options.chatRounds) bot.chatRounds = options.chatRounds
+  if (options.chatTokens) bot.chatTokens = options.chatTokens
+  if (options.chatUsageId) bot.chatUsageId = options.chatUsageId
+  if (options.telemetryChat) bot.telemetryChat = options.telemetryChat
+  if (options.latestChat) bot.latestChat = options.latestChat
+  if (options.recentNonHomeChat) bot.recentNonHomeChat = options.recentNonHomeChat
+  if (options.chatLastActivityAtMs) bot.chatLastActivityAtMs = options.chatLastActivityAtMs
+  if (options.chatLastAsked) bot.chatLastAsked = options.chatLastAsked
+  if (options.lastActivityAtMs) {
+    bot.lastActivityAtMs = options.lastActivityAtMs
+    bot.lastActivityAt = formatBrt(options.lastActivityAtMs)
+  }
+  return bot
+}
+
+function createWorker(bot, options) {
+  const startedAtMs = options.startedAtMs
+  const worker = {
+    dispatchId: options.dispatchId,
+    taskId: options.taskId ?? options.dispatchId,
+    parentBotId: bot.id,
+    parentBotName: bot.name,
+    agent: options.agent ?? bot.agent,
+    agentIconSrc: options.agentIconSrc ?? 'assets/agent-icons/opencode.png',
+    modelLabel: options.modelLabel ?? bot.modelLabel,
+    modelStatus: 'standard',
+    effort: options.effort ?? bot.effort,
+    host: options.host ?? 'Local',
+    hostId: 'local',
+    hostKind: 'local',
+    workspaceLabel: options.workspaceLabel ?? 'team-flow-cockpit',
+    state: options.state ?? 'working',
+    rawState: options.rawState ?? options.state ?? 'working',
+    liveness: 'live',
+    startedAtMs,
+    stateStartedAtMs: options.stateStartedAtMs ?? startedAtMs,
+    lastOutputAtMs: options.lastOutputAtMs,
+    permissionBlocked: false
+  }
+  if (options.kind) worker.kind = options.kind
+  if (options.chatId) worker.chatId = options.chatId
+  if (options.homeChat !== undefined) worker.homeChat = options.homeChat
+  if (options.title !== undefined) {
+    worker.title = options.title
+    worker.fullTitle = options.fullTitle ?? options.title
+  }
+  if (options.prompt !== undefined) {
+    worker.prompt = options.prompt
+    worker.fullPrompt = options.fullPrompt ?? options.prompt
+  }
+  if (options.toolName !== undefined) {
+    worker.toolName = options.toolName
+    worker.toolInput = options.toolInput ?? ''
+    worker.fullToolText = options.fullToolText ?? `${options.toolName}: ${options.toolInput ?? ''}`
+  }
+  if (options.lastMessage !== undefined) {
+    worker.lastMessage = options.lastMessage
+    worker.fullLastMessage = options.fullLastMessage ?? options.lastMessage
+  }
+  if (options.progressHint !== undefined) {
+    worker.progressHint = options.progressHint
+    worker.fullProgressHint = options.fullProgressHint ?? options.progressHint
+  }
+  if (options.itemNumber !== undefined) worker.itemNumber = options.itemNumber
+  if (options.itemTitle !== undefined) worker.itemTitle = options.itemTitle
+  if (options.workspaceId) {
+    worker.workspaceId = options.workspaceId
+    worker.worktreeIdentityKey = `key-${options.workspaceId}`
+    worker.worktreeExists = true
+  }
+  if (options.worktreeBranch) worker.worktreeBranch = options.worktreeBranch
+  if (options.rounds) worker.rounds = options.rounds
+  if (options.tokens) worker.tokens = options.tokens
+  return worker
+}
+
+function createSessionWorker(bot, options) {
+  return createWorker(bot, {
+    ...options,
+    kind: 'session',
+    dispatchId: `session:${bot.id}:${options.chatId}`,
+    homeChat: false,
+    agentIconSrc: options.agentIconSrc ?? 'assets/agent-icons/opencode.png',
+    workspaceLabel: options.workspaceLabel ?? 'team-flow-cockpit'
+  })
+}
+
+function createItem(options) {
+  const item = {
+    number: options.number,
+    title: options.title,
+    ownerBotId: options.bot.id,
+    ownerBotName: options.bot.name,
+    currentStage: options.stage ?? 'autor',
+    nextStepLabel: options.nextStepLabel,
+    status: options.status ?? 'in-progress',
+    progressPct: options.progressPct ?? 50,
+    linkedDispatches: options.linkedDispatches ?? [],
+    createdAtMs: options.createdAtMs,
+    updatedAtMs: options.updatedAtMs,
+    repoName: options.repoName ?? 'team-flow-cockpit'
+  }
+  if (options.prNumber) {
+    item.linkedPrNumber = options.prNumber
+    item.linkedPrState = options.prState ?? 'open'
+    item.linkedPrChecks = options.prChecks ?? 'pending'
+    item.linkedPrRef = `athosroque/team-flow-cockpit#${options.prNumber}`
+  }
+  if (options.usage) item.usage = options.usage
+  if (options.description) item.description = options.description
+  return item
+}
+
+function createSnapshot(options) {
+  const { language, nowMs = NOW_MS, bots, items, edges = [] } = options
+  const english = language === 'en'
+  const activeWorkersLocal = bots.reduce((count, bot) => {
+    const active = bot.activeWorkers.filter(
+      (worker) =>
+        worker.kind !== 'session' &&
+        !worker.dispatchId.startsWith('session:') &&
+        worker.state === 'working' &&
+        (worker.hostKind ?? 'local') === 'local'
+    )
+    return count + active.length
+  }, 0)
+  return {
+    generatedAtMs: nowMs,
+    revision: 1,
+    language,
+    ownerName: english ? 'Operator' : 'Operador',
+    remoteLabel: 'Workstation',
+    stageLabels: english
+      ? {
+          spec: 'Spec',
+          autor: 'Build',
+          auditor: 'QA Review',
+          integration: 'Integration',
+          release: 'Team Lead'
+        }
+      : {
+          spec: 'Spec',
+          autor: 'Build',
+          auditor: 'Revisão QA',
+          integration: 'Integração',
+          release: 'Liderança'
+        },
+    bots,
+    sessionBots: {},
+    items,
+    edges,
+    summary: {
+      needsYou: items.filter((item) => item.status === 'needs-you').length,
+      inProgress: items.filter((item) => item.status === 'in-progress' || item.status === 'reviewing').length,
+      waiting: items.filter((item) => item.status === 'waiting').length,
+      activeWorkersLocal,
+      activeWorkersSsh: 0
+    },
+    warnings: [],
+    systemMetrics: {
+      atMs: nowMs,
+      worker: { rssBytes: 42 * 1024 * 1024, cpuPercent: 1.4 },
+      host: {
+        totalMemBytes: 32 * 1024 * 1024 * 1024,
+        freeMemBytes: 17 * 1024 * 1024 * 1024,
+        usedMemBytes: 15 * 1024 * 1024 * 1024,
+        memoryUsagePercent: 46.8,
+        cpuPercent: 14.2,
+        cpuCount: 8
+      }
+    },
+    thresholds: { memoryWarnPct: 75, memoryDangerPct: 88, staleOutputSeconds: 180 },
+    alertsState: { failureOptIn: false, staleOptIn: false, snoozedUntilMs: null }
+  }
+}
+
+function scenarioBase(id, title, purpose, width, theme, lang) {
+  return {
+    id,
+    title,
+    purpose,
+    width,
+    height: 900,
+    narrowWidth: NARROW_WIDTH,
+    wideWidth: WIDE_WIDTH,
+    theme,
+    lang,
+    nowMs: NOW_MS
+  }
+}
+
+function buildCleanHomeIdle() {
+  const homeId = 'a1530001-0000-4000-8000-000000000001'
+  const endedChatId = 'a1530001-0000-4000-8000-000000000002'
+  const clearedAtMs = minutesAgo(30)
+  const endedAtMs = minutesAgo(5)
+  const chefe = createBot({
+    id: 'bot-chefe-entrega',
+    folder: 'chefe-entrega',
+    name: 'Chefe-Entrega',
+    roleLabel: 'Coordenação · Release',
+    avatarSrc: 'assets/bot-mascots/A1.svg',
+    accentHex: '#6d28d9',
+    liveState: 'idle',
+    openItemsCount: 0,
+    chatRounds: cleanHomeSeries(clearedAtMs),
+    chatUsageId: homeId,
+    telemetryChat: homeChatRef(homeId, clearedAtMs),
+    latestChat: homeChatRef(homeId, clearedAtMs),
+    recentNonHomeChat: recentChat({
+      chatId: endedChatId,
+      title: 'Revisar checklist de deploy',
+      atMs: endedAtMs,
+      roundsCount: 4,
+      contextPct: 9
+    }),
+    lastActivityAtMs: endedAtMs
+  })
+  const auditor = createBot({
+    id: 'bot-auditor-noturno',
+    folder: 'auditor-noturno',
+    name: 'Auditor-Noturno',
+    roleLabel: 'Auditoria · Regressão',
+    avatarSrc: 'assets/bot-mascots/B1.svg',
+    accentHex: '#0f766e',
+    liveState: 'idle',
+    openItemsCount: 0,
+    chatRounds: cleanHomeSeries(hoursAgo(2)),
+    chatUsageId: 'a1530001-0000-4000-8000-000000000003',
+    telemetryChat: homeChatRef('a1530001-0000-4000-8000-000000000003', hoursAgo(2)),
+    latestChat: homeChatRef('a1530001-0000-4000-8000-000000000003', hoursAgo(2)),
+    lastActivityAtMs: hoursAgo(2)
+  })
+  return {
+    ...scenarioBase(
+      'clean-home-idle',
+      'Home limpa + chat encerrado (Opção C)',
+      'Bot com Home limpa pós-/clear e chat paralelo encerrado há 5m (○ Há 5m) + bot ocioso compacto sem chat paralelo elegível.',
+      NARROW_WIDTH,
+      'dark',
+      'pt-BR'
+    ),
+    snapshot: createSnapshot({
+      language: 'pt-BR',
+      bots: [chefe, auditor],
+      items: []
+    }),
+    setup: {},
+    expectedBotIds: ['bot-chefe-entrega', 'bot-auditor-noturno'],
+    checks: [
+      {
+        id: 'clean-home-summary',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.bot-clean-home',
+        count: 1,
+        textIncludes: ['Home limpa'],
+        textNotIncludes: ['rodadas']
+      },
+      {
+        id: 'clean-home-ring',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.bot-ctx-ring-val',
+        count: 1,
+        textIncludes: ['0%']
+      },
+      {
+        id: 'clean-home-readout',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.bot-ctx-readout',
+        count: 1,
+        textIncludes: ['ctx 0 / 1M']
+      },
+      {
+        id: 'ended-parallel-chat-state',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.bot-secondary-chat-row .bot-secondary-chat-state',
+        count: 1,
+        textIncludes: ['○ Há 5m']
+      },
+      {
+        id: 'ended-parallel-chat-title',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.bot-secondary-chat-title',
+        count: 1,
+        textIncludes: ['Revisar checklist de deploy']
+      },
+      {
+        id: 'clean-home-has-no-chart',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.bot-chart-block',
+        maxCount: 0
+      },
+      {
+        id: 'idle-bot-is-compact',
+        scopeBot: 'bot-auditor-noturno',
+        selector: '[data-idle-compact="1"]',
+        count: 1
+      },
+      {
+        id: 'idle-bot-has-no-parallel-chat',
+        scopeBot: 'bot-auditor-noturno',
+        selector: '.bot-secondary-chat-row',
+        maxCount: 0
+      }
+    ]
+  }
+}
+
+function buildWorkerPlusChatRunning() {
+  const homeId = 'a1530002-0000-4000-8000-000000000001'
+  const chatId = 'a1530002-0000-4000-8000-000000000002'
+  const clearedAtMs = minutesAgo(40)
+  const lastMessage = 'Implementando o servidor local do harness de UI Audit com fixtures determinísticas'
+  const progressHint = 'Implementando o servidor local do harness de UI Audit'
+  const botPreview = {
+    id: 'bot-orca-dev',
+    name: 'Orca-Dev',
+    folder: 'orca-dev'
+  }
+  const workerStartedAt = minutesAgo(12)
+  const sessionStartedAt = minutesAgo(8)
+  const parallelActivityAt = secondsAgo(5)
+  const orcaDev = createBot({
+    id: botPreview.id,
+    folder: botPreview.folder,
+    name: botPreview.name,
+    roleLabel: 'Dev · Harness de UI',
+    avatarSrc: 'assets/bot-mascots/E1.svg',
+    accentHex: '#0284c7',
+    liveState: 'working',
+    activeChatsCount: 2,
+    openItemsCount: 1,
+    chatRounds: cleanHomeSeries(clearedAtMs),
+    chatUsageId: homeId,
+    telemetryChat: homeChatRef(homeId, clearedAtMs),
+    latestChat: homeChatRef(homeId, clearedAtMs),
+    recentNonHomeChat: recentChat({
+      chatId,
+      title: 'Revisar logs do harness em paralelo',
+      atMs: parallelActivityAt,
+      roundsCount: 2,
+      contextPct: 7,
+      isRunning: true
+    }),
+    lastActivityAtMs: parallelActivityAt
+  })
+  const worker = createWorker(orcaDev, {
+    dispatchId: 'ctx_ui153_orca_dev_w2',
+    taskId: 'task-ui153-orca-dev-w2',
+    state: 'working',
+    startedAtMs: workerStartedAt,
+    lastOutputAtMs: secondsAgo(10),
+    title: 'Montar harness de UI Audit',
+    fullTitle: 'Montar harness de UI Audit',
+    itemNumber: 201,
+    itemTitle: 'Montar harness de UI Audit',
+    workspaceLabel: 'team-flow-cockpit',
+    worktreeBranch: 'athosroque/item153-ui-audit-harness',
+    workspaceId: 'ws-ui153-team-flow',
+    toolName: 'edit_file',
+    toolInput: 'scripts/ui-audit.mjs',
+    lastMessage,
+    fullLastMessage: lastMessage,
+    progressHint,
+    fullProgressHint: progressHint
+  })
+  const session = createSessionWorker(orcaDev, {
+    chatId,
+    state: 'working',
+    startedAtMs: sessionStartedAt,
+    lastOutputAtMs: secondsAgo(5),
+    title: 'Revisar logs do harness em paralelo',
+    fullTitle: 'Revisar logs do harness em paralelo',
+    prompt: 'Revisar os logs do worker #2 enquanto o harness roda em paralelo',
+    fullPrompt: 'Revisar os logs do worker #2 enquanto o harness roda em paralelo'
+  })
+  orcaDev.activeWorkers = [worker, session]
+  const item = createItem({
+    number: 201,
+    title: 'Montar harness de UI Audit',
+    bot: orcaDev,
+    stage: 'autor',
+    status: 'in-progress',
+    progressPct: 55,
+    nextStepLabel: 'Concluir testes de clique e snapshot do harness',
+    linkedDispatches: ['ctx_ui153_orca_dev_w1', 'ctx_ui153_orca_dev_w2'],
+    createdAtMs: minutesAgo(35),
+    updatedAtMs: minutesAgo(1),
+    prNumber: 153,
+    prChecks: 'pending',
+    usage: {
+      timeStatus: 'running',
+      dispatches: {
+        ctx_ui153_orca_dev_w1: {
+          dispatchedAtMs: minutesAgo(30),
+          completedAtMs: minutesAgo(18),
+          timingStatus: 'completed',
+          workerState: 'succeeded'
+        },
+        ctx_ui153_orca_dev_w2: {
+          dispatchedAtMs: workerStartedAt,
+          timingStatus: 'running',
+          workerState: 'in_progress'
+        }
+      }
+    }
+  })
+  return {
+    ...scenarioBase(
+      'worker-plus-chat-running',
+      'Worker #2 + chat paralelo em execução',
+      'Bot Orca-Dev com Worker #2 (ctx_..., branch real na legenda fora do dropdown) + chat paralelo em execução; Última mensagem e Progresso equivalentes provam a deduplicação. Dropdown do Worker #2 aberto na captura via setup.expandThreads.',
+      NARROW_WIDTH,
+      'dark',
+      'pt-BR'
+    ),
+    snapshot: createSnapshot({
+      language: 'pt-BR',
+      bots: [orcaDev],
+      items: [item]
+    }),
+    setup: { expandThreads: ['ctx_ui153_orca_dev_w2'] },
+    expectedBotIds: ['bot-orca-dev'],
+    checks: [
+      {
+        id: 'worker2-legend-visible-outside-body',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-head .thread-legend',
+        count: 1,
+        textIncludes: ['Worker #2', 'team-flow-cockpit', 'athosroque/item153-ui-audit-harness']
+      },
+      {
+        id: 'worker2-copy-dispatch-id',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-copy-id',
+        count: 1,
+        attrs: { 'data-copy-dispatch-id': 'ctx_ui153_orca_dev_w2' }
+      },
+      {
+        id: 'worker2-dropdown-open-message',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-body [data-dom-key="thread-message:ctx_ui153_orca_dev_w2"]',
+        count: 1,
+        textIncludes: ['Última mensagem', lastMessage]
+      },
+      {
+        id: 'worker2-progress-deduplicated',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] [data-dom-key="thread-progress:ctx_ui153_orca_dev_w2"]',
+        maxCount: 0
+      },
+      {
+        id: 'session-subcard-running',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread.session[data-thread-key="session:bot-orca-dev:a1530002-0000-4000-8000-000000000002"] .thread-chat-title',
+        count: 1,
+        textIncludes: ['Revisar logs do harness em paralelo'],
+        attrs: { 'data-chat-id': 'a1530002-0000-4000-8000-000000000002' }
+      },
+      {
+        id: 'session-subcard-open-button',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread.session .thread-chat-open',
+        count: 1,
+        textIncludes: ['Abrir chat ↗']
+      },
+      {
+        id: 'no-duplicate-secondary-chat-row',
+        scopeBot: 'bot-orca-dev',
+        selector: '.bot-secondary-chat-row',
+        maxCount: 0
+      },
+      {
+        id: 'scope-counts-worker-and-chat',
+        scopeBot: 'bot-orca-dev',
+        selector: '.bot-scope-count',
+        count: 1,
+        textIncludes: ['1 worker ativo', '1 chat paralelo']
+      }
+    ]
+  }
+}
+
+function buildParallelChatRunning() {
+  const homeId = 'a1530003-0000-4000-8000-000000000001'
+  const chatId = 'a1530003-0000-4000-8000-000000000002'
+  const clearedAtMs = minutesAgo(18)
+  const activityAtMs = secondsAgo(5)
+  const startedAt = minutesAgo(4)
+  const bot = createBot({
+    id: 'bot-validador-entregas',
+    folder: 'validador-entregas',
+    name: 'Validador-Entregas',
+    roleLabel: 'Validação · Entregas',
+    avatarSrc: 'assets/bot-mascots/B1.svg',
+    accentHex: '#0f766e',
+    liveState: 'working',
+    activeChatsCount: 2,
+    openItemsCount: 0,
+    chatRounds: cleanHomeSeries(clearedAtMs),
+    chatUsageId: homeId,
+    telemetryChat: homeChatRef(homeId, clearedAtMs),
+    latestChat: homeChatRef(homeId, clearedAtMs),
+    recentNonHomeChat: recentChat({
+      chatId,
+      title: 'Validar entregas do lote 153 em paralelo',
+      atMs: activityAtMs,
+      roundsCount: 3,
+      contextPct: 11,
+      isRunning: true
+    }),
+    lastActivityAtMs: activityAtMs
+  })
+  bot.activeWorkers = [
+    createSessionWorker(bot, {
+      chatId,
+      state: 'working',
+      startedAtMs: startedAt,
+      lastOutputAtMs: activityAtMs,
+      title: 'Validar entregas do lote 153 em paralelo',
+      fullTitle: 'Validar entregas do lote 153 em paralelo',
+      prompt: 'Validar as entregas do lote 153 enquanto a Home permanece limpa',
+      fullPrompt: 'Validar as entregas do lote 153 enquanto a Home permanece limpa'
+    })
+  ]
+  return {
+    ...scenarioBase(
+      'parallel-chat-running',
+      'Home limpa + chat paralelo em execução',
+      'Bot Validador-Entregas com Home limpa e chat paralelo executando em subcard session; a linha secundária é suprimida (zero duplicação) e o título do chat carrega data-chat-id para o clique direto abrir o chat.',
+      NARROW_WIDTH,
+      'dark',
+      'pt-BR'
+    ),
+    snapshot: createSnapshot({
+      language: 'pt-BR',
+      bots: [bot],
+      items: []
+    }),
+    setup: {},
+    expectedBotIds: ['bot-validador-entregas'],
+    checks: [
+      {
+        id: 'clean-home-label',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.bot-clean-home',
+        count: 1,
+        textIncludes: ['Home limpa']
+      },
+      {
+        id: 'clean-home-readout-zero',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.bot-ctx-readout',
+        count: 1,
+        textIncludes: ['ctx 0 / 1M']
+      },
+      {
+        id: 'running-chat-subcard-title',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.thread.session .thread-chat-title',
+        count: 1,
+        textIncludes: ['Validar entregas do lote 153 em paralelo'],
+        attrs: { 'data-chat-id': 'a1530003-0000-4000-8000-000000000002' }
+      },
+      {
+        id: 'running-chat-subcard-open-button',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.thread.session .thread-chat-open',
+        count: 1,
+        textIncludes: ['Abrir chat ↗']
+      },
+      {
+        id: 'zero-duplication-with-secondary-row',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.bot-secondary-chat-row',
+        maxCount: 0
+      },
+      {
+        id: 'clean-home-no-chart',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.bot-chart-block',
+        maxCount: 0
+      }
+    ]
+  }
+}
+
+function buildHomeActiveWithChart() {
+  const homeId = 'a1530004-0000-4000-8000-000000000001'
+  const endedChatId = 'a1530004-0000-4000-8000-000000000002'
+  const chart = chartFields({
+    homeChatId: homeId,
+    nowMs: NOW_MS,
+    total: 40,
+    payload: 16,
+    startContext: 92_000,
+    endContext: 140_000,
+    missRound: 33,
+    stepMinutes: 4
+  })
+  const endedAtMs = daysAgo(2)
+  const bot = createBot({
+    id: 'bot-team-lead-3d',
+    folder: 'team-lead-3d',
+    name: 'Team lead-3D',
+    roleLabel: 'Coordenação · Planejamento · Release',
+    provider: ANTIGRAVITY,
+    avatarSrc: 'assets/bot-mascots/A1.svg',
+    accentHex: '#6d28d9',
+    liveState: 'working',
+    activeChatsCount: 1,
+    openItemsCount: 0,
+    ...chart,
+    recentNonHomeChat: recentChat({
+      chatId: endedChatId,
+      title: 'Auditoria de release v1.3',
+      atMs: endedAtMs,
+      roundsCount: 6,
+      contextPct: 18,
+      modelLabel: ANTIGRAVITY.modelLabel
+    }),
+    lastActivityAtMs: NOW_MS
+  })
+  return {
+    ...scenarioBase(
+      'home-active-with-chart',
+      'Home preenchida com gráfico expandido',
+      'Bot Team lead-3D com Home (~14%, 40 rodadas, cache miss real na rodada #33), gráfico expandido com barras, cache hit, ↑/↻/↓ e legenda inline; chat encerrado antigo (○ Há 2d).',
+      NARROW_WIDTH,
+      'dark',
+      'pt-BR'
+    ),
+    snapshot: createSnapshot({
+      language: 'pt-BR',
+      bots: [bot],
+      items: []
+    }),
+    setup: {},
+    expectedBotIds: ['bot-team-lead-3d'],
+    checks: [
+      {
+        id: 'chart-scope-40-rounds',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-chart-scope',
+        count: 1,
+        textIncludes: ['Home · 40 rodadas']
+      },
+      {
+        id: 'chart-expanded-block',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-chart-block',
+        count: 1
+      },
+      {
+        id: 'chart-has-16-bars',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-chart-area .bot-bar-col',
+        count: 16
+      },
+      {
+        id: 'chart-miss-bar-round-33',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-bar-col[data-round="33"] .bot-seg-miss',
+        count: 1
+      },
+      {
+        id: 'miss-badge',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-miss-slot .miss-alert',
+        count: 1,
+        textIncludes: ['1× cache miss']
+      },
+      {
+        id: 'cache-hit-pill',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-chart-telemetry .cache-hit-pill',
+        count: 1,
+        textIncludes: ['cache hit']
+      },
+      {
+        id: 'tokens-pill-arrows',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-chart-telemetry .bot-tokens',
+        count: 1,
+        textIncludes: ['↑', '↻', '↓']
+      },
+      {
+        id: 'inline-legend',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-chart-block .bots-legend.bots-legend-inline',
+        count: 1,
+        textIncludes: ['cache (reaproveitado)', 'novo', 'cache miss']
+      },
+      {
+        id: 'context-ring-14pct',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-ctx-ring-val',
+        count: 1,
+        textIncludes: ['14%']
+      },
+      {
+        id: 'context-readout',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-ctx-readout',
+        count: 1,
+        textIncludes: ['/ 1M']
+      },
+      {
+        id: 'old-ended-chat-ago',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-secondary-chat-row .bot-secondary-chat-state',
+        count: 1,
+        textIncludes: ['○ Há 2d']
+      },
+      {
+        id: 'old-ended-chat-title',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-secondary-chat-title',
+        count: 1,
+        textIncludes: ['Auditoria de release v1.3']
+      }
+    ]
+  }
+}
+
+function buildNarrowVsWide() {
+  const arquitetoHomeId = 'a1530005-0000-4000-8000-000000000001'
+  const arquitetoEndedId = 'a1530005-0000-4000-8000-000000000002'
+  const analistaHomeId = 'a1530005-0000-4000-8000-000000000003'
+  const integradorHomeId = 'a1530005-0000-4000-8000-000000000004'
+  const integradorChatId = 'a1530005-0000-4000-8000-000000000005'
+
+  const arquiteto = createBot({
+    id: 'bot-arquiteto-cloud',
+    folder: 'arquiteto-cloud',
+    name: 'Arquiteto-Cloud',
+    roleLabel: 'Arquitetura · Cloud',
+    avatarSrc: 'assets/bot-mascots/D1.svg',
+    accentHex: '#0284c7',
+    liveState: 'working',
+    activeChatsCount: 1,
+    openItemsCount: 1,
+    ...chartFields({
+      homeChatId: arquitetoHomeId,
+      nowMs: NOW_MS,
+      total: 22,
+      payload: 12,
+      startContext: 180_000,
+      endContext: 320_000,
+      missRound: 16,
+      stepMinutes: 5
+    }),
+    recentNonHomeChat: recentChat({
+      chatId: arquitetoEndedId,
+      title: 'Revisar topologia de filas',
+      atMs: minutesAgo(40),
+      roundsCount: 8,
+      contextPct: 21
+    }),
+    lastActivityAtMs: NOW_MS
+  })
+  const arquitetoWorker = createWorker(arquiteto, {
+    dispatchId: 'ctx_ui153_arquiteto_w1',
+    startedAtMs: minutesAgo(15),
+    lastOutputAtMs: secondsAgo(12),
+    title: 'Migrar filas para worker pool',
+    fullTitle: 'Migrar filas para worker pool',
+    itemNumber: 301,
+    itemTitle: 'Migrar filas para worker pool',
+    workspaceLabel: 'infra-cloud',
+    worktreeBranch: 'feat/worker-pool',
+    workspaceId: 'ws-ui153-infra',
+    toolName: 'bash',
+    toolInput: 'npm test -- worker-pool',
+    lastMessage: 'Pool de workers ajustado e testes rodando',
+    fullLastMessage: 'Pool de workers ajustado e testes rodando'
+  })
+  arquiteto.activeWorkers = [arquitetoWorker]
+
+  const analista = createBot({
+    id: 'bot-analista-qa',
+    folder: 'analista-qa',
+    name: 'Analista-QA',
+    roleLabel: 'QA · Regressão',
+    avatarSrc: 'assets/bot-mascots/B1.svg',
+    accentHex: '#0f766e',
+    liveState: 'idle',
+    openItemsCount: 0,
+    chatRounds: cleanHomeSeries(hoursAgo(1)),
+    chatUsageId: analistaHomeId,
+    telemetryChat: homeChatRef(analistaHomeId, hoursAgo(1)),
+    latestChat: homeChatRef(analistaHomeId, hoursAgo(1)),
+    lastActivityAtMs: hoursAgo(1)
+  })
+
+  const integrador = createBot({
+    id: 'bot-integrador-api',
+    folder: 'integrador-api',
+    name: 'Integrador-API',
+    roleLabel: 'Integrações · API',
+    avatarSrc: 'assets/bot-mascots/F1.svg',
+    accentHex: '#ea580c',
+    liveState: 'working',
+    activeChatsCount: 2,
+    openItemsCount: 0,
+    chatRounds: cleanHomeSeries(minutesAgo(25)),
+    chatUsageId: integradorHomeId,
+    telemetryChat: homeChatRef(integradorHomeId, minutesAgo(25)),
+    latestChat: homeChatRef(integradorHomeId, minutesAgo(25)),
+    recentNonHomeChat: recentChat({
+      chatId: integradorChatId,
+      title: 'Validar contrato da API v2',
+      atMs: secondsAgo(10),
+      roundsCount: 2,
+      contextPct: 6,
+      isRunning: true
+    }),
+    lastActivityAtMs: secondsAgo(10)
+  })
+  integrador.activeWorkers = [
+    createSessionWorker(integrador, {
+      chatId: integradorChatId,
+      state: 'working',
+      startedAtMs: minutesAgo(6),
+      lastOutputAtMs: secondsAgo(10),
+      title: 'Validar contrato da API v2',
+      fullTitle: 'Validar contrato da API v2',
+      prompt: 'Validar o contrato da API v2 em paralelo',
+      fullPrompt: 'Validar o contrato da API v2 em paralelo'
+    })
+  ]
+
+  const item = createItem({
+    number: 301,
+    title: 'Migrar filas para worker pool',
+    bot: arquiteto,
+    stage: 'autor',
+    status: 'in-progress',
+    progressPct: 72,
+    nextStepLabel: 'Rodar suíte de integração do worker pool',
+    linkedDispatches: ['ctx_ui153_arquiteto_w1'],
+    createdAtMs: minutesAgo(50),
+    updatedAtMs: minutesAgo(2),
+    prNumber: 301,
+    prChecks: 'passed'
+  })
+
+  return {
+    ...scenarioBase(
+      'narrow-vs-wide',
+      'Largura larga (920px) com múltiplos bots',
+      'Render em 920px com bot ativo (worker + gráfico + chat encerrado), bot limpo compacto e bot com chat paralelo rodando; narrowWidth=420 e wideWidth=920 ficam expostos para o Estágio 2 auditar overflow/colisão nas duas larguras.',
+      WIDE_WIDTH,
+      'dark',
+      'pt-BR'
+    ),
+    snapshot: createSnapshot({
+      language: 'pt-BR',
+      bots: [arquiteto, analista, integrador],
+      items: [item]
+    }),
+    setup: {},
+    expectedBotIds: ['bot-arquiteto-cloud', 'bot-analista-qa', 'bot-integrador-api'],
+    checks: [
+      {
+        id: 'wide-bot-count',
+        selector: '.bots-grid .bot-card[data-bot-card]',
+        count: 3
+      },
+      {
+        id: 'arquiteto-worker-subcard',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector: '.thread[data-thread-key="ctx_ui153_arquiteto_w1"] .thread-legend',
+        count: 1,
+        textIncludes: ['Worker #1', 'feat/worker-pool']
+      },
+      {
+        id: 'arquiteto-chart-expanded',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector: '.bot-chart-block .bot-bar-col',
+        minCount: 1
+      },
+      {
+        id: 'arquiteto-chart-scope',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector: '.bot-chart-scope',
+        count: 1,
+        textIncludes: ['Home · 22 rodadas']
+      },
+      {
+        id: 'arquiteto-ended-chat',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector: '.bot-secondary-chat-row .bot-secondary-chat-state',
+        count: 1,
+        textIncludes: ['○ Há 40m']
+      },
+      {
+        id: 'analista-compact',
+        scopeBot: 'bot-analista-qa',
+        selector: '[data-idle-compact="1"]',
+        count: 1
+      },
+      {
+        id: 'integrador-running-chat',
+        scopeBot: 'bot-integrador-api',
+        selector: '.thread.session .thread-chat-title',
+        count: 1,
+        textIncludes: ['Validar contrato da API v2']
+      },
+      {
+        id: 'integrador-no-duplicate-row',
+        scopeBot: 'bot-integrador-api',
+        selector: '.bot-secondary-chat-row',
+        maxCount: 0
+      }
+    ]
+  }
+}
+
+function buildLightThemeAndEn() {
+  const releaseHomeId = 'a1530006-0000-4000-8000-000000000001'
+  const releaseEndedId = 'a1530006-0000-4000-8000-000000000002'
+  const platformHomeId = 'a1530006-0000-4000-8000-000000000003'
+  const platformEndedId = 'a1530006-0000-4000-8000-000000000004'
+  const validatorHomeId = 'a1530006-0000-4000-8000-000000000005'
+  const validatorChatId = 'a1530006-0000-4000-8000-000000000006'
+
+  const releaseCaptain = createBot({
+    id: 'bot-release-captain',
+    folder: 'release-captain',
+    name: 'Release Captain',
+    roleLabel: 'Release · Coordination',
+    avatarSrc: 'assets/bot-mascots/R3.svg',
+    accentHex: '#7c3aed',
+    liveState: 'idle',
+    openItemsCount: 0,
+    chatRounds: cleanHomeSeries(minutesAgo(20)),
+    chatUsageId: releaseHomeId,
+    telemetryChat: homeChatRef(releaseHomeId, minutesAgo(20)),
+    latestChat: homeChatRef(releaseHomeId, minutesAgo(20)),
+    recentNonHomeChat: recentChat({
+      chatId: releaseEndedId,
+      title: 'Post-release checklist follow-up',
+      atMs: minutesAgo(10),
+      roundsCount: 3,
+      contextPct: 5
+    }),
+    lastActivityAtMs: minutesAgo(10)
+  })
+
+  const platformDev = createBot({
+    id: 'bot-platform-dev',
+    folder: 'platform-dev',
+    name: 'Platform Dev',
+    roleLabel: 'Platform · Telemetry',
+    avatarSrc: 'assets/bot-mascots/D1.svg',
+    accentHex: '#0284c7',
+    liveState: 'working',
+    activeChatsCount: 1,
+    openItemsCount: 1,
+    ...chartFields({
+      homeChatId: platformHomeId,
+      nowMs: NOW_MS,
+      total: 14,
+      payload: 14,
+      startContext: 120_000,
+      endContext: 240_000,
+      missRound: 9,
+      stepMinutes: 4
+    }),
+    recentNonHomeChat: recentChat({
+      chatId: platformEndedId,
+      title: 'Nightly regression triage',
+      atMs: hoursAgo(1),
+      roundsCount: 6,
+      contextPct: 14
+    }),
+    lastActivityAtMs: NOW_MS
+  })
+  platformDev.activeWorkers = [
+    createWorker(platformDev, {
+      dispatchId: 'ctx_ui153_platform_w1',
+      startedAtMs: minutesAgo(7),
+      lastOutputAtMs: secondsAgo(8),
+      title: 'Harden telemetry pipeline retries',
+      fullTitle: 'Harden telemetry pipeline retries',
+      itemNumber: 401,
+      itemTitle: 'Harden telemetry pipeline retries',
+      workspaceLabel: 'telemetry-core',
+      worktreeBranch: 'feat/retry-budget',
+      workspaceId: 'ws-ui153-telemetry',
+      toolName: 'edit_file',
+      toolInput: 'src/retry.ts',
+      lastMessage: 'Retry budget implemented and unit tests green',
+      fullLastMessage: 'Retry budget implemented and unit tests green'
+    })
+  ]
+
+  const deliveryValidator = createBot({
+    id: 'bot-delivery-validator',
+    folder: 'delivery-validator',
+    name: 'Delivery Validator',
+    roleLabel: 'QA · Delivery Validation',
+    avatarSrc: 'assets/bot-mascots/B1.svg',
+    accentHex: '#0f766e',
+    liveState: 'working',
+    activeChatsCount: 2,
+    openItemsCount: 0,
+    chatRounds: cleanHomeSeries(minutesAgo(15)),
+    chatUsageId: validatorHomeId,
+    telemetryChat: homeChatRef(validatorHomeId, minutesAgo(15)),
+    latestChat: homeChatRef(validatorHomeId, minutesAgo(15)),
+    recentNonHomeChat: recentChat({
+      chatId: validatorChatId,
+      title: 'Validate release candidate 1.4',
+      atMs: secondsAgo(5),
+      roundsCount: 2,
+      contextPct: 8,
+      isRunning: true
+    }),
+    lastActivityAtMs: secondsAgo(5)
+  })
+  deliveryValidator.activeWorkers = [
+    createSessionWorker(deliveryValidator, {
+      chatId: validatorChatId,
+      state: 'working',
+      startedAtMs: minutesAgo(5),
+      lastOutputAtMs: secondsAgo(5),
+      title: 'Validate release candidate 1.4',
+      fullTitle: 'Validate release candidate 1.4',
+      prompt: 'Validate the release candidate 1.4 checklist',
+      fullPrompt: 'Validate the release candidate 1.4 checklist'
+    })
+  ]
+
+  const item = createItem({
+    number: 401,
+    title: 'Harden telemetry pipeline retries',
+    bot: platformDev,
+    stage: 'autor',
+    status: 'in-progress',
+    progressPct: 60,
+    nextStepLabel: 'Verify retry budget under load',
+    linkedDispatches: ['ctx_ui153_platform_w1'],
+    createdAtMs: minutesAgo(25),
+    updatedAtMs: minutesAgo(1),
+    prNumber: 401,
+    prChecks: 'pending'
+  })
+
+  return {
+    ...scenarioBase(
+      'light-theme-and-en',
+      'Tema claro + idioma inglês (en)',
+      'Tema claro (color-scheme: light e tokens --orca-* claros) com language=en cobrindo Home limpa, worker ativo, chat paralelo rodando, chat encerrado e gráfico; o Estágio 2 usa este cenário para contraste e vazamento de strings PT.',
+      NARROW_WIDTH,
+      'light',
+      'en'
+    ),
+    snapshot: createSnapshot({
+      language: 'en',
+      bots: [releaseCaptain, platformDev, deliveryValidator],
+      items: [item]
+    }),
+    setup: {},
+    expectedBotIds: ['bot-release-captain', 'bot-platform-dev', 'bot-delivery-validator'],
+    checks: [
+      {
+        id: 'release-clean-home-en',
+        scopeBot: 'bot-release-captain',
+        selector: '.bot-clean-home',
+        count: 1,
+        textIncludes: ['Clean Home'],
+        textNotIncludes: ['Home limpa']
+      },
+      {
+        id: 'release-ended-chat-en',
+        scopeBot: 'bot-release-captain',
+        selector: '.bot-secondary-chat-row .bot-secondary-chat-state',
+        count: 1,
+        textIncludes: ['10m ago'],
+        textNotIncludes: ['Há']
+      },
+      {
+        id: 'platform-chart-scope-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-chart-scope',
+        count: 1,
+        textIncludes: ['Home · 14 rounds'],
+        textNotIncludes: ['rodadas']
+      },
+      {
+        id: 'platform-chart-block',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-chart-block',
+        count: 1
+      },
+      {
+        id: 'platform-chart-bars',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-chart-area .bot-bar-col',
+        count: 14
+      },
+      {
+        id: 'platform-chart-miss-badge',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-miss-slot .miss-alert',
+        count: 1,
+        textIncludes: ['1× cache miss']
+      },
+      {
+        id: 'platform-cache-hit',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-chart-telemetry .cache-hit-pill',
+        count: 1,
+        textIncludes: ['cache hit']
+      },
+      {
+        id: 'platform-inline-legend-present',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-chart-block .bots-legend.bots-legend-inline',
+        count: 1
+      },
+      {
+        id: 'platform-worker-subcard',
+        scopeBot: 'bot-platform-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_platform_w1"] .thread-legend',
+        count: 1,
+        textIncludes: ['Worker #1', 'feat/retry-budget']
+      },
+      {
+        id: 'platform-ended-chat-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-secondary-chat-row .bot-secondary-chat-state',
+        count: 1,
+        textIncludes: ['1h ago'],
+        textNotIncludes: ['Há']
+      },
+      {
+        id: 'validator-clean-home-en',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-clean-home',
+        count: 1,
+        textIncludes: ['Clean Home'],
+        textNotIncludes: ['Home limpa']
+      },
+      {
+        id: 'validator-running-chat',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.thread.session .thread-chat-title',
+        count: 1,
+        textIncludes: ['Validate release candidate 1.4'],
+        attrs: { 'data-chat-id': 'a1530006-0000-4000-8000-000000000006' }
+      },
+      {
+        id: 'validator-no-duplicate-row',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-secondary-chat-row',
+        maxCount: 0
+      },
+      {
+        id: 'theme-light-bot-count',
+        selector: '.bots-grid .bot-card[data-bot-card]',
+        count: 3
+      }
+    ]
+  }
+}
+
+export function loadScenarios() {
+  return [
+    buildCleanHomeIdle(),
+    buildWorkerPlusChatRunning(),
+    buildParallelChatRunning(),
+    buildHomeActiveWithChart(),
+    buildNarrowVsWide(),
+    buildLightThemeAndEn()
+  ]
+}
