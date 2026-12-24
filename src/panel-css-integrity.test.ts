@@ -337,7 +337,7 @@ test('Integridade CSS e preservação de classes dinâmicas, gráfico, anel radi
     '.bot-tokens',
     '.bot-home-prompt',
     '.pa-row-foot',
-    '.thread-foot',
+    '.thread-legend',
     '.thread-worker-name',
     '.thread-title',
     '.thread-copy-id'
@@ -463,7 +463,7 @@ test('Regressão de faxina: legado órfão removido e sem duplicações sobrescr
     (cleanCss.match(new RegExp(`^${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{`, 'gm')) ?? []).length
   assert.equal(startsWithRule('.bot-card'), 1)
   assert.equal(startsWithRule('.bot-name'), 1)
-  assert.equal(startsWithRule('.thread-foot'), 1)
+  assert.equal(startsWithRule('.thread-legend'), 1)
   assert.equal(startsWithRule('.bot-home-prompt'), 1)
   assert.equal(startsWithRule('.bot-head'), 0)
   assert.equal(startsWithRule('.bot-metrics'), 0)
