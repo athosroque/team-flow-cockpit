@@ -998,14 +998,28 @@ function recentNonHomeChatHtml(bot: BotNode, now: number = relativeNow()): strin
   ]
     .filter(Boolean)
     .join(' · ')
-  return `<button type="button" class="bot-secondary-chat-row" data-open-bot="${esc(bot.id)}" data-bot-name="${esc(bot.name)}" data-bot-folder="${esc(bot.folder)}" data-chat-id="${esc(sessionId)}"${hostId ? ` data-host-id="${esc(hostId)}"` : ''} data-open-recent-chat="${esc(sessionId)}" title="${escapeHtml(tooltip)}" aria-label="${escapeHtml(tooltip)}">
+  const openAttrs = [
+    `data-open-bot="${esc(bot.id)}"`,
+    `data-bot-name="${esc(bot.name)}"`,
+    `data-bot-folder="${esc(bot.folder)}"`,
+    `data-chat-id="${esc(sessionId)}"`,
+    hostId ? `data-host-id="${esc(hostId)}"` : '',
+    `data-open-recent-chat="${esc(sessionId)}"`
+  ]
+    .filter(Boolean)
+    .join(' ')
+  const openTitle = `Abrir chat ${sessionId} de ${bot.name} no Orca`
+  return `<div class="bot-secondary-chat-row" data-dom-key="recent-chat:${esc(sessionId)}" data-recent-chat-row="${esc(sessionId)}">
         <span class="bot-secondary-chat-main">
-          <span class="bot-secondary-chat-title" title="${escapeHtml(titleRaw || displayTitle)}">💬 ${escapeHtml(displayTitle)}</span>
-          <span class="bot-secondary-chat-arrow" aria-hidden="true">↗</span>
-          <span class="bot-secondary-chat-meta">${esc(meta)}</span>
+          <button type="button" class="bot-secondary-chat-title-btn" ${openAttrs} title="${escapeHtml(tooltip)}" aria-label="${escapeHtml(tooltip)}">
+            <span class="bot-secondary-chat-title" title="${escapeHtml(titleRaw || displayTitle)}">💬 ${escapeHtml(displayTitle)}</span>
+            <span class="bot-secondary-chat-arrow" aria-hidden="true">↗</span>
+          </button>
+          <span class="bot-secondary-chat-meta" title="${esc(meta)}">${esc(meta)}</span>
         </span>
         <span class="${stateClass}"${stateAttrs} title="${esc(stateTitle)}">${esc(stateLabel)}</span>
-      </button>`
+        <button type="button" class="mini-btn bot-secondary-chat-open" ${openAttrs} title="${esc(openTitle)}" aria-label="${esc(openTitle)}">Abrir chat ↗</button>
+      </div>`
 }
 
 function recentNonHomeChatSlotHtml(bot: BotNode, now: number = relativeNow()): string {
@@ -3256,6 +3270,85 @@ function workerToolLogPanelHtml(worker: WorkerExecution): string {
   return `<div class="thread-tool-log" data-dom-key="thread-tool-log:${esc(key)}" data-tool-log-worker="${esc(key)}">${body}</div>`
 }
 
+interface WorkerNoteBlock {
+  text: string
+  full: string
+}
+
+interface WorkerNoteBlocks {
+  message?: WorkerNoteBlock
+  progress?: WorkerNoteBlock
+}
+
+/** Normaliza texto de nota para comparar sem ruído de espaços/reticências/caixa. */
+function normalizeWorkerNoteText(value: string | null | undefined): string {
+  return (value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/(?:\s*(?:\.{3,}|…))+$/u, '')
+    .trim()
+    .toLowerCase()
+}
+
+/** Elimina `Progresso` redundante e mantém a versão mais completa em `Última mensagem`. */
+function resolveWorkerNoteBlocks(worker: WorkerExecution): WorkerNoteBlocks {
+  const messageText = (worker.lastMessage ?? '').trim()
+  const messageFull = (worker.fullLastMessage || messageText).trim()
+  const progressText = (worker.progressHint ?? '').trim()
+  const progressFull = (worker.fullProgressHint || progressText).trim()
+  const taskShort = (worker.title ?? '').trim()
+  const taskFull = (worker.fullTitle ?? (worker.title ?? '')).trim()
+  const progressShown =
+    Boolean(progressText) &&
+    progressText !== taskShort &&
+    (!taskFull || progressFull !== taskFull)
+  const message = messageText ? { text: messageText, full: messageFull || messageText } : undefined
+  if (!progressShown) return message ? { message } : {}
+  const progress = { text: progressText, full: progressFull || progressText }
+  if (!message) return { progress }
+  const messageNorm = normalizeWorkerNoteText(message.full)
+  const progressNorm = normalizeWorkerNoteText(progress.full)
+  if (!progressNorm) return { message }
+  if (!messageNorm) return { progress }
+  if (progressNorm === messageNorm || messageNorm.includes(progressNorm)) return { message }
+  if (progressNorm.includes(messageNorm)) return { message: progress }
+  return { message, progress }
+}
+
+function sessionChatIdOf(worker: WorkerExecution, bot: BotNode): string {
+  const direct = (worker.chatId ?? '').trim()
+  if (direct) return direct
+  const dispatchId = (worker.dispatchId ?? '').trim()
+  const prefix = `session:${bot.id}:`
+  if (!dispatchId.toLowerCase().startsWith(prefix.toLowerCase())) return ''
+  const suffix = dispatchId.slice(prefix.length).trim()
+  return suffix && suffix.toLowerCase() !== 'home' ? suffix : ''
+}
+
+function workerChatOpenTarget(
+  worker: WorkerExecution,
+  bot: BotNode
+): { chatId: string; attrs: string } | undefined {
+  const chatId = sessionChatIdOf(worker, bot)
+  if (!chatId) return undefined
+  const hostId = (worker.hostId ?? bot.hostId ?? '').trim()
+  const attrs = [
+    `data-open-bot="${esc(bot.id)}"`,
+    `data-bot-name="${esc(bot.name)}"`,
+    `data-bot-folder="${esc(bot.folder)}"`,
+    `data-chat-id="${esc(chatId)}"`,
+    hostId ? `data-host-id="${esc(hostId)}"` : ''
+  ]
+    .filter(Boolean)
+    .join(' ')
+  return { chatId, attrs }
+}
+
+function copyableWorkerDispatchId(dispatchId: string | undefined): string {
+  const id = (dispatchId ?? '').trim()
+  return /^ctx_/i.test(id) ? id : ''
+}
+
 function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode): string {
   const activeLocale = activePanelLocale(snapshot)
   const thresholds = resolveThresholds(snapshot?.thresholds)
@@ -3293,7 +3386,9 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   const linkedItem = resolveLinkedItemForWorker(worker, snapshot)
   const linkedItemKey = linkedItem ? itemOpenKey(linkedItem, snapshot) : ''
   const friendlyLabel = friendlyWorkerLabel(worker, ordinals, { linkedItem: Boolean(linkedItem) })
-  const technicalCopyTitle = technicalIdCopyTitle(worker.dispatchId)
+  const copyableDispatchId = isSession ? '' : copyableWorkerDispatchId(worker.dispatchId)
+  const technicalCopyTitle = copyableDispatchId ? technicalIdCopyTitle(copyableDispatchId) : ''
+  const chatOpenTarget = isSession ? workerChatOpenTarget(worker, parentBot) : undefined
   const startedAt = worker.stateStartedAtMs ?? worker.startedAtMs
   const elapsed = elapsedCompact(startedAt, now)
   const totalDuration = workerTotalDurationText(worker)
@@ -3322,8 +3417,9 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
       ? `● <span class="thread-state-verb">${esc(threadStatusLabel(worker))} · </span>${stateTimeHtml}`
       : `● ${esc(threadStatusLabel(worker))}`
   const messageFull = worker.fullLastMessage ?? worker.lastMessage ?? ''
-  const messageLine = worker.lastMessage
-    ? `<div class="thread-line" data-dom-key="thread-message:${esc(worker.dispatchId)}"><span class="k">Última mensagem</span><span title="${esc(messageFull)}">${esc(worker.lastMessage)}</span></div>`
+  const noteBlocks = resolveWorkerNoteBlocks(worker)
+  const messageLine = noteBlocks.message
+    ? `<div class="thread-line" data-dom-key="thread-message:${esc(worker.dispatchId)}"><span class="k">Última mensagem</span><span title="${esc(noteBlocks.message.full)}">${esc(noteBlocks.message.text)}</span></div>`
     : ''
   const attentionKind = workerAttentionKind(worker)
   const activelyExecuting =
@@ -3345,29 +3441,41 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   ]
     .filter(Boolean)
     .join(' · ')
-  const workspaceButton = workspaceTarget
-    ? `<button class="mini-btn thread-open-ws" ${workspaceAttrs} title="Ir para o workspace desta execução (${esc(wsTitle)})">Abrir ↗</button>`
-    : ''
-  const workerIdentityHtml = isSession
-    ? `<span class="thread-worker-name" title="${esc(linkedItem ? 'Chat de handoff vinculado ao item' : 'Chat')}">💬 ${esc(friendlyLabel)}</span>`
-    : workspaceTarget
-      ? `<button type="button" class="thread-worker-name" ${workspaceAttrs} title="${esc(workspaceOpenTitle)}">⚙ ${esc(friendlyLabel)}</button><button type="button" class="thread-copy-id" data-copy-dispatch-id="${esc(worker.dispatchId)}" title="${esc(technicalCopyTitle)}" aria-label="${esc(technicalCopyTitle)}">⧉</button>`
-      : `<span class="thread-worker-name">⚙ ${esc(friendlyLabel)}</span><button type="button" class="thread-copy-id" data-copy-dispatch-id="${esc(worker.dispatchId)}" title="${esc(technicalCopyTitle)}" aria-label="${esc(technicalCopyTitle)}">⧉</button>`
-  const worktreeInline = wsLabelDisplay || branch
-    ? `<span class="thread-foot-sep" aria-hidden="true">·</span><span class="thread-ws" title="${esc(wsTitle || worker.workspaceId || wsLabelDisplay)}">🌿 <span class="thread-ws-name">${esc(wsLabelDisplay || branch || '—')}</span>${branch && !branchRedundant ? ` <code title="${esc(rawBranch)}">${esc(branch)}</code>` : ''}</span>`
-    : ''
-  const workspaceFoot = `<div class="thread-foot" data-dom-key="thread-foot:${esc(worker.dispatchId)}">
-      <span class="thread-foot-left">${workerIdentityHtml}${worktreeInline}</span>
-      ${workspaceButton}
-    </div>`
   const showHost = workerHostDiffers(worker, parentBot)
   const reviewStatus = linkedItem ? reviewStatusForItem(linkedItem, worker) : null
   const itemBadgeTitle = linkedItem
     ? `Item #${linkedItem.number} · ${taskStatusLabel(linkedItem.status)}${linkedItem.title ? ` · ${linkedItem.title}` : ''}`
     : ''
-  const titleHtml = linkedItem
-    ? `<button type="button" class="thread-title thread-title-link" data-open-item="${esc(linkedItemKey)}" title="${esc(`${itemBadgeTitle} · Abrir drawer do item`)}">${title}</button>`
-    : `<span class="thread-title" title="${esc(`${worker.parentBotName} · ${titleFull}`)}">${title}</span>`
+  const titleInner = `<span class="thread-title-text">${title}</span><span class="thread-open-arrow" aria-hidden="true">↗</span>`
+  const chatOpenTitle = chatOpenTarget
+    ? `Abrir chat de ${parentBot.name}: ${titleFull}`
+    : ''
+  const titleHtml = isSession
+    ? chatOpenTarget
+      ? `<button type="button" class="thread-title thread-title-link thread-chat-title" ${chatOpenTarget.attrs} title="${esc(chatOpenTitle)}" aria-label="${esc(chatOpenTitle)}">${titleInner}</button>`
+      : `<span class="thread-title" title="${esc(`${worker.parentBotName} · ${titleFull}`)}">${title}</span>`
+    : workspaceTarget
+      ? `<button type="button" class="thread-title thread-title-link" ${workspaceAttrs} title="${esc(`${workspaceOpenTitle}: ${titleFull}`)}" aria-label="${esc(`${workspaceOpenTitle}: ${titleFull}`)}">${titleInner}</button>`
+      : `<span class="thread-title" title="${esc(`${worker.parentBotName} · ${titleFull}`)}">${title}</span>`
+  const itemButtonHtml = linkedItem
+    ? `<button type="button" class="mini-btn thread-item-link" data-open-item="${esc(linkedItemKey)}" title="${esc(`${itemBadgeTitle} · Abrir drawer do item`)}" aria-label="${esc(`Abrir Item #${linkedItem.number} no drawer`)}">Item #${esc(linkedItem.number)}</button>`
+    : ''
+  const chatOpenButtonHtml =
+    isSession && chatOpenTarget
+      ? `<button type="button" class="mini-btn thread-chat-open" ${chatOpenTarget.attrs} title="${esc(`Abrir chat ${chatOpenTarget.chatId} de ${parentBot.name} no Orca`)}" aria-label="${esc(`Abrir chat ${chatOpenTarget.chatId} de ${parentBot.name} no Orca`)}">Abrir chat ↗</button>`
+      : ''
+  const workerIdentityHtml = isSession
+    ? `<span class="thread-worker-name" title="${esc(linkedItem ? 'Chat de handoff vinculado ao item' : 'Chat')}">💬 ${esc(friendlyLabel)}</span>`
+    : workspaceTarget
+      ? `<button type="button" class="thread-worker-name" ${workspaceAttrs} title="${esc(workspaceOpenTitle)}" aria-label="${esc(workspaceOpenTitle)}">⚙ ${esc(friendlyLabel)}</button>`
+      : `<span class="thread-worker-name">⚙ ${esc(friendlyLabel)}</span>`
+  const copyButtonHtml = copyableDispatchId
+    ? `<button type="button" class="thread-copy-id" data-copy-dispatch-id="${esc(copyableDispatchId)}" title="${esc(technicalCopyTitle)}" aria-label="${esc(technicalCopyTitle)}">⧉</button>`
+    : ''
+  const worktreeInline = wsLabelDisplay || branch
+    ? `<span class="thread-legend-sep" aria-hidden="true">·</span><span class="thread-ws" title="${esc(wsTitle || worker.workspaceId || wsLabelDisplay)}">🌿 <span class="thread-ws-name">${esc(wsLabelDisplay || branch || '—')}</span>${branch && !branchRedundant ? ` <code title="${esc(rawBranch)}">${esc(branch)}</code>` : ''}</span>`
+    : ''
+  const legendHtml = `<div class="thread-legend" data-dom-key="thread-legend:${esc(worker.dispatchId)}">${workerIdentityHtml}${copyButtonHtml}${worktreeInline}</div>`
   const reviewStatusHtml =
     reviewStatus && !activelyExecuting
       ? `<span class="pill thread-review-status ${reviewStatus.tone}" title="${esc(reviewStatus.title)}">${esc(reviewStatus.label)}</span>`
@@ -3388,16 +3496,8 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
         ? `<div class="thread-line" data-dom-key="thread-pedido:${esc(worker.dispatchId)}"><span class="k">Pedido</span><span class="pedido-text" title="${esc(pedidoTitle)}">${esc(pedidoVisible)}</span></div>`
         : ''
     : ''
-  const progressShort = (worker.progressHint ?? '').trim()
-  const progressFull = (worker.fullProgressHint ?? worker.progressHint ?? '').trim()
-  const taskShort = (worker.title ?? '').trim()
-  const taskFull = (worker.fullTitle ?? worker.title ?? '').trim()
-  const showProgress =
-    Boolean(progressShort) &&
-    progressShort !== taskShort &&
-    (!taskFull || progressFull !== taskFull)
-  const progressLine = showProgress
-    ? `<div class="thread-line" data-dom-key="thread-progress:${esc(worker.dispatchId)}"><span class="k">Progresso</span><span title="${esc(progressFull)}">${esc(worker.progressHint ?? '')}</span></div>`
+  const progressLine = noteBlocks.progress
+    ? `<div class="thread-line" data-dom-key="thread-progress:${esc(worker.dispatchId)}"><span class="k">Progresso</span><span title="${esc(noteBlocks.progress.full)}">${esc(noteBlocks.progress.text)}</span></div>`
     : ''
   const telemetryHtml = expanded ? workerTelemetryHtml(worker, friendlyLabel) : ''
   const body = expanded
@@ -3409,7 +3509,6 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
         ${messageLine}
         ${progressLine}
         ${childrenHtml(worker)}
-        ${workspaceFoot}
       </div>`
     : ''
   const peekState = worker.workspaceId ? openTerminalPeeks.get(worker.workspaceId) : undefined
@@ -3426,7 +3525,12 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
         ${icon}
         <div class="thread-head-main">
           ${headBadgesHtml}
-          ${titleHtml}
+          <div class="thread-title-row">
+            ${titleHtml}
+            ${itemButtonHtml}
+            ${chatOpenButtonHtml}
+          </div>
+          ${legendHtml}
           ${
             isSession
               ? `<div class="thread-subline thread-subline-session">${workerModelHtml(worker)}</div>`
@@ -3501,9 +3605,12 @@ function botHomeSession(bot: BotNode): WorkerExecution | undefined {
   return bot.activeWorkers.find((worker) => isOwnHomeSession(worker, bot))
 }
 
-/** Subcards renderizados abaixo do card: workers e chats/handoffs paralelos, nunca a Home. */
+/** Subcards renderizados abaixo do card: workers primeiro, chats/handoffs paralelos depois, nunca a Home. */
 function botParallelSubcards(bot: BotNode): WorkerExecution[] {
-  return bot.activeWorkers.filter((worker) => !isOwnHomeSession(worker, bot))
+  const subcards = bot.activeWorkers.filter((worker) => !isOwnHomeSession(worker, bot))
+  const workers = subcards.filter((worker) => !isHomeSession(worker))
+  const chats = subcards.filter((worker) => isHomeSession(worker))
+  return [...workers, ...chats]
 }
 
 function botScopePill(subcards: readonly WorkerExecution[]): string {
@@ -3832,10 +3939,10 @@ function botCard(
         <span class="bot-chart-scope pa-row-scope${scope.clean ? ' bot-clean-home' : ''}" title="${esc(scope.title)}">${esc(scope.summary)}</span>
         ${chartToggle}
       </div>
-      ${recentNonHomeChatSlotHtml(bot, now)}
       <div class="bot-chart-slot" data-bot-chart-slot="${esc(bot.id)}">${chartHtml}</div>
       ${homePromptLine}
       ${threads}
+      ${recentNonHomeChatSlotHtml(bot, now)}
     </div>`
 }
 
@@ -5528,6 +5635,7 @@ function setControlOpening(control: HTMLElement, opening: boolean): void {
     if (control.dataset.opening === '1') return
     control.dataset.opening = '1'
     control.dataset.idleLabel = control.textContent ?? ''
+    if (control.firstElementChild) control.dataset.idleHtml = control.innerHTML
     control.setAttribute('aria-busy', 'true')
     control.classList.add('is-opening')
     if ('disabled' in control) (control as HTMLButtonElement).disabled = true
@@ -5539,6 +5647,11 @@ function setControlOpening(control: HTMLElement, opening: boolean): void {
   control.removeAttribute('aria-busy')
   control.classList.remove('is-opening')
   if ('disabled' in control) (control as HTMLButtonElement).disabled = false
+  if (control.dataset.idleHtml !== undefined) {
+    control.innerHTML = control.dataset.idleHtml
+    delete control.dataset.idleHtml
+    return
+  }
   if (control.dataset.idleLabel !== undefined) control.textContent = control.dataset.idleLabel
 }
 
@@ -6352,6 +6465,8 @@ root.addEventListener('click', (event) => {
     return
   }
   if (target.dataset.toggleThread) {
+    event.preventDefault?.()
+    event.stopPropagation?.()
     const id = target.dataset.toggleThread
     if (expandedThreads.has(id)) expandedThreads.delete(id)
     else expandedThreads.add(id)
@@ -6364,15 +6479,20 @@ root.addEventListener('click', (event) => {
     return
   }
   if (target.dataset.openBot) {
+    event.preventDefault?.()
+    event.stopPropagation?.()
     void runOpenBot(target)
     return
   }
   if (target.dataset.openWorkspace !== undefined && target.dataset.openWorkspace !== null && target.hasAttribute('data-open-workspace')) {
+    event.preventDefault?.()
     event.stopPropagation?.()
     void runOpenWorkspace(target)
     return
   }
   if (target.dataset.copyDispatchId) {
+    event.preventDefault?.()
+    event.stopPropagation?.()
     void copyTechnicalId(target, target.dataset.copyDispatchId)
     return
   }
@@ -6445,6 +6565,7 @@ root.addEventListener('click', (event) => {
       renderDrawer()
     }
   } else if (target.dataset.openItem) {
+    event.preventDefault?.()
     event.stopPropagation?.()
     kanbanMenuOpenKey = null
     selectedItem = target.dataset.openItem

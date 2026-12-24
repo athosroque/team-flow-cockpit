@@ -397,6 +397,12 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Executando', 'Working'],
   ['Falhou', 'Failed'],
   ['Abrir ↗', 'Open ↗'],
+  ['Abrir chat ↗', 'Open chat ↗'],
+  ['Abrir drawer do item', 'Open item in drawer'],
+  ['Abrir workspace do worker', 'Open worker workspace'],
+  ['Chat de handoff vinculado ao item', 'Handoff chat linked to item'],
+  ['Chat de handoff', 'Handoff chat'],
+  ['💬 Chat de handoff', '💬 Handoff chat'],
   ['Abrir Worktree ↗', 'Open Worktree ↗'],
   ['Abrir Checks ↗', 'Open Checks ↗'],
   ['Fechar ✕', 'Close ✕'],
@@ -517,7 +523,12 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/· Há (\d+)([smhd])/g, '· $1$2 ago')
     .replace(/· Agora\b/g, '· Just now')
     .replace(/^Abrir Home de (.+)$/, 'Open $1 Home')
-  .replace(/^Abrir chat de /, 'Open chat of ')
+    .replace(/^Abrir chat de /, 'Open chat of ')
+    .replace(/^Abrir chat (\S+) de (.+) no Orca$/, 'Open chat $1 of $2 in Orca')
+    .replace(/^Abrir Item #(\d+) no drawer$/, 'Open Item #$1 in drawer')
+    .replace(/ · Abrir drawer do item$/g, ' · Open item in drawer')
+    .replace(/^Abrir workspace do worker:\s*/, 'Open worker workspace: ')
+    .replace(/^Copiar ID técnico: /, 'Copy technical ID: ')
     .replace(/ · última atividade /g, ' · last activity ')
     .replace(/ · modelo /g, ' · model ')
     .replace(/ · sessão /g, ' · session ')
@@ -538,7 +549,7 @@ export function translatePanelDomToEnglish(container: {
   }>
 }): void {
   const selector =
-    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-clean-home, .bot-home-name, .bot-secondary-chat-row, .bot-secondary-chat-title, .bot-secondary-chat-meta, .bot-secondary-chat-state'
+    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-clean-home, .bot-home-name, .bot-secondary-chat-row, .bot-secondary-chat-title, .bot-secondary-chat-title-btn, .bot-secondary-chat-open, .bot-secondary-chat-meta, .bot-secondary-chat-state, .thread-title-link, .thread-worker-name, .thread-copy-id'
   for (const el of container.querySelectorAll(selector)) {
     if (el.childNodes) {
       for (const node of el.childNodes) {
