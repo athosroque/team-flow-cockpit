@@ -40,6 +40,7 @@ import {
   readWorkerToolLogs,
   type WorkerToolLogInput
 } from './worker-tool-log'
+import { readSessionTaskChecklistsFromDatabase } from './session-tasks'
 import {
   MIN_VALID_TIMESTAMP_MS as MIN_VALID_MS,
   parseUtcTimestampMs,
@@ -87,6 +88,8 @@ export interface LocalUsageReadOptions extends LocalRuntimeReadOptions {
   workerOrdinals?: Record<string, number>
   /** Workers ativos cujo mini-log de tools será coletado; vazio/ausente = nenhum. */
   activeWorkers?: readonly WorkerToolLogInput[]
+  /** Sessões adicionais relevantes para checklists (chats/workers/itens além dos já lidos). */
+  taskSessionIds?: readonly string[]
   /** Desliga a projeção do Feed Temporal (default: ligada). */
   includeActivityFeed?: boolean
 }
@@ -1094,6 +1097,29 @@ export async function readLocalUsage(
     const itemEventTextsByUid = readItemEventTexts(botItemsDb)
 
     const contexts = readContexts(orchestrationDb)
+    const taskSessionIds: string[] = []
+    const seenTaskSessionIds = new Set<string>()
+    const addTaskSessionId = (value: string | undefined): void => {
+      const clean = value?.trim()
+      if (!clean) return
+      const key = clean.toLowerCase()
+      if (seenTaskSessionIds.has(key)) return
+      seenTaskSessionIds.add(key)
+      taskSessionIds.push(clean)
+    }
+    for (const chatId of chatIdFilter ?? []) addTaskSessionId(chatId)
+    for (const item of items) addTaskSessionId(item.chatId)
+    for (const context of contexts) {
+      addTaskSessionId(nonEmptyString(context.assignee_orca_session_id))
+      addTaskSessionId(nonEmptyString(context.creator_orca_session_id))
+    }
+    for (const sessionId of options.taskSessionIds ?? []) {
+      if (typeof sessionId === 'string') addTaskSessionId(sessionId)
+    }
+    if (taskSessionIds.length > 0) {
+      const tasks = readSessionTaskChecklistsFromDatabase(domainDb, taskSessionIds)
+      if (Object.keys(tasks).length > 0) snapshot.sessionTasks = tasks
+    }
     const workerStates = readWorkerStates(orchestrationDb)
     const dockFacts = readWorkerDockFacts(orchestrationDb)
     const presences = readWorkerPresences(orchestrationDb)

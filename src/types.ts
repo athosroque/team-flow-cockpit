@@ -282,10 +282,36 @@ export interface WorkerToolLogState {
   entries: WorkerToolLogEntry[]
 }
 
+/** Status de uma etapa do checklist de tarefas da sessão (`update_steps`/`todowrite`). */
+export type TaskChecklistStepStatus = 'done' | 'in_progress' | 'pending' | 'skipped' | 'failed';
+
+/** Ferramenta de origem do checklist (`update_steps` ou `todowrite`). */
+export type TaskChecklistSource = 'update_steps' | 'todowrite';
+
+/** Etapa normalizada do checklist (título limpo e truncado em `MAX_TASK_TITLE_CHARS`). */
+export interface TaskChecklistStep {
+  title: string;
+  status: TaskChecklistStepStatus;
+}
+
+/** Checklist da sessão vindo da última tool-call `update_steps`/`todowrite` pós-`/clear`. */
+export interface SessionTaskChecklist {
+  done: number;
+  total: number;
+  currentTitle?: string;
+  steps?: TaskChecklistStep[];
+  truncated?: boolean;
+  summaryOnly?: boolean;
+  updatedAtMs?: number;
+  source?: TaskChecklistSource;
+}
+
 /** Dados locais de tempo/tokens agregados pelo worker (JSON puro; nunca vai inteiro ao painel). */
 export interface LocalUsageSnapshot {
   /** chatId (lowercase) -> modelo/provedor selecionado na sessão do Orca. */
   sessionModels?: Record<string, SessionModelInfo>
+  /** sessionId (lowercase) -> checklist de tarefas da sessão (`update_steps`/`todowrite`). */
+  sessionTasks?: Record<string, SessionTaskChecklist>
   /** chatId (lowercase) -> tokens acumulados da(s) sessão(ões) nativa(s) do chat. */
   chatTokens: Record<string, TokenUsageSummary>
   /** chatId (lowercase) -> rodadas da(s) sessão(ões) nativa(s) atual(is) do chat; `clean: true` = pós-`/clear`/virgem (0 rodadas). */
@@ -481,6 +507,8 @@ export interface WorkerExecution {
   cacheMisses?: number
   /** Mini-log das últimas 5 tools (somente workers ativos; `telemetryAvailable` explícito). */
   toolLog?: WorkerToolLogState
+  /** Checklist da sessão do worker ou chat paralelo em execução, quando houver. */
+  tasks?: SessionTaskChecklist
 }
 
 /** Metadados factuais de um chat do bot (Home ou chat paralelo `--chat new`). */
@@ -537,6 +565,8 @@ export interface RecentNonHomeChat {
   status: 'active' | 'recent'
   /** Rótulo do modelo real do chat, quando conhecido. */
   modelLabel?: string
+  /** Checklist da sessão do chat paralelo, quando houver. */
+  tasks?: SessionTaskChecklist
 }
 
 export interface BotNode {
@@ -622,6 +652,8 @@ export interface BotNode {
   lastActivityAtMs?: number
   /** Última atividade real do bot em BRT (`DD/MM/YYYY HH:MM BRT`). */
   lastActivityAt?: string
+  /** Checklist da sessão Home do bot, somente quando há etapas. */
+  homeTasks?: SessionTaskChecklist
 }
 
 export interface TaskFlowItem {
@@ -706,6 +738,8 @@ export interface TaskFlowItem {
   closeNote?: string
   /** Tempo/tokens reais do item (por worker e bot principal), quando houver dado local. */
   usage?: ItemUsage
+  /** Checklist da execução/sessão vinculada ao item, quando houver. */
+  tasks?: SessionTaskChecklist
 }
 
 export interface FlowEdge {
