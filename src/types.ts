@@ -525,11 +525,15 @@ export interface RecentNonHomeChat {
   rounds?: TokenRoundSeries
   /** Última atividade real do chat em ms UTC. */
   activityAtMs?: number
+  /** Última atividade real do chat em ms UTC (alias explícito de `activityAtMs`). */
+  lastActivityAtMs?: number
   /** Última atividade real do chat em BRT (`DD/MM/YYYY HH:MM BRT`). */
   activityAt?: string
-  /** `true` quando o chat está aberto/ativo no Orca. */
+  /** `true` quando o chat está aberto/ativo no Orca (não significa execução em andamento). */
   isActive: boolean
-  /** `active` (chat aberto/ativo) ou `recent` (chat fechado com telemetria). */
+  /** `true` quando o chat está executando agora (`working`/`running`) ou listado nas linhas ativas/subcards do bot. */
+  isRunning?: boolean
+  /** `active` (chat aberto) ou `recent` (chat fechado com telemetria). */
   status: 'active' | 'recent'
   /** Rótulo do modelo real do chat, quando conhecido. */
   modelLabel?: string
