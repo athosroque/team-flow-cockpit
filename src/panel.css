@@ -685,16 +685,15 @@ html, body {
 .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .avatar.sm { width: 24px; height: 24px; font-size: 9px; }
 .avatar.xs { width: 16px; height: 16px; font-size: 7px; }
+.chat-origin-avatar { width: 20px; height: 20px; flex: 0 0 20px; font-size: 9px; border-radius: 50%; }
+.chat-origin-avatar img { object-fit: cover; }
+.chat-origin-avatar-fallback {
+  background: color-mix(in srgb, var(--tf-muted) 16%, transparent);
+  color: var(--tf-muted);
+  font-size: 10px;
+}
 .worker-icon { width: 20px; height: 20px; border-radius: 5px; object-fit: contain; flex: 0 0 auto; background: var(--tf-card); }
 .worker-icon-fallback { display: inline-flex; align-items: center; justify-content: center; color: var(--tf-muted); font-size: 12px; line-height: 1; }
-.worker-icon-btn {
-  display: inline-flex; align-items: center; justify-content: center;
-  padding: 0; margin: 0; border: 0; background: transparent; color: inherit;
-  font: inherit; cursor: pointer; flex: 0 0 auto; border-radius: 5px;
-}
-.worker-icon-btn:hover { filter: brightness(1.14); }
-.worker-icon-btn:hover .worker-icon { box-shadow: 0 0 0 2px color-mix(in srgb, var(--tf-wait) 55%, transparent); }
-.worker-icon-btn:focus-visible { outline: 2px solid var(--orca-ring, var(--tf-wait)); outline-offset: 1px; }
 
 /* ---------- Legenda semântica ---------- */
 .legend {
@@ -1186,6 +1185,10 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .thread-title-text {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.thread-title-static {
+  display: inline-flex; align-items: center; gap: 3px;
+  min-width: 0; max-width: 100%;
+}
 .thread-open-arrow {
   flex: 0 0 auto; color: var(--tf-muted); font-size: 9.5px; font-weight: 700; line-height: 1;
 }
@@ -1193,7 +1196,7 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .thread-title-link:hover .thread-title-text { text-decoration: underline; }
 .thread-title-link:hover .thread-open-arrow { color: var(--tf-wait-ink); }
 .thread-title-link:focus-visible { outline: 2px solid var(--orca-ring, var(--tf-wait)); outline-offset: 1px; border-radius: 3px; }
-.thread-item-link, .thread-chat-open {
+.thread-item-link {
   flex: 0 0 auto; padding: 1px 6px; font-size: 9.5px; line-height: 1.35; border-radius: 5px;
   color: var(--tf-text-2);
 }
@@ -1343,12 +1346,6 @@ a.pr-pill:hover { filter: brightness(1.08); }
   font-weight: 700;
 }
 .thread-worker-name { font-weight: 700; color: var(--tf-fg); white-space: nowrap; flex: 0 0 auto; }
-button.thread-worker-name {
-  border: 0; background: transparent; color: inherit; font: inherit; font-weight: 700;
-  padding: 0; margin: 0; cursor: pointer; text-align: left;
-}
-button.thread-worker-name:hover { color: var(--tf-wait-ink); text-decoration: underline; }
-button.thread-worker-name:focus-visible { outline: 2px solid var(--orca-ring, var(--tf-wait)); outline-offset: 1px; border-radius: 3px; }
 .thread-copy-id {
   border: 1px solid var(--tf-border); background: var(--tf-card); color: var(--tf-muted);
   border-radius: 4px; cursor: pointer; font: inherit; font-size: 10px; line-height: 1;
@@ -3330,7 +3327,7 @@ span.handoff-pill { cursor: default; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 4px 6px;
   width: 100%;
   max-width: 100%;
@@ -3346,21 +3343,15 @@ span.handoff-pill { cursor: default; }
   align-items: center;
   gap: 5px;
   min-width: 0;
-  flex: 1 1 150px;
+  flex: 1 1 auto;
   overflow: hidden;
 }
-.bot-secondary-chat-title-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-  max-width: 100%;
-  flex: 0 1 auto;
+.bot-secondary-chat-link {
   border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
-  font-weight: 700;
+  font-weight: 600;
   line-height: inherit;
   text-align: left;
   padding: 0;
@@ -3368,14 +3359,15 @@ span.handoff-pill { cursor: default; }
   cursor: pointer;
   border-radius: 4px;
 }
-.bot-secondary-chat-title-btn:hover { color: var(--tf-wait-ink); }
-.bot-secondary-chat-title-btn:hover .bot-secondary-chat-title { text-decoration: underline; }
-.bot-secondary-chat-title-btn:hover .bot-secondary-chat-arrow { color: var(--tf-wait-ink); }
-.bot-secondary-chat-title-btn:focus-visible {
+.bot-secondary-chat-link:hover { color: var(--tf-wait-ink); }
+.bot-secondary-chat-link:hover .bot-secondary-chat-title { text-decoration: underline; }
+.bot-secondary-chat-link:hover .bot-secondary-chat-arrow { color: var(--tf-wait-ink); }
+.bot-secondary-chat-link:focus-visible {
   outline: 2px solid var(--orca-ring, var(--tf-wait));
   outline-offset: 1px;
   border-radius: 4px;
 }
+.bot-secondary-chat-static { cursor: default; }
 .bot-secondary-chat-title {
   flex: 0 1 auto;
   min-width: 0;
@@ -3386,14 +3378,6 @@ span.handoff-pill { cursor: default; }
   color: var(--tf-fg);
 }
 .bot-secondary-chat-arrow { flex: 0 0 auto; color: var(--tf-muted); font-weight: 700; }
-.bot-secondary-chat-open {
-  flex: 0 0 auto;
-  padding: 1px 6px;
-  font-size: 9.5px;
-  line-height: 1.35;
-  border-radius: 5px;
-  color: var(--tf-text-2);
-}
 .bot-secondary-chat-meta {
   flex: 0 0 auto;
   white-space: nowrap;
@@ -3583,7 +3567,7 @@ span.handoff-pill { cursor: default; }
   .pa-bot-list .bot-chart-area { height: 42px; }
   .bot-secondary-chat-row { gap: 4px 5px; font-size: 10px; }
   .bot-secondary-chat-meta, .bot-secondary-chat-state { font-size: 9px; }
-  .bot-secondary-chat-open { padding: 1px 5px; font-size: 9px; }
+  .chat-origin-avatar { width: 18px; height: 18px; flex-basis: 18px; }
 }
 
 /* ---------- Checklist de tarefas da sessão (item 151) ---------- */
