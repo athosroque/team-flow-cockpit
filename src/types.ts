@@ -179,6 +179,7 @@ export interface ItemUsage {
 /** Registro de dispatch lido das fontes locais (inclui vínculo com o item). */
 export interface LocalDispatchUsageRecord extends DispatchUsage {
   dispatchId: string
+  taskId?: string
   itemUid?: string
   itemNumber?: number
   creatorSessionId?: string

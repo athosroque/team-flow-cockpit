@@ -41,6 +41,7 @@ import {
   type WorkerToolLogInput
 } from './worker-tool-log'
 import { readSessionTaskChecklistsFromDatabase } from './session-tasks'
+import { normalizeOrcaSessionId } from './orca-session'
 import {
   MIN_VALID_TIMESTAMP_MS as MIN_VALID_MS,
   parseUtcTimestampMs,
@@ -102,6 +103,12 @@ function nonEmptyString(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const trimmed = value.trim()
   return trimmed ? trimmed : undefined
+}
+
+function creatorSessionOf(value: unknown): string | undefined {
+  const raw = nonEmptyString(value)
+  if (!raw) return undefined
+  return normalizeOrcaSessionId(raw) ?? raw
 }
 
 function finiteNumber(value: unknown): number | undefined {
@@ -313,13 +320,20 @@ function readItems(db: SqliteDatabase | null): ParsedItemRow[] {
 
 function readContexts(db: SqliteDatabase | null): ContextDbRow[] {
   const columns = tableColumns(db, 'dispatch_contexts')
-  const forMessageExpr = columns.has('for_message_id')
-    ? 'for_message_id'
-    : 'NULL AS for_message_id'
-  return queryRows<ContextDbRow>(
-    db,
-    `SELECT id, task_id, assignee_orca_session_id, creator_orca_session_id, dispatched_at, completed_at, status, origin_ref, ${forMessageExpr} FROM dispatch_contexts`
-  )
+  const select = [
+    'id',
+    'task_id',
+    'assignee_orca_session_id',
+    'creator_orca_session_id',
+    'dispatched_at',
+    'completed_at',
+    'status',
+    'origin_ref',
+    'for_message_id'
+  ]
+    .map((column) => (columns.has(column) ? column : `NULL AS ${column}`))
+    .join(', ')
+  return queryRows<ContextDbRow>(db, `SELECT ${select} FROM dispatch_contexts`)
 }
 
 /** Vínculos explícitos `orca bot item link` (`kind='dispatch'`); schema ausente degrada para vazio. */
@@ -1111,7 +1125,7 @@ export async function readLocalUsage(
     for (const item of items) addTaskSessionId(item.chatId)
     for (const context of contexts) {
       addTaskSessionId(nonEmptyString(context.assignee_orca_session_id))
-      addTaskSessionId(nonEmptyString(context.creator_orca_session_id))
+      addTaskSessionId(creatorSessionOf(context.creator_orca_session_id))
     }
     for (const sessionId of options.taskSessionIds ?? []) {
       if (typeof sessionId === 'string') addTaskSessionId(sessionId)
@@ -1424,7 +1438,7 @@ export async function readLocalUsage(
         itemUid,
         taskId: nonEmptyString(row.task_id),
         assigneeSessionId: nonEmptyString(row.assignee_orca_session_id),
-        creatorSessionId: nonEmptyString(row.creator_orca_session_id),
+        creatorSessionId: creatorSessionOf(row.creator_orca_session_id),
         forMessageId: nonEmptyString(row.for_message_id),
         dispatchedAtMs: parseUtcTimestampMs(row.dispatched_at),
         completedAtMs: parseUtcTimestampMs(row.completed_at),
@@ -1494,6 +1508,7 @@ export async function readLocalUsage(
       const taskTitle = ctx.taskId ? taskTitles.get(ctx.taskId) : undefined
       const record: LocalDispatchUsageRecord = {
         dispatchId: ctx.dispatchId,
+        ...(ctx.taskId ? { taskId: ctx.taskId } : {}),
         ...(ctx.itemUid ? { itemUid: ctx.itemUid } : {}),
         ...(item ? { itemNumber: item.number } : {}),
         ...(ctx.creatorSessionId ? { creatorSessionId: ctx.creatorSessionId } : {}),
