@@ -6490,6 +6490,64 @@ test('item 151: compactSnapshotToByteBudget mantém garantia dura <= 256 KiB com
   assert.ok(result.snapshot.items.length > 0)
 })
 
+test('item 151: compactSnapshotToByteBudget preserva steps dos checklists ativos na compactação normal', () => {
+  const snapshot = buildItem149HeavySnapshot({
+    botCount: 4,
+    itemsPerBot: 4,
+    roundsCount: 16,
+    sessionCount: 12,
+    feedCount: 16,
+    toolLogEntries: 3,
+    textRepeats: 120
+  })
+  const smallChecklist = (label: string): SessionTaskChecklist => ({
+    done: 2,
+    total: 5,
+    currentTitle: `${label} passo 3`,
+    steps: Array.from({ length: 5 }, (_, index) => ({
+      title: `${label} passo ${index + 1}`,
+      status:
+        index < 2
+          ? ('done' as const)
+          : index === 2
+            ? ('in_progress' as const)
+            : ('pending' as const)
+    })),
+    updatedAtMs: NOW,
+    source: 'update_steps'
+  })
+  const bot = snapshot.bots.find((entry) => entry.id === 'bot-1')
+  assert.ok(bot)
+  const worker = bot?.activeWorkers.find((entry) => entry.dispatchId === 'ctx-1')
+  assert.ok(worker)
+  const activeItem = snapshot.items.find((entry) => entry.number === 101)
+  assert.ok(activeItem)
+  bot.homeTasks = smallChecklist('home')
+  worker.tasks = smallChecklist('worker')
+  activeItem.tasks = smallChecklist('item')
+
+  const rawBytes = utf8ByteLength(JSON.stringify(snapshot))
+  assert.ok(rawBytes > MAX_POST_BYTES, `fixture precisa exceder 256 KiB (${rawBytes})`)
+  assert.ok(taskChecklistBlockBytes(snapshot) < 4 * 1024)
+
+  const result = compactSnapshotToByteBudget(snapshot, MAX_POST_BYTES)
+  assert.equal(result.withinBudget, true)
+  assert.equal(result.compacted, true)
+  assert.ok(result.bytes <= MAX_POST_BYTES)
+  assert.ok(result.bytes <= SAFE_SNAPSHOT_BYTES)
+  assert.equal(utf8ByteLength(JSON.stringify(result.snapshot)), result.bytes)
+
+  const outBot = result.snapshot.bots.find((entry) => entry.id === 'bot-1')
+  const outWorker = outBot?.activeWorkers.find((entry) => entry.dispatchId === 'ctx-1')
+  const outItem = result.snapshot.items.find((entry) => entry.number === 101)
+  assert.equal(outBot?.homeTasks?.steps?.length, 5)
+  assert.equal(outBot?.homeTasks?.summaryOnly, undefined)
+  assert.equal(outWorker?.tasks?.steps?.length, 5)
+  assert.equal(outWorker?.tasks?.summaryOnly, undefined)
+  assert.equal(outItem?.tasks?.steps?.length, 5)
+  assert.equal(outItem?.tasks?.summaryOnly, undefined)
+})
+
 test('item 151: buildSnapshot propaga homeTasks, chat paralelo, worker e item priorizando execução em andamento', () => {
   const workerSessionId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
   const homeTasks = checklistForTest('home', NOW - 300)

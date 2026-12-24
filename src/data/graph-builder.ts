@@ -3340,6 +3340,7 @@ export function utf8ByteLength(text: string): number {
 
 interface TaskChecklistSlot {
   key: 'homeTasks' | 'tasks'
+  source: 'home' | 'recent' | 'worker' | 'item'
   active: boolean
   updatedAtMs: number
   order: number
@@ -3368,6 +3369,7 @@ function collectTaskChecklistSlots(snapshot: TelemetrySnapshot): TaskChecklistSl
     if (bot.homeTasks) {
       slots.push({
         key: 'homeTasks',
+        source: 'home',
         active: bot.liveState !== 'idle',
         updatedAtMs: taskChecklistUpdatedAt(bot.homeTasks),
         order: order++,
@@ -3382,6 +3384,7 @@ function collectTaskChecklistSlots(snapshot: TelemetrySnapshot): TaskChecklistSl
       const chat = bot.recentNonHomeChat
       slots.push({
         key: 'tasks',
+        source: 'recent',
         active: chat.isRunning === true,
         updatedAtMs: taskChecklistUpdatedAt(chat.tasks),
         order: order++,
@@ -3396,6 +3399,7 @@ function collectTaskChecklistSlots(snapshot: TelemetrySnapshot): TaskChecklistSl
       if (!worker?.tasks) continue
       slots.push({
         key: 'tasks',
+        source: 'worker',
         active: isRunningExecutionState(worker),
         updatedAtMs: taskChecklistUpdatedAt(worker.tasks),
         order: order++,
@@ -3411,6 +3415,7 @@ function collectTaskChecklistSlots(snapshot: TelemetrySnapshot): TaskChecklistSl
     if (!item?.tasks) continue
     slots.push({
       key: 'tasks',
+      source: 'item',
       active: ACTIVE_ITEM_STATUSES.has(item.status),
       updatedAtMs: taskChecklistUpdatedAt(item.tasks),
       order: order++,
@@ -3511,7 +3516,25 @@ export function enforceTaskChecklistBudget(
   return next
 }
 
-function demoteAllTaskChecklists(snapshot: TelemetrySnapshot): TelemetrySnapshot {
+function taskChecklistBudgetDemotionOrder(
+  slots: readonly TaskChecklistSlot[]
+): TaskChecklistSlot[] {
+  const rank = (slot: TaskChecklistSlot): number => {
+    if (slot.source === 'recent') return 0
+    if (slot.source === 'home' && !slot.active) return 1
+    if (!slot.active) return 2
+    if (slot.source === 'home') return 3
+    return 4
+  }
+  return [...slots].sort(
+    (a, b) => rank(a) - rank(b) || a.updatedAtMs - b.updatedAtMs || b.order - a.order
+  )
+}
+
+function demoteTaskChecklistsToFit(
+  snapshot: TelemetrySnapshot,
+  maxBytes: number
+): TelemetrySnapshot {
   const initialSlots = collectTaskChecklistSlots(snapshot)
   if (
     !initialSlots.some((slot) => {
@@ -3527,10 +3550,15 @@ function demoteAllTaskChecklists(snapshot: TelemetrySnapshot): TelemetrySnapshot
   } catch {
     return snapshot
   }
-  for (const slot of collectTaskChecklistSlots(next)) {
+  let bytes = snapshotBytesOf(next)
+  if (bytes <= maxBytes) return snapshot
+  for (const slot of taskChecklistBudgetDemotionOrder(collectTaskChecklistSlots(next))) {
     const current = slot.get()
     if (!current || current.summaryOnly === true) continue
+    const before = taskChecklistSlotBytes(slot.key, current)
     slot.set(taskChecklistSummary(current))
+    bytes -= before - taskChecklistSlotBytes(slot.key, slot.get())
+    if (bytes <= maxBytes) return next
   }
   return next
 }
@@ -4298,20 +4326,20 @@ export function compactSnapshotToByteBudget(
   if (bytes <= targetBytes) {
     return { snapshot: candidate, bytes, compacted, withinBudget: true }
   }
-  const summarized = demoteAllTaskChecklists(candidate)
-  if (summarized !== candidate) {
-    candidate = summarized
-    compacted = true
-    bytes = snapshotBytesOf(candidate)
-    if (bytes <= targetBytes) {
-      return { snapshot: candidate, bytes, compacted, withinBudget: true }
-    }
-  }
   for (const level of SNAPSHOT_COMPACTION_LEVELS) {
     candidate = applySnapshotCompactionLevel(candidate, level)
     bytes = snapshotBytesOf(candidate)
     if (bytes <= targetBytes) {
       return { snapshot: candidate, bytes, compacted: true, withinBudget: true }
+    }
+  }
+  const demoted = demoteTaskChecklistsToFit(candidate, targetBytes)
+  if (demoted !== candidate) {
+    candidate = demoted
+    compacted = true
+    bytes = snapshotBytesOf(candidate)
+    if (bytes <= targetBytes) {
+      return { snapshot: candidate, bytes, compacted, withinBudget: true }
     }
   }
   const eligible =
