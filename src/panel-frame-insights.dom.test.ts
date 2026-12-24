@@ -249,6 +249,29 @@ function emptyInsights(itemNumber: number, overrides: Partial<ItemInsights> = {}
   }
 }
 
+function overlapInsights146(): ItemInsights {
+  return {
+    itemNumber: 146,
+    found: true,
+    generatedAtMs: NOW,
+    workers: { total: 0, highContextCount: 0, items: [] },
+    triage: { found: false, sourceEventIds: [], scout: 'unknown', stages: [] },
+    skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+    time: {
+      windowStartMs: NOW - 100_000,
+      windowEndMs: NOW,
+      totalMs: 100_000,
+      buckets: [
+        { key: 'workers', ms: 65_000, pct: 65, intervalCount: 1 },
+        { key: 'validator', ms: 30_000, pct: 30, intervalCount: 1 },
+        { key: 'ci', ms: 20_000, pct: 20, intervalCount: 1 },
+        { key: 'coordination', intervalCount: 0, unavailable: true }
+      ],
+      overlapsResolvedByUnion: true
+    }
+  }
+}
+
 function fullInsights143(): ItemInsights {
   return {
     itemNumber: 143,
@@ -811,6 +834,33 @@ test('Drawer Insights: item sem dados e RPC indisponível degradam em silêncio 
   assert.ok(html.includes('ITEM #148'))
   assert.ok(html.includes('Sem telemetria detalhada registrada para este item'))
   assert.equal(html.includes('drawer-insights-workers'), false)
+
+  harness.closeDrawer()
+})
+
+test('Drawer Insights: soma de percentuais > 100% normaliza segmentos sem recorte e preserva legenda', async () => {
+  const harness = await prepareTest()
+  harness.responders.set(146, () => overlapInsights146())
+  harness.openItem(findItem(harness, 146))
+  await harness.flush()
+
+  const html = harness.drawer.innerHTML
+  const bar = /<div class="insights-time-bar"[\s\S]*?<\/div>/.exec(html)?.[0] ?? ''
+  assert.ok(bar.includes('insights-time-seg is-workers'))
+  const widths = [...bar.matchAll(/style="width:([0-9.]+)%"/g)].map((match) => Number(match[1]))
+  assert.equal(widths.length, 3)
+  const sum = widths.reduce((total, width) => total + width, 0)
+  assert.ok(sum <= 100, `soma das larguras ${sum}% não pode exceder 100%`)
+  assert.ok(sum > 99.9, `soma das larguras ${sum}% deve preencher a barra`)
+  for (const [key, expected] of [
+    ['workers', '65,0%'],
+    ['validator', '30,0%'],
+    ['ci', '20,0%']
+  ] as const) {
+    const row = new RegExp(`data-time-bucket="${key}"[\\s\\S]*?</div>`).exec(html)?.[0] ?? ''
+    assert.ok(row.includes(expected), `legenda de ${key} deve manter ${expected}`)
+  }
+  assert.ok(html.includes('insights-overlap-note'))
 
   harness.closeDrawer()
 })

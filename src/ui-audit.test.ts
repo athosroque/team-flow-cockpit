@@ -10,6 +10,11 @@ import {
   loadScenarios
 } from '../scripts/ui-audit-fixtures.mjs'
 import {
+  MOSAIC_WIDTH,
+  buildMosaicHtml,
+  planMosaicRows
+} from '../scripts/ui-audit-mosaic.mjs'
+import {
   BATTERY_IDS,
   PRODUCTION_PT_LEAK_TERMS,
   PRODUCTION_WARNING_CODES,
@@ -210,6 +215,66 @@ test('fixtures: drawer-item-insights cobre os 4 blocos, checklist 1/2 e viewport
   assert.ok(drawerProbe)
   assert.ok(drawerProbe.waitFor.includes('drawer-insights'))
   assert.equal(drawerProbe.expected.itemNumber, 143)
+})
+
+test('mosaico: 7 cenários separados em linhas dentro de 1800px com scorecard legível', () => {
+  const scenarios = loadScenarios().map((scenario) => ({
+    ...scenario,
+    ok: true,
+    snapshotBytes: 12_345
+  }))
+  const { usableWidth, rows } = planMosaicRows(scenarios)
+  assert.equal(usableWidth, MOSAIC_WIDTH - 32)
+  assert.deepEqual(
+    rows.map((row) => row.indices),
+    [
+      [0, 1, 2, 3],
+      [4, 5],
+      [6]
+    ]
+  )
+  for (const row of rows) {
+    const panelsWidth =
+      row.indices.reduce((sum, index) => sum + scenarios[index].width + 16, 0) +
+      Math.max(0, row.indices.length - 1) * 8
+    const total =
+      panelsWidth + (row.scorecardWidth !== null ? 8 + row.scorecardWidth : 0)
+    assert.ok(total <= usableWidth, `linha estoura ${usableWidth}px: ${total}`)
+  }
+  const scorecardRow = rows.find((row) => row.scorecardWidth !== null)
+  assert.ok(scorecardRow)
+  assert.ok(scorecardRow!.scorecardWidth! >= 320)
+  assert.equal(scorecardRow!.indices.includes(6), true)
+
+  const report = {
+    ok: true,
+    generatedAtMs: NOW_MS,
+    durationMs: 1000,
+    totals: { ok: 7, scenarios: 7 },
+    batteries: {},
+    warnings: [],
+    scenarios
+  }
+  const screenshots = Object.fromEntries(
+    scenarios.map((scenario) => [
+      scenario.id,
+      { dataUrl: 'data:image/png;base64,', width: scenario.width, height: scenario.height }
+    ])
+  )
+  const html = buildMosaicHtml({ report, screenshots, generatedAtMs: NOW_MS })
+  const rowChunks = html.split('<div class="row">').slice(1)
+  assert.equal(rowChunks.length, 3)
+  for (const chunk of rowChunks) {
+    const panelCount = (chunk.match(/<section class="panel">/g) ?? []).length
+    assert.ok(panelCount <= 4, `linha com ${panelCount} painéis`)
+  }
+  const narrowedRow = rowChunks.find((chunk) => chunk.includes('#5 narrow-vs-wide'))
+  assert.ok(narrowedRow)
+  assert.equal(narrowedRow!.includes('drawer-item-insights'), false)
+  assert.equal(narrowedRow!.includes('class="scorecard"'), false)
+  const drawerRow = rowChunks.find((chunk) => chunk.includes('drawer-item-insights'))
+  assert.ok(drawerRow)
+  assert.ok(drawerRow!.includes('class="scorecard"'))
 })
 
 test('anti-duplication: Home limpa/Clean Home em card falha (rótulo deve ser ausente)', () => {

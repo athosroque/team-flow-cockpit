@@ -326,12 +326,20 @@ function timeBlockHtml(insights: ItemInsights, strings: PanelStrings): string {
     segment !== null
   )
   const sumMs = segments.reduce((total, segment) => total + segment.ms, 0)
+  const segmentsWithPct = segments.map((segment) => ({
+    ...segment,
+    effectivePct: segment.pct ?? (sumMs > 0 ? (segment.ms / sumMs) * 100 : 0)
+  }))
+  const totalVisiblePct = segmentsWithPct.reduce((total, segment) => total + segment.effectivePct, 0)
+  const normalizeWidth = totalVisiblePct > 100
   const bar =
-    segments.length > 0
-      ? `<div class="insights-time-bar" role="img" aria-label="${escapeHtml(strings.insightsTimeBarLabel)}">${segments
+    segmentsWithPct.length > 0
+      ? `<div class="insights-time-bar" role="img" aria-label="${escapeHtml(strings.insightsTimeBarLabel)}">${segmentsWithPct
           .map((segment) => {
-            const pct = segment.pct ?? (sumMs > 0 ? (segment.ms / sumMs) * 100 : 0)
-            const width = Math.round(Math.max(0, Math.min(100, pct)) * 100) / 100
+            const rawWidthPct = normalizeWidth
+              ? (segment.effectivePct / totalVisiblePct) * 100
+              : segment.effectivePct
+            const width = Math.round(Math.max(0, Math.min(100, rawWidthPct)) * 100) / 100
             const title = `${bucketLabel(segment.key, strings)}: ${formatDurationCoarse(segment.ms)}${
               segment.pct !== undefined ? ` · ${formatPercent(segment.pct, strings)}` : ''
             }`
