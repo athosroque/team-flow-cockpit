@@ -871,22 +871,8 @@ function botCleanHome(bot: Pick<BotNode, 'chatRounds'>): boolean {
   return bot.chatRounds?.clean === true
 }
 
-function botCleanHomeDetail(bot: BotNode): string {
-  const cap = botEffectiveContextCap(bot)
-  const clearedAtMs = bot.chatRounds?.clearedAtMs
-  const clearedPart =
-    typeof clearedAtMs === 'number' && Number.isFinite(clearedAtMs)
-      ? `pós-/clear em ${formatBrasiliaDateTime(clearedAtMs)}`
-      : ''
-  return [clearedPart, `0% do teto efetivo ${formatCapLabel(cap)}`, '0 rodadas']
-    .filter(Boolean)
-    .join(' · ')
-}
-
-function botScopeSummary(bot: BotNode): { summary: string; title: string; clean: boolean } {
-  if (botCleanHome(bot)) {
-    return { summary: 'Home limpa', title: botCleanHomeDetail(bot), clean: true }
-  }
+function botScopeSummary(bot: BotNode): { summary: string; title: string } {
+  if (botCleanHome(bot)) return { summary: '', title: '' }
   const scopeInfo = botChartScopeInfo(bot)
   const roundsTotal =
     bot.chatRounds && Number.isFinite(bot.chatRounds.total) && bot.chatRounds.total > 0
@@ -895,15 +881,19 @@ function botScopeSummary(bot: BotNode): { summary: string; title: string; clean:
   if (roundsTotal !== null) {
     return {
       summary: `${scopeInfo.label} · ${formatRoundCount(roundsTotal)}`,
-      title: `Escopo ${scopeInfo.label}${scopeInfo.detail ? ` (${scopeInfo.detail})` : ''} · ${formatRoundCount(roundsTotal)}`,
-      clean: false
+      title: `Escopo ${scopeInfo.label}${scopeInfo.detail ? ` (${scopeInfo.detail})` : ''} · ${formatRoundCount(roundsTotal)}`
     }
   }
   return {
     summary: scopeInfo.label,
-    title: `Escopo ${scopeInfo.label}${scopeInfo.detail ? ` (${scopeInfo.detail})` : ''}`,
-    clean: false
+    title: `Escopo ${scopeInfo.label}${scopeInfo.detail ? ` (${scopeInfo.detail})` : ''}`
   }
+}
+
+function botScopeSpanHtml(scope: { summary: string; title: string }): string {
+  return scope.summary
+    ? `<span class="bot-chart-scope pa-row-scope" title="${esc(scope.title)}">${esc(scope.summary)}</span>`
+    : ''
 }
 
 function botChartSeries(bot: BotNode): TokenRoundSeries | undefined {
@@ -1226,7 +1216,7 @@ function botContextTitle(bot: BotNode, effectiveCap: number): string {
   const lastPart = lastAt ? [`última rodada ${formatBrasiliaDateTime(lastAt)}`] : []
   if (botCleanHome(bot)) {
     return [
-      `Contexto da última rodada (sessão ${scopeLabel} atual): ${botCleanHomeDetail(bot)}`,
+      `Contexto da última rodada (sessão ${scopeLabel} atual): 0% do teto efetivo ${formatCapLabel(effectiveCap)} · 0 rodadas`,
       ...lastPart
     ].join(' · ')
   }
@@ -4128,6 +4118,7 @@ function botCard(
   const chartToggle = series
     ? `<button type="button" class="bot-chart-toggle tf-btn ghost pa-chart-toggle${chartExpanded ? ' active' : ''}" data-bot-chart-toggle="${esc(bot.id)}" aria-expanded="${chartExpanded ? 'true' : 'false'}" title="${chartExpanded ? 'Recolher gráfico de rodadas do chat' : 'Expandir gráfico de rodadas do chat'}">${chartExpanded ? '▾ Ocultar gráfico' : '▸ Gráfico'}</button>`
     : ''
+  const scopeHtml = botScopeSpanHtml(scope)
   const missBadge = bot.chatRounds ? botMissBadge(bot.chatRounds) : ''
   const emptyTelemetryTag =
     bot.chatRounds && Number.isFinite(bot.chatRounds.total) && bot.chatRounds.total > 0
@@ -4173,10 +4164,7 @@ function botCard(
           ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
         </div>
       </div>
-      <div class="pa-row-foot bot-row-foot" data-bot-row-foot="${esc(bot.id)}">
-        <span class="bot-chart-scope pa-row-scope${scope.clean ? ' bot-clean-home' : ''}" title="${esc(scope.title)}">${esc(scope.summary)}</span>
-        ${chartToggle}
-      </div>
+      <div class="pa-row-foot bot-row-foot" data-bot-row-foot="${esc(bot.id)}">${scopeHtml}${chartToggle}</div>
       <div class="bot-chart-slot" data-bot-chart-slot="${esc(bot.id)}">${chartHtml}</div>
       ${homePromptLine}
       ${threads}
@@ -4545,10 +4533,8 @@ function botFootInnerHtml(bot: BotNode, now: number): string {
   const chartToggle = series
     ? `<button type="button" class="bot-chart-toggle tf-btn ghost pa-chart-toggle${chartExpanded ? ' active' : ''}" data-bot-chart-toggle="${esc(bot.id)}" aria-expanded="${chartExpanded ? 'true' : 'false'}" title="${chartExpanded ? 'Recolher gráfico de rodadas do chat' : 'Expandir gráfico de rodadas do chat'}">${chartExpanded ? '▾ Ocultar gráfico' : '▸ Gráfico'}</button>`
     : ''
-  return `
-        <span class="bot-chart-scope pa-row-scope${scope.clean ? ' bot-clean-home' : ''}" title="${esc(scope.title)}">${esc(scope.summary)}</span>
-        ${chartToggle}
-      `
+  const scopeHtml = botScopeSpanHtml(scope)
+  return `${scopeHtml}${chartToggle}`
 }
 
 function botChartAreaForPatch(bot: BotNode, now: number): string {

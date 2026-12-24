@@ -491,12 +491,23 @@ function buildCleanHomeIdle() {
     expectedBotIds: ['bot-chefe-entrega', 'bot-auditor-noturno'],
     checks: [
       {
-        id: 'clean-home-summary',
+        id: 'clean-home-label-absent',
         scopeBot: 'bot-chefe-entrega',
         selector: '.bot-clean-home',
+        maxCount: 0
+      },
+      {
+        id: 'clean-home-scope-absent',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.bot-chart-scope',
+        maxCount: 0
+      },
+      {
+        id: 'clean-home-footer-no-text-or-tooltip',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.bot-row-foot',
         count: 1,
-        textIncludes: ['Home limpa'],
-        textNotIncludes: ['rodadas']
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear', 'rodadas']
       },
       {
         id: 'clean-home-ring',
@@ -868,11 +879,16 @@ function buildParallelChatRunning() {
     expectedBotIds: ['bot-validador-entregas'],
     checks: [
       {
-        id: 'clean-home-label',
+        id: 'clean-home-label-absent',
         scopeBot: 'bot-validador-entregas',
         selector: '.bot-clean-home',
-        count: 1,
-        textIncludes: ['Home limpa']
+        maxCount: 0
+      },
+      {
+        id: 'clean-home-scope-absent',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.bot-chart-scope',
+        maxCount: 0
       },
       {
         id: 'clean-home-readout-zero',
@@ -1564,12 +1580,17 @@ function buildLightThemeAndEn() {
     expectedBotIds: ['bot-release-captain', 'bot-platform-dev', 'bot-delivery-validator'],
     checks: [
       {
-        id: 'release-clean-home-en',
+        id: 'release-clean-home-en-absent',
         scopeBot: 'bot-release-captain',
         selector: '.bot-clean-home',
+        maxCount: 0
+      },
+      {
+        id: 'release-clean-footer-en',
+        scopeBot: 'bot-release-captain',
+        selector: '.bot-row-foot',
         count: 1,
-        textIncludes: ['Clean Home'],
-        textNotIncludes: ['Home limpa']
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
       },
       {
         id: 'release-ended-chat-en',
@@ -1635,12 +1656,17 @@ function buildLightThemeAndEn() {
         textNotIncludes: ['Há']
       },
       {
-        id: 'validator-clean-home-en',
+        id: 'validator-clean-home-en-absent',
         scopeBot: 'bot-delivery-validator',
         selector: '.bot-clean-home',
+        maxCount: 0
+      },
+      {
+        id: 'validator-clean-footer-en',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-row-foot',
         count: 1,
-        textIncludes: ['Clean Home'],
-        textNotIncludes: ['Home limpa']
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
       },
       {
         id: 'validator-running-chat',

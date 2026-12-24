@@ -165,13 +165,13 @@ test('fixtures: 6 cenários determinísticos, ids corretos, JSON puro e abaixo d
   assert.ok(getClickProbes('worker-plus-chat-running').some((probe) => probe.id === 'worker2-toggle-final-open'))
 })
 
-test('anti-duplication: Home limpa/Clean Home 2× no mesmo card falha', () => {
+test('anti-duplication: Home limpa/Clean Home em card falha (rótulo deve ser ausente)', () => {
   const pt = evaluateAntiDuplication({
     cards: [{ botId: 'bot-a', text: 'Home limpa · Home limpa', activeChatIds: [], secondaryChatIds: [] }],
     dropdowns: []
   })
   assert.equal(pt.ok, false)
-  assert.equal(pt.results.find((result) => result.id === 'clean-home-once').ok, false)
+  assert.equal(pt.results.find((result) => result.id === 'clean-home-absent').ok, false)
 
   const en = evaluateAntiDuplication({
     cards: [{ botId: 'bot-b', text: 'Clean Home · Clean Home', activeChatIds: [], secondaryChatIds: [] }],
@@ -186,7 +186,7 @@ test('anti-duplication: chat paralelo duplicado em .threads e .bot-secondary-cha
     cards: [
       {
         botId: 'bot-b',
-        text: 'Home limpa',
+        text: 'ctx 0 / 1M',
         activeChatIds: ['chat-paralelo-1'],
         secondaryChatIds: ['chat-paralelo-1']
       }
@@ -223,7 +223,7 @@ test('anti-duplication: caso positivo limpo retorna PASS', () => {
     cards: [
       {
         botId: 'bot-ok',
-        text: 'Home limpa · ctx 0 / 1M',
+        text: 'ctx 0 / 1M',
         activeChatIds: ['chat-running'],
         secondaryChatIds: ['chat-ended']
       }
@@ -515,7 +515,7 @@ test('i18n-payload: vazamento PT bloqueado em cenário en falha (Home limpa, Abr
 test('i18n-payload: strings PT secundárias gera somente warnings, sem derrubar a bateria', () => {
   const result = evaluateI18nPayload({
     lang: 'en',
-    visibleText: 'Clean Home · cache (reaproveitado) · ativo agora · 1 worker ativo · 1 chat paralelo',
+    visibleText: 'Home · cache (reaproveitado) · ativo agora · 1 worker ativo · 1 chat paralelo',
     snapshotBytes: 10_000
   })
   assert.equal(result.ok, true)
@@ -554,7 +554,7 @@ test('i18n-payload: orçamento de payload falha em >= 256 KiB e passa abaixo', (
 test('i18n-payload e utilidades: caso positivo limpo retorna PASS e datas saem em BRT', () => {
   const result = evaluateI18nPayload({
     lang: 'en',
-    visibleText: 'Clean Home · 14 rounds · Working · Open chat ↗ · 10m ago',
+    visibleText: 'Home · 14 rounds · Working · Open chat ↗ · 10m ago',
     snapshotBytes: 10_895
   })
   assert.equal(result.ok, true)

@@ -105,10 +105,10 @@ export function evaluateAntiDuplication(input = {}) {
     const botId = card?.botId ?? ''
     const text = card?.text ?? ''
     const count = countOccurrences(text, 'Home limpa') + countOccurrences(text, 'Clean Home')
-    if (count > 1) {
+    if (count > 0) {
       cleanHomeIssues.push({ botId, count })
       issues.push({
-        rule: 'clean-home-once',
+        rule: 'clean-home-absent',
         message: `card ${botId}: rótulo de Home limpa aparece ${count}×`,
         botId,
         count
@@ -116,7 +116,7 @@ export function evaluateAntiDuplication(input = {}) {
     }
   }
   ruleResults.push({
-    id: 'clean-home-once',
+    id: 'clean-home-absent',
     ok: cleanHomeIssues.length === 0,
     detail: `${cards.length} card(s) verificado(s)`
   })

@@ -250,8 +250,9 @@ test('Estágio 3: i18n da esteira elástica, topo slim e gráfico cobre pt-BR/en
   assert.equal(translateUiTextToEnglish('2 ocultos'), '2 hidden')
 })
 
-test('Item 148 Opção C: i18n cobre Home limpa, chat secundário, tempo relativo e tooltip EN', () => {
-  assert.equal(translateUiTextToEnglish('Home limpa'), 'Clean Home')
+test('Item 148 Opção C / Item 155: i18n cobre chat secundário, tempo relativo e tooltip EN sem Home limpa nem pós-/clear', () => {
+  assert.equal(translateUiTextToEnglish('Home limpa'), 'Home limpa')
+  assert.equal(translateUiTextToEnglish('Clean Home'), 'Clean Home')
   assert.equal(translateUiTextToEnglish('○ Agora'), '○ Just now')
   assert.equal(translateUiTextToEnglish('○ Há 5m'), '○ 5m ago')
   assert.equal(translateUiTextToEnglish('○ Há 2h'), '○ 2h ago')
@@ -261,7 +262,7 @@ test('Item 148 Opção C: i18n cobre Home limpa, chat secundário, tempo relativ
   assert.equal(translateUiTextToEnglish('ctx 32,0k · 2r'), 'ctx 32,0k · 2r')
   assert.equal(
     translateUiTextToEnglish('pós-/clear em 23/12/2026 18:00 BRT'),
-    'after /clear at 23/12/2026 18:00 BRT'
+    'pós-/clear em 23/12/2026 18:00 BRT'
   )
   const tooltip =
     'Abrir chat de Bot Paralelo: Investigar PR 67413 · 42% · 12r · última atividade 23/12/2026 18:00 BRT · modelo OpenCode Go · sessão chat-42'
@@ -270,7 +271,6 @@ test('Item 148 Opção C: i18n cobre Home limpa, chat secundário, tempo relativ
   assert.equal(translateUiTextToEnglish(tooltip), enTooltip)
 
   const makeNode = (value: string) => ({ nodeType: 3, nodeValue: value })
-  const cleanText = makeNode('Home limpa')
   const titleText = makeNode('💬 Investigar PR 67413')
   const metaText = makeNode('42% · 12r')
   const stateText = makeNode('○ Há 5m')
@@ -279,11 +279,11 @@ test('Item 148 Opção C: i18n cobre Home limpa, chat secundário, tempo relativ
     ['aria-label', tooltip]
   ])
   const cleanAttrs = new Map<string, string>([
-    ['title', 'pós-/clear em 23/12/2026 18:00 BRT · 0% do teto efetivo 200k · 0 rodadas']
+    ['title', '0% do teto efetivo 200k · 0 rodadas']
   ])
   const elements = [
     {
-      childNodes: [cleanText],
+      childNodes: [],
       getAttribute: (key: string) => cleanAttrs.get(key) ?? null,
       setAttribute: (key: string, value: string) => {
         cleanAttrs.set(key, value)
@@ -297,17 +297,24 @@ test('Item 148 Opção C: i18n cobre Home limpa, chat secundário, tempo relativ
       }
     }
   ]
-  translatePanelDomToEnglish({ querySelectorAll: () => elements })
-  assert.equal(cleanText.nodeValue, 'Clean Home')
+  let selector = ''
+  translatePanelDomToEnglish({
+    querySelectorAll: (value: string) => {
+      selector = value
+      return elements
+    }
+  })
   assert.equal(
     cleanAttrs.get('title'),
-    'after /clear at 23/12/2026 18:00 BRT · 0% of effective cap 200k · 0 rounds'
+    '0% of effective cap 200k · 0 rounds'
   )
   assert.equal(titleText.nodeValue, '💬 Investigar PR 67413')
   assert.equal(metaText.nodeValue, '42% · 12r')
   assert.equal(stateText.nodeValue, '○ 5m ago')
   assert.equal(rowAttrs.get('title'), enTooltip)
   assert.equal(rowAttrs.get('aria-label'), enTooltip)
+  assert.equal(selector.includes('.bot-clean-home'), false)
+  assert.ok(selector.includes('.bot-chart-scope'))
 })
 
 test('Item 154: i18n EN traduz as 5 strings secundarias sem vazar pt-BR e preserva pt-BR', () => {
@@ -329,7 +336,7 @@ test('Item 154: i18n EN traduz as 5 strings secundarias sem vazar pt-BR e preser
     translateUiTextToEnglish('Subcards paralelos do bot: 1 worker ativo · 1 chat paralelo'),
     'Parallel bot subcards: 1 active worker · 1 parallel chat'
   )
-  assert.equal(translateUiTextToEnglish('Clean Home · cache (reaproveitado)'), 'Clean Home · cache (reused)')
+  assert.equal(translateUiTextToEnglish('Home · cache (reaproveitado)'), 'Home · cache (reused)')
   assert.equal(translateUiTextToEnglish('Move to Backlog'), 'Move to Backlog')
   const pt = getPanelStrings('pt-BR')
   assert.equal(pt.tabActive, 'Ativos')
