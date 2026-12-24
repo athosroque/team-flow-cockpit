@@ -3261,23 +3261,8 @@ span.handoff-pill { cursor: default; }
   color: var(--tf-text-3);
 }
 .bot-state-slot, .bot-miss-slot { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
-.bot-state-slot:empty, .bot-miss-slot:empty, .bot-chart-slot:empty, .bot-recent-chat-slot:empty { display: none; }
+.bot-state-slot:empty, .bot-miss-slot:empty, .bot-chart-slot:empty, .bot-recent-chat-slot:empty, .pa-row-foot:empty { display: none; }
 .bot-chart-slot { min-width: 0; }
-.bot-clean-home {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--tf-ctx-ok-ink);
-  font-weight: 600;
-}
-.bot-clean-home::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--tf-ctx-ok);
-  flex: 0 0 auto;
-}
 .pa-bot-list .bot-recent-chat-slot {
   margin-top: 6px;
   margin-left: 38px;

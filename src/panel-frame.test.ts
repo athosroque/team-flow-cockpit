@@ -4228,9 +4228,8 @@ test('Esteira responsiva 520–640px: oculta cabeçalho e empilha linha em 2 fai
   assert.match(block, /\.pipe-title\s*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/s)
 })
 
-test('Item 148 Opção C: Home limpa 0% única, chat secundário worker-like, anti-duplicação e i18n', () => {
-  assert.equal(translateUiTextToEnglish('Home limpa'), 'Clean Home')
-  assert.equal(translateUiTextToEnglish('Home limpa · 0 rodadas'), 'Clean Home · 0 rounds')
+test('Item 148 Opção C / Item 155: Home limpa sem rótulo/ícone/tooltip, chat secundário worker-like, anti-duplicação e i18n', () => {
+  assert.equal(translateUiTextToEnglish('Home limpa'), 'Home limpa')
   assert.equal(translateUiTextToEnglish('○ Agora'), '○ Just now')
   assert.equal(translateUiTextToEnglish('○ Há 5m'), '○ 5m ago')
   assert.equal(translateUiTextToEnglish('○ Há 2h'), '○ 2h ago')
@@ -4240,7 +4239,7 @@ test('Item 148 Opção C: Home limpa 0% única, chat secundário worker-like, an
   assert.equal(translateUiTextToEnglish('ctx 32,0k · 2r'), 'ctx 32,0k · 2r')
   assert.equal(
     translateUiTextToEnglish('pós-/clear em 23/12/2026 18:00 BRT'),
-    'after /clear at 23/12/2026 18:00 BRT'
+    'pós-/clear em 23/12/2026 18:00 BRT'
   )
   assert.equal(
     translateUiTextToEnglish(
@@ -4251,9 +4250,12 @@ test('Item 148 Opção C: Home limpa 0% única, chat secundário worker-like, an
 
   const cleanBlock = frame.slice(frame.indexOf('function botCleanHome('), frame.indexOf('function parseBrtDateTimeMs'))
   assert.ok(cleanBlock.includes('bot.chatRounds?.clean === true'))
-  assert.ok(cleanBlock.includes('function botCleanHomeDetail'))
-  assert.ok(cleanBlock.includes("summary: 'Home limpa'"))
+  assert.equal(cleanBlock.includes('botCleanHomeDetail'), false)
+  assert.equal(cleanBlock.includes('pós-/clear em'), false)
+  assert.equal(cleanBlock.includes('Home limpa'), false)
+  assert.ok(cleanBlock.includes("if (botCleanHome(bot)) return { summary: '', title: '' }"))
   assert.ok(cleanBlock.includes('function botScopeSummary'))
+  assert.ok(cleanBlock.includes('function botScopeSpanHtml'))
   assert.ok(cleanBlock.includes('function botChartSeries'))
   assert.ok(cleanBlock.includes('function recentNonHomeChatMeta'))
   assert.ok(cleanBlock.includes('`${rounds}r`'))
@@ -4310,7 +4312,9 @@ test('Item 148 Opção C: Home limpa 0% única, chat secundário worker-like, an
   assert.ok(cardBlock.includes('data-bot-row-foot="${esc(bot.id)}"'))
   assert.ok(cardBlock.includes('data-bot-chart-slot="${esc(bot.id)}"'))
   assert.ok(cardBlock.includes('recentNonHomeChatSlotHtml(bot, now)'))
-  assert.ok(cardBlock.includes('bot-clean-home'))
+  assert.equal(cardBlock.includes('bot-clean-home'), false)
+  assert.ok(cardBlock.includes('botScopeSpanHtml(scope)'))
+  assert.equal(cardBlock.includes('pós-/clear em'), false)
   const compactBlock = frame.slice(frame.indexOf('function botCompactCard'), frame.indexOf('function botCard('))
   assert.ok(compactBlock.includes('recentNonHomeChatSlotHtml(bot, now)'))
 
@@ -4322,9 +4326,9 @@ test('Item 148 Opção C: Home limpa 0% única, chat secundário worker-like, an
   assert.ok(css.includes('.bot-secondary-chat-title'))
   assert.ok(css.includes('.bot-secondary-chat-meta'))
   assert.ok(css.includes('.bot-secondary-chat-state'))
-  assert.ok(css.includes('.bot-clean-home'))
+  assert.equal(css.includes('.bot-clean-home'), false)
   assert.ok(css.includes('.bot-recent-chat-slot:empty'))
-  assert.ok(css.includes('.bot-state-slot:empty, .bot-miss-slot:empty, .bot-chart-slot:empty, .bot-recent-chat-slot:empty { display: none; }'))
+  assert.ok(css.includes('.bot-state-slot:empty, .bot-miss-slot:empty, .bot-chart-slot:empty, .bot-recent-chat-slot:empty, .pa-row-foot:empty { display: none; }'))
   const titleRule = /(?:^|\n)\.bot-secondary-chat-title\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
   assert.ok(titleRule.includes('min-width: 0;'))
   assert.ok(titleRule.includes('overflow: hidden;'))

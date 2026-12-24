@@ -806,7 +806,7 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     assert.ok(html.includes('cockpit'))
 
     // 1) Home limpa (pós-/clear e virgem) + --chat new separado (OpenCode e Antigravity):
-    // anel 0%/Home limpa na Home, secundário discreto com título real e contexto/rodadas, sem fallback.
+    // anel 0% + ctx 0 sem texto Home limpa, ícone verde ou tooltip pós-/clear; secundário discreto com título real e contexto/rodadas, sem fallback.
     const chatNewCard = sliceCard(html, 'bot-chat-new')
     assert.ok(chatNewCard.includes('bot-ctx-ring'))
     assert.ok(chatNewCard.includes('data-ctx-ring="bot-chat-new"'))
@@ -814,11 +814,13 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     assert.ok(chatNewCard.includes('data-ctx-clean="1"'))
     assert.ok(chatNewCard.includes('>0%</span>'))
     assert.ok(chatNewCard.includes('ctx 0 / 200k'))
-    assert.equal((chatNewCard.match(/Home limpa/g) ?? []).length, 1)
-    assert.equal(chatNewCard.includes('Home limpa · 0 rodadas'), false)
+    assert.equal(chatNewCard.includes('Home limpa'), false)
+    assert.equal(chatNewCard.includes('Clean Home'), false)
     assert.equal(chatNewCard.includes('bot-chart-clean-state'), false)
-    assert.ok(chatNewCard.includes('bot-clean-home'))
-    assert.ok(chatNewCard.includes('bot-chart-scope'))
+    assert.equal(chatNewCard.includes('bot-clean-home'), false)
+    assert.equal(chatNewCard.includes('bot-chart-scope'), false)
+    assert.ok(chatNewCard.includes('data-bot-row-foot="bot-chat-new"></div>'))
+    assert.equal(chatNewCard.includes('pós-/clear'), false)
     assert.equal(chatNewCard.includes('Último chat'), false)
     assert.equal(chatNewCard.includes('cache-hit-pill'), false)
     assert.equal(chatNewCard.includes('bot-tokens'), false)
@@ -842,8 +844,9 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     assert.ok(agChatNewCard.includes('ctx-tone-green'))
     assert.ok(agChatNewCard.includes('data-ctx-clean="1"'))
     assert.ok(agChatNewCard.includes('ctx 0 / 1,05M'))
-    assert.equal((agChatNewCard.match(/Home limpa/g) ?? []).length, 1)
-    assert.equal(agChatNewCard.includes('Home limpa · 0 rodadas'), false)
+    assert.equal(agChatNewCard.includes('Home limpa'), false)
+    assert.equal(agChatNewCard.includes('bot-clean-home'), false)
+    assert.equal(agChatNewCard.includes('pós-/clear'), false)
     assert.equal(agChatNewCard.includes('Último chat'), false)
     assert.equal(agChatNewCard.includes('cache-hit-pill'), false)
     assert.equal(agChatNewCard.includes('bot-tokens'), false)
@@ -1145,8 +1148,9 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     )
 
     const chatNewAfter = sliceCard(html, 'bot-chat-new')
-    assert.ok(chatNewAfter.includes('bot-clean-home'))
-    assert.ok(chatNewAfter.includes('Home limpa'))
+    assert.equal(chatNewAfter.includes('bot-clean-home'), false)
+    assert.equal(chatNewAfter.includes('Home limpa'), false)
+    assert.equal(chatNewAfter.includes('pós-/clear'), false)
     assert.ok(chatNewAfter.includes('bot-ctx-ring'))
     assert.ok(chatNewAfter.includes('bot-secondary-chat-row'))
     assert.ok(chatNewAfter.includes('data-open-recent-chat="chat-new"'))
@@ -2076,7 +2080,7 @@ function parsedSlot(
   return match!
 }
 
-test('Item 145 Estágio 2: Home limpa pós-/clear e virgem exibem 0% / Home limpa sem cache miss residual nem fallback', async () => {
+test('Item 145 Estágio 2 / Item 155: Home limpa pós-/clear e virgem exibem 0% sem rótulo, ícone ou tooltip e sem cache miss residual nem fallback', async () => {
   const dom = createDom(item145Snapshot())
   try {
     await mountPanelFrameFresh('item145-clean')
@@ -2091,15 +2095,18 @@ test('Item 145 Estágio 2: Home limpa pós-/clear e virgem exibem 0% / Home limp
     assert.ok(clearCard.includes('stroke-dasharray="0.0 113.1"'))
     assert.ok(clearCard.includes('>0%</span>'))
     assert.ok(clearCard.includes('ctx 0 / 200k'))
-    assert.equal((clearCard.match(/Home limpa/g) ?? []).length, 1)
-    assert.equal(clearCard.includes('Home limpa · 0 rodadas'), false)
-    assert.ok(clearCard.includes('bot-clean-home'))
+    assert.equal(clearCard.includes('Home limpa'), false)
+    assert.equal(clearCard.includes('Clean Home'), false)
+    assert.equal(clearCard.includes('bot-clean-home'), false)
+    assert.equal(clearCard.includes('bot-chart-scope'), false)
     assert.equal(clearCard.includes('bot-chart-clean-state'), false)
     assert.equal(clearCard.includes('bot-chart-block'), false)
     assert.equal(clearCard.includes('data-clean-home'), false)
     assert.ok(clearCard.includes('data-bot-state-slot="bot-clear"></div>'))
-    assert.ok(clearCard.includes('pós-/clear em'))
-    assert.ok(clearCard.includes('BRT'))
+    assert.ok(clearCard.includes('data-bot-row-foot="bot-clear"></div>'))
+    assert.equal(clearCard.includes('pós-/clear'), false)
+    assert.equal(clearCard.includes('after /clear'), false)
+    assert.ok(clearCard.includes('0% do teto efetivo 200k'))
     assert.equal(clearCard.includes('Último chat'), false)
     assert.equal(clearCard.includes('Somente Home'), false)
     assert.equal(clearCard.includes('cache-hit-pill'), false)
@@ -2118,10 +2125,14 @@ test('Item 145 Estágio 2: Home limpa pós-/clear e virgem exibem 0% / Home limp
     assert.ok(virginCard.includes('data-ctx-clean="1"'))
     assert.ok(virginCard.includes('>0%</span>'))
     assert.ok(virginCard.includes('ctx 0 / 1,05M'))
-    assert.equal((virginCard.match(/Home limpa/g) ?? []).length, 1)
-    assert.equal(virginCard.includes('Home limpa · 0 rodadas'), false)
+    assert.equal(virginCard.includes('Home limpa'), false)
+    assert.equal(virginCard.includes('Clean Home'), false)
+    assert.equal(virginCard.includes('bot-clean-home'), false)
+    assert.equal(virginCard.includes('bot-chart-scope'), false)
+    assert.ok(virginCard.includes('data-bot-row-foot="bot-virgin"></div>'))
     assert.equal(virginCard.includes('bot-chart-block'), false)
     assert.equal(virginCard.includes('pós-/clear'), false)
+    assert.equal(virginCard.includes('after /clear'), false)
     assert.equal(virginCard.includes('Último chat'), false)
     assert.equal(virginCard.includes('cache-hit-pill'), false)
     assert.equal(virginCard.includes('miss-alert'), false)
@@ -2144,8 +2155,10 @@ test('Item 145 Estágio 2: Home limpa + recentNonHomeChat separado, título real
     assert.ok(parallel.includes('data-ctx-clean="1"'))
     assert.ok(parallel.includes('>0%</span>'))
     assert.ok(parallel.includes('ctx 0 / 200k'))
-    assert.equal((parallel.match(/Home limpa/g) ?? []).length, 1)
-    assert.equal(parallel.includes('Home limpa · 0 rodadas'), false)
+    assert.equal(parallel.includes('Home limpa'), false)
+    assert.equal(parallel.includes('bot-clean-home'), false)
+    assert.equal(parallel.includes('bot-chart-scope'), false)
+    assert.equal(parallel.includes('pós-/clear'), false)
     assert.equal(parallel.includes('bot-chart-block'), false)
     assert.equal(parallel.includes('Último chat'), false)
     assert.ok(parallel.includes('data-recent-chat-slot="bot-parallel"'))
@@ -2253,7 +2266,7 @@ test('Item 145 Estágio 2: título longo com HTML especial é escapado sem XSS e
     assert.ok(slotRule.includes('min-width: 0;'))
     assert.ok(slotRule.includes('border-top: 1px solid'))
     const emptyRule =
-      /\.bot-state-slot:empty,\s*\.bot-miss-slot:empty,\s*\.bot-chart-slot:empty,\s*\.bot-recent-chat-slot:empty\s*\{([^}]*)\}/s.exec(
+      /\.bot-state-slot:empty,\s*\.bot-miss-slot:empty,\s*\.bot-chart-slot:empty,\s*\.bot-recent-chat-slot:empty,\s*\.pa-row-foot:empty\s*\{([^}]*)\}/s.exec(
         css
       )?.[1] ?? ''
     assert.ok(emptyRule.includes('display: none;'))
@@ -2334,7 +2347,9 @@ test('Item 148 Opção C: chat --chat new rodando não duplica na linha secundá
       await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
     }
     const card = sliceCard(dom.root.innerHTML, 'bot-running-chat')
-    assert.equal((card.match(/Home limpa/g) ?? []).length, 1)
+    assert.equal(card.includes('Home limpa'), false)
+    assert.equal(card.includes('bot-clean-home'), false)
+    assert.equal(card.includes('pós-/clear'), false)
     assert.ok(card.includes('data-recent-chat-slot="bot-running-chat"></div>'))
     assert.equal(card.includes('bot-secondary-chat-row'), false)
     assert.equal(card.includes('data-open-recent-chat'), false)
@@ -2489,7 +2504,8 @@ test('Item 145 Estágio 2: patchTelemetryDom atualiza Home limpa, anel/readout e
     const val = ring.querySelector('.bot-ctx-ring-val')
     assert.equal(progress!.getAttribute('stroke-dasharray'), '0.0 113.1')
     assert.equal(val!.textContent, '0%')
-    assert.ok((ring.getAttribute('title') ?? '').includes('pós-/clear em'))
+    assert.equal((ring.getAttribute('title') ?? '').includes('pós-/clear'), false)
+    assert.ok((ring.getAttribute('title') ?? '').includes('0% do teto efetivo 200k'))
     assert.equal((ring.getAttribute('title') ?? '').includes('Home limpa'), false)
     const readout = dom.root.querySelectorAll('[data-ctx-readout]')[0]
     assert.equal(readout.textContent, 'ctx 0 / 200k')
@@ -2500,9 +2516,10 @@ test('Item 145 Estágio 2: patchTelemetryDom atualiza Home limpa, anel/readout e
       ''
     )
     const footSlot = parsedSlot(dom, '[data-bot-row-foot]', 'data-bot-row-foot', 'bot-react')
-    assert.ok(footSlot.innerHTML.includes('bot-clean-home'))
-    assert.equal((footSlot.innerHTML.match(/Home limpa/g) ?? []).length, 1)
-    assert.equal(footSlot.innerHTML.includes('Home limpa · 0 rodadas'), false)
+    assert.equal(footSlot.innerHTML, '')
+    assert.equal(footSlot.innerHTML.includes('bot-clean-home'), false)
+    assert.equal(footSlot.innerHTML.includes('Home limpa'), false)
+    assert.equal(footSlot.innerHTML.includes('pós-/clear'), false)
     assert.equal(footSlot.innerHTML.includes('bot-chart-toggle'), false)
     const chartAfter = parsedSlot(dom, '[data-bot-chart-slot]', 'data-bot-chart-slot', 'bot-react').innerHTML
     assert.equal(chartAfter, '')
@@ -2528,6 +2545,7 @@ test('Item 145 Estágio 2: patchTelemetryDom atualiza Home limpa, anel/readout e
     assert.ok(footRestored.innerHTML.includes('Home · 2 rodadas'))
     assert.equal(footRestored.innerHTML.includes('Home limpa'), false)
     assert.equal(footRestored.innerHTML.includes('bot-clean-home'), false)
+    assert.equal(footRestored.innerHTML.includes('pós-/clear'), false)
     const chartRestored = parsedSlot(dom, '[data-bot-chart-slot]', 'data-bot-chart-slot', 'bot-react')
     assert.ok(chartRestored.innerHTML.includes('bot-chart-area'))
     const recentRestored = parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-react')

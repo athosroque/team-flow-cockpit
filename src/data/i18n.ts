@@ -475,8 +475,6 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Último chat', 'Latest chat'],
   ['▸ Gráfico', '▸ Chart'],
   ['▾ Gráfico', '▾ Chart'],
-  ['Home limpa', 'Clean Home'],
-  ['Home limpa · 0 rodadas', 'Clean Home · 0 rounds'],
   ['Chat ativo', 'Active chat'],
   ['Chat recente', 'Recent chat'],
   ['Chat sem título', 'Untitled chat'],
@@ -531,8 +529,6 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/\s·\s(\d+)\splanejado(s?)$/, ' · $1 planned')
     .replace(/^Último chat · (\d+) rodada$/, 'Latest chat · $1 round')
     .replace(/^Último chat · (\d+) rodadas$/, 'Latest chat · $1 rounds')
-    .replace(/^Home limpa · (\d+) rodada$/, 'Clean Home · $1 round')
-    .replace(/^Home limpa · (\d+) rodadas$/, 'Clean Home · $1 rounds')
     .replace(/^Home · (\d+) rodada$/, 'Home · $1 round')
     .replace(/^Home · (\d+) rodadas$/, 'Home · $1 rounds')
     .replace(/^○ Agora$/, '○ Just now')
@@ -559,7 +555,6 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/ · última atividade /g, ' · last activity ')
     .replace(/ · modelo /g, ' · model ')
     .replace(/ · sessão /g, ' · session ')
-    .replace(/pós-\/clear em /g, 'after /clear at ')
     .replace(/^Última atividade real do chat: /, 'Last activity of chat: ')
     .replace(/do teto efetivo /g, 'of effective cap ')
     .replace(/· 0 rodadas\b/g, '· 0 rounds')
@@ -577,7 +572,7 @@ export function translatePanelDomToEnglish(container: {
   }>
 }): void {
   const selector =
-    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .pipe-backlog-btn, .kb-backlog-btn, .drawer-backlog-btn, .backlog-bring-btn, .bot-recency, .bot-scope-count, .bot-legend-item, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-clean-home, .bot-home-name, .bot-secondary-chat-row, .bot-secondary-chat-title, .bot-secondary-chat-title-btn, .bot-secondary-chat-open, .bot-secondary-chat-meta, .bot-secondary-chat-state, .thread-title-link, .thread-worker-name, .thread-copy-id, .task-checklist-head, .task-checklist-label, .task-checklist-current, .task-checklist-count, .task-checklist-text, .task-checklist-more, .task-checklist-head-right'
+    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .pipe-backlog-btn, .kb-backlog-btn, .drawer-backlog-btn, .backlog-bring-btn, .bot-recency, .bot-scope-count, .bot-legend-item, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-home-name, .bot-secondary-chat-row, .bot-secondary-chat-title, .bot-secondary-chat-title-btn, .bot-secondary-chat-open, .bot-secondary-chat-meta, .bot-secondary-chat-state, .thread-title-link, .thread-worker-name, .thread-copy-id, .task-checklist-head, .task-checklist-label, .task-checklist-current, .task-checklist-count, .task-checklist-text, .task-checklist-more, .task-checklist-head-right'
   for (const el of container.querySelectorAll(selector)) {
     if (el.childNodes) {
       for (const node of el.childNodes) {
