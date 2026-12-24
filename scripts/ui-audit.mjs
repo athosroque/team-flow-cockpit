@@ -93,7 +93,9 @@ function buildConfigScript(scenario) {
     theme: scenario.theme,
     lang: scenario.lang,
     nowMs: scenario.nowMs,
-    snapshot: scenario.snapshot
+    snapshot: scenario.snapshot,
+    ...(scenario.itemInsights ? { itemInsights: scenario.itemInsights } : {}),
+    ...(scenario.itemInsightsByNumber ? { itemInsightsByNumber: scenario.itemInsightsByNumber } : {})
   }
   const json = JSON.stringify(config)
     .replace(/</g, '\\u003c')
@@ -336,6 +338,9 @@ async function runClickProbes(page, scenarioId) {
     let clickError = null
     try {
       await page.click(spec.selector, { timeout: 5_000 })
+      if (spec.waitFor) {
+        await page.waitForSelector(spec.waitFor, { timeout: 5_000 })
+      }
       await page.waitForTimeout(10)
     } catch (error) {
       clickError = error instanceof Error ? error.message : String(error)
@@ -491,6 +496,22 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
           innerWidth: window.innerWidth
         }
       ]
+      const addOverflowEntry = (selector, el) => {
+        if (!el || !isVisible(el)) return
+        overflow.push({
+          viewport,
+          selector,
+          clientWidth: el.clientWidth,
+          scrollWidth: el.scrollWidth,
+          innerWidth: window.innerWidth
+        })
+      }
+      addOverflowEntry('.drawer', document.getElementById('drawer'))
+      addOverflowEntry('.drawer-content', document.querySelector('#drawer .drawer-content'))
+      addOverflowEntry(
+        '.drawer .insights-section',
+        document.querySelector('#drawer .insights-section[data-dom-key="drawer-insights"]')
+      )
 
       const siblingGroups = []
       const seenContainers = new Set()
@@ -561,6 +582,46 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         if (row.closest('.bot-card[data-bot-card]')) continue
         if (!isVisible(row)) continue
         addGroup(`pa-row:${labelOf(row).slice(0, 60)}`, row)
+      }
+
+      const drawerInsights = document.querySelector('#drawer .insights-section[data-dom-key="drawer-insights"]')
+      if (drawerInsights && isVisible(drawerInsights)) {
+        addGroup('drawer-insights-section', drawerInsights)
+        for (const block of drawerInsights.querySelectorAll(':scope > .insights-block')) {
+          const blockKey = (block.getAttribute('data-dom-key') || 'block').replace(/^drawer-insights-/, '')
+          addGroup(`drawer-insights-block:${blockKey}`, block)
+          const head = block.querySelector(':scope > .insights-block-head')
+          if (head) addGroup(`drawer-insights-head:${blockKey}`, head)
+          const triageMeta = block.querySelector(':scope > .insights-triage-meta')
+          if (triageMeta) addGroup(`drawer-insights-triage-meta:${blockKey}`, triageMeta)
+          for (const list of block.querySelectorAll(
+            ':scope > .insights-worker-list, :scope > .insights-stage-list, :scope > .insights-skill-list, :scope > .insights-long-list, :scope > .insights-subblock > .insights-long-list, :scope > .insights-time-legend, :scope > .insights-time-bar'
+          )) {
+            const listKey = (labelOf(list).match(/\.[\w-]+/) || ['list'])[0]
+            addGroup(`drawer-insights-list:${blockKey}:${listKey}`, list)
+          }
+        }
+        for (const row of drawerInsights.querySelectorAll('.insights-stage-row')) {
+          addGroup(`drawer-insights-stage-row:${labelOf(row).slice(0, 60)}`, row)
+        }
+        for (const row of drawerInsights.querySelectorAll('.insights-worker-row')) {
+          const key = row.getAttribute('data-insights-dispatch') || labelOf(row).slice(0, 40)
+          addGroup(`drawer-insights-worker-row:${key}`, row)
+          addGroup(`drawer-insights-worker-meta:${key}`, row.querySelector('.insights-worker-meta'))
+        }
+        for (const row of drawerInsights.querySelectorAll('.insights-skill-row')) {
+          const key = (row.querySelector('.insights-skill-name')?.textContent || labelOf(row)).trim().slice(0, 40)
+          addGroup(`drawer-insights-skill-row:${key}`, row)
+          addGroup(`drawer-insights-skill-badges:${key}`, row.querySelector('.insights-badges'))
+        }
+        for (const row of drawerInsights.querySelectorAll('.insights-long-row')) {
+          addGroup(`drawer-insights-long-row:${labelOf(row).slice(0, 60)}`, row)
+        }
+        for (const row of drawerInsights.querySelectorAll('.insights-time-row')) {
+          const key = row.getAttribute('data-time-bucket') || labelOf(row).slice(0, 40)
+          addGroup(`drawer-insights-time-row:${key}`, row)
+        }
+        addGroup('drawer-insights-notes', drawerInsights.querySelector('.insights-notes'))
       }
 
       return { clickableCursors, dashedBorders, overflow, siblingGroups }
@@ -780,6 +841,15 @@ async function runScenario(browser, origin, scenario, outDir) {
       )
       .catch(() => undefined)
 
+    await page.evaluate(() => {
+      const drawer = document.getElementById('drawer')
+      const target = drawer?.querySelector('.insights-section[data-dom-key="drawer-insights"]')
+      if (!drawer || !target) return
+      const offset = Math.max(0, target.getBoundingClientRect().top - drawer.getBoundingClientRect().top)
+      drawer.scrollTop = Math.max(0, Math.round(drawer.scrollTop + offset - 44))
+    })
+    await page.waitForTimeout(40)
+
     fs.mkdirSync(path.dirname(screenshotPath), { recursive: true })
     const png = await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' })
     fs.writeFileSync(screenshotPath, png)
@@ -788,6 +858,7 @@ async function runScenario(browser, origin, scenario, outDir) {
     screenshotWidth = dims?.width ?? scenario.width
     screenshotHeight = dims?.height ?? scenario.height
 
+    const cssParts = [cssBase]
     if (scenario.id === 'narrow-vs-wide' && scenario.narrowWidth && scenario.narrowWidth !== scenario.width) {
       await page.setViewportSize({ width: scenario.narrowWidth, height: scenario.height })
       await page.waitForTimeout(80)
@@ -795,16 +866,26 @@ async function runScenario(browser, origin, scenario, outDir) {
       const cssNarrow = await collectCssGeometryData(page, narrowLabel, viewportSelectors)
       narrowLayout = await collectLayout(page)
       cssViewports.push(narrowLabel)
-      const combined = {
-        clickableCursors: [...cssBase.clickableCursors, ...cssNarrow.clickableCursors],
-        dashedBorders: [...cssBase.dashedBorders, ...cssNarrow.dashedBorders],
-        overflow: [...cssBase.overflow, ...cssNarrow.overflow],
-        siblingGroups: [...cssBase.siblingGroups, ...cssNarrow.siblingGroups]
-      }
-      cssResult = { ...evaluateCssGeometry(combined), viewports: cssViewports }
-    } else {
-      cssResult = { ...evaluateCssGeometry(cssBase), viewports: cssViewports }
+      cssParts.push(cssNarrow)
     }
+    const drawerViewports = Array.isArray(scenario.drawerViewports) ? scenario.drawerViewports : []
+    for (const rawWidth of drawerViewports) {
+      const width = Math.round(Number(rawWidth))
+      if (!Number.isFinite(width) || width <= 0 || width === scenario.width) continue
+      await page.setViewportSize({ width, height: scenario.height })
+      await page.waitForTimeout(80)
+      const label = `${width}px`
+      const cssExtra = await collectCssGeometryData(page, label, viewportSelectors)
+      cssViewports.push(label)
+      cssParts.push(cssExtra)
+    }
+    const combined = {
+      clickableCursors: cssParts.flatMap((part) => part.clickableCursors),
+      dashedBorders: cssParts.flatMap((part) => part.dashedBorders),
+      overflow: cssParts.flatMap((part) => part.overflow),
+      siblingGroups: cssParts.flatMap((part) => part.siblingGroups)
+    }
+    cssResult = { ...evaluateCssGeometry(combined), viewports: cssViewports }
   } catch (error) {
     fatalError = error instanceof Error ? error.message : String(error)
   } finally {

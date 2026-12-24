@@ -339,6 +339,15 @@ const CLICK_PROBES = {
       selector: '.bot-card[data-bot-card="bot-delivery-validator"] .bot-home-name',
       expected: { botId: 'bot-delivery-validator', parallelChatId: 'a1530006-0000-4000-8000-000000000006' }
     }
+  ],
+  'drawer-item-insights': () => [
+    {
+      id: 'open-item-143-drawer',
+      kind: 'open-item-drawer',
+      selector: '.pipe-row[data-open-item="local:bot-orca-insights:143"]',
+      waitFor: '.drawer:not([hidden]) .insights-section[data-dom-key="drawer-insights"] .insights-time',
+      expected: { itemNumber: 143, itemTitleIncludes: 'Drawer com insights' }
+    }
   ]
 }
 
@@ -508,6 +517,47 @@ export function evaluateClickContract(input = {}) {
         requireNoNavigation()
         break
       }
+      case 'open-item-drawer': {
+        const drawerOpens = actions.filter((action) => action?.method === 'ui.drawer.open')
+        if (drawerOpens.length === 0) {
+          addIssue('ação ui.drawer.open ausente (Drawer não abriu)')
+        } else {
+          for (const action of drawerOpens) {
+            if (action.payload?.open === false) addIssue('ui.drawer.open com payload.open=false')
+            if (
+              expected.itemTitleIncludes &&
+              !String(action.payload?.itemTitle ?? '').includes(expected.itemTitleIncludes)
+            ) {
+              addIssue(`itemTitle do Drawer não contém "${expected.itemTitleIncludes}"`)
+            }
+          }
+        }
+        const insightsRequests = actions.filter((action) => action?.method === 'action:item-insights')
+        if (insightsRequests.length === 0) {
+          addIssue('RPC action:item-insights ausente ao abrir o Drawer')
+        } else {
+          for (const action of insightsRequests) {
+            if (
+              expected.itemNumber !== undefined &&
+              Number(action.payload?.itemNumber) !== Number(expected.itemNumber)
+            ) {
+              addIssue(
+                `action:item-insights com itemNumber ${action.payload?.itemNumber}, esperado ${expected.itemNumber}`
+              )
+            }
+          }
+        }
+        if (openBotActions.length > 0) {
+          addIssue(`ação de navegação inesperada: ${openBotActions.map((action) => action.method).join(', ')}`)
+        }
+        if (openWorkspaceActions.length > 0) {
+          addIssue(
+            `ação de navegação inesperada: ${openWorkspaceActions.map((action) => action.method).join(', ')}`
+          )
+        }
+        requireDropdownUnchanged()
+        break
+      }
       case 'copy': {
         if (clipboardActions.length === 0) {
           addIssue('clipboard.writeText ausente')
@@ -647,9 +697,10 @@ export function evaluateCssGeometry(input = {}) {
     const scrollWidth = Number(entry?.scrollWidth ?? 0)
     if (!Number.isFinite(clientWidth) || !Number.isFinite(scrollWidth) || scrollWidth > clientWidth + 2) {
       overflowIssues.push(entry)
+      const target = entry?.selector ? ` em ${entry.selector}` : ''
       issues.push({
         rule: 'no-horizontal-overflow',
-        message: `[${entry?.viewport ?? ''}] overflow horizontal: scrollWidth ${scrollWidth} > clientWidth ${clientWidth} + 2`
+        message: `[${entry?.viewport ?? ''}] overflow horizontal${target}: scrollWidth ${scrollWidth} > clientWidth ${clientWidth} + 2`
       })
     }
   }

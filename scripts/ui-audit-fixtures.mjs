@@ -1,6 +1,7 @@
 export const NOW_ISO = '2026-12-23T15:00:00-03:00'
 export const NOW_MS = Date.parse(NOW_ISO)
 export const NARROW_WIDTH = 420
+export const DRAWER_MID_WIDTH = 560
 export const WIDE_WIDTH = 920
 export const SNAPSHOT_BYTE_LIMIT = 256 * 1024
 
@@ -1732,6 +1733,401 @@ function buildLightThemeAndEn() {
   }
 }
 
+function buildDrawerItemInsights() {
+  const homeId = 'a1430000-0000-4000-8000-000000000001'
+  const itemTitle = 'Drawer com insights de workers, triagem, skills e tempo'
+  const dispatchW1 = 'ctx_ui143_orca_insights_w1'
+  const dispatchW2 = 'ctx_ui143_orca_insights_w2'
+  const dispatchW3 = 'ctx_ui143_orca_insights_w3'
+  const workerStartedW1 = minutesAgo(50)
+  const workerCompletedW1 = minutesAgo(36)
+  const workerStartedW2 = minutesAgo(35)
+  const workerCompletedW2 = minutesAgo(13)
+  const workerStartedW3 = minutesAgo(12)
+  const itemTasks = taskChecklist({
+    currentTitle: 'Fechar UI Audit 420/560/920px',
+    source: 'update_steps',
+    steps: [
+      { title: 'Implementar leitor read-only e RPC action:item-insights', status: 'done' },
+      { title: 'Fechar UI Audit 420/560/920px', status: 'in_progress' }
+    ]
+  })
+  const bot = createBot({
+    id: 'bot-orca-insights',
+    folder: 'orca-insights',
+    name: 'Orca-Insights',
+    roleLabel: 'Dev · Insights do Drawer',
+    avatarSrc: 'assets/bot-mascots/E1.svg',
+    accentHex: '#0284c7',
+    liveState: 'idle',
+    openItemsCount: 1,
+    chatRounds: cleanHomeSeries(minutesAgo(20)),
+    chatUsageId: homeId,
+    telemetryChat: homeChatRef(homeId, minutesAgo(20)),
+    latestChat: homeChatRef(homeId, minutesAgo(20)),
+    lastActivityAtMs: minutesAgo(1)
+  })
+  const item = createItem({
+    number: 143,
+    title: itemTitle,
+    bot,
+    stage: 'autor',
+    status: 'in-progress',
+    progressPct: 62,
+    nextStepLabel: 'Validar Drawer em 420/560/920px no harness',
+    linkedDispatches: [dispatchW1, dispatchW2, dispatchW3],
+    createdAtMs: minutesAgo(52),
+    updatedAtMs: minutesAgo(2),
+    prNumber: 143,
+    prChecks: 'pending',
+    tasks: itemTasks
+  })
+  const itemInsights = {
+    itemNumber: 143,
+    found: true,
+    generatedAtMs: NOW_MS,
+    workers: {
+      total: 3,
+      highContextCount: 1,
+      items: [
+        {
+          dispatchId: dispatchW1,
+          taskId: 'task-ui143-w1',
+          stageLabel: 'Estágio 1 · Leitor read-only',
+          title: 'Ler bancos Orca e expor RPC sob demanda',
+          model: 'deepseek-v4.1-flash',
+          effort: 'HIGH',
+          status: 'succeeded',
+          startedAtMs: workerStartedW1,
+          completedAtMs: workerCompletedW1,
+          durationMs: 872_000,
+          peakContextTokens: 128_000,
+          contextLimit: DEFAULT_CONTEXT_LIMIT,
+          contextAlert: false,
+          tokensTotal: 420_000,
+          source: 'item-link'
+        },
+        {
+          dispatchId: dispatchW2,
+          taskId: 'task-ui143-w2',
+          stageLabel: 'Estágio 2 · Render no Drawer',
+          title: 'Renderizar os 4 blocos de insights',
+          model: 'deepseek-v4.1-flash',
+          effort: 'MAX',
+          status: 'succeeded',
+          startedAtMs: workerStartedW2,
+          completedAtMs: workerCompletedW2,
+          durationMs: 1_345_000,
+          peakContextTokens: 342_000,
+          contextLimit: DEFAULT_CONTEXT_LIMIT,
+          contextAlert: true,
+          tokensTotal: 1_180_000,
+          source: 'item-link'
+        },
+        {
+          dispatchId: dispatchW3,
+          taskId: 'task-ui143-w3',
+          stageLabel: 'Estágio 3 · UI Audit Harness',
+          title: 'Auditar Drawer em 420/560/920px',
+          model: 'deepseek-v4.1-flash',
+          effort: 'HIGH',
+          status: 'working',
+          startedAtMs: workerStartedW3,
+          durationMs: 665_000,
+          peakContextTokens: 64_000,
+          contextLimit: DEFAULT_CONTEXT_LIMIT,
+          contextAlert: false,
+          tokensTotal: 96_000,
+          source: 'item-link'
+        }
+      ]
+    },
+    triage: {
+      found: true,
+      sourceEventIds: [1401, 1402, 1403],
+      profile: 'M',
+      scout: 'skipped',
+      strategy: 'Fatiar em 3 estágios curtos com validação por harness e PR consolidado',
+      stages: [
+        {
+          index: 1,
+          title: 'Leitor read-only e RPC action:item-insights',
+          model: 'deepseek-v4.1-flash',
+          effort: 'HIGH',
+          skillsPrescribed: ['clean-code'],
+          status: 'concluído'
+        },
+        {
+          index: 2,
+          title: 'Render dos 4 blocos no Drawer',
+          model: 'deepseek-v4.1-flash',
+          effort: 'MAX',
+          skillsPrescribed: ['clean-code', 'verify-changes'],
+          status: 'concluído'
+        },
+        {
+          index: 3,
+          title: 'UI Audit Harness 420/560/920px',
+          model: 'deepseek-v4.1-flash',
+          effort: 'HIGH',
+          skillsPrescribed: ['verify-changes'],
+          status: 'em andamento'
+        }
+      ]
+    },
+    skills: {
+      prescribed: [
+        { name: 'clean-code', path: 'skills/clean-code/SKILL.md', source: 'manifesto' },
+        { name: 'verify-changes', path: 'skills/verify-changes/SKILL.md', source: 'manifesto' },
+        { name: 'design-review', path: 'skills/design-review/SKILL.md', source: 'task-spec' }
+      ],
+      read: [
+        {
+          sessionId: 'a1430001-0000-4000-8000-000000000001',
+          dispatchId: dispatchW1,
+          name: 'clean-code',
+          path: 'skills/clean-code/SKILL.md',
+          readAtMs: minutesAgo(48),
+          outputBytes: 18_432,
+          truncated50k: false,
+          partial: false,
+          sourceTool: 'read'
+        },
+        {
+          sessionId: 'a1430001-0000-4000-8000-000000000002',
+          dispatchId: dispatchW2,
+          name: 'verify-changes',
+          path: 'skills/verify-changes/SKILL.md',
+          readAtMs: minutesAgo(30),
+          outputBytes: 61_440,
+          truncated50k: true,
+          partial: false,
+          sourceTool: 'skill'
+        },
+        {
+          sessionId: 'a1430001-0000-4000-8000-000000000003',
+          dispatchId: dispatchW2,
+          name: 'extra-docs',
+          path: 'docs/checklist-revisao.md',
+          readAtMs: minutesAgo(26),
+          outputBytes: 28_672,
+          truncated50k: false,
+          partial: true,
+          sourceTool: 'read'
+        }
+      ],
+      comparison: [
+        {
+          name: 'clean-code',
+          status: 'read',
+          prescribedBy: ['manifesto'],
+          readCount: 2,
+          truncated50k: false,
+          partial: false,
+          maxOutputBytes: 18_432,
+          sourceTools: ['read']
+        },
+        {
+          name: 'verify-changes',
+          status: 'read',
+          prescribedBy: ['manifesto'],
+          readCount: 1,
+          truncated50k: true,
+          partial: false,
+          maxOutputBytes: 61_440,
+          sourceTools: ['skill']
+        },
+        {
+          name: 'design-review',
+          status: 'unread',
+          prescribedBy: ['task-spec'],
+          readCount: 0,
+          truncated50k: false,
+          partial: false,
+          maxOutputBytes: 0,
+          sourceTools: []
+        },
+        {
+          name: 'extra-docs',
+          status: 'extra',
+          prescribedBy: [],
+          readCount: 1,
+          truncated50k: false,
+          partial: true,
+          maxOutputBytes: 28_672,
+          sourceTools: ['read']
+        }
+      ],
+      longReads: [
+        {
+          sessionId: 'a1430001-0000-4000-8000-000000000001',
+          dispatchId: dispatchW1,
+          path: 'docs/relatorio-estagio1-insights.md',
+          outputBytes: 52_480,
+          truncated50k: true,
+          readAtMs: minutesAgo(44)
+        },
+        {
+          sessionId: 'a1430001-0000-4000-8000-000000000002',
+          dispatchId: dispatchW2,
+          path: 'docs/manual-render-drawer-insights.md',
+          outputBytes: 37_888,
+          truncated50k: false,
+          readAtMs: minutesAgo(22)
+        }
+      ]
+    },
+    time: {
+      windowStartMs: minutesAgo(52),
+      windowEndMs: NOW_MS,
+      totalMs: 20_000_000,
+      buckets: [
+        { key: 'workers', ms: 11_680_000, pct: 58.4, intervalCount: 3, unavailable: false },
+        { key: 'validator', ms: 4_820_000, pct: 24.1, intervalCount: 2, unavailable: false },
+        { key: 'ci', ms: 0, pct: 0, intervalCount: 0, unavailable: true },
+        { key: 'coordination', ms: 3_500_000, pct: 17.5, intervalCount: 4, unavailable: false }
+      ],
+      overlapsResolvedByUnion: true
+    }
+  }
+  return {
+    ...scenarioBase(
+      'drawer-item-insights',
+      'Drawer aberto com 4 blocos de insights (420/560/920px)',
+      'Item #143 com checklist Tarefas (1/2) e RPC action:item-insights sob demanda; o clique real no item abre o Drawer com workers acionados, triagem/fatiamento, skills vs. lidas e distribuição de tempo (CI indisponível degrada limpo). Geometria auditada em 420, 560 e 920px.',
+      NARROW_WIDTH,
+      'dark',
+      'pt-BR'
+    ),
+    snapshot: createSnapshot({
+      language: 'pt-BR',
+      bots: [bot],
+      items: [item]
+    }),
+    itemInsights,
+    drawerViewports: [NARROW_WIDTH, DRAWER_MID_WIDTH, WIDE_WIDTH],
+    setup: {},
+    expectedBotIds: ['bot-orca-insights'],
+    checks: [
+      {
+        id: 'drawer-open',
+        selector: '.drawer:not([hidden])',
+        count: 1
+      },
+      {
+        id: 'drawer-title',
+        selector: '.drawer .drawer-title',
+        count: 1,
+        textIncludes: ['Drawer com insights de workers, triagem, skills e tempo']
+      },
+      {
+        id: 'drawer-insights-section',
+        selector: '.drawer .insights-section[data-dom-key="drawer-insights"]',
+        count: 1
+      },
+      {
+        id: 'drawer-insights-four-blocks',
+        selector: '.drawer [data-dom-key="drawer-insights"] > .insights-block',
+        count: 4
+      },
+      {
+        id: 'drawer-insights-workers-block',
+        selector: '.drawer [data-dom-key="drawer-insights-workers"]',
+        count: 1,
+        textIncludes: ['Workers acionados (3)', '⚠ 1 > 300k']
+      },
+      {
+        id: 'drawer-insights-worker-rows',
+        selector: '.drawer .insights-worker-row',
+        count: 3
+      },
+      {
+        id: 'drawer-insights-worker-high-context',
+        selector: '.drawer [data-insights-dispatch="ctx_ui143_orca_insights_w2"] .insights-ctx-pill',
+        count: 1,
+        textIncludes: ['342,0k', '> 300k']
+      },
+      {
+        id: 'drawer-insights-worker-duration',
+        selector: '.drawer [data-insights-dispatch="ctx_ui143_orca_insights_w2"] .insights-duration',
+        count: 1,
+        textIncludes: ['22m25s']
+      },
+      {
+        id: 'drawer-insights-triage-block',
+        selector: '.drawer [data-dom-key="drawer-insights-triage"]',
+        count: 1,
+        textIncludes: ['Triagem / Fatiamento', 'Perfil M', 'Scout: Dispensado', 'Estratégia:']
+      },
+      {
+        id: 'drawer-insights-triage-stages',
+        selector: '.drawer .insights-stage-row',
+        count: 3,
+        textIncludes: ['Estágio 1', 'UI Audit Harness 420/560/920px', 'em andamento']
+      },
+      {
+        id: 'drawer-insights-skills-block',
+        selector: '.drawer [data-dom-key="drawer-insights-skills"]',
+        count: 1,
+        textIncludes: [
+          'Skills (Prescritas vs. Lidas)',
+          'Lida ✓',
+          'Não lida ○',
+          'Extra',
+          'Truncado > 50 KB',
+          'Parcial'
+        ]
+      },
+      {
+        id: 'drawer-insights-skill-rows',
+        selector: '.drawer .insights-skill-row',
+        count: 4
+      },
+      {
+        id: 'drawer-insights-long-reads',
+        selector: '.drawer .insights-long-row',
+        count: 2,
+        textIncludes: ['51 KB', '37 KB', '> 50 KB (truncado)']
+      },
+      {
+        id: 'drawer-insights-time-block',
+        selector: '.drawer [data-dom-key="drawer-insights-time"]',
+        count: 1,
+        textIncludes: [
+          'Distribuição de tempo',
+          '58,4%',
+          '24,1%',
+          '17,5%',
+          'Sobreposições resolvidas por união de intervalos'
+        ]
+      },
+      {
+        id: 'drawer-insights-time-ci-unavailable',
+        selector: '.drawer .insights-time-row[data-time-bucket="ci"]',
+        count: 1,
+        textIncludes: ['— sem dados'],
+        textNotIncludes: ['0%']
+      },
+      {
+        id: 'drawer-insights-time-bar-segments',
+        selector: '.drawer .insights-time-bar .insights-time-seg',
+        count: 3
+      },
+      {
+        id: 'drawer-insights-time-bar-no-ci',
+        selector: '.drawer .insights-time-seg.is-ci',
+        maxCount: 0
+      },
+      {
+        id: 'drawer-task-checklist',
+        selector: '.drawer .task-checklist-card',
+        count: 1,
+        textIncludes: ['Tarefas', '1/2']
+      }
+    ]
+  }
+}
+
 export function loadScenarios() {
   return [
     buildCleanHomeIdle(),
@@ -1739,6 +2135,7 @@ export function loadScenarios() {
     buildParallelChatRunning(),
     buildHomeActiveWithChart(),
     buildNarrowVsWide(),
-    buildLightThemeAndEn()
+    buildLightThemeAndEn(),
+    buildDrawerItemInsights()
   ]
 }
