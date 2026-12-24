@@ -805,8 +805,10 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     assert.ok(chatNewCard.includes('data-ctx-clean="1"'))
     assert.ok(chatNewCard.includes('>0%</span>'))
     assert.ok(chatNewCard.includes('ctx 0 / 200k'))
-    assert.ok(chatNewCard.includes('Home limpa · 0 rodadas'))
-    assert.ok(chatNewCard.includes('bot-chart-clean-state'))
+    assert.equal((chatNewCard.match(/Home limpa/g) ?? []).length, 1)
+    assert.equal(chatNewCard.includes('Home limpa · 0 rodadas'), false)
+    assert.equal(chatNewCard.includes('bot-chart-clean-state'), false)
+    assert.ok(chatNewCard.includes('bot-clean-home'))
     assert.ok(chatNewCard.includes('bot-chart-scope'))
     assert.equal(chatNewCard.includes('Último chat'), false)
     assert.equal(chatNewCard.includes('cache-hit-pill'), false)
@@ -814,14 +816,16 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     assert.equal(chatNewCard.includes('cache miss'), false)
     assert.equal(chatNewCard.includes('↑ '), false)
     assert.equal(chatNewCard.includes('bot-chart-area'), false)
+    assert.equal(chatNewCard.includes('bot-chart-block'), false)
     assert.ok(chatNewCard.includes('data-recent-chat-slot="bot-chat-new"'))
-    assert.ok(chatNewCard.includes('bot-secondary-chat-btn'))
+    assert.ok(chatNewCard.includes('bot-secondary-chat-row'))
+    assert.equal(chatNewCard.includes('Chat ativo'), false)
     assert.ok(chatNewCard.includes('data-open-bot="bot-chat-new"'))
     assert.ok(chatNewCard.includes('data-chat-id="chat-new"'))
     assert.ok(chatNewCard.includes('data-host-id="local"'))
     assert.ok(chatNewCard.includes('Nova sessão'))
-    assert.ok(chatNewCard.includes('9% · 3 rod.'))
-    assert.ok(chatNewCard.includes('Chat ativo'))
+    assert.ok(chatNewCard.includes('9% · 3r'))
+    assert.ok(chatNewCard.includes('○ Há 2m'))
     assert.ok(chatNewCard.includes('pa-ctx-readout'))
     assert.ok(chatNewCard.includes('↗'))
     const agChatNewCard = sliceCard(html, 'bot-ag-chat-new')
@@ -829,13 +833,15 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     assert.ok(agChatNewCard.includes('ctx-tone-green'))
     assert.ok(agChatNewCard.includes('data-ctx-clean="1"'))
     assert.ok(agChatNewCard.includes('ctx 0 / 1,05M'))
-    assert.ok(agChatNewCard.includes('Home limpa · 0 rodadas'))
+    assert.equal((agChatNewCard.match(/Home limpa/g) ?? []).length, 1)
+    assert.equal(agChatNewCard.includes('Home limpa · 0 rodadas'), false)
     assert.equal(agChatNewCard.includes('Último chat'), false)
     assert.equal(agChatNewCard.includes('cache-hit-pill'), false)
     assert.equal(agChatNewCard.includes('bot-tokens'), false)
     assert.equal(agChatNewCard.includes('↑ '), false)
     assert.ok(agChatNewCard.includes('Nova sessão AG'))
-    assert.ok(agChatNewCard.includes('ctx 32,0k · 2 rod.'))
+    assert.ok(agChatNewCard.includes('ctx 32,0k · 2r'))
+    assert.ok(agChatNewCard.includes('○ Há 5m'))
 
     // 3) Home como único chat/mais recente: Home · N rodadas; ocioso recolhe, ativo expande.
     const homeOnly = sliceCard(html, 'bot-home-only')
@@ -1845,7 +1851,7 @@ function item145Snapshot(): TelemetrySnapshot {
       recentNonHomeChat: {
         sessionId: 'chat-active-zero',
         chatId: 'chat-active-zero',
-        title: 'Chat ativo sem rodadas',
+        title: 'Chat ocioso sem rodadas',
         hostId: 'local',
         roundsCount: 0,
         isActive: true,
@@ -1926,8 +1932,13 @@ test('Item 145 Estágio 2: Home limpa pós-/clear e virgem exibem 0% / Home limp
     assert.ok(clearCard.includes('stroke-dasharray="0.0 113.1"'))
     assert.ok(clearCard.includes('>0%</span>'))
     assert.ok(clearCard.includes('ctx 0 / 200k'))
-    assert.ok(clearCard.includes('Home limpa · 0 rodadas'))
-    assert.ok(clearCard.includes('bot-chart-clean-state'))
+    assert.equal((clearCard.match(/Home limpa/g) ?? []).length, 1)
+    assert.equal(clearCard.includes('Home limpa · 0 rodadas'), false)
+    assert.ok(clearCard.includes('bot-clean-home'))
+    assert.equal(clearCard.includes('bot-chart-clean-state'), false)
+    assert.equal(clearCard.includes('bot-chart-block'), false)
+    assert.equal(clearCard.includes('data-clean-home'), false)
+    assert.ok(clearCard.includes('data-bot-state-slot="bot-clear"></div>'))
     assert.ok(clearCard.includes('pós-/clear em'))
     assert.ok(clearCard.includes('BRT'))
     assert.equal(clearCard.includes('Último chat'), false)
@@ -1938,7 +1949,7 @@ test('Item 145 Estágio 2: Home limpa pós-/clear e virgem exibem 0% / Home limp
     assert.equal(clearCard.includes('bot-tokens'), false)
     assert.equal(clearCard.includes('bot-chart-area'), false)
     assert.equal(clearCard.includes('bot-seg-miss'), false)
-    assert.equal(clearCard.includes('bot-secondary-chat-btn'), false)
+    assert.equal(clearCard.includes('bot-secondary-chat-row'), false)
     assert.equal(clearCard.includes('data-open-recent-chat'), false)
     assert.ok(clearCard.includes('data-recent-chat-slot="bot-clear"></div>'))
 
@@ -1948,13 +1959,15 @@ test('Item 145 Estágio 2: Home limpa pós-/clear e virgem exibem 0% / Home limp
     assert.ok(virginCard.includes('data-ctx-clean="1"'))
     assert.ok(virginCard.includes('>0%</span>'))
     assert.ok(virginCard.includes('ctx 0 / 1,05M'))
-    assert.ok(virginCard.includes('Home limpa · 0 rodadas'))
+    assert.equal((virginCard.match(/Home limpa/g) ?? []).length, 1)
+    assert.equal(virginCard.includes('Home limpa · 0 rodadas'), false)
+    assert.equal(virginCard.includes('bot-chart-block'), false)
     assert.equal(virginCard.includes('pós-/clear'), false)
     assert.equal(virginCard.includes('Último chat'), false)
     assert.equal(virginCard.includes('cache-hit-pill'), false)
     assert.equal(virginCard.includes('miss-alert'), false)
     assert.equal(virginCard.includes('bot-tokens'), false)
-    assert.equal(virginCard.includes('bot-secondary-chat-btn'), false)
+    assert.equal(virginCard.includes('bot-secondary-chat-row'), false)
   } finally {
     dom.dispose()
   }
@@ -1972,21 +1985,25 @@ test('Item 145 Estágio 2: Home limpa + recentNonHomeChat separado, título real
     assert.ok(parallel.includes('data-ctx-clean="1"'))
     assert.ok(parallel.includes('>0%</span>'))
     assert.ok(parallel.includes('ctx 0 / 200k'))
-    assert.ok(parallel.includes('Home limpa · 0 rodadas'))
+    assert.equal((parallel.match(/Home limpa/g) ?? []).length, 1)
+    assert.equal(parallel.includes('Home limpa · 0 rodadas'), false)
+    assert.equal(parallel.includes('bot-chart-block'), false)
     assert.equal(parallel.includes('Último chat'), false)
     assert.ok(parallel.includes('data-recent-chat-slot="bot-parallel"'))
-    assert.ok(parallel.includes('<button type="button" class="bot-secondary-chat-btn"'))
+    assert.ok(parallel.includes('<button type="button" class="bot-secondary-chat-row"'))
+    assert.equal(parallel.includes('Chat ativo'), false)
     assert.ok(parallel.includes('data-open-bot="bot-parallel"'))
     assert.ok(parallel.includes('data-bot-name="Bot Paralelo"'))
     assert.ok(parallel.includes('data-bot-folder="bot-parallel"'))
     assert.ok(parallel.includes('data-chat-id="chat-side-42"'))
     assert.ok(parallel.includes('data-host-id="local"'))
     assert.ok(parallel.includes('data-open-recent-chat="chat-side-42"'))
-    assert.ok(parallel.includes('Chat ativo'))
     assert.ok(parallel.includes('Investigar PR 67413'))
-    assert.ok(parallel.includes('42% · 12 rod.'))
+    assert.ok(parallel.includes('42% · 12r'))
+    assert.ok(parallel.includes('○ Há 1m'))
     assert.ok(parallel.includes('↗'))
-    assert.ok(parallel.includes('title="Abrir chat ativo de Bot Paralelo: Investigar PR 67413 · 42% · 12 rod.'))
+    assert.ok(parallel.includes('title="Abrir chat de Bot Paralelo: Investigar PR 67413 · 42% · 12r'))
+    assert.ok(parallel.includes('aria-label="Abrir chat de Bot Paralelo: Investigar PR 67413 · 42% · 12r'))
     assert.ok(parallel.indexOf('data-bot-row-foot="bot-parallel"') < parallel.indexOf('data-recent-chat-slot="bot-parallel"'))
     assert.ok(parallel.indexOf('data-recent-chat-slot="bot-parallel"') < parallel.indexOf('data-bot-chart-slot="bot-parallel"'))
     assert.ok(parallel.includes('class="threads"'))
@@ -1995,15 +2012,17 @@ test('Item 145 Estágio 2: Home limpa + recentNonHomeChat separado, título real
     assert.ok(parallel.indexOf('data-recent-chat-slot="bot-parallel"') < parallel.indexOf('class="threads"'))
 
     const workersOnly = sliceCard(html, 'bot-workers-only')
-    assert.equal(workersOnly.includes('bot-secondary-chat-btn'), false)
+    assert.equal(workersOnly.includes('bot-secondary-chat-row'), false)
     assert.equal(workersOnly.includes('data-open-recent-chat'), false)
     assert.ok(workersOnly.includes('data-recent-chat-slot="bot-workers-only"></div>'))
     assert.ok(workersOnly.includes('Worker sem chat OC'))
     assert.ok(workersOnly.includes('Worker sem chat AG'))
 
     const activeZero = sliceCard(html, 'bot-active-no-rounds')
-    assert.ok(activeZero.includes('Chat ativo sem rodadas'))
-    assert.ok(activeZero.includes('ativo · 0 rod.'))
+    assert.ok(activeZero.includes('Chat ocioso sem rodadas'))
+    assert.ok(activeZero.includes('0r'))
+    assert.ok(activeZero.includes('○ Sem atividade'))
+    assert.equal(activeZero.includes('Chat ativo'), false)
     assert.equal(activeZero.includes('undefined'), false)
     assert.equal(activeZero.includes('NaN'), false)
 
@@ -2045,29 +2064,123 @@ test('Item 145 Estágio 2: título longo com HTML especial é escapado sem XSS e
     assert.equal(card.includes('<img src=x'), false)
     assert.equal(card.includes('onerror="alert(1)"'), false)
     assert.ok(card.includes('Revisar &lt;img src=x onerror=&quot;alert(1)&quot;&gt; &amp; &quot;fim&quot;'))
-    assert.ok(card.includes('title="Abrir chat recente de Bot XSS: Revisar &lt;img src=x'))
-    assert.ok(card.includes('Chat recente'))
-    assert.ok(card.includes('6% · 4 rod.'))
+    assert.ok(card.includes('title="Abrir chat de Bot XSS: Revisar &lt;img src=x'))
+    assert.ok(card.includes('bot-secondary-chat-row'))
+    assert.ok(card.includes('6% · 4r'))
+    assert.ok(card.includes('○ Sem atividade'))
+    assert.equal(card.includes('Chat ativo'), false)
+    assert.equal(card.includes('Chat recente'), false)
+    assert.equal(card.includes('dashed'), false)
     assert.ok(card.indexOf('data-bot-row-foot="bot-xss"') < card.indexOf('data-recent-chat-slot="bot-xss"'))
 
     const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
-    const titleRule = /\.bot-secondary-chat-title\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+    assert.equal(css.includes('dashed'), false)
+    assert.equal(css.includes('.bot-chart-clean-state'), false)
+    assert.equal(css.includes('.bot-secondary-chat-btn'), false)
+    const titleRule = /(?:^|\n)\.bot-secondary-chat-title\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
     assert.ok(titleRule.includes('min-width: 0;'))
     assert.ok(titleRule.includes('overflow: hidden;'))
     assert.ok(titleRule.includes('text-overflow: ellipsis;'))
     assert.ok(titleRule.includes('white-space: nowrap;'))
-    const buttonRule = /\.bot-secondary-chat-btn\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+    const buttonRule = /\.bot-secondary-chat-row\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
     assert.ok(buttonRule.includes('display: flex;'))
     assert.ok(buttonRule.includes('max-width: 100%;'))
     assert.ok(buttonRule.includes('min-width: 0;'))
     assert.equal(/position:\s*(absolute|fixed)/.test(buttonRule), false)
     const slotRule = /\.pa-bot-list \.bot-recent-chat-slot\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
     assert.ok(slotRule.includes('min-width: 0;'))
+    assert.ok(slotRule.includes('border-top: 1px solid'))
     const emptyRule =
       /\.bot-state-slot:empty,\s*\.bot-miss-slot:empty,\s*\.bot-chart-slot:empty,\s*\.bot-recent-chat-slot:empty\s*\{([^}]*)\}/s.exec(
         css
       )?.[1] ?? ''
     assert.ok(emptyRule.includes('display: none;'))
+  } finally {
+    dom.dispose()
+  }
+})
+
+test('Item 148 Opção C: chat --chat new rodando não duplica na linha secundária e não exibe Chat ativo', async () => {
+  const homeRef = item145HomeRef('chat-home-running', NOW - 60_000)
+  const runningSession: WorkerExecution = {
+    ...item145Worker(
+      'bot-running-chat',
+      'Bot Chat Rodando',
+      'session:bot-running-chat:chat-running',
+      'opencode',
+      'Chat rodando'
+    ),
+    dispatchId: 'session:bot-running-chat:chat-running',
+    kind: 'session',
+    chatId: 'chat-running',
+    state: 'working',
+    startedAtMs: NOW - 4 * 60_000,
+    stateStartedAtMs: NOW - 4 * 60_000
+  }
+  const snapshot: TelemetrySnapshot = {
+    generatedAtMs: NOW,
+    revision: 3,
+    bots: [
+      makeBot({
+        id: 'bot-running-chat',
+        name: 'Bot Chat Rodando',
+        liveState: 'working',
+        chatScopeLabel: 'Home',
+        telemetryChat: homeRef,
+        latestChat: homeRef,
+        hasLocalTelemetry: true,
+        chatTelemetryAvailable: true,
+        chatRounds: item145CleanSeries(),
+        modelContextLimit: 200_000,
+        activeWorkers: [runningSession],
+        recentNonHomeChat: {
+          sessionId: 'chat-running',
+          chatId: 'chat-running',
+          title: 'Chat rodando',
+          hostId: 'local',
+          roundsCount: 2,
+          contextTokens: 24_000,
+          contextLimit: 200_000,
+          contextPct: 12,
+          activityAtMs: NOW - 30_000,
+          lastActivityAtMs: NOW - 30_000,
+          activityAt: brt(NOW - 30_000),
+          isActive: true,
+          isRunning: true,
+          status: 'active'
+        },
+        lastActivityAtMs: NOW - 30_000,
+        lastActivityAt: brt(NOW - 30_000)
+      })
+    ],
+    sessionBots: {},
+    items: [],
+    edges: [],
+    summary: {
+      needsYou: 0,
+      inProgress: 1,
+      waiting: 0,
+      activeWorkersLocal: 1,
+      activeWorkersSsh: 0
+    },
+    warnings: []
+  }
+  const dom = createDom(snapshot)
+  try {
+    await mountPanelFrameFresh('item148-running-chat')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    const card = sliceCard(dom.root.innerHTML, 'bot-running-chat')
+    assert.equal((card.match(/Home limpa/g) ?? []).length, 1)
+    assert.ok(card.includes('data-recent-chat-slot="bot-running-chat"></div>'))
+    assert.equal(card.includes('bot-secondary-chat-row'), false)
+    assert.equal(card.includes('data-open-recent-chat'), false)
+    assert.equal(card.includes('Chat ativo'), false)
+    assert.equal(card.includes('● Executando'), true)
+    assert.equal((card.match(/● Executando/g) ?? []).length, 1)
+    assert.ok(card.includes('class="thread st-work session"'))
+    assert.ok(card.includes('data-chat-id="chat-running"'))
   } finally {
     dom.dispose()
   }
@@ -2128,7 +2241,7 @@ test('Item 145 Estágio 2: patchTelemetryDom atualiza Home limpa, anel/readout e
     assert.ok(htmlInitial.includes('data-bot-chart-toggle="bot-react" aria-expanded="true"'))
     assert.ok(htmlInitial.includes('bot-chart-area'))
     assert.ok(htmlInitial.includes('miss-alert'))
-    assert.equal(htmlInitial.includes('bot-secondary-chat-btn'), false)
+    assert.equal(htmlInitial.includes('bot-secondary-chat-row'), false)
     const chartBefore = parsedSlot(dom, '[data-bot-chart-slot]', 'data-bot-chart-slot', 'bot-react').innerHTML
     assert.ok(chartBefore.includes('bot-chart-area'))
     assert.ok(chartBefore.includes('cache-hit-pill'))
@@ -2148,6 +2261,7 @@ test('Item 145 Estágio 2: patchTelemetryDom atualiza Home limpa, anel/readout e
       contextPct: pct,
       roundsCount: count,
       activityAtMs: NOW - 10_000,
+      lastActivityAtMs: NOW - 10_000,
       activityAt: brt(NOW - 10_000),
       isActive: true,
       status: 'active'
@@ -2158,21 +2272,12 @@ test('Item 145 Estágio 2: patchTelemetryDom atualiza Home limpa, anel/readout e
     next1.bots[0].recentNonHomeChat = recentChat('Chat secundário A', 'chat-a', 42, 12)
     dom.emitSnapshot(next1)
     assert.equal(dom.root.innerHTML, htmlInitial)
-    assert.ok(
-      parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-react').innerHTML.includes(
-        'Chat secundário A'
-      )
-    )
-    assert.ok(
-      parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-react').innerHTML.includes(
-        '42% · 12 rod.'
-      )
-    )
-    assert.ok(
-      parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-react').innerHTML.includes(
-        'data-chat-id="chat-a"'
-      )
-    )
+    const slot1 = parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-react')
+    assert.ok(slot1.innerHTML.includes('Chat secundário A'))
+    assert.ok(slot1.innerHTML.includes('42% · 12r'))
+    assert.ok(slot1.innerHTML.includes('○ Agora'))
+    assert.ok(slot1.innerHTML.includes('data-chat-id="chat-a"'))
+    assert.equal(slot1.innerHTML.includes('Chat ativo'), false)
     assert.equal(
       parsedSlot(dom, '[data-bot-chart-slot]', 'data-bot-chart-slot', 'bot-react').innerHTML,
       chartBefore
@@ -2185,7 +2290,7 @@ test('Item 145 Estágio 2: patchTelemetryDom atualiza Home limpa, anel/readout e
     dom.emitSnapshot(next2)
     const updated = parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-react').innerHTML
     assert.ok(updated.includes('Chat secundário B'))
-    assert.ok(updated.includes('55% · 7 rod.'))
+    assert.ok(updated.includes('55% · 7r'))
     assert.equal(updated.includes('Chat secundário A'), false)
     assert.equal(
       parsedSlot(dom, '[data-bot-chart-slot]', 'data-bot-chart-slot', 'bot-react').innerHTML,
@@ -2222,32 +2327,49 @@ test('Item 145 Estágio 2: patchTelemetryDom atualiza Home limpa, anel/readout e
     const val = ring.querySelector('.bot-ctx-ring-val')
     assert.equal(progress!.getAttribute('stroke-dasharray'), '0.0 113.1')
     assert.equal(val!.textContent, '0%')
-    assert.ok((ring.getAttribute('title') ?? '').includes('Home limpa'))
+    assert.ok((ring.getAttribute('title') ?? '').includes('pós-/clear em'))
+    assert.equal((ring.getAttribute('title') ?? '').includes('Home limpa'), false)
     const readout = dom.root.querySelectorAll('[data-ctx-readout]')[0]
     assert.equal(readout.textContent, 'ctx 0 / 200k')
     const stateSlot = parsedSlot(dom, '[data-bot-state-slot]', 'data-bot-state-slot', 'bot-react')
-    assert.ok(stateSlot.innerHTML.includes('Home limpa · 0 rodadas'))
-    assert.ok(stateSlot.innerHTML.includes('data-clean-home="1"'))
+    assert.equal(stateSlot.innerHTML, '')
     assert.equal(
       parsedSlot(dom, '[data-bot-miss-slot]', 'data-bot-miss-slot', 'bot-react').innerHTML,
       ''
     )
     const footSlot = parsedSlot(dom, '[data-bot-row-foot]', 'data-bot-row-foot', 'bot-react')
-    assert.ok(footSlot.innerHTML.includes('Home limpa · 0 rodadas'))
+    assert.ok(footSlot.innerHTML.includes('bot-clean-home'))
+    assert.equal((footSlot.innerHTML.match(/Home limpa/g) ?? []).length, 1)
+    assert.equal(footSlot.innerHTML.includes('Home limpa · 0 rodadas'), false)
     assert.equal(footSlot.innerHTML.includes('bot-chart-toggle'), false)
     const chartAfter = parsedSlot(dom, '[data-bot-chart-slot]', 'data-bot-chart-slot', 'bot-react').innerHTML
-    assert.ok(chartAfter.includes('Home limpa · 0 rodadas'))
-    assert.ok(chartAfter.includes('bot-chart-clean-state'))
-    assert.equal(chartAfter.includes('bot-chart-area'), false)
-    assert.equal(chartAfter.includes('cache-hit-pill'), false)
-    assert.equal(chartAfter.includes('bot-tokens'), false)
-    assert.equal(chartAfter.includes('cache miss'), false)
+    assert.equal(chartAfter, '')
     assert.ok(
       parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-react').innerHTML.includes(
         'Chat pós-clear'
       )
     )
+    const cleanRecent = parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-react').innerHTML
+    assert.ok(cleanRecent.includes('10% · 2r'))
+    assert.ok(cleanRecent.includes('○ Agora'))
+    assert.equal(cleanRecent.includes('Chat ativo'), false)
     assert.ok(dom.root.innerHTML.includes('Worker do React'))
+
+    const next5 = JSON.parse(JSON.stringify(next4)) as TelemetrySnapshot
+    next5.generatedAtMs = NOW + 25_000
+    const bot5 = next5.bots[0]
+    bot5.chatRounds = { ...rounds([20_000, 30_000], NOW + 15_000), missCount: 0 }
+    bot5.chatTokens = tokens({ input: 3_000, output: 600, cacheRead: 8_000 })
+    delete bot5.recentNonHomeChat
+    dom.emitSnapshot(next5)
+    const footRestored = parsedSlot(dom, '[data-bot-row-foot]', 'data-bot-row-foot', 'bot-react')
+    assert.ok(footRestored.innerHTML.includes('Home · 2 rodadas'))
+    assert.equal(footRestored.innerHTML.includes('Home limpa'), false)
+    assert.equal(footRestored.innerHTML.includes('bot-clean-home'), false)
+    const chartRestored = parsedSlot(dom, '[data-bot-chart-slot]', 'data-bot-chart-slot', 'bot-react')
+    assert.ok(chartRestored.innerHTML.includes('bot-chart-area'))
+    const recentRestored = parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-react')
+    assert.equal(recentRestored.innerHTML, '')
   } finally {
     dom.dispose()
   }

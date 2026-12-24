@@ -5019,8 +5019,10 @@ test('telemetria: Home virgem + --chat new recente (OpenCode) mantém anel na Ho
   assert.equal(bot?.recentNonHomeChat?.contextTokens, 32_000)
   assert.equal(bot?.recentNonHomeChat?.roundsCount, 2)
   assert.equal(bot?.recentNonHomeChat?.activityAtMs, NOW - 5_000)
+  assert.equal(bot?.recentNonHomeChat?.lastActivityAtMs, NOW - 5_000)
   assert.match(bot?.recentNonHomeChat?.activityAt ?? '', /BRT$/)
   assert.equal(bot?.recentNonHomeChat?.isActive, true)
+  assert.equal(bot?.recentNonHomeChat?.isRunning, false)
   assert.equal(bot?.recentNonHomeChat?.status, 'active')
   assert.deepEqual(bot?.recentNonHomeChat?.tokens, {
     input: 12_000,
@@ -5413,7 +5415,56 @@ test('telemetria: Home pós-/clear + --chat new antigo com telemetria mantém pr
   assert.notEqual(bot?.recentNonHomeChat?.sessionId, 'chat-home')
   assert.equal(bot?.recentNonHomeChat?.roundsCount, 2)
   assert.equal(bot?.recentNonHomeChat?.isActive, false)
+  assert.equal(bot?.recentNonHomeChat?.isRunning, false)
+  assert.equal(bot?.recentNonHomeChat?.lastActivityAtMs, NOW - 3 * 3_600_000 + 1_000)
   assert.equal(bot?.recentNonHomeChat?.status, 'recent')
+})
+
+test('Item 148 Opção C: --chat new com sessão ativa (working) marca isRunning para não duplicar', () => {
+  const usage = emptyUsageSnapshot()
+  addChatTelemetry(usage, 'chat-new', NOW - 10_000)
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'oc-bot', id: 'bot-oc', name: 'OC Bot', agent: 'opencode' })],
+    botMeta: [{ id: 'bot-oc', name: 'OC Bot', agent: 'opencode', hostKind: 'local' }],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-chat-new',
+        bot: 'OC Bot',
+        hostId: 'local',
+        status: 'working',
+        lastActivityAt: NOW - 10_000,
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            orcaSessionId: 'chat-new',
+            address: 'orca_session_id:chat-new'
+          }
+        ]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'bot-oc': [
+        { id: 'chat-home', title: 'Home', home: true, lastActivityAt: NOW - 43 * 3_600_000 },
+        { id: 'chat-new', title: 'Nova sessão', home: false, closed: false, lastActivityAt: NOW - 5_000 }
+      ]
+    },
+    localUsage: usage
+  })
+  const bot = snap.bots[0]
+  const session = bot?.activeWorkers.find((worker) => worker.kind === 'session')
+  assert.equal(session?.chatId, 'chat-new')
+  assert.equal(session?.homeChat, undefined)
+  assert.equal(session?.state, 'working')
+  assert.equal(bot?.recentNonHomeChat?.sessionId, 'chat-new')
+  assert.equal(bot?.recentNonHomeChat?.lastActivityAtMs, NOW - 5_000)
+  assert.equal(bot?.recentNonHomeChat?.isActive, true)
+  assert.equal(bot?.recentNonHomeChat?.isRunning, true)
 })
 
 test('telemetria: múltiplos --chat new escolhe o elegível mais recente com telemetria, nunca a Home, e omite quando não há elegível', () => {

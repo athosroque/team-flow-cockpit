@@ -543,6 +543,7 @@ interface SelectBotChatsOptions {
   botAgent?: string
   modelContextLimits?: Record<string, number>
   activeChatIds?: ReadonlySet<string>
+  runningChatIds?: ReadonlySet<string>
   workspaceIdBySessionId?: ReadonlyMap<string, string>
   hostId?: string
 }
@@ -588,6 +589,7 @@ function pickRecentNonHomeChat(
     telemetry: ChatTelemetrySnapshot
     hasTelemetry: boolean
     isActive: boolean
+    isRunning: boolean
     roundsCount: number
   }
   const candidates: Candidate[] = []
@@ -600,13 +602,15 @@ function pickRecentNonHomeChat(
     const isActive =
       signal.chat.closed !== true &&
       ((options.activeChatIds?.has(key) ?? false) || signal.activityAtMs !== undefined)
-    if (!hasTelemetry && !isActive) continue
+    const isRunning =
+      (options.activeChatIds?.has(key) ?? false) || (options.runningChatIds?.has(key) ?? false)
+    if (!hasTelemetry && !isActive && !isRunning) continue
     const roundsCount = telemetry.rounds
       ? Number.isFinite(telemetry.rounds.total) && telemetry.rounds.total > 0
         ? telemetry.rounds.total
         : telemetry.rounds.rounds.length
       : 0
-    candidates.push({ signal, telemetry, hasTelemetry, isActive, roundsCount })
+    candidates.push({ signal, telemetry, hasTelemetry, isActive, isRunning, roundsCount })
   }
   if (candidates.length === 0) return undefined
   candidates.sort((a, b) => {
@@ -617,7 +621,7 @@ function pickRecentNonHomeChat(
     return a.signal.sessionId.localeCompare(b.signal.sessionId)
   })
   const chosen = candidates[0]
-  const { signal, telemetry, isActive, roundsCount } = chosen
+  const { signal, telemetry, isActive, isRunning, roundsCount } = chosen
   const modelDetails = chatModelDetailsFor(signal, localUsage, options)
   const rawContext = telemetry.rounds?.lastContext
   const contextTokens =
@@ -645,10 +649,12 @@ function pickRecentNonHomeChat(
     ...(signal.activityAtMs !== undefined
       ? {
           activityAtMs: signal.activityAtMs,
+          lastActivityAtMs: signal.activityAtMs,
           activityAt: formatBrasiliaDateTime(signal.activityAtMs)
         }
       : {}),
     isActive,
+    isRunning,
     status: isActive ? 'active' : 'recent',
     ...(modelDetails.modelLabel ? { modelLabel: modelDetails.modelLabel } : {})
   }
@@ -3885,11 +3891,24 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
     const telemetryChecked = Boolean(localUsage)
     const chats = botChatsByBotId.get(bot.id) ?? []
     const activeChatIds = new Set<string>()
+    const runningChatIds = new Set<string>()
     const chatWorkspaceIds = new Map(workspaceBySessionId)
     for (const worker of bot.activeWorkers) {
       if (!worker.chatId) continue
       const key = worker.chatId.toLowerCase()
       activeChatIds.add(key)
+      const workerState = (worker.rawState ?? '').trim().toLowerCase()
+      if (
+        worker.state === 'working' ||
+        workerState === 'working' ||
+        workerState === 'running' ||
+        workerState === 'in_progress' ||
+        workerState === 'in-progress' ||
+        workerState === 'active' ||
+        workerState === 'busy'
+      ) {
+        runningChatIds.add(key)
+      }
       if (worker.workspaceId && !chatWorkspaceIds.has(key)) {
         chatWorkspaceIds.set(key, worker.workspaceId)
       }
@@ -3900,6 +3919,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
       botAgent: bot.rawAgent ?? bot.agent,
       ...(input.modelContextLimits ? { modelContextLimits: input.modelContextLimits } : {}),
       ...(activeChatIds.size > 0 ? { activeChatIds } : {}),
+      ...(runningChatIds.size > 0 ? { runningChatIds } : {}),
       ...(chatWorkspaceIds.size > 0 ? { workspaceIdBySessionId: chatWorkspaceIds } : {}),
       ...(bot.hostId ? { hostId: bot.hostId } : {})
     })

@@ -114,6 +114,7 @@ import {
   getPanelStrings,
   resolvePanelLocale,
   translatePanelDomToEnglish,
+  translateUiTextToEnglish,
   type PanelLocale,
   type PanelStrings
 } from './data/i18n'
@@ -858,14 +859,49 @@ function botCleanHome(bot: Pick<BotNode, 'chatRounds'>): boolean {
   return bot.chatRounds?.clean === true
 }
 
-function botCleanHomeTitle(bot: BotNode): string {
+function botCleanHomeDetail(bot: BotNode): string {
   const cap = botEffectiveContextCap(bot)
   const clearedAtMs = bot.chatRounds?.clearedAtMs
   const clearedPart =
     typeof clearedAtMs === 'number' && Number.isFinite(clearedAtMs)
-      ? ` · pós-/clear em ${formatBrasiliaDateTime(clearedAtMs)}`
+      ? `pós-/clear em ${formatBrasiliaDateTime(clearedAtMs)}`
       : ''
-  return `Home limpa${clearedPart} · 0% do teto efetivo ${formatCapLabel(cap)} · 0 rodadas`
+  return [clearedPart, `0% do teto efetivo ${formatCapLabel(cap)}`, '0 rodadas']
+    .filter(Boolean)
+    .join(' · ')
+}
+
+function botScopeSummary(bot: BotNode): { summary: string; title: string; clean: boolean } {
+  if (botCleanHome(bot)) {
+    return { summary: 'Home limpa', title: botCleanHomeDetail(bot), clean: true }
+  }
+  const scopeInfo = botChartScopeInfo(bot)
+  const roundsTotal =
+    bot.chatRounds && Number.isFinite(bot.chatRounds.total) && bot.chatRounds.total > 0
+      ? bot.chatRounds.total
+      : null
+  if (roundsTotal !== null) {
+    return {
+      summary: `${scopeInfo.label} · ${formatRoundCount(roundsTotal)}`,
+      title: `Escopo ${scopeInfo.label}${scopeInfo.detail ? ` (${scopeInfo.detail})` : ''} · ${formatRoundCount(roundsTotal)}`,
+      clean: false
+    }
+  }
+  return {
+    summary: scopeInfo.label,
+    title: `Escopo ${scopeInfo.label}${scopeInfo.detail ? ` (${scopeInfo.detail})` : ''}`,
+    clean: false
+  }
+}
+
+function botChartSeries(bot: BotNode): TokenRoundSeries | undefined {
+  return bot.chatRounds &&
+    bot.chatRounds.clean !== true &&
+    Number.isFinite(bot.chatRounds.total) &&
+    bot.chatRounds.total > 0 &&
+    bot.chatRounds.rounds.length > 0
+    ? bot.chatRounds
+    : undefined
 }
 
 /** Contexto e rodadas factuais do chat secundário `--chat new` (nunca NaN/undefined/separador órfão). */
@@ -875,8 +911,7 @@ function recentNonHomeChatMeta(chat: RecentNonHomeChat): string {
     typeof rawRounds === 'number' && Number.isFinite(rawRounds) && rawRounds > 0
       ? Math.round(rawRounds)
       : 0
-  if (rounds === 0) return chat.isActive ? 'ativo · 0 rod.' : '0 rod.'
-  const roundsPart = `${rounds} rod.`
+  const roundsPart = `${rounds}r`
   const pct = chat.contextPct
   if (typeof pct === 'number' && Number.isFinite(pct) && pct >= 0) {
     return `${Math.round(pct)}% · ${roundsPart}`
@@ -892,38 +927,92 @@ function recentNonHomeChatMeta(chat: RecentNonHomeChat): string {
   return roundsPart
 }
 
-function recentNonHomeChatHtml(bot: BotNode): string {
+function recentChatActivityMs(chat: RecentNonHomeChat): number | undefined {
+  const value = chat.lastActivityAtMs ?? chat.activityAtMs
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+}
+
+function chatAgoText(atMs: number | undefined, now: number): string {
+  if (typeof atMs !== 'number' || !Number.isFinite(atMs) || atMs <= 0) return 'Sem atividade'
+  const minutes = Math.floor(Math.max(0, now - atMs) / 60_000)
+  if (minutes < 1) return 'Agora'
+  if (minutes < 60) return `Há ${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `Há ${hours}h`
+  return `Há ${Math.floor(hours / 24)}d`
+}
+
+function chatAgoPillText(atMs: number | undefined, now: number): string {
+  return `○ ${chatAgoText(atMs, now)}`
+}
+
+function chatAgoStateText(chat: RecentNonHomeChat, now: number): string {
+  const atMs = recentChatActivityMs(chat)
+  if (chat.isRunning === true) {
+    return `● Executando${atMs ? ` · ${chatAgoText(atMs, now)}` : ''}`
+  }
+  return chatAgoPillText(atMs, now)
+}
+
+function recentChatListedInSubcards(bot: BotNode, chatId: string): boolean {
+  const key = chatId.trim().toLowerCase()
+  if (!key) return false
+  const sessionDispatch = `session:${bot.id}:${key}`.toLowerCase()
+  return botParallelSubcards(bot).some((worker) => {
+    if ((worker.chatId ?? '').trim().toLowerCase() === key) return true
+    return worker.dispatchId.trim().toLowerCase() === sessionDispatch
+  })
+}
+
+function recentNonHomeChatHtml(bot: BotNode, now: number = relativeNow()): string {
   const chat = bot.recentNonHomeChat
   if (!chat) return ''
   const sessionId = (chat.chatId || chat.sessionId || '').trim()
   if (!sessionId) return ''
+  if (recentChatListedInSubcards(bot, sessionId)) return ''
   const titleRaw = (chat.title ?? '').trim()
   const displayTitle = titleRaw || 'Chat sem título'
-  const statusLabel = chat.isActive ? 'Chat ativo' : 'Chat recente'
   const meta = recentNonHomeChatMeta(chat)
+  const atMs = recentChatActivityMs(chat)
+  const isRunning = chat.isRunning === true
   const hostId = (chat.hostId ?? bot.hostId ?? '').trim()
+  const stateLabel = chatAgoStateText(chat, now)
+  const stateClass = `pill bot-secondary-chat-state${isRunning ? ' st-work' : ''}`
+  const stateAttrs = atMs
+    ? ` data-relative-at="${atMs}" data-relative-kind="chat-ago" data-chat-running="${isRunning ? '1' : '0'}"`
+    : ` data-chat-running="${isRunning ? '1' : '0'}"`
+  const stateTitle = atMs
+    ? `Última atividade real do chat: ${formatBrasiliaDateTime(atMs)}`
+    : 'Sem atividade registrada para este chat'
   const tooltip = [
-    `Abrir chat ${chat.isActive ? 'ativo' : 'recente'} de ${bot.name}: ${titleRaw || sessionId}`,
+    `Abrir chat de ${bot.name}: ${titleRaw || sessionId}`,
     meta,
-    chat.activityAt ? `última atividade ${chat.activityAt}` : '',
+    chat.activityAt
+      ? `última atividade ${chat.activityAt}`
+      : atMs
+        ? `última atividade ${formatBrasiliaDateTime(atMs)}`
+        : '',
     chat.modelLabel ? `modelo ${chat.modelLabel}` : '',
     `sessão ${sessionId}`
   ]
     .filter(Boolean)
     .join(' · ')
-  return `<button type="button" class="bot-secondary-chat-btn" data-open-bot="${esc(bot.id)}" data-bot-name="${esc(bot.name)}" data-bot-folder="${esc(bot.folder)}" data-chat-id="${esc(sessionId)}"${hostId ? ` data-host-id="${esc(hostId)}"` : ''} data-open-recent-chat="${esc(sessionId)}" title="${escapeHtml(tooltip)}" aria-label="${escapeHtml(tooltip)}">
-        <span class="bot-secondary-chat-tag"><span class="bot-secondary-chat-icon" aria-hidden="true">💬</span>${esc(statusLabel)}</span>
-        <span class="bot-secondary-chat-title" title="${escapeHtml(tooltip)}">${escapeHtml(displayTitle)}</span>
-        <span class="bot-secondary-chat-meta">${esc(meta)}</span>
-        <span class="bot-secondary-chat-arrow" aria-hidden="true">↗</span>
+  return `<button type="button" class="bot-secondary-chat-row" data-open-bot="${esc(bot.id)}" data-bot-name="${esc(bot.name)}" data-bot-folder="${esc(bot.folder)}" data-chat-id="${esc(sessionId)}"${hostId ? ` data-host-id="${esc(hostId)}"` : ''} data-open-recent-chat="${esc(sessionId)}" title="${escapeHtml(tooltip)}" aria-label="${escapeHtml(tooltip)}">
+        <span class="bot-secondary-chat-main">
+          <span class="bot-secondary-chat-title" title="${escapeHtml(titleRaw || displayTitle)}">💬 ${escapeHtml(displayTitle)}</span>
+          <span class="bot-secondary-chat-arrow" aria-hidden="true">↗</span>
+          <span class="bot-secondary-chat-meta">${esc(meta)}</span>
+        </span>
+        <span class="${stateClass}"${stateAttrs} title="${esc(stateTitle)}">${esc(stateLabel)}</span>
       </button>`
 }
 
-function recentNonHomeChatSlotHtml(bot: BotNode): string {
-  return `<div class="bot-recent-chat-slot" data-recent-chat-slot="${esc(bot.id)}">${recentNonHomeChatHtml(bot)}</div>`
+function recentNonHomeChatSlotHtml(bot: BotNode, now: number = relativeNow()): string {
+  return `<div class="bot-recent-chat-slot" data-recent-chat-slot="${esc(bot.id)}">${recentNonHomeChatHtml(bot, now)}</div>`
 }
 
 function botStateSlotHtml(bot: BotNode): string {
+  if (botCleanHome(bot)) return ''
   const roundsTotal =
     bot.chatRounds && Number.isFinite(bot.chatRounds.total) && bot.chatRounds.total > 0
       ? bot.chatRounds.total
@@ -1030,6 +1119,7 @@ function botHasTokensOnly(bot: BotNode): boolean {
 }
 
 function botEmptyTelemetryTag(bot: BotNode): string {
+  if (botCleanHome(bot)) return ''
   const { rawAgent } = botProviderDisplay(bot)
   const providerLabel = engineLabel(rawAgent || bot.agent)
   if (botLocalTelemetryAbsent(bot)) {
@@ -1037,9 +1127,6 @@ function botEmptyTelemetryTag(bot: BotNode): string {
       ? 'Nenhum chat/sessão do bot tem telemetria local legível (transcript.jsonl ausente ou ilegível)'
       : 'Nenhum chat/sessão do bot expõe rodadas/tokens na telemetria local (bancos do OpenCode)'
     return `<span class="bot-meta-text bot-state-tag state-muted" title="${esc(title)}">${esc(`${providerLabel} · sem telemetria local`)}</span>`
-  }
-  if (botCleanHome(bot)) {
-    return `<span class="bot-meta-text bot-state-tag state-muted" data-clean-home="1" title="${esc(botCleanHomeTitle(bot))}">Home limpa · 0 rodadas</span>`
   }
   if (botHasTokensOnly(bot)) return ''
   if (botSupportsLocalTelemetry(bot)) {
@@ -1112,7 +1199,7 @@ function botContextTitle(bot: BotNode, effectiveCap: number): string {
   const lastPart = lastAt ? [`última rodada ${formatBrasiliaDateTime(lastAt)}`] : []
   if (botCleanHome(bot)) {
     return [
-      `Contexto da última rodada (sessão ${scopeLabel} atual): ${botCleanHomeTitle(bot)}`,
+      `Contexto da última rodada (sessão ${scopeLabel} atual): ${botCleanHomeDetail(bot)}`,
       ...lastPart
     ].join(' · ')
   }
@@ -1202,7 +1289,6 @@ function botChartScopeInfo(
   label: string
   detail: string
 } {
-  if (botCleanHome(bot)) return { label: 'Home limpa', detail: '' }
   const chat = bot.telemetryChat
   if (chat && chat.isHome === false) {
     const title = formatInlinePlain(chat.title ?? '').trim()
@@ -1236,17 +1322,6 @@ function botChartHtml(
     options.showToggle && options.toggleId
       ? `<button type="button" class="bot-chart-toggle" data-bot-chart-toggle="${esc(options.toggleId)}" aria-expanded="${options.collapsed ? 'false' : 'true'}" title="${options.collapsed ? 'Expandir gráfico de rodadas do chat' : 'Recolher gráfico de rodadas do chat'}">${options.collapsed ? '▸ Gráfico' : '▾ Gráfico'}</button>`
       : ''
-  if (series.clean === true) {
-    const cleanTitle = `Home limpa · 0 rodadas · 0% do teto efetivo ${formatCapLabel(effectiveCap)}`
-    const cleanSummary = `<span class="bot-chart-clean-state" title="${esc(cleanTitle)}">Home limpa · 0 rodadas</span>`
-    if (options.collapsed) {
-      return `<div class="bot-chart-block bot-chart-collapsed bot-chart-clean" data-dom-key="bot-chart">${options.hideScopePrefix ? '' : cleanSummary}${toggleHtml}</div>`
-    }
-    return `<div class="bot-chart-block bot-chart-clean" data-dom-key="bot-chart">
-      ${toggleHtml}
-      ${cleanSummary}
-    </div>`
-  }
   if (options.collapsed) {
     const collapsedSummary = options.hideScopePrefix
       ? ''
@@ -2539,6 +2614,15 @@ function refreshRelativeTimes(): void {
       const at = Number(el.dataset.relativeAt)
       if (!Number.isFinite(at) || at <= 0) continue
       const kind = el.dataset.relativeKind
+      if (kind === 'chat-ago') {
+        const label =
+          el.dataset.chatRunning === '1'
+            ? `● Executando · ${chatAgoText(at, now)}`
+            : chatAgoPillText(at, now)
+        el.textContent =
+          activePanelLocale() === 'en' ? translateUiTextToEnglish(label) : label
+        continue
+      }
       el.textContent =
         kind === 'compact'
           ? formatAgeCompact(at, now) || '—'
@@ -3577,7 +3661,7 @@ function botCompactCard(
         ${openButton}
         ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
       </div>
-      ${recentNonHomeChatSlotHtml(bot)}
+      ${recentNonHomeChatSlotHtml(bot, now)}
     </div>`
 }
 
@@ -3628,13 +3712,7 @@ function botCard(
     subcards.length > 0
       ? `<div class="threads">${subcards.map((worker) => workerThread(worker, now, bot)).join('')}</div>`
       : ''
-  const series =
-    bot.chatRounds &&
-    bot.chatRounds.clean !== true &&
-    bot.chatRounds.total > 0 &&
-    bot.chatRounds.rounds.length > 0
-      ? bot.chatRounds
-      : undefined
+  const series = botChartSeries(bot)
   const scopeLabel = botScopeLabel(bot)
   const effectiveCap = botEffectiveContextCap(bot)
   const contextRing = buildContextRingModel(bot.chatRounds, effectiveCap)
@@ -3677,35 +3755,21 @@ function botCard(
   const chartTelemetryHtml = series
     ? `${cacheHitPillHtml(cacheHit, bot.chatTokens, `Cache hit da sessão ${scopeLabel}`)}${botTokensPill(bot, scopeLabel)}`
     : ''
-  const cleanHome = botCleanHome(bot)
   const chartHtml =
-    cleanHome && bot.chatRounds
-      ? botChartHtml(bot, bot.chatRounds, effectiveCap, recency.stale, {})
-      : series && chartExpanded
-        ? botChartHtml(bot, series, effectiveCap, recency.stale, {
-            telemetryHtml: chartTelemetryHtml
-          })
-        : ''
-  const scopeInfo = botChartScopeInfo(bot)
-  const roundsTotal =
-    bot.chatRounds && Number.isFinite(bot.chatRounds.total) && bot.chatRounds.total > 0
-      ? bot.chatRounds.total
-      : null
-  const scopeSummary = cleanHome
-    ? 'Home limpa · 0 rodadas'
-    : roundsTotal !== null
-      ? `${scopeInfo.label} · ${formatRoundCount(roundsTotal)}`
-      : scopeInfo.label
-  const scopeTitle = cleanHome
-    ? 'Escopo Home limpa · 0 rodadas'
-    : roundsTotal !== null
-      ? `Escopo ${scopeInfo.label}${scopeInfo.detail ? ` (${scopeInfo.detail})` : ''} · ${formatRoundCount(roundsTotal)}`
-      : `Escopo ${scopeInfo.label}${scopeInfo.detail ? ` (${scopeInfo.detail})` : ''}`
+    series && chartExpanded
+      ? botChartHtml(bot, series, effectiveCap, recency.stale, {
+          telemetryHtml: chartTelemetryHtml
+        })
+      : ''
+  const scope = botScopeSummary(bot)
   const chartToggle = series
     ? `<button type="button" class="bot-chart-toggle tf-btn ghost pa-chart-toggle${chartExpanded ? ' active' : ''}" data-bot-chart-toggle="${esc(bot.id)}" aria-expanded="${chartExpanded ? 'true' : 'false'}" title="${chartExpanded ? 'Recolher gráfico de rodadas do chat' : 'Expandir gráfico de rodadas do chat'}">${chartExpanded ? '▾ Ocultar gráfico' : '▸ Gráfico'}</button>`
     : ''
   const missBadge = bot.chatRounds ? botMissBadge(bot.chatRounds) : ''
-  const emptyTelemetryTag = roundsTotal === null ? botEmptyTelemetryTag(bot) : ''
+  const emptyTelemetryTag =
+    bot.chatRounds && Number.isFinite(bot.chatRounds.total) && bot.chatRounds.total > 0
+      ? ''
+      : botEmptyTelemetryTag(bot)
   const roleText = formatInlinePlain(bot.roleLabel || bot.fullRoleLabel || '')
   const roleTitle = formatInlinePlain(botSubtitleTitle(bot))
   const focusNameTitle = formatInlinePlain((bot.fullRoleLabel ?? '').trim() || bot.roleLabel || '')
@@ -3751,10 +3815,10 @@ function botCard(
         </div>
       </div>
       <div class="pa-row-foot bot-row-foot" data-bot-row-foot="${esc(bot.id)}">
-        <span class="bot-chart-scope pa-row-scope" title="${esc(scopeTitle)}">${esc(scopeSummary)}</span>
+        <span class="bot-chart-scope pa-row-scope${scope.clean ? ' bot-clean-home' : ''}" title="${esc(scope.title)}">${esc(scope.summary)}</span>
         ${chartToggle}
       </div>
-      ${recentNonHomeChatSlotHtml(bot)}
+      ${recentNonHomeChatSlotHtml(bot, now)}
       <div class="bot-chart-slot" data-bot-chart-slot="${esc(bot.id)}">${chartHtml}</div>
       ${homePromptLine}
       ${threads}
@@ -4110,30 +4174,8 @@ function syncContextRingNode(el: HTMLElement, ring: ContextRingModel, title: str
 }
 
 function botFootInnerHtml(bot: BotNode, now: number): string {
-  const cleanHome = botCleanHome(bot)
-  const scopeInfo = botChartScopeInfo(bot)
-  const roundsTotal =
-    bot.chatRounds && Number.isFinite(bot.chatRounds.total) && bot.chatRounds.total > 0
-      ? bot.chatRounds.total
-      : null
-  const scopeSummary = cleanHome
-    ? 'Home limpa · 0 rodadas'
-    : roundsTotal !== null
-      ? `${scopeInfo.label} · ${formatRoundCount(roundsTotal)}`
-      : scopeInfo.label
-  const scopeTitle = cleanHome
-    ? 'Escopo Home limpa · 0 rodadas'
-    : roundsTotal !== null
-      ? `Escopo ${scopeInfo.label}${scopeInfo.detail ? ` (${scopeInfo.detail})` : ''} · ${formatRoundCount(roundsTotal)}`
-      : `Escopo ${scopeInfo.label}${scopeInfo.detail ? ` (${scopeInfo.detail})` : ''}`
-  const series =
-    !cleanHome &&
-    bot.chatRounds &&
-    Number.isFinite(bot.chatRounds.total) &&
-    bot.chatRounds.total > 0 &&
-    bot.chatRounds.rounds.length > 0
-      ? bot.chatRounds
-      : undefined
+  const scope = botScopeSummary(bot)
+  const series = botChartSeries(bot)
   const attentionKinds = botAttentionKinds(bot)
   const visual = botVisualStateFor(bot, attentionKinds, now)
   const chartExpanded = collapsedBotCharts.has(bot.id)
@@ -4143,13 +4185,12 @@ function botFootInnerHtml(bot: BotNode, now: number): string {
     ? `<button type="button" class="bot-chart-toggle tf-btn ghost pa-chart-toggle${chartExpanded ? ' active' : ''}" data-bot-chart-toggle="${esc(bot.id)}" aria-expanded="${chartExpanded ? 'true' : 'false'}" title="${chartExpanded ? 'Recolher gráfico de rodadas do chat' : 'Expandir gráfico de rodadas do chat'}">${chartExpanded ? '▾ Ocultar gráfico' : '▸ Gráfico'}</button>`
     : ''
   return `
-        <span class="bot-chart-scope pa-row-scope" title="${esc(scopeTitle)}">${esc(scopeSummary)}</span>
+        <span class="bot-chart-scope pa-row-scope${scope.clean ? ' bot-clean-home' : ''}" title="${esc(scope.title)}">${esc(scope.summary)}</span>
         ${chartToggle}
       `
 }
 
 function botChartAreaForPatch(bot: BotNode, now: number): string {
-  const cleanHome = botCleanHome(bot)
   const attentionKinds = botAttentionKinds(bot)
   const visual = botVisualStateFor(bot, attentionKinds, now)
   const lastAtMs = botLastActivityMs(bot)
@@ -4158,16 +4199,7 @@ function botChartAreaForPatch(bot: BotNode, now: number): string {
     inactiveHours: visual.isInactive ? undefined : Number.MAX_SAFE_INTEGER
   })
   const effectiveCap = botEffectiveContextCap(bot)
-  if (cleanHome && bot.chatRounds) {
-    return botChartHtml(bot, bot.chatRounds, effectiveCap, recency.stale, {})
-  }
-  const series =
-    bot.chatRounds &&
-    Number.isFinite(bot.chatRounds.total) &&
-    bot.chatRounds.total > 0 &&
-    bot.chatRounds.rounds.length > 0
-      ? bot.chatRounds
-      : undefined
+  const series = botChartSeries(bot)
   if (!series) return ''
   const chartExpanded = collapsedBotCharts.has(bot.id)
     ? false
@@ -4187,40 +4219,42 @@ function botChartAreaForPatch(bot: BotNode, now: number): string {
 
 const patchedSlotHtml = new WeakMap<object, string>()
 
-function patchSlotHtml(slot: HTMLElement, html: string): void {
+function patchSlotHtml(slot: HTMLElement, html: string, translate = false): void {
   if (patchedSlotHtml.get(slot) === html) return
   patchContainerHtml(slot, html)
   patchedSlotHtml.set(slot, html)
+  if (translate) translatePanelDomToEnglish(slot)
 }
 
 /** Atualiza estado limpo, selo de miss, rodapé, gráfico e chat secundário sem repintar o card. */
 function updateTelemetrySlotsDom(snap: TelemetrySnapshot): void {
   const botsById = new Map(snap.bots.map((bot) => [bot.id, bot]))
   const now = relativeNow(snap)
+  const translate = activePanelLocale(snap) === 'en'
   for (const el of root.querySelectorAll<HTMLElement>('[data-bot-state-slot]')) {
     const bot = botsById.get(el.getAttribute('data-bot-state-slot') ?? '')
     if (!bot) continue
-    patchSlotHtml(el, botStateSlotHtml(bot))
+    patchSlotHtml(el, botStateSlotHtml(bot), translate)
   }
   for (const el of root.querySelectorAll<HTMLElement>('[data-bot-miss-slot]')) {
     const bot = botsById.get(el.getAttribute('data-bot-miss-slot') ?? '')
     if (!bot) continue
-    patchSlotHtml(el, bot.chatRounds ? botMissBadge(bot.chatRounds) : '')
+    patchSlotHtml(el, bot.chatRounds ? botMissBadge(bot.chatRounds) : '', translate)
   }
   for (const el of root.querySelectorAll<HTMLElement>('[data-bot-row-foot]')) {
     const bot = botsById.get(el.getAttribute('data-bot-row-foot') ?? '')
     if (!bot) continue
-    patchSlotHtml(el, botFootInnerHtml(bot, now))
+    patchSlotHtml(el, botFootInnerHtml(bot, now), translate)
   }
   for (const el of root.querySelectorAll<HTMLElement>('[data-recent-chat-slot]')) {
     const bot = botsById.get(el.getAttribute('data-recent-chat-slot') ?? '')
     if (!bot) continue
-    patchSlotHtml(el, recentNonHomeChatHtml(bot))
+    patchSlotHtml(el, recentNonHomeChatHtml(bot, now), translate)
   }
   for (const el of root.querySelectorAll<HTMLElement>('[data-bot-chart-slot]')) {
     const bot = botsById.get(el.getAttribute('data-bot-chart-slot') ?? '')
     if (!bot) continue
-    patchSlotHtml(el, botChartAreaForPatch(bot, now))
+    patchSlotHtml(el, botChartAreaForPatch(bot, now), translate)
   }
 }
 

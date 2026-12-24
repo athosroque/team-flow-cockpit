@@ -458,6 +458,8 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Chat ativo', 'Active chat'],
   ['Chat recente', 'Recent chat'],
   ['Chat sem título', 'Untitled chat'],
+  ['○ Agora', '○ Just now'],
+  ['○ Sem atividade', '○ No activity'],
   ['Home limpo · 0 rodadas', 'Clean Home · 0 rounds'],
   ['Último chat limpo · 0 rodadas', 'Clean latest chat · 0 rounds']
 ]
@@ -507,6 +509,21 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/^Home limpa · (\d+) rodadas$/, 'Clean Home · $1 rounds')
     .replace(/^Home · (\d+) rodada$/, 'Home · $1 round')
     .replace(/^Home · (\d+) rodadas$/, 'Home · $1 rounds')
+    .replace(/^○ Agora$/, '○ Just now')
+    .replace(/^○ Há (\d+)([smhd])$/, '○ $1$2 ago')
+    .replace(/^○ Sem atividade$/, '○ No activity')
+    .replace(/^● Executando · /, '● Working · ')
+    .replace(/^● Executando$/, '● Working')
+    .replace(/· Há (\d+)([smhd])/g, '· $1$2 ago')
+    .replace(/· Agora\b/g, '· Just now')
+    .replace(/^Abrir chat de /, 'Open chat of ')
+    .replace(/ · última atividade /g, ' · last activity ')
+    .replace(/ · modelo /g, ' · model ')
+    .replace(/ · sessão /g, ' · session ')
+    .replace(/pós-\/clear em /g, 'after /clear at ')
+    .replace(/^Última atividade real do chat: /, 'Last activity of chat: ')
+    .replace(/do teto efetivo /g, 'of effective cap ')
+    .replace(/· 0 rodadas\b/g, '· 0 rounds')
     .replace(/^▸ Gráfico$/, '▸ Chart')
     .replace(/^▾ Gráfico$/, '▾ Chart')
 }
@@ -520,7 +537,7 @@ export function translatePanelDomToEnglish(container: {
   }>
 }): void {
   const selector =
-    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-chart-clean-state, .bot-state-tag, .bot-secondary-chat-tag'
+    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-clean-home, .bot-secondary-chat-row, .bot-secondary-chat-title, .bot-secondary-chat-meta, .bot-secondary-chat-state'
   for (const el of container.querySelectorAll(selector)) {
     if (el.childNodes) {
       for (const node of el.childNodes) {
@@ -534,6 +551,9 @@ export function translatePanelDomToEnglish(container: {
     if (title === 'Atualizar agora') {
       el.setAttribute?.('title', 'Refresh now')
       el.setAttribute?.('aria-label', 'Refresh now')
+    } else if (title) {
+      const translatedTitle = translateUiTextToEnglish(title)
+      if (translatedTitle !== title) el.setAttribute?.('title', translatedTitle)
     }
     const ariaLabel = el.getAttribute?.('aria-label')
     if (ariaLabel) {
