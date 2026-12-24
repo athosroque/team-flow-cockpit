@@ -3621,6 +3621,24 @@ function botCompactAlertsHtml(bot: BotNode, ownerLabel: string): string {
   return pills.join('')
 }
 
+function botHomeOpenDataAttrs(bot: BotNode, session: WorkerExecution | undefined): string {
+  const hostId = bot.hostId ?? session?.hostId
+  return [
+    `data-open-bot="${esc(bot.id)}"`,
+    `data-bot-name="${esc(bot.name)}"`,
+    `data-bot-folder="${esc(bot.folder)}"`,
+    session?.chatId ? `data-chat-id="${esc(session.chatId)}"` : '',
+    hostId ? `data-host-id="${esc(hostId)}"` : ''
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
+function botHomeNameButton(bot: BotNode, session: WorkerExecution | undefined): string {
+  const label = `Abrir Home de ${bot.name}`
+  return `<button type="button" class="bot-name pa-name bot-home-name" ${botHomeOpenDataAttrs(bot, session)} title="${esc(label)}" aria-label="${esc(label)}">${esc(bot.name)}</button>`
+}
+
 function botCompactCard(
   bot: BotNode,
   hasSelectedBot: boolean,
@@ -3637,7 +3655,7 @@ function botCompactCard(
   const hostBadge = host.hostKind === 'ssh' ? hostPill(host.host, host.hostDetail, host.hostKind) : ''
   const roleTitle = formatInlinePlain(botSubtitleTitle(bot)) || formatInlinePlain(bot.roleLabel || '')
   const session = botHomeSession(bot) ?? bot.activeWorkers.find((worker) => worker.kind === 'session')
-  const openButton = `<button class="mini-btn bot-home" data-open-bot="${esc(bot.id)}" data-bot-name="${esc(bot.name)}" data-bot-folder="${esc(bot.folder)}" ${session?.chatId ? `data-chat-id="${esc(session.chatId)}"` : ''} ${(bot.hostId ?? session?.hostId) ? `data-host-id="${esc(bot.hostId ?? session?.hostId ?? '')}"` : ''} title="Abrir Home/chat de ${esc(bot.name)}">Home ↗</button>`
+  const nameButton = botHomeNameButton(bot, session)
   const model = realBotModelText(bot)
   const modelHtml = model
     ? `<span class="bot-compact-model" title="${esc(`Modelo real: ${bot.modelLabel}`)}">${esc(model)}</span>`
@@ -3651,18 +3669,17 @@ function botCompactCard(
   return `
     <div class="bot-card bot-card-compact pa-row pa-row-compact bot-row-precision bot-state-${cardTone} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed}" data-dom-key="bot:${esc(bot.id)}" data-bot-card="${esc(bot.id)}" data-bot-id="${esc(bot.id)}" data-idle-compact="1" data-toggle-idle-bot="${esc(bot.id)}">
       <div class="bot-compact-row">
+        <span class="bot-avatar-hit">
+          ${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'sm')}
+          ${botStatusDotHtml(visual, false)}
+        </span>
+        ${nameButton}
         <button type="button" class="bot-compact-toggle" data-toggle-idle-bot="${esc(bot.id)}" data-dom-key="bot-idle-toggle:${esc(bot.id)}" aria-expanded="false" title="${esc(toggleTitle)}">
-          <span class="bot-avatar-hit">
-            ${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'sm')}
-            ${botStatusDotHtml(visual, false)}
-          </span>
-          <span class="bot-name pa-name">${esc(bot.name)}</span>
           ${modelHtml}
           ${hostBadge}
           ${botCompactAlertsHtml(bot, ownerLabel)}
           <span class="bot-meta-text bot-compact-last-access" title="${esc(lastAccessTitle)}">último acesso ${esc(lastAccess)}</span>
         </button>
-        ${openButton}
         ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
       </div>
       ${recentNonHomeChatSlotHtml(bot, now)}
@@ -3688,7 +3705,7 @@ function botCard(
   const homeSession = botHomeSession(bot)
   const subcards = botParallelSubcards(bot)
   const session = homeSession ?? bot.activeWorkers.find((worker) => worker.kind === 'session')
-  const openButton = `<button class="mini-btn bot-home" data-open-bot="${esc(bot.id)}" data-bot-name="${esc(bot.name)}" data-bot-folder="${esc(bot.folder)}" ${session?.chatId ? `data-chat-id="${esc(session.chatId)}"` : ''} ${(bot.hostId ?? session?.hostId) ? `data-host-id="${esc(bot.hostId ?? session?.hostId ?? '')}"` : ''} title="Abrir Home/chat de ${esc(bot.name)}">Home ↗</button>`
+  const nameButton = botHomeNameButton(bot, session)
   const collapseButton = idleClean
     ? `<button type="button" class="mini-btn bot-collapse" data-toggle-idle-bot="${esc(bot.id)}" data-dom-key="bot-idle-toggle-expanded:${esc(bot.id)}" aria-expanded="true" title="Recolher para linha compacta">Recolher ▴</button>`
     : ''
@@ -3708,9 +3725,6 @@ function botCard(
     bot.paused === true ? '<span class="pill st-idle" title="Bot pausado no Orca">⏸ Pausado</span>' : ''
   ]
     .filter(Boolean)
-    .join('')
-  const linked = (bot.linked ?? [])
-    .map((name) => `<span class="bot-meta-text bot-linked" title="Conector vinculado: ${esc(name)}">${esc(name)}</span>`)
     .join('')
   const threads =
     subcards.length > 0
@@ -3777,9 +3791,7 @@ function botCard(
   const roleText = formatInlinePlain(bot.roleLabel || bot.fullRoleLabel || '')
   const roleTitle = formatInlinePlain(botSubtitleTitle(bot))
   const focusNameTitle = formatInlinePlain((bot.fullRoleLabel ?? '').trim() || bot.roleLabel || '')
-  const botNameTitle = focusMode
-    ? roleTitle || focusNameTitle || roleText || bot.name
-    : `Clique para filtrar por este bot: ${bot.name}`
+  const headerTitle = focusMode ? roleTitle || focusNameTitle || roleText || bot.name : ''
   const descriptionHtml = focusMode
     ? ''
     : `<span class="bot-role bot-desc pa-role" title="${esc(roleTitle)}">${esc(roleText)}</span>`
@@ -3792,9 +3804,9 @@ function botCard(
             ${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'sm')}
             ${botStatusDotHtml(visual)}
           </span>
-          <div class="bot-head-text pa-name-wrap">
+          <div class="bot-head-text pa-name-wrap"${headerTitle ? ` title="${esc(headerTitle)}"` : ''}>
             <div class="bot-name-line pa-name-line">
-              <span class="bot-name pa-name" data-select-bot="${esc(bot.id)}" title="${esc(botNameTitle)}">${esc(bot.name)}</span>
+              ${nameButton}
               ${badges}
               ${isSelected ? '<span class="pill selected-pill" title="Filtro ativo neste bot">filtro ativo</span>' : ''}
               ${itemPill}
@@ -3812,9 +3824,7 @@ function botCard(
           <span class="pa-ctx-readout bot-ctx-readout mono" data-ctx-readout="${esc(bot.id)}" title="${esc(contextTitle)}">${esc(contextRing.readoutText)}</span>
         </div>
         <div class="bot-actions pa-actions">
-          ${linked}
           ${collapseButton}
-          ${openButton}
           ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
         </div>
       </div>

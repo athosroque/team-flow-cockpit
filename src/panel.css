@@ -394,15 +394,12 @@ html, body {
   border: 0; background: transparent; color: inherit; font: inherit; padding: 0;
   cursor: pointer; text-align: left;
 }
-.bot-compact-toggle:hover .bot-name { text-decoration: underline; }
-.bot-compact-toggle .bot-avatar-hit { margin-top: 0; }
-.bot-compact-toggle .bot-name { flex: 0 0 auto; max-width: 100%; font-size: 12px; }
+.bot-compact-row .bot-home-name { flex: 0 0 auto; max-width: 100%; font-size: 12px; }
 .bot-compact-model {
   font-family: var(--tf-mono); font-size: 10px; font-weight: 700; color: var(--tf-muted);
   flex: 0 1 auto; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere;
 }
 .bot-compact-last-access { flex: 0 0 auto; max-width: 100%; font-family: var(--tf-mono); font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; }
-.bot-card-compact .bot-home { margin-left: auto; }
 .bot-collapse { flex: 0 0 auto; padding: 1px 6px; font-size: 10px; line-height: 1.35; color: var(--tf-muted); }
 .bot-order-mode {
   display: inline-flex; align-items: center; gap: 2px; padding: 2px;
@@ -493,9 +490,13 @@ html, body {
 .bot-card:hover .bot-drag-handle { opacity: 0.9; }
 .bot-card.dragging .bot-drag-handle { cursor: grabbing; }
 .bot-name { cursor: pointer; font-weight: 700; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-home-name {
+  margin: 0; padding: 0; border: 0; background: transparent; color: inherit;
+  font-family: inherit; line-height: inherit; text-align: left;
+}
+.bot-home-name:focus-visible { outline: 2px solid var(--orca-ring, var(--tf-wait)); outline-offset: 1px; border-radius: 3px; }
 .bot-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; }
 .bot-chips .pill { flex: 0 0 auto; max-width: 100%; white-space: nowrap; padding: 2px 6px; }
-.bot-home { margin-left: auto; flex: 0 0 auto; padding: 1px 6px; font-size: 10px; line-height: 1.35; }
 .selected-pill { background: color-mix(in srgb, var(--tf-muted) 12%, transparent); color: var(--tf-muted); padding: 1px 5px; font-size: 9.5px; flex: 0 0 auto; white-space: nowrap; }
 
 /* ---------- Rodada a rodada: pill de contexto, medidor e mini gráfico ---------- */
@@ -550,11 +551,6 @@ html, body {
   color: var(--tf-muted); font-size: 10px; font-weight: 600; line-height: 1.35;
   white-space: normal; overflow-wrap: anywhere;
 }
-.bot-linked {
-  flex: 0 0 auto; white-space: nowrap; overflow-wrap: normal; max-width: none;
-  font-size: 10px; font-weight: 600; line-height: 1.35; color: var(--tf-muted);
-}
-.bot-actions .bot-linked { padding: 0; border: 0; background: transparent; }
 .host-meta { flex: 0 0 auto; }
 .host-meta.local { color: var(--tf-muted); }
 .host-meta.ssh { color: var(--tf-muted); }
@@ -3230,14 +3226,6 @@ span.handoff-pill { cursor: default; }
   min-width: 0;
   max-width: 100%;
 }
-.pa-bot-list .pa-actions .bot-linked {
-  max-width: 100px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--tf-text-3);
-  font-size: 10.5px;
-}
 .pa-bot-list .pa-actions .mini-btn {
   padding: 2px 7px;
   font-size: 10.5px;
@@ -3245,7 +3233,6 @@ span.handoff-pill { cursor: default; }
   border-radius: 6px;
   flex: 0 0 auto;
 }
-.pa-bot-list .pa-actions .bot-home { margin-left: 0; }
 
 /* ---------- Rodapé da linha, pedido e gráfico ---------- */
 .pa-row-foot {

@@ -33,6 +33,7 @@ import {
 } from './data/pr-ci-filters'
 import {
   getPanelStrings,
+  translatePanelDomToEnglish,
   translateUiTextToEnglish,
   type PanelStrings
 } from './data/i18n'
@@ -266,7 +267,9 @@ test('elementos truncados da Esteira, cards de bot e Drawer expõem title comple
   assert.ok(frame.includes('<span class="pipe-owner-name" title="${esc(item.ownerBotName)}">'))
   assert.ok(frame.includes('const stageLabel = stageLongLabel(item.currentStage, snap.stageLabels)'))
   assert.ok(frame.includes('<span class="pipe-empty-link" title="${esc(stageLabel)}">'))
-  assert.ok(frame.includes('class="bot-name pa-name" data-select-bot="${esc(bot.id)}" title="${esc(botNameTitle)}"'))
+  assert.ok(frame.includes('function botHomeOpenDataAttrs(bot: BotNode, session: WorkerExecution | undefined)'))
+  assert.ok(frame.includes('const label = `Abrir Home de ${bot.name}`'))
+  assert.ok(frame.includes('class="bot-name pa-name bot-home-name" ${botHomeOpenDataAttrs(bot, session)} title="${esc(label)}" aria-label="${esc(label)}"'))
   assert.ok(frame.includes('class="bot-role bot-desc pa-role" title="${esc(roleTitle)}"'))
   assert.ok(frame.includes('botSubtitleTitle(bot)'))
   assert.ok(frame.includes('class="bot-chips bot-meta-row"'))
@@ -480,25 +483,82 @@ test('Proposta 3: borda esquerda colorida de estado no card do bot', () => {
   assert.equal(frame.includes("worker.modelStatus === 'nonstandard'"), false)
 })
 
-test('Proposta 3: cabeçalho do bot compacto em 2 linhas com Home e grip no topo e chips curtos', () => {
+test('Proposta 3: cabeçalho do bot com nome clicável para Home, grip no topo e chips curtos', () => {
   const cardStart = frame.indexOf('function botCard')
   const cardEnd = frame.indexOf('interface LegendState')
   const cardBlock = frame.slice(cardStart, cardEnd)
   assert.ok(cardBlock.includes('<div class="bot-head pa-row-main">'))
-  assert.ok(cardBlock.includes('<div class="bot-head-text pa-name-wrap">'))
-  assert.ok(cardBlock.includes('${openButton}'))
+  assert.ok(cardBlock.includes('<div class="bot-head-text pa-name-wrap"'))
+  assert.ok(cardBlock.includes('const nameButton = botHomeNameButton(bot, session)'))
+  assert.ok(cardBlock.includes('${nameButton}'))
+  assert.equal(cardBlock.includes('${openButton}'), false)
+  assert.equal(cardBlock.includes('Home ↗'), false)
   assert.ok(cardBlock.includes('class="bot-drag-handle"'))
-  assert.ok(cardBlock.indexOf('${openButton}') < cardBlock.indexOf('class="bot-drag-handle"'))
+  assert.ok(cardBlock.indexOf('const nameButton = botHomeNameButton') < cardBlock.indexOf('class="bot-drag-handle"'))
   assert.ok(cardBlock.includes('<div class="bot-chips bot-meta-row">'))
   assert.ok(cardBlock.indexOf('botProviderBadgeHtml(bot)') < cardBlock.indexOf('hostPill('))
-  assert.ok(cardBlock.includes('${linked}'))
+  assert.equal(cardBlock.includes('${linked}'), false)
+  assert.equal(cardBlock.includes('bot-linked'), false)
+  assert.equal(cardBlock.includes('GitHub'), false)
   assert.ok(cardBlock.includes('filtro ativo'))
   assert.equal(cardBlock.includes('● Sessão'), false)
   assert.equal(cardBlock.includes('bot-summary-pill'), false)
   assert.ok(frame.includes('function botSubtitle'))
   assert.ok(frame.includes('return counts ? `${bot.roleLabel} · ${counts}` : bot.roleLabel'))
   assert.ok(css.includes('.bot-chips'))
-  assert.ok(css.includes('.bot-home { margin-left: auto;'))
+  assert.equal(css.includes('.bot-home { margin-left: auto;'), false)
+  assert.ok(css.includes('.bot-home-name'))
+})
+
+test('Item 150: nome do bot abre a Home e topo direito sem GitHub/Home ↗', () => {
+  const compactBlock = frame.slice(frame.indexOf('function botCompactCard'), frame.indexOf('function botCard('))
+  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
+  assert.ok(compactBlock.includes('botHomeNameButton(bot, session)'))
+  assert.ok(compactBlock.includes('${nameButton}'))
+  assert.ok(compactBlock.includes('data-toggle-idle-bot="${esc(bot.id)}"'))
+  assert.equal(compactBlock.includes('Home ↗'), false)
+  assert.equal(compactBlock.includes('mini-btn bot-home'), false)
+  assert.equal(compactBlock.includes('bot-linked'), false)
+  assert.equal(cardBlock.includes('Home ↗'), false)
+  assert.equal(cardBlock.includes('bot-linked'), false)
+  const helperBlock = frame.slice(frame.indexOf('function botHomeOpenDataAttrs'), frame.indexOf('function botCompactCard'))
+  assert.equal(helperBlock.includes('data-select-bot'), false)
+  assert.ok(helperBlock.includes('`data-open-bot="${esc(bot.id)}"`'))
+  assert.ok(frame.includes('`data-open-bot="${esc(bot.id)}"`'))
+  assert.ok(frame.includes('`data-bot-name="${esc(bot.name)}"`'))
+  assert.ok(frame.includes('`data-bot-folder="${esc(bot.folder)}"`'))
+  assert.equal(translateUiTextToEnglish('Abrir Home de Bot X'), 'Open Bot X Home')
+  const enAttrs: Record<string, string> = {
+    title: 'Abrir Home de Bot X',
+    'aria-label': 'Abrir Home de Bot X'
+  }
+  let translatedSelector = ''
+  translatePanelDomToEnglish({
+    querySelectorAll: (selector: string) => {
+      translatedSelector = selector
+      return [
+        {
+          getAttribute: (name: string) => enAttrs[name] ?? null,
+          setAttribute: (name: string, value: string) => {
+            enAttrs[name] = value
+          }
+        }
+      ]
+    }
+  })
+  assert.ok(translatedSelector.includes('.bot-home-name'))
+  assert.equal(enAttrs.title, 'Open Bot X Home')
+  assert.equal(enAttrs['aria-label'], 'Open Bot X Home')
+  const i18nSource = readFileSync(resolve(import.meta.dirname, 'data/i18n.ts'), 'utf8')
+  assert.ok(i18nSource.includes('.bot-home-name'))
+  assert.ok(css.includes('.bot-home-name:focus-visible'))
+  const compactCss = /\.bot-compact-row \.bot-home-name\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.ok(compactCss.includes('font-size: 12px;'))
+  const nameCss = /(?:^|\n)\.bot-home-name\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
+  assert.ok(nameCss.includes('background: transparent;'))
+  assert.ok(nameCss.includes('font-family: inherit;'))
+  assert.equal(css.includes('.bot-linked'), false)
+  assert.equal(/\.bot-home\s*\{/.test(css), false)
 })
 
 test('Proposta 3: thread com modelo mono abaixo do título, badge estado+tempo e host só quando difere', () => {
@@ -3702,7 +3762,10 @@ test('PR2 Estágio 1 bloco 1: bot ocioso compacto, expansão estável, Modo Foco
   assert.ok(idleBlock.includes('const modelHtml = model'))
   assert.ok(idleBlock.includes('formatBrasiliaShortDateTime(lastAtMs)'))
   assert.ok(idleBlock.includes('último acesso'))
-  assert.ok(idleBlock.includes('Home ↗'))
+  assert.equal(idleBlock.includes('Home ↗'), false)
+  assert.equal(idleBlock.includes('mini-btn bot-home'), false)
+  assert.ok(idleBlock.includes('botHomeNameButton(bot, session)'))
+  assert.ok(idleBlock.includes('${nameButton}'))
   assert.ok(idleBlock.includes('bot-drag-handle'))
 
   const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
@@ -3762,7 +3825,8 @@ test('PR2 Estágio 1 bloco 2: metadados sem borda de pílula em linha única e p
   assert.ok(emptyBlock.includes('sem telemetria local'))
 
   const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
-  assert.ok(cardBlock.includes('class="bot-meta-text bot-linked"'))
+  assert.equal(cardBlock.includes('bot-linked'), false)
+  assert.equal(cardBlock.includes('GitHub'), false)
   assert.equal(cardBlock.includes('class="pill conn"'), false)
   assert.ok(cardBlock.includes('class="bot-meta-text bot-items pa-items-tag"'))
   assert.equal(cardBlock.includes('class="pill bot-items"'), false)

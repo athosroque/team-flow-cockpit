@@ -919,11 +919,13 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     assert.equal(toggled.includes('bot-tokens'), false)
     assert.equal(toggled.includes('↑ '), false)
 
-    // 4) Bot local não exibe badge Local e integra GitHub no cabeçalho (nunca solto na linha de metadados); SSH preserva host.
+    // 4) Bot local não exibe badge Local, GitHub nem Home ↗ no topo direito; SSH preserva host.
     assert.equal(homeOnly.includes('host-meta local'), false)
     assert.equal(homeOnly.includes('>🖥 Local<'), false)
-    assert.ok(homeOnly.includes('class="bot-meta-text bot-linked"'))
-    assert.ok(homeOnly.includes('GitHub'))
+    assert.equal(homeOnly.includes('bot-linked'), false)
+    assert.equal(homeOnly.includes('GitHub'), false)
+    assert.equal(homeOnly.includes('Home ↗'), false)
+    assert.equal(homeOnly.includes('mini-btn bot-home'), false)
     const metaRowStart = homeOnly.indexOf('<div class="bot-chips bot-meta-row">')
     const ctxColStart = homeOnly.indexOf('<div class="pa-ctx-col')
     assert.ok(metaRowStart > 0 && ctxColStart > metaRowStart)
@@ -931,10 +933,12 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     const metaRowPart = homeOnly.slice(metaRowStart, ctxColStart)
     const ctxColPart = homeOnly.slice(ctxColStart)
     assert.ok(headPart.includes('<div class="bot-head pa-row-main">'))
+    assert.ok(headPart.includes('class="bot-name pa-name bot-home-name"'))
+    assert.ok(headPart.includes('data-open-bot="bot-home-only"'))
+    assert.ok(headPart.includes('title="Abrir Home de Bot Home"'))
+    assert.ok(headPart.includes('aria-label="Abrir Home de Bot Home"'))
     assert.ok(ctxColPart.includes('bot-ctx-ring'))
     assert.ok(ctxColPart.includes('pa-ctx-readout'))
-    assert.ok(ctxColPart.includes('class="bot-meta-text bot-linked"'))
-    assert.ok(ctxColPart.includes('>GitHub<'))
     assert.ok(metaRowPart.includes('miss-alert'))
     assert.ok(metaRowPart.includes('5× cache miss'))
     assert.equal(metaRowPart.includes('bot-ctx-ring'), false)
@@ -991,6 +995,152 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
 
     dom.emitSnapshot(item141EdgeSnapshot())
     assertItem141EdgeCases(dom)
+
+    // Item 150: nome do bot abre a Home em card normal e compacto, sem efeito colateral no card.
+    const item150Snapshot = stage2Snapshot()
+    item150Snapshot.revision += 10
+    item150Snapshot.items = [
+      {
+        number: 1501,
+        title: 'Item 150 A',
+        ownerBotId: 'bot-home-only',
+        ownerBotName: 'Bot Home',
+        currentStage: 'autor',
+        nextStepLabel: 'Seguir fluxo',
+        status: 'waiting',
+        progressPct: 40,
+        linkedDispatches: [],
+        updatedAtMs: NOW - 2_000,
+        createdAtMs: NOW - 2_000
+      },
+      {
+        number: 1502,
+        title: 'Item 150 B',
+        ownerBotId: 'bot-home-only',
+        ownerBotName: 'Bot Home',
+        currentStage: 'autor',
+        nextStepLabel: 'Seguir fluxo',
+        status: 'waiting',
+        progressPct: 20,
+        linkedDispatches: [],
+        updatedAtMs: NOW - 1_000,
+        createdAtMs: NOW - 1_000
+      }
+    ]
+    item150Snapshot.bots = [
+      ...item150Snapshot.bots,
+      makeBot({
+        id: 'bot-item150-compact',
+        name: 'Bot Compacto',
+        liveState: 'idle',
+        linked: ['GitHub'],
+        chatScopeLabel: 'Home',
+        hasLocalTelemetry: true,
+        chatTelemetryAvailable: true,
+        chatRounds: {
+          rounds: [],
+          total: 0,
+          medianContext: 0,
+          peakContext: 0,
+          peakRound: 0,
+          lastContext: 0,
+          missCount: 0,
+          clean: true
+        },
+        modelContextLimit: 200_000,
+        lastActivityAtMs: NOW - 60_000,
+        lastActivityAt: brt(NOW - 60_000)
+      })
+    ]
+    dom.emitSnapshot(item150Snapshot)
+    html = dom.root.innerHTML
+
+    const headerCard = sliceCard(html, 'bot-home-only')
+    assert.ok(headerCard.includes('2 itens'))
+    assert.ok(headerCard.includes('bot-items'))
+    assert.ok(headerCard.includes('bot-recency'))
+    assert.match(headerCard, /há \d+ min/)
+    assert.ok(headerCard.includes('data-ctx-ring="bot-home-only"'))
+    const headerNameMatch =
+      /<button type="button" class="bot-name pa-name bot-home-name"[^>]*data-open-bot="bot-home-only"[^>]*>Bot Home<\/button>/.exec(
+        headerCard
+      )
+    assert.ok(headerNameMatch, 'nome do bot deve ser botão clicável para a Home')
+    assert.ok(headerNameMatch[0].includes('title="Abrir Home de Bot Home"'))
+    assert.ok(headerNameMatch[0].includes('aria-label="Abrir Home de Bot Home"'))
+    assert.equal(headerNameMatch[0].includes('data-select-bot'), false)
+    const headerNameAttrs = attributeMapOf(headerNameMatch[0])
+    const headerNameDataset: Record<string, string> = {
+      openBot: headerNameAttrs.get('data-open-bot') ?? '',
+      botName: headerNameAttrs.get('data-bot-name') ?? '',
+      botFolder: headerNameAttrs.get('data-bot-folder') ?? ''
+    }
+    if (headerNameAttrs.get('data-chat-id')) headerNameDataset.chatId = headerNameAttrs.get('data-chat-id') ?? ''
+    if (headerNameAttrs.get('data-host-id')) headerNameDataset.hostId = headerNameAttrs.get('data-host-id') ?? ''
+    const beforeHeaderClick = dom.requests.length
+    const htmlBeforeHeaderClick = html
+    click(headerNameDataset)
+    await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    const headerOpenRequest = dom.requests.slice(beforeHeaderClick).find((entry) => entry.name === 'action:open-bot')
+    assert.ok(headerOpenRequest, 'clique no nome deve disparar action:open-bot')
+    assert.deepEqual(headerOpenRequest.input, {
+      botId: 'bot-home-only',
+      botName: 'Bot Home',
+      folder: 'bot-home-only',
+      chatId: headerNameAttrs.get('data-chat-id') ?? null,
+      hostId: headerNameAttrs.get('data-host-id') ?? null
+    })
+    assert.equal(dom.root.innerHTML, htmlBeforeHeaderClick)
+    assert.equal(sliceCard(dom.root.innerHTML, 'bot-home-only').includes('filtro ativo'), false)
+
+    const compactCard = sliceCard(html, 'bot-item150-compact')
+    assert.ok(compactCard.includes('data-idle-compact="1"'))
+    assert.ok(compactCard.includes('data-toggle-idle-bot="bot-item150-compact"'))
+    assert.ok(compactCard.includes('class="bot-compact-toggle"'))
+    assert.ok(compactCard.includes('class="bot-name pa-name bot-home-name"'))
+    assert.equal(compactCard.includes('GitHub'), false)
+    assert.equal(compactCard.includes('bot-linked'), false)
+    assert.equal(compactCard.includes('Home ↗'), false)
+    assert.equal(compactCard.includes('mini-btn bot-home'), false)
+    const compactNameMatch =
+      /<button type="button" class="bot-name pa-name bot-home-name"[^>]*data-open-bot="bot-item150-compact"[^>]*>Bot Compacto<\/button>/.exec(
+        compactCard
+      )
+    assert.ok(compactNameMatch, 'nome no card compacto deve abrir a Home')
+    assert.ok(compactNameMatch[0].includes('title="Abrir Home de Bot Compacto"'))
+    assert.ok(compactNameMatch[0].includes('aria-label="Abrir Home de Bot Compacto"'))
+    assert.equal(compactNameMatch[0].includes('data-select-bot'), false)
+    const compactNameAttrs = attributeMapOf(compactNameMatch[0])
+    const compactNameDataset: Record<string, string> = {
+      openBot: compactNameAttrs.get('data-open-bot') ?? '',
+      botName: compactNameAttrs.get('data-bot-name') ?? '',
+      botFolder: compactNameAttrs.get('data-bot-folder') ?? ''
+    }
+    if (compactNameAttrs.get('data-chat-id')) compactNameDataset.chatId = compactNameAttrs.get('data-chat-id') ?? ''
+    if (compactNameAttrs.get('data-host-id')) compactNameDataset.hostId = compactNameAttrs.get('data-host-id') ?? ''
+    const beforeCompactClick = dom.requests.length
+    click(compactNameDataset)
+    await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    const compactOpenRequest = dom.requests.slice(beforeCompactClick).find((entry) => entry.name === 'action:open-bot')
+    assert.ok(compactOpenRequest, 'clique no nome do card compacto deve disparar action:open-bot')
+    assert.deepEqual(compactOpenRequest.input, {
+      botId: 'bot-item150-compact',
+      botName: 'Bot Compacto',
+      folder: 'bot-item150-compact',
+      chatId: compactNameAttrs.get('data-chat-id') ?? null,
+      hostId: compactNameAttrs.get('data-host-id') ?? null
+    })
+    assert.ok(
+      sliceCard(dom.root.innerHTML, 'bot-item150-compact').includes('data-idle-compact="1"'),
+      'clique no nome do card compacto não deve expandir o card'
+    )
+
+    const chatNewAfter = sliceCard(html, 'bot-chat-new')
+    assert.ok(chatNewAfter.includes('bot-clean-home'))
+    assert.ok(chatNewAfter.includes('Home limpa'))
+    assert.ok(chatNewAfter.includes('bot-ctx-ring'))
+    assert.ok(chatNewAfter.includes('bot-secondary-chat-row'))
+    assert.ok(chatNewAfter.includes('data-open-recent-chat="chat-new"'))
   } finally {
     dom.dispose()
   }
