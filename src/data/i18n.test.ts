@@ -309,3 +309,63 @@ test('Item 148 Opção C: i18n cobre Home limpa, chat secundário, tempo relativ
   assert.equal(rowAttrs.get('title'), enTooltip)
   assert.equal(rowAttrs.get('aria-label'), enTooltip)
 })
+
+test('Item 154: i18n EN traduz as 5 strings secundarias sem vazar pt-BR e preserva pt-BR', () => {
+  const translations: ReadonlyArray<readonly [string, string]> = [
+    ['cache (reaproveitado)', 'cache (reused)'],
+    ['ativo agora', 'active now'],
+    ['1 worker ativo', '1 active worker'],
+    ['1 chat paralelo', '1 parallel chat'],
+    ['Mover p/ Backlog', 'Move to Backlog']
+  ]
+  const ptTerms = ['cache (reaproveitado)', 'ativo agora', 'worker ativo', 'chat paralelo', 'Mover p/ Backlog']
+  for (const [source, expected] of translations) {
+    const translated = translateUiTextToEnglish(source)
+    assert.equal(translated, expected)
+    for (const term of ptTerms) assert.equal(translated.includes(term), false, `vazou "${term}" em "${translated}"`)
+  }
+  assert.equal(translateUiTextToEnglish('2 workers ativos · 2 chats paralelos'), '2 active workers · 2 parallel chats')
+  assert.equal(
+    translateUiTextToEnglish('Subcards paralelos do bot: 1 worker ativo · 1 chat paralelo'),
+    'Parallel bot subcards: 1 active worker · 1 parallel chat'
+  )
+  assert.equal(translateUiTextToEnglish('Clean Home · cache (reaproveitado)'), 'Clean Home · cache (reused)')
+  assert.equal(translateUiTextToEnglish('Move to Backlog'), 'Move to Backlog')
+  const pt = getPanelStrings('pt-BR')
+  assert.equal(pt.tabActive, 'Ativos')
+  assert.equal(pt.tabCompleted, 'Finalizados')
+  assert.equal(pt.historyOutcomeDone, 'Concluídos')
+
+  const nodes = translations.map(([source]) => ({ nodeType: 3, nodeValue: source }))
+  const extraNode = { nodeType: 3, nodeValue: '' }
+  const titleAttrs = new Map<string, string>([
+    ['title', 'Subcards paralelos do bot: 1 worker ativo · 1 chat paralelo']
+  ])
+  let selector = ''
+  translatePanelDomToEnglish({
+    querySelectorAll: (value: string) => {
+      selector = value
+      return [
+        ...nodes.map((node) => ({
+          childNodes: [node],
+          getAttribute: () => null,
+          setAttribute: () => undefined
+        })),
+        {
+          childNodes: [extraNode],
+          getAttribute: (key: string) => titleAttrs.get(key) ?? null,
+          setAttribute: (key: string, value: string) => {
+            titleAttrs.set(key, value)
+          }
+        }
+      ]
+    }
+  })
+  for (const selectorClass of ['.bot-recency', '.bot-scope-count', '.bot-legend-item', '.pipe-backlog-btn']) {
+    assert.ok(selector.includes(selectorClass), `selector sem ${selectorClass}`)
+  }
+  for (const node of nodes) {
+    for (const term of ptTerms) assert.equal(node.nodeValue.includes(term), false, `DOM vazou "${term}"`)
+  }
+  assert.equal(titleAttrs.get('title'), 'Parallel bot subcards: 1 active worker · 1 parallel chat')
+})

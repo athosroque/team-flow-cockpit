@@ -416,6 +416,7 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Itens no backlog', 'Backlog items'],
   ['Mover p/ Backlog', 'Move to Backlog'],
   ['Trazer p/ Ativos', 'Bring to Active'],
+  ['cache (reaproveitado)', 'cache (reused)'],
   ['Planejado', 'Planned'],
   ['Estacionado', 'Parked'],
   ['Nenhum item no backlog.', 'No items in backlog.'],
@@ -524,6 +525,13 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/· Agora\b/g, '· Just now')
     .replace(/^Abrir Home de (.+)$/, 'Open $1 Home')
     .replace(/^Abrir chat de /, 'Open chat of ')
+    .replace(/^Subcards paralelos do bot: /, 'Parallel bot subcards: ')
+    .replace(/cache \(reaproveitado\)/g, 'cache (reused)')
+    .replace(/^ativo agora$/, 'active now')
+    .replace(/(\d+)\s+workers ativos\b/g, '$1 active workers')
+    .replace(/(\d+)\s+worker ativo\b/g, '$1 active worker')
+    .replace(/(\d+)\s+chats paralelos\b/g, '$1 parallel chats')
+    .replace(/(\d+)\s+chat paralelo\b/g, '$1 parallel chat')
     .replace(/^Abrir chat (\S+) de (.+) no Orca$/, 'Open chat $1 of $2 in Orca')
     .replace(/^Abrir Item #(\d+) no drawer$/, 'Open Item #$1 in drawer')
     .replace(/ · Abrir drawer do item$/g, ' · Open item in drawer')
@@ -549,7 +557,7 @@ export function translatePanelDomToEnglish(container: {
   }>
 }): void {
   const selector =
-    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-clean-home, .bot-home-name, .bot-secondary-chat-row, .bot-secondary-chat-title, .bot-secondary-chat-title-btn, .bot-secondary-chat-open, .bot-secondary-chat-meta, .bot-secondary-chat-state, .thread-title-link, .thread-worker-name, .thread-copy-id'
+    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .pipe-backlog-btn, .kb-backlog-btn, .drawer-backlog-btn, .backlog-bring-btn, .bot-recency, .bot-scope-count, .bot-legend-item, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-clean-home, .bot-home-name, .bot-secondary-chat-row, .bot-secondary-chat-title, .bot-secondary-chat-title-btn, .bot-secondary-chat-open, .bot-secondary-chat-meta, .bot-secondary-chat-state, .thread-title-link, .thread-worker-name, .thread-copy-id'
   for (const el of container.querySelectorAll(selector)) {
     if (el.childNodes) {
       for (const node of el.childNodes) {

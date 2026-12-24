@@ -2687,7 +2687,8 @@ function refreshRelativeTimes(): void {
         now,
         { activeNow }
       )
-      el.textContent = recency.label
+      el.textContent =
+        resolvePanelLocale(snapshot?.language) === 'en' ? translateUiTextToEnglish(recency.label) : recency.label
       el.classList.remove(
         'bot-recency-live',
         'bot-recency-idle',
@@ -3729,12 +3730,13 @@ function botCompactAlertsHtml(bot: BotNode, ownerLabel: string): string {
 }
 
 function botHomeOpenDataAttrs(bot: BotNode, session: WorkerExecution | undefined): string {
-  const hostId = bot.hostId ?? session?.hostId
+  const homeSession = session && isOwnHomeSession(session, bot) ? session : undefined
+  const hostId = bot.hostId ?? homeSession?.hostId
   return [
     `data-open-bot="${esc(bot.id)}"`,
     `data-bot-name="${esc(bot.name)}"`,
     `data-bot-folder="${esc(bot.folder)}"`,
-    session?.chatId ? `data-chat-id="${esc(session.chatId)}"` : '',
+    homeSession?.chatId ? `data-chat-id="${esc(homeSession.chatId)}"` : '',
     hostId ? `data-host-id="${esc(hostId)}"` : ''
   ]
     .filter(Boolean)
@@ -3761,7 +3763,7 @@ function botCompactCard(
   const host = hostDisplayOfBot(bot)
   const hostBadge = host.hostKind === 'ssh' ? hostPill(host.host, host.hostDetail, host.hostKind) : ''
   const roleTitle = formatInlinePlain(botSubtitleTitle(bot)) || formatInlinePlain(bot.roleLabel || '')
-  const session = botHomeSession(bot) ?? bot.activeWorkers.find((worker) => worker.kind === 'session')
+  const session = botHomeSession(bot)
   const nameButton = botHomeNameButton(bot, session)
   const model = realBotModelText(bot)
   const modelHtml = model
@@ -3811,7 +3813,7 @@ function botCard(
   const cardTone = visual.tone
   const homeSession = botHomeSession(bot)
   const subcards = botParallelSubcards(bot)
-  const session = homeSession ?? bot.activeWorkers.find((worker) => worker.kind === 'session')
+  const session = homeSession
   const nameButton = botHomeNameButton(bot, session)
   const collapseButton = idleClean
     ? `<button type="button" class="mini-btn bot-collapse" data-toggle-idle-bot="${esc(bot.id)}" data-dom-key="bot-idle-toggle-expanded:${esc(bot.id)}" aria-expanded="true" title="Recolher para linha compacta">Recolher ▴</button>`

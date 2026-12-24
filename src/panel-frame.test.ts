@@ -400,7 +400,7 @@ test('hostDisplayOfBot preserva SSH no bot quando bot.hostKind é ssh mesmo com 
   })
 
   assert.ok(frame.includes('hostDisplayOfBot'))
-  assert.ok(frame.includes('bot.hostId ?? session?.hostId'))
+  assert.ok(frame.includes('bot.hostId ?? homeSession?.hostId'))
 })
 
 test('identityKey propaga para botões data-open-workspace e para action:open-workspace', () => {
@@ -4381,6 +4381,33 @@ test('Item 152: legenda Worker/branch fora do dropdown sem thread-foot, chat par
   assert.ok(css.includes('.bot-secondary-chat-title-btn:focus-visible'))
   assert.equal(css.includes('.thread-foot'), false)
   assert.equal(css.includes('.bot-secondary-chat-row:hover'), false)
+})
+
+test('Item 154: bot-home-name abre a Home sem herdar chatId de chat paralelo', () => {
+  const compactBlock = frame.slice(frame.indexOf('function botCompactCard'), frame.indexOf('function botCard('))
+  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
+  assert.ok(compactBlock.includes('const session = botHomeSession(bot)'))
+  assert.ok(compactBlock.includes('const nameButton = botHomeNameButton(bot, session)'))
+  assert.ok(cardBlock.includes('const session = homeSession'))
+  assert.ok(cardBlock.includes('const nameButton = botHomeNameButton(bot, session)'))
+  assert.equal(compactBlock.includes("bot.activeWorkers.find((worker) => worker.kind === 'session')"), false)
+  assert.equal(cardBlock.includes("bot.activeWorkers.find((worker) => worker.kind === 'session')"), false)
+  assert.equal(frame.includes("const session = botHomeSession(bot) ?? bot.activeWorkers.find"), false)
+  const attrsBlock = frame.slice(frame.indexOf('function botHomeOpenDataAttrs'), frame.indexOf('function botHomeNameButton'))
+  assert.ok(attrsBlock.includes('const homeSession = session && isOwnHomeSession(session, bot) ? session : undefined'))
+  assert.ok(attrsBlock.includes('homeSession?.chatId ? `data-chat-id="${esc(homeSession.chatId)}"` : \'\''))
+  assert.ok(frame.includes('function isOwnHomeSession'))
+  assert.ok(frame.includes('class="bot-name pa-name bot-home-name" ${botHomeOpenDataAttrs(bot, session)}'))
+})
+
+test('Item 154: pipe-row em 420px reserva coluna auto para a acao e preserva o layout padrao', () => {
+  const narrowBlock =
+    /@container cockpit \(max-width: 519px\)\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
+  assert.ok(narrowBlock.includes('.pipe-row { grid-template-columns: 64px minmax(0, 1fr) auto max-content; gap: 6px; }'))
+  assert.equal(narrowBlock.includes('48px'), false)
+  assert.ok(narrowBlock.includes('.pipe-owner, .pipe-link { display: none; }'))
+  assert.ok(css.includes('grid-template-columns: 74px minmax(0, 1fr) 128px 118px 92px auto;'))
+  assert.ok(css.includes('.pipe-backlog-btn, .kb-backlog-btn, .backlog-bring-btn, .drawer-backlog-btn {'))
 })
 
 test('Item 152: regra única de clique e deduplicação de notas no workerThread', () => {
