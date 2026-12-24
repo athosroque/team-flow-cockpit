@@ -44,6 +44,7 @@ import {
   type OrcaCliBridge
 } from './data/orca-cli-bridge'
 import { filterDoneHistoryItems, normalizeDoneHistoryItems } from './data/done-history'
+import { extractOrcaSessionIds, normalizeOrcaSessionId } from './data/orca-session'
 import {
   emptyLocalUsageSnapshot,
   readLocalUsage,
@@ -79,6 +80,7 @@ import type {
   SessionModelInfo,
   RawWorker,
   RawWorktree,
+  RawWorktreeAgent,
   SnapshotDegradation,
   TelemetryAlertsState,
   TelemetrySnapshot,
@@ -634,6 +636,54 @@ export async function gather(
   )
 }
 
+function collectTaskSessionIds(
+  botChats: Record<string, RawBotChat[]>,
+  worktrees: readonly RawWorktree[],
+  workers: readonly RawWorker[]
+): string[] {
+  const ids: string[] = []
+  const seen = new Set<string>()
+  const add = (value: unknown): void => {
+    if (typeof value !== 'string') return
+    const raw = value.trim()
+    if (!raw) return
+    const extracted = extractOrcaSessionIds(raw)
+    const candidates = extracted.length > 0 ? extracted : [normalizeOrcaSessionId(raw) ?? raw.toLowerCase()]
+    for (const candidate of candidates) {
+      const key = candidate.trim().toLowerCase()
+      if (!key || seen.has(key)) continue
+      seen.add(key)
+      ids.push(key)
+    }
+  }
+  const addRecordFields = (record: Record<string, unknown> | undefined): void => {
+    if (!record) return
+    for (const [key, value] of Object.entries(record)) {
+      if (typeof value !== 'string' || !value.trim()) continue
+      if (!/(session|address|terminal|handle|chat_?id)/i.test(key)) continue
+      add(value)
+    }
+  }
+  const addAgent = (agent: RawWorktreeAgent | undefined): void => {
+    if (!agent) return
+    addRecordFields(agent as unknown as Record<string, unknown>)
+    for (const child of agent.children ?? []) addAgent(child)
+  }
+  for (const chats of Object.values(botChats)) {
+    for (const chat of chats) {
+      add(chat?.id)
+      add(chat?.orcaSessionId)
+    }
+  }
+  for (const tree of worktrees) {
+    for (const agent of tree.agents ?? []) addAgent(agent)
+  }
+  for (const worker of workers) {
+    addRecordFields(worker as unknown as Record<string, unknown>)
+  }
+  return ids
+}
+
 function activityWorkerMetaFor(
   workers: readonly RawWorker[],
   worktrees: readonly RawWorktree[]
@@ -891,9 +941,11 @@ async function gatherWithDependencies(
     }
   })
   const workerMeta = activityWorkerMetaFor(workers, worktrees)
+  const taskSessionIds = collectTaskSessionIds(botChats, worktrees, workers)
   const localUsagePromise = readUsage({
     now,
     chatIds: candidateChatIds,
+    taskSessionIds,
     knownBots,
     workerMeta,
     ...(cached?.sessionBots ? { sessionBots: cached.sessionBots } : {}),

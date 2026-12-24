@@ -95,6 +95,15 @@ import {
 } from './data/subcard-view'
 import { renderWorkerReportHtml } from './data/worker-report-view'
 import {
+  hasTaskChecklist,
+  renderTaskChecklistHtml,
+  resolveTaskChecklistExpanded,
+  taskChecklistKey,
+  toggleTaskChecklistKey,
+  type TaskChecklistRenderOptions,
+  type TaskChecklistScope
+} from './data/task-checklist-view'
+import {
   buildSanitizedDiagnosticsJson,
   renderDiagnosticsPopoverHtml
 } from './data/diagnostics-export'
@@ -247,6 +256,7 @@ import type {
   MemoryDiagnosticsResult,
   MemoryDiagnosticsSide,
   RecentNonHomeChat,
+  SessionTaskChecklist,
   TaskFlowItem,
   TelemetrySnapshot,
   TokenRoundSeries,
@@ -401,6 +411,8 @@ let lastStructuralSnapshot: TelemetrySnapshot | null = null
 let lastStructuralSignature = ''
 /** Threads expandidas manualmente; as demais começam recolhidas. */
 const expandedThreads = new Set<string>()
+const expandedTaskChecklists = new Set<string>()
+const collapsedTaskChecklists = new Set<string>()
 const RELATIVE_TICK_MS = 15_000
 let relativeTicker: ReturnType<typeof setInterval> | null = null
 let ordinalIndexSnapshot: TelemetrySnapshot | null = null
@@ -3350,8 +3362,227 @@ function copyableWorkerDispatchId(dispatchId: string | undefined): string {
   return /^ctx_/i.test(id) ? id : ''
 }
 
+function taskChecklistRenderOptions(
+  scope: TaskChecklistScope,
+  key: string,
+  defaultExpanded: boolean,
+  compact: boolean,
+  str: PanelStrings
+): TaskChecklistRenderOptions {
+  return {
+    key,
+    context: scope,
+    expanded: resolveTaskChecklistExpanded(
+      key,
+      defaultExpanded,
+      expandedTaskChecklists,
+      collapsedTaskChecklists
+    ),
+    compact,
+    label: str.tasksTitle,
+    expandLabel: str.tasksExpand,
+    collapseLabel: str.tasksCollapse,
+    summaryOnlyLabel: str.tasksSummaryOnlyHint,
+    moreStepsLabel: str.tasksMoreSteps
+  }
+}
+
+function taskChecklistSlotHtml(
+  scope: TaskChecklistScope,
+  owner: string,
+  key: string,
+  checklist: SessionTaskChecklist | null | undefined,
+  defaultExpanded: boolean,
+  compact: boolean,
+  str: PanelStrings
+): string {
+  const card = renderTaskChecklistHtml(
+    checklist,
+    taskChecklistRenderOptions(scope, key, defaultExpanded, compact, str)
+  )
+  return `<div class="task-checklist-slot" data-task-checklist-slot="${esc(key)}" data-task-checklist-scope="${esc(scope)}" data-task-checklist-owner="${esc(owner)}" data-task-checklist-default="${defaultExpanded ? 'expanded' : 'collapsed'}" data-task-checklist-compact="${compact ? '1' : '0'}">${card}</div>`
+}
+
+function workerChecklistOwnerId(worker: WorkerExecution): string {
+  const compat = worker as WorkerExecution & { sessionId?: unknown; id?: unknown }
+  const sessionId = typeof compat.sessionId === 'string' ? compat.sessionId.trim() : ''
+  const id = typeof compat.id === 'string' ? compat.id.trim() : ''
+  return sessionId || id || worker.dispatchId
+}
+
+function workerTaskChecklistSlotHtml(worker: WorkerExecution, str: PanelStrings): string {
+  const owner = workerChecklistOwnerId(worker)
+  const key = taskChecklistKey('worker', owner)
+  return taskChecklistSlotHtml('worker', owner, key, worker.tasks, false, true, str)
+}
+
+function botHomeTaskChecklistSlotHtml(bot: BotNode, str: PanelStrings): string {
+  const owner = bot.id
+  const key = taskChecklistKey('bot-home', owner)
+  const checklist =
+    !botHomeIsClean(bot) && hasTaskChecklist(bot.homeTasks) ? bot.homeTasks : undefined
+  return taskChecklistSlotHtml('bot-home', owner, key, checklist, false, true, str)
+}
+
+function botChatTaskChecklistSlotHtml(bot: BotNode, str: PanelStrings): string {
+  const owner = bot.id
+  const chat = bot.recentNonHomeChat
+  const chatId = (chat?.chatId || chat?.sessionId || '').trim()
+  const key = taskChecklistKey('bot-chat', chat?.chatId || bot.id)
+  const listed = chat ? recentChatListedInSubcards(bot, chatId) : false
+  const checklist =
+    chat && chatId && !listed && hasTaskChecklist(chat.tasks) ? chat.tasks : undefined
+  return taskChecklistSlotHtml('bot-chat', owner, key, checklist, false, true, str)
+}
+
+function itemTaskChecklist(
+  item: TaskFlowItem,
+  bot: BotNode | undefined
+): SessionTaskChecklist | undefined {
+  if (hasTaskChecklist(item.tasks)) return item.tasks
+  const candidates: SessionTaskChecklist[] = []
+  const linked = new Set((item.linkedDispatches ?? []).filter(Boolean))
+  for (const worker of bot?.activeWorkers ?? []) {
+    const workerChatId = (worker.chatId ?? '').trim()
+    const linkedToItem =
+      linked.has(worker.dispatchId) ||
+      (worker.kind === 'session' && Boolean(item.chatId) && workerChatId === item.chatId)
+    if (linkedToItem && hasTaskChecklist(worker.tasks)) candidates.push(worker.tasks)
+  }
+  const chat = bot?.recentNonHomeChat
+  if (
+    chat &&
+    item.chatId &&
+    (chat.chatId === item.chatId || chat.sessionId === item.chatId) &&
+    hasTaskChecklist(chat.tasks)
+  ) {
+    candidates.push(chat.tasks)
+  }
+  let best: SessionTaskChecklist | undefined
+  let bestMs = -Infinity
+  for (const candidate of candidates) {
+    const ms =
+      typeof candidate.updatedAtMs === 'number' && Number.isFinite(candidate.updatedAtMs)
+        ? candidate.updatedAtMs
+        : -Infinity
+    if (!best || ms > bestMs) {
+      best = candidate
+      bestMs = ms
+    }
+  }
+  return best
+}
+
+function drawerTaskChecklistSlotHtml(
+  item: TaskFlowItem,
+  bot: BotNode | undefined,
+  str: PanelStrings
+): string {
+  const owner = currentDrawerItemKey() || String(item.number)
+  const key = taskChecklistKey('drawer', owner)
+  return taskChecklistSlotHtml('drawer', owner, key, itemTaskChecklist(item, bot), true, false, str)
+}
+
+function taskChecklistKeyForScope(
+  snap: TelemetrySnapshot,
+  scope: TaskChecklistScope,
+  owner: string
+): string {
+  if (scope === 'bot-chat') {
+    const bot = snap.bots.find((candidate) => candidate.id === owner)
+    return taskChecklistKey('bot-chat', bot?.recentNonHomeChat?.chatId || owner)
+  }
+  return taskChecklistKey(scope, owner)
+}
+
+function findTaskChecklistForSlot(
+  snap: TelemetrySnapshot,
+  scope: TaskChecklistScope,
+  owner: string
+): SessionTaskChecklist | undefined {
+  if (scope === 'drawer') {
+    if (!snapshot || currentDrawerItemKey() !== owner) return undefined
+    const drawerItem = currentDrawerItem()
+    if (!drawerItem) return undefined
+    const bot = snap.bots.find((candidate) => candidate.id === drawerItem.ownerBotId)
+    return itemTaskChecklist(drawerItem, bot)
+  }
+  if (scope === 'worker') {
+    for (const bot of snap.bots) {
+      const worker = bot.activeWorkers.find((candidate) => candidate.dispatchId === owner)
+      if (worker) return hasTaskChecklist(worker.tasks) ? worker.tasks : undefined
+    }
+    return undefined
+  }
+  const bot = snap.bots.find((candidate) => candidate.id === owner)
+  if (!bot) return undefined
+  if (scope === 'bot-home') {
+    return !botHomeIsClean(bot) && hasTaskChecklist(bot.homeTasks) ? bot.homeTasks : undefined
+  }
+  const chat = bot.recentNonHomeChat
+  if (!chat) return undefined
+  const sessionId = (chat.chatId || chat.sessionId || '').trim()
+  if (!sessionId || recentChatListedInSubcards(bot, sessionId)) return undefined
+  return hasTaskChecklist(chat.tasks) ? chat.tasks : undefined
+}
+
+function updateTaskChecklistDom(snap: TelemetrySnapshot): void {
+  const locale = activePanelLocale(snap)
+  const str = getPanelStrings(locale)
+  const translate = locale === 'en'
+  const updateSlot = (slot: HTMLElement): void => {
+    const scope = slot.dataset.taskChecklistScope as TaskChecklistScope | undefined
+    const owner = slot.dataset.taskChecklistOwner ?? ''
+    if (!scope || !owner) return
+    const defaultExpanded = slot.dataset.taskChecklistDefault === 'expanded'
+    const compact = slot.dataset.taskChecklistCompact === '1'
+    const checklist = findTaskChecklistForSlot(snap, scope, owner)
+    const key = taskChecklistKeyForScope(snap, scope, owner)
+    const html = renderTaskChecklistHtml(
+      checklist,
+      taskChecklistRenderOptions(scope, key, defaultExpanded, compact, str)
+    )
+    patchSlotHtml(slot, html, translate)
+  }
+  for (const slot of root.querySelectorAll<HTMLElement>('[data-task-checklist-slot]')) {
+    updateSlot(slot)
+  }
+  if (!drawer.hidden) {
+    for (const slot of drawer.querySelectorAll<HTMLElement>('[data-task-checklist-slot]')) {
+      updateSlot(slot)
+    }
+  }
+}
+
+function handleTaskChecklistToggle(toggle: HTMLElement, event: Event): void {
+  event.preventDefault?.()
+  event.stopPropagation?.()
+  const card = toggle.closest<HTMLElement>('.task-checklist-card')
+  const key =
+    toggle.dataset.taskChecklistToggle ?? card?.dataset.taskChecklistKey ?? ''
+  if (!key) return
+  const slot = toggle.closest<HTMLElement>('[data-task-checklist-slot]')
+  const current = toggle.getAttribute('aria-expanded') === 'true'
+  const defaultExpanded = slot?.dataset.taskChecklistDefault
+    ? slot.dataset.taskChecklistDefault === 'expanded'
+    : current
+  const next = toggleTaskChecklistKey(
+    key,
+    defaultExpanded,
+    expandedTaskChecklists,
+    collapsedTaskChecklists
+  )
+  if (card) card.classList.toggle('is-collapsed', !next)
+  toggle.setAttribute('aria-expanded', next ? 'true' : 'false')
+  const str = panelStrings()
+  const label = next ? str.tasksCollapse : str.tasksExpand
+  toggle.setAttribute('aria-label', label)
+  toggle.setAttribute('title', label)
+}
+
 function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode): string {
   const activeLocale = activePanelLocale(snapshot)
+  const str = getPanelStrings(activeLocale)
   const thresholds = resolveThresholds(snapshot?.thresholds)
   const staleThresholdMs = thresholds.staleOutputSeconds * 1000
   const workspaceTarget = workerWorkspaceTarget(worker)
@@ -3544,6 +3775,7 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
           ${staleHint(worker, now)}
         </div>
       </div>
+      ${workerTaskChecklistSlotHtml(worker, str)}
       ${peekButton}
       ${toolLogPanelHtml}
       ${body}
@@ -3757,6 +3989,7 @@ function botCompactCard(
   const isSelected = selectedBotId === bot.id
   const dimmed = hasSelectedBot && !isSelected ? 'dimmed' : ''
   const now = relativeNow()
+  const str = panelStrings()
   const attentionKinds = botAttentionKinds(bot)
   const visual = botVisualStateFor(bot, attentionKinds, now)
   const cardTone = visual.tone
@@ -3792,6 +4025,8 @@ function botCompactCard(
         ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
       </div>
       ${recentNonHomeChatSlotHtml(bot, now)}
+      ${botChatTaskChecklistSlotHtml(bot, str)}
+      ${botHomeTaskChecklistSlotHtml(bot, str)}
     </div>`
 }
 
@@ -3802,6 +4037,7 @@ function botCard(
   ownerLabel = 'você'
 ): string {
   const now = relativeNow()
+  const str = panelStrings()
   const idleClean = isIdleCleanBot(bot)
   if (idleClean && !expandedIdleBots.has(bot.id)) {
     return botCompactCard(bot, hasSelectedBot, allowDrag, ownerLabel)
@@ -3945,6 +4181,8 @@ function botCard(
       ${homePromptLine}
       ${threads}
       ${recentNonHomeChatSlotHtml(bot, now)}
+      ${botChatTaskChecklistSlotHtml(bot, str)}
+      ${botHomeTaskChecklistSlotHtml(bot, str)}
     </div>`
 }
 
@@ -4405,6 +4643,7 @@ function updateContextRingsDom(snap: TelemetrySnapshot): void {
 function patchTelemetryDom(snap: TelemetrySnapshot): void {
   updateContextRingsDom(snap)
   updateTelemetrySlotsDom(snap)
+  updateTaskChecklistDom(snap)
   const chip = root.querySelector<HTMLElement>('[data-toggle-sys]')
   if (chip) {
     const thresholds = resolveThresholds(snap.thresholds)
@@ -5519,6 +5758,7 @@ function renderDrawer(): void {
           : ''
       }
       ${drawerExecutions(item, bot)}
+      ${drawerTaskChecklistSlotHtml(item, bot, str)}
       ${workerReportBlockHtml(item, bot, dispatchOrdinals)}
       ${drawerFooter(item)}
     </div>`
@@ -6269,6 +6509,11 @@ document.addEventListener('click', (event) => {
 })
 
 root.addEventListener('click', (event) => {
+  const checklistToggle = closestElementFromTarget(event.target, '[data-task-checklist-toggle]')
+  if (checklistToggle) {
+    handleTaskChecklistToggle(checklistToggle, event)
+    return
+  }
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
     '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-bot-chart-toggle],[data-toggle-empty-belt],[data-belt-backlog-shortcut],[data-select-bot],[data-refresh],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-activity],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
@@ -6653,6 +6898,11 @@ async function manualRefresh(): Promise<void> {
 }
 
 drawer.addEventListener('click', (event) => {
+  const checklistToggle = closestElementFromTarget(event.target, '[data-task-checklist-toggle]')
+  if (checklistToggle) {
+    handleTaskChecklistToggle(checklistToggle, event)
+    return
+  }
   const target = (event.target as HTMLElement).closest<HTMLElement>(
     '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-toggle-description],[data-toggle-worker-report],[data-close-worker-report],[data-backlog-action],[data-toggle-drawer-menu]'
   )

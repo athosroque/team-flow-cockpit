@@ -369,3 +369,95 @@ test('Item 154: i18n EN traduz as 5 strings secundarias sem vazar pt-BR e preser
   }
   assert.equal(titleAttrs.get('title'), 'Parallel bot subcards: 1 active worker · 1 parallel chat')
 })
+
+test('Item 151: i18n cobre Tarefas/Tasks, +N etapas/+N more steps e translatePanelDomToEnglish', () => {
+  const pt = getPanelStrings('pt-BR')
+  const en = getPanelStrings('en')
+  assert.equal(pt.tasksTitle, 'Tarefas')
+  assert.equal(en.tasksTitle, 'Tasks')
+  assert.equal(pt.tasksExpand, 'Expandir tarefas')
+  assert.equal(en.tasksExpand, 'Expand tasks')
+  assert.equal(pt.tasksCollapse, 'Recolher tarefas')
+  assert.equal(en.tasksCollapse, 'Collapse tasks')
+  assert.equal(pt.tasksMoreSteps(2), '+2 etapas')
+  assert.equal(en.tasksMoreSteps(2), '+2 more steps')
+  assert.equal(pt.tasksSummaryOnlyHint, 'Resumo compactado pelo orçamento do snapshot')
+  assert.equal(en.tasksSummaryOnlyHint, 'Compact summary due to snapshot budget')
+
+  assert.equal(translateUiTextToEnglish('Tarefas'), 'Tasks')
+  assert.equal(translateUiTextToEnglish('Expandir tarefas'), 'Expand tasks')
+  assert.equal(translateUiTextToEnglish('Recolher tarefas'), 'Collapse tasks')
+  assert.equal(translateUiTextToEnglish('+2 etapas'), '+2 more steps')
+  assert.equal(translateUiTextToEnglish('+12 etapas'), '+12 more steps')
+
+  const labelNode = { nodeType: 3, nodeValue: 'Tarefas' }
+  const moreNode = { nodeType: 3, nodeValue: '+2 etapas' }
+  const headAttrs = new Map<string, string>([
+    ['title', 'Expandir tarefas'],
+    ['aria-label', 'Expandir tarefas']
+  ])
+  const collapseAttrs = new Map<string, string>([
+    ['title', 'Recolher tarefas'],
+    ['aria-label', 'Recolher tarefas']
+  ])
+  let selector = ''
+  translatePanelDomToEnglish({
+    querySelectorAll: (value: string) => {
+      selector = value
+      return [
+        {
+          childNodes: [labelNode],
+          getAttribute: () => null,
+          setAttribute: () => undefined
+        },
+        {
+          childNodes: [moreNode],
+          getAttribute: () => null,
+          setAttribute: () => undefined
+        },
+        {
+          childNodes: [],
+          getAttribute: (key: string) => headAttrs.get(key) ?? null,
+          setAttribute: (key: string, value: string) => {
+            headAttrs.set(key, value)
+          }
+        },
+        {
+          childNodes: [],
+          getAttribute: (key: string) => collapseAttrs.get(key) ?? null,
+          setAttribute: (key: string, value: string) => {
+            collapseAttrs.set(key, value)
+          }
+        }
+      ]
+    }
+  })
+  for (const cls of [
+    '.task-checklist-head',
+    '.task-checklist-label',
+    '.task-checklist-current',
+    '.task-checklist-count',
+    '.task-checklist-text',
+    '.task-checklist-more',
+    '.task-checklist-head-right'
+  ]) {
+    assert.ok(selector.includes(cls), `selector sem ${cls}`)
+  }
+  assert.equal(labelNode.nodeValue, 'Tasks')
+  assert.equal(moreNode.nodeValue, '+2 more steps')
+  assert.equal(headAttrs.get('title'), 'Expand tasks')
+  assert.equal(headAttrs.get('aria-label'), 'Expand tasks')
+  assert.equal(collapseAttrs.get('title'), 'Collapse tasks')
+  assert.equal(collapseAttrs.get('aria-label'), 'Collapse tasks')
+  for (const value of [
+    labelNode.nodeValue,
+    moreNode.nodeValue,
+    headAttrs.get('title'),
+    headAttrs.get('aria-label'),
+    collapseAttrs.get('title'),
+    collapseAttrs.get('aria-label')
+  ]) {
+    assert.equal(String(value).includes('Tarefas'), false)
+    assert.equal(String(value).includes('etapas'), false)
+  }
+})

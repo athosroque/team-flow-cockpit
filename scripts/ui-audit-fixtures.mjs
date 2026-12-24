@@ -78,7 +78,7 @@ function recentChat(options) {
   const limit = options.contextLimit ?? DEFAULT_CONTEXT_LIMIT
   const contextPct = options.contextPct
   const contextTokens = Math.round((contextPct / 100) * limit)
-  return {
+  const chat = {
     sessionId: options.chatId,
     chatId: options.chatId,
     title: options.title,
@@ -94,6 +94,25 @@ function recentChat(options) {
     status: options.isRunning === true ? 'active' : 'recent',
     modelLabel: options.modelLabel ?? OPENCODE.modelLabel
   }
+  if (options.tasks) chat.tasks = options.tasks
+  return chat
+}
+
+function taskChecklist(options) {
+  const steps = Array.isArray(options.steps) ? options.steps : []
+  const done =
+    options.done ?? steps.filter((step) => step && step.status === 'done').length
+  const checklist = {
+    done,
+    total: options.total ?? steps.length,
+    steps: steps.map((step) => ({ title: step.title, status: step.status }))
+  }
+  if (options.currentTitle) checklist.currentTitle = options.currentTitle
+  if (options.truncated) checklist.truncated = true
+  if (options.summaryOnly) checklist.summaryOnly = true
+  if (options.source) checklist.source = options.source
+  if (options.updatedAtMs) checklist.updatedAtMs = options.updatedAtMs
+  return checklist
 }
 
 function buildRoundSeries(options) {
@@ -226,6 +245,7 @@ function createBot(options) {
   if (options.recentNonHomeChat) bot.recentNonHomeChat = options.recentNonHomeChat
   if (options.chatLastActivityAtMs) bot.chatLastActivityAtMs = options.chatLastActivityAtMs
   if (options.chatLastAsked) bot.chatLastAsked = options.chatLastAsked
+  if (options.homeTasks) bot.homeTasks = options.homeTasks
   if (options.lastActivityAtMs) {
     bot.lastActivityAtMs = options.lastActivityAtMs
     bot.lastActivityAt = formatBrt(options.lastActivityAtMs)
@@ -291,6 +311,7 @@ function createWorker(bot, options) {
   if (options.worktreeBranch) worker.worktreeBranch = options.worktreeBranch
   if (options.rounds) worker.rounds = options.rounds
   if (options.tokens) worker.tokens = options.tokens
+  if (options.tasks) worker.tasks = options.tasks
   return worker
 }
 
@@ -328,6 +349,7 @@ function createItem(options) {
   }
   if (options.usage) item.usage = options.usage
   if (options.description) item.description = options.description
+  if (options.tasks) item.tasks = options.tasks
   return item
 }
 
@@ -521,6 +543,12 @@ function buildCleanHomeIdle() {
         scopeBot: 'bot-auditor-noturno',
         selector: '.bot-secondary-chat-row',
         maxCount: 0
+      },
+      {
+        id: 'clean-home-has-no-task-checklist',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.task-checklist-card',
+        maxCount: 0
       }
     ]
   }
@@ -540,6 +568,38 @@ function buildWorkerPlusChatRunning() {
   const workerStartedAt = minutesAgo(12)
   const sessionStartedAt = minutesAgo(8)
   const parallelActivityAt = secondsAgo(5)
+  const workerTasks = taskChecklist({
+    currentTitle: 'Escrever testes unitários do harness',
+    source: 'update_steps',
+    steps: [
+      { title: 'Ler CODEBASE_MAP e relatório do Estágio 1', status: 'done' },
+      { title: 'Implementar leitor read-only em session-tasks.ts', status: 'done' },
+      { title: 'Integrar teto de 32 KiB na compactação do snapshot', status: 'done' },
+      { title: 'Escrever testes unitários do harness', status: 'in_progress' },
+      { title: 'Validar payload abaixo de 256 KiB em carga pesada', status: 'pending' },
+      { title: 'Commitar Estágio 2 e reportar worker_done', status: 'pending' }
+    ]
+  })
+  const sessionTasks = taskChecklist({
+    currentTitle: 'Revisar logs do harness em paralelo',
+    source: 'todowrite',
+    steps: [
+      { title: 'Abrir logs do worker #2', status: 'done' },
+      { title: 'Revisar logs do harness em paralelo', status: 'in_progress' },
+      { title: 'Resumir achados para o coordenador', status: 'pending' }
+    ]
+  })
+  const itemTasks = taskChecklist({
+    currentTitle: 'Validar drawer do item com checklist',
+    source: 'update_steps',
+    steps: [
+      { title: 'Montar harness de UI Audit', status: 'done' },
+      { title: 'Integrar checklist no subcard do worker', status: 'done' },
+      { title: 'Validar drawer do item com checklist', status: 'in_progress' },
+      { title: 'Rodar auditoria final do Estágio 2', status: 'pending' },
+      { title: 'Commitar e reportar worker_done', status: 'pending' }
+    ]
+  })
   const orcaDev = createBot({
     id: botPreview.id,
     folder: botPreview.folder,
@@ -583,6 +643,7 @@ function buildWorkerPlusChatRunning() {
     fullLastMessage: lastMessage,
     progressHint,
     fullProgressHint: progressHint,
+    tasks: workerTasks,
     rounds: workerRoundSeries({
       nowMs: NOW_MS,
       total: 3,
@@ -600,7 +661,8 @@ function buildWorkerPlusChatRunning() {
     title: 'Revisar logs do harness em paralelo',
     fullTitle: 'Revisar logs do harness em paralelo',
     prompt: 'Revisar os logs do worker #2 enquanto o harness roda em paralelo',
-    fullPrompt: 'Revisar os logs do worker #2 enquanto o harness roda em paralelo'
+    fullPrompt: 'Revisar os logs do worker #2 enquanto o harness roda em paralelo',
+    tasks: sessionTasks
   })
   orcaDev.activeWorkers = [worker, session]
   const item = createItem({
@@ -616,6 +678,7 @@ function buildWorkerPlusChatRunning() {
     updatedAtMs: minutesAgo(1),
     prNumber: 153,
     prChecks: 'pending',
+    tasks: itemTasks,
     usage: {
       timeStatus: 'running',
       dispatches: {
@@ -704,6 +767,32 @@ function buildWorkerPlusChatRunning() {
         selector: '.bot-scope-count',
         count: 1,
         textIncludes: ['1 worker ativo', '1 chat paralelo']
+      },
+      {
+        id: 'worker2-task-checklist-card',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .task-checklist-card',
+        count: 1,
+        textIncludes: ['Tarefas', '3/6', 'Escrever testes unitários do harness'],
+        attrs: {
+          'data-task-checklist-progress': '3/6',
+          'data-task-checklist-context': 'worker'
+        }
+      },
+      {
+        id: 'worker2-task-checklist-collapsed',
+        scopeBot: 'bot-orca-dev',
+        selector:
+          '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .task-checklist-card.is-collapsed .task-checklist-head[aria-expanded="false"]',
+        count: 1
+      },
+      {
+        id: 'session-task-checklist-card',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread.session .task-checklist-card',
+        count: 1,
+        textIncludes: ['Tarefas', '1/3', 'Revisar logs do harness em paralelo'],
+        attrs: { 'data-task-checklist-progress': '1/3' }
       }
     ]
   }
@@ -715,6 +804,15 @@ function buildParallelChatRunning() {
   const clearedAtMs = minutesAgo(18)
   const activityAtMs = secondsAgo(5)
   const startedAt = minutesAgo(4)
+  const parallelTasks = taskChecklist({
+    currentTitle: 'Validar entregas do lote 153 em paralelo',
+    source: 'todowrite',
+    steps: [
+      { title: 'Conferir lote 153 no painel', status: 'done' },
+      { title: 'Validar entregas do lote 153 em paralelo', status: 'in_progress' },
+      { title: 'Registrar validação no item', status: 'pending' }
+    ]
+  })
   const bot = createBot({
     id: 'bot-validador-entregas',
     folder: 'validador-entregas',
@@ -748,7 +846,8 @@ function buildParallelChatRunning() {
       title: 'Validar entregas do lote 153 em paralelo',
       fullTitle: 'Validar entregas do lote 153 em paralelo',
       prompt: 'Validar as entregas do lote 153 enquanto a Home permanece limpa',
-      fullPrompt: 'Validar as entregas do lote 153 enquanto a Home permanece limpa'
+      fullPrompt: 'Validar as entregas do lote 153 enquanto a Home permanece limpa',
+      tasks: parallelTasks
     })
   ]
   return {
@@ -808,6 +907,20 @@ function buildParallelChatRunning() {
         scopeBot: 'bot-validador-entregas',
         selector: '.bot-chart-block',
         maxCount: 0
+      },
+      {
+        id: 'running-chat-task-checklist',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.thread.session .task-checklist-card',
+        count: 1,
+        textIncludes: ['Tarefas', '1/3', 'Validar entregas do lote 153 em paralelo'],
+        attrs: { 'data-task-checklist-progress': '1/3' }
+      },
+      {
+        id: 'running-chat-task-checklist-collapsed',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.thread.session .task-checklist-card.is-collapsed .task-checklist-head[aria-expanded="false"]',
+        count: 1
       }
     ]
   }
@@ -827,6 +940,17 @@ function buildHomeActiveWithChart() {
     stepMinutes: 4
   })
   const endedAtMs = daysAgo(2)
+  const homeTasks = taskChecklist({
+    source: 'todowrite',
+    steps: [
+      { title: 'Ler relatório do PR #44', status: 'done' },
+      { title: 'Extrair dados dos bancos Orca', status: 'done' },
+      { title: 'Enviar resposta ao Team lead-3D', status: 'done' },
+      { title: 'Validar layout no tema claro', status: 'done' },
+      { title: 'Atualizar Mapa Vivo do repositório', status: 'done' },
+      { title: 'Reportar worker_done ao coordenador', status: 'done' }
+    ]
+  })
   const bot = createBot({
     id: 'bot-team-lead-3d',
     folder: 'team-lead-3d',
@@ -838,6 +962,7 @@ function buildHomeActiveWithChart() {
     liveState: 'working',
     activeChatsCount: 1,
     openItemsCount: 0,
+    homeTasks,
     ...chart,
     recentNonHomeChat: recentChat({
       chatId: endedChatId,
@@ -946,6 +1071,21 @@ function buildHomeActiveWithChart() {
         selector: '.bot-secondary-chat-title',
         count: 1,
         textIncludes: ['Auditoria de release v1.3']
+      },
+      {
+        id: 'home-task-checklist-card',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-card[data-bot-card="bot-team-lead-3d"] .task-checklist-card[data-task-checklist-context="bot-home"]',
+        count: 1,
+        textIncludes: ['Tarefas', '6/6'],
+        attrs: { 'data-task-checklist-progress': '6/6' }
+      },
+      {
+        id: 'home-task-checklist-collapsed',
+        scopeBot: 'bot-team-lead-3d',
+        selector:
+          '.bot-card[data-bot-card="bot-team-lead-3d"] .task-checklist-card.is-collapsed .task-checklist-head[aria-expanded="false"]',
+        count: 1
       }
     ]
   }
@@ -957,6 +1097,39 @@ function buildNarrowVsWide() {
   const analistaHomeId = 'a1530005-0000-4000-8000-000000000003'
   const integradorHomeId = 'a1530005-0000-4000-8000-000000000004'
   const integradorChatId = 'a1530005-0000-4000-8000-000000000005'
+  const arquitetoHomeTasks = taskChecklist({
+    source: 'todowrite',
+    steps: [
+      { title: 'Revisar topologia de filas', status: 'done' },
+      { title: 'Migrar filas para worker pool', status: 'done' },
+      { title: 'Validar contrato da API v2', status: 'done' },
+      { title: 'Rodar testes de carga no pool', status: 'done' },
+      { title: 'Atualizar documentação de filas', status: 'done' },
+      { title: 'Reportar entrega ao coordenador', status: 'done' }
+    ]
+  })
+  const arquitetoWorkerTasks = taskChecklist({
+    currentTitle: 'Migrar filas para worker pool',
+    source: 'update_steps',
+    steps: [
+      { title: 'Mapear filas atuais do worker pool', status: 'done' },
+      { title: 'Extrair métricas de vazão por fila', status: 'done' },
+      { title: 'Ajustar contrato do pool de workers', status: 'done' },
+      { title: 'Migrar filas para worker pool', status: 'in_progress' },
+      { title: 'Rodar suíte de integração do worker pool', status: 'pending' },
+      { title: 'Reportar evidências do PR #301', status: 'pending' }
+    ]
+  })
+  const arquitetoItemTasks = taskChecklist({
+    currentTitle: 'Rodar suíte de integração do worker pool',
+    source: 'update_steps',
+    steps: [
+      { title: 'Mapear filas atuais do worker pool', status: 'done' },
+      { title: 'Migrar filas para worker pool', status: 'in_progress' },
+      { title: 'Rodar suíte de integração do worker pool', status: 'pending' },
+      { title: 'Abrir PR e acompanhar checks', status: 'pending' }
+    ]
+  })
 
   const arquiteto = createBot({
     id: 'bot-arquiteto-cloud',
@@ -968,6 +1141,7 @@ function buildNarrowVsWide() {
     liveState: 'working',
     activeChatsCount: 1,
     openItemsCount: 1,
+    homeTasks: arquitetoHomeTasks,
     ...chartFields({
       homeChatId: arquitetoHomeId,
       nowMs: NOW_MS,
@@ -1002,6 +1176,7 @@ function buildNarrowVsWide() {
     toolInput: 'npm test -- worker-pool',
     lastMessage: 'Pool de workers ajustado e testes rodando',
     fullLastMessage: 'Pool de workers ajustado e testes rodando',
+    tasks: arquitetoWorkerTasks,
     rounds: workerRoundSeries({
       nowMs: NOW_MS,
       total: 4,
@@ -1078,7 +1253,8 @@ function buildNarrowVsWide() {
     createdAtMs: minutesAgo(50),
     updatedAtMs: minutesAgo(2),
     prNumber: 301,
-    prChecks: 'passed'
+    prChecks: 'passed',
+    tasks: arquitetoItemTasks
   })
 
   return {
@@ -1148,6 +1324,23 @@ function buildNarrowVsWide() {
         scopeBot: 'bot-integrador-api',
         selector: '.bot-secondary-chat-row',
         maxCount: 0
+      },
+      {
+        id: 'arquiteto-worker-task-checklist',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector: '.thread[data-thread-key="ctx_ui153_arquiteto_w1"] .task-checklist-card',
+        count: 1,
+        textIncludes: ['Tarefas', '3/6', 'Migrar filas para worker pool'],
+        attrs: { 'data-task-checklist-progress': '3/6' }
+      },
+      {
+        id: 'arquiteto-home-task-checklist',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector:
+          '.bot-card[data-bot-card="bot-arquiteto-cloud"] .task-checklist-card[data-task-checklist-context="bot-home"]',
+        count: 1,
+        textIncludes: ['Tarefas', '6/6'],
+        attrs: { 'data-task-checklist-progress': '6/6' }
       }
     ]
   }
@@ -1160,6 +1353,62 @@ function buildLightThemeAndEn() {
   const platformEndedId = 'a1530006-0000-4000-8000-000000000004'
   const validatorHomeId = 'a1530006-0000-4000-8000-000000000005'
   const validatorChatId = 'a1530006-0000-4000-8000-000000000006'
+  const endedChatTasks = taskChecklist({
+    currentTitle: 'Collect post-release telemetry',
+    done: 2,
+    total: 5,
+    truncated: true,
+    source: 'update_steps',
+    steps: [
+      { title: 'Confirm release notes', status: 'done' },
+      { title: 'Archive deploy logs', status: 'done' },
+      { title: 'Collect post-release telemetry', status: 'in_progress' },
+      { title: 'Notify support channel', status: 'skipped' }
+    ]
+  })
+  const platformWorkerTasks = taskChecklist({
+    currentTitle: 'Run UI audit harness checks',
+    source: 'update_steps',
+    steps: [
+      { title: 'Read CODEBASE_MAP and Stage 1 report', status: 'done' },
+      { title: 'Build browser-safe task checklist view', status: 'done' },
+      { title: 'Integrate collapsed cards in BOTS DO TIME', status: 'done' },
+      { title: 'Run UI audit harness checks', status: 'in_progress' },
+      { title: 'Validate payload below 256 KiB budget', status: 'pending' },
+      { title: 'Commit Stage 2 and report worker_done', status: 'pending' }
+    ]
+  })
+  const platformHomeTasks = taskChecklist({
+    source: 'todowrite',
+    steps: [
+      { title: 'Read release checklist', status: 'done' },
+      { title: 'Review retry telemetry', status: 'done' },
+      { title: 'Run regression suite', status: 'done' },
+      { title: 'Update release notes', status: 'done' },
+      { title: 'Archive evidence bundle', status: 'done' },
+      { title: 'Report completion to coordinator', status: 'done' }
+    ]
+  })
+  const validatorChatTasks = taskChecklist({
+    currentTitle: 'Validate release candidate 1.4',
+    source: 'todowrite',
+    steps: [
+      { title: 'Open release candidate 1.4 pipeline', status: 'done' },
+      { title: 'Validate release candidate 1.4', status: 'in_progress' },
+      { title: 'Summarize validation gaps', status: 'pending' }
+    ]
+  })
+  const platformItemTasks = taskChecklist({
+    currentTitle: 'Verify retry budget under load',
+    source: 'update_steps',
+    steps: [
+      { title: 'Implement retry budget guard', status: 'done' },
+      { title: 'Run unit tests for retry policy', status: 'done' },
+      { title: 'Verify retry budget under load', status: 'in_progress' },
+      { title: 'Publish residual risk notes', status: 'pending' },
+      { title: 'Report results to coordinator', status: 'pending' }
+    ]
+  })
 
   const releaseCaptain = createBot({
     id: 'bot-release-captain',
@@ -1179,7 +1428,8 @@ function buildLightThemeAndEn() {
       title: 'Post-release checklist follow-up',
       atMs: minutesAgo(10),
       roundsCount: 3,
-      contextPct: 5
+      contextPct: 5,
+      tasks: endedChatTasks
     }),
     lastActivityAtMs: minutesAgo(10)
   })
@@ -1194,6 +1444,7 @@ function buildLightThemeAndEn() {
     liveState: 'working',
     activeChatsCount: 1,
     openItemsCount: 1,
+    homeTasks: platformHomeTasks,
     ...chartFields({
       homeChatId: platformHomeId,
       nowMs: NOW_MS,
@@ -1229,6 +1480,7 @@ function buildLightThemeAndEn() {
       toolInput: 'src/retry.ts',
       lastMessage: 'Retry budget implemented and unit tests green',
       fullLastMessage: 'Retry budget implemented and unit tests green',
+      tasks: platformWorkerTasks,
       rounds: workerRoundSeries({
         nowMs: NOW_MS,
         total: 4,
@@ -1273,7 +1525,8 @@ function buildLightThemeAndEn() {
       title: 'Validate release candidate 1.4',
       fullTitle: 'Validate release candidate 1.4',
       prompt: 'Validate the release candidate 1.4 checklist',
-      fullPrompt: 'Validate the release candidate 1.4 checklist'
+      fullPrompt: 'Validate the release candidate 1.4 checklist',
+      tasks: validatorChatTasks
     })
   ]
 
@@ -1289,7 +1542,8 @@ function buildLightThemeAndEn() {
     createdAtMs: minutesAgo(25),
     updatedAtMs: minutesAgo(1),
     prNumber: 401,
-    prChecks: 'pending'
+    prChecks: 'pending',
+    tasks: platformItemTasks
   })
 
   return {
@@ -1406,6 +1660,47 @@ function buildLightThemeAndEn() {
         id: 'theme-light-bot-count',
         selector: '.bots-grid .bot-card[data-bot-card]',
         count: 3
+      },
+      {
+        id: 'platform-worker-task-checklist-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_platform_w1"] .task-checklist-card',
+        count: 1,
+        textIncludes: ['Tasks', '3/6', 'Run UI audit harness checks'],
+        textNotIncludes: ['Tarefas', 'etapas'],
+        attrs: {
+          'data-task-checklist-progress': '3/6',
+          'data-task-checklist-context': 'worker'
+        }
+      },
+      {
+        id: 'platform-home-task-checklist-en',
+        scopeBot: 'bot-platform-dev',
+        selector:
+          '.bot-card[data-bot-card="bot-platform-dev"] .task-checklist-card[data-task-checklist-context="bot-home"]',
+        count: 1,
+        textIncludes: ['Tasks', '6/6'],
+        textNotIncludes: ['Tarefas'],
+        attrs: { 'data-task-checklist-progress': '6/6' }
+      },
+      {
+        id: 'validator-running-chat-task-en',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-card[data-bot-card="bot-delivery-validator"] .thread.session .task-checklist-card',
+        count: 1,
+        textIncludes: ['Tasks', '1/3', 'Validate release candidate 1.4'],
+        textNotIncludes: ['Tarefas'],
+        attrs: { 'data-task-checklist-progress': '1/3' }
+      },
+      {
+        id: 'release-ended-chat-task-en',
+        scopeBot: 'bot-release-captain',
+        selector:
+          '.bot-card[data-bot-card="bot-release-captain"] .task-checklist-card[data-task-checklist-context="bot-chat"]',
+        count: 1,
+        textIncludes: ['Tasks', '2/5', 'Collect post-release telemetry', '+1 more steps'],
+        textNotIncludes: ['Tarefas', 'etapas'],
+        attrs: { 'data-task-checklist-progress': '2/5' }
       }
     ]
   }

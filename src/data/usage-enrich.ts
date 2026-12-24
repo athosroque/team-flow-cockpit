@@ -10,6 +10,7 @@ import type {
   LocalDispatchUsageRecord,
   LocalItemUsageRecord,
   LocalUsageSnapshot,
+  SessionTaskChecklist,
   TokenRoundSeries,
   TokenUsageSummary,
   WorkerToolLogState
@@ -265,6 +266,55 @@ export function buildItemUsage(
   })
   if (sessions.length > 0) usage.delegatedSessions = sessions
   return usage
+}
+
+/** Copia o checklist de tarefas de uma sessão (`sessionId` lowercase), sem mutar a fonte local. */
+export function sessionTaskChecklistFor(
+  localUsage: LocalUsageSnapshot | undefined,
+  sessionId: string | undefined | null
+): SessionTaskChecklist | undefined {
+  if (!localUsage || !sessionId) return undefined
+  const key = sessionId.trim().toLowerCase()
+  if (!key) return undefined
+  const checklist = localUsage.sessionTasks?.[key]
+  if (!checklist || !(checklist.total > 0)) return undefined
+  return cloneTaskChecklist(checklist)
+}
+
+export function cloneTaskChecklist(checklist: SessionTaskChecklist): SessionTaskChecklist {
+  return {
+    done: checklist.done,
+    total: checklist.total,
+    ...(checklist.currentTitle !== undefined ? { currentTitle: checklist.currentTitle } : {}),
+    ...(Array.isArray(checklist.steps)
+      ? { steps: checklist.steps.map((step) => ({ title: step.title, status: step.status })) }
+      : {}),
+    ...(checklist.truncated === true ? { truncated: true } : {}),
+    ...(checklist.summaryOnly === true ? { summaryOnly: true } : {}),
+    ...(typeof checklist.updatedAtMs === 'number' && Number.isFinite(checklist.updatedAtMs)
+      ? { updatedAtMs: checklist.updatedAtMs }
+      : {}),
+    ...(checklist.source ? { source: checklist.source } : {})
+  }
+}
+
+/** Escolhe o checklist mais recente entre sessões candidatas (ex.: worker + chat paralelo). */
+export function findSessionTaskChecklist(
+  localUsage: LocalUsageSnapshot | undefined,
+  sessionIds: readonly (string | undefined | null)[]
+): SessionTaskChecklist | undefined {
+  let chosen: SessionTaskChecklist | undefined
+  for (const sessionId of sessionIds) {
+    const candidate = sessionTaskChecklistFor(localUsage, sessionId)
+    if (!candidate) continue
+    if (
+      !chosen ||
+      (candidate.updatedAtMs ?? 0) > (chosen.updatedAtMs ?? 0)
+    ) {
+      chosen = candidate
+    }
+  }
+  return chosen
 }
 
 /** Tokens acumulados do chat (Home/chat aberto) a partir do mapa `chatId -> tokens`. */

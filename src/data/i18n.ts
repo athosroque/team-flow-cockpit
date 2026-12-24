@@ -129,6 +129,11 @@ export interface PanelStrings {
   notifyWorkerFailureBody: (worker: string) => string
   notifyStaleWorkerTitle: string
   notifyStaleWorkerBody: (worker: string) => string
+  tasksTitle: string
+  tasksExpand: string
+  tasksCollapse: string
+  tasksMoreSteps: (count: number) => string
+  tasksSummaryOnlyHint: string
 }
 
 const PT_BR: PanelStrings = {
@@ -237,7 +242,12 @@ const PT_BR: PanelStrings = {
   notifyWorkerFailureBody: (worker) =>
     `O worker ${worker} entrou em falha real ou bloqueio de permissão.`,
   notifyStaleWorkerTitle: 'Worker travado sem saída',
-  notifyStaleWorkerBody: (worker) => `O worker ${worker} está sem saída acima do limiar.`
+  notifyStaleWorkerBody: (worker) => `O worker ${worker} está sem saída acima do limiar.`,
+  tasksTitle: 'Tarefas',
+  tasksExpand: 'Expandir tarefas',
+  tasksCollapse: 'Recolher tarefas',
+  tasksMoreSteps: (count) => `+${count} etapas`,
+  tasksSummaryOnlyHint: 'Resumo compactado pelo orçamento do snapshot'
 }
 
 const EN: PanelStrings = {
@@ -347,7 +357,12 @@ const EN: PanelStrings = {
     `Worker ${worker} entered real failure or a permission block.`,
   notifyStaleWorkerTitle: 'Worker stalled without output',
   notifyStaleWorkerBody: (worker) =>
-    `Worker ${worker} has produced no output above the stale threshold.`
+    `Worker ${worker} has produced no output above the stale threshold.`,
+  tasksTitle: 'Tasks',
+  tasksExpand: 'Expand tasks',
+  tasksCollapse: 'Collapse tasks',
+  tasksMoreSteps: (count) => `+${count} more steps`,
+  tasksSummaryOnlyHint: 'Compact summary due to snapshot budget'
 }
 
 export function getPanelStrings(locale: PanelLocale): PanelStrings {
@@ -468,7 +483,11 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['○ Agora', '○ Just now'],
   ['○ Sem atividade', '○ No activity'],
   ['Home limpo · 0 rodadas', 'Clean Home · 0 rounds'],
-  ['Último chat limpo · 0 rodadas', 'Clean latest chat · 0 rounds']
+  ['Último chat limpo · 0 rodadas', 'Clean latest chat · 0 rounds'],
+  ['Tarefas', 'Tasks'],
+  ['Expandir tarefas', 'Expand tasks'],
+  ['Recolher tarefas', 'Collapse tasks'],
+  ['Resumo compactado pelo orçamento do snapshot', 'Compact summary due to snapshot budget']
 ]
 
 const EXACT_EN_LOOKUP = new Map<string, string>(EXACT_EN_MAP)
@@ -546,6 +565,7 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/· 0 rodadas\b/g, '· 0 rounds')
     .replace(/^▸ Gráfico$/, '▸ Chart')
     .replace(/^▾ Gráfico$/, '▾ Chart')
+    .replace(/^\+(\d+)\s+etapas$/, '+$1 more steps')
 }
 
 /** Aplica tradução `en` nos cabeçalhos, chips, estados e botões principais no DOM renderizado. */
@@ -557,7 +577,7 @@ export function translatePanelDomToEnglish(container: {
   }>
 }): void {
   const selector =
-    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .pipe-backlog-btn, .kb-backlog-btn, .drawer-backlog-btn, .backlog-bring-btn, .bot-recency, .bot-scope-count, .bot-legend-item, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-clean-home, .bot-home-name, .bot-secondary-chat-row, .bot-secondary-chat-title, .bot-secondary-chat-title-btn, .bot-secondary-chat-open, .bot-secondary-chat-meta, .bot-secondary-chat-state, .thread-title-link, .thread-worker-name, .thread-copy-id'
+    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .pipe-backlog-btn, .kb-backlog-btn, .drawer-backlog-btn, .backlog-bring-btn, .bot-recency, .bot-scope-count, .bot-legend-item, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-clean-home, .bot-home-name, .bot-secondary-chat-row, .bot-secondary-chat-title, .bot-secondary-chat-title-btn, .bot-secondary-chat-open, .bot-secondary-chat-meta, .bot-secondary-chat-state, .thread-title-link, .thread-worker-name, .thread-copy-id, .task-checklist-head, .task-checklist-label, .task-checklist-current, .task-checklist-count, .task-checklist-text, .task-checklist-more, .task-checklist-head-right'
   for (const el of container.querySelectorAll(selector)) {
     if (el.childNodes) {
       for (const node of el.childNodes) {

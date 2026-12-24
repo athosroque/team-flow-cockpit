@@ -47,13 +47,18 @@ import {
   chatTelemetryAvailableFor,
   chatTelemetryLastAtMs,
   chatTokensFor,
+  cloneTaskChecklist,
   findItemUsageRecord,
+  findSessionTaskChecklist,
   publicDispatchUsage,
+  sessionTaskChecklistFor,
   workerToolLogFor
 } from './usage-enrich'
 import { mergeLiveActionIntoToolLog } from './worker-tool-log'
 import { decodePng, downscale, encodePng } from './png'
 import { hasTokenUsage } from './usage-format'
+import { MAX_TASK_CHECKLIST_BLOCK_BYTES } from './session-tasks'
+export { MAX_TASK_CHECKLIST_BLOCK_BYTES }
 import type {
   ActivityFeedEvent,
   AgentEngine,
@@ -81,6 +86,7 @@ import type {
   RawWorktree,
   RawWorktreeAgent,
   RecentNonHomeChat,
+  SessionTaskChecklist,
   TaskFlowItem,
   TaskStatus,
   TelemetrySnapshot,
@@ -638,6 +644,7 @@ function pickRecentNonHomeChat(
       ? (contextTokens / contextLimit) * 100
       : undefined
   const workspaceId = options.workspaceIdBySessionId?.get(signal.sessionId.toLowerCase())
+  const tasks = sessionTaskChecklistFor(localUsage, signal.sessionId)
   return {
     sessionId: signal.sessionId,
     chatId: signal.sessionId,
@@ -660,7 +667,8 @@ function pickRecentNonHomeChat(
     isActive,
     isRunning,
     status: isActive ? 'active' : 'recent',
-    ...(modelDetails.modelLabel ? { modelLabel: modelDetails.modelLabel } : {})
+    ...(modelDetails.modelLabel ? { modelLabel: modelDetails.modelLabel } : {}),
+    ...(tasks ? { tasks } : {})
   }
 }
 
@@ -2051,6 +2059,13 @@ function buildLiveSessions(
       ...(tree.branch?.trim() ? { worktreeBranch: tree.branch.trim() } : {}),
       ...(tree.identity?.key?.trim() ? { worktreeIdentityKey: tree.identity.key.trim() } : {})
     }
+    const sessionTasks = findSessionTaskChecklist(input.localUsage, [
+      chat?.id,
+      ...(workingAgent
+        ? sessionIdsFromFields(workingAgent as unknown as Record<string, unknown>)
+        : [])
+    ])
+    if (sessionTasks) session.tasks = sessionTasks
     byBot.set(bot.id, [session])
   }
   return byBot
@@ -2472,6 +2487,11 @@ function buildWorkerExecutions(
         nowMs: input.now
       })
     }
+    const workerTaskChecklist = findSessionTaskChecklist(input.localUsage, [
+      ...workerSessionIds,
+      ...sessionIdsFromFields(raw as unknown as Record<string, unknown>)
+    ])
+    if (workerTaskChecklist) execution.tasks = workerTaskChecklist
     const list = byParent.get(parent.id) ?? []
     list.push(execution)
     byParent.set(parent.id, list)
@@ -2489,6 +2509,119 @@ function workerHasBlockingAttention(worker: WorkerExecution): boolean {
   if (kind === 'permission' || kind === 'credit' || kind === 'error') return true
   if (worker.permissionBlocked === true) return true
   return worker.state === 'failed'
+}
+
+function isRunningExecutionState(worker: WorkerExecution): boolean {
+  if (worker.state === 'working') return true
+  const raw = (worker.rawState ?? '').trim().toLowerCase()
+  return (
+    raw === 'working' ||
+    raw === 'running' ||
+    raw === 'in_progress' ||
+    raw === 'in-progress' ||
+    raw === 'active' ||
+    raw === 'busy'
+  )
+}
+
+function attachItemTaskChecklists(
+  items: readonly TaskFlowItem[],
+  workers: readonly WorkerExecution[],
+  localUsage: LocalUsageSnapshot | undefined
+): void {
+  if (!localUsage) return
+  for (const item of items) {
+    const candidates: {
+      checklist: SessionTaskChecklist
+      running: boolean
+      atMs: number
+      order: number
+    }[] = []
+    let order = 0
+    const addCandidate = (
+      checklist: SessionTaskChecklist | undefined,
+      running: boolean,
+      atMs: number
+    ): void => {
+      if (!checklist || !(checklist.total > 0)) return
+      candidates.push({
+        checklist: cloneTaskChecklist(checklist),
+        running,
+        atMs: Number.isFinite(atMs) && atMs > 0 ? atMs : 0,
+        order: order++
+      })
+    }
+    const linkedDispatchIds = new Set(
+      item.linkedDispatches.map((id) => id.trim().toLowerCase()).filter(Boolean)
+    )
+    const ownerKey = item.ownerBotId.trim().toLowerCase()
+    const itemChatKey = item.chatId?.trim().toLowerCase()
+    const seenSessions = new Set<string>()
+    for (const worker of workers) {
+      const dispatchKey = worker.dispatchId.trim().toLowerCase()
+      const workerChatKey = worker.chatId?.trim().toLowerCase()
+      const linkedByDispatch = dispatchKey !== '' && linkedDispatchIds.has(dispatchKey)
+      const linkedByItem =
+        worker.kind !== 'session' &&
+        worker.itemNumber === item.number &&
+        worker.parentBotId.trim().toLowerCase() === ownerKey
+      const linkedByChat =
+        worker.kind === 'session' &&
+        Boolean(itemChatKey) &&
+        workerChatKey === itemChatKey
+      if (!linkedByDispatch && !linkedByItem && !linkedByChat) continue
+      const running = isRunningExecutionState(worker)
+      const workerAtMs = Math.max(worker.startedAtMs || 0, worker.tasks?.updatedAtMs ?? 0)
+      if (worker.tasks) addCandidate(worker.tasks, running, workerAtMs)
+      if (workerChatKey && !seenSessions.has(workerChatKey)) {
+        seenSessions.add(workerChatKey)
+        const checklist = sessionTaskChecklistFor(localUsage, worker.chatId)
+        if (checklist) {
+          addCandidate(
+            checklist,
+            running,
+            Math.max(worker.startedAtMs || 0, checklist.updatedAtMs ?? 0)
+          )
+        }
+      }
+    }
+    const directSessionIds: (string | undefined)[] = [
+      item.chatId,
+      item.usage?.principal?.chatId,
+      ...(item.usage?.delegatedSessions ?? []).map((session) => session.sessionId)
+    ]
+    for (const sessionId of directSessionIds) {
+      if (!sessionId) continue
+      const key = sessionId.trim().toLowerCase()
+      if (!key || seenSessions.has(key)) continue
+      seenSessions.add(key)
+      const checklist = sessionTaskChecklistFor(localUsage, sessionId)
+      if (!checklist) continue
+      const runningWorker = workers.find(
+        (worker) =>
+          worker.kind === 'session' &&
+          isRunningExecutionState(worker) &&
+          ((worker.chatId?.trim().toLowerCase() === key) ||
+            worker.dispatchId.trim().toLowerCase().includes(key))
+      )
+      addCandidate(
+        checklist,
+        Boolean(runningWorker),
+        Math.max(
+          checklist.updatedAtMs ?? 0,
+          runningWorker?.startedAtMs ?? 0
+        )
+      )
+    }
+    if (candidates.length === 0) continue
+    candidates.sort(
+      (a, b) =>
+        Number(b.running) - Number(a.running) ||
+        b.atMs - a.atMs ||
+        a.order - b.order
+    )
+    item.tasks = candidates[0].checklist
+  }
 }
 
 function liveStateFor(
@@ -3205,6 +3338,244 @@ export function utf8ByteLength(text: string): number {
   return Buffer.byteLength(text, 'utf8')
 }
 
+interface TaskChecklistSlot {
+  key: 'homeTasks' | 'tasks'
+  source: 'home' | 'recent' | 'worker' | 'item'
+  active: boolean
+  updatedAtMs: number
+  order: number
+  get(): SessionTaskChecklist | undefined
+  set(next: SessionTaskChecklist | undefined): void
+}
+
+const ACTIVE_ITEM_STATUSES = new Set<TaskStatus>([
+  'needs-you',
+  'in-progress',
+  'reviewing',
+  'waiting',
+  'blocked'
+])
+
+function taskChecklistUpdatedAt(checklist: SessionTaskChecklist | undefined): number {
+  const value = checklist?.updatedAtMs
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
+}
+
+function collectTaskChecklistSlots(snapshot: TelemetrySnapshot): TaskChecklistSlot[] {
+  const slots: TaskChecklistSlot[] = []
+  let order = 0
+  for (const bot of snapshot.bots ?? []) {
+    if (!bot || typeof bot !== 'object') continue
+    if (bot.homeTasks) {
+      slots.push({
+        key: 'homeTasks',
+        source: 'home',
+        active: bot.liveState !== 'idle',
+        updatedAtMs: taskChecklistUpdatedAt(bot.homeTasks),
+        order: order++,
+        get: () => bot.homeTasks,
+        set: (next) => {
+          if (next) bot.homeTasks = next
+          else delete bot.homeTasks
+        }
+      })
+    }
+    if (bot.recentNonHomeChat?.tasks) {
+      const chat = bot.recentNonHomeChat
+      slots.push({
+        key: 'tasks',
+        source: 'recent',
+        active: chat.isRunning === true,
+        updatedAtMs: taskChecklistUpdatedAt(chat.tasks),
+        order: order++,
+        get: () => chat.tasks,
+        set: (next) => {
+          if (next) chat.tasks = next
+          else delete chat.tasks
+        }
+      })
+    }
+    for (const worker of bot.activeWorkers ?? []) {
+      if (!worker?.tasks) continue
+      slots.push({
+        key: 'tasks',
+        source: 'worker',
+        active: isRunningExecutionState(worker),
+        updatedAtMs: taskChecklistUpdatedAt(worker.tasks),
+        order: order++,
+        get: () => worker.tasks,
+        set: (next) => {
+          if (next) worker.tasks = next
+          else delete worker.tasks
+        }
+      })
+    }
+  }
+  for (const item of snapshot.items ?? []) {
+    if (!item?.tasks) continue
+    slots.push({
+      key: 'tasks',
+      source: 'item',
+      active: ACTIVE_ITEM_STATUSES.has(item.status),
+      updatedAtMs: taskChecklistUpdatedAt(item.tasks),
+      order: order++,
+      get: () => item.tasks,
+      set: (next) => {
+        if (next) item.tasks = next
+        else delete item.tasks
+      }
+    })
+  }
+  return slots
+}
+
+function taskChecklistSlotBytes(
+  key: TaskChecklistSlot['key'],
+  checklist: SessionTaskChecklist | undefined
+): number {
+  if (!checklist) return 0
+  return utf8ByteLength(JSON.stringify({ [key]: checklist }))
+}
+
+function taskChecklistSlotsBytes(slots: readonly TaskChecklistSlot[]): number {
+  let total = 0
+  for (const slot of slots) total += taskChecklistSlotBytes(slot.key, slot.get())
+  return total
+}
+
+function taskChecklistDemotionOrder(
+  slots: readonly TaskChecklistSlot[]
+): TaskChecklistSlot[] {
+  return [...slots].sort(
+    (a, b) =>
+      Number(a.active) - Number(b.active) ||
+      a.updatedAtMs - b.updatedAtMs ||
+      b.order - a.order
+  )
+}
+
+function taskChecklistSummary(checklist: SessionTaskChecklist): SessionTaskChecklist {
+  return {
+    done: checklist.done,
+    total: checklist.total,
+    ...(checklist.currentTitle !== undefined ? { currentTitle: checklist.currentTitle } : {}),
+    summaryOnly: true,
+    ...(typeof checklist.updatedAtMs === 'number' && Number.isFinite(checklist.updatedAtMs)
+      ? { updatedAtMs: checklist.updatedAtMs }
+      : {}),
+    ...(checklist.source ? { source: checklist.source } : {})
+  }
+}
+
+/** Bytes UTF-8 somados de todos os checklists anexados ao snapshot (medida conservadora). */
+export function taskChecklistBlockBytes(snapshot: TelemetrySnapshot): number {
+  return taskChecklistSlotsBytes(collectTaskChecklistSlots(snapshot))
+}
+
+/**
+ * Garante o teto global do bloco de checklists (32 KiB UTF-8): prioriza sessões ativas/bots e
+ * itens ativos e mais recentes (`updatedAtMs` desc), rebaixando os demais para resumo leve
+ * (`summaryOnly: true`, sem `steps`/`truncated`) e, se ainda exceder, removendo os de menor
+ * prioridade até caber. Não muta a entrada quando nada precisa mudar.
+ */
+export function enforceTaskChecklistBudget(
+  snapshot: TelemetrySnapshot,
+  maxBytes = MAX_TASK_CHECKLIST_BLOCK_BYTES
+): TelemetrySnapshot {
+  const limit =
+    typeof maxBytes === 'number' && Number.isFinite(maxBytes) && maxBytes >= 0
+      ? Math.floor(maxBytes)
+      : MAX_TASK_CHECKLIST_BLOCK_BYTES
+  const initialSlots = collectTaskChecklistSlots(snapshot)
+  if (initialSlots.length === 0) return snapshot
+  if (taskChecklistSlotsBytes(initialSlots) <= limit) return snapshot
+  let next: TelemetrySnapshot
+  try {
+    next = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
+  } catch {
+    return snapshot
+  }
+  const slots = collectTaskChecklistSlots(next)
+  let total = taskChecklistSlotsBytes(slots)
+  const order = taskChecklistDemotionOrder(slots)
+  for (const slot of order) {
+    const current = slot.get()
+    if (!current || current.summaryOnly === true) continue
+    const before = taskChecklistSlotBytes(slot.key, current)
+    slot.set(taskChecklistSummary(current))
+    total -= before - taskChecklistSlotBytes(slot.key, slot.get())
+    if (total <= limit) return next
+  }
+  for (const slot of order) {
+    const current = slot.get()
+    if (!current) continue
+    total -= taskChecklistSlotBytes(slot.key, current)
+    slot.set(undefined)
+    if (total <= limit) break
+  }
+  return next
+}
+
+function taskChecklistBudgetDemotionOrder(
+  slots: readonly TaskChecklistSlot[]
+): TaskChecklistSlot[] {
+  const rank = (slot: TaskChecklistSlot): number => {
+    if (slot.source === 'recent') return 0
+    if (slot.source === 'home' && !slot.active) return 1
+    if (!slot.active) return 2
+    if (slot.source === 'home') return 3
+    return 4
+  }
+  return [...slots].sort(
+    (a, b) => rank(a) - rank(b) || a.updatedAtMs - b.updatedAtMs || b.order - a.order
+  )
+}
+
+function demoteTaskChecklistsToFit(
+  snapshot: TelemetrySnapshot,
+  maxBytes: number
+): TelemetrySnapshot {
+  const initialSlots = collectTaskChecklistSlots(snapshot)
+  if (
+    !initialSlots.some((slot) => {
+      const current = slot.get()
+      return Boolean(current) && current?.summaryOnly !== true
+    })
+  ) {
+    return snapshot
+  }
+  let next: TelemetrySnapshot
+  try {
+    next = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
+  } catch {
+    return snapshot
+  }
+  let bytes = snapshotBytesOf(next)
+  if (bytes <= maxBytes) return snapshot
+  for (const slot of taskChecklistBudgetDemotionOrder(collectTaskChecklistSlots(next))) {
+    const current = slot.get()
+    if (!current || current.summaryOnly === true) continue
+    const before = taskChecklistSlotBytes(slot.key, current)
+    slot.set(taskChecklistSummary(current))
+    bytes -= before - taskChecklistSlotBytes(slot.key, slot.get())
+    if (bytes <= maxBytes) return next
+  }
+  return next
+}
+
+function pruneTaskChecklistsToFit(snapshot: TelemetrySnapshot, maxBytes: number): void {
+  const slots = collectTaskChecklistSlots(snapshot)
+  if (slots.length === 0) return
+  let bytes = snapshotBytesOf(snapshot)
+  if (bytes <= maxBytes) return
+  for (const slot of taskChecklistDemotionOrder(slots)) {
+    if (!slot.get()) continue
+    slot.set(undefined)
+    bytes = snapshotBytesOf(snapshot)
+    if (bytes <= maxBytes) return
+  }
+}
+
 interface SnapshotCompactionLevel {
   full: number
   text: number
@@ -3898,6 +4269,7 @@ function compactSnapshotToHardBudget(
     bytes = snapshotBytesOf(next)
     return bytes <= goalBytes
   }
+  if (step(() => pruneTaskChecklistsToFit(next, goalBytes))) return done()
   if (step(() => stripWorkerOverviewCopies(next))) return done()
   if (step(() => shrinkBotAvatars(next.bots, 24))) return done()
   if (step(() => trimSessionBotsTo(next, 24))) return done()
@@ -3945,18 +4317,29 @@ export function compactSnapshotToByteBudget(
   maxBytes: number
 ): SnapshotBudgetResult {
   const stripped = stripResidualAvatarRefs(snapshot)
-  let candidate = stripped.snapshot
+  const enforced = enforceTaskChecklistBudget(stripped.snapshot)
+  let candidate = enforced
+  let compacted = stripped.changed || enforced !== stripped.snapshot
   let bytes = snapshotBytesOf(candidate)
   const targetBytes =
     maxBytes === MAX_SNAPSHOT_BYTES ? Math.min(maxBytes, SAFE_SNAPSHOT_BYTES) : maxBytes
   if (bytes <= targetBytes) {
-    return { snapshot: candidate, bytes, compacted: stripped.changed, withinBudget: true }
+    return { snapshot: candidate, bytes, compacted, withinBudget: true }
   }
   for (const level of SNAPSHOT_COMPACTION_LEVELS) {
     candidate = applySnapshotCompactionLevel(candidate, level)
     bytes = snapshotBytesOf(candidate)
     if (bytes <= targetBytes) {
       return { snapshot: candidate, bytes, compacted: true, withinBudget: true }
+    }
+  }
+  const demoted = demoteTaskChecklistsToFit(candidate, targetBytes)
+  if (demoted !== candidate) {
+    candidate = demoted
+    compacted = true
+    bytes = snapshotBytesOf(candidate)
+    if (bytes <= targetBytes) {
+      return { snapshot: candidate, bytes, compacted, withinBudget: true }
     }
   }
   const eligible =
@@ -4372,6 +4755,10 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
     if (selection.telemetryChat) bot.telemetryChat = selection.telemetryChat
     if (selection.latestChat) bot.latestChat = selection.latestChat
     if (selection.recentNonHomeChat) bot.recentNonHomeChat = selection.recentNonHomeChat
+    if (selection.telemetryChat?.isHome) {
+      const homeTasks = sessionTaskChecklistFor(localUsage, selection.telemetryChat.sessionId)
+      if (homeTasks && homeTasks.total > 0) bot.homeTasks = homeTasks
+    }
     if (telemetryChecked) bot.hasLocalTelemetry = selection.hasLocalTelemetry === true
     if (telemetryChecked) {
       if (selection.chatScopeLabel) bot.chatScopeLabel = selection.chatScopeLabel
@@ -4412,6 +4799,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
   }
 
   const allWorkers = botNodes.flatMap((bot) => bot.activeWorkers)
+  attachItemTaskChecklists(items, allWorkers, input.localUsage)
 
   const orderedBots = [...botNodes].sort((a, b) => {
     const engineRank = (bot: BotNode) => (bot.agent === 'antigravity' ? 0 : 1)
@@ -4465,7 +4853,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
     })
   }
 
-  return {
+  return enforceTaskChecklistBudget({
     generatedAtMs: input.now,
     revision: 0,
     bots: orderedBots,
@@ -4478,5 +4866,5 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
     ...(effectiveOwnerName ? { ownerName: effectiveOwnerName } : {}),
     ...(effectiveRemoteLabel ? { remoteLabel: effectiveRemoteLabel } : {}),
     ...(stageLabels ? { stageLabels } : {})
-  }
+  })
 }
