@@ -491,7 +491,9 @@ test('Item 121 partes 1-2: Home integrada sem subcard duplicado, 2 dados únicos
     assert.ok(leadCard.includes('dispache'))
     assert.ok(leadCard.indexOf('bot-chart-block') < leadCard.indexOf('bot-home-prompt'))
     assert.ok(leadCard.indexOf('bot-home-prompt') < leadCard.indexOf('class="threads"'))
-    assert.ok(leadCard.includes('Home ↗'))
+    assert.equal(leadCard.includes('Home ↗'), false)
+    assert.ok(leadCard.includes('class="bot-name pa-name bot-home-name"'))
+    assert.ok(leadCard.includes('data-open-bot="bot-lead"'))
 
     // (3) Somente Home some e vira contagem objetiva quando há paralelos.
     assert.equal(leadCard.includes('Somente Home'), false)

@@ -395,6 +395,7 @@ html, body {
   cursor: pointer; text-align: left;
 }
 .bot-compact-row .bot-home-name { flex: 0 0 auto; max-width: 100%; font-size: 12px; }
+.bot-compact-row .bot-avatar-hit { margin-top: 0; }
 .bot-compact-model {
   font-family: var(--tf-mono); font-size: 10px; font-weight: 700; color: var(--tf-muted);
   flex: 0 1 auto; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere;

@@ -581,8 +581,8 @@ test('PR2 Estágio 1: painel principal com bots compactos, Modo Foco, header sep
     assert.ok(html.includes('aria-pressed="false"'))
     dom.storage.failReads = false
 
-    // 1) Bots ociosos com Home limpo nascem compactos em ~1 linha, preservando mascote, nome,
-    // modelo confirmado, último acesso em BRT e Home ↗.
+    // 1) Bots ociosos com Home limpo nascem compactos em ~1 linha, preservando mascote, nome
+    // clicável para a Home, modelo confirmado e último acesso em BRT.
     const idleCard = sliceCard(html, 'bot-idle')
     assert.ok(idleCard.includes('class="bot-card bot-card-compact'))
     assert.ok(idleCard.includes('data-idle-compact="1"'))
@@ -591,7 +591,9 @@ test('PR2 Estágio 1: painel principal com bots compactos, Modo Foco, header sep
     assert.ok(idleCard.includes('deepseek-v4.1-flash'))
     assert.ok(idleCard.includes('último acesso'))
     assert.ok(idleCard.includes('BRT'))
-    assert.ok(idleCard.includes('Home ↗'))
+    assert.equal(idleCard.includes('Home ↗'), false)
+    assert.ok(idleCard.includes('class="bot-name pa-name bot-home-name"'))
+    assert.ok(idleCard.includes('data-open-bot="bot-idle"'))
     assert.equal(idleCard.includes('bot-head'), false)
     assert.equal(idleCard.includes('bot-chart-block'), false)
     assert.equal(idleCard.includes('bot-hbar-wrap'), false)
@@ -616,8 +618,8 @@ test('PR2 Estágio 1: painel principal com bots compactos, Modo Foco, header sep
     assert.equal(activeCard.includes('host-meta local'), false)
     assert.ok(sshCard.includes('host-meta ssh'))
     assert.equal(activeCard.includes('class="pill host'), false)
-    assert.ok(activeCard.includes('bot-linked'))
-    assert.ok(activeCard.includes('GitHub'))
+    assert.equal(activeCard.includes('bot-linked'), false)
+    assert.equal(activeCard.includes('GitHub'), false)
     assert.equal(activeCard.includes('class="pill conn'), false)
     assert.ok(activeCard.includes('bot-state-tag'))
     assert.ok(activeCard.includes('Home limpo · 0 rodadas'))
