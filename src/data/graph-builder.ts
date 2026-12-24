@@ -58,6 +58,7 @@ import { mergeLiveActionIntoToolLog } from './worker-tool-log'
 import { decodePng, downscale, encodePng } from './png'
 import { hasTokenUsage } from './usage-format'
 import { MAX_TASK_CHECKLIST_BLOCK_BYTES } from './session-tasks'
+import { normalizeHostEnvironmentName } from './bot-view'
 export { MAX_TASK_CHECKLIST_BLOCK_BYTES }
 import type {
   ActivityFeedEvent,
@@ -2743,6 +2744,13 @@ function composeBotNode(
   const modelContextLimit = findModelContextLimit(modelContextLimits, modelSource, modelLabel)
   const chatLastActivityAtMs = validTimestamp(cardChat?.lastActivityAt)
   const chatLastAsked = (cardChat?.lastAsked ?? '').trim()
+  const hostKind = meta?.hostKind ?? record.hostKind
+  const hostEnvironment =
+    hostKind === 'ssh'
+      ? normalizeHostEnvironmentName(meta?.hostEnvironment) ??
+        normalizeHostEnvironmentName(meta?.hostDetail) ??
+        undefined
+      : undefined
   return {
     id: record.id,
     folder: record.folder,
@@ -2772,8 +2780,9 @@ function composeBotNode(
     ...(meta?.paused === true ? { paused: true } : {}),
     ...(Array.isArray(meta?.linked) && meta.linked.length > 0 ? { linked: [...meta.linked] } : {}),
     ...(meta?.hostId ? { hostId: meta.hostId } : {}),
-    ...(meta?.hostKind ? { hostKind: meta.hostKind } : {}),
-    ...(meta?.hostDetail ? { hostDetail: meta.hostDetail } : {})
+    ...(hostKind ? { hostKind } : {}),
+    ...(meta?.hostDetail ? { hostDetail: meta.hostDetail } : {}),
+    ...(hostEnvironment ? { hostEnvironment } : {})
   }
 }
 
@@ -3815,6 +3824,7 @@ function applySnapshotCompactionLevel(
     compactRecordText(botRecord, 'fullRoleLabel', level.full)
     compactRecordText(botRecord, 'roleLabel', level.text, true)
     compactRecordText(botRecord, 'hostDetail', level.text)
+    compactRecordText(botRecord, 'hostEnvironment', level.text)
     compactRecordText(botRecord, 'chatLastAsked', level.text)
     if (level.roundsMax) trimRoundSeriesForBudget(bot.chatRounds, level.roundsMax)
     if (bot.recentNonHomeChat) {
@@ -4273,6 +4283,7 @@ function minimizeSnapshotShell(snapshot: TelemetrySnapshot): void {
     needsYouCount: bot.needsYouCount,
     ...(bot.hostId ? { hostId: bot.hostId } : {}),
     ...(bot.hostKind ? { hostKind: bot.hostKind } : {}),
+    ...(bot.hostEnvironment ? { hostEnvironment: bot.hostEnvironment } : {}),
     ...(bot.paused === true ? { paused: true } : {})
   }))
   snapshot.items = (snapshot.items ?? []).map((item) => ({

@@ -2,6 +2,7 @@
 // "Aguardando revisão", "Não ociosos") e ordenação/persistência segura para drag-and-drop.
 import type {
   BotNode,
+  HostKind,
   TaskFlowItem,
   WorkerAttentionKind,
   WorkerExecution
@@ -9,6 +10,312 @@ import type {
 
 export type BotStateFilter = 'all' | 'working' | 'waiting-review' | 'non-idle'
 export type BotOrderMode = 'activity' | 'manual'
+
+/** Filtro independente de host/ambiente: todos, local, todos remotos ou um ambiente nomeado. */
+export type HostFilterValue = 'all' | 'local' | 'ssh' | `env:${string}`
+
+export const HOST_FILTER_ALL: HostFilterValue = 'all'
+export const HOST_FILTER_LOCAL: HostFilterValue = 'local'
+export const HOST_FILTER_SSH: HostFilterValue = 'ssh'
+export const HOST_FILTER_ENV_PREFIX = 'env:'
+export const HOST_FILTER_LOCAL_LABEL = 'Local'
+export const HOST_FILTER_FALLBACK_LABEL = 'SSH'
+
+export interface BotHostIdentity {
+  hostKind?: HostKind
+  hostId?: string
+  hostDetail?: string
+  hostEnvironment?: string
+}
+
+export interface BotHostEnvironment {
+  hostKind: HostKind
+  /** Chave normalizada estável do ambiente remoto nomeado; `null` para local ou fallback SSH. */
+  envKey: string | null
+  /** Rótulo curto: `Local`, nome universal do ambiente ou `SSH`. */
+  label: string
+  /** Rótulo completo para tooltip: `Local`, `SSH · <ambiente>` ou `SSH`. */
+  fullLabel: string
+  /** `true` apenas para bot remoto sem nome de ambiente (fallback `SSH`). */
+  isFallbackSsh: boolean
+}
+
+export interface HostFilterOption {
+  value: HostFilterValue
+  label: string
+  fullLabel: string
+  count: number
+  hostKind: HostKind | 'all'
+  envKey: string | null
+  isFallbackSsh: boolean
+}
+
+export interface HostFilterOptions {
+  options: HostFilterOption[]
+  /** `true` quando nenhum bot remoto foi descoberto em `allBots` (UI pode ocultar/compactar). */
+  onlyLocal: boolean
+  hasRemoteBots: boolean
+  /** `true` quando existe bot remoto sem nome de ambiente (opção fallback `ssh`). */
+  hasFallbackSsh: boolean
+  /** Quantidade de ambientes remotos nomeados descobertos em `allBots`. */
+  environmentCount: number
+  totalCount: number
+  localCount: number
+  sshCount: number
+}
+
+const GENERIC_HOST_ENVIRONMENT_NAMES = new Set(['local', 'ssh'])
+
+/** Nome universal do ambiente remoto (remove prefixos técnicos e rejeita rótulos genéricos). */
+export function normalizeHostEnvironmentName(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  let name = value.replace(/\s+/g, ' ').trim()
+  if (!name) return null
+  const lowered = name.toLowerCase()
+  if (lowered.startsWith('runtime:')) name = name.slice('runtime:'.length).trim()
+  else if (lowered.startsWith('ssh:')) name = name.slice('ssh:'.length).trim()
+  if (!name || GENERIC_HOST_ENVIRONMENT_NAMES.has(name.toLowerCase())) return null
+  return name
+}
+
+/** Chave estável do ambiente para `env:<chave>` (minúscula, sem acentos/separadores ambíguos). */
+export function normalizeHostEnvironmentKey(value: unknown): string | null {
+  const name = normalizeHostEnvironmentName(value)
+  if (!name) return null
+  const lowered = name.toLowerCase()
+  const ascii =
+    typeof lowered.normalize === 'function'
+      ? lowered.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+      : lowered
+  const slug = ascii
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[-.]+|[-.]+$/g, '')
+  return slug || lowered
+}
+
+/** Identidade de host/ambiente browser-safe de um `BotNode` (nunca depende de ID privado). */
+export function resolveBotHostEnvironment(bot: BotHostIdentity): BotHostEnvironment {
+  const envName =
+    normalizeHostEnvironmentName(bot.hostEnvironment) ??
+    normalizeHostEnvironmentName(bot.hostDetail)
+  const explicitKind: HostKind | undefined =
+    bot.hostKind === 'ssh' || bot.hostKind === 'local' ? bot.hostKind : undefined
+  const hostId = typeof bot.hostId === 'string' ? bot.hostId.trim().toLowerCase() : ''
+  const inferredKind: HostKind = hostId && hostId !== 'local' ? 'ssh' : envName ? 'ssh' : 'local'
+  const hostKind = explicitKind ?? inferredKind
+  if (hostKind === 'local') {
+    return {
+      hostKind: 'local',
+      envKey: null,
+      label: HOST_FILTER_LOCAL_LABEL,
+      fullLabel: HOST_FILTER_LOCAL_LABEL,
+      isFallbackSsh: false
+    }
+  }
+  if (!envName) {
+    return {
+      hostKind: 'ssh',
+      envKey: null,
+      label: HOST_FILTER_FALLBACK_LABEL,
+      fullLabel: HOST_FILTER_FALLBACK_LABEL,
+      isFallbackSsh: true
+    }
+  }
+  const envKey = normalizeHostEnvironmentKey(envName) ?? envName.toLowerCase()
+  return {
+    hostKind: 'ssh',
+    envKey,
+    label: envName,
+    fullLabel: `${HOST_FILTER_FALLBACK_LABEL} · ${envName}`,
+    isFallbackSsh: false
+  }
+}
+
+/** Normaliza o valor persistido/selecionado; qualquer valor desconhecido cai em `all`. */
+export function normalizeHostFilterValue(value: unknown): HostFilterValue {
+  if (typeof value !== 'string') return HOST_FILTER_ALL
+  const trimmed = value.trim()
+  const lowered = trimmed.toLowerCase()
+  if (!trimmed || lowered === 'all') return HOST_FILTER_ALL
+  if (lowered === 'local') return HOST_FILTER_LOCAL
+  if (lowered === 'ssh') return HOST_FILTER_SSH
+  if (lowered.startsWith(HOST_FILTER_ENV_PREFIX)) {
+    const key = normalizeHostEnvironmentKey(trimmed.slice(HOST_FILTER_ENV_PREFIX.length))
+    return key ? (`env:${key}` as HostFilterValue) : HOST_FILTER_ALL
+  }
+  return HOST_FILTER_ALL
+}
+
+/** Chave do ambiente quando o filtro é `env:<chave>`; `null` para `all`/`local`/`ssh`. */
+export function hostFilterEnvironmentKey(filter: HostFilterValue | string | null | undefined): string | null {
+  const normalized = normalizeHostFilterValue(filter)
+  return normalized.startsWith(HOST_FILTER_ENV_PREFIX)
+    ? normalized.slice(HOST_FILTER_ENV_PREFIX.length)
+    : null
+}
+
+/** Ambientes remotos nomeados descobertos, na ordem determinística de `bots` (sem duplicar). */
+export function collectHostEnvironmentKeys(bots: readonly BotHostIdentity[]): string[] {
+  const keys: string[] = []
+  const seen = new Set<string>()
+  for (const bot of bots) {
+    const host = resolveBotHostEnvironment(bot)
+    if (host.hostKind !== 'ssh' || host.isFallbackSsh || !host.envKey) continue
+    if (seen.has(host.envKey)) continue
+    seen.add(host.envKey)
+    keys.push(host.envKey)
+  }
+  return keys
+}
+
+/**
+ * Sanitiza o filtro persistido contra o snapshot atual: `env:<x>` só permanece enquanto o
+ * ambiente existir em `allBots`; se desaparecer, cai para `all`. `local`, `ssh` e `all`
+ * continuam válidos (mesmo com contagem 0) para a UI exibir o estado vazio sem perder a escolha.
+ */
+export function sanitizeHostFilter(
+  value: unknown,
+  allBots: readonly BotHostIdentity[]
+): HostFilterValue {
+  const normalized = normalizeHostFilterValue(value)
+  const envKey = hostFilterEnvironmentKey(normalized)
+  if (!envKey) return normalized
+  return collectHostEnvironmentKeys(allBots).includes(envKey) ? normalized : HOST_FILTER_ALL
+}
+
+export function matchesBotHostFilter(
+  bot: BotHostIdentity,
+  hostFilter: HostFilterValue | string | null | undefined
+): boolean {
+  const filter = normalizeHostFilterValue(hostFilter)
+  if (filter === HOST_FILTER_ALL) return true
+  const host = resolveBotHostEnvironment(bot)
+  if (filter === HOST_FILTER_LOCAL) return host.hostKind === 'local'
+  if (filter === HOST_FILTER_SSH) return host.hostKind === 'ssh'
+  const envKey = hostFilterEnvironmentKey(filter)
+  if (!envKey || host.hostKind !== 'ssh' || host.isFallbackSsh || !host.envKey) return false
+  return host.envKey === envKey
+}
+
+export function filterBotsByHost<T extends BotHostIdentity>(
+  bots: readonly T[],
+  hostFilter: HostFilterValue | string | null | undefined
+): T[] {
+  const filter = normalizeHostFilterValue(hostFilter)
+  if (filter === HOST_FILTER_ALL) return [...bots]
+  return bots.filter((bot) => matchesBotHostFilter(bot, filter))
+}
+
+/**
+ * Opções do controle segmentado de Host/Ambiente:
+ * - `all` sempre primeiro (contagem = total em `scopedBots`);
+ * - `local` quando há bots locais ou algum ambiente remoto descoberto;
+ * - cada ambiente nomeado descoberto em `allBots` (ordem de descoberta, sem duplicar),
+ *   com contagem calculada sobre `scopedBots` (reflete os demais filtros);
+ * - `ssh` ao final somente quando há bot remoto sem nome (fallback), com contagem de todos
+ *   os bots remotos em `scopedBots` (o filtro `ssh` casa com todo `hostKind === 'ssh'`).
+ * Com apenas bots locais, retorna `[all, local]` e `onlyLocal: true` para a UI compactar/ocultar.
+ */
+export function buildHostFilterOptions(
+  allBots: readonly BotHostIdentity[],
+  scopedBots: readonly BotHostIdentity[]
+): HostFilterOptions {
+  const envOptions: Array<{ envKey: string; label: string }> = []
+  const seenEnvs = new Set<string>()
+  let hasRemoteBots = false
+  let hasLocalBots = false
+  let hasFallbackSsh = false
+  for (const bot of allBots) {
+    const host = resolveBotHostEnvironment(bot)
+    if (host.hostKind === 'local') {
+      hasLocalBots = true
+      continue
+    }
+    hasRemoteBots = true
+    if (host.isFallbackSsh || !host.envKey) {
+      hasFallbackSsh = true
+      continue
+    }
+    if (seenEnvs.has(host.envKey)) continue
+    seenEnvs.add(host.envKey)
+    envOptions.push({ envKey: host.envKey, label: host.label })
+  }
+
+  let localCount = 0
+  let sshCount = 0
+  const envCounts = new Map<string, number>()
+  for (const bot of scopedBots) {
+    const host = resolveBotHostEnvironment(bot)
+    if (host.hostKind === 'local') {
+      localCount += 1
+      hasLocalBots = true
+      continue
+    }
+    sshCount += 1
+    if (host.isFallbackSsh || !host.envKey) {
+      hasFallbackSsh = true
+      continue
+    }
+    envCounts.set(host.envKey, (envCounts.get(host.envKey) ?? 0) + 1)
+  }
+
+  const totalCount = scopedBots.length
+  const options: HostFilterOption[] = [
+    {
+      value: HOST_FILTER_ALL,
+      label: 'Todos',
+      fullLabel: 'Todos os hosts e ambientes',
+      count: totalCount,
+      hostKind: 'all',
+      envKey: null,
+      isFallbackSsh: false
+    }
+  ]
+  if (hasLocalBots || hasRemoteBots) {
+    options.push({
+      value: HOST_FILTER_LOCAL,
+      label: HOST_FILTER_LOCAL_LABEL,
+      fullLabel: HOST_FILTER_LOCAL_LABEL,
+      count: localCount,
+      hostKind: 'local',
+      envKey: null,
+      isFallbackSsh: false
+    })
+  }
+  for (const env of envOptions) {
+    options.push({
+      value: `env:${env.envKey}` as HostFilterValue,
+      label: env.label,
+      fullLabel: `${HOST_FILTER_FALLBACK_LABEL} · ${env.label}`,
+      count: envCounts.get(env.envKey) ?? 0,
+      hostKind: 'ssh',
+      envKey: env.envKey,
+      isFallbackSsh: false
+    })
+  }
+  if (hasFallbackSsh) {
+    options.push({
+      value: HOST_FILTER_SSH,
+      label: HOST_FILTER_FALLBACK_LABEL,
+      fullLabel: HOST_FILTER_FALLBACK_LABEL,
+      count: sshCount,
+      hostKind: 'ssh',
+      envKey: null,
+      isFallbackSsh: true
+    })
+  }
+  return {
+    options,
+    onlyLocal: !hasRemoteBots,
+    hasRemoteBots,
+    hasFallbackSsh,
+    environmentCount: envOptions.length,
+    totalCount,
+    localCount,
+    sshCount
+  }
+}
 
 export const IDLE_NEXT_STEP_LABEL = 'Aguardando novo trabalho'
 export const BOT_ORDER_STORAGE_KEY = 'team-flow-cockpit:bot-order:v1'
