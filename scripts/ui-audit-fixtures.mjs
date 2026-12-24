@@ -231,13 +231,16 @@ function createBot(options) {
     openItemsCount: options.openItemsCount ?? 0,
     needsYouCount: options.needsYouCount ?? 0,
     linked: options.linked ?? ['GitHub'],
-    hostId: 'local',
-    hostKind: 'local',
+    hostKind: options.hostKind ?? 'local',
     chatTelemetryAvailable: options.chatTelemetryAvailable ?? true,
     modelContextLimit: options.modelContextLimit ?? DEFAULT_CONTEXT_LIMIT,
     chatScopeLabel: 'Home',
     hasLocalTelemetry: options.hasLocalTelemetry ?? true
   }
+  if (options.hostId !== undefined) bot.hostId = options.hostId
+  else if (bot.hostKind === 'local') bot.hostId = 'local'
+  if (options.hostDetail) bot.hostDetail = options.hostDetail
+  if (options.hostEnvironment) bot.hostEnvironment = options.hostEnvironment
   if (options.chatRounds) bot.chatRounds = options.chatRounds
   if (options.chatTokens) bot.chatTokens = options.chatTokens
   if (options.chatUsageId) bot.chatUsageId = options.chatUsageId
@@ -267,8 +270,8 @@ function createWorker(bot, options) {
     modelStatus: 'standard',
     effort: options.effort ?? bot.effort,
     host: options.host ?? 'Local',
-    hostId: 'local',
-    hostKind: 'local',
+    hostId: options.hostId ?? 'local',
+    hostKind: options.hostKind ?? 'local',
     workspaceLabel: options.workspaceLabel ?? 'team-flow-cockpit',
     state: options.state ?? 'working',
     rawState: options.rawState ?? options.state ?? 'working',
@@ -279,6 +282,7 @@ function createWorker(bot, options) {
     permissionBlocked: false
   }
   if (options.kind) worker.kind = options.kind
+  if (options.hostDetail) worker.hostDetail = options.hostDetail
   if (options.chatId) worker.chatId = options.chatId
   if (options.homeChat !== undefined) worker.homeChat = options.homeChat
   if (options.title !== undefined) {
@@ -1258,6 +1262,73 @@ function buildNarrowVsWide() {
     })
   ]
 
+  const remoteStudio = createBot({
+    id: 'bot-remote-studio',
+    folder: 'remote-studio',
+    name: 'Estúdio-Remoto',
+    roleLabel: 'Mídia · Render',
+    avatarSrc: 'assets/bot-mascots/A1.svg',
+    accentHex: '#7c3aed',
+    liveState: 'working',
+    activeChatsCount: 1,
+    openItemsCount: 0,
+    hostId: 'runtime:remote-studio',
+    hostKind: 'ssh',
+    hostDetail: 'remote-studio',
+    hostEnvironment: 'remote-studio',
+    lastActivityAtMs: NOW_MS
+  })
+  remoteStudio.activeWorkers = [
+    createWorker(remoteStudio, {
+      dispatchId: 'ctx_ui157_remote_studio_w1',
+      startedAtMs: minutesAgo(12),
+      lastOutputAtMs: secondsAgo(15),
+      host: 'SSH',
+      hostId: 'runtime:remote-studio',
+      hostKind: 'ssh',
+      hostDetail: 'remote-studio',
+      state: 'working',
+      title: 'Renderizar cenas do estúdio',
+      fullTitle: 'Renderizar cenas do estúdio',
+      workspaceLabel: 'remote-studio-render'
+    })
+  ]
+
+  const euRunner = createBot({
+    id: 'bot-eu-runner',
+    folder: 'eu-runner',
+    name: 'Runner-EU',
+    roleLabel: 'Builds · Runner',
+    avatarSrc: 'assets/bot-mascots/B1.svg',
+    accentHex: '#0f766e',
+    liveState: 'idle',
+    hostId: 'runtime:eu-runner-long-environment-name',
+    hostKind: 'ssh',
+    hostDetail: 'eu-runner-long-environment-name',
+    hostEnvironment: 'eu-runner-long-environment-name',
+    chatRounds: cleanHomeSeries(hoursAgo(3)),
+    chatUsageId: 'a1570001-0000-4000-8000-000000000001',
+    telemetryChat: homeChatRef('a1570001-0000-4000-8000-000000000001', hoursAgo(3)),
+    latestChat: homeChatRef('a1570001-0000-4000-8000-000000000001', hoursAgo(3)),
+    lastActivityAtMs: hoursAgo(3)
+  })
+
+  const fallbackSsh = createBot({
+    id: 'bot-fallback-ssh',
+    folder: 'fallback-ssh',
+    name: 'Bot Remoto Genérico',
+    roleLabel: 'Apoio · Remoto',
+    avatarSrc: 'assets/bot-mascots/F1.svg',
+    accentHex: '#b45309',
+    liveState: 'idle',
+    hostKind: 'ssh',
+    chatRounds: cleanHomeSeries(hoursAgo(4)),
+    chatUsageId: 'a1570001-0000-4000-8000-000000000002',
+    telemetryChat: homeChatRef('a1570001-0000-4000-8000-000000000002', hoursAgo(4)),
+    latestChat: homeChatRef('a1570001-0000-4000-8000-000000000002', hoursAgo(4)),
+    lastActivityAtMs: hoursAgo(4)
+  })
+
   const item = createItem({
     number: 301,
     title: 'Migrar filas para worker pool',
@@ -1285,16 +1356,67 @@ function buildNarrowVsWide() {
     ),
     snapshot: createSnapshot({
       language: 'pt-BR',
-      bots: [arquiteto, analista, integrador],
+      bots: [arquiteto, analista, integrador, remoteStudio, euRunner, fallbackSsh],
       items: [item]
     }),
     setup: {},
-    expectedBotIds: ['bot-arquiteto-cloud', 'bot-analista-qa', 'bot-integrador-api'],
+    geometryViewports: [420, 560, 920],
+    expectedBotIds: [
+      'bot-arquiteto-cloud',
+      'bot-analista-qa',
+      'bot-integrador-api',
+      'bot-remote-studio',
+      'bot-eu-runner',
+      'bot-fallback-ssh'
+    ],
     checks: [
       {
         id: 'wide-bot-count',
         selector: '.bots-grid .bot-card[data-bot-card]',
-        count: 3
+        count: 6
+      },
+      {
+        id: 'host-filter-divider',
+        selector: '.bots-toolbar .bots-toolbar-divider',
+        count: 1
+      },
+      {
+        id: 'host-filter-control',
+        selector: '.bots-toolbar .bots-host-filter .bots-host-btn',
+        count: 5,
+        textIncludes: ['Todos (6)', 'Local (3)', 'remote-studio (1)', 'SSH (3)']
+      },
+      {
+        id: 'host-filter-local-icon',
+        selector: '.bots-toolbar .bots-host-filter [data-host-filter="local"]',
+        count: 1,
+        textIncludes: ['🖥 Local (3)']
+      },
+      {
+        id: 'host-filter-env-options',
+        selector: '.bots-toolbar .bots-host-filter [data-host-filter^="env:"]',
+        count: 2,
+        textIncludes: ['remote-studio (1)', 'eu-runner-long-environment-name (1)']
+      },
+      {
+        id: 'host-filter-fallback-ssh',
+        selector: '.bots-toolbar .bots-host-filter [data-host-filter="ssh"]',
+        count: 1,
+        textIncludes: ['🌐 SSH (3)']
+      },
+      {
+        id: 'remote-bot-host-badge',
+        scopeBot: 'bot-remote-studio',
+        selector: '.host-meta.ssh .host-meta-name',
+        count: 1,
+        textIncludes: ['remote-studio']
+      },
+      {
+        id: 'fallback-ssh-host-badge',
+        scopeBot: 'bot-fallback-ssh',
+        selector: '.host-meta.ssh .host-meta-name',
+        count: 1,
+        textIncludes: ['SSH']
       },
       {
         id: 'arquiteto-worker-subcard',

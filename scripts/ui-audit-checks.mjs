@@ -32,10 +32,14 @@ export const CLICKABLE_CURSOR_SELECTORS = [
   '.thread-chat-title',
   '.bot-secondary-chat-title-btn',
   '.thread-item-link',
+  '.bots-host-btn',
   '[data-copy-dispatch-id]'
 ]
 
 export const DASHED_BORDER_SELECTORS = ['.bot-card', '.pa-row', '.thread', '.bot-secondary-chat-row']
+
+export const HOST_FILTER_TOOLBAR_SELECTORS = ['.bots-toolbar', '.bots-host-filter']
+export const HOST_FILTER_GEOMETRY_VIEWPORTS = ['420px', '560px', '920px']
 
 export const PRODUCTION_WARNING_CODES = {
   botHomeInheritsParallelChatId: 'known-prod-finding: bot-home-name-inherits-parallel-chat-id'
@@ -724,6 +728,78 @@ export function evaluateCssGeometry(input = {}) {
   })
 
   return { ok: issues.length === 0, issues, results, collisions }
+}
+
+export function evaluateHostFilterGeometry(input = {}) {
+  const overflow = (Array.isArray(input.overflow) ? input.overflow : []).filter((entry) =>
+    HOST_FILTER_TOOLBAR_SELECTORS.includes(entry?.selector)
+  )
+  const siblingGroups = (Array.isArray(input.siblingGroups) ? input.siblingGroups : []).filter(
+    (group) => group?.group === 'bots-toolbar' || group?.group === 'bots-host-filter'
+  )
+  const issues = []
+  const checked = new Set()
+  const overflowIssues = []
+  for (const entry of overflow) {
+    const viewport = String(entry?.viewport ?? '')
+    checked.add(`${entry?.selector ?? ''}@${viewport}`)
+    const clientWidth = Number(entry?.clientWidth ?? 0)
+    const scrollWidth = Number(entry?.scrollWidth ?? 0)
+    if (!Number.isFinite(clientWidth) || !Number.isFinite(scrollWidth) || scrollWidth > clientWidth + 2) {
+      overflowIssues.push(entry)
+      issues.push({
+        rule: 'host-filter-no-overflow',
+        message: `[${viewport}] overflow horizontal em ${entry?.selector ?? ''}: scrollWidth ${scrollWidth} > clientWidth ${clientWidth} + 2`
+      })
+    }
+  }
+  const collisions = findSiblingCollisions(siblingGroups)
+  for (const collision of collisions) {
+    issues.push({
+      rule: 'host-filter-no-collision',
+      message: `[${collision.viewport || 'viewport'}] colisão em ${collision.group}: ${collision.pair[0]} × ${collision.pair[1]} (${collision.overlapX}×${collision.overlapY}px)`
+    })
+  }
+  const requiredViewports = (Array.isArray(input.viewports) ? input.viewports : [])
+    .map((value) => Number(value))
+    .filter((value) => Number.isFinite(value) && value > 0)
+    .map((value) => `${Math.round(value)}px`)
+  const missing = []
+  for (const viewport of requiredViewports) {
+    for (const selector of HOST_FILTER_TOOLBAR_SELECTORS) {
+      if (!checked.has(`${selector}@${viewport}`)) missing.push(`${selector}@${viewport}`)
+    }
+  }
+  if (missing.length > 0) {
+    issues.push({
+      rule: 'host-filter-geometry-coverage',
+      message: `cobertura ausente na bots-toolbar: ${missing.join(', ')}`
+    })
+  }
+  return {
+    ok: issues.length === 0,
+    issues,
+    overflow,
+    siblingGroups,
+    viewports: [...new Set(overflow.map((entry) => String(entry?.viewport ?? '')).filter(Boolean))],
+    results: [
+      {
+        id: 'host-filter-no-overflow',
+        ok: overflowIssues.length === 0,
+        detail: `${overflow.length} entrada(s) da bots-toolbar verificada(s)`
+      },
+      {
+        id: 'host-filter-no-collision',
+        ok: collisions.length === 0,
+        detail: `${siblingGroups.length} grupo(s) da bots-toolbar verificado(s)`
+      },
+      {
+        id: 'host-filter-geometry-coverage',
+        ok: missing.length === 0,
+        detail: requiredViewports.length > 0 ? requiredViewports.join(', ') : 'viewports coletados'
+      }
+    ]
+  }
 }
 
 export function evaluateI18nPayload(input = {}) {

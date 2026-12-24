@@ -19,22 +19,36 @@ import {
   type BotDragCardLike
 } from './data/bot-drag'
 import {
+  HOST_FILTER_ALL,
+  HOST_FILTER_ENV_PREFIX,
+  HOST_FILTER_FALLBACK_LABEL,
+  HOST_FILTER_LOCAL,
+  HOST_FILTER_LOCAL_LABEL,
+  HOST_FILTER_SSH,
   applyBotOrder,
+  buildHostFilterOptions,
   clearSavedBotOrder,
   countBotStateFilters,
+  filterBotsByHost,
   filterBotsByState,
   isBotWorking,
   loadSavedBotMode,
   loadSavedBotOrder,
+  normalizeHostFilterValue,
   reorderBotIds,
+  resolveBotHostEnvironment,
   resolveBotVisualState,
   resolveDisplayedBots,
   resolveDropSide,
+  sanitizeHostFilter,
   saveBotOrder,
   saveBotOrderMode,
   shouldShowResetBotOrder,
   type BotOrderMode,
-  type BotStateFilter
+  type BotStateFilter,
+  type HostFilterOption,
+  type HostFilterOptions,
+  type HostFilterValue
 } from './data/bot-view'
 import {
   ACTIVITY_FILTERS,
@@ -305,8 +319,6 @@ type QuickFilter =
   | 'reviewing'
   | 'waiting'
   | 'error'
-  | 'local'
-  | 'ssh'
 
 const FOCUS_MODE_STORAGE_KEY = 'team-flow-cockpit:focus-mode:v1'
 
@@ -357,6 +369,7 @@ let snapshot: TelemetrySnapshot | null = null
 let engineFilter: 'all' | 'antigravity' | 'opencode' = 'all'
 let quickFilter: QuickFilter = 'all'
 let botStateFilter: BotStateFilter = 'all'
+let hostFilter: HostFilterValue = HOST_FILTER_ALL
 let selectedBotId: string | null = null
 /** Chave composta do item selecionado no Drawer (`itemCompositeKey`), não só o número. */
 let selectedItem: string | null = null
@@ -1670,6 +1683,29 @@ function hostPill(host: string, hostDetail?: string, hostKind?: 'local' | 'ssh')
   return `<span class="bot-meta-text host-meta ${kind}" title="${esc(title)}">${icon} ${esc(host)}</span>`
 }
 
+function botHostBadgeHtml(bot: BotNode): string {
+  const host = resolveBotHostEnvironment(bot)
+  if (host.hostKind !== 'ssh') return ''
+  return `<span class="bot-meta-text host-meta ssh" title="${esc(host.fullLabel)}"><span class="host-meta-icon" aria-hidden="true">🌐</span> <span class="host-meta-name">${esc(host.label)}</span></span>`
+}
+
+function isHostChipActive(key: 'local' | 'ssh'): boolean {
+  if (key === 'local') return hostFilter === HOST_FILTER_LOCAL
+  return hostFilter === HOST_FILTER_SSH || hostFilter.startsWith(HOST_FILTER_ENV_PREFIX)
+}
+
+function topSshHostFilterTarget(snap: TelemetrySnapshot | null): HostFilterValue {
+  if (!snap) return HOST_FILTER_SSH
+  const hostOptions = buildHostFilterOptions(snap.bots, snap.bots)
+  if (hostOptions.environmentCount === 1 && !hostOptions.hasFallbackSsh) {
+    const envOption = hostOptions.options.find(
+      (option) => option.hostKind === 'ssh' && !option.isFallbackSsh && option.envKey
+    )
+    if (envOption) return envOption.value
+  }
+  return HOST_FILTER_SSH
+}
+
 /** Tipo de host de um worker (`hostKind` explícito ou inferido do rótulo legado). */
 function workerHostKind(worker: WorkerExecution): 'local' | 'ssh' {
   return hostKindOf(worker.hostKind, worker.hostId ?? worker.host)
@@ -1717,15 +1753,6 @@ function visibleItems(items: TaskFlowItem[], bots: BotNode[]): TaskFlowItem[] {
   })
 }
 
-function botMatchesHostQuickFilter(bot: BotNode, kind: 'local' | 'ssh'): boolean {
-  const botKind = bot.hostKind ?? (bot.hostId ? hostKindOf(undefined, bot.hostId) : undefined)
-  if (botKind === kind) return true
-  return bot.activeWorkers.some(
-    (worker) =>
-      (worker.state === 'working' || worker.state === 'waiting') && workerHostKind(worker) === kind
-  )
-}
-
 function botMatchesErrorQuickFilter(bot: BotNode): boolean {
   const kinds = botAttentionKinds(bot)
   const hasBlockedItem = openItemsOf(bot).some((item) => item.status === 'blocked')
@@ -1752,12 +1779,6 @@ function botsInScope(bots: BotNode[]): BotNode[] {
       return false
     }
     if (quickFilter === 'error' && !botMatchesErrorQuickFilter(bot)) return false
-    if (
-      (quickFilter === 'local' || quickFilter === 'ssh') &&
-      !botMatchesHostQuickFilter(bot, quickFilter)
-    ) {
-      return false
-    }
     return true
   })
 }
@@ -1924,13 +1945,15 @@ function topBar(snap: TelemetrySnapshot): string {
   const scopedItems = snap.items.filter((item) => scopedBotIds.has(item.ownerBotId))
   const needsCount = scopedItems.filter((item) => item.status === 'needs-you').length
   const waitingCount = scopedItems.filter((item) => item.status === 'waiting').length
-  const localCount = orderedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'local')).length
-  const sshCount = orderedBots.filter((bot) => botMatchesHostQuickFilter(bot, 'ssh')).length
+  const globalHostOptions = buildHostFilterOptions(orderedBots, orderedBots)
+  const localCount = globalHostOptions.localCount
+  const sshCount = globalHostOptions.sshCount
   const stateAllActive =
     botStateFilter === 'all' &&
     selectedBotId === null &&
     quickFilter === 'all' &&
-    engineFilter === 'all'
+    engineFilter === 'all' &&
+    hostFilter === HOST_FILTER_ALL
   const updatedAgo = snap.generatedAtMs ? relativeAgo(snap.generatedAtMs, relativeNow(snap)) : ''
   const liveTitle = `Tempo real · atualizado ${updatedAgo || 'agora'}`
   const chip = (
@@ -1946,6 +1969,10 @@ function topBar(snap: TelemetrySnapshot): string {
       : `${count > 0 ? ' has-count' : ' is-zero'}`
     const base = isHost ? 'pa-hud-chip tac-chip mono' : 'pa-seg tac-chip'
     const localClass = key === 'local' ? ' blue' : ''
+    if (isHost) {
+      const active = isHostChipActive(key)
+      return `<button type="button" class="${base} ${cls}${localClass}${stateClass}${active ? ' active' : ''}" data-host-chip="${key}" aria-pressed="${active ? 'true' : 'false'}" title="${esc(title)}">${text}</button>`
+    }
     return `<button type="button" class="${base} ${cls}${localClass}${stateClass} ${quickFilter === key ? 'active' : ''}" data-quick="${key}" title="${esc(title)}">${text}</button>`
   }
   return `
@@ -4122,8 +4149,7 @@ function botCompactCard(
   const attentionKinds = botAttentionKinds(bot)
   const visual = botVisualStateFor(bot, attentionKinds, now)
   const cardTone = visual.tone
-  const host = hostDisplayOfBot(bot)
-  const hostBadge = host.hostKind === 'ssh' ? hostPill(host.host, host.hostDetail, host.hostKind) : ''
+  const hostBadge = botHostBadgeHtml(bot)
   const roleTitle = formatInlinePlain(botSubtitleTitle(bot)) || formatInlinePlain(bot.roleLabel || '')
   const session = botHomeSession(bot)
   const nameButton = botHomeNameButton(bot, session)
@@ -4232,8 +4258,7 @@ function botCard(
   const homePromptLine = botHomePromptLine(bot, homeSession, recency.stale)
   const providerBadge = botProviderBadgeHtml(bot)
   const effortPill = botEffortPill(bot)
-  const host = hostDisplayOfBot(bot)
-  const hostBadge = host.hostKind === 'ssh' ? hostPill(host.host, host.hostDetail, host.hostKind) : ''
+  const hostBadge = botHostBadgeHtml(bot)
   const chartExpanded = collapsedBotCharts.has(bot.id)
     ? false
     : !visual.isIdle || expandedBotCharts.has(bot.id)
@@ -4326,6 +4351,7 @@ interface LegendChip {
   title: string
   quick?: Exclude<QuickFilter, 'all'>
   filter?: 'antigravity' | 'opencode'
+  host?: 'local' | 'ssh'
   icon?: 'antigravity' | 'opencode'
 }
 
@@ -4383,20 +4409,28 @@ function legend(snap: TelemetrySnapshot): string {
       color: 'var(--tf-host-remote)',
       label: '🖥 Local',
       title: 'Runtime local (onde o Orca Desktop roda)',
-      quick: 'local'
+      host: 'local'
     },
     {
       color: 'var(--tf-host-nb)',
       label: '🌐 SSH',
       title: 'Host remoto pareado via SSH',
-      quick: 'ssh'
+      host: 'ssh'
     }
   ]
   const stateItem = (entry: LegendState): string =>
     `<button type="button" class="leg-item ${quickFilter === entry.quick ? 'active' : ''}" data-quick="${entry.quick}" title="${esc(`${entry.title} · clique para filtrar`)}"><span class="dot" style="background:${entry.color}"></span>${esc(entry.label)}</button>`
   const chip = (entry: LegendChip): string => {
-    const active = entry.filter ? engineFilter === entry.filter : quickFilter === entry.quick
-    const attr = entry.filter ? `data-filter="${entry.filter}"` : `data-quick="${entry.quick}"`
+    const active = entry.filter
+      ? engineFilter === entry.filter
+      : entry.host
+        ? isHostChipActive(entry.host)
+        : quickFilter === entry.quick
+    const attr = entry.filter
+      ? `data-filter="${entry.filter}"`
+      : entry.host
+        ? `data-host-filter="${entry.host}"`
+        : `data-quick="${entry.quick}"`
     return `<button type="button" class="leg-chip ${active ? 'active' : ''}" style="--chip:${entry.color}" ${attr} title="${esc(`${entry.title} · clique para filtrar`)}">${entry.icon ? engineIconTag(entry.icon) : ''}${esc(entry.label)}</button>`
   }
   return `<div class="legend" data-dom-key="legend">
@@ -4416,10 +4450,60 @@ function orderedBotsForDisplay(snap: TelemetrySnapshot): BotNode[] {
   return resolveDisplayedBots(snap.bots, snap.items, customBotOrder, botOrderMode, frozen)
 }
 
-function visibleBotsForFilters(snap: TelemetrySnapshot): BotNode[] {
+function botHostFilterOptionIcon(option: HostFilterOption): string {
+  if (option.value === HOST_FILTER_ALL) return ''
+  return option.hostKind === 'local' ? '🖥' : '🌐'
+}
+
+function botHostFilterOptionLabel(option: HostFilterOption, str: PanelStrings): string {
+  if (option.value === HOST_FILTER_ALL) return str.allLabel
+  if (option.hostKind === 'local') return HOST_FILTER_LOCAL_LABEL
+  if (option.value === HOST_FILTER_SSH) return HOST_FILTER_FALLBACK_LABEL
+  return option.label
+}
+
+function botHostFilterOptionTitle(option: HostFilterOption, str: PanelStrings): string {
+  if (option.value === HOST_FILTER_ALL) return str.hostFilterAllTitle
+  if (option.hostKind === 'local') return str.hostFilterLocalTitle
+  if (option.value === HOST_FILTER_SSH) return str.hostFilterSshTitle
+  return str.hostFilterEnvTitle(option.label)
+}
+
+function hostFilterButtonsHtml(hostOptions: HostFilterOptions, str: PanelStrings): string {
+  return hostOptions.options
+    .map((option) => {
+      const active = hostFilter === option.value
+      const icon = botHostFilterOptionIcon(option)
+      const label = botHostFilterOptionLabel(option, str)
+      const title = botHostFilterOptionTitle(option, str)
+      const iconHtml = icon
+        ? `<span class="bots-host-icon" aria-hidden="true">${icon}</span> `
+        : ''
+      return `<button type="button" class="bots-host-btn${active ? ' active' : ''}" data-host-filter="${esc(option.value)}" aria-pressed="${active ? 'true' : 'false'}" title="${esc(title)}" aria-label="${esc(title)}">${iconHtml}<span class="bots-host-btn-label">${esc(label)}</span> <span class="bots-host-btn-count">(${option.count})</span></button>`
+    })
+    .join('')
+}
+
+function hostFilterGroupHtml(hostOptions: HostFilterOptions, str: PanelStrings): string {
+  return `<div class="bots-host-filter" role="group" aria-label="${esc(str.hostFilterGroupLabel)}" data-host-filter-group="1">${hostFilterButtonsHtml(hostOptions, str)}</div>`
+}
+
+interface BotsFilterContext {
+  visible: BotNode[]
+  hostOptions: HostFilterOptions
+}
+
+function botsFilterContext(snap: TelemetrySnapshot): BotsFilterContext {
   const orderedBots = orderedBotsForDisplay(snap)
-  const scopedBots = botsInScope(orderedBots)
-  return filterBotsByState(scopedBots, snap.items, botStateFilter)
+  const scopedBots = filterBotsByState(botsInScope(orderedBots), snap.items, botStateFilter)
+  return {
+    visible: filterBotsByHost(scopedBots, hostFilter),
+    hostOptions: buildHostFilterOptions(orderedBots, scopedBots)
+  }
+}
+
+function visibleBotsForFilters(snap: TelemetrySnapshot): BotNode[] {
+  return botsFilterContext(snap).visible
 }
 
 function currentDisplayedBotIds(): string[] {
@@ -4470,10 +4554,8 @@ function bindBotsGridHover(): void {
 }
 
 function botsSection(snap: TelemetrySnapshot): string {
-  const orderedBots = orderedBotsForDisplay(snap)
-  const scopedBots = botsInScope(orderedBots)
-  const counts = countBotStateFilters(scopedBots, snap.items)
-  const visible = filterBotsByState(scopedBots, snap.items, botStateFilter)
+  const str = panelStrings(snap)
+  const { visible, hostOptions } = botsFilterContext(snap)
   const visibleBotIds = new Set(visible.map((bot) => bot.id))
   const focusHiddenIds = focusMode
     ? new Set(visible.filter((bot) => isHiddenByFocusMode(bot)).map((bot) => bot.id))
@@ -4487,11 +4569,18 @@ function botsSection(snap: TelemetrySnapshot): string {
   const selectedBot = selectedBotId ? snap.bots.find((bot) => bot.id === selectedBotId) : undefined
   const selectedHidden = Boolean(selectedBot && !visible.some((bot) => bot.id === selectedBot.id))
   const hasActiveBotSelection = Boolean(selectedBot)
+  const hasActiveFilters =
+    engineFilter !== 'all' ||
+    quickFilter !== 'all' ||
+    botStateFilter !== 'all' ||
+    hostFilter !== HOST_FILTER_ALL ||
+    selectedBotId !== null
 
   const orderModeControl = `<div class="bot-order-mode pa-sec-controls" role="group" aria-label="Ordenação dos bots">
       <button type="button" class="bot-order-mode-btn${botOrderMode === 'activity' ? ' active' : ''}" data-bot-order-mode="activity" aria-pressed="${botOrderMode === 'activity' ? 'true' : 'false'}" title="Ordenar por atividade: executando, aguardando você, recém-ativos e ociosos">⚡ Atividade</button>
       <button type="button" class="bot-order-mode-btn${botOrderMode === 'manual' ? ' active' : ''}" data-bot-order-mode="manual" aria-pressed="${botOrderMode === 'manual' ? 'true' : 'false'}" title="Ordenação manual: arraste pelo grip ⋮⋮ para reordenar">⋮⋮ Manual</button>
     </div>`
+  const hostFilterControl = hostFilterGroupHtml(hostOptions, str)
 
   const focusToggle = `<button type="button" class="fbtn focus-toggle${focusMode ? ' active' : ''}" data-toggle-focus-mode="1" data-dom-key="focus-toggle" aria-pressed="${focusMode ? 'true' : 'false'}" title="Modo Foco: oculta bots ociosos/inativos sem atividade recente">Modo Foco</button>`
 
@@ -4519,13 +4608,13 @@ function botsSection(snap: TelemetrySnapshot): string {
   const focusEmptyState = `<div class="empty-hint bots-empty focus-empty">
     <span>${hiddenByFocusCount} ${hiddenByFocusCount === 1 ? 'bot ocioso oculto' : 'bots ociosos ocultos'} pelo Modo Foco.</span>
     <button class="mini-btn" data-toggle-focus-mode="1">Mostrar todos os bots</button>
-    ${engineFilter !== 'all' || quickFilter !== 'all' || selectedBotId ? '<button class="mini-btn" data-filter="all">Limpar filtros</button>' : ''}
+    ${hasActiveFilters ? '<button class="mini-btn" data-filter="all">Limpar filtros</button>' : ''}
   </div>`
 
   const emptyState = `<div class="empty-hint bots-empty">
     <span>Nenhum bot corresponde ao filtro atual.</span>
     ${botStateFilter !== 'all' ? '<button class="mini-btn" data-bot-filter="all">Mostrar todos os bots</button>' : ''}
-    ${engineFilter !== 'all' || quickFilter !== 'all' || selectedBotId ? '<button class="mini-btn" data-filter="all">Limpar filtros</button>' : ''}
+    ${hasActiveFilters ? '<button class="mini-btn" data-filter="all">Limpar filtros</button>' : ''}
   </div>`
 
   const cards = displayedBots
@@ -4546,6 +4635,8 @@ function botsSection(snap: TelemetrySnapshot): string {
           </div>
           <div class="bots-toolbar pa-sec-actions">
             ${orderModeControl}
+            <span class="bots-toolbar-divider" aria-hidden="true"></span>
+            ${hostFilterControl}
             ${focusToggle}
             ${focusHiddenCounter}
             ${resetOrderButton}
@@ -4590,6 +4681,7 @@ function currentViewKey(snap: TelemetrySnapshot): string {
     engineFilter,
     quickFilter,
     botStateFilter,
+    hostFilter,
     focusMode,
     [...expandedIdleBots].sort(),
     [...expandedBotCharts].sort(),
@@ -4764,11 +4856,23 @@ function updateContextRingsDom(snap: TelemetrySnapshot): void {
   }
 }
 
+function updateHostFilterDom(snap: TelemetrySnapshot): void {
+  const group = root.querySelector<HTMLElement>('[data-host-filter-group]')
+  if (!group) return
+  const { hostOptions } = botsFilterContext(snap)
+  patchSlotHtml(
+    group,
+    hostFilterButtonsHtml(hostOptions, panelStrings(snap)),
+    activePanelLocale(snap) === 'en'
+  )
+}
+
 /** Atualiza só o micro-chip/popover de telemetria sem repintar o DOM inteiro. */
 function patchTelemetryDom(snap: TelemetrySnapshot): void {
   updateContextRingsDom(snap)
   updateTelemetrySlotsDom(snap)
   updateTaskChecklistDom(snap)
+  updateHostFilterDom(snap)
   const chip = root.querySelector<HTMLElement>('[data-toggle-sys]')
   if (chip) {
     const thresholds = resolveThresholds(snap.thresholds)
@@ -4823,6 +4927,7 @@ function patchTelemetryDom(snap: TelemetrySnapshot): void {
 function render(): void {
   if (!snapshot) return
   const snap = snapshot
+  hostFilter = sanitizeHostFilter(hostFilter, snap.bots)
   if (selectedBotId && !snap.bots.some((bot) => bot.id === selectedBotId)) {
     selectedBotId = null
   }
@@ -6645,7 +6750,7 @@ root.addEventListener('click', (event) => {
   }
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-bot-chart-toggle],[data-toggle-empty-belt],[data-belt-backlog-shortcut],[data-select-bot],[data-refresh],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-activity],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
+    '[data-filter],[data-quick],[data-host-filter],[data-host-chip],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-bot-chart-toggle],[data-toggle-empty-belt],[data-belt-backlog-shortcut],[data-select-bot],[data-refresh],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-activity],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
   )
   if (!target) return
   if (target.dataset.backlogAction !== undefined) {
@@ -6888,6 +6993,7 @@ root.addEventListener('click', (event) => {
     botStateFilter = 'all'
     quickFilter = 'all'
     engineFilter = 'all'
+    hostFilter = HOST_FILTER_ALL
     selectedBotId = null
     render()
     return
@@ -6904,6 +7010,21 @@ root.addEventListener('click', (event) => {
     render()
     return
   }
+  if (target.dataset.hostChip) {
+    const key =
+      target.dataset.hostChip === 'local' ? HOST_FILTER_LOCAL : topSshHostFilterTarget(snapshot)
+    const active =
+      target.dataset.hostChip === 'local' ? hostFilter === HOST_FILTER_LOCAL : isHostChipActive('ssh')
+    hostFilter = active ? HOST_FILTER_ALL : key
+    render()
+    return
+  }
+  if (target.dataset.hostFilter !== undefined) {
+    const next = normalizeHostFilterValue(target.dataset.hostFilter)
+    hostFilter = next === HOST_FILTER_ALL || hostFilter === next ? HOST_FILTER_ALL : next
+    render()
+    return
+  }
   if (target.dataset.botFilter) {
     const next = target.dataset.botFilter as BotStateFilter
     botStateFilter = next === 'all' || botStateFilter === next ? 'all' : next
@@ -6916,6 +7037,7 @@ root.addEventListener('click', (event) => {
       engineFilter = 'all'
       quickFilter = 'all'
       botStateFilter = 'all'
+      hostFilter = HOST_FILTER_ALL
       selectedBotId = null
     } else {
       engineFilter = engineFilter === next ? 'all' : next
@@ -7004,6 +7126,7 @@ async function measureMemory(): Promise<void> {
 function applyIncomingSnapshot(next: TelemetrySnapshot): boolean {
   if (snapshot && next.revision < snapshot.revision) return false
   snapshot = next
+  hostFilter = sanitizeHostFilter(hostFilter, next.bots)
   return true
 }
 
@@ -7132,11 +7255,13 @@ orca.plugin.on('snapshot', (payload) => {
   if (snapshot && payload.revision < snapshot.revision) return
   if (snapshot && payload.revision === snapshot.revision) {
     snapshot = payload
+    hostFilter = sanitizeHostFilter(hostFilter, payload.bots)
     patchTelemetryDom(payload)
     startRelativeTicker()
     return
   }
   snapshot = payload
+  hostFilter = sanitizeHostFilter(hostFilter, payload.bots)
   render()
   startRelativeTicker()
 })

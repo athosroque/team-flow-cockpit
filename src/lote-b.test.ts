@@ -875,7 +875,7 @@ test('P1-11: esteira exclui done e aplica botStateFilter como o grid', () => {
     [2]
   )
   const frame = readFrame()
-  const visibleBlock = frame.slice(frame.indexOf('function visibleItems'), frame.indexOf('function botMatchesHostQuickFilter'))
+  const visibleBlock = frame.slice(frame.indexOf('function visibleItems'), frame.indexOf('function botMatchesErrorQuickFilter'))
   assert.ok(visibleBlock.includes('botStateFilter'))
   assert.ok(visibleBlock.includes('excludeDone: true'))
 })
@@ -884,8 +884,9 @@ test('P1-11: contagens do topo/filtros usam mesmo escopo, openItemsCount respeit
   const frame = readFrame()
   const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
   assert.ok(topBlock.includes('botMatchesErrorQuickFilter(bot)'))
-  assert.ok(topBlock.includes("botMatchesHostQuickFilter(bot, 'local')"))
-  assert.ok(topBlock.includes("botMatchesHostQuickFilter(bot, 'ssh')"))
+  assert.ok(topBlock.includes('const globalHostOptions = buildHostFilterOptions(orderedBots, orderedBots)'))
+  assert.ok(topBlock.includes('const localCount = globalHostOptions.localCount'))
+  assert.ok(topBlock.includes('const sshCount = globalHostOptions.sshCount'))
   assert.ok(topBlock.includes("chip('working', 'work', counts.working"))
   assert.ok(topBlock.includes('Ativos (${counts.working})'))
   assert.equal(topBlock.includes('snap.summary.activeWorkersLocal'), false)
@@ -893,7 +894,9 @@ test('P1-11: contagens do topo/filtros usam mesmo escopo, openItemsCount respeit
 
   const scopeBlock = frame.slice(frame.indexOf('function botsInScope'), frame.indexOf('function botFilterLabel'))
   assert.ok(scopeBlock.includes('botMatchesErrorQuickFilter(bot)'))
-  assert.ok(scopeBlock.includes("botMatchesHostQuickFilter(bot, quickFilter)"))
+  assert.equal(scopeBlock.includes('botMatchesHostQuickFilter'), false)
+  const contextBlock = frame.slice(frame.indexOf('function botsFilterContext'), frame.indexOf('function botsSection'))
+  assert.ok(contextBlock.includes('filterBotsByHost(scopedBots, hostFilter)'))
 
   const secBlock = frame.slice(frame.indexOf('function botsSection'), frame.indexOf('function currentViewKey'))
   assert.ok(secBlock.includes('visibleBotIds.has(item.ownerBotId)'))

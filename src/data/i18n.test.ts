@@ -377,6 +377,85 @@ test('Item 154: i18n EN traduz as 5 strings secundarias sem vazar pt-BR e preser
   assert.equal(titleAttrs.get('title'), 'Parallel bot subcards: 1 active worker · 1 parallel chat')
 })
 
+test('Item 157: i18n do filtro de host/ambiente em pt-BR/en preserva nome dinâmico e traduz DOM', () => {
+  const pt = getPanelStrings('pt-BR')
+  const en = getPanelStrings('en')
+  assert.equal(pt.hostFilterGroupLabel, 'Filtrar bots por host ou ambiente')
+  assert.equal(en.hostFilterGroupLabel, 'Filter bots by host or environment')
+  assert.equal(pt.hostFilterAllTitle, 'Mostrar todos os ambientes')
+  assert.equal(en.hostFilterAllTitle, 'Show all environments')
+  assert.equal(pt.hostFilterLocalTitle, 'Mostrar apenas bots do host local')
+  assert.equal(en.hostFilterLocalTitle, 'Show local host bots only')
+  assert.equal(pt.hostFilterSshTitle, 'Mostrar apenas bots remotos via SSH')
+  assert.equal(en.hostFilterSshTitle, 'Show remote SSH bots only')
+  assert.equal(pt.hostFilterEnvTitle('remote-studio'), 'Filtrar por ambiente remote-studio')
+  assert.equal(en.hostFilterEnvTitle('remote-studio'), 'Filter by environment remote-studio')
+  assert.equal(pt.allLabel, 'Todos')
+  assert.equal(en.allLabel, 'All')
+  assert.equal(pt.clearFilters, 'Limpar filtros')
+  assert.equal(en.clearFilters, 'Clear filters')
+  assert.equal(pt.emptyFilterBots, 'Nenhum bot corresponde ao filtro atual.')
+  assert.equal(en.emptyFilterBots, 'No bots match the current filter.')
+
+  assert.equal(translateUiTextToEnglish('Todos'), 'All')
+  assert.equal(translateUiTextToEnglish('Todos (5)'), 'All (5)')
+  assert.equal(translateUiTextToEnglish('Local (2)'), 'Local (2)')
+  assert.equal(translateUiTextToEnglish('SSH (1)'), 'SSH (1)')
+  assert.equal(translateUiTextToEnglish('Filtrar por ambiente remote-studio'), 'Filter by environment remote-studio')
+  assert.equal(translateUiTextToEnglish('Filtrar por ambiente eu-runner'), 'Filter by environment eu-runner')
+  assert.equal(translateUiTextToEnglish('Filtrar bots por host ou ambiente'), 'Filter bots by host or environment')
+  assert.equal(translateUiTextToEnglish('Mostrar todos os ambientes'), 'Show all environments')
+  assert.equal(translateUiTextToEnglish('Mostrar apenas bots do host local'), 'Show local host bots only')
+  assert.equal(translateUiTextToEnglish('Mostrar apenas bots remotos via SSH'), 'Show remote SSH bots only')
+  assert.equal(translateUiTextToEnglish('Limpar filtros'), 'Clear filters')
+  assert.equal(translateUiTextToEnglish('Nenhum bot corresponde ao filtro atual.'), 'No bots match the current filter.')
+
+  const labelNode = { nodeType: 3, nodeValue: 'Todos' }
+  const envLabelNode = { nodeType: 3, nodeValue: 'remote-studio' }
+  const groupAttrs = new Map<string, string>([['aria-label', 'Filtrar bots por host ou ambiente']])
+  const allAttrs = new Map<string, string>([
+    ['title', 'Mostrar todos os ambientes'],
+    ['aria-label', 'Mostrar todos os ambientes']
+  ])
+  const envAttrs = new Map<string, string>([
+    ['title', 'Filtrar por ambiente remote-studio'],
+    ['aria-label', 'Filtrar por ambiente remote-studio']
+  ])
+  let selector = ''
+  translatePanelDomToEnglish({
+    querySelectorAll: (value: string) => {
+      selector = value
+      return [
+        {
+          childNodes: [labelNode],
+          getAttribute: (key: string) => allAttrs.get(key) ?? null,
+          setAttribute: (key: string, value: string) => allAttrs.set(key, value)
+        },
+        {
+          childNodes: [envLabelNode],
+          getAttribute: (key: string) => envAttrs.get(key) ?? null,
+          setAttribute: (key: string, value: string) => envAttrs.set(key, value)
+        },
+        {
+          childNodes: [],
+          getAttribute: (key: string) => groupAttrs.get(key) ?? null,
+          setAttribute: (key: string, value: string) => groupAttrs.set(key, value)
+        }
+      ]
+    }
+  })
+  assert.equal(labelNode.nodeValue, 'All')
+  assert.equal(envLabelNode.nodeValue, 'remote-studio')
+  assert.equal(allAttrs.get('title'), 'Show all environments')
+  assert.equal(allAttrs.get('aria-label'), 'Show all environments')
+  assert.equal(envAttrs.get('title'), 'Filter by environment remote-studio')
+  assert.equal(envAttrs.get('aria-label'), 'Filter by environment remote-studio')
+  assert.equal(groupAttrs.get('aria-label'), 'Filter bots by host or environment')
+  for (const cls of ['.bots-host-filter', '.bots-host-btn', '.bots-host-btn-label']) {
+    assert.ok(selector.includes(cls), `selector sem ${cls}`)
+  }
+})
+
 test('Item 151: i18n cobre Tarefas/Tasks, +N etapas/+N more steps e translatePanelDomToEnglish', () => {
   const pt = getPanelStrings('pt-BR')
   const en = getPanelStrings('en')

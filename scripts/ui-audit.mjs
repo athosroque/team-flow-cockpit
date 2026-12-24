@@ -8,9 +8,11 @@ import {
   BATTERY_IDS,
   CLICKABLE_CURSOR_SELECTORS,
   DASHED_BORDER_SELECTORS,
+  HOST_FILTER_TOOLBAR_SELECTORS,
   evaluateAntiDuplication,
   evaluateClickContract,
   evaluateCssGeometry,
+  evaluateHostFilterGeometry,
   evaluateI18nPayload,
   formatBrtDateTime,
   getClickProbes,
@@ -425,7 +427,7 @@ async function collectAntiDuplicationData(page) {
 
 async function collectCssGeometryData(page, viewportLabel, selectors) {
   return page.evaluate(
-    ({ viewport, clickableSelectors, dashedSelectors }) => {
+    ({ viewport, clickableSelectors, dashedSelectors, hostToolbarSelectors }) => {
       const isVisible = (el) => {
         const style = getComputedStyle(el)
         if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
@@ -583,6 +585,13 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         if (!isVisible(row)) continue
         addGroup(`pa-row:${labelOf(row).slice(0, 60)}`, row)
       }
+      for (const selector of hostToolbarSelectors) {
+        const container = document.querySelector(selector)
+        addOverflowEntry(selector, container)
+        if (container) {
+          addGroup(selector === '.bots-toolbar' ? 'bots-toolbar' : 'bots-host-filter', container)
+        }
+      }
 
       const drawerInsights = document.querySelector('#drawer .insights-section[data-dom-key="drawer-insights"]')
       if (drawerInsights && isVisible(drawerInsights)) {
@@ -629,7 +638,8 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
     {
       viewport: viewportLabel,
       clickableSelectors: selectors.clickable,
-      dashedSelectors: selectors.dashed
+      dashedSelectors: selectors.dashed,
+      hostToolbarSelectors: selectors.hostToolbar ?? HOST_FILTER_TOOLBAR_SELECTORS
     }
   )
 }
@@ -655,7 +665,11 @@ async function runScenario(browser, origin, scenario, outDir) {
   const httpErrors = []
   const snapshotSerialized = JSON.stringify(scenario.snapshot)
   const snapshotBytes = utf8ByteLength(snapshotSerialized)
-  const viewportSelectors = { clickable: CLICKABLE_CURSOR_SELECTORS, dashed: DASHED_BORDER_SELECTORS }
+  const viewportSelectors = {
+    clickable: CLICKABLE_CURSOR_SELECTORS,
+    dashed: DASHED_BORDER_SELECTORS,
+    hostToolbar: HOST_FILTER_TOOLBAR_SELECTORS
+  }
   let context = null
   let page = null
   let fatalError = null
@@ -868,6 +882,17 @@ async function runScenario(browser, origin, scenario, outDir) {
       cssViewports.push(narrowLabel)
       cssParts.push(cssNarrow)
     }
+    for (const rawWidth of scenario.geometryViewports ?? []) {
+      const width = Math.round(Number(rawWidth))
+      if (!Number.isFinite(width) || width <= 0) continue
+      const label = `${width}px`
+      if (cssViewports.includes(label)) continue
+      await page.setViewportSize({ width, height: scenario.height })
+      await page.waitForTimeout(80)
+      const cssExtra = await collectCssGeometryData(page, label, viewportSelectors)
+      cssViewports.push(label)
+      cssParts.push(cssExtra)
+    }
     const drawerViewports = Array.isArray(scenario.drawerViewports) ? scenario.drawerViewports : []
     for (const rawWidth of drawerViewports) {
       const width = Math.round(Number(rawWidth))
@@ -885,7 +910,18 @@ async function runScenario(browser, origin, scenario, outDir) {
       overflow: cssParts.flatMap((part) => part.overflow),
       siblingGroups: cssParts.flatMap((part) => part.siblingGroups)
     }
-    cssResult = { ...evaluateCssGeometry(combined), viewports: cssViewports }
+    const baseGeometry = evaluateCssGeometry(combined)
+    const hostFilterGeometry = evaluateHostFilterGeometry({
+      ...combined,
+      viewports: scenario.geometryViewports ?? []
+    })
+    cssResult = {
+      ...baseGeometry,
+      ok: baseGeometry.ok && hostFilterGeometry.ok,
+      issues: [...baseGeometry.issues, ...hostFilterGeometry.issues],
+      hostFilterGeometry,
+      viewports: cssViewports
+    }
   } catch (error) {
     fatalError = error instanceof Error ? error.message : String(error)
   } finally {

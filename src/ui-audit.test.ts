@@ -16,6 +16,8 @@ import {
 } from '../scripts/ui-audit-mosaic.mjs'
 import {
   BATTERY_IDS,
+  HOST_FILTER_GEOMETRY_VIEWPORTS,
+  HOST_FILTER_TOOLBAR_SELECTORS,
   PRODUCTION_PT_LEAK_TERMS,
   PRODUCTION_WARNING_CODES,
   SECONDARY_PT_TERMS,
@@ -23,6 +25,7 @@ import {
   evaluateAntiDuplication,
   evaluateClickContract,
   evaluateCssGeometry,
+  evaluateHostFilterGeometry,
   evaluateI18nPayload,
   findTermMatches,
   formatBrtDateTime,
@@ -171,6 +174,18 @@ test('fixtures: 7 cenários determinísticos, ids corretos, JSON puro e abaixo d
   assert.ok(worker)
   assert.ok(notesEquivalent(worker.lastMessage, worker.progressHint))
   assert.ok(getClickProbes('worker-plus-chat-running').some((probe) => probe.id === 'worker2-toggle-final-open'))
+})
+
+test('fixtures: narrow-vs-wide cobre bots remotos universais e host-filter em 420/560/920', () => {
+  const scenario = loadScenarios().find((entry) => entry.id === 'narrow-vs-wide')
+  assert.ok(scenario)
+  assert.deepEqual(scenario.geometryViewports, [NARROW_WIDTH, DRAWER_MID_WIDTH, WIDE_WIDTH])
+  const remoteBots = scenario.snapshot.bots.filter((bot) => bot.hostKind === 'ssh')
+  assert.ok(remoteBots.some((bot) => bot.hostEnvironment === 'remote-studio'))
+  assert.ok(remoteBots.some((bot) => bot.hostEnvironment === 'eu-runner-long-environment-name'))
+  assert.ok(remoteBots.some((bot) => !bot.hostEnvironment && !bot.hostDetail && !bot.hostId))
+  assert.ok(scenario.checks.some((check) => check.id === 'host-filter-control'))
+  assert.ok(scenario.checks.some((check) => check.id === 'host-filter-env-options'))
 })
 
 test('fixtures: drawer-item-insights cobre os 4 blocos, checklist 1/2 e viewports 420/560/920', () => {
@@ -531,6 +546,82 @@ test('css-geometry: overflow do Drawer aponta seletor e colisão dentro dos insi
   )
   assert.equal(collision.ok, false)
   assert.equal(collision.results.find((item) => item.id === 'no-sibling-collision').ok, false)
+})
+
+test('css-geometry: host-filter da bots-toolbar sem overflow/colisão em 420/560/920 e falha quando estoura', () => {
+  assert.deepEqual(HOST_FILTER_TOOLBAR_SELECTORS, ['.bots-toolbar', '.bots-host-filter'])
+  assert.deepEqual(HOST_FILTER_GEOMETRY_VIEWPORTS, ['420px', '560px', '920px'])
+  const cleanOverflow = [
+    { viewport: '420px', selector: '.bots-toolbar', clientWidth: 380, scrollWidth: 380 },
+    { viewport: '420px', selector: '.bots-host-filter', clientWidth: 300, scrollWidth: 300 },
+    { viewport: '560px', selector: '.bots-toolbar', clientWidth: 520, scrollWidth: 520 },
+    { viewport: '560px', selector: '.bots-host-filter', clientWidth: 360, scrollWidth: 360 },
+    { viewport: '920px', selector: '.bots-toolbar', clientWidth: 640, scrollWidth: 640 },
+    { viewport: '920px', selector: '.bots-host-filter', clientWidth: 420, scrollWidth: 420 }
+  ]
+  const cleanGroups = [
+    {
+      viewport: '420px',
+      group: 'bots-toolbar',
+      items: [
+        { label: 'order', position: 'static', rect: { left: 0, top: 0, right: 80, bottom: 20 } },
+        { label: 'host', position: 'static', rect: { left: 84, top: 0, right: 240, bottom: 20 } }
+      ]
+    },
+    {
+      viewport: '420px',
+      group: 'bots-host-filter',
+      items: [
+        { label: 'all', position: 'static', rect: { left: 0, top: 0, right: 60, bottom: 20 } },
+        { label: 'local', position: 'static', rect: { left: 62, top: 0, right: 130, bottom: 20 } }
+      ]
+    }
+  ]
+  const clean = evaluateHostFilterGeometry({
+    overflow: cleanOverflow,
+    siblingGroups: cleanGroups,
+    viewports: [NARROW_WIDTH, DRAWER_MID_WIDTH, WIDE_WIDTH]
+  })
+  assert.equal(clean.ok, true)
+  assert.deepEqual(clean.viewports, ['420px', '560px', '920px'])
+
+  const overflow = evaluateHostFilterGeometry({
+    overflow: [
+      ...cleanOverflow,
+      { viewport: '560px', selector: '.bots-host-filter', clientWidth: 300, scrollWidth: 330 }
+    ],
+    siblingGroups: cleanGroups,
+    viewports: [NARROW_WIDTH, DRAWER_MID_WIDTH, WIDE_WIDTH]
+  })
+  assert.equal(overflow.ok, false)
+  assert.equal(overflow.results.find((result) => result.id === 'host-filter-no-overflow').ok, false)
+  assert.ok(overflow.issues.some((issue) => issue.message.includes('[560px]')))
+
+  const collision = evaluateHostFilterGeometry({
+    overflow: cleanOverflow,
+    siblingGroups: [
+      ...cleanGroups,
+      {
+        viewport: '920px',
+        group: 'bots-toolbar',
+        items: [
+          { label: 'host', position: 'static', rect: { left: 0, top: 0, right: 120, bottom: 20 } },
+          { label: 'focus', position: 'static', rect: { left: 110, top: 0, right: 190, bottom: 20 } }
+        ]
+      }
+    ],
+    viewports: [NARROW_WIDTH, DRAWER_MID_WIDTH, WIDE_WIDTH]
+  })
+  assert.equal(collision.ok, false)
+  assert.equal(collision.results.find((result) => result.id === 'host-filter-no-collision').ok, false)
+
+  const missing = evaluateHostFilterGeometry({
+    overflow: cleanOverflow.filter((entry) => entry.viewport !== '560px'),
+    siblingGroups: cleanGroups,
+    viewports: [NARROW_WIDTH, DRAWER_MID_WIDTH, WIDE_WIDTH]
+  })
+  assert.equal(missing.ok, false)
+  assert.ok(missing.issues.some((issue) => issue.message.includes('560px')))
 })
 
 test('click-contract: casos positivos limpos retornam PASS', () => {
