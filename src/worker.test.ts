@@ -5,6 +5,7 @@ import path from 'node:path'
 import { assert, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { buildSnapshot } from './data/graph-builder'
+import { emptyLocalUsageSnapshot } from './data/local-usage'
 import { createBridge, OrcaCliBridge, type BotListEntry } from './data/orca-cli-bridge'
 import { WorkerAlertTracker } from './data/worker-alerts'
 import { snapshotStructuralSignature } from './data/view-helpers'
@@ -1870,4 +1871,214 @@ test('item 149: publishSnapshot publica snapshot pesado dentro do teto sem overf
   assert.equal(getWorkerLifecycleState().pendingWarnings.length, 0)
   assert.equal(getWorkerLifecycleState().cached, true)
   deactivate()
+})
+
+test('item 157: gather local descobre bots ativos de servidores pareados do bot list e expõe host/ambiente', async () => {
+  const calls: string[][] = []
+  let remoteLoaderCalls = 0
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    calls.push(args)
+    if (args[0] === 'bot' && args[1] === 'list') {
+      cb(
+        null,
+        JSON.stringify({
+          ok: true,
+          result: {
+            bots: [
+              { id: 'local-1', name: 'Local Bot', agent: 'opencode', paused: false, chats: { count: 1 } },
+              {
+                id: 'studio-1',
+                name: 'Studio Bot',
+                agent: 'opencode',
+                server: { name: 'remote-studio', on: 'studio-env' }
+              },
+              {
+                id: 'runner-1',
+                name: 'Runner Bot',
+                agent: 'opencode',
+                server: { name: 'eu-runner', on: 'runner-env' }
+              },
+              { id: 'unnamed-1', name: 'Unnamed Bot', agent: 'opencode', server: {} },
+              {
+                id: 'paused-1',
+                name: 'Local Bot',
+                agent: 'opencode',
+                paused: true,
+                server: { name: 'remote-studio', on: 'studio-env' }
+              }
+            ]
+          }
+        }),
+        ''
+      )
+      return
+    }
+    if (args[0] === 'bot' && args[1] === 'chats') {
+      const botIndex = args.indexOf('--bot')
+      const botName = botIndex >= 0 ? args[botIndex + 1] : ''
+      const envIndex = args.indexOf('--environment')
+      const environment = envIndex >= 0 ? args[envIndex + 1] : null
+      if (botName === 'Studio Bot' && environment === 'studio-env') {
+        cb(
+          null,
+          JSON.stringify({
+            ok: true,
+            result: {
+              chats: [
+                {
+                  id: 'chat-studio',
+                  title: 'Home',
+                  home: true,
+                  lastActivityAt: NOW - 60_000,
+                  model: 'opencode-go/deepseek-v4.1-flash'
+                }
+              ]
+            }
+          }),
+          ''
+        )
+        return
+      }
+      if (botName === 'Local Bot' && environment === null) {
+        cb(
+          null,
+          JSON.stringify({
+            ok: true,
+            result: {
+              chats: [
+                {
+                  id: 'chat-local',
+                  title: 'Home',
+                  home: true,
+                  lastActivityAt: NOW - 120_000,
+                  model: 'opencode-go/deepseek-v4.1-flash'
+                }
+              ]
+            }
+          }),
+          ''
+        )
+        return
+      }
+      cb(null, JSON.stringify({ ok: true, result: { chats: [] } }), '')
+      return
+    }
+    if (args[0] === 'bot' && args[1] === 'item') {
+      const botIndex = args.indexOf('--bot')
+      const botName = botIndex >= 0 ? args[botIndex + 1] : ''
+      const envIndex = args.indexOf('--environment')
+      const environment = envIndex >= 0 ? args[envIndex + 1] : null
+      if (botName === 'Studio Bot' && environment === 'studio-env') {
+        cb(
+          null,
+          JSON.stringify({
+            ok: true,
+            result: {
+              items: [
+                {
+                  number: 157,
+                  title: 'Item remoto descoberto',
+                  status: 'in-progress',
+                  updatedAt: NOW - 1_000,
+                  owner: { botId: 'studio-1', name: 'Studio Bot' }
+                }
+              ]
+            }
+          }),
+          ''
+        )
+        return
+      }
+      cb(null, JSON.stringify({ ok: true, result: { items: [] } }), '')
+      return
+    }
+    cb(null, JSON.stringify({ ok: true, result: {} }), '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: true
+  })
+  const localRecord = localDiskBot('local-1', 'Local Bot')
+  localRecord.folder = 'local-bot'
+
+  const snapshot = await gather({} as OrcaWorkerApi, baseSettings(), true, {
+    bridge,
+    loadBotRecords: async () => [localRecord],
+    loadRemoteBotRecords: async () => {
+      remoteLoaderCalls += 1
+      return [] as BotFsRecord[]
+    },
+    loadLocalOverlay: async () => ({}),
+    readOpencodeGlobalModel: async () => null,
+    readLocalUsage: async () => emptyLocalUsageSnapshot(),
+    resolveModelContextLimits: async () => ({}),
+    alertTracker: new WorkerAlertTracker(),
+    now: () => NOW
+  })
+
+  assert.deepEqual(
+    snapshot.bots.map((bot) => bot.id).sort(),
+    ['local-1', 'runner-1', 'studio-1', 'unnamed-1']
+  )
+  const byId = new Map(snapshot.bots.map((bot) => [bot.id, bot]))
+  const local = byId.get('local-1')
+  assert.equal(local?.name, 'Local Bot')
+  assert.equal(local?.folder, 'local-bot', 'bot local ativo preserva o disco intacto')
+  assert.equal(local?.paused, undefined)
+  assert.equal(local?.hostKind, 'local')
+  assert.equal(local?.hostId, 'local')
+  assert.equal(local?.hostDetail, undefined)
+  assert.equal(local?.hostEnvironment, undefined)
+
+  const studio = byId.get('studio-1')
+  assert.equal(studio?.hostKind, 'ssh')
+  assert.equal(studio?.hostEnvironment, 'remote-studio')
+  assert.equal(studio?.hostDetail, 'remote-studio')
+  assert.equal(studio?.hostId, 'runtime:studio-env')
+  assert.equal(studio?.activeChatsCount, 0)
+  assert.equal(studio?.modelStatus, 'standard')
+  assert.ok(studio?.modelLabel.includes('deepseek-v4.1-flash'))
+  assert.equal(studio?.recentNonHomeChat, undefined)
+
+  const runner = byId.get('runner-1')
+  assert.equal(runner?.hostKind, 'ssh')
+  assert.equal(runner?.hostEnvironment, 'eu-runner')
+  assert.equal(runner?.hostDetail, 'eu-runner')
+  assert.equal(runner?.hostId, 'runtime:runner-env')
+
+  const unnamed = byId.get('unnamed-1')
+  assert.equal(unnamed?.hostKind, 'ssh')
+  assert.equal(unnamed?.hostEnvironment, undefined)
+  assert.equal(unnamed?.hostDetail, undefined)
+  assert.equal(unnamed?.hostId, undefined, 'nunca marca hostId local em bot remoto')
+  assert.equal(unnamed?.modelStatus, 'unspecified')
+  assert.equal(unnamed?.modelLabel.includes('DeepSeek'), false)
+
+  assert.equal(
+    snapshot.bots.filter((bot) => bot.name === 'Local Bot').length,
+    1,
+    'homônimo remoto pausado não duplica nem sobrescreve o bot local'
+  )
+  assert.equal(remoteLoaderCalls, 0, 'modo local não dispara leitura remota por SSH')
+  assert.equal(
+    calls.some((args) => args.includes('--environment') && args[0] === 'bot' && args[1] === 'list'),
+    false,
+    'bot list remoto não é chamado para descobrir os pareados'
+  )
+  assert.ok(
+    calls.some(
+      (args) =>
+        args[0] === 'bot' &&
+        args[1] === 'chats' &&
+        args[args.indexOf('--bot') + 1] === 'Studio Bot' &&
+        args[args.indexOf('--environment') + 1] === 'studio-env'
+    ),
+    'chats do bot pareado usam o seletor do próprio servidor'
+  )
+  const remoteItems = snapshot.items.filter((item) => item.number === 157)
+  assert.equal(remoteItems.length, 1)
+  assert.equal(remoteItems[0].ownerBotId, 'studio-1')
 })

@@ -385,7 +385,7 @@ html, body {
 .bots-head { flex-wrap: wrap; align-items: center; row-gap: 8px; }
 .bots-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
 .bots-counter { font-size: 11px; color: var(--tf-muted); }
-.bots-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.bots-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
 .focus-toggle { padding: 3px 8px; font-size: 10px; }
 .focus-hidden { padding: 3px 8px; font-size: 10px; font-variant-numeric: tabular-nums; }
 .bot-compact-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
@@ -415,6 +415,30 @@ html, body {
 .bot-order-mode-btn.active {
   background: color-mix(in srgb, var(--tf-fg) 10%, transparent); color: var(--tf-fg);
 }
+.bots-toolbar-divider {
+  flex: 0 0 auto; width: 1px; align-self: stretch; min-height: 16px;
+  background: var(--tf-border);
+}
+.bots-host-filter {
+  display: inline-flex; align-items: center; gap: 2px; flex-wrap: wrap; min-width: 0; max-width: 100%;
+  padding: 2px; border: 1px solid var(--tf-border); border-radius: 999px; background: var(--tf-bg);
+}
+.bots-host-btn {
+  display: inline-flex; align-items: center; gap: 3px; border: 0; background: transparent;
+  color: var(--tf-muted); border-radius: 999px; padding: 2px 7px; font: inherit; font-size: 10px;
+  font-weight: 700; line-height: 1.35; cursor: pointer; min-width: 0; max-width: 170px; white-space: nowrap;
+}
+.bots-host-btn:hover { color: var(--tf-fg); }
+.bots-host-btn.active {
+  background: color-mix(in srgb, var(--tf-fg) 10%, transparent); color: var(--tf-fg);
+}
+.bots-host-btn:focus-visible {
+  outline: 2px solid var(--orca-ring, var(--tf-wait)); outline-offset: 1px;
+}
+.bots-host-icon { flex: 0 0 auto; }
+.bots-host-btn-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bots-host-btn-count { flex: 0 0 auto; color: var(--tf-muted); font-variant-numeric: tabular-nums; }
+.bots-host-btn.active .bots-host-btn-count { color: inherit; }
 .bots-grid-mode-activity .bot-drag-handle { display: none; }
 .bots-selection-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
@@ -552,7 +576,11 @@ html, body {
   color: var(--tf-muted); font-size: 10px; font-weight: 600; line-height: 1.35;
   white-space: normal; overflow-wrap: anywhere;
 }
-.host-meta { flex: 0 0 auto; }
+.host-meta { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.host-meta-icon { flex: 0 0 auto; }
+.host-meta-name {
+  min-width: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .host-meta.local { color: var(--tf-muted); }
 .host-meta.ssh { color: var(--tf-muted); }
 .bot-state-tag { flex: 0 0 auto; color: var(--tf-muted); font-weight: 600; font-size: 10px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
@@ -2914,6 +2942,29 @@ span.handoff-pill { cursor: default; }
   font-weight: 700;
   box-shadow: inset 0 0 0 1px var(--tf-border-strong);
 }
+.pa-sec-actions .bots-host-filter {
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--tf-surface);
+}
+.pa-sec-actions .bots-host-btn {
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--tf-text-2);
+}
+.pa-sec-actions .bots-host-btn:hover {
+  color: var(--tf-fg);
+  background: var(--tf-surface-2);
+}
+.pa-sec-actions .bots-host-btn.active {
+  background: var(--tf-surface-2);
+  color: var(--tf-fg);
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1px var(--tf-border-strong);
+}
 .pa-sec-actions .fbtn {
   padding: 3px 8px;
   border-radius: 6px;
@@ -3482,6 +3533,7 @@ span.handoff-pill { cursor: default; }
   .pa-belt-body.pa-belt-table { padding: 8px 10px 9px; }
   .pa-belt-empty-inline { padding: 7px 10px; }
   .pa-sec-head { gap: 6px 10px; }
+  .bots-toolbar-divider { display: none; }
   .pa-bot-list .bot-head.pa-row-main {
     grid-template-columns: 1fr auto;
     gap: 8px 10px;
@@ -3516,6 +3568,7 @@ span.handoff-pill { cursor: default; }
   .pa-sec-actions { gap: 4px; }
   .pa-sec-actions .fbtn,
   .pa-sec-actions .bot-order-mode-btn { padding: 2px 6px; font-size: 10px; }
+  .pa-sec-actions .bots-host-btn { padding: 2px 6px; font-size: 10px; max-width: 132px; }
   .pa-bot-list .bot-card.pa-row { padding: 8px 3px; }
   .pa-bot-list .bot-card.pa-row.active-accent { padding-left: 8px; }
   .pa-bot-list .bot-card.pa-row.pa-row-compact { padding-top: 5px; padding-bottom: 5px; }

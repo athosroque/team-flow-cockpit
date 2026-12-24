@@ -332,6 +332,16 @@ export function botServerSelector(bot: { server?: BotServerRef | null } | null |
   return name || null
 }
 
+/** Nome universal de exibição do servidor pareado: `server.name` vence `server.on`. */
+export function botServerLabel(bot: { server?: BotServerRef | null } | null | undefined): string | null {
+  const server = bot?.server
+  if (!server || typeof server !== 'object') return null
+  const name = typeof server.name === 'string' ? server.name.trim() : ''
+  if (name) return name
+  const on = typeof server.on === 'string' ? server.on.trim() : ''
+  return on || null
+}
+
 export function hasRemoteServer(bot: { server?: BotServerRef | null } | null | undefined): boolean {
   return Boolean(bot?.server && typeof bot.server === 'object')
 }
@@ -1803,8 +1813,13 @@ export class OrcaCliBridge {
     const server = hasRemoteServer(bot)
     const selector = botServerSelector(bot)
     if (sourceScope === 'local' && server) {
-      // Modo local-only nunca consulta bot de servidor pareado.
-      if (!this.remoteEnabled()) return null
+      if (!this.remoteEnabled()) {
+        // `orca bot list --json` local já devolve bots de servidores pareados no campo `server`.
+        // Bots ativos entram no snapshot sem opt-in manual; pausados remotos ficam ocultos por
+        // padrão e nunca disputam escopo com um bot local ativo.
+        if (bot.paused === true) return null
+        return { scope: 'remote', environment: selector ?? null }
+      }
       return { scope: 'remote', environment: selector ?? this.targetEnvironment }
     }
     if (sourceScope === 'local') return { scope: 'local', environment: null }
@@ -2015,7 +2030,8 @@ export class OrcaCliBridge {
         let route = chosen.route
         const chosenSelector = botServerSelector(chosen.bot)
         const otherSelector = botServerSelector(other.bot)
-        if (otherSelector && !chosenSelector) {
+        const chosenIsActiveLocal = route.scope === 'local' && bot.paused !== true
+        if (otherSelector && !chosenSelector && !chosenIsActiveLocal) {
           bot = { ...bot, server: other.bot.server }
           route = { scope: 'remote', environment: otherSelector }
         } else if (chosenSelector && route.scope === 'remote') {

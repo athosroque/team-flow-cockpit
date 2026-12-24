@@ -485,7 +485,7 @@ test('targetEnvironment do overlay é resolvido no gather e em action:diagnostic
   assert.ok(workerSource.includes('const configuredTarget = effectiveTargetEnvironment.trim()'))
 })
 
-test('P0-2: modo local-only ignora bot de servidor e nunca consulta sem --environment', async () => {
+test('P0-2/item 157: modo local descobre bot de servidor, mas nunca consulta remoto sem --environment', async () => {
   const calls: string[][] = []
   const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
     calls.push(args)
@@ -528,7 +528,8 @@ test('P0-2: modo local-only ignora bot de servidor e nunca consulta sem --enviro
     includeLocalBots: true
   })
   const bots = await bridge.botList(true)
-  assert.deepEqual(bots.map((bot) => bot.id), ['local-bot-1'])
+  assert.deepEqual(bots.map((bot) => bot.id), ['local-bot-1', 'remote-bot-1'])
+  assert.equal(bridge.botScopeFor('remote-bot-1', 'remote-bot-1'), 'remote')
 
   for (const bot of bots) {
     await bridge.botItems(bot.name, true, undefined, bot.id)
@@ -542,7 +543,15 @@ test('P0-2: modo local-only ignora bot de servidor e nunca consulta sem --enviro
     const botIndex = args.indexOf('--bot')
     return botIndex >= 0 && args[botIndex + 1] === 'remote-bot-1'
   })
-  assert.equal(remoteCalls.length, 0)
+  assert.ok(remoteCalls.length >= 4, 'bot de servidor pode ser consultado no próprio ambiente')
+  for (const args of remoteCalls) {
+    assert.ok(args.includes('--environment'), 'bot remoto nunca é consultado sem --environment')
+    assert.equal(args[args.indexOf('--environment') + 1], 'remote-host-a')
+  }
+  assert.equal(
+    remoteCalls.some((args) => !args.includes('--environment')),
+    false
+  )
   assert.equal(
     calls.some((args) => args.includes('bot') && args.includes('item') && !args.includes('--bot')),
     false

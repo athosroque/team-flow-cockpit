@@ -702,7 +702,7 @@ test('PR2 Estágio 1: painel principal com bots compactos, Modo Foco, header sep
     assert.ok(html.includes('Local 3'))
     assert.ok(html.includes('SSH 1'))
 
-    clickRoot(target({ quick: 'local' }))
+    clickRoot(target({ hostChip: 'local' }))
     html = dom.root.innerHTML
     assert.ok(html.includes('Local 3'))
     assert.ok(html.includes('SSH 1'))
@@ -710,14 +710,14 @@ test('PR2 Estágio 1: painel principal com bots compactos, Modo Foco, header sep
     assert.ok(html.includes('data-bot-card="bot-active"'))
     assert.equal(html.includes('data-bot-card="bot-ssh"'), false)
 
-    clickRoot(target({ quick: 'ssh' }))
+    clickRoot(target({ hostChip: 'ssh' }))
     html = dom.root.innerHTML
     assert.ok(html.includes('Local 3'))
     assert.ok(html.includes('SSH 1'))
     assert.equal(html.includes('Local 0'), false)
     assert.ok(html.includes('data-bot-card="bot-ssh"'))
     assert.equal(html.includes('data-bot-card="bot-active"'), false)
-    clickRoot(target({ quick: 'ssh' }))
+    clickRoot(target({ hostChip: 'ssh' }))
     assert.ok(dom.root.innerHTML.includes('data-bot-card="bot-active"'))
 
     // 5) Rodapé fino com ? Legenda e popover; filtros dentro continuam clicáveis.
@@ -735,7 +735,7 @@ test('PR2 Estágio 1: painel principal com bots compactos, Modo Foco, header sep
     assert.ok(html.includes('id="tac-legend-popover"'))
     assert.ok(html.includes('data-dom-key="legend"'))
     assert.ok(html.includes('data-quick="working"'))
-    assert.ok(html.includes('data-quick="local"'))
+    assert.ok(html.includes('data-host-filter="local"'))
     assert.ok(html.includes('data-filter="opencode"'))
 
     const legendPopover = new MockElement({ className: 'legend-popover' })

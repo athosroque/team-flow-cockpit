@@ -34,6 +34,7 @@ import {
   readOpencodeGlobalModel
 } from './data/opencode-config'
 import {
+  botServerLabel,
   createBridge,
   CLI_CONCURRENCY,
   MAX_WORKER_LIST_PAGES,
@@ -802,22 +803,31 @@ async function gatherWithDependencies(
   const botList = botListOutcome.value.filter((entry) => !isIgnoredBot(entry))
   const botListOk = botListOutcome.ok
   const localBotListFallback = bridge.botListLocalFailed()
+  const targetHostId = remoteHostId && remoteHostId !== 'local' ? remoteHostId : undefined
   const botMeta: BotMeta[] = botList.map((entry) => {
     const scope = bridge.botScopeFor(entry.name, entry.id)
     const environmentSelector = bridge.botEnvironmentFor(entry.name, entry.id)
+    const serverEnvironment = botServerLabel(entry)
     const sameAsTarget =
-      !environmentSelector ||
-      environmentSelector.toLowerCase() === remoteTarget.toLowerCase()
+      Boolean(environmentSelector) &&
+      environmentSelector!.toLowerCase() === remoteTarget.toLowerCase()
     const remoteHost =
       scope === 'local'
         ? 'local'
-        : sameAsTarget
-          ? remoteHostId ?? undefined
-          : environmentSelector.startsWith('runtime:') || environmentSelector.startsWith('ssh:')
-            ? environmentSelector
-            : `runtime:${environmentSelector}`
-    const hostDetail =
-      scope === 'local' ? undefined : environmentSelector || environmentDetail(effectiveTargetEnvironment)
+        : sameAsTarget && targetHostId
+          ? targetHostId
+          : environmentSelector
+            ? environmentSelector.startsWith('runtime:') || environmentSelector.startsWith('ssh:')
+              ? environmentSelector
+              : `runtime:${environmentSelector}`
+            : undefined
+    const hostEnvironment =
+      scope === 'local'
+        ? undefined
+        : serverEnvironment ||
+          environmentSelector ||
+          environmentDetail(effectiveTargetEnvironment)
+    const hostDetail = hostEnvironment
     return {
       id: entry.id,
       name: entry.name,
@@ -830,7 +840,8 @@ async function gatherWithDependencies(
       ...(Array.isArray(entry.linked) ? { linked: entry.linked } : {}),
       ...(remoteHost ? { hostId: remoteHost } : {}),
       hostKind: scope === 'local' ? 'local' : 'ssh',
-      ...(hostDetail ? { hostDetail } : {})
+      ...(hostDetail ? { hostDetail } : {}),
+      ...(hostEnvironment ? { hostEnvironment } : {})
     }
   })
 

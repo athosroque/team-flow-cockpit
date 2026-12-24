@@ -3,24 +3,39 @@ import { assert, test } from 'orca/testing'
 import {
   applyBotOrder,
   BOT_ORDER_STORAGE_KEY,
+  buildHostFilterOptions,
   clearSavedBotOrder,
+  collectHostEnvironmentKeys,
   countBotStateFilters,
   DEFAULT_BOT_ORDER_MODE,
+  filterBotsByHost,
   filterBotsByState,
   hasCustomBotOrder,
+  HOST_FILTER_ALL,
+  HOST_FILTER_FALLBACK_LABEL,
+  HOST_FILTER_LOCAL_LABEL,
+  HOST_FILTER_SSH,
+  hostFilterEnvironmentKey,
   isBotNonIdle,
   isBotWaitingReview,
   isBotWorking,
   loadSavedBotMode,
   loadSavedBotOrder,
+  matchesBotHostFilter,
   normalizeBotOrderMode,
+  normalizeHostEnvironmentKey,
+  normalizeHostEnvironmentName,
+  normalizeHostFilterValue,
   reorderBotIds,
+  resolveBotHostEnvironment,
   resolveDisplayedBots,
   resolveDropSide,
+  sanitizeHostFilter,
   saveBotOrder,
   saveBotOrderMode,
   shouldShowResetBotOrder,
   sortBotsByActivity,
+  type HostFilterValue,
   type StorageLike
 } from './bot-view'
 import type { BotNode, TaskFlowItem, WorkerExecution } from '../types'
@@ -867,4 +882,350 @@ test('sortBotsByActivity usa a última atividade real do bot (chats/workers) al�
   })
   const orderedByWorker = sortBotsByActivity([workerComChat, workerNovo], [])
   assert.deepEqual(orderedByWorker.map((entry) => entry.id), ['b-wnew', 'b-wold'])
+})
+
+// --- Filtro independente de Host / Ambiente (item 157) ----------------------------------
+
+const localHostBot = bot({
+  id: 'b-local',
+  name: 'Local Bot',
+  hostKind: 'local',
+  hostId: 'local'
+})
+
+const studioWorkingBot = bot({
+  id: 'b-studio-work',
+  name: 'Studio Working',
+  hostKind: 'ssh',
+  hostId: 'runtime:studio',
+  hostDetail: 'remote-studio',
+  hostEnvironment: 'remote-studio',
+  liveState: 'working',
+  openItemsCount: 1,
+  activeWorkers: [
+    worker({
+      dispatchId: 'd-studio-work',
+      parentBotId: 'b-studio-work',
+      state: 'working',
+      hostKind: 'ssh',
+      hostId: 'runtime:studio',
+      hostDetail: 'remote-studio'
+    })
+  ]
+})
+
+const studioIdleBot = bot({
+  id: 'b-studio-idle',
+  name: 'Studio Idle',
+  hostKind: 'ssh',
+  hostId: 'runtime:studio',
+  hostDetail: 'remote-studio',
+  hostEnvironment: 'remote-studio',
+  liveState: 'reviewing',
+  openItemsCount: 1
+})
+
+const runnerBot = bot({
+  id: 'b-runner',
+  name: 'Runner Bot',
+  hostKind: 'ssh',
+  hostId: 'runtime:eu-runner',
+  hostDetail: 'eu-runner',
+  hostEnvironment: 'eu-runner',
+  liveState: 'waiting',
+  openItemsCount: 1
+})
+
+const fallbackSshBot = bot({
+  id: 'b-fallback-ssh',
+  name: 'Fallback SSH Bot',
+  hostKind: 'ssh',
+  liveState: 'idle'
+})
+
+const hostBots = [localHostBot, studioWorkingBot, studioIdleBot, runnerBot, fallbackSshBot]
+
+test('resolveBotHostEnvironment resolve Local, ambiente nomeado do Orca e fallback SSH', () => {
+  assert.deepEqual(resolveBotHostEnvironment(localHostBot), {
+    hostKind: 'local',
+    envKey: null,
+    label: HOST_FILTER_LOCAL_LABEL,
+    fullLabel: HOST_FILTER_LOCAL_LABEL,
+    isFallbackSsh: false
+  })
+  assert.deepEqual(resolveBotHostEnvironment(bot({ id: 'b-legacy', name: 'Legacy' })), {
+    hostKind: 'local',
+    envKey: null,
+    label: 'Local',
+    fullLabel: 'Local',
+    isFallbackSsh: false
+  })
+  assert.deepEqual(resolveBotHostEnvironment(studioWorkingBot), {
+    hostKind: 'ssh',
+    envKey: 'remote-studio',
+    label: 'remote-studio',
+    fullLabel: 'SSH · remote-studio',
+    isFallbackSsh: false
+  })
+  assert.deepEqual(resolveBotHostEnvironment(fallbackSshBot), {
+    hostKind: 'ssh',
+    envKey: null,
+    label: HOST_FILTER_FALLBACK_LABEL,
+    fullLabel: HOST_FILTER_FALLBACK_LABEL,
+    isFallbackSsh: true
+  })
+  assert.deepEqual(
+    resolveBotHostEnvironment(bot({ id: 'b-detail', name: 'Detail', hostKind: 'ssh', hostDetail: 'Studio Lab' })),
+    {
+      hostKind: 'ssh',
+      envKey: 'studio-lab',
+      label: 'Studio Lab',
+      fullLabel: 'SSH · Studio Lab',
+      isFallbackSsh: false
+    }
+  )
+  assert.deepEqual(
+    resolveBotHostEnvironment(bot({ id: 'b-runtime', name: 'Runtime', hostKind: 'ssh', hostDetail: 'runtime:paired' })),
+    {
+      hostKind: 'ssh',
+      envKey: 'paired',
+      label: 'paired',
+      fullLabel: 'SSH · paired',
+      isFallbackSsh: false
+    }
+  )
+  assert.deepEqual(
+    resolveBotHostEnvironment(bot({ id: 'b-generic', name: 'Generic', hostKind: 'ssh', hostDetail: 'SSH' })),
+    {
+      hostKind: 'ssh',
+      envKey: null,
+      label: 'SSH',
+      fullLabel: 'SSH',
+      isFallbackSsh: true
+    }
+  )
+  assert.deepEqual(
+    resolveBotHostEnvironment(bot({ id: 'b-inferred', name: 'Inferred', hostId: 'runtime:abc' })),
+    {
+      hostKind: 'ssh',
+      envKey: null,
+      label: 'SSH',
+      fullLabel: 'SSH',
+      isFallbackSsh: true
+    }
+  )
+  assert.equal(resolveBotHostEnvironment(bot({ id: 'b-local-detail', name: 'Local Detail', hostKind: 'local', hostDetail: 'remote-studio' })).label, 'Local')
+})
+
+test('normalização de nome/chave/filtro de host é estável e nunca depende de IDs privados', () => {
+  assert.equal(normalizeHostEnvironmentName('  Remote   Studio  '), 'Remote Studio')
+  assert.equal(normalizeHostEnvironmentName('runtime:paired-env'), 'paired-env')
+  assert.equal(normalizeHostEnvironmentName('ssh:paired-env'), 'paired-env')
+  assert.equal(normalizeHostEnvironmentName('local'), null)
+  assert.equal(normalizeHostEnvironmentName('SSH'), null)
+  assert.equal(normalizeHostEnvironmentName('   '), null)
+  assert.equal(normalizeHostEnvironmentName(null), null)
+  assert.equal(normalizeHostEnvironmentKey(' Remote Studio '), 'remote-studio')
+  assert.equal(normalizeHostEnvironmentKey('SÃO PAULO'), 'sao-paulo')
+  assert.equal(normalizeHostEnvironmentKey('local'), null)
+
+  assert.equal(normalizeHostFilterValue('all'), 'all')
+  assert.equal(normalizeHostFilterValue('LOCAL'), 'local')
+  assert.equal(normalizeHostFilterValue('SSH'), 'ssh')
+  assert.equal(normalizeHostFilterValue('env:Remote Studio'), 'env:remote-studio')
+  assert.equal(normalizeHostFilterValue('env:'), 'all')
+  assert.equal(normalizeHostFilterValue('env:local'), 'all')
+  assert.equal(normalizeHostFilterValue('desconhecido'), 'all')
+  assert.equal(normalizeHostFilterValue(null), 'all')
+  assert.equal(hostFilterEnvironmentKey('env:remote-studio'), 'remote-studio')
+  assert.equal(hostFilterEnvironmentKey('ssh'), null)
+  assert.equal(hostFilterEnvironmentKey('all'), null)
+})
+
+test('matchesBotHostFilter e filterBotsByHost separam local, todos remotos e cada ambiente nomeado', () => {
+  assert.deepEqual(
+    filterBotsByHost(hostBots, HOST_FILTER_ALL).map((entry) => entry.id),
+    ['b-local', 'b-studio-work', 'b-studio-idle', 'b-runner', 'b-fallback-ssh']
+  )
+  assert.deepEqual(
+    filterBotsByHost(hostBots, 'local').map((entry) => entry.id),
+    ['b-local']
+  )
+  assert.deepEqual(
+    filterBotsByHost(hostBots, 'ssh').map((entry) => entry.id),
+    ['b-studio-work', 'b-studio-idle', 'b-runner', 'b-fallback-ssh']
+  )
+  assert.deepEqual(
+    filterBotsByHost(hostBots, 'env:remote-studio').map((entry) => entry.id),
+    ['b-studio-work', 'b-studio-idle']
+  )
+  assert.deepEqual(
+    filterBotsByHost(hostBots, 'env:eu-runner').map((entry) => entry.id),
+    ['b-runner']
+  )
+  assert.equal(matchesBotHostFilter(fallbackSshBot, 'env:remote-studio'), false)
+  assert.equal(matchesBotHostFilter(studioWorkingBot, 'env:remote-studio'), true)
+  assert.equal(matchesBotHostFilter(localHostBot, 'ssh'), false)
+  assert.equal(matchesBotHostFilter(fallbackSshBot, 'ssh'), true)
+  assert.equal(matchesBotHostFilter(localHostBot, 'env:local'), true, 'filtro inválido normaliza para all')
+  const originalIds = hostBots.map((entry) => entry.id)
+  filterBotsByHost(hostBots, 'env:remote-studio')
+  assert.deepEqual(hostBots.map((entry) => entry.id), originalIds, 'filtro não muta a entrada')
+})
+
+test('buildHostFilterOptions descobre ambientes em allBots e calcula contagens sobre scopedBots', () => {
+  const scoped = [localHostBot, studioWorkingBot, fallbackSshBot]
+  const result = buildHostFilterOptions(hostBots, scoped)
+  assert.equal(result.onlyLocal, false)
+  assert.equal(result.hasRemoteBots, true)
+  assert.equal(result.hasFallbackSsh, true)
+  assert.equal(result.environmentCount, 2)
+  assert.equal(result.totalCount, 3)
+  assert.equal(result.localCount, 1)
+  assert.equal(result.sshCount, 2)
+  assert.deepEqual(
+    result.options.map((option) => [option.value, option.label, option.count]),
+    [
+      ['all', 'Todos', 3],
+      ['local', 'Local', 1],
+      ['env:remote-studio', 'remote-studio', 1],
+      ['env:eu-runner', 'eu-runner', 0],
+      ['ssh', 'SSH', 2]
+    ]
+  )
+  assert.equal(result.options[2].hostKind, 'ssh')
+  assert.equal(result.options[2].fullLabel, 'SSH · remote-studio')
+  assert.equal(result.options[4].isFallbackSsh, true)
+
+  const repeated = buildHostFilterOptions(hostBots, scoped)
+  assert.deepEqual(repeated, result, 'ordem das opções é determinística')
+
+  const fullScope = buildHostFilterOptions(hostBots, hostBots)
+  assert.deepEqual(
+    fullScope.options.map((option) => [option.value, option.count]),
+    [
+      ['all', 5],
+      ['local', 1],
+      ['env:remote-studio', 2],
+      ['env:eu-runner', 1],
+      ['ssh', 4]
+    ]
+  )
+})
+
+test('buildHostFilterOptions: só locais, só remotos nomeados e lista vazia', () => {
+  const onlyLocal = buildHostFilterOptions([localHostBot, idleBot], [localHostBot])
+  assert.equal(onlyLocal.onlyLocal, true)
+  assert.equal(onlyLocal.hasRemoteBots, false)
+  assert.equal(onlyLocal.hasFallbackSsh, false)
+  assert.equal(onlyLocal.environmentCount, 0)
+  assert.equal(onlyLocal.sshCount, 0)
+  assert.deepEqual(
+    onlyLocal.options.map((option) => [option.value, option.count]),
+    [
+      ['all', 1],
+      ['local', 1]
+    ]
+  )
+
+  const namedOnly = buildHostFilterOptions([studioWorkingBot, runnerBot], [runnerBot])
+  assert.equal(namedOnly.onlyLocal, false)
+  assert.equal(namedOnly.hasFallbackSsh, false)
+  assert.deepEqual(
+    namedOnly.options.map((option) => option.value),
+    ['all', 'local', 'env:remote-studio', 'env:eu-runner']
+  )
+  assert.equal(namedOnly.localCount, 0, 'Local aparece com 0 quando há ambiente remoto')
+  assert.equal(namedOnly.sshCount, 1)
+
+  const empty = buildHostFilterOptions([], [])
+  assert.equal(empty.onlyLocal, true)
+  assert.deepEqual(
+    empty.options.map((option) => [option.value, option.count]),
+    [['all', 0]]
+  )
+})
+
+test('sanitizeHostFilter mantém env existente e cai para all quando o ambiente desaparece', () => {
+  assert.equal(sanitizeHostFilter('env:remote-studio', hostBots), 'env:remote-studio')
+  assert.equal(sanitizeHostFilter('env:Remote Studio', hostBots), 'env:remote-studio')
+  assert.equal(sanitizeHostFilter('env:gpu-cloud', hostBots), 'all')
+  assert.equal(sanitizeHostFilter('env:remote-studio', [localHostBot]), 'all')
+  assert.equal(sanitizeHostFilter('local', []), 'local')
+  assert.equal(sanitizeHostFilter('ssh', [localHostBot]), 'ssh')
+  assert.equal(sanitizeHostFilter('invalido', hostBots), 'all')
+  assert.deepEqual(collectHostEnvironmentKeys(hostBots), ['remote-studio', 'eu-runner'])
+})
+
+test('hostFilter compõe via AND com estado, recorte de motor/quick e não altera ordenação', () => {
+  const at = (offset: number) => 1_700_000_000_000 + offset * 1000
+  const items = [
+    item({ number: 1, ownerBotId: 'b-studio-work', title: 'Executando', status: 'in-progress', updatedAtMs: at(10) }),
+    item({ number: 2, ownerBotId: 'b-studio-idle', title: 'Revisão', status: 'reviewing', updatedAtMs: at(20) }),
+    item({ number: 3, ownerBotId: 'b-runner', title: 'Aguardando', status: 'waiting', updatedAtMs: at(30) }),
+    item({ number: 4, ownerBotId: 'b-local', title: 'Local', status: 'planned', updatedAtMs: at(40) })
+  ]
+  const workingState = filterBotsByState(hostBots, items, 'working')
+  assert.deepEqual(workingState.map((entry) => entry.id), ['b-studio-work'])
+  assert.deepEqual(
+    filterBotsByHost(workingState, 'env:remote-studio').map((entry) => entry.id),
+    ['b-studio-work']
+  )
+  assert.deepEqual(
+    filterBotsByHost(workingState, 'env:eu-runner').map((entry) => entry.id),
+    []
+  )
+  assert.deepEqual(
+    filterBotsByHost(filterBotsByState(hostBots, items, 'waiting-review'), 'local').map((entry) => entry.id),
+    []
+  )
+  assert.deepEqual(
+    filterBotsByHost(filterBotsByState(hostBots, items, 'non-idle'), 'env:remote-studio').map((entry) => entry.id),
+    ['b-studio-work', 'b-studio-idle']
+  )
+  assert.deepEqual(
+    filterBotsByHost(filterBotsByState(hostBots, items, 'non-idle'), 'env:eu-runner').map((entry) => entry.id),
+    ['b-runner']
+  )
+
+  // Recorte equivalente a engineFilter/quickFilter aplicado antes do hostFilter.
+  const engineScoped = hostBots.filter((entry) => entry.agent === 'opencode')
+  const stateScoped = filterBotsByState(engineScoped, items, 'non-idle')
+  const options = buildHostFilterOptions(hostBots, stateScoped)
+  assert.deepEqual(
+    options.options.map((option) => [option.value, option.count]),
+    [
+      ['all', 3],
+      ['local', 0],
+      ['env:remote-studio', 2],
+      ['env:eu-runner', 1],
+      ['ssh', 3]
+    ]
+  )
+  assert.deepEqual(
+    filterBotsByHost(stateScoped, options.options[2].value).map((entry) => entry.id),
+    ['b-studio-work', 'b-studio-idle']
+  )
+
+  const savedOrder = ['b-fallback-ssh', 'b-local', 'b-studio-idle', 'b-studio-work', 'b-runner']
+  for (const mode of ['activity', 'manual'] as const) {
+    const full = resolveDisplayedBots(hostBots, items, savedOrder, mode)
+    const filteredThenOrdered = resolveDisplayedBots(
+      filterBotsByHost(hostBots, 'ssh'),
+      items,
+      savedOrder,
+      mode
+    )
+    const orderedThenFiltered = full.filter((entry) => matchesBotHostFilter(entry, 'ssh'))
+    assert.deepEqual(
+      filteredThenOrdered.map((entry) => entry.id),
+      orderedThenFiltered.map((entry) => entry.id),
+      `hostFilter não altera a ordenação ${mode}`
+    )
+  }
+  const allFilter: HostFilterValue = HOST_FILTER_ALL
+  assert.equal(
+    resolveDisplayedBots(hostBots, items, savedOrder, 'manual', null).map((entry) => entry.id)[0],
+    resolveDisplayedBots(filterBotsByHost(hostBots, allFilter), items, savedOrder, 'manual', null)[0].id
+  )
 })

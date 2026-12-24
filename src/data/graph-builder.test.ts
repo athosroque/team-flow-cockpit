@@ -755,6 +755,138 @@ test('bot expõe paused e linked vindos do bot list', () => {
   assert.deepEqual(snap.bots[0].linked, ['GitHub', 'Linear'])
 })
 
+test('BotNode expõe identidade de host/ambiente: local, remoto nomeado e fallback SSH sem inventar modelo', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'local-bot', id: 'bot-local', name: 'Local Bot', agent: 'opencode' }),
+      record({
+        folder: 'studio-bot',
+        id: 'bot-studio',
+        name: 'Studio Bot',
+        agent: 'opencode',
+        hostKind: 'ssh'
+      }),
+      record({
+        folder: 'fallback-bot',
+        id: 'bot-fallback',
+        name: 'Fallback Bot',
+        agent: 'opencode',
+        hostKind: 'ssh'
+      }),
+      record({
+        folder: 'detail-bot',
+        id: 'bot-detail',
+        name: 'Detail Bot',
+        agent: 'opencode',
+        hostKind: 'ssh'
+      })
+    ],
+    botMeta: [
+      {
+        id: 'bot-local',
+        name: 'Local Bot',
+        agent: 'opencode',
+        hostKind: 'local',
+        hostId: 'local'
+      },
+      {
+        id: 'bot-studio',
+        name: 'Studio Bot',
+        agent: 'opencode',
+        hostKind: 'ssh',
+        hostId: 'runtime:studio-env',
+        hostDetail: 'remote-studio',
+        hostEnvironment: 'remote-studio'
+      },
+      {
+        id: 'bot-fallback',
+        name: 'Fallback Bot',
+        agent: 'opencode',
+        hostKind: 'ssh'
+      },
+      {
+        id: 'bot-detail',
+        name: 'Detail Bot',
+        agent: 'opencode',
+        hostKind: 'ssh',
+        hostDetail: 'eu-runner'
+      }
+    ],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  const byId = new Map(snap.bots.map((bot) => [bot.id, bot]))
+  const local = byId.get('bot-local')
+  assert.equal(local?.hostKind, 'local')
+  assert.equal(local?.hostId, 'local')
+  assert.equal(local?.hostDetail, undefined)
+  assert.equal(local?.hostEnvironment, undefined)
+  assert.equal(local?.modelStatus, 'unspecified')
+
+  const studio = byId.get('bot-studio')
+  assert.equal(studio?.hostKind, 'ssh')
+  assert.equal(studio?.hostId, 'runtime:studio-env')
+  assert.equal(studio?.hostDetail, 'remote-studio')
+  assert.equal(studio?.hostEnvironment, 'remote-studio')
+  assert.equal(studio?.modelStatus, 'unspecified')
+
+  const fallback = byId.get('bot-fallback')
+  assert.equal(fallback?.hostKind, 'ssh')
+  assert.equal(fallback?.hostId, undefined)
+  assert.equal(fallback?.hostDetail, undefined)
+  assert.equal(fallback?.hostEnvironment, undefined)
+  assert.equal(fallback?.modelStatus, 'unspecified')
+
+  const detail = byId.get('bot-detail')
+  assert.equal(detail?.hostKind, 'ssh')
+  assert.equal(detail?.hostDetail, 'eu-runner')
+  assert.equal(detail?.hostEnvironment, 'eu-runner', 'compatibilidade: hostDetail vira hostEnvironment')
+})
+
+test('BotNode.hostEnvironment sobrevive à compactação de snapshot', () => {
+  const environments = ['remote-studio', 'eu-runner', 'gpu-cloud', 'remote-studio', 'eu-runner', 'gpu-cloud']
+  const botRecords = environments.map((_, index) =>
+    record({
+      folder: `remote-bot-${index}`,
+      id: `bot-remote-${index}`,
+      name: `Remote Bot ${index}`,
+      agent: 'opencode',
+      hostKind: 'ssh',
+      fullRoleLabel: 'Papel longo da automação '.repeat(200)
+    })
+  )
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: botRecords,
+    botMeta: botRecords.map((bot, index) => ({
+      id: bot.id,
+      name: bot.name,
+      agent: bot.agent,
+      hostKind: 'ssh' as const,
+      hostDetail: environments[index],
+      hostEnvironment: environments[index]
+    })),
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {}
+  })
+  assert.ok(utf8ByteLength(JSON.stringify(snap)) > 16_384)
+  const compacted = compactSnapshotToByteBudget(snap, 16_384)
+  assert.equal(compacted.compacted, true)
+  assert.equal(compacted.withinBudget, true)
+  assert.equal(compacted.snapshot.bots.length, 6)
+  const byId = new Map(compacted.snapshot.bots.map((bot) => [bot.id, bot]))
+  botRecords.forEach((bot, index) => {
+    assert.equal(byId.get(bot.id)?.hostEnvironment, environments[index])
+  })
+})
+
 test('modelLabelFor extrai provider/model dinamicamente e não assume DeepSeek sem modelo real', () => {
   assert.equal(modelLabelFor('opencode/opencode-go/deepseek-v4.1-flash'), 'OpenCode Go · deepseek-v4.1-flash')
   assert.equal(modelLabelFor('opencode/opencode/claude-sonnet'), 'OpenCode · claude-sonnet')

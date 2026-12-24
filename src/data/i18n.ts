@@ -61,6 +61,11 @@ export interface PanelStrings {
   orderActivity: string
   orderManual: string
   resetOrder: string
+  hostFilterGroupLabel: string
+  hostFilterAllTitle: string
+  hostFilterLocalTitle: string
+  hostFilterSshTitle: string
+  hostFilterEnvTitle: (label: string) => string
   emptyFilterBots: string
   showAllBots: string
   clearFilters: string
@@ -217,6 +222,11 @@ const PT_BR: PanelStrings = {
   orderActivity: 'Por atividade',
   orderManual: 'Manual',
   resetOrder: 'Resetar',
+  hostFilterGroupLabel: 'Filtrar bots por host ou ambiente',
+  hostFilterAllTitle: 'Mostrar todos os ambientes',
+  hostFilterLocalTitle: 'Mostrar apenas bots do host local',
+  hostFilterSshTitle: 'Mostrar apenas bots remotos via SSH',
+  hostFilterEnvTitle: (label) => `Filtrar por ambiente ${label}`,
   emptyFilterBots: 'Nenhum bot corresponde ao filtro atual.',
   showAllBots: 'Mostrar todos os bots',
   clearFilters: 'Limpar filtros',
@@ -372,6 +382,11 @@ const EN: PanelStrings = {
   orderActivity: 'By activity',
   orderManual: 'Manual',
   resetOrder: 'Reset',
+  hostFilterGroupLabel: 'Filter bots by host or environment',
+  hostFilterAllTitle: 'Show all environments',
+  hostFilterLocalTitle: 'Show local host bots only',
+  hostFilterSshTitle: 'Show remote SSH bots only',
+  hostFilterEnvTitle: (label) => `Filter by environment ${label}`,
   emptyFilterBots: 'No bots match the current filter.',
   showAllBots: 'Show all bots',
   clearFilters: 'Clear filters',
@@ -506,6 +521,10 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Bots do time', 'Team bots'],
   ['⚡ Por atividade', '⚡ By activity'],
   ['⋮⋮ Manual', '⋮⋮ Manual'],
+  ['Filtrar bots por host ou ambiente', 'Filter bots by host or environment'],
+  ['Mostrar todos os ambientes', 'Show all environments'],
+  ['Mostrar apenas bots do host local', 'Show local host bots only'],
+  ['Mostrar apenas bots remotos via SSH', 'Show remote SSH bots only'],
   ['↺ Resetar', '↺ Reset'],
   ['Sem itens no filtro atual.', 'No items match the current filter.'],
   ['Expandir colunas', 'Expand columns'],
@@ -689,6 +708,7 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/· Há (\d+)([smhd])/g, '· $1$2 ago')
     .replace(/· Agora\b/g, '· Just now')
     .replace(/^Abrir Home de (.+)$/, 'Open $1 Home')
+    .replace(/^Filtrar por ambiente (.+)$/, 'Filter by environment $1')
     .replace(/^Abrir chat de /, 'Open chat of ')
     .replace(/^Subcards paralelos do bot: /, 'Parallel bot subcards: ')
     .replace(/cache \(reaproveitado\)/g, 'cache (reused)')
@@ -731,7 +751,7 @@ export function translatePanelDomToEnglish(container: {
   }>
 }): void {
   const selector =
-    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .pipe-backlog-btn, .kb-backlog-btn, .drawer-backlog-btn, .backlog-bring-btn, .bot-recency, .bot-scope-count, .bot-legend-item, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-home-name, .bot-secondary-chat-row, .bot-secondary-chat-title, .bot-secondary-chat-title-btn, .bot-secondary-chat-open, .bot-secondary-chat-meta, .bot-secondary-chat-state, .thread-title-link, .thread-worker-name, .thread-copy-id, .task-checklist-head, .task-checklist-label, .task-checklist-current, .task-checklist-count, .task-checklist-text, .task-checklist-more, .task-checklist-head-right, .insights-block-title, .insights-loading, .insights-empty, .insights-empty-line, .insights-worker-stage, .insights-duration, .insights-model-pill, .insights-ctx-pill, .insights-alert-pill, .insights-profile-badge, .insights-scout-badge, .insights-strategy, .insights-stage-index, .insights-stage-title, .insights-stage-status, .insights-skill-name, .insights-skill-status, .insights-badge-trunc, .insights-badge-partial, .insights-skill-count, .insights-note, .insights-subhead, .insights-long-path, .insights-long-size, .insights-time-label, .insights-time-value'
+    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .bots-host-filter, .bots-host-btn, .bots-host-btn-label, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .pipe-backlog-btn, .kb-backlog-btn, .drawer-backlog-btn, .backlog-bring-btn, .bot-recency, .bot-scope-count, .bot-legend-item, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-home-name, .bot-secondary-chat-row, .bot-secondary-chat-title, .bot-secondary-chat-title-btn, .bot-secondary-chat-open, .bot-secondary-chat-meta, .bot-secondary-chat-state, .thread-title-link, .thread-worker-name, .thread-copy-id, .task-checklist-head, .task-checklist-label, .task-checklist-current, .task-checklist-count, .task-checklist-text, .task-checklist-more, .task-checklist-head-right, .insights-block-title, .insights-loading, .insights-empty, .insights-empty-line, .insights-worker-stage, .insights-duration, .insights-model-pill, .insights-ctx-pill, .insights-alert-pill, .insights-profile-badge, .insights-scout-badge, .insights-strategy, .insights-stage-index, .insights-stage-title, .insights-stage-status, .insights-skill-name, .insights-skill-status, .insights-badge-trunc, .insights-badge-partial, .insights-skill-count, .insights-note, .insights-subhead, .insights-long-path, .insights-long-size, .insights-time-label, .insights-time-value'
   for (const el of container.querySelectorAll(selector)) {
     if (el.childNodes) {
       for (const node of el.childNodes) {

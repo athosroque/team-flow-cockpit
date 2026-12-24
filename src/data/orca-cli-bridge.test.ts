@@ -6,6 +6,7 @@ import * as path from 'node:path'
 import { assert, test } from 'orca/testing'
 import {
   assertSafeArg,
+  botServerLabel,
   buildCmdCommandLine,
   CLI_CONCURRENCY,
   createBridge,
@@ -1776,6 +1777,167 @@ test('botListLocalFailed: falha local com remoto OK expõe fallback e limpa ao r
   })
   await remoteOnly.botList(true)
   assert.equal(remoteOnly.botListLocalFailed(), false)
+})
+
+test('botList local descobre bots ativos com server sem opt-in e roteia cada ambiente pareado', async () => {
+  const calls: string[][] = []
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    calls.push(args)
+    if (args[0] === 'bot' && args[1] === 'list') {
+      cb(
+        null,
+        JSON.stringify({
+          ok: true,
+          result: {
+            bots: [
+              { id: 'l1', name: 'Local Bot', agent: 'opencode', paused: false, chats: { count: 1 } },
+              {
+                id: 'r1',
+                name: 'Studio Bot',
+                agent: 'opencode',
+                paused: false,
+                server: { name: 'remote-studio', on: 'studio-env' }
+              },
+              {
+                id: 'r2',
+                name: 'Runner Bot',
+                agent: 'antigravity',
+                server: { name: 'eu-runner', on: 'runner-id' }
+              },
+              {
+                id: 'r-paused',
+                name: 'Legacy Paused',
+                agent: 'opencode',
+                paused: true,
+                server: { name: 'remote-studio', on: 'studio-env' }
+              }
+            ]
+          }
+        }),
+        ''
+      )
+      return
+    }
+    cb(null, '{"ok":true,"result":{}}', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: true
+  })
+
+  const bots = await bridge.botList(true)
+  assert.deepEqual(bots.map((bot) => bot.id), ['l1', 'r1', 'r2'])
+  assert.equal(
+    calls.filter((args) => args[0] === 'bot' && args[1] === 'list').length,
+    1,
+    'descoberta local usa só o bot list sem --environment'
+  )
+  assert.equal(calls.some((args) => args.includes('--environment')), false)
+  assert.equal(bridge.botScopeFor('Local Bot', 'l1'), 'local')
+  assert.equal(bridge.botEnvironmentFor('Local Bot', 'l1'), null)
+  assert.equal(bridge.botScopeFor('Studio Bot', 'r1'), 'remote')
+  assert.equal(bridge.botEnvironmentFor('Studio Bot', 'r1'), 'studio-env')
+  assert.equal(bridge.botScopeFor('Runner Bot', 'r2'), 'remote')
+  assert.equal(bridge.botEnvironmentFor('Runner Bot', 'r2'), 'runner-id')
+  assert.equal(bots.find((bot) => bot.id === 'r1')?.server?.name, 'remote-studio')
+})
+
+test('botList local: homônimo remoto pausado nunca sobrescreve, duplica ou corrompe bot local ativo', async () => {
+  const localActiveWithRemotePaused = (shareId: boolean) => {
+    const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+      if (args[0] === 'bot' && args[1] === 'list') {
+        cb(
+          null,
+          JSON.stringify({
+            ok: true,
+            result: {
+              bots: [
+                { id: shareId ? 'same-id' : 'l1', name: 'Shared Bot', agent: 'opencode', paused: false },
+                {
+                  id: shareId ? 'same-id' : 'r-paused',
+                  name: 'Shared Bot',
+                  agent: 'opencode',
+                  paused: true,
+                  server: { name: 'remote-studio', on: 'studio-env' }
+                }
+              ]
+            }
+          }),
+          ''
+        )
+        return
+      }
+      cb(null, '{"ok":true,"result":{}}', '')
+    }) as unknown as typeof execFile
+    return createBridge({
+      platform: 'linux',
+      command: 'orca',
+      execFile: exec,
+      targetEnvironment: 'local',
+      includeLocalBots: true
+    })
+  }
+
+  for (const shareId of [false, true]) {
+    const bridge = localActiveWithRemotePaused(shareId)
+    const bots = await bridge.botList(true)
+    assert.equal(bots.length, 1, `shareId=${shareId}: só o bot local ativo permanece`)
+    const local = bots[0]
+    assert.equal(local.name, 'Shared Bot')
+    assert.equal(local.paused, false)
+    assert.equal(local.server, undefined, 'bot local não pode herdar server do remoto pausado')
+    assert.equal(bridge.botScopeFor('Shared Bot', local.id), 'local')
+    assert.equal(bridge.botScopeFor('Shared Bot'), 'local')
+    assert.equal(bridge.botEnvironmentFor('Shared Bot', local.id), null)
+  }
+})
+
+test('botList local preserva bot remoto ativo sem nome de ambiente como ssh fallback (sem hostId privado)', async () => {
+  const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {
+    if (args[0] === 'bot' && args[1] === 'list') {
+      cb(
+        null,
+        JSON.stringify({
+          ok: true,
+          result: {
+            bots: [
+              { id: 'r-unnamed', name: 'Unnamed Bot', agent: 'opencode', server: {} },
+              {
+                id: 'r-name-only',
+                name: 'Name Only Bot',
+                agent: 'opencode',
+                server: { name: 'gpu-cloud', on: '' }
+              }
+            ]
+          }
+        }),
+        ''
+      )
+      return
+    }
+    cb(null, '{"ok":true,"result":{}}', '')
+  }) as unknown as typeof execFile
+  const bridge = createBridge({
+    platform: 'linux',
+    command: 'orca',
+    execFile: exec,
+    targetEnvironment: 'local',
+    includeLocalBots: true
+  })
+
+  const bots = await bridge.botList(true)
+  assert.deepEqual(bots.map((bot) => bot.id), ['r-unnamed', 'r-name-only'])
+  assert.equal(bridge.botScopeFor('Unnamed Bot', 'r-unnamed'), 'remote')
+  assert.equal(bridge.botEnvironmentFor('Unnamed Bot', 'r-unnamed'), null)
+  assert.equal(bridge.botScopeFor('Name Only Bot', 'r-name-only'), 'remote')
+  assert.equal(bridge.botEnvironmentFor('Name Only Bot', 'r-name-only'), 'gpu-cloud')
+  assert.equal(botServerLabel({ server: { name: 'remote-studio', on: 'studio-env' } }), 'remote-studio')
+  assert.equal(botServerLabel({ server: { name: '', on: 'eu-runner' } }), 'eu-runner')
+  assert.equal(botServerLabel({ server: {} }), null)
+  assert.equal(botServerLabel(null), null)
 })
 
 test('noteFailure: chamada local não culpa o ambiente remoto configurado no diagnostics', async () => {

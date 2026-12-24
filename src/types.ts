@@ -608,6 +608,8 @@ export interface BotNode {
   hostKind?: HostKind
   /** Nome real do ambiente remoto, para tooltip. */
   hostDetail?: string
+  /** Nome universal do ambiente remoto vindo do Orca (`server.name` ou `server.on`); ausente em local/fallback SSH. */
+  hostEnvironment?: string
   /** Tokens acumulados da sessão nativa do chat exibido no card (Home ou chat aberto). */
   chatTokens?: TokenUsageSummary
   /** Rodadas da sessão nativa atual do chat exibido (mesmo escopo de `chatTokens`). */
@@ -999,6 +1001,8 @@ export interface BotMeta {
   hostKind?: HostKind
   /** Nome real do ambiente remoto, para tooltip. */
   hostDetail?: string
+  /** Nome universal do ambiente remoto (`server.name` ou `server.on` do Orca). */
+  hostEnvironment?: string
 }
 
 /** `links[].pr` pode vir como URL (`string`), objeto estruturado ou `null` no JSON real. */
