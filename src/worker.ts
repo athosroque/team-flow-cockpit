@@ -57,6 +57,7 @@ import { WorkerAlertTracker, type WorkerAlertEvent } from './data/worker-alerts'
 import { goHomeBack, openBot, openWorkspace, type OpenHost } from './data/open-actions'
 import { focusWorkerTerminal, peekWorkerTerminal } from './data/terminal-peek'
 import { readWorkerReport } from './data/worker-report-reader'
+import { readItemInsights } from './data/item-insights-reader'
 import { compactModelLabel, resolveThresholds } from './data/view-helpers'
 import {
   buildMemoryDiagnosticsResult,
@@ -1932,6 +1933,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
   track(
     orca.panels.handle('action:worker-report', async (input) => readWorkerReport(input))
+  )
+  track(
+    orca.panels.handle('action:item-insights', async (input) => readItemInsights(input))
   )
   track(
     orca.panels.handle('bridge:reset-cache', async () => {

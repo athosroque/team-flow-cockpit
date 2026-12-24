@@ -4,6 +4,8 @@ import type {
   AlertsSnoozeState,
   DoneHistoryResult,
   DoneHistoryWindow,
+  ItemInsights,
+  ItemInsightsInput,
   MemoryDiagnosticsResult,
   OpenActionResult,
   OpenBotInput,
@@ -38,6 +40,8 @@ declare module 'orca' {
     'action:terminal-focus': { input: TerminalFocusInput; output: TerminalFocusResult }
     /** Lê relatório final e metadados reais de um worker no orchestration.db/snapshot. */
     'action:worker-report': { input: WorkerReportInput; output: WorkerReportDetails }
+    /** Lê insights reais do Drawer de um item sob demanda (fora do snapshot). */
+    'action:item-insights': { input: ItemInsightsInput; output: ItemInsights }
     'action:diagnostics-memory': { output: MemoryDiagnosticsResult }
     /** Limpa caches do bridge e devolve o snapshot atualizado. */
     'bridge:reset-cache': { output: TelemetrySnapshot }
