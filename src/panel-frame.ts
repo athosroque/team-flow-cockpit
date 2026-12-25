@@ -71,6 +71,13 @@ import {
 import { buildDemoSnapshot } from './data/demo-fixture'
 import { agentIconFor } from './data/agent-icons'
 import {
+  deriveBotCardActivity,
+  formatHomeDonutScopeText,
+  type BotCardActivity,
+  type BotCardActiveWorkerSummary,
+  type BotCardPriorityTone
+} from './data/bot-card-activity'
+import {
   KANBAN_STAGE_ORDER,
   groupItemsByStage,
   loadSavedPipelineViewMode,
@@ -1089,6 +1096,14 @@ function recentNonHomeChatMeta(chat: RecentNonHomeChat): string {
   return roundsPart
 }
 
+function botChannelActivityFor(
+  bot: BotNode,
+  now: number,
+  locale: PanelLocale = activePanelLocale()
+): BotCardActivity {
+  return deriveBotCardActivity({ bot, workers: bot.activeWorkers, nowMs: now, locale })
+}
+
 function recentChatActivityMs(chat: RecentNonHomeChat): number | undefined {
   const value = chat.lastActivityAtMs ?? chat.activityAtMs
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
@@ -1109,12 +1124,28 @@ function chatAgoPillText(atMs: number | undefined, now: number): string {
 }
 
 function chatAgoStateText(chat: RecentNonHomeChat, now: number): string {
-  const atMs = recentChatActivityMs(chat)
-  const age = formatAgeCompact(atMs, now)
-  if (chat.isRunning === true) {
-    return age ? `● Executando · ${age}` : '● Executando'
-  }
-  return chatAgoPillText(atMs, now)
+  return chatAgoPillText(recentChatActivityMs(chat), now)
+}
+
+function sameChatId(left: string | null | undefined, right: string | null | undefined): boolean {
+  const first = (left ?? '').trim().toLowerCase()
+  const second = (right ?? '').trim().toLowerCase()
+  return Boolean(first && second && first === second)
+}
+
+function chatMatchesActiveChat(
+  chat: RecentNonHomeChat,
+  sessionId: string,
+  activeChat: BotCardActivity['activeChat']
+): boolean {
+  if (!activeChat) return false
+  const activeIds = [activeChat.chatId, activeChat.sessionId].filter(
+    (id): id is string => typeof id === 'string' && Boolean(id.trim())
+  )
+  const chatIds = [chat.chatId, chat.sessionId, sessionId].filter(
+    (id): id is string => typeof id === 'string' && Boolean(id.trim())
+  )
+  return chatIds.some((chatId) => activeIds.some((activeId) => sameChatId(chatId, activeId)))
 }
 
 function recentChatListedInSubcards(bot: BotNode, chatId: string): boolean {
@@ -1132,24 +1163,67 @@ function recentNonHomeChatHtml(
   now: number = relativeNow(),
   bots: readonly BotNode[] = snapshot?.bots ?? []
 ): string {
-  const chat = bot.recentNonHomeChat
+  const locale = activePanelLocale(snapshot)
+  const activity = botChannelActivityFor(bot, now, locale)
+  const recentChat = bot.recentNonHomeChat
+  const activeChat = activity.nonHomeChatActive ? activity.activeChat : null
+  const syntheticChat: RecentNonHomeChat | undefined =
+    !recentChat && activeChat
+      ? {
+          sessionId: activeChat.sessionId ?? activeChat.chatId ?? '',
+          chatId: activeChat.chatId ?? activeChat.sessionId ?? '',
+          title: activeChat.title ?? undefined,
+          hostId: bot.hostId,
+          roundsCount: 0,
+          activityAtMs: activeChat.activityAtMs ?? undefined,
+          lastActivityAtMs: activeChat.activityAtMs ?? undefined,
+          isActive: true,
+          isRunning: true,
+          status: 'active'
+        }
+      : undefined
+  const chat = recentChat ?? syntheticChat
   if (!chat) return ''
-  const sessionId = (chat.chatId || chat.sessionId || '').trim()
+  const sessionId = (
+    recentChat
+      ? recentChat.chatId || recentChat.sessionId || ''
+      : activeChat?.chatId || activeChat?.sessionId || ''
+  ).trim()
   if (sessionId && recentChatListedInSubcards(bot, sessionId)) return ''
+  if (!recentChat && activeChat) {
+    const activeIds = [activeChat.chatId, activeChat.sessionId].filter(
+      (id): id is string => typeof id === 'string' && Boolean(id.trim())
+    )
+    if (activeIds.some((id) => recentChatListedInSubcards(bot, id))) return ''
+  }
   const origin = resolveChatOrigin(chat, bots, activePanelLocale(snapshot))
   const displayTitle = origin.subject
-  const meta = recentNonHomeChatMeta(chat)
+  const meta = recentChat ? recentNonHomeChatMeta(recentChat) : ''
   const atMs = recentChatActivityMs(chat)
-  const isRunning = chat.isRunning === true
+  const activeForRow = Boolean(
+    activeChat &&
+      activity.nonHomeChatActive &&
+      (chat.isRunning === true || chatMatchesActiveChat(chat, sessionId, activeChat))
+  )
+  const activeAtMs = activeForRow ? activeChat?.activityAtMs ?? atMs : atMs
+  const isRunning = activeForRow || chat.isRunning === true
   const hostId = (chat.hostId ?? bot.hostId ?? '').trim()
-  const stateLabel = chatAgoStateText(chat, now)
-  const stateClass = `pill bot-secondary-chat-state${isRunning ? ' st-work' : ''}`
-  const stateAttrs = atMs
-    ? ` data-relative-at="${atMs}" data-relative-kind="chat-ago" data-chat-running="${isRunning ? '1' : '0'}"`
-    : ` data-chat-running="${isRunning ? '1' : '0'}"`
-  const stateTitle = atMs
-    ? `Última atividade real do chat: ${formatBrasiliaDateTime(atMs)}`
-    : 'Sem atividade registrada para este chat'
+  const stateLabel = activeForRow
+    ? activity.activeChatStatusLabel ?? activeChat?.statusLabel ?? chatAgoStateText(chat, now)
+    : chatAgoStateText(chat, now)
+  const stateClass = activeForRow
+    ? 'pill bot-secondary-chat-state is-chat-active'
+    : `pill bot-secondary-chat-state${isRunning ? ' st-work' : ''}`
+  const stateAttrs = activeForRow
+    ? `${activeAtMs ? ` data-relative-at="${activeAtMs}" data-relative-kind="chat-active"` : ''} data-chat-running="1"`
+    : atMs
+      ? ` data-relative-at="${atMs}" data-relative-kind="chat-ago" data-chat-running="${isRunning ? '1' : '0'}"`
+      : ` data-chat-running="${isRunning ? '1' : '0'}"`
+  const stateTitle = activeForRow
+    ? stateLabel
+    : atMs
+      ? `Última atividade real do chat: ${formatBrasiliaDateTime(atMs)}`
+      : 'Sem atividade registrada para este chat'
   const tooltip = [
     origin.sentByLabel,
     `Abrir chat de ${bot.name}: ${displayTitle}`,
@@ -1166,11 +1240,16 @@ function recentNonHomeChatHtml(
     .join(' · ')
   const avatar = chatOriginAvatarHtml(origin)
   const titleSpan = `<span class="bot-secondary-chat-title" title="${escapeHtml(displayTitle)}">${escapeHtml(displayTitle)}</span>`
-  const metaSpan = `<span class="bot-secondary-chat-meta" title="${esc(meta)}">${esc(meta)}</span>`
+  const metaSpan = meta
+    ? `<span class="bot-secondary-chat-meta" title="${esc(meta)}">${esc(meta)}</span>`
+    : ''
   const stateSpan = `<span class="${stateClass}"${stateAttrs} title="${esc(stateTitle)}">${esc(stateLabel)}</span>`
   const rowKey = sessionId ? `recent-chat:${esc(sessionId)}` : `recent-chat:${esc(bot.id)}`
+  const rowClass = activeForRow
+    ? 'bot-secondary-chat-row is-chat-active'
+    : 'bot-secondary-chat-row'
   if (!sessionId) {
-    return `<div class="bot-secondary-chat-row bot-secondary-chat-row-static" data-dom-key="${rowKey}">
+    return `<div class="${rowClass} bot-secondary-chat-row-static" data-dom-key="${rowKey}">
         <span class="bot-secondary-chat-main bot-secondary-chat-static" title="${escapeHtml(origin.sentByLabel || displayTitle)}">
           ${avatar}
           ${titleSpan}
@@ -1189,7 +1268,7 @@ function recentNonHomeChatHtml(
   ]
     .filter(Boolean)
     .join(' ')
-  return `<div class="bot-secondary-chat-row" data-dom-key="${rowKey}" data-recent-chat-row="${esc(sessionId)}">
+  return `<div class="${rowClass}" data-dom-key="${rowKey}" data-recent-chat-row="${esc(sessionId)}">
         <button type="button" class="bot-secondary-chat-main bot-secondary-chat-link" ${openAttrs} title="${escapeHtml(tooltip)}" aria-label="${escapeHtml(tooltip)}">
           ${avatar}
           ${titleSpan}
@@ -2799,6 +2878,17 @@ function activityFeedHtml(
     </div>`
 }
 
+function activeChatAgeLabel(atMs: number | undefined, now: number): string {
+  if (typeof atMs !== 'number' || !Number.isFinite(atMs) || atMs <= 0) return ''
+  const totalSeconds = Math.max(0, Math.floor((now - atMs) / 1000))
+  if (totalSeconds < 60) return '< 1m'
+  const totalMinutes = Math.floor(totalSeconds / 60)
+  if (totalMinutes < 60) return `${totalMinutes}m`
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`
+}
+
 /** Duração compacta decorrida desde `atMs` (`37s`, `5m`, `2h`, `3d`). */
 function elapsedCompact(atMs: number | undefined, now: number): string {
   if (!atMs) return ''
@@ -2822,15 +2912,18 @@ function refreshRelativeTimes(): void {
       if (!Number.isFinite(at) || at <= 0) continue
       const kind = el.dataset.relativeKind
       if (kind === 'chat-ago') {
-        const age = formatAgeCompact(at, now)
-        const label =
-          el.dataset.chatRunning === '1'
-            ? age
-              ? `● Executando · ${age}`
-              : '● Executando'
-            : chatAgoPillText(at, now)
+        const label = chatAgoPillText(at, now)
         el.textContent =
           activePanelLocale() === 'en' ? translateUiTextToEnglish(label) : label
+        continue
+      }
+      if (kind === 'chat-active') {
+        const age = activeChatAgeLabel(at, now)
+        const label =
+          activePanelLocale() === 'en'
+            ? `● active${age ? ` · ${age}` : ''}`
+            : `● ativo${age ? ` · ${age}` : ''}`
+        el.textContent = label
         continue
       }
       el.textContent =
@@ -4013,9 +4106,10 @@ function botVisualStateFor(bot: BotNode, attentionKinds: Set<WorkerAttentionKind
 
 function botStatusDotHtml(
   visual: ReturnType<typeof botVisualStateFor>,
-  hiddenFromA11y = true
+  hiddenFromA11y = true,
+  activityTone: BotCardPriorityTone = 'idle'
 ): string {
-  return `<span class="bot-status-dot ${visual.dotClass}" title="Estado: ${esc(visual.stateLabel)}"${hiddenFromA11y ? ' aria-hidden="true"' : ''}></span>`
+  return `<span class="bot-status-dot ${visual.dotClass} bot-activity-${activityTone}" data-activity-tone="${activityTone}" title="Estado: ${esc(visual.stateLabel)}"${hiddenFromA11y ? ' aria-hidden="true"' : ''}></span>`
 }
 
 /** Sessão Home do próprio bot: já aparece no topo do card e nunca vira subcard duplicado. */
@@ -4184,6 +4278,14 @@ function botCompactCard(
   const dimmed = hasSelectedBot && !isSelected ? 'dimmed' : ''
   const now = relativeNow()
   const str = panelStrings()
+  const locale = activePanelLocale()
+  const activity = botChannelActivityFor(bot, now, locale)
+  const workerLines = botActiveWorkerLinesHtml(
+    bot,
+    activity,
+    recentNonHomeChatHtml(bot, now) !== '',
+    locale
+  )
   const attentionKinds = botAttentionKinds(bot)
   const visual = botVisualStateFor(bot, attentionKinds, now)
   const cardTone = visual.tone
@@ -4201,12 +4303,13 @@ function botCompactCard(
     ? `Última atividade real do bot (BRT): ${formatBrasiliaDateTime(lastAtMs)}`
     : 'Sem atividade registrada para este bot'
   const toggleTitle = focusMode && roleTitle ? roleTitle : `Expandir card de ${bot.name}`
+  const tone = activity.priorityTone
   return `
-    <div class="bot-card bot-card-compact pa-row pa-row-compact bot-row-precision bot-state-${cardTone} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed}" data-dom-key="bot:${esc(bot.id)}" data-bot-card="${esc(bot.id)}" data-bot-id="${esc(bot.id)}" data-idle-compact="1" data-toggle-idle-bot="${esc(bot.id)}">
+    <div class="bot-card bot-card-compact pa-row pa-row-compact bot-row-precision bot-state-${cardTone} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed} bot-activity-${tone}" data-dom-key="bot:${esc(bot.id)}" data-bot-card="${esc(bot.id)}" data-bot-id="${esc(bot.id)}" data-activity-tone="${tone}" data-idle-compact="1" data-toggle-idle-bot="${esc(bot.id)}">
       <div class="bot-compact-row">
-        <span class="bot-avatar-hit">
+        <span class="bot-avatar-hit bot-activity-${tone}" data-activity-tone="${tone}">
           ${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'sm')}
-          ${botStatusDotHtml(visual, false)}
+          ${botStatusDotHtml(visual, false, tone)}
         </span>
         ${nameButton}
         <button type="button" class="bot-compact-toggle" data-toggle-idle-bot="${esc(bot.id)}" data-dom-key="bot-idle-toggle:${esc(bot.id)}" aria-expanded="false" title="${esc(toggleTitle)}">
@@ -4218,6 +4321,8 @@ function botCompactCard(
         ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
       </div>
       ${recentNonHomeChatSlotHtml(bot, now)}
+      ${workerLines.linked}
+      ${workerLines.unlinked}
       ${botChatTaskChecklistSlotHtml(bot, str)}
       ${botHomeTaskChecklistSlotHtml(bot, str)}
     </div>`
@@ -4231,10 +4336,18 @@ function botCard(
 ): string {
   const now = relativeNow()
   const str = panelStrings()
+  const locale = activePanelLocale()
   const idleClean = isIdleCleanBot(bot)
   if (idleClean && !expandedIdleBots.has(bot.id)) {
     return botCompactCard(bot, hasSelectedBot, allowDrag, ownerLabel)
   }
+  const activity = botChannelActivityFor(bot, now, locale)
+  const workerLines = botActiveWorkerLinesHtml(
+    bot,
+    activity,
+    recentNonHomeChatHtml(bot, now) !== '',
+    locale
+  )
   const isSelected = selectedBotId === bot.id
   const dimmed = hasSelectedBot && !isSelected ? 'dimmed' : ''
   const attentionKinds = botAttentionKinds(bot)
@@ -4272,6 +4385,7 @@ function botCard(
   const scopeLabel = botScopeLabel(bot)
   const effectiveCap = botEffectiveContextCap(bot)
   const contextRing = buildContextRingModel(bot.chatRounds, effectiveCap)
+  const contextReadout = formatHomeDonutScopeText(contextRing.readoutText, locale)
   const contextTitle = botContextTitle(bot, effectiveCap)
   const lastAtMs = botLastActivityMs(bot)
   const workingNow = visual.isExecuting
@@ -4279,19 +4393,11 @@ function botCard(
     activeNow: workingNow,
     inactiveHours: visual.isInactive ? undefined : Number.MAX_SAFE_INTEGER
   })
-  const recencyTitle = botRecencyTitle(recency, scopeLabel)
   const openCount = openItemsOf(bot).length
   const itemPill =
     openCount > 0
       ? `<span class="bot-meta-text bot-items pa-items-tag" title="${esc(`${openCount} ${openCount === 1 ? 'item aberto' : 'itens abertos'} de ${bot.name}`)}">${openCount} ${openCount === 1 ? 'item' : 'itens'}</span>`
       : ''
-  const homeExecuting = Boolean(
-    homeSession && homeSession.state === 'working' && !homeSession.permissionBlocked
-  )
-  const homeLivePill = homeExecuting && homeSession ? botHomeLivePill(homeSession, now) : ''
-  const recencyPill =
-    homeLivePill ||
-    `<span class="bot-meta-text bot-recency bot-recency-${recency.tone}" data-bot-recency-at="${lastAtMs ?? ''}" data-bot-recency-active="${workingNow ? '1' : '0'}" title="${esc(recencyTitle)}">${esc(recency.label)}</span>`
   const scopeFixedPill = botScopePill(subcards)
   const homePromptLine = botHomePromptLine(bot, homeSession, recency.stale)
   const providerBadge = botProviderBadgeHtml(bot)
@@ -4334,13 +4440,14 @@ function botCard(
     ? ''
     : `<span class="bot-role bot-desc pa-role" title="${esc(roleTitle)}">${esc(roleText)}</span>`
   const activeAccent = workingNow || isSelected
+  const tone = activity.priorityTone
   return `
-    <div class="bot-card pa-row bot-row-precision bot-state-${cardTone}${activeAccent ? ' active-accent' : ''} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed} ${recency.stale ? 'bot-inactive' : ''}${idleClean ? ' bot-card-idle-expanded' : ''}" data-dom-key="bot:${esc(bot.id)}" data-bot-card="${esc(bot.id)}" data-bot-id="${esc(bot.id)}" data-idle-expanded="${idleClean ? '1' : '0'}" data-bot-visual-state="${esc(visual.key)}">
+    <div class="bot-card pa-row bot-row-precision bot-state-${cardTone}${activeAccent ? ' active-accent' : ''} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed} ${recency.stale ? 'bot-inactive' : ''}${idleClean ? ' bot-card-idle-expanded' : ''} bot-activity-${tone}" data-dom-key="bot:${esc(bot.id)}" data-bot-card="${esc(bot.id)}" data-bot-id="${esc(bot.id)}" data-activity-tone="${tone}" data-idle-expanded="${idleClean ? '1' : '0'}" data-bot-visual-state="${esc(visual.key)}">
       <div class="bot-head pa-row-main">
         <div class="pa-id">
-          <span class="bot-avatar-hit" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot">
+          <span class="bot-avatar-hit bot-activity-${tone}" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot" data-activity-tone="${tone}">
             ${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'sm')}
-            ${botStatusDotHtml(visual)}
+            ${botStatusDotHtml(visual, true, tone)}
           </span>
           <div class="bot-head-text pa-name-wrap"${headerTitle ? ` title="${esc(headerTitle)}"` : ''}>
             <div class="bot-name-line pa-name-line">
@@ -4348,7 +4455,7 @@ function botCard(
               ${badges}
               ${isSelected ? '<span class="pill selected-pill" title="Filtro ativo neste bot">filtro ativo</span>' : ''}
               ${itemPill}
-              ${recencyPill}
+              <span class="bot-activity-head" data-bot-activity-head="${esc(bot.id)}">${botCardActivityHeadInnerHtml(bot, activity, now)}</span>
               ${hostBadge}
               ${scopeFixedPill}
             </div>
@@ -4359,7 +4466,7 @@ function botCard(
         </div>
         <div class="pa-ctx-col bot-ctx-col">
           ${botContextRingHtml(bot, contextRing, contextTitle)}
-          <span class="pa-ctx-readout bot-ctx-readout mono" data-ctx-readout="${esc(bot.id)}" title="${esc(contextTitle)}">${esc(contextRing.readoutText)}</span>
+          <span class="pa-ctx-readout bot-ctx-readout mono" data-ctx-readout="${esc(bot.id)}" title="${esc(contextTitle)}">${esc(contextReadout)}</span>
         </div>
         <div class="bot-actions pa-actions">
           ${collapseButton}
@@ -4371,9 +4478,140 @@ function botCard(
       ${homePromptLine}
       ${threads}
       ${recentNonHomeChatSlotHtml(bot, now)}
+      ${workerLines.linked}
+      ${workerLines.unlinked}
       ${botChatTaskChecklistSlotHtml(bot, str)}
       ${botHomeTaskChecklistSlotHtml(bot, str)}
     </div>`
+}
+
+function botCardHeaderPillsHtml(activity: BotCardActivity): string {
+  if (activity.priorityTone === 'idle' || activity.headerPills.length === 0) return ''
+  return activity.headerPills
+    .map((pill) => {
+      const pulse = pill.tone === 'worker' ? ' bot-activity-pill-pulse' : ''
+      return `<span class="pill bot-activity-pill bot-activity-pill-${pill.tone}${pulse}" data-bot-activity-pill="${pill.kind}" data-activity-pill-tone="${pill.tone}" title="${esc(pill.text)}">${esc(pill.text)}</span>`
+    })
+    .join('')
+}
+
+function botCardActivityHeadInnerHtml(
+  bot: BotNode,
+  activity: BotCardActivity,
+  now: number
+): string {
+  const attentionKinds = botAttentionKinds(bot)
+  const visual = botVisualStateFor(bot, attentionKinds, now)
+  const lastAtMs = botLastActivityMs(bot)
+  const workingNow = visual.isExecuting
+  const recency = formatRoundRecency(lastAtMs, now, {
+    activeNow: workingNow,
+    inactiveHours: visual.isInactive ? undefined : Number.MAX_SAFE_INTEGER
+  })
+  const recencyTitle = botRecencyTitle(recency, botScopeLabel(bot))
+  const homeSession = botHomeSession(bot)
+  const homeExecuting = Boolean(
+    homeSession && homeSession.state === 'working' && !homeSession.permissionBlocked
+  )
+  const homeLivePill =
+    activity.homeActive && homeExecuting && homeSession ? botHomeLivePill(homeSession, now) : ''
+  const idleHeaderText = activity.idleHeaderText
+  const recencyPill = idleHeaderText
+    ? `<span class="bot-meta-text bot-recency bot-recency-idle" data-bot-activity-idle="${esc(bot.id)}" title="${esc(idleHeaderText)}">${esc(idleHeaderText)}</span>`
+    : homeLivePill ||
+      `<span class="bot-meta-text bot-recency bot-recency-${recency.tone}" data-bot-recency-at="${lastAtMs ?? ''}" data-bot-recency-active="${workingNow ? '1' : '0'}" title="${esc(recencyTitle)}">${esc(recency.label)}</span>`
+  return `${botCardHeaderPillsHtml(activity)}${recencyPill}`
+}
+
+function botWorkerDescriptionTitle(
+  execution: WorkerExecution | undefined,
+  summary: BotCardActiveWorkerSummary
+): string {
+  const raw =
+    execution?.fullTitle ||
+    execution?.title ||
+    execution?.usage?.taskTitle ||
+    summary.description ||
+    summary.dispatchId
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
+  return cleaned || summary.description
+}
+
+function botWorkerSubLineHtml(
+  bot: BotNode,
+  summary: BotCardActiveWorkerSummary,
+  locale: PanelLocale
+): string {
+  const str = getPanelStrings(locale)
+  const description = summary.description || summary.dispatchId
+  const execution = bot.activeWorkers.find(
+    (worker) =>
+      worker.dispatchId.trim().toLowerCase() === summary.dispatchId.trim().toLowerCase()
+  )
+  const descriptionTitle = botWorkerDescriptionTitle(execution, summary)
+  const pctHtml =
+    summary.contextPct !== null
+      ? `<span class="bot-worker-sub-pct" title="${esc(`${summary.contextPct}%`)}">${summary.contextPct}%</span>`
+      : ''
+  const workspaceTarget = execution ? workerWorkspaceTarget(execution) : undefined
+  const workspaceId =
+    workspaceTarget?.workspaceId ?? (execution ? '' : summary.workspaceId ?? '')
+  const branch = workspaceTarget?.branch ?? execution?.worktreeBranch ?? ''
+  const identityKey = workspaceTarget?.identityKey ?? execution?.worktreeIdentityKey ?? ''
+  const hostId = workspaceTarget?.hostId ?? execution?.hostId ?? ''
+  const workspaceAttrs = workspaceId
+    ? [
+        `data-open-worker-workspace="${esc(workspaceId)}"`,
+        branch ? `data-workspace-branch="${esc(branch)}"` : '',
+        identityKey ? `data-workspace-identity="${esc(identityKey)}"` : '',
+        hostId ? `data-workspace-host="${esc(hostId)}"` : '',
+        `data-open-dispatch="${esc(summary.dispatchId)}"`,
+        'data-open-exec-state="active"'
+      ]
+        .filter(Boolean)
+        .join(' ')
+    : ''
+  const openTitle = `Abrir workspace do worker: ${description}`
+  const workspaceOpenHtml = workspaceAttrs
+    ? `<button type="button" class="bot-worker-sub-open" ${workspaceAttrs} title="${esc(openTitle)}" aria-label="${esc(openTitle)}">↗</button>`
+    : ''
+  return `<div class="bot-worker-sub-line" data-dom-key="worker-sub:${esc(summary.id || summary.dispatchId)}" data-worker-dispatch="${esc(summary.id)}">
+      <span class="bot-worker-sub-tag">${esc(str.botCardWorkerTag)}</span>
+      <span class="bot-worker-sub-desc" title="${esc(descriptionTitle)}">${esc(description)}</span>
+      ${pctHtml}
+      ${workspaceOpenHtml}
+      <span class="bot-worker-sub-status" title="${esc(summary.statusLabel)}">${esc(summary.statusLabel)}</span>
+    </div>`
+}
+
+function botWorkerLinesBlockHtml(
+  bot: BotNode,
+  workers: readonly BotCardActiveWorkerSummary[],
+  kind: 'linked' | 'unlinked',
+  locale: PanelLocale
+): string {
+  if (workers.length === 0) return ''
+  const lines = workers.map((worker) => botWorkerSubLineHtml(bot, worker, locale)).join('')
+  return `<div class="bot-worker-lines bot-worker-lines-${kind}" data-dom-key="bot-worker-lines:${esc(bot.id)}:${kind}" data-bot-worker-lines="${kind}">${lines}</div>`
+}
+
+function botActiveWorkerLinesHtml(
+  bot: BotNode,
+  activity: BotCardActivity,
+  chatRowDisplayed: boolean,
+  locale: PanelLocale
+): { linked: string; unlinked: string } {
+  if (activity.activeWorkers.length === 0) return { linked: '', unlinked: '' }
+  const linkedWorkers = activity.activeWorkers.filter(
+    (worker) => chatRowDisplayed && worker.linkedToDisplayedChat
+  )
+  const unlinkedWorkers = activity.activeWorkers.filter(
+    (worker) => !(chatRowDisplayed && worker.linkedToDisplayedChat)
+  )
+  return {
+    linked: botWorkerLinesBlockHtml(bot, linkedWorkers, 'linked', locale),
+    unlinked: botWorkerLinesBlockHtml(bot, unlinkedWorkers, 'unlinked', locale)
+  }
 }
 
 interface LegendState {
@@ -4876,6 +5114,7 @@ function updateTelemetrySlotsDom(snap: TelemetrySnapshot): void {
 
 function updateContextRingsDom(snap: TelemetrySnapshot): void {
   const botsById = new Map(snap.bots.map((bot) => [bot.id, bot]))
+  const locale = activePanelLocale(snap)
   for (const ringEl of root.querySelectorAll<HTMLElement>('[data-ctx-ring]')) {
     const bot = botsById.get(ringEl.dataset.ctxRing ?? '')
     if (!bot) continue
@@ -4889,8 +5128,85 @@ function updateContextRingsDom(snap: TelemetrySnapshot): void {
     const cap = botEffectiveContextCap(bot)
     const ring = buildContextRingModel(bot.chatRounds, cap)
     const title = botContextTitle(bot, cap)
-    if (readout.textContent !== ring.readoutText) readout.textContent = ring.readoutText
+    const readoutText = formatHomeDonutScopeText(ring.readoutText, locale)
+    if (readout.textContent !== readoutText) readout.textContent = readoutText
     if (readout.getAttribute('title') !== title) readout.setAttribute('title', title)
+  }
+}
+
+const BOT_ACTIVITY_TONES: readonly BotCardPriorityTone[] = ['idle', 'home', 'chat', 'worker']
+
+function syncActivityTone(el: HTMLElement, tone: BotCardPriorityTone): void {
+  if (el.getAttribute('data-activity-tone') !== tone) el.setAttribute('data-activity-tone', tone)
+  for (const candidate of BOT_ACTIVITY_TONES) {
+    const className = `bot-activity-${candidate}`
+    const active = candidate === tone
+    if (el.classList.contains(className) !== active) el.classList.toggle(className, active)
+  }
+}
+
+function updateBotWorkerLinesForCard(
+  card: HTMLElement,
+  bot: BotNode,
+  activity: BotCardActivity,
+  now: number,
+  snap: TelemetrySnapshot,
+  translate: boolean
+): void {
+  const chatRowDisplayed = recentNonHomeChatHtml(bot, now, snap.bots) !== ''
+  const blocks = botActiveWorkerLinesHtml(bot, activity, chatRowDisplayed, activePanelLocale(snap))
+  for (const kind of ['linked', 'unlinked'] as const) {
+    const html = kind === 'linked' ? blocks.linked : blocks.unlinked
+    const existing = card.querySelector<HTMLElement>(`[data-bot-worker-lines="${kind}"]`)
+    if (!html) {
+      if (existing) existing.remove()
+      continue
+    }
+    if (existing) {
+      patchSlotHtml(existing, html, translate)
+      continue
+    }
+    const holder = document.createElement('div')
+    holder.innerHTML = html.trim()
+    const node = holder.firstElementChild as HTMLElement | null
+    if (!node) continue
+    if (kind === 'linked') {
+      const anchor = card.querySelector<HTMLElement>('[data-recent-chat-slot]')
+      if (anchor && typeof anchor.insertAdjacentElement === 'function') {
+        anchor.insertAdjacentElement('afterend', node)
+      } else {
+        card.appendChild(node)
+      }
+    } else {
+      const anchor = card.querySelector<HTMLElement>('.task-checklist-slot')
+      if (anchor && typeof anchor.insertAdjacentElement === 'function') {
+        anchor.insertAdjacentElement('beforebegin', node)
+      } else {
+        card.appendChild(node)
+      }
+    }
+    if (translate) translatePanelDomToEnglish(node)
+  }
+}
+
+function updateBotCardActivityDom(snap: TelemetrySnapshot): void {
+  const botsById = new Map(snap.bots.map((bot) => [bot.id, bot]))
+  const now = relativeNow(snap)
+  const locale = activePanelLocale(snap)
+  const translate = locale === 'en'
+  for (const card of root.querySelectorAll<HTMLElement>('[data-bot-card]')) {
+    const bot = botsById.get(card.dataset.botCard ?? '')
+    if (!bot) continue
+    const activity = botChannelActivityFor(bot, now, locale)
+    syncActivityTone(card, activity.priorityTone)
+    for (const target of card.querySelectorAll<HTMLElement>('[data-activity-tone]')) {
+      syncActivityTone(target, activity.priorityTone)
+    }
+    const head = card.querySelector<HTMLElement>('[data-bot-activity-head]')
+    if (head) {
+      patchSlotHtml(head, botCardActivityHeadInnerHtml(bot, activity, now), translate)
+    }
+    updateBotWorkerLinesForCard(card, bot, activity, now, snap, translate)
   }
 }
 
@@ -4909,6 +5225,7 @@ function updateHostFilterDom(snap: TelemetrySnapshot): void {
 function patchTelemetryDom(snap: TelemetrySnapshot): void {
   updateContextRingsDom(snap)
   updateTelemetrySlotsDom(snap)
+  updateBotCardActivityDom(snap)
   updateTaskChecklistDom(snap)
   updateHostFilterDom(snap)
   const chip = root.querySelector<HTMLElement>('[data-toggle-sys]')
@@ -6192,7 +6509,7 @@ async function runOpenBot(target: HTMLElement): Promise<void> {
 }
 
 async function runOpenWorkspace(target: HTMLElement): Promise<void> {
-  const workspaceId = target.dataset.openWorkspace ?? ''
+  const workspaceId = target.dataset.openWorkspace ?? target.dataset.openWorkerWorkspace ?? ''
   if (!workspaceId) {
     showToast('Este item não tem workspace vinculado para abrir.')
     return
@@ -6506,7 +6823,7 @@ root.addEventListener('error', handleImageError, true)
 drawer.addEventListener('error', handleImageError, true)
 
 const DRAG_START_BLOCK_SELECTOR =
-  'button, a, input, select, textarea, code, .thread-body, [data-open-item], [data-open-bot], [data-open-workspace], [data-toggle-thread]'
+  'button, a, input, select, textarea, code, .thread-body, [data-open-item], [data-open-bot], [data-open-workspace], [data-open-worker-workspace], [data-toggle-thread]'
 
 function resetBotCardDraggable(): void {
   dragArmState = resetBotDragArmState(
@@ -6788,7 +7105,7 @@ root.addEventListener('click', (event) => {
   }
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-host-filter],[data-host-chip],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-bot-chart-toggle],[data-toggle-empty-belt],[data-belt-backlog-shortcut],[data-select-bot],[data-refresh],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-activity],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
+    '[data-filter],[data-quick],[data-host-filter],[data-host-chip],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-bot-chart-toggle],[data-toggle-empty-belt],[data-belt-backlog-shortcut],[data-select-bot],[data-refresh],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-open-worker-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-activity],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
   )
   if (!target) return
   if (target.dataset.backlogAction !== undefined) {
@@ -7004,6 +7321,12 @@ root.addEventListener('click', (event) => {
     return
   }
   if (target.dataset.openWorkspace !== undefined && target.dataset.openWorkspace !== null && target.hasAttribute('data-open-workspace')) {
+    event.preventDefault?.()
+    event.stopPropagation?.()
+    void runOpenWorkspace(target)
+    return
+  }
+  if (target.dataset.openWorkerWorkspace !== undefined && target.hasAttribute('data-open-worker-workspace')) {
     event.preventDefault?.()
     event.stopPropagation?.()
     void runOpenWorkspace(target)

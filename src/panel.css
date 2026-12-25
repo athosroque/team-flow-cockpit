@@ -33,6 +33,16 @@
   --tf-engine-oc-ink: color-mix(in srgb, var(--tf-engine-oc) 62%, var(--tf-fg));
   --tf-host-remote-ink: color-mix(in srgb, var(--tf-host-remote) 62%, var(--tf-fg));
   --tf-host-nb-ink: color-mix(in srgb, var(--tf-host-nb) 62%, var(--tf-fg));
+  /* Canais do card de bot: Home verde, chat filho azul, worker âmbar, ocioso neutro.
+     A tinta adaptativa via --tf-fg mantém contraste AA nos temas claro e escuro do Orca. */
+  --tf-bot-home: #22c55e;
+  --tf-bot-home-ink: color-mix(in srgb, var(--tf-bot-home) 55%, var(--tf-fg));
+  --tf-bot-chat: #38bdf8;
+  --tf-bot-chat-ink: color-mix(in srgb, var(--tf-bot-chat) 55%, var(--tf-fg));
+  --tf-bot-worker: #f59e0b;
+  --tf-bot-worker-ink: color-mix(in srgb, var(--tf-bot-worker) 58%, var(--tf-fg));
+  --tf-bot-idle: var(--tf-muted);
+  --tf-bot-idle-ink: var(--tf-muted);
   /* Rodada a rodada: ♻ cache lilás, novo azul; faixas de contexto verde/laranja/vermelho. */
   --tf-token-cache: #b39bfa;
   --tf-token-new: #5aa7ff;
@@ -3082,6 +3092,160 @@ span.handoff-pill { cursor: default; }
   font-size: 10px;
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--tf-fg) 14%, transparent);
 }
+
+/* ---------- Canais de atividade do card de bot (item 160) ---------- */
+@keyframes bot-activity-dot-pulse {
+  0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--bot-activity-color) 24%, transparent); }
+  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--bot-activity-color) 10%, transparent); }
+}
+@keyframes bot-activity-ring-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--bot-activity-color) 62%, transparent); }
+  50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--bot-activity-color) 30%, transparent); }
+}
+@keyframes bot-activity-pill-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .72; }
+}
+.bot-card[data-activity-tone="home"] { --bot-activity-color: var(--tf-bot-home); --bot-activity-ink: var(--tf-bot-home-ink); }
+.bot-card[data-activity-tone="chat"] { --bot-activity-color: var(--tf-bot-chat); --bot-activity-ink: var(--tf-bot-chat-ink); }
+.bot-card[data-activity-tone="worker"] { --bot-activity-color: var(--tf-bot-worker); --bot-activity-ink: var(--tf-bot-worker-ink); }
+.bot-card[data-activity-tone="idle"] { --bot-activity-color: var(--tf-bot-idle); --bot-activity-ink: var(--tf-bot-idle-ink); }
+.bot-activity-head {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.pill.bot-activity-pill {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  font-size: 9.5px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.pill.bot-activity-pill-home {
+  color: var(--tf-bot-home-ink);
+  background: color-mix(in srgb, var(--tf-bot-home) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tf-bot-home) 42%, var(--tf-border));
+}
+.pill.bot-activity-pill-chat {
+  color: var(--tf-bot-chat-ink);
+  background: color-mix(in srgb, var(--tf-bot-chat) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tf-bot-chat) 42%, var(--tf-border));
+}
+.pill.bot-activity-pill-worker {
+  color: var(--tf-bot-worker-ink);
+  background: color-mix(in srgb, var(--tf-bot-worker) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tf-bot-worker) 44%, var(--tf-border));
+}
+.bot-activity-pill-pulse { animation: bot-activity-pill-pulse 1.8s ease-in-out infinite; }
+.bot-card:not([data-activity-tone="idle"]) .bot-status-dot {
+  background: var(--bot-activity-color);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bot-activity-color) 22%, transparent);
+  animation: bot-activity-dot-pulse 1.8s ease-in-out infinite;
+}
+.bot-card:not([data-activity-tone="idle"]) .bot-avatar-hit .avatar {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--bot-activity-color) 55%, transparent);
+  animation: bot-activity-ring-pulse 1.8s ease-in-out infinite;
+}
+.bot-secondary-chat-row.is-chat-active .chat-origin-avatar {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--tf-bot-chat) 55%, transparent);
+  color: var(--tf-bot-chat-ink);
+}
+.bot-secondary-chat-row.is-chat-active .chat-origin-avatar-fallback {
+  background: color-mix(in srgb, var(--tf-bot-chat) 16%, transparent);
+  color: var(--tf-bot-chat-ink);
+}
+.bot-secondary-chat-state.is-chat-active {
+  color: var(--tf-bot-chat-ink);
+  background: color-mix(in srgb, var(--tf-bot-chat) 13%, transparent);
+  border-color: color-mix(in srgb, var(--tf-bot-chat) 42%, var(--tf-border));
+  flex-shrink: 0;
+}
+.bot-worker-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 4px;
+  margin-left: 38px;
+}
+.bot-worker-sub-line {
+  display: flex;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+  padding: 3px 7px;
+  border-left: 2px solid var(--tf-bot-worker);
+  border-radius: 0 5px 5px 0;
+  background: color-mix(in srgb, var(--tf-bot-worker) 9%, transparent);
+  font-size: 10px;
+  line-height: 1.4;
+}
+.bot-worker-sub-tag {
+  flex: 0 0 auto;
+  font-family: var(--tf-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  color: var(--tf-bot-worker-ink);
+  white-space: nowrap;
+}
+.bot-worker-sub-desc {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--tf-fg);
+}
+.bot-worker-sub-pct {
+  flex: 0 0 auto;
+  font-family: var(--tf-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--tf-text-2);
+  padding: 0 5px;
+  border: 1px solid var(--tf-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tf-muted) 8%, transparent);
+  white-space: nowrap;
+}
+.bot-worker-sub-open {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--tf-bot-worker-ink);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0 2px;
+  border-radius: 4px;
+}
+.bot-worker-sub-open:hover { text-decoration: underline; }
+.bot-worker-sub-open:focus-visible { outline: 2px solid var(--orca-ring, var(--tf-wait)); outline-offset: 1px; }
+.bot-worker-sub-status {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-family: var(--tf-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--tf-bot-worker-ink);
+}
+@media (prefers-reduced-motion: reduce) and (min-width: 0px) {
+  .bot-card:not([data-activity-tone="idle"]) .bot-status-dot,
+  .bot-card:not([data-activity-tone="idle"]) .bot-avatar-hit .avatar,
+  .bot-activity-pill-pulse {
+    animation: none;
+  }
+}
 .pa-name-wrap { min-width: 0; flex: 1 1 auto; }
 .pa-name-line { min-width: 0; }
 .pa-bot-list .pa-name {
@@ -3533,6 +3697,7 @@ span.handoff-pill { cursor: default; }
   .bot-home-prompt { margin-left: 0; }
   .pa-bot-list .bot-chart-block:not(.bot-chart-collapsed) { margin-left: 0; }
   .pa-bot-list .bot-recent-chat-slot { margin-left: 0; }
+  .pa-bot-list .bot-worker-lines { margin-left: 0; }
   .pa-bot-list .threads { padding-left: 0; }
 }
 
@@ -3567,6 +3732,8 @@ span.handoff-pill { cursor: default; }
   .pa-bot-list .bot-chart-area { height: 42px; }
   .bot-secondary-chat-row { gap: 4px 5px; font-size: 10px; }
   .bot-secondary-chat-meta, .bot-secondary-chat-state { font-size: 9px; }
+  .pill.bot-activity-pill { font-size: 9px; }
+  .bot-worker-sub-line { gap: 3px 5px; padding: 3px 6px; }
   .chat-origin-avatar { width: 18px; height: 18px; flex-basis: 18px; }
 }
 
