@@ -258,13 +258,15 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   assert.equal(drawerProbe.expected.itemNumber, 143)
 })
 
-test('fixtures: bot-card-visibility cobre Opção A + Adendo, anti-regressão e geometria 420/560/920', () => {
+test('fixtures: bot-card-visibility cobre Opção A + Adendo + Opção B, anti-regressão e geometria 420/560/920', () => {
   const scenario = loadScenarios().find((entry) => entry.id === 'bot-card-visibility')
   assert.ok(scenario)
   assert.equal(scenario.width, NARROW_WIDTH)
   assert.deepEqual(scenario.geometryViewports, [NARROW_WIDTH, DRAWER_MID_WIDTH, WIDE_WIDTH])
   assert.deepEqual(scenario.visibilityGeometrySelectors, BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS)
   assert.deepEqual(BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS, ['420px', '560px', '920px'])
+  assert.ok(BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.includes('.bot-delegation-toggle'))
+  assert.ok(BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.includes('.bot-delegation-dropdown'))
   assert.deepEqual(scenario.expectedBotIds, [
     'bot-vis-recent',
     'bot-vis-chat',
@@ -274,6 +276,7 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo, anti-regressão e 
     'bot-vis-target',
     'bot-vis-multi-sender',
     'bot-vis-multi-target',
+    'bot-vis-multi-target-b',
     'bot-vis-deleg-local',
     'bot-vis-local-target'
   ])
@@ -309,10 +312,13 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo, anti-regressão e 
     'home-active-worker-sub-line',
     'home-active-worker-no-duplicate-sub-line',
     'home-active-worker-no-green-st-work',
-    'delegation-banner',
-    'delegation-prefix',
+    'delegation-pill',
+    'delegation-arrow',
     'delegation-target',
+    'delegation-live-short',
     'delegation-chevron',
+    'delegation-dropdown-below-head',
+    'delegation-no-legacy-banner',
     'delegation-avatar',
     'delegation-avatar-neutral-dot',
     'delegation-avatar-no-colored-dot',
@@ -323,8 +329,14 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo, anti-regressão e 
     'recent-pedido-long-ellipsis',
     'home-active-pedido-short-no-ellipsis',
     'worker-thread-chart-collapsed',
+    'multi-delegation-pill',
+    'multi-delegation-avatars',
     'multi-delegation-entries',
-    'local-delegation-dot-active'
+    'multi-delegation-handoff-chat-line',
+    'multi-target-b-no-delegation',
+    'local-delegation-dot-active',
+    'local-delegation-pill',
+    'local-delegation-dropdown-closed'
   ]) {
     assert.ok(checkIds.includes(id), `check ausente: ${id}`)
   }
@@ -337,7 +349,9 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo, anti-regressão e 
   assert.ok(noChannels)
   assert.equal(noChannels.maxCount, 0)
   assert.ok(noChannels.selector.includes('.bot-worker-lines'))
-  assert.ok(noChannels.selector.includes('.bot-delegation-slot'))
+  assert.ok(noChannels.selector.includes('.bot-delegation-pill-slot'))
+  assert.ok(noChannels.selector.includes('.bot-delegation-toggle'))
+  assert.ok(noChannels.selector.includes('.bot-delegation-dropdown-slot'))
 
   const bots = Object.fromEntries(scenario.snapshot.bots.map((bot) => [bot.id, bot]))
   assert.equal(bots['bot-vis-recent'].recentNonHomeChat.isRunning, false)
@@ -491,7 +505,7 @@ test('anti-duplication: .bot-clean-home, tooltip pós-/clear e card ocioso com c
         activityTone: 'idle',
         workerLines: 0,
         delegationSlots: 1,
-        hasDelegationBanner: false
+        hasDelegationPill: false
       }
     ],
     dropdowns: []
@@ -503,11 +517,11 @@ test('anti-duplication: .bot-clean-home, tooltip pós-/clear e card ocioso com c
     cards: [
       {
         botId: 'bot-idle-sender',
-        text: '↗ Em execução via Alvo ⚡ 1 worker ▾',
+        text: '↗ Alvo · ⚡ 1w ▾',
         activityTone: 'idle',
         workerLines: 0,
         delegationSlots: 1,
-        hasDelegationBanner: true
+        hasDelegationPill: true
       }
     ],
     dropdowns: []
@@ -1046,7 +1060,7 @@ test('click-contract: casos positivos limpos retornam PASS', () => {
   assert.equal(clean.results.length, 5)
 })
 
-test('css-geometry: bot-card-visibility cobre os 5 seletores atuais em 420/560/920 e falha em overflow/colisão/cobertura', () => {
+test('css-geometry: bot-card-visibility cobre os seletores atuais em 420/560/920 e falha em overflow/colisão/cobertura', () => {
   const elements = BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.flatMap((selector) =>
     BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS.map((viewport) => ({
       viewport,

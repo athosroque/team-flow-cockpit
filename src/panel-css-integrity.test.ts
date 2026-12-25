@@ -421,7 +421,9 @@ test('Regressão de faxina: legado órfão removido e sem duplicações sobrescr
     'rounds-row', 'rounds-note', 'rr-cache', 'rr-new', 'rr-peak-n', 'bot-rounds',
     'bot-summary', 'bot-summary-pill', 'bot-foot', 'bot-links',
     'desc-details', 'drawer-actions', 'worker-actions', 'filters-toggle', 'has-filters',
-    'host-nb', 'pill.conn', 'mini-time', 'pills', 'tac-chips', 'bot-metrics'
+    'host-nb', 'pill.conn', 'mini-time', 'pills', 'tac-chips', 'bot-metrics',
+    'bot-delegation-slot', 'bot-delegation-prefix', 'bot-delegation-pill',
+    'bot-delegation-pill-worker', 'bot-delegation-pill-chat', 'bot-delegation-overflow'
   ]
   for (const token of removedTokens) {
     const pattern = token.startsWith('pill.')
@@ -468,4 +470,24 @@ test('Regressão de faxina: legado órfão removido e sem duplicações sobrescr
   assert.equal(startsWithRule('.bot-head'), 0)
   assert.equal(startsWithRule('.bot-metrics'), 0)
   assert.ok(rules.some((rule) => rule.container === '' && rule.selector === '.bot-card'))
+})
+
+test('Item 165 Opção B: CSS da pill inline e dropdown abaixo do header substitui a faixa full-width', () => {
+  for (const selector of [
+    '.bot-delegation-pill-slot',
+    '.bot-delegation-toggle',
+    '.bot-delegation-live-short',
+    '.bot-delegation-dropdown-slot',
+    '.bot-delegation-dropdown'
+  ]) {
+    assert.ok(cleanCss.includes(selector), `seletor ausente: ${selector}`)
+  }
+  for (const pattern of [
+    /\.bot-delegation-slot(?![\w-])/,
+    /\.bot-delegation-prefix(?![\w-])/,
+    /\.pill\.bot-delegation-pill(?![\w-])/,
+    /\.bot-delegation-overflow(?![\w-])/
+  ]) {
+    assert.equal(pattern.test(cleanCss), false, `seletor obsoleto da faixa full-width: ${pattern}`)
+  }
 })

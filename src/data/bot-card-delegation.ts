@@ -79,6 +79,10 @@ export interface BotActiveDelegationSummary {
   overflowTargetCount: number
   entries: BotDelegationDropdownEntry[]
   bannerPrefixText: string
+  pillAriaLabel: string
+  pillMultipleText: string
+  pillLiveShortText: string
+  pillLiveTone: BotDelegationLiveTone
 }
 
 export interface BotCardDelegationInput {
@@ -682,7 +686,11 @@ export function deriveBotActiveDelegations(
     visibleTargets: [],
     overflowTargetCount: 0,
     entries: [],
-    bannerPrefixText: fallbackStrings.botCardDelegationBannerPrefix
+    bannerPrefixText: fallbackStrings.botCardDelegationBannerPrefix,
+    pillAriaLabel: '',
+    pillMultipleText: fallbackStrings.botCardDelegationPillMultiple(0),
+    pillLiveShortText: fallbackStrings.botCardDelegationPillChatShort,
+    pillLiveTone: 'chat'
   })
   if (!input || !input.senderBot || !input.snapshot) return empty()
   const ctx = deriveContext(input)
@@ -763,12 +771,29 @@ export function deriveBotActiveDelegations(
     canOpenDrawer: draft.canOpenDrawer,
     targetLines: draft.lines
   }))
+  const totalActiveWorkers = sortedTargets.reduce(
+    (sum, target) => sum + target.activeWorkerCount,
+    0
+  )
+  const pillLiveTone: BotDelegationLiveTone = totalActiveWorkers > 0 ? 'worker' : 'chat'
+  const pillLiveShortText =
+    pillLiveTone === 'worker'
+      ? ctx.strings.botCardDelegationPillWorkerShort(totalActiveWorkers)
+      : ctx.strings.botCardDelegationPillChatShort
+  const pillMultipleText = ctx.strings.botCardDelegationPillMultiple(sortedTargets.length)
+  const pillAriaLabel = ctx.strings.botCardDelegationPillAria(
+    sortedTargets.map((target) => `${target.botName} (${target.livePillText})`).join(' · ')
+  )
   return {
     hasActiveDelegation: true,
     targets: sortedTargets,
     visibleTargets,
     overflowTargetCount: Math.max(0, sortedTargets.length - visibleTargets.length),
     entries,
-    bannerPrefixText: ctx.strings.botCardDelegationBannerPrefix
+    bannerPrefixText: ctx.strings.botCardDelegationBannerPrefix,
+    pillAriaLabel,
+    pillMultipleText,
+    pillLiveShortText,
+    pillLiveTone
   }
 }

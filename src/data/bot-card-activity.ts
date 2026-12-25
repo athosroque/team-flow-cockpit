@@ -10,7 +10,6 @@ import type {
 import { CHAT_ORIGIN_FALLBACK_SUBJECT, resolveChatOrigin } from './chat-origin'
 import { getPanelStrings, type PanelLocale } from './i18n'
 import { buildContextRingModel, effectiveContextCap } from './usage-rounds'
-import { truncatePedidoText } from './pedido-text'
 
 export type BotCardLocale = PanelLocale
 export type BotCardPriorityTone = 'worker' | 'chat' | 'home' | 'idle'

@@ -745,6 +745,7 @@ test('edge d — módulo puro não hardcoda hosts/ambientes nem legado de Home l
   assert.equal(/home\s*limpa|clean\s*home|bot-clean-home/i.test(source), false)
   assert.equal(/\bfrom\s+['"]node:/.test(source), false)
   assert.equal(/\bimport\s+['"]node:/.test(source), false)
+  assert.equal(/\btruncatePedidoText\b/.test(source), false, 'import morto truncatePedidoText')
 })
 
 test('i18n item 160 — chaves pt-BR/en e tradução de DOM sem regressão de Home limpa', () => {
@@ -812,6 +813,16 @@ test('i18n item 160 — chaves pt-BR/en e tradução de DOM sem regressão de Ho
   assert.equal(en.botCardDelegationWorkerPill(3), '⚡ 3 workers')
   assert.equal(pt.botCardDelegationChatPill, '💬 chat ativo')
   assert.equal(en.botCardDelegationChatPill, '💬 active chat')
+  assert.equal(pt.botCardDelegationPillAria('Alvo (⚡ 1 worker)'), 'Delegação ativa: Alvo (⚡ 1 worker)')
+  assert.equal(en.botCardDelegationPillAria('Alvo (⚡ 1 worker)'), 'Active delegation: Alvo (⚡ 1 worker)')
+  assert.equal(pt.botCardDelegationPillMultiple(1), '1 bot')
+  assert.equal(pt.botCardDelegationPillMultiple(2), '2 bots')
+  assert.equal(en.botCardDelegationPillMultiple(3), '3 bots')
+  assert.equal(pt.botCardDelegationPillWorkerShort(2), '⚡ 2w')
+  assert.equal(en.botCardDelegationPillWorkerShort(2), '⚡ 2w')
+  assert.equal(pt.botCardDelegationPillChatShort, '💬')
+  assert.equal(en.botCardDelegationPillChatShort, '💬')
+  assert.equal(translateUiTextToEnglish('Delegação ativa: Alvo'), 'Active delegation: Alvo')
   assert.equal(translateUiTextToEnglish('Recente: Tarefas 5/5'), 'Recent: Tasks 5/5')
   assert.equal(
     translateUiTextToEnglish('Recente: Ajustar card · Há 16h · 5/5'),

@@ -487,11 +487,11 @@ async function collectAntiDuplicationData(page) {
         scopePillCount: card.querySelectorAll('.bot-scope-count, .bot-scope-fixed').length,
         activityTone: card.getAttribute('data-activity-tone') || '',
         workerLines: card.querySelectorAll('.bot-worker-lines').length,
-        delegationSlots: card.querySelectorAll('.bot-delegation-slot').length,
+        delegationSlots: card.querySelectorAll('[data-bot-delegation-slot]').length,
         cleanHomeClassCount: card.querySelectorAll('.bot-clean-home').length,
         cleanHomeTooltipCount,
         legacyClearHintCount,
-        hasDelegationBanner: /Em execução via|Running via/i.test(text)
+        hasDelegationPill: Boolean(card.querySelector('.bot-delegation-toggle'))
       }
     })
     const dropdowns = []

@@ -1536,13 +1536,18 @@ function botActiveDelegationFor(
   locale: PanelLocale
 ): BotActiveDelegationSummary {
   if (!snap) {
+    const strings = getPanelStrings(locale)
     return {
       hasActiveDelegation: false,
       targets: [],
       visibleTargets: [],
       overflowTargetCount: 0,
       entries: [],
-      bannerPrefixText: getPanelStrings(locale).botCardDelegationBannerPrefix
+      bannerPrefixText: strings.botCardDelegationBannerPrefix,
+      pillAriaLabel: '',
+      pillMultipleText: strings.botCardDelegationPillMultiple(0),
+      pillLiveShortText: strings.botCardDelegationPillChatShort,
+      pillLiveTone: 'chat'
     }
   }
   return deriveBotActiveDelegations({
@@ -1554,15 +1559,44 @@ function botActiveDelegationFor(
   })
 }
 
-function botDelegationTargetHtml(target: BotDelegationTargetSummary): string {
+function botDelegationAvatarHtml(target: BotDelegationTargetSummary): string {
   const src = target.avatarSrc || target.mascot
-  const pillClass =
-    target.liveTone === 'worker' ? 'bot-delegation-pill-worker' : 'bot-delegation-pill-chat'
-  return `<span class="bot-delegation-target" data-delegation-target="${esc(target.botId)}">
-      <span class="avatar xs bot-delegation-avatar" style="background:${esc(target.accent)}" data-fallback="${esc(initials(target.botName))}" title="${esc(target.botName)}" aria-hidden="true"><img src="${esc(assetUrl(src))}" alt="" loading="lazy" draggable="false" /></span>
-      <span class="bot-delegation-target-name" title="${esc(target.botName)}">${esc(target.botName)}</span>
-      <span class="pill bot-delegation-pill ${pillClass}" title="${esc(target.livePillText)}">${esc(target.livePillText)}</span>
-    </span>`
+  return `<span class="avatar xs bot-delegation-avatar" data-delegation-target="${esc(target.botId)}" style="background:${esc(target.accent)}" data-fallback="${esc(initials(target.botName))}" title="${esc(target.botName)}" aria-hidden="true"><img src="${esc(assetUrl(src))}" alt="" loading="lazy" draggable="false" /></span>`
+}
+
+function botDelegationPillTargetsHtml(delegation: BotActiveDelegationSummary): string {
+  if (delegation.targets.length > 1) {
+    const avatars = delegation.visibleTargets.map((target) => botDelegationAvatarHtml(target)).join('')
+    return `<span class="bot-delegation-avatars">${avatars}</span><span class="bot-delegation-multi-label">${esc(delegation.pillMultipleText)}</span>`
+  }
+  const target = delegation.visibleTargets[0]
+  if (!target) return ''
+  return `<span class="bot-delegation-target" data-delegation-target="${esc(target.botId)}">${botDelegationAvatarHtml(target)}<span class="bot-delegation-target-name" title="${esc(target.botName)}">${esc(target.botName)}</span></span>`
+}
+
+function botDelegationPillInnerHtml(
+  bot: BotNode,
+  delegation: BotActiveDelegationSummary
+): string {
+  if (!delegation.hasActiveDelegation) return ''
+  const expanded = expandedBotDelegations.has(bot.id)
+  return `<button type="button" class="bot-delegation-toggle" data-bot-delegation-toggle="${esc(bot.id)}" aria-expanded="${expanded ? 'true' : 'false'}" aria-label="${esc(delegation.pillAriaLabel)}" title="${esc(delegation.pillAriaLabel)}">
+      <span class="bot-delegation-arrow" aria-hidden="true">↗</span>
+      ${botDelegationPillTargetsHtml(delegation)}
+      <span class="bot-delegation-sep" aria-hidden="true">·</span>
+      <span class="bot-delegation-live-short bot-delegation-live-short-${delegation.pillLiveTone}">${esc(delegation.pillLiveShortText)}</span>
+      <span class="bot-delegation-chevron" aria-hidden="true">${expanded ? '▴' : '▾'}</span>
+    </button>`
+}
+
+function botDelegationPillSlotHtml(
+  bot: BotNode,
+  delegation: BotActiveDelegationSummary
+): string {
+  const inner = botDelegationPillInnerHtml(bot, delegation)
+  return inner
+    ? `<span class="bot-delegation-pill-slot" data-dom-key="bot-delegation-pill:${esc(bot.id)}" data-bot-delegation-slot="${esc(bot.id)}">${inner}</span>`
+    : ''
 }
 
 function botDelegationEntryHtml(entry: BotDelegationDropdownEntry): string {
@@ -1580,38 +1614,22 @@ function botDelegationEntryHtml(entry: BotDelegationDropdownEntry): string {
   return `<div class="bot-delegation-entry">${itemHtml}${lines}</div>`
 }
 
-function botDelegationSlotInnerHtml(
+function botDelegationDropdownInnerHtml(
   bot: BotNode,
   delegation: BotActiveDelegationSummary
 ): string {
-  if (!delegation.hasActiveDelegation) return ''
-  const expanded = expandedBotDelegations.has(bot.id)
-  const targets = delegation.visibleTargets.map((target) => botDelegationTargetHtml(target)).join('')
-  const overflow =
-    delegation.overflowTargetCount > 0
-      ? `<span class="bot-delegation-overflow">+${delegation.overflowTargetCount}</span>`
-      : ''
+  if (!delegation.hasActiveDelegation || !expandedBotDelegations.has(bot.id)) return ''
   const entries = delegation.entries.map((entry) => botDelegationEntryHtml(entry)).join('')
-  const dropdown =
-    expanded && entries ? `<div class="bot-delegation-dropdown">${entries}</div>` : ''
-  return `<div class="bot-delegation">
-      <button type="button" class="bot-delegation-toggle" data-bot-delegation-toggle="${esc(bot.id)}" aria-expanded="${expanded ? 'true' : 'false'}">
-        <span class="bot-delegation-prefix">↗ ${esc(delegation.bannerPrefixText)}</span>
-        ${targets}
-        ${overflow}
-        <span class="bot-delegation-chevron" aria-hidden="true">${expanded ? '▴' : '▾'}</span>
-      </button>
-      ${dropdown}
-    </div>`
+  return entries ? `<div class="bot-delegation-dropdown">${entries}</div>` : ''
 }
 
-function botDelegationSlotHtml(
+function botDelegationDropdownSlotHtml(
   bot: BotNode,
   delegation: BotActiveDelegationSummary
 ): string {
-  const inner = botDelegationSlotInnerHtml(bot, delegation)
+  const inner = botDelegationDropdownInnerHtml(bot, delegation)
   return inner
-    ? `<div class="bot-delegation-slot" data-dom-key="bot-delegation:${esc(bot.id)}" data-bot-delegation-slot="${esc(bot.id)}">${inner}</div>`
+    ? `<div class="bot-delegation-dropdown-slot" data-dom-key="bot-delegation-dropdown:${esc(bot.id)}" data-bot-delegation-dropdown-slot="${esc(bot.id)}">${inner}</div>`
     : ''
 }
 
@@ -4738,7 +4756,8 @@ function botCompactCard(
     ? `Última atividade real do bot (BRT): ${formatBrasiliaDateTime(lastAtMs)}`
     : 'Sem atividade registrada para este bot'
   const toggleTitle = focusMode && roleTitle ? roleTitle : `Expandir card de ${bot.name}`
-  const delegationSlot = botDelegationSlotHtml(bot, delegation)
+  const delegationPill = botDelegationPillSlotHtml(bot, delegation)
+  const delegationDropdown = botDelegationDropdownSlotHtml(bot, delegation)
   const chatChecklistSlot = recentState.chatChecklistCollapsed
     ? ''
     : botChatTaskChecklistSlotHtml(bot, str)
@@ -4754,6 +4773,7 @@ function botCompactCard(
           ${botStatusDotHtml(visual, false, tone)}
         </span>
         ${nameButton}
+        ${delegationPill}
         <button type="button" class="bot-compact-toggle" data-toggle-idle-bot="${esc(bot.id)}" data-dom-key="bot-idle-toggle:${esc(bot.id)}" aria-expanded="false" title="${esc(toggleTitle)}">
           ${modelHtml}
           ${hostBadge}
@@ -4762,7 +4782,7 @@ function botCompactCard(
         </button>
         ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
       </div>
-      ${delegationSlot}
+      ${delegationDropdown}
       ${recentNonHomeChatSlotHtml(bot, now)}
       ${workerLines.linked}
       ${workerLines.unlinked}
@@ -4869,7 +4889,8 @@ function botCard(
     contextRing,
     locale
   })
-  const delegationSlot = botDelegationSlotHtml(bot, delegation)
+  const delegationPill = botDelegationPillSlotHtml(bot, delegation)
+  const delegationDropdown = botDelegationDropdownSlotHtml(bot, delegation)
   const providerBadge = botProviderBadgeHtml(bot)
   const effortPill = botEffortPill(bot)
   const hostBadge = botHostBadgeHtml(bot)
@@ -4947,6 +4968,7 @@ function botCard(
               ${badges}
               ${isSelected ? '<span class="pill selected-pill" title="Filtro ativo neste bot">filtro ativo</span>' : ''}
               ${itemPill}
+              ${delegationPill}
               <span class="bot-activity-head" data-bot-activity-head="${esc(bot.id)}">${botCardActivityHeadInnerHtml(bot, activity, now)}</span>
               ${hostBadge}
               ${scopeFixedPill}
@@ -4962,9 +4984,9 @@ function botCard(
           ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
         </div>
       </div>
+      ${delegationDropdown}
       ${homeCollapseSlot}
       ${homeBlockHtml}
-      ${delegationSlot}
       ${threads}
       ${recentNonHomeChatSlotHtml(bot, now)}
       ${workerLines.linked}
@@ -5826,32 +5848,54 @@ function reconcileDelegationForCard(
   delegation: BotActiveDelegationSummary,
   translate: boolean
 ): void {
-  const slot = directCardChild(card, (el) => el.hasAttribute('data-bot-delegation-slot'))
-  const inner = botDelegationSlotInnerHtml(bot, delegation)
-  if (!inner) {
-    if (slot) slot.remove()
-    return
+  const pillInner = botDelegationPillInnerHtml(bot, delegation)
+  const pillSlot = card.querySelector<HTMLElement>('[data-bot-delegation-slot]')
+  if (!pillInner) {
+    if (pillSlot) pillSlot.remove()
+  } else if (pillSlot) {
+    patchSlotHtml(pillSlot, pillInner, translate)
+  } else {
+    const node = createCardElement(botDelegationPillSlotHtml(bot, delegation))
+    const nameLine = card.querySelector<HTMLElement>('.bot-name-line')
+    const compactRow = card.querySelector<HTMLElement>('.bot-compact-row')
+    const container = nameLine ?? compactRow
+    if (node && container) {
+      if (nameLine) {
+        const itemPill = nameLine.querySelector<HTMLElement>('.pa-items-tag')
+        const activityHead = nameLine.querySelector<HTMLElement>('[data-bot-activity-head]')
+        if (itemPill) insertAfterElement(itemPill, node)
+        else if (activityHead) nameLine.insertBefore(node, activityHead)
+        else nameLine.appendChild(node)
+      } else {
+        const compactToggle = compactRow!.querySelector<HTMLElement>('.bot-compact-toggle')
+        if (compactToggle) compactRow!.insertBefore(node, compactToggle)
+        else compactRow!.appendChild(node)
+      }
+      if (translate) translatePanelDomToEnglish(node)
+    }
   }
-  if (slot) {
-    patchSlotHtml(slot, inner, translate)
-    return
-  }
-  const node = createCardElement(
-    `<div class="bot-delegation-slot" data-dom-key="bot-delegation:${esc(bot.id)}" data-bot-delegation-slot="${esc(bot.id)}">${inner}</div>`
+
+  const dropdownInner = botDelegationDropdownInnerHtml(bot, delegation)
+  const dropdownSlot = directCardChild(card, (el) =>
+    el.hasAttribute('data-bot-delegation-dropdown-slot')
   )
-  if (!node) return
-  const anchor = directCardChild(
+  if (!dropdownInner) {
+    if (dropdownSlot) dropdownSlot.remove()
+    return
+  }
+  if (dropdownSlot) {
+    patchSlotHtml(dropdownSlot, dropdownInner, translate)
+    return
+  }
+  const dropdownNode = createCardElement(botDelegationDropdownSlotHtml(bot, delegation))
+  if (!dropdownNode) return
+  const header = directCardChild(
     card,
-    (el) =>
-      el.classList.contains('threads') ||
-      el.hasAttribute('data-recent-chat-slot') ||
-      el.hasAttribute('data-bot-worker-lines') ||
-      el.hasAttribute('data-task-checklist-slot') ||
-      el.hasAttribute('data-bot-recent-collapse-slot')
+    (el) => el.classList.contains('bot-head') || el.classList.contains('bot-compact-row')
   )
-  if (anchor && typeof card.insertBefore === 'function') card.insertBefore(node, anchor)
-  else card.appendChild(node)
-  if (translate) translatePanelDomToEnglish(node)
+  if (header) insertAfterElement(header, dropdownNode)
+  else card.appendChild(dropdownNode)
+  if (translate) translatePanelDomToEnglish(dropdownNode)
 }
 
 function updateBotCardCollapseDom(snap: TelemetrySnapshot): void {
