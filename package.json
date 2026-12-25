@@ -3,6 +3,7 @@
   "version": "1.3.0",
   "private": true,
   "scripts": {
+    "test:file": "node scripts/test-file.mjs",
     "ui:audit": "node scripts/ui-audit.mjs"
   },
   "devDependencies": {

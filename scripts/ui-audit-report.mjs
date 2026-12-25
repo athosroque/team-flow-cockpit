@@ -80,7 +80,11 @@ export function buildMarkdownReport(report) {
   lines.push('')
   lines.push('## Artefatos')
   lines.push('')
-  lines.push(`- \`${report.artifacts?.mosaic ?? 'ui-audit-mosaic.png'}\`${report.mosaic ? ` (${report.mosaic.width}×${report.mosaic.height}, ${report.mosaic.bytes} B)` : ''}`)
+  if (report.mosaic) {
+    lines.push(`- \`${report.artifacts?.mosaic ?? 'ui-audit-mosaic.png'}\` (${report.mosaic.width}×${report.mosaic.height}, ${report.mosaic.bytes} B)`)
+  } else {
+    lines.push('- Mosaico não gerado (execução focada com `--scenario`)')
+  }
   lines.push(`- \`${report.artifacts?.reportJson ?? 'ui-audit-report.json'}\``)
   lines.push(`- \`${report.artifacts?.reportMd ?? 'ui-audit-report.md'}\``)
   for (const scenario of scenarios) {
