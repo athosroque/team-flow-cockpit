@@ -1838,11 +1838,17 @@ test('Opção B: pill inline na linha do título mostra worker, dropdown abaixo 
     assert.equal(itemLink!.getAttribute('data-open-item'), 'local:bot-lead:160')
     const liveLine = entries[0].querySelector('.bot-delegation-live-line')
     assert.ok(liveLine)
+    assert.equal(liveLine!.getAttribute('data-delegation-live-tone'), 'worker')
+    assert.ok(liveLine!.classList.contains('bot-delegation-live-line-worker'))
     assert.equal(
       liveLine!.textContent,
       '↳ Orca-Dev · Worker #1 · Corrigir card do bot · ● rodando · 1m42s'
     )
     assert.equal(liveLine!.getAttribute('title'), liveLine!.textContent)
+    const liveStatus = liveLine!.querySelector('.bot-delegation-live-status')
+    assert.ok(liveStatus)
+    assert.ok(liveStatus!.classList.contains('bot-delegation-live-status-worker'))
+    assert.equal(liveStatus!.textContent, '● rodando · 1m42s')
 
     clickElement(dom, itemLink!)
     assert.equal(dom.drawer.hidden, false)
@@ -2016,8 +2022,14 @@ test('Opção B: 1 bot apenas com chat de handoff mostra pill 💬, sub-linha de
     assert.equal(staticTitle.textContent, 'Revisar card do bot')
     assert.equal(staticTitle.textContent.includes('Item #'), false)
     const liveLine = entry.querySelector('.bot-delegation-live-line')!
+    assert.equal(liveLine.getAttribute('data-delegation-live-tone'), 'chat')
+    assert.ok(liveLine.classList.contains('bot-delegation-live-line-chat'))
     assert.equal(liveLine.textContent, '↳ Revisora · Chat de handoff · ● ativo · 2m')
     assert.equal(/·\s*·/.test(liveLine.textContent), false)
+    const liveStatus = liveLine.querySelector('.bot-delegation-live-status')
+    assert.ok(liveStatus)
+    assert.ok(liveStatus!.classList.contains('bot-delegation-live-status-chat'))
+    assert.equal(liveStatus!.textContent, '● ativo · 2m')
     assert.equal(entry.querySelector('.bot-delegation-item-link'), null)
   } finally {
     dom.dispose()
@@ -2918,7 +2930,7 @@ test('Regressão Desvio 2: chat filho ativo usa tom azul, rótulo ● ativo/● 
   }
 })
 
-test('Regressão Desvio 3: worker ativo usa tom âmbar, ⚡ WORKER + ● rodando/● running e não duplica em .bot-worker-sub-line', async () => {
+test('Regressão Desvio 3: worker ativo usa tom verde saudável, ⚡ WORKER + ● rodando/● running e não duplica em .bot-worker-sub-line', async () => {
   const buildSnapshotFor = (language: 'pt-BR' | 'en'): TelemetrySnapshot => {
     const home = homeRef('chat-home-reg-worker', NOW - 15 * HOUR)
     const bot = makeBot({
@@ -2954,7 +2966,15 @@ test('Regressão Desvio 3: worker ativo usa tom âmbar, ⚡ WORKER + ● rodando
       await mountPanelFrame(dom, `regressao-desvio-3-${language}`)
       const card = cardOf(dom, 'bot-reg-worker')
       const thread = card.querySelector('.thread.is-worker-active.st-worker-active')
-      assert.ok(thread, `${language}: thread de worker ativo deveria ter classes âmbar`)
+      assert.ok(thread, `${language}: thread de worker ativo deveria ter classes verdes saudáveis`)
+      const cardTone = card.getAttribute('data-activity-tone')
+      assert.equal(cardTone, 'worker')
+      const avatar = card.querySelector('.bot-avatar-hit')
+      assert.ok(avatar)
+      assert.equal(avatar!.getAttribute('data-activity-tone'), 'worker')
+      const dot = card.querySelector('.bot-status-dot')
+      assert.ok(dot)
+      assert.equal(dot!.getAttribute('data-activity-tone'), 'worker')
       assert.equal(thread!.classList.contains('st-work'), false)
       assert.equal(thread!.querySelector('.bot-worker-sub-tag')!.textContent, '⚡ WORKER #1')
       assert.equal(thread!.querySelectorAll('.bot-worker-sub-tag').length, 1)

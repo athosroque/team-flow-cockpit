@@ -60,6 +60,7 @@ export interface BotDelegationLiveLine {
   description: string | null
   statusLabel: string
   elapsedLabel: string | null
+  liveTone: BotDelegationLiveTone
   /** Linha pronta: `↳ <Bot> · <Worker #N/Chat> · <atividade> · <status>`, sem `·` órfão. */
   text: string
 }
@@ -474,7 +475,8 @@ function liveLine(
   workerLabel: string | null,
   description: string | null,
   statusLabel: string,
-  elapsedLabel: string | null
+  elapsedLabel: string | null,
+  liveTone: BotDelegationLiveTone
 ): BotDelegationLiveLine {
   const text = [`↳ ${targetBotName}`, workerLabel, description, statusLabel]
     .filter((part): part is string => Boolean(part))
@@ -486,6 +488,7 @@ function liveLine(
     description,
     statusLabel,
     elapsedLabel,
+    liveTone,
     text
   }
 }
@@ -524,7 +527,8 @@ function buildTargetLines(
       workerLabel,
       description,
       summary.statusLabel,
-      summary.elapsedLabel || null
+      summary.elapsedLabel || null,
+      'worker'
     )
   })
   if (lines.length > 0) return lines
@@ -556,7 +560,8 @@ function buildTargetLines(
       workerLabel,
       description,
       statusLabel,
-      activeChat.elapsedLabel || null
+      activeChat.elapsedLabel || null,
+      'chat'
     )
   ]
 }

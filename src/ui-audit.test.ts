@@ -324,6 +324,10 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo + Opção B, anti-r
     'delegation-avatar-no-colored-dot',
     'delegation-dedup-single-entry',
     'delegation-dedup-single-live-line',
+    'delegation-live-status-worker',
+    'multi-delegation-handoff-chat-status',
+    'multi-delegation-worker-status',
+    'multi-delegation-live-line-tone-chat',
     'delegation-target-no-slot',
     'delegation-no-clean-legacy',
     'recent-pedido-long-ellipsis',
@@ -616,7 +620,7 @@ test('anti-duplication: worker ativo em .thread e .bot-worker-sub-line ao mesmo 
   assert.ok(result.issues.some((issue) => issue.rule === 'worker-not-duplicated'))
 })
 
-test('anti-duplication: tom azul do chat filho ativo e âmbar do worker ativo são obrigatórios', () => {
+test('anti-duplication: tom azul do chat filho ativo e verde saudável do worker ativo são obrigatórios', () => {
   const wrongChat = evaluateAntiDuplication({
     cards: [
       {
@@ -1347,7 +1351,7 @@ test('fixtures item 158: chat de origem com remetente, fallback discreto, estát
   assert.ok(english.checks.some((check) => check.id === 'release-ended-chat-sent-by-en'))
   assert.ok(english.checks.some((check) => check.id === 'release-ended-chat-clean-title-en'))
   assert.ok(english.checks.some((check) => check.id === 'platform-ended-chat-fallback-avatar-en'))
-  assert.ok(english.checks.some((check) => check.id === 'platform-worker-active-amber' && check.selector.includes('.is-worker-active')))
+  assert.ok(english.checks.some((check) => check.id === 'platform-worker-active-green' && check.selector.includes('.is-worker-active')))
   assert.ok(english.checks.some((check) => check.id === 'validator-running-chat-blue' && check.selector.includes('.is-chat-active')))
 })
 

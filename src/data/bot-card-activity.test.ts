@@ -368,7 +368,7 @@ test('cenário 3 — novo chat ativo sem worker: prioridade chat azul, rótulo �
   assert.equal(openIdleResult.idleHeaderText, 'Home · há 5h (inativa)')
 })
 
-test('cenário 4 — worker rodando com Home 0% (inativa): prioridade worker âmbar, pílula e resumo do worker', () => {
+test('cenário 4 — worker rodando com Home 0% (inativa): prioridade worker verde saudável, pílula e resumo do worker', () => {
   const homeAtZero = bot({
     telemetryChat: {
       sessionId: 'chat-home',
@@ -490,7 +490,7 @@ test('cenário 4 — worker rodando com Home 0% (inativa): prioridade worker âm
   assert.equal(/xeon/i.test(JSON.stringify(noisy)), false)
 })
 
-test('cenário 5 — Home ativa + worker e novo chat + worker: âmbar vence azul/verde e pílulas combinam', () => {
+test('cenário 5 — Home ativa + worker e novo chat + worker: verde saudável do worker vence azul/verde e pílulas combinam', () => {
   const homeAndWorker = bot({
     activeWorkers: [
       homeSession(),
