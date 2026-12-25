@@ -3,11 +3,14 @@ import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
 import {
   deriveBotCardActivity,
+  deriveBotCardHomeCollapse,
+  deriveBotCardRecentCollapse,
   formatHomeDonutScopeText
 } from './bot-card-activity'
 import { getPanelStrings, translateUiTextToEnglish } from './i18n'
 import { toJsonSnapshot } from './json-snapshot'
 import { buildSnapshot } from './graph-builder'
+import { buildContextRingModel } from './usage-rounds'
 import type {
   BotNode,
   LocalUsageSnapshot,
@@ -782,6 +785,46 @@ test('i18n item 160 — chaves pt-BR/en e tradução de DOM sem regressão de Ho
   assert.equal(translateUiTextToEnglish('Home (inativa)'), 'Home (idle)')
   assert.equal(translateUiTextToEnglish('Home limpa'), 'Home limpa')
   assert.equal(translateUiTextToEnglish('Clean Home'), 'Clean Home')
+
+  assert.equal(pt.botCardHomeIdleCollapsed, 'Home (ociosa)')
+  assert.equal(en.botCardHomeIdleCollapsed, 'Home (idle)')
+  assert.equal(pt.botCardRoundsCount(1), '1 rodada')
+  assert.equal(pt.botCardRoundsCount(13), '13 rodadas')
+  assert.equal(en.botCardRoundsCount(1), '1 round')
+  assert.equal(en.botCardRoundsCount(13), '13 rounds')
+  assert.equal(pt.botCardRecentPrefix, 'Recente:')
+  assert.equal(en.botCardRecentPrefix, 'Recent:')
+  assert.equal(pt.botCardRecentUntitledChat, 'Chat sem título')
+  assert.equal(en.botCardRecentUntitledChat, 'Untitled chat')
+  assert.equal(pt.botCardTasksCount('5/5'), 'Tarefas 5/5')
+  assert.equal(en.botCardTasksCount('5/5'), 'Tasks 5/5')
+  assert.equal(pt.botCardAgeNow, 'Agora')
+  assert.equal(en.botCardAgeNow, 'Just now')
+  assert.equal(pt.botCardAgeAgo('16h'), 'Há 16h')
+  assert.equal(en.botCardAgeAgo('16h'), '16h ago')
+  assert.equal(pt.botCardDelegationBannerPrefix, 'Em execução via')
+  assert.equal(en.botCardDelegationBannerPrefix, 'Running via')
+  assert.equal(pt.botCardDelegationWorkerPill(1), '⚡ 1 worker')
+  assert.equal(pt.botCardDelegationWorkerPill(3), '⚡ 3 workers')
+  assert.equal(en.botCardDelegationWorkerPill(1), '⚡ 1 worker')
+  assert.equal(en.botCardDelegationWorkerPill(3), '⚡ 3 workers')
+  assert.equal(pt.botCardDelegationChatPill, '💬 chat ativo')
+  assert.equal(en.botCardDelegationChatPill, '💬 active chat')
+  assert.equal(translateUiTextToEnglish('Recente: Tarefas 5/5'), 'Recent: Tasks 5/5')
+  assert.equal(
+    translateUiTextToEnglish('Recente: Ajustar card · Há 16h · 5/5'),
+    'Recent: Ajustar card · 16h ago · 5/5'
+  )
+  assert.equal(translateUiTextToEnglish('Em execução via'), 'Running via')
+  assert.equal(translateUiTextToEnglish('⚡ 1 worker'), '⚡ 1 worker')
+  assert.equal(translateUiTextToEnglish('⚡ 3 workers'), '⚡ 3 workers')
+  assert.equal(translateUiTextToEnglish('💬 chat ativo'), '💬 active chat')
+  assert.equal(
+    translateUiTextToEnglish('Home (ociosa) · 5,1% · 53,2k / 1,05M · 13 rodadas'),
+    'Home (idle) · 5,1% · 53,2k / 1,05M · 13 rounds'
+  )
+  assert.equal(translateUiTextToEnglish('1 rodada'), '1 round')
+  assert.equal(translateUiTextToEnglish('13 rodadas'), '13 rounds')
 })
 
 test('integração graph-builder: creatorSessionId real vincula worker ao chat filho exibido no card', () => {
@@ -894,6 +937,7 @@ test('integração graph-builder: creatorSessionId real vincula worker ao chat f
     childChatId
   )
   const derived = deriveBotCardActivity({ bot: botNode, nowMs: NOW, locale: 'pt-BR' })
+  assert.equal(botNode.liveState, 'working')
   assert.equal(derived.priorityTone, 'worker')
   assert.equal(derived.homeActive, false)
   assert.equal(derived.nonHomeChatActive, false)
@@ -989,6 +1033,7 @@ test('integração graph-builder: sessão --chat new viva sem worker gera priori
   assert.equal(botNode.recentNonHomeChat?.sessionId, childChatId)
   assert.equal(botNode.recentNonHomeChat?.isRunning, true)
   const derived = deriveBotCardActivity({ bot: botNode, nowMs: NOW, locale: 'pt-BR' })
+  assert.equal(botNode.liveState, 'working')
   assert.equal(derived.priorityTone, 'chat')
   assert.equal(derived.homeActive, false)
   assert.equal(derived.nonHomeChatActive, true)
@@ -1000,4 +1045,479 @@ test('integração graph-builder: sessão --chat new viva sem worker gera priori
   assert.equal(derived.activeChat?.chatId, childChatId)
   assert.equal(derived.activeChat?.title, 'Nova sessão')
   assert.equal(derived.activeChatStatusLabel, '● ativo · 2m')
+})
+
+test('Melhoria 1 — Recente recolhido: chat inativo + Tarefas 100% concluídas (PT/EN) e tarefas pendentes na superfície', () => {
+  const activeBot = bot({
+    recentNonHomeChat: recentChat({
+      title: 'Atlas: Ajustar card',
+      isRunning: true,
+      isActive: true,
+      status: 'active',
+      lastActivityAtMs: NOW - 120_000,
+      activityAtMs: NOW - 120_000
+    })
+  })
+  const activeActivity = deriveBotCardActivity({ bot: activeBot, nowMs: NOW, locale: 'pt-BR' })
+  const nothingCollapsed = deriveBotCardRecentCollapse({
+    bot: activeBot,
+    activity: activeActivity,
+    taskChecklist: { done: 2, total: 7, currentTitle: 'Etapa 3' },
+    nowMs: NOW,
+    locale: 'pt-BR'
+  })
+  assert.equal(nothingCollapsed.hasCollapsedRecent, false)
+  assert.equal(nothingCollapsed.collapseInactiveChat, false)
+  assert.equal(nothingCollapsed.collapseCompletedTasks, false)
+  assert.equal(nothingCollapsed.completedTasksCountText, null)
+  assert.equal(nothingCollapsed.summaryText, null)
+
+  const inactiveBot = bot({
+    telemetryChat: {
+      sessionId: 'chat-home',
+      title: 'Home',
+      isHome: true,
+      lastActivityAtMs: NOW - 15 * HOUR
+    },
+    chatLastActivityAtMs: NOW - 15 * HOUR,
+    recentNonHomeChat: recentChat({
+      title: 'Atlas: 💬 Investigar PR 67413 com detalhe muito longo para truncar com segurança',
+      isRunning: false,
+      isActive: false,
+      status: 'recent',
+      lastActivityAtMs: NOW - 16 * HOUR,
+      activityAtMs: NOW - 16 * HOUR
+    })
+  })
+  const inactiveActivity = deriveBotCardActivity({ bot: inactiveBot, nowMs: NOW, locale: 'pt-BR' })
+  assert.equal(inactiveActivity.nonHomeChatActive, false)
+  const bothPt = deriveBotCardRecentCollapse({
+    bot: inactiveBot,
+    activity: inactiveActivity,
+    taskChecklist: { done: 5, total: 5 },
+    nowMs: NOW,
+    locale: 'pt-BR'
+  })
+  assert.equal(bothPt.hasCollapsedRecent, true)
+  assert.equal(bothPt.collapseInactiveChat, true)
+  assert.equal(bothPt.collapseCompletedTasks, true)
+  assert.equal(bothPt.completedTasksCountText, '5/5')
+  assert.equal(bothPt.chatAgeText, 'Há 16h')
+  assert.ok(bothPt.chatTitle)
+  assert.match(bothPt.chatTitle ?? '', /^Investigar PR 67413/)
+  assert.equal(bothPt.chatTitle?.includes('Atlas:'), false)
+  assert.equal(bothPt.chatTitle?.includes('💬'), false)
+  assert.equal(bothPt.chatTitle?.endsWith('…'), true)
+  assert.equal(bothPt.summaryText, `Recente: ${bothPt.chatTitle} · Há 16h · 5/5`)
+  assert.equal(/·\s*·/.test(bothPt.summaryText ?? ''), false)
+  assert.equal(/home limpa|clean home|bot-clean-home/i.test(JSON.stringify(bothPt)), false)
+  assert.deepEqual(toJsonSnapshot(bothPt), bothPt)
+
+  const bothEn = deriveBotCardRecentCollapse({
+    bot: inactiveBot,
+    activity: inactiveActivity,
+    taskChecklist: { done: 5, total: 5 },
+    nowMs: NOW,
+    locale: 'en'
+  })
+  assert.equal(bothEn.chatAgeText, '16h ago')
+  assert.equal(bothEn.summaryText, `Recent: ${bothEn.chatTitle} · 16h ago · 5/5`)
+  assert.equal(translateUiTextToEnglish(bothPt.summaryText ?? ''), bothEn.summaryText)
+
+  const onlyChatNoTasks = deriveBotCardRecentCollapse({
+    bot: inactiveBot,
+    activity: inactiveActivity,
+    taskChecklist: null,
+    nowMs: NOW,
+    locale: 'pt-BR'
+  })
+  assert.equal(onlyChatNoTasks.collapseInactiveChat, true)
+  assert.equal(onlyChatNoTasks.collapseCompletedTasks, false)
+  assert.equal(onlyChatNoTasks.completedTasksCountText, null)
+  assert.equal(onlyChatNoTasks.summaryText, `Recente: ${onlyChatNoTasks.chatTitle} · Há 16h`)
+
+  const onlyChatPending = deriveBotCardRecentCollapse({
+    bot: inactiveBot,
+    activity: inactiveActivity,
+    taskChecklist: { done: 2, total: 7 },
+    nowMs: NOW,
+    locale: 'pt-BR'
+  })
+  assert.equal(onlyChatPending.collapseInactiveChat, true)
+  assert.equal(onlyChatPending.collapseCompletedTasks, false)
+  assert.equal(onlyChatPending.summaryText, `Recente: ${onlyChatPending.chatTitle} · Há 16h`)
+  assert.equal(onlyChatPending.summaryText?.includes('Tarefas'), false)
+
+  const noTimestampBot = bot({
+    recentNonHomeChat: recentChat({
+      title: 'Atlas: Sem horário',
+      isRunning: false,
+      isActive: false,
+      status: 'recent',
+      lastActivityAtMs: undefined,
+      activityAtMs: undefined
+    })
+  })
+  const noTimestampActivity = deriveBotCardActivity({ bot: noTimestampBot, nowMs: NOW, locale: 'pt-BR' })
+  const noTimestamp = deriveBotCardRecentCollapse({
+    bot: noTimestampBot,
+    activity: noTimestampActivity,
+    taskChecklist: { done: 5, total: 5 },
+    nowMs: NOW,
+    locale: 'pt-BR'
+  })
+  assert.equal(noTimestamp.chatAgeText, null)
+  assert.equal(noTimestamp.summaryText, 'Recente: Sem horário · 5/5')
+
+  const tasksOnlyBot = bot({
+    telemetryChat: {
+      sessionId: 'chat-home',
+      title: 'Home',
+      isHome: true,
+      lastActivityAtMs: NOW - 5 * HOUR
+    },
+    homeTasks: { done: 5, total: 5 }
+  })
+  const tasksOnlyActivity = deriveBotCardActivity({ bot: tasksOnlyBot, nowMs: NOW, locale: 'pt-BR' })
+  const tasksOnlyPt = deriveBotCardRecentCollapse({
+    bot: tasksOnlyBot,
+    activity: tasksOnlyActivity,
+    nowMs: NOW,
+    locale: 'pt-BR'
+  })
+  assert.equal(tasksOnlyPt.collapseInactiveChat, false)
+  assert.equal(tasksOnlyPt.collapseCompletedTasks, true)
+  assert.equal(tasksOnlyPt.chatTitle, null)
+  assert.equal(tasksOnlyPt.chatAgeText, null)
+  assert.equal(tasksOnlyPt.summaryText, 'Recente: Tarefas 5/5')
+  assert.equal(
+    deriveBotCardRecentCollapse({
+      bot: tasksOnlyBot,
+      activity: tasksOnlyActivity,
+      nowMs: NOW,
+      locale: 'en'
+    }).summaryText,
+    'Recent: Tasks 5/5'
+  )
+
+  const linkedWorkerBot = bot({
+    telemetryChat: {
+      sessionId: 'chat-home',
+      title: 'Home',
+      isHome: true,
+      lastActivityAtMs: NOW - 15 * HOUR
+    },
+    chatLastActivityAtMs: NOW - 15 * HOUR,
+    recentNonHomeChat: recentChat({
+      chatId: 'chat-worker',
+      sessionId: 'chat-worker',
+      title: 'Atlas: Chat com worker vinculado',
+      isRunning: false,
+      isActive: false,
+      status: 'recent',
+      lastActivityAtMs: NOW - 2 * HOUR,
+      activityAtMs: NOW - 2 * HOUR
+    }),
+    activeWorkers: [
+      runningWorker('ctx_recent_linked', {
+        startedAtMs: NOW - 60_000,
+        creatorSessionId: 'chat-worker'
+      })
+    ]
+  })
+  const linkedActivity = deriveBotCardActivity({ bot: linkedWorkerBot, nowMs: NOW, locale: 'pt-BR' })
+  assert.equal(linkedActivity.nonHomeChatActive, false)
+  assert.equal(linkedActivity.activeWorkers[0]?.linkedToDisplayedChat, true)
+  const linkedCollapse = deriveBotCardRecentCollapse({
+    bot: linkedWorkerBot,
+    activity: linkedActivity,
+    taskChecklist: { done: 5, total: 5 },
+    nowMs: NOW,
+    locale: 'pt-BR'
+  })
+  assert.equal(linkedCollapse.collapseInactiveChat, false)
+  assert.equal(linkedCollapse.collapseCompletedTasks, true)
+  assert.equal(linkedCollapse.summaryText, 'Recente: Tarefas 5/5')
+})
+
+test('Melhoria 3 — Home ociosa recolhida só com chat paralelo/worker ativo, cache miss suprimido e resumo sem Home limpa', () => {
+  const homeIdleWorker = bot({
+    telemetryChat: {
+      sessionId: 'chat-home',
+      title: 'Home',
+      isHome: true,
+      lastActivityAtMs: NOW - 15 * HOUR
+    },
+    chatLastActivityAtMs: NOW - 15 * HOUR,
+    chatRounds: {
+      rounds: [
+        {
+          atMs: NOW - 30_000,
+          input: 1_000,
+          cacheRead: 50_000,
+          cacheWrite: 0,
+          context: 53_200,
+          output: 500
+        }
+      ],
+      total: 13,
+      medianContext: 50_000,
+      peakContext: 60_000,
+      peakRound: 10,
+      lastContext: 53_200,
+      missCount: 2
+    },
+    modelContextLimit: 1_050_000,
+    activeWorkers: [runningWorker('ctx_home_collapse', { startedAtMs: NOW - 102_000 })]
+  })
+  const workerActivity = deriveBotCardActivity({ bot: homeIdleWorker, nowMs: NOW, locale: 'pt-BR' })
+  assert.equal(workerActivity.homeActive, false)
+  assert.equal(workerActivity.priorityTone, 'worker')
+  const ring = buildContextRingModel(homeIdleWorker.chatRounds, 1_050_000)
+  const pt = deriveBotCardHomeCollapse({
+    bot: homeIdleWorker,
+    activity: workerActivity,
+    contextRing: ring,
+    locale: 'pt-BR'
+  })
+  assert.equal(pt.shouldCollapseHome, true)
+  assert.equal(pt.suppressHeaderCacheMiss, true)
+  assert.equal(pt.collapsedSummaryText, 'Home (ociosa) · 5,1% · 53,2k / 1,05M · 13 rodadas')
+  assert.equal(/home limpa|clean home|bot-clean-home/i.test(JSON.stringify(pt)), false)
+  assert.deepEqual(toJsonSnapshot(pt), pt)
+
+  const en = deriveBotCardHomeCollapse({
+    bot: homeIdleWorker,
+    activity: workerActivity,
+    contextRing: ring,
+    locale: 'en'
+  })
+  assert.equal(en.collapsedSummaryText, 'Home (idle) · 5.1% · 53.2k / 1.05M · 13 rounds')
+  assert.equal(
+    translateUiTextToEnglish(pt.collapsedSummaryText ?? ''),
+    'Home (idle) · 5,1% · 53,2k / 1,05M · 13 rounds'
+  )
+
+  const withoutRing = deriveBotCardHomeCollapse({
+    bot: homeIdleWorker,
+    activity: workerActivity,
+    locale: 'pt-BR'
+  })
+  assert.equal(withoutRing.collapsedSummaryText, pt.collapsedSummaryText)
+
+  const homeIdleChat = bot({
+    telemetryChat: {
+      sessionId: 'chat-home',
+      title: 'Home',
+      isHome: true,
+      lastActivityAtMs: NOW - 15 * HOUR
+    },
+    chatLastActivityAtMs: NOW - 15 * HOUR,
+    chatRounds: {
+      rounds: [
+        {
+          atMs: NOW - 30_000,
+          input: 1_000,
+          cacheRead: 50_000,
+          cacheWrite: 0,
+          context: 53_200,
+          output: 500
+        }
+      ],
+      total: 1,
+      medianContext: 53_200,
+      peakContext: 53_200,
+      peakRound: 1,
+      lastContext: 53_200,
+      missCount: 0
+    },
+    recentNonHomeChat: recentChat({
+      title: 'Atlas: Chat paralelo',
+      isRunning: true,
+      isActive: true,
+      status: 'active',
+      activityAtMs: NOW - 120_000,
+      lastActivityAtMs: NOW - 120_000
+    })
+  })
+  const chatActivity = deriveBotCardActivity({ bot: homeIdleChat, nowMs: NOW, locale: 'pt-BR' })
+  assert.equal(chatActivity.homeActive, false)
+  assert.equal(chatActivity.priorityTone, 'chat')
+  const chatPt = deriveBotCardHomeCollapse({
+    bot: homeIdleChat,
+    activity: chatActivity,
+    contextRing: { percentText: '5,1%', summaryText: '53,2k / 1,05M' },
+    locale: 'pt-BR'
+  })
+  assert.equal(chatPt.shouldCollapseHome, true)
+  assert.equal(chatPt.suppressHeaderCacheMiss, true)
+  assert.equal(chatPt.collapsedSummaryText, 'Home (ociosa) · 5,1% · 53,2k / 1,05M · 1 rodada')
+  assert.equal(
+    deriveBotCardHomeCollapse({
+      bot: homeIdleChat,
+      activity: chatActivity,
+      contextRing: { percentText: '5,1%', summaryText: '53,2k / 1,05M' },
+      locale: 'en'
+    }).collapsedSummaryText,
+    'Home (idle) · 5.1% · 53.2k / 1.05M · 1 round'
+  )
+
+  const homeActiveAndWorker = bot({
+    activeWorkers: [
+      homeSession({ startedAtMs: NOW - 30_000 }),
+      runningWorker('ctx_parallel', { startedAtMs: NOW - 102_000 })
+    ],
+    chatRounds: homeIdleWorker.chatRounds
+  })
+  const activeActivity = deriveBotCardActivity({ bot: homeActiveAndWorker, nowMs: NOW, locale: 'pt-BR' })
+  assert.equal(activeActivity.homeActive, true)
+  const activeCollapse = deriveBotCardHomeCollapse({
+    bot: homeActiveAndWorker,
+    activity: activeActivity,
+    contextRing: ring,
+    locale: 'pt-BR'
+  })
+  assert.equal(activeCollapse.shouldCollapseHome, false)
+  assert.equal(activeCollapse.suppressHeaderCacheMiss, false)
+  assert.equal(activeCollapse.collapsedSummaryText, null)
+
+  const idleBot = bot({
+    telemetryChat: {
+      sessionId: 'chat-home',
+      title: 'Home',
+      isHome: true,
+      lastActivityAtMs: NOW - 5 * HOUR
+    },
+    chatRounds: cleanHomeRounds()
+  })
+  const idleActivity = deriveBotCardActivity({ bot: idleBot, nowMs: NOW, locale: 'pt-BR' })
+  assert.equal(idleActivity.priorityTone, 'idle')
+  const idleCollapse = deriveBotCardHomeCollapse({
+    bot: idleBot,
+    activity: idleActivity,
+    contextRing: buildContextRingModel(idleBot.chatRounds, 1_000_000),
+    locale: 'pt-BR'
+  })
+  assert.equal(idleCollapse.shouldCollapseHome, false)
+  assert.equal(idleCollapse.suppressHeaderCacheMiss, false)
+  assert.equal(idleCollapse.collapsedSummaryText, null)
+
+  const cleanHomeWorker = bot({
+    telemetryChat: {
+      sessionId: 'chat-home',
+      title: 'Home',
+      isHome: true,
+      lastActivityAtMs: NOW - 15 * HOUR
+    },
+    chatLastActivityAtMs: NOW - 15 * HOUR,
+    chatRounds: cleanHomeRounds(),
+    modelContextLimit: 1_050_000,
+    activeWorkers: [runningWorker('ctx_zero_home', { startedAtMs: NOW - 60_000 })]
+  })
+  const zeroActivity = deriveBotCardActivity({ bot: cleanHomeWorker, nowMs: NOW, locale: 'pt-BR' })
+  const zeroRing = buildContextRingModel(cleanHomeWorker.chatRounds, 1_050_000)
+  const zeroPt = deriveBotCardHomeCollapse({
+    bot: cleanHomeWorker,
+    activity: zeroActivity,
+    contextRing: zeroRing,
+    locale: 'pt-BR'
+  })
+  assert.equal(zeroPt.shouldCollapseHome, true)
+  assert.equal(zeroPt.collapsedSummaryText, 'Home (ociosa) · 0% · 0 / 1,05M')
+  assert.equal(zeroPt.collapsedSummaryText?.includes('rodada'), false)
+  assert.equal(/home limpa|clean home|bot-clean-home/i.test(JSON.stringify(zeroPt)), false)
+  assert.equal(
+    deriveBotCardHomeCollapse({
+      bot: cleanHomeWorker,
+      activity: zeroActivity,
+      contextRing: zeroRing,
+      locale: 'en'
+    }).collapsedSummaryText,
+    'Home (idle) · 0% · 0 / 1.05M'
+  )
+  assert.equal(
+    deriveBotCardHomeCollapse({
+      bot: cleanHomeWorker,
+      activity: zeroActivity,
+      contextRing: { percentText: '—', summaryText: '—' },
+      locale: 'pt-BR'
+    }).collapsedSummaryText,
+    'Home (ociosa)'
+  )
+})
+
+test('homeActive determinístico: liveState working sozinho nunca ativa a Home; graph-builder anexa sessão real quando a Home roda', () => {
+  const legacy = deriveBotCardActivity({
+    bot: bot({ liveState: 'working' }),
+    nowMs: NOW,
+    locale: 'pt-BR'
+  })
+  assert.equal(legacy.homeActive, false)
+  assert.equal(legacy.priorityTone, 'idle')
+  assert.equal(legacy.idleHeaderText, 'Home (inativa)')
+
+  const onlyWorker = deriveBotCardActivity({
+    bot: bot({ liveState: 'working', activeWorkers: [runningWorker('ctx_only_worker')] }),
+    nowMs: NOW,
+    locale: 'pt-BR'
+  })
+  assert.equal(onlyWorker.homeActive, false)
+  assert.equal(onlyWorker.priorityTone, 'worker')
+
+  const onlyChat = deriveBotCardActivity({
+    bot: bot({ liveState: 'working', recentNonHomeChat: recentChat() }),
+    nowMs: NOW,
+    locale: 'pt-BR'
+  })
+  assert.equal(onlyChat.homeActive, false)
+  assert.equal(onlyChat.priorityTone, 'chat')
+
+  const homeSnap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      {
+        folder: 'team-lead',
+        id: 'bot-lead',
+        name: 'Team lead-3D',
+        agent: 'opencode',
+        rawAgent: 'opencode',
+        avatarRaw: null,
+        avatarColor: null,
+        generatedOverMascot: null,
+        avatarRevision: null,
+        avatarPngPath: null,
+        avatarMtimeMs: null,
+        avatarSize: null,
+        avatar: { kind: 'fallback', src: null }
+      }
+    ],
+    botMeta: [{ id: 'bot-lead', name: 'Team lead-3D', agent: 'opencode', hostKind: 'local' }],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [
+      {
+        worktreeId: 'wt-home',
+        bot: 'Team lead-3D',
+        botHome: true,
+        hostId: 'local',
+        status: 'working',
+        agents: [{ state: 'working', agentType: 'opencode' }]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'bot-lead': [{ id: 'chat-home', title: 'Home', home: true, lastActivityAt: NOW - 1_000 }]
+    }
+  })
+  const homeBot = homeSnap.bots[0]
+  assert.ok(homeBot)
+  assert.equal(homeBot.liveState, 'working')
+  assert.ok(homeBot.activeWorkers.some((worker) => worker.kind === 'session' && worker.homeChat === true))
+  const homeDerived = deriveBotCardActivity({ bot: homeBot, nowMs: NOW, locale: 'pt-BR' })
+  assert.equal(homeDerived.homeActive, true)
+  assert.equal(homeDerived.priorityTone, 'home')
+  assert.deepEqual(homeDerived.headerPills, [
+    { tone: 'home', kind: 'home', text: '● Home ativa' }
+  ])
 })

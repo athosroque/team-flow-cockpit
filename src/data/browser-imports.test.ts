@@ -283,6 +283,7 @@ for (const entryPoint of ENTRY_POINTS) {
 
 for (const browserSafeModule of [
   'data/bot-card-activity.ts',
+  'data/bot-card-delegation.ts',
   'data/done-history.ts',
   'data/pr-ci-filters.ts',
   'data/worker-alerts.ts',

@@ -148,6 +148,16 @@ export interface PanelStrings {
   botCardHomeIdleWithAge: (age: string) => string
   botCardHomeIdleFallback: string
   botCardHomeScopePrefix: string
+  botCardHomeIdleCollapsed: string
+  botCardRoundsCount: (count: number) => string
+  botCardRecentPrefix: string
+  botCardRecentUntitledChat: string
+  botCardTasksCount: (countText: string) => string
+  botCardAgeNow: string
+  botCardAgeAgo: (age: string) => string
+  botCardDelegationBannerPrefix: string
+  botCardDelegationWorkerPill: (count: number) => string
+  botCardDelegationChatPill: string
   // Item #143 — Insights do Drawer (sob demanda)
   insightsSectionTitle: string
   insightsLoading: string
@@ -319,6 +329,17 @@ const PT_BR: PanelStrings = {
   botCardHomeIdleWithAge: (age) => `Home · há ${age} (inativa)`,
   botCardHomeIdleFallback: 'Home (inativa)',
   botCardHomeScopePrefix: 'Home',
+  botCardHomeIdleCollapsed: 'Home (ociosa)',
+  botCardRoundsCount: (count) => (count === 1 ? '1 rodada' : `${count} rodadas`),
+  botCardRecentPrefix: 'Recente:',
+  botCardRecentUntitledChat: 'Chat sem título',
+  botCardTasksCount: (countText) => `Tarefas ${countText}`,
+  botCardAgeNow: 'Agora',
+  botCardAgeAgo: (age) => `Há ${age}`,
+  botCardDelegationBannerPrefix: 'Em execução via',
+  botCardDelegationWorkerPill: (count) =>
+    count === 1 ? '⚡ 1 worker' : `⚡ ${count} workers`,
+  botCardDelegationChatPill: '💬 chat ativo',
   insightsSectionTitle: 'Insights do item',
   insightsLoading: 'Carregando telemetria do item...',
   insightsEmpty: 'Sem telemetria detalhada registrada para este item',
@@ -490,6 +511,17 @@ const EN: PanelStrings = {
   botCardHomeIdleWithAge: (age) => `Home · ${age} ago (idle)`,
   botCardHomeIdleFallback: 'Home (idle)',
   botCardHomeScopePrefix: 'Home',
+  botCardHomeIdleCollapsed: 'Home (idle)',
+  botCardRoundsCount: (count) => (count === 1 ? '1 round' : `${count} rounds`),
+  botCardRecentPrefix: 'Recent:',
+  botCardRecentUntitledChat: 'Untitled chat',
+  botCardTasksCount: (countText) => `Tasks ${countText}`,
+  botCardAgeNow: 'Just now',
+  botCardAgeAgo: (age) => `${age} ago`,
+  botCardDelegationBannerPrefix: 'Running via',
+  botCardDelegationWorkerPill: (count) =>
+    count === 1 ? '⚡ 1 worker' : `⚡ ${count} workers`,
+  botCardDelegationChatPill: '💬 active chat',
   insightsSectionTitle: 'Item insights',
   insightsLoading: 'Loading item telemetry...',
   insightsEmpty: 'No detailed telemetry recorded for this item',
@@ -778,6 +810,16 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/^● rodando( · .+)?$/, '● running$1')
     .replace(/^Home · há (.+) \(inativa\)$/, 'Home · $1 ago (idle)')
     .replace(/^Home \(inativa\)$/, 'Home (idle)')
+    .replace(/^Recente:/, 'Recent:')
+    .replace(/\bTarefas (\d+)\/(\d+)\b/g, 'Tasks $1/$2')
+    .replace(/^Em execução via$/, 'Running via')
+    .replace(/^Em execução via /, 'Running via ')
+    .replace(/💬 chat ativo/g, '💬 active chat')
+    .replace(/Home \(ociosa\)/g, 'Home (idle)')
+    .replace(/\b(\d+) rodadas\b/g, '$1 rounds')
+    .replace(/\b(\d+) rodada\b/g, '$1 round')
+    .replace(/^Há (\d+)([smhd])$/, '$1$2 ago')
+    .replace(/^Agora$/, 'Just now')
 }
 
 /** Aplica tradução `en` nos cabeçalhos, chips, estados e botões principais no DOM renderizado. */
