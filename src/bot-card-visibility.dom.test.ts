@@ -1282,7 +1282,8 @@ test('Opção A base: bot ocioso tem ponto neutro, cabeçalho Home · há 15h (i
     assert.equal(ring!.getAttribute('data-ctx-tier'), 'green')
     assert.equal(card.querySelectorAll('.bot-worker-lines').length, 0)
     assert.equal(card.querySelectorAll('.bot-worker-sub-line').length, 0)
-    assert.equal(card.querySelectorAll('.bot-delegation-slot').length, 0)
+    assert.equal(card.querySelectorAll('.bot-delegation-pill-slot').length, 0)
+    assert.equal(card.querySelectorAll('.bot-delegation-dropdown-slot').length, 0)
     assert.equal(card.querySelectorAll('.bot-delegation-toggle').length, 0)
     assert.equal(card.querySelectorAll('[data-bot-home-collapse-toggle]').length, 0)
     assert.equal(card.querySelectorAll('[data-bot-recent-collapse-toggle]').length, 0)
@@ -1780,30 +1781,35 @@ function delegationSnapshot(language?: 'pt-BR' | 'en'): TelemetrySnapshot {
   })
 }
 
-test('Melhoria 2: delegação ativa Estilo 2A mostra banner, dropdown com Item #160 e linha viva, e abre o Drawer', async () => {
+test('Opção B: pill inline na linha do título mostra worker, dropdown abaixo do header com Item #160 e abre o Drawer', async () => {
   const dom = createDom(delegationSnapshot())
   try {
     await mountPanelFrame(dom, 'delegation-2a')
     const leadCard = cardOf(dom, 'bot-lead')
-    const slot = leadCard.querySelector('[data-bot-delegation-slot="bot-lead"]')
+    const slot = leadCard.querySelector('.bot-name-line [data-bot-delegation-slot="bot-lead"]')
     assert.ok(slot)
-    assert.equal(leadCard.querySelectorAll('.bot-delegation-slot').length, 1)
+    assert.equal(leadCard.querySelectorAll('.bot-delegation-pill-slot').length, 1)
+    assert.equal(leadCard.querySelectorAll('.bot-delegation-slot').length, 0)
     const toggle = slot!.querySelector('[data-bot-delegation-toggle="bot-lead"]')
     assert.ok(toggle)
     assert.equal(toggle!.getAttribute('aria-expanded'), 'false')
-    assert.equal(slot!.querySelector('.bot-delegation-prefix')!.textContent, '↗ Em execução via')
+    assert.equal(toggle!.getAttribute('aria-label'), 'Delegação ativa: Orca-Dev (⚡ 1 worker)')
+    assert.equal(toggle!.getAttribute('title'), 'Delegação ativa: Orca-Dev (⚡ 1 worker)')
+    assert.equal(slot!.querySelector('.bot-delegation-arrow')!.textContent, '↗')
     const targets = slot!.querySelectorAll('.bot-delegation-target')
     assert.equal(targets.length, 1)
     assert.equal(targets[0].getAttribute('data-delegation-target'), 'bot-dev')
     assert.equal(targets[0].querySelector('.bot-delegation-target-name')!.textContent, 'Orca-Dev')
-    assert.equal(targets[0].querySelector('.bot-delegation-pill')!.textContent, '⚡ 1 worker')
-    assert.ok(targets[0].querySelector('.bot-delegation-pill.bot-delegation-pill-worker'))
+    assert.equal(slot!.querySelector('.bot-delegation-live-short')!.textContent, '⚡ 1w')
+    assert.ok(slot!.querySelector('.bot-delegation-live-short.bot-delegation-live-short-worker'))
     const avatarImg = targets[0].querySelector('.bot-delegation-avatar img')
     assert.ok(avatarImg)
     assert.ok((avatarImg!.getAttribute('src') ?? '').includes('assets/bot-mascots/D1.svg'))
     assert.equal(slot!.querySelector('.bot-delegation-chevron')!.textContent, '▾')
     assert.equal(slot!.querySelector('.bot-delegation-overflow'), null)
     assert.equal(slot!.querySelector('.bot-delegation-dropdown'), null)
+    assert.equal(leadCard.querySelector('.bot-delegation-dropdown'), null)
+    assert.equal(leadCard.querySelector('.bot-delegation-dropdown-slot'), null)
 
     clickElement(dom, toggle!)
     const expandedLead = cardOf(dom, 'bot-lead')
@@ -1814,7 +1820,15 @@ test('Melhoria 2: delegação ativa Estilo 2A mostra banner, dropdown com Item #
       'true'
     )
     assert.equal(expandedSlot!.querySelector('.bot-delegation-chevron')!.textContent, '▴')
-    const dropdown = expandedSlot!.querySelector('.bot-delegation-dropdown')
+    assert.equal(expandedSlot!.querySelector('.bot-delegation-dropdown'), null)
+    const children = expandedLead.children
+    const headIndex = children.findIndex((el) => el.classList.contains('bot-head'))
+    const dropdownIndex = children.findIndex((el) =>
+      el.classList.contains('bot-delegation-dropdown-slot')
+    )
+    assert.ok(headIndex >= 0)
+    assert.equal(dropdownIndex, headIndex + 1)
+    const dropdown = expandedLead.querySelector('.bot-delegation-dropdown')
     assert.ok(dropdown)
     const entries = dropdown!.querySelectorAll('.bot-delegation-entry')
     assert.equal(entries.length, 1)
@@ -1835,6 +1849,7 @@ test('Melhoria 2: delegação ativa Estilo 2A mostra banner, dropdown com Item #
     assert.ok(dom.drawer.textContent.includes('ITEM #160'))
     assert.ok(dom.drawer.textContent.includes('Card do bot: visibilidade e recolhimento'))
     assert.equal(dom.drawer.querySelectorAll('[data-bot-delegation-slot]').length, 0)
+    assert.equal(dom.drawer.querySelectorAll('.bot-delegation-dropdown-slot').length, 0)
   } finally {
     dom.dispose()
   }
@@ -1896,29 +1911,43 @@ function delegationThreeTargetsSnapshot(): TelemetrySnapshot {
   return makeSnapshot([lead, ...targets], { items })
 }
 
-test('Melhoria 2: 3 alvos simultâneos mostram 2 + +1 e sem delegação ativa renderizam 0 nós', async () => {
+test('Opção B: 3 alvos simultâneos compactam em 3 bots + 2 avatares, e sem delegação ativa renderizam 0 nós', async () => {
   const dom = createDom(delegationThreeTargetsSnapshot())
   try {
     await mountPanelFrame(dom, 'delegation-three')
     const leadCard = cardOf(dom, 'bot-lead')
     const slot = leadCard.querySelector('[data-bot-delegation-slot="bot-lead"]')
     assert.ok(slot)
-    assert.equal(slot!.querySelectorAll('.bot-delegation-target').length, 2)
-    assert.equal(slot!.querySelector('.bot-delegation-overflow')!.textContent, '+1')
+    assert.equal(slot!.querySelectorAll('.bot-delegation-avatar').length, 2)
     assert.deepEqual(
       slot!
-        .querySelectorAll('.bot-delegation-target')
+        .querySelectorAll('.bot-delegation-avatar')
         .map((target) => target.getAttribute('data-delegation-target')),
       ['bot-dev', 'bot-qa']
     )
-    clickElement(dom, slot!.querySelector('[data-bot-delegation-toggle="bot-lead"]')!)
-    const expandedSlot = cardOf(dom, 'bot-lead').querySelector('[data-bot-delegation-slot="bot-lead"]')
-    assert.ok(expandedSlot)
-    const entries = expandedSlot!.querySelectorAll('.bot-delegation-entry')
+    assert.equal(slot!.querySelector('.bot-delegation-multi-label')!.textContent, '3 bots')
+    assert.equal(slot!.querySelector('.bot-delegation-live-short')!.textContent, '⚡ 3w')
+    assert.ok(slot!.querySelector('.bot-delegation-live-short.bot-delegation-live-short-worker'))
+    assert.equal(slot!.querySelector('.bot-delegation-overflow'), null)
+    const toggle = slot!.querySelector('[data-bot-delegation-toggle="bot-lead"]')!
+    assert.equal(
+      toggle.getAttribute('aria-label'),
+      'Delegação ativa: Alvo A (⚡ 1 worker) · Alvo B (⚡ 1 worker) · Alvo C (⚡ 1 worker)'
+    )
+    assert.equal(leadCard.querySelector('.bot-delegation-dropdown'), null)
+    clickElement(dom, toggle)
+    const expandedLead = cardOf(dom, 'bot-lead')
+    const entries = expandedLead.querySelectorAll('.bot-delegation-entry')
     assert.equal(entries.length, 3)
     assert.deepEqual(
       entries.map((entry) => entry.querySelector('.bot-delegation-item-link')!.textContent),
       ['Item #170 · Item 170 ↗', 'Item #171 · Item 171 ↗', 'Item #172 · Item 172 ↗']
+    )
+    clickElement(dom, cardOf(dom, 'bot-lead').querySelector('[data-bot-delegation-toggle="bot-lead"]')!)
+    assert.equal(cardOf(dom, 'bot-lead').querySelector('.bot-delegation-dropdown'), null)
+    assert.equal(
+      cardOf(dom, 'bot-lead').querySelector('[data-bot-delegation-toggle="bot-lead"]')!.getAttribute('aria-expanded'),
+      'false'
     )
   } finally {
     dom.dispose()
@@ -1929,12 +1958,120 @@ test('Melhoria 2: 3 alvos simultâneos mostram 2 + +1 e sem delegação ativa re
   const noDelegationDom = createDom(makeSnapshot([leadIdle, targetIdle], { items: [item160()] }))
   try {
     await mountPanelFrame(noDelegationDom, 'delegation-none')
-    assert.equal(noDelegationDom.root.querySelectorAll('.bot-delegation-slot').length, 0)
+    assert.equal(noDelegationDom.root.querySelectorAll('.bot-delegation-pill-slot').length, 0)
     assert.equal(noDelegationDom.root.querySelectorAll('[data-bot-delegation-slot]').length, 0)
     assert.equal(noDelegationDom.root.querySelectorAll('[data-bot-delegation-toggle]').length, 0)
     assert.equal(noDelegationDom.root.querySelectorAll('.bot-delegation-target').length, 0)
+    assert.equal(noDelegationDom.root.querySelectorAll('.bot-delegation-dropdown-slot').length, 0)
+    assert.equal(noDelegationDom.root.querySelectorAll('.bot-delegation-dropdown').length, 0)
   } finally {
     noDelegationDom.dispose()
+  }
+})
+
+function delegationChatOnlySnapshot(language?: 'pt-BR' | 'en'): TelemetrySnapshot {
+  const lead = home501Bot('bot-lead', 'Team lead')
+  const reviewBot = makeBot({
+    id: 'bot-review',
+    name: 'Revisora',
+    folder: 'revisora',
+    liveState: 'working',
+    activeChatsCount: 1,
+    activeWorkers: [],
+    recentNonHomeChat: recentChat({
+      sessionId: 'chat-review',
+      chatId: 'chat-review',
+      title: 'Team lead: Revisar card do bot',
+      isRunning: true,
+      isActive: true,
+      status: 'active',
+      activityAtMs: NOW - 120_000,
+      lastActivityAtMs: NOW - 120_000
+    })
+  })
+  return makeSnapshot([lead, reviewBot], { language })
+}
+
+test('Opção B: 1 bot apenas com chat de handoff mostra pill 💬, sub-linha de handoff limpa e i18n EN', async () => {
+  const dom = createDom(delegationChatOnlySnapshot())
+  try {
+    await mountPanelFrame(dom, 'delegation-chat-only')
+    const leadCard = cardOf(dom, 'bot-lead')
+    const slot = leadCard.querySelector('.bot-name-line [data-bot-delegation-slot="bot-lead"]')
+    assert.ok(slot)
+    const toggle = slot!.querySelector('[data-bot-delegation-toggle="bot-lead"]')!
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false')
+    assert.equal(toggle.getAttribute('aria-label'), 'Delegação ativa: Revisora (💬 chat ativo)')
+    assert.equal(slot!.querySelector('.bot-delegation-target-name')!.textContent, 'Revisora')
+    assert.equal(slot!.querySelector('.bot-delegation-live-short')!.textContent, '💬')
+    assert.ok(slot!.querySelector('.bot-delegation-live-short.bot-delegation-live-short-chat'))
+    assert.equal(leadCard.querySelector('.bot-delegation-dropdown'), null)
+    clickElement(dom, toggle)
+    const expandedCard = cardOf(dom, 'bot-lead')
+    const dropdown = expandedCard.querySelector('.bot-delegation-dropdown')
+    assert.ok(dropdown)
+    const entry = dropdown!.querySelector('.bot-delegation-entry')!
+    assert.ok(entry)
+    const staticTitle = entry.querySelector('.bot-delegation-item-static')!
+    assert.equal(staticTitle.textContent, 'Revisar card do bot')
+    assert.equal(staticTitle.textContent.includes('Item #'), false)
+    const liveLine = entry.querySelector('.bot-delegation-live-line')!
+    assert.equal(liveLine.textContent, '↳ Revisora · Chat de handoff · ● ativo · 2m')
+    assert.equal(/·\s*·/.test(liveLine.textContent), false)
+    assert.equal(entry.querySelector('.bot-delegation-item-link'), null)
+  } finally {
+    dom.dispose()
+  }
+
+  const enDom = createDom(delegationChatOnlySnapshot('en'))
+  try {
+    await mountPanelFrame(enDom, 'delegation-chat-only-en')
+    const leadCard = cardOf(enDom, 'bot-lead')
+    const toggle = leadCard.querySelector('[data-bot-delegation-toggle="bot-lead"]')!
+    assert.equal(toggle.getAttribute('aria-label'), 'Active delegation: Revisora (💬 active chat)')
+    assert.equal(leadCard.querySelector('.bot-delegation-live-short')!.textContent, '💬')
+    clickElement(enDom, toggle)
+    const liveLine = cardOf(enDom, 'bot-lead').querySelector('.bot-delegation-live-line')!
+    assert.equal(liveLine.textContent, '↳ Revisora · Handoff chat · ● active · 2m')
+  } finally {
+    enDom.dispose()
+  }
+})
+
+test('Opção B: patchTelemetryDom preserva dropdown aberto e fechado durante atualizações em tempo real', async () => {
+  const initial = delegationSnapshot()
+  const dom = createDom(initial)
+  try {
+    await mountPanelFrame(dom, 'delegation-patch-state')
+    const toggle = cardOf(dom, 'bot-lead').querySelector('[data-bot-delegation-toggle="bot-lead"]')!
+    clickElement(dom, toggle)
+    const opened = cardOf(dom, 'bot-lead')
+    assert.ok(opened.querySelector('[data-bot-delegation-dropdown-slot="bot-lead"]'))
+    assert.equal(
+      opened.querySelector('[data-bot-delegation-toggle="bot-lead"]')!.getAttribute('aria-expanded'),
+      'true'
+    )
+    dom.emitSnapshot({ ...initial, revision: 2, generatedAtMs: NOW + 1_000 })
+    const afterOpenPatch = cardOf(dom, 'bot-lead')
+    assert.equal(afterOpenPatch, opened)
+    assert.ok(afterOpenPatch.querySelector('.bot-delegation-dropdown'))
+    assert.equal(
+      afterOpenPatch.querySelector('[data-bot-delegation-toggle="bot-lead"]')!.getAttribute('aria-expanded'),
+      'true'
+    )
+    clickElement(dom, afterOpenPatch.querySelector('[data-bot-delegation-toggle="bot-lead"]')!)
+    const closed = cardOf(dom, 'bot-lead')
+    assert.equal(closed.querySelector('.bot-delegation-dropdown'), null)
+    assert.equal(closed.querySelector('.bot-delegation-dropdown-slot'), null)
+    dom.emitSnapshot({ ...initial, revision: 3, generatedAtMs: NOW + 2_000 })
+    const afterClosedPatch = cardOf(dom, 'bot-lead')
+    assert.equal(afterClosedPatch.querySelector('.bot-delegation-dropdown'), null)
+    assert.equal(
+      afterClosedPatch.querySelector('[data-bot-delegation-toggle="bot-lead"]')!.getAttribute('aria-expanded'),
+      'false'
+    )
+  } finally {
+    dom.dispose()
   }
 })
 
@@ -2053,7 +2190,8 @@ test('Melhoria 3: Home ociosa recolhe com resumo e suprime cache miss no cabeça
       '⚠ 3× cache miss'
     )
     assert.equal(idle.querySelectorAll('.bot-worker-lines').length, 0)
-    assert.equal(idle.querySelectorAll('.bot-delegation-slot').length, 0)
+    assert.equal(idle.querySelectorAll('.bot-delegation-pill-slot').length, 0)
+    assert.equal(idle.querySelectorAll('.bot-delegation-dropdown-slot').length, 0)
   } finally {
     dom.dispose()
   }
@@ -2108,7 +2246,8 @@ test('Anti-regressão Item 155/PR 52: sem Home limpa, Clean Home, bot-clean-home
     assert.equal((zeroIdleRing!.getAttribute('title') ?? '').includes('pós-/clear'), false)
     assert.equal((zeroIdleRing!.getAttribute('title') ?? '').includes('Home limpa'), false)
     assert.equal(zeroIdle.querySelectorAll('.bot-worker-lines').length, 0)
-    assert.equal(zeroIdle.querySelectorAll('.bot-delegation-slot').length, 0)
+    assert.equal(zeroIdle.querySelectorAll('.bot-delegation-pill-slot').length, 0)
+    assert.equal(zeroIdle.querySelectorAll('.bot-delegation-dropdown-slot').length, 0)
     assertNoLegacyArtifacts(zeroIdle, 'ocioso 0% pós-/clear')
 
     const zeroWorker = cardOf(dom, 'bot-zero-worker')
@@ -2321,22 +2460,21 @@ test('i18n EN: cabeçalho ocioso, pílulas, chat ativo, Recente, Home ociosa rec
   try {
     await mountPanelFrame(enDelegationDom, 'english-delegation')
     const leadCard = cardOf(enDelegationDom, 'bot-lead')
-    const slot = leadCard.querySelector('[data-bot-delegation-slot="bot-lead"]')
+    const slot = leadCard.querySelector('.bot-name-line [data-bot-delegation-slot="bot-lead"]')
     assert.ok(slot)
-    assert.equal(slot!.querySelector('.bot-delegation-prefix')!.textContent, '↗ Running via')
+    assert.equal(slot!.querySelector('.bot-delegation-arrow')!.textContent, '↗')
     assert.equal(slot!.querySelector('.bot-delegation-target-name')!.textContent, 'Orca-Dev')
-    assert.equal(slot!.querySelector('.bot-delegation-pill')!.textContent, '⚡ 1 worker')
-    clickElement(enDelegationDom, slot!.querySelector('[data-bot-delegation-toggle="bot-lead"]')!)
-    const expandedSlot = cardOf(enDelegationDom, 'bot-lead').querySelector(
-      '[data-bot-delegation-slot="bot-lead"]'
-    )
-    assert.ok(expandedSlot)
+    assert.equal(slot!.querySelector('.bot-delegation-live-short')!.textContent, '⚡ 1w')
+    const toggle = slot!.querySelector('[data-bot-delegation-toggle="bot-lead"]')!
+    assert.equal(toggle.getAttribute('aria-label'), 'Active delegation: Orca-Dev (⚡ 1 worker)')
+    clickElement(enDelegationDom, toggle)
+    const expandedCard = cardOf(enDelegationDom, 'bot-lead')
     assert.equal(
-      expandedSlot!.querySelector('.bot-delegation-live-line')!.textContent,
+      expandedCard.querySelector('.bot-delegation-live-line')!.textContent,
       '↳ Orca-Dev · Worker #1 · Corrigir card do bot · ● running · 1m42s'
     )
     assert.equal(
-      expandedSlot!.querySelector('.bot-delegation-item-link')!.textContent,
+      expandedCard.querySelector('.bot-delegation-item-link')!.textContent,
       'Item #160 · Card do bot: visibilidade e recolhimento ↗'
     )
   } finally {
@@ -2433,7 +2571,8 @@ test('patchTelemetryDom in-place: ocioso ↔ worker ↔ ocioso, delegação e Ta
     assert.ok(mainTaskSlot)
     assert.ok(mainTaskSlot!.textContent.includes('2/7'))
     assert.equal(cardBefore.querySelectorAll('.bot-worker-lines').length, 0)
-    assert.equal(cardBefore.querySelectorAll('.bot-delegation-slot').length, 0)
+    assert.equal(cardBefore.querySelectorAll('.bot-delegation-pill-slot').length, 0)
+    assert.equal(cardBefore.querySelectorAll('.bot-delegation-dropdown-slot').length, 0)
 
     const pipeRow = dom.root.querySelector('.pipe-row[data-open-item]')
     assert.ok(pipeRow, 'item da esteira deveria ser clicável para abrir o Drawer')
@@ -2478,10 +2617,12 @@ test('patchTelemetryDom in-place: ocioso ↔ worker ↔ ocioso, delegação e Ta
     assert.equal(busyCard.querySelectorAll('.bot-worker-sub-line').length, 1)
     assert.equal(busyCard.querySelector('.bot-worker-sub-pct')!.textContent, '25%')
     assert.equal(busyCard.querySelector('.bot-worker-sub-status')!.textContent, '● rodando · 1m05s')
-    const delegationSlot = busyCard.querySelector('[data-bot-delegation-slot="bot-patch"]')
+    const delegationSlot = busyCard.querySelector('.bot-name-line [data-bot-delegation-slot="bot-patch"]')
     assert.ok(delegationSlot)
-    assert.equal(delegationSlot!.querySelector('.bot-delegation-prefix')!.textContent, '↗ Em execução via')
-    assert.equal(delegationSlot!.querySelector('.bot-delegation-pill')!.textContent, '⚡ 1 worker')
+    assert.equal(delegationSlot!.querySelector('.bot-delegation-arrow')!.textContent, '↗')
+    assert.equal(delegationSlot!.querySelector('.bot-delegation-live-short')!.textContent, '⚡ 1w')
+    assert.equal(busyCard.querySelectorAll('.bot-delegation-slot').length, 0)
+    assert.equal(busyCard.querySelector('.bot-delegation-dropdown-slot'), null)
     const busyRecent = busyCard.querySelector('[data-bot-recent-collapse-toggle="bot-patch"]')
     assert.ok(busyRecent)
     assert.equal(busyRecent!.textContent, '▾ Recente: Chat antigo · Há 16h · 5/5')
@@ -2505,6 +2646,10 @@ test('patchTelemetryDom in-place: ocioso ↔ worker ↔ ocioso, delegação e Ta
     const delegationOpen = cardOf(dom, 'bot-patch')
     const dropdown = delegationOpen.querySelector('.bot-delegation-dropdown')
     assert.ok(dropdown)
+    assert.equal(
+      delegationOpen.querySelector('[data-bot-delegation-toggle="bot-patch"]')!.getAttribute('aria-expanded'),
+      'true'
+    )
     assert.equal(dropdown!.querySelectorAll('.bot-delegation-entry').length, 1)
     assert.equal(
       dropdown!.querySelector('.bot-delegation-item-link')!.textContent,
@@ -2553,7 +2698,8 @@ test('patchTelemetryDom in-place: ocioso ↔ worker ↔ ocioso, delegação e Ta
       'Home · há 15h (inativa)'
     )
     assert.equal(idleAgain.querySelectorAll('.bot-worker-lines').length, 0)
-    assert.equal(idleAgain.querySelectorAll('.bot-delegation-slot').length, 0)
+    assert.equal(idleAgain.querySelectorAll('.bot-delegation-pill-slot').length, 0)
+    assert.equal(idleAgain.querySelectorAll('.bot-delegation-dropdown-slot').length, 0)
     assert.equal(
       idleAgain.querySelector('[data-bot-chart-toggle="bot-patch"]')!.getAttribute('aria-expanded'),
       'true'
@@ -2591,13 +2737,14 @@ test('patchTelemetryDom in-place: ocioso ↔ worker ↔ ocioso, delegação e Ta
       'true'
     )
     assert.ok(reBusy.querySelector('.bot-chart-area'))
-    const reDelegation = reBusy.querySelector('[data-bot-delegation-slot="bot-patch"]')
+    const reDelegation = reBusy.querySelector('.bot-name-line [data-bot-delegation-slot="bot-patch"]')
     assert.ok(reDelegation)
     assert.equal(
       reDelegation!.querySelector('[data-bot-delegation-toggle="bot-patch"]')!.getAttribute('aria-expanded'),
       'true'
     )
-    assert.ok(reDelegation!.querySelector('.bot-delegation-dropdown'))
+    assert.equal(reDelegation!.querySelector('.bot-delegation-dropdown'), null)
+    assert.ok(reBusy.querySelector('.bot-delegation-dropdown'))
     assert.equal(
       reBusy.querySelector('[data-bot-recent-collapse-toggle="bot-patch"]')!.textContent,
       '▾ Recente: Chat antigo · Há 16h · 5/5'
@@ -3147,15 +3294,21 @@ test('Item 162 edge 3: avatar neutro só com delegação externa, ativo com work
     assert.equal(external.querySelector('.bot-status-dot.st-rev'), null)
     assert.equal(external.querySelector('.bot-status-dot.st-wait'), null)
     assert.equal(external.getAttribute('data-bot-visual-state'), 'idle')
-    assert.ok(external.querySelector('.bot-delegation-toggle'))
-    assert.ok(external.querySelector('.bot-delegation-toggle')!.textContent.includes('Em execução via'))
+    assert.ok(external.querySelector('.bot-name-line .bot-delegation-toggle'))
+    const externalToggle = external.querySelector('.bot-delegation-toggle')!
+    assert.ok(externalToggle.textContent.includes('Alvo-Edge'))
+    assert.ok(externalToggle.textContent.includes('⚡ 1w'))
+    assert.equal(externalToggle.textContent.includes('Em execução via'), false)
     assert.equal(external.querySelectorAll('.bot-state-work').length, 0)
 
     const local = cardOf(dom, 'bot-edge-local')
     assertActivityTone(local, 'worker')
     assert.ok(local.querySelector('.bot-status-dot.st-work'))
-    assert.ok(local.querySelector('.bot-delegation-toggle'))
-    assert.ok(local.querySelector('.bot-delegation-toggle')!.textContent.includes('Em execução via'))
+    assert.ok(local.querySelector('.bot-name-line .bot-delegation-toggle'))
+    const localToggle = local.querySelector('.bot-delegation-toggle')!
+    assert.ok(localToggle.textContent.includes('Alvo-Local-Edge'))
+    assert.ok(localToggle.textContent.includes('⚡ 1w'))
+    assert.equal(localToggle.textContent.includes('Em execução via'), false)
     const localThread = local.querySelector('.thread.is-worker-active.st-worker-active')
     assert.ok(localThread)
     assert.equal(localThread!.querySelectorAll('.bot-worker-sub-tag').length, 1)

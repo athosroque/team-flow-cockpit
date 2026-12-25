@@ -51,7 +51,8 @@ export const BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS = [
   '.thread.is-worker-active',
   '.bot-home-collapse-toggle',
   '.bot-recent-collapse-toggle',
-  '.bot-delegation-toggle'
+  '.bot-delegation-toggle',
+  '.bot-delegation-dropdown'
 ]
 export const BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS = ['420px', '560px', '920px']
 
@@ -153,11 +154,11 @@ export function evaluateAntiDuplication(input = {}) {
   for (const card of cards) {
     const botId = card?.botId ?? ''
     const idleTone = card?.activityTone === 'idle'
-    const hasDelegationBanner = card?.hasDelegationBanner === true
+    const hasDelegationPill = card?.hasDelegationPill === true
     const workerLines = Number(card?.workerLines ?? 0)
     const delegationSlots = Number(card?.delegationSlots ?? 0)
     const invalidWorkerLines = idleTone && workerLines > 0
-    const invalidDelegation = idleTone && !hasDelegationBanner && delegationSlots > 0
+    const invalidDelegation = idleTone && !hasDelegationPill && delegationSlots > 0
     if (invalidWorkerLines || invalidDelegation) {
       idleChannelIssues.push({ botId })
       issues.push({

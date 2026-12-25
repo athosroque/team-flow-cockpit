@@ -3393,6 +3393,26 @@ function buildBotCardVisibility() {
     updatedAtMs: minutesAgo(1)
   })
   multiItem102.assigneeBotName = 'Alvo-Multi'
+  const multiTargetB = createBot({
+    id: 'bot-vis-multi-target-b',
+    folder: 'vis-multi-target-b',
+    name: 'Alvo-Multi-B',
+    roleLabel: 'Visibilidade · Chat de handoff no segundo destino',
+    avatarSrc: 'assets/bot-mascots/B1.svg',
+    accentHex: '#7c3aed',
+    liveState: 'working',
+    activeChatsCount: 1,
+    openItemsCount: 0,
+    recentNonHomeChat: recentChat({
+      chatId: 'chat-vis-multi-b',
+      title: 'Vis-Multi-Emissor: Handoff paralelo',
+      atMs: minutesAgo(3),
+      roundsCount: 1,
+      contextPct: 6,
+      isRunning: true
+    }),
+    lastActivityAtMs: secondsAgo(10)
+  })
 
   const localSender = createBot({
     id: 'bot-vis-deleg-local',
@@ -3531,8 +3551,8 @@ function buildBotCardVisibility() {
   return {
     ...scenarioBase(
       'bot-card-visibility',
-      'Visibilidade do card de bot (Opção A + Adendo)',
-      'Estados do item 160 + polimento #162: ocioso com Pedido longo truncado em …, chat novo ativo em azul com Home ociosa recolhida, worker com Home ociosa 0% e gráfico interno recolhido, Home ativa com Pedido curto sem …, remetente com delegação externa sem pintar avatar, delegação deduplicada (chat + Item #160 = 1 entrada), Items #101/#102 preservados e worker local + delegação ainda ativo; anti-regressão de Home limpa/Clean Home e geometria em 420/560/920px.',
+      'Visibilidade do card de bot (Opção A + Adendo + Opção B)',
+      'Estados do item 160 + polimento #162 + Opção B #165: ocioso com Pedido longo truncado em …, chat novo ativo em azul com Home ociosa recolhida, worker com Home ociosa 0% e gráfico interno recolhido, Home ativa com Pedido curto sem …, remetente com delegação externa sem pintar avatar, pill inline de delegação na linha do título (1 bot worker, 2+ bots compactos com avatares, chat de handoff) e dropdown abaixo do header, delegação deduplicada (chat + Item #160 = 1 entrada), Items #101/#102 preservados e worker local + delegação ainda ativo; anti-regressão de Home limpa/Clean Home e geometria em 420/560/920px.',
       NARROW_WIDTH,
       'dark',
       'pt-BR'
@@ -3548,6 +3568,7 @@ function buildBotCardVisibility() {
         delegationTarget,
         multiSender,
         multiTarget,
+        multiTargetB,
         localSender,
         localTarget
       ],
@@ -3568,7 +3589,8 @@ function buildBotCardVisibility() {
       '.thread.is-worker-active',
       '.bot-home-collapse-toggle',
       '.bot-recent-collapse-toggle',
-      '.bot-delegation-toggle'
+      '.bot-delegation-toggle',
+      '.bot-delegation-dropdown'
     ],
     expectedBotIds: [
       'bot-vis-recent',
@@ -3579,6 +3601,7 @@ function buildBotCardVisibility() {
       'bot-vis-target',
       'bot-vis-multi-sender',
       'bot-vis-multi-target',
+      'bot-vis-multi-target-b',
       'bot-vis-deleg-local',
       'bot-vis-local-target'
     ],
@@ -3613,7 +3636,7 @@ function buildBotCardVisibility() {
       {
         id: 'recent-idle-no-worker-or-delegation',
         scopeBot: 'bot-vis-recent',
-        selector: '.bot-worker-lines, .bot-worker-sub-line, .bot-delegation-slot, .bot-delegation-toggle',
+        selector: '.bot-worker-lines, .bot-worker-sub-line, .bot-delegation-pill-slot, .bot-delegation-toggle, .bot-delegation-dropdown-slot',
         maxCount: 0
       },
       {
@@ -3697,7 +3720,7 @@ function buildBotCardVisibility() {
       {
         id: 'chat-no-worker-lines',
         scopeBot: 'bot-vis-chat',
-        selector: '.bot-worker-lines, .bot-delegation-slot',
+        selector: '.bot-worker-lines, .bot-delegation-pill-slot, .bot-delegation-toggle, .bot-delegation-dropdown-slot',
         maxCount: 0
       },
       {
@@ -3795,7 +3818,7 @@ function buildBotCardVisibility() {
       {
         id: 'worker-no-delegation',
         scopeBot: 'bot-vis-worker',
-        selector: '.bot-delegation-slot',
+        selector: '.bot-delegation-slot, .bot-delegation-pill-slot, .bot-delegation-toggle, .bot-delegation-dropdown-slot',
         maxCount: 0
       },
       {
@@ -3874,19 +3897,24 @@ function buildBotCardVisibility() {
         textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
       },
       {
-        id: 'delegation-banner',
+        id: 'delegation-pill',
         scopeBot: 'bot-vis-delegation',
-        selector: '.bot-delegation-toggle',
+        selector: '.bot-name-line .bot-delegation-toggle',
         count: 1,
-        textIncludes: ['Em execução via', 'Alvo-Entrega', '⚡ 1 worker'],
-        textNotIncludes: ['Home limpa', 'Clean Home']
+        textIncludes: ['↗', 'Alvo-Entrega', '⚡ 1w'],
+        textNotIncludes: ['Em execução via', 'Running via', 'Home limpa', 'Clean Home'],
+        attrs: { 'aria-expanded': 'true' },
+        attrIncludes: {
+          'aria-label': 'Delegação ativa: Alvo-Entrega',
+          title: 'Delegação ativa: Alvo-Entrega'
+        }
       },
       {
-        id: 'delegation-prefix',
+        id: 'delegation-arrow',
         scopeBot: 'bot-vis-delegation',
-        selector: '.bot-delegation-prefix',
+        selector: '.bot-delegation-arrow',
         count: 1,
-        textIncludes: ['↗ Em execução via']
+        textIncludes: ['↗']
       },
       {
         id: 'delegation-target',
@@ -3896,11 +3924,32 @@ function buildBotCardVisibility() {
         attrs: { 'data-delegation-target': 'bot-vis-target' }
       },
       {
+        id: 'delegation-live-short',
+        scopeBot: 'bot-vis-delegation',
+        selector: '.bot-delegation-live-short',
+        count: 1,
+        textIncludes: ['⚡ 1w'],
+        attrs: { class: 'bot-delegation-live-short bot-delegation-live-short-worker' }
+      },
+      {
         id: 'delegation-chevron',
         scopeBot: 'bot-vis-delegation',
         selector: '.bot-delegation-chevron',
         count: 1,
         textIncludes: ['▴']
+      },
+      {
+        id: 'delegation-dropdown-below-head',
+        scopeBot: 'bot-vis-delegation',
+        selector: '.bot-delegation-dropdown-slot',
+        count: 1,
+        attrs: { 'data-bot-delegation-dropdown-slot': 'bot-vis-delegation' }
+      },
+      {
+        id: 'delegation-no-legacy-banner',
+        scopeBot: 'bot-vis-delegation',
+        selector: '.bot-delegation-slot, .bot-delegation-prefix, .bot-delegation-pill, .bot-delegation-overflow',
+        maxCount: 0
       },
       {
         id: 'delegation-avatar-neutral-dot',
@@ -3944,11 +3993,40 @@ function buildBotCardVisibility() {
         textIncludes: ['↳ Alvo-Entrega · Worker #1 · Executar item 160 no alvo · ● rodando']
       },
       {
+        id: 'multi-delegation-pill',
+        scopeBot: 'bot-vis-multi-sender',
+        selector: '.bot-name-line .bot-delegation-toggle, .bot-compact-row .bot-delegation-toggle',
+        count: 1,
+        textIncludes: ['↗', '2 bots', '⚡ 2w'],
+        textNotIncludes: ['Em execução via', 'Running via'],
+        attrs: { 'aria-expanded': 'true' },
+        attrIncludes: {
+          'aria-label': 'Delegação ativa: Alvo-Multi (⚡ 2 workers) · Alvo-Multi-B (💬 chat ativo)'
+        }
+      },
+      {
+        id: 'multi-delegation-avatars',
+        scopeBot: 'bot-vis-multi-sender',
+        selector: '.bot-delegation-avatars .bot-delegation-avatar',
+        count: 2
+      },
+      {
         id: 'multi-delegation-entries',
         scopeBot: 'bot-vis-multi-sender',
         selector: '.bot-delegation-dropdown .bot-delegation-entry',
-        count: 2,
-        textIncludes: ['Item #101 · Item cento e um ↗', 'Item #102 · Item cento e dois ↗']
+        count: 3,
+        textIncludes: [
+          'Item #101 · Item cento e um ↗',
+          'Item #102 · Item cento e dois ↗',
+          'Handoff paralelo'
+        ]
+      },
+      {
+        id: 'multi-delegation-handoff-chat-line',
+        scopeBot: 'bot-vis-multi-sender',
+        selector: '.bot-delegation-live-line',
+        count: 3,
+        textIncludes: ['↳ Alvo-Multi-B · Chat de handoff · ● ativo']
       },
       {
         id: 'local-delegation-dot-active',
@@ -3964,16 +4042,30 @@ function buildBotCardVisibility() {
         attrs: { 'data-activity-tone': 'worker' }
       },
       {
-        id: 'local-delegation-banner',
+        id: 'local-delegation-pill',
         scopeBot: 'bot-vis-deleg-local',
-        selector: '.bot-delegation-toggle',
+        selector: '.bot-name-line .bot-delegation-toggle',
         count: 1,
-        textIncludes: ['Em execução via', 'Alvo-Local', '⚡ 1 worker']
+        textIncludes: ['↗', 'Alvo-Local', '⚡ 1w'],
+        textNotIncludes: ['Em execução via', 'Running via'],
+        attrs: { 'aria-expanded': 'false' }
+      },
+      {
+        id: 'local-delegation-dropdown-closed',
+        scopeBot: 'bot-vis-deleg-local',
+        selector: '.bot-delegation-dropdown-slot, .bot-delegation-dropdown',
+        maxCount: 0
       },
       {
         id: 'delegation-target-no-slot',
         scopeBot: 'bot-vis-target',
-        selector: '[data-bot-delegation-slot="bot-vis-target"], .bot-delegation-slot',
+        selector: '[data-bot-delegation-slot="bot-vis-target"], .bot-delegation-pill-slot, .bot-delegation-toggle',
+        maxCount: 0
+      },
+      {
+        id: 'multi-target-b-no-delegation',
+        scopeBot: 'bot-vis-multi-target-b',
+        selector: '.bot-delegation-pill-slot, .bot-delegation-toggle, .bot-delegation-dropdown-slot',
         maxCount: 0
       },
       {

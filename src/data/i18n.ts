@@ -158,6 +158,10 @@ export interface PanelStrings {
   botCardDelegationBannerPrefix: string
   botCardDelegationWorkerPill: (count: number) => string
   botCardDelegationChatPill: string
+  botCardDelegationPillAria: (summary: string) => string
+  botCardDelegationPillMultiple: (count: number) => string
+  botCardDelegationPillWorkerShort: (count: number) => string
+  botCardDelegationPillChatShort: string
   botCardHandoffChatLabel: string
   // Item #143 — Insights do Drawer (sob demanda)
   insightsSectionTitle: string
@@ -357,6 +361,10 @@ const PT_BR: PanelStrings = {
   botCardDelegationWorkerPill: (count) =>
     count === 1 ? '⚡ 1 worker' : `⚡ ${count} workers`,
   botCardDelegationChatPill: '💬 chat ativo',
+  botCardDelegationPillAria: (summary) => `Delegação ativa: ${summary}`,
+  botCardDelegationPillMultiple: (count) => (count === 1 ? '1 bot' : `${count} bots`),
+  botCardDelegationPillWorkerShort: (count) => `⚡ ${count}w`,
+  botCardDelegationPillChatShort: '💬',
   botCardHandoffChatLabel: 'Chat de handoff',
   insightsSectionTitle: 'Insights do item',
   insightsLoading: 'Carregando telemetria do item...',
@@ -561,6 +569,10 @@ const EN: PanelStrings = {
   botCardDelegationWorkerPill: (count) =>
     count === 1 ? '⚡ 1 worker' : `⚡ ${count} workers`,
   botCardDelegationChatPill: '💬 active chat',
+  botCardDelegationPillAria: (summary) => `Active delegation: ${summary}`,
+  botCardDelegationPillMultiple: (count) => (count === 1 ? '1 bot' : `${count} bots`),
+  botCardDelegationPillWorkerShort: (count) => `⚡ ${count}w`,
+  botCardDelegationPillChatShort: '💬',
   botCardHandoffChatLabel: 'Handoff chat',
   insightsSectionTitle: 'Item insights',
   insightsLoading: 'Loading item telemetry...',
@@ -902,6 +914,7 @@ export function translateUiTextToEnglish(text: string): string {
         return `Slicing: ${stagesPart} · ${workersPart} · no formal manifesto`
       }
     )
+    .replace(/^Delegação ativa: /, 'Active delegation: ')
     .replace(/^Em execução via$/, 'Running via')
     .replace(/^Em execução via /, 'Running via ')
     .replace(/💬 chat ativo/g, '💬 active chat')
@@ -921,7 +934,7 @@ export function translatePanelDomToEnglish(container: {
   }>
 }): void {
   const selector =
-    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .bots-host-filter, .bots-host-btn, .bots-host-btn-label, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .pipe-backlog-btn, .kb-backlog-btn, .drawer-backlog-btn, .backlog-bring-btn, .bot-recency, .bot-scope-count, .bot-legend-item, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-home-name, .bot-activity-head, .bot-activity-pill, .bot-secondary-chat-row, .bot-secondary-chat-link, .bot-secondary-chat-static, .bot-secondary-chat-title, .bot-secondary-chat-meta, .bot-secondary-chat-state, .chat-origin-avatar, .bot-worker-sub-line, .bot-worker-sub-tag, .bot-worker-sub-pct, .bot-worker-sub-open, .bot-worker-sub-status, .bot-home-collapse-toggle, .bot-recent-collapse-toggle, .bot-delegation-prefix, .bot-delegation-pill, .thread-title-link, .thread-title-static, .thread-worker-name, .thread-copy-id, .task-checklist-head, .task-checklist-label, .task-checklist-current, .task-checklist-count, .task-checklist-text, .task-checklist-more, .task-checklist-head-right, .insights-block-title, .insights-loading, .insights-empty, .insights-empty-line, .insights-worker-stage, .insights-duration, .insights-model-pill, .insights-ctx-pill, .insights-alert-pill, .insights-profile-badge, .insights-scout-badge, .insights-strategy, .insights-stage-index, .insights-stage-title, .insights-stage-status, .insights-skill-name, .insights-skill-status, .insights-badge-trunc, .insights-badge-partial, .insights-skill-count, .insights-note, .insights-subhead, .insights-long-path, .insights-long-size, .insights-long-count, .insights-long-sources, .insights-slicing-line, .insights-audit-title, .insights-audit-summary, .insights-audit-action, .insights-time-pending, .insights-time-label, .insights-time-value, .drawer-flow-bot, .drawer-done-title, .drawer-done-summary, .drawer-collapse-toggle, .exec-handoff-name, .exec-insight-meta, .prop-label'
+    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .bots-host-filter, .bots-host-btn, .bots-host-btn-label, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .pipe-backlog-btn, .kb-backlog-btn, .drawer-backlog-btn, .backlog-bring-btn, .bot-recency, .bot-scope-count, .bot-legend-item, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-home-name, .bot-activity-head, .bot-activity-pill, .bot-secondary-chat-row, .bot-secondary-chat-link, .bot-secondary-chat-static, .bot-secondary-chat-title, .bot-secondary-chat-meta, .bot-secondary-chat-state, .chat-origin-avatar, .bot-worker-sub-line, .bot-worker-sub-tag, .bot-worker-sub-pct, .bot-worker-sub-open, .bot-worker-sub-status, .bot-home-collapse-toggle, .bot-recent-collapse-toggle, .bot-delegation-target-name, .bot-delegation-multi-label, .bot-delegation-live-short, .thread-title-link, .thread-title-static, .thread-worker-name, .thread-copy-id, .task-checklist-head, .task-checklist-label, .task-checklist-current, .task-checklist-count, .task-checklist-text, .task-checklist-more, .task-checklist-head-right, .insights-block-title, .insights-loading, .insights-empty, .insights-empty-line, .insights-worker-stage, .insights-duration, .insights-model-pill, .insights-ctx-pill, .insights-alert-pill, .insights-profile-badge, .insights-scout-badge, .insights-strategy, .insights-stage-index, .insights-stage-title, .insights-stage-status, .insights-skill-name, .insights-skill-status, .insights-badge-trunc, .insights-badge-partial, .insights-skill-count, .insights-note, .insights-subhead, .insights-long-path, .insights-long-size, .insights-long-count, .insights-long-sources, .insights-slicing-line, .insights-audit-title, .insights-audit-summary, .insights-audit-action, .insights-time-pending, .insights-time-label, .insights-time-value, .drawer-flow-bot, .drawer-done-title, .drawer-done-summary, .drawer-collapse-toggle, .exec-handoff-name, .exec-insight-meta, .prop-label'
   const translateLabel = (value: string): string => {
     const direct = translateUiTextToEnglish(value)
     if (direct !== value) return direct
