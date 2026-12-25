@@ -340,11 +340,52 @@ async function readDropdownState(page) {
       const chart = thread.querySelector('[data-thread-chart-panel]')
       const toggle = thread.querySelector('.thread-toggle')
       const pill = thread.querySelector('.metrics-dd-btn')
+      const toolToggle = thread.querySelector('.thread-tool-log-toggle')
+      const toolLog = thread.querySelector('.thread-tool-log')
+      let toolLogOverflow = false
+      let toolLogCollisions = 0
+      if (toolLog) {
+        const toolRect = toolLog.getBoundingClientRect()
+        const threadRect = thread.getBoundingClientRect()
+        const head = thread.querySelector('.thread-head')
+        const headRect = head ? head.getBoundingClientRect() : null
+        toolLogOverflow =
+          toolLog.scrollWidth > toolLog.clientWidth + 2 ||
+          thread.scrollWidth > thread.clientWidth + 2 ||
+          document.documentElement.scrollWidth > document.documentElement.clientWidth + 2 ||
+          toolRect.right > threadRect.right + 1 ||
+          toolRect.left < threadRect.left - 1
+        if (headRect) {
+          const overlapX = Math.min(toolRect.right, headRect.right) - Math.max(toolRect.left, headRect.left)
+          const overlapY = Math.min(toolRect.bottom, headRect.bottom) - Math.max(toolRect.top, headRect.top)
+          if (overlapX > 1 && overlapY > 1) toolLogCollisions += 1
+        }
+        for (const entry of toolLog.querySelectorAll('.tool-log-entry')) {
+          const rect = entry.getBoundingClientRect()
+          if (rect.right > toolRect.right + 1 || rect.left < toolRect.left - 1) toolLogOverflow = true
+        }
+        const entries = Array.from(toolLog.querySelectorAll('.tool-log-entry'))
+        for (let first = 0; first < entries.length; first += 1) {
+          for (let second = first + 1; second < entries.length; second += 1) {
+            const a = entries[first].getBoundingClientRect()
+            const b = entries[second].getBoundingClientRect()
+            const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left)
+            const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+            if (overlapX > 1 && overlapY > 1) toolLogCollisions += 1
+          }
+        }
+      }
       state[key] = {
         body: Boolean(body),
         chartOpen: Boolean(chart),
         toggleAria: toggle ? toggle.getAttribute('aria-expanded') === 'true' : null,
-        pillAria: pill ? pill.getAttribute('aria-expanded') === 'true' : null
+        pillAria: pill ? pill.getAttribute('aria-expanded') === 'true' : null,
+        toolLogOpen: Boolean(toolLog),
+        toolLogAria: toolToggle ? toolToggle.getAttribute('aria-expanded') === 'true' : null,
+        toolToggleText: (toolToggle?.textContent || '').replace(/\s+/g, ' ').trim(),
+        looseTelemetry: thread.querySelectorAll('.worker-telemetry').length,
+        toolLogOverflow,
+        toolLogCollisions
       }
     }
     return state
@@ -447,7 +488,14 @@ async function collectAntiDuplicationData(page) {
         .filter(Boolean)
       const workerThreads = []
       const sessionThreads = []
+      const taskToggleDuplicates = []
       for (const thread of card.querySelectorAll('.threads .thread')) {
+        if (
+          thread.querySelector('[data-toggle-thread-tasks]') &&
+          thread.querySelector('.task-checklist-card.is-collapsed')
+        ) {
+          taskToggleDuplicates.push(thread.getAttribute('data-thread-key') || '')
+        }
         const threadClass = thread.getAttribute('class') || ''
         const threadKey = thread.getAttribute('data-thread-key') || ''
         const stateEl = thread.querySelector('.thread-state')
@@ -483,6 +531,7 @@ async function collectAntiDuplicationData(page) {
         secondaryChatIds,
         workerThreads,
         sessionThreads,
+        taskToggleDuplicates,
         workerSubLineDispatchIds,
         activityHeadText,
         activityPillCount: card.querySelectorAll('.bot-activity-pill').length,

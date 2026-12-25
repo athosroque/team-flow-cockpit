@@ -1298,6 +1298,8 @@ a.pr-pill:hover { filter: brightness(1.08); }
 }
 .thread-tasks-toggle:hover { color: var(--tf-fg); border-color: var(--tf-wait); }
 .thread-tasks-toggle:focus-visible { outline: 2px solid var(--orca-ring, var(--tf-wait)); outline-offset: 1px; }
+.thread-tasks-toggle.is-static { cursor: default; }
+.thread-tasks-toggle.is-static:hover { color: var(--tf-muted); border-color: var(--tf-border); }
 .thread-chart-slot { min-width: 0; max-width: 100%; }
 .thread-chart-slot:empty { display: none; }
 .thread-chart-panel {
@@ -4289,6 +4291,7 @@ span.handoff-pill { cursor: default; }
   min-width: 0;
 }
 .task-checklist-card.is-compact .task-checklist-list { padding: 4px 8px 7px 8px; }
+.task-checklist-card.is-headless .task-checklist-list { border-top: 0; padding: 6px 8px 7px 8px; }
 .task-checklist-card.is-collapsed .task-checklist-list { display: none; }
 .task-checklist-progress {
   height: 4px;

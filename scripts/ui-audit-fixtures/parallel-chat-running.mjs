@@ -153,16 +153,22 @@ export function buildParallelChatRunning() {
       {
         id: 'running-chat-task-checklist',
         scopeBot: 'bot-validador-entregas',
-        selector: '.thread.session .task-checklist-card',
+        selector: '.thread.session .thread-tasks-toggle',
         count: 1,
-        textIncludes: ['Tarefas', '1/3', 'Validar entregas do lote 153 em paralelo'],
-        attrs: { 'data-task-checklist-progress': '1/3' }
+        textIncludes: ['▸ ☑ 1/3'],
+        attrs: { 'aria-expanded': 'false' }
       },
       {
         id: 'running-chat-task-checklist-collapsed',
         scopeBot: 'bot-validador-entregas',
-        selector: '.thread.session .task-checklist-card.is-collapsed .task-checklist-head[aria-expanded="false"]',
-        count: 1
+        selector: '.thread.session .task-checklist-card.is-collapsed',
+        maxCount: 0
+      },
+      {
+        id: 'running-chat-task-checklist-card-absent',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.thread.session .task-checklist-card',
+        maxCount: 0
       },
       {
         id: 'home-collapse-toggle-clean-zero',

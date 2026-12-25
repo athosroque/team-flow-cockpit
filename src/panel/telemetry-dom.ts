@@ -3,7 +3,7 @@ import type { BotActiveDelegationSummary } from '../data/bot-card-delegation'
 import type { BotVisualState } from '../data/bot-view'
 import { morphElement, patchContainerHtml } from '../data/dom-patch'
 import { getPanelStrings, translatePanelDomToEnglish, type PanelLocale, type PanelStrings } from '../data/i18n'
-import { hasTaskChecklist, renderTaskChecklistHtml, taskChecklistKey, type TaskChecklistScope } from '../data/task-checklist-view'
+import { hasTaskChecklist, taskChecklistKey, type TaskChecklistScope } from '../data/task-checklist-view'
 import { buildContextRingModel, contextRingDashArray, contextRingToneClass, type ContextRingModel } from '../data/usage-rounds'
 import { combineSeverityClass, cpuSeverityClass, formatSystemPercent, memorySeverityClass, resolveThresholds, snapshotStructuralSignature } from '../data/view-helpers'
 import { type BotNode, type SessionTaskChecklist, type TelemetrySnapshot } from '../types'
@@ -13,7 +13,7 @@ import { activePanelLocale, botAttentionKinds, currentDrawerItem, currentDrawerI
 import { friendlyWorkerLabel, resolveLinkedItemForWorker } from '../data/subcard-view'
 import { workerTelemetryHtml } from './worker-thread'
 import { panelState } from './state'
-import { itemTaskChecklist, taskChecklistRenderOptions } from './task-checklist'
+import { itemTaskChecklist, taskChecklistCardHtml } from './task-checklist'
 import { sysChipMetricSpans, sysPopoverHtml, systemMetricsTitle } from './top-bar'
 
 export function taskChecklistKeyForScope(
@@ -76,10 +76,7 @@ export function updateTaskChecklistDom(snap: TelemetrySnapshot): void {
     const embeddedInRecent = slot.dataset.taskChecklistSurface === 'recent'
     const checklist = findTaskChecklistForSlot(snap, scope, owner, embeddedInRecent)
     const key = taskChecklistKeyForScope(snap, scope, owner)
-    const html = renderTaskChecklistHtml(
-      checklist,
-      taskChecklistRenderOptions(scope, key, defaultExpanded, compact, str)
-    )
+    const html = taskChecklistCardHtml(scope, key, checklist, defaultExpanded, compact, str)
     patchSlotHtml(slot, html, translate)
   }
   for (const slot of panelState.root.querySelectorAll<HTMLElement>('[data-task-checklist-slot]')) {

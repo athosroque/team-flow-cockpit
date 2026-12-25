@@ -395,10 +395,16 @@ export function buildNarrowVsWide() {
       {
         id: 'arquiteto-worker-task-checklist',
         scopeBot: 'bot-arquiteto-cloud',
-        selector: '.thread[data-thread-key="ctx_ui153_arquiteto_w1"] .task-checklist-card',
+        selector: '.thread[data-thread-key="ctx_ui153_arquiteto_w1"] .thread-tasks-toggle',
         count: 1,
-        textIncludes: ['Tarefas', '3/6', 'Migrar filas para worker pool'],
-        attrs: { 'data-task-checklist-progress': '3/6' }
+        textIncludes: ['▸ ☑ 3/6'],
+        attrs: { 'aria-expanded': 'false' }
+      },
+      {
+        id: 'arquiteto-worker-task-card-absent',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector: '.thread[data-thread-key="ctx_ui153_arquiteto_w1"] .task-checklist-card',
+        maxCount: 0
       },
       {
         id: 'arquiteto-home-task-checklist',

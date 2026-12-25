@@ -3303,32 +3303,25 @@ test('Item 151: patchTelemetryDom atualiza worker 1/4 → 3/4 → 4/4 in-place m
     const key = 'worker:ctx_tasks_worker'
     const htmlInitial = dom.root.innerHTML
     assert.ok(htmlInitial.includes(`data-task-checklist-slot="${key}"`))
+    assert.equal(taskChecklistSlotOf(dom.root, key).innerHTML, '')
+    assert.ok(htmlInitial.includes(`data-toggle-thread-tasks="${key}" aria-expanded="false"`))
+    assert.ok(htmlInitial.includes('▸ ☑ 1/4'))
+    assert.equal(sliceThread(htmlInitial, 'ctx_tasks_worker').includes('task-checklist-card'), false)
+
+    dom.requests.length = 0
+    clickDom(dom, { toggleThreadTasks: key })
+    const htmlOpen = dom.root.innerHTML
+    assert.ok(htmlOpen.includes(`data-toggle-thread-tasks="${key}" aria-expanded="true"`))
+    assert.ok(htmlOpen.includes('▾ ☑ 1/4'))
     const initial = taskChecklistSlotOf(dom.root, key).innerHTML
-    assert.ok(initial.includes('is-collapsed'))
-    assert.ok(initial.includes('aria-expanded="false"'))
-    assert.ok(initial.includes('1/4'))
+    assert.equal(initial.includes('is-collapsed'), false)
+    assert.equal(initial.includes('task-checklist-head'), false)
+    assert.equal(initial.includes('data-task-checklist-toggle'), false)
+    assert.ok(initial.includes('data-task-checklist-progress="1/4"'))
     assert.ok(initial.includes('Atualizar card'))
     assert.ok(initial.includes('task-checklist-item is-done'))
     assert.ok(initial.includes('task-checklist-item is-in_progress'))
     assert.ok(initial.includes('task-checklist-item is-pending'))
-    assert.ok(initial.includes('Expandir tarefas'))
-
-    dom.requests.length = 0
-    let prevented = 0
-    let stopped = 0
-    const toggle = new MockElement({ dataset: { taskChecklistToggle: key } })
-    toggle.setAttribute('aria-expanded', 'false')
-    dom.root.dispatch('click', {
-      target: toggle,
-      preventDefault: () => {
-        prevented += 1
-      },
-      stopPropagation: () => {
-        stopped += 1
-      }
-    })
-    assert.equal(prevented, 1)
-    assert.equal(stopped, 1)
     assert.equal(dom.requests.length, 0)
 
     const next1 = JSON.parse(JSON.stringify(item151Snapshot())) as TelemetrySnapshot
@@ -3349,12 +3342,11 @@ test('Item 151: patchTelemetryDom atualiza worker 1/4 → 3/4 → 4/4 in-place m
       ['Publicar', 'done']
     ])
     dom.emitSnapshot(next1)
-    assert.equal(dom.root.innerHTML, htmlInitial)
+    assert.equal(dom.root.innerHTML, htmlOpen)
     const slot1 = taskChecklistSlotOf(dom.root, key).innerHTML
     assert.equal(slot1.includes('is-collapsed'), false)
-    assert.ok(slot1.includes('aria-expanded="true"'))
-    assert.ok(slot1.includes('aria-label="Recolher tarefas"'))
-    assert.ok(slot1.includes('3/4'))
+    assert.equal(slot1.includes('task-checklist-head'), false)
+    assert.ok(slot1.includes('data-task-checklist-progress="3/4"'))
     assert.ok(slot1.includes('Abrir PR'))
     assert.equal(slot1.includes('Atualizar card'), false)
     assert.ok(slot1.includes('task-checklist-item is-in_progress'))
@@ -3385,10 +3377,13 @@ test('Item 151: patchTelemetryDom atualiza worker 1/4 → 3/4 → 4/4 in-place m
       ['Mergear', 'done']
     ])
     dom.emitSnapshot(next2)
+    const htmlFinal = dom.root.innerHTML
+    assert.ok(htmlFinal.includes(`data-toggle-thread-tasks="${key}" aria-expanded="true"`))
+    assert.ok(htmlFinal.includes('▾ ☑ 4/4'))
     const slot2 = taskChecklistSlotOf(dom.root, key).innerHTML
     assert.equal(slot2.includes('is-collapsed'), false)
-    assert.ok(slot2.includes('aria-expanded="true"'))
-    assert.ok(slot2.includes('4/4'))
+    assert.equal(slot2.includes('task-checklist-head'), false)
+    assert.ok(slot2.includes('data-task-checklist-progress="4/4"'))
     assert.equal((slot2.match(/task-checklist-item is-done/g) ?? []).length, 4)
     assert.equal(slot2.includes('task-checklist-item is-in_progress'), false)
     assert.equal(slot2.includes('task-checklist-item is-pending'), false)
@@ -3421,7 +3416,10 @@ test('Item 151: checklist surge no slot, some pós-/clear e preserva ordem verti
     const chartBefore = parsedSlot(dom, '[data-bot-chart-slot]', 'data-bot-chart-slot', 'bot-tasks').innerHTML
     assert.ok(chartBefore.includes('bot-chart-area'))
 
+    assert.equal(dom.root.innerHTML.includes('data-toggle-thread-tasks'), false)
+
     const appeared = JSON.parse(JSON.stringify(without)) as TelemetrySnapshot
+    appeared.revision = 152
     appeared.generatedAtMs = NOW + 5_000
     appeared.bots[0].activeWorkers[0].tasks = item151Checklist([
       ['Checklist vivo', 'done'],
@@ -3429,28 +3427,47 @@ test('Item 151: checklist surge no slot, some pós-/clear e preserva ordem verti
       ['Terceira etapa', 'pending']
     ])
     dom.emitSnapshot(appeared)
-    const appearedSlot = taskChecklistSlotOf(dom.root, key).innerHTML
-    assert.ok(appearedSlot.includes('task-checklist-card'))
-    assert.ok(appearedSlot.includes('1/3'))
-    assert.ok(appearedSlot.includes('Checklist vivo'))
-    assert.ok(appearedSlot.includes('is-collapsed'))
+    const appearedHtml = dom.root.innerHTML
+    assert.ok(appearedHtml.includes('data-toggle-thread-tasks="worker:ctx_tasks_worker"'))
+    assert.ok(appearedHtml.includes('▸ ☑ 1/3'))
+    assert.equal(taskChecklistSlotOf(dom.root, key).innerHTML, '')
+    assert.equal(appearedHtml.includes('task-checklist-card'), false)
     assert.equal(
       parsedSlot(dom, '[data-bot-chart-slot]', 'data-bot-chart-slot', 'bot-tasks').innerHTML,
       chartBefore
     )
 
+    clickDom(dom, { toggleThreadTasks: key })
+    assert.ok(dom.root.innerHTML.includes('▾ ☑ 1/3'))
+    const expandedSlot = taskChecklistSlotOf(dom.root, key).innerHTML
+    assert.ok(expandedSlot.includes('task-checklist-card'))
+    assert.ok(expandedSlot.includes('Checklist vivo'))
+    assert.equal(expandedSlot.includes('task-checklist-head'), false)
+    assert.equal(expandedSlot.includes('is-collapsed'), false)
+    assert.equal(
+      parsedSlot(dom, '[data-bot-chart-slot]', 'data-bot-chart-slot', 'bot-tasks').innerHTML,
+      chartBefore
+    )
+
+    clickDom(dom, { toggleThreadTasks: key })
+    assert.ok(dom.root.innerHTML.includes('▸ ☑ 1/3'))
+    assert.equal(taskChecklistSlotOf(dom.root, key).innerHTML, '')
+
     const cleared = JSON.parse(JSON.stringify(appeared)) as TelemetrySnapshot
+    cleared.revision = 153
     cleared.generatedAtMs = NOW + 8_000
     delete cleared.bots[0].activeWorkers[0].tasks
     dom.emitSnapshot(cleared)
+    assert.equal(dom.root.innerHTML.includes('data-toggle-thread-tasks'), false)
     assert.equal(taskChecklistSlotOf(dom.root, key).innerHTML, '')
+    assert.equal(dom.root.innerHTML.includes('task-checklist-card'), false)
     assert.equal(
       parsedSlot(dom, '[data-bot-chart-slot]', 'data-bot-chart-slot', 'bot-tasks').innerHTML,
       chartBefore
     )
 
     const rendered = JSON.parse(JSON.stringify(cleared)) as TelemetrySnapshot
-    rendered.revision = 152
+    rendered.revision = 154
     rendered.generatedAtMs = NOW + 10_000
     rendered.bots[0].activeWorkers[0].tasks = item151Checklist([
       ['Checklist vivo', 'done'],
@@ -3466,10 +3483,12 @@ test('Item 151: checklist surge no slot, some pós-/clear e preserva ordem verti
     assert.ok(chartPos >= 0 && chartPos < workerPos)
     assert.ok(workerPos >= 0 && workerPos < recentPos)
     assert.ok(card.includes('bot-chart-area'))
-    assert.ok(taskChecklistSlotOf(dom.root, key).innerHTML.includes('2/3'))
+    assert.ok(card.includes('▸ ☑ 2/3'))
+    assert.equal(card.includes('task-checklist-card'), false)
+    assert.equal(taskChecklistSlotOf(dom.root, key).innerHTML, '')
 
     const clearedRendered = JSON.parse(JSON.stringify(rendered)) as TelemetrySnapshot
-    clearedRendered.revision = 153
+    clearedRendered.revision = 155
     clearedRendered.generatedAtMs = NOW + 12_000
     delete clearedRendered.bots[0].activeWorkers[0].tasks
     dom.emitSnapshot(clearedRendered)
@@ -3493,33 +3512,20 @@ test('Item 151: clique no toggle do checklist não dispara ações nem alterna t
     const checklistKey = `worker:${workerKey}`
     assert.equal(dom.root.innerHTML.includes(`thread-body:${workerKey}`), false)
     dom.requests.length = 0
-    let prevented = 0
-    let stopped = 0
-    const toggle = new MockElement({ dataset: { taskChecklistToggle: checklistKey } })
-    toggle.setAttribute('aria-expanded', 'false')
-    dom.root.dispatch('click', {
-      target: toggle,
-      preventDefault: () => {
-        prevented += 1
-      },
-      stopPropagation: () => {
-        stopped += 1
-      }
-    })
-    assert.equal(prevented, 1)
-    assert.equal(stopped, 1)
-    assert.equal(dom.requests.length, 0)
-    assert.equal(dom.root.innerHTML.includes(`thread-body:${workerKey}`), false)
+    assert.equal(dom.root.innerHTML.includes('data-toggle-thread-tasks'), true)
+    clickDom(dom, { toggleThreadTasks: checklistKey })
+    let html = dom.root.innerHTML
+    assert.ok(html.includes('data-toggle-thread-tasks="worker:ctx_tasks_worker" aria-expanded="true"'))
+    assert.ok(html.includes('▾ ☑ 1/4'))
+    assert.ok(taskChecklistSlotOf(dom.root, checklistKey).innerHTML.includes('task-checklist-list'))
+    assert.equal(html.includes(`thread-body:${workerKey}`), false)
     assert.equal(dom.drawer.hidden, true)
-
-    clickDom(dom, { toggleThread: workerKey })
-    assert.ok(dom.root.innerHTML.includes(`thread-body:${workerKey}`))
-    dom.root.dispatch('click', {
-      target: new MockElement({ dataset: { taskChecklistToggle: checklistKey } }),
-      preventDefault: () => undefined,
-      stopPropagation: () => undefined
-    })
-    assert.ok(dom.root.innerHTML.includes(`thread-body:${workerKey}`))
+    clickDom(dom, { toggleThreadTasks: checklistKey })
+    html = dom.root.innerHTML
+    assert.ok(html.includes('data-toggle-thread-tasks="worker:ctx_tasks_worker" aria-expanded="false"'))
+    assert.ok(html.includes('▸ ☑ 1/4'))
+    assert.equal(taskChecklistSlotOf(dom.root, checklistKey).innerHTML, '')
+    assert.equal(dom.drawer.hidden, true)
     assert.equal(
       dom.requests.some(
         (request) => request.name === 'action:open-bot' || request.name === 'action:open-workspace'
@@ -4134,6 +4140,7 @@ test('Item 167: subcard worker em 3 linhas, pílula ctx abre Gráfico com teleme
     assert.ok(html.includes('ctx 90,0k · 9,0% · 3r'))
     assert.ok(html.includes('thread-tasks-toggle'))
     assert.ok(html.includes('▸ ☑ 1/3'))
+    assert.equal(html.includes('task-checklist-card'), false, 'recolhido não renderiza 4ª linha')
     assert.ok(html.includes('data-toggle-tool-log="ctx_click_worker" aria-expanded="false"'))
 
     // Apenas Tools aberto: só o log de tools, sem telemetria/gráfico soltos.
@@ -4172,33 +4179,98 @@ test('Item 167: subcard worker em 3 linhas, pílula ctx abre Gráfico com teleme
     assert.ok(panel.includes('cache 4,4%'))
     assert.ok(panel.includes('⚠ 1× cache miss'))
 
-    // Tarefas: toggle compacto da L3 expande o checklist e refresh preserva abertos.
-    const tasksToggle = new MockElement({ dataset: { toggleThreadTasks: `worker:${workerKey}` } })
-    tasksToggle.setAttribute('aria-expanded', 'false')
-    dom.root.dispatch('click', {
-      target: tasksToggle,
-      preventDefault: () => undefined,
-      stopPropagation: () => undefined
-    })
+    // Tarefas: toggle compacto da L3 expande o checklist sem barra redundante; refresh preserva aberto.
+    const checklistKey = `worker:${workerKey}`
+    clickDom(dom, { toggleThreadTasks: checklistKey })
     html = dom.root.innerHTML
+    assert.ok(html.includes(`data-toggle-thread-tasks="${checklistKey}" aria-expanded="true"`))
+    assert.ok(html.includes('▾ ☑ 1/3'))
     assert.ok(html.includes('thread-tool-log:ctx_click_worker'))
     assert.ok(html.includes('data-thread-chart-panel="ctx_click_worker"'))
     assert.ok(html.includes('thread-chart-telemetry'))
-    assert.ok(html.includes('data-task-checklist-slot="worker:ctx_click_worker"'))
+    assert.ok(html.includes(`data-task-checklist-slot="${checklistKey}"`))
     assert.equal(html.includes('task-checklist-card is-collapsed'), false)
-    assert.ok(html.includes('▾ ☑ 1/3'))
+    let taskSlotHtml = taskChecklistSlotOf(dom.root, checklistKey).innerHTML
+    assert.ok(taskSlotHtml.includes('task-checklist-card'))
+    assert.ok(taskSlotHtml.includes('task-checklist-list'))
+    assert.ok(taskSlotHtml.includes('Abrir subcard'))
+    assert.equal(taskSlotHtml.includes('task-checklist-head'), false)
+    assert.equal(taskSlotHtml.includes('data-task-checklist-toggle'), false)
+    assert.equal(taskSlotHtml.includes('is-collapsed'), false)
+
     const refreshed = JSON.parse(JSON.stringify(item167Snapshot())) as TelemetrySnapshot
     dom.emitSnapshot(refreshed)
     html = dom.root.innerHTML
     assert.ok(html.includes('thread-tool-log:ctx_click_worker'))
     assert.ok(html.includes('data-thread-chart-panel="ctx_click_worker"'))
+    assert.ok(html.includes(`data-toggle-thread-tasks="${checklistKey}" aria-expanded="true"`))
     assert.equal(html.includes('task-checklist-card is-collapsed'), false)
     assert.ok(html.includes('▾ ☑ 1/3'))
+    taskSlotHtml = taskChecklistSlotOf(dom.root, checklistKey).innerHTML
+    assert.ok(taskSlotHtml.includes('task-checklist-card'))
+    assert.ok(taskSlotHtml.includes('Abrir subcard'))
+
+    clickDom(dom, { toggleThreadTasks: checklistKey })
+    html = dom.root.innerHTML
+    assert.ok(html.includes(`data-toggle-thread-tasks="${checklistKey}" aria-expanded="false"`))
+    assert.ok(html.includes('▸ ☑ 1/3'))
+    assert.equal(html.includes('task-checklist-card'), false)
+    assert.equal(taskChecklistSlotOf(dom.root, checklistKey).innerHTML, '')
 
     // Sem tarefas registradas: sem toggle compacto e sem cartão de checklist.
     const sessionWithoutTasks = sliceThread(dom.root.innerHTML, 'session:bot-click:chat-running')
     assert.equal(sessionWithoutTasks.includes('thread-tasks-toggle'), false)
     assert.equal(sessionWithoutTasks.includes('task-checklist-card'), false)
+  } finally {
+    dom.dispose()
+  }
+})
+
+test('Item 167: summaryOnly ou steps vazio vira badge estático sem button, caret ou cartão de checklist', async () => {
+  const snapshot = item167Snapshot()
+  const worker = snapshot.bots
+    .flatMap((bot) => bot.activeWorkers)
+    .find((entry) => entry.dispatchId === 'ctx_click_worker')!
+  worker.tasks = item151Checklist(
+    [
+      ['Abrir subcard', 'done'],
+      ['Validar gráfico Base + Δ', 'in_progress'],
+      ['Reportar evidência', 'pending']
+    ],
+    { summaryOnly: true }
+  )
+  const dom = createDom(snapshot)
+  await mountPanelFrameFresh('item167-tasks-static')
+  for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+    await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+  }
+  try {
+    let html = sliceThread(dom.root.innerHTML, 'ctx_click_worker')
+    assert.equal(html.includes('data-toggle-thread-tasks'), false)
+    assert.equal(html.includes('<button type="button" class="thread-tasks-toggle'), false)
+    assert.equal(/class="thread-tasks-toggle is-static"[^>]*aria-expanded/.test(html), false)
+    assert.ok(html.includes('class="thread-tasks-toggle is-static"'))
+    assert.ok(html.includes('☑ 1/3'))
+    assert.ok(html.includes('Resumo compactado pelo orçamento do snapshot'))
+    assert.equal(html.includes('task-checklist-card'), false)
+
+    const next = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
+    next.revision = snapshot.revision + 1
+    next.bots
+      .flatMap((bot) => bot.activeWorkers)
+      .find((entry) => entry.dispatchId === 'ctx_click_worker')!.tasks = {
+      done: 0,
+      total: 2,
+      steps: []
+    }
+    dom.emitSnapshot(next)
+    html = sliceThread(dom.root.innerHTML, 'ctx_click_worker')
+    assert.equal(html.includes('data-toggle-thread-tasks'), false)
+    assert.equal(html.includes('<button type="button" class="thread-tasks-toggle'), false)
+    assert.equal(/class="thread-tasks-toggle is-static"[^>]*aria-expanded/.test(html), false)
+    assert.ok(html.includes('☑ 0/2'))
+    assert.ok(html.includes('Resumo compactado pelo orçamento do snapshot'))
+    assert.equal(html.includes('task-checklist-card'), false)
   } finally {
     dom.dispose()
   }

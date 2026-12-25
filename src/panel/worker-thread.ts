@@ -4,7 +4,7 @@ import { resolveChatOrigin, type ChatOriginSource } from '../data/chat-origin'
 import { getPanelStrings, type PanelStrings } from '../data/i18n'
 import { cleanPedidoText, cleanPedidoTooltip, truncatePedidoText } from '../data/pedido-text'
 import { friendlyWorkerLabel, friendlyWorkerTag, resolveLinkedItemForWorker, reviewStatusForItem, technicalIdCopyTitle } from '../data/subcard-view'
-import { hasTaskChecklist, resolveTaskChecklistExpanded, taskChecklistKey } from '../data/task-checklist-view'
+import { hasTaskChecklist, isTaskChecklistExpandable, resolveTaskChecklistExpanded, taskChecklistKey } from '../data/task-checklist-view'
 import { renderTerminalPeekHtml, shouldOfferTerminalPeek } from '../data/terminal-peek-view'
 import { formatDispatchDuration, formatTokenUsageBreakdown, formatTokenUsageInline, hasTokenUsage } from '../data/usage-format'
 import { botContextHealth, botTokenUsageParts, cacheHitRate, effectiveContextCap, formatBotContextSummary, formatCapLabel, formatContextPercent, formatRoundToken, formatSeriesSummary } from '../data/usage-rounds'
@@ -325,6 +325,10 @@ export function workerTaskToggleHtml(worker: WorkerExecution): string {
   const key = taskChecklistKey('worker', owner)
   const done = Number.isFinite(checklist.done) ? Math.round(checklist.done) : 0
   const total = Number.isFinite(checklist.total) ? Math.round(checklist.total) : 0
+  if (!isTaskChecklistExpandable(checklist)) {
+    const title = `${panelStrings().tasksSummaryOnlyHint} · ${done}/${total}`
+    return `<span class="thread-tasks-toggle is-static" title="${esc(title)}">☑ ${done}/${total}</span>`
+  }
   const expanded = resolveTaskChecklistExpanded(
     key,
     false,
