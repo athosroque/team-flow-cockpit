@@ -4,7 +4,7 @@ import { resolveChatOrigin, type ChatOriginSource } from '../data/chat-origin'
 import { getPanelStrings, type PanelStrings } from '../data/i18n'
 import { cleanPedidoText, cleanPedidoTooltip, truncatePedidoText } from '../data/pedido-text'
 import { friendlyWorkerLabel, friendlyWorkerTag, resolveLinkedItemForWorker, reviewStatusForItem, technicalIdCopyTitle } from '../data/subcard-view'
-import { taskChecklistKey } from '../data/task-checklist-view'
+import { hasTaskChecklist, isTaskChecklistExpandable, resolveTaskChecklistExpanded, taskChecklistKey } from '../data/task-checklist-view'
 import { renderTerminalPeekHtml, shouldOfferTerminalPeek } from '../data/terminal-peek-view'
 import { formatDispatchDuration, formatTokenUsageBreakdown, formatTokenUsageInline, hasTokenUsage } from '../data/usage-format'
 import { botContextHealth, botTokenUsageParts, cacheHitRate, effectiveContextCap, formatBotContextSummary, formatCapLabel, formatContextPercent, formatRoundToken, formatSeriesSummary } from '../data/usage-rounds'
@@ -196,11 +196,7 @@ export function workerTotalDurationText(worker: WorkerExecution): string {
 
 export function workerModelHtml(worker: WorkerExecution): string {
   const display = workerModelDisplay(worker)
-  const expanded = isThreadExpanded(worker)
-  const compactPills = expanded
-    ? ''
-    : `${workerMetricsToggleHtml(worker)}${workerMissCompactHtml(worker)}${workerUsageTokensPill(worker)}`
-  return `<span class="thread-model-group"><span class="thread-model ${display.className}" title="${esc(display.title)}">${esc(display.text)}</span>${effortMiniPillHtml(worker.effort, worker.effortSource)}</span>${compactPills}`
+  return `<span class="thread-model-group"><span class="thread-model ${display.className}" title="${esc(display.title)}">${esc(display.text)}</span>${effortMiniPillHtml(worker.effort, worker.effortSource)}</span>`
 }
 
 /** Estado compartilhado do subcard (chevron e pílula `ctx … ▾` alternam o mesmo id). */
@@ -242,27 +238,30 @@ export function workerContextCap(worker: WorkerExecution): number {
   )
 }
 
-/** Pílula de saúde clicável do subcard: `ctx 275,0k · 28% · 64r ▾`. */
+/** Pílula única do subcard: `ctx 275,0k · 28% · 64r ▾` — abre o painel do Gráfico + telemetria. */
 export function workerMetricsToggleHtml(worker: WorkerExecution): string {
   const series = workerIsolatedSeries(worker)
   if (!series) return ''
   const cap = workerContextCap(worker)
   const health = botContextHealth(series.lastContext, cap)
-  const expanded = isThreadExpanded(worker)
+  const expanded = panelState.expandedThreadCharts.has(worker.dispatchId)
   const label = `ctx ${formatRoundToken(series.lastContext)} · ${formatContextPercent(series.lastContext, cap)} · ${series.total}r`
   const kindLabel = isHomeSession(worker) ? 'Chat' : 'Worker'
   const title = [
     `${kindLabel} · métricas isoladas desta execução (${formatSeriesSummary(series, cap)})`,
     `saúde ${botContextHealthLabel(health)}`,
-    expanded ? 'Clique para recolher' : 'Clique para expandir o bloco completo'
+    expanded ? 'Clique para recolher o gráfico e a telemetria' : 'Clique para expandir o gráfico e a telemetria'
   ].join(' · ')
-  return `<button type="button" class="pill metrics-dd-btn ctx-pill ctx-tone-${health}" data-toggle-thread="${esc(worker.dispatchId)}" aria-expanded="${expanded ? 'true' : 'false'}" title="${esc(title)}">${esc(label)} <span class="metrics-dd-caret" aria-hidden="true">▾</span></button>`
+  const active = expanded ? ' is-open' : ''
+  return `<button type="button" class="pill metrics-dd-btn ctx-pill ctx-tone-${health}${active}" data-toggle-thread-chart="${esc(worker.dispatchId)}" aria-expanded="${expanded ? 'true' : 'false'}" title="${esc(title)}">${esc(label)} <span class="metrics-dd-caret" aria-hidden="true">▾</span></button>`
 }
 
-/** Badge compacto de cache miss só no subcard fechado (aberto usa o bloco completo). */
+/** Badge compacto de cache miss só com o gráfico fechado (aberto destaca a rodada em âmbar). */
 export function workerMissCompactHtml(worker: WorkerExecution): string {
   const series = workerIsolatedSeries(worker)
-  if (!series || isThreadExpanded(worker)) return ''
+  if (!series || isThreadExpanded(worker) || panelState.expandedThreadCharts.has(worker.dispatchId)) {
+    return ''
+  }
   const misses = workerIsolatedMisses(worker, series)
   if (misses <= 0) return ''
   const title = `Queda de prompt cache em ${misses} rodada${misses === 1 ? '' : 's'} desta execução: contexto reenviado como entrada nova`
@@ -276,17 +275,14 @@ export function workerTokensBreakdownPill(tokens: TokenUsageSummary, kindLabel: 
   return `<span class="bot-tokens" title="${esc(title)}"><span class="t-up">↑ ${esc(parts.up)}</span> <span class="sep">·</span> <span class="t-cache">↻ ${esc(parts.cache)}</span> <span class="sep">·</span> <span class="t-down">↓ ${esc(parts.down)}</span></span>`
 }
 
-/** Bloco completo de telemetria integrado ao subcard aberto (mesmo componente visual do topo). */
+/** Painel do Gráfico do subcard: cabeçalho interno com telemetria completa + barras Base + Δ. */
 export function workerTelemetryHtml(worker: WorkerExecution, friendlyLabel?: string): string {
   const series = workerIsolatedSeries(worker)
   const tokens = workerIsolatedTokens(worker)
   const hasTokens = Boolean(tokens && hasTokenUsage(tokens))
   const kindLabel = isHomeSession(worker) ? 'Chat' : 'Worker'
   const chartLabel = friendlyLabel || kindLabel
-  if (!series) {
-    if (!hasTokens || !tokens) return ''
-    return `<div class="worker-telemetry" data-dom-key="thread-telemetry:${esc(worker.dispatchId)}"><div class="worker-telemetry-row">${workerTokensBreakdownPill(tokens, kindLabel)}</div></div>`
-  }
+  if (!series || !panelState.expandedThreadCharts.has(worker.dispatchId)) return ''
   const cap = workerContextCap(worker)
   const lastContext = series.lastContext
   const health = botContextHealth(lastContext, cap)
@@ -312,17 +308,36 @@ export function workerTelemetryHtml(worker: WorkerExecution, friendlyLabel?: str
     misses > 0
       ? `<span class="pill miss-alert" title="${esc(`Queda de prompt cache em ${misses} rodada${misses === 1 ? '' : 's'} desta execução (> 1) ao longo da série: contexto reenviado como entrada nova`)}">⚠ ${misses}× cache miss</span>`
       : ''
-  return `<div class="worker-telemetry" data-dom-key="thread-telemetry:${esc(worker.dispatchId)}">
-      <div class="worker-telemetry-row">${ctxPill}${tokensPill}${cacheHitHtml}${missPill}</div>
+  return `<div class="thread-chart-panel" data-thread-chart-panel="${esc(worker.dispatchId)}" data-dom-key="thread-chart-panel:${esc(worker.dispatchId)}">
+      <div class="thread-chart-telemetry" data-thread-telemetry="${esc(worker.dispatchId)}">${ctxPill}${tokensPill}${cacheHitHtml}${missPill}</div>
       ${botChartHtml({ name: chartLabel, chatScopeLabel: chartLabel }, series, cap, false, {
         hideScopePrefix: true,
-        rightLabel: workerTotalDurationText(worker),
-        showToggle: true,
-        toggleId: worker.dispatchId,
-        toggleAttribute: 'data-thread-chart-toggle',
-        collapsed: !panelState.expandedThreadCharts.has(worker.dispatchId)
+        rightLabel: workerTotalDurationText(worker)
       })}
     </div>`
+}
+
+/** Toggle compacto `▸ ☑ X/Y` na Linha 3 quando a sessão/worker tem tarefas registradas. */
+export function workerTaskToggleHtml(worker: WorkerExecution): string {
+  if (!hasTaskChecklist(worker.tasks)) return ''
+  const checklist = worker.tasks
+  const owner = workerChecklistOwnerId(worker)
+  const key = taskChecklistKey('worker', owner)
+  const done = Number.isFinite(checklist.done) ? Math.round(checklist.done) : 0
+  const total = Number.isFinite(checklist.total) ? Math.round(checklist.total) : 0
+  if (!isTaskChecklistExpandable(checklist)) {
+    const title = `${panelStrings().tasksSummaryOnlyHint} · ${done}/${total}`
+    return `<span class="thread-tasks-toggle is-static" title="${esc(title)}">☑ ${done}/${total}</span>`
+  }
+  const expanded = resolveTaskChecklistExpanded(
+    key,
+    false,
+    panelState.expandedTaskChecklists,
+    panelState.collapsedTaskChecklists
+  )
+  const arrow = expanded ? '▾' : '▸'
+  const title = `${expanded ? 'Recolher' : 'Expandir'} tarefas ${done}/${total}`
+  return `<button type="button" class="thread-tasks-toggle" data-toggle-thread-tasks="${esc(key)}" aria-expanded="${expanded ? 'true' : 'false'}" title="${esc(title)}" aria-label="${esc(title)}">${arrow} ☑ ${done}/${total}</button>`
 }
 
 /** Só repete o badge de host na thread quando ele difere do host do bot. */
@@ -789,10 +804,8 @@ export function workerThread(
   const progressLine = noteBlocks.progress
     ? `<div class="thread-line" data-dom-key="thread-progress:${esc(worker.dispatchId)}"><span class="k">Progresso</span><span title="${esc(noteBlocks.progress.full)}">${esc(noteBlocks.progress.text)}</span></div>`
     : ''
-  const telemetryHtml = expanded ? workerTelemetryHtml(worker, friendlyLabel) : ''
   const body = expanded
     ? `<div class="thread-body" data-dom-key="thread-body:${esc(worker.dispatchId)}">
-        ${telemetryHtml}
         ${attentionAlert}
         ${pedidoLine}
         ${toolLine}
@@ -801,6 +814,13 @@ export function workerThread(
         ${childrenHtml(worker)}
       </div>`
     : ''
+  const chartPanelHtml = workerTelemetryHtml(worker, friendlyLabel)
+  const chartSlotHtml = `<div class="thread-chart-slot" data-thread-chart-slot="${esc(worker.dispatchId)}">${chartPanelHtml}</div>`
+  const metricsToggleHtml = workerMetricsToggleHtml(worker)
+  const missCompactHtml = isSession ? '' : workerMissCompactHtml(worker)
+  const taskToggleHtml = workerTaskToggleHtml(worker)
+  const row3ToolHtml = isSession ? '' : headToolLineHtml
+  const row3Sep = row3ToolHtml ? '<span class="thread-row-sep" aria-hidden="true">·</span>' : ''
   const peekState = worker.workspaceId ? panelState.openTerminalPeeks.get(worker.workspaceId) : undefined
   const peekButton = shouldOfferTerminalPeek(worker, now, staleThresholdMs)
     ? `<div class="thread-peek-trigger"><button type="button" class="mini-btn thread-peek-btn" data-peek-terminal="${esc(worker.workspaceId)}" data-peek-host="${esc(worker.hostId ?? '')}" title="${esc(getPanelStrings(activeLocale).terminalPeekTitle)}">Terminal</button></div>`
@@ -815,33 +835,46 @@ export function workerThread(
       ? ` is-worker-active${linkedToDisplayedChat ? ' is-worker-linked' : ''}`
       : ''
   const threadClass = `${threadStateClass}${attentionKind !== 'ok' ? ' permission' : ''}${isSession ? ' session' : ''}${activeThreadClass}`
-  return `
-    <div class="thread ${threadClass}" data-dom-key="thread:${esc(worker.dispatchId)}" data-thread-key="${esc(worker.dispatchId)}">
-      <div class="thread-head">
+  const threadMetaHtml = `<div class="thread-row-meta thread-head-meta">
+      ${showHost ? hostPill(worker.host, worker.hostDetail, workerHostKind(worker)) : ''}
+      <span class="pill thread-state ${threadStateClass}" title="${esc(stateTitle)}">${stateBody}</span>
+      ${staleHint(worker, now)}
+    </div>`
+  const threadRowsHtml = `<div class="thread-head">
+      <div class="thread-row thread-row-1">
         <button class="thread-toggle" data-toggle-thread="${esc(worker.dispatchId)}" aria-expanded="${expanded ? 'true' : 'false'}" title="${expanded ? 'Recolher' : 'Expandir'} thread">${arrow}</button>
         ${icon}
-        <div class="thread-head-main">
-          ${headBadgesHtml}
-          <div class="thread-title-row">
-            ${titleHtml}
-            ${itemButtonHtml}
-          </div>
-          ${legendHtml}
-          ${
-            isSession
-              ? `<div class="thread-subline thread-subline-session">${workerModelHtml(worker)}</div>`
-              : `<div class="thread-subline">${workerModelHtml(worker)}</div>${headToolLineHtml}${toolLogToggleHtml}`
-          }
+        <div class="thread-title-row">
+          ${itemButtonHtml}
+          ${titleHtml}
         </div>
-        <div class="thread-head-meta">
-          ${showHost ? hostPill(worker.host, worker.hostDetail, workerHostKind(worker)) : ''}
-          <span class="pill thread-state ${threadStateClass}" title="${esc(stateTitle)}">${stateBody}</span>
-          ${staleHint(worker, now)}
+        ${headBadgesHtml}
+        ${threadMetaHtml}
+      </div>
+      <div class="thread-row thread-row-2">
+        ${legendHtml}
+        <div class="thread-row-meta thread-row-2-meta">
+          ${missCompactHtml}
+          ${metricsToggleHtml}
         </div>
       </div>
+      <div class="thread-row thread-row-3">
+        ${workerModelHtml(worker)}
+        ${row3Sep}
+        ${row3ToolHtml}
+        <div class="thread-row-meta thread-row-3-meta">
+          ${toolLogToggleHtml}
+          ${taskToggleHtml}
+        </div>
+      </div>
+    </div>`
+  return `
+    <div class="thread ${threadClass}" data-dom-key="thread:${esc(worker.dispatchId)}" data-thread-key="${esc(worker.dispatchId)}">
+      ${threadRowsHtml}
       ${workerTaskChecklistSlotHtml(worker, str)}
       ${peekButton}
       ${toolLogPanelHtml}
+      ${chartSlotHtml}
       ${body}
     </div>
     ${peekHtml}`

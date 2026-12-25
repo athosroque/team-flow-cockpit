@@ -7,14 +7,15 @@ Plugin Orca público `team-flow-cockpit` (v1.3.0, `trusted-worker`, painel `miss
 - `src/worker.ts` — `activate(orca)` default, `gather`, `prepareSnapshotCandidate`, `publishSnapshot`, `collectDoneHistory`; tetos `MAX_POST_BYTES = MAX_SNAPSHOT_BYTES` (256 KiB), `MAX_WORKER_SHOWS = 6`, `MAX_BOT_CHATS = 24`.
 - `src/panel-frame.ts` — fachada (59 L): `initPanelState()`, `bindPanelEvents()`, boot `load()`; `panel-source-helper.ts` (`readPanelSource`) agrega módulos para testes.
 - `src/panel/*.ts` — 17 módulos (zero ciclos), por domínio:
-  - Bot Card: `bot-card.ts` (`botCard`, `botCompactCard`, `botsSection`) + `bot-card-activity.ts` (`botCleanHome`, `cardActivityFor`, delegação inline, cores).
+  - Bot Card: `bot-card.ts` (`botCard`, `botCompactCard`, `botsSection`) + `bot-card-activity.ts` (`botCleanHome`, `cardActivityFor`).
   - Item Drawer: `item-drawer.ts` (`renderDrawer`, `closeDrawer`, worker report/insights) + `item-drawer-parts.ts` (`inspectorIcon`, `descriptionBlock`, `propRow`).
-  - Telemetria/DOM: `telemetry-dom.ts` (`currentViewKey`, `patchTelemetryDom`, `updateBotCardActivityDom`, reconciliação in-place).
+  - Telemetria/DOM: `telemetry-dom.ts` (`currentViewKey`, `patchTelemetryDom`, `updateBotCardActivityDom`, in-place).
   - Base: `state.ts` (`PanelState`, `panelState`, `initPanelState`), `shared.ts` (esc, filtros, pills, `panelStrings`), `time-format.ts` (BRT/relativos), `worker-lookup.ts`.
-  - Demais: `charts.ts` (`botChartHtml`, `dispatchUsageHtml`), `board-views.ts` (`pipeline`, `kanbanBoard`), `worker-thread.ts`, `task-checklist.ts`, `top-bar.ts`, `render.ts` (`render`), `actions.ts`, `events.ts` (`bindPanelEvents`).
+  - Demais: `charts.ts` (`botChartHtml`, `dispatchUsageHtml`, barras `Base + Δ`), `board-views.ts` (`pipeline`, `kanbanBoard`), `worker-thread.ts`, `task-checklist.ts`, `top-bar.ts`, `render.ts` (`render`), `actions.ts`, `events.ts` (`bindPanelEvents`).
 - `src/panel.html`/`panel.css` — iframe (CSP restritiva, `#root`/`#drawer`/`#drawer-backdrop`) e estilos claro/escuro; `protocol.ts`/`types.ts` — contrato tipado painel↔worker e tipos JSON.
 - Chat/Home (145/148/158): **Opção C** com Home limpa, `recentNonHomeChat`, `bot-secondary-chat-link`; `chat-origin.ts` (`resolveChatOrigin`, `Passado por`/`Sent by`).
 - #162: `truncatePedidoText`/`MAX_CARD_PEDIDO_CHARS` (`pedido-text.ts`), `hasLocalBotCardActivity` (`bot-card-activity.ts`), `friendlyWorkerTag`/`⚡ WORKER #N` (`subcard-view.ts`); `expandedThreadCharts` resetam em `visibilitychange`/`pagehide`.
+- #167: subcard worker 3 linhas (`.thread-row-1/2/3`); pílula `ctx` (`data-toggle-thread-chart`) abre `.thread-chart-panel` (telemetria+gráfico); Tools/Tarefas na L3.
 
 ## Dados críticos (âncoras exatas)
 
@@ -25,14 +26,14 @@ Plugin Orca público `team-flow-cockpit` (v1.3.0, `trusted-worker`, painel `miss
 - `src/data/i18n.ts` — `resolvePanelLocale`, `getPanelStrings`, `translateUiTextToEnglish`, `translatePanelDomToEnglish`.
 - `src/data/dom-patch.ts` — `patchContainerHtml`, `morphChildren`, `morphElement`, `syncElementAttributes` (parse em `<template>` inerte sob CSP).
 - `scripts/ui-audit-fixtures.mjs` — fachada (29 L): `loadScenarios()` com 8 cenários (`clean-home-idle`, `worker-plus-chat-running`, `parallel-chat-running`, `home-active-with-chart`, `narrow-vs-wide`, `light-theme-and-en`, `drawer-item-insights`, `bot-card-visibility`).
-- `scripts/ui-audit-fixtures/` — `shared.mjs` (`NOW_ISO`, `NOW_MS`, `NARROW_WIDTH`, `DRAWER_MID_WIDTH`, `WIDE_WIDTH`, `SNAPSHOT_BYTE_LIMIT`, `createBot`, `createWorker`, `createSnapshot`, `scenarioBase`) + 1 módulo por cenário (`build<Cenario>()`), reexportado pela fachada.
-- `scripts/test-file.mjs` — runner focado `npm run test:file -- <arquivo>`; exports `ORCA_TEST_REGISTER_ENV`, `REGISTER_RELATIVE_PATHS`, `USAGE`, `discoverOrcaExecutables`, `resourceRootsFromExecutable`, `candidateRegisterPaths`, `resolveTestRegister`, `validateTestFiles`, `buildNodeTestArgs`, `runTestFile`.
-- `scripts/ui-audit.mjs` — harness local; exports `parseArgs`, `selectScenarios`, `compilePanelBundle`, `createAuditServer`, `runAudit`; flags `--out-dir <dir>`, `--scenario <id>`/`--scenario=<id>` (focado, sem mosaico).
+- `scripts/ui-audit-fixtures/` — `shared.mjs` (`NOW_MS`, `NARROW_WIDTH`, `WIDE_WIDTH`, `SNAPSHOT_BYTE_LIMIT`, `createBot`, `createWorker`, `createSnapshot`, `scenarioBase`) + 1 módulo por cenário (`build<Cenario>()`).
+- `scripts/test-file.mjs` — runner focado `npm run test:file -- <arquivo>` (`resolveTestRegister`, `runTestFile`).
+- `scripts/ui-audit.mjs` — harness local (`parseArgs`, `selectScenarios`, `runAudit`); flags `--out-dir <dir>`, `--scenario <id>`/`--scenario=<id>` (focado, sem mosaico).
 
 ## Outros módulos de `src/data/` (Node puro)
 
 - Snapshot/infra: `graph-builder.ts` (`buildSnapshot`, `compactSnapshotToByteBudget`), `json-snapshot.ts`, `local-runtime.ts`, `brt-time.ts`, `view-helpers.ts`.
-- Bots/telemetria: `bot-fs-reader.ts`, `bot-registry.ts`, `bot-view.ts`, `bot-drag.ts`, `model-context.ts`, `local-usage.ts`, `local-overlay.ts`, `usage-enrich.ts`, `usage-format.ts`, `usage-rounds.ts`, `opencode-config.ts`, `remote-bot-avatars.ts`, `agent-icons.ts`, `demo-fixture.ts`.
+- Bots/telemetria: `bot-fs-reader.ts`, `bot-registry.ts`, `bot-view.ts`, `bot-drag.ts`, `model-context.ts`, `local-usage.ts`, `local-overlay.ts`, `usage-enrich.ts`, `usage-format.ts`, `usage-rounds.ts` (`roundBaseDeltaAt`, `formatBaseDeltaRoundTooltip`), `opencode-config.ts`, `remote-bot-avatars.ts`, `agent-icons.ts`, `demo-fixture.ts`.
 - Workers/itens: `item-delegations.ts`, `item-insights-parser.ts`, `item-insights-reader.ts`, `handoff-view.ts`, `worker-report-reader.ts`, `worker-report-view.ts`, `worker-tool-log.ts`, `subcard-view.ts`, `agent-mail.ts`, `pedido-text.ts`, `chat-origin.ts`, `terminal-peek.ts`, `terminal-peek-view.ts`, `open-actions.ts`, `open-feedback.ts`, `orca-cli-bridge.ts`, `orca-session.ts`, `diagnostics-export.ts`, `drawer-text.ts`, `task-checklist-view.ts`, `session-tasks.ts`.
 - Esteira/feed/busca: `esteira-classificacao.ts`, `kanban-esteira.ts`, `backlog-esteira.ts`, `done-history.ts`, `pr-ci-filters.ts`, `activity-feed.ts`, `activity-view.ts`, `cockpit-search.ts`, `system-metrics.ts`, `worker-alerts.ts`, `png.ts`.
 
@@ -54,6 +55,7 @@ Plugin Orca público `team-flow-cockpit` (v1.3.0, `trusted-worker`, painel `miss
 - **CSP e `patchContainerHtml`**: `panel.html` com `default-src 'none'`, `script-src 'self'`, `connect-src 'none'`; proibido handler inline (`onclick`/CSP); usar `<template>` inerte/DOM seguro e delegação com `addEventListener`; `patchContainerHtml` preserva foco, hover, `<details>` e Drawer.
 - **Datas em BRT**: `America/Sao_Paulo` (GMT-3) via `brt-time.ts`/`view-helpers.ts`, sem UTC cru.
 - **Cores dos cards (166)**: verde (`--tf-bot-green`/`--tf-bot-home`/`--tf-bot-worker`) = execução saudável; azul (`--tf-bot-chat`) = chat novo; roxo (`--tf-bot-handoff`/alias `--tf-review`) = delegação; âmbar (`--tf-needs`/`--tf-token-miss`/`--tf-ctx-*`) = alertas; cinza (`--tf-bot-idle`) = ocioso; `BotDelegationLiveLine.liveTone` colore o dropdown.
+- **Base + Δ (167)**: base=`min(ctx[i],ctx[i-1])` (0 em R1); Δ=`max(0,diff)`; queda=base `ctx[i]`+Δ negativo sem NaN; miss âmbar (`bot-seg-miss`); tooltip real.
 - **UTF-8 sem BOM + LF** em todos os arquivos; `.gitattributes` usa `* -text`.
 - **Preservar `assets/`** (ícones, capas, screenshots, agente/mascotes) — verificado em `src/manifest.test.ts`.
 - **Plugin público sem caminhos locais/privados** em código, testes ou docs.

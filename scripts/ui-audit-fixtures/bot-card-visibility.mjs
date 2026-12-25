@@ -708,15 +708,21 @@ export function buildBotCardVisibility() {
       {
         id: 'worker-thread-chart-collapsed',
         scopeBot: 'bot-vis-worker',
-        selector: '.thread[data-thread-key="ctx_ui160_vis_worker"] .worker-telemetry [data-thread-chart-toggle="ctx_ui160_vis_worker"]',
+        selector: '.thread[data-thread-key="ctx_ui160_vis_worker"] .metrics-dd-btn[aria-expanded="false"]',
         count: 1,
-        textIncludes: ['▸ Gráfico'],
-        attrs: { 'aria-expanded': 'false' }
+        textIncludes: ['ctx'],
+        textNotIncludes: ['▸ Gráfico']
       },
       {
         id: 'worker-thread-chart-no-area',
         scopeBot: 'bot-vis-worker',
-        selector: '.thread[data-thread-key="ctx_ui160_vis_worker"] .worker-telemetry .bot-chart-area',
+        selector: '.thread[data-thread-key="ctx_ui160_vis_worker"] .thread-chart-panel .bot-chart-area',
+        maxCount: 0
+      },
+      {
+        id: 'worker-no-loose-telemetry',
+        scopeBot: 'bot-vis-worker',
+        selector: '.worker-telemetry, [data-thread-chart-toggle]',
         maxCount: 0
       },
       {

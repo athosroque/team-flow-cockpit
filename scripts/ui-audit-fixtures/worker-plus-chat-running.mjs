@@ -1,4 +1,4 @@
-import { NOW_MS, NARROW_WIDTH, minutesAgo, secondsAgo, cleanHomeSeries, homeChatRef, recentChat, taskChecklist, workerRoundSeries, createBot, createWorker, createSessionWorker, createItem, createSnapshot, scenarioBase } from './shared.mjs'
+import { NOW_MS, NARROW_WIDTH, minutesAgo, secondsAgo, cleanHomeSeries, homeChatRef, recentChat, taskChecklist, workerRoundUsage, createBot, createWorker, createSessionWorker, createItem, createSnapshot, scenarioBase } from './shared.mjs'
 
 export function buildWorkerPlusChatRunning() {
   const homeId = 'a1530002-0000-4000-8000-000000000001'
@@ -14,6 +14,41 @@ export function buildWorkerPlusChatRunning() {
   const workerStartedAt = minutesAgo(12)
   const sessionStartedAt = minutesAgo(8)
   const parallelActivityAt = secondsAgo(5)
+  const workerUsage = workerRoundUsage({
+    nowMs: NOW_MS,
+    total: 5,
+    payload: 5,
+    startContext: 48_000,
+    endContext: 72_000,
+    missRound: 2,
+    stepMinutes: 2
+  })
+  const workerToolLog = {
+    telemetryAvailable: true,
+    entries: [
+      {
+        timestampMs: secondsAgo(12),
+        timeBrt: '14:59:48',
+        tool: 'edit_file',
+        target: 'scripts/ui-audit.mjs',
+        status: 'live'
+      },
+      {
+        timestampMs: secondsAgo(48),
+        timeBrt: '14:59:12',
+        tool: 'bash',
+        target: 'node scripts/ui-audit.mjs --scenario worker-plus-chat-running',
+        status: 'ok'
+      },
+      {
+        timestampMs: secondsAgo(95),
+        timeBrt: '14:58:25',
+        tool: 'read_file',
+        target: 'src/panel/worker-thread.ts',
+        status: 'ok'
+      }
+    ]
+  }
   const workerTasks = taskChecklist({
     currentTitle: 'Escrever testes unitários do harness',
     source: 'update_steps',
@@ -90,14 +125,9 @@ export function buildWorkerPlusChatRunning() {
     progressHint,
     fullProgressHint: progressHint,
     tasks: workerTasks,
-    rounds: workerRoundSeries({
-      nowMs: NOW_MS,
-      total: 3,
-      payload: 3,
-      startContext: 48_000,
-      endContext: 72_000,
-      stepMinutes: 2
-    })
+    toolLog: workerToolLog,
+    rounds: workerUsage.series,
+    tokens: workerUsage.tokens
   })
   const session = createSessionWorker(orcaDev, {
     chatId,
@@ -156,7 +186,11 @@ export function buildWorkerPlusChatRunning() {
       bots: [orcaDev],
       items: [item]
     }),
-    setup: {},
+    setup: {
+      clickAfterProbes: [
+        '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .metrics-dd-btn'
+      ]
+    },
     expectedBotIds: ['bot-orca-dev'],
     checks: [
       {
@@ -211,8 +245,106 @@ export function buildWorkerPlusChatRunning() {
       {
         id: 'worker2-static-icon-visible',
         scopeBot: 'bot-orca-dev',
-        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-head > .worker-icon',
+        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-row-1 > .worker-icon',
         count: 1
+      },
+      {
+        id: 'worker2-subcard-3-lines',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-head > .thread-row',
+        count: 3
+      },
+      {
+        id: 'worker2-no-duplicate-tokens-pill',
+        scopeBot: 'bot-orca-dev',
+        selector:
+          '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-head .bot-tokens, .thread[data-thread-key="ctx_ui153_orca_dev_w2"] [data-thread-chart-toggle], .thread[data-thread-key="ctx_ui153_orca_dev_w2"] .worker-telemetry',
+        maxCount: 0
+      },
+      {
+        id: 'worker2-chart-panel-telemetry-header',
+        scopeBot: 'bot-orca-dev',
+        selector:
+          '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-chart-panel .thread-chart-telemetry',
+        count: 1,
+        textIncludes: [
+          'ctx 72,0k / 1M · 7,2%',
+          '↑ 107,7k',
+          '↻ 187,2k',
+          '↓ 6,3k',
+          'cache hit 63%',
+          '⚠ 1× cache miss'
+        ]
+      },
+      {
+        id: 'worker2-chart-panel-cache-miss-bar',
+        scopeBot: 'bot-orca-dev',
+        selector:
+          '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-chart-panel .bot-bar-col[data-cache-miss="1"] .bot-seg-miss',
+        count: 1
+      },
+      {
+        id: 'worker2-chart-panel-bars-base-delta',
+        scopeBot: 'bot-orca-dev',
+        selector:
+          '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-chart-panel .bot-chart-area .bot-bar-col',
+        minCount: 1,
+        attrIncludes: { title: 'ctx' }
+      },
+      {
+        id: 'worker2-chart-panel-segments',
+        scopeBot: 'bot-orca-dev',
+        selector:
+          '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-chart-panel .bot-seg-base, .thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-chart-panel .bot-seg-delta',
+        minCount: 1
+      },
+      {
+        id: 'worker2-tools-toggle-visible',
+        scopeBot: 'bot-orca-dev',
+        selector:
+          '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-tool-log-toggle[data-toggle-tool-log="ctx_ui153_orca_dev_w2"]',
+        count: 1,
+        textIncludes: ['▸ Tools'],
+        attrs: { 'aria-expanded': 'false' }
+      },
+      {
+        id: 'worker2-tools-panel-closed',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-tool-log',
+        maxCount: 0
+      },
+      {
+        id: 'worker2-tasks-toggle-visible',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-tasks-toggle',
+        count: 1,
+        textIncludes: ['▸ ☑ 3/6']
+      },
+      {
+        id: 'worker2-task-toggle-not-duplicated',
+        scopeBot: 'bot-orca-dev',
+        selector:
+          '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] [data-toggle-thread-tasks] ~ .task-checklist-card.is-collapsed, .thread[data-thread-key="ctx_ui153_orca_dev_w2"] .task-checklist-card.is-collapsed',
+        maxCount: 0
+      },
+      {
+        id: 'worker2-task-checklist-card-absent-when-collapsed',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .task-checklist-card',
+        maxCount: 0
+      },
+      {
+        id: 'session-tasks-toggle-visible',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread.session .thread-tasks-toggle',
+        count: 1,
+        textIncludes: ['▸ ☑ 1/3']
+      },
+      {
+        id: 'session-task-toggle-not-duplicated',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread.session .task-checklist-card.is-collapsed',
+        maxCount: 0
       },
       {
         id: 'worker2-worker-label-static',
@@ -271,30 +403,10 @@ export function buildWorkerPlusChatRunning() {
         maxCount: 0
       },
       {
-        id: 'worker2-task-checklist-card',
-        scopeBot: 'bot-orca-dev',
-        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .task-checklist-card',
-        count: 1,
-        textIncludes: ['Tarefas', '3/6', 'Escrever testes unitários do harness'],
-        attrs: {
-          'data-task-checklist-progress': '3/6',
-          'data-task-checklist-context': 'worker'
-        }
-      },
-      {
-        id: 'worker2-task-checklist-collapsed',
-        scopeBot: 'bot-orca-dev',
-        selector:
-          '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .task-checklist-card.is-collapsed .task-checklist-head[aria-expanded="false"]',
-        count: 1
-      },
-      {
-        id: 'session-task-checklist-card',
+        id: 'session-task-checklist-card-absent-when-collapsed',
         scopeBot: 'bot-orca-dev',
         selector: '.thread.session .task-checklist-card',
-        count: 1,
-        textIncludes: ['Tarefas', '1/3', 'Revisar logs do harness em paralelo'],
-        attrs: { 'data-task-checklist-progress': '1/3' }
+        maxCount: 0
       },
       {
         id: 'home-collapse-toggle-clean-zero',

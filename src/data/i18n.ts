@@ -709,6 +709,7 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Mover p/ Backlog', 'Move to Backlog'],
   ['Trazer p/ Ativos', 'Bring to Active'],
   ['cache (reaproveitado)', 'cache (reused)'],
+  ['+Δ novo', '+Δ new'],
   ['Planejado', 'Planned'],
   ['Estacionado', 'Parked'],
   ['Nenhum item no backlog.', 'No items in backlog.'],

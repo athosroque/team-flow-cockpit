@@ -1454,18 +1454,20 @@ test('CARD-3: linha secundária dá respiro ao modelo curto e à ferramenta atua
     frame.indexOf('function workerThread'),
     frame.indexOf('function botCountSummary')
   )
-  assert.ok(threadBlock.includes('<div class="thread-subline">${workerModelHtml(worker)}</div>${headToolLineHtml}'))
+  assert.ok(threadBlock.includes('<div class="thread-row thread-row-3">'))
+  assert.ok(threadBlock.includes('const row3ToolHtml = isSession ? \'\' : headToolLineHtml'))
   assert.ok(threadBlock.includes('<div class="thread-tool-line">${headToolHtml}</div>'))
-  assert.match(css, /\.thread-subline\s*\{[^}]*gap:\s*6px;/s)
+  assert.equal(css.includes('.thread-subline'), false)
   assert.match(
     css,
-    /\.thread-subline\s+\.thread-model-group\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;/s
+    /\.thread-row-3 \.thread-model-group\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;/s
   )
   assert.match(
     css,
-    /\.thread-subline\s+\.thread-model-group\s+\.thread-model\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;[^}]*max-width:\s*none;/s
+    /\.thread-row-3 \.thread-model\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;[^}]*max-width:\s*none;/s
   )
-  assert.match(css, /\.thread-tool-line\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*margin-top:\s*2px;[^}]*overflow:\s*hidden;/s)
+  assert.match(css, /\.thread-tool-line\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*margin-top:\s*0;[^}]*overflow:\s*hidden;/s)
+  assert.match(css, /\.thread-row-3 \.thread-tool-line\s*\{[^}]*flex:\s*1 1 0;[^}]*min-width:\s*0;[^}]*margin-top:\s*0;[^}]*overflow:\s*hidden;/s)
   assert.match(css, /\.thread-tool-line\s+\.thread-head-tool\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s)
   assert.match(css, /\.thread-head-tool\s*\{[^}]*flex:\s*1 1 auto;/s)
 })

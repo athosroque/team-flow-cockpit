@@ -10,7 +10,7 @@ import { closeDrawer, renderDrawer, resetItemInsightsLoading, toggleWorkerReport
 import { collapseBotChartsOnTabLeave, refreshRelativeTimes, render, startRelativeTicker, stopRelativeTicker } from './render'
 import { applyItemBacklogAction, currentDrawerItemKey, isHostChipActive, isSnapshotPayload, itemOpenKey, topSshHostFilterTarget } from './shared'
 import { panelState, saveFocusMode } from './state'
-import { handleTaskChecklistToggle } from './task-checklist'
+import { handleTaskChecklistToggle, toggleThreadTaskPanel } from './task-checklist'
 import { patchTelemetryDom } from './telemetry-dom'
 
 export function bindPanelEvents(): void {
@@ -340,11 +340,16 @@ export function bindPanelEvents(): void {
     }
     if (Date.now() - panelState.lastDragEndAt < 150) return
     const target = (event.target as HTMLElement).closest<HTMLElement>(
-      '[data-filter],[data-quick],[data-host-filter],[data-host-chip],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-bot-chart-toggle],[data-thread-chart-toggle],[data-bot-home-collapse-toggle],[data-bot-recent-collapse-toggle],[data-bot-delegation-toggle],[data-toggle-empty-belt],[data-belt-backlog-shortcut],[data-select-bot],[data-refresh],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-open-worker-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-activity],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
+      '[data-filter],[data-quick],[data-host-filter],[data-host-chip],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-bot-chart-toggle],[data-thread-chart-toggle],[data-toggle-thread-chart],[data-toggle-thread-tasks],[data-bot-home-collapse-toggle],[data-bot-recent-collapse-toggle],[data-bot-delegation-toggle],[data-toggle-empty-belt],[data-belt-backlog-shortcut],[data-select-bot],[data-refresh],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-open-worker-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-activity],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
     )
     if (!target) return
     if (target.dataset.backlogAction !== undefined) {
       handleBacklogActionTarget(target, event)
+      return
+    }
+    if (target.dataset.toggleThreadTasks) {
+      toggleThreadTaskPanel(target.dataset.toggleThreadTasks, event)
+      render()
       return
     }
     if (target.dataset.toggleKbMenu !== undefined) {
@@ -404,6 +409,15 @@ export function bindPanelEvents(): void {
     }
     if (target.dataset.threadChartToggle) {
       const dispatchId = target.dataset.threadChartToggle
+      if (panelState.expandedThreadCharts.has(dispatchId)) panelState.expandedThreadCharts.delete(dispatchId)
+      else panelState.expandedThreadCharts.add(dispatchId)
+      render()
+      return
+    }
+    if (target.dataset.toggleThreadChart) {
+      event.preventDefault?.()
+      event.stopPropagation?.()
+      const dispatchId = target.dataset.toggleThreadChart
       if (panelState.expandedThreadCharts.has(dispatchId)) panelState.expandedThreadCharts.delete(dispatchId)
       else panelState.expandedThreadCharts.add(dispatchId)
       render()

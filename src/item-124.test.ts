@@ -708,8 +708,13 @@ test('Item 124: Bot principal no drawer mostra rodadas OpenCode/Antigravity com 
       root.dispatch('click', { target: new MockElement({ dataset: { toggleThread: id } }) })
     }
     await flush()
+    root.dispatch('click', {
+      target: new MockElement({ dataset: { toggleThreadChart: 'ctx_active' } })
+    })
+    await flush()
     const expandedActive = threadSlice(root.innerHTML, 'ctx_active')
-    assert.ok(expandedActive.includes('class="worker-telemetry"'))
+    assert.equal(expandedActive.includes('class="worker-telemetry"'), false)
+    assert.ok(expandedActive.includes('class="thread-chart-panel"'))
     assert.ok(expandedActive.includes('<span class="thread-worker-name bot-worker-sub-tag" title="Worker #'))
     assert.equal(expandedActive.includes('⚙ Worker #'), false)
     assert.equal(expandedActive.includes('<button type="button" class="thread-worker-name"'), false)
@@ -775,7 +780,8 @@ test('Item 124: Bot principal no drawer mostra rodadas OpenCode/Antigravity com 
       )
     )
     assert.ok(root.innerHTML.includes('data-toggle-thread="ctx_active" aria-expanded="true"'))
-    assert.ok(root.innerHTML.includes('class="worker-telemetry"'))
+    assert.ok(root.innerHTML.includes('class="thread-chart-panel"'))
+    assert.equal(root.innerHTML.includes('class="worker-telemetry"'), false)
   } finally {
     for (const key of bindings) {
       const value = previous.get(key)

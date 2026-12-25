@@ -228,6 +228,26 @@ export function evaluateAntiDuplication(input = {}) {
     detail: `${cards.length} card(s) verificado(s)`
   })
 
+  const taskToggleDuplicateIssues = []
+  for (const card of cards) {
+    const botId = card?.botId ?? ''
+    const duplicates = Array.isArray(card?.taskToggleDuplicates) ? card.taskToggleDuplicates : []
+    if (duplicates.length > 0) {
+      taskToggleDuplicateIssues.push({ botId, threadKeys: duplicates })
+      issues.push({
+        rule: 'task-toggle-not-duplicated',
+        message: `card ${botId}: toggle de tarefas L3 duplicado com .task-checklist-card.is-collapsed em ${duplicates.join(', ')}`,
+        botId,
+        threadKeys: duplicates
+      })
+    }
+  }
+  ruleResults.push({
+    id: 'task-toggle-not-duplicated',
+    ok: taskToggleDuplicateIssues.length === 0,
+    detail: `${cards.length} card(s) verificado(s)`
+  })
+
   const threadToneIssues = []
   for (const card of cards) {
     const botId = card?.botId ?? ''
@@ -448,7 +468,7 @@ const CLICK_PROBES = {
     {
       id: 'worker2-static-icon-no-action',
       kind: 'static',
-      selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-head > .worker-icon'
+      selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-row-1 > .worker-icon'
     },
     {
       id: 'worker2-static-worker-label-no-action',
@@ -457,8 +477,24 @@ const CLICK_PROBES = {
     },
     toggleProbe('worker2-toggle-open', 'ctx_ui153_orca_dev_w2', '.thread-toggle', true),
     toggleProbe('worker2-toggle-close', 'ctx_ui153_orca_dev_w2', '.thread-toggle', false),
-    toggleProbe('worker2-metrics-open', 'ctx_ui153_orca_dev_w2', '.metrics-dd-btn', true),
-    toggleProbe('worker2-metrics-toggle-close', 'ctx_ui153_orca_dev_w2', '.thread-toggle', false),
+    {
+      ...toggleProbe('worker2-tools-open', 'ctx_ui153_orca_dev_w2', '.thread-tool-log-toggle', true, {
+        target: 'toolLog'
+      }),
+      kind: 'tool-log-toggle'
+    },
+    {
+      ...toggleProbe('worker2-tools-close', 'ctx_ui153_orca_dev_w2', '.thread-tool-log-toggle', false, {
+        target: 'toolLog'
+      }),
+      kind: 'tool-log-toggle'
+    },
+    toggleProbe('worker2-metrics-open', 'ctx_ui153_orca_dev_w2', '.metrics-dd-btn', true, {
+      target: 'chart'
+    }),
+    toggleProbe('worker2-metrics-close', 'ctx_ui153_orca_dev_w2', '.metrics-dd-btn', false, {
+      target: 'chart'
+    }),
     {
       id: 'session-title-open-bot',
       kind: 'open-bot',
@@ -541,8 +577,12 @@ const CLICK_PROBES = {
     },
     toggleProbe('arquiteto-toggle-open', 'ctx_ui153_arquiteto_w1', '.thread-toggle', true),
     toggleProbe('arquiteto-toggle-close', 'ctx_ui153_arquiteto_w1', '.thread-toggle', false),
-    toggleProbe('arquiteto-metrics-open', 'ctx_ui153_arquiteto_w1', '.metrics-dd-btn', true),
-    toggleProbe('arquiteto-metrics-toggle-close', 'ctx_ui153_arquiteto_w1', '.thread-toggle', false),
+    toggleProbe('arquiteto-metrics-open', 'ctx_ui153_arquiteto_w1', '.metrics-dd-btn', true, {
+      target: 'chart'
+    }),
+    toggleProbe('arquiteto-metrics-close', 'ctx_ui153_arquiteto_w1', '.metrics-dd-btn', false, {
+      target: 'chart'
+    }),
     {
       id: 'arquiteto-ended-chat',
       kind: 'open-bot',
@@ -552,7 +592,7 @@ const CLICK_PROBES = {
     {
       id: 'arquiteto-static-icon-no-action',
       kind: 'static',
-      selector: '.thread[data-thread-key="ctx_ui153_arquiteto_w1"] .thread-head > .worker-icon'
+      selector: '.thread[data-thread-key="ctx_ui153_arquiteto_w1"] .thread-row-1 > .worker-icon'
     },
     {
       id: 'arquiteto-static-worker-label-no-action',
@@ -618,8 +658,12 @@ const CLICK_PROBES = {
     },
     toggleProbe('platform-toggle-open', 'ctx_ui153_platform_w1', '.thread-toggle', true),
     toggleProbe('platform-toggle-close', 'ctx_ui153_platform_w1', '.thread-toggle', false),
-    toggleProbe('platform-metrics-open', 'ctx_ui153_platform_w1', '.metrics-dd-btn', true),
-    toggleProbe('platform-metrics-toggle-close', 'ctx_ui153_platform_w1', '.thread-toggle', false),
+    toggleProbe('platform-metrics-open', 'ctx_ui153_platform_w1', '.metrics-dd-btn', true, {
+      target: 'chart'
+    }),
+    toggleProbe('platform-metrics-close', 'ctx_ui153_platform_w1', '.metrics-dd-btn', false, {
+      target: 'chart'
+    }),
     {
       id: 'platform-ended-chat',
       kind: 'open-bot',
@@ -691,8 +735,15 @@ function normalizeDropdownStateMap(dropdowns) {
     const item = source[key] ?? {}
     normalized[key] = {
       body: Boolean(item.body),
+      chartOpen: Boolean(item.chartOpen),
       toggleAria: item.toggleAria === null || item.toggleAria === undefined ? null : Boolean(item.toggleAria),
-      pillAria: item.pillAria === null || item.pillAria === undefined ? null : Boolean(item.pillAria)
+      pillAria: item.pillAria === null || item.pillAria === undefined ? null : Boolean(item.pillAria),
+      toolLogOpen: Boolean(item.toolLogOpen),
+      toolLogAria: item.toolLogAria === null || item.toolLogAria === undefined ? null : Boolean(item.toolLogAria),
+      toolToggleText: String(item.toolToggleText ?? ''),
+      looseTelemetry: Number(item.looseTelemetry ?? 0),
+      toolLogOverflow: Boolean(item.toolLogOverflow),
+      toolLogCollisions: Number(item.toolLogCollisions ?? 0)
     }
   }
   return normalized
@@ -817,22 +868,75 @@ export function evaluateClickContract(input = {}) {
         const threadKey = probe?.threadKey ?? ''
         if (!threadKey) addIssue('threadKey ausente no probe de toggle')
         const expectedOpen = Boolean(expected.open)
+        const targetChart = probe?.target === 'chart'
         const beforeState = before[threadKey] ?? null
         const afterState = after[threadKey] ?? null
         if (!beforeState || !afterState) {
           addIssue(`thread ${threadKey} não encontrado no estado de dropdowns`)
         } else {
-          if (beforeState.body === expectedOpen) {
-            addIssue(`dropdown já estava ${expectedOpen ? 'aberto' : 'fechado'} antes do clique`)
+          const beforeField = targetChart ? beforeState.chartOpen : beforeState.body
+          const afterField = targetChart ? afterState.chartOpen : afterState.body
+          if (beforeField === expectedOpen) {
+            addIssue(
+              `${targetChart ? 'gráfico' : 'dropdown'} já estava ${expectedOpen ? 'aberto' : 'fechado'} antes do clique`
+            )
           }
-          if (afterState.body !== expectedOpen) {
-            addIssue(`dropdown deveria ficar ${expectedOpen ? 'aberto' : 'fechado'} após o clique`)
+          if (afterField !== expectedOpen) {
+            addIssue(
+              `${targetChart ? 'gráfico' : 'dropdown'} deveria ficar ${expectedOpen ? 'aberto' : 'fechado'} após o clique`
+            )
           }
-          if (afterState.toggleAria !== null && afterState.toggleAria !== expectedOpen) {
-            addIssue(`aria-expanded do .thread-toggle=${afterState.toggleAria}, esperado ${expectedOpen}`)
+          if (targetChart) {
+            if (afterState.pillAria !== null && afterState.pillAria !== expectedOpen) {
+              addIssue(`aria-expanded do .metrics-dd-btn=${afterState.pillAria}, esperado ${expectedOpen}`)
+            }
+          } else {
+            if (afterState.toggleAria !== null && afterState.toggleAria !== expectedOpen) {
+              addIssue(`aria-expanded do .thread-toggle=${afterState.toggleAria}, esperado ${expectedOpen}`)
+            }
           }
-          if (afterState.pillAria !== null && afterState.pillAria !== expectedOpen) {
-            addIssue(`aria-expanded do .metrics-dd-btn=${afterState.pillAria}, esperado ${expectedOpen}`)
+        }
+        if (changed.length !== 1 || changed[0] !== threadKey) {
+          addIssue(`dropdowns alterados deveriam ser só ${threadKey}, mas foram: ${changed.join(', ') || 'nenhum'}`)
+        }
+        requireNoNavigation()
+        break
+      }
+      case 'tool-log-toggle': {
+        const threadKey = probe?.threadKey ?? ''
+        if (!threadKey) addIssue('threadKey ausente no probe de tool log')
+        const expectedOpen = Boolean(expected.open)
+        const beforeState = before[threadKey] ?? null
+        const afterState = after[threadKey] ?? null
+        if (!beforeState || !afterState) {
+          addIssue(`thread ${threadKey} não encontrado no estado de dropdowns`)
+        } else {
+          if (beforeState.toolLogOpen === expectedOpen) {
+            addIssue(`log de tools já estava ${expectedOpen ? 'aberto' : 'fechado'} antes do clique`)
+          }
+          if (afterState.toolLogOpen !== expectedOpen) {
+            addIssue(`log de tools deveria ficar ${expectedOpen ? 'aberto' : 'fechado'} após o clique`)
+          }
+          if (afterState.toolLogAria !== expectedOpen) {
+            addIssue(`aria-expanded do .thread-tool-log-toggle=${afterState.toolLogAria}, esperado ${expectedOpen}`)
+          }
+          const arrow = expectedOpen ? '▾ Tools' : '▸ Tools'
+          if (!afterState.toolToggleText.includes(arrow)) {
+            addIssue(`texto do toggle de tools "${afterState.toolToggleText}" não contém "${arrow}"`)
+          }
+          if (beforeState.body !== afterState.body || beforeState.chartOpen !== afterState.chartOpen) {
+            addIssue('abertura de tools alterou corpo/gráfico do subcard')
+          }
+          if (expectedOpen) {
+            if (afterState.looseTelemetry > 0) {
+              addIssue(`.worker-telemetry solta presente (${afterState.looseTelemetry}×)`)
+            }
+            if (afterState.toolLogOverflow) {
+              addIssue('overflow horizontal detectado com o log de tools aberto')
+            }
+            if (afterState.toolLogCollisions > 0) {
+              addIssue(`colisão de geometria com o log de tools aberto (${afterState.toolLogCollisions}×)`)
+            }
           }
         }
         if (changed.length !== 1 || changed[0] !== threadKey) {

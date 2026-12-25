@@ -18,6 +18,7 @@ export interface TaskChecklistRenderOptions {
   moreStepsLabel: (count: number) => string
   compact?: boolean
   progressBar?: boolean
+  hideHead?: boolean
 }
 
 const CHECKLIST_STATUSES: ReadonlySet<string> = new Set([
@@ -50,6 +51,14 @@ export function hasTaskChecklist(
   checklist?: SessionTaskChecklist | null
 ): checklist is SessionTaskChecklist {
   return Boolean(checklist && Number.isFinite(checklist.total) && checklist.total > 0)
+}
+
+export function isTaskChecklistExpandable(
+  checklist?: SessionTaskChecklist | null
+): boolean {
+  if (!hasTaskChecklist(checklist)) return false
+  const steps = Array.isArray(checklist.steps) ? checklist.steps : []
+  return checklist.summaryOnly !== true && steps.length > 0
 }
 
 export function taskChecklistKey(scope: TaskChecklistScope, id: string): string {
@@ -136,28 +145,32 @@ export function renderTaskChecklistHtml(
   const done = checklistCount(checklist.done)
   const total = checklistCount(checklist.total)
   const steps = Array.isArray(checklist.steps) ? checklist.steps : []
-  const expandable = checklist.summaryOnly !== true && steps.length > 0
+  const expandable = isTaskChecklistExpandable(checklist)
   const expanded = expandable && options.expanded === true
+  const headless = options.hideHead === true && expandable && expanded
   const currentTitle = (checklist.currentTitle ?? '').trim()
-  const compactClass = options.compact ? ' is-compact' : ''
+  const compactClass = options.compact ? 'is-compact' : ''
   const classes = [
     'task-checklist-card',
     expanded ? '' : 'is-collapsed',
     expandable ? '' : 'is-summary-only',
-    compactClass.trim()
+    headless ? 'is-headless' : '',
+    compactClass
   ]
     .filter(Boolean)
     .join(' ')
   const key = escapeHtml(options.key)
   const context = escapeHtml(options.context)
-  const headHtml = renderChecklistHeadHtml(
-    checklist,
-    options,
-    expandable,
-    currentTitle,
-    done,
-    total
-  )
+  const headHtml = headless
+    ? ''
+    : renderChecklistHeadHtml(
+        checklist,
+        options,
+        expandable,
+        currentTitle,
+        done,
+        total
+      )
   const stepItems = expandable ? steps.map((step) => renderStepHtml(step)).join('') : ''
   const remaining =
     checklist.truncated === true && total > steps.length ? total - steps.length : 0

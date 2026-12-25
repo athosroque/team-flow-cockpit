@@ -188,7 +188,7 @@ function buildRoundSeries(options) {
   }
 }
 
-export function workerRoundSeries(options) {
+export function workerRoundUsage(options) {
   return buildRoundSeries({
     nowMs: options.nowMs ?? NOW_MS,
     total: options.total,
@@ -197,7 +197,11 @@ export function workerRoundSeries(options) {
     endContext: options.endContext,
     missRound: options.missRound,
     stepMinutes: options.stepMinutes ?? 2
-  }).series
+  })
+}
+
+export function workerRoundSeries(options) {
+  return workerRoundUsage(options).series
 }
 
 export function chartFields(options) {
@@ -275,13 +279,13 @@ export function createWorker(bot, options) {
     workspaceLabel: options.workspaceLabel ?? 'team-flow-cockpit',
     state: options.state ?? 'working',
     rawState: options.rawState ?? options.state ?? 'working',
+    kind: options.kind ?? 'worker',
     liveness: 'live',
     startedAtMs,
     stateStartedAtMs: options.stateStartedAtMs ?? startedAtMs,
     lastOutputAtMs: options.lastOutputAtMs,
     permissionBlocked: false
   }
-  if (options.kind) worker.kind = options.kind
   if (options.hostDetail) worker.hostDetail = options.hostDetail
   if (options.chatId) worker.chatId = options.chatId
   if (options.creatorSessionId) worker.creatorSessionId = options.creatorSessionId
@@ -318,6 +322,7 @@ export function createWorker(bot, options) {
   if (options.rounds) worker.rounds = options.rounds
   if (options.tokens) worker.tokens = options.tokens
   if (options.tasks) worker.tasks = options.tasks
+  if (options.toolLog) worker.toolLog = options.toolLog
   return worker
 }
 

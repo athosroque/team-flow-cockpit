@@ -577,7 +577,9 @@ test('Proposta 3: thread com modelo mono abaixo do título, badge estado+tempo e
   const threadStart = frame.indexOf('function workerThread')
   const threadEnd = frame.indexOf('function botCountSummary')
   const threadBlock = frame.slice(threadStart, threadEnd)
-  assert.ok(threadBlock.includes('<div class="thread-head-main">'))
+  assert.ok(threadBlock.includes('<div class="thread-row thread-row-1">'))
+  assert.ok(threadBlock.includes('<div class="thread-row thread-row-2">'))
+  assert.ok(threadBlock.includes('<div class="thread-row thread-row-3">'))
   assert.ok(threadBlock.includes('${workerModelHtml(worker)}'))
   assert.ok(threadBlock.includes("${showHost ? hostPill(worker.host, worker.hostDetail, workerHostKind(worker)) : ''}"))
   assert.ok(frame.includes('function workerHostDiffers'))
@@ -757,10 +759,12 @@ test('ajustes do card: pill de motor sólida, cabeçalho da thread em linha úni
   assert.match(css, /\.pill\.oc\s*\{[^}]*background:\s*#102a27;[^}]*color:\s*#99f6e4;[^}]*border:\s*1px solid #1f5a50;/s)
   assert.equal(/\.pill\.ag[^{]*\{[^}]*dashed/s.test(css), false)
   assert.equal(/\.pill\.oc[^{]*\{[^}]*dashed/s.test(css), false)
-  assert.match(css, /\.thread-head\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*justify-content:\s*space-between;[^}]*gap:\s*8px;[^}]*flex-wrap:\s*nowrap;/s)
-  assert.match(css, /\.thread-head-main\s*\{[^}]*min-width:\s*0;[^}]*flex:\s*1 1 auto;/s)
+  assert.match(css, /\.thread-head\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;/s)
+  assert.match(css, /\.thread-row\s*\{[^}]*display:\s*flex;[^}]*min-width:\s*0;[^}]*flex-wrap:\s*nowrap;/s)
   assert.match(css, /\.thread-head-meta\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*flex:\s*0 0 auto;/s)
   assert.match(css, /\.thread-state\s*\{[^}]*white-space:\s*nowrap;[^}]*flex:\s*0 0 auto;/s)
+  assert.equal(css.includes('.thread-head-main'), false)
+  assert.equal(css.includes('.worker-telemetry'), false)
   assert.ok(frame.includes('function botSubtitle'))
   assert.ok(frame.includes('return counts ? `${bot.roleLabel} · ${counts}` : bot.roleLabel'))
   assert.ok(frame.includes('return counts ? `${role} · ${counts}` : role'))
@@ -1788,7 +1792,7 @@ test('Polimento 2: worker (!isSession) exibe título legível, modelo curto sem 
   assert.equal(threadBlock.includes('💬 ${esc(worker.title ?? \'Sessão viva\')}'), false)
   assert.ok(threadBlock.includes('resolveChatOrigin('))
   assert.ok(threadBlock.includes("const sessionTitleRaw = worker.title ?? worker.fullTitle ?? 'Sessão viva'"))
-  assert.ok(threadBlock.includes('thread-subline'))
+  assert.ok(threadBlock.includes('thread-row-3'))
   assert.ok(threadBlock.includes('thread-head-tool'))
   assert.ok(threadBlock.includes('const headToolHtml ='))
   assert.ok(threadBlock.includes('!isSession && hasTool'))
@@ -1802,6 +1806,7 @@ test('Polimento 2: worker (!isSession) exibe título legível, modelo curto sem 
   assert.equal(threadBlock.includes('<span class="k">Execução</span>'), false)
   assert.equal(threadBlock.includes('class="thread-exec-id"'), false)
   assert.ok(threadBlock.includes('data-toggle-thread="${esc(worker.dispatchId)}"'))
+  assert.ok(frame.includes('data-toggle-thread-chart="${esc(worker.dispatchId)}"'))
   const displayBlock = frame.slice(frame.indexOf('function workerModelDisplay'), frame.indexOf('function workerModelHtml'))
   assert.ok(displayBlock.includes('isHomeSession(worker) ? compact : shortModelName(compact) || compact'))
   assert.ok(displayBlock.includes('shortModelName(fallbackCompact)'))
@@ -1809,7 +1814,11 @@ test('Polimento 2: worker (!isSession) exibe título legível, modelo curto sem 
   assert.equal(displayBlock.includes("status === 'nonstandard'"), false)
   assert.ok(displayBlock.includes("className: 'is-default'"))
   assert.ok(displayBlock.includes('worker.modelLabel'))
-  assert.match(css, /\.thread-subline\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;/s)
+  assert.equal(css.includes('.thread-subline'), false)
+  assert.match(
+    css,
+    /\.thread-row-3 \.thread-model-group\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;/s
+  )
   assert.match(
     css,
     /\.thread-head-tool\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s
@@ -3246,16 +3255,15 @@ test('Card v2 Opção C: ferramenta do worker em linha própria abaixo do modelo
   )
   assert.ok(threadBlock.includes('const headToolLineHtml = headToolHtml'))
   assert.ok(threadBlock.includes('<div class="thread-tool-line">${headToolHtml}</div>'))
-  assert.ok(
-    threadBlock.includes(
-      '<div class="thread-subline">${workerModelHtml(worker)}</div>${headToolLineHtml}'
-    )
-  )
+  assert.ok(threadBlock.includes('<div class="thread-row thread-row-3">'))
+  assert.ok(threadBlock.includes('const row3ToolHtml = isSession ? \'\' : headToolLineHtml'))
+  assert.ok(threadBlock.includes('${workerModelHtml(worker)}'))
+  assert.ok(threadBlock.includes('${row3ToolHtml}'))
   assert.equal(threadBlock.includes('${workerModelHtml(worker)}${headToolHtml}'), false)
-  assert.ok(threadBlock.includes('? `<div class="thread-subline thread-subline-session">${workerModelHtml(worker)}</div>`'))
+  assert.ok(threadBlock.includes('thread-subline-session') === false)
   assert.match(
     css,
-    /\.thread-tool-line\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*margin-top:\s*2px;[^}]*overflow:\s*hidden;/s
+    /\.thread-tool-line\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*margin-top:\s*0;[^}]*overflow:\s*hidden;/s
   )
   assert.match(
     css,
@@ -3263,13 +3271,17 @@ test('Card v2 Opção C: ferramenta do worker em linha própria abaixo do modelo
   )
   assert.match(
     css,
-    /\.thread-subline\s+\.thread-model-group\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;/s
+    /\.thread-row-3 \.thread-tool-line\s*\{[^}]*flex:\s*1 1 0;[^}]*min-width:\s*0;[^}]*margin-top:\s*0;[^}]*overflow:\s*hidden;/s
   )
   assert.match(
     css,
-    /\.thread-subline\s+\.thread-model-group\s+\.thread-model\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;[^}]*max-width:\s*none;/s
+    /\.thread-row-3 \.thread-model-group\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;/s
   )
-  assert.equal(/\.thread-subline\s+\.thread-model\s*\{/.test(css), false)
+  assert.match(
+    css,
+    /\.thread-row-3 \.thread-model\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;[^}]*max-width:\s*none;/s
+  )
+  assert.equal(css.includes('.thread-subline'), false)
   assert.match(
     css,
     /\.tool-pill\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s
@@ -3334,9 +3346,9 @@ test('Opção B: card do bot usa pílula de tokens com separadores, ctx por teto
   assert.equal(chartFn.includes('escala comum'), false)
   assert.equal(chartFn.includes('bot-chart-meta'), false)
   assert.ok(chartFn.includes('bot-seg-miss'))
-  assert.ok(chartFn.includes('bot-seg-new'))
-  assert.ok(chartFn.includes('bot-seg-cache'))
-  assert.ok(chartFn.includes('formatBotRoundTooltip'))
+  assert.ok(chartFn.includes('bot-seg-base'))
+  assert.ok(chartFn.includes('bot-seg-delta'))
+  assert.ok(chartFn.includes('formatBaseDeltaRoundTooltip'))
   assert.ok(chartFn.includes('cacheMiss'))
   assert.ok(chartFn.includes('firstTurn: roundNumber === 1'))
   assert.ok(chartFn.includes('formatRoundCount(series.total)'))
@@ -3349,9 +3361,10 @@ test('Opção B: card do bot usa pílula de tokens com separadores, ctx por teto
     frame.indexOf('function botsLegendHtml'),
     frame.indexOf('function statusPill')
   )
-  assert.ok(legendFn.includes('cache (reaproveitado)'))
-  assert.ok(legendFn.includes('>novo<'))
+  assert.ok(legendFn.includes('base'))
+  assert.ok(legendFn.includes('+Δ novo'))
   assert.ok(legendFn.includes('cache miss'))
+  assert.ok(legendFn.includes('bot-swatch base'))
   assert.ok(legendFn.includes('bot-swatch miss'))
   assert.equal(legendFn.includes('alerta 250k'), false)
   assert.equal(legendFn.includes('bot-swatch ref'), false)
@@ -3397,7 +3410,7 @@ test('Opção B: card do bot usa pílula de tokens com separadores, ctx por teto
   assert.match(css, /\.ctx-pill\.ctx-tone-red\s*\{[^}]*color:\s*var\(--tf-ctx-bad-ink\)/s)
   assert.equal(css.includes('.ctx-fill-red'), false)
   assert.ok(css.includes('.bot-seg-miss'))
-  assert.ok(css.includes('repeating-linear-gradient'))
+  assert.ok(css.includes('--tf-ctx-bar-miss: var(--tf-token-miss);'))
   assert.equal(css.includes('.bot-scale-tag'), false)
   assert.equal(css.includes('.bot-ref-line'), false)
   assert.equal(css.includes('.bot-hbar-mark'), false)
@@ -3467,7 +3480,8 @@ test('Refresh preserva UI aberta: reconciliacao de DOM em root/drawer/popover e 
   assert.ok(frame.includes('data-dom-key="thread:${esc(worker.dispatchId)}"'))
   assert.ok(frame.includes('data-dom-key="thread-body:${esc(worker.dispatchId)}"'))
   assert.ok(frame.includes('data-dom-key="thread-legend:${esc(worker.dispatchId)}"'))
-  assert.ok(frame.includes('data-dom-key="thread-telemetry:${esc(worker.dispatchId)}"'))
+  assert.ok(frame.includes('data-dom-key="thread-chart-panel:${esc(worker.dispatchId)}"'))
+  assert.equal(frame.includes('data-dom-key="thread-telemetry:${esc(worker.dispatchId)}"'), false)
   assert.ok(frame.includes('data-dom-key="exec:${esc(id || \'unknown\')}"'))
   assert.ok(frame.includes('expandedThreads.has(worker.dispatchId)'))
   assert.ok(frame.includes('selectedItem = target.dataset.openItem'))
@@ -3495,8 +3509,9 @@ test('Item 121: Home sem subcard, 1 timer, status do item condicional, últimas 
   assert.equal(threadBlock.includes('workerUsageTimePill'), false)
   assert.ok(threadBlock.includes('totalDuration'))
   const modelBlock = frame.slice(frame.indexOf('function workerModelHtml'), frame.indexOf('function isThreadExpanded'))
-  assert.ok(modelBlock.includes('const compactPills = expanded'))
-  assert.ok(modelBlock.includes('? \'\''))
+  assert.equal(modelBlock.includes('compactPills'), false)
+  assert.equal(modelBlock.includes('workerMetricsToggleHtml'), false)
+  assert.equal(modelBlock.includes('workerUsageTokensPill'), false)
   const chartBlock = frame.slice(frame.indexOf('function botChartHtml'), frame.indexOf('function botsLegendHtml'))
   assert.ok(chartBlock.includes('const truncated = series.total > DEFAULT_ROUND_BARS'))
   assert.ok(chartBlock.includes('options.hideScopePrefix'))
@@ -3634,13 +3649,13 @@ test('PR1: escala única de 4 cores no card/subcard/Drawer e workerCap real no D
 
 test('PR1: autoscale visual nas barras do card/subcard mantendo cor sobre effectiveCap e detalhes #N/BRT', () => {
   const chartFn = frame.slice(frame.indexOf('function botChartHtml'), frame.indexOf('function botsLegendHtml'))
-  assert.ok(chartFn.includes('const visualMax = Math.max(...visible.map((round) => Math.max(0, round.context)), 1)'))
+  assert.ok(chartFn.includes('const visualMax = Math.max(...barModels.map((bar) => Math.max(0, bar.context)), 1)'))
   assert.ok(chartFn.includes('(total / visualMax) * 100'))
   assert.ok(chartFn.includes('const health = botContextHealth(total, effectiveCap)'))
   assert.ok(chartFn.includes('bot-bar-col ctx-bar-${health}'))
   assert.ok(chartFn.includes('data-ctx-tier="${health}"'))
   assert.ok(chartFn.includes('data-round="${roundNumber}"'))
-  assert.ok(chartFn.includes('formatBotRoundTooltip(bot.name, roundNumber, round, effectiveCap'))
+  assert.ok(chartFn.includes('formatBaseDeltaRoundTooltip(bot.name, bar, round, effectiveCap'))
   assert.ok(chartFn.includes('formatCapLabel(effectiveCap)'))
   assert.equal(frame.includes('function botHbarHtml'), false)
   assert.equal(frame.includes('bot-hbar-wrap'), false)

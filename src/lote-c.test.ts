@@ -840,14 +840,15 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(dom.root.innerHTML.includes('bot-chart-area'))
     assert.equal(dom.root.innerHTML.includes('escala comum'), false)
     assert.equal(dom.root.innerHTML.includes('bot-ref-line'), false)
-    assert.ok(dom.root.innerHTML.includes('bot-seg-new'))
-    assert.ok(dom.root.innerHTML.includes('bot-seg-cache'))
+    assert.ok(dom.root.innerHTML.includes('bot-seg-base'))
+    assert.ok(dom.root.innerHTML.includes('bot-seg-delta'))
     assert.ok(dom.root.innerHTML.includes('Home · 184 rodadas'))
     assert.equal(dom.root.innerHTML.includes('sessão #184'), false)
     assert.ok(dom.root.innerHTML.includes('med 264,6k'))
     assert.ok(dom.root.innerHTML.includes('pico 376,1k (38%)'))
     assert.ok(dom.root.innerHTML.includes('últimas 2 rodadas'))
-    assert.ok(dom.root.innerHTML.includes('cache (reaproveitado)'))
+    assert.ok(dom.root.innerHTML.includes('>base<'))
+    assert.ok(dom.root.innerHTML.includes('+Δ novo'))
     assert.equal(dom.root.innerHTML.includes('alerta 250k'), false)
     assert.equal(dom.root.innerHTML.includes('250k'), false)
     assert.equal(dom.root.innerHTML.includes('CTX PADRÃO'), false)
@@ -966,52 +967,57 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
       )
     )
     assert.ok(dom.root.innerHTML.includes('class="mini-neutral" title="Esforço: HIGH">HIGH</span>'))
-    assert.ok(dom.root.innerHTML.includes('class="pill metrics-dd-btn ctx-pill ctx-tone-green" data-toggle-thread="ctx_iso_worker" aria-expanded="false"'))
+    assert.ok(dom.root.innerHTML.includes('class="pill metrics-dd-btn ctx-pill ctx-tone-green" data-toggle-thread-chart="ctx_iso_worker" aria-expanded="false"'))
     assert.ok(dom.root.innerHTML.includes('ctx 275,0k · 28% · 64r'))
     assert.ok(dom.root.innerHTML.includes('⚠ 2×'))
     assert.ok(dom.root.innerHTML.includes('ctx 50,9k · 5,1% · 3r'))
-    assert.ok(dom.root.innerHTML.includes('ctx-tone-green" data-toggle-thread="ctx_iso_green_edge"'))
+    assert.ok(dom.root.innerHTML.includes('ctx-tone-green" data-toggle-thread-chart="ctx_iso_green_edge"'))
     assert.ok(dom.root.innerHTML.includes('ctx 450,0k · 45% · 12r'))
-    assert.ok(dom.root.innerHTML.includes('ctx-tone-yellow" data-toggle-thread="ctx_iso_yellow"'))
+    assert.ok(dom.root.innerHTML.includes('ctx-tone-yellow" data-toggle-thread-chart="ctx_iso_yellow"'))
     assert.ok(dom.root.innerHTML.includes('ctx 600,0k · 60% · 12r'))
-    assert.ok(dom.root.innerHTML.includes('ctx-tone-orange" data-toggle-thread="ctx_iso_orange"'))
+    assert.ok(dom.root.innerHTML.includes('ctx-tone-orange" data-toggle-thread-chart="ctx_iso_orange"'))
     assert.ok(dom.root.innerHTML.includes('ctx 900,0k · 90% · 12r'))
-    assert.ok(dom.root.innerHTML.includes('ctx-tone-red" data-toggle-thread="ctx_iso_red"'))
+    assert.ok(dom.root.innerHTML.includes('ctx-tone-red" data-toggle-thread-chart="ctx_iso_red"'))
     assert.ok(dom.root.innerHTML.includes('ctx 950,0k · 95% · 12r'))
     assert.equal(dom.root.innerHTML.includes('worker-telemetry'), false)
     assert.equal(
-      /metrics-dd-btn[^>]*data-toggle-thread="ctx_iso_remote"/.test(dom.root.innerHTML),
+      /metrics-dd-btn[^>]*data-toggle-thread-chart="ctx_iso_remote"/.test(dom.root.innerHTML),
       false,
       'worker remoto SSH sem telemetria local não pode exibir pílula ctx falsa'
     )
+    assert.equal(dom.root.innerHTML.includes('data-thread-chart-toggle'), false)
+    assert.equal(dom.root.innerHTML.includes('▸ Gráfico'), false)
 
-    // Toggle do subcard do worker: fechado -> aberto (telemetria + detalhes) -> fechado.
+    // Expansão do subcard (caret): só detalhes operacionais, sem caixa solta de telemetria.
     const toggleWorker = new MockElement({ dataset: { toggleThread: 'ctx_iso_worker' } })
     dom.root.dispatch('click', { target: toggleWorker })
     let html = dom.root.innerHTML
-    assert.ok(html.includes('class="worker-telemetry"'))
-    assert.ok(html.includes('aria-expanded="true"'))
+    assert.ok(html.includes('thread-body:ctx_iso_worker'))
+    assert.equal(html.includes('worker-telemetry'), false)
+    assert.equal(html.includes('thread-chart-panel'), false)
+    assert.equal(html.includes('data-thread-chart-panel'), false)
+    assert.equal(html.includes('Gráfico</button>'), false)
+
+    // Pílula ctx é o gatilho único do Gráfico + faixa completa de telemetria no cabeçalho interno.
+    dom.root.dispatch('click', {
+      target: new MockElement({ dataset: { toggleThreadChart: 'ctx_iso_worker' } })
+    })
+    html = dom.root.innerHTML
+    assert.ok(html.includes('thread-chart-panel'))
+    assert.ok(html.includes('data-thread-chart-panel="ctx_iso_worker"'))
+    assert.ok(html.includes('data-toggle-thread-chart="ctx_iso_worker" aria-expanded="true"'))
     assert.ok(html.includes('275,0k / 1M · 28%'))
     assert.ok(html.includes('↑ 275,0k'))
     assert.ok(html.includes('↻ 6,34M'))
     assert.ok(html.includes('↓ 16,1k'))
     assert.ok(html.includes('⚠ 2× cache miss'))
-    // Item 121 (6): expandido oculta as pílulas compactas do cabeçalho (sem ctx/↑↓ duplicados).
-    assert.equal(html.includes('metrics-dd-btn ctx-pill ctx-tone-green" data-toggle-thread="ctx_iso_worker"'), false)
-    assert.equal(html.includes('ctx 275,0k · 28% · 64r'), false)
-    assert.equal(html.includes('↑275,0k ↓16,1k'), false)
-    // Item 121 (7): legenda do gráfico sem repetir Worker #N; (8): últimas N só com total > 16.
-    html = dom.root.innerHTML
-    assert.ok(
-      html.includes('data-thread-chart-toggle="ctx_iso_worker" aria-expanded="false"')
-    )
-    dom.root.dispatch('click', {
-      target: new MockElement({ dataset: { threadChartToggle: 'ctx_iso_worker' } })
-    })
-    html = dom.root.innerHTML
-    assert.ok(
-      html.includes('data-thread-chart-toggle="ctx_iso_worker" aria-expanded="true"')
-    )
+    const panelStart = html.indexOf('data-thread-chart-panel="ctx_iso_worker"')
+    const panelEnd = html.indexOf('thread-body:ctx_iso_worker', panelStart)
+    const panel = html.slice(panelStart, panelEnd > panelStart ? panelEnd : undefined)
+    assert.ok(panel.includes('275,0k / 1M · 28%'))
+    assert.ok(panel.includes('thread-chart-telemetry'))
+    assert.ok(panel.indexOf('thread-chart-telemetry') < panel.indexOf('bot-chart-area'))
+    assert.equal(html.includes('worker-telemetry'), false)
     assert.ok(html.includes('bot-chart-area'))
     assert.equal(html.includes('Worker #4 · 64 rodadas'), false)
     assert.ok(html.includes('64 rodadas</strong> · med '))
@@ -1019,7 +1025,8 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.equal(html.includes('bot-hbar'), false)
     assert.equal(html.includes('>última rodada<'), false)
     assert.ok(html.includes('bot-seg-miss'))
-    assert.ok(html.includes('title="Worker #4 · Rodada #64'))
+    assert.ok(html.includes('bot-seg-base'))
+    assert.ok(html.includes('title="Worker #4 · R64'))
     assert.ok(html.includes('data-copy-dispatch-id="ctx_iso_worker"'))
     assert.ok(html.includes('title="Copiar ID técnico: ctx_iso_worker"'))
     assert.ok(html.includes('class="thread-worker-name"'))
@@ -1032,37 +1039,36 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.equal(html.includes('<span class="k">Execução</span>'), false)
     assert.equal(html.includes('worker-miss-badge'), false)
 
+    dom.root.dispatch('click', {
+      target: new MockElement({ dataset: { toggleThreadChart: 'ctx_iso_worker' } })
+    })
     dom.root.dispatch('click', { target: toggleWorker })
     html = dom.root.innerHTML
     assert.equal(html.includes('worker-telemetry'), false)
+    assert.equal(html.includes('thread-chart-panel'), false)
     assert.equal(html.includes('Worker #4 · 64 rodadas'), false)
     assert.ok(html.includes('aria-expanded="false"'))
     assert.ok(html.includes('worker-miss-badge'))
 
-    // Toggle do subcard do chat de handoff: métricas isoladas do chat (nunca do Home/worker).
+    // Chat de handoff: métricas isoladas do chat (nunca do Home/worker).
     const toggleSession = new MockElement({
       dataset: { toggleThread: 'session:bot-teste:chat-handoff' }
     })
     dom.root.dispatch('click', { target: toggleSession })
-    html = dom.root.innerHTML
-    assert.ok(html.includes('class="worker-telemetry"'))
-    assert.ok(
-      html.includes(
-        'data-thread-chart-toggle="session:bot-teste:chat-handoff" aria-expanded="false"'
-      )
-    )
     dom.root.dispatch('click', {
       target: new MockElement({
-        dataset: { threadChartToggle: 'session:bot-teste:chat-handoff' }
+        dataset: { toggleThreadChart: 'session:bot-teste:chat-handoff' }
       })
     })
     html = dom.root.innerHTML
+    assert.ok(html.includes('thread-chart-panel'))
     assert.ok(
       html.includes(
-        'data-thread-chart-toggle="session:bot-teste:chat-handoff" aria-expanded="true"'
+        'data-toggle-thread-chart="session:bot-teste:chat-handoff" aria-expanded="true"'
       )
     )
     assert.ok(html.includes('bot-chart-area'))
+    assert.equal(html.includes('worker-telemetry'), false)
     assert.equal(html.includes('Chat · 3 rodadas'), false)
     assert.ok(html.includes('3 rodadas</strong> · med '))
     assert.equal(html.includes('últimas 3 rodadas'), false, 'total 3 <= 16 não repete últimas N')
@@ -1076,6 +1082,11 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(html.includes('🌿 <span class="thread-ws-name">'))
     assert.equal(html.includes('Workspace:'), false)
     assert.equal(html.includes('Worker #4 · 64 rodadas'), false)
+    dom.root.dispatch('click', {
+      target: new MockElement({
+        dataset: { toggleThreadChart: 'session:bot-teste:chat-handoff' }
+      })
+    })
     dom.root.dispatch('click', { target: toggleSession })
     assert.equal(dom.root.innerHTML.includes('worker-telemetry'), false)
 
@@ -1191,10 +1202,17 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     dom.root.dispatch('click', { target: openPipe })
     const toggleWorkerAgain = new MockElement({ dataset: { toggleThread: 'ctx_iso_worker' } })
     dom.root.dispatch('click', { target: toggleWorkerAgain })
+    dom.root.dispatch('click', {
+      target: new MockElement({ dataset: { toggleThreadChart: 'ctx_iso_worker' } })
+    })
     assert.equal(dom.drawer.hidden, false)
-    assert.ok(dom.root.innerHTML.includes('class="worker-telemetry"'))
+    assert.ok(dom.root.innerHTML.includes('class="thread-chart-panel"'))
+    assert.equal(dom.root.innerHTML.includes('class="worker-telemetry"'), false)
     assert.ok(
       dom.root.innerHTML.includes('data-toggle-thread="ctx_iso_worker" aria-expanded="true"')
+    )
+    assert.ok(
+      dom.root.innerHTML.includes('data-toggle-thread-chart="ctx_iso_worker" aria-expanded="true"')
     )
 
     const refreshed = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
@@ -1219,7 +1237,12 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
       dom.root.innerHTML.includes('data-toggle-thread="ctx_iso_worker" aria-expanded="true"'),
       'dropdown expandido precisa sobreviver ao refresh'
     )
-    assert.ok(dom.root.innerHTML.includes('class="worker-telemetry"'))
+    assert.ok(dom.root.innerHTML.includes('class="thread-chart-panel"'))
+    assert.equal(dom.root.innerHTML.includes('class="worker-telemetry"'), false)
+    assert.ok(
+      dom.root.innerHTML.includes('data-toggle-thread-chart="ctx_iso_worker" aria-expanded="true"'),
+      'painel do gráfico aberto precisa sobreviver ao refresh'
+    )
     assert.ok(dom.root.innerHTML.includes('class="mini-btn thread-item-link" data-open-item="'))
     assert.ok(dom.root.innerHTML.includes('class="thread-title thread-title-link"'))
     assert.equal(dom.root.innerHTML.includes('thread-item-badge'), false)

@@ -420,14 +420,17 @@ export function buildLightThemeAndEn() {
       {
         id: 'platform-worker-task-checklist-en',
         scopeBot: 'bot-platform-dev',
-        selector: '.thread[data-thread-key="ctx_ui153_platform_w1"] .task-checklist-card',
+        selector: '.thread[data-thread-key="ctx_ui153_platform_w1"] .thread-tasks-toggle',
         count: 1,
-        textIncludes: ['Tasks', '3/6', 'Run UI audit harness checks'],
+        textIncludes: ['▸ ☑ 3/6'],
         textNotIncludes: ['Tarefas', 'etapas'],
-        attrs: {
-          'data-task-checklist-progress': '3/6',
-          'data-task-checklist-context': 'worker'
-        }
+        attrs: { 'aria-expanded': 'false' }
+      },
+      {
+        id: 'platform-worker-task-card-absent-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_platform_w1"] .task-checklist-card',
+        maxCount: 0
       },
       {
         id: 'platform-home-task-checklist-en',
@@ -442,11 +445,17 @@ export function buildLightThemeAndEn() {
       {
         id: 'validator-running-chat-task-en',
         scopeBot: 'bot-delivery-validator',
-        selector: '.bot-card[data-bot-card="bot-delivery-validator"] .thread.session .task-checklist-card',
+        selector: '.bot-card[data-bot-card="bot-delivery-validator"] .thread.session .thread-tasks-toggle',
         count: 1,
-        textIncludes: ['Tasks', '1/3', 'Validate release candidate 1.4'],
+        textIncludes: ['▸ ☑ 1/3'],
         textNotIncludes: ['Tarefas'],
-        attrs: { 'data-task-checklist-progress': '1/3' }
+        attrs: { 'aria-expanded': 'false' }
+      },
+      {
+        id: 'validator-running-chat-task-card-absent-en',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-card[data-bot-card="bot-delivery-validator"] .thread.session .task-checklist-card',
+        maxCount: 0
       },
       {
         id: 'release-ended-chat-task-en',

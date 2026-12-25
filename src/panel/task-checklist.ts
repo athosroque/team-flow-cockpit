@@ -1,5 +1,5 @@
 import type { PanelStrings } from '../data/i18n'
-import { hasTaskChecklist, renderTaskChecklistHtml, resolveTaskChecklistExpanded, toggleTaskChecklistKey, type TaskChecklistRenderOptions, type TaskChecklistScope } from '../data/task-checklist-view'
+import { hasTaskChecklist, isTaskChecklistExpandable, renderTaskChecklistHtml, resolveTaskChecklistExpanded, toggleTaskChecklistKey, type TaskChecklistRenderOptions, type TaskChecklistScope } from '../data/task-checklist-view'
 import { type BotNode, type SessionTaskChecklist, type TaskFlowItem, type WorkerExecution } from '../types'
 import { esc, panelStrings } from './shared'
 import { panelState } from './state'
@@ -30,6 +30,22 @@ export function taskChecklistRenderOptions(
   }
 }
 
+export function taskChecklistCardHtml(
+  scope: TaskChecklistScope,
+  key: string,
+  checklist: SessionTaskChecklist | null | undefined,
+  defaultExpanded: boolean,
+  compact: boolean,
+  str: PanelStrings
+): string {
+  const options = taskChecklistRenderOptions(scope, key, defaultExpanded, compact, str)
+  if (scope === 'worker') {
+    if (!isTaskChecklistExpandable(checklist) || !options.expanded) return ''
+    return renderTaskChecklistHtml(checklist, { ...options, expanded: true, hideHead: true })
+  }
+  return renderTaskChecklistHtml(checklist, options)
+}
+
 export function taskChecklistSlotHtml(
   scope: TaskChecklistScope,
   owner: string,
@@ -40,10 +56,7 @@ export function taskChecklistSlotHtml(
   str: PanelStrings,
   surface?: 'recent'
 ): string {
-  const card = renderTaskChecklistHtml(
-    checklist,
-    taskChecklistRenderOptions(scope, key, defaultExpanded, compact, str)
-  )
+  const card = taskChecklistCardHtml(scope, key, checklist, defaultExpanded, compact, str)
   const surfaceAttr = surface === 'recent' ? ' data-task-checklist-surface="recent"' : ''
   return `<div class="task-checklist-slot" data-task-checklist-slot="${esc(key)}"${surfaceAttr} data-task-checklist-scope="${esc(scope)}" data-task-checklist-owner="${esc(owner)}" data-task-checklist-default="${defaultExpanded ? 'expanded' : 'collapsed'}" data-task-checklist-compact="${compact ? '1' : '0'}">${card}</div>`
 }
@@ -93,13 +106,55 @@ export function itemTaskChecklist(
   return best
 }
 
+function findTaskChecklistCard(toggle: HTMLElement, key: string): HTMLElement | null {
+  const ancestor = toggle.closest<HTMLElement>('.task-checklist-card')
+  if (ancestor) return ancestor
+  const scope = toggle.closest<HTMLElement>('.thread') ?? toggle.closest<HTMLElement>('#root, #drawer')
+  if (!scope || typeof scope.querySelector !== 'function') return null
+  const escapedKey = key.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+  return scope.querySelector<HTMLElement>(
+    `.task-checklist-card[data-task-checklist-key="${escapedKey}"]`
+  )
+}
+
+function syncTaskChecklistToggles(
+  toggle: HTMLElement,
+  key: string,
+  next: boolean,
+  str: PanelStrings
+): void {
+  const label = next ? str.tasksCollapse : str.tasksExpand
+  const updateToggleText = (el: HTMLElement): void => {
+    if (!el.classList?.contains('thread-tasks-toggle')) return
+    const suffix = (el.textContent ?? '').replace(/^[▸▾]\s*/, '')
+    el.textContent = `${next ? '▾' : '▸'} ${suffix}`
+  }
+  const updateAria = (el: HTMLElement): void => {
+    el.setAttribute('aria-expanded', next ? 'true' : 'false')
+    el.setAttribute('aria-label', label)
+    el.setAttribute('title', label)
+    updateToggleText(el)
+  }
+  updateAria(toggle)
+  const scope = toggle.closest<HTMLElement>('.thread') ?? toggle.closest<HTMLElement>('#root, #drawer')
+  if (scope && typeof scope.querySelectorAll === 'function') {
+    const escapedKey = key.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+    for (const other of scope.querySelectorAll<HTMLElement>(
+      `[data-task-checklist-toggle="${escapedKey}"], [data-toggle-thread-tasks="${escapedKey}"]`
+    )) {
+      if (other !== toggle) updateAria(other)
+    }
+  }
+}
+
 export function handleTaskChecklistToggle(toggle: HTMLElement, event: Event): void {
   event.preventDefault?.()
   event.stopPropagation?.()
-  const card = toggle.closest<HTMLElement>('.task-checklist-card')
+  const card = findTaskChecklistCard(toggle, toggle.dataset.taskChecklistToggle ?? '')
   const key =
     toggle.dataset.taskChecklistToggle ?? card?.dataset.taskChecklistKey ?? ''
   if (!key) return
+  const resolvedCard = card ?? findTaskChecklistCard(toggle, key)
   const slot = toggle.closest<HTMLElement>('[data-task-checklist-slot]')
   const current = toggle.getAttribute('aria-expanded') === 'true'
   const defaultExpanded = slot?.dataset.taskChecklistDefault
@@ -111,10 +166,20 @@ export function handleTaskChecklistToggle(toggle: HTMLElement, event: Event): vo
     panelState.expandedTaskChecklists,
     panelState.collapsedTaskChecklists
   )
-  if (card) card.classList.toggle('is-collapsed', !next)
-  toggle.setAttribute('aria-expanded', next ? 'true' : 'false')
+  if (resolvedCard) resolvedCard.classList.toggle('is-collapsed', !next)
   const str = panelStrings()
-  const label = next ? str.tasksCollapse : str.tasksExpand
-  toggle.setAttribute('aria-label', label)
-  toggle.setAttribute('title', label)
+  syncTaskChecklistToggles(toggle, key, next, str)
+}
+
+/** Toggle compacto da Linha 3: alterna o checklist da sessão e re-renderiza o subcard. */
+export function toggleThreadTaskPanel(key: string, event?: Event): void {
+  event?.preventDefault?.()
+  event?.stopPropagation?.()
+  if (!key) return
+  toggleTaskChecklistKey(
+    key,
+    false,
+    panelState.expandedTaskChecklists,
+    panelState.collapsedTaskChecklists
+  )
 }
