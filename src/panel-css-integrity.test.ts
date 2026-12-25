@@ -1,9 +1,10 @@
 import { assert, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { readPanelSource } from './panel-source-helper'
 
 const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
-const frame = readFileSync(resolve(import.meta.dirname, 'panel-frame.ts'), 'utf8')
+const frame = readPanelSource()
 const cleanCss = css.replace(/\/\*[\s\S]*?\*\//g, '')
 
 interface CssRule {

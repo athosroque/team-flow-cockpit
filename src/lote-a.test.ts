@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
+import { readPanelSource } from './panel-source-helper'
 import {
   buildSnapshot,
   compactSnapshotToByteBudget,
@@ -743,9 +744,9 @@ test('P1-5: painel usa assinatura estrutural/revision e patch de telemetria sem 
   const dataChanged = baseSnapshot({ warnings: ['mudança real'], systemMetrics: base.systemMetrics })
   assert.notEqual(snapshotStructuralSignature(base), snapshotStructuralSignature(dataChanged))
 
-  const frame = readFileSync(resolve(import.meta.dirname, 'panel-frame.ts'), 'utf8')
+  const frame = readPanelSource()
   assert.ok(frame.includes('snapshotStructuralSignature'))
-  assert.ok(frame.includes('let lastRenderedViewKey'))
+  assert.ok(frame.includes('lastRenderedViewKey:'))
   assert.ok(frame.includes('function patchTelemetryDom'))
   assert.ok(frame.includes('if (viewKey === lastRenderedViewKey && root.firstElementChild)'))
   assert.ok(frame.includes('patchTelemetryDom(snap)'))

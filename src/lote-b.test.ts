@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
+import { readPanelSource } from './panel-source-helper'
 import {
   buildItemTimeline,
   buildSessionBotMap,
@@ -149,7 +150,7 @@ function workerExecution(overrides: Partial<WorkerExecution> = {}): WorkerExecut
 }
 
 function readFrame(): string {
-  return readFileSync(resolve(import.meta.dirname, 'panel-frame.ts'), 'utf8')
+  return readPanelSource()
 }
 
 function readCss(): string {
@@ -1230,10 +1231,7 @@ test('P1-14: painel valida payload snapshot, protege manualRefresh e impede load
   assert.ok(applyBlock.includes('next.revision < snapshot.revision'))
   const loadBlock = frame.slice(frame.indexOf('async function load'), frame.indexOf("orca.plugin.on('snapshot'"))
   assert.ok(loadBlock.includes('applyIncomingSnapshot(initial)'))
-  const refreshBlock = frame.slice(
-    frame.indexOf('async function manualRefresh'),
-    frame.indexOf("drawer.addEventListener('click'")
-  )
+  const refreshBlock = frame.slice(frame.indexOf('async function manualRefresh'))
   assert.ok(refreshBlock.includes('try {'))
   assert.ok(refreshBlock.includes('if (!isSnapshotPayload(next)) throw new Error'))
   assert.ok(refreshBlock.includes('catch (error)'))

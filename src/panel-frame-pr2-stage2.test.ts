@@ -1,6 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { readPanelSource } from './panel-source-helper'
 import { PIPELINE_VIEW_STORAGE_KEY } from './data/kanban-esteira'
 import type {
   BotNode,
@@ -458,7 +459,7 @@ test('PR2 Estágio 2 bloco 5: PR/CI no card sem polling, menu ⋯ Backlog, badge
 })
 
 test('PR2 Estágio 2 bloco 5: contratos estáticos de CI, menu ⋯, badge condicional e stepper sem checklist fixo', () => {
-  const frame = readFileSync(resolve(import.meta.dirname, 'panel-frame.ts'), 'utf8')
+  const frame = readPanelSource()
   const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
 
   // CI no card: classificação e checks reais do snapshot; nenhuma chamada de rede/gh nova.
@@ -471,7 +472,7 @@ test('PR2 Estágio 2 bloco 5: contratos estáticos de CI, menu ⋯, badge condic
   assert.equal(frame.includes('gh pr checks'), false)
 
   // Menu ⋯ no card: estado com chave estável, no currentViewKey, clique fora/Esc e ação preservada.
-  assert.ok(frame.includes('let kanbanMenuOpenKey: string | null = null'))
+  assert.ok(frame.includes('kanbanMenuOpenKey: string | null'))
   assert.ok(frame.includes('data-toggle-kb-menu="${esc(openKey)}"'))
   assert.ok(frame.includes('aria-haspopup="menu" aria-expanded="${menuOpen ? \'true\' : \'false\'}"'))
   assert.ok(frame.includes('data-kb-menu="1" data-dom-key="kb-menu:${esc(openKey)}"'))
@@ -481,7 +482,7 @@ test('PR2 Estágio 2 bloco 5: contratos estáticos de CI, menu ⋯, badge condic
   assert.ok(frame.includes('kanbanMenuOpenKey = kanbanMenuOpenKey === key ? null : key'))
   assert.ok(frame.includes('function closeKanbanMenuIfOutside'))
   assert.ok(frame.includes('closeKanbanMenuIfOutside(event.target)'))
-  assert.ok(frame.includes("if (kanbanMenuOpenKey !== null) {\n    kanbanMenuOpenKey = null\n    render()\n    return\n  }"))
+  assert.match(frame, /if \(kanbanMenuOpenKey !== null\) \{\s*kanbanMenuOpenKey = null\s*render\(\)\s*return\s*\}/)
   const viewKeyBlock = frame.slice(frame.indexOf('function currentViewKey'), frame.indexOf('function patchTelemetryDom'))
   assert.ok(viewKeyBlock.includes('kanbanMenuOpenKey,'))
   assert.ok(css.includes('.kb-menu-wrap'))

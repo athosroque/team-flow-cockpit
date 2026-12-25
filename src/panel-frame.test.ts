@@ -48,8 +48,9 @@ import type {
   TelemetrySnapshot,
   WorkerExecution
 } from './types'
+import { readPanelSource } from './panel-source-helper'
 
-const frame = readFileSync(resolve(import.meta.dirname, 'panel-frame.ts'), 'utf8')
+const frame = readPanelSource()
 const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
 
 test('manifesto não declara mais o painel secundário Team Flow — Status', () => {
@@ -1283,10 +1284,10 @@ test('Topo slim: HUD de host, micro-chip CPU/RAM e fila/Estado/Motor em 2 faixas
 })
 
 test('Micro-chip: popover fecha por padrão, alterna no clique e preserva aberto/resultado entre re-renders', () => {
-  assert.equal((frame.match(/sysPopoverOpen = false/g) ?? []).length, 1)
-  assert.equal((frame.match(/sysMeasureResult(?::[^=\n]+)? = null/g) ?? []).length, 1)
-  assert.ok(frame.includes('let sysPopoverOpen = false'))
-  assert.ok(frame.includes('let sysMeasureResult: MemoryDiagnosticsResult | null = null'))
+  assert.equal((frame.match(/sysPopoverOpen: false/g) ?? []).length, 1)
+  assert.equal((frame.match(/sysMeasureResult: null/g) ?? []).length, 1)
+  assert.ok(frame.includes('sysPopoverOpen: boolean'))
+  assert.ok(frame.includes('sysMeasureResult: MemoryDiagnosticsResult | null'))
   const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
   assert.ok(topBlock.includes("${sysPopoverOpen ? sysPopoverHtml(snap) : ''}"))
 
@@ -1307,7 +1308,8 @@ test('Micro-chip: popover fecha por padrão, alterna no clique e preserva aberto
   assert.ok(clickBlock.includes('[data-measure-mem]'))
   assert.ok(clickBlock.includes('sysPopoverOpen = !sysPopoverOpen'))
   assert.ok(clickBlock.includes('render()'))
-  const snapshotHandler = frame.slice(frame.indexOf("orca.plugin.on('snapshot'"))
+  const snapshotStart = frame.indexOf("orca.plugin.on('snapshot'")
+  const snapshotHandler = frame.slice(snapshotStart, frame.indexOf('\n}\n', snapshotStart))
   assert.ok(snapshotHandler.includes('snapshot = payload'))
   assert.ok(snapshotHandler.includes('render()'))
   assert.equal(snapshotHandler.includes('sysPopoverOpen ='), false)
@@ -1629,7 +1631,7 @@ test('Bots do time: controle segmentado ⚡ Por atividade / ⋮⋮ Manual persis
   assert.ok(botsBlock.includes('botCard('))
   assert.ok(botsBlock.includes('ownerDisplayName(snap)'))
   assert.equal(botsBlock.includes('chartScale'), false)
-  assert.ok(frame.includes('let botOrderMode: BotOrderMode = loadSavedBotMode()'))
+  assert.ok(frame.includes('botOrderMode: loadSavedBotMode()'))
   const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"))
   assert.ok(clickBlock.includes('[data-bot-order-mode]'))
   assert.ok(clickBlock.includes('saveBotOrderMode(next)'))
@@ -1668,9 +1670,9 @@ test('Drag: grip ⋮⋮ só é renderizado e armado no modo Manual; Por atividad
 })
 
 test('Anti-pulo: hover no grid pausa reordenação no modo Por atividade e saída aplica ordem acumulada', () => {
-  assert.ok(frame.includes('let botsGridHovered = false'))
-  assert.ok(frame.includes('let frozenBotOrderIds: string[] | null = null'))
-  const helpers = frame.slice(frame.indexOf('function orderedBotsForDisplay'), frame.indexOf('function botsSection'))
+  assert.ok(frame.includes('botsGridHovered: false'))
+  assert.ok(frame.includes('frozenBotOrderIds: string[] | null'))
+  const helpers = frame.slice(frame.indexOf('function orderedBotsForDisplay'), frame.indexOf('function botsSection')) + '\n' + frame.slice(frame.indexOf('function handleBotsGridEnter'), frame.indexOf('function render(): void'))
   assert.ok(helpers.includes("botOrderMode === 'activity' && botsGridHovered ? frozenBotOrderIds : null"))
   assert.ok(helpers.includes('resolveDisplayedBots(snap.bots, snap.items, customBotOrder, botOrderMode, frozen)'))
   assert.ok(helpers.includes('botsGridHovered = true'))
@@ -1901,7 +1903,7 @@ test('Estado vazio (0 bots): renderiza onboarding em 2 passos com Team Lead, ser
 })
 
 test('Bloco D1: hover do grid é reconciliado com o DOM após render() para não prender botsGridHovered', () => {
-  const helpers = frame.slice(frame.indexOf('function orderedBotsForDisplay'), frame.indexOf('function botsSection'))
+  const helpers = frame.slice(frame.indexOf('function orderedBotsForDisplay'), frame.indexOf('function botsSection')) + '\n' + frame.slice(frame.indexOf('function handleBotsGridEnter'), frame.indexOf('function render(): void'))
   assert.ok(helpers.includes("typeof grid.matches === 'function'"))
   assert.ok(helpers.includes("grid.matches(':hover')"))
   const bindBlock = helpers.slice(helpers.indexOf('function bindBotsGridHover'))
@@ -2081,7 +2083,7 @@ test('Fase 2 B5B: barra de busca, filtro de repositório e atalhos / e Ctrl+K fo
 
 test('Fase 2 B5B: popover .diag clicável, reset de cache e exportação JSON via orca.files.saveAs', () => {
   assert.ok(frame.includes("from './data/diagnostics-export'"))
-  assert.ok(frame.includes('let diagPopoverOpen = false'))
+  assert.ok(frame.includes('diagPopoverOpen: false'))
   assert.ok(frame.includes('data-toggle-diag="1"'))
   assert.ok(frame.includes('role="button"'))
   assert.ok(frame.includes('tabindex="0"'))
@@ -2206,7 +2208,7 @@ test('Fase 2 B5B: CSS cobre handoffs, peek, popover diag e cursor sem busca/PR-C
 })
 
 test('P2: Peek de terminal guarda sequência por workspace e descarta resposta tardia ou antiga', () => {
-  assert.ok(frame.includes('const terminalPeekReqSeq = new Map<string, number>()'))
+  assert.ok(frame.includes('terminalPeekReqSeq: new Map<string, number>()'))
   const peekBlock = frame.slice(
     frame.indexOf('async function loadTerminalPeek'),
     frame.indexOf('async function focusTerminal')
@@ -2627,11 +2629,11 @@ test('P2: Peek fecha em voo sem reabrir e requisição concorrente antiga não s
 })
 
 test('Fase 3 B4B: aba Ativos (N)/Finalizados carrega histórico sob demanda com janela, desfecho, atualizar e sequência', () => {
-  assert.ok(frame.includes("let itemsTab: 'active' | 'backlog' | 'completed' = 'active'"))
-  assert.ok(frame.includes("let doneHistoryWindow: DoneHistoryWindow = '7d'"))
-  assert.ok(frame.includes("let doneHistoryOutcome: DoneHistoryOutcome = 'all'"))
-  assert.ok(frame.includes('let doneHistorySeq = 0'))
-  assert.ok(frame.includes('let selectedDoneItem: DoneHistoryItem | null = null'))
+  assert.ok(frame.includes("itemsTab: 'active' | 'backlog' | 'completed'"))
+  assert.ok(frame.includes("doneHistoryWindow: '7d'"))
+  assert.ok(frame.includes("doneHistoryOutcome: 'all'"))
+  assert.ok(frame.includes('doneHistorySeq: 0'))
+  assert.ok(frame.includes('selectedDoneItem: DoneHistoryItem | null'))
   assert.ok(frame.includes('data-items-tab="active"'))
   assert.ok(frame.includes('data-items-tab="completed"'))
   assert.ok(frame.includes('${esc(str.tabActive)} (${activeItems.length})'))
@@ -3354,10 +3356,10 @@ test('Opção B: card do bot usa pílula de tokens com separadores, ctx por teto
   assert.equal(legendFn.includes('alerta 250k'), false)
   assert.equal(legendFn.includes('bot-swatch ref'), false)
   const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
-  assert.ok(cardBlock.includes('botEffectiveContextCap(bot)'))
+  assert.ok(frame.includes('botEffectiveContextCap(bot)'))
   assert.ok(cardBlock.includes('buildContextRingModel(bot.chatRounds, effectiveCap)'))
-  assert.ok(cardBlock.includes('botContextRingHtml(bot, contextRing, contextTitle)'))
-  assert.ok(cardBlock.includes('pa-ctx-readout'))
+  assert.ok(frame.includes('botContextRingHtml(bot, contextRing, contextTitle)'))
+  assert.ok(frame.includes('pa-ctx-readout'))
   assert.equal(cardBlock.includes('botContextPill'), false)
   assert.equal(cardBlock.includes('botModelCapPill'), false)
   assert.equal(cardBlock.includes('model-cap'), false)
@@ -3365,7 +3367,7 @@ test('Opção B: card do bot usa pílula de tokens com separadores, ctx por teto
   assert.equal(cardBlock.includes('botHbarHtml(lastContext, effectiveCap, health, recency.stale)'), false)
   assert.ok(cardBlock.includes('botChartHtml(bot, series, effectiveCap, recency.stale, {'))
   assert.ok(cardBlock.includes('botEmptyTelemetryTag(bot)'))
-  assert.ok(cardBlock.includes('botMissBadge(bot.chatRounds)'))
+  assert.ok(frame.includes('botMissBadge(bot.chatRounds)'))
   const botsSectionBlock = frame.slice(frame.indexOf('function botsSection'), frame.indexOf('function currentViewKey'))
   assert.equal(botsSectionBlock.includes('botsLegendHtml'), false)
   assert.equal(botsSectionBlock.includes('contextLimit'), false)
@@ -3515,7 +3517,7 @@ test('Pilulas de tokens neutras e consistentes no drawer, no subcard e no CSS', 
   assert.equal(css.includes('.usage-tokens.is-partial'), false)
   assert.equal(frame.includes('tokens-warn'), false)
   assert.equal(frame.includes('usage-tokens'), false)
-  const itemBlock = frame.slice(frame.indexOf('function itemTokensValueHtml'), frame.indexOf('function dispatchUsageHtml'))
+  const itemBlock = frame.slice(frame.indexOf('function itemTokensValueHtml'), frame.indexOf('function drawerUsageSummaryHtml'))
   assert.ok(itemBlock.includes('class="exec-tokens"'))
   assert.ok(itemBlock.includes('class="pill usage-partial"'))
   assert.equal(itemBlock.includes('is-partial'), false)
@@ -3583,7 +3585,7 @@ test('Opção B: esforço segue em pílula separada e compacta no bot e no worke
 })
 
 test('Opção B sem regressão: cards sem esforço ou sem modelo continuam sem pílulas vazias', () => {
-  const effortBlock = frame.slice(frame.indexOf('function botEffortPill'), frame.indexOf('function roundBarsHtml'))
+  const effortBlock = frame.slice(frame.indexOf('function botEffortPill'), frame.indexOf('function botContextHealthLabel'))
   assert.ok(effortBlock.includes("if (!effort) return ''"))
   const miniBlock = frame.slice(
     frame.indexOf('function effortMiniPillHtml'),
@@ -3710,7 +3712,7 @@ test('PR1: Drawer com topo em 1 linha, menu ⋯ Backlog discreto e fechamento po
   assert.ok(drawerBlock.includes('aria-expanded="${drawerMenuOpen ? \'true\' : \'false\'}"'))
   assert.ok(drawerBlock.includes('class="inspector-menu" role="menu" data-dom-key="drawer-menu"${drawerMenuOpen ? \'\' : \' hidden\'}'))
   assert.ok(drawerBlock.includes('${backlogButton}'))
-  assert.ok(frame.includes('let drawerMenuOpen = false'))
+  assert.ok(frame.includes('drawerMenuOpen: false'))
   assert.match(css, /\.inspector-top\s*\{[^}]*flex-wrap:\s*nowrap;/s)
   assert.match(css, /\.inspector-actions\s*\{[^}]*flex-wrap:\s*nowrap;/s)
   assert.match(css, /\.drawer \.close\s*\{[^}]*flex:\s*0 0 auto;/s)
@@ -3718,7 +3720,7 @@ test('PR1: Drawer com topo em 1 linha, menu ⋯ Backlog discreto e fechamento po
   assert.ok(drawerClick.includes('data-toggle-drawer-menu'))
   assert.ok(drawerClick.includes('drawerMenuOpen = !drawerMenuOpen'))
   assert.ok(drawerClick.includes('if (target.dataset.backlogAction !== undefined) {'))
-  assert.ok(frame.includes("document.addEventListener('keydown', (event) => {\n  if ((event as KeyboardEvent).key !== 'Escape') return\n  if (drawerMenuOpen) {"))
+  assert.match(frame, /document\.addEventListener\('keydown', \(event\) => \{\s*if \(\(event as KeyboardEvent\)\.key !== 'Escape'\) return\s*if \(drawerMenuOpen\) \{/)
   assert.ok(frame.includes("const menuTarget = closestElementFromTarget(event.target, '.inspector-menu-wrap')"))
   const footer = frame.slice(frame.indexOf('function drawerFooter'), frame.indexOf('function dispatchNodeFor'))
   assert.ok(footer.includes('⎘ Copiar worker-show'))
@@ -3762,9 +3764,9 @@ test('PR2 Estágio 1 bloco 1: bot ocioso compacto, expansão estável, Modo Foco
   assert.ok(frame.includes('function focusModeStorage'))
   assert.ok(frame.includes('function loadSavedFocusMode'))
   assert.ok(frame.includes('function saveFocusMode'))
-  assert.ok(frame.includes('let focusMode = loadSavedFocusMode()'))
-  assert.ok(frame.includes('const expandedIdleBots = new Set<string>()'))
-  const storageBlock = frame.slice(frame.indexOf('function focusModeStorage'), frame.indexOf('let snapshot'))
+  assert.ok(frame.includes('focusMode: loadSavedFocusMode()'))
+  assert.ok(frame.includes('expandedIdleBots: new Set<string>()'))
+  const storageBlock = frame.slice(frame.indexOf('function focusModeStorage'), frame.indexOf('interface PanelState'))
   assert.ok((storageBlock.match(/try \{/g) ?? []).length >= 3)
   assert.ok((storageBlock.match(/catch \{/g) ?? []).length >= 3)
   assert.ok(storageBlock.includes('storage.getItem(FOCUS_MODE_STORAGE_KEY)'))
@@ -3772,7 +3774,7 @@ test('PR2 Estágio 1 bloco 1: bot ocioso compacto, expansão estável, Modo Foco
   assert.ok(storageBlock.includes("typeof candidate.getItem !== 'function'"))
   assert.ok(storageBlock.includes('return null'))
 
-  const idleBlock = frame.slice(frame.indexOf('function botHasActiveWorker'), frame.indexOf('function botCard('))
+  const idleBlock = frame.slice(frame.indexOf('function botHasActiveWorker'), frame.indexOf('function botCard(')) + '\n' + frame.slice(frame.indexOf('function botHomeIsClean'), frame.indexOf('function botContextColHtml'))
   assert.ok(idleBlock.includes('botHasActiveWorker(bot)'))
   assert.ok(idleBlock.includes('isBotWorking(bot)'))
   assert.ok(idleBlock.includes('botHomeIsClean(bot)'))
@@ -3864,9 +3866,9 @@ test('PR2 Estágio 1 bloco 2: metadados sem borda de pílula em linha única e p
   const cacheBlock = frame.slice(frame.indexOf('function cacheHitPillHtml'), frame.indexOf('function botTokensPill'))
   assert.ok(cacheBlock.includes('bot-meta-text cache-hit-pill'))
   assert.equal(cacheBlock.includes('pill cache-hit-pill'), false)
-  assert.ok(cardBlock.includes('botContextRingHtml(bot, contextRing, contextTitle)'))
-  assert.ok(cardBlock.includes('botContextTitle(bot, effectiveCap)'))
-  assert.ok(cardBlock.includes('botMissBadge(bot.chatRounds)'))
+  assert.ok(frame.includes('botContextRingHtml(bot, contextRing, contextTitle)'))
+  assert.ok(frame.includes('botContextTitle(bot, effectiveCap)'))
+  assert.ok(frame.includes('botMissBadge(bot.chatRounds)'))
   assert.ok(frame.includes('class="pill ctx-pill ctx-tone-${health}"'))
   assert.ok(frame.includes('class="pill miss-alert"'))
   assert.ok(cardBlock.includes('avatarHtml(bot.avatar, bot.accentHex, bot.name, \'sm\')'))
@@ -3916,9 +3918,9 @@ test('PR2 Estágio 1 bloco 3 / Item 157: header separa status e host com contado
 })
 
 test('PR2 Estágio 1 bloco 4: rodapé fino com ? Legenda em popover mantendo filtros e Diagnóstico', () => {
-  assert.ok(frame.includes('let legendPopoverOpen = false'))
+  assert.ok(frame.includes('legendPopoverOpen: false'))
   assert.ok(frame.includes('function legendPopoverHtml'))
-  const footerBlock = frame.slice(frame.indexOf('function diagFooterHtml'), frame.indexOf('function ownerDisplayName'))
+  const footerBlock = frame.slice(frame.indexOf('function diagFooterHtml'), frame.indexOf('function humanGate'))
   assert.ok(footerBlock.includes('class="diag-footer"'))
   assert.ok(footerBlock.includes('class="footer-bar"'))
   assert.ok(footerBlock.includes('data-toggle-legend="1"'))
@@ -4059,7 +4061,7 @@ test('Estágio 2: i18n do chat mais recente/gráfico, estado visual único e tog
   assert.equal(translateUiTextToEnglish('Home · 2 rodadas'), 'Home · 2 rounds')
   assert.equal(translateUiTextToEnglish('▸ Gráfico'), '▸ Chart')
   assert.equal(translateUiTextToEnglish('▾ Gráfico'), '▾ Chart')
-  assert.ok(frame.includes('const expandedBotCharts = new Set<string>()'))
+  assert.ok(frame.includes('expandedBotCharts: new Set<string>()'))
   assert.ok(frame.includes('[...expandedBotCharts].sort()'))
   assert.ok(frame.includes('data-bot-chart-toggle="${esc(options.toggleId)}"'))
   assert.ok(frame.includes('expandedBotCharts.has(bot.id)'))
@@ -4236,7 +4238,7 @@ test('Estágio 3: drag-and-drop manual e rodapé ? Legenda · Diagnóstico prese
   assert.ok(frame.includes('canStartBotDrag'))
   assert.ok(frame.includes('data-toggle-empty-belt'))
   assert.ok(frame.includes('data-belt-backlog-shortcut'))
-  const footerBlock = frame.slice(frame.indexOf('function diagFooterHtml'), frame.indexOf('function ownerDisplayName'))
+  const footerBlock = frame.slice(frame.indexOf('function diagFooterHtml'), frame.indexOf('function humanGate'))
   assert.ok(footerBlock.includes('? Legenda'))
   assert.ok(footerBlock.includes('data-toggle-diag="1"'))
   assert.ok(footerBlock.indexOf('? Legenda') < footerBlock.indexOf('data-toggle-diag="1"'))
@@ -4280,7 +4282,7 @@ test('Item 148 Opção C / Item 155: Home limpa sem rótulo/ícone/tooltip, chat
   assert.ok(cleanBlock.includes("if (botCleanHome(bot)) return { summary: '', title: '' }"))
   assert.ok(cleanBlock.includes('function botScopeSummary'))
   assert.ok(cleanBlock.includes('function botScopeSpanHtml'))
-  assert.ok(cleanBlock.includes('function botChartSeries'))
+  assert.ok(frame.includes('function botChartSeries'))
   assert.ok(cleanBlock.includes('function recentNonHomeChatMeta'))
   assert.ok(cleanBlock.includes('`${rounds}r`'))
   assert.equal(cleanBlock.includes('Chat ativo'), false)
@@ -4476,7 +4478,7 @@ test('Item 157: hostFilter segmentado na bots-toolbar, badge remoto universal, s
   assert.ok(frame.includes('filterBotsByHost'))
   assert.ok(frame.includes('sanitizeHostFilter'))
   assert.ok(frame.includes('resolveBotHostEnvironment'))
-  assert.ok(frame.includes('let hostFilter: HostFilterValue = HOST_FILTER_ALL'))
+  assert.ok(frame.includes('hostFilter: HOST_FILTER_ALL'))
   assert.ok(frame.includes('hostFilter = sanitizeHostFilter(hostFilter, snap.bots)'))
   assert.ok(frame.includes('hostFilter = sanitizeHostFilter(hostFilter, next.bots)'))
   assert.ok((frame.match(/sanitizeHostFilter\(hostFilter,/g) ?? []).length >= 3)

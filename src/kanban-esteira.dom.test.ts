@@ -1,6 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { readPanelSource } from './panel-source-helper'
 import { PIPELINE_VIEW_STORAGE_KEY } from './data/kanban-esteira'
 import type {
   BotNode,
@@ -746,11 +747,11 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
 })
 
 test('Kanban da esteira: marcação, chaves de reconciliação e CSS da Opção A', () => {
-  const frame = readFileSync(resolve(import.meta.dirname, 'panel-frame.ts'), 'utf8')
+  const frame = readPanelSource()
   const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
 
   // Toggle Lista | Kanban no cabeçalho da esteira, persistido e com handlers próprios.
-  assert.ok(frame.includes('let pipelineViewMode: PipelineViewMode = loadSavedPipelineViewMode()'))
+  assert.ok(frame.includes('pipelineViewMode: loadSavedPipelineViewMode()'))
   assert.ok(frame.includes('savePipelineViewMode(next)'))
   assert.ok(frame.includes('data-pipe-view="list"'))
   assert.ok(frame.includes('data-pipe-view="kanban"'))
