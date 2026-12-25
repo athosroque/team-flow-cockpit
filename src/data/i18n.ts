@@ -139,6 +139,15 @@ export interface PanelStrings {
   tasksCollapse: string
   tasksMoreSteps: (count: number) => string
   tasksSummaryOnlyHint: string
+  botCardHomeActive: string
+  botCardChatActive: string
+  botCardWorkerTag: string
+  botCardWorkerActive: (count: number) => string
+  botCardChatStatus: (elapsed: string) => string
+  botCardWorkerStatus: (elapsed: string) => string
+  botCardHomeIdleWithAge: (age: string) => string
+  botCardHomeIdleFallback: string
+  botCardHomeScopePrefix: string
   // Item #143 — Insights do Drawer (sob demanda)
   insightsSectionTitle: string
   insightsLoading: string
@@ -300,6 +309,16 @@ const PT_BR: PanelStrings = {
   tasksCollapse: 'Recolher tarefas',
   tasksMoreSteps: (count) => `+${count} etapas`,
   tasksSummaryOnlyHint: 'Resumo compactado pelo orçamento do snapshot',
+  botCardHomeActive: '● Home ativa',
+  botCardChatActive: '● Novo chat ativo',
+  botCardWorkerTag: '⚡ WORKER',
+  botCardWorkerActive: (count) =>
+    count === 1 ? '⚡ 1 worker ativo' : `⚡ ${count} workers ativos`,
+  botCardChatStatus: (elapsed) => (elapsed ? `● ativo · ${elapsed}` : '● ativo'),
+  botCardWorkerStatus: (elapsed) => (elapsed ? `● rodando · ${elapsed}` : '● rodando'),
+  botCardHomeIdleWithAge: (age) => `Home · há ${age} (inativa)`,
+  botCardHomeIdleFallback: 'Home (inativa)',
+  botCardHomeScopePrefix: 'Home',
   insightsSectionTitle: 'Insights do item',
   insightsLoading: 'Carregando telemetria do item...',
   insightsEmpty: 'Sem telemetria detalhada registrada para este item',
@@ -461,6 +480,16 @@ const EN: PanelStrings = {
   tasksCollapse: 'Collapse tasks',
   tasksMoreSteps: (count) => `+${count} more steps`,
   tasksSummaryOnlyHint: 'Compact summary due to snapshot budget',
+  botCardHomeActive: '● Home active',
+  botCardChatActive: '● Task chat active',
+  botCardWorkerTag: '⚡ WORKER',
+  botCardWorkerActive: (count) =>
+    count === 1 ? '⚡ 1 active worker' : `⚡ ${count} active workers`,
+  botCardChatStatus: (elapsed) => (elapsed ? `● active · ${elapsed}` : '● active'),
+  botCardWorkerStatus: (elapsed) => (elapsed ? `● running · ${elapsed}` : '● running'),
+  botCardHomeIdleWithAge: (age) => `Home · ${age} ago (idle)`,
+  botCardHomeIdleFallback: 'Home (idle)',
+  botCardHomeScopePrefix: 'Home',
   insightsSectionTitle: 'Item insights',
   insightsLoading: 'Loading item telemetry...',
   insightsEmpty: 'No detailed telemetry recorded for this item',
@@ -741,6 +770,12 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/^Estratégia: (.+)$/, 'Strategy: $1')
     .replace(/^Modelo real: (.+)$/, 'Actual model: $1')
     .replace(/^Pico de contexto: (.+)$/, 'Context peak: $1')
+    .replace(/^● Home ativa$/, '● Home active')
+    .replace(/^● Novo chat ativo$/, '● Task chat active')
+    .replace(/^● ativo( · .+)?$/, '● active$1')
+    .replace(/^● rodando( · .+)?$/, '● running$1')
+    .replace(/^Home · há (.+) \(inativa\)$/, 'Home · $1 ago (idle)')
+    .replace(/^Home \(inativa\)$/, 'Home (idle)')
 }
 
 /** Aplica tradução `en` nos cabeçalhos, chips, estados e botões principais no DOM renderizado. */

@@ -468,6 +468,8 @@ export interface WorkerExecution {
   kind?: ExecutionKind
   /** Chat aberto que originou uma sessão viva. */
   chatId?: string
+  /** Sessão/criador que originou o dispatch (`creator_orca_session_id` normalizado), quando registrado. */
+  creatorSessionId?: string
   /** `true` quando a sessão é a Home do próprio bot (já exibida no topo do card, sem subcard). */
   homeChat?: boolean
   /** Título do chat/sessão ou da tarefa do worker, vindo de `orca bot chats` / `links[].title`. */
