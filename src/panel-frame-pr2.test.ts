@@ -785,15 +785,21 @@ test('PR2 Estágio 1: painel principal com bots compactos, Modo Foco, header sep
     // Barra horizontal `última rodada` removida do card e do subcard, mantendo pílulas e gráfico.
     const workingCard = sliceCard(html, 'bot-focus-working')
     assert.ok(workingCard.includes('ctx-pill'))
-    assert.ok(workingCard.includes('cache-hit-pill'))
-    assert.ok(workingCard.includes('bot-tokens'))
-    assert.ok(workingCard.includes('↑ '))
-    assert.ok(workingCard.includes('↻ '))
-    assert.ok(workingCard.includes('↓ '))
-    assert.ok(workingCard.includes('bot-chart-area'))
-    assert.equal(workingCard.includes('bot-hbar'), false)
-    assert.equal(workingCard.includes('bot-hbar-label'), false)
-    assert.equal(workingCard.includes('>última rodada<'), false)
+    // Item 160: Home ociosa com worker ativo nasce recolhida; expandir restaura pílulas e gráfico.
+    assert.ok(workingCard.includes('▸ Home (ociosa)'))
+    assert.equal(workingCard.includes('cache-hit-pill'), false)
+    clickRoot(target({ botHomeCollapseToggle: 'bot-focus-working' }))
+    html = dom.root.innerHTML
+    const workingExpanded = sliceCard(html, 'bot-focus-working')
+    assert.ok(workingExpanded.includes('cache-hit-pill'))
+    assert.ok(workingExpanded.includes('bot-tokens'))
+    assert.ok(workingExpanded.includes('↑ '))
+    assert.ok(workingExpanded.includes('↻ '))
+    assert.ok(workingExpanded.includes('↓ '))
+    assert.ok(workingExpanded.includes('bot-chart-area'))
+    assert.equal(workingExpanded.includes('bot-hbar'), false)
+    assert.equal(workingExpanded.includes('bot-hbar-label'), false)
+    assert.equal(workingExpanded.includes('>última rodada<'), false)
 
     clickRoot(target({ toggleThread: 'ctx_focus_worker' }))
     html = dom.root.innerHTML

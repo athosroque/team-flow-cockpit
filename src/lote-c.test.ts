@@ -819,6 +819,11 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
       dom.root.innerHTML,
       /<div class="pipe-row[^"]*" data-open-item="[^"]+" role="button" tabindex="0"/
     )
+    // Item 160: Home ociosa com workers ativos nasce recolhida; expandir restaura tokens/gráfico/anel.
+    assert.ok(dom.root.innerHTML.includes('▸ Home (ociosa)'))
+    dom.root.dispatch('click', {
+      target: new MockElement({ dataset: { botHomeCollapseToggle: 'bot-teste' } })
+    })
     // Card Opção B: pílula de tokens com separadores, ctx por % do teto real, barra fina e mini barras.
     assert.ok(dom.root.innerHTML.includes('↑ 1,30M'))
     assert.ok(dom.root.innerHTML.includes('↻ 43,96M'))
@@ -882,7 +887,8 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(dom.root.innerHTML.includes('Home limpo · 0 rodadas'))
     // Pós-/clear (PR #11): Home limpo no topo mesmo com worker ativo abaixo, que mantém sua pílula isolada.
     assert.ok(dom.root.innerHTML.includes('ctx 100,0k · 10% · 5r'))
-    assert.ok(dom.root.innerHTML.includes('há 30 min'))
+    assert.ok(dom.root.innerHTML.includes('Home · há 30m (inativa)'))
+    assert.equal(dom.root.innerHTML.includes('há 30 min'), false)
     assert.ok(dom.root.innerHTML.includes('class="bot-meta-text bot-recency bot-recency-live"'))
     assert.ok(dom.root.innerHTML.includes('BRT'))
 

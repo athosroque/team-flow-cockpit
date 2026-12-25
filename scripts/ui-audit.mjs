@@ -6,11 +6,13 @@ import { buildBridgeScript } from './ui-audit-bridge.mjs'
 import { resolveChromiumExecutable } from './ui-audit-chromium.mjs'
 import {
   BATTERY_IDS,
+  BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS,
   CLICKABLE_CURSOR_SELECTORS,
   DASHED_BORDER_SELECTORS,
   HOST_FILTER_TOOLBAR_SELECTORS,
   STATIC_CONTROL_SELECTORS,
   evaluateAntiDuplication,
+  evaluateBotCardVisibilityGeometry,
   evaluateClickContract,
   evaluateCssGeometry,
   evaluateHostFilterGeometry,
@@ -411,7 +413,24 @@ async function collectAntiDuplicationData(page) {
           return row.querySelector('[data-chat-id]')?.getAttribute('data-chat-id') || ''
         })
         .filter(Boolean)
-      return { botId, text, activeChatIds, secondaryChatIds }
+      const cleanHomeTooltipCount = Array.from(card.querySelectorAll('[title]')).filter((el) =>
+        /pós-\/clear|after \/ clear/i.test(el.getAttribute('title') || '')
+      ).length
+      const legacyClearHintCount =
+        cleanHomeTooltipCount + (text.match(/pós-\/clear|after \/ clear/giu) || []).length
+      return {
+        botId,
+        text,
+        activeChatIds,
+        secondaryChatIds,
+        activityTone: card.getAttribute('data-activity-tone') || '',
+        workerLines: card.querySelectorAll('.bot-worker-lines').length,
+        delegationSlots: card.querySelectorAll('.bot-delegation-slot').length,
+        cleanHomeClassCount: card.querySelectorAll('.bot-clean-home').length,
+        cleanHomeTooltipCount,
+        legacyClearHintCount,
+        hasDelegationBanner: /Em execução via|Running via/i.test(text)
+      }
     })
     const dropdowns = []
     for (const body of document.querySelectorAll('.thread .thread-body')) {
@@ -438,7 +457,14 @@ async function collectAntiDuplicationData(page) {
 
 async function collectCssGeometryData(page, viewportLabel, selectors) {
   return page.evaluate(
-    ({ viewport, clickableSelectors, staticSelectors, dashedSelectors, hostToolbarSelectors }) => {
+    ({
+      viewport,
+      clickableSelectors,
+      staticSelectors,
+      dashedSelectors,
+      hostToolbarSelectors,
+      visibilitySelectors
+    }) => {
       const isVisible = (el) => {
         const style = getComputedStyle(el)
         if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
@@ -463,6 +489,26 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
           ''
         const text = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 36)
         return `${tag}${id}${className}${data ? ` [${data}]` : ''}${text ? ` "${text}"` : ''}`
+      }
+      const rectOf = (el) => {
+        const r = el.getBoundingClientRect()
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }
+      }
+
+      const visibilityElements = []
+      for (const selector of visibilitySelectors) {
+        for (const el of document.querySelectorAll(selector)) {
+          if (!isVisible(el)) continue
+          const card = el.closest('.bot-card[data-bot-card]')
+          visibilityElements.push({
+            viewport,
+            selector,
+            label: labelOf(el),
+            rect: rectOf(el),
+            cardRect: card ? rectOf(card) : null,
+            viewportWidth: window.innerWidth
+          })
+        }
       }
 
       const clickableCursors = []
@@ -544,10 +590,6 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
 
       const siblingGroups = []
       const seenContainers = new Set()
-      const rectOf = (el) => {
-        const r = el.getBoundingClientRect()
-        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }
-      }
       const addGroup = (groupName, container) => {
         if (!container || seenContainers.has(container)) return
         seenContainers.add(container)
@@ -606,6 +648,14 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
           addGroup(`secondary-chat-row:${botId}:${rowKey}`, row)
           addGroup(`secondary-chat-main:${botId}:${rowKey}`, row.querySelector('.bot-secondary-chat-main'))
         }
+        for (const selector of visibilitySelectors) {
+          let index = 0
+          for (const el of card.querySelectorAll(selector)) {
+            if (!isVisible(el)) continue
+            addGroup(`bot-card-visibility:${selector}:${botId}:${index}`, el)
+            index += 1
+          }
+        }
       }
       for (const row of document.querySelectorAll('.pa-row')) {
         if (row.closest('.bot-card[data-bot-card]')) continue
@@ -660,14 +710,22 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         addGroup('drawer-insights-notes', drawerInsights.querySelector('.insights-notes'))
       }
 
-      return { clickableCursors, staticControls, dashedBorders, overflow, siblingGroups }
+      return {
+        clickableCursors,
+        staticControls,
+        dashedBorders,
+        overflow,
+        siblingGroups,
+        visibilityElements
+      }
     },
     {
       viewport: viewportLabel,
       clickableSelectors: selectors.clickable,
       staticSelectors: selectors.static ?? STATIC_CONTROL_SELECTORS,
       dashedSelectors: selectors.dashed,
-      hostToolbarSelectors: selectors.hostToolbar ?? HOST_FILTER_TOOLBAR_SELECTORS
+      hostToolbarSelectors: selectors.hostToolbar ?? HOST_FILTER_TOOLBAR_SELECTORS,
+      visibilitySelectors: selectors.visibility ?? BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS
     }
   )
 }
@@ -697,7 +755,8 @@ async function runScenario(browser, origin, scenario, outDir) {
     clickable: CLICKABLE_CURSOR_SELECTORS,
     static: STATIC_CONTROL_SELECTORS,
     dashed: DASHED_BORDER_SELECTORS,
-    hostToolbar: HOST_FILTER_TOOLBAR_SELECTORS
+    hostToolbar: HOST_FILTER_TOOLBAR_SELECTORS,
+    visibility: BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS
   }
   let context = null
   let page = null
@@ -938,18 +997,37 @@ async function runScenario(browser, origin, scenario, outDir) {
       staticControls: cssParts.flatMap((part) => part.staticControls),
       dashedBorders: cssParts.flatMap((part) => part.dashedBorders),
       overflow: cssParts.flatMap((part) => part.overflow),
-      siblingGroups: cssParts.flatMap((part) => part.siblingGroups)
+      siblingGroups: cssParts.flatMap((part) => part.siblingGroups),
+      visibilityElements: cssParts.flatMap((part) => part.visibilityElements ?? [])
     }
     const baseGeometry = evaluateCssGeometry(combined)
     const hostFilterGeometry = evaluateHostFilterGeometry({
       ...combined,
       viewports: scenario.geometryViewports ?? []
     })
+    const visibilityViewports = []
+    for (const raw of [scenario.width, ...(scenario.geometryViewports ?? [])]) {
+      const width = Math.round(Number(raw))
+      if (!Number.isFinite(width) || width <= 0) continue
+      const label = `${width}px`
+      if (!visibilityViewports.includes(label)) visibilityViewports.push(label)
+    }
+    const visibilityGeometry = evaluateBotCardVisibilityGeometry({
+      elements: combined.visibilityElements,
+      siblingGroups: combined.siblingGroups,
+      selectors: scenario.visibilityGeometrySelectors ?? [],
+      viewports: visibilityViewports
+    })
     cssResult = {
       ...baseGeometry,
-      ok: baseGeometry.ok && hostFilterGeometry.ok,
-      issues: [...baseGeometry.issues, ...hostFilterGeometry.issues],
+      ok: baseGeometry.ok && hostFilterGeometry.ok && visibilityGeometry.ok,
+      issues: [
+        ...baseGeometry.issues,
+        ...hostFilterGeometry.issues,
+        ...visibilityGeometry.issues
+      ],
       hostFilterGeometry,
+      visibilityGeometry,
       viewports: cssViewports
     }
   } catch (error) {

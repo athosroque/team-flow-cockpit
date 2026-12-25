@@ -16,6 +16,8 @@ import {
 } from '../scripts/ui-audit-mosaic.mjs'
 import {
   BATTERY_IDS,
+  BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS,
+  BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS,
   HOST_FILTER_GEOMETRY_VIEWPORTS,
   HOST_FILTER_TOOLBAR_SELECTORS,
   PRODUCTION_PT_LEAK_TERMS,
@@ -24,6 +26,7 @@ import {
   STATIC_CONTROL_SELECTORS,
   countOccurrences,
   evaluateAntiDuplication,
+  evaluateBotCardVisibilityGeometry,
   evaluateClickContract,
   evaluateCssGeometry,
   evaluateHostFilterGeometry,
@@ -43,7 +46,8 @@ const EXPECTED_SCENARIO_IDS = [
   'home-active-with-chart',
   'narrow-vs-wide',
   'light-theme-and-en',
-  'drawer-item-insights'
+  'drawer-item-insights',
+  'bot-card-visibility'
 ]
 
 function assertJsonPure(value, path = 'root') {
@@ -130,7 +134,7 @@ function geometryInput(overrides = {}) {
   }
 }
 
-test('fixtures: 7 cenários determinísticos, ids corretos, JSON puro e abaixo de 256 KiB', () => {
+test('fixtures: 8 cenários determinísticos, ids corretos, JSON puro e abaixo de 256 KiB', () => {
   const first = loadScenarios()
   const second = loadScenarios()
 
@@ -233,7 +237,101 @@ test('fixtures: drawer-item-insights cobre os 4 blocos, checklist 1/2 e viewport
   assert.equal(drawerProbe.expected.itemNumber, 143)
 })
 
-test('mosaico: 7 cenários separados em linhas dentro de 1800px com scorecard legível', () => {
+test('fixtures: bot-card-visibility cobre Opção A + Adendo, anti-regressão e geometria 420/560/920', () => {
+  const scenario = loadScenarios().find((entry) => entry.id === 'bot-card-visibility')
+  assert.ok(scenario)
+  assert.equal(scenario.width, NARROW_WIDTH)
+  assert.deepEqual(scenario.geometryViewports, [NARROW_WIDTH, DRAWER_MID_WIDTH, WIDE_WIDTH])
+  assert.deepEqual(scenario.visibilityGeometrySelectors, BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS)
+  assert.deepEqual(BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS, ['420px', '560px', '920px'])
+  assert.deepEqual(scenario.expectedBotIds, [
+    'bot-vis-recent',
+    'bot-vis-chat',
+    'bot-vis-worker',
+    'bot-vis-home-active',
+    'bot-vis-delegation',
+    'bot-vis-target'
+  ])
+
+  const checkIds = scenario.checks.map((check) => check.id)
+  for (const id of [
+    'global-no-clean-home-class',
+    'recent-idle-toggle',
+    'recent-idle-header',
+    'recent-idle-home-zero',
+    'recent-idle-no-worker-or-delegation',
+    'recent-idle-no-main-chat-row',
+    'recent-idle-no-clean-legacy',
+    'chat-active-pill',
+    'chat-active-row-blue',
+    'chat-home-collapsed-zero',
+    'chat-no-worker-lines',
+    'worker-pill',
+    'worker-home-collapsed-zero',
+    'worker-sub-line',
+    'worker-sub-tag',
+    'worker-miss-suppressed',
+    'worker-no-delegation',
+    'home-active-pills',
+    'home-active-expanded',
+    'home-active-readout',
+    'home-active-worker-sub-line',
+    'delegation-banner',
+    'delegation-prefix',
+    'delegation-target',
+    'delegation-chevron',
+    'delegation-avatar',
+    'delegation-closed-dropdown',
+    'delegation-target-no-slot',
+    'delegation-no-clean-legacy'
+  ]) {
+    assert.ok(checkIds.includes(id), `check ausente: ${id}`)
+  }
+  const cleanLegacy = scenario.checks.find((check) => check.id === 'recent-idle-no-clean-legacy')
+  assert.ok(cleanLegacy)
+  for (const term of ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']) {
+    assert.ok(cleanLegacy.textNotIncludes.includes(term), term)
+  }
+  const noChannels = scenario.checks.find((check) => check.id === 'recent-idle-no-worker-or-delegation')
+  assert.ok(noChannels)
+  assert.equal(noChannels.maxCount, 0)
+  assert.ok(noChannels.selector.includes('.bot-worker-lines'))
+  assert.ok(noChannels.selector.includes('.bot-delegation-slot'))
+
+  const bots = Object.fromEntries(scenario.snapshot.bots.map((bot) => [bot.id, bot]))
+  assert.equal(bots['bot-vis-recent'].recentNonHomeChat.isRunning, false)
+  assert.equal(bots['bot-vis-recent'].recentNonHomeChat.isActive, false)
+  assert.equal(bots['bot-vis-chat'].recentNonHomeChat.isRunning, true)
+  assert.equal(bots['bot-vis-chat'].activeWorkers.length, 0)
+  assert.equal(bots['bot-vis-worker'].modelContextLimit, 1_048_576)
+  assert.equal(bots['bot-vis-worker'].activeWorkers.length, 1)
+  assert.notEqual(bots['bot-vis-worker'].activeWorkers[0].kind, 'session')
+  assert.equal(bots['bot-vis-worker'].activeWorkers[0].dispatchId.startsWith('session:'), false)
+  assert.ok(
+    bots['bot-vis-home-active'].activeWorkers.some(
+      (worker) => worker.kind === 'session' && worker.homeChat === true && worker.state === 'working'
+    )
+  )
+  assert.ok(
+    bots['bot-vis-home-active'].activeWorkers.some(
+      (worker) => worker.kind !== 'session' && worker.state === 'working'
+    )
+  )
+  assert.equal(bots['bot-vis-delegation'].activeWorkers.length, 0)
+  assert.equal(scenario.snapshot.items.length, 1)
+  assert.equal(scenario.snapshot.items[0].number, 160)
+  assert.equal(scenario.snapshot.items[0].assigneeBotName, 'Alvo-Entrega')
+  assert.equal(scenario.snapshot.edges.length, 2)
+  assert.ok(scenario.snapshot.edges.some((edge) => edge.kind === 'worker-delegation' && edge.active === true))
+
+  const probes = getClickProbes('bot-card-visibility')
+  assert.ok(probes.some((probe) => probe.id === 'active-chat-open-bot' && probe.kind === 'open-bot'))
+  assert.ok(probes.some((probe) => probe.id === 'recent-idle-bot-home-name' && probe.kind === 'bot-home-name'))
+  assert.ok(probes.some((probe) => probe.id === 'activity-head-no-action' && probe.kind === 'static'))
+  assert.equal(/xeon/i.test(JSON.stringify(scenario)), false)
+})
+
+test('mosaico: 8 cenários separados em linhas dentro de 1800px com scorecard legível', () => {
   const scenarios = loadScenarios().map((scenario) => ({
     ...scenario,
     ok: true,
@@ -246,7 +344,7 @@ test('mosaico: 7 cenários separados em linhas dentro de 1800px com scorecard le
     [
       [0, 1, 2, 3],
       [4, 5],
-      [6]
+      [6, 7]
     ]
   )
   for (const row of rows) {
@@ -266,7 +364,7 @@ test('mosaico: 7 cenários separados em linhas dentro de 1800px com scorecard le
     ok: true,
     generatedAtMs: NOW_MS,
     durationMs: 1000,
-    totals: { ok: 7, scenarios: 7 },
+    totals: { ok: 8, scenarios: 8 },
     batteries: {},
     warnings: [],
     scenarios
@@ -307,6 +405,83 @@ test('anti-duplication: Home limpa/Clean Home em card falha (rótulo deve ser au
   })
   assert.equal(en.ok, false)
   assert.equal(countOccurrences('Clean Home Clean Home', 'Clean Home'), 2)
+})
+
+test('anti-duplication: .bot-clean-home, tooltip pós-/clear e card ocioso com canais vivos falham', () => {
+  const legacyClass = evaluateAntiDuplication({
+    cards: [{ botId: 'bot-clean-class', text: 'ctx 0 / 1M', cleanHomeClassCount: 1 }],
+    dropdowns: []
+  })
+  assert.equal(legacyClass.ok, false)
+  assert.equal(legacyClass.results.find((result) => result.id === 'clean-home-absent').ok, false)
+
+  const legacyTooltip = evaluateAntiDuplication({
+    cards: [{ botId: 'bot-tooltip', text: 'ctx 0 / 1M', cleanHomeTooltipCount: 1, legacyClearHintCount: 1 }],
+    dropdowns: []
+  })
+  assert.equal(legacyTooltip.ok, false)
+  assert.equal(legacyTooltip.results.find((result) => result.id === 'clean-home-absent').ok, false)
+
+  const idleWorkerLines = evaluateAntiDuplication({
+    cards: [
+      {
+        botId: 'bot-idle-worker',
+        text: 'Home · há 30m (inativa)',
+        activityTone: 'idle',
+        workerLines: 1,
+        delegationSlots: 0
+      }
+    ],
+    dropdowns: []
+  })
+  assert.equal(idleWorkerLines.ok, false)
+  assert.equal(idleWorkerLines.results.find((result) => result.id === 'idle-card-no-live-channels').ok, false)
+
+  const idleEmptyDelegation = evaluateAntiDuplication({
+    cards: [
+      {
+        botId: 'bot-idle-delegation',
+        text: 'Home · há 30m (inativa)',
+        activityTone: 'idle',
+        workerLines: 0,
+        delegationSlots: 1,
+        hasDelegationBanner: false
+      }
+    ],
+    dropdowns: []
+  })
+  assert.equal(idleEmptyDelegation.ok, false)
+  assert.equal(idleEmptyDelegation.results.find((result) => result.id === 'idle-card-no-live-channels').ok, false)
+
+  const idleDelegationSender = evaluateAntiDuplication({
+    cards: [
+      {
+        botId: 'bot-idle-sender',
+        text: '↗ Em execução via Alvo ⚡ 1 worker ▾',
+        activityTone: 'idle',
+        workerLines: 0,
+        delegationSlots: 1,
+        hasDelegationBanner: true
+      }
+    ],
+    dropdowns: []
+  })
+  assert.equal(idleDelegationSender.ok, true)
+
+  const idleClean = evaluateAntiDuplication({
+    cards: [
+      {
+        botId: 'bot-idle-clean',
+        text: 'Home · há 30m (inativa) Home · ctx 0 / 1M',
+        activityTone: 'idle',
+        workerLines: 0,
+        delegationSlots: 0
+      }
+    ],
+    dropdowns: []
+  })
+  assert.equal(idleClean.ok, true)
+  assert.ok(idleClean.results.every((result) => result.ok))
 })
 
 test('anti-duplication: chat paralelo duplicado em .threads e .bot-secondary-chat-row falha', () => {
@@ -664,6 +839,101 @@ test('click-contract: casos positivos limpos retornam PASS', () => {
   assert.equal(clean.ok, true)
   assert.equal(clean.issues.length, 0)
   assert.equal(clean.results.length, 5)
+})
+
+test('css-geometry: bot-card-visibility cobre os 5 novos elementos em 420/560/920 e falha em overflow/colisão/cobertura', () => {
+  const elements = BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.flatMap((selector) =>
+    BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS.map((viewport) => ({
+      viewport,
+      selector,
+      label: selector,
+      rect: { left: 10, top: 10, right: 200, bottom: 40 },
+      cardRect: { left: 0, top: 0, right: 420, bottom: 600 },
+      viewportWidth: Number(viewport.replace('px', ''))
+    }))
+  )
+  const clean = evaluateBotCardVisibilityGeometry({
+    elements,
+    siblingGroups: [
+      {
+        viewport: '420px',
+        group: 'bot-card-visibility:.bot-activity-head:b1:0',
+        items: [
+          { label: 'pill-home', position: 'static', rect: { left: 0, top: 0, right: 90, bottom: 16 } },
+          { label: 'pill-worker', position: 'static', rect: { left: 90, top: 0, right: 200, bottom: 16 } }
+        ]
+      }
+    ],
+    selectors: BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS,
+    viewports: BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS
+  })
+  assert.equal(clean.ok, true)
+  assert.equal(clean.results.find((item) => item.id === 'bot-card-visibility-no-overflow').ok, true)
+  assert.equal(clean.results.find((item) => item.id === 'bot-card-visibility-no-collision').ok, true)
+  assert.equal(clean.results.find((item) => item.id === 'bot-card-visibility-geometry-coverage').ok, true)
+
+  const overflow = evaluateBotCardVisibilityGeometry({
+    elements: [
+      {
+        viewport: '420px',
+        selector: '.bot-worker-sub-line',
+        label: 'worker-sub',
+        rect: { left: 10, top: 10, right: 430, bottom: 40 },
+        cardRect: { left: 0, top: 0, right: 420, bottom: 600 },
+        viewportWidth: 420
+      }
+    ],
+    siblingGroups: [],
+    selectors: [],
+    viewports: []
+  })
+  assert.equal(overflow.ok, false)
+  assert.ok(overflow.issues.some((issue) => issue.rule === 'bot-card-visibility-no-overflow'))
+
+  const cardOverflow = evaluateBotCardVisibilityGeometry({
+    elements: [
+      {
+        viewport: '420px',
+        selector: '.bot-home-collapse-toggle',
+        label: 'home-toggle',
+        rect: { left: 100, top: 10, right: 340, bottom: 30 },
+        cardRect: { left: 0, top: 0, right: 320, bottom: 600 },
+        viewportWidth: 420
+      }
+    ],
+    siblingGroups: [],
+    selectors: [],
+    viewports: []
+  })
+  assert.equal(cardOverflow.ok, false)
+  assert.ok(cardOverflow.issues.some((issue) => issue.rule === 'bot-card-visibility-no-overflow'))
+
+  const collision = evaluateBotCardVisibilityGeometry({
+    elements: [],
+    siblingGroups: [
+      {
+        viewport: '560px',
+        group: 'bot-card-visibility:.bot-delegation-toggle:b1:0',
+        items: [
+          { label: 'prefix', position: 'static', rect: { left: 0, top: 0, right: 120, bottom: 20 } },
+          { label: 'target', position: 'static', rect: { left: 100, top: 0, right: 240, bottom: 20 } }
+        ]
+      }
+    ],
+    selectors: [],
+    viewports: []
+  })
+  assert.equal(collision.ok, false)
+  assert.ok(collision.issues.some((issue) => issue.rule === 'bot-card-visibility-no-collision'))
+
+  const coverage = evaluateBotCardVisibilityGeometry({
+    elements: elements.filter((entry) => entry.viewport === '420px'),
+    siblingGroups: [],
+    selectors: BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS,
+    viewports: BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS
+  })
+  assert.equal(coverage.ok, false)
+  assert.ok(coverage.issues.some((issue) => issue.rule === 'bot-card-visibility-geometry-coverage'))
 })
 
 test('css-geometry: cursor text/default em clicável falha e exige pointer', () => {

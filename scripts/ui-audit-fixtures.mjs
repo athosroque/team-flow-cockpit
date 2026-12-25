@@ -611,6 +611,21 @@ function buildCleanHomeIdle() {
         scopeBot: 'bot-chefe-entrega',
         selector: '.task-checklist-card',
         maxCount: 0
+      },
+      {
+        id: 'recent-collapse-toggle',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.bot-recent-collapse-toggle',
+        count: 1,
+        textIncludes: ['Recente:', 'Revisar checklist de deploy', '5m'],
+        textNotIncludes: ['Home limpa']
+      },
+      {
+        id: 'clean-card-no-legacy-text',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.bot-card',
+        count: 1,
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
       }
     ]
   }
@@ -888,6 +903,41 @@ function buildWorkerPlusChatRunning() {
         count: 1,
         textIncludes: ['Tarefas', '1/3', 'Revisar logs do harness em paralelo'],
         attrs: { 'data-task-checklist-progress': '1/3' }
+      },
+      {
+        id: 'home-collapse-toggle-clean-zero',
+        scopeBot: 'bot-orca-dev',
+        selector: '.bot-home-collapse-toggle',
+        count: 1,
+        textIncludes: ['Home (ociosa)', '0%', '0 / 1M'],
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+      },
+      {
+        id: 'home-miss-suppressed-clean',
+        scopeBot: 'bot-orca-dev',
+        selector: '.bot-miss-slot .miss-alert, .bot-clean-home',
+        maxCount: 0
+      },
+      {
+        id: 'worker-sub-line',
+        scopeBot: 'bot-orca-dev',
+        selector: '.bot-worker-sub-line',
+        count: 1,
+        textIncludes: ['⚡ WORKER', 'Montar harness de UI Audit', '● rodando']
+      },
+      {
+        id: 'activity-head-worker-pill',
+        scopeBot: 'bot-orca-dev',
+        selector: '.bot-activity-head .bot-activity-pill-worker',
+        count: 1,
+        textIncludes: ['⚡ 1 worker ativo']
+      },
+      {
+        id: 'worker-card-no-clean-legacy-text',
+        scopeBot: 'bot-orca-dev',
+        selector: '.bot-card',
+        count: 1,
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
       }
     ]
   }
@@ -1028,6 +1078,34 @@ function buildParallelChatRunning() {
         scopeBot: 'bot-validador-entregas',
         selector: '.thread.session .task-checklist-card.is-collapsed .task-checklist-head[aria-expanded="false"]',
         count: 1
+      },
+      {
+        id: 'home-collapse-toggle-clean-zero',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.bot-home-collapse-toggle',
+        count: 1,
+        textIncludes: ['Home (ociosa)', '0%', '0 / 1M'],
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+      },
+      {
+        id: 'home-expanded-clean-ring-zero',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.bot-home-collapse-body .bot-ctx-ring-val',
+        count: 1,
+        textIncludes: ['0%']
+      },
+      {
+        id: 'home-expanded-clean-miss-empty',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.bot-miss-slot .miss-alert, .bot-clean-home',
+        maxCount: 0
+      },
+      {
+        id: 'parallel-card-no-clean-legacy-text',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.bot-card',
+        count: 1,
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
       }
     ]
   }
@@ -1217,6 +1295,21 @@ function buildHomeActiveWithChart() {
         selector:
           '.bot-card[data-bot-card="bot-team-lead-3d"] .task-checklist-card.is-collapsed .task-checklist-head[aria-expanded="false"]',
         count: 1
+      },
+      {
+        id: 'recent-collapse-toggle-home-tasks',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-recent-collapse-toggle',
+        count: 1,
+        textIncludes: ['Recente:', 'Auditoria de release v1.3', '2d', '6/6'],
+        textNotIncludes: ['Home limpa']
+      },
+      {
+        id: 'team-lead-card-no-clean-legacy-text',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-card',
+        count: 1,
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
       }
     ]
   }
@@ -1629,6 +1722,51 @@ function buildNarrowVsWide() {
         count: 1,
         textIncludes: ['Tarefas', '6/6'],
         attrs: { 'data-task-checklist-progress': '6/6' }
+      },
+      {
+        id: 'arquiteto-home-collapse-toggle',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector: '.bot-home-collapse-toggle',
+        count: 1,
+        textIncludes: ['Home (ociosa)', '32%', '320,0k / 1M', '22 rodadas'],
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear']
+      },
+      {
+        id: 'arquiteto-recent-collapse-toggle',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector: '.bot-recent-collapse-toggle',
+        count: 1,
+        textIncludes: ['Recente:', 'Revisar topologia de filas', '40m', '6/6'],
+        textNotIncludes: ['Home limpa']
+      },
+      {
+        id: 'arquiteto-worker-sub-line',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector: '.bot-worker-sub-line',
+        count: 1,
+        textIncludes: ['⚡ WORKER', 'Migrar filas para worker pool', '● rodando']
+      },
+      {
+        id: 'arquiteto-card-no-clean-legacy-text',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector: '.bot-card',
+        count: 1,
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+      },
+      {
+        id: 'integrador-home-collapse-toggle',
+        scopeBot: 'bot-integrador-api',
+        selector: '.bot-home-collapse-toggle',
+        count: 1,
+        textIncludes: ['Home (ociosa)', '0%', '0 / 1M'],
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear']
+      },
+      {
+        id: 'integrador-card-no-clean-legacy-text',
+        scopeBot: 'bot-integrador-api',
+        selector: '.bot-card',
+        count: 1,
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
       }
     ]
   }
@@ -1924,9 +2062,38 @@ function buildLightThemeAndEn() {
       {
         id: 'platform-chart-miss-badge',
         scopeBot: 'bot-platform-dev',
-        selector: '.bot-miss-slot .miss-alert',
+        selector: '.bot-home-collapse-miss .miss-alert',
         count: 1,
         textIncludes: ['1× cache miss']
+      },
+      {
+        id: 'platform-chart-miss-suppressed-header',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-miss-slot .miss-alert',
+        maxCount: 0
+      },
+      {
+        id: 'platform-home-collapse-toggle-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-home-collapse-toggle',
+        count: 1,
+        textIncludes: ['Home (idle)', '24%', '240.0k / 1M', '14 rounds'],
+        textNotIncludes: ['ociosa', 'rodadas', 'Home limpa', 'Clean Home', 'pós-/clear']
+      },
+      {
+        id: 'platform-recent-collapse-toggle-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-recent-collapse-toggle',
+        count: 1,
+        textIncludes: ['Recent:', 'Nightly regression triage', '1h ago', '6/6'],
+        textNotIncludes: ['Recente', 'Há', 'Home limpa']
+      },
+      {
+        id: 'platform-card-no-clean-legacy-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-card',
+        count: 1,
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear', 'Tarefas']
       },
       {
         id: 'platform-cache-hit',
@@ -2061,6 +2228,36 @@ function buildLightThemeAndEn() {
         textIncludes: ['Tasks', '2/5', 'Collect post-release telemetry', '+1 more steps'],
         textNotIncludes: ['Tarefas', 'etapas'],
         attrs: { 'data-task-checklist-progress': '2/5' }
+      },
+      {
+        id: 'release-recent-collapse-toggle-en',
+        scopeBot: 'bot-release-captain',
+        selector: '.bot-recent-collapse-toggle',
+        count: 1,
+        textIncludes: ['Recent:', 'Post-release checklist follow-up', '10m ago'],
+        textNotIncludes: ['Recente', 'Há', 'Home limpa']
+      },
+      {
+        id: 'release-card-no-clean-legacy-en',
+        scopeBot: 'bot-release-captain',
+        selector: '.bot-card',
+        count: 1,
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+      },
+      {
+        id: 'validator-home-collapse-toggle-en',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-home-collapse-toggle',
+        count: 1,
+        textIncludes: ['Home (idle)', '0%', '0 / 1M'],
+        textNotIncludes: ['ociosa', 'Home limpa', 'Clean Home', 'pós-/clear']
+      },
+      {
+        id: 'validator-card-no-clean-legacy-en',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-card',
+        count: 1,
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
       }
     ]
   }
@@ -2461,6 +2658,505 @@ function buildDrawerItemInsights() {
   }
 }
 
+function buildBotCardVisibility() {
+  const recentHomeId = 'a1600000-0000-4000-8000-000000000001'
+  const recentChatId = 'a1600000-0000-4000-8000-000000000002'
+  const chatHomeId = 'a1600001-0000-4000-8000-000000000001'
+  const chatActiveId = 'a1600001-0000-4000-8000-000000000002'
+  const workerHomeId = 'a1600002-0000-4000-8000-000000000001'
+  const homeActiveId = 'a1600003-0000-4000-8000-000000000001'
+  const senderHomeId = 'a1600004-0000-4000-8000-000000000001'
+
+  const recentBot = createBot({
+    id: 'bot-vis-recent',
+    folder: 'vis-recent',
+    name: 'Vis-Recente',
+    roleLabel: 'Visibilidade · Histórico recolhido',
+    avatarSrc: 'assets/bot-mascots/B1.svg',
+    accentHex: '#0f766e',
+    liveState: 'idle',
+    activeChatsCount: 1,
+    openItemsCount: 0,
+    chatRounds: cleanHomeSeries(minutesAgo(30)),
+    chatUsageId: recentHomeId,
+    telemetryChat: homeChatRef(recentHomeId, minutesAgo(30)),
+    latestChat: homeChatRef(recentHomeId, minutesAgo(30)),
+    recentNonHomeChat: recentChat({
+      chatId: recentChatId,
+      title: 'Revisar histórico recolhido',
+      atMs: hoursAgo(16),
+      roundsCount: 5,
+      contextPct: 9
+    }),
+    lastActivityAtMs: hoursAgo(16)
+  })
+
+  const chatBot = createBot({
+    id: 'bot-vis-chat',
+    folder: 'vis-chat',
+    name: 'Vis-Chat',
+    roleLabel: 'Visibilidade · Chat ativo',
+    avatarSrc: 'assets/bot-mascots/A1.svg',
+    accentHex: '#0284c7',
+    liveState: 'working',
+    activeChatsCount: 1,
+    openItemsCount: 0,
+    chatRounds: cleanHomeSeries(minutesAgo(20)),
+    chatUsageId: chatHomeId,
+    telemetryChat: homeChatRef(chatHomeId, minutesAgo(20)),
+    latestChat: homeChatRef(chatHomeId, minutesAgo(20)),
+    recentNonHomeChat: recentChat({
+      chatId: chatActiveId,
+      title: 'Tarefa em chat paralelo',
+      atMs: minutesAgo(2),
+      roundsCount: 3,
+      contextPct: 14,
+      isRunning: true
+    }),
+    lastActivityAtMs: minutesAgo(2)
+  })
+
+  const workerBot = createBot({
+    id: 'bot-vis-worker',
+    folder: 'vis-worker',
+    name: 'Vis-Worker',
+    roleLabel: 'Visibilidade · Worker com Home ociosa',
+    avatarSrc: 'assets/bot-mascots/D1.svg',
+    accentHex: '#7c3aed',
+    liveState: 'working',
+    activeChatsCount: 0,
+    openItemsCount: 0,
+    modelContextLimit: 1_048_576,
+    chatRounds: cleanHomeSeries(minutesAgo(35)),
+    chatUsageId: workerHomeId,
+    telemetryChat: homeChatRef(workerHomeId, minutesAgo(35)),
+    latestChat: homeChatRef(workerHomeId, minutesAgo(35)),
+    lastActivityAtMs: secondsAgo(20)
+  })
+  const visWorker = createWorker(workerBot, {
+    dispatchId: 'ctx_ui160_vis_worker',
+    startedAtMs: minutesAgo(6),
+    lastOutputAtMs: secondsAgo(10),
+    title: 'Entregar sub-linha compacta de worker',
+    fullTitle: 'Entregar sub-linha compacta de worker',
+    workspaceLabel: 'team-flow-cockpit',
+    worktreeBranch: 'feat/item160-card-visibility',
+    workspaceId: 'ws-ui160-visibility',
+    toolName: 'edit_file',
+    toolInput: 'src/panel-frame.ts',
+    rounds: workerRoundSeries({
+      nowMs: NOW_MS,
+      total: 3,
+      payload: 3,
+      startContext: 30_000,
+      endContext: 52_000,
+      stepMinutes: 2
+    })
+  })
+  visWorker.modelContextLimit = 1_048_576
+  workerBot.activeWorkers = [visWorker]
+
+  const homeActiveBot = createBot({
+    id: 'bot-vis-home-active',
+    folder: 'vis-home-active',
+    name: 'Vis-Home-Ativa',
+    roleLabel: 'Visibilidade · Home ativa com worker',
+    avatarSrc: 'assets/bot-mascots/E1.svg',
+    accentHex: '#6d28d9',
+    liveState: 'working',
+    activeChatsCount: 1,
+    openItemsCount: 0,
+    ...chartFields({
+      homeChatId: homeActiveId,
+      nowMs: NOW_MS,
+      total: 10,
+      payload: 10,
+      startContext: 100_000,
+      endContext: 160_000,
+      stepMinutes: 3
+    })
+  })
+  const homeSessionWorker = createWorker(homeActiveBot, {
+    dispatchId: `session:${homeActiveBot.id}:home`,
+    kind: 'session',
+    chatId: homeActiveId,
+    homeChat: true,
+    state: 'working',
+    startedAtMs: minutesAgo(8),
+    lastOutputAtMs: secondsAgo(5),
+    title: 'Home',
+    fullTitle: 'Home'
+  })
+  const homeParallelWorker = createWorker(homeActiveBot, {
+    dispatchId: 'ctx_ui160_vis_home_w1',
+    startedAtMs: minutesAgo(5),
+    lastOutputAtMs: secondsAgo(6),
+    title: 'Worker paralelo na Home ativa',
+    fullTitle: 'Worker paralelo na Home ativa',
+    workspaceLabel: 'team-flow-cockpit',
+    worktreeBranch: 'feat/item160-card-visibility',
+    workspaceId: 'ws-ui160-home'
+  })
+  homeActiveBot.activeWorkers = [homeSessionWorker, homeParallelWorker]
+
+  const delegationSender = createBot({
+    id: 'bot-vis-delegation',
+    folder: 'vis-delegation',
+    name: 'Vis-Emissor',
+    roleLabel: 'Visibilidade · Delegação ativa',
+    avatarSrc: 'assets/bot-mascots/A1.svg',
+    accentHex: '#0f766e',
+    liveState: 'idle',
+    activeChatsCount: 0,
+    openItemsCount: 1,
+    chatRounds: cleanHomeSeries(minutesAgo(25)),
+    chatTokens: {
+      input: 2_000,
+      output: 300,
+      cacheRead: 4_000,
+      cacheWrite: 0,
+      reasoning: 100
+    },
+    chatUsageId: senderHomeId,
+    telemetryChat: homeChatRef(senderHomeId, minutesAgo(25)),
+    latestChat: homeChatRef(senderHomeId, minutesAgo(25)),
+    lastActivityAtMs: minutesAgo(25)
+  })
+  const delegationTarget = createBot({
+    id: 'bot-vis-target',
+    folder: 'vis-target',
+    name: 'Alvo-Entrega',
+    roleLabel: 'Visibilidade · Alvo da delegação',
+    avatarSrc: 'assets/bot-mascots/D1.svg',
+    accentHex: '#0284c7',
+    liveState: 'working',
+    activeChatsCount: 0,
+    openItemsCount: 0,
+    lastActivityAtMs: secondsAgo(12)
+  })
+  delegationTarget.activeWorkers = [
+    createWorker(delegationTarget, {
+      dispatchId: 'ctx_ui160_vis_160',
+      startedAtMs: minutesAgo(5),
+      lastOutputAtMs: secondsAgo(8),
+      title: 'Executar item 160 no alvo',
+      fullTitle: 'Executar item 160 no alvo',
+      itemNumber: 160,
+      itemTitle: 'Visibilidade do card de bot',
+      workspaceLabel: 'team-flow-cockpit',
+      worktreeBranch: 'feat/item160-card-visibility',
+      workspaceId: 'ws-ui160-visibility'
+    })
+  ]
+  const item = createItem({
+    number: 160,
+    title: 'Visibilidade do card de bot',
+    bot: delegationSender,
+    stage: 'autor',
+    status: 'in-progress',
+    progressPct: 30,
+    nextStepLabel: 'Executar delegação ativa',
+    linkedDispatches: ['ctx_ui160_vis_160'],
+    createdAtMs: minutesAgo(20),
+    updatedAtMs: minutesAgo(1)
+  })
+  item.assigneeBotName = 'Alvo-Entrega'
+  const edges = [
+    {
+      id: 'stage:local:bot-vis-delegation:160:autor',
+      fromBotId: 'bot-vis-delegation',
+      toBotId: 'bot-vis-target',
+      itemNumber: 160,
+      kind: 'handoff',
+      active: true,
+      label: 'Autor'
+    },
+    {
+      id: 'worker:ctx_ui160_vis_160',
+      fromBotId: 'bot-vis-delegation',
+      toBotId: 'bot-vis-target',
+      itemNumber: 160,
+      kind: 'worker-delegation',
+      active: true,
+      label: 'ctx_ui160_vis_160 · Local'
+    }
+  ]
+
+  return {
+    ...scenarioBase(
+      'bot-card-visibility',
+      'Visibilidade do card de bot (Opção A + Adendo)',
+      'Cinco estados do item 160: ocioso com ▸ Recente, chat novo ativo em azul com Home ociosa recolhida, worker com Home ociosa 0%, Home ativa + worker paralelo e remetente com delegação ativa Estilo 2A; anti-regressão de Home limpa/Clean Home e geometria em 420/560/920px.',
+      NARROW_WIDTH,
+      'dark',
+      'pt-BR'
+    ),
+    snapshot: createSnapshot({
+      language: 'pt-BR',
+      bots: [recentBot, chatBot, workerBot, homeActiveBot, delegationSender, delegationTarget],
+      items: [item],
+      edges
+    }),
+    setup: {},
+    geometryViewports: [420, 560, 920],
+    visibilityGeometrySelectors: [
+      '.bot-activity-head',
+      '.bot-worker-sub-line',
+      '.bot-home-collapse-toggle',
+      '.bot-recent-collapse-toggle',
+      '.bot-delegation-toggle'
+    ],
+    expectedBotIds: [
+      'bot-vis-recent',
+      'bot-vis-chat',
+      'bot-vis-worker',
+      'bot-vis-home-active',
+      'bot-vis-delegation',
+      'bot-vis-target'
+    ],
+    checks: [
+      {
+        id: 'global-no-clean-home-class',
+        selector: '.bot-clean-home',
+        maxCount: 0
+      },
+      {
+        id: 'recent-idle-toggle',
+        scopeBot: 'bot-vis-recent',
+        selector: '.bot-recent-collapse-toggle',
+        count: 1,
+        textIncludes: ['Recente:', 'Revisar histórico recolhido', '16h'],
+        textNotIncludes: ['Home limpa', 'Clean Home']
+      },
+      {
+        id: 'recent-idle-header',
+        scopeBot: 'bot-vis-recent',
+        selector: '.bot-activity-head',
+        count: 1,
+        textIncludes: ['Home · há 30m (inativa)']
+      },
+      {
+        id: 'recent-idle-home-zero',
+        scopeBot: 'bot-vis-recent',
+        selector: '.bot-ctx-readout',
+        count: 1,
+        textIncludes: ['Home · ctx 0 / 1M']
+      },
+      {
+        id: 'recent-idle-no-worker-or-delegation',
+        scopeBot: 'bot-vis-recent',
+        selector: '.bot-worker-lines, .bot-worker-sub-line, .bot-delegation-slot, .bot-delegation-toggle',
+        maxCount: 0
+      },
+      {
+        id: 'recent-idle-no-main-chat-row',
+        scopeBot: 'bot-vis-recent',
+        selector: '.bot-recent-chat-slot .bot-secondary-chat-row',
+        maxCount: 0
+      },
+      {
+        id: 'recent-idle-no-clean-legacy',
+        scopeBot: 'bot-vis-recent',
+        selector: '.bot-card',
+        count: 1,
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+      },
+      {
+        id: 'chat-active-tone',
+        scopeBot: 'bot-vis-chat',
+        selector: '.bot-card',
+        count: 1,
+        attrs: { 'data-activity-tone': 'chat' }
+      },
+      {
+        id: 'chat-active-pill',
+        scopeBot: 'bot-vis-chat',
+        selector: '.bot-activity-pill-chat',
+        count: 1,
+        textIncludes: ['● Novo chat ativo']
+      },
+      {
+        id: 'chat-active-row-blue',
+        scopeBot: 'bot-vis-chat',
+        selector: '.bot-secondary-chat-row.is-chat-active',
+        count: 1,
+        textIncludes: ['● ativo · 2m', '14% · 3r', 'Tarefa em chat paralelo']
+      },
+      {
+        id: 'chat-home-collapsed-zero',
+        scopeBot: 'bot-vis-chat',
+        selector: '.bot-home-collapse-toggle',
+        count: 1,
+        textIncludes: ['Home (ociosa)', '0%', '0 / 1M'],
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear']
+      },
+      {
+        id: 'chat-no-worker-lines',
+        scopeBot: 'bot-vis-chat',
+        selector: '.bot-worker-lines, .bot-delegation-slot',
+        maxCount: 0
+      },
+      {
+        id: 'chat-no-clean-legacy',
+        scopeBot: 'bot-vis-chat',
+        selector: '.bot-card',
+        count: 1,
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+      },
+      {
+        id: 'worker-tone',
+        scopeBot: 'bot-vis-worker',
+        selector: '.bot-card',
+        count: 1,
+        attrs: { 'data-activity-tone': 'worker' }
+      },
+      {
+        id: 'worker-pill',
+        scopeBot: 'bot-vis-worker',
+        selector: '.bot-activity-pill-worker',
+        count: 1,
+        textIncludes: ['⚡ 1 worker ativo']
+      },
+      {
+        id: 'worker-home-collapsed-zero',
+        scopeBot: 'bot-vis-worker',
+        selector: '.bot-home-collapse-toggle',
+        count: 1,
+        textIncludes: ['Home (ociosa)', '0%', '0 / 1,05M'],
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear']
+      },
+      {
+        id: 'worker-sub-line',
+        scopeBot: 'bot-vis-worker',
+        selector: '.bot-worker-sub-line',
+        count: 1,
+        textIncludes: ['⚡ WORKER', 'Entregar sub-linha compacta de worker', '5%', '● rodando']
+      },
+      {
+        id: 'worker-sub-tag',
+        scopeBot: 'bot-vis-worker',
+        selector: '.bot-worker-sub-tag',
+        count: 1,
+        textIncludes: ['⚡ WORKER']
+      },
+      {
+        id: 'worker-miss-suppressed',
+        scopeBot: 'bot-vis-worker',
+        selector: '.bot-miss-slot .miss-alert, .bot-clean-home',
+        maxCount: 0
+      },
+      {
+        id: 'worker-no-delegation',
+        scopeBot: 'bot-vis-worker',
+        selector: '.bot-delegation-slot',
+        maxCount: 0
+      },
+      {
+        id: 'worker-no-clean-legacy',
+        scopeBot: 'bot-vis-worker',
+        selector: '.bot-card',
+        count: 1,
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+      },
+      {
+        id: 'home-active-pills',
+        scopeBot: 'bot-vis-home-active',
+        selector: '.bot-activity-pill',
+        count: 2,
+        textIncludes: ['● Home ativa', '⚡ 1 worker ativo']
+      },
+      {
+        id: 'home-active-expanded',
+        scopeBot: 'bot-vis-home-active',
+        selector: '.bot-home-collapse-toggle, .bot-home-collapse-body',
+        maxCount: 0
+      },
+      {
+        id: 'home-active-readout',
+        scopeBot: 'bot-vis-home-active',
+        selector: '.bot-ctx-readout',
+        count: 1,
+        textIncludes: ['Home · ctx 160,0k / 1M']
+      },
+      {
+        id: 'home-active-chart',
+        scopeBot: 'bot-vis-home-active',
+        selector: '.bot-chart-block .bot-bar-col',
+        minCount: 1
+      },
+      {
+        id: 'home-active-worker-sub-line',
+        scopeBot: 'bot-vis-home-active',
+        selector: '.bot-worker-sub-line',
+        count: 1,
+        textIncludes: ['⚡ WORKER', 'Worker paralelo na Home ativa', '● rodando']
+      },
+      {
+        id: 'home-active-no-clean-legacy',
+        scopeBot: 'bot-vis-home-active',
+        selector: '.bot-card',
+        count: 1,
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+      },
+      {
+        id: 'delegation-banner',
+        scopeBot: 'bot-vis-delegation',
+        selector: '.bot-delegation-toggle',
+        count: 1,
+        textIncludes: ['Em execução via', 'Alvo-Entrega', '⚡ 1 worker'],
+        textNotIncludes: ['Home limpa', 'Clean Home']
+      },
+      {
+        id: 'delegation-prefix',
+        scopeBot: 'bot-vis-delegation',
+        selector: '.bot-delegation-prefix',
+        count: 1,
+        textIncludes: ['↗ Em execução via']
+      },
+      {
+        id: 'delegation-target',
+        scopeBot: 'bot-vis-delegation',
+        selector: '.bot-delegation-target',
+        count: 1,
+        attrs: { 'data-delegation-target': 'bot-vis-target' }
+      },
+      {
+        id: 'delegation-chevron',
+        scopeBot: 'bot-vis-delegation',
+        selector: '.bot-delegation-chevron',
+        count: 1,
+        textIncludes: ['▾']
+      },
+      {
+        id: 'delegation-avatar',
+        scopeBot: 'bot-vis-delegation',
+        selector: '.bot-delegation-avatar img',
+        count: 1,
+        attrs: { src: '../assets/bot-mascots/D1.svg' }
+      },
+      {
+        id: 'delegation-closed-dropdown',
+        scopeBot: 'bot-vis-delegation',
+        selector: '.bot-delegation-dropdown',
+        maxCount: 0
+      },
+      {
+        id: 'delegation-target-no-slot',
+        scopeBot: 'bot-vis-target',
+        selector: '[data-bot-delegation-slot="bot-vis-target"], .bot-delegation-slot',
+        maxCount: 0
+      },
+      {
+        id: 'delegation-no-clean-legacy',
+        scopeBot: 'bot-vis-delegation',
+        selector: '.bot-card',
+        count: 1,
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+      }
+    ]
+  }
+}
+
 export function loadScenarios() {
   return [
     buildCleanHomeIdle(),
@@ -2469,6 +3165,7 @@ export function loadScenarios() {
     buildHomeActiveWithChart(),
     buildNarrowVsWide(),
     buildLightThemeAndEn(),
-    buildDrawerItemInsights()
+    buildDrawerItemInsights(),
+    buildBotCardVisibility()
   ]
 }
