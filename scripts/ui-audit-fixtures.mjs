@@ -284,6 +284,7 @@ function createWorker(bot, options) {
   if (options.kind) worker.kind = options.kind
   if (options.hostDetail) worker.hostDetail = options.hostDetail
   if (options.chatId) worker.chatId = options.chatId
+  if (options.creatorSessionId) worker.creatorSessionId = options.creatorSessionId
   if (options.homeChat !== undefined) worker.homeChat = options.homeChat
   if (options.title !== undefined) {
     worker.title = options.title
@@ -795,7 +796,7 @@ function buildWorkerPlusChatRunning() {
         scopeBot: 'bot-orca-dev',
         selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-head .thread-legend',
         count: 1,
-        textIncludes: ['Worker #2', 'team-flow-cockpit', 'athosroque/item153-ui-audit-harness']
+        textIncludes: ['⚡ WORKER #2', 'team-flow-cockpit', 'athosroque/item153-ui-audit-harness']
       },
       {
         id: 'worker2-copy-dispatch-id',
@@ -850,7 +851,8 @@ function buildWorkerPlusChatRunning() {
         scopeBot: 'bot-orca-dev',
         selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-legend .thread-worker-name',
         count: 1,
-        textIncludes: ['Worker #2']
+        textIncludes: ['⚡ WORKER #2'],
+        textNotIncludes: ['⚙ Worker']
       },
       {
         id: 'worker2-title-link-preserved',
@@ -1690,7 +1692,8 @@ function buildNarrowVsWide() {
         scopeBot: 'bot-arquiteto-cloud',
         selector: '.thread[data-thread-key="ctx_ui153_arquiteto_w1"] .thread-legend',
         count: 1,
-        textIncludes: ['Worker #1', 'feat/worker-pool']
+        textIncludes: ['⚡ WORKER #1', 'feat/worker-pool'],
+        textNotIncludes: ['⚙ Worker']
       },
       {
         id: 'arquiteto-chart-expanded',
@@ -2232,7 +2235,8 @@ function buildLightThemeAndEn() {
         scopeBot: 'bot-platform-dev',
         selector: '.thread[data-thread-key="ctx_ui153_platform_w1"] .thread-legend',
         count: 1,
-        textIncludes: ['Worker #1', 'feat/retry-budget']
+        textIncludes: ['⚡ WORKER #1', 'feat/retry-budget'],
+        textNotIncludes: ['⚙ Worker']
       },
       {
         id: 'platform-ended-chat-en',
@@ -3094,6 +3098,10 @@ function buildBotCardVisibility() {
   const workerHomeId = 'a1600002-0000-4000-8000-000000000001'
   const homeActiveId = 'a1600003-0000-4000-8000-000000000001'
   const senderHomeId = 'a1600004-0000-4000-8000-000000000001'
+  const handoffChatId = 'a1600005-0000-4000-8000-000000000001'
+  const longPedido =
+    'Revisar com calma a entrega do item 162 no card do bot, conferindo reticências limpas no Pedido, o ponto neutro do avatar quando só há delegação externa e o recolhimento do gráfico interno do worker sem cortar palavra ao meio FIM-PEDIDO-LONGO'
+  const shortPedido = 'Ajustar o card do bot'
 
   const recentBot = createBot({
     id: 'bot-vis-recent',
@@ -3109,6 +3117,7 @@ function buildBotCardVisibility() {
     chatUsageId: recentHomeId,
     telemetryChat: homeChatRef(recentHomeId, minutesAgo(30)),
     latestChat: homeChatRef(recentHomeId, minutesAgo(30)),
+    chatLastAsked: longPedido,
     recentNonHomeChat: recentChat({
       chatId: recentChatId,
       title: 'Revisar histórico recolhido',
@@ -3194,6 +3203,7 @@ function buildBotCardVisibility() {
     liveState: 'working',
     activeChatsCount: 1,
     openItemsCount: 0,
+    chatLastAsked: shortPedido,
     ...chartFields({
       homeChatId: homeActiveId,
       nowMs: NOW_MS,
@@ -3234,7 +3244,7 @@ function buildBotCardVisibility() {
     roleLabel: 'Visibilidade · Delegação ativa',
     avatarSrc: 'assets/bot-mascots/A1.svg',
     accentHex: '#0f766e',
-    liveState: 'idle',
+    liveState: 'working',
     activeChatsCount: 0,
     openItemsCount: 1,
     chatRounds: cleanHomeSeries(minutesAgo(25)),
@@ -3258,8 +3268,16 @@ function buildBotCardVisibility() {
     avatarSrc: 'assets/bot-mascots/D1.svg',
     accentHex: '#0284c7',
     liveState: 'working',
-    activeChatsCount: 0,
+    activeChatsCount: 1,
     openItemsCount: 0,
+    recentNonHomeChat: recentChat({
+      chatId: handoffChatId,
+      title: 'Vis-Emissor: Handoff do item 160',
+      atMs: minutesAgo(4),
+      roundsCount: 1,
+      contextPct: 8,
+      isRunning: true
+    }),
     lastActivityAtMs: secondsAgo(12)
   })
   delegationTarget.activeWorkers = [
@@ -3271,6 +3289,7 @@ function buildBotCardVisibility() {
       fullTitle: 'Executar item 160 no alvo',
       itemNumber: 160,
       itemTitle: 'Visibilidade do card de bot',
+      creatorSessionId: handoffChatId,
       workspaceLabel: 'team-flow-cockpit',
       worktreeBranch: 'feat/item160-card-visibility',
       workspaceId: 'ws-ui160-visibility'
@@ -3289,6 +3308,160 @@ function buildBotCardVisibility() {
     updatedAtMs: minutesAgo(1)
   })
   item.assigneeBotName = 'Alvo-Entrega'
+
+  const multiSender = createBot({
+    id: 'bot-vis-multi-sender',
+    folder: 'vis-multi-sender',
+    name: 'Vis-Multi-Emissor',
+    roleLabel: 'Visibilidade · Dois itens delegados',
+    avatarSrc: 'assets/bot-mascots/B1.svg',
+    accentHex: '#475569',
+    liveState: 'idle',
+    activeChatsCount: 0,
+    openItemsCount: 2,
+    chatRounds: cleanHomeSeries(minutesAgo(28)),
+    chatUsageId: 'a1600006-0000-4000-8000-000000000001',
+    telemetryChat: homeChatRef('a1600006-0000-4000-8000-000000000001', minutesAgo(28)),
+    latestChat: homeChatRef('a1600006-0000-4000-8000-000000000001', minutesAgo(28)),
+    lastActivityAtMs: minutesAgo(28)
+  })
+  const multiTarget = createBot({
+    id: 'bot-vis-multi-target',
+    folder: 'vis-multi-target',
+    name: 'Alvo-Multi',
+    roleLabel: 'Visibilidade · Dois workers no destino',
+    avatarSrc: 'assets/bot-mascots/A1.svg',
+    accentHex: '#0284c7',
+    liveState: 'working',
+    activeChatsCount: 0,
+    openItemsCount: 0,
+    lastActivityAtMs: secondsAgo(9)
+  })
+  multiTarget.activeWorkers = [
+    createWorker(multiTarget, {
+      dispatchId: 'ctx_ui162_multi_101',
+      startedAtMs: minutesAgo(4),
+      lastOutputAtMs: secondsAgo(9),
+      title: 'Trabalho 101',
+      fullTitle: 'Trabalho 101',
+      itemNumber: 101,
+      itemTitle: 'Item cento e um',
+      chatId: 'chat-101',
+      creatorSessionId: 'chat-101',
+      workspaceLabel: 'team-flow-cockpit',
+      worktreeBranch: 'feat/item162-multi',
+      workspaceId: 'ws-ui162-multi-101'
+    }),
+    createWorker(multiTarget, {
+      dispatchId: 'ctx_ui162_multi_102',
+      startedAtMs: minutesAgo(3),
+      lastOutputAtMs: secondsAgo(7),
+      title: 'Trabalho 102',
+      fullTitle: 'Trabalho 102',
+      itemNumber: 102,
+      itemTitle: 'Item cento e dois',
+      chatId: 'chat-102',
+      creatorSessionId: 'chat-102',
+      workspaceLabel: 'team-flow-cockpit',
+      worktreeBranch: 'feat/item162-multi',
+      workspaceId: 'ws-ui162-multi-102'
+    })
+  ]
+  const multiItem101 = createItem({
+    number: 101,
+    title: 'Item cento e um',
+    bot: multiSender,
+    stage: 'autor',
+    status: 'in-progress',
+    progressPct: 20,
+    nextStepLabel: 'Executar item 101',
+    linkedDispatches: ['ctx_ui162_multi_101'],
+    createdAtMs: minutesAgo(12),
+    updatedAtMs: minutesAgo(2)
+  })
+  multiItem101.assigneeBotName = 'Alvo-Multi'
+  const multiItem102 = createItem({
+    number: 102,
+    title: 'Item cento e dois',
+    bot: multiSender,
+    stage: 'autor',
+    status: 'in-progress',
+    progressPct: 40,
+    nextStepLabel: 'Executar item 102',
+    linkedDispatches: ['ctx_ui162_multi_102'],
+    createdAtMs: minutesAgo(11),
+    updatedAtMs: minutesAgo(1)
+  })
+  multiItem102.assigneeBotName = 'Alvo-Multi'
+
+  const localSender = createBot({
+    id: 'bot-vis-deleg-local',
+    folder: 'vis-deleg-local',
+    name: 'Vis-Local-Emissor',
+    roleLabel: 'Visibilidade · Delegou com worker local',
+    avatarSrc: 'assets/bot-mascots/E1.svg',
+    accentHex: '#6d28d9',
+    liveState: 'working',
+    activeChatsCount: 0,
+    openItemsCount: 1,
+    chatRounds: cleanHomeSeries(minutesAgo(24)),
+    chatUsageId: 'a1600007-0000-4000-8000-000000000001',
+    telemetryChat: homeChatRef('a1600007-0000-4000-8000-000000000001', minutesAgo(24)),
+    latestChat: homeChatRef('a1600007-0000-4000-8000-000000000001', minutesAgo(24)),
+    lastActivityAtMs: secondsAgo(15)
+  })
+  localSender.activeWorkers = [
+    createWorker(localSender, {
+      dispatchId: 'ctx_ui162_local_worker',
+      startedAtMs: minutesAgo(2),
+      lastOutputAtMs: secondsAgo(5),
+      title: 'Worker local ativo',
+      fullTitle: 'Worker local ativo',
+      workspaceLabel: 'team-flow-cockpit',
+      worktreeBranch: 'feat/item162-local',
+      workspaceId: 'ws-ui162-local'
+    })
+  ]
+  const localItem = createItem({
+    number: 161,
+    title: 'Item com worker local',
+    bot: localSender,
+    stage: 'autor',
+    status: 'in-progress',
+    progressPct: 35,
+    nextStepLabel: 'Executar item 161',
+    linkedDispatches: ['ctx_ui162_local_worker'],
+    createdAtMs: minutesAgo(10),
+    updatedAtMs: minutesAgo(1)
+  })
+  localItem.assigneeBotName = 'Alvo-Local'
+  const localTarget = createBot({
+    id: 'bot-vis-local-target',
+    folder: 'vis-local-target',
+    name: 'Alvo-Local',
+    roleLabel: 'Visibilidade · Alvo da delegação local',
+    avatarSrc: 'assets/bot-mascots/D1.svg',
+    accentHex: '#0284c7',
+    liveState: 'working',
+    activeChatsCount: 0,
+    openItemsCount: 0,
+    lastActivityAtMs: secondsAgo(6)
+  })
+  localTarget.activeWorkers = [
+    createWorker(localTarget, {
+      dispatchId: 'ctx_ui162_vis_161',
+      startedAtMs: minutesAgo(2),
+      lastOutputAtMs: secondsAgo(6),
+      title: 'Executar item 161 no alvo',
+      fullTitle: 'Executar item 161 no alvo',
+      itemNumber: 161,
+      itemTitle: 'Item com worker local',
+      workspaceLabel: 'team-flow-cockpit',
+      worktreeBranch: 'feat/item161-vis',
+      workspaceId: 'ws-ui162-vis-161'
+    })
+  ]
+
   const edges = [
     {
       id: 'stage:local:bot-vis-delegation:160:autor',
@@ -3307,6 +3480,51 @@ function buildBotCardVisibility() {
       kind: 'worker-delegation',
       active: true,
       label: 'ctx_ui160_vis_160 · Local'
+    },
+    {
+      id: 'stage:local:bot-vis-multi-sender:101:autor',
+      fromBotId: 'bot-vis-multi-sender',
+      toBotId: 'bot-vis-multi-target',
+      itemNumber: 101,
+      kind: 'handoff',
+      active: true,
+      label: 'Autor'
+    },
+    {
+      id: 'worker:ctx_ui162_multi_101',
+      fromBotId: 'bot-vis-multi-sender',
+      toBotId: 'bot-vis-multi-target',
+      itemNumber: 101,
+      kind: 'worker-delegation',
+      active: true,
+      label: 'ctx_ui162_multi_101 · Local'
+    },
+    {
+      id: 'stage:local:bot-vis-multi-sender:102:autor',
+      fromBotId: 'bot-vis-multi-sender',
+      toBotId: 'bot-vis-multi-target',
+      itemNumber: 102,
+      kind: 'handoff',
+      active: true,
+      label: 'Autor'
+    },
+    {
+      id: 'worker:ctx_ui162_multi_102',
+      fromBotId: 'bot-vis-multi-sender',
+      toBotId: 'bot-vis-multi-target',
+      itemNumber: 102,
+      kind: 'worker-delegation',
+      active: true,
+      label: 'ctx_ui162_multi_102 · Local'
+    },
+    {
+      id: 'stage:local:bot-vis-deleg-local:161:autor',
+      fromBotId: 'bot-vis-deleg-local',
+      toBotId: 'bot-vis-local-target',
+      itemNumber: 161,
+      kind: 'handoff',
+      active: true,
+      label: 'Autor'
     }
   ]
 
@@ -3314,18 +3532,36 @@ function buildBotCardVisibility() {
     ...scenarioBase(
       'bot-card-visibility',
       'Visibilidade do card de bot (Opção A + Adendo)',
-      'Cinco estados do item 160: ocioso com ▸ Recente, chat novo ativo em azul com Home ociosa recolhida, worker com Home ociosa 0%, Home ativa + worker paralelo e remetente com delegação ativa Estilo 2A; anti-regressão de Home limpa/Clean Home e geometria em 420/560/920px.',
+      'Estados do item 160 + polimento #162: ocioso com Pedido longo truncado em …, chat novo ativo em azul com Home ociosa recolhida, worker com Home ociosa 0% e gráfico interno recolhido, Home ativa com Pedido curto sem …, remetente com delegação externa sem pintar avatar, delegação deduplicada (chat + Item #160 = 1 entrada), Items #101/#102 preservados e worker local + delegação ainda ativo; anti-regressão de Home limpa/Clean Home e geometria em 420/560/920px.',
       NARROW_WIDTH,
       'dark',
       'pt-BR'
     ),
     snapshot: createSnapshot({
       language: 'pt-BR',
-      bots: [recentBot, chatBot, workerBot, homeActiveBot, delegationSender, delegationTarget],
-      items: [item],
+      bots: [
+        recentBot,
+        chatBot,
+        workerBot,
+        homeActiveBot,
+        delegationSender,
+        delegationTarget,
+        multiSender,
+        multiTarget,
+        localSender,
+        localTarget
+      ],
+      items: [item, multiItem101, multiItem102, localItem],
       edges
     }),
-    setup: { expandCharts: ['bot-vis-home-active'] },
+    setup: {
+      expandCharts: ['bot-vis-home-active'],
+      expandThreads: ['ctx_ui160_vis_worker'],
+      clickAfterProbes: [
+        '.bot-card[data-bot-card="bot-vis-delegation"] [data-bot-delegation-toggle]',
+        '.bot-card[data-bot-card="bot-vis-multi-sender"] [data-bot-delegation-toggle]'
+      ]
+    },
     geometryViewports: [420, 560, 920],
     visibilityGeometrySelectors: [
       '.bot-activity-head',
@@ -3340,7 +3576,11 @@ function buildBotCardVisibility() {
       'bot-vis-worker',
       'bot-vis-home-active',
       'bot-vis-delegation',
-      'bot-vis-target'
+      'bot-vis-target',
+      'bot-vis-multi-sender',
+      'bot-vis-multi-target',
+      'bot-vis-deleg-local',
+      'bot-vis-local-target'
     ],
     checks: [
       {
@@ -3395,6 +3635,21 @@ function buildBotCardVisibility() {
         scopeBot: 'bot-vis-recent',
         selector: '.bot-recent-chat-slot .bot-secondary-chat-row',
         maxCount: 0
+      },
+      {
+        id: 'recent-pedido-long-ellipsis',
+        scopeBot: 'bot-vis-recent',
+        selector: '.bot-home-prompt-text',
+        count: 1,
+        textIncludes: ['Revisar com calma', '…'],
+        textNotIncludes: ['FIM-PEDIDO-LONGO']
+      },
+      {
+        id: 'recent-pedido-tooltip-full',
+        scopeBot: 'bot-vis-recent',
+        selector: '.bot-home-prompt',
+        count: 1,
+        attrIncludes: { title: 'FIM-PEDIDO-LONGO' }
       },
       {
         id: 'recent-idle-no-clean-legacy',
@@ -3494,8 +3749,8 @@ function buildBotCardVisibility() {
         scopeBot: 'bot-vis-worker',
         selector: '.thread[data-thread-key="ctx_ui160_vis_worker"].is-worker-active.st-worker-active',
         count: 1,
-        textIncludes: ['⚡ WORKER', 'Entregar sub-linha compacta de worker', '● rodando'],
-        textNotIncludes: ['Executando']
+        textIncludes: ['⚡ WORKER #1', 'Entregar sub-linha compacta de worker', '● rodando'],
+        textNotIncludes: ['Executando', '⚙ Worker']
       },
       {
         id: 'worker-sub-line-no-duplicate',
@@ -3514,7 +3769,22 @@ function buildBotCardVisibility() {
         scopeBot: 'bot-vis-worker',
         selector: '.thread .bot-worker-sub-tag',
         count: 1,
-        textIncludes: ['⚡ WORKER']
+        textIncludes: ['⚡ WORKER #1'],
+        textNotIncludes: ['⚙ Worker']
+      },
+      {
+        id: 'worker-thread-chart-collapsed',
+        scopeBot: 'bot-vis-worker',
+        selector: '.thread[data-thread-key="ctx_ui160_vis_worker"] .worker-telemetry [data-thread-chart-toggle="ctx_ui160_vis_worker"]',
+        count: 1,
+        textIncludes: ['▸ Gráfico'],
+        attrs: { 'aria-expanded': 'false' }
+      },
+      {
+        id: 'worker-thread-chart-no-area',
+        scopeBot: 'bot-vis-worker',
+        selector: '.thread[data-thread-key="ctx_ui160_vis_worker"] .worker-telemetry .bot-chart-area',
+        maxCount: 0
       },
       {
         id: 'worker-miss-suppressed',
@@ -3573,8 +3843,16 @@ function buildBotCardVisibility() {
         scopeBot: 'bot-vis-home-active',
         selector: '.thread[data-thread-key="ctx_ui160_vis_home_w1"].is-worker-active.st-worker-active',
         count: 1,
-        textIncludes: ['⚡ WORKER', 'Worker paralelo na Home ativa', '● rodando'],
-        textNotIncludes: ['Executando']
+        textIncludes: ['⚡ WORKER #1', 'Worker paralelo na Home ativa', '● rodando'],
+        textNotIncludes: ['Executando', '⚙ Worker']
+      },
+      {
+        id: 'home-active-pedido-short-no-ellipsis',
+        scopeBot: 'bot-vis-home-active',
+        selector: '.bot-home-prompt-text',
+        count: 1,
+        textIncludes: ['Ajustar o card do bot'],
+        textNotIncludes: ['…']
       },
       {
         id: 'home-active-worker-no-duplicate-sub-line',
@@ -3622,7 +3900,26 @@ function buildBotCardVisibility() {
         scopeBot: 'bot-vis-delegation',
         selector: '.bot-delegation-chevron',
         count: 1,
-        textIncludes: ['▾']
+        textIncludes: ['▴']
+      },
+      {
+        id: 'delegation-avatar-neutral-dot',
+        scopeBot: 'bot-vis-delegation',
+        selector: '.bot-status-dot.st-idle',
+        count: 1
+      },
+      {
+        id: 'delegation-avatar-no-colored-dot',
+        scopeBot: 'bot-vis-delegation',
+        selector: '.bot-status-dot.st-work, .bot-status-dot.st-rev, .bot-status-dot.st-wait, .bot-status-dot.st-needs, .bot-status-dot.st-error',
+        maxCount: 0
+      },
+      {
+        id: 'delegation-avatar-hit-idle',
+        scopeBot: 'bot-vis-delegation',
+        selector: '.bot-avatar-hit',
+        count: 1,
+        attrs: { 'data-activity-tone': 'idle' }
       },
       {
         id: 'delegation-avatar',
@@ -3632,10 +3929,46 @@ function buildBotCardVisibility() {
         attrs: { src: '../assets/bot-mascots/D1.svg' }
       },
       {
-        id: 'delegation-closed-dropdown',
+        id: 'delegation-dedup-single-entry',
         scopeBot: 'bot-vis-delegation',
-        selector: '.bot-delegation-dropdown',
-        maxCount: 0
+        selector: '.bot-delegation-dropdown .bot-delegation-entry',
+        count: 1,
+        textIncludes: ['Item #160 · Visibilidade do card de bot ↗'],
+        textNotIncludes: ['⚙ Worker']
+      },
+      {
+        id: 'delegation-dedup-single-live-line',
+        scopeBot: 'bot-vis-delegation',
+        selector: '.bot-delegation-live-line',
+        count: 1,
+        textIncludes: ['↳ Alvo-Entrega · Worker #1 · Executar item 160 no alvo · ● rodando']
+      },
+      {
+        id: 'multi-delegation-entries',
+        scopeBot: 'bot-vis-multi-sender',
+        selector: '.bot-delegation-dropdown .bot-delegation-entry',
+        count: 2,
+        textIncludes: ['Item #101 · Item cento e um ↗', 'Item #102 · Item cento e dois ↗']
+      },
+      {
+        id: 'local-delegation-dot-active',
+        scopeBot: 'bot-vis-deleg-local',
+        selector: '.bot-status-dot.st-work',
+        count: 1
+      },
+      {
+        id: 'local-delegation-avatar-tone',
+        scopeBot: 'bot-vis-deleg-local',
+        selector: '.bot-avatar-hit',
+        count: 1,
+        attrs: { 'data-activity-tone': 'worker' }
+      },
+      {
+        id: 'local-delegation-banner',
+        scopeBot: 'bot-vis-deleg-local',
+        selector: '.bot-delegation-toggle',
+        count: 1,
+        textIncludes: ['Em execução via', 'Alvo-Local', '⚡ 1 worker']
       },
       {
         id: 'delegation-target-no-slot',

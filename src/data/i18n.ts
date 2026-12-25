@@ -158,6 +158,7 @@ export interface PanelStrings {
   botCardDelegationBannerPrefix: string
   botCardDelegationWorkerPill: (count: number) => string
   botCardDelegationChatPill: string
+  botCardHandoffChatLabel: string
   // Item #143 — Insights do Drawer (sob demanda)
   insightsSectionTitle: string
   insightsLoading: string
@@ -356,6 +357,7 @@ const PT_BR: PanelStrings = {
   botCardDelegationWorkerPill: (count) =>
     count === 1 ? '⚡ 1 worker' : `⚡ ${count} workers`,
   botCardDelegationChatPill: '💬 chat ativo',
+  botCardHandoffChatLabel: 'Chat de handoff',
   insightsSectionTitle: 'Insights do item',
   insightsLoading: 'Carregando telemetria do item...',
   insightsEmpty: 'Sem telemetria detalhada registrada para este item',
@@ -559,6 +561,7 @@ const EN: PanelStrings = {
   botCardDelegationWorkerPill: (count) =>
     count === 1 ? '⚡ 1 worker' : `⚡ ${count} workers`,
   botCardDelegationChatPill: '💬 active chat',
+  botCardHandoffChatLabel: 'Handoff chat',
   insightsSectionTitle: 'Item insights',
   insightsLoading: 'Loading item telemetry...',
   insightsEmpty: 'No detailed telemetry recorded for this item',

@@ -271,7 +271,11 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo, anti-regressão e 
     'bot-vis-worker',
     'bot-vis-home-active',
     'bot-vis-delegation',
-    'bot-vis-target'
+    'bot-vis-target',
+    'bot-vis-multi-sender',
+    'bot-vis-multi-target',
+    'bot-vis-deleg-local',
+    'bot-vis-local-target'
   ])
 
   const checkIds = scenario.checks.map((check) => check.id)
@@ -310,9 +314,17 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo, anti-regressão e 
     'delegation-target',
     'delegation-chevron',
     'delegation-avatar',
-    'delegation-closed-dropdown',
+    'delegation-avatar-neutral-dot',
+    'delegation-avatar-no-colored-dot',
+    'delegation-dedup-single-entry',
+    'delegation-dedup-single-live-line',
     'delegation-target-no-slot',
-    'delegation-no-clean-legacy'
+    'delegation-no-clean-legacy',
+    'recent-pedido-long-ellipsis',
+    'home-active-pedido-short-no-ellipsis',
+    'worker-thread-chart-collapsed',
+    'multi-delegation-entries',
+    'local-delegation-dot-active'
   ]) {
     assert.ok(checkIds.includes(id), `check ausente: ${id}`)
   }
@@ -347,10 +359,15 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo, anti-regressão e 
     )
   )
   assert.equal(bots['bot-vis-delegation'].activeWorkers.length, 0)
-  assert.equal(scenario.snapshot.items.length, 1)
+  assert.equal(bots['bot-vis-delegation'].liveState, 'working')
+  assert.equal(scenario.snapshot.items.length, 4)
   assert.equal(scenario.snapshot.items[0].number, 160)
   assert.equal(scenario.snapshot.items[0].assigneeBotName, 'Alvo-Entrega')
-  assert.equal(scenario.snapshot.edges.length, 2)
+  assert.deepEqual(
+    scenario.snapshot.items.slice(1).map((item) => item.number),
+    [101, 102, 161]
+  )
+  assert.equal(scenario.snapshot.edges.length, 7)
   assert.ok(scenario.snapshot.edges.some((edge) => edge.kind === 'worker-delegation' && edge.active === true))
 
   const probes = getClickProbes('bot-card-visibility')

@@ -236,3 +236,34 @@ export function selectPedidoText(
   }
   return undefined
 }
+
+export const MAX_CARD_PEDIDO_CHARS = 120
+
+/** Trunca o Pedido exibido no card com reticência limpa (`…`), sem cortar palavra ao meio. */
+export function truncatePedidoText(
+  raw: string | null | undefined,
+  maxChars = MAX_CARD_PEDIDO_CHARS
+): string {
+  const text = String(raw ?? '').replace(/\s+/g, ' ').trim()
+  if (!text) return ''
+  const limit = Number.isFinite(maxChars) && maxChars > 1 ? Math.floor(maxChars) : 1
+  const chars = Array.from(text)
+  if (chars.length <= limit) return text
+  if (limit === 1) return '…'
+  const budget = limit - 1
+  let cut = chars.slice(0, budget)
+  const next = chars[budget] ?? ''
+  if (next && !/\s/.test(next) && !/\s/.test(cut[cut.length - 1] ?? '')) {
+    let lastSpace = -1
+    for (let index = cut.length - 1; index >= 0; index -= 1) {
+      if (/\s/.test(cut[index])) {
+        lastSpace = index
+        break
+      }
+    }
+    if (lastSpace > 0) cut = cut.slice(0, lastSpace)
+  }
+  let trimmed = cut.join('').replace(/[\s,;:\-–—]+$/u, '')
+  if (!trimmed) trimmed = chars.slice(0, budget).join('').trim()
+  return `${trimmed}…`
+}

@@ -10,6 +10,7 @@ import type {
 import { CHAT_ORIGIN_FALLBACK_SUBJECT, resolveChatOrigin } from './chat-origin'
 import { getPanelStrings, type PanelLocale } from './i18n'
 import { buildContextRingModel, effectiveContextCap } from './usage-rounds'
+import { truncatePedidoText } from './pedido-text'
 
 export type BotCardLocale = PanelLocale
 export type BotCardPriorityTone = 'worker' | 'chat' | 'home' | 'idle'
@@ -162,6 +163,13 @@ function parseBrtDateTimeMs(value: string | undefined): number | null {
 function roundSeriesLastAtMs(series: TokenRoundSeries | undefined): number | null {
   if (!series || series.clean === true || !Array.isArray(series.rounds)) return null
   return latestValidTimestamp(series.rounds.map((round) => round?.atMs))
+}
+
+/** `true` quando existe atividade local (Home ativa, chat paralelo ou worker rodando). */
+export function hasLocalBotCardActivity(
+  activity: Pick<BotCardActivity, 'priorityTone'>
+): boolean {
+  return activity.priorityTone !== 'idle'
 }
 
 export function isRunningExecution(worker: WorkerExecution): boolean {
