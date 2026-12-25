@@ -38,6 +38,7 @@ import {
   type HandoffTargetKind
 } from './esteira-classificacao'
 import { mergeDispatchLinksWithUsage } from './item-delegations'
+import { matchBotByExactToken } from './item-flow'
 import {
   activityFeedFor,
   buildItemUsage,
@@ -2856,6 +2857,36 @@ function buildEdges(bots: BotNode[], items: TaskFlowItem[], workers: WorkerExecu
   return [...edges.values()]
 }
 
+function attachDelegatedSessionBots(
+  items: readonly TaskFlowItem[],
+  sessionBots: Readonly<Record<string, BotSessionRef>>,
+  bots: readonly BotNode[]
+): void {
+  for (const item of items) {
+    for (const session of item.usage?.delegatedSessions ?? []) {
+      if (session.chatId === undefined) session.chatId = session.sessionId
+      if (session.handoffMessageId === undefined) session.handoffMessageId = session.messageId
+      if (session.parentSessionId === undefined && session.sourceSessionId) {
+        session.parentSessionId = session.sourceSessionId
+      }
+      const key = (session.sessionId ?? '').trim().toLowerCase()
+      const ref = key ? sessionBots[key] : undefined
+      if (!ref) continue
+      const bot =
+        matchBotByExactToken(bots, ref.botId) ?? matchBotByExactToken(bots, ref.botName)
+      const targetBotId = (bot?.id ?? ref.botId ?? '').trim() || undefined
+      const targetBotName = (bot?.name ?? ref.botName ?? '').trim() || undefined
+      if (targetBotId) {
+        session.targetBotId = targetBotId
+        if (session.botId === undefined) session.botId = targetBotId
+      }
+      if (targetBotName) session.targetBotName = targetBotName
+      if (bot?.folder) session.targetBotFolder = bot.folder
+      if (bot?.hostId) session.targetBotHostId = bot.hostId
+    }
+  }
+}
+
 // --- Workspace recuperado + grafo vertical ramificado (Opção 2) -------------------------
 
 /** Workspace resolvido de um dispatch/PR, mesmo quando o worker já encerrou. */
@@ -4127,6 +4158,7 @@ const ITEM_LIGHT_OPTIONAL_FIELDS = [
   'originVia',
   'assigneeBotName',
   'handoffTargetName',
+  'handoffTargetBotId',
   'linkedPrChecks',
   'linkedPrReview',
   'linkedPrState',
@@ -4668,6 +4700,9 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         ...(pr?.ref ? { linkedPrRef: pr.ref } : {}),
         activeWorkerCount: activeItemWorkers.length,
         ...(handoffTargetName ? { handoffTargetName } : {}),
+        ...(handoffBotRecord && handoffBotRecord.id.toLowerCase() !== ownerBotId.toLowerCase()
+          ? { handoffTargetBotId: handoffBotRecord.id }
+          : {}),
         ...(linkedIssueUrl !== undefined ? { linkedIssueUrl } : {}),
         ...(descriptionText ? { description: short(descriptionText, 300), fullDescription: clampText(descriptionText) } : {}),
         ...(doneMeansText ? { doneMeans: short(doneMeansText, 300), fullDoneMeans: clampText(doneMeansText) } : {}),
@@ -4787,6 +4822,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
     return byEngine !== 0 ? byEngine : a.name.localeCompare(b.name, 'pt-BR')
   })
   const sessionBots = buildSessionBotMap(orderedBots, input)
+  attachDelegatedSessionBots(items, sessionBots, orderedBots)
 
   const workersByParent = buildWorkerExecutions(
     input,

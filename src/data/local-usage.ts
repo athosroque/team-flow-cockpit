@@ -515,6 +515,33 @@ function readTaskTitles(db: SqliteDatabase | null): Map<string, string> {
   return titles
 }
 
+function readDispatchWorkspaces(db: SqliteDatabase | null): Map<string, string> {
+  const map = new Map<string, string>()
+  const rows = queryRows<{ dispatch_id?: unknown; worktree_id?: unknown }>(
+    db,
+    'SELECT dispatch_id, worktree_id FROM worker_dispatches'
+  )
+  for (const row of rows) {
+    const dispatchId = nonEmptyString(row.dispatch_id)?.toLowerCase()
+    const worktreeId = nonEmptyString(row.worktree_id)
+    if (dispatchId && worktreeId) map.set(dispatchId, worktreeId)
+  }
+  const terminalRows = queryRows<{
+    origin_dispatch_id?: unknown
+    owner_dispatch_id?: unknown
+    worktree_id?: unknown
+  }>(db, 'SELECT origin_dispatch_id, owner_dispatch_id, worktree_id FROM worker_terminal_resources')
+  for (const row of terminalRows) {
+    const worktreeId = nonEmptyString(row.worktree_id)
+    if (!worktreeId) continue
+    for (const raw of [row.origin_dispatch_id, row.owner_dispatch_id]) {
+      const dispatchId = nonEmptyString(raw)?.toLowerCase()
+      if (dispatchId && !map.has(dispatchId)) map.set(dispatchId, worktreeId)
+    }
+  }
+  return map
+}
+
 function readWorkerStates(db: SqliteDatabase | null): Map<string, string> {
   const rows = queryRows<WorkerDispatchDbRow>(db, 'SELECT dispatch_id, state FROM worker_dispatches')
   const states = new Map<string, string>()
@@ -1135,6 +1162,7 @@ export async function readLocalUsage(
       if (Object.keys(tasks).length > 0) snapshot.sessionTasks = tasks
     }
     const workerStates = readWorkerStates(orchestrationDb)
+    const dispatchWorkspacesByLower = readDispatchWorkspaces(orchestrationDb)
     const dockFacts = readWorkerDockFacts(orchestrationDb)
     const presences = readWorkerPresences(orchestrationDb)
     const taskTitles = readTaskTitles(orchestrationDb)
@@ -1748,12 +1776,21 @@ export async function readLocalUsage(
         const parsedSessionModel = parseModelWithEffort(sessionModel?.model)
         const modelLabel = modelLabelForModelSource(sessionModel?.model)
         const effort = parsedSessionModel.effort ?? sessionModel?.effort
+        const handoffWorkspaceId = resolvedSession.workerDispatchIds
+          .map((dispatchId) => dispatchWorkspacesByLower.get(dispatchId.trim().toLowerCase()))
+          .find((workspaceId): workspaceId is string => Boolean(workspaceId))
         delegatedSessions.push({
           sessionId,
           messageId: resolvedSession.messageId,
+          chatId: sessionId,
+          handoffMessageId: resolvedSession.messageId,
           ...(resolvedSession.sourceSessionId
-            ? { sourceSessionId: resolvedSession.sourceSessionId }
+            ? {
+                sourceSessionId: resolvedSession.sourceSessionId,
+                parentSessionId: resolvedSession.sourceSessionId
+              }
             : {}),
+          ...(handoffWorkspaceId ? { workspaceId: handoffWorkspaceId } : {}),
           ...(resolvedSession.subject ? { subject: resolvedSession.subject } : {}),
           depth: resolvedSession.depth,
           ...(resolvedSession.createdAtMs !== undefined

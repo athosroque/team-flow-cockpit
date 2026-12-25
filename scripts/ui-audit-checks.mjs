@@ -649,7 +649,7 @@ const CLICK_PROBES = {
       id: 'open-item-143-drawer',
       kind: 'open-item-drawer',
       selector: '.pipe-row[data-open-item="local:bot-orca-insights:143"]',
-      waitFor: '.drawer:not([hidden]) .insights-section[data-dom-key="drawer-insights"] .insights-time',
+      waitFor: '.drawer:not([hidden]) .insights-section[data-dom-key="drawer-insights"]',
       expected: { itemNumber: 143, itemTitleIncludes: 'Drawer com insights' }
     }
   ],

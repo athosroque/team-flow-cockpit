@@ -125,7 +125,13 @@ import {
   workerOrdinalFor,
   type WorkerOrdinalIndex
 } from './data/subcard-view'
-import { renderItemInsightsHtml } from './data/item-insights-view'
+import {
+  insightWorkerDisplay,
+  insightWorkerMetaHtml,
+  renderItemInsightsHtml
+} from './data/item-insights-view'
+import { findBotByIdentity, resolveItemFlowBots } from './data/item-flow'
+import { deterministicAccentFor, mascotAssetFor } from './data/bot-registry'
 import { renderWorkerReportHtml } from './data/worker-report-view'
 import {
   hasTaskChecklist,
@@ -184,11 +190,13 @@ import {
 import {
   formatDispatchDuration,
   formatDurationCoarse,
+  formatItemCacheHitLabel,
   formatItemDuration,
   formatTokenCount,
   formatTokenUsageBreakdown,
   formatTokenUsageInline,
   hasTokenUsage,
+  itemCacheHitSummary,
   summarizeDispatchDurations
 } from './data/usage-format'
 import {
@@ -285,8 +293,10 @@ import type {
   DoneHistoryItem,
   DoneHistoryOutcome,
   DoneHistoryWindow,
+  ItemInsightHandoff,
   ItemInsights,
   ItemInsightsInput,
+  ItemInsightWorker,
   ItemTimelineNode,
   ItemUsage,
   MemoryDiagnosticsResult,
@@ -404,7 +414,6 @@ let legendPopoverOpen = false
 let focusMode = loadSavedFocusMode()
 const expandedIdleBots = new Set<string>()
 const expandedBotCharts = new Set<string>()
-const collapsedBotCharts = new Set<string>()
 const expandedBotRecent = new Set<string>()
 const expandedBotDelegations = new Set<string>()
 const expandedIdleHomes = new Set<string>()
@@ -460,6 +469,8 @@ let lastStructuralSignature = ''
 const expandedThreads = new Set<string>()
 const expandedTaskChecklists = new Set<string>()
 const collapsedTaskChecklists = new Set<string>()
+const expandedDrawerDone = new Set<string>()
+const expandedDrawerAudit = new Set<string>()
 const RELATIVE_TICK_MS = 15_000
 let relativeTicker: ReturnType<typeof setInterval> | null = null
 let ordinalIndexSnapshot: TelemetrySnapshot | null = null
@@ -634,6 +645,16 @@ function itemInsightsUpdatedAtMs(item: TaskFlowItem): number | undefined {
 
 function itemInsightsInputFor(item: TaskFlowItem): ItemInsightsInput {
   const updatedAtMs = itemInsightsUpdatedAtMs(item)
+  const bots = (snapshot?.bots ?? []).map((bot) => ({
+    id: bot.id,
+    ...(bot.name ? { name: bot.name } : {}),
+    ...(bot.folder ? { folder: bot.folder } : {}),
+    ...(bot.hostId ? { hostId: bot.hostId } : {})
+  }))
+  const sessionBots =
+    snapshot?.sessionBots && Object.keys(snapshot.sessionBots).length > 0
+      ? snapshot.sessionBots
+      : undefined
   return {
     itemNumber: item.number,
     ...(item.ownerBotId ? { ownerBotId: item.ownerBotId } : {}),
@@ -641,7 +662,9 @@ function itemInsightsInputFor(item: TaskFlowItem): ItemInsightsInput {
       ? { linkedDispatches: [...item.linkedDispatches] }
       : {}),
     ...(item.chatId ? { chatId: item.chatId } : {}),
-    ...(updatedAtMs !== undefined ? { updatedAtMs } : {})
+    ...(updatedAtMs !== undefined ? { updatedAtMs } : {}),
+    ...(bots.length > 0 ? { bots } : {}),
+    ...(sessionBots ? { sessionBots } : {})
   }
 }
 
@@ -734,16 +757,23 @@ async function ensureItemInsightsLoaded(item: TaskFlowItem): Promise<void> {
   }
 }
 
+function freshDrawerInsights(item: TaskFlowItem): ItemInsights | undefined {
+  const entry = itemInsightsCache.get(itemInsightsKeyFor(item))
+  return itemInsightsCacheIsFresh(entry, item) ? entry?.data : undefined
+}
+
 function drawerItemInsightsHtml(item: TaskFlowItem, str: PanelStrings): string {
   const key = itemInsightsKeyFor(item)
   const entry = itemInsightsCache.get(key)
   const fresh = itemInsightsCacheIsFresh(entry, item)
   if (!fresh && itemInsightsLoadingKey !== key) void ensureItemInsightsLoaded(item)
   const loading = !fresh && itemInsightsLoadingKey === key
+  const auditExpanded = expandedDrawerAudit.has(currentDrawerItemKey())
   return renderItemInsightsHtml(
     {
       loading,
-      ...(fresh && entry ? { insights: entry.data } : {})
+      ...(fresh && entry ? { insights: entry.data } : {}),
+      auditExpanded
     },
     str
   )
@@ -3293,15 +3323,26 @@ function startRelativeTicker(): void {
   }, RELATIVE_TICK_MS)
 }
 
+function collapseBotChartsOnTabLeave(): void {
+  if (expandedBotCharts.size === 0) return
+  expandedBotCharts.clear()
+  if (snapshot) render()
+}
+
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
+  const hidden = document.visibilityState === 'hidden' || document.hidden
+  if (hidden) {
     stopRelativeTicker()
+    collapseBotChartsOnTabLeave()
   } else {
     startRelativeTicker()
     refreshRelativeTimes()
   }
 })
-window.addEventListener('pagehide', stopRelativeTicker)
+window.addEventListener('pagehide', () => {
+  stopRelativeTicker()
+  collapseBotChartsOnTabLeave()
+})
 
 function threadStatusLabel(worker: WorkerExecution): string {
   const kind = workerAttentionKind(worker)
@@ -3949,6 +3990,7 @@ function taskChecklistRenderOptions(
       collapsedTaskChecklists
     ),
     compact,
+    progressBar: scope === 'drawer',
     label: str.tasksTitle,
     expandLabel: str.tasksExpand,
     collapseLabel: str.tasksCollapse,
@@ -4786,9 +4828,7 @@ function botCard(
   const providerBadge = botProviderBadgeHtml(bot)
   const effortPill = botEffortPill(bot)
   const hostBadge = botHostBadgeHtml(bot)
-  const chartExpanded = collapsedBotCharts.has(bot.id)
-    ? false
-    : !visual.isIdle || expandedBotCharts.has(bot.id)
+  const chartExpanded = expandedBotCharts.has(bot.id)
   const cacheHit = series
     ? cacheHitRate(bot.chatTokens, {
         roundCount: series.total,
@@ -5398,7 +5438,6 @@ function currentViewKey(snap: TelemetrySnapshot): string {
     focusMode,
     [...expandedIdleBots].sort(),
     [...expandedBotCharts].sort(),
-    [...collapsedBotCharts].sort(),
     [...expandedBotRecent].sort(),
     [...expandedBotDelegations].sort(),
     [...expandedIdleHomes].sort(),
@@ -5472,11 +5511,7 @@ function syncContextRingNode(el: HTMLElement, ring: ContextRingModel, title: str
 function botFootInnerHtml(bot: BotNode, now: number): string {
   const scope = botScopeSummary(bot)
   const series = botChartSeries(bot)
-  const attentionKinds = botAttentionKinds(bot)
-  const visual = botVisualStateFor(bot, attentionKinds, now)
-  const chartExpanded = collapsedBotCharts.has(bot.id)
-    ? false
-    : !visual.isIdle || expandedBotCharts.has(bot.id)
+  const chartExpanded = expandedBotCharts.has(bot.id)
   const chartToggle = series
     ? `<button type="button" class="bot-chart-toggle tf-btn ghost pa-chart-toggle${chartExpanded ? ' active' : ''}" data-bot-chart-toggle="${esc(bot.id)}" aria-expanded="${chartExpanded ? 'true' : 'false'}" title="${chartExpanded ? 'Recolher gráfico de rodadas do chat' : 'Expandir gráfico de rodadas do chat'}">${chartExpanded ? '▾ Ocultar gráfico' : '▸ Gráfico'}</button>`
     : ''
@@ -5495,9 +5530,7 @@ function botChartAreaForPatch(bot: BotNode, now: number): string {
   const effectiveCap = botEffectiveContextCap(bot)
   const series = botChartSeries(bot)
   if (!series) return ''
-  const chartExpanded = collapsedBotCharts.has(bot.id)
-    ? false
-    : !visual.isIdle || expandedBotCharts.has(bot.id)
+  const chartExpanded = expandedBotCharts.has(bot.id)
   if (!chartExpanded) return ''
   const scopeLabel = botScopeLabel(bot)
   const cacheHit = cacheHitRate(bot.chatTokens, {
@@ -6098,6 +6131,7 @@ type InspectorIconName =
   | 'file'
   | 'target'
   | 'external'
+  | 'flow'
 
 const INSPECTOR_ICONS: Record<InspectorIconName, string> = {
   status: '<path d="M2 8h3l1.5-3 2 6L10 8h4"/>',
@@ -6114,7 +6148,8 @@ const INSPECTOR_ICONS: Record<InspectorIconName, string> = {
   tokens: '<ellipse cx="8" cy="5" rx="4.5" ry="2.2"/><path d="M3.5 5v3c0 1.2 2 2.2 4.5 2.2s4.5-1 4.5-2.2V5"/><path d="M3.5 8v3c0 1.2 2 2.2 4.5 2.2s4.5-1 4.5-2.2V8"/>',
   file: '<path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/>',
   target: '<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2.5"/>',
-  external: '<path d="M6.5 3.5h-3v9h9v-3"/><path d="M9 3.5h4v4M13 3.5 7.5 9"/>'
+  external: '<path d="M6.5 3.5h-3v9h9v-3"/><path d="M9 3.5h4v4M13 3.5 7.5 9"/>',
+  flow: '<path d="M2.5 5h8.5"/><path d="M9 3l2 2-2 2"/><path d="M13.5 11H5"/><path d="M7 9l-2 2 2 2"/>'
 }
 
 function inspectorIcon(name: InspectorIconName): string {
@@ -6292,13 +6327,21 @@ function itemTimeValueHtml(item: TaskFlowItem): string {
   return `<span class="usage-duration" title="${esc(`Finalizado · ${stamps}`)}">${esc(duration)}</span><span class="prop-note">${esc(stamps)}</span>`
 }
 
-function usageCacheVisibleNote(tokens: TokenUsageSummary): string {
+function usageCacheVisibleNote(
+  tokens: TokenUsageSummary,
+  options: { omitCacheRead?: boolean } = {}
+): string {
+  const locale = activePanelLocale()
   const parts: string[] = []
-  if (Number.isFinite(tokens.cacheRead) && tokens.cacheRead > 0) {
-    parts.push(`cache lido ${formatTokenCount(tokens.cacheRead)}`)
+  if (!options.omitCacheRead && Number.isFinite(tokens.cacheRead) && tokens.cacheRead > 0) {
+    parts.push(
+      `${locale === 'en' ? 'cache read' : 'cache lido'} ${formatTokenCount(tokens.cacheRead)}`
+    )
   }
   if (Number.isFinite(tokens.cacheWrite) && tokens.cacheWrite > 0) {
-    parts.push(`cache escrito ${formatTokenCount(tokens.cacheWrite)}`)
+    parts.push(
+      `${locale === 'en' ? 'cache written' : 'cache escrito'} ${formatTokenCount(tokens.cacheWrite)}`
+    )
   }
   return parts.join(' · ')
 }
@@ -6321,8 +6364,12 @@ function itemTokensValueHtml(item: TaskFlowItem): string {
   if (handoffCount > 0) {
     titleParts.push(`${handoffCount} sessão(ões) de handoff incluída(s) no total, sem duplicação`)
   }
-  const cacheNote = usageCacheVisibleNote(tokens)
-  return `<span class="exec-tokens" title="${esc(titleParts.join(' · '))}">${esc(formatTokenUsageInline(tokens))}</span>${cacheNote ? `<span class="prop-note">${esc(cacheNote)}</span>` : ''}${partial ? '<span class="pill usage-partial" title="Inclui trecho parcial (worker em andamento ou sem fim registrado)">parcial</span>' : ''}`
+  const cacheHitLabel = formatItemCacheHitLabel(
+    itemCacheHitSummary(tokens),
+    activePanelLocale()
+  )
+  const cacheNote = usageCacheVisibleNote(tokens, { omitCacheRead: Boolean(cacheHitLabel) })
+  return `<span class="exec-tokens" title="${esc(titleParts.join(' · '))}">${esc(formatTokenUsageInline(tokens))}</span>${cacheNote ? `<span class="prop-note">${esc(cacheNote)}</span>` : ''}${cacheHitLabel ? `<span class="prop-note item-cache-hit" title="${esc(cacheHitLabel)}">${esc(cacheHitLabel)}</span>` : ''}${partial ? '<span class="pill usage-partial" title="Inclui trecho parcial (worker em andamento ou sem fim registrado)">parcial</span>' : ''}`
 }
 
 function dispatchUsageHtml(
@@ -6631,7 +6678,10 @@ function drawerExecutionRow(
   now: number,
   failureNode: ItemTimelineNode | undefined,
   dispatchUsage?: DispatchUsage,
-  ordinals?: WorkerOrdinalIndex
+  ordinals?: WorkerOrdinalIndex,
+  insightWorker?: ItemInsightWorker,
+  strings?: PanelStrings,
+  nested = false
 ): string {
   const activeWorker = findActiveWorkerForDispatch(dispatchId, ownerBot)
   const iconSource = node ?? activeWorker
@@ -6644,7 +6694,10 @@ function drawerExecutionRow(
     node?.tone === 'failure' ||
     activeWorker?.state === 'failed' ||
     (activeWorker ? workerAttentionKind(activeWorker) === 'error' : false)
-  const state = drawerExecutionState(node, failed, activeWorker?.state)
+  const state =
+    node || activeWorker || !insightWorker
+      ? drawerExecutionState(node, failed, activeWorker?.state)
+      : drawerInsightExecutionState(insightWorker)
   const resolvedModel = resolveExecutionModel([
     { agent: node?.agent, modelLabel: node?.modelLabel, modelStatus: node?.modelStatus },
     {
@@ -6667,7 +6720,15 @@ function drawerExecutionRow(
   const hostDetail = node?.hostDetail ?? activeWorker?.hostDetail ?? ''
   const timestampMs = node?.timestampMs
   const timeRel = timestampMs ? relativeAgo(timestampMs, now) : ''
+  const id = dispatchId || node?.dispatchId || ''
+  const baseLabel = friendlyDispatchLabel(id, ordinals)
+  const insightDisplay = insightWorker ? insightWorkerDisplay(insightWorker, baseLabel) : null
+  const friendlyLabel = insightDisplay?.label || baseLabel
+  const stageLabel = insightDisplay?.stageLabel ?? ''
+  const taskTitle = insightDisplay?.title ?? ''
+  const workerLabelText = stageLabel ? `${friendlyLabel} · ${stageLabel}` : friendlyLabel
   const subParts: string[] = []
+  if (taskTitle) subParts.push(esc(taskTitle))
   if (modelShort) subParts.push(esc(modelShort))
   if (host) subParts.push(esc(host))
   if (timestampMs) {
@@ -6685,8 +6746,6 @@ function drawerExecutionRow(
   const identityKey = node?.worktreeIdentityKey ?? activeWorker?.worktreeIdentityKey
   const hostId = node?.hostId ?? activeWorker?.hostId
   const workspaceLabel = node?.workspaceLabel ?? activeWorker?.workspaceLabel ?? ''
-  const id = dispatchId || node?.dispatchId || ''
-  const friendlyLabel = friendlyDispatchLabel(id, ordinals)
   const copyTitle = technicalIdCopyTitle(id)
   const executionActive = Boolean(activeWorker)
   const reportOpen =
@@ -6701,10 +6760,11 @@ function drawerExecutionRow(
   const openWorkspace = showWorktree
     ? `<button type="button" class="mini-btn exec-open drawer-open-btn" data-open-workspace="${esc(workspaceId)}" data-workspace-branch="${esc(worktreeBranch)}" ${identityKey ? `data-workspace-identity="${esc(identityKey)}"` : ''} ${hostId ? `data-workspace-host="${esc(hostId)}"` : ''} data-open-dispatch="${esc(id)}" data-open-exec-state="active" title="${esc(workspaceOpenTitle)}">Worktree ↗</button>`
     : ''
+  const workerDetail = [taskTitle, workspaceDetail].filter(Boolean).join(' · ')
   const workerNameControl =
     executionActive && workspaceId
-      ? `<button type="button" class="exec-worker-name exec-worker-open" data-open-workspace="${esc(workspaceId)}" data-workspace-branch="${esc(worktreeBranch)}" ${identityKey ? `data-workspace-identity="${esc(identityKey)}"` : ''} ${hostId ? `data-workspace-host="${esc(hostId)}"` : ''} data-open-dispatch="${esc(id)}" data-open-exec-state="active" title="${esc(`Abrir/focar sessão do ${friendlyLabel} no Orca${workspaceDetail ? ` · ${workspaceDetail}` : ''}`)}">${esc(friendlyLabel)}</button>`
-      : `<button type="button" class="exec-worker-name exec-worker-open" data-toggle-worker-report="${esc(id)}" aria-expanded="${reportOpen ? 'true' : 'false'}" title="${esc(`Abrir relatório final do ${friendlyLabel}${id ? ` (${id})` : ''}`)}">${esc(friendlyLabel)}</button>`
+      ? `<button type="button" class="exec-worker-name exec-worker-open" data-open-workspace="${esc(workspaceId)}" data-workspace-branch="${esc(worktreeBranch)}" ${identityKey ? `data-workspace-identity="${esc(identityKey)}"` : ''} ${hostId ? `data-workspace-host="${esc(hostId)}"` : ''} data-open-dispatch="${esc(id)}" data-open-exec-state="active" title="${esc(`Abrir/focar sessão do ${workerLabelText} no Orca${workerDetail ? ` · ${workerDetail}` : ''}`)}">${esc(workerLabelText)}</button>`
+      : `<button type="button" class="exec-worker-name exec-worker-open" data-toggle-worker-report="${esc(id)}" aria-expanded="${reportOpen ? 'true' : 'false'}" title="${esc(`Abrir relatório final do ${workerLabelText}${id ? ` (${id})` : ''}${taskTitle ? ` · ${taskTitle}` : ''}`)}">${esc(workerLabelText)}</button>`
   const failSummary =
     failureNode?.subtitle || failureNode?.reasonSummary || node?.reasonSummary || ''
   const failTitle = failureNode?.title || ''
@@ -6716,13 +6776,29 @@ function drawerExecutionRow(
     failed && failureNode?.reasonRaw && failureNode.reasonRaw !== failureNode.subtitle
       ? `<details class="exec-raw"><summary title="${esc(failureNode.reasonRaw)}">Mensagem técnica</summary><code title="${esc(failureNode.reasonRaw)}">${esc(failureNode.reasonRaw)}</code></details>`
       : ''
-  return `<div class="exec-row${failed ? ' is-failed' : ''}" data-dom-key="exec:${esc(id || 'unknown')}" data-exec-dispatch="${esc(id)}">
+  const dispatchDurationShown =
+    Boolean(dispatchUsage) && formatDispatchDuration(dispatchUsage, relativeNow()) !== '—'
+  const dispatchPeakShown = Boolean(
+    dispatchUsage?.rounds && dispatchUsage.rounds.rounds.length > 0
+  )
+  const insightMetaHtml =
+    insightWorker && strings
+      ? insightWorkerMetaHtml(insightWorker, strings, {
+          omitModel: Boolean(modelShort),
+          omitDuration: dispatchDurationShown,
+          omitPeakContext: dispatchPeakShown
+        })
+      : ''
+  const fullTitle = insightDisplay?.fullTitle || node?.title || friendlyLabel
+  const rowTitle = [taskTitle, subTitle].filter(Boolean).join(' · ')
+  return `<div class="exec-row${failed ? ' is-failed' : ''}${nested ? ' is-nested' : ''}" data-dom-key="exec:${esc(id || 'unknown')}" data-exec-dispatch="${esc(id)}"${nested ? ' data-exec-nested="1"' : ''}>
     <span class="exec-icon-slot" title="${esc(engineLabel(node?.agent ?? activeWorker?.agent))}">${iconHtml}</span>
-    <span class="exec-id exec-worker-id" title="${esc(node?.title || friendlyLabel)}" data-exec-dispatch="${esc(id)}">${workerNameControl}${id ? `<button type="button" class="exec-copy-id" data-copy-dispatch-id="${esc(id)}" title="${esc(copyTitle)}" aria-label="${esc(copyTitle)}">⧉</button>` : ''}</span>
-    <span class="exec-sub"${subTitle ? ` title="${esc(subTitle)}"` : ''}>${subParts.join(' · ') || '<span class="muted">—</span>'}</span>
+    <span class="exec-id exec-worker-id" title="${esc(fullTitle)}" data-exec-dispatch="${esc(id)}">${workerNameControl}${id ? `<button type="button" class="exec-copy-id" data-copy-dispatch-id="${esc(id)}" title="${esc(copyTitle)}" aria-label="${esc(copyTitle)}">⧉</button>` : ''}</span>
+    <span class="exec-sub"${rowTitle ? ` title="${esc(rowTitle)}"` : ''}>${subParts.join(' · ') || '<span class="muted">—</span>'}</span>
     <span class="pill exec-state ${state.tone}" title="${esc(state.title)}">${esc(state.label)}</span>
     <span class="exec-actions">${openWorkspace}</span>
     ${dispatchUsageHtml(dispatchUsage, workerContextLimit)}
+    ${insightMetaHtml ? `<span class="exec-usage exec-usage-insights">${insightMetaHtml}</span>` : ''}
     ${failHtml}
     ${rawDetails}
   </div>`
@@ -6748,7 +6824,48 @@ function executionHeadHtml(counts: ExecutionSectionCounts): string {
   return `<div class="exec-head"><span class="k">Execuções</span>${summary ? `<span class="exec-counts" title="Blocos renderizados nesta seção">${esc(summary)}</span>` : ''}</div>`
 }
 
-function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): string {
+interface DrawerWorkerEntry {
+  dispatchId: string
+  node?: ItemTimelineNode
+  usage?: DispatchUsage
+  insight?: ItemInsightWorker
+}
+
+interface DrawerHandoffTarget {
+  botId: string
+  botName: string
+  displayName: string
+  folder: string
+  hostId?: string
+  avatar: AvatarSource
+  accentHex: string
+}
+
+function drawerHandoffTargetBot(handoff: ItemInsightHandoff): DrawerHandoffTarget {
+  const botId = (handoff.targetBotId ?? handoff.botId ?? '').trim()
+  const botName = (handoff.targetBotName ?? '').trim()
+  const matched = findBotByIdentity(snapshot?.bots ?? [], botId || undefined, botName || undefined)
+  const resolvedId = matched?.id ?? botId
+  const resolvedName = matched?.name ?? botName
+  const folder = matched?.folder ?? (handoff.targetBotFolder ?? '').trim()
+  const hostId = matched?.hostId ?? handoff.targetBotHostId ?? handoff.hostId
+  const key = resolvedId || resolvedName || handoff.id
+  return {
+    botId: resolvedId,
+    botName: resolvedName,
+    displayName: resolvedName || resolvedId,
+    folder,
+    ...(hostId ? { hostId } : {}),
+    avatar: matched?.avatar ?? { kind: 'asset', src: mascotAssetFor(key) },
+    accentHex: matched?.accentHex ?? deterministicAccentFor(key)
+  }
+}
+
+function drawerExecutions(
+  item: TaskFlowItem,
+  ownerBot: BotNode | undefined,
+  insights?: ItemInsights
+): string {
   const nodes = item.timelineNodes ?? []
   const workerNodes = nodes
     .filter((node) => node.kind === 'worker')
@@ -6760,21 +6877,181 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
   const dispatchUsages = item.usage?.dispatches ?? {}
   const summaryHtml = drawerUsageSummaryHtml(item)
   const principalHtml = drawerPrincipalRowHtml(item, ownerBot)
-  const sessionRows = drawerDelegatedSessionsHtml(item, now, ownerBot)
-  const sessionCount = Array.isArray(item.usage?.delegatedSessions)
-    ? item.usage.delegatedSessions.length
-    : 0
+  const str = panelStrings(snapshot)
+
+  const insightWorkersByDispatch = new Map<string, ItemInsightWorker>()
+  const registerInsightWorker = (worker: ItemInsightWorker | undefined): void => {
+    const key = (worker?.dispatchId ?? '').trim().toLowerCase()
+    if (key && worker && !insightWorkersByDispatch.has(key)) {
+      insightWorkersByDispatch.set(key, worker)
+    }
+  }
+  for (const worker of Array.isArray(insights?.workers?.items) ? insights.workers.items : []) {
+    registerInsightWorker(worker)
+  }
+  const handoffs = Array.isArray(insights?.handoffs) ? insights.handoffs : []
+  for (const handoff of handoffs) {
+    for (const worker of Array.isArray(handoff.workers) ? handoff.workers : []) {
+      registerInsightWorker(worker)
+    }
+  }
+  const insightWorkerFor = (dispatchId: string): ItemInsightWorker | undefined =>
+    insightWorkersByDispatch.get((dispatchId ?? '').trim().toLowerCase())
+
+  const claimedDispatchIds = new Set<string>()
+  for (const handoff of handoffs) {
+    for (const dispatchId of Array.isArray(handoff.workerDispatchIds)
+      ? handoff.workerDispatchIds
+      : []) {
+      const key = (dispatchId ?? '').trim().toLowerCase()
+      if (key) claimedDispatchIds.add(key)
+    }
+    for (const worker of Array.isArray(handoff.workers) ? handoff.workers : []) {
+      const key = (worker?.dispatchId ?? '').trim().toLowerCase()
+      if (key) claimedDispatchIds.add(key)
+    }
+  }
+  const isClaimed = (dispatchId: string): boolean =>
+    claimedDispatchIds.has((dispatchId ?? '').trim().toLowerCase())
+
+  const findUsage = (dispatchId: string): DispatchUsage | undefined => {
+    if (dispatchUsages[dispatchId]) return dispatchUsages[dispatchId]
+    const key = dispatchId.trim().toLowerCase()
+    return Object.entries(dispatchUsages).find(([id]) => id.trim().toLowerCase() === key)?.[1]
+  }
+
+  const renderWorkerRow = (entry: DrawerWorkerEntry, nested: boolean): string => {
+    const dispatchId = entry.dispatchId
+    const failureNode =
+      failureNodes.find((failure) => failure.dispatchId === dispatchId) ??
+      (entry.node?.tone === 'failure'
+        ? failureNodes.find((failure) => !failure.dispatchId)
+        : undefined)
+    return drawerExecutionRow(
+      entry.node,
+      dispatchId,
+      ownerBot,
+      now,
+      failureNode,
+      entry.usage ?? findUsage(dispatchId),
+      ordinals,
+      entry.insight,
+      str,
+      nested
+    )
+  }
+
+  const handoffBlocks: string[] = []
+  const coveredSessionIds = new Set<string>()
+  const renderedNestedIds = new Set<string>()
+  let nestedWorkerCount = 0
+  for (const handoff of handoffs) {
+    const target = drawerHandoffTargetBot(handoff)
+    const chatId = (handoff.chatId ?? handoff.sessionId ?? '').trim()
+    if (handoff.sessionId) coveredSessionIds.add(handoff.sessionId.trim().toLowerCase())
+    if (handoff.chatId) coveredSessionIds.add(handoff.chatId.trim().toLowerCase())
+    if (handoff.id) coveredSessionIds.add(handoff.id.trim().toLowerCase())
+    const label = target.displayName ? `Handoff → ${target.displayName}` : 'Handoff'
+    const chatOpen =
+      target.botId && target.botName && chatId
+        ? `<button type="button" class="mini-btn exec-open" data-open-bot="${esc(target.botId)}" data-bot-name="${esc(target.botName)}" data-bot-folder="${esc(target.folder)}" data-chat-id="${esc(chatId)}"${target.hostId ? ` data-host-id="${esc(target.hostId)}"` : ''} title="${esc(`${str.drawerOpenChat} · ${target.botName}`)}">${esc(str.drawerOpenChat)}</button>`
+        : ''
+    const avatar = avatarHtml(target.avatar, target.accentHex, target.displayName || 'Bot', 'xs')
+    const shortChat = chatId.length > 8 ? chatId.slice(0, 8) : chatId
+    const subject = (handoff.subject ?? '').trim()
+    const metaParts = [subject, shortChat ? `chat ${shortChat}` : ''].filter(Boolean)
+    const metaTitle = [subject, handoff.messageId, chatId].filter(Boolean).join(' · ')
+    const nestedIds: string[] = []
+    const nestedSeen = new Set<string>()
+    const addNestedId = (value: string | undefined): void => {
+      const clean = (value ?? '').trim()
+      const key = clean.toLowerCase()
+      if (!clean || nestedSeen.has(key) || renderedNestedIds.has(key)) return
+      nestedSeen.add(key)
+      renderedNestedIds.add(key)
+      nestedIds.push(clean)
+    }
+    for (const worker of Array.isArray(handoff.workers) ? handoff.workers : []) {
+      addNestedId(worker?.dispatchId)
+    }
+    for (const dispatchId of Array.isArray(handoff.workerDispatchIds)
+      ? handoff.workerDispatchIds
+      : []) {
+      addNestedId(dispatchId)
+    }
+    const nestedRows = nestedIds
+      .map((dispatchId) => {
+        const matchedNode = workerNodes.find(
+          (node) => (node.dispatchId ?? '').trim().toLowerCase() === dispatchId.toLowerCase()
+        )
+        return renderWorkerRow(
+          {
+            dispatchId,
+            node: matchedNode,
+            usage: findUsage(dispatchId),
+            insight: insightWorkerFor(dispatchId)
+          },
+          true
+        )
+      })
+      .join('')
+    nestedWorkerCount += nestedIds.length
+    const nestedHtml = nestedRows
+      ? `<div class="exec-handoff-workers" data-handoff-workers="${esc(handoff.id)}">${nestedRows}</div>`
+      : ''
+    handoffBlocks.push(`<div class="exec-handoff" data-dom-key="handoff:${esc(handoff.id)}" data-exec-handoff="${esc(handoff.id)}" data-handoff-target="${esc(target.botId || target.displayName)}">
+      <div class="exec-row exec-handoff-head">
+        <span class="exec-icon-slot" title="${esc(target.displayName || 'Handoff')}">${avatar}</span>
+        <span class="exec-principal-name exec-handoff-name" title="${esc([label, subject].filter(Boolean).join(' · '))}">${esc(label)}</span>
+        <span class="exec-sub"${metaTitle ? ` title="${esc(metaTitle)}"` : ''}>${esc(metaParts.join(' · ') || 'handoff')}</span>
+        <span class="pill exec-state st-rev" title="Handoff">Handoff</span>
+        <span class="exec-actions">${chatOpen}</span>
+      </div>
+      ${nestedHtml}
+    </div>`)
+  }
+
+  const allDelegated = Array.isArray(item.usage?.delegatedSessions)
+    ? item.usage.delegatedSessions
+    : []
+  const remainingDelegated = allDelegated.filter((session) => {
+    const key = (session.sessionId ?? '').trim().toLowerCase()
+    return key ? !coveredSessionIds.has(key) : true
+  })
+  const legacySessionRows = remainingDelegated
+    .map((session) => drawerDelegatedSessionRow(session, item, now, ownerBot))
+    .join('')
+  const handoffHtml = `${handoffBlocks.join('')}${legacySessionRows}`
+  const handoffCount = handoffs.length + remainingDelegated.length
+
+  const insightOnlyEntries: DrawerWorkerEntry[] = []
+  for (const worker of insightWorkersByDispatch.values()) {
+    const key = worker.dispatchId.trim().toLowerCase()
+    if (!key || isClaimed(worker.dispatchId)) continue
+    const knownInTimeline = workerNodes.some(
+      (node) => (node.dispatchId ?? '').trim().toLowerCase() === key
+    )
+    const knownInUsage = Object.keys(dispatchUsages).some((id) => id.trim().toLowerCase() === key)
+    if (knownInTimeline || knownInUsage) continue
+    insightOnlyEntries.push({ dispatchId: worker.dispatchId, insight: worker })
+  }
+  insightOnlyEntries.sort((a, b) => {
+    const aOrd = a.insight?.ordinal ?? Number.MAX_SAFE_INTEGER
+    const bOrd = b.insight?.ordinal ?? Number.MAX_SAFE_INTEGER
+    return aOrd - bOrd || a.dispatchId.localeCompare(b.dispatchId)
+  })
+
   const principalCount = principalHtml ? 1 : 0
-  const handoffCount = sessionRows ? sessionCount : 0
+
   // Execuções presentes em `usage.dispatches` mas ausentes de `timelineNodes` (ex.: worker
   // `stop_unknown` sem `completed_at`, que não entra no timeline) também precisam aparecer;
   // deduplica pelos dispatchIds já representados nos nós do timeline.
   const timelineDispatchIds = new Set(
-    workerNodes.map((node) => (node.dispatchId ?? '').trim()).filter(Boolean)
+    workerNodes.map((node) => (node.dispatchId ?? '').trim().toLowerCase()).filter(Boolean)
   )
   const usageOnlyDispatches = Object.entries(dispatchUsages)
     .filter(([dispatchId]) => {
-      const id = dispatchId.trim()
+      const id = dispatchId.trim().toLowerCase()
       return Boolean(id) && !timelineDispatchIds.has(id)
     })
     .sort((a, b) => {
@@ -6782,72 +7059,87 @@ function drawerExecutions(item: TaskFlowItem, ownerBot: BotNode | undefined): st
       const bMs = typeof b[1]?.dispatchedAtMs === 'number' ? b[1].dispatchedAtMs : 0
       return bMs - aMs || a[0].localeCompare(b[0])
     })
+  const usageOnlyMap = new Map(usageOnlyDispatches)
+
   if (workerNodes.length === 0) {
     const fallbackIds = item.linkedDispatches.filter(Boolean).slice().reverse()
-    const fallbackSeen = new Set(fallbackIds)
+    const fallbackSeen = new Set(fallbackIds.map((id) => id.trim().toLowerCase()))
     for (const [dispatchId] of usageOnlyDispatches) {
-      if (fallbackSeen.has(dispatchId)) continue
-      fallbackSeen.add(dispatchId)
+      const key = dispatchId.trim().toLowerCase()
+      if (fallbackSeen.has(key)) continue
+      fallbackSeen.add(key)
       fallbackIds.push(dispatchId)
     }
-    if (fallbackIds.length === 0) {
-      if (!principalHtml && !sessionRows) return '<div class="exec-empty muted">Nenhuma execução registrada ainda</div>'
+    const visibleFallbackIds = fallbackIds.filter((dispatchId) => !isClaimed(dispatchId))
+    for (const entry of insightOnlyEntries) {
+      const key = entry.dispatchId.trim().toLowerCase()
+      if (fallbackSeen.has(key)) continue
+      fallbackSeen.add(key)
+      visibleFallbackIds.push(entry.dispatchId)
+    }
+    if (visibleFallbackIds.length === 0 && nestedWorkerCount === 0) {
+      if (!principalHtml && !handoffHtml) {
+        return '<div class="exec-empty muted">Nenhuma execução registrada ainda</div>'
+      }
       return `<div class="block exec-block" data-dom-key="exec-block:${esc(item.number)}">
       ${executionHeadHtml({ workers: 0, principal: principalCount, handoffs: handoffCount })}
       ${summaryHtml}
-      <div class="exec-list">${principalHtml}${sessionRows}</div>
+      <div class="exec-list">${handoffHtml}${principalHtml}</div>
     </div>`
     }
-    const rows = fallbackIds
+    const rows = visibleFallbackIds
       .map((dispatchId) => {
-        const failureNode = failureNodes.find((failure) => failure.dispatchId === dispatchId)
-        return drawerExecutionRow(undefined, dispatchId, ownerBot, now, failureNode, dispatchUsages[dispatchId], ordinals)
+        const usage = dispatchUsages[dispatchId] ?? usageOnlyMap.get(dispatchId) ?? findUsage(dispatchId)
+        return renderWorkerRow(
+          {
+            dispatchId,
+            usage,
+            insight: insightWorkerFor(dispatchId)
+          },
+          false
+        )
       })
       .join('')
+    const executionCount = visibleFallbackIds.length + nestedWorkerCount
     return `<div class="block exec-block" data-dom-key="exec-block:${esc(item.number)}">
-      ${executionHeadHtml({ workers: fallbackIds.length, principal: principalCount, handoffs: handoffCount })}
+      ${executionHeadHtml({ workers: executionCount, principal: principalCount, handoffs: handoffCount })}
       ${summaryHtml}
-      <div class="exec-list">${rows}${principalHtml}${sessionRows}</div>
+      <div class="exec-list">${rows}${handoffHtml}${principalHtml}</div>
     </div>`
   }
-  const rows = workerNodes
+  const visibleWorkerNodes = workerNodes.filter((node) => !isClaimed(node.dispatchId ?? ''))
+  const rows = visibleWorkerNodes
     .map((node) => {
       const dispatchId = node.dispatchId ?? ''
-      const failureNode =
-        failureNodes.find((failure) => failure.dispatchId === dispatchId) ??
-        (node.tone === 'failure'
-          ? failureNodes.find((failure) => !failure.dispatchId)
-          : undefined)
-      return drawerExecutionRow(
-        node,
-        dispatchId,
-        ownerBot,
-        now,
-        failureNode,
-        dispatchUsages[dispatchId],
-        ordinals
+      return renderWorkerRow(
+        {
+          dispatchId,
+          node,
+          usage: dispatchUsages[dispatchId],
+          insight: insightWorkerFor(dispatchId)
+        },
+        false
       )
     })
     .join('')
-  const usageOnlyRows = usageOnlyDispatches
-    .map(([dispatchId, dispatchUsage]) => {
-      const failureNode = failureNodes.find((failure) => failure.dispatchId === dispatchId)
-      return drawerExecutionRow(
-        undefined,
-        dispatchId,
-        ownerBot,
-        now,
-        failureNode,
-        dispatchUsage,
-        ordinals
+  const visibleUsageOnly = usageOnlyDispatches.filter(([dispatchId]) => !isClaimed(dispatchId))
+  const usageOnlyRows = visibleUsageOnly
+    .map(([dispatchId, dispatchUsage]) =>
+      renderWorkerRow(
+        { dispatchId, usage: dispatchUsage, insight: insightWorkerFor(dispatchId) },
+        false
       )
-    })
+    )
     .join('')
-  const executionCount = workerNodes.length + usageOnlyDispatches.length
+  const insightOnlyRows = insightOnlyEntries
+    .map((entry) => renderWorkerRow(entry, false))
+    .join('')
+  const executionCount =
+    visibleWorkerNodes.length + visibleUsageOnly.length + insightOnlyEntries.length + nestedWorkerCount
   return `<div class="block exec-block" data-dom-key="exec-block:${esc(item.number)}">
     ${executionHeadHtml({ workers: executionCount, principal: principalCount, handoffs: handoffCount })}
     ${summaryHtml}
-    <div class="exec-list">${rows}${usageOnlyRows}${principalHtml}${sessionRows}</div>
+    <div class="exec-list">${rows}${usageOnlyRows}${insightOnlyRows}${handoffHtml}${principalHtml}</div>
   </div>`
 }
 
@@ -6859,6 +7151,175 @@ function drawerFooter(item: TaskFlowItem): string {
     ? `<button type="button" class="ghost-btn" data-copy-command="${esc(command)}" title="Copiar ${esc(command)}">⎘ Copiar worker-show</button>`
     : ''
   return `<div class="drawer-footer" data-dom-key="drawer-footer"><span class="drawer-stamps">${esc(stamps)}</span>${copyButton}</div>`
+}
+
+interface DrawerFlowBotRef {
+  botId?: string
+  botName?: string
+  folder?: string
+  hostId?: string
+  avatar?: AvatarSource
+  accentHex?: string
+}
+
+function drawerFlowBotRef(ref: DrawerFlowBotRef | undefined): DrawerFlowBotRef | undefined {
+  if (!ref) return undefined
+  const botId = (ref.botId ?? '').trim()
+  const botName = (ref.botName ?? '').trim()
+  const folder = (ref.folder ?? '').trim()
+  if (!botId && !botName && !folder) return undefined
+  const matched = findBotByIdentity(snapshot?.bots ?? [], botId || undefined, botName || undefined)
+  const key = matched?.id || botId || botName || folder
+  const hostId = matched?.hostId ?? ref.hostId
+  return {
+    ...(matched?.id || botId ? { botId: matched?.id ?? botId } : {}),
+    ...(matched?.name || botName ? { botName: matched?.name ?? botName } : {}),
+    ...(matched?.folder || folder ? { folder: matched?.folder ?? folder } : {}),
+    ...(hostId ? { hostId } : {}),
+    avatar: matched?.avatar ?? ref.avatar ?? { kind: 'asset', src: mascotAssetFor(key) },
+    accentHex: matched?.accentHex ?? ref.accentHex ?? deterministicAccentFor(key)
+  }
+}
+
+function flowBotsSame(a: DrawerFlowBotRef, b: DrawerFlowBotRef): boolean {
+  const tokensA = [a.botId, a.botName, a.folder]
+    .map((value) => (value ?? '').trim().toLowerCase())
+    .filter(Boolean)
+  const tokensB = new Set(
+    [b.botId, b.botName, b.folder]
+      .map((value) => (value ?? '').trim().toLowerCase())
+      .filter(Boolean)
+  )
+  return tokensA.some((token) => tokensB.has(token))
+}
+
+function drawerFlowFor(
+  item: TaskFlowItem,
+  insights: ItemInsights | undefined
+): { owner: DrawerFlowBotRef; executor: DrawerFlowBotRef } | undefined {
+  const base = resolveItemFlowBots(item, snapshot?.bots ?? [])
+  const insightFlow = insights?.flow
+  let owner = drawerFlowBotRef(
+    base.owner
+      ? {
+          botId: base.owner.botId,
+          botName: base.owner.botName,
+          folder: base.owner.folder,
+          hostId: base.owner.hostId,
+          avatar: base.owner.avatar,
+          accentHex: base.owner.accentHex
+        }
+      : undefined
+  )
+  let executor = drawerFlowBotRef(
+    base.executor
+      ? {
+          botId: base.executor.botId,
+          botName: base.executor.botName,
+          folder: base.executor.folder,
+          hostId: base.executor.hostId,
+          avatar: base.executor.avatar,
+          accentHex: base.executor.accentHex
+        }
+      : undefined
+  )
+  if (!owner && insightFlow && (insightFlow.ownerBotId || insightFlow.ownerBotName)) {
+    owner = drawerFlowBotRef({
+      botId: insightFlow.ownerBotId,
+      botName: insightFlow.ownerBotName,
+      folder: insightFlow.ownerBotFolder
+    })
+  }
+  if (
+    !executor &&
+    insightFlow?.hasHandoff === true &&
+    (insightFlow.executorBotId || insightFlow.executorBotName)
+  ) {
+    executor = drawerFlowBotRef({
+      botId: insightFlow.executorBotId,
+      botName: insightFlow.executorBotName,
+      folder: insightFlow.executorBotFolder
+    })
+  }
+  if (!owner || !executor || flowBotsSame(owner, executor)) return undefined
+  return { owner, executor }
+}
+
+function drawerFlowBotHtml(ref: DrawerFlowBotRef, role: string, str: PanelStrings): string {
+  const name = ref.botName || ref.botId || '—'
+  const avatar = avatarHtml(
+    ref.avatar ?? { kind: 'asset', src: mascotAssetFor(name) },
+    ref.accentHex ?? deterministicAccentFor(name),
+    name,
+    'xs'
+  )
+  return `<span class="drawer-flow-bot" title="${esc(`${role} · ${name}`)}">${avatar}<span class="drawer-flow-name">${esc(name)}</span></span>`
+}
+
+function drawerFlowRowHtml(
+  item: TaskFlowItem,
+  insights: ItemInsights | undefined,
+  str: PanelStrings
+): string {
+  const flow = drawerFlowFor(item, insights)
+  if (!flow) return ''
+  return propRow(
+    'flow',
+    str.drawerFlowLabel,
+    `<span class="drawer-flow" data-dom-key="drawer-flow">${drawerFlowBotHtml(flow.owner, str.drawerFlowOwner, str)}<span class="next-arrow" aria-hidden="true">→</span>${drawerFlowBotHtml(flow.executor, str.drawerFlowExecutor, str)}</span>`
+  )
+}
+
+function drawerCollapseToggleLabel(expanded: boolean, str: PanelStrings): string {
+  return `${expanded ? '▾' : '▸'} ${expanded ? str.drawerCollapse : str.drawerExpand}`
+}
+
+function drawerDoneBlockHtml(
+  item: TaskFlowItem,
+  str: PanelStrings,
+  expanded: boolean,
+  nextStepText: string,
+  fullNextStepText: string,
+  doneMeansText: string
+): string {
+  const summarySource = doneMeansText || nextStepText || fullNextStepText
+  const summaryPlain = formatInlinePlain(
+    formatUtcTimesToBrasilia(summarySource, item.updatedAtMs)
+  )
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!summaryPlain && !nextStepText && !doneMeansText) return ''
+  const summaryShort =
+    summaryPlain.length > 220 ? `${summaryPlain.slice(0, 219).trimEnd()}…` : summaryPlain
+  const toggleLabel = drawerCollapseToggleLabel(expanded, str)
+  const nextHtml = nextStepText
+    ? `<div class="drawer-next-inner" data-dom-key="drawer-next" title="${esc(fullNextStepText)}"><span class="k">${esc(str.drawerNextStepTitle)}</span>${renderNextStepFlow(nextStepText)}</div>`
+    : ''
+  const doneHtml = doneMeansText
+    ? `<div class="drawer-done-criteria" data-dom-key="drawer-done-criteria">${renderDoneMeans(doneMeansText, item.status)}</div>`
+    : ''
+  return `<div class="block done-block drawer-done${expanded ? ' is-expanded' : ' is-collapsed'}" data-dom-key="drawer-done" data-drawer-done-state="${expanded ? 'expanded' : 'collapsed'}">
+    <div class="drawer-done-head">
+      <span class="k drawer-done-title">${esc(str.drawerDoneTitle)}</span>
+      <button type="button" class="drawer-collapse-toggle" data-toggle-drawer-done="1" aria-expanded="${expanded ? 'true' : 'false'}" aria-label="${esc(toggleLabel)}" title="${esc(toggleLabel)}">${esc(toggleLabel)}</button>
+    </div>
+    <p class="drawer-done-summary" title="${esc(summaryPlain)}">${esc(summaryShort)}</p>
+    <div class="drawer-done-body" data-dom-key="drawer-done-body"${expanded ? '' : ' hidden'}>${nextHtml}${doneHtml}</div>
+  </div>`
+}
+
+function drawerInsightExecutionState(worker: ItemInsightWorker): {
+  label: string
+  tone: string
+  title: string
+} {
+  if (worker.inProgress === true) {
+    return { label: '● Executando', tone: 'st-work', title: 'Estado do worker: Executando' }
+  }
+  const raw = (worker.status ?? '').trim()
+  if (!raw) return { label: '—', tone: 'st-idle', title: 'Estado do worker desconhecido' }
+  const label = workerStateLabel(raw)
+  return { label, tone: `st-${workerStateTone(raw)}`, title: `Estado do worker: ${label}` }
 }
 
 function dispatchNodeFor(item: TaskFlowItem, dispatchId: string): ItemTimelineNode | undefined {
@@ -6891,6 +7352,9 @@ function renderDrawer(): void {
   }
   const drawerBacklogDecision = !doneItem && activeItem ? backlogDecisionOfItem(activeItem, snapshot) : null
   const str = panelStrings(snapshot)
+  const drawerKey = currentDrawerItemKey()
+  const freshInsights = freshDrawerInsights(item)
+  const doneExpanded = expandedDrawerDone.has(drawerKey)
   const doneCloseNote = doneItem ? (doneItem.closeNote ?? item.closeNote ?? '').trim() : ''
   const hasRealDoneDescription = Boolean(
     (doneItem?.fullDescription ?? doneItem?.description ?? '').trim()
@@ -7042,6 +7506,15 @@ function renderDrawer(): void {
     dispatchOrdinals
   )
   const doneMeansText = item.fullDoneMeans ?? item.doneMeans ?? ''
+  const doneBlockHtml = drawerDoneBlockHtml(
+    item,
+    str,
+    doneExpanded,
+    nextStepText,
+    fullNextStepText,
+    doneMeansText
+  )
+  const flowRowHtml = drawerFlowRowHtml(item, freshInsights, str)
   patchContainerHtml(
     drawer,
     `
@@ -7061,6 +7534,7 @@ function renderDrawer(): void {
         ${propRow('clock', 'Tempo do item', itemTimeValueHtml(item))}
         ${propRow('tokens', 'Tokens do item', itemTokensValueHtml(item))}
         ${propRow('owner', 'Dono', ownerValue)}
+        ${flowRowHtml}
         ${item.assigneeBotName ? propRow('owner', 'Atribuído a', `<span class="pill st-idle" title="${esc(item.assigneeBotName)}">${esc(item.assigneeBotName)}</span>`) : ''}
         ${propRow('pr', 'Pull Request', prValue)}
         ${propRow('dispatch', 'Dispatches', dispatches)}
@@ -7068,6 +7542,8 @@ function renderDrawer(): void {
         ${item.chatId ? propRow('chat', 'Sessão', sessionValueHtml(item)) : ''}
         ${item.linkedIssueUrl ? propRow('issue', 'Issue', `<a class="link" data-open-external="${esc(item.linkedIssueUrl)}" title="${esc(item.linkedIssueUrl)}">${esc(item.linkedIssueUrl)}</a>`) : ''}
       </div>
+      ${drawerTaskChecklistSlotHtml(item, bot, str)}
+      ${doneBlockHtml}
       ${
         item.question
           ? `<div class="block" data-dom-key="drawer-question" title="${esc(fullQuestionText)}"><span class="k">Pergunta para você</span><span>${esc(fullQuestionText)}</span></div>`
@@ -7083,12 +7559,6 @@ function renderDrawer(): void {
           ? `<div class="block" data-dom-key="drawer-wait" title="${esc(fullWaitText)}"><span class="k">Motivo da espera</span><span>${esc(formatUtcTimesToBrasilia(item.waitText, item.updatedAtMs))}</span></div>`
           : ''
       }
-      <div class="block next-block" data-dom-key="drawer-next" title="${esc(fullNextStepText)}"><span class="k">Próximo passo</span>${renderNextStepFlow(nextStepText)}</div>
-      ${
-        doneMeansText
-          ? `<div class="block done-block" data-dom-key="drawer-done" title="${esc(doneMeansText)}"><span class="k">Pronto quando</span>${renderDoneMeans(doneMeansText, item.status)}</div>`
-          : ''
-      }
       ${descriptionBlock(
         doneItem && !hasRealDoneDescription && doneCloseNote
           ? undefined
@@ -7102,18 +7572,23 @@ function renderDrawer(): void {
           ? `<div class="block" data-dom-key="drawer-snooze"><span class="k">Soneca até</span><span>${esc(formatBrasiliaDateTime(item.snoozedUntilMs))}</span></div>`
           : ''
       }
-      ${drawerExecutions(item, bot)}
+      ${drawerExecutions(item, bot, freshInsights)}
       ${drawerItemInsightsHtml(item, str)}
-      ${drawerTaskChecklistSlotHtml(item, bot, str)}
       ${workerReportBlockHtml(item, bot, dispatchOrdinals)}
       ${drawerFooter(item)}
     </div>`
   )
+  if (activePanelLocale(snapshot) === 'en') translatePanelDomToEnglish(drawer)
   drawer.hidden = false
   backdrop.hidden = false
 }
 
 function closeDrawer(): void {
+  const closingKey = currentDrawerItemKey()
+  if (closingKey) {
+    expandedDrawerDone.delete(closingKey)
+    expandedDrawerAudit.delete(closingKey)
+  }
   selectedItem = null
   selectedDoneItem = null
   openWorkerReport = null
@@ -7922,16 +8397,8 @@ root.addEventListener('click', (event) => {
   }
   if (target.dataset.botChartToggle) {
     const botId = target.dataset.botChartToggle
-    const isExpanded =
-      typeof target.getAttribute === 'function' &&
-      target.getAttribute('aria-expanded') === 'true'
-    if (isExpanded) {
-      expandedBotCharts.delete(botId)
-      collapsedBotCharts.add(botId)
-    } else {
-      collapsedBotCharts.delete(botId)
-      expandedBotCharts.add(botId)
-    }
+    if (expandedBotCharts.has(botId)) expandedBotCharts.delete(botId)
+    else expandedBotCharts.add(botId)
     render()
     return
   }
@@ -8300,9 +8767,27 @@ drawer.addEventListener('click', (event) => {
     return
   }
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-toggle-description],[data-toggle-worker-report],[data-close-worker-report],[data-backlog-action],[data-toggle-drawer-menu]'
+    '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-toggle-description],[data-toggle-drawer-done],[data-toggle-drawer-audit],[data-toggle-worker-report],[data-close-worker-report],[data-backlog-action],[data-toggle-drawer-menu]'
   )
   if (!target) return
+  if (target.dataset.toggleDrawerDone !== undefined) {
+    event.stopPropagation?.()
+    const key = currentDrawerItemKey()
+    if (!key) return
+    if (expandedDrawerDone.has(key)) expandedDrawerDone.delete(key)
+    else expandedDrawerDone.add(key)
+    renderDrawer()
+    return
+  }
+  if (target.dataset.toggleDrawerAudit !== undefined) {
+    event.stopPropagation?.()
+    const key = currentDrawerItemKey()
+    if (!key) return
+    if (expandedDrawerAudit.has(key)) expandedDrawerAudit.delete(key)
+    else expandedDrawerAudit.add(key)
+    renderDrawer()
+    return
+  }
   if (target.dataset.toggleDrawerMenu !== undefined) {
     event.stopPropagation?.()
     drawerMenuOpen = !drawerMenuOpen

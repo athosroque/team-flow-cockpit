@@ -6,11 +6,13 @@ import {
   formatDispatchDuration,
   formatDurationCoarse,
   formatDurationPrecise,
+  formatItemCacheHitLabel,
   formatItemDuration,
   formatTokenCount,
   formatTokenUsageBreakdown,
   formatTokenUsageInline,
   hasTokenUsage,
+  itemCacheHitSummary,
   itemDurationMs,
   summarizeDispatchDurations
 } from './usage-format'
@@ -178,4 +180,40 @@ test('soma dos workers: exemplos #95 (3 concluídos = 2h18m) e #90 (1h41m); parc
   assert.equal(summary95.runningCount, 1)
   assert.equal(summary95.noEndCount, 1)
   assert.equal(formatDurationCoarse(summary95.completedMs), '2h18m')
+})
+
+test('cache hit consolidado do item: fórmula única, divisor zero/cacheRead 0 omitem e rótulo limpo', () => {
+  assert.equal(itemCacheHitSummary(null), null)
+  assert.equal(itemCacheHitSummary(undefined), null)
+  assert.equal(itemCacheHitSummary(tokens({ input: 0, cacheRead: 0 })), null)
+  assert.equal(itemCacheHitSummary(tokens({ input: 100, cacheRead: 0 })), null)
+  assert.equal(itemCacheHitSummary(tokens({ input: 0, cacheRead: -1 })), null)
+  assert.equal(itemCacheHitSummary(tokens({ input: Number.NaN, cacheRead: 100 })), null)
+  assert.equal(formatItemCacheHitLabel(null), '')
+
+  const cacheOnly = itemCacheHitSummary(tokens({ input: 0, cacheRead: 10 }))
+  assert.equal(cacheOnly?.percent, 100)
+  assert.equal(cacheOnly?.percentText, '100%')
+
+  const highCache = itemCacheHitSummary(
+    tokens({
+      input: 590_000,
+      cacheRead: 17_900_000,
+      cacheWrite: 99_000_000,
+      output: 5_000,
+      reasoning: 1_000
+    })
+  )
+  assert.ok(highCache)
+  assert.equal(highCache?.percentText, '96,8%')
+  assert.equal(highCache?.cacheReadText, '17,9M')
+  assert.equal(highCache?.tone, 'ok')
+  assert.equal(
+    formatItemCacheHitLabel(highCache),
+    'cache hit ~96,8% · 17,9M lidos'
+  )
+  assert.equal(
+    formatItemCacheHitLabel(highCache, 'en'),
+    'cache hit ~96.8% · 17.9M read'
+  )
 })

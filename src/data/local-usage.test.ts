@@ -1993,6 +1993,8 @@ test('item #115: msg_<id> -> handoff -> workers delegados soma tokens sem duplic
     assert.equal(delegated[0]?.effort, 'high')
     assert.equal(delegated[0]?.modelLabel, 'OpenCode Go → deepseek-v4.1-flash')
     assert.equal(delegated[0]?.subject, 'Implementar telemetria')
+    assert.equal(delegated[0]?.chatId, DEV_CHAT)
+    assert.equal(delegated[0]?.handoffMessageId, 'msg_handoff_1')
     assert.deepEqual(delegated[0]?.tokens, {
       input: 230,
       output: 23,

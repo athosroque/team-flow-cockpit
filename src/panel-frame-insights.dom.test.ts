@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import { itemCompositeKey } from './data/view-helpers'
 import type {
   BotNode,
+  ItemInsightWorker,
   ItemInsights,
   TaskFlowItem,
   TelemetrySnapshot
@@ -637,7 +638,6 @@ test('Drawer Insights: renderiza workers, manifesto, skills/leituras longas e te
   const html = harness.drawer.innerHTML
   assert.ok(html.includes('data-dom-key="drawer-insights"'))
   for (const blockKey of [
-    'drawer-insights-workers',
     'drawer-insights-triage',
     'drawer-insights-skills',
     'drawer-insights-time'
@@ -645,12 +645,16 @@ test('Drawer Insights: renderiza workers, manifesto, skills/leituras longas e te
     assert.ok(html.includes(`data-dom-key="${blockKey}"`), `bloco ${blockKey} ausente`)
   }
 
-  // Bloco 1 — workers
-  assert.ok(html.includes('Workers acionados (2)'))
-  assert.ok(html.includes('insights-alert-pill'))
-  assert.ok(html.includes('⚠ 1 &gt; 300k'))
-  assert.ok(html.includes('Estágio 1/3'))
-  assert.ok(html.includes('title="Estágio 1/3 · Implementar bloco de insights"'))
+  // Ponto #1: WORKERS ACIONADOS removida; worker unificado em EXECUÇÕES com estágio/título.
+  assert.equal(html.includes('drawer-insights-workers'), false)
+  assert.equal(html.includes('Workers acionados'), false)
+  assert.equal(html.includes('WORKERS ACIONADOS'), false)
+  assert.ok(html.includes('data-dom-key="exec-block:143"'))
+  assert.ok(html.includes('Worker #1 · Estágio 1/3'))
+  assert.ok(html.includes('Worker #2 · Micro-fix'))
+  assert.ok(html.includes('title="Worker #1 · Estágio 1/3 · Implementar bloco de insights"'))
+  assert.ok(html.includes('Implementar bloco de insights'))
+  assert.ok(html.includes('Ajustar CSS responsivo'))
   assert.ok(html.includes('opencode-go/deepseek-v4.1-flash#max'))
   assert.ok(html.includes('opencode-go/deepseek-v4.1-flash#high'))
   assert.ok(html.includes('1h0m0s'))
@@ -661,6 +665,7 @@ test('Drawer Insights: renderiza workers, manifesto, skills/leituras longas e te
   assert.equal(html.includes('insights-ctx-pill insights-ctx-alert" title="Pico de contexto: 82,0k'), false)
 
   // Bloco 2 — triagem / manifesto
+  assert.ok(html.includes('Auditoria, Skills &amp; Tempo'))
   assert.ok(html.includes('Triagem / Fatiamento'))
   assert.ok(html.includes('Perfil M'))
   assert.ok(html.includes('Scout: Dispensado'))
@@ -688,7 +693,7 @@ test('Drawer Insights: renderiza workers, manifesto, skills/leituras longas e te
   assert.ok(html.includes('Skills do Antigravity indisponíveis'))
   assert.ok(html.includes('Banco do OpenCode indisponível'))
 
-  // Bloco 4 — distribuição de tempo
+  // Bloco 4 — distribuição de tempo (pendentes agrupados, sem linhas “— sem dados”)
   assert.ok(html.includes('Distribuição de tempo'))
   assert.ok(html.includes('insights-time-bar'))
   assert.ok(html.includes('insights-time-seg is-workers'))
@@ -697,21 +702,33 @@ test('Drawer Insights: renderiza workers, manifesto, skills/leituras longas e te
   assert.ok(html.includes('width:27.7%'))
   assert.ok(html.includes('1h12m · 72,3%'))
   assert.ok(html.includes('27m · 27,7%'))
-  assert.equal((html.match(/— sem dados/g) ?? []).length, 2)
+  assert.ok(html.includes('Pendentes: Validador · CI'))
+  assert.equal(html.includes('— sem dados'), false)
   for (const key of ['validator', 'ci']) {
-    const row = new RegExp(`data-time-bucket="${key}"[\\s\\S]*?</div>`).exec(html)?.[0] ?? ''
-    assert.ok(row.includes('sem dados'), `bucket ${key} deve exibir sem dados`)
-    assert.equal(row.includes('%'), false, `bucket ${key} indisponível nunca pode exibir percentual`)
+    assert.equal(html.includes(`data-time-bucket="${key}"`), false, `bucket ${key} pendente não deve renderizar linha`)
   }
   assert.equal(html.includes('0,0%'), false)
   assert.ok(html.includes('Sobreposições resolvidas por união de intervalos'))
 
-  // Checklist de Tarefas continua presente e intacto, depois dos Insights
+  // Hierarquia: metadados → Tarefas (barra de progresso) → PRONTO QUANDO → EXECUÇÕES → Auditoria
   assert.ok(html.includes('task-checklist-slot'))
   assert.ok(html.includes('task-checklist-label">Tarefas</span>'))
   assert.ok(html.includes('task-checklist-count">1/2</span>'))
   assert.ok(html.includes('Revisar insights'))
-  assert.ok(html.indexOf('data-dom-key="drawer-insights"') < html.indexOf('task-checklist-slot'))
+  assert.ok(html.includes('task-checklist-progress'))
+  assert.ok(html.includes('role="progressbar"'))
+  assert.ok(html.includes('aria-valuenow="1"'))
+  assert.ok(html.includes('aria-valuemax="2"'))
+  assert.ok(html.includes('width:50%'))
+  const propsPos = html.indexOf('data-dom-key="drawer-props"')
+  const tasksPos = html.indexOf('task-checklist-slot')
+  const donePos = html.indexOf('data-dom-key="drawer-done"')
+  const execPos = html.indexOf('data-dom-key="exec-block:143"')
+  const auditPos = html.indexOf('data-dom-key="drawer-insights"')
+  assert.ok(propsPos >= 0 && tasksPos > propsPos, 'Tarefas deve vir logo após os metadados do topo')
+  assert.ok(donePos > tasksPos, 'PRONTO QUANDO deve vir depois de Tarefas')
+  assert.ok(execPos > donePos, 'EXECUÇÕES deve vir depois de PRONTO QUANDO')
+  assert.ok(auditPos > execPos, 'Auditoria, Skills & Tempo deve ficar no final')
   assert.equal(html.includes('Exportar MD'), false)
   assert.equal(html.includes('Importar MD'), false)
 
@@ -719,7 +736,7 @@ test('Drawer Insights: renderiza workers, manifesto, skills/leituras longas e te
   assert.equal(countInsightsRequests(harness, 143), 1)
   await harness.updateSnapshot({})
   assert.equal(countInsightsRequests(harness, 143), 1)
-  assert.ok(harness.drawer.innerHTML.includes('Workers acionados (2)'))
+  assert.ok(harness.drawer.innerHTML.includes('Pendentes: Validador · CI'))
 
   // Higiene de CSS: escopo .drawer .insights-*, box-sizing/min-width/wrap e cores distintas
   const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
@@ -727,7 +744,7 @@ test('Drawer Insights: renderiza workers, manifesto, skills/leituras longas e te
   assert.ok(sectionRule.includes('box-sizing: border-box;'))
   assert.ok(sectionRule.includes('min-width: 0;'))
   assert.ok(sectionRule.includes('overflow-wrap: anywhere;'))
-  const rowRule = cssRule(css, '.drawer .insights-worker-row')
+  const rowRule = cssRule(css, '.drawer .insights-skill-row')
   assert.ok(rowRule.includes('flex-wrap: wrap;'))
   assert.ok(rowRule.includes('gap:'))
   assert.ok(rowRule.includes('min-width: 0;'))
@@ -742,16 +759,20 @@ test('Drawer Insights: renderiza workers, manifesto, skills/leituras longas e te
     assert.ok(cssRule(css, selector).length > 0, `regra ${selector} ausente`)
   }
   const segmentColors: string[] = []
-  for (const key of ['workers', 'validator', 'ci', 'coordination']) {
+  for (const key of ['workers', 'inProgress', 'validator', 'ci', 'coordination']) {
     const match = new RegExp(
       `\\.drawer \\.insights-time-seg\\.is-${key}[^{]*\\{[^}]*background:\\s*([^;]+);`
     ).exec(css)
     assert.ok(match, `cor do segmento ${key} ausente`)
     segmentColors.push(match![1].trim())
   }
-  assert.equal(new Set(segmentColors).size, 4, 'os 4 segmentos de tempo devem ter cores distintas')
+  assert.equal(new Set(segmentColors).size, 5, 'os 5 segmentos de tempo devem ter cores distintas')
   assert.ok(css.includes('@media (max-width: 480px)'))
   assert.ok(css.includes('.drawer .insights-section '))
+  assert.ok(css.includes('.drawer-collapse-toggle'))
+  assert.ok(css.includes('.drawer-flow'))
+  assert.ok(css.includes('.exec-handoff-workers'))
+  assert.ok(css.includes('.task-checklist-progress'))
   assert.equal(/^\s*\.insights-/m.test(css), false, 'nenhum seletor novo pode ficar fora de .drawer .insights-*')
 
   harness.closeDrawer()
@@ -765,8 +786,10 @@ test('Drawer Insights: idioma en traduz os rótulos dos 4 blocos', async () => {
   await harness.flush()
 
   const html = harness.drawer.innerHTML
-  assert.ok(html.includes('Workers dispatched (2)'))
-  assert.ok(html.includes('⚠ 1 &gt; 300k'))
+  assert.ok(html.includes('Audit, Skills &amp; Time'))
+  assert.ok(html.includes('Ready when'))
+  assert.ok(html.includes('▸ Expand'))
+  assert.ok(html.includes('Audit, Skills &amp; Time'))
   assert.ok(html.includes('Triage / Breakdown'))
   assert.ok(html.includes('Profile M'))
   assert.ok(html.includes('Scout: Skipped'))
@@ -782,15 +805,21 @@ test('Drawer Insights: idioma en traduz os rótulos dos 4 blocos', async () => {
   assert.ok(html.includes('Long reads / large docs'))
   assert.ok(html.includes('&gt; 50 KB (truncated)'))
   assert.ok(html.includes('Time distribution'))
-  assert.ok(html.includes('Validator'))
+  assert.ok(html.includes('Completed workers'))
   assert.ok(html.includes('Coordination'))
-  assert.ok(html.includes('— no data'))
+  assert.ok(html.includes('Pending: Validator · CI'))
   assert.ok(html.includes('Overlaps resolved by interval union'))
+  assert.equal(html.includes('— no data'), false)
 
+  assert.equal(html.includes('Workers dispatched'), false)
   assert.equal(html.includes('Workers acionados'), false)
   assert.equal(html.includes('Triagem / Fatiamento'), false)
   assert.equal(html.includes('Distribuição de tempo'), false)
   assert.equal(html.includes('Sobreposições resolvidas'), false)
+  assert.equal(html.includes('Pendentes:'), false)
+  assert.equal(html.includes('Workers concluídos'), false)
+  assert.equal(html.includes('Pronto quando'), false)
+  assert.equal(html.includes('Auditoria, Skills &amp; Tempo'), false)
 
   harness.closeDrawer()
 })
@@ -893,9 +922,12 @@ test('Drawer Insights: race condition descarta resposta atrasada do item A ao tr
   html = harness.drawer.innerHTML
   assert.ok(html.includes('ITEM #146'))
   assert.ok(html.includes('Item rápido B'))
-  assert.ok(html.includes('Workers acionados (1)'))
-  assert.ok(html.includes('Rápido'))
-  assert.ok(html.includes('Sem Manifesto de Divisão registrado'))
+  assert.ok(html.includes('Worker #1 · Rápido'))
+  assert.ok(html.includes('Responder rápido'))
+  assert.ok(
+    html.includes('Fatiamento: 0 estágios detectados · 1 worker acionado · sem manifesto formal')
+  )
+  assert.equal(html.includes('Sem Manifesto de Divisão registrado'), false)
   assert.ok(html.includes('Nenhuma skill ou leitura longa registrada'))
   assert.equal((html.match(/class="insights-time-seg /g) ?? []).length, 4)
   for (const key of ['workers', 'validator', 'ci', 'coordination']) {
@@ -912,5 +944,636 @@ test('Drawer Insights: race condition descarta resposta atrasada do item A ao tr
   assert.equal(countInsightsRequests(harness, 145), 1)
   assert.equal(countInsightsRequests(harness, 146), 1)
 
+  harness.closeDrawer()
+})
+
+function clickDrawerControl(harness: Harness, dataset: Record<string, string>): void {
+  harness.drawer.dispatch('click', {
+    target: new MockElement({ dataset }),
+    stopPropagation: () => undefined
+  })
+}
+
+function handoffAndAuditFixture(): {
+  bots: BotNode[]
+  items: TaskFlowItem[]
+  insights149: ItemInsights
+  insights151: ItemInsights
+} {
+  const handoffBot = makeBot()
+  handoffBot.id = 'bot-orca-dev'
+  handoffBot.name = 'Orca-Dev'
+  handoffBot.folder = 'orca-dev'
+  handoffBot.avatar = { kind: 'asset', src: 'assets/bot-mascots/C1.svg' }
+  handoffBot.accentHex = '#0284c7'
+  const items = [
+    ...makeSnapshot().items,
+    makeItem(149, 'Item com handoff e auditoria', {
+      linkedDispatches: ['ctx_h1', 'ctx_h2', 'ctx_h3'],
+      handoffTargetName: 'Orca-Dev',
+      handoffTargetBotId: 'bot-orca-dev',
+      assigneeBotName: 'Orca-Dev',
+      doneMeans: 'Critério A; Critério B',
+      fullDoneMeans: 'Critério A; Critério B',
+      nextStepLabel: 'Validar entrega final no harness',
+      fullNextStepLabel: 'Validar entrega final no harness',
+      tasks: {
+        done: 2,
+        total: 5,
+        currentTitle: 'Implementar API',
+        updatedAtMs: NOW,
+        source: 'update_steps',
+        steps: [
+          { title: 'Ler contexto', status: 'done' },
+          { title: 'Preparar handoff', status: 'done' },
+          { title: 'Implementar API', status: 'in_progress' },
+          { title: 'Validar entrega', status: 'pending' },
+          { title: 'Publicar PR', status: 'pending' }
+        ]
+      },
+      usage: {
+        tokens: {
+          input: 590_000,
+          output: 12_000,
+          cacheRead: 17_900_000,
+          cacheWrite: 0,
+          reasoning: 0
+        },
+        tokensPartial: false,
+        timeStatus: 'running',
+        createdAtMs: NOW - 4_000_000,
+        dispatches: {}
+      },
+      updatedAtMs: NOW
+    }),
+    makeItem(150, 'Item sem cache hit', {
+      usage: {
+        tokens: { input: 1_000, output: 200, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+        timeStatus: 'running',
+        createdAtMs: NOW - 60_000,
+        dispatches: {}
+      },
+      updatedAtMs: NOW
+    }),
+    makeItem(151, 'Handoff sem chat abrível', {
+      linkedDispatches: [],
+      handoffTargetName: 'Orca-Dev',
+      handoffTargetBotId: 'bot-orca-dev',
+      updatedAtMs: NOW
+    })
+  ]
+  const workers: ItemInsightWorker[] = [
+    {
+      dispatchId: 'ctx_h1',
+      ordinal: 1,
+      workerLabel: 'Worker #1',
+      stageLabel: 'Estágio 1/3',
+      cleanTitle: 'Preparar handoff',
+      title: 'Preparar handoff',
+      model: 'model-a',
+      effort: 'high',
+      status: 'completed',
+      durationMs: 60_000,
+      peakContextTokens: 10_000,
+      contextAlert: false,
+      source: 'item-link'
+    },
+    {
+      dispatchId: 'ctx_h2',
+      ordinal: 2,
+      workerLabel: 'Worker #2',
+      stageLabel: 'Estágio 2/3',
+      cleanTitle: 'Implementar API',
+      title: 'Implementar API',
+      model: 'model-b',
+      effort: 'max',
+      status: 'completed',
+      durationMs: 120_000,
+      peakContextTokens: 310_000,
+      contextAlert: true,
+      source: 'delegation'
+    },
+    {
+      dispatchId: 'ctx_h3',
+      ordinal: 3,
+      workerLabel: 'Worker #3',
+      stageLabel: 'Estágio 3/3',
+      cleanTitle: 'Validar entrega',
+      title: 'Validar entrega',
+      model: 'model-a',
+      effort: 'high',
+      status: 'working',
+      inProgress: true,
+      startedAtMs: NOW - 60_000,
+      peakContextTokens: 20_000,
+      contextAlert: false,
+      source: 'delegation'
+    }
+  ]
+  const insights149: ItemInsights = {
+    itemNumber: 149,
+    found: true,
+    generatedAtMs: NOW,
+    ownerBotId: 'bot-team',
+    ownerBotName: 'Team lead-3D',
+    flow: {
+      ownerBotId: 'bot-team',
+      ownerBotName: 'Team lead-3D',
+      executorBotId: 'bot-orca-dev',
+      executorBotName: 'Orca-Dev',
+      hasHandoff: true
+    },
+    handoffs: [
+      {
+        id: 'handoff-1',
+        sessionId: 'chat-handoff-123',
+        chatId: 'chat-handoff-123',
+        messageId: 'msg_1',
+        handoffMessageId: 'msg_1',
+        subject: 'Delegar API',
+        targetBotId: 'bot-orca-dev',
+        targetBotName: 'Orca-Dev',
+        targetBotFolder: 'orca-dev',
+        botId: 'bot-orca-dev',
+        workspaceId: 'ws-handoff',
+        workerDispatchIds: ['ctx_h2', 'ctx_h3'],
+        workers: [workers[1], workers[2]]
+      }
+    ],
+    workers: { total: 3, highContextCount: 1, items: workers },
+    triage: {
+      found: false,
+      hasFormalManifesto: false,
+      detectedStagesCount: 3,
+      detectedWorkersCount: 2,
+      sourceEventIds: [],
+      scout: 'unknown',
+      stages: []
+    },
+    skills: {
+      prescribed: [],
+      read: [],
+      comparison: [],
+      longReads: [
+        {
+          sessionId: 's1',
+          dispatchId: 'ctx_h1',
+          path: 'C:\\repo\\docs\\CODEBASE_MAP.md',
+          outputBytes: 36_864,
+          truncated50k: false,
+          count: 2,
+          sources: ['W#1', 'W#2']
+        },
+        {
+          sessionId: 's2',
+          path: 'C:\\repo\\docs\\README.md',
+          outputBytes: 20_480,
+          truncated50k: false,
+          count: 1
+        }
+      ]
+    },
+    time: {
+      windowStartMs: NOW - 6_000_000,
+      windowEndMs: NOW,
+      totalMs: 6_000_000,
+      workersCompletedMs: 3_600_000,
+      inProgressMs: 900_000,
+      coordinationMs: 1_500_000,
+      pendingPhases: ['validator', 'ci'],
+      overlapsResolvedByUnion: true,
+      buckets: [
+        { key: 'workers', ms: 3_600_000, pct: 60, intervalCount: 1 },
+        { key: 'inProgress', ms: 900_000, pct: 15, intervalCount: 1 },
+        { key: 'validator', intervalCount: 0, unavailable: true },
+        { key: 'ci', intervalCount: 0, unavailable: true },
+        { key: 'coordination', ms: 1_500_000, pct: 25, intervalCount: 1 }
+      ]
+    }
+  }
+  const insights151: ItemInsights = {
+    ...emptyInsights(151, { found: true }),
+    workers: { total: 0, highContextCount: 0, items: [] },
+    handoffs: [
+      {
+        id: 'h-nochat',
+        targetBotId: 'bot-orca-dev',
+        targetBotName: 'Orca-Dev',
+        targetBotFolder: 'orca-dev',
+        botId: 'bot-orca-dev',
+        workerDispatchIds: [],
+        workers: []
+      }
+    ]
+  }
+  return { bots: [makeBot(), handoffBot], items, insights149, insights151 }
+}
+
+test('Drawer Item 161: fluxo Dono → Executor, Handoff → Bot com Abrir chat e workers aninhados sem duplicação', async () => {
+  const harness = await prepareTest()
+  const fixture = handoffAndAuditFixture()
+  await harness.updateSnapshot({ bots: fixture.bots, items: fixture.items })
+  harness.responders.set(149, () => fixture.insights149)
+  harness.responders.set(151, () => fixture.insights151)
+
+  harness.openItem(findItem(harness, 149))
+  await harness.flush()
+  const html = harness.drawer.innerHTML
+
+  assert.equal(html.includes('WORKERS ACIONADOS'), false)
+  assert.equal(html.includes('Workers acionados'), false)
+  assert.equal(html.includes('drawer-insights-workers'), false)
+
+  const flowStart = html.indexOf('data-dom-key="prop:flow:Fluxo"')
+  const flowEnd = html.indexOf('<div class="prop-row"', flowStart + 1)
+  const flowRow = flowStart >= 0 ? html.slice(flowStart, flowEnd > flowStart ? flowEnd : undefined) : ''
+  assert.ok(flowRow.includes('data-dom-key="drawer-flow"'))
+  assert.ok(flowRow.includes('Team lead-3D'))
+  assert.ok(flowRow.includes('Orca-Dev'))
+  assert.ok(flowRow.includes('→'))
+  assert.ok(flowRow.includes('assets/bot-mascots/A1.svg'))
+  assert.ok(flowRow.includes('assets/bot-mascots/C1.svg'))
+  assert.equal((flowRow.match(/class="avatar xs"/g) ?? []).length, 2)
+
+  const handoffStart = html.indexOf('data-exec-handoff="handoff-1"')
+  assert.ok(handoffStart > 0)
+  const handoffEnd = html.indexOf('data-exec-handoff', handoffStart + 1)
+  const handoffBlock = html.slice(handoffStart, handoffEnd > handoffStart ? handoffEnd : undefined)
+  assert.ok(html.includes('Handoff → Orca-Dev'))
+  assert.ok(handoffBlock.includes('assets/bot-mascots/C1.svg'))
+  assert.ok(handoffBlock.includes('data-open-bot="bot-orca-dev"'))
+  assert.ok(handoffBlock.includes('data-bot-name="Orca-Dev"'))
+  assert.ok(handoffBlock.includes('data-bot-folder="orca-dev"'))
+  assert.ok(handoffBlock.includes('data-chat-id="chat-handoff-123"'))
+  assert.ok(handoffBlock.includes('Abrir chat ↗'))
+
+  assert.ok(handoffBlock.includes('data-handoff-workers="handoff-1"'))
+  assert.ok(handoffBlock.includes('data-dom-key="exec:ctx_h2"'))
+  assert.ok(handoffBlock.includes('data-dom-key="exec:ctx_h3"'))
+  assert.equal((handoffBlock.match(/data-exec-nested="1"/g) ?? []).length, 2)
+  assert.equal((html.match(/data-dom-key="exec:ctx_h1"/g) ?? []).length, 1)
+  assert.equal((html.match(/data-dom-key="exec:ctx_h2"/g) ?? []).length, 1)
+  assert.equal((html.match(/data-dom-key="exec:ctx_h3"/g) ?? []).length, 1)
+  assert.ok(html.includes('Worker #2 · Estágio 2/3'))
+  assert.ok(html.includes('Implementar API'))
+  assert.ok(html.includes('310,0k &gt; 300k') || html.includes('310,0k > 300k'))
+
+  harness.responders.set(143, () => fullInsights143())
+  harness.openItem(findItem(harness, 143))
+  await harness.flush()
+  const noHandoffHtml = harness.drawer.innerHTML
+  assert.equal(noHandoffHtml.includes('data-dom-key="prop:flow:Fluxo"'), false)
+  assert.equal(noHandoffHtml.includes('data-dom-key="drawer-flow"'), false)
+  assert.equal(noHandoffHtml.includes('Handoff →'), false)
+
+  harness.openItem(findItem(harness, 151))
+  await harness.flush()
+  const noChatHtml = harness.drawer.innerHTML
+  assert.ok(noChatHtml.includes('Handoff → Orca-Dev'))
+  const noChatStart = noChatHtml.indexOf('data-exec-handoff="h-nochat"')
+  const noChatEnd = noChatHtml.indexOf('data-exec-handoff', noChatStart + 1)
+  const noChatBlock = noChatHtml.slice(noChatStart, noChatEnd > noChatStart ? noChatEnd : undefined)
+  assert.equal(noChatBlock.includes('Abrir chat ↗'), false)
+  assert.equal(noChatBlock.includes('data-open-bot='), false)
+
+  harness.closeDrawer()
+})
+
+test('Drawer Item 161: fatiamento compacto, leituras deduplicadas, tempo separado e cache hit no topo', async () => {
+  const harness = await prepareTest()
+  const fixture = handoffAndAuditFixture()
+  await harness.updateSnapshot({ bots: fixture.bots, items: fixture.items })
+  harness.responders.set(149, () => fixture.insights149)
+  harness.responders.set(150, () => emptyInsights(150, { found: true }))
+
+  harness.openItem(findItem(harness, 149))
+  await harness.flush()
+  const html = harness.drawer.innerHTML
+
+  assert.ok(
+    html.includes('Fatiamento: 3 estágios detectados · 2 workers acionados · sem manifesto formal')
+  )
+  assert.equal(html.includes('Sem Manifesto de Divisão registrado'), false)
+
+  assert.ok(html.includes('…/docs/CODEBASE_MAP.md'))
+  assert.ok(html.includes('36 KB'))
+  assert.ok(html.includes('×2'))
+  assert.ok(html.includes('(W#1, W#2)'))
+  assert.ok(html.includes('…/docs/README.md'))
+  assert.ok(html.includes('20 KB'))
+  assert.equal(html.includes('×1'), false)
+  assert.equal((html.match(/insights-long-count/g) ?? []).length, 1)
+
+  assert.ok(html.includes('Workers concluídos'))
+  assert.ok(html.includes('Em curso'))
+  assert.ok(html.includes('Coordenação'))
+  assert.ok(html.includes('Pendentes: Validador · CI'))
+  assert.equal(html.includes('— sem dados'), false)
+  assert.ok(html.includes('insights-time-seg is-workers'))
+  assert.ok(html.includes('insights-time-seg is-inProgress'))
+  assert.ok(html.includes('insights-time-seg is-coordination'))
+  assert.ok(html.includes('width:60%'))
+  assert.ok(html.includes('width:15%'))
+  assert.ok(html.includes('width:25%'))
+  const inProgressRow = /<div class="insights-time-row is-active" data-time-bucket="inProgress"[\s\S]*?<\/div>/.exec(html)?.[0] ?? ''
+  assert.ok(inProgressRow.includes('15m · 15,0%'))
+
+  const tokenStart = html.indexOf('data-dom-key="prop:tokens:Tokens do item"')
+  const tokenEnd = html.indexOf('<div class="prop-row"', tokenStart + 1)
+  const tokenRow = tokenStart >= 0 ? html.slice(tokenStart, tokenEnd > tokenStart ? tokenEnd : undefined) : ''
+  assert.ok(tokenRow.includes('item-cache-hit'))
+  assert.ok(tokenRow.includes('cache hit ~96,8% · 17,9M lidos'))
+
+  harness.openItem(findItem(harness, 150))
+  await harness.flush()
+  const noCacheHtml = harness.drawer.innerHTML
+  assert.ok(noCacheHtml.includes('prop:tokens:Tokens do item'))
+  assert.equal(noCacheHtml.includes('item-cache-hit'), false)
+  assert.equal(noCacheHtml.includes('cache hit ~'), false)
+
+  harness.closeDrawer()
+})
+
+test('Drawer Item 161: dispatchUsage + insightWorker não duplicam métricas e cache lido não duplica com cache hit', async () => {
+  const harness = await prepareTest()
+  const dupDispatch = 'ctx_dup_w1'
+  const partialDispatch = 'ctx_partial_w2'
+  const dupTokens = {
+    input: 500_000,
+    output: 20_000,
+    cacheRead: 5_000_000,
+    cacheWrite: 0,
+    reasoning: 0
+  }
+  const itemDup = makeItem(152, 'Item combinado dispatchUsage + insightWorker', {
+    linkedDispatches: [dupDispatch],
+    timelineNodes: [
+      {
+        id: 'tn-dup',
+        kind: 'worker',
+        order: 1,
+        title: 'Worker dup',
+        subtitle: '',
+        badge: '',
+        tone: 'worker',
+        agent: 'opencode',
+        modelLabel: 'opencode-go/deepseek-v4.1-flash',
+        modelStatus: 'standard',
+        timestampMs: NOW - 5_000,
+        dispatchId: dupDispatch
+      }
+    ],
+    usage: {
+      tokens: { ...dupTokens, cacheWrite: 123_456 },
+      timeStatus: 'running',
+      createdAtMs: NOW - 3_000_000,
+      dispatches: {
+        [dupDispatch]: {
+          dispatchedAtMs: NOW - 2_400_000,
+          completedAtMs: NOW - 1_137_000,
+          timingStatus: 'completed',
+          workerState: 'succeeded',
+          tokens: dupTokens,
+          rounds: {
+            rounds: [
+              {
+                atMs: NOW - 1_200_000,
+                input: 10_000,
+                cacheRead: 495_000,
+                cacheWrite: 0,
+                context: 505_000,
+                output: 2_000
+              }
+            ],
+            total: 1,
+            medianContext: 505_000,
+            peakContext: 505_000,
+            peakRound: 1,
+            lastContext: 505_000
+          }
+        }
+      }
+    }
+  })
+  const itemPartial = makeItem(153, 'Item parcial com dispatchUsage sem rounds', {
+    linkedDispatches: [partialDispatch],
+    usage: {
+      tokens: { input: 1_000, output: 200, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+      timeStatus: 'running',
+      createdAtMs: NOW - 600_000,
+      dispatches: {
+        [partialDispatch]: {
+          dispatchedAtMs: NOW - 500_000,
+          completedAtMs: NOW - 140_000,
+          timingStatus: 'completed',
+          workerState: 'succeeded'
+        }
+      }
+    }
+  })
+  const insightsFor = (itemNumber: number, worker: ItemInsightWorker): ItemInsights => ({
+    itemNumber,
+    found: true,
+    generatedAtMs: NOW,
+    workers: {
+      total: 1,
+      highContextCount: 1,
+      items: [worker]
+    },
+    triage: { found: false, sourceEventIds: [], scout: 'unknown', stages: [] },
+    skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+    time: unavailableTimeBuckets()
+  })
+  const snapshot = harness.currentSnapshot()
+  await harness.updateSnapshot({ items: [...snapshot.items, itemDup, itemPartial] })
+  harness.responders.set(
+    152,
+    () =>
+      insightsFor(152, {
+        dispatchId: dupDispatch,
+        ordinal: 1,
+        workerLabel: 'Worker #1',
+        stageLabel: 'Estágio 1/2',
+        title: 'Executar bloco',
+        model: 'opencode-go/deepseek-v4.1-flash',
+        effort: 'high',
+        status: 'completed',
+        durationMs: 1_263_000,
+        peakContextTokens: 505_000,
+        contextAlert: true,
+        source: 'item-link'
+      })
+  )
+  harness.responders.set(
+    153,
+    () =>
+      insightsFor(153, {
+        dispatchId: partialDispatch,
+        ordinal: 1,
+        workerLabel: 'Worker #1',
+        stageLabel: 'Estágio 1/2',
+        title: 'Executar parcial',
+        model: 'opencode-go/deepseek-v4.1-flash',
+        effort: 'high',
+        status: 'completed',
+        durationMs: 360_000,
+        peakContextTokens: 310_000,
+        contextAlert: true,
+        source: 'item-link'
+      })
+  )
+
+  harness.openItem(findItem(harness, 152))
+  await harness.flush()
+  let html = harness.drawer.innerHTML
+  const dupStart = html.indexOf('data-dom-key="exec:ctx_dup_w1"')
+  const dupEnd = html.indexOf('</div>', dupStart)
+  const dupRow = html.slice(dupStart, dupEnd)
+  assert.ok(dupStart >= 0)
+  assert.equal(dupRow.includes('exec-usage-insights'), false, 'wrapper vazio não deve renderizar')
+  assert.equal(dupRow.includes('insights-duration'), false)
+  assert.equal(dupRow.includes('insights-ctx-pill'), false)
+  assert.equal(dupRow.includes('> 300k'), false)
+  assert.equal((dupRow.match(/21m3s/g) ?? []).length, 1)
+  assert.ok(dupRow.includes('exec-rounds'))
+  assert.equal(dupRow.includes('insights-model-pill'), false)
+  assert.ok(dupRow.includes('deepseek-v4.1-flash'))
+
+  const tokenStart = html.indexOf('data-dom-key="prop:tokens:Tokens do item"')
+  const tokenEnd = html.indexOf('<div class="prop-row"', tokenStart + 1)
+  const tokenRow = tokenStart >= 0 ? html.slice(tokenStart, tokenEnd > tokenStart ? tokenEnd : undefined) : ''
+  assert.ok(tokenRow.includes('cache hit ~90,9% · 5,00M lidos'))
+  assert.equal(tokenRow.includes('cache lido'), false)
+  assert.ok(tokenRow.includes('cache escrito 123,5k'))
+
+  harness.openItem(findItem(harness, 153))
+  await harness.flush()
+  html = harness.drawer.innerHTML
+  const partialStart = html.indexOf('data-dom-key="exec:ctx_partial_w2"')
+  const partialEnd = html.indexOf('</div>', partialStart)
+  const partialRow = html.slice(partialStart, partialEnd)
+  assert.ok(partialStart >= 0)
+  assert.ok(partialRow.includes('exec-usage-insights'))
+  assert.equal(partialRow.includes('insights-duration'), false, 'duração vem do dispatchUsage')
+  assert.ok(partialRow.includes('insights-ctx-pill'))
+  assert.ok(partialRow.includes('310,0k > 300k'), 'pico continua como fallback sem rounds')
+  assert.ok((partialRow.match(/6m0s/g) ?? []).length === 1)
+
+  await harness.updateSnapshot({ language: 'en' })
+  harness.openItem(findItem(harness, 152))
+  await harness.flush()
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('cache hit ~90.9% · 5.00M read'))
+  assert.ok(html.includes('cache written'))
+  assert.equal(html.includes('cache read'), false)
+  assert.equal(html.includes('lidos'), false)
+  harness.closeDrawer()
+})
+
+test('Drawer Item 161: Tarefas com barra, PRONTO QUANDO recolhido e Auditoria no final preservam estado no patch', async () => {
+  const harness = await prepareTest()
+  const fixture = handoffAndAuditFixture()
+  await harness.updateSnapshot({ bots: fixture.bots, items: fixture.items })
+  harness.responders.set(149, () => fixture.insights149)
+  await harness.updateSnapshot({})
+
+  harness.openItem(findItem(harness, 149))
+  await harness.flush()
+  let html = harness.drawer.innerHTML
+
+  const propsPos = html.indexOf('data-dom-key="drawer-props"')
+  const tasksPos = html.indexOf('task-checklist-slot')
+  assert.ok(propsPos >= 0 && tasksPos > propsPos)
+  assert.ok(html.includes('role="progressbar"'))
+  assert.ok(html.includes('aria-valuenow="2"'))
+  assert.ok(html.includes('aria-valuemax="5"'))
+  assert.ok(html.includes('width:40%'))
+  assert.ok(html.includes('class="task-checklist-item is-in_progress"'))
+  assert.ok(html.includes('Implementar API'))
+
+  assert.ok(html.includes('data-dom-key="drawer-done"'))
+  assert.ok(html.includes('data-drawer-done-state="collapsed"'))
+  assert.ok(html.includes('data-toggle-drawer-done="1" aria-expanded="false"'))
+  assert.ok(html.includes('▸ Expandir'))
+  const doneSummary = /<p class="drawer-done-summary"[^>]*>([\s\S]*?)<\/p>/.exec(html)?.[1] ?? ''
+  assert.ok(doneSummary.includes('Critério A'))
+  assert.ok(html.includes('data-dom-key="drawer-done-body" hidden'))
+  clickDrawerControl(harness, { toggleDrawerDone: '1' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-drawer-done-state="expanded"'))
+  assert.ok(html.includes('data-toggle-drawer-done="1" aria-expanded="true"'))
+  assert.ok(html.includes('▾ Recolher'))
+  assert.equal(html.includes('data-dom-key="drawer-done-body" hidden'), false)
+  assert.ok(html.includes('Próximo passo'))
+  assert.ok(html.includes('Validar entrega final no harness'))
+  assert.ok(html.includes('Critério B'))
+
+  assert.ok(html.includes('data-insights-audit-expanded="false"'))
+  assert.ok(html.includes('data-toggle-drawer-audit="1" aria-expanded="false"'))
+  assert.ok(html.includes('data-dom-key="drawer-insights-body" hidden'))
+  clickDrawerControl(harness, { toggleDrawerAudit: '1' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-insights-audit-expanded="true"'))
+  assert.ok(html.includes('data-toggle-drawer-audit="1" aria-expanded="true"'))
+  assert.equal(html.includes('data-dom-key="drawer-insights-body" hidden'), false)
+  assert.ok(
+    html.indexOf('data-dom-key="exec-block:149"') < html.indexOf('data-dom-key="drawer-insights"')
+  )
+
+  await harness.updateSnapshot({})
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-drawer-done-state="expanded"'))
+  assert.ok(html.includes('data-insights-audit-expanded="true"'))
+  assert.equal(html.includes('data-dom-key="drawer-done-body" hidden'), false)
+  assert.equal(html.includes('data-dom-key="drawer-insights-body" hidden'), false)
+
+  clickDrawerControl(harness, { toggleDrawerDone: '1' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-drawer-done-state="collapsed"'))
+  assert.ok(html.includes('data-dom-key="drawer-done-body" hidden'))
+
+  harness.closeDrawer()
+})
+
+test('Drawer Item 161: EN traduz os novos elementos sem vazar strings PT-BR', async () => {
+  const harness = await prepareTest()
+  const fixture = handoffAndAuditFixture()
+  await harness.updateSnapshot({ bots: fixture.bots, items: fixture.items, language: 'en' })
+  harness.responders.set(149, () => fixture.insights149)
+
+  harness.openItem(findItem(harness, 149))
+  await harness.flush()
+  const html = harness.drawer.innerHTML
+  for (const expected of [
+    'Flow',
+    'Handoff → Orca-Dev',
+    'Open chat ↗',
+    'Ready when',
+    '▸ Expand',
+    'Audit, Skills &amp; Time',
+    'Slicing: 3 stages detected · 2 workers launched · no formal manifesto',
+    'Completed workers',
+    'In progress',
+    'Pending: Validator · CI',
+    'cache hit ~96.8% · 17.9M read'
+  ]) {
+    assert.ok(html.includes(expected), `EN ausente: ${expected}`)
+  }
+  for (const leaked of [
+    'Fluxo',
+    'Abrir chat ↗',
+    'Pronto quando',
+    '▸ Expandir',
+    'Auditoria, Skills &amp; Tempo',
+    'Workers concluídos',
+    'Em curso',
+    'Pendentes:',
+    'Fatiamento:',
+    'cache hit ~96,8%',
+    'lidos',
+    'Workers acionados'
+  ]) {
+    assert.equal(html.includes(leaked), false, `string PT vazou em EN: ${leaked}`)
+  }
   harness.closeDrawer()
 })

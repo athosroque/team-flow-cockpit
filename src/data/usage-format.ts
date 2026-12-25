@@ -1,5 +1,6 @@
 // Formatação browser-safe de tempo/tokens do cockpit. Sem `node:*`, sem runtime Node.
 import type { DispatchUsage, ItemUsage, TokenUsageSummary } from '../types'
+import { cacheHitRate, type CacheHitTone } from './usage-rounds'
 
 const MIN_VALID_MS = Date.UTC(2020, 0, 1)
 
@@ -202,4 +203,65 @@ export function summarizeDispatchDurations(
     else noEndCount += 1
   }
   return { completedMs, completedCount, runningCount, noEndCount }
+}
+
+export interface ItemCacheHitSummary {
+  /** Percentual consolidado `cacheRead / (input + cacheRead) * 100` (mesma fórmula de `cacheHitRate`). */
+  percent: number
+  /** Percentual formatado em pt-BR (`96,8%`, `100%`). */
+  percentText: string
+  input: number
+  cacheRead: number
+  /** Cache lido formatado (`17,9M`). */
+  cacheReadText: string
+  tone: CacheHitTone
+}
+
+function formatItemCacheHitPercent(percent: number, locale: 'pt-BR' | 'en'): string {
+  if (!Number.isFinite(percent) || percent < 0) return '—'
+  if (percent >= 100) return '100%'
+  const fixed = percent.toFixed(1)
+  return `${locale === 'en' ? fixed : fixed.replace('.', ',')}%`
+}
+
+function formatCacheReadForLocale(cacheRead: number, locale: 'pt-BR' | 'en'): string {
+  const text = formatTokenCount(cacheRead)
+  return locale === 'en' ? text.replace(',', '.') : text
+}
+
+/**
+ * Cache hit consolidado de um objeto de tokens/uso do item (`cacheRead` vs entrada nova),
+ * reutilizando `cacheHitRate` (que ignora `cacheWrite`). Retorna `null` sem leitura de
+ * cache (`cacheRead <= 0`) ou sem divisor válido (`input + cacheRead <= 0`).
+ */
+export function itemCacheHitSummary(
+  tokens: Pick<TokenUsageSummary, 'input' | 'cacheRead'> | null | undefined
+): ItemCacheHitSummary | null {
+  if (!tokens) return null
+  const cacheRead = Number(tokens.cacheRead)
+  const input = Number(tokens.input)
+  if (!Number.isFinite(cacheRead) || cacheRead <= 0) return null
+  if (!Number.isFinite(input)) return null
+  const base = cacheHitRate({ input, cacheRead })
+  if (!base) return null
+  return {
+    percent: base.percent,
+    percentText: formatItemCacheHitPercent(base.percent, 'pt-BR'),
+    input,
+    cacheRead,
+    cacheReadText: formatCacheReadForLocale(cacheRead, 'pt-BR'),
+    tone: base.tone
+  }
+}
+
+/** Rótulo limpo do cache hit consolidado: `cache hit ~96,8% · 17,9M lidos` (EN: `... read`). */
+export function formatItemCacheHitLabel(
+  summary: ItemCacheHitSummary | null | undefined,
+  locale: 'pt-BR' | 'en' = 'pt-BR'
+): string {
+  if (!summary) return ''
+  const percentText = formatItemCacheHitPercent(summary.percent, locale)
+  const cacheReadText = formatCacheReadForLocale(summary.cacheRead, locale)
+  const readLabel = locale === 'en' ? 'read' : 'lidos'
+  return `cache hit ~${percentText} · ${cacheReadText} ${readLabel}`
 }

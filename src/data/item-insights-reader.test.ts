@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { assert, test } from 'orca/testing'
@@ -7,11 +7,16 @@ import type { LocalUsageDbPaths } from './local-runtime'
 import {
   buildSkillsComparison,
   classifyOpencodeReadPart,
+  cleanItemInsightTaskTitle,
   computeItemTimeBreakdown,
+  consolidateLongReads,
+  countDetectedStages,
   extractPrescribedSkillsFromText,
   extractStageLabel,
   mergeTimeIntervals,
-  parseManifestoFromEvents
+  normalizeLongReadPathKey,
+  parseManifestoFromEvents,
+  subtractTimeIntervals
 } from './item-insights-parser'
 import { readItemInsights } from './item-insights-reader'
 
@@ -106,6 +111,22 @@ function createFixture(options: { withOpencode?: boolean } = {}) {
       created_at TEXT NOT NULL DEFAULT '',
       sequence INTEGER
     );
+    CREATE TABLE worker_dispatches (
+      dispatch_id TEXT PRIMARY KEY,
+      state TEXT,
+      worktree_id TEXT
+    );
+    CREATE TABLE worker_dock_delegations (
+      source TEXT,
+      target TEXT,
+      last_at INTEGER,
+      message_id TEXT
+    );
+    CREATE TABLE worker_terminal_resources (
+      origin_dispatch_id TEXT,
+      owner_dispatch_id TEXT,
+      worktree_id TEXT
+    );
   `)
   const domainDb = new DatabaseSync(paths.agentSessionDomainDb)
   domainDb.exec(`
@@ -164,6 +185,7 @@ function insertItem(
     uid: string
     number: number
     ownerBotId?: string
+    chatId?: string
     title?: string
     createdAtMs?: number
     updatedAtMs?: number
@@ -179,7 +201,7 @@ function insertItem(
       item.uid,
       item.number,
       item.ownerBotId ?? 'bot-team-lead',
-      'chat-main',
+      item.chatId ?? 'chat-main',
       item.title ?? 'Item de teste',
       'working',
       item.createdAtMs ?? T(10, 0, 0),
@@ -237,6 +259,7 @@ function insertContext(
     id: string
     taskId?: string
     sessionId?: string
+    creatorSessionId?: string
     status?: string
     dispatchedAtMs?: number
     completedAtMs?: number
@@ -245,13 +268,14 @@ function insertContext(
 ): void {
   fx.orchDb
     .prepare(
-      'INSERT INTO dispatch_contexts (id, task_id, assignee_handle, assignee_orca_session_id, status, dispatched_at, completed_at, origin_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO dispatch_contexts (id, task_id, assignee_handle, assignee_orca_session_id, creator_orca_session_id, status, dispatched_at, completed_at, origin_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
     .run(
       context.id,
       context.taskId ?? null,
       `structworker_${context.id}`,
       context.sessionId ?? null,
+      context.creatorSessionId ?? null,
       context.status ?? 'completed',
       context.dispatchedAtMs !== undefined ? sqlUtc(context.dispatchedAtMs) : null,
       context.completedAtMs !== undefined ? isoUtc(context.completedAtMs) : null,
@@ -269,6 +293,41 @@ function insertDomainRecord(fx: Fixture, sessionId: string, record: Record<strin
   fx.domainDb
     .prepare('INSERT INTO agent_session_records (session_id, record_json) VALUES (?, ?)')
     .run(sessionId, JSON.stringify(record))
+}
+
+function insertWorkerDispatch(
+  fx: Fixture,
+  dispatchId: string,
+  worktreeId: string,
+  state = 'running'
+): void {
+  fx.orchDb
+    .prepare('INSERT INTO worker_dispatches (dispatch_id, state, worktree_id) VALUES (?, ?, ?)')
+    .run(dispatchId, state, worktreeId)
+}
+
+function insertDelegation(
+  fx: Fixture,
+  edge: { source: string; target: string; messageId: string; lastAtMs?: number }
+): void {
+  fx.orchDb
+    .prepare(
+      'INSERT INTO worker_dock_delegations (source, target, last_at, message_id) VALUES (?, ?, ?, ?)'
+    )
+    .run(edge.source, edge.target, edge.lastAtMs ?? T(10, 0, 0), edge.messageId)
+}
+
+function insertBotRecord(
+  fx: Fixture,
+  bot: { folder: string; id: string; name: string; hostId?: string }
+): void {
+  const dir = path.join(fx.dir, '.orca', 'bots', bot.folder)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(
+    path.join(dir, 'bot.json'),
+    JSON.stringify({ id: bot.id, name: bot.name, ...(bot.hostId ? { hostId: bot.hostId } : {}) }),
+    'utf8'
+  )
 }
 
 function insertMessage(
@@ -735,6 +794,11 @@ test('item-insights-reader: fluxo completo com workers, manifesto, skills, valid
     const [w1, w2, w3, w4] = result.workers.items
     assert.equal(w1.dispatchId, 'ctx_a1')
     assert.equal(w1.source, 'item-link')
+    assert.equal(w1.ordinal, 1)
+    assert.equal(w1.workerLabel, 'Worker #1')
+    assert.equal(w1.sessionId, session1)
+    assert.equal(w1.cleanTitle, 'Markup, estado e interação')
+    assert.equal(w1.inProgress, undefined)
     assert.equal(w1.stageLabel, 'Estágio 1/3')
     assert.equal(w1.model, 'opencode-go/deepseek-v4.1-flash')
     assert.equal(w1.effort, 'max')
@@ -754,11 +818,19 @@ test('item-insights-reader: fluxo completo com workers, manifesto, skills, valid
     assert.equal(w3.dispatchId, 'ctx_c3')
     assert.equal(w3.source, 'event-ref')
     assert.equal(w3.stageLabel, 'Micro-fix')
+    assert.equal(w3.ordinal, 3)
+    assert.equal(w3.workerLabel, 'Worker #3')
     assert.equal(w4.dispatchId, 'ctx_d4')
     assert.equal(w4.source, 'input')
     assert.equal(w4.stageLabel, 'Paralelo A')
+    assert.equal(w4.ordinal, 4)
+    assert.equal(w4.cleanTitle, 'documentação')
+    assert.equal(result.handoffs?.length, 0)
 
     assert.equal(result.triage.found, true)
+    assert.equal(result.triage.hasFormalManifesto, true)
+    assert.equal(result.triage.detectedStagesCount, 3)
+    assert.equal(result.triage.detectedWorkersCount, 4)
     assert.equal(result.triage.profile, 'M')
     assert.equal(result.triage.scout, 'skipped')
     assert.equal(result.triage.stages.length, 3)
@@ -823,6 +895,10 @@ test('item-insights-reader: fluxo completo com workers, manifesto, skills, valid
     const longPaths = result.skills.longReads.map((entry) => entry.path).join('\n')
     assert.ok(longPaths.includes('CODEBASE_MAP.md'))
     assert.ok(longPaths.includes('frontend-design'))
+    for (const entry of result.skills.longReads) {
+      assert.equal(entry.count, 1)
+      assert.deepEqual(entry.sources, ['W#1'])
+    }
     assert.ok(JSON.stringify(result).length < 30_000)
 
     const totalMs = lastActivity - createdAt
@@ -852,6 +928,11 @@ test('item-insights-reader: fluxo completo com workers, manifesto, skills, valid
     assert.equal(validatorBucket?.pct, 27.4)
     assert.equal(ciBucket?.pct, 7.2)
     assert.equal(coordBucket?.pct, 8.4)
+    assert.equal(result.time.workersCompletedMs, 3_416_397)
+    assert.equal(result.time.inProgressMs, 0)
+    assert.equal(result.time.coordinationMs, totalMs - 5_372_397)
+    assert.deepEqual(result.time.pendingPhases, [])
+    assert.equal(result.time.buckets.some((entry) => entry.key === 'inProgress'), false)
   } finally {
     fx.close()
     rmSync(fx.dir, { recursive: true, force: true })
@@ -1268,7 +1349,11 @@ test('item-insights-reader: item antigo degrada sem Manifesto, dispatches, openc
     assert.equal(result.workers.total, 0)
     assert.deepEqual(result.workers.items, [])
     assert.equal(result.triage.found, false)
+    assert.equal(result.triage.hasFormalManifesto, false)
+    assert.equal(result.triage.detectedStagesCount, 0)
+    assert.equal(result.triage.detectedWorkersCount, 0)
     assert.deepEqual(result.triage.stages, [])
+    assert.deepEqual(result.handoffs, [])
     assert.deepEqual(result.skills.prescribed, [])
     assert.deepEqual(result.skills.read, [])
     assert.deepEqual(result.skills.comparison, [])
@@ -1278,6 +1363,10 @@ test('item-insights-reader: item antigo degrada sem Manifesto, dispatches, openc
     assert.ok(result.unavailable?.includes('validator'))
     assert.ok(result.unavailable?.includes('ci'))
     assert.equal(result.time.totalMs, 5 * 60 * 1000)
+    assert.equal(result.time.workersCompletedMs, 0)
+    assert.equal(result.time.inProgressMs, 0)
+    assert.equal(result.time.coordinationMs, 5 * 60 * 1000)
+    assert.deepEqual(result.time.pendingPhases, ['workers', 'validator', 'ci'])
     for (const key of ['workers', 'validator', 'ci']) {
       const bucket = result.time.buckets.find((entry) => entry.key === key)
       assert.equal(bucket?.unavailable, true)
@@ -1426,6 +1515,591 @@ test('item-insights-reader: item inexistente e itemNumber inválido retornam est
     )
     assert.equal(invalid.found, false)
     assert.ok(invalid.error)
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test('item-insights-parser: deduplica leituras longas por caminho normalizado e consolida contagem/origens', () => {
+  const reads = [
+    {
+      sessionId: 's1',
+      dispatchId: 'ctx_a1',
+      path: 'C:\\Repo\\Docs\\CODEBASE_MAP.md',
+      outputBytes: 34_000,
+      truncated50k: false,
+      readAtMs: 1
+    },
+    {
+      sessionId: 's2',
+      dispatchId: 'ctx_b2',
+      path: 'c:/repo/docs/codebase_map.md',
+      outputBytes: 52_000,
+      truncated50k: true,
+      readAtMs: 2
+    },
+    {
+      sessionId: 's1',
+      dispatchId: 'ctx_a1',
+      path: 'C:\\Repo\\Docs\\CODEBASE_MAP.md',
+      outputBytes: 40_000,
+      truncated50k: false,
+      readAtMs: 3
+    },
+    {
+      sessionId: 's3',
+      dispatchId: 'ctx_c3',
+      path: 'C:\\Repo\\Docs\\other.md',
+      outputBytes: 33_000,
+      truncated50k: false
+    },
+    {
+      sessionId: 's4',
+      dispatchId: 'ctx_d4',
+      path: '/srv/repo/Docs/OTHER.md',
+      outputBytes: 34_000,
+      truncated50k: false
+    }
+  ]
+  const sourcesByDispatch: Record<string, string> = {
+    ctx_a1: 'W#1',
+    ctx_b2: 'W#2',
+    ctx_c3: 'W#2',
+    ctx_d4: 'W#1'
+  }
+  const consolidated = consolidateLongReads(reads, {
+    sourceOf: (entry) => sourcesByDispatch[entry.dispatchId ?? '']
+  })
+  assert.equal(consolidated.length, 3)
+  const mapEntry = consolidated.find((entry) => entry.path.includes('CODEBASE_MAP.md'))
+  assert.ok(mapEntry)
+  assert.equal(mapEntry?.path, 'C:\\Repo\\Docs\\CODEBASE_MAP.md')
+  assert.equal(mapEntry?.count, 3)
+  assert.equal(mapEntry?.outputBytes, 52_000)
+  assert.equal(mapEntry?.truncated50k, true)
+  assert.deepEqual(mapEntry?.sources, ['W#1', 'W#2'])
+  const windowsOther = consolidated.find((entry) => entry.path.includes('other.md'))
+  assert.equal(windowsOther?.count, 1)
+  assert.deepEqual(windowsOther?.sources, ['W#2'])
+  const posixOther = consolidated.find((entry) => entry.path === '/srv/repo/Docs/OTHER.md')
+  assert.equal(posixOther?.count, 1)
+  assert.deepEqual(posixOther?.sources, ['W#1'])
+  assert.equal(
+    normalizeLongReadPathKey('C:\\Repo\\Docs\\CODEBASE_MAP.md'),
+    normalizeLongReadPathKey('c:/repo/docs/codebase_map.md')
+  )
+  assert.notEqual(
+    normalizeLongReadPathKey('/srv/repo/Docs/OTHER.md'),
+    normalizeLongReadPathKey('/srv/repo/docs/other.md')
+  )
+
+  const sameWorker = consolidateLongReads(
+    [
+      {
+        sessionId: 's1',
+        dispatchId: 'ctx_a1',
+        path: 'C:\\Repo\\Docs\\same.md',
+        outputBytes: 33_000,
+        truncated50k: false,
+        readAtMs: 1
+      },
+      {
+        sessionId: 's1',
+        dispatchId: 'ctx_a1',
+        path: 'c:/repo/docs/same.md',
+        outputBytes: 35_000,
+        truncated50k: false,
+        readAtMs: 2
+      }
+    ],
+    { sourceOf: () => 'W#1' }
+  )
+  assert.equal(sameWorker.length, 1)
+  assert.equal(sameWorker[0].count, 2)
+  assert.equal(sameWorker[0].outputBytes, 35_000)
+  assert.deepEqual(sameWorker[0].sources, ['W#1'])
+})
+
+test('item-insights-parser: estágios detectados sem manifesto e título limpo do worker', () => {
+  assert.equal(countDetectedStages([]), 0)
+  assert.equal(countDetectedStages([null, undefined, '']), 0)
+  assert.equal(countDetectedStages(['Estágio 1/3', 'Estágio 2/3']), 3)
+  assert.equal(countDetectedStages(['Estágio 1/2: Dados', 'Estágio 2/2: UI']), 2)
+  assert.equal(countDetectedStages(['Estágio 1', 'Estágio 2', 'Estágio 3']), 3)
+  assert.equal(countDetectedStages(['Paralelo A']), 1)
+  assert.equal(
+    cleanItemInsightTaskTitle('Estagio 1/3: Markup, estado e interação', 'Estágio 1/3'),
+    'Markup, estado e interação'
+  )
+  assert.equal(cleanItemInsightTaskTitle('**Estágio 2 — Estilos**', 'Estágio 2'), 'Estilos')
+  assert.equal(cleanItemInsightTaskTitle('Paralelo A: documentação', 'Paralelo A'), 'documentação')
+  assert.equal(
+    cleanItemInsightTaskTitle('Micro-fix pós-Validador', 'Micro-fix'),
+    'Micro-fix pós-Validador'
+  )
+  assert.equal(cleanItemInsightTaskTitle(undefined, undefined), undefined)
+})
+
+test('item-insights-parser: tempo separa concluídos, em curso e coordenação sem vazar worker ativo', () => {
+  const breakdown = computeItemTimeBreakdown({
+    windowStartMs: 0,
+    windowEndMs: 100,
+    workerIntervals: [{ startMs: 0, endMs: 40 }],
+    workerInProgressIntervals: [{ startMs: 30, endMs: 70 }],
+    validatorIntervals: [],
+    ciIntervals: []
+  })
+  assert.equal(breakdown.totalMs, 100)
+  assert.equal(breakdown.workersCompletedMs, 40)
+  assert.equal(breakdown.inProgressMs, 30)
+  assert.equal(breakdown.coordinationMs, 30)
+  assert.deepEqual(breakdown.pendingPhases, ['validator', 'ci'])
+  const inProgressBucket = breakdown.buckets.find((entry) => entry.key === 'inProgress')
+  assert.equal(inProgressBucket?.ms, 30)
+  assert.equal(inProgressBucket?.pct, 30)
+  assert.equal(
+    breakdown.buckets.every(
+      (entry) =>
+        entry.ms === undefined || (Number.isFinite(entry.ms) && entry.ms >= 0)
+    ),
+    true
+  )
+  assert.equal(
+    breakdown.buckets.every(
+      (entry) =>
+        entry.pct === undefined || (Number.isFinite(entry.pct) && entry.pct >= 0)
+    ),
+    true
+  )
+
+  const overlapped = computeItemTimeBreakdown({
+    windowStartMs: 0,
+    windowEndMs: 100,
+    workerIntervals: [{ startMs: 0, endMs: 50 }],
+    workerInProgressIntervals: [{ startMs: 10, endMs: 40 }]
+  })
+  assert.equal(overlapped.workersCompletedMs, 50)
+  assert.equal(overlapped.inProgressMs, 0)
+  assert.equal(overlapped.coordinationMs, 50)
+
+  const empty = computeItemTimeBreakdown({ windowStartMs: 0, windowEndMs: 1000 })
+  assert.equal(empty.workersCompletedMs, 0)
+  assert.equal(empty.inProgressMs, 0)
+  assert.equal(empty.coordinationMs, 1000)
+  assert.deepEqual(empty.pendingPhases, ['workers', 'validator', 'ci'])
+
+  const invalid = computeItemTimeBreakdown({
+    windowStartMs: 10,
+    windowEndMs: 5,
+    workerIntervals: [{ startMs: 0, endMs: 20 }]
+  })
+  assert.equal(invalid.workersCompletedMs, undefined)
+  assert.equal(invalid.inProgressMs, undefined)
+  assert.equal(invalid.coordinationMs, undefined)
+  assert.deepEqual(invalid.pendingPhases, ['workers', 'validator', 'ci'])
+
+  assert.deepEqual(
+    subtractTimeIntervals(
+      [{ startMs: 0, endMs: 100 }],
+      [
+        { startMs: 20, endMs: 30 },
+        { startMs: 90, endMs: 120 }
+      ]
+    ),
+    [
+      { startMs: 0, endMs: 20 },
+      { startMs: 30, endMs: 90 }
+    ]
+  )
+})
+
+test('item-insights-reader: handoff resolve bot destino, alvo de abertura e workers filhos aninhados', async () => {
+  const fx = createFixture()
+  try {
+    const ownerSession = '11111111-1111-4111-8111-111111111111'
+    const targetSession = '22222222-2222-4222-8222-222222222222'
+    const childSession = '33333333-3333-4333-8333-333333333333'
+    const childDispatch = 'ctx_c0ffee'
+    const handoffMsg = 'msg_handoff1'
+    insertBotRecord(fx, { folder: 'team-lead', id: 'bot-team-lead', name: 'Team Lead' })
+    insertBotRecord(fx, {
+      folder: 'validador-entregas',
+      id: 'bot-validador',
+      name: 'Validador Entregas'
+    })
+    insertItem(fx, {
+      uid: 'uid-161',
+      number: 161,
+      ownerBotId: 'bot-team-lead',
+      chatId: ownerSession,
+      title: 'Drawer item 161',
+      createdAtMs: T(10, 0, 0),
+      updatedAtMs: T(12, 0, 0),
+      lastActivityAtMs: T(12, 0, 0)
+    })
+    insertLink(fx, 'uid-161', 'file', `file:${handoffMsg}`)
+    insertMessage(fx, {
+      id: handoffMsg,
+      from: `orca_session_id:${ownerSession}`,
+      to: `orca_session_id:${targetSession}`,
+      subject: 'Revisar entrega do Item #161',
+      type: 'handoff',
+      createdAtMs: T(11, 0, 0)
+    })
+    insertDelegation(fx, {
+      source: ownerSession,
+      target: targetSession,
+      messageId: handoffMsg,
+      lastAtMs: T(11, 0, 0)
+    })
+    insertDomainRecord(fx, targetSession, {
+      provider: 'opencode',
+      options: { model: 'opencode-go/deepseek-v4.1-flash#high' },
+      location: { launchDirectory: 'C:\\Users\\athos\\.orca\\bots\\validador-entregas' }
+    })
+    insertTask(fx, {
+      id: 'task_child',
+      title: 'Estágio 1/2: Validar entrega',
+      spec: 'Revisar PR #61.'
+    })
+    insertContext(fx, {
+      id: childDispatch,
+      taskId: 'task_child',
+      sessionId: childSession,
+      creatorSessionId: targetSession,
+      dispatchedAtMs: T(11, 5, 0),
+      completedAtMs: T(11, 35, 0)
+    })
+    insertFacts(fx, childDispatch, 'opencode-go/deepseek-v4.1-flash#high')
+    insertWorkerDispatch(fx, childDispatch, 'repo::C:/work/validador')
+    insertDomainRecord(fx, childSession, {
+      provider: 'opencode',
+      location: { launchDirectory: 'C:/work/repo' },
+      providerHandleChain: [{ handle: { nativeId: 'ses_child' } }]
+    })
+
+    const result = await readItemInsights(
+      { itemNumber: 161 },
+      { paths: fx.paths, nowMs: T(12, 0, 0), homedir: fx.dir }
+    )
+    assert.equal(result.found, true)
+    assert.equal(result.ownerBotId, 'bot-team-lead')
+    assert.equal(result.ownerBotName, 'Team Lead')
+    assert.equal(result.ownerBotFolder, 'team-lead')
+    assert.equal(result.chatId, ownerSession)
+    assert.equal(result.handoffs?.length, 1)
+    const handoff = result.handoffs?.[0]
+    assert.ok(handoff)
+    assert.equal(handoff?.sessionId, targetSession)
+    assert.equal(handoff?.chatId, targetSession)
+    assert.equal(handoff?.messageId, handoffMsg)
+    assert.equal(handoff?.handoffMessageId, handoffMsg)
+    assert.equal(handoff?.parentSessionId, ownerSession)
+    assert.equal(handoff?.sourceSessionId, ownerSession)
+    assert.equal(handoff?.subject, 'Revisar entrega do Item #161')
+    assert.equal(handoff?.depth, 1)
+    assert.equal(handoff?.targetBotId, 'bot-validador')
+    assert.equal(handoff?.botId, 'bot-validador')
+    assert.equal(handoff?.targetBotName, 'Validador Entregas')
+    assert.equal(handoff?.targetBotFolder, 'validador-entregas')
+    assert.equal(handoff?.workspaceId, 'repo::C:/work/validador')
+    assert.deepEqual(handoff?.workerDispatchIds, [childDispatch])
+    assert.equal(handoff?.workers.length, 1)
+    const child = handoff?.workers[0]
+    assert.equal(child?.dispatchId, childDispatch)
+    assert.equal(child?.ordinal, 1)
+    assert.equal(child?.workerLabel, 'Worker #1')
+    assert.equal(child?.stageLabel, 'Estágio 1/2')
+    assert.equal(child?.cleanTitle, 'Validar entrega')
+    assert.equal(child?.sessionId, childSession)
+    assert.equal(child?.creatorSessionId, targetSession)
+    assert.equal(child?.workspaceId, 'repo::C:/work/validador')
+    assert.equal(child?.source, 'delegation')
+    assert.equal(result.flow?.ownerBotId, 'bot-team-lead')
+    assert.equal(result.flow?.ownerBotName, 'Team Lead')
+    assert.equal(result.flow?.executorBotId, 'bot-validador')
+    assert.equal(result.flow?.executorBotName, 'Validador Entregas')
+    assert.equal(result.flow?.hasHandoff, true)
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test('item-insights-reader: handoff degrada sem inventar bot quando destino não existe em bots', async () => {
+  const fx = createFixture()
+  try {
+    const ownerSession = 'aaaaaaaa-1111-4111-8111-111111111111'
+    const targetSession = 'bbbbbbbb-2222-4222-8222-222222222222'
+    const childSession = 'cccccccc-3333-4333-8333-333333333333'
+    const childDispatch = 'ctx_fa11ba'
+    const handoffMsg = 'msg_handoff2'
+    insertItem(fx, {
+      uid: 'uid-162',
+      number: 162,
+      ownerBotId: 'bot-team-lead',
+      chatId: ownerSession,
+      title: 'Handoff sem bot cadastrado',
+      createdAtMs: T(10, 0, 0),
+      updatedAtMs: T(12, 0, 0),
+      lastActivityAtMs: T(12, 0, 0)
+    })
+    insertLink(fx, 'uid-162', 'file', `file:${handoffMsg}`)
+    insertMessage(fx, {
+      id: handoffMsg,
+      from: `orca_session_id:${ownerSession}`,
+      to: `orca_session_id:${targetSession}`,
+      subject: 'Handoff para bot desconhecido',
+      type: 'handoff',
+      createdAtMs: T(11, 0, 0)
+    })
+    insertDelegation(fx, {
+      source: ownerSession,
+      target: targetSession,
+      messageId: handoffMsg,
+      lastAtMs: T(11, 0, 0)
+    })
+    insertDomainRecord(fx, targetSession, {
+      provider: 'opencode',
+      location: { launchDirectory: 'C:\\Users\\athos\\.orca\\bots\\bot-inexistente' }
+    })
+    insertContext(fx, {
+      id: childDispatch,
+      sessionId: childSession,
+      creatorSessionId: targetSession,
+      dispatchedAtMs: T(11, 5, 0),
+      completedAtMs: T(11, 35, 0)
+    })
+
+    const result = await readItemInsights(
+      { itemNumber: 162 },
+      { paths: fx.paths, nowMs: T(12, 0, 0), bots: [] }
+    )
+    assert.equal(result.ownerBotId, 'bot-team-lead')
+    assert.equal(result.ownerBotName, undefined)
+    assert.equal(result.handoffs?.length, 1)
+    const handoff = result.handoffs?.[0]
+    assert.equal(handoff?.sessionId, targetSession)
+    assert.equal(handoff?.chatId, targetSession)
+    assert.equal(handoff?.messageId, handoffMsg)
+    assert.equal(handoff?.targetBotId, undefined)
+    assert.equal(handoff?.targetBotName, undefined)
+    assert.equal(handoff?.botId, undefined)
+    assert.deepEqual(handoff?.workerDispatchIds, [childDispatch])
+    assert.equal(handoff?.workers[0]?.dispatchId, childDispatch)
+    assert.equal(result.flow?.hasHandoff, false)
+    assert.equal(result.flow?.executorBotId, undefined)
+    assert.equal(result.flow?.executorBotName, undefined)
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test('item-insights-reader: deduplica leituras longas por worker e por arquivo no fluxo real', async () => {
+  const fx = createFixture()
+  try {
+    const s1 = '11111111-aaaa-4111-8111-111111111111'
+    const s2 = '22222222-bbbb-4222-8222-222222222222'
+    insertItem(fx, {
+      uid: 'uid-dedupe',
+      number: 164,
+      title: 'Dedupe leituras',
+      createdAtMs: T(10, 0, 0),
+      updatedAtMs: T(11, 0, 0),
+      lastActivityAtMs: T(11, 0, 0)
+    })
+    insertContext(fx, {
+      id: 'ctx_w1',
+      sessionId: s1,
+      dispatchedAtMs: T(10, 0, 0),
+      completedAtMs: T(10, 30, 0),
+      originRef: 'bot-item:uid-dedupe'
+    })
+    insertContext(fx, {
+      id: 'ctx_w2',
+      sessionId: s2,
+      dispatchedAtMs: T(10, 10, 0),
+      completedAtMs: T(10, 50, 0),
+      originRef: 'bot-item:uid-dedupe'
+    })
+    insertDomainRecord(fx, s1, {
+      provider: 'opencode',
+      providerHandleChain: [{ handle: { nativeId: 'ses_w1' } }]
+    })
+    insertDomainRecord(fx, s2, {
+      provider: 'opencode',
+      providerHandleChain: [{ handle: { nativeId: 'ses_w2' } }]
+    })
+    insertOpencodeSession(fx, 'ses_w1', { id: 'deepseek-v4.1-flash', providerID: 'opencode-go' })
+    insertOpencodeSession(fx, 'ses_w2', { id: 'deepseek-v4.1-flash', providerID: 'opencode-go' })
+    insertOpencodePart(fx, 'p_a1', 'ses_w1', T(10, 5, 0), {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        input: { filePath: 'C:\\Repo\\Docs\\BIG_A.md' },
+        output: 'a'.repeat(33 * 1024),
+        metadata: { truncated: false }
+      }
+    })
+    insertOpencodePart(fx, 'p_a2', 'ses_w1', T(10, 6, 0), {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        input: { filePath: 'c:/repo/docs/big_a.md' },
+        output: 'b'.repeat(34 * 1024),
+        metadata: { truncated: false }
+      }
+    })
+    insertOpencodePart(fx, 'p_b1', 'ses_w1', T(10, 7, 0), {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        input: { filePath: 'C:\\Repo\\Docs\\BIG_B.md' },
+        output: 'c'.repeat(36 * 1024),
+        metadata: { truncated: false }
+      }
+    })
+    insertOpencodePart(fx, 'p_b2', 'ses_w2', T(10, 20, 0), {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        input: { filePath: 'C:/Repo/docs/big_b.md' },
+        output: 'd'.repeat(35 * 1024),
+        metadata: { truncated: false }
+      }
+    })
+
+    const result = await readItemInsights(
+      { itemNumber: 164 },
+      { paths: fx.paths, nowMs: T(11, 0, 0), bots: [] }
+    )
+    assert.equal(result.workers.total, 2)
+    assert.equal(result.workers.items[0].dispatchId, 'ctx_w1')
+    assert.equal(result.workers.items[0].ordinal, 1)
+    assert.equal(result.workers.items[1].dispatchId, 'ctx_w2')
+    assert.equal(result.workers.items[1].ordinal, 2)
+    const longReads = result.skills.longReads
+    assert.equal(longReads.length, 2)
+    const bigA = longReads.find((entry) => entry.path.includes('BIG_A.md'))
+    assert.ok(bigA)
+    assert.equal(bigA?.path, 'C:\\Repo\\Docs\\BIG_A.md')
+    assert.equal(bigA?.count, 2)
+    assert.equal(bigA?.outputBytes, 34 * 1024)
+    assert.deepEqual(bigA?.sources, ['W#1'])
+    const bigB = longReads.find((entry) => entry.path.includes('BIG_B.md'))
+    assert.ok(bigB)
+    assert.equal(bigB?.count, 2)
+    assert.equal(bigB?.outputBytes, 36 * 1024)
+    assert.deepEqual(bigB?.sources, ['W#1', 'W#2'])
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test('item-insights-reader: distribuição de tempo não absorve worker em curso na coordenação', async () => {
+  const fx = createFixture()
+  try {
+    const createdAt = T(9, 50, 0)
+    const now = T(11, 0, 0)
+    insertItem(fx, {
+      uid: 'uid-time',
+      number: 165,
+      title: 'Tempo em curso',
+      createdAtMs: createdAt,
+      updatedAtMs: now,
+      lastActivityAtMs: now
+    })
+    insertContext(fx, {
+      id: 'ctx_done',
+      status: 'completed',
+      dispatchedAtMs: T(10, 0, 0),
+      completedAtMs: T(10, 20, 0),
+      originRef: 'bot-item:uid-time'
+    })
+    insertContext(fx, {
+      id: 'ctx_run',
+      status: 'dispatched',
+      dispatchedAtMs: T(10, 15, 0),
+      originRef: 'bot-item:uid-time'
+    })
+
+    const result = await readItemInsights(
+      { itemNumber: 165 },
+      { paths: fx.paths, nowMs: now, bots: [] }
+    )
+    assert.equal(result.found, true)
+    assert.equal(result.time.totalMs, now - createdAt)
+    assert.equal(result.time.workersCompletedMs, 20 * 60 * 1000)
+    assert.equal(result.time.inProgressMs, 40 * 60 * 1000)
+    assert.equal(result.time.coordinationMs, 10 * 60 * 1000)
+    assert.deepEqual(result.time.pendingPhases, ['validator', 'ci'])
+    const bucket = (key: string) => result.time.buckets.find((entry) => entry.key === key)
+    assert.equal(bucket('workers')?.ms, 20 * 60 * 1000)
+    assert.equal(bucket('inProgress')?.ms, 40 * 60 * 1000)
+    assert.equal(bucket('coordination')?.ms, 10 * 60 * 1000)
+    assert.equal(result.workers.items.find((w) => w.dispatchId === 'ctx_done')?.inProgress, undefined)
+    assert.equal(result.workers.items.find((w) => w.dispatchId === 'ctx_run')?.inProgress, true)
+    assert.equal(
+      result.time.buckets.every(
+        (entry) => entry.ms === undefined || (Number.isFinite(entry.ms) && entry.ms >= 0)
+      ),
+      true
+    )
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test('item-insights-reader: triagem sem manifesto expõe estágios/workers reais sem falso vazio', async () => {
+  const fx = createFixture()
+  try {
+    insertItem(fx, {
+      uid: 'uid-frag',
+      number: 166,
+      title: 'Fatiamento sem manifesto',
+      createdAtMs: T(10, 0, 0),
+      updatedAtMs: T(11, 0, 0),
+      lastActivityAtMs: T(11, 0, 0)
+    })
+    insertTask(fx, {
+      id: 'task_f1',
+      title: 'Estagio 1/3: Dados e contratos',
+      spec: 'Implementar a camada de dados.'
+    })
+    insertTask(fx, {
+      id: 'task_f2',
+      title: 'Estagio 2/3: UI e testes',
+      spec: 'Atualizar renderização e testes.'
+    })
+    insertContext(fx, {
+      id: 'ctx_f1',
+      taskId: 'task_f1',
+      dispatchedAtMs: T(10, 0, 0),
+      completedAtMs: T(10, 20, 0),
+      originRef: 'bot-item:uid-frag'
+    })
+    insertContext(fx, {
+      id: 'ctx_f2',
+      taskId: 'task_f2',
+      dispatchedAtMs: T(10, 25, 0),
+      completedAtMs: T(10, 50, 0),
+      originRef: 'bot-item:uid-frag'
+    })
+
+    const result = await readItemInsights(
+      { itemNumber: 166 },
+      { paths: fx.paths, nowMs: T(11, 0, 0), bots: [] }
+    )
+    assert.equal(result.triage.found, false)
+    assert.equal(result.triage.hasFormalManifesto, false)
+    assert.equal(result.triage.detectedStagesCount, 3)
+    assert.equal(result.triage.detectedWorkersCount, 2)
+    assert.deepEqual(result.triage.stages, [])
+    assert.ok(result.unavailable?.includes('manifesto'))
   } finally {
     fx.close()
     rmSync(fx.dir, { recursive: true, force: true })

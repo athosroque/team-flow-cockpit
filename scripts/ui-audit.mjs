@@ -619,6 +619,21 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         '.drawer .insights-section',
         document.querySelector('#drawer .insights-section[data-dom-key="drawer-insights"]')
       )
+      addOverflowEntry(
+        '.drawer .drawer-flow',
+        document.querySelector('#drawer .prop-row[data-dom-key="prop:flow:Fluxo"]')
+      )
+      addOverflowEntry('.drawer .drawer-done', document.querySelector('#drawer [data-dom-key="drawer-done"]'))
+      addOverflowEntry('.drawer .exec-handoff', document.querySelector('#drawer .exec-handoff'))
+      addOverflowEntry(
+        '.drawer .exec-handoff-workers',
+        document.querySelector('#drawer .exec-handoff-workers')
+      )
+      addOverflowEntry('.drawer .insights-audit-head', document.querySelector('#drawer .insights-audit-head'))
+      addOverflowEntry(
+        '.drawer .task-checklist-progress',
+        document.querySelector('#drawer .task-checklist-progress')
+      )
 
       const siblingGroups = []
       const seenContainers = new Set()
@@ -702,10 +717,38 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         }
       }
 
+      const drawerEl = document.getElementById('drawer')
+      if (drawerEl && isVisible(drawerEl)) {
+        addGroup('drawer-content', drawerEl.querySelector('.drawer-content'))
+        addGroup('drawer-prop-table', drawerEl.querySelector('.drawer .prop-table'))
+        addGroup('drawer-flow', drawerEl.querySelector('.drawer .drawer-flow'))
+        addGroup('drawer-done', drawerEl.querySelector('[data-dom-key="drawer-done"]'))
+        addGroup('drawer-done-head', drawerEl.querySelector('.drawer-done-head'))
+        addGroup('drawer-task-checklist', drawerEl.querySelector('.task-checklist-card'))
+        addGroup('drawer-exec-block', drawerEl.querySelector('[data-dom-key^="exec-block:"]'))
+        addGroup('drawer-exec-list', drawerEl.querySelector('.drawer .exec-list'))
+        for (const handoff of drawerEl.querySelectorAll('.exec-handoff')) {
+          const key = handoff.getAttribute('data-exec-handoff') || 'handoff'
+          addGroup(`drawer-handoff:${key}`, handoff)
+          addGroup(`drawer-handoff-head:${key}`, handoff.querySelector('.exec-handoff-head'))
+          addGroup(`drawer-handoff-workers:${key}`, handoff.querySelector('.exec-handoff-workers'))
+        }
+        for (const row of drawerEl.querySelectorAll('.exec-row')) {
+          const key = row.getAttribute('data-exec-dispatch') || labelOf(row).slice(0, 40)
+          addGroup(`drawer-exec-row:${key}`, row)
+        }
+      }
       const drawerInsights = document.querySelector('#drawer .insights-section[data-dom-key="drawer-insights"]')
       if (drawerInsights && isVisible(drawerInsights)) {
         addGroup('drawer-insights-section', drawerInsights)
-        for (const block of drawerInsights.querySelectorAll(':scope > .insights-block')) {
+        addGroup('drawer-insights-audit-head', drawerInsights.querySelector('.insights-audit-head'))
+        addGroup(
+          'drawer-insights-audit-body',
+          drawerInsights.querySelector(':scope > .insights-audit-body')
+        )
+        for (const block of drawerInsights.querySelectorAll(
+          ':scope > .insights-block, :scope > .insights-audit-body > .insights-block'
+        )) {
           const blockKey = (block.getAttribute('data-dom-key') || 'block').replace(/^drawer-insights-/, '')
           addGroup(`drawer-insights-block:${blockKey}`, block)
           const head = block.querySelector(':scope > .insights-block-head')
@@ -713,7 +756,7 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
           const triageMeta = block.querySelector(':scope > .insights-triage-meta')
           if (triageMeta) addGroup(`drawer-insights-triage-meta:${blockKey}`, triageMeta)
           for (const list of block.querySelectorAll(
-            ':scope > .insights-worker-list, :scope > .insights-stage-list, :scope > .insights-skill-list, :scope > .insights-long-list, :scope > .insights-subblock > .insights-long-list, :scope > .insights-time-legend, :scope > .insights-time-bar'
+            ':scope > .insights-stage-list, :scope > .insights-skill-list, :scope > .insights-long-list, :scope > .insights-subblock > .insights-long-list, :scope > .insights-time-legend, :scope > .insights-time-bar'
           )) {
             const listKey = (labelOf(list).match(/\.[\w-]+/) || ['list'])[0]
             addGroup(`drawer-insights-list:${blockKey}:${listKey}`, list)
@@ -721,11 +764,6 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         }
         for (const row of drawerInsights.querySelectorAll('.insights-stage-row')) {
           addGroup(`drawer-insights-stage-row:${labelOf(row).slice(0, 60)}`, row)
-        }
-        for (const row of drawerInsights.querySelectorAll('.insights-worker-row')) {
-          const key = row.getAttribute('data-insights-dispatch') || labelOf(row).slice(0, 40)
-          addGroup(`drawer-insights-worker-row:${key}`, row)
-          addGroup(`drawer-insights-worker-meta:${key}`, row.querySelector('.insights-worker-meta'))
         }
         for (const row of drawerInsights.querySelectorAll('.insights-skill-row')) {
           const key = (row.querySelector('.insights-skill-name')?.textContent || labelOf(row)).trim().slice(0, 40)
@@ -858,14 +896,6 @@ async function runScenario(browser, origin, scenario, outDir) {
         timeout: 5_000
       })
     }
-    for (const botId of scenario.setup?.expandCharts ?? []) {
-      const toggleSelector = `.bot-card[data-bot-card="${botId}"] [data-bot-chart-toggle]`
-      await page.waitForSelector(toggleSelector, { timeout: 5_000 })
-      await page.click(toggleSelector)
-      await page.waitForSelector(`.bot-card[data-bot-card="${botId}"] .bot-chart-block`, {
-        timeout: 5_000
-      })
-    }
     await page.waitForTimeout(80)
     readyMs = Math.round(performance.now() - startedAt)
 
@@ -889,7 +919,19 @@ async function runScenario(browser, origin, scenario, outDir) {
 
     const clickRun = await runClickProbes(page, scenario.id)
     clickResult = evaluateClickContract({ scenarioId: scenario.id, probes: clickRun.probes })
-
+    for (const botId of scenario.setup?.expandCharts ?? []) {
+      const toggleSelector = `.bot-card[data-bot-card="${botId}"] [data-bot-chart-toggle]`
+      await page.waitForSelector(toggleSelector, { timeout: 5_000 })
+      await page.click(toggleSelector)
+      await page.waitForSelector(`.bot-card[data-bot-card="${botId}"] .bot-chart-block`, {
+        timeout: 5_000
+      })
+    }
+    for (const selector of scenario.setup?.clickAfterProbes ?? []) {
+      await page.waitForSelector(selector, { timeout: 5_000 })
+      await page.click(selector)
+      await page.waitForTimeout(40)
+    }
     const antiDupData = await collectAntiDuplicationData(page)
     antiDupResult = evaluateAntiDuplication(antiDupData)
 
