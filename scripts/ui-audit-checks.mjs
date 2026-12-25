@@ -448,7 +448,7 @@ const CLICK_PROBES = {
     {
       id: 'worker2-static-icon-no-action',
       kind: 'static',
-      selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-head > .worker-icon'
+      selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-row-1 > .worker-icon'
     },
     {
       id: 'worker2-static-worker-label-no-action',
@@ -457,8 +457,12 @@ const CLICK_PROBES = {
     },
     toggleProbe('worker2-toggle-open', 'ctx_ui153_orca_dev_w2', '.thread-toggle', true),
     toggleProbe('worker2-toggle-close', 'ctx_ui153_orca_dev_w2', '.thread-toggle', false),
-    toggleProbe('worker2-metrics-open', 'ctx_ui153_orca_dev_w2', '.metrics-dd-btn', true),
-    toggleProbe('worker2-metrics-toggle-close', 'ctx_ui153_orca_dev_w2', '.thread-toggle', false),
+    toggleProbe('worker2-metrics-open', 'ctx_ui153_orca_dev_w2', '.metrics-dd-btn', true, {
+      target: 'chart'
+    }),
+    toggleProbe('worker2-metrics-close', 'ctx_ui153_orca_dev_w2', '.metrics-dd-btn', false, {
+      target: 'chart'
+    }),
     {
       id: 'session-title-open-bot',
       kind: 'open-bot',
@@ -541,8 +545,12 @@ const CLICK_PROBES = {
     },
     toggleProbe('arquiteto-toggle-open', 'ctx_ui153_arquiteto_w1', '.thread-toggle', true),
     toggleProbe('arquiteto-toggle-close', 'ctx_ui153_arquiteto_w1', '.thread-toggle', false),
-    toggleProbe('arquiteto-metrics-open', 'ctx_ui153_arquiteto_w1', '.metrics-dd-btn', true),
-    toggleProbe('arquiteto-metrics-toggle-close', 'ctx_ui153_arquiteto_w1', '.thread-toggle', false),
+    toggleProbe('arquiteto-metrics-open', 'ctx_ui153_arquiteto_w1', '.metrics-dd-btn', true, {
+      target: 'chart'
+    }),
+    toggleProbe('arquiteto-metrics-close', 'ctx_ui153_arquiteto_w1', '.metrics-dd-btn', false, {
+      target: 'chart'
+    }),
     {
       id: 'arquiteto-ended-chat',
       kind: 'open-bot',
@@ -552,7 +560,7 @@ const CLICK_PROBES = {
     {
       id: 'arquiteto-static-icon-no-action',
       kind: 'static',
-      selector: '.thread[data-thread-key="ctx_ui153_arquiteto_w1"] .thread-head > .worker-icon'
+      selector: '.thread[data-thread-key="ctx_ui153_arquiteto_w1"] .thread-row-1 > .worker-icon'
     },
     {
       id: 'arquiteto-static-worker-label-no-action',
@@ -618,8 +626,12 @@ const CLICK_PROBES = {
     },
     toggleProbe('platform-toggle-open', 'ctx_ui153_platform_w1', '.thread-toggle', true),
     toggleProbe('platform-toggle-close', 'ctx_ui153_platform_w1', '.thread-toggle', false),
-    toggleProbe('platform-metrics-open', 'ctx_ui153_platform_w1', '.metrics-dd-btn', true),
-    toggleProbe('platform-metrics-toggle-close', 'ctx_ui153_platform_w1', '.thread-toggle', false),
+    toggleProbe('platform-metrics-open', 'ctx_ui153_platform_w1', '.metrics-dd-btn', true, {
+      target: 'chart'
+    }),
+    toggleProbe('platform-metrics-close', 'ctx_ui153_platform_w1', '.metrics-dd-btn', false, {
+      target: 'chart'
+    }),
     {
       id: 'platform-ended-chat',
       kind: 'open-bot',
@@ -691,6 +703,7 @@ function normalizeDropdownStateMap(dropdowns) {
     const item = source[key] ?? {}
     normalized[key] = {
       body: Boolean(item.body),
+      chartOpen: Boolean(item.chartOpen),
       toggleAria: item.toggleAria === null || item.toggleAria === undefined ? null : Boolean(item.toggleAria),
       pillAria: item.pillAria === null || item.pillAria === undefined ? null : Boolean(item.pillAria)
     }
@@ -817,22 +830,32 @@ export function evaluateClickContract(input = {}) {
         const threadKey = probe?.threadKey ?? ''
         if (!threadKey) addIssue('threadKey ausente no probe de toggle')
         const expectedOpen = Boolean(expected.open)
+        const targetChart = probe?.target === 'chart'
         const beforeState = before[threadKey] ?? null
         const afterState = after[threadKey] ?? null
         if (!beforeState || !afterState) {
           addIssue(`thread ${threadKey} não encontrado no estado de dropdowns`)
         } else {
-          if (beforeState.body === expectedOpen) {
-            addIssue(`dropdown já estava ${expectedOpen ? 'aberto' : 'fechado'} antes do clique`)
+          const beforeField = targetChart ? beforeState.chartOpen : beforeState.body
+          const afterField = targetChart ? afterState.chartOpen : afterState.body
+          if (beforeField === expectedOpen) {
+            addIssue(
+              `${targetChart ? 'gráfico' : 'dropdown'} já estava ${expectedOpen ? 'aberto' : 'fechado'} antes do clique`
+            )
           }
-          if (afterState.body !== expectedOpen) {
-            addIssue(`dropdown deveria ficar ${expectedOpen ? 'aberto' : 'fechado'} após o clique`)
+          if (afterField !== expectedOpen) {
+            addIssue(
+              `${targetChart ? 'gráfico' : 'dropdown'} deveria ficar ${expectedOpen ? 'aberto' : 'fechado'} após o clique`
+            )
           }
-          if (afterState.toggleAria !== null && afterState.toggleAria !== expectedOpen) {
-            addIssue(`aria-expanded do .thread-toggle=${afterState.toggleAria}, esperado ${expectedOpen}`)
-          }
-          if (afterState.pillAria !== null && afterState.pillAria !== expectedOpen) {
-            addIssue(`aria-expanded do .metrics-dd-btn=${afterState.pillAria}, esperado ${expectedOpen}`)
+          if (targetChart) {
+            if (afterState.pillAria !== null && afterState.pillAria !== expectedOpen) {
+              addIssue(`aria-expanded do .metrics-dd-btn=${afterState.pillAria}, esperado ${expectedOpen}`)
+            }
+          } else {
+            if (afterState.toggleAria !== null && afterState.toggleAria !== expectedOpen) {
+              addIssue(`aria-expanded do .thread-toggle=${afterState.toggleAria}, esperado ${expectedOpen}`)
+            }
           }
         }
         if (changed.length !== 1 || changed[0] !== threadKey) {

@@ -379,6 +379,130 @@ export function formatBotRoundTooltip(
   return lines.join('\n')
 }
 
+export interface RoundBaseDelta {
+  roundNumber: number
+  context: number
+  base: number
+  delta: number
+  isDrop: boolean
+  cachePercent: string | null
+}
+
+function safeContext(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0
+}
+
+/** Formata Δ real da rodada: `+38,2k`, `-12,0k`, `+0`. Nunca NaN/undefined. */
+export function formatRoundDelta(delta: number): string {
+  if (typeof delta !== 'number' || !Number.isFinite(delta) || delta === 0) return '+0'
+  const magnitude = formatRoundToken(Math.abs(delta))
+  return delta > 0 ? `+${magnitude}` : `-${magnitude}`
+}
+
+/** % de cache real da própria rodada (`cacheRead / (input + cacheRead)`); `null` sem denominador. */
+export function formatRoundCachePercent(
+  round: Pick<TokenRound, 'input' | 'cacheRead'>
+): string | null {
+  const input = Number(round.input)
+  const cacheRead = Number(round.cacheRead)
+  if (!Number.isFinite(input) || !Number.isFinite(cacheRead) || input < 0 || cacheRead < 0) {
+    return null
+  }
+  const denominator = input + cacheRead
+  if (denominator <= 0) return null
+  return formatCacheHitPercent((cacheRead / denominator) * 100)
+}
+
+/**
+ * Barras `Base + Δ` por rodada usando só números reais da série:
+ * base = contexto herdado da rodada anterior (`min(ctx[i], ctx[i-1])`, 0 na 1ª);
+ * Δ = novo adicionado (`max(0, ctx[i] - ctx[i-1])`);
+ * queda/compactação (`ctx[i] < ctx[i-1]`): base = `ctx[i]` e Δ negativo na leitura.
+ */
+export function roundBaseDeltaAt(series: TokenRoundSeries, index: number): RoundBaseDelta {
+  const round = series.rounds[index]
+  const roundNumber = roundNumberAt(series, index)
+  const context = safeContext(round?.context)
+  const previous = index > 0 ? series.rounds[index - 1] : undefined
+  const cachePercent = round ? formatRoundCachePercent(round) : null
+  if (!previous) {
+    return {
+      roundNumber,
+      context,
+      base: 0,
+      delta: context,
+      isDrop: false,
+      cachePercent
+    }
+  }
+  const previousContext = safeContext(previous.context)
+  if (context < previousContext) {
+    return {
+      roundNumber,
+      context,
+      base: context,
+      delta: context - previousContext,
+      isDrop: true,
+      cachePercent
+    }
+  }
+  return {
+    roundNumber,
+    context,
+    base: previousContext,
+    delta: context - previousContext,
+    isDrop: false,
+    cachePercent
+  }
+}
+
+export function buildRoundBaseDeltaBars(
+  series: TokenRoundSeries,
+  startIndex: number,
+  endIndex: number
+): RoundBaseDelta[] {
+  const bars: RoundBaseDelta[] = []
+  const from = Math.max(0, Math.trunc(startIndex))
+  const to = Math.min(series.rounds.length, Math.max(from, Math.trunc(endIndex)))
+  for (let index = from; index < to; index += 1) {
+    bars.push(roundBaseDeltaAt(series, index))
+  }
+  return bars
+}
+
+export interface BaseDeltaTooltipOptions {
+  cacheMiss?: boolean
+  firstTurn?: boolean
+  timeText?: string
+}
+
+/** Tooltip real da barra `Base + Δ`: só números presentes no snapshot, sem texto ilustrativo. */
+export function formatBaseDeltaRoundTooltip(
+  botName: string,
+  bar: RoundBaseDelta,
+  round: Pick<TokenRound, 'input' | 'cacheRead' | 'cacheWrite' | 'context' | 'output'>,
+  effectiveCap: number,
+  options: BaseDeltaTooltipOptions = {}
+): string {
+  const when = options.timeText ? ` · ${options.timeText}` : ''
+  const health = botContextHealth(bar.context, effectiveCap)
+  const deltaText = formatRoundDelta(bar.delta)
+  const cachePart = bar.cachePercent ? ` · cache ${bar.cachePercent}` : ''
+  const lines = [
+    `${botName} · R${bar.roundNumber}${when} · ctx ${formatRoundToken(bar.context)} (${deltaText})${cachePart}`,
+    `ctx: ${formatRoundToken(bar.context)} (${formatContextPercent(bar.context, effectiveCap)} de ${formatCapLabel(effectiveCap)}) · ${contextTierLabel(health)}`,
+    `↑ novo: ${formatRoundToken(round.input)} · ↻ cache: ${formatRoundToken(round.cacheRead)} · ↓ saída: ${formatRoundToken(round.output)}`,
+    ...(bar.isDrop ? [`Compactação: contexto caiu ${formatRoundToken(Math.abs(bar.delta))} vs rodada anterior.`] : []),
+    ...(round.cacheWrite > 0 ? [`Cache escrito: ${formatRoundToken(round.cacheWrite)}`] : [])
+  ]
+  if (options.cacheMiss) {
+    lines.push('⚠ cache miss: contexto reenviado como entrada nova (cache anterior não reaproveitado).')
+  } else if (options.firstTurn) {
+    lines.push('1ª rodada da sessão (normal não ter cache ainda).')
+  }
+  return lines.join('\n')
+}
+
 export interface CacheHitRateOptions {
   /** Total de rodadas do escopo; `<= 1` oculta (1ª rodada/sem cache ainda, nunca 0% falso). */
   roundCount?: number | null

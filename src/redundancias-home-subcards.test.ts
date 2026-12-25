@@ -543,32 +543,31 @@ test('Item 121 partes 1-2: Home integrada sem subcard duplicado, 2 dados únicos
     assert.equal(initial.includes('class="mini-time'), false)
     assert.equal((subThread.match(/data-relative-kind="elapsed"/g) ?? []).length, 1)
 
-    // (6) Recolhido: pílulas compactas no cabeçalho.
+    // (6) Recolhido: pílula única ctx no cabeçalho, sem pílula duplicada de tokens.
     assert.ok(subThread.includes('ctx 42,4k · 4,2% · 5r'))
-    assert.ok(subThread.includes('↑44,0k ↓824'))
+    assert.equal(subThread.includes('↑44,0k ↓824'), false)
+    assert.equal(subThread.includes('bot-tokens'), false)
     assert.equal(subThread.includes('worker-telemetry'), false)
 
-    // Expande ctx_sub: telemetria completa uma vez no corpo e some do cabeçalho.
-    dom.root.dispatch('click', { target: new MockElement({ dataset: { toggleThread: 'ctx_sub' } }) })
+    // Pílula ctx abre o painel do Gráfico com a faixa completa de telemetria no cabeçalho interno.
+    dom.root.dispatch('click', {
+      target: new MockElement({ dataset: { toggleThreadChart: 'ctx_sub' } })
+    })
     let expanded = dom.root.innerHTML
     subThread = threadSlice(expanded, 'ctx_sub')
-    assert.ok(subThread.includes('class="worker-telemetry"'))
-    assert.ok(subThread.includes('data-thread-chart-toggle="ctx_sub"'))
-    assert.equal(subThread.includes('bot-chart-area'), false)
-    dom.root.dispatch('click', {
-      target: new MockElement({ dataset: { threadChartToggle: 'ctx_sub' } })
-    })
-    expanded = dom.root.innerHTML
-    subThread = threadSlice(expanded, 'ctx_sub')
+    assert.ok(subThread.includes('class="thread-chart-panel"'))
+    assert.ok(subThread.includes('data-thread-chart-panel="ctx_sub"'))
+    assert.ok(subThread.includes('class="thread-chart-telemetry"'))
+    assert.equal(subThread.includes('worker-telemetry'), false)
+    assert.equal(subThread.includes('data-thread-chart-toggle'), false)
+    assert.ok(subThread.includes('bot-chart-area'))
     assert.ok(subThread.includes('42,4k / 1M · 4,2%'))
     assert.ok(subThread.includes('↑ 44,0k'))
     assert.ok(subThread.includes('↻ 105,3k'))
     assert.ok(subThread.includes('↓ 824'))
     assert.equal(subThread.includes('bot-hbar'), false)
     assert.equal(subThread.includes('>última rodada<'), false)
-    assert.equal(subThread.includes('ctx 42,4k · 4,2% · 5r'), false)
-    assert.equal(subThread.includes('↑44,0k ↓824'), false)
-    assert.equal(subThread.includes('data-toggle-thread="ctx_sub" aria-expanded="false"'), false)
+    assert.ok(subThread.includes('data-toggle-thread-chart="ctx_sub" aria-expanded="true"'))
     // (7) legenda sem `Worker #N ·`; (8) total 5 <= 16 não repete `últimas 5 rodadas`.
     assert.ok(subThread.includes('<strong>5 rodadas</strong> · med 29,0k · pico 42,4k (4,2%)'))
     assert.equal(subThread.includes('Worker #1 · 5 rodadas'), false)
@@ -576,10 +575,9 @@ test('Item 121 partes 1-2: Home integrada sem subcard duplicado, 2 dados únicos
     const footSlice = subThread.slice(subThread.indexOf('bot-chart-foot'))
     assert.ok(footSlice.includes('total 43s'))
 
-    // Expande ctx_many (total 20 > 16): mantém `últimas 16 rodadas` e não repete Worker #N.
-    dom.root.dispatch('click', { target: new MockElement({ dataset: { toggleThread: 'ctx_many' } }) })
+    // Abre ctx_many (total 20 > 16): mantém `últimas 16 rodadas` e não repete Worker #N.
     dom.root.dispatch('click', {
-      target: new MockElement({ dataset: { threadChartToggle: 'ctx_many' } })
+      target: new MockElement({ dataset: { toggleThreadChart: 'ctx_many' } })
     })
     expanded = dom.root.innerHTML
     const manyThread = threadSlice(expanded, 'ctx_many')

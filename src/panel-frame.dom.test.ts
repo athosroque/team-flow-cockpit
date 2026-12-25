@@ -1886,14 +1886,13 @@ test('Estágio 3: legenda fica dentro do dropdown Gráfico, ausente no cabeçalh
     assert.ok(headStart >= 0 && gridStart > headStart)
     const head = html.slice(headStart, gridStart)
     assert.equal(head.includes('bots-legend'), false)
-    assert.equal(head.includes('cache (reaproveitado)'), false)
-    assert.equal(head.includes('>novo<'), false)
+    assert.equal(head.includes('+Δ novo'), false)
     assert.equal(head.includes('cache miss'), false)
 
     const cardBefore = sliceCard(html, 'bot-ring')
     assert.equal(cardBefore.includes('bots-legend'), false)
     assert.equal(cardBefore.includes('bot-chart-telemetry'), false)
-    assert.equal(cardBefore.includes('cache (reaproveitado)'), false)
+    assert.equal(cardBefore.includes('+Δ novo'), false)
     assert.equal(cardBefore.includes('cache-hit-pill'), false)
     assert.equal(cardBefore.includes('bot-tokens'), false)
     assert.equal(cardBefore.includes('bot-chart-area'), false)
@@ -1904,8 +1903,8 @@ test('Estágio 3: legenda fica dentro do dropdown Gráfico, ausente no cabeçalh
     assert.ok(cardAfter.includes('class="bot-chart-block"'))
     assert.ok(cardAfter.includes('bot-chart-telemetry'))
     assert.ok(cardAfter.includes('bots-legend bots-legend-inline'))
-    assert.ok(cardAfter.includes('cache (reaproveitado)'))
-    assert.ok(cardAfter.includes('>novo<'))
+    assert.ok(cardAfter.includes('>base<'))
+    assert.ok(cardAfter.includes('+Δ novo'))
     assert.ok(cardAfter.includes('cache miss'))
     assert.ok(cardAfter.includes('cache hit'))
     assert.ok(cardAfter.includes('↑ ') && cardAfter.includes('↻ ') && cardAfter.includes('↓ '))
@@ -1915,7 +1914,7 @@ test('Estágio 3: legenda fica dentro do dropdown Gráfico, ausente no cabeçalh
     assert.ok(panel.includes('bot-chart-telemetry'))
     assert.ok(panel.includes('cache-hit-pill'))
     assert.ok(panel.includes('bots-legend bots-legend-inline'))
-    assert.ok(panel.includes('cache (reaproveitado)') && panel.includes('>novo<') && panel.includes('cache miss'))
+    assert.ok(panel.includes('>base<') && panel.includes('+Δ novo') && panel.includes('cache miss'))
     assert.ok(panel.indexOf('bot-chart-telemetry') < panel.indexOf('bots-legend-inline'))
     assert.ok(panel.indexOf('bots-legend-inline') < panel.indexOf('bot-chart-area'))
 
@@ -1924,7 +1923,7 @@ test('Estágio 3: legenda fica dentro do dropdown Gráfico, ausente no cabeçalh
       html.indexOf('data-dom-key="bots-grid"')
     )
     assert.equal(headAfter.includes('bots-legend'), false)
-    assert.equal(headAfter.includes('cache (reaproveitado)'), false)
+    assert.equal(headAfter.includes('+Δ novo'), false)
   } finally {
     dom.dispose()
   }
@@ -4047,6 +4046,160 @@ test('Item 161: gráfico de bot inicia recolhido, expande no clique, preserva no
     assert.equal(active.includes('bot-chart-area'), false)
   } finally {
     dom.setVisibility('hidden', true)
+    dom.dispose()
+  }
+})
+
+function item167Snapshot(): TelemetrySnapshot {
+  const snapshot = item152Snapshot()
+  const bot = snapshot.bots.find((entry) => entry.id === 'bot-click')!
+  const worker = bot.activeWorkers.find((entry) => entry.dispatchId === 'ctx_click_worker')!
+  const seriesRounds: TokenRoundSeries = {
+    rounds: [
+      {
+        atMs: NOW - 90_000,
+        input: 10_000,
+        cacheRead: 90_000,
+        cacheWrite: 0,
+        context: 100_000,
+        output: 400
+      },
+      {
+        atMs: NOW - 60_000,
+        input: 12_000,
+        cacheRead: 126_200,
+        cacheWrite: 0,
+        context: 138_200,
+        output: 500
+      },
+      {
+        atMs: NOW - 30_000,
+        input: 86_000,
+        cacheRead: 4_000,
+        cacheWrite: 0,
+        context: 90_000,
+        output: 300,
+        cacheMiss: true
+      }
+    ],
+    total: 3,
+    medianContext: 100_000,
+    peakContext: 138_200,
+    peakRound: 2,
+    lastContext: 90_000,
+    missCount: 1
+  }
+  worker.rounds = seriesRounds
+  worker.tokens = {
+    input: 108_000,
+    cacheRead: 220_200,
+    output: 1_200,
+    cacheWrite: 0,
+    reasoning: 0
+  }
+  worker.toolLog = {
+    telemetryAvailable: true,
+    entries: [
+      {
+        timestampMs: NOW - 5_000,
+        timeBrt: '10:55:00',
+        tool: 'bash',
+        target: 'npm test -- worker-pool',
+        status: 'ok'
+      }
+    ]
+  }
+  worker.tasks = item151Checklist([
+    ['Abrir subcard', 'done'],
+    ['Validar gráfico Base + Δ', 'in_progress'],
+    ['Reportar evidência', 'pending']
+  ])
+  return snapshot
+}
+
+test('Item 167: subcard worker em 3 linhas, pílula ctx abre Gráfico com telemetria interna, Tools limpo e Base + Δ real', async () => {
+  const dom = createDom(item167Snapshot())
+  await mountPanelFrameFresh('item167-subcard')
+  for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+    await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+  }
+  try {
+    const workerKey = 'ctx_click_worker'
+    const threadMarkup = () => sliceThread(dom.root.innerHTML, workerKey)
+    let html = threadMarkup()
+    assert.equal((html.match(/class="thread-row thread-row-\d/g) ?? []).length >= 3, true)
+    assert.equal(html.includes('bot-tokens'), false, 'L2 não repete pílula ↑in ↓out')
+    assert.equal(html.includes('Gráfico</button>'), false, 'não duplica botão Gráfico')
+    assert.equal(html.includes('worker-telemetry'), false, 'sem caixa solta de telemetria')
+    assert.ok(html.includes('ctx 90,0k · 9,0% · 3r'))
+    assert.ok(html.includes('thread-tasks-toggle'))
+    assert.ok(html.includes('▸ ☑ 1/3'))
+    assert.ok(html.includes('data-toggle-tool-log="ctx_click_worker" aria-expanded="false"'))
+
+    // Apenas Tools aberto: só o log de tools, sem telemetria/gráfico soltos.
+    clickDom(dom, { toggleToolLog: workerKey })
+    html = dom.root.innerHTML
+    assert.ok(html.includes('thread-tool-log:ctx_click_worker'))
+    assert.equal(html.includes('thread-body:ctx_click_worker'), false)
+    assert.equal(html.includes('thread-chart-panel'), false)
+    assert.equal(html.includes('worker-telemetry'), false)
+    assert.ok(html.includes('thread-chart-telemetry') === false)
+
+    // Pílula ctx abre o painel do Gráfico: faixa completa no topo + barras Base + Δ.
+    clickDom(dom, { toggleThreadChart: workerKey })
+    html = threadMarkup()
+    assert.ok(html.includes('data-thread-chart-panel="ctx_click_worker"'))
+    assert.ok(html.includes('data-toggle-thread-chart="ctx_click_worker" aria-expanded="true"'))
+    const panelStart = html.indexOf('data-thread-chart-panel="ctx_click_worker"')
+    const panelEnd = html.indexOf('class="thread-body"', panelStart)
+    const panel = html.slice(panelStart, panelEnd > panelStart ? panelEnd : undefined)
+    assert.ok(panel.includes('thread-chart-telemetry'))
+    assert.ok(panel.indexOf('thread-chart-telemetry') < panel.indexOf('bot-chart-area'))
+    assert.ok(panel.includes('90,0k / 1M · 9,0%'))
+    assert.ok(panel.includes('↑ 108,0k'))
+    assert.ok(panel.includes('↻ 220,2k'))
+    assert.ok(panel.includes('↓ 1,2k'))
+    assert.ok(panel.includes('cache hit 67%'))
+    assert.equal(panel.includes('NaN'), false)
+    assert.equal(panel.includes('height:-'), false)
+    assert.ok(panel.includes('bot-seg-base'))
+    assert.ok(panel.includes('bot-seg-delta'))
+    assert.ok(panel.includes('bot-seg-miss'))
+    assert.ok(panel.includes('data-base="100000" data-delta="38200"'))
+    assert.ok(panel.includes('data-base="90000" data-delta="-48200"'))
+    assert.ok(panel.includes('ctx-bar-green is-last is-miss'))
+    assert.ok(panel.includes('R3') && panel.includes('(-48,2k)'))
+    assert.ok(panel.includes('cache 4,4%'))
+    assert.ok(panel.includes('⚠ 1× cache miss'))
+
+    // Tarefas: toggle compacto da L3 expande o checklist e refresh preserva abertos.
+    const tasksToggle = new MockElement({ dataset: { toggleThreadTasks: `worker:${workerKey}` } })
+    tasksToggle.setAttribute('aria-expanded', 'false')
+    dom.root.dispatch('click', {
+      target: tasksToggle,
+      preventDefault: () => undefined,
+      stopPropagation: () => undefined
+    })
+    html = dom.root.innerHTML
+    assert.ok(html.includes('thread-tool-log:ctx_click_worker'))
+    assert.ok(html.includes('data-thread-chart-panel="ctx_click_worker"'))
+    assert.ok(html.includes('thread-chart-telemetry'))
+    assert.ok(html.includes('data-task-checklist-slot="worker:ctx_click_worker"'))
+    assert.equal(html.includes('task-checklist-card is-collapsed'), false)
+    assert.ok(html.includes('▾ ☑ 1/3'))
+    const refreshed = JSON.parse(JSON.stringify(item167Snapshot())) as TelemetrySnapshot
+    dom.emitSnapshot(refreshed)
+    html = dom.root.innerHTML
+    assert.ok(html.includes('thread-tool-log:ctx_click_worker'))
+    assert.ok(html.includes('data-thread-chart-panel="ctx_click_worker"'))
+    assert.equal(html.includes('task-checklist-card is-collapsed'), false)
+    assert.ok(html.includes('▾ ☑ 1/3'))
+
+    // Sem tarefas registradas: sem toggle compacto e sem cartão de checklist.
+    const sessionWithoutTasks = sliceThread(dom.root.innerHTML, 'session:bot-click:chat-running')
+    assert.equal(sessionWithoutTasks.includes('thread-tasks-toggle'), false)
+    assert.equal(sessionWithoutTasks.includes('task-checklist-card'), false)
+  } finally {
     dom.dispose()
   }
 })

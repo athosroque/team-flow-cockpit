@@ -3058,25 +3058,26 @@ test('Item 162 edge 2: gráfico interno de thread/chat inicia recolhido, abre no
     assert.equal(homeToggle!.getAttribute('aria-expanded'), 'false')
     assert.equal(card.querySelectorAll('.bot-chart-area').length, 0)
 
-    clickElement(dom, card.querySelector(`.thread[data-thread-key="${threadKey}"] .thread-toggle`)!)
+    const threadPillSelector = `.thread[data-thread-key="${threadKey}"] [data-toggle-thread-chart="${threadKey}"]`
+    assert.ok(card.querySelector(threadPillSelector))
+    assert.equal(card.querySelector(threadPillSelector)!.getAttribute('aria-expanded'), 'false')
+    assert.equal(card.querySelectorAll('.bot-chart-area').length, 0)
+    assert.equal(card.querySelector(`.thread[data-thread-key="${threadKey}"] .worker-telemetry`), null)
+
+    clickElement(dom, card.querySelector(threadPillSelector)!)
     card = cardOf(dom, 'bot-edge-chart')
-    const threadToggle = card.querySelector(`[data-thread-chart-toggle="${threadKey}"]`)
-    assert.ok(threadToggle)
-    assert.equal(threadToggle!.getAttribute('aria-expanded'), 'false')
-    assert.ok(threadToggle!.textContent.includes('▸ Gráfico'))
-    assert.ok(card.querySelector(`.thread[data-thread-key="${threadKey}"] .worker-telemetry`))
-    assert.equal(card.querySelectorAll('.worker-telemetry .bot-chart-area').length, 0)
+    assert.equal(card.querySelector(threadPillSelector)!.getAttribute('aria-expanded'), 'true')
+    assert.ok(card.querySelector(`.thread[data-thread-key="${threadKey}"] .thread-chart-panel`))
+    assert.ok(
+      card.querySelector(`.thread[data-thread-key="${threadKey}"] .thread-chart-telemetry`)
+    )
+    assert.equal(card.querySelectorAll('.bot-chart-area').length, 1)
+    assert.equal(card.querySelector(`.thread[data-thread-key="${threadKey}"] .worker-telemetry`), null)
 
     clickElement(dom, card.querySelector('[data-bot-chart-toggle="bot-edge-chart"]')!)
     card = cardOf(dom, 'bot-edge-chart')
     assert.equal(
       card.querySelector('[data-bot-chart-toggle="bot-edge-chart"]')!.getAttribute('aria-expanded'),
-      'true'
-    )
-    clickElement(dom, card.querySelector(`[data-thread-chart-toggle="${threadKey}"]`)!)
-    card = cardOf(dom, 'bot-edge-chart')
-    assert.equal(
-      card.querySelector(`[data-thread-chart-toggle="${threadKey}"]`)!.getAttribute('aria-expanded'),
       'true'
     )
     assert.equal(card.querySelectorAll('.bot-chart-area').length, 2)
@@ -3087,19 +3088,25 @@ test('Item 162 edge 2: gráfico interno de thread/chat inicia recolhido, abre no
       card.querySelector('[data-bot-chart-toggle="bot-edge-chart"]')!.getAttribute('aria-expanded'),
       'false'
     )
-    assert.equal(
-      card.querySelector(`[data-thread-chart-toggle="${threadKey}"]`)!.getAttribute('aria-expanded'),
-      'false'
-    )
+    assert.equal(card.querySelector(threadPillSelector)!.getAttribute('aria-expanded'), 'false')
     assert.equal(card.querySelectorAll('.bot-chart-area').length, 0)
 
     dom.setVisibility('visible', true)
     card = cardOf(dom, 'bot-edge-chart')
     clickElement(dom, card.querySelector('[data-bot-chart-toggle="bot-edge-chart"]')!)
     card = cardOf(dom, 'bot-edge-chart')
-    clickElement(dom, card.querySelector(`[data-thread-chart-toggle="${threadKey}"]`)!)
+    clickElement(dom, card.querySelector(threadPillSelector)!)
     card = cardOf(dom, 'bot-edge-chart')
     assert.equal(card.querySelectorAll('.bot-chart-area').length, 2)
+
+    // patchTelemetryDom (mesma revisão) reconcilia in-place sem fechar o painel do Gráfico.
+    const sameRevision = JSON.parse(JSON.stringify(edgeChartSnapshot())) as TelemetrySnapshot
+    dom.emitSnapshot(sameRevision)
+    card = cardOf(dom, 'bot-edge-chart')
+    assert.equal(card.querySelectorAll('.bot-chart-area').length, 2)
+    assert.equal(card.querySelector(threadPillSelector)!.getAttribute('aria-expanded'), 'true')
+    assert.ok(card.querySelector(`.thread[data-thread-key="${threadKey}"] .thread-chart-panel`))
+
     dom.emitPageHide()
     card = cardOf(dom, 'bot-edge-chart')
     assert.equal(card.querySelectorAll('.bot-chart-area').length, 0)
@@ -3107,10 +3114,7 @@ test('Item 162 edge 2: gráfico interno de thread/chat inicia recolhido, abre no
       card.querySelector('[data-bot-chart-toggle="bot-edge-chart"]')!.getAttribute('aria-expanded'),
       'false'
     )
-    assert.equal(
-      card.querySelector(`[data-thread-chart-toggle="${threadKey}"]`)!.getAttribute('aria-expanded'),
-      'false'
-    )
+    assert.equal(card.querySelector(threadPillSelector)!.getAttribute('aria-expanded'), 'false')
 
     const next = JSON.parse(JSON.stringify(edgeChartSnapshot())) as TelemetrySnapshot
     next.revision = 2
@@ -3122,9 +3126,9 @@ test('Item 162 edge 2: gráfico interno de thread/chat inicia recolhido, abre no
       card.querySelector('[data-bot-chart-toggle="bot-edge-chart"]')!.getAttribute('aria-expanded'),
       'false'
     )
-    const refreshedThreadToggle = card.querySelector(`[data-thread-chart-toggle="${threadKey}"]`)
-    if (refreshedThreadToggle) {
-      assert.equal(refreshedThreadToggle.getAttribute('aria-expanded'), 'false')
+    const refreshedThreadPill = card.querySelector(threadPillSelector)
+    if (refreshedThreadPill) {
+      assert.equal(refreshedThreadPill.getAttribute('aria-expanded'), 'false')
     }
   } finally {
     dom.setVisibility('hidden', true)

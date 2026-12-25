@@ -1,6 +1,6 @@
 import { formatInlinePlain } from '../data/drawer-text'
 import { formatDispatchDuration, formatTokenUsageBreakdown, hasTokenUsage } from '../data/usage-format'
-import { DEFAULT_ROUND_BARS, botContextHealth, cacheHitRate, contextTier, contextTierLabel, detectCacheMissRound, effectiveContextCap, formatBotRoundTooltip, formatCacheHitLabel, formatCacheHitTooltip, formatCapLabel, formatContextPercent, formatRoundCount, formatRoundToken, formatRoundTooltip, formatSeriesSummary, formatTokenUsageWithCache, roundNumberAt, type CacheHitRate } from '../data/usage-rounds'
+import { DEFAULT_ROUND_BARS, botContextHealth, buildRoundBaseDeltaBars, cacheHitRate, contextTier, contextTierLabel, detectCacheMissRound, effectiveContextCap, formatBaseDeltaRoundTooltip, formatCacheHitLabel, formatCacheHitTooltip, formatCapLabel, formatContextPercent, formatRoundCount, formatRoundToken, formatRoundTooltip, formatSeriesSummary, formatTokenUsageWithCache, roundNumberAt, type CacheHitRate } from '../data/usage-rounds'
 import { formatBrasiliaDateTime, formatBrasiliaHourMinute, formatBrasiliaShortDateTime } from '../data/view-helpers'
 import { type BotNode, type DispatchUsage, type TokenRoundSeries, type TokenUsageSummary } from '../types'
 import { brtTimeRangeText, dumpPartialTitle, esc, relativeNow } from './shared'
@@ -141,30 +141,36 @@ export function botChartHtml(
   const visible = series.rounds.slice(-DEFAULT_ROUND_BARS)
   const startIndex = series.rounds.length - visible.length
   // Autoescala visual pelo pico das rodadas visíveis; cor/faixa segue sempre sobre o teto real.
-  const visualMax = Math.max(...visible.map((round) => Math.max(0, round.context)), 1)
-  const bars = visible
-    .map((round, offset) => {
+  const barModels = buildRoundBaseDeltaBars(series, startIndex, series.rounds.length)
+  const visualMax = Math.max(...barModels.map((bar) => Math.max(0, bar.context)), 1)
+  const bars = barModels
+    .map((bar, offset) => {
       const index = startIndex + offset
-      const roundNumber = roundNumberAt(series, index)
-      const total = Math.max(0, round.context)
+      const round = visible[offset]
+      const roundNumber = bar.roundNumber
+      const total = Math.max(0, bar.context)
       const health = botContextHealth(total, effectiveCap)
       const heightPct = total <= 0 ? 6 : Math.max(6, Math.min(100, (total / visualMax) * 100))
       const cacheMiss = botRoundCacheMiss(series, index)
-      const isLast = offset === visible.length - 1
+      const isLast = offset === barModels.length - 1
       let stackInner: string
       if (cacheMiss) {
         stackInner = '<div class="bot-seg-miss" style="height:100%"></div>'
       } else {
-        const newPct = total > 0 ? Math.min(100, Math.max(0, (round.input / total) * 100)) : 0
-        const cachePct = 100 - newPct
-        stackInner = `<div class="bot-seg-new" style="height:${newPct.toFixed(1)}%"></div><div class="bot-seg-cache" style="height:${cachePct.toFixed(1)}%"></div>`
+        const added = Math.max(0, bar.delta)
+        const denominator = bar.base + added
+        const baseShare = denominator > 0 ? (bar.base / denominator) * 100 : 100
+        const deltaShare = denominator > 0 ? (added / denominator) * 100 : 0
+        stackInner = `${added > 0 ? `<div class="bot-seg-delta" style="height:${deltaShare.toFixed(1)}%"></div>` : ''}<div class="bot-seg-base" style="height:${baseShare.toFixed(1)}%"></div>`
       }
-      const tooltip = formatBotRoundTooltip(bot.name, roundNumber, round, effectiveCap, {
+      const tooltip = formatBaseDeltaRoundTooltip(bot.name, bar, round, effectiveCap, {
         cacheMiss,
         firstTurn: roundNumber === 1,
         timeText: formatBrasiliaShortDateTime(round.atMs)
       })
-      return `<div class="bot-bar-col ctx-bar-${health}${isLast ? ' is-last' : ''}" data-round="${roundNumber}" data-ctx-tier="${health}" title="${esc(tooltip)}"><div class="bot-bar-stack" style="height:${heightPct.toFixed(1)}%">${stackInner}</div></div>`
+      const ariaLabel = `${bot.name} · R${roundNumber} · ctx ${formatRoundToken(bar.context)}`
+      const stateClass = `${cacheMiss ? ' is-miss' : ''}${bar.isDrop ? ' is-drop' : ''}`
+      return `<div class="bot-bar-col ctx-bar-${health}${isLast ? ' is-last' : ''}${stateClass}" data-round="${roundNumber}" data-ctx-tier="${health}" data-base="${bar.base}" data-delta="${bar.delta}" data-cache-miss="${cacheMiss ? '1' : '0'}" title="${esc(tooltip)}" aria-label="${esc(ariaLabel)}"><div class="bot-bar-stack" style="height:${heightPct.toFixed(1)}%">${stackInner}</div></div>`
     })
     .join('')
   const shown = Math.min(DEFAULT_ROUND_BARS, series.rounds.length)
@@ -202,8 +208,8 @@ export function botChartHtml(
 
 export function botsLegendHtml(inline = false): string {
   return `<div class="bots-legend${inline ? ' bots-legend-inline' : ''}" aria-label="Legenda única das barras">
-      <span class="bot-legend-item"><span class="bot-swatch cache" aria-hidden="true"></span>cache (reaproveitado)</span>
-      <span class="bot-legend-item"><span class="bot-swatch new" aria-hidden="true"></span>novo</span>
+      <span class="bot-legend-item"><span class="bot-swatch base" aria-hidden="true"></span>base</span>
+      <span class="bot-legend-item"><span class="bot-swatch new" aria-hidden="true"></span>+Δ novo</span>
       <span class="bot-legend-item"><span class="bot-swatch miss" aria-hidden="true"></span>cache miss</span>
     </div>`
 }

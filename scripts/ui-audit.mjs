@@ -337,10 +337,12 @@ async function readDropdownState(page) {
       const key = thread.getAttribute('data-thread-key') || ''
       if (!key) continue
       const body = thread.querySelector('.thread-body')
+      const chart = thread.querySelector('[data-thread-chart-panel]')
       const toggle = thread.querySelector('.thread-toggle')
       const pill = thread.querySelector('.metrics-dd-btn')
       state[key] = {
         body: Boolean(body),
+        chartOpen: Boolean(chart),
         toggleAria: toggle ? toggle.getAttribute('aria-expanded') === 'true' : null,
         pillAria: pill ? pill.getAttribute('aria-expanded') === 'true' : null
       }
@@ -664,6 +666,15 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         '.drawer .task-checklist-progress',
         document.querySelector('#drawer .task-checklist-progress')
       )
+      for (const row of document.querySelectorAll('.thread-row')) {
+        addOverflowEntry('.thread-row', row)
+      }
+      for (const panel of document.querySelectorAll('.thread-chart-panel')) {
+        addOverflowEntry('.thread-chart-panel', panel)
+      }
+      for (const telemetry of document.querySelectorAll('.thread-chart-telemetry')) {
+        addOverflowEntry('.thread-chart-telemetry', telemetry)
+      }
 
       const siblingGroups = []
       const seenContainers = new Set()
@@ -715,10 +726,19 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
           const threadHead = thread.querySelector(':scope > .thread-head')
           if (!threadHead) continue
           addGroup(`thread-head:${botId}:${threadKey}`, threadHead)
-          addGroup(`thread-head-main:${botId}:${threadKey}`, threadHead.querySelector('.thread-head-main'))
+          addGroup(`thread-row-1:${botId}:${threadKey}`, threadHead.querySelector('.thread-row-1'))
+          addGroup(`thread-row-2:${botId}:${threadKey}`, threadHead.querySelector('.thread-row-2'))
+          addGroup(`thread-row-3:${botId}:${threadKey}`, threadHead.querySelector('.thread-row-3'))
           addGroup(`thread-title-row:${botId}:${threadKey}`, threadHead.querySelector('.thread-title-row'))
           addGroup(`thread-legend:${botId}:${threadKey}`, threadHead.querySelector('.thread-legend'))
-          addGroup(`thread-head-meta:${botId}:${threadKey}`, threadHead.querySelector('.thread-head-meta'))
+          addGroup(`thread-head-meta:${botId}:${threadKey}`, threadHead.querySelector('.thread-row-1 .thread-head-meta'))
+          addGroup(`thread-row-2-meta:${botId}:${threadKey}`, threadHead.querySelector('.thread-row-2-meta'))
+          addGroup(`thread-row-3-meta:${botId}:${threadKey}`, threadHead.querySelector('.thread-row-3-meta'))
+          const chartPanel = thread.querySelector(':scope > .thread-chart-slot > .thread-chart-panel')
+          if (chartPanel) {
+            addGroup(`thread-chart-panel:${botId}:${threadKey}`, chartPanel)
+            addGroup(`thread-chart-telemetry:${botId}:${threadKey}`, chartPanel.querySelector('.thread-chart-telemetry'))
+          }
         }
         for (const row of card.querySelectorAll('.bot-secondary-chat-row')) {
           const rowKey = row.getAttribute('data-recent-chat-row') || ''

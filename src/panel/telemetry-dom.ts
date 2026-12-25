@@ -9,7 +9,9 @@ import { combineSeverityClass, cpuSeverityClass, formatSystemPercent, memorySeve
 import { type BotNode, type SessionTaskChecklist, type TelemetrySnapshot } from '../types'
 import { botActiveWorkerLinesHtml, botCardActivityHeadInnerHtml, botChatTaskChecklistSlotHtml, botHomeTaskChecklistSlotHtml, botsFilterContext, effectiveCardVisual, hostFilterButtonsHtml, workerDispatchKey } from './bot-card'
 import { botActiveDelegationFor, botChartAreaForPatch, botChartSlotHtml, botContextColHtml, botContextTitle, botDelegationDropdownInnerHtml, botDelegationDropdownSlotHtml, botDelegationPillInnerHtml, botDelegationPillSlotHtml, botEffectiveContextCap, botFootInnerHtml, botHomeCollapseSlotInnerHtml, botHomeCollapseStateFor, botHomePromptLineFor, botMissBadge, botRecentCollapseHtmlInner, botRecentCollapseStateFor, botRowFootSlotHtml, botStateSlotHtml, botVisualStateFor, cardActivitiesByBotIdFor, cardActivityFor, recentNonHomeChatHtml, type BotRecentCollapseState } from './bot-card-activity'
-import { activePanelLocale, botAttentionKinds, currentDrawerItem, currentDrawerItemKey, esc, panelStrings, relativeNow } from './shared'
+import { activePanelLocale, botAttentionKinds, currentDrawerItem, currentDrawerItemKey, currentWorkerOrdinalIndex, esc, panelStrings, relativeNow } from './shared'
+import { friendlyWorkerLabel, resolveLinkedItemForWorker } from '../data/subcard-view'
+import { workerTelemetryHtml } from './worker-thread'
 import { panelState } from './state'
 import { itemTaskChecklist, taskChecklistRenderOptions } from './task-checklist'
 import { sysChipMetricSpans, sysPopoverHtml, systemMetricsTitle } from './top-bar'
@@ -152,6 +154,8 @@ export function currentViewKey(snap: TelemetrySnapshot): string {
     snap.pairedServers ?? [],
     [...panelState.expandedThreads].sort(),
     [...panelState.expandedToolLogs].sort(),
+    [...panelState.expandedTaskChecklists].sort(),
+    [...panelState.collapsedTaskChecklists].sort(),
     [...panelState.expandedActivityIds].sort()
   ])
 }
@@ -544,6 +548,21 @@ export function updateTelemetrySlotsDom(snap: TelemetrySnapshot): void {
     const bot = botsById.get(el.getAttribute('data-bot-chart-slot') ?? '')
     if (!bot) continue
     patchSlotHtml(el, botChartAreaForPatch(bot, now), translate)
+  }
+  const ordinals = currentWorkerOrdinalIndex()
+  for (const el of panelState.root.querySelectorAll<HTMLElement>('[data-thread-chart-slot]')) {
+    const dispatchId = el.getAttribute('data-thread-chart-slot') ?? ''
+    if (!dispatchId) continue
+    let worker: (typeof snap.bots)[number]['activeWorkers'][number] | undefined
+    for (const bot of snap.bots) {
+      worker = bot.activeWorkers.find((candidate) => candidate.dispatchId === dispatchId)
+      if (worker) break
+    }
+    if (!worker) continue
+    const label = friendlyWorkerLabel(worker, ordinals, {
+      linkedItem: Boolean(resolveLinkedItemForWorker(worker, snap))
+    })
+    patchSlotHtml(el, workerTelemetryHtml(worker, label), translate)
   }
 }
 

@@ -156,7 +156,11 @@ export function buildWorkerPlusChatRunning() {
       bots: [orcaDev],
       items: [item]
     }),
-    setup: {},
+    setup: {
+      clickAfterProbes: [
+        '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .metrics-dd-btn'
+      ]
+    },
     expectedBotIds: ['bot-orca-dev'],
     checks: [
       {
@@ -211,8 +215,58 @@ export function buildWorkerPlusChatRunning() {
       {
         id: 'worker2-static-icon-visible',
         scopeBot: 'bot-orca-dev',
-        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-head > .worker-icon',
+        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-row-1 > .worker-icon',
         count: 1
+      },
+      {
+        id: 'worker2-subcard-3-lines',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-head > .thread-row',
+        count: 3
+      },
+      {
+        id: 'worker2-no-duplicate-tokens-pill',
+        scopeBot: 'bot-orca-dev',
+        selector:
+          '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .bot-tokens, .thread[data-thread-key="ctx_ui153_orca_dev_w2"] [data-thread-chart-toggle], .thread[data-thread-key="ctx_ui153_orca_dev_w2"] .worker-telemetry',
+        maxCount: 0
+      },
+      {
+        id: 'worker2-chart-panel-telemetry-header',
+        scopeBot: 'bot-orca-dev',
+        selector:
+          '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-chart-panel .thread-chart-telemetry',
+        count: 1,
+        textIncludes: ['ctx']
+      },
+      {
+        id: 'worker2-chart-panel-bars-base-delta',
+        scopeBot: 'bot-orca-dev',
+        selector:
+          '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-chart-panel .bot-chart-area .bot-bar-col',
+        minCount: 1,
+        attrIncludes: { title: 'ctx' }
+      },
+      {
+        id: 'worker2-chart-panel-segments',
+        scopeBot: 'bot-orca-dev',
+        selector:
+          '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-chart-panel .bot-seg-base, .thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-chart-panel .bot-seg-delta',
+        minCount: 1
+      },
+      {
+        id: 'worker2-tasks-toggle-visible',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-tasks-toggle',
+        count: 1,
+        textIncludes: ['☑', '3/6']
+      },
+      {
+        id: 'session-tasks-toggle-visible',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread.session .thread-tasks-toggle',
+        count: 1,
+        textIncludes: ['☑', '1/3']
       },
       {
         id: 'worker2-worker-label-static',

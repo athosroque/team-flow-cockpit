@@ -93,13 +93,53 @@ export function itemTaskChecklist(
   return best
 }
 
+function findTaskChecklistCard(toggle: HTMLElement, key: string): HTMLElement | null {
+  const ancestor = toggle.closest<HTMLElement>('.task-checklist-card')
+  if (ancestor) return ancestor
+  const scope = toggle.closest<HTMLElement>('.thread') ?? toggle.closest<HTMLElement>('#root, #drawer')
+  if (!scope || typeof scope.querySelector !== 'function') return null
+  const escapedKey = key.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+  return scope.querySelector<HTMLElement>(
+    `.task-checklist-card[data-task-checklist-key="${escapedKey}"]`
+  )
+}
+
+function syncTaskChecklistToggles(
+  toggle: HTMLElement,
+  key: string,
+  next: boolean,
+  str: PanelStrings
+): void {
+  const label = next ? str.tasksCollapse : str.tasksExpand
+  const updateAria = (el: HTMLElement): void => {
+    el.setAttribute('aria-expanded', next ? 'true' : 'false')
+    el.setAttribute('aria-label', label)
+    el.setAttribute('title', label)
+  }
+  updateAria(toggle)
+  if (toggle.classList?.contains('thread-tasks-toggle')) {
+    const suffix = (toggle.textContent ?? '').replace(/^[▸▾]\s*/, '')
+    toggle.textContent = `${next ? '▾' : '▸'} ${suffix}`
+  }
+  const scope = toggle.closest<HTMLElement>('.thread') ?? toggle.closest<HTMLElement>('#root, #drawer')
+  if (scope && typeof scope.querySelectorAll === 'function') {
+    const escapedKey = key.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+    for (const other of scope.querySelectorAll<HTMLElement>(
+      `[data-task-checklist-toggle="${escapedKey}"]`
+    )) {
+      if (other !== toggle) updateAria(other)
+    }
+  }
+}
+
 export function handleTaskChecklistToggle(toggle: HTMLElement, event: Event): void {
   event.preventDefault?.()
   event.stopPropagation?.()
-  const card = toggle.closest<HTMLElement>('.task-checklist-card')
+  const card = findTaskChecklistCard(toggle, toggle.dataset.taskChecklistToggle ?? '')
   const key =
     toggle.dataset.taskChecklistToggle ?? card?.dataset.taskChecklistKey ?? ''
   if (!key) return
+  const resolvedCard = card ?? findTaskChecklistCard(toggle, key)
   const slot = toggle.closest<HTMLElement>('[data-task-checklist-slot]')
   const current = toggle.getAttribute('aria-expanded') === 'true'
   const defaultExpanded = slot?.dataset.taskChecklistDefault
@@ -111,10 +151,20 @@ export function handleTaskChecklistToggle(toggle: HTMLElement, event: Event): vo
     panelState.expandedTaskChecklists,
     panelState.collapsedTaskChecklists
   )
-  if (card) card.classList.toggle('is-collapsed', !next)
-  toggle.setAttribute('aria-expanded', next ? 'true' : 'false')
+  if (resolvedCard) resolvedCard.classList.toggle('is-collapsed', !next)
   const str = panelStrings()
-  const label = next ? str.tasksCollapse : str.tasksExpand
-  toggle.setAttribute('aria-label', label)
-  toggle.setAttribute('title', label)
+  syncTaskChecklistToggles(toggle, key, next, str)
+}
+
+/** Toggle compacto da Linha 3: alterna o checklist da sessão e re-renderiza o subcard. */
+export function toggleThreadTaskPanel(key: string, event?: Event): void {
+  event?.preventDefault?.()
+  event?.stopPropagation?.()
+  if (!key) return
+  toggleTaskChecklistKey(
+    key,
+    false,
+    panelState.expandedTaskChecklists,
+    panelState.collapsedTaskChecklists
+  )
 }

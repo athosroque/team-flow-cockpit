@@ -116,7 +116,7 @@ export function buildHomeActiveWithChart() {
         scopeBot: 'bot-team-lead-3d',
         selector: '.bot-chart-block .bots-legend.bots-legend-inline',
         count: 1,
-        textIncludes: ['cache (reaproveitado)', 'novo', 'cache miss']
+        textIncludes: ['base', '+Δ novo', 'cache miss']
       },
       {
         id: 'context-ring-14pct',

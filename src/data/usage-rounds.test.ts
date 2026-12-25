@@ -11,6 +11,7 @@ import {
   botContextHealth,
   botTokenUsageParts,
   buildContextRingModel,
+  buildRoundBaseDeltaBars,
   cacheHitRate,
   cacheHitTone,
   contextPercentValue,
@@ -20,6 +21,7 @@ import {
   contextTierLabel,
   detectCacheMissRound,
   effectiveContextCap,
+  formatBaseDeltaRoundTooltip,
   formatBotContextSummary,
   formatBotRoundTooltip,
   formatBotTokenUsage,
@@ -28,11 +30,14 @@ import {
   formatCapLabel,
   formatContextPercent,
   formatContextSummary,
+  formatRoundCachePercent,
   formatRoundCount,
+  formatRoundDelta,
   formatRoundToken,
   formatRoundTooltip,
   formatSeriesSummary,
   formatTokenUsageWithCache,
+  roundBaseDeltaAt,
   roundNumberAt
 } from './usage-rounds'
 
@@ -532,4 +537,118 @@ test('Home limpa: 1ª rodada pós-/clear nunca vira cache miss e cache hit fica 
     cacheHitRate({ input: 0, cacheRead: 0 }, { roundCount: 0, afterContextBoundary: true }),
     null
   )
+})
+
+test('Barras Base + Δ: R1 inicial, crescimento, queda/compactação sem NaN, lista vazia e única rodada', () => {
+  const seriesOf = (rounds: TokenRound[]): TokenRoundSeries => ({
+    rounds,
+    total: rounds.length,
+    medianContext: 0,
+    peakContext: 0,
+    peakRound: 0,
+    lastContext: rounds.length ? rounds[rounds.length - 1].context : 0,
+    missCount: 0
+  })
+
+  assert.deepEqual(buildRoundBaseDeltaBars(seriesOf([]), 0, 10), [])
+  const single = seriesOf([round({ context: 10_000, input: 8_000, cacheRead: 2_000 })])
+  assert.equal(buildRoundBaseDeltaBars(single, 0, 10).length, 1)
+  const first = roundBaseDeltaAt(single, 0)
+  assert.equal(first.roundNumber, 1)
+  assert.equal(first.base, 0)
+  assert.equal(first.delta, 10_000)
+  assert.equal(first.isDrop, false)
+  assert.equal(first.cachePercent, '20%')
+
+  const growing = seriesOf([
+    round({ context: 100_000, input: 10_000, cacheRead: 90_000 }),
+    round({ context: 138_200, input: 12_000, cacheRead: 126_200 }),
+    round({ context: 138_200, input: 0, cacheRead: 0 })
+  ])
+  const grown = buildRoundBaseDeltaBars(growing, 0, 3)
+  assert.deepEqual(grown.map((bar) => [bar.base, bar.delta]), [
+    [0, 100_000],
+    [100_000, 38_200],
+    [138_200, 0]
+  ])
+  assert.equal(formatRoundDelta(grown[1].delta), '+38,2k')
+  assert.equal(formatRoundDelta(grown[2].delta), '+0')
+  assert.equal(grown[2].cachePercent, null)
+
+  const dropping = seriesOf([
+    round({ context: 210_000, input: 10_000, cacheRead: 200_000 }),
+    round({ context: 120_000, input: 5_000, cacheRead: 115_000 })
+  ])
+  const drop = roundBaseDeltaAt(dropping, 1)
+  assert.equal(drop.base, 120_000)
+  assert.equal(drop.delta, -90_000)
+  assert.equal(drop.isDrop, true)
+  assert.equal(formatRoundDelta(drop.delta), '-90,0k')
+  assert.equal(Number.isFinite(drop.base), true)
+  assert.equal(Number.isFinite(drop.delta), true)
+
+  const invalid = seriesOf([round({ context: Number.NaN }), round({ context: -500 })])
+  const nanBar = roundBaseDeltaAt(invalid, 0)
+  assert.equal(nanBar.context, 0)
+  assert.equal(nanBar.base, 0)
+  assert.equal(nanBar.delta, 0)
+  assert.equal(Number.isFinite(nanBar.delta), true)
+  const negativeBar = roundBaseDeltaAt(invalid, 1)
+  assert.equal(negativeBar.context, 0)
+  assert.equal(Number.isFinite(negativeBar.base), true)
+  assert.equal(Number.isFinite(negativeBar.delta), true)
+  assert.equal(formatRoundCachePercent({ input: 0, cacheRead: 0 }), null)
+  assert.equal(formatRoundCachePercent({ input: Number.NaN, cacheRead: 5 }), null)
+  assert.equal(formatRoundDelta(Number.NaN), '+0')
+})
+
+test('Tooltip Base + Δ usa só números reais, Δ negativo e cache real; sem NaN nem números inventados', () => {
+  const roundData = round({
+    context: 210_300,
+    input: 10_000,
+    cacheRead: 200_300,
+    output: 2_000,
+    cacheWrite: 0
+  })
+  const bar = {
+    roundNumber: 9,
+    context: 210_300,
+    base: 172_100,
+    delta: 38_200,
+    isDrop: false,
+    cachePercent: formatRoundCachePercent(roundData)
+  }
+  const tooltip = formatBaseDeltaRoundTooltip('Worker #1', bar, roundData, 1_000_000, {
+    timeText: '10/12/2026 14:00'
+  })
+  assert.ok(tooltip.includes('Worker #1 · R9 · 10/12/2026 14:00 · ctx 210,3k (+38,2k) · cache 95%'))
+  assert.ok(tooltip.includes('↑ novo: 10,0k · ↻ cache: 200,3k · ↓ saída: 2,0k'))
+  assert.equal(tooltip.includes('NaN'), false)
+  assert.equal(tooltip.includes('undefined'), false)
+
+  const dropRound = round({ context: 120_000, input: 5_000, cacheRead: 115_000, output: 500 })
+  const dropTooltip = formatBaseDeltaRoundTooltip(
+    'Worker #1',
+    { roundNumber: 2, context: 120_000, base: 120_000, delta: -90_000, isDrop: true, cachePercent: '96%' },
+    dropRound,
+    1_000_000,
+    { cacheMiss: true }
+  )
+  assert.ok(dropTooltip.includes('ctx 120,0k (-90,0k) · cache 96%'))
+  assert.ok(dropTooltip.includes('Compactação: contexto caiu 90,0k'))
+  assert.ok(dropTooltip.includes('cache miss'))
+
+  const zeroCache = round({ context: 50_000, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 })
+  const noCacheTooltip = formatBaseDeltaRoundTooltip(
+    'Worker #1',
+    { roundNumber: 1, context: 50_000, base: 0, delta: 50_000, isDrop: false, cachePercent: null },
+    zeroCache,
+    1_000_000,
+    { firstTurn: true }
+  )
+  assert.equal(noCacheTooltip.includes('NaN'), false)
+  assert.equal(noCacheTooltip.includes('undefined'), false)
+  assert.ok(noCacheTooltip.includes('R1 · ctx 50,0k (+50,0k)\n'))
+  assert.equal(noCacheTooltip.includes('· cache '), false)
+  assert.ok(noCacheTooltip.includes('1ª rodada'))
 })
