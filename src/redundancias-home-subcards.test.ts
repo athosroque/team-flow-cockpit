@@ -553,6 +553,13 @@ test('Item 121 partes 1-2: Home integrada sem subcard duplicado, 2 dados únicos
     let expanded = dom.root.innerHTML
     subThread = threadSlice(expanded, 'ctx_sub')
     assert.ok(subThread.includes('class="worker-telemetry"'))
+    assert.ok(subThread.includes('data-thread-chart-toggle="ctx_sub"'))
+    assert.equal(subThread.includes('bot-chart-area'), false)
+    dom.root.dispatch('click', {
+      target: new MockElement({ dataset: { threadChartToggle: 'ctx_sub' } })
+    })
+    expanded = dom.root.innerHTML
+    subThread = threadSlice(expanded, 'ctx_sub')
     assert.ok(subThread.includes('42,4k / 1M · 4,2%'))
     assert.ok(subThread.includes('↑ 44,0k'))
     assert.ok(subThread.includes('↻ 105,3k'))
@@ -571,6 +578,9 @@ test('Item 121 partes 1-2: Home integrada sem subcard duplicado, 2 dados únicos
 
     // Expande ctx_many (total 20 > 16): mantém `últimas 16 rodadas` e não repete Worker #N.
     dom.root.dispatch('click', { target: new MockElement({ dataset: { toggleThread: 'ctx_many' } }) })
+    dom.root.dispatch('click', {
+      target: new MockElement({ dataset: { threadChartToggle: 'ctx_many' } })
+    })
     expanded = dom.root.innerHTML
     const manyThread = threadSlice(expanded, 'ctx_many')
     assert.ok(manyThread.includes('últimas 16 rodadas'))

@@ -1330,6 +1330,7 @@ a.pr-pill:hover { filter: brightness(1.08); }
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  text-overflow: ellipsis;
   overflow-wrap: anywhere;
   min-width: 0;
   max-width: 100%;
@@ -1446,7 +1447,6 @@ a.pr-pill:hover { filter: brightness(1.08); }
   font-weight: 700;
 }
 .thread-worker-name { font-weight: 700; color: var(--tf-fg); white-space: nowrap; flex: 0 0 auto; }
-.thread-worker-tag { flex: 0 0 auto; }
 .thread-copy-id {
   border: 1px solid var(--tf-border); background: var(--tf-card); color: var(--tf-muted);
   border-radius: 4px; cursor: pointer; font: inherit; font-size: 10px; line-height: 1;

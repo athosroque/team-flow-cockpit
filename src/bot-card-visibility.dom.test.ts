@@ -1132,10 +1132,22 @@ function createDom(initialSnapshot: TelemetrySnapshot) {
       }
     }
   }
+  const windowListeners = new Map<string, MockListener[]>()
   const windowMock = {
     location: { search: '' },
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined
+    addEventListener: (type: string, listener: MockListener) => {
+      const list = windowListeners.get(type) ?? []
+      list.push(listener)
+      windowListeners.set(type, list)
+    },
+    removeEventListener: (type: string, listener: MockListener) => {
+      const list = windowListeners.get(type)
+      if (!list) return
+      windowListeners.set(
+        type,
+        list.filter((candidate) => candidate !== listener)
+      )
+    }
   }
   const storage = new Map<string, string>()
   const localStorageMock = {
@@ -1163,6 +1175,15 @@ function createDom(initialSnapshot: TelemetrySnapshot) {
     requests,
     emitSnapshot: (next: TelemetrySnapshot) => {
       for (const listener of [...(pluginListeners.get('snapshot') ?? [])]) listener(next)
+    },
+    setVisibility: (state: 'hidden' | 'visible', fire = true) => {
+      ;(doc as unknown as { visibilityState: string }).visibilityState = state
+      doc.hidden = state === 'hidden'
+      if (!fire) return
+      doc.dispatch('visibilitychange', {})
+    },
+    emitPageHide: () => {
+      for (const listener of [...(windowListeners.get('pagehide') ?? [])]) listener({})
     },
     dispose: () => {
       for (const key of bindings) {
@@ -1408,7 +1429,9 @@ test('Opção A base: prioridade estrita de tom no avatar/ponto (worker > chat >
     assert.equal(twoWorkers.querySelectorAll('.bot-worker-sub-line').length, 0)
     assert.equal(twoWorkers.querySelectorAll('.bot-worker-lines').length, 0)
     for (const thread of activeWorkerThreads) {
-      assert.equal(thread.querySelector('.bot-worker-sub-tag')!.textContent, '⚡ WORKER')
+      assert.match(thread.querySelector('.bot-worker-sub-tag')!.textContent, /^⚡ WORKER #\d+$/)
+      assert.equal(thread.querySelectorAll('.bot-worker-sub-tag').length, 1)
+      assert.equal(thread.querySelector('.thread-worker-name')!.textContent.includes('⚙ Worker'), false)
       assert.ok(thread.querySelector('.thread-state.st-worker-active'))
       assert.match(thread.querySelector('.thread-state')!.textContent, /^● rodando/)
       assert.equal(thread.textContent.includes('Executando'), false)
@@ -1551,13 +1574,15 @@ test('Opção A base: chat filho ativo em azul, ocioso recolhido e sub-linhas �
     assert.equal(activeThreads.length, 2)
     assert.ok(activeThreads[0].classList.contains('is-worker-linked'))
     assert.equal(activeThreads[1].classList.contains('is-worker-linked'), false)
-    assert.equal(activeThreads[0].querySelector('.bot-worker-sub-tag')!.textContent, '⚡ WORKER')
+    assert.match(activeThreads[0].querySelector('.bot-worker-sub-tag')!.textContent, /^⚡ WORKER #\d+$/)
     assert.ok(activeThreads[0].querySelector('.thread-state.st-worker-active'))
     assert.match(activeThreads[0].querySelector('.thread-state')!.textContent, /^● rodando · 1m/)
     assert.equal(activeThreads[0].textContent.includes('Executando'), false)
-    assert.equal(activeThreads[1].querySelector('.bot-worker-sub-tag')!.textContent, '⚡ WORKER')
+    assert.equal(activeThreads[0].querySelectorAll('.bot-worker-sub-tag').length, 1)
+    assert.match(activeThreads[1].querySelector('.bot-worker-sub-tag')!.textContent, /^⚡ WORKER #\d+$/)
     assert.match(activeThreads[1].querySelector('.thread-state')!.textContent, /^● rodando · 1m/)
     assert.equal(activeThreads[1].textContent.includes('Executando'), false)
+    assert.equal(activeThreads[1].querySelectorAll('.bot-worker-sub-tag').length, 1)
     const html = positions.innerHTML
     const threadsPos = html.indexOf('class="threads"')
     const recentSlotPos = html.indexOf('data-recent-chat-slot="bot-worker-positions"')
@@ -2280,7 +2305,9 @@ test('i18n EN: cabeçalho ocioso, pílulas, chat ativo, Recente, Home ociosa rec
     const workerBot = cardOf(dom, 'bot-en-worker')
     const activeThread = workerBot.querySelector('.thread.is-worker-active.st-worker-active')
     assert.ok(activeThread)
-    assert.equal(activeThread!.querySelector('.bot-worker-sub-tag')!.textContent, '⚡ WORKER')
+    assert.equal(activeThread!.querySelector('.bot-worker-sub-tag')!.textContent, '⚡ WORKER #1')
+    assert.equal(activeThread!.querySelectorAll('.bot-worker-sub-tag').length, 1)
+    assert.equal(activeThread!.textContent.includes('⚙ Worker'), false)
     assert.equal(activeThread!.querySelector('.thread-state')!.textContent, '● running · 1m')
     assert.equal(activeThread!.textContent.includes('Working'), false)
     assert.equal(workerBot.querySelectorAll('.bot-worker-sub-line').length, 0)
@@ -2782,7 +2809,9 @@ test('Regressão Desvio 3: worker ativo usa tom âmbar, ⚡ WORKER + ● rodando
       const thread = card.querySelector('.thread.is-worker-active.st-worker-active')
       assert.ok(thread, `${language}: thread de worker ativo deveria ter classes âmbar`)
       assert.equal(thread!.classList.contains('st-work'), false)
-      assert.equal(thread!.querySelector('.bot-worker-sub-tag')!.textContent, '⚡ WORKER')
+      assert.equal(thread!.querySelector('.bot-worker-sub-tag')!.textContent, '⚡ WORKER #1')
+      assert.equal(thread!.querySelectorAll('.bot-worker-sub-tag').length, 1)
+      assert.equal(thread!.textContent.includes('⚙ Worker'), false)
       const state = thread!.querySelector('.thread-state.st-worker-active')
       assert.ok(state)
       assert.equal(state!.textContent, expectedLabel)
@@ -2794,6 +2823,361 @@ test('Regressão Desvio 3: worker ativo usa tom âmbar, ⚡ WORKER + ● rodando
     } finally {
       dom.dispose()
     }
+  }
+})
+
+function edgeChartSnapshot(): TelemetrySnapshot {
+  const homeId = 'chat-home-bot-edge-chart'
+  const home = homeRef(homeId, NOW - 60_000)
+  const sessionSeries: TokenRoundSeries = {
+    rounds: [
+      {
+        atMs: NOW - 20_000,
+        input: 1_000,
+        cacheRead: 49_000,
+        cacheWrite: 0,
+        context: 50_000,
+        output: 100
+      }
+    ],
+    total: 1,
+    medianContext: 50_000,
+    peakContext: 50_000,
+    peakRound: 1,
+    lastContext: 50_000,
+    missCount: 0
+  }
+  const chartBot = makeBot({
+    id: 'bot-edge-chart',
+    name: 'Bot Edge Chart',
+    liveState: 'working',
+    chatScopeLabel: 'Home',
+    telemetryChat: home,
+    latestChat: home,
+    hasLocalTelemetry: true,
+    chatTelemetryAvailable: true,
+    chatRounds: roundsSeries(3, 50_000, NOW - 30_000),
+    modelContextLimit: HOME_CAP,
+    activeWorkers: [
+      homeSession('bot-edge-chart', 'Bot Edge Chart', { chatId: homeId }),
+      worker('session:bot-edge-chart:handoff-chat', {
+        parentBotId: 'bot-edge-chart',
+        parentBotName: 'Bot Edge Chart',
+        kind: 'session',
+        chatId: 'handoff-chat',
+        homeChat: false,
+        state: 'working',
+        rawState: 'working',
+        title: 'Dev: Handoff em execução',
+        fullTitle: 'Dev: Handoff em execução',
+        startedAtMs: NOW - 60_000,
+        stateStartedAtMs: NOW - 60_000,
+        rounds: sessionSeries
+      })
+    ]
+  })
+  return makeSnapshot([chartBot])
+}
+
+test('Item 162 edge 2: gráfico interno de thread/chat inicia recolhido, abre no clique e recolhe em visibilitychange/pagehide junto com o da Home', async () => {
+  const dom = createDom(edgeChartSnapshot())
+  try {
+    dom.setVisibility('visible', false)
+    await mountPanelFrame(dom, 'edge-thread-chart')
+    const threadKey = 'session:bot-edge-chart:handoff-chat'
+    let card = cardOf(dom, 'bot-edge-chart')
+    const homeToggle = card.querySelector('[data-bot-chart-toggle="bot-edge-chart"]')
+    assert.ok(homeToggle)
+    assert.equal(homeToggle!.getAttribute('aria-expanded'), 'false')
+    assert.equal(card.querySelectorAll('.bot-chart-area').length, 0)
+
+    clickElement(dom, card.querySelector(`.thread[data-thread-key="${threadKey}"] .thread-toggle`)!)
+    card = cardOf(dom, 'bot-edge-chart')
+    const threadToggle = card.querySelector(`[data-thread-chart-toggle="${threadKey}"]`)
+    assert.ok(threadToggle)
+    assert.equal(threadToggle!.getAttribute('aria-expanded'), 'false')
+    assert.ok(threadToggle!.textContent.includes('▸ Gráfico'))
+    assert.ok(card.querySelector(`.thread[data-thread-key="${threadKey}"] .worker-telemetry`))
+    assert.equal(card.querySelectorAll('.worker-telemetry .bot-chart-area').length, 0)
+
+    clickElement(dom, card.querySelector('[data-bot-chart-toggle="bot-edge-chart"]')!)
+    card = cardOf(dom, 'bot-edge-chart')
+    assert.equal(
+      card.querySelector('[data-bot-chart-toggle="bot-edge-chart"]')!.getAttribute('aria-expanded'),
+      'true'
+    )
+    clickElement(dom, card.querySelector(`[data-thread-chart-toggle="${threadKey}"]`)!)
+    card = cardOf(dom, 'bot-edge-chart')
+    assert.equal(
+      card.querySelector(`[data-thread-chart-toggle="${threadKey}"]`)!.getAttribute('aria-expanded'),
+      'true'
+    )
+    assert.equal(card.querySelectorAll('.bot-chart-area').length, 2)
+
+    dom.setVisibility('hidden', true)
+    card = cardOf(dom, 'bot-edge-chart')
+    assert.equal(
+      card.querySelector('[data-bot-chart-toggle="bot-edge-chart"]')!.getAttribute('aria-expanded'),
+      'false'
+    )
+    assert.equal(
+      card.querySelector(`[data-thread-chart-toggle="${threadKey}"]`)!.getAttribute('aria-expanded'),
+      'false'
+    )
+    assert.equal(card.querySelectorAll('.bot-chart-area').length, 0)
+
+    dom.setVisibility('visible', true)
+    card = cardOf(dom, 'bot-edge-chart')
+    clickElement(dom, card.querySelector('[data-bot-chart-toggle="bot-edge-chart"]')!)
+    card = cardOf(dom, 'bot-edge-chart')
+    clickElement(dom, card.querySelector(`[data-thread-chart-toggle="${threadKey}"]`)!)
+    card = cardOf(dom, 'bot-edge-chart')
+    assert.equal(card.querySelectorAll('.bot-chart-area').length, 2)
+    dom.emitPageHide()
+    card = cardOf(dom, 'bot-edge-chart')
+    assert.equal(card.querySelectorAll('.bot-chart-area').length, 0)
+    assert.equal(
+      card.querySelector('[data-bot-chart-toggle="bot-edge-chart"]')!.getAttribute('aria-expanded'),
+      'false'
+    )
+    assert.equal(
+      card.querySelector(`[data-thread-chart-toggle="${threadKey}"]`)!.getAttribute('aria-expanded'),
+      'false'
+    )
+
+    const next = JSON.parse(JSON.stringify(edgeChartSnapshot())) as TelemetrySnapshot
+    next.revision = 2
+    next.generatedAtMs = NOW + 1_000
+    dom.emitSnapshot(next)
+    card = cardOf(dom, 'bot-edge-chart')
+    assert.equal(card.querySelectorAll('.bot-chart-area').length, 0)
+    assert.equal(
+      card.querySelector('[data-bot-chart-toggle="bot-edge-chart"]')!.getAttribute('aria-expanded'),
+      'false'
+    )
+    const refreshedThreadToggle = card.querySelector(`[data-thread-chart-toggle="${threadKey}"]`)
+    if (refreshedThreadToggle) {
+      assert.equal(refreshedThreadToggle.getAttribute('aria-expanded'), 'false')
+    }
+  } finally {
+    dom.setVisibility('hidden', true)
+    dom.dispose()
+  }
+})
+
+function edgePolishSnapshot(): TelemetrySnapshot {
+  const longPedido =
+    'Revisar o pedido do card com reticências limpas sem cortar palavra ao meio no meio do texto exibido, mantendo o restante do contexto para garantir que o truncamento aconteça de forma legível no card do bot FIM-PEDIDO'
+  const shortPedido = 'Ajustar o card do bot'
+  const externalHome = homeRef('chat-home-edge-external', NOW - 15 * HOUR)
+  const externalSender = makeBot({
+    id: 'bot-edge-external',
+    name: 'Edge Externo',
+    liveState: 'working',
+    chatScopeLabel: 'Home',
+    telemetryChat: externalHome,
+    latestChat: externalHome,
+    hasLocalTelemetry: true,
+    chatTelemetryAvailable: true,
+    chatRounds: cleanSeries(NOW - HOUR),
+    modelContextLimit: HOME_CAP,
+    openItemsCount: 1,
+    lastActivityAtMs: NOW - 15 * HOUR
+  })
+  const externalTarget = makeBot({
+    id: 'bot-edge-ext-target',
+    name: 'Alvo-Edge',
+    folder: 'alvo-edge',
+    liveState: 'working',
+    activeWorkers: [
+      worker('ctx_edge_170', {
+        parentBotId: 'bot-edge-ext-target',
+        parentBotName: 'Alvo-Edge',
+        itemNumber: 170,
+        title: 'Executar item 170 no alvo',
+        state: 'working',
+        startedAtMs: NOW - 60_000
+      })
+    ]
+  })
+  const externalItem = item160({
+    number: 170,
+    title: 'Item delegado externo',
+    ownerBotId: 'bot-edge-external',
+    ownerBotName: 'Edge Externo',
+    assigneeBotName: 'Alvo-Edge',
+    linkedDispatches: ['ctx_edge_170']
+  })
+
+  const localHome = homeRef('chat-home-edge-local', NOW - 15 * HOUR)
+  const localSender = makeBot({
+    id: 'bot-edge-local',
+    name: 'Edge Local',
+    liveState: 'working',
+    chatScopeLabel: 'Home',
+    telemetryChat: localHome,
+    latestChat: localHome,
+    hasLocalTelemetry: true,
+    chatTelemetryAvailable: true,
+    chatRounds: cleanSeries(NOW - HOUR),
+    modelContextLimit: HOME_CAP,
+    openItemsCount: 1,
+    lastActivityAtMs: NOW - 20_000,
+    activeWorkers: [
+      worker('ctx_edge_local', {
+        parentBotId: 'bot-edge-local',
+        parentBotName: 'Edge Local',
+        title: 'Worker local edge',
+        state: 'working',
+        startedAtMs: NOW - 60_000
+      })
+    ]
+  })
+  const localTarget = makeBot({
+    id: 'bot-edge-local-target',
+    name: 'Alvo-Local-Edge',
+    folder: 'alvo-local-edge',
+    liveState: 'working',
+    activeWorkers: [
+      worker('ctx_edge_171', {
+        parentBotId: 'bot-edge-local-target',
+        parentBotName: 'Alvo-Local-Edge',
+        itemNumber: 171,
+        title: 'Executar item 171 no alvo',
+        state: 'working',
+        startedAtMs: NOW - 60_000
+      })
+    ]
+  })
+  const localItem = item160({
+    number: 171,
+    title: 'Item local com delegação',
+    ownerBotId: 'bot-edge-local',
+    ownerBotName: 'Edge Local',
+    assigneeBotName: 'Alvo-Local-Edge',
+    linkedDispatches: ['ctx_edge_171']
+  })
+
+  const longHome = homeRef('chat-home-edge-long', NOW - 30 * 60_000)
+  const longBot = makeBot({
+    id: 'bot-edge-long',
+    name: 'Edge Longo',
+    liveState: 'idle',
+    chatScopeLabel: 'Home',
+    telemetryChat: longHome,
+    latestChat: longHome,
+    hasLocalTelemetry: true,
+    chatTelemetryAvailable: true,
+    chatRounds: cleanSeries(NOW - HOUR),
+    modelContextLimit: HOME_CAP,
+    chatLastAsked: longPedido,
+    recentNonHomeChat: recentChat({
+      sessionId: 'chat-edge-long',
+      chatId: 'chat-edge-long',
+      title: 'Chat antigo longo'
+    }),
+    lastActivityAtMs: NOW - 30 * 60_000
+  })
+  const shortHome = homeRef('chat-home-edge-short', NOW - 30 * 60_000)
+  const shortBot = makeBot({
+    id: 'bot-edge-short',
+    name: 'Edge Curto',
+    liveState: 'idle',
+    chatScopeLabel: 'Home',
+    telemetryChat: shortHome,
+    latestChat: shortHome,
+    hasLocalTelemetry: true,
+    chatTelemetryAvailable: true,
+    chatRounds: cleanSeries(NOW - HOUR),
+    modelContextLimit: HOME_CAP,
+    chatLastAsked: shortPedido,
+    recentNonHomeChat: recentChat({
+      sessionId: 'chat-edge-short',
+      chatId: 'chat-edge-short',
+      title: 'Chat antigo curto'
+    }),
+    lastActivityAtMs: NOW - 30 * 60_000
+  })
+
+  const edges: FlowEdge[] = [
+    edge({
+      id: 'stage:local:bot-edge-external:170:autor',
+      fromBotId: 'bot-edge-external',
+      toBotId: 'bot-edge-ext-target',
+      itemNumber: 170
+    }),
+    edge({
+      id: 'worker:ctx_edge_170',
+      fromBotId: 'bot-edge-external',
+      toBotId: 'bot-edge-ext-target',
+      itemNumber: 170,
+      kind: 'worker-delegation',
+      label: 'ctx_edge_170 · Local'
+    }),
+    edge({
+      id: 'stage:local:bot-edge-local:171:autor',
+      fromBotId: 'bot-edge-local',
+      toBotId: 'bot-edge-local-target',
+      itemNumber: 171
+    }),
+    edge({
+      id: 'worker:ctx_edge_171',
+      fromBotId: 'bot-edge-local',
+      toBotId: 'bot-edge-local-target',
+      itemNumber: 171,
+      kind: 'worker-delegation',
+      label: 'ctx_edge_171 · Local'
+    })
+  ]
+  return makeSnapshot(
+    [externalSender, externalTarget, localSender, localTarget, longBot, shortBot],
+    { items: [externalItem, localItem], edges }
+  )
+}
+
+test('Item 162 edge 3: avatar neutro só com delegação externa, ativo com worker local, Pedido curto/longo e tag única ⚡ WORKER #N', async () => {
+  const dom = createDom(edgePolishSnapshot())
+  try {
+    await mountPanelFrame(dom, 'edge-polish')
+
+    const external = cardOf(dom, 'bot-edge-external')
+    assertActivityTone(external, 'idle')
+    assert.equal(external.querySelector('.bot-status-dot.st-idle') !== null, true)
+    assert.equal(external.querySelector('.bot-status-dot.st-work'), null)
+    assert.equal(external.querySelector('.bot-status-dot.st-rev'), null)
+    assert.equal(external.querySelector('.bot-status-dot.st-wait'), null)
+    assert.equal(external.getAttribute('data-bot-visual-state'), 'idle')
+    assert.ok(external.querySelector('.bot-delegation-toggle'))
+    assert.ok(external.querySelector('.bot-delegation-toggle')!.textContent.includes('Em execução via'))
+    assert.equal(external.querySelectorAll('.bot-state-work').length, 0)
+
+    const local = cardOf(dom, 'bot-edge-local')
+    assertActivityTone(local, 'worker')
+    assert.ok(local.querySelector('.bot-status-dot.st-work'))
+    assert.ok(local.querySelector('.bot-delegation-toggle'))
+    assert.ok(local.querySelector('.bot-delegation-toggle')!.textContent.includes('Em execução via'))
+    const localThread = local.querySelector('.thread.is-worker-active.st-worker-active')
+    assert.ok(localThread)
+    assert.equal(localThread!.querySelectorAll('.bot-worker-sub-tag').length, 1)
+    assert.equal(localThread!.querySelector('.bot-worker-sub-tag')!.textContent, '⚡ WORKER #1')
+    assert.equal(localThread!.textContent.includes('⚙ Worker'), false)
+
+    const longCard = cardOf(dom, 'bot-edge-long')
+    const longText = longCard.querySelector('.bot-home-prompt-text')!.textContent
+    assert.equal(longText.endsWith('…'), true)
+    assert.equal(Array.from(longText).length <= 120, true)
+    assert.equal(longText.includes('FIM-PEDIDO'), false)
+    assert.equal(longText.startsWith('Revisar o pedido do card'), true)
+    assert.ok(
+      (longCard.querySelector('.bot-home-prompt')!.getAttribute('title') ?? '').includes('FIM-PEDIDO')
+    )
+
+    const shortCard = cardOf(dom, 'bot-edge-short')
+    const shortText = shortCard.querySelector('.bot-home-prompt-text')!.textContent
+    assert.equal(shortText, 'Ajustar o card do bot')
+    assert.equal(shortText.includes('…'), false)
+  } finally {
+    dom.dispose()
   }
 })
 
@@ -2875,6 +3259,13 @@ test('UI Audit fixtures: cenários e checks anti-regressão renderizam sem falha
     Date.now = () => scenario.nowMs
     try {
       await mountPanelFrame(dom, `fixture-${scenario.id}`)
+      for (const dispatchId of scenario.setup?.expandThreads ?? []) {
+        const toggle = dom.root.querySelector(
+          `.thread[data-thread-key="${dispatchId}"] .thread-toggle`
+        )
+        assert.ok(toggle, `${scenario.id}: toggle da thread ausente para ${dispatchId}`)
+        clickElement(dom, toggle!)
+      }
       for (const probe of getClickProbes(scenario.id) as Array<Record<string, any>>) {
         if (probe.kind !== 'static' && probe.kind !== 'toggle') continue
         const el = dom.root.querySelector(String(probe.selector))
@@ -2887,6 +3278,11 @@ test('UI Audit fixtures: cenários e checks anti-regressão renderizam sem falha
         )
         assert.ok(toggle, `${scenario.id}: toggle de gráfico ausente para ${botId}`)
         clickElement(dom, toggle!)
+      }
+      for (const selector of scenario.setup?.clickAfterProbes ?? []) {
+        const el = dom.root.querySelector(String(selector))
+        assert.ok(el, `${scenario.id}: alvo pós-probes ausente para ${selector}`)
+        clickElement(dom, el!)
       }
       const results = evaluateScenarioChecks(dom, scenario.checks as Array<Record<string, any>>)
       const failed = results.filter((result) => !result.ok)

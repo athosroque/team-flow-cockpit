@@ -1,5 +1,10 @@
 import { assert, test } from 'orca/testing'
-import { cleanPedidoText, cleanPedidoTooltip, selectPedidoText } from './pedido-text'
+import {
+  cleanPedidoText,
+  cleanPedidoTooltip,
+  selectPedidoText,
+  truncatePedidoText
+} from './pedido-text'
 
 const STATUS_ENVELOPE =
   '──── From: ORCA_SESSION_ID:6FC2B1EB-7517-4449-B026-BCE2D3BB9EB5 (orca_session_id:6fc2b1eb-7517-4449-b026-bce2d3bb9eb5) (status) ──── Subject: Re: team-flow-cockpit: padronizar pilulas de tokens em estilo neutro no drawer\nItem 125 concluido\ne [Payload: {"requestId":"msg_1","botAnswer":{"from":"Orca-Dev"}}]'
@@ -96,6 +101,25 @@ test('pedido-text: pedido humano comum permanece intacto', () => {
     cleanPedidoText('  Pedido com  espaços\n  e quebra de linha  '),
     'Pedido com espaços e quebra de linha'
   )
+})
+
+test('pedido-text: truncamento limpo com … sem cortar palavra ao meio e sem … em texto curto', () => {
+  assert.equal(truncatePedidoText('Ajustar o card do bot', 120), 'Ajustar o card do bot')
+  assert.equal(truncatePedidoText('Ajustar o card do bot', 21), 'Ajustar o card do bot')
+  assert.equal(truncatePedidoText('Ajustar o card do bot', 21).endsWith('…'), false)
+
+  const long = 'Revisar o pedido do card com reticências limpas sem cortar palavra ao meio no meio do texto'
+  const cut = truncatePedidoText(long, 40)
+  assert.equal(cut.endsWith('…'), true)
+  assert.equal(Array.from(cut).length <= 40, true)
+  const kept = cut.slice(0, -1)
+  assert.equal(long.startsWith(kept), true)
+  assert.equal(long[kept.length] === ' ' || long[kept.length - 1] === ' ', true)
+  assert.equal(/(?:^|\s)\S+…$/.test(cut) || cut === '…', true)
+
+  const hard = truncatePedidoText('x'.repeat(80), 20)
+  assert.equal(hard, `${'x'.repeat(19)}…`)
+  assert.equal(truncatePedidoText('', 40), '')
 })
 
 test('pedido-text: cleanPedidoTooltip mantém tooltip legível e remove envelope, ORCA_SESSION_ID e marcadores técnicos', () => {

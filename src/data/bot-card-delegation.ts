@@ -526,20 +526,24 @@ function buildTargetLines(
   if (lines.length > 0) return lines
   if (!targetActivity.nonHomeChatActive || !targetActivity.activeChat) return []
   const activeChat = targetActivity.activeChat
-  const rawSession = rawSessionForChat(targetBot, activeChat)
-  const workerLabel = rawSession
-    ? friendlyWorkerLabel(rawSession, ctx.ordinalIndex, { linkedItem: Boolean(realItem) })
-    : null
   const rawChatTitle = typeof activeChat.title === 'string' ? activeChat.title.trim() : ''
   const origin = rawChatTitle
     ? resolveChatOrigin({ title: rawChatTitle }, ctx.originBots, ctx.locale)
     : null
-  const description = origin
-    ? sanitizeBotCardInlineText(
-        chatSubjectFor(origin, ctx.strings),
-        MAX_DELEGATION_DESCRIPTION_CHARS
-      ) || null
-    : null
+  const handoffChat = Boolean(origin && originMatchesSender(origin, ctx.senderBot))
+  const rawSession = rawSessionForChat(targetBot, activeChat)
+  const workerLabel = handoffChat
+    ? ctx.strings.botCardHandoffChatLabel
+    : rawSession
+      ? friendlyWorkerLabel(rawSession, ctx.ordinalIndex, { linkedItem: Boolean(realItem) })
+      : null
+  const description =
+    handoffChat || !origin
+      ? null
+      : sanitizeBotCardInlineText(
+          chatSubjectFor(origin, ctx.strings),
+          MAX_DELEGATION_DESCRIPTION_CHARS
+        ) || null
   const statusLabel = targetActivity.activeChatStatusLabel ?? activeChat.statusLabel
   return [
     liveLine(
@@ -593,6 +597,57 @@ function compareTargets(a: BotDelegationTargetSummary, b: BotDelegationTargetSum
 
 function lineKey(line: BotDelegationLiveLine): string {
   return [line.targetBotId, line.workerLabel ?? '', line.description ?? '', line.statusLabel].join('|')
+}
+
+function makeEntryDraft(signal: DelegationSignal, lines: BotDelegationLiveLine[]): EntryDraft {
+  const lineKeys = new Set<string>()
+  for (const line of lines) lineKeys.add(lineKey(line))
+  return {
+    itemId: signal.itemId,
+    itemNumberLabel: signal.itemNumberLabel,
+    title: signal.title,
+    titlePriority: signal.titlePriority,
+    canOpenDrawer: signal.canOpenDrawer,
+    lines: lines.slice(),
+    lineKeys
+  }
+}
+
+function draftsShareExecution(left: EntryDraft, right: EntryDraft): boolean {
+  if (
+    left.itemNumberLabel &&
+    right.itemNumberLabel &&
+    left.itemNumberLabel !== right.itemNumberLabel
+  ) {
+    return false
+  }
+  if (left.lineKeys.size > 0 && right.lineKeys.size > 0) {
+    for (const key of left.lineKeys) {
+      if (right.lineKeys.has(key)) return true
+    }
+    return false
+  }
+  return Boolean(
+    left.itemNumberLabel && right.itemNumberLabel && left.itemNumberLabel === right.itemNumberLabel
+  )
+}
+
+function mergeEntryDraft(into: EntryDraft, from: EntryDraft): void {
+  if (!into.itemId && from.itemId) {
+    into.itemId = from.itemId
+    into.itemNumberLabel = from.itemNumberLabel
+    into.canOpenDrawer = from.canOpenDrawer
+  }
+  if (from.titlePriority < into.titlePriority) {
+    into.title = from.title
+    into.titlePriority = from.titlePriority
+  }
+  for (const line of from.lines) {
+    const key = lineKey(line)
+    if (into.lineKeys.has(key)) continue
+    into.lineKeys.add(key)
+    into.lines.push(line)
+  }
 }
 
 function deriveContext(input: BotCardDelegationInput): DelegationContext {
@@ -673,6 +728,7 @@ export function deriveBotActiveDelegations(
     const targetSummary = summarizeTarget(targetBot, targetActivity, ctx.strings)
     targets.push(targetSummary)
 
+    const resolved: Array<{ key: string; draft: EntryDraft }> = []
     for (const [key, signal] of combined) {
       const lines = buildTargetLines(
         ctx,
@@ -681,35 +737,19 @@ export function deriveBotActiveDelegations(
         signal.realItem,
         signal.preferLinkedChat
       )
-      let draft = entriesByKey.get(key)
-      if (!draft) {
-        draft = {
-          itemId: signal.itemId,
-          itemNumberLabel: signal.itemNumberLabel,
-          title: signal.title,
-          titlePriority: signal.titlePriority,
-          canOpenDrawer: signal.canOpenDrawer,
-          lines: [],
-          lineKeys: new Set<string>()
-        }
-        entriesByKey.set(key, draft)
-      } else {
-        if (!draft.itemId && signal.itemId) {
-          draft.itemId = signal.itemId
-          draft.itemNumberLabel = signal.itemNumberLabel
-          draft.canOpenDrawer = signal.canOpenDrawer
-        }
-        if (signal.titlePriority < draft.titlePriority) {
-          draft.title = signal.title
-          draft.titlePriority = signal.titlePriority
-        }
+      const draft = makeEntryDraft(signal, lines)
+      const duplicate = resolved.find((entry) => draftsShareExecution(entry.draft, draft))
+      if (duplicate) mergeEntryDraft(duplicate.draft, draft)
+      else resolved.push({ key, draft })
+    }
+    for (const { key, draft } of resolved) {
+      const entryKey = draft.itemId ? `item:${draft.itemId}` : key
+      const existing = entriesByKey.get(entryKey)
+      if (!existing) {
+        entriesByKey.set(entryKey, draft)
+        continue
       }
-      for (const line of lines) {
-        const keyLine = lineKey(line)
-        if (draft.lineKeys.has(keyLine)) continue
-        draft.lineKeys.add(keyLine)
-        draft.lines.push(line)
-      }
+      mergeEntryDraft(existing, draft)
     }
   }
 

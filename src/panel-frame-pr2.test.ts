@@ -807,10 +807,19 @@ test('PR2 Estágio 1: painel principal com bots compactos, Modo Foco, header sep
 
     clickRoot(target({ toggleThread: 'ctx_focus_worker' }))
     html = dom.root.innerHTML
-    const threadStart = html.indexOf('data-dom-key="thread:ctx_focus_worker"')
+    let threadStart = html.indexOf('data-dom-key="thread:ctx_focus_worker"')
     assert.ok(threadStart >= 0, 'subcard do worker deveria existir')
-    const nextThread = html.indexOf('data-dom-key="thread:', threadStart + 10)
-    const subcard = html.slice(threadStart, nextThread > threadStart ? nextThread : html.length)
+    let nextThread = html.indexOf('data-dom-key="thread:', threadStart + 10)
+    let subcard = html.slice(threadStart, nextThread > threadStart ? nextThread : html.length)
+    assert.ok(subcard.includes('worker-telemetry'))
+    assert.ok(subcard.includes('data-thread-chart-toggle="ctx_focus_worker"'))
+    assert.equal(subcard.includes('bot-chart-area'), false)
+    clickRoot(target({ threadChartToggle: 'ctx_focus_worker' }))
+    html = dom.root.innerHTML
+    threadStart = html.indexOf('data-dom-key="thread:ctx_focus_worker"')
+    assert.ok(threadStart >= 0, 'subcard do worker deveria existir')
+    nextThread = html.indexOf('data-dom-key="thread:', threadStart + 10)
+    subcard = html.slice(threadStart, nextThread > threadStart ? nextThread : html.length)
     assert.ok(subcard.includes('worker-telemetry'))
     assert.ok(subcard.includes('ctx-pill'))
     assert.ok(subcard.includes('cache-hit-pill'))

@@ -5,6 +5,7 @@ import {
   buildWorkerOrdinalIndex,
   friendlyDispatchLabel,
   friendlyWorkerLabel,
+  friendlyWorkerTag,
   humanizeDispatchText,
   resolveLinkedItemForWorker,
   reviewStatusForItem,
@@ -92,6 +93,10 @@ test('Worker #N: numeracao deterministica cronologica por item/bot mantendo ctx_
   assert.equal(friendlyWorkerLabel(activeWorkers[3], index), 'Worker #1')
   assert.equal(friendlyWorkerLabel(activeWorkers[4], index, { linkedItem: true }), 'Chat de handoff')
   assert.equal(friendlyWorkerLabel(activeWorkers[4], index), 'Chat')
+  assert.equal(friendlyWorkerTag(activeWorkers[2], index, '⚡ WORKER'), '⚡ WORKER #2')
+  assert.equal(friendlyWorkerTag(activeWorkers[1], index, '⚡ WORKER'), '⚡ WORKER #1')
+  assert.equal(friendlyWorkerTag(activeWorkers[3], index, '⚡ WORKER'), '⚡ WORKER #1')
+  assert.equal(friendlyWorkerTag(activeWorkers[4], index, '⚡ WORKER'), '⚡ WORKER')
   // O dispatch tecnico continua identico no objeto e no tooltip de copia.
   assert.equal(activeWorkers[2].dispatchId, 'ctx_a')
   assert.equal(technicalIdCopyTitle(activeWorkers[2].dispatchId), 'Copiar ID técnico: ctx_a')

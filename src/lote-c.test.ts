@@ -1001,6 +1001,18 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.equal(html.includes('ctx 275,0k · 28% · 64r'), false)
     assert.equal(html.includes('↑275,0k ↓16,1k'), false)
     // Item 121 (7): legenda do gráfico sem repetir Worker #N; (8): últimas N só com total > 16.
+    html = dom.root.innerHTML
+    assert.ok(
+      html.includes('data-thread-chart-toggle="ctx_iso_worker" aria-expanded="false"')
+    )
+    dom.root.dispatch('click', {
+      target: new MockElement({ dataset: { threadChartToggle: 'ctx_iso_worker' } })
+    })
+    html = dom.root.innerHTML
+    assert.ok(
+      html.includes('data-thread-chart-toggle="ctx_iso_worker" aria-expanded="true"')
+    )
+    assert.ok(html.includes('bot-chart-area'))
     assert.equal(html.includes('Worker #4 · 64 rodadas'), false)
     assert.ok(html.includes('64 rodadas</strong> · med '))
     assert.ok(html.includes('últimas 3 rodadas'))
@@ -1034,6 +1046,23 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     dom.root.dispatch('click', { target: toggleSession })
     html = dom.root.innerHTML
     assert.ok(html.includes('class="worker-telemetry"'))
+    assert.ok(
+      html.includes(
+        'data-thread-chart-toggle="session:bot-teste:chat-handoff" aria-expanded="false"'
+      )
+    )
+    dom.root.dispatch('click', {
+      target: new MockElement({
+        dataset: { threadChartToggle: 'session:bot-teste:chat-handoff' }
+      })
+    })
+    html = dom.root.innerHTML
+    assert.ok(
+      html.includes(
+        'data-thread-chart-toggle="session:bot-teste:chat-handoff" aria-expanded="true"'
+      )
+    )
+    assert.ok(html.includes('bot-chart-area'))
     assert.equal(html.includes('Chat · 3 rodadas'), false)
     assert.ok(html.includes('3 rodadas</strong> · med '))
     assert.equal(html.includes('últimas 3 rodadas'), false, 'total 3 <= 16 não repete últimas N')

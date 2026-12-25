@@ -288,10 +288,10 @@ test('Melhoria 2: delegação para bot com chat ativo sem worker → pílula azu
   assert.equal(entry.targetLines.length, 1)
   const line = entry.targetLines[0]
   assert.ok(line)
-  assert.equal(line.workerLabel, null)
-  assert.equal(line.description, 'Revisar card do bot')
+  assert.equal(line.workerLabel, 'Chat de handoff')
+  assert.equal(line.description, null)
   assert.equal(line.statusLabel, '● ativo · 2m')
-  assert.equal(line.text, '↳ Revisora · Revisar card do bot · ● ativo · 2m')
+  assert.equal(line.text, '↳ Revisora · Chat de handoff · ● ativo · 2m')
   assert.equal(/·\s*·/.test(line.text), false)
 
   const en = deriveBotActiveDelegations({
@@ -302,8 +302,9 @@ test('Melhoria 2: delegação para bot com chat ativo sem worker → pílula azu
   })
   assert.equal(en.bannerPrefixText, 'Running via')
   assert.equal(en.targets[0]?.livePillText, '💬 active chat')
+  assert.equal(en.entries[0]?.targetLines[0]?.workerLabel, 'Handoff chat')
   assert.equal(en.entries[0]?.targetLines[0]?.statusLabel, '● active · 2m')
-  assert.equal(en.entries[0]?.targetLines[0]?.text, '↳ Revisora · Revisar card do bot · ● active · 2m')
+  assert.equal(en.entries[0]?.targetLines[0]?.text, '↳ Revisora · Handoff chat · ● active · 2m')
 
   const linkedChatBot = bot({
     id: 'bot-linked-chat',
@@ -554,6 +555,159 @@ test('Melhoria 2 — edge cases negativos: destino ocioso/concluído, auto-refer
   assert.equal(noItemEntry.title, 'Autor')
   assert.equal(JSON.stringify(noItemEntry).includes('Item #'), false)
   assert.equal(noItemEntry.targetLines[0]?.text.startsWith('↳ Sem Item · Worker #1 · '), true)
+})
+
+test('Melhoria 2 — edge: chat de handoff sem item + Item #160 no mesmo worker deduplicam para 1 entrada enriquecida', () => {
+  const lead = bot({ id: 'bot-lead', name: 'Team lead', folder: 'team-lead', hostId: 'local' })
+  const dev = bot({
+    id: 'bot-dev',
+    name: 'Orca-Dev',
+    folder: 'orca-dev',
+    hostId: 'local',
+    avatar: { kind: 'asset', src: 'assets/bot-mascots/D1.svg' },
+    accentHex: '#0284c7',
+    recentNonHomeChat: recentChat({
+      sessionId: 'chat-handoff-160',
+      chatId: 'chat-handoff-160',
+      title: 'Team lead: Revisar card do bot',
+      isRunning: true,
+      isActive: true,
+      status: 'active',
+      activityAtMs: NOW - 120_000,
+      lastActivityAtMs: NOW - 120_000
+    }),
+    activeWorkers: [
+      runWorker('ctx_160', {
+        parentBotId: 'bot-dev',
+        parentBotName: 'Orca-Dev',
+        itemNumber: 160,
+        title: 'Corrigir card do bot',
+        creatorSessionId: 'chat-handoff-160',
+        startedAtMs: NOW - 102_000
+      })
+    ]
+  })
+  const item160 = item({
+    number: 160,
+    title: 'Card do bot: visibilidade e recolhimento',
+    ownerBotId: 'bot-lead',
+    ownerBotName: 'Team lead',
+    assigneeBotName: 'Orca-Dev',
+    linkedDispatches: ['ctx_160']
+  })
+  const snap = snapshot(
+    [lead, dev],
+    [item160],
+    [
+      edge({
+        id: 'stage:local:bot-lead:160:autor',
+        fromBotId: 'bot-lead',
+        toBotId: 'bot-dev',
+        itemNumber: 160
+      }),
+      edge({
+        id: 'worker:ctx_160',
+        fromBotId: 'bot-lead',
+        toBotId: 'bot-dev',
+        itemNumber: 160,
+        kind: 'worker-delegation',
+        label: 'ctx_160 · Local'
+      })
+    ]
+  )
+  const result = deriveBotActiveDelegations({
+    senderBot: lead,
+    snapshot: snap,
+    nowMs: NOW,
+    locale: 'pt-BR'
+  })
+  assert.equal(result.hasActiveDelegation, true)
+  assert.equal(result.entries.length, 1)
+  const entry = result.entries[0]
+  assert.ok(entry)
+  assert.equal(entry.itemId, itemCompositeKey(item160, [lead, dev]))
+  assert.equal(entry.itemNumberLabel, 'Item #160')
+  assert.equal(entry.title, 'Card do bot: visibilidade e recolhimento')
+  assert.equal(entry.canOpenDrawer, true)
+  assert.equal(entry.targetLines.length, 1)
+  assert.equal(
+    entry.targetLines[0]?.text,
+    '↳ Orca-Dev · Worker #1 · Corrigir card do bot · ● rodando · 1m42s'
+  )
+
+  const en = deriveBotActiveDelegations({
+    senderBot: lead,
+    snapshot: snap,
+    nowMs: NOW,
+    locale: 'en'
+  })
+  assert.equal(en.entries.length, 1)
+  assert.equal(en.entries[0]?.itemNumberLabel, 'Item #160')
+  assert.equal(
+    en.entries[0]?.targetLines[0]?.text,
+    '↳ Orca-Dev · Worker #1 · Corrigir card do bot · ● running · 1m42s'
+  )
+})
+
+test('Melhoria 2 — edge: Items #101 e #102 no mesmo destino com workers distintos preservam as 2 entradas', () => {
+  const lead = bot({ id: 'bot-lead', name: 'Team lead', folder: 'team-lead', hostId: 'local' })
+  const dev = bot({
+    id: 'bot-dev',
+    name: 'Orca-Dev',
+    folder: 'orca-dev',
+    hostId: 'local',
+    activeWorkers: [
+      runWorker('ctx_101', {
+        parentBotId: 'bot-dev',
+        parentBotName: 'Orca-Dev',
+        itemNumber: 101,
+        title: 'Trabalho 101',
+        creatorSessionId: 'chat-101',
+        startedAtMs: NOW - 80_000
+      }),
+      runWorker('ctx_102', {
+        parentBotId: 'bot-dev',
+        parentBotName: 'Orca-Dev',
+        itemNumber: 102,
+        title: 'Trabalho 102',
+        creatorSessionId: 'chat-102',
+        startedAtMs: NOW - 70_000
+      })
+    ]
+  })
+  const items = [
+    item({
+      number: 101,
+      title: 'Item cento e um',
+      ownerBotId: 'bot-lead',
+      ownerBotName: 'Team lead',
+      assigneeBotName: 'Orca-Dev',
+      linkedDispatches: ['ctx_101'],
+      updatedAtMs: NOW - 90_000
+    }),
+    item({
+      number: 102,
+      title: 'Item cento e dois',
+      ownerBotId: 'bot-lead',
+      ownerBotName: 'Team lead',
+      assigneeBotName: 'Orca-Dev',
+      linkedDispatches: ['ctx_102'],
+      updatedAtMs: NOW - 60_000
+    })
+  ]
+  const result = deriveBotActiveDelegations({
+    senderBot: lead,
+    snapshot: snapshot([lead, dev], items),
+    nowMs: NOW,
+    locale: 'pt-BR'
+  })
+  assert.equal(result.hasActiveDelegation, true)
+  assert.equal(result.entries.length, 2)
+  const byLabel = new Map(result.entries.map((entry) => [entry.itemNumberLabel, entry]))
+  assert.equal(byLabel.get('Item #101')?.title, 'Item cento e um')
+  assert.equal(byLabel.get('Item #102')?.title, 'Item cento e dois')
+  assert.match(byLabel.get('Item #101')?.targetLines[0]?.text ?? '', /Trabalho 101 · ● rodando/)
+  assert.match(byLabel.get('Item #102')?.targetLines[0]?.text ?? '', /Trabalho 102 · ● rodando/)
 })
 
 test('Melhoria 2 — módulo puro é browser-safe e não hardcoda nomes locais/Xeon', () => {

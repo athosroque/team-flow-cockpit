@@ -225,6 +225,16 @@ export function friendlyDispatchLabel(
   return `Worker #${ordinal ?? 1}`
 }
 
+/** Tag unica do subcard de worker: `⚡ WORKER #N` (substitui `⚡ WORKER` + `⚙ Worker #N`). */
+export function friendlyWorkerTag(
+  worker: Pick<WorkerExecution, 'dispatchId' | 'kind'>,
+  index: WorkerOrdinalIndex | null | undefined,
+  tagPrefix = '⚡ WORKER'
+): string {
+  if (isSessionExecution(worker)) return tagPrefix
+  return `${tagPrefix} #${workerOrdinalFor(index, worker.dispatchId) ?? 1}`
+}
+
 /** Fallback seguro para dispatch nao indexado: ID curto, nunca `Worker #1` inventado. */
 export function shortDispatchFallbackId(dispatchId: string | null | undefined): string {
   const clean = normalizeId(dispatchId)

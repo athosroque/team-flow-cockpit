@@ -5,7 +5,9 @@ import {
   deriveBotCardActivity,
   deriveBotCardHomeCollapse,
   deriveBotCardRecentCollapse,
-  formatHomeDonutScopeText
+  formatHomeDonutScopeText,
+  hasLocalBotCardActivity,
+  sanitizeBotCardInlineText
 } from './bot-card-activity'
 import { getPanelStrings, translateUiTextToEnglish } from './i18n'
 import { toJsonSnapshot } from './json-snapshot'
@@ -1444,6 +1446,25 @@ test('Melhoria 3 — Home ociosa recolhida só com chat paralelo/worker ativo, c
     }).collapsedSummaryText,
     'Home (ociosa)'
   )
+})
+
+test('Item 162: truncamento limpo do Pedido em bot-card e detecção de atividade local', () => {
+  assert.equal(hasLocalBotCardActivity({ priorityTone: 'idle' }), false)
+  assert.equal(hasLocalBotCardActivity({ priorityTone: 'home' }), true)
+  assert.equal(hasLocalBotCardActivity({ priorityTone: 'chat' }), true)
+  assert.equal(hasLocalBotCardActivity({ priorityTone: 'worker' }), true)
+
+  const short = sanitizeBotCardInlineText('Ajustar o card do bot', 120)
+  assert.equal(short, 'Ajustar o card do bot')
+  assert.equal(short.includes('…'), false)
+
+  const long =
+    'Revisar o pedido do card com reticências limpas sem cortar palavra ao meio no meio do texto exibido'
+  const cut = sanitizeBotCardInlineText(long, 42)
+  assert.equal(cut.endsWith('…'), true)
+  assert.equal(Array.from(cut).length <= 42, true)
+  assert.equal(cut.includes('  '), false)
+  assert.equal(long.startsWith(cut.slice(0, -1)), true)
 })
 
 test('homeActive determinístico: liveState working sozinho nunca ativa a Home; graph-builder anexa sessão real quando a Home roda', () => {

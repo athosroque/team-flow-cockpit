@@ -11,6 +11,7 @@ Plugin Orca público `team-flow-cockpit` (v1.3.0, `trusted-worker`, painel HTML 
 - `src/protocol.ts` — contrato tipado painel↔worker.
 - `src/types.ts` — tipos JSON do snapshot e execuções.
 - Contratos de chat/Home (itens 145/148/158): **Opção C** com **Home limpa** sem rótulo, `recentNonHomeChat` e link `bot-secondary-chat-link`; `chat-origin.ts` (`resolveChatOrigin`) com rótulos `Passado por`/`Sent by`.
+- Polimento #162: `truncatePedidoText`/`MAX_CARD_PEDIDO_CHARS` em `pedido-text.ts`, `hasLocalBotCardActivity` em `bot-card-activity.ts`, `friendlyWorkerTag` (`⚡ WORKER #N`) em `subcard-view.ts`; delegação deduplica execução e usa `botCardHandoffChatLabel`; gráficos internos de thread (`expandedThreadCharts`) nascem recolhidos e resetam com os da Home em `visibilitychange`/`pagehide`.
 
 ## Dados críticos (âncoras exatas)
 
