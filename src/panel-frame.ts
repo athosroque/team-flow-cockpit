@@ -81,6 +81,7 @@ import {
   deriveBotCardHomeCollapse,
   deriveBotCardRecentCollapse,
   formatHomeDonutScopeText,
+  isRunningExecution,
   type BotCardActivity,
   type BotCardActiveWorkerSummary,
   type BotCardHomeCollapse,
@@ -3318,8 +3319,12 @@ function normalizeWorkerAlertText(value: string): string {
   return value.replace(/\b(?:in[_\s-]?progress)\b/gi, 'Executando')
 }
 
-function threadStatusClass(worker: WorkerExecution): string {
+function threadStatusClass(worker: WorkerExecution, isHomeThread = false): string {
   if (workerAttentionKind(worker) !== 'ok') return 'st-error'
+  if (isRunningExecution(worker)) {
+    if (isHomeThread) return 'st-work'
+    return isHomeSession(worker) ? 'st-chat-active' : 'st-worker-active'
+  }
   if (worker.state === 'working') return 'st-work'
   if (worker.state === 'waiting') return 'st-wait'
   if (worker.state === 'succeeded') return 'st-done'
@@ -4152,7 +4157,12 @@ function handleTaskChecklistToggle(toggle: HTMLElement, event: Event): void {
   toggle.setAttribute('title', label)
 }
 
-function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode): string {
+function workerThread(
+  worker: WorkerExecution,
+  now: number,
+  parentBot: BotNode,
+  linkedToDisplayedChat = false
+): string {
   const activeLocale = activePanelLocale(snapshot)
   const str = getPanelStrings(activeLocale)
   const thresholds = resolveThresholds(snapshot?.thresholds)
@@ -4167,6 +4177,13 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
     ? `<img class="worker-icon" src="${esc(assetUrl(worker.agentIconSrc))}" alt="${esc(worker.modelLabel)}" title="${esc(iconTitle)}" loading="lazy" draggable="false" />`
     : `<span class="worker-icon worker-icon-fallback" title="${esc(iconTitle)}" aria-hidden="true">⚙</span>`
   const isSession = worker.kind === 'session'
+  const isOwnHomeThread = isOwnHomeSession(worker, parentBot)
+  const attentionKind = workerAttentionKind(worker)
+  const activeChatSession =
+    isSession && !isOwnHomeThread && isRunningExecution(worker) && attentionKind === 'ok'
+  const activeWorkerThread =
+    !isSession && isRunningExecution(worker) && attentionKind === 'ok'
+  const activeThread = activeChatSession || activeWorkerThread
   const originBots = snapshot?.bots ?? []
   const sessionTitleRaw = worker.title ?? worker.fullTitle ?? 'Sessão viva'
   const sessionFullTitleRaw = worker.fullTitle ?? worker.title ?? 'Sessão viva'
@@ -4213,7 +4230,15 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   const startedAt = worker.stateStartedAtMs ?? worker.startedAtMs
   const elapsed = elapsedCompact(startedAt, now)
   const totalDuration = workerTotalDurationText(worker)
-  const stateTitle = `${threadStatusTitle(worker)}${elapsed ? ` · ${elapsed}` : ''}${totalDuration ? ` · ${totalDuration}` : ''}`
+  const activeStateLabel = activeChatSession
+    ? str.botCardChatStatus('')
+    : activeWorkerThread
+      ? str.botCardWorkerStatus('')
+      : ''
+  const activeStateVerb = activeStateLabel.replace(/^●\s*/, '')
+  const stateTitle = activeThread
+    ? `${activeStateVerb}${elapsed ? ` · ${elapsed}` : ''}${totalDuration ? ` · ${totalDuration}` : ''}`
+    : `${threadStatusTitle(worker)}${elapsed ? ` · ${elapsed}` : ''}${totalDuration ? ` · ${totalDuration}` : ''}`
   const stateStartTitle = startedAt ? `Início: ${formatBrasiliaDateTime(startedAt)}` : ''
   const hasTool = Boolean(worker.toolName || worker.toolInput)
   const headToolHtml =
@@ -4232,17 +4257,18 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   const stateTimeHtml = elapsed
     ? `<span data-relative-at="${startedAt}" data-relative-kind="elapsed"${stateStartTitle ? ` title="${esc(stateStartTitle)}"` : ''}>${esc(elapsed)}</span>`
     : ''
-  const stateBody = isSession
-    ? `● ${esc(threadStatusLabel(worker))}${elapsed ? ` · <span data-relative-at="${startedAt}" data-relative-kind="elapsed"${stateStartTitle ? ` title="${esc(stateStartTitle)}"` : ''}>${esc(elapsed)}</span>` : ''}`
-    : elapsed
-      ? `● <span class="thread-state-verb">${esc(threadStatusLabel(worker))} · </span>${stateTimeHtml}`
-      : `● ${esc(threadStatusLabel(worker))}`
+  const stateBody = activeThread
+    ? `${esc(activeStateLabel)}${stateTimeHtml ? ` · ${stateTimeHtml}` : ''}`
+    : isSession
+      ? `● ${esc(threadStatusLabel(worker))}${elapsed ? ` · <span data-relative-at="${startedAt}" data-relative-kind="elapsed"${stateStartTitle ? ` title="${esc(stateStartTitle)}"` : ''}>${esc(elapsed)}</span>` : ''}`
+      : elapsed
+        ? `● <span class="thread-state-verb">${esc(threadStatusLabel(worker))} · </span>${stateTimeHtml}`
+        : `● ${esc(threadStatusLabel(worker))}`
   const messageFull = worker.fullLastMessage ?? worker.lastMessage ?? ''
   const noteBlocks = resolveWorkerNoteBlocks(worker)
   const messageLine = noteBlocks.message
     ? `<div class="thread-line" data-dom-key="thread-message:${esc(worker.dispatchId)}"><span class="k">Última mensagem</span><span title="${esc(noteBlocks.message.full)}">${esc(noteBlocks.message.text)}</span></div>`
     : ''
-  const attentionKind = workerAttentionKind(worker)
   const activelyExecuting =
     worker.state === 'working' && !worker.permissionBlocked && attentionKind === 'ok'
   const attentionSummary = workerAttentionSummary(worker)
@@ -4294,7 +4320,10 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   const worktreeInline = wsLabelDisplay || branch
     ? `<span class="thread-legend-sep" aria-hidden="true">·</span><span class="thread-ws" title="${esc(wsTitle || worker.workspaceId || wsLabelDisplay)}">🌿 <span class="thread-ws-name">${esc(wsLabelDisplay || branch || '—')}</span>${branch && !branchRedundant ? ` <code title="${esc(rawBranch)}">${esc(branch)}</code>` : ''}</span>`
     : ''
-  const legendHtml = `<div class="thread-legend" data-dom-key="thread-legend:${esc(worker.dispatchId)}">${workerIdentityHtml}${copyButtonHtml}${worktreeInline}</div>`
+  const activeWorkerTagHtml = activeWorkerThread
+    ? `<span class="bot-worker-sub-tag thread-worker-tag">${esc(str.botCardWorkerTag)}</span>`
+    : ''
+  const legendHtml = `<div class="thread-legend" data-dom-key="thread-legend:${esc(worker.dispatchId)}">${activeWorkerTagHtml}${workerIdentityHtml}${copyButtonHtml}${worktreeInline}</div>`
   const reviewStatusHtml =
     reviewStatus && !activelyExecuting
       ? `<span class="pill thread-review-status ${reviewStatus.tone}" title="${esc(reviewStatus.title)}">${esc(reviewStatus.label)}</span>`
@@ -4337,8 +4366,15 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
   const peekHtml = peekState
     ? `<div class="thread-peek-slot">${renderTerminalPeekHtml(peekState, activeLocale)}</div>`
     : ''
+  const threadStateClass = threadStatusClass(worker, isOwnHomeThread)
+  const activeThreadClass = activeChatSession
+    ? ' is-chat-active'
+    : activeWorkerThread
+      ? ` is-worker-active${linkedToDisplayedChat ? ' is-worker-linked' : ''}`
+      : ''
+  const threadClass = `${threadStateClass}${attentionKind !== 'ok' ? ' permission' : ''}${isSession ? ' session' : ''}${activeThreadClass}`
   return `
-    <div class="thread ${threadStatusClass(worker)}${attentionKind !== 'ok' ? ' permission' : ''}${isSession ? ' session' : ''}" data-dom-key="thread:${esc(worker.dispatchId)}" data-thread-key="${esc(worker.dispatchId)}">
+    <div class="thread ${threadClass}" data-dom-key="thread:${esc(worker.dispatchId)}" data-thread-key="${esc(worker.dispatchId)}">
       <div class="thread-head">
         <button class="thread-toggle" data-toggle-thread="${esc(worker.dispatchId)}" aria-expanded="${expanded ? 'true' : 'false'}" title="${expanded ? 'Recolher' : 'Expandir'} thread">${arrow}</button>
         ${icon}
@@ -4357,7 +4393,7 @@ function workerThread(worker: WorkerExecution, now: number, parentBot: BotNode):
         </div>
         <div class="thread-head-meta">
           ${showHost ? hostPill(worker.host, worker.hostDetail, workerHostKind(worker)) : ''}
-          <span class="pill thread-state ${threadStatusClass(worker)}" title="${esc(stateTitle)}">${stateBody}</span>
+          <span class="pill thread-state ${threadStateClass}" title="${esc(stateTitle)}">${stateBody}</span>
           ${staleHint(worker, now)}
         </div>
       </div>
@@ -4433,14 +4469,23 @@ function botParallelSubcards(bot: BotNode): WorkerExecution[] {
   return [...workers, ...chats]
 }
 
+function workerDispatchKey(value: string | null | undefined): string {
+  return (value ?? '')
+    .trim()
+    .replace(/^(?:orca_session_id:)+/i, '')
+    .trim()
+    .toLowerCase()
+}
+
 function botScopePill(subcards: readonly WorkerExecution[]): string {
-  if (subcards.length === 0) return ''
   let workers = 0
   let chats = 0
   for (const worker of subcards) {
+    if (!isRunningExecution(worker)) continue
     if (isHomeSession(worker)) chats += 1
     else workers += 1
   }
+  if (workers === 0 && chats === 0) return ''
   const parts: string[] = []
   if (workers > 0) parts.push(`${workers} ${workers === 1 ? 'worker ativo' : 'workers ativos'}`)
   if (chats > 0) parts.push(`${chats} ${chats === 1 ? 'chat paralelo' : 'chats paralelos'}`)
@@ -4656,11 +4701,22 @@ function botCard(
   const bots = snapshot?.bots ?? [bot]
   const activity = cardActivityFor(bot, now, locale)
   const recentState = botRecentCollapseStateFor(bot, activity, now, locale, bots)
+  const subcards = botParallelSubcards(bot)
+  const renderedThreadKeys = new Set(
+    subcards.map((worker) => workerDispatchKey(worker.dispatchId)).filter(Boolean)
+  )
+  const linkedWorkerKeys = new Set(
+    activity.activeWorkers
+      .filter((worker) => worker.linkedToDisplayedChat)
+      .map((worker) => workerDispatchKey(worker.dispatchId))
+      .filter(Boolean)
+  )
   const workerLines = botActiveWorkerLinesHtml(
     bot,
     activity,
     !recentState.collapseInactiveChat && recentNonHomeChatHtml(bot, now) !== '',
-    locale
+    locale,
+    renderedThreadKeys
   )
   const isSelected = selectedBotId === bot.id
   const dimmed = hasSelectedBot && !isSelected ? 'dimmed' : ''
@@ -4668,7 +4724,6 @@ function botCard(
   const visual = botVisualStateFor(bot, attentionKinds, now)
   const cardTone = visual.tone
   const homeSession = botHomeSession(bot)
-  const subcards = botParallelSubcards(bot)
   const session = homeSession
   const nameButton = botHomeNameButton(bot, session)
   const collapseButton = idleClean
@@ -4693,7 +4748,11 @@ function botCard(
     .join('')
   const threads =
     subcards.length > 0
-      ? `<div class="threads">${subcards.map((worker) => workerThread(worker, now, bot)).join('')}</div>`
+      ? `<div class="threads">${subcards
+          .map((worker) =>
+            workerThread(worker, now, bot, linkedWorkerKeys.has(workerDispatchKey(worker.dispatchId)))
+          )
+          .join('')}</div>`
       : ''
   const series = botChartSeries(bot)
   const scopeLabel = botScopeLabel(bot)
@@ -4711,7 +4770,10 @@ function botCard(
     openCount > 0
       ? `<span class="bot-meta-text bot-items pa-items-tag" title="${esc(`${openCount} ${openCount === 1 ? 'item aberto' : 'itens abertos'} de ${bot.name}`)}">${openCount} ${openCount === 1 ? 'item' : 'itens'}</span>`
       : ''
-  const scopeFixedPill = botScopePill(subcards)
+  const scopeFixedPill =
+    activity.priorityTone !== 'idle' && activity.headerPills.length === 0
+      ? botScopePill(subcards)
+      : ''
   const homePromptLine = botHomePromptLine(bot, homeSession, recency.stale)
   const homeCollapse = deriveBotCardHomeCollapse({
     bot,
@@ -4872,11 +4934,14 @@ function botCardActivityHeadInnerHtml(
   const homeLivePill =
     activity.homeActive && homeExecuting && homeSession ? botHomeLivePill(homeSession, now) : ''
   const idleHeaderText = activity.idleHeaderText
+  const headerPillsHtml = botCardHeaderPillsHtml(activity)
   const recencyPill = idleHeaderText
     ? `<span class="bot-meta-text bot-recency bot-recency-idle" data-bot-activity-idle="${esc(bot.id)}" title="${esc(idleHeaderText)}">${esc(idleHeaderText)}</span>`
     : homeLivePill ||
-      `<span class="bot-meta-text bot-recency bot-recency-${recency.tone}" data-bot-recency-at="${lastAtMs ?? ''}" data-bot-recency-active="${workingNow ? '1' : '0'}" title="${esc(recencyTitle)}">${esc(recency.label)}</span>`
-  return `${botCardHeaderPillsHtml(activity)}${recencyPill}`
+      (activity.headerPills.length > 0
+        ? ''
+        : `<span class="bot-meta-text bot-recency bot-recency-${recency.tone}" data-bot-recency-at="${lastAtMs ?? ''}" data-bot-recency-active="${workingNow ? '1' : '0'}" title="${esc(recencyTitle)}">${esc(recency.label)}</span>`)
+  return `${headerPillsHtml}${recencyPill}`
 }
 
 function botWorkerDescriptionTitle(
@@ -4955,13 +5020,22 @@ function botActiveWorkerLinesHtml(
   bot: BotNode,
   activity: BotCardActivity,
   chatRowDisplayed: boolean,
-  locale: PanelLocale
+  locale: PanelLocale,
+  renderedThreadKeys: ReadonlySet<string> = new Set()
 ): { linked: string; unlinked: string } {
-  if (activity.activeWorkers.length === 0) return { linked: '', unlinked: '' }
-  const linkedWorkers = activity.activeWorkers.filter(
+  const available = activity.activeWorkers.filter((worker) => {
+    const dispatchKey = workerDispatchKey(worker.dispatchId)
+    const idKey = workerDispatchKey(worker.id)
+    return (
+      !(dispatchKey && renderedThreadKeys.has(dispatchKey)) &&
+      !(idKey && renderedThreadKeys.has(idKey))
+    )
+  })
+  if (available.length === 0) return { linked: '', unlinked: '' }
+  const linkedWorkers = available.filter(
     (worker) => chatRowDisplayed && worker.linkedToDisplayedChat
   )
-  const unlinkedWorkers = activity.activeWorkers.filter(
+  const unlinkedWorkers = available.filter(
     (worker) => !(chatRowDisplayed && worker.linkedToDisplayedChat)
   )
   return {
@@ -5827,7 +5901,13 @@ function updateBotWorkerLinesForCard(
   const recentState = botRecentCollapseStateFor(bot, activity, now, locale, snap.bots)
   const chatRowDisplayed =
     !recentState.collapseInactiveChat && recentNonHomeChatHtml(bot, now, snap.bots) !== ''
-  const blocks = botActiveWorkerLinesHtml(bot, activity, chatRowDisplayed, locale)
+  const renderedThreadKeys = new Set(
+    card
+      .querySelectorAll<HTMLElement>('.thread')
+      .map((thread) => workerDispatchKey(thread.dataset.threadKey))
+      .filter(Boolean)
+  )
+  const blocks = botActiveWorkerLinesHtml(bot, activity, chatRowDisplayed, locale, renderedThreadKeys)
   for (const kind of ['linked', 'unlinked'] as const) {
     const html = kind === 'linked' ? blocks.linked : blocks.unlinked
     const existing = card.querySelector<HTMLElement>(`[data-bot-worker-lines="${kind}"]`)

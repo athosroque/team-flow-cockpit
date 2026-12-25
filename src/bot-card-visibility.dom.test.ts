@@ -1403,7 +1403,16 @@ test('Opção A base: prioridade estrita de tom no avatar/ponto (worker > chat >
     const twoWorkers = cardOf(dom, 'bot-tone-two-workers')
     assertActivityTone(twoWorkers, 'worker')
     assert.deepEqual(pillTexts(twoWorkers), ['⚡ 2 workers ativos'])
-    assert.equal(twoWorkers.querySelectorAll('.bot-worker-sub-line').length, 2)
+    const activeWorkerThreads = twoWorkers.querySelectorAll('.thread.is-worker-active.st-worker-active')
+    assert.equal(activeWorkerThreads.length, 2)
+    assert.equal(twoWorkers.querySelectorAll('.bot-worker-sub-line').length, 0)
+    assert.equal(twoWorkers.querySelectorAll('.bot-worker-lines').length, 0)
+    for (const thread of activeWorkerThreads) {
+      assert.equal(thread.querySelector('.bot-worker-sub-tag')!.textContent, '⚡ WORKER')
+      assert.ok(thread.querySelector('.thread-state.st-worker-active'))
+      assert.match(thread.querySelector('.thread-state')!.textContent, /^● rodando/)
+      assert.equal(thread.textContent.includes('Executando'), false)
+    }
     assert.equal(twoWorkers.querySelectorAll('[data-bot-home-collapse-toggle]').length, 1)
   } finally {
     dom.dispose()
@@ -1536,33 +1545,26 @@ test('Opção A base: chat filho ativo em azul, ocioso recolhido e sub-linhas �
 
     const positions = cardOf(dom, 'bot-worker-positions')
     assertActivityTone(positions, 'worker')
-    const linkedBlock = positions.querySelector('[data-bot-worker-lines="linked"]')
-    const unlinkedBlock = positions.querySelector('[data-bot-worker-lines="unlinked"]')
-    assert.ok(linkedBlock)
-    assert.ok(unlinkedBlock)
-    const linkedLines = linkedBlock!.querySelectorAll('.bot-worker-sub-line')
-    const unlinkedLines = unlinkedBlock!.querySelectorAll('.bot-worker-sub-line')
-    assert.equal(linkedLines.length, 1)
-    assert.equal(unlinkedLines.length, 1)
-    const linkedLine = linkedLines[0]
-    assert.equal(linkedLine.querySelector('.bot-worker-sub-tag')!.textContent, '⚡ WORKER')
-    assert.equal(linkedLine.querySelector('.bot-worker-sub-desc')!.textContent, 'Worker vinculado')
-    assert.equal(linkedLine.querySelector('.bot-worker-sub-pct')!.textContent, '25%')
-    assert.equal(linkedLine.querySelector('.bot-worker-sub-status')!.textContent, '● rodando · 1m05s')
-    assert.ok(linkedLine.querySelector('.bot-worker-sub-open[data-open-worker-workspace="ws-ctx_pos_linked"]'))
-    const unlinkedLine = unlinkedLines[0]
-    assert.equal(unlinkedLine.querySelector('.bot-worker-sub-tag')!.textContent, '⚡ WORKER')
-    assert.equal(unlinkedLine.querySelector('.bot-worker-sub-desc')!.textContent, 'Worker solto')
-    assert.equal(unlinkedLine.querySelector('.bot-worker-sub-pct'), null)
-    assert.equal(unlinkedLine.querySelector('.bot-worker-sub-status')!.textContent, '● rodando · 1m05s')
+    assert.equal(positions.querySelectorAll('.bot-worker-lines').length, 0)
+    assert.equal(positions.querySelectorAll('.bot-worker-sub-line').length, 0)
+    const activeThreads = positions.querySelectorAll('.thread.is-worker-active.st-worker-active')
+    assert.equal(activeThreads.length, 2)
+    assert.ok(activeThreads[0].classList.contains('is-worker-linked'))
+    assert.equal(activeThreads[1].classList.contains('is-worker-linked'), false)
+    assert.equal(activeThreads[0].querySelector('.bot-worker-sub-tag')!.textContent, '⚡ WORKER')
+    assert.ok(activeThreads[0].querySelector('.thread-state.st-worker-active'))
+    assert.match(activeThreads[0].querySelector('.thread-state')!.textContent, /^● rodando · 1m/)
+    assert.equal(activeThreads[0].textContent.includes('Executando'), false)
+    assert.equal(activeThreads[1].querySelector('.bot-worker-sub-tag')!.textContent, '⚡ WORKER')
+    assert.match(activeThreads[1].querySelector('.thread-state')!.textContent, /^● rodando · 1m/)
+    assert.equal(activeThreads[1].textContent.includes('Executando'), false)
     const html = positions.innerHTML
+    const threadsPos = html.indexOf('class="threads"')
     const recentSlotPos = html.indexOf('data-recent-chat-slot="bot-worker-positions"')
-    const linkedPos = html.indexOf('data-bot-worker-lines="linked"')
-    const unlinkedPos = html.indexOf('data-bot-worker-lines="unlinked"')
     const tasksPos = html.indexOf('data-task-checklist-slot="bot-home:bot-worker-positions"')
-    assert.ok(recentSlotPos >= 0 && recentSlotPos < linkedPos, 'sub-linha vinculada vem após o chat vinculado')
-    assert.ok(linkedPos < unlinkedPos)
-    assert.ok(unlinkedPos < tasksPos, 'sub-linha não vinculada vem antes de Tarefas')
+    assert.ok(threadsPos >= 0 && threadsPos < recentSlotPos, 'threads unificadas vêm antes do chat vinculado')
+    assert.ok(recentSlotPos < tasksPos, 'Tarefas permanece após o chat vinculado')
+    assert.equal(html.includes('data-bot-worker-lines'), false)
     assert.ok(
       positions
         .querySelector('[data-task-checklist-slot="bot-home:bot-worker-positions"]')!
@@ -1577,12 +1579,10 @@ test('Opção A base: chat filho ativo em azul, ocioso recolhido e sub-linhas �
     assert.ok(inactiveRow, 'chat inativo com worker vinculado não deve recolher')
     assert.equal(inactiveRow!.querySelector('.bot-secondary-chat-state')!.textContent, '○ Há 16h')
     assert.equal(linkedInactive.querySelectorAll('[data-bot-recent-collapse-toggle]').length, 0)
-    const linkedOnly = linkedInactive.querySelector('[data-bot-worker-lines="linked"]')
+    const linkedOnly = linkedInactive.querySelector('.thread.is-worker-active.is-worker-linked')
     assert.ok(linkedOnly)
-    assert.ok(
-      linkedInactive.innerHTML.indexOf('data-recent-chat-slot="bot-linked-inactive-chat"') <
-        linkedInactive.innerHTML.indexOf('data-bot-worker-lines="linked"')
-    )
+    assert.equal(linkedInactive.querySelectorAll('.bot-worker-lines').length, 0)
+    assert.equal(linkedInactive.querySelectorAll('.bot-worker-sub-line').length, 0)
   } finally {
     dom.dispose()
   }
@@ -2102,10 +2102,12 @@ test('Anti-regressão Item 155/PR 52: sem Home limpa, Clean Home, bot-clean-home
     assert.equal(body!.querySelector('[data-bot-home-miss="bot-zero-worker"]')!.textContent, '')
     assert.equal(expandedZeroWorker.textContent.includes('⚠'), false)
     assert.equal(expandedZeroWorker.querySelector('[data-bot-miss-slot="bot-zero-worker"]')!.textContent, '')
-    const subLine = expandedZeroWorker.querySelector('.bot-worker-sub-line')
-    assert.ok(subLine)
-    assert.equal(subLine!.querySelector('.bot-worker-sub-pct'), null)
-    assert.equal(subLine!.querySelector('.bot-worker-sub-status')!.textContent, '● rodando · 1m05s')
+    const workerThread = expandedZeroWorker.querySelector(
+      '.thread[data-thread-key="ctx_zero_worker"].is-worker-active.st-worker-active'
+    )
+    assert.ok(workerThread)
+    assert.equal(workerThread!.querySelector('.thread-state')!.textContent, '● rodando · 1m')
+    assert.equal(expandedZeroWorker.querySelectorAll('.bot-worker-sub-line').length, 0)
     assert.equal((ring!.getAttribute('title') ?? '').includes('pós-/clear'), false)
     assert.equal((ring!.getAttribute('title') ?? '').includes('Home limpa'), false)
     assertNoLegacyArtifacts(expandedZeroWorker, 'Home ociosa 0% + worker expandida')
@@ -2268,11 +2270,13 @@ test('i18n EN: cabeçalho ocioso, pílulas, chat ativo, Recente, Home ociosa rec
     assert.ok(taskSlot!.textContent.includes('5/5'))
 
     const workerBot = cardOf(dom, 'bot-en-worker')
-    const subLine = workerBot.querySelector('.bot-worker-sub-line')
-    assert.ok(subLine)
-    assert.equal(subLine!.querySelector('.bot-worker-sub-tag')!.textContent, '⚡ WORKER')
-    assert.equal(subLine!.querySelector('.bot-worker-sub-pct')!.textContent, '25%')
-    assert.equal(subLine!.querySelector('.bot-worker-sub-status')!.textContent, '● running · 1m05s')
+    const activeThread = workerBot.querySelector('.thread.is-worker-active.st-worker-active')
+    assert.ok(activeThread)
+    assert.equal(activeThread!.querySelector('.bot-worker-sub-tag')!.textContent, '⚡ WORKER')
+    assert.equal(activeThread!.querySelector('.thread-state')!.textContent, '● running · 1m')
+    assert.equal(activeThread!.textContent.includes('Working'), false)
+    assert.equal(workerBot.querySelectorAll('.bot-worker-sub-line').length, 0)
+    assert.equal(workerBot.querySelectorAll('.bot-scope-count').length, 0)
     assertNoLegacyArtifacts(dom.root, 'EN página completa')
   } finally {
     dom.dispose()
@@ -2564,11 +2568,224 @@ test('patchTelemetryDom in-place: ocioso ↔ worker ↔ ocioso, delegação e Ta
       '▾ Recente: Chat antigo · Há 16h · 5/5'
     )
     assert.ok(reBusy.querySelector('.bot-recent-collapse-body'))
-    assert.equal(reBusy.querySelectorAll('.bot-worker-sub-line').length, 1)
+    const activeThreadsReBusy = reBusy.querySelectorAll('.thread.is-worker-active.st-worker-active').length
+    const subLinesReBusy = reBusy.querySelectorAll('.bot-worker-sub-line').length
+    assert.equal(activeThreadsReBusy + subLinesReBusy, 1)
     assert.equal(dom.drawer.hidden, false)
     assert.ok(dom.drawer.textContent.includes('ITEM #160'))
   } finally {
     dom.dispose()
+  }
+})
+
+test('Regressão Desvio 1: worker concluído não vira "1 worker ativo" e pílula de escopo não duplica o cabeçalho', async () => {
+  const doneHome = homeRef('chat-home-reg-done', NOW - 19 * HOUR)
+  const doneBot = makeBot({
+    id: 'bot-reg-done',
+    name: 'Bot Concluído',
+    liveState: 'idle',
+    chatScopeLabel: 'Home',
+    telemetryChat: doneHome,
+    latestChat: doneHome,
+    hasLocalTelemetry: true,
+    chatTelemetryAvailable: true,
+    chatRounds: home501Rounds(0),
+    modelContextLimit: HOME_CAP,
+    activeWorkers: [
+      worker('ctx_reg_done', {
+        parentBotId: 'bot-reg-done',
+        parentBotName: 'Bot Concluído',
+        state: 'succeeded',
+        title: 'Worker concluído'
+      })
+    ],
+    lastActivityAtMs: NOW - 19 * HOUR,
+    lastActivityAt: brt(NOW - 19 * HOUR)
+  })
+  const activeHome = homeRef('chat-home-reg-active', NOW - 15 * HOUR)
+  const activeBot = makeBot({
+    id: 'bot-reg-active',
+    name: 'Bot Worker Ativo',
+    liveState: 'working',
+    chatScopeLabel: 'Home',
+    telemetryChat: activeHome,
+    latestChat: activeHome,
+    hasLocalTelemetry: true,
+    chatTelemetryAvailable: true,
+    chatRounds: home501Rounds(0),
+    modelContextLimit: HOME_CAP,
+    activeWorkers: [
+      worker('ctx_reg_active', {
+        parentBotId: 'bot-reg-active',
+        parentBotName: 'Bot Worker Ativo',
+        state: 'working',
+        title: 'Worker ativo',
+        startedAtMs: NOW - 65_000
+      })
+    ],
+    lastActivityAtMs: NOW - 30_000
+  })
+  const chatHome = homeRef('chat-home-reg-chat', NOW - 15 * HOUR)
+  const chatBot = makeBot({
+    id: 'bot-reg-chat',
+    name: 'Bot Chat Ativo',
+    liveState: 'working',
+    chatScopeLabel: 'Home',
+    telemetryChat: chatHome,
+    latestChat: chatHome,
+    hasLocalTelemetry: true,
+    chatTelemetryAvailable: true,
+    chatRounds: home501Rounds(0),
+    modelContextLimit: HOME_CAP,
+    recentNonHomeChat: recentChat({
+      sessionId: 'chat-reg',
+      chatId: 'chat-reg',
+      title: 'Chat ativo',
+      activityAtMs: NOW - 2 * 60_000,
+      lastActivityAtMs: NOW - 2 * 60_000,
+      activityAt: brt(NOW - 2 * 60_000),
+      isActive: true,
+      isRunning: true,
+      status: 'active'
+    })
+  })
+  const dom = createDom(makeSnapshot([doneBot, activeBot, chatBot]))
+  try {
+    await mountPanelFrame(dom, 'regressao-desvio-1')
+
+    const doneCard = cardOf(dom, 'bot-reg-done')
+    assert.equal(
+      doneCard.querySelector('[data-bot-activity-head="bot-reg-done"]')!.textContent,
+      'Home · há 19h (inativa)'
+    )
+    assert.equal(doneCard.textContent.includes('1 worker ativo'), false)
+    assert.equal(doneCard.textContent.includes('ativo agora'), false)
+    assert.equal(doneCard.querySelectorAll('.bot-scope-count, .bot-scope-fixed').length, 0)
+    assert.ok(doneCard.querySelector('.thread.st-done'))
+
+    const activeCard = cardOf(dom, 'bot-reg-active')
+    assert.equal(activeCard.querySelector('[data-bot-activity-head="bot-reg-active"]')!.textContent, '⚡ 1 worker ativo')
+    assert.equal((activeCard.textContent.match(/1 worker ativo/g) ?? []).length, 1)
+    assert.equal(activeCard.textContent.includes('ativo agora'), false)
+    assert.equal(activeCard.querySelectorAll('.bot-scope-count, .bot-scope-fixed').length, 0)
+
+    const chatCard = cardOf(dom, 'bot-reg-chat')
+    assert.equal(chatCard.querySelector('[data-bot-activity-head="bot-reg-chat"]')!.textContent, '● Novo chat ativo')
+    assert.equal(chatCard.textContent.includes('ativo agora'), false)
+    assert.equal(chatCard.textContent.includes('1 chat paralelo'), false)
+    assert.equal(chatCard.querySelectorAll('.bot-scope-count, .bot-scope-fixed').length, 0)
+  } finally {
+    dom.dispose()
+  }
+})
+
+test('Regressão Desvio 2: chat filho ativo usa tom azul, rótulo ● ativo/● active e nunca st-work verde', async () => {
+  const buildSnapshotFor = (language: 'pt-BR' | 'en'): TelemetrySnapshot => {
+    const home = homeRef('chat-home-reg-child', NOW - 15 * HOUR)
+    const bot = makeBot({
+      id: 'bot-reg-child',
+      name: 'Bot Chat Filho',
+      liveState: 'working',
+      chatScopeLabel: 'Home',
+      telemetryChat: home,
+      latestChat: home,
+      hasLocalTelemetry: true,
+      chatTelemetryAvailable: true,
+      chatRounds: home501Rounds(0),
+      modelContextLimit: HOME_CAP,
+      activeWorkers: [
+        worker('session:bot-reg-child:chat-filho', {
+          parentBotId: 'bot-reg-child',
+          parentBotName: 'Bot Chat Filho',
+          kind: 'session',
+          state: 'working',
+          chatId: 'chat-filho',
+          title: 'Chat filho ativo',
+          fullTitle: 'Chat filho ativo',
+          startedAtMs: NOW - 65_000,
+          stateStartedAtMs: NOW - 65_000
+        })
+      ]
+    })
+    return makeSnapshot([bot], { language })
+  }
+
+  for (const [language, expectedLabel, expectedPill] of [
+    ['pt-BR', '● ativo · 1m', '● Novo chat ativo'],
+    ['en', '● active · 1m', '● Task chat active']
+  ] as const) {
+    const dom = createDom(buildSnapshotFor(language))
+    try {
+      await mountPanelFrame(dom, `regressao-desvio-2-${language}`)
+      const card = cardOf(dom, 'bot-reg-child')
+      const thread = card.querySelector('.thread.session.is-chat-active.st-chat-active')
+      assert.ok(thread, `${language}: thread.session ativo deveria ter classes azuis`)
+      assert.equal(thread!.classList.contains('st-work'), false)
+      const state = thread!.querySelector('.thread-state.st-chat-active')
+      assert.ok(state)
+      assert.equal(state!.classList.contains('st-work'), false)
+      assert.equal(state!.textContent, expectedLabel)
+      assert.equal(thread!.textContent.includes('Executando'), false)
+      assert.equal(thread!.textContent.includes('Working'), false)
+      assert.equal(card.querySelectorAll('.thread.session.st-work').length, 0)
+      assert.equal(card.querySelector('[data-bot-activity-head="bot-reg-child"]')!.textContent, expectedPill)
+      assert.equal(card.textContent.includes('ativo agora'), false)
+    } finally {
+      dom.dispose()
+    }
+  }
+})
+
+test('Regressão Desvio 3: worker ativo usa tom âmbar, ⚡ WORKER + ● rodando/● running e não duplica em .bot-worker-sub-line', async () => {
+  const buildSnapshotFor = (language: 'pt-BR' | 'en'): TelemetrySnapshot => {
+    const home = homeRef('chat-home-reg-worker', NOW - 15 * HOUR)
+    const bot = makeBot({
+      id: 'bot-reg-worker',
+      name: 'Bot Worker',
+      liveState: 'working',
+      chatScopeLabel: 'Home',
+      telemetryChat: home,
+      latestChat: home,
+      hasLocalTelemetry: true,
+      chatTelemetryAvailable: true,
+      chatRounds: home501Rounds(0),
+      modelContextLimit: HOME_CAP,
+      activeWorkers: [
+        worker('ctx_reg_worker', {
+          parentBotId: 'bot-reg-worker',
+          parentBotName: 'Bot Worker',
+          state: 'working',
+          title: 'Worker ativo unificado',
+          startedAtMs: NOW - 65_000
+        })
+      ]
+    })
+    return makeSnapshot([bot], { language })
+  }
+
+  for (const [language, expectedLabel] of [
+    ['pt-BR', '● rodando · 1m'],
+    ['en', '● running · 1m']
+  ] as const) {
+    const dom = createDom(buildSnapshotFor(language))
+    try {
+      await mountPanelFrame(dom, `regressao-desvio-3-${language}`)
+      const card = cardOf(dom, 'bot-reg-worker')
+      const thread = card.querySelector('.thread.is-worker-active.st-worker-active')
+      assert.ok(thread, `${language}: thread de worker ativo deveria ter classes âmbar`)
+      assert.equal(thread!.classList.contains('st-work'), false)
+      assert.equal(thread!.querySelector('.bot-worker-sub-tag')!.textContent, '⚡ WORKER')
+      const state = thread!.querySelector('.thread-state.st-worker-active')
+      assert.ok(state)
+      assert.equal(state!.textContent, expectedLabel)
+      assert.equal(thread!.textContent.includes('Executando'), false)
+      assert.equal(thread!.textContent.includes('Working'), false)
+      assert.equal(card.querySelectorAll('.bot-worker-sub-line').length, 0)
+      assert.equal(card.querySelectorAll('.bot-worker-lines').length, 0)
+      assert.equal(card.querySelectorAll('.thread.st-work').length, 0)
+    } finally {
+      dom.dispose()
+    }
   }
 })
 

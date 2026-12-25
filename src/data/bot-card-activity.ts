@@ -164,7 +164,7 @@ function roundSeriesLastAtMs(series: TokenRoundSeries | undefined): number | nul
   return latestValidTimestamp(series.rounds.map((round) => round?.atMs))
 }
 
-function isRunningExecution(worker: WorkerExecution): boolean {
+export function isRunningExecution(worker: WorkerExecution): boolean {
   if (!worker || typeof worker !== 'object') return false
   if (worker.permissionBlocked === true || worker.interrupted === true) return false
   const state = typeof worker.state === 'string' ? worker.state.trim().toLowerCase() : ''

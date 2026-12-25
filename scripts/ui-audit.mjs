@@ -413,6 +413,32 @@ async function collectAntiDuplicationData(page) {
           return row.querySelector('[data-chat-id]')?.getAttribute('data-chat-id') || ''
         })
         .filter(Boolean)
+      const workerThreads = []
+      const sessionThreads = []
+      for (const thread of card.querySelectorAll('.threads .thread')) {
+        const threadClass = thread.getAttribute('class') || ''
+        const threadKey = thread.getAttribute('data-thread-key') || ''
+        const stateEl = thread.querySelector('.thread-state')
+        const stateClass = stateEl?.getAttribute('class') || ''
+        const stateText = (stateEl?.textContent || '').replace(/\s+/g, ' ').trim()
+        if (thread.classList.contains('session')) {
+          sessionThreads.push({ threadKey, threadClass, stateClass, stateText })
+          continue
+        }
+        const tagEl = thread.querySelector('.thread-legend .thread-worker-tag, .thread-legend .bot-worker-sub-tag')
+        workerThreads.push({
+          dispatchId: threadKey,
+          threadClass,
+          stateClass,
+          stateText,
+          tagText: (tagEl?.textContent || '').replace(/\s+/g, ' ').trim()
+        })
+      }
+      const workerSubLineDispatchIds = Array.from(card.querySelectorAll('.bot-worker-sub-line'))
+        .map((line) => line.getAttribute('data-worker-dispatch') || '')
+        .filter(Boolean)
+      const activityHead = card.querySelector('.bot-activity-head')
+      const activityHeadText = (activityHead?.textContent || '').replace(/\s+/g, ' ').trim()
       const cleanHomeTooltipCount = Array.from(card.querySelectorAll('[title]')).filter((el) =>
         /pós-\/clear|after \/ clear/i.test(el.getAttribute('title') || '')
       ).length
@@ -423,6 +449,12 @@ async function collectAntiDuplicationData(page) {
         text,
         activeChatIds,
         secondaryChatIds,
+        workerThreads,
+        sessionThreads,
+        workerSubLineDispatchIds,
+        activityHeadText,
+        activityPillCount: card.querySelectorAll('.bot-activity-pill').length,
+        scopePillCount: card.querySelectorAll('.bot-scope-count, .bot-scope-fixed').length,
         activityTone: card.getAttribute('data-activity-tone') || '',
         workerLines: card.querySelectorAll('.bot-worker-lines').length,
         delegationSlots: card.querySelectorAll('.bot-delegation-slot').length,

@@ -1064,7 +1064,8 @@ test('Onda 2 UI: 3a aba Atividade (feed BRT + filtros persistidos + Drawer) e mi
     assert.ok(erroredThread.includes('⚠ Erro'))
     assert.equal(erroredThread.includes('⚙ Implementando'), false)
     const progressThread = threadSlice(html, 'ctx_raw_progress')
-    assert.ok(progressThread.includes('Executando'))
+    assert.ok(progressThread.includes('● rodando'))
+    assert.equal(progressThread.includes('Executando'), false)
     assert.equal(progressThread.includes('>in_progress<'), false)
     assert.equal(html.includes('>in_progress<'), false)
   } finally {

@@ -48,7 +48,7 @@ export const HOST_FILTER_GEOMETRY_VIEWPORTS = ['420px', '560px', '920px']
 
 export const BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS = [
   '.bot-activity-head',
-  '.bot-worker-sub-line',
+  '.thread.is-worker-active',
   '.bot-home-collapse-toggle',
   '.bot-recent-collapse-toggle',
   '.bot-delegation-toggle'
@@ -110,6 +110,12 @@ export function notesEquivalent(leftText, rightText) {
   const right = normalizeNoteText(rightText)
   if (!left || !right) return false
   return left === right || left.includes(right) || right.includes(left)
+}
+
+function hasClassToken(classText, token) {
+  return String(classText ?? '')
+    .split(/\s+/)
+    .includes(token)
 }
 
 export function evaluateAntiDuplication(input = {}) {
@@ -188,6 +194,164 @@ export function evaluateAntiDuplication(input = {}) {
   ruleResults.push({
     id: 'parallel-chat-not-duplicated',
     ok: duplicateIssues.length === 0,
+    detail: `${cards.length} card(s) verificado(s)`
+  })
+
+  const workerDuplicateIssues = []
+  for (const card of cards) {
+    const botId = card?.botId ?? ''
+    const threadIds = new Set(
+      (Array.isArray(card?.workerThreadDispatchIds) ? card.workerThreadDispatchIds : [])
+        .map((id) => String(id).trim().toLowerCase())
+        .filter(Boolean)
+    )
+    const subLineIds = new Set(
+      (Array.isArray(card?.workerSubLineDispatchIds) ? card.workerSubLineDispatchIds : [])
+        .map((id) => String(id).trim().toLowerCase())
+        .filter(Boolean)
+    )
+    const overlap = Array.from(threadIds).filter((id) => subLineIds.has(id))
+    if (overlap.length > 0) {
+      workerDuplicateIssues.push({ botId, dispatchIds: overlap })
+      issues.push({
+        rule: 'worker-not-duplicated',
+        message: `card ${botId}: worker ativo duplicado em .thread e .bot-worker-sub-line (${overlap.join(', ')})`,
+        botId,
+        dispatchIds: overlap
+      })
+    }
+  }
+  ruleResults.push({
+    id: 'worker-not-duplicated',
+    ok: workerDuplicateIssues.length === 0,
+    detail: `${cards.length} card(s) verificado(s)`
+  })
+
+  const threadToneIssues = []
+  for (const card of cards) {
+    const botId = card?.botId ?? ''
+    for (const session of Array.isArray(card?.sessionThreads) ? card.sessionThreads : []) {
+      const threadClass = String(session?.threadClass ?? '')
+      const stateClass = String(session?.stateClass ?? '')
+      const stateText = String(session?.stateText ?? '')
+      const active =
+        hasClassToken(threadClass, 'is-chat-active') ||
+        hasClassToken(threadClass, 'st-chat-active') ||
+        hasClassToken(stateClass, 'st-chat-active') ||
+        hasClassToken(stateClass, 'st-work') ||
+        /●\s*(?:ativo|active|Executando|Working)\b/i.test(stateText)
+      if (!active) continue
+      const problems = []
+      if (!hasClassToken(threadClass, 'is-chat-active')) problems.push('thread sem is-chat-active')
+      if (!hasClassToken(threadClass, 'st-chat-active') && !hasClassToken(stateClass, 'st-chat-active')) {
+        problems.push('sem st-chat-active')
+      }
+      if (hasClassToken(threadClass, 'st-work') || hasClassToken(stateClass, 'st-work')) {
+        problems.push('usa st-work verde')
+      }
+      if (!/●\s*(?:ativo|active)\b/i.test(stateText)) problems.push('sem rótulo ● ativo/● active')
+      if (/Executando|Working/.test(stateText)) problems.push('rótulo legado Executando/Working')
+      if (problems.length > 0) {
+        threadToneIssues.push({ botId, threadKey: session?.threadKey ?? '', problems })
+        issues.push({
+          rule: 'active-chat-thread-tone',
+          message: `card ${botId}: chat filho ativo (${session?.threadKey ?? '?'}) com tom incorreto: ${problems.join('; ')}`,
+          botId,
+          problems
+        })
+      }
+    }
+    for (const workerThread of Array.isArray(card?.workerThreads) ? card.workerThreads : []) {
+      const threadClass = String(workerThread?.threadClass ?? '')
+      const stateClass = String(workerThread?.stateClass ?? '')
+      const stateText = String(workerThread?.stateText ?? '')
+      const tagText = String(workerThread?.tagText ?? '')
+      const active =
+        hasClassToken(threadClass, 'is-worker-active') ||
+        hasClassToken(threadClass, 'st-worker-active') ||
+        hasClassToken(stateClass, 'st-worker-active') ||
+        hasClassToken(stateClass, 'st-work') ||
+        /●\s*(?:rodando|running|Executando|Working)\b/i.test(stateText)
+      if (!active) continue
+      const problems = []
+      if (!hasClassToken(threadClass, 'is-worker-active')) problems.push('thread sem is-worker-active')
+      if (!hasClassToken(threadClass, 'st-worker-active') && !hasClassToken(stateClass, 'st-worker-active')) {
+        problems.push('sem st-worker-active')
+      }
+      if (hasClassToken(threadClass, 'st-work') || hasClassToken(stateClass, 'st-work')) {
+        problems.push('usa st-work verde')
+      }
+      if (!/●\s*(?:rodando|running)\b/i.test(stateText)) problems.push('sem rótulo ● rodando/● running')
+      if (/Executando|Working/.test(stateText)) problems.push('rótulo legado Executando/Working')
+      if (!/⚡\s*WORKER/.test(tagText)) problems.push('sem tag ⚡ WORKER')
+      if (problems.length > 0) {
+        threadToneIssues.push({ botId, dispatchId: workerThread?.dispatchId ?? '', problems })
+        issues.push({
+          rule: 'active-worker-thread-tone',
+          message: `card ${botId}: worker ativo (${workerThread?.dispatchId ?? '?'}) com tom incorreto: ${problems.join('; ')}`,
+          botId,
+          problems
+        })
+      }
+    }
+  }
+  ruleResults.push({
+    id: 'active-thread-tone',
+    ok: threadToneIssues.length === 0,
+    detail: `${cards.length} card(s) verificado(s)`
+  })
+
+  const headerScopeIssues = []
+  for (const card of cards) {
+    const botId = card?.botId ?? ''
+    const tone = String(card?.activityTone ?? '')
+    const activityPillCount = Number(card?.activityPillCount ?? 0)
+    const scopePillCount = Number(card?.scopePillCount ?? 0)
+    const activityHeadText = String(card?.activityHeadText ?? '')
+    const text = String(card?.text ?? '')
+    const problems = []
+    if (activityPillCount > 0) {
+      if (scopePillCount > 0) problems.push('botScopePill duplicado ao lado das pílulas de atividade')
+      if (/ativo agora|active now/i.test(activityHeadText)) {
+        problems.push('ativo agora/active now redundante no cabeçalho ativo')
+      }
+      const workerLabelCount =
+        countOccurrences(text, '1 worker ativo') + countOccurrences(text, '1 active worker')
+      if (workerLabelCount > 1) problems.push(`pílula de worker ativo repetida ${workerLabelCount}×`)
+      const chatLabelCount =
+        countOccurrences(text, '1 chat paralelo') + countOccurrences(text, '1 parallel chat')
+      if (chatLabelCount > 1) problems.push(`pílula de chat paralelo repetida ${chatLabelCount}×`)
+    }
+    if (tone === 'idle') {
+      if (scopePillCount > 0) problems.push('botScopePill em card ocioso')
+      const contradictoryTerms = [
+        'worker ativo',
+        'workers ativos',
+        'active worker',
+        'active workers',
+        'chat paralelo',
+        'chats paralelos',
+        'parallel chat',
+        'parallel chats'
+      ]
+      const contradiction = contradictoryTerms.find((term) => countOccurrences(text, term) > 0)
+      if (contradiction) {
+        problems.push(`card ocioso contradiz Home inativa com "${contradiction}"`)
+      }
+    }
+    if (problems.length > 0) {
+      headerScopeIssues.push({ botId, problems })
+      issues.push({
+        rule: 'header-scope-not-duplicated',
+        message: `card ${botId}: ${problems.join('; ')}`,
+        botId,
+        problems
+      })
+    }
+  }
+  ruleResults.push({
+    id: 'header-scope-not-duplicated',
+    ok: headerScopeIssues.length === 0,
     detail: `${cards.length} card(s) verificado(s)`
   })
 

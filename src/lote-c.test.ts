@@ -889,7 +889,9 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(dom.root.innerHTML.includes('ctx 100,0k · 10% · 5r'))
     assert.ok(dom.root.innerHTML.includes('Home · há 30m (inativa)'))
     assert.equal(dom.root.innerHTML.includes('há 30 min'), false)
-    assert.ok(dom.root.innerHTML.includes('class="bot-meta-text bot-recency bot-recency-live"'))
+    assert.ok(dom.root.innerHTML.includes('⚡ 6 workers ativos'))
+    assert.equal(dom.root.innerHTML.includes('bot-recency-live'), false)
+    assert.equal(dom.root.innerHTML.includes('ativo agora'), false)
     assert.ok(dom.root.innerHTML.includes('BRT'))
 
     // Antigravity com transcript local: mesmo visual/métricas do OpenCode (teto real e faixas de cor).
@@ -930,7 +932,9 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
       dom.root.innerHTML.indexOf('data-bot-card="bot-200k"')
     )
     assert.equal(botTesteCard.includes('Somente Home'), false, 'com workers/chats paralelos não exibe Somente Home')
-    assert.ok(botTesteCard.includes('6 workers ativos · 1 chat paralelo'))
+    assert.ok(botTesteCard.includes('⚡ 6 workers ativos'))
+    assert.equal(botTesteCard.includes('bot-scope-count'), false)
+    assert.equal(botTesteCard.includes('ativo agora'), false)
     assert.ok(botTesteCard.includes('data-thread-key="session:bot-teste:chat-handoff"'))
     const bot200kCard = dom.root.innerHTML.slice(
       dom.root.innerHTML.indexOf('data-bot-card="bot-200k"'),

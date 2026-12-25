@@ -263,19 +263,27 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo, anti-regressão e 
     'recent-idle-no-main-chat-row',
     'recent-idle-no-clean-legacy',
     'chat-active-pill',
+    'chat-no-scope-pill',
     'chat-active-row-blue',
     'chat-home-collapsed-zero',
     'chat-no-worker-lines',
     'worker-pill',
+    'worker-header-no-ativo-agora',
+    'worker-no-scope-pill',
     'worker-home-collapsed-zero',
     'worker-sub-line',
+    'worker-sub-line-no-duplicate',
+    'worker-sub-line-no-green-st-work',
     'worker-sub-tag',
     'worker-miss-suppressed',
     'worker-no-delegation',
     'home-active-pills',
+    'home-active-no-scope-pill',
     'home-active-expanded',
     'home-active-readout',
     'home-active-worker-sub-line',
+    'home-active-worker-no-duplicate-sub-line',
+    'home-active-worker-no-green-st-work',
     'delegation-banner',
     'delegation-prefix',
     'delegation-target',
@@ -535,6 +543,165 @@ test('anti-duplication: caso positivo limpo retorna PASS', () => {
   })
   assert.equal(result.ok, true)
   assert.ok(result.results.every((item) => item.ok))
+})
+
+test('anti-duplication: worker ativo em .thread e .bot-worker-sub-line ao mesmo tempo falha', () => {
+  const result = evaluateAntiDuplication({
+    cards: [
+      {
+        botId: 'bot-dup-worker',
+        text: '⚡ 1 worker ativo',
+        activityTone: 'worker',
+        activityPillCount: 1,
+        workerThreadDispatchIds: ['ctx_dup'],
+        workerSubLineDispatchIds: ['ctx_dup']
+      }
+    ],
+    dropdowns: []
+  })
+  assert.equal(result.ok, false)
+  assert.equal(result.results.find((item) => item.id === 'worker-not-duplicated').ok, false)
+  assert.ok(result.issues.some((issue) => issue.rule === 'worker-not-duplicated'))
+})
+
+test('anti-duplication: tom azul do chat filho ativo e âmbar do worker ativo são obrigatórios', () => {
+  const wrongChat = evaluateAntiDuplication({
+    cards: [
+      {
+        botId: 'bot-chat-wrong',
+        text: '● Novo chat ativo',
+        activityTone: 'chat',
+        activityPillCount: 1,
+        sessionThreads: [
+          {
+            threadKey: 'session:bot-chat-wrong:chat-1',
+            threadClass: 'thread st-work session',
+            stateClass: 'pill thread-state st-work',
+            stateText: '● Executando · 2m'
+          }
+        ]
+      }
+    ],
+    dropdowns: []
+  })
+  assert.equal(wrongChat.ok, false)
+  assert.equal(wrongChat.results.find((item) => item.id === 'active-thread-tone').ok, false)
+  assert.ok(wrongChat.issues.some((issue) => issue.rule === 'active-chat-thread-tone'))
+
+  const rightChat = evaluateAntiDuplication({
+    cards: [
+      {
+        botId: 'bot-chat-ok',
+        text: '● Novo chat ativo',
+        activityTone: 'chat',
+        activityPillCount: 1,
+        sessionThreads: [
+          {
+            threadKey: 'session:bot-chat-ok:chat-1',
+            threadClass: 'thread st-chat-active session is-chat-active',
+            stateClass: 'pill thread-state st-chat-active',
+            stateText: '● ativo · 2m'
+          }
+        ]
+      }
+    ],
+    dropdowns: []
+  })
+  assert.equal(rightChat.ok, true)
+
+  const wrongWorker = evaluateAntiDuplication({
+    cards: [
+      {
+        botId: 'bot-worker-wrong',
+        text: '⚡ 1 worker ativo',
+        activityTone: 'worker',
+        activityPillCount: 1,
+        workerThreads: [
+          {
+            dispatchId: 'ctx_wrong',
+            threadClass: 'thread st-work',
+            stateClass: 'pill thread-state st-work',
+            stateText: '● Executando · 1m',
+            tagText: ''
+          }
+        ]
+      }
+    ],
+    dropdowns: []
+  })
+  assert.equal(wrongWorker.ok, false)
+  assert.ok(wrongWorker.issues.some((issue) => issue.rule === 'active-worker-thread-tone'))
+
+  const rightWorker = evaluateAntiDuplication({
+    cards: [
+      {
+        botId: 'bot-worker-ok',
+        text: '⚡ 1 worker ativo',
+        activityTone: 'worker',
+        activityPillCount: 1,
+        workerThreads: [
+          {
+            dispatchId: 'ctx_ok',
+            threadClass: 'thread st-worker-active is-worker-active',
+            stateClass: 'pill thread-state st-worker-active',
+            stateText: '● rodando · 1m',
+            tagText: '⚡ WORKER'
+          }
+        ]
+      }
+    ],
+    dropdowns: []
+  })
+  assert.equal(rightWorker.ok, true)
+})
+
+test('anti-duplication: botScopePill/ativo agora duplicado no cabeçalho ativo ou contraditório no ocioso falha', () => {
+  const duplicatedHeader = evaluateAntiDuplication({
+    cards: [
+      {
+        botId: 'bot-header-dup',
+        text: '⚡ 1 worker ativo ativo agora 1 worker ativo',
+        activityTone: 'worker',
+        activityPillCount: 1,
+        activityHeadText: '⚡ 1 worker ativo ativo agora',
+        scopePillCount: 1
+      }
+    ],
+    dropdowns: []
+  })
+  assert.equal(duplicatedHeader.ok, false)
+  assert.equal(duplicatedHeader.results.find((item) => item.id === 'header-scope-not-duplicated').ok, false)
+  assert.ok(duplicatedHeader.issues.some((issue) => issue.rule === 'header-scope-not-duplicated'))
+
+  const idleContradiction = evaluateAntiDuplication({
+    cards: [
+      {
+        botId: 'bot-idle-wrong',
+        text: 'Home · há 19h (inativa) 1 worker ativo',
+        activityTone: 'idle',
+        activityPillCount: 0,
+        scopePillCount: 0
+      }
+    ],
+    dropdowns: []
+  })
+  assert.equal(idleContradiction.ok, false)
+  assert.ok(idleContradiction.issues.some((issue) => issue.rule === 'header-scope-not-duplicated'))
+
+  const clean = evaluateAntiDuplication({
+    cards: [
+      {
+        botId: 'bot-header-ok',
+        text: 'Home · há 19h (inativa)',
+        activityTone: 'idle',
+        activityPillCount: 0,
+        activityHeadText: 'Home · há 19h (inativa)',
+        scopePillCount: 0
+      }
+    ],
+    dropdowns: []
+  })
+  assert.equal(clean.ok, true)
 })
 
 test('click-contract: título de bot/chat não pode alternar dropdown e seta não pode navegar', () => {
@@ -841,7 +1008,7 @@ test('click-contract: casos positivos limpos retornam PASS', () => {
   assert.equal(clean.results.length, 5)
 })
 
-test('css-geometry: bot-card-visibility cobre os 5 novos elementos em 420/560/920 e falha em overflow/colisão/cobertura', () => {
+test('css-geometry: bot-card-visibility cobre os 5 seletores atuais em 420/560/920 e falha em overflow/colisão/cobertura', () => {
   const elements = BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.flatMap((selector) =>
     BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS.map((viewport) => ({
       viewport,
@@ -876,8 +1043,8 @@ test('css-geometry: bot-card-visibility cobre os 5 novos elementos em 420/560/92
     elements: [
       {
         viewport: '420px',
-        selector: '.bot-worker-sub-line',
-        label: 'worker-sub',
+        selector: '.thread.is-worker-active',
+        label: 'worker-thread',
         rect: { left: 10, top: 10, right: 430, bottom: 40 },
         cardRect: { left: 0, top: 0, right: 420, bottom: 600 },
         viewportWidth: 420
@@ -1119,6 +1286,8 @@ test('fixtures item 158: chat de origem com remetente, fallback discreto, estát
   assert.equal(integrador.activeWorkers[0].title, 'Arquiteto-Cloud: Validar contrato da API v2')
   assert.ok(wide.checks.some((check) => check.id === 'integrador-running-chat-avatar'))
   assert.ok(wide.checks.some((check) => check.id === 'arquiteto-worker-static-controls'))
+  assert.ok(wide.checks.some((check) => check.id === 'arquiteto-worker-sub-line' && check.selector.includes('.is-worker-active')))
+  assert.ok(wide.checks.some((check) => check.id === 'integrador-running-chat-blue' && check.selector.includes('.is-chat-active')))
 
   const english = scenarios.find((scenario) => scenario.id === 'light-theme-and-en')
   const releaseChat = english.snapshot.bots.find((bot) => bot.id === 'bot-release-captain').recentNonHomeChat
@@ -1126,6 +1295,8 @@ test('fixtures item 158: chat de origem com remetente, fallback discreto, estát
   assert.ok(english.checks.some((check) => check.id === 'release-ended-chat-sent-by-en'))
   assert.ok(english.checks.some((check) => check.id === 'release-ended-chat-clean-title-en'))
   assert.ok(english.checks.some((check) => check.id === 'platform-ended-chat-fallback-avatar-en'))
+  assert.ok(english.checks.some((check) => check.id === 'platform-worker-active-amber' && check.selector.includes('.is-worker-active')))
+  assert.ok(english.checks.some((check) => check.id === 'validator-running-chat-blue' && check.selector.includes('.is-chat-active')))
 })
 
 test('i18n-payload: vazamento PT bloqueado em cenário en falha (Home limpa, Abrir chat, rodadas etc.)', () => {

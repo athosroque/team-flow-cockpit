@@ -872,11 +872,33 @@ function buildWorkerPlusChatRunning() {
         maxCount: 0
       },
       {
-        id: 'scope-counts-worker-and-chat',
+        id: 'no-scope-pill-duplicated',
         scopeBot: 'bot-orca-dev',
-        selector: '.bot-scope-count',
+        selector: '.bot-scope-count, .bot-scope-fixed',
+        maxCount: 0
+      },
+      {
+        id: 'header-worker-pill-single',
+        scopeBot: 'bot-orca-dev',
+        selector: '.bot-activity-head',
         count: 1,
-        textIncludes: ['1 worker ativo', '1 chat paralelo']
+        textIncludes: ['⚡ 1 worker ativo'],
+        textNotIncludes: ['ativo agora']
+      },
+      {
+        id: 'session-subcard-active-blue',
+        scopeBot: 'bot-orca-dev',
+        selector:
+          '.thread.session.is-chat-active.st-chat-active[data-thread-key="session:bot-orca-dev:a1530002-0000-4000-8000-000000000002"]',
+        count: 1,
+        textIncludes: ['● ativo'],
+        textNotIncludes: ['Executando']
+      },
+      {
+        id: 'session-subcard-no-green-st-work',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread.session.st-work',
+        maxCount: 0
       },
       {
         id: 'worker2-task-checklist-card',
@@ -921,16 +943,30 @@ function buildWorkerPlusChatRunning() {
       {
         id: 'worker-sub-line',
         scopeBot: 'bot-orca-dev',
-        selector: '.bot-worker-sub-line',
+        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"].is-worker-active.st-worker-active',
         count: 1,
-        textIncludes: ['⚡ WORKER', 'Montar harness de UI Audit', '● rodando']
+        textIncludes: ['⚡ WORKER', 'Montar harness de UI Audit', '● rodando'],
+        textNotIncludes: ['Executando']
+      },
+      {
+        id: 'worker-sub-line-no-duplicate',
+        scopeBot: 'bot-orca-dev',
+        selector: '.bot-worker-sub-line',
+        maxCount: 0
+      },
+      {
+        id: 'worker-sub-line-no-green-st-work',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread.st-work',
+        maxCount: 0
       },
       {
         id: 'activity-head-worker-pill',
         scopeBot: 'bot-orca-dev',
         selector: '.bot-activity-head .bot-activity-pill-worker',
         count: 1,
-        textIncludes: ['⚡ 1 worker ativo']
+        textIncludes: ['⚡ 1 worker ativo'],
+        textNotIncludes: ['ativo agora']
       },
       {
         id: 'worker-card-no-clean-legacy-text',
@@ -1039,6 +1075,34 @@ function buildParallelChatRunning() {
         textIncludes: ['Validar entregas do lote 153 em paralelo'],
         textNotIncludes: ['Abrir chat'],
         attrs: { 'data-chat-id': 'a1530003-0000-4000-8000-000000000002' }
+      },
+      {
+        id: 'running-chat-subcard-active-blue',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.thread.session.is-chat-active.st-chat-active',
+        count: 1,
+        textIncludes: ['● ativo'],
+        textNotIncludes: ['Executando']
+      },
+      {
+        id: 'running-chat-subcard-no-green-st-work',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.thread.session.st-work',
+        maxCount: 0
+      },
+      {
+        id: 'running-chat-header-pill-single',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.bot-activity-head',
+        count: 1,
+        textIncludes: ['● Novo chat ativo'],
+        textNotIncludes: ['ativo agora']
+      },
+      {
+        id: 'running-chat-no-scope-pill',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.bot-scope-count, .bot-scope-fixed',
+        maxCount: 0
       },
       {
         id: 'running-chat-subcard-fallback-avatar',
@@ -1742,9 +1806,64 @@ function buildNarrowVsWide() {
       {
         id: 'arquiteto-worker-sub-line',
         scopeBot: 'bot-arquiteto-cloud',
-        selector: '.bot-worker-sub-line',
+        selector: '.thread[data-thread-key="ctx_ui153_arquiteto_w1"].is-worker-active.st-worker-active',
         count: 1,
-        textIncludes: ['⚡ WORKER', 'Migrar filas para worker pool', '● rodando']
+        textIncludes: ['⚡ WORKER', 'Migrar filas para worker pool', '● rodando'],
+        textNotIncludes: ['Executando']
+      },
+      {
+        id: 'arquiteto-worker-no-duplicate-sub-line',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector: '.bot-worker-sub-line',
+        maxCount: 0
+      },
+      {
+        id: 'arquiteto-worker-no-green-st-work',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector: '.thread.st-work',
+        maxCount: 0
+      },
+      {
+        id: 'arquiteto-header-pill-single',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector: '.bot-activity-head',
+        count: 1,
+        textIncludes: ['⚡ 1 worker ativo'],
+        textNotIncludes: ['ativo agora']
+      },
+      {
+        id: 'arquiteto-no-scope-pill',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector: '.bot-scope-count, .bot-scope-fixed',
+        maxCount: 0
+      },
+      {
+        id: 'integrador-running-chat-blue',
+        scopeBot: 'bot-integrador-api',
+        selector: '.thread.session.is-chat-active.st-chat-active',
+        count: 1,
+        textIncludes: ['● ativo'],
+        textNotIncludes: ['Executando']
+      },
+      {
+        id: 'integrador-running-chat-no-green',
+        scopeBot: 'bot-integrador-api',
+        selector: '.thread.session.st-work',
+        maxCount: 0
+      },
+      {
+        id: 'integrador-header-pill-single',
+        scopeBot: 'bot-integrador-api',
+        selector: '.bot-activity-head',
+        count: 1,
+        textIncludes: ['● Novo chat ativo'],
+        textNotIncludes: ['ativo agora']
+      },
+      {
+        id: 'integrador-no-scope-pill',
+        scopeBot: 'bot-integrador-api',
+        selector: '.bot-scope-count, .bot-scope-fixed',
+        maxCount: 0
       },
       {
         id: 'arquiteto-card-no-clean-legacy-text',
@@ -2243,6 +2362,68 @@ function buildLightThemeAndEn() {
         selector: '.bot-card',
         count: 1,
         textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+      },
+      {
+        id: 'platform-worker-active-amber',
+        scopeBot: 'bot-platform-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_platform_w1"].is-worker-active.st-worker-active',
+        count: 1,
+        textIncludes: ['⚡ WORKER', 'Harden telemetry pipeline retries', '● running'],
+        textNotIncludes: ['Executando', 'Working', 'rodando']
+      },
+      {
+        id: 'platform-worker-no-duplicate-sub-line',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-worker-sub-line',
+        maxCount: 0
+      },
+      {
+        id: 'platform-worker-no-green',
+        scopeBot: 'bot-platform-dev',
+        selector: '.thread.st-work',
+        maxCount: 0
+      },
+      {
+        id: 'platform-header-pill-single-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-activity-head',
+        count: 1,
+        textIncludes: ['⚡ 1 active worker'],
+        textNotIncludes: ['active now', 'worker ativo']
+      },
+      {
+        id: 'platform-no-scope-pill',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-scope-count, .bot-scope-fixed',
+        maxCount: 0
+      },
+      {
+        id: 'validator-running-chat-blue',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.thread.session.is-chat-active.st-chat-active',
+        count: 1,
+        textIncludes: ['● active'],
+        textNotIncludes: ['Executando', 'Working', 'rodando']
+      },
+      {
+        id: 'validator-running-chat-no-green',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.thread.session.st-work',
+        maxCount: 0
+      },
+      {
+        id: 'validator-header-pill-single-en',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-activity-head',
+        count: 1,
+        textIncludes: ['● Task chat active'],
+        textNotIncludes: ['active now', 'chat paralelo']
+      },
+      {
+        id: 'validator-no-scope-pill',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-scope-count, .bot-scope-fixed',
+        maxCount: 0
       },
       {
         id: 'validator-home-collapse-toggle-en',
@@ -2901,7 +3082,7 @@ function buildBotCardVisibility() {
     geometryViewports: [420, 560, 920],
     visibilityGeometrySelectors: [
       '.bot-activity-head',
-      '.bot-worker-sub-line',
+      '.thread.is-worker-active',
       '.bot-home-collapse-toggle',
       '.bot-recent-collapse-toggle',
       '.bot-delegation-toggle'
@@ -2949,6 +3130,20 @@ function buildBotCardVisibility() {
         maxCount: 0
       },
       {
+        id: 'recent-idle-no-scope-pill',
+        scopeBot: 'bot-vis-recent',
+        selector: '.bot-scope-count, .bot-scope-fixed',
+        maxCount: 0
+      },
+      {
+        id: 'recent-idle-no-live-contradiction',
+        scopeBot: 'bot-vis-recent',
+        selector: '.bot-card',
+        count: 1,
+        textIncludes: ['Home · há 30m (inativa)'],
+        textNotIncludes: ['worker ativo', 'chat paralelo', 'ativo agora']
+      },
+      {
         id: 'recent-idle-no-main-chat-row',
         scopeBot: 'bot-vis-recent',
         selector: '.bot-recent-chat-slot .bot-secondary-chat-row',
@@ -2973,7 +3168,14 @@ function buildBotCardVisibility() {
         scopeBot: 'bot-vis-chat',
         selector: '.bot-activity-pill-chat',
         count: 1,
-        textIncludes: ['● Novo chat ativo']
+        textIncludes: ['● Novo chat ativo'],
+        textNotIncludes: ['ativo agora']
+      },
+      {
+        id: 'chat-no-scope-pill',
+        scopeBot: 'bot-vis-chat',
+        selector: '.bot-scope-count, .bot-scope-fixed',
+        maxCount: 0
       },
       {
         id: 'chat-active-row-blue',
@@ -3015,7 +3217,22 @@ function buildBotCardVisibility() {
         scopeBot: 'bot-vis-worker',
         selector: '.bot-activity-pill-worker',
         count: 1,
-        textIncludes: ['⚡ 1 worker ativo']
+        textIncludes: ['⚡ 1 worker ativo'],
+        textNotIncludes: ['ativo agora']
+      },
+      {
+        id: 'worker-header-no-ativo-agora',
+        scopeBot: 'bot-vis-worker',
+        selector: '.bot-activity-head',
+        count: 1,
+        textIncludes: ['⚡ 1 worker ativo'],
+        textNotIncludes: ['ativo agora']
+      },
+      {
+        id: 'worker-no-scope-pill',
+        scopeBot: 'bot-vis-worker',
+        selector: '.bot-scope-count, .bot-scope-fixed',
+        maxCount: 0
       },
       {
         id: 'worker-home-collapsed-zero',
@@ -3028,14 +3245,27 @@ function buildBotCardVisibility() {
       {
         id: 'worker-sub-line',
         scopeBot: 'bot-vis-worker',
-        selector: '.bot-worker-sub-line',
+        selector: '.thread[data-thread-key="ctx_ui160_vis_worker"].is-worker-active.st-worker-active',
         count: 1,
-        textIncludes: ['⚡ WORKER', 'Entregar sub-linha compacta de worker', '5%', '● rodando']
+        textIncludes: ['⚡ WORKER', 'Entregar sub-linha compacta de worker', '● rodando'],
+        textNotIncludes: ['Executando']
+      },
+      {
+        id: 'worker-sub-line-no-duplicate',
+        scopeBot: 'bot-vis-worker',
+        selector: '.bot-worker-sub-line',
+        maxCount: 0
+      },
+      {
+        id: 'worker-sub-line-no-green-st-work',
+        scopeBot: 'bot-vis-worker',
+        selector: '.thread.st-work',
+        maxCount: 0
       },
       {
         id: 'worker-sub-tag',
         scopeBot: 'bot-vis-worker',
-        selector: '.bot-worker-sub-tag',
+        selector: '.thread .bot-worker-sub-tag',
         count: 1,
         textIncludes: ['⚡ WORKER']
       },
@@ -3063,7 +3293,14 @@ function buildBotCardVisibility() {
         scopeBot: 'bot-vis-home-active',
         selector: '.bot-activity-pill',
         count: 2,
-        textIncludes: ['● Home ativa', '⚡ 1 worker ativo']
+        textIncludes: ['● Home ativa', '⚡ 1 worker ativo'],
+        textNotIncludes: ['ativo agora']
+      },
+      {
+        id: 'home-active-no-scope-pill',
+        scopeBot: 'bot-vis-home-active',
+        selector: '.bot-scope-count, .bot-scope-fixed',
+        maxCount: 0
       },
       {
         id: 'home-active-expanded',
@@ -3087,9 +3324,22 @@ function buildBotCardVisibility() {
       {
         id: 'home-active-worker-sub-line',
         scopeBot: 'bot-vis-home-active',
-        selector: '.bot-worker-sub-line',
+        selector: '.thread[data-thread-key="ctx_ui160_vis_home_w1"].is-worker-active.st-worker-active',
         count: 1,
-        textIncludes: ['⚡ WORKER', 'Worker paralelo na Home ativa', '● rodando']
+        textIncludes: ['⚡ WORKER', 'Worker paralelo na Home ativa', '● rodando'],
+        textNotIncludes: ['Executando']
+      },
+      {
+        id: 'home-active-worker-no-duplicate-sub-line',
+        scopeBot: 'bot-vis-home-active',
+        selector: '.bot-worker-sub-line',
+        maxCount: 0
+      },
+      {
+        id: 'home-active-worker-no-green-st-work',
+        scopeBot: 'bot-vis-home-active',
+        selector: '.thread.st-work',
+        maxCount: 0
       },
       {
         id: 'home-active-no-clean-legacy',
