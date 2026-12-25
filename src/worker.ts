@@ -1946,7 +1946,27 @@ export default function activate(orca: OrcaWorkerApi): void {
     orca.panels.handle('action:worker-report', async (input) => readWorkerReport(input))
   )
   track(
-    orca.panels.handle('action:item-insights', async (input) => readItemInsights(input))
+    orca.panels.handle('action:item-insights', async (input) => {
+      const snapBots = cached?.bots ?? []
+      const bots =
+        Array.isArray(input?.bots) && input.bots.length > 0
+          ? input.bots
+          : snapBots.map((bot) => ({
+              id: bot.id,
+              ...(bot.name ? { name: bot.name } : {}),
+              ...(bot.folder ? { folder: bot.folder } : {}),
+              ...(bot.hostId ? { hostId: bot.hostId } : {})
+            }))
+      const sessionBots =
+        input?.sessionBots && Object.keys(input.sessionBots).length > 0
+          ? input.sessionBots
+          : cached?.sessionBots
+      return readItemInsights({
+        ...input,
+        ...(bots.length > 0 ? { bots } : {}),
+        ...(sessionBots ? { sessionBots } : {})
+      })
+    })
   )
   track(
     orca.panels.handle('bridge:reset-cache', async () => {

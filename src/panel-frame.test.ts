@@ -777,16 +777,16 @@ test('Drawer lista sessões/handoffs delegados e trata recusa de terminal:read s
   assert.ok(sessionBlock.includes('data-delegated-msg="${esc(session.messageId)}"'))
   assert.ok(sessionBlock.includes('Handoff'))
   assert.ok(sessionBlock.includes('delegatedSessions'))
-  assert.ok(frame.includes('drawerDelegatedSessionsHtml(item, now, ownerBot)'))
+  assert.ok(frame.includes('drawerDelegatedSessionRow(session, item, now, ownerBot)'))
   assert.ok(sessionBlock.includes('exec-rounds'))
   assert.ok(sessionBlock.includes('roundBarsHtml(series, sessionCap, DEFAULT_ROUND_BARS, \'worker\')'))
   assert.ok(sessionBlock.includes('formatTokenUsageWithCache(tokens)'))
-  assert.ok(frame.includes('${principalHtml}${sessionRows}'))
+  assert.ok(frame.includes('handoffHtml'))
   const execBlock = frame.slice(
     frame.indexOf('function drawerExecutions'),
     frame.indexOf('function drawerFooter')
   )
-  assert.ok(execBlock.includes('const sessionCount = Array.isArray(item.usage?.delegatedSessions)'))
+  assert.ok(execBlock.includes('const allDelegated = Array.isArray(item.usage?.delegatedSessions)'))
   const peekCatch = frame.slice(
     frame.indexOf('async function loadTerminalPeek'),
     frame.indexOf('async function focusTerminal')
@@ -803,17 +803,17 @@ test('Drawer inclui worker de usage.dispatches ausente de timelineNodes (stop_un
   assert.ok(execBlock.includes('const timelineDispatchIds = new Set('))
   assert.ok(execBlock.includes('const usageOnlyDispatches = Object.entries(dispatchUsages)'))
   assert.ok(execBlock.includes('!timelineDispatchIds.has(id)'))
-  assert.ok(execBlock.includes('const usageOnlyRows = usageOnlyDispatches'))
-  assert.ok(execBlock.includes('drawerExecutionRow(\n        undefined,\n        dispatchId,'))
-  assert.ok(execBlock.includes('const executionCount = workerNodes.length + usageOnlyDispatches.length'))
+  assert.ok(execBlock.includes('const visibleUsageOnly = usageOnlyDispatches'))
+  assert.ok(execBlock.includes('const usageOnlyRows = visibleUsageOnly'))
+  assert.ok(execBlock.includes('const executionCount ='))
   assert.ok(execBlock.includes('executionHeadHtml({ workers: executionCount, principal: principalCount, handoffs: handoffCount })'))
-  assert.ok(execBlock.includes('<div class="exec-list">${rows}${usageOnlyRows}${principalHtml}${sessionRows}</div>'))
+  assert.ok(execBlock.includes('<div class="exec-list">${rows}${usageOnlyRows}${insightOnlyRows}${handoffHtml}${principalHtml}</div>'))
   const fallbackBlock = execBlock.slice(
     execBlock.indexOf('if (workerNodes.length === 0)'),
-    execBlock.indexOf('const rows = workerNodes')
+    execBlock.indexOf('const visibleWorkerNodes = workerNodes')
   )
-  assert.ok(fallbackBlock.includes('const fallbackSeen = new Set(fallbackIds)'))
-  assert.ok(fallbackBlock.includes('if (fallbackSeen.has(dispatchId)) continue'))
+  assert.ok(fallbackBlock.includes('const fallbackSeen = new Set(fallbackIds.map((id) => id.trim().toLowerCase()))'))
+  assert.ok(fallbackBlock.includes('if (fallbackSeen.has(key)) continue'))
   assert.ok(fallbackBlock.includes('fallbackIds.push(dispatchId)'))
 })
 
@@ -822,7 +822,7 @@ test('Drawer Opção A: lista compacta Execuções (N), destaque de falha e micr
   const execEnd = frame.indexOf('function dispatchNodeFor')
   const execBlock = frame.slice(execStart, execEnd)
   assert.ok(execBlock.includes('executionHeadHtml({ workers: executionCount, principal: principalCount, handoffs: handoffCount })'))
-  assert.ok(execBlock.includes('executionHeadHtml({ workers: fallbackIds.length, principal: principalCount, handoffs: handoffCount })'))
+  assert.ok(execBlock.includes('const executionCount = visibleFallbackIds.length + nestedWorkerCount'))
   assert.ok(execBlock.includes('usageOnlyDispatches'))
   assert.ok(execBlock.includes('usageOnlyRows'))
   assert.ok(execBlock.includes('timelineDispatchIds'))
@@ -856,7 +856,7 @@ test('Drawer Opção A: lista compacta Execuções (N), destaque de falha e micr
   const renderStart = frame.indexOf('function renderDrawer')
   const renderEnd = frame.indexOf('function closeDrawer')
   const renderBlock = frame.slice(renderStart, renderEnd)
-  assert.ok(renderBlock.includes('${drawerExecutions(item, bot)}'))
+  assert.ok(renderBlock.includes('${drawerExecutions(item, bot, freshInsights)}'))
   assert.ok(renderBlock.includes('${drawerFooter(item)}'))
   assert.equal(renderBlock.includes('Grafo de execução'), false)
   assert.equal(renderBlock.includes('Linha do tempo'), false)
@@ -1030,11 +1030,18 @@ test('Drawer Proposta 1: Próximo passo em linha de fluxo e Pronto quando comple
   const renderBlock = frame.slice(frame.indexOf('function renderDrawer'), frame.indexOf('function closeDrawer'))
   assert.ok(renderBlock.includes('const nextStepText = humanizeDispatchText('))
   assert.ok(renderBlock.includes('formatUtcTimesToBrasilia(item.nextStepLabel, item.updatedAtMs)'))
-  assert.ok(renderBlock.includes('renderNextStepFlow(nextStepText)'))
   assert.ok(renderBlock.includes('item.fullNextStepLabel ?? item.nextStepLabel'))
   assert.ok(renderBlock.includes('humanizeDispatchText('))
   assert.ok(renderBlock.includes("const doneMeansText = item.fullDoneMeans ?? item.doneMeans ?? ''"))
-  assert.ok(renderBlock.includes('renderDoneMeans(doneMeansText, item.status)'))
+  assert.ok(renderBlock.includes('drawerDoneBlockHtml('))
+  const doneBlock = frame.slice(
+    frame.indexOf('function drawerDoneBlockHtml'),
+    frame.indexOf('function drawerInsightExecutionState')
+  )
+  assert.ok(doneBlock.includes('renderNextStepFlow(nextStepText)'))
+  assert.ok(doneBlock.includes('renderDoneMeans(doneMeansText, item.status)'))
+  assert.ok(doneBlock.includes('data-toggle-drawer-done="1"'))
+  assert.ok(doneBlock.includes('drawer-done-summary'))
   assert.equal(renderBlock.includes('${esc(item.doneMeans)}'), false)
   assert.equal(renderBlock.includes('○'), false)
 })
@@ -2962,10 +2969,10 @@ test('Drawer de Finalizados exibe todas as seções reais sem bloqueios doneItem
   )
   assert.equal(drawerBlock.includes("doneItem ? '' :"), false)
   assert.equal(/doneItem\s*\?\s*''\s*:/.test(drawerBlock), false)
-  assert.ok(drawerBlock.includes('<div class="block next-block"'))
+  assert.ok(drawerBlock.includes('drawerDoneBlockHtml('))
   assert.ok(drawerBlock.includes('descriptionBlock('))
   assert.ok(drawerBlock.includes('descriptionHeading(item)'))
-  assert.ok(drawerBlock.includes('${drawerExecutions(item, bot)}'))
+  assert.ok(drawerBlock.includes('${drawerExecutions(item, bot, freshInsights)}'))
   assert.ok(drawerBlock.includes('doneItem && doneCloseNote'))
   assert.ok(drawerBlock.includes('sessionValueHtml(item)'))
   assert.ok(drawerBlock.includes('drawerFooter(item)'))
@@ -2978,11 +2985,11 @@ test('Drawer de Finalizados exibe todas as seções reais sem bloqueios doneItem
     'Dispatches',
     'Último worker',
     'Sessão',
-    'Issue',
-    'Pronto quando'
+    'Issue'
   ]) {
     assert.ok(drawerBlock.includes(label), `drawer deveria incluir ${label}`)
   }
+  assert.ok(drawerBlock.includes('drawerDoneBlockHtml('));
   assert.ok(drawerBlock.includes('str.closeNoteLabel'))
   assert.ok(drawerBlock.includes('descriptionHeading(item)'))
 
@@ -3001,7 +3008,7 @@ test('Drawer de Finalizados exibe todas as seções reais sem bloqueios doneItem
   assert.ok(execBlock.includes('function executionCountsLabel'))
   assert.ok(execBlock.includes('function executionHeadHtml'))
   assert.ok(execBlock.includes('executionHeadHtml({ workers: executionCount, principal: principalCount, handoffs: handoffCount })'))
-  assert.ok(execBlock.includes('executionHeadHtml({ workers: fallbackIds.length, principal: principalCount, handoffs: handoffCount })'))
+  assert.ok(execBlock.includes('const executionCount = visibleFallbackIds.length + nestedWorkerCount'))
   const footerBlock = frame.slice(
     frame.indexOf('function drawerFooter'),
     frame.indexOf('function dispatchNodeFor')

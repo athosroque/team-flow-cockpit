@@ -1981,13 +1981,21 @@ test('Melhoria 3: Home ociosa recolhe com resumo e suprime cache miss no cabeça
     assert.ok(homeMiss)
     assert.equal(homeMiss!.textContent, '⚠ 3× cache miss')
     assert.equal(expanded.querySelector('[data-bot-miss-slot="bot-home-collapsed"]')!.textContent, '')
+    const collapsedChartToggle = body!.querySelector('[data-bot-chart-toggle="bot-home-collapsed"]')
+    assert.ok(collapsedChartToggle)
+    assert.equal(collapsedChartToggle!.getAttribute('aria-expanded'), 'false')
+    assert.equal(body!.querySelector('.bot-chart-area'), null)
+    clickElement(dom, collapsedChartToggle!)
+    const expandedChartCard = cardOf(dom, 'bot-home-collapsed')
+    const chartBody = expandedChartCard.querySelector('.bot-home-collapse-body')
+    assert.ok(chartBody)
     assert.equal(
-      body!.querySelector('[data-bot-chart-toggle="bot-home-collapsed"]')!.getAttribute('aria-expanded'),
+      chartBody!.querySelector('[data-bot-chart-toggle="bot-home-collapsed"]')!.getAttribute('aria-expanded'),
       'true'
     )
-    assert.ok(body!.querySelector('.bot-chart-area'))
+    assert.ok(chartBody!.querySelector('.bot-chart-area'))
     assert.ok(
-      body!
+      chartBody!
         .querySelector('[data-bot-row-foot="bot-home-collapsed"]')!
         .textContent.includes('Home · 13 rodadas')
     )
@@ -2872,6 +2880,13 @@ test('UI Audit fixtures: cenários e checks anti-regressão renderizam sem falha
         const el = dom.root.querySelector(String(probe.selector))
         assert.ok(el, `${scenario.id}: probe ${probe.id} não encontrou ${probe.selector}`)
         clickElement(dom, el!)
+      }
+      for (const botId of scenario.setup?.expandCharts ?? []) {
+        const toggle = dom.root.querySelector(
+          `.bot-card[data-bot-card="${botId}"] [data-bot-chart-toggle]`
+        )
+        assert.ok(toggle, `${scenario.id}: toggle de gráfico ausente para ${botId}`)
+        clickElement(dom, toggle!)
       }
       const results = evaluateScenarioChecks(dom, scenario.checks as Array<Record<string, any>>)
       const failed = results.filter((result) => !result.ok)

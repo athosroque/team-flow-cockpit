@@ -824,6 +824,9 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     dom.root.dispatch('click', {
       target: new MockElement({ dataset: { botHomeCollapseToggle: 'bot-teste' } })
     })
+    dom.root.dispatch('click', {
+      target: new MockElement({ dataset: { botChartToggle: 'bot-teste' } })
+    })
     // Card Opção B: pílula de tokens com separadores, ctx por % do teto real, barra fina e mini barras.
     assert.ok(dom.root.innerHTML.includes('↑ 1,30M'))
     assert.ok(dom.root.innerHTML.includes('↻ 43,96M'))

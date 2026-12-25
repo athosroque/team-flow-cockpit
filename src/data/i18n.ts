@@ -200,6 +200,22 @@ export interface PanelStrings {
   insightsBucketCoordination: string
   insightsTimeNoData: string
   insightsOverlapNote: string
+  drawerFlowLabel: string
+  drawerFlowOwner: string
+  drawerFlowExecutor: string
+  drawerDoneTitle: string
+  drawerNextStepTitle: string
+  drawerExpand: string
+  drawerCollapse: string
+  drawerOpenChat: string
+  insightsAuditTitle: string
+  insightsAuditStages: (count: number) => string
+  insightsAuditSkills: (count: number) => string
+  insightsAuditLongReads: (count: number) => string
+  insightsAuditTime: (duration: string) => string
+  insightsSlicingDetected: (stages: number, workers: number) => string
+  insightsBucketInProgress: string
+  insightsTimePending: (labels: string) => string
 }
 
 const PT_BR: PanelStrings = {
@@ -375,12 +391,33 @@ const PT_BR: PanelStrings = {
   insightsUnavailableOpencodeDb: 'Banco do OpenCode indisponível — leituras não verificadas.',
   insightsTimeTitle: 'Distribuição de tempo',
   insightsTimeBarLabel: 'Distribuição de tempo por categoria',
-  insightsBucketWorkers: 'Workers',
+  insightsBucketWorkers: 'Workers concluídos',
   insightsBucketValidator: 'Validador',
   insightsBucketCi: 'CI',
   insightsBucketCoordination: 'Coordenação',
   insightsTimeNoData: '— sem dados',
-  insightsOverlapNote: 'Sobreposições resolvidas por união de intervalos'
+  insightsOverlapNote: 'Sobreposições resolvidas por união de intervalos',
+  drawerFlowLabel: 'Fluxo',
+  drawerFlowOwner: 'Dono',
+  drawerFlowExecutor: 'Executor',
+  drawerDoneTitle: 'Pronto quando',
+  drawerNextStepTitle: 'Próximo passo',
+  drawerExpand: 'Expandir',
+  drawerCollapse: 'Recolher',
+  drawerOpenChat: 'Abrir chat ↗',
+  insightsAuditTitle: 'Auditoria, Skills & Tempo',
+  insightsAuditStages: (count) => (count === 1 ? '1 estágio' : `${count} estágios`),
+  insightsAuditSkills: (count) => (count === 1 ? '1 skill' : `${count} skills`),
+  insightsAuditLongReads: (count) =>
+    count === 1 ? '1 leitura longa' : `${count} leituras longas`,
+  insightsAuditTime: (duration) => `tempo ${duration}`,
+  insightsSlicingDetected: (stages, workers) => {
+    const stagesPart = stages === 1 ? '1 estágio detectado' : `${stages} estágios detectados`
+    const workersPart = workers === 1 ? '1 worker acionado' : `${workers} workers acionados`
+    return `Fatiamento: ${stagesPart} · ${workersPart} · sem manifesto formal`
+  },
+  insightsBucketInProgress: 'Em curso',
+  insightsTimePending: (labels) => `Pendentes: ${labels}`
 }
 
 const EN: PanelStrings = {
@@ -557,12 +594,33 @@ const EN: PanelStrings = {
   insightsUnavailableOpencodeDb: 'OpenCode database unavailable — reads not verified.',
   insightsTimeTitle: 'Time distribution',
   insightsTimeBarLabel: 'Time distribution by category',
-  insightsBucketWorkers: 'Workers',
+  insightsBucketWorkers: 'Completed workers',
   insightsBucketValidator: 'Validator',
   insightsBucketCi: 'CI',
   insightsBucketCoordination: 'Coordination',
   insightsTimeNoData: '— no data',
-  insightsOverlapNote: 'Overlaps resolved by interval union'
+  insightsOverlapNote: 'Overlaps resolved by interval union',
+  drawerFlowLabel: 'Flow',
+  drawerFlowOwner: 'Owner',
+  drawerFlowExecutor: 'Executor',
+  drawerDoneTitle: 'Ready when',
+  drawerNextStepTitle: 'Next step',
+  drawerExpand: 'Expand',
+  drawerCollapse: 'Collapse',
+  drawerOpenChat: 'Open chat ↗',
+  insightsAuditTitle: 'Audit, Skills & Time',
+  insightsAuditStages: (count) => (count === 1 ? '1 stage' : `${count} stages`),
+  insightsAuditSkills: (count) => (count === 1 ? '1 skill' : `${count} skills`),
+  insightsAuditLongReads: (count) =>
+    count === 1 ? '1 long read' : `${count} long reads`,
+  insightsAuditTime: (duration) => `time ${duration}`,
+  insightsSlicingDetected: (stages, workers) => {
+    const stagesPart = stages === 1 ? '1 stage detected' : `${stages} stages detected`
+    const workersPart = workers === 1 ? '1 worker launched' : `${workers} workers launched`
+    return `Slicing: ${stagesPart} · ${workersPart} · no formal manifesto`
+  },
+  insightsBucketInProgress: 'In progress',
+  insightsTimePending: (labels) => `Pending: ${labels}`
 }
 
 export function getPanelStrings(locale: PanelLocale): PanelStrings {
@@ -715,7 +773,21 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Sobreposições resolvidas por união de intervalos', 'Overlaps resolved by interval union'],
   ['Usado', 'Used'],
   ['Dispensado', 'Skipped'],
-  ['Não informado', 'Unknown']
+  ['Não informado', 'Unknown'],
+  ['Fluxo', 'Flow'],
+  ['Dono', 'Owner'],
+  ['Pronto quando', 'Ready when'],
+  ['Próximo passo', 'Next step'],
+  ['Expandir', 'Expand'],
+  ['Recolher', 'Collapse'],
+  ['▸ Expandir', '▸ Expand'],
+  ['▾ Recolher', '▾ Collapse'],
+  ['Auditoria, Skills & Tempo', 'Audit, Skills & Time'],
+  ['Workers concluídos', 'Completed workers'],
+  ['Tokens do item', 'Item tokens'],
+  ['Tempo do item', 'Item time'],
+  ['Estágio', 'Stage'],
+  ['Validador', 'Validator']
 ]
 
 const EXACT_EN_LOOKUP = new Map<string, string>(EXACT_EN_MAP)
@@ -812,6 +884,21 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/^Home \(inativa\)$/, 'Home (idle)')
     .replace(/^Recente:/, 'Recent:')
     .replace(/\bTarefas (\d+)\/(\d+)\b/g, 'Tasks $1/$2')
+    .replace(/^Pendentes: (.+)$/, (_match, labels: string) => {
+      const translated = labels
+        .split(' · ')
+        .map((label) => translateUiTextToEnglish(label.trim()))
+        .join(' · ')
+      return `Pending: ${translated}`
+    })
+    .replace(
+      /^Fatiamento: (\d+) (?:estágio|estágios) (?:detectado|detectados) · (\d+) (?:worker|workers) (?:acionado|acionados) · sem manifesto formal$/,
+      (_match, stages: string, workers: string) => {
+        const stagesPart = Number(stages) === 1 ? '1 stage detected' : `${stages} stages detected`
+        const workersPart = Number(workers) === 1 ? '1 worker launched' : `${workers} workers launched`
+        return `Slicing: ${stagesPart} · ${workersPart} · no formal manifesto`
+      }
+    )
     .replace(/^Em execução via$/, 'Running via')
     .replace(/^Em execução via /, 'Running via ')
     .replace(/💬 chat ativo/g, '💬 active chat')
@@ -831,7 +918,7 @@ export function translatePanelDomToEnglish(container: {
   }>
 }): void {
   const selector =
-    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .bots-host-filter, .bots-host-btn, .bots-host-btn-label, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .pipe-backlog-btn, .kb-backlog-btn, .drawer-backlog-btn, .backlog-bring-btn, .bot-recency, .bot-scope-count, .bot-legend-item, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-home-name, .bot-activity-head, .bot-activity-pill, .bot-secondary-chat-row, .bot-secondary-chat-link, .bot-secondary-chat-static, .bot-secondary-chat-title, .bot-secondary-chat-meta, .bot-secondary-chat-state, .chat-origin-avatar, .bot-worker-sub-line, .bot-worker-sub-tag, .bot-worker-sub-pct, .bot-worker-sub-open, .bot-worker-sub-status, .bot-home-collapse-toggle, .bot-recent-collapse-toggle, .bot-delegation-prefix, .bot-delegation-pill, .thread-title-link, .thread-title-static, .thread-worker-name, .thread-copy-id, .task-checklist-head, .task-checklist-label, .task-checklist-current, .task-checklist-count, .task-checklist-text, .task-checklist-more, .task-checklist-head-right, .insights-block-title, .insights-loading, .insights-empty, .insights-empty-line, .insights-worker-stage, .insights-duration, .insights-model-pill, .insights-ctx-pill, .insights-alert-pill, .insights-profile-badge, .insights-scout-badge, .insights-strategy, .insights-stage-index, .insights-stage-title, .insights-stage-status, .insights-skill-name, .insights-skill-status, .insights-badge-trunc, .insights-badge-partial, .insights-skill-count, .insights-note, .insights-subhead, .insights-long-path, .insights-long-size, .insights-time-label, .insights-time-value'
+    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .bots-host-filter, .bots-host-btn, .bots-host-btn-label, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .pipe-backlog-btn, .kb-backlog-btn, .drawer-backlog-btn, .backlog-bring-btn, .bot-recency, .bot-scope-count, .bot-legend-item, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-home-name, .bot-activity-head, .bot-activity-pill, .bot-secondary-chat-row, .bot-secondary-chat-link, .bot-secondary-chat-static, .bot-secondary-chat-title, .bot-secondary-chat-meta, .bot-secondary-chat-state, .chat-origin-avatar, .bot-worker-sub-line, .bot-worker-sub-tag, .bot-worker-sub-pct, .bot-worker-sub-open, .bot-worker-sub-status, .bot-home-collapse-toggle, .bot-recent-collapse-toggle, .bot-delegation-prefix, .bot-delegation-pill, .thread-title-link, .thread-title-static, .thread-worker-name, .thread-copy-id, .task-checklist-head, .task-checklist-label, .task-checklist-current, .task-checklist-count, .task-checklist-text, .task-checklist-more, .task-checklist-head-right, .insights-block-title, .insights-loading, .insights-empty, .insights-empty-line, .insights-worker-stage, .insights-duration, .insights-model-pill, .insights-ctx-pill, .insights-alert-pill, .insights-profile-badge, .insights-scout-badge, .insights-strategy, .insights-stage-index, .insights-stage-title, .insights-stage-status, .insights-skill-name, .insights-skill-status, .insights-badge-trunc, .insights-badge-partial, .insights-skill-count, .insights-note, .insights-subhead, .insights-long-path, .insights-long-size, .insights-long-count, .insights-long-sources, .insights-slicing-line, .insights-audit-title, .insights-audit-summary, .insights-audit-action, .insights-time-pending, .insights-time-label, .insights-time-value, .drawer-flow-bot, .drawer-done-title, .drawer-done-summary, .drawer-collapse-toggle, .exec-handoff-name, .exec-insight-meta, .prop-label'
   const translateLabel = (value: string): string => {
     const direct = translateUiTextToEnglish(value)
     if (direct !== value) return direct

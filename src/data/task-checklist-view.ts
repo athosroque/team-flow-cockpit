@@ -17,6 +17,7 @@ export interface TaskChecklistRenderOptions {
   summaryOnlyLabel: string
   moreStepsLabel: (count: number) => string
   compact?: boolean
+  progressBar?: boolean
 }
 
 const CHECKLIST_STATUSES: ReadonlySet<string> = new Set([
@@ -167,5 +168,10 @@ export function renderTaskChecklistHtml(
   const listHtml = expandable
     ? `<ul class="task-checklist-list">${stepItems}${moreHtml}</ul>`
     : ''
-  return `<div class="${classes}" data-task-checklist-key="${key}" data-task-checklist-context="${context}" data-task-checklist-progress="${done}/${total}">${headHtml}${listHtml}</div>`
+  const progressPct = total > 0 ? Math.round(Math.max(0, Math.min(100, (done / total) * 100)) * 10) / 10 : 0
+  const progressHtml =
+    options.progressBar === true
+      ? `<div class="task-checklist-progress" role="progressbar" aria-label="${escapeHtml(options.label)}" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}" aria-valuetext="${done}/${total}"><span class="task-checklist-progress-fill" style="width:${progressPct}%"></span></div>`
+      : ''
+  return `<div class="${classes}" data-task-checklist-key="${key}" data-task-checklist-context="${context}" data-task-checklist-progress="${done}/${total}">${headHtml}${progressHtml}${listHtml}</div>`
 }

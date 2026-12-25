@@ -792,6 +792,7 @@ test('PR2 Estágio 1: painel principal com bots compactos, Modo Foco, header sep
     assert.ok(workingCard.includes('▸ Home (ociosa)'))
     assert.equal(workingCard.includes('cache-hit-pill'), false)
     clickRoot(target({ botHomeCollapseToggle: 'bot-focus-working' }))
+    clickRoot(target({ botChartToggle: 'bot-focus-working' }))
     html = dom.root.innerHTML
     const workingExpanded = sliceCard(html, 'bot-focus-working')
     assert.ok(workingExpanded.includes('cache-hit-pill'))

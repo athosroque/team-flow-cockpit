@@ -720,6 +720,8 @@ function createDom(snapshot: TelemetrySnapshot): {
   root: MockElement
   drawer: MockElement
   emitSnapshot: (next: TelemetrySnapshot) => void
+  setVisibility: (state: 'hidden' | 'visible', fire?: boolean) => void
+  emitPageHide: () => void
   storage: Map<string, string>
   requests: Array<{ name: string; input: unknown }>
   dispose: () => void
@@ -734,13 +736,21 @@ function createDom(snapshot: TelemetrySnapshot): {
     ['drawer', drawer],
     ['drawer-backdrop', backdrop]
   ])
+  const documentListeners = new Map<string, MockListener[]>()
+  const windowListeners = new Map<string, MockListener[]>()
+  const addListener = (map: Map<string, MockListener[]>) => (type: string, listener: MockListener) => {
+    const list = map.get(type) ?? []
+    list.push(listener)
+    map.set(type, list)
+  }
   const documentMock = {
     hidden: true,
+    visibilityState: 'hidden' as 'hidden' | 'visible',
     activeElement: null,
     body: new MockElement(),
     documentElement: { style: { setProperty: () => undefined } },
     getElementById: (id: string) => elements.get(id) ?? null,
-    addEventListener: () => undefined,
+    addEventListener: addListener(documentListeners),
     removeEventListener: () => undefined,
     createElement: () => new MockElement(),
     getSelection: () => null,
@@ -748,7 +758,7 @@ function createDom(snapshot: TelemetrySnapshot): {
   }
   const windowMock = {
     location: { search: '' },
-    addEventListener: () => undefined,
+    addEventListener: addListener(windowListeners),
     removeEventListener: () => undefined
   }
   const pluginListeners = new Map<string, MockListener[]>()
@@ -797,6 +807,15 @@ function createDom(snapshot: TelemetrySnapshot): {
     requests,
     emitSnapshot: (next: TelemetrySnapshot) => {
       for (const listener of [...(pluginListeners.get('snapshot') ?? [])]) listener(next)
+    },
+    setVisibility: (state: 'hidden' | 'visible', fire = true) => {
+      documentMock.visibilityState = state
+      documentMock.hidden = state === 'hidden'
+      if (!fire) return
+      for (const listener of [...(documentListeners.get('visibilitychange') ?? [])]) listener({})
+    },
+    emitPageHide: () => {
+      for (const listener of [...(windowListeners.get('pagehide') ?? [])]) listener({})
     },
     dispose: () => {
       for (const key of bindings) {
@@ -899,7 +918,7 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     click({ botRecentCollapseToggle: 'bot-ag-chat-new' })
     html = dom.root.innerHTML
 
-    // 3) Home como único chat/mais recente: Home · N rodadas; ocioso recolhe, ativo expande.
+    // 3) Home como único chat/mais recente: Home · N rodadas; todos os gráficos nascem recolhidos.
     const homeOnly = sliceCard(html, 'bot-home-only')
     const agNewCard = sliceCard(html, 'bot-ag-chat-new')
     assert.ok(homeOnly.includes('bot-ctx-ring'))
@@ -915,8 +934,15 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     assert.ok(homeOnly.includes('▸ Gráfico'))
     assert.ok(homeOnly.includes('data-bot-chart-toggle="bot-home-only"'))
     assert.equal(homeOnly.includes('bot-chart-area'), false)
-    const homeActive = sliceCard(html, 'bot-home-active')
+    let homeActive = sliceCard(html, 'bot-home-active')
     assert.ok(homeActive.includes('Home · 2 rodadas'))
+    assert.equal(homeActive.includes('bot-chart-area'), false)
+    assert.ok(homeActive.includes('data-bot-chart-toggle="bot-home-active"'))
+    assert.ok(homeActive.includes('aria-expanded="false"'))
+    assert.ok(homeActive.includes('▸ Gráfico'))
+    click({ botChartToggle: 'bot-home-active' })
+    html = dom.root.innerHTML
+    homeActive = sliceCard(html, 'bot-home-active')
     assert.ok(homeActive.includes('bot-chart-area'))
     assert.ok(homeActive.includes('data-bot-chart-toggle="bot-home-active"'))
     assert.ok(homeActive.includes('aria-expanded="true"'))
@@ -1307,6 +1333,8 @@ function assertItem141EdgeCases(dom: ReturnType<typeof createDom>): void {
   }
   let html = dom.root.innerHTML
 
+  click({ botChartToggle: 'bot-edge-active' })
+  html = dom.root.innerHTML
   const activeCard = sliceCard(html, 'bot-edge-active')
   assert.ok(activeCard.includes('bot-ctx-ring'))
   assert.ok(activeCard.includes('ctx-tone-green'))
@@ -2497,6 +2525,7 @@ test('Item 145 Estágio 2: patchTelemetryDom atualiza Home limpa, anel/readout e
     assert.equal(collapsedInitial.includes('data-ctx-ring="bot-react"'), false)
     assert.equal(collapsedInitial.includes('miss-alert'), false)
     clickDom(dom, { botHomeCollapseToggle: 'bot-react' })
+    clickDom(dom, { botChartToggle: 'bot-react' })
     const htmlInitial = dom.root.innerHTML
     assert.ok(htmlInitial.includes('data-ctx-ring="bot-react"'))
     assert.ok(htmlInitial.includes('ctx 30,0k / 200k'))
@@ -2945,6 +2974,7 @@ test('Item 152: ordem vertical workers antes do chat paralelo e patchTelemetryDo
   try {
     // Item 160: Home ociosa com worker/chat ativo nasce recolhida; expandir restaura gráfico/ordem.
     clickDom(dom, { botHomeCollapseToggle: 'bot-click' })
+    clickDom(dom, { botChartToggle: 'bot-click' })
     const html = dom.root.innerHTML
     const card = sliceCard(html, 'bot-click')
     const workerPos = card.indexOf('data-thread-key="ctx_click_worker"')
@@ -3387,6 +3417,7 @@ test('Item 151: checklist surge no slot, some pós-/clear e preserva ordem verti
     // Item 160: Home ociosa com worker ativo nasce recolhida; expandir restaura gráfico/ordem.
     assert.ok(sliceCard(dom.root.innerHTML, 'bot-tasks').includes('▸ Home (ociosa)'))
     clickDom(dom, { botHomeCollapseToggle: 'bot-tasks' })
+    clickDom(dom, { botChartToggle: 'bot-tasks' })
     const chartBefore = parsedSlot(dom, '[data-bot-chart-slot]', 'data-bot-chart-slot', 'bot-tasks').innerHTML
     assert.ok(chartBefore.includes('bot-chart-area'))
 
@@ -3829,6 +3860,7 @@ test('Item 158: edge cases negativos, fallback discreto e patchTelemetryDom in-p
     // Item 160: Home ociosa com worker/chat ativo nasce recolhida; expandir restaura gráfico/anel.
     assert.ok(dom.root.innerHTML.includes('▸ Home (ociosa)'))
     clickDom(dom, { botHomeCollapseToggle: 'bot-owner' })
+    clickDom(dom, { botChartToggle: 'bot-owner' })
     const htmlInitial = dom.root.innerHTML
     const chartBefore = parsedSlot(dom, '[data-bot-chart-slot]', 'data-bot-chart-slot', 'bot-owner').innerHTML
     assert.ok(chartBefore.includes('bot-chart-area'))
@@ -3936,6 +3968,83 @@ test('Item 158: i18n EN traduz tooltip do remetente e mantém fallback sem remet
     assert.ok(row.includes('title="Ajustar layout do painel">Ajustar layout do painel</span>'))
     assert.equal(row.includes('>Dev:'), false)
   } finally {
+    dom.dispose()
+  }
+})
+
+test('Item 161: gráfico de bot inicia recolhido, expande no clique, preserva no patch visível e recolhe ao sair da aba', async () => {
+  const snapshot = stage2Snapshot()
+  const dom = createDom(snapshot)
+  try {
+    dom.setVisibility('visible', false)
+    await mountPanelFrameFresh('item161-chart-reset')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    let html = dom.root.innerHTML
+    const idleCard = sliceCard(html, 'bot-home-only')
+    const activeCard = sliceCard(html, 'bot-home-active')
+    assert.ok(idleCard.includes('▸ Gráfico'))
+    assert.ok(idleCard.includes('data-bot-chart-toggle="bot-home-only" aria-expanded="false"'))
+    assert.equal(idleCard.includes('bot-chart-area'), false)
+    assert.ok(activeCard.includes('▸ Gráfico'))
+    assert.ok(activeCard.includes('data-bot-chart-toggle="bot-home-active" aria-expanded="false"'))
+    assert.equal(activeCard.includes('bot-chart-area'), false)
+
+    clickDom(dom, { botChartToggle: 'bot-home-active' })
+    html = dom.root.innerHTML
+    let active = sliceCard(html, 'bot-home-active')
+    assert.ok(active.includes('▾ Ocultar gráfico'))
+    assert.ok(active.includes('aria-expanded="true"'))
+    assert.ok(active.includes('bot-chart-area'))
+
+    // Documento visível: patchTelemetryDom preserva o gráfico aberto manualmente.
+    const next = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
+    next.revision = snapshot.revision
+    next.generatedAtMs = NOW + 5_000
+    next.systemMetrics = {
+      ...next.systemMetrics!,
+      atMs: NOW + 5_000,
+      host: { ...next.systemMetrics!.host, memoryUsagePercent: 61, cpuPercent: 3 }
+    }
+    dom.emitSnapshot(next)
+    html = dom.root.innerHTML
+    active = sliceCard(html, 'bot-home-active')
+    assert.ok(active.includes('▾ Ocultar gráfico'))
+    assert.ok(active.includes('aria-expanded="true"'))
+    assert.ok(active.includes('bot-chart-area'))
+    assert.equal(
+      [...dom.storage.keys()].some((key) => /chart/i.test(key)),
+      false,
+      'estado do gráfico não pode ser persistido em storage'
+    )
+
+    // Sair da aba (visibilitychange hidden) recolhe imediatamente; voltar mantém recolhido.
+    dom.setVisibility('hidden', true)
+    html = dom.root.innerHTML
+    active = sliceCard(html, 'bot-home-active')
+    assert.ok(active.includes('▸ Gráfico'))
+    assert.ok(active.includes('aria-expanded="false"'))
+    assert.equal(active.includes('bot-chart-area'), false)
+    dom.setVisibility('visible', true)
+    html = dom.root.innerHTML
+    active = sliceCard(html, 'bot-home-active')
+    assert.ok(active.includes('▸ Gráfico'))
+    assert.ok(active.includes('aria-expanded="false"'))
+    assert.equal(active.includes('bot-chart-area'), false)
+
+    // Abrir manualmente e sair pela página (pagehide) também recolhe.
+    clickDom(dom, { botChartToggle: 'bot-home-active' })
+    html = dom.root.innerHTML
+    assert.ok(sliceCard(html, 'bot-home-active').includes('bot-chart-area'))
+    dom.emitPageHide()
+    html = dom.root.innerHTML
+    active = sliceCard(html, 'bot-home-active')
+    assert.ok(active.includes('▸ Gráfico'))
+    assert.ok(active.includes('aria-expanded="false"'))
+    assert.equal(active.includes('bot-chart-area'), false)
+  } finally {
+    dom.setVisibility('hidden', true)
     dom.dispose()
   }
 })

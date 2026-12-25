@@ -1,9 +1,10 @@
-// Renderização browser-safe dos 4 blocos de Insights do Drawer (workers, triagem,
-// skills/leituras longas e distribuição de tempo). Recebe apenas dados já resolvidos
-// pelo worker; zero `node:*`, zero leitura de bancos.
+// Renderização browser-safe dos blocos de auditoria do Drawer (fatiamento/triagem,
+// skills/leituras longas deduplicadas e distribuição de tempo). Recebe apenas dados já
+// resolvidos pelo worker; zero `node:*`, zero leitura de bancos.
 import type {
   ItemInsights,
   ItemInsightLongRead,
+  ItemInsightPendingPhase,
   ItemInsightSkillComparison,
   ItemInsightStage,
   ItemInsightTime,
@@ -19,14 +20,25 @@ export interface ItemInsightsViewState {
   loading: boolean
   insights?: ItemInsights
   unavailableFallback?: boolean
+  auditExpanded?: boolean
 }
 
-const TIME_BUCKET_KEYS: readonly ItemInsightTimeBucket['key'][] = [
+export interface InsightWorkerDisplay {
+  label: string
+  stageLabel: string
+  title: string
+  fullTitle: string
+}
+
+const TIME_ROW_KEYS: readonly ItemInsightTimeBucket['key'][] = [
   'workers',
+  'inProgress',
   'validator',
   'ci',
   'coordination'
 ]
+
+const PENDING_PHASE_KEYS: readonly ItemInsightPendingPhase[] = ['workers', 'validator', 'ci']
 
 function finiteNonNegative(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
@@ -86,49 +98,45 @@ function workerDurationText(worker: ItemInsightWorker): string {
   return '—'
 }
 
-function workerRowHtml(worker: ItemInsightWorker, strings: PanelStrings): string {
-  const stage = (worker.stageLabel ?? '').trim()
-  const title = (worker.title ?? '').trim()
-  const display = shortened(stage || title || worker.dispatchId, 80) || worker.dispatchId
-  const fullTitle = [stage, title].filter(Boolean).join(' · ') || display
-  const peak = finiteNonNegative(worker.peakContextTokens)
-  const peakText = peak !== undefined ? formatTokenCount(peak) : ''
-  const alert = worker.contextAlert === true
-  const ctxPill =
-    peakText || alert
-      ? `<span class="pill insights-ctx-pill${alert ? ' insights-ctx-alert' : ''}" title="${escapeHtml(strings.insightsCtxPeakTitle(peakText || '—'))}">${escapeHtml(peakText || '—')}${alert ? ' > 300k' : ''}</span>`
-      : ''
-  const model = modelPillHtml(worker.model, worker.effort, strings)
-  return `<li class="insights-worker-row" data-insights-dispatch="${escapeHtml(worker.dispatchId)}">
-    <span class="insights-worker-stage" title="${escapeHtml(fullTitle)}">${escapeHtml(display)}</span>
-    <span class="insights-worker-meta">${model}<span class="insights-duration" title="${escapeHtml(strings.insightsDurationTitle)}">${escapeHtml(workerDurationText(worker))}</span>${ctxPill}</span>
-  </li>`
+export function insightWorkerDisplay(
+  worker: ItemInsightWorker,
+  fallbackLabel = ''
+): InsightWorkerDisplay {
+  const ordinal =
+    typeof worker.ordinal === 'number' && Number.isFinite(worker.ordinal) && worker.ordinal > 0
+      ? Math.floor(worker.ordinal)
+      : undefined
+  const label =
+    (worker.workerLabel ?? '').trim() ||
+    (ordinal !== undefined ? `Worker #${ordinal}` : '') ||
+    fallbackLabel.trim() ||
+    worker.dispatchId
+  const stageLabel = (worker.stageLabel ?? '').trim()
+  const title = (worker.cleanTitle ?? worker.title ?? '').trim()
+  const fullTitle = [label, stageLabel, title].filter(Boolean).join(' · ')
+  return { label, stageLabel, title, fullTitle }
 }
 
-function workersBlockHtml(insights: ItemInsights, strings: PanelStrings): string {
-  const workers = insights.workers
-  const items = Array.isArray(workers?.items) ? workers.items : []
-  const total =
-    typeof workers?.total === 'number' && Number.isFinite(workers.total)
-      ? workers.total
-      : items.length
-  const high =
-    typeof workers?.highContextCount === 'number' && Number.isFinite(workers.highContextCount)
-      ? workers.highContextCount
-      : 0
-  const alert =
-    high > 0
-      ? `<span class="pill insights-alert-pill" title="${escapeHtml(strings.insightsHighContextTitle(high))}">${escapeHtml(strings.insightsHighContextPill(high))}</span>`
-      : ''
-  const list =
-    items.length > 0
-      ? `<ul class="insights-worker-list">${items.map((worker) => workerRowHtml(worker, strings)).join('')}</ul>`
-      : `<div class="insights-empty-line">${escapeHtml(strings.insightsWorkersEmpty)}</div>`
-  const title = strings.insightsWorkersTitle(total)
-  return `<section class="insights-block insights-workers" data-dom-key="drawer-insights-workers" aria-label="${escapeHtml(title)}">
-    <div class="insights-block-head"><span class="k insights-block-title">${escapeHtml(title)}</span>${alert}</div>
-    ${list}
-  </section>`
+export function insightWorkerMetaHtml(worker: ItemInsightWorker, strings: PanelStrings): string {
+  const parts: string[] = []
+  const model = modelPillHtml(worker.model, worker.effort, strings)
+  if (model) parts.push(model)
+  const duration = workerDurationText(worker)
+  if (duration !== '—') {
+    parts.push(
+      `<span class="insights-duration" title="${escapeHtml(strings.insightsDurationTitle)}">${escapeHtml(duration)}</span>`
+    )
+  }
+  const peak = finiteNonNegative(worker.peakContextTokens)
+  const alert = worker.contextAlert === true
+  if (peak !== undefined || alert) {
+    const peakText = peak !== undefined ? formatTokenCount(peak) : '—'
+    parts.push(
+      `<span class="pill insights-ctx-pill${alert ? ' insights-ctx-alert' : ''}" title="${escapeHtml(strings.insightsCtxPeakTitle(peakText))}">${escapeHtml(peakText)}${alert ? ' > 300k' : ''}</span>`
+    )
+  }
+  if (parts.length === 0) return ''
+  return `<span class="exec-insight-meta">${parts.join('')}</span>`
 }
 
 function scoutLabel(scout: ItemInsightTriage['scout'], strings: PanelStrings): string {
@@ -154,25 +162,43 @@ function stageRowHtml(stage: ItemInsightStage, strings: PanelStrings): string {
 function triageBlockHtml(insights: ItemInsights, strings: PanelStrings): string {
   const triage = insights.triage
   const title = strings.insightsTriageTitle
+  const stages = Array.isArray(triage?.stages) ? triage.stages : []
+  const workers = insights.workers
+  const detectedStagesCount =
+    finiteNonNegative(triage?.detectedStagesCount) ?? stages.length
+  const detectedWorkersCount =
+    finiteNonNegative(triage?.detectedWorkersCount) ??
+    (typeof workers?.total === 'number' && Number.isFinite(workers.total) && workers.total >= 0
+      ? workers.total
+      : Array.isArray(workers?.items)
+        ? workers.items.length
+        : 0)
+  const hasFormalManifesto =
+    triage?.hasFormalManifesto === true ||
+    (triage?.hasFormalManifesto === undefined && triage?.found === true)
   let body: string
-  if (!triage?.found) {
-    body = `<div class="insights-empty-line">${escapeHtml(strings.insightsTriageNotFound)}</div>`
+  if (!hasFormalManifesto) {
+    if (detectedStagesCount > 0 || detectedWorkersCount > 0) {
+      body = `<div class="insights-empty-line insights-slicing-line">${escapeHtml(strings.insightsSlicingDetected(detectedStagesCount, detectedWorkersCount))}</div>`
+    } else {
+      body = `<div class="insights-empty-line insights-triage-absent">${escapeHtml(strings.insightsTriageNotFound)}</div>`
+    }
   } else {
     const badges: string[] = []
-    if (triage.profile) {
+    if (triage?.profile) {
       badges.push(
         `<span class="pill insights-profile-badge is-profile-${escapeHtml(triage.profile.toLowerCase())}" title="${escapeHtml(strings.insightsProfileTitle)}">${escapeHtml(strings.insightsProfileBadge(triage.profile))}</span>`
       )
     }
-    const scoutState = triage.scout === 'used' || triage.scout === 'skipped' ? triage.scout : 'unknown'
+    const scout = triage?.scout ?? 'unknown'
+    const scoutState = scout === 'used' || scout === 'skipped' ? scout : 'unknown'
     badges.push(
-      `<span class="pill insights-scout-badge is-${scoutState}">${escapeHtml(strings.insightsScoutBadge(scoutLabel(triage.scout, strings)))}</span>`
+      `<span class="pill insights-scout-badge is-${scoutState}">${escapeHtml(strings.insightsScoutBadge(scoutLabel(scout, strings)))}</span>`
     )
-    const strategy = (triage.strategy ?? '').trim()
+    const strategy = (triage?.strategy ?? '').trim()
     const strategyHtml = strategy
       ? `<span class="insights-strategy" title="${escapeHtml(strategy)}">${escapeHtml(strings.insightsStrategyLine(shortened(strategy, 120)))}</span>`
       : ''
-    const stages = Array.isArray(triage.stages) ? triage.stages : []
     const stagesHtml =
       stages.length > 0
         ? `<ol class="insights-stage-list">${stages.map((stage) => stageRowHtml(stage, strings)).join('')}</ol>`
@@ -222,14 +248,37 @@ function skillRowHtml(entry: ItemInsightSkillComparison, strings: PanelStrings):
 }
 
 function longReadRowHtml(entry: ItemInsightLongRead, strings: PanelStrings): string {
+  const count =
+    typeof entry.count === 'number' && Number.isFinite(entry.count) && entry.count > 0
+      ? Math.floor(entry.count)
+      : 1
+  const sources = Array.isArray(entry.sources)
+    ? entry.sources.map((source) => String(source ?? '').trim()).filter(Boolean)
+    : []
   const truncated =
     entry.truncated50k === true
       ? `<span class="pill insights-badge insights-badge-trunc">${escapeHtml(strings.insightsLongReadTruncated)}</span>`
       : ''
-  return `<li class="insights-long-row" title="${escapeHtml(entry.path)}">
+  const repeated = count > 1
+  const countBadge = repeated
+    ? `<span class="insights-skill-count insights-long-count" title="${escapeHtml(strings.insightsReadCountTitle(count))}">×${escapeHtml(count)}</span>`
+    : ''
+  const sourcesHtml =
+    repeated && sources.length > 0
+      ? `<span class="insights-long-sources" title="${escapeHtml(sources.join(', '))}">(${escapeHtml(sources.join(', '))})</span>`
+      : ''
+  const title = [
+    entry.path,
+    formatSizeKb(entry.outputBytes),
+    repeated ? `×${count}` : '',
+    repeated && sources.length > 0 ? `(${sources.join(', ')})` : ''
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  return `<li class="insights-long-row" title="${escapeHtml(title)}">
     <span class="insights-long-path">${escapeHtml(shortPath(entry.path))}</span>
     <span class="insights-long-size">${escapeHtml(formatSizeKb(entry.outputBytes))}</span>
-    ${truncated}
+    ${countBadge}${sourcesHtml}${truncated}
   </li>`
 }
 
@@ -267,25 +316,12 @@ function skillsBlockHtml(insights: ItemInsights, strings: PanelStrings): string 
   </section>`
 }
 
-function bucketHasData(bucket: ItemInsightTimeBucket | undefined): bucket is ItemInsightTimeBucket {
-  if (!bucket || bucket.unavailable === true) return false
-  return (
-    finiteNonNegative(bucket.ms) !== undefined ||
-    (typeof bucket.pct === 'number' && Number.isFinite(bucket.pct))
-  )
-}
-
-function bucketPercent(bucket: ItemInsightTimeBucket, totalMs: number | undefined): number | undefined {
-  if (typeof bucket.pct === 'number' && Number.isFinite(bucket.pct)) return bucket.pct
-  const ms = finiteNonNegative(bucket.ms)
-  if (ms !== undefined && totalMs !== undefined && totalMs > 0) return (ms / totalMs) * 100
-  return undefined
-}
-
 function bucketLabel(key: ItemInsightTimeBucket['key'], strings: PanelStrings): string {
   switch (key) {
     case 'workers':
       return strings.insightsBucketWorkers
+    case 'inProgress':
+      return strings.insightsBucketInProgress
     case 'validator':
       return strings.insightsBucketValidator
     case 'ci':
@@ -295,40 +331,83 @@ function bucketLabel(key: ItemInsightTimeBucket['key'], strings: PanelStrings): 
   }
 }
 
-function bucketValueText(
-  bucket: ItemInsightTimeBucket,
-  totalMs: number | undefined,
-  strings: PanelStrings
-): string {
-  const parts: string[] = []
-  const ms = finiteNonNegative(bucket.ms)
-  if (ms !== undefined) parts.push(formatDurationCoarse(ms))
-  const pct = bucketPercent(bucket, totalMs)
-  if (pct !== undefined) parts.push(formatPercent(pct, strings))
-  return parts.length > 0 ? parts.join(' · ') : strings.insightsTimeNoData
+interface TimeRowModel {
+  key: ItemInsightTimeBucket['key']
+  ms: number
+  pct?: number
 }
 
-function timeBlockHtml(insights: ItemInsights, strings: PanelStrings): string {
-  const time: ItemInsightTime | undefined = insights.time
+function resolveTimeRows(
+  time: ItemInsightTime | undefined,
+  strings: PanelStrings
+): { rows: TimeRowModel[]; pending: ItemInsightPendingPhase[]; pendingText: string } {
   const buckets = Array.isArray(time?.buckets) ? time.buckets : []
   const byKey = new Map<ItemInsightTimeBucket['key'], ItemInsightTimeBucket>()
   for (const bucket of buckets) {
     if (bucket && typeof bucket.key === 'string') byKey.set(bucket.key, bucket)
   }
-  const totalMs = finiteNonNegative(time?.totalMs)
-  const segments = TIME_BUCKET_KEYS.map((key) => {
+  const availableBucket = (key: ItemInsightTimeBucket['key']): ItemInsightTimeBucket | undefined => {
     const bucket = byKey.get(key)
-    if (!bucketHasData(bucket)) return null
-    const ms = finiteNonNegative(bucket.ms) ?? 0
-    if (ms <= 0) return null
-    return { key, ms, pct: bucketPercent(bucket, totalMs) }
-  }).filter((segment): segment is { key: ItemInsightTimeBucket['key']; ms: number; pct: number | undefined } =>
-    segment !== null
-  )
-  const sumMs = segments.reduce((total, segment) => total + segment.ms, 0)
-  const segmentsWithPct = segments.map((segment) => ({
+    return bucket && bucket.unavailable !== true ? bucket : undefined
+  }
+  const totalMs = finiteNonNegative(time?.totalMs)
+  const msFor = (key: ItemInsightTimeBucket['key']): number | undefined => {
+    if (key === 'workers') {
+      return finiteNonNegative(time?.workersCompletedMs) ?? finiteNonNegative(availableBucket('workers')?.ms)
+    }
+    if (key === 'inProgress') {
+      return finiteNonNegative(time?.inProgressMs) ?? finiteNonNegative(availableBucket('inProgress')?.ms)
+    }
+    if (key === 'coordination') {
+      return finiteNonNegative(time?.coordinationMs) ?? finiteNonNegative(availableBucket('coordination')?.ms)
+    }
+    return finiteNonNegative(availableBucket(key)?.ms)
+  }
+  const pending: ItemInsightPendingPhase[] = []
+  if (Array.isArray(time?.pendingPhases)) {
+    for (const phase of PENDING_PHASE_KEYS) {
+      if (time.pendingPhases.includes(phase)) pending.push(phase)
+    }
+  } else {
+    if (msFor('workers') === undefined && msFor('inProgress') === undefined) pending.push('workers')
+    if (msFor('validator') === undefined) pending.push('validator')
+    if (msFor('ci') === undefined) pending.push('ci')
+  }
+  const rows: TimeRowModel[] = []
+  for (const key of TIME_ROW_KEYS) {
+    if (key === 'workers' || key === 'validator' || key === 'ci') {
+      if (pending.includes(key)) continue
+    }
+    const ms = msFor(key)
+    if (ms === undefined) continue
+    if (key === 'inProgress' && ms <= 0) continue
+    const bucket = availableBucket(key)
+    const bucketPct =
+      bucket && typeof bucket.pct === 'number' && Number.isFinite(bucket.pct) ? bucket.pct : undefined
+    const pct = bucketPct ?? (totalMs !== undefined && totalMs > 0 ? (ms / totalMs) * 100 : undefined)
+    rows.push({ key, ms, ...(pct !== undefined ? { pct } : {}) })
+  }
+  const pendingText =
+    pending.length > 0
+      ? strings.insightsTimePending(pending.map((phase) => bucketLabel(phase, strings)).join(' · '))
+      : ''
+  return { rows, pending, pendingText }
+}
+
+function timeBlockHtml(insights: ItemInsights, strings: PanelStrings): string {
+  const time: ItemInsightTime | undefined = insights.time
+  const { rows, pendingText } = resolveTimeRows(time, strings)
+  const barSegments = rows
+    .filter((row) => row.ms > 0)
+    .map((row) => ({
+      ...row,
+      effectivePct: row.pct ?? 0
+    }))
+  const sumMs = barSegments.reduce((total, segment) => total + segment.ms, 0)
+  const segmentsWithPct = barSegments.map((segment) => ({
     ...segment,
-    effectivePct: segment.pct ?? (sumMs > 0 ? (segment.ms / sumMs) * 100 : 0)
+    effectivePct:
+      segment.pct !== undefined ? segment.effectivePct : sumMs > 0 ? (segment.ms / sumMs) * 100 : 0
   }))
   const totalVisiblePct = segmentsWithPct.reduce((total, segment) => total + segment.effectivePct, 0)
   const normalizeWidth = totalVisiblePct > 100
@@ -347,17 +426,21 @@ function timeBlockHtml(insights: ItemInsights, strings: PanelStrings): string {
           })
           .join('')}</div>`
       : ''
-  const rows = TIME_BUCKET_KEYS.map((key) => {
-    const bucket = byKey.get(key)
-    const available = bucketHasData(bucket)
-    const value =
-      available && bucket ? bucketValueText(bucket, totalMs, strings) : strings.insightsTimeNoData
-    return `<div class="insights-time-row${available ? '' : ' is-unavailable'}" data-time-bucket="${key}">
-      <span class="insights-time-swatch is-${key}" aria-hidden="true"></span>
-      <span class="insights-time-label">${escapeHtml(bucketLabel(key, strings))}</span>
-      <span class="insights-time-value">${escapeHtml(value)}</span>
+  const rowsHtml = rows
+    .map((row) => {
+      const parts: string[] = [formatDurationCoarse(row.ms)]
+      if (row.pct !== undefined) parts.push(formatPercent(row.pct, strings))
+      const active = row.key === 'inProgress' && row.ms > 0
+      return `<div class="insights-time-row${active ? ' is-active' : ''}" data-time-bucket="${row.key}">
+      <span class="insights-time-swatch is-${row.key}" aria-hidden="true"></span>
+      <span class="insights-time-label">${escapeHtml(bucketLabel(row.key, strings))}</span>
+      <span class="insights-time-value">${escapeHtml(parts.join(' · '))}</span>
     </div>`
-  }).join('')
+    })
+    .join('')
+  const pendingHtml = pendingText
+    ? `<div class="insights-time-pending">${escapeHtml(pendingText)}</div>`
+    : ''
   const overlap =
     time?.overlapsResolvedByUnion === true
       ? `<div class="insights-note insights-overlap-note">${escapeHtml(strings.insightsOverlapNote)}</div>`
@@ -365,9 +448,34 @@ function timeBlockHtml(insights: ItemInsights, strings: PanelStrings): string {
   return `<section class="insights-block insights-time" data-dom-key="drawer-insights-time" aria-label="${escapeHtml(strings.insightsTimeTitle)}">
     <div class="insights-block-head"><span class="k insights-block-title">${escapeHtml(strings.insightsTimeTitle)}</span></div>
     ${bar}
-    <div class="insights-time-legend">${rows}</div>
+    <div class="insights-time-legend">${rowsHtml}</div>
+    ${pendingHtml}
     ${overlap}
   </section>`
+}
+
+function auditSummary(insights: ItemInsights, strings: PanelStrings): string {
+  const parts: string[] = []
+  const stagesCount =
+    finiteNonNegative(insights.triage?.detectedStagesCount) ??
+    (Array.isArray(insights.triage?.stages) ? insights.triage.stages.length : 0)
+  if (stagesCount > 0) parts.push(strings.insightsAuditStages(Math.floor(stagesCount)))
+  const skillsCount = Array.isArray(insights.skills?.comparison)
+    ? insights.skills.comparison.length
+    : 0
+  if (skillsCount > 0) parts.push(strings.insightsAuditSkills(skillsCount))
+  const longReadsCount = Array.isArray(insights.skills?.longReads)
+    ? insights.skills.longReads.length
+    : 0
+  if (longReadsCount > 0) parts.push(strings.insightsAuditLongReads(longReadsCount))
+  const totalMs =
+    finiteNonNegative(insights.time?.totalMs) ??
+    finiteNonNegative(insights.time?.workersCompletedMs) ??
+    finiteNonNegative(insights.time?.coordinationMs)
+  if (totalMs !== undefined && totalMs > 0) {
+    parts.push(strings.insightsAuditTime(formatDurationCoarse(totalMs)))
+  }
+  return parts.join(' · ')
 }
 
 function hasAnyInsightsData(insights: ItemInsights): boolean {
@@ -379,7 +487,14 @@ function hasAnyInsightsData(insights: ItemInsights): boolean {
   ) {
     return true
   }
-  if (insights.triage?.found === true) return true
+  const triage = insights.triage
+  if (
+    triage?.found === true ||
+    (finiteNonNegative(triage?.detectedStagesCount) ?? 0) > 0 ||
+    (finiteNonNegative(triage?.detectedWorkersCount) ?? 0) > 0
+  ) {
+    return true
+  }
   const skills = insights.skills
   if (
     skills &&
@@ -388,8 +503,21 @@ function hasAnyInsightsData(insights: ItemInsights): boolean {
   ) {
     return true
   }
-  const buckets = Array.isArray(insights.time?.buckets) ? insights.time.buckets : []
-  return buckets.some((bucket) => bucketHasData(bucket))
+  if (Array.isArray(insights.handoffs) && insights.handoffs.length > 0) return true
+  const time = insights.time
+  if (
+    finiteNonNegative(time?.workersCompletedMs) !== undefined ||
+    finiteNonNegative(time?.inProgressMs) !== undefined ||
+    finiteNonNegative(time?.coordinationMs) !== undefined
+  ) {
+    return true
+  }
+  const buckets = Array.isArray(time?.buckets) ? time.buckets : []
+  return buckets.some((bucket) => bucket && bucket.unavailable !== true)
+}
+
+function collapseToggleLabel(expanded: boolean, strings: PanelStrings): string {
+  return `${expanded ? '▾' : '▸'} ${expanded ? strings.drawerCollapse : strings.drawerExpand}`
 }
 
 export function renderItemInsightsHtml(
@@ -397,7 +525,7 @@ export function renderItemInsightsHtml(
   strings: PanelStrings
 ): string {
   if (state.loading) {
-    return `<div class="block insights-section" data-dom-key="drawer-insights" aria-label="${escapeHtml(strings.insightsSectionTitle)}"><div class="insights-loading" role="status" aria-live="polite">${escapeHtml(strings.insightsLoading)}</div></div>`
+    return `<div class="block insights-section" data-dom-key="drawer-insights" aria-label="${escapeHtml(strings.insightsAuditTitle)}"><div class="insights-loading" role="status" aria-live="polite">${escapeHtml(strings.insightsLoading)}</div></div>`
   }
   const insights = state.insights
   const degraded =
@@ -406,12 +534,25 @@ export function renderItemInsightsHtml(
     !insights.found ||
     !hasAnyInsightsData(insights)
   if (degraded) {
-    return `<div class="block insights-section" data-dom-key="drawer-insights" aria-label="${escapeHtml(strings.insightsSectionTitle)}"><div class="insights-empty">${escapeHtml(strings.insightsEmpty)}</div></div>`
+    return `<div class="block insights-section" data-dom-key="drawer-insights" aria-label="${escapeHtml(strings.insightsAuditTitle)}"><div class="insights-empty">${escapeHtml(strings.insightsEmpty)}</div></div>`
   }
-  return `<div class="block insights-section" data-dom-key="drawer-insights" aria-label="${escapeHtml(strings.insightsSectionTitle)}">
-    ${workersBlockHtml(insights, strings)}
-    ${triageBlockHtml(insights, strings)}
-    ${skillsBlockHtml(insights, strings)}
-    ${timeBlockHtml(insights, strings)}
-  </div>`
+  const expanded = state.auditExpanded === true
+  const title = strings.insightsAuditTitle
+  const summary = auditSummary(insights, strings)
+  const toggleLabel = collapseToggleLabel(expanded, strings)
+  const summaryHtml = summary
+    ? `<span class="insights-audit-summary" title="${escapeHtml(summary)}">${escapeHtml(summary)}</span>`
+    : '<span class="insights-audit-summary"></span>'
+  return `<section class="block insights-section insights-audit" data-dom-key="drawer-insights" aria-label="${escapeHtml(title)}" data-insights-audit-expanded="${expanded ? 'true' : 'false'}">
+    <div class="insights-audit-head">
+      <span class="k insights-audit-title insights-block-title">${escapeHtml(title)}</span>
+      ${summaryHtml}
+      <button type="button" class="drawer-collapse-toggle insights-audit-toggle" data-toggle-drawer-audit="1" aria-expanded="${expanded ? 'true' : 'false'}" aria-label="${escapeHtml(toggleLabel)}" title="${escapeHtml(toggleLabel)}">${escapeHtml(toggleLabel)}</button>
+    </div>
+    <div class="insights-audit-body" data-dom-key="drawer-insights-body"${expanded ? '' : ' hidden'}>
+      ${triageBlockHtml(insights, strings)}
+      ${skillsBlockHtml(insights, strings)}
+      ${timeBlockHtml(insights, strings)}
+    </div>
+  </section>`
 }

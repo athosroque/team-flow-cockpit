@@ -173,6 +173,14 @@ export function patchContainerHtml(container: Element, html: string, doc?: Docum
     ;(container as unknown as { innerHTML: string }).innerHTML = html
     return
   }
+  const template = targetDoc.createElement('template') as HTMLTemplateElement
+  if (template && 'content' in template) {
+    template.innerHTML = html
+    if (template.content && template.content.childNodes) {
+      morphChildren(container, template.content)
+      return
+    }
+  }
   const holder = targetDoc.createElement('div')
   holder.innerHTML = html
   if (!canMorphDom(holder)) {
