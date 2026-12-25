@@ -33,7 +33,10 @@ export const CLICKABLE_CURSOR_SELECTORS = [
   '.bot-secondary-chat-link',
   '.thread-item-link',
   '.bots-host-btn',
-  '[data-copy-dispatch-id]'
+  '[data-copy-dispatch-id]',
+  '.bot-home-collapse-toggle',
+  '.bot-recent-collapse-toggle',
+  '.bot-delegation-toggle'
 ]
 
 export const STATIC_CONTROL_SELECTORS = ['.worker-icon', '.thread-worker-name']
@@ -42,6 +45,15 @@ export const DASHED_BORDER_SELECTORS = ['.bot-card', '.pa-row', '.thread', '.bot
 
 export const HOST_FILTER_TOOLBAR_SELECTORS = ['.bots-toolbar', '.bots-host-filter']
 export const HOST_FILTER_GEOMETRY_VIEWPORTS = ['420px', '560px', '920px']
+
+export const BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS = [
+  '.bot-activity-head',
+  '.thread.is-worker-active',
+  '.bot-home-collapse-toggle',
+  '.bot-recent-collapse-toggle',
+  '.bot-delegation-toggle'
+]
+export const BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS = ['420px', '560px', '920px']
 
 export const PRODUCTION_WARNING_CODES = {
   botHomeInheritsParallelChatId: 'known-prod-finding: bot-home-name-inherits-parallel-chat-id'
@@ -100,6 +112,12 @@ export function notesEquivalent(leftText, rightText) {
   return left === right || left.includes(right) || right.includes(left)
 }
 
+function hasClassToken(classText, token) {
+  return String(classText ?? '')
+    .split(/\s+/)
+    .includes(token)
+}
+
 export function evaluateAntiDuplication(input = {}) {
   const cards = Array.isArray(input.cards) ? input.cards : []
   const dropdowns = Array.isArray(input.dropdowns) ? input.dropdowns : []
@@ -110,12 +128,16 @@ export function evaluateAntiDuplication(input = {}) {
   for (const card of cards) {
     const botId = card?.botId ?? ''
     const text = card?.text ?? ''
-    const count = countOccurrences(text, 'Home limpa') + countOccurrences(text, 'Clean Home')
+    const textCount = countOccurrences(text, 'Home limpa') + countOccurrences(text, 'Clean Home')
+    const classCount = Number(card?.cleanHomeClassCount ?? 0)
+    const tooltipCount = Number(card?.cleanHomeTooltipCount ?? 0)
+    const legacyHintCount = Number(card?.legacyClearHintCount ?? 0)
+    const count = textCount + classCount + tooltipCount + legacyHintCount
     if (count > 0) {
       cleanHomeIssues.push({ botId, count })
       issues.push({
         rule: 'clean-home-absent',
-        message: `card ${botId}: rótulo de Home limpa aparece ${count}×`,
+        message: `card ${botId}: marcador legado de Home limpa/pós-/clear aparece ${count}×`,
         botId,
         count
       })
@@ -125,6 +147,32 @@ export function evaluateAntiDuplication(input = {}) {
     id: 'clean-home-absent',
     ok: cleanHomeIssues.length === 0,
     detail: `${cards.length} card(s) verificado(s)`
+  })
+
+  const idleChannelIssues = []
+  for (const card of cards) {
+    const botId = card?.botId ?? ''
+    const idleTone = card?.activityTone === 'idle'
+    const hasDelegationBanner = card?.hasDelegationBanner === true
+    const workerLines = Number(card?.workerLines ?? 0)
+    const delegationSlots = Number(card?.delegationSlots ?? 0)
+    const invalidWorkerLines = idleTone && workerLines > 0
+    const invalidDelegation = idleTone && !hasDelegationBanner && delegationSlots > 0
+    if (invalidWorkerLines || invalidDelegation) {
+      idleChannelIssues.push({ botId })
+      issues.push({
+        rule: 'idle-card-no-live-channels',
+        message: `card ocioso ${botId}: worker-lines=${workerLines}, delegation-slots=${delegationSlots} (esperado 0)`,
+        botId,
+        workerLines,
+        delegationSlots
+      })
+    }
+  }
+  ruleResults.push({
+    id: 'idle-card-no-live-channels',
+    ok: idleChannelIssues.length === 0,
+    detail: `${cards.filter((card) => card?.activityTone === 'idle').length} card(s) ocioso(s) verificado(s)`
   })
 
   const duplicateIssues = []
@@ -146,6 +194,164 @@ export function evaluateAntiDuplication(input = {}) {
   ruleResults.push({
     id: 'parallel-chat-not-duplicated',
     ok: duplicateIssues.length === 0,
+    detail: `${cards.length} card(s) verificado(s)`
+  })
+
+  const workerDuplicateIssues = []
+  for (const card of cards) {
+    const botId = card?.botId ?? ''
+    const threadIds = new Set(
+      (Array.isArray(card?.workerThreadDispatchIds) ? card.workerThreadDispatchIds : [])
+        .map((id) => String(id).trim().toLowerCase())
+        .filter(Boolean)
+    )
+    const subLineIds = new Set(
+      (Array.isArray(card?.workerSubLineDispatchIds) ? card.workerSubLineDispatchIds : [])
+        .map((id) => String(id).trim().toLowerCase())
+        .filter(Boolean)
+    )
+    const overlap = Array.from(threadIds).filter((id) => subLineIds.has(id))
+    if (overlap.length > 0) {
+      workerDuplicateIssues.push({ botId, dispatchIds: overlap })
+      issues.push({
+        rule: 'worker-not-duplicated',
+        message: `card ${botId}: worker ativo duplicado em .thread e .bot-worker-sub-line (${overlap.join(', ')})`,
+        botId,
+        dispatchIds: overlap
+      })
+    }
+  }
+  ruleResults.push({
+    id: 'worker-not-duplicated',
+    ok: workerDuplicateIssues.length === 0,
+    detail: `${cards.length} card(s) verificado(s)`
+  })
+
+  const threadToneIssues = []
+  for (const card of cards) {
+    const botId = card?.botId ?? ''
+    for (const session of Array.isArray(card?.sessionThreads) ? card.sessionThreads : []) {
+      const threadClass = String(session?.threadClass ?? '')
+      const stateClass = String(session?.stateClass ?? '')
+      const stateText = String(session?.stateText ?? '')
+      const active =
+        hasClassToken(threadClass, 'is-chat-active') ||
+        hasClassToken(threadClass, 'st-chat-active') ||
+        hasClassToken(stateClass, 'st-chat-active') ||
+        hasClassToken(stateClass, 'st-work') ||
+        /●\s*(?:ativo|active|Executando|Working)\b/i.test(stateText)
+      if (!active) continue
+      const problems = []
+      if (!hasClassToken(threadClass, 'is-chat-active')) problems.push('thread sem is-chat-active')
+      if (!hasClassToken(threadClass, 'st-chat-active') && !hasClassToken(stateClass, 'st-chat-active')) {
+        problems.push('sem st-chat-active')
+      }
+      if (hasClassToken(threadClass, 'st-work') || hasClassToken(stateClass, 'st-work')) {
+        problems.push('usa st-work verde')
+      }
+      if (!/●\s*(?:ativo|active)\b/i.test(stateText)) problems.push('sem rótulo ● ativo/● active')
+      if (/Executando|Working/.test(stateText)) problems.push('rótulo legado Executando/Working')
+      if (problems.length > 0) {
+        threadToneIssues.push({ botId, threadKey: session?.threadKey ?? '', problems })
+        issues.push({
+          rule: 'active-chat-thread-tone',
+          message: `card ${botId}: chat filho ativo (${session?.threadKey ?? '?'}) com tom incorreto: ${problems.join('; ')}`,
+          botId,
+          problems
+        })
+      }
+    }
+    for (const workerThread of Array.isArray(card?.workerThreads) ? card.workerThreads : []) {
+      const threadClass = String(workerThread?.threadClass ?? '')
+      const stateClass = String(workerThread?.stateClass ?? '')
+      const stateText = String(workerThread?.stateText ?? '')
+      const tagText = String(workerThread?.tagText ?? '')
+      const active =
+        hasClassToken(threadClass, 'is-worker-active') ||
+        hasClassToken(threadClass, 'st-worker-active') ||
+        hasClassToken(stateClass, 'st-worker-active') ||
+        hasClassToken(stateClass, 'st-work') ||
+        /●\s*(?:rodando|running|Executando|Working)\b/i.test(stateText)
+      if (!active) continue
+      const problems = []
+      if (!hasClassToken(threadClass, 'is-worker-active')) problems.push('thread sem is-worker-active')
+      if (!hasClassToken(threadClass, 'st-worker-active') && !hasClassToken(stateClass, 'st-worker-active')) {
+        problems.push('sem st-worker-active')
+      }
+      if (hasClassToken(threadClass, 'st-work') || hasClassToken(stateClass, 'st-work')) {
+        problems.push('usa st-work verde')
+      }
+      if (!/●\s*(?:rodando|running)\b/i.test(stateText)) problems.push('sem rótulo ● rodando/● running')
+      if (/Executando|Working/.test(stateText)) problems.push('rótulo legado Executando/Working')
+      if (!/⚡\s*WORKER/.test(tagText)) problems.push('sem tag ⚡ WORKER')
+      if (problems.length > 0) {
+        threadToneIssues.push({ botId, dispatchId: workerThread?.dispatchId ?? '', problems })
+        issues.push({
+          rule: 'active-worker-thread-tone',
+          message: `card ${botId}: worker ativo (${workerThread?.dispatchId ?? '?'}) com tom incorreto: ${problems.join('; ')}`,
+          botId,
+          problems
+        })
+      }
+    }
+  }
+  ruleResults.push({
+    id: 'active-thread-tone',
+    ok: threadToneIssues.length === 0,
+    detail: `${cards.length} card(s) verificado(s)`
+  })
+
+  const headerScopeIssues = []
+  for (const card of cards) {
+    const botId = card?.botId ?? ''
+    const tone = String(card?.activityTone ?? '')
+    const activityPillCount = Number(card?.activityPillCount ?? 0)
+    const scopePillCount = Number(card?.scopePillCount ?? 0)
+    const activityHeadText = String(card?.activityHeadText ?? '')
+    const text = String(card?.text ?? '')
+    const problems = []
+    if (activityPillCount > 0) {
+      if (scopePillCount > 0) problems.push('botScopePill duplicado ao lado das pílulas de atividade')
+      if (/ativo agora|active now/i.test(activityHeadText)) {
+        problems.push('ativo agora/active now redundante no cabeçalho ativo')
+      }
+      const workerLabelCount =
+        countOccurrences(text, '1 worker ativo') + countOccurrences(text, '1 active worker')
+      if (workerLabelCount > 1) problems.push(`pílula de worker ativo repetida ${workerLabelCount}×`)
+      const chatLabelCount =
+        countOccurrences(text, '1 chat paralelo') + countOccurrences(text, '1 parallel chat')
+      if (chatLabelCount > 1) problems.push(`pílula de chat paralelo repetida ${chatLabelCount}×`)
+    }
+    if (tone === 'idle') {
+      if (scopePillCount > 0) problems.push('botScopePill em card ocioso')
+      const contradictoryTerms = [
+        'worker ativo',
+        'workers ativos',
+        'active worker',
+        'active workers',
+        'chat paralelo',
+        'chats paralelos',
+        'parallel chat',
+        'parallel chats'
+      ]
+      const contradiction = contradictoryTerms.find((term) => countOccurrences(text, term) > 0)
+      if (contradiction) {
+        problems.push(`card ocioso contradiz Home inativa com "${contradiction}"`)
+      }
+    }
+    if (problems.length > 0) {
+      headerScopeIssues.push({ botId, problems })
+      issues.push({
+        rule: 'header-scope-not-duplicated',
+        message: `card ${botId}: ${problems.join('; ')}`,
+        botId,
+        problems
+      })
+    }
+  }
+  ruleResults.push({
+    id: 'header-scope-not-duplicated',
+    ok: headerScopeIssues.length === 0,
     detail: `${cards.length} card(s) verificado(s)`
   })
 
@@ -187,6 +393,12 @@ function toggleProbe(id, dispatchId, selectorSuffix, open, extra = {}) {
 
 const CLICK_PROBES = {
   'clean-home-idle': () => [
+    {
+      id: 'expand-recent-collapse',
+      kind: 'static',
+      selector:
+        '.bot-card[data-bot-card="bot-chefe-entrega"] [data-bot-recent-collapse-toggle="bot-chefe-entrega"]'
+    },
     {
       id: 'ended-chat-title-open-bot',
       kind: 'open-bot',
@@ -272,9 +484,21 @@ const CLICK_PROBES = {
       kind: 'bot-home-name',
       selector: '.bot-card[data-bot-card="bot-validador-entregas"] .bot-home-name',
       expected: { botId: 'bot-validador-entregas', parallelChatId: 'a1530003-0000-4000-8000-000000000002' }
+    },
+    {
+      id: 'expand-idle-home',
+      kind: 'static',
+      selector:
+        '.bot-card[data-bot-card="bot-validador-entregas"] [data-bot-home-collapse-toggle="bot-validador-entregas"]'
     }
   ],
   'home-active-with-chart': () => [
+    {
+      id: 'expand-recent-collapse',
+      kind: 'static',
+      selector:
+        '.bot-card[data-bot-card="bot-team-lead-3d"] [data-bot-recent-collapse-toggle="bot-team-lead-3d"]'
+    },
     {
       id: 'ended-chat-title-open-bot',
       kind: 'open-bot',
@@ -289,6 +513,18 @@ const CLICK_PROBES = {
     }
   ],
   'narrow-vs-wide': () => [
+    {
+      id: 'arquiteto-expand-recent-collapse',
+      kind: 'static',
+      selector:
+        '.bot-card[data-bot-card="bot-arquiteto-cloud"] [data-bot-recent-collapse-toggle="bot-arquiteto-cloud"]'
+    },
+    {
+      id: 'arquiteto-expand-idle-home',
+      kind: 'static',
+      selector:
+        '.bot-card[data-bot-card="bot-arquiteto-cloud"] [data-bot-home-collapse-toggle="bot-arquiteto-cloud"]'
+    },
     {
       id: 'arquiteto-worker-title-closed',
       kind: 'open-workspace',
@@ -343,6 +579,30 @@ const CLICK_PROBES = {
   ],
   'light-theme-and-en': () => [
     {
+      id: 'release-expand-recent-collapse',
+      kind: 'static',
+      selector:
+        '.bot-card[data-bot-card="bot-release-captain"] [data-bot-recent-collapse-toggle="bot-release-captain"]'
+    },
+    {
+      id: 'platform-expand-recent-collapse',
+      kind: 'static',
+      selector:
+        '.bot-card[data-bot-card="bot-platform-dev"] [data-bot-recent-collapse-toggle="bot-platform-dev"]'
+    },
+    {
+      id: 'platform-expand-idle-home',
+      kind: 'static',
+      selector:
+        '.bot-card[data-bot-card="bot-platform-dev"] [data-bot-home-collapse-toggle="bot-platform-dev"]'
+    },
+    {
+      id: 'validator-expand-idle-home',
+      kind: 'static',
+      selector:
+        '.bot-card[data-bot-card="bot-delivery-validator"] [data-bot-home-collapse-toggle="bot-delivery-validator"]'
+    },
+    {
       id: 'platform-worker-title-closed',
       kind: 'open-workspace',
       selector: '.thread[data-thread-key="ctx_ui153_platform_w1"] .thread-title-link',
@@ -391,6 +651,25 @@ const CLICK_PROBES = {
       selector: '.pipe-row[data-open-item="local:bot-orca-insights:143"]',
       waitFor: '.drawer:not([hidden]) .insights-section[data-dom-key="drawer-insights"] .insights-time',
       expected: { itemNumber: 143, itemTitleIncludes: 'Drawer com insights' }
+    }
+  ],
+  'bot-card-visibility': () => [
+    {
+      id: 'active-chat-open-bot',
+      kind: 'open-bot',
+      selector: '.bot-card[data-bot-card="bot-vis-chat"] .bot-secondary-chat-link',
+      expected: { botId: 'bot-vis-chat', chatId: 'a1600001-0000-4000-8000-000000000002' }
+    },
+    {
+      id: 'recent-idle-bot-home-name',
+      kind: 'bot-home-name',
+      selector: '.bot-card[data-bot-card="bot-vis-recent"] .bot-home-name',
+      expected: { botId: 'bot-vis-recent', forbiddenChatId: 'a1600000-0000-4000-8000-000000000002' }
+    },
+    {
+      id: 'activity-head-no-action',
+      kind: 'static',
+      selector: '.bot-card[data-bot-card="bot-vis-recent"] [data-bot-activity-head="bot-vis-recent"]'
     }
   ]
 }
@@ -864,6 +1143,103 @@ export function evaluateHostFilterGeometry(input = {}) {
         id: 'host-filter-geometry-coverage',
         ok: missing.length === 0,
         detail: requiredViewports.length > 0 ? requiredViewports.join(', ') : 'viewports coletados'
+      }
+    ]
+  }
+}
+
+export function evaluateBotCardVisibilityGeometry(input = {}) {
+  const elements = Array.isArray(input.elements) ? input.elements : []
+  const siblingGroups = (Array.isArray(input.siblingGroups) ? input.siblingGroups : []).filter(
+    (group) => typeof group?.group === 'string' && group.group.startsWith('bot-card-visibility:')
+  )
+  const selectors = (Array.isArray(input.selectors) ? input.selectors : []).map(String).filter(Boolean)
+  const viewports = (Array.isArray(input.viewports) ? input.viewports : [])
+    .map((value) => String(value))
+    .filter(Boolean)
+
+  const issues = []
+  const overflowIssues = []
+  for (const entry of elements) {
+    const rect = entry?.rect ?? {}
+    const left = Number(rect.left ?? 0)
+    const right = Number(rect.right ?? left + Number(rect.width ?? 0))
+    const top = Number(rect.top ?? 0)
+    const bottom = Number(rect.bottom ?? top + Number(rect.height ?? 0))
+    const viewportWidth = Number(entry?.viewportWidth ?? 0)
+    const cardRect = entry?.cardRect ?? null
+    const cardLeft = cardRect ? Number(cardRect.left ?? 0) : null
+    const cardRight = cardRect ? Number(cardRect.right ?? 0) : null
+    const invalidRect =
+      !Number.isFinite(left) ||
+      !Number.isFinite(right) ||
+      right - left <= 0 ||
+      !Number.isFinite(top) ||
+      !Number.isFinite(bottom) ||
+      bottom - top <= 0
+    const overflowViewport =
+      Number.isFinite(viewportWidth) && viewportWidth > 0 && (left < -1 || right > viewportWidth + 1)
+    const overflowCard =
+      Boolean(cardRect) &&
+      Number.isFinite(cardLeft) &&
+      Number.isFinite(cardRight) &&
+      (left < cardLeft - 1 || right > cardRight + 1)
+    if (invalidRect || overflowViewport || overflowCard) {
+      overflowIssues.push(entry)
+      issues.push({
+        rule: 'bot-card-visibility-no-overflow',
+        message: `[${entry?.viewport ?? ''}] overflow geométrico em ${entry?.selector ?? ''} (${entry?.label ?? ''}): left=${left.toFixed(1)} right=${right.toFixed(1)} viewport=${viewportWidth}${cardRect ? ` card=${cardLeft?.toFixed(1)}..${cardRight?.toFixed(1)}` : ''}`
+      })
+    }
+  }
+
+  const collisions = findSiblingCollisions(siblingGroups)
+  for (const collision of collisions) {
+    issues.push({
+      rule: 'bot-card-visibility-no-collision',
+      message: `[${collision.viewport || 'viewport'}] colisão em ${collision.group}: ${collision.pair[0]} × ${collision.pair[1]} (${collision.overlapX}×${collision.overlapY}px)`
+    })
+  }
+
+  const checked = new Set(elements.map((entry) => `${entry?.selector ?? ''}@${entry?.viewport ?? ''}`))
+  const missing = []
+  for (const viewport of viewports) {
+    for (const selector of selectors) {
+      if (!checked.has(`${selector}@${viewport}`)) missing.push(`${selector}@${viewport}`)
+    }
+  }
+  if (missing.length > 0) {
+    issues.push({
+      rule: 'bot-card-visibility-geometry-coverage',
+      message: `cobertura geométrica ausente dos novos elementos: ${missing.join(', ')}`
+    })
+  }
+
+  return {
+    ok: issues.length === 0,
+    issues,
+    elements,
+    siblingGroups,
+    collisions,
+    viewports: [...new Set(elements.map((entry) => String(entry?.viewport ?? '')).filter(Boolean))],
+    results: [
+      {
+        id: 'bot-card-visibility-no-overflow',
+        ok: overflowIssues.length === 0,
+        detail: `${elements.length} elemento(s) verificado(s)`
+      },
+      {
+        id: 'bot-card-visibility-no-collision',
+        ok: collisions.length === 0,
+        detail: `${siblingGroups.length} grupo(s) de irmãos verificado(s)`
+      },
+      {
+        id: 'bot-card-visibility-geometry-coverage',
+        ok: missing.length === 0,
+        detail:
+          selectors.length > 0 && viewports.length > 0
+            ? `${selectors.length} seletor(es) × ${viewports.length} viewport(s)`
+            : 'cobertura não exigida'
       }
     ]
   }

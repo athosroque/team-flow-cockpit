@@ -260,14 +260,16 @@ test('bolinha da thread usa threadStatusClass e CSS cobre todos os estados e ses
   const threadStart = frame.indexOf('function workerThread')
   const threadEnd = frame.indexOf('function botCountSummary')
   const threadBlock = frame.slice(threadStart, threadEnd)
-  assert.ok(threadBlock.includes('<div class="thread ${threadStatusClass(worker)}'))
+  assert.ok(threadBlock.includes('<div class="thread ${threadClass}"'))
+  assert.ok(threadBlock.includes('threadStatusClass(worker, isOwnHomeThread)'))
   assert.ok(threadBlock.includes('class="worker-icon"') && threadBlock.includes('title="${esc(iconTitle)}"'))
   assert.equal(threadBlock.includes('worker-icon-btn'), false)
   assert.ok(threadBlock.includes("const iconTitle = worker.modelLabel || engineLabel(worker.agent)"))
-  for (const cls of ['st-work', 'st-wait', 'st-done', 'st-error', 'st-idle']) {
+  for (const cls of ['st-work', 'st-wait', 'st-done', 'st-error', 'st-idle', 'st-chat-active', 'st-worker-active']) {
     assert.ok(css.includes(`.thread.${cls}::before`), `CSS deve estilizar .thread.${cls}::before`)
   }
   assert.ok(css.includes('.thread.session.st-work::before'))
+  assert.ok(css.includes('.thread.session.st-chat-active::before'))
   assert.ok(css.includes('.thread.permission::before'))
 })
 

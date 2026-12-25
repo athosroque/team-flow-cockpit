@@ -139,6 +139,25 @@ export interface PanelStrings {
   tasksCollapse: string
   tasksMoreSteps: (count: number) => string
   tasksSummaryOnlyHint: string
+  botCardHomeActive: string
+  botCardChatActive: string
+  botCardWorkerTag: string
+  botCardWorkerActive: (count: number) => string
+  botCardChatStatus: (elapsed: string) => string
+  botCardWorkerStatus: (elapsed: string) => string
+  botCardHomeIdleWithAge: (age: string) => string
+  botCardHomeIdleFallback: string
+  botCardHomeScopePrefix: string
+  botCardHomeIdleCollapsed: string
+  botCardRoundsCount: (count: number) => string
+  botCardRecentPrefix: string
+  botCardRecentUntitledChat: string
+  botCardTasksCount: (countText: string) => string
+  botCardAgeNow: string
+  botCardAgeAgo: (age: string) => string
+  botCardDelegationBannerPrefix: string
+  botCardDelegationWorkerPill: (count: number) => string
+  botCardDelegationChatPill: string
   // Item #143 — Insights do Drawer (sob demanda)
   insightsSectionTitle: string
   insightsLoading: string
@@ -300,6 +319,27 @@ const PT_BR: PanelStrings = {
   tasksCollapse: 'Recolher tarefas',
   tasksMoreSteps: (count) => `+${count} etapas`,
   tasksSummaryOnlyHint: 'Resumo compactado pelo orçamento do snapshot',
+  botCardHomeActive: '● Home ativa',
+  botCardChatActive: '● Novo chat ativo',
+  botCardWorkerTag: '⚡ WORKER',
+  botCardWorkerActive: (count) =>
+    count === 1 ? '⚡ 1 worker ativo' : `⚡ ${count} workers ativos`,
+  botCardChatStatus: (elapsed) => (elapsed ? `● ativo · ${elapsed}` : '● ativo'),
+  botCardWorkerStatus: (elapsed) => (elapsed ? `● rodando · ${elapsed}` : '● rodando'),
+  botCardHomeIdleWithAge: (age) => `Home · há ${age} (inativa)`,
+  botCardHomeIdleFallback: 'Home (inativa)',
+  botCardHomeScopePrefix: 'Home',
+  botCardHomeIdleCollapsed: 'Home (ociosa)',
+  botCardRoundsCount: (count) => (count === 1 ? '1 rodada' : `${count} rodadas`),
+  botCardRecentPrefix: 'Recente:',
+  botCardRecentUntitledChat: 'Chat sem título',
+  botCardTasksCount: (countText) => `Tarefas ${countText}`,
+  botCardAgeNow: 'Agora',
+  botCardAgeAgo: (age) => `Há ${age}`,
+  botCardDelegationBannerPrefix: 'Em execução via',
+  botCardDelegationWorkerPill: (count) =>
+    count === 1 ? '⚡ 1 worker' : `⚡ ${count} workers`,
+  botCardDelegationChatPill: '💬 chat ativo',
   insightsSectionTitle: 'Insights do item',
   insightsLoading: 'Carregando telemetria do item...',
   insightsEmpty: 'Sem telemetria detalhada registrada para este item',
@@ -461,6 +501,27 @@ const EN: PanelStrings = {
   tasksCollapse: 'Collapse tasks',
   tasksMoreSteps: (count) => `+${count} more steps`,
   tasksSummaryOnlyHint: 'Compact summary due to snapshot budget',
+  botCardHomeActive: '● Home active',
+  botCardChatActive: '● Task chat active',
+  botCardWorkerTag: '⚡ WORKER',
+  botCardWorkerActive: (count) =>
+    count === 1 ? '⚡ 1 active worker' : `⚡ ${count} active workers`,
+  botCardChatStatus: (elapsed) => (elapsed ? `● active · ${elapsed}` : '● active'),
+  botCardWorkerStatus: (elapsed) => (elapsed ? `● running · ${elapsed}` : '● running'),
+  botCardHomeIdleWithAge: (age) => `Home · ${age} ago (idle)`,
+  botCardHomeIdleFallback: 'Home (idle)',
+  botCardHomeScopePrefix: 'Home',
+  botCardHomeIdleCollapsed: 'Home (idle)',
+  botCardRoundsCount: (count) => (count === 1 ? '1 round' : `${count} rounds`),
+  botCardRecentPrefix: 'Recent:',
+  botCardRecentUntitledChat: 'Untitled chat',
+  botCardTasksCount: (countText) => `Tasks ${countText}`,
+  botCardAgeNow: 'Just now',
+  botCardAgeAgo: (age) => `${age} ago`,
+  botCardDelegationBannerPrefix: 'Running via',
+  botCardDelegationWorkerPill: (count) =>
+    count === 1 ? '⚡ 1 worker' : `⚡ ${count} workers`,
+  botCardDelegationChatPill: '💬 active chat',
   insightsSectionTitle: 'Item insights',
   insightsLoading: 'Loading item telemetry...',
   insightsEmpty: 'No detailed telemetry recorded for this item',
@@ -741,6 +802,24 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/^Estratégia: (.+)$/, 'Strategy: $1')
     .replace(/^Modelo real: (.+)$/, 'Actual model: $1')
     .replace(/^Pico de contexto: (.+)$/, 'Context peak: $1')
+    .replace(/^● Home ativa$/, '● Home active')
+    .replace(/^● Novo chat ativo$/, '● Task chat active')
+    .replace(/^⚡\s+1 worker ativo$/, '⚡ 1 active worker')
+    .replace(/^⚡\s+(\d+)\s+workers ativos$/, '⚡ $1 active workers')
+    .replace(/^● ativo( · .+)?$/, '● active$1')
+    .replace(/^● rodando( · .+)?$/, '● running$1')
+    .replace(/^Home · há (.+) \(inativa\)$/, 'Home · $1 ago (idle)')
+    .replace(/^Home \(inativa\)$/, 'Home (idle)')
+    .replace(/^Recente:/, 'Recent:')
+    .replace(/\bTarefas (\d+)\/(\d+)\b/g, 'Tasks $1/$2')
+    .replace(/^Em execução via$/, 'Running via')
+    .replace(/^Em execução via /, 'Running via ')
+    .replace(/💬 chat ativo/g, '💬 active chat')
+    .replace(/Home \(ociosa\)/g, 'Home (idle)')
+    .replace(/\b(\d+) rodadas\b/g, '$1 rounds')
+    .replace(/\b(\d+) rodada\b/g, '$1 round')
+    .replace(/^Há (\d+)([smhd])$/, '$1$2 ago')
+    .replace(/^Agora$/, 'Just now')
 }
 
 /** Aplica tradução `en` nos cabeçalhos, chips, estados e botões principais no DOM renderizado. */
@@ -752,12 +831,20 @@ export function translatePanelDomToEnglish(container: {
   }>
 }): void {
   const selector =
-    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .bots-host-filter, .bots-host-btn, .bots-host-btn-label, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .pipe-backlog-btn, .kb-backlog-btn, .drawer-backlog-btn, .backlog-bring-btn, .bot-recency, .bot-scope-count, .bot-legend-item, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-home-name, .bot-secondary-chat-row, .bot-secondary-chat-link, .bot-secondary-chat-static, .bot-secondary-chat-title, .bot-secondary-chat-meta, .bot-secondary-chat-state, .chat-origin-avatar, .thread-title-link, .thread-title-static, .thread-worker-name, .thread-copy-id, .task-checklist-head, .task-checklist-label, .task-checklist-current, .task-checklist-count, .task-checklist-text, .task-checklist-more, .task-checklist-head-right, .insights-block-title, .insights-loading, .insights-empty, .insights-empty-line, .insights-worker-stage, .insights-duration, .insights-model-pill, .insights-ctx-pill, .insights-alert-pill, .insights-profile-badge, .insights-scout-badge, .insights-strategy, .insights-stage-index, .insights-stage-title, .insights-stage-status, .insights-skill-name, .insights-skill-status, .insights-badge-trunc, .insights-badge-partial, .insights-skill-count, .insights-note, .insights-subhead, .insights-long-path, .insights-long-size, .insights-time-label, .insights-time-value'
+    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .bots-host-filter, .bots-host-btn, .bots-host-btn-label, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .pipe-backlog-btn, .kb-backlog-btn, .drawer-backlog-btn, .backlog-bring-btn, .bot-recency, .bot-scope-count, .bot-legend-item, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-home-name, .bot-activity-head, .bot-activity-pill, .bot-secondary-chat-row, .bot-secondary-chat-link, .bot-secondary-chat-static, .bot-secondary-chat-title, .bot-secondary-chat-meta, .bot-secondary-chat-state, .chat-origin-avatar, .bot-worker-sub-line, .bot-worker-sub-tag, .bot-worker-sub-pct, .bot-worker-sub-open, .bot-worker-sub-status, .bot-home-collapse-toggle, .bot-recent-collapse-toggle, .bot-delegation-prefix, .bot-delegation-pill, .thread-title-link, .thread-title-static, .thread-worker-name, .thread-copy-id, .task-checklist-head, .task-checklist-label, .task-checklist-current, .task-checklist-count, .task-checklist-text, .task-checklist-more, .task-checklist-head-right, .insights-block-title, .insights-loading, .insights-empty, .insights-empty-line, .insights-worker-stage, .insights-duration, .insights-model-pill, .insights-ctx-pill, .insights-alert-pill, .insights-profile-badge, .insights-scout-badge, .insights-strategy, .insights-stage-index, .insights-stage-title, .insights-stage-status, .insights-skill-name, .insights-skill-status, .insights-badge-trunc, .insights-badge-partial, .insights-skill-count, .insights-note, .insights-subhead, .insights-long-path, .insights-long-size, .insights-time-label, .insights-time-value'
+  const translateLabel = (value: string): string => {
+    const direct = translateUiTextToEnglish(value)
+    if (direct !== value) return direct
+    const prefixed = /^([↗▸▾]\s+)(.+)$/.exec(value)
+    if (!prefixed) return value
+    const inner = translateUiTextToEnglish(prefixed[2])
+    return inner === prefixed[2] ? value : `${prefixed[1]}${inner}`
+  }
   for (const el of container.querySelectorAll(selector)) {
     if (el.childNodes) {
       for (const node of el.childNodes) {
         if (node.nodeType === 3 && node.nodeValue) {
-          const translated = translateUiTextToEnglish(node.nodeValue)
+          const translated = translateLabel(node.nodeValue)
           if (translated !== node.nodeValue) node.nodeValue = translated
         }
       }
@@ -767,12 +854,12 @@ export function translatePanelDomToEnglish(container: {
       el.setAttribute?.('title', 'Refresh now')
       el.setAttribute?.('aria-label', 'Refresh now')
     } else if (title) {
-      const translatedTitle = translateUiTextToEnglish(title)
+      const translatedTitle = translateLabel(title)
       if (translatedTitle !== title) el.setAttribute?.('title', translatedTitle)
     }
     const ariaLabel = el.getAttribute?.('aria-label')
     if (ariaLabel) {
-      const translated = translateUiTextToEnglish(ariaLabel)
+      const translated = translateLabel(ariaLabel)
       if (translated !== ariaLabel) el.setAttribute?.('aria-label', translated)
     }
   }

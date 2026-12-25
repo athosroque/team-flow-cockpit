@@ -511,7 +511,12 @@ test('Item 121 partes 1-2: Home integrada sem subcard duplicado, 2 dados únicos
     assert.ok(soloCard.includes('revisar contrato do item 120'))
     assert.equal(soloCard.includes('data-bot-home-live'), false)
     const chatCard = cardHtml(initial, 'bot-chat')
-    assert.ok(chatCard.includes('1 chat paralelo'))
+    assert.ok(chatCard.includes('● Novo chat ativo'))
+    assert.ok(chatCard.includes('● ativo'))
+    assert.ok(chatCard.includes('class="thread st-chat-active session is-chat-active"'))
+    assert.equal(chatCard.includes('worker ativo'), false)
+    assert.equal(chatCard.includes('chat paralelo'), false)
+    assert.equal(chatCard.includes('bot-scope-count'), false)
     assert.equal(chatCard.includes('Somente Home'), false)
 
     // Thread individual do worker ctx_sub.
@@ -532,8 +537,8 @@ test('Item 121 partes 1-2: Home integrada sem subcard duplicado, 2 dados únicos
     assert.equal(subThread.includes('⏳ Aguardando'), false)
 
     // (5) Um único timer vivo no subcard; duração total só no tooltip do timer e no gráfico expandido.
-    assert.ok(subThread.includes('title="Executando · '))
-    assert.match(subThread, /title="Executando · \d+s · total 43s"/)
+    assert.ok(subThread.includes('title="rodando · '))
+    assert.match(subThread, /title="rodando · \d+s · total 43s"/)
     assert.equal(subThread.includes('data-usage-duration="dispatch-running"'), false)
     assert.equal(initial.includes('class="mini-time'), false)
     assert.equal((subThread.match(/data-relative-kind="elapsed"/g) ?? []).length, 1)

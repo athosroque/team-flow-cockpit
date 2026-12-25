@@ -2317,6 +2317,20 @@ function buildWorkerCreatorMaps(localUsage: LocalUsageSnapshot | undefined): Wor
   }
 }
 
+function resolveWorkerCreatorSessionId(
+  dispatchId: string | null | undefined,
+  taskId: string | null | undefined,
+  maps: WorkerCreatorMaps
+): string | undefined {
+  const dispatchKey = (dispatchId ?? '').trim().toLowerCase()
+  const taskKey = (taskId ?? '').trim().toLowerCase()
+  return (
+    (dispatchKey ? maps.byDispatch.get(dispatchKey) : undefined) ??
+    (taskKey ? maps.byDispatch.get(taskKey) : undefined) ??
+    (taskKey ? maps.byTask.get(taskKey) : undefined)
+  )
+}
+
 function botForWorkerCreator(
   raw: RawWorker,
   creatorMaps: WorkerCreatorMaps,
@@ -2324,12 +2338,7 @@ function botForWorkerCreator(
   botNodes: BotNode[],
   botById: Map<string, BotNode>
 ): BotNode | undefined {
-  const dispatchId = (raw.dispatchId ?? '').trim().toLowerCase()
-  const taskId = (raw.taskId ?? '').trim().toLowerCase()
-  const creator =
-    (dispatchId ? creatorMaps.byDispatch.get(dispatchId) : undefined) ??
-    (taskId ? creatorMaps.byDispatch.get(taskId) : undefined) ??
-    (taskId ? creatorMaps.byTask.get(taskId) : undefined)
+  const creator = resolveWorkerCreatorSessionId(raw.dispatchId, raw.taskId, creatorMaps)
   if (!creator) return undefined
   const ref = sessionBotMap[creator]
   if (!ref) return undefined
@@ -2357,6 +2366,7 @@ function buildWorkerExecutions(
     if (!isActiveWorker(raw)) continue
     const dispatchId = raw.dispatchId
     if (dispatchId && assignedDispatches.has(dispatchId)) continue
+    const creatorSessionId = resolveWorkerCreatorSessionId(raw.dispatchId, raw.taskId, creatorMaps)
     const worktree = findWorktree(input.worktrees, raw.workspace)
     let parent = worktree ? botForWorktree(worktree, botNodes) : undefined
 
@@ -2478,6 +2488,7 @@ function buildWorkerExecutions(
       taskId: raw.taskId,
       parentBotId: parent.id,
       parentBotName: parent.name,
+      ...(creatorSessionId ? { creatorSessionId } : {}),
       agent,
       agentIconSrc: agentSource ? agentIconFor(agentSource) : '',
       modelLabel: workerModelLabel,
@@ -4276,6 +4287,8 @@ function minimizeSnapshotShell(snapshot: TelemetrySnapshot): void {
       state: worker.state,
       startedAtMs: worker.startedAtMs,
       ...(worker.kind ? { kind: worker.kind } : {}),
+      ...(worker.homeChat === true ? { homeChat: true } : {}),
+      ...(worker.creatorSessionId ? { creatorSessionId: worker.creatorSessionId } : {}),
       ...(worker.title ? { title: worker.title } : {}),
       ...(worker.chatId ? { chatId: worker.chatId } : {})
     })),
