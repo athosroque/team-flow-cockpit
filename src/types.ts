@@ -134,6 +134,21 @@ export interface DelegatedSessionUsage {
   subject?: string
   depth?: number
   createdAtMs?: number
+  /** Alias explícito de `sessionId` (`chatId`/`data-chat-id` em `action:open-bot`). */
+  chatId?: string
+  /** Alias explícito de `sourceSessionId`: sessão que disparou o handoff. */
+  parentSessionId?: string
+  /** Alias explícito de `messageId` (`msg_...` do handoff). */
+  handoffMessageId?: string
+  /** Workspace real do handoff/workers filhos (`worker_dispatches.worktree_id`), quando registrado. */
+  workspaceId?: string
+  /** Bot destino resolvido deterministicamente contra os bots existentes. */
+  targetBotId?: string
+  targetBotName?: string
+  targetBotFolder?: string
+  targetBotHostId?: string
+  /** Alias de `targetBotId` para ações de abertura do chat de handoff. */
+  botId?: string
   /** Modelo real da sessão de handoff (`agent-session-domain.db`), quando conhecido. */
   model?: string
   effort?: string
@@ -141,7 +156,7 @@ export interface DelegatedSessionUsage {
   tokens?: TokenUsageSummary
   /** Rodadas (assistant com tokens) do chat de handoff na janela do item. */
   rounds?: TokenRoundSeries
-  /** Teto real de contexto (tokens) do modelo da sessão de handoff, quando conhecido. */
+  /** Teto real de contexto do modelo da sessão de handoff, quando conhecido. */
   modelContextLimit?: number
   tokensPartial?: boolean
   workerDispatchIds?: string[]
@@ -692,6 +707,8 @@ export interface TaskFlowItem {
   activeWorkerCount?: number
   /** Bot destino do handoff/atribuição atual quando difere do dono do item. */
   handoffTargetName?: string
+  /** Id do bot destino resolvido contra os bots existentes (nunca inferido por pasta/horário). */
+  handoffTargetBotId?: string
   linkedDispatches: string[]
   chatId?: string
   updatedAtMs: number
@@ -1386,6 +1403,14 @@ export interface WorkerReportDetails {
   error?: string
 }
 
+/** Identidade mínima de bot existente para match exato/normalizado de dono/executor. */
+export interface ItemInsightBotIdentity {
+  id: string
+  name?: string
+  folder?: string
+  hostId?: string
+}
+
 /** Pedido do Drawer para ler insights sob demanda de um item (nunca entra no snapshot). */
 export interface ItemInsightsInput {
   itemNumber: number
@@ -1393,6 +1418,10 @@ export interface ItemInsightsInput {
   linkedDispatches?: string[]
   chatId?: string
   updatedAtMs?: number
+  /** Bots existentes para casar dono/executor do handoff sem inferência por pasta/horário. */
+  bots?: ItemInsightBotIdentity[]
+  /** Mapa sessão -> bot (`snapshot.sessionBots`) para resolver chats de handoff. */
+  sessionBots?: Record<string, { botId?: string; botName?: string }>
 }
 
 export interface ItemInsightWorker {
@@ -1400,6 +1429,20 @@ export interface ItemInsightWorker {
   taskId?: string
   stageLabel?: string
   title?: string
+  /** Título limpo (sem prefixo de estágio/markdown), para exibição compacta no card do worker. */
+  cleanTitle?: string
+  /** Ordinal cronológico 1-based dentro do item (`Worker #N`). */
+  ordinal?: number
+  /** Rótulo amigável `Worker #N` alinhado ao ordinal do item. */
+  workerLabel?: string
+  /** Sessão Orca normalizada (UUID lowercase) do worker, para correlação com o snapshot. */
+  sessionId?: string
+  /** `creator_orca_session_id` normalizado (sessão que disparou o worker). */
+  creatorSessionId?: string
+  /** Workspace/worktree real do worker (`worker_dispatches.worktree_id`), quando registrado. */
+  workspaceId?: string
+  /** `true` quando o worker iniciou e ainda não tem fim registrado (em curso até `nowMs`). */
+  inProgress?: boolean
   model?: string
   effort?: string
   status?: string
@@ -1410,7 +1453,7 @@ export interface ItemInsightWorker {
   contextLimit?: number
   contextAlert: boolean
   tokensTotal?: number
-  source: 'item-link' | 'origin-ref' | 'event-ref' | 'input'
+  source: 'item-link' | 'origin-ref' | 'event-ref' | 'input' | 'delegation'
 }
 
 export interface ItemInsightStage {
@@ -1454,19 +1497,27 @@ export interface ItemInsightSkillComparison {
 export interface ItemInsightLongRead {
   sessionId: string
   dispatchId?: string
+  /** Caminho legível (primeira leitura observada); a deduplicação usa chave normalizada própria. */
   path: string
+  /** Tamanho representativo consolidado (maior `outputBytes` observado entre as leituras). */
   outputBytes: number
   truncated50k: boolean
   readAtMs?: number
+  /** Quantidade total de leituras do mesmo arquivo normalizado (`2` exibe `×2`). */
+  count?: number
+  /** Origens/workers ordenados e deduplicados que leram o arquivo (ex.: `['W#1', 'W#2']`). */
+  sources?: string[]
 }
 
 export interface ItemInsightTimeBucket {
-  key: 'workers' | 'validator' | 'ci' | 'coordination'
+  key: 'workers' | 'inProgress' | 'validator' | 'ci' | 'coordination'
   ms?: number
   pct?: number
   intervalCount: number
   unavailable?: boolean
 }
+
+export type ItemInsightPendingPhase = 'workers' | 'validator' | 'ci'
 
 export interface ItemInsightTime {
   windowStartMs?: number
@@ -1475,6 +1526,17 @@ export interface ItemInsightTime {
   buckets: ItemInsightTimeBucket[]
   overlapsResolvedByUnion: boolean
   notes?: string[]
+  /** União dos intervalos de workers concluídos, recortada à janela do item. */
+  workersCompletedMs?: number
+  /** União dos intervalos de workers em curso até `nowMs`, sem sobrepor os concluídos. */
+  inProgressMs?: number
+  /**
+   * Resíduo do tempo do item fora da união das fases medidas (workers concluídos ∪
+   * workers em curso ∪ validador ∪ CI), sempre `>= 0`; nunca absorve worker em curso.
+   */
+  coordinationMs?: number
+  /** Fases sem intervalos/eventos medidos (`workers`, `validator`, `ci`), em ordem canônica. */
+  pendingPhases?: ItemInsightPendingPhase[]
 }
 
 export interface ItemInsightSkills {
@@ -1491,12 +1553,52 @@ export interface ItemInsightTriage {
   scout: 'used' | 'skipped' | 'unknown'
   strategy?: string
   stages: ItemInsightStage[]
+  /** `true` somente quando há Manifesto de Divisão formal nos eventos do item. */
+  hasFormalManifesto?: boolean
+  /** Estágios reais detectados (manifesto formal ou rótulos/estágios dos workers). */
+  detectedStagesCount?: number
+  /** Workers reais acionados detectados no item. */
+  detectedWorkersCount?: number
 }
 
 export interface ItemInsightWorkers {
   total: number
   highContextCount: number
   items: ItemInsightWorker[]
+}
+
+/** Handoff do item com bot destino, alvo de abertura e workers filhos aninhados. */
+export interface ItemInsightHandoff {
+  id: string
+  sessionId?: string
+  chatId?: string
+  messageId?: string
+  handoffMessageId?: string
+  sourceSessionId?: string
+  parentSessionId?: string
+  subject?: string
+  depth?: number
+  createdAtMs?: number
+  targetBotId?: string
+  targetBotName?: string
+  targetBotFolder?: string
+  targetBotHostId?: string
+  botId?: string
+  workspaceId?: string
+  hostId?: string
+  workerDispatchIds: string[]
+  workers: ItemInsightWorker[]
+}
+
+/** Fluxo do item `Dono → Executor` resolvido contra bots existentes. */
+export interface ItemInsightFlow {
+  ownerBotId?: string
+  ownerBotName?: string
+  ownerBotFolder?: string
+  executorBotId?: string
+  executorBotName?: string
+  executorBotFolder?: string
+  hasHandoff: boolean
 }
 
 /** Insights reais do Drawer lidos sob demanda (browser-safe, sem saída de tools). */
@@ -1506,6 +1608,12 @@ export interface ItemInsights {
   generatedAtMs: number
   unavailable?: string[]
   error?: string
+  ownerBotId?: string
+  ownerBotName?: string
+  ownerBotFolder?: string
+  chatId?: string
+  flow?: ItemInsightFlow
+  handoffs?: ItemInsightHandoff[]
   workers: ItemInsightWorkers
   triage: ItemInsightTriage
   skills: ItemInsightSkills

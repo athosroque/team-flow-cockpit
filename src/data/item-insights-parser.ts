@@ -25,6 +25,7 @@ export interface ItemTimeBreakdownInput {
   windowStartMs?: number
   windowEndMs?: number
   workerIntervals?: readonly TimeInterval[]
+  workerInProgressIntervals?: readonly TimeInterval[]
   validatorIntervals?: readonly TimeInterval[]
   ciIntervals?: readonly TimeInterval[]
 }
@@ -642,10 +643,19 @@ export function parseManifestoFromEvents(
   }
 
   if (!found) {
-    return { found: false, sourceEventIds: [], scout: 'unknown', stages: [] }
+    return {
+      found: false,
+      hasFormalManifesto: false,
+      detectedStagesCount: 0,
+      sourceEventIds: [],
+      scout: 'unknown',
+      stages: []
+    }
   }
   return {
     found: true,
+    hasFormalManifesto: true,
+    detectedStagesCount: stages.length,
     sourceEventIds,
     ...(profile ? { profile } : {}),
     scout,
@@ -819,6 +829,151 @@ export function buildSkillsComparison(
   return result
 }
 
+/** Normaliza a chave de deduplicação de leituras: `/` como separador e case-insensitive em Windows. */
+export function normalizeLongReadPathKey(path: string): string {
+  const raw = String(path ?? '').trim()
+  if (!raw) return ''
+  const usesBackslash = raw.includes('\\')
+  const unc = raw.startsWith('\\\\')
+  let normalized = raw.replace(/\\/g, '/').replace(/\/{2,}/g, '/')
+  if (unc && !normalized.startsWith('//')) normalized = `/${normalized}`
+  const isWindowsPath = usesBackslash || unc || /^[a-z]:\//i.test(normalized)
+  return isWindowsPath ? normalized.toLowerCase() : normalized
+}
+
+export interface ConsolidateLongReadsOptions {
+  /** Origem/worker da leitura (ex.: `W#1`), usada quando a entrada ainda não traz `sources`. */
+  sourceOf?: (entry: ItemInsightLongRead) => string | undefined
+}
+
+function sourceSortKey(source: string): [number, string] {
+  const match = /^W#(\d+)$/i.exec(source.trim())
+  return match ? [Number(match[1]), source.toLowerCase()] : [Number.MAX_SAFE_INTEGER, source.toLowerCase()]
+}
+
+function sortConsolidatedSources(sources: Iterable<string>): string[] {
+  return [...sources].sort((a, b) => {
+    const [aNum, aText] = sourceSortKey(a)
+    const [bNum, bText] = sourceSortKey(b)
+    if (aNum !== bNum) return aNum - bNum
+    return aText.localeCompare(bText)
+  })
+}
+
+/**
+ * Deduplica leituras longas pelo caminho normalizado e consolida `count` (total de leituras),
+ * `outputBytes` (maior tamanho observado), `truncated50k` (OR) e `sources` (workers ordenados).
+ */
+export function consolidateLongReads(
+  entries: readonly ItemInsightLongRead[] | null | undefined,
+  options: ConsolidateLongReadsOptions = {}
+): ItemInsightLongRead[] {
+  const groups = new Map<
+    string,
+    {
+      entry: ItemInsightLongRead
+      sources: Set<string>
+      sourceSeen: Set<string>
+      hasSources: boolean
+    }
+  >()
+  const result: ItemInsightLongRead[] = []
+  for (const raw of entries ?? []) {
+    if (!raw) continue
+    const displayPath = typeof raw.path === 'string' ? raw.path.trim() : ''
+    if (!displayPath) continue
+    const key = normalizeLongReadPathKey(displayPath)
+    const rawCount =
+      typeof raw.count === 'number' && Number.isFinite(raw.count) && raw.count > 0
+        ? Math.max(1, Math.trunc(raw.count))
+        : 1
+    const rawBytes =
+      typeof raw.outputBytes === 'number' && Number.isFinite(raw.outputBytes) && raw.outputBytes > 0
+        ? raw.outputBytes
+        : 0
+    const incomingSources: string[] = []
+    if (Array.isArray(raw.sources)) {
+      for (const value of raw.sources) {
+        const clean = typeof value === 'string' ? value.trim() : ''
+        if (clean) incomingSources.push(clean)
+      }
+    }
+    if (incomingSources.length === 0) {
+      const source = options.sourceOf?.(raw)?.trim()
+      if (source) incomingSources.push(source)
+    }
+    let group = groups.get(key)
+    if (!group) {
+      const copy: ItemInsightLongRead = {
+        sessionId: raw.sessionId,
+        ...(raw.dispatchId ? { dispatchId: raw.dispatchId } : {}),
+        path: displayPath,
+        outputBytes: rawBytes,
+        truncated50k: raw.truncated50k === true,
+        ...(raw.readAtMs !== undefined ? { readAtMs: raw.readAtMs } : {}),
+        count: rawCount
+      }
+      group = { entry: copy, sources: new Set(), sourceSeen: new Set(), hasSources: false }
+      groups.set(key, group)
+      result.push(copy)
+    } else {
+      group.entry.outputBytes = Math.max(group.entry.outputBytes, rawBytes)
+      group.entry.truncated50k = group.entry.truncated50k || raw.truncated50k === true
+      group.entry.count = (group.entry.count ?? 1) + rawCount
+    }
+    for (const source of incomingSources) {
+      const seenKey = source.toLowerCase()
+      if (group.sourceSeen.has(seenKey)) continue
+      group.sourceSeen.add(seenKey)
+      group.sources.add(source)
+      group.hasSources = true
+    }
+  }
+  for (const group of groups.values()) {
+    if (!group.hasSources) continue
+    const sources = sortConsolidatedSources(group.sources)
+    if (sources.length > 0) group.entry.sources = sources
+  }
+  return result
+}
+
+/** Conta estágios detectados por rótulos/estágios reais (ex.: `Estágio 1/3` → 3), sem inventar. */
+export function countDetectedStages(
+  stageLabels: readonly (string | null | undefined)[] | null | undefined
+): number {
+  const unique = new Set<string>()
+  let declaredTotal = 0
+  for (const raw of stageLabels ?? []) {
+    const clean = cleanMarkdown(typeof raw === 'string' ? raw : '')
+    if (!clean) continue
+    unique.add(clean.toLowerCase())
+    const total = /\best[aá]gio\s*\d+\s*\/\s*(\d+)/i.exec(clean)
+    if (total) {
+      const parsed = Number(total[1])
+      if (Number.isFinite(parsed) && parsed > declaredTotal) declaredTotal = parsed
+    }
+  }
+  return Math.max(unique.size, declaredTotal)
+}
+
+const WORKER_TITLE_PREFIX_RE =
+  /^(?:est[aá]gio\s*\d+(?:\s*\/\s*\d+)?|frente\s+paralela\s+[a-z]|paralelo\s+[a-z])\b[\s:—–-]*/i
+
+/** Título limpo do worker: sem markdown e sem prefixo de estágio/frente já exibido em `stageLabel`. */
+export function cleanItemInsightTaskTitle(
+  raw: string | null | undefined,
+  stageLabel?: string | null
+): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const cleaned = cleanMarkdown(raw)
+  if (!cleaned) return undefined
+  const withoutPrefix = cleaned.replace(WORKER_TITLE_PREFIX_RE, '').trim()
+  const base = withoutPrefix || cleaned
+  const label = typeof stageLabel === 'string' ? cleanMarkdown(stageLabel) : ''
+  if (label && base.toLowerCase() === label.toLowerCase()) return undefined
+  return truncate(base, 180)
+}
+
 function isValidInterval(interval: TimeInterval): boolean {
   return (
     Number.isFinite(interval.startMs) &&
@@ -845,6 +1000,31 @@ export function mergeTimeIntervals(intervals: readonly TimeInterval[] | null | u
   return merged
 }
 
+/** Remove de `base` qualquer trecho coberto por `subtract` (mesclando os dois lados antes). */
+export function subtractTimeIntervals(
+  base: readonly TimeInterval[] | null | undefined,
+  subtract: readonly TimeInterval[] | null | undefined
+): TimeInterval[] {
+  const baseMerged = mergeTimeIntervals(base)
+  const subtractMerged = mergeTimeIntervals(subtract)
+  if (subtractMerged.length === 0) return baseMerged
+  const result: TimeInterval[] = []
+  for (const interval of baseMerged) {
+    let cursor = interval.startMs
+    for (const cut of subtractMerged) {
+      if (cut.endMs <= cursor) continue
+      if (cut.startMs >= interval.endMs) break
+      if (cut.startMs > cursor) {
+        result.push({ startMs: cursor, endMs: Math.min(cut.startMs, interval.endMs) })
+      }
+      cursor = Math.max(cursor, cut.endMs)
+      if (cursor >= interval.endMs) break
+    }
+    if (cursor < interval.endMs) result.push({ startMs: cursor, endMs: interval.endMs })
+  }
+  return result
+}
+
 function sumIntervals(intervals: readonly TimeInterval[]): number {
   return intervals.reduce((total, interval) => total + (interval.endMs - interval.startMs), 0)
 }
@@ -868,6 +1048,15 @@ function clampIntervals(
   return result
 }
 
+/**
+ * Distribuição de tempo do item com partição explícita:
+ * - `workersCompletedMs`: união dos intervalos de workers concluídos;
+ * - `inProgressMs`: união dos intervalos de workers em curso, sem contar de novo o trecho
+ *   já coberto pelos concluídos (`subtractTimeIntervals`);
+ * - validador/CI: uniões próprias, recortadas à janela do item;
+ * - `coordinationMs`: `totalMs - união de todas as fases medidas (workers concluídos ∪
+ *   em curso ∪ validador ∪ CI)`, clampado em `>= 0`; nunca absorve worker em curso.
+ */
 export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemInsightTime {
   const start = input.windowStartMs
   const end = input.windowEndMs
@@ -881,63 +1070,105 @@ export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemIns
   const windowEndMs = hasWindow ? (end as number) : undefined
   const totalMs = hasWindow ? (end as number) - (start as number) : undefined
   const notes: string[] = []
-  const rawBuckets: Array<{
-    key: 'workers' | 'validator' | 'ci'
-    intervals: readonly TimeInterval[] | null | undefined
-    label: string
-  }> = [
-    { key: 'workers', intervals: input.workerIntervals, label: 'workers' },
-    { key: 'validator', intervals: input.validatorIntervals, label: 'validador' },
-    { key: 'ci', intervals: input.ciIntervals, label: 'CI' }
-  ]
   const buckets: ItemInsightTimeBucket[] = []
-  const individualSumByKey = new Map<string, number>()
-  const unionInputs: TimeInterval[] = []
-  for (const raw of rawBuckets) {
-    if (!hasWindow || windowStartMs === undefined || windowEndMs === undefined || totalMs === undefined) {
+  if (!hasWindow || windowStartMs === undefined || windowEndMs === undefined || totalMs === undefined) {
+    for (const raw of [
+      { key: 'workers' as const, label: 'workers' },
+      { key: 'validator' as const, label: 'validador' },
+      { key: 'ci' as const, label: 'CI' }
+    ]) {
       buckets.push({ key: raw.key, intervalCount: 0, unavailable: true })
       notes.push(`janela do item indisponível para ${raw.label}`)
-      continue
     }
-    const clamped = clampIntervals(raw.intervals, windowStartMs, windowEndMs)
-    if (clamped.length === 0) {
-      buckets.push({ key: raw.key, intervalCount: 0, unavailable: true })
-      notes.push(`sem intervalos reais de ${raw.label}`)
-      continue
+    buckets.push({ key: 'coordination', intervalCount: 0, unavailable: true })
+    return {
+      buckets,
+      overlapsResolvedByUnion: false,
+      pendingPhases: ['workers', 'validator', 'ci'],
+      ...(notes.length > 0 ? { notes } : {})
     }
-    const merged = mergeTimeIntervals(clamped)
-    const ms = sumIntervals(merged)
-    individualSumByKey.set(raw.key, ms)
-    unionInputs.push(...merged)
+  }
+  const completedClamped = clampIntervals(input.workerIntervals, windowStartMs, windowEndMs)
+  const inProgressClamped = clampIntervals(
+    input.workerInProgressIntervals,
+    windowStartMs,
+    windowEndMs
+  )
+  const validatorClamped = clampIntervals(input.validatorIntervals, windowStartMs, windowEndMs)
+  const ciClamped = clampIntervals(input.ciIntervals, windowStartMs, windowEndMs)
+
+  const completedMerged = mergeTimeIntervals(completedClamped)
+  const workersCompletedMs = sumIntervals(completedMerged)
+  const inProgressMerged = mergeTimeIntervals(inProgressClamped)
+  const inProgressOnly = subtractTimeIntervals(inProgressMerged, completedMerged)
+  const inProgressMs = sumIntervals(inProgressOnly)
+  const validatorMerged = mergeTimeIntervals(validatorClamped)
+  const validatorMs = sumIntervals(validatorMerged)
+  const ciMerged = mergeTimeIntervals(ciClamped)
+  const ciMs = sumIntervals(ciMerged)
+
+  const pushBucket = (
+    key: 'workers' | 'inProgress' | 'validator' | 'ci',
+    intervals: readonly TimeInterval[],
+    ms: number,
+    label: string
+  ): void => {
+    if (intervals.length === 0) {
+      buckets.push({ key, intervalCount: 0, unavailable: true })
+      notes.push(`sem intervalos reais de ${label}`)
+      return
+    }
     buckets.push({
-      key: raw.key,
+      key,
       ms,
       pct: roundPercent(ms, totalMs),
-      intervalCount: clamped.length
+      intervalCount: intervals.length
     })
   }
-  const union = mergeTimeIntervals(unionInputs)
-  const unionMs = sumIntervals(union)
-  const individualSum = [...individualSumByKey.values()].reduce((total, ms) => total + ms, 0)
-  const overlapsResolvedByUnion = individualSum > unionMs
-  if (hasWindow && totalMs !== undefined) {
-    const coordinationMs = Math.max(0, totalMs - unionMs)
+  pushBucket('workers', completedClamped, workersCompletedMs, 'workers')
+  if (inProgressClamped.length > 0) {
     buckets.push({
-      key: 'coordination',
-      ms: coordinationMs,
-      pct: roundPercent(coordinationMs, totalMs),
-      intervalCount: coordinationMs > 0 ? 1 : 0
+      key: 'inProgress',
+      ms: inProgressMs,
+      pct: roundPercent(inProgressMs, totalMs),
+      intervalCount: inProgressClamped.length
     })
-  } else {
-    buckets.push({ key: 'coordination', intervalCount: 0, unavailable: true })
   }
+  pushBucket('validator', validatorClamped, validatorMs, 'validador')
+  pushBucket('ci', ciClamped, ciMs, 'CI')
+
+  const measuredUnion = mergeTimeIntervals([
+    ...completedMerged,
+    ...inProgressMerged,
+    ...validatorMerged,
+    ...ciMerged
+  ])
+  const unionMs = sumIntervals(measuredUnion)
+  const coordinationMs = Math.max(0, totalMs - unionMs)
+  buckets.push({
+    key: 'coordination',
+    ms: coordinationMs,
+    pct: roundPercent(coordinationMs, totalMs),
+    intervalCount: coordinationMs > 0 ? 1 : 0
+  })
+
+  const individualSum = workersCompletedMs + inProgressMs + validatorMs + ciMs
+  const overlapsResolvedByUnion = individualSum > unionMs
+  const pendingPhases: Array<'workers' | 'validator' | 'ci'> = []
+  if (completedClamped.length === 0 && inProgressClamped.length === 0) pendingPhases.push('workers')
+  if (validatorClamped.length === 0) pendingPhases.push('validator')
+  if (ciClamped.length === 0) pendingPhases.push('ci')
   return {
-    ...(windowStartMs !== undefined ? { windowStartMs } : {}),
-    ...(windowEndMs !== undefined ? { windowEndMs } : {}),
-    ...(totalMs !== undefined ? { totalMs } : {}),
+    windowStartMs,
+    windowEndMs,
+    totalMs,
     buckets,
     overlapsResolvedByUnion,
-    ...(notes.length > 0 ? { notes } : {})
+    ...(notes.length > 0 ? { notes } : {}),
+    workersCompletedMs,
+    inProgressMs,
+    coordinationMs,
+    pendingPhases
   }
 }
 
