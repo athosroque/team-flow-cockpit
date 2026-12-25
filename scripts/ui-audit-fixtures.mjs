@@ -2528,7 +2528,40 @@ function buildDrawerItemInsights() {
     tokensPartial: false,
     timeStatus: 'running',
     createdAtMs: minutesAgo(52),
-    dispatches: {}
+    dispatches: {
+      [dispatchW2]: {
+        dispatchedAtMs: workerStartedW2,
+        completedAtMs: workerStartedW2 + 1_345_000,
+        timingStatus: 'completed',
+        workerState: 'succeeded',
+        model: 'deepseek-v4.1-flash',
+        tokens: {
+          input: 120_000,
+          output: 8_000,
+          cacheRead: 1_052_000,
+          cacheWrite: 0,
+          reasoning: 0
+        },
+        rounds: {
+          rounds: [
+            {
+              atMs: workerCompletedW2,
+              input: 12_000,
+              cacheRead: 330_000,
+              cacheWrite: 0,
+              context: 342_000,
+              output: 1_500
+            }
+          ],
+          total: 1,
+          medianContext: 342_000,
+          peakContext: 342_000,
+          peakRound: 1,
+          lastContext: 342_000
+        },
+        modelContextLimit: DEFAULT_CONTEXT_LIMIT
+      }
+    }
   }
   const workers = [
     {
@@ -2811,6 +2844,12 @@ function buildDrawerItemInsights() {
         textIncludes: ['cache hit ~96,8% · 17,9M lidos']
       },
       {
+        id: 'drawer-tokens-cache-read-not-duplicated',
+        selector: '.drawer .prop-row[data-dom-key="prop:tokens:Tokens do item"]',
+        count: 1,
+        textNotIncludes: ['cache lido']
+      },
+      {
         id: 'drawer-task-checklist',
         selector: '.drawer .task-checklist-card',
         count: 1,
@@ -2919,16 +2958,26 @@ function buildDrawerItemInsights() {
         count: 1
       },
       {
-        id: 'drawer-exec-worker-high-context',
+        id: 'drawer-exec-worker-no-duplicate-peak',
         selector: '.drawer [data-dom-key="exec:ctx_ui143_orca_insights_w2"] .insights-ctx-pill',
+        maxCount: 0
+      },
+      {
+        id: 'drawer-exec-worker-rounds-peak',
+        selector: '.drawer [data-dom-key="exec:ctx_ui143_orca_insights_w2"] .exec-rounds',
         count: 1,
-        textIncludes: ['342,0k', '> 300k']
+        textIncludes: ['pico']
       },
       {
         id: 'drawer-exec-worker-duration',
-        selector: '.drawer [data-dom-key="exec:ctx_ui143_orca_insights_w2"] .insights-duration',
+        selector: '.drawer [data-dom-key="exec:ctx_ui143_orca_insights_w2"] .exec-time',
         count: 1,
         textIncludes: ['22m25s']
+      },
+      {
+        id: 'drawer-exec-worker-no-duplicate-duration',
+        selector: '.drawer [data-dom-key="exec:ctx_ui143_orca_insights_w2"] .insights-duration',
+        maxCount: 0
       },
       {
         id: 'drawer-insights-section',

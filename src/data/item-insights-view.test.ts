@@ -216,6 +216,20 @@ test('item-insights-view: worker em EXECUÇÕES usa workerLabel/stageLabel/clean
   assert.ok(meta.includes('insights-ctx-alert'))
   const fallback = insightWorkerDisplay({ dispatchId: 'ctx_x', ordinal: 4, source: 'input', contextAlert: false })
   assert.equal(fallback.label, 'Worker #4')
+  const suppressed = insightWorkerMetaHtml(worker, pt, {
+    omitModel: true,
+    omitDuration: true,
+    omitPeakContext: true
+  })
+  assert.equal(suppressed, '')
+  const partial = insightWorkerMetaHtml(worker, pt, { omitDuration: true, omitPeakContext: true })
+  assert.ok(partial.includes('deepseek-v4.1-flash#HIGH'))
+  assert.equal(partial.includes('22m25s'), false)
+  assert.equal(partial.includes('342,0k'), false)
+  const onlyPeak = insightWorkerMetaHtml(worker, pt, { omitModel: true, omitDuration: true })
+  assert.ok(onlyPeak.includes('342,0k > 300k'))
+  assert.equal(onlyPeak.includes('deepseek-v4.1-flash'), false)
+  assert.equal(onlyPeak.includes('22m25s'), false)
 })
 
 test('item-insights-view: tradução EN cobre os novos elementos do Drawer via i18n e DOM', () => {

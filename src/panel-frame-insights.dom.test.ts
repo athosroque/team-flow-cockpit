@@ -1294,6 +1294,182 @@ test('Drawer Item 161: fatiamento compacto, leituras deduplicadas, tempo separad
   harness.closeDrawer()
 })
 
+test('Drawer Item 161: dispatchUsage + insightWorker não duplicam métricas e cache lido não duplica com cache hit', async () => {
+  const harness = await prepareTest()
+  const dupDispatch = 'ctx_dup_w1'
+  const partialDispatch = 'ctx_partial_w2'
+  const dupTokens = {
+    input: 500_000,
+    output: 20_000,
+    cacheRead: 5_000_000,
+    cacheWrite: 0,
+    reasoning: 0
+  }
+  const itemDup = makeItem(152, 'Item combinado dispatchUsage + insightWorker', {
+    linkedDispatches: [dupDispatch],
+    timelineNodes: [
+      {
+        id: 'tn-dup',
+        kind: 'worker',
+        order: 1,
+        title: 'Worker dup',
+        subtitle: '',
+        badge: '',
+        tone: 'worker',
+        agent: 'opencode',
+        modelLabel: 'opencode-go/deepseek-v4.1-flash',
+        modelStatus: 'standard',
+        timestampMs: NOW - 5_000,
+        dispatchId: dupDispatch
+      }
+    ],
+    usage: {
+      tokens: { ...dupTokens, cacheWrite: 123_456 },
+      timeStatus: 'running',
+      createdAtMs: NOW - 3_000_000,
+      dispatches: {
+        [dupDispatch]: {
+          dispatchedAtMs: NOW - 2_400_000,
+          completedAtMs: NOW - 1_137_000,
+          timingStatus: 'completed',
+          workerState: 'succeeded',
+          tokens: dupTokens,
+          rounds: {
+            rounds: [
+              {
+                atMs: NOW - 1_200_000,
+                input: 10_000,
+                cacheRead: 495_000,
+                cacheWrite: 0,
+                context: 505_000,
+                output: 2_000
+              }
+            ],
+            total: 1,
+            medianContext: 505_000,
+            peakContext: 505_000,
+            peakRound: 1,
+            lastContext: 505_000
+          }
+        }
+      }
+    }
+  })
+  const itemPartial = makeItem(153, 'Item parcial com dispatchUsage sem rounds', {
+    linkedDispatches: [partialDispatch],
+    usage: {
+      tokens: { input: 1_000, output: 200, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+      timeStatus: 'running',
+      createdAtMs: NOW - 600_000,
+      dispatches: {
+        [partialDispatch]: {
+          dispatchedAtMs: NOW - 500_000,
+          completedAtMs: NOW - 140_000,
+          timingStatus: 'completed',
+          workerState: 'succeeded'
+        }
+      }
+    }
+  })
+  const insightsFor = (itemNumber: number, worker: ItemInsightWorker): ItemInsights => ({
+    itemNumber,
+    found: true,
+    generatedAtMs: NOW,
+    workers: {
+      total: 1,
+      highContextCount: 1,
+      items: [worker]
+    },
+    triage: { found: false, sourceEventIds: [], scout: 'unknown', stages: [] },
+    skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+    time: unavailableTimeBuckets()
+  })
+  const snapshot = harness.currentSnapshot()
+  await harness.updateSnapshot({ items: [...snapshot.items, itemDup, itemPartial] })
+  harness.responders.set(
+    152,
+    () =>
+      insightsFor(152, {
+        dispatchId: dupDispatch,
+        ordinal: 1,
+        workerLabel: 'Worker #1',
+        stageLabel: 'Estágio 1/2',
+        title: 'Executar bloco',
+        model: 'opencode-go/deepseek-v4.1-flash',
+        effort: 'high',
+        status: 'completed',
+        durationMs: 1_263_000,
+        peakContextTokens: 505_000,
+        contextAlert: true,
+        source: 'item-link'
+      })
+  )
+  harness.responders.set(
+    153,
+    () =>
+      insightsFor(153, {
+        dispatchId: partialDispatch,
+        ordinal: 1,
+        workerLabel: 'Worker #1',
+        stageLabel: 'Estágio 1/2',
+        title: 'Executar parcial',
+        model: 'opencode-go/deepseek-v4.1-flash',
+        effort: 'high',
+        status: 'completed',
+        durationMs: 360_000,
+        peakContextTokens: 310_000,
+        contextAlert: true,
+        source: 'item-link'
+      })
+  )
+
+  harness.openItem(findItem(harness, 152))
+  await harness.flush()
+  let html = harness.drawer.innerHTML
+  const dupStart = html.indexOf('data-dom-key="exec:ctx_dup_w1"')
+  const dupEnd = html.indexOf('</div>', dupStart)
+  const dupRow = html.slice(dupStart, dupEnd)
+  assert.ok(dupStart >= 0)
+  assert.equal(dupRow.includes('exec-usage-insights'), false, 'wrapper vazio não deve renderizar')
+  assert.equal(dupRow.includes('insights-duration'), false)
+  assert.equal(dupRow.includes('insights-ctx-pill'), false)
+  assert.equal(dupRow.includes('> 300k'), false)
+  assert.equal((dupRow.match(/21m3s/g) ?? []).length, 1)
+  assert.ok(dupRow.includes('exec-rounds'))
+  assert.equal(dupRow.includes('insights-model-pill'), false)
+  assert.ok(dupRow.includes('deepseek-v4.1-flash'))
+
+  const tokenStart = html.indexOf('data-dom-key="prop:tokens:Tokens do item"')
+  const tokenEnd = html.indexOf('<div class="prop-row"', tokenStart + 1)
+  const tokenRow = tokenStart >= 0 ? html.slice(tokenStart, tokenEnd > tokenStart ? tokenEnd : undefined) : ''
+  assert.ok(tokenRow.includes('cache hit ~90,9% · 5,00M lidos'))
+  assert.equal(tokenRow.includes('cache lido'), false)
+  assert.ok(tokenRow.includes('cache escrito 123,5k'))
+
+  harness.openItem(findItem(harness, 153))
+  await harness.flush()
+  html = harness.drawer.innerHTML
+  const partialStart = html.indexOf('data-dom-key="exec:ctx_partial_w2"')
+  const partialEnd = html.indexOf('</div>', partialStart)
+  const partialRow = html.slice(partialStart, partialEnd)
+  assert.ok(partialStart >= 0)
+  assert.ok(partialRow.includes('exec-usage-insights'))
+  assert.equal(partialRow.includes('insights-duration'), false, 'duração vem do dispatchUsage')
+  assert.ok(partialRow.includes('insights-ctx-pill'))
+  assert.ok(partialRow.includes('310,0k > 300k'), 'pico continua como fallback sem rounds')
+  assert.ok((partialRow.match(/6m0s/g) ?? []).length === 1)
+
+  await harness.updateSnapshot({ language: 'en' })
+  harness.openItem(findItem(harness, 152))
+  await harness.flush()
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('cache hit ~90.9% · 5.00M read'))
+  assert.ok(html.includes('cache written'))
+  assert.equal(html.includes('cache read'), false)
+  assert.equal(html.includes('lidos'), false)
+  harness.closeDrawer()
+})
+
 test('Drawer Item 161: Tarefas com barra, PRONTO QUANDO recolhido e Auditoria no final preservam estado no patch', async () => {
   const harness = await prepareTest()
   const fixture = handoffAndAuditFixture()

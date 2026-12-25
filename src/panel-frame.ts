@@ -6327,10 +6327,13 @@ function itemTimeValueHtml(item: TaskFlowItem): string {
   return `<span class="usage-duration" title="${esc(`Finalizado · ${stamps}`)}">${esc(duration)}</span><span class="prop-note">${esc(stamps)}</span>`
 }
 
-function usageCacheVisibleNote(tokens: TokenUsageSummary): string {
+function usageCacheVisibleNote(
+  tokens: TokenUsageSummary,
+  options: { omitCacheRead?: boolean } = {}
+): string {
   const locale = activePanelLocale()
   const parts: string[] = []
-  if (Number.isFinite(tokens.cacheRead) && tokens.cacheRead > 0) {
+  if (!options.omitCacheRead && Number.isFinite(tokens.cacheRead) && tokens.cacheRead > 0) {
     parts.push(
       `${locale === 'en' ? 'cache read' : 'cache lido'} ${formatTokenCount(tokens.cacheRead)}`
     )
@@ -6361,11 +6364,11 @@ function itemTokensValueHtml(item: TaskFlowItem): string {
   if (handoffCount > 0) {
     titleParts.push(`${handoffCount} sessão(ões) de handoff incluída(s) no total, sem duplicação`)
   }
-  const cacheNote = usageCacheVisibleNote(tokens)
   const cacheHitLabel = formatItemCacheHitLabel(
     itemCacheHitSummary(tokens),
     activePanelLocale()
   )
+  const cacheNote = usageCacheVisibleNote(tokens, { omitCacheRead: Boolean(cacheHitLabel) })
   return `<span class="exec-tokens" title="${esc(titleParts.join(' · '))}">${esc(formatTokenUsageInline(tokens))}</span>${cacheNote ? `<span class="prop-note">${esc(cacheNote)}</span>` : ''}${cacheHitLabel ? `<span class="prop-note item-cache-hit" title="${esc(cacheHitLabel)}">${esc(cacheHitLabel)}</span>` : ''}${partial ? '<span class="pill usage-partial" title="Inclui trecho parcial (worker em andamento ou sem fim registrado)">parcial</span>' : ''}`
 }
 
@@ -6773,8 +6776,19 @@ function drawerExecutionRow(
     failed && failureNode?.reasonRaw && failureNode.reasonRaw !== failureNode.subtitle
       ? `<details class="exec-raw"><summary title="${esc(failureNode.reasonRaw)}">Mensagem técnica</summary><code title="${esc(failureNode.reasonRaw)}">${esc(failureNode.reasonRaw)}</code></details>`
       : ''
+  const dispatchDurationShown =
+    Boolean(dispatchUsage) && formatDispatchDuration(dispatchUsage, relativeNow()) !== '—'
+  const dispatchPeakShown = Boolean(
+    dispatchUsage?.rounds && dispatchUsage.rounds.rounds.length > 0
+  )
   const insightMetaHtml =
-    insightWorker && strings ? insightWorkerMetaHtml(insightWorker, strings) : ''
+    insightWorker && strings
+      ? insightWorkerMetaHtml(insightWorker, strings, {
+          omitModel: Boolean(modelShort),
+          omitDuration: dispatchDurationShown,
+          omitPeakContext: dispatchPeakShown
+        })
+      : ''
   const fullTitle = insightDisplay?.fullTitle || node?.title || friendlyLabel
   const rowTitle = [taskTitle, subTitle].filter(Boolean).join(' · ')
   return `<div class="exec-row${failed ? ' is-failed' : ''}${nested ? ' is-nested' : ''}" data-dom-key="exec:${esc(id || 'unknown')}" data-exec-dispatch="${esc(id)}"${nested ? ' data-exec-nested="1"' : ''}>

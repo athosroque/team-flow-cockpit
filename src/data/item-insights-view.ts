@@ -117,23 +117,39 @@ export function insightWorkerDisplay(
   return { label, stageLabel, title, fullTitle }
 }
 
-export function insightWorkerMetaHtml(worker: ItemInsightWorker, strings: PanelStrings): string {
+export interface InsightWorkerMetaOptions {
+  omitModel?: boolean
+  omitDuration?: boolean
+  omitPeakContext?: boolean
+}
+
+export function insightWorkerMetaHtml(
+  worker: ItemInsightWorker,
+  strings: PanelStrings,
+  options: InsightWorkerMetaOptions = {}
+): string {
   const parts: string[] = []
-  const model = modelPillHtml(worker.model, worker.effort, strings)
-  if (model) parts.push(model)
-  const duration = workerDurationText(worker)
-  if (duration !== '—') {
-    parts.push(
-      `<span class="insights-duration" title="${escapeHtml(strings.insightsDurationTitle)}">${escapeHtml(duration)}</span>`
-    )
+  if (!options.omitModel) {
+    const model = modelPillHtml(worker.model, worker.effort, strings)
+    if (model) parts.push(model)
   }
-  const peak = finiteNonNegative(worker.peakContextTokens)
-  const alert = worker.contextAlert === true
-  if (peak !== undefined || alert) {
-    const peakText = peak !== undefined ? formatTokenCount(peak) : '—'
-    parts.push(
-      `<span class="pill insights-ctx-pill${alert ? ' insights-ctx-alert' : ''}" title="${escapeHtml(strings.insightsCtxPeakTitle(peakText))}">${escapeHtml(peakText)}${alert ? ' > 300k' : ''}</span>`
-    )
+  if (!options.omitDuration) {
+    const duration = workerDurationText(worker)
+    if (duration !== '—') {
+      parts.push(
+        `<span class="insights-duration" title="${escapeHtml(strings.insightsDurationTitle)}">${escapeHtml(duration)}</span>`
+      )
+    }
+  }
+  if (!options.omitPeakContext) {
+    const peak = finiteNonNegative(worker.peakContextTokens)
+    const alert = worker.contextAlert === true
+    if (peak !== undefined || alert) {
+      const peakText = peak !== undefined ? formatTokenCount(peak) : '—'
+      parts.push(
+        `<span class="pill insights-ctx-pill${alert ? ' insights-ctx-alert' : ''}" title="${escapeHtml(strings.insightsCtxPeakTitle(peakText))}">${escapeHtml(peakText)}${alert ? ' > 300k' : ''}</span>`
+      )
+    }
   }
   if (parts.length === 0) return ''
   return `<span class="exec-insight-meta">${parts.join('')}</span>`
