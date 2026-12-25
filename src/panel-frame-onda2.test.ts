@@ -1,6 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { readPanelSource } from './panel-source-helper'
 import { PIPELINE_VIEW_STORAGE_KEY } from './data/kanban-esteira'
 import { formatBrtClockParts } from './data/brt-time'
 import {
@@ -1078,13 +1079,13 @@ test('Onda 2 UI: 3a aba Atividade (feed BRT + filtros persistidos + Drawer) e mi
 })
 
 test('Onda 2 UI: contratos estáticos de Atividade, mini-log e CSS sem regressões de escopo', () => {
-  const frame = readFileSync(resolve(import.meta.dirname, 'panel-frame.ts'), 'utf8')
+  const frame = readPanelSource()
   const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
   const activityView = readFileSync(resolve(import.meta.dirname, 'data/activity-view.ts'), 'utf8')
 
-  assert.ok(frame.includes('let pipelineViewMode: PipelineViewMode = loadSavedPipelineViewMode()'))
+  assert.ok(frame.includes('pipelineViewMode: loadSavedPipelineViewMode()'))
   assert.ok(frame.includes('savePipelineViewMode(next)'))
-  assert.ok(frame.includes('let activityFilter: ActivityFilter = loadSavedActivityFilter()'))
+  assert.ok(frame.includes('activityFilter: loadSavedActivityFilter()'))
   assert.ok(frame.includes('saveActivityFilter(next)'))
   assert.ok(frame.includes('data-pipe-view="activity"'))
   assert.ok(frame.includes('data-activity-filter="${esc(option.id)}"'))
@@ -1106,9 +1107,9 @@ test('Onda 2 UI: contratos estáticos de Atividade, mini-log e CSS sem regressõ
   assert.ok(viewKeyBlock.includes('[...expandedActivityIds].sort()'))
   assert.ok(viewKeyBlock.includes('kanbanMenuOpenKey,'))
 
-  assert.ok(frame.includes('let kanbanMenuOpenKey: string | null = null'))
-  assert.ok(frame.includes('const expandedToolLogs = new Set<string>()'))
-  assert.ok(frame.includes('const expandedActivityIds = new Set<string>()'))
+  assert.ok(frame.includes('kanbanMenuOpenKey: string | null'))
+  assert.ok(frame.includes('expandedToolLogs: new Set<string>()'))
+  assert.ok(frame.includes('expandedActivityIds: new Set<string>()'))
   assert.ok(frame.includes('data-toggle-tool-log="${esc(key)}"'))
   assert.ok(frame.includes('aria-expanded="${expanded ? \'true\' : \'false\'}"'))
   assert.ok(frame.includes('[data-toggle-tool-log]'))

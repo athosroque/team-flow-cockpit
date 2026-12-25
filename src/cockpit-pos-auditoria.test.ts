@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
+import { readPanelSource } from './panel-source-helper'
 import {
   buildSessionBotMap,
   buildSnapshot,
@@ -142,6 +143,7 @@ function fakeWorkerOrca(): {
 }
 
 function readSource(file: string): string {
+  if (file === 'panel-frame.ts') return readPanelSource()
   return readFileSync(resolve(import.meta.dirname, file), 'utf8')
 }
 
@@ -884,7 +886,7 @@ test('P1-10: buildEdges usa chave composta e itens #7 de bots diferentes no mesm
 test('P1-10: painel usa itemCompositeKey em selectedItem e data-open-item', () => {
   const frame = readSource('panel-frame.ts')
   assert.ok(frame.includes('itemCompositeKey'))
-  assert.ok(frame.includes('let selectedItem: string | null = null'))
+  assert.ok(frame.includes('selectedItem: string | null'))
   const helperBlock = frame.slice(
     frame.indexOf('function itemOpenKey'),
     frame.indexOf('function isSnapshotPayload')
