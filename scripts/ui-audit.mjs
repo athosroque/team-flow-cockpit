@@ -49,8 +49,13 @@ const MIME_TYPES = {
 }
 const THEME_BACKGROUNDS = { dark: '#0f1117', light: '#ffffff' }
 
-function parseArgs(argv) {
+function formatScenarioIds(scenarioIds) {
+  return scenarioIds.length > 0 ? scenarioIds.join(', ') : '(nenhum)'
+}
+
+export function parseArgs(argv, scenarioIds = []) {
   let outDir = DEFAULT_OUT_DIR
+  let scenario = null
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
     if (arg === '--out-dir') {
@@ -61,11 +66,36 @@ function parseArgs(argv) {
     } else if (arg.startsWith('--out-dir=')) {
       outDir = arg.slice('--out-dir='.length)
       if (!outDir) throw new Error('--out-dir exige um caminho')
+    } else if (arg === '--scenario') {
+      const value = argv[index + 1]
+      if (!value || value.startsWith('-')) {
+        throw new Error(`--scenario exige um id; ids válidos: ${formatScenarioIds(scenarioIds)}`)
+      }
+      scenario = value
+      index += 1
+    } else if (arg.startsWith('--scenario=')) {
+      scenario = arg.slice('--scenario='.length)
+      if (!scenario) {
+        throw new Error(`--scenario exige um id; ids válidos: ${formatScenarioIds(scenarioIds)}`)
+      }
     } else {
       throw new Error(`Argumento desconhecido: ${arg}`)
     }
   }
-  return { outDir: path.resolve(process.cwd(), outDir) }
+  if (scenario !== null && !scenarioIds.includes(scenario)) {
+    throw new Error(`cenário desconhecido: ${scenario}; ids válidos: ${formatScenarioIds(scenarioIds)}`)
+  }
+  return { outDir: path.resolve(process.cwd(), outDir), scenario }
+}
+
+export function selectScenarios(scenarios, scenarioId = null) {
+  if (scenarioId === null) return scenarios
+  const selected = scenarios.filter((scenario) => scenario.id === scenarioId)
+  if (selected.length === 0) {
+    const validIds = formatScenarioIds(scenarios.map((scenario) => scenario.id))
+    throw new Error(`cenário desconhecido: ${scenarioId}; ids válidos: ${validIds}`)
+  }
+  return selected
 }
 
 export async function compilePanelBundle(repoRoot = REPO_ROOT, deps = null) {
@@ -1253,6 +1283,7 @@ export async function runAudit(options = {}) {
   const outDir = options.outDir ?? path.resolve(process.cwd(), DEFAULT_OUT_DIR)
   const repoRoot = options.repoRoot ?? REPO_ROOT
   const scenarios = options.scenarios ?? loadScenarios()
+  const generateMosaic = options.mosaic !== false
   const deps = options.deps ?? (await loadUiAuditDeps({ repoRoot }))
   const bundle = await compilePanelBundle(repoRoot, deps)
   const bridgeScript = buildBridgeScript()
@@ -1311,22 +1342,25 @@ export async function runAudit(options = {}) {
       batteries,
       warnings,
       artifacts: {
-        mosaic: 'ui-audit-mosaic.png',
+        mosaic: generateMosaic ? 'ui-audit-mosaic.png' : null,
         reportJson: 'ui-audit-report.json',
         reportMd: 'ui-audit-report.md'
       },
       scenarios: results
     }
     fs.mkdirSync(outDir, { recursive: true })
-    const mosaicPath = path.join(outDir, 'ui-audit-mosaic.png')
-    const mosaic = await renderMosaicPng({
-      browser,
-      outDir,
-      report,
-      outPath: mosaicPath,
-      generatedAtMs
-    })
-    report.mosaic = { width: mosaic.width, height: mosaic.height, bytes: mosaic.bytes }
+    let mosaicPath = null
+    if (generateMosaic) {
+      mosaicPath = path.join(outDir, 'ui-audit-mosaic.png')
+      const mosaic = await renderMosaicPng({
+        browser,
+        outDir,
+        report,
+        outPath: mosaicPath,
+        generatedAtMs
+      })
+      report.mosaic = { width: mosaic.width, height: mosaic.height, bytes: mosaic.bytes }
+    }
     const reportJsonPath = path.join(outDir, 'ui-audit-report.json')
     fs.writeFileSync(reportJsonPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8')
     const reportMdPath = path.join(outDir, 'ui-audit-report.md')
@@ -1337,7 +1371,11 @@ export async function runAudit(options = {}) {
     console.log(
       `ui-audit: ${totals.ok}/${totals.scenarios} cenários ok em ${durationMs}ms; warnings=${warnings.length}; ${BATTERY_IDS.map((batteryId) => `${batteryId}=${batteries[batteryId].passed}/${batteries[batteryId].total}`).join(' ')}`
     )
-    console.log(`ui-audit: mosaico=${mosaicPath} (${mosaic.width}x${mosaic.height}, ${mosaic.bytes}B)`)
+    if (mosaicPath && report.mosaic) {
+      console.log(
+        `ui-audit: mosaico=${mosaicPath} (${report.mosaic.width}x${report.mosaic.height}, ${report.mosaic.bytes}B)`
+      )
+    }
     console.log(`ui-audit: relatórios=${reportJsonPath} e ${reportMdPath}`)
     return {
       ok,
@@ -1354,16 +1392,24 @@ export async function runAudit(options = {}) {
 
 async function main() {
   let args
+  const allScenarios = loadScenarios()
+  const scenarioIds = allScenarios.map((scenario) => scenario.id)
   try {
-    args = parseArgs(process.argv.slice(2))
+    args = parseArgs(process.argv.slice(2), scenarioIds)
   } catch (error) {
     console.error(`ui-audit: ${error instanceof Error ? error.message : String(error)}`)
-    console.error('uso: node scripts/ui-audit.mjs [--out-dir <dir>]')
+    console.error('uso: node scripts/ui-audit.mjs [--out-dir <dir>] [--scenario <id>]')
     process.exitCode = 1
     return
   }
   try {
-    const { ok } = await runAudit({ outDir: args.outDir, scenarios: loadScenarios(), repoRoot: REPO_ROOT })
+    const scenarios = selectScenarios(allScenarios, args.scenario)
+    const { ok } = await runAudit({
+      outDir: args.outDir,
+      scenarios,
+      mosaic: args.scenario === null,
+      repoRoot: REPO_ROOT
+    })
     process.exitCode = ok ? 0 : 1
   } catch (error) {
     if (process.env.UI_AUDIT_DEBUG === '1' && error instanceof Error) {
