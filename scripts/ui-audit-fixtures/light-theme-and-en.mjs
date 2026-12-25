@@ -1,0 +1,555 @@
+import { NOW_MS, NARROW_WIDTH, minutesAgo, secondsAgo, hoursAgo, cleanHomeSeries, homeChatRef, recentChat, taskChecklist, workerRoundSeries, chartFields, createBot, createWorker, createSessionWorker, createItem, createSnapshot, scenarioBase } from './shared.mjs'
+
+export function buildLightThemeAndEn() {
+  const releaseHomeId = 'a1530006-0000-4000-8000-000000000001'
+  const releaseEndedId = 'a1530006-0000-4000-8000-000000000002'
+  const platformHomeId = 'a1530006-0000-4000-8000-000000000003'
+  const platformEndedId = 'a1530006-0000-4000-8000-000000000004'
+  const validatorHomeId = 'a1530006-0000-4000-8000-000000000005'
+  const validatorChatId = 'a1530006-0000-4000-8000-000000000006'
+  const endedChatTasks = taskChecklist({
+    currentTitle: 'Collect post-release telemetry',
+    done: 2,
+    total: 5,
+    truncated: true,
+    source: 'update_steps',
+    steps: [
+      { title: 'Confirm release notes', status: 'done' },
+      { title: 'Archive deploy logs', status: 'done' },
+      { title: 'Collect post-release telemetry', status: 'in_progress' },
+      { title: 'Notify support channel', status: 'skipped' }
+    ]
+  })
+  const platformWorkerTasks = taskChecklist({
+    currentTitle: 'Run UI audit harness checks',
+    source: 'update_steps',
+    steps: [
+      { title: 'Read CODEBASE_MAP and Stage 1 report', status: 'done' },
+      { title: 'Build browser-safe task checklist view', status: 'done' },
+      { title: 'Integrate collapsed cards in BOTS DO TIME', status: 'done' },
+      { title: 'Run UI audit harness checks', status: 'in_progress' },
+      { title: 'Validate payload below 256 KiB budget', status: 'pending' },
+      { title: 'Commit Stage 2 and report worker_done', status: 'pending' }
+    ]
+  })
+  const platformHomeTasks = taskChecklist({
+    source: 'todowrite',
+    steps: [
+      { title: 'Read release checklist', status: 'done' },
+      { title: 'Review retry telemetry', status: 'done' },
+      { title: 'Run regression suite', status: 'done' },
+      { title: 'Update release notes', status: 'done' },
+      { title: 'Archive evidence bundle', status: 'done' },
+      { title: 'Report completion to coordinator', status: 'done' }
+    ]
+  })
+  const validatorChatTasks = taskChecklist({
+    currentTitle: 'Validate release candidate 1.4',
+    source: 'todowrite',
+    steps: [
+      { title: 'Open release candidate 1.4 pipeline', status: 'done' },
+      { title: 'Validate release candidate 1.4', status: 'in_progress' },
+      { title: 'Summarize validation gaps', status: 'pending' }
+    ]
+  })
+  const platformItemTasks = taskChecklist({
+    currentTitle: 'Verify retry budget under load',
+    source: 'update_steps',
+    steps: [
+      { title: 'Implement retry budget guard', status: 'done' },
+      { title: 'Run unit tests for retry policy', status: 'done' },
+      { title: 'Verify retry budget under load', status: 'in_progress' },
+      { title: 'Publish residual risk notes', status: 'pending' },
+      { title: 'Report results to coordinator', status: 'pending' }
+    ]
+  })
+
+  const releaseCaptain = createBot({
+    id: 'bot-release-captain',
+    folder: 'release-captain',
+    name: 'Release Captain',
+    roleLabel: 'Release · Coordination',
+    avatarSrc: 'assets/bot-mascots/R3.svg',
+    accentHex: '#7c3aed',
+    liveState: 'idle',
+    openItemsCount: 0,
+    chatRounds: cleanHomeSeries(minutesAgo(20)),
+    chatUsageId: releaseHomeId,
+    telemetryChat: homeChatRef(releaseHomeId, minutesAgo(20)),
+    latestChat: homeChatRef(releaseHomeId, minutesAgo(20)),
+    recentNonHomeChat: recentChat({
+      chatId: releaseEndedId,
+      title: 'Platform Dev: Post-release checklist follow-up',
+      atMs: minutesAgo(10),
+      roundsCount: 3,
+      contextPct: 5,
+      tasks: endedChatTasks
+    }),
+    lastActivityAtMs: minutesAgo(10)
+  })
+
+  const platformDev = createBot({
+    id: 'bot-platform-dev',
+    folder: 'platform-dev',
+    name: 'Platform Dev',
+    roleLabel: 'Platform · Telemetry',
+    avatarSrc: 'assets/bot-mascots/D1.svg',
+    accentHex: '#0284c7',
+    liveState: 'working',
+    activeChatsCount: 1,
+    openItemsCount: 1,
+    homeTasks: platformHomeTasks,
+    ...chartFields({
+      homeChatId: platformHomeId,
+      nowMs: NOW_MS,
+      total: 14,
+      payload: 14,
+      startContext: 120_000,
+      endContext: 240_000,
+      missRound: 9,
+      stepMinutes: 4
+    }),
+    recentNonHomeChat: recentChat({
+      chatId: platformEndedId,
+      title: 'Nightly regression triage',
+      atMs: hoursAgo(1),
+      roundsCount: 6,
+      contextPct: 14
+    }),
+    lastActivityAtMs: NOW_MS
+  })
+  platformDev.activeWorkers = [
+    createWorker(platformDev, {
+      dispatchId: 'ctx_ui153_platform_w1',
+      startedAtMs: minutesAgo(7),
+      lastOutputAtMs: secondsAgo(8),
+      title: 'Harden telemetry pipeline retries',
+      fullTitle: 'Harden telemetry pipeline retries',
+      itemNumber: 401,
+      itemTitle: 'Harden telemetry pipeline retries',
+      workspaceLabel: 'telemetry-core',
+      worktreeBranch: 'feat/retry-budget',
+      workspaceId: 'ws-ui153-telemetry',
+      toolName: 'edit_file',
+      toolInput: 'src/retry.ts',
+      lastMessage: 'Retry budget implemented and unit tests green',
+      fullLastMessage: 'Retry budget implemented and unit tests green',
+      tasks: platformWorkerTasks,
+      rounds: workerRoundSeries({
+        nowMs: NOW_MS,
+        total: 4,
+        payload: 4,
+        startContext: 44_000,
+        endContext: 88_000,
+        stepMinutes: 2
+      })
+    })
+  ]
+
+  const deliveryValidator = createBot({
+    id: 'bot-delivery-validator',
+    folder: 'delivery-validator',
+    name: 'Delivery Validator',
+    roleLabel: 'QA · Delivery Validation',
+    avatarSrc: 'assets/bot-mascots/B1.svg',
+    accentHex: '#0f766e',
+    liveState: 'working',
+    activeChatsCount: 2,
+    openItemsCount: 0,
+    chatRounds: cleanHomeSeries(minutesAgo(15)),
+    chatUsageId: validatorHomeId,
+    telemetryChat: homeChatRef(validatorHomeId, minutesAgo(15)),
+    latestChat: homeChatRef(validatorHomeId, minutesAgo(15)),
+    recentNonHomeChat: recentChat({
+      chatId: validatorChatId,
+      title: 'Validate release candidate 1.4',
+      atMs: secondsAgo(5),
+      roundsCount: 2,
+      contextPct: 8,
+      isRunning: true
+    }),
+    lastActivityAtMs: secondsAgo(5)
+  })
+  deliveryValidator.activeWorkers = [
+    createSessionWorker(deliveryValidator, {
+      chatId: validatorChatId,
+      state: 'working',
+      startedAtMs: minutesAgo(5),
+      lastOutputAtMs: secondsAgo(5),
+      title: 'Validate release candidate 1.4',
+      fullTitle: 'Validate release candidate 1.4',
+      prompt: 'Validate the release candidate 1.4 checklist',
+      fullPrompt: 'Validate the release candidate 1.4 checklist',
+      tasks: validatorChatTasks
+    })
+  ]
+
+  const item = createItem({
+    number: 401,
+    title: 'Harden telemetry pipeline retries',
+    bot: platformDev,
+    stage: 'autor',
+    status: 'in-progress',
+    progressPct: 60,
+    nextStepLabel: 'Verify retry budget under load',
+    linkedDispatches: ['ctx_ui153_platform_w1'],
+    createdAtMs: minutesAgo(25),
+    updatedAtMs: minutesAgo(1),
+    prNumber: 401,
+    prChecks: 'pending',
+    tasks: platformItemTasks
+  })
+
+  return {
+    ...scenarioBase(
+      'light-theme-and-en',
+      'Tema claro + idioma inglês (en)',
+      'Tema claro (color-scheme: light e tokens --orca-* claros) com language=en cobrindo Home limpa, worker ativo, chat paralelo rodando, chat encerrado e gráfico; o Estágio 2 usa este cenário para contraste e vazamento de strings PT.',
+      NARROW_WIDTH,
+      'light',
+      'en'
+    ),
+    snapshot: createSnapshot({
+      language: 'en',
+      bots: [releaseCaptain, platformDev, deliveryValidator],
+      items: [item]
+    }),
+    setup: { expandCharts: ['bot-platform-dev'] },
+    expectedBotIds: ['bot-release-captain', 'bot-platform-dev', 'bot-delivery-validator'],
+    checks: [
+      {
+        id: 'release-clean-home-en-absent',
+        scopeBot: 'bot-release-captain',
+        selector: '.bot-clean-home',
+        maxCount: 0
+      },
+      {
+        id: 'release-clean-footer-en',
+        scopeBot: 'bot-release-captain',
+        selector: '.bot-row-foot',
+        count: 1,
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+      },
+      {
+        id: 'release-ended-chat-en',
+        scopeBot: 'bot-release-captain',
+        selector: '.bot-secondary-chat-row .bot-secondary-chat-state',
+        count: 1,
+        textIncludes: ['10m ago'],
+        textNotIncludes: ['Há']
+      },
+      {
+        id: 'release-ended-chat-sent-by-en',
+        scopeBot: 'bot-release-captain',
+        selector: '.bot-secondary-chat-link',
+        count: 1,
+        attrIncludes: {
+          title: 'Sent by Platform Dev',
+          'aria-label': 'Sent by Platform Dev'
+        },
+        attrNotIncludes: {
+          title: 'Passado por',
+          'aria-label': 'Passado por'
+        }
+      },
+      {
+        id: 'release-ended-chat-sender-avatar-en',
+        scopeBot: 'bot-release-captain',
+        selector: '.bot-secondary-chat-link .chat-origin-avatar img',
+        count: 1,
+        attrs: { src: '../assets/bot-mascots/D1.svg' }
+      },
+      {
+        id: 'release-ended-chat-clean-title-en',
+        scopeBot: 'bot-release-captain',
+        selector: '.bot-secondary-chat-link .bot-secondary-chat-title',
+        count: 1,
+        textIncludes: ['Post-release checklist follow-up'],
+        textNotIncludes: ['Platform Dev:', '💬']
+      },
+      {
+        id: 'platform-chart-scope-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-chart-scope',
+        count: 1,
+        textIncludes: ['Home · 14 rounds'],
+        textNotIncludes: ['rodadas']
+      },
+      {
+        id: 'platform-chart-block',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-chart-block',
+        count: 1
+      },
+      {
+        id: 'platform-chart-bars',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-chart-area .bot-bar-col',
+        count: 14
+      },
+      {
+        id: 'platform-chart-miss-badge',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-home-collapse-miss .miss-alert',
+        count: 1,
+        textIncludes: ['1× cache miss']
+      },
+      {
+        id: 'platform-chart-miss-suppressed-header',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-miss-slot .miss-alert',
+        maxCount: 0
+      },
+      {
+        id: 'platform-home-collapse-toggle-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-home-collapse-toggle',
+        count: 1,
+        textIncludes: ['Home (idle)', '24%', '240.0k / 1M', '14 rounds'],
+        textNotIncludes: ['ociosa', 'rodadas', 'Home limpa', 'Clean Home', 'pós-/clear']
+      },
+      {
+        id: 'platform-recent-collapse-toggle-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-recent-collapse-toggle',
+        count: 1,
+        textIncludes: ['Recent:', 'Nightly regression triage', '1h ago', '6/6'],
+        textNotIncludes: ['Recente', 'Há', 'Home limpa']
+      },
+      {
+        id: 'platform-card-no-clean-legacy-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-card',
+        count: 1,
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear', 'Tarefas']
+      },
+      {
+        id: 'platform-cache-hit',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-chart-telemetry .cache-hit-pill',
+        count: 1,
+        textIncludes: ['cache hit']
+      },
+      {
+        id: 'platform-inline-legend-present',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-chart-block .bots-legend.bots-legend-inline',
+        count: 1
+      },
+      {
+        id: 'platform-worker-subcard',
+        scopeBot: 'bot-platform-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_platform_w1"] .thread-legend',
+        count: 1,
+        textIncludes: ['⚡ WORKER #1', 'feat/retry-budget'],
+        textNotIncludes: ['⚙ Worker']
+      },
+      {
+        id: 'platform-ended-chat-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-secondary-chat-row .bot-secondary-chat-state',
+        count: 1,
+        textIncludes: ['1h ago'],
+        textNotIncludes: ['Há']
+      },
+      {
+        id: 'platform-ended-chat-no-sender-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-secondary-chat-link',
+        count: 1,
+        attrIncludes: {
+          title: 'Open chat of Platform Dev',
+          'aria-label': 'Open chat of Platform Dev'
+        },
+        attrNotIncludes: {
+          title: 'Passado por',
+          'aria-label': 'Sent by'
+        }
+      },
+      {
+        id: 'platform-ended-chat-fallback-avatar-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-secondary-chat-link .chat-origin-avatar-fallback',
+        count: 1,
+        textIncludes: ['💬']
+      },
+      {
+        id: 'platform-worker-static-controls',
+        scopeBot: 'bot-platform-dev',
+        selector:
+          '.thread[data-thread-key="ctx_ui153_platform_w1"] .worker-icon-btn, .thread[data-thread-key="ctx_ui153_platform_w1"] button.thread-worker-name, .thread[data-thread-key="ctx_ui153_platform_w1"] .worker-icon[data-open-workspace], .thread[data-thread-key="ctx_ui153_platform_w1"] .thread-worker-name[data-open-workspace]',
+        maxCount: 0
+      },
+      {
+        id: 'no-redundant-open-buttons-en',
+        selector: '.thread-chat-open, .bot-secondary-chat-open',
+        maxCount: 0
+      },
+      {
+        id: 'validator-clean-home-en-absent',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-clean-home',
+        maxCount: 0
+      },
+      {
+        id: 'validator-clean-footer-en',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-row-foot',
+        count: 1,
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+      },
+      {
+        id: 'validator-running-chat',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.thread.session .thread-chat-title',
+        count: 1,
+        textIncludes: ['Validate release candidate 1.4'],
+        attrs: { 'data-chat-id': 'a1530006-0000-4000-8000-000000000006' }
+      },
+      {
+        id: 'validator-no-duplicate-row',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-secondary-chat-row',
+        maxCount: 0
+      },
+      {
+        id: 'theme-light-bot-count',
+        selector: '.bots-grid .bot-card[data-bot-card]',
+        count: 3
+      },
+      {
+        id: 'platform-worker-task-checklist-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_platform_w1"] .task-checklist-card',
+        count: 1,
+        textIncludes: ['Tasks', '3/6', 'Run UI audit harness checks'],
+        textNotIncludes: ['Tarefas', 'etapas'],
+        attrs: {
+          'data-task-checklist-progress': '3/6',
+          'data-task-checklist-context': 'worker'
+        }
+      },
+      {
+        id: 'platform-home-task-checklist-en',
+        scopeBot: 'bot-platform-dev',
+        selector:
+          '.bot-card[data-bot-card="bot-platform-dev"] .task-checklist-card[data-task-checklist-context="bot-home"]',
+        count: 1,
+        textIncludes: ['Tasks', '6/6'],
+        textNotIncludes: ['Tarefas'],
+        attrs: { 'data-task-checklist-progress': '6/6' }
+      },
+      {
+        id: 'validator-running-chat-task-en',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-card[data-bot-card="bot-delivery-validator"] .thread.session .task-checklist-card',
+        count: 1,
+        textIncludes: ['Tasks', '1/3', 'Validate release candidate 1.4'],
+        textNotIncludes: ['Tarefas'],
+        attrs: { 'data-task-checklist-progress': '1/3' }
+      },
+      {
+        id: 'release-ended-chat-task-en',
+        scopeBot: 'bot-release-captain',
+        selector:
+          '.bot-card[data-bot-card="bot-release-captain"] .task-checklist-card[data-task-checklist-context="bot-chat"]',
+        count: 1,
+        textIncludes: ['Tasks', '2/5', 'Collect post-release telemetry', '+1 more steps'],
+        textNotIncludes: ['Tarefas', 'etapas'],
+        attrs: { 'data-task-checklist-progress': '2/5' }
+      },
+      {
+        id: 'release-recent-collapse-toggle-en',
+        scopeBot: 'bot-release-captain',
+        selector: '.bot-recent-collapse-toggle',
+        count: 1,
+        textIncludes: ['Recent:', 'Post-release checklist follow-up', '10m ago'],
+        textNotIncludes: ['Recente', 'Há', 'Home limpa']
+      },
+      {
+        id: 'release-card-no-clean-legacy-en',
+        scopeBot: 'bot-release-captain',
+        selector: '.bot-card',
+        count: 1,
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+      },
+      {
+        id: 'platform-worker-active-green',
+        scopeBot: 'bot-platform-dev',
+        selector: '.thread[data-thread-key="ctx_ui153_platform_w1"].is-worker-active.st-worker-active',
+        count: 1,
+        textIncludes: ['⚡ WORKER', 'Harden telemetry pipeline retries', '● running'],
+        textNotIncludes: ['Executando', 'Working', 'rodando']
+      },
+      {
+        id: 'platform-worker-no-duplicate-sub-line',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-worker-sub-line',
+        maxCount: 0
+      },
+      {
+        id: 'platform-worker-no-legacy-st-work',
+        scopeBot: 'bot-platform-dev',
+        selector: '.thread.st-work',
+        maxCount: 0
+      },
+      {
+        id: 'platform-header-pill-single-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-activity-head',
+        count: 1,
+        textIncludes: ['⚡ 1 active worker'],
+        textNotIncludes: ['active now', 'worker ativo']
+      },
+      {
+        id: 'platform-no-scope-pill',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-scope-count, .bot-scope-fixed',
+        maxCount: 0
+      },
+      {
+        id: 'validator-running-chat-blue',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.thread.session.is-chat-active.st-chat-active',
+        count: 1,
+        textIncludes: ['● active'],
+        textNotIncludes: ['Executando', 'Working', 'rodando']
+      },
+      {
+        id: 'validator-running-chat-no-legacy-st-work',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.thread.session.st-work',
+        maxCount: 0
+      },
+      {
+        id: 'validator-header-pill-single-en',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-activity-head',
+        count: 1,
+        textIncludes: ['● Task chat active'],
+        textNotIncludes: ['active now', 'chat paralelo']
+      },
+      {
+        id: 'validator-no-scope-pill',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-scope-count, .bot-scope-fixed',
+        maxCount: 0
+      },
+      {
+        id: 'validator-home-collapse-toggle-en',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-home-collapse-toggle',
+        count: 1,
+        textIncludes: ['Home (idle)', '0%', '0 / 1M'],
+        textNotIncludes: ['ociosa', 'Home limpa', 'Clean Home', 'pós-/clear']
+      },
+      {
+        id: 'validator-card-no-clean-legacy-en',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-card',
+        count: 1,
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+      }
+    ]
+  }
+}

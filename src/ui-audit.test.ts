@@ -181,6 +181,23 @@ test('fixtures: 8 cenários determinísticos, ids corretos, JSON puro e abaixo d
   assert.ok(getClickProbes('worker-plus-chat-running').some((probe) => probe.id === 'worker2-toggle-final-open'))
 })
 
+test('fixtures modularizadas: ids únicos, cenários não vazios/nulos e snapshots dentro do limite', () => {
+  const scenarios = loadScenarios()
+  assert.equal(scenarios.length, 8)
+  assert.equal(new Set(scenarios.map((scenario) => scenario.id)).size, scenarios.length)
+  assert.deepEqual(
+    scenarios.map((scenario) => scenario.id),
+    EXPECTED_SCENARIO_IDS
+  )
+  for (const scenario of scenarios) {
+    assert.ok(scenario && typeof scenario === 'object', `${scenario.id} inválido`)
+    assert.ok(scenario.title && scenario.purpose, `${scenario.id} vazio`)
+    assert.ok(Array.isArray(scenario.checks) && scenario.checks.length > 0, `${scenario.id} sem checks`)
+    const bytes = utf8ByteLength(JSON.stringify(scenario.snapshot))
+    assert.ok(bytes <= SNAPSHOT_BYTE_LIMIT, `${scenario.id}: ${bytes} B`)
+  }
+})
+
 test('fixtures: narrow-vs-wide cobre bots remotos universais e host-filter em 420/560/920', () => {
   const scenario = loadScenarios().find((entry) => entry.id === 'narrow-vs-wide')
   assert.ok(scenario)

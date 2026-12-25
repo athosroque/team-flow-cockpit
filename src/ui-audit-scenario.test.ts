@@ -1,7 +1,13 @@
+import { spawnSync } from 'node:child_process'
+import path from 'node:path'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
 import { loadScenarios } from '../scripts/ui-audit-fixtures.mjs'
 import { parseArgs, selectScenarios } from '../scripts/ui-audit.mjs'
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const UI_AUDIT_PATH = path.join(REPO_ROOT, 'scripts', 'ui-audit.mjs')
 
 const SCENARIO_IDS = [
   'clean-home-idle',
@@ -59,4 +65,15 @@ test('ui-audit --scenario: id inexistente ou valor ausente falha com lista de id
     () => selectScenarios(loadScenarios(), 'nao-existe'),
     /cenário desconhecido: nao-existe/
   )
+})
+
+test('ui-audit --scenario: id inválido ou ausente sai com exit code != 0', () => {
+  for (const argv of [['--scenario', 'nao-existe'], ['--scenario='], ['--scenario']]) {
+    const result = spawnSync(process.execPath, [UI_AUDIT_PATH, ...argv], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8'
+    })
+    assert.notEqual(result.status, 0, `${argv.join(' ')} deveria falhar`)
+    assert.match(result.stderr, /ui-audit: /)
+  }
 })
