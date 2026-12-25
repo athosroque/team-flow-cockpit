@@ -2368,7 +2368,7 @@ function buildLightThemeAndEn() {
         textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
       },
       {
-        id: 'platform-worker-active-amber',
+        id: 'platform-worker-active-green',
         scopeBot: 'bot-platform-dev',
         selector: '.thread[data-thread-key="ctx_ui153_platform_w1"].is-worker-active.st-worker-active',
         count: 1,
@@ -2382,7 +2382,7 @@ function buildLightThemeAndEn() {
         maxCount: 0
       },
       {
-        id: 'platform-worker-no-green',
+        id: 'platform-worker-no-legacy-st-work',
         scopeBot: 'bot-platform-dev',
         selector: '.thread.st-work',
         maxCount: 0
@@ -2410,7 +2410,7 @@ function buildLightThemeAndEn() {
         textNotIncludes: ['Executando', 'Working', 'rodando']
       },
       {
-        id: 'validator-running-chat-no-green',
+        id: 'validator-running-chat-no-legacy-st-work',
         scopeBot: 'bot-delivery-validator',
         selector: '.thread.session.st-work',
         maxCount: 0
@@ -3986,11 +3986,19 @@ function buildBotCardVisibility() {
         textNotIncludes: ['⚙ Worker']
       },
       {
+        id: 'delegation-live-status-worker',
+        scopeBot: 'bot-vis-delegation',
+        selector: '.bot-delegation-live-status.bot-delegation-live-status-worker',
+        count: 1,
+        textIncludes: ['● rodando']
+      },
+      {
         id: 'delegation-dedup-single-live-line',
         scopeBot: 'bot-vis-delegation',
         selector: '.bot-delegation-live-line',
         count: 1,
-        textIncludes: ['↳ Alvo-Entrega · Worker #1 · Executar item 160 no alvo · ● rodando']
+        textIncludes: ['↳ Alvo-Entrega · Worker #1 · Executar item 160 no alvo · ● rodando'],
+        attrs: { 'data-delegation-live-tone': 'worker' }
       },
       {
         id: 'multi-delegation-pill',
@@ -4027,6 +4035,27 @@ function buildBotCardVisibility() {
         selector: '.bot-delegation-live-line',
         count: 3,
         textIncludes: ['↳ Alvo-Multi-B · Chat de handoff · ● ativo']
+      },
+      {
+        id: 'multi-delegation-handoff-chat-status',
+        scopeBot: 'bot-vis-multi-sender',
+        selector: '.bot-delegation-live-status.bot-delegation-live-status-chat',
+        count: 1,
+        textIncludes: ['● ativo']
+      },
+      {
+        id: 'multi-delegation-worker-status',
+        scopeBot: 'bot-vis-multi-sender',
+        selector: '.bot-delegation-live-status.bot-delegation-live-status-worker',
+        minCount: 1,
+        textIncludes: ['● rodando']
+      },
+      {
+        id: 'multi-delegation-live-line-tone-chat',
+        scopeBot: 'bot-vis-multi-sender',
+        selector: '.bot-delegation-live-line.bot-delegation-live-line-chat',
+        count: 1,
+        attrs: { 'data-delegation-live-tone': 'chat' }
       },
       {
         id: 'local-delegation-dot-active',

@@ -491,3 +491,204 @@ test('Item 165 Opção B: CSS da pill inline e dropdown abaixo do header substit
     assert.equal(pattern.test(cleanCss), false, `seletor obsoleto da faixa full-width: ${pattern}`)
   }
 })
+
+function declarationsText(rules: CssRule[], selector: string, width = 920): string {
+  return [...declarationsFor(rules, selector, width).entries()]
+    .map(([name, value]) => `${name}: ${value}`)
+    .join('; ')
+}
+
+const AMBER_PATTERN = /--tf-(?:needs|needs-strong|token-miss|ctx-yellow|ctx-orange)\b|#f59e0b|#fbbf24|#fb923c|#b45309/i
+
+test('Item 166 Proposta 1: tokens dos cards de bot (verde saudável, azul chat, roxo handoff, âmbar alerta, cinza ocioso)', () => {
+  const tokens = declarationsFor(parseRules(css), ':root', 920)
+  assert.equal(tokens.get('--tf-bot-green'), '#34d399')
+  assert.equal(tokens.get('--tf-bot-green-strong'), '#6ee7b7')
+  assert.match(tokens.get('--tf-bot-green-ink') ?? '', /var\(--tf-fg\)/)
+  assert.equal(tokens.get('--tf-bot-home'), 'var(--tf-bot-green)')
+  assert.equal(tokens.get('--tf-bot-home-ink'), 'var(--tf-bot-green-ink)')
+  assert.equal(tokens.get('--tf-bot-worker'), 'var(--tf-bot-green)')
+  assert.equal(tokens.get('--tf-bot-worker-ink'), 'var(--tf-bot-green-ink)')
+  assert.equal(tokens.get('--tf-bot-chat'), '#60a5fa')
+  assert.equal(tokens.get('--tf-bot-chat-strong'), '#93c5fd')
+  assert.match(tokens.get('--tf-bot-chat-ink') ?? '', /var\(--tf-fg\)/)
+  assert.equal(tokens.get('--tf-bot-handoff'), 'var(--tf-review)')
+  assert.equal(tokens.get('--tf-bot-handoff-strong'), 'var(--tf-review-strong)')
+  assert.match(tokens.get('--tf-bot-handoff-ink') ?? '', /var\(--tf-fg\)/)
+  assert.equal(tokens.get('--tf-review'), '#a78bfa')
+  assert.equal(tokens.get('--tf-review-strong'), '#d8b4fe')
+  assert.match(tokens.get('--tf-review-ink') ?? '', /var\(--tf-fg\)/)
+  assert.equal(tokens.get('--tf-bot-idle'), '#717682')
+  assert.equal(tokens.get('--tf-bot-idle-ink'), 'var(--tf-muted)')
+  assert.equal(tokens.get('--tf-needs'), '#f59e0b')
+  assert.equal(tokens.get('--tf-needs-strong'), '#fbbf24')
+  assert.equal(tokens.get('--tf-token-miss'), '#f59e0b')
+  assert.equal(tokens.get('--tf-ctx-yellow'), '#fbbf24')
+  assert.equal(tokens.get('--tf-ctx-orange'), '#fb923c')
+  assert.equal(cleanCss.includes('--tf-bot-worker: #f59e0b'), false, 'worker não pode mais usar âmbar')
+})
+
+test('Item 166 Proposta 1: worker saudável é verde e zero âmbar/laranja em anel, ponto, borda, pílulas e subcard', () => {
+  const rules = parseRules(css)
+  const workerColorSelectors = [
+    '.bot-card[data-activity-tone="worker"]',
+    '.pill.bot-activity-pill-worker',
+    '.bot-worker-sub-line',
+    '.bot-worker-sub-tag',
+    '.bot-worker-sub-open',
+    '.bot-worker-sub-status',
+    '.pill.st-worker-active',
+    '.thread.st-worker-active',
+    '.thread.st-worker-active::before',
+    '.bot-card[data-activity-tone="worker"]:not(.bot-state-needs):not(.bot-state-blocked)'
+  ]
+  for (const selector of workerColorSelectors) {
+    const text = declarationsText(rules, selector)
+    assert.ok(text.length > 0, `regra verde ausente: ${selector}`)
+    assert.equal(AMBER_PATTERN.test(text), false, `${selector} não pode conter âmbar/laranja`)
+  }
+
+  const cardTone = declarationsFor(rules, '.bot-card[data-activity-tone="worker"]', 920)
+  assert.equal(cardTone.get('--bot-activity-color'), 'var(--tf-bot-worker)')
+  assert.equal(cardTone.get('--bot-activity-ink'), 'var(--tf-bot-worker-ink)')
+  assert.equal(
+    declarationsFor(rules, '.bot-card[data-activity-tone="worker"]:not(.bot-state-needs):not(.bot-state-blocked)', 920).get('border-left-color'),
+    'var(--tf-bot-worker)'
+  )
+  assert.equal(declarationsFor(rules, '.pill.bot-activity-pill-worker', 920).get('color'), 'var(--tf-bot-worker-ink)')
+  assert.match(declarationsFor(rules, '.pill.bot-activity-pill-worker', 920).get('background') ?? '', /var\(--tf-bot-worker\)/)
+  assert.match(declarationsFor(rules, '.pill.bot-activity-pill-worker', 920).get('border') ?? '', /var\(--tf-bot-worker\)/)
+  assert.match(declarationsFor(rules, '.bot-worker-sub-line', 920).get('border-left') ?? '', /var\(--tf-bot-worker\)/)
+  assert.match(declarationsFor(rules, '.bot-worker-sub-line', 920).get('background') ?? '', /var\(--tf-bot-worker\)/)
+  assert.equal(declarationsFor(rules, '.bot-worker-sub-tag', 920).get('color'), 'var(--tf-bot-worker-ink)')
+  assert.equal(declarationsFor(rules, '.bot-worker-sub-status', 920).get('color'), 'var(--tf-bot-worker-ink)')
+  assert.equal(declarationsFor(rules, '.pill.st-worker-active', 920).get('color'), 'var(--tf-bot-worker-ink)')
+  assert.match(declarationsFor(rules, '.pill.st-worker-active', 920).get('background') ?? '', /var\(--tf-bot-worker\)/)
+  assert.equal(declarationsFor(rules, '.thread.st-worker-active', 920).get('border-left-color'), 'var(--tf-bot-worker)')
+  assert.match(declarationsFor(rules, '.thread.st-worker-active', 920).get('background') ?? '', /var\(--tf-bot-worker\)/)
+  assert.equal(declarationsFor(rules, '.thread.st-worker-active::before', 920).get('background'), 'var(--tf-bot-worker)')
+  assert.match(declarationsText(rules, '.bot-card:not([data-activity-tone="idle"]) .bot-status-dot'), /var\(--bot-activity-color\)/)
+  assert.match(declarationsText(rules, '.bot-card:not([data-activity-tone="idle"]) .bot-avatar-hit .avatar'), /var\(--bot-activity-color\)/)
+})
+
+test('Item 166 Proposta 1: delegação inline é roxa com mini-status verde/azul e avatar cinza quando só externa', () => {
+  const rules = parseRules(css)
+  const toggle = declarationsFor(rules, '.bot-delegation-toggle', 920)
+  assert.match(toggle.get('border') ?? '', /var\(--tf-bot-handoff\)/)
+  assert.match(toggle.get('background') ?? '', /var\(--tf-bot-handoff\)/)
+  assert.equal(toggle.get('color'), 'var(--tf-bot-handoff-ink)')
+  assert.equal(AMBER_PATTERN.test(declarationsText(rules, '.bot-delegation-toggle')), false)
+  for (const selector of ['.bot-delegation-toggle:hover', '.bot-delegation-toggle[aria-expanded="true"]']) {
+    const state = declarationsFor(rules, selector, 920)
+    assert.equal(state.get('color'), 'var(--tf-bot-handoff-ink)')
+    assert.equal(state.get('border-color'), 'var(--tf-bot-handoff)')
+    assert.match(state.get('background') ?? '', /var\(--tf-bot-handoff\)/)
+    assert.equal(AMBER_PATTERN.test(declarationsText(rules, selector)), false)
+  }
+  const dropdown = declarationsFor(rules, '.bot-delegation-dropdown', 920)
+  assert.match(dropdown.get('border') ?? '', /var\(--tf-bot-handoff\)/)
+  assert.match(dropdown.get('background') ?? '', /var\(--tf-bot-handoff\)/)
+  assert.match(dropdown.get('box-shadow') ?? '', /var\(--tf-bot-handoff\)/)
+  assert.equal(declarationsFor(rules, '.bot-delegation-arrow', 920).get('color'), 'var(--tf-bot-handoff-ink)')
+  assert.equal(declarationsFor(rules, '.bot-delegation-chevron', 920).get('color'), 'var(--tf-bot-handoff-ink)')
+  assert.equal(declarationsFor(rules, '.bot-delegation-live-short-worker', 920).get('color'), 'var(--tf-bot-worker-ink)')
+  assert.equal(declarationsFor(rules, '.bot-delegation-live-short-chat', 920).get('color'), 'var(--tf-bot-chat-ink)')
+  assert.equal(declarationsFor(rules, '.bot-delegation-live-status-worker', 920).get('color'), 'var(--tf-bot-worker-ink)')
+  assert.equal(declarationsFor(rules, '.bot-delegation-live-status-chat', 920).get('color'), 'var(--tf-bot-chat-ink)')
+  for (const selector of [
+    '.bot-delegation-toggle',
+    '.bot-delegation-toggle:hover',
+    '.bot-delegation-toggle[aria-expanded="true"]',
+    '.bot-delegation-arrow',
+    '.bot-delegation-dropdown',
+    '.bot-delegation-live-short-worker',
+    '.bot-delegation-live-short-chat',
+    '.bot-delegation-live-status-worker',
+    '.bot-delegation-live-status-chat'
+  ]) {
+    const text = declarationsText(rules, selector)
+    assert.ok(text.length > 0, `regra de delegação ausente: ${selector}`)
+    assert.equal(AMBER_PATTERN.test(text), false, `${selector} não pode conter âmbar/laranja`)
+  }
+  const toggleText = declarationsText(rules, '.bot-delegation-toggle')
+  assert.equal(/--tf-bot-worker/.test(toggleText), false, 'pill de delegação não deve herdar verde de worker')
+  assert.match(declarationsText(rules, '.handoffs-bar'), /var\(--tf-review\)/)
+  assert.match(declarationsText(rules, '.handoff-pill'), /var\(--tf-review\)/)
+  assert.match(declarationsText(rules, '.bot-card.handoff-highlight'), /var\(--tf-review\)/)
+
+  const idleCard = declarationsFor(rules, '.bot-card[data-activity-tone="idle"]', 920)
+  assert.equal(idleCard.get('--bot-activity-color'), 'var(--tf-bot-idle)')
+  assert.equal(idleCard.get('--bot-activity-ink'), 'var(--tf-bot-idle-ink)')
+  assert.equal(declarationsFor(rules, '.bot-status-dot.st-idle', 920).get('background'), 'var(--tf-bot-idle)')
+})
+
+test('Item 166 Proposta 1: alertas reais permanecem âmbar/laranja e não colidem com worker saudável', () => {
+  const rules = parseRules(css)
+  const needs = declarationsFor(rules, '.bot-card.bot-state-needs', 920)
+  assert.equal(needs.get('border-left-color'), 'var(--tf-needs, #f59e0b)')
+  assert.match(declarationsText(rules, '.pill.miss-alert'), /var\(--tf-token-miss\)/)
+  assert.match(declarationsText(rules, '.cache-hit-pill.is-warn'), /var\(--tf-needs\)/)
+  assert.match(declarationsText(rules, '.ctx-pill.ctx-tone-yellow'), /var\(--tf-ctx-yellow\)/)
+  assert.match(declarationsText(rules, '.ctx-pill.ctx-tone-orange'), /var\(--tf-ctx-orange\)/)
+  assert.match(declarationsText(rules, '.bot-ctx-ring.ctx-tone-orange'), /var\(--tf-ctx-orange-ink\)/)
+  for (const selector of [
+    '.bot-card.bot-state-needs',
+    '.pill.miss-alert',
+    '.cache-hit-pill.is-warn',
+    '.ctx-pill.ctx-tone-yellow',
+    '.ctx-pill.ctx-tone-orange',
+    '.bot-ctx-ring.ctx-tone-orange'
+  ]) {
+    const text = declarationsText(rules, selector)
+    assert.ok(text.length > 0, `regra de alerta ausente: ${selector}`)
+    assert.equal(/--tf-bot-(?:worker|home|chat|handoff)/.test(text), false, `${selector} não deve usar cor saudável`)
+  }
+  assert.equal(declarationsFor(rules, '.bot-card.bot-state-blocked', 920).get('border-left-color'), 'var(--tf-error, #ef4444)')
+  assert.match(declarationsText(rules, '.pill.st-error'), /var\(--tf-error\)/)
+})
+
+test('Item 166 Proposta 1: Home verde, chat azul, contraste claro/escuro, responsivo e reduced-motion preservados', () => {
+  const rules = parseRules(css)
+  const homePill = declarationsFor(rules, '.pill.bot-activity-pill-home', 920)
+  assert.equal(homePill.get('color'), 'var(--tf-bot-home-ink)')
+  assert.match(homePill.get('background') ?? '', /var\(--tf-bot-home\)/)
+  assert.match(homePill.get('border') ?? '', /var\(--tf-bot-home\)/)
+  assert.equal(declarationsFor(rules, '.bot-card[data-activity-tone="home"]', 920).get('--bot-activity-color'), 'var(--tf-bot-home)')
+  assert.equal(
+    declarationsFor(rules, '.bot-card[data-activity-tone="home"]:not(.bot-state-needs):not(.bot-state-blocked)', 920).get('border-left-color'),
+    'var(--tf-bot-home)'
+  )
+
+  const chatPill = declarationsFor(rules, '.pill.bot-activity-pill-chat', 920)
+  assert.equal(chatPill.get('color'), 'var(--tf-bot-chat-ink)')
+  assert.match(chatPill.get('background') ?? '', /var\(--tf-bot-chat\)/)
+  assert.match(chatPill.get('border') ?? '', /var\(--tf-bot-chat\)/)
+  assert.equal(declarationsFor(rules, '.bot-card[data-activity-tone="chat"]', 920).get('--bot-activity-color'), 'var(--tf-bot-chat)')
+  assert.equal(
+    declarationsFor(rules, '.bot-card[data-activity-tone="chat"]:not(.bot-state-needs):not(.bot-state-blocked)', 920).get('border-left-color'),
+    'var(--tf-bot-chat)'
+  )
+  assert.match(declarationsText(rules, '.pill.st-chat-active'), /var\(--tf-bot-chat-ink\)/)
+  assert.equal(declarationsFor(rules, '.thread.st-chat-active', 920).get('border-left-color'), 'var(--tf-bot-chat)')
+  assert.equal(declarationsFor(rules, '.thread.st-chat-active::before', 920).get('background'), 'var(--tf-bot-chat)')
+  assert.match(declarationsText(rules, '.bot-secondary-chat-state.is-chat-active'), /var\(--tf-bot-chat-ink\)/)
+  assert.match(declarationsText(rules, '.bot-secondary-chat-row.is-chat-active .chat-origin-avatar'), /var\(--tf-bot-chat\)/)
+
+  const tokens = declarationsFor(rules, ':root', 920)
+  for (const name of ['--tf-bot-green-ink', '--tf-bot-chat-ink', '--tf-bot-handoff-ink', '--tf-review-ink']) {
+    assert.match(tokens.get(name) ?? '', /color-mix\(in srgb, .*var\(--tf-fg\)\)/, `${name} deve adaptar contraste ao tema`)
+  }
+  assert.ok(css.includes('@media (prefers-reduced-motion: reduce)'))
+  assert.match(
+    css,
+    /@media \(prefers-reduced-motion: reduce\) and \(min-width: 0px\) \{[\s\S]*?\.bot-card:not\(\[data-activity-tone="idle"\]\) \.bot-status-dot,[\s\S]*?\.bot-activity-pill-pulse \{\s*animation: none;/s
+  )
+  assert.ok(
+    rules.some(
+      (rule) =>
+        rule.container.includes('max-width: 440px') &&
+        splitSelectors(rule.selector).includes('.bot-delegation-toggle')
+    ),
+    'pill de delegação deve manter regra responsiva de 440px'
+  )
+})

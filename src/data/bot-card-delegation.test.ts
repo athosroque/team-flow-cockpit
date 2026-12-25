@@ -119,7 +119,7 @@ function recentChat(overrides: Partial<NonNullable<BotNode['recentNonHomeChat']>
   }
 }
 
-test('Melhoria 2: Team lead delegou Item #160 para Orca-Dev com 1 worker rodando → alvo âmbar e dropdown com Item #160 e sub-linha viva', () => {
+test('Melhoria 2: Team lead delegou Item #160 para Orca-Dev com 1 worker rodando → alvo verde saudável e dropdown com Item #160 e sub-linha viva', () => {
   const lead = bot({
     id: 'bot-lead',
     name: 'Team lead',
@@ -213,6 +213,7 @@ test('Melhoria 2: Team lead delegou Item #160 para Orca-Dev com 1 worker rodando
   assert.equal(line.description, 'Corrigir card do bot')
   assert.equal(line.statusLabel, '● rodando · 1m42s')
   assert.equal(line.elapsedLabel, '1m42s')
+  assert.equal(line.liveTone, 'worker')
   assert.equal(line.text, '↳ Orca-Dev · Worker #1 · Corrigir card do bot · ● rodando · 1m42s')
   assert.equal(/xeon/i.test(JSON.stringify(result)), false)
   assert.deepEqual(toJsonSnapshot(result), result)
@@ -230,6 +231,7 @@ test('Melhoria 2: Team lead delegou Item #160 para Orca-Dev com 1 worker rodando
   assert.equal(en.pillLiveTone, 'worker')
   assert.equal(en.targets[0]?.livePillText, '⚡ 1 worker')
   assert.equal(en.entries[0]?.targetLines[0]?.statusLabel, '● running · 1m42s')
+  assert.equal(en.entries[0]?.targetLines[0]?.liveTone, 'worker')
   assert.equal(
     en.entries[0]?.targetLines[0]?.text,
     '↳ Orca-Dev · Worker #1 · Corrigir card do bot · ● running · 1m42s'
@@ -251,7 +253,7 @@ test('Melhoria 2: Team lead delegou Item #160 para Orca-Dev com 1 worker rodando
   assert.deepEqual(viaMap, result)
 })
 
-test('Melhoria 2: delegação para bot com chat ativo sem worker → pílula azul 💬 chat ativo/active chat e entrada sem itemId', () => {
+test('Melhoria 2: delegação para bot com chat ativo sem worker → pílula azul 💬 chat ativo/active chat, status do dropdown azul e entrada sem itemId', () => {
   const lead = bot({ id: 'bot-lead', name: 'Team lead', folder: 'team-lead', hostId: 'local' })
   const reviewBot = bot({
     id: 'bot-review',
@@ -303,6 +305,7 @@ test('Melhoria 2: delegação para bot com chat ativo sem worker → pílula azu
   assert.equal(line.workerLabel, 'Chat de handoff')
   assert.equal(line.description, null)
   assert.equal(line.statusLabel, '● ativo · 2m')
+  assert.equal(line.liveTone, 'chat')
   assert.equal(line.text, '↳ Revisora · Chat de handoff · ● ativo · 2m')
   assert.equal(/·\s*·/.test(line.text), false)
 
@@ -320,6 +323,7 @@ test('Melhoria 2: delegação para bot com chat ativo sem worker → pílula azu
   assert.equal(en.targets[0]?.livePillText, '💬 active chat')
   assert.equal(en.entries[0]?.targetLines[0]?.workerLabel, 'Handoff chat')
   assert.equal(en.entries[0]?.targetLines[0]?.statusLabel, '● active · 2m')
+  assert.equal(en.entries[0]?.targetLines[0]?.liveTone, 'chat')
   assert.equal(en.entries[0]?.targetLines[0]?.text, '↳ Revisora · Handoff chat · ● active · 2m')
 
   const linkedChatBot = bot({

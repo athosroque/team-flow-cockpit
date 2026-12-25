@@ -75,7 +75,8 @@ import {
   deriveBotActiveDelegations,
   type BotActiveDelegationSummary,
   type BotDelegationTargetSummary,
-  type BotDelegationDropdownEntry
+  type BotDelegationDropdownEntry,
+  type BotDelegationLiveLine
 } from './data/bot-card-delegation'
 import {
   deriveBotCardActivity,
@@ -323,7 +324,7 @@ import type {
   WorkerToolLogStatus
 } from './types'
 
-/** Paleta semântica: âmbar=humano, vermelho=erro, verde=executando, violeta=revisão, azul=espera. */
+/** Paleta semântica: verde=execução saudável, azul=chat ativo, roxo=handoff, âmbar=alerta humano, vermelho=erro. */
 const LIVE_LABEL: Record<string, string> = {
   working: 'Ativo',
   reviewing: 'Revisando',
@@ -1599,18 +1600,23 @@ function botDelegationPillSlotHtml(
     : ''
 }
 
+function botDelegationLiveLineHtml(line: BotDelegationLiveLine): string {
+  const statusLabel = line.statusLabel
+  const statusIndex = statusLabel ? line.text.lastIndexOf(statusLabel) : -1
+  const statusHtml =
+    statusIndex >= 0
+      ? `${esc(line.text.slice(0, statusIndex))}<span class="bot-delegation-live-status bot-delegation-live-status-${line.liveTone}">${esc(statusLabel)}</span>`
+      : esc(line.text)
+  return `<div class="bot-delegation-live-line bot-delegation-live-line-${line.liveTone}" data-delegation-live-tone="${line.liveTone}" title="${esc(line.text)}">${statusHtml}</div>`
+}
+
 function botDelegationEntryHtml(entry: BotDelegationDropdownEntry): string {
   const titleText = `${entry.itemNumberLabel ? `${entry.itemNumberLabel} · ` : ''}${entry.title}`
   const itemHtml =
     entry.canOpenDrawer && entry.itemId
       ? `<button type="button" class="bot-delegation-item-link" data-open-item="${esc(entry.itemId)}" title="${esc(titleText)}">${esc(titleText)} ↗</button>`
       : `<div class="bot-delegation-item-static" title="${esc(titleText)}">${esc(titleText)}</div>`
-  const lines = entry.targetLines
-    .map(
-      (line) =>
-        `<div class="bot-delegation-live-line" title="${esc(line.text)}">${esc(line.text)}</div>`
-    )
-    .join('')
+  const lines = entry.targetLines.map(botDelegationLiveLineHtml).join('')
   return `<div class="bot-delegation-entry">${itemHtml}${lines}</div>`
 }
 

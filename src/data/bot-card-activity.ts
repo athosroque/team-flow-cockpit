@@ -1,5 +1,5 @@
 // Modelo puro (browser-safe) de atividade por canal do card de bot:
-// Worker (âmbar) > Novo chat (azul) > Home (verde) > Ocioso (neutro).
+// Worker (verde) > Novo chat (azul) > Home (verde) > Ocioso (neutro).
 import type {
   BotNode,
   RecentNonHomeChat,

@@ -1,6 +1,6 @@
 /* Paleta semântica intuitiva + layout tático responsivo por container query.
-   Âmbar = decisão humana · vermelho = bloqueio/permissão · verde = executando agora ·
-   violeta = revisão · azul-ciano = aguardando externo (PR/CI). */
+   Verde = execução saudável (worker/Home) · azul = chat novo ativo ·
+   roxo = revisão/delegação · âmbar = alerta humano/cache miss · vermelho = erro. */
 :root {
   --tf-needs: #f59e0b;
   --tf-needs-strong: #fbbf24;
@@ -8,8 +8,8 @@
   --tf-error-strong: #f87171;
   --tf-work: #22c55e;
   --tf-work-strong: #4ade80;
-  --tf-review: #a855f7;
-  --tf-review-strong: #c084fc;
+  --tf-review: #a78bfa;
+  --tf-review-strong: #d8b4fe;
   --tf-wait: #38bdf8;
   --tf-engine-ag: #818cf8;
   --tf-engine-oc: #2dd4bf;
@@ -27,21 +27,29 @@
   --tf-needs-ink: color-mix(in srgb, var(--tf-needs-strong) 62%, var(--tf-fg));
   --tf-error-ink: color-mix(in srgb, var(--tf-error-strong) 62%, var(--tf-fg));
   --tf-work-ink: color-mix(in srgb, var(--tf-work-strong) 55%, var(--tf-fg));
-  --tf-review-ink: color-mix(in srgb, var(--tf-review-strong) 62%, var(--tf-fg));
+  --tf-review-ink: color-mix(in srgb, var(--tf-review-strong) 50%, var(--tf-fg));
   --tf-wait-ink: color-mix(in srgb, var(--tf-wait) 62%, var(--tf-fg));
   --tf-engine-ag-ink: color-mix(in srgb, var(--tf-engine-ag) 66%, var(--tf-fg));
   --tf-engine-oc-ink: color-mix(in srgb, var(--tf-engine-oc) 62%, var(--tf-fg));
   --tf-host-remote-ink: color-mix(in srgb, var(--tf-host-remote) 62%, var(--tf-fg));
   --tf-host-nb-ink: color-mix(in srgb, var(--tf-host-nb) 62%, var(--tf-fg));
-  /* Canais do card de bot: Home verde, chat filho azul, worker âmbar, ocioso neutro.
-     A tinta adaptativa via --tf-fg mantém contraste AA nos temas claro e escuro do Orca. */
-  --tf-bot-home: #22c55e;
-  --tf-bot-home-ink: color-mix(in srgb, var(--tf-bot-home) 55%, var(--tf-fg));
-  --tf-bot-chat: #38bdf8;
-  --tf-bot-chat-ink: color-mix(in srgb, var(--tf-bot-chat) 55%, var(--tf-fg));
-  --tf-bot-worker: #f59e0b;
-  --tf-bot-worker-ink: color-mix(in srgb, var(--tf-bot-worker) 58%, var(--tf-fg));
-  --tf-bot-idle: var(--tf-muted);
+  /* Proposta 1 (item 166): verde = worker rodando/Home ativa; azul = chat novo ativo;
+     roxo = delegação/handoff; âmbar fica exclusivo de alertas; cinza = ocioso.
+     A tinta adaptativa via --tf-fg mantém contraste AA nos temas claro e escuro. */
+  --tf-bot-green: #34d399;
+  --tf-bot-green-strong: #6ee7b7;
+  --tf-bot-green-ink: color-mix(in srgb, var(--tf-bot-green-strong) 50%, var(--tf-fg));
+  --tf-bot-home: var(--tf-bot-green);
+  --tf-bot-home-ink: var(--tf-bot-green-ink);
+  --tf-bot-worker: var(--tf-bot-green);
+  --tf-bot-worker-ink: var(--tf-bot-green-ink);
+  --tf-bot-chat: #60a5fa;
+  --tf-bot-chat-strong: #93c5fd;
+  --tf-bot-chat-ink: color-mix(in srgb, var(--tf-bot-chat-strong) 45%, var(--tf-fg));
+  --tf-bot-handoff: var(--tf-review);
+  --tf-bot-handoff-strong: var(--tf-review-strong);
+  --tf-bot-handoff-ink: color-mix(in srgb, var(--tf-bot-handoff-strong) 50%, var(--tf-fg));
+  --tf-bot-idle: #717682;
   --tf-bot-idle-ink: var(--tf-muted);
   /* Rodada a rodada: ♻ cache lilás, novo azul; faixas de contexto verde/laranja/vermelho. */
   --tf-token-cache: #b39bfa;
@@ -508,16 +516,16 @@ html, body {
 .bot-name:hover { text-decoration: underline; }
 .bot-status-dot {
   width: 8px; height: 8px; border-radius: 50%;
-  background: var(--tf-muted);
+  background: var(--tf-bot-idle);
   flex: 0 0 auto;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tf-muted) 18%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tf-bot-idle) 18%, transparent);
 }
 .bot-status-dot.st-work { background: var(--tf-work); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tf-work) 20%, transparent); }
 .bot-status-dot.st-rev { background: var(--tf-review); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tf-review) 20%, transparent); }
 .bot-status-dot.st-wait { background: var(--tf-wait); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tf-wait) 20%, transparent); }
 .bot-status-dot.st-needs { background: var(--tf-needs); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tf-needs) 20%, transparent); }
 .bot-status-dot.st-error { background: var(--tf-error); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tf-error) 24%, transparent); }
-.bot-status-dot.st-idle { background: var(--tf-muted); }
+.bot-status-dot.st-idle { background: var(--tf-bot-idle); }
 .bot-drag-handle {
   margin-left: 0; color: var(--tf-muted); font-size: 12px; letter-spacing: -1px;
   cursor: grab; opacity: 0.5; user-select: none; -webkit-user-select: none; padding: 2px 3px; flex: 0 0 auto;
@@ -3201,6 +3209,15 @@ span.handoff-pill { cursor: default; }
 .bot-card[data-activity-tone="chat"] { --bot-activity-color: var(--tf-bot-chat); --bot-activity-ink: var(--tf-bot-chat-ink); }
 .bot-card[data-activity-tone="worker"] { --bot-activity-color: var(--tf-bot-worker); --bot-activity-ink: var(--tf-bot-worker-ink); }
 .bot-card[data-activity-tone="idle"] { --bot-activity-color: var(--tf-bot-idle); --bot-activity-ink: var(--tf-bot-idle-ink); }
+.bot-card[data-activity-tone="worker"]:not(.bot-state-needs):not(.bot-state-blocked) {
+  border-left-color: var(--tf-bot-worker);
+}
+.bot-card[data-activity-tone="home"]:not(.bot-state-needs):not(.bot-state-blocked) {
+  border-left-color: var(--tf-bot-home);
+}
+.bot-card[data-activity-tone="chat"]:not(.bot-state-needs):not(.bot-state-blocked) {
+  border-left-color: var(--tf-bot-chat);
+}
 .bot-activity-head {
   display: inline-flex;
   flex-wrap: wrap;
@@ -3453,10 +3470,10 @@ span.handoff-pill { cursor: default; }
   min-width: 0;
   max-width: 100%;
   padding: 1px 6px;
-  border: 1px solid var(--tf-border);
+  border: 1px solid color-mix(in srgb, var(--tf-bot-handoff) 38%, var(--tf-border));
   border-radius: 999px;
-  background: color-mix(in srgb, var(--tf-fg) 3%, transparent);
-  color: var(--tf-text-2);
+  background: color-mix(in srgb, var(--tf-bot-handoff) 8%, transparent);
+  color: var(--tf-bot-handoff-ink);
   font: inherit;
   font-size: 10px;
   font-weight: 600;
@@ -3468,22 +3485,22 @@ span.handoff-pill { cursor: default; }
 }
 .bot-delegation-toggle:hover,
 .bot-delegation-toggle[aria-expanded="true"] {
-  color: var(--tf-fg);
-  border-color: color-mix(in srgb, var(--tf-bot-worker) 38%, var(--tf-border));
-  background: color-mix(in srgb, var(--tf-bot-worker) 10%, transparent);
+  color: var(--tf-bot-handoff-ink);
+  border-color: var(--tf-bot-handoff);
+  background: color-mix(in srgb, var(--tf-bot-handoff) 14%, transparent);
 }
 .bot-delegation-toggle:focus-visible {
-  outline: 2px solid var(--orca-ring, var(--tf-wait));
+  outline: 2px solid var(--orca-ring, var(--tf-bot-handoff));
   outline-offset: 1px;
 }
 .bot-delegation-arrow {
   flex: 0 0 auto;
-  color: var(--tf-text-3);
+  color: var(--tf-bot-handoff-ink);
   font-size: 9.5px;
   line-height: 1;
 }
 .bot-delegation-toggle:hover .bot-delegation-arrow,
-.bot-delegation-toggle[aria-expanded="true"] .bot-delegation-arrow { color: var(--tf-bot-worker-ink); }
+.bot-delegation-toggle[aria-expanded="true"] .bot-delegation-arrow { color: var(--tf-bot-handoff-ink); }
 .bot-delegation-target {
   display: inline-flex;
   align-items: center;
@@ -3535,7 +3552,7 @@ span.handoff-pill { cursor: default; }
 .bot-delegation-live-short-chat { color: var(--tf-bot-chat-ink); }
 .bot-delegation-chevron {
   flex: 0 0 auto;
-  color: var(--tf-text-3);
+  color: var(--tf-bot-handoff-ink);
   font-size: 9px;
   font-weight: 700;
   line-height: 1;
@@ -3546,9 +3563,10 @@ span.handoff-pill { cursor: default; }
   flex-direction: column;
   gap: 4px;
   padding: 6px 8px;
-  border: 1px solid var(--tf-border);
+  border: 1px solid color-mix(in srgb, var(--tf-bot-handoff) 42%, var(--tf-border));
   border-radius: 8px;
-  background: var(--tf-bg);
+  background: color-mix(in srgb, var(--tf-bot-handoff) 6%, var(--tf-bg));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--tf-bot-handoff) 24%, transparent);
   min-width: 0;
   max-width: 100%;
 }
@@ -3573,7 +3591,10 @@ span.handoff-pill { cursor: default; }
   text-overflow: ellipsis;
   cursor: pointer;
 }
-.bot-delegation-item-link:hover { text-decoration: underline; }
+.bot-delegation-item-link:hover {
+  color: var(--tf-bot-handoff-ink);
+  text-decoration: underline;
+}
 .bot-delegation-item-link:focus-visible {
   outline: 2px solid var(--orca-ring, var(--tf-wait));
   outline-offset: 1px;
@@ -3602,6 +3623,9 @@ span.handoff-pill { cursor: default; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.bot-delegation-live-status { font-weight: 700; }
+.bot-delegation-live-status-worker { color: var(--tf-bot-worker-ink); }
+.bot-delegation-live-status-chat { color: var(--tf-bot-chat-ink); }
 
 @container cockpit (max-width: 600px) {
   .pa-bot-list .bot-recent-collapse { margin-left: 0; }
