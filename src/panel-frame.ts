@@ -71,11 +71,21 @@ import {
 import { buildDemoSnapshot } from './data/demo-fixture'
 import { agentIconFor } from './data/agent-icons'
 import {
+  deriveBotActiveDelegations,
+  type BotActiveDelegationSummary,
+  type BotDelegationTargetSummary,
+  type BotDelegationDropdownEntry
+} from './data/bot-card-delegation'
+import {
   deriveBotCardActivity,
+  deriveBotCardHomeCollapse,
+  deriveBotCardRecentCollapse,
   formatHomeDonutScopeText,
   type BotCardActivity,
   type BotCardActiveWorkerSummary,
-  type BotCardPriorityTone
+  type BotCardHomeCollapse,
+  type BotCardPriorityTone,
+  type BotCardRecentCollapse
 } from './data/bot-card-activity'
 import {
   KANBAN_STAGE_ORDER,
@@ -394,6 +404,9 @@ let focusMode = loadSavedFocusMode()
 const expandedIdleBots = new Set<string>()
 const expandedBotCharts = new Set<string>()
 const collapsedBotCharts = new Set<string>()
+const expandedBotRecent = new Set<string>()
+const expandedBotDelegations = new Set<string>()
+const expandedIdleHomes = new Set<string>()
 let itemsTab: 'active' | 'backlog' | 'completed' = 'active'
 let pipelineViewMode: PipelineViewMode = loadSavedPipelineViewMode()
 let beltExpandedEmpty = false
@@ -1104,6 +1117,26 @@ function botChannelActivityFor(
   return deriveBotCardActivity({ bot, workers: bot.activeWorkers, nowMs: now, locale })
 }
 
+let activeCardActivitiesByBotId: ReadonlyMap<string, BotCardActivity> | null = null
+
+function cardActivitiesByBotIdFor(
+  snap: TelemetrySnapshot,
+  now: number = relativeNow(snap),
+  locale: PanelLocale = activePanelLocale(snap)
+): Map<string, BotCardActivity> {
+  const map = new Map<string, BotCardActivity>()
+  for (const bot of snap.bots) {
+    map.set(bot.id, deriveBotCardActivity({ bot, workers: bot.activeWorkers, nowMs: now, locale }))
+  }
+  return map
+}
+
+function cardActivityFor(bot: BotNode, now: number, locale: PanelLocale): BotCardActivity {
+  return (
+    activeCardActivitiesByBotId?.get(bot.id) ?? botChannelActivityFor(bot, now, locale)
+  )
+}
+
 function recentChatActivityMs(chat: RecentNonHomeChat): number | undefined {
   const value = chat.lastActivityAtMs ?? chat.activityAtMs
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
@@ -1279,8 +1312,267 @@ function recentNonHomeChatHtml(
       </div>`
 }
 
+function botHomeChecklistFor(bot: BotNode): SessionTaskChecklist | null {
+  return !botHomeIsClean(bot) && hasTaskChecklist(bot.homeTasks) ? bot.homeTasks : null
+}
+
+function botChatChecklistFor(bot: BotNode): SessionTaskChecklist | null {
+  const chat = bot.recentNonHomeChat
+  if (!chat) return null
+  const chatId = (chat.chatId || chat.sessionId || '').trim()
+  if (!chatId || recentChatListedInSubcards(bot, chatId)) return null
+  return hasTaskChecklist(chat.tasks) ? chat.tasks : null
+}
+
+interface BotRecentCollapseState {
+  recent: BotCardRecentCollapse
+  homeChecklist: SessionTaskChecklist | null
+  chatChecklist: SessionTaskChecklist | null
+  homeChecklistCollapsed: boolean
+  chatChecklistCollapsed: boolean
+  collapseInactiveChat: boolean
+  hasCollapsedRecent: boolean
+  summaryText: string | null
+}
+
+function botRecentCollapseStateFor(
+  bot: BotNode,
+  activity: BotCardActivity,
+  now: number,
+  locale: PanelLocale,
+  bots: readonly BotNode[]
+): BotRecentCollapseState {
+  const homeChecklist = botHomeChecklistFor(bot)
+  const chatChecklist = botChatChecklistFor(bot)
+  const base = { bot, activity, bots, nowMs: now, locale }
+  const homeTasksCollapse = deriveBotCardRecentCollapse({ ...base, taskChecklist: homeChecklist })
+  const chatTasksCollapse = deriveBotCardRecentCollapse({ ...base, taskChecklist: chatChecklist })
+  const idleChatCollapse = deriveBotCardRecentCollapse({ ...base, taskChecklist: null })
+  const recent = chatTasksCollapse.collapseCompletedTasks
+    ? chatTasksCollapse
+    : homeTasksCollapse.collapseCompletedTasks
+      ? homeTasksCollapse
+      : idleChatCollapse
+  const hasCollapsedRecent = recent.hasCollapsedRecent && Boolean(recent.summaryText)
+  return {
+    recent,
+    homeChecklist,
+    chatChecklist,
+    homeChecklistCollapsed: homeTasksCollapse.collapseCompletedTasks,
+    chatChecklistCollapsed: chatTasksCollapse.collapseCompletedTasks,
+    collapseInactiveChat: recent.collapseInactiveChat,
+    hasCollapsedRecent,
+    summaryText: hasCollapsedRecent ? recent.summaryText : null
+  }
+}
+
+function botRecentCollapseHtmlInner(
+  bot: BotNode,
+  now: number,
+  locale: PanelLocale,
+  bots: readonly BotNode[],
+  state: BotRecentCollapseState
+): string {
+  if (!state.hasCollapsedRecent || !state.summaryText) return ''
+  const expanded = expandedBotRecent.has(bot.id)
+  const chevron = expanded ? '▾' : '▸'
+  const toggle = `<button type="button" class="bot-recent-collapse-toggle" data-bot-recent-collapse-toggle="${esc(bot.id)}" aria-expanded="${expanded ? 'true' : 'false'}" title="${esc(state.summaryText)}">${chevron} ${esc(state.summaryText)}</button>`
+  if (!expanded) return toggle
+  const str = getPanelStrings(locale)
+  const chatRow = state.collapseInactiveChat ? recentNonHomeChatHtml(bot, now, bots) : ''
+  const chatKey = taskChecklistKey('bot-chat', bot.recentNonHomeChat?.chatId || bot.id)
+  const chatSlot =
+    state.chatChecklistCollapsed && state.chatChecklist
+      ? taskChecklistSlotHtml('bot-chat', bot.id, chatKey, state.chatChecklist, false, true, str, 'recent')
+      : ''
+  const homeKey = taskChecklistKey('bot-home', bot.id)
+  const homeSlot =
+    state.homeChecklistCollapsed && state.homeChecklist
+      ? taskChecklistSlotHtml('bot-home', bot.id, homeKey, state.homeChecklist, false, true, str, 'recent')
+      : ''
+  return `${toggle}<div class="bot-recent-collapse-body">${chatRow}${chatSlot}${homeSlot}</div>`
+}
+
+function botRecentCollapseSlotHtml(
+  bot: BotNode,
+  activity: BotCardActivity,
+  now: number,
+  locale: PanelLocale,
+  bots: readonly BotNode[],
+  state?: BotRecentCollapseState
+): string {
+  const resolved = state ?? botRecentCollapseStateFor(bot, activity, now, locale, bots)
+  const inner = botRecentCollapseHtmlInner(bot, now, locale, bots, resolved)
+  return inner
+    ? `<div class="bot-recent-collapse" data-dom-key="bot-recent-collapse:${esc(bot.id)}" data-bot-recent-collapse-slot="${esc(bot.id)}">${inner}</div>`
+    : ''
+}
+
 function recentNonHomeChatSlotHtml(bot: BotNode, now: number = relativeNow()): string {
-  return `<div class="bot-recent-chat-slot" data-recent-chat-slot="${esc(bot.id)}">${recentNonHomeChatHtml(bot, now)}</div>`
+  const bots = snapshot?.bots ?? [bot]
+  const locale = activePanelLocale(snapshot)
+  const activity = cardActivityFor(bot, now, locale)
+  const state = botRecentCollapseStateFor(bot, activity, now, locale, bots)
+  const inner = state.collapseInactiveChat ? '' : recentNonHomeChatHtml(bot, now, bots)
+  return `<div class="bot-recent-chat-slot" data-recent-chat-slot="${esc(bot.id)}">${inner}</div>`
+}
+
+function botHomeCollapseStateFor(
+  bot: BotNode,
+  activity: BotCardActivity,
+  locale: PanelLocale,
+  contextRing?: ContextRingModel
+): BotCardHomeCollapse {
+  const cap = botEffectiveContextCap(bot)
+  const ring = contextRing ?? buildContextRingModel(bot.chatRounds, cap)
+  return deriveBotCardHomeCollapse({ bot, activity, contextRing: ring, locale })
+}
+
+function botRowFootSlotHtml(bot: BotNode, now: number): string {
+  return `<div class="pa-row-foot bot-row-foot" data-bot-row-foot="${esc(bot.id)}">${botFootInnerHtml(bot, now)}</div>`
+}
+
+function botChartSlotHtml(bot: BotNode, now: number): string {
+  return `<div class="bot-chart-slot" data-bot-chart-slot="${esc(bot.id)}">${botChartAreaForPatch(bot, now)}</div>`
+}
+
+function botHomePromptLineFor(bot: BotNode, now: number): string {
+  const attentionKinds = botAttentionKinds(bot)
+  const visual = botVisualStateFor(bot, attentionKinds, now)
+  const lastAtMs = botLastActivityMs(bot)
+  const recency = formatRoundRecency(lastAtMs, now, {
+    activeNow: visual.isExecuting,
+    inactiveHours: visual.isInactive ? undefined : Number.MAX_SAFE_INTEGER
+  })
+  return botHomePromptLine(bot, botHomeSession(bot), recency.stale)
+}
+
+function botHomeCollapseSlotInnerHtml(
+  bot: BotNode,
+  activity: BotCardActivity,
+  now: number,
+  locale: PanelLocale,
+  homeCollapse: BotCardHomeCollapse,
+  promptHtml?: string
+): string {
+  if (!homeCollapse.shouldCollapseHome || !homeCollapse.collapsedSummaryText) return ''
+  const summary = homeCollapse.collapsedSummaryText
+  const expanded = expandedIdleHomes.has(bot.id)
+  const toggle = `<button type="button" class="bot-home-collapse-toggle" data-bot-home-collapse-toggle="${esc(bot.id)}" aria-expanded="${expanded ? 'true' : 'false'}">${expanded ? '▾' : '▸'} ${esc(summary)}</button>`
+  if (!expanded) return toggle
+  const cap = botEffectiveContextCap(bot)
+  const ring = buildContextRingModel(bot.chatRounds, cap)
+  const title = botContextTitle(bot, cap)
+  const miss = bot.chatRounds ? botMissBadge(bot.chatRounds) : ''
+  const prompt = promptHtml ?? botHomePromptLineFor(bot, now)
+  return `${toggle}
+    <div class="bot-home-collapse-body">
+      ${botContextColHtml(bot, ring, title, locale)}
+      <div class="bot-home-collapse-miss" data-bot-home-miss="${esc(bot.id)}">${miss}</div>
+      ${botRowFootSlotHtml(bot, now)}
+      ${botChartSlotHtml(bot, now)}
+      ${prompt}
+    </div>`
+}
+
+function botHomeCollapseSlotHtml(
+  bot: BotNode,
+  activity: BotCardActivity,
+  now: number,
+  locale: PanelLocale,
+  homeCollapse: BotCardHomeCollapse,
+  promptHtml?: string
+): string {
+  const inner = botHomeCollapseSlotInnerHtml(bot, activity, now, locale, homeCollapse, promptHtml)
+  return inner
+    ? `<div class="bot-home-collapse" data-dom-key="bot-home-collapse:${esc(bot.id)}" data-bot-home-collapse-slot="${esc(bot.id)}">${inner}</div>`
+    : ''
+}
+
+function botActiveDelegationFor(
+  bot: BotNode,
+  snap: TelemetrySnapshot | null,
+  now: number,
+  locale: PanelLocale
+): BotActiveDelegationSummary {
+  if (!snap) {
+    return {
+      hasActiveDelegation: false,
+      targets: [],
+      visibleTargets: [],
+      overflowTargetCount: 0,
+      entries: [],
+      bannerPrefixText: getPanelStrings(locale).botCardDelegationBannerPrefix
+    }
+  }
+  return deriveBotActiveDelegations({
+    senderBot: bot,
+    snapshot: snap,
+    nowMs: now,
+    locale,
+    activitiesByBotId: activeCardActivitiesByBotId ?? undefined
+  })
+}
+
+function botDelegationTargetHtml(target: BotDelegationTargetSummary): string {
+  const src = target.avatarSrc || target.mascot
+  const pillClass =
+    target.liveTone === 'worker' ? 'bot-delegation-pill-worker' : 'bot-delegation-pill-chat'
+  return `<span class="bot-delegation-target" data-delegation-target="${esc(target.botId)}">
+      <span class="avatar xs bot-delegation-avatar" style="background:${esc(target.accent)}" data-fallback="${esc(initials(target.botName))}" title="${esc(target.botName)}" aria-hidden="true"><img src="${esc(assetUrl(src))}" alt="" loading="lazy" draggable="false" /></span>
+      <span class="bot-delegation-target-name" title="${esc(target.botName)}">${esc(target.botName)}</span>
+      <span class="pill bot-delegation-pill ${pillClass}" title="${esc(target.livePillText)}">${esc(target.livePillText)}</span>
+    </span>`
+}
+
+function botDelegationEntryHtml(entry: BotDelegationDropdownEntry): string {
+  const titleText = `${entry.itemNumberLabel ? `${entry.itemNumberLabel} · ` : ''}${entry.title}`
+  const itemHtml =
+    entry.canOpenDrawer && entry.itemId
+      ? `<button type="button" class="bot-delegation-item-link" data-open-item="${esc(entry.itemId)}" title="${esc(titleText)}">${esc(titleText)} ↗</button>`
+      : `<div class="bot-delegation-item-static" title="${esc(titleText)}">${esc(titleText)}</div>`
+  const lines = entry.targetLines
+    .map(
+      (line) =>
+        `<div class="bot-delegation-live-line" title="${esc(line.text)}">${esc(line.text)}</div>`
+    )
+    .join('')
+  return `<div class="bot-delegation-entry">${itemHtml}${lines}</div>`
+}
+
+function botDelegationSlotInnerHtml(
+  bot: BotNode,
+  delegation: BotActiveDelegationSummary
+): string {
+  if (!delegation.hasActiveDelegation) return ''
+  const expanded = expandedBotDelegations.has(bot.id)
+  const targets = delegation.visibleTargets.map((target) => botDelegationTargetHtml(target)).join('')
+  const overflow =
+    delegation.overflowTargetCount > 0
+      ? `<span class="bot-delegation-overflow">+${delegation.overflowTargetCount}</span>`
+      : ''
+  const entries = delegation.entries.map((entry) => botDelegationEntryHtml(entry)).join('')
+  const dropdown =
+    expanded && entries ? `<div class="bot-delegation-dropdown">${entries}</div>` : ''
+  return `<div class="bot-delegation">
+      <button type="button" class="bot-delegation-toggle" data-bot-delegation-toggle="${esc(bot.id)}" aria-expanded="${expanded ? 'true' : 'false'}">
+        <span class="bot-delegation-prefix">↗ ${esc(delegation.bannerPrefixText)}</span>
+        ${targets}
+        ${overflow}
+        <span class="bot-delegation-chevron" aria-hidden="true">${expanded ? '▴' : '▾'}</span>
+      </button>
+      ${dropdown}
+    </div>`
+}
+
+function botDelegationSlotHtml(
+  bot: BotNode,
+  delegation: BotActiveDelegationSummary
+): string {
+  const inner = botDelegationSlotInnerHtml(bot, delegation)
+  return inner
+    ? `<div class="bot-delegation-slot" data-dom-key="bot-delegation:${esc(bot.id)}" data-bot-delegation-slot="${esc(bot.id)}">${inner}</div>`
+    : ''
 }
 
 function botStateSlotHtml(bot: BotNode): string {
@@ -3667,13 +3959,15 @@ function taskChecklistSlotHtml(
   checklist: SessionTaskChecklist | null | undefined,
   defaultExpanded: boolean,
   compact: boolean,
-  str: PanelStrings
+  str: PanelStrings,
+  surface?: 'recent'
 ): string {
   const card = renderTaskChecklistHtml(
     checklist,
     taskChecklistRenderOptions(scope, key, defaultExpanded, compact, str)
   )
-  return `<div class="task-checklist-slot" data-task-checklist-slot="${esc(key)}" data-task-checklist-scope="${esc(scope)}" data-task-checklist-owner="${esc(owner)}" data-task-checklist-default="${defaultExpanded ? 'expanded' : 'collapsed'}" data-task-checklist-compact="${compact ? '1' : '0'}">${card}</div>`
+  const surfaceAttr = surface === 'recent' ? ' data-task-checklist-surface="recent"' : ''
+  return `<div class="task-checklist-slot" data-task-checklist-slot="${esc(key)}"${surfaceAttr} data-task-checklist-scope="${esc(scope)}" data-task-checklist-owner="${esc(owner)}" data-task-checklist-default="${defaultExpanded ? 'expanded' : 'collapsed'}" data-task-checklist-compact="${compact ? '1' : '0'}">${card}</div>`
 }
 
 function workerChecklistOwnerId(worker: WorkerExecution): string {
@@ -3771,7 +4065,8 @@ function taskChecklistKeyForScope(
 function findTaskChecklistForSlot(
   snap: TelemetrySnapshot,
   scope: TaskChecklistScope,
-  owner: string
+  owner: string,
+  embeddedInRecent = false
 ): SessionTaskChecklist | undefined {
   if (scope === 'drawer') {
     if (!snapshot || currentDrawerItemKey() !== owner) return undefined
@@ -3787,16 +4082,19 @@ function findTaskChecklistForSlot(
     }
     return undefined
   }
+  if (scope !== 'bot-home' && scope !== 'bot-chat') return undefined
   const bot = snap.bots.find((candidate) => candidate.id === owner)
   if (!bot) return undefined
+  const now = relativeNow(snap)
+  const locale = activePanelLocale(snap)
+  const activity = cardActivityFor(bot, now, locale)
+  const recentState = botRecentCollapseStateFor(bot, activity, now, locale, snap.bots)
   if (scope === 'bot-home') {
-    return !botHomeIsClean(bot) && hasTaskChecklist(bot.homeTasks) ? bot.homeTasks : undefined
+    if (!embeddedInRecent && recentState.homeChecklistCollapsed) return undefined
+    return recentState.homeChecklist ?? undefined
   }
-  const chat = bot.recentNonHomeChat
-  if (!chat) return undefined
-  const sessionId = (chat.chatId || chat.sessionId || '').trim()
-  if (!sessionId || recentChatListedInSubcards(bot, sessionId)) return undefined
-  return hasTaskChecklist(chat.tasks) ? chat.tasks : undefined
+  if (!embeddedInRecent && recentState.chatChecklistCollapsed) return undefined
+  return recentState.chatChecklist ?? undefined
 }
 
 function updateTaskChecklistDom(snap: TelemetrySnapshot): void {
@@ -3809,7 +4107,8 @@ function updateTaskChecklistDom(snap: TelemetrySnapshot): void {
     if (!scope || !owner) return
     const defaultExpanded = slot.dataset.taskChecklistDefault === 'expanded'
     const compact = slot.dataset.taskChecklistCompact === '1'
-    const checklist = findTaskChecklistForSlot(snap, scope, owner)
+    const embeddedInRecent = slot.dataset.taskChecklistSurface === 'recent'
+    const checklist = findTaskChecklistForSlot(snap, scope, owner, embeddedInRecent)
     const key = taskChecklistKeyForScope(snap, scope, owner)
     const html = renderTaskChecklistHtml(
       checklist,
@@ -4279,11 +4578,13 @@ function botCompactCard(
   const now = relativeNow()
   const str = panelStrings()
   const locale = activePanelLocale()
-  const activity = botChannelActivityFor(bot, now, locale)
+  const bots = snapshot?.bots ?? [bot]
+  const activity = cardActivityFor(bot, now, locale)
+  const recentState = botRecentCollapseStateFor(bot, activity, now, locale, bots)
   const workerLines = botActiveWorkerLinesHtml(
     bot,
     activity,
-    recentNonHomeChatHtml(bot, now) !== '',
+    !recentState.collapseInactiveChat && recentNonHomeChatHtml(bot, now) !== '',
     locale
   )
   const attentionKinds = botAttentionKinds(bot)
@@ -4304,6 +4605,15 @@ function botCompactCard(
     : 'Sem atividade registrada para este bot'
   const toggleTitle = focusMode && roleTitle ? roleTitle : `Expandir card de ${bot.name}`
   const tone = activity.priorityTone
+  const delegation = botActiveDelegationFor(bot, snapshot, now, locale)
+  const delegationSlot = botDelegationSlotHtml(bot, delegation)
+  const chatChecklistSlot = recentState.chatChecklistCollapsed
+    ? ''
+    : botChatTaskChecklistSlotHtml(bot, str)
+  const homeChecklistSlot = recentState.homeChecklistCollapsed
+    ? ''
+    : botHomeTaskChecklistSlotHtml(bot, str)
+  const recentCollapseSlot = botRecentCollapseSlotHtml(bot, activity, now, locale, bots, recentState)
   return `
     <div class="bot-card bot-card-compact pa-row pa-row-compact bot-row-precision bot-state-${cardTone} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed} bot-activity-${tone}" data-dom-key="bot:${esc(bot.id)}" data-bot-card="${esc(bot.id)}" data-bot-id="${esc(bot.id)}" data-activity-tone="${tone}" data-idle-compact="1" data-toggle-idle-bot="${esc(bot.id)}">
       <div class="bot-compact-row">
@@ -4320,11 +4630,13 @@ function botCompactCard(
         </button>
         ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
       </div>
+      ${delegationSlot}
       ${recentNonHomeChatSlotHtml(bot, now)}
       ${workerLines.linked}
       ${workerLines.unlinked}
-      ${botChatTaskChecklistSlotHtml(bot, str)}
-      ${botHomeTaskChecklistSlotHtml(bot, str)}
+      ${chatChecklistSlot}
+      ${homeChecklistSlot}
+      ${recentCollapseSlot}
     </div>`
 }
 
@@ -4341,11 +4653,13 @@ function botCard(
   if (idleClean && !expandedIdleBots.has(bot.id)) {
     return botCompactCard(bot, hasSelectedBot, allowDrag, ownerLabel)
   }
-  const activity = botChannelActivityFor(bot, now, locale)
+  const bots = snapshot?.bots ?? [bot]
+  const activity = cardActivityFor(bot, now, locale)
+  const recentState = botRecentCollapseStateFor(bot, activity, now, locale, bots)
   const workerLines = botActiveWorkerLinesHtml(
     bot,
     activity,
-    recentNonHomeChatHtml(bot, now) !== '',
+    !recentState.collapseInactiveChat && recentNonHomeChatHtml(bot, now) !== '',
     locale
   )
   const isSelected = selectedBotId === bot.id
@@ -4385,7 +4699,6 @@ function botCard(
   const scopeLabel = botScopeLabel(bot)
   const effectiveCap = botEffectiveContextCap(bot)
   const contextRing = buildContextRingModel(bot.chatRounds, effectiveCap)
-  const contextReadout = formatHomeDonutScopeText(contextRing.readoutText, locale)
   const contextTitle = botContextTitle(bot, effectiveCap)
   const lastAtMs = botLastActivityMs(bot)
   const workingNow = visual.isExecuting
@@ -4400,6 +4713,14 @@ function botCard(
       : ''
   const scopeFixedPill = botScopePill(subcards)
   const homePromptLine = botHomePromptLine(bot, homeSession, recency.stale)
+  const homeCollapse = deriveBotCardHomeCollapse({
+    bot,
+    activity,
+    contextRing,
+    locale
+  })
+  const delegation = botActiveDelegationFor(bot, snapshot, now, locale)
+  const delegationSlot = botDelegationSlotHtml(bot, delegation)
   const providerBadge = botProviderBadgeHtml(bot)
   const effortPill = botEffortPill(bot)
   const hostBadge = botHostBadgeHtml(bot)
@@ -4427,7 +4748,31 @@ function botCard(
     ? `<button type="button" class="bot-chart-toggle tf-btn ghost pa-chart-toggle${chartExpanded ? ' active' : ''}" data-bot-chart-toggle="${esc(bot.id)}" aria-expanded="${chartExpanded ? 'true' : 'false'}" title="${chartExpanded ? 'Recolher gráfico de rodadas do chat' : 'Expandir gráfico de rodadas do chat'}">${chartExpanded ? '▾ Ocultar gráfico' : '▸ Gráfico'}</button>`
     : ''
   const scopeHtml = botScopeSpanHtml(scope)
-  const missBadge = bot.chatRounds ? botMissBadge(bot.chatRounds) : ''
+  const missBadge =
+    bot.chatRounds && !homeCollapse.suppressHeaderCacheMiss ? botMissBadge(bot.chatRounds) : ''
+  const contextColHtml = homeCollapse.shouldCollapseHome
+    ? ''
+    : botContextColHtml(bot, contextRing, contextTitle, locale)
+  const homeBlockHtml = homeCollapse.shouldCollapseHome
+    ? ''
+    : `<div class="pa-row-foot bot-row-foot" data-bot-row-foot="${esc(bot.id)}">${scopeHtml}${chartToggle}</div>
+      <div class="bot-chart-slot" data-bot-chart-slot="${esc(bot.id)}">${chartHtml}</div>
+      ${homePromptLine}`
+  const homeCollapseSlot = botHomeCollapseSlotHtml(
+    bot,
+    activity,
+    now,
+    locale,
+    homeCollapse,
+    homePromptLine
+  )
+  const chatChecklistSlot = recentState.chatChecklistCollapsed
+    ? ''
+    : botChatTaskChecklistSlotHtml(bot, str)
+  const homeChecklistSlot = recentState.homeChecklistCollapsed
+    ? ''
+    : botHomeTaskChecklistSlotHtml(bot, str)
+  const recentCollapseSlot = botRecentCollapseSlotHtml(bot, activity, now, locale, bots, recentState)
   const emptyTelemetryTag =
     bot.chatRounds && Number.isFinite(bot.chatRounds.total) && bot.chatRounds.total > 0
       ? ''
@@ -4464,24 +4809,35 @@ function botCard(
             </div>
           </div>
         </div>
-        <div class="pa-ctx-col bot-ctx-col">
-          ${botContextRingHtml(bot, contextRing, contextTitle)}
-          <span class="pa-ctx-readout bot-ctx-readout mono" data-ctx-readout="${esc(bot.id)}" title="${esc(contextTitle)}">${esc(contextReadout)}</span>
-        </div>
+        ${contextColHtml}
         <div class="bot-actions pa-actions">
           ${collapseButton}
           ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
         </div>
       </div>
-      <div class="pa-row-foot bot-row-foot" data-bot-row-foot="${esc(bot.id)}">${scopeHtml}${chartToggle}</div>
-      <div class="bot-chart-slot" data-bot-chart-slot="${esc(bot.id)}">${chartHtml}</div>
-      ${homePromptLine}
+      ${homeCollapseSlot}
+      ${homeBlockHtml}
+      ${delegationSlot}
       ${threads}
       ${recentNonHomeChatSlotHtml(bot, now)}
       ${workerLines.linked}
       ${workerLines.unlinked}
-      ${botChatTaskChecklistSlotHtml(bot, str)}
-      ${botHomeTaskChecklistSlotHtml(bot, str)}
+      ${chatChecklistSlot}
+      ${homeChecklistSlot}
+      ${recentCollapseSlot}
+    </div>`
+}
+
+function botContextColHtml(
+  bot: BotNode,
+  contextRing: ContextRingModel,
+  contextTitle: string,
+  locale: PanelLocale
+): string {
+  const readout = formatHomeDonutScopeText(contextRing.readoutText, locale)
+  return `<div class="pa-ctx-col bot-ctx-col">
+      ${botContextRingHtml(bot, contextRing, contextTitle)}
+      <span class="pa-ctx-readout bot-ctx-readout mono" data-ctx-readout="${esc(bot.id)}" title="${esc(contextTitle)}">${esc(readout)}</span>
     </div>`
 }
 
@@ -4893,11 +5249,18 @@ function botsSection(snap: TelemetrySnapshot): string {
     ${hasActiveFilters ? '<button class="mini-btn" data-filter="all">Limpar filtros</button>' : ''}
   </div>`
 
-  const cards = displayedBots
-    .map((bot) =>
-      botCard(bot, hasActiveBotSelection, botOrderMode === 'manual', ownerDisplayName(snap))
-    )
-    .join('')
+  const previousActivities = activeCardActivitiesByBotId
+  activeCardActivitiesByBotId = cardActivitiesByBotIdFor(snap)
+  let cards = ''
+  try {
+    cards = displayedBots
+      .map((bot) =>
+        botCard(bot, hasActiveBotSelection, botOrderMode === 'manual', ownerDisplayName(snap))
+      )
+      .join('')
+  } finally {
+    activeCardActivitiesByBotId = previousActivities
+  }
   const handoffs = buildHandoffCards(snap, visibleBotIds)
   const handoffsBar = renderHandoffsBarHtml(handoffs, activePanelLocale(snap))
 
@@ -4962,6 +5325,9 @@ function currentViewKey(snap: TelemetrySnapshot): string {
     [...expandedIdleBots].sort(),
     [...expandedBotCharts].sort(),
     [...collapsedBotCharts].sort(),
+    [...expandedBotRecent].sort(),
+    [...expandedBotDelegations].sort(),
+    [...expandedIdleHomes].sort(),
     kanbanMenuOpenKey,
     beltExpandedEmpty,
     descriptionExpanded,
@@ -5080,11 +5446,283 @@ function patchSlotHtml(slot: HTMLElement, html: string, translate = false): void
   if (translate) translatePanelDomToEnglish(slot)
 }
 
+function createCardElement(html: string): HTMLElement | null {
+  const trimmed = html.trim()
+  if (!trimmed) return null
+  const holder = document.createElement('div')
+  holder.innerHTML = trimmed
+  return (holder.firstElementChild as HTMLElement | null) ?? null
+}
+
+function directCardChild(
+  card: HTMLElement,
+  matcher: (el: Element) => boolean
+): HTMLElement | null {
+  for (const child of Array.from(card.children ?? [])) {
+    if (matcher(child)) return child as HTMLElement
+  }
+  return null
+}
+
+function insertAfterElement(anchor: Element, node: HTMLElement): void {
+  const target = anchor as HTMLElement
+  if (typeof target.insertAdjacentElement === 'function') {
+    target.insertAdjacentElement('afterend', node)
+    return
+  }
+  const parent = anchor.parentElement
+  if (parent) parent.insertBefore(node, anchor.nextSibling)
+}
+
+function findHeaderContextCol(card: HTMLElement): HTMLElement | null {
+  const head = directCardChild(card, (el) => el.classList.contains('bot-head'))
+  if (!head) return null
+  for (const child of Array.from(head.children ?? [])) {
+    if (child.classList.contains('pa-ctx-col')) return child as HTMLElement
+  }
+  return null
+}
+
+function ensureStandardHomeBlock(
+  card: HTMLElement,
+  bot: BotNode,
+  now: number,
+  locale: PanelLocale,
+  translate: boolean
+): void {
+  const head = directCardChild(card, (el) => el.classList.contains('bot-head'))
+  if (!head) return
+  if (!findHeaderContextCol(card)) {
+    const cap = botEffectiveContextCap(bot)
+    const ring = buildContextRingModel(bot.chatRounds, cap)
+    const node = createCardElement(
+      botContextColHtml(bot, ring, botContextTitle(bot, cap), locale)
+    )
+    if (node) {
+      const actions = Array.from(head.children ?? []).find((child) =>
+        child.classList.contains('pa-actions')
+      )
+      if (actions) head.insertBefore(node, actions)
+      else head.appendChild(node)
+      if (translate) translatePanelDomToEnglish(node)
+    }
+  }
+  let cursor: Element = head
+  const rowFoot = directCardChild(card, (el) => el.hasAttribute('data-bot-row-foot'))
+  if (rowFoot) {
+    cursor = rowFoot
+  } else {
+    const node = createCardElement(botRowFootSlotHtml(bot, now))
+    if (node) {
+      insertAfterElement(cursor, node)
+      cursor = node
+      if (translate) translatePanelDomToEnglish(node)
+    }
+  }
+  const chartSlot = directCardChild(card, (el) => el.hasAttribute('data-bot-chart-slot'))
+  if (chartSlot) {
+    cursor = chartSlot
+  } else {
+    const node = createCardElement(botChartSlotHtml(bot, now))
+    if (node) {
+      insertAfterElement(cursor, node)
+      cursor = node
+      if (translate) translatePanelDomToEnglish(node)
+    }
+  }
+  const promptHtml = botHomePromptLineFor(bot, now)
+  const prompt = directCardChild(card, (el) => el.classList.contains('bot-home-prompt'))
+  if (!promptHtml) {
+    if (prompt) prompt.remove()
+  } else if (!prompt) {
+    const node = createCardElement(promptHtml)
+    if (node) {
+      insertAfterElement(cursor, node)
+      if (translate) translatePanelDomToEnglish(node)
+    }
+  }
+}
+
+function reconcileHomeCollapseForCard(
+  card: HTMLElement,
+  bot: BotNode,
+  activity: BotCardActivity,
+  now: number,
+  locale: PanelLocale,
+  homeCollapse: BotCardHomeCollapse,
+  translate: boolean
+): void {
+  const existing = directCardChild(card, (el) => el.hasAttribute('data-bot-home-collapse-slot'))
+  if (!homeCollapse.shouldCollapseHome) {
+    if (existing) existing.remove()
+    ensureStandardHomeBlock(card, bot, now, locale, translate)
+    return
+  }
+  const inner = botHomeCollapseSlotInnerHtml(bot, activity, now, locale, homeCollapse)
+  if (!inner) return
+  let slot = existing
+  if (!slot) {
+    slot = createCardElement(
+      `<div class="bot-home-collapse" data-dom-key="bot-home-collapse:${esc(bot.id)}" data-bot-home-collapse-slot="${esc(bot.id)}"></div>`
+    )
+    if (slot) {
+      const head = directCardChild(card, (el) => el.classList.contains('bot-head'))
+      if (head) insertAfterElement(head, slot)
+      else card.appendChild(slot)
+    }
+  }
+  if (slot) patchSlotHtml(slot, inner, translate)
+  const headerCol = findHeaderContextCol(card)
+  if (headerCol) headerCol.remove()
+  for (const child of Array.from(card.children ?? [])) {
+    if (child === slot) continue
+    if (
+      child.hasAttribute('data-bot-row-foot') ||
+      child.hasAttribute('data-bot-chart-slot') ||
+      child.classList.contains('bot-home-prompt')
+    ) {
+      child.remove()
+    }
+  }
+}
+
+function reconcileRecentCollapseForCard(
+  card: HTMLElement,
+  bot: BotNode,
+  now: number,
+  locale: PanelLocale,
+  bots: readonly BotNode[],
+  translate: boolean,
+  state: BotRecentCollapseState
+): void {
+  const slot = directCardChild(card, (el) => el.hasAttribute('data-bot-recent-collapse-slot'))
+  const inner = botRecentCollapseHtmlInner(bot, now, locale, bots, state)
+  if (!inner) {
+    if (slot) slot.remove()
+    return
+  }
+  if (slot) {
+    patchSlotHtml(slot, inner, translate)
+    return
+  }
+  const node = createCardElement(
+    `<div class="bot-recent-collapse" data-dom-key="bot-recent-collapse:${esc(bot.id)}" data-bot-recent-collapse-slot="${esc(bot.id)}">${inner}</div>`
+  )
+  if (!node) return
+  card.appendChild(node)
+  if (translate) translatePanelDomToEnglish(node)
+}
+
+function reconcileBotChecklistSlotsForCard(
+  card: HTMLElement,
+  bot: BotNode,
+  str: PanelStrings,
+  state: BotRecentCollapseState
+): void {
+  const recentSlot = directCardChild(card, (el) => el.hasAttribute('data-bot-recent-collapse-slot'))
+  const homeKey = taskChecklistKey('bot-home', bot.id)
+  const chatKey = taskChecklistKey('bot-chat', bot.recentNonHomeChat?.chatId || bot.id)
+  for (const child of Array.from(card.children ?? [])) {
+    if (!child.hasAttribute('data-task-checklist-slot')) continue
+    const scope = child.getAttribute('data-task-checklist-scope')
+    const owner = child.getAttribute('data-task-checklist-owner')
+    if (owner !== bot.id) continue
+    const key = child.getAttribute('data-task-checklist-slot')
+    if ((scope === 'bot-chat' && key !== chatKey) || (scope === 'bot-home' && key !== homeKey)) {
+      child.remove()
+    }
+  }
+  const findMain = (key: string): HTMLElement | null =>
+    directCardChild(
+      card,
+      (el) =>
+        el.hasAttribute('data-task-checklist-slot') &&
+        el.getAttribute('data-task-checklist-slot') === key
+    )
+  const existingChat = findMain(chatKey)
+  if (state.chatChecklistCollapsed) {
+    if (existingChat) existingChat.remove()
+  } else if (!existingChat) {
+    const node = createCardElement(botChatTaskChecklistSlotHtml(bot, str))
+    if (node) {
+      const anchor = findMain(homeKey) ?? recentSlot
+      if (anchor) card.insertBefore(node, anchor)
+      else card.appendChild(node)
+    }
+  }
+  const existingHome = findMain(homeKey)
+  if (state.homeChecklistCollapsed) {
+    if (existingHome) existingHome.remove()
+  } else if (!existingHome) {
+    const node = createCardElement(botHomeTaskChecklistSlotHtml(bot, str))
+    if (node) {
+      if (recentSlot) card.insertBefore(node, recentSlot)
+      else card.appendChild(node)
+    }
+  }
+}
+
+function reconcileDelegationForCard(
+  card: HTMLElement,
+  bot: BotNode,
+  delegation: BotActiveDelegationSummary,
+  translate: boolean
+): void {
+  const slot = directCardChild(card, (el) => el.hasAttribute('data-bot-delegation-slot'))
+  const inner = botDelegationSlotInnerHtml(bot, delegation)
+  if (!inner) {
+    if (slot) slot.remove()
+    return
+  }
+  if (slot) {
+    patchSlotHtml(slot, inner, translate)
+    return
+  }
+  const node = createCardElement(
+    `<div class="bot-delegation-slot" data-dom-key="bot-delegation:${esc(bot.id)}" data-bot-delegation-slot="${esc(bot.id)}">${inner}</div>`
+  )
+  if (!node) return
+  const anchor = directCardChild(
+    card,
+    (el) =>
+      el.classList.contains('threads') ||
+      el.hasAttribute('data-recent-chat-slot') ||
+      el.hasAttribute('data-bot-worker-lines') ||
+      el.hasAttribute('data-task-checklist-slot') ||
+      el.hasAttribute('data-bot-recent-collapse-slot')
+  )
+  if (anchor && typeof card.insertBefore === 'function') card.insertBefore(node, anchor)
+  else card.appendChild(node)
+  if (translate) translatePanelDomToEnglish(node)
+}
+
+function updateBotCardCollapseDom(snap: TelemetrySnapshot): void {
+  const botsById = new Map(snap.bots.map((bot) => [bot.id, bot]))
+  const now = relativeNow(snap)
+  const locale = activePanelLocale(snap)
+  const translate = locale === 'en'
+  const str = getPanelStrings(locale)
+  for (const card of root.querySelectorAll<HTMLElement>('[data-bot-card]')) {
+    const bot = botsById.get(card.dataset.botCard ?? '')
+    if (!bot) continue
+    const activity = cardActivityFor(bot, now, locale)
+    const contextRing = buildContextRingModel(bot.chatRounds, botEffectiveContextCap(bot))
+    const homeCollapse = deriveBotCardHomeCollapse({ bot, activity, contextRing, locale })
+    reconcileHomeCollapseForCard(card, bot, activity, now, locale, homeCollapse, translate)
+    const recentState = botRecentCollapseStateFor(bot, activity, now, locale, snap.bots)
+    reconcileRecentCollapseForCard(card, bot, now, locale, snap.bots, translate, recentState)
+    reconcileBotChecklistSlotsForCard(card, bot, str, recentState)
+    const delegation = botActiveDelegationFor(bot, snap, now, locale)
+    reconcileDelegationForCard(card, bot, delegation, translate)
+  }
+}
+
 /** Atualiza estado limpo, selo de miss, rodapé, gráfico e chat secundário sem repintar o card. */
 function updateTelemetrySlotsDom(snap: TelemetrySnapshot): void {
   const botsById = new Map(snap.bots.map((bot) => [bot.id, bot]))
   const now = relativeNow(snap)
-  const translate = activePanelLocale(snap) === 'en'
+  const locale = activePanelLocale(snap)
+  const translate = locale === 'en'
   for (const el of root.querySelectorAll<HTMLElement>('[data-bot-state-slot]')) {
     const bot = botsById.get(el.getAttribute('data-bot-state-slot') ?? '')
     if (!bot) continue
@@ -5092,6 +5730,18 @@ function updateTelemetrySlotsDom(snap: TelemetrySnapshot): void {
   }
   for (const el of root.querySelectorAll<HTMLElement>('[data-bot-miss-slot]')) {
     const bot = botsById.get(el.getAttribute('data-bot-miss-slot') ?? '')
+    if (!bot) continue
+    const activity = cardActivityFor(bot, now, locale)
+    const homeCollapse = botHomeCollapseStateFor(bot, activity, locale)
+    const html = homeCollapse.suppressHeaderCacheMiss
+      ? ''
+      : bot.chatRounds
+        ? botMissBadge(bot.chatRounds)
+        : ''
+    patchSlotHtml(el, html, translate)
+  }
+  for (const el of root.querySelectorAll<HTMLElement>('[data-bot-home-miss]')) {
+    const bot = botsById.get(el.getAttribute('data-bot-home-miss') ?? '')
     if (!bot) continue
     patchSlotHtml(el, bot.chatRounds ? botMissBadge(bot.chatRounds) : '', translate)
   }
@@ -5103,7 +5753,10 @@ function updateTelemetrySlotsDom(snap: TelemetrySnapshot): void {
   for (const el of root.querySelectorAll<HTMLElement>('[data-recent-chat-slot]')) {
     const bot = botsById.get(el.getAttribute('data-recent-chat-slot') ?? '')
     if (!bot) continue
-    patchSlotHtml(el, recentNonHomeChatHtml(bot, now, snap.bots), translate)
+    const activity = cardActivityFor(bot, now, locale)
+    const recentState = botRecentCollapseStateFor(bot, activity, now, locale, snap.bots)
+    const recentHtml = recentNonHomeChatHtml(bot, now, snap.bots)
+    patchSlotHtml(el, recentState.collapseInactiveChat ? '' : recentHtml, translate)
   }
   for (const el of root.querySelectorAll<HTMLElement>('[data-bot-chart-slot]')) {
     const bot = botsById.get(el.getAttribute('data-bot-chart-slot') ?? '')
@@ -5114,6 +5767,7 @@ function updateTelemetrySlotsDom(snap: TelemetrySnapshot): void {
 
 function updateContextRingsDom(snap: TelemetrySnapshot): void {
   const botsById = new Map(snap.bots.map((bot) => [bot.id, bot]))
+  const now = relativeNow(snap)
   const locale = activePanelLocale(snap)
   for (const ringEl of root.querySelectorAll<HTMLElement>('[data-ctx-ring]')) {
     const bot = botsById.get(ringEl.dataset.ctxRing ?? '')
@@ -5131,6 +5785,22 @@ function updateContextRingsDom(snap: TelemetrySnapshot): void {
     const readoutText = formatHomeDonutScopeText(ring.readoutText, locale)
     if (readout.textContent !== readoutText) readout.textContent = readoutText
     if (readout.getAttribute('title') !== title) readout.setAttribute('title', title)
+  }
+  for (const toggle of root.querySelectorAll<HTMLElement>('[data-bot-home-collapse-toggle]')) {
+    const botId =
+      toggle.dataset.botHomeCollapseToggle ??
+      toggle.getAttribute('data-bot-home-collapse-toggle') ??
+      ''
+    const bot = botsById.get(botId)
+    if (!bot) continue
+    const activity = cardActivityFor(bot, now, locale)
+    const homeCollapse = botHomeCollapseStateFor(bot, activity, locale)
+    if (!homeCollapse.shouldCollapseHome || !homeCollapse.collapsedSummaryText) continue
+    const expanded = expandedIdleHomes.has(bot.id)
+    const text = `${expanded ? '▾' : '▸'} ${homeCollapse.collapsedSummaryText}`
+    if (toggle.textContent !== text) toggle.textContent = text
+    const aria = expanded ? 'true' : 'false'
+    if (toggle.getAttribute('aria-expanded') !== aria) toggle.setAttribute('aria-expanded', aria)
   }
 }
 
@@ -5153,8 +5823,11 @@ function updateBotWorkerLinesForCard(
   snap: TelemetrySnapshot,
   translate: boolean
 ): void {
-  const chatRowDisplayed = recentNonHomeChatHtml(bot, now, snap.bots) !== ''
-  const blocks = botActiveWorkerLinesHtml(bot, activity, chatRowDisplayed, activePanelLocale(snap))
+  const locale = activePanelLocale(snap)
+  const recentState = botRecentCollapseStateFor(bot, activity, now, locale, snap.bots)
+  const chatRowDisplayed =
+    !recentState.collapseInactiveChat && recentNonHomeChatHtml(bot, now, snap.bots) !== ''
+  const blocks = botActiveWorkerLinesHtml(bot, activity, chatRowDisplayed, locale)
   for (const kind of ['linked', 'unlinked'] as const) {
     const html = kind === 'linked' ? blocks.linked : blocks.unlinked
     const existing = card.querySelector<HTMLElement>(`[data-bot-worker-lines="${kind}"]`)
@@ -5197,7 +5870,7 @@ function updateBotCardActivityDom(snap: TelemetrySnapshot): void {
   for (const card of root.querySelectorAll<HTMLElement>('[data-bot-card]')) {
     const bot = botsById.get(card.dataset.botCard ?? '')
     if (!bot) continue
-    const activity = botChannelActivityFor(bot, now, locale)
+    const activity = cardActivityFor(bot, now, locale)
     syncActivityTone(card, activity.priorityTone)
     for (const target of card.querySelectorAll<HTMLElement>('[data-activity-tone]')) {
       syncActivityTone(target, activity.priorityTone)
@@ -5223,11 +5896,18 @@ function updateHostFilterDom(snap: TelemetrySnapshot): void {
 
 /** Atualiza só o micro-chip/popover de telemetria sem repintar o DOM inteiro. */
 function patchTelemetryDom(snap: TelemetrySnapshot): void {
-  updateContextRingsDom(snap)
-  updateTelemetrySlotsDom(snap)
-  updateBotCardActivityDom(snap)
-  updateTaskChecklistDom(snap)
-  updateHostFilterDom(snap)
+  const previousActivities = activeCardActivitiesByBotId
+  activeCardActivitiesByBotId = cardActivitiesByBotIdFor(snap)
+  try {
+    updateBotCardCollapseDom(snap)
+    updateContextRingsDom(snap)
+    updateTelemetrySlotsDom(snap)
+    updateBotCardActivityDom(snap)
+    updateTaskChecklistDom(snap)
+    updateHostFilterDom(snap)
+  } finally {
+    activeCardActivitiesByBotId = previousActivities
+  }
   const chip = root.querySelector<HTMLElement>('[data-toggle-sys]')
   if (chip) {
     const thresholds = resolveThresholds(snap.thresholds)
@@ -7105,7 +7785,7 @@ root.addEventListener('click', (event) => {
   }
   if (Date.now() - lastDragEndAt < 150) return
   const target = (event.target as HTMLElement).closest<HTMLElement>(
-    '[data-filter],[data-quick],[data-host-filter],[data-host-chip],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-bot-chart-toggle],[data-toggle-empty-belt],[data-belt-backlog-shortcut],[data-select-bot],[data-refresh],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-open-worker-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-activity],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
+    '[data-filter],[data-quick],[data-host-filter],[data-host-chip],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-idle-bot],[data-bot-chart-toggle],[data-bot-home-collapse-toggle],[data-bot-recent-collapse-toggle],[data-bot-delegation-toggle],[data-toggle-empty-belt],[data-belt-backlog-shortcut],[data-select-bot],[data-refresh],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-open-worker-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-activity],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
   )
   if (!target) return
   if (target.dataset.backlogAction !== undefined) {
@@ -7172,6 +7852,27 @@ root.addEventListener('click', (event) => {
       collapsedBotCharts.delete(botId)
       expandedBotCharts.add(botId)
     }
+    render()
+    return
+  }
+  if (target.dataset.botHomeCollapseToggle) {
+    const botId = target.dataset.botHomeCollapseToggle
+    if (expandedIdleHomes.has(botId)) expandedIdleHomes.delete(botId)
+    else expandedIdleHomes.add(botId)
+    render()
+    return
+  }
+  if (target.dataset.botRecentCollapseToggle) {
+    const botId = target.dataset.botRecentCollapseToggle
+    if (expandedBotRecent.has(botId)) expandedBotRecent.delete(botId)
+    else expandedBotRecent.add(botId)
+    render()
+    return
+  }
+  if (target.dataset.botDelegationToggle) {
+    const botId = target.dataset.botDelegationToggle
+    if (expandedBotDelegations.has(botId)) expandedBotDelegations.delete(botId)
+    else expandedBotDelegations.add(botId)
     render()
     return
   }
