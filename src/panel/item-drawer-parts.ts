@@ -206,12 +206,28 @@ export function participantsTooltip(
     .join(' · ')
 }
 
-export function drawerParticipantChipHtml(
+export function participantChipTitle(
   participant: ItemParticipantBot,
-  str: PanelStrings
+  str: PanelStrings,
+  ownerBot?: BotNode
 ): string {
   const roleLabel = participantRoleLabel(participant.role, str)
-  const title = `${participant.botName} (${roleLabel})`
+  const parts = [`${participant.botName} (${roleLabel})`]
+  if (participant.isOwner && ownerBot) {
+    parts.push(`Motor ${botEngineName(ownerBot)}`)
+    const model = (ownerBot.modelLabel ?? '').trim() || realBotModelText(ownerBot) || ''
+    if (model) parts.push(`Modelo ${model}`)
+  }
+  if (participant.chatId) parts.push(`chat ${participant.chatId}`)
+  return parts.join(' · ')
+}
+
+export function drawerParticipantChipHtml(
+  participant: ItemParticipantBot,
+  str: PanelStrings,
+  ownerBot?: BotNode
+): string {
+  const title = participantChipTitle(participant, str, ownerBot)
   const key = participant.botId || participant.botName
   const inner = `${avatarHtml(participant.avatar, participant.accentHex, participant.botName, 'xs')}<span class="drawer-flow-name">${esc(participant.botName)}</span>`
   if (participant.chatId && participant.botId) {
@@ -246,14 +262,15 @@ export function drawerParticipantsHtml(
       ? participants
           .map((participant, index) => {
             const key = participant.botId || participant.botName
-            const ownerTitle = `${participant.botName} (${str.participantRoleOwner})`
+            const ownerTitle = participantChipTitle(participant, str, ownerBot)
             const canOpenOwner = participant.chatId && participant.botId && ownerBot && ownerHtml
+            const ownerInner = `${avatarHtml(participant.avatar, participant.accentHex, participant.botName, 'xs')}<span class="drawer-flow-name">${esc(participant.botName)}</span>`
             const chip =
               participant.isOwner && ownerBot && ownerHtml
                 ? canOpenOwner
-                  ? `<button type="button" class="drawer-participant drawer-participant-owner is-owner drawer-participant-link" data-participant-role="owner" data-participant-tone="${participant.tone}" data-open-bot="${esc(participant.botId)}" data-bot-name="${esc(participant.botName)}" data-bot-folder="${esc(participant.folder ?? ownerBot.folder ?? '')}" data-chat-id="${esc(participant.chatId)}"${participant.hostId ? ` data-host-id="${esc(participant.hostId)}"` : ''} title="${esc(ownerTitle)}">${ownerHtml}</button>`
-                  : `<span class="drawer-participant drawer-participant-owner is-owner" data-participant-role="owner" data-participant-tone="${participant.tone}" title="${esc(ownerTitle)}">${ownerHtml}</span>`
-                : drawerParticipantChipHtml(participant, str)
+                  ? `<button type="button" class="drawer-participant drawer-participant-owner is-owner drawer-participant-link" data-participant-role="owner" data-participant-tone="${participant.tone}" data-open-bot="${esc(participant.botId)}" data-bot-name="${esc(participant.botName)}" data-bot-folder="${esc(participant.folder ?? ownerBot.folder ?? '')}" data-chat-id="${esc(participant.chatId)}"${participant.hostId ? ` data-host-id="${esc(participant.hostId)}"` : ''} title="${esc(ownerTitle)}">${ownerInner}</button>`
+                  : `<span class="drawer-participant drawer-participant-owner is-owner" data-participant-role="owner" data-participant-tone="${participant.tone}" title="${esc(ownerTitle)}">${ownerInner}</span>`
+                : drawerParticipantChipHtml(participant, str, ownerBot)
             const arrow =
               index < participants.length - 1
                 ? '<span class="next-arrow drawer-participant-arrow" aria-hidden="true">→</span>'
@@ -262,8 +279,8 @@ export function drawerParticipantsHtml(
           })
           .join('')
       : ownerHtml
-  const sessionLine = item.chatId ? `<span class="drawer-participants-session" data-dom-key="drawer-session">${sessionHtml || sessionValueHtml(item)}</span>` : ''
-  return `<span class="drawer-flow drawer-participants" data-dom-key="drawer-participants" data-participant-count="${participants.length}"${tooltip ? ` title="${esc(`${str.drawerParticipantsLabel}: ${tooltip}`)}"` : ''}>${chain || '<span class="muted">—</span>'}${sessionLine}</span>`
+  void sessionHtml
+  return `<span class="drawer-flow drawer-participants" data-dom-key="drawer-participants" data-participant-count="${participants.length}"${tooltip ? ` title="${esc(`${str.drawerParticipantsLabel}: ${tooltip}`)}"` : ''}>${chain || '<span class="muted">—</span>'}</span>`
 }
 
 export function descriptionOrigin(item: TaskFlowItem): { requester?: string; via?: string } {
@@ -527,8 +544,13 @@ export function itemTokensValueHtml(item: TaskFlowItem): string {
   )
   const cacheNote = usageCacheVisibleNote(tokens, { omitCacheRead: Boolean(cacheHitLabel) })
   const costLabel = formatCostUsdApprox(itemCostUsd(usage))
+  const tokenSeparator = '<span class="exec-token-sep" aria-hidden="true"> · </span>'
+  const tokenSegments = [
+    `<span class="exec-token-seg">${esc(`↑ ${formatTokenCount(tokens.input)}`)}</span>`,
+    `<span class="exec-token-seg">${esc(`↓ ${formatTokenCount(tokens.output)}`)}</span>`
+  ].join(tokenSeparator)
   const mainParts = [
-    `<span class="exec-tokens" title="${esc(titleParts.join(' · '))}">${esc(formatTokenUsageInline(tokens))}</span>`
+    `<span class="exec-tokens" title="${esc(titleParts.join(' · '))}">${tokenSegments}</span>`
   ]
   if (costLabel) {
     mainParts.push(
@@ -955,7 +977,9 @@ export function drawerExecutions(
     const graph = buildDrawerExecutionGraph(item, ownerBot, insights)
     const str = panelStrings(panelState.snapshot)
     const workersCount = graph.nodes.filter((node) => node.kind === 'worker').length
-    const handoffsCount = graph.nodes.filter((node) => node.kind === 'handoff').length
+    const handoffsCount = graph.nodes.filter(
+      (node) => node.kind !== 'root' && node.kind !== 'worker'
+    ).length
     const principalCount = graph.rootId ? 1 : 0
     return renderExecutionGraphBlockHtml({
       item,
@@ -1121,7 +1145,11 @@ export function drawerExecutions(
     .map((session) => drawerDelegatedSessionRow(session, item, now, ownerBot))
     .join('')
   const handoffHtml = `${handoffBlocks.join('')}${legacySessionRows}`
-  const handoffCount = handoffs.length + remainingDelegated.length
+  const delegatedGraphCount = buildDrawerExecutionGraph(item, ownerBot, insights).nodes.filter(
+    (node) => node.kind !== 'root' && node.kind !== 'worker'
+  ).length
+  const renderedDelegatedCount = handoffs.length + remainingDelegated.length
+  const handoffCount = delegatedGraphCount > 0 ? delegatedGraphCount : renderedDelegatedCount
 
   const insightOnlyEntries: DrawerWorkerEntry[] = []
   for (const worker of insightWorkersByDispatch.values()) {

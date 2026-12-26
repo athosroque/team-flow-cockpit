@@ -875,11 +875,23 @@ export function syncDrawerDoneStateDom(): void {
   if (box.getAttribute('data-drawer-done-state') !== state) {
     box.setAttribute('data-drawer-done-state', state)
   }
+  box.classList.toggle('is-expanded', expanded)
+  box.classList.toggle('is-collapsed', !expanded)
   const open = expanded ? 'true' : 'false'
   if (box.getAttribute('data-open') !== open) box.setAttribute('data-open', open)
   const toggle = box.querySelector<HTMLElement>('[data-toggle-drawer-done="1"]')
   if (toggle && toggle.getAttribute('aria-expanded') !== open) {
     toggle.setAttribute('aria-expanded', open)
+  }
+  const preview = box.querySelector<HTMLElement>('[data-done-preview]')
+  if (preview) {
+    const previewState = expanded ? '0' : '1'
+    if (preview.getAttribute('data-done-preview') !== previewState) {
+      preview.setAttribute('data-done-preview', previewState)
+    }
+    if (expanded) preview.setAttribute('hidden', '')
+    else preview.removeAttribute('hidden')
+    if (preview.hidden !== expanded) preview.hidden = expanded
   }
   const body = box.querySelector<HTMLElement>('[data-dom-key="drawer-done-body"]')
   if (body && body.hidden !== !expanded) body.hidden = !expanded

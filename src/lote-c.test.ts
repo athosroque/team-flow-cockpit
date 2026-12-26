@@ -1163,7 +1163,12 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
       itemTokensRowEnd > itemTokensRowStart ? itemTokensRowEnd : undefined
     )
     assert.ok(itemTokensRow.includes('class="exec-tokens"'))
-    assert.ok(itemTokensRow.includes('↑362,2k ↓78,5k'))
+    assert.ok(itemTokensRow.includes('class="exec-token-seg"'))
+    assert.ok(itemTokensRow.includes('↑ 362,2k'))
+    assert.ok(itemTokensRow.includes('↓ 78,5k'))
+    assert.ok(itemTokensRow.includes('class="exec-token-sep"'))
+    assert.ok(itemTokensRow.replace(/<[^>]*>/g, '').includes('↑ 362,2k · ↓ 78,5k'))
+    assert.equal(/(\d|k|M)[↓↻]/.test(itemTokensRow.replace(/<[^>]*>/g, '')), false)
     assert.ok(itemTokensRow.includes('class="pill usage-partial"'))
     assert.ok(itemTokensRow.includes('>parcial<'))
     assert.equal(itemTokensRow.includes('usage-tokens'), false)

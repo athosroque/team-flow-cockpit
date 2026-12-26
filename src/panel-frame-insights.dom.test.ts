@@ -1205,6 +1205,15 @@ test('Drawer Item 161: fluxo Dono → Executor, Handoff → Bot com Abrir chat e
   assert.ok(flowRow.includes('assets/bot-mascots/A1.svg'))
   assert.ok(flowRow.includes('assets/bot-mascots/C1.svg'))
   assert.equal((flowRow.match(/class="avatar xs"/g) ?? []).length, 2)
+  assert.equal(flowRow.includes('owner-model'), false)
+  assert.equal(flowRow.includes('owner-engine'), false)
+  assert.equal(flowRow.includes('owner-chip'), false)
+  const ownerChip = /class="drawer-participant drawer-participant-owner[^"]*"[^>]*title="([^"]*)"/.exec(flowRow)
+  assert.ok(ownerChip, 'chip compacto do dono deve ter title com detalhes')
+  assert.ok(ownerChip[1].includes('Team lead-3D (dono)'))
+  assert.ok(ownerChip[1].includes('Motor OpenCode'))
+  assert.ok(ownerChip[1].includes('Modelo OpenCode Go'))
+  assert.ok(flowRow.includes('class="drawer-flow-name"'))
 
   const handoffStart = html.indexOf('data-exec-handoff="handoff-1"')
   assert.ok(handoffStart > 0)
@@ -1296,6 +1305,13 @@ test('Drawer Item 161: fatiamento compacto, leituras deduplicadas, tempo separad
   const tokenRow = tokenStart >= 0 ? html.slice(tokenStart, tokenEnd > tokenStart ? tokenEnd : undefined) : ''
   assert.ok(tokenRow.includes('item-cache-hit'))
   assert.ok(tokenRow.includes('cache hit ~96,8% · 17,9M lidos'))
+  assert.ok(tokenRow.includes('class="exec-token-seg"'))
+  assert.ok(tokenRow.includes('↑ 590,0k'))
+  assert.ok(tokenRow.includes('↓ 12,0k'))
+  assert.ok(tokenRow.includes('class="exec-token-sep"'))
+  const tokenText = tokenRow.replace(/<[^>]*>/g, '')
+  assert.ok(tokenText.includes('↑ 590,0k · ↓ 12,0k'))
+  assert.equal(/(\d|k|M)[↓↻]/.test(tokenText), false)
 
   harness.openItem(findItem(harness, 150))
   await harness.flush()
@@ -1678,6 +1694,110 @@ test('Drawer Item 172: BOTS PARTICIPANTES inclui handoffs frescos (Orca-Dev) mes
   assert.ok(html.includes('Orca-Dev · Handoff'))
   assert.ok(html.includes('data-exec-graph-node="root"'))
   assert.equal(html.includes('Validador-Entregas'), false)
+  harness.closeDrawer()
+})
+
+test('Item 178: cabeçalho EXECUÇÕES alinha Handoffs (H) aos nós delegados do Grafo DAG', async () => {
+  const harness = await prepareTest()
+  const devBot: BotNode = {
+    ...makeBot(),
+    id: 'bot-orca-dev',
+    name: 'Orca-Dev',
+    folder: 'orca-dev',
+    roleLabel: 'Dev',
+    fullRoleLabel: 'Dev',
+    avatar: { kind: 'asset', src: 'assets/bot-mascots/C1.svg' },
+    accentHex: '#0284c7'
+  }
+  const valBot: BotNode = {
+    ...makeBot(),
+    id: 'bot-val-185',
+    name: 'Validador-Entregas',
+    folder: 'validador-entregas',
+    roleLabel: 'Validador',
+    fullRoleLabel: 'Validador',
+    avatar: { kind: 'asset', src: 'assets/bot-mascots/D1.svg' },
+    accentHex: '#7c3aed'
+  }
+  const item185 = makeItem(185, 'Item 185 com 7 nós no grafo', {
+    ownerBotId: 'bot-team',
+    ownerBotName: 'Team lead-3D',
+    assigneeBotName: 'Validador-Entregas',
+    linkedDispatches: ['ctx_185_w1', 'ctx_185_w2', 'ctx_185_w3', 'ctx_185_w4'],
+    updatedAtMs: NOW - 1_000,
+    usage: {
+      timeStatus: 'running',
+      createdAtMs: NOW - 3_600_000,
+      tokensPartial: false,
+      tokens: { input: 1_000, output: 100, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+      principal: {
+        chatId: 'chat-185-owner',
+        tokens: { input: 1_000, output: 100, cacheRead: 0, cacheWrite: 0, reasoning: 0 }
+      },
+      delegatedSessions: [
+        {
+          sessionId: 'sess-185-dev',
+          chatId: 'sess-185-dev',
+          messageId: 'msg-185-dev',
+          depth: 1,
+          createdAtMs: NOW - 3_000_000,
+          targetBotId: 'bot-orca-dev',
+          targetBotName: 'Orca-Dev',
+          targetBotFolder: 'orca-dev'
+        }
+      ]
+    }
+  })
+  const insights185: ItemInsights = {
+    ...emptyInsights(185, { found: true }),
+    handoffs: [
+      {
+        id: 'handoff-185',
+        sessionId: 'sess-185-dev',
+        chatId: 'sess-185-dev',
+        messageId: 'msg-185-dev',
+        handoffMessageId: 'msg-185-dev',
+        subject: 'Delegar entrega 185',
+        depth: 1,
+        createdAtMs: NOW - 3_000_000,
+        targetBotId: 'bot-orca-dev',
+        targetBotName: 'Orca-Dev',
+        targetBotFolder: 'orca-dev',
+        workerDispatchIds: [],
+        workers: []
+      }
+    ],
+    workers: { total: 0, highContextCount: 0, items: [] }
+  }
+  const current = harness.currentSnapshot()
+  await harness.updateSnapshot({
+    bots: [
+      ...current.bots.filter((bot) => bot.id !== 'bot-orca-dev' && bot.id !== 'bot-val-185'),
+      devBot,
+      valBot
+    ],
+    sessionBots: {},
+    items: [...current.items.filter((entry) => entry.number !== 185), item185]
+  })
+  harness.responders.set(185, () => insights185)
+  harness.openItem(findItem(harness, 185))
+  await harness.flush()
+
+  clickDrawerControl(harness, { execView: 'list' })
+  let html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-view-active="list"'))
+  assert.equal(
+    /class="exec-counts"[^>]*>([^<]*)</.exec(html)?.[1] ?? '',
+    'Workers (4) · Bot principal (1) · Handoffs (2)'
+  )
+
+  clickDrawerControl(harness, { execView: 'graph' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-count="7"'))
+  assert.equal(
+    /class="exec-counts"[^>]*>([^<]*)</.exec(html)?.[1] ?? '',
+    'Workers (4) · Bot principal (1) · Handoffs (2)'
+  )
   harness.closeDrawer()
 })
 

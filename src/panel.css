@@ -1011,6 +1011,9 @@ html, body {
   flex: 0 1 auto; min-width: 0; max-width: 100%;
 }
 .drawer-participant-step > .drawer-participant { min-width: 0; max-width: 100%; }
+.drawer-meta-participants .drawer-participant-step { flex-wrap: nowrap; }
+.drawer-meta-participants .drawer-participant { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; white-space: nowrap; }
+.drawer-meta-participants .drawer-flow-name { min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; }
 .drawer-flow-bot .avatar, .drawer-participant-owner .avatar { flex: 0 0 auto; border-radius: 50%; overflow: hidden; }
 .drawer-flow-name { min-width: 0; overflow-wrap: anywhere; }
 .drawer-participant { flex: 0 1 auto; }
@@ -1393,7 +1396,7 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .exec-inspector .exec-row.is-failed { background: transparent; }
 .exec-inspector .exec-principal-name { min-width: 0; overflow-wrap: anywhere; }
 .exec-inspector .exec-role-tag { color: var(--tf-bot-handoff-ink); font-weight: 700; border: 1px solid color-mix(in srgb, var(--tf-bot-handoff) 40%, var(--tf-border)); border-radius: 999px; padding: 0 5px; font-size: 9px; line-height: 1.5; }
-.exec-inspector .exec-tokens { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 4px; max-width: 100%; white-space: normal; line-height: 1.4; }
+.exec-inspector .exec-tokens, .drawer-meta-tokens .exec-tokens { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 4px; max-width: 100%; white-space: normal; line-height: 1.4; }
 .exec-token-seg { white-space: nowrap; }
 .exec-token-sep { opacity: .62; }
 .exec-inspector-telemetry { display: inline-flex; align-items: center; border: 1px solid var(--tf-border); border-radius: 999px; padding: 0 6px; font-size: 9.5px; font-weight: 700; line-height: 1.5; white-space: nowrap; }
