@@ -5264,3 +5264,149 @@ test('Item 175: header de Handoff roxo, bloco expandido com remetente real e sem
     dom.dispose()
   }
 })
+
+function item175TruncatedHandoffSnapshot(options: {
+  title: string
+  prompt: string
+  promptTruncated?: string
+}): TelemetrySnapshot {
+  const chatId = 'chat-handoff-175'
+  const dispatchId = `session:bot-orca-dev-175:${chatId}`
+  const sessionBase = item145Worker(
+    'bot-orca-dev-175',
+    'Orca-Dev',
+    dispatchId,
+    'antigravity',
+    options.title
+  )
+  const session: WorkerExecution = {
+    ...sessionBase,
+    kind: 'session',
+    homeChat: false,
+    chatId,
+    title: options.title,
+    fullTitle: options.title,
+    prompt: options.promptTruncated ?? options.prompt,
+    fullPrompt: options.prompt,
+    workspaceId: 'ws-handoff-175',
+    workspaceLabel: 'Orca-Dev',
+    effort: 'HIGH',
+    originSessionId: 'origin-session-175'
+  }
+  delete (session as { worktreeBranch?: string }).worktreeBranch
+  const bot = makeBot({
+    id: 'bot-orca-dev-175',
+    name: 'Orca-Dev',
+    agent: 'antigravity',
+    rawAgent: 'antigravity/gemini-4-neon',
+    liveProvider: 'antigravity',
+    modelLabel: 'Antigravity · gemini-4-neon',
+    effort: 'HIGH',
+    liveState: 'working',
+    chatRounds: item145CleanSeries(),
+    chatTelemetryAvailable: true,
+    hasLocalTelemetry: true,
+    modelContextLimit: 1_000_000,
+    activeWorkers: [session]
+  })
+  return {
+    generatedAtMs: NOW,
+    revision: 175,
+    bots: [bot],
+    sessionBots: {},
+    items: [],
+    edges: [],
+    summary: {
+      needsYou: 0,
+      inProgress: 0,
+      waiting: 0,
+      activeWorkersLocal: 1,
+      activeWorkersSsh: 0
+    },
+    warnings: []
+  }
+}
+
+async function mountItem175TruncatedHandoff(
+  tag: string,
+  options: { title: string; prompt: string; promptTruncated?: string }
+): Promise<{ dom: ReturnType<typeof createDom>; thread: () => string }> {
+  const snapshot = item175TruncatedHandoffSnapshot(options)
+  const dom = createDom(snapshot)
+  await mountPanelFrameFresh(tag)
+  for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+    await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+  }
+  clickDom(dom, { toggleThread: 'session:bot-orca-dev-175:chat-handoff-175' })
+  return {
+    dom,
+    thread: () => sliceThread(dom.root.innerHTML, 'session:bot-orca-dev-175:chat-handoff-175')
+  }
+}
+
+test('Item 175: subject truncado sem reticencias no prompt (~200 chars) nao repete titulo da barra-pai', async () => {
+  const { dom, thread } = await mountItem175TruncatedHandoff('item175-truncated-live', {
+    title: 'Orca-Dev: Item 175: Validacao PR #71 (Team Flow Cockpit — Handoff ativo…',
+    prompt:
+      '──── From: ORCA_SESSION_ID:3EAA4CEA-12B1-48AC-B99D-DF14E626B650 (orca_session_id:3eaa4cea-12b1-48ac-b99d-df14e626b650) (handoff) ──── Subject: Item 175: Validacao PR #71 (Team Flow Cockpit — Handoff a'
+  })
+  try {
+    const html = thread()
+    assert.ok(html.includes('class="pedido-mail"'))
+    assert.ok(html.includes('class="pedido-mail-name" title="Orca-Dev">Orca-Dev</span>'))
+    assert.ok(html.includes('<span class="pedido-mail-type" title="Tipo de mensagem: handoff">handoff</span>'))
+    assert.equal(html.includes('pedido-mail-subject'), false)
+    assert.equal(html.includes('pedido-mail-extra'), false)
+    assert.equal(html.includes('— Handoff a</span>'), false)
+  } finally {
+    dom.dispose()
+  }
+})
+
+test('Item 175: barra-pai truncada com reticencias e mail.subject mais longo nao repete titulo', async () => {
+  const { dom, thread } = await mountItem175TruncatedHandoff('item175-truncated-parent', {
+    title: 'Orca-Dev: Item 175: Validacao PR #71 (Team Flow Cockpit — Handoff ativo…',
+    prompt:
+      '──── From: ORCA_SESSION_ID:3EAA4CEA-12B1-48AC-B99D-DF14E626B650 (handoff) ────\nSubject: Item 175: Validacao PR #71 (Team Flow Cockpit — Handoff ativo completo)'
+  })
+  try {
+    const html = thread()
+    assert.ok(html.includes('class="pedido-mail-name" title="Orca-Dev">Orca-Dev</span>'))
+    assert.ok(html.includes('>handoff</span>'))
+    assert.equal(html.includes('pedido-mail-subject'), false)
+    assert.equal(html.includes('pedido-mail-extra'), false)
+  } finally {
+    dom.dispose()
+  }
+})
+
+test('Item 175: assunto realmente distinto continua exibido no bloco de Handoff', async () => {
+  const { dom, thread } = await mountItem175TruncatedHandoff('item175-distinct-subject', {
+    title: 'Orca-Dev: Item 175: Validacao PR #71 (Team Flow Cockpit — Handoff ativo…',
+    prompt:
+      '──── From: ORCA_SESSION_ID:3EAA4CEA-12B1-48AC-B99D-DF14E626B650 (handoff) ────\nSubject: Item 175: Revisar contrato de entrega dos workers filhos'
+  })
+  try {
+    const html = thread()
+    assert.ok(html.includes('pedido-mail-subject'))
+    assert.ok(html.includes('Revisar contrato de entrega'))
+    assert.ok(html.includes('class="pedido-mail-name" title="Orca-Dev">Orca-Dev</span>'))
+  } finally {
+    dom.dispose()
+  }
+})
+
+test('Item 175: prefixo duplicado com acentos e espacos preserva o complemento real inteiro', async () => {
+  const { dom, thread } = await mountItem175TruncatedHandoff('item175-accented-prefix', {
+    title: 'Orca-Dev: Ação  com   acentos',
+    prompt: 'Ação com acentos Complemento real'
+  })
+  try {
+    const html = thread()
+    assert.ok(html.includes('class="pedido-text"'))
+    assert.ok(html.includes('class="pedido-text" title="Ação com acentos Complemento real">Complemento real</span>'))
+    assert.equal(html.includes('>Complemento rea<'), false)
+  } finally {
+    dom.dispose()
+  }
+})

@@ -452,7 +452,42 @@ function comparablePedidoText(value: string): string {
     .toLowerCase()
 }
 
-function complementaryMailBodyText(mail: ParsedAgentMail, subject: string): string {
+const MIN_TRUNCATED_PEDIDO_PREFIX = 12
+const MIN_STEM_PEDIDO_PREFIX = 16
+
+function hasTrailingPedidoEllipsis(value: string): boolean {
+  return /(?:\.{3,}|…)\s*$/u.test(value.trim())
+}
+
+export function isDuplicatePedidoSubject(subjectFull: string, duplicateSubject: string): boolean {
+  const subNorm = comparablePedidoText(subjectFull)
+  const dupNorm = comparablePedidoText(duplicateSubject)
+  if (!subNorm || !dupNorm) return false
+  if (subNorm === dupNorm) return true
+  if (subNorm.length >= MIN_TRUNCATED_PEDIDO_PREFIX && dupNorm.startsWith(subNorm)) return true
+  if (subNorm.startsWith(dupNorm)) {
+    if (dupNorm.length >= MIN_TRUNCATED_PEDIDO_PREFIX && hasTrailingPedidoEllipsis(duplicateSubject)) {
+      return true
+    }
+    if (dupNorm.length >= MIN_STEM_PEDIDO_PREFIX) return true
+  }
+  return false
+}
+
+function lineDuplicatesPedidoSubject(
+  line: string,
+  subject: string,
+  duplicateSubject: string
+): boolean {
+  if (isDuplicatePedidoSubject(line, subject)) return true
+  return Boolean(duplicateSubject) && isDuplicatePedidoSubject(line, duplicateSubject)
+}
+
+function complementaryMailBodyText(
+  mail: ParsedAgentMail,
+  subject: string,
+  duplicateSubject = ''
+): string {
   const subjectNorm = comparablePedidoText(subject)
   const parts: string[] = []
   for (const line of (mail.fullPrompt ?? '').split(/\r?\n/)) {
@@ -464,19 +499,51 @@ function complementaryMailBodyText(mail: ParsedAgentMail, subject: string): stri
     const cleaned = cleanPedidoTooltip(raw) ?? raw
     if (!cleaned) continue
     if (comparablePedidoText(cleaned) === subjectNorm) continue
+    if (lineDuplicatesPedidoSubject(cleaned, subject, duplicateSubject)) continue
     parts.push(cleaned)
   }
   const text = parts.join(' ').trim()
-  return text && comparablePedidoText(text) !== subjectNorm ? text : ''
+  if (!text || comparablePedidoText(text) === subjectNorm) return ''
+  return lineDuplicatesPedidoSubject(text, subject, duplicateSubject) ? '' : text
+}
+
+function stripLeadingPedidoPrefix(raw: string, subjectNorm: string): string | undefined {
+  const chars = Array.from(raw)
+  let norm = ''
+  let matchedCount = -1
+  for (let index = 0; index < chars.length; index += 1) {
+    const folded = chars[index].normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    for (const piece of folded) {
+      if (/\s/.test(piece)) {
+        if (!norm || norm.endsWith(' ')) continue
+        norm += ' '
+      } else {
+        norm += piece
+      }
+    }
+    const trimmed = norm.trim()
+    if (matchedCount < 0) {
+      if (trimmed === subjectNorm) matchedCount = index + 1
+      else if (!subjectNorm.startsWith(trimmed)) return undefined
+    } else if (trimmed !== subjectNorm) {
+      break
+    }
+  }
+  if (matchedCount < 0) return undefined
+  return raw.slice(chars.slice(0, matchedCount).join('').length)
 }
 
 function stripDuplicatePedidoPrefix(raw: string, subject: string): string {
   const subjectNorm = comparablePedidoText(subject)
   if (!subjectNorm) return raw
-  if (comparablePedidoText(raw) === subjectNorm) return ''
   const rawNorm = comparablePedidoText(raw)
+  if (!rawNorm) return raw
+  if (rawNorm === subjectNorm) return ''
+  if (rawNorm.length >= MIN_TRUNCATED_PEDIDO_PREFIX && subjectNorm.startsWith(rawNorm)) return ''
   if (rawNorm.startsWith(subjectNorm)) {
-    const rest = raw.slice(subject.length).replace(/^[\s·:;\-–—]+/, '').trim()
+    const withoutPrefix = stripLeadingPedidoPrefix(raw, subjectNorm)
+    const rest = (withoutPrefix ?? '').replace(/^[\s·:;\-–—]+/, '').trim()
+    if (!rest) return ''
     return comparablePedidoText(rest) === subjectNorm ? '' : rest
   }
   return raw
@@ -552,12 +619,12 @@ export function agentMailPedidoHtml(
   const subjectFull = cleanPedidoTooltip(mail.subject) || senderName
   const duplicateSubject = cleanPedidoTooltip(options.duplicateSubject ?? '')
   const subjectIsDuplicate = Boolean(
-    subjectFull &&
-      duplicateSubject &&
-      comparablePedidoText(subjectFull) === comparablePedidoText(duplicateSubject)
+    subjectFull && duplicateSubject && isDuplicatePedidoSubject(subjectFull, duplicateSubject)
   )
   const subject = subjectIsDuplicate ? '' : truncatePedidoText(subjectFull)
-  const extra = subjectIsDuplicate ? complementaryMailBodyText(mail, subjectFull) : ''
+  const extra = subjectIsDuplicate
+    ? complementaryMailBodyText(mail, subjectFull, duplicateSubject)
+    : ''
   const extraVisible = extra ? truncatePedidoText(extra) : ''
   const tooltip =
     cleanPedidoTooltip(`${senderName}${typeLabel ? ` (${typeLabel})` : ''}: ${subjectFull}`) ??
