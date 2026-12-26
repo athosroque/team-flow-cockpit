@@ -16,8 +16,9 @@ Plugin Orca público `team-flow-cockpit` (v1.3.0, `trusted-worker`, painel `miss
 - Chat/Home (145/148/158): **Opção C** com Home limpa, `recentNonHomeChat`, `bot-secondary-chat-link`; `chat-origin.ts` (`resolveChatOrigin`, `Passado por`/`Sent by`).
 - #162: `truncatePedidoText` (`pedido-text.ts`), `friendlyWorkerTag`/`⚡ WORKER #N` (`subcard-view.ts`); `expandedThreadCharts` resetam em `pagehide`.
 - #167: subcard worker 3 linhas (`.thread-row-1/2/3`); pílula `ctx` (`data-toggle-thread-chart`) abre `.thread-chart-panel`; Tools/Tarefas na L3.
-- #169: EXECUÇÕES padrão em Grafo DAG SVG + toggle `Grafo | Lista` e inspetor; `src/data/execution-graph.ts` + `src/panel/execution-graph.ts`; estado `execGraph*` persiste no patch; `data-exec-graph-node`/`data-exec-view`, Enter/Space e delegação em `events.ts`.
-- #170 (Opção 4): chat-pai Handoff (roxo) ou Chat direto (azul) acima dos workers filhos reais (`creatorSessionId`/`chatId` via `buildChatHierarchy`/`src/data/chat-parent.ts`) em conector `.bot-chat-children[data-chat-kind]`; barra `Handoff · <Remetente>`/`Chat`, `ctx X% · Nr`, `· agora`/`· há Nm`; órfãos sem barra falsa; patch preserva toggles.
+- #169: EXECUÇÕES em Grafo DAG SVG + toggle `Grafo | Lista`/inspetor (`data/execution-graph.ts`, `panel/execution-graph.ts`); `execGraph*` persiste no patch; Enter/Space e delegação em `events.ts`.
+- #170 (Opção 4): chat-pai Handoff (roxo) ou Chat direto (azul) acima dos workers filhos (`creatorSessionId`/`chatId`, `buildChatHierarchy`) em `.bot-chat-children[data-chat-kind]`; barra `Handoff · <Remetente>`/`Chat`, `ctx X% · Nr`, tempo relativo; órfãos sem barra falsa.
+- #171: `normalizeStatusKey`/`questionPreview` em `view-helpers.ts`; Needs you âmbar em 3 níveis (topbar `? N Você`, card `? Precisa de você` + prévia, bot anel/selo `?` + badge `? N`) no `patchTelemetryDom`.
 
 ## Dados críticos (âncoras exatas)
 
@@ -56,7 +57,7 @@ Plugin Orca público `team-flow-cockpit` (v1.3.0, `trusted-worker`, painel `miss
 - **Proibido `?query` em imports dinâmicos de teste** (quebra o CI `orca plugin test`).
 - **CSP e `patchContainerHtml`**: `panel.html` com `default-src 'none'`, `script-src 'self'`, `connect-src 'none'`; proibido handler inline; `<template>` inerte/DOM seguro e delegação com `addEventListener`; `patchContainerHtml` preserva foco, hover, `<details>` e Drawer.
 - **Datas em BRT**: `America/Sao_Paulo` via `brt-time.ts`/`view-helpers.ts`, sem UTC cru.
-- **Cores dos cards (166)**: verde (`--tf-bot-green`/`--tf-bot-home`/`--tf-bot-worker`) = execução saudável; azul (`--tf-bot-chat`) = chat novo; roxo (`--tf-bot-handoff`/alias `--tf-review`) = delegação/handoff; âmbar (`--tf-needs`/`--tf-token-miss`/`--tf-ctx-*`) = alertas; cinza (`--tf-bot-idle`) = ocioso; `BotDelegationLiveLine.liveTone` colore o dropdown; barra-pai/conector usam o token do chat-pai.
+- **Cores dos cards (166)**: verde (`--tf-bot-green`/`-home`/`-worker`) = saudável; azul (`--tf-bot-chat`) = chat novo; roxo (`--tf-bot-handoff`=`--tf-review`) = delegação; âmbar (`--tf-needs`/`--tf-token-miss`/`--tf-ctx-*`) = alertas; cinza (`--tf-bot-idle`) = ocioso; `BotDelegationLiveLine.liveTone` no dropdown; barra-pai usa token do chat-pai.
 - **Grafo DAG (169)**: SVG puro/CSP-safe; raiz azul, handoff roxo, workers verde/âmbar/cinza; seleção inteligente (em andamento > alerta/pico > último > handoff > raiz) preservada no refresh; toggle em `panelState`; cálculo sem `node:*` e sem inflar snapshot.
 - **Base + Δ (167)**: base=`min(ctx[i],ctx[i-1])` (0 em R1); Δ=`max(0,diff)`; queda=base `ctx[i]`+Δ negativo sem NaN; miss âmbar (`bot-seg-miss`); tooltip real.
 - **UTF-8 sem BOM + LF** em todos os arquivos; `.gitattributes` usa `* -text`.

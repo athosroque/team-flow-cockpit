@@ -961,6 +961,25 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         addGroup('drawer-insights-notes', drawerInsights.querySelector('.insights-notes'))
       }
 
+      const pipeRows = []
+      for (const row of document.querySelectorAll('.pipe-row')) {
+        if (!isVisible(row)) continue
+        const stage = row.querySelector('.pipe-stage')
+        const item = row.querySelector('.pipe-item')
+        if (!stage || !item) continue
+        const badge = stage.querySelector('.stage-badge') ?? stage
+        if (!isVisible(item) || !isVisible(badge)) continue
+        pipeRows.push({
+          viewport,
+          rowKey: row.getAttribute('data-open-item') || row.getAttribute('data-dom-key') || '',
+          label: labelOf(row),
+          stage: rectOf(stage),
+          badge: rectOf(badge),
+          item: rectOf(item),
+          viewportWidth: window.innerWidth
+        })
+      }
+
       return {
         clickableCursors,
         staticControls,
@@ -968,7 +987,8 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         overflow,
         siblingGroups,
         visibilityElements,
-        execGraphNodes
+        execGraphNodes,
+        pipeRows
       }
     },
     {
@@ -1255,7 +1275,8 @@ async function runScenario(browser, origin, scenario, outDir) {
       overflow: cssParts.flatMap((part) => part.overflow),
       siblingGroups: cssParts.flatMap((part) => part.siblingGroups),
       visibilityElements: cssParts.flatMap((part) => part.visibilityElements ?? []),
-      execGraphNodes: cssParts.flatMap((part) => part.execGraphNodes ?? [])
+      execGraphNodes: cssParts.flatMap((part) => part.execGraphNodes ?? []),
+      pipeRows: cssParts.flatMap((part) => part.pipeRows ?? [])
     }
     const baseGeometry = evaluateCssGeometry(combined)
     const hostFilterGeometry = evaluateHostFilterGeometry({

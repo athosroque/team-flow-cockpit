@@ -23,9 +23,12 @@ import {
   isRedundantNextStep,
   lastWorkspaceWorkerIndices,
   planTimelineRows,
+  extractRawQuestionText,
+  normalizeStatusKey,
   prLabelForItem,
   prStateLabel,
   prStateTone,
+  questionPreviewText,
   resolveHostDisplay,
   sortItems,
   stageLongLabel,
@@ -299,6 +302,126 @@ test('deriveStatus trata needs-you e waiting mesmo com dispatch ativo', () => {
     deriveStatus(item({ number: 12, title: 'x', status: 'waiting' }), ctx),
     'waiting'
   )
+  for (const rawStatus of ['needs_you', 'needsYou', 'needs you', 'waiting_for_owner', 'waiting-for-owner']) {
+    assert.equal(
+      deriveStatus(
+        item({
+          number: 13,
+          title: 'x',
+          status: rawStatus,
+          links: [{ kind: 'dispatch', ref: 'ctx_live', state: 'working', startedAt: NOW - 1_000 }]
+        }),
+        ctx
+      ),
+      'needs-you',
+      `${rawStatus} deve virar needs-you mesmo com dispatch ativo`
+    )
+  }
+  assert.equal(normalizeStatusKey('needs_you'), 'needs-you')
+  assert.equal(normalizeStatusKey('needsYou'), 'needs-you')
+  assert.equal(normalizeStatusKey('waiting_for_owner'), 'needs-you')
+  assert.equal(normalizeStatusKey('working'), 'in-progress')
+  assert.equal(normalizeStatusKey('in_progress'), 'in-progress')
+  assert.equal(normalizeStatusKey('canceled'), 'cancelled')
+  assert.equal(
+    deriveStatus(item({ number: 14, title: 'cancelado', status: 'canceled' }), ctx),
+    'done'
+  )
+  assert.equal(
+    deriveStatus(
+      item({
+        number: 15,
+        title: 'Em curso com texto qualquer',
+        status: 'in_progress',
+        question: 'Texto residual que não é Needs you'
+      }),
+      ctx
+    ),
+    'in-progress'
+  )
+})
+
+test('snapshot: status real do Orca needs_you conta em Você/needsYouCount e expõe prévia enxuta da pergunta', () => {
+  const snap = snapshotForItems([
+    item({
+      number: 20,
+      title: 'Decidir merge',
+      status: 'needs_you',
+      links: [{ kind: 'dispatch', ref: 'ctx_live', state: 'working', startedAt: NOW - 1_000 }],
+      question: {
+        eventId: 'e1938',
+        text: 'Contexto longo do comentário\ncom quebras',
+        gist: 'Resumo',
+        decisions: [{ question: 'Aprova fazer o merge do Grafo DAG Vertical na master?', options: [] }]
+      }
+    })
+  ])
+  const entry = snap.items.find((candidate) => candidate.number === 20)
+  assert.ok(entry)
+  assert.equal(entry?.status, 'needs-you')
+  assert.equal(entry?.question, 'Aprova fazer o merge do Grafo DAG Vertical na master?')
+  assert.equal(entry?.questionPreview, 'Aprova fazer o merge do Grafo DAG Vertical na master?')
+  assert.equal(snap.summary.needsYou, 1)
+  const bot = snap.bots.find((candidate) => candidate.id === 'bot-fe')
+  assert.equal(bot?.needsYouCount, 1)
+  assert.equal(bot?.liveState, 'needs-you')
+  assert.equal(entry?.currentStage, 'human-gate')
+})
+
+test('prévia da pergunta trunca em ~120 chars com … e sanitiza quebra de linha; sem pergunta não há linha', () => {
+  const long = `Aprovar   <script>alert("x")</script> & ${'detalhe '.repeat(40)}?`
+  const preview = questionPreviewText(long)
+  assert.ok(preview.length <= 120, `prévia deveria caber em 120 chars (${preview.length})`)
+  assert.ok(preview.endsWith('…'))
+  assert.equal(/[\r\n]/.test(preview), false)
+  assert.equal(preview.includes('  '), false)
+  assert.equal(questionPreviewText({ decisions: [{ question: 'Linha 1\nLinha 2?' }] }), 'Linha 1 Linha 2?')
+  assert.equal(
+    extractRawQuestionText({ questions: [{ prompt: 'Pergunta do ask?' }], text: 'contexto' }),
+    'Pergunta do ask?'
+  )
+
+  const snap = snapshotForItems([
+    item({ number: 21, title: 'Sem pergunta', status: 'needs_you' }),
+    item({ number: 22, title: 'Pergunta longa', status: 'needs_you', question: long }),
+    item({
+      number: 23,
+      title: 'Em curso com pergunta residual',
+      status: 'in_progress',
+      question: 'Não sou Needs you?'
+    })
+  ])
+  const noQuestion = snap.items.find((candidate) => candidate.number === 21)
+  const longItem = snap.items.find((candidate) => candidate.number === 22)
+  const residual = snap.items.find((candidate) => candidate.number === 23)
+  assert.equal(noQuestion?.questionPreview, undefined)
+  assert.equal(noQuestion?.question, undefined)
+  assert.ok(longItem?.questionPreview && longItem.questionPreview.length <= 120)
+  assert.ok(longItem?.questionPreview?.endsWith('…'))
+  assert.equal(residual?.status, 'in-progress')
+  assert.equal(residual?.questionPreview, undefined)
+})
+
+test('snapshot: pergunta longa em needs_you cabe no teto de 256 KiB com questionPreview enxuta', () => {
+  const huge = `Aprovar ${'x'.repeat(10_000)}?`
+  const snap = snapshotForItems(
+    Array.from({ length: 20 }, (_, index) =>
+      item({
+        number: 120 + index,
+        title: `Decidir ${index}`,
+        status: 'needs_you',
+        question: huge
+      })
+    )
+  )
+  const budget = compactSnapshotToByteBudget(snap, 256 * 1024)
+  assert.equal(budget.withinBudget, true)
+  assert.ok(budget.bytes <= 256 * 1024)
+  for (const entry of budget.snapshot.items) {
+    if (entry.status !== 'needs-you') continue
+    assert.ok(entry.questionPreview, 'questionPreview deveria sobreviver à compactação')
+    assert.ok((entry.questionPreview ?? '').length <= 120)
+  }
 })
 
 test('dedupe: bot com worker ativo e worktree em execução não ganha sessão duplicada', () => {
@@ -2620,7 +2743,8 @@ test('buildItemTimeline devolve nós e workspace mais recente sem depender do sn
 // --- Esteira: STATUS (Opção A) e ABERTO HÁ ----------------------------------------------
 
 test('taskStatusPillLabel: Opção A legível alinhada à legenda', () => {
-  assert.equal(taskStatusPillLabel('needs-you'), '● Você')
+  assert.equal(taskStatusPillLabel('needs-you'), '? Precisa de você')
+  assert.equal(taskStatusPillLabel('needs_you'), '? Precisa de você')
   assert.equal(taskStatusPillLabel('blocked'), '● Erro')
   assert.equal(taskStatusPillLabel('in-progress'), '● Ativo')
   assert.equal(taskStatusPillLabel('reviewing'), '● Revisão')

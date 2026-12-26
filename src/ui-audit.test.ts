@@ -1276,6 +1276,47 @@ test('css-geometry: colisão geométrica > 1px entre irmãos falha e absolute é
   assert.equal(decorativeAbsolute.ok, true)
 })
 
+test('css-geometry: status e item de .pipe-row sem sobreposição em 420/560/920 e falha quando badge invade ITEM', () => {
+  const clean = evaluateCssGeometry(
+    geometryInput({
+      pipeRows: [
+        {
+          viewport: '420px',
+          rowKey: 'local:bot-a:302',
+          badge: { left: 7, top: 5, right: 114, bottom: 21 },
+          item: { left: 135, top: 5, right: 260, bottom: 21 }
+        },
+        {
+          viewport: '920px',
+          rowKey: 'local:bot-b:402',
+          badge: { left: 7, top: 5, right: 114, bottom: 21 },
+          item: { left: 135, top: 5, right: 300, bottom: 21 }
+        }
+      ]
+    })
+  )
+  assert.equal(clean.ok, true)
+  assert.equal(clean.results.find((item) => item.id === 'pipe-row-status-item-no-overlap').ok, true)
+
+  for (const viewport of ['420px', '560px', '920px']) {
+    const colliding = evaluateCssGeometry(
+      geometryInput({
+        pipeRows: [
+          {
+            viewport,
+            rowKey: 'local:bot-a:302',
+            badge: { left: 7, top: 5, right: 128, bottom: 21 },
+            item: { left: 89, top: 5, right: 240, bottom: 21 }
+          }
+        ]
+      })
+    )
+    assert.equal(colliding.ok, false, `colisão em ${viewport} deveria falhar`)
+    assert.equal(colliding.results.find((item) => item.id === 'pipe-row-status-item-no-overlap').ok, false)
+    assert.ok(colliding.issues.some((issue) => issue.rule === 'pipe-row-status-item-overlap'))
+  }
+})
+
 test('css-geometry: caso positivo limpo retorna PASS', () => {
   const result = evaluateCssGeometry(geometryInput())
   assert.equal(result.ok, true)

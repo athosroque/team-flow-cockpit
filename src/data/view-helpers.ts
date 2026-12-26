@@ -643,11 +643,98 @@ export function stageLongLabel(
   return custom || STAGE_LONG[stage] || stage
 }
 
-function normalizeStatusKey(value: unknown): string {
-  return String(value ?? '')
+const TASK_STATUS_ALIASES: Record<string, string> = {
+  'needs-you': 'needs-you',
+  needsyou: 'needs-you',
+  needs: 'needs-you',
+  'waiting-for-owner': 'needs-you',
+  waitingforowner: 'needs-you',
+  'waiting-on-owner': 'needs-you',
+  'human-gate': 'needs-you',
+  'in-progress': 'in-progress',
+  inprogress: 'in-progress',
+  working: 'in-progress',
+  active: 'in-progress',
+  running: 'in-progress',
+  reviewing: 'reviewing',
+  waiting: 'waiting',
+  planned: 'planned',
+  done: 'done',
+  completed: 'done',
+  blocked: 'blocked',
+  cancelled: 'cancelled',
+  canceled: 'cancelled'
+}
+
+/**
+ * Normaliza status bruto do Orca (`needs_you`, `working`, `canceled`, camelCase/snake_case)
+ * para a chave canônica hifenizada do painel. Nunca depende de texto de pergunta/descrição.
+ */
+export function normalizeStatusKey(value: unknown): string {
+  const raw = String(value ?? '')
     .trim()
     .toLowerCase()
-    .replace(/[\s_]+/g, '-')
+  if (!raw) return ''
+  const hyphen = raw.replace(/[\s_]+/g, '-')
+  const compact = raw.replace(/[\s_-]+/g, '')
+  return TASK_STATUS_ALIASES[hyphen] ?? TASK_STATUS_ALIASES[compact] ?? hyphen
+}
+
+export const QUESTION_PREVIEW_MAX_CHARS = 120
+
+function questionInlineText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const clean = value
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return clean || undefined
+}
+
+function questionFromCollection(value: unknown): string | undefined {
+  const entries = Array.isArray(value) ? value : value && typeof value === 'object' ? [value] : []
+  for (const entry of entries) {
+    if (typeof entry === 'string') {
+      const text = questionInlineText(entry)
+      if (text) return text
+      continue
+    }
+    if (!entry || typeof entry !== 'object') continue
+    const record = entry as Record<string, unknown>
+    for (const key of ['question', 'prompt', 'text', 'gist', 'label']) {
+      const text = questionInlineText(record[key])
+      if (text) return text
+    }
+  }
+  return undefined
+}
+
+/**
+ * Extrai a pergunta aberta real do `question` do Orca (`needs_you`): aceita string ou objeto
+ * (`decisions[].question`, `questions[].prompt`, `text`, `gist`), sanitizando quebras de linha.
+ */
+export function extractRawQuestionText(question: unknown): string | undefined {
+  if (typeof question === 'string') return questionInlineText(question)
+  if (!question || typeof question !== 'object') return undefined
+  const record = question as Record<string, unknown>
+  const structured =
+    questionFromCollection(record.decisions) ?? questionFromCollection(record.questions)
+  if (structured) return structured
+  for (const key of ['text', 'gist', 'question', 'prompt']) {
+    const text = questionInlineText(record[key])
+    if (text) return text
+  }
+  return undefined
+}
+
+/** Texto da prévia da pergunta em 1 linha, truncado em ~120 chars com `…`. */
+export function questionPreviewText(value: unknown, max = QUESTION_PREVIEW_MAX_CHARS): string {
+  const raw =
+    typeof value === 'string' ? questionInlineText(value) : extractRawQuestionText(value)
+  if (!raw) return ''
+  if (!Number.isFinite(max) || max <= 0) return ''
+  if (raw.length <= max) return raw
+  return `${raw.slice(0, Math.max(0, max - 1)).trimEnd()}…`
 }
 
 /** Rótulo semântico pt-BR de status de item. */
@@ -657,7 +744,6 @@ export function taskStatusLabel(status: TaskStatus | string): string {
     case 'needs-you':
       return 'Needs you'
     case 'in-progress':
-    case 'inprogress':
       return 'Em execução'
     case 'reviewing':
       return 'Revisando'
@@ -667,6 +753,8 @@ export function taskStatusLabel(status: TaskStatus | string): string {
       return 'Planejado'
     case 'done':
       return 'Concluído'
+    case 'cancelled':
+      return 'Cancelado'
     case 'blocked':
       return 'Bloqueado'
     case 'stopped':
@@ -691,11 +779,10 @@ export function taskStatusLabel(status: TaskStatus | string): string {
 export function taskStatusPillLabel(status: TaskStatus | string): string {
   switch (normalizeStatusKey(status)) {
     case 'needs-you':
-      return '● Você'
+      return '? Precisa de você'
     case 'blocked':
       return '● Erro'
     case 'in-progress':
-    case 'inprogress':
       return '● Ativo'
     case 'reviewing':
       return '● Revisão'
@@ -705,6 +792,8 @@ export function taskStatusPillLabel(status: TaskStatus | string): string {
       return '○ Planej.'
     case 'done':
       return '● Feito'
+    case 'cancelled':
+      return '● Cancelado'
     default:
       return String(status ?? '')
   }

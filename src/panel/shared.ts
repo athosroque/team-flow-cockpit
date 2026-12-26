@@ -8,7 +8,7 @@ import { getPanelStrings, resolvePanelLocale, type PanelLocale, type PanelString
 import { KANBAN_STAGE_ORDER } from '../data/kanban-esteira'
 import { buildWorkerOrdinalIndex, workerOrdinalFor, type WorkerOrdinalIndex } from '../data/subcard-view'
 import type { BotContextHealth } from '../data/usage-rounds'
-import { classifyEffort, classifyWorkerAttention, engineLabel, formatBrasiliaHourMinute, hostKindOf, itemCompositeKey, prLabelForItem, prStateTone, shortModelDisplayName, shortModelName, stageLongLabel, taskStatusLabel, taskStatusPillLabel, visibleItems as filterVisibleItems, workerAttentionKind, type ClassifiedEffort } from '../data/view-helpers'
+import { classifyEffort, classifyWorkerAttention, engineLabel, formatBrasiliaHourMinute, hostKindOf, itemCompositeKey, prLabelForItem, prStateTone, questionPreviewText, shortModelDisplayName, shortModelName, stageLongLabel, taskStatusLabel, taskStatusPillLabel, visibleItems as filterVisibleItems, workerAttentionKind, type ClassifiedEffort } from '../data/view-helpers'
 import { type AvatarSource, type BotNode, type DispatchUsage, type TaskFlowItem, type TelemetrySnapshot, type WorkerAttentionKind, type WorkerExecution } from '../types'
 import { panelState } from './state'
 import { compactModelLabel, normalizeWorkerAlertText, shortBrtTime } from './time-format'
@@ -204,6 +204,11 @@ export function esc(value: unknown): string {
     .replace(/'/g, '&#39;')
 }
 
+/** Ícone circular `?` âmbar (estado humano `Needs you`), reaproveitado nos 3 níveis. */
+export function needsYouGlyphHtml(extraClass = ''): string {
+  return `<span class="tf-needs-q${extraClass ? ` ${extraClass}` : ''}" aria-hidden="true">?</span>`
+}
+
 export function assetUrl(src: string | null): string {
   if (!src) return ''
   if (/^(data:|https?:)/.test(src)) return src
@@ -371,7 +376,11 @@ export function statusStageBadge(item: TaskFlowItem, stageLabels?: Record<string
                 ? 'done'
                 : 'idle'
   const title = `Status: ${taskStatusLabel(item.status)} · Estágio: ${stageLongLabel(item.currentStage, stageLabels)}`
-  return `<span class="stage-badge sb-${tone}" title="${esc(title)}">${esc(taskStatusPillLabel(item.status))}</span>`
+  const label =
+    item.status === 'needs-you'
+      ? `${needsYouGlyphHtml()} Precisa de você`
+      : esc(taskStatusPillLabel(item.status))
+  return `<span class="stage-badge sb-${tone}" title="${esc(title)}">${label}</span>`
 }
 
 export interface FlowStepperStep {
@@ -506,6 +515,23 @@ export function openItemsOf(bot: BotNode): TaskFlowItem[] {
   return (panelState.snapshot?.items ?? []).filter(
     (item) => item.ownerBotId === bot.id && item.status !== 'done'
   )
+}
+
+/** Item em `Needs you` mais recente/prioritário do bot (para o badge `? N` abrir o Drawer). */
+export function needsYouItemForBot(bot: BotNode, snap: TelemetrySnapshot | null = panelState.snapshot): TaskFlowItem | undefined {
+  const candidates = (snap?.items ?? []).filter(
+    (item) => item.ownerBotId === bot.id && item.status === 'needs-you'
+  )
+  candidates.sort((a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0) || b.number - a.number)
+  return candidates[0]
+}
+
+/** Prévia de 1 linha da pergunta aberta real (`questionPreview` do snapshot ou derivada). */
+export function itemQuestionPreview(item: TaskFlowItem): string {
+  if (item.status !== 'needs-you') return ''
+  const stored = (item.questionPreview ?? '').trim()
+  if (stored) return questionPreviewText(stored)
+  return questionPreviewText(item.question ?? '')
 }
 
 export function activePanelLocale(snap: TelemetrySnapshot | null = panelState.snapshot): PanelLocale {

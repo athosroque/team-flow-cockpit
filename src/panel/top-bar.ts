@@ -1,10 +1,10 @@
 import { HOST_FILTER_ALL, applyBotOrder, buildHostFilterOptions, countBotStateFilters } from '../data/bot-view'
 import { renderDiagnosticsPopoverHtml } from '../data/diagnostics-export'
-import { getPanelStrings, type PanelStrings } from '../data/i18n'
-import { combineSeverityClass, cpuSeverityClass, formatBrasiliaClock, formatBrasiliaDateTime, formatBrasiliaHourMinute, formatCpuPercent, formatLoadAverage, formatRelativeAgoMinute, formatSystemBytes, formatSystemPercent, formatUtcTimesToBrasilia, memorySeverityClass, resolveThresholds } from '../data/view-helpers'
+import { getPanelStrings, translatePanelDomToEnglish, type PanelStrings } from '../data/i18n'
+import { combineSeverityClass, cpuSeverityClass, formatBrasiliaClock, formatBrasiliaDateTime, formatBrasiliaHourMinute, formatCpuPercent, formatLoadAverage, formatRelativeAgoMinute, formatSystemBytes, formatSystemPercent, formatUtcTimesToBrasilia, memorySeverityClass, normalizeStatusKey, resolveThresholds } from '../data/view-helpers'
 import type { TelemetrySnapshot } from '../types'
 import { legendPopoverHtml } from './bot-card'
-import { activePanelLocale, avatarHtml, botMatchesErrorQuickFilter, botsInScope, engineIconTag, esc, isHostChipActive, itemOpenKey, ownerDisplayName, panelStrings, relativeNow, statusPill } from './shared'
+import { activePanelLocale, avatarHtml, botMatchesErrorQuickFilter, botsInScope, engineIconTag, esc, isHostChipActive, itemOpenKey, needsYouGlyphHtml, ownerDisplayName, panelStrings, relativeNow, statusPill } from './shared'
 import { panelState } from './state'
 import { relativeAgo } from './time-format'
 
@@ -141,6 +141,38 @@ export function sysPopoverHtml(snap: TelemetrySnapshot): string {
     </div>`
 }
 
+export function topBarNeedsCount(snap: TelemetrySnapshot): number {
+  const orderedBots = applyBotOrder(snap.bots, panelState.customBotOrder)
+  const scopedBotIds = new Set(botsInScope(orderedBots).map((bot) => bot.id))
+  return snap.items.filter(
+    (item) =>
+      scopedBotIds.has(item.ownerBotId) && normalizeStatusKey(item.status) === 'needs-you'
+  ).length
+}
+
+/** Pílula `? N Você` em âmbar somente quando há pendência; em 0 mantém o neutro `0 Você`. */
+export function needsChipContentHtml(count: number): string {
+  return count > 0 ? `${needsYouGlyphHtml()} ${count} Você` : `${count} Você`
+}
+
+export function needsChipTitle(snap: TelemetrySnapshot): string {
+  return `Itens que dependem de ${ownerDisplayName(snap)} · clique para filtrar/focar Needs you`
+}
+
+export function syncTopBarNeedsChipDom(snap: TelemetrySnapshot): void {
+  const button = panelState.root.querySelector<HTMLElement>('[data-quick="needs"]')
+  if (!button) return
+  const count = topBarNeedsCount(snap)
+  const cls = `pa-seg tac-chip needs${count > 0 ? ' has-count' : ' is-zero'}${panelState.quickFilter === 'needs' ? ' active' : ''}`
+  if (button.className !== cls) button.className = cls
+  const html = needsChipContentHtml(count)
+  if (button.innerHTML !== html) button.innerHTML = html
+  const title = needsChipTitle(snap)
+  if (button.title !== title) button.title = title
+  button.setAttribute('data-needs-count', String(count))
+  if (activePanelLocale(snap) === 'en') translatePanelDomToEnglish(button)
+}
+
 export function topBar(snap: TelemetrySnapshot): string {
   const str = panelStrings(snap)
   const orderedBots = applyBotOrder(snap.bots, panelState.customBotOrder)
@@ -150,7 +182,7 @@ export function topBar(snap: TelemetrySnapshot): string {
   const blockedCount = scopedBots.filter((bot) => botMatchesErrorQuickFilter(bot)).length
   const scopedBotIds = new Set(scopedBots.map((bot) => bot.id))
   const scopedItems = snap.items.filter((item) => scopedBotIds.has(item.ownerBotId))
-  const needsCount = scopedItems.filter((item) => item.status === 'needs-you').length
+  const needsCount = topBarNeedsCount(snap)
   const waitingCount = scopedItems.filter((item) => item.status === 'waiting').length
   const globalHostOptions = buildHostFilterOptions(orderedBots, orderedBots)
   const localCount = globalHostOptions.localCount
@@ -168,7 +200,8 @@ export function topBar(snap: TelemetrySnapshot): string {
     cls: string,
     count: number,
     text: string,
-    title: string
+    title: string,
+    extraAttrs = ''
   ): string => {
     const isHost = key === 'local' || key === 'ssh'
     const stateClass = isHost
@@ -180,7 +213,7 @@ export function topBar(snap: TelemetrySnapshot): string {
       const active = isHostChipActive(key)
       return `<button type="button" class="${base} ${cls}${localClass}${stateClass}${active ? ' active' : ''}" data-host-chip="${key}" aria-pressed="${active ? 'true' : 'false'}" title="${esc(title)}">${text}</button>`
     }
-    return `<button type="button" class="${base} ${cls}${localClass}${stateClass} ${panelState.quickFilter === key ? 'active' : ''}" data-quick="${key}" title="${esc(title)}">${text}</button>`
+    return `<button type="button" class="${base} ${cls}${localClass}${stateClass} ${panelState.quickFilter === key ? 'active' : ''}" data-quick="${key}"${extraAttrs} title="${esc(title)}">${text}</button>`
   }
   return `
     <div class="tac-bar pa-top-wrap">
@@ -203,7 +236,7 @@ export function topBar(snap: TelemetrySnapshot): string {
       ${panelState.sysPopoverOpen ? sysPopoverHtml(snap) : ''}
       <div class="tac-row tac-row-2 open pa-filterbar" id="tac-filters" data-dom-key="top-filters">
         <div class="pa-segs pa-segs-queue tac-chip-group tac-chip-group-status" role="group" aria-label="Resumo do fluxo; clique para filtrar">
-          ${chip('needs', 'needs', needsCount, `${needsCount} Você`, `Itens que dependem de ${ownerDisplayName(snap)}`)}
+          ${chip('needs', 'needs', needsCount, needsChipContentHtml(needsCount), needsChipTitle(snap), ` data-needs-count="${needsCount}"`)}
           ${chip('working', 'work', counts.working, `${counts.working} Ativo`, 'Bots trabalhando agora (mesmo escopo dos filtros)')}
           ${chip('waiting', 'wait', waitingCount, `${waitingCount} Espera`, 'Itens aguardando externo (PR/CI)')}
         </div>
