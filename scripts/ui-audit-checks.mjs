@@ -50,6 +50,8 @@ export const DASHED_BORDER_SELECTORS = ['.bot-card', '.pa-row', '.thread', '.bot
 export const HOST_FILTER_TOOLBAR_SELECTORS = ['.bots-toolbar', '.bots-host-filter']
 export const HOST_FILTER_GEOMETRY_VIEWPORTS = ['420px', '560px', '920px']
 
+export const S5_COMPACT_BYTE_LIMIT = 100 * 1024
+
 export const BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS = [
   '.bot-activity-head',
   '.thread.is-worker-active',
@@ -62,6 +64,7 @@ export const BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS = [
   '.bot-chat-dot',
   '.bot-chat-child .thread.is-worker-linked',
   '.bot-chat-node .chat-origin-avatar',
+  '.thread-session-toggle',
   '.thread-row-1 .thread-head-meta',
   '.task-checklist-slot.bot-chat-tasks-aligned'
 ]
@@ -91,6 +94,95 @@ const BRT_FORMATTER = new Intl.DateTimeFormat('pt-BR', {
 
 export function utf8ByteLength(text) {
   return new TextEncoder().encode(String(text ?? '')).length
+}
+
+export function evaluateSnapshotCompact(input = {}) {
+  const limit = Number(input.limit ?? S5_COMPACT_BYTE_LIMIT)
+  const wireBytes = Number(input.wireBytes)
+  const originalBytes = Number(input.originalBytes)
+  const issues = []
+  const results = []
+
+  const wireOk = Number.isFinite(wireBytes) && wireBytes >= 0 && Number.isFinite(limit) && wireBytes < limit
+  if (!wireOk) {
+    issues.push({
+      rule: 's5-wire-below-100kib',
+      message: `snapshot S5 compacto com ${Number.isFinite(wireBytes) ? wireBytes : '?'} B >= limite ${limit} B`
+    })
+  }
+  results.push({
+    id: 's5-wire-below-100kib',
+    ok: wireOk,
+    detail: `${Number.isFinite(wireBytes) ? wireBytes : '?'} B < ${limit} B`,
+    wireBytes: Number.isFinite(wireBytes) ? wireBytes : null,
+    limit
+  })
+
+  const compactedOk =
+    !Number.isFinite(originalBytes) || originalBytes <= 0 || (Number.isFinite(wireBytes) && wireBytes < originalBytes)
+  if (!compactedOk) {
+    issues.push({
+      rule: 's5-wire-compacted',
+      message: `payload S5 (${wireBytes} B) não reduziu em relação ao snapshot original (${originalBytes} B)`
+    })
+  }
+  results.push({
+    id: 's5-wire-compacted',
+    ok: compactedOk,
+    detail:
+      Number.isFinite(originalBytes) && originalBytes > 0
+        ? `${originalBytes} B -> ${Number.isFinite(wireBytes) ? wireBytes : '?'} B`
+        : 'sem baseline'
+  })
+
+  const avatars = Array.isArray(input.avatars) ? input.avatars : []
+  const avatarIssues = avatars.filter(
+    (entry) => !entry || !entry.actual || (entry.expected && entry.actual !== entry.expected)
+  )
+  for (const entry of avatarIssues) {
+    issues.push({
+      rule: 's5-rehydrate-avatar',
+      message: `avatar de ${entry?.botId ?? '?'} não reidratou: esperado "${entry?.expected ?? '?'}", obtido "${entry?.actual ?? '?'}"`
+    })
+  }
+  results.push({
+    id: 's5-rehydrate-avatar',
+    ok: avatars.length > 0 && avatarIssues.length === 0,
+    detail: `${avatars.length - avatarIssues.length}/${avatars.length} avatar(es) reidratado(s)`
+  })
+
+  const baseDelta = input.baseDelta ?? {}
+  const baseDeltaOk =
+    baseDelta.ok === true &&
+    Number(baseDelta.barCount ?? 0) > 0 &&
+    baseDelta.sameAsOriginal !== false
+  if (!baseDeltaOk) {
+    issues.push({
+      rule: 's5-rehydrate-base-delta',
+      message: `Base + Δ não reidratou intacto (${baseDelta.detail ?? 'barras ausentes ou divergentes'})`
+    })
+  }
+  results.push({
+    id: 's5-rehydrate-base-delta',
+    ok: baseDeltaOk,
+    detail: baseDelta.detail ?? `${Number(baseDelta.barCount ?? 0)} barra(s) Base + Δ`
+  })
+
+  const integrity = input.integrity ?? {}
+  const integrityOk = integrity.ok === true
+  if (!integrityOk) {
+    issues.push({
+      rule: 's5-rehydrate-integrity',
+      message: `reidratação S5 divergente: ${integrity.detail ?? 'integridade não comprovada'}`
+    })
+  }
+  results.push({
+    id: 's5-rehydrate-integrity',
+    ok: integrityOk,
+    detail: integrity.detail ?? 'snapshot reidratado'
+  })
+
+  return { ok: issues.length === 0, issues, results }
 }
 
 export function formatBrtDateTime(ms) {
@@ -984,6 +1076,35 @@ export function getClickProbes(scenarioId) {
   }))
 }
 
+const ROUND_DETAIL_PROBES = {
+  'home-active-with-chart': () => [
+    {
+      id: 'chart-rn-bar-rounds-details',
+      kind: 'round-detail',
+      selector: '.bot-card[data-bot-card="bot-team-lead-3d"] .bot-chart-area .bot-bar-col.is-last',
+      waitFor: '.bot-card[data-bot-card="bot-team-lead-3d"] .round-tools-popover .round-tool-row',
+      expected: {
+        provider: 'antigravity',
+        sessionId: 'a1530004-0000-4000-8000-000000000001',
+        minRows: 4,
+        tools: ['read_file', 'run_command', 'grep', 'bash'],
+        statuses: ['completed', 'error', 'running'],
+        targets: ['src/panel/charts.ts', 'npm run test:file -- src/ui-audit.test.ts', 'rounds:details lazy RPC', 'src/panel/actions.ts'],
+        durations: ['~2s', '~5s', '~1s']
+      }
+    }
+  ]
+}
+
+export function getRoundDetailProbes(scenarioId) {
+  const factory = ROUND_DETAIL_PROBES[scenarioId]
+  if (!factory) return []
+  return factory().map((probe) => ({
+    ...probe,
+    expected: { ...(probe.expected ?? {}) }
+  }))
+}
+
 function normalizeDropdownStateMap(dropdowns) {
   const source = dropdowns && typeof dropdowns === 'object' ? dropdowns : {}
   const normalized = {}
@@ -1284,6 +1405,96 @@ export function evaluateClickContract(input = {}) {
         }
         requireNoNavigation()
         requireDropdownUnchanged()
+        break
+      }
+      case 'round-detail': {
+        requireNoNavigation()
+        requireDropdownUnchanged()
+        const trigger = probe?.trigger ?? {}
+        const roundRequests = actions.filter((entry) => entry?.method === 'rounds:details')
+        if (roundRequests.length === 0) {
+          addIssue('RPC lazy rounds:details ausente após clique na barra RN')
+        } else {
+          for (const request of roundRequests) {
+            const payload = request?.payload ?? {}
+            const expectedProvider = expected.provider ?? trigger.provider ?? ''
+            if (expectedProvider && payload.provider !== expectedProvider) {
+              addIssue(`rounds:details provider ${payload.provider ?? '?'}, esperado ${expectedProvider}`)
+            }
+            if (trigger.provider && payload.provider !== trigger.provider) {
+              addIssue(`rounds:details provider ${payload.provider ?? '?'} diverge da barra (${trigger.provider})`)
+            }
+            const expectedSession = expected.sessionId ?? trigger.sessionId ?? ''
+            if (expectedSession && payload.sessionId !== expectedSession) {
+              addIssue(`rounds:details sessionId ${payload.sessionId ?? '?'}, esperado ${expectedSession}`)
+            }
+            const expectedRound = expected.roundIndex ?? trigger.roundIndex
+            if (
+              expectedRound !== undefined &&
+              Number.isFinite(Number(expectedRound)) &&
+              Number(payload.roundIndex) !== Number(expectedRound)
+            ) {
+              addIssue(`rounds:details roundIndex ${payload.roundIndex ?? '?'}, esperado ${expectedRound}`)
+            }
+          }
+        }
+        const popover = probe?.after?.roundPopover ?? probe?.roundPopover ?? null
+        if (!popover || popover.open !== true) {
+          addIssue('popover de tools paralelas da rodada não abriu')
+        } else {
+          const rows = Array.isArray(popover.rows) ? popover.rows : []
+          const minRows = Number(expected.minRows ?? 1)
+          if (rows.length < minRows) {
+            addIssue(`popover aberto com ${rows.length} tool(s), esperado >= ${minRows}`)
+          }
+          rows.forEach((row, index) => {
+            const position = index + 1
+            if (!String(row?.tool ?? '').trim()) addIssue(`tool #${position} sem nome`)
+            if (!String(row?.status ?? '').trim()) addIssue(`tool #${position} sem status`)
+            if (!String(row?.target ?? '').trim()) addIssue(`tool #${position} sem target`)
+            if (!String(row?.duration ?? '').trim()) addIssue(`tool #${position} sem duração`)
+          })
+          for (const tool of expected.tools ?? []) {
+            if (!rows.some((row) => String(row?.tool ?? '') === tool)) {
+              addIssue(`tool "${tool}" ausente no popover`)
+            }
+          }
+          for (const status of expected.statuses ?? []) {
+            if (!rows.some((row) => String(row?.status ?? '') === status)) {
+              addIssue(`status "${status}" ausente no popover`)
+            }
+          }
+          for (const target of expected.targets ?? []) {
+            if (!rows.some((row) => String(row?.target ?? '').includes(target))) {
+              addIssue(`target "${target}" ausente no popover`)
+            }
+          }
+          for (const duration of expected.durations ?? []) {
+            if (!rows.some((row) => String(row?.duration ?? '') === duration)) {
+              addIssue(`duração "${duration}" ausente no popover`)
+            }
+          }
+          const overlaps = Array.isArray(popover.overlaps) ? popover.overlaps : []
+          if (overlaps.length > 0) {
+            addIssue(
+              `sobreposição geométrica do popover: ${overlaps
+                .map((entry) => entry?.label ?? entry?.selector ?? '?')
+                .join(', ')}`
+            )
+          }
+          if (popover.withinViewport === false || popover.withinCard === false) {
+            addIssue('popover fora da viewport/card')
+          }
+          if (popover.horizontalOverflow === true) {
+            addIssue('popover com overflow horizontal')
+          }
+          const consoleErrorCount = Number(
+            popover.consoleErrors ?? probe?.consoleErrors ?? 0
+          )
+          if (consoleErrorCount > 0) {
+            addIssue(`console errors durante o clique na barra RN: ${consoleErrorCount}`)
+          }
+        }
         break
       }
       case 'exec-view-toggle': {
@@ -1843,6 +2054,17 @@ export function evaluateCssGeometry(input = {}) {
     if (truncated && !text.endsWith('…')) problems.push('truncado sem reticência …')
     if (/[;,:\-–—(·]$/u.test(text)) problems.push('termina em pontuação pendente')
     if (/[\s,;:\-–—(·]\s*…$/u.test(text)) problems.push('pontuação pendente antes de …')
+    if (truncated && full) {
+      const prefix = text.replace(/…$/u, '').trim()
+      const fullNorm = full.replace(/\s+/g, ' ').trim()
+      if (prefix && fullNorm.startsWith(prefix)) {
+        const next = fullNorm.charAt(prefix.length)
+        const previous = prefix.charAt(prefix.length - 1)
+        if (next && /[\p{L}\p{N}]/u.test(next) && /[\p{L}\p{N}]/u.test(previous)) {
+          problems.push('… corta palavra ao meio')
+        }
+      }
+    }
     if (problems.length > 0) {
       returnTextIssues.push(entry)
       issues.push({
@@ -1856,6 +2078,29 @@ export function evaluateCssGeometry(input = {}) {
     ok: returnTextIssues.length === 0,
     detail: `${returnTextHygiene.length} texto(s) de Retorno/Pedido verificado(s)`
   })
+
+  if (Array.isArray(input.sessionToggleAlignments)) {
+    const toggleAlignments = input.sessionToggleAlignments
+    const toggleAlignmentIssues = []
+    for (const entry of toggleAlignments) {
+      const viewport = String(entry?.viewport ?? '')
+      const toggleLeft = Number(entry?.toggle?.left)
+      const referenceLeft = Number(entry?.reference?.left)
+      const delta = Math.abs(toggleLeft - referenceLeft)
+      if (!Number.isFinite(toggleLeft) || !Number.isFinite(referenceLeft) || delta > 2) {
+        toggleAlignmentIssues.push(entry)
+        issues.push({
+          rule: 'return-toggle-aligned-left',
+          message: `[${viewport}] toggle de Retorno/Detalhes (${entry?.toggleKey ?? '?'}) desalinhado da margem esquerda de ${entry?.scope ?? 'subcard'} em ${entry?.referenceLabel ?? '?'}: left=${Number.isFinite(toggleLeft) ? toggleLeft.toFixed(1) : '?'} ref=${Number.isFinite(referenceLeft) ? referenceLeft.toFixed(1) : '?'} delta=${Number.isFinite(delta) ? delta.toFixed(1) : '?'}px (máx 2px)`
+        })
+      }
+    }
+    results.push({
+      id: 'return-toggle-aligned-left',
+      ok: toggleAlignmentIssues.length === 0,
+      detail: `${toggleAlignments.length} toggle(s) de Retorno/Detalhes verificado(s)`
+    })
+  }
 
   const drawerGrids = Array.isArray(input.drawerGrids) ? input.drawerGrids : []
   const drawerGridIssues = []

@@ -564,7 +564,52 @@ export function buildBotCardVisibility() {
       stepMinutes: 2
     })
   })
-  retornoBot.activeWorkers = [retornoSession, retornoDoneWorker]
+  const retornoRunningWorkerUuid = 'e1680001-0000-4000-8000-000000000002'
+  const retornoRunningWorker = createWorker(retornoBot, {
+    dispatchId: 'ctx_ui168_same_wt_running',
+    taskId: 'task-ui168-same-wt',
+    chatId: retornoChatId,
+    creatorSessionId: retornoChatId,
+    state: 'working',
+    rawState: 'working',
+    startedAtMs: minutesAgo(2),
+    lastOutputAtMs: secondsAgo(1),
+    title: 'Item 177 Worker paralelo na mesma worktree',
+    fullTitle: 'Item 177 Worker paralelo na mesma worktree',
+    itemNumber: 177,
+    itemTitle: 'Trabalho paralelo na mesma worktree',
+    workspaceLabel: 'team-flow-cockpit',
+    worktreeBranch: 'athosroque/item177-handoff-worker-polish',
+    workspaceId: 'ws-ui177-retorno',
+    handle: `structworker_${retornoRunningWorkerUuid}`,
+    terminal: `structworker_${retornoRunningWorkerUuid}`,
+    toolName: 'bash',
+    toolInput: 'npm run test:file -- src/ui-audit.test.ts',
+    fullToolText: 'bash: npm run test:file -- src/ui-audit.test.ts',
+    rounds: workerRoundSeries({
+      nowMs: NOW_MS,
+      total: 3,
+      payload: 3,
+      startContext: 120_000,
+      endContext: 140_000,
+      stepMinutes: 1
+    })
+  })
+  const retornoEmptyChatId = 'a1680001-0000-4000-8000-000000000002'
+  const retornoEmptySession = createSessionWorker(retornoBot, {
+    chatId: retornoEmptyChatId,
+    state: 'working',
+    startedAtMs: minutesAgo(3),
+    lastOutputAtMs: secondsAgo(3),
+    title: 'Chat sem detalhe de retorno',
+    fullTitle: 'Chat sem detalhe de retorno'
+  })
+  retornoBot.activeWorkers = [
+    retornoSession,
+    retornoDoneWorker,
+    retornoRunningWorker,
+    retornoEmptySession
+  ]
   const retornoItem = createItem({
     number: 177,
     title: 'Aguardar validação do retorno 177',
@@ -696,6 +741,7 @@ export function buildBotCardVisibility() {
       '.bot-chat-dot',
       '.bot-chat-child .thread.is-worker-linked',
       '.bot-chat-node .chat-origin-avatar',
+      '.thread-session-toggle',
       '.thread-row-1 .thread-head-meta',
       '.task-checklist-slot.bot-chat-tasks-aligned'
     ],
@@ -1289,11 +1335,10 @@ export function buildBotCardVisibility() {
         textIncludes: ['Concluído']
       },
       {
-        id: 'clean-tree-healthy-child-l2-waiting-item-status',
+        id: 'clean-tree-healthy-child-no-waiting-badge',
         scopeBot: 'bot-vis-clean-tree',
         selector: '.bot-chat-child[data-chat-child="ctx_ui173_tree_healthy"] .thread-row-2-meta .thread-review-status.st-wait',
-        count: 1,
-        textIncludes: ['⏳ Aguardando']
+        maxCount: 0
       },
       {
         id: 'worker-l1-no-item-status-or-legacy-badges',
@@ -1378,7 +1423,7 @@ export function buildBotCardVisibility() {
       {
         id: 'retorno-handoff-parent-bar',
         scopeBot: 'bot-vis-retorno',
-        selector: '.bot-chat-node[data-chat-source="session"] > .thread.session .bot-secondary-chat-row[data-chat-kind="handoff"]',
+        selector: '.bot-chat-node[data-chat-source="session"][data-chat-kind="handoff"] > .thread.session .bot-secondary-chat-row[data-chat-kind="handoff"]',
         count: 1,
         textIncludes: ['Handoff do item 177', 'ctx 8% · 2r']
       },
@@ -1423,6 +1468,118 @@ export function buildBotCardVisibility() {
         scopeBot: 'bot-vis-retorno',
         selector: '.bot-chat-child[data-chat-child="ctx_ui177_done"] .thread.st-worker-active',
         maxCount: 0
+      },
+      {
+        id: 'retorno-same-worktree-two-children',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-node[data-chat-source="session"] > .bot-chat-children[data-chat-kind="handoff"] .bot-chat-child',
+        count: 2
+      },
+      {
+        id: 'retorno-worker-concluded-clean-isolation',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-child[data-chat-child="ctx_ui177_done"] .thread.is-worker-linked',
+        count: 1,
+        textIncludes: ['Finalizar retorno do handoff 177', '● Concluído'],
+        textNotIncludes: [
+          'Worker paralelo na mesma worktree',
+          'npm run test:file -- src/ui-audit.test.ts',
+          'rodando',
+          'Aguardando',
+          'bash'
+        ]
+      },
+      {
+        id: 'retorno-worker-concluded-no-active-tool-pill',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-child[data-chat-child="ctx_ui177_done"] .thread-tool-line, .bot-chat-child[data-chat-child="ctx_ui177_done"] .tool-pill',
+        maxCount: 0
+      },
+      {
+        id: 'retorno-worker-concluded-l1-no-elapsed',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-child[data-chat-child="ctx_ui177_done"] .thread-row-1 .thread-head-meta .thread-state.st-done',
+        count: 1,
+        textIncludes: ['● Concluído'],
+        textNotIncludes: ['rodando', 'Aguardando', '⏳', '·']
+      },
+      {
+        id: 'retorno-same-worktree-running-isolated',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-child[data-chat-child="ctx_ui168_same_wt_running"] .thread.is-worker-linked',
+        count: 1,
+        textIncludes: ['Worker paralelo na mesma worktree', '● rodando', 'Terminal', 'npm run test:file -- src/ui-audit.test.ts'],
+        textNotIncludes: ['Finalizar retorno do handoff 177', 'Item 177 Worker']
+      },
+      {
+        id: 'retorno-same-worktree-running-active-class',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-child[data-chat-child="ctx_ui168_same_wt_running"] .thread.is-worker-linked.st-worker-active.is-worker-active',
+        count: 1
+      },
+      {
+        id: 'retorno-same-worktree-running-tool-pill',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-child[data-chat-child="ctx_ui168_same_wt_running"] .thread-tool-line .tool-pill',
+        count: 1,
+        textIncludes: ['Terminal', 'npm run test:file -- src/ui-audit.test.ts']
+      },
+      {
+        id: 'retorno-item-prefix-stripped',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-child[data-chat-child="ctx_ui168_same_wt_running"] .thread-title-row .thread-title-text',
+        count: 1,
+        textIncludes: ['Worker paralelo na mesma worktree'],
+        textNotIncludes: ['Item 177']
+      },
+      {
+        id: 'retorno-item-badge-present',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-child[data-chat-child="ctx_ui168_same_wt_running"] .thread-item-link',
+        count: 1,
+        textIncludes: ['Item #177']
+      },
+      {
+        id: 'handoff-return-toggle-labeled',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-node[data-chat-source="session"] > .thread-session-details > .thread-session-extra > .thread-session-toggle',
+        count: 1,
+        textIncludes: ['Retorno'],
+        attrs: { 'aria-expanded': 'true' }
+      },
+      {
+        id: 'handoff-return-toggle-label-span',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-node[data-chat-source="session"] > .thread-session-details > .thread-session-extra > .thread-session-toggle .thread-session-toggle-label',
+        count: 1,
+        textIncludes: ['Retorno']
+      },
+      {
+        id: 'handoff-return-toggle-hidden-when-empty',
+        scopeBot: 'bot-vis-retorno',
+        selector: `.thread.session.thread-session-details[data-thread-key="session:bot-vis-retorno:${retornoEmptyChatId}"] .thread-session-toggle`,
+        maxCount: 0
+      },
+      {
+        id: 'handoff-only-non-empty-toggle',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.thread-session-details .thread-session-toggle',
+        count: 1
+      },
+      {
+        id: 'handoff-return-extra-clean-ellipsis',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.pedido-mail-extra',
+        count: 1,
+        textIncludes: ['atualizei a fixture geométrica', '…'],
+        textNotIncludes: ['Estágio 2 concluído']
+      },
+      {
+        id: 'handoff-return-block-label',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.pedido-mail-line > .k',
+        count: 1,
+        textIncludes: ['Retorno']
       }
     ]
   }

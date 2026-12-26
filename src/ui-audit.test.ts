@@ -23,6 +23,7 @@ import {
   HOST_FILTER_TOOLBAR_SELECTORS,
   PRODUCTION_PT_LEAK_TERMS,
   PRODUCTION_WARNING_CODES,
+  S5_COMPACT_BYTE_LIMIT,
   SECONDARY_PT_TERMS,
   STATIC_CONTROL_SELECTORS,
   countOccurrences,
@@ -32,13 +33,19 @@ import {
   evaluateCssGeometry,
   evaluateHostFilterGeometry,
   evaluateI18nPayload,
+  evaluateSnapshotCompact,
   findTermMatches,
   formatBrtDateTime,
   getClickProbes,
+  getRoundDetailProbes,
   normalizeNoteText,
   notesEquivalent,
   utf8ByteLength
 } from '../scripts/ui-audit-checks.mjs'
+import { extractWireSnapshotAndColdStores } from './data/graph-builder'
+import { rehydrateCompactSnapshot } from './data/snapshot-codec'
+import { buildSampledBaseDeltaBars } from './data/usage-rounds'
+import { botChartHtml } from './panel/charts'
 
 const EXPECTED_SCENARIO_IDS = [
   'clean-home-idle',
@@ -95,6 +102,7 @@ function clickProbe(overrides = {}) {
     kind: overrides.kind ?? 'open-bot',
     selector: overrides.selector ?? '.probe',
     threadKey: overrides.threadKey,
+    trigger: overrides.trigger,
     expected: overrides.expected ?? {},
     before: overrides.before ?? closed(false),
     after: overrides.after ?? closed(false),
@@ -414,7 +422,7 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo + Opção B, anti-r
     'clean-tree-healthy-child-completed',
     'clean-tree-healthy-child-single-dot',
     'clean-tree-healthy-child-l1-worker-status',
-    'clean-tree-healthy-child-l2-waiting-item-status',
+    'clean-tree-healthy-child-no-waiting-badge',
     'worker-l1-no-item-status-or-legacy-badges',
     'handoff-parent-tasks-slot'
   ]) {
@@ -2210,4 +2218,354 @@ test('i18n-payload e utilidades: caso positivo limpo retorna PASS e datas saem e
   assert.ok(result.results.every((item) => item.ok))
   assert.equal(formatBrtDateTime(NOW_MS), '23/12/2026 15:00:00 BRT')
   assert.equal(utf8ByteLength('ção'), 5)
+})
+
+test('Item 168 S5 compacto: fixture rica < 100 KiB e reidrata avatares/Base + Δ no painel', () => {
+  const scenario = loadScenarios().find((entry) => entry.id === 'bot-card-visibility')
+  assert.ok(scenario)
+  const original = scenario.snapshot
+  const originalBytes = utf8ByteLength(JSON.stringify(original))
+  const stores = extractWireSnapshotAndColdStores(original)
+  const wireBytes = utf8ByteLength(JSON.stringify(stores.wireSnapshot))
+  assert.ok(wireBytes < S5_COMPACT_BYTE_LIMIT, `${wireBytes} B`)
+  assert.ok(wireBytes < originalBytes, `${wireBytes} B deveria ser menor que ${originalBytes} B`)
+
+  const rehydrated = rehydrateCompactSnapshot(stores.wireSnapshot, stores.botAssets)
+  const avatars = original.bots
+    .map((bot) => {
+      const next = rehydrated.bots.find((candidate) => candidate.id === bot.id)
+      return {
+        botId: bot.id,
+        expected: bot.avatar?.src ?? null,
+        actual: next?.avatar?.src ?? null
+      }
+    })
+    .filter((entry) => entry.expected !== null)
+  assert.ok(avatars.length > 0)
+  assert.ok(avatars.every((entry) => entry.actual === entry.expected))
+
+  const originalChartBot = original.bots.find((bot) => bot.id === 'bot-vis-home-active')
+  const rehydratedChartBot = rehydrated.bots.find((bot) => bot.id === 'bot-vis-home-active')
+  assert.ok(originalChartBot && originalChartBot.chatRounds)
+  assert.ok(rehydratedChartBot && rehydratedChartBot.chatRounds)
+  const originalRounds = originalChartBot.chatRounds.rounds
+  const rehydratedRounds = rehydratedChartBot.chatRounds.rounds
+  assert.ok(originalRounds.length > 0)
+  assert.deepEqual(rehydratedRounds, originalRounds)
+
+  const cap = 1_000_000
+  const originalBars = buildSampledBaseDeltaBars(originalChartBot.chatRounds, cap, 16)
+  const rehydratedBars = buildSampledBaseDeltaBars(rehydratedChartBot.chatRounds, cap, 16)
+  assert.ok(originalBars.length > 0)
+  assert.deepEqual(
+    rehydratedBars.map((bar) => [bar.base, bar.delta, bar.context]),
+    originalBars.map((bar) => [bar.base, bar.delta, bar.context])
+  )
+
+  const html = botChartHtml(rehydratedChartBot, rehydratedChartBot.chatRounds, cap, false)
+  assert.ok(html.includes('bot-bar-col'))
+  assert.ok(html.includes('data-base='))
+  assert.ok(html.includes('data-delta='))
+  assert.ok(html.includes('bot-seg-base'))
+  assert.ok(html.includes('bot-seg-delta'))
+
+  const originalWorkers = original.bots.reduce(
+    (total, bot) => total + (bot.activeWorkers?.length ?? 0),
+    0
+  )
+  const rehydratedWorkers = rehydrated.bots.reduce(
+    (total, bot) => total + (bot.activeWorkers?.length ?? 0),
+    0
+  )
+  assert.equal(rehydrated.bots.length, original.bots.length)
+  assert.equal(rehydratedWorkers, originalWorkers)
+  assert.deepEqual(
+    rehydrated.bots.map((bot) => bot.id),
+    original.bots.map((bot) => bot.id)
+  )
+
+  const input = {
+    wireBytes,
+    originalBytes,
+    avatars,
+    baseDelta: {
+      ok: rehydratedBars.length === originalBars.length,
+      barCount: rehydratedBars.length,
+      sameAsOriginal: true,
+      detail: `${rehydratedBars.length} barras Base + Δ`
+    },
+    integrity: {
+      ok:
+        rehydrated.bots.length === original.bots.length &&
+        rehydratedWorkers === originalWorkers,
+      detail: `${rehydrated.bots.length} bots / ${rehydratedWorkers} workers`
+    }
+  }
+  const result = evaluateSnapshotCompact(input)
+  assert.equal(result.ok, true)
+  for (const id of [
+    's5-wire-below-100kib',
+    's5-wire-compacted',
+    's5-rehydrate-avatar',
+    's5-rehydrate-base-delta',
+    's5-rehydrate-integrity'
+  ]) {
+    assert.ok(result.results.some((entry) => entry.id === id && entry.ok), id)
+  }
+
+  const overLimit = evaluateSnapshotCompact({ ...input, wireBytes: S5_COMPACT_BYTE_LIMIT })
+  assert.equal(overLimit.ok, false)
+  assert.equal(overLimit.results.find((entry) => entry.id === 's5-wire-below-100kib').ok, false)
+
+  const brokenAvatar = evaluateSnapshotCompact({
+    ...input,
+    avatars: [{ botId: 'bot-x', expected: 'assets/a.svg', actual: null }]
+  })
+  assert.equal(brokenAvatar.ok, false)
+  assert.equal(brokenAvatar.results.find((entry) => entry.id === 's5-rehydrate-avatar').ok, false)
+})
+
+test('Item 168 fixtures: isolamento mesma worktree, handoff hygiene e probe de rounds:details', () => {
+  const scenarios = loadScenarios()
+  const visibility = scenarios.find((entry) => entry.id === 'bot-card-visibility')
+  assert.ok(visibility)
+  assert.ok(BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.includes('.thread-session-toggle'))
+  assert.ok(visibility.visibilityGeometrySelectors.includes('.thread-session-toggle'))
+
+  const retorno = visibility.snapshot.bots.find((bot) => bot.id === 'bot-vis-retorno')
+  assert.ok(retorno)
+  const done = retorno.activeWorkers.find((worker) => worker.dispatchId === 'ctx_ui177_done')
+  const running = retorno.activeWorkers.find(
+    (worker) => worker.dispatchId === 'ctx_ui168_same_wt_running'
+  )
+  const emptySession = retorno.activeWorkers.find(
+    (worker) => worker.dispatchId === 'session:bot-vis-retorno:a1680001-0000-4000-8000-000000000002'
+  )
+  assert.ok(done && running && emptySession)
+  assert.equal(done.workspaceId, 'ws-ui177-retorno')
+  assert.equal(running.workspaceId, done.workspaceId)
+  assert.equal(running.worktreeBranch, done.worktreeBranch)
+  assert.notEqual(done.title, running.title)
+  assert.notEqual(done.startedAtMs, running.startedAtMs)
+  assert.equal(done.toolName, undefined)
+  assert.equal(done.toolInput, undefined)
+  assert.equal(running.toolName, 'bash')
+  assert.ok(running.toolInput.includes('src/ui-audit.test.ts'))
+  assert.equal(emptySession.prompt, undefined)
+  assert.equal(emptySession.tasks, undefined)
+
+  const checkIds = visibility.checks.map((check) => check.id)
+  for (const id of [
+    'retorno-same-worktree-two-children',
+    'retorno-worker-concluded-clean-isolation',
+    'retorno-worker-concluded-no-active-tool-pill',
+    'retorno-worker-concluded-l1-no-elapsed',
+    'retorno-same-worktree-running-isolated',
+    'retorno-same-worktree-running-active-class',
+    'retorno-same-worktree-running-tool-pill',
+    'retorno-item-prefix-stripped',
+    'retorno-item-badge-present',
+    'handoff-return-toggle-labeled',
+    'handoff-return-toggle-label-span',
+    'handoff-return-toggle-hidden-when-empty',
+    'handoff-only-non-empty-toggle',
+    'handoff-return-extra-clean-ellipsis',
+    'handoff-return-block-label'
+  ]) {
+    assert.ok(checkIds.includes(id), `check ausente: ${id}`)
+  }
+  const cleanTreeWaiting = visibility.checks.find(
+    (check) => check.id === 'clean-tree-healthy-child-no-waiting-badge'
+  )
+  assert.ok(cleanTreeWaiting)
+  assert.equal(cleanTreeWaiting.maxCount, 0)
+
+  const detailsScenario = scenarios.find((entry) => entry.id === 'worker-plus-chat-running')
+  assert.ok(
+    detailsScenario.checks.some((check) => check.id === 'session-details-toggle-labeled')
+  )
+
+  const chartScenario = scenarios.find((entry) => entry.id === 'home-active-with-chart')
+  assert.ok(chartScenario.roundDetailsBySession)
+  assert.ok(chartScenario.roundDetailsBySession['a1530004-0000-4000-8000-000000000001'])
+  assert.deepEqual(chartScenario.geometryViewports, [NARROW_WIDTH, 520, DRAWER_MID_WIDTH, WIDE_WIDTH])
+  const roundProbes = getRoundDetailProbes('home-active-with-chart')
+  assert.equal(roundProbes.length, 1)
+  assert.equal(roundProbes[0].kind, 'round-detail')
+  assert.equal(roundProbes[0].expected.provider, 'antigravity')
+  assert.equal(roundProbes[0].expected.sessionId, 'a1530004-0000-4000-8000-000000000001')
+  assert.equal(roundProbes[0].expected.minRows, 4)
+  assert.ok(roundProbes[0].waitFor.includes('.round-tools-popover'))
+})
+
+test('click-contract Item 168: barra RN valida rounds:details, conteúdo, geometria e console limpo', () => {
+  const popover = {
+    open: true,
+    rows: [
+      { tool: 'read_file', status: 'completed', target: 'src/panel/charts.ts', duration: '~2s' },
+      { tool: 'run_command', status: 'error', target: 'npm test', duration: '~5s' }
+    ],
+    overlaps: [],
+    withinViewport: true,
+    withinCard: true,
+    horizontalOverflow: false,
+    consoleErrors: 0
+  }
+  const baseProbe = (overrides = {}) =>
+    clickProbe({
+      id: 'rn-bar',
+      kind: 'round-detail',
+      selector: '.bot-bar-col.is-last',
+      expected: {
+        provider: 'antigravity',
+        sessionId: 'sess-1',
+        roundIndex: 39,
+        minRows: 2,
+        tools: ['read_file', 'run_command'],
+        statuses: ['completed', 'error'],
+        targets: ['src/panel/charts.ts', 'npm test'],
+        durations: ['~2s', '~5s']
+      },
+      trigger: { provider: 'antigravity', sessionId: 'sess-1', roundIndex: 39 },
+      before: { dropdowns: {} },
+      after: { dropdowns: {}, roundPopover: popover },
+      actions: [
+        action('rounds:details', { provider: 'antigravity', sessionId: 'sess-1', roundIndex: 39 })
+      ],
+      ...overrides
+    })
+
+  const clean = clickContract([baseProbe()])
+  assert.equal(clean.ok, true)
+
+  const missingRpc = clickContract([baseProbe({ actions: [] })])
+  assert.equal(missingRpc.ok, false)
+  assert.ok(missingRpc.issues.some((issue) => issue.message.includes('rounds:details ausente')))
+
+  const wrongRpc = clickContract([
+    baseProbe({
+      actions: [action('rounds:details', { provider: 'opencode', sessionId: 'outra', roundIndex: 1 })]
+    })
+  ])
+  assert.equal(wrongRpc.ok, false)
+  assert.ok(wrongRpc.issues.some((issue) => issue.message.includes('diverge da barra')))
+
+  const missingDuration = clickContract([
+    baseProbe({
+      after: {
+        dropdowns: {},
+        roundPopover: {
+          ...popover,
+          rows: [{ ...popover.rows[0], duration: '' }, popover.rows[1]]
+        }
+      }
+    })
+  ])
+  assert.equal(missingDuration.ok, false)
+  assert.ok(missingDuration.issues.some((issue) => issue.message.includes('sem duração')))
+
+  const overlap = clickContract([
+    baseProbe({
+      after: {
+        dropdowns: {},
+        roundPopover: { ...popover, overlaps: [{ label: '.bot-chart-area' }] }
+      }
+    })
+  ])
+  assert.equal(overlap.ok, false)
+  assert.ok(overlap.issues.some((issue) => issue.message.includes('sobreposição geométrica')))
+
+  const consoleErrors = clickContract([
+    baseProbe({
+      after: {
+        dropdowns: {},
+        roundPopover: { ...popover, consoleErrors: 1 }
+      }
+    })
+  ])
+  assert.equal(consoleErrors.ok, false)
+  assert.ok(consoleErrors.issues.some((issue) => issue.message.includes('console errors')))
+
+  const notOpen = clickContract([
+    baseProbe({ after: { dropdowns: {}, roundPopover: { open: false, rows: [], overlaps: [] } } })
+  ])
+  assert.equal(notOpen.ok, false)
+  assert.ok(notOpen.issues.some((issue) => issue.message.includes('não abriu')))
+})
+
+test('css-geometry Item 168: toggle Retorno/Detalhes alinhado em 4 viewports e … sem cortar palavra', () => {
+  const aligned = evaluateCssGeometry(
+    geometryInput({
+      sessionToggleAlignments: [
+        {
+          viewport: '420px',
+          scope: 'tasks',
+          toggleKey: 'session:bot-a:chat-1',
+          toggle: { left: 34, top: 10, right: 140, bottom: 30 },
+          reference: { left: 35, top: 50, right: 300, bottom: 90 },
+          referenceLabel: '.task-checklist-slot.bot-chat-tasks-aligned'
+        }
+      ]
+    })
+  )
+  assert.equal(aligned.ok, true)
+  assert.equal(aligned.results.find((item) => item.id === 'return-toggle-aligned-left').ok, true)
+
+  for (const viewport of ['420px', '520px', '560px', '920px']) {
+    const misaligned = evaluateCssGeometry(
+      geometryInput({
+        sessionToggleAlignments: [
+          {
+            viewport,
+            scope: 'tasks',
+            toggleKey: 'session:bot-a:chat-1',
+            toggle: { left: 50, top: 10, right: 150, bottom: 30 },
+            reference: { left: 34, top: 50, right: 300, bottom: 90 },
+            referenceLabel: '.task-checklist-slot.bot-chat-tasks-aligned'
+          }
+        ]
+      })
+    )
+    assert.equal(misaligned.ok, false, `toggle desalinhado em ${viewport} deveria falhar`)
+    assert.equal(
+      misaligned.results.find((item) => item.id === 'return-toggle-aligned-left').ok,
+      false
+    )
+    assert.ok(misaligned.issues.some((issue) => issue.rule === 'return-toggle-aligned-left'))
+  }
+
+  const cleanWord = evaluateCssGeometry(
+    geometryInput({
+      returnTextHygiene: [
+        {
+          viewport: '420px',
+          selector: '.pedido-mail-extra',
+          label: 'span.pedido-mail-extra',
+          text: 'hash 94bca6b…',
+          fullText: 'hash 94bca6b detalhe longo do retorno'
+        }
+      ]
+    })
+  )
+  assert.equal(cleanWord.ok, true)
+
+  const cutWord = evaluateCssGeometry(
+    geometryInput({
+      returnTextHygiene: [
+        {
+          viewport: '420px',
+          selector: '.pedido-mail-extra',
+          label: 'span.pedido-mail-extra',
+          text: 'hash 94b…',
+          fullText: 'hash 94bca6b detalhe longo do retorno'
+        }
+      ]
+    })
+  )
+  assert.equal(cutWord.ok, false)
+  assert.ok(
+    cutWord.issues.some(
+      (issue) => issue.rule === 'return-text-hygiene' && issue.message.includes('corta palavra')
+    )
+  )
 })

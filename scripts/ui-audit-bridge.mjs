@@ -183,6 +183,75 @@ function installBridge() {
         return { ok: false, error: 'ui-audit mock: servidores pareados desativados' }
       case 'hosts:list-paired':
         return { servers: [] }
+      case 'assets:bots': {
+        const assets = config.assets && typeof config.assets === 'object' ? config.assets : null
+        if (!assets) {
+          return {
+            assetsVersion: '',
+            bots: {},
+            sessionBots: { botIds: [], sessions: {} }
+          }
+        }
+        const ifNone = input && typeof input.ifNoneMatchAssetsVersion === 'string'
+          ? input.ifNoneMatchAssetsVersion
+          : ''
+        if (ifNone && assets.assetsVersion && ifNone === assets.assetsVersion) {
+          return { assetsVersion: assets.assetsVersion, bots: {}, notModified: true }
+        }
+        return clone(assets)
+      }
+      case 'activity:detail': {
+        const id = input && typeof input.id === 'string' ? input.id : ''
+        const map = config.activityDetailsById && typeof config.activityDetailsById === 'object'
+          ? config.activityDetailsById
+          : null
+        const detailText = map && typeof map[id] === 'string' ? map[id] : ''
+        return detailText ? { ok: true, id, detailText } : { ok: false, id, detailText }
+      }
+      case 'item:details': {
+        const itemUid = input && typeof input.itemUid === 'string' ? input.itemUid : ''
+        const map = config.itemDetailsByUid && typeof config.itemDetailsByUid === 'object'
+          ? config.itemDetailsByUid
+          : null
+        const payload = map && map[itemUid] && typeof map[itemUid] === 'object' ? map[itemUid] : null
+        return payload ? { ok: true, itemUid, ...clone(payload) } : { ok: false, itemUid }
+      }
+      case 'rounds:details': {
+        const provider = input && input.provider === 'antigravity' ? 'antigravity' : 'opencode'
+        const sessionId = input && typeof input.sessionId === 'string' ? input.sessionId : ''
+        const roundIndex = input && Number.isFinite(Number(input.roundIndex)) ? Math.max(0, Math.trunc(Number(input.roundIndex))) : 0
+        const bySession =
+          config.roundDetailsBySession && typeof config.roundDetailsBySession === 'object'
+            ? config.roundDetailsBySession
+            : null
+        let source =
+          bySession && bySession[sessionId] !== undefined ? bySession[sessionId] : config.roundDetails
+        if (Array.isArray(source)) {
+          source = source[roundIndex] ?? source[source.length - 1]
+        }
+        const base = {
+          ok: true,
+          provider,
+          sessionId,
+          roundIndex,
+          durationResolution: provider === 'antigravity' ? 'sec' : 'ms',
+          tools: []
+        }
+        if (source && typeof source === 'object') {
+          const resolved = clone(source) || {}
+          return {
+            ...base,
+            ...resolved,
+            provider,
+            sessionId,
+            roundIndex,
+            tools: Array.isArray(resolved.tools) ? resolved.tools : [],
+            durationResolution:
+              resolved.durationResolution || (provider === 'antigravity' ? 'sec' : 'ms')
+          }
+        }
+        return base
+      }
       default:
         return { ok: true }
     }

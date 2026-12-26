@@ -4,7 +4,8 @@ import { resolve } from 'node:path'
 import { loadScenarios } from '../scripts/ui-audit-fixtures.mjs'
 import {
   BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS,
-  getClickProbes
+  getClickProbes,
+  getRoundDetailProbes
 } from '../scripts/ui-audit-checks.mjs'
 import { formatBrasiliaDateTime } from './data/view-helpers'
 import type {
@@ -1094,7 +1095,10 @@ function assertNoLegacyArtifacts(container: MockNode, scope: string): void {
   assert.equal(/xeon/i.test(html), false, `${scope}: sem nome local hardcoded`)
 }
 
-function createDom(initialSnapshot: TelemetrySnapshot) {
+function createDom(
+  initialSnapshot: TelemetrySnapshot,
+  options: { roundDetailsBySession?: Record<string, unknown> } = {}
+) {
   const doc = new MockDocument()
   const root = new MockNode('div', doc)
   const drawer = new MockNode('div', doc)
@@ -1114,6 +1118,25 @@ function createDom(initialSnapshot: TelemetrySnapshot) {
         requests.push({ name: name ?? '', input })
         if (name === 'action:items-history') {
           return { ok: true, items: [], fetchedAtMs: Date.now(), cached: false }
+        }
+        if (name === 'rounds:details') {
+          const inputRecord =
+            input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
+          const provider = inputRecord.provider === 'antigravity' ? 'antigravity' : 'opencode'
+          const sessionId = typeof inputRecord.sessionId === 'string' ? inputRecord.sessionId : ''
+          const roundIndex = Number.isFinite(Number(inputRecord.roundIndex))
+            ? Math.max(0, Math.trunc(Number(inputRecord.roundIndex)))
+            : 0
+          const source = options.roundDetailsBySession?.[sessionId]
+          return {
+            ok: true,
+            provider,
+            sessionId,
+            roundIndex,
+            durationResolution: provider === 'antigravity' ? 'sec' : 'ms',
+            tools: [],
+            ...(source && typeof source === 'object' ? source : {})
+          }
         }
         if (
           name === 'action:open-bot' ||
@@ -3438,7 +3461,11 @@ test('UI Audit fixtures: cenários e checks anti-regressão renderizam sem falha
   const realDateNow = Date.now
   for (const scenario of scenarios) {
     if (!validatedIds.includes(scenario.id)) continue
-    const dom = createDom(scenario.snapshot as unknown as TelemetrySnapshot)
+    const dom = createDom(scenario.snapshot as unknown as TelemetrySnapshot, {
+      roundDetailsBySession: scenario.roundDetailsBySession as
+        | Record<string, unknown>
+        | undefined
+    })
     Date.now = () => scenario.nowMs
     try {
       await mountPanelFrame(dom, `fixture-${scenario.id}`)
@@ -3466,6 +3493,18 @@ test('UI Audit fixtures: cenários e checks anti-regressão renderizam sem falha
         const el = dom.root.querySelector(String(selector))
         assert.ok(el, `${scenario.id}: alvo pós-probes ausente para ${selector}`)
         clickElement(dom, el!)
+      }
+      for (const probe of getRoundDetailProbes(scenario.id)) {
+        const el = dom.root.querySelector(String(probe.selector))
+        assert.ok(el, `${scenario.id}: probe ${probe.id} não encontrou ${probe.selector}`)
+        clickElement(dom, el!)
+        for (
+          let turn = 0;
+          turn < 12 && !dom.root.querySelector('.round-tools-popover .round-tool-row');
+          turn += 1
+        ) {
+          await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+        }
       }
       const results = evaluateScenarioChecks(dom, scenario.checks as Array<Record<string, any>>)
       const failed = results.filter((result) => !result.ok)
