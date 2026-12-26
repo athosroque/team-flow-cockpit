@@ -180,7 +180,15 @@ export function buildLightThemeAndEn() {
       fullTitle: 'Validate release candidate 1.4',
       prompt: 'Validate the release candidate 1.4 checklist',
       fullPrompt: 'Validate the release candidate 1.4 checklist',
-      tasks: validatorChatTasks
+      tasks: validatorChatTasks,
+      rounds: workerRoundSeries({
+        nowMs: NOW_MS,
+        total: 2,
+        payload: 2,
+        startContext: 70_000,
+        endContext: 80_000,
+        stepMinutes: 2
+      })
     })
   ]
 
@@ -235,8 +243,16 @@ export function buildLightThemeAndEn() {
         scopeBot: 'bot-release-captain',
         selector: '.bot-secondary-chat-row .bot-secondary-chat-state',
         count: 1,
-        textIncludes: ['10m ago'],
-        textNotIncludes: ['Há']
+        textIncludes: ['· 10m ago'],
+        textNotIncludes: ['Há', '○']
+      },
+      {
+        id: 'release-ended-chat-handoff-parent-en',
+        scopeBot: 'bot-release-captain',
+        selector: '.bot-secondary-chat-row[data-chat-kind="handoff"]',
+        count: 1,
+        textIncludes: ['Handoff · Platform Dev', 'Post-release checklist follow-up', 'ctx 5% · 3r', '· 10m ago'],
+        textNotIncludes: ['Há', '○']
       },
       {
         id: 'release-ended-chat-sent-by-en',
@@ -353,6 +369,14 @@ export function buildLightThemeAndEn() {
         textNotIncludes: ['Há']
       },
       {
+        id: 'platform-ended-chat-direct-parent-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '.bot-secondary-chat-row[data-chat-kind="chat"]',
+        count: 1,
+        textIncludes: ['Chat', 'Nightly regression triage', 'ctx 14% · 6r', '· 1h ago'],
+        textNotIncludes: ['○']
+      },
+      {
         id: 'platform-ended-chat-no-sender-en',
         scopeBot: 'bot-platform-dev',
         selector: '.bot-secondary-chat-link',
@@ -409,7 +433,7 @@ export function buildLightThemeAndEn() {
       {
         id: 'validator-no-duplicate-row',
         scopeBot: 'bot-delivery-validator',
-        selector: '.bot-secondary-chat-row',
+        selector: '.bot-secondary-chat-row[data-chat-source="recent"]',
         maxCount: 0
       },
       {
@@ -521,8 +545,22 @@ export function buildLightThemeAndEn() {
         scopeBot: 'bot-delivery-validator',
         selector: '.thread.session.is-chat-active.st-chat-active',
         count: 1,
-        textIncludes: ['● active'],
-        textNotIncludes: ['Executando', 'Working', 'rodando']
+        textIncludes: ['Chat', 'Validate release candidate 1.4', 'ctx 8% · 2r', '· now'],
+        textNotIncludes: ['Executando', 'Working', 'rodando', '○']
+      },
+      {
+        id: 'validator-running-chat-parent-bar-en',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-secondary-chat-row[data-chat-kind="chat"]',
+        count: 1,
+        textIncludes: ['Chat', '· now'],
+        textNotIncludes: ['○', 'Há']
+      },
+      {
+        id: 'validator-running-chat-no-children-en',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-chat-children',
+        maxCount: 0
       },
       {
         id: 'validator-running-chat-no-legacy-st-work',

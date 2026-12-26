@@ -1,4 +1,4 @@
-import { NARROW_WIDTH, minutesAgo, secondsAgo, cleanHomeSeries, homeChatRef, recentChat, taskChecklist, createBot, createSessionWorker, createSnapshot, scenarioBase } from './shared.mjs'
+import { NOW_MS, NARROW_WIDTH, minutesAgo, secondsAgo, cleanHomeSeries, homeChatRef, recentChat, taskChecklist, workerRoundSeries, createBot, createSessionWorker, createSnapshot, scenarioBase } from './shared.mjs'
 
 export function buildParallelChatRunning() {
   const homeId = 'a1530003-0000-4000-8000-000000000001'
@@ -49,7 +49,15 @@ export function buildParallelChatRunning() {
       fullTitle: 'Validar entregas do lote 153 em paralelo',
       prompt: 'Validar as entregas do lote 153 enquanto a Home permanece limpa',
       fullPrompt: 'Validar as entregas do lote 153 enquanto a Home permanece limpa',
-      tasks: parallelTasks
+      tasks: parallelTasks,
+      rounds: workerRoundSeries({
+        nowMs: NOW_MS,
+        total: 3,
+        payload: 3,
+        startContext: 90_000,
+        endContext: 110_000,
+        stepMinutes: 2
+      })
     })
   ]
   return {
@@ -102,8 +110,21 @@ export function buildParallelChatRunning() {
         scopeBot: 'bot-validador-entregas',
         selector: '.thread.session.is-chat-active.st-chat-active',
         count: 1,
-        textIncludes: ['● ativo'],
-        textNotIncludes: ['Executando']
+        textIncludes: ['Chat', 'Validar entregas do lote 153 em paralelo', 'ctx 11% · 3r', '· agora'],
+        textNotIncludes: ['Executando', '○']
+      },
+      {
+        id: 'running-chat-parent-blue-bar',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.bot-secondary-chat-row[data-chat-kind="chat"][data-chat-source="session"]',
+        count: 1,
+        textIncludes: ['Chat', 'ctx 11% · 3r', '· agora']
+      },
+      {
+        id: 'running-chat-parent-no-children',
+        scopeBot: 'bot-validador-entregas',
+        selector: '.bot-chat-children',
+        maxCount: 0
       },
       {
         id: 'running-chat-subcard-no-green-st-work',
@@ -141,7 +162,7 @@ export function buildParallelChatRunning() {
       {
         id: 'zero-duplication-with-secondary-row',
         scopeBot: 'bot-validador-entregas',
-        selector: '.bot-secondary-chat-row',
+        selector: '.bot-secondary-chat-row[data-chat-source="recent"]',
         maxCount: 0
       },
       {

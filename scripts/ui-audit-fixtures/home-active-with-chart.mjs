@@ -52,7 +52,7 @@ export function buildHomeActiveWithChart() {
     ...scenarioBase(
       'home-active-with-chart',
       'Home preenchida com gráfico expandido',
-      'Bot Team lead-3D com Home (~14%, 40 rodadas, cache miss real na rodada #33), gráfico expandido com barras, cache hit, ↑/↻/↓ e legenda inline; chat encerrado antigo (○ Há 2d).',
+      'Bot Team lead-3D com Home (~14%, 40 rodadas, cache miss real na rodada #33), gráfico expandido com barras, cache hit, ↑/↻/↓ e legenda inline; chat encerrado antigo como barra compacta Chat (· há 2d, sem ○).',
       NARROW_WIDTH,
       'dark',
       'pt-BR'
@@ -137,7 +137,16 @@ export function buildHomeActiveWithChart() {
         scopeBot: 'bot-team-lead-3d',
         selector: '.bot-secondary-chat-row .bot-secondary-chat-state',
         count: 1,
-        textIncludes: ['○ Há 2d']
+        textIncludes: ['· há 2d'],
+        textNotIncludes: ['○']
+      },
+      {
+        id: 'old-ended-chat-direct-parent',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-secondary-chat-row[data-chat-kind="chat"]',
+        count: 1,
+        textIncludes: ['Chat', 'Auditoria de release v1.3', 'ctx 18% · 6r', '· há 2d'],
+        textNotIncludes: ['○']
       },
       {
         id: 'old-ended-chat-title',

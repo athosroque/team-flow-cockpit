@@ -46,7 +46,7 @@ export function buildCleanHomeIdle() {
     ...scenarioBase(
       'clean-home-idle',
       'Home limpa + chat encerrado (Opção C)',
-      'Bot com Home limpa pós-/clear e chat paralelo encerrado há 5m (○ Há 5m) + bot ocioso compacto sem chat paralelo elegível.',
+      'Bot com Home limpa pós-/clear e chat paralelo encerrado há 5m como barra-pai Handoff compacta (· há 5m, sem ○) + bot ocioso compacto sem chat paralelo elegível.',
       NARROW_WIDTH,
       'dark',
       'pt-BR'
@@ -97,7 +97,8 @@ export function buildCleanHomeIdle() {
         scopeBot: 'bot-chefe-entrega',
         selector: '.bot-secondary-chat-row .bot-secondary-chat-state',
         count: 1,
-        textIncludes: ['○ Há 5m']
+        textIncludes: ['· há 5m'],
+        textNotIncludes: ['○']
       },
       {
         id: 'ended-parallel-chat-title',
@@ -106,6 +107,20 @@ export function buildCleanHomeIdle() {
         count: 1,
         textIncludes: ['Revisar checklist de deploy'],
         textNotIncludes: ['Auditor-Noturno:', '💬']
+      },
+      {
+        id: 'ended-parallel-chat-handoff-parent',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.bot-secondary-chat-row[data-chat-kind="handoff"]',
+        count: 1,
+        textIncludes: ['Handoff · Auditor-Noturno', 'Revisar checklist de deploy', 'ctx 9% · 4r', '· há 5m'],
+        textNotIncludes: ['○']
+      },
+      {
+        id: 'ended-parallel-chat-no-empty-connector',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.bot-chat-children',
+        maxCount: 0
       },
       {
         id: 'ended-parallel-chat-link',
@@ -144,7 +159,7 @@ export function buildCleanHomeIdle() {
         scopeBot: 'bot-chefe-entrega',
         selector: '.bot-secondary-chat-link .bot-secondary-chat-meta',
         count: 1,
-        textIncludes: ['9% · 4r']
+        textIncludes: ['ctx 9% · 4r']
       },
       {
         id: 'no-redundant-open-button',

@@ -672,8 +672,8 @@ test('anti-duplication: tom azul do chat filho ativo e verde saudável do worker
           {
             threadKey: 'session:bot-chat-ok:chat-1',
             threadClass: 'thread st-chat-active session is-chat-active',
-            stateClass: 'pill thread-state st-chat-active',
-            stateText: '● ativo · 2m'
+            stateClass: 'bot-secondary-chat-state bot-secondary-chat-time is-chat-active',
+            stateText: '· agora'
           }
         ]
       }

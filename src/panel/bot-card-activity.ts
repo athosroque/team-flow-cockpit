@@ -1,8 +1,13 @@
 import { deriveBotCardActivity, deriveBotCardHomeCollapse, deriveBotCardRecentCollapse, formatHomeDonutScopeText, type BotCardActivity, type BotCardHomeCollapse, type BotCardRecentCollapse } from '../data/bot-card-activity'
 import { deriveBotActiveDelegations, type BotActiveDelegationSummary, type BotDelegationDropdownEntry, type BotDelegationLiveLine, type BotDelegationTargetSummary } from '../data/bot-card-delegation'
 import { resolveBotVisualState } from '../data/bot-view'
+import {
+  chatParentContextLabel,
+  chatParentMetaForRecent,
+  chatParentTimeLabel
+} from '../data/chat-parent'
 import { resolveChatOrigin } from '../data/chat-origin'
-import { escapeHtml, formatInlinePlain } from '../data/drawer-text'
+import { formatInlinePlain } from '../data/drawer-text'
 import { getPanelStrings, type PanelLocale } from '../data/i18n'
 import { cleanPedidoTooltip, selectPedidoText, truncatePedidoText } from '../data/pedido-text'
 import { hasTaskChecklist, taskChecklistKey } from '../data/task-checklist-view'
@@ -11,7 +16,8 @@ import { CONTEXT_RING_CENTER, CONTEXT_RING_RADIUS, CONTEXT_RING_SIZE, botContext
 import { BOT_INACTIVE_HOURS, classifyEffort, engineLabel, formatBrasiliaDateTime, formatRoundRecency, shortProviderModelLabel, type RoundRecency } from '../data/view-helpers'
 import { type BotNode, type RecentNonHomeChat, type SessionTaskChecklist, type TelemetrySnapshot, type TokenRoundSeries, type WorkerAttentionKind, type WorkerExecution } from '../types'
 import { botChartHtml, botChartScopeInfo, botChartSeries, botScopeLabel, cacheHitPillHtml } from './charts'
-import { activePanelLocale, assetUrl, botAttentionKinds, botContextHealthLabel, chatOriginAvatarHtml, engineIconTag, esc, initials, modelStatusHint, realBotModelText, relativeNow } from './shared'
+import { chatParentBarHtml, chatParentOriginKind } from './chat-parent'
+import { activePanelLocale, assetUrl, botAttentionKinds, botContextHealthLabel, engineIconTag, esc, initials, modelStatusHint, realBotModelText, relativeNow } from './shared'
 import { panelState } from './state'
 import { taskChecklistSlotHtml } from './task-checklist'
 import { isHomeSession, isOwnHomeSession } from './worker-thread'
@@ -144,6 +150,7 @@ export function recentChatListedInSubcards(bot: BotNode, chatId: string): boolea
   if (!key) return false
   const sessionDispatch = `session:${bot.id}:${key}`.toLowerCase()
   return botParallelSubcards(bot).some((worker) => {
+    if (!isHomeSession(worker)) return false
     if ((worker.chatId ?? '').trim().toLowerCase() === key) return true
     return worker.dispatchId.trim().toLowerCase() === sessionDispatch
   })
@@ -187,9 +194,10 @@ export function recentNonHomeChatHtml(
     )
     if (activeIds.some((id) => recentChatListedInSubcards(bot, id))) return ''
   }
-  const origin = resolveChatOrigin(chat, bots, activePanelLocale(panelState.snapshot))
+  const origin = resolveChatOrigin(chat, bots, locale)
   const displayTitle = origin.subject
-  const meta = recentChat ? recentNonHomeChatMeta(recentChat) : ''
+  const kind = chatParentOriginKind(origin, chat.title)
+  const metaLabel = recentChat ? chatParentContextLabel(chatParentMetaForRecent(recentChat)) : ''
   const atMs = recentChatActivityMs(chat)
   const activeForRow = Boolean(
     activeChat &&
@@ -199,26 +207,21 @@ export function recentNonHomeChatHtml(
   const activeAtMs = activeForRow ? activeChat?.activityAtMs ?? atMs : atMs
   const isRunning = activeForRow || chat.isRunning === true
   const hostId = (chat.hostId ?? bot.hostId ?? '').trim()
-  const stateLabel = activeForRow
-    ? activity.activeChatStatusLabel ?? activeChat?.statusLabel ?? chatAgoStateText(chat, now)
-    : chatAgoStateText(chat, now)
-  const stateClass = activeForRow
-    ? 'pill bot-secondary-chat-state is-chat-active'
-    : `pill bot-secondary-chat-state${isRunning ? ' st-work' : ''}`
-  const stateAttrs = activeForRow
-    ? `${activeAtMs ? ` data-relative-at="${activeAtMs}" data-relative-kind="chat-active"` : ''} data-chat-running="1"`
-    : atMs
-      ? ` data-relative-at="${atMs}" data-relative-kind="chat-ago" data-chat-running="${isRunning ? '1' : '0'}"`
-      : ` data-chat-running="${isRunning ? '1' : '0'}"`
-  const stateTitle = activeForRow
-    ? stateLabel
-    : atMs
-      ? `Última atividade real do chat: ${formatBrasiliaDateTime(atMs)}`
+  const timeText = chatParentTimeLabel({
+    atMs: activeAtMs,
+    nowMs: now,
+    locale,
+    activeNow: activeForRow || isRunning
+  })
+  const timeTitle = activeAtMs
+    ? `Última atividade real do chat: ${formatBrasiliaDateTime(activeAtMs)}`
+    : isRunning
+      ? 'Chat em execução agora'
       : 'Sem atividade registrada para este chat'
   const tooltip = [
     origin.sentByLabel,
     `Abrir chat de ${bot.name}: ${displayTitle}`,
-    meta,
+    metaLabel,
     chat.activityAt
       ? `última atividade ${chat.activityAt}`
       : atMs
@@ -229,45 +232,39 @@ export function recentNonHomeChatHtml(
   ]
     .filter(Boolean)
     .join(' · ')
-  const avatar = chatOriginAvatarHtml(origin)
-  const titleSpan = `<span class="bot-secondary-chat-title" title="${escapeHtml(displayTitle)}">${escapeHtml(displayTitle)}</span>`
-  const metaSpan = meta
-    ? `<span class="bot-secondary-chat-meta" title="${esc(meta)}">${esc(meta)}</span>`
-    : ''
-  const stateSpan = `<span class="${stateClass}"${stateAttrs} title="${esc(stateTitle)}">${esc(stateLabel)}</span>`
-  const rowKey = sessionId ? `recent-chat:${esc(sessionId)}` : `recent-chat:${esc(bot.id)}`
-  const rowClass = activeForRow
-    ? 'bot-secondary-chat-row is-chat-active'
-    : 'bot-secondary-chat-row'
-  if (!sessionId) {
-    return `<div class="${rowClass} bot-secondary-chat-row-static" data-dom-key="${rowKey}">
-        <span class="bot-secondary-chat-main bot-secondary-chat-static" title="${escapeHtml(origin.sentByLabel || displayTitle)}">
-          ${avatar}
-          ${titleSpan}
-          ${metaSpan}
-        </span>
-        ${stateSpan}
-      </div>`
-  }
-  const openAttrs = [
-    `data-open-bot="${esc(bot.id)}"`,
-    `data-bot-name="${esc(bot.name)}"`,
-    `data-bot-folder="${esc(bot.folder)}"`,
-    `data-chat-id="${esc(sessionId)}"`,
-    hostId ? `data-host-id="${esc(hostId)}"` : '',
-    `data-open-recent-chat="${esc(sessionId)}"`
-  ]
-    .filter(Boolean)
-    .join(' ')
-  return `<div class="${rowClass}" data-dom-key="${rowKey}" data-recent-chat-row="${esc(sessionId)}">
-        <button type="button" class="bot-secondary-chat-main bot-secondary-chat-link" ${openAttrs} title="${escapeHtml(tooltip)}" aria-label="${escapeHtml(tooltip)}">
-          ${avatar}
-          ${titleSpan}
-          <span class="bot-secondary-chat-arrow" aria-hidden="true">↗</span>
-          ${metaSpan}
-        </button>
-        ${stateSpan}
-      </div>`
+  const openAttrs = sessionId
+    ? [
+        `data-open-bot="${esc(bot.id)}"`,
+        `data-bot-name="${esc(bot.name)}"`,
+        `data-bot-folder="${esc(bot.folder)}"`,
+        `data-chat-id="${esc(sessionId)}"`,
+        hostId ? `data-host-id="${esc(hostId)}"` : '',
+        `data-open-recent-chat="${esc(sessionId)}"`
+      ]
+        .filter(Boolean)
+        .join(' ')
+    : undefined
+  return chatParentBarHtml({
+    locale,
+    source: 'recent',
+    kind,
+    origin,
+    subject: displayTitle,
+    subjectFull: displayTitle,
+    chatKey: sessionId || bot.id,
+    openAttrs,
+    tooltip,
+    staticTitle: origin.sentByLabel || displayTitle,
+    metaLabel,
+    metaTitle: metaLabel,
+    timeText,
+    timeAtMs: activeAtMs,
+    timeActive: isRunning,
+    timeTitle,
+    active: activeForRow,
+    domKey: sessionId ? `recent-chat:${esc(sessionId)}` : `recent-chat:${esc(bot.id)}`,
+    recentRowId: sessionId || null
+  })
 }
 
 export function botHomeChecklistFor(bot: BotNode): SessionTaskChecklist | null {

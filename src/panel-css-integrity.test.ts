@@ -670,10 +670,31 @@ test('Item 166 Proposta 1: Home verde, chat azul, contraste claro/escuro, respon
     'var(--tf-bot-chat)'
   )
   assert.match(declarationsText(rules, '.pill.st-chat-active'), /var\(--tf-bot-chat-ink\)/)
-  assert.equal(declarationsFor(rules, '.thread.st-chat-active', 920).get('border-left-color'), 'var(--tf-bot-chat)')
-  assert.equal(declarationsFor(rules, '.thread.st-chat-active::before', 920).get('background'), 'var(--tf-bot-chat)')
+  assert.equal(
+    declarationsFor(rules, '.bot-secondary-chat-row.bot-chat-parent-chat', 920).get('border-left'),
+    '2.5px solid var(--tf-bot-chat)'
+  )
+  assert.equal(
+    declarationsFor(rules, '.bot-secondary-chat-row.bot-chat-parent-handoff', 920).get('border-left'),
+    '2.5px solid var(--tf-bot-handoff)'
+  )
+  assert.match(
+    declarationsFor(rules, '.bot-chat-children[data-chat-kind="chat"]', 920).get('border-left') ?? '',
+    /var\(--tf-bot-chat\)/
+  )
+  assert.match(
+    declarationsFor(rules, '.bot-chat-children[data-chat-kind="handoff"]', 920).get('border-left') ?? '',
+    /var\(--tf-bot-handoff\)/
+  )
   assert.match(declarationsText(rules, '.bot-secondary-chat-state.is-chat-active'), /var\(--tf-bot-chat-ink\)/)
-  assert.match(declarationsText(rules, '.bot-secondary-chat-row.is-chat-active .chat-origin-avatar'), /var\(--tf-bot-chat\)/)
+  assert.match(
+    declarationsText(rules, '.bot-secondary-chat-row[data-chat-kind="handoff"] .chat-origin-avatar'),
+    /var\(--tf-bot-handoff\)/
+  )
+  assert.match(
+    declarationsText(rules, '.bot-secondary-chat-row[data-chat-kind="chat"] .chat-origin-avatar'),
+    /var\(--tf-bot-chat\)/
+  )
 
   const tokens = declarationsFor(rules, ':root', 920)
   for (const name of ['--tf-bot-green-ink', '--tf-bot-chat-ink', '--tf-bot-handoff-ink', '--tf-review-ink']) {

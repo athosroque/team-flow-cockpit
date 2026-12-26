@@ -1,4 +1,5 @@
 import { sanitizeHostFilter } from '../data/bot-view'
+import { chatParentTimeLabel } from '../data/chat-parent'
 import { patchContainerHtml } from '../data/dom-patch'
 import { resolvePanelLocale, translatePanelDomToEnglish, translateUiTextToEnglish } from '../data/i18n'
 import { formatDurationCoarse } from '../data/usage-format'
@@ -25,6 +26,15 @@ export function refreshRelativeTimes(): void {
       const at = Number(el.dataset.relativeAt)
       if (!Number.isFinite(at) || at <= 0) continue
       const kind = el.dataset.relativeKind
+      if (kind === 'chat-parent-time') {
+        el.textContent = chatParentTimeLabel({
+          atMs: at,
+          nowMs: now,
+          locale: activePanelLocale(),
+          activeNow: el.dataset.chatActive === '1'
+        })
+        continue
+      }
       if (kind === 'chat-ago') {
         const label = chatAgoPillText(at, now)
         el.textContent =

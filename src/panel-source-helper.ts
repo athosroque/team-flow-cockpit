@@ -19,7 +19,8 @@ const PANEL_MODULES = [
   'time-format',
   'events',
   'actions',
-  'execution-graph'
+  'execution-graph',
+  'chat-parent'
 ]
 
 export function readPanelSource(): string {

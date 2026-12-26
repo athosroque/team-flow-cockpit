@@ -1,5 +1,7 @@
 import { deriveBotCardHomeCollapse, hasLocalBotCardActivity, isRunningExecution, type BotCardActiveWorkerSummary, type BotCardActivity, type BotCardPriorityTone } from '../data/bot-card-activity'
 import type { BotActiveDelegationSummary } from '../data/bot-card-delegation'
+import { buildChatHierarchy, type ChatParentGroup } from '../data/chat-parent'
+import { resolveChatOrigin } from '../data/chat-origin'
 import { HOST_FILTER_ALL, HOST_FILTER_FALLBACK_LABEL, HOST_FILTER_LOCAL_LABEL, HOST_FILTER_SSH, buildHostFilterOptions, filterBotsByHost, filterBotsByState, isBotWorking, resolveDisplayedBots, shouldShowResetBotOrder, type BotVisualState, type HostFilterOption, type HostFilterOptions } from '../data/bot-view'
 import { formatInlinePlain } from '../data/drawer-text'
 import { buildHandoffCards, renderHandoffsBarHtml } from '../data/handoff-view'
@@ -10,6 +12,7 @@ import { buildContextRingModel, cacheHitRate } from '../data/usage-rounds'
 import { formatBrasiliaDateTime, formatBrasiliaShortDateTime, formatRoundRecency } from '../data/view-helpers'
 import { type BotNode, type TelemetrySnapshot, type WorkerExecution } from '../types'
 import { botActiveDelegationFor, botContextColHtml, botContextTitle, botDelegationDropdownSlotHtml, botDelegationPillSlotHtml, botEffectiveContextCap, botEmptyTelemetryTag, botHomeCollapseSlotHtml, botHomeIsClean, botHomePromptLine, botHomeSession, botLastActivityMs, botMissBadge, botParallelSubcards, botProviderBadgeHtml, botRecencyTitle, botRecentCollapseSlotHtml, botRecentCollapseStateFor, botScopeSpanHtml, botScopeSummary, botTokensPill, botVisualStateFor, cardActivitiesByBotIdFor, cardActivityFor, recentChatListedInSubcards, recentNonHomeChatHtml, recentNonHomeChatSlotHtml } from './bot-card-activity'
+import { chatParentOriginKind } from './chat-parent'
 import { botChartHtml, botChartSeries, botScopeLabel, cacheHitPillHtml } from './charts'
 import { activePanelLocale, avatarHtml, botAttentionKinds, botEffortPill, botFilterLabel, botHostBadgeHtml, botsInScope, currentWorkerOrdinalIndex, dumpPartialTitle, engineIconTag, esc, isHostChipActive, openItemsOf, ownerDisplayName, panelStrings, realBotModelText, relativeNow } from './shared'
 import { panelState } from './state'
@@ -295,12 +298,6 @@ export function botCard(
   const renderedThreadKeys = new Set(
     subcards.map((worker) => workerDispatchKey(worker.dispatchId)).filter(Boolean)
   )
-  const linkedWorkerKeys = new Set(
-    activity.activeWorkers
-      .filter((worker) => worker.linkedToDisplayedChat)
-      .map((worker) => workerDispatchKey(worker.dispatchId))
-      .filter(Boolean)
-  )
   const workerLines = botActiveWorkerLinesHtml(
     bot,
     activity,
@@ -337,14 +334,52 @@ export function botCard(
   ]
     .filter(Boolean)
     .join('')
-  const threads =
-    subcards.length > 0
-      ? `<div class="threads">${subcards
-          .map((worker) =>
-            workerThread(worker, now, bot, linkedWorkerKeys.has(workerDispatchKey(worker.dispatchId)))
-          )
-          .join('')}</div>`
-      : ''
+  const sessionSubcards = subcards.filter((worker) => isHomeSession(worker))
+  const workerSubcards = subcards.filter((worker) => !isHomeSession(worker))
+  const hierarchy = buildChatHierarchy({
+    botId: bot.id,
+    sessions: sessionSubcards,
+    workers: workerSubcards,
+    recent: bot.recentNonHomeChat
+  })
+  const recentInTree = Boolean(
+    hierarchy.recentDisplayed &&
+      (!recentState.collapseInactiveChat || (hierarchy.recentGroup?.children.length ?? 0) > 0)
+  )
+  const chatKindForWorker = (worker: WorkerExecution): 'handoff' | 'chat' => {
+    const title = worker.title ?? worker.fullTitle ?? ''
+    return chatParentOriginKind(resolveChatOrigin({ title }, bots, locale), title)
+  }
+  const recentChatKind = bot.recentNonHomeChat
+    ? chatParentOriginKind(
+        resolveChatOrigin(bot.recentNonHomeChat, bots, locale),
+        bot.recentNonHomeChat.title
+      )
+    : 'chat'
+  const chatChildrenHtml = (group: ChatParentGroup, kind: 'handoff' | 'chat'): string => {
+    if (group.children.length === 0) return ''
+    const childHtml = group.children
+      .map((worker) => workerThread(worker, now, bot, true))
+      .join('')
+    return `<div class="bot-chat-children" data-chat-children="${esc(group.parent.key)}" data-chat-kind="${kind}">${childHtml}</div>`
+  }
+  const sessionNodes = hierarchy.groups
+    .filter((group) => group.parent.source === 'session' && group.parent.session)
+    .map((group) => {
+      const session = group.parent.session!
+      const kind = chatKindForWorker(session)
+      return `<div class="bot-chat-node" data-chat-node="${esc(group.parent.key)}" data-chat-kind="${kind}" data-chat-source="session">${workerThread(session, now, bot, false)}${chatChildrenHtml(group, kind)}</div>`
+    })
+    .join('')
+  const recentNode = recentInTree
+    ? `<div class="bot-chat-node" data-chat-node="recent:${esc(bot.id)}" data-chat-kind="${recentChatKind}" data-chat-source="recent"><div class="bot-recent-chat-slot" data-recent-chat-slot="${esc(bot.id)}">${recentNonHomeChatHtml(bot, now, bots)}</div>${chatChildrenHtml(hierarchy.recentGroup ?? { parent: { key: `recent:${bot.id}`, source: 'recent', ids: [] }, children: [] }, recentChatKind)}</div>`
+    : ''
+  const orphanNodes = hierarchy.orphanWorkers
+    .map((worker) => workerThread(worker, now, bot, false))
+    .join('')
+  const treeHtml = `${sessionNodes}${recentNode}${orphanNodes}`
+  const threads = treeHtml ? `<div class="threads" data-bot-chat-tree="${esc(bot.id)}">${treeHtml}</div>` : ''
+  const recentStandalone = recentInTree ? '' : recentNonHomeChatSlotHtml(bot, now)
   const series = botChartSeries(bot)
   const scopeLabel = botScopeLabel(bot)
   const effectiveCap = botEffectiveContextCap(bot)
@@ -471,7 +506,7 @@ export function botCard(
       ${homeCollapseSlot}
       ${homeBlockHtml}
       ${threads}
-      ${recentNonHomeChatSlotHtml(bot, now)}
+      ${recentStandalone}
       ${workerLines.linked}
       ${workerLines.unlinked}
       ${chatChecklistSlot}
