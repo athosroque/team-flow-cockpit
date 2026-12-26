@@ -590,3 +590,21 @@ test('Item 151: i18n cobre Tarefas/Tasks, +N etapas/+N more steps e translatePan
     assert.equal(String(value).includes('etapas'), false)
   }
 })
+
+test('Item 181 Gantt tooltip: labels PT-BR/EN, agora/now, rodadas/rounds e Contexto pico/Peak context', () => {
+  const pt = getPanelStrings('pt-BR')
+  const en = getPanelStrings('en')
+  assert.equal(pt.execGanttPeakContext, 'Contexto pico')
+  assert.equal(en.execGanttPeakContext, 'Peak context')
+  assert.equal(pt.execGanttCacheHit, 'cache hit')
+  assert.equal(en.execGanttCacheHit, 'cache hit')
+  assert.equal(pt.execGanttNow, 'agora')
+  assert.equal(en.execGanttNow, 'now')
+  assert.equal(pt.execGanttRounds(160), '160 rodadas')
+  assert.equal(en.execGanttRounds(160), '160 rounds')
+  assert.equal(pt.execGanttRounds(1), '1 rodada')
+  assert.equal(en.execGanttRounds(1), '1 round')
+  assert.equal(translateUiTextToEnglish('14:56 → agora'), '14:56 → now')
+  assert.equal(translateUiTextToEnglish('Contexto pico'), 'Peak context')
+  assert.equal(translateUiTextToEnglish('160 rodadas'), '160 rounds')
+})

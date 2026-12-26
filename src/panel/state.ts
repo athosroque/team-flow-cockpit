@@ -112,6 +112,8 @@ export interface PanelState {
   execGraphSelectedNodeId: string | null
   execGraphSelectionItemKey: string | null
   execGraphSelectionSettled: boolean
+  execGraphGanttHoverNodeId: string | null
+  execGraphGanttHoverItemKey: string | null
   descriptionExpanded: boolean
   drawerMenuOpen: boolean
   refreshing: boolean
@@ -208,6 +210,8 @@ function createPanelState(): PanelState {
     execGraphSelectedNodeId: null,
     execGraphSelectionItemKey: null,
     execGraphSelectionSettled: false,
+    execGraphGanttHoverNodeId: null,
+    execGraphGanttHoverItemKey: null,
     descriptionExpanded: false,
     drawerMenuOpen: false,
     refreshing: false,

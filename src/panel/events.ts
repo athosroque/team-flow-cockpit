@@ -7,7 +7,7 @@ import { handoffRelatedBotIds } from '../data/handoff-view'
 import { savePipelineViewMode, type PipelineViewMode } from '../data/kanban-esteira'
 import { type DoneHistoryOutcome } from '../types'
 import { activatePairedServer, applyIncomingSnapshot, closeRoundDetail, closeTerminalPeek, copyCommand, copyTechnicalId, exportDiagnosticsJson, focusTerminal, handleImageError, hideToast, loadActivityDetail, loadDoneHistory, loadTerminalPeek, manualRefresh, measureMemory, openExternalUrl, resetBridgeCache, runOpenBot, runOpenWorkspace, snoozeAlerts, toggleRoundDetail } from './actions'
-import { setDrawerExecutionSelection, setDrawerExecutionView } from './execution-graph'
+import { setDrawerExecutionGanttHover, setDrawerExecutionSelection, setDrawerExecutionView } from './execution-graph'
 import { closeDrawer, renderDrawer, resetItemInsightsLoading, toggleWorkerReport } from './item-drawer'
 import { collapseBotChartsOnTabLeave, refreshRelativeTimes, render, startRelativeTicker, stopRelativeTicker } from './render'
 import { applyItemBacklogAction, currentDrawerItemKey, isHostChipActive, isSnapshotPayload, itemOpenKey, topSshHostFilterTarget } from './shared'
@@ -762,7 +762,7 @@ export function bindPanelEvents(): void {
       return
     }
     const target = (event.target as HTMLElement).closest<HTMLElement>(
-      '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-toggle-description],[data-toggle-drawer-done],[data-toggle-drawer-audit],[data-toggle-worker-report],[data-close-worker-report],[data-backlog-action],[data-toggle-drawer-menu],[data-exec-view],[data-exec-graph-node],[data-exec-node-id]'
+      '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-toggle-description],[data-toggle-drawer-done],[data-toggle-drawer-audit],[data-toggle-worker-report],[data-close-worker-report],[data-backlog-action],[data-toggle-drawer-menu],[data-exec-view],[data-exec-graph-node],[data-exec-node-id],[data-exec-gantt-row]'
     )
     if (!target) return
     if (target.dataset.execView !== undefined) {
@@ -771,9 +771,12 @@ export function bindPanelEvents(): void {
       renderDrawer()
       return
     }
-    if (target.dataset.execGraphNode !== undefined || target.dataset.execNodeId !== undefined) {
+    const graphNodeId =
+      target.dataset.execGraphNode ?? target.dataset.execNodeId ?? target.dataset.execGanttRow
+    if (graphNodeId !== undefined) {
       event.stopPropagation?.()
-      setDrawerExecutionSelection(target.dataset.execGraphNode ?? target.dataset.execNodeId ?? '')
+      setDrawerExecutionGanttHover(graphNodeId)
+      setDrawerExecutionSelection(graphNodeId)
       renderDrawer()
       return
     }
@@ -840,13 +843,35 @@ export function bindPanelEvents(): void {
       void toggleRoundDetail(roundTrigger)
       return
     }
-    const node = closestElementFromTarget(event.target, '[data-exec-graph-node],[data-exec-node-id]')
+    const node = closestElementFromTarget(
+      event.target,
+      '[data-exec-graph-node],[data-exec-node-id],[data-exec-gantt-row]'
+    )
     if (!node) return
     event.preventDefault?.()
     event.stopPropagation?.()
-    setDrawerExecutionSelection(node.dataset.execGraphNode ?? node.dataset.execNodeId ?? '')
+    const nodeId =
+      node.dataset.execGraphNode ?? node.dataset.execNodeId ?? node.dataset.execGanttRow ?? ''
+    setDrawerExecutionGanttHover(nodeId)
+    setDrawerExecutionSelection(nodeId)
     renderDrawer()
   })
+
+  const GANTT_HOVER_SELECTOR = '[data-exec-gantt-row],[data-exec-graph-phase]'
+  const syncGanttTooltipFromTarget = (target: EventTarget | null): void => {
+    const node = closestElementFromTarget(target, GANTT_HOVER_SELECTOR)
+    if (!node) return
+    const nodeId =
+      node.dataset.execGanttRow ?? node.dataset.execGraphNode ?? node.dataset.execNodeId ?? ''
+    if (!nodeId) return
+    const updatedInPlace = setDrawerExecutionGanttHover(nodeId)
+    if (!updatedInPlace && !panelState.drawer.hidden) renderDrawer()
+  }
+  for (const hoverEvent of ['mouseover', 'mouseenter', 'focusin', 'focus'] as const) {
+    panelState.drawer.addEventListener(hoverEvent, (event) =>
+      syncGanttTooltipFromTarget(event.target)
+    )
+  }
 
   panelState.backdrop.addEventListener('click', closeDrawer)
 

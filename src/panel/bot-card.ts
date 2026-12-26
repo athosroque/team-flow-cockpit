@@ -8,7 +8,7 @@ import { getPanelStrings, type PanelLocale, type PanelStrings } from '../data/i1
 import { friendlyWorkerTag } from '../data/subcard-view'
 import { hasTaskChecklist, taskChecklistKey } from '../data/task-checklist-view'
 import { buildContextRingModel, cacheHitRate } from '../data/usage-rounds'
-import { formatBrasiliaDateTime, formatBrasiliaShortDateTime, formatRoundRecency } from '../data/view-helpers'
+import { formatBrasiliaDateTime, formatBrasiliaShortDateTime, formatRoundRecency, looksLikeWorkspaceSlugTitle, stripRedundantItemTitlePrefix } from '../data/view-helpers'
 import { type BotNode, type TelemetrySnapshot, type WorkerExecution } from '../types'
 import { botActiveDelegationFor, botContextColHtml, botContextTitle, botDelegationDropdownSlotHtml, botDelegationPillSlotHtml, botEffectiveContextCap, botEmptyTelemetryTag, botHomeCollapseSlotHtml, botHomeIsClean, botHomePromptLine, botHomeSession, botLastActivityMs, botMissBadge, botParallelSubcards, botProviderBadgeHtml, botRecencyTitle, botRecentCollapseSlotHtml, botRecentCollapseStateFor, botScopeSpanHtml, botScopeSummary, botTokensPill, botVisualStateFor, cardActivitiesByBotIdFor, cardActivityFor, recentNonHomeChatHtml, recentNonHomeChatSlotHtml } from './bot-card-activity'
 import { chatParentOriginKind } from './chat-parent'
@@ -583,18 +583,36 @@ export function botCardActivityHeadInnerHtml(
   return `${headerPillsHtml}${recencyPill}`
 }
 
+function cleanBotWorkerTitle(value: string | null | undefined): string {
+  return (value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
 export function botWorkerDescriptionTitle(
   execution: WorkerExecution | undefined,
   summary: BotCardActiveWorkerSummary
 ): string {
-  const raw =
-    execution?.fullTitle ||
-    execution?.title ||
-    execution?.usage?.taskTitle ||
-    summary.description ||
+  const candidates = [
+    execution?.usage?.taskTitle,
+    execution?.fullTitle,
+    execution?.title,
+    summary.description,
     summary.dispatchId
-  const cleaned = raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
-  return cleaned || summary.description
+  ]
+    .map((value) => cleanBotWorkerTitle(value))
+    .filter(Boolean)
+  const real = candidates.find(
+    (candidate) =>
+      !looksLikeWorkspaceSlugTitle(
+        candidate,
+        execution?.workspaceLabel,
+        execution?.worktreeBranch
+      )
+  )
+  const chosen = real || candidates[0] || cleanBotWorkerTitle(summary.description)
+  if (!chosen) return ''
+  return typeof execution?.itemNumber === 'number'
+    ? stripRedundantItemTitlePrefix(chosen, execution.itemNumber)
+    : chosen
 }
 
 export function botWorkerSubLineHtml(
@@ -603,12 +621,12 @@ export function botWorkerSubLineHtml(
   locale: PanelLocale
 ): string {
   const str = getPanelStrings(locale)
-  const description = summary.description || summary.dispatchId
   const execution = bot.activeWorkers.find(
     (worker) =>
       worker.dispatchId.trim().toLowerCase() === summary.dispatchId.trim().toLowerCase()
   )
   const descriptionTitle = botWorkerDescriptionTitle(execution, summary)
+  const description = descriptionTitle || summary.description || summary.dispatchId
   const pctHtml =
     summary.contextPct !== null
       ? `<span class="bot-worker-sub-pct" title="${esc(`${summary.contextPct}%`)}">${summary.contextPct}%</span>`
