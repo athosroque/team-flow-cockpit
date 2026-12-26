@@ -386,6 +386,13 @@ export interface RoundBaseDelta {
   delta: number
   isDrop: boolean
   cachePercent: string | null
+  firstRound?: number
+  lastRound?: number
+  label?: string
+  cacheMiss?: boolean
+  alert?: boolean
+  peakContext?: number
+  round?: TokenRound
 }
 
 function safeContext(value: unknown): number {
@@ -470,6 +477,88 @@ export function buildRoundBaseDeltaBars(
   return bars
 }
 
+export const MAX_BASE_DELTA_BUCKETS = DEFAULT_ROUND_BARS
+
+function seriesCacheMissFlags(series: TokenRoundSeries): boolean[] {
+  const flags: boolean[] = []
+  let previousWasMiss = false
+  for (let index = 0; index < series.rounds.length; index += 1) {
+    const round = series.rounds[index]
+    const roundNumber = roundNumberAt(series, index)
+    let miss = false
+    if (roundNumber > 1 && round) {
+      if (round.cacheMiss === true) miss = true
+      else if (round.cacheMiss === false) miss = false
+      else {
+        miss = detectCacheMissRound(
+          round,
+          index > 0 ? series.rounds[index - 1] : undefined,
+          roundNumber,
+          previousWasMiss
+        )
+      }
+    }
+    flags.push(miss)
+    previousWasMiss = miss
+  }
+  return flags
+}
+
+export function buildSampledBaseDeltaBars(
+  series: TokenRoundSeries,
+  effectiveCap: number,
+  maxBuckets = MAX_BASE_DELTA_BUCKETS
+): RoundBaseDelta[] {
+  const rounds = Array.isArray(series?.rounds) ? series.rounds : []
+  const count = rounds.length
+  if (count === 0) return []
+  const cap = Number.isFinite(effectiveCap) && effectiveCap > 0 ? effectiveCap : 0
+  const limit =
+    typeof maxBuckets === 'number' && Number.isFinite(maxBuckets) && maxBuckets >= 1
+      ? Math.min(count, Math.trunc(maxBuckets))
+      : Math.min(count, MAX_BASE_DELTA_BUCKETS)
+  const flags = seriesCacheMissFlags(series)
+  const bars: RoundBaseDelta[] = []
+  for (let bucket = 0; bucket < limit; bucket += 1) {
+    const start = Math.floor((bucket * count) / limit)
+    const end = Math.min(count, Math.max(start + 1, Math.floor(((bucket + 1) * count) / limit)))
+    if (start >= count) break
+    const firstRound = roundNumberAt(series, start)
+    const lastRound = roundNumberAt(series, end - 1)
+    const previousContext = start > 0 ? safeContext(rounds[start - 1]?.context) : 0
+    let peakContext = 0
+    let cacheMiss = false
+    for (let index = start; index < end; index += 1) {
+      const value = safeContext(rounds[index]?.context)
+      if (value > peakContext) peakContext = value
+      if (flags[index]) cacheMiss = true
+    }
+    const lastRoundData = rounds[end - 1]
+    const context = safeContext(lastRoundData?.context)
+    const isDrop = start > 0 && context < previousContext
+    const base = isDrop ? context : previousContext
+    const delta = isDrop ? context - previousContext : Math.max(0, context - previousContext)
+    const alert = cacheMiss || (cap > 0 && peakContext * 100 >= cap * 50)
+    const roundTag = firstRound === lastRound ? `R${firstRound}` : `R${firstRound}–R${lastRound}`
+    bars.push({
+      roundNumber: lastRound,
+      context,
+      base,
+      delta,
+      isDrop,
+      cachePercent: lastRoundData ? formatRoundCachePercent(lastRoundData) : null,
+      firstRound,
+      lastRound,
+      label: `${roundTag} · ${formatRoundToken(context)} (${formatRoundDelta(delta)})`,
+      cacheMiss,
+      alert,
+      peakContext,
+      round: lastRoundData
+    })
+  }
+  return bars
+}
+
 export interface BaseDeltaTooltipOptions {
   cacheMiss?: boolean
   firstTurn?: boolean
@@ -488,8 +577,14 @@ export function formatBaseDeltaRoundTooltip(
   const health = botContextHealth(bar.context, effectiveCap)
   const deltaText = formatRoundDelta(bar.delta)
   const cachePart = bar.cachePercent ? ` · cache ${bar.cachePercent}` : ''
+  const rangeTag =
+    typeof bar.firstRound === 'number' &&
+    typeof bar.lastRound === 'number' &&
+    bar.lastRound > bar.firstRound
+      ? `R${bar.firstRound}–R${bar.lastRound}`
+      : `R${bar.roundNumber}`
   const lines = [
-    `${botName} · R${bar.roundNumber}${when} · ctx ${formatRoundToken(bar.context)} (${deltaText})${cachePart}`,
+    `${botName} · ${rangeTag}${when} · ctx ${formatRoundToken(bar.context)} (${deltaText})${cachePart}`,
     `ctx: ${formatRoundToken(bar.context)} (${formatContextPercent(bar.context, effectiveCap)} de ${formatCapLabel(effectiveCap)}) · ${contextTierLabel(health)}`,
     `↑ novo: ${formatRoundToken(round.input)} · ↻ cache: ${formatRoundToken(round.cacheRead)} · ↓ saída: ${formatRoundToken(round.output)}`,
     ...(bar.isDrop ? [`Compactação: contexto caiu ${formatRoundToken(Math.abs(bar.delta))} vs rodada anterior.`] : []),

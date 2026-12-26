@@ -7,7 +7,8 @@ import type {
   ItemInsightWorker,
   ItemInsights,
   TaskFlowItem,
-  TelemetrySnapshot
+  TelemetrySnapshot,
+  WorkerExecution
 } from './types'
 
 const NOW = Date.UTC(2026, 11, 25, 15, 0, 0)
@@ -1170,5 +1171,68 @@ test('Drawer Item 176: SVG de nós worker nunca usa avatar da Team lead e usa í
     assert.equal(nodeHtml.includes('data:image/png;base64,ORCADEV'), false)
   }
   assert.ok(html.includes('href="data:image/png;base64,ORCADEV"'), 'handoff mantém avatar do bot destino')
+  harness.closeDrawer()
+})
+
+test('Drawer Grafo DAG Item 178: inspetor mostra badge ao vivo neutro, tokens com espaçamento e linha ⚡ Agora só enquanto executa', async () => {
+  const harness = await prepareTest()
+  const snapshot = harness.currentSnapshot()
+  const item201 = snapshot.items.find((entry) => entry.number === 201)!
+  const liveUsage = { ...item201.usage, tokensPartial: undefined }
+  const liveItem: TaskFlowItem = { ...item201, usage: liveUsage }
+  const owner = snapshot.bots.find((bot) => bot.id === 'bot-owner') ?? makeBot('bot-owner', 'Owner-Bot', 'owner', 'assets/bot-mascots/A1.svg')
+  const runningWorker: WorkerExecution = {
+    dispatchId: 'ctx_w3',
+    taskId: 'task-ctx_w3',
+    parentBotId: 'bot-owner',
+    parentBotName: 'Owner-Bot',
+    agent: 'opencode',
+    agentIconSrc: null,
+    modelLabel: 'deepseek-v4.1-flash',
+    host: 'Local',
+    workspaceLabel: 'worktree',
+    state: 'working',
+    startedAtMs: NOW - 45_000,
+    currentTool: 'Terminal · npx vitest run src/panel/charts.test.ts'
+  }
+  await harness.updateSnapshot({
+    items: snapshot.items.map((entry) => (entry.number === 201 ? liveItem : entry)),
+    bots: [
+      ...snapshot.bots.filter((bot) => bot.id !== 'bot-owner'),
+      { ...owner, activeWorkers: [runningWorker] }
+    ]
+  })
+  harness.responders.set(201, () => makeInsights201())
+  harness.openItem(findItem(harness, 201))
+  await harness.flush()
+  let html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w3"'))
+  assert.ok(html.includes('data-telemetry-state="live"'))
+  assert.ok(html.includes('>ao vivo<'))
+  assert.equal(html.includes('exec-inspector-telemetry is-partial'), false)
+  assert.equal(html.includes('data-telemetry-state="partial"'), false)
+  assert.ok(html.includes('⚡ Agora: Terminal · npx vitest run src/panel/charts.test.ts'))
+  const stripped = html.replace(/<[^>]*>/g, '')
+  assert.ok(stripped.includes('↑ 8,0k · ↻ 50,0k · ↓ 1,0k · 2 rodadas'))
+  assert.equal(/(\d|k|M)[↻↓]/.test(stripped), false, '↻/↓ nunca podem ficar colados ao número anterior')
+  assert.equal(html.includes('exec-inspector-live-tool'), true)
+
+  clickDrawer(harness, { execGraphNode: 'worker:ctx_w1' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w1"'))
+  assert.equal(html.includes('⚡ Agora:'), false)
+  assert.equal(html.includes('exec-inspector-live-tool'), false)
+  assert.ok(html.includes('data-telemetry-state="live"'))
+
+  await harness.updateSnapshot({
+    items: harness.currentSnapshot().items.map((entry) =>
+      entry.number === 201 ? { ...entry, usage: { ...entry.usage, tokensPartial: true } } : entry
+    )
+  })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-telemetry-state="partial"'))
+  assert.ok(html.includes('exec-inspector-telemetry is-partial'))
+  assert.ok(html.includes('>parcial<'))
+  assert.equal(html.includes('>ao vivo<'), false)
   harness.closeDrawer()
 })

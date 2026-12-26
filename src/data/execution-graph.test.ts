@@ -8,7 +8,7 @@ import {
   type ExecutionGraph,
   type ExecutionGraphNode
 } from './execution-graph'
-import type { ItemInsightWorker, ItemInsights, TaskFlowItem } from '../types'
+import type { ItemInsightWorker, ItemInsights, TaskFlowItem, WorkerExecution } from '../types'
 
 const NOW = Date.UTC(2026, 11, 25, 15, 0, 0)
 
@@ -334,7 +334,7 @@ test('execution-graph: degradação limpa com 1 nó (só bot principal) e 0 exec
   assert.equal(root.label, 'Owner-Bot')
   assert.equal(root.roleTag, 'Bot principal')
   assert.ok(root.subtitle.includes('chat chat-mai'))
-  assert.equal(root.badge, '20% · 1m')
+  assert.equal(root.badge, '20% · 1 rodada')
   assert.equal(root.contextBarPct, 20)
   assert.equal(root.contextMeasured, true)
   assert.equal(selectInitialExecutionNodeId(principalOnly), 'root')
@@ -1100,4 +1100,181 @@ test('execution-graph Item 176: nós worker usam ícone do agente/worker (fallba
   assert.equal(explicit.agent, 'opencode')
   assert.equal(explicit.accentHex, undefined)
   assertFiniteGraph(graph)
+})
+
+function activeWorker(
+  dispatchId: string,
+  state: WorkerExecution['state'],
+  currentTool?: string
+): WorkerExecution {
+  return {
+    dispatchId,
+    taskId: `task-${dispatchId}`,
+    parentBotId: 'bot-dev',
+    parentBotName: 'Orca-Dev',
+    agent: 'opencode',
+    agentIconSrc: null,
+    modelLabel: 'deepseek-v4.1-flash',
+    host: 'Local',
+    workspaceLabel: 'worktree',
+    state,
+    startedAtMs: NOW - 900_000,
+    ...(currentTool ? { currentTool } : {})
+  }
+}
+
+test('execution-graph Item 178: item aberto renderiza cadeia real Team lead → Orca-Dev → Worker #1 com currentTool e telemetria própria', () => {
+  const leadTokens = { input: 10_000, output: 1_000, cacheRead: 80_000, cacheWrite: 0, reasoning: 0 }
+  const devTokens = { input: 4_000, output: 500, cacheRead: 30_000, cacheWrite: 0, reasoning: 0 }
+  const workerTokens = { input: 8_000, output: 1_000, cacheRead: 50_000, cacheWrite: 0, reasoning: 0 }
+  const item = makeItem({
+    ownerBotId: 'bot-team',
+    ownerBotName: 'Team lead',
+    status: 'in-progress',
+    chatId: 'chat-team-lead',
+    linkedDispatches: ['ctx_w1'],
+    usage: {
+      timeStatus: 'running',
+      createdAtMs: NOW - 3_600_000,
+      principal: {
+        chatId: 'chat-team-lead',
+        tokens: leadTokens,
+        modelContextLimit: 1_000_000,
+        rounds: {
+          rounds: [
+            { atMs: NOW - 3_500_000, input: 4_000, cacheRead: 26_000, cacheWrite: 0, context: 60_000, output: 400 },
+            { atMs: NOW - 3_400_000, input: 6_000, cacheRead: 54_000, cacheWrite: 0, context: 120_000, output: 600 }
+          ],
+          total: 14,
+          medianContext: 90_000,
+          peakContext: 120_000,
+          peakRound: 14,
+          lastContext: 120_000
+        }
+      },
+      delegatedSessions: [
+        {
+          sessionId: 'sess-dev',
+          messageId: 'msg-dev',
+          chatId: 'sess-dev',
+          depth: 1,
+          createdAtMs: NOW - 3_000_000,
+          targetBotId: 'bot-dev',
+          targetBotName: 'Orca-Dev',
+          modelContextLimit: 1_000_000,
+          workerDispatchIds: ['ctx_w1'],
+          tokens: devTokens,
+          rounds: {
+            rounds: [
+              { atMs: NOW - 2_900_000, input: 2_000, cacheRead: 18_000, cacheWrite: 0, context: 40_000, output: 200 },
+              { atMs: NOW - 2_800_000, input: 2_000, cacheRead: 12_000, cacheWrite: 0, context: 80_000, output: 300 }
+            ],
+            total: 8,
+            medianContext: 50_000,
+            peakContext: 80_000,
+            peakRound: 8,
+            lastContext: 80_000
+          }
+        }
+      ],
+      dispatches: {
+        ctx_w1: {
+          dispatchedAtMs: NOW - 900_000,
+          timingStatus: 'running',
+          workerState: 'working',
+          model: 'deepseek-v4.1-flash',
+          tokens: workerTokens,
+          modelContextLimit: 1_000_000,
+          rounds: {
+            rounds: [
+              { atMs: NOW - 800_000, input: 4_000, cacheRead: 20_000, cacheWrite: 0, context: 24_000, output: 500 },
+              { atMs: NOW - 700_000, input: 4_000, cacheRead: 30_000, cacheWrite: 0, context: 34_000, output: 500 }
+            ],
+            total: 2,
+            medianContext: 29_000,
+            peakContext: 34_000,
+            peakRound: 2,
+            lastContext: 34_000
+          }
+        }
+      }
+    }
+  })
+  const graph = buildExecutionGraph({
+    item,
+    ownerBot: { ...makeOwner(), id: 'bot-team', name: 'Team lead', activeWorkers: [] },
+    insights: makeInsights(178),
+    bots: [
+      { id: 'bot-team', name: 'Team lead', folder: 'team-lead' },
+      {
+        id: 'bot-dev',
+        name: 'Orca-Dev',
+        folder: 'orca-dev',
+        activeWorkers: [activeWorker('ctx_w1', 'working', 'Terminal · npx vitest run src/panel/charts.ts')]
+      }
+    ],
+    nowMs: NOW
+  })
+  const root = graph.nodes.find((node) => node.kind === 'root')!
+  const coordinator = graph.nodes.find((node) => node.kind === 'handoff')!
+  const workers = graph.nodes.filter((node) => node.kind === 'worker')
+  assert.equal(workers.length, 1)
+  const worker = workers[0]
+  assert.equal(graph.nodes.length, 3)
+  assert.equal(root.label, 'Team lead')
+  assert.deepEqual(root.tokens, leadTokens)
+  assert.equal(root.rounds?.total, 14)
+  assert.equal(root.roundCount, 14)
+  assert.equal(root.contextBarPct, 12)
+  assert.ok(root.badge.includes('12%'))
+  assert.ok(root.badge.includes('14 rodadas'))
+  assert.equal(coordinator.label, 'Orca-Dev')
+  assert.deepEqual(coordinator.tokens, devTokens)
+  assert.equal(coordinator.rounds?.total, 8)
+  assert.equal(coordinator.roundCount, 8)
+  assert.equal(coordinator.contextBarPct, 8)
+  assert.ok(coordinator.badge.includes('8%'))
+  assert.ok(coordinator.badge.includes('8 rodadas'))
+  assert.equal(worker.statusTone, 'st-work')
+  assert.equal(worker.currentTool, 'Terminal · npx vitest run src/panel/charts.ts')
+  assert.ok(graph.edges.some((edge) => edge.from === root.id && edge.to === coordinator.id))
+  assert.ok(graph.edges.some((edge) => edge.from === coordinator.id && edge.to === worker.id))
+  assert.equal(
+    graph.edges.some((edge) => edge.from === root.id && edge.to === worker.id),
+    false,
+    'worker nunca recebe seta falsa direto do Team lead quando Orca-Dev coordenou'
+  )
+  assertFiniteGraph(graph)
+
+  const completedGraph = buildExecutionGraph({
+    item: {
+      ...item,
+      usage: {
+        ...item.usage!,
+        dispatches: {
+          ctx_w1: {
+            ...item.usage!.dispatches!.ctx_w1,
+            timingStatus: 'completed',
+            completedAtMs: NOW - 60_000,
+            workerState: 'succeeded'
+          }
+        }
+      }
+    },
+    ownerBot: { ...makeOwner(), id: 'bot-team', name: 'Team lead', activeWorkers: [] },
+    insights: makeInsights(178),
+    bots: [
+      { id: 'bot-team', name: 'Team lead', folder: 'team-lead' },
+      {
+        id: 'bot-dev',
+        name: 'Orca-Dev',
+        folder: 'orca-dev',
+        activeWorkers: [activeWorker('ctx_w1', 'succeeded', 'stale tool')]
+      }
+    ],
+    nowMs: NOW
+  })
+  const completedWorker = completedGraph.nodes.find((node) => node.kind === 'worker')!
+  assert.equal(completedWorker.statusTone, 'st-done')
+  assert.equal(completedWorker.currentTool, undefined)
 })

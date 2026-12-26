@@ -1,6 +1,6 @@
 import { formatInlinePlain } from '../data/drawer-text'
 import { formatDispatchDuration, formatTokenUsageBreakdown, hasTokenUsage } from '../data/usage-format'
-import { DEFAULT_ROUND_BARS, botContextHealth, buildRoundBaseDeltaBars, cacheHitRate, contextTier, contextTierLabel, detectCacheMissRound, effectiveContextCap, formatBaseDeltaRoundTooltip, formatCacheHitLabel, formatCacheHitTooltip, formatCapLabel, formatContextPercent, formatRoundCount, formatRoundToken, formatRoundTooltip, formatSeriesSummary, formatTokenUsageWithCache, roundNumberAt, type CacheHitRate } from '../data/usage-rounds'
+import { DEFAULT_ROUND_BARS, botContextHealth, buildSampledBaseDeltaBars, cacheHitRate, contextTier, contextTierLabel, detectCacheMissRound, effectiveContextCap, formatBaseDeltaRoundTooltip, formatCacheHitLabel, formatCacheHitTooltip, formatCapLabel, formatContextPercent, formatRoundCount, formatRoundToken, formatRoundTooltip, formatSeriesSummary, formatTokenUsageWithCache, roundNumberAt, type CacheHitRate } from '../data/usage-rounds'
 import { formatBrasiliaDateTime, formatBrasiliaHourMinute, formatBrasiliaShortDateTime } from '../data/view-helpers'
 import { type BotNode, type DispatchUsage, type TokenRoundSeries, type TokenUsageSummary } from '../types'
 import { brtTimeRangeText, dumpPartialTitle, esc, relativeNow } from './shared'
@@ -139,19 +139,18 @@ export function botChartHtml(
     return `<div class="bot-chart-block bot-chart-collapsed" data-dom-key="bot-chart">${collapsedSummary}${toggleHtml}</div>`
   }
   const visible = series.rounds.slice(-DEFAULT_ROUND_BARS)
-  const startIndex = series.rounds.length - visible.length
-  // Autoescala visual pelo pico das rodadas visíveis; cor/faixa segue sempre sobre o teto real.
-  const barModels = buildRoundBaseDeltaBars(series, startIndex, series.rounds.length)
+  const barModels = buildSampledBaseDeltaBars(series, effectiveCap, DEFAULT_ROUND_BARS)
   const visualMax = Math.max(...barModels.map((bar) => Math.max(0, bar.context)), 1)
   const bars = barModels
     .map((bar, offset) => {
-      const index = startIndex + offset
-      const round = visible[offset]
-      const roundNumber = bar.roundNumber
+      const roundNumber = bar.firstRound ?? bar.roundNumber
+      const lastRound = bar.lastRound ?? bar.roundNumber
+      const round = bar.round ?? series.rounds[series.rounds.length - 1]
       const total = Math.max(0, bar.context)
       const health = botContextHealth(total, effectiveCap)
       const heightPct = total <= 0 ? 6 : Math.max(6, Math.min(100, (total / visualMax) * 100))
-      const cacheMiss = botRoundCacheMiss(series, index)
+      const cacheMiss = bar.cacheMiss === true
+      const alert = bar.alert === true
       const isLast = offset === barModels.length - 1
       let stackInner: string
       if (cacheMiss) {
@@ -168,9 +167,9 @@ export function botChartHtml(
         firstTurn: roundNumber === 1,
         timeText: formatBrasiliaShortDateTime(round.atMs)
       })
-      const ariaLabel = `${bot.name} · R${roundNumber} · ctx ${formatRoundToken(bar.context)}`
-      const stateClass = `${cacheMiss ? ' is-miss' : ''}${bar.isDrop ? ' is-drop' : ''}`
-      return `<div class="bot-bar-col ctx-bar-${health}${isLast ? ' is-last' : ''}${stateClass}" data-round="${roundNumber}" data-ctx-tier="${health}" data-base="${bar.base}" data-delta="${bar.delta}" data-cache-miss="${cacheMiss ? '1' : '0'}" title="${esc(tooltip)}" aria-label="${esc(ariaLabel)}"><div class="bot-bar-stack" style="height:${heightPct.toFixed(1)}%">${stackInner}</div></div>`
+      const ariaLabel = `${bot.name} · ${bar.label ?? `R${roundNumber} · ctx ${formatRoundToken(bar.context)}`}`
+      const stateClass = `${cacheMiss ? ' is-miss' : ''}${alert ? ' warn' : ''}${bar.isDrop ? ' is-drop' : ''}`
+      return `<div class="bot-bar-col ctx-bar-${health}${isLast ? ' is-last' : ''}${stateClass}" data-round="${roundNumber}" data-round-start="${roundNumber}" data-round-end="${lastRound}" data-ctx-tier="${health}" data-base="${bar.base}" data-delta="${bar.delta}" data-cache-miss="${cacheMiss ? '1' : '0'}" data-alert="${alert ? '1' : '0'}" title="${esc(tooltip)}" aria-label="${esc(ariaLabel)}"><div class="bot-bar-stack" style="height:${heightPct.toFixed(1)}%">${stackInner}</div></div>`
     })
     .join('')
   const shown = Math.min(DEFAULT_ROUND_BARS, series.rounds.length)
@@ -179,16 +178,27 @@ export function botChartHtml(
     ? `<strong>${esc(formatRoundCount(series.total))}</strong> · ${medianPart}`
     : `<strong>${esc(scopeLabel)} · ${esc(formatRoundCount(series.total))}</strong> · ${medianPart}`
   const truncated = series.total > DEFAULT_ROUND_BARS
+  const firstBar = barModels[0]
+  const lastBar = barModels[barModels.length - 1]
+  const grouped = barModels.length < visible.length || series.rounds.length > DEFAULT_ROUND_BARS
+  const rangeText =
+    firstBar && lastBar
+      ? `R${firstBar.firstRound ?? firstBar.roundNumber}–R${lastBar.lastRound ?? lastBar.roundNumber}`
+      : ''
   const footerRight = truncated
-    ? `últimas ${shown} ${shown === 1 ? 'rodada' : 'rodadas'}`
+    ? grouped && rangeText
+      ? `${barModels.length} faixas · ${rangeText}`
+      : `últimas ${shown} ${shown === 1 ? 'rodada' : 'rodadas'}`
     : options.rightLabel ?? ''
   const footerLeftTitle = options.hideScopePrefix
     ? `${series.total} rodadas · mediana ${formatRoundToken(series.medianContext)} · pico ${formatRoundToken(series.peakContext)} (${formatContextPercent(series.peakContext, effectiveCap)} do teto ${formatCapLabel(effectiveCap)})`
     : `Escopo ${scopeLabel}${scopeDetail} · ${series.total} rodadas · mediana ${formatRoundToken(series.medianContext)} · pico ${formatRoundToken(series.peakContext)} (${formatContextPercent(series.peakContext, effectiveCap)} do teto ${formatCapLabel(effectiveCap)})`
   const footerRightTitle = truncated
-    ? `Exibindo as últimas ${shown} rodadas de ${series.total} da sessão ${scopeLabel}`
+    ? grouped
+      ? `Exibindo ${barModels.length} faixas agrupadas (${rangeText}) de ${series.total} rodadas da sessão ${scopeLabel}`
+      : `Exibindo as últimas ${shown} rodadas de ${series.total} da sessão ${scopeLabel}`
     : footerRight
-  const chartTitle = `Últimas ${visible.length} rodadas · autoescala pelo pico ${formatRoundToken(visualMax)} · teto real ${formatCapLabel(effectiveCap)} · sessão ${scopeLabel}${scopeDetail}`
+  const chartTitle = `Evolução Base + Δ em ${barModels.length} barras (${rangeText || `últimas ${visible.length} rodadas`}) · autoescala pelo pico ${formatRoundToken(visualMax)} · teto real ${formatCapLabel(effectiveCap)} · sessão ${scopeLabel}${scopeDetail}`
   const telemetryHtml = options.telemetryHtml
     ? `<div class="bot-chart-telemetry">${options.telemetryHtml}</div>`
     : ''
