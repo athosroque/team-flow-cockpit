@@ -13,8 +13,11 @@ import { loadBacklogState, type BacklogState } from '../data/backlog-esteira'
 import { buildWorkerOrdinalIndex, type WorkerOrdinalIndex } from '../data/subcard-view'
 import type { BotCardActivity } from '../data/bot-card-activity'
 import type { TerminalPeekViewState } from '../data/terminal-peek-view'
+import { normalizeStatusKey } from '../data/view-helpers'
 import type {
+  AvatarSource,
   BotStaticAssetsPayload,
+  BotStaticAssetEntry,
   DoneHistoryItem,
   DoneHistoryOutcome,
   DoneHistoryWindow,
@@ -290,4 +293,96 @@ export let panelState: PanelState
 export function initPanelState(): PanelState {
   panelState = createPanelState()
   return panelState
+}
+
+export function isTerminalItemStatus(status: unknown): boolean {
+  const key = normalizeStatusKey(status)
+  return key === 'done' || key === 'cancelled'
+}
+
+function avatarSourceFromCacheValue(value: unknown): AvatarSource | undefined {
+  if (typeof value === 'string') {
+    const src = value.trim()
+    if (!src) return undefined
+    return { kind: src.startsWith('data:') ? 'data' : 'asset', src }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  const src = typeof record.src === 'string' ? record.src.trim() : ''
+  if (src) {
+    const kindRaw = typeof record.kind === 'string' ? record.kind : ''
+    const kind: AvatarSource['kind'] =
+      kindRaw === 'data' || kindRaw === 'asset' || kindRaw === 'fallback'
+        ? kindRaw
+        : src.startsWith('data:')
+          ? 'data'
+          : 'asset'
+    return { kind, src }
+  }
+  return avatarSourceFromCacheValue(record.avatar)
+}
+
+function lookupAssetRecord(
+  record: Record<string, unknown> | undefined,
+  key: string
+): unknown {
+  if (!record || !key) return undefined
+  if (Object.prototype.hasOwnProperty.call(record, key)) return record[key]
+  const needle = key.trim().toLowerCase()
+  if (!needle) return undefined
+  for (const [entryKey, value] of Object.entries(record)) {
+    if (entryKey.trim().toLowerCase() === needle) return value
+  }
+  return undefined
+}
+
+/**
+ * Avatar real do bot no cache S5 (`assets:bots`), resolvido por id e depois por nome.
+ * Pode ser consumido por qualquer componente do Drawer (e pela Onda 2 / execution-graph).
+ */
+export function resolveS5BotAvatar(
+  botId?: string | null,
+  botName?: string | null
+): AvatarSource | undefined {
+  const state: PanelState | undefined = typeof panelState === 'undefined' ? undefined : panelState
+  const cleanId = typeof botId === 'string' ? botId.trim() : ''
+  const cleanName = typeof botName === 'string' ? botName.trim() : ''
+  const needleId = cleanId.toLowerCase()
+  const needleName = cleanName.toLowerCase()
+  const snapshotBot = state?.snapshot?.bots?.find((bot) => {
+    const id = (bot.id ?? '').trim().toLowerCase()
+    const name = (bot.name ?? '').trim().toLowerCase()
+    return Boolean((needleId && id === needleId) || (needleName && name === needleName))
+  })
+  const keys: string[] = []
+  for (const candidate of [cleanId, cleanName, snapshotBot?.id, snapshotBot?.name]) {
+    const key = (candidate ?? '').trim()
+    if (key && !keys.some((existing) => existing.toLowerCase() === key.toLowerCase())) {
+      keys.push(key)
+    }
+  }
+  const payload = state?.botAssets?.payload
+  if (payload) {
+    const entries: Array<Record<string, unknown> | undefined> = [
+      payload.bots as Record<string, unknown> | undefined,
+      payload.botStaticMeta as Record<string, unknown> | undefined
+    ]
+    for (const key of keys) {
+      const alias = lookupAssetRecord(payload.avatars as Record<string, unknown> | undefined, key)
+      const aliasAvatar = avatarSourceFromCacheValue(alias)
+      if (aliasAvatar) return aliasAvatar
+      for (const map of entries) {
+        const entry = lookupAssetRecord(map, key)
+        if (entry && typeof entry === 'object') {
+          const fromEntry = avatarSourceFromCacheValue((entry as BotStaticAssetEntry).avatar)
+          if (fromEntry) return fromEntry
+        }
+      }
+    }
+  }
+  const snapshotAvatar = snapshotBot?.avatar
+  if (snapshotAvatar && typeof snapshotAvatar.src === 'string' && snapshotAvatar.src.trim()) {
+    return snapshotAvatar
+  }
+  return undefined
 }

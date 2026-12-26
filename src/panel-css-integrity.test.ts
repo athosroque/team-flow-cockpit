@@ -743,13 +743,13 @@ test('Item 172: Drawer em grid compacto 2 colunas, stepper 4 estágios e Finaliz
     '.done-num',
     '.owner-engine',
     '.drawer-participant-step',
+    '.drawer-participants-compact',
     '.drawer-meta-label',
     '.drawer-meta-value',
     '.drawer-participant-link',
     '.ci-pill.is-passing',
     '.ci-pill.is-failing',
     '.ci-pill.is-pending',
-    '.drawer-participants-session',
     '.done-participant-stack',
     '.done-participant-avatar',
     '.done-row-duration'
@@ -782,6 +782,12 @@ test('Item 172: Drawer em grid compacto 2 colunas, stepper 4 estágios e Finaliz
   assert.equal(participantStep.get('display'), 'inline-flex')
   assert.equal(participantStep.get('flex-wrap'), undefined)
   assert.equal(participantStep.get('min-width'), '0')
+  assert.equal(hasRule(rules, '.drawer-participants-session'), false, 'seletor obsoleto de participantes')
+  const participantsCompact = declarationsFor(rules, '.drawer-participants-compact', 420)
+  assert.equal(participantsCompact.get('display'), 'flex')
+  assert.equal(participantsCompact.get('flex-wrap'), 'wrap')
+  assert.equal(participantsCompact.get('min-width'), '0')
+  assert.equal(participantsCompact.get('max-width'), '100%')
   const toneTokens: Array<[string, string]> = [
     ['.done-participant-avatar.tone-blue .avatar', 'var(--tf-bot-chat)'],
     ['.done-participant-avatar.tone-green .avatar', 'var(--tf-bot-green)'],

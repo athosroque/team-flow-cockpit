@@ -1222,7 +1222,8 @@ test('Drawer Grafo DAG Item 178: inspetor mostra badge ao vivo neutro, tokens co
   assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w1"'))
   assert.equal(html.includes('⚡ Agora:'), false)
   assert.equal(html.includes('exec-inspector-live-tool'), false)
-  assert.ok(html.includes('data-telemetry-state="live"'))
+  assert.equal(html.includes('data-telemetry-state="live"'), false)
+  assert.equal(html.includes('exec-inspector-telemetry is-live'), false)
 
   await harness.updateSnapshot({
     items: harness.currentSnapshot().items.map((entry) =>
