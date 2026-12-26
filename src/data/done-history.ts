@@ -16,8 +16,10 @@ import { agentIconFor } from './agent-icons'
 import { normalizeSearchQuery } from './cockpit-search'
 import {
   engineLabel,
+  extractRawQuestionText,
   inferPrNumber,
   isValidTimestampMs,
+  normalizeStatusKey,
   PR_REF_PATTERN,
   workerStateLabel
 } from './view-helpers'
@@ -149,12 +151,7 @@ interface DoneWorkspaceInfo {
 }
 
 function extractQuestionText(question: RawItem['question']): string | undefined {
-  if (typeof question === 'string') return nonEmptyString(question)
-  if (question && typeof question === 'object') {
-    const record = question as Record<string, unknown>
-    return nonEmptyString(record.text) ?? nonEmptyString(record.gist)
-  }
-  return undefined
+  return extractRawQuestionText(question)
 }
 
 function extractIssueLink(raw: RawItem): string | undefined {
@@ -623,13 +620,11 @@ export function normalizeDoneHistoryItems(
     for (const raw of rawItems) {
       if (!raw || typeof raw !== 'object') continue
       const record = raw as unknown as Record<string, unknown>
-      const normalizedStatus = String(record.status ?? '')
-        .trim()
-        .toLowerCase()
+      const normalizedStatus = normalizeStatusKey(record.status)
       const status: DoneHistoryItem['status'] | null =
         normalizedStatus === 'done'
           ? 'done'
-          : normalizedStatus === 'cancelled' || normalizedStatus === 'canceled'
+          : normalizedStatus === 'cancelled'
             ? 'cancelled'
             : null
       if (!status) continue

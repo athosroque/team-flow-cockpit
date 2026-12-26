@@ -382,7 +382,10 @@ test('PR2 Estágio 2 bloco 5: PR/CI no card sem polling, menu ⋯ Backlog, badge
 
     const gateCol = columnSlice(html, 'stage:human-gate')
     const gateCard = cardSlice(gateCol, 'local:bot-idle:52')
-    assert.ok(gateCard.includes('● Você'))
+    assert.ok(gateCard.includes('Precisa de você'))
+    assert.ok(gateCard.includes('kb-card-needs-badge'))
+    assert.ok(gateCard.includes('data-kb-question-preview="local:bot-idle:52"'))
+    assert.ok(gateCard.includes('Confirmar publicação?'))
     assert.equal(gateCard.includes('kb-pill-pr'), false)
 
     // 2) Menu ⋯ do card: fechar por clique fora/Esc, estado estável no refresh e ação com stopPropagation.

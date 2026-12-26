@@ -803,6 +803,9 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Alertas silenciados', 'Alerts snoozed'],
   ['Exportar dossiê do item em Markdown', 'Export item dossier as Markdown'],
   ['● Você', '● You'],
+  ['? Você', '? You'],
+  ['Precisa de você', 'Needs you'],
+  ['? Precisa de você', '? Needs you'],
   ['● Erro', '● Error'],
   ['● Ativo', '● Active'],
   ['● Revisão', '● Review'],
@@ -901,7 +904,8 @@ export function translateUiTextToEnglish(text: string): string {
   const exact = EXACT_EN_LOOKUP.get(trimmed)
   if (exact) return text.replace(trimmed, exact)
   return text
-    .replace(/^(\d+)\s+Você$/, '$1 You')
+    .replace(/^(\s*)\?\s+(\d+)\s+Você$/, '$1? $2 You')
+    .replace(/^(\s*)(\d+)\s+Você$/, '$1$2 You')
     .replace(/^(\d+)\s+Ativo$/, '$1 Active')
     .replace(/^(\d+)\s+Espera$/, '$1 Waiting')
     .replace(/^⚙\s+Filtros(\s*\(\d+\))?(\s*[▴▾])?$/, '⚙ Filters$1$2')
@@ -920,6 +924,15 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/^(\d+)\s+de\s+(\d+)\s+visíveis\s+·\s+(\d+)\s+itens abertos$/, '$1 of $2 visible · $3 open items')
     .replace(/^●\s+Pendências que dependem de\s+você$/i, '● Waiting on you')
     .replace(/^●\s+Pendências que dependem de\s+(.+)$/, '● Waiting on $1')
+    .replace(
+      /^Itens que dependem de (.+) · clique para filtrar\/focar Needs you$/,
+      'Items waiting on $1 · click to filter/focus Needs you'
+    )
+    .replace(
+      /^Precisa de você: (\d+) (item|itens) · clique para abrir o item em Needs you$/,
+      'Needs you: $1 $2 · click to open the item'
+    )
+    .replace(/^Precisa de você: (\d+)$/, 'Needs you: $1')
     .replace(/^Próximo passo:\s*/, 'Next step: ')
     .replace(/^Medir Orca & (.+)$/, 'Measure Orca & $1')
     .replace(/^Última leitura\s+/, 'Last reading ')
@@ -1021,13 +1034,16 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/^Agora$/, 'Just now')
 }
 
+interface TranslatableDomNode {
+  childNodes?: Iterable<{ nodeType: number; nodeValue: string | null }>
+  getAttribute?: (name: string) => string | null
+  setAttribute?: (name: string, value: string) => void
+}
+
 /** Aplica tradução `en` nos cabeçalhos, chips, estados e botões principais no DOM renderizado. */
 export function translatePanelDomToEnglish(container: {
-  querySelectorAll: (selector: string) => Iterable<{
-    childNodes?: Iterable<{ nodeType: number; nodeValue: string | null }>
-    getAttribute?: (name: string) => string | null
-    setAttribute?: (name: string, value: string) => void
-  }>
+  matches?: (selector: string) => boolean
+  querySelectorAll: (selector: string) => Iterable<TranslatableDomNode>
 }): void {
   const selector =
     '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .bots-host-filter, .bots-host-btn, .bots-host-btn-label, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .pipe-backlog-btn, .kb-backlog-btn, .drawer-backlog-btn, .backlog-bring-btn, .bot-recency, .bot-scope-count, .bot-legend-item, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-home-name, .bot-activity-head, .bot-activity-pill, .bot-secondary-chat-row, .bot-secondary-chat-link, .bot-secondary-chat-static, .bot-secondary-chat-tag, .bot-secondary-chat-title, .bot-secondary-chat-arrow, .bot-secondary-chat-meta, .bot-secondary-chat-state, .bot-secondary-chat-time, .chat-origin-avatar, .bot-worker-sub-line, .bot-worker-sub-tag, .bot-worker-sub-pct, .bot-worker-sub-open, .bot-worker-sub-status, .bot-home-collapse-toggle, .bot-recent-collapse-toggle, .bot-delegation-target-name, .bot-delegation-multi-label, .bot-delegation-live-short, .thread-title-link, .thread-title-static, .thread-worker-name, .thread-copy-id, .task-checklist-head, .task-checklist-label, .task-checklist-current, .task-checklist-count, .task-checklist-text, .task-checklist-more, .task-checklist-head-right, .insights-block-title, .insights-loading, .insights-empty, .insights-empty-line, .insights-worker-stage, .insights-duration, .insights-model-pill, .insights-ctx-pill, .insights-alert-pill, .insights-profile-badge, .insights-scout-badge, .insights-strategy, .insights-stage-index, .insights-stage-title, .insights-stage-status, .insights-skill-name, .insights-skill-status, .insights-badge-trunc, .insights-badge-partial, .insights-skill-count, .insights-note, .insights-subhead, .insights-long-path, .insights-long-size, .insights-long-count, .insights-long-sources, .insights-slicing-line, .insights-audit-title, .insights-audit-summary, .insights-audit-action, .insights-time-pending, .insights-time-label, .insights-time-value, .drawer-flow-bot, .drawer-done-title, .drawer-done-summary, .drawer-collapse-toggle, .exec-handoff-name, .exec-insight-meta, .exec-view-btn, .exec-graph-node, .exec-graph-node-name, .exec-graph-node-sub, .exec-graph-node-badge, .exec-graph-edge-label, .exec-graph-legend-item, .exec-graph-empty, .exec-inspector-title, .exec-inspector-kind, .prop-label'
@@ -1039,7 +1055,10 @@ export function translatePanelDomToEnglish(container: {
     const inner = translateUiTextToEnglish(prefixed[2])
     return inner === prefixed[2] ? value : `${prefixed[1]}${inner}`
   }
-  for (const el of container.querySelectorAll(selector)) {
+  const targets: TranslatableDomNode[] = []
+  if (typeof container.matches === 'function' && container.matches(selector)) targets.push(container)
+  for (const el of container.querySelectorAll(selector)) targets.push(el)
+  for (const el of targets) {
     if (el.childNodes) {
       for (const node of el.childNodes) {
         if (node.nodeType === 3 && node.nodeValue) {

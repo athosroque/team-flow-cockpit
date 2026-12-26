@@ -7,14 +7,15 @@ import { hasTaskChecklist, taskChecklistKey, type TaskChecklistScope } from '../
 import { buildContextRingModel, contextRingDashArray, contextRingToneClass, type ContextRingModel } from '../data/usage-rounds'
 import { combineSeverityClass, cpuSeverityClass, formatSystemPercent, memorySeverityClass, resolveThresholds, snapshotStructuralSignature } from '../data/view-helpers'
 import { type BotNode, type SessionTaskChecklist, type TelemetrySnapshot } from '../types'
-import { botActiveWorkerLinesHtml, botCardActivityHeadInnerHtml, botChatTaskChecklistSlotHtml, botHomeTaskChecklistSlotHtml, botsFilterContext, effectiveCardVisual, hostFilterButtonsHtml, workerDispatchKey } from './bot-card'
+import { botActiveWorkerLinesHtml, botCardActivityHeadInnerHtml, botChatTaskChecklistSlotHtml, botHomeTaskChecklistSlotHtml, botNeedsYouBadgeHtml, botNeedsYouSeloHtml, botsFilterContext, effectiveCardVisual, hostFilterButtonsHtml, workerDispatchKey } from './bot-card'
 import { botActiveDelegationFor, botChartAreaForPatch, botChartSlotHtml, botContextColHtml, botContextTitle, botDelegationDropdownInnerHtml, botDelegationDropdownSlotHtml, botDelegationPillInnerHtml, botDelegationPillSlotHtml, botEffectiveContextCap, botFootInnerHtml, botHomeCollapseSlotInnerHtml, botHomeCollapseStateFor, botHomePromptLineFor, botMissBadge, botRecentCollapseHtmlInner, botRecentCollapseStateFor, botRowFootSlotHtml, botStateSlotHtml, botVisualStateFor, cardActivitiesByBotIdFor, cardActivityFor, recentNonHomeChatHtml, type BotRecentCollapseState } from './bot-card-activity'
-import { activePanelLocale, botAttentionKinds, currentDrawerItem, currentDrawerItemKey, currentWorkerOrdinalIndex, esc, panelStrings, relativeNow } from './shared'
+import { kanbanQuestionPreviewHtml, kanbanStatusBadgeHtml } from './board-views'
+import { activePanelLocale, botAttentionKinds, currentDrawerItem, currentDrawerItemKey, currentWorkerOrdinalIndex, esc, itemOpenKey, panelStrings, relativeNow } from './shared'
 import { friendlyWorkerLabel, resolveLinkedItemForWorker } from '../data/subcard-view'
 import { workerTelemetryHtml } from './worker-thread'
 import { panelState } from './state'
 import { itemTaskChecklist, taskChecklistCardHtml } from './task-checklist'
-import { sysChipMetricSpans, sysPopoverHtml, systemMetricsTitle } from './top-bar'
+import { syncTopBarNeedsChipDom, sysChipMetricSpans, sysPopoverHtml, systemMetricsTitle } from './top-bar'
 
 export function taskChecklistKeyForScope(
   snap: TelemetrySnapshot,
@@ -695,6 +696,134 @@ export function updateBotWorkerLinesForCard(
   }
 }
 
+function insertNodeAfter(anchor: Element, node: HTMLElement): void {
+  const target = anchor as HTMLElement
+  if (typeof target.insertAdjacentElement === 'function') {
+    target.insertAdjacentElement('afterend', node)
+    return
+  }
+  const parent = anchor.parentNode
+  if (parent) parent.insertBefore(node, anchor.nextSibling)
+}
+
+function ensureBotNeedsNode(
+  card: HTMLElement,
+  bot: BotNode,
+  translate: boolean
+): void {
+  const needs = bot.needsYouCount > 0
+  for (const avatarHit of card.querySelectorAll<HTMLElement>('.bot-avatar-hit')) {
+    if (avatarHit.classList.contains('bot-avatar-needs') !== needs) {
+      avatarHit.classList.toggle('bot-avatar-needs', needs)
+    }
+    const selo = avatarHit.querySelector<HTMLElement>('[data-bot-needs-selo]')
+    if (!needs) {
+      if (selo) selo.remove()
+      continue
+    }
+    if (!selo) {
+      const next = createCardElement(botNeedsYouSeloHtml(bot))
+      if (next) avatarHit.appendChild(next)
+    }
+  }
+  const existingBadge = card.querySelector<HTMLElement>('[data-bot-needs-badge]')
+  if (!needs) {
+    if (existingBadge) existingBadge.remove()
+    return
+  }
+  const next = createCardElement(botNeedsYouBadgeHtml(bot))
+  if (!next) return
+  if (translate) translatePanelDomToEnglish(next)
+  if (existingBadge) {
+    if (existingBadge.outerHTML !== next.outerHTML) existingBadge.replaceWith(next)
+    return
+  }
+  const nameLine = card.querySelector<HTMLElement>('.bot-name-line')
+  if (nameLine) {
+    const itemPill = nameLine.querySelector<HTMLElement>('.pa-items-tag')
+    const anchor = itemPill ?? nameLine.querySelector<HTMLElement>('.bot-home-name')
+    if (anchor) insertNodeAfter(anchor, next)
+    else nameLine.appendChild(next)
+    return
+  }
+  const compactRow = card.querySelector<HTMLElement>('.bot-compact-row')
+  if (!compactRow) return
+  const anchor = compactRow.querySelector<HTMLElement>('.bot-home-name')
+  if (anchor) insertNodeAfter(anchor, next)
+  else compactRow.appendChild(next)
+}
+
+export function updateNeedsYouDom(snap: TelemetrySnapshot): void {
+  syncTopBarNeedsChipDom(snap)
+  const locale = activePanelLocale(snap)
+  const translate = locale === 'en'
+  const botsById = new Map(snap.bots.map((bot) => [bot.id, bot]))
+  for (const card of panelState.root.querySelectorAll<HTMLElement>('[data-bot-card]')) {
+    const bot = botsById.get(card.dataset.botCard ?? '')
+    if (!bot) continue
+    ensureBotNeedsNode(card, bot, translate)
+  }
+  const itemsByKey = new Map(
+    (snap.items ?? []).map((item) => [itemOpenKey(item, snap), item] as const)
+  )
+  for (const card of panelState.root.querySelectorAll<HTMLElement>('[data-kb-item]')) {
+    const key = card.dataset.kbItem ?? ''
+    const item = itemsByKey.get(key)
+    if (!item) continue
+    const needs = item.status === 'needs-you'
+    if (card.classList.contains('kb-card-needs') !== needs) {
+      card.classList.toggle('kb-card-needs', needs)
+    }
+    card.setAttribute('data-kb-needs', needs ? '1' : '0')
+    card.setAttribute('data-kb-status', item.status)
+    const meta = card.querySelector<HTMLElement>('.kb-card-meta')
+    const existingBadge = card.querySelector<HTMLElement>('[data-kb-status-badge]')
+    const shouldBadge = !(item.status === 'in-progress' && card.querySelector('.kb-live-pill'))
+    if (!shouldBadge) {
+      if (existingBadge) existingBadge.remove()
+    } else {
+      const badgeHtml = kanbanStatusBadgeHtml(item)
+      if (!existingBadge && meta) {
+        const node = createCardElement(badgeHtml)
+        if (node) {
+          if (translate) translatePanelDomToEnglish(node)
+          if (typeof meta.insertAdjacentElement === 'function') {
+            meta.insertAdjacentElement('afterbegin', node)
+          } else {
+            meta.appendChild(node)
+          }
+        }
+      } else if (existingBadge && existingBadge.outerHTML !== badgeHtml) {
+        const node = createCardElement(badgeHtml)
+        if (node) {
+          if (translate) translatePanelDomToEnglish(node)
+          existingBadge.replaceWith(node)
+        }
+      }
+    }
+    const existingPreview = card.querySelector<HTMLElement>('[data-kb-question-preview]')
+    const previewHtml = kanbanQuestionPreviewHtml(item, key)
+    if (!previewHtml) {
+      if (existingPreview) existingPreview.remove()
+    } else if (existingPreview) {
+      if (existingPreview.outerHTML !== previewHtml) {
+        const node = createCardElement(previewHtml)
+        if (node) {
+          if (translate) translatePanelDomToEnglish(node)
+          existingPreview.replaceWith(node)
+        }
+      }
+    } else {
+      const node = createCardElement(previewHtml)
+      const title = card.querySelector<HTMLElement>('.kb-card-title')
+      if (node && title) {
+        if (translate) translatePanelDomToEnglish(node)
+        insertNodeAfter(title, node)
+      }
+    }
+  }
+}
+
 export function updateBotCardActivityDom(snap: TelemetrySnapshot): void {
   const botsById = new Map(snap.bots.map((bot) => [bot.id, bot]))
   const now = relativeNow(snap)
@@ -743,6 +872,7 @@ export function patchTelemetryDom(snap: TelemetrySnapshot): void {
     updateContextRingsDom(snap)
     updateTelemetrySlotsDom(snap)
     updateBotCardActivityDom(snap)
+    updateNeedsYouDom(snap)
     updateTaskChecklistDom(snap)
     updateHostFilterDom(snap)
   } finally {

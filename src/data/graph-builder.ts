@@ -23,7 +23,10 @@ import {
   inferPrNumber,
   isValidTimestampMs,
   itemCompositeKey,
+  extractRawQuestionText,
+  normalizeStatusKey,
   prStateLabel,
+  questionPreviewText,
   stageLongLabel,
   stageShortLabel,
   summarizeReason,
@@ -121,7 +124,10 @@ export {
   isValidTimestampMs,
   lastWorkspaceWorkerIndices,
   normalizeComparableText,
+  normalizeStatusKey,
   planTimelineRows,
+  questionPreviewText,
+  extractRawQuestionText,
   prLabelForItem,
   prStateLabel,
   prStateTone,
@@ -821,13 +827,9 @@ function httpUrl(value: unknown): string | undefined {
   return clean && /^https?:\/\//i.test(clean) ? clean : undefined
 }
 
-/** Extrai o texto da pergunta aceitando string ou objeto `{ text?, gist? }`. */
+/** Extrai o texto da pergunta aberta real, aceitando string ou objeto estruturado do Orca. */
 function extractQuestionText(question: RawItem['question']): string | undefined {
-  if (typeof question === 'string') return cleanText(question)
-  if (question && typeof question === 'object') {
-    return cleanText(question.text) ?? cleanText(question.gist)
-  }
-  return undefined
+  return extractRawQuestionText(question)
 }
 
 /** `owner/repo#123` vira URL do GitHub; URLs prontas passam direto. */
@@ -1063,7 +1065,7 @@ export function deriveStage(
 
 /** Status visual. Ordem: needs-you, waiting, done, e então o estado do dispatch mais recente. */
 export function deriveStatus(item: RawItem, ctx: ItemContext): TaskStatus {
-  const raw = (item.status ?? 'planned').toLowerCase()
+  const raw = normalizeStatusKey(item.status ?? 'planned')
   if (raw === 'needs-you') return 'needs-you'
   if (raw === 'waiting') return 'waiting'
   if (raw === 'done' || raw === 'cancelled') return 'done'
@@ -4200,6 +4202,7 @@ function compactTextsTo(snapshot: TelemetrySnapshot, cap: number): void {
       'waitingReason',
       'waitText',
       'question',
+      'questionPreview',
       'description',
       'doneMeans',
       'lastWorkerState'
@@ -4342,6 +4345,7 @@ function minimizeSnapshotShell(snapshot: TelemetrySnapshot): void {
     progressPct: item.progressPct,
     linkedDispatches: item.linkedDispatches ?? [],
     updatedAtMs: item.updatedAtMs,
+    ...(item.questionPreview ? { questionPreview: item.questionPreview } : {}),
     ...(item.chatId ? { chatId: item.chatId } : {})
   }))
 }
@@ -4677,6 +4681,10 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         activeDispatches
       }
       const formatReferenceMs = isValidTimestampMs(updatedAtMs) ? updatedAtMs : input.now
+      const questionPreview =
+        status === 'needs-you' && questionText
+          ? questionPreviewText(formatUtcTimesToBrasilia(questionText, formatReferenceMs))
+          : undefined
       const createdAtMs = validTimestamp(raw.createdAt)
       const snoozedUntilMs = validTimestamp(raw.snoozedUntil)
       const item: TaskFlowItem = {
@@ -4691,6 +4699,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
         progressPct: deriveProgress(stage, status),
         ...(waitText ? { waitingReason: clampText(formatUtcTimesToBrasilia(waitText, formatReferenceMs)) } : {}),
         ...(questionText ? { question: clampText(formatUtcTimesToBrasilia(questionText, formatReferenceMs)) } : {}),
+        ...(questionPreview ? { questionPreview } : {}),
         ...(waitText ? { waitText: clampText(formatUtcTimesToBrasilia(waitText, formatReferenceMs)), fullWaitText: clampText(formatUtcTimesToBrasilia(waitText, formatReferenceMs)) } : {}),
         ...(pr?.url ? { linkedPrUrl: pr.url } : {}),
         ...(pr?.number != null ? { linkedPrNumber: pr.number } : {}),

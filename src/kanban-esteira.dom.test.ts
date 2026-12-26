@@ -422,6 +422,24 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     // Faixa global de pendências sai de cena no Kanban (a faixa fixa Needs you assume).
     assert.equal(html.includes('data-dom-key="human-gate"'), false)
 
+    // 1b) Topbar e card do bot dono refletem Needs you (N > 0) e bot com 0 fica sem indicador.
+    assert.ok(html.includes('data-quick="needs"'))
+    assert.ok(html.includes('data-needs-count="1"'))
+    assert.ok(html.includes(' 1 Você'))
+    const leadCardStart = html.indexOf('data-bot-card="bot-lead"')
+    const leadCardEnd = html.indexOf('data-bot-card="bot-orca"', leadCardStart)
+    const leadCard = html.slice(leadCardStart, leadCardEnd < 0 ? undefined : leadCardEnd)
+    assert.ok(leadCard.includes('bot-avatar-needs'))
+    assert.ok(leadCard.includes('data-bot-needs-selo="bot-lead"'))
+    assert.ok(leadCard.includes('data-bot-needs-badge="bot-lead"'))
+    assert.ok(leadCard.includes('data-open-item="runtime:remote-1:bot-lead:118"'))
+    assert.ok(leadCard.includes('tf-needs-q'))
+    assert.ok(leadCard.includes(' 1</button>'))
+    const orcaCardStart = html.indexOf('data-bot-card="bot-orca"')
+    const orcaCard = html.slice(orcaCardStart, orcaCardStart + 2500)
+    assert.equal(orcaCard.includes('bot-avatar-needs'), false)
+    assert.equal(orcaCard.includes('data-bot-needs-badge="bot-orca"'), false)
+
     // 2) Faixa fixa Needs you no topo + barra de funil logo abaixo, antes do board.
     const stripIdx = html.indexOf('data-dom-key="kb-needs-strip"')
     const funnelIdx = html.indexOf('data-dom-key="kb-funnel"')
@@ -546,7 +564,11 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     const gateCol = columnSlice(html, 'stage:human-gate')
     assert.ok(gateCol.includes('kb-card kb-card-needs'))
     assert.ok(gateCol.includes('data-dom-key="kb-card:runtime:remote-1:bot-lead:118"'))
-    assert.ok(gateCol.includes('● Você'))
+    assert.ok(gateCol.includes('kb-card-needs-badge'))
+    assert.ok(gateCol.includes('Precisa de você'))
+    assert.ok(gateCol.includes('tf-needs-q'))
+    assert.ok(gateCol.includes('data-kb-question-preview="runtime:remote-1:bot-lead:118"'))
+    assert.ok(gateCol.includes('Aprovar preço e capa?'))
 
     // Menu ⋯: abre só o menu sem abrir o Drawer, fica aberto em clique interno e fecha em clique fora/Esc.
     let menuToggleStopped = false
@@ -726,8 +748,42 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     assert.ok(html.includes('data-kb-item="local:bot-orca:127"'))
     assert.equal(drawer.hidden, false)
 
+    // 9b) Transição ao vivo Needs you -> em andamento -> Needs you atualiza os 3 níveis sem fechar o Drawer.
+    const cleared = kanbanSnapshot(5)
+    const clearedNeeds = cleared.items.find((item) => item.number === 118)
+    assert.ok(clearedNeeds)
+    clearedNeeds.status = 'in-progress'
+    const clearedLead = cleared.bots.find((bot) => bot.id === 'bot-lead')
+    assert.ok(clearedLead)
+    clearedLead.needsYouCount = 0
+    emitSnapshot(cleared)
+    html = root.innerHTML
+    assert.ok(html.includes('data-needs-count="0"'))
+    assert.ok(html.includes('>0 Você'))
+    assert.equal(html.includes('data-bot-needs-badge="bot-lead"'), false)
+    assert.equal(html.includes('data-bot-needs-selo="bot-lead"'), false)
+    assert.equal(html.includes('data-kb-question-preview="runtime:remote-1:bot-lead:118"'), false)
+    assert.ok(html.includes('data-kb-item="runtime:remote-1:bot-lead:118"'))
+    const clearedCardStart = html.indexOf('data-dom-key="kb-card:runtime:remote-1:bot-lead:118"')
+    const clearedCard = html.slice(clearedCardStart, clearedCardStart + 1800)
+    assert.equal(clearedCard.includes('kb-card-needs'), false)
+    assert.ok(clearedCard.includes('● Ativo'))
+    assert.equal(drawer.hidden, false)
+    assert.match(drawer.innerHTML, /Aprovar preço\/capa do suporte Headphone/)
+
+    const restored = kanbanSnapshot(6)
+    emitSnapshot(restored)
+    html = root.innerHTML
+    assert.ok(html.includes('data-needs-count="1"'))
+    assert.ok(html.includes('data-bot-needs-badge="bot-lead"'))
+    assert.ok(html.includes('data-bot-needs-selo="bot-lead"'))
+    assert.ok(html.includes('data-kb-question-preview="runtime:remote-1:bot-lead:118"'))
+    assert.ok(html.includes('Aprovar preço e capa?'))
+    assert.equal(drawer.hidden, false)
+    assert.match(drawer.innerHTML, /Aprovar preço\/capa do suporte Headphone/)
+
     // 10) Sem nenhum item ativo (0): estado vazio limpo, funil zerado sem Decisão humana.
-    const emptySnap = kanbanSnapshot(6)
+    const emptySnap = kanbanSnapshot(7)
     emptySnap.items = []
     emptySnap.summary = { needsYou: 0, inProgress: 0, waiting: 0, activeWorkersLocal: 0, activeWorkersSsh: 0 }
     emitSnapshot(emptySnap)

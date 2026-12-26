@@ -9,7 +9,7 @@ import { friendlyDispatchLabel } from '../data/subcard-view'
 import { formatTokenCount, formatTokenUsageBreakdown, hasTokenUsage } from '../data/usage-format'
 import { ageBand, formatAgeCompact, formatBrasiliaDateTime, formatBrasiliaShortDateTime, formatUtcTimesToBrasilia, hostDisplayOfBot, hostKindOf, itemCompositeKey, prLabelForItem, prStateTone, stageLongLabel, taskStatusLabel, taskStatusPillLabel, translatePrChecks } from '../data/view-helpers'
 import { type ActivityFeedEvent, type BotNode, type DoneHistoryItem, type TaskFlowItem, type TelemetrySnapshot } from '../types'
-import { avatarHtml, backlogActionButtonHtml, classificationOfItem, currentWorkerOrdinalIndex, esc, itemOpenKey, panelStrings, prLabelShort, prPill, relativeNow, statusStageBadge, visibleItems } from './shared'
+import { avatarHtml, backlogActionButtonHtml, classificationOfItem, currentWorkerOrdinalIndex, esc, itemOpenKey, itemQuestionPreview, needsYouGlyphHtml, panelStrings, prLabelShort, prPill, relativeNow, statusStageBadge, visibleItems } from './shared'
 import { panelState } from './state'
 import { elapsedCompact, relativeAgo } from './time-format'
 import { findActiveWorkerForItem } from './worker-lookup'
@@ -179,6 +179,20 @@ export function kanbanPrCiInfo(
 }
 
 /** Pílula compacta `PR #N · CI <estado>` lida só do snapshot (sem polling). */
+export function kanbanStatusBadgeHtml(item: TaskFlowItem): string {
+  const isNeeds = item.status === 'needs-you'
+  const tone = kanbanStatusTone(item.status)
+  const statusText = isNeeds ? 'Precisa de você' : taskStatusLabel(item.status)
+  const label = isNeeds ? `${needsYouGlyphHtml()} ${esc(statusText)}` : esc(taskStatusPillLabel(item.status))
+  return `<span class="stage-badge sb-${tone}${isNeeds ? ' kb-card-needs-badge' : ''}" data-kb-status-badge="1" title="${esc(`Status do item: ${statusText}`)}">${label}</span>`
+}
+
+export function kanbanQuestionPreviewHtml(item: TaskFlowItem, openKey: string): string {
+  const preview = itemQuestionPreview(item)
+  if (!preview) return ''
+  return `<div class="kb-card-question" data-dom-key="kb-question:${esc(openKey)}" data-kb-question-preview="${esc(openKey)}" title="${esc(preview)}">${needsYouGlyphHtml('tf-needs-q-sm')} <span class="kb-card-question-text">${esc(preview)}</span></div>`
+}
+
 export function kanbanPrCiPill(item: TaskFlowItem, prCiContext: PrCiContext): string {
   if (item.linkedPrNumber == null && !item.linkedPrRef && !item.linkedPrUrl) return ''
   const prShort = prLabelShort(item)
@@ -228,9 +242,7 @@ export function kanbanCard(
   const prCiPill = kanbanPrCiPill(item, prCiContext)
   if (prCiPill) meta.push(prCiPill)
   if (!(item.status === 'in-progress' && liveWorker)) {
-    meta.push(
-      `<span class="stage-badge sb-${kanbanStatusTone(item.status)}" title="${esc(`Status do item: ${taskStatusLabel(item.status)}`)}">${esc(taskStatusPillLabel(item.status))}</span>`
-    )
+    meta.push(kanbanStatusBadgeHtml(item))
   }
   const hostKind = ownerBot
     ? hostDisplayOfBot(ownerBot).hostKind
@@ -245,6 +257,7 @@ export function kanbanCard(
   const avatar = ownerBot ? avatarHtml(ownerBot.avatar, ownerBot.accentHex, ownerBot.name, 'xs') : ''
   const accentClass =
     item.status === 'needs-you' ? ' kb-card-needs' : liveWorker ? ' kb-card-live' : ''
+  const questionPreviewHtml = kanbanQuestionPreviewHtml(item, openKey)
   const menuOpen = panelState.kanbanMenuOpenKey === openKey
   const backlogBtn = backlogActionButtonHtml(item, openKey, false, 'kb-backlog-btn kb-menu-item', true)
   const backlogMenu = `<div class="kb-menu-wrap" data-dom-key="kb-menu-wrap:${esc(openKey)}"><button type="button" class="kb-menu-toggle" data-toggle-kb-menu="${esc(openKey)}" aria-haspopup="menu" aria-expanded="${menuOpen ? 'true' : 'false'}" title="Mais ações do item" aria-label="Mais ações do item">⋯</button><div class="kb-menu" role="menu" data-kb-menu="1" data-dom-key="kb-menu:${esc(openKey)}"${menuOpen ? '' : ' hidden'}>${backlogBtn}</div></div>`
@@ -256,12 +269,13 @@ export function kanbanCard(
   const cardTitle = [item.title, ...worktreeDetails, 'Clique para abrir o Drawer'].join(' · ')
   const ownerTitle = [item.ownerBotName, host.host, host.hostDetail].filter(Boolean).join(' · ')
   return `
-    <div class="kb-card${accentClass}" data-dom-key="kb-card:${esc(openKey)}" data-open-item="${esc(openKey)}" data-kb-item="${esc(openKey)}" role="button" tabindex="0" title="${esc(cardTitle)}">
+    <div class="kb-card${accentClass}" data-dom-key="kb-card:${esc(openKey)}" data-open-item="${esc(openKey)}" data-kb-item="${esc(openKey)}" data-kb-status="${esc(item.status)}" data-kb-needs="${item.status === 'needs-you' ? '1' : '0'}" role="button" tabindex="0" title="${esc(cardTitle)}">
       <div class="kb-card-top">
         <span class="kb-card-id">#${item.number}</span>
         ${timeHtml}
       </div>
       <div class="kb-card-title" title="${esc(item.title)}">${esc(item.title)}</div>
+      ${questionPreviewHtml}
       <div class="kb-card-meta">${meta.join('')}</div>
       <div class="kb-card-foot">
         <span class="kb-owner" title="${esc(ownerTitle)}">${avatar}<span class="kb-owner-name" title="${esc(item.ownerBotName)}">${esc(item.ownerBotName)}</span></span>

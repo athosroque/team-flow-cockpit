@@ -689,6 +689,8 @@ export interface TaskFlowItem {
   progressPct: number
   waitingReason?: string
   question?: string
+  /** Prévia enxuta (1 linha, <=120 chars com `…`) da pergunta aberta quando em `needs-you`. */
+  questionPreview?: string
   waitText?: string
   /** Motivo de espera integral (sem corte), para tooltip. */
   fullWaitText?: string
@@ -1058,6 +1060,10 @@ export interface RawItemQuestion {
   eventId?: string
   text?: string | null
   gist?: string | null
+  decisions?: unknown[] | null
+  questions?: unknown[] | null
+  question?: string | null
+  prompt?: string | null
 }
 
 export interface RawItem {

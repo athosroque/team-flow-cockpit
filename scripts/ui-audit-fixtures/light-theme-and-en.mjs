@@ -155,7 +155,8 @@ export function buildLightThemeAndEn() {
     accentHex: '#0f766e',
     liveState: 'working',
     activeChatsCount: 2,
-    openItemsCount: 0,
+    openItemsCount: 1,
+    needsYouCount: 1,
     chatRounds: cleanHomeSeries(minutesAgo(15)),
     chatUsageId: validatorHomeId,
     telemetryChat: homeChatRef(validatorHomeId, minutesAgo(15)),
@@ -207,6 +208,19 @@ export function buildLightThemeAndEn() {
     prChecks: 'pending',
     tasks: platformItemTasks
   })
+  const needsItem = createItem({
+    number: 402,
+    title: 'Approve release candidate 1.4 for production',
+    bot: deliveryValidator,
+    stage: 'human-gate',
+    status: 'needs-you',
+    progressPct: 60,
+    nextStepLabel: 'Awaiting human decision',
+    createdAtMs: minutesAgo(18),
+    updatedAtMs: minutesAgo(2),
+    question: 'Approve release candidate 1.4 for production?',
+    questionPreview: 'Approve release candidate 1.4 for production?'
+  })
 
   return {
     ...scenarioBase(
@@ -220,9 +234,10 @@ export function buildLightThemeAndEn() {
     snapshot: createSnapshot({
       language: 'en',
       bots: [releaseCaptain, platformDev, deliveryValidator],
-      items: [item]
+      items: [item, needsItem]
     }),
-    setup: { expandCharts: ['bot-platform-dev'] },
+    setup: { expandCharts: ['bot-platform-dev'], clickAfterProbes: ['[data-pipe-view="kanban"]'] },
+    geometryViewports: [NARROW_WIDTH, 560, 920],
     expectedBotIds: ['bot-release-captain', 'bot-platform-dev', 'bot-delivery-validator'],
     checks: [
       {
@@ -596,6 +611,60 @@ export function buildLightThemeAndEn() {
         selector: '.bot-card',
         count: 1,
         textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+      },
+      {
+        id: 'needs-topbar-chip-en',
+        selector: '[data-quick="needs"]',
+        count: 1,
+        textIncludes: ['? 1 You'],
+        textNotIncludes: ['Você'],
+        attrs: { 'data-needs-count': '1' },
+        attrIncludes: { title: 'Items waiting on Operator · click to filter/focus Needs you' }
+      },
+      {
+        id: 'needs-bot-badge-en',
+        scopeBot: 'bot-delivery-validator',
+        selector: '[data-bot-needs-badge="bot-delivery-validator"]',
+        count: 1,
+        textIncludes: ['? 1'],
+        attrIncludes: { title: 'Needs you: 1 item · click to open the item' }
+      },
+      {
+        id: 'needs-bot-avatar-ring-en',
+        scopeBot: 'bot-delivery-validator',
+        selector: '.bot-avatar-hit.bot-avatar-needs .avatar',
+        count: 1
+      },
+      {
+        id: 'needs-bot-avatar-selo-en',
+        scopeBot: 'bot-delivery-validator',
+        selector: '[data-bot-needs-selo="bot-delivery-validator"]',
+        count: 1,
+        textIncludes: ['?']
+      },
+      {
+        id: 'needs-zero-bot-no-indicator-en',
+        scopeBot: 'bot-platform-dev',
+        selector: '[data-bot-needs-badge], [data-bot-needs-selo], .bot-avatar-needs',
+        maxCount: 0
+      },
+      {
+        id: 'needs-kanban-card-en',
+        selector: '.kb-card[data-kb-item="local:bot-delivery-validator:402"]',
+        count: 1,
+        textIncludes: ['? Needs you', '? Approve release candidate 1.4 for production?'],
+        textNotIncludes: ['Precisa de você']
+      },
+      {
+        id: 'needs-kanban-card-amber-en',
+        selector: '.kb-card.kb-card-needs[data-kb-needs="1"] .kb-card-needs-badge.sb-needs',
+        count: 1
+      },
+      {
+        id: 'needs-kanban-question-preview-en',
+        selector: '[data-kb-question-preview="local:bot-delivery-validator:402"] .kb-card-question-text',
+        count: 1,
+        textIncludes: ['Approve release candidate 1.4 for production?']
       }
     ]
   }

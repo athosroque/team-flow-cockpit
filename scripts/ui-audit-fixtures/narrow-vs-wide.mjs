@@ -105,7 +105,8 @@ export function buildNarrowVsWide() {
     avatarSrc: 'assets/bot-mascots/B1.svg',
     accentHex: '#0f766e',
     liveState: 'idle',
-    openItemsCount: 0,
+    openItemsCount: 1,
+    needsYouCount: 1,
     chatRounds: cleanHomeSeries(hoursAgo(1)),
     chatUsageId: analistaHomeId,
     telemetryChat: homeChatRef(analistaHomeId, hoursAgo(1)),
@@ -240,6 +241,19 @@ export function buildNarrowVsWide() {
     prChecks: 'passed',
     tasks: arquitetoItemTasks
   })
+  const needsItem = createItem({
+    number: 302,
+    title: 'Confirmar janela de manutenção do worker pool',
+    bot: analista,
+    stage: 'human-gate',
+    status: 'needs-you',
+    progressPct: 60,
+    nextStepLabel: 'Aguardar decisão humana',
+    createdAtMs: minutesAgo(20),
+    updatedAtMs: minutesAgo(3),
+    question: 'Aprovar a janela de manutenção para a migração do worker pool?',
+    questionPreview: 'Aprovar a janela de manutenção para a migração do worker pool?'
+  })
 
   return {
     ...scenarioBase(
@@ -253,7 +267,7 @@ export function buildNarrowVsWide() {
     snapshot: createSnapshot({
       language: 'pt-BR',
       bots: [arquiteto, analista, integrador, remoteStudio, euRunner, fallbackSsh],
-      items: [item]
+      items: [item, needsItem]
     }),
     setup: { expandCharts: ['bot-arquiteto-cloud'] },
     geometryViewports: [420, 560, 920],
@@ -550,6 +564,47 @@ export function buildNarrowVsWide() {
         selector: '.bot-card',
         count: 1,
         textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+      },
+      {
+        id: 'needs-topbar-chip-dark-pt',
+        selector: '[data-quick="needs"]',
+        count: 1,
+        textIncludes: ['? 1 Você'],
+        attrs: { 'data-needs-count': '1' },
+        attrIncludes: { title: 'Itens que dependem de Operador · clique para filtrar/focar Needs you' }
+      },
+      {
+        id: 'needs-row-list-dark-pt',
+        selector: '.pipe-row.needs[data-open-item="local:bot-analista-qa:302"]',
+        count: 1,
+        textIncludes: ['? Precisa de você']
+      },
+      {
+        id: 'needs-analista-compact-badge',
+        scopeBot: 'bot-analista-qa',
+        selector: '[data-bot-needs-badge="bot-analista-qa"]',
+        count: 1,
+        textIncludes: ['? 1'],
+        attrIncludes: { title: 'Precisa de você: 1 item · clique para abrir o item em Needs you' }
+      },
+      {
+        id: 'needs-analista-compact-ring',
+        scopeBot: 'bot-analista-qa',
+        selector: '.bot-avatar-hit.bot-avatar-needs .avatar',
+        count: 1
+      },
+      {
+        id: 'needs-analista-compact-selo',
+        scopeBot: 'bot-analista-qa',
+        selector: '[data-bot-needs-selo="bot-analista-qa"]',
+        count: 1,
+        textIncludes: ['?']
+      },
+      {
+        id: 'needs-zero-bot-no-indicator-dark-pt',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector: '[data-bot-needs-badge], [data-bot-needs-selo], .bot-avatar-needs',
+        maxCount: 0
       }
     ]
   }

@@ -14,7 +14,7 @@ import { type BotNode, type TelemetrySnapshot, type WorkerExecution } from '../t
 import { botActiveDelegationFor, botContextColHtml, botContextTitle, botDelegationDropdownSlotHtml, botDelegationPillSlotHtml, botEffectiveContextCap, botEmptyTelemetryTag, botHomeCollapseSlotHtml, botHomeIsClean, botHomePromptLine, botHomeSession, botLastActivityMs, botMissBadge, botParallelSubcards, botProviderBadgeHtml, botRecencyTitle, botRecentCollapseSlotHtml, botRecentCollapseStateFor, botScopeSpanHtml, botScopeSummary, botTokensPill, botVisualStateFor, cardActivitiesByBotIdFor, cardActivityFor, recentChatListedInSubcards, recentNonHomeChatHtml, recentNonHomeChatSlotHtml } from './bot-card-activity'
 import { chatParentOriginKind } from './chat-parent'
 import { botChartHtml, botChartSeries, botScopeLabel, cacheHitPillHtml } from './charts'
-import { activePanelLocale, avatarHtml, botAttentionKinds, botEffortPill, botFilterLabel, botHostBadgeHtml, botsInScope, currentWorkerOrdinalIndex, dumpPartialTitle, engineIconTag, esc, isHostChipActive, openItemsOf, ownerDisplayName, panelStrings, realBotModelText, relativeNow } from './shared'
+import { activePanelLocale, avatarHtml, botAttentionKinds, botEffortPill, botFilterLabel, botHostBadgeHtml, botsInScope, currentWorkerOrdinalIndex, dumpPartialTitle, engineIconTag, esc, isHostChipActive, itemOpenKey, needsYouGlyphHtml, needsYouItemForBot, openItemsOf, ownerDisplayName, panelStrings, realBotModelText, relativeNow } from './shared'
 import { panelState } from './state'
 import { taskChecklistSlotHtml } from './task-checklist'
 import { elapsedCompact } from './time-format'
@@ -172,11 +172,29 @@ export function isHiddenByFocusMode(bot: BotNode): boolean {
   return formatRoundRecency(lastAtMs, now).stale
 }
 
-export function botCompactAlertsHtml(bot: BotNode, ownerLabel: string): string {
+export function needsYouBadgeTitle(bot: BotNode): string {
+  const count = bot.needsYouCount
+  const unit = count === 1 ? 'item' : 'itens'
+  return `Precisa de você: ${count} ${unit} · clique para abrir o item em Needs you`
+}
+
+/** Badge compacto `? N` âmbar na linha do título do bot (clicável abre o Drawer do item). */
+export function botNeedsYouBadgeHtml(bot: BotNode): string {
+  if (!(bot.needsYouCount > 0)) return ''
+  const snap = panelState.snapshot
+  const item = needsYouItemForBot(bot, snap)
+  const openKey = item ? itemOpenKey(item, snap) : ''
+  return `<button type="button" class="pill st-needs bot-needs-count" data-bot-needs-badge="${esc(bot.id)}"${openKey ? ` data-open-item="${esc(openKey)}"` : ''} title="${esc(needsYouBadgeTitle(bot))}">${needsYouGlyphHtml()} ${bot.needsYouCount}</button>`
+}
+
+/** Selo circular `?` âmbar no canto do avatar do bot (somente com N > 0). */
+export function botNeedsYouSeloHtml(bot: BotNode): string {
+  if (!(bot.needsYouCount > 0)) return ''
+  return `<span class="bot-needs-selo" data-bot-needs-selo="${esc(bot.id)}" title="${esc(`Precisa de você: ${bot.needsYouCount}`)}" aria-hidden="true">?</span>`
+}
+
+export function botCompactAlertsHtml(bot: BotNode, _ownerLabel: string): string {
   const pills = [
-    bot.needsYouCount > 0
-      ? `<span class="pill st-needs" title="Itens que dependem de ${esc(ownerLabel)}">${bot.needsYouCount} needs you</span>`
-      : '',
     bot.paused === true
       ? '<span class="pill st-idle" title="Bot pausado no Orca">⏸ Pausado</span>'
       : ''
@@ -251,14 +269,17 @@ export function botCompactCard(
     ? ''
     : botHomeTaskChecklistSlotHtml(bot, str)
   const recentCollapseSlot = botRecentCollapseSlotHtml(bot, activity, now, locale, bots, recentState)
+  const needsAvatarClass = bot.needsYouCount > 0 ? ' bot-avatar-needs' : ''
   return `
     <div class="bot-card bot-card-compact pa-row pa-row-compact bot-row-precision bot-state-${cardTone} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed} bot-activity-${tone}" data-dom-key="bot:${esc(bot.id)}" data-bot-card="${esc(bot.id)}" data-bot-id="${esc(bot.id)}" data-activity-tone="${tone}" data-idle-compact="1" data-toggle-idle-bot="${esc(bot.id)}">
       <div class="bot-compact-row">
-        <span class="bot-avatar-hit bot-activity-${tone}" data-activity-tone="${tone}">
+        <span class="bot-avatar-hit bot-activity-${tone}${needsAvatarClass}" data-activity-tone="${tone}">
           ${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'sm')}
           ${botStatusDotHtml(visual, false, tone)}
+          ${botNeedsYouSeloHtml(bot)}
         </span>
         ${nameButton}
+        ${botNeedsYouBadgeHtml(bot)}
         ${delegationPill}
         <button type="button" class="bot-compact-toggle" data-toggle-idle-bot="${esc(bot.id)}" data-dom-key="bot-idle-toggle:${esc(bot.id)}" aria-expanded="false" title="${esc(toggleTitle)}">
           ${modelHtml}
@@ -318,9 +339,6 @@ export function botCard(
     ? `<button type="button" class="mini-btn bot-collapse" data-toggle-idle-bot="${esc(bot.id)}" data-dom-key="bot-idle-toggle-expanded:${esc(bot.id)}" aria-expanded="true" title="Recolher para linha compacta">Recolher ▴</button>`
     : ''
   const badges = [
-    bot.needsYouCount > 0
-      ? `<span class="pill st-needs" title="Itens que dependem de ${esc(ownerLabel)}">${bot.needsYouCount} needs you</span>`
-      : '',
     attentionKinds.has('permission')
       ? '<span class="pill st-error" title="Worker aguardando permissão no Terminal">🔐 Permissão</span>'
       : '',
@@ -472,13 +490,16 @@ export function botCard(
     : `<span class="bot-role bot-desc pa-role" title="${esc(roleTitle)}">${esc(roleText)}</span>`
   const activeAccent = workingNow || isSelected
   const tone = activity.priorityTone
+  const needsAvatarClass = bot.needsYouCount > 0 ? ' bot-avatar-needs' : ''
+  const needsBadge = botNeedsYouBadgeHtml(bot)
   return `
     <div class="bot-card pa-row bot-row-precision bot-state-${cardTone}${activeAccent ? ' active-accent' : ''} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed} ${recency.stale ? 'bot-inactive' : ''}${idleClean ? ' bot-card-idle-expanded' : ''} bot-activity-${tone}" data-dom-key="bot:${esc(bot.id)}" data-bot-card="${esc(bot.id)}" data-bot-id="${esc(bot.id)}" data-activity-tone="${tone}" data-idle-expanded="${idleClean ? '1' : '0'}" data-bot-visual-state="${esc(visual.key)}">
       <div class="bot-head pa-row-main">
         <div class="pa-id">
-          <span class="bot-avatar-hit bot-activity-${tone}" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot" data-activity-tone="${tone}">
+          <span class="bot-avatar-hit bot-activity-${tone}${needsAvatarClass}" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot" data-activity-tone="${tone}">
             ${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'sm')}
             ${botStatusDotHtml(visual, true, tone)}
+            ${botNeedsYouSeloHtml(bot)}
           </span>
           <div class="bot-head-text pa-name-wrap"${headerTitle ? ` title="${esc(headerTitle)}"` : ''}>
             <div class="bot-name-line pa-name-line">
@@ -486,6 +507,7 @@ export function botCard(
               ${badges}
               ${isSelected ? '<span class="pill selected-pill" title="Filtro ativo neste bot">filtro ativo</span>' : ''}
               ${itemPill}
+              ${needsBadge}
               ${delegationPill}
               <span class="bot-activity-head" data-bot-activity-head="${esc(bot.id)}">${botCardActivityHeadInnerHtml(bot, activity, now)}</span>
               ${hostBadge}

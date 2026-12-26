@@ -361,6 +361,8 @@ export function createItem(options) {
   if (options.usage) item.usage = options.usage
   if (options.description) item.description = options.description
   if (options.tasks) item.tasks = options.tasks
+  if (options.question) item.question = options.question
+  if (options.questionPreview) item.questionPreview = options.questionPreview
   return item
 }
 
