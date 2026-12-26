@@ -311,6 +311,11 @@ function rehydrateItem(
       if (principal.rounds === undefined) principal.rounds = botRounds
     }
   }
+  if (principalRef) {
+    delete item.principalRoundsFromBotId
+    delete usage.principalRoundsFromBotId
+    if (principal) delete principal.principalRoundsFromBotId
+  }
   if (principal) usage.principal = principal
   if (isRecord(usage.dispatches)) {
     const dispatches: Record<string, unknown> = {}
@@ -412,13 +417,14 @@ export function rehydrateCompactSnapshot(
         }
       }
       if (
-        (bot.telemetryChatSameAsLatest === true ||
-          bot.telemetryChatSameAsLatest === 1 ||
-          bot.telemetryChatSameAsLatest === 'true') &&
-        bot.telemetryChat == null &&
-        isRecord(bot.latestChat)
+        bot.telemetryChatSameAsLatest === true ||
+        bot.telemetryChatSameAsLatest === 1 ||
+        bot.telemetryChatSameAsLatest === 'true'
       ) {
-        bot.telemetryChat = bot.latestChat
+        if (bot.telemetryChat == null && isRecord(bot.latestChat)) {
+          bot.telemetryChat = bot.latestChat
+        }
+        delete bot.telemetryChatSameAsLatest
       }
       if (bot.chatRounds !== undefined) {
         bot.chatRounds = rehydrateRoundSeries(bot.chatRounds)

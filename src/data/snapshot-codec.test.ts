@@ -11,6 +11,12 @@ import {
   rehydrateCompactSnapshot,
   type CompactRoundTuple
 } from './snapshot-codec'
+import {
+  extractWireSnapshotAndColdStores,
+  readActivityDetailResponse,
+  readItemDetailsResponse
+} from './graph-builder'
+import { itemCompositeKey } from './view-helpers'
 
 function makeRounds(count: number, baseAtMs = Date.UTC(2026, 11, 20, 12, 0, 0)): TokenRound[] {
   const rounds: TokenRound[] = []
@@ -469,4 +475,513 @@ test('negativos: série vazia, rodada única pós-/clear, botAssets ausente/nulo
     botName: 'Bot Um',
     accentHex: '#123456'
   })
+})
+
+function s5Rounds(
+  count: number,
+  baseAtMs: number,
+  salt: number
+): TokenRound[] {
+  const rounds: TokenRound[] = []
+  let atMs = baseAtMs
+  for (let index = 0; index < count; index += 1) {
+    if (index > 0) atMs += (index % 4 === 0 ? 11 : 3) * 1000
+    const input = 200 + salt * 17 + index * 5
+    const cacheRead = index % 6 === 0 ? 0 : 12_000 + index * 13 + salt * 31
+    const cacheWrite = 10 + (index % 3)
+    rounds.push({
+      atMs,
+      input,
+      cacheRead,
+      cacheWrite,
+      context: input + cacheRead + cacheWrite,
+      output: 30 + ((index * 7 + salt) % 17),
+      ...(index > 0 && index % 13 === 0 ? { cacheMiss: true } : {})
+    })
+  }
+  return rounds
+}
+
+function s5Series(rounds: TokenRound[]): {
+  rounds: TokenRound[]
+  total: number
+  medianContext: number
+  peakContext: number
+  peakRound: number
+  lastContext: number
+  missCount: number
+} {
+  return {
+    rounds: rounds.map((round) => ({ ...round })),
+    total: rounds.length,
+    medianContext: 15_000,
+    peakContext: 21_000,
+    peakRound: 7,
+    lastContext: rounds[rounds.length - 1]?.context ?? 0,
+    missCount: rounds.filter((round) => round.cacheMiss === true).length
+  }
+}
+
+function s5RealisticFixture() {
+  const baseNow = Date.UTC(2026, 11, 20, 12, 0, 0)
+  const avatarPayload = 'A'.repeat(14_000)
+  const avatars = Array.from(
+    { length: 7 },
+    (_, index) =>
+      `data:image/png;base64,${Buffer.from(`png-s5-${index}`).toString('base64')}${avatarPayload}`
+  )
+  const bots = Array.from({ length: 13 }, (_, index) => {
+    const id = `bot-${String(index + 1).padStart(2, '0')}`
+    return {
+      id,
+      folder: `/repo/bots/${id}`,
+      name: `Bot S5 ${String(index + 1).padStart(2, '0')}`,
+      roleLabel: `Papel ${index + 1} com resumo curto`,
+      fullRoleLabel: `Papel completo do bot ${index + 1} para tooltip com texto adicional`,
+      agent: index % 2 === 0 ? 'opencode' : 'antigravity',
+      modelLabel: `provider/model-${index + 1}`,
+      avatar:
+        index < 7
+          ? { kind: 'data', src: avatars[index] }
+          : { kind: 'fallback', src: null },
+      accentHex: `#${(0x102030 + index * 0x010203).toString(16).slice(-6)}`,
+      liveState: index % 3 === 0 ? 'working' : 'idle',
+      activeChatsCount: index % 2,
+      activeWorkers: [] as unknown[],
+      openItemsCount: (index % 4) + 1,
+      needsYouCount: index === 0 ? 1 : 0,
+      hostId: index < 9 ? 'local' : `runtime:remote-${index}`,
+      hostKind: index < 9 ? 'local' : 'ssh',
+      ...(index >= 9 ? { hostDetail: `host-remoto-${index}` } : {}),
+      ...(index >= 9 ? { hostEnvironment: `env-${index}` } : {})
+    }
+  })
+  bots[0].chatRounds = s5Series(s5Rounds(20, baseNow, 1))
+  bots[0].recentNonHomeChat = {
+    sessionId: 'ses-recent-1',
+    chatId: 'ses-recent-1',
+    roundsCount: 12,
+    status: 'recent',
+    isActive: false,
+    rounds: s5Series(s5Rounds(12, baseNow + 5_000_000, 2))
+  }
+  bots[0].activeWorkers = [
+    {
+      dispatchId: 'ctx_s5_worker_0',
+      taskId: 'task-s5-0',
+      parentBotId: bots[0].id,
+      parentBotName: bots[0].name,
+      agent: 'opencode',
+      agentIconSrc: null,
+      modelLabel: bots[0].modelLabel,
+      host: 'Local',
+      workspaceLabel: 'wt-s5-0',
+      state: 'working',
+      startedAtMs: baseNow,
+      title: 'Título curto do worker 0',
+      fullTitle: 'Título curto do worker 0',
+      prompt: 'Prompt curto do worker 0',
+      fullPrompt: 'Prompt curto do worker 0',
+      rounds: s5Series(s5Rounds(10, baseNow + 8_000_000, 3)),
+      usage: { rounds: s5Series(s5Rounds(8, baseNow + 9_000_000, 4)) }
+    }
+  ]
+  bots[1].chatRounds = s5Series(s5Rounds(16, baseNow + 1_000_000, 5))
+  bots[1].activeWorkers = [
+    {
+      dispatchId: 'ctx_s5_worker_1',
+      taskId: 'task-s5-1',
+      parentBotId: bots[1].id,
+      parentBotName: bots[1].name,
+      agent: 'antigravity',
+      agentIconSrc: null,
+      modelLabel: bots[1].modelLabel,
+      host: 'Local',
+      workspaceLabel: 'wt-s5-1',
+      state: 'working',
+      startedAtMs: baseNow + 1_000,
+      title: 'Título curto do worker 1',
+      fullTitle: 'Título integral divergente do worker 1',
+      prompt: 'Prompt curto do worker 1',
+      fullPrompt: 'Prompt integral divergente do worker 1',
+      rounds: s5Series(s5Rounds(6, baseNow + 10_000_000, 6))
+    }
+  ]
+  bots[0].latestChat = {
+    sessionId: 'ses-home-0',
+    chatId: 'ses-home-0',
+    title: 'Home',
+    isHome: true
+  }
+  bots[0].telemetryChat = {
+    sessionId: 'ses-home-0',
+    chatId: 'ses-home-0',
+    title: 'Home',
+    isHome: true
+  }
+  bots[1].latestChat = {
+    sessionId: 'ses-home-1',
+    chatId: 'ses-home-1',
+    title: 'Home 1',
+    isHome: true
+  }
+  bots[1].telemetryChat = {
+    sessionId: 'ses-old-1',
+    chatId: 'ses-old-1',
+    title: 'Chat antigo 1',
+    isHome: false
+  }
+
+  const sessionBots: Record<string, Record<string, unknown>> = {}
+  for (let index = 0; index < 128; index += 1) {
+    const bot = bots[index % bots.length]
+    const sessionId = `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`
+    sessionBots[sessionId] = {
+      botId: bot.id,
+      botName: bot.name,
+      accentHex: bot.accentHex,
+      lastSeenAtMs: baseNow - index * 1_000
+    }
+  }
+  const firstSessionFor = (botId: string): string =>
+    Object.keys(sessionBots).find((key) => sessionBots[key].botId === botId) ?? ''
+  const firstSessionId = Object.keys(sessionBots)[0]
+
+  const activityFeed = Array.from({ length: 25 }, (_, index) => {
+    const prefix = `Detalhe completo do evento ${index} `
+    return {
+      id: `ev-s5-${index}`,
+      category: index % 2 === 0 ? 'workers' : 'handoffs',
+      kind: index % 2 === 0 ? 'worker_start' : 'handoff',
+      timestampMs: baseNow - index * 1_500,
+      timeBrt: '12:00:00',
+      dateBrt: '20/12/2026',
+      actorLabel: bots[index % bots.length].name,
+      targetLabel: `Alvo ${index}`,
+      summary: `Resumo factual do evento ${index}`,
+      detailText: `${prefix}${'x'.repeat(Math.max(0, 600 - prefix.length))}`,
+      ...(index === 0 ? { itemNumber: 1, itemOwnerBotId: bots[0].id } : {})
+    }
+  })
+
+  const items = Array.from({ length: 12 }, (_, index) => {
+    const owner = bots[index % bots.length]
+    const nextStepLabel = `Próximo passo curto do item ${index + 1}`
+    return {
+      number: index + 1,
+      title: `Entrega S5 ${index + 1}`,
+      ownerBotId: owner.id,
+      ownerBotName: owner.name,
+      currentStage: 'autor',
+      nextStepLabel,
+      status: index % 3 === 0 ? 'needs-you' : 'in-progress',
+      progressPct: 50,
+      linkedDispatches: [] as string[],
+      updatedAtMs: baseNow - index * 1_000,
+      ...(index < 5
+        ? {
+            description: `Descrição resumida do item ${index + 1}`,
+            waitText: `Aguardando resumo ${index + 1}`,
+            fullDescription: `Descrição completa do item ${index + 1} ${'d'.repeat(1_800)}`,
+            fullDoneMeans: `Critério completo do item ${index + 1} ${'c'.repeat(1_000)}`,
+            fullWaitText: `Aguardando texto integral do item ${index + 1} ${'w'.repeat(400)}`,
+            fullNextStepLabel:
+              index < 3 ? nextStepLabel : `${nextStepLabel} com detalhe integral adicional`,
+            timelineNodes: Array.from({ length: 8 }, (__, nodeIndex) => ({
+              id: `node-${index}-${nodeIndex}`,
+              kind: nodeIndex === 0 ? 'item' : 'worker',
+              label: `Etapa ${nodeIndex} do item ${index + 1}`,
+              detail: `Detalhe da etapa ${nodeIndex} ${'t'.repeat(260)}`,
+              status: 'completed',
+              timeBrt: '12:00:00'
+            }))
+          }
+        : {})
+    }
+  })
+  items[0].usage = {
+    principal: {
+      chatId: firstSessionId,
+      rounds: JSON.parse(JSON.stringify(bots[0].chatRounds))
+    },
+    dispatches: {
+      ctx_s5_dispatch_1: {
+        dispatchId: 'ctx_s5_dispatch_1',
+        rounds: s5Series(s5Rounds(12, baseNow + 12_000_000, 7))
+      }
+    },
+    delegatedSessions: [
+      {
+        sessionId: 'ses-deleg-1',
+        messageId: 'msg_s5_1',
+        rounds: s5Series(s5Rounds(10, baseNow + 13_000_000, 8))
+      }
+    ]
+  }
+  items[1].usage = {
+    principal: {
+      chatId: 'ses-diferente',
+      rounds: s5Series(s5Rounds(14, baseNow + 14_000_000, 99))
+    }
+  }
+  items[2].usage = {
+    principal: {
+      chatId: firstSessionFor(bots[1].id),
+      rounds: JSON.parse(JSON.stringify(bots[1].chatRounds))
+    }
+  }
+
+  const snapshot = {
+    generatedAtMs: baseNow,
+    revision: 7,
+    bots,
+    sessionBots,
+    items,
+    edges: [],
+    summary: {
+      needsYou: 4,
+      inProgress: 8,
+      waiting: 0,
+      activeWorkersLocal: 2,
+      activeWorkersSsh: 0
+    },
+    warnings: [],
+    activityFeed
+  }
+  return { snapshot, avatars, sessionBotsCount: Object.keys(sessionBots).length }
+}
+
+test('S5: extractWireSnapshotAndColdStores reduz snapshot realista (~190-200 KiB) para <70 KiB e mantém round-trip', () => {
+  const { snapshot, avatars, sessionBotsCount } = s5RealisticFixture()
+  const originalJson = JSON.stringify(snapshot)
+  const originalBytes = Buffer.byteLength(originalJson, 'utf8')
+  assert.ok(
+    originalBytes >= 190 * 1024 && originalBytes <= 210 * 1024,
+    `fixture deveria ter ~190-200 KiB, obtido ${originalBytes}`
+  )
+  const stores = extractWireSnapshotAndColdStores(
+    snapshot as unknown as TelemetrySnapshot
+  )
+  const wire = stores.wireSnapshot as unknown as Record<string, unknown>
+  const wireJson = JSON.stringify(stores.wireSnapshot)
+  const wireBytes = Buffer.byteLength(wireJson, 'utf8')
+  assert.ok(wireBytes < 70 * 1024, `wire deveria ficar <70 KiB, obtido ${wireBytes}`)
+  const reduction = (originalBytes - wireBytes) / originalBytes
+  console.log(
+    `# S5 bytes: antes=${originalBytes} depois=${wireBytes} reducao=${(reduction * 100).toFixed(1)}%`
+  )
+  assert.ok(
+    reduction >= 0.65,
+    `redução esperada >=65%, obtida ${(reduction * 100).toFixed(1)}%`
+  )
+  assert.equal(JSON.stringify(snapshot), originalJson, 'snapshot original não pode ser mutado')
+
+  assert.equal(wire.assetsVersion, stores.botAssets.assetsVersion)
+  assert.equal(
+    extractWireSnapshotAndColdStores(snapshot as unknown as TelemetrySnapshot).botAssets
+      .assetsVersion,
+    stores.botAssets.assetsVersion,
+    'assetsVersion deve ser determinístico'
+  )
+  const assets = stores.botAssets.bots['bot-01']
+  assert.equal(assets?.avatar, avatars[0])
+  assert.equal(assets?.roleLabel, 'Papel 1 com resumo curto')
+  assert.equal(assets?.fullRoleLabel, 'Papel completo do bot 1 para tooltip com texto adicional')
+  assert.equal(assets?.folder, '/repo/bots/bot-01')
+  assert.equal(assets?.hostDetail, undefined)
+  const remoteAssets = stores.botAssets.bots['bot-10']
+  assert.equal(remoteAssets?.hostDetail, 'host-remoto-9')
+  assert.equal(remoteAssets?.hostEnvironment, 'env-9')
+  const compactSessions = stores.botAssets.sessionBots
+  assert.ok(compactSessions && 'botIds' in compactSessions)
+  assert.equal(compactSessions.botIds.length, 13)
+  assert.equal(Object.keys(compactSessions.sessions).length, sessionBotsCount)
+  assert.equal('sessionBots' in wire, false)
+  assert.equal(wireJson.includes('data:image'), false)
+  assert.equal(wireJson.includes('"detailText"'), false)
+
+  const wireBots = wire.bots as Array<Record<string, unknown>>
+  assert.equal('avatar' in wireBots[0], false)
+  assert.equal('roleLabel' in wireBots[0], false)
+  assert.equal('folder' in wireBots[0], false)
+  assert.equal(wireBots[0].telemetryChat, undefined)
+  assert.equal(wireBots[0].telemetryChatSameAsLatest, true)
+  assert.ok(wireBots[1].telemetryChat)
+  assert.equal(wireBots[1].telemetryChatSameAsLatest, undefined)
+  const worker0 = (wireBots[0].activeWorkers as Array<Record<string, unknown>>)[0]
+  const worker1 = (wireBots[1].activeWorkers as Array<Record<string, unknown>>)[0]
+  assert.equal('fullPrompt' in worker0, false)
+  assert.equal('fullTitle' in worker0, false)
+  assert.equal(worker1.fullPrompt, 'Prompt integral divergente do worker 1')
+  assert.equal(worker1.fullTitle, 'Título integral divergente do worker 1')
+
+  assert.equal(stores.activityDetailsById.size, 25)
+  const wireFeed = wire.activityFeed as Array<Record<string, unknown>>
+  assert.equal(
+    wireFeed.every((event) => event.detailText === undefined && event.hasDetail === true),
+    true
+  )
+  const wireItems = wire.items as Array<Record<string, unknown>>
+  assert.equal(wireItems[0].fullDescription, undefined)
+  assert.equal(wireItems[0].timelineNodes, undefined)
+  assert.equal(wireItems[0].hasDetails, true)
+  assert.equal('fullNextStepLabel' in wireItems[3], false)
+  assert.ok(stores.itemDetailsByUid.size >= 5)
+  const item0Key = itemCompositeKey(
+    snapshot.items[0] as unknown as Parameters<typeof itemCompositeKey>[0],
+    snapshot.bots as unknown as Parameters<typeof itemCompositeKey>[1]
+  )
+  const item0Details = stores.itemDetailsByUid.get(item0Key)
+  assert.ok(item0Details)
+  assert.equal(item0Details.fullNextStepLabel, undefined)
+  assert.ok(item0Details.fullDescription?.includes('Descrição completa do item 1'))
+  assert.equal(item0Details.timelineNodes?.length, 8)
+  const item3Key = itemCompositeKey(
+    snapshot.items[3] as unknown as Parameters<typeof itemCompositeKey>[0],
+    snapshot.bots as unknown as Parameters<typeof itemCompositeKey>[1]
+  )
+  assert.ok(stores.itemDetailsByUid.get(item3Key)?.fullNextStepLabel?.includes('detalhe integral'))
+
+  const usage0 = wireItems[0].usage as Record<string, unknown>
+  assert.equal('rounds' in (usage0.principal as Record<string, unknown>), false)
+  assert.equal(usage0.principalRoundsFromBotId, 'bot-01')
+  const usage1 = wireItems[1].usage as Record<string, unknown>
+  const principal1 = usage1.principal as Record<string, unknown>
+  assert.ok(Array.isArray((principal1.rounds as Record<string, unknown>).roundsTuples))
+  assert.equal(usage1.principalRoundsFromBotId, undefined)
+  const usage2 = wireItems[2].usage as Record<string, unknown>
+  assert.equal(usage2.principalRoundsFromBotId, 'bot-02')
+
+  const rehydrated = rehydrateCompactSnapshot(stores.wireSnapshot, stores.botAssets)
+  for (const event of rehydrated.activityFeed ?? []) {
+    if (event.hasDetail) event.detailText = stores.activityDetailsById.get(event.id)
+  }
+  for (const item of rehydrated.items) {
+    const details = stores.itemDetailsByUid.get(itemCompositeKey(item, rehydrated.bots))
+    if (!details) continue
+    if (details.fullDoneMeans !== undefined) item.fullDoneMeans = details.fullDoneMeans
+    if (details.fullDescription !== undefined) item.fullDescription = details.fullDescription
+    if (details.fullNextStepLabel !== undefined) {
+      item.fullNextStepLabel = details.fullNextStepLabel
+    }
+    if (details.fullWaitText !== undefined) item.fullWaitText = details.fullWaitText
+    if (details.timelineNodes !== undefined) item.timelineNodes = details.timelineNodes
+  }
+  const expected = JSON.parse(originalJson) as Record<string, unknown>
+  const actual = JSON.parse(JSON.stringify(rehydrated)) as Record<string, unknown>
+  delete actual.assetsVersion
+  for (const bot of actual.bots as Array<Record<string, unknown>>) {
+    delete bot.telemetryChatSameAsLatest
+  }
+  for (const event of (actual.activityFeed ?? []) as Array<Record<string, unknown>>) {
+    delete event.hasDetail
+  }
+  for (const [index, item] of (actual.items as Array<Record<string, unknown>>).entries()) {
+    delete item.hasDetails
+    const expectedItem = (expected.items as Array<Record<string, unknown>>)[index]
+    if (
+      expectedItem &&
+      !('fullNextStepLabel' in expectedItem) &&
+      item.fullNextStepLabel === item.nextStepLabel
+    ) {
+      delete item.fullNextStepLabel
+    }
+  }
+  const sessionProjection = (value: unknown): Record<string, unknown> =>
+    Object.fromEntries(
+      Object.entries(value as Record<string, Record<string, unknown>>).map(([key, ref]) => [
+        key,
+        { botId: ref.botId, botName: ref.botName, accentHex: ref.accentHex }
+      ])
+    )
+  expected.sessionBots = sessionProjection(expected.sessionBots)
+  actual.sessionBots = sessionProjection(actual.sessionBots)
+  assert.deepEqual(actual, expected)
+})
+
+test('S5 negativos: principal divergente não deduplica, telemetryChat diferente não some e lookups ausentes retornam ok=false', () => {
+  const botRounds = s5Series(s5Rounds(5, 1_700_000_000_000, 11))
+  const otherRounds = s5Series(s5Rounds(5, 1_700_000_000_000, 12))
+  const snapshot = {
+    generatedAtMs: 1_700_000_000_000,
+    revision: 1,
+    bots: [
+      {
+        id: 'bot-neg',
+        folder: '/repo/bot-neg',
+        name: 'Bot Negativo',
+        roleLabel: 'Dev',
+        agent: 'opencode',
+        modelLabel: 'm',
+        avatar: { kind: 'fallback', src: null },
+        accentHex: '#123456',
+        liveState: 'idle',
+        activeChatsCount: 0,
+        activeWorkers: [],
+        openItemsCount: 0,
+        needsYouCount: 0,
+        latestChat: { sessionId: 'ses-latest', isHome: true, title: 'Home' },
+        telemetryChat: { sessionId: 'ses-outro', isHome: false, title: 'Outro' },
+        chatRounds: botRounds
+      }
+    ],
+    sessionBots: {
+      'ses-latest': { botId: 'bot-neg', botName: 'Bot Negativo', accentHex: '#123456' }
+    },
+    items: [
+      {
+        number: 1,
+        title: 'Item divergente',
+        ownerBotId: 'bot-neg',
+        ownerBotName: 'Bot Negativo',
+        currentStage: 'autor',
+        nextStepLabel: 'Aguardando',
+        status: 'in-progress',
+        progressPct: 10,
+        linkedDispatches: [],
+        updatedAtMs: 1_700_000_000_000,
+        usage: {
+          principal: { chatId: 'ses-outro', rounds: otherRounds }
+        }
+      }
+    ],
+    edges: [],
+    summary: {
+      needsYou: 0,
+      inProgress: 1,
+      waiting: 0,
+      activeWorkersLocal: 0,
+      activeWorkersSsh: 0
+    },
+    warnings: []
+  }
+  const stores = extractWireSnapshotAndColdStores(snapshot as unknown as TelemetrySnapshot)
+  const wire = stores.wireSnapshot as unknown as Record<string, unknown>
+  const wireBot = (wire.bots as Array<Record<string, unknown>>)[0]
+  assert.deepEqual(wireBot.telemetryChat, {
+    sessionId: 'ses-outro',
+    isHome: false,
+    title: 'Outro'
+  })
+  assert.equal(wireBot.telemetryChatSameAsLatest, undefined)
+  const wireItem = (wire.items as Array<Record<string, unknown>>)[0]
+  const usage = wireItem.usage as Record<string, unknown>
+  assert.equal(usage.principalRoundsFromBotId, undefined)
+  const principal = usage.principal as Record<string, unknown>
+  assert.ok(Array.isArray((principal.rounds as Record<string, unknown>).roundsTuples))
+
+  const rehydrated = rehydrateCompactSnapshot(stores.wireSnapshot, stores.botAssets)
+  assert.deepEqual(rehydrated.items[0]?.usage?.principal?.rounds?.rounds, otherRounds.rounds)
+  assert.deepEqual(rehydrated.bots[0]?.chatRounds?.rounds, botRounds.rounds)
+
+  assert.deepEqual(
+    readActivityDetailResponse({ id: 'nao-existe' }, stores.activityDetailsById),
+    { ok: false, id: 'nao-existe', detailText: '' }
+  )
+  assert.deepEqual(
+    readItemDetailsResponse({ itemUid: 'nao-existe' }, stores.itemDetailsByUid),
+    { ok: false, itemUid: 'nao-existe' }
+  )
+  assert.equal(readActivityDetailResponse(null, stores.activityDetailsById).ok, false)
+  assert.equal(readItemDetailsResponse(undefined, stores.itemDetailsByUid).ok, false)
 })

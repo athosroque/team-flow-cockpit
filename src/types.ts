@@ -287,6 +287,8 @@ export interface ActivityFeedEvent {
   dispatchId?: string
   /** Texto completo legível do evento (cap por evento e orçamento global no feed). */
   detailText?: string
+  /** `true` quando `detailText` foi movido para `activity:detail` (fora do snapshot quente). */
+  hasDetail?: boolean
   /** Desfecho semântico real de encerramento de worker (`worker_done`/`worker_finish`). */
   outcome?: ActivityFeedOutcome
   /** Vínculo factual para abrir o Drawer/Worker/Chat no Orca. */
@@ -818,6 +820,8 @@ export interface TaskFlowItem {
   usage?: ItemUsage
   /** Checklist da execução/sessão vinculada ao item, quando houver. */
   tasks?: SessionTaskChecklist
+  /** `true` quando campos completos/timeline foram movidos para `item:details` (fora do snapshot quente). */
+  hasDetails?: boolean
 }
 
 export interface FlowEdge {
@@ -1532,14 +1536,17 @@ export interface ItemDetailsRequest {
   ownerBotId?: string
 }
 
-export interface ItemDetailsResponse {
-  ok: boolean
-  itemUid: string
+export interface ItemDetailsPayload {
   fullDoneMeans?: string
   fullDescription?: string
   fullNextStepLabel?: string
   fullWaitText?: string
   timelineNodes?: ItemTimelineNode[]
+}
+
+export interface ItemDetailsResponse extends ItemDetailsPayload {
+  ok: boolean
+  itemUid: string
   error?: string
 }
 
@@ -1564,6 +1571,8 @@ export interface BotStaticAssetsPayload {
   avatars?: Record<string, string>
   botStaticMeta?: Record<string, BotStaticAssetEntry>
   sessionBots?: CompactSessionBotsPayload | Record<string, string>
+  /** `true` quando o cliente enviou `ifNoneMatchAssetsVersion` igual ao atual. */
+  notModified?: boolean
 }
 
 /** Identidade mínima de bot existente para match exato/normalizado de dono/executor. */

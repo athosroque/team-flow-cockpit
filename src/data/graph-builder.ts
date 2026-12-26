@@ -46,6 +46,7 @@ import {
 import { mergeDispatchLinksWithUsage } from './item-delegations'
 import { matchBotByExactToken } from './item-flow'
 import { resolvePrChecksDisplay } from './pr-ci-filters'
+import { encodeRoundsToTuples } from './snapshot-codec'
 import {
   activityFeedFor,
   buildItemUsage,
@@ -69,10 +70,13 @@ import { MAX_TASK_CHECKLIST_BLOCK_BYTES } from './session-tasks'
 import { normalizeHostEnvironmentName } from './bot-view'
 export { MAX_TASK_CHECKLIST_BLOCK_BYTES }
 import type {
+  ActivityDetailResponse,
   ActivityFeedEvent,
   AgentEngine,
   BotChatRef,
   BotLiveState,
+  BotStaticAssetEntry,
+  BotStaticAssetsPayload,
   BotMeta,
   BotNode,
   BotFsRecord,
@@ -87,6 +91,8 @@ import type {
   LocalOverlay,
   LocalUsageSnapshot,
   HostKind,
+  ItemDetailsPayload,
+  ItemDetailsResponse,
   ItemTimelineNode,
   ModelStatus,
   RawBotChat,
@@ -4857,6 +4863,326 @@ function compactSnapshotToHardBudget(
   if (step(() => pruneItemsToFit(next, maxBytes))) return done()
   if (step(() => pruneBotsToFit(next, maxBytes))) return done()
   return done()
+}
+
+export interface SnapshotColdStores {
+  wireSnapshot: TelemetrySnapshot
+  botAssets: BotStaticAssetsPayload
+  activityDetailsById: Map<string, string>
+  itemDetailsByUid: Map<string, ItemDetailsPayload>
+}
+
+const BOT_STATIC_ASSET_FIELDS = [
+  'roleLabel',
+  'fullRoleLabel',
+  'folder',
+  'hostLabel',
+  'hostDetail',
+  'hostEnvironment'
+] as const
+
+function stableJsonValue(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    const encoded = JSON.stringify(value)
+    return encoded === undefined ? 'null' : encoded
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((entry) => stableJsonValue(entry)).join(',')}]`
+  }
+  const record = value as Record<string, unknown>
+  const keys = Object.keys(record)
+    .filter((key) => record[key] !== undefined)
+    .sort()
+  return `{${keys
+    .map((key) => `${JSON.stringify(key)}:${stableJsonValue(record[key])}`)
+    .join(',')}}`
+}
+
+function shortStableHash(value: string): string {
+  let hash = 0x811c9dc5
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
+function extractBotAvatarSrc(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const record = value as Record<string, unknown>
+  if (record.kind === 'fallback') return undefined
+  return typeof record.src === 'string' && record.src ? record.src : undefined
+}
+
+function compactWireRoundSeries(
+  series: TokenRoundSeries | undefined
+): TokenRoundSeries | undefined {
+  if (!series || !Array.isArray(series.rounds) || series.rounds.length === 0) return series
+  const { rounds, ...rest } = series
+  const encoded = encodeRoundsToTuples(rounds)
+  return {
+    ...rest,
+    roundsTuples: encoded.tuples,
+    roundsBaseAtMs: encoded.baseAtMs
+  } as unknown as TokenRoundSeries
+}
+
+function extractBotStaticEntry(
+  botRecord: Record<string, unknown>
+): BotStaticAssetEntry {
+  const entry: BotStaticAssetEntry = {}
+  const avatarSrc = extractBotAvatarSrc(botRecord.avatar)
+  if (avatarSrc) {
+    entry.avatar = avatarSrc
+    delete botRecord.avatar
+  }
+  for (const field of BOT_STATIC_ASSET_FIELDS) {
+    const value = botRecord[field]
+    if (typeof value === 'string' && value.trim()) {
+      entry[field] = value
+      delete botRecord[field]
+    }
+  }
+  return entry
+}
+
+function compactWireWorker(worker: WorkerExecution): void {
+  const record = worker as unknown as Record<string, unknown>
+  if (typeof record.prompt === 'string' && record.fullPrompt === record.prompt) {
+    delete record.fullPrompt
+  }
+  if (typeof record.title === 'string' && record.fullTitle === record.title) {
+    delete record.fullTitle
+  }
+  if (worker.rounds !== undefined) {
+    worker.rounds = compactWireRoundSeries(worker.rounds)
+  }
+  if (worker.usage && worker.usage.rounds !== undefined) {
+    worker.usage.rounds = compactWireRoundSeries(worker.usage.rounds)
+  }
+}
+
+function compactWireBot(bot: BotNode): BotStaticAssetEntry {
+  const record = bot as unknown as Record<string, unknown>
+  const entry = extractBotStaticEntry(record)
+  if (
+    record.telemetryChat !== undefined &&
+    record.latestChat !== undefined &&
+    stableJsonValue(record.telemetryChat) === stableJsonValue(record.latestChat)
+  ) {
+    delete record.telemetryChat
+    record.telemetryChatSameAsLatest = true
+  }
+  if (bot.chatRounds !== undefined) {
+    bot.chatRounds = compactWireRoundSeries(bot.chatRounds)
+  }
+  const recent = record.recentNonHomeChat
+  if (recent && typeof recent === 'object' && !Array.isArray(recent)) {
+    const recentRecord = recent as Record<string, unknown>
+    if (recentRecord.rounds && typeof recentRecord.rounds === 'object') {
+      const compacted = compactWireRoundSeries(
+        recentRecord.rounds as TokenRoundSeries
+      )
+      if (compacted) record.recentNonHomeChat = { ...recentRecord, rounds: compacted }
+    }
+  }
+  for (const worker of bot.activeWorkers ?? []) compactWireWorker(worker)
+  return entry
+}
+
+function compactSessionBotsForAssets(
+  sessionBots: Record<string, BotSessionRef> | undefined
+): { botIds: string[]; sessions: Record<string, number> } {
+  const botIds: string[] = []
+  const indexById = new Map<string, number>()
+  const sessions: Record<string, number> = {}
+  for (const [sessionId, ref] of Object.entries(sessionBots ?? {})) {
+    const botId = typeof ref?.botId === 'string' ? ref.botId.trim() : ''
+    if (!botId) continue
+    let index = indexById.get(botId)
+    if (index === undefined) {
+      index = botIds.length
+      botIds.push(botId)
+      indexById.set(botId, index)
+    }
+    sessions[sessionId] = index
+  }
+  return { botIds, sessions }
+}
+
+function principalDedupBotId(
+  item: TaskFlowItem,
+  bots: readonly BotNode[],
+  sessionBots: Record<string, BotSessionRef> | undefined
+): string | undefined {
+  const usage = item.usage
+  const principal = usage?.principal
+  if (!usage || !principal?.rounds) return undefined
+  const roundsKey = stableJsonValue(principal.rounds)
+  const matchingBotId = (botId: string | undefined): string | undefined => {
+    if (!botId) return undefined
+    const bot = bots.find((candidate) => candidate.id === botId)
+    if (!bot?.chatRounds) return undefined
+    return stableJsonValue(bot.chatRounds) === roundsKey ? bot.id : undefined
+  }
+  const itemRecord = item as unknown as Record<string, unknown>
+  const explicitId =
+    (typeof itemRecord.principalRoundsFromBotId === 'string'
+      ? itemRecord.principalRoundsFromBotId
+      : undefined) ??
+    usage.principalRoundsFromBotId ??
+    principal.principalRoundsFromBotId
+  const explicitMatch = matchingBotId(explicitId)
+  if (explicitMatch) return explicitMatch
+  const chatId = (principal.chatId ?? '').trim()
+  if (chatId) {
+    const ref = sessionBots?.[chatId] ?? sessionBots?.[chatId.toLowerCase()]
+    const refMatch = matchingBotId(ref?.botId)
+    if (refMatch) return refMatch
+  }
+  for (const bot of bots) {
+    if (!bot.chatRounds) continue
+    if (stableJsonValue(bot.chatRounds) === roundsKey) return bot.id
+  }
+  return undefined
+}
+
+function extractItemDetailsPayload(item: TaskFlowItem): ItemDetailsPayload | undefined {
+  const payload: ItemDetailsPayload = {}
+  if (typeof item.fullDoneMeans === 'string') {
+    payload.fullDoneMeans = item.fullDoneMeans
+    delete item.fullDoneMeans
+  }
+  if (typeof item.fullDescription === 'string') {
+    payload.fullDescription = item.fullDescription
+    delete item.fullDescription
+  }
+  if (typeof item.fullNextStepLabel === 'string') {
+    if (item.fullNextStepLabel !== item.nextStepLabel) {
+      payload.fullNextStepLabel = item.fullNextStepLabel
+    }
+    delete item.fullNextStepLabel
+  }
+  if (typeof item.fullWaitText === 'string') {
+    payload.fullWaitText = item.fullWaitText
+    delete item.fullWaitText
+  }
+  if (Array.isArray(item.timelineNodes) && item.timelineNodes.length > 0) {
+    payload.timelineNodes = item.timelineNodes
+    delete item.timelineNodes
+  }
+  return Object.keys(payload).length > 0 ? payload : undefined
+}
+
+function compactWireItem(
+  item: TaskFlowItem,
+  bots: readonly BotNode[],
+  sessionBots: Record<string, BotSessionRef> | undefined
+): ItemDetailsPayload | undefined {
+  const usage = item.usage
+  if (usage) {
+    const dedupBotId = principalDedupBotId(item, bots, sessionBots)
+    if (dedupBotId && usage.principal) {
+      delete usage.principal.rounds
+      usage.principalRoundsFromBotId = dedupBotId
+    } else if (usage.principal?.rounds !== undefined) {
+      usage.principal.rounds = compactWireRoundSeries(usage.principal.rounds)
+    }
+    if (usage.dispatches) {
+      for (const dispatch of Object.values(usage.dispatches)) {
+        if (dispatch?.rounds !== undefined) {
+          dispatch.rounds = compactWireRoundSeries(dispatch.rounds)
+        }
+      }
+    }
+    if (Array.isArray(usage.delegatedSessions)) {
+      for (const session of usage.delegatedSessions) {
+        if (session?.rounds !== undefined) {
+          session.rounds = compactWireRoundSeries(session.rounds)
+        }
+      }
+    }
+  }
+  const details = extractItemDetailsPayload(item)
+  if (details) item.hasDetails = true
+  return details
+}
+
+function extractActivityDetails(wire: TelemetrySnapshot): Map<string, string> {
+  const details = new Map<string, string>()
+  for (const event of wire.activityFeed ?? []) {
+    if (typeof event.detailText !== 'string' || event.detailText.length === 0) continue
+    details.set(event.id, event.detailText)
+    delete event.detailText
+    event.hasDetail = true
+  }
+  return details
+}
+
+/**
+ * Estratégia S5: separa o snapshot quente (`wireSnapshot`) dos stores frios
+ * (`assets:bots`, `activity:detail` e `item:details`). O snapshot original não é mutado.
+ */
+export function extractWireSnapshotAndColdStores(
+  snapshot: TelemetrySnapshot
+): SnapshotColdStores {
+  const wireSnapshot = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
+  const originalBots = snapshot.bots ?? []
+  const originalSessionBots = snapshot.sessionBots
+  const botStatic: Record<string, BotStaticAssetEntry> = {}
+  for (const bot of wireSnapshot.bots ?? []) {
+    const entry = compactWireBot(bot)
+    if (Object.keys(entry).length > 0) botStatic[bot.id] = entry
+  }
+  const compactSessionBots = compactSessionBotsForAssets(originalSessionBots)
+  const assetsVersion = `s5-${shortStableHash(
+    stableJsonValue({ bots: botStatic, sessionBots: compactSessionBots })
+  )}`
+  const botAssets: BotStaticAssetsPayload = {
+    assetsVersion,
+    bots: botStatic,
+    sessionBots: compactSessionBots
+  }
+  if (originalSessionBots !== undefined) {
+    delete (wireSnapshot as unknown as Record<string, unknown>).sessionBots
+  }
+  wireSnapshot.assetsVersion = assetsVersion
+  const activityDetailsById = extractActivityDetails(wireSnapshot)
+  const itemDetailsByUid = new Map<string, ItemDetailsPayload>()
+  for (const item of wireSnapshot.items ?? []) {
+    const details = compactWireItem(item, originalBots, originalSessionBots)
+    if (!details) continue
+    itemDetailsByUid.set(itemCompositeKey(item, originalBots), details)
+  }
+  return { wireSnapshot, botAssets, activityDetailsById, itemDetailsByUid }
+}
+
+export function readActivityDetailResponse(
+  input: unknown,
+  activityDetailsById: ReadonlyMap<string, string>
+): ActivityDetailResponse {
+  const record =
+    input && typeof input === 'object' && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : {}
+  const id = typeof record.id === 'string' ? record.id.trim() : ''
+  const detailText = id ? activityDetailsById.get(id) : undefined
+  if (detailText === undefined) return { ok: false, id, detailText: '' }
+  return { ok: true, id, detailText }
+}
+
+export function readItemDetailsResponse(
+  input: unknown,
+  itemDetailsByUid: ReadonlyMap<string, ItemDetailsPayload>
+): ItemDetailsResponse {
+  const record =
+    input && typeof input === 'object' && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : {}
+  const itemUid = typeof record.itemUid === 'string' ? record.itemUid.trim() : ''
+  const payload = itemUid ? itemDetailsByUid.get(itemUid) : undefined
+  if (!payload) return { ok: false, itemUid }
+  return { ok: true, itemUid, ...payload }
 }
 
 /**
