@@ -327,7 +327,7 @@ test('session-tasks: pós-/clear real em SQLite respeita queue_clear_sequence, e
 })
 
 test('session-tasks: truncamento em 12 etapas calcula done/total exatos e currentTitle após o corte', () => {
-  const longTitle = (index: number) => `Etapa ${index + 1} ${'x'.repeat(120)}`
+  const longTitle = (index: number) => `Etapa ${index + 1} ${'x'.repeat(260)}`
   const steps = Array.from({ length: 16 }, (_, index) => ({
     title: longTitle(index),
     status: index < 3 ? 'done' : index === 14 ? 'in_progress' : 'pending'
@@ -512,4 +512,31 @@ test('session-tasks: readLocalUsage integra sessionTasks das sessões relevantes
     db.close()
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('session-tasks: MAX_TASK_TITLE_CHARS 200 preserva 145 chars e trunca apenas acima de 200 com …', () => {
+  assert.equal(MAX_TASK_TITLE_CHARS, 200)
+  const title145 = `Validar integração completa do card de bot com handoff ativo, tarefas de 200 caracteres e remoção do caret órfão no painel ${'x'.repeat(20)}`.padEnd(145, 'x').slice(0, 145)
+  assert.equal(title145.length, 145)
+  const parsed145 = parseSessionTaskChecklist('update_steps', {
+    steps: [
+      { title: title145, status: 'in_progress' },
+      { title: 'Etapa curta', status: 'pending' }
+    ]
+  }, 1_700_000_004_000)
+  assert.ok(parsed145)
+  assert.equal(parsed145?.steps?.[0]?.title, title145)
+  assert.equal(parsed145?.steps?.[0]?.title?.includes('…'), false)
+  assert.equal(parsed145?.currentTitle, title145)
+
+  const title250 = `${title145}${'z'.repeat(105)}`
+  assert.equal(title250.length, 250)
+  const parsed250 = parseSessionTaskChecklist('todowrite', {
+    todos: [{ content: title250, status: 'in_progress' }]
+  }, 1_700_000_004_000)
+  assert.ok(parsed250)
+  assert.equal(parsed250?.steps?.[0]?.title?.length, 200)
+  assert.equal(parsed250?.steps?.[0]?.title?.endsWith('…'), true)
+  assert.equal(parsed250?.currentTitle?.length, 200)
+  assert.equal(parsed250?.currentTitle?.endsWith('…'), true)
 })

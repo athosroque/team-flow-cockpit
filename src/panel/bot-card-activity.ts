@@ -78,9 +78,10 @@ export function recentNonHomeChatMeta(chat: RecentNonHomeChat): string {
 export function botChannelActivityFor(
   bot: BotNode,
   now: number,
-  locale: PanelLocale = activePanelLocale()
+  locale: PanelLocale = activePanelLocale(),
+  bots: readonly BotNode[] = panelState.snapshot?.bots ?? [bot]
 ): BotCardActivity {
-  return deriveBotCardActivity({ bot, workers: bot.activeWorkers, nowMs: now, locale })
+  return deriveBotCardActivity({ bot, workers: bot.activeWorkers, bots, nowMs: now, locale })
 }
 
 export function cardActivitiesByBotIdFor(
@@ -90,14 +91,18 @@ export function cardActivitiesByBotIdFor(
 ): Map<string, BotCardActivity> {
   const map = new Map<string, BotCardActivity>()
   for (const bot of snap.bots) {
-    map.set(bot.id, deriveBotCardActivity({ bot, workers: bot.activeWorkers, nowMs: now, locale }))
+    map.set(
+      bot.id,
+      deriveBotCardActivity({ bot, workers: bot.activeWorkers, bots: snap.bots, nowMs: now, locale })
+    )
   }
   return map
 }
 
 export function cardActivityFor(bot: BotNode, now: number, locale: PanelLocale): BotCardActivity {
   return (
-    panelState.activeCardActivitiesByBotId?.get(bot.id) ?? botChannelActivityFor(bot, now, locale)
+    panelState.activeCardActivitiesByBotId?.get(bot.id) ??
+    botChannelActivityFor(bot, now, locale, panelState.snapshot?.bots ?? [bot])
   )
 }
 

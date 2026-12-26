@@ -179,7 +179,16 @@ test('fixtures: 8 cenários determinísticos, ids corretos, JSON puro e abaixo d
   )
   assert.ok(worker)
   assert.ok(notesEquivalent(worker.lastMessage, worker.progressHint))
-  assert.ok(getClickProbes('worker-plus-chat-running').some((probe) => probe.id === 'worker2-toggle-final-open'))
+  assert.equal(
+    getClickProbes('worker-plus-chat-running').some((probe) => probe.id === 'worker2-toggle-final-open'),
+    false
+  )
+  assert.equal(
+    getClickProbes('worker-plus-chat-running').some((probe) =>
+      String(probe.selector).includes('ctx_ui153_orca_dev_w2 .thread-toggle')
+    ),
+    false
+  )
 })
 
 test('fixtures modularizadas: ids únicos, cenários não vazios/nulos e snapshots dentro do limite', () => {

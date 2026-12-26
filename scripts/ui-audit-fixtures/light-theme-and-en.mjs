@@ -673,7 +673,7 @@ export function buildLightThemeAndEn() {
         scopeBot: 'bot-delivery-validator',
         selector: '.bot-activity-head',
         count: 1,
-        textIncludes: ['● Task chat active'],
+        textIncludes: ['● Active chat'],
         textNotIncludes: ['active now', 'chat paralelo']
       },
       {

@@ -548,8 +548,22 @@ export function buildNarrowVsWide() {
         scopeBot: 'bot-integrador-api',
         selector: '.bot-activity-head',
         count: 1,
-        textIncludes: ['● Novo chat ativo'],
-        textNotIncludes: ['ativo agora']
+        textIncludes: ['● Handoff ativo'],
+        textNotIncludes: ['ativo agora', 'Novo chat ativo']
+      },
+      {
+        id: 'integrador-header-handoff-purple-tone',
+        scopeBot: 'bot-integrador-api',
+        selector: '.bot-card[data-bot-card="bot-integrador-api"]',
+        count: 1,
+        attrs: { 'data-activity-tone': 'handoff' }
+      },
+      {
+        id: 'integrador-header-handoff-purple-pill',
+        scopeBot: 'bot-integrador-api',
+        selector: '.bot-activity-head .bot-activity-pill-handoff[data-activity-pill-tone="handoff"]',
+        count: 1,
+        textIncludes: ['● Handoff ativo']
       },
       {
         id: 'integrador-no-scope-pill',

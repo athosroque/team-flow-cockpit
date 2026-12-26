@@ -530,8 +530,6 @@ const CLICK_PROBES = {
       kind: 'static',
       selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-legend .thread-worker-name'
     },
-    toggleProbe('worker2-toggle-open', 'ctx_ui153_orca_dev_w2', '.thread-toggle', true),
-    toggleProbe('worker2-toggle-close', 'ctx_ui153_orca_dev_w2', '.thread-toggle', false),
     {
       ...toggleProbe('worker2-tools-open', 'ctx_ui153_orca_dev_w2', '.thread-tool-log-toggle', true, {
         target: 'toolLog'
@@ -561,8 +559,7 @@ const CLICK_PROBES = {
       kind: 'bot-home-name',
       selector: '.bot-card[data-bot-card="bot-orca-dev"] .bot-home-name',
       expected: { botId: 'bot-orca-dev', parallelChatId: 'a1530002-0000-4000-8000-000000000002' }
-    },
-    toggleProbe('worker2-toggle-final-open', 'ctx_ui153_orca_dev_w2', '.thread-toggle', true)
+    }
   ],
   'parallel-chat-running': () => [
     {
@@ -633,8 +630,6 @@ const CLICK_PROBES = {
         '.thread[data-thread-key="ctx_ui153_arquiteto_w1"] .thread-legend [data-copy-dispatch-id="ctx_ui153_arquiteto_w1"]',
       expected: { dispatchId: 'ctx_ui153_arquiteto_w1' }
     },
-    toggleProbe('arquiteto-toggle-open', 'ctx_ui153_arquiteto_w1', '.thread-toggle', true),
-    toggleProbe('arquiteto-toggle-close', 'ctx_ui153_arquiteto_w1', '.thread-toggle', false),
     toggleProbe('arquiteto-metrics-open', 'ctx_ui153_arquiteto_w1', '.metrics-dd-btn', true, {
       target: 'chart'
     }),
@@ -734,8 +729,6 @@ const CLICK_PROBES = {
         '.thread[data-thread-key="ctx_ui153_platform_w1"] .thread-legend [data-copy-dispatch-id="ctx_ui153_platform_w1"]',
       expected: { dispatchId: 'ctx_ui153_platform_w1' }
     },
-    toggleProbe('platform-toggle-open', 'ctx_ui153_platform_w1', '.thread-toggle', true),
-    toggleProbe('platform-toggle-close', 'ctx_ui153_platform_w1', '.thread-toggle', false),
     toggleProbe('platform-metrics-open', 'ctx_ui153_platform_w1', '.metrics-dd-btn', true, {
       target: 'chart'
     }),

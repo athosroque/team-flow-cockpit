@@ -111,7 +111,7 @@ function checklistCount(value: number): number {
 function renderStepHtml(step: TaskChecklistStep): string {
   const status = normalizeStepStatus(step?.status)
   const title = escapeHtml(step?.title ?? '')
-  return `<li class="task-checklist-item is-${status}" data-task-status="${status}"><span class="task-checklist-ico" aria-hidden="true">${STATUS_ICONS[status]}</span><span class="task-checklist-text">${title}</span></li>`
+  return `<li class="task-checklist-item is-${status}" data-task-status="${status}" title="${title}"><span class="task-checklist-ico" aria-hidden="true">${STATUS_ICONS[status]}</span><span class="task-checklist-text" title="${title}">${title}</span></li>`
 }
 
 function renderChecklistHeadHtml(

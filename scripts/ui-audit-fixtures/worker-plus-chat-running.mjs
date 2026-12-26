@@ -217,11 +217,11 @@ export function buildWorkerPlusChatRunning() {
         attrs: { 'data-copy-dispatch-id': 'ctx_ui153_orca_dev_w2' }
       },
       {
-        id: 'worker2-dropdown-open-message',
+        id: 'worker2-no-orphan-caret-or-empty-body',
         scopeBot: 'bot-orca-dev',
-        selector: '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-body [data-dom-key="thread-message:ctx_ui153_orca_dev_w2"]',
-        count: 1,
-        textIncludes: ['Última mensagem', lastMessage]
+        selector:
+          '.thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-toggle, .thread[data-thread-key="ctx_ui153_orca_dev_w2"] .thread-body',
+        maxCount: 0
       },
       {
         id: 'worker2-progress-deduplicated',

@@ -992,11 +992,10 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.equal(dom.root.innerHTML.includes('data-thread-chart-toggle'), false)
     assert.equal(dom.root.innerHTML.includes('▸ Gráfico'), false)
 
-    // Expansão do subcard (caret): só detalhes operacionais, sem caixa solta de telemetria.
-    const toggleWorker = new MockElement({ dataset: { toggleThread: 'ctx_iso_worker' } })
-    dom.root.dispatch('click', { target: toggleWorker })
+    // Subcard de worker sem caret órfão na L1 e sem container vazio inferior.
     let html = dom.root.innerHTML
-    assert.ok(html.includes('thread-body:ctx_iso_worker'))
+    assert.equal(html.includes('data-toggle-thread="ctx_iso_worker"'), false)
+    assert.equal(html.includes('thread-body:ctx_iso_worker'), false)
     assert.equal(html.includes('worker-telemetry'), false)
     assert.equal(html.includes('thread-chart-panel'), false)
     assert.equal(html.includes('data-thread-chart-panel'), false)
@@ -1046,7 +1045,6 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     dom.root.dispatch('click', {
       target: new MockElement({ dataset: { toggleThreadChart: 'ctx_iso_worker' } })
     })
-    dom.root.dispatch('click', { target: toggleWorker })
     html = dom.root.innerHTML
     assert.equal(html.includes('worker-telemetry'), false)
     assert.equal(html.includes('thread-chart-panel'), false)
@@ -1204,17 +1202,12 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     // Preservação de UI aberta em ciclos de snapshot:refresh (drawer + dropdown + badges).
     const openPipe = new MockElement({ dataset: { openItem: pipeKey } })
     dom.root.dispatch('click', { target: openPipe })
-    const toggleWorkerAgain = new MockElement({ dataset: { toggleThread: 'ctx_iso_worker' } })
-    dom.root.dispatch('click', { target: toggleWorkerAgain })
     dom.root.dispatch('click', {
       target: new MockElement({ dataset: { toggleThreadChart: 'ctx_iso_worker' } })
     })
     assert.equal(dom.drawer.hidden, false)
     assert.ok(dom.root.innerHTML.includes('class="thread-chart-panel"'))
     assert.equal(dom.root.innerHTML.includes('class="worker-telemetry"'), false)
-    assert.ok(
-      dom.root.innerHTML.includes('data-toggle-thread="ctx_iso_worker" aria-expanded="true"')
-    )
     assert.ok(
       dom.root.innerHTML.includes('data-toggle-thread-chart="ctx_iso_worker" aria-expanded="true"')
     )
@@ -1237,10 +1230,6 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.equal(dom.drawer.hidden, false, 'drawer precisa continuar aberto após snapshot:refresh')
     assert.ok(dom.drawer.innerHTML.includes('Item atualizado ao vivo'))
     assert.ok(dom.drawer.innerHTML.includes('Revisando'))
-    assert.ok(
-      dom.root.innerHTML.includes('data-toggle-thread="ctx_iso_worker" aria-expanded="true"'),
-      'dropdown expandido precisa sobreviver ao refresh'
-    )
     assert.ok(dom.root.innerHTML.includes('class="thread-chart-panel"'))
     assert.equal(dom.root.innerHTML.includes('class="worker-telemetry"'), false)
     assert.ok(
@@ -1272,7 +1261,7 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     dom.emitPluginEvent('snapshot', refreshed2)
     assert.equal(dom.drawer.hidden, false)
     assert.ok(dom.drawer.innerHTML.includes('Item atualizado 2'))
-    assert.ok(dom.root.innerHTML.includes('data-toggle-thread="ctx_iso_worker" aria-expanded="true"'))
+    assert.equal(dom.root.innerHTML.includes('data-toggle-thread="ctx_iso_worker"'), false)
     assert.ok(dom.root.innerHTML.includes('Item #2 · Concluído'))
     assert.equal(
       dom.root.innerHTML.includes('✓ Aprovado'),

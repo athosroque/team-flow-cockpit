@@ -7,12 +7,14 @@ import type {
   TokenRoundSeries,
   WorkerExecution
 } from '../types'
-import { CHAT_ORIGIN_FALLBACK_SUBJECT, resolveChatOrigin } from './chat-origin'
+import { CHAT_ORIGIN_FALLBACK_SUBJECT, resolveChatOrigin, type ChatOriginSource } from './chat-origin'
+import { chatParentKindFor } from './chat-parent'
 import { getPanelStrings, type PanelLocale } from './i18n'
 import { buildContextRingModel, effectiveContextCap } from './usage-rounds'
 
 export type BotCardLocale = PanelLocale
-export type BotCardPriorityTone = 'worker' | 'chat' | 'home' | 'idle'
+export type BotCardPriorityTone = 'worker' | 'chat' | 'handoff' | 'home' | 'idle'
+export type BotCardActiveChatKind = 'handoff' | 'chat'
 
 export interface BotCardHeaderPill {
   tone: Exclude<BotCardPriorityTone, 'idle'>
@@ -46,6 +48,8 @@ export interface BotCardActivityInput {
   bot: BotNode
   /** Execuções adicionais/alternativas do bot (ex.: `snapshot.workers`); união deduplicada com `bot.activeWorkers`. */
   workers?: readonly WorkerExecution[]
+  /** Bots reais do snapshot para resolver remetente de handoff pelo título do chat ativo. */
+  bots?: readonly BotNode[]
   /** Relógio em ms UTC para durações/idades. */
   nowMs: number
   locale?: BotCardLocale
@@ -57,6 +61,7 @@ export interface BotCardActivity {
   homeLastActivityAtMs: number | null
   nonHomeChatActive: boolean
   activeChat: BotCardActiveChatSummary | null
+  activeChatKind: BotCardActiveChatKind | null
   activeChatStatusLabel: string | null
   activeWorkers: BotCardActiveWorkerSummary[]
   headerPills: BotCardHeaderPill[]
@@ -279,6 +284,32 @@ function formatWorkerElapsed(diffMs: number): string {
   return `${seconds}s`
 }
 
+function activeChatKindOf(
+  bot: BotNode,
+  recent: RecentNonHomeChat | undefined,
+  runningSessions: readonly WorkerExecution[],
+  bots: readonly BotNode[] | undefined,
+  locale: BotCardLocale
+): BotCardActiveChatKind | null {
+  const runningRecent = recent?.isRunning === true ? recent : undefined
+  if (!runningRecent && runningSessions.length === 0) return null
+  const botIdKey = normalizeIdKey(bot.id)
+  const list = (bots ?? []).filter((candidate) => normalizeIdKey(candidate.id) !== botIdKey)
+  const candidates: ChatOriginSource[] = []
+  if (runningRecent) {
+    candidates.push({ ...(runningRecent as unknown as ChatOriginSource), title: runningRecent.title ?? '' })
+  }
+  for (const session of runningSessions) {
+    const title = session.title ?? session.fullTitle ?? ''
+    candidates.push({ ...(session as unknown as ChatOriginSource), title })
+  }
+  for (const candidate of candidates) {
+    const origin = resolveChatOrigin(candidate, list, locale)
+    if (chatParentKindFor(origin, candidate.title) === 'handoff') return 'handoff'
+  }
+  return 'chat'
+}
+
 function buildActiveChat(
   recent: RecentNonHomeChat | undefined,
   runningSessions: readonly WorkerExecution[],
@@ -420,7 +451,8 @@ function addIdKey(target: Set<string>, value: unknown): void {
 
 export function deriveBotCardActivity(input: BotCardActivityInput): BotCardActivity {
   const bot = input.bot
-  const strings = getPanelStrings(normalizeBotCardLocale(input.locale))
+  const locale = normalizeBotCardLocale(input.locale)
+  const strings = getPanelStrings(locale)
   const nowMs = input.nowMs
   const nowValid = typeof nowMs === 'number' && Number.isFinite(nowMs)
   const executions = collectBotExecutions(bot, input.workers)
@@ -437,6 +469,9 @@ export function deriveBotCardActivity(input: BotCardActivityInput): BotCardActiv
   const nonHomeChatActive = recent?.isRunning === true || runningChildSessions.length > 0
   const activeChat = nonHomeChatActive
     ? buildActiveChat(recent, runningChildSessions, nowMs, nowValid, strings)
+    : null
+  const activeChatKind = nonHomeChatActive
+    ? activeChatKindOf(bot, recent, runningChildSessions, input.bots, locale)
     : null
 
   const displayedChatIds = new Set<string>()
@@ -455,7 +490,7 @@ export function deriveBotCardActivity(input: BotCardActivityInput): BotCardActiv
     activeWorkers.length > 0
       ? 'worker'
       : nonHomeChatActive
-        ? 'chat'
+        ? (activeChatKind ?? 'chat')
         : homeActive
           ? 'home'
           : 'idle'
@@ -465,7 +500,12 @@ export function deriveBotCardActivity(input: BotCardActivityInput): BotCardActiv
     headerPills.push({ tone: 'home', kind: 'home', text: strings.botCardHomeActive })
   }
   if (nonHomeChatActive && activeWorkers.length === 0) {
-    headerPills.push({ tone: 'chat', kind: 'chat', text: strings.botCardChatActive })
+    const chatKind = activeChatKind ?? 'chat'
+    headerPills.push({
+      tone: chatKind,
+      kind: chatKind,
+      text: chatKind === 'handoff' ? strings.botCardHandoffActive : strings.botCardChatActive
+    })
   }
   if (activeWorkers.length > 0) {
     headerPills.push({
@@ -490,6 +530,7 @@ export function deriveBotCardActivity(input: BotCardActivityInput): BotCardActiv
     homeLastActivityAtMs,
     nonHomeChatActive,
     activeChat,
+    activeChatKind,
     activeChatStatusLabel: activeChat?.statusLabel ?? null,
     activeWorkers,
     headerPills,

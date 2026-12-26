@@ -2436,7 +2436,7 @@ test('i18n EN: cabeçalho ocioso, pílulas, chat ativo, Recente, Home ociosa rec
     assert.equal(twoWorkers.querySelector('[data-bot-miss-slot="bot-en-two-workers"]')!.textContent, '')
 
     const chat = cardOf(dom, 'bot-en-chat')
-    assert.deepEqual(pillTexts(chat), ['● Task chat active'])
+    assert.deepEqual(pillTexts(chat), ['● Active chat'])
     assert.equal(chat.querySelector('.bot-secondary-chat-row')!.classList.contains('is-chat-active'), true)
     assert.equal(chat.querySelector('.bot-secondary-chat-state')!.textContent, '· 2m ago')
     assert.equal(chat.querySelector('.bot-secondary-chat-tag')!.textContent, 'Chat')
@@ -2910,7 +2910,7 @@ test('Regressão Desvio 2: chat-pai ativo usa tom azul, tempo discreto sem ○ e
 
   for (const [language, expectedLabel, expectedPill] of [
     ['pt-BR', '· há 1m', '● Novo chat ativo'],
-    ['en', '· 1m ago', '● Task chat active']
+    ['en', '· 1m ago', '● Active chat']
   ] as const) {
     const dom = createDom(buildSnapshotFor(language))
     try {

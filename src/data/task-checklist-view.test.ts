@@ -189,3 +189,20 @@ test('task-checklist-view: escapa XSS em título/chave e status desconhecido vir
   assert.ok(html.includes('data-task-status="pending"'))
   assert.ok(html.includes('Normal com &quot;aspas&quot; &amp; &lt;tag&gt;'))
 })
+
+test('task-checklist-view: título longo preservado na largura total e exposto integral no title', () => {
+  const longTitle =
+    'Conferir no painel o handoff ativo em roxo, remover duplicações do bloco expandido e validar checklist de tarefas com 145 caracteres sem truncar'
+  assert.equal(longTitle.length > 120, true)
+  const html = renderTaskChecklistHtml(
+    {
+      done: 0,
+      total: 1,
+      steps: [{ title: longTitle, status: 'in_progress' }]
+    },
+    options({ key: 'worker:ctx_long', expanded: true, compact: true })
+  )
+  assert.ok(html.includes(`class="task-checklist-text" title="${longTitle}">${longTitle}</span>`))
+  assert.ok(html.includes(`data-task-status="in_progress" title="${longTitle}"`))
+  assert.equal(html.includes('…'), false)
+})

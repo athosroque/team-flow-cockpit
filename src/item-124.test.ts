@@ -757,7 +757,7 @@ test('Item 124: Bot principal no drawer mostra rodadas OpenCode/Antigravity com 
     assert.ok(drawer.innerHTML.includes('Item 122: rodadas no principal'))
 
     // Clicar no ícone do worker abre o workspace via action:open-workspace sem alternar o dropdown.
-    assert.ok(root.innerHTML.includes('data-toggle-thread="ctx_active" aria-expanded="true"'))
+    assert.equal(root.innerHTML.includes('data-toggle-thread="ctx_active"'), false)
     let iconStopped = false
     const iconTarget = new MockElement({
       dataset: {
@@ -783,7 +783,7 @@ test('Item 124: Bot principal no drawer mostra rodadas OpenCode/Antigravity com 
           request.name === 'action:open-workspace' && request.input?.workspaceId === 'ws-active'
       )
     )
-    assert.ok(root.innerHTML.includes('data-toggle-thread="ctx_active" aria-expanded="true"'))
+    assert.equal(root.innerHTML.includes('data-toggle-thread="ctx_active"'), false)
     assert.ok(root.innerHTML.includes('class="thread-chart-panel"'))
     assert.equal(root.innerHTML.includes('class="worker-telemetry"'), false)
   } finally {

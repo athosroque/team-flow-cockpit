@@ -6,7 +6,7 @@ import {
   chatParentMetaForWorker,
   chatParentTimeLabel
 } from '../data/chat-parent'
-import { resolveChatOrigin, type ChatOriginSource } from '../data/chat-origin'
+import { resolveChatOrigin, type ChatOriginSender, type ChatOriginSource } from '../data/chat-origin'
 import { getPanelStrings, type PanelStrings } from '../data/i18n'
 import { cleanPedidoText, cleanPedidoTooltip, truncatePedidoText } from '../data/pedido-text'
 import { friendlyWorkerLabel, friendlyWorkerTag, resolveLinkedItemForWorker, reviewStatusForItem, technicalIdCopyTitle } from '../data/subcard-view'
@@ -18,7 +18,7 @@ import { classifyEffort, engineLabel, formatBrasiliaDateTime, hostDisplayOfBot, 
 import { type BotNode, type TokenRoundSeries, type TokenUsageSummary, type WorkerExecution, type WorkerToolLogEntry, type WorkerToolLogStatus } from '../types'
 import { botChartHtml, cacheHitPillHtml } from './charts'
 import { chatParentBarHtml, chatParentOriginKind, chatParentOriginOpenAttrs } from './chat-parent'
-import { EFFORT_WARN_SVG, activePanelLocale, assetUrl, avatarHtml, botContextHealthLabel, chatOriginAvatarHtml, cleanBranchRef, currentWorkerOrdinalIndex, effortPillTitle, esc, hostPill, initials, itemOpenKey, modelStatusHint, panelStrings, relativeNow, shortTarget, workerAttentionSummary, workerHostKind } from './shared'
+import { EFFORT_WARN_SVG, activePanelLocale, assetUrl, avatarHtml, botContextHealthLabel, chatOriginAvatarHtml, cleanBranchRef, currentWorkerOrdinalIndex, effortPillTitle, esc, hostPill, initials, itemOpenKey, modelStatusHint, panelStrings, realBotModelText, relativeNow, shortTarget, workerAttentionSummary, workerHostKind } from './shared'
 import { panelState } from './state'
 import { taskChecklistSlotHtml, workerChecklistOwnerId } from './task-checklist'
 import { compactModelLabel, elapsedCompact, relativeAgo } from './time-format'
@@ -168,6 +168,24 @@ export function workerModelDisplay(worker: WorkerExecution): WorkerModelDisplay 
     className: 'is-default',
     title: `Modelo real: ${worker.modelLabel}`
   }
+}
+
+function comparableModelText(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
+/** `true` quando o modelo+esforço do chat já é idêntico ao header do card do bot. */
+export function workerModelMatchesBotHeader(worker: WorkerExecution, bot: BotNode): boolean {
+  const workerKey =
+    comparableModelText(compactModelLabel(worker.modelLabel ?? '')) ||
+    comparableModelText(workerModelDisplay(worker).text)
+  const botKey =
+    comparableModelText(compactModelLabel(bot.modelLabel ?? '')) ||
+    comparableModelText(realBotModelText(bot) ?? '')
+  if (!workerKey || !botKey || workerKey !== botKey) return false
+  const workerEffort = classifyEffort(worker.effort)?.text ?? ''
+  const botEffort = classifyEffort(bot.effort)?.text ?? ''
+  return workerEffort === botEffort
 }
 
 export function effortMiniPillHtml(
@@ -413,7 +431,129 @@ export function agentMailOwnerName(): string {
   return panelState.snapshot?.ownerName?.trim() || 'Você'
 }
 
-export function agentMailSenderName(mail: ParsedAgentMail): string {
+export interface AgentMailPedidoOptions {
+  senderOverride?: ChatOriginSender
+  duplicateSubject?: string | null
+}
+
+function isGenericAgentMailSender(value: string | null | undefined): boolean {
+  const clean = (value ?? '').trim().toLowerCase()
+  return !clean || clean === 'agente orca' || clean === 'agente' || clean === 'worker'
+}
+
+function comparablePedidoText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/(?:\s*(?:\.{3,}|…))+$/u, '')
+    .trim()
+    .toLowerCase()
+}
+
+const MIN_TRUNCATED_PEDIDO_PREFIX = 12
+const MIN_STEM_PEDIDO_PREFIX = 16
+
+function hasTrailingPedidoEllipsis(value: string): boolean {
+  return /(?:\.{3,}|…)\s*$/u.test(value.trim())
+}
+
+export function isDuplicatePedidoSubject(subjectFull: string, duplicateSubject: string): boolean {
+  const subNorm = comparablePedidoText(subjectFull)
+  const dupNorm = comparablePedidoText(duplicateSubject)
+  if (!subNorm || !dupNorm) return false
+  if (subNorm === dupNorm) return true
+  if (subNorm.length >= MIN_TRUNCATED_PEDIDO_PREFIX && dupNorm.startsWith(subNorm)) return true
+  if (subNorm.startsWith(dupNorm)) {
+    if (dupNorm.length >= MIN_TRUNCATED_PEDIDO_PREFIX && hasTrailingPedidoEllipsis(duplicateSubject)) {
+      return true
+    }
+    if (dupNorm.length >= MIN_STEM_PEDIDO_PREFIX) return true
+  }
+  return false
+}
+
+function lineDuplicatesPedidoSubject(
+  line: string,
+  subject: string,
+  duplicateSubject: string
+): boolean {
+  if (isDuplicatePedidoSubject(line, subject)) return true
+  return Boolean(duplicateSubject) && isDuplicatePedidoSubject(line, duplicateSubject)
+}
+
+function complementaryMailBodyText(
+  mail: ParsedAgentMail,
+  subject: string,
+  duplicateSubject = ''
+): string {
+  const subjectNorm = comparablePedidoText(subject)
+  const parts: string[] = []
+  for (const line of (mail.fullPrompt ?? '').split(/\r?\n/)) {
+    const raw = line.trim()
+    if (!raw) continue
+    if (/^[\s─\-:|]+$/.test(raw)) continue
+    if (/\bFrom\s*:/i.test(raw) || /\bSubject\s*:/i.test(raw)) continue
+    if (/\bORCA_SESSION_ID\b|\bORCA:ITEMS\b|\bSTRUCTWORKER/i.test(raw)) continue
+    const cleaned = cleanPedidoTooltip(raw) ?? raw
+    if (!cleaned) continue
+    if (comparablePedidoText(cleaned) === subjectNorm) continue
+    if (lineDuplicatesPedidoSubject(cleaned, subject, duplicateSubject)) continue
+    parts.push(cleaned)
+  }
+  const text = parts.join(' ').trim()
+  if (!text || comparablePedidoText(text) === subjectNorm) return ''
+  return lineDuplicatesPedidoSubject(text, subject, duplicateSubject) ? '' : text
+}
+
+function stripLeadingPedidoPrefix(raw: string, subjectNorm: string): string | undefined {
+  const chars = Array.from(raw)
+  let norm = ''
+  let matchedCount = -1
+  for (let index = 0; index < chars.length; index += 1) {
+    const folded = chars[index].normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    for (const piece of folded) {
+      if (/\s/.test(piece)) {
+        if (!norm || norm.endsWith(' ')) continue
+        norm += ' '
+      } else {
+        norm += piece
+      }
+    }
+    const trimmed = norm.trim()
+    if (matchedCount < 0) {
+      if (trimmed === subjectNorm) matchedCount = index + 1
+      else if (!subjectNorm.startsWith(trimmed)) return undefined
+    } else if (trimmed !== subjectNorm) {
+      break
+    }
+  }
+  if (matchedCount < 0) return undefined
+  return raw.slice(chars.slice(0, matchedCount).join('').length)
+}
+
+function stripDuplicatePedidoPrefix(raw: string, subject: string): string {
+  const subjectNorm = comparablePedidoText(subject)
+  if (!subjectNorm) return raw
+  const rawNorm = comparablePedidoText(raw)
+  if (!rawNorm) return raw
+  if (rawNorm === subjectNorm) return ''
+  if (rawNorm.length >= MIN_TRUNCATED_PEDIDO_PREFIX && subjectNorm.startsWith(rawNorm)) return ''
+  if (rawNorm.startsWith(subjectNorm)) {
+    const withoutPrefix = stripLeadingPedidoPrefix(raw, subjectNorm)
+    const rest = (withoutPrefix ?? '').replace(/^[\s·:;\-–—]+/, '').trim()
+    if (!rest) return ''
+    return comparablePedidoText(rest) === subjectNorm ? '' : rest
+  }
+  return raw
+}
+
+export function agentMailSenderName(
+  mail: ParsedAgentMail,
+  senderOverride?: ChatOriginSender
+): string {
+  const overrideName = (senderOverride?.name ?? '').trim()
   if (mail.senderKind === 'owner-item') return agentMailOwnerName()
   if (mail.senderKind === 'worker') {
     const targetName = agentMailWorkerTarget(mail)?.name?.trim()
@@ -422,10 +562,16 @@ export function agentMailSenderName(mail: ParsedAgentMail): string {
     return parsed && !isStructWorkerHandle(parsed) ? parsed : 'Worker'
   }
   const botName = agentMailSenderBot(mail)?.name?.trim()
-  return botName || mail.senderName
+  if (botName) return botName
+  const parsed = (mail.senderName ?? '').trim()
+  if (overrideName && isGenericAgentMailSender(parsed)) return overrideName
+  return parsed || overrideName
 }
 
-export function agentMailAvatarHtml(mail: ParsedAgentMail): string {
+export function agentMailAvatarHtml(
+  mail: ParsedAgentMail,
+  senderOverride?: ChatOriginSender
+): string {
   if (mail.senderKind === 'owner-item') {
     const ownerLabel = agentMailOwnerName()
     return `<span class="pedido-mail-avatar-fallback" aria-hidden="true">${esc(initials(ownerLabel).slice(0, 1))}</span>`
@@ -435,10 +581,22 @@ export function agentMailAvatarHtml(mail: ParsedAgentMail): string {
   }
   const senderBot = agentMailSenderBot(mail)
   if (senderBot) return avatarHtml(senderBot.avatar, senderBot.accentHex, senderBot.name, 'xs')
+  if (senderOverride && isGenericAgentMailSender(mail.senderName)) {
+    return avatarHtml(
+      { kind: 'asset', src: senderOverride.avatarSrc },
+      senderOverride.accentHex,
+      senderOverride.name,
+      'xs'
+    )
+  }
   return `<span class="pedido-mail-avatar-fallback" aria-hidden="true">${esc(initials(mail.senderName))}</span>`
 }
 
-export function agentMailPedidoHtml(mail: ParsedAgentMail, domKey?: string): string {
+export function agentMailPedidoHtml(
+  mail: ParsedAgentMail,
+  domKey?: string,
+  options: AgentMailPedidoOptions = {}
+): string {
   const str = panelStrings()
   const keyAttr = domKey ? ` data-dom-key="${esc(domKey)}"` : ''
   const ownerItem = mail.senderKind === 'owner-item'
@@ -456,12 +614,28 @@ export function agentMailPedidoHtml(mail: ParsedAgentMail, domKey?: string): str
   const typeChip = typeLabel
     ? `<span class="pedido-mail-type" title="${esc(typeTitle)}">${esc(typeLabel)}</span>`
     : ''
-  const senderName = cleanPedidoTooltip(agentMailSenderName(mail)) ?? 'Agente'
+  const senderName =
+    cleanPedidoTooltip(agentMailSenderName(mail, options.senderOverride)) ?? 'Agente'
   const subjectFull = cleanPedidoTooltip(mail.subject) || senderName
-  const subject = truncatePedidoText(subjectFull)
+  const duplicateSubject = cleanPedidoTooltip(options.duplicateSubject ?? '')
+  const subjectIsDuplicate = Boolean(
+    subjectFull && duplicateSubject && isDuplicatePedidoSubject(subjectFull, duplicateSubject)
+  )
+  const subject = subjectIsDuplicate ? '' : truncatePedidoText(subjectFull)
+  const extra = subjectIsDuplicate
+    ? complementaryMailBodyText(mail, subjectFull, duplicateSubject)
+    : ''
+  const extraVisible = extra ? truncatePedidoText(extra) : ''
   const tooltip =
-    cleanPedidoTooltip(`${senderName}${typeLabel ? ` (${typeLabel})` : ''}: ${subjectFull}`) ?? senderName
-  return `<div class="thread-line pedido-mail-line"${keyAttr}><span class="k" title="${esc(blockTitle)}">${esc(blockLabel)}</span><div class="pedido-mail"><div class="pedido-mail-sender"><span class="pedido-mail-avatar-slot">${agentMailAvatarHtml(mail)}</span><span class="pedido-mail-name" title="${esc(senderName)}">${esc(senderName)}</span>${typeChip}</div><span class="pedido-mail-subject" title="${esc(tooltip)}">${esc(subject)}</span></div></div>`
+    cleanPedidoTooltip(`${senderName}${typeLabel ? ` (${typeLabel})` : ''}: ${subjectFull}`) ??
+    senderName
+  const subjectHtml = subject
+    ? `<span class="pedido-mail-subject" title="${esc(tooltip)}">${esc(subject)}</span>`
+    : ''
+  const extraHtml = extraVisible
+    ? `<span class="pedido-mail-extra" title="${esc(extra)}">${esc(extraVisible)}</span>`
+    : ''
+  return `<div class="thread-line pedido-mail-line"${keyAttr}><span class="k" title="${esc(blockTitle)}">${esc(blockLabel)}</span><div class="pedido-mail"><div class="pedido-mail-sender"><span class="pedido-mail-avatar-slot">${agentMailAvatarHtml(mail, options.senderOverride)}</span><span class="pedido-mail-name" title="${esc(senderName)}">${esc(senderName)}</span>${typeChip}</div>${subjectHtml}${extraHtml}</div></div>`
 }
 
 export interface WorkerWorkspaceTarget {
@@ -701,6 +875,9 @@ export function workerThread(
       : chatOrigin
   const sessionSubject = chatOrigin?.subject ?? sessionTitleRaw
   const sessionSubjectFull = chatOriginFull?.subject ?? sessionFullTitleRaw
+  const sessionKind = isSession ? chatParentOriginKind(chatOrigin, sessionTitleRaw) : undefined
+  const isHandoffSession = sessionKind === 'handoff'
+  const sessionSender = isHandoffSession && chatOrigin?.matched ? chatOrigin.sender : undefined
   const rawBranch = (worker.worktreeBranch ?? '').trim()
   const branch = cleanBranchRef(rawBranch)
   const wsLabelDisplay = cleanBranchRef(worker.workspaceLabel)
@@ -785,9 +962,10 @@ export function workerThread(
         : attentionKind === 'error'
           ? `<div class="thread-alert" data-dom-key="thread-attention:${esc(worker.dispatchId)}" title="${esc(alertTitle || 'Erro')}">⚠ Erro${attentionSummary ? ` · ${esc(attentionSummary)}` : ''}</div>`
           : ''
-  const branchRedundant = isRedundantWorkspaceBranch(wsLabelDisplay, branch)
+  const worktreeLabel = isSession ? branch : (wsLabelDisplay || branch)
+  const branchRedundant = isSession ? Boolean(branch) : isRedundantWorkspaceBranch(wsLabelDisplay, branch)
   const wsTitle = [
-    wsLabelDisplay ? `Worktree: ${wsLabelDisplay}` : '',
+    !isSession && wsLabelDisplay ? `Worktree: ${wsLabelDisplay}` : '',
     rawBranch ? `Branch: ${rawBranch}` : ''
   ]
     .filter(Boolean)
@@ -823,8 +1001,8 @@ export function workerThread(
   const copyButtonHtml = copyableDispatchId
     ? `<button type="button" class="thread-copy-id" data-copy-dispatch-id="${esc(copyableDispatchId)}" title="${esc(technicalCopyTitle)}" aria-label="${esc(technicalCopyTitle)}">⧉</button>`
     : ''
-  const worktreeInline = wsLabelDisplay || branch
-    ? `<span class="thread-legend-sep" aria-hidden="true">·</span><span class="thread-ws" title="${esc(wsTitle || worker.workspaceId || wsLabelDisplay)}">🌿 <span class="thread-ws-name">${esc(wsLabelDisplay || branch || '—')}</span>${branch && !branchRedundant ? ` <code title="${esc(rawBranch)}">${esc(branch)}</code>` : ''}</span>`
+  const worktreeInline = worktreeLabel
+    ? `<span class="thread-legend-sep" aria-hidden="true">·</span><span class="thread-ws" title="${esc(wsTitle || worker.workspaceId || worktreeLabel)}">🌿 <span class="thread-ws-name">${esc(worktreeLabel || '—')}</span>${branch && !branchRedundant ? ` <code title="${esc(rawBranch)}">${esc(branch)}</code>` : ''}</span>`
     : ''
   const legendHtml = `<div class="thread-legend" data-dom-key="thread-legend:${esc(worker.dispatchId)}">${workerIdentityHtml}${copyButtonHtml}${worktreeInline}</div>`
   const reviewStatusHtml =
@@ -841,10 +1019,16 @@ export function workerThread(
   const rawPedido = showPedido
     ? (cleanPedidoText(worker.prompt) ?? cleanPedidoText(promptFull))
     : undefined
-  const pedidoVisible = rawPedido ? truncatePedidoText(rawPedido) : undefined
+  const pedidoComplement = rawPedido
+    ? stripDuplicatePedidoPrefix(rawPedido, isHandoffSession ? sessionSubject : '')
+    : undefined
+  const pedidoVisible = pedidoComplement ? truncatePedidoText(pedidoComplement) : undefined
   const pedidoLine = showPedido
     ? pedidoMail
-      ? agentMailPedidoHtml(pedidoMail, `thread-pedido:${worker.dispatchId}`)
+      ? agentMailPedidoHtml(pedidoMail, `thread-pedido:${worker.dispatchId}`, {
+          senderOverride: sessionSender,
+          duplicateSubject: isHandoffSession ? sessionSubject : null
+        })
       : pedidoVisible && pedidoTitle
         ? `<div class="thread-line" data-dom-key="thread-pedido:${esc(worker.dispatchId)}"><span class="k">Pedido</span><span class="pedido-text" title="${esc(pedidoTitle)}">${esc(pedidoVisible)}</span></div>`
         : ''
@@ -852,7 +1036,9 @@ export function workerThread(
   const progressLine = noteBlocks.progress
     ? `<div class="thread-line" data-dom-key="thread-progress:${esc(worker.dispatchId)}"><span class="k">Progresso</span><span title="${esc(noteBlocks.progress.full)}">${esc(noteBlocks.progress.text)}</span></div>`
     : ''
-  const body = expanded
+  const childrenMarkup = childrenHtml(worker)
+  const bodyContentHtml = `${attentionAlert}${pedidoLine}${toolLine}${messageLine}${progressLine}${childrenMarkup}`
+  const body = expanded && (isSession || bodyContentHtml.trim())
     ? `<div class="thread-body" data-dom-key="thread-body:${esc(worker.dispatchId)}">
         ${isSession ? legendHtml : ''}
         ${attentionAlert}
@@ -860,7 +1046,7 @@ export function workerThread(
         ${toolLine}
         ${messageLine}
         ${progressLine}
-        ${childrenHtml(worker)}
+        ${childrenMarkup}
       </div>`
     : ''
   const chartPanelHtml = workerTelemetryHtml(worker, friendlyLabel)
@@ -891,7 +1077,6 @@ export function workerThread(
     </div>`
   const threadRowsHtml = `<div class="thread-head">
       <div class="thread-row thread-row-1">
-        <button class="thread-toggle" data-toggle-thread="${esc(worker.dispatchId)}" aria-expanded="${expanded ? 'true' : 'false'}" title="${expanded ? 'Recolher' : 'Expandir'} thread">${arrow}</button>
         ${icon}
         <div class="thread-title-row">
           ${itemButtonHtml}
@@ -919,7 +1104,7 @@ export function workerThread(
     </div>`
   if (isSession) {
     const chatKey = sessionChatIdOf(worker, parentBot) || worker.dispatchId
-    const kind = chatParentOriginKind(chatOrigin, sessionTitleRaw)
+    const kind = sessionKind ?? chatParentOriginKind(chatOrigin, sessionTitleRaw)
     const metaLabel = chatParentContextLabel(chatParentMetaForWorker(worker))
     const series = workerIsolatedSeries(worker)
     const health = series ? botContextHealth(series.lastContext, workerContextCap(worker)) : 'neutral'
@@ -975,7 +1160,11 @@ export function workerThread(
     })
     const sessionToggle = `<button type="button" class="thread-toggle thread-session-toggle" data-toggle-thread="${esc(worker.dispatchId)}" aria-expanded="${expanded ? 'true' : 'false'}" title="${expanded ? 'Recolher' : 'Expandir'} thread">${arrow}</button>`
     const tasksToggle = workerTaskToggleHtml(worker)
-    const sessionExtras = `<div class="thread-session-extra">${sessionToggle}${workerModelHtml(worker)}${tasksToggle ? `<span class="thread-session-extra-meta">${tasksToggle}</span>` : ''}${staleHint(worker, now)}</div>`
+    const sessionModelHtml =
+      isHandoffSession && workerModelMatchesBotHeader(worker, parentBot)
+        ? ''
+        : workerModelHtml(worker)
+    const sessionExtras = `<div class="thread-session-extra">${sessionToggle}${sessionModelHtml}${tasksToggle ? `<span class="thread-session-extra-meta">${tasksToggle}</span>` : ''}${staleHint(worker, now)}</div>`
     return `
     <div class="thread ${threadClass}" data-dom-key="thread:${esc(worker.dispatchId)}" data-thread-key="${esc(worker.dispatchId)}">
       ${barHtml}

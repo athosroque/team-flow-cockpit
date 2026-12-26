@@ -14,10 +14,11 @@ export function buildHomeActiveWithChart() {
     stepMinutes: 4
   })
   const endedAtMs = daysAgo(2)
+  const longHomeTask = 'Revisar o relatório do PR #44 e o handoff ativo no painel Team Flow Cockpit, validando tarefas longas de 145 caracteres sem truncar e o bloco expandido'.slice(0, 145)
   const homeTasks = taskChecklist({
     source: 'todowrite',
     steps: [
-      { title: 'Ler relatório do PR #44', status: 'done' },
+      { title: longHomeTask, status: 'done' },
       { title: 'Extrair dados dos bancos Orca', status: 'done' },
       { title: 'Enviar resposta ao Team lead-3D', status: 'done' },
       { title: 'Validar layout no tema claro', status: 'done' },
@@ -186,6 +187,14 @@ export function buildHomeActiveWithChart() {
         count: 1,
         textIncludes: ['Tarefas', '6/6'],
         attrs: { 'data-task-checklist-progress': '6/6' }
+      },
+      {
+        id: 'home-task-long-title-preserved',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-card[data-bot-card="bot-team-lead-3d"] .task-checklist-text',
+        count: 6,
+        textIncludes: [longHomeTask],
+        attrIncludes: { title: longHomeTask }
       },
       {
         id: 'home-task-checklist-collapsed',

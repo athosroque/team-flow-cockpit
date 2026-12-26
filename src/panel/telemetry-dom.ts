@@ -603,7 +603,7 @@ export function updateContextRingsDom(snap: TelemetrySnapshot): void {
   }
 }
 
-export const BOT_ACTIVITY_TONES: readonly BotCardPriorityTone[] = ['idle', 'home', 'chat', 'worker']
+export const BOT_ACTIVITY_TONES: readonly BotCardPriorityTone[] = ['idle', 'home', 'chat', 'handoff', 'worker']
 
 export const BOT_CARD_VISUAL_CLASSES = [
   'bot-state-work',
