@@ -51,6 +51,11 @@ import {
   type LocalUsageDbPaths
 } from './local-runtime'
 import {
+  computeItemExecutionTimeline,
+  extractItemStatusTransitions,
+  type ItemInsightEventInput
+} from './item-insights-parser'
+import {
   readOpenCodeSessionWatermark,
   type OpenCodeSessionWatermark,
   type RoundDetailsSqliteDatabase
@@ -212,6 +217,13 @@ interface ItemEventDbRow {
   item_uid?: unknown
   kind?: unknown
   data?: unknown
+}
+
+interface ItemStatusEventDbRow {
+  item_uid?: unknown
+  kind?: unknown
+  data?: unknown
+  created_at?: unknown
 }
 
 interface ItemLinkDbRow {
@@ -414,6 +426,30 @@ function readItemEventTexts(db: SqliteDatabase | null): Map<string, string[]> {
     texts.set(itemUid, list)
   }
   return texts
+}
+
+/** Transições reais de status (`item_events`) em lote por item, sem N+1 de consulta. */
+function readItemStatusEvents(db: SqliteDatabase | null): Map<string, ItemInsightEventInput[]> {
+  const columns = tableColumns(db, 'item_events')
+  if (columns.size === 0 || !columns.has('created_at')) return new Map()
+  const orderBy = columns.has('id') ? 'created_at ASC, id ASC' : 'created_at ASC'
+  const rows = queryRows<ItemStatusEventDbRow>(
+    db,
+    `SELECT item_uid, kind, data, created_at FROM item_events
+     WHERE lower(kind) IN ('status', 'status_changed', 'status-changed')
+     ORDER BY ${orderBy}`
+  )
+  const eventsByUid = new Map<string, ItemInsightEventInput[]>()
+  for (const row of rows) {
+    const itemUid = nonEmptyString(row.item_uid)
+    const kind = nonEmptyString(row.kind)
+    const rawAt = finiteNumber(row.created_at)
+    if (!itemUid || !kind || rawAt === undefined || rawAt < MIN_VALID_MS) continue
+    const list = eventsByUid.get(itemUid) ?? []
+    list.push({ kind, data: row.data, createdAtMs: rawAt })
+    eventsByUid.set(itemUid, list)
+  }
+  return eventsByUid
 }
 
 function readWorkerDockDelegations(db: SqliteDatabase | null): DelegationEdgeRef[] {
@@ -1356,6 +1392,7 @@ export async function readLocalUsage(
     const dispatchLinksByItemUid = readDispatchItemLinks(botItemsDb)
     const allLinksByItemUid = readAllItemLinkRefs(botItemsDb)
     const itemEventTextsByUid = readItemEventTexts(botItemsDb)
+    const itemStatusEventsByUid = readItemStatusEvents(botItemsDb)
 
     const contexts = readContexts(orchestrationDb)
     const taskSessionIds: string[] = []
@@ -2140,12 +2177,31 @@ export async function readLocalUsage(
       }
       const earliestExecutionMs =
         executionCandidates.length > 0 ? Math.min(...executionCandidates) : undefined
-      const executionStartedAtMs =
+      const fallbackExecutionStartedAtMs =
         earliestExecutionMs === undefined
           ? undefined
           : item.createdAtMs !== undefined
             ? Math.max(item.createdAtMs, earliestExecutionMs)
             : earliestExecutionMs
+      const statusTransitions = extractItemStatusTransitions(
+        itemStatusEventsByUid.get(item.uid)
+      )
+      const timeline =
+        statusTransitions.length > 0 && item.createdAtMs !== undefined
+          ? computeItemExecutionTimeline({
+              windowStartMs: item.createdAtMs,
+              windowEndMs: item.closedAtMs ?? now,
+              initialStatus: item.status || undefined,
+              transitions: statusTransitions
+            })
+          : undefined
+      const usedTimeline = timeline?.usedTransitions === true ? timeline : undefined
+      const executionStartedAtMs =
+        usedTimeline?.executionStartedAtMs !== undefined
+          ? item.createdAtMs !== undefined
+            ? Math.max(item.createdAtMs, usedTimeline.executionStartedAtMs)
+            : usedTimeline.executionStartedAtMs
+          : fallbackExecutionStartedAtMs
       const tokensPartial =
         dispatchTelemetryIncomplete ||
         (timeStatus === 'running' && (principalTelemetryMissing || delegatedTelemetryMissing))
@@ -2158,6 +2214,12 @@ export async function readLocalUsage(
         ...(item.createdAtMs !== undefined ? { createdAtMs: item.createdAtMs } : {}),
         ...(item.closedAtMs !== undefined ? { closedAtMs: item.closedAtMs } : {}),
         ...(executionStartedAtMs !== undefined ? { executionStartedAtMs } : {}),
+        ...(usedTimeline?.executionDurationMs !== undefined
+          ? { executionDurationMs: usedTimeline.executionDurationMs }
+          : {}),
+        ...(usedTimeline?.queueDurationMs !== undefined
+          ? { queueDurationMs: usedTimeline.queueDurationMs }
+          : {}),
         timeStatus,
         ...(principal ? { principal } : {}),
         ...(finalizedTotal ? { tokens: finalizedTotal } : {}),

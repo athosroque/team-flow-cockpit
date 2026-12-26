@@ -8,6 +8,10 @@ function validMs(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= MIN_VALID_MS
 }
 
+function finiteNonNegative(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+}
+
 function groupThousands(value: number): string {
   const rounded = Math.max(0, Math.round(value))
   return String(rounded).replace(/\B(?=(\d{3})+(?!\d))/g, '.')
@@ -100,7 +104,7 @@ export function formatDurationCoarse(ms: number | null | undefined): string {
   if (totalMinutes < 60) return `${totalMinutes}m`
   const hours = Math.floor(totalMinutes / 60)
   const minutes = totalMinutes % 60
-  return minutes > 0 ? `${hours}h${minutes}m` : `${hours}h`
+  return minutes > 0 ? `${hours}h${String(minutes).padStart(2, '0')}m` : `${hours}h`
 }
 
 /** Duração de um dispatch: fixa quando há `completed_at`; ao vivo (`agora - dispatched_at`) se em andamento; `—` sem fim. */
@@ -177,21 +181,51 @@ export const QUEUE_WAIT_MIN_VISIBLE_MS = 60_000
 export function itemExecutionStartedAtMs(
   usage: ItemUsage | null | undefined
 ): number | undefined {
-  if (!usage || !validMs(usage.executionStartedAtMs)) return undefined
-  if (validMs(usage.createdAtMs)) {
-    return Math.max(usage.createdAtMs, usage.executionStartedAtMs)
+  if (!usage) return undefined
+  if (validMs(usage.executionStartedAtMs)) {
+    if (validMs(usage.createdAtMs)) {
+      return Math.max(usage.createdAtMs, usage.executionStartedAtMs)
+    }
+    return usage.executionStartedAtMs
   }
-  return usage.executionStartedAtMs
+  if (
+    finiteNonNegative(usage.executionDurationMs) !== undefined &&
+    validMs(usage.createdAtMs)
+  ) {
+    return usage.createdAtMs
+  }
+  return undefined
 }
 
-/** Tempo corrido desde o início efetivo da execução até o fim/agora. */
+function runningExecutionDurationMs(
+  usage: ItemUsage,
+  explicitMs: number,
+  now: number
+): number {
+  if (usage.timeStatus !== 'running') return explicitMs
+  const queueMs = finiteNonNegative(usage.queueDurationMs)
+  if (queueMs === undefined || !validMs(usage.createdAtMs) || !Number.isFinite(now)) {
+    return explicitMs
+  }
+  const measuredEndMs = usage.createdAtMs + explicitMs + queueMs
+  if (!Number.isFinite(measuredEndMs)) return explicitMs
+  const liveDeltaMs = now - measuredEndMs
+  return liveDeltaMs > 0 ? explicitMs + liveDeltaMs : explicitMs
+}
+
+/** Tempo efetivo de execução (intervalos ativos) ou, sem histórico, desde o início até o fim/agora. */
 export function itemExecutionElapsedMs(
   usage: ItemUsage | null | undefined,
   now: number
 ): number | undefined {
+  if (!usage) return undefined
+  const explicitMs = finiteNonNegative(usage.executionDurationMs)
+  if (explicitMs !== undefined) {
+    return runningExecutionDurationMs(usage, explicitMs, now)
+  }
   const startedAtMs = itemExecutionStartedAtMs(usage)
   if (startedAtMs === undefined) return undefined
-  const endMs = validMs(usage?.closedAtMs)
+  const endMs = validMs(usage.closedAtMs)
     ? usage.closedAtMs
     : Number.isFinite(now)
       ? now
@@ -201,7 +235,7 @@ export function itemExecutionElapsedMs(
 }
 
 /**
- * Tempo em fila antes da execução (`executionStartedAtMs - createdAtMs`), nunca negativo.
+ * Tempo em fila/pausa (`queueDurationMs` real ou `executionStartedAtMs - createdAtMs`), nunca negativo.
  * Devolve `0` quando ausente ou quando abaixo de `minVisibleMs` (default 60s).
  * Passe `minVisibleMs = 0` para obter o valor bruto.
  */
@@ -209,13 +243,15 @@ export function itemQueueWaitMs(
   usage: ItemUsage | null | undefined,
   minVisibleMs = QUEUE_WAIT_MIN_VISIBLE_MS
 ): number {
-  const startedAtMs = itemExecutionStartedAtMs(usage)
-  if (startedAtMs === undefined || !usage || !validMs(usage.createdAtMs)) return 0
-  const raw = Math.max(0, startedAtMs - usage.createdAtMs)
   const threshold =
     typeof minVisibleMs === 'number' && Number.isFinite(minVisibleMs)
       ? Math.max(0, minVisibleMs)
       : QUEUE_WAIT_MIN_VISIBLE_MS
+  const explicitMs = finiteNonNegative(usage?.queueDurationMs)
+  if (explicitMs !== undefined) return explicitMs >= threshold ? explicitMs : 0
+  const startedAtMs = itemExecutionStartedAtMs(usage)
+  if (startedAtMs === undefined || !usage || !validMs(usage.createdAtMs)) return 0
+  const raw = Math.max(0, startedAtMs - usage.createdAtMs)
   return raw >= threshold ? raw : 0
 }
 

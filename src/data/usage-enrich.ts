@@ -232,6 +232,20 @@ export function buildItemUsage(
   ) {
     usage.executionStartedAtMs = record.executionStartedAtMs
   }
+  if (
+    typeof record.executionDurationMs === 'number' &&
+    Number.isFinite(record.executionDurationMs) &&
+    record.executionDurationMs >= 0
+  ) {
+    usage.executionDurationMs = record.executionDurationMs
+  }
+  if (
+    typeof record.queueDurationMs === 'number' &&
+    Number.isFinite(record.queueDurationMs) &&
+    record.queueDurationMs >= 0
+  ) {
+    usage.queueDurationMs = record.queueDurationMs
+  }
   if (record.timeStatus) usage.timeStatus = record.timeStatus
   const tokens = cloneTokens(record.tokens)
   if (tokens) usage.tokens = tokens

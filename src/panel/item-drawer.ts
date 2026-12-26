@@ -8,7 +8,7 @@ import { taskChecklistKey } from '../data/task-checklist-view'
 import { itemTelemetryState } from '../data/usage-format'
 import { formatBrasiliaDateTime, formatUtcTimesToBrasilia, hostDisplayOfBot, hostKindOf, isRedundantNextStep, prLabelForItem, prStateTone } from '../data/view-helpers'
 import { renderWorkerReportHtml } from '../data/worker-report-view'
-import { type BotNode, type ItemDetailsPayload, type ItemDetailsResponse, type ItemInsights, type ItemInsightsInput, type ItemTimelineNode, type TaskFlowItem, type WorkerReportDetails, type WorkerReportInput } from '../types'
+import { type BotNode, type ItemDetailsPayload, type ItemDetailsResponse, type ItemInsights, type ItemInsightsInput, type ItemTimelineNode, type ItemUsage, type TaskFlowItem, type WorkerReportDetails, type WorkerReportInput } from '../types'
 import { descriptionBlock, descriptionHeading, descriptionOriginBadge, dispatchNodeFor, drawerDoneBlockHtml, drawerExecutions, drawerFooter, drawerMetaCell, drawerNextBannerHtml, drawerOperationalStatusHtml, drawerParticipantsFor, drawerParticipantsHtml, drawerPrChecksPillHtml, drawerStageIndex, drawerStageStepperHtml, drawerTelemetryBadgeHtml, hydrateDrawerSnapshotAvatars, itemTimeValueHtml, itemTokensValueHtml, originBadgeHtml, ownerDisplayHtml, sessionValueHtml } from './item-drawer-parts'
 import { activePanelLocale, backlogActionButtonHtml, backlogDecisionOfItem, cleanBranchRef, currentDrawerItem, currentDrawerItemKey, currentWorkerOrdinalIndexForItem, effectiveItem, esc, hostPill, itemOpenKey, panelStrings, workerHostKind } from './shared'
 import { isTerminalItemStatus, panelState } from './state'
@@ -321,6 +321,57 @@ export async function ensureItemDetailsLoaded(
   renderDrawer()
 }
 
+function finiteNonNegative(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+}
+
+function finiteTimestamp(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+}
+
+function withDrawerInsightTime(
+  item: TaskFlowItem,
+  insights: ItemInsights | undefined
+): TaskFlowItem {
+  const time = insights?.time
+  if (!time) return item
+  const executionDurationMs =
+    finiteNonNegative(item.usage?.executionDurationMs) ??
+    finiteNonNegative(time.executionDurationMs)
+  const queueDurationMs =
+    finiteNonNegative(item.usage?.queueDurationMs) ?? finiteNonNegative(time.queueDurationMs)
+  const executionStartedAtMs =
+    finiteTimestamp(item.usage?.executionStartedAtMs) ?? finiteTimestamp(time.executionStartedAtMs)
+  if (
+    executionDurationMs === undefined &&
+    queueDurationMs === undefined &&
+    executionStartedAtMs === undefined
+  ) {
+    return item
+  }
+  const itemCreatedAtMs = finiteTimestamp(item.createdAtMs)
+  const itemClosedAtMs = finiteTimestamp(item.closedAtMs)
+  const baseUsage: ItemUsage | undefined =
+    item.usage ??
+    (itemCreatedAtMs !== undefined
+      ? {
+          createdAtMs: itemCreatedAtMs,
+          ...(itemClosedAtMs !== undefined ? { closedAtMs: itemClosedAtMs } : {}),
+          timeStatus: isTerminalItemStatus(item.status) ? 'closed' : 'running'
+        }
+      : undefined)
+  if (!baseUsage) return item
+  return {
+    ...item,
+    usage: {
+      ...baseUsage,
+      ...(executionDurationMs !== undefined ? { executionDurationMs } : {}),
+      ...(queueDurationMs !== undefined ? { queueDurationMs } : {}),
+      ...(executionStartedAtMs !== undefined ? { executionStartedAtMs } : {})
+    }
+  }
+}
+
 export function renderDrawer(): void {
   if (!panelState.snapshot || (panelState.selectedItem === null && panelState.selectedDoneItem === null)) {
     panelState.drawer.hidden = true
@@ -363,6 +414,7 @@ export function renderDrawer(): void {
   const str = panelStrings(panelState.snapshot)
   const drawerKey = currentDrawerItemKey()
   const freshInsights = freshDrawerInsights(item)
+  item = withDrawerInsightTime(item, freshInsights)
   const doneExpanded = panelState.expandedDrawerDone.has(drawerKey)
   const doneCloseNote = doneItem ? (doneItem.closeNote ?? item.closeNote ?? '').trim() : ''
   const hasRealDoneDescription = Boolean(
