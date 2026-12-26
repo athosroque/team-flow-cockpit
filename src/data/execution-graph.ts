@@ -81,6 +81,14 @@ const WORKING_STATES = new Set([
 export type ExecutionGraphNodeKind = 'root' | 'handoff' | 'worker'
 export type ExecutionGraphTone = 'blue' | 'purple' | 'green' | 'amber' | 'idle'
 export type ExecutionGraphEdgeKind = 'handoff' | 'worker' | 'sequential'
+export type ExecutionGraphStatusTone =
+  | 'st-work'
+  | 'st-done'
+  | 'st-rev'
+  | 'st-wait'
+  | 'st-needs'
+  | 'st-error'
+  | 'st-idle'
 
 export interface ExecutionGraphBotRef {
   id?: string
@@ -113,7 +121,7 @@ export interface ExecutionGraphNode {
   badge: string
   tone: ExecutionGraphTone
   statusLabel: string
-  statusTone: string
+  statusTone: ExecutionGraphStatusTone
   statusTitle: string
   dispatchId?: string
   handoffId?: string
@@ -209,7 +217,7 @@ interface EdgeDraft {
 
 interface WorkerStatusInfo {
   label: string
-  tone: string
+  tone: ExecutionGraphStatusTone
   title: string
   semantic: ExecutionGraphTone
   failed: boolean
@@ -276,7 +284,7 @@ function baseNode(id: string, kind: ExecutionGraphNodeKind, parentId: string | n
     badge: '',
     tone: 'idle',
     statusLabel: '—',
-    statusTone: 'idle',
+    statusTone: 'st-idle',
     statusTitle: '',
     row: -1,
     col: 0,
@@ -307,36 +315,36 @@ function resolveWorkerStatus(
     badge === 'Erro' ||
     FAILED_STATES.has(rawState)
   let label = '—'
-  let tone = 'idle'
+  let tone: ExecutionGraphStatusTone = 'st-idle'
   let semantic: ExecutionGraphTone = 'idle'
   if (badge === 'Executando') {
     label = '● Executando'
-    tone = 'work'
+    tone = 'st-work'
     semantic = 'green'
   } else if (badge === 'Concluído' || badge === 'Concluido') {
     label = 'Concluído'
-    tone = 'done'
+    tone = 'st-done'
     semantic = 'green'
   } else if (badge === 'Interrompido') {
     label = 'Interrompido'
-    tone = 'error'
+    tone = 'st-error'
     semantic = 'idle'
   } else if (badge === 'Falhou' || badge === 'Erro') {
     label = 'Falhou'
-    tone = 'error'
+    tone = 'st-error'
     semantic = 'amber'
   } else if (failed) {
     label = 'Falhou'
-    tone = 'error'
+    tone = 'st-error'
     semantic = 'amber'
   } else if (badge === 'Aguardando') {
     label = 'Aguardando'
-    tone = 'wait'
+    tone = 'st-wait'
     semantic = 'idle'
   } else if (!badge && rawState) {
     if (FAILED_STATES.has(rawState)) {
       label = 'Falhou'
-      tone = 'error'
+      tone = 'st-error'
       semantic = 'amber'
     } else if (STOPPED_STATES.has(rawState)) {
       label = workerStateLabel(rawState)
@@ -344,11 +352,11 @@ function resolveWorkerStatus(
       semantic = 'idle'
     } else if (WORKING_STATES.has(rawState) || (insight?.inProgress === true && !activeState && !usageState)) {
       label = `● ${workerStateLabel(rawState || 'working')}`
-      tone = 'work'
+      tone = 'st-work'
       semantic = 'green'
     } else if (rawState === 'blocked') {
       label = workerStateLabel(rawState)
-      tone = 'wait'
+      tone = 'st-wait'
       semantic = 'amber'
     } else if (rawState === 'waiting' || rawState === 'pending' || rawState === 'queued') {
       label = workerStateLabel(rawState)
@@ -361,17 +369,17 @@ function resolveWorkerStatus(
       rawState === 'done'
     ) {
       label = workerStateLabel(rawState)
-      tone = 'done'
+      tone = 'st-done'
       semantic = 'green'
     } else {
       label = cleanText(usageState) || cleanText(activeState) || cleanText(insight?.status) || '—'
-      tone = 'idle'
+      tone = 'st-idle'
       semantic = 'idle'
     }
   } else if (!timelineNode && !activeState && insight) {
     if (insight.inProgress === true) {
       label = '● Executando'
-      tone = 'work'
+      tone = 'st-work'
       semantic = 'green'
     } else {
       label = workerStateLabel(insight.status)
@@ -384,26 +392,26 @@ function resolveWorkerStatus(
     }
   } else if (badge) {
     label = badge
-    tone = 'idle'
+    tone = 'st-idle'
     semantic = 'idle'
   }
   if (failed) {
     label = 'Falhou'
-    tone = 'error'
+    tone = 'st-error'
     semantic = 'amber'
   }
   const title = label === '—' ? 'Estado do worker desconhecido' : `Estado do worker: ${label}`
   return { label, tone, title, semantic, failed }
 }
 
-function rootStatusTone(status: TaskFlowItem['status']): string {
-  if (status === 'needs-you') return 'needs'
-  if (status === 'in-progress') return 'work'
-  if (status === 'reviewing') return 'rev'
-  if (status === 'waiting') return 'wait'
-  if (status === 'blocked') return 'error'
-  if (status === 'done') return 'done'
-  return 'idle'
+function rootStatusTone(status: TaskFlowItem['status']): ExecutionGraphStatusTone {
+  if (status === 'needs-you') return 'st-needs'
+  if (status === 'in-progress') return 'st-work'
+  if (status === 'reviewing') return 'st-rev'
+  if (status === 'waiting') return 'st-wait'
+  if (status === 'blocked') return 'st-error'
+  if (status === 'done') return 'st-done'
+  return 'st-idle'
 }
 
 function hasRelevantCacheMiss(usage: DispatchUsage | undefined): boolean {
@@ -648,7 +656,7 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     node.badge = 'Handoff'
     node.tone = 'purple'
     node.statusLabel = localize('Handoff')
-    node.statusTone = 'rev'
+    node.statusTone = 'st-rev'
     node.statusTitle = localize('Handoff')
     node.handoffId = handoff?.id ?? session?.messageId ?? handoffId
     node.sessionId = sessionId || undefined
@@ -1112,7 +1120,7 @@ function isWorkerRunning(node: ExecutionGraphNode): boolean {
   if (node.kind !== 'worker') return false
   return (
     node.inProgress === true ||
-    node.statusTone === 'work' ||
+    node.statusTone === 'st-work' ||
     /executando|working|running/i.test(node.statusLabel)
   )
 }

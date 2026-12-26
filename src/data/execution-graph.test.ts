@@ -554,3 +554,98 @@ test('execution-graph: tons semânticos (falha/interrompido/alerta) e i18n injet
   assert.equal(byId.get('worker:ctx_alert')?.contextBarPct, 50)
   assertFiniteGraph(graph)
 })
+
+test('execution-graph: statusTone de todos os nós usa prefixo st- e conjunto válido', () => {
+  const VALID_STATUS_TONES = new Set([
+    'st-work',
+    'st-done',
+    'st-rev',
+    'st-wait',
+    'st-needs',
+    'st-error',
+    'st-idle'
+  ])
+  const rootCases: Array<[TaskFlowItem['status'], string]> = [
+    ['needs-you', 'st-needs'],
+    ['in-progress', 'st-work'],
+    ['reviewing', 'st-rev'],
+    ['waiting', 'st-wait'],
+    ['blocked', 'st-error'],
+    ['done', 'st-done'],
+    ['planned', 'st-idle']
+  ]
+  for (const [status, expected] of rootCases) {
+    const graph = buildExecutionGraph({
+      item: makeItem({ status, linkedDispatches: [] }),
+      ownerBot: makeOwner(),
+      insights: makeInsights(169, { handoffs: [{ id: 'h-root', targetBotId: 'bot-exec', targetBotName: 'Exec-Bot' }] }),
+      nowMs: NOW
+    })
+    const root = graph.nodes.find((node) => node.kind === 'root')!
+    assert.equal(root.statusTone, expected, `statusTone da raiz para ${status}`)
+    for (const node of graph.nodes) {
+      assert.ok(node.statusTone.startsWith('st-'), `statusTone sem prefixo st- em ${node.id}`)
+      assert.ok(VALID_STATUS_TONES.has(node.statusTone), `statusTone inválido em ${node.id}: ${node.statusTone}`)
+    }
+  }
+
+  const workers = [
+    makeWorker('ctx_run', { status: 'working', inProgress: true }),
+    makeWorker('ctx_done', { status: 'succeeded' }),
+    makeWorker('ctx_fail', { status: 'failed' }),
+    makeWorker('ctx_wait', { status: 'waiting' }),
+    makeWorker('ctx_idle', { status: 'unknown-state' })
+  ]
+  const graph = buildExecutionGraph({
+    item: makeItem({
+      linkedDispatches: workers.map((worker) => worker.dispatchId),
+      timelineNodes: [
+        {
+          id: 'tn-run',
+          kind: 'worker',
+          order: 1,
+          title: 'Worker em execução',
+          subtitle: '',
+          badge: 'Executando',
+          tone: 'worker',
+          dispatchId: 'ctx_run'
+        },
+        {
+          id: 'tn-fail',
+          kind: 'failure-branch',
+          order: 2,
+          title: 'Falha',
+          subtitle: '',
+          badge: 'Falhou',
+          tone: 'failure',
+          dispatchId: 'ctx_fail'
+        }
+      ]
+    }),
+    ownerBot: makeOwner(),
+    insights: makeInsights(169, {
+      workers: { total: workers.length, highContextCount: 0, items: workers },
+      handoffs: [
+        {
+          id: 'h-status',
+          targetBotId: 'bot-exec',
+          targetBotName: 'Exec-Bot',
+          workerDispatchIds: workers.map((worker) => worker.dispatchId),
+          workers
+        }
+      ]
+    }),
+    nowMs: NOW
+  })
+  const byId = new Map(graph.nodes.map((node) => [node.id, node]))
+  assert.equal(byId.get('handoff:h-status')?.statusTone, 'st-rev')
+  assert.equal(byId.get('worker:ctx_run')?.statusTone, 'st-work')
+  assert.equal(byId.get('worker:ctx_done')?.statusTone, 'st-done')
+  assert.equal(byId.get('worker:ctx_fail')?.statusTone, 'st-error')
+  assert.equal(byId.get('worker:ctx_wait')?.statusTone, 'st-wait')
+  assert.equal(byId.get('worker:ctx_idle')?.statusTone, 'st-idle')
+  for (const node of graph.nodes) {
+    assert.ok(node.statusTone.startsWith('st-'), `statusTone sem prefixo st- em ${node.id}`)
+    assert.ok(VALID_STATUS_TONES.has(node.statusTone), `statusTone inválido em ${node.id}: ${node.statusTone}`)
+  }
+})

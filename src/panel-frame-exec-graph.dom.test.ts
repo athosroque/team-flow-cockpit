@@ -578,6 +578,7 @@ test('Drawer Grafo DAG: render padrão, clique e teclado em nós atualizam inspe
   assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w3"'))
   assert.equal((html.match(/data-exec-graph-node="/g) ?? []).length, 5)
   assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w3"'))
+  assert.ok(html.includes('class="pill exec-state st-work"'))
   assert.ok(html.includes('Inspetor'))
   assert.ok(html.includes('● Executando'))
   assert.ok(html.includes('exec-rounds'))
@@ -593,6 +594,7 @@ test('Drawer Grafo DAG: render padrão, clique e teclado em nós atualizam inspe
   html = harness.drawer.innerHTML
   assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w1"'))
   assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w1"'))
+  assert.ok(html.includes('class="pill exec-state st-done"'))
   assert.ok(html.includes('Preparar base do grafo'))
   assert.ok(html.includes('data-exec-graph-node="worker:ctx_w1"'))
   assert.ok(html.includes('data-selected="true"'))
@@ -603,6 +605,7 @@ test('Drawer Grafo DAG: render padrão, clique e teclado em nós atualizam inspe
   html = harness.drawer.innerHTML
   assert.ok(html.includes('data-exec-graph-selected="handoff:h1"'))
   assert.ok(html.includes('data-exec-inspector-node="handoff:h1"'))
+  assert.ok(html.includes('class="pill exec-state st-rev"'))
   assert.ok(html.includes('Handoff → Exec-Bot'))
   assert.ok(html.includes('data-open-bot="bot-exec"'))
   assert.ok(html.includes('data-chat-id="chat-handoff-201"'))
@@ -613,6 +616,7 @@ test('Drawer Grafo DAG: render padrão, clique e teclado em nós atualizam inspe
   html = harness.drawer.innerHTML
   assert.ok(html.includes('data-exec-graph-selected="root"'))
   assert.ok(html.includes('data-exec-inspector-node="root"'))
+  assert.ok(html.includes('class="pill exec-state st-work"'))
   assert.ok(html.includes('Bot principal · Owner-Bot'))
   assert.ok(html.includes('data-open-bot="bot-owner"'))
   assert.ok(html.includes('data-chat-id="chat-root-201"'))
@@ -761,4 +765,45 @@ test('Drawer Grafo DAG: EN i18n, tema via variáveis CSS e conformidade CSP sem 
   assert.match(css, /\.exec-graph-node-box\s*\{[^}]*stroke:\s*var\(--tf-border\)/s)
 
   harness.closeDrawer()
+})
+
+test('Drawer Grafo DAG: pílula exec-state sempre recebe classe st-* válida no inspetor', async () => {
+  const harness = await prepareTest()
+  const failedInsights = makeInsights201()
+  failedInsights.workers.items.push(worker('ctx_fail', 4, 'Falhar validação', { status: 'failed' }))
+  harness.responders.set(201, () => failedInsights)
+  harness.openItem(findItem(harness, 201))
+  await harness.flush()
+  clickDrawer(harness, { execGraphNode: 'worker:ctx_fail' })
+  let html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_fail"'))
+  assert.ok(html.includes('class="pill exec-state st-error"'))
+  harness.closeDrawer()
+
+  const rootCases: Array<[TaskFlowItem['status'], string]> = [
+    ['needs-you', 'st-needs'],
+    ['waiting', 'st-wait'],
+    ['planned', 'st-idle']
+  ]
+  for (const [status, tone] of rootCases) {
+    const snapshot = harness.currentSnapshot()
+    await harness.updateSnapshot({
+      items: snapshot.items.map((item) => (item.number === 203 ? { ...item, status } : item))
+    })
+    harness.openItem(findItem(harness, 203))
+    await harness.flush()
+    html = harness.drawer.innerHTML
+    assert.ok(html.includes('data-exec-inspector-node="root"'))
+    assert.ok(
+      html.includes(`class="pill exec-state ${tone}"`),
+      `pílula do inspetor deveria usar ${tone} para status ${status}`
+    )
+    harness.closeDrawer()
+  }
+  const snapshot = harness.currentSnapshot()
+  await harness.updateSnapshot({
+    items: snapshot.items.map((item) =>
+      item.number === 203 ? { ...item, status: 'in-progress' as const } : item
+    )
+  })
 })

@@ -289,7 +289,7 @@ function renderWorkerInspectorRow(
   const copyButton = id
     ? `<button type="button" class="exec-copy-id" data-copy-dispatch-id="${esc(id)}" title="${esc(copyTitle)}" aria-label="${esc(copyTitle)}">⧉</button>`
     : ''
-  const failed = node.statusTone === 'error'
+  const failed = node.statusTone === 'st-error'
   const failHtml =
     failed && node.failureSummary
       ? `<div class="exec-fail" title="${esc(node.failureSummary)}">⚠ ${esc(node.failureSummary)}</div>`
