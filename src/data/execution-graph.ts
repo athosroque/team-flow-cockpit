@@ -56,6 +56,36 @@ export const EXEC_GANTT_LONG_GAP_MIN_MS = 20 * 60_000
 export const EXEC_GANTT_MIN_BAR_PCT = 3
 export const EXEC_GANTT_MIN_CTX_LABEL_PCT = 14
 export const EXEC_GANTT_TICK_COUNT = 5
+export const EXEC_GRAPH_CONTEXT_ALERT_PCT = 50
+export type ExecutionGraphContextTone = 'green' | 'amber'
+
+export function roundSeriesHasCacheMiss(series: TokenRoundSeries | undefined): boolean {
+  if (!series) return false
+  if (typeof series.missCount === 'number' && Number.isFinite(series.missCount) && series.missCount > 0) {
+    return true
+  }
+  return Array.isArray(series.rounds) && series.rounds.some((round) => round?.cacheMiss === true)
+}
+
+/** Limiar único de alerta do Gantt/Inspetor: âmbar para pico >= 50% ou cache miss real. */
+export function executionGraphContextAlert(
+  peakPct: number | undefined,
+  hasCacheMiss = false
+): boolean {
+  if (hasCacheMiss) return true
+  return (
+    typeof peakPct === 'number' &&
+    Number.isFinite(peakPct) &&
+    peakPct >= EXEC_GRAPH_CONTEXT_ALERT_PCT
+  )
+}
+
+export function executionGraphContextTone(
+  peakPct: number | undefined,
+  hasCacheMiss = false
+): ExecutionGraphContextTone {
+  return executionGraphContextAlert(peakPct, hasCacheMiss) ? 'amber' : 'green'
+}
 const EXEC_GANTT_DEFAULT_PHASE_MS = 60_000
 const EXEC_GANTT_MAX_INFER_PHASE_MS = 30 * 60_000
 
@@ -262,6 +292,7 @@ export interface ExecutionGraphGanttPhase {
   statusLabel: string
   statusTone: ExecutionGraphGanttStatusTone
   statusTitle: string
+  contextAlert?: boolean
   timeWindowLabel: string
   roundsLabel: string
   peakTokensLabel: string
@@ -557,12 +588,7 @@ function rootStatusTone(status: TaskFlowItem['status']): ExecutionGraphStatusTon
 }
 
 function hasRelevantCacheMiss(usage: DispatchUsage | undefined): boolean {
-  const series = usage?.rounds
-  if (!series) return false
-  if (typeof series.missCount === 'number' && Number.isFinite(series.missCount) && series.missCount > 0) {
-    return true
-  }
-  return Array.isArray(series.rounds) && series.rounds.some((round) => round?.cacheMiss === true)
+  return roundSeriesHasCacheMiss(usage?.rounds)
 }
 
 function sessionBotRef(
@@ -788,7 +814,7 @@ function applySessionTelemetry(
   if (peak !== undefined && cap > 0) {
     node.peakContextTokens = peak
     node.peakPct = (peak / cap) * 100
-    node.contextAlert = node.peakPct >= 50
+    node.contextAlert = executionGraphContextAlert(node.peakPct, roundSeriesHasCacheMiss(series))
     node.contextMeasured = true
   }
 }
@@ -1168,8 +1194,8 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
       peakContextTokens !== undefined && contextLimit > 0
         ? (peakContextTokens / contextLimit) * 100
         : undefined
-    const contextAlert =
-      insight?.contextAlert === true || (peakPct !== undefined && peakPct >= 50)
+    const cacheMiss = hasRelevantCacheMiss(dispatchUsage)
+    const contextAlert = executionGraphContextAlert(peakPct, cacheMiss) || status.failed
     const usageDuration = dispatchUsage ? formatDispatchDuration(dispatchUsage, nowMs) : '—'
     let durationLabel = usageDuration !== '—' ? usageDuration : ''
     let durationMs = dispatchUsage ? dispatchDurationMs(dispatchUsage, nowMs) : undefined
@@ -1188,9 +1214,7 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
       }
     }
     const semantic: ExecutionGraphTone =
-      status.failed || contextAlert || hasRelevantCacheMiss(dispatchUsage)
-        ? 'amber'
-        : status.semantic
+      status.failed || contextAlert || cacheMiss ? 'amber' : status.semantic
     const node = baseNode(`worker:${dispatchId}`, 'worker', claimedParent.get(key) ?? 'root')
     node.label = display?.label || friendlyDispatchLabel(dispatchId, input.ordinals)
     node.stageLabel = stageLabel || undefined
@@ -1406,7 +1430,10 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     rootNode.peakPct = rootPeakPct
     rootNode.contextMeasured = true
   }
-  rootNode.contextAlert = rootPeakPct !== undefined && rootPeakPct >= 50
+  rootNode.contextAlert = executionGraphContextAlert(
+    rootPeakPct,
+    roundSeriesHasCacheMiss(principal?.rounds)
+  )
   if (usage?.timeStatus === 'closed') rootNode.timingStatus = 'completed'
   else if (usage?.timeStatus === 'running') rootNode.timingStatus = 'running'
 
@@ -1435,7 +1462,7 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     if (peak !== undefined && cap > 0) {
       node.peakContextTokens = peak
       node.peakPct = (peak / cap) * 100
-      node.contextAlert = node.peakPct >= 50
+      node.contextAlert = executionGraphContextAlert(node.peakPct, roundSeriesHasCacheMiss(series))
       node.contextMeasured = true
     }
   }
@@ -1868,7 +1895,7 @@ function ganttToneFor(node: ExecutionGraphNode): ExecutionGraphGanttTone {
   }
   if (
     node.contextAlert === true ||
-    (node.peakPct !== undefined && node.peakPct >= 50) ||
+    executionGraphContextAlert(node.peakPct) ||
     node.tone === 'amber' ||
     node.statusTone === 'st-error'
   ) {
@@ -2251,6 +2278,7 @@ function buildExecutionGantt(args: {
       statusLabel,
       statusTone: ganttStatusTone(node),
       statusTitle: node.statusTitle,
+      contextAlert: row.contextAlert,
       timeWindowLabel,
       roundsLabel: ganttRoundsLabel(node, localize),
       peakTokensLabel: ganttPeakTokensLabel(node),

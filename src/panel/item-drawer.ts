@@ -153,6 +153,8 @@ export function itemInsightsInputFor(item: TaskFlowItem): ItemInsightsInput {
     panelState.snapshot?.sessionBots && Object.keys(panelState.snapshot.sessionBots).length > 0
       ? panelState.snapshot.sessionBots
       : undefined
+  const linkedPrState = typeof item.linkedPrState === 'string' ? item.linkedPrState.trim() : ''
+  const linkedPrChecks = typeof item.linkedPrChecks === 'string' ? item.linkedPrChecks.trim() : ''
   return {
     itemNumber: item.number,
     ...(item.ownerBotId ? { ownerBotId: item.ownerBotId } : {}),
@@ -161,6 +163,8 @@ export function itemInsightsInputFor(item: TaskFlowItem): ItemInsightsInput {
       : {}),
     ...(item.chatId ? { chatId: item.chatId } : {}),
     ...(updatedAtMs !== undefined ? { updatedAtMs } : {}),
+    ...(linkedPrState ? { linkedPrState } : {}),
+    ...(linkedPrChecks ? { linkedPrChecks } : {}),
     ...(bots.length > 0 ? { bots } : {}),
     ...(sessionBots ? { sessionBots } : {})
   }

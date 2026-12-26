@@ -2224,6 +2224,8 @@ export default function activate(orca: OrcaWorkerApi): void {
           : cached?.sessionBots
       return readItemInsights({
         ...input,
+        ...(input?.linkedPrState ? { linkedPrState: input.linkedPrState } : {}),
+        ...(input?.linkedPrChecks ? { linkedPrChecks: input.linkedPrChecks } : {}),
         ...(bots.length > 0 ? { bots } : {}),
         ...(sessionBots ? { sessionBots } : {})
       })

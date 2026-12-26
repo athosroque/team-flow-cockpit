@@ -1594,6 +1594,9 @@ export interface ItemInsightsInput {
   linkedDispatches?: string[]
   chatId?: string
   updatedAtMs?: number
+  /** Estado/checks do PR já presentes no item (fora do snapshot S5), para suprimir falso Pendentes: CI. */
+  linkedPrState?: string
+  linkedPrChecks?: string
   /** Bots existentes para casar dono/executor do handoff sem inferência por pasta/horário. */
   bots?: ItemInsightBotIdentity[]
   /** Mapa sessão -> bot (`snapshot.sessionBots`) para resolver chats de handoff. */

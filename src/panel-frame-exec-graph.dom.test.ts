@@ -1865,3 +1865,187 @@ test('Item 181 Gantt EN: tooltip traduz Contexto pico, agora, rodadas e cache hi
   assert.equal(tooltip.includes('rodadas'), false)
   harness.closeDrawer()
 })
+
+test('Item 182 Gantt/Inspetor: limiar único 50%/cache miss fica verde saudável ou âmbar alerta', async () => {
+  const harness = await prepareTest()
+  const cases: Array<{
+    id: string
+    peak: number
+    miss?: boolean
+    insight?: boolean
+    tone: 'green' | 'amber'
+    label: 'ok' | 'alerta'
+  }> = [
+    { id: 'ctx_35', peak: 350_000, tone: 'green', label: 'ok' },
+    { id: 'ctx_49', peak: 490_000, insight: true, tone: 'green', label: 'ok' },
+    { id: 'ctx_50', peak: 500_000, tone: 'amber', label: 'alerta' },
+    { id: 'ctx_62', peak: 620_000, tone: 'amber', label: 'alerta' },
+    { id: 'ctx_30_miss', peak: 300_000, miss: true, tone: 'amber', label: 'alerta' }
+  ]
+  const workers = cases.map((entry, index) =>
+    worker(entry.id, index + 1, `Caso ${entry.id}`, {
+      startedAtMs: NOW - (400_000 - index * 10_000),
+      completedAtMs: NOW - (300_000 - index * 10_000),
+      durationMs: 100_000,
+      peakContextTokens: entry.peak,
+      contextLimit: 1_000_000,
+      contextAlert: entry.insight === true
+    })
+  )
+  const dispatches = Object.fromEntries(
+    cases.map((entry, index) => [
+      entry.id,
+      {
+        dispatchedAtMs: NOW - (400_000 - index * 10_000),
+        completedAtMs: NOW - (300_000 - index * 10_000),
+        timingStatus: 'completed',
+        workerState: 'succeeded',
+        modelContextLimit: 1_000_000,
+        rounds: {
+          rounds: [
+            {
+              atMs: NOW - (350_000 - index * 10_000),
+              input: 1_000,
+              cacheRead: 99_000,
+              cacheWrite: 0,
+              context: entry.peak,
+              output: 100,
+              ...(entry.miss ? { cacheMiss: true } : {})
+            }
+          ],
+          total: 1,
+          medianContext: entry.peak,
+          peakContext: entry.peak,
+          peakRound: 1,
+          lastContext: entry.peak,
+          missCount: entry.miss ? 1 : 0
+        }
+      }
+    ])
+  )
+  const item = makeItem(420, 'Item limiar unificado Gantt/Inspetor', {
+    linkedDispatches: cases.map((entry) => entry.id),
+    usage: {
+      timeStatus: 'closed',
+      createdAtMs: NOW - 500_000,
+      closedAtMs: NOW - 200_000,
+      dispatches
+    }
+  })
+  const insights: ItemInsights = {
+    ...emptyInsights(420),
+    found: true,
+    workers: {
+      total: workers.length,
+      highContextCount: cases.filter((entry) => entry.tone === 'amber').length,
+      items: workers
+    }
+  }
+  const snapshot = harness.currentSnapshot()
+  await harness.updateSnapshot({ items: [...snapshot.items, item] })
+  harness.responders.set(420, () => insights)
+  harness.openItem(findItem(harness, 420))
+  await harness.flush()
+
+  for (const entry of cases) {
+    const nodeId = `worker:${entry.id}`
+    const html = harness.drawer.innerHTML
+    const rowMarker = `data-exec-gantt-row="${nodeId}"`
+    const rowStart = html.indexOf(rowMarker)
+    assert.ok(rowStart >= 0, `${entry.id}: linha do Gantt ausente`)
+    const nextRow = html.indexOf('data-exec-gantt-row="', rowStart + rowMarker.length)
+    const rowHtml = html.slice(html.lastIndexOf('<div', rowStart), nextRow > 0 ? nextRow : undefined)
+    const rowOpen = rowHtml.slice(0, rowHtml.indexOf('>') + 1)
+    assert.ok(rowOpen.includes(`tone-${entry.tone}`), `${entry.id}: tom da linha ${entry.tone}`)
+    assert.ok(rowOpen.includes(`data-tone="${entry.tone}"`), `${entry.id}: data-tone ${entry.tone}`)
+    assert.ok(
+      rowHtml.includes(
+        `exec-graph-gantt-bar tone-${entry.tone}${entry.tone === 'amber' ? ' is-alert' : ''}`
+      ),
+      `${entry.id}: barra do Gantt ${entry.tone}`
+    )
+
+    clickDrawer(harness, { execGraphNode: nodeId })
+    const selected = harness.drawer.innerHTML
+    const inspectorStart = selected.indexOf(`data-exec-inspector-node="${nodeId}"`)
+    assert.ok(inspectorStart >= 0, `${entry.id}: nó não selecionado no Inspetor`)
+    const inspectorTagEnd = selected.indexOf('>', inspectorStart) + 1
+    const nextInspector = selected.indexOf('data-exec-inspector-node="', inspectorTagEnd)
+    const inspector = selected.slice(
+      selected.lastIndexOf('<div', inspectorStart),
+      nextInspector > 0 ? selected.lastIndexOf('<div', nextInspector) : undefined
+    )
+    assert.ok(
+      inspector.includes(`rr-badge ctx-tone-${entry.tone}`),
+      `${entry.id}: badge do Inspetor ${entry.tone}`
+    )
+    assert.ok(
+      inspector.includes(`>${entry.label}</span>`),
+      `${entry.id}: rótulo ${entry.label} no badge do Inspetor`
+    )
+  }
+  harness.closeDrawer()
+})
+
+test('Item 182 Inspetor fallback: insight 35%/49% saudável e 50%/62% alerta mesmo sem rodadas', async () => {
+  const harness = await prepareTest()
+  const cases: Array<{ id: string; peak: number; tone: 'green' | 'amber'; label: 'ok' | 'alerta' }> = [
+    { id: 'ctx_i35', peak: 350_000, tone: 'green', label: 'ok' },
+    { id: 'ctx_i49', peak: 490_000, tone: 'green', label: 'ok' },
+    { id: 'ctx_i50', peak: 500_000, tone: 'amber', label: 'alerta' },
+    { id: 'ctx_i62', peak: 620_000, tone: 'amber', label: 'alerta' }
+  ]
+  const workers = cases.map((entry, index) =>
+    worker(entry.id, index + 1, `Insight ${entry.id}`, {
+      startedAtMs: NOW - (400_000 - index * 10_000),
+      completedAtMs: NOW - (300_000 - index * 10_000),
+      durationMs: 100_000,
+      peakContextTokens: entry.peak,
+      contextLimit: 1_000_000,
+      contextAlert: entry.peak < 500_000
+    })
+  )
+  const item = makeItem(421, 'Item Inspetor fallback insight', {
+    linkedDispatches: cases.map((entry) => entry.id)
+  })
+  const insights: ItemInsights = {
+    ...emptyInsights(421),
+    found: true,
+    workers: {
+      total: workers.length,
+      highContextCount: 2,
+      items: workers
+    }
+  }
+  const snapshot = harness.currentSnapshot()
+  await harness.updateSnapshot({ items: [...snapshot.items, item] })
+  harness.responders.set(421, () => insights)
+  harness.openItem(findItem(harness, 421))
+  await harness.flush()
+
+  for (const entry of cases) {
+    const nodeId = `worker:${entry.id}`
+    const html = harness.drawer.innerHTML
+    const rowMarker = `data-exec-gantt-row="${nodeId}"`
+    const rowStart = html.indexOf(rowMarker)
+    assert.ok(rowStart >= 0)
+    const rowOpen = html.slice(html.lastIndexOf('<div', rowStart), html.indexOf('>', rowStart) + 1)
+    assert.ok(rowOpen.includes(`tone-${entry.tone}`), `${entry.id}: linha do Gantt ${entry.tone}`)
+
+    clickDrawer(harness, { execGraphNode: nodeId })
+    const selected = harness.drawer.innerHTML
+    const inspectorStart = selected.indexOf(`data-exec-inspector-node="${nodeId}"`)
+    const inspectorTagEnd = selected.indexOf('>', inspectorStart) + 1
+    const nextInspector = selected.indexOf('data-exec-inspector-node="', inspectorTagEnd)
+    const inspector = selected.slice(
+      selected.lastIndexOf('<div', inspectorStart),
+      nextInspector > 0 ? selected.lastIndexOf('<div', nextInspector) : undefined
+    )
+    const alertPill = inspector.includes('insights-ctx-pill insights-ctx-alert')
+    assert.equal(alertPill, entry.tone === 'amber', `${entry.id}: pill de alerta coerente`)
+    if (entry.tone === 'green') {
+      assert.equal(inspector.includes('> 300k'), false, `${entry.id}: sem falso > 300k`)
+    }
+  }
+  harness.closeDrawer()
+})

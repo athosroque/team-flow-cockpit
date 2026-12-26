@@ -555,10 +555,12 @@ html, body {
 .ctx-tone-yellow { color: var(--tf-ctx-yellow-ink); background: color-mix(in srgb, var(--tf-ctx-yellow) 13%, transparent); border-color: color-mix(in srgb, var(--tf-ctx-yellow) 46%, var(--tf-border)); }
 .ctx-tone-orange { color: var(--tf-ctx-orange-ink); background: color-mix(in srgb, var(--tf-ctx-orange) 14%, transparent); border-color: color-mix(in srgb, var(--tf-ctx-orange) 50%, var(--tf-border)); }
 .ctx-tone-red { color: var(--tf-ctx-bad-ink); background: color-mix(in srgb, var(--tf-ctx-bad) 14%, transparent); border-color: color-mix(in srgb, var(--tf-ctx-bad) 52%, var(--tf-border)); }
+.ctx-tone-amber { color: var(--tf-needs-ink); background: color-mix(in srgb, var(--tf-needs) 14%, transparent); border-color: color-mix(in srgb, var(--tf-needs) 48%, var(--tf-border)); }
 .ctx-text-green { color: var(--tf-ctx-ok-ink); }
 .ctx-text-yellow { color: var(--tf-ctx-yellow-ink); }
 .ctx-text-orange { color: var(--tf-ctx-orange-ink); }
 .ctx-text-red { color: var(--tf-ctx-bad-ink); }
+.ctx-text-amber { color: var(--tf-needs-ink); }
 .rounds-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 34px; flex: 0 0 auto; }
 .rounds-bars.worker { height: 22px; gap: 1.5px; }
 .rr-bar { display: block; width: 6px; flex: 0 0 auto; border-radius: 2px 2px 0 0; overflow: hidden; background: color-mix(in srgb, var(--tf-fg) 42%, var(--tf-bg)); }
@@ -1041,7 +1043,9 @@ html, body {
 .drawer-flow-name { min-width: 0; overflow-wrap: anywhere; }
 .drawer-participant-step {
   display: inline-flex; align-items: center; gap: 4px;
-  flex: 0 1 auto; min-width: 0; max-width: 100%;
+  flex-grow: 0; flex-shrink: 0; flex-basis: auto;
+  min-width: 0; max-width: 100%;
+  white-space: nowrap;
 }
 .drawer-participant-step > .drawer-participant { min-width: 0; max-width: 100%; }
 .drawer-meta-participants .drawer-participant-step { flex-wrap: nowrap; }
@@ -1190,6 +1194,7 @@ a.pr-pill:hover { filter: brightness(1.08); }
 }
 .next-single { margin: 0; overflow-wrap: anywhere; }
 .done-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.done-intro { margin: 0 0 4px; color: var(--tf-muted); font-size: 11px; font-weight: 600; overflow-wrap: anywhere; }
 .done-numbered-list { gap: 5px; margin-top: 2px; }
 .done-item, .done-single { display: flex; align-items: flex-start; gap: 6px; margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .done-num {

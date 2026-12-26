@@ -3,10 +3,14 @@ import { deterministicAccentFor, mascotAssetFor } from '../data/bot-registry'
 import {
   buildExecutionGraph,
   EXEC_GANTT_MIN_CTX_LABEL_PCT,
+  executionGraphContextAlert,
+  executionGraphContextTone,
   resolveWorkerAgentIconSrc,
+  roundSeriesHasCacheMiss,
   selectInitialExecutionNodeId,
   type ExecutionGraph,
   type ExecutionGraphChainChip,
+  type ExecutionGraphContextTone,
   type ExecutionGraphGanttPhase,
   type ExecutionGraphGanttRow,
   type ExecutionGraphNode
@@ -23,7 +27,6 @@ import {
 import {
   cacheHitRate,
   contextTier,
-  contextTierLabel,
   DEFAULT_ROUND_BARS,
   effectiveContextCap,
   formatCacheHitTooltip,
@@ -68,12 +71,9 @@ function roundCountLabel(count: number, locale: PanelLocale): string {
   return formatRoundCount(safe)
 }
 
-function tierLabel(tier: ReturnType<typeof contextTier>, locale: PanelLocale): string {
-  if (locale !== 'en') return contextTierLabel(tier)
-  if (tier === 'red') return 'critical'
-  if (tier === 'orange') return 'alert'
-  if (tier === 'yellow') return 'attention'
-  return 'ok'
+function contextAlertToneLabel(tone: ExecutionGraphContextTone, locale: PanelLocale): string {
+  if (tone !== 'amber') return 'ok'
+  return locale === 'en' ? 'alert' : 'alerta'
 }
 
 function renderCacheHitHtml(
@@ -125,7 +125,8 @@ function renderRoundsHtml(
   scopeLabel: string
 ): string {
   const medianTier = contextTier(series.medianContext, cap)
-  const peakTier = contextTier(series.peakContext, cap)
+  const peakPct = cap > 0 ? (series.peakContext / cap) * 100 : undefined
+  const peakTone = executionGraphContextTone(peakPct, roundSeriesHasCacheMiss(series))
   const medianWord = locale === 'en' ? 'median' : 'mediana'
   const peakWord = locale === 'en' ? 'peak' : 'pico'
   const lastWord = locale === 'en' ? 'last' : 'última'
@@ -139,7 +140,7 @@ function renderRoundsHtml(
     roundBarsHtml(series, cap, DEFAULT_ROUND_BARS, 'worker'),
     locale
   )
-  return `<span class="exec-rounds" title="${esc(`${scopeLabel}: ${summary}`)}">${bars}<span class="rr-stats">${esc(medianWord)} <b class="ctx-text-${medianTier}">${esc(formatRoundToken(series.medianContext))}</b> · ${esc(peakWord)} <b class="ctx-text-${peakTier}">${esc(formatRoundToken(series.peakContext))} · ${esc(formatContextPercent(series.peakContext, cap))}</b> <span class="rr-badge ctx-tone-${peakTier}">${esc(tierLabel(peakTier, locale))}</span></span></span>`
+  return `<span class="exec-rounds" title="${esc(`${scopeLabel}: ${summary}`)}">${bars}<span class="rr-stats">${esc(medianWord)} <b class="ctx-text-${medianTier}">${esc(formatRoundToken(series.medianContext))}</b> · ${esc(peakWord)} <b class="ctx-text-${peakTone}">${esc(formatRoundToken(series.peakContext))} · ${esc(formatContextPercent(series.peakContext, cap))}</b> <span class="rr-badge ctx-tone-${peakTone}">${esc(contextAlertToneLabel(peakTone, locale))}</span></span></span>`
 }
 
 function renderTokensHtml(
@@ -319,8 +320,13 @@ function renderWorkerInspectorRow(
   const dispatchDurationShown =
     Boolean(node.usage) && formatDispatchDuration(node.usage, now) !== '—'
   const dispatchPeakShown = Boolean(node.usage?.rounds && node.usage.rounds.rounds.length > 0)
-  const insightMeta = node.insight
-    ? insightWorkerMetaHtml(node.insight, str, {
+  const insightSource = node.insight
+  const insight =
+    insightSource && insightSource.contextAlert !== node.contextAlert
+      ? { ...insightSource, contextAlert: node.contextAlert }
+      : insightSource
+  const insightMeta = insight
+    ? insightWorkerMetaHtml(insight, str, {
         omitModel: Boolean(modelShort),
         omitDuration: dispatchDurationShown,
         omitPeakContext: dispatchPeakShown
@@ -831,7 +837,8 @@ function renderGanttTooltipInnerHtml(entry: GanttTooltipEntry, str: PanelStrings
       : null
   let contextHtml = ''
   if (peakPct !== null || peakTokensLabel || cacheHitPct !== null) {
-    const tone = peakPct !== null && peakPct >= 50 ? 'warn' : 'ok'
+    const alert = entry.contextAlert === true || executionGraphContextAlert(peakPct ?? undefined)
+    const tone = alert ? 'warn' : 'ok'
     const parts: string[] = [
       `<span class="exec-gantt-tooltip-context-label">${esc(str.execGanttPeakContext)}:</span>`
     ]
