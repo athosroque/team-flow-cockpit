@@ -26,13 +26,14 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 - #176 Handoff: avatar+↗ origem/link; .bot-chat-dot/.bot-chat-child (is-worker-linked), status L2; ui-audit 420/520/560/920px.
 - #177: barra-pai→children→details; fim via workerTerminalOutcome/workerDoneReturnDispatchIds (L1 ● Concluído, L2 ⏳ Aguardando); ui-audit tree-continuity/worker-done.
 - #178: executionStartedAtMs/currentTool/itemTelemetryState; Drawer Grade 2×2, Próximo passo fora de Pronto; Inspetor ⚡ Agora/tokens; Base+Δ sem lavanda; ui-audit grade/anti-dup/parcial/tokens/lavanda/grafo.
-- #179 Opção 3: Cadeia Macro `.exec-graph-chain` + Gantt `.exec-graph-gantt` (pausas/paralelismo/teclado); tempo efetivo `executionDurationMs`/`queueDurationMs`; filtro handoff intruso; avatares `resolveS5BotAvatar`; Tarefas na barra-pai (`details.bot-chat-parent-tasks`).
+- #179 Opção 3: Cadeia Macro `.exec-graph-chain` + Gantt `.exec-graph-gantt`; tempo `executionDurationMs`/`queueDurationMs`; filtro handoff intruso; `resolveS5BotAvatar`; Tarefas barra-pai.
 - #168: `round-details-reader.ts` (lazy `rounds:details`, OpenCode SLIM, Antigravity transcript); `snapshot-codec.ts` (S5); RPCs frios `assets:bots`/`activity:detail`/`item:details`/`rounds:details`; cache `message`/`mtimeNs/size`.
 - #168 Isolamento: workers por `dispatchId`/`sessionId` (nunca `worktreePath`); `stripRedundantItemTitlePrefix` sem `:`.
 - #180 foco: open-actions.ts `data-agent-session-id` em Card/Thread/Drawer/Grafo/Lista/Atividade; orcaSessionId/address/paneKey; retry terminal.focus; refocus workspace.readContext; Host API 1.10 sem foco de aba agent-session.
 - #180 card: sem Detalhes/Retorno nem Chat de handoff; mantém barra-pai + `≡ Tarefas`, Árvore Limpa e toggles dos workers (Tools/Tarefas/ctx).
 - #181: isolamento de workers por item/dispatchId/sessionId; Gantt Multi-ondas com tooltip CSP-safe `.exec-gantt-tooltip`, `shortLabel`, `EXEC_GANTT_MIN_CTX_LABEL_PCT = 14`.
-- #182: skills sem CLI (grep/rg); tempo por união de intervalos (fatias ≤ effectiveMs); CI suprimido em concluído/MERGED/checks verdes; rótulo em/in workers; limiar único Gantt/Inspetor (<50% sem miss verde; ≥50% ou miss âmbar); parseDoneMeans intro + participantes 3+ com seta acoplada; ui-audit participant-arrow-coupled/insights-time-sum-100.
+- #182: skills sem CLI; tempo por união de intervalos (fatias ≤ effectiveMs); CI suprimido em concluído/MERGED; limiar único Gantt/Inspetor (<50% sem miss verde; ≥50%/miss âmbar); parseDoneMeans intro + seta acoplada 3+; ui-audit participant-arrow-coupled/insights-time-sum-100.
+- #183: Gantt clique-only (abre 1ª linha, hover só CSS); handoff bot real/S5; ● Handoff roxo; cache hit e janela iguais Gantt/Inspetor.
 
 ## Dados críticos
 

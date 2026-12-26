@@ -1061,8 +1061,8 @@ export function buildDrawerItemInsights() {
             id: 'done-drawer-gantt-label-short',
             selector: '.drawer .exec-graph-gantt .exec-graph-gantt-label',
             count: 4,
-            textIncludes: ['R1 · Onda 1A', 'R2 · Validador', 'Validar R1', 'Validar R2'],
-            textNotIncludes: ['4..']
+            textIncludes: ['R1 · Onda 1A', 'R2 · Validador', 'Orca-Validador'],
+            textNotIncludes: ['4..', 'Validar R1', 'Validar R2']
           },
           {
             id: 'done-drawer-gantt-no-native-title',
