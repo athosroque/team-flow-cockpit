@@ -7180,6 +7180,150 @@ test('item 151: buildSnapshot propaga homeTasks, chat paralelo, worker e item pr
   assert.equal(item2?.tasks?.currentTitle, 'sessao antiga atual')
 })
 
+test('Item 178: item.lastActivityAtMs acompanha worker/tool recente e currentTool só existe para worker rodando (<=90)', () => {
+  const longCommand = `npx vitest run src/panel-frame-${'very-long-segment-'.repeat(8)}.test.ts --watch`
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'dev-bot', id: 'bot-dev', name: 'Dev Bot', agent: 'opencode' })],
+    botMeta: [{ id: 'bot-dev', name: 'Dev Bot', agent: 'opencode', hostKind: 'local' }],
+    itemsByBotName: {
+      'Dev Bot': [
+        item({
+          number: 301,
+          title: 'Item aberto com worker recente',
+          status: 'in-progress',
+          updatedAt: NOW - 30 * 60_000,
+          links: [
+            { kind: 'dispatch', ref: 'ctx_run', state: 'working', startedAt: NOW - 40_000 },
+            { kind: 'dispatch', ref: 'ctx_blocked', state: 'waiting', startedAt: NOW - 60_000 }
+          ]
+        })
+      ]
+    },
+    workers: [
+      {
+        dispatchId: 'ctx_run',
+        taskId: 'task-run',
+        state: 'working',
+        liveness: 'live',
+        agent: 'opencode',
+        workspace: 'wt-run',
+        host: 'local',
+        startedAt: NOW - 40_000
+      },
+      {
+        dispatchId: 'ctx_blocked',
+        taskId: 'task-blocked',
+        state: 'blocked',
+        liveness: 'live',
+        agent: 'opencode',
+        workspace: 'wt-blocked',
+        host: 'local',
+        startedAt: NOW - 60_000
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-run',
+        bot: 'Dev Bot',
+        hostId: 'local',
+        status: 'working',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            updatedAt: NOW - 2_000,
+            startedAt: NOW - 40_000,
+            toolName: 'bash',
+            toolInput: longCommand
+          }
+        ]
+      },
+      {
+        worktreeId: 'wt-blocked',
+        bot: 'Dev Bot',
+        hostId: 'local',
+        status: 'permission',
+        agents: [
+          {
+            state: 'permission',
+            agentType: 'opencode',
+            updatedAt: NOW - 5_000,
+            startedAt: NOW - 60_000,
+            toolName: 'read',
+            toolInput: 'src/a.ts'
+          }
+        ]
+      }
+    ],
+    workerShows: {}
+  })
+  const item301 = snap.items.find((entry) => entry.number === 301)
+  assert.ok(item301)
+  // Evento do board antigo (30m), mas worker/tool recentes mantêm o rodapé vivo.
+  assert.equal(item301?.updatedAtMs, NOW - 30 * 60_000)
+  assert.equal(item301?.lastActivityAtMs, NOW - 2_000)
+  const runWorker = snap.bots[0]?.activeWorkers.find((worker) => worker.dispatchId === 'ctx_run')
+  const blockedWorker = snap.bots[0]?.activeWorkers.find(
+    (worker) => worker.dispatchId === 'ctx_blocked'
+  )
+  assert.ok(runWorker?.currentTool?.startsWith('Terminal · npx vitest run'))
+  assert.equal((runWorker?.currentTool ?? '').length <= 90, true)
+  assert.equal(blockedWorker?.currentTool, undefined)
+
+  const heavyItems = Array.from({ length: 70 }, (_, index) =>
+    item({
+      number: 400 + index,
+      title: `Item pesado ${index}`,
+      status: 'in-progress',
+      description: 'Detalhe longo '.repeat(90),
+      doneMeans: 'Critério longo '.repeat(120),
+      links: [{ kind: 'dispatch', ref: `ctx_heavy_${index}`, state: 'working' }]
+    })
+  )
+  const compactSnap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'dev-bot', id: 'bot-dev', name: 'Dev Bot', agent: 'opencode' })],
+    botMeta: [{ id: 'bot-dev', name: 'Dev Bot', agent: 'opencode', hostKind: 'local' }],
+    itemsByBotName: { 'Dev Bot': heavyItems },
+    workers: Array.from({ length: 12 }, (_, index) => ({
+      dispatchId: `ctx_heavy_${index}`,
+      taskId: `task-heavy-${index}`,
+      state: 'working',
+      liveness: 'live',
+      agent: 'opencode',
+      workspace: `wt-heavy-${index}`,
+      host: 'local',
+      startedAt: NOW - 20_000
+    })),
+    worktrees: Array.from({ length: 12 }, (_, index) => ({
+      worktreeId: `wt-heavy-${index}`,
+      bot: 'Dev Bot',
+      hostId: 'local',
+      status: 'working',
+      agents: [
+        {
+          state: 'working',
+          agentType: 'opencode',
+          updatedAt: NOW - 1_000,
+          startedAt: NOW - 20_000,
+          toolName: 'bash',
+          toolInput: longCommand
+        }
+      ]
+    })),
+    workerShows: {}
+  })
+  const compacted = compactSnapshotToByteBudget(compactSnap, 256 * 1024)
+  assert.equal(compacted.withinBudget, true)
+  assert.equal(compacted.bytes <= 256 * 1024, true)
+  for (const worker of compacted.snapshot.bots.flatMap((bot) => bot.activeWorkers)) {
+    assert.equal(worker.currentTool === undefined || worker.currentTool.length <= 90, true)
+  }
+})
+
 test('Item 177: worker-show completed/finishedAt normaliza worker ativo para succeeded no snapshot', () => {
   const base = buildSnapshot({
     now: NOW,

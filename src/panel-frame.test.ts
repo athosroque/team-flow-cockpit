@@ -856,7 +856,8 @@ test('Drawer Opção A: lista compacta Execuções (N), destaque de falha e micr
   assert.ok(execBlock.includes('modelStatus: node?.modelStatus'))
   assert.equal(execBlock.includes('compactModelLabel(modelLabel)'), false)
   const footerBlock = frame.slice(frame.indexOf('function drawerFooter'), frame.indexOf('function dispatchNodeFor'))
-  assert.ok(footerBlock.includes('formatBrasiliaFooterStamps'))
+  assert.ok(footerBlock.includes('formatDrawerFooterStamps'))
+  assert.ok(footerBlock.includes('item.lastActivityAtMs ?? item.updatedAtMs'))
   assert.ok(footerBlock.includes('data-copy-command="${esc(command)}"'))
   assert.ok(footerBlock.includes('orca orchestration worker-show --dispatch ${dispatchId}'))
   assert.ok(footerBlock.includes('⎘ Copiar worker-show'))
@@ -1035,7 +1036,7 @@ test('ORCA:ITEMS no bloco Pedido mostra o operador, badge Item e inicial no fall
   assert.ok(helper.includes('pedido-mail-subject'))
 })
 
-test('Drawer Proposta 1: Próximo passo em linha de fluxo e Pronto quando completo com critérios', () => {
+test('Drawer Proposta 1: Próximo passo em faixa própria e Pronto quando sem duplicação', () => {
   const renderBlock = frame.slice(frame.indexOf('function renderDrawer'), frame.indexOf('function closeDrawer'))
   assert.ok(renderBlock.includes('const nextStepText = humanizeDispatchText('))
   assert.ok(renderBlock.includes('formatUtcTimesToBrasilia(item.nextStepLabel, item.updatedAtMs)'))
@@ -1043,14 +1044,23 @@ test('Drawer Proposta 1: Próximo passo em linha de fluxo e Pronto quando comple
   assert.ok(renderBlock.includes('humanizeDispatchText('))
   assert.ok(renderBlock.includes("const doneMeansText = item.fullDoneMeans ?? item.doneMeans ?? ''"))
   assert.ok(renderBlock.includes('drawerDoneBlockHtml('))
+  assert.ok(renderBlock.includes('drawerNextBannerHtml('))
+  const nextBanner = frame.slice(
+    frame.indexOf('function drawerNextBannerHtml'),
+    frame.indexOf('function drawerFooter')
+  )
+  assert.ok(nextBanner.includes('renderNextStepFlow(text)'))
+  assert.ok(nextBanner.includes('drawer-next-banner'))
+  assert.ok(nextBanner.includes('drawer-live-chip'))
   const doneBlock = frame.slice(
     frame.indexOf('function drawerDoneBlockHtml'),
     frame.indexOf('function drawerInsightExecutionState')
   )
-  assert.ok(doneBlock.includes('renderNextStepFlow(nextStepText)'))
-  assert.ok(doneBlock.includes('renderDoneMeans(doneMeansText, item.status)'))
+  assert.ok(doneBlock.includes('renderDoneCriteriaNumbered(raw, item.status)'))
   assert.ok(doneBlock.includes('data-toggle-drawer-done="1"'))
-  assert.ok(doneBlock.includes('drawer-done-summary'))
+  assert.ok(doneBlock.includes('drawer-done-preview'))
+  assert.ok(doneBlock.includes('data-open="${expanded ? \'true\' : \'false\'}"'))
+  assert.equal(doneBlock.includes('renderNextStepFlow'), false)
   assert.equal(renderBlock.includes('${esc(item.doneMeans)}'), false)
   assert.equal(renderBlock.includes('○'), false)
 })
@@ -3038,7 +3048,8 @@ test('Drawer de Finalizados exibe todas as seções reais sem bloqueios doneItem
     frame.indexOf('function drawerFooter'),
     frame.indexOf('function dispatchNodeFor')
   )
-  assert.ok(footerBlock.includes('formatBrasiliaFooterStamps(item.createdAtMs, item.updatedAtMs)'))
+  assert.ok(footerBlock.includes('formatDrawerFooterStamps(item.createdAtMs, activeAtMs, relativeNow())'))
+  assert.ok(footerBlock.includes('item.lastActivityAtMs ?? item.updatedAtMs'))
   assert.ok(footerBlock.includes('orca orchestration worker-show --dispatch ${dispatchId}'))
   assert.ok(footerBlock.includes('Copiar worker-show'))
   const rowBlock = frame.slice(
@@ -3547,8 +3558,12 @@ test('Pilulas de tokens neutras e consistentes no drawer, no subcard e no CSS', 
   assert.equal(frame.includes('usage-tokens'), false)
   const itemBlock = frame.slice(frame.indexOf('function itemTokensValueHtml'), frame.indexOf('function drawerUsageSummaryHtml'))
   assert.ok(itemBlock.includes('class="exec-tokens"'))
-  assert.ok(itemBlock.includes('class="pill usage-partial"'))
+  assert.ok(itemBlock.includes('formatCostUsdApprox(itemCostUsd(usage))'))
   assert.equal(itemBlock.includes('is-partial'), false)
+  const badgeBlock = frame.slice(frame.indexOf('function drawerTelemetryBadgeHtml'), frame.indexOf('function itemTimeValueHtml'))
+  assert.ok(badgeBlock.includes('class="pill usage-partial"'))
+  assert.ok(badgeBlock.includes('itemTelemetryState(usage)'))
+  assert.ok(badgeBlock.includes('drawer-telemetry-badge'))
   const dispatchBlock = frame.slice(frame.indexOf('function dispatchUsageHtml'), frame.indexOf('function drawerUsageSummaryHtml'))
   assert.ok(dispatchBlock.includes('class="exec-tokens"'))
   const principalBlock = frame.slice(frame.indexOf('function drawerPrincipalRowHtml'), frame.indexOf('function findActiveWorkerForDispatch'))

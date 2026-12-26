@@ -170,6 +170,91 @@ export function formatItemDuration(
   return ms === undefined ? '—' : formatDurationCoarse(ms)
 }
 
+/** Fila só é exibida pela UI quando a espera antes da execução for relevante (>= 60s). */
+export const QUEUE_WAIT_MIN_VISIBLE_MS = 60_000
+
+/** Início efetivo da execução, nunca anterior a `createdAtMs`. */
+export function itemExecutionStartedAtMs(
+  usage: ItemUsage | null | undefined
+): number | undefined {
+  if (!usage || !validMs(usage.executionStartedAtMs)) return undefined
+  if (validMs(usage.createdAtMs)) {
+    return Math.max(usage.createdAtMs, usage.executionStartedAtMs)
+  }
+  return usage.executionStartedAtMs
+}
+
+/** Tempo corrido desde o início efetivo da execução até o fim/agora. */
+export function itemExecutionElapsedMs(
+  usage: ItemUsage | null | undefined,
+  now: number
+): number | undefined {
+  const startedAtMs = itemExecutionStartedAtMs(usage)
+  if (startedAtMs === undefined) return undefined
+  const endMs = validMs(usage?.closedAtMs)
+    ? usage.closedAtMs
+    : Number.isFinite(now)
+      ? now
+      : undefined
+  if (endMs === undefined || endMs < startedAtMs) return 0
+  return endMs - startedAtMs
+}
+
+/**
+ * Tempo em fila antes da execução (`executionStartedAtMs - createdAtMs`), nunca negativo.
+ * Devolve `0` quando ausente ou quando abaixo de `minVisibleMs` (default 60s).
+ * Passe `minVisibleMs = 0` para obter o valor bruto.
+ */
+export function itemQueueWaitMs(
+  usage: ItemUsage | null | undefined,
+  minVisibleMs = QUEUE_WAIT_MIN_VISIBLE_MS
+): number {
+  const startedAtMs = itemExecutionStartedAtMs(usage)
+  if (startedAtMs === undefined || !usage || !validMs(usage.createdAtMs)) return 0
+  const raw = Math.max(0, startedAtMs - usage.createdAtMs)
+  const threshold =
+    typeof minVisibleMs === 'number' && Number.isFinite(minVisibleMs)
+      ? Math.max(0, minVisibleMs)
+      : QUEUE_WAIT_MIN_VISIBLE_MS
+  return raw >= threshold ? raw : 0
+}
+
+/**
+ * Estado de telemetria derivado sem inflar payload:
+ * - `live`: item em andamento com telemetria conhecida dos participantes presente;
+ * - `partial`: telemetria realmente incompleta (participante sem leitura/ausente);
+ * - `complete`: item encerrado com telemetria completa;
+ * - `undefined`: sem `timeStatus` conhecido.
+ */
+export function itemTelemetryState(
+  usage: ItemUsage | null | undefined
+): 'live' | 'partial' | 'complete' | undefined {
+  if (!usage) return undefined
+  if (usage.tokensPartial === true) return 'partial'
+  if (usage.timeStatus === 'running') {
+    const hasKnownTelemetry =
+      Boolean(usage.tokens) ||
+      Boolean(usage.principal?.tokens) ||
+      Object.values(usage.dispatches ?? {}).some((dispatch) => Boolean(dispatch?.tokens)) ||
+      (usage.delegatedSessions ?? []).some((session) => Boolean(session.tokens))
+    return hasKnownTelemetry ? 'live' : 'partial'
+  }
+  if (usage.timeStatus === 'closed') return 'complete'
+  return undefined
+}
+
+/** Custo real agregado (`usage.tokens.cost`), quando > 0. */
+export function itemCostUsd(usage: Pick<ItemUsage, 'tokens'> | null | undefined): number | undefined {
+  const cost = usage?.tokens?.cost
+  return typeof cost === 'number' && Number.isFinite(cost) && cost > 0 ? cost : undefined
+}
+
+/** Custo aproximado pronto para exibição (`~$0,34`); `undefined` quando ausente/zero. */
+export function formatCostUsdApprox(cost: number | null | undefined): string | undefined {
+  if (typeof cost !== 'number' || !Number.isFinite(cost) || cost <= 0) return undefined
+  return `~$${cost.toFixed(2).replace('.', ',')}`
+}
+
 export interface DispatchDurationSummary {
   completedMs: number
   completedCount: number

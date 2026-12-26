@@ -19,6 +19,7 @@ import {
   createItemDelegationResolver,
   extractDelegationRefs,
   MAX_DELEGATION_DEPTH,
+  normalizeDelegationSessionId,
   parseModelWithEffort,
   type DelegationContextRef,
   type DelegationEdgeRef,
@@ -1410,11 +1411,15 @@ function collectItemInsights(ctx: {
     positiveMs(itemRow?.created_at) ??
     positiveMs(itemRow?.updated_at) ??
     parseUtcTimestampMs(itemRow?.created_at)
+  const closedAtMs = positiveMs(itemRow?.closed_at)
   const windowEndMs =
-    positiveMs(itemRow?.closed_at) ??
+    closedAtMs ??
     positiveMs(itemRow?.last_activity_at) ??
     positiveMs(itemRow?.updated_at) ??
     nowMs
+  // Itens abertos seguem até agora na expansão da cadeia: handoffs/workers recentes
+  // não podem ser descartados por um `last_activity_at` defasado do board.
+  const delegationWindowEndMs = closedAtMs ?? nowMs
 
   const linkRows = queryRows<{ kind?: unknown; ref?: unknown }>(
     botItemsDb,
@@ -1513,12 +1518,37 @@ function collectItemInsights(ctx: {
   const delegationContexts = allContextRows
     .map(contextRowToDelegationRef)
     .filter((entry): entry is DelegationContextRef => Boolean(entry))
+  const delegationTargetIds = new Set<string>()
+  for (const edge of delegationEdges) {
+    const target = normalizeDelegationSessionId(edge.target)
+    if (target) delegationTargetIds.add(target)
+  }
+  for (const message of messagesById.values()) {
+    const target = normalizeDelegationSessionId(message.toHandle)
+    if (target) delegationTargetIds.add(target)
+  }
+  const ownerRootSessions: string[] = []
+  const seenOwnerRoots = new Set<string>()
+  const addOwnerRoot = (sessionId: string | undefined): void => {
+    const clean = nonEmptyString(sessionId)
+    if (!clean) return
+    const key = clean.toLowerCase()
+    if (seenOwnerRoots.has(key)) return
+    seenOwnerRoots.add(key)
+    ownerRootSessions.push(clean)
+  }
+  addOwnerRoot(itemChatId)
+  for (const creator of directCreators) {
+    const normalized = normalizeDelegationSessionId(creator)
+    if (normalized && delegationTargetIds.has(normalized)) continue
+    addOwnerRoot(creator)
+  }
   const delegationInput = {
     linkRefs: allLinkRefs,
     eventTexts: eventRefs.texts,
-    rootSessions: [...(itemChatId ? [itemChatId] : []), ...directCreators],
+    rootSessions: ownerRootSessions,
     ...(windowStartMs !== undefined ? { windowStartMs } : {}),
-    windowEndMs
+    windowEndMs: delegationWindowEndMs
   }
   let delegationResolver = createItemDelegationResolver({
     contexts: delegationContexts,
@@ -1811,7 +1841,22 @@ function collectItemInsights(ctx: {
       startMs: draft.startedAtMs as number,
       endMs: draft.completedAtMs as number
     }))
-  const activeWindowEndMs = Math.min(nowMs, windowEndMs)
+  let effectiveWindowEndMs = windowEndMs
+  if (closedAtMs === undefined) {
+    const latestDraftActivityMs = Math.max(
+      0,
+      ...drafts.flatMap((draft) => [draft.startedAtMs ?? 0, draft.completedAtMs ?? 0]),
+      ...resolvedDelegation.delegatedSessions.map((session) => session.createdAtMs ?? 0)
+    )
+    // Item aberto com worker/handoff mais novo que o último evento do board segue até agora.
+    if (
+      drafts.some((draft) => draft.inProgress === true) ||
+      latestDraftActivityMs > windowEndMs
+    ) {
+      effectiveWindowEndMs = Math.max(nowMs, windowEndMs)
+    }
+  }
+  const activeWindowEndMs = Math.min(nowMs, effectiveWindowEndMs)
   const workerInProgressIntervals: TimeInterval[] = drafts
     .filter((draft) => draft.inProgress === true && draft.startedAtMs !== undefined)
     .map((draft) => ({
@@ -1821,7 +1866,7 @@ function collectItemInsights(ctx: {
     .filter((interval) => interval.endMs > interval.startMs)
   const timeComputed: ItemInsightTime = computeItemTimeBreakdown({
     windowStartMs,
-    windowEndMs,
+    windowEndMs: effectiveWindowEndMs,
     workerIntervals,
     workerInProgressIntervals,
     validatorIntervals,

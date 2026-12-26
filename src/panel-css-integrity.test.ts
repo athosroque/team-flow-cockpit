@@ -731,10 +731,21 @@ test('Item 172: Drawer em grid compacto 2 colunas, stepper 4 estágios e Finaliz
     '.drawer-meta-grid',
     '.drawer-meta-participants',
     '.drawer-meta-cell',
+    '.drawer-meta-head',
+    '.drawer-kpi-main',
+    '.drawer-kpi-sub',
+    '.drawer-next-banner',
+    '.drawer-live-chip',
+    '.drawer-telemetry-badge',
+    '.drawer-status-running',
+    '.drawer-done-preview',
+    '.done-numbered-list',
+    '.done-num',
     '.owner-engine',
     '.drawer-participant-step',
     '.drawer-meta-label',
     '.drawer-meta-value',
+    '.drawer-participant-link',
     '.ci-pill.is-passing',
     '.ci-pill.is-failing',
     '.ci-pill.is-pending',
@@ -755,7 +766,13 @@ test('Item 172: Drawer em grid compacto 2 colunas, stepper 4 estágios e Finaliz
   assert.equal(value.get('min-width'), '0')
   assert.equal(value.get('flex-wrap'), 'wrap')
   const participantsCell = declarationsFor(rules, '.drawer-meta-participants', 420)
-  assert.equal(participantsCell.get('grid-column'), '1 / -1')
+  assert.equal(participantsCell.get('grid-column'), undefined)
+  assert.equal(participantsCell.get('min-width'), '0')
+  const nextBanner = declarationsFor(rules, '.drawer-next-banner', 420)
+  assert.equal(nextBanner.get('min-width'), '0')
+  assert.equal(nextBanner.get('overflow-wrap'), 'anywhere')
+  const doneNum = declarationsFor(rules, '.done-num', 420)
+  assert.equal(doneNum.get('flex'), '0 0 auto')
   const ownerEngine = declarationsFor(rules, '.owner-engine', 420)
   assert.equal(ownerEngine.get('white-space'), 'nowrap')
   assert.equal(ownerEngine.get('flex-shrink'), '0')

@@ -3,11 +3,13 @@ import { deriveItemOrigin } from './graph-builder'
 import {
   doneMarkerFor,
   escapeHtml,
+  formatDrawerFooterStamps,
   formatInline,
   formatInlinePlain,
   hideLongHexIds,
   parseDescriptionBlocks,
   renderDescriptionHtml,
+  renderDoneCriteriaNumbered,
   renderDoneMeans,
   renderNextStepFlow,
   resolveDescriptionOrigin,
@@ -316,4 +318,38 @@ test('origem da Descrição: badge real e sem falso Via <dono>', () => {
   assert.deepEqual(resolveDescriptionOrigin('Alice', 'Dev Bot', 'Dev Bot'), {
     requester: 'Alice'
   })
+})
+
+test('drawer-text: critérios (1)/(2)/(3) separados e lista numerada simétrica', () => {
+  const criteria = splitDoneCriteria('(1) Primeiro critério (2) Segundo critério (3) Terceiro critério')
+  assert.deepEqual(
+    criteria.map((item) => item.text),
+    ['Primeiro critério', 'Segundo critério', 'Terceiro critério']
+  )
+  const html = renderDoneCriteriaNumbered(
+    '(1) Primeiro critério (2) Segundo critério (3) Terceiro critério',
+    'in-progress'
+  )
+  assert.ok(html.includes('done-numbered-list'))
+  assert.equal((html.match(/class="done-num"/g) ?? []).length, 3)
+  assert.ok(html.includes('class="done-num" aria-hidden="true">1</span>'))
+  assert.ok(html.includes('class="done-num" aria-hidden="true">2</span>'))
+  assert.ok(html.includes('class="done-num" aria-hidden="true">3</span>'))
+  assert.ok(html.includes('Primeiro critério'))
+  assert.ok(html.includes('Terceiro critério'))
+  assert.equal(html.includes('(1)'), false)
+  assert.equal(html.includes('(2)'), false)
+
+  const single = renderDoneCriteriaNumbered('Testes verdes.', 'in-progress')
+  assert.ok(single.includes('done-single'))
+  assert.equal(single.includes('done-num'), false)
+})
+
+test('drawer-text: rodapé vivo usa última atividade real em BRT com idade relativa', () => {
+  const created = Date.UTC(2026, 11, 26, 14, 7, 0)
+  const active = Date.UTC(2026, 11, 26, 14, 42, 0)
+  const now = active + 12_000
+  const label = formatDrawerFooterStamps(created, active, now)
+  assert.equal(label, 'Criado 26/12 11:07 BRT · Ativo 26/12 11:42 BRT (há 12s)')
+  assert.equal(formatDrawerFooterStamps(created, undefined, now), 'Criado 26/12 11:07 BRT · Ativo —')
 })

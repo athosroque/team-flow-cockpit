@@ -19,6 +19,7 @@ import type {
 import {
   createItemDelegationResolver,
   modelLabelForModelSource,
+  normalizeDelegationSessionId,
   parseModelWithEffort,
   type DelegationEdgeRef,
   type DelegationMessageRef
@@ -1591,6 +1592,17 @@ export async function readLocalUsage(
       delegations: dockDelegations,
       messages: delegationMessages
     })
+    // Sessões que já são alvo de alguma delegação nunca contam como raiz do item:
+    // o criador de um dispatch delegado (ex.: Orca-Dev) não pode virar "principal".
+    const delegationTargetIds = new Set<string>()
+    for (const edge of dockDelegations) {
+      const target = normalizeDelegationSessionId(edge.target)
+      if (target) delegationTargetIds.add(target)
+    }
+    for (const message of delegationMessages) {
+      const target = normalizeDelegationSessionId(message.toHandle)
+      if (target) delegationTargetIds.add(target)
+    }
 
     // 4) Tempo/tokens do item: workers (diretos + delegados por msg) + bot principal + handoffs.
     for (const item of items) {
@@ -1624,10 +1636,26 @@ export async function readLocalUsage(
         seenDirectCreators.add(key)
         directCreators.push(creator)
       }
+      const ownerRootSessions: string[] = []
+      const seenOwnerRoots = new Set<string>()
+      const addOwnerRoot = (sessionId: string | undefined): void => {
+        const clean = sessionId?.trim()
+        if (!clean) return
+        const key = clean.toLowerCase()
+        if (seenOwnerRoots.has(key)) return
+        seenOwnerRoots.add(key)
+        ownerRootSessions.push(clean)
+      }
+      addOwnerRoot(item.chatId)
+      for (const creator of directCreators) {
+        const normalized = normalizeDelegationSessionId(creator)
+        if (normalized && delegationTargetIds.has(normalized)) continue
+        addOwnerRoot(creator)
+      }
       const resolved = delegationResolver({
         linkRefs: allLinksByItemUid.get(item.uid) ?? [],
         eventTexts: itemEventTextsByUid.get(item.uid) ?? [],
-        rootSessions: [...(item.chatId ? [item.chatId] : []), ...directCreators],
+        rootSessions: ownerRootSessions,
         ...(item.createdAtMs !== undefined ? { windowStartMs: item.createdAtMs } : {}),
         windowEndMs: item.closedAtMs ?? now
       })
@@ -1671,13 +1699,19 @@ export async function readLocalUsage(
       }
       const totalTokens = emptyTokens()
       let hasAnyTokens = false
-      let tokensPartial = false
+      let dispatchTelemetryIncomplete = false
       for (const dispatchId of dispatchIds) {
         const dispatch = snapshot.dispatches[dispatchId]
-        if (!dispatch?.tokens) continue
-        addTokenTotals(totalTokens, dispatch.tokens)
-        hasAnyTokens = true
-        if (dispatch.tokensPartial) tokensPartial = true
+        if (!dispatch) continue
+        if (dispatch.tokens) {
+          addTokenTotals(totalTokens, dispatch.tokens)
+          hasAnyTokens = true
+        }
+        if (dispatch.timingStatus === 'no-end' && dispatch.dispatchedAtMs !== undefined) {
+          dispatchTelemetryIncomplete = true
+        }
+        const natives = assigneeNativesByDispatch.get(dispatchId) ?? []
+        if (!dispatch.tokens && natives.length === 0) dispatchTelemetryIncomplete = true
       }
 
       const principalChatIds: string[] = []
@@ -1690,18 +1724,24 @@ export async function readLocalUsage(
         seenPrincipal.add(key)
         principalChatIds.push(clean)
       }
-      // Preserva a semântica existente: criadores dos despachos diretos são o bot principal.
+      const isDelegatedCreator = (creator: string): boolean => {
+        if (delegatedSessionIds.has(creator.toLowerCase())) return true
+        const normalized = normalizeDelegationSessionId(creator)
+        return Boolean(normalized && delegationTargetIds.has(normalized))
+      }
+      // Preserva a semântica existente: criadores dos despachos diretos são o bot principal,
+      // exceto sessões reconhecidas como delegadas (nunca atribuir chat de outro bot ao dono).
       for (const entry of directContexts.values()) {
         const creator = entry.creatorSessionId?.trim()
         if (!creator) continue
-        if (delegatedSessionIds.has(creator.toLowerCase())) continue
+        if (isDelegatedCreator(creator)) continue
         addPrincipal(creator)
       }
       if (principalChatIds.length === 0) {
         for (const entry of itemContexts) {
           const creator = entry.creatorSessionId?.trim()
           if (!creator) continue
-          if (delegatedSessionIds.has(creator.toLowerCase())) continue
+          if (isDelegatedCreator(creator)) continue
           addPrincipal(creator)
         }
       }
@@ -1713,6 +1753,10 @@ export async function readLocalUsage(
         addPrincipal(item.chatId)
       }
       const claimedSessionNatives = new Set<string>()
+      const principalTelemetryMissing = principalChatIds.some((chatId) => {
+        const natives = lookupNatives(nativeMap, chatId)
+        return natives.length === 0 && !sessionModels[chatId.toLowerCase()]
+      })
       let principal: ItemPrincipalUsage | undefined
       if (principalChatIds.length > 0) {
         principal = { chatId: principalChatIds[0] }
@@ -1734,7 +1778,6 @@ export async function readLocalUsage(
               principal.tokens = tokens
               addTokenTotals(totalTokens, tokens)
               hasAnyTokens = true
-              if (timeStatus === 'running') tokensPartial = true
             }
             // Rodadas reais do chat principal na mesma janela do item (OpenCode e Antigravity),
             // sem herdar séries de outros chats; 0 rodadas/sem telemetria degrada sem série.
@@ -1748,6 +1791,7 @@ export async function readLocalUsage(
 
       const delegatedSessions: DelegatedSessionUsage[] = []
       const delegatedWindowEnd = item.closedAtMs ?? now
+      let delegatedTelemetryMissing = false
       for (const resolvedSession of resolved.delegatedSessions) {
         const sessionId = resolvedSession.sessionId
         const key = sessionId.toLowerCase()
@@ -1758,6 +1802,9 @@ export async function readLocalUsage(
           claimedSessionNatives.add(nativeId)
           natives.push(nativeId)
         }
+        const sessionModel = sessionModels[key]
+        const telemetryKnown = natives.length > 0 || Boolean(sessionModel)
+        if (timeStatus === 'running' && !telemetryKnown) delegatedTelemetryMissing = true
         const fromMs = resolvedSession.createdAtMs ?? item.createdAtMs
         let sessionTokens: TokenUsageSummary | undefined
         let sessionRounds: TokenRoundSeries | undefined
@@ -1771,10 +1818,8 @@ export async function readLocalUsage(
             )
             addTokenTotals(totalTokens, sessionTokens)
             hasAnyTokens = true
-            if (timeStatus === 'running') tokensPartial = true
           }
         }
-        const sessionModel = sessionModels[key]
         const parsedSessionModel = parseModelWithEffort(sessionModel?.model)
         const modelLabel = modelLabelForModelSource(sessionModel?.model)
         const effort = parsedSessionModel.effort ?? sessionModel?.effort
@@ -1803,14 +1848,38 @@ export async function readLocalUsage(
           ...(modelLabel ? { modelLabel } : {}),
           ...(sessionTokens ? { tokens: sessionTokens } : {}),
           ...(sessionRounds ? { rounds: sessionRounds } : {}),
-          ...(sessionTokens && timeStatus === 'running' ? { tokensPartial: true } : {}),
+          ...(timeStatus === 'running' && !telemetryKnown ? { tokensPartial: true } : {}),
           ...(resolvedSession.workerDispatchIds.length > 0
             ? { workerDispatchIds: resolvedSession.workerDispatchIds }
             : {})
         })
       }
 
-      if (hasAnyTokens && timeStatus === 'running') tokensPartial = true
+      const executionCandidates: number[] = []
+      for (const resolvedSession of resolved.delegatedSessions) {
+        if (
+          typeof resolvedSession.createdAtMs === 'number' &&
+          Number.isFinite(resolvedSession.createdAtMs)
+        ) {
+          executionCandidates.push(resolvedSession.createdAtMs)
+        }
+      }
+      for (const entry of itemContexts) {
+        if (typeof entry.dispatchedAtMs === 'number' && Number.isFinite(entry.dispatchedAtMs)) {
+          executionCandidates.push(entry.dispatchedAtMs)
+        }
+      }
+      const earliestExecutionMs =
+        executionCandidates.length > 0 ? Math.min(...executionCandidates) : undefined
+      const executionStartedAtMs =
+        earliestExecutionMs === undefined
+          ? undefined
+          : item.createdAtMs !== undefined
+            ? Math.max(item.createdAtMs, earliestExecutionMs)
+            : earliestExecutionMs
+      const tokensPartial =
+        dispatchTelemetryIncomplete ||
+        (timeStatus === 'running' && (principalTelemetryMissing || delegatedTelemetryMissing))
       const finalizedTotal = hasAnyTokens ? finalizeTokens(totalTokens) : undefined
       const record: LocalItemUsageRecord = {
         uid: item.uid,
@@ -1819,6 +1888,7 @@ export async function readLocalUsage(
         ...(item.chatId ? { chatId: item.chatId } : {}),
         ...(item.createdAtMs !== undefined ? { createdAtMs: item.createdAtMs } : {}),
         ...(item.closedAtMs !== undefined ? { closedAtMs: item.closedAtMs } : {}),
+        ...(executionStartedAtMs !== undefined ? { executionStartedAtMs } : {}),
         timeStatus,
         ...(principal ? { principal } : {}),
         ...(finalizedTotal ? { tokens: finalizedTotal } : {}),

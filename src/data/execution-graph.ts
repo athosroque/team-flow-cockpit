@@ -12,7 +12,8 @@ import type {
   ModelStatus,
   TaskFlowItem,
   TokenRoundSeries,
-  TokenUsageSummary
+  TokenUsageSummary,
+  WorkerExecution
 } from '../types'
 import { agentIconFor } from './agent-icons'
 import {
@@ -178,6 +179,7 @@ export interface ExecutionGraphNode {
   tokensTotal?: number
   failureSummary?: string
   rawFailure?: string
+  currentTool?: string
   executionActive?: boolean
   delegatedSession?: DelegatedSessionUsage
   usage?: DispatchUsage
@@ -588,6 +590,25 @@ function createWorkerBadge(peakPct: number | undefined, durationLabel: string): 
   return '—'
 }
 
+function createRootBadge(
+  peakPct: number | undefined,
+  roundCount: number | undefined,
+  durationLabel: string,
+  localize: (text: string) => string
+): string {
+  const peakText = peakPct !== undefined ? `${Math.round(peakPct)}%` : ''
+  const roundText =
+    typeof roundCount === 'number' && roundCount > 0
+      ? localize(formatRoundCount(roundCount))
+      : ''
+  if (peakText && roundText) return `${peakText} · ${roundText}`
+  if (peakText && durationLabel) return `${peakText} · ${durationLabel}`
+  if (peakText) return `${peakText} · —`
+  if (roundText) return roundText
+  if (durationLabel) return durationLabel
+  return '—'
+}
+
 function createDelegatedBadge(
   node: ExecutionGraphNode,
   localize: (text: string) => string
@@ -630,7 +651,8 @@ function isAuditorIdentity(name: string, folder: string, participant?: ItemParti
 function applySessionTelemetry(
   node: ExecutionGraphNode,
   session: DelegatedSessionUsage,
-  ownerBot: ExecutionGraphBotRef | undefined
+  ownerBot: ExecutionGraphBotRef | undefined,
+  bots: readonly ExecutionGraphBotRef[]
 ): void {
   node.delegatedSession = session
   if (!node.sessionId) node.sessionId = cleanText(session.sessionId) || undefined
@@ -649,7 +671,14 @@ function applySessionTelemetry(
     node.rounds = series
     node.roundCount = series.total > 0 ? series.total : series.rounds.length
   }
-  const cap = effectiveContextCap(session.modelContextLimit ?? ownerBot?.modelContextLimit)
+  const matchedBot = findBotByIdentity(
+    bots,
+    session.targetBotId ?? session.botId,
+    session.targetBotName
+  )
+  const cap = effectiveContextCap(
+    session.modelContextLimit ?? matchedBot?.modelContextLimit ?? ownerBot?.modelContextLimit
+  )
   node.contextLimit = cap
   const peak = series ? finiteNonNegative(series.peakContext) : undefined
   if (peak !== undefined && cap > 0) {
@@ -756,8 +785,19 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     const key = normKey(id)
     if (key && entry && !usageByKey.has(key)) usageByKey.set(key, { id, usage: entry })
   }
-  const activeWorkers = Array.isArray(ownerBot?.activeWorkers) ? ownerBot.activeWorkers : []
-  const activeByKey = new Map<string, (typeof activeWorkers)[number]>()
+  const activeWorkers: WorkerExecution[] = []
+  const seenActiveWorkers = new Set<string>()
+  const addActiveWorkers = (list: readonly WorkerExecution[] | undefined): void => {
+    for (const worker of list ?? []) {
+      const key = normKey(worker?.dispatchId)
+      if (!key || !worker || seenActiveWorkers.has(key)) continue
+      seenActiveWorkers.add(key)
+      activeWorkers.push(worker)
+    }
+  }
+  addActiveWorkers(ownerBot?.activeWorkers)
+  for (const bot of input.bots ?? []) addActiveWorkers(bot.activeWorkers)
+  const activeByKey = new Map<string, WorkerExecution>()
   for (const worker of activeWorkers) {
     const key = normKey(worker?.dispatchId)
     if (key && worker && !activeByKey.has(key)) activeByKey.set(key, worker)
@@ -918,7 +958,7 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
       .map((key) => sessionToNode.get(normKey(key)))
       .find((candidate): candidate is ExecutionGraphNode => Boolean(candidate))
     if (matched) {
-      if (!matched.delegatedSession) applySessionTelemetry(matched, session, ownerBot)
+      if (!matched.delegatedSession) applySessionTelemetry(matched, session, ownerBot, bots)
       registerSessionKeys(matched, keys)
       if (!matched.chatId) matched.chatId = cleanText(session.chatId ?? session.sessionId) || undefined
       if (!matched.sessionId) matched.sessionId = cleanText(session.sessionId) || undefined
@@ -939,7 +979,7 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
       `delegated-${allDelegatedNodes.length}`
     const nodeId = isValidator ? `validator:${handoffId}` : `handoff:${handoffId}`
     const node = buildDelegatedNode(isValidator ? 'validator' : 'handoff', nodeId, undefined, session)
-    applySessionTelemetry(node, session, ownerBot)
+    applySessionTelemetry(node, session, ownerBot, bots)
     registerSessionKeys(node, keys)
     const dispatchIds = Array.isArray(session.workerDispatchIds) ? session.workerDispatchIds : []
     if (isValidator) {
@@ -1111,6 +1151,9 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     if (modelStatus) node.modelStatus = modelStatus
     if (modelShort) node.modelShort = modelShort
     if (timelineNode?.timestampMs !== undefined) node.timestampMs = timelineNode.timestampMs
+    const runningWorker = inProgress || status.tone === 'st-work'
+    const currentTool = runningWorker ? cleanText(activeWorker?.currentTool) : ''
+    if (currentTool) node.currentTool = currentTool.slice(0, 90)
     node.executionActive = Boolean(activeWorker)
     workers.push(node)
   }
@@ -1208,13 +1251,19 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
   const rootDurationMs = itemDurationMs(usage, nowMs)
   const rootDurationLabel =
     rootDurationMs !== undefined ? formatDurationCoarse(rootDurationMs) : ''
+  const rootRoundCount =
+    principal?.rounds && principal.rounds.total > 0
+      ? principal.rounds.total
+      : principal?.rounds && principal.rounds.rounds.length > 0
+        ? principal.rounds.rounds.length
+        : undefined
   const rootChatPart = rootChatId ? `chat ${shortId(rootChatId)}` : localize('Coordenação do item')
   rootNode.label = ownerName
   rootNode.roleTag = localize('Bot principal')
   rootNode.subtitle = rootChatPart
   rootNode.badge =
-    rootPeakPct !== undefined
-      ? createWorkerBadge(rootPeakPct, rootDurationLabel)
+    rootPeakPct !== undefined || rootRoundCount !== undefined
+      ? createRootBadge(rootPeakPct, rootRoundCount, rootDurationLabel, localize)
       : rootDurationLabel || (rootChatId ? `chat ${shortId(rootChatId)}` : '—')
   rootNode.tone = 'blue'
   rootNode.statusLabel = rootStatusLabel
@@ -1233,6 +1282,7 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
   if (rootChatId) rootNode.chatId = rootChatId
   if (principal?.tokens) rootNode.tokens = principal.tokens
   if (principal?.rounds) rootNode.rounds = principal.rounds
+  if (rootRoundCount !== undefined) rootNode.roundCount = rootRoundCount
   if (usage?.tokensPartial !== undefined) rootNode.tokensPartial = usage.tokensPartial
   if (principal?.modelContextLimit !== undefined) rootNode.modelContextLimit = principal.modelContextLimit
   if (finiteTimestamp(usage?.createdAtMs) !== undefined) rootNode.startedAtMs = usage?.createdAtMs

@@ -189,6 +189,8 @@ function makeSnapshot(): TelemetrySnapshot {
     items: [
       makeItem(143, 'Exibir insights no Drawer', {
         linkedDispatches: ['ctx_a1', 'ctx_b2'],
+        doneMeans: 'Critério A; Critério B',
+        fullDoneMeans: 'Critério A; Critério B',
         tasks: {
           done: 1,
           total: 2,
@@ -1203,6 +1205,15 @@ test('Drawer Item 161: fluxo Dono → Executor, Handoff → Bot com Abrir chat e
   assert.ok(flowRow.includes('assets/bot-mascots/A1.svg'))
   assert.ok(flowRow.includes('assets/bot-mascots/C1.svg'))
   assert.equal((flowRow.match(/class="avatar xs"/g) ?? []).length, 2)
+  assert.equal(flowRow.includes('owner-model'), false)
+  assert.equal(flowRow.includes('owner-engine'), false)
+  assert.equal(flowRow.includes('owner-chip'), false)
+  const ownerChip = /class="drawer-participant drawer-participant-owner[^"]*"[^>]*title="([^"]*)"/.exec(flowRow)
+  assert.ok(ownerChip, 'chip compacto do dono deve ter title com detalhes')
+  assert.ok(ownerChip[1].includes('Team lead-3D (dono)'))
+  assert.ok(ownerChip[1].includes('Motor OpenCode'))
+  assert.ok(ownerChip[1].includes('Modelo OpenCode Go'))
+  assert.ok(flowRow.includes('class="drawer-flow-name"'))
 
   const handoffStart = html.indexOf('data-exec-handoff="handoff-1"')
   assert.ok(handoffStart > 0)
@@ -1294,6 +1305,13 @@ test('Drawer Item 161: fatiamento compacto, leituras deduplicadas, tempo separad
   const tokenRow = tokenStart >= 0 ? html.slice(tokenStart, tokenEnd > tokenStart ? tokenEnd : undefined) : ''
   assert.ok(tokenRow.includes('item-cache-hit'))
   assert.ok(tokenRow.includes('cache hit ~96,8% · 17,9M lidos'))
+  assert.ok(tokenRow.includes('class="exec-token-seg"'))
+  assert.ok(tokenRow.includes('↑ 590,0k'))
+  assert.ok(tokenRow.includes('↓ 12,0k'))
+  assert.ok(tokenRow.includes('class="exec-token-sep"'))
+  const tokenText = tokenRow.replace(/<[^>]*>/g, '')
+  assert.ok(tokenText.includes('↑ 590,0k · ↓ 12,0k'))
+  assert.equal(/(\d|k|M)[↓↻]/.test(tokenText), false)
 
   harness.openItem(findItem(harness, 150))
   await harness.flush()
@@ -1504,20 +1522,27 @@ test('Drawer Item 161: Tarefas com barra, PRONTO QUANDO recolhido e Auditoria no
 
   assert.ok(html.includes('data-dom-key="drawer-done"'))
   assert.ok(html.includes('data-drawer-done-state="collapsed"'))
+  assert.ok(html.includes('data-open="false"'))
   assert.ok(html.includes('data-toggle-drawer-done="1" aria-expanded="false"'))
   assert.ok(html.includes('▸ Expandir'))
-  const doneSummary = /<p class="drawer-done-summary"[^>]*>([\s\S]*?)<\/p>/.exec(html)?.[1] ?? ''
-  assert.ok(doneSummary.includes('Critério A'))
-  assert.ok(html.includes('data-dom-key="drawer-done-body" hidden'))
+  assert.ok(html.includes('Pronto quando (2 critérios)'))
+  const donePreview = /<p class="drawer-done-preview"[^>]*>([\s\S]*?)<\/p>/.exec(html)?.[1] ?? ''
+  assert.ok(donePreview.includes('Critério A'))
+  assert.equal(html.includes('data-dom-key="drawer-done-body" hidden'), true)
+  assert.ok(html.includes('data-dom-key="drawer-done-body" hidden></div>'))
   clickDrawerControl(harness, { toggleDrawerDone: '1' })
   html = harness.drawer.innerHTML
   assert.ok(html.includes('data-drawer-done-state="expanded"'))
+  assert.ok(html.includes('data-open="true"'))
   assert.ok(html.includes('data-toggle-drawer-done="1" aria-expanded="true"'))
   assert.ok(html.includes('▾ Recolher'))
   assert.equal(html.includes('data-dom-key="drawer-done-body" hidden'), false)
+  assert.equal(html.includes('drawer-done-preview'), false)
   assert.ok(html.includes('Próximo passo'))
   assert.ok(html.includes('Validar entrega final no harness'))
   assert.ok(html.includes('Critério B'))
+  assert.ok(html.includes('class="done-num" aria-hidden="true">1</span>'))
+  assert.ok(html.includes('class="done-num" aria-hidden="true">2</span>'))
 
   assert.ok(html.includes('data-insights-audit-expanded="false"'))
   assert.ok(html.includes('data-toggle-drawer-audit="1" aria-expanded="false"'))
@@ -1669,5 +1694,310 @@ test('Drawer Item 172: BOTS PARTICIPANTES inclui handoffs frescos (Orca-Dev) mes
   assert.ok(html.includes('Orca-Dev · Handoff'))
   assert.ok(html.includes('data-exec-graph-node="root"'))
   assert.equal(html.includes('Validador-Entregas'), false)
+  harness.closeDrawer()
+})
+
+test('Item 178: cabeçalho EXECUÇÕES alinha Handoffs (H) aos nós delegados do Grafo DAG', async () => {
+  const harness = await prepareTest()
+  const devBot: BotNode = {
+    ...makeBot(),
+    id: 'bot-orca-dev',
+    name: 'Orca-Dev',
+    folder: 'orca-dev',
+    roleLabel: 'Dev',
+    fullRoleLabel: 'Dev',
+    avatar: { kind: 'asset', src: 'assets/bot-mascots/C1.svg' },
+    accentHex: '#0284c7'
+  }
+  const valBot: BotNode = {
+    ...makeBot(),
+    id: 'bot-val-185',
+    name: 'Validador-Entregas',
+    folder: 'validador-entregas',
+    roleLabel: 'Validador',
+    fullRoleLabel: 'Validador',
+    avatar: { kind: 'asset', src: 'assets/bot-mascots/D1.svg' },
+    accentHex: '#7c3aed'
+  }
+  const item185 = makeItem(185, 'Item 185 com 7 nós no grafo', {
+    ownerBotId: 'bot-team',
+    ownerBotName: 'Team lead-3D',
+    assigneeBotName: 'Validador-Entregas',
+    linkedDispatches: ['ctx_185_w1', 'ctx_185_w2', 'ctx_185_w3', 'ctx_185_w4'],
+    updatedAtMs: NOW - 1_000,
+    usage: {
+      timeStatus: 'running',
+      createdAtMs: NOW - 3_600_000,
+      tokensPartial: false,
+      tokens: { input: 1_000, output: 100, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+      principal: {
+        chatId: 'chat-185-owner',
+        tokens: { input: 1_000, output: 100, cacheRead: 0, cacheWrite: 0, reasoning: 0 }
+      },
+      delegatedSessions: [
+        {
+          sessionId: 'sess-185-dev',
+          chatId: 'sess-185-dev',
+          messageId: 'msg-185-dev',
+          depth: 1,
+          createdAtMs: NOW - 3_000_000,
+          targetBotId: 'bot-orca-dev',
+          targetBotName: 'Orca-Dev',
+          targetBotFolder: 'orca-dev'
+        }
+      ]
+    }
+  })
+  const insights185: ItemInsights = {
+    ...emptyInsights(185, { found: true }),
+    handoffs: [
+      {
+        id: 'handoff-185',
+        sessionId: 'sess-185-dev',
+        chatId: 'sess-185-dev',
+        messageId: 'msg-185-dev',
+        handoffMessageId: 'msg-185-dev',
+        subject: 'Delegar entrega 185',
+        depth: 1,
+        createdAtMs: NOW - 3_000_000,
+        targetBotId: 'bot-orca-dev',
+        targetBotName: 'Orca-Dev',
+        targetBotFolder: 'orca-dev',
+        workerDispatchIds: [],
+        workers: []
+      }
+    ],
+    workers: { total: 0, highContextCount: 0, items: [] }
+  }
+  const current = harness.currentSnapshot()
+  await harness.updateSnapshot({
+    bots: [
+      ...current.bots.filter((bot) => bot.id !== 'bot-orca-dev' && bot.id !== 'bot-val-185'),
+      devBot,
+      valBot
+    ],
+    sessionBots: {},
+    items: [...current.items.filter((entry) => entry.number !== 185), item185]
+  })
+  harness.responders.set(185, () => insights185)
+  harness.openItem(findItem(harness, 185))
+  await harness.flush()
+
+  clickDrawerControl(harness, { execView: 'list' })
+  let html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-view-active="list"'))
+  assert.equal(
+    /class="exec-counts"[^>]*>([^<]*)</.exec(html)?.[1] ?? '',
+    'Workers (4) · Bot principal (1) · Handoffs (2)'
+  )
+
+  clickDrawerControl(harness, { execView: 'graph' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-count="7"'))
+  assert.equal(
+    /class="exec-counts"[^>]*>([^<]*)</.exec(html)?.[1] ?? '',
+    'Workers (4) · Bot principal (1) · Handoffs (2)'
+  )
+  harness.closeDrawer()
+})
+
+test('Item 178: Pronto quando recolhido por padrão, expande sem duplicar preview e preserva estado no patch', async () => {
+  const harness = await prepareTest()
+  const item = makeItem(180, 'Item 178 pronto quando', {
+    status: 'in-progress',
+    nextStepLabel: 'Rodar estágio 1 · depois abrir PR',
+    fullNextStepLabel: 'Rodar estágio 1 · depois abrir PR',
+    doneMeans: '(1) Critério Alfa (2) Critério Beta (3) Critério Gama',
+    fullDoneMeans: '(1) Critério Alfa (2) Critério Beta (3) Critério Gama',
+    updatedAtMs: NOW - 1_000
+  })
+  const current = harness.currentSnapshot()
+  await harness.updateSnapshot({
+    items: [...current.items.filter((entry) => entry.number !== 180), item]
+  })
+  harness.openItem(findItem(harness, 180))
+  await harness.flush()
+  let html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-drawer-done-state="collapsed"'))
+  assert.ok(html.includes('data-open="false"'))
+  assert.ok(html.includes('Pronto quando (3 critérios)'))
+  assert.ok(html.includes('drawer-done-preview'))
+  assert.ok(html.includes('data-dom-key="drawer-done-body" hidden></div>'))
+  assert.ok(html.includes('Próximo passo'))
+  assert.ok(html.includes('drawer-next-banner'))
+  const bannerPos = html.indexOf('drawer-next-banner')
+  assert.ok(bannerPos >= 0 && bannerPos < html.indexOf('data-dom-key="drawer-meta-grid"'))
+  assert.ok(bannerPos < html.indexOf('data-dom-key="drawer-done"'))
+
+  clickDrawerControl(harness, { toggleDrawerDone: '1' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-drawer-done-state="expanded"'))
+  assert.ok(html.includes('data-open="true"'))
+  assert.equal(html.includes('drawer-done-preview'), false)
+  assert.equal((html.match(/Critério Alfa/g) ?? []).length, 1)
+  assert.equal((html.match(/class="done-num"/g) ?? []).length, 3)
+  assert.ok(html.includes('class="done-num" aria-hidden="true">1</span>'))
+  assert.ok(html.includes('class="done-num" aria-hidden="true">2</span>'))
+  assert.ok(html.includes('class="done-num" aria-hidden="true">3</span>'))
+  assert.equal(html.includes('data-dom-key="drawer-done-body" hidden'), false)
+
+  await harness.updateSnapshot({})
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-drawer-done-state="expanded"'))
+  assert.ok(html.includes('data-open="true"'))
+  assert.equal(html.includes('drawer-done-preview'), false)
+  assert.equal(html.includes('data-dom-key="drawer-done-body" hidden'), false)
+  assert.equal((html.match(/Critério Alfa/g) ?? []).length, 1)
+
+  clickDrawerControl(harness, { toggleDrawerDone: '1' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-drawer-done-state="collapsed"'))
+  assert.ok(html.includes('data-open="false"'))
+  assert.ok(html.includes('drawer-done-preview'))
+  harness.closeDrawer()
+})
+
+test('Item 178: waiting com handoff ativo usa status verde Em execução e badge neutro; partial real segue âmbar', async () => {
+  const harness = await prepareTest()
+  const devBot: BotNode = {
+    ...makeBot(),
+    id: 'bot-orca-dev',
+    name: 'Orca-Dev',
+    folder: 'orca-dev',
+    roleLabel: 'Dev',
+    fullRoleLabel: 'Dev',
+    avatar: { kind: 'asset', src: 'assets/bot-mascots/C1.svg' },
+    accentHex: '#0284c7'
+  }
+  const itemWaiting = makeItem(181, 'Item waiting com handoff ativo', {
+    status: 'waiting',
+    currentStage: 'autor',
+    nextStepLabel: 'Orca-Dev rodando Estágio 1/2 · depois abrir PR',
+    fullNextStepLabel: 'Orca-Dev rodando Estágio 1/2 · depois abrir PR',
+    handoffTargetName: 'Orca-Dev',
+    handoffTargetBotId: 'bot-orca-dev',
+    assigneeBotName: 'Orca-Dev',
+    activeWorkerCount: 1,
+    updatedAtMs: NOW - 1_000,
+    lastActivityAtMs: NOW - 4_000,
+    usage: {
+      timeStatus: 'running',
+      createdAtMs: NOW - 20 * 60_000,
+      executionStartedAtMs: NOW - 12 * 60_000,
+      tokensPartial: false,
+      tokens: {
+        input: 578_600,
+        output: 54_700,
+        cacheRead: 55_200_000,
+        cacheWrite: 0,
+        reasoning: 0,
+        cost: 0.34
+      },
+      delegatedSessions: [
+        {
+          sessionId: 'sess-orca-dev-181',
+          messageId: 'msg-181',
+          chatId: 'sess-orca-dev-181',
+          depth: 1,
+          createdAtMs: NOW - 12 * 60_000,
+          targetBotId: 'bot-orca-dev',
+          targetBotName: 'Orca-Dev',
+          targetBotFolder: 'orca-dev'
+        }
+      ]
+    }
+  })
+  const itemPartial = makeItem(182, 'Item com telemetria parcial real', {
+    status: 'in-progress',
+    updatedAtMs: NOW - 1_000,
+    usage: {
+      timeStatus: 'running',
+      createdAtMs: NOW - 5 * 60_000,
+      executionStartedAtMs: NOW - 4 * 60_000,
+      tokensPartial: true,
+      tokens: { input: 10_000, output: 2_000, cacheRead: 0, cacheWrite: 0, reasoning: 0 }
+    }
+  })
+  const current = harness.currentSnapshot()
+  await harness.updateSnapshot({
+    bots: [...current.bots.filter((bot) => bot.id !== 'bot-orca-dev'), devBot],
+    items: [...current.items.filter((entry) => entry.number !== 181 && entry.number !== 182), itemWaiting, itemPartial]
+  })
+
+  harness.openItem(findItem(harness, 181))
+  await harness.flush()
+  let html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-drawer-status="running"'))
+  assert.ok(html.includes('● Em execução · Orca-Dev'))
+  assert.ok(html.includes('Board Team lead-3D: Aguardando · Orca-Dev em execução ao vivo'))
+  assert.equal(html.includes('class="pill st-wait" title="Status do item: Aguardando"'), false)
+  assert.equal((html.match(/data-telemetry-badge="live"/g) ?? []).length, 2)
+  assert.equal(html.includes('usage-partial'), false)
+  assert.equal(html.includes('data-telemetry-badge="partial"'), false)
+  assert.ok(html.includes('ao vivo'))
+  assert.ok(html.includes('drawer-next-banner is-handoff'))
+  assert.ok(html.includes('+ 8m em fila'))
+  assert.ok(html.includes('~$0,34'))
+  assert.ok(html.includes('cache hit ~99,0% · 55,2M lidos'))
+  assert.ok(html.includes('drawer-participant-link'))
+  assert.ok(html.includes('data-open-bot="bot-orca-dev"'))
+
+  harness.openItem(findItem(harness, 182))
+  await harness.flush()
+  html = harness.drawer.innerHTML
+  assert.equal((html.match(/class="pill usage-partial"/g) ?? []).length, 2)
+  assert.equal((html.match(/>parcial</g) ?? []).length, 2)
+  assert.equal((html.match(/data-telemetry-badge="partial"/g) ?? []).length, 2)
+  assert.equal(html.includes('data-telemetry-badge="live"'), false)
+  harness.closeDrawer()
+})
+
+test('Item 178: sem fila e sem custo não exibem ruído; PR fica no card 3 dentro da grade 2x2', async () => {
+  const harness = await prepareTest()
+  const itemClean = makeItem(183, 'Item enxuto sem espera', {
+    status: 'in-progress',
+    updatedAtMs: NOW - 1_000,
+    usage: {
+      timeStatus: 'running',
+      createdAtMs: NOW - 10 * 60_000,
+      executionStartedAtMs: NOW - 10 * 60_000 + 30_000,
+      tokensPartial: false,
+      tokens: { input: 1_000, output: 500, cacheRead: 0, cacheWrite: 0, reasoning: 0 }
+    }
+  })
+  const itemPr = makeItem(184, 'Item com PR aberto', {
+    status: 'in-progress',
+    linkedPrUrl: 'https://github.com/athosroque/team-flow-cockpit/pull/184',
+    linkedPrNumber: 184,
+    linkedPrState: 'open',
+    linkedPrChecks: 'passed',
+    updatedAtMs: NOW - 1_000
+  })
+  const current = harness.currentSnapshot()
+  await harness.updateSnapshot({
+    items: [...current.items.filter((entry) => entry.number !== 183 && entry.number !== 184), itemClean, itemPr]
+  })
+
+  harness.openItem(findItem(harness, 183))
+  await harness.flush()
+  let html = harness.drawer.innerHTML
+  assert.equal(html.includes('em fila'), false)
+  assert.equal(html.includes('NaN'), false)
+  assert.equal(html.includes('~$'), false)
+  assert.equal(html.includes('~$0,00'), false)
+  assert.ok(html.includes('● Em execução · Team lead-3D'))
+
+  harness.openItem(findItem(harness, 184))
+  await harness.flush()
+  html = harness.drawer.innerHTML
+  assert.equal((html.match(/class="drawer-meta-cell/g) ?? []).length, 4)
+  const prStart = html.indexOf('class="drawer-meta-cell drawer-meta-pr"')
+  const prEnd = html.indexOf('class="drawer-meta-cell', prStart + 1)
+  const prCard = prStart >= 0 ? html.slice(prStart, prEnd > prStart ? prEnd : undefined) : ''
+  assert.ok(prCard.includes('class="pr-pill open"'))
+  assert.ok(prCard.includes('pull/184'))
+  assert.ok(prCard.includes('ci-pill is-passing'))
+  assert.ok(prCard.includes('CI aprovado'))
+  assert.equal(html.includes('PR pendente'), false)
   harness.closeDrawer()
 })

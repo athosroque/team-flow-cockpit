@@ -467,6 +467,27 @@ function toLogEntry(event: ToolLogEvent): WorkerToolLogEntry {
   }
 }
 
+/**
+ * Tempo ativo em tools observado: janela entre o 1º e o último evento real de tool no
+ * recorte (ms). Distinto do tempo corrido do worker/item; `undefined` com < 2 eventos.
+ */
+export function toolActiveDurationMs(
+  events: readonly Pick<ToolLogEvent, 'timestampMs'>[]
+): number | undefined {
+  let first: number | undefined
+  let last: number | undefined
+  let count = 0
+  for (const event of events) {
+    const timestampMs = validMs(event?.timestampMs)
+    if (timestampMs === undefined) continue
+    count += 1
+    if (first === undefined || timestampMs < first) first = timestampMs
+    if (last === undefined || timestampMs > last) last = timestampMs
+  }
+  if (count < 2 || first === undefined || last === undefined || last <= first) return undefined
+  return last - first
+}
+
 /** Compõe o mini-log final (mais recente primeiro, dedupe consecutivo, teto 5). */
 export function composeWorkerToolLog(input: ComposeWorkerToolLogInput): WorkerToolLogState {
   const nowMs = validMs(input.nowMs)
@@ -499,9 +520,11 @@ export function composeWorkerToolLog(input: ComposeWorkerToolLogInput): WorkerTo
       if (normalized) ordered.push(normalized)
     }
   }
+  const activeMs = toolActiveDurationMs(ordered.map((entry) => entry.event))
   return {
     telemetryAvailable: input.telemetryAvailable === true,
-    entries: dedupeAndCap(ordered, maxEntries).map(toLogEntry)
+    entries: dedupeAndCap(ordered, maxEntries).map(toLogEntry),
+    ...(activeMs !== undefined ? { toolActiveDurationMs: activeMs } : {})
   }
 }
 

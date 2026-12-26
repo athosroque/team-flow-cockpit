@@ -873,6 +873,59 @@ function workerExecutionActivityAtMs(worker: WorkerExecution): number | undefine
   )
 }
 
+/** Maior timestamp real de atividade do item (board, workers, tools, handoffs, principal e feed). */
+function itemLastActivityAtMs(
+  item: TaskFlowItem,
+  workers: readonly WorkerExecution[],
+  localUsage: LocalUsageSnapshot | undefined,
+  feed: readonly ActivityFeedEvent[] | undefined
+): number | undefined {
+  const linkedIds = new Set(
+    (item.linkedDispatches ?? [])
+      .map((id) => id.trim().toLowerCase())
+      .filter(Boolean)
+  )
+  const linkedWorkers = workers.filter(
+    (worker) =>
+      linkedIds.has(worker.dispatchId.trim().toLowerCase()) ||
+      (worker.itemNumber === item.number && worker.parentBotId === item.ownerBotId)
+  )
+  const workerTimes = linkedWorkers.map((worker) => workerExecutionActivityAtMs(worker))
+  const dispatchUsages = [
+    ...Object.values(item.usage?.dispatches ?? {}),
+    ...(item.linkedDispatches ?? []).map((id) => localUsage?.dispatches?.[id])
+  ]
+  const dispatchTimes = dispatchUsages.flatMap((usage) => [
+    usage?.dispatchedAtMs,
+    usage?.completedAtMs,
+    roundSeriesLastAtMs(usage?.rounds)
+  ])
+  const delegatedTimes = (item.usage?.delegatedSessions ?? []).flatMap((session) => [
+    session.createdAtMs,
+    roundSeriesLastAtMs(session.rounds)
+  ])
+  const principalTimes = [
+    roundSeriesLastAtMs(item.usage?.principal?.rounds),
+    chatSessionLastTurnAtMs(localUsage, item.usage?.principal?.chatId)
+  ]
+  const ownerKey = item.ownerBotId.trim().toLowerCase()
+  const feedTimes = (feed ?? [])
+    .filter(
+      (event) =>
+        event.itemNumber === item.number &&
+        (!event.itemOwnerBotId || event.itemOwnerBotId.trim().toLowerCase() === ownerKey)
+    )
+    .map((event) => event.timestampMs)
+  return latestTimestamp(
+    item.updatedAtMs,
+    ...workerTimes,
+    ...dispatchTimes,
+    ...delegatedTimes,
+    ...principalTimes,
+    ...feedTimes
+  )
+}
+
 /** Maior timestamp real dos dispatches locais ligados ao bot (criador/sessão ou item do bot). */
 function botDispatchesActivityAtMs(
   localUsage: LocalUsageSnapshot | undefined,
@@ -1266,6 +1319,62 @@ function currentToolForDispatch(input: BuildInput, dispatchId?: string): string 
   const tree = rawWorker?.workspace ? findWorktree(input.worktrees, rawWorker.workspace) : undefined
   const tool = (pickWorktreeAgent(tree?.agents)?.toolName ?? '').trim()
   return tool ? short(tool, 40) : undefined
+}
+
+const CURRENT_TOOL_MAX_CHARS = 90
+
+function currentToolActionLabel(toolName: string): string {
+  const raw = toolName.trim()
+  const lower = raw.toLowerCase()
+  if (
+    lower.includes('terminal') ||
+    lower === 'bash' ||
+    lower === 'shell' ||
+    lower === 'exec_command' ||
+    lower === 'run_command' ||
+    lower === 'powershell' ||
+    lower === 'cmd'
+  ) {
+    return 'Terminal'
+  }
+  if (lower.includes('read') || lower.includes('cat') || lower.includes('view')) return 'Read'
+  if (
+    lower.includes('edit') ||
+    lower.includes('write') ||
+    lower.includes('replace') ||
+    lower.includes('patch')
+  ) {
+    return 'Edit'
+  }
+  if (
+    lower.includes('search') ||
+    lower.includes('grep') ||
+    lower.includes('glob') ||
+    lower.includes('find')
+  ) {
+    return 'Search'
+  }
+  if (lower.includes('web') || lower.includes('fetch') || lower.includes('http')) return 'Web'
+  if (
+    lower.includes('agent') ||
+    lower.includes('task') ||
+    lower.includes('dispatch') ||
+    lower.includes('subagent')
+  ) {
+    return 'Subagent'
+  }
+  return raw || 'Tool'
+}
+
+function formatWorkerCurrentTool(
+  toolName: string | null | undefined,
+  target?: string | null
+): string | undefined {
+  const rawName = cleanText(toolName)
+  if (!rawName) return undefined
+  const action = currentToolActionLabel(rawName)
+  const cleanTarget = cleanText(target)
+  return short(cleanTarget ? `${action} · ${cleanTarget}` : action, CURRENT_TOOL_MAX_CHARS)
 }
 
 const REQUEST_PATTERN_SOURCE =
@@ -2715,6 +2824,14 @@ function buildWorkerExecutions(
         nowMs: input.now
       })
     }
+    if (isRunningExecutionState(execution)) {
+      const recentEntry = execution.toolLog?.entries?.[0]
+      const currentTool = formatWorkerCurrentTool(
+        cleanText(execution.toolName) || recentEntry?.tool,
+        cleanText(execution.toolInput) || recentEntry?.target
+      )
+      if (currentTool) execution.currentTool = currentTool
+    }
     const workerTaskChecklist = findSessionTaskChecklist(input.localUsage, [
       ...workerSessionIds,
       ...sessionIdsFromFields(raw as unknown as Record<string, unknown>)
@@ -4043,7 +4160,7 @@ function applySnapshotCompactionLevel(
         compactRecordText(workerRecord, key, level.full)
       }
       compactRecordText(workerRecord, 'title', level.text, true)
-      for (const key of ['progressHint', 'toolInput', 'lastMessage', 'prompt', 'failureSummary', 'itemTitle']) {
+      for (const key of ['progressHint', 'toolInput', 'lastMessage', 'prompt', 'failureSummary', 'itemTitle', 'currentTool']) {
         compactRecordText(workerRecord, key, level.text)
       }
       for (const child of worker.children ?? []) {
@@ -4339,7 +4456,7 @@ function compactTextsTo(snapshot: TelemetrySnapshot, cap: number): void {
       const workerRecord = worker as unknown as Record<string, unknown>
       compactRecordText(workerRecord, 'title', cap, true)
       compactRecordText(workerRecord, 'workspaceLabel', cap, true)
-      for (const key of ['progressHint', 'toolInput', 'lastMessage', 'failureSummary', 'itemTitle']) {
+      for (const key of ['progressHint', 'toolInput', 'lastMessage', 'failureSummary', 'itemTitle', 'currentTool']) {
         compactRecordText(workerRecord, key, cap)
       }
       for (const child of worker.children ?? []) {
@@ -4379,6 +4496,7 @@ function stripWorkerSecondaryFields(snapshot: TelemetrySnapshot): void {
         'rounds',
         'tokens',
         'toolInput',
+        'currentTool',
         'lastMessage',
         'failureSummary',
         'attentionCategories',
@@ -5119,6 +5237,11 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
 
   const allWorkers = botNodes.flatMap((bot) => bot.activeWorkers)
   attachItemTaskChecklists(items, allWorkers, input.localUsage)
+  const itemFeedSource = input.activityFeed ?? input.localUsage?.activityFeed
+  for (const item of items) {
+    const lastActivityAtMs = itemLastActivityAtMs(item, allWorkers, input.localUsage, itemFeedSource)
+    if (lastActivityAtMs !== undefined) item.lastActivityAtMs = lastActivityAtMs
+  }
 
   const sortedItems = sortItems(items)
   const feedSource = input.activityFeed ?? input.localUsage?.activityFeed

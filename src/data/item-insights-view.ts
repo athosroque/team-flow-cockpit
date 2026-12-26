@@ -488,8 +488,20 @@ function auditSummary(insights: ItemInsights, strings: PanelStrings): string {
     finiteNonNegative(insights.time?.totalMs) ??
     finiteNonNegative(insights.time?.workersCompletedMs) ??
     finiteNonNegative(insights.time?.coordinationMs)
+  const toolActiveMs = finiteNonNegative(insights.time?.toolActiveDurationMs)
   if (totalMs !== undefined && totalMs > 0) {
-    parts.push(strings.insightsAuditTime(formatDurationCoarse(totalMs)))
+    if (toolActiveMs !== undefined && toolActiveMs > 0 && toolActiveMs !== totalMs) {
+      parts.push(
+        strings.insightsAuditTimeBreakdown(
+          formatDurationCoarse(totalMs),
+          formatDurationCoarse(toolActiveMs)
+        )
+      )
+    } else {
+      parts.push(strings.insightsAuditTime(formatDurationCoarse(totalMs)))
+    }
+  } else if (toolActiveMs !== undefined && toolActiveMs > 0) {
+    parts.push(strings.insightsAuditTime(formatDurationCoarse(toolActiveMs)))
   }
   return parts.join(' · ')
 }

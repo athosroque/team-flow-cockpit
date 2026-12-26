@@ -6,7 +6,17 @@ import * as path from 'node:path'
 import { assert, test } from 'orca/testing'
 import type { LocalUsageDbPaths, LocalUsageReadOptions } from './local-usage'
 import { parseUtcTimestampMs, readLocalUsage, resolveLocalUsagePaths } from './local-usage'
-import { formatDispatchDuration, formatItemDuration, summarizeDispatchDurations } from './usage-format'
+import {
+  formatCostUsdApprox,
+  formatDispatchDuration,
+  formatItemDuration,
+  itemExecutionElapsedMs,
+  itemExecutionStartedAtMs,
+  itemQueueWaitMs,
+  itemTelemetryState,
+  summarizeDispatchDurations
+} from './usage-format'
+import { resolveItemParticipants } from './item-flow'
 import { formatBrasiliaHourMinute } from './view-helpers'
 
 interface MessageTokenInput {
@@ -850,7 +860,9 @@ test('despacho ligado por item_links (kind=dispatch) soma worker + principal sem
     assert.ok(origin)
     assert.ok(linked)
     assert.deepEqual(linked?.tokens, expectedRunning)
-    assert.equal(linked?.tokensPartial, true)
+    // Item ao vivo com telemetria conhecida dos participantes não vira "parcial" falso.
+    assert.equal(linked?.tokensPartial, undefined)
+    assert.equal(itemTelemetryState(linked), 'live')
     assert.equal(linked?.principal?.chatId, 'chat-main')
     assert.deepEqual(linked?.principal?.tokens, {
       input: 35,
@@ -865,7 +877,8 @@ test('despacho ligado por item_links (kind=dispatch) soma worker + principal sem
     assert.deepEqual(linked?.dispatchIds, ['ctx_e0a8'])
     // Item com origin_ref + item_links do mesmo despacho não duplica worker nem principal.
     assert.deepEqual(origin?.tokens, expectedRunning)
-    assert.equal(origin?.tokensPartial, true)
+    assert.equal(origin?.tokensPartial, undefined)
+    assert.equal(itemTelemetryState(origin), 'live')
     assert.equal(origin?.principal?.chatId, 'chat-main')
     assert.deepEqual(origin?.principal?.tokens, {
       input: 35,
@@ -2383,6 +2396,306 @@ test('antigravity: providerHandleChain vazio/ausente + clearedAt marca Home limp
       provider: 'antigravity',
       model: 'gemini-4-hydrogen'
     })
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('Item 178: item aberto waiting com handoff ativo para Orca-Dev mantém principal no dono, cadeia real, custo e live', async () => {
+  const fx = createFixture()
+  try {
+    const OWNER_CHAT = '28c735de-83bd-47a0-b3aa-cf77d2bc1f7c'
+    const DEV_CHAT = 'af7463c1-75ef-4e9f-9316-68f1a636da00'
+    const DEV_SESSION = 'ffdcea99-8775-43b3-819e-64626c4749dc'
+    const created = t(1, 0)
+    const now = t(3, 0)
+    fx.insertItem({
+      uid: 'item-178-open',
+      number: 178,
+      ownerBotId: 'bot-team-lead',
+      chatId: OWNER_CHAT,
+      status: 'waiting',
+      createdAt: created,
+      closedAt: null
+    })
+    fx.insertItemEvent('item-178-open', 'commented', {
+      text: 'Handoff ativo para Orca-Dev (msg_handoff_open).'
+    })
+    fx.insertItemLink('item-178-open', 'dispatch', 'ctx_devwork')
+    fx.insertMessageRecord({
+      id: 'msg_handoff_open',
+      fromHandle: `orca_session_id:${OWNER_CHAT}`,
+      toHandle: `orca_session_id:${DEV_CHAT}`,
+      subject: 'Implementar item 178',
+      createdAt: '2026-12-18 01:02:00'
+    })
+    fx.insertDelegation(OWNER_CHAT, DEV_CHAT, 'msg_handoff_open', t(1, 2))
+    // Worker direto ligado ao item cujo criador é o bot delegado (não o dono).
+    fx.insertContext({
+      id: 'ctx_devwork',
+      assignee: DEV_SESSION,
+      creator: DEV_CHAT,
+      dispatchedAt: '2026-12-18 01:03:00',
+      completedAt: null,
+      status: 'dispatched',
+      workerState: 'ready'
+    })
+    fx.insertDomainRecord(OWNER_CHAT, ['ses_owner'])
+    fx.insertDomainRecord(DEV_CHAT, ['ses_devhandoff'], {
+      options: { model: 'opencode-go/deepseek-v4.1-flash', effort: 'high' }
+    })
+    fx.insertDomainRecord(DEV_SESSION, ['ses_worker178'])
+    fx.insertMessage('ses_owner', t(1, 30), { input: 100, output: 10, cost: 0.1 })
+    fx.insertMessage('ses_devhandoff', t(1, 10), { input: 200, output: 20, cost: 0.2 })
+    fx.insertMessage('ses_devhandoff', t(2, 0), { input: 30, output: 3 })
+    fx.insertMessage('ses_worker178', t(1, 5), { input: 50, output: 5, cost: 0.04 })
+
+    const usage = await readLocalUsage(fx.options(now))
+    const item = usage.itemsByKey['bot-team-lead#178']
+    assert.ok(item)
+    const delegated = item?.delegatedSessions ?? []
+    assert.deepEqual(
+      delegated.map((session) => [session.sessionId, session.depth]),
+      [[DEV_CHAT, 1]]
+    )
+    // O chat do bot delegado nunca vira principal do dono, mesmo sendo mais recente.
+    assert.equal(item?.principal?.chatId, OWNER_CHAT)
+    assert.deepEqual(item?.principal?.tokens, {
+      input: 100,
+      output: 10,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cost: 0.1
+    })
+    // Custo real agregado: dono 0,10 + handoff 0,20 + worker 0,04.
+    assert.equal(item?.tokens?.cost, 0.34)
+    assert.equal(formatCostUsdApprox(item?.tokens?.cost), '~$0,34')
+    assert.equal(item?.tokensPartial, undefined)
+    assert.equal(itemTelemetryState(item), 'live')
+
+    const participants = resolveItemParticipants(
+      {
+        ownerBotId: 'bot-team-lead',
+        ownerBotName: 'Team Lead',
+        chatId: OWNER_CHAT,
+        usage: item
+      },
+      [
+        { id: 'bot-team-lead', name: 'Team Lead', folder: 'team-lead' },
+        { id: 'bot-dev', name: 'Orca-Dev', folder: 'orca-dev' }
+      ],
+      { [DEV_CHAT]: { botId: 'bot-dev', botName: 'Orca-Dev' } }
+    )
+    assert.deepEqual(
+      participants.map((participant) => [participant.botId, participant.botName]),
+      [
+        ['bot-team-lead', 'Team Lead'],
+        ['bot-dev', 'Orca-Dev']
+      ]
+    )
+    assert.equal(participants[0]?.chatId, OWNER_CHAT)
+    assert.equal(participants[1]?.sessionId, DEV_CHAT)
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('Item 178: item aberto com 2º salto mantém cadeia ordenada e principal no dono', async () => {
+  const fx = createFixture()
+  try {
+    const OWNER_CHAT = '28c735de-83bd-47a0-b3aa-cf77d2bc1f7c'
+    const DEV_CHAT = 'af7463c1-75ef-4e9f-9316-68f1a636da00'
+    const VAL_CHAT = 'db9aaa6a-8663-493c-aff2-57756c777f8e'
+    const created = t(1, 0)
+    const now = t(3, 0)
+    fx.insertItem({
+      uid: 'item-178-hop2',
+      number: 179,
+      ownerBotId: 'bot-team-lead',
+      chatId: OWNER_CHAT,
+      status: 'in-progress',
+      createdAt: created,
+      closedAt: null
+    })
+    fx.insertItemEvent('item-178-hop2', 'commented', {
+      text: 'Orca-Dev (msg_root_open) iniciou; Validador em msg_val_open.'
+    })
+    fx.insertMessageRecord({
+      id: 'msg_root_open',
+      fromHandle: `orca_session_id:${OWNER_CHAT}`,
+      toHandle: `orca_session_id:${DEV_CHAT}`,
+      subject: 'Implementar',
+      createdAt: '2026-12-18 01:02:00'
+    })
+    fx.insertMessageRecord({
+      id: 'msg_val_open',
+      fromHandle: `orca_session_id:${DEV_CHAT}`,
+      toHandle: `orca_session_id:${VAL_CHAT}`,
+      subject: 'Validar R1',
+      type: 'handoff',
+      createdAt: '2026-12-18 01:40:00'
+    })
+    fx.insertDelegation(OWNER_CHAT, DEV_CHAT, 'msg_root_open', t(1, 2))
+    fx.insertDomainRecord(OWNER_CHAT, ['ses_owner'])
+    fx.insertDomainRecord(DEV_CHAT, ['ses_dev'])
+    fx.insertMessage('ses_owner', t(1, 10), { input: 10, output: 1 })
+    fx.insertMessage('ses_dev', t(1, 20), { input: 20, output: 2 })
+
+    const usage = await readLocalUsage(fx.options(now))
+    const item = usage.itemsByKey['bot-team-lead#179']
+    assert.ok(item)
+    assert.deepEqual(
+      (item?.delegatedSessions ?? []).map((session) => [session.sessionId, session.depth]),
+      [
+        [DEV_CHAT, 1],
+        [VAL_CHAT, 2]
+      ]
+    )
+    assert.equal(item?.principal?.chatId, OWNER_CHAT)
+    assert.equal(item?.executionStartedAtMs, t(1, 2))
+
+    const participants = resolveItemParticipants(
+      {
+        ownerBotId: 'bot-team-lead',
+        ownerBotName: 'Team Lead',
+        chatId: OWNER_CHAT,
+        usage: item
+      },
+      [
+        { id: 'bot-team-lead', name: 'Team Lead', folder: 'team-lead' },
+        { id: 'bot-dev', name: 'Orca-Dev', folder: 'orca-dev' },
+        { id: 'bot-validador', name: 'Validador Entregas', folder: 'validador-entregas' }
+      ],
+      {
+        [DEV_CHAT]: { botId: 'bot-dev', botName: 'Orca-Dev' },
+        [VAL_CHAT]: { botId: 'bot-validador', botName: 'Validador Entregas' }
+      }
+    )
+    assert.deepEqual(
+      participants.map((participant) => participant.botName),
+      ['Team Lead', 'Orca-Dev', 'Validador Entregas']
+    )
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('Item 178: fila irrelevante zera queueWaitMs e executionStartedAtMs nunca antecede createdAtMs', async () => {
+  const fx = createFixture()
+  try {
+    const created = t(1, 0)
+    const now = t(3, 0)
+    fx.insertItem({
+      uid: 'item-180-a',
+      number: 180,
+      ownerBotId: 'bot-lead',
+      chatId: 'chat-180-a',
+      status: 'in-progress',
+      createdAt: created,
+      closedAt: null
+    })
+    fx.insertContext({
+      id: 'ctx_180a',
+      assignee: 'sess-180a',
+      creator: 'chat-180-a',
+      dispatchedAt: '2026-12-18 01:00:10',
+      completedAt: null,
+      status: 'dispatched',
+      originRef: 'bot-item:item-180-a'
+    })
+    fx.insertItem({
+      uid: 'item-180-b',
+      number: 181,
+      ownerBotId: 'bot-lead',
+      chatId: 'chat-180-b',
+      status: 'waiting',
+      createdAt: created,
+      closedAt: null
+    })
+    fx.insertContext({
+      id: 'ctx_180b',
+      assignee: 'sess-180b',
+      creator: 'chat-180-b',
+      dispatchedAt: '2026-12-18 01:02:00',
+      completedAt: null,
+      status: 'dispatched',
+      originRef: 'bot-item:item-180-b'
+    })
+    fx.insertItem({
+      uid: 'item-180-c',
+      number: 182,
+      ownerBotId: 'bot-lead',
+      chatId: 'chat-180-c',
+      status: 'waiting',
+      createdAt: created,
+      closedAt: null
+    })
+    fx.insertItemEvent('item-180-c', 'commented', {
+      text: 'Handoff anterior registrado em msg_before_created.'
+    })
+    fx.insertMessageRecord({
+      id: 'msg_before_created',
+      fromHandle: 'orca_session_id:11111111-1111-4111-8111-111111111111',
+      toHandle: 'orca_session_id:22222222-2222-4222-8222-222222222222',
+      subject: 'Handoff anterior',
+      createdAt: '2026-12-18 00:59:00'
+    })
+
+    const usage = await readLocalUsage(fx.options(now))
+    const a = usage.itemsByKey['bot-lead#180']
+    assert.equal(a?.executionStartedAtMs, t(1, 0, 10))
+    assert.equal(itemQueueWaitMs(a), 0)
+    assert.equal(itemQueueWaitMs(a, 0), 10_000)
+    assert.equal(itemExecutionElapsedMs(a, now), now - t(1, 0, 10))
+
+    const b = usage.itemsByKey['bot-lead#181']
+    assert.equal(b?.executionStartedAtMs, t(1, 2))
+    assert.equal(itemQueueWaitMs(b), 120_000)
+    assert.equal(itemQueueWaitMs(b, 0), 120_000)
+
+    const c = usage.itemsByKey['bot-lead#182']
+    assert.equal(itemExecutionStartedAtMs(c), created)
+    assert.equal(itemQueueWaitMs(c, 0), 0)
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('Item 178: participante esperado sem telemetria mantém partial real', async () => {
+  const fx = createFixture()
+  try {
+    const OWNER_CHAT = '28c735de-83bd-47a0-b3aa-cf77d2bc1f7c'
+    const DEV_CHAT = 'af7463c1-75ef-4e9f-9316-68f1a636da00'
+    fx.insertItem({
+      uid: 'item-178-partial',
+      number: 183,
+      ownerBotId: 'bot-team-lead',
+      chatId: OWNER_CHAT,
+      status: 'waiting',
+      createdAt: t(1, 0),
+      closedAt: null
+    })
+    fx.insertItemEvent('item-178-partial', 'commented', {
+      text: 'Aguardando Orca-Dev (msg_handoff_partial).'
+    })
+    fx.insertMessageRecord({
+      id: 'msg_handoff_partial',
+      fromHandle: `orca_session_id:${OWNER_CHAT}`,
+      toHandle: `orca_session_id:${DEV_CHAT}`,
+      subject: 'Delegar',
+      createdAt: '2026-12-18 01:02:00'
+    })
+    fx.insertDelegation(OWNER_CHAT, DEV_CHAT, 'msg_handoff_partial', t(1, 2))
+    fx.insertDomainRecord(OWNER_CHAT, ['ses_owner'])
+    fx.insertMessage('ses_owner', t(1, 10), { input: 10, output: 1 })
+
+    const usage = await readLocalUsage(fx.options(t(3, 0)))
+    const item = usage.itemsByKey['bot-team-lead#183']
+    assert.ok(item)
+    assert.equal((item?.delegatedSessions ?? []).length, 1)
+    assert.equal(item?.tokensPartial, true)
+    assert.equal(itemTelemetryState(item), 'partial')
   } finally {
     fx.cleanup()
   }

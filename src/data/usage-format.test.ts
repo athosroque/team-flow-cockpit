@@ -6,6 +6,7 @@ import {
   formatDispatchDuration,
   formatDurationCoarse,
   formatDurationPrecise,
+  formatCostUsdApprox,
   formatItemCacheHitLabel,
   formatItemDuration,
   formatTokenCount,
@@ -13,7 +14,12 @@ import {
   formatTokenUsageInline,
   hasTokenUsage,
   itemCacheHitSummary,
+  itemCostUsd,
   itemDurationMs,
+  itemExecutionElapsedMs,
+  itemExecutionStartedAtMs,
+  itemQueueWaitMs,
+  itemTelemetryState,
   summarizeDispatchDurations
 } from './usage-format'
 
@@ -216,4 +222,40 @@ test('cache hit consolidado do item: fórmula única, divisor zero/cacheRead 0 o
     formatItemCacheHitLabel(highCache, 'en'),
     'cache hit ~96.8% · 17.9M read'
   )
+})
+
+test('Item 178: fila, execução, live/partial e custo derivam sem inflar payload', () => {
+  const created = T0
+  const running: ItemUsage = {
+    createdAtMs: created,
+    executionStartedAtMs: created + 10_000,
+    timeStatus: 'running',
+    tokens: { ...tokens({ input: 10, output: 2 }), cost: 0.34 }
+  }
+  assert.equal(itemExecutionStartedAtMs(running), created + 10_000)
+  assert.equal(itemQueueWaitMs(running), 0)
+  assert.equal(itemQueueWaitMs(running, 0), 10_000)
+  assert.equal(itemExecutionElapsedMs(running, created + 70_000), 60_000)
+  assert.equal(itemCostUsd(running), 0.34)
+  assert.equal(formatCostUsdApprox(running.tokens?.cost), '~$0,34')
+  assert.equal(formatCostUsdApprox(0), undefined)
+  assert.equal(itemTelemetryState(running), 'live')
+
+  const queued: ItemUsage = {
+    createdAtMs: created,
+    executionStartedAtMs: created + 5 * 60_000,
+    timeStatus: 'running',
+    tokens: tokens({ input: 1, output: 1 })
+  }
+  assert.equal(itemQueueWaitMs(queued), 5 * 60_000)
+  assert.equal(itemQueueWaitMs({ ...queued, executionStartedAtMs: created - 10_000 }, 0), 0)
+
+  const partial: ItemUsage = {
+    ...running,
+    tokensPartial: true
+  }
+  assert.equal(itemTelemetryState(partial), 'partial')
+  assert.equal(itemTelemetryState({ timeStatus: 'running' }), 'partial')
+  assert.equal(itemTelemetryState({ timeStatus: 'closed', tokens: tokens({ input: 1 }) }), 'complete')
+  assert.equal(itemTelemetryState(undefined), undefined)
 })
