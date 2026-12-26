@@ -5,7 +5,9 @@ import {
   classifyItemPrCi,
   countPrCiFilters,
   matchesPrCiFilter,
-  prChecksUrlFor
+  prChecksUrlFor,
+  resolveItemPrChecksDisplay,
+  resolvePrChecksDisplay
 } from './pr-ci-filters'
 import { itemCompositeKey } from './view-helpers'
 
@@ -503,4 +505,40 @@ test('pr-ci-filters: prChecksUrlFor aceita apenas pull request canônico do GitH
   for (const url of rejected) {
     assert.equal(prChecksUrlFor(url), null, `URL deveria ser rejeitada: ${String(url)}`)
   }
+})
+
+test('pr-ci-filters: PR MERGED nunca mantem checks pendentes residuais; PR aberto preserva falha real', () => {
+  const mergedPending = resolvePrChecksDisplay('MERGED', 'pending')
+  assert.equal(mergedPending.merged, true)
+  assert.equal(mergedPending.health, 'passed')
+  assert.equal(mergedPending.normalizedPending, true)
+  assert.equal(mergedPending.rawChecks, 'pending')
+
+  const mergedEmpty = resolvePrChecksDisplay('merged', '')
+  assert.equal(mergedEmpty.merged, true)
+  assert.equal(mergedEmpty.health, 'passed')
+  assert.equal(mergedEmpty.normalizedPending, false)
+
+  const mergedFailure = resolvePrChecksDisplay('merged', 'failure')
+  assert.equal(mergedFailure.health, 'failing')
+
+  const openFailure = resolvePrChecksDisplay('open', 'FAILURE')
+  assert.equal(openFailure.health, 'failing')
+  assert.equal(openFailure.normalizedPending, false)
+
+  const openPending = resolvePrChecksDisplay('open', 'pending')
+  assert.equal(openPending.health, 'pending')
+
+  const closedPending = resolvePrChecksDisplay('closed', 'pending')
+  assert.equal(closedPending.health, 'none')
+  assert.equal(closedPending.normalizedPending, true)
+
+  const openPassed = resolveItemPrChecksDisplay(
+    makeOpenPrItem({ linkedPrChecks: 'success', linkedPrState: 'open' })
+  )
+  assert.equal(openPassed.health, 'passed')
+  const openFailed = resolveItemPrChecksDisplay(
+    makeOpenPrItem({ linkedPrChecks: 'failure', linkedPrState: 'open' })
+  )
+  assert.equal(openFailed.health, 'failing')
 })

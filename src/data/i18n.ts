@@ -112,13 +112,41 @@ export interface PanelStrings {
   statusDone: string
   statusCancelled: string
   // Fase 3 — janelas e desfechos do histórico
+  historyWindow12h: string
   historyWindow24h: string
   historyWindow7d: string
-  historyWindow30d: string
-  historyWindowAll: string
+  historyWindowGroup: string
   historyOutcomeAll: string
   historyOutcomeDone: string
   historyOutcomeCancelled: string
+  doneDurationTitle: string
+  drawerMetaLabel: string
+  drawerTimeLabel: string
+  drawerTokensLabel: string
+  drawerTokensTitle: string
+  drawerPrLabel: string
+  drawerParticipantsLabel: string
+  drawerStageStepperLabel: string
+  drawerStageOpen: string
+  drawerStageExecution: string
+  drawerStageReview: string
+  drawerStageDone: string
+  stepStateDone: string
+  stepStateCurrent: string
+  stepStatePending: string
+  participantRoleOwner: string
+  participantRoleExecutor: string
+  participantRoleValidator: string
+  participantRoleParticipant: string
+  prCiApproved: string
+  prChecksPassed: string
+  prChecksFailed: string
+  prChecksPending: string
+  prChecksQueued: string
+  prChecksRunning: string
+  prChecksCancelled: string
+  prChecksSkipped: string
+  prChecksNeutral: string
   // Fase 3 — filtros PR / CI
   prCiGroup: string
   prCiFailing: string
@@ -233,6 +261,15 @@ export interface PanelStrings {
   execKindWorker: string
   execKindRoot: string
   execKindHandoff: string
+  execKindValidator: string
+  execKindAuditor: string
+  execRoleCoordinator: string
+  execRoleExecutor: string
+  execRoleValidator: string
+  execRoleAuditor: string
+  execCtxNeutral: string
+  execValidationSession: string
+  execAuditSession: string
   execGraphEmpty: string
   insightsAuditTitle: string
   insightsAuditStages: (count: number) => string
@@ -335,13 +372,41 @@ const PT_BR: PanelStrings = {
   closeNoteLabel: 'Nota de fechamento',
   statusDone: 'Concluído',
   statusCancelled: 'Cancelado',
+  historyWindow12h: '12h',
   historyWindow24h: '24h',
   historyWindow7d: '7d',
-  historyWindow30d: '30d',
-  historyWindowAll: 'Todos',
+  historyWindowGroup: 'Janela de tempo',
   historyOutcomeAll: 'Todos',
   historyOutcomeDone: 'Concluídos',
   historyOutcomeCancelled: 'Cancelados',
+  doneDurationTitle: 'Duração total do item',
+  drawerMetaLabel: 'Metadados do item',
+  drawerTimeLabel: 'Tempo total',
+  drawerTokensLabel: 'Tokens do item',
+  drawerTokensTitle: 'Tokens consolidados do item',
+  drawerPrLabel: 'Pull Request & CI',
+  drawerParticipantsLabel: 'Bots participantes',
+  drawerStageStepperLabel: 'Estágio do item',
+  drawerStageOpen: '1·Aberto',
+  drawerStageExecution: '2·Execução',
+  drawerStageReview: '3·Revisão',
+  drawerStageDone: '4·Concluído',
+  stepStateDone: 'concluído',
+  stepStateCurrent: 'atual',
+  stepStatePending: 'pendente',
+  participantRoleOwner: 'dono',
+  participantRoleExecutor: 'executor',
+  participantRoleValidator: 'validador',
+  participantRoleParticipant: 'participante',
+  prCiApproved: 'CI aprovado',
+  prChecksPassed: 'aprovados',
+  prChecksFailed: 'falharam',
+  prChecksPending: 'pendentes',
+  prChecksQueued: 'na fila',
+  prChecksRunning: 'em andamento',
+  prChecksCancelled: 'cancelados',
+  prChecksSkipped: 'ignorados',
+  prChecksNeutral: 'neutros',
   prCiGroup: 'PR / CI',
   prCiFailing: 'CI falhando',
   prCiReady: 'Pronto p/ merge',
@@ -456,6 +521,15 @@ const PT_BR: PanelStrings = {
   execKindWorker: 'Worker',
   execKindRoot: 'Bot principal',
   execKindHandoff: 'Handoff',
+  execKindValidator: 'Validador',
+  execKindAuditor: 'Auditor',
+  execRoleCoordinator: 'Coordenador',
+  execRoleExecutor: 'Executor',
+  execRoleValidator: 'Validador',
+  execRoleAuditor: 'Auditor',
+  execCtxNeutral: 'sem telemetria de contexto',
+  execValidationSession: 'Sessão de validação',
+  execAuditSession: 'Sessão de auditoria',
   execGraphEmpty: 'Nenhuma execução registrada ainda',
   insightsAuditTitle: 'Auditoria, Skills & Tempo',
   insightsAuditStages: (count) => (count === 1 ? '1 estágio' : `${count} estágios`),
@@ -563,13 +637,41 @@ const EN: PanelStrings = {
   closeNoteLabel: 'Close note',
   statusDone: 'Done',
   statusCancelled: 'Cancelled',
+  historyWindow12h: '12h',
   historyWindow24h: '24h',
   historyWindow7d: '7d',
-  historyWindow30d: '30d',
-  historyWindowAll: 'All',
+  historyWindowGroup: 'Time window',
   historyOutcomeAll: 'All',
   historyOutcomeDone: 'Done',
   historyOutcomeCancelled: 'Cancelled',
+  doneDurationTitle: 'Total item duration',
+  drawerMetaLabel: 'Item metadata',
+  drawerTimeLabel: 'Total time',
+  drawerTokensLabel: 'Item tokens',
+  drawerTokensTitle: 'Consolidated item tokens',
+  drawerPrLabel: 'Pull Request & CI',
+  drawerParticipantsLabel: 'Participating bots',
+  drawerStageStepperLabel: 'Item stage',
+  drawerStageOpen: '1·Open',
+  drawerStageExecution: '2·Execution',
+  drawerStageReview: '3·Review',
+  drawerStageDone: '4·Done',
+  stepStateDone: 'done',
+  stepStateCurrent: 'current',
+  stepStatePending: 'pending',
+  participantRoleOwner: 'owner',
+  participantRoleExecutor: 'executor',
+  participantRoleValidator: 'validator',
+  participantRoleParticipant: 'participant',
+  prCiApproved: 'CI passed',
+  prChecksPassed: 'passed',
+  prChecksFailed: 'failed',
+  prChecksPending: 'pending',
+  prChecksQueued: 'queued',
+  prChecksRunning: 'in progress',
+  prChecksCancelled: 'cancelled',
+  prChecksSkipped: 'skipped',
+  prChecksNeutral: 'neutral',
   prCiGroup: 'PR / CI',
   prCiFailing: 'CI failing',
   prCiReady: 'Ready to merge',
@@ -685,6 +787,15 @@ const EN: PanelStrings = {
   execKindWorker: 'Worker',
   execKindRoot: 'Main bot',
   execKindHandoff: 'Handoff',
+  execKindValidator: 'Validator',
+  execKindAuditor: 'Auditor',
+  execRoleCoordinator: 'Coordinator',
+  execRoleExecutor: 'Executor',
+  execRoleValidator: 'Validator',
+  execRoleAuditor: 'Auditor',
+  execCtxNeutral: 'no context telemetry',
+  execValidationSession: 'Validation session',
+  execAuditSession: 'Audit session',
   execGraphEmpty: 'No executions recorded yet',
   insightsAuditTitle: 'Audit, Skills & Time',
   insightsAuditStages: (count) => (count === 1 ? '1 stage' : `${count} stages`),
@@ -788,6 +899,20 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Concluídos', 'Done'],
   ['Cancelados', 'Cancelled'],
   ['Todos', 'All'],
+  ['1·Aberto', '1·Open'],
+  ['2·Execução', '2·Execution'],
+  ['3·Revisão', '3·Review'],
+  ['4·Concluído', '4·Done'],
+  ['Tempo total', 'Total time'],
+  ['Bots participantes', 'Participating bots'],
+  ['Pull Request & CI', 'Pull Request & CI'],
+  ['Metadados do item', 'Item metadata'],
+  ['Estágio do item', 'Item stage'],
+  ['Tokens consolidados do item', 'Consolidated item tokens'],
+  ['CI aprovado', 'CI passed'],
+  ['checks: pendentes', 'checks: pending'],
+  ['checks: aprovados', 'checks: passed'],
+  ['checks: falharam', 'checks: failed'],
   ['Handoffs', 'Handoffs'],
   ['Workers', 'Workers'],
   ['Itens', 'Items'],
@@ -872,6 +997,15 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Validador', 'Validator'],
   ['Execuções', 'Executions'],
   ['Grafo', 'Graph'],
+  ['Coordenador', 'Coordinator'],
+  ['Executor', 'Executor'],
+  ['Auditor', 'Auditor'],
+  ['Validação', 'Validation'],
+  ['Auditoria', 'Audit'],
+  ['Coordenação do item', 'Item coordination'],
+  ['Sessão de validação', 'Validation session'],
+  ['Sessão de auditoria', 'Audit session'],
+  ['sem telemetria de contexto', 'no context telemetry'],
   ['Saudável', 'Healthy'],
   ['Alerta', 'Alert'],
   ['Ocioso', 'Idle'],
@@ -997,6 +1131,23 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/^Estágio (\d+)\b/, 'Stage $1')
     .replace(/^Bot principal( · .+)?$/, 'Main bot$1')
     .replace(/Bot principal \((\d+)\)/g, 'Main bot ($1)')
+    .replace(/^Coordenador( · .+)?$/, 'Coordinator$1')
+    .replace(/^Validador( \(R\d+\))?$/, 'Validator$1')
+    .replace(/^Auditor( \(R\d+\))?$/, 'Auditor$1')
+    .replace(/^(Validador|Auditor) \(R(\d+)\)$/, (_match, role: string, round: string) => `${role === 'Auditor' ? 'Auditor' : 'Validator'} (R${round})`)
+    .replace(/^Sessão de validação(?: de (.+))?$/, (_match, name?: string) => `Validation session${name ? ` of ${name}` : ''}`)
+    .replace(/^Sessão de auditoria(?: de (.+))?$/, (_match, name?: string) => `Audit session${name ? ` of ${name}` : ''}`)
+    .replace(/^Abrir chat de (.+) no Orca$/, 'Open chat of $1 in Orca')
+    .replace(/^Tokens do chat de validação na janela do item$/, 'Validation chat tokens for the item window')
+    .replace(/^Cache hit do chat de validação na janela do item$/, 'Validation chat cache hit for the item window')
+    .replace(/^Contexto por rodada do chat de validação$/, 'Validation chat context per round')
+    .replace(/^Janela da validação em BRT: /, 'Validation window in BRT: ')
+    .replace(/^Tokens do chat de handoff na janela do item$/, 'Handoff chat tokens for the item window')
+    .replace(/^Cache hit do chat de handoff na janela do item$/, 'Handoff chat cache hit for the item window')
+    .replace(/^Contexto por rodada do chat de handoff$/, 'Handoff chat context per round')
+    .replace(/^Janela do handoff em BRT: /, 'Handoff window in BRT: ')
+    .replace(/^Modelo da sessão: /, 'Session model: ')
+    .replace(/^Sem tokens locais desta sessão de validação$/, 'No local tokens for this validation session')
     .replace(/^Chat sem sessão$/, 'No session chat')
     .replace(/^há (\d+)([smhd])$/, '$1$2 ago')
     .replace(/^Estratégia: (.+)$/, 'Strategy: $1')

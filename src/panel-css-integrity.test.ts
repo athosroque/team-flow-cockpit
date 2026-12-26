@@ -714,3 +714,72 @@ test('Item 166 Proposta 1: Home verde, chat azul, contraste claro/escuro, respon
     'pill de delegação deve manter regra responsiva de 440px'
   )
 })
+
+test('Item 172: Drawer em grid compacto 2 colunas, stepper 4 estágios e Finalizados com anéis semânticos', () => {
+  const rules = parseRules(css)
+  for (const obsolete of ['.prop-table', '.prop-row', '.prop-icon', '.prop-label', '.prop-value', '.flow-stepper', '.flow-step']) {
+    assert.equal(hasRule(rules, obsolete), false, `seletor obsoleto do Drawer: ${obsolete}`)
+  }
+  for (const selector of [
+    '.drawer-meta',
+    '.drawer-stage-stepper',
+    '.drawer-stage-step',
+    '.drawer-stage-step.is-done',
+    '.drawer-stage-step.is-current',
+    '.drawer-stage-step.is-pending',
+    '.drawer-meta-grid',
+    '.drawer-meta-participants',
+    '.drawer-meta-cell',
+    '.owner-engine',
+    '.drawer-participant-step',
+    '.drawer-meta-label',
+    '.drawer-meta-value',
+    '.ci-pill.is-passing',
+    '.ci-pill.is-failing',
+    '.ci-pill.is-pending',
+    '.drawer-participants-session',
+    '.done-participant-stack',
+    '.done-participant-avatar',
+    '.done-row-duration'
+  ]) {
+    assert.ok(hasRule(rules, selector), `regra nova do Drawer/Finalizados ausente: ${selector}`)
+  }
+  const grid = declarationsFor(rules, '.drawer-meta-grid', 420)
+  assert.equal(grid.get('grid-template-columns'), 'repeat(2, minmax(0, 1fr))')
+  assert.equal(grid.get('min-width'), '0')
+  const cell = declarationsFor(rules, '.drawer-meta-cell', 420)
+  assert.equal(cell.get('min-width'), '0')
+  assert.equal(cell.get('overflow-wrap'), 'anywhere')
+  const value = declarationsFor(rules, '.drawer-meta-value', 420)
+  assert.equal(value.get('min-width'), '0')
+  assert.equal(value.get('flex-wrap'), 'wrap')
+  const participantsCell = declarationsFor(rules, '.drawer-meta-participants', 420)
+  assert.equal(participantsCell.get('grid-column'), '1 / -1')
+  const ownerEngine = declarationsFor(rules, '.owner-engine', 420)
+  assert.equal(ownerEngine.get('white-space'), 'nowrap')
+  assert.equal(ownerEngine.get('flex-shrink'), '0')
+  assert.equal(ownerEngine.get('overflow-wrap'), 'normal')
+  assert.equal(ownerEngine.get('word-break'), 'normal')
+  const participantStep = declarationsFor(rules, '.drawer-participant-step', 420)
+  assert.equal(participantStep.get('display'), 'inline-flex')
+  assert.equal(participantStep.get('flex-wrap'), undefined)
+  assert.equal(participantStep.get('min-width'), '0')
+  const toneTokens: Array<[string, string]> = [
+    ['.done-participant-avatar.tone-blue .avatar', 'var(--tf-bot-chat)'],
+    ['.done-participant-avatar.tone-green .avatar', 'var(--tf-bot-green)'],
+    ['.done-participant-avatar.tone-purple .avatar', 'var(--tf-bot-handoff)'],
+    ['.done-participant-avatar.tone-amber .avatar', 'var(--tf-needs)'],
+    ['.done-participant-avatar.tone-idle .avatar', 'var(--tf-bot-idle)'],
+    ['.drawer-participant[data-participant-tone="blue"] .avatar', 'var(--tf-bot-chat)'],
+    ['.drawer-participant[data-participant-tone="green"] .avatar', 'var(--tf-bot-green)'],
+    ['.drawer-participant[data-participant-tone="purple"] .avatar', 'var(--tf-bot-handoff)'],
+    ['.drawer-participant[data-participant-tone="amber"] .avatar', 'var(--tf-needs)'],
+    ['.drawer-participant[data-participant-tone="idle"] .avatar', 'var(--tf-bot-idle)']
+  ]
+  for (const [selector, token] of toneTokens) {
+    assert.ok(
+      (declarationsFor(rules, selector, 420).get('box-shadow') ?? '').includes(token),
+      `${selector} deve usar ${token}`
+    )
+  }
+})

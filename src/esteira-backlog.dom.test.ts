@@ -524,7 +524,7 @@ test('Esteira por sinais reais + aba Backlog: colunas, Mover/Trazer, localStorag
     clickRoot({ openItem: 'local:bot-orca:6' })
     assert.equal(drawer.hidden, false)
     assert.match(drawer.innerHTML, /Host API do Orca \(PR #67413\)/)
-    assert.ok(drawer.innerHTML.includes('2·Revisão'))
+    assert.ok(drawer.innerHTML.includes('3·Revisão'))
     assert.ok(drawer.innerHTML.includes('Trazer p/ Ativos'))
     assert.ok(drawer.innerHTML.includes('data-backlog-action="active"'))
 
@@ -577,7 +577,7 @@ test('Esteira por sinais reais + aba Backlog: colunas, Mover/Trazer, localStorag
     clickRoot({ itemsTab: 'backlog' })
     clickRoot({ openItem: 'local:bot-orca:10' })
     assert.equal(drawer.hidden, false)
-    assert.ok(drawer.innerHTML.includes('2·Revisão'))
+    assert.ok(drawer.innerHTML.includes('3·Revisão'))
     assert.ok(drawer.innerHTML.includes('Trazer p/ Ativos'))
 
     // 8) Proteção automática: item estacionado que ganha worker ativo ou needs-you volta p/ Ativos.

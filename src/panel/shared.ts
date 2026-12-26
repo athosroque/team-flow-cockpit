@@ -5,7 +5,6 @@ import type { ChatOriginResult } from '../data/chat-origin'
 import { doneHistoryItemToDrawerItem } from '../data/done-history'
 import { classifyTaskFlowItem, withEffectiveStage, type EsteiraClassification } from '../data/esteira-classificacao'
 import { getPanelStrings, resolvePanelLocale, type PanelLocale, type PanelStrings } from '../data/i18n'
-import { KANBAN_STAGE_ORDER } from '../data/kanban-esteira'
 import { buildWorkerOrdinalIndex, workerOrdinalFor, type WorkerOrdinalIndex } from '../data/subcard-view'
 import type { BotContextHealth } from '../data/usage-rounds'
 import { classifyEffort, classifyWorkerAttention, engineLabel, formatBrasiliaHourMinute, hostKindOf, itemCompositeKey, prLabelForItem, prStateTone, questionPreviewText, shortModelDisplayName, shortModelName, stageLongLabel, taskStatusLabel, taskStatusPillLabel, visibleItems as filterVisibleItems, workerAttentionKind, type ClassifiedEffort } from '../data/view-helpers'
@@ -381,59 +380,6 @@ export function statusStageBadge(item: TaskFlowItem, stageLabels?: Record<string
       ? `${needsYouGlyphHtml()} Precisa de você`
       : esc(taskStatusPillLabel(item.status))
   return `<span class="stage-badge sb-${tone}" title="${esc(title)}">${label}</span>`
-}
-
-export interface FlowStepperStep {
-  label: string
-  stages: string[]
-}
-
-export const FLOW_STEPPER_STATE_LABELS: Record<'done' | 'current' | 'pending', string> = {
-  done: 'concluído',
-  current: 'atual',
-  pending: 'pendente'
-}
-
-/** Passos do stepper derivados dos estágios reais do domínio, agrupados pelo rótulo do funil. */
-export function flowStepperSteps(stageLabels?: Record<string, string>): FlowStepperStep[] {
-  const steps: FlowStepperStep[] = []
-  const byLabel = new Map<string, FlowStepperStep>()
-  for (const stage of KANBAN_STAGE_ORDER) {
-    const label = stageLongLabel(stage, stageLabels)
-    const existing = byLabel.get(label)
-    if (existing) {
-      existing.stages.push(stage)
-      continue
-    }
-    const step: FlowStepperStep = { label, stages: [stage] }
-    steps.push(step)
-    byLabel.set(label, step)
-  }
-  return steps
-}
-
-/** Stepper visual compacto do estágio real do item (concluído / atual / pendente). */
-export function flowStepperHtml(item: TaskFlowItem, stageLabels?: Record<string, string>): string {
-  const currentStage = String(item.currentStage ?? '')
-  const includeHumanGate = currentStage === 'human-gate' || item.status === 'needs-you'
-  const steps = flowStepperSteps(stageLabels).filter(
-    (step) => includeHumanGate || !step.stages.includes('human-gate')
-  )
-  let currentIndex = steps.findIndex((step) => step.stages.includes(currentStage))
-  if (currentIndex < 0) {
-    steps.push({ label: stageLongLabel(item.currentStage, stageLabels), stages: [currentStage] })
-    currentIndex = steps.length - 1
-  }
-  const currentLabel = steps[currentIndex]?.label ?? stageLongLabel(item.currentStage, stageLabels)
-  const ariaLabel = `Estágio atual: ${currentLabel} (${currentIndex + 1} de ${steps.length})`
-  const segments = steps
-    .map((step, index) => {
-      const state = index < currentIndex ? 'done' : index === currentIndex ? 'current' : 'pending'
-      const stepTitle = `${step.label} · ${FLOW_STEPPER_STATE_LABELS[state]}`
-      return `<span class="flow-step is-${state}" data-flow-step="${index + 1}" data-flow-step-state="${state}" title="${esc(stepTitle)}" aria-hidden="true"></span>`
-    })
-    .join('')
-  return `<span class="flow-stepper" role="img" data-dom-key="drawer-stage-stepper" data-flow-stepper="1" data-flow-stage="${esc(currentStage)}" aria-label="${esc(ariaLabel)}" title="${esc(ariaLabel)}">${segments}</span>`
 }
 
 export function prLabelShort(item: TaskFlowItem): string {

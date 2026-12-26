@@ -200,7 +200,7 @@ function createPanelState(): PanelState {
     expandedToolLogs: new Set<string>(),
     expandedActivityIds: new Set<string>(),
     backlogState: loadBacklogState(),
-    doneHistoryWindow: '7d',
+    doneHistoryWindow: '12h',
     doneHistoryOutcome: 'all',
     doneHistoryItems: [],
     doneHistoryLoading: false,

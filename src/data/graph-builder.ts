@@ -42,6 +42,7 @@ import {
 } from './esteira-classificacao'
 import { mergeDispatchLinksWithUsage } from './item-delegations'
 import { matchBotByExactToken } from './item-flow'
+import { resolvePrChecksDisplay } from './pr-ci-filters'
 import {
   activityFeedFor,
   buildItemUsage,
@@ -3204,6 +3205,15 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
   const pr = extractPrInfo(input.item)
   const updatedAt = validTimestamp(input.item.updatedAt)
   if (pr?.url || pr?.number != null) {
+    const prChecks = resolvePrChecksDisplay(pr.state, pr.checks)
+    const prChecksLabel =
+      prChecks.health === 'passed'
+        ? 'aprovados'
+        : prChecks.health === 'failing'
+          ? translatePrChecks(pr.checks) || 'falharam'
+          : prChecks.health === 'pending'
+            ? translatePrChecks(pr.checks) || 'pendentes'
+            : ''
     nodes.push({
       id: `pr:${input.item.number}`,
       kind: 'pr',
@@ -3212,7 +3222,7 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
         formatPrLabel({ prNumber: pr.number, ref: pr.ref, state: pr.state, url: pr.url }) ||
         'Pull Request',
       subtitle:
-        [prStateLabel(pr.state), pr.checks ? `checks: ${translatePrChecks(pr.checks)}` : '']
+        [prStateLabel(pr.state), prChecksLabel ? `checks: ${prChecksLabel}` : '']
           .filter(Boolean)
           .join(' · ') || 'PR vinculado ao item',
       badge: 'PR ↗',

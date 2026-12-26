@@ -1159,7 +1159,7 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(dom.drawer.innerHTML.includes('class="exec-tokens"'))
     const itemTokensRowStart = dom.drawer.innerHTML.indexOf('data-dom-key="prop:tokens:Tokens do item"')
     assert.ok(itemTokensRowStart >= 0)
-    const itemTokensRowEnd = dom.drawer.innerHTML.indexOf('class="prop-row"', itemTokensRowStart + 1)
+    const itemTokensRowEnd = dom.drawer.innerHTML.indexOf('class="drawer-meta-cell', itemTokensRowStart + 1)
     const itemTokensRow = dom.drawer.innerHTML.slice(
       itemTokensRowStart,
       itemTokensRowEnd > itemTokensRowStart ? itemTokensRowEnd : undefined

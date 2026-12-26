@@ -1,10 +1,11 @@
 import { ACTIVITY_FILTERS, activityActorParts, activityActorsText, activityBadgeLabel, activityBadgeTone, activityDateDividerLabel, countActivityFilters, filterActivityFeed, formatActivityFullDateTimeBrt, resolveActivityEventItemKey, resolveActivityEventOpenTarget, type ActivityEventOpenTarget } from '../data/activity-view'
 import { decideBacklogPlacement, type BacklogDecision, type BacklogKind } from '../data/backlog-esteira'
-import { doneHistoryItemToDrawerItem, filterDoneHistoryItems } from '../data/done-history'
+import { doneHistoryItemToDrawerItem, filterDoneHistoryItems, formatDoneHistoryDuration, normalizeDoneHistoryWindow } from '../data/done-history'
 import { buildHandoffCards, findActiveHandoffForItem, renderHandoffLinkPillHtml, type HandoffCard } from '../data/handoff-view'
 import type { PanelStrings } from '../data/i18n'
+import { resolveItemParticipants, type ItemParticipantRole } from '../data/item-flow'
 import { groupItemsByStage, needsYouItems, type KanbanStageColumn } from '../data/kanban-esteira'
-import { buildPrCiContext, classifyItemPrCi, type PrCiContext } from '../data/pr-ci-filters'
+import { buildPrCiContext, classifyItemPrCi, resolveItemPrChecksDisplay, type PrCiContext } from '../data/pr-ci-filters'
 import { friendlyDispatchLabel } from '../data/subcard-view'
 import { formatTokenCount, formatTokenUsageBreakdown, hasTokenUsage } from '../data/usage-format'
 import { ageBand, formatAgeCompact, formatBrasiliaDateTime, formatBrasiliaShortDateTime, formatUtcTimesToBrasilia, hostDisplayOfBot, hostKindOf, itemCompositeKey, prLabelForItem, prStateTone, stageLongLabel, taskStatusLabel, taskStatusPillLabel, translatePrChecks } from '../data/view-helpers'
@@ -59,6 +60,13 @@ export function pipelineRow(
     </div>`
 }
 
+function doneParticipantRoleLabel(role: ItemParticipantRole, str: PanelStrings): string {
+  if (role === 'owner') return str.participantRoleOwner
+  if (role === 'executor') return str.participantRoleExecutor
+  if (role === 'validator') return str.participantRoleValidator
+  return str.participantRoleParticipant
+}
+
 export function doneHistoryRowHtml(
   item: DoneHistoryItem,
   snap: TelemetrySnapshot,
@@ -78,13 +86,34 @@ export function doneHistoryRowHtml(
     timestampMs && timestampMs > 0
       ? `<span class="done-row-time" title="${esc(formatBrasiliaDateTime(timestampMs))}"><span data-relative-at="${timestampMs}">${esc(relativeAgo(timestampMs, now))}</span> · ${esc(formatBrasiliaShortDateTime(timestampMs))}</span>`
       : ''
+  const durationText = formatDoneHistoryDuration(item)
+  const durationHtml = durationText
+    ? `<span class="done-row-duration" data-done-duration="1" title="${esc(str.doneDurationTitle)}">${esc(durationText)}</span>`
+    : ''
   const repoHtml = item.repoName
     ? `<span class="done-row-repo" title="Repositório: ${esc(item.repoName)}">${esc(item.repoName)}</span>`
     : ''
   const noteHtml = item.closeNote
     ? `<span class="done-row-note" title="${esc(item.closeNote)}">${esc(item.closeNote)}</span>`
     : ''
+  const participants = resolveItemParticipants(item, snap.bots, snap.sessionBots)
+  const participantTitle = participants
+    .map(
+      (participant) =>
+        `${participant.botName} (${doneParticipantRoleLabel(participant.role, str)})`
+    )
+    .join(' · ')
   const ownerAvatar = bot ? avatarHtml(bot.avatar, bot.accentHex, bot.name, 'xs') : ''
+  const avatarStackHtml =
+    participants.length > 0
+      ? `<span class="done-participant-stack" data-done-participants="${participants.length}" title="${esc(str.drawerParticipantsLabel + ': ' + participantTitle)}">${participants
+          .map(
+            (participant) =>
+              `<span class="done-participant-avatar tone-${participant.tone}" data-participant-role="${participant.role}" data-participant-tone="${participant.tone}" title="${esc(`${participant.botName} (${doneParticipantRoleLabel(participant.role, str)})`)}">${avatarHtml(participant.avatar, participant.accentHex, participant.botName, 'xs')}</span>`
+          )
+          .join('')}</span>`
+      : ownerAvatar
+  const ownerTitle = participantTitle || item.ownerBotName
   const rowTitle = `#${item.number} · ${item.title}`
   return `<button type="button" class="done-row" data-dom-key="done:${esc(item.key)}" data-open-done-item="${esc(item.key)}" title="${esc(rowTitle)}">
         <span class="done-row-main">
@@ -93,9 +122,10 @@ export function doneHistoryRowHtml(
           <span class="pill done-outcome ${outcomeClass}">${esc(outcomeLabel)}</span>
         </span>
         <span class="done-row-meta">
-          <span class="done-row-owner">${ownerAvatar}${esc(item.ownerBotName)}</span>
+          <span class="done-row-owner" title="${esc(ownerTitle)}">${avatarStackHtml}<span class="done-row-owner-name">${esc(item.ownerBotName)}</span></span>
           ${repoHtml}
           ${prHtml}
+          ${durationHtml}
           ${timeHtml}
         </span>
         ${noteHtml}
@@ -103,8 +133,9 @@ export function doneHistoryRowHtml(
 }
 
 export function doneHistoryPanelHtml(snap: TelemetrySnapshot, str: PanelStrings): string {
+  const activeWindow = normalizeDoneHistoryWindow(panelState.doneHistoryWindow)
   const filtered = filterDoneHistoryItems(panelState.doneHistoryItems, {
-    window: panelState.doneHistoryWindow,
+    window: activeWindow,
     outcome: panelState.doneHistoryOutcome,
     botId: panelState.selectedBotId,
     now: Date.now()
@@ -126,13 +157,21 @@ export function doneHistoryPanelHtml(snap: TelemetrySnapshot, str: PanelStrings)
   const truncatedHtml = panelState.doneHistoryTruncated
     ? `<div class="history-truncated" role="status">${esc(str.historyTruncated)}</div>`
     : ''
+  const windows: Array<{ key: '12h' | '24h' | '7d'; label: string }> = [
+    { key: '12h', label: str.historyWindow12h },
+    { key: '24h', label: str.historyWindow24h },
+    { key: '7d', label: str.historyWindow7d }
+  ]
+  const windowButtons = windows
+    .map((option) => {
+      const active = activeWindow === option.key
+      return `<button type="button" class="fbtn history-window${active ? ' active' : ''}" data-history-window="${option.key}" aria-pressed="${active ? 'true' : 'false'}">${esc(option.label)}</button>`
+    })
+    .join('')
   return `
     <div class="history-toolbar" role="group" aria-label="${esc(str.tabCompleted)}">
-      <div class="history-control-group" role="group" aria-label="${esc(str.historyWindowAll)}">
-        <button type="button" class="fbtn history-window${panelState.doneHistoryWindow === '24h' ? ' active' : ''}" data-history-window="24h" aria-pressed="${panelState.doneHistoryWindow === '24h' ? 'true' : 'false'}">${esc(str.historyWindow24h)}</button>
-        <button type="button" class="fbtn history-window${panelState.doneHistoryWindow === '7d' ? ' active' : ''}" data-history-window="7d" aria-pressed="${panelState.doneHistoryWindow === '7d' ? 'true' : 'false'}">${esc(str.historyWindow7d)}</button>
-        <button type="button" class="fbtn history-window${panelState.doneHistoryWindow === '30d' ? ' active' : ''}" data-history-window="30d" aria-pressed="${panelState.doneHistoryWindow === '30d' ? 'true' : 'false'}">${esc(str.historyWindow30d)}</button>
-        <button type="button" class="fbtn history-window${panelState.doneHistoryWindow === 'all' ? ' active' : ''}" data-history-window="all" aria-pressed="${panelState.doneHistoryWindow === 'all' ? 'true' : 'false'}">${esc(str.historyWindowAll)}</button>
+      <div class="history-control-group" role="group" aria-label="${esc(str.historyWindowGroup)}">
+        ${windowButtons}
       </div>
       <div class="history-control-group" role="group" aria-label="${esc(str.historyOutcomeAll)}">
         <button type="button" class="fbtn history-outcome${panelState.doneHistoryOutcome === 'done' ? ' active' : ''}" data-history-outcome="done" aria-pressed="${panelState.doneHistoryOutcome === 'done' ? 'true' : 'false'}">${esc(str.historyOutcomeDone)}</button>
@@ -165,13 +204,25 @@ export function kanbanPrCiInfo(
   prCiContext: PrCiContext
 ): { tone: string; glyph: string; label: string } {
   const state = classifyItemPrCi(item, prCiContext)
+  const display = resolveItemPrChecksDisplay(item)
   const checksLabel = translatePrChecks(item.linkedPrChecks)
-  if (state === 'failing') return { tone: 'fail', glyph: '✗', label: checksLabel || 'falharam' }
-  if (state === 'pending') return { tone: 'pending', glyph: '…', label: checksLabel || 'pendentes' }
-  if (state === 'closed') return { tone: 'closed', glyph: '—', label: checksLabel || 'encerrado' }
-  if (state === 'ready') return { tone: 'ok', glyph: '✓', label: checksLabel || 'aprovados' }
+  if (display.health === 'failing') {
+    return { tone: 'fail', glyph: '✗', label: checksLabel || 'falharam' }
+  }
+  if (display.health === 'pending') {
+    return { tone: 'pending', glyph: '…', label: checksLabel || 'pendentes' }
+  }
+  if (display.health === 'passed') {
+    return {
+      tone: 'ok',
+      glyph: '✓',
+      label: display.normalizedPending || display.merged ? 'aprovados' : checksLabel || 'aprovados'
+    }
+  }
+  if (state === 'closed' || display.closed) return { tone: 'closed', glyph: '—', label: 'encerrado' }
   if (checksLabel === 'falharam') return { tone: 'fail', glyph: '✗', label: checksLabel }
   if (checksLabel === 'pendentes' || checksLabel === 'na fila' || checksLabel === 'em andamento') {
+    if (display.merged || display.closed) return { tone: 'ok', glyph: '✓', label: 'aprovados' }
     return { tone: 'pending', glyph: '…', label: checksLabel }
   }
   if (checksLabel === 'aprovados') return { tone: 'ok', glyph: '✓', label: checksLabel }

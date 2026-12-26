@@ -4,7 +4,8 @@ import {
   extractBotFolderFromPath,
   matchBotByExactToken,
   resolveHandoffTargetBot,
-  resolveItemFlowBots
+  resolveItemFlowBots,
+  resolveItemParticipants
 } from './item-flow'
 
 const BOTS = [
@@ -114,4 +115,122 @@ test('item-flow: fluxo Dono → Executor usa targetBotId/nome exato e nunca inve
   assert.equal(noBots.owner?.matched, false)
   assert.equal(noBots.executor, undefined)
   assert.equal(noBots.hasHandoff, false)
+})
+
+test('item-flow participants: item Concluído sem handoffs exibe apenas o dono sem duplicar', () => {
+  const participants = resolveItemParticipants(
+    makeItem({ status: 'done', assigneeBotName: 'Team Lead', handoffTargetName: 'Team Lead' }),
+    BOTS
+  )
+  assert.deepEqual(
+    participants.map((participant) => [
+      participant.botId,
+      participant.botName,
+      participant.role,
+      participant.tone
+    ]),
+    [['bot-team-lead', 'Team Lead', 'owner', 'blue']]
+  )
+  assert.equal(participants[0]?.isOwner, true)
+  assert.equal(participants[0]?.matched, true)
+  assert.deepEqual(resolveItemParticipants({}, BOTS), [])
+})
+
+test('item-flow participants: cadeia real dono → executor → validador via sessões/sessionBots sem duplicar', () => {
+  const participants = resolveItemParticipants(
+    makeItem({
+      usage: {
+        delegatedSessions: [
+          {
+            sessionId: 'sess-dev',
+            messageId: 'msg-dev',
+            depth: 1,
+            createdAtMs: 100,
+            workerDispatchIds: ['ctx_dev']
+          },
+          {
+            sessionId: 'sess-val',
+            messageId: 'msg-val',
+            depth: 2,
+            createdAtMs: 200,
+            workerDispatchIds: ['ctx_val']
+          }
+        ],
+        dispatches: {}
+      },
+      assigneeBotName: 'Validador Entregas',
+      handoffTargetName: 'Orca-Dev',
+      handoffTargetBotId: 'bot-dev'
+    }),
+    BOTS,
+    {
+      'sess-dev': { botId: 'bot-dev', botName: 'Orca-Dev' },
+      'sess-val': { botId: 'bot-validador', botName: 'Validador Entregas' }
+    }
+  )
+  assert.deepEqual(
+    participants.map((participant) => [
+      participant.botId,
+      participant.botName,
+      participant.role,
+      participant.tone
+    ]),
+    [
+      ['bot-team-lead', 'Team Lead', 'owner', 'blue'],
+      ['bot-dev', 'Orca-Dev', 'executor', 'green'],
+      ['bot-validador', 'Validador Entregas', 'validator', 'purple']
+    ]
+  )
+  assert.equal(participants[1]?.sessionId, 'sess-dev')
+  assert.equal(participants[1]?.dispatchId, 'ctx_dev')
+  assert.equal(participants[2]?.depth, 2)
+
+  const failed = resolveItemParticipants(
+    makeItem({
+      usage: {
+        delegatedSessions: [
+          {
+            sessionId: 'sess-val',
+            messageId: 'msg-val',
+            depth: 1,
+            workerDispatchIds: ['ctx_val']
+          }
+        ]
+      },
+      timelineNodes: [
+        {
+          id: 'failure:ctx_val',
+          kind: 'failure-branch',
+          order: 0,
+          title: 'Falha',
+          subtitle: '',
+          badge: 'Falhou',
+          tone: 'failure',
+          dispatchId: 'ctx_val'
+        }
+      ]
+    }),
+    BOTS,
+    { 'sess-val': { botId: 'bot-validador', botName: 'Validador Entregas' } }
+  )
+  assert.equal(failed[1]?.role, 'validator')
+  assert.equal(failed[1]?.tone, 'amber')
+})
+
+test('item-flow participants: sessão sem bot resolvível não inventa participante', () => {
+  const participants = resolveItemParticipants(
+    makeItem({
+      usage: {
+        delegatedSessions: [
+          { sessionId: 'sess-orfa', messageId: 'msg-orfa', depth: 1 }
+        ]
+      }
+    }),
+    BOTS,
+    {}
+  )
+  assert.deepEqual(
+    participants.map((participant) => participant.botName),
+    ['Team Lead']
+  )
 })

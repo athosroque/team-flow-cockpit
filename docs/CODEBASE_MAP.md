@@ -1,6 +1,6 @@
 # Mapa do Código — Team Flow Cockpit
 
-Plugin Orca público `team-flow-cockpit` (v1.3.0, `trusted-worker`, painel `mission-control` = **Team Flow**): `worker.ts` agrega snapshot read-only; `panel-frame.ts` renderiza.
+Plugin Orca público `team-flow-cockpit` (v1.3.0, `trusted-worker`, painel `mission-control`): `worker.ts` agrega snapshot read-only; `panel-frame.ts` renderiza.
 
 ## Entrada e painel
 
@@ -8,7 +8,7 @@ Plugin Orca público `team-flow-cockpit` (v1.3.0, `trusted-worker`, painel `miss
 - `src/panel-frame.ts` — `initPanelState()`, `bindPanelEvents()`, boot `load()`; `panel-source-helper.ts` agrega módulos.
 - `src/panel/*.ts` — 19 módulos (zero ciclos):
   - Bot Card: `bot-card.ts` (`botCard`, `botCompactCard`, `botsSection`) + `bot-card-activity.ts` + `chat-parent.ts` (`chatParentBarHtml`, `chatParentOriginKind`).
-  - Item Drawer: `item-drawer.ts` (`renderDrawer`, `closeDrawer`, insights) + `item-drawer-parts.ts` (`drawerExecutions`, `propRow`) + `execution-graph.ts` (SVG DAG, inspetor, toggle).
+  - Item Drawer: `item-drawer.ts` (`renderDrawer`, `closeDrawer`, insights) + `item-drawer-parts.ts` (`drawerExecutions`, `drawerStageStepperHtml`, `drawerParticipantsHtml`) + `execution-graph.ts` (SVG DAG, inspetor, toggle).
   - Telemetria/DOM: `telemetry-dom.ts` (`currentViewKey`, `patchTelemetryDom`, in-place).
   - Base: `state.ts` (`PanelState`, `panelState`), `shared.ts` (esc, pills, `panelStrings`), `time-format.ts`, `worker-lookup.ts`.
   - Demais: `charts.ts` (`dispatchUsageHtml`, barras `Base + Δ`), `board-views.ts`, `worker-thread.ts`, `task-checklist.ts`, `top-bar.ts`, `render.ts`, `actions.ts`, `events.ts` (`bindPanelEvents`).
@@ -16,20 +16,23 @@ Plugin Orca público `team-flow-cockpit` (v1.3.0, `trusted-worker`, painel `miss
 - Chat/Home (145/148/158): **Opção C** com Home limpa, `recentNonHomeChat`, `bot-secondary-chat-link`; `chat-origin.ts` (`resolveChatOrigin`, `Passado por`/`Sent by`).
 - #162: `truncatePedidoText` (`pedido-text.ts`), `friendlyWorkerTag`/`⚡ WORKER #N` (`subcard-view.ts`); `expandedThreadCharts` resetam em `pagehide`.
 - #167: subcard worker 3 linhas (`.thread-row-1/2/3`); pílula `ctx` (`data-toggle-thread-chart`) abre `.thread-chart-panel`; Tools/Tarefas na L3.
-- #169: EXECUÇÕES em Grafo DAG SVG + toggle `Grafo | Lista`/inspetor (`data/execution-graph.ts`, `panel/execution-graph.ts`); `execGraph*` persiste no patch; Enter/Space e delegação em `events.ts`.
-- #170 (Opção 4): chat-pai Handoff (roxo) ou Chat direto (azul) acima dos workers filhos (`creatorSessionId`/`chatId`, `buildChatHierarchy`) em `.bot-chat-children[data-chat-kind]`; barra `Handoff · <Remetente>`/`Chat`, `ctx X% · Nr`, tempo relativo; órfãos sem barra falsa.
-- #171: `normalizeStatusKey`/`questionPreview` em `view-helpers.ts`; Needs you âmbar em 3 níveis (topbar `? N Você`, card `? Precisa de você` + prévia, bot anel/selo `?` + badge `? N`) no `patchTelemetryDom`.
+- #169: EXECUÇÕES em Grafo DAG SVG + toggle `Grafo | Lista`/inspetor; `execGraph*` no patch; Enter/Space em `events.ts`.
+- #170: chat-pai Handoff (roxo)/Chat direto (azul) acima dos workers (`buildChatHierarchy`) em `.bot-chat-children[data-chat-kind]`; barra `Handoff · <Remetente>`/`Chat`, `ctx X% · Nr`, tempo relativo; órfãos sem barra falsa.
+- #171: `normalizeStatusKey`/`questionPreview` em `view-helpers.ts`; Needs you âmbar em 3 níveis (topbar/card/bot) no `patchTelemetryDom`.
+- #172 Finalizados: janelas `12h`/`24h`/`7d` (fallback `12h`), avatares reais + duração (`done-history.ts`, `board-views.ts`).
+- #172 Drawer: stepper `4·Concluído`/`4/4`, grid 2 colunas, PR `MERGED` sem `checks: pendentes`, participantes (`resolveItemParticipants`).
+- #172 Grafo: nomes completos/avatar SVG, delegado com `ctx%` real, Validador clicável, `R1→Validador(R1)→R2` sem atalho.
 
 ## Dados críticos (âncoras exatas)
 
 - `src/data/chat-parent.ts` — `buildChatHierarchy`, `chatParentKindFor`, `chatParentTagText`, `chatParentContextLabel`, `chatParentTimeLabel`.
 - `src/data/bot-card-activity.ts` — `deriveBotCardActivity`, `deriveBotCardRecentCollapse`, `deriveBotCardHomeCollapse`, `formatHomeDonutScopeText`, `sanitizeBotCardInlineText`, `normalizeBotCardLocale`, `isRunningExecution`.
-- `src/data/bot-card-delegation.ts` — `deriveBotActiveDelegations`, `MAX_VISIBLE_DELEGATION_TARGETS = 2`; `BotDelegationLiveLine` (usado nas cores).
+- `src/data/bot-card-delegation.ts` — `deriveBotActiveDelegations`, `MAX_VISIBLE_DELEGATION_TARGETS = 2`; `BotDelegationLiveLine`.
 - `src/data/item-insights-view.ts` — `insightWorkerDisplay`, `insightWorkerMetaHtml`, `renderItemInsightsHtml`; tipos `ItemInsightsViewState`, `InsightWorkerDisplay`.
-- `src/data/item-flow.ts` — `matchBotByExactToken`, `findBotByIdentity`, `extractBotFolderFromPath`, `resolveHandoffTargetBot`, `resolveItemFlowBots`.
-- `src/data/execution-graph.ts` — `buildExecutionGraph`, `selectInitialExecutionNodeId`, `truncateGraphText`; DAG vertical (raiz→handoff→workers em grid 2), tons blue/purple/green/amber/idle, zero `node:*`.
+- `src/data/item-flow.ts` — `matchBotByExactToken`, `findBotByIdentity`, `extractBotFolderFromPath`, `resolveHandoffTargetBot`, `resolveItemFlowBots`, `resolveItemParticipants`.
+- `src/data/execution-graph.ts` — `buildExecutionGraph`, `selectInitialExecutionNodeId`, `truncateGraphText`, `EXEC_GRAPH_WIDTH = 432`; DAG vertical com validador real/fluxo R1→R2, tons blue/purple/green/amber/idle, zero `node:*`.
 - `src/data/i18n.ts` — `resolvePanelLocale`, `getPanelStrings`, `translateUiTextToEnglish`, `translatePanelDomToEnglish`; chaves `exec*` e `chatParent*`.
-- `src/data/dom-patch.ts` — `patchContainerHtml`, `morphChildren`, `morphElement`, `syncElementAttributes` (parse em `<template>` inerte sob CSP).
+- `src/data/dom-patch.ts` — `patchContainerHtml`, `morphChildren`, `morphElement`, `syncElementAttributes` (`<template>` inerte sob CSP).
 - `scripts/ui-audit-fixtures.mjs` — fachada: `loadScenarios()` com 8 cenários fixos.
 - `scripts/ui-audit-fixtures/` — `shared.mjs` + 1 módulo por cenário (`build<Cenario>()`).
 - `scripts/test-file.mjs` — runner focado; `scripts/ui-audit.mjs` — harness (`parseArgs`, `selectScenarios`, `runAudit`; flags `--out-dir`, `--scenario`).
@@ -49,16 +52,16 @@ Plugin Orca público `team-flow-cockpit` (v1.3.0, `trusted-worker`, painel `miss
 
 ## Testes
 
-- `src/**/*.test.ts` e `src/**/*.dom.test.ts` — suíte `node:test` em `orca plugin test .`: módulos puros, DOM, manifesto e browser-imports.
-- `src/ui-audit.test.ts` — fixtures/mosaico/baterias; `ui-audit-scenario.test.ts` — parser/filtro de `--scenario` sem Chromium; `scripts/test-file.test.ts` — cobre `scripts/test-file.mjs`.
+- `src/**/*.test.ts` e `src/**/*.dom.test.ts` — suíte `node:test` em `orca plugin test .`.
+- `src/ui-audit.test.ts` — fixtures/mosaico/baterias; `ui-audit-scenario.test.ts` — parser/filtro `--scenario`; `scripts/test-file.test.ts` — `scripts/test-file.mjs`.
 
 ## Invariantes críticas
 
 - **Proibido `?query` em imports dinâmicos de teste** (quebra o CI `orca plugin test`).
-- **CSP e `patchContainerHtml`**: `panel.html` com `default-src 'none'`, `script-src 'self'`, `connect-src 'none'`; proibido handler inline; `<template>` inerte/DOM seguro e delegação com `addEventListener`; `patchContainerHtml` preserva foco, hover, `<details>` e Drawer.
+- **CSP e `patchContainerHtml`**: `panel.html` com `default-src 'none'`, `script-src 'self'`, `connect-src 'none'`; sem handler inline; `<template>` inerte e delegação `addEventListener`; preserva foco, hover, `<details>` e Drawer.
 - **Datas em BRT**: `America/Sao_Paulo` via `brt-time.ts`/`view-helpers.ts`, sem UTC cru.
-- **Cores dos cards (166)**: verde (`--tf-bot-green`/`-home`/`-worker`) = saudável; azul (`--tf-bot-chat`) = chat novo; roxo (`--tf-bot-handoff`=`--tf-review`) = delegação; âmbar (`--tf-needs`/`--tf-token-miss`/`--tf-ctx-*`) = alertas; cinza (`--tf-bot-idle`) = ocioso; `BotDelegationLiveLine.liveTone` no dropdown; barra-pai usa token do chat-pai.
-- **Grafo DAG (169)**: SVG puro/CSP-safe; raiz azul, handoff roxo, workers verde/âmbar/cinza; seleção inteligente (em andamento > alerta/pico > último > handoff > raiz) preservada no refresh; toggle em `panelState`; cálculo sem `node:*` e sem inflar snapshot.
+- **Cores dos cards (166)**: verde = saudável; azul = chat novo; roxo = delegação; âmbar = alertas; cinza = ocioso; tokens `--tf-bot-green`/`-chat`/`-handoff`/`-idle`/`--tf-needs`; `BotDelegationLiveLine.liveTone` no dropdown; barra-pai usa token do chat-pai.
+- **Grafo DAG (169/172)**: SVG puro/CSP-safe; raiz azul, handoff/validador roxo, workers verde/âmbar/cinza; seleção inteligente preservada no refresh; toggle em `panelState`; cálculo sem `node:*` e sem inflar snapshot.
 - **Base + Δ (167)**: base=`min(ctx[i],ctx[i-1])` (0 em R1); Δ=`max(0,diff)`; queda=base `ctx[i]`+Δ negativo sem NaN; miss âmbar (`bot-seg-miss`); tooltip real.
 - **UTF-8 sem BOM + LF** em todos os arquivos; `.gitattributes` usa `* -text`.
 - **Preservar `assets/`** (ícones, capas, mascotes) — verificado em `src/manifest.test.ts`; **plugin público sem caminhos locais/privados**.

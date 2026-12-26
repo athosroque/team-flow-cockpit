@@ -3,8 +3,11 @@ import type { BotNode, DoneHistoryItem, RawItem } from '../types'
 import {
   doneHistoryItemToDrawerItem,
   filterDoneHistoryItems,
-  normalizeDoneHistoryItems
+  formatDoneHistoryDuration,
+  normalizeDoneHistoryItems,
+  normalizeDoneHistoryWindow
 } from './done-history'
+import type { DoneHistoryWindow } from '../types'
 
 function makeBot(overrides: Partial<BotNode> = {}): BotNode {
   return {
@@ -301,36 +304,51 @@ function filterFixture(): DoneHistoryItem[] {
   ]
 }
 
-test('filterDoneHistoryItems aplica janelas 24h, 7d, 30d e all sobre closedAtMs/updatedAtMs', () => {
+test('filterDoneHistoryItems aplica janelas enxutas 12h, 24h e 7d sobre closedAtMs/updatedAtMs', () => {
   const items = filterFixture()
-  const numbers = (window: '24h' | '7d' | '30d' | 'all') =>
+  const numbers = (window: DoneHistoryWindow) =>
     filterDoneHistoryItems(items, { window, outcome: 'all', now: NOW }).map((item) => item.number)
+  assert.deepEqual(numbers('12h'), [42, 46])
   assert.deepEqual(numbers('24h'), [42, 46])
   assert.deepEqual(numbers('7d'), [42, 43, 46])
-  assert.deepEqual(numbers('30d'), [42, 43, 44, 46])
-  assert.deepEqual(numbers('all'), [42, 43, 44, 45, 46])
+  assert.equal(normalizeDoneHistoryWindow('12h'), '12h')
+  assert.equal(normalizeDoneHistoryWindow('24h'), '24h')
+  assert.equal(normalizeDoneHistoryWindow('7d'), '7d')
+})
+
+test('filterDoneHistoryItems: janela legada/desconhecida (30d, all, vazio) faz fallback para 12h', () => {
+  const items = filterFixture()
+  const numbers = (window: string) =>
+    filterDoneHistoryItems(items, { window: window as DoneHistoryWindow, outcome: 'all', now: NOW }).map(
+      (item) => item.number
+    )
+  for (const legacy of ['30d', 'all', '', 'unknown']) {
+    assert.equal(normalizeDoneHistoryWindow(legacy), '12h', `fallback 12h para ${legacy}`)
+    assert.deepEqual(numbers(legacy), [42, 46], `janela legada ${legacy} nunca amplia o histórico`)
+  }
+  assert.equal(normalizeDoneHistoryWindow('7D'), '7d')
 })
 
 test('filterDoneHistoryItems aplica desfecho done/cancelled/all', () => {
   const items = filterFixture()
   const numbers = (outcome: 'all' | 'done' | 'cancelled') =>
-    filterDoneHistoryItems(items, { window: 'all', outcome, now: NOW }).map((item) => item.number)
-  assert.deepEqual(numbers('all'), [42, 43, 44, 45, 46])
-  assert.deepEqual(numbers('done'), [42, 44, 46])
-  assert.deepEqual(numbers('cancelled'), [43, 45])
+    filterDoneHistoryItems(items, { window: '7d', outcome, now: NOW }).map((item) => item.number)
+  assert.deepEqual(numbers('all'), [42, 43, 46])
+  assert.deepEqual(numbers('done'), [42, 46])
+  assert.deepEqual(numbers('cancelled'), [43])
 })
 
 test('filterDoneHistoryItems combina botId, repoFilter normalizado e busca AND', () => {
   const items = filterFixture()
   const numbers = (opts: {
-    window?: '24h' | '7d' | '30d' | 'all'
+    window?: DoneHistoryWindow
     outcome?: 'all' | 'done' | 'cancelled'
     query?: string
     repoFilter?: string
     botId?: string | null
   }) =>
     filterDoneHistoryItems(items, {
-      window: opts.window ?? 'all',
+      window: opts.window ?? '7d',
       outcome: opts.outcome ?? 'all',
       query: opts.query,
       repoFilter: opts.repoFilter,
@@ -338,16 +356,16 @@ test('filterDoneHistoryItems combina botId, repoFilter normalizado e busca AND',
       now: NOW
     }).map((item) => item.number)
 
-  assert.deepEqual(numbers({ botId: 'bot-dev' }), [43, 44])
-  assert.deepEqual(numbers({ botId: 'all' }), [42, 43, 44, 45, 46])
-  assert.deepEqual(numbers({ botId: null }), [42, 43, 44, 45, 46])
-  assert.deepEqual(numbers({ botId: '' }), [42, 43, 44, 45, 46])
+  assert.deepEqual(numbers({ botId: 'bot-dev' }), [43])
+  assert.deepEqual(numbers({ botId: 'all' }), [42, 43, 46])
+  assert.deepEqual(numbers({ botId: null }), [42, 43, 46])
+  assert.deepEqual(numbers({ botId: '' }), [42, 43, 46])
   assert.deepEqual(numbers({ botId: 'bot-dev', window: '24h' }), [])
 
-  assert.deepEqual(numbers({ repoFilter: 'acme/demo-app' }), [42, 44, 46])
-  assert.deepEqual(numbers({ repoFilter: 'ACME/Demo-App' }), [42, 44, 46])
-  assert.deepEqual(numbers({ repoFilter: 'all' }), [42, 43, 44, 45, 46])
-  assert.deepEqual(numbers({ repoFilter: '' }), [42, 43, 44, 45, 46])
+  assert.deepEqual(numbers({ repoFilter: 'acme/demo-app' }), [42, 46])
+  assert.deepEqual(numbers({ repoFilter: 'ACME/Demo-App' }), [42, 46])
+  assert.deepEqual(numbers({ repoFilter: 'all' }), [42, 43, 46])
+  assert.deepEqual(numbers({ repoFilter: '' }), [42, 43, 46])
 
   assert.deepEqual(numbers({ query: 'autenticacao' }), [42])
   assert.deepEqual(numbers({ query: 'mudanca' }), [43])
@@ -356,28 +374,57 @@ test('filterDoneHistoryItems combina botId, repoFilter normalizado e busca AND',
   assert.deepEqual(numbers({ query: 'pr#123' }), [42])
   assert.deepEqual(numbers({ query: 'pr 123' }), [42])
   assert.deepEqual(numbers({ query: 'escopo' }), [43])
-  assert.deepEqual(numbers({ query: 'lead bot' }), [42, 45, 46])
+  assert.deepEqual(numbers({ query: 'lead bot' }), [42, 46])
   assert.deepEqual(numbers({ query: 'demo deploy' }), [42])
   assert.deepEqual(numbers({ query: 'demo nada' }), [])
 })
 
-test('filterDoneHistoryItems: janelas temporais ignoram timestamps zerados, all mantém', () => {
+test('filterDoneHistoryItems: janelas temporais ignoram timestamps zerados, inclusive legado', () => {
   const zero = makeDone({ key: 'bot-lead#1', number: 1, createdAtMs: 0, updatedAtMs: 0, closedAtMs: 0 })
-  assert.deepEqual(
-    filterDoneHistoryItems([zero], { window: '24h', outcome: 'all', now: NOW }),
-    []
+  for (const window of ['12h', '24h', '7d'] as const) {
+    assert.deepEqual(
+      filterDoneHistoryItems([zero], { window, outcome: 'all', now: NOW }),
+      []
+    )
+  }
+  for (const legacy of ['30d', 'all', ''] as const) {
+    assert.deepEqual(
+      filterDoneHistoryItems([zero], { window: legacy as DoneHistoryWindow, outcome: 'all', now: NOW }),
+      []
+    )
+  }
+})
+
+test('formatDoneHistoryDuration formata duração total real em formato enxuto a partir de usage/timestamps', () => {
+  assert.equal(
+    formatDoneHistoryDuration({
+      createdAtMs: 1_900_000_000_000,
+      updatedAtMs: 1_900_004_800_000,
+      closedAtMs: 1_900_004_800_000
+    }),
+    '1h20m'
   )
-  assert.deepEqual(
-    filterDoneHistoryItems([zero], { window: '7d', outcome: 'all', now: NOW }),
-    []
+  assert.equal(
+    formatDoneHistoryDuration({
+      createdAtMs: 1_900_000_000_000,
+      updatedAtMs: 1_900_000_042_000,
+      closedAtMs: 1_900_000_042_000
+    }),
+    '42s'
   )
-  assert.deepEqual(
-    filterDoneHistoryItems([zero], { window: '30d', outcome: 'all', now: NOW }),
-    []
+  assert.equal(
+    formatDoneHistoryDuration({
+      createdAtMs: 1_900_000_000_000,
+      updatedAtMs: 1_900_000_000_000,
+      usage: {
+        timeStatus: 'closed',
+        createdAtMs: 1_900_000_000_000,
+        closedAtMs: 1_900_003_600_000
+      }
+    }),
+    '1h'
   )
-  assert.deepEqual(filterDoneHistoryItems([zero], { window: 'all', outcome: 'all', now: NOW }), [
-    zero
-  ])
+  assert.equal(formatDoneHistoryDuration({ createdAtMs: 0, updatedAtMs: 0 }), '')
 })
 
 const baseDone = makeDone({

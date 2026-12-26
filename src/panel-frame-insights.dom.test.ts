@@ -1193,10 +1193,10 @@ test('Drawer Item 161: fluxo Dono → Executor, Handoff → Bot com Abrir chat e
   assert.equal(html.includes('Workers acionados'), false)
   assert.equal(html.includes('drawer-insights-workers'), false)
 
-  const flowStart = html.indexOf('data-dom-key="prop:flow:Fluxo"')
-  const flowEnd = html.indexOf('<div class="prop-row"', flowStart + 1)
+  const flowStart = html.indexOf('data-dom-key="prop:flow:Bots participantes"')
+  const flowEnd = html.indexOf('data-dom-key="drawer-done"', flowStart + 1)
   const flowRow = flowStart >= 0 ? html.slice(flowStart, flowEnd > flowStart ? flowEnd : undefined) : ''
-  assert.ok(flowRow.includes('data-dom-key="drawer-flow"'))
+  assert.ok(flowRow.includes('data-dom-key="drawer-participants"'))
   assert.ok(flowRow.includes('Team lead-3D'))
   assert.ok(flowRow.includes('Orca-Dev'))
   assert.ok(flowRow.includes('→'))
@@ -1231,8 +1231,10 @@ test('Drawer Item 161: fluxo Dono → Executor, Handoff → Bot com Abrir chat e
   harness.openItem(findItem(harness, 143))
   await harness.flush()
   const noHandoffHtml = harness.drawer.innerHTML
-  assert.equal(noHandoffHtml.includes('data-dom-key="prop:flow:Fluxo"'), false)
-  assert.equal(noHandoffHtml.includes('data-dom-key="drawer-flow"'), false)
+  assert.ok(noHandoffHtml.includes('data-dom-key="prop:flow:Bots participantes"'))
+  assert.ok(noHandoffHtml.includes('data-dom-key="drawer-participants"'))
+  assert.ok(noHandoffHtml.includes('data-participant-count="1"'))
+  assert.equal(noHandoffHtml.includes('drawer-participant-arrow'), false)
   assert.equal(noHandoffHtml.includes('Handoff →'), false)
 
   harness.openItem(findItem(harness, 151))
@@ -1288,7 +1290,7 @@ test('Drawer Item 161: fatiamento compacto, leituras deduplicadas, tempo separad
   assert.ok(inProgressRow.includes('15m · 15,0%'))
 
   const tokenStart = html.indexOf('data-dom-key="prop:tokens:Tokens do item"')
-  const tokenEnd = html.indexOf('<div class="prop-row"', tokenStart + 1)
+  const tokenEnd = html.indexOf('<div class="drawer-meta-cell', tokenStart + 1)
   const tokenRow = tokenStart >= 0 ? html.slice(tokenStart, tokenEnd > tokenStart ? tokenEnd : undefined) : ''
   assert.ok(tokenRow.includes('item-cache-hit'))
   assert.ok(tokenRow.includes('cache hit ~96,8% · 17,9M lidos'))
@@ -1449,7 +1451,7 @@ test('Drawer Item 161: dispatchUsage + insightWorker não duplicam métricas e c
   assert.ok(dupRow.includes('deepseek-v4.1-flash'))
 
   const tokenStart = html.indexOf('data-dom-key="prop:tokens:Tokens do item"')
-  const tokenEnd = html.indexOf('<div class="prop-row"', tokenStart + 1)
+  const tokenEnd = html.indexOf('<div class="drawer-meta-cell', tokenStart + 1)
   const tokenRow = tokenStart >= 0 ? html.slice(tokenStart, tokenEnd > tokenStart ? tokenEnd : undefined) : ''
   assert.ok(tokenRow.includes('cache hit ~90,9% · 5,00M lidos'))
   assert.equal(tokenRow.includes('cache lido'), false)
@@ -1555,7 +1557,7 @@ test('Drawer Item 161: EN traduz os novos elementos sem vazar strings PT-BR', as
   clickDrawerControl(harness, { execView: 'list' })
   const html = harness.drawer.innerHTML
   for (const expected of [
-    'Flow',
+    'Participating bots',
     'Handoff → Orca-Dev',
     'Open chat ↗',
     'Ready when',
@@ -1585,5 +1587,87 @@ test('Drawer Item 161: EN traduz os novos elementos sem vazar strings PT-BR', as
   ]) {
     assert.equal(html.includes(leaked), false, `string PT vazou em EN: ${leaked}`)
   }
+  harness.closeDrawer()
+})
+
+test('Drawer Item 172: BOTS PARTICIPANTES inclui handoffs frescos (Orca-Dev) mesmo sem targetBot no usage/sessionBots e bate com o Grafo DAG', async () => {
+  const harness = await prepareTest()
+  const devBot: BotNode = {
+    ...makeBot(),
+    id: 'bot-orca-dev',
+    name: 'Orca-Dev',
+    folder: 'orca-dev',
+    roleLabel: 'Dev',
+    fullRoleLabel: 'Dev'
+  }
+  const item170 = makeItem(170, 'Item concluído com handoff real para Orca-Dev', {
+    ownerBotId: 'bot-team',
+    ownerBotName: 'Team lead-3D',
+    status: 'in-progress',
+    linkedDispatches: ['ctx_170_handoff'],
+    usage: {
+      timeStatus: 'running',
+      createdAtMs: NOW - 1_000_000,
+      delegatedSessions: [
+        {
+          sessionId: 'sess-170-dev',
+          messageId: 'msg-170-dev',
+          chatId: 'sess-170-dev',
+          depth: 1,
+          createdAtMs: NOW - 900_000
+        }
+      ]
+    }
+  })
+  const insights170: ItemInsights = {
+    itemNumber: 170,
+    found: true,
+    generatedAtMs: NOW,
+    handoffs: [
+      {
+        id: 'handoff-170',
+        sessionId: 'sess-170-dev',
+        chatId: 'sess-170-dev',
+        messageId: 'msg-170-dev',
+        handoffMessageId: 'msg-170-dev',
+        subject: 'Delegar entrega do item 170',
+        depth: 1,
+        createdAtMs: NOW - 900_000,
+        targetBotId: 'bot-orca-dev',
+        targetBotName: 'Orca-Dev',
+        targetBotFolder: 'orca-dev',
+        workerDispatchIds: [],
+        workers: []
+      }
+    ],
+    workers: { total: 0, highContextCount: 0, items: [] },
+    triage: { found: false, sourceEventIds: [], scout: 'unknown', stages: [] },
+    skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+    time: { buckets: [], overlapsResolvedByUnion: false }
+  }
+  const current = harness.currentSnapshot()
+  await harness.updateSnapshot({
+    bots: [makeBot(), devBot],
+    sessionBots: {},
+    items: [...current.items.filter((entry) => entry.number !== 170), item170]
+  })
+  harness.responders.set(170, () => insights170)
+  harness.openItem(findItem(harness, 170))
+  await harness.flush()
+
+  const html = harness.drawer.innerHTML
+  const flowStart = html.indexOf('data-dom-key="prop:flow:Bots participantes"')
+  const flowEnd = html.indexOf('data-dom-key="drawer-done"', flowStart + 1)
+  assert.ok(flowStart >= 0)
+  const flowRow = html.slice(flowStart, flowEnd > flowStart ? flowEnd : undefined)
+  assert.ok(flowRow.includes('data-participant-count="2"'))
+  assert.ok(flowRow.includes('Team lead-3D'))
+  assert.ok(flowRow.includes('Orca-Dev'))
+  assert.ok(flowRow.includes('drawer-participant-arrow'))
+  assert.equal((flowRow.match(/class="avatar xs"/g) ?? []).length, 2)
+  assert.ok(html.includes('data-exec-graph-node="handoff:handoff-170"'))
+  assert.ok(html.includes('Orca-Dev · Handoff'))
+  assert.ok(html.includes('data-exec-graph-node="root"'))
+  assert.equal(html.includes('Validador-Entregas'), false)
   harness.closeDrawer()
 })

@@ -154,20 +154,26 @@ test('execution-graph: layout DAG sequencial Raiz → Handoff → R1 → R2 com 
   const second = graph.nodes[3]
   assert.equal(root.kind, 'root')
   assert.equal(root.tone, 'blue')
-  assert.equal(root.label, 'Bot principal')
+  assert.equal(root.label, 'Owner-Bot')
+  assert.equal(root.roleTag, 'Bot principal')
   assert.equal(root.parentId, null)
   assert.equal(handoff.kind, 'handoff')
   assert.equal(handoff.tone, 'purple')
-  assert.equal(handoff.label, 'Handoff → Exec-Bot')
-  assert.equal(handoff.badge, 'Handoff')
+  assert.equal(handoff.label, 'Exec-Bot')
+  assert.equal(handoff.roleTag, 'Coordenador')
+  assert.equal(handoff.badge, '—')
   assert.equal(handoff.parentId, 'root')
   assert.equal(first.kind, 'worker')
   assert.equal(first.parentId, handoff.id)
   assert.equal(first.tone, 'green')
+  assert.equal(first.label, 'R1 · Worker #1')
+  assert.equal(first.roundLabel, 'R1')
   assert.equal(first.badge, '12% · 1m0s')
   assert.equal(first.contextBarPct, 12)
   assert.equal(second.parentId, handoff.id)
   assert.equal(second.tone, 'amber')
+  assert.equal(second.label, 'R2 · Worker #2')
+  assert.equal(second.roundLabel, 'R2')
   assert.equal(second.badge, '62% · 5m0s')
   assert.equal(second.contextBarPct, 62)
   assert.equal(root.row, 0)
@@ -179,10 +185,15 @@ test('execution-graph: layout DAG sequencial Raiz → Handoff → R1 → R2 com 
 
   const edgeByTo = new Map(graph.edges.map((edge) => [edge.to, edge]))
   assert.equal(edgeByTo.get(handoff.id)?.kind, 'handoff')
-  assert.equal(edgeByTo.get(handoff.id)?.label, 'handoff')
   assert.equal(edgeByTo.get(first.id)?.kind, 'worker')
-  assert.equal(edgeByTo.get(second.id)?.kind, 'sequential')
-  assert.equal(edgeByTo.get(second.id)?.from, first.id)
+  assert.equal(edgeByTo.get(first.id)?.from, handoff.id)
+  assert.equal(edgeByTo.get(second.id)?.kind, 'worker')
+  assert.equal(edgeByTo.get(second.id)?.from, handoff.id)
+  assert.equal(
+    graph.edges.some((edge) => edge.from === first.id && edge.to === second.id),
+    false,
+    'nunca criar aresta enganosa Worker #1 → Worker #2'
+  )
   assert.equal(graph.edges.length, 3)
   assert.deepEqual(executionGraphCounts(graph), { workers: 2, principal: 1, handoffs: 1 })
   assertFiniteGraph(graph)
@@ -320,11 +331,12 @@ test('execution-graph: degradação limpa com 1 nó (só bot principal) e 0 exec
   assert.equal(root.kind, 'root')
   assert.equal(root.tone, 'blue')
   assert.equal(root.parentId, null)
-  assert.equal(root.label, 'Bot principal')
-  assert.ok(root.subtitle.includes('Owner-Bot'))
+  assert.equal(root.label, 'Owner-Bot')
+  assert.equal(root.roleTag, 'Bot principal')
   assert.ok(root.subtitle.includes('chat chat-mai'))
   assert.equal(root.badge, '20% · 1m')
   assert.equal(root.contextBarPct, 20)
+  assert.equal(root.contextMeasured, true)
   assert.equal(selectInitialExecutionNodeId(principalOnly), 'root')
   assert.deepEqual(executionGraphCounts(principalOnly), { workers: 0, principal: 1, handoffs: 0 })
   assertFiniteGraph(principalOnly)
@@ -407,8 +419,8 @@ test('execution-graph: subtítulo muito longo é truncado em 1 linha com reticê
   const node = graph.nodes.find((entry) => entry.kind === 'worker')!
   assert.ok(node.subtitle.length > node.subtitleText.length)
   assert.ok(node.subtitleText.endsWith('…'))
-  assert.ok(node.subtitleText.length * 9 * 0.56 <= 144)
-  assert.ok(node.labelText.length * 10 * 0.56 <= 164)
+  assert.ok(node.subtitleText.length * 8.5 * 0.56 <= 178)
+  assert.ok(node.labelText.length * 9.5 * 0.56 <= 152 + 0.01)
   const direct = truncateGraphText('abcdefghijklmnopqrstuvwxyz', 40, 10)
   assert.ok(direct.endsWith('…'))
   assert.ok(direct.length * 10 * 0.56 <= 40 + 0.01)
@@ -543,7 +555,7 @@ test('execution-graph: tons semânticos (falha/interrompido/alerta) e i18n injet
     localize: (text) => (text === 'Bot principal' ? 'Main bot' : text)
   })
   const root = graph.nodes.find((node) => node.kind === 'root')!
-  assert.equal(root.label, 'Main bot')
+  assert.equal(root.roleTag, 'Main bot')
   const byId = new Map(graph.nodes.map((node) => [node.id, node]))
   assert.equal(byId.get('worker:ctx_fail')?.tone, 'amber')
   assert.equal(byId.get('worker:ctx_fail')?.statusLabel, 'Falhou')
@@ -648,4 +660,352 @@ test('execution-graph: statusTone de todos os nós usa prefixo st- e conjunto v�
     assert.ok(node.statusTone.startsWith('st-'), `statusTone sem prefixo st- em ${node.id}`)
     assert.ok(VALID_STATUS_TONES.has(node.statusTone), `statusTone inválido em ${node.id}: ${node.statusTone}`)
   }
+})
+
+test('execution-graph Item 172: 2 workers sequenciais com coordenador e sem validador real nunca cria Worker #1 → Worker #2 nem Validador fictício', () => {
+  const w1 = makeWorker('ctx_w1', {
+    ordinal: 1,
+    workerLabel: 'Worker #1',
+    status: 'succeeded',
+    startedAtMs: NOW - 600_000,
+    completedAtMs: NOW - 500_000,
+    durationMs: 100_000
+  })
+  const w2 = makeWorker('ctx_w2', {
+    ordinal: 2,
+    workerLabel: 'Worker #2',
+    status: 'succeeded',
+    startedAtMs: NOW - 400_000,
+    completedAtMs: NOW - 200_000,
+    durationMs: 200_000
+  })
+  const graph = buildExecutionGraph({
+    item: makeItem({
+      ownerBotName: 'Team lead',
+      linkedDispatches: ['ctx_w1', 'ctx_w2'],
+      handoffTargetName: 'Orca-Dev',
+      handoffTargetBotId: 'bot-exec'
+    }),
+    ownerBot: { ...makeOwner(), name: 'Team lead' },
+    insights: makeInsights(172, {
+      workers: { total: 2, highContextCount: 0, items: [w1, w2] },
+      handoffs: [
+        {
+          id: 'h-seq',
+          sessionId: 'chat-seq',
+          chatId: 'chat-seq',
+          targetBotId: 'bot-exec',
+          targetBotName: 'Orca-Dev',
+          workerDispatchIds: ['ctx_w1', 'ctx_w2'],
+          workers: [w1, w2]
+        }
+      ]
+    }),
+    bots: [
+      { id: 'bot-owner', name: 'Team lead', folder: 'team-lead' },
+      { id: 'bot-exec', name: 'Orca-Dev', folder: 'orca-dev' }
+    ],
+    nowMs: NOW
+  })
+  assert.equal(graph.nodes.some((node) => node.kind === 'validator'), false)
+  const coordinator = graph.nodes.find((node) => node.kind === 'handoff')!
+  const first = graph.nodes.find((node) => node.dispatchId === 'ctx_w1')!
+  const second = graph.nodes.find((node) => node.dispatchId === 'ctx_w2')!
+  assert.equal(coordinator.label, 'Orca-Dev')
+  assert.equal(coordinator.roleTag, 'Coordenador')
+  assert.equal(first.label, 'R1 · Worker #1')
+  assert.equal(second.label, 'R2 · Worker #2')
+  assert.equal(
+    graph.edges.some((edge) => edge.from === first.id && edge.to === second.id),
+    false
+  )
+  assert.ok(graph.edges.some((edge) => edge.from === coordinator.id && edge.to === first.id))
+  assert.ok(graph.edges.some((edge) => edge.from === coordinator.id && edge.to === second.id))
+  assert.equal(
+    graph.edges.some((edge) => edge.kind === 'validation'),
+    false
+  )
+  assertFiniteGraph(graph)
+})
+
+test('execution-graph Item 172: nomes completos sem truncamento, sem Handoff duplicado e ctx% real no nó delegado', () => {
+  const ownerName = 'Team lead'
+  const w1 = makeWorker('ctx_w1', {
+    ordinal: 1,
+    workerLabel: 'Worker #1',
+    status: 'succeeded',
+    startedAtMs: NOW - 800_000,
+    completedAtMs: NOW - 600_000,
+    durationMs: 200_000
+  })
+  const graph = buildExecutionGraph({
+    item: makeItem({
+      ownerBotName: ownerName,
+      linkedDispatches: ['ctx_w1'],
+      handoffTargetName: 'Orca-Dev',
+      handoffTargetBotId: 'bot-dev',
+      usage: {
+        timeStatus: 'closed',
+        createdAtMs: NOW - 900_000,
+        closedAtMs: NOW - 100_000,
+        delegatedSessions: [
+          {
+            sessionId: 'sess-dev',
+            messageId: 'msg-dev',
+            chatId: 'sess-dev',
+            depth: 1,
+            createdAtMs: NOW - 700_000,
+            targetBotId: 'bot-dev',
+            targetBotName: 'Orca-Dev',
+            modelContextLimit: 1_000_000,
+            workerDispatchIds: ['ctx_w1'],
+            tokens: { input: 30_000, output: 2_000, cacheRead: 120_000, cacheWrite: 0, reasoning: 0 },
+            rounds: {
+              rounds: [
+                { atMs: NOW - 690_000, input: 10_000, cacheRead: 20_000, cacheWrite: 0, context: 200_000, output: 500 },
+                { atMs: NOW - 680_000, input: 10_000, cacheRead: 40_000, cacheWrite: 0, context: 420_000, output: 500 }
+              ],
+              total: 4,
+              medianContext: 300_000,
+              peakContext: 420_000,
+              peakRound: 4,
+              lastContext: 420_000
+            }
+          },
+          {
+            sessionId: 'sess-val',
+            messageId: 'msg-val',
+            chatId: 'sess-val',
+            depth: 2,
+            createdAtMs: NOW - 500_000,
+            targetBotId: 'bot-val',
+            targetBotName: 'Validador-Entregas',
+            workerDispatchIds: ['ctx_w1']
+          }
+        ]
+      }
+    }),
+    ownerBot: { ...makeOwner(), name: ownerName },
+    insights: makeInsights(172, {
+      workers: { total: 1, highContextCount: 0, items: [w1] },
+      handoffs: [
+        {
+          id: 'h-dev',
+          sessionId: 'sess-dev',
+          chatId: 'sess-dev',
+          targetBotId: 'bot-dev',
+          targetBotName: 'Orca-Dev',
+          workerDispatchIds: ['ctx_w1'],
+          workers: [w1]
+        }
+      ]
+    }),
+    bots: [
+      { id: 'bot-owner', name: ownerName, folder: 'team-lead' },
+      {
+        id: 'bot-dev',
+        name: 'Orca-Dev',
+        folder: 'orca-dev',
+        avatar: { kind: 'data', src: 'data:image/png;base64,AAAA' }
+      },
+      { id: 'bot-val', name: 'Validador-Entregas', folder: 'validador-entregas' }
+    ],
+    nowMs: NOW
+  })
+  const root = graph.nodes.find((node) => node.kind === 'root')!
+  const coordinator = graph.nodes.find((node) => node.kind === 'handoff')!
+  const validator = graph.nodes.find((node) => node.kind === 'validator')!
+  assert.equal(root.label, ownerName)
+  assert.equal(root.labelText, ownerName)
+  assert.equal(coordinator.label, 'Orca-Dev')
+  assert.equal(coordinator.labelText, 'Orca-Dev')
+  assert.equal(coordinator.roleTag, 'Coordenador')
+  assert.equal(coordinator.contextMeasured, true)
+  assert.equal(coordinator.contextBarPct, 42)
+  assert.equal(coordinator.roundCount, 4)
+  assert.ok(coordinator.badge.includes('42%'))
+  assert.ok(coordinator.badge.includes('4 rodadas'))
+  assert.deepEqual(coordinator.avatar, { kind: 'data', src: 'data:image/png;base64,AAAA' })
+  assert.equal(validator.label, 'Validador-Entregas')
+  assert.equal(validator.labelText, 'Validador-Entregas')
+  assert.ok(validator.roleTag?.includes('Validador'))
+  for (const node of graph.nodes) {
+    assert.equal(node.label.includes('Handoff →'), false, `rótulo redundante em ${node.id}`)
+    assert.equal(node.labelText.includes('Handoff →'), false)
+    if (node.label.length <= 32) assert.equal(node.labelText, node.label, `nome truncado em ${node.id}`)
+    if (node.kind === 'handoff' || node.kind === 'validator') {
+      const handoffOnLine = `${node.labelText} ${node.roleText} ${node.badgeText}`
+      assert.equal((handoffOnLine.match(/Handoff/gi) ?? []).length <= 1, true)
+    }
+  }
+  assertFiniteGraph(graph)
+})
+
+test('execution-graph Item 172: fluxo R1 → Validador (R1) → R2 → Validador (R2) com arestas fiéis e sem atalho Worker #1 → Worker #2', () => {
+  const w1 = makeWorker('ctx_w1', {
+    ordinal: 1,
+    workerLabel: 'Worker #1',
+    status: 'succeeded',
+    startedAtMs: NOW - 900_000,
+    completedAtMs: NOW - 800_000,
+    durationMs: 100_000
+  })
+  const w2 = makeWorker('ctx_w2', {
+    ordinal: 2,
+    workerLabel: 'Worker #2',
+    status: 'succeeded',
+    startedAtMs: NOW - 600_000,
+    completedAtMs: NOW - 500_000,
+    durationMs: 100_000
+  })
+  const graph = buildExecutionGraph({
+    item: makeItem({
+      ownerBotName: 'Team lead',
+      linkedDispatches: ['ctx_w1', 'ctx_w2'],
+      usage: {
+        timeStatus: 'closed',
+        createdAtMs: NOW - 1_000_000,
+        closedAtMs: NOW - 400_000,
+        delegatedSessions: [
+          {
+            sessionId: 'sess-dev',
+            messageId: 'msg-dev',
+            chatId: 'sess-dev',
+            depth: 1,
+            createdAtMs: NOW - 950_000,
+            targetBotId: 'bot-dev',
+            targetBotName: 'Orca-Dev',
+            workerDispatchIds: ['ctx_w1', 'ctx_w2']
+          },
+          {
+            sessionId: 'sess-val-r1',
+            messageId: 'msg-val-r1',
+            chatId: 'sess-val-r1',
+            depth: 2,
+            createdAtMs: NOW - 780_000,
+            targetBotId: 'bot-val',
+            targetBotName: 'Validador-Entregas',
+            workerDispatchIds: ['ctx_w1']
+          },
+          {
+            sessionId: 'sess-val-r2',
+            messageId: 'msg-val-r2',
+            chatId: 'sess-val-r2',
+            depth: 2,
+            createdAtMs: NOW - 480_000,
+            targetBotId: 'bot-val',
+            targetBotName: 'Validador-Entregas',
+            workerDispatchIds: ['ctx_w2']
+          }
+        ]
+      }
+    }),
+    ownerBot: { ...makeOwner(), name: 'Team lead' },
+    insights: makeInsights(172, {
+      workers: { total: 2, highContextCount: 0, items: [w1, w2] }
+    }),
+    bots: [
+      { id: 'bot-owner', name: 'Team lead', folder: 'team-lead' },
+      { id: 'bot-dev', name: 'Orca-Dev', folder: 'orca-dev' },
+      { id: 'bot-val', name: 'Validador-Entregas', folder: 'validador-entregas' }
+    ],
+    nowMs: NOW
+  })
+  const coordinator = graph.nodes.find((node) => node.kind === 'handoff')!
+  const first = graph.nodes.find((node) => node.dispatchId === 'ctx_w1')!
+  const second = graph.nodes.find((node) => node.dispatchId === 'ctx_w2')!
+  const validators = graph.nodes.filter((node) => node.kind === 'validator')
+  assert.equal(validators.length, 2)
+  assert.ok(validators.some((node) => node.roleTag?.includes('(R1)')))
+  assert.ok(validators.some((node) => node.roleTag?.includes('(R2)')))
+  const valR1 = validators.find((node) => node.sessionId === 'sess-val-r1')!
+  const valR2 = validators.find((node) => node.sessionId === 'sess-val-r2')!
+  assert.equal(
+    graph.edges.some((edge) => edge.from === first.id && edge.to === second.id),
+    false
+  )
+  assert.ok(graph.edges.some((edge) => edge.from === coordinator.id && edge.to === first.id))
+  assert.ok(graph.edges.some((edge) => edge.from === first.id && edge.to === valR1.id))
+  assert.ok(graph.edges.some((edge) => edge.from === valR1.id && edge.to === second.id))
+  assert.ok(graph.edges.some((edge) => edge.from === second.id && edge.to === valR2.id))
+  assert.ok(valR1.row < second.row && second.row < valR2.row)
+  assertFiniteGraph(graph)
+})
+
+test('execution-graph Item 172: workers paralelos lado a lado convergindo para Validador real', () => {
+  const w1 = makeWorker('ctx_p1', {
+    ordinal: 1,
+    workerLabel: 'Worker #1',
+    status: 'succeeded',
+    startedAtMs: NOW - 900_000,
+    completedAtMs: NOW - 600_000,
+    durationMs: 300_000
+  })
+  const w2 = makeWorker('ctx_p2', {
+    ordinal: 2,
+    workerLabel: 'Worker #2',
+    status: 'succeeded',
+    startedAtMs: NOW - 850_000,
+    completedAtMs: NOW - 550_000,
+    durationMs: 300_000
+  })
+  const graph = buildExecutionGraph({
+    item: makeItem({
+      linkedDispatches: ['ctx_p1', 'ctx_p2'],
+      usage: {
+        timeStatus: 'closed',
+        createdAtMs: NOW - 1_000_000,
+        closedAtMs: NOW - 300_000,
+        delegatedSessions: [
+          {
+            sessionId: 'sess-dev',
+            messageId: 'msg-dev',
+            chatId: 'sess-dev',
+            depth: 1,
+            createdAtMs: NOW - 950_000,
+            targetBotId: 'bot-dev',
+            targetBotName: 'Orca-Dev',
+            workerDispatchIds: ['ctx_p1', 'ctx_p2']
+          },
+          {
+            sessionId: 'sess-val',
+            messageId: 'msg-val',
+            chatId: 'sess-val',
+            depth: 2,
+            createdAtMs: NOW - 400_000,
+            targetBotId: 'bot-val',
+            targetBotName: 'Validador-Entregas',
+            workerDispatchIds: ['ctx_p1', 'ctx_p2']
+          }
+        ]
+      }
+    }),
+    ownerBot: { ...makeOwner(), name: 'Team lead' },
+    insights: makeInsights(172, {
+      workers: { total: 2, highContextCount: 0, items: [w1, w2] }
+    }),
+    bots: [
+      { id: 'bot-owner', name: 'Team lead', folder: 'team-lead' },
+      { id: 'bot-dev', name: 'Orca-Dev', folder: 'orca-dev' },
+      { id: 'bot-val', name: 'Validador-Entregas', folder: 'validador-entregas' }
+    ],
+    nowMs: NOW
+  })
+  const coordinator = graph.nodes.find((node) => node.kind === 'handoff')!
+  const first = graph.nodes.find((node) => node.dispatchId === 'ctx_p1')!
+  const second = graph.nodes.find((node) => node.dispatchId === 'ctx_p2')!
+  const validator = graph.nodes.find((node) => node.kind === 'validator')!
+  assert.equal(first.row, second.row)
+  assert.notEqual(first.x, second.x)
+  assert.ok(first.x < second.x)
+  assert.equal(validator.roleTag, 'Validador')
+  assert.ok(graph.edges.some((edge) => edge.from === coordinator.id && edge.to === first.id))
+  assert.ok(graph.edges.some((edge) => edge.from === coordinator.id && edge.to === second.id))
+  assert.ok(graph.edges.some((edge) => edge.from === first.id && edge.to === validator.id))
+  assert.ok(graph.edges.some((edge) => edge.from === second.id && edge.to === validator.id))
+  assert.equal(
+    graph.edges.some((edge) => edge.from === first.id && edge.to === second.id),
+    false
+  )
+  assertFiniteGraph(graph)
 })

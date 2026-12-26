@@ -2,14 +2,14 @@ import { patchContainerHtml } from '../data/dom-patch'
 import { doneHistoryItemToDrawerItem } from '../data/done-history'
 import { translatePanelDomToEnglish, type PanelStrings } from '../data/i18n'
 import { renderItemInsightsHtml } from '../data/item-insights-view'
-import { buildPrCiContext, classifyItemPrCi, prChecksUrlFor } from '../data/pr-ci-filters'
+import { buildPrCiContext, classifyItemPrCi, prChecksUrlFor, resolveItemPrChecksDisplay } from '../data/pr-ci-filters'
 import { friendlyDispatchLabel, humanizeDispatchText, type WorkerOrdinalIndex } from '../data/subcard-view'
 import { taskChecklistKey } from '../data/task-checklist-view'
-import { formatBrasiliaDateTime, formatUtcTimesToBrasilia, hostDisplayOfBot, hostKindOf, isRedundantNextStep, prLabelForItem, prStateTone, stageLongLabel, translatePrChecks, workerStateLabel, workerStateTone } from '../data/view-helpers'
+import { formatBrasiliaDateTime, formatUtcTimesToBrasilia, hostDisplayOfBot, hostKindOf, isRedundantNextStep, prLabelForItem, prStateTone } from '../data/view-helpers'
 import { renderWorkerReportHtml } from '../data/worker-report-view'
 import { type BotNode, type ItemInsights, type ItemInsightsInput, type ItemTimelineNode, type TaskFlowItem, type WorkerReportDetails, type WorkerReportInput } from '../types'
-import { descriptionBlock, descriptionHeading, descriptionOriginBadge, dispatchNodeFor, drawerDoneBlockHtml, drawerExecutions, drawerFlowRowHtml, drawerFooter, itemTimeValueHtml, itemTokensValueHtml, originBadgeHtml, ownerDisplayHtml, propRow, sessionValueHtml } from './item-drawer-parts'
-import { activePanelLocale, backlogActionButtonHtml, backlogDecisionOfItem, cleanBranchRef, currentDrawerItem, currentDrawerItemKey, currentWorkerOrdinalIndexForItem, effectiveItem, esc, flowStepperHtml, hostPill, itemOpenKey, panelStrings, statusPill, workerHostKind } from './shared'
+import { descriptionBlock, descriptionHeading, descriptionOriginBadge, dispatchNodeFor, drawerDoneBlockHtml, drawerExecutions, drawerFooter, drawerMetaCell, drawerParticipantsHtml, drawerPrChecksPillHtml, drawerStageStepperHtml, itemTimeValueHtml, itemTokensValueHtml, originBadgeHtml, ownerDisplayHtml, sessionValueHtml } from './item-drawer-parts'
+import { activePanelLocale, backlogActionButtonHtml, backlogDecisionOfItem, cleanBranchRef, currentDrawerItem, currentDrawerItemKey, currentWorkerOrdinalIndexForItem, effectiveItem, esc, hostPill, itemOpenKey, panelStrings, statusPill, workerHostKind } from './shared'
 import { panelState } from './state'
 import { itemTaskChecklist, taskChecklistSlotHtml } from './task-checklist'
 import { findActiveWorkerForDispatch, findActiveWorkerForItem } from './worker-lookup'
@@ -380,32 +380,9 @@ export function renderDrawer(): void {
     : ''
   const topActions = `${workspaceTopButton}${chatButton}${homeButton}${backlogMenu}`
   const dispatchOrdinals = currentWorkerOrdinalIndexForItem(item)
-  const dispatches = item.linkedDispatches.length
-    ? `<span class="chip-list">${item.linkedDispatches
-        .map((id) => {
-          const node = dispatchNodeFor(item, id)
-          const activeWorker = findActiveWorkerForDispatch(id, bot)
-          const activeWorkspaceId = activeWorker?.workspaceId ?? node?.workspaceId
-          const activeBranch = activeWorker?.worktreeBranch ?? node?.worktreeBranch ?? ''
-          const activeIdentity = activeWorker?.worktreeIdentityKey ?? node?.worktreeIdentityKey
-          const activeHostId = activeWorker?.hostId ?? node?.hostId
-          const label = friendlyDispatchLabel(id, dispatchOrdinals)
-          const command = `orca orchestration worker-show --dispatch ${id}`
-          const copyButton = `<button type="button" class="chip-copy" data-copy-text="${esc(command)}" title="Copiar: ${esc(command)}">⎘</button>`
-          if (activeWorker && activeWorkspaceId) {
-            return `<span class="chip-group" data-dom-key="dispatch-chip:${esc(id)}"><button type="button" class="chip-cmd" data-open-workspace="${esc(activeWorkspaceId)}" data-workspace-branch="${esc(activeBranch)}" ${node?.worktreeIdentityKey ? `data-workspace-identity="${esc(node.worktreeIdentityKey)}"` : activeIdentity ? `data-workspace-identity="${esc(activeIdentity)}"` : ''} ${activeHostId ? `data-workspace-host="${esc(activeHostId)}"` : ''} data-dispatch-id="${esc(id)}" data-open-dispatch="${esc(id)}" data-open-exec-state="active" title="Abrir/focar sessão de ${esc(label)} no Orca (${esc(id)})">${esc(label)}</button>${copyButton}</span>`
-          }
-          const reportOpen =
-            panelState.openWorkerReport?.dispatchId === id &&
-            panelState.openWorkerReport.itemKey === currentDrawerItemKey()
-          return `<span class="chip-group" data-dom-key="dispatch-chip:${esc(id)}"><button type="button" class="chip-cmd" data-toggle-worker-report="${esc(id)}" aria-expanded="${reportOpen ? 'true' : 'false'}" data-dispatch-id="${esc(id)}" title="Abrir relatório final de ${esc(label)} (${esc(id)})">${esc(label)}</button>${copyButton}</span>`
-        })
-        .join('')}</span>`
-    : '<span class="muted">—</span>'
   const prLabel = prLabelForItem(item)
-  const checksNote = item.linkedPrChecks
-    ? ` <span class="prop-note" title="${esc(item.linkedPrChecks)}">checks: ${esc(translatePrChecks(item.linkedPrChecks))}</span>`
-    : ''
+  const prChecksDisplay = resolveItemPrChecksDisplay(item)
+  const checksNote = drawerPrChecksPillHtml(prChecksDisplay, str)
   const checksUrl = prChecksUrlFor(item.linkedPrUrl)
   const prCiContext = buildPrCiContext(panelState.snapshot.bots, panelState.snapshot.items)
   const prCiState = classifyItemPrCi(item, prCiContext)
@@ -416,19 +393,23 @@ export function renderDrawer(): void {
         ? str.prCiReady
         : prCiState === 'pending'
           ? str.prCiPending
-          : ''
+          : prChecksDisplay.merged && prChecksDisplay.health === 'passed'
+            ? str.prCiApproved
+            : ''
   const checksLink = checksUrl
     ? `<a class="mini-btn pr-checks-link" data-open-external="${esc(checksUrl)}" title="${esc(prCiNote ? `${str.openChecks} · ${prCiNote}` : str.openChecks)}">${esc(str.openChecks)}</a>`
     : ''
+  const issueLink = item.linkedIssueUrl
+    ? `<a class="mini-btn pr-checks-link issue-link" data-open-external="${esc(item.linkedIssueUrl)}" title="${esc(item.linkedIssueUrl)}">Issue ↗</a>`
+    : ''
   const prValue = item.linkedPrUrl
-    ? `<a class="pr-pill ${prStateTone(item.linkedPrState)}" data-open-external="${esc(item.linkedPrUrl)}" title="${esc(item.linkedPrUrl)}">${esc(prLabel || 'PR')} ↗</a>${checksNote}${checksLink}`
+    ? `<a class="pr-pill ${prStateTone(item.linkedPrState)}" data-open-external="${esc(item.linkedPrUrl)}" title="${esc(item.linkedPrUrl)}">${esc(prLabel || 'PR')} ↗</a>${checksNote}${checksLink}${issueLink}`
     : prLabel
-      ? `<span class="pr-pill ${prStateTone(item.linkedPrState)}" title="${esc(prLabel)}">${esc(prLabel)}</span>${checksNote}`
-      : '<span class="muted">—</span>'
-  const lastWorker = item.lastWorkerState
-    ? `<span class="pill st-${workerStateTone(item.lastWorkerState)}" title="Estado do último worker: ${esc(item.lastWorkerState)}">${esc(workerStateLabel(item.lastWorkerState))}</span>`
-    : '<span class="muted">—</span>'
+      ? `<span class="pr-pill ${prStateTone(item.linkedPrState)}" title="${esc(prLabel)}">${esc(prLabel)}</span>${checksNote}${issueLink}`
+      : issueLink || `<span class="muted">—</span>`
   const ownerValue = ownerDisplayHtml(item, bot)
+  const sessionValue = item.chatId ? sessionValueHtml(item) : ''
+  const participantsValue = drawerParticipantsHtml(item, bot, str, ownerValue, sessionValue, freshInsights)
   const drawerHost: { host: 'Local' | 'SSH'; hostKind: 'local' | 'ssh'; hostDetail?: string } =
     actionWorker
     ? (() => {
@@ -472,7 +453,7 @@ export function renderDrawer(): void {
     fullNextStepText,
     doneMeansText
   )
-  const flowRowHtml = drawerFlowRowHtml(item, freshInsights, str)
+  const stageStepperHtml = drawerStageStepperHtml(item, str)
   patchContainerHtml(
     panelState.drawer,
     `
@@ -486,19 +467,17 @@ export function renderDrawer(): void {
     <div class="drawer-content" data-dom-key="drawer-content">
       <h2 class="drawer-title" title="${esc(item.title)}">${esc(item.title)}</h2>
       ${drawerBadges}
-      <div class="prop-table" data-dom-key="drawer-props" role="table" aria-label="Propriedades do item">
-        ${propRow('status', 'Status', `${statusPill(item.status)} ${flowStepperHtml(item, panelState.snapshot.stageLabels)}`)}
-        ${propRow('stage', 'Estágio', `<span class="pill stage-pill" title="${esc(stageLongLabel(item.currentStage, panelState.snapshot.stageLabels))}">${esc(stageLongLabel(item.currentStage, panelState.snapshot.stageLabels))}</span>`)}
-        ${propRow('clock', 'Tempo do item', itemTimeValueHtml(item))}
-        ${propRow('tokens', 'Tokens do item', itemTokensValueHtml(item))}
-        ${propRow('owner', 'Dono', ownerValue)}
-        ${flowRowHtml}
-        ${item.assigneeBotName ? propRow('owner', 'Atribuído a', `<span class="pill st-idle" title="${esc(item.assigneeBotName)}">${esc(item.assigneeBotName)}</span>`) : ''}
-        ${propRow('pr', 'Pull Request', prValue)}
-        ${propRow('dispatch', 'Dispatches', dispatches)}
-        ${propRow('worker', 'Último worker', lastWorker)}
-        ${item.chatId ? propRow('chat', 'Sessão', sessionValueHtml(item)) : ''}
-        ${item.linkedIssueUrl ? propRow('issue', 'Issue', `<a class="link" data-open-external="${esc(item.linkedIssueUrl)}" title="${esc(item.linkedIssueUrl)}">${esc(item.linkedIssueUrl)}</a>`) : ''}
+      <div class="drawer-meta" data-dom-key="drawer-props" data-drawer-meta="1" role="region" aria-label="${esc(str.drawerMetaLabel)}">
+        <div class="drawer-stage-head">
+          ${stageStepperHtml}
+          ${statusPill(item.status)}
+        </div>
+        <div class="drawer-meta-grid" data-dom-key="drawer-meta-grid">
+          ${drawerMetaCell('clock', str.drawerTimeLabel, itemTimeValueHtml(item), { className: 'drawer-meta-time' })}
+          ${drawerMetaCell('tokens', str.drawerTokensLabel, itemTokensValueHtml(item), { className: 'drawer-meta-tokens', title: str.drawerTokensTitle })}
+          ${drawerMetaCell('pr', str.drawerPrLabel, prValue, { className: 'drawer-meta-pr' })}
+          ${drawerMetaCell('flow', str.drawerParticipantsLabel, participantsValue, { className: 'drawer-meta-participants' })}
+        </div>
       </div>
       ${drawerTaskChecklistSlotHtml(item, bot, str)}
       ${doneBlockHtml}

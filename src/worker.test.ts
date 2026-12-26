@@ -6,6 +6,8 @@ import { assert, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { buildSnapshot } from './data/graph-builder'
 import { emptyLocalUsageSnapshot } from './data/local-usage'
+import { getPanelStrings } from './data/i18n'
+import { doneHistoryRowHtml } from './panel/board-views'
 import { createBridge, OrcaCliBridge, type BotListEntry } from './data/orca-cli-bridge'
 import { WorkerAlertTracker } from './data/worker-alerts'
 import { snapshotStructuralSignature } from './data/view-helpers'
@@ -2081,4 +2083,115 @@ test('item 157: gather local descobre bots ativos de servidores pareados do bot 
   const remoteItems = snapshot.items.filter((item) => item.number === 157)
   assert.equal(remoteItems.length, 1)
   assert.equal(remoteItems[0].ownerBotId, 'studio-1')
+})
+
+test('Item 172: items-history resolve targetBot real em delegatedSessions fora do sessionBots e Finalizados mostra 2+ avatares', async () => {
+  const lead: BotNode = {
+    ...localBotNode(),
+    id: 'bot-lead',
+    folder: 'team-lead',
+    name: 'Team Lead'
+  }
+  const dev: BotNode = {
+    ...localBotNode(),
+    id: 'bot-dev',
+    folder: 'orca-dev',
+    name: 'Orca-Dev'
+  }
+  const snapshot = needsYouSnapshot([], undefined, [lead, dev])
+  const localUsage: LocalUsageSnapshot = {
+    ...emptyLocalUsageSnapshot(),
+    itemsByKey: {
+      'bot-lead#170': {
+        uid: 'uid-170',
+        number: 170,
+        ownerBotId: 'bot-lead',
+        createdAtMs: NOW - 10_000,
+        closedAtMs: NOW - 1_000,
+        timeStatus: 'closed',
+        delegatedSessions: [
+          {
+            sessionId: 'sess-item172-hidden',
+            messageId: 'msg-item172-hidden',
+            depth: 1,
+            createdAtMs: NOW - 9_000
+          }
+        ]
+      },
+      'bot-lead#171': {
+        uid: 'uid-171',
+        number: 171,
+        ownerBotId: 'bot-lead',
+        createdAtMs: NOW - 10_000,
+        closedAtMs: NOW - 2_000,
+        timeStatus: 'closed',
+        delegatedSessions: [
+          {
+            sessionId: 'sess-item172-desconhecida',
+            messageId: 'msg-item172-desconhecida',
+            depth: 1,
+            createdAtMs: NOW - 9_000
+          }
+        ]
+      }
+    }
+  }
+  const fakeBridge = {
+    botList: async () => [],
+    botScopeFor: () => 'local',
+    botItemsAll: async (name: string) => {
+      if (name !== 'Team Lead') return { items: [], cached: false, truncated: false }
+      return {
+        items: [
+          { number: 170, title: 'Com handoff real', status: 'done', updatedAt: NOW - 1_000 },
+          { number: 171, title: 'Delegacao desconhecida', status: 'done', updatedAt: NOW - 2_000 },
+          { number: 172, title: 'Sem delegacao', status: 'done', updatedAt: NOW - 3_000 }
+        ],
+        cached: false,
+        truncated: false
+      }
+    },
+    botChats: async (name: string) => {
+      if (name !== 'Orca-Dev') return []
+      return [
+        {
+          id: 'sess-item172-hidden',
+          orcaSessionId: 'orca_session_id:sess-item172-hidden',
+          home: false
+        }
+      ]
+    }
+  } as unknown as OrcaCliBridge
+  const result = await collectDoneHistory(
+    {} as OrcaWorkerApi,
+    { window: '24h' },
+    {
+      bridge: fakeBridge,
+      now: () => NOW,
+      getSnapshot: () => snapshot,
+      readLocalUsage: async () => localUsage
+    }
+  )
+  assert.equal(result.ok, true)
+  const item170 = result.items.find((item) => item.number === 170)
+  const item171 = result.items.find((item) => item.number === 171)
+  const item172 = result.items.find((item) => item.number === 172)
+  assert.ok(item170 && item171 && item172)
+  assert.equal(item170.usage?.delegatedSessions?.[0]?.targetBotId, 'bot-dev')
+  assert.equal(item170.usage?.delegatedSessions?.[0]?.targetBotName, 'Orca-Dev')
+  assert.equal(item171.usage?.delegatedSessions?.[0]?.targetBotId, undefined)
+  assert.equal(item171.usage?.delegatedSessions?.[0]?.targetBotName, undefined)
+  assert.equal(item172.usage, undefined)
+
+  const str = getPanelStrings('pt-BR')
+  const row170 = doneHistoryRowHtml(item170, snapshot, str, NOW)
+  assert.ok(row170.includes('data-done-participants="2"'))
+  assert.ok(row170.includes('Orca-Dev'))
+  assert.ok(row170.includes('Team Lead'))
+  const row171 = doneHistoryRowHtml(item171, snapshot, str, NOW)
+  assert.ok(row171.includes('data-done-participants="1"'))
+  assert.equal(row171.includes('Orca-Dev'), false)
+  const row172 = doneHistoryRowHtml(item172, snapshot, str, NOW)
+  assert.ok(row172.includes('data-done-participants="1"'))
+  assert.equal(row172.includes('Orca-Dev'), false)
 })

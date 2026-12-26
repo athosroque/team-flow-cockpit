@@ -152,8 +152,29 @@ function installBridge() {
           time: { buckets: [], overlapsResolvedByUnion: false }
         }
       }
-      case 'action:items-history':
-        return { ok: true, items: [], fetchedAtMs: Date.now(), cached: false }
+      case 'action:items-history': {
+        const windowMs = { '12h': 12 * 60 * 60 * 1000, '24h': 24 * 60 * 60 * 1000, '7d': 7 * 24 * 60 * 60 * 1000 }
+        const requested = input && typeof input.window === 'string' ? input.window : '12h'
+        const maxAgeMs = windowMs[requested] ?? windowMs['12h']
+        const nowMs = typeof config.nowMs === 'number' ? config.nowMs : Date.now()
+        const source = Array.isArray(config.doneHistoryItems) ? config.doneHistoryItems : []
+        const items = source.filter((item) => {
+          const ts =
+            item && typeof item.closedAtMs === 'number'
+              ? item.closedAtMs
+              : item && typeof item.updatedAtMs === 'number'
+                ? item.updatedAtMs
+                : NaN
+          return Number.isFinite(ts) && ts > 0 && nowMs - ts <= maxAgeMs
+        })
+        return {
+          ok: true,
+          items: clone(items) || [],
+          fetchedAtMs: nowMs,
+          cached: false,
+          ...(config.doneHistoryTruncated ? { truncated: true } : {})
+        }
+      }
       case 'action:alerts-snooze': {
         const minutes = input && typeof input.minutes === 'number' ? input.minutes : 0
         return { snoozedUntilMs: minutes > 0 ? Date.now() + minutes * 60_000 : null }

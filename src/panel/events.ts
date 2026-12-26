@@ -2,9 +2,10 @@
 import { normalizeActivityFilter, saveActivityFilter } from '../data/activity-view'
 import { armBotCardFromTarget, canStartBotDrag, resetBotDragArmState, type BotDragCardLike } from '../data/bot-drag'
 import { HOST_FILTER_ALL, HOST_FILTER_LOCAL, applyBotOrder, clearSavedBotOrder, normalizeHostFilterValue, reorderBotIds, resolveDropSide, sanitizeHostFilter, saveBotOrder, saveBotOrderMode, type BotOrderMode, type BotStateFilter } from '../data/bot-view'
+import { normalizeDoneHistoryWindow } from '../data/done-history'
 import { handoffRelatedBotIds } from '../data/handoff-view'
 import { savePipelineViewMode, type PipelineViewMode } from '../data/kanban-esteira'
-import { type DoneHistoryOutcome, type DoneHistoryWindow } from '../types'
+import { type DoneHistoryOutcome } from '../types'
 import { activatePairedServer, closeTerminalPeek, copyCommand, copyTechnicalId, exportDiagnosticsJson, focusTerminal, handleImageError, hideToast, loadDoneHistory, loadTerminalPeek, manualRefresh, measureMemory, openExternalUrl, resetBridgeCache, runOpenBot, runOpenWorkspace, snoozeAlerts } from './actions'
 import { setDrawerExecutionSelection, setDrawerExecutionView } from './execution-graph'
 import { closeDrawer, renderDrawer, resetItemInsightsLoading, toggleWorkerReport } from './item-drawer'
@@ -514,6 +515,9 @@ export function bindPanelEvents(): void {
       panelState.itemsTab = nextTab
       panelState.beltExpandedEmpty = false
       panelState.kanbanMenuOpenKey = null
+      if (nextTab === 'completed') {
+        panelState.doneHistoryWindow = normalizeDoneHistoryWindow(panelState.doneHistoryWindow)
+      }
       if (nextTab === 'completed' && panelState.doneHistoryLoadedWindow !== panelState.doneHistoryWindow) {
         void loadDoneHistory(false)
       } else {
@@ -522,7 +526,7 @@ export function bindPanelEvents(): void {
       return
     }
     if (target.dataset.historyWindow) {
-      const nextWindow = target.dataset.historyWindow as DoneHistoryWindow
+      const nextWindow = normalizeDoneHistoryWindow(target.dataset.historyWindow)
       if (nextWindow !== panelState.doneHistoryWindow) {
         panelState.doneHistoryWindow = nextWindow
         void loadDoneHistory(false)

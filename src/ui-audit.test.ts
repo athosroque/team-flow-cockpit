@@ -214,7 +214,7 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   const scenario = loadScenarios().find((entry) => entry.id === 'drawer-item-insights')
   assert.ok(scenario)
   assert.equal(scenario.width, NARROW_WIDTH)
-  assert.deepEqual(scenario.drawerViewports, [NARROW_WIDTH, DRAWER_MID_WIDTH, WIDE_WIDTH])
+  assert.deepEqual(scenario.drawerViewports, [NARROW_WIDTH, 440, DRAWER_MID_WIDTH, WIDE_WIDTH])
   assertJsonPure(scenario.itemInsights)
 
   const insights = scenario.itemInsights
@@ -257,6 +257,8 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   assert.equal(buckets.coordination.pct, 37.1)
 
   const item = scenario.snapshot.items[0]
+  assert.equal(scenario.snapshot.bots.length, 3)
+  assert.ok(scenario.snapshot.bots.some((bot) => bot.id === 'bot-orca-validador'))
   assert.equal(item.number, 143)
   assert.equal(item.tasks.done, 1)
   assert.equal(item.tasks.total, 2)
@@ -264,10 +266,33 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   assert.equal(item.usage.tokens.cacheRead, 17_900_000)
   assert.ok(scenario.setup.clickAfterProbes.includes('[data-toggle-drawer-done="1"]'))
   assert.ok(scenario.setup.clickAfterProbes.includes('[data-toggle-drawer-audit="1"]'))
-  assert.deepEqual(scenario.expectedBotIds, ['bot-orca-insights', 'bot-orca-dev'])
-  assert.ok(scenario.checks.some((check) => check.id === 'drawer-flow-row'))
+  assert.deepEqual(scenario.expectedBotIds, ['bot-orca-insights', 'bot-orca-dev', 'bot-orca-validador'])
+  assert.ok(scenario.checks.some((check) => check.id === 'drawer-participants-cell'))
   assert.ok(scenario.checks.some((check) => check.id === 'drawer-exec-handoff-card'))
+  assert.ok(scenario.checks.some((check) => check.id === 'drawer-exec-graph-validator-nodes'))
   assert.ok(scenario.checks.some((check) => check.id === 'drawer-insights-time-pending'))
+
+  assertJsonPure(scenario.doneHistoryItems)
+  assert.equal(scenario.doneHistoryItems.length, 2)
+  assert.equal(scenario.doneHistoryItems[0].number, 172)
+  assert.equal(scenario.doneHistoryItems[0].linkedPrState, 'MERGED')
+  assert.equal(scenario.doneHistoryItems[0].linkedPrChecks, 'pending')
+  assert.ok(scenario.doneHistoryItems[0].usage.delegatedSessions.length >= 3)
+  assert.ok(Array.isArray(scenario.secondaryPhases) && scenario.secondaryPhases.length >= 3)
+  const phaseCheckIds = scenario.secondaryPhases.flatMap((phase) => (phase.checks ?? []).map((check) => check.id))
+  for (const id of [
+    'finalizados-window-12h-active',
+    'finalizados-no-30d',
+    'finalizados-participants-stack',
+    'finalizados-duration',
+    'done-drawer-stepper-4-4',
+    'done-drawer-pr-merged-ci',
+    'done-drawer-exec-graph-delegated-ctx',
+    'done-drawer-validator-inspector'
+  ]) {
+    assert.ok(phaseCheckIds.includes(id), `check secundário ausente: ${id}`)
+  }
+  assert.ok(getClickProbes('drawer-item-insights').some((probe) => probe.id === 'exec-graph-click-validator-r1'))
   const probes = getClickProbes('drawer-item-insights')
   const drawerProbe = probes.find((probe) => probe.kind === 'open-item-drawer')
   assert.ok(drawerProbe)

@@ -130,7 +130,9 @@ function buildConfigScript(scenario) {
     nowMs: scenario.nowMs,
     snapshot: scenario.snapshot,
     ...(scenario.itemInsights ? { itemInsights: scenario.itemInsights } : {}),
-    ...(scenario.itemInsightsByNumber ? { itemInsightsByNumber: scenario.itemInsightsByNumber } : {})
+    ...(scenario.itemInsightsByNumber ? { itemInsightsByNumber: scenario.itemInsightsByNumber } : {}),
+    ...(scenario.doneHistoryItems ? { doneHistoryItems: scenario.doneHistoryItems } : {}),
+    ...(scenario.doneHistoryTruncated ? { doneHistoryTruncated: true } : {})
   }
   const json = JSON.stringify(config)
     .replace(/</g, '\\u003c')
@@ -738,10 +740,13 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         '.drawer .insights-section',
         document.querySelector('#drawer .insights-section[data-dom-key="drawer-insights"]')
       )
+      addOverflowEntry('.drawer .drawer-stage-stepper', document.querySelector('#drawer .drawer-stage-stepper'))
+      addOverflowEntry('.drawer .drawer-meta-grid', document.querySelector('#drawer .drawer-meta-grid'))
       addOverflowEntry(
-        '.drawer .drawer-flow',
-        document.querySelector('#drawer .prop-row[data-dom-key="prop:flow:Fluxo"]')
+        '.drawer .drawer-participants',
+        document.querySelector('#drawer .drawer-participants')
       )
+      addOverflowEntry('.drawer .done-participant-stack', document.querySelector('#drawer .done-participant-stack'))
       addOverflowEntry('.drawer .drawer-done', document.querySelector('#drawer [data-dom-key="drawer-done"]'))
       addOverflowEntry('.drawer .exec-handoff', document.querySelector('#drawer .exec-handoff'))
       addOverflowEntry(
@@ -867,11 +872,15 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         }
       }
 
+      for (const row of document.querySelectorAll('.done-row')) {
+        addGroup(`done-row:${row.getAttribute('data-dom-key') || labelOf(row).slice(0, 40)}`, row.querySelector('.done-row-meta'))
+      }
       const drawerEl = document.getElementById('drawer')
       if (drawerEl && isVisible(drawerEl)) {
         addGroup('drawer-content', drawerEl.querySelector('.drawer-content'))
-        addGroup('drawer-prop-table', drawerEl.querySelector('.drawer .prop-table'))
-        addGroup('drawer-flow', drawerEl.querySelector('.drawer .drawer-flow'))
+        addGroup('drawer-meta-grid', drawerEl.querySelector('.drawer .drawer-meta-grid'))
+        addGroup('drawer-stage-stepper', drawerEl.querySelector('.drawer .drawer-stage-stepper'))
+        addGroup('drawer-participants', drawerEl.querySelector('.drawer .drawer-participants'))
         addGroup('drawer-done', drawerEl.querySelector('[data-dom-key="drawer-done"]'))
         addGroup('drawer-done-head', drawerEl.querySelector('.drawer-done-head'))
         addGroup('drawer-task-checklist', drawerEl.querySelector('.task-checklist-card'))
@@ -1267,6 +1276,35 @@ async function runScenario(browser, origin, scenario, outDir) {
       const cssExtra = await collectCssGeometryData(page, label, viewportSelectors)
       cssViewports.push(label)
       cssParts.push(cssExtra)
+    }
+    const secondaryPhases = Array.isArray(scenario.secondaryPhases) ? scenario.secondaryPhases : []
+    if (secondaryPhases.length > 0) {
+      await page.setViewportSize({ width: scenario.width, height: scenario.height })
+      await page.waitForTimeout(80)
+      for (const phase of secondaryPhases) {
+        for (const selector of phase?.clicks ?? []) {
+          await page.waitForSelector(selector, { timeout: 5_000 })
+          await page.click(selector)
+          await page.waitForTimeout(40)
+        }
+        if (phase?.waitFor) {
+          await page.waitForSelector(phase.waitFor, { timeout: 5_000 })
+        }
+        await page.waitForTimeout(40)
+        if (Array.isArray(phase?.checks) && phase.checks.length > 0) {
+          checks = [...checks, ...(await evaluateChecks(page, phase.checks))]
+        }
+        cssParts.push(await collectCssGeometryData(page, baseViewportLabel, viewportSelectors))
+      }
+      for (const rawWidth of drawerViewports) {
+        const width = Math.round(Number(rawWidth))
+        if (!Number.isFinite(width) || width <= 0 || width === scenario.width) continue
+        await page.setViewportSize({ width, height: scenario.height })
+        await page.waitForTimeout(80)
+        const label = `${width}px`
+        cssParts.push(await collectCssGeometryData(page, label, viewportSelectors))
+        if (!cssViewports.includes(label)) cssViewports.push(label)
+      }
     }
     const combined = {
       clickableCursors: cssParts.flatMap((part) => part.clickableCursors),

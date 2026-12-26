@@ -422,7 +422,7 @@ function renderHandoffInspectorRow(
     return `<div class="exec-row exec-principal exec-handoff-head" data-dom-key="handoff:${esc(node.handoffId || node.id)}" data-exec-handoff-row="1">
       <span class="exec-icon-slot" title="${esc(botName || 'Handoff')}">${avatar}</span>
       <span class="exec-principal-name exec-handoff-name" title="${esc([node.label, subject].filter(Boolean).join(' · '))}">${esc(node.label)}</span>
-      <span class="exec-sub"${metaTitle ? ` title="${esc(metaTitle)}"` : ''}>${esc(subParts.join(' · ') || localizeText('handoff', locale))}</span>
+      <span class="exec-sub"${metaTitle ? ` title="${esc(metaTitle)}"` : ''}>${esc(subParts.join(' · ') || localizeText('Coordenação', locale))}</span>
       <span class="exec-actions">${chatButton}</span>
     </div>`
   }
@@ -481,12 +481,136 @@ function renderHandoffInspectorRow(
       : ''
   const subParts = [session.messageId, shortChat ? `chat ${shortChat}` : '', depth].filter(Boolean)
   const subTitle = [subject, session.messageId, sessionId, depth].filter(Boolean).join(' · ')
+  const avatarSource = node.avatar ?? {
+    kind: 'asset' as const,
+    src: mascotAssetFor(targetBotId || botName || 'handoff')
+  }
+  const accent = node.accentHex ?? deterministicAccentFor(targetBotId || botName || 'handoff')
+  const avatar = avatarHtml(avatarSource, accent, botName || 'Handoff', 'xs')
+  const roleTagHtml = node.roleTag
+    ? `<span class="exec-window exec-role-tag" title="${esc([node.roleTag, botName].filter(Boolean).join(' · '))}">${esc(node.roleTag)}</span>`
+    : ''
   return `<div class="exec-row exec-principal exec-delegated-session" data-dom-key="delegated:${esc(sessionId)}" data-exec-inspector-row="1" data-delegated-session="${esc(sessionId)}" data-delegated-msg="${esc(session.messageId ?? '')}">
-    <span class="exec-icon-slot" title="${esc(depth || localizeText('Chat de handoff delegado', locale))}"><span class="exec-bot-dot" aria-hidden="true"></span></span>
+    <span class="exec-icon-slot" title="${esc(depth || localizeText('Chat de handoff delegado', locale))}">${avatar}</span>
     <span class="exec-principal-name" title="${esc([node.label, subject].filter(Boolean).join(' · '))}">${esc(node.label)}</span>
-    <span class="exec-sub" title="${esc(subTitle)}">${esc(subParts.join(' · ') || localizeText('handoff', locale))}</span>
+    <span class="exec-sub" title="${esc(subTitle)}">${esc(subParts.join(' · ') || localizeText('Coordenação', locale))}</span>
     <span class="exec-actions">${chatButton}</span>
-    <span class="exec-usage">${modelShort ? `<span class="exec-window exec-model" title="${esc(localizeText(`Modelo da sessão: ${resolvedModel.label}`, locale))}">${esc(modelShort)}</span>` : ''}${tokensHtml}${cacheHtml}${roundsHtml}${windowLabel ? `<span class="exec-window" title="${esc(localizeText(`Janela do handoff em BRT: ${windowLabel}`, locale))}">${esc(windowLabel)}</span>` : ''}</span>
+    <span class="exec-usage">${roleTagHtml}${modelShort ? `<span class="exec-window exec-model" title="${esc(localizeText(`Modelo da sessão: ${resolvedModel.label}`, locale))}">${esc(modelShort)}</span>` : ''}${tokensHtml}${cacheHtml}${roundsHtml}${windowLabel ? `<span class="exec-window" title="${esc(localizeText(`Janela do handoff em BRT: ${windowLabel}`, locale))}">${esc(windowLabel)}</span>` : ''}</span>
+  </div>`
+}
+
+function renderValidatorInspectorRow(
+  node: ExecutionGraphNode,
+  item: TaskFlowItem,
+  str: PanelStrings,
+  now: number
+): string {
+  const locale = str.locale
+  const session = node.delegatedSession
+  const botName = node.botName || node.label
+  const targetBotId = node.botId ?? ''
+  const targetFolder = node.botFolder ?? ''
+  const chatId = node.chatId ?? session?.chatId ?? session?.sessionId ?? ''
+  const sessionId = node.sessionId ?? session?.sessionId ?? chatId
+  const hostId = node.hostId
+  const avatarSource = node.avatar ?? {
+    kind: 'asset' as const,
+    src: mascotAssetFor(targetBotId || botName || 'validator')
+  }
+  const accent = node.accentHex ?? deterministicAccentFor(targetBotId || botName || 'validator')
+  const avatar = avatarHtml(avatarSource, accent, botName || str.execKindValidator, 'xs')
+  const roleTitle = [node.roleTag, botName].filter(Boolean).join(' · ')
+  const fallbackRole = localizeText('Validador', locale)
+  const chatButton =
+    targetBotId && botName && chatId
+      ? `<button type="button" class="mini-btn exec-open" data-open-bot="${esc(targetBotId)}" data-bot-name="${esc(botName)}" data-bot-folder="${esc(targetFolder)}" data-chat-id="${esc(chatId)}"${hostId ? ` data-host-id="${esc(hostId)}"` : ''} title="${esc(localizeText(`Abrir chat de ${botName} no Orca`, locale))}">${esc(str.drawerOpenChat)}</button>`
+      : ''
+  const roleTagHtml = node.roleTag
+    ? `<span class="exec-window exec-role-tag" title="${esc(roleTitle)}">${esc(node.roleTag)}</span>`
+    : ''
+  if (!session) {
+    const subject = node.subject ?? ''
+    const subParts = [subject, chatId ? `chat ${shortId(chatId)}` : ''].filter(Boolean)
+    const metaTitle = [subject, node.messageId, chatId, node.roleTag].filter(Boolean).join(' · ')
+    return `<div class="exec-row exec-principal exec-validator" data-dom-key="validator:${esc(node.id)}" data-exec-inspector-row="1" data-exec-validator="${esc(node.id)}">
+      <span class="exec-icon-slot" title="${esc(roleTitle)}">${avatar}</span>
+      <span class="exec-principal-name" title="${esc(roleTitle)}">${esc(botName)}</span>
+      <span class="exec-sub"${metaTitle ? ` title="${esc(metaTitle)}"` : ''}>${esc(subParts.join(' · ') || node.roleTag || fallbackRole)}</span>
+      <span class="exec-actions">${chatButton}</span>
+      ${roleTagHtml ? `<span class="exec-usage">${roleTagHtml}</span>` : ''}
+    </div>`
+  }
+  const sessionIdResolved = (session.sessionId ?? sessionId ?? '').trim()
+  const shortChat = shortId(sessionIdResolved)
+  const subject = (session.subject ?? node.subject ?? '').trim()
+  const depth =
+    typeof session.depth === 'number' && session.depth > 1
+      ? locale === 'en'
+        ? `level ${session.depth}`
+        : `nível ${session.depth}`
+      : ''
+  const modelLabelRaw = (session.modelLabel ?? session.model ?? '').trim()
+  const resolvedModel = resolveExecutionModel(
+    modelLabelRaw ? [{ modelLabel: modelLabelRaw, modelStatus: 'standard' }] : []
+  )
+  const modelShort = resolvedModel.label
+    ? shortModelDisplayName(resolvedModel.label) || shortModelName(resolvedModel.short)
+    : ''
+  const tokens = session.tokens
+  const series =
+    session.rounds && session.rounds.total > 0 && session.rounds.rounds.length > 0
+      ? session.rounds
+      : undefined
+  const cap = effectiveContextCap(
+    session.modelContextLimit ??
+      (typeof item.usage?.principal?.modelContextLimit === 'number' &&
+      Number.isFinite(item.usage.principal.modelContextLimit) &&
+      item.usage.principal.modelContextLimit > 0
+        ? item.usage.principal.modelContextLimit
+        : undefined)
+  )
+  const tokensHtml =
+    renderTokensHtml(
+      tokens,
+      series,
+      locale,
+      locale === 'en' ? 'Validation chat tokens for the item window' : 'Tokens do chat de validação na janela do item'
+    ) ||
+    `<span class="muted exec-time" title="${esc(localizeText('Sem tokens locais desta sessão de validação', locale))}">—</span>`
+  const cacheHtml = series
+    ? renderCacheHitHtml(
+        tokens,
+        series,
+        session.tokensPartial === true,
+        locale,
+        locale === 'en' ? 'Validation chat cache hit for the item window' : 'Cache hit do chat de validação na janela do item'
+      )
+    : ''
+  const roundsHtml = series
+    ? renderRoundsHtml(series, cap, locale, locale === 'en' ? 'Validation chat context per round' : 'Contexto por rodada do chat de validação')
+    : ''
+  const startMs =
+    typeof session.createdAtMs === 'number' && Number.isFinite(session.createdAtMs)
+      ? session.createdAtMs
+      : item.usage?.createdAtMs
+  const endMs =
+    typeof item.usage?.closedAtMs === 'number' && Number.isFinite(item.usage.closedAtMs)
+      ? item.usage.closedAtMs
+      : now
+  const windowLabel =
+    typeof startMs === 'number' && Number.isFinite(startMs) && startMs > 0
+      ? `${formatBrasiliaShortDateTime(startMs)} → ${formatBrasiliaShortDateTime(endMs)}`
+      : ''
+  const subParts = [session.messageId, shortChat ? `chat ${shortChat}` : '', depth].filter(Boolean)
+  const subTitle = [subject, session.messageId, sessionIdResolved, depth, node.roleTag]
+    .filter(Boolean)
+    .join(' · ')
+  return `<div class="exec-row exec-principal exec-delegated-session exec-validator" data-dom-key="validator:${esc(node.id)}" data-exec-inspector-row="1" data-exec-validator="${esc(node.id)}" data-delegated-session="${esc(sessionIdResolved)}" data-delegated-msg="${esc(session.messageId ?? '')}">
+    <span class="exec-icon-slot" title="${esc(roleTitle)}">${avatar}</span>
+    <span class="exec-principal-name" title="${esc(roleTitle)}">${esc(botName)}</span>
+    <span class="exec-sub" title="${esc(subTitle)}">${esc(subParts.join(' · ') || node.roleTag || fallbackRole)}</span>
+    <span class="exec-actions">${chatButton}</span>
+    <span class="exec-usage">${roleTagHtml}${modelShort ? `<span class="exec-window exec-model" title="${esc(localizeText(`Modelo da sessão: ${resolvedModel.label}`, locale))}">${esc(modelShort)}</span>` : ''}${tokensHtml}${cacheHtml}${roundsHtml}${windowLabel ? `<span class="exec-window" title="${esc(localizeText(`Janela da validação em BRT: ${windowLabel}`, locale))}">${esc(windowLabel)}</span>` : ''}</span>
   </div>`
 }
 
@@ -501,19 +625,23 @@ function renderInspector(args: {
   const kindLabel =
     node.kind === 'worker'
       ? str.execKindWorker
-      : node.kind === 'handoff'
-        ? str.execKindHandoff
-        : str.execKindRoot
+      : node.kind === 'root'
+        ? str.execKindRoot
+        : node.kind === 'validator'
+          ? node.roleTag || str.execKindValidator
+          : node.roleTag || str.execKindHandoff
   const statusTitle =
     str.locale === 'en'
-      ? `${node.kind === 'root' ? 'Item status' : node.kind === 'handoff' ? 'Handoff' : 'Worker state'}: ${node.statusLabel}`
+      ? `${node.kind === 'root' ? 'Item status' : node.kind === 'worker' ? 'Worker state' : kindLabel}: ${node.statusLabel}`
       : localizeText(node.statusTitle || node.statusLabel, str.locale)
   const body =
     node.kind === 'worker'
       ? renderWorkerInspectorRow(node, str, now)
-      : node.kind === 'handoff'
-        ? renderHandoffInspectorRow(node, item, ownerBot, str, now)
-        : renderRootInspectorRow(node, item, str, now)
+      : node.kind === 'validator'
+        ? renderValidatorInspectorRow(node, item, str, now)
+        : node.kind === 'handoff'
+          ? renderHandoffInspectorRow(node, item, ownerBot, str, now)
+          : renderRootInspectorRow(node, item, str, now)
   return `<div class="exec-inspector" data-exec-inspector="1" data-exec-inspector-node="${esc(node.id)}" data-exec-inspector-kind="${node.kind}" data-dom-key="exec-inspector:${esc(node.id)}">
     <div class="exec-inspector-head">
       <span class="k exec-inspector-title">${esc(str.execInspectorTitle)}</span>
@@ -522,6 +650,30 @@ function renderInspector(args: {
     </div>
     <div class="exec-inspector-body">${body}</div>
   </div>`
+}
+
+function safeHexColor(value: string | undefined): string {
+  const clean = (value ?? '').trim()
+  return /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(clean) ? clean : ''
+}
+
+function nodeAvatarInitial(name: string): string {
+  const clean = (name ?? '').replace(/^R\d+\s*·\s*/i, '').trim()
+  const match = /[\p{L}\p{N}]/u.exec(clean)
+  return (match?.[0] ?? '?').toUpperCase()
+}
+
+function renderNodeAvatarSvg(node: ExecutionGraphNode, clipId: string): string {
+  const name = node.botName || node.label || node.roleTag || '?'
+  const src = (node.avatar?.src ?? '').trim()
+  if (/^data:image\//i.test(src)) {
+    const radius = 11
+    const cx = 20
+    const cy = 20
+    return `<clipPath id="${esc(clipId)}"><circle cx="${cx}" cy="${cy}" r="${radius}" /></clipPath><circle class="exec-graph-node-avatar-bg" cx="${cx}" cy="${cy}" r="${radius}" /><image class="exec-graph-node-avatar-img" href="${esc(src)}" x="${cx - radius}" y="${cy - radius}" width="${radius * 2}" height="${radius * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${esc(clipId)})" />`
+  }
+  const accent = safeHexColor(node.accentHex)
+  return `<circle class="exec-graph-node-avatar-fallback" cx="20" cy="20" r="11"${accent ? ` fill="${esc(accent)}"` : ''} /><text class="exec-graph-node-initial" x="20" y="24" text-anchor="middle">${esc(nodeAvatarInitial(name))}</text>`
 }
 
 function renderGraphLegend(str: PanelStrings): string {
@@ -543,22 +695,34 @@ function renderGraphLegend(str: PanelStrings): string {
 function renderGraphNodeSvg(
   node: ExecutionGraphNode,
   selected: boolean,
-  str: PanelStrings
+  str: PanelStrings,
+  index: number
 ): string {
   const label = node.labelText || node.label
   const subtitle = node.subtitleText || node.subtitle
   const badge = node.badgeText || node.badge
-  const fullTitle = [node.label, node.statusLabel, node.subtitle].filter(Boolean).join(' · ')
+  const role = node.roleText || node.roleTag || ''
+  const clampedPct = Math.max(0, Math.min(100, Number.isFinite(node.contextBarPct) ? node.contextBarPct : 0))
+  const measured = node.contextMeasured === true
+  const contextText = measured
+    ? `${Math.round(Number.isFinite(node.peakPct) ? (node.peakPct as number) : clampedPct)}% ctx`
+    : ''
+  const fullTitle = [node.label, node.roleTag, node.statusLabel, contextText, node.subtitle]
+    .filter(Boolean)
+    .join(' · ')
   const ariaLabel = [node.label, node.statusLabel, node.subtitle].filter(Boolean).join(' · ')
   const trackWidth = EXEC_GRAPH_NODE_WIDTH - 20
-  const fillWidth = Math.max(
-    0,
-    Math.min(trackWidth, Math.round(((trackWidth * node.contextBarPct) / 100) * 100) / 100)
-  )
-  const fillClass = `exec-graph-node-bar-fill${node.contextBarPct >= 50 || node.tone === 'amber' ? ' is-alert' : ''}`
+  const fillWidth = measured
+    ? Math.max(0, Math.min(trackWidth, Math.round(((trackWidth * clampedPct) / 100) * 100) / 100))
+    : 0
+  const fillClass = `exec-graph-node-bar-fill${clampedPct >= 50 || node.tone === 'amber' || node.contextAlert === true ? ' is-alert' : ''}`
   const aria = localizeText(ariaLabel, str.locale)
   const title = localizeText(fullTitle, str.locale)
-  return `<g class="exec-graph-node tone-${node.tone}${selected ? ' is-selected' : ''}" data-exec-graph-node="${esc(node.id)}" data-exec-node-kind="${node.kind}" data-tone="${node.tone}" data-selected="${selected ? 'true' : 'false'}" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${esc(aria)}" transform="translate(${node.x} ${node.y})"><title>${esc(title)}</title><rect class="exec-graph-node-halo" x="-3" y="-3" width="${EXEC_GRAPH_NODE_WIDTH + 6}" height="${EXEC_GRAPH_NODE_HEIGHT + 6}" rx="11" /><rect class="exec-graph-node-box" x="0" y="0" width="${EXEC_GRAPH_NODE_WIDTH}" height="${EXEC_GRAPH_NODE_HEIGHT}" rx="8" /><circle class="exec-graph-node-dot" cx="16" cy="17" r="3.5" /><text class="exec-graph-node-name" x="24" y="20">${esc(label)}</text><text class="exec-graph-node-badge" x="${EXEC_GRAPH_NODE_WIDTH - 10}" y="20" text-anchor="end">${esc(badge)}</text><text class="exec-graph-node-sub" x="10" y="35">${esc(subtitle)}</text><rect class="exec-graph-node-bar-track" x="10" y="46" width="${trackWidth}" height="4" rx="2" /><rect class="${fillClass}" x="10" y="46" width="${fillWidth}" height="4" rx="2" /></g>`
+  const clipId = `exec-graph-avatar-${index}`
+  const nameLengthAttr = node.labelCondensed
+    ? ` textLength="${EXEC_GRAPH_NODE_WIDTH - 46}" lengthAdjust="spacingAndGlyphs"`
+    : ''
+  return `<g class="exec-graph-node tone-${node.tone}${selected ? ' is-selected' : ''}" data-exec-graph-node="${esc(node.id)}" data-exec-node-kind="${node.kind}" data-exec-node-role="${esc(node.roleTag ?? '')}" data-tone="${node.tone}" data-selected="${selected ? 'true' : 'false'}" data-ctx-measured="${measured ? 'true' : 'false'}" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${esc(aria)}" transform="translate(${node.x} ${node.y})"><title>${esc(title)}</title><rect class="exec-graph-node-halo" x="-3" y="-3" width="${EXEC_GRAPH_NODE_WIDTH + 6}" height="${EXEC_GRAPH_NODE_HEIGHT + 6}" rx="12" /><rect class="exec-graph-node-box" x="0" y="0" width="${EXEC_GRAPH_NODE_WIDTH}" height="${EXEC_GRAPH_NODE_HEIGHT}" rx="9" />${renderNodeAvatarSvg(node, clipId)}<text class="exec-graph-node-name" x="36" y="20"${nameLengthAttr}>${esc(label)}</text><text class="exec-graph-node-role" x="36" y="34">${esc(role)}</text><text class="exec-graph-node-badge" x="${EXEC_GRAPH_NODE_WIDTH - 10}" y="34" text-anchor="end">${esc(badge)}</text><text class="exec-graph-node-sub" x="10" y="47">${esc(subtitle)}</text><rect class="exec-graph-node-bar-track${measured ? '' : ' is-unmeasured'}" x="10" y="55" width="${trackWidth}" height="4" rx="2" />${measured ? `<rect class="${fillClass}" x="10" y="55" width="${fillWidth}" height="4" rx="2" />` : ''}</g>`
 }
 
 function renderGraphSvg(
@@ -573,7 +737,7 @@ function renderGraphSvg(
     })
     .join('')
   const nodes = graph.nodes
-    .map((node) => renderGraphNodeSvg(node, node.id === selectedId, str))
+    .map((node, index) => renderGraphNodeSvg(node, node.id === selectedId, str, index))
     .join('')
   const aria = str.execGraphAria(graph.nodes.length)
   return `<svg class="exec-graph-svg" viewBox="0 0 ${graph.width} ${graph.height}" role="group" aria-label="${esc(aria)}" preserveAspectRatio="xMidYMid meet" focusable="false">${edges}${nodes}</svg>`
@@ -610,6 +774,7 @@ function graphLooksRich(graph: ExecutionGraph): boolean {
   return graph.nodes.some(
     (node) =>
       node.kind === 'handoff' ||
+      node.kind === 'validator' ||
       (node.kind === 'worker' && (node.insight || node.usage || node.timelineNode)) ||
       (node.kind === 'root' && (Boolean(node.tokens) || Boolean(node.rounds)))
   )

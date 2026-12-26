@@ -38,12 +38,13 @@ export const CLICKABLE_CURSOR_SELECTORS = [
   '.bot-recent-collapse-toggle',
   '.bot-delegation-toggle',
   '[data-exec-graph-node]',
-  '.exec-view-btn'
+  '.exec-view-btn',
+  '[data-open-done-item]'
 ]
 
 export const STATIC_CONTROL_SELECTORS = ['.worker-icon', '.thread-worker-name']
 
-export const DASHED_BORDER_SELECTORS = ['.bot-card', '.pa-row', '.thread', '.bot-secondary-chat-row']
+export const DASHED_BORDER_SELECTORS = ['.bot-card', '.pa-row', '.thread', '.bot-secondary-chat-row', '.done-row']
 
 export const HOST_FILTER_TOOLBAR_SELECTORS = ['.bots-toolbar', '.bots-host-filter']
 export const HOST_FILTER_GEOMETRY_VIEWPORTS = ['420px', '560px', '920px']
@@ -729,6 +730,13 @@ const CLICK_PROBES = {
       selector: '.drawer [data-exec-graph-node="worker:ctx_ui143_orca_insights_w2"]',
       nodeId: 'worker:ctx_ui143_orca_insights_w2',
       expected: { nodeId: 'worker:ctx_ui143_orca_insights_w2' }
+    },
+    {
+      id: 'exec-graph-click-validator-r1',
+      kind: 'exec-graph-node',
+      selector: '.drawer [data-exec-graph-node="validator:sess-ui143-val-r1"]',
+      nodeId: 'validator:sess-ui143-val-r1',
+      expected: { nodeId: 'validator:sess-ui143-val-r1' }
     },
     {
       id: 'exec-graph-click-w3',

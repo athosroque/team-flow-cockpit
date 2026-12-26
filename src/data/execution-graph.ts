@@ -14,7 +14,12 @@ import type {
   TokenRoundSeries,
   TokenUsageSummary
 } from '../types'
-import { findBotByIdentity } from './item-flow'
+import {
+  findBotByIdentity,
+  resolveItemParticipants,
+  synthesizeItemParticipantSource,
+  type ItemParticipantBot
+} from './item-flow'
 import { insightWorkerDisplay } from './item-insights-view'
 import { friendlyDispatchLabel, type WorkerOrdinalIndex } from './subcard-view'
 import {
@@ -24,7 +29,7 @@ import {
   formatDurationPrecise,
   itemDurationMs
 } from './usage-format'
-import { effectiveContextCap } from './usage-rounds'
+import { effectiveContextCap, formatRoundCount } from './usage-rounds'
 import {
   resolveExecutionModel,
   shortModelDisplayName,
@@ -34,26 +39,28 @@ import {
   workerStateTone
 } from './view-helpers'
 
-export const EXEC_GRAPH_WIDTH = 360
-export const EXEC_GRAPH_NODE_WIDTH = 164
-export const EXEC_GRAPH_NODE_HEIGHT = 56
-export const EXEC_GRAPH_ROW_GAP = 34
+export const EXEC_GRAPH_WIDTH = 432
+export const EXEC_GRAPH_NODE_WIDTH = 198
+export const EXEC_GRAPH_NODE_HEIGHT = 66
+export const EXEC_GRAPH_ROW_GAP = 30
 export const EXEC_GRAPH_MAX_COLUMNS = 2
 
 const HORIZONTAL_PADDING = 12
-const COLUMN_GAP = 8
+const COLUMN_GAP = 12
 const LEFT_X = HORIZONTAL_PADDING
 const RIGHT_X = LEFT_X + EXEC_GRAPH_NODE_WIDTH + COLUMN_GAP
 const CENTER_X = (EXEC_GRAPH_WIDTH - EXEC_GRAPH_NODE_WIDTH) / 2
 const TOP_PADDING = 10
 const BOTTOM_PADDING = 12
 const NODE_PADDING_X = 10
-const NODE_LABEL_X = 24
-const NODE_NAME_FONT = 10
-const NODE_SUB_FONT = 9
-const NODE_BADGE_FONT = 8.5
-const NODE_BADGE_MAX_WIDTH = 66
+const NODE_NAME_X = 36
+const NODE_NAME_AVAILABLE = EXEC_GRAPH_NODE_WIDTH - NODE_NAME_X - NODE_PADDING_X
+const NODE_NAME_FONT = 9.5
+const NODE_ROLE_FONT = 8.5
+const NODE_SUB_FONT = 8.5
 const NODE_SUBTITLE_MAX_WIDTH = EXEC_GRAPH_NODE_WIDTH - NODE_PADDING_X * 2
+const NODE_BADGE_MAX_WIDTH = 108
+const MAX_FULL_NAME_CHARS = 32
 const TEXT_WIDTH_FACTOR = 0.56
 
 const FAILED_STATES = new Set(['failed', 'error', 'errored', 'timeout', 'timed-out'])
@@ -78,9 +85,9 @@ const WORKING_STATES = new Set([
   'dispatched'
 ])
 
-export type ExecutionGraphNodeKind = 'root' | 'handoff' | 'worker'
+export type ExecutionGraphNodeKind = 'root' | 'handoff' | 'worker' | 'validator'
 export type ExecutionGraphTone = 'blue' | 'purple' | 'green' | 'amber' | 'idle'
-export type ExecutionGraphEdgeKind = 'handoff' | 'worker' | 'sequential'
+export type ExecutionGraphEdgeKind = 'handoff' | 'worker' | 'validation' | 'sequential'
 export type ExecutionGraphStatusTone =
   | 'st-work'
   | 'st-done'
@@ -95,9 +102,13 @@ export interface ExecutionGraphBotRef {
   name?: string
   folder?: string
   hostId?: string
+  roleLabel?: string
+  fullRoleLabel?: string
   avatar?: AvatarSource
   accentHex?: string
   modelContextLimit?: number
+  chatRounds?: TokenRoundSeries
+  chatUsageId?: string
   activeWorkers?: BotNode['activeWorkers']
 }
 
@@ -123,6 +134,11 @@ export interface ExecutionGraphNode {
   statusLabel: string
   statusTone: ExecutionGraphStatusTone
   statusTitle: string
+  roleTag?: string
+  roleText: string
+  labelCondensed: boolean
+  roundLabel?: string
+  roundCount?: number
   dispatchId?: string
   handoffId?: string
   sessionId?: string
@@ -156,6 +172,7 @@ export interface ExecutionGraphNode {
   contextLimit?: number
   peakPct?: number
   contextAlert?: boolean
+  contextMeasured: boolean
   tokensTotal?: number
   failureSummary?: string
   rawFailure?: string
@@ -286,6 +303,9 @@ function baseNode(id: string, kind: ExecutionGraphNodeKind, parentId: string | n
     statusLabel: '—',
     statusTone: 'st-idle',
     statusTitle: '',
+    roleText: '',
+    labelCondensed: false,
+    contextMeasured: false,
     row: -1,
     col: 0,
     x: 0,
@@ -552,6 +572,87 @@ function createWorkerBadge(peakPct: number | undefined, durationLabel: string): 
   return '—'
 }
 
+function createDelegatedBadge(
+  node: ExecutionGraphNode,
+  localize: (text: string) => string
+): string {
+  const peakText =
+    node.contextMeasured && node.peakPct !== undefined ? `${Math.round(node.peakPct)}%` : ''
+  const roundCount = node.roundCount ?? 0
+  const roundText = roundCount > 0 ? localize(formatRoundCount(roundCount)) : ''
+  if (peakText && roundText) return `${peakText} · ${roundText}`
+  if (peakText) return peakText
+  if (roundText) return roundText
+  if (node.startedAtMs !== undefined && node.completedAtMs !== undefined && node.completedAtMs >= node.startedAtMs) {
+    return formatDurationPrecise(node.completedAtMs - node.startedAtMs)
+  }
+  return '—'
+}
+
+function participantFor(
+  participants: readonly ItemParticipantBot[],
+  botId: string | undefined,
+  botName: string | undefined
+): ItemParticipantBot | undefined {
+  const id = normKey(botId)
+  const name = normKey(botName)
+  return participants.find(
+    (participant) =>
+      (id && normKey(participant.botId) === id) ||
+      (name && normKey(participant.botName) === name)
+  )
+}
+
+function participantCorpus(participant: ItemParticipantBot | undefined): string {
+  return participant ? `${participant.botName} ${participant.folder ?? ''}`.toLowerCase() : ''
+}
+
+function isAuditorIdentity(name: string, folder: string, participant?: ItemParticipantBot): boolean {
+  return /auditor|audit/i.test(`${name} ${folder} ${participantCorpus(participant)}`)
+}
+
+function applySessionTelemetry(
+  node: ExecutionGraphNode,
+  session: DelegatedSessionUsage,
+  ownerBot: ExecutionGraphBotRef | undefined
+): void {
+  node.delegatedSession = session
+  if (!node.sessionId) node.sessionId = cleanText(session.sessionId) || undefined
+  if (!node.chatId) node.chatId = cleanText(session.chatId ?? session.sessionId) || undefined
+  if (!node.messageId) {
+    node.messageId = cleanText(session.messageId ?? session.handoffMessageId) || undefined
+  }
+  if (!node.subject) node.subject = cleanText(session.subject) || undefined
+  if (node.startedAtMs === undefined) node.startedAtMs = finiteTimestamp(session.createdAtMs)
+  if (session.tokens) node.tokens = session.tokens
+  const series =
+    session.rounds && session.rounds.total > 0 && session.rounds.rounds.length > 0
+      ? session.rounds
+      : undefined
+  if (series) {
+    node.rounds = series
+    node.roundCount = series.total > 0 ? series.total : series.rounds.length
+  }
+  const cap = effectiveContextCap(session.modelContextLimit ?? ownerBot?.modelContextLimit)
+  node.contextLimit = cap
+  const peak = series ? finiteNonNegative(series.peakContext) : undefined
+  if (peak !== undefined && cap > 0) {
+    node.peakContextTokens = peak
+    node.peakPct = (peak / cap) * 100
+    node.contextAlert = node.peakPct >= 50
+    node.contextMeasured = true
+  }
+}
+
+function sessionKeysForHandoff(handoff: ItemInsightHandoff | undefined): Array<string | undefined> {
+  if (!handoff) return []
+  return [handoff.sessionId, handoff.chatId, handoff.id, handoff.messageId, handoff.handoffMessageId]
+}
+
+function sessionKeysForSession(session: DelegatedSessionUsage): Array<string | undefined> {
+  return [session.sessionId, session.chatId, session.messageId, session.handoffMessageId]
+}
+
 export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph {
   const localize = input.localize ?? ((text: string) => text)
   const item = input.item
@@ -559,6 +660,7 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
   const insights = input.insights
   const usage = item.usage
   const nowMs = typeof input.nowMs === 'number' && Number.isFinite(input.nowMs) ? input.nowMs : Date.now()
+  const bots = input.bots ?? []
   const dispatchUsages = usage?.dispatches ?? {}
   const usageEntries = Object.entries(dispatchUsages)
 
@@ -572,6 +674,58 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
   const insightHandoffs = Array.isArray(insights?.handoffs) ? insights.handoffs : []
   for (const handoff of insightHandoffs) {
     for (const worker of Array.isArray(handoff.workers) ? handoff.workers : []) registerInsight(worker)
+  }
+
+  const participants = resolveItemParticipants(
+    synthesizeItemParticipantSource(item, insightHandoffs),
+    bots,
+    input.sessionBots ?? null
+  )
+  const findValidatorParticipant = (botId: string | undefined, botName: string | undefined): ItemParticipantBot | undefined => {
+    const participant = participantFor(participants, botId, botName)
+    return participant?.role === 'validator' ? participant : undefined
+  }
+  const timelineValidatorEntries: Array<{
+    participant: ItemParticipantBot
+    timeline: ItemTimelineNode
+  }> = []
+  const timelineValidatorSeen = new Set<string>()
+  const matchesNamedToken = (text: string, name: string): boolean => {
+    const token = normKey(name)
+    if (!token) return false
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i').test(text)
+  }
+  for (const timeline of item.timelineNodes ?? []) {
+    if (timeline.kind === 'worker' || timeline.kind === 'failure-branch') continue
+    const corpus = normalizeState(
+      `${timeline.title ?? ''} ${timeline.subtitle ?? ''} ${timeline.badge ?? ''} ${timeline.taskTitle ?? ''}`
+    )
+    if (!corpus) continue
+    for (const bot of bots) {
+      const name = cleanText(bot.name)
+      if (!name || !matchesNamedToken(corpus, name)) continue
+      const key = normKey(cleanText(bot.id) || name)
+      if (timelineValidatorSeen.has(key)) continue
+      const synthetic = resolveItemParticipants(
+        {
+          ownerBotId: item.ownerBotId,
+          ownerBotName: item.ownerBotName,
+          assigneeBotName: name,
+          handoffTargetBotId: cleanText(bot.id) || null,
+          handoffTargetName: name,
+          usage: { delegatedSessions: [] }
+        },
+        bots,
+        input.sessionBots ?? null
+      )
+      const validator = synthetic.find(
+        (participant) => participant.role === 'validator' && normKey(participant.botName) === normKey(name)
+      )
+      if (!validator) continue
+      timelineValidatorSeen.add(key)
+      timelineValidatorEntries.push({ participant: validator, timeline })
+    }
   }
 
   const timelineWorkers = (item.timelineNodes ?? []).filter((node) => node.kind === 'worker')
@@ -620,27 +774,48 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
   for (const [id] of usageEntries) registerWorkerKey(id)
   for (const node of timelineWorkers) registerWorkerKey(node.dispatchId)
 
-  const handoffNodes: ExecutionGraphNode[] = []
+  const coordinatorNodes: ExecutionGraphNode[] = []
+  const validatorNodes: ExecutionGraphNode[] = []
+  const allDelegatedNodes: ExecutionGraphNode[] = []
   const claimedParent = new Map<string, string>()
-  const sessionToHandoff = new Map<string, ExecutionGraphNode>()
+  const claimedCountByNode = new Map<string, number>()
+  const sessionToNode = new Map<string, ExecutionGraphNode>()
+  const validatorExplicitDispatchIds = new Map<string, Set<string>>()
   const registerSessionKeys = (node: ExecutionGraphNode, keys: Array<string | undefined>): void => {
     for (const raw of keys) {
       const key = normKey(raw)
-      if (key && !sessionToHandoff.has(key)) sessionToHandoff.set(key, node)
+      if (key && !sessionToNode.has(key)) sessionToNode.set(key, node)
     }
   }
-  const claimWorker = (workerId: string | undefined, nodeId: string): void => {
+  const claimCoordinatorWorker = (workerId: string | undefined, nodeId: string): void => {
     const key = normKey(workerId)
-    if (key && !claimedParent.has(key)) claimedParent.set(key, nodeId)
+    if (!key) return
+    if (!claimedParent.has(key)) {
+      claimedParent.set(key, nodeId)
+      claimedCountByNode.set(nodeId, (claimedCountByNode.get(nodeId) ?? 0) + 1)
+    }
+  }
+  const registerValidatorDispatchIds = (nodeId: string, ids: Array<string | undefined>): void => {
+    let set = validatorExplicitDispatchIds.get(nodeId)
+    if (!set) {
+      set = new Set<string>()
+      validatorExplicitDispatchIds.set(nodeId, set)
+    }
+    for (const raw of ids) {
+      const key = normKey(raw)
+      if (key) set.add(key)
+    }
   }
 
-  const buildHandoffNode = (
-    handoffId: string,
+  const buildDelegatedNode = (
+    kind: 'handoff' | 'validator',
+    nodeId: string,
     handoff: ItemInsightHandoff | undefined,
     session: DelegatedSessionUsage | undefined
   ): ExecutionGraphNode => {
     const target = resolveHandoffBot(input, handoff, session)
-    const node = baseNode(`handoff:${handoffId}`, 'handoff', 'root')
+    const participant = findValidatorParticipant(target.botId, target.botName) ?? participantFor(participants, target.botId, target.botName)
+    const name = cleanText(target.botName) || cleanText(participant?.botName) || cleanText(target.botId)
     const subject = cleanText(handoff?.subject ?? session?.subject)
     const chatId = cleanText(
       handoff?.chatId ?? handoff?.sessionId ?? session?.chatId ?? session?.sessionId
@@ -649,32 +824,48 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     const messageId = cleanText(
       handoff?.messageId ?? handoff?.handoffMessageId ?? session?.messageId ?? session?.handoffMessageId
     )
-    const name = target.botName || target.botId
-    node.label = localize(name ? `Handoff → ${name}` : 'Handoff')
+    const node = baseNode(nodeId, kind, 'root')
     node.subtitle =
-      subject || (chatId ? `chat ${shortId(chatId)}` : '') || messageId || localize('Handoff')
-    node.badge = 'Handoff'
+      subject ||
+      (chatId ? `chat ${shortId(chatId)}` : '') ||
+      messageId ||
+      localize(kind === 'validator' ? 'Validação' : 'Coordenação')
     node.tone = 'purple'
-    node.statusLabel = localize('Handoff')
-    node.statusTone = 'st-rev'
-    node.statusTitle = localize('Handoff')
-    node.handoffId = handoff?.id ?? session?.messageId ?? handoffId
+    node.handoffId = handoff?.id ?? session?.messageId ?? handoff?.id
     node.sessionId = sessionId || undefined
     node.chatId = chatId || undefined
     node.messageId = messageId || undefined
-    node.botId = target.botId || undefined
-    node.botName = target.botName || undefined
-    node.botFolder = target.folder || undefined
-    node.hostId = target.hostId || undefined
-    if (target.avatar) node.avatar = target.avatar
-    if (target.accentHex) node.accentHex = target.accentHex
+    node.botId = cleanText(target.botId) || cleanText(participant?.botId) || undefined
+    node.botName = name || undefined
+    node.botFolder = cleanText(target.folder) || cleanText(participant?.folder) || undefined
+    node.hostId = cleanText(target.hostId) || cleanText(participant?.hostId) || undefined
+    const avatar = target.avatar ?? participant?.avatar
+    if (avatar) node.avatar = avatar
+    const accentHex = cleanText(target.accentHex) || cleanText(participant?.accentHex)
+    if (accentHex) node.accentHex = accentHex
     const workspaceId = cleanText(handoff?.workspaceId ?? session?.workspaceId)
     if (workspaceId) node.workspaceId = workspaceId
     if (subject) node.subject = subject
     const startedAtMs =
       finiteTimestamp(handoff?.createdAtMs) ?? finiteTimestamp(session?.createdAtMs)
     if (startedAtMs !== undefined) node.startedAtMs = startedAtMs
-    if (session) node.delegatedSession = session
+    if (kind === 'validator') {
+      const auditor = isAuditorIdentity(name, node.botFolder ?? '', participant)
+      const roleLabel = localize(auditor ? 'Auditor' : 'Validador')
+      node.roleTag = roleLabel
+      node.label = name || roleLabel
+      node.statusLabel = roleLabel
+      node.statusTitle = localize(
+        `${auditor ? 'Sessão de auditoria' : 'Sessão de validação'}${name ? ` de ${name}` : ''}`
+      )
+    } else {
+      node.roleTag = localize('Coordenador')
+      node.label = name || localize('Handoff')
+      node.statusLabel = localize('Handoff')
+      node.statusTitle = localize('Handoff')
+    }
+    node.statusTone = 'st-rev'
+    node.badge = '—'
     return node
   }
 
@@ -683,56 +874,66 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
       cleanText(handoff.id) ||
       cleanText(handoff.sessionId) ||
       cleanText(handoff.chatId) ||
-      `insight-${handoffNodes.length}`
-    const node = buildHandoffNode(handoffId, handoff, undefined)
-    handoffNodes.push(node)
-    registerSessionKeys(node, [
-      handoff.sessionId,
-      handoff.chatId,
-      handoff.id,
-      handoff.messageId,
-      handoff.handoffMessageId
-    ])
-    for (const id of Array.isArray(handoff.workerDispatchIds) ? handoff.workerDispatchIds : []) {
-      claimWorker(id, node.id)
+      `insight-${allDelegatedNodes.length}`
+    const target = resolveHandoffBot(input, handoff, undefined)
+    const isValidator = Boolean(findValidatorParticipant(target.botId, target.botName))
+    const kind = isValidator ? 'validator' : 'handoff'
+    const nodeId = isValidator ? `validator:${handoffId}` : `handoff:${handoffId}`
+    const node = buildDelegatedNode(kind, nodeId, handoff, undefined)
+    registerSessionKeys(node, sessionKeysForHandoff(handoff))
+    const dispatchIds = [
+      ...(Array.isArray(handoff.workerDispatchIds) ? handoff.workerDispatchIds : []),
+      ...(Array.isArray(handoff.workers) ? handoff.workers.map((worker) => worker?.dispatchId) : [])
+    ]
+    if (isValidator) {
+      registerValidatorDispatchIds(node.id, dispatchIds)
+      validatorNodes.push(node)
+    } else {
+      for (const dispatchId of dispatchIds) claimCoordinatorWorker(dispatchId, node.id)
+      coordinatorNodes.push(node)
     }
-    for (const worker of Array.isArray(handoff.workers) ? handoff.workers : []) {
-      claimWorker(worker?.dispatchId, node.id)
-    }
+    allDelegatedNodes.push(node)
   }
 
   const delegatedSessions = Array.isArray(usage?.delegatedSessions) ? usage.delegatedSessions : []
   for (const session of delegatedSessions) {
-    const keys = [
-      session.sessionId,
-      session.chatId,
-      session.messageId,
-      session.handoffMessageId
-    ]
+    const keys = sessionKeysForSession(session)
     const matched = keys
-      .map((key) => sessionToHandoff.get(normKey(key)))
+      .map((key) => sessionToNode.get(normKey(key)))
       .find((candidate): candidate is ExecutionGraphNode => Boolean(candidate))
     if (matched) {
-      if (!matched.delegatedSession) matched.delegatedSession = session
+      if (!matched.delegatedSession) applySessionTelemetry(matched, session, ownerBot)
       registerSessionKeys(matched, keys)
       if (!matched.chatId) matched.chatId = cleanText(session.chatId ?? session.sessionId) || undefined
       if (!matched.sessionId) matched.sessionId = cleanText(session.sessionId) || undefined
       if (!matched.messageId) matched.messageId = cleanText(session.messageId ?? session.handoffMessageId) || undefined
-      for (const id of Array.isArray(session.workerDispatchIds) ? session.workerDispatchIds : []) {
-        claimWorker(id, matched.id)
+      const dispatchIds = Array.isArray(session.workerDispatchIds) ? session.workerDispatchIds : []
+      if (matched.kind === 'validator') {
+        registerValidatorDispatchIds(matched.id, dispatchIds)
+      } else {
+        for (const id of dispatchIds) claimCoordinatorWorker(id, matched.id)
       }
       continue
     }
+    const target = resolveHandoffBot(input, undefined, session)
+    const isValidator = Boolean(findValidatorParticipant(target.botId, target.botName))
     const handoffId =
       cleanText(session.sessionId) ||
       cleanText(session.messageId) ||
-      `delegated-${handoffNodes.length}`
-    const node = buildHandoffNode(handoffId, undefined, session)
-    handoffNodes.push(node)
+      `delegated-${allDelegatedNodes.length}`
+    const nodeId = isValidator ? `validator:${handoffId}` : `handoff:${handoffId}`
+    const node = buildDelegatedNode(isValidator ? 'validator' : 'handoff', nodeId, undefined, session)
+    applySessionTelemetry(node, session, ownerBot)
     registerSessionKeys(node, keys)
-    for (const id of Array.isArray(session.workerDispatchIds) ? session.workerDispatchIds : []) {
-      claimWorker(id, node.id)
+    const dispatchIds = Array.isArray(session.workerDispatchIds) ? session.workerDispatchIds : []
+    if (isValidator) {
+      registerValidatorDispatchIds(node.id, dispatchIds)
+      validatorNodes.push(node)
+    } else {
+      for (const id of dispatchIds) claimCoordinatorWorker(id, node.id)
+      coordinatorNodes.push(node)
     }
+    allDelegatedNodes.push(node)
   }
 
   const workers: ExecutionGraphNode[] = []
@@ -767,9 +968,7 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     const agentIconSrc = timelineNode?.agentIconSrc ?? activeWorker?.agentIconSrc
     const modelStatus = timelineNode?.modelStatus ?? activeWorker?.modelStatus
     let modelLabel = cleanText(timelineNode?.modelLabel ?? activeWorker?.modelLabel)
-    const resolvedModel = resolveExecutionModel([
-      { agent, modelLabel, modelStatus }
-    ])
+    const resolvedModel = resolveExecutionModel([{ agent, modelLabel, modelStatus }])
     let modelShort = ''
     if (resolvedModel.label) {
       modelLabel = resolvedModel.label
@@ -813,8 +1012,7 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
       insight?.contextAlert === true || (peakPct !== undefined && peakPct >= 50)
     const usageDuration = dispatchUsage ? formatDispatchDuration(dispatchUsage, nowMs) : '—'
     let durationLabel = usageDuration !== '—' ? usageDuration : ''
-    let durationMs =
-      dispatchUsage ? dispatchDurationMs(dispatchUsage, nowMs) : undefined
+    let durationMs = dispatchUsage ? dispatchDurationMs(dispatchUsage, nowMs) : undefined
     if (!durationLabel) {
       const insightDuration = finiteNonNegative(insight?.durationMs)
       const insightStart = finiteTimestamp(insight?.startedAtMs)
@@ -848,6 +1046,7 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     node.statusLabel = localize(status.label)
     node.statusTone = status.tone
     node.statusTitle = localize(status.title)
+    node.roleTag = localize(status.label)
     node.dispatchId = dispatchId
     if (timelineNode) node.timelineNode = timelineNode
     if (insight) node.insight = insight
@@ -858,7 +1057,10 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     node.inProgress = inProgress
     if (peakContextTokens !== undefined) node.peakContextTokens = peakContextTokens
     node.contextLimit = contextLimit
-    if (peakPct !== undefined) node.peakPct = peakPct
+    if (peakPct !== undefined) {
+      node.peakPct = peakPct
+      node.contextMeasured = true
+    }
     node.contextAlert = contextAlert
     if (typeof insight?.tokensTotal === 'number' && Number.isFinite(insight.tokensTotal)) {
       node.tokensTotal = insight.tokensTotal
@@ -889,11 +1091,78 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     if (modelStatus) node.modelStatus = modelStatus
     if (modelShort) node.modelShort = modelShort
     if (timelineNode?.timestampMs !== undefined) node.timestampMs = timelineNode.timestampMs
+    if (ownerBot?.avatar) node.avatar = ownerBot.avatar
+    if (ownerBot?.accentHex) node.accentHex = ownerBot.accentHex
     node.executionActive = Boolean(activeWorker)
     workers.push(node)
   }
 
-  const hasRoot = Boolean(usage?.principal) || handoffNodes.length > 0 || workers.length > 0
+  const sortedWorkers = workers.slice().sort(compareWorkers)
+  const workerRoundIndex = new Map<string, number>()
+  sortedWorkers.forEach((worker, index) => {
+    workerRoundIndex.set(worker.id, index + 1)
+    worker.roundLabel = `R${index + 1}`
+    worker.label = `${worker.roundLabel} · ${worker.label}`
+  })
+
+  const workersByDispatchKey = new Map<string, ExecutionGraphNode>()
+  for (const worker of sortedWorkers) {
+    const key = normKey(worker.dispatchId)
+    if (key && !workersByDispatchKey.has(key)) workersByDispatchKey.set(key, worker)
+  }
+
+  const validatorValidatedWorkers = new Map<string, ExecutionGraphNode[]>()
+  const validatorTime = (node: ExecutionGraphNode): number | undefined =>
+    finiteTimestamp(node.startedAtMs) ?? finiteTimestamp(node.delegatedSession?.createdAtMs)
+  const workerEnd = (worker: ExecutionGraphNode): number => {
+    const completed = finiteTimestamp(worker.completedAtMs)
+    if (completed !== undefined) return completed
+    if (worker.inProgress === true) return Number.POSITIVE_INFINITY
+    return finiteTimestamp(worker.startedAtMs) ?? Number.NEGATIVE_INFINITY
+  }
+  const sortedValidators = validatorNodes
+    .slice()
+    .sort((a, b) => {
+      const aTime = validatorTime(a)
+      const bTime = validatorTime(b)
+      if (aTime !== undefined && bTime !== undefined && aTime !== bTime) return aTime - bTime
+      if (aTime !== undefined && bTime === undefined) return -1
+      if (aTime === undefined && bTime !== undefined) return 1
+      return a.id.localeCompare(b.id)
+    })
+  const assignValidatedWorkers = (validator: ExecutionGraphNode): void => {
+    const explicit = validatorExplicitDispatchIds.get(validator.id)
+    let validated: ExecutionGraphNode[] = []
+    if (explicit && explicit.size > 0) {
+      validated = sortedWorkers.filter((worker) => explicit.has(normKey(worker.dispatchId)))
+    }
+    if (validated.length === 0) {
+      const time = validatorTime(validator)
+      if (time === undefined) {
+        validated = sortedWorkers.slice()
+      } else {
+        validated = sortedWorkers.filter((worker) => workerEnd(worker) <= time)
+        if (validated.length === 0) {
+          validated = sortedWorkers.filter((worker) => {
+            const start = finiteTimestamp(worker.startedAtMs)
+            return start !== undefined && start <= time
+          })
+        }
+      }
+    }
+    validatorValidatedWorkers.set(validator.id, validated)
+    if (validated.length === 1) {
+      const round = workerRoundIndex.get(validated[0].id)
+      if (round) {
+        validator.roundLabel = `R${round}`
+        const baseRole = (validator.roleTag ?? localize('Validador')).replace(/\s*\(R\d+\)$/, '')
+        validator.roleTag = `${baseRole} (${validator.roundLabel})`
+      }
+    }
+  }
+  for (const validator of sortedValidators) assignValidatedWorkers(validator)
+
+  const hasRoot = Boolean(usage?.principal) || allDelegatedNodes.length > 0 || workers.length > 0
   if (!hasRoot) {
     return {
       nodes: [],
@@ -921,9 +1190,10 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
   const rootDurationMs = itemDurationMs(usage, nowMs)
   const rootDurationLabel =
     rootDurationMs !== undefined ? formatDurationCoarse(rootDurationMs) : ''
-  const rootChatPart = rootChatId ? ` · chat ${shortId(rootChatId)}` : ''
-  rootNode.label = localize('Bot principal')
-  rootNode.subtitle = `${ownerName}${rootChatPart}`
+  const rootChatPart = rootChatId ? `chat ${shortId(rootChatId)}` : localize('Coordenação do item')
+  rootNode.label = ownerName
+  rootNode.roleTag = localize('Bot principal')
+  rootNode.subtitle = rootChatPart
   rootNode.badge =
     rootPeakPct !== undefined
       ? createWorkerBadge(rootPeakPct, rootDurationLabel)
@@ -935,10 +1205,13 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
   rootNode.botId = cleanText(ownerBot?.id) || cleanText(item.ownerBotId) || undefined
   rootNode.botName = ownerName
   rootNode.botFolder = cleanText(ownerBot?.folder) || cleanText(insights?.ownerBotFolder) || undefined
+  const ownerParticipant = participantFor(participants, rootNode.botId, ownerName)
   const rootHostId = cleanText(ownerBot?.hostId) || cleanText(item.linkedWorkspaceHostId)
   if (rootHostId) rootNode.hostId = rootHostId
-  if (ownerBot?.avatar) rootNode.avatar = ownerBot.avatar
-  if (ownerBot?.accentHex) rootNode.accentHex = ownerBot.accentHex
+  if (ownerBot?.avatar ?? ownerParticipant?.avatar) rootNode.avatar = ownerBot?.avatar ?? ownerParticipant?.avatar
+  if (ownerBot?.accentHex ?? ownerParticipant?.accentHex) {
+    rootNode.accentHex = cleanText(ownerBot?.accentHex) || cleanText(ownerParticipant?.accentHex)
+  }
   if (rootChatId) rootNode.chatId = rootChatId
   if (principal?.tokens) rootNode.tokens = principal.tokens
   if (principal?.rounds) rootNode.rounds = principal.rounds
@@ -950,115 +1223,295 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
   rootNode.inProgress = usage?.timeStatus === 'running'
   if (rootPeak !== undefined) rootNode.peakContextTokens = rootPeak
   rootNode.contextLimit = rootLimit
-  if (rootPeakPct !== undefined) rootNode.peakPct = rootPeakPct
+  if (rootPeakPct !== undefined) {
+    rootNode.peakPct = rootPeakPct
+    rootNode.contextMeasured = true
+  }
   rootNode.contextAlert = rootPeakPct !== undefined && rootPeakPct >= 50
   if (usage?.timeStatus === 'closed') rootNode.timingStatus = 'completed'
   else if (usage?.timeStatus === 'running') rootNode.timingStatus = 'running'
 
-  const nodes = [rootNode, ...handoffNodes, ...workers]
-  const nodeById = new Map(nodes.map((node) => [node.id, node]))
-  const edgeDrafts: EdgeDraft[] = []
-  const addEdge = (from: string, to: string, kind: ExecutionGraphEdgeKind, label?: string): void => {
-    if (!from || !to || from === to) return
-    edgeDrafts.push(label ? { from, to, kind, label } : { from, to, kind })
-  }
-  const placeNode = (node: ExecutionGraphNode, row: number, x: number, col: number): void => {
-    node.row = row
-    node.col = col
-    node.x = x
-    node.y = TOP_PADDING + row * (EXEC_GRAPH_NODE_HEIGHT + EXEC_GRAPH_ROW_GAP)
-    node.width = EXEC_GRAPH_NODE_WIDTH
-    node.height = EXEC_GRAPH_NODE_HEIGHT
-  }
-  const placeGrid = (batch: ExecutionGraphNode[], startRow: number): number => {
-    let rowsUsed = 0
-    for (let index = 0; index < batch.length; index += 2) {
-      const chunk = batch.slice(index, index + 2)
-      const row = startRow + rowsUsed
-      if (chunk.length === 1) {
-        placeNode(chunk[0], row, CENTER_X, 2)
-      } else {
-        placeNode(chunk[0], row, LEFT_X, 0)
-        placeNode(chunk[1], row, RIGHT_X, 1)
-      }
-      rowsUsed += 1
-    }
-    return rowsUsed
-  }
-  const layoutWorkerChildren = (
-    parentNode: ExecutionGraphNode,
-    children: ExecutionGraphNode[],
-    startRow: number
-  ): number => {
-    if (children.length === 0) return startRow
-    const batches = groupBatches(children, nowMs)
-    let cursor = startRow
-    let previous: ExecutionGraphNode[] = []
-    for (let batchIndex = 0; batchIndex < batches.length; batchIndex += 1) {
-      const batch = batches[batchIndex]
-      const sources =
-        batchIndex === 0 ? [parentNode] : previous.length === 1 ? previous : [parentNode]
-      const rowsUsed = placeGrid(batch, cursor)
-      for (const child of batch) {
-        for (const source of sources) {
-          if (source.id === child.id) continue
-          const kind: ExecutionGraphEdgeKind =
-            source.kind === 'worker' ? 'sequential' : 'worker'
-          addEdge(source.id, child.id, kind)
-        }
-      }
-      cursor += rowsUsed
-      previous = batch
-    }
-    return cursor
+  for (const node of coordinatorNodes) {
+    node.roleTag = (claimedCountByNode.get(node.id) ?? 0) > 0 ? localize('Coordenador') : localize('Executor')
   }
 
-  placeNode(rootNode, 0, CENTER_X, 2)
-  let cursorRow = 1
-  const directWorkers = workers.filter((node) => node.parentId === 'root')
-  const workersByParent = new Map<string, ExecutionGraphNode[]>()
-  for (const node of workers) {
-    if (!node.parentId || node.parentId === 'root') continue
-    const list = workersByParent.get(node.parentId) ?? []
-    list.push(node)
-    workersByParent.set(node.parentId, list)
-  }
-  if (directWorkers.length > 0) {
-    cursorRow = layoutWorkerChildren(rootNode, directWorkers, cursorRow)
-  }
-  if (handoffNodes.length > 0) {
-    const handoffRows = placeGrid(handoffNodes, cursorRow)
-    for (const handoff of handoffNodes) addEdge(rootNode.id, handoff.id, 'handoff', 'handoff')
-    cursorRow += handoffRows
-    for (const handoff of handoffNodes) {
-      cursorRow = layoutWorkerChildren(handoff, workersByParent.get(handoff.id) ?? [], cursorRow)
+  const applyBotFallbackTelemetry = (node: ExecutionGraphNode): void => {
+    if (node.rounds) return
+    const matched = findBotByIdentity(bots, node.botId, node.botName)
+    if (!matched) return
+    const series =
+      matched.chatRounds && matched.chatRounds.rounds.length > 0 ? matched.chatRounds : undefined
+    if (!series) return
+    const usageId = normKey(matched.chatUsageId)
+    const nodeKeys = [node.sessionId, node.chatId, node.handoffId, node.messageId]
+      .map(normKey)
+      .filter(Boolean)
+    if (usageId && !nodeKeys.includes(usageId)) return
+    if (!usageId && !node.chatId && !node.sessionId && !node.delegatedSession) return
+    node.rounds = series
+    node.roundCount = series.total > 0 ? series.total : series.rounds.length
+    const cap = effectiveContextCap(node.contextLimit ?? matched.modelContextLimit ?? ownerBot?.modelContextLimit)
+    node.contextLimit = cap
+    const peak = finiteNonNegative(series.peakContext)
+    if (peak !== undefined && cap > 0) {
+      node.peakContextTokens = peak
+      node.peakPct = (peak / cap) * 100
+      node.contextAlert = node.peakPct >= 50
+      node.contextMeasured = true
     }
   }
+
+  for (const node of [...coordinatorNodes, ...sortedValidators]) {
+    applyBotFallbackTelemetry(node)
+    node.badge = createDelegatedBadge(node, localize)
+    if (node.kind === 'validator' && !node.label) node.label = node.roleTag ?? localize('Validador')
+  }
+
+  const ensureValidatorParticipants = (): void => {
+    const entries: Array<{ participant: ItemParticipantBot; timeline?: ItemTimelineNode }> = [
+      ...participants
+        .filter((participant) => participant.role === 'validator')
+        .map((participant) => ({ participant })),
+      ...timelineValidatorEntries
+    ]
+    const seenEntry = new Set<string>()
+    for (const entry of entries) {
+      const participant = entry.participant
+      const entryKey = normKey(participant.botId) || normKey(participant.botName)
+      if (entryKey && seenEntry.has(entryKey)) continue
+      if (entryKey) seenEntry.add(entryKey)
+      const represented = sortedValidators.some(
+        (node) =>
+          (normKey(participant.botId) && normKey(node.botId) === normKey(participant.botId)) ||
+          (normKey(participant.botName) && normKey(node.botName) === normKey(participant.botName)) ||
+          (normKey(participant.sessionId) && normKey(node.sessionId) === normKey(participant.sessionId))
+      )
+      if (represented) continue
+      const matchedTimeline =
+        entry.timeline ??
+        (item.timelineNodes ?? []).find((timeline) => {
+          if (timeline.kind === 'worker' || timeline.kind === 'failure-branch') return false
+          const corpus = normalizeState(`${timeline.title} ${timeline.subtitle} ${timeline.badge}`)
+          return matchesNamedToken(corpus, participant.botName)
+        })
+      const auditor = isAuditorIdentity(participant.botName, participant.folder ?? '', participant)
+      const roleLabel = localize(auditor ? 'Auditor' : 'Validador')
+      const nodeId = `validator:bot:${cleanText(participant.botId) || cleanText(participant.botName)}`
+      if (allDelegatedNodes.some((node) => node.id === nodeId)) continue
+      const node = baseNode(nodeId, 'validator', 'root')
+      node.label = participant.botName || roleLabel
+      node.roleTag = roleLabel
+      node.statusLabel = roleLabel
+      node.statusTitle = localize(
+        `${auditor ? 'Sessão de auditoria' : 'Sessão de validação'}${participant.botName ? ` de ${participant.botName}` : ''}`
+      )
+      node.statusTone = 'st-rev'
+      node.tone = 'purple'
+      node.botId = participant.botId || undefined
+      node.botName = participant.botName || undefined
+      node.botFolder = participant.folder || undefined
+      node.hostId = participant.hostId || undefined
+      node.avatar = participant.avatar
+      node.accentHex = participant.accentHex
+      node.sessionId = participant.sessionId || undefined
+      node.chatId = participant.chatId || participant.sessionId || undefined
+      node.dispatchId = participant.dispatchId || undefined
+      if (participant.dispatchId) registerValidatorDispatchIds(node.id, [participant.dispatchId])
+      if (matchedTimeline) {
+        node.timelineNode = matchedTimeline
+        node.timestampMs = finiteTimestamp(matchedTimeline.timestampMs)
+        node.startedAtMs = finiteTimestamp(matchedTimeline.timestampMs)
+        node.subtitle = cleanText(matchedTimeline.title) || node.subtitle
+        if (matchedTimeline.host) node.host = matchedTimeline.host
+      }
+      node.badge = createDelegatedBadge(node, localize)
+      validatorNodes.push(node)
+      sortedValidators.push(node)
+      allDelegatedNodes.push(node)
+    }
+  }
+  ensureValidatorParticipants()
+  for (const validator of validatorNodes) {
+    if (!validatorValidatedWorkers.has(validator.id)) assignValidatedWorkers(validator)
+  }
+
+  const nodes = [rootNode, ...coordinatorNodes, ...validatorNodes, ...sortedWorkers]
+  const nodeById = new Map(nodes.map((node) => [node.id, node]))
+  const edgeDrafts: EdgeDraft[] = []
+  const edgeSeen = new Set<string>()
+  const addEdge = (from: string, to: string, kind: ExecutionGraphEdgeKind): void => {
+    if (!from || !to || from === to) return
+    if (!nodeById.has(from) || !nodeById.has(to)) return
+    const key = `${from}>${to}`
+    if (edgeSeen.has(key)) return
+    edgeSeen.add(key)
+    edgeDrafts.push({ from, to, kind })
+  }
+
+  const primaryCoordinator = coordinatorNodes[0]
+  const primarySourceId = primaryCoordinator?.id ?? rootNode.id
+  for (const coordinator of coordinatorNodes) {
+    addEdge(rootNode.id, coordinator.id, 'handoff')
+  }
+
+  for (const validator of validatorNodes) {
+    const validated = validatorValidatedWorkers.get(validator.id) ?? []
+    if (validated.length > 0) {
+      for (const worker of validated) addEdge(worker.id, validator.id, 'validation')
+    } else {
+      addEdge(primarySourceId, validator.id, 'validation')
+    }
+  }
+
+  const batches = groupBatches(sortedWorkers, nowMs)
+  const batchIndexOfWorker = new Map<string, number>()
+  batches.forEach((batch, index) => {
+    for (const worker of batch) batchIndexOfWorker.set(worker.id, index)
+  })
+  const sourceForWorker = (worker: ExecutionGraphNode): string => {
+    const claimed = worker.parentId
+    if (claimed && claimed !== 'root' && nodeById.get(claimed)?.kind === 'handoff') return claimed
+    return primarySourceId
+  }
+  const batchMinStart = (batch: ExecutionGraphNode[]): number | undefined => {
+    const starts = batch
+      .map((worker) => finiteTimestamp(worker.startedAtMs))
+      .filter((value): value is number => value !== undefined)
+    return starts.length > 0 ? Math.min(...starts) : undefined
+  }
+  for (let batchIndex = 0; batchIndex < batches.length; batchIndex += 1) {
+    const batch = batches[batchIndex]
+    let reworkSource: string | undefined
+    if (batchIndex > 0) {
+      const minStart = batchMinStart(batch)
+      if (minStart !== undefined) {
+        let latestTime = Number.NEGATIVE_INFINITY
+        for (const validator of sortedValidators) {
+          const time = validatorTime(validator)
+          if (time === undefined || time > minStart || time <= latestTime) continue
+          const validated = validatorValidatedWorkers.get(validator.id) ?? []
+          const validatedPrevious = validated.some((worker) => {
+            const index = batchIndexOfWorker.get(worker.id)
+            return index !== undefined && index < batchIndex
+          })
+          if (!validatedPrevious) continue
+          latestTime = time
+          reworkSource = validator.id
+        }
+      }
+    }
+    for (const worker of batch) {
+      addEdge(reworkSource ?? sourceForWorker(worker), worker.id, 'worker')
+    }
+  }
+
+  const rank = new Map<string, number>()
+  rank.set(rootNode.id, 0)
+  const relaxRanks = (): void => {
+    for (let pass = 0; pass < nodes.length + 1; pass += 1) {
+      let changed = false
+      for (const edge of edgeDrafts) {
+        const fromRank = rank.get(edge.from)
+        if (fromRank === undefined) continue
+        const candidate = fromRank + 1
+        const current = rank.get(edge.to)
+        if (current === undefined || candidate > current) {
+          rank.set(edge.to, candidate)
+          changed = true
+        }
+      }
+      if (!changed) break
+    }
+  }
+  relaxRanks()
+  let previousBatchRank = -1
+  for (const batch of batches) {
+    const batchRanks = batch
+      .map((worker) => rank.get(worker.id))
+      .filter((value): value is number => value !== undefined)
+    const batchRank = Math.max(
+      previousBatchRank + 1,
+      ...(batchRanks.length > 0 ? batchRanks : [1])
+    )
+    for (const worker of batch) rank.set(worker.id, batchRank)
+    previousBatchRank = batchRank
+  }
+  relaxRanks()
   for (const node of nodes) {
-    if (node.row < 0 || !Number.isFinite(node.row)) {
-      placeNode(node, cursorRow, CENTER_X, 2)
+    if (!rank.has(node.id)) rank.set(node.id, node.id === rootNode.id ? 0 : 1)
+  }
+
+  const rowsByRank = new Map<number, ExecutionGraphNode[]>()
+  for (const node of nodes) {
+    const nodeRank = rank.get(node.id) ?? 1
+    const list = rowsByRank.get(nodeRank) ?? []
+    list.push(node)
+    rowsByRank.set(nodeRank, list)
+  }
+  const orderedRanks = [...rowsByRank.keys()].sort((a, b) => a - b)
+  let cursorRow = 0
+  for (const nodeRank of orderedRanks) {
+    const list = (rowsByRank.get(nodeRank) ?? []).slice()
+    list.sort((a, b) => {
+      if (a.id === rootNode.id) return -1
+      if (b.id === rootNode.id) return 1
+      if (a.kind === 'handoff' && b.kind !== 'handoff') return -1
+      if (b.kind === 'handoff' && a.kind !== 'handoff') return 1
+      return compareWorkers(a, b)
+    })
+    for (let index = 0; index < list.length; index += EXEC_GRAPH_MAX_COLUMNS) {
+      const chunk = list.slice(index, index + EXEC_GRAPH_MAX_COLUMNS)
+      if (chunk.length === 1) {
+        const node = chunk[0]
+        node.row = cursorRow
+        node.col = 2
+        node.x = CENTER_X
+      } else {
+        const left = chunk[0]
+        const right = chunk[1]
+        left.row = cursorRow
+        left.col = 0
+        left.x = LEFT_X
+        right.row = cursorRow
+        right.col = 1
+        right.x = RIGHT_X
+      }
       cursorRow += 1
     }
   }
 
   for (const node of nodes) {
-    const badgeText = truncateGraphText(node.badge, NODE_BADGE_MAX_WIDTH, NODE_BADGE_FONT)
-    node.badgeText = badgeText
-    const badgeWidth = estimateTextWidth(badgeText, NODE_BADGE_FONT)
-    const labelAvailable = Math.max(
-      24,
-      EXEC_GRAPH_NODE_WIDTH - NODE_LABEL_X - NODE_PADDING_X - badgeWidth - (badgeText ? 6 : 0)
-    )
-    node.labelText = truncateGraphText(node.label, labelAvailable, NODE_NAME_FONT)
-    node.subtitleText = truncateGraphText(node.subtitle, NODE_SUBTITLE_MAX_WIDTH, NODE_SUB_FONT)
+    if (node.row < 0) {
+      node.row = cursorRow
+      node.col = 2
+      node.x = CENTER_X
+      cursorRow += 1
+    }
+    node.y = TOP_PADDING + node.row * (EXEC_GRAPH_NODE_HEIGHT + EXEC_GRAPH_ROW_GAP)
+    node.width = EXEC_GRAPH_NODE_WIDTH
+    node.height = EXEC_GRAPH_NODE_HEIGHT
     node.contextBarPct =
       node.peakPct === undefined || !Number.isFinite(node.peakPct)
         ? 0
         : Math.max(0, Math.min(100, Math.round(node.peakPct * 100) / 100))
     node.x = safeCoord(node.x)
     node.y = safeCoord(node.y)
-    node.width = EXEC_GRAPH_NODE_WIDTH
-    node.height = EXEC_GRAPH_NODE_HEIGHT
+    const rawLabel = String(node.label ?? '').trim()
+    if (rawLabel.length <= MAX_FULL_NAME_CHARS) {
+      node.labelText = rawLabel
+      node.labelCondensed = estimateTextWidth(rawLabel, NODE_NAME_FONT) > NODE_NAME_AVAILABLE
+    } else {
+      node.labelText = truncateGraphText(rawLabel, NODE_NAME_AVAILABLE, NODE_NAME_FONT)
+      node.labelCondensed = false
+    }
+    node.badgeText = truncateGraphText(node.badge, NODE_BADGE_MAX_WIDTH, NODE_ROLE_FONT)
+    const badgeWidth = estimateTextWidth(node.badgeText, NODE_ROLE_FONT)
+    const roleAvailable = Math.max(
+      18,
+      EXEC_GRAPH_NODE_WIDTH - NODE_NAME_X - NODE_PADDING_X - badgeWidth - (node.badgeText ? 4 : 0)
+    )
+    node.roleText = truncateGraphText(node.roleTag ?? '', roleAvailable, NODE_ROLE_FONT)
+    node.subtitleText = truncateGraphText(node.subtitle, NODE_SUBTITLE_MAX_WIDTH, NODE_SUB_FONT)
   }
 
   const edges: ExecutionGraphEdge[] = []
@@ -1174,6 +1627,8 @@ export function selectInitialExecutionNodeId(graph: ExecutionGraph): string | nu
   }
   const handoff = graph.nodes.find((node) => node.kind === 'handoff')
   if (handoff) return handoff.id
+  const validator = graph.nodes.find((node) => node.kind === 'validator')
+  if (validator) return validator.id
   const root = graph.nodes.find((node) => node.kind === 'root')
   return root?.id ?? graph.nodes[0].id
 }
