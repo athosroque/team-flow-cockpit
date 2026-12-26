@@ -68,7 +68,6 @@ export const BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS = [
   '.bot-chat-dot',
   '.bot-chat-child .thread.is-worker-linked',
   '.bot-chat-node .chat-origin-avatar',
-  '.thread-session-toggle',
   '.thread-row-1 .thread-head-meta'
 ]
 export const CLEAN_TREE_GEOMETRY_SELECTORS = [
@@ -2047,25 +2046,6 @@ export function evaluateCssGeometry(input = {}) {
         message: `[${viewport}] ${nodeKey || 'chat-node'}: fio vertical contínuo quebrado entre barra-pai bottom=${barBottom.toFixed(1)} e .bot-chat-children top=${childrenTop.toFixed(1)} (gap ${wireGap.toFixed(1)}px > 12px)`
       })
     }
-    const details = Array.isArray(entry?.details) ? entry.details : []
-    for (const detail of details) {
-      const rect = detail?.rect ?? {}
-      const top = Number(rect.top)
-      const bottom = Number(rect.bottom)
-      const invalidDetail =
-        !Number.isFinite(top) ||
-        !Number.isFinite(bottom) ||
-        bottom - top <= 0 ||
-        !Number.isFinite(childrenBottom) ||
-        top < childrenBottom - 2
-      if (invalidDetail) {
-        continuityIssues.push({ entry, detail })
-        issues.push({
-          rule: 'tree-continuity-order',
-          message: `[${viewport}] ${nodeKey || 'chat-node'}: ${detail?.selector ?? 'detalhe'} top=${Number.isFinite(top) ? top.toFixed(1) : '?'} deveria ficar abaixo de .bot-chat-children bottom=${Number.isFinite(childrenBottom) ? childrenBottom.toFixed(1) : '?'} (folga máx -2px)`
-        })
-      }
-    }
   }
   results.push({
     id: 'tree-continuity-order',
@@ -2109,66 +2089,6 @@ export function evaluateCssGeometry(input = {}) {
     ok: workerDoneIssues.length === 0,
     detail: `${workerTreeStatus.length} worker(s) filho(s) da árvore verificado(s)`
   })
-
-  const returnTextHygiene = Array.isArray(input.returnTextHygiene) ? input.returnTextHygiene : []
-  const returnTextIssues = []
-  for (const entry of returnTextHygiene) {
-    const viewport = String(entry?.viewport ?? '')
-    const text = String(entry?.text ?? '').replace(/\s+/g, ' ').trim()
-    const full = String(entry?.fullText ?? '').replace(/\s+/g, ' ').trim()
-    if (!text) continue
-    const problems = []
-    const truncated = Boolean(full && full !== text && full.length > text.length)
-    if (truncated && !text.endsWith('…')) problems.push('truncado sem reticência …')
-    if (/[;,:\-–—(·]$/u.test(text)) problems.push('termina em pontuação pendente')
-    if (/[\s,;:\-–—(·]\s*…$/u.test(text)) problems.push('pontuação pendente antes de …')
-    if (truncated && full) {
-      const prefix = text.replace(/…$/u, '').trim()
-      const fullNorm = full.replace(/\s+/g, ' ').trim()
-      if (prefix && fullNorm.startsWith(prefix)) {
-        const next = fullNorm.charAt(prefix.length)
-        const previous = prefix.charAt(prefix.length - 1)
-        if (next && /[\p{L}\p{N}]/u.test(next) && /[\p{L}\p{N}]/u.test(previous)) {
-          problems.push('… corta palavra ao meio')
-        }
-      }
-    }
-    if (problems.length > 0) {
-      returnTextIssues.push(entry)
-      issues.push({
-        rule: 'return-text-hygiene',
-        message: `[${viewport}] ${entry?.selector ?? 'Retorno'} (${entry?.label ?? ''}) "${text.slice(0, 48)}": ${problems.join('; ')}`
-      })
-    }
-  }
-  results.push({
-    id: 'return-text-hygiene',
-    ok: returnTextIssues.length === 0,
-    detail: `${returnTextHygiene.length} texto(s) de Retorno/Pedido verificado(s)`
-  })
-
-  if (Array.isArray(input.sessionToggleAlignments)) {
-    const toggleAlignments = input.sessionToggleAlignments
-    const toggleAlignmentIssues = []
-    for (const entry of toggleAlignments) {
-      const viewport = String(entry?.viewport ?? '')
-      const toggleLeft = Number(entry?.toggle?.left)
-      const referenceLeft = Number(entry?.reference?.left)
-      const delta = Math.abs(toggleLeft - referenceLeft)
-      if (!Number.isFinite(toggleLeft) || !Number.isFinite(referenceLeft) || delta > 2) {
-        toggleAlignmentIssues.push(entry)
-        issues.push({
-          rule: 'return-toggle-aligned-left',
-          message: `[${viewport}] toggle de Retorno/Detalhes (${entry?.toggleKey ?? '?'}) desalinhado da margem esquerda de ${entry?.scope ?? 'subcard'} em ${entry?.referenceLabel ?? '?'}: left=${Number.isFinite(toggleLeft) ? toggleLeft.toFixed(1) : '?'} ref=${Number.isFinite(referenceLeft) ? referenceLeft.toFixed(1) : '?'} delta=${Number.isFinite(delta) ? delta.toFixed(1) : '?'}px (máx 2px)`
-        })
-      }
-    }
-    results.push({
-      id: 'return-toggle-aligned-left',
-      ok: toggleAlignmentIssues.length === 0,
-      detail: `${toggleAlignments.length} toggle(s) de Retorno/Detalhes verificado(s)`
-    })
-  }
 
   const drawerGrids = Array.isArray(input.drawerGrids) ? input.drawerGrids : []
   const drawerGridIssues = []

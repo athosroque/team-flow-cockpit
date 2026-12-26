@@ -239,12 +239,11 @@ export function buildWorkerPlusChatRunning() {
         attrs: { 'data-chat-id': 'a1530002-0000-4000-8000-000000000002' }
       },
       {
-        id: 'session-details-toggle-labeled',
+        id: 'session-no-details-toggle-or-chat-body',
         scopeBot: 'bot-orca-dev',
-        selector: '.thread-session-details[data-thread-key="session:bot-orca-dev:a1530002-0000-4000-8000-000000000002"] .thread-session-toggle',
-        count: 1,
-        textIncludes: ['▸ Detalhes'],
-        attrs: { 'aria-expanded': 'false' }
+        selector:
+          '.thread-session-toggle, .thread-session-extra, .thread-session-details, .thread.session .thread-toggle, .thread.session .thread-body, .thread.session .pedido-mail, .thread.session .pedido-text',
+        maxCount: 0
       },
       {
         id: 'chat-parent-bar-above-child-worker',
@@ -389,7 +388,7 @@ export function buildWorkerPlusChatRunning() {
         id: 'session-tasks-not-below-workers',
         scopeBot: 'bot-orca-dev',
         selector:
-          '.thread-session-details .task-checklist-slot, .thread-session-details .task-checklist-card, .thread-session-details .bot-chat-parent-tasks, .thread.session .thread-tasks-toggle',
+          '.thread.session .thread-tasks-toggle, .bot-chat-children .bot-chat-parent-tasks, .bot-chat-child .bot-chat-parent-tasks',
         maxCount: 0
       },
       {

@@ -5220,7 +5220,7 @@ function item175HandoffSnapshot(): TelemetrySnapshot {
   }
 }
 
-test('Item 175: header de Handoff roxo, bloco expandido com remetente real e sem ruido, Tarefas sem caret orfao', async () => {
+test('Item 180: header de Handoff roxo sem bloco Detalhes/Retorno/Pedido abaixo da barra-pai', async () => {
   const snapshot = item175HandoffSnapshot()
   const dom = createDom(snapshot)
   await mountPanelFrameFresh('item175-handoff')
@@ -5238,19 +5238,16 @@ test('Item 175: header de Handoff roxo, bloco expandido com remetente real e sem
     assert.ok(directInitial.includes('data-activity-tone="chat"'))
     assert.ok(directInitial.includes('● Novo chat ativo'))
 
-    clickDom(dom, { toggleThread: 'session:bot-handoff-175:chat-handoff-175' })
-    html = dom.root.innerHTML
     let thread = sliceThread(html, 'session:bot-handoff-175:chat-handoff-175')
-    assert.ok(thread.includes('class="thread-body"'))
-    assert.ok(thread.includes('pedido-mail'))
-    assert.ok(thread.includes('class="pedido-mail-name" title="Team lead">Team lead</span>'))
-    assert.ok(thread.includes('pedido-mail-avatar-slot'))
-    assert.ok(thread.includes('../assets/bot-mascots/A1.svg'))
-    assert.equal(thread.includes('Agente Orca'), false)
-    assert.equal(thread.includes('pedido-mail-avatar-fallback'), false)
-    assert.equal(thread.includes('pedido-mail-subject'), false)
-    assert.ok(thread.includes('pedido-mail-extra'))
-    assert.ok(thread.includes('Trecho complementar util do pedido'))
+    assert.ok(thread.includes('class="bot-secondary-chat-row bot-chat-parent bot-chat-parent-handoff'))
+    assert.ok(thread.includes('Revisar entrega do item 175'))
+    assert.ok(thread.includes('bot-secondary-chat-origin'))
+    assert.equal(thread.includes('thread-session-toggle'), false)
+    assert.equal(thread.includes('thread-session-details'), false)
+    assert.equal(thread.includes('thread-session-extra'), false)
+    assert.equal(thread.includes('class="thread-body"'), false)
+    assert.equal(thread.includes('pedido-mail'), false)
+    assert.equal(thread.includes('pedido-text'), false)
     assert.equal(thread.includes('thread-model'), false)
     assert.equal(thread.includes('🌿'), false)
     assert.equal(thread.includes('thread-ws'), false)
@@ -5275,15 +5272,17 @@ test('Item 175: header de Handoff roxo, bloco expandido com remetente real e sem
     assert.ok(directPatched.includes('bot-activity-pill-handoff'))
     assert.equal(directPatched.includes('● Novo chat ativo'), false)
     thread = sliceThread(html, 'session:bot-handoff-175:chat-handoff-175')
-    assert.ok(thread.includes('thread-model'))
-    assert.ok(thread.includes('v4.1 Flash'))
-    assert.ok(thread.includes('🌿 <span class="thread-ws-name">feat/item175-handoff</span>'))
+    assert.equal(thread.includes('thread-session-toggle'), false)
+    assert.equal(thread.includes('thread-body'), false)
+    assert.equal(thread.includes('pedido-mail'), false)
+    assert.equal(thread.includes('thread-model'), false)
+    assert.equal(thread.includes('feat/item175-handoff'), false)
 
-    clickDom(dom, { toggleThread: 'session:bot-handoff-175:chat-direct-175' })
-    html = dom.root.innerHTML
     const fallbackThread = sliceThread(html, 'session:bot-handoff-175:chat-direct-175')
-    assert.ok(fallbackThread.includes('class="pedido-mail-name" title="Agente Orca">Agente Orca</span>'))
-    assert.ok(fallbackThread.includes('pedido-mail-avatar-fallback'))
+    assert.ok(fallbackThread.includes('chat-origin-avatar-fallback'))
+    assert.equal(fallbackThread.includes('pedido-mail'), false)
+    assert.equal(fallbackThread.includes('thread-session-toggle'), false)
+    assert.equal(fallbackThread.includes('thread-body'), false)
   } finally {
     dom.dispose()
   }
@@ -5361,14 +5360,13 @@ async function mountItem175TruncatedHandoff(
   for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
     await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
   }
-  clickDom(dom, { toggleThread: 'session:bot-orca-dev-175:chat-handoff-175' })
   return {
     dom,
     thread: () => sliceThread(dom.root.innerHTML, 'session:bot-orca-dev-175:chat-handoff-175')
   }
 }
 
-test('Item 175: subject truncado sem reticencias no prompt (~200 chars) nao repete titulo da barra-pai', async () => {
+test('Item 180: chat de Handoff com prompt/assunto longo mantém a barra-pai sem bloco Pedido/Detalhes', async () => {
   const { dom, thread } = await mountItem175TruncatedHandoff('item175-truncated-live', {
     title: 'Orca-Dev: Item 175: Validacao PR #71 (Team Flow Cockpit — Handoff ativo…',
     prompt:
@@ -5376,60 +5374,33 @@ test('Item 175: subject truncado sem reticencias no prompt (~200 chars) nao repe
   })
   try {
     const html = thread()
-    assert.ok(html.includes('class="pedido-mail"'))
-    assert.ok(html.includes('class="pedido-mail-name" title="Orca-Dev">Orca-Dev</span>'))
-    assert.ok(html.includes('<span class="pedido-mail-type" title="Tipo de mensagem: handoff">handoff</span>'))
-    assert.equal(html.includes('pedido-mail-subject'), false)
-    assert.equal(html.includes('pedido-mail-extra'), false)
-    assert.equal(html.includes('— Handoff a</span>'), false)
+    assert.ok(html.includes('class="bot-secondary-chat-row bot-chat-parent bot-chat-parent-handoff'))
+    assert.ok(html.includes('Validacao PR #71'))
+    assert.equal(html.includes('pedido-mail'), false)
+    assert.equal(html.includes('pedido-text'), false)
+    assert.equal(html.includes('thread-pedido'), false)
+    assert.equal(html.includes('thread-session-toggle'), false)
+    assert.equal(html.includes('thread-session-details'), false)
+    assert.equal(html.includes('thread-body'), false)
+    assert.equal(html.includes('▸ Detalhes'), false)
+    assert.equal(html.includes('▸ Retorno'), false)
   } finally {
     dom.dispose()
   }
 })
 
-test('Item 175: barra-pai truncada com reticencias e mail.subject mais longo nao repete titulo', async () => {
-  const { dom, thread } = await mountItem175TruncatedHandoff('item175-truncated-parent', {
-    title: 'Orca-Dev: Item 175: Validacao PR #71 (Team Flow Cockpit — Handoff ativo…',
-    prompt:
-      '──── From: ORCA_SESSION_ID:3EAA4CEA-12B1-48AC-B99D-DF14E626B650 (handoff) ────\nSubject: Item 175: Validacao PR #71 (Team Flow Cockpit — Handoff ativo completo)'
-  })
-  try {
-    const html = thread()
-    assert.ok(html.includes('class="pedido-mail-name" title="Orca-Dev">Orca-Dev</span>'))
-    assert.ok(html.includes('>handoff</span>'))
-    assert.equal(html.includes('pedido-mail-subject'), false)
-    assert.equal(html.includes('pedido-mail-extra'), false)
-  } finally {
-    dom.dispose()
-  }
-})
-
-test('Item 175: assunto realmente distinto continua exibido no bloco de Handoff', async () => {
-  const { dom, thread } = await mountItem175TruncatedHandoff('item175-distinct-subject', {
-    title: 'Orca-Dev: Item 175: Validacao PR #71 (Team Flow Cockpit — Handoff ativo…',
-    prompt:
-      '──── From: ORCA_SESSION_ID:3EAA4CEA-12B1-48AC-B99D-DF14E626B650 (handoff) ────\nSubject: Item 175: Revisar contrato de entrega dos workers filhos'
-  })
-  try {
-    const html = thread()
-    assert.ok(html.includes('pedido-mail-subject'))
-    assert.ok(html.includes('Revisar contrato de entrega'))
-    assert.ok(html.includes('class="pedido-mail-name" title="Orca-Dev">Orca-Dev</span>'))
-  } finally {
-    dom.dispose()
-  }
-})
-
-test('Item 175: prefixo duplicado com acentos e espacos preserva o complemento real inteiro', async () => {
+test('Item 180: chat de Handoff com acentos no assunto não renderiza Pedido/Detalhes', async () => {
   const { dom, thread } = await mountItem175TruncatedHandoff('item175-accented-prefix', {
     title: 'Orca-Dev: Ação  com   acentos',
     prompt: 'Ação com acentos Complemento real'
   })
   try {
     const html = thread()
-    assert.ok(html.includes('class="pedido-text"'))
-    assert.ok(html.includes('class="pedido-text" title="Ação com acentos Complemento real">Complemento real</span>'))
-    assert.equal(html.includes('>Complemento rea<'), false)
+    assert.ok(html.includes('bot-chat-parent-handoff'))
+    assert.equal(html.includes('class="pedido-text"'), false)
+    assert.equal(html.includes('Complemento real'), false)
+    assert.equal(html.includes('thread-body'), false)
+    assert.equal(html.includes('thread-session-toggle'), false)
   } finally {
     dom.dispose()
   }
@@ -5467,7 +5438,9 @@ test('Item 176: barra-pai de Handoff sem pill textual, avatar de origem clicáve
     assert.equal(card.includes('bot-chat-children'), false)
     assert.equal(thread.includes('thread-session-toggle'), false)
     assert.equal(thread.includes('thread-session-extra'), false)
+    assert.equal(thread.includes('thread-session-details'), false)
     assert.equal(thread.includes('thread-body'), false)
+    assert.equal(thread.includes('pedido-mail'), false)
     assert.equal(thread.includes('▸'), false)
   } finally {
     dom.dispose()
@@ -5675,7 +5648,7 @@ function item177OrderSnapshot(): TelemetrySnapshot {
   return snapshot
 }
 
-test('Item 177/179: chat-pai mantém Tarefas na barra → workers → Retorno abaixo e patch preserva ordem e expansão', async () => {
+test('Item 177/179/180: chat-pai mantém Tarefas na barra → workers e patch preserva ordem sem bloco Detalhes/Retorno', async () => {
   const snapshot = item177OrderSnapshot()
   const bot = snapshot.bots.find((entry) => entry.id === 'bot-handoff-175')!
   const session = bot.activeWorkers.find(
@@ -5687,29 +5660,31 @@ test('Item 177/179: chat-pai mantém Tarefas na barra → workers → Retorno ab
     for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
       await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
     }
-    clickDom(dom, { toggleThread: session.dispatchId })
     const assertOrder = (html: string): void => {
       const card = sliceCard(html, 'bot-handoff-175')
       const barPos = card.indexOf('bot-chat-parent-handoff')
       const detailsPos = card.indexOf('data-chat-parent-tasks="chat-handoff-175"')
       const childrenPos = card.indexOf(`data-chat-children="${session.dispatchId}"`)
       const childPos = card.indexOf('data-chat-child="ctx_child_177"')
-      const bodyPos = card.indexOf(`data-dom-key="thread-body:${session.dispatchId}"`)
       assert.ok(barPos >= 0, 'barra-pai presente')
       assert.ok(detailsPos > barPos, 'Tarefas do chat-pai dentro da barra-pai')
       assert.ok(childrenPos > detailsPos, '.bot-chat-children depois da barra-pai com Tarefas')
       assert.ok(childPos > childrenPos, 'worker filho dentro de .bot-chat-children')
-      assert.ok(bodyPos > childPos, 'Retorno/Ferramenta expandidos abaixo dos workers')
       const between = card.slice(barPos, childrenPos)
       assert.ok(between.includes('bot-chat-parent-tasks'))
       assert.equal(between.includes('task-checklist-slot'), false)
       assert.equal(between.includes('thread-body'), false)
       assert.equal(between.includes('pedido-mail'), false)
+      assert.equal(card.includes(`data-dom-key="thread-body:${session.dispatchId}"`), false)
+      assert.equal(card.includes('thread-session-toggle'), false)
+      assert.equal(card.includes('thread-session-details'), false)
+      assert.equal(card.includes('thread-session-extra'), false)
+      assert.equal(card.includes('pedido-mail'), false)
+      assert.equal(card.includes('pedido-text'), false)
       assert.equal(card.includes('task-checklist-slot bot-chat-tasks-aligned'), false)
       assert.equal((card.match(new RegExp(`data-chat-children="${session.dispatchId}"`, 'g')) ?? []).length, 1)
     }
     assertOrder(dom.root.innerHTML)
-    assert.ok(dom.root.innerHTML.includes(`data-dom-key="thread-body:${session.dispatchId}"`))
 
     const next = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
     next.revision = 177
@@ -5723,7 +5698,6 @@ test('Item 177/179: chat-pai mantém Tarefas na barra → workers → Retorno ab
     dom.emitSnapshot(next)
     const patched = dom.root.innerHTML
     assertOrder(patched)
-    assert.ok(patched.includes(`data-dom-key="thread-body:${session.dispatchId}"`))
     assert.ok(patched.includes('Worker filho 177'))
   } finally {
     dom.dispose()
@@ -5856,11 +5830,10 @@ async function mountItem177Retorno(
   for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
     await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
   }
-  clickDom(dom, { toggleThread: session.dispatchId })
   return { dom, html: () => sliceCard(dom.root.innerHTML, 'bot-handoff-175') }
 }
 
-test('Item 177: Retorno separa título/corpo distintos, deduplica prefixo repetido e não adiciona … em texto curto', async () => {
+test('Item 180: Retorno worker_done no chat de Handoff não renderiza botão Retorno/Detalhes nem bloco Pedido/Retorno', async () => {
   const { dom, html } = await mountItem177Retorno('item177-retorno-distinct', {
     sessionTitle: 'Team lead: Revisar entrega do item 175',
     prompt:
@@ -5868,22 +5841,25 @@ test('Item 177: Retorno separa título/corpo distintos, deduplica prefixo repeti
   })
   try {
     const card = html()
-    assert.ok(card.includes('>Retorno</span>'))
-    assert.ok(card.includes('>worker_done</span>'))
-    assert.ok(card.includes('thread-session-toggle-label">Retorno</span>'))
-    assert.ok(card.includes('class="pedido-mail-subject"'))
-    assert.ok(card.includes('PR #72 aberto</span>\n<span class="pedido-mail-extra"'))
-    assert.equal(card.includes('PR #72 aberto Estágio 3 concluído'), false)
-    const extra = /<span class="pedido-mail-extra"[^>]*>([\s\S]*?)<\/span>/.exec(card)?.[1] ?? ''
-    assert.equal(extra.includes('Estágio 3 concluído:'), false)
-    assert.ok(extra.includes('atualizei fixtures'))
-    assert.equal(extra.endsWith('…'), false)
+    assert.ok(card.includes('bot-chat-parent-handoff'))
+    assert.ok(card.includes('Revisar entrega do item 175'))
+    assert.equal(card.includes('>Retorno</span>'), false)
+    assert.equal(card.includes('>worker_done</span>'), false)
+    assert.equal(card.includes('thread-session-toggle'), false)
+    assert.equal(card.includes('thread-session-toggle-label'), false)
+    assert.equal(card.includes('thread-session-details'), false)
+    assert.equal(card.includes('thread-session-extra'), false)
+    assert.equal(card.includes('class="thread-body"'), false)
+    assert.equal(card.includes('pedido-mail'), false)
+    assert.equal(card.includes('pedido-text'), false)
+    assert.equal(card.includes('PR #72 aberto'), false)
+    assert.equal(card.includes('atualizei fixtures'), false)
   } finally {
     dom.dispose()
   }
 })
 
-test('Item 177: Retorno com assunto repetido oculta título e limpa prefixo do corpo, truncando com …', async () => {
+test('Item 180: Retorno longo no chat de Handoff também não renderiza bloco expansível', async () => {
   const longBody = `Estágio 3 concluído: ${'a'.repeat(118)}, resto final longo`
   const truncated = await mountItem177Retorno('item177-retorno-truncate', {
     sessionTitle: 'Team lead: Revisar entrega do item 175',
@@ -5892,29 +5868,13 @@ test('Item 177: Retorno com assunto repetido oculta título e limpa prefixo do c
   })
   try {
     const card = truncated.html()
-    assert.ok(card.includes('class="pedido-mail-subject"'))
-    assert.ok(card.includes('class="pedido-mail-extra"'))
-    const extra = /<span class="pedido-mail-extra"[^>]*>([\s\S]*?)<\/span>/.exec(card)?.[1] ?? ''
-    assert.equal(extra.includes('Estágio 3 concluído'), false)
-    assert.ok(extra.startsWith('aaaa'))
-    assert.ok(extra.endsWith('…'))
-    assert.equal(/[(\-–—,;:]\s*…$/u.test(extra), false)
+    assert.ok(card.includes('bot-chat-parent-handoff'))
+    assert.equal(card.includes('pedido-mail'), false)
+    assert.equal(card.includes('pedido-text'), false)
+    assert.equal(card.includes('thread-body'), false)
+    assert.equal(card.includes('thread-session-toggle'), false)
+    assert.equal(card.includes('▸ Retorno'), false)
   } finally {
     truncated.dom.dispose()
-  }
-
-  const fullTitlePrefix = await mountItem177Retorno('item177-retorno-full-prefix', {
-    sessionTitle: 'Team lead: Revisar entrega do item 175',
-    prompt:
-      '──── From: STRUCTWORKER_DDDDDDDD-DDDD-4DDD-8DDD-DDDDDDDDDDDD (structworker_dddddddd-dddd-4ddd-8ddd-dddddddddddd) (worker_done) ──── Subject: Item 176 Estágio 3 concluído — PR #72 aberto\nItem 176 Estágio 3 concluído — PR #72 aberto: atualizei fixtures sem repetir o título'
-  })
-  try {
-    const card = fullTitlePrefix.html()
-    const extra = /<span class="pedido-mail-extra"[^>]*>([\s\S]*?)<\/span>/.exec(card)?.[1] ?? ''
-    assert.ok(extra.includes('atualizei fixtures sem repetir o título'))
-    assert.equal(extra.includes('PR #72 aberto'), false)
-    assert.equal(extra.endsWith('…'), false)
-  } finally {
-    fullTitlePrefix.dom.dispose()
   }
 })

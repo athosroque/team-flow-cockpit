@@ -708,16 +708,9 @@ async function collectAntiDuplicationData(page) {
       for (const node of card.querySelectorAll('.bot-chat-node')) {
         const nodeKey = node.getAttribute('data-chat-node') || 'chat-node'
         const dupOutsideBar = node.querySelectorAll(
-          ':scope > .thread-session-details .task-checklist-slot, :scope > .thread-session-details .task-checklist-card, :scope > .thread-session-details .bot-chat-parent-tasks, :scope > .thread-session-details .thread-tasks-toggle, :scope > .thread.session > .thread-tasks-toggle'
+          ':scope > .bot-chat-children .bot-chat-parent-tasks, :scope > .thread.session .thread-tasks-toggle'
         ).length
-        const legacyOutsideBar = node.querySelectorAll(':scope > .bot-chat-children .thread-session-details .bot-chat-parent-tasks').length
-        if (dupOutsideBar > 0 || legacyOutsideBar > 0) parentTasksDuplicates.push(nodeKey)
-      }
-      if (parentTasksDuplicates.length === 0) {
-        const sessionToggleCount = Array.from(card.querySelectorAll('.thread.session .thread-tasks-toggle')).filter(
-          (toggle) => !toggle.closest('.thread-session-details')
-        ).length
-        if (sessionToggleCount > 0) parentTasksDuplicates.push(`session-toggle:${card.getAttribute('data-bot-card') || 'bot'}`)
+        if (dupOutsideBar > 0) parentTasksDuplicates.push(nodeKey)
       }
       const activityHead = card.querySelector('.bot-activity-head')
       const activityHeadText = (activityHead?.textContent || '').replace(/\s+/g, ' ').trim()
@@ -1115,12 +1108,6 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
             index += 1
           }
         }
-        for (const details of card.querySelectorAll('.thread-session-details')) {
-          const extra = details.querySelector(':scope > .thread-session-extra')
-          if (!extra || !isVisible(extra)) continue
-          const key = details.getAttribute('data-thread-key') || ''
-          addGroup(`thread-session-extra:${botId}:${key}`, extra)
-        }
         for (const popover of card.querySelectorAll('.round-tools-popover')) {
           if (!isVisible(popover)) continue
           addOverflowEntry('.round-tools-popover', popover)
@@ -1337,56 +1324,19 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         })
       }
 
-      const sessionToggleAlignments = []
-      for (const details of document.querySelectorAll('.thread-session-details')) {
-        if (!isVisible(details)) continue
-        const toggle = details.querySelector(':scope > .thread-session-extra > .thread-session-toggle')
-        if (!toggle || !isVisible(toggle)) continue
-        const node = details.closest('.bot-chat-node')
-        const workerCard = node
-          ? node.querySelector('.bot-chat-children .bot-chat-child .thread.is-worker-linked')
-          : null
-        const referenceEl = workerCard && isVisible(workerCard) ? workerCard : null
-        if (!referenceEl) continue
-        sessionToggleAlignments.push({
-          viewport,
-          scope: 'subcard',
-          toggleKey: details.getAttribute('data-thread-key') || '',
-          toggle: rectOf(toggle),
-          reference: rectOf(referenceEl),
-          referenceLabel: labelOf(referenceEl)
-        })
-      }
-
       const treeContinuity = []
       for (const node of document.querySelectorAll('.bot-chat-node')) {
         const parentBar = node.querySelector(':scope > .thread.session')
         if (!parentBar || !isVisible(parentBar)) continue
         const children = node.querySelector(':scope > .bot-chat-children')
         if (!children || !isVisible(children)) continue
-        const details = []
-        for (const detailsEl of node.querySelectorAll(':scope > .thread-session-details')) {
-          if (!isVisible(detailsEl)) continue
-          details.push({
-            selector: '.thread-session-details',
-            label: labelOf(detailsEl),
-            rect: rectOf(detailsEl)
-          })
-          for (const selector of ['.thread-session-extra', '.thread-body']) {
-            for (const el of detailsEl.querySelectorAll(selector)) {
-              if (!isVisible(el)) continue
-              details.push({ selector, label: labelOf(el), rect: rectOf(el) })
-            }
-          }
-        }
         treeContinuity.push({
           viewport,
           chatNode: node.getAttribute('data-chat-node') || '',
           parentBarLabel: labelOf(parentBar),
           parentBarRect: rectOf(parentBar),
           childrenLabel: labelOf(children),
-          childrenRect: rectOf(children),
-          details
+          childrenRect: rectOf(children)
         })
       }
 
@@ -1406,20 +1356,6 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         })
       }
 
-      const returnTextHygiene = []
-      for (const selector of ['.pedido-mail-extra', '.pedido-mail-subject']) {
-        for (const el of document.querySelectorAll(selector)) {
-          if (!isVisible(el)) continue
-          returnTextHygiene.push({
-            viewport,
-            selector,
-            label: labelOf(el),
-            text: (el.textContent || '').replace(/\s+/g, ' ').trim(),
-            fullText: selector === '.pedido-mail-extra' ? el.getAttribute('title') || '' : ''
-          })
-        }
-      }
-
       return {
         clickableCursors,
         staticControls,
@@ -1432,10 +1368,8 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         pipeRows,
         chatChildDots,
         tasksAlignments,
-        sessionToggleAlignments,
         treeContinuity,
-        workerTreeStatus,
-        returnTextHygiene
+        workerTreeStatus
       }
     },
     {
@@ -1765,10 +1699,8 @@ async function runScenario(browser, origin, scenario, outDir) {
       pipeRows: cssParts.flatMap((part) => part.pipeRows ?? []),
       chatChildDots: cssParts.flatMap((part) => part.chatChildDots ?? []),
       tasksAlignments: cssParts.flatMap((part) => part.tasksAlignments ?? []),
-      sessionToggleAlignments: cssParts.flatMap((part) => part.sessionToggleAlignments ?? []),
       treeContinuity: cssParts.flatMap((part) => part.treeContinuity ?? []),
-      workerTreeStatus: cssParts.flatMap((part) => part.workerTreeStatus ?? []),
-      returnTextHygiene: cssParts.flatMap((part) => part.returnTextHygiene ?? [])
+      workerTreeStatus: cssParts.flatMap((part) => part.workerTreeStatus ?? [])
     }
     const baseGeometry = evaluateCssGeometry(combined)
     const hostFilterGeometry = evaluateHostFilterGeometry({

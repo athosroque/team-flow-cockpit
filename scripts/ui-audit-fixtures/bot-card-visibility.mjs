@@ -720,7 +720,6 @@ export function buildBotCardVisibility() {
       edges
     }),
     setup: {
-      expandThreads: [`session:bot-vis-retorno:${retornoChatId}`],
       expandCharts: ['bot-vis-home-active'],
       clickAfterProbes: [
         '.bot-card[data-bot-card="bot-vis-delegation"] [data-bot-delegation-toggle]',
@@ -745,7 +744,6 @@ export function buildBotCardVisibility() {
       '.bot-chat-dot',
       '.bot-chat-child .thread.is-worker-linked',
       '.bot-chat-node .chat-origin-avatar',
-      '.thread-session-toggle',
       '.thread-row-1 .thread-head-meta'
     ],
     expectedBotIds: [
@@ -1363,7 +1361,7 @@ export function buildBotCardVisibility() {
         id: 'handoff-parent-tasks-not-below-workers',
         scopeBot: 'bot-vis-target',
         selector:
-          '.bot-chat-node > .thread-session-details .task-checklist-slot, .bot-chat-node > .thread-session-details .task-checklist-card, .bot-chat-node > .thread-session-details .bot-chat-parent-tasks, .thread.session .thread-tasks-toggle',
+          '.bot-chat-children .bot-chat-parent-tasks, .bot-chat-child .bot-chat-parent-tasks, .thread.session .thread-tasks-toggle',
         maxCount: 0
       },
       {
@@ -1482,7 +1480,7 @@ export function buildBotCardVisibility() {
         id: 'retorno-parent-tasks-not-below-workers',
         scopeBot: 'bot-vis-retorno',
         selector:
-          '.bot-chat-node > .thread-session-details .task-checklist-slot, .bot-chat-node > .thread-session-details .task-checklist-card, .bot-chat-node > .thread-session-details .bot-chat-parent-tasks, .thread.session .thread-tasks-toggle',
+          '.bot-chat-children .bot-chat-parent-tasks, .bot-chat-child .bot-chat-parent-tasks, .thread.session .thread-tasks-toggle',
         maxCount: 0
       },
       {
@@ -1492,12 +1490,18 @@ export function buildBotCardVisibility() {
         minCount: 1
       },
       {
-        id: 'retorno-thread-body-expanded',
+        id: 'retorno-no-session-toggle-or-chat-body',
         scopeBot: 'bot-vis-retorno',
-        selector: '.bot-chat-node > .thread-session-details .thread-body[data-dom-key="thread-body:session:bot-vis-retorno:a1770001-0000-4000-8000-000000000002"]',
-        count: 1,
-        textIncludes: ['Retorno', 'Item 177 Estágio 2 concluído — PR único aberto', '…'],
-        textNotIncludes: ['Estágio 2 concluído: atualizei', 'Estágio 2 concluído atualizei']
+        selector:
+          '.thread-session-toggle, .thread-session-extra, .thread-session-details, .thread.session .thread-body, .thread.session .pedido-mail, .thread.session .pedido-text, .thread.session .thread-toggle',
+        maxCount: 0
+      },
+      {
+        id: 'retorno-no-details-retorno-toggle-labels',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-node[data-chat-source="session"] > .thread.session',
+        minCount: 1,
+        textNotIncludes: ['▸ Detalhes', '▾ Detalhes', '▸ Retorno', '▾ Retorno']
       },
       {
         id: 'retorno-worker-no-active-class',
@@ -1575,48 +1579,6 @@ export function buildBotCardVisibility() {
         count: 1,
         textIncludes: ['Item #177']
       },
-      {
-        id: 'handoff-return-toggle-labeled',
-        scopeBot: 'bot-vis-retorno',
-        selector: '.bot-chat-node[data-chat-source="session"] > .thread-session-details > .thread-session-extra > .thread-session-toggle',
-        count: 1,
-        textIncludes: ['Retorno'],
-        attrs: { 'aria-expanded': 'true' }
-      },
-      {
-        id: 'handoff-return-toggle-label-span',
-        scopeBot: 'bot-vis-retorno',
-        selector: '.bot-chat-node[data-chat-source="session"] > .thread-session-details > .thread-session-extra > .thread-session-toggle .thread-session-toggle-label',
-        count: 1,
-        textIncludes: ['Retorno']
-      },
-      {
-        id: 'handoff-return-toggle-hidden-when-empty',
-        scopeBot: 'bot-vis-retorno',
-        selector: `.thread.session.thread-session-details[data-thread-key="session:bot-vis-retorno:${retornoEmptyChatId}"] .thread-session-toggle`,
-        maxCount: 0
-      },
-      {
-        id: 'handoff-only-non-empty-toggle',
-        scopeBot: 'bot-vis-retorno',
-        selector: '.thread-session-details .thread-session-toggle',
-        count: 1
-      },
-      {
-        id: 'handoff-return-extra-clean-ellipsis',
-        scopeBot: 'bot-vis-retorno',
-        selector: '.pedido-mail-extra',
-        count: 1,
-        textIncludes: ['atualizei a fixture geométrica', '…'],
-        textNotIncludes: ['Estágio 2 concluído']
-      },
-      {
-        id: 'handoff-return-block-label',
-        scopeBot: 'bot-vis-retorno',
-        selector: '.pedido-mail-line > .k',
-        count: 1,
-        textIncludes: ['Retorno']
-      }
     ]
   }
 }
