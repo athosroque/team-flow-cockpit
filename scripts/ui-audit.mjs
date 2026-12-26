@@ -1030,6 +1030,68 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         })
       }
 
+      const treeContinuity = []
+      for (const node of document.querySelectorAll('.bot-chat-node')) {
+        const parentBar = node.querySelector(':scope > .thread.session')
+        if (!parentBar || !isVisible(parentBar)) continue
+        const children = node.querySelector(':scope > .bot-chat-children')
+        if (!children || !isVisible(children)) continue
+        const details = []
+        for (const detailsEl of node.querySelectorAll(':scope > .thread-session-details')) {
+          if (!isVisible(detailsEl)) continue
+          details.push({
+            selector: '.thread-session-details',
+            label: labelOf(detailsEl),
+            rect: rectOf(detailsEl)
+          })
+          for (const selector of ['.thread-session-extra', '.task-checklist-slot', '.thread-body']) {
+            for (const el of detailsEl.querySelectorAll(selector)) {
+              if (!isVisible(el)) continue
+              details.push({ selector, label: labelOf(el), rect: rectOf(el) })
+            }
+          }
+        }
+        treeContinuity.push({
+          viewport,
+          chatNode: node.getAttribute('data-chat-node') || '',
+          parentBarLabel: labelOf(parentBar),
+          parentBarRect: rectOf(parentBar),
+          childrenLabel: labelOf(children),
+          childrenRect: rectOf(children),
+          details
+        })
+      }
+
+      const workerTreeStatus = []
+      for (const child of document.querySelectorAll('.bot-chat-child')) {
+        if (!isVisible(child)) continue
+        const thread = child.querySelector('.thread.is-worker-linked')
+        if (!thread || !isVisible(thread)) continue
+        const row1 = thread.querySelector('.thread-row-1')
+        workerTreeStatus.push({
+          viewport,
+          childKey: child.getAttribute('data-chat-child') || '',
+          threadKey: thread.getAttribute('data-thread-key') || '',
+          threadClass: thread.getAttribute('class') || '',
+          row1Text: (row1?.textContent || '').replace(/\s+/g, ' ').trim(),
+          row2Wait: Boolean(thread.querySelector('.thread-row-2 .thread-review-status.st-wait'))
+        })
+      }
+
+      const returnTextHygiene = []
+      for (const selector of ['.pedido-mail-extra', '.pedido-mail-subject']) {
+        for (const el of document.querySelectorAll(selector)) {
+          if (!isVisible(el)) continue
+          returnTextHygiene.push({
+            viewport,
+            selector,
+            label: labelOf(el),
+            text: (el.textContent || '').replace(/\s+/g, ' ').trim(),
+            fullText: selector === '.pedido-mail-extra' ? el.getAttribute('title') || '' : ''
+          })
+        }
+      }
+
       return {
         clickableCursors,
         staticControls,
@@ -1040,7 +1102,10 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         execGraphNodes,
         pipeRows,
         chatChildDots,
-        tasksAlignments
+        tasksAlignments,
+        treeContinuity,
+        workerTreeStatus,
+        returnTextHygiene
       }
     },
     {
@@ -1359,7 +1424,10 @@ async function runScenario(browser, origin, scenario, outDir) {
       execGraphNodes: cssParts.flatMap((part) => part.execGraphNodes ?? []),
       pipeRows: cssParts.flatMap((part) => part.pipeRows ?? []),
       chatChildDots: cssParts.flatMap((part) => part.chatChildDots ?? []),
-      tasksAlignments: cssParts.flatMap((part) => part.tasksAlignments ?? [])
+      tasksAlignments: cssParts.flatMap((part) => part.tasksAlignments ?? []),
+      treeContinuity: cssParts.flatMap((part) => part.treeContinuity ?? []),
+      workerTreeStatus: cssParts.flatMap((part) => part.workerTreeStatus ?? []),
+      returnTextHygiene: cssParts.flatMap((part) => part.returnTextHygiene ?? [])
     }
     const baseGeometry = evaluateCssGeometry(combined)
     const hostFilterGeometry = evaluateHostFilterGeometry({

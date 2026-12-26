@@ -1,4 +1,4 @@
-import { NOW_MS, NARROW_WIDTH, minutesAgo, secondsAgo, hoursAgo, cleanHomeSeries, homeChatRef, recentChat, taskChecklist, workerRoundSeries, chartFields, createBot, createWorker, createItem, createSnapshot, scenarioBase } from './shared.mjs'
+import { NOW_MS, NARROW_WIDTH, minutesAgo, secondsAgo, hoursAgo, cleanHomeSeries, homeChatRef, recentChat, taskChecklist, workerRoundSeries, chartFields, createBot, createWorker, createSessionWorker, createItem, createSnapshot, scenarioBase } from './shared.mjs'
 
 export function buildBotCardVisibility() {
   const recentHomeId = 'a1600000-0000-4000-8000-000000000001'
@@ -482,6 +482,103 @@ export function buildBotCardVisibility() {
     })
   ]
 
+  const retornoChatId = 'a1770001-0000-4000-8000-000000000002'
+  const retornoWorkerUuid = 'e1770001-0000-4000-8000-000000000001'
+  const retornoWorkerHandle = `structworker_${retornoWorkerUuid}`
+  const retornoPrompt = [
+    `──── From: STRUCTWORKER_${retornoWorkerUuid.toUpperCase()} (${retornoWorkerHandle}) (worker_done) ──── Subject: Item 177 Estágio 2 concluído — PR único aberto`,
+    'Estágio 2 concluído: atualizei a fixture geométrica do handoff com retorno longo e truncamento limpo sem pontuação pendente para validar continuidade vertical do fio da árvore e o bloco Retorno completo abaixo dos workers'
+  ].join('\n')
+  const retornoTasks = taskChecklist({
+    currentTitle: 'Validar continuidade da árvore e Retorno',
+    source: 'todowrite',
+    steps: [
+      { title: 'Confirmar barra-pai antes dos workers', status: 'done' },
+      { title: 'Validar continuidade da árvore e Retorno', status: 'in_progress' },
+      { title: 'Reportar evidência do handoff', status: 'pending' }
+    ]
+  })
+  const retornoBot = createBot({
+    id: 'bot-vis-retorno',
+    folder: 'vis-retorno',
+    name: 'Vis-Retorno',
+    roleLabel: 'Visibilidade · Retorno do handoff',
+    avatarSrc: 'assets/bot-mascots/E1.svg',
+    accentHex: '#0284c7',
+    liveState: 'working',
+    activeChatsCount: 1,
+    openItemsCount: 1,
+    recentNonHomeChat: recentChat({
+      chatId: retornoChatId,
+      title: 'Handoff do item 177 — Vis-Retorno',
+      atMs: minutesAgo(6),
+      roundsCount: 2,
+      contextPct: 8,
+      isRunning: true
+    }),
+    lastActivityAtMs: secondsAgo(4)
+  })
+  const retornoSession = createSessionWorker(retornoBot, {
+    chatId: retornoChatId,
+    state: 'working',
+    startedAtMs: minutesAgo(7),
+    lastOutputAtMs: secondsAgo(4),
+    title: 'Handoff do item 177 — Vis-Retorno',
+    fullTitle: 'Handoff do item 177 — Vis-Retorno',
+    prompt: retornoPrompt,
+    fullPrompt: retornoPrompt,
+    tasks: retornoTasks,
+    rounds: workerRoundSeries({
+      nowMs: NOW_MS,
+      total: 2,
+      payload: 2,
+      startContext: 70_000,
+      endContext: 84_000,
+      stepMinutes: 2
+    })
+  })
+  const retornoDoneWorker = createWorker(retornoBot, {
+    dispatchId: 'ctx_ui177_done',
+    taskId: 'task-ui177-done',
+    chatId: retornoChatId,
+    creatorSessionId: retornoChatId,
+    state: 'working',
+    rawState: 'working',
+    startedAtMs: minutesAgo(8),
+    lastOutputAtMs: secondsAgo(2),
+    title: 'Finalizar retorno do handoff 177',
+    fullTitle: 'Finalizar retorno do handoff 177',
+    itemNumber: 177,
+    itemTitle: 'Aguardar validação do retorno 177',
+    workspaceLabel: 'team-flow-cockpit',
+    worktreeBranch: 'athosroque/item177-handoff-worker-polish',
+    workspaceId: 'ws-ui177-retorno',
+    handle: retornoWorkerHandle,
+    terminal: retornoWorkerHandle,
+    rounds: workerRoundSeries({
+      nowMs: NOW_MS,
+      total: 2,
+      payload: 2,
+      startContext: 40_000,
+      endContext: 56_000,
+      stepMinutes: 2
+    })
+  })
+  retornoBot.activeWorkers = [retornoSession, retornoDoneWorker]
+  const retornoItem = createItem({
+    number: 177,
+    title: 'Aguardar validação do retorno 177',
+    bot: retornoBot,
+    stage: 'release',
+    status: 'waiting',
+    progressPct: 100,
+    nextStepLabel: 'Validar retorno do handoff',
+    linkedDispatches: ['ctx_ui177_done'],
+    createdAtMs: minutesAgo(12),
+    updatedAtMs: minutesAgo(1)
+  })
+  retornoItem.assigneeBotName = 'Vis-Retorno'
+
   const edges = [
     {
       id: 'stage:local:bot-vis-delegation:160:autor',
@@ -571,16 +668,19 @@ export function buildBotCardVisibility() {
         multiTargetB,
         localSender,
         localTarget,
-        cleanTreeBot
+        cleanTreeBot,
+        retornoBot
       ],
-      items: [item, multiItem101, multiItem102, localItem, waitingItem],
+      items: [item, multiItem101, multiItem102, localItem, waitingItem, retornoItem],
       edges
     }),
     setup: {
+      expandThreads: [`session:bot-vis-retorno:${retornoChatId}`],
       expandCharts: ['bot-vis-home-active'],
       clickAfterProbes: [
         '.bot-card[data-bot-card="bot-vis-delegation"] [data-bot-delegation-toggle]',
-        '.bot-card[data-bot-card="bot-vis-multi-sender"] [data-bot-delegation-toggle]'
+        '.bot-card[data-bot-card="bot-vis-multi-sender"] [data-bot-delegation-toggle]',
+        '.bot-card[data-bot-card="bot-vis-retorno"] .thread-session-details [data-toggle-thread-tasks]'
       ]
     },
     geometryViewports: [420, 520, 560, 920],
@@ -611,7 +711,8 @@ export function buildBotCardVisibility() {
       'bot-vis-multi-target-b',
       'bot-vis-deleg-local',
       'bot-vis-local-target',
-      'bot-vis-clean-tree'
+      'bot-vis-clean-tree',
+      'bot-vis-retorno'
     ],
     checks: [
       {
@@ -1273,6 +1374,56 @@ export function buildBotCardVisibility() {
         selector: '.bot-card',
         count: 1,
         textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+      },
+      {
+        id: 'retorno-handoff-parent-bar',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-node[data-chat-source="session"] > .thread.session .bot-secondary-chat-row[data-chat-kind="handoff"]',
+        count: 1,
+        textIncludes: ['Handoff do item 177', 'ctx 8% · 2r']
+      },
+      {
+        id: 'retorno-children-below-bar-in-dom',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-node[data-chat-source="session"] > .bot-chat-children[data-chat-kind="handoff"] .bot-chat-child[data-chat-child="ctx_ui177_done"] .thread.is-worker-linked[data-thread-key="ctx_ui177_done"]',
+        count: 1,
+        textIncludes: ['Finalizar retorno do handoff 177', '● Concluído']
+      },
+      {
+        id: 'retorno-worker-concluded-l1',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-child[data-chat-child="ctx_ui177_done"] .thread-row-1 .thread-head-meta .thread-state.st-done',
+        count: 1,
+        textIncludes: ['● Concluído'],
+        textNotIncludes: ['Aguardando', 'rodando']
+      },
+      {
+        id: 'retorno-worker-waiting-item-l2',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-child[data-chat-child="ctx_ui177_done"] .thread-row-2-meta .thread-review-status.st-wait',
+        count: 1,
+        textIncludes: ['⏳ Aguardando']
+      },
+      {
+        id: 'retorno-session-tasks-below-children',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-node > .thread-session-details > .task-checklist-slot.bot-chat-tasks-aligned',
+        count: 1,
+        textIncludes: ['Confirmar barra-pai antes dos workers', 'Validar continuidade da árvore e Retorno']
+      },
+      {
+        id: 'retorno-thread-body-expanded',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-node > .thread-session-details .thread-body[data-dom-key="thread-body:session:bot-vis-retorno:a1770001-0000-4000-8000-000000000002"]',
+        count: 1,
+        textIncludes: ['Retorno', 'Item 177 Estágio 2 concluído — PR único aberto', '…'],
+        textNotIncludes: ['Estágio 2 concluído: atualizei', 'Estágio 2 concluído atualizei']
+      },
+      {
+        id: 'retorno-worker-no-active-class',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-child[data-chat-child="ctx_ui177_done"] .thread.st-worker-active',
+        maxCount: 0
       }
     ]
   }

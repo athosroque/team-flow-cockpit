@@ -288,6 +288,8 @@ export function createWorker(bot, options) {
     permissionBlocked: false
   }
   if (options.hostDetail) worker.hostDetail = options.hostDetail
+  if (options.handle) worker.handle = options.handle
+  if (options.terminal) worker.terminal = options.terminal
   if (options.chatId) worker.chatId = options.chatId
   if (options.creatorSessionId) worker.creatorSessionId = options.creatorSessionId
   if (options.originSessionId) worker.originSessionId = options.originSessionId
