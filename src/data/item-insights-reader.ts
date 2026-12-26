@@ -50,6 +50,7 @@ import {
 } from './item-flow'
 import { parseUtcTimestampMs, resolveLocalUsagePaths, type LocalUsageDbPaths } from './local-runtime'
 import { readModelContextLimits } from './model-context'
+import { resolvePrChecksDisplay } from './pr-ci-filters'
 
 interface SqliteStatement {
   all(...params: unknown[]): unknown[]
@@ -83,6 +84,15 @@ export interface ItemInsightsReadOptions {
   sessionBots?: Record<string, { botId?: string; botName?: string }>
   /** Raiz alternativa dos bots (`<raiz>/<pasta>/bot.json`); padrão `~/.orca/bots`. */
   botsRoot?: string
+}
+
+/** Entrada do leitor com sinais opcionais do item/PR já resolvidos pelo snapshot. */
+export interface ItemInsightsReaderInput extends ItemInsightsInput {
+  status?: string
+  linkedPrState?: string
+  linkedPrChecks?: string
+  prState?: string
+  prChecks?: string
 }
 
 interface DomainRecordInfo {
@@ -222,6 +232,49 @@ function normalizeSessionKey(value: unknown): string | undefined {
     .replace(/^orca_session_id:/i, '')
     .trim()
     .toLowerCase()
+}
+
+const CLOSED_ITEM_STATUSES = new Set(['done', 'canceled', 'cancelled'])
+
+function isClosedItemStatus(value: unknown): boolean {
+  const clean = nonEmptyString(value)?.toLowerCase()
+  if (!clean) return false
+  return CLOSED_ITEM_STATUSES.has(clean.replace(/[\s-]+/g, '_'))
+}
+
+function readPrSignals(
+  input: ItemInsightsReaderInput,
+  itemRow: Record<string, unknown> | undefined
+): { state?: string; checks?: string } {
+  const record = isRecord(input) ? (input as Record<string, unknown>) : {}
+  const row = itemRow ?? {}
+  const state =
+    nonEmptyString(record.linkedPrState) ??
+    nonEmptyString(record.prState) ??
+    nonEmptyString(row.linked_pr_state) ??
+    nonEmptyString(row.linkedPrState)
+  const checks =
+    nonEmptyString(record.linkedPrChecks) ??
+    nonEmptyString(record.prChecks) ??
+    nonEmptyString(row.linked_pr_checks) ??
+    nonEmptyString(row.linkedPrChecks)
+  return {
+    ...(state ? { state } : {}),
+    ...(checks ? { checks } : {})
+  }
+}
+
+function eventsShowPrMerged(events: readonly ItemInsightEventInput[]): boolean {
+  for (const event of events) {
+    if ((event.kind ?? '').trim().toLowerCase() !== 'wait_ended') continue
+    const data = parseMaybeJson(event.data)
+    if (!isRecord(data)) continue
+    const ending = isRecord(data.ending) ? data.ending : undefined
+    const endingEvent = isRecord(ending?.event) ? ending.event : undefined
+    const name = nonEmptyString(endingEvent?.event)?.toLowerCase()
+    if (name === 'pr_merged' || name === 'merged') return true
+  }
+  return false
 }
 
 function normalizeDispatchId(value: unknown): string | undefined {
@@ -1432,7 +1485,7 @@ function resolveContextLimit(
 }
 
 export async function readItemInsights(
-  input: ItemInsightsInput,
+  input: ItemInsightsReaderInput,
   options: ItemInsightsReadOptions = {}
 ): Promise<ItemInsights> {
   const nowMs =
@@ -1492,7 +1545,7 @@ export async function readItemInsights(
 }
 
 function collectItemInsights(ctx: {
-  input: ItemInsightsInput
+  input: ItemInsightsReaderInput
   itemNumber: number
   nowMs: number
   options: ItemInsightsReadOptions
@@ -1530,7 +1583,9 @@ function collectItemInsights(ctx: {
       'created_at',
       'updated_at',
       'closed_at',
-      'last_activity_at'
+      'last_activity_at',
+      'linked_pr_state',
+      'linked_pr_checks'
     ],
     'number = ?',
     [itemNumber]
@@ -2084,9 +2139,23 @@ function collectItemInsights(ctx: {
       ? {}
       : { initialStatus: nonEmptyString(itemRow?.status) ?? undefined })
   })
-  const validatorBucket = timeComputed.buckets.find((bucket) => bucket.key === 'validator')
+  const prSignals = readPrSignals(input, itemRow)
+  const prDisplay = resolvePrChecksDisplay(prSignals.state, prSignals.checks)
+  const suppressCiPending =
+    isClosedItemStatus(itemRow?.status) ||
+    isClosedItemStatus(input.status) ||
+    prDisplay.merged ||
+    prDisplay.health === 'passed' ||
+    eventsShowPrMerged(events)
+  const timeResolved: ItemInsightTime = suppressCiPending
+    ? {
+        ...timeComputed,
+        pendingPhases: (timeComputed.pendingPhases ?? []).filter((phase) => phase !== 'ci')
+      }
+    : timeComputed
+  const validatorBucket = timeResolved.buckets.find((bucket) => bucket.key === 'validator')
   if (validatorBucket?.unavailable) unavailable.add('validator')
-  const ciBucket = timeComputed.buckets.find((bucket) => bucket.key === 'ci')
+  const ciBucket = timeResolved.buckets.find((bucket) => bucket.key === 'ci')
   if (ciBucket?.unavailable) unavailable.add('ci')
 
   const bots = resolveBotIdentities(input, options)
@@ -2144,6 +2213,6 @@ function collectItemInsights(ctx: {
       comparison,
       longReads: longReadList
     },
-    time: timeComputed
+    time: timeResolved
   }
 }
