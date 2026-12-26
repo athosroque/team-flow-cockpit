@@ -18,7 +18,8 @@ const PANEL_MODULES = [
   'board-views',
   'time-format',
   'events',
-  'actions'
+  'actions',
+  'execution-graph'
 ]
 
 export function readPanelSource(): string {

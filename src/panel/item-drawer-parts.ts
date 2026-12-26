@@ -1,7 +1,7 @@
 import { agentIconFor } from '../data/agent-icons'
 import { deterministicAccentFor, mascotAssetFor } from '../data/bot-registry'
 import { formatInlinePlain, renderDescriptionHtml, renderDoneMeans, renderNextStepFlow, resolveDescriptionOrigin } from '../data/drawer-text'
-import type { PanelStrings } from '../data/i18n'
+import { translateUiTextToEnglish, type PanelStrings } from '../data/i18n'
 import { findBotByIdentity, resolveItemFlowBots } from '../data/item-flow'
 import { insightWorkerDisplay, insightWorkerMetaHtml } from '../data/item-insights-view'
 import { friendlyDispatchLabel, technicalIdCopyTitle, type WorkerOrdinalIndex } from '../data/subcard-view'
@@ -10,6 +10,7 @@ import { DEFAULT_ROUND_BARS, cacheHitRate, contextTier, contextTierLabel, effect
 import { classifyEffort, engineLabel, formatBrasiliaDateTime, formatBrasiliaFooterStamps, formatBrasiliaShortDateTime, formatUtcTimesToBrasilia, resolveExecutionModel, shortModelDisplayName, shortModelName, workerAttentionKind, workerStateLabel, workerStateTone } from '../data/view-helpers'
 import { type AvatarSource, type BotNode, type DelegatedSessionUsage, type DispatchUsage, type ItemInsightHandoff, type ItemInsightWorker, type ItemInsights, type ItemTimelineNode, type ItemUsage, type TaskFlowItem, type TokenUsageSummary } from '../types'
 import { cacheHitPillHtml, dispatchUsageHtml, roundBarsHtml } from './charts'
+import { buildDrawerExecutionGraph, renderExecutionGraphBlockHtml } from './execution-graph'
 import { activePanelLocale, assetUrl, avatarHtml, botEngineName, currentDrawerItemKey, currentWorkerOrdinalIndexForItem, engineIconTag, esc, modelStatusHint, panelStrings, realBotModelText, relativeNow } from './shared'
 import { panelState } from './state'
 import { relativeAgo } from './time-format'
@@ -625,7 +626,13 @@ export function executionCountsLabel(counts: ExecutionSectionCounts): string {
 
 export function executionHeadHtml(counts: ExecutionSectionCounts): string {
   const summary = executionCountsLabel(counts)
-  return `<div class="exec-head"><span class="k">Execuções</span>${summary ? `<span class="exec-counts" title="Blocos renderizados nesta seção">${esc(summary)}</span>` : ''}</div>`
+  const str = panelStrings(panelState.snapshot)
+  const view = panelState.execGraphView === 'list' ? 'list' : 'graph'
+  const summaryLabel = str.locale === 'en' ? translateUiTextToEnglish(summary) : summary
+  const titleHtml = str.locale === 'en' ? `<span class="k">${esc(str.executionsTitle)}</span>` : '<span class="k">Execuções</span>'
+  const countsTitle = str.locale === 'en' ? 'Blocks rendered in this section' : 'Blocos renderizados nesta seção'
+  const viewToggle = `<div class="exec-view-toggle" role="group" aria-label="${esc(str.execViewLabel)}"><button type="button" class="exec-view-btn" data-exec-view="graph" aria-pressed="${view === 'graph' ? 'true' : 'false'}" title="${esc(str.execGraphView)}">${esc(str.execGraphView)}</button><button type="button" class="exec-view-btn" data-exec-view="list" aria-pressed="${view === 'list' ? 'true' : 'false'}" title="${esc(str.execListView)}">${esc(str.execListView)}</button></div>`
+  return `<div class="exec-head" data-exec-view-active="${view}">${titleHtml}<span class="exec-head-tools">${summary ? `<span class="exec-counts" title="${esc(countsTitle)}">${esc(summaryLabel)}</span>` : ''}${viewToggle}</span></div>`
 }
 
 export interface DrawerWorkerEntry {
@@ -670,6 +677,20 @@ export function drawerExecutions(
   ownerBot: BotNode | undefined,
   insights?: ItemInsights
 ): string {
+  if (panelState.execGraphView !== 'list') {
+    const graph = buildDrawerExecutionGraph(item, ownerBot, insights)
+    const str = panelStrings(panelState.snapshot)
+    const workersCount = graph.nodes.filter((node) => node.kind === 'worker').length
+    const handoffsCount = graph.nodes.filter((node) => node.kind === 'handoff').length
+    const principalCount = graph.rootId ? 1 : 0
+    return renderExecutionGraphBlockHtml({
+      item,
+      ownerBot,
+      graph,
+      str,
+      headHtml: executionHeadHtml({ workers: workersCount, principal: principalCount, handoffs: handoffsCount })
+    })
+  }
   const nodes = item.timelineNodes ?? []
   const workerNodes = nodes
     .filter((node) => node.kind === 'worker')

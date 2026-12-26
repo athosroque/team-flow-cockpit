@@ -6,6 +6,7 @@ import { handoffRelatedBotIds } from '../data/handoff-view'
 import { savePipelineViewMode, type PipelineViewMode } from '../data/kanban-esteira'
 import { type DoneHistoryOutcome, type DoneHistoryWindow } from '../types'
 import { activatePairedServer, closeTerminalPeek, copyCommand, copyTechnicalId, exportDiagnosticsJson, focusTerminal, handleImageError, hideToast, loadDoneHistory, loadTerminalPeek, manualRefresh, measureMemory, openExternalUrl, resetBridgeCache, runOpenBot, runOpenWorkspace, snoozeAlerts } from './actions'
+import { setDrawerExecutionSelection, setDrawerExecutionView } from './execution-graph'
 import { closeDrawer, renderDrawer, resetItemInsightsLoading, toggleWorkerReport } from './item-drawer'
 import { collapseBotChartsOnTabLeave, refreshRelativeTimes, render, startRelativeTicker, stopRelativeTicker } from './render'
 import { applyItemBacklogAction, currentDrawerItemKey, isHostChipActive, isSnapshotPayload, itemOpenKey, topSshHostFilterTarget } from './shared'
@@ -716,9 +717,21 @@ export function bindPanelEvents(): void {
       return
     }
     const target = (event.target as HTMLElement).closest<HTMLElement>(
-      '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-toggle-description],[data-toggle-drawer-done],[data-toggle-drawer-audit],[data-toggle-worker-report],[data-close-worker-report],[data-backlog-action],[data-toggle-drawer-menu]'
+      '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-toggle-description],[data-toggle-drawer-done],[data-toggle-drawer-audit],[data-toggle-worker-report],[data-close-worker-report],[data-backlog-action],[data-toggle-drawer-menu],[data-exec-view],[data-exec-graph-node]'
     )
     if (!target) return
+    if (target.dataset.execView !== undefined) {
+      event.stopPropagation?.()
+      setDrawerExecutionView(target.dataset.execView === 'list' ? 'list' : 'graph')
+      renderDrawer()
+      return
+    }
+    if (target.dataset.execGraphNode !== undefined) {
+      event.stopPropagation?.()
+      setDrawerExecutionSelection(target.dataset.execGraphNode)
+      renderDrawer()
+      return
+    }
     if (target.dataset.toggleDrawerDone !== undefined) {
       event.stopPropagation?.()
       const key = currentDrawerItemKey()
@@ -769,6 +782,18 @@ export function bindPanelEvents(): void {
     } else if (target.dataset.openExternal) {
       openExternalUrl(target.dataset.openExternal)
     }
+  })
+
+  panelState.drawer.addEventListener('keydown', (event) => {
+    const key = (event as KeyboardEvent).key
+    const isSpace = key === ' ' || key === 'Spacebar' || key === 'Space'
+    if (key !== 'Enter' && !isSpace) return
+    const node = closestElementFromTarget(event.target, '[data-exec-graph-node]')
+    if (!node) return
+    event.preventDefault?.()
+    event.stopPropagation?.()
+    setDrawerExecutionSelection(node.dataset.execGraphNode ?? '')
+    renderDrawer()
   })
 
   panelState.backdrop.addEventListener('click', closeDrawer)

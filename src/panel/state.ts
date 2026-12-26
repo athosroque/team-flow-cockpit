@@ -88,6 +88,10 @@ export interface PanelState {
   selectedBotId: string | null
   selectedItem: string | null
   activatingPairedServer: string | null
+  execGraphView: 'graph' | 'list'
+  execGraphSelectedNodeId: string | null
+  execGraphSelectionItemKey: string | null
+  execGraphSelectionSettled: boolean
   descriptionExpanded: boolean
   drawerMenuOpen: boolean
   refreshing: boolean
@@ -169,6 +173,10 @@ function createPanelState(): PanelState {
     selectedBotId: null,
     selectedItem: null,
     activatingPairedServer: null,
+    execGraphView: 'graph',
+    execGraphSelectedNodeId: null,
+    execGraphSelectionItemKey: null,
+    execGraphSelectionSettled: false,
     descriptionExpanded: false,
     drawerMenuOpen: false,
     refreshing: false,

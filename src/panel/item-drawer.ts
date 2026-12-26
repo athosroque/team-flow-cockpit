@@ -549,6 +549,9 @@ export function closeDrawer(): void {
   }
   panelState.selectedItem = null
   panelState.selectedDoneItem = null
+  panelState.execGraphSelectedNodeId = null
+  panelState.execGraphSelectionItemKey = null
+  panelState.execGraphSelectionSettled = false
   panelState.openWorkerReport = null
   resetItemInsightsLoading()
   panelState.itemInsightsCache.clear()

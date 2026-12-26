@@ -1,0 +1,764 @@
+import { assert, test } from 'orca/testing'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { itemCompositeKey } from './data/view-helpers'
+import type {
+  BotNode,
+  ItemInsightWorker,
+  ItemInsights,
+  TaskFlowItem,
+  TelemetrySnapshot
+} from './types'
+
+const NOW = Date.UTC(2026, 11, 25, 15, 0, 0)
+
+type MockListener = (event: any) => void
+
+function camelToKebab(value: string): string {
+  return value.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+}
+
+class MockElement {
+  id = ''
+  dataset: Record<string, string> = {}
+  attributes = new Set<string>()
+  parentElement: MockElement | null = null
+  innerHTML = ''
+  textContent = ''
+  title = ''
+  className = ''
+  hidden = false
+  disabled = false
+  firstElementChild: MockElement | null = null
+  style: Record<string, string> = {}
+  value = ''
+  listeners = new Map<string, MockListener[]>()
+  classList = {
+    add: () => undefined,
+    remove: () => undefined,
+    toggle: () => undefined,
+    contains: () => false
+  }
+
+  constructor(options: { id?: string; dataset?: Record<string, string>; className?: string } = {}) {
+    this.id = options.id ?? ''
+    this.dataset = { ...(options.dataset ?? {}) }
+    this.className = options.className ?? ''
+    for (const key of Object.keys(this.dataset)) {
+      this.attributes.add(`data-${camelToKebab(key)}`)
+    }
+  }
+
+  addEventListener(type: string, listener: MockListener): void {
+    const list = this.listeners.get(type) ?? []
+    list.push(listener)
+    this.listeners.set(type, list)
+  }
+
+  removeEventListener(): void {
+    return undefined
+  }
+
+  dispatch(type: string, event: any): void {
+    for (const listener of [...(this.listeners.get(type) ?? [])]) listener(event)
+  }
+
+  hasAttribute(name: string): boolean {
+    return this.attributes.has(name)
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes.has(name) ? '' : null
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes.add(name)
+    ;(this as unknown as Record<string, unknown>)[name] = value
+  }
+
+  removeAttribute(name: string): void {
+    this.attributes.delete(name)
+  }
+
+  querySelector(): MockElement | null {
+    return null
+  }
+
+  querySelectorAll(): MockElement[] {
+    return []
+  }
+
+  closest(selector: string): MockElement | null {
+    const parts = selector
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
+    for (let node: MockElement | null = this; node; node = node.parentElement) {
+      if (parts.some((part) => node?.matchesSelector(part))) return node
+    }
+    return null
+  }
+
+  matchesSelector(selector: string): boolean {
+    if (selector === '*') return true
+    const attributeMatch = /^\[([a-z0-9-]+)(?:="([^"]*)")?\]$/i.exec(selector)
+    if (attributeMatch) {
+      if (!this.attributes.has(attributeMatch[1])) return false
+      if (attributeMatch[2] === undefined) return true
+      const property = attributeMatch[1]
+        .slice(5)
+        .replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase())
+      return String((this as unknown as Record<string, unknown>)[property] ?? '') === attributeMatch[2]
+    }
+    if (selector.startsWith('#')) return this.id === selector.slice(1)
+    if (selector.startsWith('.')) {
+      return this.className.split(/\s+/).includes(selector.slice(1))
+    }
+    return false
+  }
+
+  appendChild(): void {
+    return undefined
+  }
+
+  remove(): void {
+    return undefined
+  }
+
+  contains(): boolean {
+    return false
+  }
+
+  focus(): void {
+    return undefined
+  }
+}
+
+function makeBot(id: string, name: string, folder: string, avatar: string): BotNode {
+  return {
+    id,
+    name,
+    folder,
+    roleLabel: 'Coordenação',
+    fullRoleLabel: 'Coordenação',
+    agent: 'opencode',
+    rawAgent: 'opencode',
+    liveProvider: 'opencode',
+    modelLabel: 'OpenCode Go — deepseek-v4.1-flash',
+    modelStatus: 'standard',
+    avatar: { kind: 'asset', src: avatar },
+    accentHex: '#0f766e',
+    liveState: 'working',
+    activeChatsCount: 0,
+    activeWorkers: [],
+    openItemsCount: 3,
+    needsYouCount: 0,
+    hostId: 'local',
+    hostKind: 'local'
+  }
+}
+
+function makeItem(
+  number: number,
+  title: string,
+  overrides: Partial<TaskFlowItem> = {}
+): TaskFlowItem {
+  return {
+    number,
+    title,
+    ownerBotId: 'bot-owner',
+    ownerBotName: 'Owner-Bot',
+    currentStage: 'autor',
+    nextStepLabel: 'Validar entrega',
+    status: 'in-progress',
+    progressPct: 60,
+    linkedDispatches: [],
+    updatedAtMs: NOW,
+    createdAtMs: NOW - 3_600_000,
+    ...overrides
+  }
+}
+
+const LONG_TITLE =
+  'Auditar acessibilidade do grafo vertical com um título realmente muito longo para validar o truncamento seguro em uma única linha sem vazamento horizontal no Drawer estreito'
+
+function worker(
+  dispatchId: string,
+  ordinal: number,
+  title: string,
+  overrides: Partial<ItemInsightWorker> = {}
+): ItemInsightWorker {
+  return {
+    dispatchId,
+    ordinal,
+    workerLabel: `Worker #${ordinal}`,
+    stageLabel: `Estágio ${ordinal} · Execução`,
+    cleanTitle: title,
+    title,
+    model: 'deepseek-v4.1-flash',
+    effort: 'HIGH',
+    status: 'succeeded',
+    startedAtMs: NOW - (200_000 - ordinal * 10_000),
+    completedAtMs: NOW - (150_000 - ordinal * 10_000),
+    durationMs: 50_000,
+    peakContextTokens: 80_000 + ordinal * 10_000,
+    contextLimit: 1_000_000,
+    contextAlert: false,
+    tokensTotal: 100_000,
+    source: 'item-link',
+    ...overrides
+  }
+}
+
+function makeInsights201(): ItemInsights {
+  const w1 = worker('ctx_w1', 1, 'Preparar base do grafo')
+  const w2 = worker('ctx_w2', 2, 'Validar nós e arestas', {
+    startedAtMs: NOW - 120_000,
+    completedAtMs: NOW - 60_000,
+    durationMs: 60_000,
+    peakContextTokens: 620_000,
+    contextAlert: true,
+    status: 'succeeded'
+  })
+  const w3 = worker('ctx_w3', 3, LONG_TITLE, {
+    status: 'working',
+    inProgress: true,
+    startedAtMs: NOW - 45_000,
+    completedAtMs: undefined,
+    durationMs: undefined,
+    peakContextTokens: 60_000,
+    source: 'item-link'
+  })
+  return {
+    itemNumber: 201,
+    found: true,
+    generatedAtMs: NOW,
+    ownerBotId: 'bot-owner',
+    ownerBotName: 'Owner-Bot',
+    flow: {
+      ownerBotId: 'bot-owner',
+      ownerBotName: 'Owner-Bot',
+      executorBotId: 'bot-exec',
+      executorBotName: 'Exec-Bot',
+      hasHandoff: true
+    },
+    handoffs: [
+      {
+        id: 'h1',
+        sessionId: 'chat-handoff-201',
+        chatId: 'chat-handoff-201',
+        messageId: 'msg_handoff_201',
+        subject: 'Delegar validação',
+        targetBotId: 'bot-exec',
+        targetBotName: 'Exec-Bot',
+        targetBotFolder: 'exec',
+        botId: 'bot-exec',
+        workerDispatchIds: ['ctx_w1', 'ctx_w2'],
+        workers: [w1, w2]
+      }
+    ],
+    workers: { total: 3, highContextCount: 1, items: [w1, w2, w3] },
+    triage: { found: false, sourceEventIds: [], scout: 'unknown', stages: [] },
+    skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+    time: { buckets: [], overlapsResolvedByUnion: false }
+  }
+}
+
+function emptyInsights(itemNumber: number): ItemInsights {
+  return {
+    itemNumber,
+    found: false,
+    generatedAtMs: NOW,
+    workers: { total: 0, highContextCount: 0, items: [] },
+    triage: { found: false, sourceEventIds: [], scout: 'unknown', stages: [] },
+    skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+    time: { buckets: [], overlapsResolvedByUnion: false }
+  }
+}
+
+function makeSnapshot(): TelemetrySnapshot {
+  const owner = makeBot('bot-owner', 'Owner-Bot', 'owner', 'assets/bot-mascots/A1.svg')
+  const exec = makeBot('bot-exec', 'Exec-Bot', 'exec', 'assets/bot-mascots/D1.svg')
+  return {
+    generatedAtMs: NOW,
+    revision: 1,
+    language: 'pt-BR',
+    bots: [owner, exec],
+    sessionBots: {},
+    items: [
+      makeItem(201, 'Item com grafo DAG completo', {
+        chatId: 'chat-root-201',
+        linkedDispatches: ['ctx_w1', 'ctx_w2', 'ctx_w3'],
+        usage: {
+          timeStatus: 'running',
+          createdAtMs: NOW - 300_000,
+          tokensPartial: true,
+          principal: {
+            chatId: 'chat-root-201',
+            tokens: { input: 12_000, output: 2_000, cacheRead: 180_000, cacheWrite: 0, reasoning: 0 },
+            rounds: {
+              rounds: [
+                { atMs: NOW - 100_000, input: 12_000, cacheRead: 180_000, cacheWrite: 0, context: 192_000, output: 2_000 }
+              ],
+              total: 1,
+              medianContext: 192_000,
+              peakContext: 192_000,
+              peakRound: 1,
+              lastContext: 192_000
+            },
+            modelContextLimit: 1_000_000
+          },
+          dispatches: {
+            ctx_w1: {
+              dispatchedAtMs: NOW - 200_000,
+              completedAtMs: NOW - 140_000,
+              timingStatus: 'completed',
+              workerState: 'succeeded',
+              model: 'deepseek-v4.1-flash',
+              tokens: { input: 20_000, output: 2_000, cacheRead: 160_000, cacheWrite: 0, reasoning: 0 },
+              rounds: {
+                rounds: [
+                  { atMs: NOW - 150_000, input: 10_000, cacheRead: 70_000, cacheWrite: 0, context: 80_000, output: 1_000 },
+                  { atMs: NOW - 140_000, input: 10_000, cacheRead: 90_000, cacheWrite: 0, context: 100_000, output: 1_000 }
+                ],
+                total: 2,
+                medianContext: 90_000,
+                peakContext: 100_000,
+                peakRound: 2,
+                lastContext: 100_000
+              },
+              modelContextLimit: 1_000_000
+            },
+            ctx_w2: {
+              dispatchedAtMs: NOW - 120_000,
+              completedAtMs: NOW - 60_000,
+              timingStatus: 'completed',
+              workerState: 'succeeded',
+              model: 'deepseek-v4.1-flash',
+              tokens: { input: 100_000, output: 8_000, cacheRead: 400_000, cacheWrite: 0, reasoning: 0 },
+              rounds: {
+                rounds: [
+                  { atMs: NOW - 90_000, input: 50_000, cacheRead: 200_000, cacheWrite: 0, context: 250_000, output: 4_000 },
+                  { atMs: NOW - 60_000, input: 50_000, cacheRead: 200_000, cacheWrite: 0, context: 250_000, output: 4_000 }
+                ],
+                total: 2,
+                medianContext: 250_000,
+                peakContext: 250_000,
+                peakRound: 2,
+                lastContext: 250_000
+              },
+              modelContextLimit: 1_000_000
+            },
+            ctx_w3: {
+              dispatchedAtMs: NOW - 45_000,
+              timingStatus: 'running',
+              workerState: 'working',
+              model: 'deepseek-v4.1-flash',
+              tokens: { input: 8_000, output: 1_000, cacheRead: 50_000, cacheWrite: 0, reasoning: 0 },
+              tokensPartial: true,
+              rounds: {
+                rounds: [
+                  { atMs: NOW - 20_000, input: 4_000, cacheRead: 20_000, cacheWrite: 0, context: 24_000, output: 500 },
+                  { atMs: NOW - 5_000, input: 4_000, cacheRead: 30_000, cacheWrite: 0, context: 34_000, output: 500 }
+                ],
+                total: 2,
+                medianContext: 29_000,
+                peakContext: 34_000,
+                peakRound: 2,
+                lastContext: 34_000
+              },
+              modelContextLimit: 1_000_000
+            }
+          }
+        }
+      }),
+      makeItem(202, 'Item sem execuções'),
+      makeItem(203, 'Item só bot principal', {
+        chatId: 'chat-root-203',
+        usage: {
+          timeStatus: 'closed',
+          createdAtMs: NOW - 600_000,
+          closedAtMs: NOW - 300_000,
+          principal: {
+            chatId: 'chat-root-203',
+            tokens: { input: 5_000, output: 500, cacheRead: 20_000, cacheWrite: 0, reasoning: 0 },
+            rounds: {
+              rounds: [
+                { atMs: NOW - 400_000, input: 5_000, cacheRead: 20_000, cacheWrite: 0, context: 25_000, output: 500 }
+              ],
+              total: 1,
+              medianContext: 25_000,
+              peakContext: 25_000,
+              peakRound: 1,
+              lastContext: 25_000
+            },
+            modelContextLimit: 1_000_000
+          }
+        }
+      })
+    ],
+    edges: [],
+    summary: {
+      needsYou: 0,
+      inProgress: 1,
+      waiting: 0,
+      activeWorkersLocal: 0,
+      activeWorkersSsh: 0
+    },
+    warnings: []
+  }
+}
+
+interface Harness {
+  root: MockElement
+  drawer: MockElement
+  requests: Array<{ name: string; input: any }>
+  responders: Map<number, (input: any) => unknown>
+  flush: (turns?: number) => Promise<void>
+  openItem: (item: TaskFlowItem) => void
+  closeDrawer: () => void
+  updateSnapshot: (patch?: Partial<TelemetrySnapshot>) => Promise<void>
+  currentSnapshot: () => TelemetrySnapshot
+}
+
+let harnessPromise: Promise<Harness> | null = null
+
+function getHarness(): Promise<Harness> {
+  if (!harnessPromise) harnessPromise = createHarness()
+  return harnessPromise
+}
+
+async function createHarness(): Promise<Harness> {
+  const root = new MockElement({ id: 'root' })
+  const drawer = new MockElement({ id: 'drawer' })
+  const backdrop = new MockElement({ id: 'drawer-backdrop' })
+  drawer.hidden = true
+  backdrop.hidden = true
+  const elements = new Map<string, MockElement>([
+    ['root', root],
+    ['drawer', drawer],
+    ['drawer-backdrop', backdrop]
+  ])
+  const documentMock = {
+    hidden: true,
+    activeElement: null,
+    body: new MockElement(),
+    documentElement: { style: { setProperty: () => undefined } },
+    getElementById: (id: string) => elements.get(id) ?? null,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    createElement: () => new MockElement(),
+    getSelection: () => null,
+    execCommand: () => false
+  }
+  const windowMock = {
+    location: { search: '' },
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined
+  }
+  let currentSnapshot = makeSnapshot()
+  const requests: Array<{ name: string; input: any }> = []
+  const responders = new Map<number, (input: any) => unknown>()
+  const pluginListeners = new Map<string, MockListener[]>()
+  const orcaMock = {
+    on: () => ({ dispose: () => undefined }),
+    host: { call: async () => undefined },
+    plugin: {
+      request: async (name: string, input?: any) => {
+        requests.push({ name, input })
+        if (name === 'snapshot:initial' || name === 'snapshot:refresh') return currentSnapshot
+        if (name === 'action:item-insights') {
+          const responder = responders.get(input?.itemNumber)
+          return responder ? responder(input) : undefined
+        }
+        return undefined
+      },
+      on: (type: string, listener: MockListener) => {
+        const list = pluginListeners.get(type) ?? []
+        list.push(listener)
+        pluginListeners.set(type, list)
+        return { dispose: () => undefined }
+      }
+    }
+  }
+  ;(globalThis as Record<string, unknown>).document = documentMock
+  ;(globalThis as Record<string, unknown>).window = windowMock
+  ;(globalThis as Record<string, unknown>).orca = orcaMock
+  const flush = async (turns = 12): Promise<void> => {
+    for (let turn = 0; turn < turns; turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+  }
+  await import('./panel-frame.ts')
+  for (let turn = 0; turn < 20 && !root.innerHTML.includes('cockpit'); turn += 1) {
+    await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+  }
+  return {
+    root,
+    drawer,
+    requests,
+    responders,
+    flush,
+    openItem: (item: TaskFlowItem) => {
+      const key = itemCompositeKey(item, currentSnapshot.bots)
+      root.dispatch('click', { target: new MockElement({ dataset: { openItem: key } }) })
+    },
+    closeDrawer: () => {
+      drawer.dispatch('click', {
+        target: new MockElement({ dataset: { closeDrawer: '1' } }),
+        stopPropagation: () => undefined
+      })
+    },
+    updateSnapshot: async (patch: Partial<TelemetrySnapshot> = {}) => {
+      const next: TelemetrySnapshot = {
+        ...currentSnapshot,
+        ...patch,
+        generatedAtMs: NOW + (currentSnapshot.revision + 1) * 1000,
+        revision: currentSnapshot.revision + 1
+      }
+      currentSnapshot = next
+      for (const listener of [...(pluginListeners.get('snapshot') ?? [])]) listener(next)
+      await flush()
+    },
+    currentSnapshot: () => currentSnapshot
+  }
+}
+
+async function prepareTest(): Promise<Harness> {
+  const harness = await getHarness()
+  if (!harness.drawer.hidden) harness.closeDrawer()
+  harness.drawer.dispatch('click', {
+    target: new MockElement({ dataset: { execView: 'graph' } }),
+    stopPropagation: () => undefined
+  })
+  harness.responders.clear()
+  harness.requests.length = 0
+  if (harness.currentSnapshot().language !== 'pt-BR') {
+    await harness.updateSnapshot({ language: 'pt-BR' })
+    harness.requests.length = 0
+  }
+  harness.responders.set(201, () => makeInsights201())
+  harness.responders.set(202, () => emptyInsights(202))
+  harness.responders.set(203, () => emptyInsights(203))
+  return harness
+}
+
+function findItem(harness: Harness, number: number): TaskFlowItem {
+  const item = harness.currentSnapshot().items.find((entry) => entry.number === number)
+  assert.ok(item, `item ${number} deveria existir no snapshot`)
+  return item
+}
+
+function clickDrawer(harness: Harness, dataset: Record<string, string>): void {
+  harness.drawer.dispatch('click', {
+    target: new MockElement({ dataset }),
+    stopPropagation: () => undefined
+  })
+}
+
+function keyDrawer(harness: Harness, key: string, dataset: Record<string, string>): boolean {
+  let prevented = false
+  harness.drawer.dispatch('keydown', {
+    key,
+    target: new MockElement({ dataset }),
+    preventDefault: () => {
+      prevented = true
+    },
+    stopPropagation: () => undefined
+  })
+  return prevented
+}
+
+test('Drawer Grafo DAG: render padrão, clique e teclado em nós atualizam inspetor e estado selecionado', async () => {
+  const harness = await prepareTest()
+  harness.openItem(findItem(harness, 201))
+  await harness.flush()
+  let html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph="1"'))
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w3"'))
+  assert.equal((html.match(/data-exec-graph-node="/g) ?? []).length, 5)
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w3"'))
+  assert.ok(html.includes('Inspetor'))
+  assert.ok(html.includes('● Executando'))
+  assert.ok(html.includes('exec-rounds'))
+  assert.ok(html.includes('mediana'))
+  assert.ok(html.includes('pico'))
+  assert.ok(html.includes('cache hit'))
+  assert.ok(html.includes('data-toggle-worker-report="ctx_w3"'))
+  assert.ok(html.includes(LONG_TITLE))
+  assert.ok(!/NaN|Infinity/.test(html))
+
+  const requestsBefore = harness.requests.length
+  clickDrawer(harness, { execGraphNode: 'worker:ctx_w1' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w1"'))
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w1"'))
+  assert.ok(html.includes('Preparar base do grafo'))
+  assert.ok(html.includes('data-exec-graph-node="worker:ctx_w1"'))
+  assert.ok(html.includes('data-selected="true"'))
+  assert.equal(harness.requests.length, requestsBefore, 'clique em nó não dispara navegação/RPC')
+
+  const enterPrevented = keyDrawer(harness, 'Enter', { execGraphNode: 'handoff:h1' })
+  assert.equal(enterPrevented, true)
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected="handoff:h1"'))
+  assert.ok(html.includes('data-exec-inspector-node="handoff:h1"'))
+  assert.ok(html.includes('Handoff → Exec-Bot'))
+  assert.ok(html.includes('data-open-bot="bot-exec"'))
+  assert.ok(html.includes('data-chat-id="chat-handoff-201"'))
+  assert.ok(html.includes('Abrir chat ↗'))
+
+  const spacePrevented = keyDrawer(harness, ' ', { execGraphNode: 'root' })
+  assert.equal(spacePrevented, true)
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected="root"'))
+  assert.ok(html.includes('data-exec-inspector-node="root"'))
+  assert.ok(html.includes('Bot principal · Owner-Bot'))
+  assert.ok(html.includes('data-open-bot="bot-owner"'))
+  assert.ok(html.includes('data-chat-id="chat-root-201"'))
+  assert.ok(html.includes('data-dom-key="principal:201"'))
+
+  harness.closeDrawer()
+})
+
+test('Drawer Grafo DAG: toggle Grafo | Lista alterna visões e preserva modo e nó selecionado após refresh in-place', async () => {
+  const harness = await prepareTest()
+  harness.openItem(findItem(harness, 201))
+  await harness.flush()
+  let html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-view-active="graph"'))
+  assert.ok(html.includes('data-exec-view="graph" aria-pressed="true"'))
+  assert.ok(html.includes('data-exec-view="list" aria-pressed="false"'))
+  assert.ok(html.includes('data-exec-graph'))
+  assert.equal(html.includes('class="exec-list"'), false)
+
+  clickDrawer(harness, { execView: 'list' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-view-active="list"'))
+  assert.ok(html.includes('data-exec-view="list" aria-pressed="true"'))
+  assert.ok(html.includes('class="exec-list"'))
+  assert.equal((html.match(/data-exec-dispatch="ctx_w/g) ?? []).length >= 3, true)
+  assert.equal(html.includes('data-exec-graph="1"'), false)
+  assert.equal(html.includes('data-exec-inspector'), false)
+
+  await harness.updateSnapshot({})
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-view-active="list"'))
+  assert.ok(html.includes('class="exec-list"'))
+  assert.equal(html.includes('data-exec-graph="1"'), false)
+
+  clickDrawer(harness, { execView: 'graph' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-view-active="graph"'))
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w3"'))
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w3"'))
+
+  clickDrawer(harness, { execGraphNode: 'worker:ctx_w2' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w2"'))
+  await harness.updateSnapshot({})
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-view-active="graph"'))
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w2"'))
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w2"'))
+
+  clickDrawer(harness, { execView: 'list' })
+  await harness.updateSnapshot({})
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-view-active="list"'))
+  assert.ok(html.includes('class="exec-list"'))
+  clickDrawer(harness, { execView: 'graph' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w2"'))
+
+  harness.closeDrawer()
+})
+
+test('Drawer Grafo DAG: troca de item aplica seleção inteligente e item sem execuções degrada limpo', async () => {
+  const harness = await prepareTest()
+  harness.openItem(findItem(harness, 201))
+  await harness.flush()
+  clickDrawer(harness, { execGraphNode: 'worker:ctx_w1' })
+  assert.ok(harness.drawer.innerHTML.includes('data-exec-inspector-node="worker:ctx_w1"'))
+
+  harness.openItem(findItem(harness, 203))
+  await harness.flush()
+  let html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected="root"'))
+  assert.ok(html.includes('data-exec-inspector-node="root"'))
+  assert.equal((html.match(/data-exec-graph-node="/g) ?? []).length, 1)
+  assert.ok(html.includes('Bot principal · Owner-Bot'))
+
+  harness.openItem(findItem(harness, 201))
+  await harness.flush()
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w3"'))
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w3"'))
+
+  harness.openItem(findItem(harness, 202))
+  await harness.flush()
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-view-active="graph"'))
+  assert.ok(html.includes('data-exec-graph-empty="1"'))
+  assert.ok(html.includes('Nenhuma execução registrada ainda'))
+  assert.ok(html.includes('data-exec-view="list"'))
+  assert.equal(html.includes('data-exec-graph-node'), false)
+  assert.equal(html.includes('data-exec-inspector'), false)
+  assert.equal(/NaN|Infinity/.test(html), false)
+
+  harness.closeDrawer()
+})
+
+test('Drawer Grafo DAG: EN i18n, tema via variáveis CSS e conformidade CSP sem handlers inline', async () => {
+  const harness = await prepareTest()
+  await harness.updateSnapshot({ language: 'en' })
+  harness.responders.set(201, () => makeInsights201())
+  harness.openItem(findItem(harness, 201))
+  await harness.flush()
+  const html = harness.drawer.innerHTML
+  for (const expected of [
+    'Executions',
+    'Graph',
+    'List',
+    'Inspector',
+    'Main bot',
+    'Handoff',
+    'Healthy',
+    'Alert',
+    'Idle',
+    'Execution graph:',
+    '● Working',
+    'median',
+    'peak'
+  ]) {
+    assert.ok(html.includes(expected), `EN ausente no grafo: ${expected}`)
+  }
+  for (const leaked of [
+    'Execuções',
+    'Executando',
+    'rodadas',
+    'mediana',
+    'Abrir chat ↗',
+    'Bot principal',
+    'Saudável',
+    'Ocioso'
+  ]) {
+    assert.equal(html.includes(leaked), false, `string PT vazou no grafo EN: ${leaked}`)
+  }
+  assert.equal(/\son[a-z]+\s*=/i.test(html), false, 'handler inline proibido por CSP')
+  assert.equal(/javascript:/i.test(html), false)
+  assert.ok(html.includes('role="button"'))
+  assert.ok(html.includes('tabindex="0"'))
+  assert.ok(html.includes('aria-pressed="true"'))
+
+  const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+  assert.match(css, /\.exec-graph-node\[data-tone="blue"\]\s*\{[^}]*var\(--tf-bot-chat\)/s)
+  assert.match(css, /\.exec-graph-node\[data-tone="purple"\]\s*\{[^}]*var\(--tf-bot-handoff\)/s)
+  assert.match(css, /\.exec-graph-node\[data-tone="green"\]\s*\{[^}]*var\(--tf-bot-green\)/s)
+  assert.match(css, /\.exec-graph-node\[data-tone="amber"\]\s*\{[^}]*var\(--tf-needs\)/s)
+  assert.match(css, /\.exec-graph-node\[data-tone="idle"\]\s*\{[^}]*var\(--tf-bot-idle\)/s)
+  assert.match(css, /\.exec-graph-node-box\s*\{[^}]*fill:\s*var\(--tf-card\)/s)
+  assert.match(css, /\.exec-graph-node-box\s*\{[^}]*stroke:\s*var\(--tf-border\)/s)
+
+  harness.closeDrawer()
+})

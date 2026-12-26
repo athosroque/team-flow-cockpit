@@ -1,4 +1,4 @@
-import { NOW_MS, NARROW_WIDTH, DRAWER_MID_WIDTH, WIDE_WIDTH, DEFAULT_CONTEXT_LIMIT, minutesAgo, cleanHomeSeries, homeChatRef, taskChecklist, createBot, createItem, createSnapshot, scenarioBase } from './shared.mjs'
+import { NOW_MS, NARROW_WIDTH, DRAWER_MID_WIDTH, WIDE_WIDTH, DEFAULT_CONTEXT_LIMIT, minutesAgo, cleanHomeSeries, homeChatRef, taskChecklist, workerRoundUsage, createBot, createItem, createSnapshot, scenarioBase } from './shared.mjs'
 
 export function buildDrawerItemInsights() {
   const homeId = 'a1430000-0000-4000-8000-000000000001'
@@ -6,6 +6,7 @@ export function buildDrawerItemInsights() {
   const dispatchW1 = 'ctx_ui143_orca_insights_w1'
   const dispatchW2 = 'ctx_ui143_orca_insights_w2'
   const dispatchW3 = 'ctx_ui143_orca_insights_w3'
+  const dispatchW4 = 'ctx_ui143_orca_insights_w4'
   const handoffChatId = 'a1610000-0000-4000-8000-000000000001'
   const handoffHomeId = 'a1610000-0000-4000-8000-000000000002'
   const workerStartedW1 = minutesAgo(50)
@@ -13,6 +14,36 @@ export function buildDrawerItemInsights() {
   const workerStartedW2 = minutesAgo(35)
   const workerCompletedW2 = minutesAgo(13)
   const workerStartedW3 = minutesAgo(12)
+  const workerStartedW4 = minutesAgo(49)
+  const workerCompletedW4 = minutesAgo(37)
+  const w1Usage = workerRoundUsage({
+    nowMs: workerCompletedW1,
+    total: 4,
+    startContext: 86_000,
+    endContext: 128_000,
+    stepMinutes: 2
+  })
+  const w2Usage = workerRoundUsage({
+    nowMs: workerCompletedW2,
+    total: 5,
+    startContext: 120_000,
+    endContext: 342_000,
+    stepMinutes: 3
+  })
+  const w3Usage = workerRoundUsage({
+    nowMs: NOW_MS,
+    total: 3,
+    startContext: 40_000,
+    endContext: 64_000,
+    stepMinutes: 3
+  })
+  const w4Usage = workerRoundUsage({
+    nowMs: workerCompletedW4,
+    total: 3,
+    startContext: 62_000,
+    endContext: 110_000,
+    stepMinutes: 2
+  })
   const itemTasks = taskChecklist({
     currentTitle: 'Fechar UI Audit 420/560/920px',
     source: 'update_steps',
@@ -60,7 +91,7 @@ export function buildDrawerItemInsights() {
     status: 'in-progress',
     progressPct: 62,
     nextStepLabel: 'Validar Drawer em 420/560/920px no harness',
-    linkedDispatches: [dispatchW1, dispatchW2, dispatchW3],
+    linkedDispatches: [dispatchW1, dispatchW2, dispatchW3, dispatchW4],
     createdAtMs: minutesAgo(52),
     updatedAtMs: minutesAgo(2),
     prNumber: 143,
@@ -85,36 +116,48 @@ export function buildDrawerItemInsights() {
     timeStatus: 'running',
     createdAtMs: minutesAgo(52),
     dispatches: {
-      [dispatchW2]: {
-        dispatchedAtMs: workerStartedW2,
-        completedAtMs: workerStartedW2 + 1_345_000,
+      [dispatchW1]: {
+        dispatchedAtMs: workerStartedW1,
+        completedAtMs: workerCompletedW1,
         timingStatus: 'completed',
         workerState: 'succeeded',
+        taskTitle: 'Ler bancos Orca e expor RPC sob demanda',
         model: 'deepseek-v4.1-flash',
-        tokens: {
-          input: 120_000,
-          output: 8_000,
-          cacheRead: 1_052_000,
-          cacheWrite: 0,
-          reasoning: 0
-        },
-        rounds: {
-          rounds: [
-            {
-              atMs: workerCompletedW2,
-              input: 12_000,
-              cacheRead: 330_000,
-              cacheWrite: 0,
-              context: 342_000,
-              output: 1_500
-            }
-          ],
-          total: 1,
-          medianContext: 342_000,
-          peakContext: 342_000,
-          peakRound: 1,
-          lastContext: 342_000
-        },
+        tokens: w1Usage.tokens,
+        rounds: w1Usage.series,
+        modelContextLimit: DEFAULT_CONTEXT_LIMIT
+      },
+      [dispatchW2]: {
+        dispatchedAtMs: workerStartedW2,
+        completedAtMs: workerCompletedW2,
+        timingStatus: 'completed',
+        workerState: 'succeeded',
+        taskTitle: 'Renderizar os 4 blocos de insights',
+        model: 'deepseek-v4.1-flash',
+        tokens: w2Usage.tokens,
+        rounds: w2Usage.series,
+        modelContextLimit: DEFAULT_CONTEXT_LIMIT
+      },
+      [dispatchW3]: {
+        dispatchedAtMs: workerStartedW3,
+        timingStatus: 'running',
+        workerState: 'working',
+        taskTitle: 'Auditar Drawer em 420/560/920px',
+        model: 'deepseek-v4.1-flash',
+        tokens: w3Usage.tokens,
+        tokensPartial: true,
+        rounds: w3Usage.series,
+        modelContextLimit: DEFAULT_CONTEXT_LIMIT
+      },
+      [dispatchW4]: {
+        dispatchedAtMs: workerStartedW4,
+        completedAtMs: workerCompletedW4,
+        timingStatus: 'completed',
+        workerState: 'succeeded',
+        taskTitle: 'Revisar acessibilidade do grafo',
+        model: 'deepseek-v4.1-flash',
+        tokens: w4Usage.tokens,
+        rounds: w4Usage.series,
         modelContextLimit: DEFAULT_CONTEXT_LIMIT
       }
     }
@@ -173,12 +216,32 @@ export function buildDrawerItemInsights() {
       status: 'working',
       inProgress: true,
       startedAtMs: workerStartedW3,
-      durationMs: 665_000,
+      durationMs: 720_000,
       peakContextTokens: 64_000,
       contextLimit: DEFAULT_CONTEXT_LIMIT,
       contextAlert: false,
       tokensTotal: 96_000,
       source: 'delegation'
+    },
+    {
+      dispatchId: dispatchW4,
+      taskId: 'task-ui143-w4',
+      ordinal: 4,
+      workerLabel: 'Worker #4',
+      stageLabel: 'Estágio 4 · Revisão paralela',
+      cleanTitle: 'Revisar acessibilidade do grafo',
+      title: 'Revisar acessibilidade do grafo',
+      model: 'deepseek-v4.1-flash',
+      effort: 'HIGH',
+      status: 'succeeded',
+      startedAtMs: workerStartedW4,
+      completedAtMs: workerCompletedW4,
+      durationMs: 720_000,
+      peakContextTokens: 110_000,
+      contextLimit: DEFAULT_CONTEXT_LIMIT,
+      contextAlert: false,
+      tokensTotal: 300_000,
+      source: 'item-link'
     }
   ]
   const itemInsights = {
@@ -212,7 +275,7 @@ export function buildDrawerItemInsights() {
       }
     ],
     workers: {
-      total: 3,
+      total: 4,
       highContextCount: 1,
       items: workers
     },
@@ -220,7 +283,7 @@ export function buildDrawerItemInsights() {
       found: false,
       hasFormalManifesto: false,
       detectedStagesCount: 3,
-      detectedWorkersCount: 3,
+      detectedWorkersCount: 4,
       sourceEventIds: [],
       scout: 'unknown',
       stages: []
@@ -352,8 +415,8 @@ export function buildDrawerItemInsights() {
   return {
     ...scenarioBase(
       'drawer-item-insights',
-      'Drawer redesenhado: Fluxo, Handoff, Tarefas, Pronto quando e Auditoria (420/560/920px)',
-      'Item #143 com checklist Tarefas (1/2), cache hit no topo, fluxo Dono → Executor, card Handoff → Orca-Dev com workers aninhados, fatiamento compacto sem manifesto, leituras longas deduplicadas (×2), tempo separado com Em curso/Pendentes e blocos PRONTO QUANDO e Auditoria, Skills & Tempo colapsáveis. Geometria auditada em 420, 560 e 920px.',
+      'Drawer redesenhado: Grafo DAG interativo, Fluxo, Handoff, Tarefas, Pronto quando e Auditoria (420/560/920px)',
+      'Item #143 com Grafo DAG vertical SVG (Bot principal → Handoff → Orca-Dev com workers sequenciais e workers paralelos na raiz), painel inspetor completo, toggle Grafo | Lista, checklist Tarefas (1/2), cache hit no topo, fluxo Dono → Executor, fatiamento compacto sem manifesto, leituras longas deduplicadas (×2), tempo separado com Em curso/Pendentes e blocos PRONTO QUANDO e Auditoria, Skills & Tempo colapsáveis. Geometria auditada em 420, 560 e 920px.',
       NARROW_WIDTH,
       'dark',
       'pt-BR'
@@ -443,12 +506,7 @@ export function buildDrawerItemInsights() {
         id: 'drawer-exec-block',
         selector: '.drawer [data-dom-key="exec-block:143"]',
         count: 1,
-        textIncludes: [
-          'Execuções',
-          'Worker #1 · Estágio 1 · Leitor read-only',
-          'Handoff → Orca-Dev',
-          'Abrir chat ↗'
-        ]
+        textIncludes: ['Execuções', 'Grafo', 'Lista', 'Inspetor']
       },
       {
         id: 'drawer-exec-no-workers-block',
@@ -461,78 +519,108 @@ export function buildDrawerItemInsights() {
         maxCount: 0
       },
       {
-        id: 'drawer-exec-worker-rows',
-        selector: '.drawer .exec-row[data-exec-dispatch]',
-        count: 3
-      },
-      {
-        id: 'drawer-exec-handoff-card',
-        selector: '.drawer [data-exec-handoff="handoff-ui143"]',
+        id: 'drawer-exec-graph',
+        selector: '.drawer [data-exec-graph]',
         count: 1,
-        textIncludes: ['Handoff → Orca-Dev', 'Delegar UI Audit do Drawer']
-      },
-      {
-        id: 'drawer-exec-handoff-open-chat',
-        selector: '.drawer [data-exec-handoff="handoff-ui143"] .exec-actions [data-open-bot="bot-orca-dev"]',
-        count: 1,
-        textIncludes: ['Abrir chat ↗'],
         attrs: {
-          'data-chat-id': handoffChatId,
-          'data-bot-name': 'Orca-Dev'
+          'data-exec-graph-selected': 'worker:ctx_ui143_orca_insights_w3',
+          'data-exec-graph-count': '6'
         }
       },
       {
-        id: 'drawer-exec-handoff-avatar',
-        selector: '.drawer [data-exec-handoff="handoff-ui143"] .exec-icon-slot .avatar img',
+        id: 'drawer-exec-graph-svg',
+        selector: '.drawer [data-exec-graph] svg.exec-graph-svg',
         count: 1,
-        attrIncludes: { src: 'assets/bot-mascots/D1.svg' }
+        attrIncludes: { viewBox: '0 0 360' }
       },
       {
-        id: 'drawer-exec-handoff-nested',
-        selector: '.drawer [data-handoff-workers="handoff-ui143"] .exec-row.is-nested',
-        count: 2,
+        id: 'drawer-exec-graph-nodes',
+        selector: '.drawer [data-exec-graph-node]',
+        count: 6
+      },
+      {
+        id: 'drawer-exec-graph-worker-nodes',
+        selector: '.drawer [data-exec-graph-node^="worker:"]',
+        count: 4
+      },
+      {
+        id: 'drawer-exec-graph-legend',
+        selector: '.drawer .exec-graph-legend-item',
+        count: 5,
+        textIncludes: ['Bot principal', 'Handoff', 'Saudável', 'Alerta', 'Ocioso']
+      },
+      {
+        id: 'drawer-exec-handoff-card',
+        selector: '.drawer [data-exec-graph-node="handoff:handoff-ui143"]',
+        count: 1,
+        attrs: { 'data-exec-node-kind': 'handoff', 'data-tone': 'purple' },
+        attrIncludes: { 'aria-label': 'Handoff → Orca-Dev' }
+      },
+      {
+        id: 'drawer-exec-graph-root-node',
+        selector: '.drawer [data-exec-graph-node="root"]',
+        count: 1,
+        attrs: { 'data-exec-node-kind': 'root', 'data-tone': 'blue' }
+      },
+      {
+        id: 'drawer-exec-inspector',
+        selector: '.drawer [data-exec-inspector]',
+        count: 1,
+        attrs: {
+          'data-exec-inspector-node': 'worker:ctx_ui143_orca_insights_w3',
+          'data-exec-inspector-kind': 'worker'
+        },
         textIncludes: [
-          'Worker #2 · Estágio 2 · Render no Drawer',
-          'Renderizar os 4 blocos de insights',
+          'Inspetor',
           'Worker #3 · Estágio 3 · UI Audit Harness',
-          'Auditar Drawer em 420/560/920px'
+          '● Executando',
+          'em andamento',
+          'rodada',
+          'cache hit',
+          'mediana',
+          'pico'
         ]
       },
       {
         id: 'drawer-exec-worker-dedupe-w1',
-        selector: '.drawer [data-dom-key="exec:ctx_ui143_orca_insights_w1"]',
+        selector: '.drawer [data-exec-graph-node="worker:ctx_ui143_orca_insights_w1"]',
         count: 1
       },
       {
         id: 'drawer-exec-worker-dedupe-w2',
-        selector: '.drawer [data-dom-key="exec:ctx_ui143_orca_insights_w2"]',
+        selector: '.drawer [data-exec-graph-node="worker:ctx_ui143_orca_insights_w2"]',
         count: 1
       },
       {
         id: 'drawer-exec-worker-dedupe-w3',
-        selector: '.drawer [data-dom-key="exec:ctx_ui143_orca_insights_w3"]',
+        selector: '.drawer [data-exec-graph-node="worker:ctx_ui143_orca_insights_w3"]',
+        count: 1
+      },
+      {
+        id: 'drawer-exec-worker-dedupe-w4',
+        selector: '.drawer [data-exec-graph-node="worker:ctx_ui143_orca_insights_w4"]',
         count: 1
       },
       {
         id: 'drawer-exec-worker-no-duplicate-peak',
-        selector: '.drawer [data-dom-key="exec:ctx_ui143_orca_insights_w2"] .insights-ctx-pill',
+        selector: '.drawer [data-exec-inspector-node="worker:ctx_ui143_orca_insights_w3"] .insights-ctx-pill',
         maxCount: 0
       },
       {
         id: 'drawer-exec-worker-rounds-peak',
-        selector: '.drawer [data-dom-key="exec:ctx_ui143_orca_insights_w2"] .exec-rounds',
+        selector: '.drawer [data-exec-inspector-node="worker:ctx_ui143_orca_insights_w3"] .exec-rounds',
         count: 1,
         textIncludes: ['pico']
       },
       {
         id: 'drawer-exec-worker-duration',
-        selector: '.drawer [data-dom-key="exec:ctx_ui143_orca_insights_w2"] .exec-time',
+        selector: '.drawer [data-exec-inspector-node="worker:ctx_ui143_orca_insights_w3"] .exec-time',
         count: 1,
-        textIncludes: ['22m25s']
+        textIncludes: ['12m']
       },
       {
         id: 'drawer-exec-worker-no-duplicate-duration',
-        selector: '.drawer [data-dom-key="exec:ctx_ui143_orca_insights_w2"] .insights-duration',
+        selector: '.drawer [data-exec-inspector-node="worker:ctx_ui143_orca_insights_w3"] .insights-duration',
         maxCount: 0
       },
       {
@@ -560,7 +648,7 @@ export function buildDrawerItemInsights() {
         count: 1,
         textIncludes: [
           'Triagem / Fatiamento',
-          'Fatiamento: 3 estágios detectados · 3 workers acionados · sem manifesto formal'
+          'Fatiamento: 3 estágios detectados · 4 workers acionados · sem manifesto formal'
         ],
         textNotIncludes: ['Sem Manifesto de Divisão registrado']
       },
