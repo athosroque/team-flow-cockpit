@@ -1567,3 +1567,87 @@ test('execution-graph Item 181: Gantt multi-ondas expõe shortLabel/fullTitle/st
   })
   assert.equal(emptyTitleGraph.gantt.rows[0]?.shortLabel, 'R1 · Worker #1')
 })
+
+test('execution-graph Item 182: limiar único de alerta (>=50% ou cache miss real) alinha Gantt e Inspetor', () => {
+  const cases: Array<{
+    id: string
+    peak: number
+    miss?: boolean
+    insightAlert?: boolean
+    tone: 'green' | 'amber'
+    alert: boolean
+  }> = [
+    { id: 'ctx_35', peak: 350_000, insightAlert: true, tone: 'green', alert: false },
+    { id: 'ctx_49', peak: 490_000, insightAlert: true, tone: 'green', alert: false },
+    { id: 'ctx_50', peak: 500_000, tone: 'amber', alert: true },
+    { id: 'ctx_62', peak: 620_000, tone: 'amber', alert: true },
+    { id: 'ctx_30_miss', peak: 300_000, miss: true, tone: 'amber', alert: true }
+  ]
+  for (const entry of cases) {
+    const worker = makeWorker(entry.id, {
+      workerLabel: 'Worker #1',
+      startedAtMs: NOW - 200_000,
+      completedAtMs: NOW - 100_000,
+      durationMs: 100_000,
+      peakContextTokens: entry.peak,
+      contextLimit: 1_000_000,
+      contextAlert: entry.insightAlert === true
+    })
+    const graph = buildExecutionGraph({
+      item: makeItem({
+        number: 182,
+        linkedDispatches: [entry.id],
+        usage: {
+          timeStatus: 'closed',
+          createdAtMs: NOW - 300_000,
+          closedAtMs: NOW - 60_000,
+          dispatches: {
+            [entry.id]: {
+              dispatchedAtMs: NOW - 200_000,
+              completedAtMs: NOW - 100_000,
+              timingStatus: 'completed',
+              workerState: 'succeeded',
+              modelContextLimit: 1_000_000,
+              rounds: {
+                rounds: [
+                  {
+                    atMs: NOW - 150_000,
+                    input: 1_000,
+                    cacheRead: 99_000,
+                    cacheWrite: 0,
+                    context: entry.peak,
+                    output: 100,
+                    ...(entry.miss ? { cacheMiss: true } : {})
+                  }
+                ],
+                total: 1,
+                medianContext: entry.peak,
+                peakContext: entry.peak,
+                peakRound: 1,
+                lastContext: entry.peak,
+                missCount: entry.miss ? 1 : 0
+              }
+            }
+          }
+        }
+      }),
+      ownerBot: makeOwner(),
+      insights: makeInsights(182, {
+        workers: {
+          total: 1,
+          highContextCount: entry.insightAlert ? 1 : 0,
+          items: [worker]
+        }
+      }),
+      nowMs: NOW
+    })
+    const node = graph.nodes.find((candidate) => candidate.id === `worker:${entry.id}`)
+    assert.ok(node, `nó do worker ${entry.id} ausente`)
+    assert.equal(node.tone, entry.tone, `${entry.id}: tom do nó`)
+    assert.equal(node.contextAlert, entry.alert, `${entry.id}: contextAlert do nó`)
+    const row = graph.gantt.rows.find((candidate) => candidate.nodeId === `worker:${entry.id}`)
+    assert.ok(row, `linha do Gantt ${entry.id} ausente`)
+    assert.equal(row.tone, entry.tone, `${entry.id}: tom da barra do Gantt`)
+    assert.equal(row.contextAlert, entry.alert, `${entry.id}: alerta da barra do Gantt`)
+  }
+})

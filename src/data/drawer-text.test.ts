@@ -8,6 +8,7 @@ import {
   formatInlinePlain,
   hideLongHexIds,
   parseDescriptionBlocks,
+  parseDoneMeans,
   renderDescriptionHtml,
   renderDoneCriteriaNumbered,
   renderDoneMeans,
@@ -343,6 +344,52 @@ test('drawer-text: critérios (1)/(2)/(3) separados e lista numerada simétrica'
   const single = renderDoneCriteriaNumbered('Testes verdes.', 'in-progress')
   assert.ok(single.includes('done-single'))
   assert.equal(single.includes('done-num'), false)
+})
+
+test('drawer-text Item 182: PRONTO QUANDO separa introdução de critérios (1)/(2)/(3) sem numerar a introdução', () => {
+  const withIntro =
+    'Entrega focada (onda 2, bloco B): (1) critério A; (2) critério B; (3) critério C'
+  const parsed = parseDoneMeans(withIntro)
+  assert.equal(parsed.intro, 'Entrega focada (onda 2, bloco B):')
+  assert.deepEqual(
+    parsed.criteria.map((item) => item.text),
+    ['critério A', 'critério B', 'critério C']
+  )
+  assert.equal(splitDoneCriteria(withIntro).length, 3)
+  const html = renderDoneCriteriaNumbered(withIntro, 'in-progress')
+  assert.ok(html.includes('class="done-intro" data-done-intro="1"'))
+  assert.match(html, /class="done-intro"[^>]*>Entrega focada \(onda 2, bloco B\):<\/p><ul/)
+  assert.equal((html.match(/class="done-num"/g) ?? []).length, 3)
+  assert.ok(html.includes('class="done-num" aria-hidden="true">1</span>'))
+  assert.ok(html.includes('class="done-num" aria-hidden="true">2</span>'))
+  assert.ok(html.includes('class="done-num" aria-hidden="true">3</span>'))
+  assert.equal(html.includes('done-num" aria-hidden="true">4</span>'), false)
+  assert.equal(html.includes('(1)'), false)
+  assert.equal(html.includes('(2)'), false)
+
+  const direct = renderDoneCriteriaNumbered('(1) A; (2) B', 'in-progress')
+  assert.equal(direct.includes('done-intro'), false)
+  assert.equal((direct.match(/class="done-num"/g) ?? []).length, 2)
+  assert.ok(direct.includes('class="done-num" aria-hidden="true">1</span>'))
+  assert.ok(direct.includes('class="done-num" aria-hidden="true">2</span>'))
+
+  const plain = renderDoneCriteriaNumbered('Texto corrido sem numeração nenhuma.', 'in-progress')
+  assert.ok(plain.includes('done-single'))
+  assert.equal(plain.includes('done-intro'), false)
+  assert.equal(plain.includes('done-num'), false)
+
+  const singleIntro = renderDoneCriteriaNumbered('Micro-item cirúrgico (bloco B): (1) corrigir seta', 'in-progress')
+  assert.ok(singleIntro.includes('done-intro'))
+  assert.equal((singleIntro.match(/class="done-num"/g) ?? []).length, 1)
+  assert.ok(singleIntro.includes('class="done-num" aria-hidden="true">1</span>'))
+
+  const noColonIntro = renderDoneCriteriaNumbered(
+    'Entrega focada (onda 2) (1) critério A (2) critério B',
+    'in-progress'
+  )
+  assert.ok(noColonIntro.includes('done-intro'))
+  assert.equal((noColonIntro.match(/class="done-num"/g) ?? []).length, 2)
+  assert.equal(noColonIntro.includes('done-num" aria-hidden="true">3</span>'), false)
 })
 
 test('drawer-text: rodapé vivo usa última atividade real em BRT com idade relativa', () => {

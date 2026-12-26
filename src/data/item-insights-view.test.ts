@@ -183,10 +183,10 @@ test('item-insights-view: auditoria explica tempo corrido vs ativo em tools sem 
     }
   })
   const ptHtml = renderItemInsightsHtml({ loading: false, insights }, pt)
-  assert.ok(ptHtml.includes('24m corridos (9m ativo em tools)'))
+  assert.ok(ptHtml.includes('24m corridos (9m em workers)'))
   assert.equal(ptHtml.includes('tempo 24m'), false)
   const enHtml = renderItemInsightsHtml({ loading: false, insights }, en)
-  assert.ok(enHtml.includes('24m elapsed (9m active in tools)'))
+  assert.ok(enHtml.includes('24m elapsed (9m in workers)'))
   assert.equal(enHtml.includes('time 24m'), false)
 
   const same = baseInsights({
@@ -297,7 +297,7 @@ test('item-insights-view: tradução EN cobre os novos elementos do Drawer via i
   assert.equal(en.drawerTimeCardLabel, 'Execution time')
   assert.equal(en.drawerTokensCardLabel, 'Tokens & Cost')
   assert.equal(en.drawerStagesCardLabel, 'Stages & PR')
-  assert.equal(en.insightsAuditTimeBreakdown('24m', '9m'), '24m elapsed (9m active in tools)')
+  assert.equal(en.insightsAuditTimeBreakdown('24m', '9m'), '24m elapsed (9m in workers)')
   assert.equal(en.drawerCriteriaCount(3), '3 criteria')
   assert.equal(getPanelStrings('pt-BR').drawerCriteriaCount(3), '3 critérios')
 
@@ -365,11 +365,11 @@ test('Item 179: auditoria usa tempo efetivo real, tools e estágios/ondas reais'
   })
   const ptHtml = renderItemInsightsHtml({ loading: false, insights }, pt)
   assert.ok(ptHtml.includes('2 estágios'))
-  assert.ok(ptHtml.includes('1h34m corridos (45m ativo em tools)'))
+  assert.ok(ptHtml.includes('1h34m corridos (45m em workers)'))
   assert.equal(ptHtml.includes('18h42m corridos'), false)
   assert.ok(ptHtml.includes('Fatiamento: 2 estágios detectados · 2 workers acionados'))
   const enHtml = renderItemInsightsHtml({ loading: false, insights }, en)
   assert.ok(enHtml.includes('2 stages'))
-  assert.ok(enHtml.includes('1h34m elapsed (45m active in tools)'))
+  assert.ok(enHtml.includes('1h34m elapsed (45m in workers)'))
   assert.ok(enHtml.includes('Slicing: 2 stages detected · 2 workers launched'))
 })

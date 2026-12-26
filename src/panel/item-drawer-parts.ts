@@ -1,6 +1,6 @@
 import { agentIconFor } from '../data/agent-icons'
 import { deterministicAccentFor } from '../data/bot-registry'
-import { formatDrawerFooterStamps, formatInlinePlain, renderDescriptionHtml, renderDoneCriteriaNumbered, renderNextStepFlow, resolveDescriptionOrigin, splitDoneCriteria } from '../data/drawer-text'
+import { formatDrawerFooterStamps, formatInlinePlain, parseDoneMeans, renderDescriptionHtml, renderDoneCriteriaNumbered, renderNextStepFlow, resolveDescriptionOrigin } from '../data/drawer-text'
 import { translateUiTextToEnglish, type PanelStrings } from '../data/i18n'
 import {
   findBotByIdentity,
@@ -13,7 +13,8 @@ import { insightWorkerDisplay, insightWorkerMetaHtml } from '../data/item-insigh
 import type { PrChecksDisplay } from '../data/pr-ci-filters'
 import { friendlyDispatchLabel, technicalIdCopyTitle, type WorkerOrdinalIndex } from '../data/subcard-view'
 import { formatDispatchDuration, formatDurationCoarse, formatItemCacheHitLabel, formatItemDuration, formatTokenCount, formatTokenUsageBreakdown, formatTokenUsageInline, formatCostUsdApprox, hasTokenUsage, itemCacheHitSummary, itemCostUsd, itemExecutionElapsedMs, itemExecutionStartedAtMs, itemQueueWaitMs, itemTelemetryState, summarizeDispatchDurations } from '../data/usage-format'
-import { DEFAULT_ROUND_BARS, cacheHitRate, contextTier, contextTierLabel, effectiveContextCap, formatContextPercent, formatRoundCount, formatRoundToken, formatSeriesSummary, formatTokenUsageWithCache } from '../data/usage-rounds'
+import { executionGraphContextTone, roundSeriesHasCacheMiss } from '../data/execution-graph'
+import { DEFAULT_ROUND_BARS, cacheHitRate, contextTier, effectiveContextCap, formatContextPercent, formatRoundCount, formatRoundToken, formatSeriesSummary, formatTokenUsageWithCache } from '../data/usage-rounds'
 import { classifyEffort, engineLabel, formatBrasiliaDateTime, formatBrasiliaHourMinute, formatBrasiliaShortDateTime, formatUtcTimesToBrasilia, isValidTimestampMs, normalizeStatusKey, resolveExecutionModel, shortModelDisplayName, shortModelName, taskStatusLabel, translatePrChecks, workerAttentionKind, workerStateLabel, workerStateTone } from '../data/view-helpers'
 import { type AvatarSource, type BotNode, type DelegatedSessionUsage, type DispatchUsage, type ItemInsightHandoff, type ItemInsightWorker, type ItemInsights, type ItemTimelineNode, type ItemUsage, type TaskFlowItem, type TokenUsageSummary } from '../types'
 import { cacheHitPillHtml, dispatchUsageHtml, roundBarsHtml, type RoundDetailContext } from './charts'
@@ -323,10 +324,10 @@ export function drawerParticipantsHtml(
                 : drawerParticipantChipHtml(participant, str, ownerBot)
             if (compact) return chip
             const arrow =
-              index < participants.length - 1
+              index > 0
                 ? '<span class="next-arrow drawer-participant-arrow" aria-hidden="true">→</span>'
                 : ''
-            return `<span class="drawer-participant-step" data-dom-key="participant-step:${esc(key)}">${chip}${arrow}</span>`
+            return `<span class="drawer-participant-step" data-dom-key="participant-step:${esc(key)}">${arrow}${chip}</span>`
           })
           .join('')
       : ownerHtml
@@ -687,7 +688,9 @@ export function drawerPrincipalRowHtml(item: TaskFlowItem, ownerBot: BotNode | u
   let roundsHtml = ''
   if (series) {
     const medianTier = contextTier(series.medianContext, principalCap)
-    const peakTier = contextTier(series.peakContext, principalCap)
+    const peakPct = principalCap > 0 ? (series.peakContext / principalCap) * 100 : undefined
+    const peakTone = executionGraphContextTone(peakPct, roundSeriesHasCacheMiss(series))
+    const peakLabel = peakTone === 'amber' ? 'alerta' : 'ok'
     const summary = formatSeriesSummary(series, principalCap)
     const principalRoundDetail = drawerRoundDetailContext(
       `drawer:principal:${item.number}:${principal.chatId ?? ''}`,
@@ -701,7 +704,7 @@ export function drawerPrincipalRowHtml(item: TaskFlowItem, ownerBot: BotNode | u
       'worker',
       principalRoundDetail
     )
-    roundsHtml = `<span class="exec-rounds" title="${esc(`Contexto por rodada do bot principal: ${summary}`)}">${barsHtml}<span class="rr-stats">mediana <b class="ctx-text-${medianTier}">${esc(formatRoundToken(series.medianContext))}</b> · pico <b class="ctx-text-${peakTier}">${esc(formatRoundToken(series.peakContext))} · ${esc(formatContextPercent(series.peakContext, principalCap))}</b> <span class="rr-badge ctx-tone-${peakTier}">${esc(contextTierLabel(peakTier))}</span></span></span>`
+    roundsHtml = `<span class="exec-rounds" title="${esc(`Contexto por rodada do bot principal: ${summary}`)}">${barsHtml}<span class="rr-stats">mediana <b class="ctx-text-${medianTier}">${esc(formatRoundToken(series.medianContext))}</b> · pico <b class="ctx-text-${peakTone}">${esc(formatRoundToken(series.peakContext))} · ${esc(formatContextPercent(series.peakContext, principalCap))}</b> <span class="rr-badge ctx-tone-${peakTone}">${esc(peakLabel)}</span></span></span>`
   }
   const start =
     typeof usage.createdAtMs === 'number' ? formatBrasiliaShortDateTime(usage.createdAtMs) : ''
@@ -810,7 +813,9 @@ export function drawerDelegatedSessionRow(
   let roundsHtml = ''
   if (series) {
     const medianTier = contextTier(series.medianContext, sessionCap)
-    const peakTier = contextTier(series.peakContext, sessionCap)
+    const peakPct = sessionCap > 0 ? (series.peakContext / sessionCap) * 100 : undefined
+    const peakTone = executionGraphContextTone(peakPct, roundSeriesHasCacheMiss(series))
+    const peakLabel = peakTone === 'amber' ? 'alerta' : 'ok'
     const summary = formatSeriesSummary(series, sessionCap)
     const sessionRoundDetail = drawerRoundDetailContext(
       `drawer:handoff:${sessionId}`,
@@ -820,7 +825,7 @@ export function drawerDelegatedSessionRow(
     const sessionBarsHtml = sessionId
       ? roundBarsHtml(series, sessionCap, DEFAULT_ROUND_BARS, 'worker', sessionRoundDetail)
       : roundBarsHtml(series, sessionCap, DEFAULT_ROUND_BARS, 'worker')
-    roundsHtml = `<span class="exec-rounds" title="${esc(`Contexto por rodada do chat de handoff: ${summary}`)}">${sessionBarsHtml}<span class="rr-stats">mediana <b class="ctx-text-${medianTier}">${esc(formatRoundToken(series.medianContext))}</b> · pico <b class="ctx-text-${peakTier}">${esc(formatRoundToken(series.peakContext))} · ${esc(formatContextPercent(series.peakContext, sessionCap))}</b> <span class="rr-badge ctx-tone-${peakTier}">${esc(contextTierLabel(peakTier))}</span></span></span>`
+    roundsHtml = `<span class="exec-rounds" title="${esc(`Contexto por rodada do chat de handoff: ${summary}`)}">${sessionBarsHtml}<span class="rr-stats">mediana <b class="ctx-text-${medianTier}">${esc(formatRoundToken(series.medianContext))}</b> · pico <b class="ctx-text-${peakTone}">${esc(formatRoundToken(series.peakContext))} · ${esc(formatContextPercent(series.peakContext, sessionCap))}</b> <span class="rr-badge ctx-tone-${peakTone}">${esc(peakLabel)}</span></span></span>`
   }
   const startMs =
     typeof session.createdAtMs === 'number' ? session.createdAtMs : item.usage?.createdAtMs
@@ -1451,7 +1456,7 @@ export function drawerDoneBlockHtml(
 ): string {
   const raw = formatUtcTimesToBrasilia(String(doneMeansText ?? ''), item.updatedAtMs).trim()
   if (!raw) return ''
-  const criteriaCount = splitDoneCriteria(raw).length
+  const criteriaCount = parseDoneMeans(raw).criteria.length
   const previewPlain = formatInlinePlain(raw).replace(/\s+/g, ' ').trim()
   const previewShort =
     previewPlain.length > 220 ? `${previewPlain.slice(0, 219).trimEnd()}…` : previewPlain

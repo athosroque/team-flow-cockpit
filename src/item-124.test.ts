@@ -612,8 +612,8 @@ test('Item 124: Bot principal no drawer mostra rodadas OpenCode/Antigravity com 
     assert.ok(principal.includes('exec-rounds'))
     assert.ok(principal.includes('rounds-bars worker'))
     assert.ok(principal.includes('mediana <b class="ctx-text-yellow">96,0k</b>'))
-    assert.ok(principal.includes('pico <b class="ctx-text-yellow">110,0k · 55%</b>'))
-    assert.ok(principal.includes('rr-badge ctx-tone-yellow">atenção'))
+    assert.ok(principal.includes('pico <b class="ctx-text-amber">110,0k · 55%</b>'))
+    assert.ok(principal.includes('rr-badge ctx-tone-amber">alerta'))
 
     // Item 122: linha Handoff · <Bot> com o mesmo padrão completo de rodadas e teto real do chat.
     const handoffRow = delegatedRowSlice(drawer.innerHTML, 'e64ba8b2-1111-4222-8333-444444444444')
@@ -629,8 +629,8 @@ test('Item 124: Bot principal no drawer mostra rodadas OpenCode/Antigravity com 
     assert.ok(handoffRow.includes('exec-rounds'))
     assert.ok(handoffRow.includes('rounds-bars worker'))
     assert.ok(handoffRow.includes('mediana <b class="ctx-text-green">75,0k</b>'))
-    assert.ok(handoffRow.includes('pico <b class="ctx-text-yellow">110,0k · 55%</b>'))
-    assert.ok(handoffRow.includes('rr-badge ctx-tone-yellow">atenção'))
+    assert.ok(handoffRow.includes('pico <b class="ctx-text-amber">110,0k · 55%</b>'))
+    assert.ok(handoffRow.includes('rr-badge ctx-tone-amber">alerta'))
     assert.ok(handoffRow.includes('21/12 08:42 BRT → '))
     assert.match(handoffRow, /21\/12 08:42 BRT → \d{2}\/\d{2} \d{2}:\d{2} BRT/)
 

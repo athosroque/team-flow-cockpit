@@ -23,6 +23,8 @@ import {
   GANTT_TOOLTIP_GEOMETRY_VIEWPORTS,
   HOST_FILTER_GEOMETRY_VIEWPORTS,
   HOST_FILTER_TOOLBAR_SELECTORS,
+  INSIGHTS_TIME_SUM_TOLERANCE_PCT,
+  PARTICIPANT_ARROW_GEOMETRY_MIN_COUNT,
   PRODUCTION_PT_LEAK_TERMS,
   PRODUCTION_WARNING_CODES,
   S5_COMPACT_BYTE_LIMIT,
@@ -46,6 +48,7 @@ import {
 } from '../scripts/ui-audit-checks.mjs'
 import { extractWireSnapshotAndColdStores } from './data/graph-builder'
 import { rehydrateCompactSnapshot } from './data/snapshot-codec'
+import { parseDoneMeans } from './data/drawer-text'
 import { buildSampledBaseDeltaBars } from './data/usage-rounds'
 import { botChartHtml } from './panel/charts'
 import { isSnapshotPayload } from './panel/shared'
@@ -295,6 +298,7 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   assert.equal(scenario.width, NARROW_WIDTH)
   assert.deepEqual(scenario.drawerViewports, [NARROW_WIDTH, 440, 520, DRAWER_MID_WIDTH, WIDE_WIDTH])
   assertJsonPure(scenario.itemInsights)
+  assertJsonPure(scenario.itemInsightsByNumber)
 
   const insights = scenario.itemInsights
   assert.equal(insights.itemNumber, 143)
@@ -310,7 +314,20 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   assert.equal(insights.workers.items.length, 4)
   assert.ok(insights.workers.items.every((item) => item.workerLabel && item.cleanTitle && item.ordinal))
   assert.ok(
-    insights.workers.items.some((item) => item.peakContextTokens === 342_000 && item.contextAlert === true)
+    insights.workers.items.some(
+      (item) =>
+        item.dispatchId === 'ctx_ui143_orca_insights_w2' &&
+        item.peakContextTokens === 342_000 &&
+        item.contextAlert === true
+    )
+  )
+  assert.ok(
+    insights.workers.items.some(
+      (item) =>
+        item.dispatchId === 'ctx_ui143_orca_insights_w4' &&
+        item.peakContextTokens === 520_000 &&
+        item.contextAlert === false
+    )
   )
   assert.equal(insights.triage.found, false)
   assert.equal(insights.triage.hasFormalManifesto, false)
@@ -319,21 +336,52 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   assert.ok(insights.skills.comparison.some((skill) => skill.status === 'read' && skill.truncated50k === true))
   assert.ok(insights.skills.comparison.some((skill) => skill.status === 'unread'))
   assert.ok(insights.skills.comparison.some((skill) => skill.status === 'extra' && skill.partial === true))
+  assert.ok(
+    insights.skills.comparison.every((skill) => !['grep', 'rg', 'Grep', 'RG'].includes(skill.name)),
+    'skills não podem listar CLI falso-positivo'
+  )
   assert.equal(insights.skills.longReads.length, 2)
   assert.ok(insights.skills.longReads.every((read) => read.outputBytes >= 32 * 1024))
   assert.ok(insights.skills.longReads.some((read) => read.truncated50k === true))
   assert.equal(insights.skills.longReads[0].count, 2)
   assert.deepEqual(insights.skills.longReads[0].sources, ['W#1', 'W#2'])
   assert.equal(insights.time.overlapsResolvedByUnion, true)
-  assert.equal(insights.time.workersCompletedMs, 11_680_000)
-  assert.equal(insights.time.inProgressMs, 900_000)
-  assert.equal(insights.time.coordinationMs, 7_420_000)
+  assert.equal(insights.time.totalMs, 3_000_000)
+  assert.equal(insights.time.executionDurationMs, 94 * 60_000)
+  assert.equal(insights.time.toolActiveDurationMs, 45 * 60_000)
+  assert.equal(insights.time.workersCompletedMs, 1_980_000)
+  assert.equal(insights.time.inProgressMs, 720_000)
+  assert.equal(insights.time.coordinationMs, 300_000)
   assert.deepEqual(insights.time.pendingPhases, ['validator', 'ci'])
   const buckets = Object.fromEntries(insights.time.buckets.map((bucket) => [bucket.key, bucket]))
-  assert.equal(buckets.workers.pct, 58.4)
-  assert.equal(buckets.inProgress.pct, 4.5)
+  assert.equal(buckets.workers.ms, 1_980_000)
+  assert.equal(buckets.inProgress.ms, 720_000)
+  assert.equal(buckets.coordination.ms, 300_000)
+  assert.equal(buckets.workers.pct, 66)
+  assert.equal(buckets.inProgress.pct, 24)
   assert.equal(buckets.ci.unavailable, true)
-  assert.equal(buckets.coordination.pct, 37.1)
+  assert.equal(buckets.coordination.pct, 10)
+  const bucketMsSum = insights.time.buckets.reduce((sum, bucket) => sum + (bucket.ms ?? 0), 0)
+  const bucketPctSum = insights.time.buckets.reduce((sum, bucket) => sum + (bucket.pct ?? 0), 0)
+  assert.equal(bucketMsSum, insights.time.totalMs, 'fatias devem cobrir 100% do tempo da janela')
+  assert.ok(bucketMsSum <= insights.time.executionDurationMs, 'fatias não podem exceder effectiveMs')
+  assert.ok(bucketPctSum <= 100 + INSIGHTS_TIME_SUM_TOLERANCE_PCT, 'percentuais não podem exceder 100%')
+
+  const doneInsights = scenario.itemInsightsByNumber['172']
+  assert.ok(doneInsights)
+  assert.equal(doneInsights.itemNumber, 172)
+  assert.equal(doneInsights.time.pendingPhases.includes('ci'), false, 'CI suprimido em item concluído/PR MERGED')
+  assert.equal(doneInsights.time.pendingPhases.includes('validator'), true)
+  assert.equal(doneInsights.time.toolActiveDurationMs, 3_000_000)
+  assert.equal(doneInsights.time.executionDurationMs, 5_400_000)
+  const doneBucketMsSum = doneInsights.time.buckets.reduce(
+    (sum, bucket) => sum + (bucket.ms ?? 0),
+    0
+  )
+  const donePctSum = doneInsights.time.buckets.reduce((sum, bucket) => sum + (bucket.pct ?? 0), 0)
+  assert.equal(doneBucketMsSum, doneInsights.time.totalMs)
+  assert.ok(doneBucketMsSum <= doneInsights.time.executionDurationMs)
+  assert.ok(donePctSum <= 100 + INSIGHTS_TIME_SUM_TOLERANCE_PCT)
 
   const item = scenario.snapshot.items[0]
   assert.equal(scenario.snapshot.bots.length, 3)
@@ -342,9 +390,13 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   assert.equal(item.tasks.done, 1)
   assert.equal(item.tasks.total, 2)
   assert.equal(item.handoffTargetName, 'Orca-Dev')
+  assert.equal(parseDoneMeans(item.doneMeans).intro, 'Entrega do Drawer (Onda 2):')
+  assert.equal(parseDoneMeans(item.doneMeans).criteria.length, 3)
   assert.equal(item.usage.tokens.cacheRead, 17_900_000)
   assert.equal(item.usage.executionDurationMs, 94 * 60_000)
   assert.equal(item.usage.queueDurationMs, (17 * 60 + 8) * 60_000)
+  assert.equal(item.usage.dispatches.ctx_ui143_orca_insights_w1.rounds.missCount, 1)
+  assert.equal(item.usage.dispatches.ctx_ui143_orca_insights_w4.rounds.peakContext, 520_000)
   assert.equal(insights.time.executionDurationMs, 94 * 60_000)
   assert.equal(insights.time.queueDurationMs, (17 * 60 + 8) * 60_000)
   assert.equal(scenario.snapshot.assetsVersion, 's5-ui143')
@@ -1694,7 +1746,7 @@ test('css-geometry: status e item de .pipe-row sem sobreposição em 420/560/920
 test('css-geometry: caso positivo limpo retorna PASS', () => {
   const result = evaluateCssGeometry(geometryInput())
   assert.equal(result.ok, true)
-  assert.equal(result.results.length, 11)
+  assert.equal(result.results.length, 13)
   assert.ok(result.results.every((item) => item.ok))
 })
 
@@ -2802,4 +2854,413 @@ test('Item 181 css-geometry: tooltip Gantt CSP-safe/in-bounds em 420/520/560/920
   )
   assert.equal(partialCoverage.ok, false)
   assert.ok(partialCoverage.issues.some((issue) => issue.rule === 'gantt-tooltip-viewport-coverage'))
+})
+
+test('Item 182 fixtures: 7 correções cobertas por checks objetivos em drawer-item-insights e light-theme-and-en', () => {
+  assert.equal(PARTICIPANT_ARROW_GEOMETRY_MIN_COUNT, 3)
+  assert.equal(INSIGHTS_TIME_SUM_TOLERANCE_PCT, 0.15)
+  const scenarios = loadScenarios()
+  const drawer = scenarios.find((scenario) => scenario.id === 'drawer-item-insights')
+  const light = scenarios.find((scenario) => scenario.id === 'light-theme-and-en')
+  assert.ok(drawer)
+  assert.ok(light)
+
+  const drawerChecks = [
+    ...(drawer.checks ?? []),
+    ...(drawer.secondaryPhases ?? []).flatMap((phase) => phase.checks ?? [])
+  ]
+  const drawerCheckIds = drawerChecks.map((check) => check.id)
+  for (const id of [
+    'drawer-insights-skills-block',
+    'drawer-insights-skill-names',
+    'drawer-insights-time-block',
+    'drawer-insights-time-total-100',
+    'drawer-insights-audit-head',
+    'drawer-done-expanded',
+    'drawer-done-intro-unbadged',
+    'drawer-done-intro-no-num',
+    'drawer-done-title-criteria-count',
+    'drawer-participants-step-wrappers',
+    'drawer-participants-arrows',
+    'drawer-participants-no-trailing-arrow',
+    'drawer-participants-first-step-no-arrow',
+    'drawer-participants-arrow-coupled-chip',
+    'drawer-gantt-row-w1-cache-miss-bar',
+    'drawer-gantt-row-w2-healthy-green',
+    'drawer-gantt-row-w2-green-bar-no-alert',
+    'drawer-gantt-row-w3-running-green',
+    'drawer-gantt-row-w4-52pct-amber',
+    'drawer-gantt-row-w4-amber-bar-alert',
+    'inspector-w1-cache-miss-amber-badge',
+    'inspector-w2-34pct-green-badge',
+    'inspector-w4-52pct-amber-badge',
+    'done-drawer-participants-step-wrappers',
+    'done-drawer-participants-arrows',
+    'done-drawer-participants-no-trailing-arrow',
+    'done-drawer-participants-arrow-coupled-chip',
+    'done-insights-audit-head',
+    'done-insights-pending-no-ci',
+    'done-insights-time-no-ci',
+    'done-insights-skills-no-false-positives'
+  ]) {
+    assert.ok(drawerCheckIds.includes(id), `check Item 182 ausente: ${id}`)
+  }
+
+  const skillNames = drawerChecks.find((check) => check.id === 'drawer-insights-skill-names')
+  assert.ok(skillNames)
+  assert.ok(skillNames.textNotIncludes.includes('grep'))
+  assert.ok(skillNames.textNotIncludes.includes('rg'))
+  const auditHead = drawerChecks.find((check) => check.id === 'drawer-insights-audit-head')
+  assert.ok(auditHead)
+  assert.ok(auditHead.textIncludes.includes('1h34m corridos (45m em workers)'))
+  assert.ok(auditHead.textNotIncludes.includes('ativo em tools'))
+  const donePending = drawerChecks.find((check) => check.id === 'done-insights-pending-no-ci')
+  assert.ok(donePending)
+  assert.ok(donePending.textNotIncludes.includes('CI'))
+  const doneTime = drawerChecks.find((check) => check.id === 'done-insights-time-no-ci')
+  assert.ok(doneTime)
+  assert.ok(doneTime.textNotIncludes.includes('Pendentes: CI'))
+  const trailingArrow = drawerChecks.find(
+    (check) => check.id === 'drawer-participants-no-trailing-arrow'
+  )
+  assert.ok(trailingArrow)
+  assert.equal(trailingArrow.maxCount, 0)
+  assert.ok(String(trailingArrow.selector).includes(':last-child'))
+  const introNoNum = drawerChecks.find((check) => check.id === 'drawer-done-intro-no-num')
+  assert.ok(introNoNum)
+  assert.equal(introNoNum.maxCount, 0)
+  const w2Green = drawerChecks.find((check) => check.id === 'drawer-gantt-row-w2-healthy-green')
+  assert.ok(w2Green)
+  assert.equal(w2Green.attrs?.['data-tone'], 'green')
+  const w4Amber = drawerChecks.find((check) => check.id === 'drawer-gantt-row-w4-52pct-amber')
+  assert.ok(w4Amber)
+  assert.equal(w4Amber.attrs?.['data-tone'], 'amber')
+
+  const lightChecks = [
+    ...(light.checks ?? []),
+    ...(light.secondaryPhases ?? []).flatMap((phase) => phase.checks ?? [])
+  ]
+  const lightCheckIds = lightChecks.map((check) => check.id)
+  for (const id of [
+    'light-drawer-audit-head-en',
+    'light-drawer-skills-en',
+    'light-drawer-skill-names-en',
+    'light-drawer-time-en',
+    'light-drawer-gantt-row-green-en',
+    'light-drawer-gantt-bar-green-en',
+    'light-drawer-inspector-green-en'
+  ]) {
+    assert.ok(lightCheckIds.includes(id), `check EN Item 182 ausente: ${id}`)
+  }
+  const lightHead = lightChecks.find((check) => check.id === 'light-drawer-audit-head-en')
+  assert.ok(lightHead)
+  assert.ok(lightHead.textIncludes.includes('25m elapsed (7m in workers)'))
+  assert.ok(lightHead.textNotIncludes.includes('em workers'))
+  const lightSkills = lightChecks.find((check) => check.id === 'light-drawer-skill-names-en')
+  assert.ok(lightSkills)
+  assert.ok(lightSkills.textNotIncludes.includes('grep'))
+  assert.ok(lightSkills.textNotIncludes.includes('rg'))
+
+  const lightInsights = light.itemInsightsByNumber['401']
+  assert.ok(lightInsights)
+  assertJsonPure(lightChecks)
+  assertJsonPure(light.itemInsightsByNumber)
+  assert.equal(lightInsights.time.executionDurationMs, 1_500_000)
+  assert.equal(lightInsights.time.toolActiveDurationMs, 420_000)
+  assert.equal(
+    lightInsights.time.buckets.reduce((sum, bucket) => sum + (bucket.ms ?? 0), 0),
+    lightInsights.time.totalMs
+  )
+  assert.ok(lightInsights.time.totalMs <= lightInsights.time.executionDurationMs)
+  assert.ok(
+    lightInsights.time.buckets.reduce((sum, bucket) => sum + (bucket.pct ?? 0), 0) <=
+      100 + INSIGHTS_TIME_SUM_TOLERANCE_PCT
+  )
+  assert.equal(lightInsights.time.pendingPhases.includes('ci'), true)
+  assert.ok(
+    lightInsights.skills.comparison.every((skill) => !['grep', 'rg'].includes(skill.name))
+  )
+})
+
+test('Item 182 css-geometry: seta acoplada aos participantes (3+) e Distribuição de tempo <= 100%', () => {
+  const step = (index: number, overrides: Record<string, unknown> = {}) => {
+    const left = index * 124
+    return {
+      viewport: '420px',
+      container: 'drawer-participants',
+      participantCount: 3,
+      stepCount: 3,
+      index,
+      label: `step-${index}`,
+      stepRect: { left, top: 10, right: left + 120, bottom: 30, width: 120, height: 20 },
+      containerRect: { left: 0, top: 0, right: 372, bottom: 80, width: 372, height: 80 },
+      hasArrow: index > 0,
+      arrowRect:
+        index > 0
+          ? { left: left + 2, top: 10, right: left + 10, bottom: 30, width: 8, height: 20 }
+          : null,
+      chipRect: {
+        left: index > 0 ? left + 14 : left + 4,
+        top: 10,
+        right: left + 116,
+        bottom: 30,
+        width: 102,
+        height: 20
+      },
+      arrowBeforeChip: index > 0 ? true : null,
+      arrowIsLastChild: index > 0 ? false : null,
+      chipInsideStep: true,
+      ...overrides
+    }
+  }
+  const cleanSteps = [step(0), step(1), step(2)]
+  const clean = evaluateCssGeometry(geometryInput({ participantSteps: cleanSteps }))
+  assert.equal(clean.ok, true)
+  const cleanRule = clean.results.find((result) => result.id === 'participant-arrow-coupled')
+  assert.ok(cleanRule?.ok)
+  assert.ok(cleanRule?.detail.includes('3 passo(s)'))
+
+  const trailing = evaluateCssGeometry(
+    geometryInput({
+      participantSteps: [step(0), step(1, { arrowIsLastChild: true }), step(2)]
+    })
+  )
+  assert.equal(trailing.ok, false)
+  assert.ok(
+    trailing.issues.some(
+      (issue) =>
+        issue.rule === 'participant-arrow-coupled' &&
+        issue.message.includes('solta no fim da linha')
+    )
+  )
+
+  const afterChip = evaluateCssGeometry(
+    geometryInput({
+      participantSteps: [
+        step(0),
+        step(1, {
+          arrowBeforeChip: false,
+          arrowRect: { left: 220, top: 10, right: 228, bottom: 30, width: 8, height: 20 }
+        }),
+        step(2)
+      ]
+    })
+  )
+  assert.equal(afterChip.ok, false)
+  assert.ok(afterChip.issues.some((issue) => issue.rule === 'participant-arrow-coupled'))
+
+  const wrapped = evaluateCssGeometry(
+    geometryInput({
+      participantSteps: [
+        step(0),
+        step(1, {
+          arrowRect: { left: 126, top: 10, right: 134, bottom: 14, width: 8, height: 4 },
+          chipRect: { left: 138, top: 18, right: 242, bottom: 30, width: 104, height: 12 }
+        }),
+        step(2)
+      ]
+    })
+  )
+  assert.equal(wrapped.ok, false)
+  assert.ok(
+    wrapped.issues.some(
+      (issue) =>
+        issue.rule === 'participant-arrow-coupled' && issue.message.includes('linhas diferentes')
+    )
+  )
+
+  const missingArrow = evaluateCssGeometry(
+    geometryInput({
+      participantSteps: [step(0), step(1, { hasArrow: false, arrowRect: null }), step(2)]
+    })
+  )
+  assert.equal(missingArrow.ok, false)
+  assert.ok(
+    missingArrow.issues.some(
+      (issue) =>
+        issue.rule === 'participant-arrow-coupled' && issue.message.includes('ausente no passo 2')
+    )
+  )
+
+  const firstWithArrow = evaluateCssGeometry(
+    geometryInput({
+      participantSteps: [
+        step(0, {
+          hasArrow: true,
+          arrowRect: { left: 2, top: 10, right: 10, bottom: 30, width: 8, height: 20 },
+          arrowBeforeChip: true,
+          arrowIsLastChild: false,
+          chipRect: { left: 14, top: 10, right: 116, bottom: 30, width: 102, height: 20 }
+        }),
+        step(1),
+        step(2)
+      ]
+    })
+  )
+  assert.equal(firstWithArrow.ok, false)
+  assert.ok(
+    firstWithArrow.issues.some(
+      (issue) =>
+        issue.rule === 'participant-arrow-coupled' && issue.message.includes('presente no passo 1')
+    )
+  )
+
+  const overflow = evaluateCssGeometry(
+    geometryInput({
+      participantSteps: [
+        step(0),
+        step(1),
+        step(2, {
+          stepRect: { left: 300, top: 10, right: 420, bottom: 30, width: 120, height: 20 },
+          arrowRect: { left: 302, top: 10, right: 310, bottom: 30, width: 8, height: 20 },
+          chipRect: { left: 314, top: 10, right: 416, bottom: 30, width: 102, height: 20 }
+        })
+      ]
+    })
+  )
+  assert.equal(overflow.ok, false)
+  assert.ok(
+    overflow.issues.some(
+      (issue) =>
+        issue.rule === 'participant-arrow-coupled' && issue.message.includes('estoura o container')
+    )
+  )
+
+  const twoParticipants = evaluateCssGeometry(
+    geometryInput({
+      participantSteps: [
+        step(0, { participantCount: 2, stepCount: 2 }),
+        step(1, { participantCount: 2, stepCount: 2, arrowIsLastChild: true })
+      ]
+    })
+  )
+  assert.equal(twoParticipants.ok, true)
+  assert.ok(
+    twoParticipants.results
+      .find((result) => result.id === 'participant-arrow-coupled')
+      ?.detail.includes('0 passo(s)')
+  )
+
+  const timeBlock = (overrides: Record<string, unknown> = {}) => ({
+    viewport: '420px',
+    selector: '.drawer .insights-time-bar',
+    segments: [
+      { bucket: 'workers', renderedWidthPct: 66, styleWidthPct: 66, title: 'Workers concluídos: 33m · 66,0%' },
+      { bucket: 'inProgress', renderedWidthPct: 24, styleWidthPct: 24, title: 'Em curso: 12m · 24,0%' },
+      { bucket: 'coordination', renderedWidthPct: 10, styleWidthPct: 10, title: 'Coordenação: 5m · 10,0%' }
+    ],
+    rows: [
+      { bucket: 'workers', text: '33m · 66,0%' },
+      { bucket: 'inProgress', text: '12m · 24,0%' },
+      { bucket: 'coordination', text: '5m · 10,0%' }
+    ],
+    ...overrides
+  })
+  const cleanTime = evaluateCssGeometry(geometryInput({ insightsTimeBars: [timeBlock()] }))
+  assert.equal(cleanTime.ok, true)
+  assert.ok(cleanTime.results.find((result) => result.id === 'insights-time-sum-100')?.ok)
+
+  const widthOver = evaluateCssGeometry(
+    geometryInput({
+      insightsTimeBars: [
+        timeBlock({
+          segments: [
+            { bucket: 'workers', renderedWidthPct: 66, styleWidthPct: 66, title: '' },
+            { bucket: 'inProgress', renderedWidthPct: 24, styleWidthPct: 24, title: '' },
+            { bucket: 'coordination', renderedWidthPct: 20, styleWidthPct: 20, title: '' }
+          ]
+        })
+      ]
+    })
+  )
+  assert.equal(widthOver.ok, false)
+  assert.ok(
+    widthOver.issues.some(
+      (issue) =>
+        issue.rule === 'insights-time-sum-100' && issue.message.includes('soma das larguras das fatias')
+    )
+  )
+
+  const pctOver = evaluateCssGeometry(
+    geometryInput({
+      insightsTimeBars: [
+        timeBlock({
+          rows: [
+            { bucket: 'workers', text: '33m · 66,0%' },
+            { bucket: 'inProgress', text: '12m · 24,0%' },
+            { bucket: 'coordination', text: '5m · 10,5%' }
+          ]
+        })
+      ]
+    })
+  )
+  assert.equal(pctOver.ok, false)
+  assert.ok(
+    pctOver.issues.some(
+      (issue) =>
+        issue.rule === 'insights-time-sum-100' && issue.message.includes('soma dos percentuais')
+    )
+  )
+
+  const roundingWithinTolerance = evaluateCssGeometry(
+    geometryInput({
+      insightsTimeBars: [
+        timeBlock({
+          rows: [
+            { bucket: 'workers', text: '33m · 66,1%' },
+            { bucket: 'inProgress', text: '12m · 24,0%' },
+            { bucket: 'coordination', text: '5m · 10,0%' }
+          ]
+        })
+      ]
+    })
+  )
+  assert.equal(roundingWithinTolerance.ok, true)
+
+  const mismatch = evaluateCssGeometry(
+    geometryInput({
+      insightsTimeBars: [
+        timeBlock({
+          segments: [
+            { bucket: 'workers', renderedWidthPct: 60, styleWidthPct: 66, title: '' },
+            { bucket: 'inProgress', renderedWidthPct: 24, styleWidthPct: 24, title: '' },
+            { bucket: 'coordination', renderedWidthPct: 10, styleWidthPct: 10, title: '' }
+          ]
+        })
+      ]
+    })
+  )
+  assert.equal(mismatch.ok, false)
+  assert.ok(
+    mismatch.issues.some(
+      (issue) =>
+        issue.rule === 'insights-time-sum-100' && issue.message.includes('difere da declarada')
+    )
+  )
+
+  const notClosing = evaluateCssGeometry(
+    geometryInput({
+      insightsTimeBars: [
+        timeBlock({
+          segments: [
+            { bucket: 'workers', renderedWidthPct: 60, styleWidthPct: 60, title: '' },
+            { bucket: 'inProgress', renderedWidthPct: 24, styleWidthPct: 24, title: '' },
+            { bucket: 'coordination', renderedWidthPct: 10, styleWidthPct: 10, title: '' }
+          ],
+          rows: [
+            { bucket: 'workers', text: '33m · 60,0%' },
+            { bucket: 'inProgress', text: '12m · 24,0%' },
+            { bucket: 'coordination', text: '5m · 16,0%' }
+          ]
+        })
+      ]
+    })
+  )
+  assert.equal(notClosing.ok, false)
+  assert.ok(
+    notClosing.issues.some(
+      (issue) =>
+        issue.rule === 'insights-time-sum-100' && issue.message.includes('barra não fecha 100%')
+    )
+  )
 })

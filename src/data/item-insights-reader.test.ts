@@ -187,6 +187,7 @@ function insertItem(
     ownerBotId?: string
     chatId?: string
     title?: string
+    status?: string
     createdAtMs?: number
     updatedAtMs?: number
     closedAtMs?: number
@@ -203,7 +204,7 @@ function insertItem(
       item.ownerBotId ?? 'bot-team-lead',
       item.chatId ?? 'chat-main',
       item.title ?? 'Item de teste',
-      'working',
+      item.status ?? 'working',
       item.createdAtMs ?? T(10, 0, 0),
       item.updatedAtMs ?? item.lastActivityAtMs ?? T(10, 5, 0),
       item.closedAtMs ?? null,
@@ -919,14 +920,14 @@ test('item-insights-reader: fluxo completo com workers, manifesto, skills, valid
     assert.equal(validatorBucket?.ms, 1_606_000)
     assert.equal(validatorBucket?.intervalCount, 2)
     assert.equal(validatorBucket?.pct, roundPct(1_606_000, totalMs))
-    assert.equal(ciBucket?.ms, 424_000)
+    assert.equal(ciBucket?.ms, 350_000)
     assert.equal(ciBucket?.intervalCount, 2)
-    assert.equal(ciBucket?.pct, roundPct(424_000, totalMs))
+    assert.equal(ciBucket?.pct, roundPct(350_000, totalMs))
     assert.equal(coordBucket?.ms, totalMs - 5_372_397)
     assert.equal(coordBucket?.pct, roundPct(totalMs - 5_372_397, totalMs))
     assert.equal(workersBucket?.pct, 58.2)
     assert.equal(validatorBucket?.pct, 27.4)
-    assert.equal(ciBucket?.pct, 7.2)
+    assert.equal(ciBucket?.pct, 6)
     assert.equal(coordBucket?.pct, 8.4)
     assert.equal(result.time.workersCompletedMs, 3_416_397)
     assert.equal(result.time.inProgressMs, 0)
@@ -1267,7 +1268,7 @@ test('item-insights-parser: mergeTimeIntervals e computeItemTimeBreakdown com un
   assert.equal(buckets('workers')?.ms, 50)
   assert.equal(buckets('workers')?.pct, 50)
   assert.equal(buckets('workers')?.intervalCount, 2)
-  assert.equal(buckets('validator')?.ms, 20)
+  assert.equal(buckets('validator')?.ms, 10)
   assert.equal(buckets('validator')?.unavailable, undefined)
   assert.equal(buckets('ci')?.ms, 10)
   assert.equal(buckets('coordination')?.ms, 30)
@@ -1712,6 +1713,166 @@ test('item-insights-parser: tempo separa concluídos, em curso e coordenação s
       { startMs: 30, endMs: 90 }
     ]
   )
+})
+
+test('item-insights-parser: skills ignora comandos CLI em backticks e aceita skills reais por caminho', () => {
+  const spec = `Usar a tool nativa \`grep\` (já que \`rg\` não existe no Windows) com as skills reais:
+- \`clean-code/SKILL.md\`
+- \`web-design-guidelines/SKILL.md\`
+- \`verify-changes/SKILL.md\`
+- usar a tool nativa \`grep\` (já que \`rg\` não existe no Windows)`
+  const names = extractPrescribedSkillsFromText(spec, 'task-spec')
+    .map((entry) => entry.name)
+    .sort()
+  assert.deepEqual(names, ['clean-code', 'verify-changes', 'web-design-guidelines'])
+  const cliSpec = `Skills: \`git\`, \`gh\`, \`orca\`, \`node\`, \`npm\`, \`npx\`, \`pnpm\`, \`yarn\`, \`vitest\`, \`pwsh\`, \`powershell\`, \`cmd\`, \`sed\`, \`awk\`, \`bash\`, \`sh\`, \`curl\`, \`python\`, \`python3\`, \`pip\`, \`pytest\`, \`tsc\`, \`eslint\`, \`oxlint\`, \`oxfmt\`, \`ls\`, \`cat\`, \`head\`, \`tail\`, \`find\`, \`jq\`, \`ssh\`, \`scp\`, \`docker\`, \`playwright\`, \`code\`, \`rg.exe\`, \`git.exe\`
+Use a tool nativa \`grep\` (já que \`rg\` não existe no Windows).`
+  assert.deepEqual(extractPrescribedSkillsFromText(cliSpec, 'task-spec'), [])
+  const singles = extractPrescribedSkillsFromText(
+    'Skills:\n- `skills/debug/SKILL.md`\n- `skills/plan/SKILL.md`',
+    'manifesto'
+  ).map((entry) => entry.name)
+  assert.deepEqual(singles.sort(), ['debug', 'plan'])
+})
+
+test('item-insights-parser: distribuição de tempo usa união de intervalos e nunca excede o tempo efetivo', () => {
+  const MIN = 60_000
+  const parallel = computeItemTimeBreakdown({
+    windowStartMs: 0,
+    windowEndMs: 50 * MIN,
+    workerIntervals: [
+      { startMs: 0, endMs: 30 * MIN },
+      { startMs: 10 * MIN, endMs: 40 * MIN }
+    ]
+  })
+  assert.equal(parallel.workersCompletedMs, 40 * MIN)
+  assert.equal(parallel.coordinationMs, 10 * MIN)
+  const parallelWorkers = parallel.buckets.find((entry) => entry.key === 'workers')
+  const parallelCoord = parallel.buckets.find((entry) => entry.key === 'coordination')
+  assert.equal(parallelWorkers?.ms, 40 * MIN)
+  assert.equal(parallelWorkers?.pct, 80)
+  assert.equal(parallelCoord?.ms, 10 * MIN)
+  assert.equal(parallelCoord?.pct, 20)
+  assert.equal(
+    parallel.buckets.reduce((total, entry) => total + (entry.ms ?? 0), 0),
+    50 * MIN
+  )
+
+  const withValidator = computeItemTimeBreakdown({
+    windowStartMs: 0,
+    windowEndMs: 56 * MIN,
+    workerIntervals: [{ startMs: 2 * MIN, endMs: 44 * MIN }],
+    validatorIntervals: [{ startMs: 45 * MIN, endMs: 48 * MIN }]
+  })
+  assert.equal(withValidator.workersCompletedMs, 42 * MIN)
+  assert.equal(withValidator.coordinationMs, 11 * MIN)
+  const validatorBucket = withValidator.buckets.find((entry) => entry.key === 'validator')
+  assert.equal(validatorBucket?.ms, 3 * MIN)
+  assert.equal(validatorBucket?.pct, roundPct(3 * MIN, 56 * MIN))
+  const coordBucket = withValidator.buckets.find((entry) => entry.key === 'coordination')
+  assert.equal(coordBucket?.ms, 11 * MIN)
+  assert.equal(coordBucket?.pct, roundPct(11 * MIN, 56 * MIN))
+  assert.equal(
+    withValidator.buckets.reduce((total, entry) => total + (entry.ms ?? 0), 0),
+    56 * MIN
+  )
+  assert.ok(
+    withValidator.buckets.reduce((total, entry) => total + (entry.pct ?? 0), 0) <= 100.001
+  )
+
+  const skewed = computeItemTimeBreakdown({
+    windowStartMs: 1_000,
+    windowEndMs: 1_000 + 50 * MIN,
+    workerIntervals: [{ startMs: 0, endMs: 1_000 + 60 * MIN }],
+    validatorIntervals: [{ startMs: 1_000 + 45 * MIN, endMs: 1_000 + 90 * MIN }],
+    ciIntervals: [{ startMs: 1_000 + 50 * MIN, endMs: 1_000 + 70 * MIN }]
+  })
+  const skewedWorkers = skewed.buckets.find((entry) => entry.key === 'workers')
+  assert.equal(skewedWorkers?.ms, 50 * MIN)
+  assert.equal(skewed.coordinationMs, 0)
+  assert.equal(
+    skewed.buckets.reduce((total, entry) => total + (entry.ms ?? 0), 0),
+    50 * MIN
+  )
+  for (const bucket of skewed.buckets) {
+    if (bucket.ms !== undefined) {
+      assert.ok(bucket.ms >= 0 && bucket.ms <= 50 * MIN)
+    }
+  }
+})
+
+test('item-insights-reader: não lista CI pendente em item concluído ou PR MERGED/checks verdes', async () => {
+  const fx = createFixture()
+  try {
+    insertItem(fx, {
+      uid: 'uid-ci-done',
+      number: 30,
+      title: 'Concluído sem CI local',
+      status: 'done',
+      createdAtMs: T(10, 0, 0),
+      updatedAtMs: T(10, 30, 0),
+      closedAtMs: T(10, 30, 0),
+      lastActivityAtMs: T(10, 30, 0)
+    })
+    const done = await readItemInsights(
+      { itemNumber: 30 },
+      { paths: fx.paths, nowMs: T(10, 30, 0), bots: [] }
+    )
+    assert.equal(done.found, true)
+    assert.equal(done.time.pendingPhases?.includes('ci'), false)
+    assert.equal(done.time.pendingPhases?.includes('validator'), true)
+
+    insertItem(fx, {
+      uid: 'uid-ci-merged',
+      number: 31,
+      title: 'Em curso com PR merged',
+      status: 'needs_you',
+      createdAtMs: T(10, 0, 0),
+      updatedAtMs: T(10, 20, 0),
+      lastActivityAtMs: T(10, 20, 0)
+    })
+    insertLink(fx, 'uid-ci-merged', 'pr', 'athosroque/team-flow-cockpit#31')
+    const merged = await readItemInsights(
+      { itemNumber: 31, linkedPrState: 'MERGED' },
+      { paths: fx.paths, nowMs: T(10, 20, 0), bots: [] }
+    )
+    assert.equal(merged.time.pendingPhases?.includes('ci'), false)
+
+    insertItem(fx, {
+      uid: 'uid-ci-green',
+      number: 32,
+      title: 'Em curso com checks verdes',
+      status: 'working',
+      createdAtMs: T(10, 0, 0),
+      updatedAtMs: T(10, 20, 0),
+      lastActivityAtMs: T(10, 20, 0)
+    })
+    insertLink(fx, 'uid-ci-green', 'pr', 'athosroque/team-flow-cockpit#32')
+    const green = await readItemInsights(
+      { itemNumber: 32, linkedPrState: 'open', linkedPrChecks: 'passed' },
+      { paths: fx.paths, nowMs: T(10, 20, 0), bots: [] }
+    )
+    assert.equal(green.time.pendingPhases?.includes('ci'), false)
+
+    insertItem(fx, {
+      uid: 'uid-ci-run',
+      number: 33,
+      title: 'Em curso com CI rodando',
+      status: 'working',
+      createdAtMs: T(10, 0, 0),
+      updatedAtMs: T(10, 20, 0),
+      lastActivityAtMs: T(10, 20, 0)
+    })
+    insertLink(fx, 'uid-ci-run', 'pr', 'athosroque/team-flow-cockpit#33')
+    const running = await readItemInsights(
+      { itemNumber: 33, linkedPrState: 'open', linkedPrChecks: 'pending' },
+      { paths: fx.paths, nowMs: T(10, 20, 0), bots: [] }
+    )
+    assert.equal(running.time.pendingPhases?.includes('ci'), true)
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
 })
 
 test('item-insights-reader: handoff resolve bot destino, alvo de abertura e workers filhos aninhados', async () => {
@@ -2392,6 +2553,103 @@ test('Item 179 edge 1: tempo efetivo real exclui pausa em Planned e conta ondas 
     assert.ok((result.triage.detectedStagesCount ?? 0) > 1)
     assert.equal(result.triage.detectedStagesCount, 2)
     assert.equal(result.triage.detectedWorkersCount, 2)
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test('item-insights-reader: Item #182 distribui tempo sobre executionDurationMs efetivo sem somar fila Planned', async () => {
+  const fx = createFixture({ withOpencode: false })
+  try {
+    const start = T(0, 0, 0)
+    const insertedAt = T(0, 34, 0)
+    const closedAt = T(0, 90, 0)
+    insertItem(fx, {
+      uid: 'uid-181',
+      number: 181,
+      title: 'Item com fila em Planned',
+      status: 'done',
+      createdAtMs: start,
+      updatedAtMs: closedAt,
+      closedAtMs: closedAt,
+      lastActivityAtMs: closedAt
+    })
+    insertEvent(fx, {
+      id: 1,
+      uid: 'uid-181',
+      kind: 'status',
+      data: { from: 'Planned', to: 'In Progress' },
+      createdAtMs: insertedAt
+    })
+    insertEvent(fx, {
+      id: 2,
+      uid: 'uid-181',
+      kind: 'status',
+      data: { from: 'In Progress', to: 'Done' },
+      createdAtMs: closedAt
+    })
+    insertContext(fx, {
+      id: 'ctx_w181',
+      status: 'completed',
+      dispatchedAtMs: T(0, 36, 0),
+      completedAtMs: T(0, 78, 0),
+      originRef: 'bot-item:uid-181'
+    })
+    const validatorSession = 'dddddddd-dddd-dddd-dddd-dddddddddddd'
+    insertDomainRecord(fx, validatorSession, {
+      provider: 'opencode',
+      location: { launchDirectory: 'C:\\Users\\athos\\.orca\\bots\\validador-entregas' }
+    })
+    const coord = 'orca_session_id:eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee'
+    const validator = `orca_session_id:${validatorSession}`
+    insertMessage(fx, {
+      id: 'msg_q181',
+      from: coord,
+      to: validator,
+      subject: 'Validar Item #181',
+      body: 'Item #181 pronto para revisão',
+      type: 'question',
+      createdAtMs: T(0, 79, 0)
+    })
+    insertMessage(fx, {
+      id: 'msg_r181',
+      from: validator,
+      to: coord,
+      subject: 'Re: Validar Item #181',
+      body: 'Ok',
+      type: 'status',
+      threadId: 'msg_q181',
+      replyTo: 'msg_q181',
+      createdAtMs: T(0, 82, 0)
+    })
+
+    const result = await readItemInsights(
+      { itemNumber: 181 },
+      { paths: fx.paths, nowMs: T(2, 0, 0), bots: [] }
+    )
+    assert.equal(result.found, true)
+    const executionMs = 56 * 60_000
+    assert.equal(result.time.totalMs, 90 * 60_000)
+    assert.equal(result.time.executionDurationMs, executionMs)
+    assert.equal(result.time.queueDurationMs, 34 * 60_000)
+    assert.equal(result.time.executionStartedAtMs, insertedAt)
+    assert.equal(result.time.executionEndedAtMs, closedAt)
+    const bucket = (key: string) => result.time.buckets.find((entry) => entry.key === key)
+    const workersBucket = bucket('workers')
+    const validatorBucket = bucket('validator')
+    const coordBucket = bucket('coordination')
+    assert.equal(workersBucket?.ms, 42 * 60_000)
+    assert.equal(workersBucket?.pct, 75)
+    assert.equal(validatorBucket?.ms, 3 * 60_000)
+    assert.equal(validatorBucket?.pct, 5.4)
+    assert.equal(coordBucket?.ms, 11 * 60_000)
+    assert.equal(coordBucket?.pct, 19.6)
+    assert.equal(result.time.coordinationMs, 11 * 60_000)
+    const bucketMsSum = result.time.buckets.reduce((sum, entry) => sum + (entry.ms ?? 0), 0)
+    assert.equal(bucketMsSum, executionMs)
+    assert.notEqual(bucketMsSum, 88 * 60_000)
+    assert.notEqual(coordBucket?.ms, 43 * 60_000)
   } finally {
     fx.close()
     rmSync(fx.dir, { recursive: true, force: true })

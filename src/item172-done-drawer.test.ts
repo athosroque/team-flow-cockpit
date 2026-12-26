@@ -3,7 +3,7 @@ import { getPanelStrings } from './data/i18n'
 import { doneHistoryItemToDrawerItem } from './data/done-history'
 import type { BotNode, DoneHistoryItem, TaskFlowItem, TelemetrySnapshot } from './types'
 import { doneHistoryRowHtml, kanbanPrCiInfo } from './panel/board-views'
-import { drawerPrChecksPillHtml, drawerStageStepperHtml, itemTimeValueHtml } from './panel/item-drawer-parts'
+import { drawerDoneBlockHtml, drawerPrChecksPillHtml, drawerStageStepperHtml, itemTimeValueHtml } from './panel/item-drawer-parts'
 import { resolvePrChecksDisplay } from './data/pr-ci-filters'
 
 const NOW = Date.UTC(2026, 0, 15, 12, 0, 0)
@@ -230,6 +230,31 @@ test('Drawer CI coerente: MERGED com checks vazios/pending mostra CI aprovado; P
   const kanbanFailing = kanbanPrCiInfo(openFailingItem, {})
   assert.equal(kanbanFailing.tone, 'fail')
   assert.equal(kanbanFailing.label, 'falharam')
+})
+
+test('Drawer Item 182: PRONTO QUANDO com introdução mantém contagem 3 e não numera a introdução', () => {
+  const str = getPanelStrings('pt-BR')
+  const item: TaskFlowItem = {
+    number: 182,
+    title: 'Coerência visual',
+    status: 'in-progress',
+    ownerBotId: 'bot-lead',
+    ownerBotName: 'Team Lead',
+    updatedAtMs: NOW
+  }
+  const html = drawerDoneBlockHtml(
+    item,
+    str,
+    true,
+    'Entrega focada (onda 2, bloco B): (1) critério A; (2) critério B; (3) critério C'
+  )
+  assert.ok(html.includes('Pronto quando (3 critérios)'))
+  assert.equal(html.includes('4 critérios'), false)
+  assert.ok(html.includes('class="done-intro"'))
+  assert.equal((html.match(/class="done-num"/g) ?? []).length, 3)
+  assert.ok(html.includes('class="done-num" aria-hidden="true">1</span>'))
+  assert.ok(html.includes('class="done-num" aria-hidden="true">3</span>'))
+  assert.equal(html.includes('class="done-num" aria-hidden="true">4</span>'), false)
 })
 
 test('Drawer tempo: fallback de item concluído exibe duração e janela em BRT (nunca UTC cru)', () => {

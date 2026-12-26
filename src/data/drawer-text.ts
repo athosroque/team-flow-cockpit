@@ -182,7 +182,7 @@ function splitListMarkersOutsideCode(line: string): string[] {
 }
 
 /** Separa critérios de "Pronto quando" em linhas, bullets, numeração e `;`. */
-export function splitDoneCriteria(text: string): DoneCriterion[] {
+function splitDoneCriteriaRaw(text: string): DoneCriterion[] {
   const value = String(text ?? '').replace(/\r\n?/g, '\n').trim()
   if (!value) return []
   const criteria: DoneCriterion[] = []
@@ -208,6 +208,53 @@ export function splitDoneCriteria(text: string): DoneCriterion[] {
   return criteria
 }
 
+export interface DoneMeansParts {
+  intro: string
+  criteria: DoneCriterion[]
+}
+
+function splitDoneIntro(text: string): { intro: string; rest: string } | null {
+  const value = String(text ?? '').replace(/\r\n?/g, '\n').trim()
+  let inCode = false
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value[index]
+    if (char === '`') {
+      inCode = !inCode
+      continue
+    }
+    if (inCode || char !== '(') continue
+    const prevOk = index === 0 || /\s/.test(value[index - 1])
+    if (!prevOk) continue
+    if (!/^\(1\)\s+/.test(value.slice(index))) continue
+    if (index === 0) return null
+    const rawPrefix = value.slice(0, index)
+    const prefix = rawPrefix.trim()
+    if (!prefix) return null
+    const rest = value.slice(index)
+    const hasSecondNumberedMarker = /\(\s*2\s*\)\s+/.test(rest)
+    if (!(/[:：—–]$/.test(prefix) || /\n/.test(rawPrefix) || hasSecondNumberedMarker)) {
+      return null
+    }
+    return { intro: prefix, rest: rest.trim() }
+  }
+  return null
+}
+
+/** Separa eventual texto introdutório antes de `(1)` dos critérios numerados reais. */
+export function parseDoneMeans(text: string): DoneMeansParts {
+  const raw = String(text ?? '').replace(/\r\n?/g, '\n').trim()
+  if (!raw) return { intro: '', criteria: [] }
+  const split = splitDoneIntro(raw)
+  if (split) {
+    return { intro: split.intro, criteria: splitDoneCriteriaRaw(split.rest) }
+  }
+  return { intro: '', criteria: splitDoneCriteriaRaw(raw) }
+}
+
+export function splitDoneCriteria(text: string): DoneCriterion[] {
+  return parseDoneMeans(text).criteria
+}
+
 export function doneMarkerFor(status: string, checked?: boolean): DoneMarker {
   if (checked === true) return { symbol: '✓', tone: 'done' }
   if (checked === false) return { symbol: '•', tone: 'open' }
@@ -222,15 +269,18 @@ export function doneMarkerFor(status: string, checked?: boolean): DoneMarker {
 export function renderDoneMeans(text: string, status: string): string {
   const raw = String(text ?? '').trim()
   if (!raw) return ''
-  const criteria = splitDoneCriteria(raw)
-  const list = criteria.length > 0 ? criteria : [{ text: raw }]
+  const parsed = parseDoneMeans(raw)
+  const list = parsed.criteria.length > 0 ? parsed.criteria : [{ text: raw }]
+  const introHtml = parsed.intro
+    ? `<p class="done-intro" data-done-intro="1">${formatInline(parsed.intro)}</p>`
+    : ''
   if (list.length === 1) {
     const criterion = list[0]
     const marker = doneMarkerFor(status, criterion.checked)
     if (marker.tone === 'open') {
-      return `<p class="done-single is-open"><span class="done-text">${formatInline(criterion.text)}</span></p>`
+      return `${introHtml}<p class="done-single is-open"><span class="done-text">${formatInline(criterion.text)}</span></p>`
     }
-    return `<p class="done-single is-${marker.tone}"><span class="done-mark is-${marker.tone}" aria-hidden="true">${marker.symbol}</span><span class="done-text">${formatInline(criterion.text)}</span></p>`
+    return `${introHtml}<p class="done-single is-${marker.tone}"><span class="done-mark is-${marker.tone}" aria-hidden="true">${marker.symbol}</span><span class="done-text">${formatInline(criterion.text)}</span></p>`
   }
   const items = list
     .map((criterion) => {
@@ -238,23 +288,29 @@ export function renderDoneMeans(text: string, status: string): string {
       return `<li class="done-item is-${marker.tone}"><span class="done-mark is-${marker.tone}" aria-hidden="true">${marker.symbol}</span><span class="done-text">${formatInline(criterion.text)}</span></li>`
     })
     .join('')
-  return `<ul class="done-list">${items}</ul>`
+  return `${introHtml}<ul class="done-list">${items}</ul>`
 }
 
 /** Lista numerada simétrica dos critérios (`1`, `2`, `3`), sem duplicar o preview. */
 export function renderDoneCriteriaNumbered(text: string, status: string): string {
   const raw = String(text ?? '').trim()
   if (!raw) return ''
-  const criteria = splitDoneCriteria(raw)
+  const parsed = parseDoneMeans(raw)
+  const criteria = parsed.criteria
   if (criteria.length === 0) return ''
-  if (criteria.length === 1) return renderDoneMeans(criteria[0].text, status)
+  const introHtml = parsed.intro
+    ? `<p class="done-intro" data-done-intro="1">${formatInline(parsed.intro)}</p>`
+    : ''
+  if (criteria.length === 1 && !parsed.intro) {
+    return renderDoneMeans(criteria[0].text, status)
+  }
   const items = criteria
     .map((criterion, index) => {
       const marker = doneMarkerFor(status, criterion.checked)
       return `<li class="done-item done-numbered is-${marker.tone}"><span class="done-num" aria-hidden="true">${index + 1}</span><span class="done-text">${formatInline(criterion.text)}</span></li>`
     })
     .join('')
-  return `<ul class="done-list done-numbered-list">${items}</ul>`
+  return `${introHtml}<ul class="done-list done-numbered-list">${items}</ul>`
 }
 
 function footerAgoLabel(diffMs: number): string {

@@ -904,6 +904,28 @@ test('Drawer Insights: soma de percentuais > 100% normaliza segmentos sem recort
   harness.closeDrawer()
 })
 
+test('Drawer Item 182: action:item-insights repassa linkedPrState/linkedPrChecks do item', async () => {
+  const harness = await prepareTest()
+  const item = makeItem(182, 'Item com PR e checks', {
+    linkedPrState: 'merged',
+    linkedPrChecks: 'passed',
+    linkedDispatches: ['ctx_pr_182']
+  })
+  const snapshot = harness.currentSnapshot()
+  await harness.updateSnapshot({ items: [...snapshot.items, item] })
+  harness.responders.set(182, () => emptyInsights(182))
+  harness.openItem(findItem(harness, 182))
+  await harness.flush()
+  const request = harness.requests
+    .filter(
+      (entry) => entry.name === 'action:item-insights' && entry.input?.itemNumber === 182
+    )
+    .at(-1)
+  assert.ok(request, 'request action:item-insights do item 182 ausente')
+  assert.equal(request!.input.linkedPrState, 'merged')
+  assert.equal(request!.input.linkedPrChecks, 'passed')
+})
+
 test('Drawer Insights: race condition descarta resposta atrasada do item A ao trocar para o item B', async () => {
   const harness = await prepareTest()
   let resolveSlow: (value: ItemInsights) => void = () => undefined
@@ -1485,7 +1507,12 @@ test('Drawer Item 161: dispatchUsage + insightWorker não duplicam métricas e c
   assert.ok(partialRow.includes('exec-usage-insights'))
   assert.equal(partialRow.includes('insights-duration'), false, 'duração vem do dispatchUsage')
   assert.ok(partialRow.includes('insights-ctx-pill'))
-  assert.ok(partialRow.includes('310,0k > 300k'), 'pico continua como fallback sem rounds')
+  assert.ok(partialRow.includes('310,0k'), 'pico continua como fallback sem rounds')
+  assert.equal(
+    partialRow.includes('insights-ctx-alert'),
+    false,
+    '31% de pico fica saudável sem alerta âmbar (> 300k absoluto não vale como limiar)'
+  )
   assert.ok((partialRow.match(/6m0s/g) ?? []).length === 1)
 
   await harness.updateSnapshot({ language: 'en' })

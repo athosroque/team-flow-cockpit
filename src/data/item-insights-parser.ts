@@ -61,6 +61,108 @@ export interface OpencodeReadClassification {
 }
 
 const SKILL_PATH_RE = /([A-Za-z0-9][A-Za-z0-9._-]*)[\\/]+SKILL\.md\b/gi
+const CLI_TOOL_NAMES = new Set([
+  'awk',
+  'az',
+  'bash',
+  'biome',
+  'brew',
+  'bun',
+  'cargo',
+  'cat',
+  'cd',
+  'choco',
+  'cmd',
+  'code',
+  'conda',
+  'cp',
+  'curl',
+  'cypress',
+  'deno',
+  'docker',
+  'echo',
+  'emacs',
+  'eslint',
+  'find',
+  'firebase',
+  'flake8',
+  'gcc',
+  'gcloud',
+  'gh',
+  'git',
+  'go',
+  'gradle',
+  'grep',
+  'head',
+  'heroku',
+  'java',
+  'jest',
+  'jq',
+  'kubectl',
+  'less',
+  'ls',
+  'make',
+  'man',
+  'mkdir',
+  'mocha',
+  'more',
+  'mvn',
+  'mypy',
+  'mysql',
+  'netlify',
+  'nano',
+  'node',
+  'npm',
+  'npx',
+  'nvim',
+  'orca',
+  'oxfmt',
+  'oxlint',
+  'perl',
+  'php',
+  'pip',
+  'pipx',
+  'playwright',
+  'pnpm',
+  'poetry',
+  'powershell',
+  'prettier',
+  'psql',
+  'pwd',
+  'pwsh',
+  'pytest',
+  'python',
+  'python3',
+  'rg',
+  'rm',
+  'ruby',
+  'ruff',
+  'rustc',
+  'scp',
+  'sed',
+  'sh',
+  'sqlite3',
+  'ssh',
+  'tail',
+  'tar',
+  'terraform',
+  'tmux',
+  'touch',
+  'tsc',
+  'uv',
+  'vercel',
+  'vim',
+  'vite',
+  'vitest',
+  'webpack',
+  'where',
+  'which',
+  'wget',
+  'winget',
+  'wsl',
+  'yarn',
+  'zip'
+])
 const GENERIC_SKILL_NAMES = new Set([
   'skill',
   'skills',
@@ -238,12 +340,18 @@ function isNegativeAt(text: string, index: number): boolean {
   return false
 }
 
+function isCliToolName(value: string): boolean {
+  const clean = value.trim().toLowerCase().replace(/\.exe$/i, '')
+  return CLI_TOOL_NAMES.has(clean)
+}
+
 function isSkillName(value: string): boolean {
   const clean = value.trim()
   if (!clean || clean.length > 64) return false
   if (!/^[a-z0-9][a-z0-9._-]*$/i.test(clean)) return false
   if (clean.includes('/') || clean.includes('\\')) return false
   if (MODEL_FILE_EXT_RE.test(clean)) return false
+  if (isCliToolName(clean)) return false
   return !GENERIC_SKILL_NAMES.has(clean.toLowerCase())
 }
 
@@ -293,6 +401,18 @@ export function extractPrescribedSkillsFromText(
     add(pathMatch[1], fullPath, idx)
   }
 
+  const loneBulletSkill = (line: string): { token: string; index: number } | undefined => {
+    const bullet = /^(\s*[-*•]\s+)(.+)$/.exec(line)
+    const body = bullet ? bullet[2] : line
+    const baseOffset = bullet ? bullet[1].length : 0
+    const match = /^`?([A-Za-z0-9][A-Za-z0-9._-]*)`?\s*[.,;:]?\s*$/.exec(body)
+    if (!match) return undefined
+    const token = normalizeSkillName(match[1])
+    if (!isSkillName(token)) return undefined
+    const rel = body.indexOf(match[1])
+    return { token, index: baseOffset + Math.max(0, rel) }
+  }
+
   const lines = sourceText.split('\n')
   let lineOffset = 0
   let previousNonEmpty = ''
@@ -304,15 +424,13 @@ export function extractPrescribedSkillsFromText(
       isBullet &&
       /\bskills?\b/i.test(previousNonEmpty) &&
       /:\s*\*{0,2}\s*$/.test(previousNonEmpty.trim())
-    if (skillKeyword || prevSkillHeader) {
-      for (const tick of line.matchAll(/`([^`\n]+)`/g)) {
-        const token = tick[1].trim()
+    if (skillKeyword) {
+      for (const inline of line.matchAll(
+        /\bskill(?:\s+(?:obrigat[oó]ri[ao]s?|indicad[ao]s?|reais?|nativas?))?\s*(?:[:=]\s*)?`([^`\n]+)`/gi
+      )) {
+        const token = inline[1].trim()
         if (!token || token.includes('/') || token.includes('\\')) continue
-        const rel = tick.index ?? 0
-        const before = line.slice(0, rel)
-        const after = line.slice(rel + tick[0].length)
-        if (/\bskills?\s+$/i.test(before) && /^\s*:/.test(after)) continue
-        add(token, undefined, lineOffset + rel)
+        add(token, undefined, lineOffset + (inline.index ?? 0))
       }
       const labelMatch = /\bskills?[^:\n]*:/i.exec(line)
       if (labelMatch) {
@@ -333,6 +451,9 @@ export function extractPrescribedSkillsFromText(
           add(token, undefined, restStart + pieceStart + Math.max(0, relInPiece))
         }
       }
+    } else if (prevSkillHeader) {
+      const item = loneBulletSkill(line)
+      if (item) add(item.token, undefined, lineOffset + item.index)
     }
     if (line.trim()) previousNonEmpty = line
     lineOffset += rawLine.length + 1
@@ -1239,9 +1360,13 @@ function clampIntervals(
  * - `workersCompletedMs`: união dos intervalos de workers concluídos;
  * - `inProgressMs`: união dos intervalos de workers em curso, sem contar de novo o trecho
  *   já coberto pelos concluídos (`subtractTimeIntervals`);
- * - validador/CI: uniões próprias, recortadas à janela do item;
- * - `coordinationMs`: `totalMs - união de todas as fases medidas (workers concluídos ∪
- *   em curso ∪ validador ∪ CI)`, clampado em `>= 0`; nunca absorve worker em curso.
+ * - validador/CI: uniões próprias, recortadas à janela do item e descontando a união
+ *   já coberta por workers (validador) e por workers ∪ validador (CI);
+ * - `coordinationMs`: `effectiveMs - união de todas as fases medidas (workers concluídos ∪
+ *   em curso ∪ validador ∪ CI)`, clampado em `>= 0`; nunca absorve worker em curso;
+ * - `effectiveMs = executionDurationMs` quando disponível e > 0 (fallback `totalMs`):
+ *   intervalos são recortados a `[executionStartedAtMs, executionEndedAtMs]` e todos os
+ *   buckets/percentuais somam 100% do tempo efetivo, sem incluir fila `Planned`.
  */
 export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemInsightTime {
   const start = input.windowStartMs
@@ -1274,24 +1399,65 @@ export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemIns
       ...(notes.length > 0 ? { notes } : {})
     }
   }
-  const completedClamped = clampIntervals(input.workerIntervals, windowStartMs, windowEndMs)
+  const timeline = computeItemExecutionTimeline({
+    windowStartMs,
+    windowEndMs,
+    initialStatus: input.initialStatus,
+    transitions: input.statusTransitions
+  })
+  const executionDurationMs = timeline.executionDurationMs
+  const hasExecutionDuration =
+    typeof executionDurationMs === 'number' &&
+    Number.isFinite(executionDurationMs) &&
+    executionDurationMs > 0
+  const effectiveMs = hasExecutionDuration ? (executionDurationMs as number) : totalMs
+  const effectiveStartMs =
+    hasExecutionDuration &&
+    typeof timeline.executionStartedAtMs === 'number' &&
+    Number.isFinite(timeline.executionStartedAtMs)
+      ? Math.max(windowStartMs, timeline.executionStartedAtMs)
+      : windowStartMs
+  const effectiveEndMs =
+    hasExecutionDuration &&
+    typeof timeline.executionEndedAtMs === 'number' &&
+    Number.isFinite(timeline.executionEndedAtMs)
+      ? Math.min(windowEndMs, timeline.executionEndedAtMs)
+      : windowEndMs
+  const completedClamped = clampIntervals(input.workerIntervals, effectiveStartMs, effectiveEndMs)
   const inProgressClamped = clampIntervals(
     input.workerInProgressIntervals,
-    windowStartMs,
-    windowEndMs
+    effectiveStartMs,
+    effectiveEndMs
   )
-  const validatorClamped = clampIntervals(input.validatorIntervals, windowStartMs, windowEndMs)
-  const ciClamped = clampIntervals(input.ciIntervals, windowStartMs, windowEndMs)
+  const validatorClamped = clampIntervals(input.validatorIntervals, effectiveStartMs, effectiveEndMs)
+  const ciClamped = clampIntervals(input.ciIntervals, effectiveStartMs, effectiveEndMs)
 
   const completedMerged = mergeTimeIntervals(completedClamped)
-  const workersCompletedMs = sumIntervals(completedMerged)
+  const workersCompletedRawMs = sumIntervals(completedMerged)
   const inProgressMerged = mergeTimeIntervals(inProgressClamped)
   const inProgressOnly = subtractTimeIntervals(inProgressMerged, completedMerged)
-  const inProgressMs = sumIntervals(inProgressOnly)
+  const inProgressRawMs = sumIntervals(inProgressOnly)
+  const workersAllMerged = mergeTimeIntervals([...completedMerged, ...inProgressMerged])
   const validatorMerged = mergeTimeIntervals(validatorClamped)
-  const validatorMs = sumIntervals(validatorMerged)
+  const validatorOnly = subtractTimeIntervals(validatorMerged, workersAllMerged)
+  const validatorRawMs = sumIntervals(validatorOnly)
   const ciMerged = mergeTimeIntervals(ciClamped)
-  const ciMs = sumIntervals(ciMerged)
+  const ciCovered = mergeTimeIntervals([...workersAllMerged, ...validatorMerged])
+  const ciOnly = subtractTimeIntervals(ciMerged, ciCovered)
+  const ciRawMs = sumIntervals(ciOnly)
+
+  // Clamp final para que a soma das fases medidas nunca exceda o tempo efetivo
+  // (pausas internas dentro de [executionStartedAtMs, executionEndedAtMs] não viram fase).
+  let remainingMs = effectiveMs
+  const capMs = (value: number): number => {
+    const capped = Math.max(0, Math.min(value, remainingMs))
+    remainingMs -= capped
+    return capped
+  }
+  const workersCompletedMs = capMs(workersCompletedRawMs)
+  const inProgressMs = capMs(inProgressRawMs)
+  const validatorMs = capMs(validatorRawMs)
+  const ciMs = capMs(ciRawMs)
 
   const pushBucket = (
     key: 'workers' | 'inProgress' | 'validator' | 'ci',
@@ -1307,7 +1473,7 @@ export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemIns
     buckets.push({
       key,
       ms,
-      pct: roundPercent(ms, totalMs),
+      pct: roundPercent(ms, effectiveMs),
       intervalCount: intervals.length
     })
   }
@@ -1316,15 +1482,15 @@ export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemIns
     buckets.push({
       key: 'inProgress',
       ms: inProgressMs,
-      pct: roundPercent(inProgressMs, totalMs),
+      pct: roundPercent(inProgressMs, effectiveMs),
       intervalCount: inProgressClamped.length
     })
   }
   pushBucket('validator', validatorClamped, validatorMs, 'validador')
   pushBucket('ci', ciClamped, ciMs, 'CI')
 
-  const toolActiveMerged = mergeTimeIntervals([...completedMerged, ...inProgressMerged])
-  const toolActiveDurationMs = sumIntervals(toolActiveMerged)
+  const toolActiveMerged = workersAllMerged
+  const toolActiveDurationMs = Math.min(sumIntervals(toolActiveMerged), effectiveMs)
   const measuredUnion = mergeTimeIntervals([
     ...completedMerged,
     ...inProgressMerged,
@@ -1332,26 +1498,28 @@ export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemIns
     ...ciMerged
   ])
   const unionMs = sumIntervals(measuredUnion)
-  const coordinationMs = Math.max(0, totalMs - unionMs)
+  const rawMeasuredMs =
+    workersCompletedRawMs +
+    sumIntervals(inProgressMerged) +
+    sumIntervals(validatorMerged) +
+    sumIntervals(ciMerged)
+  const coordinationMs = Math.max(
+    0,
+    effectiveMs - (workersCompletedMs + inProgressMs + validatorMs + ciMs)
+  )
+  const coordinationPct = roundPercent(coordinationMs, effectiveMs)
   buckets.push({
     key: 'coordination',
     ms: coordinationMs,
-    pct: roundPercent(coordinationMs, totalMs),
+    pct: coordinationPct,
     intervalCount: coordinationMs > 0 ? 1 : 0
   })
 
-  const individualSum = workersCompletedMs + inProgressMs + validatorMs + ciMs
-  const overlapsResolvedByUnion = individualSum > unionMs
+  const overlapsResolvedByUnion = rawMeasuredMs > unionMs
   const pendingPhases: Array<'workers' | 'validator' | 'ci'> = []
   if (completedClamped.length === 0 && inProgressClamped.length === 0) pendingPhases.push('workers')
   if (validatorClamped.length === 0) pendingPhases.push('validator')
   if (ciClamped.length === 0) pendingPhases.push('ci')
-  const timeline = computeItemExecutionTimeline({
-    windowStartMs,
-    windowEndMs,
-    initialStatus: input.initialStatus,
-    transitions: input.statusTransitions
-  })
   return {
     windowStartMs,
     windowEndMs,

@@ -79,6 +79,8 @@ export const CLEAN_TREE_GEOMETRY_SELECTORS = [
 export const BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS = ['420px', '520px', '560px', '920px']
 export const GANTT_TOOLTIP_GEOMETRY_VIEWPORTS = ['420px', '520px', '560px', '920px']
 export const GANTT_NARROW_BAR_PCT = 14
+export const PARTICIPANT_ARROW_GEOMETRY_MIN_COUNT = 3
+export const INSIGHTS_TIME_SUM_TOLERANCE_PCT = 0.15
 
 export const PRODUCTION_WARNING_CODES = {
   botHomeInheritsParallelChatId: 'known-prod-finding: bot-home-name-inherits-parallel-chat-id'
@@ -2406,6 +2408,159 @@ export function evaluateCssGeometry(input = {}) {
     id: 'drawer-grid-2x2',
     ok: drawerGridIssues.length === 0,
     detail: `${drawerGrids.length} grade(s) do Drawer verificada(s)`
+  })
+
+  const participantSteps = Array.isArray(input.participantSteps) ? input.participantSteps : []
+  const participantIssues = []
+  let participantChecked = 0
+  const geoBox = (rect) => {
+    const r = rect ?? {}
+    const left = Number(r.left ?? 0)
+    const top = Number(r.top ?? 0)
+    const right = Number(r.right ?? left + Number(r.width ?? 0))
+    const bottom = Number(r.bottom ?? top + Number(r.height ?? 0))
+    return { left, top, right, bottom }
+  }
+  const geoValid = (box) =>
+    [box.left, box.top, box.right, box.bottom].every(Number.isFinite) &&
+    box.right - box.left > 0 &&
+    box.bottom - box.top > 0
+  const geoContains = (outer, inner, tolerance = 1) =>
+    inner.left >= outer.left - tolerance &&
+    inner.right <= outer.right + tolerance &&
+    inner.top >= outer.top - tolerance &&
+    inner.bottom <= outer.bottom + tolerance
+  for (const entry of participantSteps) {
+    const viewport = String(entry?.viewport ?? '')
+    const participantCount = Number(entry?.participantCount ?? 0)
+    if (!(participantCount >= PARTICIPANT_ARROW_GEOMETRY_MIN_COUNT)) continue
+    participantChecked += 1
+    const index = Number(entry?.index ?? 0)
+    const step = geoBox(entry?.stepRect)
+    const container = geoBox(entry?.containerRect)
+    const chip = entry?.chipRect ? geoBox(entry.chipRect) : null
+    const arrow = entry?.arrowRect ? geoBox(entry.arrowRect) : null
+    const hasArrow = entry?.hasArrow === true
+    const expectedArrow = index > 0
+    const problems = []
+    if (!geoValid(step)) problems.push('wrapper com geometria inválida')
+    if (hasArrow !== expectedArrow) {
+      problems.push(`seta ${hasArrow ? 'presente' : 'ausente'} no passo ${index + 1}`)
+    }
+    if (entry?.arrowIsLastChild === true) {
+      problems.push('seta é o último filho do wrapper (solta no fim da linha)')
+    }
+    if (hasArrow && entry?.arrowBeforeChip !== true) {
+      problems.push('seta não precede o chip no DOM')
+    }
+    if (!chip || !geoValid(chip)) {
+      problems.push('chip do participante ausente/geométrico inválido')
+    } else if (geoValid(step) && !geoContains(step, chip)) {
+      problems.push('chip fora do wrapper indivisível')
+    }
+    if (hasArrow) {
+      if (!arrow || !geoValid(arrow)) {
+        problems.push('seta com geometria inválida')
+      } else if (geoValid(step) && !geoContains(step, arrow)) {
+        problems.push('seta fora do wrapper indivisível')
+      } else if (chip && geoValid(chip)) {
+        if (arrow.right > chip.left + 1) {
+          problems.push(
+            `seta não acoplada antes do chip (arrow.right=${arrow.right.toFixed(1)} > chip.left=${chip.left.toFixed(1)})`
+          )
+        }
+        const overlapX = Math.min(arrow.right, chip.right) - Math.max(arrow.left, chip.left)
+        if (overlapX > 1) problems.push(`seta sobrepõe o chip em ${overlapX.toFixed(1)}px`)
+        const overlapY = Math.min(arrow.bottom, chip.bottom) - Math.max(arrow.top, chip.top)
+        if (overlapY <= 0.5) {
+          problems.push('seta e chip em linhas diferentes (quebra de linha no meio da unidade)')
+        }
+      }
+    }
+    if (geoValid(step) && geoValid(container) && !geoContains(container, step)) {
+      problems.push('wrapper do participante estoura o container .drawer-participants')
+    }
+    if (problems.length > 0) {
+      participantIssues.push({ viewport, index, problems })
+      issues.push({
+        rule: 'participant-arrow-coupled',
+        message: `[${viewport}] Bots participantes (${participantCount}) passo ${index + 1}: ${problems.join('; ')}`
+      })
+    }
+  }
+  results.push({
+    id: 'participant-arrow-coupled',
+    ok: participantIssues.length === 0,
+    detail: `${participantChecked} passo(s) de participantes (3+) verificado(s) (${participantSteps.length} coletado(s))`
+  })
+
+  const insightsTimeBars = Array.isArray(input.insightsTimeBars) ? input.insightsTimeBars : []
+  const insightsTimeIssues = []
+  for (const block of insightsTimeBars) {
+    const viewport = String(block?.viewport ?? '')
+    const segments = Array.isArray(block?.segments) ? block.segments : []
+    const rows = Array.isArray(block?.rows) ? block.rows : []
+    const problems = []
+    let widthSum = 0
+    for (const segment of segments) {
+      const rendered = Number(segment?.renderedWidthPct)
+      const declared = Number(segment?.styleWidthPct)
+      if (!Number.isFinite(rendered) || !Number.isFinite(declared)) {
+        problems.push('largura de fatia inválida')
+        continue
+      }
+      if (rendered < -0.01 || rendered > 100.5) {
+        problems.push(`fatia ${segment?.bucket || '?'} com largura ${rendered.toFixed(2)}%`)
+      }
+      if (Math.abs(rendered - declared) > 1.5) {
+        problems.push(
+          `fatia ${segment?.bucket || '?'} renderizada=${rendered.toFixed(1)}% difere da declarada=${declared.toFixed(1)}%`
+        )
+      }
+      widthSum += rendered
+    }
+    if (segments.length > 0 && (widthSum > 100.5 || widthSum <= 0)) {
+      problems.push(`soma das larguras das fatias=${widthSum.toFixed(2)}% (máx 100% do tempo efetivo)`)
+    }
+    let pctSum = 0
+    let pctCount = 0
+    for (const row of rows) {
+      const text = String(row?.text ?? '')
+      const match = /(\d+(?:[.,]\d+)?)\s*%/.exec(text)
+      if (!match) continue
+      const pct = Number(match[1].replace(',', '.'))
+      if (!Number.isFinite(pct) || pct < 0) {
+        problems.push(`percentual inválido em ${row?.bucket || '?'}: "${text}"`)
+        continue
+      }
+      pctSum += pct
+      pctCount += 1
+    }
+    if (pctCount > 0 && pctSum > 100 + INSIGHTS_TIME_SUM_TOLERANCE_PCT) {
+      problems.push(`soma dos percentuais=${pctSum.toFixed(2)}% > 100%`)
+    }
+    if (
+      segments.length > 0 &&
+      pctCount > 0 &&
+      pctSum >= 99.5 &&
+      Math.abs(widthSum - 100) > 1
+    ) {
+      problems.push(
+        `barra não fecha 100% (larguras=${widthSum.toFixed(2)}%, percentuais=${pctSum.toFixed(2)}%)`
+      )
+    }
+    if (problems.length > 0) {
+      insightsTimeIssues.push({ viewport, problems })
+      issues.push({
+        rule: 'insights-time-sum-100',
+        message: `[${viewport}] Distribuição de tempo: ${problems.join('; ')}`
+      })
+    }
+  }
+  results.push({
+    id: 'insights-time-sum-100',
+    ok: insightsTimeIssues.length === 0,
+    detail: `${insightsTimeBars.length} bloco(s) de Distribuição de tempo verificado(s)`
   })
 
   return { ok: issues.length === 0, issues, results, collisions }
