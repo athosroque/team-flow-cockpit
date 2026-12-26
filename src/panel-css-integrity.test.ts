@@ -728,7 +728,10 @@ test('Item 172: Drawer em grid compacto 2 colunas, stepper 4 estágios e Finaliz
     '.drawer-stage-step.is-current',
     '.drawer-stage-step.is-pending',
     '.drawer-meta-grid',
+    '.drawer-meta-participants',
     '.drawer-meta-cell',
+    '.owner-engine',
+    '.drawer-participant-step',
     '.drawer-meta-label',
     '.drawer-meta-value',
     '.ci-pill.is-passing',
@@ -750,6 +753,17 @@ test('Item 172: Drawer em grid compacto 2 colunas, stepper 4 estágios e Finaliz
   const value = declarationsFor(rules, '.drawer-meta-value', 420)
   assert.equal(value.get('min-width'), '0')
   assert.equal(value.get('flex-wrap'), 'wrap')
+  const participantsCell = declarationsFor(rules, '.drawer-meta-participants', 420)
+  assert.equal(participantsCell.get('grid-column'), '1 / -1')
+  const ownerEngine = declarationsFor(rules, '.owner-engine', 420)
+  assert.equal(ownerEngine.get('white-space'), 'nowrap')
+  assert.equal(ownerEngine.get('flex-shrink'), '0')
+  assert.equal(ownerEngine.get('overflow-wrap'), 'normal')
+  assert.equal(ownerEngine.get('word-break'), 'normal')
+  const participantStep = declarationsFor(rules, '.drawer-participant-step', 420)
+  assert.equal(participantStep.get('display'), 'inline-flex')
+  assert.equal(participantStep.get('flex-wrap'), undefined)
+  assert.equal(participantStep.get('min-width'), '0')
   const toneTokens: Array<[string, string]> = [
     ['.done-participant-avatar.tone-blue .avatar', 'var(--tf-bot-chat)'],
     ['.done-participant-avatar.tone-green .avatar', 'var(--tf-bot-green)'],

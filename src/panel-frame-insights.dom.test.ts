@@ -1589,3 +1589,85 @@ test('Drawer Item 161: EN traduz os novos elementos sem vazar strings PT-BR', as
   }
   harness.closeDrawer()
 })
+
+test('Drawer Item 172: BOTS PARTICIPANTES inclui handoffs frescos (Orca-Dev) mesmo sem targetBot no usage/sessionBots e bate com o Grafo DAG', async () => {
+  const harness = await prepareTest()
+  const devBot: BotNode = {
+    ...makeBot(),
+    id: 'bot-orca-dev',
+    name: 'Orca-Dev',
+    folder: 'orca-dev',
+    roleLabel: 'Dev',
+    fullRoleLabel: 'Dev'
+  }
+  const item170 = makeItem(170, 'Item concluído com handoff real para Orca-Dev', {
+    ownerBotId: 'bot-team',
+    ownerBotName: 'Team lead-3D',
+    status: 'in-progress',
+    linkedDispatches: ['ctx_170_handoff'],
+    usage: {
+      timeStatus: 'running',
+      createdAtMs: NOW - 1_000_000,
+      delegatedSessions: [
+        {
+          sessionId: 'sess-170-dev',
+          messageId: 'msg-170-dev',
+          chatId: 'sess-170-dev',
+          depth: 1,
+          createdAtMs: NOW - 900_000
+        }
+      ]
+    }
+  })
+  const insights170: ItemInsights = {
+    itemNumber: 170,
+    found: true,
+    generatedAtMs: NOW,
+    handoffs: [
+      {
+        id: 'handoff-170',
+        sessionId: 'sess-170-dev',
+        chatId: 'sess-170-dev',
+        messageId: 'msg-170-dev',
+        handoffMessageId: 'msg-170-dev',
+        subject: 'Delegar entrega do item 170',
+        depth: 1,
+        createdAtMs: NOW - 900_000,
+        targetBotId: 'bot-orca-dev',
+        targetBotName: 'Orca-Dev',
+        targetBotFolder: 'orca-dev',
+        workerDispatchIds: [],
+        workers: []
+      }
+    ],
+    workers: { total: 0, highContextCount: 0, items: [] },
+    triage: { found: false, sourceEventIds: [], scout: 'unknown', stages: [] },
+    skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+    time: { buckets: [], overlapsResolvedByUnion: false }
+  }
+  const current = harness.currentSnapshot()
+  await harness.updateSnapshot({
+    bots: [makeBot(), devBot],
+    sessionBots: {},
+    items: [...current.items.filter((entry) => entry.number !== 170), item170]
+  })
+  harness.responders.set(170, () => insights170)
+  harness.openItem(findItem(harness, 170))
+  await harness.flush()
+
+  const html = harness.drawer.innerHTML
+  const flowStart = html.indexOf('data-dom-key="prop:flow:Bots participantes"')
+  const flowEnd = html.indexOf('data-dom-key="drawer-done"', flowStart + 1)
+  assert.ok(flowStart >= 0)
+  const flowRow = html.slice(flowStart, flowEnd > flowStart ? flowEnd : undefined)
+  assert.ok(flowRow.includes('data-participant-count="2"'))
+  assert.ok(flowRow.includes('Team lead-3D'))
+  assert.ok(flowRow.includes('Orca-Dev'))
+  assert.ok(flowRow.includes('drawer-participant-arrow'))
+  assert.equal((flowRow.match(/class="avatar xs"/g) ?? []).length, 2)
+  assert.ok(html.includes('data-exec-graph-node="handoff:handoff-170"'))
+  assert.ok(html.includes('Orca-Dev · Handoff'))
+  assert.ok(html.includes('data-exec-graph-node="root"'))
+  assert.equal(html.includes('Validador-Entregas'), false)
+  harness.closeDrawer()
+})

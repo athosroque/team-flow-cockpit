@@ -5,6 +5,7 @@ import { translateUiTextToEnglish, type PanelStrings } from '../data/i18n'
 import {
   findBotByIdentity,
   resolveItemParticipants,
+  synthesizeItemParticipantSource,
   type ItemParticipantBot,
   type ItemParticipantRole
 } from '../data/item-flow'
@@ -217,10 +218,11 @@ export function drawerParticipantsHtml(
   ownerBot: BotNode | undefined,
   str: PanelStrings,
   ownerHtml = '',
-  sessionHtml = ''
+  sessionHtml = '',
+  insights?: ItemInsights
 ): string {
   const participants = resolveItemParticipants(
-    item,
+    synthesizeItemParticipantSource(item, insights?.handoffs ?? []),
     panelState.snapshot?.bots ?? [],
     panelState.snapshot?.sessionBots ?? null
   )
@@ -228,13 +230,19 @@ export function drawerParticipantsHtml(
   const chain =
     participants.length > 0
       ? participants
-          .map((participant) => {
-            if (participant.isOwner && ownerBot && ownerHtml) {
-              return `<span class="drawer-participant drawer-participant-owner is-owner" data-participant-role="owner" data-participant-tone="${participant.tone}" title="${esc(`${participant.botName} (${str.participantRoleOwner})`)}">${ownerHtml}</span>`
-            }
-            return drawerParticipantChipHtml(participant, str)
+          .map((participant, index) => {
+            const chip =
+              participant.isOwner && ownerBot && ownerHtml
+                ? `<span class="drawer-participant drawer-participant-owner is-owner" data-participant-role="owner" data-participant-tone="${participant.tone}" title="${esc(`${participant.botName} (${str.participantRoleOwner})`)}">${ownerHtml}</span>`
+                : drawerParticipantChipHtml(participant, str)
+            const arrow =
+              index < participants.length - 1
+                ? '<span class="next-arrow drawer-participant-arrow" aria-hidden="true">→</span>'
+                : ''
+            const key = participant.botId || participant.botName
+            return `<span class="drawer-participant-step" data-dom-key="participant-step:${esc(key)}">${chip}${arrow}</span>`
           })
-          .join('<span class="next-arrow drawer-participant-arrow" aria-hidden="true">→</span>')
+          .join('')
       : ownerHtml
   const sessionLine = item.chatId ? `<span class="drawer-participants-session" data-dom-key="drawer-session">${sessionHtml || sessionValueHtml(item)}</span>` : ''
   return `<span class="drawer-flow drawer-participants" data-dom-key="drawer-participants" data-participant-count="${participants.length}"${tooltip ? ` title="${esc(`${str.drawerParticipantsLabel}: ${tooltip}`)}"` : ''}>${chain || '<span class="muted">—</span>'}${sessionLine}</span>`

@@ -57,6 +57,11 @@ import {
 } from './data/local-usage'
 import type { ActivityFeedWorkerMeta } from './data/activity-feed'
 import { applyLocalUsageToDoneHistory } from './data/usage-enrich'
+import {
+  applySessionBotOwnersToDelegatedSessions,
+  normalizeSessionBotKey,
+  type DelegatedSessionBotOwner
+} from './data/item-flow'
 import { getPanelStrings, resolvePanelLocale } from './data/i18n'
 import { WorkerAlertTracker, type WorkerAlertEvent } from './data/worker-alerts'
 import { goHomeBack, openBot, openWorkspace, type OpenHost } from './data/open-actions'
@@ -74,6 +79,7 @@ import type {
   BotFsRecord,
   BotMeta,
   BotNode,
+  DoneHistoryItem,
   DoneHistoryResult,
   DoneHistoryWindow,
   LocalOverlay,
@@ -108,6 +114,8 @@ const workerAlertTracker = new WorkerAlertTracker()
 
 let cached: TelemetrySnapshot | null = null
 let latestSnapshot: TelemetrySnapshot | null = null
+/** Mapa completo `sessionId -> bot` do último gather, antes do orçamento podar `sessionBots`. */
+let lastFullSessionBots: TelemetrySnapshot['sessionBots'] | null = null
 let revision = 0
 /** Geração do ciclo de vida; incrementa em `deactivate()`/`activate()` para barrar pushes antigos. */
 let generation = 0
@@ -1036,6 +1044,7 @@ async function gatherWithDependencies(
     ...(effectiveOwnerName ? { ownerName: effectiveOwnerName } : {}),
     ...(effectiveRemoteLabel ? { remoteLabel: effectiveRemoteLabel } : {})
   })
+  lastFullSessionBots = snapshot.sessionBots ? { ...snapshot.sessionBots } : null
   if (settings.language) snapshot.language = settings.language
   snapshot.thresholds = thresholds
   if (pairedServers.length > 0) snapshot.pairedServers = pairedServers
@@ -1593,6 +1602,89 @@ async function resolveHistoryTargets(
   return targets
 }
 
+function addSessionOwnerKeys(
+  targetMap: Record<string, DelegatedSessionBotOwner>,
+  keys: readonly (string | null | undefined)[],
+  owner: DelegatedSessionBotOwner
+): void {
+  for (const raw of keys) {
+    const key = normalizeSessionBotKey(raw ?? undefined)
+    if (key && !targetMap[key]) targetMap[key] = owner
+  }
+}
+
+function sessionOwnerKeysForChat(chat: RawBotChat | undefined): string[] {
+  if (!chat) return []
+  return [chat.id, chat.orcaSessionId].filter(
+    (value): value is string => typeof value === 'string' && value.trim() !== ''
+  )
+}
+
+function collectDoneHistorySessionOwners(
+  snapshot: TelemetrySnapshot | null | undefined,
+  bots: readonly BotNode[]
+): Record<string, DelegatedSessionBotOwner> {
+  const owners: Record<string, DelegatedSessionBotOwner> = {}
+  const sources: Array<TelemetrySnapshot['sessionBots'] | null | undefined> = [
+    lastFullSessionBots,
+    snapshot?.sessionBots
+  ]
+  for (const source of sources) {
+    if (!source) continue
+    for (const [sessionId, ref] of Object.entries(source)) {
+      const key = normalizeSessionBotKey(sessionId)
+      if (!key || owners[key]) continue
+      const bot = bots.find(
+        (candidate) =>
+          (ref.botId && candidate.id === ref.botId) ||
+          (ref.botName && candidate.name === ref.botName)
+      )
+      owners[key] = {
+        ...(ref.botId ? { botId: ref.botId } : {}),
+        ...(ref.botName ? { botName: ref.botName } : {}),
+        ...(bot?.folder ? { folder: bot.folder } : {}),
+        ...(bot?.hostId ? { hostId: bot.hostId } : {}),
+        ...(ref.accentHex ? { accentHex: ref.accentHex } : {})
+      }
+    }
+  }
+  for (const bot of bots) {
+    const owner: DelegatedSessionBotOwner = {
+      botId: bot.id,
+      botName: bot.name,
+      ...(bot.folder ? { folder: bot.folder } : {}),
+      ...(bot.hostId ? { hostId: bot.hostId } : {}),
+      ...(bot.accentHex ? { accentHex: bot.accentHex } : {})
+    }
+    addSessionOwnerKeys(
+      owners,
+      [
+        bot.telemetryChat?.sessionId,
+        bot.latestChat?.sessionId,
+        bot.recentNonHomeChat?.sessionId,
+        ...(bot.activeWorkers ?? []).flatMap((worker) => [worker.chatId, worker.creatorSessionId])
+      ],
+      owner
+    )
+  }
+  return owners
+}
+
+function doneHistoryHasUnresolvedSessionOwners(
+  items: readonly DoneHistoryItem[],
+  owners: Readonly<Record<string, DelegatedSessionBotOwner>>
+): boolean {
+  return items.some((item) =>
+    (item.usage?.delegatedSessions ?? []).some((session) => {
+      if (session.targetBotId && session.targetBotName) return false
+      const keys = [session.sessionId, session.chatId, session.messageId]
+        .map((value) => normalizeSessionBotKey(value ?? undefined))
+        .filter(Boolean)
+      return !keys.some((key) => Boolean(owners[key]))
+    })
+  )
+}
+
 export async function collectDoneHistory(
   orca: OrcaWorkerApi,
   input: { window?: DoneHistoryWindow; force?: boolean } | undefined,
@@ -1682,6 +1774,33 @@ export async function collectDoneHistory(
       if (compact && modelContextLimits[compact] === undefined) modelContextLimits[compact] = limit
     }
     const enriched = applyLocalUsageToDoneHistory(normalized, localUsage, modelContextLimits)
+    const sessionSnapshot = deps.getSnapshot ? deps.getSnapshot() : latestSnapshot ?? cached
+    const sessionOwners = collectDoneHistorySessionOwners(sessionSnapshot, bots)
+    if (
+      doneHistoryHasUnresolvedSessionOwners(enriched, sessionOwners) &&
+      typeof historyBridge.botChats === 'function'
+    ) {
+      const chatLists = await mapWithConcurrency(targets, CLI_CONCURRENCY, (target) =>
+        historyBridge
+          .botChats(target.name, force, target.scope, target.id)
+          .catch(() => [] as RawBotChat[])
+      )
+      chatLists.forEach((chats, index) => {
+        const target = targets[index]
+        if (!target) return
+        const owner: DelegatedSessionBotOwner = {
+          botId: target.id,
+          botName: target.name,
+          ...(target.folder ? { folder: target.folder } : {}),
+          ...(target.node.hostId ? { hostId: target.node.hostId } : {}),
+          ...(target.node.accentHex ? { accentHex: target.node.accentHex } : {})
+        }
+        for (const chat of chats ?? []) {
+          addSessionOwnerKeys(sessionOwners, sessionOwnerKeysForChat(chat), owner)
+        }
+      })
+    }
+    applySessionBotOwnersToDelegatedSessions(enriched, sessionOwners, bots)
     const items = annotateDoneHistoryDisk(
       filterDoneHistoryItems(enriched, {
         window,
@@ -2137,6 +2256,7 @@ export function deactivate(): void {
   timerStarted = false
   cached = null
   latestSnapshot = null
+  lastFullSessionBots = null
   workerAlertTracker.reset()
   lastSignature = ''
   previousNeedsYou = null

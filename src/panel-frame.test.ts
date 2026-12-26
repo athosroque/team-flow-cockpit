@@ -718,7 +718,7 @@ test('Bloco B: faixa de badges, Sessão amigável copiável e Descrição com or
   assert.ok(drawerBlock.includes('drawer-badges'))
   assert.ok(drawerBlock.includes('originBadgeHtml(item)'))
   assert.ok(drawerBlock.includes('repoBadge'))
-  assert.ok(drawerBlock.includes('drawerParticipantsHtml(item, bot, str, ownerValue, sessionValue)'))
+  assert.ok(drawerBlock.includes('drawerParticipantsHtml(item, bot, str, ownerValue, sessionValue, freshInsights)'))
   assert.ok(drawerBlock.includes('sessionValueHtml(item)'))
   assert.ok(drawerBlock.includes('descriptionHeading(item)'))
   const helpers = frame.slice(frame.indexOf('function descriptionHeading'), frame.indexOf('function originBadgeHtml'))
@@ -2988,7 +2988,7 @@ test('Drawer de Finalizados exibe todas as seções reais sem bloqueios doneItem
   assert.ok(drawerBlock.includes('descriptionHeading(item)'))
   assert.ok(drawerBlock.includes('${drawerExecutions(item, bot, freshInsights)}'))
   assert.ok(drawerBlock.includes('doneItem && doneCloseNote'))
-  assert.ok(drawerBlock.includes('drawerParticipantsHtml(item, bot, str, ownerValue, sessionValue)'))
+  assert.ok(drawerBlock.includes('drawerParticipantsHtml(item, bot, str, ownerValue, sessionValue, freshInsights)'))
   assert.ok(drawerBlock.includes('drawerFooter(item)'))
   for (const piece of [
     'drawerStageStepperHtml(item, str)',

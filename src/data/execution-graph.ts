@@ -17,6 +17,7 @@ import type {
 import {
   findBotByIdentity,
   resolveItemParticipants,
+  synthesizeItemParticipantSource,
   type ItemParticipantBot
 } from './item-flow'
 import { insightWorkerDisplay } from './item-insights-view'
@@ -652,65 +653,6 @@ function sessionKeysForSession(session: DelegatedSessionUsage): Array<string | u
   return [session.sessionId, session.chatId, session.messageId, session.handoffMessageId]
 }
 
-function synthesizeParticipantSource(
-  item: TaskFlowItem,
-  insightsHandoffs: readonly ItemInsightHandoff[]
-): NonNullable<Parameters<typeof resolveItemParticipants>[0]> {
-  const baseSessions = Array.isArray(item.usage?.delegatedSessions)
-    ? item.usage.delegatedSessions.slice()
-    : []
-  const seen = new Set<string>()
-  for (const session of baseSessions) {
-    for (const key of sessionKeysForSession(session)) {
-      const norm = normKey(key)
-      if (norm) seen.add(norm)
-    }
-  }
-  for (const handoff of insightsHandoffs) {
-    const keys = sessionKeysForHandoff(handoff)
-    const already = keys.some((key) => {
-      const norm = normKey(key)
-      return Boolean(norm) && seen.has(norm)
-    })
-    if (already) continue
-    const sessionId = cleanText(handoff.sessionId || handoff.chatId || handoff.id)
-    const messageId = cleanText(handoff.messageId || handoff.handoffMessageId || handoff.id)
-    if (!sessionId && !messageId) continue
-    baseSessions.push({
-      sessionId: sessionId || messageId,
-      messageId: messageId || sessionId,
-      ...(cleanText(handoff.chatId) ? { chatId: cleanText(handoff.chatId) } : {}),
-      ...(cleanText(handoff.subject) ? { subject: cleanText(handoff.subject) } : {}),
-      ...(typeof handoff.depth === 'number' ? { depth: handoff.depth } : {}),
-      ...(finiteTimestamp(handoff.createdAtMs) !== undefined ? { createdAtMs: handoff.createdAtMs } : {}),
-      ...(cleanText(handoff.targetBotId ?? handoff.botId)
-        ? { targetBotId: cleanText(handoff.targetBotId ?? handoff.botId) }
-        : {}),
-      ...(cleanText(handoff.targetBotName) ? { targetBotName: cleanText(handoff.targetBotName) } : {}),
-      ...(cleanText(handoff.targetBotFolder) ? { targetBotFolder: cleanText(handoff.targetBotFolder) } : {}),
-      ...(cleanText(handoff.targetBotHostId) ? { targetBotHostId: cleanText(handoff.targetBotHostId) } : {}),
-      ...(handoff.workerDispatchIds?.length ? { workerDispatchIds: handoff.workerDispatchIds } : {})
-    })
-    for (const key of keys) {
-      const norm = normKey(key)
-      if (norm) seen.add(norm)
-    }
-  }
-  return {
-    ownerBotId: item.ownerBotId,
-    ownerBotName: item.ownerBotName,
-    assigneeBotName: item.assigneeBotName ?? null,
-    handoffTargetBotId: item.handoffTargetBotId ?? null,
-    handoffTargetName: item.handoffTargetName ?? null,
-    chatId: item.chatId ?? null,
-    usage: {
-      delegatedSessions: baseSessions,
-      dispatches: item.usage?.dispatches
-    },
-    timelineNodes: item.timelineNodes ?? null
-  }
-}
-
 export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph {
   const localize = input.localize ?? ((text: string) => text)
   const item = input.item
@@ -735,7 +677,7 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
   }
 
   const participants = resolveItemParticipants(
-    synthesizeParticipantSource(item, insightHandoffs),
+    synthesizeItemParticipantSource(item, insightHandoffs),
     bots,
     input.sessionBots ?? null
   )

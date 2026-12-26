@@ -409,7 +409,7 @@ export function renderDrawer(): void {
       : issueLink || `<span class="muted">—</span>`
   const ownerValue = ownerDisplayHtml(item, bot)
   const sessionValue = item.chatId ? sessionValueHtml(item) : ''
-  const participantsValue = drawerParticipantsHtml(item, bot, str, ownerValue, sessionValue)
+  const participantsValue = drawerParticipantsHtml(item, bot, str, ownerValue, sessionValue, freshInsights)
   const drawerHost: { host: 'Local' | 'SSH'; hostKind: 'local' | 'ssh'; hostDetail?: string } =
     actionWorker
     ? (() => {

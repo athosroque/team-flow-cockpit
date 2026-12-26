@@ -214,7 +214,7 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   const scenario = loadScenarios().find((entry) => entry.id === 'drawer-item-insights')
   assert.ok(scenario)
   assert.equal(scenario.width, NARROW_WIDTH)
-  assert.deepEqual(scenario.drawerViewports, [NARROW_WIDTH, DRAWER_MID_WIDTH, WIDE_WIDTH])
+  assert.deepEqual(scenario.drawerViewports, [NARROW_WIDTH, 440, DRAWER_MID_WIDTH, WIDE_WIDTH])
   assertJsonPure(scenario.itemInsights)
 
   const insights = scenario.itemInsights

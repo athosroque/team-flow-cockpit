@@ -809,7 +809,13 @@ html, body {
 .owner-chip { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
 .owner-ident { display: inline-flex; flex-direction: column; gap: 1px; min-width: 0; max-width: 100%; }
 .owner-name { font-weight: 700; overflow-wrap: anywhere; }
-.owner-engine { gap: 4px; }
+.owner-engine {
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  overflow-wrap: normal;
+  word-break: normal;
+}
 .owner-model {
   font-family: var(--tf-mono);
   font-size: 9.5px;
@@ -858,6 +864,7 @@ html, body {
   align-items: stretch;
   min-width: 0;
 }
+.drawer-meta-participants { grid-column: 1 / -1; }
 .drawer-meta-cell {
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr);
@@ -910,6 +917,11 @@ html, body {
 }
 .drawer-flow { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 5px; min-width: 0; max-width: 100%; }
 .drawer-flow-bot { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; font-weight: 600; }
+.drawer-participant-step {
+  display: inline-flex; align-items: center; gap: 4px;
+  flex: 0 1 auto; min-width: 0; max-width: 100%;
+}
+.drawer-participant-step > .drawer-participant { min-width: 0; max-width: 100%; }
 .drawer-flow-bot .avatar, .drawer-participant-owner .avatar { flex: 0 0 auto; border-radius: 50%; overflow: hidden; }
 .drawer-flow-name { min-width: 0; overflow-wrap: anywhere; }
 .drawer-participant { flex: 0 1 auto; }

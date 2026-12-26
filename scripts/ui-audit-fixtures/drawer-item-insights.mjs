@@ -675,7 +675,7 @@ export function buildDrawerItemInsights() {
     }),
     itemInsights,
     doneHistoryItems,
-    drawerViewports: [NARROW_WIDTH, DRAWER_MID_WIDTH, WIDE_WIDTH],
+    drawerViewports: [NARROW_WIDTH, 440, DRAWER_MID_WIDTH, WIDE_WIDTH],
     setup: {
       clickAfterProbes: ['[data-toggle-drawer-done="1"]', '[data-toggle-drawer-audit="1"]']
     },
