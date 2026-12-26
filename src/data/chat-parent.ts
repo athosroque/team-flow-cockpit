@@ -143,16 +143,6 @@ export function chatParentKindFor(
   return 'chat'
 }
 
-export function chatParentTagText(
-  kind: ChatParentKind,
-  senderName: string | null | undefined,
-  locale: PanelLocale
-): string {
-  const strings = getPanelStrings(locale)
-  if (kind === 'handoff') return strings.chatParentTagHandoff((senderName ?? '').trim())
-  return strings.chatParentTagChat
-}
-
 export interface ChatParentMetaInput {
   contextPct?: number | null
   contextTokens?: number | null

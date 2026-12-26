@@ -822,17 +822,22 @@ export function copyableWorkerDispatchId(dispatchId: string | undefined): string
   return /^ctx_/i.test(id) ? id : ''
 }
 
-export function workerTaskChecklistSlotHtml(worker: WorkerExecution, str: PanelStrings): string {
+export function workerTaskChecklistSlotHtml(
+  worker: WorkerExecution,
+  str: PanelStrings,
+  extraClass = ''
+): string {
   const owner = workerChecklistOwnerId(worker)
   const key = taskChecklistKey('worker', owner)
-  return taskChecklistSlotHtml('worker', owner, key, worker.tasks, false, true, str)
+  return taskChecklistSlotHtml('worker', owner, key, worker.tasks, false, true, str, undefined, extraClass)
 }
 
 export function workerThread(
   worker: WorkerExecution,
   now: number,
   parentBot: BotNode,
-  linkedToDisplayedChat = false
+  linkedToDisplayedChat = false,
+  alignSessionTasks = false
 ): string {
   const activeLocale = activePanelLocale(panelState.snapshot)
   const str = getPanelStrings(activeLocale)
@@ -1009,9 +1014,6 @@ export function workerThread(
     reviewStatus && !activelyExecuting
       ? `<span class="pill thread-review-status ${reviewStatus.tone}" title="${esc(reviewStatus.title)}">${esc(reviewStatus.label)}</span>`
       : ''
-  const headBadgesHtml = reviewStatusHtml
-    ? `<div class="thread-head-badges" data-dom-key="thread-badges:${esc(worker.dispatchId)}">${reviewStatusHtml}</div>`
-    : ''
   const promptFull = (worker.fullPrompt ?? worker.prompt ?? '').trim()
   const showPedido = Boolean(isSession && worker.state === 'working' && promptFull)
   const pedidoMail = showPedido ? parseAgentMail(promptFull) : null
@@ -1038,7 +1040,9 @@ export function workerThread(
     : ''
   const childrenMarkup = childrenHtml(worker)
   const bodyContentHtml = `${attentionAlert}${pedidoLine}${toolLine}${messageLine}${progressLine}${childrenMarkup}`
-  const body = expanded && (isSession || bodyContentHtml.trim())
+  const hasSessionBodyDetail = Boolean(bodyContentHtml.trim() || worktreeInline)
+  const hasBodyDetail = isSession ? hasSessionBodyDetail : Boolean(bodyContentHtml.trim())
+  const body = expanded && hasBodyDetail
     ? `<div class="thread-body" data-dom-key="thread-body:${esc(worker.dispatchId)}">
         ${isSession ? legendHtml : ''}
         ${attentionAlert}
@@ -1064,16 +1068,23 @@ export function workerThread(
     ? `<div class="thread-peek-slot">${renderTerminalPeekHtml(peekState, activeLocale)}</div>`
     : ''
   const threadStateClass = threadStatusClass(worker, isOwnHomeThread)
+  const linkedThreadClass = !isSession && linkedToDisplayedChat ? ' is-worker-linked' : ''
   const activeThreadClass = activeChatSession
     ? ' is-chat-active'
     : activeWorkerThread
-      ? ` is-worker-active${linkedToDisplayedChat ? ' is-worker-linked' : ''}`
+      ? ' is-worker-active'
       : ''
-  const threadClass = `${threadStateClass}${attentionKind !== 'ok' ? ' permission' : ''}${isSession ? ' session' : ''}${activeThreadClass}`
+  const threadClass = `${threadStateClass}${attentionKind !== 'ok' ? ' permission' : ''}${isSession ? ' session' : ''}${activeThreadClass}${linkedThreadClass}`
+  const staleMarkup = staleHint(worker, now)
+  const staleIsVisible =
+    worker.state === 'working' &&
+    Boolean(worker.lastOutputAtMs) &&
+    worker.structuredHostOwned !== true &&
+    isStaleOutput(worker, now, staleThresholdMs)
   const threadMetaHtml = `<div class="thread-row-meta thread-head-meta">
       ${showHost ? hostPill(worker.host, worker.hostDetail, workerHostKind(worker)) : ''}
       <span class="pill thread-state ${threadStateClass}" title="${esc(stateTitle)}">${stateBody}</span>
-      ${staleHint(worker, now)}
+      ${staleMarkup}
     </div>`
   const threadRowsHtml = `<div class="thread-head">
       <div class="thread-row thread-row-1">
@@ -1082,12 +1093,12 @@ export function workerThread(
           ${itemButtonHtml}
           ${titleHtml}
         </div>
-        ${headBadgesHtml}
         ${threadMetaHtml}
       </div>
       <div class="thread-row thread-row-2">
         ${legendHtml}
         <div class="thread-row-meta thread-row-2-meta">
+          ${reviewStatusHtml}
           ${missCompactHtml}
           ${metricsToggleHtml}
         </div>
@@ -1158,18 +1169,29 @@ export function workerThread(
       active: activeChatSession,
       domKey: `chat-parent:${worker.dispatchId}`
     })
-    const sessionToggle = `<button type="button" class="thread-toggle thread-session-toggle" data-toggle-thread="${esc(worker.dispatchId)}" aria-expanded="${expanded ? 'true' : 'false'}" title="${expanded ? 'Recolher' : 'Expandir'} thread">${arrow}</button>`
     const tasksToggle = workerTaskToggleHtml(worker)
     const sessionModelHtml =
       isHandoffSession && workerModelMatchesBotHeader(worker, parentBot)
         ? ''
         : workerModelHtml(worker)
-    const sessionExtras = `<div class="thread-session-extra">${sessionToggle}${sessionModelHtml}${tasksToggle ? `<span class="thread-session-extra-meta">${tasksToggle}</span>` : ''}${staleHint(worker, now)}</div>`
+    const hasSessionExtrasVisible = Boolean(sessionModelHtml || tasksToggle || staleIsVisible)
+    const toggleLabel =
+      hasSessionBodyDetail && !hasSessionExtrasVisible
+        ? `<span class="thread-session-toggle-label">${esc(str.chatSessionDetailsLabel)}</span>`
+        : ''
+    const sessionToggle = hasSessionBodyDetail
+      ? `<button type="button" class="thread-toggle thread-session-toggle" data-toggle-thread="${esc(worker.dispatchId)}" aria-expanded="${expanded ? 'true' : 'false'}" title="${expanded ? 'Recolher' : 'Expandir'} thread">${arrow}${toggleLabel}</button>`
+      : ''
+    const sessionLineVisible = hasSessionBodyDetail || hasSessionExtrasVisible
+    const stalePart = sessionLineVisible ? staleMarkup : ''
+    const sessionExtras = sessionLineVisible
+      ? `<div class="thread-session-extra">${sessionToggle}${sessionModelHtml}${tasksToggle ? `<span class="thread-session-extra-meta">${tasksToggle}</span>` : ''}${stalePart}</div>`
+      : ''
     return `
     <div class="thread ${threadClass}" data-dom-key="thread:${esc(worker.dispatchId)}" data-thread-key="${esc(worker.dispatchId)}">
       ${barHtml}
       ${sessionExtras}
-      ${workerTaskChecklistSlotHtml(worker, str)}
+      ${workerTaskChecklistSlotHtml(worker, str, alignSessionTasks ? 'bot-chat-tasks-aligned' : '')}
       ${peekButton}
       ${toolLogPanelHtml}
       ${chartSlotHtml}

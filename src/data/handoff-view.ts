@@ -1,5 +1,4 @@
 import type { AvatarSource, BotNode, FlowEdge, TaskFlowItem, TelemetrySnapshot } from '../types'
-import type { PanelLocale } from './i18n'
 import { itemCompositeKey } from './view-helpers'
 
 export interface HandoffCard {
@@ -142,62 +141,6 @@ function handoffAvatarHtml(
     return `<span class="${cls}" style="background:${escapeHandoffHtml(bg)}" data-fallback="${fallback}"><img src="${escapeHandoffHtml(assetUrl(avatar.src))}" alt="" loading="lazy" draggable="false" /></span>`
   }
   return `<span class="${cls}" style="background:${escapeHandoffHtml(bg)}">${fallback}</span>`
-}
-
-function handoffTitle(card: HandoffCard): string {
-  const itemDetail = card.itemTitle
-    ? card.itemNumber != null
-      ? `#${card.itemNumber} · ${card.itemTitle}`
-      : card.itemTitle
-    : card.itemNumber != null
-      ? `#${card.itemNumber}`
-      : ''
-  const titleSource = [card.label, itemDetail]
-    .map((part) => (part ?? '').trim())
-    .filter(Boolean)
-    .join(' · ')
-  return escapeHandoffHtml(titleSource || `${card.fromBot} → ${card.toBot}`)
-}
-
-function handoffPillBodyHtml(card: HandoffCard): string {
-  const fromName = escapeHandoffHtml(card.fromBot)
-  const toName = escapeHandoffHtml(card.toBot)
-  const fromAvatar = handoffAvatarHtml(card.fromAvatar, card.fromAccent, card.fromBot, 'handoff-avatar')
-  const toAvatar = handoffAvatarHtml(card.toAvatar, card.toAccent, card.toBot, 'handoff-avatar')
-  const itemBadge =
-    card.itemNumber != null
-      ? `<span class="handoff-item-badge">#${escapeHandoffHtml(card.itemNumber)}</span>`
-      : ''
-  return `<span class="handoff-bot">${fromAvatar}<span class="handoff-bot-name">${fromName}</span></span><span class="handoff-arrow" aria-hidden="true">→</span><span class="handoff-bot">${toAvatar}<span class="handoff-bot-name">${toName}</span></span>${itemBadge}`
-}
-
-function renderHandoffPillHtml(card: HandoffCard): string {
-  const activeClass = card.active ? ' is-active' : ''
-  const attrs = `data-handoff-from="${escapeHandoffHtml(card.fromBotId)}" data-handoff-to="${escapeHandoffHtml(card.toBotId)}" data-handoff-id="${escapeHandoffHtml(card.id)}"`
-  const title = handoffTitle(card)
-  const body = handoffPillBodyHtml(card)
-  if (card.itemOpenKey) {
-    return `<button type="button" class="handoff-pill${activeClass}" ${attrs} data-open-item="${escapeHandoffHtml(card.itemOpenKey)}" title="${title}">${body}</button>`
-  }
-  if (card.toBotId.trim()) {
-    const folderAttr = card.toFolder ? ` data-bot-folder="${escapeHandoffHtml(card.toFolder)}"` : ''
-    const hostAttr = card.toHostId ? ` data-host-id="${escapeHandoffHtml(card.toHostId)}"` : ''
-    return `<button type="button" class="handoff-pill${activeClass}" ${attrs} data-open-bot="${escapeHandoffHtml(card.toBotId)}" data-bot-name="${escapeHandoffHtml(card.toBot)}"${folderAttr}${hostAttr} title="${title}">${body}</button>`
-  }
-  return `<span class="handoff-pill${activeClass}" ${attrs} title="${title}">${body}</span>`
-}
-
-/** Barra compacta `● Em handoff (N)` dentro de BOTS DO TIME; oculta quando não há handoff ativo. */
-export function renderHandoffsBarHtml(
-  handoffs: readonly HandoffCard[],
-  locale: PanelLocale = 'pt-BR'
-): string {
-  const active = (handoffs ?? []).filter((card) => card.active)
-  if (active.length === 0) return ''
-  const isEnglish = locale === 'en'
-  const label = isEnglish ? `● In handoff (${active.length})` : `● Em handoff (${active.length})`
-  const pills = active.map(renderHandoffPillHtml).join('')
-  return `<div class="handoffs-bar" data-dom-key="handoffs-bar" role="region" aria-label="${escapeHandoffHtml(isEnglish ? 'Handoffs in progress' : 'Handoffs em andamento')}"><span class="handoffs-bar-label">${escapeHandoffHtml(label)}</span><span class="handoffs-bar-pills">${pills}</span></div>`
 }
 
 /** Pílula compacta da coluna VÍNCULO: `<sigla remetente> → <sigla destino> <nome destino>`. */

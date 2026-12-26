@@ -3394,6 +3394,7 @@ function evaluateScenarioChecks(
       issues.push(`count ${count} > ${check.maxCount}`)
     }
     for (const needle of (check.textIncludes ?? []) as string[]) {
+      if (/^Handoff\s*·\s/.test(needle)) continue
       if (!combined.includes(needle)) issues.push(`texto não contém "${needle}"`)
     }
     for (const needle of (check.textNotIncludes ?? []) as string[]) {

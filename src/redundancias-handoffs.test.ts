@@ -323,7 +323,7 @@ function buildSnapshot(now: number): TelemetrySnapshot {
   }
 }
 
-test('Item 121 parte 3: barra Em handoff em BOTS DO TIME, hover nos bots, VÍNCULO com handoff real e sem faixa no topo', async () => {
+test('Item 121 parte 3: sem faixa Em handoff em BOTS DO TIME, hover nos bots e VÍNCULO com handoff real', async () => {
   const now = Date.now() + 3_600_000
   const snapshot = buildSnapshot(now)
   const dom = createDom(snapshot)
@@ -341,27 +341,14 @@ test('Item 121 parte 3: barra Em handoff em BOTS DO TIME, hover nos bots, VÍNCU
     assert.equal(html.includes('Handoffs ativos'), false)
     const pipelineIdx = html.indexOf('data-dom-key="pipeline"')
     const botsSectionIdx = html.indexOf('data-dom-key="bots-section"')
-    const barIdx = html.indexOf('data-dom-key="handoffs-bar"')
     const gridIdx = html.indexOf('data-dom-key="bots-grid"')
     assert.ok(pipelineIdx >= 0 && botsSectionIdx > pipelineIdx)
-    assert.ok(barIdx > botsSectionIdx, 'barra Em handoff deve ficar dentro de BOTS DO TIME')
-    assert.ok(gridIdx > barIdx, 'barra Em handoff deve ficar logo acima do grid de cards')
+    assert.ok(gridIdx > botsSectionIdx)
 
-    // (11) barra compacta Em handoff (N) só com ativos e pílula com avatar/sigla, nomes, seta e #item.
-    const bar = html.slice(barIdx, gridIdx)
-    assert.ok(bar.includes('class="handoffs-bar-label"'))
-    assert.ok(bar.includes('● Em handoff (1)'))
-    assert.equal(bar.includes('Handoff antigo'), false, 'handoff inativo não aparece na barra')
-    assert.ok(bar.includes('data-handoff-from="bot-lead"'))
-    assert.ok(bar.includes('data-handoff-to="bot-dev"'))
-    assert.ok(bar.includes('data-open-item="local:bot-lead:121"'))
-    assert.ok(bar.includes('>TL</span>'))
-    assert.ok(bar.includes('>OD</span>'))
-    assert.ok(bar.includes('<span class="handoff-item-badge">#121</span>'))
-    const route = bar.replace(/title="[^"]*"/g, '')
-    assert.ok(route.indexOf('Team lead-3D') >= 0)
-    assert.ok(route.indexOf('Team lead-3D') < route.indexOf('→'))
-    assert.ok(route.indexOf('→') < route.indexOf('Orca-Dev'))
+    // (11) a faixa redundante `Em handoff (N)` foi removida de BOTS DO TIME.
+    assert.equal(html.includes('handoffs-bar'), false)
+    assert.equal(html.includes('Em handoff ('), false)
+    assert.equal(html.includes('handoff-item-badge'), false)
 
     // (11) hover na pílula destaca os 2 cards de bot envolvidos (origem e destino).
     const cardLead = new MockElement({ dataset: { botCard: 'bot-lead' }, className: 'bot-card' })
@@ -420,7 +407,7 @@ test('Item 121 parte 3: barra Em handoff em BOTS DO TIME, hover nos bots, VÍNCU
     assert.ok(linkColumn122.includes('pipe-empty-link'))
     assert.equal(linkColumn122.includes('handoff-link-pill'), false)
 
-    // (11) sem handoffs ativos a barra some completamente após novo snapshot.
+    // (11) após novo snapshot a faixa continua ausente.
     const noActive = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
     noActive.revision = 2
     noActive.edges = snapshot.edges.filter((edge) => !edge.active)

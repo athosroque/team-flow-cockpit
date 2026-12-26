@@ -3040,7 +3040,7 @@ test('Item 152: chats paralelos, worker e Item clicáveis; seta e pílula ctx ap
     assert.equal(runningThread.includes('thread-chat-open'), false)
     assert.ok(runningThread.includes('data-chat-id="chat-running"'))
     assert.ok(runningThread.includes('metrics-dd-btn'))
-    assert.ok(runningThread.includes('data-toggle-thread="session:bot-click:chat-running"'))
+    assert.equal(runningThread.includes('data-toggle-thread="session:bot-click:chat-running"'), false)
     assert.ok(runningThread.includes('chat-origin-avatar-fallback'))
     const noChatThread = sliceThread(html, 'session:outro-bot:sem-chat')
     assert.ok(noChatThread.includes('<span class="bot-secondary-chat-main bot-secondary-chat-static"'))
@@ -3149,7 +3149,7 @@ test('Item 152: chats paralelos, worker e Item clicáveis; seta e pílula ctx ap
     dom.requests.length = 0
     const pillTarget = new MockElement({ dataset: { toggleThread: 'session:bot-click:chat-running' } })
     dom.root.dispatch('click', { target: pillTarget })
-    assert.equal(dom.root.innerHTML.includes('thread-body:session:bot-click:chat-running'), true)
+    assert.equal(dom.root.innerHTML.includes('thread-body:session:bot-click:chat-running'), false)
     assert.equal(
       dom.requests.some((request) => request.name === 'action:open-bot' || request.name === 'action:open-workspace'),
       false
@@ -4094,7 +4094,8 @@ test('Item 174: barra-pai de Handoff tem 2 alvos distintos (origem por originSes
     const originBtn = /<button[^>]*class="bot-secondary-chat-origin bot-secondary-chat-origin-link"[^>]*>([\s\S]*?)<\/button>/.exec(row)
     assert.ok(originBtn)
     assert.ok(originBtn![1].includes('chat-origin-avatar'))
-    assert.ok(originBtn![1].includes('Handoff · Dev'))
+    assert.equal(originBtn![1].includes('bot-secondary-chat-tag'), false)
+    assert.equal(originBtn![1].includes('Handoff'), false)
     assert.equal(originBtn![1].includes('Ajustar layout do painel'), false)
     const titleBtn = /<button[^>]*class="bot-secondary-chat-link"[^>]*>([\s\S]*?)<\/button>/.exec(row)
     assert.ok(titleBtn)
@@ -4103,7 +4104,9 @@ test('Item 174: barra-pai de Handoff tem 2 alvos distintos (origem por originSes
 
     // Barra da sessão viva de handoff também separa os 2 alvos.
     const session = sliceThread(html, 'session:bot-owner:chat-run')
-    assert.equal((session.match(/<button/g) ?? []).length, 3) // origin + title + thread-session-toggle
+    assert.equal((session.match(/<button/g) ?? []).length, 2) // origin + title
+    assert.equal(session.includes('thread-session-toggle'), false)
+    assert.equal(session.includes('thread-session-extra'), false)
     assert.ok(session.includes('class="bot-secondary-chat-origin bot-secondary-chat-origin-link"'))
     assert.ok(session.includes('data-open-bot="bot-dev"'))
     assert.ok(session.includes('data-chat-id="22222222-2222-4222-8222-222222222222"'))
@@ -4182,6 +4185,8 @@ test('Item 174: barra-pai de Handoff em EN usa tooltips i18n dos 2 alvos distint
     assert.ok(row.includes('class="bot-secondary-chat-origin bot-secondary-chat-origin-link"'))
     assert.ok(row.includes('title="Open origin chat: Dev"'))
     assert.ok(row.includes('aria-label="Open origin chat: Dev"'))
+    assert.equal(row.includes('bot-secondary-chat-tag'), false)
+    assert.equal(row.includes('Handoff ·'), false)
     assert.ok(row.includes('title="Open bot chat"'))
     assert.ok(row.includes('aria-label="Open bot chat"'))
     assert.ok(row.includes('title="Ajustar layout do painel">Ajustar layout do painel</span>'))
@@ -4797,7 +4802,9 @@ test('Item 170: chat-pai Handoff roxo acima de múltiplos workers filhos com con
     const card = sliceCard(html, 'bot-orca-dev')
     assert.ok(card.includes('data-chat-node="recent:bot-orca-dev" data-chat-kind="handoff" data-chat-source="recent"'))
     assert.ok(card.includes('bot-chat-parent-handoff'))
-    assert.ok(card.includes('Handoff · Team lead'))
+    assert.equal(card.includes('Handoff ·'), false)
+    assert.equal(card.includes('bot-secondary-chat-tag'), false)
+    assert.ok(card.includes('class="bot-secondary-chat-origin bot-secondary-chat-origin-static"'))
     assert.ok(card.includes('Revisar item 169'))
     assert.ok(card.includes('ctx 5% · 7r'))
     assert.ok(card.includes('· há 5m'))
@@ -4923,7 +4930,9 @@ test('Item 170: chats Handoff/diretos sem workers usam a mesma barra compacta se
   try {
     const html = dom.root.innerHTML
     const handoffOnly = sliceCard(html, 'bot-handoff-only')
-    assert.ok(handoffOnly.includes('Handoff · Team lead'))
+    assert.equal(handoffOnly.includes('Handoff ·'), false)
+    assert.equal(handoffOnly.includes('bot-secondary-chat-tag'), false)
+    assert.ok(handoffOnly.includes('bot-secondary-chat-origin-static'))
     assert.ok(handoffOnly.includes('Handoff sem workers'))
     assert.ok(handoffOnly.includes('ctx 8% · 2r'))
     assert.ok(handoffOnly.includes('· há 2m'))
@@ -4935,7 +4944,7 @@ test('Item 170: chats Handoff/diretos sem workers usam a mesma barra compacta se
 
     const fallback = sliceCard(html, 'bot-handoff-fallback')
     assert.ok(fallback.includes('data-chat-kind="handoff"'))
-    assert.ok(fallback.includes('<span class="bot-secondary-chat-tag">Handoff</span>'))
+    assert.equal(fallback.includes('bot-secondary-chat-tag'), false)
     assert.equal(fallback.includes('Handoff ·'), false)
     assert.ok(fallback.includes('ctx 5%'))
     assert.equal(fallback.includes('4r'), false)
@@ -4998,7 +5007,9 @@ test('Item 170: patchTelemetryDom preserva Tools, ctx/Gráfico e Tarefas dos wor
     const patchedSlot = parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-orca-dev').innerHTML
     assert.ok(patchedSlot.includes('Revisar item 169 atualizado'))
     assert.equal(patchedSlot.includes('Revisar item 169</span>'), false)
-    assert.ok(patchedSlot.includes('Handoff · Team lead'))
+    assert.equal(patchedSlot.includes('Handoff ·'), false)
+    assert.equal(patchedSlot.includes('bot-secondary-chat-tag'), false)
+    assert.ok(patchedSlot.includes('bot-secondary-chat-origin-static'))
     assert.ok(patchedSlot.includes('ctx 5% · 7r'))
     const patched = sliceCard(dom.root.innerHTML, 'bot-orca-dev')
     assert.equal(dom.root.innerHTML, expandedHtml)
@@ -5408,5 +5419,208 @@ test('Item 175: prefixo duplicado com acentos e espacos preserva o complemento r
     assert.equal(html.includes('>Complemento rea<'), false)
   } finally {
     dom.dispose()
+  }
+})
+
+test('Item 176: barra-pai de Handoff sem pill textual, avatar de origem clicável e sem caret órfão', async () => {
+  const snapshot = item175HandoffSnapshot()
+  const bot = snapshot.bots.find((entry) => entry.id === 'bot-handoff-175')!
+  const session = bot.activeWorkers.find(
+    (entry) => entry.kind === 'session' && entry.chatId === 'chat-handoff-175'
+  )!
+  delete (session as { prompt?: string }).prompt
+  delete (session as { fullPrompt?: string }).fullPrompt
+  delete (session as { worktreeBranch?: string }).worktreeBranch
+  session.originSessionId = '44444444-4444-4444-8444-444444444444'
+  const dom = createDom(snapshot)
+  try {
+    await mountPanelFrameFresh('item176-handoff-clean')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    const html = dom.root.innerHTML
+    const card = sliceCard(html, 'bot-handoff-175')
+    const thread = sliceThread(html, session.dispatchId)
+    assert.ok(thread.includes('data-chat-kind="handoff"'))
+    assert.ok(thread.includes('class="bot-secondary-chat-origin bot-secondary-chat-origin-link"'))
+    assert.ok(thread.includes('data-open-origin-chat="1"'))
+    assert.ok(thread.includes('title="Abrir chat de origem: Team lead"'))
+    assert.ok(thread.includes('aria-label="Abrir chat de origem: Team lead"'))
+    assert.ok(thread.includes('class="bot-secondary-chat-link'))
+    assert.equal(thread.includes('bot-secondary-chat-tag'), false)
+    assert.equal(thread.includes('Handoff ·'), false)
+    assert.ok(thread.includes('bot-secondary-chat-time'))
+    assert.equal(card.includes('Handoff ·'), false)
+    assert.equal(card.includes('bot-chat-children'), false)
+    assert.equal(thread.includes('thread-session-toggle'), false)
+    assert.equal(thread.includes('thread-session-extra'), false)
+    assert.equal(thread.includes('thread-body'), false)
+    assert.equal(thread.includes('▸'), false)
+  } finally {
+    dom.dispose()
+  }
+})
+
+test('Item 176: BOTS DO TIME não renderiza faixa redundante Em handoff (N)', async () => {
+  const snapshot = item170Snapshot()
+  snapshot.edges = [
+    {
+      id: 'edge-176-active',
+      fromBotId: 'bot-team-lead',
+      toBotId: 'bot-orca-dev',
+      kind: 'handoff',
+      active: true,
+      label: 'Revisar item 169'
+    }
+  ]
+  const dom = createDom(snapshot)
+  try {
+    await mountPanelFrameFresh('item176-no-handoffs-bar')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    const html = dom.root.innerHTML
+    assert.ok(html.includes('data-dom-key="bots-grid"'))
+    assert.equal(html.includes('handoffs-bar'), false)
+    assert.equal(html.includes('Em handoff ('), false)
+    assert.equal(html.includes('In handoff ('), false)
+    assert.equal(html.includes('handoff-item-badge'), false)
+  } finally {
+    dom.dispose()
+  }
+})
+
+test('Item 176: L1 do worker exibe só status do worker, status do item fica na L2 e árvore tem 1 dot por filho', async () => {
+  const snapshot = item170Snapshot()
+  const orcaDev = snapshot.bots.find((bot) => bot.id === 'bot-orca-dev')!
+  const workerA = orcaDev.activeWorkers.find((worker) => worker.dispatchId === 'ctx_h1')!
+  workerA.state = 'succeeded'
+  workerA.rawState = 'succeeded'
+  snapshot.items = [
+    {
+      number: 169,
+      title: 'Validar entrega do item 169',
+      ownerBotId: 'bot-orca-dev',
+      ownerBotName: 'Orca-Dev',
+      currentStage: 'release',
+      nextStepLabel: 'Aguardar revisão',
+      status: 'waiting',
+      progressPct: 100,
+      linkedDispatches: ['ctx_h1'],
+      createdAtMs: NOW - 10 * 60_000,
+      updatedAtMs: NOW - 60_000
+    }
+  ]
+  const dom = createDom(snapshot)
+  try {
+    await mountPanelFrameFresh('item176-worker-l1')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    const html = dom.root.innerHTML
+    const card = sliceCard(html, 'bot-orca-dev')
+    const thread = sliceThread(html, 'ctx_h1')
+    const l1Start = thread.indexOf('class="thread-row thread-row-1"')
+    const l2Start = thread.indexOf('class="thread-row thread-row-2"')
+    const l3Start = thread.indexOf('class="thread-row thread-row-3"')
+    assert.ok(l1Start >= 0 && l2Start > l1Start && l3Start > l2Start)
+    const row1 = thread.slice(l1Start, l2Start)
+    const row2 = thread.slice(l2Start, l3Start)
+    assert.ok(row1.includes('thread-state'))
+    assert.ok(row1.includes('Concluído'))
+    const meta = /<div class="thread-row-meta thread-head-meta">([\s\S]*?)<\/div>/.exec(row1)
+    assert.ok(meta)
+    assert.ok(meta![1].includes('thread-state'))
+    assert.equal(meta![1].includes('thread-review-status'), false)
+    assert.equal(meta![1].includes('Aguardando'), false)
+    assert.equal(row1.includes('thread-head-badges'), false)
+    assert.ok(row2.includes('thread-review-status st-wait'))
+    assert.ok(row2.includes('Aguardando'))
+    assert.ok(thread.includes('class="thread st-done is-worker-linked"'))
+    assert.equal((card.match(/data-dom-key="chat-dot:ctx_h1"/g) ?? []).length, 1)
+    assert.equal((card.match(/data-dom-key="chat-dot:ctx_h2"/g) ?? []).length, 1)
+    assert.equal((card.match(/class="bot-chat-dot"/g) ?? []).length, 2)
+    const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+    assert.match(css, /\.bot-chat-children \.thread\.is-worker-linked::before\s*\{[^}]*display:\s*none;/s)
+  } finally {
+    dom.dispose()
+  }
+})
+
+test('Item 176: Tarefas do chat-pai abaixo de workers herda alinhamento exato do subcard', async () => {
+  const snapshot = item170Snapshot()
+  const orcaDev = snapshot.bots.find((bot) => bot.id === 'bot-orca-dev')!
+  orcaDev.recentNonHomeChat!.tasks = item151Checklist([
+    ['Abrir arquivo', 'pending'],
+    ['Implementar painel', 'pending'],
+    ['Validar árvore', 'pending'],
+    ['Rodar testes', 'pending'],
+    ['Reportar entrega', 'pending']
+  ])
+  const dom = createDom(snapshot)
+  try {
+    await mountPanelFrameFresh('item176-tasks-aligned')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    const card = sliceCard(dom.root.innerHTML, 'bot-orca-dev')
+    assert.ok(card.includes('data-chat-children="recent:bot-orca-dev"'))
+    assert.ok(
+      card.includes(
+        '<div class="task-checklist-slot bot-chat-tasks-aligned" data-task-checklist-slot="bot-chat:chat-handoff-170"'
+      )
+    )
+    assert.ok(card.includes('data-task-checklist-scope="bot-chat"'))
+    const childPos = card.indexOf('data-chat-child="ctx_h1"')
+    const tasksPos = card.indexOf('task-checklist-slot bot-chat-tasks-aligned')
+    assert.ok(childPos >= 0 && tasksPos > childPos)
+  } finally {
+    dom.dispose()
+  }
+})
+
+test('Item 176: Tarefas do chat-pai sem worker e Tarefas da sessão com filho preservam alinhamento correto', async () => {
+  const snapshot = item170Snapshot()
+  const handoffOnly = snapshot.bots.find((bot) => bot.id === 'bot-handoff-only')!
+  handoffOnly.recentNonHomeChat!.tasks = item151Checklist([['Tarefa única', 'pending']])
+  const sessionSnapshot = item175HandoffSnapshot()
+  const handoffBot = sessionSnapshot.bots.find((bot) => bot.id === 'bot-handoff-175')!
+  const session = handoffBot.activeWorkers.find(
+    (entry) => entry.kind === 'session' && entry.chatId === 'chat-handoff-175'
+  )!
+  session.tasks = item151Checklist([['Abrir check', 'pending']])
+  handoffBot.activeWorkers.push({
+    ...item145Worker('bot-handoff-175', 'Orca-Dev', 'ctx_child_175', 'opencode', 'Worker filho'),
+    creatorSessionId: 'chat-handoff-175'
+  })
+  const dom = createDom(snapshot)
+  try {
+    await mountPanelFrameFresh('item176-tasks-alone')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    const alone = sliceCard(dom.root.innerHTML, 'bot-handoff-only')
+    assert.ok(alone.includes('<div class="task-checklist-slot" data-task-checklist-slot="bot-chat:chat-handoff-only"'))
+    assert.equal(alone.includes('bot-chat-tasks-aligned'), false)
+  } finally {
+    dom.dispose()
+  }
+  const sessionDom = createDom(sessionSnapshot)
+  try {
+    await mountPanelFrameFresh('item176-tasks-session')
+    for (let turn = 0; turn < 10 && !sessionDom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    const html = sessionDom.root.innerHTML
+    const sessionThread = sliceThread(html, session.dispatchId)
+    assert.ok(
+      sessionThread.includes(
+        '<div class="task-checklist-slot bot-chat-tasks-aligned" data-task-checklist-slot="worker:session:bot-handoff-175:chat-handoff-175"'
+      )
+    )
+    const childThread = sliceThread(html, 'ctx_child_175')
+    assert.ok(childThread.includes('is-worker-linked'))
+  } finally {
+    sessionDom.dispose()
   }
 })

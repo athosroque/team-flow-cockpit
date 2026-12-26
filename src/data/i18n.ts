@@ -192,8 +192,8 @@ export interface PanelStrings {
   botCardDelegationPillWorkerShort: (count: number) => string
   botCardDelegationPillChatShort: string
   botCardHandoffChatLabel: string
-  chatParentTagHandoff: (sender: string) => string
   chatParentTagChat: string
+  chatSessionDetailsLabel: string
   chatParentOriginTooltip: (sender: string) => string
   chatParentBotTooltip: string
   chatParentTimeNow: string
@@ -456,8 +456,8 @@ const PT_BR: PanelStrings = {
   botCardDelegationPillWorkerShort: (count) => `⚡ ${count}w`,
   botCardDelegationPillChatShort: '💬',
   botCardHandoffChatLabel: 'Chat de handoff',
-  chatParentTagHandoff: (sender) => (sender ? `Handoff · ${sender}` : 'Handoff'),
   chatParentTagChat: 'Chat',
+  chatSessionDetailsLabel: 'Detalhes',
   chatParentOriginTooltip: (sender) => `Abrir chat de origem: ${sender}`,
   chatParentBotTooltip: 'Abrir chat do bot',
   chatParentTimeNow: 'agora',
@@ -725,8 +725,8 @@ const EN: PanelStrings = {
   botCardDelegationPillWorkerShort: (count) => `⚡ ${count}w`,
   botCardDelegationPillChatShort: '💬',
   botCardHandoffChatLabel: 'Handoff chat',
-  chatParentTagHandoff: (sender) => (sender ? `Handoff · ${sender}` : 'Handoff'),
   chatParentTagChat: 'Chat',
+  chatSessionDetailsLabel: 'Details',
   chatParentOriginTooltip: (sender) => `Open origin chat: ${sender}`,
   chatParentBotTooltip: 'Open bot chat',
   chatParentTimeNow: 'now',
