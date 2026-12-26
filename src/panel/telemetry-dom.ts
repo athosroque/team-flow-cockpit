@@ -863,6 +863,28 @@ export function updateHostFilterDom(snap: TelemetrySnapshot): void {
   )
 }
 
+/** Preserva o estado expandido/recolhido de "Pronto quando" no Drawer durante refreshes ao vivo. */
+export function syncDrawerDoneStateDom(): void {
+  if (panelState.drawer.hidden) return
+  const key = currentDrawerItemKey()
+  if (!key) return
+  const expanded = panelState.expandedDrawerDone.has(key)
+  const box = panelState.drawer.querySelector<HTMLElement>('[data-dom-key="drawer-done"]')
+  if (!box) return
+  const state = expanded ? 'expanded' : 'collapsed'
+  if (box.getAttribute('data-drawer-done-state') !== state) {
+    box.setAttribute('data-drawer-done-state', state)
+  }
+  const open = expanded ? 'true' : 'false'
+  if (box.getAttribute('data-open') !== open) box.setAttribute('data-open', open)
+  const toggle = box.querySelector<HTMLElement>('[data-toggle-drawer-done="1"]')
+  if (toggle && toggle.getAttribute('aria-expanded') !== open) {
+    toggle.setAttribute('aria-expanded', open)
+  }
+  const body = box.querySelector<HTMLElement>('[data-dom-key="drawer-done-body"]')
+  if (body && body.hidden !== !expanded) body.hidden = !expanded
+}
+
 /** Atualiza só o micro-chip/popover de telemetria sem repintar o DOM inteiro. */
 export function patchTelemetryDom(snap: TelemetrySnapshot): void {
   const previousActivities = panelState.activeCardActivitiesByBotId
@@ -875,6 +897,7 @@ export function patchTelemetryDom(snap: TelemetrySnapshot): void {
     updateNeedsYouDom(snap)
     updateTaskChecklistDom(snap)
     updateHostFilterDom(snap)
+    syncDrawerDoneStateDom()
   } finally {
     panelState.activeCardActivitiesByBotId = previousActivities
   }

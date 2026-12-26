@@ -1,6 +1,6 @@
 import { agentIconFor } from '../data/agent-icons'
 import { deterministicAccentFor, mascotAssetFor } from '../data/bot-registry'
-import { formatInlinePlain, renderDescriptionHtml, renderDoneMeans, renderNextStepFlow, resolveDescriptionOrigin } from '../data/drawer-text'
+import { formatDrawerFooterStamps, formatInlinePlain, renderDescriptionHtml, renderDoneCriteriaNumbered, renderNextStepFlow, resolveDescriptionOrigin, splitDoneCriteria } from '../data/drawer-text'
 import { translateUiTextToEnglish, type PanelStrings } from '../data/i18n'
 import {
   findBotByIdentity,
@@ -12,13 +12,13 @@ import {
 import { insightWorkerDisplay, insightWorkerMetaHtml } from '../data/item-insights-view'
 import type { PrChecksDisplay } from '../data/pr-ci-filters'
 import { friendlyDispatchLabel, technicalIdCopyTitle, type WorkerOrdinalIndex } from '../data/subcard-view'
-import { formatDispatchDuration, formatDurationCoarse, formatItemCacheHitLabel, formatItemDuration, formatTokenCount, formatTokenUsageBreakdown, formatTokenUsageInline, hasTokenUsage, itemCacheHitSummary, summarizeDispatchDurations } from '../data/usage-format'
+import { formatDispatchDuration, formatDurationCoarse, formatItemCacheHitLabel, formatItemDuration, formatTokenCount, formatTokenUsageBreakdown, formatTokenUsageInline, formatCostUsdApprox, hasTokenUsage, itemCacheHitSummary, itemCostUsd, itemExecutionElapsedMs, itemExecutionStartedAtMs, itemQueueWaitMs, itemTelemetryState, summarizeDispatchDurations } from '../data/usage-format'
 import { DEFAULT_ROUND_BARS, cacheHitRate, contextTier, contextTierLabel, effectiveContextCap, formatContextPercent, formatRoundCount, formatRoundToken, formatSeriesSummary, formatTokenUsageWithCache } from '../data/usage-rounds'
-import { classifyEffort, engineLabel, formatBrasiliaDateTime, formatBrasiliaFooterStamps, formatBrasiliaShortDateTime, formatUtcTimesToBrasilia, isValidTimestampMs, normalizeStatusKey, resolveExecutionModel, shortModelDisplayName, shortModelName, translatePrChecks, workerAttentionKind, workerStateLabel, workerStateTone } from '../data/view-helpers'
+import { classifyEffort, engineLabel, formatBrasiliaDateTime, formatBrasiliaHourMinute, formatBrasiliaShortDateTime, formatUtcTimesToBrasilia, isValidTimestampMs, normalizeStatusKey, resolveExecutionModel, shortModelDisplayName, shortModelName, taskStatusLabel, translatePrChecks, workerAttentionKind, workerStateLabel, workerStateTone } from '../data/view-helpers'
 import { type AvatarSource, type BotNode, type DelegatedSessionUsage, type DispatchUsage, type ItemInsightHandoff, type ItemInsightWorker, type ItemInsights, type ItemTimelineNode, type ItemUsage, type TaskFlowItem, type TokenUsageSummary } from '../types'
 import { cacheHitPillHtml, dispatchUsageHtml, roundBarsHtml } from './charts'
 import { buildDrawerExecutionGraph, renderExecutionGraphBlockHtml } from './execution-graph'
-import { activePanelLocale, assetUrl, avatarHtml, botEngineName, currentDrawerItemKey, currentWorkerOrdinalIndexForItem, engineIconTag, esc, modelStatusHint, panelStrings, realBotModelText, relativeNow } from './shared'
+import { activePanelLocale, assetUrl, avatarHtml, botEngineName, currentDrawerItemKey, currentWorkerOrdinalIndexForItem, engineIconTag, esc, modelStatusHint, panelStrings, realBotModelText, relativeNow, statusPill } from './shared'
 import { panelState } from './state'
 import { relativeAgo } from './time-format'
 import { findActiveWorkerForDispatch } from './worker-lookup'
@@ -65,6 +65,8 @@ export function inspectorIcon(name: InspectorIconName): string {
 export interface DrawerMetaCellOptions {
   className?: string
   title?: string
+  heading?: string
+  badgeHtml?: string
 }
 
 /** Célula compacta do grid de metadados do Drawer (substitui a tabela verbosa antiga). */
@@ -114,7 +116,8 @@ export function drawerMetaCell(
   options: DrawerMetaCellOptions = {}
 ): string {
   const className = options.className ? ` ${options.className}` : ''
-  return `<div class="drawer-meta-cell${className}" data-dom-key="prop:${esc(name)}:${esc(label)}" role="group"${options.title ? ` title="${esc(options.title)}"` : ''}>${inspectorIcon(name)}<span class="drawer-meta-label">${esc(label)}</span><span class="drawer-meta-value">${value}</span></div>`
+  const heading = options.heading ?? label
+  return `<div class="drawer-meta-cell${className}" data-dom-key="prop:${esc(name)}:${esc(label)}" role="group"${options.title ? ` title="${esc(options.title)}"` : ''}><div class="drawer-meta-head">${inspectorIcon(name)}<span class="drawer-meta-label">${esc(heading)}</span>${options.badgeHtml ?? ''}</div><div class="drawer-meta-value">${value}</div></div>`
 }
 
 export type DrawerStageIndex = 1 | 2 | 3 | 4
@@ -210,7 +213,22 @@ export function drawerParticipantChipHtml(
   const roleLabel = participantRoleLabel(participant.role, str)
   const title = `${participant.botName} (${roleLabel})`
   const key = participant.botId || participant.botName
-  return `<span class="drawer-flow-bot drawer-participant is-${participant.role}" data-dom-key="participant:${esc(key)}" data-participant-role="${participant.role}" data-participant-tone="${participant.tone}" title="${esc(title)}">${avatarHtml(participant.avatar, participant.accentHex, participant.botName, 'xs')}<span class="drawer-flow-name">${esc(participant.botName)}</span></span>`
+  const inner = `${avatarHtml(participant.avatar, participant.accentHex, participant.botName, 'xs')}<span class="drawer-flow-name">${esc(participant.botName)}</span>`
+  if (participant.chatId && participant.botId) {
+    return `<button type="button" class="drawer-flow-bot drawer-participant drawer-participant-link is-${participant.role}" data-dom-key="participant:${esc(key)}" data-participant-role="${participant.role}" data-participant-tone="${participant.tone}" data-open-bot="${esc(participant.botId)}" data-bot-name="${esc(participant.botName)}" data-bot-folder="${esc(participant.folder ?? '')}" data-chat-id="${esc(participant.chatId)}"${participant.hostId ? ` data-host-id="${esc(participant.hostId)}"` : ''} title="${esc(title)}">${inner}</button>`
+  }
+  return `<span class="drawer-flow-bot drawer-participant is-${participant.role}" data-dom-key="participant:${esc(key)}" data-participant-role="${participant.role}" data-participant-tone="${participant.tone}" title="${esc(title)}">${inner}</span>`
+}
+
+export function drawerParticipantsFor(
+  item: TaskFlowItem,
+  insights?: ItemInsights
+): ItemParticipantBot[] {
+  return resolveItemParticipants(
+    synthesizeItemParticipantSource(item, insights?.handoffs ?? []),
+    panelState.snapshot?.bots ?? [],
+    panelState.snapshot?.sessionBots ?? null
+  )
 }
 
 export function drawerParticipantsHtml(
@@ -221,25 +239,25 @@ export function drawerParticipantsHtml(
   sessionHtml = '',
   insights?: ItemInsights
 ): string {
-  const participants = resolveItemParticipants(
-    synthesizeItemParticipantSource(item, insights?.handoffs ?? []),
-    panelState.snapshot?.bots ?? [],
-    panelState.snapshot?.sessionBots ?? null
-  )
+  const participants = drawerParticipantsFor(item, insights)
   const tooltip = participantsTooltip(participants, str)
   const chain =
     participants.length > 0
       ? participants
           .map((participant, index) => {
+            const key = participant.botId || participant.botName
+            const ownerTitle = `${participant.botName} (${str.participantRoleOwner})`
+            const canOpenOwner = participant.chatId && participant.botId && ownerBot && ownerHtml
             const chip =
               participant.isOwner && ownerBot && ownerHtml
-                ? `<span class="drawer-participant drawer-participant-owner is-owner" data-participant-role="owner" data-participant-tone="${participant.tone}" title="${esc(`${participant.botName} (${str.participantRoleOwner})`)}">${ownerHtml}</span>`
+                ? canOpenOwner
+                  ? `<button type="button" class="drawer-participant drawer-participant-owner is-owner drawer-participant-link" data-participant-role="owner" data-participant-tone="${participant.tone}" data-open-bot="${esc(participant.botId)}" data-bot-name="${esc(participant.botName)}" data-bot-folder="${esc(participant.folder ?? ownerBot.folder ?? '')}" data-chat-id="${esc(participant.chatId)}"${participant.hostId ? ` data-host-id="${esc(participant.hostId)}"` : ''} title="${esc(ownerTitle)}">${ownerHtml}</button>`
+                  : `<span class="drawer-participant drawer-participant-owner is-owner" data-participant-role="owner" data-participant-tone="${participant.tone}" title="${esc(ownerTitle)}">${ownerHtml}</span>`
                 : drawerParticipantChipHtml(participant, str)
             const arrow =
               index < participants.length - 1
                 ? '<span class="next-arrow drawer-participant-arrow" aria-hidden="true">→</span>'
                 : ''
-            const key = participant.botId || participant.botName
             return `<span class="drawer-participant-step" data-dom-key="participant-step:${esc(key)}">${chip}${arrow}</span>`
           })
           .join('')
@@ -397,20 +415,60 @@ export function itemUsageStamps(usage: ItemUsage): string {
   return parts.join(' → ')
 }
 
+export function drawerTelemetryBadgeHtml(
+  usage: ItemUsage | null | undefined,
+  str: PanelStrings
+): string {
+  const state = itemTelemetryState(usage)
+  if (state === 'live') {
+    return `<span class="drawer-telemetry-badge is-live" data-telemetry-badge="live" title="${esc(str.drawerTelemetryLiveTitle)}">${esc(str.drawerTelemetryLive)}</span>`
+  }
+  if (state === 'partial') {
+    return `<span class="pill usage-partial" data-telemetry-badge="partial" title="${esc(str.drawerTelemetryPartialTitle)}">${esc(str.drawerTelemetryPartial)}</span>`
+  }
+  return ''
+}
+
 export function itemTimeValueHtml(item: TaskFlowItem): string {
   const usage = item.usage
   if (usage && usage.timeStatus !== 'unknown' && typeof usage.createdAtMs === 'number') {
     const now = relativeNow()
-    const duration = formatItemDuration(usage, now)
+    const startedAtMs = itemExecutionStartedAtMs(usage)
+    const elapsedMs = itemExecutionElapsedMs(usage, now)
+    const queueMs = itemQueueWaitMs(usage)
+    const queueHtml =
+      queueMs > 0
+        ? `<span class="drawer-kpi-sub drawer-time-queue" data-time-queue="1">+ ${esc(formatDurationCoarse(queueMs))} em fila (criado ${esc(formatBrasiliaShortDateTime(usage.createdAtMs))})</span>`
+        : ''
     if (usage.timeStatus === 'running') {
-      const title = `Em andamento (parcial) · criado ${formatBrasiliaDateTime(usage.createdAtMs)}`
-      return `<span class="usage-duration" data-usage-duration="item-running" data-usage-start="${usage.createdAtMs}" title="${esc(title)}">${esc(duration)}</span><span class="prop-note">criado ${esc(formatBrasiliaShortDateTime(usage.createdAtMs))}</span><span class="pill usage-partial" title="Tempo parcial: item ainda em andamento">parcial</span>`
+      if (startedAtMs !== undefined && elapsedMs !== undefined) {
+        const title = `Em execução · desde ${formatBrasiliaDateTime(startedAtMs)} (criado ${formatBrasiliaDateTime(usage.createdAtMs)})`
+        return `<span class="drawer-kpi-main"><span class="usage-duration" data-usage-duration="item-running" data-usage-start="${startedAtMs}" title="${esc(title)}">${esc(formatDurationCoarse(elapsedMs))}</span><span class="prop-note">desde ${esc(formatBrasiliaHourMinute(startedAtMs))}</span></span>${queueHtml}`
+      }
+      const duration = formatItemDuration(usage, now)
+      const title = `Em andamento · criado ${formatBrasiliaDateTime(usage.createdAtMs)}`
+      const fallbackStart = isValidTimestampMs(usage.createdAtMs) ? usage.createdAtMs : undefined
+      const runningAttrs =
+        fallbackStart !== undefined
+          ? ` data-usage-duration="item-running" data-usage-start="${fallbackStart}"`
+          : ''
+      return `<span class="drawer-kpi-main"><span class="usage-duration"${runningAttrs} title="${esc(title)}">${esc(duration)}</span><span class="prop-note">criado ${esc(formatBrasiliaShortDateTime(usage.createdAtMs))}</span></span>${queueHtml}`
     }
     if (usage.timeStatus !== 'closed' || typeof usage.closedAtMs !== 'number') {
       return '<span class="muted" title="Sem dado local de fechamento">—</span>'
     }
-    const stamps = itemUsageStamps(usage)
-    return `<span class="usage-duration" title="${esc(`Finalizado · ${stamps}`)}">${esc(duration)}</span><span class="prop-note">${esc(stamps)}</span>`
+    const duration =
+      startedAtMs !== undefined && elapsedMs !== undefined
+        ? formatDurationCoarse(elapsedMs)
+        : formatItemDuration(usage, now)
+    if (duration === '—') {
+      return '<span class="muted" title="Sem dado local de fechamento">—</span>'
+    }
+    const stamps =
+      startedAtMs !== undefined
+        ? `desde ${formatBrasiliaHourMinute(startedAtMs)} → fechado ${formatBrasiliaShortDateTime(usage.closedAtMs)}`
+        : itemUsageStamps(usage)
+    return `<span class="drawer-kpi-main"><span class="usage-duration" title="${esc(`Finalizado · ${stamps}`)}">${esc(duration)}</span></span>${stamps ? `<span class="drawer-kpi-sub">${esc(stamps)}</span>` : ''}${queueHtml}`
   }
   if (item.status === 'done' && typeof item.createdAtMs === 'number' && isValidTimestampMs(item.createdAtMs)) {
     const end =
@@ -421,7 +479,7 @@ export function itemTimeValueHtml(item: TaskFlowItem): string {
           : undefined
     if (end !== undefined && end >= item.createdAtMs) {
       const stamps = `criado ${formatBrasiliaShortDateTime(item.createdAtMs)} → fechado ${formatBrasiliaShortDateTime(end)}`
-      return `<span class="usage-duration" title="${esc(`Finalizado · ${stamps}`)}">${esc(formatDurationCoarse(end - item.createdAtMs))}</span><span class="prop-note">${esc(stamps)}</span>`
+      return `<span class="drawer-kpi-main"><span class="usage-duration" title="${esc(`Finalizado · ${stamps}`)}">${esc(formatDurationCoarse(end - item.createdAtMs))}</span></span><span class="drawer-kpi-sub">${esc(stamps)}</span>`
     }
   }
   return '<span class="muted" title="Sem dado local de criação/fechamento">—</span>'
@@ -452,7 +510,6 @@ export function itemTokensValueHtml(item: TaskFlowItem): string {
   if (!usage || !tokens || !hasTokenUsage(tokens)) {
     return '<span class="muted" title="Sem tokens locais para este item">—</span>'
   }
-  const partial = usage.tokensPartial === true
   const titleParts = [formatTokenUsageBreakdown(tokens)]
   if (usage.principal?.chatId) titleParts.push(`bot principal: chat ${usage.principal.chatId}`)
   if (usage.principal?.tokens && hasTokenUsage(usage.principal.tokens)) {
@@ -469,7 +526,23 @@ export function itemTokensValueHtml(item: TaskFlowItem): string {
     activePanelLocale()
   )
   const cacheNote = usageCacheVisibleNote(tokens, { omitCacheRead: Boolean(cacheHitLabel) })
-  return `<span class="exec-tokens" title="${esc(titleParts.join(' · '))}">${esc(formatTokenUsageInline(tokens))}</span>${cacheNote ? `<span class="prop-note">${esc(cacheNote)}</span>` : ''}${cacheHitLabel ? `<span class="prop-note item-cache-hit" title="${esc(cacheHitLabel)}">${esc(cacheHitLabel)}</span>` : ''}${partial ? '<span class="pill usage-partial" title="Inclui trecho parcial (worker em andamento ou sem fim registrado)">parcial</span>' : ''}`
+  const costLabel = formatCostUsdApprox(itemCostUsd(usage))
+  const mainParts = [
+    `<span class="exec-tokens" title="${esc(titleParts.join(' · '))}">${esc(formatTokenUsageInline(tokens))}</span>`
+  ]
+  if (costLabel) {
+    mainParts.push(
+      `<span class="drawer-cost" title="${esc(`Custo estimado do item: ${costLabel}`)}">${esc(costLabel)}</span>`
+    )
+  }
+  const subParts: string[] = []
+  if (cacheHitLabel) {
+    subParts.push(
+      `<span class="prop-note item-cache-hit" title="${esc(cacheHitLabel)}">${esc(cacheHitLabel)}</span>`
+    )
+  }
+  if (cacheNote) subParts.push(`<span class="prop-note">${esc(cacheNote)}</span>`)
+  return `<span class="drawer-kpi-main">${mainParts.join('')}</span>${subParts.length > 0 ? `<span class="drawer-kpi-sub">${subParts.join('')}</span>` : ''}`
 }
 
 export function drawerUsageSummaryHtml(item: TaskFlowItem): string {
@@ -1169,8 +1242,54 @@ export function drawerExecutions(
   </div>`
 }
 
+export interface DrawerOperationalStatusOptions {
+  running: boolean
+  runningBotName?: string
+  ownerName?: string
+  workerCount?: number
+}
+
+export function drawerOperationalStatusHtml(
+  item: TaskFlowItem,
+  str: PanelStrings,
+  options: DrawerOperationalStatusOptions
+): string {
+  if (!options.running) return statusPill(item.status)
+  const ownerName = (options.ownerName ?? '').trim() || item.ownerBotName
+  const botName = (options.runningBotName ?? '').trim() || ownerName
+  const formalLabel =
+    str.locale === 'en' ? translateUiTextToEnglish(taskStatusLabel(item.status)) : taskStatusLabel(item.status)
+  const workerText =
+    typeof options.workerCount === 'number' && options.workerCount > 0
+      ? ` · ${str.drawerWorkerActive(options.workerCount)}`
+      : ''
+  const title =
+    str.locale === 'en'
+      ? `Board ${ownerName}: ${formalLabel} · ${botName} running live${workerText}`
+      : `Board ${ownerName}: ${formalLabel} · ${botName} em execução ao vivo${workerText}`
+  return `<span class="pill drawer-status-running st-work" data-drawer-status="running" title="${esc(title)}">${esc(str.drawerRunningStatus(botName))}</span>`
+}
+
+export type DrawerNextBannerTone = 'handoff' | 'running' | 'neutral'
+
+export function drawerNextBannerHtml(
+  str: PanelStrings,
+  nextStepText: string,
+  fullNextStepText: string,
+  options: { live: boolean; tone: DrawerNextBannerTone }
+): string {
+  const text = nextStepText || fullNextStepText
+  if (!text) return ''
+  const title = fullNextStepText || nextStepText
+  const liveChip = options.live
+    ? `<span class="drawer-live-chip" data-drawer-live-chip="1">${esc(str.drawerTelemetryLive)}</span>`
+    : ''
+  return `<div class="drawer-next-banner is-${options.tone}" data-dom-key="drawer-next" data-next-tone="${options.tone}" title="${esc(title)}"><div class="drawer-next-main"><span class="k drawer-next-label">${esc(str.drawerNextStepTitle)}</span>${renderNextStepFlow(text)}</div>${liveChip}</div>`
+}
+
 export function drawerFooter(item: TaskFlowItem): string {
-  const stamps = formatBrasiliaFooterStamps(item.createdAtMs, item.updatedAtMs)
+  const activeAtMs = item.lastActivityAtMs ?? item.updatedAtMs
+  const stamps = formatDrawerFooterStamps(item.createdAtMs, activeAtMs, relativeNow())
   const dispatchId = latestDispatchIdOf(item)
   const command = dispatchId ? `orca orchestration worker-show --dispatch ${dispatchId}` : ''
   const copyButton = command
@@ -1187,33 +1306,32 @@ export function drawerDoneBlockHtml(
   item: TaskFlowItem,
   str: PanelStrings,
   expanded: boolean,
-  nextStepText: string,
-  fullNextStepText: string,
   doneMeansText: string
 ): string {
-  const summarySource = doneMeansText || nextStepText || fullNextStepText
-  const summaryPlain = formatInlinePlain(
-    formatUtcTimesToBrasilia(summarySource, item.updatedAtMs)
-  )
-    .replace(/\s+/g, ' ')
-    .trim()
-  if (!summaryPlain && !nextStepText && !doneMeansText) return ''
-  const summaryShort =
-    summaryPlain.length > 220 ? `${summaryPlain.slice(0, 219).trimEnd()}…` : summaryPlain
+  const raw = formatUtcTimesToBrasilia(String(doneMeansText ?? ''), item.updatedAtMs).trim()
+  if (!raw) return ''
+  const criteriaCount = splitDoneCriteria(raw).length
+  const previewPlain = formatInlinePlain(raw).replace(/\s+/g, ' ').trim()
+  const previewShort =
+    previewPlain.length > 220 ? `${previewPlain.slice(0, 219).trimEnd()}…` : previewPlain
   const toggleLabel = drawerCollapseToggleLabel(expanded, str)
-  const nextHtml = nextStepText
-    ? `<div class="drawer-next-inner" data-dom-key="drawer-next" title="${esc(fullNextStepText)}"><span class="k">${esc(str.drawerNextStepTitle)}</span>${renderNextStepFlow(nextStepText)}</div>`
+  const title =
+    criteriaCount > 1
+      ? `${str.drawerDoneTitle} (${str.drawerCriteriaCount(criteriaCount)})`
+      : str.drawerDoneTitle
+  const preview = expanded
+    ? ''
+    : `<p class="drawer-done-preview" data-done-preview="1" title="${esc(previewPlain)}">${esc(previewShort)}</p>`
+  const body = expanded
+    ? `<div class="drawer-done-criteria" data-dom-key="drawer-done-criteria">${renderDoneCriteriaNumbered(raw, item.status)}</div>`
     : ''
-  const doneHtml = doneMeansText
-    ? `<div class="drawer-done-criteria" data-dom-key="drawer-done-criteria">${renderDoneMeans(doneMeansText, item.status)}</div>`
-    : ''
-  return `<div class="block done-block drawer-done${expanded ? ' is-expanded' : ' is-collapsed'}" data-dom-key="drawer-done" data-drawer-done-state="${expanded ? 'expanded' : 'collapsed'}">
+  return `<div class="block done-block drawer-done${expanded ? ' is-expanded' : ' is-collapsed'}" data-dom-key="drawer-done" data-drawer-done-state="${expanded ? 'expanded' : 'collapsed'}" data-open="${expanded ? 'true' : 'false'}">
     <div class="drawer-done-head">
-      <span class="k drawer-done-title">${esc(str.drawerDoneTitle)}</span>
+      <span class="k drawer-done-title">${esc(title)}</span>
       <button type="button" class="drawer-collapse-toggle" data-toggle-drawer-done="1" aria-expanded="${expanded ? 'true' : 'false'}" aria-label="${esc(toggleLabel)}" title="${esc(toggleLabel)}">${esc(toggleLabel)}</button>
     </div>
-    <p class="drawer-done-summary" title="${esc(summaryPlain)}">${esc(summaryShort)}</p>
-    <div class="drawer-done-body" data-dom-key="drawer-done-body"${expanded ? '' : ' hidden'}>${nextHtml}${doneHtml}</div>
+    ${preview}
+    <div class="drawer-done-body" data-dom-key="drawer-done-body"${expanded ? '' : ' hidden'}>${body}</div>
   </div>`
 }
 

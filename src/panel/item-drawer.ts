@@ -5,11 +5,12 @@ import { renderItemInsightsHtml } from '../data/item-insights-view'
 import { buildPrCiContext, classifyItemPrCi, prChecksUrlFor, resolveItemPrChecksDisplay } from '../data/pr-ci-filters'
 import { friendlyDispatchLabel, humanizeDispatchText, type WorkerOrdinalIndex } from '../data/subcard-view'
 import { taskChecklistKey } from '../data/task-checklist-view'
+import { itemTelemetryState } from '../data/usage-format'
 import { formatBrasiliaDateTime, formatUtcTimesToBrasilia, hostDisplayOfBot, hostKindOf, isRedundantNextStep, prLabelForItem, prStateTone } from '../data/view-helpers'
 import { renderWorkerReportHtml } from '../data/worker-report-view'
 import { type BotNode, type ItemInsights, type ItemInsightsInput, type ItemTimelineNode, type TaskFlowItem, type WorkerReportDetails, type WorkerReportInput } from '../types'
-import { descriptionBlock, descriptionHeading, descriptionOriginBadge, dispatchNodeFor, drawerDoneBlockHtml, drawerExecutions, drawerFooter, drawerMetaCell, drawerParticipantsHtml, drawerPrChecksPillHtml, drawerStageStepperHtml, itemTimeValueHtml, itemTokensValueHtml, originBadgeHtml, ownerDisplayHtml, sessionValueHtml } from './item-drawer-parts'
-import { activePanelLocale, backlogActionButtonHtml, backlogDecisionOfItem, cleanBranchRef, currentDrawerItem, currentDrawerItemKey, currentWorkerOrdinalIndexForItem, effectiveItem, esc, hostPill, itemOpenKey, panelStrings, statusPill, workerHostKind } from './shared'
+import { descriptionBlock, descriptionHeading, descriptionOriginBadge, dispatchNodeFor, drawerDoneBlockHtml, drawerExecutions, drawerFooter, drawerMetaCell, drawerNextBannerHtml, drawerOperationalStatusHtml, drawerParticipantsFor, drawerParticipantsHtml, drawerPrChecksPillHtml, drawerStageIndex, drawerStageStepperHtml, drawerTelemetryBadgeHtml, itemTimeValueHtml, itemTokensValueHtml, originBadgeHtml, ownerDisplayHtml, sessionValueHtml } from './item-drawer-parts'
+import { activePanelLocale, backlogActionButtonHtml, backlogDecisionOfItem, cleanBranchRef, currentDrawerItem, currentDrawerItemKey, currentWorkerOrdinalIndexForItem, effectiveItem, esc, hostPill, itemOpenKey, panelStrings, workerHostKind } from './shared'
 import { panelState } from './state'
 import { itemTaskChecklist, taskChecklistSlotHtml } from './task-checklist'
 import { findActiveWorkerForDispatch, findActiveWorkerForItem } from './worker-lookup'
@@ -402,14 +403,51 @@ export function renderDrawer(): void {
   const issueLink = item.linkedIssueUrl
     ? `<a class="mini-btn pr-checks-link issue-link" data-open-external="${esc(item.linkedIssueUrl)}" title="${esc(item.linkedIssueUrl)}">Issue ↗</a>`
     : ''
-  const prValue = item.linkedPrUrl
-    ? `<a class="pr-pill ${prStateTone(item.linkedPrState)}" data-open-external="${esc(item.linkedPrUrl)}" title="${esc(item.linkedPrUrl)}">${esc(prLabel || 'PR')} ↗</a>${checksNote}${checksLink}${issueLink}`
-    : prLabel
-      ? `<span class="pr-pill ${prStateTone(item.linkedPrState)}" title="${esc(prLabel)}">${esc(prLabel)}</span>${checksNote}${issueLink}`
-      : issueLink || `<span class="muted">—</span>`
+  const hasPr = Boolean(item.linkedPrUrl || prLabel)
+  const stageLabelText = str.drawerStageOf(drawerStageIndex(item), 4)
+  const activeWorkerCount =
+    typeof item.activeWorkerCount === 'number' && item.activeWorkerCount > 0
+      ? Math.floor(item.activeWorkerCount)
+      : itemHasActiveTerminal
+        ? 1
+        : 0
+  const prValue = hasPr
+    ? item.linkedPrUrl
+      ? `<a class="pr-pill ${prStateTone(item.linkedPrState)}" data-open-external="${esc(item.linkedPrUrl)}" title="${esc(item.linkedPrUrl)}">${esc(prLabel || 'PR')} ↗</a>${checksNote}${checksLink}${issueLink}`
+      : `<span class="pr-pill ${prStateTone(item.linkedPrState)}" title="${esc(prLabel)}">${esc(prLabel)}</span>${checksNote}${issueLink}`
+    : `<span class="drawer-kpi-main"><span>${esc(
+        activeWorkerCount > 0
+          ? `${str.drawerWorkerActive(activeWorkerCount)} · ${str.drawerPrPending}`
+          : `${stageLabelText} · ${str.drawerPrPending}`
+      )}</span></span>${
+        activeWorkerCount > 0
+          ? `<span class="drawer-kpi-sub">${esc(stageLabelText)}</span>`
+          : ''
+      }${issueLink}`
   const ownerValue = ownerDisplayHtml(item, bot)
   const sessionValue = item.chatId ? sessionValueHtml(item) : ''
+  const participants = drawerParticipantsFor(item, freshInsights)
   const participantsValue = drawerParticipantsHtml(item, bot, str, ownerValue, sessionValue, freshInsights)
+  const telemetryState = itemTelemetryState(item.usage)
+  const telemetryBadge = drawerTelemetryBadgeHtml(item.usage, str)
+  const hasLiveDelegation =
+    (item.usage?.delegatedSessions?.length ?? 0) > 0 && item.usage?.timeStatus === 'running'
+  const formalOpenStatus = item.status === 'waiting' || item.status === 'in-progress'
+  const operationalRunning =
+    formalOpenStatus &&
+    (telemetryState === 'live' || hasLiveDelegation || itemHasActiveTerminal)
+  const runningBotName =
+    [...participants].reverse().find((participant) => !participant.isOwner)?.botName ??
+    botName ??
+    item.ownerBotName
+  const hasHandoffContext =
+    (item.usage?.delegatedSessions?.length ?? 0) > 0 ||
+    Boolean(item.handoffTargetName || item.handoffTargetBotId)
+  const nextBannerTone = hasHandoffContext && operationalRunning
+    ? 'handoff'
+    : operationalRunning || telemetryState === 'live'
+      ? 'running'
+      : 'neutral'
   const drawerHost: { host: 'Local' | 'SSH'; hostKind: 'local' | 'ssh'; hostDetail?: string } =
     actionWorker
     ? (() => {
@@ -444,16 +482,24 @@ export function renderDrawer(): void {
     formatUtcTimesToBrasilia(item.fullNextStepLabel ?? item.nextStepLabel, item.updatedAtMs),
     dispatchOrdinals
   )
+  const nextBannerHtml = drawerNextBannerHtml(str, nextStepText, fullNextStepText, {
+    live: telemetryState === 'live' || operationalRunning,
+    tone: nextBannerTone
+  })
   const doneMeansText = item.fullDoneMeans ?? item.doneMeans ?? ''
   const doneBlockHtml = drawerDoneBlockHtml(
     item,
     str,
     doneExpanded,
-    nextStepText,
-    fullNextStepText,
     doneMeansText
   )
   const stageStepperHtml = drawerStageStepperHtml(item, str)
+  const stageStatusHtml = drawerOperationalStatusHtml(item, str, {
+    running: operationalRunning,
+    runningBotName,
+    ownerName: botName,
+    workerCount: activeWorkerCount
+  })
   patchContainerHtml(
     panelState.drawer,
     `
@@ -470,13 +516,14 @@ export function renderDrawer(): void {
       <div class="drawer-meta" data-dom-key="drawer-props" data-drawer-meta="1" role="region" aria-label="${esc(str.drawerMetaLabel)}">
         <div class="drawer-stage-head">
           ${stageStepperHtml}
-          ${statusPill(item.status)}
+          ${stageStatusHtml}
         </div>
+        ${nextBannerHtml}
         <div class="drawer-meta-grid" data-dom-key="drawer-meta-grid">
-          ${drawerMetaCell('clock', str.drawerTimeLabel, itemTimeValueHtml(item), { className: 'drawer-meta-time' })}
-          ${drawerMetaCell('tokens', str.drawerTokensLabel, itemTokensValueHtml(item), { className: 'drawer-meta-tokens', title: str.drawerTokensTitle })}
-          ${drawerMetaCell('pr', str.drawerPrLabel, prValue, { className: 'drawer-meta-pr' })}
-          ${drawerMetaCell('flow', str.drawerParticipantsLabel, participantsValue, { className: 'drawer-meta-participants' })}
+          ${drawerMetaCell('clock', str.drawerTimeLabel, itemTimeValueHtml(item), { className: 'drawer-meta-time', heading: str.drawerTimeCardLabel, badgeHtml: telemetryBadge })}
+          ${drawerMetaCell('tokens', str.drawerTokensLabel, itemTokensValueHtml(item), { className: 'drawer-meta-tokens', heading: str.drawerTokensCardLabel, title: str.drawerTokensTitle, badgeHtml: telemetryBadge })}
+          ${drawerMetaCell('pr', str.drawerPrLabel, prValue, { className: 'drawer-meta-pr', heading: str.drawerStagesCardLabel })}
+          ${drawerMetaCell('flow', str.drawerParticipantsLabel, participantsValue, { className: 'drawer-meta-participants', heading: `${str.drawerParticipantsLabel} (${participants.length})` })}
         </div>
       </div>
       ${drawerTaskChecklistSlotHtml(item, bot, str)}

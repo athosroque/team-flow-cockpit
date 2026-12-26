@@ -1,6 +1,7 @@
 // Formatador puro e browser-safe dos textos das 3 caixas do Drawer:
 // Próximo passo (linha de fluxo), Pronto quando (critérios) e Descrição (estrutura).
 // Escapa HTML antes de aplicar qualquer marcação inline.
+import { formatBrasiliaShortDateTime } from './view-helpers'
 
 export type DoneTone = 'open' | 'done' | 'canceled'
 
@@ -170,7 +171,7 @@ function splitListMarkersOutsideCode(line: string): string[] {
     const prevOk = index === 0 || /\s/.test(line[index - 1])
     if (!prevOk) continue
     const candidate = line.slice(index)
-    const marker = /^(?:[-•]|\d{1,2}[.)]|\*(?!\*))\s+/.exec(candidate)
+    const marker = /^(?:[-•]|\(\d{1,2}\)|\d{1,2}[.)]|\*(?!\*))\s+/.exec(candidate)
     if (!marker) continue
     segments.push(line.slice(start, index).trim())
     index += marker[0].length - 1
@@ -238,6 +239,51 @@ export function renderDoneMeans(text: string, status: string): string {
     })
     .join('')
   return `<ul class="done-list">${items}</ul>`
+}
+
+/** Lista numerada simétrica dos critérios (`1`, `2`, `3`), sem duplicar o preview. */
+export function renderDoneCriteriaNumbered(text: string, status: string): string {
+  const raw = String(text ?? '').trim()
+  if (!raw) return ''
+  const criteria = splitDoneCriteria(raw)
+  if (criteria.length === 0) return ''
+  if (criteria.length === 1) return renderDoneMeans(criteria[0].text, status)
+  const items = criteria
+    .map((criterion, index) => {
+      const marker = doneMarkerFor(status, criterion.checked)
+      return `<li class="done-item done-numbered is-${marker.tone}"><span class="done-num" aria-hidden="true">${index + 1}</span><span class="done-text">${formatInline(criterion.text)}</span></li>`
+    })
+    .join('')
+  return `<ul class="done-list done-numbered-list">${items}</ul>`
+}
+
+function footerAgoLabel(diffMs: number): string {
+  const seconds = Math.floor(Math.max(0, diffMs) / 1000)
+  if (seconds < 60) return `há ${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `há ${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `há ${hours}h`
+  return `há ${Math.floor(hours / 24)}d`
+}
+
+/** Rodapé vivo do Drawer: `Criado DD/MM HH:MM BRT · Ativo DD/MM HH:MM BRT (há Xs)`. */
+export function formatDrawerFooterStamps(
+  createdAtMs: number | undefined | null,
+  lastActivityAtMs: number | undefined | null,
+  now: number
+): string {
+  const valid = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0
+  const parts: string[] = []
+  if (valid(createdAtMs)) parts.push(`Criado ${formatBrasiliaShortDateTime(createdAtMs)}`)
+  if (valid(lastActivityAtMs)) {
+    const ago = valid(now) && now >= lastActivityAtMs ? ` (${footerAgoLabel(now - lastActivityAtMs)})` : ''
+    parts.push(`Ativo ${formatBrasiliaShortDateTime(lastActivityAtMs)}${ago}`)
+  } else {
+    parts.push('Ativo —')
+  }
+  return parts.join(' · ')
 }
 
 // Restrição de verdade começa a frase/bullet (imperativo/marcador) ou usa marcador

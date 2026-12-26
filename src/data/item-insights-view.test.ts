@@ -166,6 +166,42 @@ test('item-insights-view: tempo separa concluídos, em curso e coordenação e a
   assert.equal(enHtml.includes('Pendentes:'), false)
 })
 
+test('item-insights-view: auditoria explica tempo corrido vs ativo em tools sem contradição', () => {
+  const pt = getPanelStrings('pt-BR')
+  const en = getPanelStrings('en')
+  const insights = baseInsights({
+    workers: {
+      total: 1,
+      highContextCount: 0,
+      items: [{ dispatchId: 'ctx_1', status: 'completed', source: 'item-link', contextAlert: false }]
+    },
+    time: {
+      totalMs: 24 * 60_000,
+      toolActiveDurationMs: 9 * 60_000,
+      buckets: [{ key: 'workers', ms: 9 * 60_000, pct: 100, intervalCount: 1 }],
+      overlapsResolvedByUnion: false
+    }
+  })
+  const ptHtml = renderItemInsightsHtml({ loading: false, insights }, pt)
+  assert.ok(ptHtml.includes('24m corridos (9m ativo em tools)'))
+  assert.equal(ptHtml.includes('tempo 24m'), false)
+  const enHtml = renderItemInsightsHtml({ loading: false, insights }, en)
+  assert.ok(enHtml.includes('24m elapsed (9m active in tools)'))
+  assert.equal(enHtml.includes('time 24m'), false)
+
+  const same = baseInsights({
+    time: {
+      totalMs: 24 * 60_000,
+      toolActiveDurationMs: 24 * 60_000,
+      buckets: [{ key: 'workers', ms: 24 * 60_000, pct: 100, intervalCount: 1 }],
+      overlapsResolvedByUnion: false
+    }
+  })
+  const sameHtml = renderItemInsightsHtml({ loading: false, insights: same }, pt)
+  assert.ok(sameHtml.includes('tempo 24m'))
+  assert.equal(sameHtml.includes('corridos'), false)
+})
+
 test('item-insights-view: auditoria inicia recolhida e expande sob demanda preservando estado', () => {
   const pt = getPanelStrings('pt-BR')
   const insights = baseInsights({
@@ -256,6 +292,14 @@ test('item-insights-view: tradução EN cobre os novos elementos do Drawer via i
     translateUiTextToEnglish('Fatiamento: 3 estágios detectados · 2 workers acionados · sem manifesto formal'),
     'Slicing: 3 stages detected · 2 workers launched · no formal manifesto'
   )
+  assert.equal(translateUiTextToEnglish('Criado 26/12 11:07 BRT · Ativo 26/12 11:42 BRT (há 12s)'), 'Created 26/12 11:07 BRT · Active 26/12 11:42 BRT (12s ago)')
+  assert.equal(translateUiTextToEnglish('● Em execução · Orca-Dev'), '● Running · Orca-Dev')
+  assert.equal(en.drawerTimeCardLabel, 'Execution time')
+  assert.equal(en.drawerTokensCardLabel, 'Tokens & Cost')
+  assert.equal(en.drawerStagesCardLabel, 'Stages & PR')
+  assert.equal(en.insightsAuditTimeBreakdown('24m', '9m'), '24m elapsed (9m active in tools)')
+  assert.equal(en.drawerCriteriaCount(3), '3 criteria')
+  assert.equal(getPanelStrings('pt-BR').drawerCriteriaCount(3), '3 critérios')
 
   const list: Array<{ nodeType: number; nodeValue: string }> = [
     { nodeType: 3, nodeValue: 'Fluxo' },
@@ -273,8 +317,11 @@ test('item-insights-view: tradução EN cobre os novos elementos do Drawer via i
   for (const token of [
     '.drawer-flow-bot',
     '.drawer-done-title',
-    '.drawer-done-summary',
+    '.drawer-done-preview',
     '.drawer-collapse-toggle',
+    '.drawer-next-banner',
+    '.drawer-telemetry-badge',
+    '.drawer-status-running',
     '.insights-audit-title',
     '.insights-time-pending'
   ]) {
