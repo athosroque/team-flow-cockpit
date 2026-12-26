@@ -1,6 +1,7 @@
 import { agentIconFor } from '../data/agent-icons'
-import { deterministicAccentFor, mascotAssetFor } from '../data/bot-registry'
+import { deterministicAccentFor } from '../data/bot-registry'
 import { formatDrawerFooterStamps, formatInlinePlain, renderDescriptionHtml, renderDoneCriteriaNumbered, renderNextStepFlow, resolveDescriptionOrigin, splitDoneCriteria } from '../data/drawer-text'
+import type { ExecutionGraph, ExecutionGraphNode } from '../data/execution-graph'
 import { translateUiTextToEnglish, type PanelStrings } from '../data/i18n'
 import {
   findBotByIdentity,
@@ -19,7 +20,7 @@ import { type AvatarSource, type BotNode, type DelegatedSessionUsage, type Dispa
 import { cacheHitPillHtml, dispatchUsageHtml, roundBarsHtml, type RoundDetailContext } from './charts'
 import { buildDrawerExecutionGraph, renderExecutionGraphBlockHtml } from './execution-graph'
 import { activePanelLocale, assetUrl, avatarHtml, botEngineName, currentDrawerItemKey, currentWorkerOrdinalIndexForItem, engineIconTag, esc, modelStatusHint, panelStrings, realBotModelText, relativeNow, statusPill } from './shared'
-import { panelState } from './state'
+import { isTerminalItemStatus, panelState, resolveS5BotAvatar } from './state'
 import { relativeAgo } from './time-format'
 import { findActiveWorkerForDispatch } from './worker-lookup'
 
@@ -60,6 +61,37 @@ export const INSPECTOR_ICONS: Record<InspectorIconName, string> = {
 
 export function inspectorIcon(name: InspectorIconName): string {
   return `<span class="drawer-meta-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${INSPECTOR_ICONS[name]}</svg></span>`
+}
+
+/**
+ * Avatar do bot no Drawer: cache S5 (`assets:bots`) por id/nome vence; depois o
+ * fallback real do snapshot/objeto; sem imagem real, cai para as iniciais.
+ */
+export function drawerBotAvatar(
+  botId: string | undefined,
+  botName: string | undefined,
+  fallback?: AvatarSource | null
+): AvatarSource {
+  const cached = resolveS5BotAvatar(botId, botName)
+  if (cached) return cached
+  const fallbackSrc = typeof fallback?.src === 'string' ? fallback.src.trim() : ''
+  if (fallbackSrc) {
+    return {
+      kind: fallback?.kind ?? (fallbackSrc.startsWith('data:') ? 'data' : 'asset'),
+      src: fallbackSrc
+    }
+  }
+  return { kind: 'fallback', src: null }
+}
+
+/** Hidrata os avatares do snapshot aberto a partir do cache S5 já carregado. */
+export function hydrateDrawerSnapshotAvatars(): void {
+  const snapshot = panelState.snapshot
+  if (!snapshot?.bots?.length) return
+  for (const bot of snapshot.bots) {
+    const cached = resolveS5BotAvatar(bot.id, bot.name)
+    if (cached && bot.avatar?.src !== cached.src) bot.avatar = cached
+  }
 }
 
 export interface DrawerMetaCellOptions {
@@ -229,7 +261,12 @@ export function drawerParticipantChipHtml(
 ): string {
   const title = participantChipTitle(participant, str, ownerBot)
   const key = participant.botId || participant.botName
-  const inner = `${avatarHtml(participant.avatar, participant.accentHex, participant.botName, 'xs')}<span class="drawer-flow-name">${esc(participant.botName)}</span>`
+  const avatar = drawerBotAvatar(
+    participant.botId || undefined,
+    participant.botName || undefined,
+    participant.matched ? participant.avatar : undefined
+  )
+  const inner = `${avatarHtml(avatar, participant.accentHex, participant.botName, 'xs')}<span class="drawer-flow-name">${esc(participant.botName)}</span>`
   if (participant.chatId && participant.botId) {
     return `<button type="button" class="drawer-flow-bot drawer-participant drawer-participant-link is-${participant.role}" data-dom-key="participant:${esc(key)}" data-participant-role="${participant.role}" data-participant-tone="${participant.tone}" data-open-bot="${esc(participant.botId)}" data-bot-name="${esc(participant.botName)}" data-bot-folder="${esc(participant.folder ?? '')}" data-chat-id="${esc(participant.chatId)}"${participant.hostId ? ` data-host-id="${esc(participant.hostId)}"` : ''} title="${esc(title)}">${inner}</button>`
   }
@@ -240,11 +277,19 @@ export function drawerParticipantsFor(
   item: TaskFlowItem,
   insights?: ItemInsights
 ): ItemParticipantBot[] {
-  return resolveItemParticipants(
+  const participants = resolveItemParticipants(
     synthesizeItemParticipantSource(item, insights?.handoffs ?? []),
     panelState.snapshot?.bots ?? [],
     panelState.snapshot?.sessionBots ?? null
   )
+  return participants.map((participant) => ({
+    ...participant,
+    avatar: drawerBotAvatar(
+      participant.botId || undefined,
+      participant.botName || undefined,
+      participant.matched ? participant.avatar : undefined
+    )
+  }))
 }
 
 export function drawerParticipantsHtml(
@@ -257,6 +302,7 @@ export function drawerParticipantsHtml(
 ): string {
   const participants = drawerParticipantsFor(item, insights)
   const tooltip = participantsTooltip(participants, str)
+  const compact = participants.length >= 4
   const chain =
     participants.length > 0
       ? participants
@@ -264,13 +310,19 @@ export function drawerParticipantsHtml(
             const key = participant.botId || participant.botName
             const ownerTitle = participantChipTitle(participant, str, ownerBot)
             const canOpenOwner = participant.chatId && participant.botId && ownerBot && ownerHtml
-            const ownerInner = `${avatarHtml(participant.avatar, participant.accentHex, participant.botName, 'xs')}<span class="drawer-flow-name">${esc(participant.botName)}</span>`
+            const avatar = drawerBotAvatar(
+              participant.botId || undefined,
+              participant.botName || undefined,
+              participant.matched ? participant.avatar : undefined
+            )
+            const ownerInner = `${avatarHtml(avatar, participant.accentHex, participant.botName, 'xs')}<span class="drawer-flow-name">${esc(participant.botName)}</span>`
             const chip =
               participant.isOwner && ownerBot && ownerHtml
                 ? canOpenOwner
-                  ? `<button type="button" class="drawer-participant drawer-participant-owner is-owner drawer-participant-link" data-participant-role="owner" data-participant-tone="${participant.tone}" data-open-bot="${esc(participant.botId)}" data-bot-name="${esc(participant.botName)}" data-bot-folder="${esc(participant.folder ?? ownerBot.folder ?? '')}" data-chat-id="${esc(participant.chatId)}"${participant.hostId ? ` data-host-id="${esc(participant.hostId)}"` : ''} title="${esc(ownerTitle)}">${ownerInner}</button>`
-                  : `<span class="drawer-participant drawer-participant-owner is-owner" data-participant-role="owner" data-participant-tone="${participant.tone}" title="${esc(ownerTitle)}">${ownerInner}</span>`
+                  ? `<button type="button" class="drawer-participant drawer-participant-owner is-owner drawer-participant-link" data-dom-key="participant:${esc(key)}" data-participant-role="owner" data-participant-tone="${participant.tone}" data-open-bot="${esc(participant.botId)}" data-bot-name="${esc(participant.botName)}" data-bot-folder="${esc(participant.folder ?? ownerBot.folder ?? '')}" data-chat-id="${esc(participant.chatId)}"${participant.hostId ? ` data-host-id="${esc(participant.hostId)}"` : ''} title="${esc(ownerTitle)}">${ownerInner}</button>`
+                  : `<span class="drawer-participant drawer-participant-owner is-owner" data-dom-key="participant:${esc(key)}" data-participant-role="owner" data-participant-tone="${participant.tone}" title="${esc(ownerTitle)}">${ownerInner}</span>`
                 : drawerParticipantChipHtml(participant, str, ownerBot)
+            if (compact) return chip
             const arrow =
               index < participants.length - 1
                 ? '<span class="next-arrow drawer-participant-arrow" aria-hidden="true">→</span>'
@@ -280,7 +332,8 @@ export function drawerParticipantsHtml(
           .join('')
       : ownerHtml
   void sessionHtml
-  return `<span class="drawer-flow drawer-participants" data-dom-key="drawer-participants" data-participant-count="${participants.length}"${tooltip ? ` title="${esc(`${str.drawerParticipantsLabel}: ${tooltip}`)}"` : ''}>${chain || '<span class="muted">—</span>'}</span>`
+  const className = `drawer-flow drawer-participants${compact ? ' drawer-participants-compact' : ''}`
+  return `<span class="${className}" data-dom-key="drawer-participants" data-participant-count="${participants.length}" data-participants-layout="${compact ? 'compact' : 'chain'}"${tooltip ? ` title="${esc(`${str.drawerParticipantsLabel}: ${tooltip}`)}"` : ''}>${chain || '<span class="muted">—</span>'}</span>`
 }
 
 export function descriptionOrigin(item: TaskFlowItem): { requester?: string; via?: string } {
@@ -353,7 +406,8 @@ export function ownerDisplayHtml(item: TaskFlowItem, bot: BotNode | undefined): 
   const modelHtml = modelText
     ? `<div class="owner-model is-default" title="${esc(`Modelo real: ${bot.modelLabel}${effort ? ` · esforço: ${effort.text}` : ''}`)}">${esc(modelText)}</div>`
     : ''
-  return `<span class="owner-chip">${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'xs')}<span class="owner-ident"><span class="owner-name" title="${esc(bot.fullRoleLabel ?? bot.roleLabel)}">${esc(item.ownerBotName)}</span>${modelHtml}</span><span class="pill owner-engine ${cls}" title="${esc(title)}">${engineBadge}</span></span>`
+  const avatar = drawerBotAvatar(bot.id, bot.name, bot.avatar)
+  return `<span class="owner-chip">${avatarHtml(avatar, bot.accentHex, bot.name, 'xs')}<span class="owner-ident"><span class="owner-name" title="${esc(bot.fullRoleLabel ?? bot.roleLabel)}">${esc(item.ownerBotName)}</span>${modelHtml}</span><span class="pill owner-engine ${cls}" title="${esc(title)}">${engineBadge}</span></span>`
 }
 
 export function sessionValueHtml(item: TaskFlowItem): string {
@@ -434,9 +488,11 @@ export function itemUsageStamps(usage: ItemUsage): string {
 
 export function drawerTelemetryBadgeHtml(
   usage: ItemUsage | null | undefined,
-  str: PanelStrings
+  str: PanelStrings,
+  options: { terminal?: boolean } = {}
 ): string {
   const state = itemTelemetryState(usage)
+  if (state === 'live' && options.terminal) return ''
   if (state === 'live') {
     return `<span class="drawer-telemetry-badge is-live" data-telemetry-badge="live" title="${esc(str.drawerTelemetryLiveTitle)}">${esc(str.drawerTelemetryLive)}</span>`
   }
@@ -677,6 +733,7 @@ export function delegatedSessionBotTarget(sessionId: string): {
   botId: string
   botName: string
   folder: string
+  accentHex?: string
   hostId?: string
 } | undefined {
   const key = (sessionId ?? '').trim().toLowerCase()
@@ -686,10 +743,12 @@ export function delegatedSessionBotTarget(sessionId: string): {
   const botName = (ref?.botName ?? bot?.name ?? '').trim()
   if (!ref?.botId || !botName) return undefined
   const hostId = (bot?.hostId ?? '').trim()
+  const accentHex = (bot?.accentHex ?? ref?.accentHex ?? '').trim()
   return {
     botId: ref.botId,
     botName,
     folder: bot?.folder ?? '',
+    ...(accentHex ? { accentHex } : {}),
     ...(hostId ? { hostId } : {})
   }
 }
@@ -778,11 +837,22 @@ export function drawerDelegatedSessionRow(
   ].filter(Boolean)
   const subTitle = [subject, session.messageId, sessionId, depth].filter(Boolean).join(' · ')
   const target = delegatedSessionBotTarget(sessionId)
+  const targetAvatar = target
+    ? avatarHtml(
+        drawerBotAvatar(target.botId, target.botName),
+        target.accentHex ?? deterministicAccentFor(target.botId || target.botName),
+        target.botName,
+        'xs'
+      )
+    : ''
+  const iconSlot = targetAvatar
+    ? `<span class="exec-icon-slot" title="${esc(depth || 'Chat de handoff delegado')}">${targetAvatar}</span>`
+    : `<span class="exec-icon-slot" title="${esc(depth || 'Chat de handoff delegado')}"><span class="exec-bot-dot" aria-hidden="true"></span></span>`
   const chatButton = target
     ? `<button type="button" class="mini-btn exec-open" data-open-bot="${esc(target.botId)}" data-bot-name="${esc(target.botName)}" data-bot-folder="${esc(target.folder)}" data-chat-id="${esc(sessionId)}"${target.hostId ? ` data-host-id="${esc(target.hostId)}"` : ''} title="Abrir chat ${esc(sessionId)} de ${esc(target.botName)} no Orca">Abrir chat ↗</button>`
     : ''
   return `<div class="exec-row exec-principal exec-delegated-session" data-dom-key="delegated:${esc(sessionId)}" data-delegated-session="${esc(sessionId)}" data-delegated-msg="${esc(session.messageId)}">
-    <span class="exec-icon-slot" title="${esc(depth || 'Chat de handoff delegado')}"><span class="exec-bot-dot" aria-hidden="true"></span></span>
+    ${iconSlot}
     <span class="exec-principal-name" title="${esc(`${label}${subject ? ` · ${subject}` : ''}`)}">${esc(label)}</span>
     <span class="exec-sub" title="${esc(subTitle)}">${esc(subParts.join(' · ') || 'handoff')}</span>
     <span class="pill exec-state st-rev" title="${esc(`Sessão de handoff delegada${subject ? `: ${subject}` : ''}`)}">Handoff</span>
@@ -1002,9 +1072,35 @@ export function drawerHandoffTargetBot(handoff: ItemInsightHandoff): DrawerHando
     displayName: resolvedName || resolvedId,
     folder,
     ...(hostId ? { hostId } : {}),
-    avatar: matched?.avatar ?? { kind: 'asset', src: mascotAssetFor(key) },
+    avatar: drawerBotAvatar(resolvedId, resolvedName, matched?.avatar),
     accentHex: matched?.accentHex ?? deterministicAccentFor(key)
   }
+}
+
+function inspectorNodeRunning(node: ExecutionGraphNode | undefined, item: TaskFlowItem): boolean {
+  if (!node || isTerminalItemStatus(item.status)) return false
+  if (node.kind === 'worker') {
+    return (
+      node.inProgress === true ||
+      node.statusTone === 'st-work' ||
+      /executando|working|running/i.test(node.statusLabel)
+    )
+  }
+  return node.statusTone === 'st-work'
+}
+
+function guardInspectorLiveHtml(
+  html: string,
+  item: TaskFlowItem,
+  graph: ExecutionGraph
+): string {
+  const selectedId = panelState.execGraphSelectedNodeId
+  const selectedNode = graph.nodes.find((node) => node.id === selectedId)
+  if (inspectorNodeRunning(selectedNode, item)) return html
+  return html.replace(
+    /<span class="exec-inspector-telemetry is-live"[^>]*>[\s\S]*?<\/span>/g,
+    ''
+  )
 }
 
 export function drawerExecutions(
@@ -1020,13 +1116,14 @@ export function drawerExecutions(
       (node) => node.kind !== 'root' && node.kind !== 'worker'
     ).length
     const principalCount = graph.rootId ? 1 : 0
-    return renderExecutionGraphBlockHtml({
+    const graphHtml = renderExecutionGraphBlockHtml({
       item,
       ownerBot,
       graph,
       str,
       headHtml: executionHeadHtml({ workers: workersCount, principal: principalCount, handoffs: handoffsCount })
     })
+    return guardInspectorLiveHtml(graphHtml, item, graph)
   }
   const nodes = item.timelineNodes ?? []
   const workerNodes = nodes
@@ -1343,8 +1440,9 @@ export function drawerNextBannerHtml(
   str: PanelStrings,
   nextStepText: string,
   fullNextStepText: string,
-  options: { live: boolean; tone: DrawerNextBannerTone }
+  options: { live: boolean; tone: DrawerNextBannerTone; terminal?: boolean }
 ): string {
+  if (options.terminal) return ''
   const text = nextStepText || fullNextStepText
   if (!text) return ''
   const title = fullNextStepText || nextStepText

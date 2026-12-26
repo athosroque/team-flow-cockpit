@@ -1041,6 +1041,7 @@ html, body {
 }
 .drawer-flow { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 5px; min-width: 0; max-width: 100%; }
 .drawer-flow-bot { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; font-weight: 600; }
+.drawer-flow-name { min-width: 0; overflow-wrap: anywhere; }
 .drawer-participant-step {
   display: inline-flex; align-items: center; gap: 4px;
   flex: 0 1 auto; min-width: 0; max-width: 100%;
@@ -1050,8 +1051,12 @@ html, body {
 .drawer-meta-participants .drawer-participant { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; white-space: nowrap; }
 .drawer-meta-participants .drawer-flow-name { min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; }
 .drawer-flow-bot .avatar, .drawer-participant-owner .avatar { flex: 0 0 auto; border-radius: 50%; overflow: hidden; }
-.drawer-flow-name { min-width: 0; overflow-wrap: anywhere; }
 .drawer-participant { flex: 0 1 auto; }
+.drawer-participants-compact {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px;
+  min-width: 0; max-width: 100%;
+}
+.drawer-participants-compact > .drawer-participant { flex: 0 1 auto; min-width: 0; max-width: 100%; }
 .drawer-participant-link {
   appearance: none;
   margin: 0;
@@ -1074,11 +1079,6 @@ html, body {
 .drawer-participant[data-participant-tone="amber"] .avatar { box-shadow: 0 0 0 2px var(--tf-needs); }
 .drawer-participant[data-participant-tone="idle"] .avatar { box-shadow: 0 0 0 2px var(--tf-bot-idle); }
 .drawer-participant-arrow { color: var(--tf-muted); font-size: 10px; line-height: 1; flex: 0 0 auto; }
-.drawer-participants-session {
-  flex: 1 1 100%;
-  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px;
-  min-width: 0; color: var(--tf-muted); font-size: 10px; overflow-wrap: anywhere;
-}
 .chip-list { display: inline-flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .chip-cmd {
   font-family: var(--tf-mono); font-size: 10px; font-weight: 600;

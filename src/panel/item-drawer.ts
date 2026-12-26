@@ -9,9 +9,9 @@ import { itemTelemetryState } from '../data/usage-format'
 import { formatBrasiliaDateTime, formatUtcTimesToBrasilia, hostDisplayOfBot, hostKindOf, isRedundantNextStep, prLabelForItem, prStateTone } from '../data/view-helpers'
 import { renderWorkerReportHtml } from '../data/worker-report-view'
 import { type BotNode, type ItemDetailsPayload, type ItemDetailsResponse, type ItemInsights, type ItemInsightsInput, type ItemTimelineNode, type TaskFlowItem, type WorkerReportDetails, type WorkerReportInput } from '../types'
-import { descriptionBlock, descriptionHeading, descriptionOriginBadge, dispatchNodeFor, drawerDoneBlockHtml, drawerExecutions, drawerFooter, drawerMetaCell, drawerNextBannerHtml, drawerOperationalStatusHtml, drawerParticipantsFor, drawerParticipantsHtml, drawerPrChecksPillHtml, drawerStageIndex, drawerStageStepperHtml, drawerTelemetryBadgeHtml, itemTimeValueHtml, itemTokensValueHtml, originBadgeHtml, ownerDisplayHtml, sessionValueHtml } from './item-drawer-parts'
+import { descriptionBlock, descriptionHeading, descriptionOriginBadge, dispatchNodeFor, drawerDoneBlockHtml, drawerExecutions, drawerFooter, drawerMetaCell, drawerNextBannerHtml, drawerOperationalStatusHtml, drawerParticipantsFor, drawerParticipantsHtml, drawerPrChecksPillHtml, drawerStageIndex, drawerStageStepperHtml, drawerTelemetryBadgeHtml, hydrateDrawerSnapshotAvatars, itemTimeValueHtml, itemTokensValueHtml, originBadgeHtml, ownerDisplayHtml, sessionValueHtml } from './item-drawer-parts'
 import { activePanelLocale, backlogActionButtonHtml, backlogDecisionOfItem, cleanBranchRef, currentDrawerItem, currentDrawerItemKey, currentWorkerOrdinalIndexForItem, effectiveItem, esc, hostPill, itemOpenKey, panelStrings, workerHostKind } from './shared'
-import { panelState } from './state'
+import { isTerminalItemStatus, panelState } from './state'
 import { itemTaskChecklist, taskChecklistSlotHtml } from './task-checklist'
 import { findActiveWorkerForDispatch, findActiveWorkerForItem } from './worker-lookup'
 
@@ -327,6 +327,7 @@ export function renderDrawer(): void {
     panelState.backdrop.hidden = true
     return
   }
+  hydrateDrawerSnapshotAvatars()
   const activeItem =
     panelState.selectedItem === null
       ? undefined
@@ -478,7 +479,8 @@ export function renderDrawer(): void {
   const participants = drawerParticipantsFor(item, freshInsights)
   const participantsValue = drawerParticipantsHtml(item, bot, str, ownerValue, sessionValue, freshInsights)
   const telemetryState = itemTelemetryState(item.usage)
-  const telemetryBadge = drawerTelemetryBadgeHtml(item.usage, str)
+  const itemTerminal = isTerminalItemStatus(item.status)
+  const telemetryBadge = drawerTelemetryBadgeHtml(item.usage, str, { terminal: itemTerminal })
   const hasLiveDelegation =
     (item.usage?.delegatedSessions?.length ?? 0) > 0 && item.usage?.timeStatus === 'running'
   const formalOpenStatus = item.status === 'waiting' || item.status === 'in-progress'
@@ -533,7 +535,8 @@ export function renderDrawer(): void {
   )
   const nextBannerHtml = drawerNextBannerHtml(str, nextStepText, fullNextStepText, {
     live: telemetryState === 'live' || operationalRunning,
-    tone: nextBannerTone
+    tone: nextBannerTone,
+    terminal: itemTerminal
   })
   const doneMeansText = item.fullDoneMeans ?? item.doneMeans ?? ''
   const doneBlockHtml = drawerDoneBlockHtml(

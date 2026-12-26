@@ -13,7 +13,7 @@ import { kanbanQuestionPreviewHtml, kanbanStatusBadgeHtml } from './board-views'
 import { activePanelLocale, botAttentionKinds, currentDrawerItem, currentDrawerItemKey, currentWorkerOrdinalIndex, esc, itemOpenKey, panelStrings, relativeNow } from './shared'
 import { friendlyWorkerLabel, resolveLinkedItemForWorker } from '../data/subcard-view'
 import { workerTelemetryHtml } from './worker-thread'
-import { panelState } from './state'
+import { isTerminalItemStatus, panelState } from './state'
 import { itemTaskChecklist, taskChecklistCardHtml } from './task-checklist'
 import { syncTopBarNeedsChipDom, sysChipMetricSpans, sysPopoverHtml, systemMetricsTitle } from './top-bar'
 
@@ -908,6 +908,28 @@ export function syncDrawerDoneStateDom(): void {
   if (body && body.hidden !== !expanded) body.hidden = !expanded
 }
 
+/** Remove selos `ao vivo` obsoletos do Drawer quando o item/nó selecionado já encerrou. */
+export function syncDrawerLiveStateDom(): void {
+  if (panelState.drawer.hidden) return
+  const item = currentDrawerItem()
+  const terminal = Boolean(item && isTerminalItemStatus(item.status))
+  const metaLive = panelState.drawer.querySelectorAll<HTMLElement>(
+    '[data-telemetry-badge="live"], [data-drawer-live-chip]'
+  )
+  if (terminal) {
+    for (const node of Array.from(metaLive)) node.remove()
+  }
+  const inspectorLive = panelState.drawer.querySelectorAll<HTMLElement>(
+    '.exec-inspector-telemetry.is-live'
+  )
+  if (inspectorLive.length === 0) return
+  const inspector = panelState.drawer.querySelector<HTMLElement>('[data-exec-inspector]')
+  const statePill = inspector?.querySelector<HTMLElement>('.exec-inspector-head .exec-state')
+  const selectedRunning = /\bst-work\b/.test(String(statePill?.className ?? ''))
+  if (!terminal && selectedRunning) return
+  for (const node of Array.from(inspectorLive)) node.remove()
+}
+
 /** Atualiza só o micro-chip/popover de telemetria sem repintar o DOM inteiro. */
 export function patchTelemetryDom(snap: TelemetrySnapshot): void {
   const previousActivities = panelState.activeCardActivitiesByBotId
@@ -921,6 +943,7 @@ export function patchTelemetryDom(snap: TelemetrySnapshot): void {
     updateTaskChecklistDom(snap)
     updateHostFilterDom(snap)
     syncDrawerDoneStateDom()
+    syncDrawerLiveStateDom()
   } finally {
     panelState.activeCardActivitiesByBotId = previousActivities
   }
