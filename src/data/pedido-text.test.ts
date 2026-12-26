@@ -3,7 +3,9 @@ import {
   cleanPedidoText,
   cleanPedidoTooltip,
   selectPedidoText,
-  truncatePedidoText
+  splitReturnSubjectBody,
+  truncatePedidoText,
+  truncateWordBoundaryText
 } from './pedido-text'
 
 const STATUS_ENVELOPE =
@@ -131,6 +133,25 @@ test('pedido-text Item 177: truncamento remove pontuação pendente no corte e e
   assert.equal(truncatePedidoText('um dois, tres quatro', 9).endsWith('…'), true)
   assert.equal(/[(\-–—,;:]\s*…$/u.test(truncatePedidoText('um dois: tres quatro', 9)), false)
   assert.equal(truncatePedidoText('texto curto sem corte', 40), 'texto curto sem corte')
+})
+
+test('pedido-text Item 168: Retorno separa assunto colado/repetido e trunca em limite de palavra/hash com …', () => {
+  assert.deepEqual(
+    splitReturnSubjectBody('Item 178 Estágio 2 — PR aberto', 'Item 178 Estágio 2 — PR abertoCorpo real'),
+    { subject: 'Item 178 Estágio 2 — PR aberto', body: 'Corpo real' }
+  )
+  assert.deepEqual(
+    splitReturnSubjectBody('Item 178 Estágio 2 — PR aberto', 'Item 178 Estágio 2 — PR aberto: Corpo real'),
+    { subject: 'Item 178 Estágio 2 — PR aberto', body: 'Corpo real' }
+  )
+  assert.deepEqual(splitReturnSubjectBody('Entrega', 'Entrega'), { subject: 'Entrega', body: '' })
+  const midWord = truncateWordBoundaryText('hash 94bca6b detalhe', 18)
+  assert.equal(midWord, 'hash 94bca6b…')
+  const midHash = truncateWordBoundaryText('hash 94bca6b detalhe', 10)
+  assert.equal(midHash, 'hash…')
+  assert.equal(midHash.includes('94bc'), false)
+  assert.equal(truncatePedidoText('texto curto', 40), 'texto curto')
+  assert.equal(truncatePedidoText('x'.repeat(60), 20).endsWith('…'), true)
 })
 
 test('pedido-text: cleanPedidoTooltip mantém tooltip legível e remove envelope, ORCA_SESSION_ID e marcadores técnicos', () => {

@@ -196,6 +196,86 @@ test('sessão humana fora de sessionBotMap ou sem creator não é atribuída a n
   assert.equal(snap.sessionBots[HUMAN_SESSION], undefined)
 })
 
+test('Item 168: dois workers na mesma worktree não compartilham título, tool, tempo nem sessão', () => {
+  const uuidA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const uuidB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  const sharedTree: RawWorktree = {
+    worktreeId: 'wt-shared-168',
+    bot: BOT_NAME,
+    hostId: 'local',
+    branch: 'feat/shared',
+    displayName: 'feat/shared',
+    status: 'working',
+    lastOutputAt: NOW - 1_000,
+    agents: [
+      {
+        state: 'working',
+        agentType: 'opencode',
+        orcaSessionId: uuidB,
+        address: `orca_session_id:${uuidB}`,
+        terminal: `orca_session_id:${uuidB}`,
+        taskTitle: 'Novo worker B',
+        toolName: 'read_file',
+        toolInput: 'SKILL.md',
+        startedAt: NOW - 5_000,
+        updatedAt: NOW - 1_000
+      }
+    ]
+  }
+  const doneA: RawWorker = {
+    dispatchId: 'ctx_a',
+    taskId: 'task_a',
+    state: 'succeeded',
+    liveness: 'live',
+    agent: 'opencode',
+    workspace: 'wt-shared-168',
+    host: 'local',
+    terminal: `orca_session_id:${uuidA}`,
+    handle: `structworker_${uuidA}`,
+    startedAt: NOW - 60_000,
+    finishedAt: NOW - 30_000
+  }
+  const workingB: RawWorker = {
+    dispatchId: 'ctx_b',
+    taskId: 'task_b',
+    state: 'working',
+    liveness: 'live',
+    agent: 'opencode',
+    workspace: 'wt-shared-168',
+    host: 'local',
+    terminal: `orca_session_id:${uuidB}`,
+    handle: `structworker_${uuidB}`,
+    startedAt: NOW - 5_000
+  }
+  const snap = snapshotWith({
+    workers: [doneA, workingB],
+    worktrees: [sharedTree]
+  })
+  const bot = snap.bots.find((candidate) => candidate.id === BOT_ID)
+  assert.ok(bot, 'bot deveria existir')
+  const a = bot.activeWorkers.find((worker) => worker.dispatchId === 'ctx_a')
+  const b = bot.activeWorkers.find((worker) => worker.dispatchId === 'ctx_b')
+  assert.ok(a, 'worker concluído A deveria existir')
+  assert.ok(b, 'worker ativo B deveria existir')
+  assert.equal(a.state, 'succeeded')
+  assert.equal(a.title, undefined)
+  assert.equal(a.progressHint, undefined)
+  assert.equal(a.lastMessage, undefined)
+  assert.equal(a.toolName, undefined)
+  assert.equal(a.toolInput, undefined)
+  assert.equal(a.currentTool, undefined)
+  assert.equal(a.agentSessionId, uuidA)
+  assert.equal(a.startedAtMs, NOW - 60_000)
+  assert.equal(a.lastOutputAtMs, undefined)
+  assert.equal(a.worktreeBranch, 'feat/shared')
+  assert.equal(b.title, 'Novo worker B')
+  assert.equal(b.toolName, 'read_file')
+  assert.equal(b.toolInput, 'SKILL.md')
+  assert.equal(b.agentSessionId, uuidB)
+  assert.equal(b.startedAtMs, NOW - 5_000)
+  assert.ok(b.currentTool?.includes('SKILL.md'))
+})
+
 test('readLocalUsage normaliza creator_orca_session_id e preserva taskId do dispatch', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'tfc-item146-'))
   const orchestrationDb = path.join(dir, 'orchestration.db')

@@ -6,6 +6,7 @@ import * as path from 'node:path'
 import type { WorkerReportDetails, WorkerReportInput } from '../types'
 import { modelLabelForModelSource, parseModelWithEffort } from './item-delegations'
 import { parseUtcTimestampMs, resolveLocalUsagePaths } from './local-usage'
+import { splitReturnSubjectBody } from './pedido-text'
 
 interface SqliteStatement {
   all(...params: unknown[]): unknown[]
@@ -408,8 +409,9 @@ export async function readWorkerReport(
       nonEmptyString(task?.task_title) ??
       nonEmptyString(task?.display_name) ??
       nonEmptyString(ctx?.progress_note)
-    const subject = nonEmptyString(reportRow?.subject)
-    const body = nonEmptyString(reportRow?.body)
+    const splitReport = splitReturnSubjectBody(reportRow?.subject, reportRow?.body)
+    const subject = nonEmptyString(splitReport.subject)
+    const body = nonEmptyString(splitReport.body)
     const reportMessageId = nonEmptyString(reportRow?.id)
     const reportType = nonEmptyString(reportRow?.type)
     const reportAtMs = parseUtcTimestampMs(reportRow?.created_at)

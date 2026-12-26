@@ -239,6 +239,14 @@ export function buildWorkerPlusChatRunning() {
         attrs: { 'data-chat-id': 'a1530002-0000-4000-8000-000000000002' }
       },
       {
+        id: 'session-details-toggle-labeled',
+        scopeBot: 'bot-orca-dev',
+        selector: '.thread-session-details[data-thread-key="session:bot-orca-dev:a1530002-0000-4000-8000-000000000002"] .thread-session-toggle',
+        count: 1,
+        textIncludes: ['▸ Detalhes'],
+        attrs: { 'aria-expanded': 'false' }
+      },
+      {
         id: 'chat-parent-bar-above-child-worker',
         scopeBot: 'bot-orca-dev',
         selector: '.bot-chat-node[data-chat-node="session:bot-orca-dev:a1530002-0000-4000-8000-000000000002"] .bot-secondary-chat-row[data-chat-kind="chat"]',

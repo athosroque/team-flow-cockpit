@@ -64,6 +64,28 @@ export function buildHomeActiveWithChart() {
       items: []
     }),
     setup: { expandCharts: ['bot-team-lead-3d'] },
+    geometryViewports: [420, 520, 560, 920],
+    roundDetailsBySession: {
+      [homeId]: {
+        tools: [
+          { tool: 'read_file', status: 'completed', target: 'src/panel/charts.ts', durSecApprox: 2 },
+          {
+            tool: 'run_command',
+            status: 'completed',
+            target: 'npm run test:file -- src/ui-audit.test.ts',
+            durSecApprox: 5
+          },
+          {
+            tool: 'grep',
+            status: 'error',
+            target: 'rounds:details lazy RPC',
+            durSecApprox: 1,
+            error: 'not found'
+          },
+          { tool: 'bash', status: 'running', target: 'src/panel/actions.ts' }
+        ]
+      }
+    },
     expectedBotIds: ['bot-team-lead-3d'],
     checks: [
       {
@@ -217,6 +239,35 @@ export function buildHomeActiveWithChart() {
         selector: '.bot-card',
         count: 1,
         textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+      },
+      {
+        id: 'round-detail-popover-open',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.round-tools-popover[data-round-tools-popover="bot:bot-team-lead-3d"]',
+        count: 1,
+        textIncludes: ['tools', 'read_file', 'run_command', 'grep', 'bash'],
+        textNotIncludes: ['Não foi possível carregar']
+      },
+      {
+        id: 'round-detail-popover-rows',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.round-tools-popover .round-tool-row',
+        count: 4,
+        textIncludes: [
+          'completed',
+          'error',
+          'running',
+          'src/panel/charts.ts',
+          'npm run test:file -- src/ui-audit.test.ts',
+          '~2s',
+          '~5s'
+        ]
+      },
+      {
+        id: 'round-detail-bar-selected',
+        scopeBot: 'bot-team-lead-3d',
+        selector: '.bot-bar-col.is-last[aria-expanded="true"]',
+        count: 1
       }
     ]
   }

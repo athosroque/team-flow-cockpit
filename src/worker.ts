@@ -22,10 +22,13 @@ import {
 import {
   buildSnapshot,
   compactSnapshotToByteBudget,
+  extractWireSnapshotAndColdStores,
   isActiveWorker,
   itemCompositeKey,
   MAX_SNAPSHOT_BYTES,
   modelChatForBotProvider,
+  readActivityDetailResponse,
+  readItemDetailsResponse,
   utf8ByteLength
 } from './data/graph-builder'
 import { toJsonSnapshot } from './data/json-snapshot'
@@ -51,10 +54,23 @@ import {
 } from './data/done-history'
 import { extractOrcaSessionIds, normalizeOrcaSessionId } from './data/orca-session'
 import {
+  clearLocalUsageCaches,
   emptyLocalUsageSnapshot,
+  getCachedAntigravityTranscriptPath,
+  getCachedOpenCodeMessageId,
+  openLocalOpencodeReadOnly,
   readLocalUsage,
+  resolveAntigravityTranscriptPath,
   type LocalUsageReadOptions
 } from './data/local-usage'
+import {
+  RoundDetailsMemoryCache,
+  TranscriptIndexCache,
+  readRoundDetails,
+  type RoundDetailsRequest,
+  type RoundDetailsResponse,
+  type RoundDetailsSqliteDatabase
+} from './data/round-details-reader'
 import type { ActivityFeedWorkerMeta } from './data/activity-feed'
 import { applyLocalUsageToDoneHistory } from './data/usage-enrich'
 import {
@@ -79,9 +95,11 @@ import type {
   BotFsRecord,
   BotMeta,
   BotNode,
+  BotStaticAssetsPayload,
   DoneHistoryItem,
   DoneHistoryResult,
   DoneHistoryWindow,
+  ItemDetailsPayload,
   LocalOverlay,
   LocalUsageSnapshot,
   MemoryDiagnosticsSide,
@@ -111,9 +129,15 @@ const DEFAULT_TARGET_ENVIRONMENT = 'local'
 const bridge = createBridge()
 const systemMetrics = createSystemMetricsCollector()
 const workerAlertTracker = new WorkerAlertTracker()
+const roundDetailsMemoryCache = new RoundDetailsMemoryCache()
+const transcriptIndexCache = new TranscriptIndexCache()
 
 let cached: TelemetrySnapshot | null = null
+let cachedWire: TelemetrySnapshot | null = null
 let latestSnapshot: TelemetrySnapshot | null = null
+let latestBotAssets: BotStaticAssetsPayload | null = null
+let latestActivityDetails = new Map<string, string>()
+let latestItemDetails = new Map<string, ItemDetailsPayload>()
 /** Mapa completo `sessionId -> bot` do último gather, antes do orçamento podar `sessionBots`. */
 let lastFullSessionBots: TelemetrySnapshot['sessionBots'] | null = null
 let revision = 0
@@ -1258,6 +1282,20 @@ function degradedItemsOwners(snapshot: TelemetrySnapshot): {
   return { allOwners, owners }
 }
 
+function rememberColdStores(stores: {
+  botAssets: BotStaticAssetsPayload
+  activityDetailsById: Map<string, string>
+  itemDetailsByUid: Map<string, ItemDetailsPayload>
+}): void {
+  latestBotAssets = stores.botAssets
+  latestActivityDetails = stores.activityDetailsById
+  latestItemDetails = stores.itemDetailsByUid
+}
+
+function currentWireSnapshot(fallback?: TelemetrySnapshot | null): TelemetrySnapshot {
+  return toJsonSnapshot(cachedWire ?? cached ?? fallback ?? fallbackSnapshot())
+}
+
 export interface PreparedSnapshotPush {
   snapshot: TelemetrySnapshot
   /** Tamanho UTF-8 do JSON serializado. */
@@ -1351,42 +1389,46 @@ export async function publishSnapshot(
     })
   }
 
-  const prepared = prepareSnapshotCandidate(base, MAX_POST_BYTES)
+  const stores = extractWireSnapshotAndColdStores(base)
+  const prepared = prepareSnapshotCandidate(stores.wireSnapshot, MAX_POST_BYTES)
   if (!prepared.withinBudget) {
     return reportOverflow(prepared.bytes, prepared.snapshot)
   }
 
-  let candidate = toJsonSnapshot(prepared.snapshot)
-  let bytes = utf8ByteLength(JSON.stringify(candidate))
+  let candidateWire = toJsonSnapshot(prepared.snapshot)
+  let bytes = utf8ByteLength(JSON.stringify(candidateWire))
   if (bytes > MAX_POST_BYTES) {
-    const recheck = prepareSnapshotCandidate(candidate, MAX_POST_BYTES)
+    const recheck = prepareSnapshotCandidate(candidateWire, MAX_POST_BYTES)
     if (!recheck.withinBudget) {
       return reportOverflow(recheck.bytes, recheck.snapshot)
     }
-    candidate = toJsonSnapshot(recheck.snapshot)
+    candidateWire = toJsonSnapshot(recheck.snapshot)
     bytes = recheck.bytes
   }
   if (bytes > MAX_POST_BYTES) {
-    return toJsonSnapshot(cached ?? candidate)
+    return toJsonSnapshot(cached ?? candidateWire)
   }
-  const signature = signatureOf(candidate)
+  const signature = signatureOf(base)
   if (signature === lastSignature) {
     pendingWarnings = []
-    return toJsonSnapshot(cached ?? candidate)
+    return toJsonSnapshot(cached ?? candidateWire)
   }
   if (generation !== startGeneration) {
-    return toJsonSnapshot(cached ?? candidate)
+    return toJsonSnapshot(cached ?? candidateWire)
   }
   lastSignature = signature
   revision = nextRevision
-  candidate.revision = revision
-  const published = toJsonSnapshot(candidate)
-  cached = published
-  latestSnapshot = published
+  candidateWire.revision = revision
+  const published = toJsonSnapshot(candidateWire)
+  const publishedFull = toJsonSnapshot({ ...base, revision })
+  cached = publishedFull
+  cachedWire = published
+  latestSnapshot = publishedFull
+  rememberColdStores(stores)
   pendingWarnings = []
 
   orca.panels.post('snapshot', published)
-  const cachedSnapshot = published
+  const cachedSnapshot = publishedFull
   const needsYou = cachedSnapshot.items.filter((item) => item.status === 'needs-you')
   lastActiveWorkers = cachedSnapshot.bots.reduce(
     (total, bot) => total + bot.activeWorkers.filter((worker) => worker.state === 'working').length,
@@ -1836,23 +1878,28 @@ function applyAlertsStateToSnapshots(
     latestSnapshot = toJsonSnapshot({ ...latestSnapshot, alertsState })
   }
   if (!cached) return null
+  const previousRevision = revision
   revision += 1
   const candidate = toJsonSnapshot({ ...cached, revision, alertsState })
-  const prepared = prepareSnapshotCandidate(candidate, MAX_POST_BYTES)
+  const stores = extractWireSnapshotAndColdStores(candidate)
+  const prepared = prepareSnapshotCandidate(stores.wireSnapshot, MAX_POST_BYTES)
   if (!prepared.withinBudget) {
-    revision -= 1
+    revision = previousRevision
     return null
   }
   const updated = toJsonSnapshot(prepared.snapshot)
-  cached = updated
-  latestSnapshot = updated
-  lastSignature = signatureOf(updated)
+  const updatedFull = toJsonSnapshot({ ...candidate, revision })
+  cached = updatedFull
+  cachedWire = updated
+  latestSnapshot = updatedFull
+  rememberColdStores(stores)
+  lastSignature = signatureOf(updatedFull)
   try {
     orca.panels.post('snapshot', updated)
   } catch {
     // Painel indisponível: o estado já está no tracker para o próximo snapshot.
   }
-  return updated
+  return updatedFull
 }
 
 function fallbackSnapshot(): TelemetrySnapshot {
@@ -1905,21 +1952,21 @@ function refresh(
     try {
       for (;;) {
         if (requestGeneration !== generation) {
-          return toJsonSnapshot(cached ?? lastSnapshot)
+          return currentWireSnapshot(lastSnapshot)
         }
         const settings = await readSettings(orca)
         if (requestGeneration !== generation) {
-          return toJsonSnapshot(cached ?? lastSnapshot)
+          return currentWireSnapshot(lastSnapshot)
         }
         refreshSeconds = settings.refreshIntervalSeconds
         ensureTimer(orca)
         const snapshot = await gather(orca, settings, currentForce)
         if (requestGeneration !== generation) {
-          return toJsonSnapshot(cached ?? lastSnapshot)
+          return currentWireSnapshot(lastSnapshot)
         }
         lastSnapshot = await publishSnapshot(orca, snapshot)
         if (requestGeneration !== generation) {
-          return toJsonSnapshot(cached ?? lastSnapshot)
+          return currentWireSnapshot(lastSnapshot)
         }
         const next = pendingRefreshDecision(forcePending, pendingEventRefresh)
         forcePending = false
@@ -1927,7 +1974,7 @@ function refresh(
         if (!next.run) break
         currentForce = next.force
       }
-      return lastSnapshot
+      return currentWireSnapshot(lastSnapshot)
     } finally {
       forcePending = false
       pendingEventRefresh = false
@@ -1997,6 +2044,101 @@ export function getWorkerLifecycleState(): {
   }
 }
 
+function roundDetailsFailure(
+  provider: 'opencode' | 'antigravity',
+  sessionId: string,
+  roundIndex: number,
+  error: string
+): RoundDetailsResponse {
+  return {
+    ok: false,
+    provider,
+    sessionId,
+    roundIndex,
+    tools: [],
+    durationResolution: provider === 'antigravity' ? 'sec' : 'ms',
+    error
+  }
+}
+
+export interface RoundDetailsHandlerDeps {
+  opencodeDb?: RoundDetailsSqliteDatabase | null
+  openOpencodeDb?: () => Promise<{
+    db: RoundDetailsSqliteDatabase | null
+    close(): void
+  }>
+  resolveTranscriptPath?: (sessionId: string) => Promise<string | undefined>
+}
+
+export async function handleRoundDetailsRequest(
+  input: unknown,
+  deps: RoundDetailsHandlerDeps = {}
+): Promise<RoundDetailsResponse> {
+  const raw = input && typeof input === 'object' && !Array.isArray(input)
+    ? (input as Record<string, unknown>)
+    : {}
+  const rawProvider = raw.provider
+  const provider =
+    rawProvider === 'antigravity' || rawProvider === 'opencode'
+      ? rawProvider
+      : undefined
+  const sessionId = typeof raw.sessionId === 'string' ? raw.sessionId.trim() : ''
+  const roundIndex = typeof raw.roundIndex === 'number' ? raw.roundIndex : -1
+  if (!provider) {
+    return roundDetailsFailure('opencode', sessionId, roundIndex, 'invalid request')
+  }
+  try {
+    let messageId = typeof raw.messageId === 'string' ? raw.messageId.trim() : ''
+    if (!messageId && provider === 'opencode') {
+      messageId = getCachedOpenCodeMessageId(sessionId, roundIndex) ?? ''
+    }
+    let transcriptPath =
+      typeof raw.transcriptPath === 'string' ? raw.transcriptPath.trim() : ''
+    if (!transcriptPath && provider === 'antigravity') {
+      transcriptPath = getCachedAntigravityTranscriptPath(sessionId) ?? ''
+      if (!transcriptPath) {
+        const resolver =
+          deps.resolveTranscriptPath ?? ((id: string) => resolveAntigravityTranscriptPath(id))
+        transcriptPath = (await resolver(sessionId).catch(() => undefined)) ?? ''
+      }
+    }
+    const request: RoundDetailsRequest = {
+      provider,
+      sessionId,
+      roundIndex,
+      ...(messageId ? { messageId } : {}),
+      ...(transcriptPath ? { transcriptPath } : {})
+    }
+    if (provider === 'antigravity') {
+      return readRoundDetails(request, {
+        transcriptIndexCache,
+        memoryCache: roundDetailsMemoryCache
+      })
+    }
+    let db = deps.opencodeDb
+    let close: (() => void) | undefined
+    if (db === undefined) {
+      const opener = deps.openOpencodeDb ?? (() => openLocalOpencodeReadOnly())
+      const handle = await opener().catch(() => ({
+        db: null,
+        close: () => undefined
+      }))
+      db = handle.db
+      close = handle.close
+    }
+    try {
+      return readRoundDetails(request, {
+        opencodeDb: db ?? null,
+        memoryCache: roundDetailsMemoryCache
+      })
+    } finally {
+      close?.()
+    }
+  } catch {
+    return roundDetailsFailure(provider, sessionId, roundIndex, 'round details unavailable')
+  }
+}
+
 export default function activate(orca: OrcaWorkerApi): void {
   generation += 1
   bridge.setLogger((line) => {
@@ -2015,7 +2157,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     orca.panels.handle('snapshot:initial', async () => {
       if (cached) {
         ensureTimer(orca)
-        return toJsonSnapshot(cached)
+        return currentWireSnapshot(cached)
       }
       return refresh(orca, false)
     })
@@ -2092,6 +2234,49 @@ export default function activate(orca: OrcaWorkerApi): void {
       bridge.invalidate()
       return refresh(orca, true)
     })
+  )
+
+  track(
+    orca.panels.handle('assets:bots', async (input?: unknown) => {
+      if (!latestBotAssets) {
+        await refresh(orca, false).catch(() => null)
+      }
+      const assets: BotStaticAssetsPayload = latestBotAssets ?? {
+        assetsVersion: '',
+        bots: {},
+        sessionBots: { botIds: [], sessions: {} }
+      }
+      const record =
+        input && typeof input === 'object' && !Array.isArray(input)
+          ? (input as Record<string, unknown>)
+          : {}
+      const ifNoneMatch =
+        typeof record.ifNoneMatchAssetsVersion === 'string'
+          ? record.ifNoneMatchAssetsVersion.trim()
+          : ''
+      if (ifNoneMatch && ifNoneMatch === assets.assetsVersion) {
+        return { assetsVersion: assets.assetsVersion, bots: {}, notModified: true }
+      }
+      return assets
+    })
+  )
+
+  track(
+    orca.panels.handle('activity:detail', async (input) =>
+      readActivityDetailResponse(input, latestActivityDetails)
+    )
+  )
+
+  track(
+    orca.panels.handle('item:details', async (input) =>
+      readItemDetailsResponse(input, latestItemDetails)
+    )
+  )
+
+  track(
+    orca.panels.handle('rounds:details', async (input) =>
+      handleRoundDetailsRequest(input)
+    )
   )
 
   track(
@@ -2257,7 +2442,11 @@ export function deactivate(): void {
   debounceTimer = null
   timerStarted = false
   cached = null
+  cachedWire = null
   latestSnapshot = null
+  latestBotAssets = null
+  latestActivityDetails = new Map<string, string>()
+  latestItemDetails = new Map<string, ItemDetailsPayload>()
   lastFullSessionBots = null
   workerAlertTracker.reset()
   lastSignature = ''
@@ -2281,6 +2470,9 @@ export function deactivate(): void {
   disposables = []
   bridge.setLogger(null)
   bridge.invalidate()
+  roundDetailsMemoryCache.clear()
+  transcriptIndexCache.clear()
+  clearLocalUsageCaches()
   systemMetrics.reset()
   clearOpencodeConfigCache()
   clearAvatarCache()

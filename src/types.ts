@@ -71,10 +71,24 @@ export interface TokenRound {
   cacheMiss?: boolean
 }
 
+/** Rodada compacta: `[context, input, cacheRead, output, cacheWrite, dtSec, cacheMissBit]`. */
+export type CompactRoundTuple = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  0 | 1
+]
+
 /** Série de rodadas de um escopo (chat nativo atual ou janela de um worker). */
 export interface TokenRoundSeries {
   /** Últimas rodadas em ordem cronológica (limitadas no payload; `total` conta todas). */
   rounds: TokenRound[]
+  /** Representação compacta opcional no fio (`roundsTuples` + `roundsBaseAtMs`). */
+  roundsTuples?: CompactRoundTuple[]
+  roundsBaseAtMs?: number
   /** Total de rodadas do escopo (não só as enviadas em `rounds`). */
   total: number
   /** Mediana do contexto da rodada em todas as rodadas do escopo. */
@@ -168,6 +182,8 @@ export interface ItemPrincipalUsage {
   tokens?: TokenUsageSummary
   /** Rodadas (assistant com tokens) do chat principal na janela do item. */
   rounds?: TokenRoundSeries
+  /** Referência deduplicada ao `chatRounds` do bot quando omitido no fio. */
+  principalRoundsFromBotId?: string
   /** Teto real de contexto (tokens) do modelo do chat principal, quando conhecido. */
   modelContextLimit?: number
 }
@@ -190,6 +206,8 @@ export interface ItemUsage {
   /** `true` quando algum componente do total é parcial. */
   tokensPartial?: boolean
   principal?: ItemPrincipalUsage
+  /** Referência deduplicada ao `chatRounds` do bot quando omitido no fio. */
+  principalRoundsFromBotId?: string
   /** Usos por dispatch ligado ao item (tempo/tokens de cada worker, direto ou delegado). */
   dispatches?: Record<string, DispatchUsage>
   /** Sessões/chats de handoff delegados por `msg_<id>` vinculados ao item. */
@@ -269,6 +287,8 @@ export interface ActivityFeedEvent {
   dispatchId?: string
   /** Texto completo legível do evento (cap por evento e orçamento global no feed). */
   detailText?: string
+  /** `true` quando `detailText` foi movido para `activity:detail` (fora do snapshot quente). */
+  hasDetail?: boolean
   /** Desfecho semântico real de encerramento de worker (`worker_done`/`worker_finish`). */
   outcome?: ActivityFeedOutcome
   /** Vínculo factual para abrir o Drawer/Worker/Chat no Orca. */
@@ -683,6 +703,8 @@ export interface BotNode {
   telemetryChat?: BotChatRef
   /** Chat mais recente do bot por atividade real; pode não ter telemetria e diferir de `telemetryChat`. */
   latestChat?: BotChatRef
+  /** `true` quando `telemetryChat` foi omitido no fio por ser idêntico a `latestChat`. */
+  telemetryChatSameAsLatest?: boolean
   /**
    * Chat `--chat new` (não-Home) mais recente/ativo com telemetria local, exposto separado
    * da telemetria principal (sempre ancorada na Home). Ausente quando não há elegível.
@@ -798,6 +820,8 @@ export interface TaskFlowItem {
   usage?: ItemUsage
   /** Checklist da execução/sessão vinculada ao item, quando houver. */
   tasks?: SessionTaskChecklist
+  /** `true` quando campos completos/timeline foram movidos para `item:details` (fora do snapshot quente). */
+  hasDetails?: boolean
 }
 
 export interface FlowEdge {
@@ -979,6 +1003,8 @@ export interface TelemetrySnapshot {
   generatedAtMs: number
   /** Sobe a cada snapshot diferente; o painel pode usar para pular repinturas. */
   revision: number
+  /** Versão dos assets estáticos (`assets:bots`) quando o snapshot compacta avatares/metadados. */
+  assetsVersion?: string
   bots: BotNode[]
   /** Mapa sessionId (UUID lowercase, sem `orca_session_id:`) -> bot dono da sessão. */
   sessionBots: Record<string, BotSessionRef>
@@ -1457,6 +1483,96 @@ export interface WorkerReportDetails {
   prUrl?: string
   prLabel?: string
   error?: string
+}
+
+export type RoundToolStatus = 'completed' | 'error' | 'running' | 'pending' | 'unknown'
+
+export interface RoundToolDetail {
+  id?: string
+  tool: string
+  status: RoundToolStatus
+  target: string
+  durMs?: number
+  durSecApprox?: number
+  exitCode?: number
+  error?: string
+}
+
+export interface RoundDetailsRequest {
+  provider: 'opencode' | 'antigravity'
+  sessionId: string
+  roundIndex: number
+  messageId?: string
+  transcriptPath?: string
+}
+
+export interface RoundDetailsResponse {
+  ok: boolean
+  provider: 'opencode' | 'antigravity'
+  sessionId: string
+  roundIndex: number
+  messageId?: string
+  tools: RoundToolDetail[]
+  partial?: boolean
+  durationResolution: 'ms' | 'sec'
+  error?: string
+}
+
+export interface ActivityDetailRequest {
+  id: string
+  detailText?: string
+}
+
+export interface ActivityDetailResponse {
+  ok: boolean
+  id: string
+  detailText?: string
+  error?: string
+}
+
+export interface ItemDetailsRequest {
+  itemUid: string
+  number?: number
+  ownerBotId?: string
+}
+
+export interface ItemDetailsPayload {
+  fullDoneMeans?: string
+  fullDescription?: string
+  fullNextStepLabel?: string
+  fullWaitText?: string
+  timelineNodes?: ItemTimelineNode[]
+}
+
+export interface ItemDetailsResponse extends ItemDetailsPayload {
+  ok: boolean
+  itemUid: string
+  error?: string
+}
+
+export interface BotStaticAssetEntry {
+  avatar?: string
+  roleLabel?: string
+  fullRoleLabel?: string
+  folder?: string
+  hostLabel?: string
+  hostDetail?: string
+  hostEnvironment?: string
+}
+
+export type CompactSessionBotsPayload =
+  | { botIds: string[]; sessions: Record<string, number>; map?: Record<string, number> }
+  | { botIds: string[]; map: Record<string, number>; sessions?: Record<string, number> }
+
+export interface BotStaticAssetsPayload {
+  assetsVersion: string
+  bots: Record<string, BotStaticAssetEntry>
+  /** Aliases opcionais do payload `assets:bots` (mapas separados por id do bot). */
+  avatars?: Record<string, string>
+  botStaticMeta?: Record<string, BotStaticAssetEntry>
+  sessionBots?: CompactSessionBotsPayload | Record<string, string>
+  /** `true` quando o cliente enviou `ifNoneMatchAssetsVersion` igual ao atual. */
+  notModified?: boolean
 }
 
 /** Identidade mínima de bot existente para match exato/normalizado de dono/executor. */

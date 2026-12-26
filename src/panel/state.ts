@@ -14,14 +14,31 @@ import { buildWorkerOrdinalIndex, type WorkerOrdinalIndex } from '../data/subcar
 import type { BotCardActivity } from '../data/bot-card-activity'
 import type { TerminalPeekViewState } from '../data/terminal-peek-view'
 import type {
+  BotStaticAssetsPayload,
   DoneHistoryItem,
   DoneHistoryOutcome,
   DoneHistoryWindow,
+  ItemDetailsPayload,
   ItemInsights,
   MemoryDiagnosticsResult,
+  RoundDetailsResponse,
   TelemetrySnapshot,
   WorkerReportDetails
 } from '../types'
+
+export interface BotAssetsCacheEntry {
+  assetsVersion: string
+  payload: BotStaticAssetsPayload
+}
+
+export interface OpenRoundDetailState {
+  scopeKey: string
+  provider: 'opencode' | 'antigravity'
+  sessionId: string
+  roundIndex: number
+  roundNumber: number
+  cacheKey: string
+}
 
 export type QuickFilter =
   | 'all'
@@ -143,6 +160,17 @@ export interface PanelState {
   dragOriginBlocked: boolean
   lastDragEndAt: number
   pendingSnapshot: TelemetrySnapshot | null
+  rawSnapshot: TelemetrySnapshot | null
+  botAssets: BotAssetsCacheEntry | null
+  botAssetsInFlightVersion: string | null
+  botAssetsInFlight: Promise<void> | null
+  activityDetailsCache: Map<string, string>
+  activityDetailsLoading: Set<string>
+  itemDetailsCache: Map<string, ItemDetailsPayload>
+  itemDetailsLoading: Set<string>
+  roundDetailsCache: Map<string, RoundDetailsResponse>
+  loadingRoundDetailKey: string | null
+  openRoundDetail: Map<string, OpenRoundDetailState>
   lastRenderedViewKey: string
   lastStructuralSnapshot: TelemetrySnapshot | null
   lastStructuralSignature: string
@@ -228,6 +256,17 @@ function createPanelState(): PanelState {
     dragOriginBlocked: false,
     lastDragEndAt: 0,
     pendingSnapshot: null,
+    rawSnapshot: null,
+    botAssets: null,
+    botAssetsInFlightVersion: null,
+    botAssetsInFlight: null,
+    activityDetailsCache: new Map<string, string>(),
+    activityDetailsLoading: new Set<string>(),
+    itemDetailsCache: new Map<string, ItemDetailsPayload>(),
+    itemDetailsLoading: new Set<string>(),
+    roundDetailsCache: new Map<string, RoundDetailsResponse>(),
+    loadingRoundDetailKey: null,
+    openRoundDetail: new Map<string, OpenRoundDetailState>(),
     lastRenderedViewKey: '',
     lastStructuralSnapshot: null,
     lastStructuralSignature: '',

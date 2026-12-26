@@ -652,6 +652,17 @@ test('Item 176: stripRedundantItemTitlePrefix remove Item N com qualificador ent
   assert.equal(stripRedundantItemTitlePrefix('Tarefa sem prefixo', 175), 'Tarefa sem prefixo')
 })
 
+test('Item 168: stripRedundantItemTitlePrefix remove Item N / Item #N com espaço só quando o número casa', () => {
+  assert.equal(stripRedundantItemTitlePrefix('Item 178 Frente 2: Ajustes no Drawer', 178), 'Frente 2: Ajustes no Drawer')
+  assert.equal(stripRedundantItemTitlePrefix('Item 178 Estagio Integrador: Gate final', 178), 'Estagio Integrador: Gate final')
+  assert.equal(stripRedundantItemTitlePrefix('Item #178 Frente 2 — Dados', 178), 'Frente 2 — Dados')
+  assert.equal(stripRedundantItemTitlePrefix('#178: Frente 2', 178), 'Frente 2')
+  assert.equal(stripRedundantItemTitlePrefix('Item 178', 178), 'Item 178')
+  assert.equal(stripRedundantItemTitlePrefix('Item #178', 178), 'Item #178')
+  assert.equal(stripRedundantItemTitlePrefix('Item 168 Frente 1', 178), 'Item 168 Frente 1')
+  assert.equal(stripRedundantItemTitlePrefix('Item 168 Frente 1: Algo', 178), 'Item 168 Frente 1: Algo')
+})
+
 test('Item 177: término real do worker (status/finishedAt/usage/worker_done) vence estado bruto ainda working', () => {
   const doneCases: Array<[string, Partial<WorkerExecution>]> = [
     ['finishedAt ms', { finishedAt: 1_800_000_000_000 }],

@@ -750,7 +750,8 @@ test('P1-5: painel usa assinatura estrutural/revision e patch de telemetria sem 
   assert.ok(frame.includes('function patchTelemetryDom'))
   assert.ok(frame.includes('if (viewKey === lastRenderedViewKey && root.firstElementChild)'))
   assert.ok(frame.includes('patchTelemetryDom(snap)'))
-  assert.ok(frame.includes('payload.revision === snapshot.revision'))
+  assert.ok(frame.includes('snapshot.revision === previousRevision'))
+  assert.ok(frame.includes('applyIncomingSnapshot(snapshot)'))
   assert.ok(frame.includes('chip.querySelector<HTMLElement>(\'.sys-chip-full\')'))
 })
 

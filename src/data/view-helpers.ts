@@ -558,7 +558,7 @@ export function cleanDecorativeTitle(
   return ''
 }
 
-const REDUNDANT_ITEM_TITLE_PREFIX_RE = /^item\s*#?(\d+)(?=\s|\(|[:—–-]|$)/i
+const REDUNDANT_ITEM_TITLE_PREFIX_RE = /^(?:item\s*#?|#)(\d+)(?=\s|\(|[:—–-]|$)/i
 const ITEM_TITLE_SEPARATOR_RE = /^([:—–-])\s*/
 
 function stripItemTitlePrefixTail(rest: string): string | undefined {
@@ -580,16 +580,16 @@ function stripItemTitlePrefixTail(rest: string): string | undefined {
       : `${qualifier} ${separator[1]} ${content}`
   }
   const separator = ITEM_TITLE_SEPARATOR_RE.exec(trimmed)
-  if (!separator) return undefined
+  if (!separator) return trimmed
   return trimmed.slice(separator[0].length).trim() || undefined
 }
 
 /**
- * Remove o prefixo redundante `Item N:` / `Item #N:` (inclusive com qualificador entre
- * parênteses antes do separador) do início do título quando o número do item já aparece
- * em badge/contexto. Nunca devolve vazio: mantém o título original quando o prefixo é o
- * texto inteiro e não toca em `Item N` no meio da frase. Quando `itemNumber` é informado,
- * um prefixo com outro número é preservado.
+ * Remove o prefixo redundante `Item N:` / `Item #N:` / `Item N ` / `#N:` (inclusive com
+ * qualificador entre parênteses antes do separador) do início do título quando o número do
+ * item já aparece em badge/contexto. Nunca devolve vazio: mantém o título original quando o
+ * prefixo é o texto inteiro e não toca em `Item N` no meio da frase. Quando `itemNumber` é
+ * informado, um prefixo com outro número é preservado.
  */
 export function stripRedundantItemTitlePrefix(
   title?: string | null,

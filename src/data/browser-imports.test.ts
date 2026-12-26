@@ -287,7 +287,10 @@ for (const browserSafeModule of [
   'data/done-history.ts',
   'data/pr-ci-filters.ts',
   'data/worker-alerts.ts',
-  'data/task-checklist-view.ts'
+  'data/task-checklist-view.ts',
+  'data/snapshot-codec.ts',
+  'types.ts',
+  'protocol.ts'
 ]) {
   test(`${browserSafeModule}: módulo puro é 100% browser-safe (sem node:* nem módulos proibidos)`, () => {
     const entry = join(SRC_DIR, browserSafeModule)

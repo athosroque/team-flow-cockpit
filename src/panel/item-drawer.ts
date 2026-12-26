@@ -8,7 +8,7 @@ import { taskChecklistKey } from '../data/task-checklist-view'
 import { itemTelemetryState } from '../data/usage-format'
 import { formatBrasiliaDateTime, formatUtcTimesToBrasilia, hostDisplayOfBot, hostKindOf, isRedundantNextStep, prLabelForItem, prStateTone } from '../data/view-helpers'
 import { renderWorkerReportHtml } from '../data/worker-report-view'
-import { type BotNode, type ItemInsights, type ItemInsightsInput, type ItemTimelineNode, type TaskFlowItem, type WorkerReportDetails, type WorkerReportInput } from '../types'
+import { type BotNode, type ItemDetailsPayload, type ItemDetailsResponse, type ItemInsights, type ItemInsightsInput, type ItemTimelineNode, type TaskFlowItem, type WorkerReportDetails, type WorkerReportInput } from '../types'
 import { descriptionBlock, descriptionHeading, descriptionOriginBadge, dispatchNodeFor, drawerDoneBlockHtml, drawerExecutions, drawerFooter, drawerMetaCell, drawerNextBannerHtml, drawerOperationalStatusHtml, drawerParticipantsFor, drawerParticipantsHtml, drawerPrChecksPillHtml, drawerStageIndex, drawerStageStepperHtml, drawerTelemetryBadgeHtml, itemTimeValueHtml, itemTokensValueHtml, originBadgeHtml, ownerDisplayHtml, sessionValueHtml } from './item-drawer-parts'
 import { activePanelLocale, backlogActionButtonHtml, backlogDecisionOfItem, cleanBranchRef, currentDrawerItem, currentDrawerItemKey, currentWorkerOrdinalIndexForItem, effectiveItem, esc, hostPill, itemOpenKey, panelStrings, workerHostKind } from './shared'
 import { panelState } from './state'
@@ -287,6 +287,40 @@ export function drawerTaskChecklistSlotHtml(
   return taskChecklistSlotHtml('drawer', owner, key, itemTaskChecklist(item, bot), true, false, str)
 }
 
+export async function ensureItemDetailsLoaded(
+  itemUidRaw: string,
+  item: TaskFlowItem
+): Promise<void> {
+  const itemUid = (itemUidRaw ?? '').trim()
+  if (!itemUid || panelState.itemDetailsCache.has(itemUid) || panelState.itemDetailsLoading.has(itemUid)) {
+    return
+  }
+  panelState.itemDetailsLoading.add(itemUid)
+  try {
+    const result = (await orca.plugin.request('item:details', {
+      itemUid,
+      ...(Number.isFinite(item.number) ? { number: item.number } : {}),
+      ...(item.ownerBotId ? { ownerBotId: item.ownerBotId } : {})
+    })) as ItemDetailsResponse | undefined
+    const payload: ItemDetailsPayload =
+      result && result.ok !== false
+        ? {
+            ...(typeof result.fullDoneMeans === 'string' ? { fullDoneMeans: result.fullDoneMeans } : {}),
+            ...(typeof result.fullDescription === 'string' ? { fullDescription: result.fullDescription } : {}),
+            ...(typeof result.fullNextStepLabel === 'string' ? { fullNextStepLabel: result.fullNextStepLabel } : {}),
+            ...(typeof result.fullWaitText === 'string' ? { fullWaitText: result.fullWaitText } : {}),
+            ...(Array.isArray(result.timelineNodes) ? { timelineNodes: result.timelineNodes } : {})
+          }
+        : {}
+    panelState.itemDetailsCache.set(itemUid, payload)
+  } catch {
+    panelState.itemDetailsCache.set(itemUid, {})
+  } finally {
+    panelState.itemDetailsLoading.delete(itemUid)
+  }
+  renderDrawer()
+}
+
 export function renderDrawer(): void {
   if (!panelState.snapshot || (panelState.selectedItem === null && panelState.selectedDoneItem === null)) {
     panelState.drawer.hidden = true
@@ -300,7 +334,7 @@ export function renderDrawer(): void {
           (candidate) => itemOpenKey(candidate, panelState.snapshot) === panelState.selectedItem
         )
   const doneItem = activeItem ? null : panelState.selectedDoneItem
-  const item = doneItem
+  let item = doneItem
     ? doneHistoryItemToDrawerItem(doneItem, panelState.snapshot.bots)
     : activeItem
       ? effectiveItem(activeItem, panelState.snapshot)
@@ -308,6 +342,21 @@ export function renderDrawer(): void {
   if (!item) {
     closeDrawer()
     return
+  }
+  const drawerItemUid = itemOpenKey(item, panelState.snapshot)
+  if (!doneItem && item.hasDetails === true && !panelState.itemDetailsCache.has(drawerItemUid)) {
+    void ensureItemDetailsLoaded(drawerItemUid, item)
+  }
+  const itemDetails = panelState.itemDetailsCache.get(drawerItemUid)
+  if (itemDetails) {
+    item = {
+      ...item,
+      ...(itemDetails.fullDoneMeans !== undefined ? { fullDoneMeans: itemDetails.fullDoneMeans } : {}),
+      ...(itemDetails.fullDescription !== undefined ? { fullDescription: itemDetails.fullDescription } : {}),
+      ...(itemDetails.fullNextStepLabel !== undefined ? { fullNextStepLabel: itemDetails.fullNextStepLabel } : {}),
+      ...(itemDetails.fullWaitText !== undefined ? { fullWaitText: itemDetails.fullWaitText } : {}),
+      ...(itemDetails.timelineNodes !== undefined ? { timelineNodes: itemDetails.timelineNodes } : {})
+    }
   }
   const drawerBacklogDecision = !doneItem && activeItem ? backlogDecisionOfItem(activeItem, panelState.snapshot) : null
   const str = panelStrings(panelState.snapshot)

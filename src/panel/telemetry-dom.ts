@@ -154,7 +154,18 @@ export function currentViewKey(snap: TelemetrySnapshot): string {
     [...panelState.expandedToolLogs].sort(),
     [...panelState.expandedTaskChecklists].sort(),
     [...panelState.collapsedTaskChecklists].sort(),
-    [...panelState.expandedActivityIds].sort()
+    [...panelState.expandedActivityIds].sort(),
+    [...panelState.openRoundDetail.entries()].map(([scopeKey, detail]) => [scopeKey, detail.cacheKey]),
+    panelState.loadingRoundDetailKey,
+    [...panelState.roundDetailsCache.entries()].map(([key, entry]) => [
+      key,
+      entry.ok,
+      entry.partial === true,
+      Array.isArray(entry.tools) ? entry.tools.length : 0,
+      entry.error ?? ''
+    ]),
+    [...panelState.activityDetailsCache.entries()],
+    [...panelState.activityDetailsLoading].sort()
   ])
 }
 

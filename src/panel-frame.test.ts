@@ -1800,7 +1800,7 @@ test('Polimento 2: worker (!isSession) exibe título legível, modelo curto sem 
   const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
   assert.ok(threadBlock.includes("const isSession = worker.kind === 'session'"))
   assert.ok(threadBlock.includes('const workerFallbackTitle = workerReadableTitle(worker)'))
-  assert.ok(threadBlock.includes('stripRedundantItemTitlePrefix(workerFallbackTitle)'))
+  assert.ok(threadBlock.includes('stripRedundantItemTitlePrefix(workerFallbackTitle, workerTitleItemNumber)'))
   assert.ok(threadBlock.includes('esc(workerTitle)'))
   assert.ok(threadBlock.includes('workerTitleFullRaw'))
   assert.ok(threadBlock.includes('· ${worker.dispatchId}'))

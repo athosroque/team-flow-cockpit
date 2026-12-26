@@ -10,6 +10,7 @@ import type {
   ActivityFeedOutcome
 } from '../types'
 import { formatBrtClockParts } from './brt-time'
+import { splitReturnSubjectBody, truncateWordBoundaryText } from './pedido-text'
 import {
   MIN_VALID_TIMESTAMP_MS,
   parseUtcTimestampMs,
@@ -441,13 +442,11 @@ function isWorkerHandle(handle: string): boolean {
   return /^(?:structworker[_:.-]|dispatch:)/i.test(handle.trim())
 }
 
-/** Colapsa quebras de linha/espaços e trunca em 1 linha limpa. */
+/** Colapsa quebras de linha/espaços e trunca em 1 linha limpa, sempre com `…` em limite de palavra. */
 export function truncateFeedText(value: unknown, maxChars = MAX_ACTIVITY_FEED_SUMMARY): string {
   const clean = (typeof value === 'string' ? value : '').replace(/\s+/g, ' ').trim()
-  if (maxChars <= 0) return ''
-  if (clean.length <= maxChars) return clean
-  if (maxChars === 1) return '…'
-  return `${clean.slice(0, maxChars - 1)}…`
+  if (!clean || maxChars <= 0) return ''
+  return truncateWordBoundaryText(clean, maxChars)
 }
 
 /** Limpa e trunca texto multilinha do detalhe, preservando quebras úteis. */
@@ -1349,10 +1348,11 @@ function eventsFromMessages(
       }
     }
 
-    const subjectFull = typeof row.subject === 'string' ? row.subject.trim() : ''
-    const bodyFull = typeof row.body === 'string' ? row.body.trim() : ''
+    const splitReturn = splitReturnSubjectBody(row.subject, row.body)
+    const subjectFull = splitReturn.subject
+    const bodyFull = splitReturn.body
     const detail = [subjectFull, bodyFull].filter(Boolean).join('\n\n')
-    const subject = truncateFeedText(row.subject, MAX_ACTIVITY_FEED_SUMMARY)
+    const subject = truncateFeedText(subjectFull, MAX_ACTIVITY_FEED_SUMMARY)
     const summary = subject || typeRaw
     const outcome =
       typeRaw === 'worker_done'

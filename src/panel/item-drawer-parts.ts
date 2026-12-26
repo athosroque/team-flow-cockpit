@@ -16,7 +16,7 @@ import { formatDispatchDuration, formatDurationCoarse, formatItemCacheHitLabel, 
 import { DEFAULT_ROUND_BARS, cacheHitRate, contextTier, contextTierLabel, effectiveContextCap, formatContextPercent, formatRoundCount, formatRoundToken, formatSeriesSummary, formatTokenUsageWithCache } from '../data/usage-rounds'
 import { classifyEffort, engineLabel, formatBrasiliaDateTime, formatBrasiliaHourMinute, formatBrasiliaShortDateTime, formatUtcTimesToBrasilia, isValidTimestampMs, normalizeStatusKey, resolveExecutionModel, shortModelDisplayName, shortModelName, taskStatusLabel, translatePrChecks, workerAttentionKind, workerStateLabel, workerStateTone } from '../data/view-helpers'
 import { type AvatarSource, type BotNode, type DelegatedSessionUsage, type DispatchUsage, type ItemInsightHandoff, type ItemInsightWorker, type ItemInsights, type ItemTimelineNode, type ItemUsage, type TaskFlowItem, type TokenUsageSummary } from '../types'
-import { cacheHitPillHtml, dispatchUsageHtml, roundBarsHtml } from './charts'
+import { cacheHitPillHtml, dispatchUsageHtml, roundBarsHtml, type RoundDetailContext } from './charts'
 import { buildDrawerExecutionGraph, renderExecutionGraphBlockHtml } from './execution-graph'
 import { activePanelLocale, assetUrl, avatarHtml, botEngineName, currentDrawerItemKey, currentWorkerOrdinalIndexForItem, engineIconTag, esc, modelStatusHint, panelStrings, realBotModelText, relativeNow, statusPill } from './shared'
 import { panelState } from './state'
@@ -586,6 +586,17 @@ export function drawerUsageSummaryHtml(item: TaskFlowItem): string {
   return `<div class="exec-summary" title="A soma dos workers é exibida separada do tempo total do item">${esc(parts.join(' · '))}</div>`
 }
 
+function drawerRoundDetailContext(
+  scopeKey: string,
+  providerSource: unknown,
+  sessionId: unknown
+): RoundDetailContext {
+  const raw = String(providerSource ?? '').toLowerCase()
+  const provider: 'opencode' | 'antigravity' =
+    raw.includes('antigravity') || raw.includes('gemini') ? 'antigravity' : 'opencode'
+  return { provider, sessionId: String(sessionId ?? '').trim(), scopeKey }
+}
+
 export function drawerPrincipalRowHtml(item: TaskFlowItem, ownerBot: BotNode | undefined): string {
   const usage = item.usage
   const principal = usage?.principal
@@ -623,7 +634,19 @@ export function drawerPrincipalRowHtml(item: TaskFlowItem, ownerBot: BotNode | u
     const medianTier = contextTier(series.medianContext, principalCap)
     const peakTier = contextTier(series.peakContext, principalCap)
     const summary = formatSeriesSummary(series, principalCap)
-    roundsHtml = `<span class="exec-rounds" title="${esc(`Contexto por rodada do bot principal: ${summary}`)}">${roundBarsHtml(series, principalCap, DEFAULT_ROUND_BARS, 'worker')}<span class="rr-stats">mediana <b class="ctx-text-${medianTier}">${esc(formatRoundToken(series.medianContext))}</b> · pico <b class="ctx-text-${peakTier}">${esc(formatRoundToken(series.peakContext))} · ${esc(formatContextPercent(series.peakContext, principalCap))}</b> <span class="rr-badge ctx-tone-${peakTier}">${esc(contextTierLabel(peakTier))}</span></span></span>`
+    const principalRoundDetail = drawerRoundDetailContext(
+      `drawer:principal:${item.number}:${principal.chatId ?? ''}`,
+      ownerBot?.liveProvider ?? ownerBot?.rawAgent ?? ownerBot?.agent,
+      principal.chatId
+    )
+    const barsHtml = roundBarsHtml(
+      series,
+      principalCap,
+      DEFAULT_ROUND_BARS,
+      'worker',
+      principalRoundDetail
+    )
+    roundsHtml = `<span class="exec-rounds" title="${esc(`Contexto por rodada do bot principal: ${summary}`)}">${barsHtml}<span class="rr-stats">mediana <b class="ctx-text-${medianTier}">${esc(formatRoundToken(series.medianContext))}</b> · pico <b class="ctx-text-${peakTier}">${esc(formatRoundToken(series.peakContext))} · ${esc(formatContextPercent(series.peakContext, principalCap))}</b> <span class="rr-badge ctx-tone-${peakTier}">${esc(contextTierLabel(peakTier))}</span></span></span>`
   }
   const start =
     typeof usage.createdAtMs === 'number' ? formatBrasiliaShortDateTime(usage.createdAtMs) : ''
@@ -731,7 +754,15 @@ export function drawerDelegatedSessionRow(
     const medianTier = contextTier(series.medianContext, sessionCap)
     const peakTier = contextTier(series.peakContext, sessionCap)
     const summary = formatSeriesSummary(series, sessionCap)
-    roundsHtml = `<span class="exec-rounds" title="${esc(`Contexto por rodada do chat de handoff: ${summary}`)}">${roundBarsHtml(series, sessionCap, DEFAULT_ROUND_BARS, 'worker')}<span class="rr-stats">mediana <b class="ctx-text-${medianTier}">${esc(formatRoundToken(series.medianContext))}</b> · pico <b class="ctx-text-${peakTier}">${esc(formatRoundToken(series.peakContext))} · ${esc(formatContextPercent(series.peakContext, sessionCap))}</b> <span class="rr-badge ctx-tone-${peakTier}">${esc(contextTierLabel(peakTier))}</span></span></span>`
+    const sessionRoundDetail = drawerRoundDetailContext(
+      `drawer:handoff:${sessionId}`,
+      ownerBot?.liveProvider ?? ownerBot?.rawAgent ?? ownerBot?.agent,
+      sessionId
+    )
+    const sessionBarsHtml = sessionId
+      ? roundBarsHtml(series, sessionCap, DEFAULT_ROUND_BARS, 'worker', sessionRoundDetail)
+      : roundBarsHtml(series, sessionCap, DEFAULT_ROUND_BARS, 'worker')
+    roundsHtml = `<span class="exec-rounds" title="${esc(`Contexto por rodada do chat de handoff: ${summary}`)}">${sessionBarsHtml}<span class="rr-stats">mediana <b class="ctx-text-${medianTier}">${esc(formatRoundToken(series.medianContext))}</b> · pico <b class="ctx-text-${peakTier}">${esc(formatRoundToken(series.peakContext))} · ${esc(formatContextPercent(series.peakContext, sessionCap))}</b> <span class="rr-badge ctx-tone-${peakTier}">${esc(contextTierLabel(peakTier))}</span></span></span>`
   }
   const startMs =
     typeof session.createdAtMs === 'number' ? session.createdAtMs : item.usage?.createdAtMs
@@ -892,13 +923,21 @@ export function drawerExecutionRow(
       : ''
   const fullTitle = insightDisplay?.fullTitle || node?.title || friendlyLabel
   const rowTitle = [taskTitle, subTitle].filter(Boolean).join(' · ')
+  const execSessionId = activeWorker?.chatId ?? activeWorker?.agentSessionId ?? ''
+  const dispatchRoundDetail = dispatchUsage && execSessionId
+    ? drawerRoundDetailContext(
+        `drawer:exec:${id}`,
+        activeWorker?.agent ?? node?.agent,
+        execSessionId
+      )
+    : undefined
   return `<div class="exec-row${failed ? ' is-failed' : ''}${nested ? ' is-nested' : ''}" data-dom-key="exec:${esc(id || 'unknown')}" data-exec-dispatch="${esc(id)}"${nested ? ' data-exec-nested="1"' : ''}>
     <span class="exec-icon-slot" title="${esc(engineLabel(node?.agent ?? activeWorker?.agent))}">${iconHtml}</span>
     <span class="exec-id exec-worker-id" title="${esc(fullTitle)}" data-exec-dispatch="${esc(id)}">${workerNameControl}${id ? `<button type="button" class="exec-copy-id" data-copy-dispatch-id="${esc(id)}" title="${esc(copyTitle)}" aria-label="${esc(copyTitle)}">⧉</button>` : ''}</span>
     <span class="exec-sub"${rowTitle ? ` title="${esc(rowTitle)}"` : ''}>${subParts.join(' · ') || '<span class="muted">—</span>'}</span>
     <span class="pill exec-state ${state.tone}" title="${esc(state.title)}">${esc(state.label)}</span>
     <span class="exec-actions">${openWorkspace}</span>
-    ${dispatchUsageHtml(dispatchUsage, workerContextLimit)}
+    ${dispatchRoundDetail ? dispatchUsageHtml(dispatchUsage, workerContextLimit, dispatchRoundDetail) : dispatchUsageHtml(dispatchUsage, workerContextLimit)}
     ${insightMetaHtml ? `<span class="exec-usage exec-usage-insights">${insightMetaHtml}</span>` : ''}
     ${failHtml}
     ${rawDetails}

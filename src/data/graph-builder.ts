@@ -46,6 +46,7 @@ import {
 import { mergeDispatchLinksWithUsage } from './item-delegations'
 import { matchBotByExactToken } from './item-flow'
 import { resolvePrChecksDisplay } from './pr-ci-filters'
+import { encodeRoundsToTuples } from './snapshot-codec'
 import {
   activityFeedFor,
   buildItemUsage,
@@ -69,10 +70,13 @@ import { MAX_TASK_CHECKLIST_BLOCK_BYTES } from './session-tasks'
 import { normalizeHostEnvironmentName } from './bot-view'
 export { MAX_TASK_CHECKLIST_BLOCK_BYTES }
 import type {
+  ActivityDetailResponse,
   ActivityFeedEvent,
   AgentEngine,
   BotChatRef,
   BotLiveState,
+  BotStaticAssetEntry,
+  BotStaticAssetsPayload,
   BotMeta,
   BotNode,
   BotFsRecord,
@@ -87,6 +91,8 @@ import type {
   LocalOverlay,
   LocalUsageSnapshot,
   HostKind,
+  ItemDetailsPayload,
+  ItemDetailsResponse,
   ItemTimelineNode,
   ModelStatus,
   RawBotChat,
@@ -145,6 +151,7 @@ export {
   workerStateLabel,
   workerStateTone
 } from './view-helpers'
+import { splitReturnSubjectBody } from './pedido-text'
 export type {
   PrLabelInput,
   TimelineCollapsedRun,
@@ -1316,8 +1323,16 @@ function currentToolForDispatch(input: BuildInput, dispatchId?: string): string 
   const dispatch = (dispatchId ?? '').trim()
   if (!dispatch) return undefined
   const rawWorker = input.workers.find((worker) => worker.dispatchId === dispatch)
-  const tree = rawWorker?.workspace ? findWorktree(input.worktrees, rawWorker.workspace) : undefined
-  const tool = (pickWorktreeAgent(tree?.agents)?.toolName ?? '').trim()
+  if (!rawWorker || terminalOutcomeOfRawWorker(rawWorker)) return undefined
+  const tree = rawWorker.workspace ? findWorktree(input.worktrees, rawWorker.workspace) : undefined
+  const tool = (
+    resolveWorktreeAgentForWorker(
+      tree?.agents,
+      rawWorker,
+      false,
+      workspaceWorkerCount(input, rawWorker) <= 1
+    )?.toolName ?? ''
+  ).trim()
   return tool ? short(tool, 40) : undefined
 }
 
@@ -1592,7 +1607,10 @@ export function deriveItemOrigin(
         link.kind === 'handoff' ||
         /handoff|delegad|repass/i.test(`${link.kind} ${link.title ?? ''}`)
     )
-    .flatMap((link) => [link.title, link.ref, link.report?.subject, link.report?.body])
+    .flatMap((link) => {
+      const split = splitReturnSubjectBody(link.report?.subject, link.report?.body)
+      return [link.title, link.ref, split.subject, split.body]
+    })
     .map((value) => (typeof value === 'string' ? value.trim() : ''))
     .filter(Boolean)
     .join(' ')
@@ -1931,7 +1949,7 @@ function workspaceParts(workspace: string | null | undefined): { id?: string; la
   }
 }
 
-function findWorktree(worktrees: RawWorktree[], workspace: string | null | undefined) {
+function findWorktree(worktrees: readonly RawWorktree[], workspace: string | null | undefined) {
   if (!workspace) return undefined
   const value = workspace.trim()
   const base = value.split('::')[0]
@@ -1988,6 +2006,120 @@ function pickWorktreeAgent(
   return list.reduce<RawWorktreeAgent | undefined>(
     (latest, agent) => (latest == null || agentActivityAt(agent) >= agentActivityAt(latest) ? agent : latest),
     undefined
+  )
+}
+
+const IDENTITY_UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
+const IDENTITY_FIELD_KEY_RE = /(?:session|terminal|handle|address)/i
+
+function addIdentityToken(target: Set<string>, value: unknown): void {
+  if (typeof value !== 'string') return
+  const raw = value.trim()
+  if (!raw) return
+  target.add(raw.toLowerCase())
+  target.add(raw.replace(/^--(?:terminal|handle|session)\s+/i, '').trim().toLowerCase())
+  for (const match of raw.matchAll(IDENTITY_UUID_RE)) target.add(match[0].toLowerCase())
+  for (const sessionId of extractOrcaSessionIds(raw)) target.add(sessionId)
+  const normalized = normalizeOrcaSessionId(raw)
+  if (normalized) target.add(normalized)
+}
+
+function identityTokensFromRecord(
+  record: Record<string, unknown>,
+  includeDispatch: boolean
+): Set<string> {
+  const tokens = new Set<string>()
+  for (const [key, value] of Object.entries(record)) {
+    if (typeof value !== 'string' || !value.trim()) continue
+    if (IDENTITY_FIELD_KEY_RE.test(key) || (includeDispatch && key === 'dispatchId')) {
+      addIdentityToken(tokens, value)
+    }
+  }
+  return tokens
+}
+
+function worktreeAgentIdentityTokens(agent: RawWorktreeAgent): Set<string> {
+  return identityTokensFromRecord(agent as unknown as Record<string, unknown>, false)
+}
+
+function workerIdentityTokens(raw: RawWorker): Set<string> {
+  return identityTokensFromRecord(raw as unknown as Record<string, unknown>, true)
+}
+
+/**
+ * Agente do worktree pertencente a ESTE worker, casado só por identidade única
+ * (`sessionId`/`orcaSessionId`/`address` x `terminal`/`handle`). Nunca escolhe um
+ * agente qualquer do mesmo `worktreePath`/`workspaceId`.
+ */
+function pickWorktreeAgentForWorker(
+  agents: RawWorktreeAgent[] | undefined,
+  raw: RawWorker | undefined
+): RawWorktreeAgent | undefined {
+  if (!raw) return undefined
+  const tokens = workerIdentityTokens(raw)
+  if (tokens.size === 0) return undefined
+  const matched = (agents ?? []).filter((agent) => {
+    const agentTokens = worktreeAgentIdentityTokens(agent)
+    for (const token of agentTokens) {
+      if (tokens.has(token)) return true
+    }
+    return false
+  })
+  return matched.length > 0 ? pickWorktreeAgent(matched) : undefined
+}
+
+function isTerminalWorktreeAgent(agent: RawWorktreeAgent): boolean {
+  const state = (agent.state ?? '').trim().toLowerCase()
+  return state === 'done' || state === 'idle' || state === 'inactive' || state === 'exited' || state === 'succeeded'
+}
+
+function resolveWorktreeAgentForWorker(
+  agents: RawWorktreeAgent[] | undefined,
+  raw: RawWorker | undefined,
+  concluded: boolean,
+  allowFallback = true
+): RawWorktreeAgent | undefined {
+  const matched = pickWorktreeAgentForWorker(agents, raw)
+  if (matched) return concluded && !isTerminalWorktreeAgent(matched) ? undefined : matched
+  if (!allowFallback) return undefined
+  if (concluded) {
+    const list = agents ?? []
+    return list.length === 1 && isTerminalWorktreeAgent(list[0]) ? list[0] : undefined
+  }
+  return pickWorktreeAgent(agents)
+}
+
+function workspaceWorkerCount(
+  input: { workers: readonly RawWorker[]; worktrees: readonly RawWorktree[] },
+  raw: RawWorker | undefined
+): number {
+  if (!raw) return 0
+  const tree = raw.workspace ? findWorktree(input.worktrees, raw.workspace) : undefined
+  const key = tree?.worktreeId ?? (raw.workspace ?? '').trim()
+  if (!key) return 0
+  let count = 0
+  for (const candidate of input.workers) {
+    if (!isActiveWorker(candidate)) continue
+    const candidateTree = candidate.workspace
+      ? findWorktree(input.worktrees, candidate.workspace)
+      : undefined
+    const candidateKey = candidateTree?.worktreeId ?? (candidate.workspace ?? '').trim()
+    if (candidateKey === key) count += 1
+  }
+  return count
+}
+
+function terminalOutcomeOfRawWorker(raw: RawWorker): boolean {
+  return Boolean(
+    workerTerminalOutcome({
+      state: raw.state,
+      rawState: raw.state,
+      liveness: raw.liveness,
+      status: raw.status,
+      outcome: raw.outcome,
+      terminalState: raw.terminalState,
+      finishedAt: raw.finishedAt
+    })
   )
 }
 
@@ -2356,13 +2488,15 @@ function childrenFor(agent: RawWorktreeAgent | undefined): WorkerChild[] | undef
 function attentionFor(
   worktree: RawWorktree | undefined,
   agent: RawWorktreeAgent | undefined,
-  show: WorkerShowInfo | undefined
+  show: WorkerShowInfo | undefined,
+  includeWorktreeStatus = true
 ): Pick<WorkerExecution, 'permissionBlocked' | 'interrupted' | 'attentionCategories'> {
   const categories = (show?.attentionCategories ?? [])
     .map((category) => category.trim().toLowerCase())
     .filter(Boolean)
   const permissionBlocked =
-    (worktree?.status ?? '').toLowerCase() === 'permission' || categories.includes('permission')
+    (includeWorktreeStatus && (worktree?.status ?? '').toLowerCase() === 'permission') ||
+    categories.includes('permission')
   const interrupted = Boolean(agent?.interrupted)
   const result: Pick<WorkerExecution, 'permissionBlocked' | 'interrupted' | 'attentionCategories'> = {}
   if (permissionBlocked) result.permissionBlocked = true
@@ -2384,7 +2518,8 @@ function executionRichness(
   agent: RawWorktreeAgent | undefined,
   worktree: RawWorktree | undefined,
   kind: ExecutionKind = 'worker',
-  chatActivityAt?: number | null
+  chatActivityAt?: number | null,
+  options: { allowWorktreeOutput?: boolean } = {}
 ): Pick<
   WorkerExecution,
   'toolName' | 'toolInput' | 'fullToolText' | 'lastMessage' | 'fullLastMessage' | 'stateStartedAtMs' | 'lastOutputAtMs' | 'structuredHostOwned' | 'children'
@@ -2407,9 +2542,10 @@ function executionRichness(
   const structured = kind === 'session' || agent?.structuredHostOwned === true
   if (structured) result.structuredHostOwned = true
   const agentActivity = latestTimestamp(agent?.updatedAt, stateStarted)
+  const worktreeOutput = options.allowWorktreeOutput === false ? undefined : worktree?.lastOutputAt
   const lastOutputAtMs = structured
     ? latestTimestamp(agentActivity, kind === 'session' ? chatActivityAt : undefined)
-    : latestTimestamp(worktree?.lastOutputAt, agentActivity)
+    : latestTimestamp(worktreeOutput, agentActivity)
   if (lastOutputAtMs != null) result.lastOutputAtMs = lastOutputAtMs
   const children = childrenFor(agent)
   if (children) result.children = children
@@ -2668,7 +2804,15 @@ function buildWorkerExecutions(
     const itemContext = dispatchItems.get(raw.dispatchId)
     const link = itemContext?.link
     const show = input.workerShows[raw.dispatchId]
-    const worktreeAgent = pickWorktreeAgent(worktree?.agents)
+    const baseState = workerState(raw, show)
+    const concludedWorker =
+      terminalOutcomeOfRawWorker(raw) || baseState === 'succeeded' || baseState === 'failed'
+    const worktreeAgent = resolveWorktreeAgentForWorker(
+      worktree?.agents,
+      raw,
+      concludedWorker,
+      workspaceWorkerCount(input, raw) <= 1
+    )
     const engineHint =
       worktreeAgent?.agent ??
       worktreeAgent?.agentType ??
@@ -2710,8 +2854,12 @@ function buildWorkerExecutions(
       show?.progressNote?.trim() ||
       worktreeAgent?.lastAssistantMessage?.trim() ||
       undefined
-    const attention = attentionFor(worktree, worktreeAgent, show)
-    const baseState = workerState(raw, show)
+    const attention = attentionFor(
+      worktree,
+      concludedWorker ? undefined : worktreeAgent,
+      show,
+      !concludedWorker
+    )
     const hostId = (
       raw.hostId != null
         ? raw.hostId
@@ -2770,7 +2918,9 @@ function buildWorkerExecutions(
       ...(itemContext ? { itemNumber: itemContext.itemNumber, itemTitle: clampText(itemContext.itemTitle) } : {}),
       ...(taskTitle ? { title: short(taskTitle, 200), fullTitle: clampText(taskTitle) } : {}),
       ...(progressRaw ? { progressHint: short(progressRaw, 200), fullProgressHint: clampText(progressRaw) } : {}),
-      ...executionRichness(worktreeAgent, worktree, 'worker'),
+      ...executionRichness(worktreeAgent, worktree, 'worker', undefined, {
+        allowWorktreeOutput: !concludedWorker
+      }),
       ...attention,
       ...(attentionSignal.kind !== 'ok' ? { attentionKind: attentionSignal.kind } : {}),
       ...(attentionSignal.summary ? { failureSummary: attentionSignal.summary } : {}),
@@ -3346,7 +3496,13 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       }
       latestWorkspace = workspace
     }
-    const worktreeAgent = pickWorktreeAgent(tree?.agents)
+    const concludedTimelineWorker = rawWorker ? terminalOutcomeOfRawWorker(rawWorker) : false
+    const worktreeAgent = resolveWorktreeAgentForWorker(
+      tree?.agents,
+      rawWorker,
+      concludedTimelineWorker,
+      workspaceWorkerCount(input, rawWorker) <= 1
+    )
     const show = input.workerShows[dispatchId]
     const agentSource = pickWorkerAgentSource(
       rawWorker?.agent,
@@ -3373,7 +3529,8 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
     const stateValue = latestDispatchStateValue(link, rawWorker, tree)
     const stateBadge = workerStateLabel(stateValue)
     const failed = dispatchFailed(link, stateValue)
-    const rawTaskTitle = cleanText(link.title) ?? cleanText(link.report?.subject)
+    const splitReport = splitReturnSubjectBody(link.report?.subject, link.report?.body)
+    const rawTaskTitle = cleanText(link.title) ?? cleanText(splitReport.subject)
     const decorativeTaskTitle = cleanDecorativeTitle(rawTaskTitle, input.item.title)
     const timelineReferenceMs =
       validTimestamp(link.startedAt) ??
@@ -3388,7 +3545,7 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       reason: link.reason,
       attentionCategories: show?.attentionCategories,
       permissionBlocked:
-        (tree?.status ?? '').toLowerCase() === 'permission' ||
+        (!concludedTimelineWorker && (tree?.status ?? '').toLowerCase() === 'permission') ||
         (show?.attentionCategories ?? []).some(
           (category) => category.trim().toLowerCase() === 'permission'
         ),
@@ -4706,6 +4863,326 @@ function compactSnapshotToHardBudget(
   if (step(() => pruneItemsToFit(next, maxBytes))) return done()
   if (step(() => pruneBotsToFit(next, maxBytes))) return done()
   return done()
+}
+
+export interface SnapshotColdStores {
+  wireSnapshot: TelemetrySnapshot
+  botAssets: BotStaticAssetsPayload
+  activityDetailsById: Map<string, string>
+  itemDetailsByUid: Map<string, ItemDetailsPayload>
+}
+
+const BOT_STATIC_ASSET_FIELDS = [
+  'roleLabel',
+  'fullRoleLabel',
+  'folder',
+  'hostLabel',
+  'hostDetail',
+  'hostEnvironment'
+] as const
+
+function stableJsonValue(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    const encoded = JSON.stringify(value)
+    return encoded === undefined ? 'null' : encoded
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((entry) => stableJsonValue(entry)).join(',')}]`
+  }
+  const record = value as Record<string, unknown>
+  const keys = Object.keys(record)
+    .filter((key) => record[key] !== undefined)
+    .sort()
+  return `{${keys
+    .map((key) => `${JSON.stringify(key)}:${stableJsonValue(record[key])}`)
+    .join(',')}}`
+}
+
+function shortStableHash(value: string): string {
+  let hash = 0x811c9dc5
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
+function extractBotAvatarSrc(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const record = value as Record<string, unknown>
+  if (record.kind === 'fallback') return undefined
+  return typeof record.src === 'string' && record.src ? record.src : undefined
+}
+
+function compactWireRoundSeries(
+  series: TokenRoundSeries | undefined
+): TokenRoundSeries | undefined {
+  if (!series || !Array.isArray(series.rounds) || series.rounds.length === 0) return series
+  const { rounds, ...rest } = series
+  const encoded = encodeRoundsToTuples(rounds)
+  return {
+    ...rest,
+    roundsTuples: encoded.tuples,
+    roundsBaseAtMs: encoded.baseAtMs
+  } as unknown as TokenRoundSeries
+}
+
+function extractBotStaticEntry(
+  botRecord: Record<string, unknown>
+): BotStaticAssetEntry {
+  const entry: BotStaticAssetEntry = {}
+  const avatarSrc = extractBotAvatarSrc(botRecord.avatar)
+  if (avatarSrc) {
+    entry.avatar = avatarSrc
+    delete botRecord.avatar
+  }
+  for (const field of BOT_STATIC_ASSET_FIELDS) {
+    const value = botRecord[field]
+    if (typeof value === 'string' && value.trim()) {
+      entry[field] = value
+      delete botRecord[field]
+    }
+  }
+  return entry
+}
+
+function compactWireWorker(worker: WorkerExecution): void {
+  const record = worker as unknown as Record<string, unknown>
+  if (typeof record.prompt === 'string' && record.fullPrompt === record.prompt) {
+    delete record.fullPrompt
+  }
+  if (typeof record.title === 'string' && record.fullTitle === record.title) {
+    delete record.fullTitle
+  }
+  if (worker.rounds !== undefined) {
+    worker.rounds = compactWireRoundSeries(worker.rounds)
+  }
+  if (worker.usage && worker.usage.rounds !== undefined) {
+    worker.usage.rounds = compactWireRoundSeries(worker.usage.rounds)
+  }
+}
+
+function compactWireBot(bot: BotNode): BotStaticAssetEntry {
+  const record = bot as unknown as Record<string, unknown>
+  const entry = extractBotStaticEntry(record)
+  if (
+    record.telemetryChat !== undefined &&
+    record.latestChat !== undefined &&
+    stableJsonValue(record.telemetryChat) === stableJsonValue(record.latestChat)
+  ) {
+    delete record.telemetryChat
+    record.telemetryChatSameAsLatest = true
+  }
+  if (bot.chatRounds !== undefined) {
+    bot.chatRounds = compactWireRoundSeries(bot.chatRounds)
+  }
+  const recent = record.recentNonHomeChat
+  if (recent && typeof recent === 'object' && !Array.isArray(recent)) {
+    const recentRecord = recent as Record<string, unknown>
+    if (recentRecord.rounds && typeof recentRecord.rounds === 'object') {
+      const compacted = compactWireRoundSeries(
+        recentRecord.rounds as TokenRoundSeries
+      )
+      if (compacted) record.recentNonHomeChat = { ...recentRecord, rounds: compacted }
+    }
+  }
+  for (const worker of bot.activeWorkers ?? []) compactWireWorker(worker)
+  return entry
+}
+
+function compactSessionBotsForAssets(
+  sessionBots: Record<string, BotSessionRef> | undefined
+): { botIds: string[]; sessions: Record<string, number> } {
+  const botIds: string[] = []
+  const indexById = new Map<string, number>()
+  const sessions: Record<string, number> = {}
+  for (const [sessionId, ref] of Object.entries(sessionBots ?? {})) {
+    const botId = typeof ref?.botId === 'string' ? ref.botId.trim() : ''
+    if (!botId) continue
+    let index = indexById.get(botId)
+    if (index === undefined) {
+      index = botIds.length
+      botIds.push(botId)
+      indexById.set(botId, index)
+    }
+    sessions[sessionId] = index
+  }
+  return { botIds, sessions }
+}
+
+function principalDedupBotId(
+  item: TaskFlowItem,
+  bots: readonly BotNode[],
+  sessionBots: Record<string, BotSessionRef> | undefined
+): string | undefined {
+  const usage = item.usage
+  const principal = usage?.principal
+  if (!usage || !principal?.rounds) return undefined
+  const roundsKey = stableJsonValue(principal.rounds)
+  const matchingBotId = (botId: string | undefined): string | undefined => {
+    if (!botId) return undefined
+    const bot = bots.find((candidate) => candidate.id === botId)
+    if (!bot?.chatRounds) return undefined
+    return stableJsonValue(bot.chatRounds) === roundsKey ? bot.id : undefined
+  }
+  const itemRecord = item as unknown as Record<string, unknown>
+  const explicitId =
+    (typeof itemRecord.principalRoundsFromBotId === 'string'
+      ? itemRecord.principalRoundsFromBotId
+      : undefined) ??
+    usage.principalRoundsFromBotId ??
+    principal.principalRoundsFromBotId
+  const explicitMatch = matchingBotId(explicitId)
+  if (explicitMatch) return explicitMatch
+  const chatId = (principal.chatId ?? '').trim()
+  if (chatId) {
+    const ref = sessionBots?.[chatId] ?? sessionBots?.[chatId.toLowerCase()]
+    const refMatch = matchingBotId(ref?.botId)
+    if (refMatch) return refMatch
+  }
+  for (const bot of bots) {
+    if (!bot.chatRounds) continue
+    if (stableJsonValue(bot.chatRounds) === roundsKey) return bot.id
+  }
+  return undefined
+}
+
+function extractItemDetailsPayload(item: TaskFlowItem): ItemDetailsPayload | undefined {
+  const payload: ItemDetailsPayload = {}
+  if (typeof item.fullDoneMeans === 'string') {
+    payload.fullDoneMeans = item.fullDoneMeans
+    delete item.fullDoneMeans
+  }
+  if (typeof item.fullDescription === 'string') {
+    payload.fullDescription = item.fullDescription
+    delete item.fullDescription
+  }
+  if (typeof item.fullNextStepLabel === 'string') {
+    if (item.fullNextStepLabel !== item.nextStepLabel) {
+      payload.fullNextStepLabel = item.fullNextStepLabel
+    }
+    delete item.fullNextStepLabel
+  }
+  if (typeof item.fullWaitText === 'string') {
+    payload.fullWaitText = item.fullWaitText
+    delete item.fullWaitText
+  }
+  if (Array.isArray(item.timelineNodes) && item.timelineNodes.length > 0) {
+    payload.timelineNodes = item.timelineNodes
+    delete item.timelineNodes
+  }
+  return Object.keys(payload).length > 0 ? payload : undefined
+}
+
+function compactWireItem(
+  item: TaskFlowItem,
+  bots: readonly BotNode[],
+  sessionBots: Record<string, BotSessionRef> | undefined
+): ItemDetailsPayload | undefined {
+  const usage = item.usage
+  if (usage) {
+    const dedupBotId = principalDedupBotId(item, bots, sessionBots)
+    if (dedupBotId && usage.principal) {
+      delete usage.principal.rounds
+      usage.principalRoundsFromBotId = dedupBotId
+    } else if (usage.principal?.rounds !== undefined) {
+      usage.principal.rounds = compactWireRoundSeries(usage.principal.rounds)
+    }
+    if (usage.dispatches) {
+      for (const dispatch of Object.values(usage.dispatches)) {
+        if (dispatch?.rounds !== undefined) {
+          dispatch.rounds = compactWireRoundSeries(dispatch.rounds)
+        }
+      }
+    }
+    if (Array.isArray(usage.delegatedSessions)) {
+      for (const session of usage.delegatedSessions) {
+        if (session?.rounds !== undefined) {
+          session.rounds = compactWireRoundSeries(session.rounds)
+        }
+      }
+    }
+  }
+  const details = extractItemDetailsPayload(item)
+  if (details) item.hasDetails = true
+  return details
+}
+
+function extractActivityDetails(wire: TelemetrySnapshot): Map<string, string> {
+  const details = new Map<string, string>()
+  for (const event of wire.activityFeed ?? []) {
+    if (typeof event.detailText !== 'string' || event.detailText.length === 0) continue
+    details.set(event.id, event.detailText)
+    delete event.detailText
+    event.hasDetail = true
+  }
+  return details
+}
+
+/**
+ * Estratégia S5: separa o snapshot quente (`wireSnapshot`) dos stores frios
+ * (`assets:bots`, `activity:detail` e `item:details`). O snapshot original não é mutado.
+ */
+export function extractWireSnapshotAndColdStores(
+  snapshot: TelemetrySnapshot
+): SnapshotColdStores {
+  const wireSnapshot = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
+  const originalBots = snapshot.bots ?? []
+  const originalSessionBots = snapshot.sessionBots
+  const botStatic: Record<string, BotStaticAssetEntry> = {}
+  for (const bot of wireSnapshot.bots ?? []) {
+    const entry = compactWireBot(bot)
+    if (Object.keys(entry).length > 0) botStatic[bot.id] = entry
+  }
+  const compactSessionBots = compactSessionBotsForAssets(originalSessionBots)
+  const assetsVersion = `s5-${shortStableHash(
+    stableJsonValue({ bots: botStatic, sessionBots: compactSessionBots })
+  )}`
+  const botAssets: BotStaticAssetsPayload = {
+    assetsVersion,
+    bots: botStatic,
+    sessionBots: compactSessionBots
+  }
+  if (originalSessionBots !== undefined) {
+    delete (wireSnapshot as unknown as Record<string, unknown>).sessionBots
+  }
+  wireSnapshot.assetsVersion = assetsVersion
+  const activityDetailsById = extractActivityDetails(wireSnapshot)
+  const itemDetailsByUid = new Map<string, ItemDetailsPayload>()
+  for (const item of wireSnapshot.items ?? []) {
+    const details = compactWireItem(item, originalBots, originalSessionBots)
+    if (!details) continue
+    itemDetailsByUid.set(itemCompositeKey(item, originalBots), details)
+  }
+  return { wireSnapshot, botAssets, activityDetailsById, itemDetailsByUid }
+}
+
+export function readActivityDetailResponse(
+  input: unknown,
+  activityDetailsById: ReadonlyMap<string, string>
+): ActivityDetailResponse {
+  const record =
+    input && typeof input === 'object' && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : {}
+  const id = typeof record.id === 'string' ? record.id.trim() : ''
+  const detailText = id ? activityDetailsById.get(id) : undefined
+  if (detailText === undefined) return { ok: false, id, detailText: '' }
+  return { ok: true, id, detailText }
+}
+
+export function readItemDetailsResponse(
+  input: unknown,
+  itemDetailsByUid: ReadonlyMap<string, ItemDetailsPayload>
+): ItemDetailsResponse {
+  const record =
+    input && typeof input === 'object' && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : {}
+  const itemUid = typeof record.itemUid === 'string' ? record.itemUid.trim() : ''
+  const payload = itemUid ? itemDetailsByUid.get(itemUid) : undefined
+  if (!payload) return { ok: false, itemUid }
+  return { ok: true, itemUid, ...payload }
 }
 
 /**

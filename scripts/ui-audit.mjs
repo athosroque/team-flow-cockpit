@@ -19,6 +19,7 @@ import {
   evaluateI18nPayload,
   formatBrtDateTime,
   getClickProbes,
+  getRoundDetailProbes,
   summarizeBatteries,
   utf8ByteLength
 } from './ui-audit-checks.mjs'
@@ -132,7 +133,12 @@ function buildConfigScript(scenario) {
     ...(scenario.itemInsights ? { itemInsights: scenario.itemInsights } : {}),
     ...(scenario.itemInsightsByNumber ? { itemInsightsByNumber: scenario.itemInsightsByNumber } : {}),
     ...(scenario.doneHistoryItems ? { doneHistoryItems: scenario.doneHistoryItems } : {}),
-    ...(scenario.doneHistoryTruncated ? { doneHistoryTruncated: true } : {})
+    ...(scenario.doneHistoryTruncated ? { doneHistoryTruncated: true } : {}),
+    ...(scenario.assets ? { assets: scenario.assets } : {}),
+    ...(scenario.activityDetailsById ? { activityDetailsById: scenario.activityDetailsById } : {}),
+    ...(scenario.itemDetailsByUid ? { itemDetailsByUid: scenario.itemDetailsByUid } : {}),
+    ...(scenario.roundDetails ? { roundDetails: scenario.roundDetails } : {}),
+    ...(scenario.roundDetailsBySession ? { roundDetailsBySession: scenario.roundDetailsBySession } : {})
   }
   const json = JSON.stringify(config)
     .replace(/</g, '\\u003c')
@@ -501,6 +507,142 @@ async function runClickProbes(page, scenarioId) {
       initialMethods
     }
   }
+}
+
+async function runRoundDetailProbes(page, scenarioId, consoleErrors, pageErrors) {
+  const specs = getRoundDetailProbes(scenarioId)
+  const probes = []
+  for (const spec of specs) {
+    const beforeActionsCount = await page.evaluate(() =>
+      Array.isArray(window.__uiAuditActions) ? window.__uiAuditActions.length : 0
+    )
+    const trigger = await page.evaluate((selector) => {
+      const el = document.querySelector(selector)
+      if (!el) return null
+      const rect = el.getBoundingClientRect()
+      return {
+        provider: el.getAttribute('data-round-provider') || '',
+        sessionId: el.getAttribute('data-round-session-id') || '',
+        roundIndex: Number(el.getAttribute('data-round-index')),
+        scopeKey: el.getAttribute('data-round-scope-key') || '',
+        rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }
+      }
+    }, spec.selector)
+    const before = await readDropdownState(page)
+    let clickError = null
+    try {
+      await page.click(spec.selector, { timeout: 5_000 })
+      if (spec.waitFor) {
+        await page.waitForSelector(spec.waitFor, { timeout: 5_000 })
+      }
+      await page.waitForTimeout(40)
+    } catch (error) {
+      clickError = error instanceof Error ? error.message : String(error)
+    }
+    if (!trigger && !clickError) clickError = `gatilho da barra RN ausente: ${spec.selector}`
+    const after = await readDropdownState(page)
+    const popover = await page.evaluate((scopeKey) => {
+      const scoped = scopeKey
+        ? document.querySelector(
+            `.round-tools-popover[data-round-tools-popover="${CSS.escape(scopeKey)}"]`
+          )
+        : null
+      const el = scoped || document.querySelector('.round-tools-popover')
+      if (!el) return { open: false, rows: [], overlaps: [] }
+      const isVisible = (node) => {
+        if (!node) return false
+        const style = getComputedStyle(node)
+        if (style.display === 'none' || style.visibility === 'hidden') return false
+        const rect = node.getBoundingClientRect()
+        return rect.width > 0 && rect.height > 0
+      }
+      if (!isVisible(el)) return { open: false, rows: [], overlaps: [] }
+      const rect = el.getBoundingClientRect()
+      const card = el.closest('.bot-card[data-bot-card]')
+      const cardRect = card ? card.getBoundingClientRect() : null
+      const overlaps = []
+      const seen = new Set()
+      const consider = (node, label) => {
+        if (!node || node === el || seen.has(node) || !isVisible(node)) return
+        if (el.contains(node) || node.contains(el)) return
+        seen.add(node)
+        const r = node.getBoundingClientRect()
+        const overlapX = Math.min(rect.right, r.right) - Math.max(rect.left, r.left)
+        const overlapY = Math.min(rect.bottom, r.bottom) - Math.max(rect.top, r.top)
+        if (overlapX > 0.5 && overlapY > 0.5) {
+          overlaps.push({
+            selector: label,
+            label,
+            overlapX: Math.round(overlapX * 100) / 100,
+            overlapY: Math.round(overlapY * 100) / 100
+          })
+        }
+      }
+      for (const selector of [
+        '.bot-activity-head',
+        '.bot-chart-area',
+        '.bot-chart-telemetry',
+        '.bots-legend',
+        '.bot-chart-foot',
+        '.thread-chart-panel',
+        '.round-tools-popover'
+      ]) {
+        for (const node of document.querySelectorAll(selector)) consider(node, selector)
+      }
+      const rows = Array.from(el.querySelectorAll('.round-tool-row')).map((row) => ({
+        tool: (row.querySelector('.round-tool-name')?.textContent || '').replace(/\s+/g, ' ').trim(),
+        status: (row.querySelector('.round-tool-status')?.textContent || '').replace(/\s+/g, ' ').trim(),
+        target: (row.querySelector('.round-tool-target')?.textContent || '').replace(/\s+/g, ' ').trim(),
+        targetTitle: row.querySelector('.round-tool-target')?.getAttribute('title') || '',
+        duration: (row.querySelector('.round-tool-duration')?.textContent || '').replace(/\s+/g, ' ').trim()
+      }))
+      const titleText = (el.querySelector('.round-tools-title')?.textContent || '').replace(/\s+/g, ' ').trim()
+      const isErrorState = Boolean(el.querySelector('.round-tools-state.is-error'))
+      const horizontalOverflow = el.scrollWidth > el.clientWidth + 2
+      return {
+        open: true,
+        scopeKey,
+        titleText,
+        rows,
+        isErrorState,
+        rect: {
+          left: rect.left,
+          top: rect.top,
+          right: rect.right,
+          bottom: rect.bottom,
+          width: rect.width,
+          height: rect.height
+        },
+        overlaps,
+        withinViewport: rect.left >= -1 && rect.right <= window.innerWidth + 1,
+        withinCard: !cardRect || (rect.left >= cardRect.left - 1 && rect.right <= cardRect.right + 1),
+        horizontalOverflow
+      }
+    }, trigger?.scopeKey ?? '')
+    const actions = await page.evaluate((startIndex) => {
+      const list = Array.isArray(window.__uiAuditActions) ? window.__uiAuditActions : []
+      return list.slice(startIndex).map((entry) => ({
+        type: entry.type,
+        method: entry.method,
+        payload: entry.payload
+      }))
+    }, beforeActionsCount)
+    probes.push({
+      ...spec,
+      trigger: trigger ?? {},
+      before: { dropdowns: before },
+      after: {
+        dropdowns: after,
+        roundPopover: {
+          ...popover,
+          consoleErrors: consoleErrors.length + pageErrors.length
+        }
+      },
+      actions,
+      ...(clickError ? { clickError } : {})
+    })
+  }
+  return probes
 }
 
 async function collectAntiDuplicationData(page) {
@@ -934,6 +1076,18 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
             index += 1
           }
         }
+        for (const details of card.querySelectorAll('.thread-session-details')) {
+          const extra = details.querySelector(':scope > .thread-session-extra')
+          if (!extra || !isVisible(extra)) continue
+          const key = details.getAttribute('data-thread-key') || ''
+          addGroup(`thread-session-extra:${botId}:${key}`, extra)
+        }
+        for (const popover of card.querySelectorAll('.round-tools-popover')) {
+          if (!isVisible(popover)) continue
+          addOverflowEntry('.round-tools-popover', popover)
+          const chartBlock = popover.closest('.bot-chart-block')
+          if (chartBlock && isVisible(chartBlock)) addGroup(`bot-chart-block:${botId}`, chartBlock)
+        }
       }
       for (const row of document.querySelectorAll('.pa-row')) {
         if (row.closest('.bot-card[data-bot-card]')) continue
@@ -1128,6 +1282,29 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         })
       }
 
+      const sessionToggleAlignments = []
+      for (const details of document.querySelectorAll('.thread-session-details')) {
+        if (!isVisible(details)) continue
+        const toggle = details.querySelector(':scope > .thread-session-extra > .thread-session-toggle')
+        if (!toggle || !isVisible(toggle)) continue
+        const node = details.closest('.bot-chat-node')
+        const tasks = details.querySelector(':scope > .task-checklist-slot.bot-chat-tasks-aligned')
+        const workerCard = node
+          ? node.querySelector('.bot-chat-children .bot-chat-child .thread.is-worker-linked')
+          : null
+        const referenceEl =
+          tasks && isVisible(tasks) ? tasks : workerCard && isVisible(workerCard) ? workerCard : null
+        if (!referenceEl) continue
+        sessionToggleAlignments.push({
+          viewport,
+          scope: referenceEl === tasks ? 'tasks' : 'subcard',
+          toggleKey: details.getAttribute('data-thread-key') || '',
+          toggle: rectOf(toggle),
+          reference: rectOf(referenceEl),
+          referenceLabel: labelOf(referenceEl)
+        })
+      }
+
       const treeContinuity = []
       for (const node of document.querySelectorAll('.bot-chat-node')) {
         const parentBar = node.querySelector(':scope > .thread.session')
@@ -1202,6 +1379,7 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         pipeRows,
         chatChildDots,
         tasksAlignments,
+        sessionToggleAlignments,
         treeContinuity,
         workerTreeStatus,
         returnTextHygiene
@@ -1336,7 +1514,6 @@ async function runScenario(browser, origin, scenario, outDir) {
     await page.evaluate(() => document.fonts?.ready)
 
     const clickRun = await runClickProbes(page, scenario.id)
-    clickResult = evaluateClickContract({ scenarioId: scenario.id, probes: clickRun.probes })
     for (const botId of scenario.setup?.expandCharts ?? []) {
       const toggleSelector = `.bot-card[data-bot-card="${botId}"] [data-bot-chart-toggle]`
       await page.waitForSelector(toggleSelector, { timeout: 5_000 })
@@ -1350,6 +1527,16 @@ async function runScenario(browser, origin, scenario, outDir) {
       await page.click(selector)
       await page.waitForTimeout(40)
     }
+    const roundDetailProbes = await runRoundDetailProbes(
+      page,
+      scenario.id,
+      consoleErrors,
+      pageErrors
+    )
+    clickResult = evaluateClickContract({
+      scenarioId: scenario.id,
+      probes: [...clickRun.probes, ...roundDetailProbes]
+    })
     const antiDupData = await collectAntiDuplicationData(page)
     antiDupResult = evaluateAntiDuplication(antiDupData)
 
@@ -1525,6 +1712,7 @@ async function runScenario(browser, origin, scenario, outDir) {
       pipeRows: cssParts.flatMap((part) => part.pipeRows ?? []),
       chatChildDots: cssParts.flatMap((part) => part.chatChildDots ?? []),
       tasksAlignments: cssParts.flatMap((part) => part.tasksAlignments ?? []),
+      sessionToggleAlignments: cssParts.flatMap((part) => part.sessionToggleAlignments ?? []),
       treeContinuity: cssParts.flatMap((part) => part.treeContinuity ?? []),
       workerTreeStatus: cssParts.flatMap((part) => part.workerTreeStatus ?? []),
       returnTextHygiene: cssParts.flatMap((part) => part.returnTextHygiene ?? [])

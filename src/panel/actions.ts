@@ -2,8 +2,9 @@ import { sanitizeHostFilter } from '../data/bot-view'
 import { buildSanitizedDiagnosticsJson } from '../data/diagnostics-export'
 import { openErrorFeedback, openFailureFeedback, workspaceEndedExecutionNotice } from '../data/open-feedback'
 import { isTerminalCapabilityError } from '../data/terminal-peek-view'
+import { rehydrateCompactSnapshot } from '../data/snapshot-codec'
 import { formatBrasiliaClock } from '../data/view-helpers'
-import { type MemoryDiagnosticsResult, type MemoryDiagnosticsSide, type TelemetrySnapshot } from '../types'
+import { type BotStaticAssetsPayload, type ActivityDetailResponse, type MemoryDiagnosticsResult, type MemoryDiagnosticsSide, type RoundDetailsResponse, type RoundDetailsRequest, type TelemetrySnapshot } from '../types'
 import { render } from './render'
 import { esc, isSnapshotPayload, panelStrings } from './shared'
 import { panelState } from './state'
@@ -466,11 +467,188 @@ export async function measureMemory(): Promise<void> {
   }
 }
 
+function snapshotAssetsVersion(snapshot: TelemetrySnapshot): string {
+  return typeof snapshot.assetsVersion === 'string' ? snapshot.assetsVersion.trim() : ''
+}
+
+function cachedAssetsFor(snapshot: TelemetrySnapshot): BotStaticAssetsPayload | null {
+  const version = snapshotAssetsVersion(snapshot)
+  const cached = panelState.botAssets
+  if (!version || !cached || cached.assetsVersion !== version) return null
+  return cached.payload
+}
+
+export function effectiveSnapshotFor(snapshot: TelemetrySnapshot): TelemetrySnapshot {
+  return rehydrateCompactSnapshot(snapshot, cachedAssetsFor(snapshot))
+}
+
+export async function ensureBotAssetsForSnapshot(snapshot: TelemetrySnapshot): Promise<void> {
+  const version = snapshotAssetsVersion(snapshot)
+  if (!version) return
+  const cached = panelState.botAssets
+  if (cached && cached.assetsVersion === version) return
+  if (panelState.botAssetsInFlight && panelState.botAssetsInFlightVersion === version) {
+    return panelState.botAssetsInFlight
+  }
+  const request = (async () => {
+    try {
+      const payload = await orca.plugin.request('assets:bots', {
+        ifNoneMatchAssetsVersion: cached?.assetsVersion ?? ''
+      })
+      if (!payload || typeof payload !== 'object') return
+      if (payload.notModified === true) {
+        if (cached) {
+          panelState.botAssets = { assetsVersion: version, payload: cached.payload }
+        }
+      } else if (payload.bots && typeof payload.bots === 'object') {
+        panelState.botAssets = {
+          assetsVersion: (payload.assetsVersion ?? '').trim() || version,
+          payload
+        }
+      }
+      const raw = panelState.rawSnapshot
+      if (!raw || snapshotAssetsVersion(raw) !== version) return
+      panelState.snapshot = effectiveSnapshotFor(raw)
+      panelState.lastRenderedViewKey = ''
+      panelState.lastStructuralSnapshot = null
+      render()
+    } catch {
+      return
+    } finally {
+      if (panelState.botAssetsInFlightVersion === version) {
+        panelState.botAssetsInFlight = null
+        panelState.botAssetsInFlightVersion = null
+      }
+    }
+  })()
+  panelState.botAssetsInFlight = request
+  panelState.botAssetsInFlightVersion = version
+  return request
+}
+
 export function applyIncomingSnapshot(next: TelemetrySnapshot): boolean {
   if (panelState.snapshot && next.revision < panelState.snapshot.revision) return false
-  panelState.snapshot = next
+  panelState.rawSnapshot = next
+  panelState.snapshot = effectiveSnapshotFor(next)
   panelState.hostFilter = sanitizeHostFilter(panelState.hostFilter, next.bots)
+  void ensureBotAssetsForSnapshot(next)
   return true
+}
+
+function roundDetailProviderOf(value: unknown): 'opencode' | 'antigravity' {
+  const clean = String(value ?? '').trim().toLowerCase()
+  if (
+    clean === 'antigravity' ||
+    clean.startsWith('antigravity/') ||
+    clean === 'gemini' ||
+    clean.startsWith('gemini/') ||
+    clean.startsWith('gemini-')
+  ) {
+    return 'antigravity'
+  }
+  return 'opencode'
+}
+
+export function roundDetailCacheKey(
+  provider: 'opencode' | 'antigravity',
+  sessionId: string,
+  roundIndex: number
+): string {
+  return `${provider}:${sessionId.trim().toLowerCase()}:${roundIndex}`
+}
+
+export async function toggleRoundDetail(target: HTMLElement): Promise<void> {
+  const scopeKey = target.dataset.roundScopeKey ?? ''
+  const roundIndex = Number(target.dataset.roundIndex)
+  const sessionId = (target.dataset.roundSessionId ?? '').trim()
+  const provider = roundDetailProviderOf(target.dataset.roundProvider)
+  if (!scopeKey || !Number.isInteger(roundIndex) || roundIndex < 0) return
+  const open = panelState.openRoundDetail.get(scopeKey)
+  const cacheKey = roundDetailCacheKey(provider, sessionId, roundIndex)
+  if (
+    open &&
+    open.roundIndex === roundIndex &&
+    open.provider === provider &&
+    open.sessionId === sessionId
+  ) {
+    panelState.openRoundDetail.delete(scopeKey)
+    if (panelState.loadingRoundDetailKey === cacheKey) panelState.loadingRoundDetailKey = null
+    render()
+    return
+  }
+  panelState.openRoundDetail.set(scopeKey, {
+    scopeKey,
+    provider,
+    sessionId,
+    roundIndex,
+    roundNumber: roundIndex + 1,
+    cacheKey
+  })
+  const cached = panelState.roundDetailsCache.get(cacheKey)
+  if (cached && cached.ok && cached.partial !== true) {
+    panelState.loadingRoundDetailKey = null
+    render()
+    return
+  }
+  panelState.loadingRoundDetailKey = cacheKey
+  render()
+  const request: RoundDetailsRequest = { provider, sessionId, roundIndex }
+  try {
+    const result = await orca.plugin.request('rounds:details', request)
+    if (result && typeof result === 'object') {
+      panelState.roundDetailsCache.set(cacheKey, result as RoundDetailsResponse)
+    } else {
+      panelState.roundDetailsCache.set(cacheKey, {
+        ok: false,
+        provider,
+        sessionId,
+        roundIndex,
+        tools: [],
+        durationResolution: provider === 'antigravity' ? 'sec' : 'ms',
+        error: 'invalid response'
+      })
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    panelState.roundDetailsCache.set(cacheKey, {
+      ok: false,
+      provider,
+      sessionId,
+      roundIndex,
+      tools: [],
+      durationResolution: provider === 'antigravity' ? 'sec' : 'ms',
+      error: message
+    })
+  } finally {
+    if (panelState.loadingRoundDetailKey === cacheKey) panelState.loadingRoundDetailKey = null
+    if (panelState.openRoundDetail.get(scopeKey)?.cacheKey === cacheKey) render()
+  }
+}
+
+export function closeRoundDetail(scopeKey: string): void {
+  const open = panelState.openRoundDetail.get(scopeKey)
+  if (!open) return
+  panelState.openRoundDetail.delete(scopeKey)
+  if (panelState.loadingRoundDetailKey === open.cacheKey) panelState.loadingRoundDetailKey = null
+  render()
+}
+
+export async function loadActivityDetail(idRaw: string): Promise<void> {
+  const id = (idRaw ?? '').trim()
+  if (!id) return
+  if (panelState.activityDetailsCache.has(id) || panelState.activityDetailsLoading.has(id)) return
+  panelState.activityDetailsLoading.add(id)
+  try {
+    const result = await orca.plugin.request('activity:detail', { id })
+    const payload = result as ActivityDetailResponse | undefined
+    const text = typeof payload?.detailText === 'string' ? payload.detailText : ''
+    panelState.activityDetailsCache.set(id, payload?.ok === false ? text || '' : text)
+  } catch {
+    panelState.activityDetailsCache.set(id, '')
+  } finally {
+    panelState.activityDetailsLoading.delete(id)
+  }
+  render()
 }
 
 export async function manualRefresh(): Promise<void> {
