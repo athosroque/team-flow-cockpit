@@ -626,3 +626,24 @@ test('Item 174: stripRedundantItemTitlePrefix remove Item N: só no início e nu
   assert.equal(stripRedundantItemTitlePrefix('   '), '')
   assert.equal(stripRedundantItemTitlePrefix(null), '')
 })
+
+test('Item 176: stripRedundantItemTitlePrefix remove Item N com qualificador entre parênteses e preserva o trecho útil', () => {
+  assert.equal(
+    stripRedundantItemTitlePrefix('Item 175 (fix PR #71): deduplicar subject e limpar títulos'),
+    'fix PR #71: deduplicar subject e limpar títulos'
+  )
+  assert.equal(
+    stripRedundantItemTitlePrefix('Item #175 (Perfil M): Limpeza Handoff'),
+    'Perfil M: Limpeza Handoff'
+  )
+  assert.equal(stripRedundantItemTitlePrefix('Item #175 — Ajuste no card'), 'Ajuste no card')
+  assert.equal(stripRedundantItemTitlePrefix('Item 175 - Ajuste no card'), 'Ajuste no card')
+  assert.equal(stripRedundantItemTitlePrefix('Item 175 (fix PR #71)', 175), 'fix PR #71')
+  assert.equal(stripRedundantItemTitlePrefix('Item 175 (fix PR #71): algo', 175), 'fix PR #71: algo')
+
+  // Edge cases negativos: nunca vazio, outro número intacto e sem prefixo intacto.
+  assert.equal(stripRedundantItemTitlePrefix('Item 175', 175), 'Item 175')
+  assert.equal(stripRedundantItemTitlePrefix('Item #175:', 175), 'Item #175:')
+  assert.equal(stripRedundantItemTitlePrefix('Item 999 (fix): algo', 175), 'Item 999 (fix): algo')
+  assert.equal(stripRedundantItemTitlePrefix('Tarefa sem prefixo', 175), 'Tarefa sem prefixo')
+})

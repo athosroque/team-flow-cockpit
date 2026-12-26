@@ -4,7 +4,7 @@
 import type { DispatchUsage, RawItemLink } from '../types'
 
 /** Profundidade máxima de sub-delegações seguidas por mensagens explícitas do item. */
-export const MAX_DELEGATION_DEPTH = 4
+export const MAX_DELEGATION_DEPTH = 3
 
 export interface DelegationContextRef {
   id: string
@@ -42,6 +42,10 @@ export interface ItemRefsInput {
   waitNote?: string
   /** Sessões do próprio item (chat dono + criadores diretos) que nunca contam como handoff. */
   rootSessions?: readonly string[]
+  /** Início da janela temporal do item (ms); limita apenas sub-handoffs descobertos por sessão. */
+  windowStartMs?: number
+  /** Fim da janela temporal do item (ms); limita apenas sub-handoffs descobertos por sessão. */
+  windowEndMs?: number
 }
 
 export interface ResolvedDelegatedSession {
@@ -189,14 +193,19 @@ export function createItemDelegationResolver(data: DelegationResolverData): Item
   for (const list of contextsByForMessage.values()) list.sort(compareContexts)
 
   const delegationsByMessage = new Map<string, DelegationEdgeRef[]>()
+  const delegationsBySource = new Map<string, DelegationEdgeRef[]>()
   for (const edge of data.delegations ?? []) {
     const messageId = normalizeMessageId(edge.messageId)
     const target = normalizeDelegationSessionId(edge.target)
     const source = normalizeDelegationSessionId(edge.source)
     if (!messageId || !target || !source) continue
+    const normalizedEdge: DelegationEdgeRef = { ...edge, source, target, messageId }
     const list = delegationsByMessage.get(messageId) ?? []
-    list.push({ ...edge, source, target, messageId })
+    list.push(normalizedEdge)
     delegationsByMessage.set(messageId, list)
+    const bySource = delegationsBySource.get(source) ?? []
+    bySource.push(normalizedEdge)
+    delegationsBySource.set(source, bySource)
   }
   for (const list of delegationsByMessage.values()) {
     list.sort(
@@ -212,6 +221,43 @@ export function createItemDelegationResolver(data: DelegationResolverData): Item
     const id = normalizeMessageId(message.id)
     if (!id) continue
     messagesById.set(id, message)
+  }
+
+  const edgeTimeMs = (edge: DelegationEdgeRef): number | undefined => {
+    const message = messagesById.get(edge.messageId)
+    if (typeof message?.createdAtMs === 'number' && Number.isFinite(message.createdAtMs)) {
+      return message.createdAtMs
+    }
+    return typeof edge.lastAtMs === 'number' && Number.isFinite(edge.lastAtMs) ? edge.lastAtMs : undefined
+  }
+  for (const list of delegationsBySource.values()) {
+    list.sort((a, b) => {
+      const aMs = edgeTimeMs(a)
+      const bMs = edgeTimeMs(b)
+      const safeA = aMs ?? Number.POSITIVE_INFINITY
+      const safeB = bMs ?? Number.POSITIVE_INFINITY
+      if (safeA !== safeB) return safeA - safeB
+      return a.messageId.localeCompare(b.messageId) || a.target.localeCompare(b.target)
+    })
+  }
+
+  const messagesBySender = new Map<string, DelegationMessageRef[]>()
+  for (const message of messagesById.values()) {
+    const type = (message.type ?? '').trim().toLowerCase()
+    if (type && type !== 'handoff' && type !== 'dispatch' && type !== 'question') continue
+    const sender = sessionFromHandle(message.fromHandle)
+    if (!sender) continue
+    const list = messagesBySender.get(sender) ?? []
+    list.push(message)
+    messagesBySender.set(sender, list)
+  }
+  for (const list of messagesBySender.values()) {
+    list.sort((a, b) => {
+      const safeA = typeof a.createdAtMs === 'number' && Number.isFinite(a.createdAtMs) ? a.createdAtMs : Number.POSITIVE_INFINITY
+      const safeB = typeof b.createdAtMs === 'number' && Number.isFinite(b.createdAtMs) ? b.createdAtMs : Number.POSITIVE_INFINITY
+      if (safeA !== safeB) return safeA - safeB
+      return a.id.localeCompare(b.id)
+    })
   }
 
   const resolve = (input: ItemRefsInput): ResolvedItemDelegation => {
@@ -291,6 +337,21 @@ export function createItemDelegationResolver(data: DelegationResolverData): Item
       return candidates
     }
 
+    const windowStartMs =
+      typeof input.windowStartMs === 'number' && Number.isFinite(input.windowStartMs)
+        ? input.windowStartMs
+        : undefined
+    const windowEndMs =
+      typeof input.windowEndMs === 'number' && Number.isFinite(input.windowEndMs)
+        ? input.windowEndMs
+        : undefined
+    const withinExpansionWindow = (timestampMs: number | undefined): boolean => {
+      if (timestampMs === undefined) return true
+      if (windowStartMs !== undefined && timestampMs < windowStartMs) return false
+      if (windowEndMs !== undefined && timestampMs > windowEndMs) return false
+      return true
+    }
+
     const delegatedSessions: ResolvedDelegatedSession[] = []
     const delegatedDispatchIds: string[] = []
     const claimedDispatches = new Set<string>()
@@ -311,6 +372,50 @@ export function createItemDelegationResolver(data: DelegationResolverData): Item
         workerDispatchIds: []
       })
     }
+    const outgoingCandidatesForSession = (sessionId: string): Candidate[] => {
+      const result: Candidate[] = []
+      const seen = new Set<string>()
+      const push = (candidate: Candidate): void => {
+        const key = `${candidate.messageId}>${candidate.target}`
+        if (seen.has(key)) return
+        seen.add(key)
+        result.push(candidate)
+      }
+      const canFollow = (target: string | undefined): target is string => {
+        if (!target || target === sessionId) return false
+        if (rootSessions.has(target)) return false
+        return !visitedSessions.has(target) && !queuedSessions.has(target)
+      }
+      for (const edge of delegationsBySource.get(sessionId) ?? []) {
+        if (!canFollow(edge.target)) continue
+        const message = messagesById.get(edge.messageId)
+        const timestamp = edgeTimeMs(edge)
+        if (!withinExpansionWindow(timestamp)) continue
+        push({
+          target: edge.target,
+          source: edge.source,
+          messageId: edge.messageId,
+          ...(timestamp !== undefined ? { createdAtMs: timestamp } : {}),
+          ...(message?.subject ? { subject: message.subject } : {})
+        })
+      }
+      for (const message of messagesBySender.get(sessionId) ?? []) {
+        const target = sessionFromHandle(message.toHandle)
+        if (!canFollow(target)) continue
+        const source = sessionFromHandle(message.fromHandle)
+        if (source !== sessionId) continue
+        if (!withinExpansionWindow(message.createdAtMs)) continue
+        push({
+          target,
+          source,
+          messageId: message.id.toLowerCase(),
+          ...(message.createdAtMs !== undefined ? { createdAtMs: message.createdAtMs } : {}),
+          ...(message.subject ? { subject: message.subject } : {})
+        })
+      }
+      return result
+    }
+
     for (const messageId of messageIds) {
       for (const candidate of candidatesFor(messageId)) {
         // Com sessões-raiz conhecidas, só um handoff partindo delas (ou sem origem
@@ -337,6 +442,9 @@ export function createItemDelegationResolver(data: DelegationResolverData): Item
           for (const candidate of candidatesFor(messageId, node.sessionId)) {
             enqueue(candidate, node.depth + 1)
           }
+        }
+        for (const candidate of outgoingCandidatesForSession(node.sessionId)) {
+          enqueue(candidate, node.depth + 1)
         }
       }
       delegatedSessions.push(node)

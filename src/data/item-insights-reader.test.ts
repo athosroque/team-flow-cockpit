@@ -1827,6 +1827,116 @@ test('item-insights-reader: handoff resolve bot destino, alvo de abertura e work
   }
 })
 
+test('item-insights-reader: 2º salto descobre Validador (edge) e Auditor (mensagem) a partir da sessão delegada', async () => {
+  const fx = createFixture()
+  try {
+    const ownerSession = '11111111-1111-4111-8111-111111111111'
+    const devSession = '22222222-2222-4222-8222-222222222222'
+    const valSession = '33333333-3333-4333-8333-333333333333'
+    const audSession = '44444444-4444-4444-8444-444444444444'
+    const handoffMsg = 'msg_handoff176'
+    const valMsg = 'msg_val176'
+    const audMsg = 'msg_aud176'
+    insertBotRecord(fx, { folder: 'team-lead', id: 'bot-team-lead', name: 'Team Lead' })
+    insertBotRecord(fx, { folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev' })
+    insertBotRecord(fx, {
+      folder: 'validador-entregas',
+      id: 'bot-val',
+      name: 'Validador Entregas'
+    })
+    insertBotRecord(fx, { folder: 'auditor', id: 'bot-aud', name: 'Auditor' })
+    insertItem(fx, {
+      uid: 'uid-176',
+      number: 176,
+      ownerBotId: 'bot-team-lead',
+      chatId: ownerSession,
+      title: 'Handoff 2º salto',
+      createdAtMs: T(10, 0, 0),
+      updatedAtMs: T(12, 0, 0),
+      lastActivityAtMs: T(12, 0, 0)
+    })
+    insertLink(fx, 'uid-176', 'file', `file:${handoffMsg}`)
+    insertMessage(fx, {
+      id: handoffMsg,
+      from: `orca_session_id:${ownerSession}`,
+      to: `orca_session_id:${devSession}`,
+      subject: 'Delegar implementação',
+      type: 'handoff',
+      createdAtMs: T(11, 0, 0)
+    })
+    // Validador descoberto por edge de worker_dock_delegations.
+    insertMessage(fx, {
+      id: valMsg,
+      from: `orca_session_id:${devSession}`,
+      to: `orca_session_id:${valSession}`,
+      subject: 'Validar entrega R1',
+      type: 'handoff',
+      createdAtMs: T(11, 20, 0)
+    })
+    insertDelegation(fx, {
+      source: ownerSession,
+      target: devSession,
+      messageId: handoffMsg,
+      lastAtMs: T(11, 0, 0)
+    })
+    insertDelegation(fx, {
+      source: devSession,
+      target: valSession,
+      messageId: valMsg,
+      lastAtMs: T(11, 20, 0)
+    })
+    // Auditor descoberto só pela mensagem (type=question) saindo da sessão delegada.
+    insertMessage(fx, {
+      id: audMsg,
+      from: `orca_session_id:${devSession}`,
+      to: `orca_session_id:${audSession}`,
+      subject: 'Auditar entrega R1',
+      type: 'question',
+      createdAtMs: T(11, 40, 0)
+    })
+
+    const result = await readItemInsights(
+      { itemNumber: 176 },
+      {
+        paths: fx.paths,
+        nowMs: T(12, 0, 0),
+        homedir: fx.dir,
+        sessionBots: {
+          [devSession]: { botId: 'bot-dev', botName: 'Orca-Dev' },
+          [valSession]: { botId: 'bot-val', botName: 'Validador Entregas' },
+          [audSession]: { botId: 'bot-aud', botName: 'Auditor' }
+        }
+      }
+    )
+    assert.equal(result.found, true)
+    const handoffs = result.handoffs ?? []
+    assert.deepEqual(
+      handoffs.map((handoff) => [
+        handoff.sessionId,
+        handoff.depth,
+        handoff.messageId,
+        handoff.sourceSessionId,
+        handoff.targetBotName,
+        handoff.createdAtMs
+      ]),
+      [
+        [devSession, 1, handoffMsg, ownerSession, 'Orca-Dev', T(11, 0, 0)],
+        [valSession, 2, valMsg, devSession, 'Validador Entregas', T(11, 20, 0)],
+        [audSession, 2, audMsg, devSession, 'Auditor', T(11, 40, 0)]
+      ]
+    )
+    const valHandoff = handoffs.find((handoff) => handoff.sessionId === valSession)
+    const audHandoff = handoffs.find((handoff) => handoff.sessionId === audSession)
+    assert.equal(valHandoff?.parentSessionId, devSession)
+    assert.equal(valHandoff?.targetBotId, 'bot-val')
+    assert.equal(audHandoff?.parentSessionId, devSession)
+    assert.equal(audHandoff?.targetBotId, 'bot-aud')
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
 test('item-insights-reader: handoff degrada sem inventar bot quando destino não existe em bots', async () => {
   const fx = createFixture()
   try {

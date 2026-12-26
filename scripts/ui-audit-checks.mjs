@@ -61,7 +61,9 @@ export const BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS = [
   '.bot-chat-child',
   '.bot-chat-dot',
   '.bot-chat-child .thread.is-worker-linked',
-  '.bot-chat-node .chat-origin-avatar'
+  '.bot-chat-node .chat-origin-avatar',
+  '.thread-row-1 .thread-head-meta',
+  '.task-checklist-slot.bot-chat-tasks-aligned'
 ]
 export const CLEAN_TREE_GEOMETRY_SELECTORS = [
   '.bot-chat-child',
@@ -69,7 +71,7 @@ export const CLEAN_TREE_GEOMETRY_SELECTORS = [
   '.bot-chat-child .thread.is-worker-linked',
   '.bot-chat-node .chat-origin-avatar'
 ]
-export const BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS = ['420px', '560px', '920px']
+export const BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS = ['420px', '520px', '560px', '920px']
 
 export const PRODUCTION_WARNING_CODES = {
   botHomeInheritsParallelChatId: 'known-prod-finding: bot-home-name-inherits-parallel-chat-id'
@@ -470,9 +472,9 @@ const CLICK_PROBES = {
       }
     },
     {
-      id: 'ended-chat-origin-tag-open-bot',
+      id: 'ended-chat-origin-avatar-ring-open-bot',
       kind: 'open-bot',
-      selector: '.bot-card[data-bot-card="bot-chefe-entrega"] .bot-secondary-chat-origin-link .bot-secondary-chat-tag',
+      selector: '.bot-card[data-bot-card="bot-chefe-entrega"] .bot-secondary-chat-origin-link',
       expected: {
         botId: 'bot-auditor-noturno',
         chatId: 'a1530001-0000-4000-8000-000000000009',
@@ -1548,6 +1550,55 @@ export function evaluateCssGeometry(input = {}) {
     id: 'clean-tree-no-overlap',
     ok: treeIssues.length === 0,
     detail: `${treeChecked} elemento(s) da árvore verificados`
+  })
+
+  const chatChildDots = Array.isArray(input.chatChildDots) ? input.chatChildDots : []
+  const chatDotIssues = []
+  for (const entry of chatChildDots) {
+    const viewport = String(entry?.viewport ?? '')
+    const childKey = String(entry?.childKey ?? '')
+    const problems = []
+    if (Number(entry?.dotCount ?? 0) !== 1) {
+      problems.push(`dots visíveis=${Number(entry?.dotCount ?? 0)} (esperado 1)`)
+    }
+    if (entry?.workerLinked !== true) problems.push('thread sem is-worker-linked')
+    const pseudoDisplay = String(entry?.pseudoBeforeDisplay ?? '')
+    if (pseudoDisplay !== 'none') {
+      problems.push(`thread::before display=${pseudoDisplay || '?'} (esperado none)`)
+    }
+    if (problems.length > 0) {
+      chatDotIssues.push({ childKey, viewport, problems })
+      issues.push({
+        rule: 'clean-tree-single-dot',
+        message: `[${viewport}] ${childKey || 'filho'} da árvore limpa: ${problems.join('; ')}`
+      })
+    }
+  }
+  results.push({
+    id: 'clean-tree-single-dot',
+    ok: chatDotIssues.length === 0,
+    detail: `${chatChildDots.length} filho(s) da árvore verificados`
+  })
+
+  const tasksAlignments = Array.isArray(input.tasksAlignments) ? input.tasksAlignments : []
+  const tasksAlignmentIssues = []
+  for (const entry of tasksAlignments) {
+    const viewport = String(entry?.viewport ?? '')
+    const slotLeft = Number(entry?.slot?.left)
+    const workerLeft = Number(entry?.worker?.left)
+    const delta = Math.abs(slotLeft - workerLeft)
+    if (!Number.isFinite(slotLeft) || !Number.isFinite(workerLeft) || delta > 2) {
+      tasksAlignmentIssues.push(entry)
+      issues.push({
+        rule: 'tasks-aligned-worker-left',
+        message: `[${viewport}] Tarefas do chat-pai (${entry?.scope ?? '?'}) desalinhadas do subcard do worker em ${entry?.workerKey ?? '?'}: left=${Number.isFinite(slotLeft) ? slotLeft.toFixed(1) : '?'} worker=${Number.isFinite(workerLeft) ? workerLeft.toFixed(1) : '?'} delta=${Number.isFinite(delta) ? delta.toFixed(1) : '?'}px (máx 2px)`
+      })
+    }
+  }
+  results.push({
+    id: 'tasks-aligned-left',
+    ok: tasksAlignmentIssues.length === 0,
+    detail: `${tasksAlignments.length} bloco(s) Tarefas do chat-pai verificado(s)`
   })
 
   return { ok: issues.length === 0, issues, results, collisions }

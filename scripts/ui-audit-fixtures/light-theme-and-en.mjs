@@ -287,7 +287,7 @@ export function buildLightThemeAndEn() {
       items: [item, needsItem]
     }),
     setup: { expandCharts: ['bot-platform-dev'], clickAfterProbes: ['[data-pipe-view="kanban"]'] },
-    geometryViewports: [NARROW_WIDTH, 560, 920],
+    geometryViewports: [NARROW_WIDTH, 520, 560, 920],
     expectedBotIds: ['bot-release-captain', 'bot-platform-dev', 'bot-delivery-validator', 'bot-light-tree'],
     checks: [
       {
@@ -316,8 +316,14 @@ export function buildLightThemeAndEn() {
         scopeBot: 'bot-release-captain',
         selector: '.bot-secondary-chat-row[data-chat-kind="handoff"]',
         count: 1,
-        textIncludes: ['Handoff · Platform Dev', 'Post-release checklist follow-up', 'ctx 5% · 3r', '· 10m ago'],
-        textNotIncludes: ['Há', '○']
+        textIncludes: ['Post-release checklist follow-up', 'ctx 5% · 3r', '· 10m ago'],
+        textNotIncludes: ['Há', '○', 'Handoff ·']
+      },
+      {
+        id: 'release-ended-chat-handoff-no-tag-pill-en',
+        scopeBot: 'bot-release-captain',
+        selector: '.bot-secondary-chat-row[data-chat-kind="handoff"] .bot-secondary-chat-tag',
+        maxCount: 0
       },
       {
         id: 'release-ended-chat-sent-by-en',

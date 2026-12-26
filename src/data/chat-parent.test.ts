@@ -6,7 +6,6 @@ import {
   chatParentKindFor,
   chatParentMetaForRecent,
   chatParentMetaForWorker,
-  chatParentTagText,
   chatParentTimeLabel,
   normalizeChatParentKey,
   sessionChatIdOf
@@ -130,15 +129,6 @@ test('Item 170: tipo semântico handoff vs chat vem do remetente real ou do tít
   assert.equal(chatParentKindFor(unmatched, 'Handoff do item 170'), 'handoff')
   assert.equal(chatParentKindFor(unmatched, 'Nova tarefa direta'), 'chat')
   assert.equal(chatParentKindFor(null, ''), 'chat')
-})
-
-test('Item 170: tag compacta PT-BR/EN com remetente explícito e fallback Handoff', () => {
-  assert.equal(chatParentTagText('handoff', 'Team lead', 'pt-BR'), 'Handoff · Team lead')
-  assert.equal(chatParentTagText('handoff', '', 'pt-BR'), 'Handoff')
-  assert.equal(chatParentTagText('handoff', null, 'en'), 'Handoff')
-  assert.equal(chatParentTagText('handoff', 'Team lead', 'en'), 'Handoff · Team lead')
-  assert.equal(chatParentTagText('chat', 'Qualquer', 'pt-BR'), 'Chat')
-  assert.equal(chatParentTagText('chat', '', 'en'), 'Chat')
 })
 
 test('Item 170: pílula ctx X% · Nr sempre rotulada e degrada sem NaN/undefined/número solto', () => {

@@ -613,8 +613,8 @@ test('Item 166 Proposta 1: delegação inline é roxa com mini-status verde/azul
   }
   const toggleText = declarationsText(rules, '.bot-delegation-toggle')
   assert.equal(/--tf-bot-worker/.test(toggleText), false, 'pill de delegação não deve herdar verde de worker')
-  assert.match(declarationsText(rules, '.handoffs-bar'), /var\(--tf-review\)/)
-  assert.match(declarationsText(rules, '.handoff-pill'), /var\(--tf-review\)/)
+  assert.equal(hasRule(rules, '.handoffs-bar'), false)
+  assert.equal(hasRule(rules, '.handoff-pill'), false)
   assert.match(declarationsText(rules, '.bot-card.handoff-highlight'), /var\(--tf-review\)/)
 
   const idleCard = declarationsFor(rules, '.bot-card[data-activity-tone="idle"]', 920)
@@ -924,4 +924,54 @@ test('Item 175: header de Handoff roxo, anel do remetente e Tarefas com largura 
   assert.equal(text.get('width'), '100%')
   assert.equal(text.get('white-space'), 'normal')
   assert.equal(text.get('overflow-wrap'), 'anywhere')
+})
+
+test('Item 176: limpa seletores Handoff obsoletos, L1 flex sem colisão e Tarefas alinhadas ao worker', () => {
+  const rules = parseRules(css)
+  for (const obsolete of [
+    '.handoffs-bar',
+    '.handoffs-bar-label',
+    '.handoffs-bar-pills',
+    '.handoff-pill',
+    '.handoff-pill.is-active',
+    '.handoff-item-badge',
+    '.handoff-bot',
+    '.handoff-bot-name',
+    '.handoff-avatar.avatar',
+    '.thread-head-badges',
+    '.bot-secondary-chat-origin-link:hover .bot-secondary-chat-tag',
+    '.bot-secondary-chat-origin .bot-secondary-chat-tag',
+    '.bot-secondary-chat-row[data-chat-kind="handoff"] .bot-secondary-chat-tag'
+  ]) {
+    assert.equal(hasRule(rules, obsolete), false, `seletor obsoleto deveria sumir: ${obsolete}`)
+  }
+  const row1Title = declarationsFor(rules, '.thread-row-1 .thread-title-row', 420)
+  assert.equal(row1Title.get('flex'), '1 1 auto')
+  assert.equal(row1Title.get('min-width'), '0')
+  const row1Meta = declarationsFor(rules, '.thread-row-1 .thread-head-meta', 420)
+  assert.equal(row1Meta.get('flex-shrink'), '0')
+  assert.equal(declarationsFor(rules, '.thread-state', 420).get('flex-shrink'), '0')
+  assert.equal(declarationsFor(rules, '.thread-row', 420).get('gap'), '6px')
+  assert.equal(declarationsFor(rules, '.thread-row', 420).get('min-width'), '0')
+
+  assert.equal(
+    declarationsFor(rules, '.pa-bot-list .thread.session > .task-checklist-slot.bot-chat-tasks-aligned', 920).get('margin-left'),
+    'calc(var(--tf-tree-wire-x) + 16px)'
+  )
+  assert.equal(
+    declarationsFor(rules, '.pa-bot-list .bot-card > .task-checklist-slot.bot-chat-tasks-aligned', 920).get('margin-left'),
+    'calc(38px + var(--tf-tree-wire-x) + 16px)'
+  )
+  assert.equal(
+    declarationsFor(rules, '.pa-bot-list .bot-card > .task-checklist-slot.bot-chat-tasks-aligned', 560).get('margin-left'),
+    'calc(var(--tf-tree-wire-x) + 16px)'
+  )
+  assert.equal(
+    declarationsFor(rules, '.pa-bot-list .thread.session > .task-checklist-slot.bot-chat-tasks-aligned', 420).get('margin-left'),
+    '32px'
+  )
+  assert.equal(
+    declarationsFor(rules, '.pa-bot-list .bot-card > .task-checklist-slot.bot-chat-tasks-aligned', 420).get('margin-left'),
+    '32px'
+  )
 })

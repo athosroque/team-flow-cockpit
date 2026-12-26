@@ -1627,7 +1627,9 @@ export async function readLocalUsage(
       const resolved = delegationResolver({
         linkRefs: allLinksByItemUid.get(item.uid) ?? [],
         eventTexts: itemEventTextsByUid.get(item.uid) ?? [],
-        rootSessions: [...(item.chatId ? [item.chatId] : []), ...directCreators]
+        rootSessions: [...(item.chatId ? [item.chatId] : []), ...directCreators],
+        ...(item.createdAtMs !== undefined ? { windowStartMs: item.createdAtMs } : {}),
+        windowEndMs: item.closedAtMs ?? now
       })
       const delegatedSessionIds = new Set(
         resolved.delegatedSessions.map((session) => session.sessionId.toLowerCase())

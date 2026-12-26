@@ -54,11 +54,13 @@ export function taskChecklistSlotHtml(
   defaultExpanded: boolean,
   compact: boolean,
   str: PanelStrings,
-  surface?: 'recent'
+  surface?: 'recent',
+  extraClass = ''
 ): string {
   const card = taskChecklistCardHtml(scope, key, checklist, defaultExpanded, compact, str)
   const surfaceAttr = surface === 'recent' ? ' data-task-checklist-surface="recent"' : ''
-  return `<div class="task-checklist-slot" data-task-checklist-slot="${esc(key)}"${surfaceAttr} data-task-checklist-scope="${esc(scope)}" data-task-checklist-owner="${esc(owner)}" data-task-checklist-default="${defaultExpanded ? 'expanded' : 'collapsed'}" data-task-checklist-compact="${compact ? '1' : '0'}">${card}</div>`
+  const slotClass = extraClass ? `task-checklist-slot ${esc(extraClass)}` : 'task-checklist-slot'
+  return `<div class="${slotClass}" data-task-checklist-slot="${esc(key)}"${surfaceAttr} data-task-checklist-scope="${esc(scope)}" data-task-checklist-owner="${esc(owner)}" data-task-checklist-default="${defaultExpanded ? 'expanded' : 'collapsed'}" data-task-checklist-compact="${compact ? '1' : '0'}">${card}</div>`
 }
 
 export function workerChecklistOwnerId(worker: WorkerExecution): string {

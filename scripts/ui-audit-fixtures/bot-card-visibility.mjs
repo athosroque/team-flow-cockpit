@@ -1,4 +1,4 @@
-import { NOW_MS, NARROW_WIDTH, minutesAgo, secondsAgo, hoursAgo, cleanHomeSeries, homeChatRef, recentChat, workerRoundSeries, chartFields, createBot, createWorker, createItem, createSnapshot, scenarioBase } from './shared.mjs'
+import { NOW_MS, NARROW_WIDTH, minutesAgo, secondsAgo, hoursAgo, cleanHomeSeries, homeChatRef, recentChat, taskChecklist, workerRoundSeries, chartFields, createBot, createWorker, createItem, createSnapshot, scenarioBase } from './shared.mjs'
 
 export function buildBotCardVisibility() {
   const recentHomeId = 'a1600000-0000-4000-8000-000000000001'
@@ -170,6 +170,15 @@ export function buildBotCardVisibility() {
     latestChat: homeChatRef(senderHomeId, minutesAgo(25)),
     lastActivityAtMs: minutesAgo(25)
   })
+  const handoffParentTasks = taskChecklist({
+    currentTitle: 'Validar handoff da árvore limpa',
+    source: 'todowrite',
+    steps: [
+      { title: 'Confirmar alinhamento do bloco Tarefas', status: 'done' },
+      { title: 'Validar handoff da árvore limpa', status: 'in_progress' },
+      { title: 'Reportar evidência ao coordenador', status: 'pending' }
+    ]
+  })
   const delegationTarget = createBot({
     id: 'bot-vis-target',
     folder: 'vis-target',
@@ -186,7 +195,8 @@ export function buildBotCardVisibility() {
       atMs: minutesAgo(4),
       roundsCount: 1,
       contextPct: 8,
-      isRunning: true
+      isRunning: true,
+      tasks: handoffParentTasks
     }),
     lastActivityAtMs: secondsAgo(12)
   })
@@ -216,7 +226,7 @@ export function buildBotCardVisibility() {
     accentHex: '#6d28d9',
     liveState: 'working',
     activeChatsCount: 1,
-    openItemsCount: 0,
+    openItemsCount: 1,
     recentNonHomeChat: recentChat({
       chatId: treeChatId,
       title: 'Handoff da árvore limpa',
@@ -250,10 +260,13 @@ export function buildBotCardVisibility() {
   cleanTreeBot.activeWorkers = [
     createWorker(cleanTreeBot, {
       dispatchId: 'ctx_ui173_tree_healthy',
+      state: 'succeeded',
       startedAtMs: minutesAgo(5),
       lastOutputAtMs: secondsAgo(8),
       title: 'Montar trilha da árvore limpa',
       fullTitle: 'Montar trilha da árvore limpa',
+      itemNumber: 173,
+      itemTitle: 'Aguardar revisão da árvore limpa',
       creatorSessionId: treeChatId,
       workspaceLabel: 'team-flow-cockpit',
       worktreeBranch: 'feat/item173-arvore-limpa',
@@ -429,6 +442,19 @@ export function buildBotCardVisibility() {
     updatedAtMs: minutesAgo(1)
   })
   localItem.assigneeBotName = 'Alvo-Local'
+  const waitingItem = createItem({
+    number: 173,
+    title: 'Aguardar revisão da árvore limpa',
+    bot: cleanTreeBot,
+    stage: 'release',
+    status: 'waiting',
+    progressPct: 100,
+    nextStepLabel: 'Revisar evidências',
+    linkedDispatches: ['ctx_ui173_tree_healthy'],
+    createdAtMs: minutesAgo(15),
+    updatedAtMs: minutesAgo(2)
+  })
+  waitingItem.assigneeBotName = 'Vis-Árvore'
   const localTarget = createBot({
     id: 'bot-vis-local-target',
     folder: 'vis-local-target',
@@ -547,7 +573,7 @@ export function buildBotCardVisibility() {
         localTarget,
         cleanTreeBot
       ],
-      items: [item, multiItem101, multiItem102, localItem],
+      items: [item, multiItem101, multiItem102, localItem, waitingItem],
       edges
     }),
     setup: {
@@ -557,7 +583,7 @@ export function buildBotCardVisibility() {
         '.bot-card[data-bot-card="bot-vis-multi-sender"] [data-bot-delegation-toggle]'
       ]
     },
-    geometryViewports: [420, 560, 920],
+    geometryViewports: [420, 520, 560, 920],
     visibilityGeometrySelectors: [
       '.bot-activity-head',
       '.thread.is-worker-active',
@@ -569,7 +595,9 @@ export function buildBotCardVisibility() {
       '.bot-chat-child',
       '.bot-chat-dot',
       '.bot-chat-child .thread.is-worker-linked',
-      '.bot-chat-node .chat-origin-avatar'
+      '.bot-chat-node .chat-origin-avatar',
+      '.thread-row-1 .thread-head-meta',
+      '.task-checklist-slot.bot-chat-tasks-aligned'
     ],
     expectedBotIds: [
       'bot-vis-recent',
@@ -1110,8 +1138,8 @@ export function buildBotCardVisibility() {
         scopeBot: 'bot-vis-target',
         selector: '.bot-secondary-chat-row[data-chat-kind="handoff"][data-chat-source="recent"]',
         count: 1,
-        textIncludes: ['Handoff · Vis-Emissor', 'Handoff do item 160', 'ctx 8% · 1r', '· há 4m'],
-        textNotIncludes: ['○', 'Passado por']
+        textIncludes: ['Handoff do item 160', 'ctx 8% · 1r', '· há 4m'],
+        textNotIncludes: ['○', 'Passado por', 'Handoff ·']
       },
       {
         id: 'handoff-parent-avatar-purple-ring',
@@ -1138,6 +1166,45 @@ export function buildBotCardVisibility() {
         scopeBot: 'bot-vis-clean-tree',
         selector: '.bot-chat-child[data-chat-child="ctx_ui173_tree_healthy"][data-tree-tone="healthy"] .bot-chat-dot[data-tree-dot="healthy"]',
         count: 1
+      },
+      {
+        id: 'clean-tree-healthy-child-completed',
+        scopeBot: 'bot-vis-clean-tree',
+        selector: '.bot-chat-child[data-chat-child="ctx_ui173_tree_healthy"] .thread.is-worker-linked.st-done[data-thread-key="ctx_ui173_tree_healthy"]',
+        count: 1,
+        textIncludes: ['Montar trilha da árvore limpa']
+      },
+      {
+        id: 'clean-tree-healthy-child-single-dot',
+        scopeBot: 'bot-vis-clean-tree',
+        selector: '.bot-chat-child[data-chat-child="ctx_ui173_tree_healthy"] .bot-chat-dot',
+        count: 1
+      },
+      {
+        id: 'clean-tree-healthy-child-l1-worker-status',
+        scopeBot: 'bot-vis-clean-tree',
+        selector: '.bot-chat-child[data-chat-child="ctx_ui173_tree_healthy"] .thread-row-1 .thread-head-meta .thread-state.st-done',
+        count: 1,
+        textIncludes: ['Concluído']
+      },
+      {
+        id: 'clean-tree-healthy-child-l2-waiting-item-status',
+        scopeBot: 'bot-vis-clean-tree',
+        selector: '.bot-chat-child[data-chat-child="ctx_ui173_tree_healthy"] .thread-row-2-meta .thread-review-status.st-wait',
+        count: 1,
+        textIncludes: ['⏳ Aguardando']
+      },
+      {
+        id: 'worker-l1-no-item-status-or-legacy-badges',
+        selector: '.thread .thread-row-1 .thread-review-status, .thread-head-badges',
+        maxCount: 0
+      },
+      {
+        id: 'handoff-parent-tasks-slot',
+        scopeBot: 'bot-vis-target',
+        selector: '.task-checklist-slot.bot-chat-tasks-aligned',
+        count: 1,
+        textIncludes: ['Tarefas', 'Validar handoff da árvore limpa']
       },
       {
         id: 'clean-tree-alert-child-amber-dot',
@@ -1191,8 +1258,8 @@ export function buildBotCardVisibility() {
         scopeBot: 'bot-vis-multi-target-b',
         selector: '.bot-secondary-chat-row[data-chat-kind="handoff"]',
         count: 1,
-        textIncludes: ['Handoff · Vis-Multi-Emissor', 'Handoff paralelo', 'ctx 6% · 1r', '· há 3m'],
-        textNotIncludes: ['○']
+        textIncludes: ['Handoff paralelo', 'ctx 6% · 1r', '· há 3m'],
+        textNotIncludes: ['○', 'Handoff ·']
       },
       {
         id: 'multi-target-b-no-empty-connector',

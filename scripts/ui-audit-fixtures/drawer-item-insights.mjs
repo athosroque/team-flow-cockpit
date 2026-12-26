@@ -675,11 +675,49 @@ export function buildDrawerItemInsights() {
     }),
     itemInsights,
     doneHistoryItems,
-    drawerViewports: [NARROW_WIDTH, 440, DRAWER_MID_WIDTH, WIDE_WIDTH],
+    drawerViewports: [NARROW_WIDTH, 440, 520, DRAWER_MID_WIDTH, WIDE_WIDTH],
     setup: {
       clickAfterProbes: ['[data-toggle-drawer-done="1"]', '[data-toggle-drawer-audit="1"]']
     },
     secondaryPhases: [
+      {
+        id: 'drawer-list-validators',
+        clicks: ['.drawer [data-exec-view="list"]'],
+        waitFor: '.drawer .exec-list .exec-delegated-session[data-delegated-session="sess-ui143-val-r1"]',
+        checks: [
+          {
+            id: 'drawer-list-validator-r1',
+            selector: '.drawer .exec-list .exec-delegated-session[data-delegated-session="sess-ui143-val-r1"]',
+            count: 1,
+            textIncludes: ['Handoff', 'nível 2', 'msg-ui143-val-r1'],
+            attrs: { 'data-delegated-msg': 'msg-ui143-val-r1' }
+          },
+          {
+            id: 'drawer-list-validator-r2',
+            selector: '.drawer .exec-list .exec-delegated-session[data-delegated-session="sess-ui143-val-r2"]',
+            count: 1,
+            textIncludes: ['nível 2', 'msg-ui143-val-r2']
+          },
+          {
+            id: 'drawer-list-validator-no-worker-shortcut',
+            selector: '.drawer .exec-list .exec-delegated-session[data-delegated-session="sess-ui143-val-r1"] [data-open-item]',
+            maxCount: 0
+          }
+        ]
+      },
+      {
+        id: 'drawer-list-back-to-graph',
+        clicks: ['.drawer [data-exec-view="graph"]'],
+        waitFor: '.drawer [data-exec-graph] svg.exec-graph-svg',
+        checks: [
+          {
+            id: 'drawer-list-back-to-graph-count',
+            selector: '.drawer [data-exec-graph]',
+            count: 1,
+            attrs: { 'data-exec-graph-count': '8', 'data-exec-graph-selected': 'worker:ctx_ui143_orca_insights_w3' }
+          }
+        ]
+      },
       {
         id: 'finalizados',
         clicks: ['[data-close-drawer="1"]', '[data-items-tab="completed"]'],
@@ -1078,6 +1116,17 @@ export function buildDrawerItemInsights() {
         id: 'drawer-exec-graph-worker-nodes',
         selector: '.drawer [data-exec-graph-node^="worker:"]',
         count: 4
+      },
+      {
+        id: 'drawer-exec-graph-worker-agent-icons',
+        selector: '.drawer [data-exec-graph-node^="worker:"] .exec-graph-node-agent-icon',
+        count: 4,
+        attrIncludes: { href: '../assets/agent-icons/opencode.png' }
+      },
+      {
+        id: 'drawer-exec-graph-worker-no-owner-avatar',
+        selector: '.drawer [data-exec-graph-node^="worker:"] [href*="bot-mascots"], .drawer [data-exec-graph-node^="worker:"] [href^="data:image"]',
+        maxCount: 0
       },
       {
         id: 'drawer-exec-graph-validator-nodes',

@@ -1,7 +1,6 @@
 import type { ChatOriginResult } from '../data/chat-origin'
 import {
   chatParentKindFor,
-  chatParentTagText,
   type ChatParentKind,
   type ChatParentSource
 } from '../data/chat-parent'
@@ -56,7 +55,6 @@ function metaSpanHtml(label: string, title: string): string {
 export function chatParentBarHtml(options: ChatParentBarOptions): string {
   const { kind, source, origin } = options
   const strings = getPanelStrings(options.locale)
-  const tagText = chatParentTagText(kind, origin.sender?.name, options.locale)
   const avatar = chatOriginAvatarHtml(origin)
   const subject = kind === 'handoff' ? stripRedundantItemTitlePrefix(options.subject) : options.subject
   const subjectFull =
@@ -98,7 +96,7 @@ export function chatParentBarHtml(options: ChatParentBarOptions): string {
     .filter(Boolean)
     .join(' ')
   if (kind === 'handoff') {
-    const originInner = `${avatar}<span class="bot-secondary-chat-tag">${esc(tagText)}</span>`
+    const originInner = avatar
     const originTooltip =
       options.originOpenAttrs
         ? strings.chatParentOriginTooltip(origin.sender?.name ?? '')
@@ -112,7 +110,7 @@ export function chatParentBarHtml(options: ChatParentBarOptions): string {
     const main = `<div class="bot-secondary-chat-main bot-secondary-chat-main-split">${originControl}${titleControl}</div>`
     return `<div ${attrs}>${main}${metaOutside}${timeSpan}</div>`
   }
-  const linkInner = `${avatar}<span class="bot-secondary-chat-tag">${esc(tagText)}</span>${titleSpan}${arrow}${metaInside}`
+  const linkInner = `${avatar}<span class="bot-secondary-chat-tag">${esc(strings.chatParentTagChat)}</span>${titleSpan}${arrow}${metaInside}`
   const main = options.openAttrs
     ? `<button type="button" class="bot-secondary-chat-main bot-secondary-chat-link${source === 'session' ? ' thread-title-link thread-chat-title' : ''}" ${options.openAttrs} title="${esc(options.tooltip)}" aria-label="${esc(options.ariaLabel ?? options.tooltip)}">${linkInner}</button>`
     : `<span class="bot-secondary-chat-main bot-secondary-chat-static" title="${esc(options.staticTitle ?? options.tooltip)}">${linkInner}</span>`

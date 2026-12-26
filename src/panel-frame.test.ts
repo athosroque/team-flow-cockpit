@@ -177,7 +177,8 @@ test('sub-card do worker mantém Item #N clicável separado do título (sem píl
   assert.equal(threadBlock.includes('thread-item-badge'), false)
   assert.equal(threadBlock.includes('ITEM_BADGE_SVG'), false)
   assert.equal(threadBlock.includes('<span>#${linkedItem.number}</span>'), false)
-  assert.ok(threadBlock.includes('thread-head-badges'))
+  assert.ok(threadBlock.includes('thread-review-status'))
+  assert.equal(threadBlock.includes('thread-head-badges'), false)
   assert.equal(threadBlock.includes('<span class="k">Tarefa</span>'), false)
   assert.ok(threadBlock.includes('workerModelHtml(worker)'))
   assert.equal(threadBlock.includes('<span class="k">Modelo</span>'), false)
@@ -887,7 +888,7 @@ test('Drawer Opção A: lista compacta Execuções (N), destaque de falha e micr
 
 test('Sub-card: título do item clicável + status de revisão, sem linha Tarefa duplicada', () => {
   const threadBlock = frame.slice(frame.indexOf('function workerThread'), frame.indexOf('function botCountSummary'))
-  assert.ok(threadBlock.includes('thread-head-badges'))
+  assert.equal(threadBlock.includes('thread-head-badges'), false)
   assert.ok(threadBlock.includes('class="mini-btn thread-item-link" data-open-item="${esc(linkedItemKey)}"'))
   assert.ok(threadBlock.includes('class="thread-title thread-title-link"'))
   assert.equal(threadBlock.includes('thread-item-badge'), false)
@@ -2147,16 +2148,16 @@ test('Fase 2 B5B: popover .diag clicável, reset de cache e exportação JSON vi
   assert.ok(clickBlock.includes('exportDiagnosticsJson()'))
 })
 
-test('Fase 2 B5B: barra Em handoff dentro de BOTS DO TIME, sem faixa solta acima da esteira, e limiares configuráveis', () => {
-  assert.ok(frame.includes("from './data/handoff-view'"))
-  assert.ok(frame.includes('buildHandoffCards(snap, visibleBotIds)'))
-  assert.ok(frame.includes('renderHandoffsBarHtml(handoffs, activePanelLocale(snap))'))
+test('Fase 2 B5B: BOTS DO TIME sem faixa redundante Em handoff e limiares configuráveis', () => {
+  assert.equal(frame.includes('renderHandoffsBarHtml'), false)
+  assert.equal(frame.includes('handoffs-bar'), false)
+  assert.equal(frame.includes('Em handoff ('), false)
   const renderBlock = frame.slice(frame.indexOf('function render()'), frame.indexOf('type InspectorIconName'))
   assert.equal(renderBlock.includes('handoffsStrip'), false)
   assert.equal(renderBlock.includes('HANDOFFS ATIVOS'), false)
   const botsSectionBlock = frame.slice(frame.indexOf('function botsSection'), frame.indexOf('function currentViewKey'))
-  assert.ok(botsSectionBlock.includes('${handoffsBar}'))
-  assert.ok(botsSectionBlock.indexOf('${handoffsBar}') < botsSectionBlock.indexOf('class="bots-grid'))
+  assert.equal(botsSectionBlock.includes('handoffsBar'), false)
+  assert.equal(botsSectionBlock.includes('data-dom-key="handoffs-bar"'), false)
   assert.equal(frame.includes('renderHandoffsStripHtml'), false)
 
   assert.ok(frame.includes('const thresholds = resolveThresholds(snap.thresholds)'))
@@ -2185,12 +2186,6 @@ test('Fase 2 B5B: CSS cobre handoffs, peek, popover diag e cursor sem busca/PR-C
     assert.equal(css.includes(removed), false, `CSS não deveria conter ${removed}`)
   }
   for (const selector of [
-    '.handoffs-bar',
-    '.handoffs-bar-label',
-    '.handoffs-bar-pills',
-    '.handoff-pill',
-    '.handoff-pill.is-active',
-    '.handoff-item-badge',
     '.handoff-link-pill',
     '.bot-home-live',
     '.bot-home-prompt',
@@ -2212,6 +2207,18 @@ test('Fase 2 B5B: CSS cobre handoffs, peek, popover diag e cursor sem busca/PR-C
     '.diag-action'
   ]) {
     assert.ok(css.includes(selector), `CSS deveria conter ${selector}`)
+  }
+  for (const removed of [
+    '.handoffs-bar',
+    '.handoffs-bar-label',
+    '.handoffs-bar-pills',
+    '.handoff-pill',
+    '.handoff-item-badge',
+    '.handoff-bot',
+    '.handoff-avatar',
+    '.thread-head-badges'
+  ]) {
+    assert.equal(css.includes(removed), false, `CSS não deveria conter ${removed}`)
   }
   assert.match(css, /\.diag\s*\{[^}]*cursor:\s*pointer;/s)
   assert.equal(css.includes('.bp-btn'), false)

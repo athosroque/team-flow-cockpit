@@ -4,7 +4,6 @@ import { buildChatHierarchy, type ChatParentGroup } from '../data/chat-parent'
 import { resolveChatOrigin } from '../data/chat-origin'
 import { HOST_FILTER_ALL, HOST_FILTER_FALLBACK_LABEL, HOST_FILTER_LOCAL_LABEL, HOST_FILTER_SSH, buildHostFilterOptions, filterBotsByHost, filterBotsByState, isBotWorking, resolveDisplayedBots, shouldShowResetBotOrder, type BotVisualState, type HostFilterOption, type HostFilterOptions } from '../data/bot-view'
 import { formatInlinePlain } from '../data/drawer-text'
-import { buildHandoffCards, renderHandoffsBarHtml } from '../data/handoff-view'
 import { getPanelStrings, type PanelLocale, type PanelStrings } from '../data/i18n'
 import { friendlyWorkerTag } from '../data/subcard-view'
 import { hasTaskChecklist, taskChecklistKey } from '../data/task-checklist-view'
@@ -28,6 +27,17 @@ export function botHomeTaskChecklistSlotHtml(bot: BotNode, str: PanelStrings): s
   return taskChecklistSlotHtml('bot-home', owner, key, checklist, false, true, str)
 }
 
+export function botRecentChatHasWorkerChildren(bot: BotNode): boolean {
+  const subcards = botParallelSubcards(bot)
+  const hierarchy = buildChatHierarchy({
+    botId: bot.id,
+    sessions: subcards.filter((worker) => isHomeSession(worker)),
+    workers: subcards.filter((worker) => !isHomeSession(worker)),
+    recent: bot.recentNonHomeChat
+  })
+  return Boolean(hierarchy.recentGroup && hierarchy.recentGroup.children.length > 0)
+}
+
 export function botChatTaskChecklistSlotHtml(bot: BotNode, str: PanelStrings): string {
   const owner = bot.id
   const chat = bot.recentNonHomeChat
@@ -36,7 +46,8 @@ export function botChatTaskChecklistSlotHtml(bot: BotNode, str: PanelStrings): s
   const listed = chat ? recentChatListedInSubcards(bot, chatId) : false
   const checklist =
     chat && chatId && !listed && hasTaskChecklist(chat.tasks) ? chat.tasks : undefined
-  return taskChecklistSlotHtml('bot-chat', owner, key, checklist, false, true, str)
+  const aligned = botRecentChatHasWorkerChildren(bot) ? 'bot-chat-tasks-aligned' : ''
+  return taskChecklistSlotHtml('bot-chat', owner, key, checklist, false, true, str, undefined, aligned)
 }
 
 /** Resumo compacto de itens/espera para o subtítulo do card do bot. */
@@ -391,7 +402,7 @@ export function botCard(
     .map((group) => {
       const session = group.parent.session!
       const kind = chatKindForWorker(session)
-      return `<div class="bot-chat-node" data-chat-node="${esc(group.parent.key)}" data-chat-kind="${kind}" data-chat-source="session">${workerThread(session, now, bot, false)}${chatChildrenHtml(group, kind)}</div>`
+      return `<div class="bot-chat-node" data-chat-node="${esc(group.parent.key)}" data-chat-kind="${kind}" data-chat-source="session">${workerThread(session, now, bot, false, group.children.length > 0)}${chatChildrenHtml(group, kind)}</div>`
     })
     .join('')
   const recentNode = recentInTree
@@ -943,9 +954,6 @@ export function botsSection(snap: TelemetrySnapshot): string {
   } finally {
     panelState.activeCardActivitiesByBotId = previousActivities
   }
-  const handoffs = buildHandoffCards(snap, visibleBotIds)
-  const handoffsBar = renderHandoffsBarHtml(handoffs, activePanelLocale(snap))
-
   return `
     <div class="panel-box" data-dom-key="bots-section">
       <div class="section-head bots-head pa-sec-head">
@@ -965,7 +973,6 @@ export function botsSection(snap: TelemetrySnapshot): string {
         </div>
       </div>
       ${selectionWarning}
-      ${handoffsBar}
       <div class="bots-grid bots-grid-mode-${panelState.botOrderMode} pa-bot-list" data-dom-key="bots-grid" data-bot-order-current="${panelState.botOrderMode}">${cards || (panelState.focusMode && hiddenByFocusCount > 0 ? focusEmptyState : emptyState)}</div>
     </div>`
 }

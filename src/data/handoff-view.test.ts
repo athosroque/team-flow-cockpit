@@ -5,7 +5,6 @@ import {
   findActiveHandoffForItem,
   handoffRelatedBotIds,
   renderHandoffLinkPillHtml,
-  renderHandoffsBarHtml,
   type HandoffCard
 } from './handoff-view'
 
@@ -163,60 +162,6 @@ test('buildHandoffCards filtra por visibleBotIds em Set, array, vazio e nulo', (
   assert.equal(buildHandoffCards(snapshot).length, 3)
 })
 
-test('renderHandoffsBarHtml oculta com 0 handoffs ativos e renderiza avatar/sigla, nomes, seta e #item', () => {
-  assert.equal(renderHandoffsBarHtml([]), '')
-  assert.equal(renderHandoffsBarHtml([], 'en'), '')
-
-  const cards: HandoffCard[] = [
-    {
-      id: 'h1',
-      fromBotId: 'bot-a',
-      fromBot: 'Bot Alfa',
-      toBotId: 'bot-b',
-      toBot: 'Bot Beta',
-      kind: 'handoff',
-      active: true,
-      label: 'Revisão',
-      itemNumber: 7,
-      itemTitle: 'Ajustar painel',
-      itemOpenKey: 'local:bot-b:7',
-      toFolder: 'bot-beta',
-      toHostId: 'local'
-    },
-    {
-      id: 'h2',
-      fromBotId: 'bot-b',
-      fromBot: 'Bot Beta',
-      toBotId: 'bot-c',
-      toBot: 'Bot Gama',
-      kind: 'return-review',
-      active: false,
-      label: 'Retorno'
-    }
-  ]
-
-  // Sem nenhum ativo a barra some por completo (mesmo havendo handoff inativo).
-  assert.equal(renderHandoffsBarHtml([cards[1]], 'pt-BR'), '')
-  assert.equal(renderHandoffsBarHtml([cards[1]], 'en'), '')
-
-  const pt = renderHandoffsBarHtml(cards, 'pt-BR')
-  assert.match(pt, /<div class="handoffs-bar" data-dom-key="handoffs-bar" role="region"/)
-  assert.ok(pt.includes('● Em handoff (1)'))
-  assert.ok(pt.includes('data-handoff-from="bot-a"'))
-  assert.ok(pt.includes('data-handoff-to="bot-b"'))
-  assert.ok(pt.includes('data-open-item="local:bot-b:7"'))
-  assert.ok(pt.includes('>BA</span>'), 'sigla do remetente quando não há imagem')
-  assert.ok(pt.includes('>BB</span>'), 'sigla do destinatário quando não há imagem')
-  assert.ok(pt.indexOf('Bot Alfa') < pt.indexOf('→'))
-  assert.ok(pt.indexOf('→') < pt.indexOf('Bot Beta'))
-  assert.ok(pt.includes('<span class="handoff-item-badge">#7</span>'))
-  assert.ok(pt.includes('title="Revisão · #7 · Ajustar painel"'))
-  assert.equal(pt.includes('Bot Gama'), false, 'handoff inativo fora da barra')
-
-  const en = renderHandoffsBarHtml(cards, 'en')
-  assert.ok(en.includes('● In handoff (1)'))
-})
-
 test('buildHandoffCards usa direção remetente → destinatário e resolve avatar/sigla dos bots', () => {
   const cards = buildHandoffCards({
     bots: [
@@ -242,7 +187,7 @@ test('buildHandoffCards usa direção remetente → destinatário e resolve avat
   assert.equal(card.toAccent, '#222222')
   assert.equal(card.itemNumber, 121)
   assert.equal(card.itemOpenKey, 'local:bot-lead:121')
-  const html = renderHandoffsBarHtml(cards, 'pt-BR')
+  const html = renderHandoffLinkPillHtml(card)
   assert.ok(html.indexOf('Team lead-3D') < html.indexOf('→'))
   assert.ok(html.indexOf('→') < html.indexOf('Orca-Dev'))
   assert.ok(html.includes('>TL</span>'))
@@ -308,29 +253,7 @@ test('findActiveHandoffForItem e handoffRelatedBotIds resolvem o item e os dois 
   assert.deepEqual(handoffRelatedBotIds({ fromBotId: '', toBotId: '' }), [])
 })
 
-test('pílula de handoff sem item vinculado vira botão que abre o chat do destinatário', () => {
-  const card: HandoffCard = {
-    id: 'h-chat',
-    fromBotId: 'bot-lead',
-    fromBot: 'Team lead-3D',
-    toBotId: 'bot-dev',
-    toBot: 'Orca-Dev',
-    kind: 'worker-delegation',
-    active: true,
-    label: 'Handoff',
-    toFolder: 'orca-dev',
-    toHostId: 'local'
-  }
-  const html = renderHandoffsBarHtml([card], 'pt-BR')
-  assert.ok(html.includes('data-open-bot="bot-dev"'))
-  assert.ok(html.includes('data-bot-name="Orca-Dev"'))
-  assert.ok(html.includes('data-bot-folder="orca-dev"'))
-  assert.ok(html.includes('data-host-id="local"'))
-  assert.ok(html.includes('title="Handoff"'))
-  assert.equal(html.includes('data-open-item'), false)
-})
-
-test('renderHandoffsBarHtml e renderHandoffLinkPillHtml escapam todo texto dinâmico contra XSS', () => {
+test('renderHandoffLinkPillHtml escapa todo texto dinâmico contra XSS', () => {
   const malicious: HandoffCard = {
     id: 'h-xss',
     fromBotId: 'bot-a',
@@ -344,17 +267,12 @@ test('renderHandoffsBarHtml e renderHandoffLinkPillHtml escapam todo texto dinâ
     itemTitle: '<script>alert(1)</script>',
     itemOpenKey: `local:"><svg onload=alert(1)>:3`
   }
-  for (const html of [renderHandoffsBarHtml([malicious], 'pt-BR'), renderHandoffLinkPillHtml(malicious)]) {
-    assert.equal(html.includes('<img'), false)
-    assert.equal(html.includes('<script'), false)
-    assert.equal(html.includes('<svg'), false)
-    assert.equal(html.includes('<b>'), false)
-    assert.ok(html.includes('&lt;img src=x onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp;'))
-    assert.ok(html.includes('Dev &gt; Ops'))
-  }
-  const bar = renderHandoffsBarHtml([malicious], 'pt-BR')
-  assert.ok(bar.includes('data-open-item="local:&quot;&gt;&lt;svg onload=alert(1)&gt;:3"'))
-  assert.ok(bar.includes('title="&quot;x&quot; &lt;b&gt;label&lt;/b&gt; · #3 · &lt;script&gt;'))
   const link = renderHandoffLinkPillHtml(malicious)
+  assert.equal(link.includes('<img'), false)
+  assert.equal(link.includes('<script'), false)
+  assert.equal(link.includes('<svg'), false)
+  assert.equal(link.includes('<b>'), false)
+  assert.ok(link.includes('&lt;img src=x onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp;'))
+  assert.ok(link.includes('Dev &gt; Ops'))
   assert.ok(link.includes('title="&lt;img src=x onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp; → Dev &gt; Ops'))
 })

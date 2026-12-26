@@ -4,6 +4,7 @@ import {
   buildExecutionGraph,
   EXEC_GRAPH_NODE_HEIGHT,
   EXEC_GRAPH_NODE_WIDTH,
+  resolveWorkerAgentIconSrc,
   selectInitialExecutionNodeId,
   type ExecutionGraph,
   type ExecutionGraphNode
@@ -664,6 +665,17 @@ function nodeAvatarInitial(name: string): string {
 }
 
 function renderNodeAvatarSvg(node: ExecutionGraphNode, clipId: string): string {
+  if (node.kind === 'worker') {
+    const radius = 11
+    const cx = 20
+    const cy = 20
+    const iconSrc = resolveWorkerAgentIconSrc({
+      agentIconSrc: node.agentIconSrc,
+      agent: node.agent ?? node.timelineNode?.agent,
+      model: node.usage?.model
+    })
+    return `<clipPath id="${esc(clipId)}"><circle cx="${cx}" cy="${cy}" r="${radius}" /></clipPath><circle class="exec-graph-node-avatar-bg" cx="${cx}" cy="${cy}" r="${radius}" /><image class="exec-graph-node-avatar-img exec-graph-node-agent-icon" href="${esc(assetUrl(iconSrc))}" x="${cx - radius}" y="${cy - radius}" width="${radius * 2}" height="${radius * 2}" preserveAspectRatio="xMidYMid meet" clip-path="url(#${esc(clipId)})" />`
+  }
   const name = node.botName || node.label || node.roleTag || '?'
   const src = (node.avatar?.src ?? '').trim()
   if (/^data:image\//i.test(src)) {

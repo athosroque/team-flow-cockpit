@@ -2052,6 +2052,112 @@ test('item #115: msg_<id> -> handoff -> workers delegados soma tokens sem duplic
   }
 })
 
+test('Item 176: 2º salto (Validador/Auditor) entra em delegatedSessions na janela do item mesmo sem msg explícita', async () => {
+  const fx = createFixture()
+  try {
+    const OWNER_CHAT = '28c735de-83bd-47a0-b3aa-cf77d2bc1f7c'
+    const DEV_CHAT = 'af7463c1-75ef-4e9f-9316-68f1a636da00'
+    const VAL_CHAT = 'db9aaa6a-8663-493c-aff2-57756c777f8e'
+    const OTHER_CHAT = '11111111-2222-4333-8444-555555555555'
+    const DEV_SESSION = 'ffdcea99-8775-43b3-819e-64626c4749dc'
+    const VAL_SESSION = '99999999-8888-4777-8666-555555555555'
+    const OTHER_SESSION = '00000000-1111-4222-8333-444444444444'
+    const created = t(1, 0)
+    const closed = t(3, 0)
+    fx.insertItem({
+      uid: 'item-176',
+      number: 176,
+      ownerBotId: 'bot-lead',
+      chatId: OWNER_CHAT,
+      status: 'done',
+      createdAt: created,
+      closedAt: closed
+    })
+    fx.insertItemEvent('item-176', 'commented', {
+      text: 'Orca-Dev (msg_root) iniciou a entrega.'
+    })
+    fx.insertMessageRecord({
+      id: 'msg_root',
+      fromHandle: `orca_session_id:${OWNER_CHAT}`,
+      toHandle: `orca_session_id:${DEV_CHAT}`,
+      subject: 'Implementar item 176',
+      createdAt: '2026-12-18 01:10:00'
+    })
+    fx.insertMessageRecord({
+      id: 'msg_val',
+      fromHandle: `orca_session_id:${DEV_CHAT}`,
+      toHandle: `orca_session_id:${VAL_CHAT}`,
+      subject: 'Validar entrega R1',
+      type: 'question',
+      createdAt: '2026-12-18 01:40:00'
+    })
+    fx.insertMessageRecord({
+      id: 'msg_old',
+      fromHandle: `orca_session_id:${DEV_CHAT}`,
+      toHandle: `orca_session_id:${OTHER_CHAT}`,
+      subject: 'Handoff de outro item antigo',
+      type: 'handoff',
+      createdAt: '2026-12-18 00:10:00'
+    })
+    fx.insertDelegation(OWNER_CHAT, DEV_CHAT, 'msg_root', t(1, 10))
+    fx.insertDelegation(DEV_CHAT, OTHER_CHAT, 'msg_old', t(0, 30))
+    fx.insertContext({
+      id: 'ctx_176_dev',
+      assignee: DEV_SESSION,
+      creator: DEV_CHAT,
+      dispatchedAt: '2026-12-18 01:10:30',
+      completedAt: '2026-12-18T01:30:00.000Z',
+      status: 'completed',
+      workerState: 'succeeded'
+    })
+    fx.insertContext({
+      id: 'ctx_176_val',
+      assignee: VAL_SESSION,
+      creator: VAL_CHAT,
+      dispatchedAt: '2026-12-18 01:40:30',
+      completedAt: '2026-12-18T01:50:00.000Z',
+      status: 'completed',
+      workerState: 'succeeded'
+    })
+    fx.insertContext({
+      id: 'ctx_176_old',
+      assignee: OTHER_SESSION,
+      creator: OTHER_CHAT,
+      dispatchedAt: '2026-12-18 00:30:00',
+      completedAt: '2026-12-18T00:40:00.000Z',
+      status: 'completed',
+      workerState: 'succeeded'
+    })
+
+    const usage = await readLocalUsage(fx.options(closed + 60_000))
+    const item = usage.itemsByKey['bot-lead#176']
+    assert.ok(item)
+    assert.deepEqual(
+      (item?.delegatedSessions ?? []).map((session) => [
+        session.sessionId,
+        session.depth,
+        session.messageId,
+        session.sourceSessionId,
+        session.parentSessionId,
+        session.createdAtMs,
+        session.workerDispatchIds
+      ]),
+      [
+        [DEV_CHAT, 1, 'msg_root', OWNER_CHAT, OWNER_CHAT, t(1, 10), ['ctx_176_dev']],
+        [VAL_CHAT, 2, 'msg_val', DEV_CHAT, DEV_CHAT, t(1, 40), ['ctx_176_val']]
+      ]
+    )
+    assert.equal(
+      (item?.delegatedSessions ?? []).some((session) => session.sessionId === OTHER_CHAT),
+      false,
+      'handoff fora da janela do item não pode entrar'
+    )
+    assert.equal(item?.dispatchIds?.includes('ctx_176_old'), false)
+  } finally {
+    fx.cleanup()
+  }
+})
+
 test('leitura local degrada sem quebrar quando tabelas de delegação não existem', async () => {
   const fx = createFixture()
   try {

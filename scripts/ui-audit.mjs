@@ -989,6 +989,47 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         })
       }
 
+      const chatChildDots = []
+      for (const child of document.querySelectorAll('.bot-chat-child')) {
+        if (!isVisible(child)) continue
+        const thread = child.querySelector('.thread')
+        const visibleDots = Array.from(child.querySelectorAll('.bot-chat-dot')).filter(isVisible)
+        chatChildDots.push({
+          viewport,
+          childKey: child.getAttribute('data-chat-child') || child.getAttribute('data-dom-key') || '',
+          selector: '.bot-chat-child',
+          dotCount: visibleDots.length,
+          workerLinked: Boolean(thread && thread.classList.contains('is-worker-linked')),
+          threadClass: thread ? thread.className : '',
+          pseudoBeforeDisplay: thread ? getComputedStyle(thread, '::before').display : 'missing'
+        })
+      }
+
+      const tasksAlignments = []
+      for (const slot of document.querySelectorAll('.task-checklist-slot.bot-chat-tasks-aligned')) {
+        if (!isVisible(slot)) continue
+        const sessionThread =
+          slot.parentElement && slot.parentElement.matches && slot.parentElement.matches('.thread.session')
+            ? slot.parentElement
+            : null
+        const card = slot.closest('.bot-card[data-bot-card]')
+        const scope = sessionThread ?? card
+        if (!scope) continue
+        const worker = sessionThread
+          ? sessionThread.closest('.bot-chat-node')?.querySelector('.bot-chat-child .thread.is-worker-linked')
+          : card.querySelector('.bot-chat-child .thread.is-worker-linked')
+        if (!worker || !isVisible(worker)) continue
+        tasksAlignments.push({
+          viewport,
+          selector: '.bot-chat-tasks-aligned',
+          label: labelOf(slot),
+          scope: sessionThread ? 'session' : 'card',
+          workerKey: worker.getAttribute('data-thread-key') || '',
+          slot: rectOf(slot),
+          worker: rectOf(worker)
+        })
+      }
+
       return {
         clickableCursors,
         staticControls,
@@ -997,7 +1038,9 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         siblingGroups,
         visibilityElements,
         execGraphNodes,
-        pipeRows
+        pipeRows,
+        chatChildDots,
+        tasksAlignments
       }
     },
     {
@@ -1314,7 +1357,9 @@ async function runScenario(browser, origin, scenario, outDir) {
       siblingGroups: cssParts.flatMap((part) => part.siblingGroups),
       visibilityElements: cssParts.flatMap((part) => part.visibilityElements ?? []),
       execGraphNodes: cssParts.flatMap((part) => part.execGraphNodes ?? []),
-      pipeRows: cssParts.flatMap((part) => part.pipeRows ?? [])
+      pipeRows: cssParts.flatMap((part) => part.pipeRows ?? []),
+      chatChildDots: cssParts.flatMap((part) => part.chatChildDots ?? []),
+      tasksAlignments: cssParts.flatMap((part) => part.tasksAlignments ?? [])
     }
     const baseGeometry = evaluateCssGeometry(combined)
     const hostFilterGeometry = evaluateHostFilterGeometry({

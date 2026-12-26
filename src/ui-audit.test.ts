@@ -211,7 +211,7 @@ test('fixtures modularizadas: ids únicos, cenários não vazios/nulos e snapsho
 test('fixtures: narrow-vs-wide cobre bots remotos universais e host-filter em 420/560/920', () => {
   const scenario = loadScenarios().find((entry) => entry.id === 'narrow-vs-wide')
   assert.ok(scenario)
-  assert.deepEqual(scenario.geometryViewports, [NARROW_WIDTH, DRAWER_MID_WIDTH, WIDE_WIDTH])
+  assert.deepEqual(scenario.geometryViewports, [420, 520, 560, WIDE_WIDTH])
   const remoteBots = scenario.snapshot.bots.filter((bot) => bot.hostKind === 'ssh')
   assert.ok(remoteBots.some((bot) => bot.hostEnvironment === 'remote-studio'))
   assert.ok(remoteBots.some((bot) => bot.hostEnvironment === 'eu-runner-long-environment-name'))
@@ -224,7 +224,7 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   const scenario = loadScenarios().find((entry) => entry.id === 'drawer-item-insights')
   assert.ok(scenario)
   assert.equal(scenario.width, NARROW_WIDTH)
-  assert.deepEqual(scenario.drawerViewports, [NARROW_WIDTH, 440, DRAWER_MID_WIDTH, WIDE_WIDTH])
+  assert.deepEqual(scenario.drawerViewports, [NARROW_WIDTH, 440, 520, DRAWER_MID_WIDTH, WIDE_WIDTH])
   assertJsonPure(scenario.itemInsights)
 
   const insights = scenario.itemInsights
@@ -302,6 +302,20 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   ]) {
     assert.ok(phaseCheckIds.includes(id), `check secundário ausente: ${id}`)
   }
+  const listPhase = scenario.secondaryPhases.find((phase) => phase.id === 'drawer-list-validators')
+  assert.ok(listPhase)
+  assert.deepEqual(listPhase.clicks, ['.drawer [data-exec-view="list"]'])
+  const listPhaseIds = (listPhase.checks ?? []).map((check) => check.id)
+  assert.deepEqual(listPhaseIds, [
+    'drawer-list-validator-r1',
+    'drawer-list-validator-r2',
+    'drawer-list-validator-no-worker-shortcut'
+  ])
+  assert.ok(scenario.checks.some((check) => check.id === 'drawer-exec-graph-worker-agent-icons'))
+  assert.ok(scenario.checks.some((check) => check.id === 'drawer-exec-graph-worker-no-owner-avatar'))
+  const workerIconCheck = scenario.checks.find((check) => check.id === 'drawer-exec-graph-worker-agent-icons')
+  assert.equal(workerIconCheck.count, 4)
+  assert.equal(workerIconCheck.attrIncludes.href, '../assets/agent-icons/opencode.png')
   assert.ok(getClickProbes('drawer-item-insights').some((probe) => probe.id === 'exec-graph-click-validator-r1'))
   const probes = getClickProbes('drawer-item-insights')
   const drawerProbe = probes.find((probe) => probe.kind === 'open-item-drawer')
@@ -314,11 +328,13 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo + Opção B, anti-r
   const scenario = loadScenarios().find((entry) => entry.id === 'bot-card-visibility')
   assert.ok(scenario)
   assert.equal(scenario.width, NARROW_WIDTH)
-  assert.deepEqual(scenario.geometryViewports, [NARROW_WIDTH, DRAWER_MID_WIDTH, WIDE_WIDTH])
+  assert.deepEqual(scenario.geometryViewports, [420, 520, 560, WIDE_WIDTH])
   assert.deepEqual(scenario.visibilityGeometrySelectors, BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS)
-  assert.deepEqual(BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS, ['420px', '560px', '920px'])
+  assert.deepEqual(BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS, ['420px', '520px', '560px', '920px'])
   assert.ok(BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.includes('.bot-delegation-toggle'))
   assert.ok(BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.includes('.bot-delegation-dropdown'))
+  assert.ok(BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.includes('.thread-row-1 .thread-head-meta'))
+  assert.ok(BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.includes('.task-checklist-slot.bot-chat-tasks-aligned'))
   assert.deepEqual(scenario.expectedBotIds, [
     'bot-vis-recent',
     'bot-vis-chat',
@@ -393,7 +409,13 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo + Opção B, anti-r
     'multi-target-b-no-delegation',
     'local-delegation-dot-active',
     'local-delegation-pill',
-    'local-delegation-dropdown-closed'
+    'local-delegation-dropdown-closed',
+    'clean-tree-healthy-child-completed',
+    'clean-tree-healthy-child-single-dot',
+    'clean-tree-healthy-child-l1-worker-status',
+    'clean-tree-healthy-child-l2-waiting-item-status',
+    'worker-l1-no-item-status-or-legacy-badges',
+    'handoff-parent-tasks-slot'
   ]) {
     assert.ok(checkIds.includes(id), `check ausente: ${id}`)
   }
@@ -431,13 +453,14 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo + Opção B, anti-r
   )
   assert.equal(bots['bot-vis-delegation'].activeWorkers.length, 0)
   assert.equal(bots['bot-vis-delegation'].liveState, 'working')
-  assert.equal(scenario.snapshot.items.length, 4)
+  assert.equal(scenario.snapshot.items.length, 5)
   assert.equal(scenario.snapshot.items[0].number, 160)
   assert.equal(scenario.snapshot.items[0].assigneeBotName, 'Alvo-Entrega')
   assert.deepEqual(
     scenario.snapshot.items.slice(1).map((item) => item.number),
-    [101, 102, 161]
+    [101, 102, 161, 173]
   )
+  assert.equal(scenario.snapshot.items[4].status, 'waiting')
   assert.equal(scenario.snapshot.edges.length, 7)
   assert.ok(scenario.snapshot.edges.some((edge) => edge.kind === 'worker-delegation' && edge.active === true))
 
@@ -1402,8 +1425,176 @@ test('css-geometry: status e item de .pipe-row sem sobreposição em 420/560/920
 test('css-geometry: caso positivo limpo retorna PASS', () => {
   const result = evaluateCssGeometry(geometryInput())
   assert.equal(result.ok, true)
-  assert.equal(result.results.length, 6)
+  assert.equal(result.results.length, 8)
   assert.ok(result.results.every((item) => item.ok))
+})
+
+test('Item 176 css-geometry: L1 do worker sem colisão de título/badges em 420/520/560px', () => {
+  for (const viewport of ['420px', '520px', '560px']) {
+    const collision = evaluateCssGeometry(
+      geometryInput({
+        siblingGroups: [
+          {
+            viewport,
+            group: 'thread-row-1:bot-a:ctx_1',
+            items: [
+              { label: 'title-row', position: 'static', rect: { left: 10, top: 4, right: 260, bottom: 22 } },
+              { label: 'head-meta', position: 'static', rect: { left: 254, top: 4, right: 360, bottom: 22 } }
+            ]
+          }
+        ]
+      })
+    )
+    assert.equal(collision.ok, false, `título × badges L1 em ${viewport} deveria falhar`)
+    assert.equal(collision.results.find((item) => item.id === 'no-sibling-collision').ok, false)
+
+    const metaCollision = evaluateCssGeometry(
+      geometryInput({
+        siblingGroups: [
+          {
+            viewport,
+            group: 'thread-head-meta:bot-a:ctx_1',
+            items: [
+              { label: 'host', position: 'static', rect: { left: 280, top: 4, right: 320, bottom: 20 } },
+              { label: 'thread-state', position: 'static', rect: { left: 316, top: 4, right: 380, bottom: 20 } }
+            ]
+          }
+        ]
+      })
+    )
+    assert.equal(metaCollision.ok, false, `badges do canto direito da L1 em ${viewport} deveriam falhar`)
+    assert.ok(metaCollision.issues.some((issue) => issue.rule === 'no-sibling-collision'))
+
+    const clean = evaluateCssGeometry(
+      geometryInput({
+        siblingGroups: [
+          {
+            viewport,
+            group: 'thread-row-1:bot-a:ctx_1',
+            items: [
+              { label: 'title-row', position: 'static', rect: { left: 10, top: 4, right: 260, bottom: 22 } },
+              { label: 'head-meta', position: 'static', rect: { left: 266, top: 4, right: 360, bottom: 22 } }
+            ]
+          }
+        ]
+      })
+    )
+    assert.equal(clean.ok, true, `L1 limpa em ${viewport} deveria passar`)
+  }
+})
+
+test('Item 176 css-geometry: cada .bot-chat-child tem 1 dot visível e ::before display none (rodando e concluído)', () => {
+  const clean = evaluateCssGeometry(
+    geometryInput({
+      chatChildDots: [
+        {
+          viewport: '420px',
+          childKey: 'ctx_running',
+          dotCount: 1,
+          workerLinked: true,
+          pseudoBeforeDisplay: 'none'
+        },
+        {
+          viewport: '420px',
+          childKey: 'ctx_done',
+          dotCount: 1,
+          workerLinked: true,
+          pseudoBeforeDisplay: 'none'
+        }
+      ]
+    })
+  )
+  assert.equal(clean.ok, true)
+  assert.equal(clean.results.find((item) => item.id === 'clean-tree-single-dot').ok, true)
+
+  for (const viewport of ['420px', '520px', '560px']) {
+    const doubleDot = evaluateCssGeometry(
+      geometryInput({
+        chatChildDots: [
+          {
+            viewport,
+            childKey: 'ctx_done',
+            dotCount: 2,
+            workerLinked: true,
+            pseudoBeforeDisplay: 'none'
+          }
+        ]
+      })
+    )
+    assert.equal(doubleDot.ok, false, `dot duplo em ${viewport} deveria falhar`)
+    assert.ok(doubleDot.issues.some((issue) => issue.rule === 'clean-tree-single-dot'))
+
+    const legacyBefore = evaluateCssGeometry(
+      geometryInput({
+        chatChildDots: [
+          {
+            viewport,
+            childKey: 'ctx_done',
+            dotCount: 1,
+            workerLinked: true,
+            pseudoBeforeDisplay: 'block'
+          }
+        ]
+      })
+    )
+    assert.equal(legacyBefore.ok, false, `::before legado em ${viewport} deveria falhar`)
+    assert.ok(legacyBefore.issues.some((issue) => issue.rule === 'clean-tree-single-dot'))
+
+    const unlinked = evaluateCssGeometry(
+      geometryInput({
+        chatChildDots: [
+          {
+            viewport,
+            childKey: 'ctx_done',
+            dotCount: 1,
+            workerLinked: false,
+            pseudoBeforeDisplay: 'none'
+          }
+        ]
+      })
+    )
+    assert.equal(unlinked.ok, false)
+  }
+})
+
+test('Item 176 css-geometry: Tarefas do chat-pai alinhadas à esquerda do subcard em 420/520/560px (delta <= 2px)', () => {
+  for (const viewport of ['420px', '520px', '560px']) {
+    for (const left of [72, 32]) {
+      const aligned = evaluateCssGeometry(
+        geometryInput({
+          tasksAlignments: [
+            {
+              viewport,
+              scope: 'card',
+              workerKey: 'ctx_1',
+              slot: { left, top: 200, right: 380, bottom: 240 },
+              worker: { left: left + 1.5, top: 80, right: 380, bottom: 170 }
+            }
+          ]
+        })
+      )
+      assert.equal(aligned.ok, true, `${viewport} delta 1.5px deveria passar`)
+      assert.equal(aligned.results.find((item) => item.id === 'tasks-aligned-left').ok, true)
+    }
+
+    for (const delta of [-3, 3]) {
+      const misaligned = evaluateCssGeometry(
+        geometryInput({
+          tasksAlignments: [
+            {
+              viewport,
+              scope: 'session',
+              workerKey: 'ctx_1',
+              slot: { left: 72 + delta, top: 200, right: 380, bottom: 240 },
+              worker: { left: 72, top: 80, right: 380, bottom: 170 }
+            }
+          ]
+        })
+      )
+      assert.equal(misaligned.ok, false, `${viewport} delta ${delta}px deveria falhar`)
+      assert.ok(misaligned.issues.some((issue) => issue.rule === 'tasks-aligned-worker-left'))
+    }
+  }
 })
 
 test('css-geometry: árvore limpa valida dot dentro do wrapper e sem colisão com avatar/subcard', () => {
@@ -1529,7 +1720,7 @@ test('fixtures item 158: chat de origem com remetente, fallback discreto, estát
     assert.equal(probe.expected.chatId, 'a1530001-0000-4000-8000-000000000002')
     assert.equal(probe.expected.exclusive, true)
   }
-  for (const id of ['ended-chat-origin-open-bot', 'ended-chat-origin-avatar-open-bot', 'ended-chat-origin-tag-open-bot']) {
+  for (const id of ['ended-chat-origin-open-bot', 'ended-chat-origin-avatar-open-bot', 'ended-chat-origin-avatar-ring-open-bot']) {
     const probe = cleanProbes.find((entry) => entry.id === id)
     assert.ok(probe, id)
     assert.equal(probe.expected.botId, 'bot-auditor-noturno')
@@ -1566,6 +1757,34 @@ test('fixtures item 158: chat de origem com remetente, fallback discreto, estát
   assert.ok(english.checks.some((check) => check.id === 'platform-ended-chat-fallback-avatar-en'))
   assert.ok(english.checks.some((check) => check.id === 'platform-worker-active-green' && check.selector.includes('.is-worker-active')))
   assert.ok(english.checks.some((check) => check.id === 'validator-running-chat-blue' && check.selector.includes('.is-chat-active')))
+})
+
+test('Item 176 fixtures: sem pill textual Handoff legada, clique de origem no avatar e geometria 420/520/560', () => {
+  const scenarios = loadScenarios()
+  for (const scenario of scenarios) {
+    for (const check of scenario.checks ?? []) {
+      for (const needle of check.textIncludes ?? []) {
+        assert.equal(/^Handoff\s*·\s/.test(needle), false, `${scenario.id}: ${check.id} ainda exige "${needle}"`)
+      }
+    }
+  }
+  for (const id of ['narrow-vs-wide', 'light-theme-and-en', 'bot-card-visibility']) {
+    const scenario = scenarios.find((entry) => entry.id === id)
+    assert.ok(scenario, id)
+    for (const viewport of [420, 520, 560]) {
+      assert.ok(scenario.geometryViewports.includes(viewport), `${id} sem viewport ${viewport}`)
+    }
+  }
+  const drawer = scenarios.find((entry) => entry.id === 'drawer-item-insights')
+  assert.ok(drawer.drawerViewports.includes(520))
+  const cleanProbes = getClickProbes('clean-home-idle')
+  const originRing = cleanProbes.find((probe) => probe.id === 'ended-chat-origin-avatar-ring-open-bot')
+  assert.ok(originRing)
+  assert.equal(originRing.selector, '.bot-card[data-bot-card="bot-chefe-entrega"] .bot-secondary-chat-origin-link')
+  assert.equal(cleanProbes.some((probe) => String(probe.selector).includes('.bot-secondary-chat-tag')), false)
+  const cleanScenario = scenarios.find((entry) => entry.id === 'clean-home-idle')
+  assert.ok(cleanScenario.checks.some((check) => check.id === 'handoff-bar-clean' || check.id === 'handoffs-bar-absent'))
+  assert.ok(cleanScenario.checks.some((check) => check.id === 'ended-parallel-chat-handoff-no-tag-pill'))
 })
 
 test('i18n-payload: vazamento PT bloqueado em cenário en falha (Home limpa, Abrir chat, rodadas etc.)', () => {

@@ -1353,6 +1353,8 @@ a.pr-pill:hover { filter: brightness(1.08); }
   margin-top: 3px;
   min-width: 0;
 }
+.thread-session-extra:empty { display: none; }
+.thread-session-toggle-label { margin-left: 3px; }
 .thread-session-extra-meta {
   display: inline-flex;
   align-items: center;
@@ -1387,7 +1389,10 @@ a.pr-pill:hover { filter: brightness(1.08); }
   justify-content: flex-end; margin-left: auto;
   min-width: 0; flex: 0 0 auto;
 }
-.thread-row-1 .thread-head-meta { max-width: 55%; }
+.thread-row-1 .thread-title-row { flex: 1 1 auto; min-width: 0; }
+.thread-row-1 .thread-title,
+.thread-row-1 .thread-title-link { flex: 0 1 auto; min-width: 0; }
+.thread-row-1 .thread-head-meta { max-width: 55%; flex-shrink: 0; min-width: 0; }
 .thread-row-2 .thread-legend { flex: 1 1 auto; min-width: 0; }
 .thread-row-2-meta { flex: 0 0 auto; }
 .thread-row-3 .thread-model-group {
@@ -1509,7 +1514,7 @@ a.pr-pill:hover { filter: brightness(1.08); }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   min-width: 0; max-width: 100%;
 }
-.thread-state { font-variant-numeric: tabular-nums; white-space: nowrap; flex: 0 0 auto; }
+.thread-state { font-variant-numeric: tabular-nums; white-space: nowrap; flex: 0 0 auto; flex-shrink: 0; }
 .thread-state-verb { display: none; }
 .thread-stale { color: var(--tf-error-ink); font-weight: 700; white-space: nowrap; flex: 0 0 auto; }
 .thread-toggle {
@@ -1633,10 +1638,6 @@ a.pr-pill:hover { filter: brightness(1.08); }
 }
 .thread-ws-name { color: var(--tf-fg); font-weight: 600; }
 .thread-ws code { font-family: var(--tf-mono); font-size: 9.5px; }
-.thread-head-badges {
-  display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
-  min-width: 0; max-width: 100%; margin-bottom: 1px;
-}
 .thread-review-status { flex: 0 0 auto; font-size: 9.5px; padding: 1px 6px; white-space: nowrap; }
 .thread-review-status.st-error {
   background: color-mix(in srgb, var(--tf-error) 16%, transparent);
@@ -1880,65 +1881,7 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .onboarding-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 
 /* ---------- Fase 2: handoffs, peek de terminal e diagnóstico ---------- */
-.handoffs-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  min-width: 0;
-  margin: 0 0 7px;
-  padding: 5px 8px;
-  border: 1px solid color-mix(in srgb, var(--tf-review) 30%, var(--tf-border));
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--tf-review) 6%, transparent);
-}
-.handoffs-bar-label {
-  font-size: 9.5px;
-  font-weight: 800;
-  letter-spacing: .02em;
-  color: var(--tf-review-ink);
-  white-space: nowrap;
-}
-.handoffs-bar-pills { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
-.handoff-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 1px solid color-mix(in srgb, var(--tf-review) 35%, var(--tf-border));
-  background: var(--tf-bg);
-  color: var(--tf-fg);
-  border-radius: 999px;
-  padding: 2px 8px 2px 4px;
-  font: inherit;
-  font-size: 10px;
-  font-weight: 700;
-  cursor: pointer;
-  max-width: 100%;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-}
-span.handoff-pill { cursor: default; }
-.handoff-pill.is-active {
-  border-color: var(--tf-review);
-  background: color-mix(in srgb, var(--tf-review) 14%, transparent);
-  color: var(--tf-review-ink);
-}
-.handoff-pill:hover, .handoff-pill:focus-visible { filter: brightness(1.08); outline: none; border-color: var(--tf-review); }
-.handoff-bot { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
-.handoff-bot-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 120px; }
 .handoff-arrow { color: var(--tf-review-ink); font-weight: 800; flex: 0 0 auto; }
-.handoff-item-badge {
-  flex: 0 0 auto;
-  border-radius: 999px;
-  padding: 0 5px;
-  font-size: 9px;
-  font-weight: 800;
-  background: color-mix(in srgb, var(--tf-review) 18%, transparent);
-  color: var(--tf-review-ink);
-  border: 1px solid color-mix(in srgb, var(--tf-review) 30%, var(--tf-border));
-}
-.handoff-avatar.avatar { width: 15px; height: 15px; font-size: 7px; flex: 0 0 auto; }
 .handoff-link-pill {
   display: inline-flex;
   align-items: center;
@@ -4307,18 +4250,12 @@ span.handoff-pill { cursor: default; }
   overflow: hidden;
 }
 .bot-secondary-chat-origin-link { cursor: pointer; }
-.bot-secondary-chat-origin-link:hover .bot-secondary-chat-tag { text-decoration: underline; }
 .bot-secondary-chat-origin-link:focus-visible {
   outline: 2px solid var(--orca-ring, var(--tf-wait));
   outline-offset: 1px;
   border-radius: 4px;
 }
 .bot-secondary-chat-origin-static { cursor: default; }
-.bot-secondary-chat-origin .bot-secondary-chat-tag {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .bot-secondary-chat-main-split .bot-secondary-chat-link {
   display: inline-flex;
   align-items: center;
@@ -4362,11 +4299,6 @@ span.handoff-pill { cursor: default; }
   border-radius: 999px;
   background: color-mix(in srgb, var(--tf-muted) 8%, transparent);
   color: var(--tf-text-2);
-}
-.bot-secondary-chat-row[data-chat-kind="handoff"] .bot-secondary-chat-tag {
-  color: var(--tf-bot-handoff-ink);
-  background: color-mix(in srgb, var(--tf-bot-handoff) 14%, transparent);
-  border-color: color-mix(in srgb, var(--tf-bot-handoff) 45%, var(--tf-border));
 }
 .bot-secondary-chat-row[data-chat-kind="chat"] .bot-secondary-chat-tag {
   color: var(--tf-bot-chat-ink);
@@ -4515,6 +4447,12 @@ span.handoff-pill { cursor: default; }
   padding-left: 38px;
   min-width: 0;
 }
+.pa-bot-list .thread.session > .task-checklist-slot.bot-chat-tasks-aligned {
+  margin-left: calc(var(--tf-tree-wire-x) + 16px);
+}
+.pa-bot-list .bot-card > .task-checklist-slot.bot-chat-tasks-aligned {
+  margin-left: calc(38px + var(--tf-tree-wire-x) + 16px);
+}
 
 /* ---------- Responsividade (container queries do cockpit) ---------- */
 @container cockpit (max-width: 600px) {
@@ -4544,6 +4482,9 @@ span.handoff-pill { cursor: default; }
   .pa-bot-list .bot-recent-chat-slot { margin-left: 0; }
   .pa-bot-list .bot-worker-lines { margin-left: 0; }
   .pa-bot-list .threads { padding-left: 0; }
+  .pa-bot-list .bot-card > .task-checklist-slot.bot-chat-tasks-aligned {
+    margin-left: calc(var(--tf-tree-wire-x) + 16px);
+  }
 }
 
 @container cockpit (max-width: 440px) {
@@ -4579,6 +4520,10 @@ span.handoff-pill { cursor: default; }
   .bot-secondary-chat-tag { font-size: 8.5px; padding: 1px 5px; }
   .bot-secondary-chat-meta, .bot-secondary-chat-state { font-size: 9px; }
   .bot-chat-children { --tf-tree-wire-x: 16px; }
+  .pa-bot-list .thread.session > .task-checklist-slot.bot-chat-tasks-aligned,
+  .pa-bot-list .bot-card > .task-checklist-slot.bot-chat-tasks-aligned {
+    margin-left: 32px;
+  }
   .pill.bot-activity-pill { font-size: 9px; }
   .bot-worker-sub-line { gap: 3px 5px; padding: 3px 6px; }
   .chat-origin-avatar { width: 18px; height: 18px; flex-basis: 18px; }
