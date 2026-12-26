@@ -1,7 +1,6 @@
 import { agentIconFor } from '../data/agent-icons'
 import { deterministicAccentFor } from '../data/bot-registry'
 import { formatDrawerFooterStamps, formatInlinePlain, renderDescriptionHtml, renderDoneCriteriaNumbered, renderNextStepFlow, resolveDescriptionOrigin, splitDoneCriteria } from '../data/drawer-text'
-import type { ExecutionGraph, ExecutionGraphNode } from '../data/execution-graph'
 import { translateUiTextToEnglish, type PanelStrings } from '../data/i18n'
 import {
   findBotByIdentity,
@@ -20,7 +19,7 @@ import { type AvatarSource, type BotNode, type DelegatedSessionUsage, type Dispa
 import { cacheHitPillHtml, dispatchUsageHtml, roundBarsHtml, type RoundDetailContext } from './charts'
 import { buildDrawerExecutionGraph, renderExecutionGraphBlockHtml } from './execution-graph'
 import { activePanelLocale, assetUrl, avatarHtml, botEngineName, currentDrawerItemKey, currentWorkerOrdinalIndexForItem, engineIconTag, esc, modelStatusHint, panelStrings, realBotModelText, relativeNow, statusPill } from './shared'
-import { isTerminalItemStatus, panelState, resolveS5BotAvatar } from './state'
+import { panelState, resolveS5BotAvatar } from './state'
 import { relativeAgo } from './time-format'
 import { findActiveWorkerForDispatch } from './worker-lookup'
 
@@ -1077,32 +1076,6 @@ export function drawerHandoffTargetBot(handoff: ItemInsightHandoff): DrawerHando
   }
 }
 
-function inspectorNodeRunning(node: ExecutionGraphNode | undefined, item: TaskFlowItem): boolean {
-  if (!node || isTerminalItemStatus(item.status)) return false
-  if (node.kind === 'worker') {
-    return (
-      node.inProgress === true ||
-      node.statusTone === 'st-work' ||
-      /executando|working|running/i.test(node.statusLabel)
-    )
-  }
-  return node.statusTone === 'st-work'
-}
-
-function guardInspectorLiveHtml(
-  html: string,
-  item: TaskFlowItem,
-  graph: ExecutionGraph
-): string {
-  const selectedId = panelState.execGraphSelectedNodeId
-  const selectedNode = graph.nodes.find((node) => node.id === selectedId)
-  if (inspectorNodeRunning(selectedNode, item)) return html
-  return html.replace(
-    /<span class="exec-inspector-telemetry is-live"[^>]*>[\s\S]*?<\/span>/g,
-    ''
-  )
-}
-
 export function drawerExecutions(
   item: TaskFlowItem,
   ownerBot: BotNode | undefined,
@@ -1116,14 +1089,13 @@ export function drawerExecutions(
       (node) => node.kind !== 'root' && node.kind !== 'worker'
     ).length
     const principalCount = graph.rootId ? 1 : 0
-    const graphHtml = renderExecutionGraphBlockHtml({
+    return renderExecutionGraphBlockHtml({
       item,
       ownerBot,
       graph,
       str,
       headHtml: executionHeadHtml({ workers: workersCount, principal: principalCount, handoffs: handoffsCount })
     })
-    return guardInspectorLiveHtml(graphHtml, item, graph)
   }
   const nodes = item.timelineNodes ?? []
   const workerNodes = nodes

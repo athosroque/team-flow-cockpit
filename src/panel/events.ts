@@ -762,7 +762,7 @@ export function bindPanelEvents(): void {
       return
     }
     const target = (event.target as HTMLElement).closest<HTMLElement>(
-      '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-toggle-description],[data-toggle-drawer-done],[data-toggle-drawer-audit],[data-toggle-worker-report],[data-close-worker-report],[data-backlog-action],[data-toggle-drawer-menu],[data-exec-view],[data-exec-graph-node]'
+      '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-toggle-description],[data-toggle-drawer-done],[data-toggle-drawer-audit],[data-toggle-worker-report],[data-close-worker-report],[data-backlog-action],[data-toggle-drawer-menu],[data-exec-view],[data-exec-graph-node],[data-exec-node-id]'
     )
     if (!target) return
     if (target.dataset.execView !== undefined) {
@@ -771,9 +771,9 @@ export function bindPanelEvents(): void {
       renderDrawer()
       return
     }
-    if (target.dataset.execGraphNode !== undefined) {
+    if (target.dataset.execGraphNode !== undefined || target.dataset.execNodeId !== undefined) {
       event.stopPropagation?.()
-      setDrawerExecutionSelection(target.dataset.execGraphNode)
+      setDrawerExecutionSelection(target.dataset.execGraphNode ?? target.dataset.execNodeId ?? '')
       renderDrawer()
       return
     }
@@ -840,11 +840,11 @@ export function bindPanelEvents(): void {
       void toggleRoundDetail(roundTrigger)
       return
     }
-    const node = closestElementFromTarget(event.target, '[data-exec-graph-node]')
+    const node = closestElementFromTarget(event.target, '[data-exec-graph-node],[data-exec-node-id]')
     if (!node) return
     event.preventDefault?.()
     event.stopPropagation?.()
-    setDrawerExecutionSelection(node.dataset.execGraphNode ?? '')
+    setDrawerExecutionSelection(node.dataset.execGraphNode ?? node.dataset.execNodeId ?? '')
     renderDrawer()
   })
 

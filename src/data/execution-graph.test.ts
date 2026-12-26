@@ -1278,3 +1278,160 @@ test('execution-graph Item 178: item aberto renderiza cadeia real Team lead → 
   assert.equal(completedWorker.statusTone, 'st-done')
   assert.equal(completedWorker.currentTool, undefined)
 })
+
+test('execution-graph Opção 3 edge 1: 0 workers mostra só a Cadeia Macro (sem Gantt vazio) e 1 worker tem trilha simples', () => {
+  const principalOnly = buildExecutionGraph({
+    item: makeItem({
+      linkedDispatches: [],
+      chatId: 'chat-main-0001',
+      usage: {
+        timeStatus: 'running',
+        createdAtMs: NOW - 60_000,
+        tokensPartial: true,
+        principal: {
+          chatId: 'chat-main-0001',
+          tokens: { input: 1_000, output: 100, cacheRead: 0, cacheWrite: 0, reasoning: 0 }
+        }
+      }
+    }),
+    ownerBot: makeOwner(),
+    insights: makeInsights(180),
+    nowMs: NOW
+  })
+  assert.equal(principalOnly.macroChain.length, 1)
+  assert.equal(principalOnly.macroChain[0].nodeId, 'root')
+  assert.equal(principalOnly.macroChain[0].kind, 'root')
+  assert.equal(principalOnly.macroChain[0].tone, 'blue')
+  assert.equal(principalOnly.gantt.rows.length, 0)
+  assert.equal(principalOnly.gantt.rowCount, 0)
+  assert.equal(principalOnly.gantt.previousPhases.length, 0)
+  assert.equal(principalOnly.gantt.followingPhases.length, 0)
+  assert.equal(principalOnly.gantt.axisTicks.length, 0)
+  assert.equal(principalOnly.gantt.hasLongPause, false)
+  assert.equal(principalOnly.gantt.focusStartMs, null)
+  assert.equal(principalOnly.gantt.focusEndMs, null)
+
+  const single = makeWorker('ctx_only', {
+    ordinal: 1,
+    workerLabel: 'Worker #1',
+    startedAtMs: NOW - 300_000,
+    completedAtMs: NOW - 240_000,
+    durationMs: 60_000,
+    status: 'succeeded',
+    peakContextTokens: 100_000,
+    contextLimit: 1_000_000
+  })
+  const singleGraph = buildExecutionGraph({
+    item: makeItem({
+      linkedDispatches: ['ctx_only'],
+      usage: {
+        timeStatus: 'running',
+        createdAtMs: NOW - 600_000,
+        dispatches: {
+          ctx_only: {
+            dispatchedAtMs: NOW - 300_000,
+            completedAtMs: NOW - 240_000,
+            timingStatus: 'completed',
+            workerState: 'succeeded'
+          }
+        }
+      }
+    }),
+    ownerBot: makeOwner(),
+    insights: makeInsights(181, {
+      workers: { total: 1, highContextCount: 0, items: [single] }
+    }),
+    nowMs: NOW
+  })
+  assert.equal(singleGraph.gantt.rows.length, 1)
+  assert.equal(singleGraph.gantt.axisTicks.length, 0)
+  assert.equal(singleGraph.gantt.previousPhases.length, 0)
+  const row = singleGraph.gantt.rows[0]
+  assert.equal(row.nodeId, 'worker:ctx_only')
+  assert.equal(row.leftPct, 0)
+  assert.equal(row.widthPct, 100)
+  assert.equal(row.tone, 'green')
+  assert.equal(row.barText, '10%')
+  assert.equal(row.durationLabel, '1m0s')
+  assertFiniteGraph(singleGraph)
+})
+
+test('execution-graph Opção 3 edge 2: pausa longa de 4h43m foca o Gantt na janela principal com 1A ∥ 1B legíveis', () => {
+  const day = Date.UTC(2026, 11, 26, 0, 0, 0)
+  const brt = (hour: number, minute: number): number => day + (hour + 3) * 3_600_000 + minute * 60_000
+  const discovery = makeWorker('ctx_disc', {
+    ordinal: 1,
+    workerLabel: 'Worker #1',
+    cleanTitle: 'Descoberta',
+    startedAtMs: brt(8, 27),
+    completedAtMs: brt(8, 31),
+    durationMs: 4 * 60_000,
+    status: 'succeeded'
+  })
+  const implA = makeWorker('ctx_1a', {
+    ordinal: 2,
+    workerLabel: 'Worker #2',
+    cleanTitle: 'Onda 1A',
+    startedAtMs: brt(13, 14),
+    completedAtMs: brt(13, 17),
+    durationMs: 3 * 60_000,
+    status: 'succeeded',
+    peakContextTokens: 110_000,
+    contextLimit: 1_000_000
+  })
+  const implB = makeWorker('ctx_1b', {
+    ordinal: 3,
+    workerLabel: 'Worker #3',
+    cleanTitle: 'Onda 1B',
+    startedAtMs: brt(13, 14),
+    completedAtMs: brt(13, 30),
+    durationMs: 16 * 60_000,
+    status: 'succeeded',
+    peakContextTokens: 620_000,
+    contextLimit: 1_000_000,
+    contextAlert: true
+  })
+  const graph = buildExecutionGraph({
+    item: makeItem({
+      linkedDispatches: ['ctx_disc', 'ctx_1a', 'ctx_1b'],
+      usage: {
+        timeStatus: 'closed',
+        createdAtMs: brt(8, 20),
+        closedAtMs: brt(14, 0)
+      }
+    }),
+    ownerBot: makeOwner(),
+    insights: makeInsights(182, {
+      workers: { total: 3, highContextCount: 1, items: [discovery, implA, implB] }
+    }),
+    nowMs: brt(15, 0)
+  })
+  const gantt = graph.gantt
+  assert.equal(gantt.hasLongPause, true)
+  assert.equal(gantt.gapMs, 4 * 3_600_000 + 43 * 60_000)
+  assert.equal(gantt.gapLabel, '4h43m')
+  assert.equal(gantt.previousPhases.length, 1)
+  assert.equal(gantt.previousPhases[0].nodeId, 'worker:ctx_disc')
+  assert.equal(gantt.previousPhases[0].durationLabel, '4m')
+  assert.equal(gantt.rows.length, 2)
+  assert.deepEqual(
+    gantt.rows.map((row) => row.nodeId),
+    ['worker:ctx_1a', 'worker:ctx_1b']
+  )
+  const [rowA, rowB] = gantt.rows
+  assert.equal(rowA.leftPct, rowB.leftPct, 'workers paralelos começam no mesmo left%')
+  assert.equal(rowA.leftPct, 0)
+  assert.equal(rowA.widthPct, 18.75)
+  assert.equal(rowB.widthPct, 100)
+  assert.ok(rowA.widthPct > 10, 'barra curta continua legível')
+  assert.equal(rowA.tone, 'green')
+  assert.equal(rowB.tone, 'amber')
+  assert.equal(rowA.barText, '11%')
+  assert.equal(rowB.barText, '62%')
+  assert.equal(gantt.axisTicks[0].label, '13:14')
+  assert.equal(gantt.axisTicks[gantt.axisTicks.length - 1].label, '13:30')
+  assert.ok(gantt.windowLabel.includes('13:14'))
+  assert.ok(gantt.windowLabel.includes('13:30'))
+  assert.ok(gantt.windowLabel.includes('BRT'))
+  assertFiniteGraph(graph)
+})
