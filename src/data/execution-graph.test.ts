@@ -1,0 +1,651 @@
+import { assert, test } from 'orca/testing'
+import {
+  buildExecutionGraph,
+  executionGraphCounts,
+  EXEC_GRAPH_WIDTH,
+  selectInitialExecutionNodeId,
+  truncateGraphText,
+  type ExecutionGraph,
+  type ExecutionGraphNode
+} from './execution-graph'
+import type { ItemInsightWorker, ItemInsights, TaskFlowItem } from '../types'
+
+const NOW = Date.UTC(2026, 11, 25, 15, 0, 0)
+
+function makeItem(overrides: Partial<TaskFlowItem> = {}): TaskFlowItem {
+  return {
+    number: 169,
+    title: 'Item com grafo DAG',
+    ownerBotId: 'bot-owner',
+    ownerBotName: 'Owner-Bot',
+    currentStage: 'autor',
+    nextStepLabel: 'Validar grafo',
+    status: 'in-progress',
+    progressPct: 50,
+    linkedDispatches: [],
+    updatedAtMs: NOW,
+    createdAtMs: NOW - 3_600_000,
+    ...overrides
+  }
+}
+
+function makeWorker(
+  dispatchId: string,
+  overrides: Partial<ItemInsightWorker> = {}
+): ItemInsightWorker {
+  return {
+    dispatchId,
+    workerLabel: 'Worker #1',
+    title: 'Tarefa',
+    cleanTitle: 'Tarefa',
+    status: 'succeeded',
+    contextAlert: false,
+    source: 'item-link',
+    ...overrides
+  }
+}
+
+function makeInsights(
+  itemNumber: number,
+  overrides: Partial<ItemInsights> = {}
+): ItemInsights {
+  return {
+    itemNumber,
+    found: true,
+    generatedAtMs: NOW,
+    workers: { total: 0, highContextCount: 0, items: [] },
+    triage: { found: false, sourceEventIds: [], scout: 'unknown', stages: [] },
+    skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+    time: { buckets: [], overlapsResolvedByUnion: false },
+    ...overrides
+  }
+}
+
+function makeOwner() {
+  return {
+    id: 'bot-owner',
+    name: 'Owner-Bot',
+    folder: 'owner',
+    hostId: 'local',
+    activeWorkers: []
+  }
+}
+
+function rectsOverlap(a: ExecutionGraphNode, b: ExecutionGraphNode): boolean {
+  const overlapX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)
+  const overlapY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)
+  return overlapX > 0.5 && overlapY > 0.5
+}
+
+function assertFiniteGraph(graph: ExecutionGraph): void {
+  const serialized = JSON.stringify(graph)
+  assert.equal(/NaN|Infinity|undefined/.test(serialized), false)
+  for (const node of graph.nodes) {
+    assert.ok(Number.isFinite(node.x) && Number.isFinite(node.y))
+    assert.ok(node.x >= 0 && node.x + node.width <= EXEC_GRAPH_WIDTH + 0.01)
+    assert.ok(Number.isFinite(node.width) && node.width > 0)
+    assert.ok(Number.isFinite(node.height) && node.height > 0)
+    assert.ok(Number.isFinite(node.contextBarPct))
+    assert.ok(node.contextBarPct >= 0 && node.contextBarPct <= 100)
+  }
+  for (const edge of graph.edges) {
+    assert.equal(/NaN|Infinity|undefined/.test(`${edge.path} ${edge.arrowPoints}`), false)
+    assert.ok(Number.isFinite(edge.labelX) && Number.isFinite(edge.labelY))
+  }
+}
+
+test('execution-graph: layout DAG sequencial Raiz → Handoff → R1 → R2 com arestas e tons semânticos', () => {
+  const worker1 = makeWorker('ctx_w1', {
+    workerLabel: 'Worker #1',
+    stageLabel: 'Estágio 1 · Preparar',
+    cleanTitle: 'Preparar base',
+    startedAtMs: NOW - 600_000,
+    completedAtMs: NOW - 540_000,
+    durationMs: 60_000,
+    peakContextTokens: 120_000,
+    contextLimit: 1_000_000
+  })
+  const worker2 = makeWorker('ctx_w2', {
+    ordinal: 2,
+    workerLabel: 'Worker #2',
+    stageLabel: 'Estágio 2 · Finalizar',
+    cleanTitle: 'Finalizar entrega',
+    startedAtMs: NOW - 500_000,
+    completedAtMs: NOW - 200_000,
+    durationMs: 300_000,
+    peakContextTokens: 620_000,
+    contextLimit: 1_000_000,
+    contextAlert: true
+  })
+  const insights = makeInsights(169, {
+    workers: { total: 2, highContextCount: 1, items: [worker1, worker2] },
+    handoffs: [
+      {
+        id: 'handoff-1',
+        sessionId: 'chat-handoff-1',
+        chatId: 'chat-handoff-1',
+        subject: 'Delegar entrega',
+        targetBotId: 'bot-exec',
+        targetBotName: 'Exec-Bot',
+        workerDispatchIds: ['ctx_w1', 'ctx_w2'],
+        workers: [worker1, worker2]
+      }
+    ]
+  })
+  const item = makeItem({ linkedDispatches: ['ctx_w1', 'ctx_w2'] })
+  const graph = buildExecutionGraph({
+    item,
+    ownerBot: makeOwner(),
+    insights,
+    bots: [
+      { id: 'bot-owner', name: 'Owner-Bot', folder: 'owner' },
+      { id: 'bot-exec', name: 'Exec-Bot', folder: 'exec' }
+    ],
+    nowMs: NOW
+  })
+
+  assert.deepEqual(
+    graph.nodes.map((node) => node.id),
+    ['root', 'handoff:handoff-1', 'worker:ctx_w1', 'worker:ctx_w2']
+  )
+  const root = graph.nodes[0]
+  const handoff = graph.nodes[1]
+  const first = graph.nodes[2]
+  const second = graph.nodes[3]
+  assert.equal(root.kind, 'root')
+  assert.equal(root.tone, 'blue')
+  assert.equal(root.label, 'Bot principal')
+  assert.equal(root.parentId, null)
+  assert.equal(handoff.kind, 'handoff')
+  assert.equal(handoff.tone, 'purple')
+  assert.equal(handoff.label, 'Handoff → Exec-Bot')
+  assert.equal(handoff.badge, 'Handoff')
+  assert.equal(handoff.parentId, 'root')
+  assert.equal(first.kind, 'worker')
+  assert.equal(first.parentId, handoff.id)
+  assert.equal(first.tone, 'green')
+  assert.equal(first.badge, '12% · 1m0s')
+  assert.equal(first.contextBarPct, 12)
+  assert.equal(second.parentId, handoff.id)
+  assert.equal(second.tone, 'amber')
+  assert.equal(second.badge, '62% · 5m0s')
+  assert.equal(second.contextBarPct, 62)
+  assert.equal(root.row, 0)
+  assert.equal(handoff.row, 1)
+  assert.equal(first.row, 2)
+  assert.equal(second.row, 3)
+  assert.equal(handoff.x, first.x)
+  assert.ok(first.y < second.y)
+
+  const edgeByTo = new Map(graph.edges.map((edge) => [edge.to, edge]))
+  assert.equal(edgeByTo.get(handoff.id)?.kind, 'handoff')
+  assert.equal(edgeByTo.get(handoff.id)?.label, 'handoff')
+  assert.equal(edgeByTo.get(first.id)?.kind, 'worker')
+  assert.equal(edgeByTo.get(second.id)?.kind, 'sequential')
+  assert.equal(edgeByTo.get(second.id)?.from, first.id)
+  assert.equal(graph.edges.length, 3)
+  assert.deepEqual(executionGraphCounts(graph), { workers: 2, principal: 1, handoffs: 1 })
+  assertFiniteGraph(graph)
+  assert.equal(graph.isEmpty, false)
+  assert.equal(graph.rootId, 'root')
+  assert.ok(graph.height > 0)
+})
+
+test('execution-graph: layout DAG paralelo em 2 colunas e grid para >2 workers sem sobreposição nem NaN', () => {
+  const parallelA = makeWorker('ctx_a', {
+    workerLabel: 'Worker #1',
+    startedAtMs: NOW - 500_000,
+    completedAtMs: NOW - 100_000,
+    durationMs: 400_000,
+    peakContextTokens: 200_000,
+    contextLimit: 1_000_000
+  })
+  const parallelB = makeWorker('ctx_b', {
+    ordinal: 2,
+    workerLabel: 'Worker #2',
+    startedAtMs: NOW - 300_000,
+    completedAtMs: NOW - 50_000,
+    durationMs: 250_000,
+    peakContextTokens: 100_000,
+    contextLimit: 1_000_000
+  })
+  const graphTwo = buildExecutionGraph({
+    item: makeItem({ linkedDispatches: ['ctx_a', 'ctx_b'] }),
+    ownerBot: makeOwner(),
+    insights: makeInsights(169, {
+      workers: { total: 2, highContextCount: 0, items: [parallelA, parallelB] }
+    }),
+    nowMs: NOW
+  })
+  assert.deepEqual(
+    graphTwo.nodes.map((node) => node.id),
+    ['root', 'worker:ctx_a', 'worker:ctx_b']
+  )
+  const [rootTwo, a, b] = graphTwo.nodes
+  assert.equal(a.row, 1)
+  assert.equal(b.row, 1)
+  assert.notEqual(a.x, b.x)
+  assert.ok(a.x < b.x)
+  assert.equal(rectsOverlap(a, b), false)
+  assert.equal(rootTwo.row, 0)
+  assert.equal(graphTwo.edges.filter((edge) => edge.kind === 'worker').length, 2)
+  assert.equal(graphTwo.edges.some((edge) => edge.kind === 'sequential'), false)
+  assertFiniteGraph(graphTwo)
+
+  const three = ['ctx_c', 'ctx_d', 'ctx_e'].map((id, index) =>
+    makeWorker(id, {
+      ordinal: index + 1,
+      workerLabel: `Worker #${index + 1}`,
+      startedAtMs: NOW - 900_000 + index * 60_000,
+      completedAtMs: NOW - 100_000 - index * 10_000,
+      durationMs: 600_000,
+      peakContextTokens: 50_000 + index * 10_000,
+      contextLimit: 1_000_000
+    })
+  )
+  const graphThree = buildExecutionGraph({
+    item: makeItem({ linkedDispatches: ['ctx_c', 'ctx_d', 'ctx_e'] }),
+    ownerBot: makeOwner(),
+    insights: makeInsights(169, {
+      workers: { total: 3, highContextCount: 0, items: three }
+    }),
+    nowMs: NOW
+  })
+  const workersThree = graphThree.nodes.filter((node) => node.kind === 'worker')
+  assert.equal(workersThree.length, 3)
+  const firstRow = workersThree.filter((node) => node.row === 1)
+  const secondRow = workersThree.filter((node) => node.row === 2)
+  assert.equal(firstRow.length, 2)
+  assert.equal(secondRow.length, 1)
+  assert.equal(rectsOverlap(firstRow[0], firstRow[1]), false)
+  for (let first = 0; first < workersThree.length; first += 1) {
+    for (let second = first + 1; second < workersThree.length; second += 1) {
+      assert.equal(rectsOverlap(workersThree[first], workersThree[second]), false)
+    }
+  }
+  assert.equal(graphThree.edges.filter((edge) => edge.kind === 'worker').length, 3)
+  assertFiniteGraph(graphThree)
+})
+
+test('execution-graph: degradação limpa com 1 nó (só bot principal) e 0 execuções sem NaN', () => {
+  const empty = buildExecutionGraph({
+    item: makeItem({ linkedDispatches: [] }),
+    ownerBot: makeOwner(),
+    insights: makeInsights(169),
+    nowMs: NOW
+  })
+  assert.equal(empty.isEmpty, true)
+  assert.deepEqual(empty.nodes, [])
+  assert.deepEqual(empty.edges, [])
+  assert.equal(empty.height, 0)
+  assert.equal(empty.rootId, null)
+  assert.equal(selectInitialExecutionNodeId(empty), null)
+  assert.deepEqual(executionGraphCounts(empty), { workers: 0, principal: 0, handoffs: 0 })
+  assertFiniteGraph(empty)
+
+  const principalOnly = buildExecutionGraph({
+    item: makeItem({
+      linkedDispatches: [],
+      chatId: 'chat-main-1234567890',
+      usage: {
+        timeStatus: 'running',
+        createdAtMs: NOW - 60_000,
+        tokensPartial: true,
+        principal: {
+          chatId: 'chat-main-1234567890',
+          tokens: { input: 10_000, output: 1_000, cacheRead: 90_000, cacheWrite: 0, reasoning: 0 },
+          rounds: {
+            rounds: [
+              { atMs: NOW - 10_000, input: 10_000, cacheRead: 90_000, cacheWrite: 0, context: 200_000, output: 1_000 }
+            ],
+            total: 1,
+            medianContext: 200_000,
+            peakContext: 200_000,
+            peakRound: 1,
+            lastContext: 200_000
+          },
+          modelContextLimit: 1_000_000
+        }
+      }
+    }),
+    ownerBot: makeOwner(),
+    insights: makeInsights(169),
+    nowMs: NOW
+  })
+  assert.equal(principalOnly.isEmpty, false)
+  assert.equal(principalOnly.nodes.length, 1)
+  assert.equal(principalOnly.edges.length, 0)
+  const root = principalOnly.nodes[0]
+  assert.equal(root.id, 'root')
+  assert.equal(root.kind, 'root')
+  assert.equal(root.tone, 'blue')
+  assert.equal(root.parentId, null)
+  assert.equal(root.label, 'Bot principal')
+  assert.ok(root.subtitle.includes('Owner-Bot'))
+  assert.ok(root.subtitle.includes('chat chat-mai'))
+  assert.equal(root.badge, '20% · 1m')
+  assert.equal(root.contextBarPct, 20)
+  assert.equal(selectInitialExecutionNodeId(principalOnly), 'root')
+  assert.deepEqual(executionGraphCounts(principalOnly), { workers: 0, principal: 1, handoffs: 0 })
+  assertFiniteGraph(principalOnly)
+})
+
+test('execution-graph: worker sem pai explícito cai na raiz sem duplicar nem perder nó e sem métricas degrada limpo', () => {
+  const worker = makeWorker('ctx_orphan', {
+    workerLabel: 'Worker #1',
+    title: 'Worker sem pai',
+    status: 'succeeded',
+    source: 'input'
+  })
+  const item = makeItem({
+    linkedDispatches: ['ctx_orphan', 'ctx_orphan', ''],
+    timelineNodes: [
+      {
+        id: 'tn-orphan',
+        kind: 'worker',
+        order: 1,
+        title: 'Worker sem pai',
+        subtitle: '',
+        badge: '',
+        tone: 'worker',
+        dispatchId: 'ctx_orphan',
+        timestampMs: NOW - 30_000
+      }
+    ],
+    usage: {
+      timeStatus: 'running',
+      createdAtMs: NOW - 120_000,
+      dispatches: {
+        ctx_orphan: {
+          dispatchedAtMs: NOW - 60_000,
+          timingStatus: 'no-end',
+          workerState: 'succeeded'
+        }
+      }
+    }
+  })
+  const graph = buildExecutionGraph({
+    item,
+    ownerBot: makeOwner(),
+    insights: makeInsights(169, {
+      workers: { total: 1, highContextCount: 0, items: [worker] }
+    }),
+    nowMs: NOW
+  })
+  const workers = graph.nodes.filter((node) => node.kind === 'worker')
+  assert.equal(workers.length, 1)
+  const only = workers[0]
+  assert.equal(only.id, 'worker:ctx_orphan')
+  assert.equal(only.parentId, 'root')
+  assert.equal(graph.nodes.filter((node) => node.kind === 'root').length, 1)
+  assert.equal(only.badge, '—')
+  assert.equal(only.peakPct, undefined)
+  assert.equal(only.contextBarPct, 0)
+  assert.equal(only.subtitleText.length > 0, true)
+  assert.ok(graph.edges.some((edge) => edge.from === 'root' && edge.to === only.id))
+  assertFiniteGraph(graph)
+})
+
+test('execution-graph: subtítulo muito longo é truncado em 1 linha com reticências sem estourar a largura', () => {
+  const longTitle = 'Auditar acessibilidade do grafo vertical com centenas de caracteres para validar o truncamento seguro em uma única linha sem sobreposição no Drawer estreito '.repeat(3)
+  const worker = makeWorker('ctx_long', {
+    workerLabel: 'Worker #1',
+    title: longTitle,
+    cleanTitle: longTitle,
+    status: 'succeeded',
+    peakContextTokens: 90_000,
+    contextLimit: 1_000_000
+  })
+  const graph = buildExecutionGraph({
+    item: makeItem({ linkedDispatches: ['ctx_long'] }),
+    ownerBot: makeOwner(),
+    insights: makeInsights(169, {
+      workers: { total: 1, highContextCount: 0, items: [worker] }
+    }),
+    nowMs: NOW
+  })
+  const node = graph.nodes.find((entry) => entry.kind === 'worker')!
+  assert.ok(node.subtitle.length > node.subtitleText.length)
+  assert.ok(node.subtitleText.endsWith('…'))
+  assert.ok(node.subtitleText.length * 9 * 0.56 <= 144)
+  assert.ok(node.labelText.length * 10 * 0.56 <= 164)
+  const direct = truncateGraphText('abcdefghijklmnopqrstuvwxyz', 40, 10)
+  assert.ok(direct.endsWith('…'))
+  assert.ok(direct.length * 10 * 0.56 <= 40 + 0.01)
+  assert.equal(truncateGraphText('', 40, 10), '')
+})
+
+test('execution-graph: seleção inicial inteligente prioriza em andamento, alerta/pico, último worker, handoff e raiz', () => {
+  const makeWorkerGraph = (
+    workers: ItemInsightWorker[],
+    extraInsights: Partial<ItemInsights> = {}
+  ): ExecutionGraph =>
+    buildExecutionGraph({
+      item: makeItem({ linkedDispatches: workers.map((worker) => worker.dispatchId) }),
+      ownerBot: makeOwner(),
+      insights: makeInsights(169, {
+        workers: { total: workers.length, highContextCount: 0, items: workers },
+        ...extraInsights
+      }),
+      nowMs: NOW
+    })
+
+  const running = makeWorker('ctx_run', {
+    workerLabel: 'Worker #3',
+    status: 'working',
+    inProgress: true,
+    startedAtMs: NOW - 30_000
+  })
+  const alert = makeWorker('ctx_alert', {
+    workerLabel: 'Worker #2',
+    status: 'succeeded',
+    startedAtMs: NOW - 200_000,
+    completedAtMs: NOW - 100_000,
+    peakContextTokens: 600_000,
+    contextLimit: 1_000_000,
+    contextAlert: true
+  })
+  const healthy = makeWorker('ctx_ok', {
+    workerLabel: 'Worker #1',
+    status: 'succeeded',
+    startedAtMs: NOW - 400_000,
+    completedAtMs: NOW - 300_000,
+    peakContextTokens: 100_000,
+    contextLimit: 1_000_000
+  })
+  const withRunning = makeWorkerGraph([healthy, alert, running])
+  assert.equal(selectInitialExecutionNodeId(withRunning), 'worker:ctx_run')
+
+  const withAlert = makeWorkerGraph([healthy, alert])
+  assert.equal(selectInitialExecutionNodeId(withAlert), 'worker:ctx_alert')
+
+  const noAlertHighPeak = makeWorker('ctx_high', {
+    workerLabel: 'Worker #2',
+    status: 'succeeded',
+    startedAtMs: NOW - 200_000,
+    completedAtMs: NOW - 100_000,
+    peakContextTokens: 450_000,
+    contextLimit: 1_000_000
+  })
+  const lowPeak = makeWorker('ctx_low', {
+    workerLabel: 'Worker #1',
+    status: 'succeeded',
+    startedAtMs: NOW - 400_000,
+    completedAtMs: NOW - 300_000,
+    peakContextTokens: 80_000,
+    contextLimit: 1_000_000
+  })
+  assert.equal(selectInitialExecutionNodeId(makeWorkerGraph([lowPeak, noAlertHighPeak])), 'worker:ctx_high')
+
+  const earlier = makeWorker('ctx_early', {
+    workerLabel: 'Worker #1',
+    status: 'succeeded',
+    startedAtMs: NOW - 400_000,
+    completedAtMs: NOW - 300_000
+  })
+  const later = makeWorker('ctx_late', {
+    workerLabel: 'Worker #2',
+    status: 'succeeded',
+    startedAtMs: NOW - 200_000,
+    completedAtMs: NOW - 50_000
+  })
+  assert.equal(selectInitialExecutionNodeId(makeWorkerGraph([earlier, later])), 'worker:ctx_late')
+
+  const handoffOnly = buildExecutionGraph({
+    item: makeItem({ linkedDispatches: [] }),
+    ownerBot: makeOwner(),
+    insights: makeInsights(169, {
+      handoffs: [
+        {
+          id: 'h-only',
+          targetBotId: 'bot-exec',
+          targetBotName: 'Exec-Bot',
+          workerDispatchIds: [],
+          workers: []
+        }
+      ]
+    }),
+    nowMs: NOW
+  })
+  assert.equal(selectInitialExecutionNodeId(handoffOnly), 'handoff:h-only')
+})
+
+test('execution-graph: tons semânticos (falha/interrompido/alerta) e i18n injetada nos rótulos', () => {
+  const failed = makeWorker('ctx_fail', {
+    workerLabel: 'Worker #1',
+    status: 'failed',
+    startedAtMs: NOW - 100_000,
+    completedAtMs: NOW - 50_000
+  })
+  const stopped = makeWorker('ctx_stop', {
+    ordinal: 2,
+    workerLabel: 'Worker #2',
+    status: 'stopped',
+    startedAtMs: NOW - 200_000,
+    completedAtMs: NOW - 150_000
+  })
+  const alert = makeWorker('ctx_alert', {
+    ordinal: 3,
+    workerLabel: 'Worker #3',
+    status: 'succeeded',
+    startedAtMs: NOW - 300_000,
+    completedAtMs: NOW - 250_000,
+    peakContextTokens: 500_000,
+    contextLimit: 1_000_000
+  })
+  const graph = buildExecutionGraph({
+    item: makeItem({ linkedDispatches: ['ctx_fail', 'ctx_stop', 'ctx_alert'] }),
+    ownerBot: makeOwner(),
+    insights: makeInsights(169, {
+      workers: { total: 3, highContextCount: 1, items: [failed, stopped, alert] }
+    }),
+    nowMs: NOW,
+    localize: (text) => (text === 'Bot principal' ? 'Main bot' : text)
+  })
+  const root = graph.nodes.find((node) => node.kind === 'root')!
+  assert.equal(root.label, 'Main bot')
+  const byId = new Map(graph.nodes.map((node) => [node.id, node]))
+  assert.equal(byId.get('worker:ctx_fail')?.tone, 'amber')
+  assert.equal(byId.get('worker:ctx_fail')?.statusLabel, 'Falhou')
+  assert.equal(byId.get('worker:ctx_stop')?.tone, 'idle')
+  assert.equal(byId.get('worker:ctx_stop')?.statusLabel, 'Interrompido')
+  assert.equal(byId.get('worker:ctx_alert')?.tone, 'amber')
+  assert.equal(byId.get('worker:ctx_alert')?.contextAlert, true)
+  assert.equal(byId.get('worker:ctx_alert')?.contextBarPct, 50)
+  assertFiniteGraph(graph)
+})
+
+test('execution-graph: statusTone de todos os nós usa prefixo st- e conjunto válido', () => {
+  const VALID_STATUS_TONES = new Set([
+    'st-work',
+    'st-done',
+    'st-rev',
+    'st-wait',
+    'st-needs',
+    'st-error',
+    'st-idle'
+  ])
+  const rootCases: Array<[TaskFlowItem['status'], string]> = [
+    ['needs-you', 'st-needs'],
+    ['in-progress', 'st-work'],
+    ['reviewing', 'st-rev'],
+    ['waiting', 'st-wait'],
+    ['blocked', 'st-error'],
+    ['done', 'st-done'],
+    ['planned', 'st-idle']
+  ]
+  for (const [status, expected] of rootCases) {
+    const graph = buildExecutionGraph({
+      item: makeItem({ status, linkedDispatches: [] }),
+      ownerBot: makeOwner(),
+      insights: makeInsights(169, { handoffs: [{ id: 'h-root', targetBotId: 'bot-exec', targetBotName: 'Exec-Bot' }] }),
+      nowMs: NOW
+    })
+    const root = graph.nodes.find((node) => node.kind === 'root')!
+    assert.equal(root.statusTone, expected, `statusTone da raiz para ${status}`)
+    for (const node of graph.nodes) {
+      assert.ok(node.statusTone.startsWith('st-'), `statusTone sem prefixo st- em ${node.id}`)
+      assert.ok(VALID_STATUS_TONES.has(node.statusTone), `statusTone inválido em ${node.id}: ${node.statusTone}`)
+    }
+  }
+
+  const workers = [
+    makeWorker('ctx_run', { status: 'working', inProgress: true }),
+    makeWorker('ctx_done', { status: 'succeeded' }),
+    makeWorker('ctx_fail', { status: 'failed' }),
+    makeWorker('ctx_wait', { status: 'waiting' }),
+    makeWorker('ctx_idle', { status: 'unknown-state' })
+  ]
+  const graph = buildExecutionGraph({
+    item: makeItem({
+      linkedDispatches: workers.map((worker) => worker.dispatchId),
+      timelineNodes: [
+        {
+          id: 'tn-run',
+          kind: 'worker',
+          order: 1,
+          title: 'Worker em execução',
+          subtitle: '',
+          badge: 'Executando',
+          tone: 'worker',
+          dispatchId: 'ctx_run'
+        },
+        {
+          id: 'tn-fail',
+          kind: 'failure-branch',
+          order: 2,
+          title: 'Falha',
+          subtitle: '',
+          badge: 'Falhou',
+          tone: 'failure',
+          dispatchId: 'ctx_fail'
+        }
+      ]
+    }),
+    ownerBot: makeOwner(),
+    insights: makeInsights(169, {
+      workers: { total: workers.length, highContextCount: 0, items: workers },
+      handoffs: [
+        {
+          id: 'h-status',
+          targetBotId: 'bot-exec',
+          targetBotName: 'Exec-Bot',
+          workerDispatchIds: workers.map((worker) => worker.dispatchId),
+          workers
+        }
+      ]
+    }),
+    nowMs: NOW
+  })
+  const byId = new Map(graph.nodes.map((node) => [node.id, node]))
+  assert.equal(byId.get('handoff:h-status')?.statusTone, 'st-rev')
+  assert.equal(byId.get('worker:ctx_run')?.statusTone, 'st-work')
+  assert.equal(byId.get('worker:ctx_done')?.statusTone, 'st-done')
+  assert.equal(byId.get('worker:ctx_fail')?.statusTone, 'st-error')
+  assert.equal(byId.get('worker:ctx_wait')?.statusTone, 'st-wait')
+  assert.equal(byId.get('worker:ctx_idle')?.statusTone, 'st-idle')
+  for (const node of graph.nodes) {
+    assert.ok(node.statusTone.startsWith('st-'), `statusTone sem prefixo st- em ${node.id}`)
+    assert.ok(VALID_STATUS_TONES.has(node.statusTone), `statusTone inválido em ${node.id}: ${node.statusTone}`)
+  }
+})

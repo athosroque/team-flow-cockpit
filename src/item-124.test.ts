@@ -583,6 +583,10 @@ test('Item 124: Bot principal no drawer mostra rodadas OpenCode/Antigravity com 
     await import('./panel-frame.ts')
     await flush()
     assert.ok(root.innerHTML.includes('data-bot-card="bot-team"'))
+    drawer.dispatch('click', {
+      target: new MockElement({ dataset: { execView: 'list' } }),
+      stopPropagation: () => undefined
+    })
 
     // Item 119: sem tokens/rodadas/telemetria local → degrada para "—" sem gráfico nem números inventados.
     openItem(currentSnapshot.items[0])

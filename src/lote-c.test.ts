@@ -808,6 +808,10 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
   const dom = createPanelDom(snapshot)
   try {
     await import('./panel-frame.ts')
+    dom.drawer.dispatch('click', {
+      target: new MockElement({ dataset: { execView: 'list' } }),
+      stopPropagation: () => undefined
+    })
     for (let turn = 0; turn < 5 && !dom.root.innerHTML.includes('gate-card'); turn += 1) {
       await new Promise((resolve) => setTimeout(resolve, 0))
     }

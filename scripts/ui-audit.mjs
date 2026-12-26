@@ -392,6 +392,42 @@ async function readDropdownState(page) {
   })
 }
 
+async function readExecGraphState(page) {
+  return page.evaluate(() => {
+    const drawer = document.getElementById('drawer')
+    if (!drawer) {
+      return {
+        view: null,
+        pressed: null,
+        selectedNodeId: null,
+        inspectorNodeId: null,
+        inspectorHasContent: false,
+        graphNodeCount: 0,
+        listRowCount: 0
+      }
+    }
+    const viewHost = drawer.querySelector('[data-exec-view-active]')
+    const view = viewHost ? viewHost.getAttribute('data-exec-view-active') : null
+    const pressedEl = drawer.querySelector('[data-exec-view][aria-pressed="true"]')
+    const pressed = pressedEl ? pressedEl.getAttribute('data-exec-view') : null
+    const graphEl = drawer.querySelector('[data-exec-graph]')
+    const selectedNodeId = graphEl ? graphEl.getAttribute('data-exec-graph-selected') || null : null
+    const inspector = drawer.querySelector('[data-exec-inspector]')
+    const inspectorNodeId = inspector ? inspector.getAttribute('data-exec-inspector-node') || null : null
+    const inspectorText = inspector ? (inspector.textContent || '').replace(/\s+/g, ' ').trim() : ''
+    return {
+      view,
+      pressed,
+      selectedNodeId,
+      inspectorNodeId,
+      inspectorHasContent: inspectorText.length > 0,
+      inspectorTextSample: inspectorText.slice(0, 120),
+      graphNodeCount: drawer.querySelectorAll('[data-exec-graph-node]').length,
+      listRowCount: drawer.querySelectorAll('.exec-list .exec-row[data-exec-dispatch]').length
+    }
+  })
+}
+
 async function runClickProbes(page, scenarioId) {
   const specs = getClickProbes(scenarioId)
   const initialMethods = await page.evaluate(() =>
@@ -423,6 +459,7 @@ async function runClickProbes(page, scenarioId) {
       allResetWorked = false
     }
     const before = await readDropdownState(page)
+    const beforeGraph = await readExecGraphState(page)
     let clickError = null
     try {
       await page.click(spec.selector, { timeout: 5_000 })
@@ -434,6 +471,7 @@ async function runClickProbes(page, scenarioId) {
       clickError = error instanceof Error ? error.message : String(error)
     }
     const after = await readDropdownState(page)
+    const afterGraph = await readExecGraphState(page)
     const actions = await page.evaluate(() =>
       Array.isArray(window.__uiAuditActions)
         ? window.__uiAuditActions.map((entry) => ({
@@ -445,8 +483,8 @@ async function runClickProbes(page, scenarioId) {
     )
     probes.push({
       ...spec,
-      before: { dropdowns: before },
-      after: { dropdowns: after },
+      before: { dropdowns: before, execGraph: beforeGraph },
+      after: { dropdowns: after, execGraph: afterGraph },
       actions,
       ...(clickError ? { clickError } : {})
     })
@@ -711,6 +749,8 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         document.querySelector('#drawer .exec-handoff-workers')
       )
       addOverflowEntry('.drawer .insights-audit-head', document.querySelector('#drawer .insights-audit-head'))
+      addOverflowEntry('.drawer .exec-dag', document.querySelector('#drawer .exec-dag'))
+      addOverflowEntry('.drawer .exec-inspector', document.querySelector('#drawer .exec-inspector'))
       addOverflowEntry(
         '.drawer .task-checklist-progress',
         document.querySelector('#drawer .task-checklist-progress')
@@ -726,6 +766,7 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
       }
 
       const siblingGroups = []
+      const execGraphNodes = []
       const seenContainers = new Set()
       const addGroup = (groupName, container) => {
         if (!container || seenContainers.has(container)) return
@@ -826,6 +867,37 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         addGroup('drawer-task-checklist', drawerEl.querySelector('.task-checklist-card'))
         addGroup('drawer-exec-block', drawerEl.querySelector('[data-dom-key^="exec-block:"]'))
         addGroup('drawer-exec-list', drawerEl.querySelector('.drawer .exec-list'))
+        addGroup('drawer-exec-graph', drawerEl.querySelector('.exec-dag'))
+        addGroup('drawer-exec-inspector', drawerEl.querySelector('.exec-inspector'))
+        for (const graphEl of drawerEl.querySelectorAll('[data-exec-graph]')) {
+          if (!isVisible(graphEl)) continue
+          const svgEl = graphEl.querySelector('.exec-graph-svg')
+          const containerRect = svgEl ? rectOf(svgEl) : rectOf(graphEl)
+          const nodeItems = []
+          for (const nodeEl of graphEl.querySelectorAll('[data-exec-graph-node]')) {
+            if (!isVisible(nodeEl)) continue
+            const nodeId = nodeEl.getAttribute('data-exec-graph-node') || ''
+            const rect = rectOf(nodeEl)
+            execGraphNodes.push({
+              viewport,
+              selector: '[data-exec-graph-node]',
+              nodeId,
+              label: labelOf(nodeEl),
+              rect,
+              containerRect,
+              viewportWidth: window.innerWidth
+            })
+            nodeItems.push({ label: nodeId, position: 'static', rect })
+          }
+          if (nodeItems.length >= 2) {
+            siblingGroups.push({
+              viewport,
+              group: 'exec-graph-nodes',
+              container: labelOf(graphEl),
+              items: nodeItems
+            })
+          }
+        }
         for (const handoff of drawerEl.querySelectorAll('.exec-handoff')) {
           const key = handoff.getAttribute('data-exec-handoff') || 'handoff'
           addGroup(`drawer-handoff:${key}`, handoff)
@@ -885,7 +957,8 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         dashedBorders,
         overflow,
         siblingGroups,
-        visibilityElements
+        visibilityElements,
+        execGraphNodes
       }
     },
     {
@@ -1171,7 +1244,8 @@ async function runScenario(browser, origin, scenario, outDir) {
       dashedBorders: cssParts.flatMap((part) => part.dashedBorders),
       overflow: cssParts.flatMap((part) => part.overflow),
       siblingGroups: cssParts.flatMap((part) => part.siblingGroups),
-      visibilityElements: cssParts.flatMap((part) => part.visibilityElements ?? [])
+      visibilityElements: cssParts.flatMap((part) => part.visibilityElements ?? []),
+      execGraphNodes: cssParts.flatMap((part) => part.execGraphNodes ?? [])
     }
     const baseGeometry = evaluateCssGeometry(combined)
     const hostFilterGeometry = evaluateHostFilterGeometry({

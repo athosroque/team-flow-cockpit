@@ -517,6 +517,7 @@ test('Drawer: Worker #N ativo abre workspace; encerrado abre relatório/fallback
     await import('./panel-frame.ts')
     await flush()
     assert.equal(root.innerHTML.includes('data-open-item'), true)
+    clickDrawer({ execView: 'list' })
 
     const openItem = (item: TaskFlowItem): void => {
       const key = itemCompositeKey(item, currentSnapshot.bots)

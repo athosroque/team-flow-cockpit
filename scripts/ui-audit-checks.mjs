@@ -36,7 +36,9 @@ export const CLICKABLE_CURSOR_SELECTORS = [
   '[data-copy-dispatch-id]',
   '.bot-home-collapse-toggle',
   '.bot-recent-collapse-toggle',
-  '.bot-delegation-toggle'
+  '.bot-delegation-toggle',
+  '[data-exec-graph-node]',
+  '.exec-view-btn'
 ]
 
 export const STATIC_CONTROL_SELECTORS = ['.worker-icon', '.thread-worker-name']
@@ -694,8 +696,42 @@ const CLICK_PROBES = {
       id: 'open-item-143-drawer',
       kind: 'open-item-drawer',
       selector: '.pipe-row[data-open-item="local:bot-orca-insights:143"]',
-      waitFor: '.drawer:not([hidden]) .insights-section[data-dom-key="drawer-insights"]',
+      waitFor:
+        '.drawer:not([hidden]):has([data-exec-graph-node="handoff:handoff-ui143"]) .insights-section[data-dom-key="drawer-insights"]',
       expected: { itemNumber: 143, itemTitleIncludes: 'Drawer com insights' }
+    },
+    {
+      id: 'exec-graph-toggle-list',
+      kind: 'exec-view-toggle',
+      selector: '.drawer [data-exec-view="list"]',
+      expected: { view: 'list' }
+    },
+    {
+      id: 'exec-graph-toggle-graph',
+      kind: 'exec-view-toggle',
+      selector: '.drawer [data-exec-view="graph"]',
+      expected: { view: 'graph' }
+    },
+    {
+      id: 'exec-graph-click-handoff',
+      kind: 'exec-graph-node',
+      selector: '.drawer [data-exec-graph-node="handoff:handoff-ui143"]',
+      nodeId: 'handoff:handoff-ui143',
+      expected: { nodeId: 'handoff:handoff-ui143' }
+    },
+    {
+      id: 'exec-graph-click-w2',
+      kind: 'exec-graph-node',
+      selector: '.drawer [data-exec-graph-node="worker:ctx_ui143_orca_insights_w2"]',
+      nodeId: 'worker:ctx_ui143_orca_insights_w2',
+      expected: { nodeId: 'worker:ctx_ui143_orca_insights_w2' }
+    },
+    {
+      id: 'exec-graph-click-w3',
+      kind: 'exec-graph-node',
+      selector: '.drawer [data-exec-graph-node="worker:ctx_ui143_orca_insights_w3"]',
+      nodeId: 'worker:ctx_ui143_orca_insights_w3',
+      expected: { nodeId: 'worker:ctx_ui143_orca_insights_w3' }
     }
   ],
   'bot-card-visibility': () => [
@@ -788,6 +824,8 @@ export function evaluateClickContract(input = {}) {
     const actions = Array.isArray(probe?.actions) ? probe.actions : []
     const beforeDropdowns = probe?.before?.dropdowns ?? probe?.before ?? {}
     const afterDropdowns = probe?.after?.dropdowns ?? probe?.after ?? {}
+    const beforeGraph = probe?.before?.execGraph ?? probe?.beforeGraph ?? null
+    const afterGraph = probe?.after?.execGraph ?? probe?.afterGraph ?? null
     const { before, after, changed } = diffDropdownStates(beforeDropdowns, afterDropdowns)
     const addIssue = (message) => probeIssues.push(`${id}: ${message}`)
     const openBotActions = actions.filter((action) => action?.method === 'action:open-bot')
@@ -986,6 +1024,75 @@ export function evaluateClickContract(input = {}) {
         requireDropdownUnchanged()
         break
       }
+      case 'exec-graph-node': {
+        const nodeId = String(probe?.nodeId ?? expected.nodeId ?? '')
+        if (!nodeId) addIssue('nodeId ausente no probe do grafo')
+        if (!afterGraph) {
+          addIssue('estado do grafo ausente após o clique')
+        } else {
+          if (afterGraph.view && afterGraph.view !== 'graph') {
+            addIssue(`visão após clique em nó deveria ser graph, mas foi ${afterGraph.view}`)
+          }
+          if (afterGraph.selectedNodeId !== nodeId) {
+            addIssue(`nó selecionado ${afterGraph.selectedNodeId ?? 'nenhum'}, esperado ${nodeId}`)
+          }
+          if (afterGraph.inspectorNodeId !== nodeId) {
+            addIssue(`inspetor ${afterGraph.inspectorNodeId ?? 'ausente'}, esperado ${nodeId}`)
+          }
+          if (afterGraph.inspectorHasContent === false) {
+            addIssue('inspetor vazio após clique em nó do grafo')
+          }
+          if (Number(afterGraph.graphNodeCount ?? 0) < 1) {
+            addIssue('grafo sem nós após clique')
+          }
+          if (beforeGraph && beforeGraph.selectedNodeId === nodeId) {
+            addIssue('nó já estava selecionado antes do clique')
+          }
+        }
+        requireNoNavigation()
+        requireDropdownUnchanged()
+        break
+      }
+      case 'exec-view-toggle': {
+        const expectedView = expected.view === 'list' ? 'list' : 'graph'
+        if (!afterGraph) {
+          addIssue('estado do grafo ausente após o clique no toggle')
+        } else {
+          if (beforeGraph && beforeGraph.view === expectedView) {
+            addIssue(`visão já estava ${expectedView} antes do clique`)
+          }
+          if (afterGraph.view !== expectedView) {
+            addIssue(`visão após clique ${afterGraph.view ?? 'ausente'}, esperado ${expectedView}`)
+          }
+          if (
+            afterGraph.pressed !== null &&
+            afterGraph.pressed !== undefined &&
+            afterGraph.pressed !== expectedView
+          ) {
+            addIssue(`toggle aria-pressed=${afterGraph.pressed}, esperado ${expectedView}`)
+          }
+          if (expectedView === 'list') {
+            if (Number(afterGraph.listRowCount ?? 0) < 1) {
+              addIssue('lista clássica sem linhas após alternar para Lista')
+            }
+            if (afterGraph.inspectorNodeId) addIssue('inspetor deveria sumir na visão Lista')
+            if (Number(afterGraph.graphNodeCount ?? 0) > 0) {
+              addIssue('grafo deveria sumir na visão Lista')
+            }
+          } else {
+            if (Number(afterGraph.graphNodeCount ?? 0) < 1) {
+              addIssue('grafo sem nós após alternar para Grafo')
+            }
+            if (!afterGraph.inspectorNodeId) addIssue('inspetor ausente na visão Grafo')
+            if (Number(afterGraph.listRowCount ?? 0) > 0) {
+              addIssue('lista deveria sumir na visão Grafo')
+            }
+          }
+        }
+        requireNoNavigation()
+        requireDropdownUnchanged()
+        break
+      }
       case 'copy': {
         if (clipboardActions.length === 0) {
           addIssue('clipboard.writeText ausente')
@@ -1083,6 +1190,7 @@ export function evaluateCssGeometry(input = {}) {
   const dashedBorders = Array.isArray(input.dashedBorders) ? input.dashedBorders : []
   const overflow = Array.isArray(input.overflow) ? input.overflow : []
   const siblingGroups = Array.isArray(input.siblingGroups) ? input.siblingGroups : []
+  const execGraphNodes = Array.isArray(input.execGraphNodes) ? input.execGraphNodes : []
   const issues = []
   const results = []
 
@@ -1177,6 +1285,54 @@ export function evaluateCssGeometry(input = {}) {
     ok: collisions.length === 0,
     detail: `${siblingGroups.length} grupo(s) de irmãos verificado(s)`
   })
+
+  const graphNodeIssues = []
+  for (const entry of execGraphNodes) {
+    const rect = entry?.rect ?? {}
+    const left = Number(rect.left ?? 0)
+    const right = Number(rect.right ?? left + Number(rect.width ?? 0))
+    const top = Number(rect.top ?? 0)
+    const bottom = Number(rect.bottom ?? top + Number(rect.height ?? 0))
+    const invalidRect =
+      !Number.isFinite(left) ||
+      !Number.isFinite(right) ||
+      right - left <= 0 ||
+      !Number.isFinite(top) ||
+      !Number.isFinite(bottom) ||
+      bottom - top <= 0
+    const container = entry?.containerRect ?? null
+    const containerLeft = container ? Number(container.left ?? 0) : null
+    const containerRight = container ? Number(container.right ?? 0) : null
+    const containerTop = container ? Number(container.top ?? 0) : null
+    const containerBottom = container ? Number(container.bottom ?? 0) : null
+    const outsideContainer =
+      Boolean(container) &&
+      Number.isFinite(containerLeft) &&
+      Number.isFinite(containerRight) &&
+      Number.isFinite(containerTop) &&
+      Number.isFinite(containerBottom) &&
+      (left < containerLeft - 1 ||
+        right > containerRight + 1 ||
+        top < containerTop - 1 ||
+        bottom > containerBottom + 1)
+    const viewportWidth = Number(entry?.viewportWidth ?? 0)
+    const outsideViewport =
+      Number.isFinite(viewportWidth) && viewportWidth > 0 && (left < -1 || right > viewportWidth + 1)
+    if (invalidRect || outsideContainer || outsideViewport) {
+      graphNodeIssues.push(entry)
+      issues.push({
+        rule: 'exec-graph-node-in-bounds',
+        message: `[${entry?.viewport ?? ''}] nó do grafo fora dos limites em ${entry?.nodeId ?? entry?.selector ?? ''} (${entry?.label ?? ''}): left=${left.toFixed(1)} right=${right.toFixed(1)} top=${top.toFixed(1)} bottom=${bottom.toFixed(1)}${container ? ` container=${containerLeft?.toFixed(1)}..${containerRight?.toFixed(1)}/${containerTop?.toFixed(1)}..${containerBottom?.toFixed(1)}` : ''} viewport=${viewportWidth}`
+      })
+    }
+  }
+  if (Array.isArray(input.execGraphNodes)) {
+    results.push({
+      id: 'exec-graph-node-in-bounds',
+      ok: graphNodeIssues.length === 0,
+      detail: `${execGraphNodes.length} nó(s) do grafo verificado(s)`
+    })
+  }
 
   return { ok: issues.length === 0, issues, results, collisions }
 }

@@ -599,6 +599,10 @@ async function createHarness(): Promise<Harness> {
 async function prepareTest(): Promise<Harness> {
   const harness = await getHarness()
   if (!harness.drawer.hidden) harness.closeDrawer()
+  harness.drawer.dispatch('click', {
+    target: new MockElement({ dataset: { execView: 'graph' } }),
+    stopPropagation: () => undefined
+  })
   harness.responders.clear()
   harness.requests.length = 0
   if (harness.currentSnapshot().language !== 'pt-BR') {
@@ -635,6 +639,10 @@ test('Drawer Insights: renderiza workers, manifesto, skills/leituras longas e te
   harness.openItem(findItem(harness, 143))
   await harness.flush()
 
+  const graphHtml = harness.drawer.innerHTML
+  assert.ok(graphHtml.includes('data-exec-graph'))
+  assert.ok(graphHtml.includes('data-exec-inspector-node="worker:ctx_a1"'))
+  clickDrawerControl(harness, { execView: 'list' })
   const html = harness.drawer.innerHTML
   assert.ok(html.includes('data-dom-key="drawer-insights"'))
   for (const blockKey of [
@@ -1178,6 +1186,7 @@ test('Drawer Item 161: fluxo Dono → Executor, Handoff → Bot com Abrir chat e
 
   harness.openItem(findItem(harness, 149))
   await harness.flush()
+  clickDrawerControl(harness, { execView: 'list' })
   const html = harness.drawer.innerHTML
 
   assert.equal(html.includes('WORKERS ACIONADOS'), false)
@@ -1543,6 +1552,7 @@ test('Drawer Item 161: EN traduz os novos elementos sem vazar strings PT-BR', as
 
   harness.openItem(findItem(harness, 149))
   await harness.flush()
+  clickDrawerControl(harness, { execView: 'list' })
   const html = harness.drawer.innerHTML
   for (const expected of [
     'Flow',
