@@ -18,7 +18,7 @@ import { activePanelLocale, avatarHtml, botAttentionKinds, botEffortPill, botFil
 import { panelState } from './state'
 import { taskChecklistSlotHtml } from './task-checklist'
 import { elapsedCompact } from './time-format'
-import { isHomeSession, isOwnHomeSession, workerThread, workerWorkspaceTarget } from './worker-thread'
+import { isHomeSession, isOwnHomeSession, workerThread, workerTreeTone, workerWorkspaceTarget } from './worker-thread'
 
 export function botHomeTaskChecklistSlotHtml(bot: BotNode, str: PanelStrings): string {
   const owner = bot.id
@@ -376,8 +376,13 @@ export function botCard(
     : 'chat'
   const chatChildrenHtml = (group: ChatParentGroup, kind: 'handoff' | 'chat'): string => {
     if (group.children.length === 0) return ''
+    const lastIndex = group.children.length - 1
     const childHtml = group.children
-      .map((worker) => workerThread(worker, now, bot, true))
+      .map((worker, index) => {
+        const tone = workerTreeTone(worker)
+        const lastClass = index === lastIndex ? ' is-last' : ''
+        return `<div class="bot-chat-child${lastClass}" data-chat-child="${esc(worker.dispatchId)}" data-dom-key="chat-child:${esc(worker.dispatchId)}" data-tree-tone="${tone}">${workerThread(worker, now, bot, true)}<span class="bot-chat-dot" data-tree-dot="${tone}" data-dom-key="chat-dot:${esc(worker.dispatchId)}" aria-hidden="true"></span></div>`
+      })
       .join('')
     return `<div class="bot-chat-children" data-chat-children="${esc(group.parent.key)}" data-chat-kind="${kind}">${childHtml}</div>`
   }

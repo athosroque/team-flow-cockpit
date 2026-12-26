@@ -1,6 +1,6 @@
 # Mapa do Código — Team Flow Cockpit
 
-Plugin Orca público `team-flow-cockpit` (v1.3.0, `trusted-worker`, painel `mission-control`): `worker.ts` agrega snapshot read-only; `panel-frame.ts` renderiza.
+Plugin Orca público `team-flow-cockpit` (v1.3.0, `trusted-worker`, painel `mission-control`): `worker.ts` agrega snapshot; `panel-frame.ts` renderiza.
 
 ## Entrada e painel
 
@@ -17,11 +17,10 @@ Plugin Orca público `team-flow-cockpit` (v1.3.0, `trusted-worker`, painel `miss
 - #162: `truncatePedidoText` (`pedido-text.ts`), `friendlyWorkerTag`/`⚡ WORKER #N` (`subcard-view.ts`); `expandedThreadCharts` resetam em `pagehide`.
 - #167: subcard worker 3 linhas (`.thread-row-1/2/3`); pílula `ctx` (`data-toggle-thread-chart`) abre `.thread-chart-panel`; Tools/Tarefas na L3.
 - #169: EXECUÇÕES em Grafo DAG SVG + toggle `Grafo | Lista`/inspetor; `execGraph*` no patch; Enter/Space em `events.ts`.
-- #170: chat-pai Handoff (roxo)/Chat direto (azul) acima dos workers (`buildChatHierarchy`) em `.bot-chat-children[data-chat-kind]`; barra `Handoff · <Remetente>`/`Chat`, `ctx X% · Nr`, tempo relativo; órfãos sem barra falsa.
+- #170/#173: chat-pai Handoff (roxo)/Chat (azul) em `.bot-chat-children[data-chat-kind]`; árvore limpa `.bot-chat-child`/`.bot-chat-dot`: fio `1.5px` + ramo `16px` até o dot do `.is-last`, `workerTreeTone` (>=50% ctx ou cache miss = âmbar `#f59e0b`; senão verde `#34d399`), subcards `1px`; órfãos mantêm `border-left`.
 - #171: `normalizeStatusKey`/`questionPreview` em `view-helpers.ts`; Needs you âmbar em 3 níveis (topbar/card/bot) no `patchTelemetryDom`.
-- #172 Finalizados: janelas `12h`/`24h`/`7d` (fallback `12h`), avatares reais + duração (`done-history.ts`, `board-views.ts`).
-- #172 Drawer: stepper `4·Concluído`/`4/4`, grid 2 colunas, PR `MERGED` sem `checks: pendentes`, participantes (`resolveItemParticipants`).
-- #172 Grafo: nomes completos/avatar SVG, delegado com `ctx%` real, Validador clicável, `R1→Validador(R1)→R2` sem atalho.
+- #172 Finalizados: janelas `12h`/`24h`/`7d` (fallback `12h`), avatares+duração (`done-history.ts`, `board-views.ts`).
+- #172 Drawer/Grafo: stepper `4·Concluído`/`4/4`, grid 2 col., PR `MERGED` sem `checks: pendentes`, participantes (`resolveItemParticipants`); nomes/avatar SVG, `ctx%` real, Validador clicável, `R1→Validador→R2`.
 
 ## Dados críticos (âncoras exatas)
 
@@ -61,7 +60,7 @@ Plugin Orca público `team-flow-cockpit` (v1.3.0, `trusted-worker`, painel `miss
 - **CSP e `patchContainerHtml`**: `panel.html` com `default-src 'none'`, `script-src 'self'`, `connect-src 'none'`; sem handler inline; `<template>` inerte e delegação `addEventListener`; preserva foco, hover, `<details>` e Drawer.
 - **Datas em BRT**: `America/Sao_Paulo` via `brt-time.ts`/`view-helpers.ts`, sem UTC cru.
 - **Cores dos cards (166)**: verde = saudável; azul = chat novo; roxo = delegação; âmbar = alertas; cinza = ocioso; tokens `--tf-bot-green`/`-chat`/`-handoff`/`-idle`/`--tf-needs`; `BotDelegationLiveLine.liveTone` no dropdown; barra-pai usa token do chat-pai.
-- **Grafo DAG (169/172)**: SVG puro/CSP-safe; raiz azul, handoff/validador roxo, workers verde/âmbar/cinza; seleção inteligente preservada no refresh; toggle em `panelState`; cálculo sem `node:*` e sem inflar snapshot.
+- **Grafo DAG (169/172)**: SVG puro/CSP-safe; raiz azul, handoff/validador roxo, workers verde/âmbar/cinza; seleção preservada no refresh; toggle em `panelState`; sem `node:*`/inflar snapshot.
 - **Base + Δ (167)**: base=`min(ctx[i],ctx[i-1])` (0 em R1); Δ=`max(0,diff)`; queda=base `ctx[i]`+Δ negativo sem NaN; miss âmbar (`bot-seg-miss`); tooltip real.
 - **UTF-8 sem BOM + LF** em todos os arquivos; `.gitattributes` usa `* -text`.
 - **Preservar `assets/`** (ícones, capas, mascotes) — verificado em `src/manifest.test.ts`; **plugin público sem caminhos locais/privados**.

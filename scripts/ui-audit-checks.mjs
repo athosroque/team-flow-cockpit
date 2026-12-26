@@ -55,7 +55,18 @@ export const BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS = [
   '.bot-home-collapse-toggle',
   '.bot-recent-collapse-toggle',
   '.bot-delegation-toggle',
-  '.bot-delegation-dropdown'
+  '.bot-delegation-dropdown',
+  '.bot-chat-children',
+  '.bot-chat-child',
+  '.bot-chat-dot',
+  '.bot-chat-child .thread.is-worker-linked',
+  '.bot-chat-node .chat-origin-avatar'
+]
+export const CLEAN_TREE_GEOMETRY_SELECTORS = [
+  '.bot-chat-child',
+  '.bot-chat-dot',
+  '.bot-chat-child .thread.is-worker-linked',
+  '.bot-chat-node .chat-origin-avatar'
 ]
 export const BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS = ['420px', '560px', '920px']
 
@@ -1378,6 +1389,100 @@ export function evaluateCssGeometry(input = {}) {
       detail: `${execGraphNodes.length} nó(s) do grafo verificado(s)`
     })
   }
+
+  const treeElements = Array.isArray(input.visibilityElements) ? input.visibilityElements : []
+  const treeByViewport = new Map()
+  let treeChecked = 0
+  for (const entry of treeElements) {
+    const selector = String(entry?.selector ?? '')
+    if (!CLEAN_TREE_GEOMETRY_SELECTORS.includes(selector)) continue
+    const viewport = String(entry?.viewport ?? '')
+    const list = treeByViewport.get(viewport) ?? []
+    list.push(entry)
+    treeByViewport.set(viewport, list)
+  }
+  const treeIssues = []
+  const treeBox = (entry) => {
+    const rect = entry?.rect ?? {}
+    const left = Number(rect.left ?? 0)
+    const top = Number(rect.top ?? 0)
+    const right = Number(rect.right ?? left + Number(rect.width ?? 0))
+    const bottom = Number(rect.bottom ?? top + Number(rect.height ?? 0))
+    return { left, top, right, bottom }
+  }
+  const treeOverlaps = (a, b) => {
+    const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left)
+    const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+    return overlapX > 0.5 && overlapY > 0.5
+  }
+  const treeContains = (outer, inner) =>
+    inner.left >= outer.left - 1 &&
+    inner.right <= outer.right + 1 &&
+    inner.top >= outer.top - 1 &&
+    inner.bottom <= outer.bottom + 1
+  const treeIdOf = (entry) => {
+    const match = /\[(?:chat-child:|chat-dot:)?([^\]]+)\]/.exec(String(entry?.label ?? ''))
+    return match ? match[1].trim() : ''
+  }
+  for (const [viewport, entries] of treeByViewport) {
+    const wrappers = new Map()
+    const dots = new Map()
+    const cards = new Map()
+    const avatars = []
+    for (const entry of entries) {
+      const selector = String(entry?.selector ?? '')
+      const id = treeIdOf(entry)
+      if (selector === '.bot-chat-child' && id) wrappers.set(id, treeBox(entry))
+      else if (selector === '.bot-chat-dot' && id) dots.set(id, treeBox(entry))
+      else if (selector === '.bot-chat-child .thread.is-worker-linked' && id) cards.set(id, treeBox(entry))
+      else if (selector === '.bot-chat-node .chat-origin-avatar') avatars.push(treeBox(entry))
+    }
+    for (const [id, dot] of dots) {
+      treeChecked += 1
+      const wrapper = wrappers.get(id)
+      if (wrapper && !treeContains(wrapper, dot)) {
+        treeIssues.push({ id, viewport })
+        issues.push({
+          rule: 'clean-tree-dot-in-child',
+          message: `[${viewport}] dot ${id} fora do wrapper .bot-chat-child`
+        })
+      }
+      const card = cards.get(id)
+      if (card && treeOverlaps(dot, card)) {
+        treeIssues.push({ id, viewport })
+        issues.push({
+          rule: 'clean-tree-dot-overlap',
+          message: `[${viewport}] dot ${id} colide/sobrepõe o subcard do worker`
+        })
+      }
+    }
+    for (const avatar of avatars) {
+      treeChecked += 1
+      for (const [id, dot] of dots) {
+        if (treeOverlaps(avatar, dot)) {
+          treeIssues.push({ id, viewport })
+          issues.push({
+            rule: 'clean-tree-avatar-overlap',
+            message: `[${viewport}] avatar da barra-pai colide/sobrepõe o dot ${id}`
+          })
+        }
+      }
+      for (const [id, card] of cards) {
+        if (treeOverlaps(avatar, card)) {
+          treeIssues.push({ id, viewport })
+          issues.push({
+            rule: 'clean-tree-avatar-overlap',
+            message: `[${viewport}] avatar da barra-pai colide/sobrepõe o subcard ${id}`
+          })
+        }
+      }
+    }
+  }
+  results.push({
+    id: 'clean-tree-no-overlap',
+    ok: treeIssues.length === 0,
+    detail: `${treeChecked} elemento(s) da árvore verificados`
+  })
 
   return { ok: issues.length === 0, issues, results, collisions }
 }

@@ -4297,7 +4297,9 @@ function item170Snapshot(): TelemetrySnapshot {
     {
       creatorSessionId: 'orca_session_id:CHAT-HANDOFF-170',
       startedAtMs: NOW - 3 * 60_000,
-      lastOutputAtMs: NOW - 8_000
+      lastOutputAtMs: NOW - 8_000,
+      modelContextLimit: 200_000,
+      rounds: rounds([80_000, 100_000], NOW - 60_000)
     }
   )
   const orcaDev = makeBot({
@@ -4500,6 +4502,11 @@ test('Item 170: chat-pai Handoff roxo acima de múltiplos workers filhos com con
     assert.equal((card.match(/data-thread-key="ctx_h1"/g) ?? []).length, 1)
     assert.equal((card.match(/data-thread-key="ctx_h2"/g) ?? []).length, 1)
     assert.equal((card.match(/class="bot-secondary-chat-row /g) ?? []).length, 1)
+    assert.equal((card.match(/class="bot-chat-child[ "]/g) ?? []).length, 2)
+    assert.ok(card.includes('<div class="bot-chat-child" data-chat-child="ctx_h1" data-dom-key="chat-child:ctx_h1" data-tree-tone="healthy">'))
+    assert.ok(card.includes('<div class="bot-chat-child is-last" data-chat-child="ctx_h2" data-dom-key="chat-child:ctx_h2" data-tree-tone="alert">'))
+    assert.ok(card.includes('<span class="bot-chat-dot" data-tree-dot="healthy" data-dom-key="chat-dot:ctx_h1" aria-hidden="true"></span>'))
+    assert.ok(card.includes('<span class="bot-chat-dot" data-tree-dot="alert" data-dom-key="chat-dot:ctx_h2" aria-hidden="true"></span>'))
     assert.ok(card.includes('class="thread st-worker-active is-worker-active is-worker-linked" data-dom-key="thread:ctx_h1"'))
     const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
     assert.match(
@@ -4508,16 +4515,20 @@ test('Item 170: chat-pai Handoff roxo acima de múltiplos workers filhos com con
     )
     assert.match(
       css,
-      /\.bot-chat-children\[data-chat-kind="handoff"\]\s*\{[^}]*border-left: 1\.5px solid var\(--tf-bot-handoff\)/s
+      /\.bot-chat-children\[data-chat-kind="handoff"\]\s*\{[^}]*--tf-tree-wire: color-mix\(in srgb, var\(--tf-bot-handoff\) 55%, transparent\)/s
     )
     assert.match(
       css,
-      /\.bot-secondary-chat-row\.bot-chat-parent-handoff\s*\{[^}]*border-left: 2\.5px solid var\(--tf-bot-handoff\)/s
+      /\.bot-secondary-chat-row\.bot-chat-parent-handoff\s*\{[^}]*border: 1px solid color-mix\(in srgb, var\(--tf-bot-handoff\) 38%, var\(--tf-border\)\)/s
     )
     assert.match(
       css,
-      /\.bot-secondary-chat-row\.bot-chat-parent-chat\s*\{[^}]*border-left: 2\.5px solid var\(--tf-bot-chat\)/s
+      /\.bot-secondary-chat-row\.bot-chat-parent-chat\s*\{[^}]*border: 1px solid color-mix\(in srgb, var\(--tf-bot-chat\) 38%, var\(--tf-border\)\)/s
     )
+    assert.match(css, /\.bot-chat-child::before\s*\{[^}]*width: 1\.5px;/s)
+    assert.match(css, /\.bot-chat-child\.is-last::before\s*\{[^}]*height: 18px;/s)
+    assert.match(css, /\.bot-chat-child::after\s*\{[^}]*width: 16px;/s)
+    assert.match(css, /\.bot-chat-dot\s*\{[^}]*background: var\(--tf-tree-dot-color, var\(--tf-tree-dot-healthy\)\);/s)
   } finally {
     dom.dispose()
   }
@@ -4539,6 +4550,36 @@ test('Item 170: chat direto azul acima de worker filho com conector vertical azu
     const childPos = card.indexOf('data-thread-key="ctx_d1"')
     assert.ok(connectorPos >= 0 && connectorPos < childPos)
     assert.equal((card.match(/data-thread-key="ctx_d1"/g) ?? []).length, 1)
+    assert.ok(card.includes('<div class="bot-chat-child is-last" data-chat-child="ctx_d1" data-dom-key="chat-child:ctx_d1" data-tree-tone="healthy">'))
+    assert.ok(card.includes('<span class="bot-chat-dot" data-tree-dot="healthy" data-dom-key="chat-dot:ctx_d1" aria-hidden="true"></span>'))
+    assert.equal(card.includes('data-tree-tone="alert"'), false)
+    const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+    assert.match(
+      css,
+      /\.bot-chat-children\[data-chat-kind="chat"\]\s*\{[^}]*--tf-tree-wire: color-mix\(in srgb, var\(--tf-bot-chat\) 55%, transparent\)/s
+    )
+  } finally {
+    dom.dispose()
+  }
+})
+
+test('Item 173: worker filho com cache miss acende dot âmbar e alerta o subcard mesmo com contexto baixo', async () => {
+  const snapshot = item170Snapshot()
+  const orcaDev = snapshot.bots.find((bot) => bot.id === 'bot-orca-dev')!
+  const workerB = orcaDev.activeWorkers.find((worker) => worker.dispatchId === 'ctx_h2')!
+  workerB.modelContextLimit = 1_000_000
+  workerB.rounds = { ...rounds([30_000, 50_000], NOW - 60_000), missCount: 1 }
+  const dom = createDom(snapshot)
+  try {
+    await mountPanelFrameFresh('item173-cache-miss')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    const card = sliceCard(dom.root.innerHTML, 'bot-orca-dev')
+    assert.ok(card.includes('<div class="bot-chat-child is-last" data-chat-child="ctx_h2" data-dom-key="chat-child:ctx_h2" data-tree-tone="alert">'))
+    assert.ok(card.includes('<span class="bot-chat-dot" data-tree-dot="alert" data-dom-key="chat-dot:ctx_h2" aria-hidden="true"></span>'))
+    assert.ok(card.includes('<div class="bot-chat-child" data-chat-child="ctx_h1" data-dom-key="chat-child:ctx_h1" data-tree-tone="healthy">'))
+    assert.ok(card.includes('<span class="bot-chat-dot" data-tree-dot="healthy" data-dom-key="chat-dot:ctx_h1" aria-hidden="true"></span>'))
   } finally {
     dom.dispose()
   }
@@ -4552,6 +4593,10 @@ test('Item 170: worker da Home/sem chat-pai não cria barra-pai falsa nem conect
     assert.ok(card.includes('Worker da Home'))
     assert.equal(card.includes('bot-secondary-chat-row'), false)
     assert.equal(card.includes('bot-chat-children'), false)
+    assert.equal(card.includes('bot-chat-child'), false)
+    assert.equal(card.includes('bot-chat-dot'), false)
+    assert.equal(card.includes('data-tree-tone'), false)
+    assert.equal(card.includes('data-tree-dot'), false)
     assert.equal(card.includes('data-chat-parent'), false)
     assert.equal(card.includes('data-chat-kind'), false)
     assert.ok(card.includes('data-recent-chat-slot="bot-home-orphan"></div>'))
@@ -4571,6 +4616,8 @@ test('Item 170: chats Handoff/diretos sem workers usam a mesma barra compacta se
     assert.ok(handoffOnly.includes('· há 2m'))
     assert.equal(handoffOnly.includes('○ '), false)
     assert.equal(handoffOnly.includes('bot-chat-children'), false)
+    assert.equal(handoffOnly.includes('bot-chat-child'), false)
+    assert.equal(handoffOnly.includes('bot-chat-dot'), false)
     assert.equal((handoffOnly.match(/class="bot-secondary-chat-row /g) ?? []).length, 1)
 
     const fallback = sliceCard(html, 'bot-handoff-fallback')
