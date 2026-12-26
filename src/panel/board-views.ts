@@ -619,7 +619,8 @@ export function activityOpenTargetButtonHtml(target: ActivityEventOpenTarget | n
       `data-open-workspace="${esc(target.workspaceId)}"`,
       `data-workspace-branch="${esc(target.branch ?? '')}"`,
       ...(target.identityKey ? [`data-workspace-identity="${esc(target.identityKey)}"`] : []),
-      ...(target.hostId ? [`data-workspace-host="${esc(target.hostId)}"`] : [])
+      ...(target.hostId ? [`data-workspace-host="${esc(target.hostId)}"`] : []),
+      ...(target.agentSessionId ? [`data-agent-session-id="${esc(target.agentSessionId)}"`] : [])
     ].join(' ')
     return `<button type="button" class="act-detail-btn" ${attrs} title="Abrir workspace/worker no Orca">Abrir worker/chat ↗</button>`
   }
