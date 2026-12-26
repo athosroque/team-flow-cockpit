@@ -474,6 +474,8 @@ export function rehydrateCompactSnapshot(
       collectSessionBotEntries(root.sessionBots, result, bots)
     }
     root.sessionBots = result
+  } else if (!isRecord(root.sessionBots)) {
+    root.sessionBots = {}
   }
 
   if (Array.isArray(root.items)) {

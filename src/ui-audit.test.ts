@@ -46,6 +46,7 @@ import { extractWireSnapshotAndColdStores } from './data/graph-builder'
 import { rehydrateCompactSnapshot } from './data/snapshot-codec'
 import { buildSampledBaseDeltaBars } from './data/usage-rounds'
 import { botChartHtml } from './panel/charts'
+import { isSnapshotPayload } from './panel/shared'
 
 const EXPECTED_SCENARIO_IDS = [
   'clean-home-idle',
@@ -2226,6 +2227,8 @@ test('Item 168 S5 compacto: fixture rica < 100 KiB e reidrata avatares/Base + Δ
   const original = scenario.snapshot
   const originalBytes = utf8ByteLength(JSON.stringify(original))
   const stores = extractWireSnapshotAndColdStores(original)
+  assert.equal('sessionBots' in (stores.wireSnapshot as unknown as Record<string, unknown>), false)
+  assert.equal(isSnapshotPayload(stores.wireSnapshot), true)
   const wireBytes = utf8ByteLength(JSON.stringify(stores.wireSnapshot))
   assert.ok(wireBytes < S5_COMPACT_BYTE_LIMIT, `${wireBytes} B`)
   assert.ok(wireBytes < originalBytes, `${wireBytes} B deveria ser menor que ${originalBytes} B`)

@@ -477,6 +477,19 @@ test('negativos: série vazia, rodada única pós-/clear, botAssets ausente/nulo
   })
 })
 
+test('rehydrateCompactSnapshot inicializa sessionBots vazio quando ausente sem botAssets', () => {
+  const { snapshot } = compactSnapshotFixture()
+  const withoutSessions = { ...(snapshot as Record<string, unknown>) }
+  delete withoutSessions.sessionBots
+  const rehydrated = rehydrateCompactSnapshot(withoutSessions as unknown as TelemetrySnapshot, null)
+  assert.deepEqual(rehydrated.sessionBots, {})
+  const rehydratedWithAssets = rehydrateCompactSnapshot(
+    withoutSessions as unknown as TelemetrySnapshot,
+    { assetsVersion: 'assets-test', bots: {} } satisfies BotStaticAssetsPayload
+  )
+  assert.deepEqual(rehydratedWithAssets.sessionBots, {})
+})
+
 function s5Rounds(
   count: number,
   baseAtMs: number,

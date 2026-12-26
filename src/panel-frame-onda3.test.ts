@@ -1,6 +1,8 @@
 import { assert, test } from 'orca/testing'
+import { extractWireSnapshotAndColdStores } from './data/graph-builder'
 import { PIPELINE_VIEW_STORAGE_KEY } from './data/kanban-esteira'
 import { botChartAreaForPatch } from './panel/bot-card-activity'
+import { isSnapshotPayload } from './panel/shared'
 import { panelState } from './panel/state'
 import type { ActivityFeedEvent, TelemetrySnapshot } from './types'
 
@@ -242,12 +244,16 @@ function compactSnapshot(revision = 1): TelemetrySnapshot {
   }
 }
 
+function wireSnapshot(revision = 1): TelemetrySnapshot {
+  return extractWireSnapshotAndColdStores(compactSnapshot(revision)).wireSnapshot
+}
+
 function assetsPayload(version = 'assets-v1') {
   return {
     assetsVersion: version,
     bots: {
-      'bot-compact': { avatar: 'assets/bot-mascots/A1.svg' },
-      'bot-ag': { avatar: 'assets/bot-mascots/A2.svg' }
+      'bot-compact': { avatar: 'assets/bot-mascots/A1.svg', roleLabel: 'Bot do time', folder: 'bot-compact' },
+      'bot-ag': { avatar: 'assets/bot-mascots/A2.svg', roleLabel: 'Bot do time', folder: 'bot-ag' }
     },
     sessionBots: {
       botIds: ['bot-compact', 'bot-ag'],
@@ -352,14 +358,15 @@ function createHarness(options: { initialSnapshot: TelemetrySnapshot; storage?: 
         requests.push({ name, input })
         if (name === 'snapshot:initial' || name === 'snapshot:refresh') return currentSnapshot
         if (name === 'assets:bots') {
+          const version = typeof currentSnapshot.assetsVersion === 'string' ? currentSnapshot.assetsVersion.trim() : ''
+          const resolvedVersion = version || 'assets-v1'
           const ifNone = typeof input?.ifNoneMatchAssetsVersion === 'string'
             ? input.ifNoneMatchAssetsVersion
             : ''
-          if (ifNone && ifNone === 'assets-v1') {
-            return { assetsVersion: 'assets-v1', bots: {}, notModified: true }
+          if (ifNone && ifNone === resolvedVersion) {
+            return { assetsVersion: resolvedVersion, bots: {}, notModified: true }
           }
-          const version = typeof currentSnapshot.assetsVersion === 'string' ? currentSnapshot.assetsVersion : 'assets-v1'
-          return assetsPayload(version)
+          return assetsPayload(resolvedVersion)
         }
         if (name === 'rounds:details') return roundDetailsResponse(input)
         if (name === 'activity:detail') {
@@ -432,23 +439,51 @@ function createHarness(options: { initialSnapshot: TelemetrySnapshot; storage?: 
   }
 }
 
+test('isSnapshotPayload aceita wireSnapshot S5 sem sessionBots e rejeita payloads sem assetsVersion', () => {
+  const stores = extractWireSnapshotAndColdStores(compactSnapshot(1))
+  const wire = stores.wireSnapshot as unknown as Record<string, unknown>
+  assert.equal('sessionBots' in wire, false)
+  assert.equal(typeof wire.assetsVersion, 'string')
+  assert.ok(String(wire.assetsVersion).trim().length > 0)
+  assert.equal(isSnapshotPayload(stores.wireSnapshot), true)
+  assert.equal(isSnapshotPayload({ ...wire, assetsVersion: undefined }), false)
+  assert.equal(isSnapshotPayload({ ...wire, assetsVersion: '   ' }), false)
+  assert.equal(isSnapshotPayload({ ...wire, assetsVersion: undefined, sessionBots: {} }), true)
+  assert.equal(isSnapshotPayload({ ...wire, sessionBots: null }), false)
+  assert.equal(isSnapshotPayload({ ...wire, sessionBots: 'invalido' }), false)
+  assert.equal(isSnapshotPayload({ ...wire, sessionBots: {} }), true)
+  assert.equal(isSnapshotPayload({ ...wire, sessionBots: [] }), false)
+})
+
 test('Onda 3 UI: reidratação S5 + cache assets:bots + popover lazy rounds:details + patch preservando estado', async () => {
+  const initialWire = wireSnapshot(1)
+  const initialAssetsVersion = typeof initialWire.assetsVersion === 'string' ? initialWire.assetsVersion : ''
   const harness = createHarness({
-    initialSnapshot: compactSnapshot(1),
+    initialSnapshot: initialWire,
     storage: { [PIPELINE_VIEW_STORAGE_KEY]: 'activity' }
   })
   try {
     await import('./panel-frame.ts')
     await flush(16)
 
-    // 1) Boot compacto S5: assets:bots uma vez, avatares/sessionBots/rounds reidratados.
+    // 1) Boot compacto S5 sem sessionBots: assets:bots uma vez, avatares/sessionBots/rounds reidratados.
+    assert.equal(harness.root.innerHTML.includes('Não foi possível carregar o snapshot'), false)
     assert.equal(harness.requests.filter((entry) => entry.name === 'assets:bots').length, 1)
-    assert.equal(panelState.botAssets?.assetsVersion, 'assets-v1')
+    assert.equal(panelState.botAssets?.assetsVersion, initialAssetsVersion)
     assert.equal(panelState.snapshot?.bots[0]?.avatar?.src, 'assets/bot-mascots/A1.svg')
     assert.equal(panelState.snapshot?.sessionBots?.['sess-chat-1']?.botId, 'bot-compact')
     const rounds = panelState.snapshot?.bots[0]?.chatRounds?.rounds ?? []
     assert.equal(rounds.length, 3)
     assert.equal(rounds[1]?.atMs, rounds[0]!.atMs + 10_000)
+    assert.ok(harness.root.innerHTML.includes('A1.svg'))
+
+    // 1b) Refresh real via snapshot:refresh também aceita S5 sem sessionBots sem cair na tela de erro.
+    const { manualRefresh } = await import('./panel/actions')
+    await manualRefresh()
+    await flush(8)
+    assert.equal(harness.requests.some((entry) => entry.name === 'snapshot:refresh'), true)
+    assert.equal(harness.root.innerHTML.includes('Não foi possível carregar o snapshot'), false)
+    assert.equal(panelState.snapshot?.bots[0]?.avatar?.src, 'assets/bot-mascots/A1.svg')
     assert.ok(harness.root.innerHTML.includes('A1.svg'))
 
     harness.clickRoot({ botChartToggle: 'bot-compact' })
@@ -483,10 +518,10 @@ test('Onda 3 UI: reidratação S5 + cache assets:bots + popover lazy rounds:deta
     assert.equal(itemRequest?.input?.itemUid, 'local:bot-compact:70')
 
     // 4) Cache de assets:bots não refaz RPC na mesma versão, mas refaz em versão nova.
-    harness.emitSnapshot(compactSnapshot(2))
+    harness.emitSnapshot(wireSnapshot(2))
     await flush(6)
     assert.equal(harness.requests.filter((entry) => entry.name === 'assets:bots').length, 1)
-    const nextVersion = compactSnapshot(3)
+    const nextVersion = wireSnapshot(3)
     nextVersion.assetsVersion = 'assets-v2'
     harness.emitSnapshot(nextVersion)
     await flush(10)
@@ -538,7 +573,7 @@ test('Onda 3 UI: reidratação S5 + cache assets:bots + popover lazy rounds:deta
     assert.equal(detailsRequests().length, 1)
 
     // 7) patchTelemetryDom durante refresh preserva popover aberto, barra e cache.
-    const sameRevision = compactSnapshot(1)
+    const sameRevision = wireSnapshot(1)
     sameRevision.assetsVersion = 'assets-v2'
     harness.emitSnapshot(sameRevision)
     await flush(4)

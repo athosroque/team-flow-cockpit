@@ -184,14 +184,19 @@ export function workerItemOpenKey(worker: WorkerExecution, parentBot: BotNode): 
 export function isSnapshotPayload(value: unknown): value is TelemetrySnapshot {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const record = value as Record<string, unknown>
-  return (
+  const baseValid =
     typeof record.revision === 'number' &&
     Number.isFinite(record.revision) &&
     typeof record.generatedAtMs === 'number' &&
     Array.isArray(record.bots) &&
-    Array.isArray(record.items) &&
-    Boolean(record.sessionBots && typeof record.sessionBots === 'object')
-  )
+    Array.isArray(record.items)
+  if (!baseValid) return false
+  if (record.sessionBots !== undefined) {
+    return Boolean(
+      record.sessionBots && typeof record.sessionBots === 'object' && !Array.isArray(record.sessionBots)
+    )
+  }
+  return typeof record.assetsVersion === 'string' && record.assetsVersion.trim().length > 0
 }
 
 export function esc(value: unknown): string {
