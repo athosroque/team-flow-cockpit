@@ -206,6 +206,7 @@ export interface PanelStrings {
   botCardHandoffChatLabel: string
   chatParentTagChat: string
   chatSessionDetailsLabel: string
+  chatSessionReturnLabel: string
   chatParentOriginTooltip: (sender: string) => string
   chatParentBotTooltip: string
   chatParentTimeNow: string
@@ -483,6 +484,7 @@ const PT_BR: PanelStrings = {
   botCardHandoffChatLabel: 'Chat de handoff',
   chatParentTagChat: 'Chat',
   chatSessionDetailsLabel: 'Detalhes',
+  chatSessionReturnLabel: 'Retorno',
   chatParentOriginTooltip: (sender) => `Abrir chat de origem: ${sender}`,
   chatParentBotTooltip: 'Abrir chat do bot',
   chatParentTimeNow: 'agora',
@@ -765,6 +767,7 @@ const EN: PanelStrings = {
   botCardHandoffChatLabel: 'Handoff chat',
   chatParentTagChat: 'Chat',
   chatSessionDetailsLabel: 'Details',
+  chatSessionReturnLabel: 'Return',
   chatParentOriginTooltip: (sender) => `Open origin chat: ${sender}`,
   chatParentBotTooltip: 'Open bot chat',
   chatParentTimeNow: 'now',

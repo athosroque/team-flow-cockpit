@@ -14,6 +14,7 @@ import type {
 } from '../types'
 import { agentIconFor } from './agent-icons'
 import { normalizeSearchQuery } from './cockpit-search'
+import { splitReturnSubjectBody, truncateWordBoundaryText } from './pedido-text'
 import { formatDurationCoarse } from './usage-format'
 import {
   engineLabel,
@@ -388,12 +389,13 @@ function buildDoneTimelineNodes(
       reportValue && typeof reportValue === 'object'
         ? (reportValue as { subject?: unknown; body?: unknown })
         : undefined
-    const reportSubject = nonEmptyString(report?.subject)
+    const splitReport = splitReturnSubjectBody(report?.subject, report?.body)
+    const reportSubject = nonEmptyString(splitReport.subject)
     const reportBody =
-      nonEmptyString(report?.body) ??
+      nonEmptyString(splitReport.body) ??
       (typeof reportValue === 'string' ? nonEmptyString(reportValue) : undefined)
     const reportSummary = reportBody
-      ? clampText(reportBody.replace(/\s+/g, ' ').trim(), 200)
+      ? truncateWordBoundaryText(reportBody.replace(/\s+/g, ' ').trim(), 200)
       : undefined
     const title = nonEmptyString(link.title) ?? reportSubject
     const state = nonEmptyString(link.state)

@@ -1482,7 +1482,11 @@ a.pr-pill:hover { filter: brightness(1.08); }
   min-width: 0;
 }
 .thread-session-extra:empty { display: none; }
-.thread-session-toggle-label { margin-left: 3px; }
+.pa-bot-list .thread-session-details > .thread-session-extra {
+  margin-left: calc(var(--tf-tree-wire-x) + 16px);
+  justify-content: flex-start;
+}
+.thread-session-toggle-label { white-space: nowrap; }
 .thread-session-extra-meta {
   display: inline-flex;
   align-items: center;
@@ -4649,7 +4653,8 @@ a.pr-pill:hover { filter: brightness(1.08); }
   .bot-secondary-chat-meta, .bot-secondary-chat-state { font-size: 9px; }
   .bot-chat-children { --tf-tree-wire-x: 16px; }
   .pa-bot-list .thread.session > .task-checklist-slot.bot-chat-tasks-aligned,
-  .pa-bot-list .bot-card > .task-checklist-slot.bot-chat-tasks-aligned {
+  .pa-bot-list .bot-card > .task-checklist-slot.bot-chat-tasks-aligned,
+  .pa-bot-list .thread-session-details > .thread-session-extra {
     margin-left: 32px;
   }
   .pill.bot-activity-pill { font-size: 9px; }

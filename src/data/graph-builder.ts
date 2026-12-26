@@ -145,6 +145,7 @@ export {
   workerStateLabel,
   workerStateTone
 } from './view-helpers'
+import { splitReturnSubjectBody } from './pedido-text'
 export type {
   PrLabelInput,
   TimelineCollapsedRun,
@@ -1316,8 +1317,16 @@ function currentToolForDispatch(input: BuildInput, dispatchId?: string): string 
   const dispatch = (dispatchId ?? '').trim()
   if (!dispatch) return undefined
   const rawWorker = input.workers.find((worker) => worker.dispatchId === dispatch)
-  const tree = rawWorker?.workspace ? findWorktree(input.worktrees, rawWorker.workspace) : undefined
-  const tool = (pickWorktreeAgent(tree?.agents)?.toolName ?? '').trim()
+  if (!rawWorker || terminalOutcomeOfRawWorker(rawWorker)) return undefined
+  const tree = rawWorker.workspace ? findWorktree(input.worktrees, rawWorker.workspace) : undefined
+  const tool = (
+    resolveWorktreeAgentForWorker(
+      tree?.agents,
+      rawWorker,
+      false,
+      workspaceWorkerCount(input, rawWorker) <= 1
+    )?.toolName ?? ''
+  ).trim()
   return tool ? short(tool, 40) : undefined
 }
 
@@ -1592,7 +1601,10 @@ export function deriveItemOrigin(
         link.kind === 'handoff' ||
         /handoff|delegad|repass/i.test(`${link.kind} ${link.title ?? ''}`)
     )
-    .flatMap((link) => [link.title, link.ref, link.report?.subject, link.report?.body])
+    .flatMap((link) => {
+      const split = splitReturnSubjectBody(link.report?.subject, link.report?.body)
+      return [link.title, link.ref, split.subject, split.body]
+    })
     .map((value) => (typeof value === 'string' ? value.trim() : ''))
     .filter(Boolean)
     .join(' ')
@@ -1931,7 +1943,7 @@ function workspaceParts(workspace: string | null | undefined): { id?: string; la
   }
 }
 
-function findWorktree(worktrees: RawWorktree[], workspace: string | null | undefined) {
+function findWorktree(worktrees: readonly RawWorktree[], workspace: string | null | undefined) {
   if (!workspace) return undefined
   const value = workspace.trim()
   const base = value.split('::')[0]
@@ -1988,6 +2000,120 @@ function pickWorktreeAgent(
   return list.reduce<RawWorktreeAgent | undefined>(
     (latest, agent) => (latest == null || agentActivityAt(agent) >= agentActivityAt(latest) ? agent : latest),
     undefined
+  )
+}
+
+const IDENTITY_UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
+const IDENTITY_FIELD_KEY_RE = /(?:session|terminal|handle|address)/i
+
+function addIdentityToken(target: Set<string>, value: unknown): void {
+  if (typeof value !== 'string') return
+  const raw = value.trim()
+  if (!raw) return
+  target.add(raw.toLowerCase())
+  target.add(raw.replace(/^--(?:terminal|handle|session)\s+/i, '').trim().toLowerCase())
+  for (const match of raw.matchAll(IDENTITY_UUID_RE)) target.add(match[0].toLowerCase())
+  for (const sessionId of extractOrcaSessionIds(raw)) target.add(sessionId)
+  const normalized = normalizeOrcaSessionId(raw)
+  if (normalized) target.add(normalized)
+}
+
+function identityTokensFromRecord(
+  record: Record<string, unknown>,
+  includeDispatch: boolean
+): Set<string> {
+  const tokens = new Set<string>()
+  for (const [key, value] of Object.entries(record)) {
+    if (typeof value !== 'string' || !value.trim()) continue
+    if (IDENTITY_FIELD_KEY_RE.test(key) || (includeDispatch && key === 'dispatchId')) {
+      addIdentityToken(tokens, value)
+    }
+  }
+  return tokens
+}
+
+function worktreeAgentIdentityTokens(agent: RawWorktreeAgent): Set<string> {
+  return identityTokensFromRecord(agent as unknown as Record<string, unknown>, false)
+}
+
+function workerIdentityTokens(raw: RawWorker): Set<string> {
+  return identityTokensFromRecord(raw as unknown as Record<string, unknown>, true)
+}
+
+/**
+ * Agente do worktree pertencente a ESTE worker, casado só por identidade única
+ * (`sessionId`/`orcaSessionId`/`address` x `terminal`/`handle`). Nunca escolhe um
+ * agente qualquer do mesmo `worktreePath`/`workspaceId`.
+ */
+function pickWorktreeAgentForWorker(
+  agents: RawWorktreeAgent[] | undefined,
+  raw: RawWorker | undefined
+): RawWorktreeAgent | undefined {
+  if (!raw) return undefined
+  const tokens = workerIdentityTokens(raw)
+  if (tokens.size === 0) return undefined
+  const matched = (agents ?? []).filter((agent) => {
+    const agentTokens = worktreeAgentIdentityTokens(agent)
+    for (const token of agentTokens) {
+      if (tokens.has(token)) return true
+    }
+    return false
+  })
+  return matched.length > 0 ? pickWorktreeAgent(matched) : undefined
+}
+
+function isTerminalWorktreeAgent(agent: RawWorktreeAgent): boolean {
+  const state = (agent.state ?? '').trim().toLowerCase()
+  return state === 'done' || state === 'idle' || state === 'inactive' || state === 'exited' || state === 'succeeded'
+}
+
+function resolveWorktreeAgentForWorker(
+  agents: RawWorktreeAgent[] | undefined,
+  raw: RawWorker | undefined,
+  concluded: boolean,
+  allowFallback = true
+): RawWorktreeAgent | undefined {
+  const matched = pickWorktreeAgentForWorker(agents, raw)
+  if (matched) return concluded && !isTerminalWorktreeAgent(matched) ? undefined : matched
+  if (!allowFallback) return undefined
+  if (concluded) {
+    const list = agents ?? []
+    return list.length === 1 && isTerminalWorktreeAgent(list[0]) ? list[0] : undefined
+  }
+  return pickWorktreeAgent(agents)
+}
+
+function workspaceWorkerCount(
+  input: { workers: readonly RawWorker[]; worktrees: readonly RawWorktree[] },
+  raw: RawWorker | undefined
+): number {
+  if (!raw) return 0
+  const tree = raw.workspace ? findWorktree(input.worktrees, raw.workspace) : undefined
+  const key = tree?.worktreeId ?? (raw.workspace ?? '').trim()
+  if (!key) return 0
+  let count = 0
+  for (const candidate of input.workers) {
+    if (!isActiveWorker(candidate)) continue
+    const candidateTree = candidate.workspace
+      ? findWorktree(input.worktrees, candidate.workspace)
+      : undefined
+    const candidateKey = candidateTree?.worktreeId ?? (candidate.workspace ?? '').trim()
+    if (candidateKey === key) count += 1
+  }
+  return count
+}
+
+function terminalOutcomeOfRawWorker(raw: RawWorker): boolean {
+  return Boolean(
+    workerTerminalOutcome({
+      state: raw.state,
+      rawState: raw.state,
+      liveness: raw.liveness,
+      status: raw.status,
+      outcome: raw.outcome,
+      terminalState: raw.terminalState,
+      finishedAt: raw.finishedAt
+    })
   )
 }
 
@@ -2356,13 +2482,15 @@ function childrenFor(agent: RawWorktreeAgent | undefined): WorkerChild[] | undef
 function attentionFor(
   worktree: RawWorktree | undefined,
   agent: RawWorktreeAgent | undefined,
-  show: WorkerShowInfo | undefined
+  show: WorkerShowInfo | undefined,
+  includeWorktreeStatus = true
 ): Pick<WorkerExecution, 'permissionBlocked' | 'interrupted' | 'attentionCategories'> {
   const categories = (show?.attentionCategories ?? [])
     .map((category) => category.trim().toLowerCase())
     .filter(Boolean)
   const permissionBlocked =
-    (worktree?.status ?? '').toLowerCase() === 'permission' || categories.includes('permission')
+    (includeWorktreeStatus && (worktree?.status ?? '').toLowerCase() === 'permission') ||
+    categories.includes('permission')
   const interrupted = Boolean(agent?.interrupted)
   const result: Pick<WorkerExecution, 'permissionBlocked' | 'interrupted' | 'attentionCategories'> = {}
   if (permissionBlocked) result.permissionBlocked = true
@@ -2384,7 +2512,8 @@ function executionRichness(
   agent: RawWorktreeAgent | undefined,
   worktree: RawWorktree | undefined,
   kind: ExecutionKind = 'worker',
-  chatActivityAt?: number | null
+  chatActivityAt?: number | null,
+  options: { allowWorktreeOutput?: boolean } = {}
 ): Pick<
   WorkerExecution,
   'toolName' | 'toolInput' | 'fullToolText' | 'lastMessage' | 'fullLastMessage' | 'stateStartedAtMs' | 'lastOutputAtMs' | 'structuredHostOwned' | 'children'
@@ -2407,9 +2536,10 @@ function executionRichness(
   const structured = kind === 'session' || agent?.structuredHostOwned === true
   if (structured) result.structuredHostOwned = true
   const agentActivity = latestTimestamp(agent?.updatedAt, stateStarted)
+  const worktreeOutput = options.allowWorktreeOutput === false ? undefined : worktree?.lastOutputAt
   const lastOutputAtMs = structured
     ? latestTimestamp(agentActivity, kind === 'session' ? chatActivityAt : undefined)
-    : latestTimestamp(worktree?.lastOutputAt, agentActivity)
+    : latestTimestamp(worktreeOutput, agentActivity)
   if (lastOutputAtMs != null) result.lastOutputAtMs = lastOutputAtMs
   const children = childrenFor(agent)
   if (children) result.children = children
@@ -2668,7 +2798,15 @@ function buildWorkerExecutions(
     const itemContext = dispatchItems.get(raw.dispatchId)
     const link = itemContext?.link
     const show = input.workerShows[raw.dispatchId]
-    const worktreeAgent = pickWorktreeAgent(worktree?.agents)
+    const baseState = workerState(raw, show)
+    const concludedWorker =
+      terminalOutcomeOfRawWorker(raw) || baseState === 'succeeded' || baseState === 'failed'
+    const worktreeAgent = resolveWorktreeAgentForWorker(
+      worktree?.agents,
+      raw,
+      concludedWorker,
+      workspaceWorkerCount(input, raw) <= 1
+    )
     const engineHint =
       worktreeAgent?.agent ??
       worktreeAgent?.agentType ??
@@ -2710,8 +2848,12 @@ function buildWorkerExecutions(
       show?.progressNote?.trim() ||
       worktreeAgent?.lastAssistantMessage?.trim() ||
       undefined
-    const attention = attentionFor(worktree, worktreeAgent, show)
-    const baseState = workerState(raw, show)
+    const attention = attentionFor(
+      worktree,
+      concludedWorker ? undefined : worktreeAgent,
+      show,
+      !concludedWorker
+    )
     const hostId = (
       raw.hostId != null
         ? raw.hostId
@@ -2770,7 +2912,9 @@ function buildWorkerExecutions(
       ...(itemContext ? { itemNumber: itemContext.itemNumber, itemTitle: clampText(itemContext.itemTitle) } : {}),
       ...(taskTitle ? { title: short(taskTitle, 200), fullTitle: clampText(taskTitle) } : {}),
       ...(progressRaw ? { progressHint: short(progressRaw, 200), fullProgressHint: clampText(progressRaw) } : {}),
-      ...executionRichness(worktreeAgent, worktree, 'worker'),
+      ...executionRichness(worktreeAgent, worktree, 'worker', undefined, {
+        allowWorktreeOutput: !concludedWorker
+      }),
       ...attention,
       ...(attentionSignal.kind !== 'ok' ? { attentionKind: attentionSignal.kind } : {}),
       ...(attentionSignal.summary ? { failureSummary: attentionSignal.summary } : {}),
@@ -3346,7 +3490,13 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       }
       latestWorkspace = workspace
     }
-    const worktreeAgent = pickWorktreeAgent(tree?.agents)
+    const concludedTimelineWorker = rawWorker ? terminalOutcomeOfRawWorker(rawWorker) : false
+    const worktreeAgent = resolveWorktreeAgentForWorker(
+      tree?.agents,
+      rawWorker,
+      concludedTimelineWorker,
+      workspaceWorkerCount(input, rawWorker) <= 1
+    )
     const show = input.workerShows[dispatchId]
     const agentSource = pickWorkerAgentSource(
       rawWorker?.agent,
@@ -3373,7 +3523,8 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
     const stateValue = latestDispatchStateValue(link, rawWorker, tree)
     const stateBadge = workerStateLabel(stateValue)
     const failed = dispatchFailed(link, stateValue)
-    const rawTaskTitle = cleanText(link.title) ?? cleanText(link.report?.subject)
+    const splitReport = splitReturnSubjectBody(link.report?.subject, link.report?.body)
+    const rawTaskTitle = cleanText(link.title) ?? cleanText(splitReport.subject)
     const decorativeTaskTitle = cleanDecorativeTitle(rawTaskTitle, input.item.title)
     const timelineReferenceMs =
       validTimestamp(link.startedAt) ??
@@ -3388,7 +3539,7 @@ export function buildItemTimeline(input: TimelineBuildInput): ItemTimeline {
       reason: link.reason,
       attentionCategories: show?.attentionCategories,
       permissionBlocked:
-        (tree?.status ?? '').toLowerCase() === 'permission' ||
+        (!concludedTimelineWorker && (tree?.status ?? '').toLowerCase() === 'permission') ||
         (show?.attentionCategories ?? []).some(
           (category) => category.trim().toLowerCase() === 'permission'
         ),

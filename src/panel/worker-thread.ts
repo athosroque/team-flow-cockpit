@@ -8,7 +8,7 @@ import {
 } from '../data/chat-parent'
 import { resolveChatOrigin, type ChatOriginSender, type ChatOriginSource } from '../data/chat-origin'
 import { getPanelStrings, type PanelStrings } from '../data/i18n'
-import { cleanPedidoText, cleanPedidoTooltip, truncatePedidoText } from '../data/pedido-text'
+import { cleanPedidoText, cleanPedidoTooltip, splitReturnSubjectBody, truncatePedidoText } from '../data/pedido-text'
 import { friendlyWorkerLabel, friendlyWorkerTag, resolveLinkedItemForWorker, reviewStatusForItem, technicalIdCopyTitle } from '../data/subcard-view'
 import { hasTaskChecklist, isTaskChecklistExpandable, resolveTaskChecklistExpanded, taskChecklistKey } from '../data/task-checklist-view'
 import { renderTerminalPeekHtml, shouldOfferTerminalPeek } from '../data/terminal-peek-view'
@@ -674,12 +674,17 @@ export function agentMailPedidoHtml(
     : ''
   const senderName =
     cleanPedidoTooltip(agentMailSenderName(mail, options.senderOverride)) ?? 'Agente'
-  const subjectFull = cleanPedidoTooltip(mail.subject) || senderName
   const duplicateSubject = cleanPedidoTooltip(options.duplicateSubject ?? '')
+  const rawSubjectClean = cleanPedidoTooltip(mail.subject) || senderName
+  const splitReturn = splitReturnSubjectBody(
+    rawSubjectClean,
+    complementaryMailBodyText(mail, rawSubjectClean, duplicateSubject)
+  )
+  const subjectFull = cleanPedidoTooltip(splitReturn.subject) || senderName
   const subjectIsDuplicate = Boolean(
     subjectFull && duplicateSubject && isDuplicatePedidoSubject(subjectFull, duplicateSubject)
   )
-  const complement = complementaryMailBodyText(mail, subjectFull, duplicateSubject)
+  const complement = splitReturn.body
   const extra = workerReturn
     ? complement
       ? stripRepeatedReturnPrefix(complement, subjectFull, duplicateSubject)
@@ -915,6 +920,8 @@ export function workerThread(
   } else if (isWorkerFinishedByReturn(worker, relatedWorkers)) {
     worker = { ...worker, state: 'succeeded', rawState: 'succeeded' }
   }
+  const normalizedTerminal = workerTerminalOutcome(worker)
+  const concludedWorker = normalizedTerminal === 'succeeded' || worker.state === 'succeeded'
   const activeLocale = activePanelLocale(panelState.snapshot)
   const str = getPanelStrings(activeLocale)
   const thresholds = resolveThresholds(panelState.snapshot?.thresholds)
@@ -966,12 +973,14 @@ export function workerThread(
   const linkedItemKey = linkedItem ? itemOpenKey(linkedItem, panelState.snapshot) : ''
   const hasExplicitItemNumber = Boolean(linkedItem) || (typeof worker.itemNumber === 'number' && worker.itemNumber > 0)
   const workerFallbackTitle = workerReadableTitle(worker)
+  const workerTitleItemNumber =
+    linkedItem?.number ?? (typeof worker.itemNumber === 'number' ? worker.itemNumber : undefined)
   const workerTitle = hasExplicitItemNumber
-    ? stripRedundantItemTitlePrefix(workerFallbackTitle)
+    ? stripRedundantItemTitlePrefix(workerFallbackTitle, workerTitleItemNumber)
     : workerFallbackTitle
   const workerTitleFullSource = (worker.fullTitle ?? worker.title ?? '').trim() || workerTitle
   const workerTitleFullRaw = hasExplicitItemNumber
-    ? stripRedundantItemTitlePrefix(workerTitleFullSource)
+    ? stripRedundantItemTitlePrefix(workerTitleFullSource, workerTitleItemNumber)
     : workerTitleFullSource
   const title = isSession ? '' : esc(workerTitle)
   const titleText = isSession
@@ -1002,7 +1011,7 @@ export function workerThread(
     ? `${activeStateVerb}${elapsed ? ` · ${elapsed}` : ''}${totalDuration ? ` · ${totalDuration}` : ''}`
     : `${threadStatusTitle(worker)}${elapsed ? ` · ${elapsed}` : ''}${totalDuration ? ` · ${totalDuration}` : ''}`
   const stateStartTitle = startedAt ? `Início: ${formatBrasiliaDateTime(startedAt)}` : ''
-  const hasTool = Boolean(worker.toolName || worker.toolInput)
+  const hasTool = !normalizedTerminal && Boolean(worker.toolName || worker.toolInput)
   const headToolHtml =
     !isSession && hasTool
       ? `<span class="thread-head-tool">${toolPillHtml(worker.toolName, worker.toolInput, worker.fullToolText)}</span>`
@@ -1086,8 +1095,10 @@ export function workerThread(
     ? `<span class="thread-legend-sep" aria-hidden="true">·</span><span class="thread-ws" title="${esc(wsTitle || worker.workspaceId || worktreeLabel)}">🌿 <span class="thread-ws-name">${esc(worktreeLabel || '—')}</span>${branch && !branchRedundant ? ` <code title="${esc(rawBranch)}">${esc(branch)}</code>` : ''}</span>`
     : ''
   const legendHtml = `<div class="thread-legend" data-dom-key="thread-legend:${esc(worker.dispatchId)}">${workerIdentityHtml}${copyButtonHtml}${worktreeInline}</div>`
+  const hideConcludedAwaiting =
+    concludedWorker && /^⏳\s*Aguardando(?:\s|$)/u.test(reviewStatus?.label ?? '')
   const reviewStatusHtml =
-    reviewStatus && !activelyExecuting
+    reviewStatus && !activelyExecuting && !hideConcludedAwaiting
       ? `<span class="pill thread-review-status ${reviewStatus.tone}" title="${esc(reviewStatus.title)}">${esc(reviewStatus.label)}</span>`
       : ''
   const promptFull = (worker.fullPrompt ?? worker.prompt ?? '').trim()
@@ -1251,12 +1262,10 @@ export function workerThread(
         ? ''
         : workerModelHtml(worker)
     const hasSessionExtrasVisible = Boolean(sessionModelHtml || tasksToggle || staleIsVisible)
-    const toggleLabel =
-      hasSessionBodyDetail && !hasSessionExtrasVisible
-        ? `<span class="thread-session-toggle-label">${esc(str.chatSessionDetailsLabel)}</span>`
-        : ''
+    const hasReturnMail = Boolean(showPedido && pedidoMail && pedidoMail.mailType === 'worker_done')
+    const sessionToggleLabel = hasReturnMail ? str.chatSessionReturnLabel : str.chatSessionDetailsLabel
     const sessionToggle = hasSessionBodyDetail
-      ? `<button type="button" class="thread-toggle thread-session-toggle" data-toggle-thread="${esc(worker.dispatchId)}" aria-expanded="${expanded ? 'true' : 'false'}" title="${expanded ? 'Recolher' : 'Expandir'} thread">${arrow}${toggleLabel}</button>`
+      ? `<button type="button" class="thread-toggle thread-session-toggle" data-toggle-thread="${esc(worker.dispatchId)}" aria-expanded="${expanded ? 'true' : 'false'}" title="${expanded ? 'Recolher' : 'Expandir'} thread">${arrow} <span class="thread-session-toggle-label">${esc(sessionToggleLabel)}</span></button>`
       : ''
     const sessionLineVisible = hasSessionBodyDetail || hasSessionExtrasVisible
     const stalePart = sessionLineVisible ? staleMarkup : ''

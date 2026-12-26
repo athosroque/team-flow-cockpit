@@ -1398,11 +1398,10 @@ export function buildBotCardVisibility() {
         textNotIncludes: ['Aguardando', 'rodando']
       },
       {
-        id: 'retorno-worker-waiting-item-l2',
+        id: 'retorno-worker-concluded-no-waiting-badge',
         scopeBot: 'bot-vis-retorno',
-        selector: '.bot-chat-child[data-chat-child="ctx_ui177_done"] .thread-row-2-meta .thread-review-status.st-wait',
-        count: 1,
-        textIncludes: ['⏳ Aguardando']
+        selector: '.bot-chat-child[data-chat-child="ctx_ui177_done"] .thread-row-2-meta .thread-review-status',
+        maxCount: 0
       },
       {
         id: 'retorno-session-tasks-below-children',

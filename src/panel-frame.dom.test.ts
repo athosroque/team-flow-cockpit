@@ -5545,8 +5545,8 @@ test('Item 176: L1 do worker exibe só status do worker, status do item fica na 
     assert.equal(meta![1].includes('thread-review-status'), false)
     assert.equal(meta![1].includes('Aguardando'), false)
     assert.equal(row1.includes('thread-head-badges'), false)
-    assert.ok(row2.includes('thread-review-status st-wait'))
-    assert.ok(row2.includes('Aguardando'))
+    assert.equal(row2.includes('thread-review-status'), false)
+    assert.equal(row2.includes('Aguardando'), false)
     assert.ok(thread.includes('class="thread st-done is-worker-linked"'))
     assert.equal((card.match(/data-dom-key="chat-dot:ctx_h1"/g) ?? []).length, 1)
     assert.equal((card.match(/data-dom-key="chat-dot:ctx_h2"/g) ?? []).length, 1)
@@ -5730,7 +5730,11 @@ function item177WorkerReturnSnapshot(): TelemetrySnapshot {
     rawState: 'working',
     startedAtMs: NOW - 12_000,
     lastOutputAtMs: NOW - 2_000,
-    itemNumber: 176
+    itemNumber: 176,
+    toolName: 'read_file',
+    toolInput: 'SKILL.md',
+    fullToolText: 'read_file: SKILL.md',
+    currentTool: 'Read · SKILL.md'
   }
   const running: WorkerExecution = {
     ...item145Worker('bot-handoff-175', 'Orca-Dev', 'ctx_run_177', 'opencode', 'Worker rodando 177'),
@@ -5795,8 +5799,12 @@ test('Item 177: worker com worker_done no Retorno não fica ativo, mostra Conclu
     assert.ok(doneMeta.includes('thread-state'))
     assert.equal(doneMeta.includes('thread-review-status'), false)
     assert.ok(doneThread.includes('class="thread st-done is-worker-linked"'))
-    assert.ok(doneRow2.includes('thread-review-status st-wait'))
-    assert.ok(doneRow2.includes('⏳ Aguardando'))
+    assert.equal(doneRow2.includes('thread-review-status'), false)
+    assert.equal(doneRow2.includes('⏳ Aguardando'), false)
+    assert.equal(doneThread.includes('tool-pill'), false)
+    assert.equal(doneThread.includes('thread-head-tool'), false)
+    assert.equal(doneThread.includes('Lendo'), false)
+    assert.equal(doneThread.includes('SKILL.md'), false)
 
     const runThread = sliceThread(html, 'ctx_run_177')
     const runRow1 = runThread.slice(
@@ -5844,6 +5852,7 @@ test('Item 177: Retorno separa título/corpo distintos, deduplica prefixo repeti
     const card = html()
     assert.ok(card.includes('>Retorno</span>'))
     assert.ok(card.includes('>worker_done</span>'))
+    assert.ok(card.includes('thread-session-toggle-label">Retorno</span>'))
     assert.ok(card.includes('class="pedido-mail-subject"'))
     assert.ok(card.includes('PR #72 aberto</span>\n<span class="pedido-mail-extra"'))
     assert.equal(card.includes('PR #72 aberto Estágio 3 concluído'), false)

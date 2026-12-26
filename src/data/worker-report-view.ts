@@ -4,6 +4,7 @@
 import type { WorkerReportDetails, WorkerReportInput } from '../types'
 import { renderDescriptionHtml } from './drawer-text'
 import { resolveDispatchLifecycleState } from './item-delegations'
+import { splitReturnSubjectBody } from './pedido-text'
 import { formatDurationPrecise } from './usage-format'
 import {
   formatBrasiliaDateTime,
@@ -126,8 +127,9 @@ function reportBodyHtml(
   input: WorkerReportInput
 ): string {
   const dispatchId = (details?.dispatchId ?? input.dispatchId ?? '').trim()
-  const subject = (details?.subject ?? '').trim()
-  const body = (details?.body ?? '').trim()
+  const split = splitReturnSubjectBody(details?.subject, details?.body)
+  const subject = split.subject.trim()
+  const body = split.body.trim()
   if (subject || body) {
     const subjectHtml = subject
       ? `<div class="worker-report-subject" title="${escapeHtml(subject)}">${escapeHtml(subject)}</div>`

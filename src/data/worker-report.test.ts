@@ -555,6 +555,21 @@ test('worker-report-reader: handle reutilizado não herda worker_done de outro d
   }
 })
 
+test('Item 168: Retorno separa assunto colado ao corpo e não repete o assunto no corpo', () => {
+  const html = renderWorkerReportHtml(
+    {
+      dispatchId: 'ctx_glue_168',
+      found: true,
+      subject: 'Entrega pronta',
+      body: 'Entrega prontaCorpo detalhado do worker'
+    },
+    { dispatchId: 'ctx_glue_168' }
+  )
+  assert.ok(html.includes('Entrega pronta'))
+  assert.ok(html.includes('Corpo detalhado do worker'))
+  assert.equal(html.includes('Entrega prontaCorpo'), false)
+})
+
 test('bridge openBotChat abre o chat específico do bot local via CLI e devolve erro claro quando falha', async () => {
   const calls: string[][] = []
   const exec = ((_file: string, args: string[], _options: unknown, cb: Function) => {

@@ -239,8 +239,81 @@ export function selectPedidoText(
 
 export const MAX_CARD_PEDIDO_CHARS = 120
 
-/** Trunca o Pedido exibido no card com reticência limpa (`…`), sem cortar palavra ao meio. */
-export function truncatePedidoText(
+function returnComparableText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/(?:\s*(?:\.{3,}|…))+$/u, '')
+    .trim()
+}
+
+function stripLeadingReturnPrefix(raw: string, targetNorm: string): string | undefined {
+  const chars = Array.from(raw)
+  let norm = ''
+  let matchedCount = -1
+  for (let index = 0; index < chars.length; index += 1) {
+    const folded = chars[index].normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    for (const piece of folded) {
+      if (/\s/.test(piece)) {
+        if (!norm || norm.endsWith(' ')) continue
+        norm += ' '
+      } else {
+        norm += piece
+      }
+    }
+    const trimmed = norm.trim()
+    if (matchedCount < 0) {
+      if (trimmed === targetNorm) matchedCount = index + 1
+      else if (!targetNorm.startsWith(trimmed)) return undefined
+    } else if (trimmed !== targetNorm) {
+      break
+    }
+  }
+  if (matchedCount < 0) return undefined
+  return raw.slice(chars.slice(0, matchedCount).join('').length)
+}
+
+/**
+ * Separa assunto e corpo de um Retorno mesmo quando vieram colados sem separador
+ * (`AssuntoCorpo`) ou quando o corpo repete o assunto no início.
+ */
+export function splitReturnSubjectBody(
+  subjectRaw: string | null | undefined,
+  bodyRaw: string | null | undefined
+): { subject: string; body: string } {
+  const rawSubject = String(subjectRaw ?? '').replace(/\r\n?/g, '\n').trim()
+  let subject = collapse(rawSubject)
+  let body = String(bodyRaw ?? '').replace(/\r\n?/g, '\n').trim()
+  if (rawSubject.includes('\n')) {
+    const lines = rawSubject.split('\n')
+    subject = collapse(lines.shift() ?? '')
+    const remainder = lines.join('\n').trim()
+    if (remainder) body = body ? `${remainder}\n${body}` : remainder
+  }
+  if (!subject || !body) return { subject, body }
+  const subjectNorm = returnComparableText(subject)
+  const bodyNorm = returnComparableText(body)
+  if (!subjectNorm || !bodyNorm) return { subject, body }
+  if (subjectNorm.length < 2) return { subject, body }
+  if (bodyNorm === subjectNorm) return { subject, body: '' }
+  if (bodyNorm.length >= 12 && subjectNorm.startsWith(bodyNorm)) {
+    return { subject, body: '' }
+  }
+  if (!bodyNorm.startsWith(subjectNorm)) return { subject, body }
+  const restRaw = stripLeadingReturnPrefix(body, subjectNorm)
+  if (restRaw === undefined) return { subject, body }
+  const rest = restRaw.replace(/^[\s·:;,\-–—()[\]{}]+/u, '').trim()
+  if (!rest) return { subject, body: '' }
+  const restNorm = returnComparableText(rest)
+  if (!restNorm || restNorm === subjectNorm) return { subject, body: '' }
+  return { subject, body: rest }
+}
+
+/** Trunca qualquer texto em 1 linha respeitando limite de palavra/hash e finalizando com `…`. */
+export function truncateWordBoundaryText(
   raw: string | null | undefined,
   maxChars = MAX_CARD_PEDIDO_CHARS
 ): string {
@@ -251,20 +324,29 @@ export function truncatePedidoText(
   if (chars.length <= limit) return text
   if (limit === 1) return '…'
   const budget = limit - 1
-  let cut = chars.slice(0, budget)
-  const next = chars[budget] ?? ''
-  if (next && !/\s/.test(next) && !/\s/.test(cut[cut.length - 1] ?? '')) {
+  let end = budget
+  const next = chars[end] ?? ''
+  const previous = chars[end - 1] ?? ''
+  if (next && !/\s/.test(next) && !/\s/.test(previous)) {
     let lastSpace = -1
-    for (let index = cut.length - 1; index >= 0; index -= 1) {
-      if (/\s/.test(cut[index])) {
+    for (let index = end - 1; index > 0; index -= 1) {
+      if (/\s/.test(chars[index])) {
         lastSpace = index
         break
       }
     }
-    if (lastSpace > 0) cut = cut.slice(0, lastSpace)
+    if (lastSpace > 0) end = lastSpace
   }
-  let trimmed = cut.join('').replace(/[\s,;:\-–—(·]+$/u, '')
-  if (!trimmed) trimmed = chars.slice(0, budget).join('').trim().replace(/[\s,;:\-–—(·]+$/u, '')
-  if (!trimmed) trimmed = chars.slice(0, budget).join('').trim()
+  let trimmed = chars.slice(0, end).join('').replace(/[\s,;:\-–—(·./\\]+$/u, '').trim()
+  if (!trimmed) trimmed = chars.slice(0, budget).join('').trim().replace(/[\s,;:\-–—(·./\\]+$/u, '')
+  if (!trimmed) trimmed = chars.slice(0, budget).join('')
   return `${trimmed}…`
+}
+
+/** Trunca o Pedido exibido no card com reticência limpa (`…`), sem cortar palavra ao meio. */
+export function truncatePedidoText(
+  raw: string | null | undefined,
+  maxChars = MAX_CARD_PEDIDO_CHARS
+): string {
+  return truncateWordBoundaryText(raw, maxChars)
 }
