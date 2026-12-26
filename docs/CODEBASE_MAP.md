@@ -20,17 +20,18 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 - #170/#173: chat-pai Handoff/Chat .bot-chat-children[data-chat-kind]; .bot-chat-child/.bot-chat-dot (fio 1.5px, ramo 16px), subcards 1px.
 - #171: normalizeStatusKey/questionPreview (view-helpers.ts); Needs you âmbar em 3 níveis no patchTelemetryDom.
 - #172: Finalizados 12h/24h/7d+avatares/duração; Drawer/Grafo 4/4, PR MERGED, participantes, avatar SVG, ctx%, R1→Validador→R2.
-- #174: stripRedundantItemTitlePrefix; handoff originSessionId→.bot-secondary-chat-origin-link/.bot-secondary-chat-link; foco focusWorkerSessionTerminal (workspace.open fallback); modelChatForBotProvider/liveProvider.
+- #174: stripRedundantItemTitlePrefix; handoff originSessionId→.bot-secondary-chat-origin-link/.bot-secondary-chat-link; foco focusWorkerSessionTerminal/workspace.open; modelChatForBotProvider/liveProvider.
 - #175: handoff roxo; chat expandido sem duplicar modelo/título/branch; MAX_TASK_TITLE_CHARS 200 + title; worker sem caret/body.
 - #176 BFS MAX_DELEGATION_DEPTH=3 (item-delegations/item-insights-reader/local-usage); Validador em Grafo/Lista/participantes/Finalizados; exec-graph-node-agent-icon.
-- #176 Handoff: avatar+↗ .bot-secondary-chat-origin-link/.bot-secondary-chat-link; .bot-chat-dot/.bot-chat-child (is-worker-linked), status L2; ui-audit 420/520/560/920px.
+- #176 Handoff: avatar+↗ origem/link; .bot-chat-dot/.bot-chat-child (is-worker-linked), status L2; ui-audit 420/520/560/920px.
 - #177: barra-pai→children→details; fim via workerTerminalOutcome/workerDoneReturnDispatchIds (L1 ● Concluído, L2 ⏳ Aguardando); ui-audit tree-continuity/worker-done.
 - #178: executionStartedAtMs/currentTool/itemTelemetryState; Drawer Grade 2×2, Próximo passo fora de Pronto; Inspetor ⚡ Agora/tokens; Base+Δ sem lavanda; ui-audit grade/anti-dup/parcial/tokens/lavanda/grafo.
-- #179 Opção 3: Cadeia Macro `.exec-graph-chain` + Gantt `.exec-graph-gantt` (pausas/paralelismo/teclado); tempo efetivo `executionDurationMs`/`queueDurationMs` por transições (sem pausa Planned); filtro handoff intruso; avatares `resolveS5BotAvatar`; Tarefas na barra-pai (`details.bot-chat-parent-tasks`).
-- #168: `round-details-reader.ts` (lazy `rounds:details`, OpenCode SLIM `part_message_id_id_idx`, Antigravity `transcript.jsonl` `roundOffsets`); `snapshot-codec.ts` (S5/tuplas `rounds`/browser-safe); RPCs frios `assets:bots`/`activity:detail`/`item:details`/`rounds:details`; cache `message` watermark OpenCode e `mtimeNs/size` Antigravity.
-- #168 Isolamento: workers por identidade (`dispatchId`/`sessionId`, nunca `worktreePath`); `stripRedundantItemTitlePrefix` sem `:`.
-- #180 foco: open-actions.ts `data-agent-session-id` em todos cliques (Card/Thread/Drawer/Grafo/Lista/Atividade); detecção orcaSessionId/address/paneKey; retry terminal.focus legado; refocus via workspace.readContext; Host API 1.10 sem foco direto de aba agent-session.
-- #180 card: sem botão Detalhes/Retorno nem bloco Chat de handoff; mantém barra-pai + `≡ Tarefas`, Árvore Limpa e toggles dos workers (Tools/Tarefas/ctx).
+- #179 Opção 3: Cadeia Macro `.exec-graph-chain` + Gantt `.exec-graph-gantt` (pausas/paralelismo/teclado); tempo efetivo `executionDurationMs`/`queueDurationMs` (sem pausa Planned); filtro handoff intruso; avatares `resolveS5BotAvatar`; Tarefas na barra-pai (`details.bot-chat-parent-tasks`).
+- #168: `round-details-reader.ts` (lazy `rounds:details`, OpenCode SLIM `part_message_id_id_idx`, Antigravity `transcript.jsonl` `roundOffsets`); `snapshot-codec.ts` (S5/browser-safe); RPCs frios `assets:bots`/`activity:detail`/`item:details`/`rounds:details`; cache `message` watermark OpenCode e `mtimeNs/size` Antigravity.
+- #168 Isolamento: workers por `dispatchId`/`sessionId` (nunca `worktreePath`); `stripRedundantItemTitlePrefix` sem `:`.
+- #180 foco: open-actions.ts `data-agent-session-id` em todos cliques (Card/Thread/Drawer/Grafo/Lista/Atividade); detecção orcaSessionId/address/paneKey; retry terminal.focus; refocus via workspace.readContext; Host API 1.10 sem foco de aba agent-session.
+- #180 card: sem Detalhes/Retorno nem Chat de handoff; mantém barra-pai + `≡ Tarefas`, Árvore Limpa e toggles dos workers (Tools/Tarefas/ctx).
+- #181: isolamento de workers por item/dispatchId/sessionId; Gantt Multi-ondas com tooltip CSP-safe `.exec-gantt-tooltip`, `shortLabel`, `EXEC_GANTT_MIN_CTX_LABEL_PCT = 14`.
 
 ## Dados críticos
 
@@ -43,11 +44,11 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 - src/data/i18n.ts — resolvePanelLocale/getPanelStrings/translateUiTextToEnglish/translatePanelDomToEnglish; chaves exec*/chatParent*.
 - src/data/dom-patch.ts — patchContainerHtml/morphChildren/morphElement/syncElementAttributes (`<template>` inerte sob CSP).
 - scripts/ui-audit-fixtures.mjs — `loadScenarios()` (8); scripts/ui-audit-fixtures/ — shared.mjs + 1/cenário.
-- scripts/test-file.mjs — runner focado; scripts/ui-audit.mjs — harness (parseArgs, selectScenarios, runAudit; --out-dir, --scenario).
+- scripts/test-file.mjs — runner focado; scripts/ui-audit.mjs — harness (parseArgs/selectScenarios/runAudit; --out-dir/--scenario).
 
 ## Outros módulos src/data/
 
-- Snapshot/infra: graph-builder.ts (buildSnapshot/compactSnapshotToByteBudget/modelChatForBotProvider/chatMatchesBotProvider), json-snapshot.ts, local-runtime.ts, brt-time.ts, view-helpers.ts.
+- Snapshot/infra: graph-builder.ts (buildSnapshot/compactSnapshot/modelChatForBotProvider), json-snapshot.ts, local-runtime.ts, brt-time.ts, view-helpers.ts.
 - Bots/telemetria: bot-fs-reader/bot-registry/bot-view/bot-drag/model-context/local-usage/local-overlay/usage-enrich/usage-format/usage-rounds/opencode-config/agent-icons.
 - Workers/itens: item-delegations/item-insights-parser/item-insights-reader/handoff-view/worker-report-view/worker-tool-log/subcard-view/agent-mail/pedido-text/chat-origin/terminal-peek-view/open-actions/orca-cli-bridge/orca-session/diagnostics-export/drawer-text/task-checklist-view/session-tasks.
 - Esteira/feed/busca: esteira-classificacao/kanban-esteira/backlog-esteira/done-history/pr-ci-filters/activity-feed/activity-view/cockpit-search/system-metrics/worker-alerts/png.

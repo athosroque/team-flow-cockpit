@@ -30,14 +30,16 @@ import {
   formatDispatchDuration,
   formatDurationCoarse,
   formatDurationPrecise,
+  formatTokenCount,
   itemDurationMs
 } from './usage-format'
-import { effectiveContextCap, formatRoundCount } from './usage-rounds'
+import { cacheHitRate, effectiveContextCap, formatRoundCount } from './usage-rounds'
 import {
   normalizeStatusKey,
   resolveExecutionModel,
   shortModelDisplayName,
   shortModelName,
+  stripRedundantItemTitlePrefix,
   taskStatusLabel,
   workerStateLabel,
   workerStateTone
@@ -52,7 +54,7 @@ export const EXEC_GRAPH_MAX_COLUMNS = 2
 export const EXEC_GANTT_LONG_GAP_RATIO = 0.45
 export const EXEC_GANTT_LONG_GAP_MIN_MS = 20 * 60_000
 export const EXEC_GANTT_MIN_BAR_PCT = 3
-export const EXEC_GANTT_MIN_CTX_LABEL_PCT = 9
+export const EXEC_GANTT_MIN_CTX_LABEL_PCT = 14
 export const EXEC_GANTT_TICK_COUNT = 5
 const EXEC_GANTT_DEFAULT_PHASE_MS = 60_000
 const EXEC_GANTT_MAX_INFER_PHASE_MS = 30 * 60_000
@@ -226,6 +228,7 @@ export interface ExecutionGraphEdge {
 }
 
 export type ExecutionGraphGanttTone = 'green' | 'amber' | 'purple' | 'idle'
+export type ExecutionGraphGanttStatusTone = 'ok' | 'run' | 'warn' | 'err' | 'idle'
 
 export interface ExecutionGraphChainChip {
   id: string
@@ -252,11 +255,17 @@ export interface ExecutionGraphGanttPhase {
   nodeId: string
   kind: ExecutionGraphNodeKind
   label: string
+  shortLabel: string
+  fullTitle: string
   roleLabel: string
   tone: ExecutionGraphGanttTone
   statusLabel: string
-  statusTone: ExecutionGraphStatusTone
+  statusTone: ExecutionGraphGanttStatusTone
   statusTitle: string
+  timeWindowLabel: string
+  roundsLabel: string
+  peakTokensLabel: string
+  cacheHitPct: number | null
   botId?: string
   botName?: string
   botFolder?: string
@@ -280,7 +289,7 @@ export interface ExecutionGraphGanttRow extends ExecutionGraphGanttPhase {
   widthPct: number
   barText: string
   contextMeasured: boolean
-  peakPct?: number
+  peakPct: number | null
   contextAlert: boolean
   inProgress: boolean
 }
@@ -1871,6 +1880,140 @@ function ganttToneFor(node: ExecutionGraphNode): ExecutionGraphGanttTone {
   return 'green'
 }
 
+function ganttStatusTone(node: ExecutionGraphNode): ExecutionGraphGanttStatusTone {
+  switch (node.statusTone) {
+    case 'st-work':
+      return 'run'
+    case 'st-done':
+      return 'ok'
+    case 'st-error':
+      return 'err'
+    case 'st-needs':
+    case 'st-wait':
+    case 'st-rev':
+      return 'warn'
+    default:
+      return 'idle'
+  }
+}
+
+const GANTT_SHORT_LABEL_MAX_CHARS = 16
+
+function shortenGanttSubtitle(value: string, maxChars: number): string {
+  const clean = value.replace(/\s+/g, ' ').trim()
+  if (!clean) return ''
+  const separatorIndex = clean.search(/[:—–]/)
+  const head = separatorIndex > 0 ? clean.slice(0, separatorIndex).trim() : clean
+  const source = head || clean
+  if (source.length <= maxChars) return source
+  if (maxChars <= 1) return source.slice(0, Math.max(0, maxChars))
+  return `${source.slice(0, maxChars - 1).trimEnd()}…`
+}
+
+function ganttWaveMarker(value: string): string {
+  const clean = value.replace(/\s+/g, ' ').trim()
+  if (!clean) return ''
+  const onda = /\bonda\s*(\d+)\s*([a-z])?\b/i.exec(clean)
+  if (onda) return `Onda ${Number(onda[1])}${onda[2] ? onda[2].toUpperCase() : ''}`
+  const frente = /\bfrente\s+([a-z]|\d+)\b/i.exec(clean)
+  if (frente) return `Frente ${frente[1].toUpperCase()}`
+  const estagio = /\best[aá]gio\s+(\d+)(?:\s*\/\s*\d+)?/i.exec(clean)
+  if (estagio) return `Estágio ${Number(estagio[1])}`
+  if (/\bmicro[-\s]?fix\b/i.test(clean)) return 'Micro-fix'
+  if (/\bintegrador\b/i.test(clean)) return 'Integrador'
+  if (/\bscout\b/i.test(clean)) return 'Scout'
+  if (/\bvalidador\b/i.test(clean)) return 'Validador'
+  return ''
+}
+
+function ganttFullTitle(node: ExecutionGraphNode, item: TaskFlowItem, fallback: string): string {
+  const rawTitle = cleanText(node.taskTitle)
+  const stripped = rawTitle ? stripRedundantItemTitlePrefix(rawTitle, item.number) || rawTitle : ''
+  return stripped || cleanText(node.subject) || cleanText(fallback) || cleanText(node.label)
+}
+
+function ganttShortLabel(
+  node: ExecutionGraphNode,
+  fullTitle: string,
+  fallbackLabel: string
+): string {
+  const round = cleanText(node.roundLabel)
+  const rawTitle = cleanText(node.taskTitle)
+  const marker = ganttWaveMarker(fullTitle)
+  if (node.kind !== 'worker') {
+    if (marker) return marker
+    return shortenGanttSubtitle(fullTitle, GANTT_SHORT_LABEL_MAX_CHARS) || shortenGanttSubtitle(fallbackLabel, GANTT_SHORT_LABEL_MAX_CHARS)
+  }
+  const prefix = round ? `${round} · ` : ''
+  if (marker) return `${prefix}${marker}`
+  const generic =
+    !rawTitle ||
+    /^worker(?:\s*#?\s*\d+)?$/i.test(rawTitle) ||
+    (Boolean(node.dispatchId) && rawTitle.toLowerCase() === (node.dispatchId ?? '').toLowerCase())
+  if (!generic) {
+    const budget = Math.max(4, GANTT_SHORT_LABEL_MAX_CHARS - prefix.length)
+    const subtitle = shortenGanttSubtitle(fullTitle, budget)
+    if (subtitle) return `${prefix}${subtitle}`
+  }
+  const roundNumber = Number(round.replace(/^R/i, ''))
+  const ordinal =
+    node.insight?.ordinal ??
+    (Number.isInteger(roundNumber) && roundNumber > 0 ? roundNumber : 1)
+  const fallback = `Worker #${ordinal}`
+  return prefix ? `${prefix}${fallback}` : fallback
+}
+
+function ganttTimeWindowLabel(row: RawGanttRow): string {
+  const start = formatClockHm(row.startedAtMs)
+  if (row.inProgress) return `${start} → agora`
+  return `${start} → ${formatClockHm(row.endedAtMs)} BRT`
+}
+
+function ganttRoundCount(node: ExecutionGraphNode): number | undefined {
+  const series = node.rounds ?? node.delegatedSession?.rounds ?? node.usage?.rounds
+  const count =
+    node.roundCount ??
+    (series && series.total > 0 ? series.total : series ? series.rounds.length : undefined)
+  return typeof count === 'number' && Number.isFinite(count) && count > 0
+    ? Math.trunc(count)
+    : undefined
+}
+
+function ganttRoundsLabel(node: ExecutionGraphNode, localize: (text: string) => string): string {
+  const count = ganttRoundCount(node)
+  return count !== undefined ? localize(formatRoundCount(count)) : ''
+}
+
+function ganttPeakTokensLabel(node: ExecutionGraphNode): string {
+  const peak = finiteNonNegative(node.peakContextTokens)
+  return peak !== undefined && peak > 0 ? formatTokenCount(peak) : ''
+}
+
+function ganttCacheHitPct(node: ExecutionGraphNode): number | null {
+  const tokens = node.tokens ?? node.usage?.tokens
+  if (!tokens) return null
+  const info = cacheHitRate(tokens, {
+    roundCount: ganttRoundCount(node) ?? null,
+    partial: node.tokensPartial === true || node.usage?.tokensPartial === true
+  })
+  if (!info || !Number.isFinite(info.percent)) return null
+  return Math.max(0, Math.min(100, Math.round(info.percent)))
+}
+
+function uniqueJoin(parts: ReadonlyArray<string | undefined | null>, separator = ' · '): string {
+  const result: string[] = []
+  const seen = new Set<string>()
+  for (const part of parts) {
+    const clean = cleanText(part)
+    if (!clean) continue
+    const key = clean.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(clean)
+  }
+  return result.join(separator)
+}
+
 interface RawGanttRow {
   node: ExecutionGraphNode
   order: number
@@ -2077,28 +2220,41 @@ function buildExecutionGantt(args: {
     const node = row.node
     const rangeLabel = `${formatClockHm(row.startedAtMs)}–${formatClockHm(row.endedAtMs)}`
     const durationLabel = coarseDuration ? formatDurationCoarse(row.durationMs) : row.durationLabel
-    const ariaLabel = [row.label, node.statusLabel, rangeLabel, durationLabel]
-      .filter(Boolean)
-      .join(' · ')
-    const title = [
+    const fullTitle = ganttFullTitle(node, item, row.label)
+    const shortLabel = ganttShortLabel(node, fullTitle, row.label)
+    const timeWindowLabel = ganttTimeWindowLabel(row)
+    const rawStatusLabel = cleanText(node.statusLabel)
+    const statusLabel =
+      !rawStatusLabel || rawStatusLabel === '—'
+        ? ''
+        : rawStatusLabel.replace(/^[●•]\s*/, '').trim()
+    const roleKey = cleanText(row.roleLabel).replace(/^[●•]\s*/, '').toLowerCase()
+    const roleLabel =
+      row.roleLabel && roleKey && roleKey !== statusLabel.toLowerCase() ? row.roleLabel : ''
+    const ariaLabel = uniqueJoin([row.label, statusLabel, timeWindowLabel, durationLabel])
+    const title = uniqueJoin([
       row.label,
-      row.roleLabel,
-      node.statusLabel,
-      rangeLabel,
+      roleLabel,
+      statusLabel,
+      timeWindowLabel,
       durationLabel,
       node.subtitle
-    ]
-      .filter(Boolean)
-      .join(' · ')
+    ])
     return {
       nodeId: node.id,
       kind: node.kind,
       label: row.label,
+      shortLabel,
+      fullTitle,
       roleLabel: row.roleLabel,
       tone: row.tone,
-      statusLabel: node.statusLabel,
-      statusTone: node.statusTone,
+      statusLabel,
+      statusTone: ganttStatusTone(node),
       statusTitle: node.statusTitle,
+      timeWindowLabel,
+      roundsLabel: ganttRoundsLabel(node, localize),
+      peakTokensLabel: ganttPeakTokensLabel(node),
+      cacheHitPct: ganttCacheHitPct(node),
       ...(node.botId ? { botId: node.botId } : {}),
       ...(node.botName ? { botName: node.botName } : {}),
       ...(node.botFolder ? { botFolder: node.botFolder } : {}),
@@ -2130,11 +2286,15 @@ function buildExecutionGantt(args: {
       const rawWidth = roundPct((row.durationMs / spanMs) * 100)
       let widthPct = Math.max(EXEC_GANTT_MIN_BAR_PCT, rawWidth)
       if (leftPct + widthPct > 100) widthPct = Math.max(0.5, roundPct(100 - leftPct))
+      const peakPct =
+        typeof row.peakPct === 'number' && Number.isFinite(row.peakPct)
+          ? roundPct(clampPct(row.peakPct, 0, 100))
+          : null
       const barText =
         row.contextMeasured &&
-        row.peakPct !== undefined &&
+        peakPct !== null &&
         widthPct >= EXEC_GANTT_MIN_CTX_LABEL_PCT
-          ? `${Math.round(row.peakPct)}%`
+          ? `${Math.round(peakPct)}%`
           : ''
       return {
         ...toPhase(row),
@@ -2142,7 +2302,7 @@ function buildExecutionGantt(args: {
         widthPct,
         barText,
         contextMeasured: row.contextMeasured,
-        ...(row.peakPct !== undefined ? { peakPct: row.peakPct } : {}),
+        peakPct,
         contextAlert: row.contextAlert,
         inProgress: row.inProgress
       }

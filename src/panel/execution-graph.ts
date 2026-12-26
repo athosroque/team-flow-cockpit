@@ -2,6 +2,7 @@ import { agentIconFor } from '../data/agent-icons'
 import { deterministicAccentFor, mascotAssetFor } from '../data/bot-registry'
 import {
   buildExecutionGraph,
+  EXEC_GANTT_MIN_CTX_LABEL_PCT,
   resolveWorkerAgentIconSrc,
   selectInitialExecutionNodeId,
   type ExecutionGraph,
@@ -769,6 +770,94 @@ function renderGanttIconHtml(entry: ExecutionGraphGanttPhase): string {
   return avatarHtml(avatar, accent, entry.botName || entry.label || 'Bot', 'xs')
 }
 
+type GanttTooltipEntry = ExecutionGraphGanttPhase & { peakPct?: number | null }
+
+function ganttTooltipTitle(entry: GanttTooltipEntry, str: PanelStrings): string {
+  const shortLabel = localizeText(entry.shortLabel || entry.label, str.locale).trim()
+  const fullTitle = localizeText(entry.fullTitle, str.locale).trim()
+  if (!fullTitle) return shortLabel
+  const subtitle = shortLabel.includes(' · ')
+    ? shortLabel.split(' · ').slice(1).join(' · ').trim()
+    : ''
+  const normalizedFull = fullTitle.toLowerCase()
+  if (
+    normalizedFull === shortLabel.toLowerCase() ||
+    (subtitle && normalizedFull === subtitle.toLowerCase())
+  ) {
+    return shortLabel
+  }
+  return `${shortLabel} — ${fullTitle}`
+}
+
+function ganttStatusToneClass(entry: GanttTooltipEntry): string {
+  const tone = entry.statusTone
+  return tone === 'ok' || tone === 'run' || tone === 'warn' || tone === 'err' || tone === 'idle'
+    ? tone
+    : 'idle'
+}
+
+function renderGanttTooltipInnerHtml(entry: GanttTooltipEntry, str: PanelStrings): string {
+  const title = ganttTooltipTitle(entry, str)
+  const statusLabel = localizeText(entry.statusLabel, str.locale).trim()
+  const statusTone = ganttStatusToneClass(entry)
+  const statusHtml = statusLabel
+    ? `<span class="exec-gantt-tooltip-status is-${statusTone}" data-tooltip-status="${statusTone}">● ${esc(statusLabel)}</span>`
+    : ''
+  const headHtml = `<div class="exec-gantt-tooltip-line exec-gantt-tooltip-head"><span class="exec-gantt-tooltip-title">${esc(title)}</span>${statusHtml}</div>`
+
+  const windowLabel = localizeText(entry.timeWindowLabel, str.locale).trim()
+  const durationLabel = localizeText(entry.durationLabel, str.locale).trim()
+  const roundsLabel = localizeText(entry.roundsLabel, str.locale).trim()
+  const metaParts: string[] = []
+  if (windowLabel) {
+    metaParts.push(`<span class="exec-gantt-tooltip-window">🕒 ${esc(windowLabel)}</span>`)
+  }
+  if (durationLabel) metaParts.push(`<strong class="exec-gantt-tooltip-dur">${esc(durationLabel)}</strong>`)
+  if (roundsLabel) {
+    metaParts.push(`<span class="exec-gantt-tooltip-rounds">${esc(roundsLabel)}</span>`)
+  }
+  const metaHtml = metaParts.length
+    ? `<div class="exec-gantt-tooltip-line exec-gantt-tooltip-meta">${metaParts.join('<span class="exec-gantt-tooltip-sep" aria-hidden="true">·</span>')}</div>`
+    : ''
+
+  const peakPct =
+    typeof entry.peakPct === 'number' && Number.isFinite(entry.peakPct)
+      ? Math.max(0, Math.min(100, entry.peakPct))
+      : null
+  const peakTokensLabel = localizeText(entry.peakTokensLabel, str.locale).trim()
+  const cacheHitPct =
+    typeof entry.cacheHitPct === 'number' && Number.isFinite(entry.cacheHitPct)
+      ? Math.max(0, Math.min(100, Math.round(entry.cacheHitPct)))
+      : null
+  let contextHtml = ''
+  if (peakPct !== null || peakTokensLabel || cacheHitPct !== null) {
+    const tone = peakPct !== null && peakPct >= 50 ? 'warn' : 'ok'
+    const parts: string[] = [
+      `<span class="exec-gantt-tooltip-context-label">${esc(str.execGanttPeakContext)}:</span>`
+    ]
+    if (peakPct !== null) {
+      const width = Math.round(peakPct * 10) / 10
+      const pctText = `${Math.round(peakPct)}%${peakTokensLabel ? ` (${peakTokensLabel})` : ''}`
+      parts.push(
+        `<span class="exec-gantt-tooltip-meter is-${tone}" data-peak-tone="${tone}" aria-hidden="true"><i class="exec-gantt-tooltip-meter-fill" style="width:${width}%"></i></span>`
+      )
+      parts.push(
+        `<strong class="exec-gantt-tooltip-pct is-${tone}">${esc(pctText)}</strong>`
+      )
+    } else if (peakTokensLabel) {
+      parts.push(`<strong class="exec-gantt-tooltip-pct">${esc(peakTokensLabel)}</strong>`)
+    }
+    if (cacheHitPct !== null) {
+      parts.push('<span class="exec-gantt-tooltip-sep" aria-hidden="true">·</span>')
+      parts.push(
+        `<span class="exec-gantt-tooltip-cache">${esc(str.execGanttCacheHit)} ${cacheHitPct}%</span>`
+      )
+    }
+    contextHtml = `<div class="exec-gantt-tooltip-line exec-gantt-tooltip-context" data-gantt-context="1">${parts.join('')}</div>`
+  }
+  return `${headHtml}${metaHtml}${contextHtml}`
+}
+
 function renderGanttPhaseHtml(
   phase: ExecutionGraphGanttPhase,
   selectedId: string | null,
@@ -777,11 +866,10 @@ function renderGanttPhaseHtml(
 ): string {
   const selected = phase.nodeId === selectedId
   const aria = localizeText(phase.ariaLabel, str.locale)
-  const title = localizeText(phase.title, str.locale)
   const edgeAttrs = phase.incomingEdgeId
     ? ` data-exec-graph-edge="${esc(phase.incomingEdgeId)}" data-edge-kind="${esc(phase.incomingEdgeKind ?? '')}"`
     : ''
-  return `<div class="exec-graph-gantt-phase tone-${phase.tone}${selected ? ' is-selected' : ''}" data-exec-graph-node="${esc(phase.nodeId)}" data-exec-node-id="${esc(phase.nodeId)}" data-exec-graph-phase="${position}" data-exec-node-kind="${phase.kind}" data-exec-node-role="${esc(phase.roleLabel)}" data-tone="${phase.tone}" data-selected="${selected ? 'true' : 'false'}" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${esc(aria)}" title="${esc(title)}"${edgeAttrs}>${renderGanttIconHtml(phase)}<span class="exec-graph-gantt-phase-label">${esc(phase.label)}</span><span class="exec-graph-gantt-phase-range">${esc(phase.rangeLabel)}</span><span class="exec-graph-gantt-phase-dur">${esc(phase.durationLabel)}</span></div>`
+  return `<div class="exec-graph-gantt-phase tone-${phase.tone}${selected ? ' is-selected' : ''}" data-exec-graph-node="${esc(phase.nodeId)}" data-exec-node-id="${esc(phase.nodeId)}" data-exec-graph-phase="${position}" data-exec-node-kind="${phase.kind}" data-exec-node-role="${esc(phase.roleLabel)}" data-tone="${phase.tone}" data-selected="${selected ? 'true' : 'false'}" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${esc(aria)}"${edgeAttrs}>${renderGanttIconHtml(phase)}<span class="exec-graph-gantt-phase-label">${esc(phase.label)}</span><span class="exec-graph-gantt-phase-range">${esc(phase.rangeLabel)}</span><span class="exec-graph-gantt-phase-dur">${esc(phase.durationLabel)}</span></div>`
 }
 
 function renderGanttRowHtml(
@@ -793,11 +881,12 @@ function renderGanttRowHtml(
   const left = Number.isFinite(row.leftPct) ? Math.min(100, Math.max(0, row.leftPct)) : 0
   const width = Number.isFinite(row.widthPct) ? Math.min(100, Math.max(0, row.widthPct)) : 0
   const aria = localizeText(row.ariaLabel, str.locale)
-  const title = localizeText(row.title, str.locale)
+  const shortLabel = localizeText(row.shortLabel || row.label, str.locale)
+  const showBarText = Boolean(row.barText) && width >= EXEC_GANTT_MIN_CTX_LABEL_PCT
   const edgeAttrs = row.incomingEdgeId
     ? ` data-exec-graph-edge="${esc(row.incomingEdgeId)}" data-edge-kind="${esc(row.incomingEdgeKind ?? '')}"`
     : ''
-  return `<div class="exec-graph-gantt-row tone-${row.tone}${selected ? ' is-selected' : ''}" data-exec-graph-node="${esc(row.nodeId)}" data-exec-node-id="${esc(row.nodeId)}" data-exec-gantt-row="${esc(row.nodeId)}" data-exec-node-kind="${row.kind}" data-exec-node-role="${esc(row.roleLabel)}" data-tone="${row.tone}" data-selected="${selected ? 'true' : 'false'}" data-ctx-measured="${row.contextMeasured ? 'true' : 'false'}" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${esc(aria)}" title="${esc(title)}"${edgeAttrs}><span class="exec-graph-gantt-name">${renderGanttIconHtml(row)}<span class="exec-graph-gantt-label">${esc(row.label)}</span></span><span class="exec-graph-gantt-track" data-exec-gantt-track="1"><span class="exec-graph-gantt-bar tone-${row.tone}${row.contextAlert ? ' is-alert' : ''}" data-exec-gantt-bar="1" style="left:${esc(String(left))}%;width:${esc(String(width))}%">${row.barText ? `<span class="exec-graph-gantt-bar-text">${esc(row.barText)}</span>` : ''}</span></span><span class="exec-graph-gantt-dur">${esc(row.durationLabel)}</span></div>`
+  return `<div class="exec-graph-gantt-row tone-${row.tone}${selected ? ' is-selected' : ''}" data-exec-graph-node="${esc(row.nodeId)}" data-exec-node-id="${esc(row.nodeId)}" data-exec-gantt-row="${esc(row.nodeId)}" data-exec-node-kind="${row.kind}" data-exec-node-role="${esc(row.roleLabel)}" data-tone="${row.tone}" data-selected="${selected ? 'true' : 'false'}" data-ctx-measured="${row.contextMeasured ? 'true' : 'false'}" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${esc(aria)}"${edgeAttrs}><span class="exec-graph-gantt-name">${renderGanttIconHtml(row)}<span class="exec-graph-gantt-label">${esc(shortLabel)}</span></span><span class="exec-graph-gantt-track" data-exec-gantt-track="1"><span class="exec-graph-gantt-bar tone-${row.tone}${row.contextAlert ? ' is-alert' : ''}" data-exec-gantt-bar="1" style="left:${esc(String(left))}%;width:${esc(String(width))}%">${showBarText ? `<span class="exec-graph-gantt-bar-text">${esc(row.barText)}</span>` : ''}</span></span><span class="exec-graph-gantt-dur">${esc(row.durationLabel)}</span></div>`
 }
 
 function renderMacroChainHtml(
@@ -822,7 +911,7 @@ function renderGanttHtml(
   if (!gantt || gantt.rows.length === 0) return ''
   const pauseHtml =
     gantt.hasLongPause && gantt.gapMs > 0
-      ? `<span class="exec-graph-gantt-pause" data-exec-gantt-pause="1" title="${esc(str.execGanttPause(gantt.gapLabel))}">⏸ ${esc(str.execGanttPause(gantt.gapLabel))}</span>`
+      ? `<span class="exec-graph-gantt-pause" data-exec-gantt-pause="1">⏸ ${esc(str.execGanttPause(gantt.gapLabel))}</span>`
       : ''
   const previousHtml =
     gantt.previousPhases.length > 0
@@ -848,10 +937,30 @@ function renderGanttHtml(
   const rowsHtml = gantt.rows
     .map((row) => renderGanttRowHtml(row, selectedId, str))
     .join('')
-  const windowTitle = gantt.windowLabel
-    ? ` title="${esc(str.execGanttWindowTitle(gantt.windowLabel))}"`
+  const tooltipEntries: GanttTooltipEntry[] = [
+    ...gantt.rows,
+    ...gantt.previousPhases,
+    ...gantt.followingPhases
+  ]
+  const hoverId =
+    panelState.execGraphGanttHoverItemKey === currentDrawerItemKey()
+      ? panelState.execGraphGanttHoverNodeId
+      : null
+  const hoverEntry = hoverId
+    ? tooltipEntries.find((entry) => entry.nodeId === hoverId)
+    : undefined
+  const selectedEntry = gantt.rows.find((row) => row.nodeId === selectedId)
+  const tooltipEntry = hoverEntry ?? selectedEntry ?? gantt.rows[0]
+  const tooltipHtml = tooltipEntry
+    ? `<div class="exec-gantt-tooltip" data-exec-gantt-tooltip="1" data-tooltip-node="${esc(tooltipEntry.nodeId)}" role="status" aria-live="polite">${renderGanttTooltipInnerHtml(tooltipEntry, str)}</div>`
     : ''
-  return `${previousHtml}<div class="exec-graph-gantt" data-exec-gantt="1" data-exec-gantt-rows="${gantt.rows.length}" data-exec-gantt-window="${esc(gantt.windowLabel)}" data-exec-gantt-pause="${gantt.hasLongPause ? '1' : '0'}" role="group" aria-label="${esc(str.execGanttAria(gantt.rows.length))}"${windowTitle}>${axis}${rowsHtml}</div>${followingHtml}`
+  const tooltipTemplates = tooltipEntries
+    .map(
+      (entry) =>
+        `<template data-exec-gantt-tooltip-template="${esc(entry.nodeId)}">${renderGanttTooltipInnerHtml(entry, str)}</template>`
+    )
+    .join('')
+  return `${previousHtml}<div class="exec-graph-gantt" data-exec-gantt="1" data-exec-gantt-rows="${gantt.rows.length}" data-exec-gantt-window="${esc(gantt.windowLabel)}" data-exec-gantt-pause="${gantt.hasLongPause ? '1' : '0'}" role="group" aria-label="${esc(str.execGanttAria(gantt.rows.length))}">${axis}${rowsHtml}${tooltipHtml}${tooltipTemplates}</div>${followingHtml}`
 }
 
 function graphInputFor(
@@ -893,6 +1002,10 @@ function graphLooksRich(graph: ExecutionGraph): boolean {
 
 function resolveSelection(graph: ExecutionGraph): string | null {
   const itemKey = currentDrawerItemKey()
+  if (panelState.execGraphGanttHoverItemKey !== itemKey) {
+    panelState.execGraphGanttHoverNodeId = null
+    panelState.execGraphGanttHoverItemKey = null
+  }
   const selected = panelState.execGraphSelectedNodeId
   const sameItem = panelState.execGraphSelectionItemKey === itemKey
   const selectedValid = Boolean(selected) && graph.nodes.some((node) => node.id === selected)
@@ -917,6 +1030,26 @@ export function setDrawerExecutionSelection(nodeId: string): void {
 
 export function setDrawerExecutionView(view: 'graph' | 'list'): void {
   panelState.execGraphView = view === 'list' ? 'list' : 'graph'
+}
+
+/** Registra a linha/fase ativa do Gantt e atualiza o tooltip no lugar quando possível. */
+export function setDrawerExecutionGanttHover(nodeId: string): boolean {
+  const clean = (nodeId ?? '').trim()
+  if (!clean) return false
+  panelState.execGraphGanttHoverNodeId = clean
+  panelState.execGraphGanttHoverItemKey = currentDrawerItemKey()
+  const tooltip = panelState.drawer.querySelector<HTMLElement>('[data-exec-gantt-tooltip="1"]')
+  if (!tooltip) return false
+  const templates = panelState.drawer.querySelectorAll<HTMLTemplateElement>(
+    'template[data-exec-gantt-tooltip-template]'
+  )
+  for (const template of Array.from(templates)) {
+    if ((template.getAttribute('data-exec-gantt-tooltip-template') ?? '') !== clean) continue
+    tooltip.innerHTML = template.innerHTML
+    tooltip.setAttribute('data-tooltip-node', clean)
+    return true
+  }
+  return false
 }
 
 export function renderExecutionGraphBlockHtml(args: {

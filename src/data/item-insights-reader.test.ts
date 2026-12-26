@@ -2526,3 +2526,123 @@ test('Item 179 edge 3: sessão delegada sem nome no subject resolve bot real por
     rmSync(fx.dir, { recursive: true, force: true })
   }
 })
+
+test('Item 181 isolamento: itens #179 e #180 no mesmo Home Chat não vazam workers nem contagem para o #180', async () => {
+  const fx = createFixture({ withOpencode: false })
+  try {
+    const ownerSession = '11111111-1111-4111-8111-111111111111'
+    const devSession = '22222222-2222-4222-8222-222222222222'
+    const workerSession = '44444444-4444-4444-8444-444444444444'
+    insertItem(fx, {
+      uid: 'uid-179',
+      number: 179,
+      chatId: ownerSession,
+      title: 'Item anterior',
+      createdAtMs: T(10, 0, 0),
+      closedAtMs: T(12, 0, 0),
+      updatedAtMs: T(12, 0, 0),
+      lastActivityAtMs: T(12, 0, 0)
+    })
+    insertItem(fx, {
+      uid: 'uid-180',
+      number: 180,
+      chatId: ownerSession,
+      title: 'Item atual',
+      createdAtMs: T(13, 0, 0),
+      updatedAtMs: T(15, 0, 0),
+      lastActivityAtMs: T(15, 0, 0)
+    })
+    insertLink(fx, 'uid-179', 'file', 'file:msg_root179')
+    insertLink(fx, 'uid-180', 'file', 'file:msg_root180')
+    insertMessage(fx, {
+      id: 'msg_root179',
+      from: `orca_session_id:${ownerSession}`,
+      to: `orca_session_id:${devSession}`,
+      subject: 'Delegar Item #179',
+      type: 'handoff',
+      createdAtMs: T(10, 30, 0)
+    })
+    insertMessage(fx, {
+      id: 'msg_root180',
+      from: `orca_session_id:${ownerSession}`,
+      to: `orca_session_id:${devSession}`,
+      subject: 'Delegar Item #180',
+      type: 'handoff',
+      createdAtMs: T(13, 5, 0)
+    })
+    insertDelegation(fx, {
+      source: ownerSession,
+      target: devSession,
+      messageId: 'msg_root179',
+      lastAtMs: T(10, 30, 0)
+    })
+    insertDelegation(fx, {
+      source: ownerSession,
+      target: devSession,
+      messageId: 'msg_root180',
+      lastAtMs: T(13, 5, 0)
+    })
+    insertTask(fx, { id: 'task_179a', title: 'Item 179 Frente A: entregar' })
+    insertTask(fx, { id: 'task_179b', title: 'Frente B: retoque antigo' })
+    insertTask(fx, { id: 'task_179c', title: 'Item 179 Micro-fix' })
+    insertTask(fx, { id: 'task_180a', title: 'Item 180 Frente A: executar dados' })
+    insertContext(fx, {
+      id: 'ctx_179a',
+      taskId: 'task_179a',
+      sessionId: workerSession,
+      creatorSessionId: devSession,
+      status: 'completed',
+      dispatchedAtMs: T(10, 35, 0),
+      completedAtMs: T(10, 50, 0),
+      originRef: 'bot-item:uid-179'
+    })
+    insertContext(fx, {
+      id: 'ctx_179b',
+      taskId: 'task_179b',
+      sessionId: workerSession,
+      creatorSessionId: devSession,
+      status: 'completed',
+      dispatchedAtMs: T(11, 0, 0),
+      completedAtMs: T(11, 20, 0)
+    })
+    insertContext(fx, {
+      id: 'ctx_179c',
+      taskId: 'task_179c',
+      sessionId: workerSession,
+      creatorSessionId: devSession,
+      status: 'completed',
+      dispatchedAtMs: T(13, 15, 0),
+      completedAtMs: T(13, 25, 0)
+    })
+    insertContext(fx, {
+      id: 'ctx_180a',
+      taskId: 'task_180a',
+      sessionId: workerSession,
+      creatorSessionId: devSession,
+      status: 'completed',
+      dispatchedAtMs: T(13, 10, 0),
+      completedAtMs: T(13, 30, 0),
+      originRef: 'bot-item:uid-180'
+    })
+
+    const result = await readItemInsights(
+      { itemNumber: 180 },
+      { paths: fx.paths, nowMs: T(15, 0, 0), bots: [] }
+    )
+    assert.equal(result.found, true)
+    assert.equal(result.workers.total, 1)
+    assert.deepEqual(
+      result.workers.items.map((worker) => worker.dispatchId),
+      ['ctx_180a']
+    )
+    assert.equal(result.triage.detectedWorkersCount, 1)
+    for (const handoff of result.handoffs ?? []) {
+      assert.equal(handoff.workerDispatchIds.includes('ctx_179a'), false)
+      assert.equal(handoff.workerDispatchIds.includes('ctx_179b'), false)
+      assert.equal(handoff.workerDispatchIds.includes('ctx_179c'), false)
+    }
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})

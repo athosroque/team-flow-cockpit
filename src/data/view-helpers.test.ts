@@ -722,3 +722,17 @@ test('Item 177: término real do worker (status/finishedAt/usage/worker_done) ve
   assert.equal(resolvedWorkerState(done, related), 'succeeded')
   assert.equal(resolvedWorkerState(running, related), 'working')
 })
+
+test('Item 181: workerReadableTitle ignora slug da worktree e prioriza usage.taskTitle real', () => {
+  assert.equal(
+    workerReadableTitle({
+      dispatchId: 'ctx_1',
+      title: 'worker-focus',
+      fullTitle: 'worker-focus',
+      workspaceLabel: 'item180-worker-focus',
+      worktreeBranch: 'feat/worker-focus',
+      usage: { taskTitle: 'Item 180 Frente B: tooltip e gantt' }
+    }),
+    'Item 180 Frente B: tooltip e gantt'
+  )
+})

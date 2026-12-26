@@ -1425,6 +1425,30 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .exec-graph-gantt-bar.is-alert { background: var(--tf-needs); }
 .exec-graph-gantt-bar-text { overflow: hidden; text-overflow: ellipsis; }
 .exec-graph-gantt-dur { color: var(--tf-muted); font-size: 9.5px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.exec-gantt-tooltip { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; margin-top: 2px; padding: 8px 10px; border: 1px solid var(--tf-border-strong); border-radius: 8px; background: color-mix(in srgb, var(--tf-fg) 5%, var(--tf-card)); color: var(--tf-fg); }
+.exec-gantt-tooltip-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.exec-gantt-tooltip-head { align-items: flex-start; justify-content: space-between; gap: 6px; flex-wrap: nowrap; }
+.exec-gantt-tooltip-title { flex: 1 1 auto; min-width: 0; font-size: 12px; font-weight: 700; line-height: 1.3; color: var(--tf-fg); overflow-wrap: anywhere; }
+.exec-gantt-tooltip-status { display: inline-flex; align-items: center; flex: 0 0 auto; padding: 1px 7px; border: 1px solid var(--tf-border); border-radius: 999px; font-size: 10px; font-weight: 700; line-height: 1.5; white-space: nowrap; }
+.exec-gantt-tooltip-status.is-ok { color: var(--tf-bot-green-ink); background: color-mix(in srgb, var(--tf-bot-green) 14%, transparent); border-color: color-mix(in srgb, var(--tf-bot-green) 42%, var(--tf-border)); }
+.exec-gantt-tooltip-status.is-run { color: var(--tf-bot-chat-ink); background: color-mix(in srgb, var(--tf-bot-chat) 14%, transparent); border-color: color-mix(in srgb, var(--tf-bot-chat) 42%, var(--tf-border)); }
+.exec-gantt-tooltip-status.is-warn { color: var(--tf-needs-ink); background: color-mix(in srgb, var(--tf-needs) 14%, transparent); border-color: color-mix(in srgb, var(--tf-needs) 42%, var(--tf-border)); }
+.exec-gantt-tooltip-status.is-err { color: var(--tf-error-ink); background: color-mix(in srgb, var(--tf-error) 14%, transparent); border-color: color-mix(in srgb, var(--tf-error) 42%, var(--tf-border)); }
+.exec-gantt-tooltip-status.is-idle { color: var(--tf-muted); background: color-mix(in srgb, var(--tf-muted) 12%, transparent); border-color: var(--tf-border); }
+.exec-gantt-tooltip-meta { font-size: 11px; color: var(--tf-muted); }
+.exec-gantt-tooltip-window, .exec-gantt-tooltip-rounds, .exec-gantt-tooltip-cache { min-width: 0; overflow-wrap: anywhere; }
+.exec-gantt-tooltip-window { font-variant-numeric: tabular-nums; }
+.exec-gantt-tooltip-dur { color: var(--tf-fg); font-weight: 700; font-variant-numeric: tabular-nums; }
+.exec-gantt-tooltip-sep { color: var(--tf-muted); opacity: .7; }
+.exec-gantt-tooltip-context { font-size: 11px; color: var(--tf-muted); }
+.exec-gantt-tooltip-context-label { color: var(--tf-muted); font-weight: 600; }
+.exec-gantt-tooltip-meter { display: inline-block; width: 78px; max-width: 100%; height: 5px; flex: 0 0 auto; border-radius: 999px; background: var(--tf-ctx-track); overflow: hidden; }
+.exec-gantt-tooltip-meter-fill { display: block; height: 100%; border-radius: 999px; background: var(--tf-bot-green); }
+.exec-gantt-tooltip-meter.is-warn .exec-gantt-tooltip-meter-fill { background: var(--tf-needs); }
+.exec-gantt-tooltip-pct { font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--tf-bot-green-ink); }
+.exec-gantt-tooltip-pct.is-ok { color: var(--tf-bot-green-ink); }
+.exec-gantt-tooltip-pct.is-warn { color: var(--tf-needs-ink); }
+.exec-gantt-tooltip-cache { color: var(--tf-bot-green-ink); font-weight: 600; }
 .exec-inspector { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--tf-border); border-radius: 8px; padding: 6px 8px; background: color-mix(in srgb, var(--tf-card) 65%, var(--tf-bg)); min-width: 0; max-width: 100%; overflow: hidden; }
 .exec-inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 4px 6px; flex-wrap: wrap; min-width: 0; }
 .exec-inspector-title { color: var(--tf-muted); font-weight: 700; font-size: 10px; letter-spacing: .05em; text-transform: uppercase; }

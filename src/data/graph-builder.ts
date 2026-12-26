@@ -30,6 +30,7 @@ import {
   questionPreviewText,
   stageLongLabel,
   stageShortLabel,
+  stripRedundantItemTitlePrefix,
   summarizeReason,
   translatePrChecks,
   workerDoneReturnDispatchIds,
@@ -2519,7 +2520,7 @@ function executionRichness(
   worktree: RawWorktree | undefined,
   kind: ExecutionKind = 'worker',
   chatActivityAt?: number | null,
-  options: { allowWorktreeOutput?: boolean } = {}
+  options: { allowWorktreeOutput?: boolean; minTimestampMs?: number } = {}
 ): Pick<
   WorkerExecution,
   'toolName' | 'toolInput' | 'fullToolText' | 'lastMessage' | 'fullLastMessage' | 'stateStartedAtMs' | 'lastOutputAtMs' | 'structuredHostOwned' | 'children'
@@ -2543,9 +2544,18 @@ function executionRichness(
   if (structured) result.structuredHostOwned = true
   const agentActivity = latestTimestamp(agent?.updatedAt, stateStarted)
   const worktreeOutput = options.allowWorktreeOutput === false ? undefined : worktree?.lastOutputAt
-  const lastOutputAtMs = structured
+  let lastOutputAtMs = structured
     ? latestTimestamp(agentActivity, kind === 'session' ? chatActivityAt : undefined)
     : latestTimestamp(worktreeOutput, agentActivity)
+  const minTimestampMs =
+    typeof options.minTimestampMs === 'number' &&
+    Number.isFinite(options.minTimestampMs) &&
+    options.minTimestampMs > 0
+      ? options.minTimestampMs
+      : undefined
+  if (minTimestampMs !== undefined && (lastOutputAtMs == null || lastOutputAtMs < minTimestampMs)) {
+    lastOutputAtMs = minTimestampMs
+  }
   if (lastOutputAtMs != null) result.lastOutputAtMs = lastOutputAtMs
   const children = childrenFor(agent)
   if (children) result.children = children
@@ -2807,25 +2817,27 @@ function buildWorkerExecutions(
     const baseState = workerState(raw, show)
     const concludedWorker =
       terminalOutcomeOfRawWorker(raw) || baseState === 'succeeded' || baseState === 'failed'
-    const worktreeAgent = resolveWorktreeAgentForWorker(
-      worktree?.agents,
-      raw,
-      concludedWorker,
-      workspaceWorkerCount(input, raw) <= 1
-    )
+    const workspaceCount = workspaceWorkerCount(input, raw)
+    const allowWorktreeFallback = workspaceCount <= 1
+    const matchedWorktreeAgent = pickWorktreeAgentForWorker(worktree?.agents, raw)
+    const titleAgent =
+      matchedWorktreeAgent ??
+      (allowWorktreeFallback
+        ? resolveWorktreeAgentForWorker(worktree?.agents, raw, concludedWorker, true)
+        : undefined)
     const engineHint =
-      worktreeAgent?.agent ??
-      worktreeAgent?.agentType ??
+      titleAgent?.agent ??
+      titleAgent?.agentType ??
       raw.agent ??
       link?.agent ??
       parent.rawAgent ??
       parent.agent
-    const workerSessionIds = worktreeAgent
-      ? sessionIdsFromFields(worktreeAgent as unknown as Record<string, unknown>)
+    const workerSessionIds = titleAgent
+      ? sessionIdsFromFields(titleAgent as unknown as Record<string, unknown>)
       : []
     const agentSessionId =
-      normalizeOrcaSessionId(worktreeAgent?.orcaSessionId) ??
-      normalizeOrcaSessionId(worktreeAgent?.address) ??
+      normalizeOrcaSessionId(titleAgent?.orcaSessionId) ??
+      normalizeOrcaSessionId(titleAgent?.address) ??
       workerSessionIds[0] ??
       extractOrcaSessionIds(raw.handle ?? '')[0] ??
       extractOrcaSessionIds(raw.terminal ?? '')[0]
@@ -2835,28 +2847,37 @@ function buildWorkerExecutions(
       liveModelSource,
       raw.agent,
       link?.agent,
-      worktreeAgentModelSource(worktreeAgent),
+      worktreeAgentModelSource(titleAgent),
       undefined,
       show?.providerModel
     )
     const agent: AgentEngine = agentEngine(agentSource ?? undefined)
+    const rawDispatchUsage = input.localUsage?.dispatches[raw.dispatchId]
     const startedAtMs =
       validTimestamp(raw.startedAt) ??
       validTimestamp(link?.startedAt) ??
-      validTimestamp(worktreeAgent?.startedAt) ??
+      validTimestamp(rawDispatchUsage?.dispatchedAtMs) ??
+      validTimestamp(titleAgent?.startedAt) ??
       0
-    const rawTaskTitle = link?.title?.trim() || worktreeAgent?.taskTitle?.trim() || undefined
-    const taskTitle =
+    const rawTaskTitle =
+      rawDispatchUsage?.taskTitle?.trim() ||
+      link?.title?.trim() ||
+      titleAgent?.taskTitle?.trim() ||
+      undefined
+    const cleanedTaskTitle =
       cleanDecorativeTitle(rawTaskTitle, itemContext?.itemTitle) ||
       cleanDecorativeTitle(rawTaskTitle) ||
-      undefined
+      ''
+    const taskTitle = cleanedTaskTitle
+      ? stripRedundantItemTitlePrefix(cleanedTaskTitle, itemContext?.itemNumber) || cleanedTaskTitle
+      : undefined
     const progressRaw =
       show?.progressNote?.trim() ||
-      worktreeAgent?.lastAssistantMessage?.trim() ||
+      titleAgent?.lastAssistantMessage?.trim() ||
       undefined
     const attention = attentionFor(
       worktree,
-      concludedWorker ? undefined : worktreeAgent,
+      concludedWorker ? undefined : titleAgent,
       show,
       !concludedWorker
     )
@@ -2879,7 +2900,7 @@ function buildWorkerExecutions(
       attentionCategories: attention.attentionCategories,
       permissionBlocked: attention.permissionBlocked,
       interrupted: attention.interrupted,
-      lastMessage: worktreeAgent?.lastAssistantMessage
+      lastMessage: titleAgent?.lastAssistantMessage
     })
 
     const workerModelLabel = agentSource ? modelLabelFor(agentSource) : 'Worker'
@@ -2918,8 +2939,9 @@ function buildWorkerExecutions(
       ...(itemContext ? { itemNumber: itemContext.itemNumber, itemTitle: clampText(itemContext.itemTitle) } : {}),
       ...(taskTitle ? { title: short(taskTitle, 200), fullTitle: clampText(taskTitle) } : {}),
       ...(progressRaw ? { progressHint: short(progressRaw, 200), fullProgressHint: clampText(progressRaw) } : {}),
-      ...executionRichness(worktreeAgent, worktree, 'worker', undefined, {
-        allowWorktreeOutput: !concludedWorker
+      ...executionRichness(titleAgent, worktree, 'worker', undefined, {
+        allowWorktreeOutput: !concludedWorker,
+        ...(startedAtMs > 0 && !concludedWorker ? { minTimestampMs: startedAtMs } : {})
       }),
       ...attention,
       ...(attentionSignal.kind !== 'ok' ? { attentionKind: attentionSignal.kind } : {}),

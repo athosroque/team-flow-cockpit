@@ -2859,3 +2859,125 @@ test('resolveAntigravityTranscriptPath resolve transcript via providerHandleChai
     fx.cleanup()
   }
 })
+
+test('Item 181 isolamento: dispatches antigos/estranhos do mesmo Home Chat não entram em dispatchIds nem tokens do #180', async () => {
+  clearLocalUsageCaches()
+  const fx = createFixture()
+  try {
+    const home = '11111111-1111-4111-8111-111111111111'
+    const dev = '22222222-2222-4222-8222-222222222222'
+    const worker179 = '33333333-3333-4333-8333-333333333333'
+    const worker180 = '44444444-4444-4444-8444-444444444444'
+    const now = t(15, 0)
+    fx.insertItem({
+      uid: 'item-179',
+      number: 179,
+      ownerBotId: 'bot-a',
+      chatId: home,
+      status: 'done',
+      createdAt: t(10, 0),
+      closedAt: t(12, 0)
+    })
+    fx.insertItem({
+      uid: 'item-180',
+      number: 180,
+      ownerBotId: 'bot-a',
+      chatId: home,
+      status: 'working',
+      createdAt: t(13, 0),
+      closedAt: null
+    })
+    fx.insertItemLink('item-179', 'file', 'file:msg_179')
+    fx.insertItemLink('item-180', 'file', 'file:msg_180')
+    fx.insertMessageRecord({
+      id: 'msg_179',
+      fromHandle: `orca_session_id:${home}`,
+      toHandle: `orca_session_id:${dev}`,
+      type: 'handoff',
+      subject: 'Delegar Item #179',
+      createdAt: '2026-12-18 10:30:00'
+    })
+    fx.insertMessageRecord({
+      id: 'msg_180',
+      fromHandle: `orca_session_id:${home}`,
+      toHandle: `orca_session_id:${dev}`,
+      type: 'handoff',
+      subject: 'Delegar Item #180',
+      createdAt: '2026-12-18 13:05:00'
+    })
+    fx.insertDelegation(home, dev, 'msg_179', t(10, 30))
+    fx.insertDelegation(home, dev, 'msg_180', t(13, 5))
+    fx.insertTask('task-179a', 'Item 179 Onda 1A')
+    fx.insertTask('task-179b', 'Frente B antiga')
+    fx.insertTask('task-179c', 'Item 179 Micro-fix')
+    fx.insertTask('task-180a', 'Item 180 Frente A')
+    fx.insertContext({
+      id: 'ctx_179a',
+      taskId: 'task-179a',
+      assignee: worker179,
+      creator: dev,
+      dispatchedAt: '2026-12-18 10:35:00',
+      completedAt: '2026-12-18 10:50:00',
+      status: 'completed',
+      originRef: 'bot-item:item-179',
+      workerState: 'succeeded'
+    })
+    fx.insertContext({
+      id: 'ctx_179b',
+      taskId: 'task-179b',
+      assignee: worker179,
+      creator: dev,
+      dispatchedAt: '2026-12-18 11:00:00',
+      completedAt: '2026-12-18 11:20:00',
+      status: 'completed',
+      workerState: 'succeeded'
+    })
+    fx.insertContext({
+      id: 'ctx_179c',
+      taskId: 'task-179c',
+      assignee: worker179,
+      creator: dev,
+      dispatchedAt: '2026-12-18 13:15:00',
+      completedAt: '2026-12-18 13:25:00',
+      status: 'completed',
+      workerState: 'succeeded'
+    })
+    fx.insertContext({
+      id: 'ctx_180a',
+      taskId: 'task-180a',
+      assignee: worker180,
+      creator: dev,
+      dispatchedAt: '2026-12-18 13:10:00',
+      completedAt: '2026-12-18 13:30:00',
+      status: 'completed',
+      originRef: 'bot-item:item-180',
+      workerState: 'succeeded'
+    })
+    fx.insertDomainRecord(home, ['ses_home'])
+    fx.insertDomainRecord(dev, ['ses_dev'])
+    fx.insertDomainRecord(worker179, ['ses_worker_179'])
+    fx.insertDomainRecord(worker180, ['ses_worker_180'])
+    fx.insertMessage('ses_worker_179', t(10, 40), { input: 1_000, output: 100 })
+    fx.insertMessage('ses_worker_179', t(11, 5), { input: 2_000, output: 200 })
+    fx.insertMessage('ses_worker_179', t(13, 16), { input: 3_000, output: 300 })
+    fx.insertMessage('ses_worker_180', t(13, 12), { input: 50, output: 5 })
+
+    const usage = await readLocalUsage(fx.options(now))
+    const item180 = usage.itemsByUid['item-180']
+    assert.ok(item180)
+    assert.deepEqual(item180?.dispatchIds, ['ctx_180a'])
+    assert.deepEqual(item180?.tokens, {
+      input: 50,
+      output: 5,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0
+    })
+    assert.equal(item180?.dispatchIds?.includes('ctx_179a'), false)
+    assert.equal(item180?.dispatchIds?.includes('ctx_179b'), false)
+    assert.equal(item180?.dispatchIds?.includes('ctx_179c'), false)
+  } finally {
+    clearLocalUsageCaches()
+    fx.cleanup()
+  }
+})

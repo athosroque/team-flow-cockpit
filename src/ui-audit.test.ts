@@ -19,6 +19,8 @@ import {
   BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS,
   BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS,
   CLEAN_TREE_GEOMETRY_SELECTORS,
+  GANTT_NARROW_BAR_PCT,
+  GANTT_TOOLTIP_GEOMETRY_VIEWPORTS,
   HOST_FILTER_GEOMETRY_VIEWPORTS,
   HOST_FILTER_TOOLBAR_SELECTORS,
   PRODUCTION_PT_LEAK_TERMS,
@@ -142,6 +144,64 @@ function geometryInput(overrides = {}) {
     ],
     ...overrides
   }
+}
+
+function ganttBlock(overrides = {}) {
+  return {
+    viewport: '420px',
+    theme: 'dark',
+    selector: '.drawer .exec-graph-gantt',
+    label: 'div.exec-graph-gantt',
+    rect: { left: 50, top: 200, right: 396, bottom: 480, width: 346, height: 280 },
+    viewportWidth: 420,
+    rowCount: 2,
+    templateCount: 2,
+    templateKeys: ['worker:w1', 'worker:w2'],
+    tooltipCount: 1,
+    tooltip: {
+      selector: '.drawer .exec-graph-gantt > .exec-gantt-tooltip',
+      nodeId: 'worker:w1',
+      role: 'status',
+      ariaLive: 'polite',
+      hasInlineHandler: false,
+      nativeTitle: false,
+      rect: { left: 59, top: 360, right: 387, bottom: 470, width: 328, height: 110 },
+      clientWidth: 326,
+      scrollWidth: 326,
+      lines: [
+        { label: 'head', rect: { left: 70, top: 368, right: 376, bottom: 396 } },
+        { label: 'meta', rect: { left: 70, top: 401, right: 376, bottom: 416 } },
+        { label: 'context', rect: { left: 70, top: 420, right: 376, bottom: 450 } }
+      ],
+      occupiedRects: [{ label: 'row', rect: { left: 60, top: 210, right: 380, bottom: 230 } }]
+    },
+    nativeTitles: [],
+    bars: [
+      { nodeId: 'worker:w1', widthPct: 28, hasTextEl: true, text: '13%', overflow: false },
+      { nodeId: 'worker:w2', widthPct: 12, hasTextEl: false, text: '', overflow: false }
+    ],
+    labels: [
+      { nodeId: 'worker:w1', text: 'R1 · Onda 1A', truncatedAscii: false },
+      { nodeId: 'worker:w2', text: 'R2 · Frente B', truncatedAscii: false }
+    ],
+    ...overrides
+  }
+}
+
+function ganttBlocksForViewports(overrides = {}) {
+  return GANTT_TOOLTIP_GEOMETRY_VIEWPORTS.map((viewport, index) =>
+    ganttBlock({
+      viewport,
+      theme: index % 2 === 0 ? 'dark' : 'light',
+      ...overrides
+    })
+  )
+}
+
+function withGanttMutation(mutate) {
+  return ganttBlocksForViewports().map((block, index) =>
+    index === 0 ? { ...block, ...(mutate(block) ?? {}) } : block
+  )
 }
 
 test('fixtures: 8 cenários determinísticos, ids corretos, JSON puro e abaixo de 256 KiB', () => {
@@ -2540,4 +2600,206 @@ test('css-geometry Item 180: regras órfãs de Retorno/Detalhes e texto de Retor
   const resultIds = legacyInput.results.map((item) => item.id)
   assert.equal(resultIds.includes('return-toggle-aligned-left'), false)
   assert.equal(resultIds.includes('return-text-hygiene'), false)
+})
+
+test('Item 181 fixtures: Drawer Gantt cobre tooltip CSP-safe, multi-ondas, sem title nativo e temas claro/escuro 420/520/560/920', () => {
+  const scenarios = loadScenarios()
+  const drawer = scenarios.find((scenario) => scenario.id === 'drawer-item-insights')
+  const light = scenarios.find((scenario) => scenario.id === 'light-theme-and-en')
+  assert.ok(drawer)
+  assert.ok(light)
+  assert.equal(drawer.theme, 'dark')
+  assert.equal(light.theme, 'light')
+  assert.deepEqual(drawer.drawerViewports, [420, 440, 520, 560, 920])
+  assert.deepEqual(light.drawerViewports, [420, 520, 560, 920])
+
+  const drawerCheckIds = [
+    ...(drawer.checks ?? []),
+    ...(drawer.secondaryPhases ?? []).flatMap((phase) => phase.checks ?? [])
+  ].map((check) => check.id)
+  for (const id of [
+    'drawer-gantt-tooltip-csp-safe',
+    'drawer-gantt-tooltip-templates',
+    'drawer-gantt-labels-short',
+    'drawer-gantt-narrow-bars-no-text',
+    'drawer-gantt-wide-bar-text',
+    'drawer-gantt-no-native-title',
+    'done-drawer-gantt-tooltip',
+    'done-drawer-gantt-label-short',
+    'done-drawer-gantt-no-native-title'
+  ]) {
+    assert.ok(drawerCheckIds.includes(id), `check Item 181 ausente: ${id}`)
+  }
+
+  const tooltipCheck = drawer.checks.find((check) => check.id === 'drawer-gantt-tooltip-csp-safe')
+  assert.ok(tooltipCheck)
+  assert.ok(tooltipCheck.selector.includes('.exec-graph-gantt > .exec-gantt-tooltip[data-exec-gantt-tooltip="1"]'))
+  assert.deepEqual(tooltipCheck.attrs, {
+    role: 'status',
+    'aria-live': 'polite',
+    'data-tooltip-node': 'worker:ctx_ui143_orca_insights_w3'
+  })
+  assert.ok(tooltipCheck.textIncludes.includes('R4 · Micro-fix'))
+  assert.ok(tooltipCheck.textNotIncludes.includes('Concluído · Concluído'))
+
+  const labelsCheck = drawer.checks.find((check) => check.id === 'drawer-gantt-labels-short')
+  assert.ok(labelsCheck)
+  for (const label of ['R1 · Onda 1A', 'R2 · Frente B', 'R3 · Onda 2', 'R4 · Micro-fix']) {
+    assert.ok(labelsCheck.textIncludes.includes(label), `shortLabel ausente: ${label}`)
+  }
+  assert.ok(labelsCheck.textNotIncludes.includes('4..'))
+  assert.equal(drawer.checks.find((check) => check.id === 'drawer-gantt-narrow-bars-no-text').maxCount, 0)
+  assert.equal(drawer.checks.find((check) => check.id === 'drawer-gantt-no-native-title').maxCount, 0)
+
+  const doneChecks = (drawer.secondaryPhases ?? []).flatMap((phase) => phase.checks ?? [])
+  const doneTooltip = doneChecks.find((check) => check.id === 'done-drawer-gantt-tooltip')
+  assert.ok(doneTooltip)
+  assert.ok(doneTooltip.textIncludes.includes('Concluído'))
+  assert.ok(doneTooltip.textNotIncludes.includes('Concluído · Concluído'))
+  assert.equal(doneChecks.find((check) => check.id === 'done-drawer-gantt-no-native-title').maxCount, 0)
+
+  const lightPhase = (light.secondaryPhases ?? []).find(
+    (phase) => phase.id === 'drawer-gantt-tooltip-en'
+  )
+  assert.ok(lightPhase)
+  assert.deepEqual(lightPhase.clicks, ['[data-open-item="local:bot-platform-dev:401"]'])
+  const lightTooltip = lightPhase.checks.find((check) => check.id === 'light-drawer-gantt-tooltip-en')
+  assert.ok(lightTooltip)
+  assert.ok(lightTooltip.textIncludes.includes('R1 · Worker #1'))
+  assert.ok(lightTooltip.textIncludes.includes('● Working'))
+  assert.ok(lightTooltip.textNotIncludes.includes('Executando'))
+  assert.equal(lightPhase.checks.find((check) => check.id === 'light-drawer-gantt-no-native-title').maxCount, 0)
+
+  const workerTitles = drawer.itemInsights.workers.items.map((worker) => worker.title)
+  assert.ok(workerTitles.some((title) => /Onda 1A/.test(title)))
+  assert.ok(workerTitles.some((title) => /Frente B/.test(title)))
+  assert.ok(workerTitles.some((title) => /Onda 2/.test(title)))
+  assert.ok(workerTitles.some((title) => /Micro-fix/.test(title)))
+})
+
+test('Item 181 css-geometry: tooltip Gantt CSP-safe/in-bounds em 420/520/560/920 e temas claro/escuro', () => {
+  assert.deepEqual(GANTT_TOOLTIP_GEOMETRY_VIEWPORTS, ['420px', '520px', '560px', '920px'])
+  assert.equal(GANTT_NARROW_BAR_PCT, 14)
+
+  const clean = evaluateCssGeometry(geometryInput({ ganttBlocks: ganttBlocksForViewports() }))
+  assert.equal(clean.ok, true)
+  for (const id of [
+    'gantt-tooltip-csp-safe',
+    'gantt-tooltip-in-bounds',
+    'gantt-no-native-title',
+    'gantt-bars-no-truncated-text',
+    'gantt-labels-short',
+    'gantt-tooltip-viewport-coverage'
+  ]) {
+    assert.equal(clean.results.find((item) => item.id === id)?.ok, true, id)
+  }
+  assert.ok(
+    clean.results.find((item) => item.id === 'gantt-tooltip-viewport-coverage')?.detail.includes('temas=dark, light')
+  )
+
+  const missingTooltip = evaluateCssGeometry(
+    geometryInput({ ganttBlocks: withGanttMutation(() => ({ tooltipCount: 0, tooltip: null })) })
+  )
+  assert.equal(missingTooltip.ok, false)
+  assert.ok(missingTooltip.issues.some((issue) => issue.rule === 'gantt-tooltip-csp-safe'))
+
+  const inlineHandler = evaluateCssGeometry(
+    geometryInput({
+      ganttBlocks: ganttBlocksForViewports().map((block, index) =>
+        index === 0 ? { ...block, tooltip: { ...block.tooltip, hasInlineHandler: true } } : block
+      )
+    })
+  )
+  assert.equal(inlineHandler.ok, false)
+  assert.ok(inlineHandler.issues.some((issue) => issue.rule === 'gantt-tooltip-csp-safe'))
+
+  const outsideContainer = evaluateCssGeometry(
+    geometryInput({
+      ganttBlocks: ganttBlocksForViewports().map((block, index) =>
+        index === 0
+          ? {
+              ...block,
+              tooltip: {
+                ...block.tooltip,
+                rect: { left: 30, top: 360, right: 420, bottom: 470, width: 390, height: 110 }
+              }
+            }
+          : block
+      )
+    })
+  )
+  assert.equal(outsideContainer.ok, false)
+  assert.ok(outsideContainer.issues.some((issue) => issue.rule === 'gantt-tooltip-in-bounds'))
+
+  const tooltipOverflow = evaluateCssGeometry(
+    geometryInput({
+      ganttBlocks: ganttBlocksForViewports().map((block, index) =>
+        index === 0
+          ? { ...block, tooltip: { ...block.tooltip, scrollWidth: 340, clientWidth: 326 } }
+          : block
+      )
+    })
+  )
+  assert.equal(tooltipOverflow.ok, false)
+  assert.ok(tooltipOverflow.issues.some((issue) => issue.rule === 'gantt-tooltip-in-bounds'))
+
+  const collidingLines = evaluateCssGeometry(
+    geometryInput({
+      ganttBlocks: ganttBlocksForViewports().map((block, index) =>
+        index === 0
+          ? {
+              ...block,
+              tooltip: {
+                ...block.tooltip,
+                lines: [
+                  { label: 'a', rect: { left: 70, top: 368, right: 376, bottom: 400 } },
+                  { label: 'b', rect: { left: 70, top: 390, right: 376, bottom: 420 } }
+                ]
+              }
+            }
+          : block
+      )
+    })
+  )
+  assert.equal(collidingLines.ok, false)
+  assert.ok(collidingLines.issues.some((issue) => issue.rule === 'gantt-tooltip-in-bounds'))
+
+  const nativeTitle = evaluateCssGeometry(
+    geometryInput({
+      ganttBlocks: withGanttMutation(() => ({
+        nativeTitles: [{ selector: '[data-exec-gantt-row]', title: 'Concluído · Concluído' }]
+      }))
+    })
+  )
+  assert.equal(nativeTitle.ok, false)
+  assert.ok(nativeTitle.issues.some((issue) => issue.rule === 'gantt-no-native-title'))
+
+  const narrowBarText = evaluateCssGeometry(
+    geometryInput({
+      ganttBlocks: withGanttMutation(() => ({
+        bars: [{ nodeId: 'worker:w2', widthPct: 12, hasTextEl: true, text: '4..', overflow: false }]
+      }))
+    })
+  )
+  assert.equal(narrowBarText.ok, false)
+  assert.ok(narrowBarText.issues.some((issue) => issue.rule === 'gantt-bars-no-truncated-text'))
+  assert.ok(narrowBarText.issues.some((issue) => issue.message.includes('barra estreita')))
+
+  const truncatedLabel = evaluateCssGeometry(
+    geometryInput({
+      ganttBlocks: withGanttMutation(() => ({
+        labels: [{ nodeId: 'worker:w1', text: '4..', truncatedAscii: true }]
+      }))
+    })
+  )
+  assert.equal(truncatedLabel.ok, false)
+  assert.ok(truncatedLabel.issues.some((issue) => issue.rule === 'gantt-labels-short'))
+
+  const partialCoverage = evaluateCssGeometry(
+    geometryInput({
+      ganttBlocks: ganttBlocksForViewports().filter((block) => block.viewport !== '920px')
+    })
+  )
+  assert.equal(partialCoverage.ok, false)
+  assert.ok(partialCoverage.issues.some((issue) => issue.rule === 'gantt-tooltip-viewport-coverage'))
 })

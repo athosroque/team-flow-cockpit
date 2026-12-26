@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { itemCompositeKey } from './data/view-helpers'
 import { activityOpenTargetButtonHtml } from './panel/board-views'
+import { botWorkerDescriptionTitle } from './panel/bot-card'
 import { panelState } from './panel/state'
+import { patchTelemetryDom } from './panel/telemetry-dom'
 import type {
   BotNode,
   ItemInsightWorker,
@@ -1471,4 +1473,395 @@ test('Item 180: cliques de Worker no drawer/grafo/lista carregam data-agent-sess
   })
   assert.ok(activityButton.includes(`data-agent-session-id="${agentSessionId}"`))
   assert.ok(activityButton.includes('data-open-workspace="ws-180"'))
+})
+
+function makeWave410Fixture(): { item: TaskFlowItem; insights: ItemInsights } {
+  const NOW = Date.now()
+  const wave1 = worker('ctx_wave1', 1, 'Item 410 Onda 1A: leitor lazy RPC rounds:details', {
+    startedAtMs: NOW - 300_000,
+    completedAtMs: NOW - 180_000,
+    durationMs: 120_000,
+    status: 'succeeded',
+    peakContextTokens: 110_000,
+    contextLimit: 1_000_000,
+    contextAlert: false
+  })
+  const wave2 = worker('ctx_wave2', 2, 'Frente B: remover Detalhes e Chat de handoff', {
+    startedAtMs: NOW - 170_000,
+    completedAtMs: undefined,
+    durationMs: undefined,
+    status: 'working',
+    inProgress: true,
+    peakContextTokens: 620_000,
+    contextLimit: 1_000_000,
+    contextAlert: true
+  })
+  const fillers = [3, 4, 5, 6].map((n) =>
+    worker(`ctx_wave${n}`, n, `Onda ${n - 1}: etapa intermediaria`, {
+      startedAtMs: NOW - (170 - (n - 2) * 10) * 1000 + 10_000,
+      completedAtMs: NOW - (170 - (n - 2) * 10) * 1000 + 20_000,
+      durationMs: 10_000,
+      status: 'succeeded',
+      peakContextTokens: 50_000,
+      contextLimit: 1_000_000,
+      contextAlert: false
+    })
+  )
+  const wave7 = worker('ctx_wave7', 7, 'Micro-fix: isSnapshotPayload aceitar S5', {
+    startedAtMs: NOW - 60_000,
+    completedAtMs: NOW - 50_000,
+    durationMs: 10_000,
+    status: 'succeeded',
+    peakContextTokens: 60_000,
+    contextLimit: 1_000_000,
+    contextAlert: false
+  })
+  const allWorkers = [wave1, wave2, ...fillers, wave7]
+  const item = makeItem(410, 'Item com tooltip multi-ondas', {
+    status: 'in-progress',
+    linkedDispatches: ['ctx_wave1', 'ctx_wave2', ...fillers.map((entry) => entry.dispatchId), 'ctx_wave7'],
+    usage: {
+      timeStatus: 'running',
+      createdAtMs: NOW - 360_000,
+      dispatches: {
+        ctx_wave1: {
+          dispatchedAtMs: NOW - 300_000,
+          completedAtMs: NOW - 180_000,
+          timingStatus: 'completed',
+          workerState: 'succeeded',
+          tokens: { input: 1_000, output: 500, cacheRead: 99_000, cacheWrite: 0, reasoning: 0 },
+          rounds: {
+            rounds: [
+              { atMs: NOW - 200_000, input: 1_000, cacheRead: 99_000, cacheWrite: 0, context: 110_000, output: 500 }
+            ],
+            total: 160,
+            medianContext: 90_000,
+            peakContext: 110_000,
+            peakRound: 160,
+            lastContext: 110_000
+          },
+          modelContextLimit: 1_000_000
+        },
+        ctx_wave2: {
+          dispatchedAtMs: NOW - 170_000,
+          timingStatus: 'running',
+          workerState: 'working',
+          tokens: { input: 3_000, output: 500, cacheRead: 97_000, cacheWrite: 0, reasoning: 0 },
+          rounds: {
+            rounds: [
+              { atMs: NOW - 100_000, input: 1_500, cacheRead: 48_500, cacheWrite: 0, context: 600_000, output: 250 },
+              { atMs: NOW - 50_000, input: 1_500, cacheRead: 48_500, cacheWrite: 0, context: 620_000, output: 250 }
+            ],
+            total: 3,
+            medianContext: 600_000,
+            peakContext: 620_000,
+            peakRound: 2,
+            lastContext: 620_000
+          },
+          modelContextLimit: 1_000_000
+        },
+        ctx_wave7: {
+          dispatchedAtMs: NOW - 60_000,
+          completedAtMs: NOW - 50_000,
+          timingStatus: 'completed',
+          workerState: 'succeeded',
+          tokens: { input: 500, output: 100, cacheRead: 49_500, cacheWrite: 0, reasoning: 0 },
+          rounds: {
+            rounds: [
+              { atMs: NOW - 55_000, input: 500, cacheRead: 49_500, cacheWrite: 0, context: 60_000, output: 100 }
+            ],
+            total: 21,
+            medianContext: 50_000,
+            peakContext: 60_000,
+            peakRound: 21,
+            lastContext: 60_000
+          },
+          modelContextLimit: 1_000_000
+        }
+      }
+    }
+  })
+  const insights: ItemInsights = {
+    itemNumber: 410,
+    found: true,
+    generatedAtMs: NOW,
+    workers: { total: allWorkers.length, highContextCount: 1, items: allWorkers },
+    triage: { found: false, sourceEventIds: [], scout: 'unknown', stages: [] },
+    skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+    time: { buckets: [], overlapsResolvedByUnion: false }
+  }
+  return { item, insights }
+}
+
+function makeFallback411Fixture(): { item: TaskFlowItem; insights: ItemInsights } {
+  const single = worker('ctx_fallback', 1, '', {
+    startedAtMs: NOW - 120_000,
+    completedAtMs: NOW - 60_000,
+    durationMs: 60_000,
+    status: 'succeeded',
+    peakContextTokens: 0
+  })
+  const item = makeItem(411, 'Item com worker sem título real', {
+    status: 'done',
+    linkedDispatches: ['ctx_fallback']
+  })
+  const insights: ItemInsights = {
+    itemNumber: 411,
+    found: true,
+    generatedAtMs: NOW,
+    workers: { total: 1, highContextCount: 0, items: [single] },
+    triage: { found: false, sourceEventIds: [], scout: 'unknown', stages: [] },
+    skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+    time: { buckets: [], overlapsResolvedByUnion: false }
+  }
+  return { item, insights }
+}
+
+function activeGanttTooltipHtml(html: string): string {
+  const marker = 'data-exec-gantt-tooltip="1"'
+  const markerIndex = html.indexOf(marker)
+  assert.ok(markerIndex >= 0, 'tooltip Gantt ausente')
+  const start = html.lastIndexOf('<div', markerIndex)
+  const templateIndex = html.indexOf('<template data-exec-gantt-tooltip-template', markerIndex)
+  return html.slice(start, templateIndex >= 0 ? templateIndex : undefined)
+}
+
+function ganttRowMarkup(html: string, nodeId: string): string {
+  const marker = `data-exec-gantt-row="${nodeId}"`
+  const start = html.indexOf(marker)
+  assert.ok(start >= 0, `linha Gantt ausente: ${nodeId}`)
+  const rowStart = html.lastIndexOf('<div', start)
+  const rowEnd = html.indexOf('</div>', start)
+  return html.slice(rowStart, rowEnd + 6)
+}
+
+async function openWave410(harness: Harness, language: 'pt-BR' | 'en' = 'pt-BR'): Promise<{ item: TaskFlowItem; insights: ItemInsights }> {
+  const fixture = makeWave410Fixture()
+  await harness.updateSnapshot({
+    language,
+    items: [...harness.currentSnapshot().items.filter((entry) => entry.number !== 410), fixture.item]
+  })
+  harness.responders.set(410, () => fixture.insights)
+  harness.openItem(findItem(harness, 410))
+  await harness.flush()
+  return fixture
+}
+
+test('Item 181 Gantt: tooltip estilizado CSP-safe multi-ondas, status único, métricas e barras estreitas sem 4..', async () => {
+  const harness = await prepareTest()
+  await openWave410(harness)
+  let html = harness.drawer.innerHTML
+
+  assert.ok(html.includes('data-exec-gantt="1"'))
+  assert.ok(html.includes('class="exec-gantt-tooltip"'))
+  assert.ok(html.includes('data-exec-gantt-tooltip="1"'))
+  assert.ok(html.includes('role="status" aria-live="polite"'))
+  assert.ok(html.includes('<span class="exec-graph-gantt-label">R1 · Onda 1A</span>'))
+  assert.ok(html.includes('<span class="exec-graph-gantt-label">R2 · Frente B</span>'))
+  assert.ok(html.includes('<span class="exec-graph-gantt-label">R7 · Micro-fix</span>'))
+
+  const wave1Row = ganttRowMarkup(html, 'worker:ctx_wave1')
+  assert.ok(wave1Row.includes('<span class="exec-graph-gantt-bar-text">11%</span>'), wave1Row)
+  const wave7Row = ganttRowMarkup(html, 'worker:ctx_wave7')
+  assert.ok(wave7Row.includes('data-exec-gantt-bar="1"'))
+  assert.equal(wave7Row.includes('exec-graph-gantt-bar-text'), false)
+  assert.equal(html.includes('4..'), false)
+
+  clickDrawer(harness, { execGanttRow: 'worker:ctx_wave1' })
+  html = harness.drawer.innerHTML
+  let tooltip = activeGanttTooltipHtml(html)
+  assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_wave1"'))
+  assert.ok(tooltip.includes('class="exec-gantt-tooltip-title">R1 · Onda 1A — Onda 1A: leitor lazy RPC rounds:details<'))
+  assert.ok(tooltip.includes('exec-gantt-tooltip-status is-ok'))
+  assert.ok(tooltip.includes('● Concluído'))
+  assert.equal(tooltip.includes('Concluído · Concluído'), false)
+  assert.equal((tooltip.match(/Concluído/g) ?? []).length, 1)
+  assert.ok(tooltip.includes('BRT'))
+  assert.ok(tooltip.includes('2m0s'))
+  assert.ok(tooltip.includes('160 rodadas'))
+  assert.ok(tooltip.includes('Contexto pico:'))
+  assert.ok(tooltip.includes('exec-gantt-tooltip-meter is-ok'))
+  assert.ok(tooltip.includes('width:11%'))
+  assert.ok(tooltip.includes('exec-gantt-tooltip-pct is-ok'))
+  assert.ok(tooltip.includes('11% (110,0k)'))
+  assert.ok(tooltip.includes('cache hit 99%'))
+
+  clickDrawer(harness, { execGanttRow: 'worker:ctx_wave2' })
+  html = harness.drawer.innerHTML
+  tooltip = activeGanttTooltipHtml(html)
+  assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_wave2"'))
+  assert.ok(tooltip.includes('R2 · Frente B — Frente B: remover Detalhes e Chat de handoff'))
+  assert.ok(tooltip.includes('exec-gantt-tooltip-status is-run'))
+  assert.ok(tooltip.includes('● Executando'))
+  assert.ok(tooltip.includes('→ agora'))
+  assert.ok(tooltip.includes('exec-gantt-tooltip-meter is-warn'))
+  assert.ok(tooltip.includes('width:62%'))
+  assert.ok(tooltip.includes('exec-gantt-tooltip-pct is-warn'))
+  assert.ok(tooltip.includes('62% (620,0k)'))
+  assert.ok(tooltip.includes('cache hit 97%'))
+
+  const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+  assert.match(css, /\.exec-gantt-tooltip\s*\{[^}]*background:[^;]*var\(--tf-card\)/s)
+  assert.match(css, /\.exec-gantt-tooltip-status\.is-ok\s*\{[^}]*var\(--tf-bot-green-ink\)/s)
+  assert.match(css, /\.exec-gantt-tooltip-status\.is-warn\s*\{[^}]*var\(--tf-needs-ink\)/s)
+  assert.match(css, /\.exec-gantt-tooltip-pct\.is-ok\s*\{[^}]*var\(--tf-bot-green-ink\)/s)
+  assert.match(css, /\.exec-gantt-tooltip-pct\.is-warn\s*\{[^}]*var\(--tf-needs-ink\)/s)
+  harness.closeDrawer()
+})
+
+test('Item 181 Gantt: hover, foco e clique atualizam tooltip; patchTelemetryDom preserva o estado sem erro', async () => {
+  const harness = await prepareTest()
+  await openWave410(harness)
+  harness.drawer.dispatch('mouseenter', {
+    target: new MockElement({ dataset: { execGanttRow: 'worker:ctx_wave2' } })
+  })
+  let tooltip = activeGanttTooltipHtml(harness.drawer.innerHTML)
+  assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_wave2"'))
+  assert.ok(tooltip.includes('R2 · Frente B'))
+
+  harness.drawer.dispatch('mouseover', {
+    target: new MockElement({ dataset: { execGanttRow: 'worker:ctx_wave1' } })
+  })
+  tooltip = activeGanttTooltipHtml(harness.drawer.innerHTML)
+  assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_wave1"'))
+
+  harness.drawer.dispatch('focus', {
+    target: new MockElement({ dataset: { execGanttRow: 'worker:ctx_wave7' } })
+  })
+  tooltip = activeGanttTooltipHtml(harness.drawer.innerHTML)
+  assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_wave7"'))
+  assert.ok(tooltip.includes('R7 · Micro-fix'))
+
+  clickDrawer(harness, { execGanttRow: 'worker:ctx_wave1' })
+  let html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_wave1"'))
+  tooltip = activeGanttTooltipHtml(html)
+  assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_wave1"'))
+
+  harness.drawer.dispatch('mouseenter', {
+    target: new MockElement({ dataset: { execGanttRow: 'worker:ctx_wave2' } })
+  })
+  assert.equal(panelState.execGraphGanttHoverNodeId, 'worker:ctx_wave2')
+  patchTelemetryDom(harness.currentSnapshot())
+  assert.equal(panelState.execGraphGanttHoverNodeId, 'worker:ctx_wave2')
+  await harness.updateSnapshot({})
+  html = harness.drawer.innerHTML
+  tooltip = activeGanttTooltipHtml(html)
+  assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_wave2"'))
+  assert.ok(tooltip.includes('R2 · Frente B'))
+  assert.equal(/\son[a-z]+\s*=/i.test(html), false, 'handler inline proibido por CSP')
+  harness.closeDrawer()
+})
+
+test('Item 181 Gantt: nenhum title nativo em linhas, barras ou container e fallback R1 · Worker #1', async () => {
+  const harness = await prepareTest()
+  await openWave410(harness)
+  const html = harness.drawer.innerHTML
+  assert.equal(/<div[^>]*data-exec-gantt-row="[^"]*"[^>]*\stitle=/.test(html), false)
+  assert.equal(/<span[^>]*data-exec-gantt-bar="1"[^>]*\stitle=/.test(html), false)
+  assert.equal(/<div[^>]*data-exec-gantt="1"[^>]*\stitle=/.test(html), false)
+  assert.ok(html.includes('aria-label='))
+  harness.closeDrawer()
+
+  const fallback = makeFallback411Fixture()
+  await harness.updateSnapshot({
+    language: 'pt-BR',
+    items: [...harness.currentSnapshot().items.filter((entry) => entry.number !== 411), fallback.item]
+  })
+  harness.responders.set(411, () => fallback.insights)
+  harness.openItem(findItem(harness, 411))
+  await harness.flush()
+  const fallbackHtml = harness.drawer.innerHTML
+  assert.ok(fallbackHtml.includes('<span class="exec-graph-gantt-label">R1 · Worker #1</span>'))
+  assert.ok(activeGanttTooltipHtml(fallbackHtml).includes('R1 · Worker #1'))
+  harness.closeDrawer()
+})
+
+test('Item 181 painel: dois workers na mesma worktree exibem títulos reais e worker novo sem falso Sem saída há 22m', async () => {
+  const harness = await prepareTest()
+  const snapshot = harness.currentSnapshot()
+  const owner = snapshot.bots.find((bot) => bot.id === 'bot-owner') ?? makeBot('bot-owner', 'Owner-Bot', 'owner', 'assets/bot-mascots/A1.svg')
+  const shared = {
+    taskId: 'task-181',
+    parentBotId: 'bot-owner',
+    parentBotName: 'Owner-Bot',
+    agent: 'opencode' as const,
+    agentIconSrc: null,
+    modelLabel: 'OpenCode Go · deepseek-v4.1-flash',
+    host: 'Local',
+    hostId: 'local',
+    hostKind: 'local' as const,
+    workspaceId: 'ws-181',
+    workspaceLabel: 'item180-worker-focus',
+    worktreeBranch: 'feat/worker-focus',
+    state: 'working' as const,
+    kind: 'worker' as const,
+    title: 'worker-focus',
+    fullTitle: 'worker-focus',
+    itemNumber: 180
+  }
+  const now = Date.now()
+  const workerA: WorkerExecution = {
+    ...shared,
+    dispatchId: 'ctx_181_a',
+    startedAtMs: now - 120_000,
+    lastOutputAtMs: now - 5_000,
+    usage: { taskTitle: 'Item 180 Frente A: dados e isolamento' }
+  }
+  const workerB: WorkerExecution = {
+    ...shared,
+    dispatchId: 'ctx_181_b',
+    startedAtMs: now - 60_000,
+    stateStartedAtMs: now - 60_000,
+    lastOutputAtMs: now - 22 * 60_000,
+    structuredHostOwned: false,
+    usage: { taskTitle: 'Item 180 Frente B: tooltip e gantt' }
+  }
+  await harness.updateSnapshot({
+    bots: snapshot.bots.map((bot) =>
+      bot.id === 'bot-owner'
+        ? { ...owner, liveState: 'working', activeWorkers: [workerA, workerB] }
+        : bot
+    )
+  })
+  const html = harness.root.innerHTML
+  const threadTitles = [...html.matchAll(/class="thread-title-text">([^<]*)</g)].map((match) => match[1])
+  assert.ok(threadTitles.includes('Frente A: dados e isolamento'))
+  assert.ok(threadTitles.includes('Frente B: tooltip e gantt'))
+  assert.equal(threadTitles.includes('worker-focus'), false)
+  const summary = {
+    id: 'ctx_181_b',
+    dispatchId: 'ctx_181_b',
+    workspaceId: 'ws-181',
+    description: 'worker-focus',
+    contextPct: null,
+    elapsedLabel: '',
+    statusLabel: '',
+    linkedToDisplayedChat: false
+  }
+  assert.equal(botWorkerDescriptionTitle(workerA, summary), 'Frente A: dados e isolamento')
+  assert.equal(botWorkerDescriptionTitle(workerB, summary), 'Frente B: tooltip e gantt')
+  assert.equal(html.includes(`data-stale-at="${now - 22 * 60_000}"`), false)
+  assert.ok(html.includes(`data-stale-at="${now - 60_000}"`))
+  assert.ok(
+    html.includes(`class="thread-stale" data-stale-at="${now - 60_000}" data-stale-ms="180000" hidden`),
+    html.slice(html.indexOf('thread-stale') - 120, html.indexOf('thread-stale') + 300)
+  )
+})
+
+test('Item 181 Gantt EN: tooltip traduz Contexto pico, agora, rodadas e cache hit', async () => {
+  const harness = await prepareTest()
+  await openWave410(harness, 'en')
+  clickDrawer(harness, { execGanttRow: 'worker:ctx_wave2' })
+  const html = harness.drawer.innerHTML
+  const tooltip = activeGanttTooltipHtml(html)
+  assert.ok(tooltip.includes('Peak context:'))
+  assert.ok(tooltip.includes('cache hit 97%'))
+  assert.ok(tooltip.includes('→ now'))
+  assert.ok(tooltip.includes('3 rounds'))
+  assert.ok(tooltip.includes('● Working'))
+  assert.equal(tooltip.includes('Contexto pico'), false)
+  assert.equal(tooltip.includes('→ agora'), false)
+  assert.equal(tooltip.includes('rodadas'), false)
+  harness.closeDrawer()
 })

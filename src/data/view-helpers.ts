@@ -610,15 +610,55 @@ export function stripRedundantItemTitlePrefix(
   return stripped || raw
 }
 
+function workspaceSlugKey(value: string): string {
+  const clean = cleanBranchValue(value).toLowerCase()
+  const tail = clean.split('/').filter(Boolean).pop() ?? clean
+  return tail.replace(/^item\d+[-_]+/i, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+}
+
+/** `true` quando o texto é apenas o slug da worktree/branch (ex.: `worker-focus`). */
+export function looksLikeWorkspaceSlugTitle(
+  text?: string | null,
+  workspaceLabel?: string | null,
+  worktreeBranch?: string | null
+): boolean {
+  const candidate = workspaceSlugKey(text ?? '')
+  if (!candidate) return false
+  for (const raw of [workspaceLabel, worktreeBranch]) {
+    const clean = cleanBranchValue(raw ?? '')
+    if (!clean) continue
+    const variants = [
+      clean,
+      clean.split('/').filter(Boolean).pop() ?? '',
+      clean.replace(/^item\d+[-_]+/i, '')
+    ]
+    for (const variant of variants) {
+      if (variant && workspaceSlugKey(variant) === candidate) return true
+    }
+  }
+  return false
+}
+
 export function workerReadableTitle(
   worker: Pick<WorkerExecution, 'title' | 'workspaceLabel' | 'worktreeBranch' | 'dispatchId'> & {
     itemTitle?: string | null
+    fullTitle?: string | null
+    usage?: { taskTitle?: string | null } | null
   }
 ): string {
-  const title = cleanDecorativeTitle(worker.title, worker.itemTitle)
-  if (title) return title
+  const titleCandidates = [
+    cleanDecorativeTitle(worker.title, worker.itemTitle),
+    cleanDecorativeTitle(worker.fullTitle, worker.itemTitle),
+    cleanDecorativeTitle(worker.usage?.taskTitle, worker.itemTitle)
+  ].filter(Boolean)
+  const realTitle = titleCandidates.find(
+    (candidate) => !looksLikeWorkspaceSlugTitle(candidate, worker.workspaceLabel, worker.worktreeBranch)
+  )
+  if (realTitle) return realTitle
   const cleanRaw = cleanDecorativeTitle(worker.itemTitle)
-  if (cleanRaw) return cleanRaw
+  if (cleanRaw && !looksLikeWorkspaceSlugTitle(cleanRaw, worker.workspaceLabel, worker.worktreeBranch)) {
+    return cleanRaw
+  }
   const workspace = cleanBranchValue(worker.workspaceLabel)
   if (workspace) return workspace
   const branch = cleanBranchValue(worker.worktreeBranch)

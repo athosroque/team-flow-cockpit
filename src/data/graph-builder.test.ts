@@ -7379,3 +7379,98 @@ test('Item 177: worker-show completed/finishedAt normaliza worker ativo para suc
   assert.ok(worker)
   assert.equal(worker?.state, 'succeeded')
 })
+
+test('Item 181 isolamento: dois workers na mesma worktree mantêm taskTitle real e silêncio próprio', () => {
+  const startedA = NOW - 22 * 60_000
+  const startedB = NOW - 60_000
+  const localUsage: LocalUsageSnapshot = {
+    sessionModels: {},
+    chatTokens: {},
+    chatRounds: {},
+    dispatches: {
+      ctx_180a: {
+        dispatchId: 'ctx_180a',
+        dispatchedAtMs: startedA,
+        completedAtMs: NOW - 30_000,
+        timingStatus: 'completed',
+        workerState: 'succeeded',
+        taskTitle: 'Item 180 Frente A: dados e isolamento'
+      },
+      ctx_180b: {
+        dispatchId: 'ctx_180b',
+        dispatchedAtMs: startedB,
+        timingStatus: 'running',
+        workerState: 'working',
+        taskTitle: 'Item 180 Frente B: tooltip e gantt'
+      }
+    },
+    itemsByUid: {},
+    itemsByKey: {}
+  }
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'frontend-bot', id: 'bot-fe', name: 'Frontend Bot', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      {
+        dispatchId: 'ctx_180a',
+        taskId: 'task-180a',
+        state: 'succeeded',
+        liveness: 'live',
+        agent: 'opencode',
+        workspace: 'wt-180-focus',
+        host: 'local',
+        startedAt: startedA,
+        finishedAt: NOW - 30_000
+      },
+      {
+        dispatchId: 'ctx_180b',
+        taskId: 'task-180b',
+        state: 'working',
+        liveness: 'live',
+        agent: 'opencode',
+        workspace: 'wt-180-focus',
+        host: 'local',
+        startedAt: startedB
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-180-focus',
+        bot: 'Frontend Bot',
+        hostId: 'local',
+        status: 'working',
+        displayName: 'worker-focus',
+        branch: 'item180-worker-focus',
+        lastOutputAt: startedA,
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            taskTitle: 'worker-focus',
+            startedAt: startedA,
+            updatedAt: startedA
+          }
+        ]
+      }
+    ],
+    workerShows: {},
+    localUsage
+  })
+  const bot = snap.bots.find((entry) => entry.id === 'bot-fe')
+  const workerA = bot?.activeWorkers.find((worker) => worker.dispatchId === 'ctx_180a')
+  const workerB = bot?.activeWorkers.find((worker) => worker.dispatchId === 'ctx_180b')
+  assert.ok(workerA)
+  assert.ok(workerB)
+  assert.equal(workerA?.title, 'Frente A: dados e isolamento')
+  assert.equal(workerA?.fullTitle, 'Frente A: dados e isolamento')
+  assert.equal(workerB?.title, 'Frente B: tooltip e gantt')
+  assert.equal(workerB?.fullTitle, 'Frente B: tooltip e gantt')
+  assert.equal(workerA?.title?.includes('worker-focus'), false)
+  assert.equal(workerB?.title?.includes('worker-focus'), false)
+  assert.equal(workerB?.startedAtMs, startedB)
+  assert.equal(workerB?.lastOutputAtMs, startedB)
+  assert.equal(semSaida(workerB as NonNullable<typeof workerB>, NOW), false)
+})

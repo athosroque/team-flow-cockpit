@@ -210,7 +210,7 @@ export function buildDrawerItemInsights() {
         completedAtMs: workerCompletedW1,
         timingStatus: 'completed',
         workerState: 'succeeded',
-        taskTitle: 'Ler bancos Orca e expor RPC sob demanda',
+        taskTitle: 'Onda 1A: ler bancos Orca e expor RPC sob demanda',
         model: 'deepseek-v4.1-flash',
         tokens: w1Usage.tokens,
         rounds: w1Usage.series,
@@ -221,7 +221,7 @@ export function buildDrawerItemInsights() {
         completedAtMs: workerCompletedW2,
         timingStatus: 'completed',
         workerState: 'succeeded',
-        taskTitle: 'Renderizar os 4 blocos de insights',
+        taskTitle: 'Onda 2: renderizar os 4 blocos de insights',
         model: 'deepseek-v4.1-flash',
         tokens: w2Usage.tokens,
         rounds: w2Usage.series,
@@ -231,7 +231,7 @@ export function buildDrawerItemInsights() {
         dispatchedAtMs: workerStartedW3,
         timingStatus: 'running',
         workerState: 'working',
-        taskTitle: 'Auditar Drawer em 420/560/920px',
+        taskTitle: 'Micro-fix: auditar Drawer em 420/560/920px',
         model: 'deepseek-v4.1-flash',
         tokens: w3Usage.tokens,
         tokensPartial: true,
@@ -243,7 +243,7 @@ export function buildDrawerItemInsights() {
         completedAtMs: workerCompletedW4,
         timingStatus: 'completed',
         workerState: 'succeeded',
-        taskTitle: 'Revisar acessibilidade do grafo',
+        taskTitle: 'Frente B: revisar acessibilidade do grafo',
         model: 'deepseek-v4.1-flash',
         tokens: w4Usage.tokens,
         rounds: w4Usage.series,
@@ -258,8 +258,8 @@ export function buildDrawerItemInsights() {
       ordinal: 1,
       workerLabel: 'Worker #1',
       stageLabel: 'Estágio 1 · Leitor read-only',
-      cleanTitle: 'Ler bancos Orca e expor RPC sob demanda',
-      title: 'Ler bancos Orca e expor RPC sob demanda',
+      cleanTitle: 'Onda 1A: ler bancos Orca e expor RPC sob demanda',
+      title: 'Onda 1A: ler bancos Orca e expor RPC sob demanda',
       model: 'deepseek-v4.1-flash',
       effort: 'HIGH',
       status: 'succeeded',
@@ -278,8 +278,8 @@ export function buildDrawerItemInsights() {
       ordinal: 2,
       workerLabel: 'Worker #2',
       stageLabel: 'Estágio 2 · Render no Drawer',
-      cleanTitle: 'Renderizar os 4 blocos de insights',
-      title: 'Renderizar os 4 blocos de insights',
+      cleanTitle: 'Onda 2: renderizar os 4 blocos de insights',
+      title: 'Onda 2: renderizar os 4 blocos de insights',
       model: 'deepseek-v4.1-flash',
       effort: 'MAX',
       status: 'succeeded',
@@ -298,8 +298,8 @@ export function buildDrawerItemInsights() {
       ordinal: 3,
       workerLabel: 'Worker #3',
       stageLabel: 'Estágio 3 · UI Audit Harness',
-      cleanTitle: 'Auditar Drawer em 420/560/920px',
-      title: 'Auditar Drawer em 420/560/920px',
+      cleanTitle: 'Micro-fix: auditar Drawer em 420/560/920px',
+      title: 'Micro-fix: auditar Drawer em 420/560/920px',
       model: 'deepseek-v4.1-flash',
       effort: 'HIGH',
       status: 'working',
@@ -318,8 +318,8 @@ export function buildDrawerItemInsights() {
       ordinal: 4,
       workerLabel: 'Worker #4',
       stageLabel: 'Estágio 4 · Revisão paralela',
-      cleanTitle: 'Revisar acessibilidade do grafo',
-      title: 'Revisar acessibilidade do grafo',
+      cleanTitle: 'Frente B: revisar acessibilidade do grafo',
+      title: 'Frente B: revisar acessibilidade do grafo',
       model: 'deepseek-v4.1-flash',
       effort: 'HIGH',
       status: 'succeeded',
@@ -630,7 +630,7 @@ export function buildDrawerItemInsights() {
           completedAtMs: doneW1Completed,
           timingStatus: 'completed',
           workerState: 'succeeded',
-          taskTitle: 'Finalizar Finalizados 12h com participantes',
+          taskTitle: 'Onda 1A: finalizar Finalizados 12h com participantes',
           model: 'deepseek-v4.1-flash',
           tokens: doneW1Usage.tokens,
           rounds: doneW1Usage.series,
@@ -915,7 +915,28 @@ export function buildDrawerItemInsights() {
             selector: '.drawer [data-exec-graph] [data-exec-gantt="1"]',
             count: 1,
             attrs: { 'data-exec-gantt-rows': '4', 'data-exec-gantt-pause': '0' },
-            textIncludes: ['BRT', 'R1 · Worker #1', 'Orca-Validador', 'R2 · Worker #2']
+            textIncludes: ['BRT', 'R1 · Onda 1A', 'R2 · Validador'],
+            textNotIncludes: ['4..', 'Concluído · Concluído']
+          },
+          {
+            id: 'done-drawer-gantt-tooltip',
+            selector: '.drawer .exec-graph-gantt > .exec-gantt-tooltip[data-exec-gantt-tooltip="1"]',
+            count: 1,
+            attrs: { role: 'status', 'aria-live': 'polite' },
+            textIncludes: ['Concluído', 'BRT', 'Contexto pico:'],
+            textNotIncludes: ['Concluído · Concluído']
+          },
+          {
+            id: 'done-drawer-gantt-label-short',
+            selector: '.drawer .exec-graph-gantt .exec-graph-gantt-label',
+            count: 4,
+            textIncludes: ['R1 · Onda 1A', 'R2 · Validador', 'Validar R1', 'Validar R2'],
+            textNotIncludes: ['4..']
+          },
+          {
+            id: 'done-drawer-gantt-no-native-title',
+            selector: '.drawer .exec-graph-gantt [title], .drawer .exec-graph-gantt[title]',
+            maxCount: 0
           },
           {
             id: 'done-drawer-exec-graph-nodes',
@@ -964,9 +985,10 @@ export function buildDrawerItemInsights() {
               'Orca-Insights',
               'Orca-Dev',
               'Orca-Validador',
-              'R1 · Worker #1',
-              'R2 · Worker #2'
-            ]
+              'R1 · Onda 1A',
+              'R2 · Validador'
+            ],
+            textNotIncludes: ['4..', 'Concluído · Concluído']
           },
           {
             id: 'done-drawer-exec-graph-delegated-ctx',
@@ -1283,7 +1305,8 @@ export function buildDrawerItemInsights() {
           'data-exec-gantt-pause': '0',
           'data-exec-gantt-window': '14:10 → 15:00 BRT'
         },
-        textIncludes: ['BRT', 'R1 · Worker #1', 'Orca-Validador', 'R4 · Worker #3']
+        textIncludes: ['BRT', 'R1 · Onda 1A', 'R2 · Frente B', 'R3 · Onda 2', 'R4 · Micro-fix'],
+        textNotIncludes: ['4..']
       },
       {
         id: 'drawer-exec-graph-gantt-axis',
@@ -1295,6 +1318,48 @@ export function buildDrawerItemInsights() {
         id: 'drawer-exec-graph-gantt-rows',
         selector: '.drawer [data-exec-gantt-row]',
         count: 6
+      },
+      {
+        id: 'drawer-gantt-tooltip-csp-safe',
+        selector: '.drawer .exec-graph-gantt > .exec-gantt-tooltip[data-exec-gantt-tooltip="1"]',
+        count: 1,
+        attrs: {
+          role: 'status',
+          'aria-live': 'polite',
+          'data-tooltip-node': 'worker:ctx_ui143_orca_insights_w3'
+        },
+        textIncludes: ['R4 · Micro-fix', '● Executando', '→ agora', 'Contexto pico:', 'cache hit'],
+        textNotIncludes: ['Concluído · Concluído']
+      },
+      {
+        id: 'drawer-gantt-tooltip-templates',
+        selector: '.drawer .exec-graph-gantt > template[data-exec-gantt-tooltip-template]',
+        count: 6
+      },
+      {
+        id: 'drawer-gantt-labels-short',
+        selector: '.drawer .exec-graph-gantt .exec-graph-gantt-label',
+        count: 6,
+        textIncludes: ['R1 · Onda 1A', 'R2 · Frente B', 'R3 · Onda 2', 'R4 · Micro-fix'],
+        textNotIncludes: ['4..']
+      },
+      {
+        id: 'drawer-gantt-narrow-bars-no-text',
+        selector:
+          '.drawer [data-exec-gantt-row="worker:ctx_ui143_orca_insights_w4"] .exec-graph-gantt-bar-text, .drawer [data-exec-gantt-row="validator:sess-ui143-val-r1"] .exec-graph-gantt-bar-text, .drawer [data-exec-gantt-row="validator:sess-ui143-val-r2"] .exec-graph-gantt-bar-text',
+        maxCount: 0
+      },
+      {
+        id: 'drawer-gantt-wide-bar-text',
+        selector:
+          '.drawer [data-exec-gantt-row="worker:ctx_ui143_orca_insights_w1"] .exec-graph-gantt-bar-text',
+        count: 1,
+        textIncludes: ['13%']
+      },
+      {
+        id: 'drawer-gantt-no-native-title',
+        selector: '.drawer .exec-graph-gantt [title], .drawer .exec-graph-gantt[title]',
+        maxCount: 0
       },
       {
         id: 'drawer-exec-graph-phases-outside-window',
@@ -1374,9 +1439,12 @@ export function buildDrawerItemInsights() {
           'Orca-Insights',
           'Orca-Dev',
           'Orca-Validador',
-          'R1 · Worker #1',
-          'R2 · Worker #4'
-        ]
+          'R1 · Onda 1A',
+          'R2 · Frente B',
+          'R3 · Onda 2',
+          'R4 · Micro-fix'
+        ],
+        textNotIncludes: ['4..', 'Concluído · Concluído']
       },
       {
         id: 'drawer-exec-edge-r1-validator',
@@ -1439,7 +1507,7 @@ export function buildDrawerItemInsights() {
           'data-tone': 'green',
           'data-ctx-measured': 'true'
         },
-        textIncludes: ['R1 · Worker #1', '14m0s']
+        textIncludes: ['R1 · Onda 1A', '14m0s']
       },
       {
         id: 'drawer-exec-graph-root-node',

@@ -12,7 +12,7 @@ import { hasTaskChecklist, isTaskChecklistExpandable, resolveTaskChecklistExpand
 import { renderTerminalPeekHtml, shouldOfferTerminalPeek } from '../data/terminal-peek-view'
 import { formatDispatchDuration, formatTokenUsageBreakdown, formatTokenUsageInline, hasTokenUsage } from '../data/usage-format'
 import { botContextHealth, botTokenUsageParts, cacheHitRate, effectiveContextCap, formatBotContextSummary, formatCapLabel, formatContextPercent, formatRoundToken, formatSeriesSummary } from '../data/usage-rounds'
-import { classifyEffort, engineLabel, formatBrasiliaDateTime, hostDisplayOfBot, isWorkerFinishedByReturn, isRedundantWorkspaceBranch, isStaleOutput, resolveThresholds, shortModelDisplayName, shortModelName, stripRedundantItemTitlePrefix, taskStatusLabel, workerAttentionKind, workerReadableTitle, workerStateLabel, workerTerminalOutcome } from '../data/view-helpers'
+import { classifyEffort, engineLabel, formatBrasiliaDateTime, hostDisplayOfBot, isWorkerFinishedByReturn, isRedundantWorkspaceBranch, isStaleOutput, looksLikeWorkspaceSlugTitle, resolveThresholds, shortModelDisplayName, shortModelName, stripRedundantItemTitlePrefix, taskStatusLabel, workerAttentionKind, workerReadableTitle, workerStateLabel, workerTerminalOutcome } from '../data/view-helpers'
 import { type BotNode, type TokenRoundSeries, type TokenUsageSummary, type WorkerExecution, type WorkerToolLogEntry, type WorkerToolLogStatus } from '../types'
 import { botChartHtml, cacheHitPillHtml } from './charts'
 import { chatParentBarHtml, chatParentOriginKind, chatParentOriginOpenAttrs } from './chat-parent'
@@ -68,6 +68,19 @@ export function staleHint(worker: WorkerExecution, now: number): string {
   if (worker.structuredHostOwned === true) return ''
   const thresholds = resolveThresholds(panelState.snapshot?.thresholds)
   const staleThresholdMs = thresholds.staleOutputSeconds * 1000
+  const startedFloorMs = Math.max(
+    typeof worker.stateStartedAtMs === 'number' && Number.isFinite(worker.stateStartedAtMs)
+      ? worker.stateStartedAtMs
+      : 0,
+    typeof worker.startedAtMs === 'number' && Number.isFinite(worker.startedAtMs)
+      ? worker.startedAtMs
+      : 0
+  )
+  const lastOutputAtMs =
+    startedFloorMs > 0 ? Math.max(worker.lastOutputAtMs, startedFloorMs) : worker.lastOutputAtMs
+  if (lastOutputAtMs !== worker.lastOutputAtMs) {
+    worker = { ...worker, lastOutputAtMs }
+  }
   const stale = isStaleOutput(worker, now, staleThresholdMs)
   return `<span class="thread-stale" data-stale-at="${worker.lastOutputAtMs}" data-stale-ms="${staleThresholdMs}"${stale ? '' : ' hidden'} title="Última saída em ${esc(formatBrasiliaDateTime(worker.lastOutputAtMs))}">⏱ Sem saída <span data-relative-at="${worker.lastOutputAtMs}">${esc(relativeAgo(worker.lastOutputAtMs, now))}</span></span>`
 }
@@ -671,7 +684,14 @@ export function workerThread(
   const workerTitle = hasExplicitItemNumber
     ? stripRedundantItemTitlePrefix(workerFallbackTitle, workerTitleItemNumber)
     : workerFallbackTitle
-  const workerTitleFullSource = (worker.fullTitle ?? worker.title ?? '').trim() || workerTitle
+  const workerTitleFullCandidate = [worker.fullTitle, worker.usage?.taskTitle, worker.title]
+    .map((value) => (value ?? '').trim())
+    .find(
+      (candidate) =>
+        Boolean(candidate) &&
+        !looksLikeWorkspaceSlugTitle(candidate, worker.workspaceLabel, worker.worktreeBranch)
+    )
+  const workerTitleFullSource = workerTitleFullCandidate || workerTitle
   const workerTitleFullRaw = hasExplicitItemNumber
     ? stripRedundantItemTitlePrefix(workerTitleFullSource, workerTitleItemNumber)
     : workerTitleFullSource
