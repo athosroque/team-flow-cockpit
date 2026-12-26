@@ -51,10 +51,23 @@ import {
 } from './data/done-history'
 import { extractOrcaSessionIds, normalizeOrcaSessionId } from './data/orca-session'
 import {
+  clearLocalUsageCaches,
   emptyLocalUsageSnapshot,
+  getCachedAntigravityTranscriptPath,
+  getCachedOpenCodeMessageId,
+  openLocalOpencodeReadOnly,
   readLocalUsage,
+  resolveAntigravityTranscriptPath,
   type LocalUsageReadOptions
 } from './data/local-usage'
+import {
+  RoundDetailsMemoryCache,
+  TranscriptIndexCache,
+  readRoundDetails,
+  type RoundDetailsRequest,
+  type RoundDetailsResponse,
+  type RoundDetailsSqliteDatabase
+} from './data/round-details-reader'
 import type { ActivityFeedWorkerMeta } from './data/activity-feed'
 import { applyLocalUsageToDoneHistory } from './data/usage-enrich'
 import {
@@ -111,6 +124,8 @@ const DEFAULT_TARGET_ENVIRONMENT = 'local'
 const bridge = createBridge()
 const systemMetrics = createSystemMetricsCollector()
 const workerAlertTracker = new WorkerAlertTracker()
+const roundDetailsMemoryCache = new RoundDetailsMemoryCache()
+const transcriptIndexCache = new TranscriptIndexCache()
 
 let cached: TelemetrySnapshot | null = null
 let latestSnapshot: TelemetrySnapshot | null = null
@@ -1997,6 +2012,101 @@ export function getWorkerLifecycleState(): {
   }
 }
 
+function roundDetailsFailure(
+  provider: 'opencode' | 'antigravity',
+  sessionId: string,
+  roundIndex: number,
+  error: string
+): RoundDetailsResponse {
+  return {
+    ok: false,
+    provider,
+    sessionId,
+    roundIndex,
+    tools: [],
+    durationResolution: provider === 'antigravity' ? 'sec' : 'ms',
+    error
+  }
+}
+
+export interface RoundDetailsHandlerDeps {
+  opencodeDb?: RoundDetailsSqliteDatabase | null
+  openOpencodeDb?: () => Promise<{
+    db: RoundDetailsSqliteDatabase | null
+    close(): void
+  }>
+  resolveTranscriptPath?: (sessionId: string) => Promise<string | undefined>
+}
+
+export async function handleRoundDetailsRequest(
+  input: unknown,
+  deps: RoundDetailsHandlerDeps = {}
+): Promise<RoundDetailsResponse> {
+  const raw = input && typeof input === 'object' && !Array.isArray(input)
+    ? (input as Record<string, unknown>)
+    : {}
+  const rawProvider = raw.provider
+  const provider =
+    rawProvider === 'antigravity' || rawProvider === 'opencode'
+      ? rawProvider
+      : undefined
+  const sessionId = typeof raw.sessionId === 'string' ? raw.sessionId.trim() : ''
+  const roundIndex = typeof raw.roundIndex === 'number' ? raw.roundIndex : -1
+  if (!provider) {
+    return roundDetailsFailure('opencode', sessionId, roundIndex, 'invalid request')
+  }
+  try {
+    let messageId = typeof raw.messageId === 'string' ? raw.messageId.trim() : ''
+    if (!messageId && provider === 'opencode') {
+      messageId = getCachedOpenCodeMessageId(sessionId, roundIndex) ?? ''
+    }
+    let transcriptPath =
+      typeof raw.transcriptPath === 'string' ? raw.transcriptPath.trim() : ''
+    if (!transcriptPath && provider === 'antigravity') {
+      transcriptPath = getCachedAntigravityTranscriptPath(sessionId) ?? ''
+      if (!transcriptPath) {
+        const resolver =
+          deps.resolveTranscriptPath ?? ((id: string) => resolveAntigravityTranscriptPath(id))
+        transcriptPath = (await resolver(sessionId).catch(() => undefined)) ?? ''
+      }
+    }
+    const request: RoundDetailsRequest = {
+      provider,
+      sessionId,
+      roundIndex,
+      ...(messageId ? { messageId } : {}),
+      ...(transcriptPath ? { transcriptPath } : {})
+    }
+    if (provider === 'antigravity') {
+      return readRoundDetails(request, {
+        transcriptIndexCache,
+        memoryCache: roundDetailsMemoryCache
+      })
+    }
+    let db = deps.opencodeDb
+    let close: (() => void) | undefined
+    if (db === undefined) {
+      const opener = deps.openOpencodeDb ?? (() => openLocalOpencodeReadOnly())
+      const handle = await opener().catch(() => ({
+        db: null,
+        close: () => undefined
+      }))
+      db = handle.db
+      close = handle.close
+    }
+    try {
+      return readRoundDetails(request, {
+        opencodeDb: db ?? null,
+        memoryCache: roundDetailsMemoryCache
+      })
+    } finally {
+      close?.()
+    }
+  } catch {
+    return roundDetailsFailure(provider, sessionId, roundIndex, 'round details unavailable')
+  }
+}
+
 export default function activate(orca: OrcaWorkerApi): void {
   generation += 1
   bridge.setLogger((line) => {
@@ -2092,6 +2202,12 @@ export default function activate(orca: OrcaWorkerApi): void {
       bridge.invalidate()
       return refresh(orca, true)
     })
+  )
+
+  track(
+    orca.panels.handle('rounds:details', async (input) =>
+      handleRoundDetailsRequest(input)
+    )
   )
 
   track(
@@ -2281,6 +2397,9 @@ export function deactivate(): void {
   disposables = []
   bridge.setLogger(null)
   bridge.invalidate()
+  roundDetailsMemoryCache.clear()
+  transcriptIndexCache.clear()
+  clearLocalUsageCaches()
   systemMetrics.reset()
   clearOpencodeConfigCache()
   clearAvatarCache()

@@ -1,11 +1,19 @@
 // Regressão da leitura local (SQLite somente leitura): tempo/tokens por janela real.
 import { DatabaseSync } from 'node:sqlite'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { assert, test } from 'orca/testing'
 import type { LocalUsageDbPaths, LocalUsageReadOptions } from './local-usage'
-import { parseUtcTimestampMs, readLocalUsage, resolveLocalUsagePaths } from './local-usage'
+import {
+  clearLocalUsageCaches,
+  getCachedAntigravityTranscriptPath,
+  getCachedOpenCodeMessageId,
+  parseUtcTimestampMs,
+  readLocalUsage,
+  resolveAntigravityTranscriptPath,
+  resolveLocalUsagePaths
+} from './local-usage'
 import {
   formatCostUsdApprox,
   formatDispatchDuration,
@@ -2713,4 +2721,141 @@ test('resolveLocalUsagePaths respeita override de diretórios e arquivos', () =>
   assert.equal(paths.botItemsDb, path.join('/tmp/orca-data', 'bot-items.sqlite'))
   assert.equal(paths.agentSessionDomainDb, path.join('/tmp/orca-data', 'agent-session-domain.db'))
   assert.equal(paths.opencodeDb, '/tmp/opencode/opencode.db')
+})
+
+test('cache incremental OpenCode: watermark por sessao e getCachedOpenCodeMessageId por roundIndex', async () => {
+  clearLocalUsageCaches()
+  const fx = createFixture()
+  try {
+    const now = t(4, 0)
+    fx.insertDomainRecord('chat-cache-168', ['ses_cache_168'])
+    fx.insertSessionTotals('ses_cache_168', { input: 35, output: 9 })
+    fx.insertMessage(
+      'ses_cache_168',
+      t(0, 59),
+      { input: 99, output: 99 },
+      { role: 'user', total: 198 }
+    )
+    fx.insertMessage('ses_cache_168', t(1, 0), { input: 10, output: 2 })
+    fx.insertMessage('ses_cache_168', t(1, 2), { input: 20, output: 4 })
+
+    const first = await readLocalUsage(fx.options(now))
+    assert.equal(first.chatRounds['chat-cache-168']?.total, 2)
+    assert.equal(getCachedOpenCodeMessageId('ses_cache_168', 0), 'msg_2')
+    assert.equal(getCachedOpenCodeMessageId('ses_cache_168', 1), 'msg_3')
+    assert.equal(getCachedOpenCodeMessageId('ses_cache_168', 2), undefined)
+    assert.equal(getCachedOpenCodeMessageId('ses_cache_168', -1), undefined)
+
+    const unchanged = await readLocalUsage(fx.options(now))
+    assert.deepEqual(
+      unchanged.chatRounds['chat-cache-168']?.rounds,
+      first.chatRounds['chat-cache-168']?.rounds
+    )
+
+    fx.insertMessage('ses_cache_168', t(1, 4), { input: 5, output: 3 })
+    const grown = await readLocalUsage(fx.options(now))
+    assert.equal(grown.chatRounds['chat-cache-168']?.total, 3)
+    assert.equal(getCachedOpenCodeMessageId('ses_cache_168', 2), 'msg_4')
+    assert.equal(grown.chatRounds['chat-cache-168']?.lastContext, 5)
+  } finally {
+    clearLocalUsageCaches()
+    fx.cleanup()
+  }
+})
+
+test('cache incremental Antigravity: path via providerHandleChain, tail ao crescer e rebuild ao encolher', async () => {
+  clearLocalUsageCaches()
+  const fx = createFixture()
+  try {
+    const now = t(12, 0)
+    const nativeId = 'a1b2c3d4-1111-4222-8333-444455556666'
+    fx.insertDomainRecord('chat-ag-cache-168', [], {
+      provider: 'antigravity',
+      options: { model: 'gemini-4-neon' },
+      providerHandleChain: [agHandleEntry(nativeId, 1)]
+    })
+    fx.insertAntigravityTranscript('hash-cache-168', nativeId, [
+      JSON.stringify({
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        created_at: new Date(t(9, 0)).toISOString()
+      }),
+      plannerRound(t(9, 1), 1_000, 0, 100)
+    ])
+    const expectedPath = path.join(
+      fx.antigravitySessionsDir,
+      'hash-cache-168',
+      'brain',
+      nativeId,
+      '.system_generated',
+      'logs',
+      'transcript.jsonl'
+    )
+
+    const first = await readLocalUsage(fx.options(now))
+    assert.equal(first.chatRounds['chat-ag-cache-168']?.total, 1)
+    assert.equal(getCachedAntigravityTranscriptPath('chat-ag-cache-168'), expectedPath)
+
+    const unchanged = await readLocalUsage(fx.options(now + 1_000))
+    assert.equal(unchanged.chatRounds['chat-ag-cache-168']?.total, 1)
+    assert.deepEqual(
+      unchanged.chatRounds['chat-ag-cache-168']?.rounds,
+      first.chatRounds['chat-ag-cache-168']?.rounds
+    )
+
+    appendFileSync(
+      expectedPath,
+      `${JSON.stringify(plannerRound(t(9, 2), 500, 1_000, 50))}\n`,
+      'utf8'
+    )
+    const grown = await readLocalUsage(fx.options(now + 2_000))
+    assert.equal(grown.chatRounds['chat-ag-cache-168']?.total, 2)
+    assert.equal(grown.chatRounds['chat-ag-cache-168']?.lastContext, 1_500)
+
+    fx.insertAntigravityTranscript('hash-cache-168', nativeId, [
+      plannerRound(t(10, 0), 700, 300, 20)
+    ])
+    const shrunk = await readLocalUsage(fx.options(now + 3_000))
+    assert.equal(shrunk.chatRounds['chat-ag-cache-168']?.total, 1)
+    assert.equal(shrunk.chatRounds['chat-ag-cache-168']?.lastContext, 1_000)
+  } finally {
+    clearLocalUsageCaches()
+    fx.cleanup()
+  }
+})
+
+test('resolveAntigravityTranscriptPath resolve transcript via providerHandleChain no domain db', async () => {
+  clearLocalUsageCaches()
+  const fx = createFixture()
+  try {
+    const now = t(12, 0)
+    const nativeId = 'b2c3d4e5-2222-4333-8444-555566667777'
+    fx.insertDomainRecord('chat-ag-resolve-168', [], {
+      provider: 'antigravity',
+      options: { model: 'gemini-4-neon' },
+      providerHandleChain: [agHandleEntry(nativeId, 2)]
+    })
+    fx.insertAntigravityTranscript('hash-resolve-168', nativeId, [
+      plannerRound(t(9, 1), 1_000, 0, 100)
+    ])
+    const expectedPath = path.join(
+      fx.antigravitySessionsDir,
+      'hash-resolve-168',
+      'brain',
+      nativeId,
+      '.system_generated',
+      'logs',
+      'transcript.jsonl'
+    )
+    assert.equal(getCachedAntigravityTranscriptPath('chat-ag-resolve-168'), undefined)
+    const resolved = await resolveAntigravityTranscriptPath(
+      'chat-ag-resolve-168',
+      fx.options(now)
+    )
+    assert.equal(resolved, expectedPath)
+    assert.equal(getCachedAntigravityTranscriptPath('chat-ag-resolve-168'), expectedPath)
+  } finally {
+    clearLocalUsageCaches()
+    fx.cleanup()
+  }
 })

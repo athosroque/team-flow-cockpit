@@ -1,7 +1,20 @@
 // Leitura lazy read-only dos detalhes de tools de uma rodada:
 // OpenCode (`opencode.db` em `mode=ro`) e Antigravity (`transcript.jsonl` compacto com seek indexado).
 import { closeSync, openSync, readSync, statSync } from 'node:fs'
+import type {
+  RoundDetailsRequest,
+  RoundDetailsResponse,
+  RoundToolDetail,
+  RoundToolStatus
+} from '../types'
 import { parseUtcTimestampMs } from './local-runtime'
+
+export type {
+  RoundDetailsRequest,
+  RoundDetailsResponse,
+  RoundToolDetail,
+  RoundToolStatus
+} from '../types'
 
 export const MAX_ROUND_TOOL_TARGET_CHARS = 120
 export const MAX_ROUND_TOOL_ERROR_CHARS = 160
@@ -42,39 +55,6 @@ const OPENCODE_ROUND_TOOLS_SQL = `
     AND json_extract(data, '$.type') = 'tool'
   ORDER BY id
 `
-
-export type RoundToolStatus = 'completed' | 'error' | 'running' | 'pending' | 'unknown'
-
-export interface RoundToolDetail {
-  id?: string
-  tool: string
-  status: RoundToolStatus
-  target: string
-  durMs?: number
-  durSecApprox?: number
-  exitCode?: number
-  error?: string
-}
-
-export interface RoundDetailsRequest {
-  provider: 'opencode' | 'antigravity'
-  sessionId: string
-  roundIndex: number
-  messageId?: string
-  transcriptPath?: string
-}
-
-export interface RoundDetailsResponse {
-  ok: boolean
-  provider: 'opencode' | 'antigravity'
-  sessionId: string
-  roundIndex: number
-  messageId?: string
-  tools: RoundToolDetail[]
-  partial?: boolean
-  durationResolution: 'ms' | 'sec'
-  error?: string
-}
 
 export interface OpenCodeSessionWatermark {
   count: number

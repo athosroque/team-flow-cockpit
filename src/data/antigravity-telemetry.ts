@@ -2,7 +2,15 @@
 // (`agy-sessions/<hash>/brain/<nativeId>/.system_generated/logs/transcript.jsonl`).
 // Cache em memória por nativeId guarda o caminho resolvido e o carimbo `mtimeMs:size`,
 // evitando reescanear as subpastas de `agy-sessions` e reler arquivos inalterados.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  statSync
+} from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
@@ -22,10 +30,18 @@ export interface AntigravityTranscript {
   rounds: AntigravityTranscriptRound[]
 }
 
+export interface AntigravityStatResult {
+  mtimeMs?: number
+  mtimeNs?: bigint | number
+  size: number | bigint
+}
+
 export interface AntigravityFsOps {
   readdirSync(dir: string): string[]
-  statSync(file: string): { mtimeMs: number; size: number }
+  statSync(file: string, options?: { bigint?: boolean }): AntigravityStatResult
   readFileSync(file: string, encoding: 'utf8'): string
+  /** Leitura incremental opcional de uma fatia do arquivo (bytes -> UTF-8). */
+  readSliceSync?(file: string, start: number, length: number): string | null
 }
 
 export interface AntigravityLocationOptions {
@@ -43,14 +59,56 @@ export interface AntigravityTranscriptOptions extends AntigravityLocationOptions
 
 const defaultFs: AntigravityFsOps = {
   readdirSync: (dir) => readdirSync(dir),
-  statSync: (file) => statSync(file),
-  readFileSync: (file, encoding) => readFileSync(file, encoding)
+  statSync: (file, options) => {
+    if (options?.bigint) {
+      const stat = statSync(file, { bigint: true })
+      return { mtimeNs: stat.mtimeNs, size: stat.size }
+    }
+    const stat = statSync(file)
+    return { mtimeMs: stat.mtimeMs, size: stat.size }
+  },
+  readFileSync: (file, encoding) => readFileSync(file, encoding),
+  readSliceSync: (file, start, length) => {
+    if (
+      !Number.isFinite(start) ||
+      !Number.isFinite(length) ||
+      start < 0 ||
+      length < 0
+    ) {
+      return null
+    }
+    if (length === 0) return ''
+    let fd: number | undefined
+    try {
+      fd = openSync(file, 'r')
+      const buffer = Buffer.allocUnsafe(length)
+      let filled = 0
+      while (filled < length) {
+        const bytesRead = readSync(fd, buffer, filled, length - filled, start + filled)
+        if (bytesRead <= 0) break
+        filled += bytesRead
+      }
+      return buffer.subarray(0, filled).toString('utf8')
+    } catch {
+      return null
+    } finally {
+      if (fd !== undefined) {
+        try {
+          closeSync(fd)
+        } catch {
+          // fd já fechado/indisponível
+        }
+      }
+    }
+  }
 }
 
 interface TranscriptCacheEntry {
   filePath: string | null
   checkedAt: number
   stamp?: string
+  size?: number
+  consumedBytes?: number
   rounds?: AntigravityTranscriptRound[]
 }
 
@@ -193,7 +251,20 @@ function scanTranscriptPath(
     )
     try {
       const stat = fsOps.statSync(candidate)
-      if (stat && Number.isFinite(stat.mtimeMs) && stat.size >= 0) return candidate
+      const size = typeof stat?.size === 'bigint' ? Number(stat.size) : stat?.size
+      const mtimeOk =
+        Boolean(stat) &&
+        ((typeof stat?.mtimeMs === 'number' && Number.isFinite(stat.mtimeMs)) ||
+          typeof stat?.mtimeNs === 'bigint' ||
+          (typeof stat?.mtimeNs === 'number' && Number.isFinite(stat.mtimeNs)))
+      if (
+        mtimeOk &&
+        typeof size === 'number' &&
+        Number.isFinite(size) &&
+        size >= 0
+      ) {
+        return candidate
+      }
     } catch {
       continue
     }
@@ -201,9 +272,46 @@ function scanTranscriptPath(
   return null
 }
 
+interface TranscriptStamp {
+  key: string
+  size: number
+}
+
+function statStampOf(stat: AntigravityStatResult | undefined): TranscriptStamp | null {
+  if (!stat) return null
+  const rawSize = typeof stat.size === 'bigint' ? Number(stat.size) : stat.size
+  if (typeof rawSize !== 'number' || !Number.isFinite(rawSize) || rawSize < 0) return null
+  const mtimeKey = stat.mtimeNs !== undefined ? stat.mtimeNs : stat.mtimeMs
+  if (mtimeKey === undefined) return null
+  if (typeof mtimeKey === 'number' && !Number.isFinite(mtimeKey)) return null
+  return { key: String(mtimeKey), size: rawSize }
+}
+
+function completeTranscriptChunk(text: string): { text: string; bytes: number } {
+  if (!text) return { text: '', bytes: 0 }
+  if (text.endsWith('\n')) return { text, bytes: Buffer.byteLength(text, 'utf8') }
+  const lastNewline = text.lastIndexOf('\n')
+  const tail = lastNewline >= 0 ? text.slice(lastNewline + 1) : text
+  if (tail.trim()) {
+    try {
+      JSON.parse(tail)
+      return { text, bytes: Buffer.byteLength(text, 'utf8') }
+    } catch {
+      // linha final parcial: não consome até completar no próximo crescimento
+    }
+  }
+  if (lastNewline >= 0) {
+    const complete = text.slice(0, lastNewline + 1)
+    return { text: complete, bytes: Buffer.byteLength(complete, 'utf8') }
+  }
+  return { text: '', bytes: 0 }
+}
+
 /**
  * Lê as rodadas do transcript de um `nativeId`. Devolve `null` somente quando o
  * arquivo não existe ou não pôde ser lido; arquivo legível sem rodadas devolve `rounds: []`.
+ * Cache por `(transcriptPath, mtimeNs, size)`: inalterado = 0 bytes lidos; cresceu = tail
+ * incremental; diminuiu ou trocou conteúdo = rebuild completo.
  */
 export function readAntigravityTranscript(
   nativeIdRaw: string,
@@ -226,16 +334,52 @@ export function readAntigravityTranscript(
   }
   const filePath = entry.filePath
   if (!filePath) return null
-  let stat: { mtimeMs: number; size: number }
+  let stat: AntigravityStatResult | undefined
   try {
-    stat = fsOps.statSync(filePath)
+    stat = fsOps.statSync(filePath, { bigint: true })
   } catch {
     return null
   }
-  const stamp = `${stat.mtimeMs}:${stat.size}`
-  if (entry.rounds && entry.stamp === stamp) {
+  const stampInfo = statStampOf(stat)
+  if (!stampInfo) return null
+  const stamp = `${stampInfo.key}:${stampInfo.size}`
+  if (
+    entry.rounds &&
+    entry.stamp === stamp &&
+    entry.size === stampInfo.size &&
+    entry.consumedBytes !== undefined
+  ) {
     return { filePath, rounds: entry.rounds }
   }
+
+  if (
+    entry.rounds &&
+    entry.size !== undefined &&
+    entry.consumedBytes !== undefined &&
+    entry.filePath === filePath &&
+    stampInfo.size > entry.size &&
+    typeof fsOps.readSliceSync === 'function'
+  ) {
+    const start = Math.min(entry.consumedBytes, entry.size)
+    const tail = fsOps.readSliceSync(filePath, start, stampInfo.size - start)
+    if (tail !== null) {
+      const complete = completeTranscriptChunk(tail)
+      const added = complete.text ? parseAntigravityTranscript(complete.text) : []
+      const rounds =
+        added.length > 0
+          ? [...entry.rounds, ...added].sort((a, b) => a.atMs - b.atMs)
+          : entry.rounds
+      const consumedBytes = start + complete.bytes
+      entry.filePath = filePath
+      entry.checkedAt = now
+      entry.stamp = stamp
+      entry.size = stampInfo.size
+      entry.consumedBytes = consumedBytes
+      entry.rounds = rounds
+      return { filePath, rounds }
+    }
+  }
+
   let raw: string
   try {
     raw = fsOps.readFileSync(filePath, 'utf8')
@@ -243,9 +387,12 @@ export function readAntigravityTranscript(
     return null
   }
   const rounds = parseAntigravityTranscript(raw)
+  const complete = completeTranscriptChunk(raw)
   entry.filePath = filePath
   entry.checkedAt = now
   entry.stamp = stamp
+  entry.size = stampInfo.size
+  entry.consumedBytes = complete.bytes
   entry.rounds = rounds
   return { filePath, rounds }
 }

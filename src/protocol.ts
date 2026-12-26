@@ -1,9 +1,14 @@
 // Contrato painel <-> worker, declarado uma vez. Os painéis (HTML e components) e o worker
 // leem este arquivo; nomes declarados ficam tipados de ponta a ponta.
 import type {
+  ActivityDetailRequest,
+  ActivityDetailResponse,
   AlertsSnoozeState,
+  BotStaticAssetsPayload,
   DoneHistoryResult,
   DoneHistoryWindow,
+  ItemDetailsRequest,
+  ItemDetailsResponse,
   ItemInsights,
   ItemInsightsInput,
   MemoryDiagnosticsResult,
@@ -11,6 +16,8 @@ import type {
   OpenBotInput,
   OpenWorkspaceInput,
   PairedServerSummary,
+  RoundDetailsRequest,
+  RoundDetailsResponse,
   TelemetrySnapshot,
   TerminalFocusInput,
   TerminalFocusResult,
@@ -42,6 +49,14 @@ declare module 'orca' {
     'action:worker-report': { input: WorkerReportInput; output: WorkerReportDetails }
     /** Lê insights reais do Drawer de um item sob demanda (fora do snapshot). */
     'action:item-insights': { input: ItemInsightsInput; output: ItemInsights }
+    /** Metadados estáticos/avatares dos bots fora do snapshot compacto (`assetsVersion`). */
+    'assets:bots': { output: BotStaticAssetsPayload }
+    /** Lê o texto integral de um evento do Feed Temporal sob demanda. */
+    'activity:detail': { input: ActivityDetailRequest; output: ActivityDetailResponse }
+    /** Lê campos completos/timeline de um item sob demanda (fora do snapshot). */
+    'item:details': { input: ItemDetailsRequest; output: ItemDetailsResponse }
+    /** Lê os detalhes lazy das tools de uma rodada (OpenCode/Antigravity). */
+    'rounds:details': { input: RoundDetailsRequest; output: RoundDetailsResponse }
     'action:diagnostics-memory': { output: MemoryDiagnosticsResult }
     /** Limpa caches do bridge e devolve o snapshot atualizado. */
     'bridge:reset-cache': { output: TelemetrySnapshot }
