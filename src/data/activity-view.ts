@@ -290,6 +290,7 @@ export type ActivityEventOpenTarget =
       identityKey?: string
       branch?: string
       hostId?: string
+      agentSessionId?: string
       label: string
     }
   | {
@@ -361,12 +362,15 @@ export function resolveActivityEventOpenTarget(
       cleanText(event.worktreeIdentityKey) ?? cleanText(worker?.worktreeIdentityKey)
     const branch = cleanText(event.worktreeBranch) ?? cleanText(worker?.worktreeBranch)
     const workspaceHostId = cleanText(event.hostId) ?? cleanText(worker?.hostId)
+    const agentSessionId =
+      cleanText(worker?.agentSessionId) ?? cleanText(event.sessionId)
     return {
       kind: 'workspace',
       workspaceId,
       ...(identityKey ? { identityKey } : {}),
       ...(branch ? { branch } : {}),
       ...(workspaceHostId ? { hostId: workspaceHostId } : {}),
+      ...(agentSessionId ? { agentSessionId } : {}),
       label:
         cleanText(event.workerLabel) ??
         cleanText(worker?.title) ??

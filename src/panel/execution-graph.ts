@@ -272,6 +272,10 @@ function renderWorkerInspectorRow(
   const branch = node.worktreeBranch ?? ''
   const identityKey = node.worktreeIdentityKey
   const hostId = node.hostId
+  const agentSessionId = (node.agentSessionId ?? '').trim()
+  const agentSessionAttr = agentSessionId
+    ? `data-agent-session-id="${esc(agentSessionId)}"`
+    : ''
   const showWorktree = Boolean(workspaceId) && executionActive
   const workspaceDetail = [workspaceId, branch ? `branch: ${branch}` : ''].filter(Boolean).join(' · ')
   const workspaceOpenTitle = localizeText(
@@ -279,7 +283,7 @@ function renderWorkerInspectorRow(
     locale
   )
   const openWorkspace = showWorktree
-    ? `<button type="button" class="mini-btn exec-open drawer-open-btn" data-open-workspace="${esc(workspaceId)}" data-workspace-branch="${esc(branch)}" ${identityKey ? `data-workspace-identity="${esc(identityKey)}"` : ''} ${hostId ? `data-workspace-host="${esc(hostId)}"` : ''} data-open-dispatch="${esc(id)}" data-open-exec-state="active" title="${esc(workspaceOpenTitle)}">Worktree ↗</button>`
+    ? `<button type="button" class="mini-btn exec-open drawer-open-btn" data-open-workspace="${esc(workspaceId)}" data-workspace-branch="${esc(branch)}" ${identityKey ? `data-workspace-identity="${esc(identityKey)}"` : ''} ${hostId ? `data-workspace-host="${esc(hostId)}"` : ''} ${agentSessionAttr} data-open-dispatch="${esc(id)}" data-open-exec-state="active" title="${esc(workspaceOpenTitle)}">Worktree ↗</button>`
     : ''
   const reportOpen =
     Boolean(id) &&
@@ -295,7 +299,7 @@ function renderWorkerInspectorRow(
   )
   const workerNameControl =
     executionActive && workspaceId
-      ? `<button type="button" class="exec-worker-name exec-worker-open" data-open-workspace="${esc(workspaceId)}" data-workspace-branch="${esc(branch)}" ${identityKey ? `data-workspace-identity="${esc(identityKey)}"` : ''} ${hostId ? `data-workspace-host="${esc(hostId)}"` : ''} data-open-dispatch="${esc(id)}" data-open-exec-state="active" title="${esc(workerOpenTitle)}">${esc(workerLabelText)}</button>`
+      ? `<button type="button" class="exec-worker-name exec-worker-open" data-open-workspace="${esc(workspaceId)}" data-workspace-branch="${esc(branch)}" ${identityKey ? `data-workspace-identity="${esc(identityKey)}"` : ''} ${hostId ? `data-workspace-host="${esc(hostId)}"` : ''} ${agentSessionAttr} data-open-dispatch="${esc(id)}" data-open-exec-state="active" title="${esc(workerOpenTitle)}">${esc(workerLabelText)}</button>`
       : `<button type="button" class="exec-worker-name exec-worker-open" data-toggle-worker-report="${esc(id)}" aria-expanded="${reportOpen ? 'true' : 'false'}" title="${esc(reportTitle)}">${esc(workerLabelText)}</button>`
   const copyTitle = localizeText(technicalIdCopyTitle(id), locale)
   const copyButton = id

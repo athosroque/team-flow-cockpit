@@ -591,7 +591,7 @@ export function buildLightThemeAndEn() {
         id: 'validator-running-chat-tasks-not-below-workers-en',
         scopeBot: 'bot-delivery-validator',
         selector:
-          '.thread-session-details .task-checklist-slot, .thread-session-details .task-checklist-card, .thread-session-details .bot-chat-parent-tasks, .thread.session .thread-tasks-toggle',
+          '.thread.session .thread-tasks-toggle, .bot-chat-children .bot-chat-parent-tasks, .bot-chat-child .bot-chat-parent-tasks',
         maxCount: 0
       },
       {

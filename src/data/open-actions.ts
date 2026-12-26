@@ -284,12 +284,69 @@ export async function goHomeBack(
   return openBot(host, fallback, log)
 }
 
+export interface OpenWorkspaceTiming {
+  sleep?: (ms: number) => Promise<void>
+  pollMs?: number
+  maxWaitMs?: number
+  settleMs?: number
+}
+
+export const COLD_OPEN_REFRESH_POLL_MS = 50
+export const COLD_OPEN_REFRESH_MAX_WAIT_MS = 800
+export const COLD_OPEN_REFRESH_SETTLE_MS = 120
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function normalizeWorkspaceRef(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  return value.trim().toLowerCase().replace(/^id:/, '')
+}
+
+function workspaceRefSet(values: (string | null | undefined)[]): Set<string> {
+  const refs = new Set<string>()
+  for (const value of values) {
+    const ref = normalizeWorkspaceRef(value)
+    if (ref) refs.add(ref)
+  }
+  return refs
+}
+
+function agentPaneSessionId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const match = /^structured-agent-session-([0-9a-f-]{36}):/i.exec(value.trim())
+  return match ? normalizeOrcaSessionId(match[1]) : undefined
+}
+
+function agentMatchesWorkerSession(
+  agent: {
+    sessionId?: unknown
+    orcaSessionId?: unknown
+    address?: unknown
+    paneKey?: unknown
+  },
+  sessionId: string
+): boolean {
+  return [
+    normalizeOrcaSessionId(agent.sessionId),
+    normalizeOrcaSessionId(agent.orcaSessionId),
+    normalizeOrcaSessionId(agent.address),
+    agentPaneSessionId(agent.paneKey)
+  ].some((candidate) => candidate === sessionId)
+}
+
 /**
  * Foca direto a aba da sessão do worker (Host API 1.7+: `agents.list` + `terminal.focus`),
  * sem passar pelo `cmd` default do `workspace.open`. Sem sessão/agent/terminal compatível
  * devolve `{ focused: false }` para o fallback `workspace.open`.
+ *
+ * Host API 1.10 expõe em `agents.list` o `sessionId` do provider (ex.: OpenCode `ses_...`),
+ * não o `orcaSessionId` do worktree; hosts mais novos podem trazer `orcaSessionId`/`address`.
+ * A correspondência aceita ambos por feature detection e só chama `terminal.focus` quando há
+ * `terminalId` real (abas nativas de chat não têm terminal).
  */
-async function focusWorkerSessionTerminal(
+export async function focusWorkerSessionTerminal(
   host: OpenHost,
   workspaceSelector: string,
   sessionRaw: string | null | undefined,
@@ -301,14 +358,16 @@ async function focusWorkerSessionTerminal(
   let terminalId = ''
   try {
     const result = (await host.call('agents.list', { workspaceId: workspaceSelector })) as {
-      agents?: { terminalId?: unknown; sessionId?: unknown }[]
+      agents?: {
+        terminalId?: unknown
+        sessionId?: unknown
+        orcaSessionId?: unknown
+        address?: unknown
+        paneKey?: unknown
+      }[]
     } | null
     const agents = Array.isArray(result?.agents) ? result.agents : []
-    const match = agents.find(
-      (agent) =>
-        normalizeOrcaSessionId(typeof agent?.sessionId === 'string' ? agent.sessionId : null) ===
-        sessionId
-    )
+    const match = agents.find((agent) => agentMatchesWorkerSession(agent, sessionId))
     terminalId = typeof match?.terminalId === 'string' ? match.terminalId.trim() : ''
   } catch (error) {
     logFailure(log, 'agents.list', { workspaceId: workspaceSelector, sessionId }, error)
@@ -328,21 +387,117 @@ async function focusWorkerSessionTerminal(
   }
 }
 
+async function readFocusedWorkspaceRef(host: OpenHost): Promise<string | null> {
+  if (!host.has('workspace.readContext')) return null
+  try {
+    const context = (await host.call('workspace.readContext')) as {
+      workspaceId?: unknown
+    } | null
+    const ref = normalizeWorkspaceRef(context?.workspaceId)
+    return ref || null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Primeiro `workspace.open` numa worktree fria acontece antes das abas/status estruturados
+ * chegarem ao renderer. Depois que o foco confirma o workspace alvo, reabrir uma vez dispara o
+ * caminho nativo que prefere o chat estruturado vivo; se o usuário já mudou de workspace, aborta.
+ */
+async function refreshStructuredWorkerFocus(
+  host: OpenHost,
+  targetRefs: ReadonlySet<string>,
+  openParams: { workspaceId: string; hostId?: string },
+  log: OpenLogFn | undefined,
+  timing: OpenWorkspaceTiming
+): Promise<boolean> {
+  if (!host.has('workspace.readContext') || targetRefs.size === 0) return false
+  const sleep = timing.sleep ?? defaultSleep
+  const pollMs = Math.max(1, Math.trunc(timing.pollMs ?? COLD_OPEN_REFRESH_POLL_MS))
+  const maxWaitMs = Math.max(0, Math.trunc(timing.maxWaitMs ?? COLD_OPEN_REFRESH_MAX_WAIT_MS))
+  const settleMs = Math.max(0, Math.trunc(timing.settleMs ?? COLD_OPEN_REFRESH_SETTLE_MS))
+  const attempts = Math.max(1, Math.ceil(maxWaitMs / pollMs))
+  let active = false
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const focused = await readFocusedWorkspaceRef(host)
+    if (focused && targetRefs.has(focused)) {
+      active = true
+      break
+    }
+    await sleep(pollMs)
+  }
+  if (!active) return false
+  if (settleMs > 0) await sleep(settleMs)
+  const stillFocused = await readFocusedWorkspaceRef(host)
+  if (!stillFocused || !targetRefs.has(stillFocused)) return false
+  try {
+    await host.call('workspace.open', openParams)
+    return true
+  } catch (error) {
+    logFailure(log, 'workspace.open', { workspaceId: openParams.workspaceId, refocus: '1' }, error)
+    return false
+  }
+}
+
+async function finishOpenedWorkspace(
+  host: OpenHost,
+  input: OpenWorkspaceInput,
+  row: WorkspaceRow | undefined,
+  resultWorkspaceId: string,
+  openParams: { workspaceId: string; hostId?: string },
+  log: OpenLogFn | undefined,
+  timing: OpenWorkspaceTiming,
+  retryTerminalFocus: boolean
+): Promise<OpenActionResult> {
+  const sessionId = normalizeOrcaSessionId(input.sessionId)
+  if (!sessionId) {
+    return { ok: true, opened: 'workspace', workspaceId: resultWorkspaceId }
+  }
+  const focusSelector = row?.id ?? input.workspaceId
+  if (retryTerminalFocus) {
+    const focus = await focusWorkerSessionTerminal(host, focusSelector, sessionId, log)
+    if (focus.focused) {
+      return {
+        ok: true,
+        opened: 'workspace',
+        workspaceId: resultWorkspaceId,
+        focusedSession: true
+      }
+    }
+  }
+  const identityKey = stripIdentityPrefix(input.identityKey)
+  const targetRefs = workspaceRefSet([
+    row?.id,
+    input.workspaceId,
+    resultWorkspaceId,
+    openParams.workspaceId,
+    identityKey ? `identity:${identityKey}` : ''
+  ])
+  if (!retryTerminalFocus) {
+    await refreshStructuredWorkerFocus(host, targetRefs, openParams, log, timing)
+  }
+  return { ok: true, opened: 'workspace', workspaceId: resultWorkspaceId }
+}
+
 /** Abre o workspace no Orca; devolve fallback amigável quando ele só existe no host pareado. */
 export async function openWorkspace(
   host: OpenHost,
   input: OpenWorkspaceInput,
   log?: OpenLogFn,
-  platform: string = process.platform
+  platform: string = process.platform,
+  timing: OpenWorkspaceTiming = {}
 ): Promise<OpenActionResult> {
   const hostId = input.hostId ?? null
   const rows = await listWorkspaces(host)
   const row = rows.find((candidate) => matchesWorkspace(candidate, input))
-  if (input.sessionId) {
+  const sessionId = normalizeOrcaSessionId(input.sessionId)
+  let retryTerminalFocus = false
+  if (sessionId) {
     const focus = await focusWorkerSessionTerminal(
       host,
       row?.id ?? input.workspaceId,
-      input.sessionId,
+      sessionId,
       log
     )
     if (focus.focused) {
@@ -353,6 +508,7 @@ export async function openWorkspace(
         focusedSession: true
       }
     }
+    retryTerminalFocus = Boolean(focus.terminalId)
   }
   if (!host.has('workspace.open')) {
     return {
@@ -364,8 +520,19 @@ export async function openWorkspace(
   }
 
   if (row?.id) {
+    const openParams = workspaceOpenParams(host, row.id, row.hostId ?? hostId)
     try {
-      return await openWorkspaceRow(host, row.id, row.hostId ?? hostId)
+      await host.call('workspace.open', openParams)
+      return await finishOpenedWorkspace(
+        host,
+        input,
+        row,
+        row.id,
+        openParams,
+        log,
+        timing,
+        retryTerminalFocus
+      )
     } catch (error) {
       logFailure(log, 'workspace.open', { workspaceId: row.id, hostId: row.hostId ?? hostId }, error)
       return {
@@ -382,8 +549,19 @@ export async function openWorkspace(
   const trimmedHostId = (hostId ?? '').trim()
   const isPairedRemote = Boolean(trimmedHostId) && trimmedHostId.toLowerCase() !== LOCAL_HOST_ID
   if (isPairedRemote) {
+    const openParams = workspaceOpenParams(host, input.workspaceId, trimmedHostId)
     try {
-      return await openWorkspaceRow(host, input.workspaceId, trimmedHostId)
+      await host.call('workspace.open', openParams)
+      return await finishOpenedWorkspace(
+        host,
+        input,
+        row,
+        input.workspaceId,
+        openParams,
+        log,
+        timing,
+        retryTerminalFocus
+      )
     } catch (error) {
       logFailure(log, 'workspace.open', { workspaceId: input.workspaceId, hostId: trimmedHostId }, error)
       return {
@@ -402,8 +580,19 @@ export async function openWorkspace(
   if (!legacyRemote) {
     const identityKey = stripIdentityPrefix(input.identityKey)
     const selector = identityKey ? `identity:${identityKey}` : input.workspaceId
+    const openParams = workspaceOpenParams(host, selector, trimmedHostId || null)
     try {
-      return await openWorkspaceRow(host, selector, trimmedHostId || null)
+      await host.call('workspace.open', openParams)
+      return await finishOpenedWorkspace(
+        host,
+        input,
+        row,
+        selector,
+        openParams,
+        log,
+        timing,
+        retryTerminalFocus
+      )
     } catch (error) {
       logFailure(log, 'workspace.open', { workspaceId: selector, hostId: trimmedHostId }, error)
       return {

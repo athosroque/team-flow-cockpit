@@ -154,6 +154,7 @@ export interface ExecutionGraphNode {
   dispatchId?: string
   handoffId?: string
   sessionId?: string
+  agentSessionId?: string
   messageId?: string
   chatId?: string
   botId?: string
@@ -1231,9 +1232,11 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     const worktreeIdentityKey = cleanText(
       timelineNode?.worktreeIdentityKey ?? activeWorker?.worktreeIdentityKey
     )
+    const agentSessionId = cleanText(activeWorker?.agentSessionId)
     if (workspaceId) node.workspaceId = workspaceId
     if (worktreeBranch) node.worktreeBranch = worktreeBranch
     if (worktreeIdentityKey) node.worktreeIdentityKey = worktreeIdentityKey
+    if (agentSessionId) node.agentSessionId = agentSessionId
     const hostId = cleanText(timelineNode?.hostId ?? activeWorker?.hostId)
     if (hostId) node.hostId = hostId
     if (host) node.host = host

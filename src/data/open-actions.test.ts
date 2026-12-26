@@ -773,7 +773,8 @@ test('Item 174: openWorkspace cai no workspace.open quando terminal.focus não c
   })
   const result = await openWorkspace(host, { workspaceId: 'ws-worker', sessionId: WORKER_SESSION_UUID })
   assert.deepEqual(result, { ok: true, opened: 'workspace', workspaceId: 'ws-worker' })
-  assert.deepEqual(calls.at(-1), { method: 'workspace.open', params: { workspaceId: 'ws-worker' } })
+  assert.equal(calls.some((call) => call.method === 'workspace.open'), true)
+  assert.equal(calls.filter((call) => call.method === 'terminal.focus').length, 2)
 })
 
 test('Item 174: openWorkspace sem agents.list/terminal.focus mantém fallback workspace.open', async () => {
@@ -815,4 +816,197 @@ test('Item 174: openWorkspace sem sessionId nunca chama agents.list/terminal.foc
   assert.deepEqual(result, { ok: true, opened: 'workspace', workspaceId: 'ws-worker' })
   assert.equal(calls.some((call) => call.method === 'agents.list' || call.method === 'terminal.focus'), false)
   assert.deepEqual(calls.at(-1), { method: 'workspace.open', params: { workspaceId: 'ws-worker' } })
+})
+
+// --- Item 180: cold open (worktree fechada) e foco da aba nativa do agente ---
+
+test('Item 180: cold open com chat nativo (sessionId do provider) reabre o workspace após hidratar sem chamar terminal.focus', async () => {
+  let focusedWorkspace = ''
+  const { host, calls } = fakeHost({
+    methods: ['workspace.list', 'workspace.open', 'agents.list', 'terminal.focus', 'workspace.readContext'],
+    workspaces: [{ id: 'ws-worker', branch: 'feat/worker', hostId: 'local' }],
+    onCall: (method, params) => {
+      if (method === 'workspace.list') {
+        return { workspaces: [{ id: 'ws-worker', branch: 'feat/worker', hostId: 'local' }] }
+      }
+      if (method === 'agents.list') {
+        return {
+          agents: [
+            {
+              terminalId: null,
+              sessionId: 'ses_d4c112bfcffeFgm1y8n9vxf7i1',
+              state: 'working'
+            }
+          ]
+        }
+      }
+      if (method === 'workspace.open') {
+        focusedWorkspace = (params as { workspaceId: string }).workspaceId
+        return { opened: true }
+      }
+      if (method === 'workspace.readContext') {
+        return focusedWorkspace
+          ? { workspaceId: focusedWorkspace, branch: 'feat/worker', displayName: 'worker', terminals: [] }
+          : null
+      }
+      return {}
+    }
+  })
+  const result = await openWorkspace(
+    host,
+    { workspaceId: 'ws-worker', sessionId: WORKER_SESSION_UUID },
+    undefined,
+    process.platform,
+    { sleep: async () => undefined, pollMs: 1, maxWaitMs: 1, settleMs: 0 }
+  )
+  assert.deepEqual(result, { ok: true, opened: 'workspace', workspaceId: 'ws-worker' })
+  assert.equal(calls.some((call) => call.method === 'terminal.focus'), false)
+  assert.equal(calls.filter((call) => call.method === 'workspace.open').length, 2)
+  assert.deepEqual(calls.at(-1), { method: 'workspace.open', params: { workspaceId: 'ws-worker' } })
+})
+
+test('Item 180: cold open aborta o refocus se o usuário já mudou para outro workspace', async () => {
+  const { host, calls } = fakeHost({
+    methods: ['workspace.list', 'workspace.open', 'agents.list', 'terminal.focus', 'workspace.readContext'],
+    workspaces: [{ id: 'ws-worker', branch: 'feat/worker', hostId: 'local' }],
+    onCall: (method) => {
+      if (method === 'workspace.list') {
+        return { workspaces: [{ id: 'ws-worker', branch: 'feat/worker', hostId: 'local' }] }
+      }
+      if (method === 'agents.list') {
+        return { agents: [{ terminalId: null, sessionId: 'ses_outro', state: 'working' }] }
+      }
+      if (method === 'workspace.open') return { opened: true }
+      if (method === 'workspace.readContext') {
+        return { workspaceId: 'ws-outro', branch: 'main', displayName: 'outro', terminals: [] }
+      }
+      return {}
+    }
+  })
+  const result = await openWorkspace(
+    host,
+    { workspaceId: 'ws-worker', sessionId: WORKER_SESSION_UUID },
+    undefined,
+    process.platform,
+    { sleep: async () => undefined, pollMs: 1, maxWaitMs: 2, settleMs: 0 }
+  )
+  assert.deepEqual(result, { ok: true, opened: 'workspace', workspaceId: 'ws-worker' })
+  assert.equal(calls.filter((call) => call.method === 'workspace.open').length, 1)
+  assert.equal(calls.some((call) => call.method === 'terminal.focus'), false)
+})
+
+test('Item 180: runtime antigo sem workspace.readContext mantém apenas o workspace.open original', async () => {
+  const { host, calls } = fakeHost({
+    methods: ['workspace.list', 'workspace.open', 'agents.list', 'terminal.focus'],
+    workspaces: [{ id: 'ws-worker', branch: 'feat/worker', hostId: 'local' }],
+    onCall: (method) => {
+      if (method === 'workspace.list') {
+        return { workspaces: [{ id: 'ws-worker', branch: 'feat/worker', hostId: 'local' }] }
+      }
+      if (method === 'agents.list') {
+        return { agents: [{ terminalId: null, sessionId: 'ses_outro', state: 'working' }] }
+      }
+      if (method === 'workspace.open') return { opened: true }
+      return {}
+    }
+  })
+  const result = await openWorkspace(host, { workspaceId: 'ws-worker', sessionId: WORKER_SESSION_UUID })
+  assert.deepEqual(result, { ok: true, opened: 'workspace', workspaceId: 'ws-worker' })
+  assert.equal(calls.filter((call) => call.method === 'workspace.open').length, 1)
+  assert.equal(calls.some((call) => call.method === 'workspace.readContext'), false)
+})
+
+test('Item 180: agents.list de host mais novo com orcaSessionId ou address ainda foca terminal real', async () => {
+  const byBab = fakeHost({
+    methods: ['workspace.list', 'workspace.open', 'agents.list', 'terminal.focus'],
+    workspaces: [{ id: 'ws-worker', branch: 'feat/worker', hostId: 'local' }],
+    onCall: (method) => {
+      if (method === 'workspace.list') {
+        return { workspaces: [{ id: 'ws-worker', branch: 'feat/worker', hostId: 'local' }] }
+      }
+      if (method === 'agents.list') {
+        return {
+          agents: [
+            { terminalId: 'term-nativo', sessionId: 'ses_x', orcaSessionId: WORKER_SESSION_UUID }
+          ]
+        }
+      }
+      if (method === 'terminal.focus') return { focused: true }
+      if (method === 'workspace.open') return { opened: true }
+      return {}
+    }
+  })
+  const fromField = await openWorkspace(byBab.host, {
+    workspaceId: 'ws-worker',
+    sessionId: WORKER_SESSION_UUID
+  })
+  assert.deepEqual(fromField, {
+    ok: true,
+    opened: 'workspace',
+    workspaceId: 'ws-worker',
+    focusedSession: true
+  })
+  assert.equal(byBab.calls.some((call) => call.method === 'workspace.open'), false)
+
+  const byAddress = fakeHost({
+    methods: ['workspace.list', 'workspace.open', 'agents.list', 'terminal.focus'],
+    workspaces: [{ id: 'ws-worker', branch: 'feat/worker', hostId: 'local' }],
+    onCall: (method) => {
+      if (method === 'workspace.list') {
+        return { workspaces: [{ id: 'ws-worker', branch: 'feat/worker', hostId: 'local' }] }
+      }
+      if (method === 'agents.list') {
+        return {
+          agents: [
+            { terminalId: 'term-nativo', sessionId: 'ses_x', address: `orca_session_id:${WORKER_SESSION_UUID}` }
+          ]
+        }
+      }
+      if (method === 'terminal.focus') return { focused: true }
+      if (method === 'workspace.open') return { opened: true }
+      return {}
+    }
+  })
+  const fromAddress = await openWorkspace(byAddress.host, {
+    workspaceId: 'ws-worker',
+    sessionId: WORKER_SESSION_UUID
+  })
+  assert.deepEqual(fromAddress, {
+    ok: true,
+    opened: 'workspace',
+    workspaceId: 'ws-worker',
+    focusedSession: true
+  })
+  assert.equal(byAddress.calls.some((call) => call.method === 'workspace.open'), false)
+})
+
+test('Item 180: foco em terminal de worker legado é repetido depois do workspace.open e confirma foco', async () => {
+  let focusAttempts = 0
+  const { host, calls } = fakeHost({
+    methods: ['workspace.list', 'workspace.open', 'agents.list', 'terminal.focus'],
+    workspaces: [{ id: 'ws-worker', branch: 'feat/worker', hostId: 'local' }],
+    onCall: (method) => {
+      if (method === 'workspace.list') {
+        return { workspaces: [{ id: 'ws-worker', branch: 'feat/worker', hostId: 'local' }] }
+      }
+      if (method === 'agents.list') {
+        return { agents: [{ terminalId: 'term-worker', sessionId: WORKER_SESSION_UUID }] }
+      }
+      if (method === 'terminal.focus') {
+        focusAttempts += 1
+        return { focused: focusAttempts > 1 }
+      }
+      if (method === 'workspace.open') return { opened: true }
+      return {}
+    }
+  })
+  const result = await openWorkspace(host, { workspaceId: 'ws-worker', sessionId: WORKER_SESSION_UUID })
+  assert.deepEqual(result, {
+    ok: true,
+    opened: 'workspace',
+    workspaceId: 'ws-worker',
+    focusedSession: true
+  })
+  assert.equal(calls.some((call) => call.method === 'workspace.open'), true)
+  assert.equal(calls.filter((call) => call.method === 'terminal.focus').length, 2)
 })

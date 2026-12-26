@@ -432,27 +432,24 @@ ${rawEnvelope}`
     }
 
     const parallelThread = threadSlice(html, parallelChat.dispatchId)
-    assert.ok(
-      parallelThread.includes('title="Validador-Entregas (status): Re: Validar item 132/PR #29 (team-flow-cockpit): Opção B c"'),
-      'tooltip do chat paralelo deve mostrar remetente/tipo/assunto limpos'
-    )
-    console.log(
-      'PROVA title chat paralelo: ' +
-        (/<span class="pedido-mail-subject" title="([^"]*)">/.exec(parallelThread)?.[1] ?? '')
-    )
+    assert.ok(parallelThread.includes('Chat paralelo'))
     assertNoLeakInTitles(parallelThread, 'subcard de chat paralelo')
     assert.equal(parallelThread.includes('ORCA_SESSION_ID'), false)
     assert.equal(parallelThread.includes('──── From:'), false)
     assert.equal(parallelThread.includes('[Payload:'), false)
+    assert.equal(parallelThread.includes('pedido-mail'), false)
+    assert.equal(parallelThread.includes('thread-body'), false)
+    assert.equal(parallelThread.includes('thread-session-toggle'), false)
 
     const blocksThread = threadSlice(html, parallelChatBlocks.dispatchId)
-    assert.ok(
-      blocksThread.includes('<span class="k">Pedido</span><span class="pedido-text" title="Ajustar o tooltip do card">Ajustar o tooltip do card</span>'),
-      'texto visível e tooltip do pedido simples devem ficar sanitizados'
-    )
+    assert.ok(blocksThread.includes('Chat paralelo 2'))
     assertNoLeakInTitles(blocksThread, 'subcard de chat paralelo com blocos Orca')
     assert.equal(blocksThread.includes('[Orca:'), false)
     assert.equal(blocksThread.includes('<<<'), false)
+    assert.equal(blocksThread.includes('<span class="k">Pedido</span>'), false)
+    assert.equal(blocksThread.includes('pedido-text'), false)
+    assert.equal(blocksThread.includes('thread-body'), false)
+    assert.equal(blocksThread.includes('Ajustar o tooltip do card'), false)
 
     const workerThread = threadSlice(html, workerSubcard.dispatchId)
     assert.equal(workerThread.includes(`thread-pedido:${workerSubcard.dispatchId}`), false)

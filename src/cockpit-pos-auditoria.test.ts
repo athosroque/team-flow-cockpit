@@ -435,7 +435,7 @@ test('P0-1: fixture realista de 11 bots com avatar PNG base64 + 21 sessões cabe
   deactivate()
 })
 
-test('P0-1: agent mail e painel resolvem avatar pelo snapshot.bots sem avatar em sessionBots', () => {
+test('P0-1: agent mail resolve avatar pelo snapshot.bots sem avatar em sessionBots', () => {
   const sessionId = uuid(0x6001)
   const avatar = { kind: 'data' as const, src: 'data:image/png;base64,QUJD' }
   const bots = [
@@ -462,11 +462,7 @@ test('P0-1: agent mail e painel resolvem avatar pelo snapshot.bots sem avatar em
     avatar.src
   )
   const frame = readSource('panel-frame.ts')
-  assert.ok(
-    frame.includes(
-      'findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId, mail.senderSessionId, snapshot?.sessionBots)'
-    )
-  )
+  assert.equal(frame.includes('findAgentMailSenderBot'), false)
 })
 
 // --- P0-2: bots remotos/servidor e diagnostics por fonte --------------------------------

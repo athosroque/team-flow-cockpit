@@ -2,6 +2,7 @@ import { assert, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { itemCompositeKey } from './data/view-helpers'
+import { activityOpenTargetButtonHtml } from './panel/board-views'
 import { panelState } from './panel/state'
 import type {
   BotNode,
@@ -1411,4 +1412,63 @@ test('Drawer Opção 3 edge 3: cadeia e Gantt selecionam nó, S5 hidrata avatare
   assert.ok(html.includes('data-exec-inspector-node="root"'))
   assert.ok(html.includes('data-exec-node-id="root"'))
   harness.closeDrawer()
+})
+
+test('Item 180: cliques de Worker no drawer/grafo/lista carregam data-agent-session-id do worktree', async () => {
+  const harness = await prepareTest()
+  const agentSessionId = '33333333-3333-4333-8333-333333333333'
+  const activeWorker: WorkerExecution = {
+    dispatchId: 'ctx_w3',
+    taskId: 'task-ctx-w3',
+    parentBotId: 'bot-owner',
+    parentBotName: 'Owner-Bot',
+    agent: 'opencode',
+    agentIconSrc: null,
+    modelLabel: 'OpenCode Go — deepseek-v4.1-flash',
+    host: 'Local',
+    hostId: 'local',
+    hostKind: 'local',
+    workspaceLabel: 'item180-worker-focus',
+    workspaceId: 'ws-180',
+    worktreeBranch: 'feat/worker',
+    worktreeIdentityKey: 'wt2:local:abc',
+    agentSessionId,
+    state: 'working',
+    kind: 'worker',
+    startedAtMs: NOW - 45_000
+  }
+  const bots = harness
+    .currentSnapshot()
+    .bots.map((bot) =>
+      bot.id === 'bot-owner' ? { ...bot, activeWorkers: [activeWorker] } : bot
+    )
+  await harness.updateSnapshot({ bots })
+  harness.openItem(findItem(harness, 201))
+  await harness.flush()
+
+  let html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-open-workspace="ws-180"'))
+  assert.ok(html.includes(`data-agent-session-id="${agentSessionId}"`))
+  assert.ok(
+    (html.match(new RegExp(`data-agent-session-id="${agentSessionId}"`, 'g')) ?? []).length >= 2,
+    'grafo/inspetor/topo devem carregar o agentSessionId'
+  )
+
+  clickDrawer(harness, { execView: 'list' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-view-active="list"'))
+  assert.ok(html.includes(`data-agent-session-id="${agentSessionId}"`))
+  assert.ok(html.includes('data-open-workspace="ws-180"'))
+
+  const activityButton = activityOpenTargetButtonHtml({
+    kind: 'workspace',
+    workspaceId: 'ws-180',
+    identityKey: 'wt2:local:abc',
+    branch: 'feat/worker',
+    hostId: 'local',
+    agentSessionId,
+    label: 'Worker #1'
+  })
+  assert.ok(activityButton.includes(`data-agent-session-id="${agentSessionId}"`))
+  assert.ok(activityButton.includes('data-open-workspace="ws-180"'))
 })

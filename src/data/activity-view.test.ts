@@ -115,6 +115,7 @@ test('activity-view: alvo de abertura prioriza workspace, depois bot/chat e reto
             worktreeBranch: 'feat/alpha',
             worktreeIdentityKey: 'key-2',
             hostId: 'ssh:env',
+            agentSessionId: '33333333-3333-4333-8333-333333333333',
             title: 'Tarefa do worker'
           }),
           workerExecution({
@@ -157,6 +158,7 @@ test('activity-view: alvo de abertura prioriza workspace, depois bot/chat e reto
     assert.equal(viaSnapshotWorker.identityKey, 'key-2')
     assert.equal(viaSnapshotWorker.branch, 'feat/alpha')
     assert.equal(viaSnapshotWorker.hostId, 'ssh:env')
+    assert.equal(viaSnapshotWorker.agentSessionId, '33333333-3333-4333-8333-333333333333')
     assert.equal(viaSnapshotWorker.label, 'Tarefa do worker')
   }
 

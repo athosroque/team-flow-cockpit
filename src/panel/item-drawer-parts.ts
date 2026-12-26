@@ -947,6 +947,10 @@ export function drawerExecutionRow(
   const identityKey = node?.worktreeIdentityKey ?? activeWorker?.worktreeIdentityKey
   const hostId = node?.hostId ?? activeWorker?.hostId
   const workspaceLabel = node?.workspaceLabel ?? activeWorker?.workspaceLabel ?? ''
+  const agentSessionId = (activeWorker?.agentSessionId ?? '').trim()
+  const agentSessionAttr = agentSessionId
+    ? `data-agent-session-id="${esc(agentSessionId)}"`
+    : ''
   const copyTitle = technicalIdCopyTitle(id)
   const executionActive = Boolean(activeWorker)
   const reportOpen =
@@ -959,12 +963,12 @@ export function drawerExecutionRow(
     .join(' · ')
   const workspaceOpenTitle = `Abrir worktree da execução no Orca — execução ativa${id ? ` (${id})` : ''}${workspaceDetail ? ` · ${workspaceDetail}` : ''}`
   const openWorkspace = showWorktree
-    ? `<button type="button" class="mini-btn exec-open drawer-open-btn" data-open-workspace="${esc(workspaceId)}" data-workspace-branch="${esc(worktreeBranch)}" ${identityKey ? `data-workspace-identity="${esc(identityKey)}"` : ''} ${hostId ? `data-workspace-host="${esc(hostId)}"` : ''} data-open-dispatch="${esc(id)}" data-open-exec-state="active" title="${esc(workspaceOpenTitle)}">Worktree ↗</button>`
+    ? `<button type="button" class="mini-btn exec-open drawer-open-btn" data-open-workspace="${esc(workspaceId)}" data-workspace-branch="${esc(worktreeBranch)}" ${identityKey ? `data-workspace-identity="${esc(identityKey)}"` : ''} ${hostId ? `data-workspace-host="${esc(hostId)}"` : ''} ${agentSessionAttr} data-open-dispatch="${esc(id)}" data-open-exec-state="active" title="${esc(workspaceOpenTitle)}">Worktree ↗</button>`
     : ''
   const workerDetail = [taskTitle, workspaceDetail].filter(Boolean).join(' · ')
   const workerNameControl =
     executionActive && workspaceId
-      ? `<button type="button" class="exec-worker-name exec-worker-open" data-open-workspace="${esc(workspaceId)}" data-workspace-branch="${esc(worktreeBranch)}" ${identityKey ? `data-workspace-identity="${esc(identityKey)}"` : ''} ${hostId ? `data-workspace-host="${esc(hostId)}"` : ''} data-open-dispatch="${esc(id)}" data-open-exec-state="active" title="${esc(`Abrir/focar sessão do ${workerLabelText} no Orca${workerDetail ? ` · ${workerDetail}` : ''}`)}">${esc(workerLabelText)}</button>`
+      ? `<button type="button" class="exec-worker-name exec-worker-open" data-open-workspace="${esc(workspaceId)}" data-workspace-branch="${esc(worktreeBranch)}" ${identityKey ? `data-workspace-identity="${esc(identityKey)}"` : ''} ${hostId ? `data-workspace-host="${esc(hostId)}"` : ''} ${agentSessionAttr} data-open-dispatch="${esc(id)}" data-open-exec-state="active" title="${esc(`Abrir/focar sessão do ${workerLabelText} no Orca${workerDetail ? ` · ${workerDetail}` : ''}`)}">${esc(workerLabelText)}</button>`
       : `<button type="button" class="exec-worker-name exec-worker-open" data-toggle-worker-report="${esc(id)}" aria-expanded="${reportOpen ? 'true' : 'false'}" title="${esc(`Abrir relatório final do ${workerLabelText}${id ? ` (${id})` : ''}${taskTitle ? ` · ${taskTitle}` : ''}`)}">${esc(workerLabelText)}</button>`
   const failSummary =
     failureNode?.subtitle || failureNode?.reasonSummary || node?.reasonSummary || ''

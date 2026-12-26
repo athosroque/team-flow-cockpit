@@ -441,7 +441,8 @@ export function renderDrawer(): void {
         label: item.linkedWorkspaceLabel,
         branch: item.linkedWorkspaceBranch,
         identityKey: item.linkedWorkspaceIdentityKey,
-        hostId: item.linkedWorkspaceHostId
+        hostId: item.linkedWorkspaceHostId,
+        agentSessionId: activeItemWorker?.agentSessionId
       }
     : undefined
   // Workspace vinculado ao item vence o da sessão Home/worker; sem vínculo ativo,
@@ -454,9 +455,15 @@ export function renderDrawer(): void {
           label: activeItemWorker.workspaceLabel,
           branch: activeItemWorker.worktreeBranch,
           identityKey: activeItemWorker.worktreeIdentityKey,
-          hostId: activeItemWorker.hostId
+          hostId: activeItemWorker.hostId,
+          agentSessionId: activeItemWorker.agentSessionId
         }
       : undefined)
+  const workspaceAgentSessionId = (
+    workspaceTarget?.agentSessionId ??
+    activeItemWorker?.agentSessionId ??
+    ''
+  ).trim()
   const workspaceBranchClean = cleanBranchRef(workspaceTarget?.branch)
   const workspaceTitleDetail = workspaceTarget?.label
     ? [workspaceTarget.label, workspaceTarget.branch ? `branch: ${workspaceTarget.branch}` : ''].filter(Boolean).join(' · ')
@@ -465,7 +472,7 @@ export function renderDrawer(): void {
     item.chatId && (item.chatIsHome === true || item.chatId === sessionChat)
   )
   const workspaceTopButton = workspaceTarget && itemHasActiveTerminal && item.linkedWorkspaceExists !== false
-    ? `<button class="mini-btn" data-open-workspace="${esc(workspaceTarget.workspaceId)}" data-workspace-branch="${esc(workspaceTarget.branch ?? '')}" ${workspaceTarget.identityKey ? `data-workspace-identity="${esc(workspaceTarget.identityKey)}"` : ''} ${workspaceTarget.hostId ? `data-workspace-host="${esc(workspaceTarget.hostId)}"` : ''} title="Abrir worktree vinculada no Orca — abre a worktree/terminal; para o chat do bot use Home ↗${workspaceTitleDetail ? ` (${esc(workspaceTitleDetail)})` : ''}">Abrir Worktree ↗</button>`
+    ? `<button class="mini-btn" data-open-workspace="${esc(workspaceTarget.workspaceId)}" data-workspace-branch="${esc(workspaceTarget.branch ?? '')}" ${workspaceTarget.identityKey ? `data-workspace-identity="${esc(workspaceTarget.identityKey)}"` : ''} ${workspaceTarget.hostId ? `data-workspace-host="${esc(workspaceTarget.hostId)}"` : ''} ${workspaceAgentSessionId ? `data-agent-session-id="${esc(workspaceAgentSessionId)}"` : ''} title="Abrir worktree vinculada no Orca — abre a worktree/terminal; para o chat do bot use Home ↗${workspaceTitleDetail ? ` (${esc(workspaceTitleDetail)})` : ''}">Abrir Worktree ↗</button>`
     : ''
   const chatButton =
     item.chatId && !itemChatIsHome ? botOpenButton('Abrir Chat ↗', item.chatId) : ''

@@ -970,7 +970,8 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
         '<span class="thread-model is-default" title="Modelo real: OpenCode Go · deepseek-v4.1-flash">v4.1 Flash</span><span class="mini-neutral" title="Esforço: MAX">MAX</span>'
       )
     )
-    assert.ok(dom.root.innerHTML.includes('class="mini-neutral" title="Esforço: HIGH">HIGH</span>'))
+    assert.equal(dom.root.innerHTML.includes('title="Esforço: HIGH">HIGH</span>'), false)
+    assert.ok(dom.root.innerHTML.includes('Chat de handoff do item 112'))
     assert.ok(dom.root.innerHTML.includes('class="pill metrics-dd-btn ctx-pill ctx-tone-green" data-toggle-thread-chart="ctx_iso_worker" aria-expanded="false"'))
     assert.ok(dom.root.innerHTML.includes('ctx 275,0k · 28% · 64r'))
     assert.ok(dom.root.innerHTML.includes('⚠ 2×'))
@@ -1052,11 +1053,7 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(html.includes('aria-expanded="false"'))
     assert.ok(html.includes('worker-miss-badge'))
 
-    // Chat de handoff: métricas isoladas do chat (nunca do Home/worker).
-    const toggleSession = new MockElement({
-      dataset: { toggleThread: 'session:bot-teste:chat-handoff' }
-    })
-    dom.root.dispatch('click', { target: toggleSession })
+    // Chat de handoff: métricas isoladas do chat (nunca do Home/worker), sem Detalhes/Retorno.
     dom.root.dispatch('click', {
       target: new MockElement({
         dataset: { toggleThreadChart: 'session:bot-teste:chat-handoff' }
@@ -1079,9 +1076,15 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(html.includes('↻ 76,8k'))
     assert.ok(html.includes('↓ 456'))
     assert.ok(html.includes('Chat de handoff do item 112'))
-    assert.ok(html.includes('<span class="k">Pedido</span>'))
-    assert.ok(html.includes('class="thread-legend"') && html.includes('thread-title-link'))
-    assert.ok(html.includes('🌿 <span class="thread-ws-name">'))
+    assert.equal(html.includes('thread-session-toggle'), false)
+    assert.equal(html.includes('thread-session-details'), false)
+    assert.equal(html.includes('thread-session-extra'), false)
+    assert.equal(html.includes('thread-body:session:bot-teste:chat-handoff'), false)
+    assert.equal(html.includes('<span class="k">Pedido</span>'), false)
+    assert.equal(html.includes('pedido-mail'), false)
+    assert.equal(html.includes('pedido-text'), false)
+    assert.equal(html.includes('▸ Detalhes'), false)
+    assert.equal(html.includes('▸ Retorno'), false)
     assert.equal(html.includes('Workspace:'), false)
     assert.equal(html.includes('Worker #4 · 64 rodadas'), false)
     dom.root.dispatch('click', {
@@ -1089,7 +1092,6 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
         dataset: { toggleThreadChart: 'session:bot-teste:chat-handoff' }
       })
     })
-    dom.root.dispatch('click', { target: toggleSession })
     assert.equal(dom.root.innerHTML.includes('worker-telemetry'), false)
 
     // Worker remoto SSH sem telemetria local: chevron abre só os detalhes operacionais.

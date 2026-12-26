@@ -1634,11 +1634,11 @@ test('css-geometry: status e item de .pipe-row sem sobreposição em 420/560/920
 test('css-geometry: caso positivo limpo retorna PASS', () => {
   const result = evaluateCssGeometry(geometryInput())
   assert.equal(result.ok, true)
-  assert.equal(result.results.length, 12)
+  assert.equal(result.results.length, 11)
   assert.ok(result.results.every((item) => item.ok))
 })
 
-test('Item 177/179 css-geometry: barra-pai → .bot-chat-children → detalhes/Retorno abaixo passa', () => {
+test('Item 177/180 css-geometry: barra-pai → .bot-chat-children abaixo passa', () => {
   const clean = evaluateCssGeometry(
     geometryInput({
       treeContinuity: [
@@ -1646,19 +1646,7 @@ test('Item 177/179 css-geometry: barra-pai → .bot-chat-children → detalhes/R
           viewport: '420px',
           chatNode: 'session:bot-a:chat-1',
           parentBarRect: { left: 0, top: 0, right: 300, bottom: 40 },
-          childrenRect: { left: 16, top: 46, right: 300, bottom: 140 },
-          details: [
-            {
-              selector: '.thread-session-details',
-              label: 'div.thread.session.thread-session-details',
-              rect: { left: 0, top: 140, right: 300, bottom: 360 }
-            },
-            {
-              selector: '.thread-body',
-              label: 'div.thread-body',
-              rect: { left: 0, top: 146, right: 300, bottom: 350 }
-            }
-          ]
+          childrenRect: { left: 16, top: 46, right: 300, bottom: 140 }
         }
       ],
       tasksAlignments: [
@@ -1680,16 +1668,6 @@ test('Item 177/179 css-geometry: barra-pai → .bot-chat-children → detalhes/R
           row1Text: '⚡ WORKER Finalizar retorno ● Concluído',
           row2Wait: true
         }
-      ],
-      returnTextHygiene: [
-        {
-          viewport: '420px',
-          selector: '.pedido-mail-extra',
-          label: 'span.pedido-mail-extra',
-          text: 'atualizei a fixture geométrica com retorno longo e truncamento limpo…',
-          fullText:
-            'atualizei a fixture geométrica com retorno longo e truncamento limpo sem pontuação pendente para validar continuidade'
-        }
       ]
     })
   )
@@ -1697,35 +1675,9 @@ test('Item 177/179 css-geometry: barra-pai → .bot-chat-children → detalhes/R
   assert.equal(clean.results.find((item) => item.id === 'tree-continuity-order').ok, true)
   assert.equal(clean.results.find((item) => item.id === 'parent-tasks-in-bar').ok, true)
   assert.equal(clean.results.find((item) => item.id === 'worker-done-status-hygiene').ok, true)
-  assert.equal(clean.results.find((item) => item.id === 'return-text-hygiene').ok, true)
 })
 
-test('Item 177/179 css-geometry: Retorno interposto ou fio vertical quebrado entre barra-pai e workers falha', () => {
-  for (const selector of ['.thread-body', '.thread-session-details']) {
-    const between = evaluateCssGeometry(
-      geometryInput({
-        treeContinuity: [
-          {
-            viewport: '420px',
-            chatNode: 'session:bot-a:chat-1',
-            parentBarRect: { left: 0, top: 0, right: 300, bottom: 40 },
-            childrenRect: { left: 16, top: 46, right: 300, bottom: 140 },
-            details: [
-              {
-                selector,
-                label: selector,
-                rect: { left: 0, top: 44, right: 300, bottom: 96 }
-              }
-            ]
-          }
-        ]
-      })
-    )
-    assert.equal(between.ok, false, `${selector} interposto deveria falhar`)
-    assert.equal(between.results.find((item) => item.id === 'tree-continuity-order').ok, false)
-    assert.ok(between.issues.some((issue) => issue.rule === 'tree-continuity-order'))
-  }
-
+test('Item 177/180 css-geometry: fio vertical quebrado ou barra sobreposta aos workers falha', () => {
   const brokenWire = evaluateCssGeometry(
     geometryInput({
       treeContinuity: [
@@ -1733,8 +1685,7 @@ test('Item 177/179 css-geometry: Retorno interposto ou fio vertical quebrado ent
           viewport: '420px',
           chatNode: 'session:bot-a:chat-1',
           parentBarRect: { left: 0, top: 0, right: 300, bottom: 40 },
-          childrenRect: { left: 16, top: 80, right: 300, bottom: 140 },
-          details: []
+          childrenRect: { left: 16, top: 80, right: 300, bottom: 140 }
         }
       ]
     })
@@ -1753,8 +1704,7 @@ test('Item 177/179 css-geometry: Retorno interposto ou fio vertical quebrado ent
           viewport: '420px',
           chatNode: 'session:bot-a:chat-1',
           parentBarRect: { left: 0, top: 0, right: 300, bottom: 40 },
-          childrenRect: { left: 16, top: 32, right: 300, bottom: 140 },
-          details: []
+          childrenRect: { left: 16, top: 32, right: 300, bottom: 140 }
         }
       ]
     })
@@ -1813,49 +1763,6 @@ test('Item 177 css-geometry: worker concluído com st-worker-active ou Aguardand
   assert.equal(activeWithWaitingL2.ok, false)
   assert.equal(
     activeWithWaitingL2.results.find((item) => item.id === 'worker-done-status-hygiene').ok,
-    false
-  )
-})
-
-test('Item 177 css-geometry: Retorno truncado terminando em vírgula solta sem … falha', () => {
-  const commaWithoutEllipsis = evaluateCssGeometry(
-    geometryInput({
-      returnTextHygiene: [
-        {
-          viewport: '420px',
-          selector: '.pedido-mail-extra',
-          label: 'span.pedido-mail-extra',
-          text: 'atualizei a fixture geométrica do handoff,',
-          fullText:
-            'atualizei a fixture geométrica do handoff, com retorno longo que deveria truncar limpo com reticência'
-        }
-      ]
-    })
-  )
-  assert.equal(commaWithoutEllipsis.ok, false)
-  assert.equal(
-    commaWithoutEllipsis.results.find((item) => item.id === 'return-text-hygiene').ok,
-    false
-  )
-  assert.ok(commaWithoutEllipsis.issues.some((issue) => issue.rule === 'return-text-hygiene'))
-
-  const punctuationBeforeEllipsis = evaluateCssGeometry(
-    geometryInput({
-      returnTextHygiene: [
-        {
-          viewport: '420px',
-          selector: '.pedido-mail-extra',
-          label: 'span.pedido-mail-extra',
-          text: 'atualizei a fixture geométrica, …',
-          fullText:
-            'atualizei a fixture geométrica, com retorno longo que deveria truncar limpo com reticência'
-        }
-      ]
-    })
-  )
-  assert.equal(punctuationBeforeEllipsis.ok, false)
-  assert.equal(
-    punctuationBeforeEllipsis.results.find((item) => item.id === 'return-text-hygiene').ok,
     false
   )
 })
@@ -2430,8 +2337,8 @@ test('Item 168 fixtures: isolamento mesma worktree, handoff hygiene e probe de r
   const scenarios = loadScenarios()
   const visibility = scenarios.find((entry) => entry.id === 'bot-card-visibility')
   assert.ok(visibility)
-  assert.ok(BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.includes('.thread-session-toggle'))
-  assert.ok(visibility.visibilityGeometrySelectors.includes('.thread-session-toggle'))
+  assert.equal(BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.includes('.thread-session-toggle'), false)
+  assert.equal(visibility.visibilityGeometrySelectors.includes('.thread-session-toggle'), false)
 
   const retorno = visibility.snapshot.bots.find((bot) => bot.id === 'bot-vis-retorno')
   assert.ok(retorno)
@@ -2466,14 +2373,21 @@ test('Item 168 fixtures: isolamento mesma worktree, handoff hygiene e probe de r
     'retorno-same-worktree-running-tool-pill',
     'retorno-item-prefix-stripped',
     'retorno-item-badge-present',
+    'retorno-no-session-toggle-or-chat-body',
+    'retorno-no-details-retorno-toggle-labels'
+  ]) {
+    assert.ok(checkIds.includes(id), `check ausente: ${id}`)
+  }
+  for (const removedId of [
     'handoff-return-toggle-labeled',
     'handoff-return-toggle-label-span',
     'handoff-return-toggle-hidden-when-empty',
     'handoff-only-non-empty-toggle',
     'handoff-return-extra-clean-ellipsis',
-    'handoff-return-block-label'
+    'handoff-return-block-label',
+    'retorno-thread-body-expanded'
   ]) {
-    assert.ok(checkIds.includes(id), `check ausente: ${id}`)
+    assert.equal(checkIds.includes(removedId), false, `check órfão ainda presente: ${removedId}`)
   }
   const cleanTreeWaiting = visibility.checks.find(
     (check) => check.id === 'clean-tree-healthy-child-no-waiting-badge'
@@ -2483,7 +2397,11 @@ test('Item 168 fixtures: isolamento mesma worktree, handoff hygiene e probe de r
 
   const detailsScenario = scenarios.find((entry) => entry.id === 'worker-plus-chat-running')
   assert.ok(
-    detailsScenario.checks.some((check) => check.id === 'session-details-toggle-labeled')
+    detailsScenario.checks.some((check) => check.id === 'session-no-details-toggle-or-chat-body')
+  )
+  assert.equal(
+    detailsScenario.checks.some((check) => check.id === 'session-details-toggle-labeled'),
+    false
   )
 
   const chartScenario = scenarios.find((entry) => entry.id === 'home-active-with-chart')
@@ -2594,64 +2512,19 @@ test('click-contract Item 168: barra RN valida rounds:details, conteúdo, geomet
   assert.ok(notOpen.issues.some((issue) => issue.message.includes('não abriu')))
 })
 
-test('css-geometry Item 168: toggle Retorno/Detalhes alinhado em 4 viewports e … sem cortar palavra', () => {
-  const aligned = evaluateCssGeometry(
+test('css-geometry Item 180: regras órfãs de Retorno/Detalhes e texto de Retorno foram removidas', () => {
+  const legacyInput = evaluateCssGeometry(
     geometryInput({
       sessionToggleAlignments: [
         {
           viewport: '420px',
           scope: 'subcard',
           toggleKey: 'session:bot-a:chat-1',
-          toggle: { left: 34, top: 10, right: 140, bottom: 30 },
-          reference: { left: 35, top: 50, right: 300, bottom: 90 },
+          toggle: { left: 50, top: 10, right: 150, bottom: 30 },
+          reference: { left: 34, top: 50, right: 300, bottom: 90 },
           referenceLabel: '.thread.is-worker-linked'
         }
-      ]
-    })
-  )
-  assert.equal(aligned.ok, true)
-  assert.equal(aligned.results.find((item) => item.id === 'return-toggle-aligned-left').ok, true)
-
-  for (const viewport of ['420px', '520px', '560px', '920px']) {
-    const misaligned = evaluateCssGeometry(
-      geometryInput({
-        sessionToggleAlignments: [
-          {
-            viewport,
-            scope: 'subcard',
-            toggleKey: 'session:bot-a:chat-1',
-            toggle: { left: 50, top: 10, right: 150, bottom: 30 },
-            reference: { left: 34, top: 50, right: 300, bottom: 90 },
-            referenceLabel: '.thread.is-worker-linked'
-          }
-        ]
-      })
-    )
-    assert.equal(misaligned.ok, false, `toggle desalinhado em ${viewport} deveria falhar`)
-    assert.equal(
-      misaligned.results.find((item) => item.id === 'return-toggle-aligned-left').ok,
-      false
-    )
-    assert.ok(misaligned.issues.some((issue) => issue.rule === 'return-toggle-aligned-left'))
-  }
-
-  const cleanWord = evaluateCssGeometry(
-    geometryInput({
-      returnTextHygiene: [
-        {
-          viewport: '420px',
-          selector: '.pedido-mail-extra',
-          label: 'span.pedido-mail-extra',
-          text: 'hash 94bca6b…',
-          fullText: 'hash 94bca6b detalhe longo do retorno'
-        }
-      ]
-    })
-  )
-  assert.equal(cleanWord.ok, true)
-
-  const cutWord = evaluateCssGeometry(
-    geometryInput({
+      ],
       returnTextHygiene: [
         {
           viewport: '420px',
@@ -2663,10 +2536,8 @@ test('css-geometry Item 168: toggle Retorno/Detalhes alinhado em 4 viewports e �
       ]
     })
   )
-  assert.equal(cutWord.ok, false)
-  assert.ok(
-    cutWord.issues.some(
-      (issue) => issue.rule === 'return-text-hygiene' && issue.message.includes('corta palavra')
-    )
-  )
+  assert.equal(legacyInput.ok, true)
+  const resultIds = legacyInput.results.map((item) => item.id)
+  assert.equal(resultIds.includes('return-toggle-aligned-left'), false)
+  assert.equal(resultIds.includes('return-text-hygiene'), false)
 })
