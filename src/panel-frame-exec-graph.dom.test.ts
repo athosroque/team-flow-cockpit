@@ -1233,6 +1233,7 @@ test('Drawer Grafo DAG Item 178: inspetor mostra badge ao vivo neutro, tokens co
   assert.ok(html.includes('data-telemetry-state="partial"'))
   assert.ok(html.includes('exec-inspector-telemetry is-partial'))
   assert.ok(html.includes('>parcial<'))
-  assert.equal(html.includes('>ao vivo<'), false)
+  assert.equal(html.includes('exec-inspector-telemetry is-live'), false)
+  assert.equal(html.includes('data-telemetry-state="live"'), false)
   harness.closeDrawer()
 })

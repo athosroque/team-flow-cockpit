@@ -849,6 +849,87 @@ test('anti-duplication: botScopePill/ativo agora duplicado no cabeçalho ativo o
   assert.equal(clean.ok, true)
 })
 
+test('anti-duplication: Item 178 Drawer sem preview duplicado, sem parcial falso, tokens espaçados, grafo real e Base + Δ sem lavanda', () => {
+  const cleanDrawer = {
+    open: true,
+    doneExpanded: true,
+    doneText: 'Pronto quando (3 critérios) 1 Critério A 2 Critério B 3 Critério C',
+    previewCount: 0,
+    nextBannerPresent: true,
+    nextBannerInsideDone: false,
+    runningStatus: true,
+    liveTelemetryCount: 2,
+    partialTelemetryCount: 0,
+    metaHasPartialUsage: false,
+    inspectorTokens: [{ text: '↑ 45,2k · ↻ 109,0k · ↓ 2,9k · 3 rodadas', segments: ['↑ 45,2k', '↻ 109,0k', '↓ 2,9k', '3 rodadas'] }],
+    graphNodes: [{ id: 'validator:sess-v1', kind: 'validator' }],
+    graphEdges: [{ id: 'worker:w1->validator:sess-v1', kind: 'validation' }]
+  }
+  const clean = evaluateAntiDuplication({
+    cards: [],
+    dropdowns: [],
+    drawer: cleanDrawer,
+    baseDelta: [
+      { selector: '.bot-seg-base', backgroundColor: 'rgb(120, 120, 120)' },
+      { selector: '.bot-seg-delta', backgroundColor: 'rgb(34, 197, 94)' }
+    ]
+  })
+  assert.equal(clean.ok, true)
+  for (const id of [
+    'drawer-done-no-duplicate',
+    'drawer-running-no-false-partial',
+    'inspector-token-spacing',
+    'base-delta-no-lavender',
+    'exec-graph-real-chain'
+  ]) {
+    assert.ok(clean.results.some((result) => result.id === id && result.ok), `regra ausente: ${id}`)
+  }
+
+  const previewDuplicate = evaluateAntiDuplication({
+    drawer: { ...cleanDrawer, previewCount: 1 },
+    baseDelta: []
+  })
+  assert.equal(previewDuplicate.ok, false)
+  assert.equal(previewDuplicate.results.find((result) => result.id === 'drawer-done-no-duplicate').ok, false)
+
+  const nextInsideDone = evaluateAntiDuplication({
+    drawer: { ...cleanDrawer, doneText: 'Pronto quando Próximo passo rodar estágio' },
+    baseDelta: []
+  })
+  assert.equal(nextInsideDone.ok, false)
+
+  const falsePartial = evaluateAntiDuplication({
+    drawer: { ...cleanDrawer, partialTelemetryCount: 1, metaHasPartialUsage: true },
+    baseDelta: []
+  })
+  assert.equal(falsePartial.ok, false)
+  assert.ok(falsePartial.issues.some((issue) => issue.rule === 'drawer-running-no-false-partial'))
+
+  const gluedTokens = evaluateAntiDuplication({
+    drawer: {
+      ...cleanDrawer,
+      inspectorTokens: [{ text: '↻109,0k ↓2,9k', segments: ['↻109,0k', '↓2,9k'] }]
+    },
+    baseDelta: []
+  })
+  assert.equal(gluedTokens.ok, false)
+  assert.ok(gluedTokens.issues.some((issue) => issue.rule === 'inspector-token-spacing'))
+
+  const lavender = evaluateAntiDuplication({
+    drawer: cleanDrawer,
+    baseDelta: [{ selector: '.rr-bar', backgroundColor: 'rgb(179, 155, 250)' }]
+  })
+  assert.equal(lavender.ok, false)
+  assert.ok(lavender.issues.some((issue) => issue.rule === 'base-delta-no-lavender'))
+
+  const orphanValidator = evaluateAntiDuplication({
+    drawer: { ...cleanDrawer, graphEdges: [{ id: 'worker:w1->worker:w2', kind: 'delegation' }] },
+    baseDelta: []
+  })
+  assert.equal(orphanValidator.ok, false)
+  assert.ok(orphanValidator.issues.some((issue) => issue.rule === 'exec-graph-real-chain'))
+})
+
 test('click-contract: título de bot/chat não pode alternar dropdown e seta não pode navegar', () => {
   const titleChangesDropdown = clickContract([
     clickProbe({
@@ -1080,6 +1161,59 @@ test('css-geometry: overflow do Drawer aponta seletor e colisão dentro dos insi
   )
   assert.equal(collision.ok, false)
   assert.equal(collision.results.find((item) => item.id === 'no-sibling-collision').ok, false)
+})
+
+test('css-geometry: Item 178 grade 2×2 do Drawer exige 4 cards sem colisão, overflow ou fora da grade', () => {
+  const card = (left: number, top: number, right: number, bottom: number, label: string) => ({
+    label,
+    rect: { left, top, right, bottom, width: right - left, height: bottom - top }
+  })
+  const cleanGrid = {
+    viewport: '560px',
+    columns: 2,
+    containerRect: { left: 0, top: 0, right: 400, bottom: 200, width: 400, height: 200 },
+    clientWidth: 400,
+    scrollWidth: 400,
+    cards: [
+      card(0, 0, 196, 96, 'clock'),
+      card(204, 0, 400, 96, 'tokens'),
+      card(0, 104, 196, 200, 'pr'),
+      card(204, 104, 400, 200, 'flow')
+    ]
+  }
+  const clean = evaluateCssGeometry(geometryInput({ drawerGrids: [cleanGrid] }))
+  assert.equal(clean.ok, true)
+  assert.equal(clean.results.find((item) => item.id === 'drawer-grid-2x2').ok, true)
+
+  const colliding = evaluateCssGeometry(
+    geometryInput({
+      drawerGrids: [
+        {
+          ...cleanGrid,
+          cards: [
+            card(0, 0, 200, 96, 'clock'),
+            card(196, 0, 400, 96, 'tokens'),
+            card(0, 104, 196, 200, 'pr'),
+            card(204, 104, 400, 200, 'flow')
+          ]
+        }
+      ]
+    })
+  )
+  assert.equal(colliding.ok, false)
+  assert.ok(colliding.issues.some((issue) => issue.rule === 'drawer-grid-2x2'))
+
+  const overflow = evaluateCssGeometry(
+    geometryInput({ drawerGrids: [{ ...cleanGrid, scrollWidth: 440 }] })
+  )
+  assert.equal(overflow.ok, false)
+  assert.ok(overflow.issues.some((issue) => issue.rule === 'drawer-grid-2x2' && issue.message.includes('overflow')))
+
+  const missingCard = evaluateCssGeometry(
+    geometryInput({ drawerGrids: [{ ...cleanGrid, cards: cleanGrid.cards.slice(0, 3) }] })
+  )
+  assert.equal(missingCard.ok, false)
+  assert.ok(missingCard.issues.some((issue) => issue.message.includes('cards=3')))
 })
 
 test('css-geometry: host-filter da bots-toolbar sem overflow/colisão em 420/560/920 e falha quando estoura', () => {
@@ -1438,7 +1572,7 @@ test('css-geometry: status e item de .pipe-row sem sobreposição em 420/560/920
 test('css-geometry: caso positivo limpo retorna PASS', () => {
   const result = evaluateCssGeometry(geometryInput())
   assert.equal(result.ok, true)
-  assert.equal(result.results.length, 11)
+  assert.equal(result.results.length, 12)
   assert.ok(result.results.every((item) => item.ok))
 })
 

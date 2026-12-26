@@ -1065,16 +1065,44 @@ export function buildDrawerItemInsights() {
         attrIncludes: { style: 'width:50%' }
       },
       {
+        id: 'drawer-next-banner',
+        selector: '.drawer .drawer-next-banner[data-dom-key="drawer-next"]',
+        count: 1,
+        attrs: { 'data-next-tone': 'handoff' },
+        textIncludes: ['Próximo passo', 'Validar Drawer em 420/560/920px no harness', 'ao vivo']
+      },
+      {
         id: 'drawer-done-expanded',
         selector: '.drawer [data-dom-key="drawer-done"]',
         count: 1,
-        attrs: { 'data-drawer-done-state': 'expanded' },
+        attrs: { 'data-drawer-done-state': 'expanded', 'data-open': 'true' },
         textIncludes: [
           'Pronto quando',
-          'Próximo passo',
           'Drawer validado em 420/560/920px',
           'Sem overflow ou colisão geométrica'
-        ]
+        ],
+        textNotIncludes: ['Próximo passo']
+      },
+      {
+        id: 'drawer-done-preview-hidden-expanded',
+        selector: '.drawer [data-dom-key="drawer-done"] .drawer-done-preview',
+        maxCount: 0
+      },
+      {
+        id: 'drawer-done-criteria-numbered',
+        selector: '.drawer [data-dom-key="drawer-done"] .done-num',
+        count: 3
+      },
+      {
+        id: 'drawer-telemetry-badge-live',
+        selector: '.drawer .drawer-telemetry-badge[data-telemetry-badge="live"]',
+        count: 2,
+        textIncludes: ['ao vivo']
+      },
+      {
+        id: 'drawer-no-false-partial',
+        selector: '.drawer .drawer-meta .usage-partial, .drawer .drawer-meta [data-telemetry-badge="partial"]',
+        maxCount: 0
       },
       {
         id: 'drawer-exec-block',
@@ -1173,6 +1201,11 @@ export function buildDrawerItemInsights() {
         maxCount: 0
       },
       {
+        id: 'drawer-exec-graph-real-chain-edges',
+        selector: '.drawer [data-exec-graph-edge][data-edge-kind="validation"]',
+        count: 2
+      },
+      {
         id: 'drawer-exec-graph-legend',
         selector: '.drawer .exec-graph-legend-item',
         count: 5,
@@ -1246,6 +1279,19 @@ export function buildDrawerItemInsights() {
         selector: '.drawer [data-exec-inspector-node="worker:ctx_ui143_orca_insights_w3"] .exec-rounds',
         count: 1,
         textIncludes: ['pico']
+      },
+      {
+        id: 'drawer-exec-inspector-token-segments',
+        selector:
+          '.drawer [data-exec-inspector-node="worker:ctx_ui143_orca_insights_w3"] .exec-token-seg',
+        count: 4,
+        textIncludes: ['↑', '↻', '↓', 'rodadas']
+      },
+      {
+        id: 'drawer-exec-inspector-token-separators',
+        selector:
+          '.drawer [data-exec-inspector-node="worker:ctx_ui143_orca_insights_w3"] .exec-token-sep',
+        count: 3
       },
       {
         id: 'drawer-exec-worker-duration',

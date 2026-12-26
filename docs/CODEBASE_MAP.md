@@ -13,22 +13,21 @@ Plugin Orca `team-flow-cockpit` (v1.3.0, `trusted-worker`, `mission-control`): `
   - Base: `state.ts` (`PanelState`, `panelState`), `shared.ts` (esc, pills, `panelStrings`), `time-format.ts`, `worker-lookup.ts`.
   - Demais: `charts.ts` (`dispatchUsageHtml`, `Base + Δ`), `board-views.ts`, `worker-thread.ts`, `task-checklist.ts`, `top-bar.ts`, `render.ts`, `actions.ts`, `events.ts`.
 - `src/panel.html`/`panel.css` — iframe (CSP restritiva), temas claro/escuro; `protocol.ts`/`types.ts` — contrato.
-- Chat/Home (145/148/158): **Opção C** Home limpa, `recentNonHomeChat`, `bot-secondary-chat-link`; `chat-origin.ts` (`resolveChatOrigin`, `Passado por`/`Sent by`).
+- Chat/Home (145/148/158): **Opção C** Home limpa; `recentNonHomeChat`; `chat-origin.ts` (`resolveChatOrigin`, `Passado por`/`Sent by`).
 - #162: `truncatePedidoText` (`pedido-text.ts`), `friendlyWorkerTag` (`subcard-view.ts`); `expandedThreadCharts` resetam em `pagehide`.
 - #167: worker 3 linhas; pílula `ctx` abre `.thread-chart-panel`; Tools/Tarefas na L3.
 - #169: Execuções em DAG SVG + toggle `Grafo | Lista`/inspetor; `execGraph*` no patch.
-- #170/#173: chat-pai Handoff/Chat em `.bot-chat-children[data-chat-kind]`; árvore `.bot-chat-child`/`.bot-chat-dot` (fio `1.5px`, ramo `16px`), `workerTreeTone`, subcards `1px`.
+- #170/#173: chat-pai Handoff/Chat em `.bot-chat-children[data-chat-kind]`; árvore `.bot-chat-child`/`.bot-chat-dot` (fio `1.5px`, ramo `16px`), subcards `1px`.
 - #171: `normalizeStatusKey`/`questionPreview` (`view-helpers.ts`); Needs you âmbar em 3 níveis no `patchTelemetryDom`.
 - #172 Finalizados: janelas `12h`/`24h`/`7d`, avatares+duração (`done-history.ts`, `board-views.ts`).
 - #172 Drawer/Grafo: stepper `4·Concluído`/`4/4`, PR `MERGED`, participantes, nomes/avatar SVG, `ctx%` real, `R1→Validador→R2`.
-- #174: `stripRedundantItemTitlePrefix` (`view-helpers.ts`); handoff 2 alvos `originSessionId` (`delegatedSessions`) → `.bot-secondary-chat-origin-link`/`.bot-secondary-chat-link`; foco via `focusWorkerSessionTerminal` (fallback `workspace.open`); `modelChatForBotProvider`/`liveProvider`.
+- #174: `stripRedundantItemTitlePrefix`; handoff 2 alvos `originSessionId` → `.bot-secondary-chat-origin-link`/`.bot-secondary-chat-link`; foco `focusWorkerSessionTerminal` (fallback `workspace.open`); `modelChatForBotProvider`/`liveProvider`.
 - #175: handoff roxo no header; chat expandido sem duplicar modelo/título/branch; `MAX_TASK_TITLE_CHARS` 200 + `title`; worker sem caret/body.
-- #176 2º salto: BFS `MAX_DELEGATION_DEPTH = 3` (`item-delegations.ts`; `item-insights-reader.ts`; `local-usage.ts`); `Validador` no Grafo/Lista/participantes/Finalizados; worker no SVG usa `exec-graph-node-agent-icon`, sem avatar da dona.
+- #176 2º salto: BFS `MAX_DELEGATION_DEPTH = 3` (`item-delegations`/`item-insights-reader`/`local-usage`); `Validador` no Grafo/Lista/participantes/Finalizados; worker SVG usa `exec-graph-node-agent-icon` (sem avatar).
 - #176 Handoff: sem pill `Handoff ·`/`bot-secondary-chat-tag`; split avatar `.bot-secondary-chat-origin-link` + `↗` `.bot-secondary-chat-link`; `chatParentTagText` removida.
-- #176 Árvore: 1 dot/`.bot-chat-child` (rodando/concluído, `is-worker-linked`, `::before` none); status do item na L2; `.bot-chat-tasks-aligned` alinhado ao worker; `ui-audit` geométrico 420/520/560/920px.
-- #177: ordem barra-pai → `.bot-chat-children` → `.thread-session-details` (Tarefas/Retorno abaixo).
-- #177: término via `workerTerminalOutcome`/`workerDoneReturnDispatchIds` (L1 `● Concluído`, L2 `⏳ Aguardando`); `Retorno` deduplica prefixo e trunca com `…`.
-- #177 `ui-audit`: `tree-continuity-order`, `worker-done-status-hygiene`, `return-text-hygiene` e fixture `bot-vis-retorno`.
+- #176 Árvore: 1 dot/`.bot-chat-child` (`is-worker-linked`, `::before` none); status do item na L2; `.bot-chat-tasks-aligned` alinhado ao worker; `ui-audit` geométrico 420/520/560/920px.
+- #177: ordem barra-pai→children→details; término via `workerTerminalOutcome`/`workerDoneReturnDispatchIds` (L1 `● Concluído`, L2 `⏳ Aguardando`); `Retorno` deduplica/trunca `…`; `ui-audit` tree-continuity-order/worker-done/return-text.
+- #178 Opção A: cadeia real (abertos) (`executionStartedAtMs`/`lastActivityAtMs`/`currentTool`/`itemTelemetryState`); Drawer Grade 2×2, `Próximo passo` fora de `Pronto quando` (preview oculto), Auditoria corrida vs tools; Inspetor `⚡ Agora`/tokens; `Base + Δ` amostrado sem lavanda; `ui-audit` grade/anti-dup/parcial/tokens/lavanda/grafo.
 
 ## Dados críticos
 
@@ -46,9 +45,9 @@ Plugin Orca `team-flow-cockpit` (v1.3.0, `trusted-worker`, `mission-control`): `
 ## Outros módulos src/data/
 
 - Snapshot/infra: `graph-builder.ts` (`buildSnapshot`, `compactSnapshotToByteBudget`, `modelChatForBotProvider`, `chatMatchesBotProvider`), `json-snapshot.ts`, `local-runtime.ts`, `brt-time.ts`, `view-helpers.ts`.
-- Bots/telemetria: `bot-fs-reader.ts`, `bot-registry.ts`, `bot-view.ts`, `bot-drag.ts`, `model-context.ts`, `local-usage.ts`, `local-overlay.ts`, `usage-enrich.ts`, `usage-format.ts`, `usage-rounds.ts`, `opencode-config.ts`, `agent-icons.ts`.
+- Bots/telemetria: `bot-fs-reader`, `bot-registry`, `bot-view`, `bot-drag`, `model-context`, `local-usage`, `local-overlay`, `usage-enrich`, `usage-format`, `usage-rounds`, `opencode-config`, `agent-icons`.
 - Workers/itens: `item-delegations`, `item-insights-parser`, `item-insights-reader`, `handoff-view`, `worker-report-view`, `worker-tool-log`, `subcard-view`, `agent-mail`, `pedido-text`, `chat-origin`, `terminal-peek-view`, `open-actions`, `orca-cli-bridge`, `orca-session`, `diagnostics-export`, `drawer-text`, `task-checklist-view`, `session-tasks`.
-- Esteira/feed/busca: `esteira-classificacao.ts`, `kanban-esteira.ts`, `backlog-esteira.ts`, `done-history.ts`, `pr-ci-filters.ts`, `activity-feed.ts`, `activity-view.ts`, `cockpit-search.ts`, `system-metrics.ts`, `worker-alerts.ts`, `png.ts`.
+- Esteira/feed/busca: `esteira-classificacao`, `kanban-esteira`, `backlog-esteira`, `done-history`, `pr-ci-filters`, `activity-feed`, `activity-view`, `cockpit-search`, `system-metrics`, `worker-alerts`, `png`.
 
 ## Scripts e Testes
 

@@ -419,7 +419,149 @@ export function evaluateAntiDuplication(input = {}) {
     detail: `${openDropdowns.length} dropdown(s) aberto(s) verificado(s)`
   })
 
+  const drawers = Array.isArray(input.drawer)
+    ? input.drawer
+    : input.drawer && typeof input.drawer === 'object'
+      ? [input.drawer]
+      : []
+  const drawerDoneIssues = []
+  const drawerTelemetryIssues = []
+  for (const drawer of drawers) {
+    if (!drawer || drawer.open !== true) continue
+    const doneText = String(drawer.doneText ?? '')
+    const previewCount = Number(drawer.previewCount ?? 0)
+    if (drawer.doneExpanded === true && previewCount > 0) {
+      drawerDoneIssues.push({ problems: ['preview truncado visível com Pronto quando expandido'] })
+    }
+    if (drawer.doneExpanded === true && /Próximo passo|Next step/i.test(doneText)) {
+      drawerDoneIssues.push({ problems: ['Próximo passo dentro de Pronto quando'] })
+    }
+    if (drawer.nextBannerPresent === true && drawer.nextBannerInsideDone === true) {
+      drawerDoneIssues.push({ problems: ['banner Próximo passo dentro de Pronto quando'] })
+    }
+    if (drawer.runningStatus === true && Number(drawer.liveTelemetryCount ?? 0) > 0) {
+      const partialCount = Number(drawer.partialTelemetryCount ?? 0)
+      const hasPartialPill = drawer.metaHasPartialUsage === true
+      if (partialCount > 0 || hasPartialPill) {
+        drawerTelemetryIssues.push({
+          problems: ['alerta âmbar parcial em item em andamento com telemetria ao vivo']
+        })
+      }
+    }
+  }
+  for (const entry of drawerDoneIssues) {
+    issues.push({
+      rule: 'drawer-done-no-duplicate',
+      message: `Pronto quando: ${entry.problems.join('; ')}`
+    })
+  }
+  ruleResults.push({
+    id: 'drawer-done-no-duplicate',
+    ok: drawerDoneIssues.length === 0,
+    detail: `${drawers.filter((drawer) => drawer?.open === true).length} Drawer(s) verificado(s)`
+  })
+  for (const entry of drawerTelemetryIssues) {
+    issues.push({
+      rule: 'drawer-running-no-false-partial',
+      message: `Drawer em andamento: ${entry.problems.join('; ')}`
+    })
+  }
+  ruleResults.push({
+    id: 'drawer-running-no-false-partial',
+    ok: drawerTelemetryIssues.length === 0,
+    detail: `${drawers.filter((drawer) => drawer?.open === true).length} Drawer(s) verificado(s)`
+  })
+
+  const tokenEntries = drawers.flatMap((drawer) =>
+    Array.isArray(drawer?.inspectorTokens) ? drawer.inspectorTokens : []
+  )
+  const tokenSpacingIssues = []
+  const gluedTokenPattern = /[\d.,kKmM][↻↓↑]|[↻↓↑][\d.,]/u
+  for (const entry of tokenEntries) {
+    const segments = Array.isArray(entry?.segments) ? entry.segments.map((segment) => String(segment ?? '')) : []
+    const text = String(entry?.text ?? segments.join(' '))
+    const problems = []
+    if (gluedTokenPattern.test(text)) problems.push(`tokens colados: "${text}"`)
+    for (const segment of segments) {
+      if (/[↻↓↑]/.test(segment) && !/^[↻↓↑]\s+\S/.test(segment)) {
+        problems.push(`segmento sem espaço após seta: "${segment}"`)
+      }
+    }
+    if (problems.length > 0) tokenSpacingIssues.push({ text, problems })
+  }
+  for (const entry of tokenSpacingIssues) {
+    issues.push({
+      rule: 'inspector-token-spacing',
+      message: `Inspetor: ${entry.problems.join('; ')}`
+    })
+  }
+  ruleResults.push({
+    id: 'inspector-token-spacing',
+    ok: tokenSpacingIssues.length === 0,
+    detail: `${tokenEntries.length} bloco(s) de tokens no Inspetor verificado(s)`
+  })
+
+  const baseDeltaEntries = Array.isArray(input.baseDelta) ? input.baseDelta : []
+  const baseDeltaIssues = []
+  for (const entry of baseDeltaEntries) {
+    const color = String(entry?.backgroundColor ?? '')
+    if (isLavenderColor(color)) {
+      baseDeltaIssues.push({ selector: entry?.selector ?? '', color })
+    }
+  }
+  for (const entry of baseDeltaIssues) {
+    issues.push({
+      rule: 'base-delta-no-lavender',
+      message: `Base + Δ com preenchimento roxo lavanda em ${entry.selector || 'barra'} (${entry.color})`
+    })
+  }
+  ruleResults.push({
+    id: 'base-delta-no-lavender',
+    ok: baseDeltaIssues.length === 0,
+    detail: `${baseDeltaEntries.length} elemento(s) Base + Δ verificado(s)`
+  })
+
+  const graphEdges = drawers.flatMap((drawer) =>
+    Array.isArray(drawer?.graphEdges) ? drawer.graphEdges : []
+  )
+  const graphValidatorNodes = drawers.flatMap((drawer) =>
+    Array.isArray(drawer?.graphNodes)
+      ? drawer.graphNodes.filter((node) => node?.kind === 'validator')
+      : []
+  )
+  const graphChainIssues = []
+  const validationEdges = graphEdges.filter((edge) => edge?.kind === 'validation')
+  if (graphValidatorNodes.length > 0 && validationEdges.length === 0) {
+    graphChainIssues.push('nós Validador sem arestas de validação')
+  }
+  for (const node of graphValidatorNodes) {
+    const nodeId = String(node?.id ?? '')
+    if (nodeId && !graphEdges.some((edge) => String(edge?.id ?? '').includes(nodeId))) {
+      graphChainIssues.push(`Validador ${nodeId} fora da cadeia real do Grafo`)
+    }
+  }
+  for (const problem of graphChainIssues) {
+    issues.push({ rule: 'exec-graph-real-chain', message: `Grafo: ${problem}` })
+  }
+  ruleResults.push({
+    id: 'exec-graph-real-chain',
+    ok: graphChainIssues.length === 0,
+    detail: `${graphValidatorNodes.length} Validador(es) e ${graphEdges.length} aresta(s) verificadas`
+  })
+
   return { ok: issues.length === 0, issues, results: ruleResults }
+}
+
+function parseRgbColor(value) {
+  const match = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(String(value ?? ''))
+  if (!match) return null
+  return { r: Number(match[1]), g: Number(match[2]), b: Number(match[3]) }
+}
+
+function isLavenderColor(value) {
+  const rgb = parseRgbColor(value)
+  if (!rgb) return false
+  return rgb.b >= 200 && rgb.b - rgb.r >= 30 && rgb.b - rgb.g >= 40 && rgb.r >= 130 && rgb.r <= 215 && rgb.g >= 110 && rgb.g <= 190
 }
 
 function toggleProbe(id, dispatchId, selectorSuffix, open, extra = {}) {
@@ -1713,6 +1855,86 @@ export function evaluateCssGeometry(input = {}) {
     id: 'return-text-hygiene',
     ok: returnTextIssues.length === 0,
     detail: `${returnTextHygiene.length} texto(s) de Retorno/Pedido verificado(s)`
+  })
+
+  const drawerGrids = Array.isArray(input.drawerGrids) ? input.drawerGrids : []
+  const drawerGridIssues = []
+  let sawTwoByTwo = false
+  const gridBox = (rect) => {
+    const r = rect ?? {}
+    const left = Number(r.left ?? 0)
+    const top = Number(r.top ?? 0)
+    const right = Number(r.right ?? left + Number(r.width ?? 0))
+    const bottom = Number(r.bottom ?? top + Number(r.height ?? 0))
+    return { left, top, right, bottom }
+  }
+  const gridOverlap = (a, b) => {
+    const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left)
+    const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+    return overlapX > 0.5 && overlapY > 0.5
+  }
+  for (const entry of drawerGrids) {
+    const viewport = String(entry?.viewport ?? '')
+    const cards = (Array.isArray(entry?.cards) ? entry.cards : []).map((card) => ({
+      label: String(card?.label ?? ''),
+      box: gridBox(card?.rect)
+    }))
+    const container = gridBox(entry?.containerRect)
+    const problems = []
+    if (cards.length !== 4) problems.push(`cards=${cards.length} (esperado 4)`)
+    const clientWidth = Number(entry?.clientWidth ?? 0)
+    const scrollWidth = Number(entry?.scrollWidth ?? 0)
+    if (!Number.isFinite(clientWidth) || !Number.isFinite(scrollWidth) || scrollWidth > clientWidth + 2) {
+      problems.push(`overflow horizontal scrollWidth ${scrollWidth} > clientWidth ${clientWidth} + 2`)
+    }
+    for (const card of cards) {
+      if (
+        card.box.left < container.left - 1 ||
+        card.box.right > container.right + 1 ||
+        card.box.top < container.top - 1 ||
+        card.box.bottom > container.bottom + 1
+      ) {
+        problems.push(`card fora da grade: ${card.label}`)
+      }
+    }
+    for (let i = 0; i < cards.length; i += 1) {
+      for (let j = i + 1; j < cards.length; j += 1) {
+        if (gridOverlap(cards[i].box, cards[j].box)) {
+          problems.push(`colisão entre ${cards[i].label || i} e ${cards[j].label || j}`)
+        }
+      }
+    }
+    const columns = Number(entry?.columns ?? 0)
+    const lefts = new Set(cards.map((card) => Math.round(card.box.left)))
+    const tops = new Set(cards.map((card) => Math.round(card.box.top)))
+    if (columns === 2) {
+      if (lefts.size !== 2 || tops.size !== 2) {
+        problems.push(`grade 2×2 esperada, obtido ${lefts.size} coluna(s) × ${tops.size} linha(s)`)
+      } else {
+        sawTwoByTwo = true
+      }
+    } else if (columns === 1 && tops.size !== cards.length) {
+      problems.push(`grade 1 coluna com ${tops.size} linha(s) para ${cards.length} cards`)
+    }
+    if (problems.length > 0) {
+      drawerGridIssues.push({ viewport, problems })
+      issues.push({
+        rule: 'drawer-grid-2x2',
+        message: `[${viewport}] grade do Drawer: ${problems.join('; ')}`
+      })
+    }
+  }
+  if (drawerGrids.length > 0 && !sawTwoByTwo && !drawerGrids.some((entry) => Number(entry?.columns ?? 0) === 2)) {
+    drawerGridIssues.push({ viewport: 'all', problems: ['nenhum viewport em grade 2×2'] })
+    issues.push({
+      rule: 'drawer-grid-2x2',
+      message: 'grade do Drawer: nenhum viewport em 2×2'
+    })
+  }
+  results.push({
+    id: 'drawer-grid-2x2',
+    ok: drawerGridIssues.length === 0,
+    detail: `${drawerGrids.length} grade(s) do Drawer verificada(s)`
   })
 
   return { ok: issues.length === 0, issues, results, collisions }

@@ -604,7 +604,83 @@ async function collectAntiDuplicationData(page) {
         progressText: valueOf(progressEl)
       })
     }
-    return { cards, dropdowns }
+    const isVisible = (el) => {
+      const style = getComputedStyle(el)
+      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
+        return false
+      }
+      if (el.getClientRects().length === 0) return false
+      const rect = el.getBoundingClientRect()
+      return rect.width > 0 && rect.height > 0
+    }
+    const drawerEl = document.getElementById('drawer')
+    let drawer = { open: false }
+    if (drawerEl && isVisible(drawerEl)) {
+      const doneEl = drawerEl.querySelector('[data-dom-key="drawer-done"]')
+      const nextEl = drawerEl.querySelector('[data-dom-key="drawer-next"]')
+      const metaEl = drawerEl.querySelector('.drawer-meta')
+      const previews = Array.from(drawerEl.querySelectorAll('.drawer-done-preview')).filter(isVisible)
+      const liveBadges = Array.from(
+        drawerEl.querySelectorAll('[data-telemetry-badge="live"]')
+      ).filter(isVisible)
+      const partialBadges = Array.from(
+        drawerEl.querySelectorAll('[data-telemetry-badge="partial"], .drawer-meta .usage-partial')
+      ).filter(isVisible)
+      const inspectorTokens = []
+      for (const tokensEl of drawerEl.querySelectorAll('.exec-inspector .exec-tokens')) {
+        if (!isVisible(tokensEl)) continue
+        const segments = Array.from(tokensEl.querySelectorAll('.exec-token-seg')).map((el) =>
+          (el.textContent || '').trim()
+        )
+        inspectorTokens.push({
+          text: (tokensEl.textContent || '').replace(/\s+/g, ' ').trim(),
+          segments
+        })
+      }
+      const graphNodes = Array.from(drawerEl.querySelectorAll('[data-exec-graph-node]')).map((node) => ({
+        id: node.getAttribute('data-exec-graph-node') || '',
+        kind: node.getAttribute('data-exec-node-kind') || ''
+      }))
+      const graphEdges = Array.from(drawerEl.querySelectorAll('[data-exec-graph-edge]')).map((edge) => ({
+        id: edge.getAttribute('data-exec-graph-edge') || '',
+        kind: edge.getAttribute('data-edge-kind') || ''
+      }))
+      drawer = {
+        open: true,
+        doneExpanded: doneEl?.getAttribute('data-drawer-done-state') === 'expanded',
+        doneText: (doneEl?.textContent || '').replace(/\s+/g, ' ').trim(),
+        previewCount: previews.length,
+        nextBannerPresent: Boolean(nextEl),
+        nextBannerInsideDone: Boolean(doneEl && nextEl && doneEl.contains(nextEl)),
+        runningStatus: Array.from(
+          drawerEl.querySelectorAll('.drawer-status-running[data-drawer-status="running"]')
+        ).some(isVisible),
+        liveTelemetryCount: liveBadges.length,
+        partialTelemetryCount: partialBadges.length,
+        metaHasPartialUsage: Boolean(
+          metaEl &&
+            Array.from(metaEl.querySelectorAll('.usage-partial')).some(isVisible)
+        ),
+        inspectorTokens,
+        graphNodes,
+        graphEdges
+      }
+    }
+    const baseDelta = []
+    for (const selector of [
+      '.bot-seg-base',
+      '.bot-seg-delta',
+      '.rr-bar',
+      '.rr-bar-new',
+      '.bot-swatch.base',
+      '.bot-swatch.new'
+    ]) {
+      for (const el of document.querySelectorAll(selector)) {
+        if (!isVisible(el)) continue
+        baseDelta.push({ selector, backgroundColor: getComputedStyle(el).backgroundColor })
+      }
+    }
+    return { cards, dropdowns, drawer, baseDelta }
   })
 }
 
@@ -928,6 +1004,28 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
           addGroup(`drawer-exec-row:${key}`, row)
         }
       }
+      const drawerGrids = []
+      if (drawerEl && isVisible(drawerEl)) {
+        const gridEl = drawerEl.querySelector('.drawer .drawer-meta-grid')
+        if (gridEl && isVisible(gridEl)) {
+          const cards = []
+          for (const card of gridEl.querySelectorAll(':scope > .drawer-meta-cell')) {
+            if (!isVisible(card)) continue
+            cards.push({ label: labelOf(card), rect: rectOf(card) })
+          }
+          const columns = getComputedStyle(gridEl)
+            .gridTemplateColumns.split(/\s+/)
+            .filter(Boolean).length
+          drawerGrids.push({
+            viewport,
+            columns,
+            containerRect: rectOf(gridEl),
+            clientWidth: gridEl.clientWidth,
+            scrollWidth: gridEl.scrollWidth,
+            cards
+          })
+        }
+      }
       const drawerInsights = document.querySelector('#drawer .insights-section[data-dom-key="drawer-insights"]')
       if (drawerInsights && isVisible(drawerInsights)) {
         addGroup('drawer-insights-section', drawerInsights)
@@ -1098,6 +1196,7 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         dashedBorders,
         overflow,
         siblingGroups,
+        drawerGrids,
         visibilityElements,
         execGraphNodes,
         pipeRows,
@@ -1420,6 +1519,7 @@ async function runScenario(browser, origin, scenario, outDir) {
       dashedBorders: cssParts.flatMap((part) => part.dashedBorders),
       overflow: cssParts.flatMap((part) => part.overflow),
       siblingGroups: cssParts.flatMap((part) => part.siblingGroups),
+      drawerGrids: cssParts.flatMap((part) => part.drawerGrids ?? []),
       visibilityElements: cssParts.flatMap((part) => part.visibilityElements ?? []),
       execGraphNodes: cssParts.flatMap((part) => part.execGraphNodes ?? []),
       pipeRows: cssParts.flatMap((part) => part.pipeRows ?? []),
