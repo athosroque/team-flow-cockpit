@@ -1276,6 +1276,78 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         addGroup('drawer-insights-notes', drawerInsights.querySelector('.insights-notes'))
       }
 
+      const participantSteps = []
+      for (const containerEl of drawerEl.querySelectorAll('.drawer .drawer-participants[data-participant-count]')) {
+        if (!isVisible(containerEl)) continue
+        const steps = Array.from(containerEl.querySelectorAll(':scope > .drawer-participant-step'))
+        const participantCount = Number(containerEl.getAttribute('data-participant-count')) || 0
+        const containerRect = rectOf(containerEl)
+        steps.forEach((stepEl, index) => {
+          if (!isVisible(stepEl)) return
+          const arrowEl = stepEl.querySelector(':scope > .drawer-participant-arrow')
+          const chipEl = stepEl.querySelector(':scope > .drawer-participant')
+          participantSteps.push({
+            viewport,
+            container: 'drawer-participants',
+            participantCount,
+            stepCount: steps.length,
+            index,
+            label: labelOf(stepEl).slice(0, 60),
+            stepRect: rectOf(stepEl),
+            containerRect,
+            hasArrow: Boolean(arrowEl),
+            arrowRect: arrowEl && isVisible(arrowEl) ? rectOf(arrowEl) : null,
+            chipRect: chipEl && isVisible(chipEl) ? rectOf(chipEl) : null,
+            arrowBeforeChip:
+              arrowEl && chipEl
+                ? Boolean(
+                    arrowEl.compareDocumentPosition(chipEl) & Node.DOCUMENT_POSITION_FOLLOWING
+                  )
+                : null,
+            arrowIsLastChild: arrowEl ? stepEl.lastElementChild === arrowEl : null,
+            chipInsideStep: chipEl ? stepEl.contains(chipEl) : false
+          })
+        })
+      }
+
+      const insightsTimeBars = []
+      for (const barEl of drawerEl.querySelectorAll('.drawer .insights-time-bar')) {
+        if (!isVisible(barEl)) continue
+        const barRect = rectOf(barEl)
+        const segments = Array.from(barEl.querySelectorAll(':scope > .insights-time-seg'))
+          .filter(isVisible)
+          .map((segEl) => {
+            const classList = Array.from(segEl.classList)
+            const bucketClass = classList.find((name) => name.startsWith('is-') && name !== 'is-active')
+            const declared = parseFloat(segEl.style.width || '')
+            const segRect = rectOf(segEl)
+            return {
+              bucket: bucketClass ? bucketClass.slice(3) : '',
+              renderedWidthPct:
+                barRect.width > 0 ? (segRect.width / barRect.width) * 100 : NaN,
+              styleWidthPct: Number.isFinite(declared) ? declared : NaN,
+              title: segEl.getAttribute('title') || ''
+            }
+          })
+        const rows = Array.from(
+          drawerEl.querySelectorAll('.drawer .insights-time-row')
+        )
+          .filter(isVisible)
+          .map((rowEl) => ({
+            bucket: rowEl.getAttribute('data-time-bucket') || '',
+            text: (rowEl.textContent || '').replace(/\s+/g, ' ').trim()
+          }))
+        insightsTimeBars.push({
+          viewport,
+          selector: '.drawer .insights-time-bar',
+          rect: barRect,
+          clientWidth: barEl.clientWidth,
+          scrollWidth: barEl.scrollWidth,
+          segments,
+          rows
+        })
+      }
+
       const pipeRows = []
       for (const row of document.querySelectorAll('.pipe-row')) {
         if (!isVisible(row)) continue
@@ -1479,7 +1551,9 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         tasksAlignments,
         treeContinuity,
         workerTreeStatus,
-        ganttBlocks
+        ganttBlocks,
+        participantSteps,
+        insightsTimeBars
       }
     },
     {
@@ -1811,7 +1885,9 @@ async function runScenario(browser, origin, scenario, outDir) {
       tasksAlignments: cssParts.flatMap((part) => part.tasksAlignments ?? []),
       treeContinuity: cssParts.flatMap((part) => part.treeContinuity ?? []),
       workerTreeStatus: cssParts.flatMap((part) => part.workerTreeStatus ?? []),
-      ganttBlocks: cssParts.flatMap((part) => part.ganttBlocks ?? [])
+      ganttBlocks: cssParts.flatMap((part) => part.ganttBlocks ?? []),
+      participantSteps: cssParts.flatMap((part) => part.participantSteps ?? []),
+      insightsTimeBars: cssParts.flatMap((part) => part.insightsTimeBars ?? [])
     }
     const baseGeometry = evaluateCssGeometry(combined)
     const hostFilterGeometry = evaluateHostFilterGeometry({

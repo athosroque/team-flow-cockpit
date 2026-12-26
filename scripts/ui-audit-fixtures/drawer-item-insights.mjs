@@ -21,6 +21,7 @@ export function buildDrawerItemInsights() {
     total: 4,
     startContext: 86_000,
     endContext: 128_000,
+    missRound: 2,
     stepMinutes: 2
   })
   const w2Usage = workerRoundUsage({
@@ -41,7 +42,7 @@ export function buildDrawerItemInsights() {
     nowMs: workerCompletedW4,
     total: 3,
     startContext: 62_000,
-    endContext: 110_000,
+    endContext: 520_000,
     stepMinutes: 2
   })
   const devDelegatedUsage = workerRoundUsage({
@@ -139,7 +140,7 @@ export function buildDrawerItemInsights() {
   item.handoffTargetBotId = 'bot-orca-dev'
   item.assigneeBotName = 'Orca-Dev'
   item.doneMeans =
-    'Drawer validado em 420/560/920px; Sem overflow ou colisão geométrica; PR consolidado aberto com checklist marcado'
+    'Entrega do Drawer (Onda 2): (1) Drawer validado em 420/560/920px; (2) Sem overflow ou colisão geométrica; (3) PR consolidado aberto com checklist marcado'
   item.fullDoneMeans = item.doneMeans
   item.usage = {
     tokens: {
@@ -326,7 +327,7 @@ export function buildDrawerItemInsights() {
       startedAtMs: workerStartedW4,
       completedAtMs: workerCompletedW4,
       durationMs: 360_000,
-      peakContextTokens: 110_000,
+      peakContextTokens: 520_000,
       contextLimit: DEFAULT_CONTEXT_LIMIT,
       contextAlert: false,
       tokensTotal: 300_000,
@@ -484,21 +485,22 @@ export function buildDrawerItemInsights() {
       ]
     },
     time: {
-      windowStartMs: minutesAgo(52),
+      windowStartMs: minutesAgo(50),
       windowEndMs: NOW_MS,
-      totalMs: 20_000_000,
+      totalMs: 3_000_000,
       executionDurationMs: 94 * 60_000,
       queueDurationMs: (17 * 60 + 8) * 60_000,
-      workersCompletedMs: 11_680_000,
-      inProgressMs: 900_000,
-      coordinationMs: 7_420_000,
+      toolActiveDurationMs: 45 * 60_000,
+      workersCompletedMs: 1_980_000,
+      inProgressMs: 720_000,
+      coordinationMs: 300_000,
       pendingPhases: ['validator', 'ci'],
       buckets: [
-        { key: 'workers', ms: 11_680_000, pct: 58.4, intervalCount: 2, unavailable: false },
-        { key: 'inProgress', ms: 900_000, pct: 4.5, intervalCount: 1, unavailable: false },
+        { key: 'workers', ms: 1_980_000, pct: 66, intervalCount: 3, unavailable: false },
+        { key: 'inProgress', ms: 720_000, pct: 24, intervalCount: 1, unavailable: false },
         { key: 'validator', intervalCount: 0, unavailable: true },
         { key: 'ci', intervalCount: 0, unavailable: true },
-        { key: 'coordination', ms: 7_420_000, pct: 37.1, intervalCount: 1, unavailable: false }
+        { key: 'coordination', ms: 300_000, pct: 10, intervalCount: 1, unavailable: false }
       ],
       overlapsResolvedByUnion: true
     }
@@ -663,6 +665,49 @@ export function buildDrawerItemInsights() {
     closedAtMs: hoursAgo(20)
   }
   const doneHistoryItems = [doneItem, olderDoneItem]
+  const doneInsights = {
+    itemNumber: 172,
+    found: true,
+    generatedAtMs: NOW_MS,
+    ownerBotId: 'bot-orca-insights',
+    ownerBotName: 'Orca-Insights',
+    flow: {
+      ownerBotId: 'bot-orca-insights',
+      ownerBotName: 'Orca-Insights',
+      hasHandoff: false
+    },
+    handoffs: [],
+    workers: { total: 0, highContextCount: 0, items: [] },
+    triage: {
+      found: false,
+      hasFormalManifesto: false,
+      detectedStagesCount: 0,
+      detectedWorkersCount: 0,
+      sourceEventIds: [],
+      scout: 'unknown',
+      stages: []
+    },
+    skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+    time: {
+      windowStartMs: doneCreatedAtMs,
+      windowEndMs: doneClosedAtMs,
+      totalMs: 5_400_000,
+      executionDurationMs: 5_400_000,
+      toolActiveDurationMs: 3_000_000,
+      workersCompletedMs: 3_000_000,
+      inProgressMs: 0,
+      coordinationMs: 2_400_000,
+      pendingPhases: ['validator'],
+      buckets: [
+        { key: 'workers', ms: 3_000_000, pct: 55.6, intervalCount: 2, unavailable: false },
+        { key: 'inProgress', ms: 0, pct: 0, intervalCount: 0, unavailable: false },
+        { key: 'validator', intervalCount: 0, unavailable: true },
+        { key: 'ci', intervalCount: 0, unavailable: true },
+        { key: 'coordination', ms: 2_400_000, pct: 44.4, intervalCount: 1, unavailable: false }
+      ],
+      overlapsResolvedByUnion: true
+    }
+  }
   return {
     ...scenarioBase(
       'drawer-item-insights',
@@ -689,6 +734,7 @@ export function buildDrawerItemInsights() {
       }
     },
     itemInsights,
+    itemInsightsByNumber: { '172': doneInsights },
     doneHistoryItems,
     drawerViewports: [NARROW_WIDTH, 440, 520, DRAWER_MID_WIDTH, WIDE_WIDTH],
     setup: {
@@ -734,6 +780,66 @@ export function buildDrawerItemInsights() {
               'data-exec-graph-selected': 'worker:ctx_ui143_orca_insights_w3',
               'data-exec-graph-view': 'chain-gantt'
             }
+          }
+        ]
+      },
+      {
+        id: 'gantt-threshold-w1-cache-miss',
+        clicks: ['.drawer [data-exec-graph-node="worker:ctx_ui143_orca_insights_w1"]'],
+        waitFor: '.drawer [data-exec-inspector-node="worker:ctx_ui143_orca_insights_w1"]',
+        checks: [
+          {
+            id: 'inspector-w1-cache-miss-amber-badge',
+            selector:
+              '.drawer [data-exec-inspector-node="worker:ctx_ui143_orca_insights_w1"] .rr-badge',
+            count: 1,
+            attrIncludes: { class: 'ctx-tone-amber' },
+            textIncludes: ['alerta'],
+            textNotIncludes: ['ok']
+          },
+          {
+            id: 'inspector-w1-no-false-300k',
+            selector: '.drawer [data-exec-inspector-node="worker:ctx_ui143_orca_insights_w1"]',
+            count: 1,
+            textNotIncludes: ['> 300k']
+          }
+        ]
+      },
+      {
+        id: 'gantt-threshold-w2-healthy',
+        clicks: ['.drawer [data-exec-graph-node="worker:ctx_ui143_orca_insights_w2"]'],
+        waitFor: '.drawer [data-exec-inspector-node="worker:ctx_ui143_orca_insights_w2"]',
+        checks: [
+          {
+            id: 'inspector-w2-34pct-green-badge',
+            selector:
+              '.drawer [data-exec-inspector-node="worker:ctx_ui143_orca_insights_w2"] .rr-badge',
+            count: 1,
+            attrIncludes: { class: 'ctx-tone-green' },
+            textIncludes: ['ok'],
+            textNotIncludes: ['alerta']
+          },
+          {
+            id: 'inspector-w2-no-false-300k-or-alert',
+            selector: '.drawer [data-exec-inspector-node="worker:ctx_ui143_orca_insights_w2"]',
+            count: 1,
+            textNotIncludes: ['> 300k', 'alerta']
+          }
+        ]
+      },
+      {
+        id: 'gantt-threshold-w4-50pct',
+        clicks: ['.drawer [data-exec-graph-node="worker:ctx_ui143_orca_insights_w4"]'],
+        waitFor: '.drawer [data-exec-inspector-node="worker:ctx_ui143_orca_insights_w4"]',
+        checks: [
+          {
+            id: 'inspector-w4-52pct-amber-badge',
+            selector:
+              '.drawer [data-exec-inspector-node="worker:ctx_ui143_orca_insights_w4"] .rr-badge',
+            count: 1,
+            attrIncludes: { class: 'ctx-tone-amber' },
+            textIncludes: ['alerta'],
+            textNotIncludes: ['ok']
           }
         ]
       },
@@ -877,6 +983,31 @@ export function buildDrawerItemInsights() {
             id: 'done-drawer-participants-chain',
             selector: '.drawer .drawer-participants[data-participant-count="3"]',
             count: 1
+          },
+          {
+            id: 'done-drawer-participants-step-wrappers',
+            selector:
+              '.drawer .drawer-participants[data-participant-count="3"] > .drawer-participant-step',
+            count: 3
+          },
+          {
+            id: 'done-drawer-participants-arrows',
+            selector:
+              '.drawer .drawer-participants[data-participant-count="3"] > .drawer-participant-step > .drawer-participant-arrow',
+            count: 2,
+            textIncludes: ['→']
+          },
+          {
+            id: 'done-drawer-participants-no-trailing-arrow',
+            selector:
+              '.drawer .drawer-participants .drawer-participant-step > .drawer-participant-arrow:last-child',
+            maxCount: 0
+          },
+          {
+            id: 'done-drawer-participants-arrow-coupled-chip',
+            selector:
+              '.drawer .drawer-participants .drawer-participant-step > .drawer-participant-arrow + .drawer-participant',
+            count: 2
           },
           {
             id: 'done-drawer-participants-avatars',
@@ -1092,6 +1223,49 @@ export function buildDrawerItemInsights() {
         ]
       },
       {
+        id: 'done-drawer-insights',
+        clicks: ['[data-toggle-drawer-audit="1"]'],
+        waitFor: '.drawer .insights-time',
+        checks: [
+          {
+            id: 'done-insights-audit-head',
+            selector: '.drawer .insights-audit-head',
+            count: 1,
+            textIncludes: [
+              'Auditoria, Skills & Tempo',
+              '1h30m corridos (50m em workers)'
+            ],
+            textNotIncludes: ['ativo em tools', 'tempo 1h30m']
+          },
+          {
+            id: 'done-insights-pending-no-ci',
+            selector: '.drawer .insights-time-pending',
+            count: 1,
+            textIncludes: ['Pendentes: Validador'],
+            textNotIncludes: ['CI']
+          },
+          {
+            id: 'done-insights-time-no-ci',
+            selector: '.drawer [data-dom-key="drawer-insights-time"]',
+            count: 1,
+            textIncludes: [
+              'Distribuição de tempo',
+              'Workers concluídos',
+              'Coordenação',
+              '55,6%',
+              '44,4%'
+            ],
+            textNotIncludes: ['Pendentes: CI', 'Pendentes: Validador · CI', 'CI']
+          },
+          {
+            id: 'done-insights-skills-no-false-positives',
+            selector: '.drawer [data-dom-key="drawer-insights-skills"]',
+            count: 1,
+            textNotIncludes: ['grep', 'rg']
+          }
+        ]
+      },
+      {
         id: 'done-validator-click',
         clicks: ['.drawer [data-exec-graph-node="validator:sess-done-val-r1"]'],
         waitFor: '.drawer [data-exec-inspector-node="validator:sess-done-val-r1"]',
@@ -1179,6 +1353,37 @@ export function buildDrawerItemInsights() {
         count: 1
       },
       {
+        id: 'drawer-participants-step-wrappers',
+        selector:
+          '.drawer .drawer-participants[data-participant-count="3"] > .drawer-participant-step',
+        count: 3
+      },
+      {
+        id: 'drawer-participants-arrows',
+        selector:
+          '.drawer .drawer-participants[data-participant-count="3"] > .drawer-participant-step > .drawer-participant-arrow',
+        count: 2,
+        textIncludes: ['→']
+      },
+      {
+        id: 'drawer-participants-no-trailing-arrow',
+        selector:
+          '.drawer .drawer-participants .drawer-participant-step > .drawer-participant-arrow:last-child',
+        maxCount: 0
+      },
+      {
+        id: 'drawer-participants-first-step-no-arrow',
+        selector:
+          '.drawer .drawer-participants .drawer-participant-step:first-child > .drawer-participant-arrow',
+        maxCount: 0
+      },
+      {
+        id: 'drawer-participants-arrow-coupled-chip',
+        selector:
+          '.drawer .drawer-participants .drawer-participant-step > .drawer-participant-arrow + .drawer-participant',
+        count: 2
+      },
+      {
         id: 'drawer-flow-avatars',
         selector: '.drawer .drawer-participants .avatar img',
         count: 3,
@@ -1231,11 +1436,31 @@ export function buildDrawerItemInsights() {
         count: 1,
         attrs: { 'data-drawer-done-state': 'expanded', 'data-open': 'true' },
         textIncludes: [
-          'Pronto quando',
+          'Pronto quando (3 critérios)',
+          'Entrega do Drawer (Onda 2):',
           'Drawer validado em 420/560/920px',
           'Sem overflow ou colisão geométrica'
         ],
-        textNotIncludes: ['Próximo passo']
+        textNotIncludes: ['Próximo passo', '(1)', '(2)', '(3)', '4 critérios']
+      },
+      {
+        id: 'drawer-done-intro-unbadged',
+        selector: '.drawer [data-dom-key="drawer-done"] .done-intro[data-done-intro="1"]',
+        count: 1,
+        textIncludes: ['Entrega do Drawer (Onda 2):'],
+        textNotIncludes: ['(1)', '(2)', '(3)']
+      },
+      {
+        id: 'drawer-done-intro-no-num',
+        selector: '.drawer [data-dom-key="drawer-done"] .done-intro .done-num',
+        maxCount: 0
+      },
+      {
+        id: 'drawer-done-title-criteria-count',
+        selector: '.drawer [data-dom-key="drawer-done"] .drawer-done-title',
+        count: 1,
+        textIncludes: ['Pronto quando (3 critérios)'],
+        textNotIncludes: ['4 critérios']
       },
       {
         id: 'drawer-done-preview-hidden-expanded',
@@ -1504,10 +1729,50 @@ export function buildDrawerItemInsights() {
         count: 1,
         attrs: {
           'data-exec-node-kind': 'worker',
-          'data-tone': 'green',
+          'data-tone': 'amber',
           'data-ctx-measured': 'true'
         },
+        attrIncludes: { class: 'tone-amber' },
         textIncludes: ['R1 · Onda 1A', '14m0s']
+      },
+      {
+        id: 'drawer-gantt-row-w1-cache-miss-bar',
+        selector:
+          '.drawer [data-exec-gantt-row="worker:ctx_ui143_orca_insights_w1"] .exec-graph-gantt-bar.tone-amber.is-alert',
+        count: 1
+      },
+      {
+        id: 'drawer-gantt-row-w2-healthy-green',
+        selector: '.drawer [data-exec-gantt-row="worker:ctx_ui143_orca_insights_w2"]',
+        count: 1,
+        attrs: { 'data-tone': 'green' },
+        attrIncludes: { class: 'tone-green' }
+      },
+      {
+        id: 'drawer-gantt-row-w2-green-bar-no-alert',
+        selector:
+          '.drawer [data-exec-gantt-row="worker:ctx_ui143_orca_insights_w2"] .exec-graph-gantt-bar.tone-green:not(.is-alert)',
+        count: 1
+      },
+      {
+        id: 'drawer-gantt-row-w3-running-green',
+        selector: '.drawer [data-exec-gantt-row="worker:ctx_ui143_orca_insights_w3"]',
+        count: 1,
+        attrs: { 'data-tone': 'green' },
+        attrIncludes: { class: 'tone-green' }
+      },
+      {
+        id: 'drawer-gantt-row-w4-52pct-amber',
+        selector: '.drawer [data-exec-gantt-row="worker:ctx_ui143_orca_insights_w4"]',
+        count: 1,
+        attrs: { 'data-tone': 'amber' },
+        attrIncludes: { class: 'tone-amber' }
+      },
+      {
+        id: 'drawer-gantt-row-w4-amber-bar-alert',
+        selector:
+          '.drawer [data-exec-gantt-row="worker:ctx_ui143_orca_insights_w4"] .exec-graph-gantt-bar.tone-amber.is-alert',
+        count: 1
       },
       {
         id: 'drawer-exec-graph-root-node',
@@ -1636,8 +1901,9 @@ export function buildDrawerItemInsights() {
           '4 estágios',
           '4 skills',
           '2 leituras longas',
-          'tempo 1h34m'
-        ]
+          '1h34m corridos (45m em workers)'
+        ],
+        textNotIncludes: ['ativo em tools', 'tempo 1h34m']
       },
       {
         id: 'drawer-insights-audit-toggle',
@@ -1667,7 +1933,15 @@ export function buildDrawerItemInsights() {
           'Extra',
           'Truncado > 50 KB',
           'Parcial'
-        ]
+        ],
+        textNotIncludes: ['grep', 'rg']
+      },
+      {
+        id: 'drawer-insights-skill-names',
+        selector: '.drawer .insights-skill-list .insights-skill-name',
+        count: 4,
+        textIncludes: ['clean-code', 'verify-changes', 'design-review', 'extra-docs'],
+        textNotIncludes: ['grep', 'rg']
       },
       {
         id: 'drawer-insights-skill-rows',
@@ -1701,13 +1975,19 @@ export function buildDrawerItemInsights() {
           'Workers concluídos',
           'Em curso',
           'Coordenação',
-          '58,4%',
-          '4,5%',
-          '37,1%',
+          '66,0%',
+          '24,0%',
+          '10,0%',
           'Pendentes: Validador · CI',
           'Sobreposições resolvidas por união de intervalos'
         ],
-        textNotIncludes: ['— sem dados']
+        textNotIncludes: ['— sem dados', 'ativo em tools']
+      },
+      {
+        id: 'drawer-insights-time-total-100',
+        selector: '.drawer .insights-time-legend .insights-time-row',
+        count: 3,
+        textIncludes: ['66,0%', '24,0%', '10,0%']
       },
       {
         id: 'drawer-insights-time-pending',

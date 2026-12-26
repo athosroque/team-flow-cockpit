@@ -272,6 +272,88 @@ export function buildLightThemeAndEn() {
     questionPreview: 'Approve release candidate 1.4 for production?'
   })
 
+  const insightsEn401 = {
+    itemNumber: 401,
+    found: true,
+    generatedAtMs: NOW_MS,
+    ownerBotId: 'bot-platform-dev',
+    ownerBotName: 'Platform Dev',
+    flow: {
+      ownerBotId: 'bot-platform-dev',
+      ownerBotName: 'Platform Dev',
+      hasHandoff: false
+    },
+    handoffs: [],
+    workers: { total: 0, highContextCount: 0, items: [] },
+    triage: {
+      found: false,
+      hasFormalManifesto: false,
+      detectedStagesCount: 1,
+      detectedWorkersCount: 1,
+      sourceEventIds: [],
+      scout: 'unknown',
+      stages: []
+    },
+    skills: {
+      prescribed: [
+        { name: 'clean-code', path: 'skills/clean-code/SKILL.md', source: 'manifesto' },
+        { name: 'verify-changes', path: 'skills/verify-changes/SKILL.md', source: 'manifesto' }
+      ],
+      read: [],
+      comparison: [
+        {
+          name: 'clean-code',
+          status: 'read',
+          prescribedBy: ['manifesto'],
+          readCount: 1,
+          truncated50k: false,
+          partial: false,
+          maxOutputBytes: 18_432,
+          sourceTools: ['read']
+        },
+        {
+          name: 'verify-changes',
+          status: 'unread',
+          prescribedBy: ['manifesto'],
+          readCount: 0,
+          truncated50k: false,
+          partial: false,
+          maxOutputBytes: 0,
+          sourceTools: []
+        },
+        {
+          name: 'extra-docs',
+          status: 'extra',
+          prescribedBy: [],
+          readCount: 1,
+          truncated50k: false,
+          partial: false,
+          maxOutputBytes: 8_192,
+          sourceTools: ['read']
+        }
+      ],
+      longReads: []
+    },
+    time: {
+      windowStartMs: minutesAgo(25),
+      windowEndMs: NOW_MS,
+      totalMs: 1_500_000,
+      executionDurationMs: 1_500_000,
+      toolActiveDurationMs: 420_000,
+      inProgressMs: 420_000,
+      coordinationMs: 1_080_000,
+      pendingPhases: ['validator', 'ci'],
+      buckets: [
+        { key: 'workers', intervalCount: 0, unavailable: true },
+        { key: 'inProgress', ms: 420_000, pct: 28, intervalCount: 1, unavailable: false },
+        { key: 'validator', intervalCount: 0, unavailable: true },
+        { key: 'ci', intervalCount: 0, unavailable: true },
+        { key: 'coordination', ms: 1_080_000, pct: 72, intervalCount: 1, unavailable: false }
+      ],
+      overlapsResolvedByUnion: true
+    }
+  }
+
   return {
     ...scenarioBase(
       'light-theme-and-en',
@@ -286,6 +368,7 @@ export function buildLightThemeAndEn() {
       bots: [releaseCaptain, platformDev, deliveryValidator, lightTreeBot],
       items: [item, needsItem]
     }),
+    itemInsightsByNumber: { '401': insightsEn401 },
     setup: { expandCharts: ['bot-platform-dev'], clickAfterProbes: ['[data-pipe-view="kanban"]'] },
     geometryViewports: [NARROW_WIDTH, 520, 560, 920],
     drawerViewports: [NARROW_WIDTH, 520, 560, 920],
@@ -320,6 +403,79 @@ export function buildLightThemeAndEn() {
             id: 'light-drawer-gantt-no-native-title',
             selector: '.drawer .exec-graph-gantt [title], .drawer .exec-graph-gantt[title]',
             maxCount: 0
+          }
+        ]
+      },
+      {
+        id: 'drawer-insights-en',
+        clicks: ['[data-toggle-drawer-audit="1"]'],
+        waitFor: '.drawer .insights-time',
+        checks: [
+          {
+            id: 'light-drawer-audit-head-en',
+            selector: '.drawer .insights-audit-head',
+            count: 1,
+            textIncludes: [
+              'Audit, Skills & Time',
+              '1 stage',
+              '3 skills',
+              '25m elapsed (7m in workers)'
+            ],
+            textNotIncludes: ['em workers', 'corridos', 'active in tools', 'tempo ']
+          },
+          {
+            id: 'light-drawer-skills-en',
+            selector: '.drawer [data-dom-key="drawer-insights-skills"]',
+            count: 1,
+            textIncludes: [
+              'Skills (Prescribed vs. Read)',
+              'Read ✓',
+              'Unread ○',
+              'Extra'
+            ],
+            textNotIncludes: ['grep', 'rg', 'Prescritas', 'Lidas']
+          },
+          {
+            id: 'light-drawer-skill-names-en',
+            selector: '.drawer .insights-skill-list .insights-skill-name',
+            count: 3,
+            textIncludes: ['clean-code', 'verify-changes', 'extra-docs'],
+            textNotIncludes: ['grep', 'rg']
+          },
+          {
+            id: 'light-drawer-time-en',
+            selector: '.drawer [data-dom-key="drawer-insights-time"]',
+            count: 1,
+            textIncludes: [
+              'Time distribution',
+              'In progress',
+              'Coordination',
+              '28.0%',
+              '72.0%',
+              'Pending: Validator · CI'
+            ],
+            textNotIncludes: ['Pendentes', '— no data', 'em workers']
+          },
+          {
+            id: 'light-drawer-gantt-row-green-en',
+            selector: '.drawer [data-exec-gantt-row="worker:ctx_ui153_platform_w1"]',
+            count: 1,
+            attrs: { 'data-tone': 'green' },
+            attrIncludes: { class: 'tone-green' }
+          },
+          {
+            id: 'light-drawer-gantt-bar-green-en',
+            selector:
+              '.drawer [data-exec-gantt-row="worker:ctx_ui153_platform_w1"] .exec-graph-gantt-bar.tone-green:not(.is-alert)',
+            count: 1
+          },
+          {
+            id: 'light-drawer-inspector-green-en',
+            selector:
+              '.drawer [data-exec-inspector-node="worker:ctx_ui153_platform_w1"]',
+            count: 1,
+            textIncludes: ['Inspector', 'R1 · Worker #1'],
+            textNotIncludes: ['alert', 'alerta']
           }
         ]
       }
