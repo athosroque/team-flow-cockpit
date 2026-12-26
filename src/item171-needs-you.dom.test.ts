@@ -251,8 +251,33 @@ test('Item 171 bot dono: anel âmbar + selo ? + badge ? N clicável sem altura e
   assert.ok(needsYouGlyphHtml().includes('tf-needs-q'))
   const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
   assert.match(css, /\.bot-needs-selo\s*\{[^}]*position:\s*absolute;/s)
-  assert.match(css, /\.bot-card \.bot-avatar-hit\.bot-avatar-needs \.avatar\s*\{[^}]*box-shadow:[^}]*var\(--tf-needs\)/s)
+  assert.match(css, /\.bot-card \.bot-avatar-hit\.bot-avatar-needs \.avatar,[^{]*\{[^}]*box-shadow:[^}]*var\(--tf-needs\)/s)
   assert.match(css, /\.kb-card\.kb-card-needs\s*\{[^}]*border-left-color:\s*var\(--tf-needs\);[^}]*background:/s)
   assert.match(css, /\.kb-card-question\s*\{[^}]*white-space:\s*nowrap;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s)
   assert.match(css, /\.kb-card\.kb-card-needs \.kb-card-time[\s\S]*?color:\s*var\(--tf-needs-ink\)/s)
+})
+
+test('Item 171 anel âmbar do bot dono vence anéis de atividade chat/worker/handoff', () => {
+  const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+  const activityRule = /\.bot-card:not\(\[data-activity-tone="idle"\]\) \.bot-avatar-hit \.avatar\s*\{[^}]*box-shadow:[^}]*var\(--bot-activity-color\)/s
+  const needsRule = /\.bot-card \.bot-avatar-hit\.bot-avatar-needs \.avatar,\s*\.bot-card:not\(\[data-activity-tone="idle"\]\) \.bot-avatar-hit\.bot-avatar-needs \.avatar\s*\{[^}]*box-shadow:\s*0 0 0 2px var\(--tf-needs\)[^}]*animation:\s*none;/s
+  const activityMatch = activityRule.exec(css)
+  const needsMatch = needsRule.exec(css)
+  assert.ok(activityMatch, 'regra de atividade do avatar ausente')
+  assert.ok(needsMatch, 'regra âmbar do avatar needs ausente')
+  assert.ok(needsMatch!.index > activityMatch!.index, 'regra âmbar deve vir depois da regra de atividade')
+  assert.equal(
+    (css.match(/box-shadow:\s*0 0 0 2px var\(--tf-needs\), 0 0 0 4px/g) ?? []).length,
+    1,
+    'regra âmbar do avatar não pode ficar duplicada'
+  )
+  const specificity = (selector: string): number =>
+    (selector.match(/\.[A-Za-z0-9_-]+/g) ?? []).length + (selector.match(/\[[^\]]+\]/g) ?? []).length
+  const needsSelector = '.bot-card:not([data-activity-tone="idle"]) .bot-avatar-hit.bot-avatar-needs .avatar'
+  const activitySelector = '.bot-card:not([data-activity-tone="idle"]) .bot-avatar-hit .avatar'
+  assert.ok(needsMatch![0].includes(needsSelector))
+  assert.ok(specificity(needsSelector) > specificity(activitySelector))
+  for (const tone of ['chat', 'worker', 'handoff']) {
+    assert.match(needsSelector, /:not\(\[data-activity-tone="idle"\]\)/, `tone ${tone} deve casar via :not(idle)`)
+  }
 })

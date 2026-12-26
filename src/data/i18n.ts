@@ -929,8 +929,12 @@ export function translateUiTextToEnglish(text: string): string {
       'Items waiting on $1 · click to filter/focus Needs you'
     )
     .replace(
-      /^Precisa de você: (\d+) (item|itens) · clique para abrir o item em Needs you$/,
-      'Needs you: $1 $2 · click to open the item'
+      /^Precisa de você: (\d+) item · clique para abrir o item em Needs you$/,
+      'Needs you: $1 item · click to open the item'
+    )
+    .replace(
+      /^Precisa de você: (\d+) itens · clique para abrir o item em Needs you$/,
+      'Needs you: $1 items · click to open the item'
     )
     .replace(/^Precisa de você: (\d+)$/, 'Needs you: $1')
     .replace(/^Próximo passo:\s*/, 'Next step: ')

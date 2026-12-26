@@ -36,6 +36,10 @@ test('getPanelStrings e translateUiTextToEnglish traduzem superfícies principai
     translateUiTextToEnglish('Precisa de você: 1 item · clique para abrir o item em Needs you'),
     'Needs you: 1 item · click to open the item'
   )
+  assert.equal(
+    translateUiTextToEnglish('Precisa de você: 3 itens · clique para abrir o item em Needs you'),
+    'Needs you: 3 items · click to open the item'
+  )
   assert.equal(translateUiTextToEnglish('3 Ativo'), '3 Active')
   assert.equal(translateUiTextToEnglish('1 Espera'), '1 Waiting')
   assert.equal(translateUiTextToEnglish('⚙ Filtros (2) ▾'), '⚙ Filters (2) ▾')

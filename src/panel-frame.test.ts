@@ -4469,10 +4469,10 @@ test('Item 154: bot-home-name abre a Home sem herdar chatId de chat paralelo', (
 test('Item 154: pipe-row em 420px reserva coluna auto para a acao e preserva o layout padrao', () => {
   const narrowBlock =
     /@container cockpit \(max-width: 519px\)\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
-  assert.ok(narrowBlock.includes('.pipe-row { grid-template-columns: 64px minmax(0, 1fr) auto max-content; gap: 6px; }'))
+  assert.ok(narrowBlock.includes('.pipe-row { grid-template-columns: 122px minmax(0, 1fr) auto max-content; gap: 6px; }'))
   assert.equal(narrowBlock.includes('48px'), false)
   assert.ok(narrowBlock.includes('.pipe-owner, .pipe-link { display: none; }'))
-  assert.ok(css.includes('grid-template-columns: 74px minmax(0, 1fr) 128px 118px 92px auto;'))
+  assert.ok(css.includes('grid-template-columns: 122px minmax(0, 1fr) 128px 118px 92px auto;'))
   assert.ok(css.includes('.pipe-backlog-btn, .kb-backlog-btn, .backlog-bring-btn, .drawer-backlog-btn {'))
 })
 

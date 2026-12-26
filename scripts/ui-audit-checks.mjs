@@ -1290,6 +1290,39 @@ export function evaluateCssGeometry(input = {}) {
     detail: `${siblingGroups.length} grupo(s) de irmãos verificado(s)`
   })
 
+  if (Array.isArray(input.pipeRows)) {
+    const pipeRows = input.pipeRows
+    const pipeRowIssues = []
+    for (const entry of pipeRows) {
+      const badge = entry?.badge ?? {}
+      const item = entry?.item ?? {}
+      const badgeRight = Number(badge.right)
+      const itemLeft = Number(item.left)
+      const badgeTop = Number(badge.top)
+      const badgeBottom = Number(badge.bottom)
+      const itemTop = Number(item.top)
+      const itemBottom = Number(item.bottom)
+      const overlapX = badgeRight - itemLeft
+      const overlapY = Math.min(badgeBottom, itemBottom) - Math.max(badgeTop, itemTop)
+      const invalidRect =
+        !Number.isFinite(badgeRight) ||
+        !Number.isFinite(itemLeft) ||
+        !Number.isFinite(overlapY)
+      if (invalidRect || (overlapX > 0.5 && overlapY > 0.5)) {
+        pipeRowIssues.push(entry)
+        issues.push({
+          rule: 'pipe-row-status-item-overlap',
+          message: `[${entry?.viewport ?? ''}] colisão STATUS × ITEM em .pipe-row${entry?.rowKey ? ` (${entry.rowKey})` : ''}: right=${Number.isFinite(badgeRight) ? badgeRight.toFixed(1) : '?'} > item.left=${Number.isFinite(itemLeft) ? itemLeft.toFixed(1) : '?'} (${Number.isFinite(overlapX) ? overlapX.toFixed(1) : '?'}px)`
+        })
+      }
+    }
+    results.push({
+      id: 'pipe-row-status-item-no-overlap',
+      ok: pipeRowIssues.length === 0,
+      detail: `${pipeRows.length} linha(s) .pipe-row verificada(s)`
+    })
+  }
+
   const graphNodeIssues = []
   for (const entry of execGraphNodes) {
     const rect = entry?.rect ?? {}
