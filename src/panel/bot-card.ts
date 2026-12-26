@@ -619,12 +619,14 @@ export function botWorkerSubLineHtml(
   const branch = workspaceTarget?.branch ?? execution?.worktreeBranch ?? ''
   const identityKey = workspaceTarget?.identityKey ?? execution?.worktreeIdentityKey ?? ''
   const hostId = workspaceTarget?.hostId ?? execution?.hostId ?? ''
+  const agentSessionId = (workspaceTarget?.agentSessionId ?? execution?.agentSessionId ?? '').trim()
   const workspaceAttrs = workspaceId
     ? [
         `data-open-worker-workspace="${esc(workspaceId)}"`,
         branch ? `data-workspace-branch="${esc(branch)}"` : '',
         identityKey ? `data-workspace-identity="${esc(identityKey)}"` : '',
         hostId ? `data-workspace-host="${esc(hostId)}"` : '',
+        agentSessionId ? `data-agent-session-id="${esc(agentSessionId)}"` : '',
         `data-open-dispatch="${esc(summary.dispatchId)}"`,
         'data-open-exec-state="active"'
       ]

@@ -418,7 +418,7 @@ test('gather: modelo/provedor selecionado no chat Home vem do banco local sem no
   const makeBridge = (): ReturnType<typeof createBridge> =>
     ({
       configure: () => undefined,
-      botList: async () => [{ id: 'bot-x', name: 'Team lead-3D', agent: 'antigravity' }],
+      botList: async () => [{ id: 'bot-x', name: 'Team lead-3D', agent: 'opencode' }],
       botListLocalFailed: () => false,
       botScopeFor: () => 'local',
       botEnvironmentFor: () => null,

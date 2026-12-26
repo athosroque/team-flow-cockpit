@@ -14,10 +14,10 @@ import { hasTaskChecklist, isTaskChecklistExpandable, resolveTaskChecklistExpand
 import { renderTerminalPeekHtml, shouldOfferTerminalPeek } from '../data/terminal-peek-view'
 import { formatDispatchDuration, formatTokenUsageBreakdown, formatTokenUsageInline, hasTokenUsage } from '../data/usage-format'
 import { botContextHealth, botTokenUsageParts, cacheHitRate, effectiveContextCap, formatBotContextSummary, formatCapLabel, formatContextPercent, formatRoundToken, formatSeriesSummary } from '../data/usage-rounds'
-import { classifyEffort, engineLabel, formatBrasiliaDateTime, hostDisplayOfBot, isRedundantWorkspaceBranch, isStaleOutput, resolveThresholds, shortModelDisplayName, shortModelName, taskStatusLabel, workerAttentionKind, workerReadableTitle, workerStateLabel } from '../data/view-helpers'
+import { classifyEffort, engineLabel, formatBrasiliaDateTime, hostDisplayOfBot, isRedundantWorkspaceBranch, isStaleOutput, resolveThresholds, shortModelDisplayName, shortModelName, stripRedundantItemTitlePrefix, taskStatusLabel, workerAttentionKind, workerReadableTitle, workerStateLabel } from '../data/view-helpers'
 import { type BotNode, type TokenRoundSeries, type TokenUsageSummary, type WorkerExecution, type WorkerToolLogEntry, type WorkerToolLogStatus } from '../types'
 import { botChartHtml, cacheHitPillHtml } from './charts'
-import { chatParentBarHtml, chatParentOriginKind } from './chat-parent'
+import { chatParentBarHtml, chatParentOriginKind, chatParentOriginOpenAttrs } from './chat-parent'
 import { EFFORT_WARN_SVG, activePanelLocale, assetUrl, avatarHtml, botContextHealthLabel, chatOriginAvatarHtml, cleanBranchRef, currentWorkerOrdinalIndex, effortPillTitle, esc, hostPill, initials, itemOpenKey, modelStatusHint, panelStrings, relativeNow, shortTarget, workerAttentionSummary, workerHostKind } from './shared'
 import { panelState } from './state'
 import { taskChecklistSlotHtml, workerChecklistOwnerId } from './task-checklist'
@@ -469,6 +469,7 @@ export interface WorkerWorkspaceTarget {
   branch: string
   identityKey?: string
   hostId?: string
+  agentSessionId?: string
 }
 
 /** Workspace abrível do subcard: exige execução ativa e worktree válida (nunca encerrado/removido). */
@@ -477,11 +478,13 @@ export function workerWorkspaceTarget(worker: WorkerExecution): WorkerWorkspaceT
   if (!workspaceId) return undefined
   if (worker.state === 'succeeded' || worker.state === 'failed') return undefined
   if (worker.worktreeExists === false) return undefined
+  const agentSessionId = (worker.agentSessionId ?? '').trim()
   return {
     workspaceId,
     branch: worker.worktreeBranch ?? '',
     ...(worker.worktreeIdentityKey ? { identityKey: worker.worktreeIdentityKey } : {}),
-    ...(worker.hostId ? { hostId: worker.hostId } : {})
+    ...(worker.hostId ? { hostId: worker.hostId } : {}),
+    ...(agentSessionId ? { agentSessionId } : {})
   }
 }
 
@@ -491,6 +494,7 @@ export function workerWorkspaceDataAttrs(worker: WorkerExecution, target: Worker
     `data-workspace-branch="${esc(target.branch)}"`,
     ...(target.identityKey ? [`data-workspace-identity="${esc(target.identityKey)}"`] : []),
     ...(target.hostId ? [`data-workspace-host="${esc(target.hostId)}"`] : []),
+    ...(target.agentSessionId ? [`data-agent-session-id="${esc(target.agentSessionId)}"`] : []),
     `data-open-dispatch="${esc(worker.dispatchId)}"`,
     'data-open-exec-state="active"'
   ].join(' ')
@@ -700,9 +704,18 @@ export function workerThread(
   const rawBranch = (worker.worktreeBranch ?? '').trim()
   const branch = cleanBranchRef(rawBranch)
   const wsLabelDisplay = cleanBranchRef(worker.workspaceLabel)
+  const linkedItem = resolveLinkedItemForWorker(worker, panelState.snapshot)
+  const linkedItemKey = linkedItem ? itemOpenKey(linkedItem, panelState.snapshot) : ''
+  const hasExplicitItemNumber = Boolean(linkedItem) || (typeof worker.itemNumber === 'number' && worker.itemNumber > 0)
   const workerFallbackTitle = workerReadableTitle(worker)
-  const workerTitleFullRaw = (worker.fullTitle ?? worker.title ?? '').trim() || workerFallbackTitle
-  const title = isSession ? '' : esc(workerFallbackTitle)
+  const workerTitle = hasExplicitItemNumber
+    ? stripRedundantItemTitlePrefix(workerFallbackTitle)
+    : workerFallbackTitle
+  const workerTitleFullSource = (worker.fullTitle ?? worker.title ?? '').trim() || workerTitle
+  const workerTitleFullRaw = hasExplicitItemNumber
+    ? stripRedundantItemTitlePrefix(workerTitleFullSource)
+    : workerTitleFullSource
+  const title = isSession ? '' : esc(workerTitle)
   const titleText = isSession
     ? `<span class="thread-title-text">${esc(sessionSubject)}</span>`
     : `<span class="thread-title-text">${title}</span>`
@@ -714,8 +727,6 @@ export function workerThread(
   const expanded = isThreadExpanded(worker)
   const arrow = expanded ? '▾' : '▸'
   const ordinals = currentWorkerOrdinalIndex()
-  const linkedItem = resolveLinkedItemForWorker(worker, panelState.snapshot)
-  const linkedItemKey = linkedItem ? itemOpenKey(linkedItem, panelState.snapshot) : ''
   const friendlyLabel = friendlyWorkerLabel(worker, ordinals, { linkedItem: Boolean(linkedItem) })
   const copyableDispatchId = isSession ? '' : copyableWorkerDispatchId(worker.dispatchId)
   const technicalCopyTitle = copyableDispatchId ? technicalIdCopyTitle(copyableDispatchId) : ''
@@ -930,6 +941,15 @@ export function workerThread(
       : atMs
         ? `Última atividade real do chat: ${formatBrasiliaDateTime(atMs)}`
         : 'Sem atividade registrada para este chat'
+    const originOpenAttrs =
+      kind === 'handoff'
+        ? chatParentOriginOpenAttrs({
+            origin: chatOrigin,
+            originSessionId: worker.originSessionId,
+            bots: originBots,
+            hostId: worker.hostId ?? parentBot.hostId
+          })
+        : undefined
     const barHtml = chatParentBarHtml({
       locale: activeLocale,
       source: 'session',
@@ -940,6 +960,7 @@ export function workerThread(
       subjectFull: sessionSubjectFull,
       chatKey,
       openAttrs: chatOpenTarget?.attrs,
+      originOpenAttrs,
       tooltip: chatOpenTitle || chatTitleStaticTitle,
       staticTitle: chatTitleStaticTitle,
       metaLabel,

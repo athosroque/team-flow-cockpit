@@ -3,6 +3,7 @@ import { NOW_MS, NARROW_WIDTH, minutesAgo, secondsAgo, hoursAgo, cleanHomeSeries
 export function buildLightThemeAndEn() {
   const releaseHomeId = 'a1530006-0000-4000-8000-000000000001'
   const releaseEndedId = 'a1530006-0000-4000-8000-000000000002'
+  const releaseOriginSessionId = 'a1530006-0000-4000-8000-000000000009'
   const platformHomeId = 'a1530006-0000-4000-8000-000000000003'
   const platformEndedId = 'a1530006-0000-4000-8000-000000000004'
   const validatorHomeId = 'a1530006-0000-4000-8000-000000000005'
@@ -80,6 +81,7 @@ export function buildLightThemeAndEn() {
     recentNonHomeChat: recentChat({
       chatId: releaseEndedId,
       title: 'Platform Dev: Post-release checklist follow-up',
+      originSessionId: releaseOriginSessionId,
       atMs: minutesAgo(10),
       roundsCount: 3,
       contextPct: 5,
@@ -323,18 +325,40 @@ export function buildLightThemeAndEn() {
         selector: '.bot-secondary-chat-link',
         count: 1,
         attrIncludes: {
-          title: 'Sent by Platform Dev',
-          'aria-label': 'Sent by Platform Dev'
+          title: 'Open bot chat',
+          'aria-label': 'Open bot chat'
         },
         attrNotIncludes: {
           title: 'Passado por',
           'aria-label': 'Passado por'
+        },
+        attrs: {
+          'data-open-bot': 'bot-release-captain',
+          'data-chat-id': 'a1530006-0000-4000-8000-000000000002'
+        }
+      },
+      {
+        id: 'release-ended-chat-origin-link-en',
+        scopeBot: 'bot-release-captain',
+        selector: '.bot-secondary-chat-origin-link',
+        count: 1,
+        attrIncludes: {
+          title: 'Open origin chat: Platform Dev',
+          'aria-label': 'Open origin chat: Platform Dev'
+        },
+        attrNotIncludes: {
+          title: 'Abrir chat de origem',
+          'aria-label': 'Abrir chat de origem'
+        },
+        attrs: {
+          'data-open-bot': 'bot-platform-dev',
+          'data-chat-id': releaseOriginSessionId
         }
       },
       {
         id: 'release-ended-chat-sender-avatar-en',
         scopeBot: 'bot-release-captain',
-        selector: '.bot-secondary-chat-link .chat-origin-avatar img',
+        selector: '.bot-secondary-chat-origin .chat-origin-avatar img',
         count: 1,
         attrs: { src: '../assets/bot-mascots/D1.svg' }
       },

@@ -96,6 +96,7 @@ export function recentChat(options) {
     modelLabel: options.modelLabel ?? OPENCODE.modelLabel
   }
   if (options.tasks) chat.tasks = options.tasks
+  if (options.originSessionId) chat.originSessionId = options.originSessionId
   return chat
 }
 
@@ -289,6 +290,8 @@ export function createWorker(bot, options) {
   if (options.hostDetail) worker.hostDetail = options.hostDetail
   if (options.chatId) worker.chatId = options.chatId
   if (options.creatorSessionId) worker.creatorSessionId = options.creatorSessionId
+  if (options.originSessionId) worker.originSessionId = options.originSessionId
+  if (options.agentSessionId) worker.agentSessionId = options.agentSessionId
   if (options.homeChat !== undefined) worker.homeChat = options.homeChat
   if (options.title !== undefined) {
     worker.title = options.title

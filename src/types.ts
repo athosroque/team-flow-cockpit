@@ -485,6 +485,10 @@ export interface WorkerExecution {
   chatId?: string
   /** Sessão/criador que originou o dispatch (`creator_orca_session_id` normalizado), quando registrado. */
   creatorSessionId?: string
+  /** Sessão Orca remetente do handoff real (`messages.from_handle`), para abrir o chat de origem. */
+  originSessionId?: string
+  /** Sessão Orca do agente deste worker (`orcaSessionId`/`worktree ps`), para focar a aba direto. */
+  agentSessionId?: string
   /** `true` quando a sessão é a Home do próprio bot (já exibida no topo do card, sem subcard). */
   homeChat?: boolean
   /** Título do chat/sessão ou da tarefa do worker, vindo de `orca bot chats` / `links[].title`. */
@@ -583,6 +587,8 @@ export interface RecentNonHomeChat {
   status: 'active' | 'recent'
   /** Rótulo do modelo real do chat, quando conhecido. */
   modelLabel?: string
+  /** Sessão Orca remetente quando este chat é um handoff real (`messages.from_handle`). */
+  originSessionId?: string
   /** Checklist da sessão do chat paralelo, quando houver. */
   tasks?: SessionTaskChecklist
 }
@@ -1307,6 +1313,8 @@ export interface OpenWorkspaceInput {
   host?: string | null
   /** Host dono do workspace (`workspace.open({ workspaceId, hostId? })`). */
   hostId?: string | null
+  /** Sessão Orca do worker a focar diretamente (`agents.list` + `terminal.focus`). */
+  sessionId?: string | null
 }
 
 /** Resposta das ações de navegação (sempre JSON-safe). */
@@ -1317,6 +1325,8 @@ export interface OpenActionResult {
   workspaceId?: string
   fallbackCommand?: string
   message?: string
+  /** `true` quando a aba da sessão do worker recebeu foco direto (sem cair no `cmd`). */
+  focusedSession?: boolean
 }
 
 /** Pedido do painel para ler as últimas linhas do terminal de um workspace. */

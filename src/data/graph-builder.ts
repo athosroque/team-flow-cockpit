@@ -4,6 +4,7 @@ import {
   accentForFolder,
   agentEngine,
   agentIconFor,
+  canonicalAgentKey,
   fullRoleLabelFor,
   modelLabelFor,
   modelSourceForLaunch,
@@ -75,6 +76,7 @@ import type {
   BotFsRecord,
   BotSessionRef,
   BuildInput,
+  DelegatedSessionUsage,
   DispatchUsage,
   ExecutionKind,
   FlowEdge,
@@ -404,6 +406,77 @@ export function modelChatForBot(chats: readonly RawBotChat[]): RawBotChat | unde
   const home = chats.filter((chat) => chat.home === true)
   if (home.length > 0) return latestChatByActivity(home)
   return latestChatByActivity(open.length > 0 ? open : chats)
+}
+
+const KNOWN_PROVIDER_KEYS = new Set([
+  'antigravity',
+  'opencode',
+  'claude',
+  'codex',
+  'copilot',
+  'cursor',
+  'dsh',
+  'muse',
+  'zcode',
+  'gemini'
+])
+
+function providerLikeKey(value: string | null | undefined): string {
+  const raw = cleanModelValue(value)
+  if (!raw) return ''
+  const engine = agentEngine(raw)
+  if (engine === 'antigravity' || engine === 'opencode') return engine
+  const canonical = canonicalAgentKey(raw)
+  if (!canonical) return ''
+  // Modelos sem prefixo reconhecível (ex.: `glm-5.3`) não são provider: deixam o fallback do bot agir.
+  if (!raw.includes('/') && !KNOWN_PROVIDER_KEYS.has(canonical)) return ''
+  return knownProviderKey(canonical)
+}
+
+function knownProviderKey(canonical: string): string {
+  const clean = canonical.trim().toLowerCase()
+  if (clean === 'gemini') return 'antigravity'
+  return clean
+}
+
+function botConfiguredProviderKey(agent: string | null | undefined): string {
+  const raw = cleanModelValue(agent)
+  if (!raw) return ''
+  const engine = agentEngine(raw)
+  if (engine === 'antigravity' || engine === 'opencode') return engine
+  return knownProviderKey(canonicalAgentKey(raw))
+}
+
+function chatProviderKey(chat: RawBotChat, botAgent: string | null | undefined): string {
+  return (
+    providerLikeKey(chat.provider) ||
+    providerLikeKey(chat.model) ||
+    botConfiguredProviderKey(botAgent)
+  )
+}
+
+/** `true` quando o chat pertence ao mesmo provider/engine oficial do bot configurado. */
+export function chatMatchesBotProvider(
+  chat: RawBotChat,
+  botAgent: string | null | undefined
+): boolean {
+  const botKey = botConfiguredProviderKey(botAgent)
+  if (!botKey) return true
+  const chatKey = chatProviderKey(chat, botAgent)
+  return !chatKey || chatKey === botKey
+}
+
+/**
+ * Chat que define provider/model/effort do header respeitando o agent oficial do bot:
+ * uma Home legada de outro provider (ex.: `opencode` num bot `antigravity`) nunca
+ * sobrescreve o ícone/modelo; escolhe a Home compatível ou a sessão mais recente do mesmo provider.
+ */
+export function modelChatForBotProvider(
+  chats: readonly RawBotChat[],
+  botAgent: string | null | undefined
+): RawBotChat | undefined {
+  const compatible = chats.filter((chat) => chatMatchesBotProvider(chat, botAgent))
+  return modelChatForBot(compatible)
 }
 
 function chatSessionIdOf(chat: RawBotChat | undefined): string | undefined {
@@ -1942,13 +2015,45 @@ function sessionEffortInfo(
   return sessionEffortInfoFromMap(agentModels, sessionIds)
 }
 
+/** Mapa `chat do handoff -> sessão remetente` a partir das mensagens reais de delegação. */
+function buildHandoffOriginMap(
+  items: readonly TaskFlowItem[],
+  localUsage: LocalUsageSnapshot | undefined
+): Map<string, string> {
+  const map = new Map<string, string>()
+  const add = (sessionId: unknown, sourceSessionId: unknown): void => {
+    const target = normalizeOrcaSessionId(sessionId)
+    const source = normalizeOrcaSessionId(sourceSessionId)
+    if (!target || !source || target === source || map.has(target)) return
+    map.set(target, source)
+  }
+  const addRecord = (record: { delegatedSessions?: readonly DelegatedSessionUsage[] } | undefined): void => {
+    for (const session of record?.delegatedSessions ?? []) {
+      add(session?.sessionId ?? session?.chatId, session?.sourceSessionId ?? session?.parentSessionId)
+    }
+  }
+  for (const record of Object.values(localUsage?.itemsByUid ?? {})) addRecord(record)
+  for (const record of Object.values(localUsage?.itemsByKey ?? {})) addRecord(record)
+  for (const item of items) addRecord(item.usage)
+  return map
+}
+
+function handoffOriginFor(
+  map: ReadonlyMap<string, string>,
+  sessionId: string | null | undefined
+): string | undefined {
+  const key = normalizeOrcaSessionId(sessionId)
+  return key ? map.get(key) : undefined
+}
+
 /** Sessão viva (chat aberto sem Item/dispatch) que deve aparecer como execução no card. */
 function buildLiveSessions(
   input: BuildInput,
   botNodes: BotNode[],
   workersByParent: Map<string, WorkerExecution[]>,
   items: TaskFlowItem[],
-  agentModels: ReadonlyMap<string, LiveSessionModel>
+  agentModels: ReadonlyMap<string, LiveSessionModel>,
+  handoffOrigins: ReadonlyMap<string, string>
 ): Map<string, WorkerExecution[]> {
   const byBot = new Map<string, WorkerExecution[]>()
   for (const bot of botNodes) {
@@ -2020,11 +2125,20 @@ function buildLiveSessions(
       interrupted: attention.interrupted,
       lastMessage: workingAgent?.lastAssistantMessage
     })
+    const originSessionId = handoffOriginFor(handoffOrigins, chat?.id)
+    const agentSessionId =
+      normalizeOrcaSessionId(workingAgent?.orcaSessionId) ??
+      normalizeOrcaSessionId(workingAgent?.address) ??
+      (workingAgent
+        ? sessionIdsFromFields(workingAgent as unknown as Record<string, unknown>)[0]
+        : undefined)
     const session: WorkerExecution = {
       dispatchId: `session:${bot.id}:${chat?.id ?? 'home'}`,
       taskId: '',
       parentBotId: bot.id,
       parentBotName: bot.name,
+      ...(originSessionId ? { originSessionId } : {}),
+      ...(agentSessionId ? { agentSessionId } : {}),
       agent,
       agentIconSrc: agentIconFor(modelSource ?? bot.agent),
       modelLabel: sessionModelLabel,
@@ -2432,6 +2546,12 @@ function buildWorkerExecutions(
     const workerSessionIds = worktreeAgent
       ? sessionIdsFromFields(worktreeAgent as unknown as Record<string, unknown>)
       : []
+    const agentSessionId =
+      normalizeOrcaSessionId(worktreeAgent?.orcaSessionId) ??
+      normalizeOrcaSessionId(worktreeAgent?.address) ??
+      workerSessionIds[0] ??
+      extractOrcaSessionIds(raw.handle ?? '')[0] ??
+      extractOrcaSessionIds(raw.terminal ?? '')[0]
     const liveModelSource = sessionModelSourceFromMap(agentModels, workerSessionIds, engineHint)
     const liveEffort = sessionEffortInfoFromMap(agentModels, workerSessionIds)
     const agentSource = pickWorkerAgentSource(
@@ -2493,6 +2613,7 @@ function buildWorkerExecutions(
       parentBotId: parent.id,
       parentBotName: parent.name,
       ...(creatorSessionId ? { creatorSessionId } : {}),
+      ...(agentSessionId ? { agentSessionId } : {}),
       agent,
       agentIconSrc: agentSource ? agentIconFor(agentSource) : '',
       modelLabel: workerModelLabel,
@@ -2743,10 +2864,11 @@ function composeBotNode(
   const launchModel = (record.launchModel ?? '').trim()
   const launchEffort = (record.launchEffort ?? '').trim()
   const cardChat = modelChatForBot(botChats)
-  const chatProvider = cleanModelValue(cardChat?.provider)
-  const chatSource = modelSourceFromChat(cardChat, record.agent, chatProvider)
-  const chatEffort = effortFromChat(cardChat)
-  const chatEffortSource = effortSourceFromChat(cardChat)
+  const modelChat = modelChatForBotProvider(botChats, rawAgent || record.agent)
+  const chatProvider = cleanModelValue(modelChat?.provider)
+  const chatSource = modelSourceFromChat(modelChat, record.agent, chatProvider)
+  const chatEffort = effortFromChat(modelChat)
+  const chatEffortSource = effortSourceFromChat(modelChat)
   // O modelo/esforço exibidos no card vêm do chat real (CLI/registro da sessão); `launch.model`/`launchEffort`/global ficam como
   // metadado histórico e nunca viram pill quando o chat não informa modelo/esforço.
   const agentModelSource = (record.agent ?? '').trim().includes('/')
@@ -4809,6 +4931,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
       )
     }
   }
+  const handoffOrigins = buildHandoffOriginMap(items, input.localUsage)
   const agentModels = buildSessionModelMap(input)
   const workspaceBySessionId = new Map<string, string>()
   for (const tree of input.worktrees ?? []) {
@@ -4851,7 +4974,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
     agentModels,
     sessionBots
   )
-  const sessionsByParent = buildLiveSessions(input, botNodes, workersByParent, items, agentModels)
+  const sessionsByParent = buildLiveSessions(input, botNodes, workersByParent, items, agentModels, handoffOrigins)
   for (const bot of botNodes) {
     const workers = [
       ...(workersByParent.get(bot.id) ?? []),
@@ -4909,7 +5032,14 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
     })
     if (selection.telemetryChat) bot.telemetryChat = selection.telemetryChat
     if (selection.latestChat) bot.latestChat = selection.latestChat
-    if (selection.recentNonHomeChat) bot.recentNonHomeChat = selection.recentNonHomeChat
+    if (selection.recentNonHomeChat) {
+      const originSessionId = handoffOriginFor(
+        handoffOrigins,
+        selection.recentNonHomeChat.sessionId || selection.recentNonHomeChat.chatId
+      )
+      if (originSessionId) selection.recentNonHomeChat.originSessionId = originSessionId
+      bot.recentNonHomeChat = selection.recentNonHomeChat
+    }
     if (selection.telemetryChat?.isHome) {
       const homeTasks = sessionTaskChecklistFor(localUsage, selection.telemetryChat.sessionId)
       if (homeTasks && homeTasks.total > 0) bot.homeTasks = homeTasks

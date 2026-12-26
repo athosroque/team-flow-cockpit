@@ -4273,6 +4273,45 @@ span.handoff-pill { cursor: default; }
   flex: 1 1 auto;
   overflow: hidden;
 }
+.bot-secondary-chat-origin {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 65%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: left;
+  overflow: hidden;
+}
+.bot-secondary-chat-origin-link { cursor: pointer; }
+.bot-secondary-chat-origin-link:hover .bot-secondary-chat-tag { text-decoration: underline; }
+.bot-secondary-chat-origin-link:focus-visible {
+  outline: 2px solid var(--orca-ring, var(--tf-wait));
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+.bot-secondary-chat-origin-static { cursor: default; }
+.bot-secondary-chat-origin .bot-secondary-chat-tag {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bot-secondary-chat-main-split .bot-secondary-chat-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
 .bot-secondary-chat-link {
   border: 0;
   background: transparent;

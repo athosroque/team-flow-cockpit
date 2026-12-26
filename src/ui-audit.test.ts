@@ -847,6 +847,52 @@ test('click-contract: título de bot/chat não pode alternar dropdown e seta nã
   assert.ok(copyNavigates.issues.some((issue) => issue.message.includes('navegação inesperada')))
 })
 
+test('click-contract: Item 174 alvos de handoff (origem vs bot) nunca disparam juntos', () => {
+  const bothTargets = clickContract([
+    clickProbe({
+      id: 'handoff-origin',
+      kind: 'open-bot',
+      expected: { botId: 'bot-sender', chatId: 'origem-1', exclusive: true },
+      actions: [
+        action('action:open-bot', { botId: 'bot-sender', chatId: 'origem-1' }),
+        action('action:open-bot', { botId: 'bot-target', chatId: 'chat-exec' })
+      ]
+    })
+  ])
+  assert.equal(bothTargets.ok, false)
+  assert.ok(bothTargets.issues.some((issue) => issue.message.includes('exatamente 1 action:open-bot')))
+
+  const withWorkspace = clickContract([
+    clickProbe({
+      id: 'handoff-title',
+      kind: 'open-bot',
+      expected: { botId: 'bot-target', chatId: 'chat-exec', exclusive: true },
+      actions: [
+        action('action:open-bot', { botId: 'bot-target', chatId: 'chat-exec' }),
+        action('action:open-workspace', { workspaceId: 'ws-1' })
+      ]
+    })
+  ])
+  assert.equal(withWorkspace.ok, false)
+  assert.ok(withWorkspace.issues.some((issue) => issue.message.includes('action:open-workspace inesperada')))
+
+  const separated = clickContract([
+    clickProbe({
+      id: 'handoff-origin',
+      kind: 'open-bot',
+      expected: { botId: 'bot-sender', chatId: 'origem-1', exclusive: true },
+      actions: [action('action:open-bot', { botId: 'bot-sender', chatId: 'origem-1' })]
+    }),
+    clickProbe({
+      id: 'handoff-title',
+      kind: 'open-bot',
+      expected: { botId: 'bot-target', chatId: 'chat-exec', exclusive: true },
+      actions: [action('action:open-bot', { botId: 'bot-target', chatId: 'chat-exec' })]
+    })
+  ])
+  assert.equal(separated.ok, true)
+})
+
 test('click-contract: bot-home-name valida botId, chat encerrado e registra warning do achado de produção', () => {
   const wrongBot = clickContract([
     clickProbe({
@@ -1465,12 +1511,21 @@ test('fixtures item 158: chat de origem com remetente, fallback discreto, estát
   assert.ok(clean.checks.some((check) => check.id === 'ended-parallel-chat-sender-avatar'))
   assert.ok(clean.checks.some((check) => check.id === 'ended-parallel-chat-link'))
   assert.ok(clean.checks.some((check) => check.id === 'no-redundant-open-button'))
+  assert.ok(clean.checks.some((check) => check.id === 'ended-parallel-chat-origin-link'))
   const cleanProbes = getClickProbes('clean-home-idle')
-  for (const id of ['ended-chat-avatar-open-bot', 'ended-chat-clean-title-open-bot', 'ended-chat-pill-open-bot']) {
+  for (const id of ['ended-chat-title-open-bot', 'ended-chat-clean-title-open-bot', 'ended-chat-pill-open-bot']) {
     const probe = cleanProbes.find((entry) => entry.id === id)
     assert.ok(probe, id)
     assert.equal(probe.expected.botId, 'bot-chefe-entrega')
     assert.equal(probe.expected.chatId, 'a1530001-0000-4000-8000-000000000002')
+    assert.equal(probe.expected.exclusive, true)
+  }
+  for (const id of ['ended-chat-origin-open-bot', 'ended-chat-origin-avatar-open-bot', 'ended-chat-origin-tag-open-bot']) {
+    const probe = cleanProbes.find((entry) => entry.id === id)
+    assert.ok(probe, id)
+    assert.equal(probe.expected.botId, 'bot-auditor-noturno')
+    assert.equal(probe.expected.chatId, 'a1530001-0000-4000-8000-000000000009')
+    assert.equal(probe.expected.exclusive, true)
   }
 
   const workerScenario = scenarios.find((scenario) => scenario.id === 'worker-plus-chat-running')
@@ -1489,6 +1544,7 @@ test('fixtures item 158: chat de origem com remetente, fallback discreto, estát
   const integrador = wide.snapshot.bots.find((bot) => bot.id === 'bot-integrador-api')
   assert.equal(integrador.activeWorkers[0].title, 'Arquiteto-Cloud: Validar contrato da API v2')
   assert.ok(wide.checks.some((check) => check.id === 'integrador-running-chat-avatar'))
+  assert.ok(wide.checks.some((check) => check.id === 'arquiteto-worker-title-session'))
   assert.ok(wide.checks.some((check) => check.id === 'arquiteto-worker-static-controls'))
   assert.ok(wide.checks.some((check) => check.id === 'arquiteto-worker-sub-line' && check.selector.includes('.is-worker-active')))
   assert.ok(wide.checks.some((check) => check.id === 'integrador-running-chat-blue' && check.selector.includes('.is-chat-active')))

@@ -19,6 +19,7 @@ import {
   shortModelDisplayName,
   shortModelName,
   snapshotStructuralSignature,
+  stripRedundantItemTitlePrefix,
   titlesEquivalentForUi,
   visibleItems,
   workerReadableTitle
@@ -610,4 +611,18 @@ test('formatRoundRecency: ativo agora, minutos/horas/dias, inativa após 12h e s
   assert.equal(none.tone, 'none')
   assert.equal(none.stale, false)
   assert.equal(none.lastAtMs, undefined)
+})
+
+test('Item 174: stripRedundantItemTitlePrefix remove Item N: só no início e nunca devolve vazio', () => {
+  assert.equal(stripRedundantItemTitlePrefix('Item 173: Opcao 2 - Arvore Limpa no card de bot'), 'Opcao 2 - Arvore Limpa no card de bot')
+  assert.equal(stripRedundantItemTitlePrefix('Item #173: Team Flow Cockpit Opção 2'), 'Team Flow Cockpit Opção 2')
+  assert.equal(stripRedundantItemTitlePrefix('item #173 - Fix header'), 'Fix header')
+  assert.equal(stripRedundantItemTitlePrefix('ITEM 173 — Fix header'), 'Fix header')
+  assert.equal(stripRedundantItemTitlePrefix('Item 173'), 'Item 173')
+  assert.equal(stripRedundantItemTitlePrefix('Item #173:'), 'Item #173:')
+  assert.equal(stripRedundantItemTitlePrefix('Item 173:   '), 'Item 173:')
+  assert.equal(stripRedundantItemTitlePrefix('Corrigir Item 173 no drawer'), 'Corrigir Item 173 no drawer')
+  assert.equal(stripRedundantItemTitlePrefix('Tarefa sem prefixo'), 'Tarefa sem prefixo')
+  assert.equal(stripRedundantItemTitlePrefix('   '), '')
+  assert.equal(stripRedundantItemTitlePrefix(null), '')
 })

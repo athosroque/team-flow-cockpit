@@ -1354,6 +1354,255 @@ test('card usa effort do mesmo chat do model (Home aberto > Home fechado salvo >
   assert.equal(defaultRaw?.effortSource, undefined)
 })
 
+test('Item 174: bot antigravity ignora Home legada opencode e usa a sessão recente do mesmo provider', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({
+        folder: 'telemetria-orca',
+        id: 'bot-telemetria',
+        name: 'Telemetria-Orca',
+        agent: 'antigravity',
+        rawAgent: 'antigravity'
+      })
+    ],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {},
+    botChats: {
+      'bot-telemetria': [
+        {
+          id: 'chat-home-legacy',
+          title: 'Home',
+          home: true,
+          closed: false,
+          lastActivityAt: NOW - 3_600_000,
+          provider: 'opencode',
+          model: 'opencode-go/deepseek-v4.1-flash',
+          effort: 'MAX',
+          effortSource: 'default'
+        },
+        {
+          id: 'chat-handoff-ag',
+          title: 'Team lead: Revisar item 174',
+          home: false,
+          closed: false,
+          lastActivityAt: NOW - 60_000,
+          provider: 'antigravity',
+          model: 'gemini-helium',
+          effort: 'HIGH',
+          effortSource: 'saved'
+        }
+      ]
+    }
+  })
+  const bot = snap.bots.find((entry) => entry.id === 'bot-telemetria')
+  assert.ok(bot)
+  assert.equal(bot?.agent, 'antigravity')
+  assert.equal(bot?.rawAgent, 'antigravity')
+  assert.equal(bot?.liveProvider, 'antigravity')
+  assert.equal(bot?.modelLabel, 'Antigravity · gemini-helium')
+  assert.equal(bot?.modelStatus, 'standard')
+  assert.equal(bot?.effort, 'HIGH')
+  assert.equal(bot?.effortSource, 'saved')
+  assert.equal((bot?.modelLabel ?? '').toLowerCase().includes('deepseek'), false)
+  // Telemetria principal continua ancorada na Home; só provider/model/effort do header respeitam o agent oficial.
+  assert.equal(bot?.telemetryChat?.sessionId, 'chat-home-legacy')
+})
+
+test('Item 174: bot antigravity sem chat do provider novo não exibe modelo legado nem inventa modelo', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({
+        folder: 'telemetria-orca',
+        id: 'bot-telemetria',
+        name: 'Telemetria-Orca',
+        agent: 'antigravity',
+        rawAgent: 'antigravity'
+      })
+    ],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {},
+    botChats: {
+      'bot-telemetria': [
+        {
+          id: 'chat-home-legacy',
+          title: 'Home',
+          home: true,
+          closed: false,
+          lastActivityAt: NOW - 3_600_000,
+          provider: 'opencode',
+          model: 'opencode-go/deepseek-v4.1-flash',
+          effort: 'MAX',
+          effortSource: 'default'
+        }
+      ]
+    }
+  })
+  const bot = snap.bots.find((entry) => entry.id === 'bot-telemetria')
+  assert.ok(bot)
+  assert.equal(bot?.agent, 'antigravity')
+  assert.equal(bot?.liveProvider, undefined)
+  assert.equal(bot?.modelLabel, 'Antigravity · modelo não especificado (padrão)')
+  assert.equal(bot?.modelStatus, 'unspecified')
+  assert.equal(bot?.effort, undefined)
+  assert.equal((bot?.modelLabel ?? '').toLowerCase().includes('deepseek'), false)
+  assert.equal((bot?.modelLabel ?? '').toLowerCase().includes('gemini'), false)
+})
+
+test('Item 174: bot opencode com Home opencode mantém provider/model/effort sem regressão', () => {
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'oc-bot', id: 'bot-oc', name: 'OpenCode Bot', agent: 'opencode', rawAgent: 'opencode' })
+    ],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {},
+    botChats: {
+      'bot-oc': [
+        {
+          id: 'chat-home-oc',
+          title: 'Home',
+          home: true,
+          closed: false,
+          lastActivityAt: NOW - 10_000,
+          provider: 'opencode',
+          model: 'opencode-go/deepseek-v4.1-flash',
+          effort: 'HIGH'
+        }
+      ]
+    }
+  })
+  const bot = snap.bots.find((entry) => entry.id === 'bot-oc')
+  assert.ok(bot)
+  assert.equal(bot?.liveProvider, 'opencode')
+  assert.equal(bot?.modelLabel, 'OpenCode Go · deepseek-v4.1-flash')
+  assert.equal(bot?.modelStatus, 'standard')
+  assert.equal(bot?.effort, 'HIGH')
+})
+
+test('Item 174: originSessionId do chat-pai de Handoff vem da sessão remetente real', () => {
+  const targetSessionId = '11111111-1111-4111-8111-111111111111'
+  const sourceSessionId = '22222222-2222-4222-8222-222222222222'
+  const localUsage: LocalUsageSnapshot = {
+    sessionModels: {},
+    chatTokens: {},
+    chatRounds: {},
+    dispatches: {},
+    itemsByUid: {
+      'uid-174': {
+        uid: 'uid-174',
+        number: 174,
+        ownerBotId: 'bot-dev',
+        chatId: 'chat-home-174',
+        delegatedSessions: [
+          {
+            sessionId: targetSessionId,
+            messageId: 'msg_174',
+            sourceSessionId,
+            parentSessionId: sourceSessionId
+          }
+        ]
+      }
+    },
+    itemsByKey: {}
+  }
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [],
+    worktrees: [],
+    workerShows: {},
+    botChats: {
+      'bot-dev': [
+        {
+          id: 'chat-home-174',
+          title: 'Home',
+          home: true,
+          closed: false,
+          lastActivityAt: NOW - 10_000,
+          provider: 'opencode',
+          model: 'opencode-go/deepseek-v4.1-flash'
+        },
+        {
+          id: targetSessionId,
+          title: 'Team lead-3D: Item 174: Polir handoff',
+          home: false,
+          closed: false,
+          lastActivityAt: NOW - 1_000,
+          provider: 'opencode',
+          model: 'opencode-go/deepseek-v4.1-flash'
+        }
+      ]
+    },
+    localUsage
+  })
+  const bot = snap.bots.find((entry) => entry.id === 'bot-dev')
+  assert.equal(bot?.recentNonHomeChat?.sessionId, targetSessionId)
+  assert.equal(bot?.recentNonHomeChat?.originSessionId, sourceSessionId)
+})
+
+test('Item 174: worker recebe agentSessionId real do agente do worktree para foco direto', () => {
+  const agentSessionId = '33333333-3333-4333-8333-333333333333'
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [record({ folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev', agent: 'opencode' })],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      {
+        dispatchId: 'ctx_agent_focus',
+        taskId: 'task-agent-focus',
+        state: 'working',
+        agent: 'opencode',
+        workspace: 'wt-agent-focus',
+        host: 'local',
+        startedAt: NOW - 5_000
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-agent-focus',
+        bot: 'Orca-Dev',
+        hostId: 'local',
+        status: 'working',
+        displayName: 'agent-focus',
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            orcaSessionId: agentSessionId,
+            address: `orca_session_id:${agentSessionId}`,
+            startedAt: NOW - 5_000
+          }
+        ]
+      }
+    ],
+    workerShows: {},
+    botChats: {}
+  })
+  const worker = snap.bots
+    .find((entry) => entry.id === 'bot-dev')
+    ?.activeWorkers.find((entry) => entry.dispatchId === 'ctx_agent_focus')
+  assert.equal(worker?.agentSessionId, agentSessionId)
+})
+
 test('worker dispatch e sessão Home casam effort pelo orcaSessionId/chatId no mapa do model', () => {
   const workerSessionId = '44444444-4444-4444-8444-444444444444'
   const chatSessionId = '55555555-5555-4555-8555-555555555555'
