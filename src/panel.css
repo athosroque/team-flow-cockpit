@@ -1326,6 +1326,7 @@ a.pr-pill:hover { filter: brightness(1.08); }
   max-width: 100%;
 }
 .thread + .thread { margin-top: 2px; }
+.thread.session + .thread.session { margin-top: 0; }
 .thread::before {
   content: ""; position: absolute; left: -5px; top: 11px;
   width: 8px; height: 8px; border-radius: 50%;

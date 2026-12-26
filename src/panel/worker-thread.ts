@@ -14,7 +14,7 @@ import { hasTaskChecklist, isTaskChecklistExpandable, resolveTaskChecklistExpand
 import { renderTerminalPeekHtml, shouldOfferTerminalPeek } from '../data/terminal-peek-view'
 import { formatDispatchDuration, formatTokenUsageBreakdown, formatTokenUsageInline, hasTokenUsage } from '../data/usage-format'
 import { botContextHealth, botTokenUsageParts, cacheHitRate, effectiveContextCap, formatBotContextSummary, formatCapLabel, formatContextPercent, formatRoundToken, formatSeriesSummary } from '../data/usage-rounds'
-import { classifyEffort, engineLabel, formatBrasiliaDateTime, hostDisplayOfBot, isRedundantWorkspaceBranch, isStaleOutput, resolveThresholds, shortModelDisplayName, shortModelName, stripRedundantItemTitlePrefix, taskStatusLabel, workerAttentionKind, workerReadableTitle, workerStateLabel } from '../data/view-helpers'
+import { classifyEffort, engineLabel, formatBrasiliaDateTime, hostDisplayOfBot, isWorkerFinishedByReturn, isRedundantWorkspaceBranch, isStaleOutput, resolveThresholds, shortModelDisplayName, shortModelName, stripRedundantItemTitlePrefix, taskStatusLabel, workerAttentionKind, workerReadableTitle, workerStateLabel, workerTerminalOutcome } from '../data/view-helpers'
 import { type BotNode, type TokenRoundSeries, type TokenUsageSummary, type WorkerExecution, type WorkerToolLogEntry, type WorkerToolLogStatus } from '../types'
 import { botChartHtml, cacheHitPillHtml } from './charts'
 import { chatParentBarHtml, chatParentOriginKind, chatParentOriginOpenAttrs } from './chat-parent'
@@ -28,6 +28,10 @@ export function threadStatusLabel(worker: WorkerExecution): string {
   if (kind === 'permission') return '🔐 Permissão'
   if (kind === 'credit') return '💳 Sem crédito'
   if (kind === 'error') return '⚠ Erro'
+  const terminal = workerTerminalOutcome(worker)
+  if (terminal === 'succeeded') return 'Concluído'
+  if (terminal === 'failed') return 'Falhou'
+  if (terminal === 'stopped') return 'Interrompido'
   if (worker.state === 'working') return 'Executando'
   if (worker.state === 'waiting') return 'Aguardando'
   if (worker.state === 'succeeded') return 'Concluído'
@@ -37,6 +41,10 @@ export function threadStatusLabel(worker: WorkerExecution): string {
 
 export function threadStatusClass(worker: WorkerExecution, isHomeThread = false): string {
   if (workerAttentionKind(worker) !== 'ok') return 'st-error'
+  const terminal = workerTerminalOutcome(worker)
+  if (terminal === 'succeeded') return 'st-done'
+  if (terminal === 'failed') return 'st-error'
+  if (terminal === 'stopped') return 'st-wait'
   if (isRunningExecution(worker)) {
     if (isHomeThread) return 'st-work'
     return isHomeSession(worker) ? 'st-chat-active' : 'st-worker-active'
@@ -496,9 +504,15 @@ function complementaryMailBodyText(
     if (/^[\s─\-:|]+$/.test(raw)) continue
     if (/\bFrom\s*:/i.test(raw) || /\bSubject\s*:/i.test(raw)) continue
     if (/\bORCA_SESSION_ID\b|\bORCA:ITEMS\b|\bSTRUCTWORKER/i.test(raw)) continue
-    const cleaned = cleanPedidoTooltip(raw) ?? raw
+    let cleaned = cleanPedidoTooltip(raw) ?? raw
     if (!cleaned) continue
     if (comparablePedidoText(cleaned) === subjectNorm) continue
+    cleaned = stripDuplicatePedidoPrefix(cleaned, subject).trim()
+    if (!cleaned) continue
+    if (duplicateSubject) {
+      cleaned = stripDuplicatePedidoPrefix(cleaned, duplicateSubject).trim()
+      if (!cleaned) continue
+    }
     if (lineDuplicatesPedidoSubject(cleaned, subject, duplicateSubject)) continue
     parts.push(cleaned)
   }
@@ -547,6 +561,50 @@ function stripDuplicatePedidoPrefix(raw: string, subject: string): string {
     return comparablePedidoText(rest) === subjectNorm ? '' : rest
   }
   return raw
+}
+
+function normalizeReturnWords(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+}
+
+/** Remove do início do corpo um prefixo/título que já aparece no assunto do Retorno. */
+function stripRepeatedReturnPrefix(body: string, ...titles: string[]): string {
+  const text = body.trim()
+  if (!text) return ''
+  const titleNorms = titles
+    .filter((title): title is string => typeof title === 'string' && title.trim().length > 0)
+    .map(normalizeReturnWords)
+    .filter(Boolean)
+  if (titleNorms.length === 0) return text
+  const words = Array.from(text.matchAll(/\S+/gu))
+  const prefixParts: string[] = []
+  let bestEnd = -1
+  for (const match of words) {
+    const token = normalizeReturnWords(match[0])
+    if (!token) continue
+    prefixParts.push(token)
+    const prefixNorm = prefixParts.join(' ')
+    const contained = titleNorms.some((title) => ` ${title} `.includes(` ${prefixNorm} `))
+    if (contained && prefixNorm.length >= 12 && prefixParts.length >= 2) {
+      bestEnd = (match.index ?? 0) + match[0].length
+      continue
+    }
+    if (prefixNorm.length >= 12 && prefixParts.length >= 2 && !contained) break
+  }
+  if (bestEnd < 0) return text
+  const rest = text
+    .slice(bestEnd)
+    .replace(/^[\s·:;,\-–—()[\]{}]+/u, '')
+    .trim()
+  if (!rest) return ''
+  const restNorm = normalizeReturnWords(rest)
+  if (titleNorms.some((title) => title === restNorm)) return ''
+  return rest
 }
 
 export function agentMailSenderName(
@@ -621,10 +679,15 @@ export function agentMailPedidoHtml(
   const subjectIsDuplicate = Boolean(
     subjectFull && duplicateSubject && isDuplicatePedidoSubject(subjectFull, duplicateSubject)
   )
+  const complement = complementaryMailBodyText(mail, subjectFull, duplicateSubject)
+  const extra = workerReturn
+    ? complement
+      ? stripRepeatedReturnPrefix(complement, subjectFull, duplicateSubject)
+      : ''
+    : subjectIsDuplicate
+      ? complement
+      : ''
   const subject = subjectIsDuplicate ? '' : truncatePedidoText(subjectFull)
-  const extra = subjectIsDuplicate
-    ? complementaryMailBodyText(mail, subjectFull, duplicateSubject)
-    : ''
   const extraVisible = extra ? truncatePedidoText(extra) : ''
   const tooltip =
     cleanPedidoTooltip(`${senderName}${typeLabel ? ` (${typeLabel})` : ''}: ${subjectFull}`) ??
@@ -635,7 +698,8 @@ export function agentMailPedidoHtml(
   const extraHtml = extraVisible
     ? `<span class="pedido-mail-extra" title="${esc(extra)}">${esc(extraVisible)}</span>`
     : ''
-  return `<div class="thread-line pedido-mail-line"${keyAttr}><span class="k" title="${esc(blockTitle)}">${esc(blockLabel)}</span><div class="pedido-mail"><div class="pedido-mail-sender"><span class="pedido-mail-avatar-slot">${agentMailAvatarHtml(mail, options.senderOverride)}</span><span class="pedido-mail-name" title="${esc(senderName)}">${esc(senderName)}</span>${typeChip}</div>${subjectHtml}${extraHtml}</div></div>`
+  const returnSeparator = subjectHtml && extraHtml ? '\n' : ''
+  return `<div class="thread-line pedido-mail-line"${keyAttr}><span class="k" title="${esc(blockTitle)}">${esc(blockLabel)}</span><div class="pedido-mail"><div class="pedido-mail-sender"><span class="pedido-mail-avatar-slot">${agentMailAvatarHtml(mail, options.senderOverride)}</span><span class="pedido-mail-name" title="${esc(senderName)}">${esc(senderName)}</span>${typeChip}</div>${subjectHtml}${returnSeparator}${extraHtml}</div></div>`
 }
 
 export interface WorkerWorkspaceTarget {
@@ -837,8 +901,20 @@ export function workerThread(
   now: number,
   parentBot: BotNode,
   linkedToDisplayedChat = false,
-  alignSessionTasks = false
+  alignSessionTasks = false,
+  chatChildrenHtml = ''
 ): string {
+  const relatedWorkers = parentBot.activeWorkers ?? []
+  const terminal = workerTerminalOutcome(worker)
+  if (terminal) {
+    worker = {
+      ...worker,
+      state: terminal === 'stopped' ? 'waiting' : terminal,
+      rawState: terminal
+    }
+  } else if (isWorkerFinishedByReturn(worker, relatedWorkers)) {
+    worker = { ...worker, state: 'succeeded', rawState: 'succeeded' }
+  }
   const activeLocale = activePanelLocale(panelState.snapshot)
   const str = getPanelStrings(activeLocale)
   const thresholds = resolveThresholds(panelState.snapshot?.thresholds)
@@ -914,7 +990,7 @@ export function workerThread(
   const technicalCopyTitle = copyableDispatchId ? technicalIdCopyTitle(copyableDispatchId) : ''
   const chatOpenTarget = isSession ? workerChatOpenTarget(worker, parentBot) : undefined
   const startedAt = worker.stateStartedAtMs ?? worker.startedAtMs
-  const elapsed = elapsedCompact(startedAt, now)
+  const elapsed = workerTerminalOutcome(worker) ? '' : elapsedCompact(startedAt, now)
   const totalDuration = workerTotalDurationText(worker)
   const activeStateLabel = activeChatSession
     ? str.botCardChatStatus('')
@@ -1190,6 +1266,9 @@ export function workerThread(
     return `
     <div class="thread ${threadClass}" data-dom-key="thread:${esc(worker.dispatchId)}" data-thread-key="${esc(worker.dispatchId)}">
       ${barHtml}
+    </div>
+    ${chatChildrenHtml}
+    <div class="thread session thread-session-details" data-thread-key="${esc(worker.dispatchId)}">
       ${sessionExtras}
       ${workerTaskChecklistSlotHtml(worker, str, alignSessionTasks ? 'bot-chat-tasks-aligned' : '')}
       ${peekButton}

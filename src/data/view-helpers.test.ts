@@ -12,9 +12,11 @@ import {
   formatBrasiliaDateTime,
   formatRoundRecency,
   formatUtcTimesToBrasilia,
+  isWorkerFinishedByReturn,
   itemHasAttentionError,
   memorySeverityClass,
   resolveExecutionModel,
+  resolvedWorkerState,
   resolveThresholds,
   shortModelDisplayName,
   shortModelName,
@@ -22,7 +24,9 @@ import {
   stripRedundantItemTitlePrefix,
   titlesEquivalentForUi,
   visibleItems,
-  workerReadableTitle
+  workerDoneReturnDispatchIds,
+  workerReadableTitle,
+  workerTerminalOutcome
 } from './view-helpers'
 
 function worker(overrides: Partial<WorkerExecution> & { dispatchId: string }): WorkerExecution {
@@ -646,4 +650,64 @@ test('Item 176: stripRedundantItemTitlePrefix remove Item N com qualificador ent
   assert.equal(stripRedundantItemTitlePrefix('Item #175:', 175), 'Item #175:')
   assert.equal(stripRedundantItemTitlePrefix('Item 999 (fix): algo', 175), 'Item 999 (fix): algo')
   assert.equal(stripRedundantItemTitlePrefix('Tarefa sem prefixo', 175), 'Tarefa sem prefixo')
+})
+
+test('Item 177: término real do worker (status/finishedAt/usage/worker_done) vence estado bruto ainda working', () => {
+  const doneCases: Array<[string, Partial<WorkerExecution>]> = [
+    ['finishedAt ms', { finishedAt: 1_800_000_000_000 }],
+    ['finishedAt ISO', { finishedAt: '2026-12-26T15:00:00Z' }],
+    ['status completed', { status: 'completed' }],
+    ['usage dispatchStatus completed', { usage: { dispatchStatus: 'completed' } }],
+    ['usage workerState succeeded', { usage: { workerState: 'succeeded' } }],
+    ['usage timingStatus completed', { usage: { timingStatus: 'completed' } }],
+    ['usage completedAtMs', { usage: { completedAtMs: 1_800_000_000_000 } }]
+  ]
+  for (const [label, overrides] of doneCases) {
+    assert.equal(
+      workerTerminalOutcome(worker({ dispatchId: 'ctx_done', state: 'working', rawState: 'working', ...overrides })),
+      'succeeded',
+      label
+    )
+  }
+  assert.equal(
+    workerTerminalOutcome(worker({ dispatchId: 'ctx_fail', state: 'working', usage: { dispatchStatus: 'failed' } })),
+    'failed'
+  )
+  assert.equal(
+    workerTerminalOutcome(worker({ dispatchId: 'ctx_stop', state: 'working', usage: { workerState: 'stopped' } })),
+    'stopped'
+  )
+  assert.equal(
+    workerTerminalOutcome(worker({ dispatchId: 'ctx_live', state: 'working', rawState: 'working' })),
+    undefined
+  )
+
+  const workerUuid = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+  const prompt = `──── From: STRUCTWORKER_${workerUuid} (structworker_${workerUuid}) (worker_done) ──── Subject: Retorno`
+  const session = worker({
+    dispatchId: 'session:bot-1:chat-parent',
+    kind: 'session',
+    chatId: 'chat-parent',
+    title: 'Chat pai',
+    prompt,
+    fullPrompt: prompt
+  })
+  const done = worker({
+    dispatchId: 'ctx_return_done',
+    kind: 'worker',
+    chatId: 'chat-parent',
+    handle: `structworker_${workerUuid}`,
+    terminal: `structworker_${workerUuid}`,
+    state: 'working',
+    rawState: 'working'
+  })
+  const running = worker({ dispatchId: 'ctx_return_live', kind: 'worker', state: 'working', rawState: 'working' })
+  const related = [session, done, running]
+  const doneIds = workerDoneReturnDispatchIds(related)
+  assert.equal(doneIds.has('ctx_return_done'), true)
+  assert.equal(doneIds.has('ctx_return_live'), false)
+  assert.equal(isWorkerFinishedByReturn(done, related), true)
+  assert.equal(isWorkerFinishedByReturn(running, related), false)
+  assert.equal(resolvedWorkerState(done, related), 'succeeded')
+  assert.equal(resolvedWorkerState(running, related), 'working')
 })

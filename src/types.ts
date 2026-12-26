@@ -531,6 +531,10 @@ export interface WorkerExecution {
   toolLog?: WorkerToolLogState
   /** Checklist da sessão do worker ou chat paralelo em execução, quando houver. */
   tasks?: SessionTaskChecklist
+  /** `dispatch.status` bruto quando disponível (`completed`, `failed`, `dispatched`, ...). */
+  status?: string | null
+  /** Fim real da execução em ms/ISO (`dispatch.completedAt`/`finishedAt`), quando o host expõe. */
+  finishedAt?: number | string | null
 }
 
 /** Metadados factuais de um chat do bot (Home ou chat paralelo `--chat new`). */
@@ -1099,6 +1103,12 @@ export interface RawWorker {
   state: string
   outcome?: string | null
   liveness?: string | null
+  /** Estado terminal bruto de `terminal_state`/`terminalState` quando reportado. */
+  terminalState?: string | null
+  /** `dispatch.status` bruto quando o coletor expõe (`completed`, `failed`, `dispatched`, ...). */
+  status?: string | null
+  /** Fim real do dispatch em ms/ISO quando disponível. */
+  finishedAt?: number | string | null
   agent?: string | null
   workspace?: string | null
   host?: string | null
@@ -1239,6 +1249,12 @@ export interface WorkerShowInfo {
   attentionCategories?: string[]
   /** `provider/model` real de `worker-show --full` (projection.provider / launch.effective). */
   providerModel?: string
+  /** `dispatch.status` real (`completed`, `failed`, `dispatched`, ...). */
+  dispatchStatus?: string
+  /** `worker.state` real (`succeeded`, `failed`, `working`, ...). */
+  workerState?: string
+  /** `dispatch.completedAt` convertido em ms UTC quando existe. */
+  finishedAtMs?: number
 }
 
 /** Overlay local opcional carregado de `localOverlayPath` quando explicitamente configurado. */

@@ -32,7 +32,9 @@ import {
   stageShortLabel,
   summarizeReason,
   translatePrChecks,
+  workerDoneReturnDispatchIds,
   workerStateLabel,
+  workerTerminalOutcome,
   PR_REF_PATTERN
 } from './view-helpers'
 import { extractOrcaSessionIds, normalizeOrcaSessionId } from './orca-session'
@@ -1694,9 +1696,31 @@ export function sortItems(items: TaskFlowItem[]): TaskFlowItem[] {
 }
 
 function workerState(raw: RawWorker, show: { requiresAction?: boolean } | undefined): WorkerState {
+  const showInfo = show as WorkerShowInfo | undefined
+  const terminal = workerTerminalOutcome({
+    ...(raw.state ? { state: raw.state, rawState: raw.state } : {}),
+    ...(raw.liveness ? { liveness: raw.liveness } : {}),
+    ...(raw.outcome ? { status: raw.outcome } : {}),
+    ...(raw.terminalState ? { terminalState: raw.terminalState } : {}),
+    ...(raw.status ? { status: raw.status } : {}),
+    ...(raw.finishedAt !== undefined && raw.finishedAt !== null ? { finishedAt: raw.finishedAt } : {}),
+    ...(showInfo &&
+    (showInfo.dispatchStatus || showInfo.workerState || showInfo.finishedAtMs !== undefined)
+      ? {
+          usage: {
+            ...(showInfo.dispatchStatus ? { dispatchStatus: showInfo.dispatchStatus } : {}),
+            ...(showInfo.workerState ? { workerState: showInfo.workerState } : {}),
+            ...(showInfo.finishedAtMs !== undefined
+              ? { completedAtMs: showInfo.finishedAtMs, timingStatus: 'completed' }
+              : {})
+          }
+        }
+      : {})
+  })
+  if (terminal === 'succeeded') return 'succeeded'
+  if (terminal === 'failed') return 'failed'
+  if (terminal === 'stopped') return 'waiting'
   const state = (raw.state ?? '').toLowerCase()
-  if (state === 'succeeded' || state === 'completed') return 'succeeded'
-  if (state === 'failed') return 'failed'
   if (show?.requiresAction) return 'waiting'
   if (state === 'ready' || state === 'working' || state === 'running') return 'working'
   return 'waiting'
@@ -4980,6 +5004,16 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
       ...(workersByParent.get(bot.id) ?? []),
       ...(sessionsByParent.get(bot.id) ?? [])
     ].sort((a, b) => b.startedAtMs - a.startedAtMs)
+    const returnDoneIds = workerDoneReturnDispatchIds(workers)
+    for (const worker of workers) {
+      if (worker.kind === 'session') continue
+      const terminal = workerTerminalOutcome(worker)
+      if (terminal === 'failed' || terminal === 'stopped') continue
+      const dispatchKey = worker.dispatchId.trim().toLowerCase()
+      if (terminal === 'succeeded' || returnDoneIds.has(dispatchKey)) {
+        worker.state = 'succeeded'
+      }
+    }
     bot.activeWorkers = workers
     // Topo do card fixo no chat Home: modelo/esforço/teto vêm de `composeBotNode`
     // (chat Home via `modelChatForBot`) e nunca são sobrescritos por uma sessão viva

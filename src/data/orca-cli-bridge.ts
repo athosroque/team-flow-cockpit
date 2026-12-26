@@ -159,6 +159,22 @@ export function providerModelFromWorkerShow(result: {
   )
 }
 
+/** Converte `dispatch.completedAt` (ISO, epoch ms ou segundos) em ms UTC válido. */
+export function workerShowTimestampMs(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return value < 1e11 ? Math.round(value * 1000) : value
+  }
+  if (typeof value !== 'string' || !value.trim()) return undefined
+  const trimmed = value.trim()
+  if (/^\d+$/.test(trimmed)) {
+    const numeric = Number(trimmed)
+    if (!Number.isFinite(numeric) || numeric <= 0) return undefined
+    return numeric < 1e11 ? Math.round(numeric * 1000) : numeric
+  }
+  const parsed = Date.parse(trimmed)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+}
+
 /** Uma falha de execução em que vale tentar a próxima invocação candidata. */
 function isFallbackableExecutionFailure(error: unknown): boolean {
   return isCjsLoaderFailure(error) || isSingleInstanceFailure(error)
@@ -2613,13 +2629,19 @@ export class OrcaCliBridge {
     const scope = this.workerScopeFor(dispatchId)
     try {
       const result = await this.staleCached<{
-        dispatch?: { id?: string; progressNote?: string | null }
+        dispatch?: {
+          id?: string
+          progressNote?: string | null
+          status?: string | null
+          completedAt?: string | number | null
+        }
         projection?: {
           provider?: { id?: string | null; model?: string | null } | null
           attention?: { requiresAction?: boolean; categories?: string[] }
           stage?: { activity?: string }
         }
         worker?: {
+          state?: string | null
           startOptions?: {
             launch?: {
               effective?: { agent?: string | null; model?: string | null } | null
@@ -2636,6 +2658,11 @@ export class OrcaCliBridge {
       if (!result || typeof result !== 'object' || Array.isArray(result)) return null
       const categories = result.projection?.attention?.categories
       const providerModel = providerModelFromWorkerShow(result)
+      const dispatchStatus =
+        typeof result.dispatch?.status === 'string' ? result.dispatch.status.trim() : ''
+      const workerState =
+        typeof result.worker?.state === 'string' ? result.worker.state.trim() : ''
+      const finishedAtMs = workerShowTimestampMs(result.dispatch?.completedAt)
       return {
         dispatchId,
         ...(result.dispatch?.progressNote != null
@@ -2644,6 +2671,9 @@ export class OrcaCliBridge {
         requiresAction: Boolean(result.projection?.attention?.requiresAction),
         ...(Array.isArray(categories) ? { attentionCategories: categories } : {}),
         ...(providerModel ? { providerModel } : {}),
+        ...(dispatchStatus ? { dispatchStatus } : {}),
+        ...(workerState ? { workerState } : {}),
+        ...(finishedAtMs !== undefined ? { finishedAtMs } : {}),
         ...(result.projection?.stage?.activity != null
           ? { activity: result.projection.stage.activity }
           : {})

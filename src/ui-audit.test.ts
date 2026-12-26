@@ -347,7 +347,8 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo + Opção B, anti-r
     'bot-vis-multi-target-b',
     'bot-vis-deleg-local',
     'bot-vis-local-target',
-    'bot-vis-clean-tree'
+    'bot-vis-clean-tree',
+    'bot-vis-retorno'
   ])
 
   const checkIds = scenario.checks.map((check) => check.id)
@@ -453,14 +454,26 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo + Opção B, anti-r
   )
   assert.equal(bots['bot-vis-delegation'].activeWorkers.length, 0)
   assert.equal(bots['bot-vis-delegation'].liveState, 'working')
-  assert.equal(scenario.snapshot.items.length, 5)
+  assert.equal(scenario.snapshot.items.length, 6)
   assert.equal(scenario.snapshot.items[0].number, 160)
   assert.equal(scenario.snapshot.items[0].assigneeBotName, 'Alvo-Entrega')
   assert.deepEqual(
     scenario.snapshot.items.slice(1).map((item) => item.number),
-    [101, 102, 161, 173]
+    [101, 102, 161, 173, 177]
   )
   assert.equal(scenario.snapshot.items[4].status, 'waiting')
+  assert.equal(scenario.snapshot.items[5].status, 'waiting')
+  assert.ok(bots['bot-vis-retorno'].activeWorkers.some((worker) => worker.kind === 'session'))
+  const retornoDone = bots['bot-vis-retorno'].activeWorkers.find(
+    (worker) => worker.dispatchId === 'ctx_ui177_done'
+  )
+  assert.ok(retornoDone)
+  assert.equal(retornoDone.handle, 'structworker_e1770001-0000-4000-8000-000000000001')
+  assert.equal(retornoDone.itemNumber, 177)
+  assert.equal(
+    scenario.checks.some((check) => check.id === 'retorno-worker-concluded-l1'),
+    true
+  )
   assert.equal(scenario.snapshot.edges.length, 7)
   assert.ok(scenario.snapshot.edges.some((edge) => edge.kind === 'worker-delegation' && edge.active === true))
 
@@ -1425,8 +1438,204 @@ test('css-geometry: status e item de .pipe-row sem sobreposição em 420/560/920
 test('css-geometry: caso positivo limpo retorna PASS', () => {
   const result = evaluateCssGeometry(geometryInput())
   assert.equal(result.ok, true)
-  assert.equal(result.results.length, 8)
+  assert.equal(result.results.length, 11)
   assert.ok(result.results.every((item) => item.ok))
+})
+
+test('Item 177 css-geometry: barra-pai → .bot-chat-children → detalhes/Tarefas/Retorno abaixo passa', () => {
+  const clean = evaluateCssGeometry(
+    geometryInput({
+      treeContinuity: [
+        {
+          viewport: '420px',
+          chatNode: 'session:bot-a:chat-1',
+          parentBarRect: { left: 0, top: 0, right: 300, bottom: 40 },
+          childrenRect: { left: 16, top: 46, right: 300, bottom: 140 },
+          details: [
+            {
+              selector: '.thread-session-details',
+              label: 'div.thread.session.thread-session-details',
+              rect: { left: 0, top: 140, right: 300, bottom: 360 }
+            },
+            {
+              selector: '.task-checklist-slot',
+              label: 'div.task-checklist-slot.bot-chat-tasks-aligned',
+              rect: { left: 32, top: 146, right: 290, bottom: 220 }
+            },
+            {
+              selector: '.thread-body',
+              label: 'div.thread-body',
+              rect: { left: 0, top: 224, right: 300, bottom: 350 }
+            }
+          ]
+        }
+      ],
+      workerTreeStatus: [
+        {
+          viewport: '420px',
+          childKey: 'ctx_done',
+          threadKey: 'ctx_done',
+          threadClass: 'thread st-done is-worker-linked',
+          row1Text: '⚡ WORKER Finalizar retorno ● Concluído',
+          row2Wait: true
+        }
+      ],
+      returnTextHygiene: [
+        {
+          viewport: '420px',
+          selector: '.pedido-mail-extra',
+          label: 'span.pedido-mail-extra',
+          text: 'atualizei a fixture geométrica com retorno longo e truncamento limpo…',
+          fullText:
+            'atualizei a fixture geométrica com retorno longo e truncamento limpo sem pontuação pendente para validar continuidade'
+        }
+      ]
+    })
+  )
+  assert.equal(clean.ok, true)
+  assert.equal(clean.results.find((item) => item.id === 'tree-continuity-order').ok, true)
+  assert.equal(clean.results.find((item) => item.id === 'worker-done-status-hygiene').ok, true)
+  assert.equal(clean.results.find((item) => item.id === 'return-text-hygiene').ok, true)
+})
+
+test('Item 177 css-geometry: Tarefas ou Retorno entre barra-pai e workers falha no check geométrico', () => {
+  for (const selector of ['.task-checklist-slot', '.thread-body', '.thread-session-details']) {
+    const between = evaluateCssGeometry(
+      geometryInput({
+        treeContinuity: [
+          {
+            viewport: '420px',
+            chatNode: 'session:bot-a:chat-1',
+            parentBarRect: { left: 0, top: 0, right: 300, bottom: 40 },
+            childrenRect: { left: 16, top: 46, right: 300, bottom: 140 },
+            details: [
+              {
+                selector,
+                label: selector,
+                rect: { left: 0, top: 44, right: 300, bottom: 96 }
+              }
+            ]
+          }
+        ]
+      })
+    )
+    assert.equal(between.ok, false, `${selector} interposto deveria falhar`)
+    assert.equal(between.results.find((item) => item.id === 'tree-continuity-order').ok, false)
+    assert.ok(between.issues.some((issue) => issue.rule === 'tree-continuity-order'))
+  }
+
+  const overlappingBar = evaluateCssGeometry(
+    geometryInput({
+      treeContinuity: [
+        {
+          viewport: '420px',
+          chatNode: 'session:bot-a:chat-1',
+          parentBarRect: { left: 0, top: 0, right: 300, bottom: 40 },
+          childrenRect: { left: 16, top: 32, right: 300, bottom: 140 },
+          details: []
+        }
+      ]
+    })
+  )
+  assert.equal(overlappingBar.ok, false)
+  assert.equal(overlappingBar.results.find((item) => item.id === 'tree-continuity-order').ok, false)
+})
+
+test('Item 177 css-geometry: worker concluído com st-worker-active ou Aguardando na L1 falha', () => {
+  const activeClass = evaluateCssGeometry(
+    geometryInput({
+      workerTreeStatus: [
+        {
+          viewport: '420px',
+          childKey: 'ctx_done',
+          threadClass: 'thread st-done st-worker-active is-worker-linked',
+          row1Text: '● Concluído',
+          row2Wait: true
+        }
+      ]
+    })
+  )
+  assert.equal(activeClass.ok, false)
+  assert.equal(activeClass.results.find((item) => item.id === 'worker-done-status-hygiene').ok, false)
+  assert.ok(activeClass.issues.some((issue) => issue.rule === 'worker-done-status-hygiene'))
+
+  const waitingL1 = evaluateCssGeometry(
+    geometryInput({
+      workerTreeStatus: [
+        {
+          viewport: '420px',
+          childKey: 'ctx_done',
+          threadClass: 'thread st-done is-worker-linked',
+          row1Text: '● Concluído ⏳ Aguardando',
+          row2Wait: true
+        }
+      ]
+    })
+  )
+  assert.equal(waitingL1.ok, false)
+  assert.equal(waitingL1.results.find((item) => item.id === 'worker-done-status-hygiene').ok, false)
+
+  const activeWithWaitingL2 = evaluateCssGeometry(
+    geometryInput({
+      workerTreeStatus: [
+        {
+          viewport: '420px',
+          childKey: 'ctx_done',
+          threadClass: 'thread st-worker-active is-worker-linked',
+          row1Text: '● rodando · 12s',
+          row2Wait: true
+        }
+      ]
+    })
+  )
+  assert.equal(activeWithWaitingL2.ok, false)
+  assert.equal(
+    activeWithWaitingL2.results.find((item) => item.id === 'worker-done-status-hygiene').ok,
+    false
+  )
+})
+
+test('Item 177 css-geometry: Retorno truncado terminando em vírgula solta sem … falha', () => {
+  const commaWithoutEllipsis = evaluateCssGeometry(
+    geometryInput({
+      returnTextHygiene: [
+        {
+          viewport: '420px',
+          selector: '.pedido-mail-extra',
+          label: 'span.pedido-mail-extra',
+          text: 'atualizei a fixture geométrica do handoff,',
+          fullText:
+            'atualizei a fixture geométrica do handoff, com retorno longo que deveria truncar limpo com reticência'
+        }
+      ]
+    })
+  )
+  assert.equal(commaWithoutEllipsis.ok, false)
+  assert.equal(
+    commaWithoutEllipsis.results.find((item) => item.id === 'return-text-hygiene').ok,
+    false
+  )
+  assert.ok(commaWithoutEllipsis.issues.some((issue) => issue.rule === 'return-text-hygiene'))
+
+  const punctuationBeforeEllipsis = evaluateCssGeometry(
+    geometryInput({
+      returnTextHygiene: [
+        {
+          viewport: '420px',
+          selector: '.pedido-mail-extra',
+          label: 'span.pedido-mail-extra',
+          text: 'atualizei a fixture geométrica, …',
+          fullText:
+            'atualizei a fixture geométrica, com retorno longo que deveria truncar limpo com reticência'
+        }
+      ]
+    })
+  )
+  assert.equal(punctuationBeforeEllipsis.ok, false)
+  assert.equal(
+    punctuationBeforeEllipsis.results.find((item) => item.id === 'return-text-hygiene').ok,
+    false
+  )
 })
 
 test('Item 176 css-geometry: L1 do worker sem colisão de título/badges em 420/520/560px', () => {

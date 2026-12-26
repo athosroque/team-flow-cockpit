@@ -95,6 +95,13 @@ test('Fase 2: i18n cobre rótulos e toasts de exportação, diagnóstico, cache 
   )
 })
 
+test('i18n Item 177: status Concluído do worker traduz para Done em en', () => {
+  assert.equal(translateUiTextToEnglish('Concluído'), 'Done')
+  assert.equal(translateUiTextToEnglish('● Concluído'), '● Done')
+  assert.equal(getPanelStrings('pt-BR').statusDone, 'Concluído')
+  assert.equal(getPanelStrings('en').statusDone, 'Done')
+})
+
 test('i18n: rótulos de Pedido e Retorno de worker_done em pt-BR e en', () => {
   const en = getPanelStrings('en')
   const pt = getPanelStrings('pt-BR')

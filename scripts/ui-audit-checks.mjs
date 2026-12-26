@@ -1601,6 +1601,120 @@ export function evaluateCssGeometry(input = {}) {
     detail: `${tasksAlignments.length} bloco(s) Tarefas do chat-pai verificado(s)`
   })
 
+  const treeContinuity = Array.isArray(input.treeContinuity) ? input.treeContinuity : []
+  const continuityIssues = []
+  for (const entry of treeContinuity) {
+    const viewport = String(entry?.viewport ?? '')
+    const nodeKey = String(entry?.chatNode ?? '')
+    const barRect = entry?.parentBarRect ?? {}
+    const childrenRect = entry?.childrenRect ?? {}
+    const barTop = Number(barRect.top)
+    const barBottom = Number(barRect.bottom)
+    const childrenTop = Number(childrenRect.top)
+    const childrenBottom = Number(childrenRect.bottom)
+    const invalidRect =
+      !Number.isFinite(barTop) ||
+      !Number.isFinite(barBottom) ||
+      !Number.isFinite(childrenTop) ||
+      !Number.isFinite(childrenBottom) ||
+      barBottom - barTop <= 0 ||
+      childrenBottom - childrenTop <= 0
+    if (invalidRect || childrenTop < barBottom - 1) {
+      continuityIssues.push(entry)
+      issues.push({
+        rule: 'tree-continuity-order',
+        message: `[${viewport}] ${nodeKey || 'chat-node'}: .bot-chat-children top=${Number.isFinite(childrenTop) ? childrenTop.toFixed(1) : '?'} deveria ficar abaixo da barra-pai bottom=${Number.isFinite(barBottom) ? barBottom.toFixed(1) : '?'} (folga máx -1px)`
+      })
+    }
+    const details = Array.isArray(entry?.details) ? entry.details : []
+    for (const detail of details) {
+      const rect = detail?.rect ?? {}
+      const top = Number(rect.top)
+      const bottom = Number(rect.bottom)
+      const invalidDetail =
+        !Number.isFinite(top) ||
+        !Number.isFinite(bottom) ||
+        bottom - top <= 0 ||
+        !Number.isFinite(childrenBottom) ||
+        top < childrenBottom - 2
+      if (invalidDetail) {
+        continuityIssues.push({ entry, detail })
+        issues.push({
+          rule: 'tree-continuity-order',
+          message: `[${viewport}] ${nodeKey || 'chat-node'}: ${detail?.selector ?? 'detalhe'} top=${Number.isFinite(top) ? top.toFixed(1) : '?'} deveria ficar abaixo de .bot-chat-children bottom=${Number.isFinite(childrenBottom) ? childrenBottom.toFixed(1) : '?'} (folga máx -2px)`
+        })
+      }
+    }
+  }
+  results.push({
+    id: 'tree-continuity-order',
+    ok: continuityIssues.length === 0,
+    detail: `${treeContinuity.length} chat-node(s) da árvore verificado(s)`
+  })
+
+  const workerTreeStatus = Array.isArray(input.workerTreeStatus) ? input.workerTreeStatus : []
+  const workerDoneIssues = []
+  for (const entry of workerTreeStatus) {
+    const viewport = String(entry?.viewport ?? '')
+    const threadClass = String(entry?.threadClass ?? '')
+    const row1Text = String(entry?.row1Text ?? '')
+    const row2Wait = entry?.row2Wait === true
+    const hasDoneClass = hasClassToken(threadClass, 'st-done')
+    const hasDoneWord = /\b(?:Conclu[ií]do|Done)\b/i.test(row1Text)
+    const nonSuccessTone =
+      hasClassToken(threadClass, 'st-error') ||
+      hasClassToken(threadClass, 'st-wait') ||
+      hasClassToken(threadClass, 'st-idle')
+    const expectsDone = hasDoneClass || hasDoneWord || (row2Wait && !nonSuccessTone)
+    if (!expectsDone) continue
+    const problems = []
+    if (hasClassToken(threadClass, 'st-worker-active') || hasClassToken(threadClass, 'is-worker-active')) {
+      problems.push('classe ativa (st-worker-active/is-worker-active)')
+    }
+    if (/(?:⏳|\bAguardando\b|\bWaiting\b)/i.test(row1Text)) {
+      problems.push('status de item (Aguardando/Waiting) na L1')
+    }
+    if (!hasDoneClass && !hasDoneWord) problems.push('L1 sem Concluído/Done')
+    if (problems.length > 0) {
+      workerDoneIssues.push(entry)
+      issues.push({
+        rule: 'worker-done-status-hygiene',
+        message: `[${viewport}] worker concluído pós-worker_done em ${entry?.childKey || entry?.threadKey || '?'}: ${problems.join('; ')}`
+      })
+    }
+  }
+  results.push({
+    id: 'worker-done-status-hygiene',
+    ok: workerDoneIssues.length === 0,
+    detail: `${workerTreeStatus.length} worker(s) filho(s) da árvore verificado(s)`
+  })
+
+  const returnTextHygiene = Array.isArray(input.returnTextHygiene) ? input.returnTextHygiene : []
+  const returnTextIssues = []
+  for (const entry of returnTextHygiene) {
+    const viewport = String(entry?.viewport ?? '')
+    const text = String(entry?.text ?? '').replace(/\s+/g, ' ').trim()
+    const full = String(entry?.fullText ?? '').replace(/\s+/g, ' ').trim()
+    if (!text) continue
+    const problems = []
+    const truncated = Boolean(full && full !== text && full.length > text.length)
+    if (truncated && !text.endsWith('…')) problems.push('truncado sem reticência …')
+    if (/[;,:\-–—(·]$/u.test(text)) problems.push('termina em pontuação pendente')
+    if (/[\s,;:\-–—(·]\s*…$/u.test(text)) problems.push('pontuação pendente antes de …')
+    if (problems.length > 0) {
+      returnTextIssues.push(entry)
+      issues.push({
+        rule: 'return-text-hygiene',
+        message: `[${viewport}] ${entry?.selector ?? 'Retorno'} (${entry?.label ?? ''}) "${text.slice(0, 48)}": ${problems.join('; ')}`
+      })
+    }
+  }
+  results.push({
+    id: 'return-text-hygiene',
+    ok: returnTextIssues.length === 0,
+    detail: `${returnTextHygiene.length} texto(s) de Retorno/Pedido verificado(s)`
+  })
+
   return { ok: issues.length === 0, issues, results, collisions }
 }
 

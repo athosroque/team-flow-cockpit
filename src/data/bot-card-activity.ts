@@ -11,6 +11,7 @@ import { CHAT_ORIGIN_FALLBACK_SUBJECT, resolveChatOrigin, type ChatOriginSource 
 import { chatParentKindFor } from './chat-parent'
 import { getPanelStrings, type PanelLocale } from './i18n'
 import { buildContextRingModel, effectiveContextCap } from './usage-rounds'
+import { isWorkerFinishedByReturn, workerDoneReturnDispatchIds, workerTerminalOutcome } from './view-helpers'
 
 export type BotCardLocale = PanelLocale
 export type BotCardPriorityTone = 'worker' | 'chat' | 'handoff' | 'home' | 'idle'
@@ -176,9 +177,14 @@ export function hasLocalBotCardActivity(
   return activity.priorityTone !== 'idle'
 }
 
-export function isRunningExecution(worker: WorkerExecution): boolean {
+export function isRunningExecution(
+  worker: WorkerExecution,
+  relatedWorkers?: readonly WorkerExecution[]
+): boolean {
   if (!worker || typeof worker !== 'object') return false
   if (worker.permissionBlocked === true || worker.interrupted === true) return false
+  if (workerTerminalOutcome(worker)) return false
+  if (isWorkerFinishedByReturn(worker, relatedWorkers)) return false
   const state = typeof worker.state === 'string' ? worker.state.trim().toLowerCase() : ''
   const rawState = typeof worker.rawState === 'string' ? worker.rawState.trim().toLowerCase() : ''
   if (rawState && NON_RUNNING_STATES.has(rawState)) return false
@@ -481,9 +487,11 @@ export function deriveBotCardActivity(input: BotCardActivityInput): BotCardActiv
   }
   for (const session of childSessions) addIdKey(displayedChatIds, session.chatId)
 
+  const returnDoneIds = workerDoneReturnDispatchIds(executions)
   const activeWorkers = executions
     .filter((worker) => !isSessionExecution(worker))
-    .filter(isRunningExecution)
+    .filter((worker) => !returnDoneIds.has(worker.dispatchId.trim().toLowerCase()))
+    .filter((worker) => isRunningExecution(worker))
     .map((worker) => summarizeWorker(worker, nowMs, nowValid, strings, displayedChatIds))
 
   const priorityTone: BotCardPriorityTone =
