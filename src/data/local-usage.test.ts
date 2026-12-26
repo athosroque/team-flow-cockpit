@@ -2088,7 +2088,7 @@ test('Item 176: 2º salto (Validador/Auditor) entra em delegatedSessions na jane
       fromHandle: `orca_session_id:${DEV_CHAT}`,
       toHandle: `orca_session_id:${VAL_CHAT}`,
       subject: 'Validar entrega R1',
-      type: 'handoff',
+      type: 'question',
       createdAt: '2026-12-18 01:40:00'
     })
     fx.insertMessageRecord({
@@ -2100,7 +2100,6 @@ test('Item 176: 2º salto (Validador/Auditor) entra em delegatedSessions na jane
       createdAt: '2026-12-18 00:10:00'
     })
     fx.insertDelegation(OWNER_CHAT, DEV_CHAT, 'msg_root', t(1, 10))
-    fx.insertDelegation(DEV_CHAT, VAL_CHAT, 'msg_val', t(2, 10))
     fx.insertDelegation(DEV_CHAT, OTHER_CHAT, 'msg_old', t(0, 30))
     fx.insertContext({
       id: 'ctx_176_dev',

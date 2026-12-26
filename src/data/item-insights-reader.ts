@@ -604,7 +604,7 @@ function readOutgoingHandoffMessages(
     const placeholders = chunk.map(() => '?').join(', ')
     const rows = queryRows<Record<string, unknown>>(
       orchDb,
-      `SELECT ${selected} FROM messages WHERE LOWER(from_handle) IN (${placeholders}) AND (LOWER(type) IN ('handoff', 'dispatch') OR TRIM(COALESCE(type, '')) = '')`,
+      `SELECT ${selected} FROM messages WHERE LOWER(from_handle) IN (${placeholders}) AND (LOWER(type) IN ('handoff', 'dispatch', 'question') OR TRIM(COALESCE(type, '')) = '')`,
       chunk
     )
     for (const row of rows) {

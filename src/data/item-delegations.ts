@@ -244,7 +244,7 @@ export function createItemDelegationResolver(data: DelegationResolverData): Item
   const messagesBySender = new Map<string, DelegationMessageRef[]>()
   for (const message of messagesById.values()) {
     const type = (message.type ?? '').trim().toLowerCase()
-    if (type && type !== 'handoff' && type !== 'dispatch') continue
+    if (type && type !== 'handoff' && type !== 'dispatch' && type !== 'question') continue
     const sender = sessionFromHandle(message.fromHandle)
     if (!sender) continue
     const list = messagesBySender.get(sender) ?? []

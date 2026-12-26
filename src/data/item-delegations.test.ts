@@ -287,6 +287,50 @@ test('2º salto descobre handoff apenas por mensagem da sessão delegada, sem ed
   assert.deepEqual(resolved.delegatedSessions[1]?.workerDispatchIds, ['ctx_val'])
 })
 
+test('2º salto aceita type=question da sessão delegada e nunca reentra na rootSession', () => {
+  const contexts = [
+    context('ctx_dev', DEV),
+    context('ctx_val', VALIDATOR),
+    context('ctx_b', CYCLE_B)
+  ]
+  const messages = [
+    handoffMessage('msg_root', OWNER, DEV, { createdAtMs: 1_000 }),
+    handoffMessage('msg_question', DEV, VALIDATOR, {
+      type: 'question',
+      createdAtMs: 2_000,
+      subject: 'Validador-Entregas pode validar a entrega?'
+    }),
+    handoffMessage('msg_back_root', DEV, OWNER, {
+      type: 'question',
+      createdAtMs: 2_500,
+      subject: 'Pergunta de volta para a Team lead'
+    }),
+    handoffMessage('msg_status', DEV, CYCLE_B, {
+      type: 'status',
+      createdAtMs: 2_600,
+      subject: 'Status não é delegação'
+    })
+  ]
+  const resolved = resolveItemDelegation({
+    contexts,
+    delegations: [{ source: OWNER, target: DEV, messageId: 'msg_root', lastAtMs: 1_000 }],
+    messages,
+    linkRefs: ['file:msg_root'],
+    rootSessions: [OWNER]
+  })
+  assert.deepEqual(
+    resolved.delegatedSessions.map((session) => [session.sessionId, session.depth, session.sourceSessionId]),
+    [
+      [DEV, 1, OWNER],
+      [VALIDATOR, 2, DEV]
+    ]
+  )
+  assert.equal(resolved.delegatedSessions[1]?.messageId, 'msg_question')
+  assert.equal(resolved.delegatedSessions[1]?.subject, 'Validador-Entregas pode validar a entrega?')
+  assert.equal(resolved.delegatedSessions.some((session) => session.sessionId === OWNER), false)
+  assert.equal(resolved.delegatedSessions.some((session) => session.sessionId === CYCLE_B), false)
+})
+
 test('2º salto: ciclo A -> B -> A termina sem loop e sem duplicar sessões/participantes', () => {
   const contexts = [context('ctx_dev', DEV), context('ctx_val', VALIDATOR)]
   const delegations: DelegationEdgeRef[] = [

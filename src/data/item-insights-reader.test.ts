@@ -1885,13 +1885,13 @@ test('item-insights-reader: 2º salto descobre Validador (edge) e Auditor (mensa
       messageId: valMsg,
       lastAtMs: T(11, 20, 0)
     })
-    // Auditor descoberto só pela mensagem handoff saindo da sessão delegada.
+    // Auditor descoberto só pela mensagem (type=question) saindo da sessão delegada.
     insertMessage(fx, {
       id: audMsg,
       from: `orca_session_id:${devSession}`,
       to: `orca_session_id:${audSession}`,
       subject: 'Auditar entrega R1',
-      type: 'handoff',
+      type: 'question',
       createdAtMs: T(11, 40, 0)
     })
 
