@@ -374,14 +374,22 @@ export function buildWorkerPlusChatRunning() {
       {
         id: 'session-tasks-toggle-visible',
         scopeBot: 'bot-orca-dev',
-        selector: '.thread.session .thread-tasks-toggle',
+        selector: '.thread.session .bot-chat-parent-tasks',
         count: 1,
-        textIncludes: ['▸ ☑ 1/3']
+        textIncludes: ['Tarefas', '1/3'],
+        attrs: { 'data-task-checklist-progress': '1/3' }
       },
       {
         id: 'session-task-toggle-not-duplicated',
         scopeBot: 'bot-orca-dev',
-        selector: '.thread.session .task-checklist-card.is-collapsed',
+        selector: '.thread.session .task-checklist-card',
+        maxCount: 0
+      },
+      {
+        id: 'session-tasks-not-below-workers',
+        scopeBot: 'bot-orca-dev',
+        selector:
+          '.thread-session-details .task-checklist-slot, .thread-session-details .task-checklist-card, .thread-session-details .bot-chat-parent-tasks, .thread.session .thread-tasks-toggle',
         maxCount: 0
       },
       {

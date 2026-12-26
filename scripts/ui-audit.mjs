@@ -420,17 +420,22 @@ async function readExecGraphState(page) {
     const pressed = pressedEl ? pressedEl.getAttribute('data-exec-view') : null
     const graphEl = drawer.querySelector('[data-exec-graph]')
     const selectedNodeId = graphEl ? graphEl.getAttribute('data-exec-graph-selected') || null : null
+    const graphView = graphEl ? graphEl.getAttribute('data-exec-graph-view') || null : null
     const inspector = drawer.querySelector('[data-exec-inspector]')
     const inspectorNodeId = inspector ? inspector.getAttribute('data-exec-inspector-node') || null : null
     const inspectorText = inspector ? (inspector.textContent || '').replace(/\s+/g, ' ').trim() : ''
     return {
       view,
       pressed,
+      graphView,
       selectedNodeId,
       inspectorNodeId,
       inspectorHasContent: inspectorText.length > 0,
       inspectorTextSample: inspectorText.slice(0, 120),
       graphNodeCount: drawer.querySelectorAll('[data-exec-graph-node]').length,
+      chainChipCount: drawer.querySelectorAll('[data-exec-graph-chain-chip="1"]').length,
+      ganttRowCount: drawer.querySelectorAll('[data-exec-gantt-row]').length,
+      ganttPhaseCount: drawer.querySelectorAll('[data-exec-graph-phase]').length,
       listRowCount: drawer.querySelectorAll('.exec-list .exec-row[data-exec-dispatch]').length
     }
   })
@@ -699,6 +704,21 @@ async function collectAntiDuplicationData(page) {
       const workerSubLineDispatchIds = Array.from(card.querySelectorAll('.bot-worker-sub-line'))
         .map((line) => line.getAttribute('data-worker-dispatch') || '')
         .filter(Boolean)
+      const parentTasksDuplicates = []
+      for (const node of card.querySelectorAll('.bot-chat-node')) {
+        const nodeKey = node.getAttribute('data-chat-node') || 'chat-node'
+        const dupOutsideBar = node.querySelectorAll(
+          ':scope > .thread-session-details .task-checklist-slot, :scope > .thread-session-details .task-checklist-card, :scope > .thread-session-details .bot-chat-parent-tasks, :scope > .thread-session-details .thread-tasks-toggle, :scope > .thread.session > .thread-tasks-toggle'
+        ).length
+        const legacyOutsideBar = node.querySelectorAll(':scope > .bot-chat-children .thread-session-details .bot-chat-parent-tasks').length
+        if (dupOutsideBar > 0 || legacyOutsideBar > 0) parentTasksDuplicates.push(nodeKey)
+      }
+      if (parentTasksDuplicates.length === 0) {
+        const sessionToggleCount = Array.from(card.querySelectorAll('.thread.session .thread-tasks-toggle')).filter(
+          (toggle) => !toggle.closest('.thread-session-details')
+        ).length
+        if (sessionToggleCount > 0) parentTasksDuplicates.push(`session-toggle:${card.getAttribute('data-bot-card') || 'bot'}`)
+      }
       const activityHead = card.querySelector('.bot-activity-head')
       const activityHeadText = (activityHead?.textContent || '').replace(/\s+/g, ' ').trim()
       const cleanHomeTooltipCount = Array.from(card.querySelectorAll('[title]')).filter((el) =>
@@ -714,6 +734,7 @@ async function collectAntiDuplicationData(page) {
         workerThreads,
         sessionThreads,
         taskToggleDuplicates,
+        parentTasksDuplicates,
         workerSubLineDispatchIds,
         activityHeadText,
         activityPillCount: card.querySelectorAll('.bot-activity-pill').length,
@@ -974,6 +995,24 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
       addOverflowEntry('.drawer .insights-audit-head', document.querySelector('#drawer .insights-audit-head'))
       addOverflowEntry('.drawer .exec-dag', document.querySelector('#drawer .exec-dag'))
       addOverflowEntry('.drawer .exec-inspector', document.querySelector('#drawer .exec-inspector'))
+      for (const chain of document.querySelectorAll('#drawer .exec-graph-chain')) {
+        addOverflowEntry('.drawer .exec-graph-chain', chain)
+        for (const chip of chain.querySelectorAll('.exec-graph-chain-chip')) {
+          addOverflowEntry('.drawer .exec-graph-chain-chip', chip)
+        }
+      }
+      for (const gantt of document.querySelectorAll('#drawer .exec-graph-gantt')) {
+        addOverflowEntry('.drawer .exec-graph-gantt', gantt)
+      }
+      for (const row of document.querySelectorAll('#drawer .exec-graph-gantt-row')) {
+        addOverflowEntry('.drawer .exec-graph-gantt-row', row)
+        for (const track of row.querySelectorAll('.exec-graph-gantt-track')) {
+          addOverflowEntry('.drawer .exec-graph-gantt-track', track)
+        }
+      }
+      for (const phase of document.querySelectorAll('#drawer .exec-graph-gantt-phase')) {
+        addOverflowEntry('.drawer .exec-graph-gantt-phase', phase)
+      }
       addOverflowEntry(
         '.drawer .task-checklist-progress',
         document.querySelector('#drawer .task-checklist-progress')
@@ -1120,8 +1159,7 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         addGroup('drawer-exec-inspector', drawerEl.querySelector('.exec-inspector'))
         for (const graphEl of drawerEl.querySelectorAll('[data-exec-graph]')) {
           if (!isVisible(graphEl)) continue
-          const svgEl = graphEl.querySelector('.exec-graph-svg')
-          const containerRect = svgEl ? rectOf(svgEl) : rectOf(graphEl)
+          const containerRect = rectOf(graphEl)
           const nodeItems = []
           for (const nodeEl of graphEl.querySelectorAll('[data-exec-graph-node]')) {
             if (!isVisible(nodeEl)) continue
@@ -1145,6 +1183,29 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
               container: labelOf(graphEl),
               items: nodeItems
             })
+          }
+          for (const chainEl of graphEl.querySelectorAll('.exec-graph-chain')) {
+            if (!isVisible(chainEl)) continue
+            addGroup(`exec-graph-chain:${labelOf(chainEl).slice(0, 50)}`, chainEl)
+            for (const chipEl of chainEl.querySelectorAll('.exec-graph-chain-chip')) {
+              if (!isVisible(chipEl)) continue
+              addGroup('exec-graph-chain-chips', chipEl)
+            }
+          }
+          for (const ganttEl of graphEl.querySelectorAll('.exec-graph-gantt')) {
+            if (!isVisible(ganttEl)) continue
+            const ganttWindow = ganttEl.getAttribute('data-exec-gantt-window') || labelOf(ganttEl).slice(0, 40)
+            addGroup(`exec-graph-gantt:${ganttWindow}`, ganttEl)
+            for (const rowEl of ganttEl.querySelectorAll('.exec-graph-gantt-row')) {
+              if (!isVisible(rowEl)) continue
+              addGroup('exec-graph-gantt-rows', rowEl)
+              const trackEl = rowEl.querySelector('.exec-graph-gantt-track')
+              if (trackEl && isVisible(trackEl)) addGroup('exec-graph-gantt-tracks', trackEl)
+            }
+            for (const phasesEl of graphEl.querySelectorAll('.exec-graph-gantt-phases')) {
+              if (!isVisible(phasesEl)) continue
+              addGroup(`exec-graph-gantt-phases:${phasesEl.getAttribute('data-exec-gantt-phases') || 'phases'}`, phasesEl)
+            }
           }
         }
         for (const handoff of drawerEl.querySelectorAll('.exec-handoff')) {
@@ -1258,27 +1319,21 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
       }
 
       const tasksAlignments = []
-      for (const slot of document.querySelectorAll('.task-checklist-slot.bot-chat-tasks-aligned')) {
-        if (!isVisible(slot)) continue
-        const sessionThread =
-          slot.parentElement && slot.parentElement.matches && slot.parentElement.matches('.thread.session')
-            ? slot.parentElement
-            : null
-        const card = slot.closest('.bot-card[data-bot-card]')
-        const scope = sessionThread ?? card
-        if (!scope) continue
-        const worker = sessionThread
-          ? sessionThread.closest('.bot-chat-node')?.querySelector('.bot-chat-child .thread.is-worker-linked')
-          : card.querySelector('.bot-chat-child .thread.is-worker-linked')
-        if (!worker || !isVisible(worker)) continue
+      for (const bar of document.querySelectorAll('.bot-secondary-chat-row.bot-chat-parent')) {
+        if (!isVisible(bar)) continue
+        const tasks = bar.querySelector(':scope > .bot-chat-parent-tasks')
+        if (!tasks || !isVisible(tasks)) continue
+        const node = bar.closest('.bot-chat-node')
+        const children = node ? node.querySelector(':scope > .bot-chat-children') : null
         tasksAlignments.push({
           viewport,
-          selector: '.bot-chat-tasks-aligned',
-          label: labelOf(slot),
-          scope: sessionThread ? 'session' : 'card',
-          workerKey: worker.getAttribute('data-thread-key') || '',
-          slot: rectOf(slot),
-          worker: rectOf(worker)
+          selector: '.bot-chat-parent-tasks',
+          label: labelOf(tasks),
+          scope: 'parent-bar',
+          parentKey: bar.getAttribute('data-chat-parent') || '',
+          slot: rectOf(tasks),
+          bar: rectOf(bar),
+          childrenTop: children && isVisible(children) ? rectOf(children).top : null
         })
       }
 
@@ -1288,16 +1343,14 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         const toggle = details.querySelector(':scope > .thread-session-extra > .thread-session-toggle')
         if (!toggle || !isVisible(toggle)) continue
         const node = details.closest('.bot-chat-node')
-        const tasks = details.querySelector(':scope > .task-checklist-slot.bot-chat-tasks-aligned')
         const workerCard = node
           ? node.querySelector('.bot-chat-children .bot-chat-child .thread.is-worker-linked')
           : null
-        const referenceEl =
-          tasks && isVisible(tasks) ? tasks : workerCard && isVisible(workerCard) ? workerCard : null
+        const referenceEl = workerCard && isVisible(workerCard) ? workerCard : null
         if (!referenceEl) continue
         sessionToggleAlignments.push({
           viewport,
-          scope: referenceEl === tasks ? 'tasks' : 'subcard',
+          scope: 'subcard',
           toggleKey: details.getAttribute('data-thread-key') || '',
           toggle: rectOf(toggle),
           reference: rectOf(referenceEl),
@@ -1319,7 +1372,7 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
             label: labelOf(detailsEl),
             rect: rectOf(detailsEl)
           })
-          for (const selector of ['.thread-session-extra', '.task-checklist-slot', '.thread-body']) {
+          for (const selector of ['.thread-session-extra', '.thread-body']) {
             for (const el of detailsEl.querySelectorAll(selector)) {
               if (!isVisible(el)) continue
               details.push({ selector, label: labelOf(el), rect: rectOf(el) })

@@ -1,3 +1,4 @@
+import { normalizeChatParentKey } from '../data/chat-parent'
 import type { PanelStrings } from '../data/i18n'
 import { hasTaskChecklist, isTaskChecklistExpandable, renderTaskChecklistHtml, resolveTaskChecklistExpanded, toggleTaskChecklistKey, type TaskChecklistRenderOptions, type TaskChecklistScope } from '../data/task-checklist-view'
 import { type BotNode, type SessionTaskChecklist, type TaskFlowItem, type WorkerExecution } from '../types'
@@ -61,6 +62,92 @@ export function taskChecklistSlotHtml(
   const surfaceAttr = surface === 'recent' ? ' data-task-checklist-surface="recent"' : ''
   const slotClass = extraClass ? `task-checklist-slot ${esc(extraClass)}` : 'task-checklist-slot'
   return `<div class="${slotClass}" data-task-checklist-slot="${esc(key)}"${surfaceAttr} data-task-checklist-scope="${esc(scope)}" data-task-checklist-owner="${esc(owner)}" data-task-checklist-default="${defaultExpanded ? 'expanded' : 'collapsed'}" data-task-checklist-compact="${compact ? '1' : '0'}">${card}</div>`
+}
+
+function chatParentSessionMatches(worker: WorkerExecution, botId: string, key: string): boolean {
+  const ids = new Set<string>()
+  for (const raw of [worker.chatId, worker.dispatchId]) {
+    const normalized = normalizeChatParentKey(raw)
+    if (normalized) ids.add(normalized)
+  }
+  const prefix = `session:${botId.toLowerCase()}:`
+  const dispatch = (worker.dispatchId ?? '').trim()
+  if (dispatch.toLowerCase().startsWith(prefix)) {
+    const suffix = normalizeChatParentKey(dispatch.slice(prefix.length))
+    if (suffix) ids.add(suffix)
+  }
+  return ids.has(key)
+}
+
+export function resolveChatParentTasks(chatKey: string): SessionTaskChecklist | undefined {
+  const key = normalizeChatParentKey(chatKey)
+  const snap = typeof panelState === 'undefined' ? null : panelState.snapshot
+  if (!key || !snap) return undefined
+  for (const bot of snap.bots) {
+    const recent = bot.recentNonHomeChat
+    if (recent && hasTaskChecklist(recent.tasks)) {
+      const ids = [recent.chatId, recent.sessionId].map(normalizeChatParentKey)
+      if (ids.includes(key)) return recent.tasks
+    }
+    for (const worker of bot.activeWorkers) {
+      if (worker.kind !== 'session' || !hasTaskChecklist(worker.tasks)) continue
+      if (chatParentSessionMatches(worker, bot.id, key)) return worker.tasks
+    }
+  }
+  return undefined
+}
+
+function taskCount(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0
+}
+
+export function isTaskChecklistComplete(checklist: SessionTaskChecklist | null | undefined): boolean {
+  if (!hasTaskChecklist(checklist)) return false
+  return taskCount(checklist.done) >= taskCount(checklist.total)
+}
+
+function parentTaskCurrentTitle(checklist: SessionTaskChecklist): string {
+  const explicit = (checklist.currentTitle ?? '').trim()
+  if (explicit) return explicit
+  const steps = Array.isArray(checklist.steps) ? checklist.steps : []
+  return (steps.find((step) => step?.status === 'in_progress')?.title ?? '').trim()
+}
+
+export function parentTasksDetailsHtml(
+  kind: 'handoff' | 'chat',
+  chatKey: string,
+  checklist: SessionTaskChecklist | null | undefined,
+  str: PanelStrings
+): string {
+  if (!hasTaskChecklist(checklist)) return ''
+  const done = taskCount(checklist.done)
+  const total = taskCount(checklist.total)
+  const currentTitle = parentTaskCurrentTitle(checklist)
+  const current = currentTitle
+    ? `<span class="bot-chat-parent-tasks-current" title="${esc(currentTitle)}">· ${esc(currentTitle)}</span>`
+    : ''
+  const summaryTitle = currentTitle
+    ? `${str.tasksTitle} · ${currentTitle} · ${done}/${total}`
+    : `${str.tasksTitle} · ${done}/${total}`
+  const left = `<span class="bot-chat-parent-tasks-left"><span class="bot-chat-parent-tasks-icon" aria-hidden="true">≡</span> <span class="bot-chat-parent-tasks-label">${esc(str.tasksTitle)}</span>${current ? ` ${current}` : ''}</span>`
+  const count = `<span class="bot-chat-parent-tasks-count">${done}/${total}</span>`
+  const attrs = `class="bot-chat-parent-tasks" data-chat-parent-tasks="${esc(chatKey)}" data-chat-parent-tasks-kind="${kind}" data-dom-key="chat-parent-tasks:${esc(chatKey)}" data-task-checklist-progress="${done}/${total}"`
+  if (!isTaskChecklistExpandable(checklist)) {
+    return `<div ${attrs} data-chat-parent-tasks-static="1"><div class="bot-chat-parent-tasks-summary is-static" title="${esc(summaryTitle)}">${left}<span class="bot-chat-parent-tasks-right">${count}</span></div></div>`
+  }
+  const body = renderTaskChecklistHtml(checklist, {
+    key: `chat-parent:${chatKey}`,
+    context: 'bot-chat',
+    expanded: true,
+    label: str.tasksTitle,
+    expandLabel: str.tasksExpand,
+    collapseLabel: str.tasksCollapse,
+    summaryOnlyLabel: str.tasksSummaryOnlyHint,
+    moreStepsLabel: str.tasksMoreSteps,
+    compact: true,
+    hideHead: true
+  }).replace('class="task-checklist-card', 'class="bot-chat-parent-tasks-checklist')
+  return `<details ${attrs}><summary class="bot-chat-parent-tasks-summary" title="${esc(summaryTitle)}">${left}<span class="bot-chat-parent-tasks-right">${count} <span class="bot-chat-parent-tasks-chev" aria-hidden="true">▸</span></span></summary><div class="bot-chat-parent-tasks-body">${body}</div></details>`
 }
 
 export function workerChecklistOwnerId(worker: WorkerExecution): string {

@@ -2,11 +2,12 @@ import { agentIconFor } from '../data/agent-icons'
 import { deterministicAccentFor, mascotAssetFor } from '../data/bot-registry'
 import {
   buildExecutionGraph,
-  EXEC_GRAPH_NODE_HEIGHT,
-  EXEC_GRAPH_NODE_WIDTH,
   resolveWorkerAgentIconSrc,
   selectInitialExecutionNodeId,
   type ExecutionGraph,
+  type ExecutionGraphChainChip,
+  type ExecutionGraphGanttPhase,
+  type ExecutionGraphGanttRow,
   type ExecutionGraphNode
 } from '../data/execution-graph'
 import { translateUiTextToEnglish, type PanelLocale, type PanelStrings } from '../data/i18n'
@@ -36,7 +37,7 @@ import {
   shortModelDisplayName,
   shortModelName
 } from '../data/view-helpers'
-import type { BotNode, ItemInsights, TaskFlowItem, TokenRoundSeries, TokenUsageSummary } from '../types'
+import type { AvatarSource, BotNode, ItemInsights, TaskFlowItem, TokenRoundSeries, TokenUsageSummary } from '../types'
 import { roundBarsHtml } from './charts'
 import {
   assetUrl,
@@ -47,7 +48,7 @@ import {
   panelStrings,
   relativeNow
 } from './shared'
-import { panelState } from './state'
+import { isTerminalItemStatus, panelState, resolveS5BotAvatar } from './state'
 import { relativeAgo, shortBrtTime } from './time-format'
 
 function localizeText(text: string, locale: PanelLocale): string {
@@ -667,8 +668,15 @@ function renderInspector(args: {
           ? renderHandoffInspectorRow(node, item, ownerBot, str, now)
           : renderRootInspectorRow(node, item, str, now)
   const telemetryState = itemTelemetryState(item.usage)
+  const nodeRunning =
+    node.kind === 'worker'
+      ? node.inProgress === true ||
+        node.statusTone === 'st-work' ||
+        /executando|working|running/i.test(node.statusLabel)
+      : node.statusTone === 'st-work'
+  const liveSuppressed = isTerminalItemStatus(item.status) || !nodeRunning
   const telemetryBadge =
-    telemetryState === 'live'
+    telemetryState === 'live' && !liveSuppressed
       ? `<span class="exec-inspector-telemetry is-live" data-telemetry-state="live" title="${esc(str.locale === 'en' ? 'Telemetry live while the item is running' : 'Telemetria ao vivo enquanto o item está em andamento')}">${str.locale === 'en' ? 'live' : 'ao vivo'}</span>`
       : telemetryState === 'partial'
         ? `<span class="exec-inspector-telemetry is-partial" data-telemetry-state="partial" title="${esc(str.locale === 'en' ? 'Partial telemetry: some participant has no reading' : 'Telemetria parcial: algum participante sem leitura')}">${str.locale === 'en' ? 'partial' : 'parcial'}</span>`
@@ -689,36 +697,6 @@ function safeHexColor(value: string | undefined): string {
   return /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(clean) ? clean : ''
 }
 
-function nodeAvatarInitial(name: string): string {
-  const clean = (name ?? '').replace(/^R\d+\s*·\s*/i, '').trim()
-  const match = /[\p{L}\p{N}]/u.exec(clean)
-  return (match?.[0] ?? '?').toUpperCase()
-}
-
-function renderNodeAvatarSvg(node: ExecutionGraphNode, clipId: string): string {
-  if (node.kind === 'worker') {
-    const radius = 11
-    const cx = 20
-    const cy = 20
-    const iconSrc = resolveWorkerAgentIconSrc({
-      agentIconSrc: node.agentIconSrc,
-      agent: node.agent ?? node.timelineNode?.agent,
-      model: node.usage?.model
-    })
-    return `<clipPath id="${esc(clipId)}"><circle cx="${cx}" cy="${cy}" r="${radius}" /></clipPath><circle class="exec-graph-node-avatar-bg" cx="${cx}" cy="${cy}" r="${radius}" /><image class="exec-graph-node-avatar-img exec-graph-node-agent-icon" href="${esc(assetUrl(iconSrc))}" x="${cx - radius}" y="${cy - radius}" width="${radius * 2}" height="${radius * 2}" preserveAspectRatio="xMidYMid meet" clip-path="url(#${esc(clipId)})" />`
-  }
-  const name = node.botName || node.label || node.roleTag || '?'
-  const src = (node.avatar?.src ?? '').trim()
-  if (/^data:image\//i.test(src)) {
-    const radius = 11
-    const cx = 20
-    const cy = 20
-    return `<clipPath id="${esc(clipId)}"><circle cx="${cx}" cy="${cy}" r="${radius}" /></clipPath><circle class="exec-graph-node-avatar-bg" cx="${cx}" cy="${cy}" r="${radius}" /><image class="exec-graph-node-avatar-img" href="${esc(src)}" x="${cx - radius}" y="${cy - radius}" width="${radius * 2}" height="${radius * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${esc(clipId)})" />`
-  }
-  const accent = safeHexColor(node.accentHex)
-  return `<circle class="exec-graph-node-avatar-fallback" cx="20" cy="20" r="11"${accent ? ` fill="${esc(accent)}"` : ''} /><text class="exec-graph-node-initial" x="20" y="24" text-anchor="middle">${esc(nodeAvatarInitial(name))}</text>`
-}
-
 function renderGraphLegend(str: PanelStrings): string {
   const items: Array<[string, string]> = [
     ['blue', str.execLegendRoot],
@@ -735,55 +713,141 @@ function renderGraphLegend(str: PanelStrings): string {
     .join('')}</div>`
 }
 
-function renderGraphNodeSvg(
-  node: ExecutionGraphNode,
-  selected: boolean,
-  str: PanelStrings,
-  index: number
-): string {
-  const label = node.labelText || node.label
-  const subtitle = node.subtitleText || node.subtitle
-  const badge = node.badgeText || node.badge
-  const role = node.roleText || node.roleTag || ''
-  const clampedPct = Math.max(0, Math.min(100, Number.isFinite(node.contextBarPct) ? node.contextBarPct : 0))
-  const measured = node.contextMeasured === true
-  const contextText = measured
-    ? `${Math.round(Number.isFinite(node.peakPct) ? (node.peakPct as number) : clampedPct)}% ctx`
-    : ''
-  const fullTitle = [node.label, node.roleTag, node.statusLabel, contextText, node.subtitle]
-    .filter(Boolean)
-    .join(' · ')
-  const ariaLabel = [node.label, node.statusLabel, node.subtitle].filter(Boolean).join(' · ')
-  const trackWidth = EXEC_GRAPH_NODE_WIDTH - 20
-  const fillWidth = measured
-    ? Math.max(0, Math.min(trackWidth, Math.round(((trackWidth * clampedPct) / 100) * 100) / 100))
-    : 0
-  const fillClass = `exec-graph-node-bar-fill${clampedPct >= 50 || node.tone === 'amber' || node.contextAlert === true ? ' is-alert' : ''}`
-  const aria = localizeText(ariaLabel, str.locale)
-  const title = localizeText(fullTitle, str.locale)
-  const clipId = `exec-graph-avatar-${index}`
-  const nameLengthAttr = node.labelCondensed
-    ? ` textLength="${EXEC_GRAPH_NODE_WIDTH - 46}" lengthAdjust="spacingAndGlyphs"`
-    : ''
-  return `<g class="exec-graph-node tone-${node.tone}${selected ? ' is-selected' : ''}" data-exec-graph-node="${esc(node.id)}" data-exec-node-kind="${node.kind}" data-exec-node-role="${esc(node.roleTag ?? '')}" data-tone="${node.tone}" data-selected="${selected ? 'true' : 'false'}" data-ctx-measured="${measured ? 'true' : 'false'}" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${esc(aria)}" transform="translate(${node.x} ${node.y})"><title>${esc(title)}</title><rect class="exec-graph-node-halo" x="-3" y="-3" width="${EXEC_GRAPH_NODE_WIDTH + 6}" height="${EXEC_GRAPH_NODE_HEIGHT + 6}" rx="12" /><rect class="exec-graph-node-box" x="0" y="0" width="${EXEC_GRAPH_NODE_WIDTH}" height="${EXEC_GRAPH_NODE_HEIGHT}" rx="9" />${renderNodeAvatarSvg(node, clipId)}<text class="exec-graph-node-name" x="36" y="20"${nameLengthAttr}>${esc(label)}</text><text class="exec-graph-node-role" x="36" y="34">${esc(role)}</text><text class="exec-graph-node-badge" x="${EXEC_GRAPH_NODE_WIDTH - 10}" y="34" text-anchor="end">${esc(badge)}</text><text class="exec-graph-node-sub" x="10" y="47">${esc(subtitle)}</text><rect class="exec-graph-node-bar-track${measured ? '' : ' is-unmeasured'}" x="10" y="55" width="${trackWidth}" height="4" rx="2" />${measured ? `<rect class="${fillClass}" x="10" y="55" width="${fillWidth}" height="4" rx="2" />` : ''}</g>`
+function resolveAvatarForNode(
+  botId: string | undefined,
+  botName: string | undefined,
+  fallback: ExecutionGraphNode['avatar']
+): AvatarSource {
+  const cached = resolveS5BotAvatar(botId, botName)
+  if (cached) return cached
+  const src = typeof fallback?.src === 'string' ? fallback.src.trim() : ''
+  if (src) {
+    return {
+      kind: fallback?.kind ?? (src.startsWith('data:') ? 'data' : 'asset'),
+      src
+    }
+  }
+  return { kind: 'fallback', src: null }
 }
 
-function renderGraphSvg(
+function nodeAccentHex(
+  botId: string | undefined,
+  botName: string | undefined,
+  accentHex: string | undefined,
+  fallbackKey: string | undefined
+): string {
+  const clean = safeHexColor(accentHex)
+  if (clean) return clean
+  return deterministicAccentFor(botId || botName || fallbackKey || 'bot')
+}
+
+function renderChainChipHtml(
+  chip: ExecutionGraphChainChip,
+  selectedId: string | null,
+  str: PanelStrings
+): string {
+  const selected = chip.nodeId === selectedId
+  const avatar = resolveAvatarForNode(chip.botId, chip.botName ?? chip.label, chip.avatar)
+  const accent = nodeAccentHex(chip.botId, chip.botName, chip.accentHex, chip.nodeId)
+  const avatarMarkup = avatarHtml(avatar, accent, chip.botName || chip.label || 'Bot', 'xs')
+  const aria = localizeText(chip.ariaLabel, str.locale)
+  const title = localizeText(chip.title, str.locale)
+  return `<div class="exec-graph-chain-chip tone-${chip.tone}${selected ? ' is-selected' : ''}" data-exec-graph-node="${esc(chip.nodeId)}" data-exec-node-id="${esc(chip.nodeId)}" data-exec-graph-chain-chip="1" data-exec-node-kind="${chip.kind}" data-exec-node-role="${esc(chip.roleLabel)}" data-tone="${chip.tone}" data-selected="${selected ? 'true' : 'false'}" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${esc(aria)}" title="${esc(title)}"><span class="exec-graph-chain-avatar" aria-hidden="true">${avatarMarkup}</span><span class="exec-graph-chain-name">${esc(chip.label)}</span></div>`
+}
+
+function renderGanttIconHtml(entry: ExecutionGraphGanttPhase): string {
+  if (entry.iconKind === 'agent') {
+    const src = resolveWorkerAgentIconSrc({ agentIconSrc: entry.agentIconSrc })
+    return `<img class="exec-icon exec-graph-node-agent-icon exec-graph-gantt-icon" src="${esc(assetUrl(src))}" alt="" loading="lazy" draggable="false" />`
+  }
+  const avatar = resolveAvatarForNode(entry.botId, entry.botName ?? entry.label, entry.avatar)
+  const accent = nodeAccentHex(entry.botId, entry.botName, entry.accentHex, entry.nodeId)
+  return avatarHtml(avatar, accent, entry.botName || entry.label || 'Bot', 'xs')
+}
+
+function renderGanttPhaseHtml(
+  phase: ExecutionGraphGanttPhase,
+  selectedId: string | null,
+  str: PanelStrings,
+  position: 'previous' | 'following'
+): string {
+  const selected = phase.nodeId === selectedId
+  const aria = localizeText(phase.ariaLabel, str.locale)
+  const title = localizeText(phase.title, str.locale)
+  const edgeAttrs = phase.incomingEdgeId
+    ? ` data-exec-graph-edge="${esc(phase.incomingEdgeId)}" data-edge-kind="${esc(phase.incomingEdgeKind ?? '')}"`
+    : ''
+  return `<div class="exec-graph-gantt-phase tone-${phase.tone}${selected ? ' is-selected' : ''}" data-exec-graph-node="${esc(phase.nodeId)}" data-exec-node-id="${esc(phase.nodeId)}" data-exec-graph-phase="${position}" data-exec-node-kind="${phase.kind}" data-exec-node-role="${esc(phase.roleLabel)}" data-tone="${phase.tone}" data-selected="${selected ? 'true' : 'false'}" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${esc(aria)}" title="${esc(title)}"${edgeAttrs}>${renderGanttIconHtml(phase)}<span class="exec-graph-gantt-phase-label">${esc(phase.label)}</span><span class="exec-graph-gantt-phase-range">${esc(phase.rangeLabel)}</span><span class="exec-graph-gantt-phase-dur">${esc(phase.durationLabel)}</span></div>`
+}
+
+function renderGanttRowHtml(
+  row: ExecutionGraphGanttRow,
+  selectedId: string | null,
+  str: PanelStrings
+): string {
+  const selected = row.nodeId === selectedId
+  const left = Number.isFinite(row.leftPct) ? Math.min(100, Math.max(0, row.leftPct)) : 0
+  const width = Number.isFinite(row.widthPct) ? Math.min(100, Math.max(0, row.widthPct)) : 0
+  const aria = localizeText(row.ariaLabel, str.locale)
+  const title = localizeText(row.title, str.locale)
+  const edgeAttrs = row.incomingEdgeId
+    ? ` data-exec-graph-edge="${esc(row.incomingEdgeId)}" data-edge-kind="${esc(row.incomingEdgeKind ?? '')}"`
+    : ''
+  return `<div class="exec-graph-gantt-row tone-${row.tone}${selected ? ' is-selected' : ''}" data-exec-graph-node="${esc(row.nodeId)}" data-exec-node-id="${esc(row.nodeId)}" data-exec-gantt-row="${esc(row.nodeId)}" data-exec-node-kind="${row.kind}" data-exec-node-role="${esc(row.roleLabel)}" data-tone="${row.tone}" data-selected="${selected ? 'true' : 'false'}" data-ctx-measured="${row.contextMeasured ? 'true' : 'false'}" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${esc(aria)}" title="${esc(title)}"${edgeAttrs}><span class="exec-graph-gantt-name">${renderGanttIconHtml(row)}<span class="exec-graph-gantt-label">${esc(row.label)}</span></span><span class="exec-graph-gantt-track" data-exec-gantt-track="1"><span class="exec-graph-gantt-bar tone-${row.tone}${row.contextAlert ? ' is-alert' : ''}" data-exec-gantt-bar="1" style="left:${esc(String(left))}%;width:${esc(String(width))}%">${row.barText ? `<span class="exec-graph-gantt-bar-text">${esc(row.barText)}</span>` : ''}</span></span><span class="exec-graph-gantt-dur">${esc(row.durationLabel)}</span></div>`
+}
+
+function renderMacroChainHtml(
   graph: ExecutionGraph,
   selectedId: string | null,
   str: PanelStrings
 ): string {
-  const edges = graph.edges
-    .map((edge) => {
-      const edgeLabel = edge.label ? localizeText(edge.label, str.locale) : ''
-      return `<g class="exec-graph-link tone-${edge.tone}${edge.kind === 'handoff' ? ' is-handoff' : ''}" data-exec-graph-edge="${esc(edge.id)}" data-edge-kind="${edge.kind}"><path class="exec-graph-edge" d="${esc(edge.path)}" /><polygon class="exec-graph-arrow" points="${esc(edge.arrowPoints)}" />${edgeLabel ? `<text class="exec-graph-edge-label" x="${edge.labelX}" y="${edge.labelY}" text-anchor="middle">${esc(edgeLabel)}</text>` : ''}</g>`
-    })
+  const chips = graph.macroChain
+  if (!chips || chips.length === 0) return ''
+  const arrow = '<span class="exec-graph-chain-arrow" aria-hidden="true">→</span>'
+  return `<div class="exec-graph-chain" data-exec-graph-chain="1" role="group" aria-label="${esc(str.execChainAria(chips.length))}">${chips
+    .map((chip) => renderChainChipHtml(chip, selectedId, str))
+    .join(arrow)}</div>`
+}
+
+function renderGanttHtml(
+  graph: ExecutionGraph,
+  selectedId: string | null,
+  str: PanelStrings
+): string {
+  const gantt = graph.gantt
+  if (!gantt || gantt.rows.length === 0) return ''
+  const pauseHtml =
+    gantt.hasLongPause && gantt.gapMs > 0
+      ? `<span class="exec-graph-gantt-pause" data-exec-gantt-pause="1" title="${esc(str.execGanttPause(gantt.gapLabel))}">⏸ ${esc(str.execGanttPause(gantt.gapLabel))}</span>`
+      : ''
+  const previousHtml =
+    gantt.previousPhases.length > 0
+      ? `<div class="exec-graph-gantt-phases" data-exec-gantt-phases="previous" role="group" aria-label="${esc(str.execGanttPreviousPhase)}"><span class="exec-graph-gantt-phases-label">${esc(str.execGanttPreviousPhase)}</span>${gantt.previousPhases
+          .map((phase) => renderGanttPhaseHtml(phase, selectedId, str, 'previous'))
+          .join('')}${pauseHtml}</div>`
+      : ''
+  const followingHtml =
+    gantt.followingPhases.length > 0
+      ? `<div class="exec-graph-gantt-phases" data-exec-gantt-phases="following" role="group" aria-label="${esc(str.execGanttFollowingPhase)}"><span class="exec-graph-gantt-phases-label">${esc(str.execGanttFollowingPhase)}</span>${gantt.followingPhases
+          .map((phase) => renderGanttPhaseHtml(phase, selectedId, str, 'following'))
+          .join('')}${previousHtml ? '' : pauseHtml}</div>`
+      : ''
+  const showAxis = gantt.rows.length > 1 && gantt.axisTicks.length > 0
+  const axis = showAxis
+    ? `<div class="exec-graph-gantt-axis" data-exec-gantt-axis="1" role="group" aria-label="${esc(str.execGanttAxisLabel)}"><span class="exec-graph-gantt-axis-gutter" aria-hidden="true"></span><div class="exec-graph-gantt-axis-track">${gantt.axisTicks
+        .map(
+          (tick) =>
+            `<span class="exec-graph-gantt-tick" data-exec-gantt-tick="1" style="left:${esc(String(tick.leftPct))}%">${esc(tick.label)}</span>`
+        )
+        .join('')}</div><span class="exec-graph-gantt-axis-unit">BRT</span></div>`
+    : ''
+  const rowsHtml = gantt.rows
+    .map((row) => renderGanttRowHtml(row, selectedId, str))
     .join('')
-  const nodes = graph.nodes
-    .map((node, index) => renderGraphNodeSvg(node, node.id === selectedId, str, index))
-    .join('')
-  const aria = str.execGraphAria(graph.nodes.length)
-  return `<svg class="exec-graph-svg" viewBox="0 0 ${graph.width} ${graph.height}" role="group" aria-label="${esc(aria)}" preserveAspectRatio="xMidYMid meet" focusable="false">${edges}${nodes}</svg>`
+  const windowTitle = gantt.windowLabel
+    ? ` title="${esc(str.execGanttWindowTitle(gantt.windowLabel))}"`
+    : ''
+  return `${previousHtml}<div class="exec-graph-gantt" data-exec-gantt="1" data-exec-gantt-rows="${gantt.rows.length}" data-exec-gantt-window="${esc(gantt.windowLabel)}" data-exec-gantt-pause="${gantt.hasLongPause ? '1' : '0'}" role="group" aria-label="${esc(str.execGanttAria(gantt.rows.length))}"${windowTitle}>${axis}${rowsHtml}</div>${followingHtml}`
 }
 
 function graphInputFor(
@@ -866,10 +930,11 @@ export function renderExecutionGraphBlockHtml(args: {
   const selectedId = resolveSelection(graph)
   const selectedNode = graph.nodes.find((node) => node.id === selectedId) ?? null
   const now = relativeNow()
-  const svg = renderGraphSvg(graph, selectedId, str)
-  const legend = renderGraphLegend(str)
+  const chain = renderMacroChainHtml(graph, selectedId, str)
+  const gantt = renderGanttHtml(graph, selectedId, str)
+  const legend = graph.gantt.rows.length > 0 ? renderGraphLegend(str) : ''
   const inspector = selectedNode
     ? renderInspector({ node: selectedNode, item, ownerBot, str, now })
     : ''
-  return `<div class="block exec-block" data-dom-key="exec-block:${number}" data-exec-view-active="graph">${headHtml}<div class="exec-dag" data-exec-graph="1" data-exec-graph-selected="${esc(selectedId ?? '')}" data-exec-graph-count="${graph.nodes.length}">${legend}${svg}${inspector}</div></div>`
+  return `<div class="block exec-block" data-dom-key="exec-block:${number}" data-exec-view-active="graph">${headHtml}<div class="exec-dag" data-exec-graph="1" data-exec-graph-view="chain-gantt" data-exec-graph-selected="${esc(selectedId ?? '')}" data-exec-graph-count="${graph.nodes.length}">${chain}${gantt}${legend}${inspector}</div></div>`
 }

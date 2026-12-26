@@ -2359,7 +2359,8 @@ test('Item 145 Estágio 2: título longo com HTML especial é escapado sem XSS e
     assert.ok(card.indexOf('data-bot-row-foot="bot-xss"') < card.indexOf('data-recent-chat-slot="bot-xss"'))
 
     const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
-    assert.equal(css.includes('dashed'), false)
+    const cssWithoutGanttPhase = css.replace(/\.exec-graph-gantt-phase\s*\{[^}]*\}/gs, '')
+    assert.equal(cssWithoutGanttPhase.includes('dashed'), false)
     assert.equal(css.includes('.bot-chart-clean-state'), false)
     assert.equal(css.includes('.bot-secondary-chat-btn'), false)
     const titleRule = /(?:^|\n)\.bot-secondary-chat-title\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''
@@ -3359,8 +3360,9 @@ test('Item 151: patchTelemetryDom atualiza worker 1/4 → 3/4 → 4/4 in-place m
     assert.equal((slot1.match(/task-checklist-item is-done/g) ?? []).length, 3)
     assert.equal((slot1.match(/task-checklist-item is-pending/g) ?? []).length, 0)
     assert.ok(taskChecklistSlotOf(dom.root, 'bot-home:bot-tasks').innerHTML.includes('2/3'))
-    // Item 160: checklist concluída (2/2) sai da superfície principal e passa ao corpo de `▸ Recente:`.
-    assert.equal(taskChecklistSlotOf(dom.root, 'bot-chat:chat-tasks').innerHTML, '')
+    // Item 160/179: checklist do chat concluída (2/2) fica no corpo de `▸ Recente:` e não duplica no card.
+    assert.equal(dom.root.innerHTML.includes('data-task-checklist-slot="bot-chat:chat-tasks"'), false)
+    assert.equal(dom.root.innerHTML.includes('data-chat-parent-tasks="chat-tasks"'), false)
     clickDom(dom, { botRecentCollapseToggle: 'bot-tasks' })
     const recentExpanded = sliceCard(dom.root.innerHTML, 'bot-tasks')
     assert.ok(recentExpanded.includes('▾ Recente: Chat paralelo ativo · Agora · 2/2'))
@@ -5558,12 +5560,12 @@ test('Item 176: L1 do worker exibe só status do worker, status do item fica na 
   }
 })
 
-test('Item 176: Tarefas do chat-pai abaixo de workers herda alinhamento exato do subcard', async () => {
+test('Item 179: Tarefas do chat-pai recente ficam dentro da barra-pai antes dos workers e sem duplicar abaixo', async () => {
   const snapshot = item170Snapshot()
   const orcaDev = snapshot.bots.find((bot) => bot.id === 'bot-orca-dev')!
   orcaDev.recentNonHomeChat!.tasks = item151Checklist([
-    ['Abrir arquivo', 'pending'],
-    ['Implementar painel', 'pending'],
+    ['Abrir arquivo', 'done'],
+    ['Implementar painel', 'in_progress'],
     ['Validar árvore', 'pending'],
     ['Rodar testes', 'pending'],
     ['Reportar entrega', 'pending']
@@ -5576,21 +5578,24 @@ test('Item 176: Tarefas do chat-pai abaixo de workers herda alinhamento exato do
     }
     const card = sliceCard(dom.root.innerHTML, 'bot-orca-dev')
     assert.ok(card.includes('data-chat-children="recent:bot-orca-dev"'))
-    assert.ok(
-      card.includes(
-        '<div class="task-checklist-slot bot-chat-tasks-aligned" data-task-checklist-slot="bot-chat:chat-handoff-170"'
-      )
-    )
-    assert.ok(card.includes('data-task-checklist-scope="bot-chat"'))
+    const barPos = card.indexOf('bot-chat-parent-handoff')
+    const detailsPos = card.indexOf('data-chat-parent-tasks="chat-handoff-170"')
+    const childrenPos = card.indexOf('data-chat-children="recent:bot-orca-dev"')
     const childPos = card.indexOf('data-chat-child="ctx_h1"')
-    const tasksPos = card.indexOf('task-checklist-slot bot-chat-tasks-aligned')
-    assert.ok(childPos >= 0 && tasksPos > childPos)
+    assert.ok(barPos >= 0 && detailsPos > barPos, 'Tarefas deve ficar dentro da barra-pai')
+    assert.ok(detailsPos < childrenPos, 'Tarefas deve vir antes de .bot-chat-children')
+    assert.ok(childrenPos < childPos)
+    assert.ok(card.includes('data-chat-parent-tasks-kind="handoff"'))
+    assert.ok(card.includes('Implementar painel'))
+    assert.ok(card.includes('1/5'))
+    assert.equal(card.includes('task-checklist-slot bot-chat-tasks-aligned'), false)
+    assert.equal((card.match(/data-chat-parent-tasks="/g) ?? []).length, 1)
   } finally {
     dom.dispose()
   }
 })
 
-test('Item 176: Tarefas do chat-pai sem worker e Tarefas da sessão com filho preservam alinhamento correto', async () => {
+test('Item 179: Tarefas do chat-pai sem worker e da sessão com filho ficam na barra-pai e não duplicam abaixo', async () => {
   const snapshot = item170Snapshot()
   const handoffOnly = snapshot.bots.find((bot) => bot.id === 'bot-handoff-only')!
   handoffOnly.recentNonHomeChat!.tasks = item151Checklist([['Tarefa única', 'pending']])
@@ -5599,7 +5604,7 @@ test('Item 176: Tarefas do chat-pai sem worker e Tarefas da sessão com filho pr
   const session = handoffBot.activeWorkers.find(
     (entry) => entry.kind === 'session' && entry.chatId === 'chat-handoff-175'
   )!
-  session.tasks = item151Checklist([['Abrir check', 'pending']])
+  session.tasks = item151Checklist([['Abrir check', 'done'], ['Validar etapa', 'in_progress']])
   handoffBot.activeWorkers.push({
     ...item145Worker('bot-handoff-175', 'Orca-Dev', 'ctx_child_175', 'opencode', 'Worker filho'),
     creatorSessionId: 'chat-handoff-175'
@@ -5611,7 +5616,11 @@ test('Item 176: Tarefas do chat-pai sem worker e Tarefas da sessão com filho pr
       await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
     }
     const alone = sliceCard(dom.root.innerHTML, 'bot-handoff-only')
-    assert.ok(alone.includes('<div class="task-checklist-slot" data-task-checklist-slot="bot-chat:chat-handoff-only"'))
+    assert.ok(alone.includes('data-chat-parent-tasks="chat-handoff-only"'))
+    assert.ok(alone.includes('data-chat-parent-tasks-kind="handoff"'))
+    assert.ok(alone.includes('Tarefa única'))
+    assert.ok(alone.includes('0/1'))
+    assert.equal(alone.includes('data-task-checklist-slot="bot-chat:chat-handoff-only"'), false)
     assert.equal(alone.includes('bot-chat-tasks-aligned'), false)
   } finally {
     dom.dispose()
@@ -5624,14 +5633,21 @@ test('Item 176: Tarefas do chat-pai sem worker e Tarefas da sessão com filho pr
     }
     const html = sessionDom.root.innerHTML
     const card = sliceCard(html, 'bot-handoff-175')
-    assert.ok(
-      card.includes(
-        '<div class="task-checklist-slot bot-chat-tasks-aligned" data-task-checklist-slot="worker:session:bot-handoff-175:chat-handoff-175"'
-      )
-    )
+    const barPos = card.indexOf('bot-chat-parent-handoff')
+    const detailsPos = card.indexOf('data-chat-parent-tasks="chat-handoff-175"')
+    const childrenPos = card.indexOf(`data-chat-children="${session.dispatchId}"`)
     const childIndex = card.indexOf('data-chat-child="ctx_child_175"')
-    const tasksIndex = card.indexOf('task-checklist-slot bot-chat-tasks-aligned')
-    assert.ok(childIndex >= 0 && tasksIndex > childIndex)
+    assert.ok(barPos >= 0 && detailsPos > barPos)
+    assert.ok(detailsPos < childrenPos)
+    assert.ok(childrenPos < childIndex)
+    assert.ok(card.includes('Validar etapa'))
+    assert.ok(card.includes('1/2'))
+    assert.equal(
+      card.includes('data-task-checklist-slot="worker:session:bot-handoff-175:chat-handoff-175"'),
+      false
+    )
+    assert.equal(card.includes('bot-chat-tasks-aligned'), false)
+    assert.equal(card.includes('thread-tasks-toggle'), false)
     const childThread = sliceThread(html, 'ctx_child_175')
     assert.ok(childThread.includes('is-worker-linked'))
   } finally {
@@ -5659,7 +5675,7 @@ function item177OrderSnapshot(): TelemetrySnapshot {
   return snapshot
 }
 
-test('Item 177: chat-pai mantém barra → workers → Tarefas/Retorno abaixo e patch preserva ordem e expansão', async () => {
+test('Item 177/179: chat-pai mantém Tarefas na barra → workers → Retorno abaixo e patch preserva ordem e expansão', async () => {
   const snapshot = item177OrderSnapshot()
   const bot = snapshot.bots.find((entry) => entry.id === 'bot-handoff-175')!
   const session = bot.activeWorkers.find(
@@ -5675,19 +5691,21 @@ test('Item 177: chat-pai mantém barra → workers → Tarefas/Retorno abaixo e 
     const assertOrder = (html: string): void => {
       const card = sliceCard(html, 'bot-handoff-175')
       const barPos = card.indexOf('bot-chat-parent-handoff')
+      const detailsPos = card.indexOf('data-chat-parent-tasks="chat-handoff-175"')
       const childrenPos = card.indexOf(`data-chat-children="${session.dispatchId}"`)
       const childPos = card.indexOf('data-chat-child="ctx_child_177"')
-      const tasksPos = card.indexOf('task-checklist-slot bot-chat-tasks-aligned')
       const bodyPos = card.indexOf(`data-dom-key="thread-body:${session.dispatchId}"`)
       assert.ok(barPos >= 0, 'barra-pai presente')
-      assert.ok(childrenPos > barPos, '.bot-chat-children depois da barra-pai')
+      assert.ok(detailsPos > barPos, 'Tarefas do chat-pai dentro da barra-pai')
+      assert.ok(childrenPos > detailsPos, '.bot-chat-children depois da barra-pai com Tarefas')
       assert.ok(childPos > childrenPos, 'worker filho dentro de .bot-chat-children')
-      assert.ok(tasksPos > childPos, 'Tarefas do chat-pai abaixo dos workers')
-      assert.ok(bodyPos > tasksPos, 'Retorno/Ferramenta expandidos abaixo de Tarefas')
+      assert.ok(bodyPos > childPos, 'Retorno/Ferramenta expandidos abaixo dos workers')
       const between = card.slice(barPos, childrenPos)
+      assert.ok(between.includes('bot-chat-parent-tasks'))
       assert.equal(between.includes('task-checklist-slot'), false)
       assert.equal(between.includes('thread-body'), false)
       assert.equal(between.includes('pedido-mail'), false)
+      assert.equal(card.includes('task-checklist-slot bot-chat-tasks-aligned'), false)
       assert.equal((card.match(new RegExp(`data-chat-children="${session.dispatchId}"`, 'g')) ?? []).length, 1)
     }
     assertOrder(dom.root.innerHTML)

@@ -2,6 +2,7 @@ import { assert, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { itemCompositeKey } from './data/view-helpers'
+import { panelState } from './panel/state'
 import type {
   BotNode,
   ItemInsightWorker,
@@ -733,7 +734,9 @@ test('Drawer Grafo DAG: EN i18n, tema via variáveis CSS e conformidade CSP sem 
     'Healthy',
     'Alert',
     'Idle',
-    'Execution graph:',
+    'Macro chain',
+    'Workers Gantt',
+    'chronological, BRT',
     '● Working',
     'median',
     'peak'
@@ -759,13 +762,16 @@ test('Drawer Grafo DAG: EN i18n, tema via variáveis CSS e conformidade CSP sem 
   assert.ok(html.includes('aria-pressed="true"'))
 
   const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
-  assert.match(css, /\.exec-graph-node\[data-tone="blue"\]\s*\{[^}]*var\(--tf-bot-chat\)/s)
-  assert.match(css, /\.exec-graph-node\[data-tone="purple"\]\s*\{[^}]*var\(--tf-bot-handoff\)/s)
-  assert.match(css, /\.exec-graph-node\[data-tone="green"\]\s*\{[^}]*var\(--tf-bot-green\)/s)
-  assert.match(css, /\.exec-graph-node\[data-tone="amber"\]\s*\{[^}]*var\(--tf-needs\)/s)
-  assert.match(css, /\.exec-graph-node\[data-tone="idle"\]\s*\{[^}]*var\(--tf-bot-idle\)/s)
-  assert.match(css, /\.exec-graph-node-box\s*\{[^}]*fill:\s*var\(--tf-card\)/s)
-  assert.match(css, /\.exec-graph-node-box\s*\{[^}]*stroke:\s*var\(--tf-border\)/s)
+  assert.match(css, /\.exec-graph-chain-chip\[data-tone="blue"\][^{]*\{[^}]*var\(--tf-bot-chat\)/s)
+  assert.match(css, /\.exec-graph-gantt-phase\[data-tone="purple"\][^{]*\{[^}]*var\(--tf-bot-handoff\)/s)
+  assert.match(css, /\.exec-graph-gantt-row\[data-tone="green"\][^{]*\{[^}]*var\(--tf-bot-green\)/s)
+  assert.match(css, /\.exec-graph-gantt-row\[data-tone="amber"\][^{]*\{[^}]*var\(--tf-needs\)/s)
+  assert.match(css, /\.exec-graph-gantt-row\[data-tone="idle"\][^{]*\{[^}]*var\(--tf-bot-idle\)/s)
+  assert.match(css, /\.exec-graph-gantt\s*\{[^}]*background:\s*var\(--tf-card\)/s)
+  assert.match(css, /\.exec-graph-gantt\s*\{[^}]*border:\s*1px solid var\(--tf-border\)/s)
+  assert.match(css, /\.exec-graph-chain\s*\{[^}]*background:\s*var\(--tf-card\)/s)
+  assert.equal(css.includes('.exec-graph-svg'), false)
+  assert.equal(css.includes('.exec-graph-node-box'), false)
 
   harness.closeDrawer()
 })
@@ -935,8 +941,12 @@ test('Drawer Item 172: fluxo R1→R2 com validador real, nomes completos, avatar
   let html = harness.drawer.innerHTML
 
   assert.ok(html.includes('data-exec-graph="1"'))
-  assert.equal((html.match(/data-exec-graph-node="/g) ?? []).length, 6)
-  assert.equal((html.match(/data-exec-node-kind="validator"/g) ?? []).length, 2)
+  assert.ok(html.includes('data-exec-graph-view="chain-gantt"'))
+  assert.ok(html.includes('data-exec-graph-chain="1"'))
+  assert.ok(html.includes('data-exec-gantt="1"'))
+  assert.equal((html.match(/data-exec-graph-chain-chip="1"/g) ?? []).length, 3)
+  assert.equal((html.match(/data-exec-gantt-row="/g) ?? []).length, 4)
+  assert.equal((html.match(/data-exec-node-kind="validator"/g) ?? []).length, 3)
   assert.ok(html.includes('>Team lead<'))
   assert.ok(html.includes('>Orca-Dev<'))
   assert.ok(html.includes('>Validador-Entregas<'))
@@ -950,18 +960,17 @@ test('Drawer Item 172: fluxo R1→R2 com validador real, nomes completos, avatar
   assert.equal(html.includes('Handoff →'), false)
   assert.equal(html.includes('Bot princip...'), false)
   assert.equal(html.includes('Bot princip…'), false)
-  assert.ok(html.includes('<clipPath id="exec-graph-avatar-'))
-  assert.ok(html.includes('<image class="exec-graph-node-avatar-img" href="data:image/png;base64,AAAA"'))
+  assert.ok(html.includes('src="data:image/png;base64,AAAA"'))
   for (const workerId of ['worker:ctx_v1', 'worker:ctx_v2']) {
-    const start = html.indexOf(`data-exec-graph-node="${workerId}"`)
-    assert.ok(start >= 0, `nó worker ausente: ${workerId}`)
-    const nodeHtml = html.slice(start, html.indexOf('</g>', start))
+    const start = html.indexOf(`data-exec-gantt-row="${workerId}"`)
+    assert.ok(start >= 0, `linha Gantt do worker ausente: ${workerId}`)
+    const nodeHtml = html.slice(start, html.indexOf('</div>', start))
     assert.ok(
       nodeHtml.includes('exec-graph-node-agent-icon'),
       `worker ${workerId} deve exibir ícone do agente/worker`
     )
     assert.ok(
-      nodeHtml.includes('href="../assets/agent-icons/opencode.png"'),
+      nodeHtml.includes('src="../assets/agent-icons/opencode.png"'),
       `worker ${workerId} deve exibir ícone OpenCode (agente real ou fallback)`
     )
     assert.equal(nodeHtml.includes('data:image/png;base64,AAAA'), false)
@@ -970,9 +979,8 @@ test('Drawer Item 172: fluxo R1→R2 com validador real, nomes completos, avatar
   assert.ok(html.includes('data-ctx-measured="true"'))
   assert.ok(html.includes('data-ctx-measured="false"'))
 
-  for (const match of html.matchAll(/<text[^>]*>([^<]*)<\/text>/g)) {
-    assert.equal((match[1].match(/Handoff/gi) ?? []).length <= 1, true, `Handoff repetido: ${match[1]}`)
-  }
+  assert.equal(html.includes('H · Handoff'), false)
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_v2"'))
   const edges = [...html.matchAll(/data-exec-graph-edge="([^"]+)"/g)].map((match) =>
     match[1].replace(/&gt;/g, '>')
   )
@@ -1162,15 +1170,15 @@ test('Drawer Item 176: SVG de nós worker nunca usa avatar da Team lead e usa í
   await harness.flush()
   const html = harness.drawer.innerHTML
   for (const workerId of ['worker:ctx_i1', 'worker:ctx_i2']) {
-    const start = html.indexOf(`data-exec-graph-node="${workerId}"`)
+    const start = html.indexOf(`data-exec-gantt-row="${workerId}"`)
     assert.ok(start >= 0, `worker ausente: ${workerId}`)
-    const nodeHtml = html.slice(start, html.indexOf('</g>', start))
+    const nodeHtml = html.slice(start, html.indexOf('</div>', start))
     assert.ok(nodeHtml.includes('exec-graph-node-agent-icon'))
-    assert.ok(nodeHtml.includes('href="../assets/agent-icons/opencode.png"'))
+    assert.ok(nodeHtml.includes('src="../assets/agent-icons/opencode.png"'))
     assert.equal(nodeHtml.includes('data:image/png;base64,TEAMLEAD'), false)
     assert.equal(nodeHtml.includes('data:image/png;base64,ORCADEV'), false)
   }
-  assert.ok(html.includes('href="data:image/png;base64,ORCADEV"'), 'handoff mantém avatar do bot destino')
+  assert.ok(html.includes('src="data:image/png;base64,ORCADEV"'), 'handoff mantém avatar do bot destino')
   harness.closeDrawer()
 })
 
@@ -1222,7 +1230,8 @@ test('Drawer Grafo DAG Item 178: inspetor mostra badge ao vivo neutro, tokens co
   assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w1"'))
   assert.equal(html.includes('⚡ Agora:'), false)
   assert.equal(html.includes('exec-inspector-live-tool'), false)
-  assert.ok(html.includes('data-telemetry-state="live"'))
+  assert.equal(html.includes('data-telemetry-state="live"'), false)
+  assert.equal(html.includes('exec-inspector-telemetry is-live'), false)
 
   await harness.updateSnapshot({
     items: harness.currentSnapshot().items.map((entry) =>
@@ -1235,5 +1244,171 @@ test('Drawer Grafo DAG Item 178: inspetor mostra badge ao vivo neutro, tokens co
   assert.ok(html.includes('>parcial<'))
   assert.equal(html.includes('exec-inspector-telemetry is-live'), false)
   assert.equal(html.includes('data-telemetry-state="live"'), false)
+  harness.closeDrawer()
+})
+
+test('Drawer Opção 3 edge 2: pausa longa de 4h43m isola a fase anterior e mantém paralelas 1A ∥ 1B legíveis na janela principal', async () => {
+  const harness = await prepareTest()
+  await harness.updateSnapshot({ language: 'pt-BR' })
+  const day = Date.UTC(2026, 11, 26, 0, 0, 0)
+  const brt = (hour: number, minute: number): number => day + (hour + 3) * 3_600_000 + minute * 60_000
+  const disc = worker('ctx_disc', 1, 'Descoberta', {
+    startedAtMs: brt(8, 27),
+    completedAtMs: brt(8, 31),
+    durationMs: 4 * 60_000,
+    status: 'succeeded'
+  })
+  const implA = worker('ctx_1a', 2, 'Onda 1A', {
+    startedAtMs: brt(13, 14),
+    completedAtMs: brt(13, 17),
+    durationMs: 3 * 60_000,
+    status: 'succeeded',
+    peakContextTokens: 110_000,
+    contextLimit: 1_000_000,
+    contextAlert: false
+  })
+  const implB = worker('ctx_1b', 3, 'Onda 1B', {
+    startedAtMs: brt(13, 14),
+    completedAtMs: brt(13, 30),
+    durationMs: 16 * 60_000,
+    status: 'succeeded',
+    peakContextTokens: 620_000,
+    contextLimit: 1_000_000,
+    contextAlert: true
+  })
+  const item = makeItem(304, 'Item com pausa longa e workers paralelos', {
+    status: 'done',
+    linkedDispatches: ['ctx_disc', 'ctx_1a', 'ctx_1b'],
+    usage: {
+      timeStatus: 'closed',
+      createdAtMs: brt(8, 20),
+      closedAtMs: brt(14, 0)
+    }
+  })
+  const insights: ItemInsights = {
+    itemNumber: 304,
+    found: true,
+    generatedAtMs: NOW,
+    workers: { total: 3, highContextCount: 1, items: [disc, implA, implB] },
+    triage: { found: false, sourceEventIds: [], scout: 'unknown', stages: [] },
+    skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+    time: { buckets: [], overlapsResolvedByUnion: false }
+  }
+  const snapshot = harness.currentSnapshot()
+  await harness.updateSnapshot({
+    items: [...snapshot.items.filter((entry) => entry.number !== 304), item]
+  })
+  harness.responders.set(304, () => insights)
+  harness.openItem(findItem(harness, 304))
+  await harness.flush()
+  const html = harness.drawer.innerHTML
+
+  assert.ok(html.includes('data-exec-gantt="1"'))
+  assert.ok(html.includes('data-exec-gantt-pause="1"'))
+  assert.ok(html.includes('data-exec-gantt-rows="2"'))
+  assert.ok(html.includes('data-exec-graph-phase="previous"'))
+  assert.ok(html.includes('data-exec-graph-node="worker:ctx_disc"'))
+  assert.ok(html.includes('⏸ Pausa de 4h43m'))
+  assert.ok(html.includes('13:14'))
+  assert.ok(html.includes('13:30'))
+  assert.ok(html.includes('>BRT<'))
+
+  const barMetrics = (nodeId: string) => {
+    const start = html.indexOf(`data-exec-gantt-row="${nodeId}"`)
+    assert.ok(start >= 0, `linha Gantt ausente: ${nodeId}`)
+    const match = /style="left:([\d.]+)%;width:([\d.]+)%"/.exec(html.slice(start, start + 1600))
+    assert.ok(match, `barra sem left/width: ${nodeId}`)
+    return { left: Number(match[1]), width: Number(match[2]) }
+  }
+  const barA = barMetrics('worker:ctx_1a')
+  const barB = barMetrics('worker:ctx_1b')
+  assert.equal(barA.left, barB.left, 'workers paralelos compartilham o início na trilha')
+  assert.ok(barA.width > 10, `barra 1A esmagada: ${barA.width}%`)
+  assert.ok(barB.width > barA.width, '1B mais longa que 1A')
+  assert.equal(barB.width, 100)
+
+  clickDrawer(harness, { execGraphNode: 'worker:ctx_disc' })
+  const afterClick = harness.drawer.innerHTML
+  assert.ok(afterClick.includes('data-exec-inspector-node="worker:ctx_disc"'))
+  assert.ok(afterClick.includes('data-exec-graph-selected="worker:ctx_disc"'))
+  harness.closeDrawer()
+})
+
+test('Drawer Opção 3 edge 3: cadeia e Gantt selecionam nó, S5 hidrata avatares, ao vivo some em nó concluído e RN dispara rounds:details', async () => {
+  const harness = await prepareTest()
+  const snapshot = harness.currentSnapshot()
+  const item201 = snapshot.items.find((entry) => entry.number === 201)!
+  const liveItem: TaskFlowItem = {
+    ...item201,
+    usage: { ...item201.usage, tokensPartial: undefined }
+  }
+  await harness.updateSnapshot({
+    language: 'pt-BR',
+    items: snapshot.items.map((entry) => (entry.number === 201 ? liveItem : entry))
+  })
+  panelState.botAssets = {
+    assetsVersion: 's5-edge3',
+    payload: {
+      assetsVersion: 's5-edge3',
+      bots: {
+        'bot-exec': { avatar: 'data:image/png;base64,S5EXEC' }
+      }
+    }
+  }
+  harness.responders.set(201, () => makeInsights201())
+  harness.openItem(findItem(harness, 201))
+  await harness.flush()
+  let html = harness.drawer.innerHTML
+
+  assert.ok(html.includes('data-exec-graph-chain="1"'))
+  assert.ok(html.includes('data-exec-gantt="1"'))
+  assert.ok(html.includes('data-exec-graph-chain-chip="1"'))
+  assert.ok(html.includes('data-exec-gantt-row="worker:ctx_w1"'))
+  assert.ok(html.includes('data-exec-graph-node="root"'))
+  assert.ok(html.includes('data-exec-graph-node="handoff:h1"'))
+  assert.equal(html.includes('H · Handoff'), false)
+  assert.ok(html.includes('src="data:image/png;base64,S5EXEC"'), 'avatar S5 no chip da cadeia macro')
+
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w3"'))
+  assert.ok(html.includes('exec-inspector-telemetry is-live'))
+  assert.ok(html.includes('>ao vivo<'))
+
+  clickDrawer(harness, { execGraphNode: 'handoff:h1' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-inspector-node="handoff:h1"'))
+  assert.ok(html.includes('data-exec-graph-selected="handoff:h1"'))
+  assert.equal(html.includes('exec-inspector-telemetry is-live'), false)
+  assert.equal(html.includes('data-telemetry-state="live"'), false)
+
+  clickDrawer(harness, { execGraphNode: 'worker:ctx_w1' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w1"'))
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w1"'))
+  assert.equal(html.includes('exec-inspector-telemetry is-live'), false)
+  assert.equal(html.includes('data-telemetry-state="live"'), false)
+
+  const requestsBefore = harness.requests.length
+  clickDrawer(harness, {
+    roundDetailTrigger: '1',
+    roundProvider: 'opencode',
+    roundSessionId: '',
+    roundIndex: '0',
+    roundScopeKey: 'rounds:worker'
+  })
+  await harness.flush()
+  const roundsRequest = harness.requests
+    .slice(requestsBefore)
+    .find((entry) => entry.name === 'rounds:details')
+  assert.ok(roundsRequest, 'clique na barra RN do inspetor deve disparar rounds:details')
+
+  const enterPrevented = keyDrawer(harness, 'Enter', { execGraphNode: 'worker:ctx_w2' })
+  assert.equal(enterPrevented, true)
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w2"'))
+  const spacePrevented = keyDrawer(harness, ' ', { execGraphNode: 'root' })
+  assert.equal(spacePrevented, true)
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-inspector-node="root"'))
+  assert.ok(html.includes('data-exec-node-id="root"'))
   harness.closeDrawer()
 })

@@ -288,6 +288,15 @@ export interface PanelStrings {
   execValidationSession: string
   execAuditSession: string
   execGraphEmpty: string
+  execChainTitle: string
+  execChainAria: (count: number) => string
+  execGanttTitle: string
+  execGanttAria: (count: number) => string
+  execGanttAxisLabel: string
+  execGanttPreviousPhase: string
+  execGanttFollowingPhase: string
+  execGanttPause: (duration: string) => string
+  execGanttWindowTitle: (window: string) => string
   roundToolsLoading: (round: number) => string
   roundToolsTitle: (round: number, count: number) => string
   roundToolsEmpty: string
@@ -572,6 +581,15 @@ const PT_BR: PanelStrings = {
   execValidationSession: 'Sessão de validação',
   execAuditSession: 'Sessão de auditoria',
   execGraphEmpty: 'Nenhuma execução registrada ainda',
+  execChainTitle: 'Cadeia macro de bots',
+  execChainAria: (count) => `Cadeia macro de bots: ${count} bot(s) em ordem de execução`,
+  execGanttTitle: 'Gantt dos workers',
+  execGanttAria: (count) => `Gantt dos workers (cronológico, BRT): ${count} linha(s)`,
+  execGanttAxisLabel: 'Horários em BRT (America/Sao_Paulo)',
+  execGanttPreviousPhase: 'Fase anterior',
+  execGanttFollowingPhase: 'Fase posterior',
+  execGanttPause: (duration) => `Pausa de ${duration}`,
+  execGanttWindowTitle: (window) => `Janela principal em BRT: ${window}`,
   roundToolsLoading: (round) => `Carregando tools da rodada R${round}…`,
   roundToolsTitle: (round, count) => `R${round} · ${count} ${count === 1 ? 'tool' : 'tools'}`,
   roundToolsEmpty: 'Nenhuma tool nesta rodada',
@@ -862,6 +880,15 @@ const EN: PanelStrings = {
   execValidationSession: 'Validation session',
   execAuditSession: 'Audit session',
   execGraphEmpty: 'No executions recorded yet',
+  execChainTitle: 'Macro chain',
+  execChainAria: (count) => `Macro chain: ${count} bot(s) in execution order`,
+  execGanttTitle: 'Workers Gantt',
+  execGanttAria: (count) => `Workers Gantt (chronological, BRT): ${count} row(s)`,
+  execGanttAxisLabel: 'Times in BRT (America/Sao_Paulo)',
+  execGanttPreviousPhase: 'Earlier phase',
+  execGanttFollowingPhase: 'Later phase',
+  execGanttPause: (duration) => `Pause of ${duration}`,
+  execGanttWindowTitle: (window) => `Main window in BRT: ${window}`,
   roundToolsLoading: (round) => `Loading tools for round R${round}…`,
   roundToolsTitle: (round, count) => `R${round} · ${count} ${count === 1 ? 'tool' : 'tools'}`,
   roundToolsEmpty: 'No tools in this round',

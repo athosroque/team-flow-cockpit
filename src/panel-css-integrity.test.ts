@@ -743,13 +743,13 @@ test('Item 172: Drawer em grid compacto 2 colunas, stepper 4 estágios e Finaliz
     '.done-num',
     '.owner-engine',
     '.drawer-participant-step',
+    '.drawer-participants-compact',
     '.drawer-meta-label',
     '.drawer-meta-value',
     '.drawer-participant-link',
     '.ci-pill.is-passing',
     '.ci-pill.is-failing',
     '.ci-pill.is-pending',
-    '.drawer-participants-session',
     '.done-participant-stack',
     '.done-participant-avatar',
     '.done-row-duration'
@@ -782,6 +782,12 @@ test('Item 172: Drawer em grid compacto 2 colunas, stepper 4 estágios e Finaliz
   assert.equal(participantStep.get('display'), 'inline-flex')
   assert.equal(participantStep.get('flex-wrap'), undefined)
   assert.equal(participantStep.get('min-width'), '0')
+  assert.equal(hasRule(rules, '.drawer-participants-session'), false, 'seletor obsoleto de participantes')
+  const participantsCompact = declarationsFor(rules, '.drawer-participants-compact', 420)
+  assert.equal(participantsCompact.get('display'), 'flex')
+  assert.equal(participantsCompact.get('flex-wrap'), 'wrap')
+  assert.equal(participantsCompact.get('min-width'), '0')
+  assert.equal(participantsCompact.get('max-width'), '100%')
   const toneTokens: Array<[string, string]> = [
     ['.done-participant-avatar.tone-blue .avatar', 'var(--tf-bot-chat)'],
     ['.done-participant-avatar.tone-green .avatar', 'var(--tf-bot-green)'],
@@ -991,4 +997,78 @@ test('Item 176: limpa seletores Handoff obsoletos, L1 flex sem colisão e Tarefa
     declarationsFor(rules, '.pa-bot-list .bot-card > .task-checklist-slot.bot-chat-tasks-aligned', 420).get('margin-left'),
     '32px'
   )
+})
+
+test('Item 179 Opção 3: Cadeia Macro + Gantt substituem o SVG antigo com tokens de tema e zero seletores órfãos', () => {
+  const rules = parseRules(css)
+  for (const selector of [
+    '.exec-graph-chain',
+    '.exec-graph-chain-chip',
+    '.exec-graph-chain-arrow',
+    '.exec-graph-chain-avatar .avatar',
+    '.exec-graph-gantt',
+    '.exec-graph-gantt-axis',
+    '.exec-graph-gantt-axis-track',
+    '.exec-graph-gantt-tick',
+    '.exec-graph-gantt-row',
+    '.exec-graph-gantt-track',
+    '.exec-graph-gantt-bar',
+    '.exec-graph-gantt-phases',
+    '.exec-graph-gantt-phase',
+    '.exec-graph-gantt-pause'
+  ]) {
+    assert.ok(hasRule(rules, selector), `regra Opção 3 ausente: ${selector}`)
+  }
+  for (const obsolete of [
+    '.exec-graph-svg',
+    '.exec-graph-link',
+    '.exec-graph-edge',
+    '.exec-graph-arrow',
+    '.exec-graph-edge-label',
+    '.exec-graph-node',
+    '.exec-graph-node-box',
+    '.exec-graph-node-halo',
+    '.exec-graph-node-avatar-bg',
+    '.exec-graph-node-avatar-fallback',
+    '.exec-graph-node-avatar-img',
+    '.exec-graph-node-initial',
+    '.exec-graph-node-name',
+    '.exec-graph-node-role',
+    '.exec-graph-node-badge',
+    '.exec-graph-node-sub',
+    '.exec-graph-node-bar-track',
+    '.exec-graph-node-bar-fill',
+    '.exec-graph-node.is-selected .exec-graph-node-box'
+  ]) {
+    assert.equal(hasRule(rules, obsolete), false, `seletor SVG obsoleto ainda presente: ${obsolete}`)
+  }
+  const themeTones: Array<[string, string]> = [
+    ['.exec-graph-chain-chip[data-tone="blue"]', 'var(--tf-bot-chat)'],
+    ['.exec-graph-gantt-phase[data-tone="purple"]', 'var(--tf-bot-handoff)'],
+    ['.exec-graph-gantt-row[data-tone="green"]', 'var(--tf-bot-green)'],
+    ['.exec-graph-gantt-row[data-tone="amber"]', 'var(--tf-needs)'],
+    ['.exec-graph-gantt-row[data-tone="idle"]', 'var(--tf-bot-idle)']
+  ]
+  for (const [selector, token] of themeTones) {
+    assert.ok(
+      declarationsText(rules, selector, 420).includes(token),
+      `${selector} deve usar ${token}`
+    )
+  }
+  const gantt = declarationsFor(rules, '.exec-graph-gantt', 420)
+  assert.equal(gantt.get('background'), 'var(--tf-card)')
+  assert.equal(gantt.get('min-width'), '0')
+  const chain = declarationsFor(rules, '.exec-graph-chain', 420)
+  assert.equal(chain.get('background'), 'var(--tf-card)')
+  assert.equal(chain.get('flex-wrap'), 'wrap')
+  const row = declarationsFor(rules, '.exec-graph-gantt-row', 420)
+  assert.equal(row.get('min-width'), '0')
+  assert.match(row.get('grid-template-columns') ?? '', /minmax\(64px,\s*112px\)/)
+  assert.equal(declarationsFor(rules, '.exec-graph-gantt-track', 420).get('min-width'), '0')
+  assert.equal(declarationsFor(rules, '.exec-graph-gantt-track', 420).get('position'), 'relative')
+  const bar = declarationsFor(rules, '.exec-graph-gantt-bar', 420)
+  assert.equal(bar.get('position'), 'absolute')
+  assert.equal(bar.get('background'), 'var(--exec-graph-tone)')
+  assert.equal(declarationsFor(rules, '.exec-graph-gantt-bar.is-alert', 420).get('background'), 'var(--tf-needs)')
+  assert.equal(declarationsFor(rules, '.exec-graph-chain-chip', 420).get('min-width'), '0')
 })

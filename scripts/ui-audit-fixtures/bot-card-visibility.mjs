@@ -725,7 +725,7 @@ export function buildBotCardVisibility() {
       clickAfterProbes: [
         '.bot-card[data-bot-card="bot-vis-delegation"] [data-bot-delegation-toggle]',
         '.bot-card[data-bot-card="bot-vis-multi-sender"] [data-bot-delegation-toggle]',
-        '.bot-card[data-bot-card="bot-vis-retorno"] .thread-session-details [data-toggle-thread-tasks]'
+        '.bot-card[data-bot-card="bot-vis-retorno"] .thread.session .bot-chat-parent-tasks > summary'
       ]
     },
     geometryViewports: [420, 520, 560, 920],
@@ -736,14 +736,17 @@ export function buildBotCardVisibility() {
       '.bot-recent-collapse-toggle',
       '.bot-delegation-toggle',
       '.bot-delegation-dropdown',
+      '.bot-chat-parent',
+      '.bot-chat-parent-main',
+      '.bot-chat-parent-tasks',
+      '.bot-chat-parent-tasks-summary',
       '.bot-chat-children',
       '.bot-chat-child',
       '.bot-chat-dot',
       '.bot-chat-child .thread.is-worker-linked',
       '.bot-chat-node .chat-origin-avatar',
       '.thread-session-toggle',
-      '.thread-row-1 .thread-head-meta',
-      '.task-checklist-slot.bot-chat-tasks-aligned'
+      '.thread-row-1 .thread-head-meta'
     ],
     expectedBotIds: [
       'bot-vis-recent',
@@ -1348,9 +1351,20 @@ export function buildBotCardVisibility() {
       {
         id: 'handoff-parent-tasks-slot',
         scopeBot: 'bot-vis-target',
-        selector: '.task-checklist-slot.bot-chat-tasks-aligned',
+        selector: '.bot-secondary-chat-row.bot-chat-parent > .bot-chat-parent-tasks',
         count: 1,
-        textIncludes: ['Tarefas', 'Validar handoff da árvore limpa']
+        textIncludes: ['Tarefas', 'Validar handoff da árvore limpa', '1/3'],
+        attrs: {
+          'data-chat-parent-tasks-kind': 'handoff',
+          'data-task-checklist-progress': '1/3'
+        }
+      },
+      {
+        id: 'handoff-parent-tasks-not-below-workers',
+        scopeBot: 'bot-vis-target',
+        selector:
+          '.bot-chat-node > .thread-session-details .task-checklist-slot, .bot-chat-node > .thread-session-details .task-checklist-card, .bot-chat-node > .thread-session-details .bot-chat-parent-tasks, .thread.session .thread-tasks-toggle',
+        maxCount: 0
       },
       {
         id: 'clean-tree-alert-child-amber-dot',
@@ -1451,9 +1465,31 @@ export function buildBotCardVisibility() {
       {
         id: 'retorno-session-tasks-below-children',
         scopeBot: 'bot-vis-retorno',
-        selector: '.bot-chat-node > .thread-session-details > .task-checklist-slot.bot-chat-tasks-aligned',
+        selector: '.bot-chat-node > .thread.session > .bot-secondary-chat-row.bot-chat-parent > .bot-chat-parent-tasks',
         count: 1,
-        textIncludes: ['Confirmar barra-pai antes dos workers', 'Validar continuidade da árvore e Retorno']
+        textIncludes: [
+          'Tarefas',
+          '1/3',
+          'Confirmar barra-pai antes dos workers',
+          'Validar continuidade da árvore e Retorno'
+        ],
+        attrs: {
+          'data-chat-parent-tasks-kind': 'handoff',
+          'data-task-checklist-progress': '1/3'
+        }
+      },
+      {
+        id: 'retorno-parent-tasks-not-below-workers',
+        scopeBot: 'bot-vis-retorno',
+        selector:
+          '.bot-chat-node > .thread-session-details .task-checklist-slot, .bot-chat-node > .thread-session-details .task-checklist-card, .bot-chat-node > .thread-session-details .bot-chat-parent-tasks, .thread.session .thread-tasks-toggle',
+        maxCount: 0
+      },
+      {
+        id: 'retorno-children-below-parent-bar',
+        scopeBot: 'bot-vis-retorno',
+        selector: '.bot-chat-node > .bot-chat-children',
+        minCount: 1
       },
       {
         id: 'retorno-thread-body-expanded',

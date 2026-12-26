@@ -199,6 +199,10 @@ export interface ItemUsage {
    * anterior a `createdAtMs`. Ausente enquanto o item está apenas na fila.
    */
   executionStartedAtMs?: number
+  /** Tempo efetivo de execução (soma apenas intervalos ativos, sem pausas em Planned). */
+  executionDurationMs?: number
+  /** Tempo em fila/pausa (fila inicial + retornos para Planned/pausado). */
+  queueDurationMs?: number
   /** `running` (em andamento), `closed` (finalizado) ou `unknown` (sem dado). */
   timeStatus?: 'running' | 'closed' | 'unknown'
   /** Total do item = soma dos workers (por janela) + bot principal + chats de handoff (sem duplicação). */
@@ -1705,6 +1709,14 @@ export interface ItemInsightTime {
    * dentro da janela do item (nunca o tempo corrido nem a soma duplicada de paralelos).
    */
   toolActiveDurationMs?: number
+  /** Tempo efetivo real de execução (intervalos ativos das transições de status do item). */
+  executionDurationMs?: number
+  /** Tempo em fila/pausa (fila inicial + intervalos em Planned/pausado), nunca negativo. */
+  queueDurationMs?: number
+  /** Primeiro início de execução efetiva derivado das transições de status. */
+  executionStartedAtMs?: number
+  /** Último fim de execução efetiva derivado das transições de status. */
+  executionEndedAtMs?: number
   buckets: ItemInsightTimeBucket[]
   overlapsResolvedByUnion: boolean
   notes?: string[]

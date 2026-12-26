@@ -332,3 +332,44 @@ test('item-insights-view: tradução EN cobre os novos elementos do Drawer via i
     ['Flow', '▸ Expand', 'Audit, Skills & Time', 'Pending: Validator · CI']
   )
 })
+
+test('Item 179: auditoria usa tempo efetivo real, tools e estágios/ondas reais', () => {
+  const pt = getPanelStrings('pt-BR')
+  const en = getPanelStrings('en')
+  const insights = baseInsights({
+    workers: {
+      total: 2,
+      highContextCount: 0,
+      items: [
+        { dispatchId: 'ctx_1', status: 'completed', source: 'item-link', contextAlert: false },
+        { dispatchId: 'ctx_2', status: 'completed', source: 'item-link', contextAlert: false }
+      ]
+    },
+    triage: {
+      found: false,
+      hasFormalManifesto: false,
+      detectedStagesCount: 1,
+      detectedWorkersCount: 2,
+      sourceEventIds: [],
+      scout: 'unknown',
+      stages: []
+    },
+    time: {
+      totalMs: (18 * 60 + 42) * 60_000,
+      executionDurationMs: 94 * 60_000,
+      queueDurationMs: (17 * 60 + 8) * 60_000,
+      toolActiveDurationMs: 45 * 60_000,
+      buckets: [{ key: 'workers', ms: 45 * 60_000, pct: 100, intervalCount: 2 }],
+      overlapsResolvedByUnion: false
+    }
+  })
+  const ptHtml = renderItemInsightsHtml({ loading: false, insights }, pt)
+  assert.ok(ptHtml.includes('2 estágios'))
+  assert.ok(ptHtml.includes('1h34m corridos (45m ativo em tools)'))
+  assert.equal(ptHtml.includes('18h42m corridos'), false)
+  assert.ok(ptHtml.includes('Fatiamento: 2 estágios detectados · 2 workers acionados'))
+  const enHtml = renderItemInsightsHtml({ loading: false, insights }, en)
+  assert.ok(enHtml.includes('2 stages'))
+  assert.ok(enHtml.includes('1h34m elapsed (45m active in tools)'))
+  assert.ok(enHtml.includes('Slicing: 2 stages detected · 2 workers launched'))
+})

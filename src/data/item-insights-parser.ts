@@ -21,6 +21,29 @@ export interface TimeInterval {
   endMs: number
 }
 
+export interface ItemStatusTransitionInput {
+  atMs?: number
+  from?: string | null
+  to?: string | null
+}
+
+export interface ItemExecutionTimelineInput {
+  windowStartMs?: number
+  windowEndMs?: number
+  initialStatus?: string | null
+  transitions?: readonly ItemStatusTransitionInput[] | null
+}
+
+export interface ItemExecutionTimeline {
+  executionDurationMs?: number
+  queueDurationMs?: number
+  executionStartedAtMs?: number
+  executionEndedAtMs?: number
+  activeIntervals: TimeInterval[]
+  queueIntervals: TimeInterval[]
+  usedTransitions: boolean
+}
+
 export interface ItemTimeBreakdownInput {
   windowStartMs?: number
   windowEndMs?: number
@@ -28,6 +51,8 @@ export interface ItemTimeBreakdownInput {
   workerInProgressIntervals?: readonly TimeInterval[]
   validatorIntervals?: readonly TimeInterval[]
   ciIntervals?: readonly TimeInterval[]
+  initialStatus?: string | null
+  statusTransitions?: readonly ItemStatusTransitionInput[] | null
 }
 
 export interface OpencodeReadClassification {
@@ -1033,6 +1058,165 @@ function roundPercent(ms: number, totalMs: number): number {
   return Math.round((ms / totalMs) * 1000) / 10
 }
 
+const PAUSED_ITEM_STATUSES = new Set([
+  'planned',
+  'backlog',
+  'paused',
+  'pause',
+  'on-hold',
+  'on_hold',
+  'hold',
+  'queued',
+  'queue'
+])
+
+function normalizeItemStatus(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const normalized = value.trim().toLowerCase().replace(/\s+/g, '-')
+  return normalized || undefined
+}
+
+function isPausedItemStatus(status: string | undefined): boolean {
+  if (!status) return false
+  return PAUSED_ITEM_STATUSES.has(status) || PAUSED_ITEM_STATUSES.has(status.replace(/\s+/g, '_'))
+}
+
+/** Extrai transições reais de status (`item_events.kind = status/status_changed`), ordenadas. */
+export function extractItemStatusTransitions(
+  events: readonly ItemInsightEventInput[] | null | undefined
+): ItemStatusTransitionInput[] {
+  const transitions: Array<ItemStatusTransitionInput & { atMs: number }> = []
+  for (const event of events ?? []) {
+    const kind = (event.kind ?? '').trim().toLowerCase()
+    if (kind !== 'status' && kind !== 'status_changed' && kind !== 'status-changed') continue
+    if (typeof event.createdAtMs !== 'number' || !Number.isFinite(event.createdAtMs)) continue
+    const data = parseMaybeJson(event.data)
+    if (!isRecord(data)) continue
+    const from = nonEmptyString(data.from)
+    const to = nonEmptyString(data.to) ?? nonEmptyString(data.status)
+    if (!to) continue
+    transitions.push({
+      atMs: event.createdAtMs,
+      ...(from ? { from } : {}),
+      to
+    })
+  }
+  return transitions.sort((a, b) => a.atMs - b.atMs)
+}
+
+/**
+ * Tempo efetivo real do item a partir das transições de status:
+ * - intervalos ativos somam em `executionDurationMs`;
+ * - intervalos em Planned/backlog/pausado somam em `queueDurationMs` (fila inicial + pausas);
+ * - sem histórico de transições, fallback conservador: status pausado -> fila; senão execução.
+ */
+export function computeItemExecutionTimeline(
+  input: ItemExecutionTimelineInput
+): ItemExecutionTimeline {
+  const start = input.windowStartMs
+  const end = input.windowEndMs
+  const validWindow =
+    typeof start === 'number' &&
+    typeof end === 'number' &&
+    Number.isFinite(start) &&
+    Number.isFinite(end) &&
+    end > start
+  if (!validWindow) {
+    return { activeIntervals: [], queueIntervals: [], usedTransitions: false }
+  }
+  const windowStartMs = start as number
+  const windowEndMs = end as number
+  const transitions = (input.transitions ?? [])
+    .filter(
+      (transition): transition is ItemStatusTransitionInput & { atMs: number } =>
+        typeof transition?.atMs === 'number' && Number.isFinite(transition.atMs)
+    )
+    .slice()
+    .sort((a, b) => a.atMs - b.atMs)
+  const usedTransitions = transitions.length > 0
+  const initialStatus = usedTransitions
+    ? normalizeItemStatus(transitions[0].from) ?? normalizeItemStatus(input.initialStatus) ?? 'planned'
+    : normalizeItemStatus(input.initialStatus) ?? 'working'
+  const active: TimeInterval[] = []
+  const queue: TimeInterval[] = []
+  const pushSegment = (segmentStart: number, segmentEnd: number, status: string | undefined): void => {
+    if (segmentEnd <= segmentStart) return
+    if (isPausedItemStatus(status)) {
+      queue.push({ startMs: segmentStart, endMs: segmentEnd })
+    } else {
+      active.push({ startMs: segmentStart, endMs: segmentEnd })
+    }
+  }
+  let cursor = windowStartMs
+  let status: string | undefined = initialStatus
+  for (const transition of transitions) {
+    if (transition.atMs <= windowStartMs) {
+      status = normalizeItemStatus(transition.to) ?? status
+      continue
+    }
+    if (transition.atMs >= windowEndMs) break
+    pushSegment(cursor, transition.atMs, status)
+    status = normalizeItemStatus(transition.to) ?? status
+    cursor = transition.atMs
+  }
+  pushSegment(cursor, windowEndMs, status)
+  const activeMerged = mergeTimeIntervals(active)
+  const queueMerged = mergeTimeIntervals(queue)
+  const executionDurationMs = sumIntervals(activeMerged)
+  const queueDurationMs = sumIntervals(queueMerged)
+  return {
+    executionDurationMs,
+    queueDurationMs,
+    ...(activeMerged.length > 0
+      ? {
+          executionStartedAtMs: activeMerged[0].startMs,
+          executionEndedAtMs: activeMerged[activeMerged.length - 1].endMs
+        }
+      : {}),
+    activeIntervals: activeMerged,
+    queueIntervals: queueMerged,
+    usedTransitions
+  }
+}
+
+/** Conta ondas reais de workers (sequenciais = nova onda; sobrepostos = mesma onda), sem inventar. */
+export function countWorkerWaves(
+  workers:
+    | readonly { startedAtMs?: number; completedAtMs?: number; inProgress?: boolean }[]
+    | null
+    | undefined,
+  nowMs?: number
+): number {
+  const list = Array.isArray(workers) ? workers : []
+  if (list.length === 0) return 0
+  const timed = list
+    .filter(
+      (worker): worker is { startedAtMs: number; completedAtMs?: number; inProgress?: boolean } =>
+        typeof worker?.startedAtMs === 'number' && Number.isFinite(worker.startedAtMs)
+    )
+    .slice()
+    .sort((a, b) => a.startedAtMs - b.startedAtMs)
+  if (timed.length === 0) return 1
+  let waves = 0
+  let currentEnd = Number.NEGATIVE_INFINITY
+  for (const worker of timed) {
+    const rawEnd =
+      typeof worker.completedAtMs === 'number' && Number.isFinite(worker.completedAtMs)
+        ? worker.completedAtMs
+        : worker.inProgress === true && typeof nowMs === 'number' && Number.isFinite(nowMs)
+          ? Math.max(worker.startedAtMs, nowMs)
+          : worker.startedAtMs
+    const workerEnd = Math.max(worker.startedAtMs, rawEnd)
+    if (waves === 0 || worker.startedAtMs >= currentEnd) {
+      waves += 1
+      currentEnd = workerEnd
+    } else if (workerEnd > currentEnd) {
+      currentEnd = workerEnd
+    }
+  }
+  return Math.max(1, waves)
+}
+
 function clampIntervals(
   intervals: readonly TimeInterval[] | null | undefined,
   windowStartMs: number,
@@ -1162,6 +1346,12 @@ export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemIns
   if (completedClamped.length === 0 && inProgressClamped.length === 0) pendingPhases.push('workers')
   if (validatorClamped.length === 0) pendingPhases.push('validator')
   if (ciClamped.length === 0) pendingPhases.push('ci')
+  const timeline = computeItemExecutionTimeline({
+    windowStartMs,
+    windowEndMs,
+    initialStatus: input.initialStatus,
+    transitions: input.statusTransitions
+  })
   return {
     windowStartMs,
     windowEndMs,
@@ -1173,7 +1363,17 @@ export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemIns
     workersCompletedMs,
     inProgressMs,
     coordinationMs,
-    pendingPhases
+    pendingPhases,
+    ...(timeline.executionDurationMs !== undefined
+      ? { executionDurationMs: timeline.executionDurationMs }
+      : {}),
+    ...(timeline.queueDurationMs !== undefined ? { queueDurationMs: timeline.queueDurationMs } : {}),
+    ...(timeline.executionStartedAtMs !== undefined
+      ? { executionStartedAtMs: timeline.executionStartedAtMs }
+      : {}),
+    ...(timeline.executionEndedAtMs !== undefined
+      ? { executionEndedAtMs: timeline.executionEndedAtMs }
+      : {})
   }
 }
 

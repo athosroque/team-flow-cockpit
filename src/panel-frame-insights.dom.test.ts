@@ -935,7 +935,7 @@ test('Drawer Insights: race condition descarta resposta atrasada do item A ao tr
   assert.ok(html.includes('Worker #1 · Rápido'))
   assert.ok(html.includes('Responder rápido'))
   assert.ok(
-    html.includes('Fatiamento: 0 estágios detectados · 1 worker acionado · sem manifesto formal')
+    html.includes('Fatiamento: 1 estágio detectado · 1 worker acionado · sem manifesto formal')
   )
   assert.equal(html.includes('Sem Manifesto de Divisão registrado'), false)
   assert.ok(html.includes('Nenhuma skill ou leitura longa registrada'))
@@ -1682,9 +1682,17 @@ test('Drawer Item 172: BOTS PARTICIPANTES inclui handoffs frescos (Orca-Dev) mes
 
   const html = harness.drawer.innerHTML
   const flowStart = html.indexOf('data-dom-key="prop:flow:Bots participantes"')
-  const flowEnd = html.indexOf('data-dom-key="drawer-done"', flowStart + 1)
+  const flowMarkers = [
+    'data-dom-key="prop:',
+    'data-dom-key="drawer-insights"',
+    'data-dom-key="exec-block:',
+    'data-dom-key="drawer-done"'
+  ]
+    .map((marker) => html.indexOf(marker, flowStart + 1))
+    .filter((index) => index > flowStart)
+  const flowEnd = flowMarkers.length > 0 ? Math.min(...flowMarkers) : html.length
   assert.ok(flowStart >= 0)
-  const flowRow = html.slice(flowStart, flowEnd > flowStart ? flowEnd : undefined)
+  const flowRow = html.slice(flowStart, flowEnd)
   assert.ok(flowRow.includes('data-participant-count="2"'))
   assert.ok(flowRow.includes('Team lead-3D'))
   assert.ok(flowRow.includes('Orca-Dev'))
