@@ -271,7 +271,7 @@ export function buildNarrowVsWide() {
       items: [item, needsItem]
     }),
     setup: { expandCharts: ['bot-arquiteto-cloud'] },
-    geometryViewports: [420, 560, 920],
+    geometryViewports: [420, 520, 560, 920],
     expectedBotIds: [
       'bot-arquiteto-cloud',
       'bot-analista-qa',
@@ -406,8 +406,8 @@ export function buildNarrowVsWide() {
         scopeBot: 'bot-integrador-api',
         selector: '.thread.session .bot-secondary-chat-main',
         count: 1,
-        textIncludes: ['Handoff · Arquiteto-Cloud', 'Validar contrato da API v2'],
-        textNotIncludes: ['Arquiteto-Cloud:', '💬']
+        textIncludes: ['Validar contrato da API v2'],
+        textNotIncludes: ['Handoff ·', 'Arquiteto-Cloud:', '💬']
       },
       {
         id: 'integrador-running-chat-title-link',
@@ -422,8 +422,8 @@ export function buildNarrowVsWide() {
         scopeBot: 'bot-integrador-api',
         selector: '.bot-secondary-chat-row[data-chat-kind="handoff"][data-chat-source="session"]',
         count: 1,
-        textIncludes: ['Handoff · Arquiteto-Cloud', 'ctx 6% · 2r', '· agora'],
-        textNotIncludes: ['○']
+        textIncludes: ['ctx 6% · 2r', '· agora'],
+        textNotIncludes: ['○', 'Handoff ·']
       },
       {
         id: 'integrador-running-chat-avatar',

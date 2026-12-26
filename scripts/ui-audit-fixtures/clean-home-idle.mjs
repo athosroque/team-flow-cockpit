@@ -115,8 +115,24 @@ export function buildCleanHomeIdle() {
         scopeBot: 'bot-chefe-entrega',
         selector: '.bot-secondary-chat-row[data-chat-kind="handoff"]',
         count: 1,
-        textIncludes: ['Handoff · Auditor-Noturno', 'Revisar checklist de deploy', 'ctx 9% · 4r', '· há 5m'],
-        textNotIncludes: ['○']
+        textIncludes: ['Revisar checklist de deploy', 'ctx 9% · 4r', '· há 5m'],
+        textNotIncludes: ['○', 'Handoff ·']
+      },
+      {
+        id: 'ended-parallel-chat-handoff-no-tag-pill',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.bot-secondary-chat-row[data-chat-kind="handoff"] .bot-secondary-chat-tag',
+        maxCount: 0
+      },
+      {
+        id: 'handoffs-bar-absent',
+        selector: '.handoffs-bar, .handoff-item-badge',
+        maxCount: 0
+      },
+      {
+        id: 'bot-card-no-handoff-strip-text',
+        selector: '.bot-card',
+        textNotIncludes: ['Em handoff (', 'In handoff (']
       },
       {
         id: 'ended-parallel-chat-no-empty-connector',
