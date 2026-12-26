@@ -15,7 +15,8 @@ import { technicalIdCopyTitle } from '../data/subcard-view'
 import {
   formatTokenUsageBreakdown,
   formatDispatchDuration,
-  hasTokenUsage
+  hasTokenUsage,
+  itemTelemetryState
 } from '../data/usage-format'
 import {
   cacheHitRate,
@@ -26,8 +27,7 @@ import {
   formatCacheHitTooltip,
   formatContextPercent,
   formatRoundCount,
-  formatRoundToken,
-  formatTokenUsageWithCache
+  formatRoundToken
 } from '../data/usage-rounds'
 import {
   formatBrasiliaDateTime,
@@ -147,11 +147,21 @@ function renderTokensHtml(
   scopeLabel: string
 ): string {
   if (!tokens || !hasTokenUsage(tokens)) return ''
-  const countLabel = series && series.total > 0 ? ` · ${roundCountLabel(series.total, locale)}` : ''
+  const countLabel = series && series.total > 0 ? roundCountLabel(series.total, locale) : ''
   const breakdown = locale === 'en'
     ? `${scopeLabel}: input ${formatRoundToken(tokens.input)} · reused ${formatRoundToken(tokens.cacheRead)} · output ${formatRoundToken(tokens.output)}`
     : `${scopeLabel}: ${formatTokenUsageBreakdown(tokens)}`
-  return `<span class="exec-tokens" title="${esc(breakdown)}">${esc(`${formatTokenUsageWithCache(tokens)}${countLabel}`)}</span>`
+  const parts = [
+    `↑ ${formatRoundToken(tokens.input)}`,
+    `↻ ${formatRoundToken(tokens.cacheRead)}`,
+    `↓ ${formatRoundToken(tokens.output)}`
+  ]
+  if (countLabel) parts.push(countLabel)
+  const separator = '<span class="exec-token-sep" aria-hidden="true"> · </span>'
+  const segments = parts
+    .map((part) => `<span class="exec-token-seg">${esc(part)}</span>`)
+    .join(separator)
+  return `<span class="exec-tokens" title="${esc(breakdown)}">${segments}</span>`
 }
 
 function renderDispatchWindow(usage: NonNullable<ExecutionGraphNode['usage']>, locale: PanelLocale): string {
@@ -313,7 +323,19 @@ function renderWorkerInspectorRow(
   const insightMetaHtml = insightMeta
     ? `<span class="exec-usage exec-usage-insights">${insightMeta}</span>`
     : ''
-  return `<div class="exec-row${failed ? ' is-failed' : ''}" data-dom-key="exec:${esc(id || 'unknown')}" data-exec-dispatch="${esc(id)}" data-exec-inspector-row="1">
+  const workerRunning =
+    node.inProgress === true ||
+    node.statusTone === 'st-work' ||
+    /executando|working|running/i.test(node.statusLabel)
+  const currentTool = (node.currentTool ?? '').trim()
+  const liveToolText =
+    workerRunning && currentTool
+      ? `${locale === 'en' ? '⚡ Now' : '⚡ Agora'}: ${currentTool}`
+      : ''
+  const liveToolHtml = liveToolText
+    ? `<div class="exec-inspector-live-tool" title="${esc(locale === 'en' ? `Tool running now: ${currentTool}` : `Ferramenta em execução agora: ${currentTool}`)}">${esc(liveToolText)}</div>`
+    : ''
+  const rowHtml = `<div class="exec-row${failed ? ' is-failed' : ''}" data-dom-key="exec:${esc(id || 'unknown')}" data-exec-dispatch="${esc(id)}" data-exec-inspector-row="1">
     <span class="exec-icon-slot" title="${esc(localizeText('Motor', locale))}">${iconHtml}</span>
     <span class="exec-id exec-worker-id" title="${esc(node.label)}" data-exec-dispatch="${esc(id)}">${workerNameControl}${copyButton}</span>
     <span class="exec-sub"${subTitle ? ` title="${esc(subTitle)}"` : ''}>${subParts.join(' · ') || '<span class="muted">—</span>'}</span>
@@ -323,6 +345,7 @@ function renderWorkerInspectorRow(
     ${failHtml}
     ${rawDetails}
   </div>`
+  return `${rowHtml}${liveToolHtml}`
 }
 
 function renderRootInspectorRow(
@@ -643,10 +666,18 @@ function renderInspector(args: {
         : node.kind === 'handoff'
           ? renderHandoffInspectorRow(node, item, ownerBot, str, now)
           : renderRootInspectorRow(node, item, str, now)
+  const telemetryState = itemTelemetryState(item.usage)
+  const telemetryBadge =
+    telemetryState === 'live'
+      ? `<span class="exec-inspector-telemetry is-live" data-telemetry-state="live" title="${esc(str.locale === 'en' ? 'Telemetry live while the item is running' : 'Telemetria ao vivo enquanto o item está em andamento')}">${str.locale === 'en' ? 'live' : 'ao vivo'}</span>`
+      : telemetryState === 'partial'
+        ? `<span class="exec-inspector-telemetry is-partial" data-telemetry-state="partial" title="${esc(str.locale === 'en' ? 'Partial telemetry: some participant has no reading' : 'Telemetria parcial: algum participante sem leitura')}">${str.locale === 'en' ? 'partial' : 'parcial'}</span>`
+        : ''
   return `<div class="exec-inspector" data-exec-inspector="1" data-exec-inspector-node="${esc(node.id)}" data-exec-inspector-kind="${node.kind}" data-dom-key="exec-inspector:${esc(node.id)}">
     <div class="exec-inspector-head">
       <span class="k exec-inspector-title">${esc(str.execInspectorTitle)}</span>
       <span class="exec-inspector-kind">${esc(kindLabel)}</span>
+      ${telemetryBadge}
       <span class="pill exec-state ${esc(node.statusTone)}" title="${esc(statusTitle)}">${esc(node.statusLabel)}</span>
     </div>
     <div class="exec-inspector-body">${body}</div>

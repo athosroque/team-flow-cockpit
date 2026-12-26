@@ -8,10 +8,12 @@ import {
   CONTEXT_RING_SIZE,
   DEFAULT_CONTEXT_LIMIT,
   DEFAULT_ROUND_BARS,
+  MAX_BASE_DELTA_BUCKETS,
   botContextHealth,
   botTokenUsageParts,
   buildContextRingModel,
   buildRoundBaseDeltaBars,
+  buildSampledBaseDeltaBars,
   cacheHitRate,
   cacheHitTone,
   contextPercentValue,
@@ -651,4 +653,116 @@ test('Tooltip Base + Δ usa só números reais, Δ negativo e cache real; sem Na
   assert.ok(noCacheTooltip.includes('R1 · ctx 50,0k (+50,0k)\n'))
   assert.equal(noCacheTooltip.includes('· cache '), false)
   assert.ok(noCacheTooltip.includes('1ª rodada'))
+})
+
+test('Amostragem Base + Δ: 167 rodadas (48k → 518k) vira <=16 buckets de R1 a R167 com alerta só >=50% ou miss', () => {
+  const rounds: TokenRound[] = []
+  for (let index = 0; index < 167; index += 1) {
+    const context = Math.round(48_000 + ((518_000 - 48_000) * index) / 166)
+    rounds.push(
+      round({
+        atMs: Date.UTC(2026, 11, 18, 12, 0, 0) + index * 60_000,
+        context,
+        input: Math.round(context * 0.02),
+        cacheRead: Math.round(context * 0.98),
+        output: 100,
+        ...(index === 150 ? { cacheMiss: true } : {})
+      })
+    )
+  }
+  const series: TokenRoundSeries = {
+    rounds,
+    total: 167,
+    medianContext: 283_000,
+    peakContext: 518_000,
+    peakRound: 167,
+    lastContext: 518_000,
+    missCount: 1
+  }
+  const bars = buildSampledBaseDeltaBars(series, 1_000_000)
+  assert.ok(bars.length <= MAX_BASE_DELTA_BUCKETS)
+  assert.ok(bars.length >= 12)
+  assert.equal(bars[0].firstRound, 1)
+  assert.equal(bars[bars.length - 1].lastRound, 167)
+  assert.match(bars[0].label ?? '', /^R1–R\d+ · [\d,]+k \(\+[\d,]+k\)$/)
+  assert.equal(bars[0].alert, false)
+  assert.equal(bars[0].cacheMiss, false)
+  for (const bar of bars) {
+    assert.equal(Number.isFinite(bar.context), true)
+    assert.equal(Number.isFinite(bar.base), true)
+    assert.equal(Number.isFinite(bar.delta), true)
+    assert.equal(bar.alert, bar.cacheMiss === true || (bar.peakContext ?? 0) >= 500_000)
+    assert.equal(bar.base + Math.max(0, bar.delta), bar.context)
+  }
+  for (let index = 1; index < bars.length; index += 1) {
+    assert.ok(bars[index].context >= bars[index - 1].context, 'crescimento deve ser progressivo')
+  }
+  const missBar = bars.find((bar) => bar.cacheMiss === true)
+  assert.ok(missBar)
+  assert.equal(missBar.alert, true)
+  const alertBars = bars.filter((bar) => bar.alert)
+  assert.ok(alertBars.length >= 1)
+  assert.equal(alertBars.every((bar) => (bar.peakContext ?? 0) >= 500_000 || bar.cacheMiss === true), true)
+  assert.equal(bars[0].alert, false)
+  assert.equal(JSON.stringify(bars).includes('NaN'), false)
+})
+
+test('Amostragem Base + Δ: série curta mantém 1 bucket por rodada e queda pós-/clear nunca gera NaN', () => {
+  const short: TokenRoundSeries = {
+    rounds: [
+      round({ context: 100_000, input: 10_000, cacheRead: 90_000 }),
+      round({ context: 138_200, input: 12_000, cacheRead: 126_200 }),
+      round({ context: 138_200, input: 0, cacheRead: 0 })
+    ],
+    total: 3,
+    medianContext: 138_200,
+    peakContext: 138_200,
+    peakRound: 2,
+    lastContext: 138_200,
+    missCount: 0
+  }
+  const sampled = buildSampledBaseDeltaBars(short, 1_000_000)
+  const direct = buildRoundBaseDeltaBars(short, 0, 3)
+  assert.equal(sampled.length, 3)
+  assert.deepEqual(
+    sampled.map((bar) => [bar.firstRound, bar.lastRound, bar.base, bar.delta]),
+    direct.map((bar, index) => [index + 1, index + 1, bar.base, bar.delta])
+  )
+
+  const clearedRounds: TokenRound[] = []
+  for (let index = 0; index < 42; index += 1) {
+    const context = index < 38 ? 50_000 + index * 12_000 : 20_000 + (index - 38) * 5_000
+    clearedRounds.push(
+      round({
+        atMs: Date.UTC(2026, 11, 18, 13, 0, 0) + index * 60_000,
+        context,
+        input: Math.round(context * 0.1),
+        cacheRead: Math.round(context * 0.9)
+      })
+    )
+  }
+  const cleared: TokenRoundSeries = {
+    rounds: clearedRounds,
+    total: 42,
+    medianContext: 250_000,
+    peakContext: 494_000,
+    peakRound: 38,
+    lastContext: 40_000,
+    missCount: 0
+  }
+  const bars = buildSampledBaseDeltaBars(cleared, 1_000_000)
+  assert.ok(bars.length <= MAX_BASE_DELTA_BUCKETS)
+  assert.equal(bars.some((bar) => bar.isDrop), true)
+  for (const bar of bars) {
+    assert.equal(Number.isFinite(bar.context), true)
+    assert.equal(Number.isFinite(bar.base), true)
+    assert.equal(Number.isFinite(bar.delta), true)
+    assert.equal(/NaN|undefined|Infinity/.test(bar.label ?? ''), false)
+  }
+  assert.equal(/NaN|undefined|Infinity/.test(JSON.stringify(bars)), false)
+  const dropBar = bars.find((bar) => bar.isDrop)
+  assert.ok(dropBar)
+  const tooltip = formatBaseDeltaRoundTooltip('Worker #1', dropBar, dropBar.round ?? clearedRounds[0], 1_000_000)
+  assert.equal(/NaN|undefined|Infinity/.test(tooltip), false)
+  assert.ok(tooltip.includes('Compactação'))
 })
