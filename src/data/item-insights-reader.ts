@@ -16,6 +16,7 @@ import type {
 } from '../types'
 import { readAntigravityTranscript } from './antigravity-telemetry'
 import {
+  contextReferencesOtherItem,
   createItemDelegationResolver,
   extractDelegationRefs,
   MAX_DELEGATION_DEPTH,
@@ -1004,6 +1005,14 @@ function parsePrNumber(ref: string): string | undefined {
   return plain ? plain[1] : undefined
 }
 
+function taskTextFromRow(task: Record<string, unknown> | undefined): string {
+  if (!task) return ''
+  return [task.task_title, task.display_name, task.spec]
+    .map((value) => nonEmptyString(value))
+    .filter((value): value is string => Boolean(value))
+    .join('\n')
+}
+
 function readTaskRows(
   orchDb: SqliteDatabase | null,
   taskIds: readonly string[]
@@ -1607,6 +1616,14 @@ function collectItemInsights(ctx: {
     const id = normalizeDispatchId(row.id)?.toLowerCase()
     if (id) contextsById.set(id, row)
   }
+  const allContextTaskIds = [
+    ...new Set(
+      allContextRows
+        .map((row) => nonEmptyString(row.task_id))
+        .filter((id): id is string => Boolean(id))
+    )
+  ]
+  const allTasksById = readTaskRows(orchDb, allContextTaskIds)
   const originRows = allContextRows.filter(
     (row) => nonEmptyString(row.origin_ref) === `bot-item:${uid}`
   )
@@ -1658,7 +1675,13 @@ function collectItemInsights(ctx: {
     if (!messagesById.has(key)) messagesById.set(key, message)
   }
   const delegationContexts = allContextRows
-    .map(contextRowToDelegationRef)
+    .map((row) => {
+      const ref = contextRowToDelegationRef(row)
+      if (!ref) return undefined
+      const task = allTasksById.get(nonEmptyString(row.task_id) ?? '')
+      const taskText = taskTextFromRow(task)
+      return taskText ? { ...ref, taskText } : ref
+    })
     .filter((entry): entry is DelegationContextRef => Boolean(entry))
   const delegationTargetIds = new Set<string>()
   for (const edge of delegationEdges) {
@@ -1737,7 +1760,36 @@ function collectItemInsights(ctx: {
     addCandidate(dispatchId, 'delegation')
   }
 
-  const candidateList = [...candidates.values()]
+  const explicitCandidateSources = new Set<DispatchCandidate['source']>([
+    'item-link',
+    'origin-ref',
+    'input'
+  ])
+  const isCandidateOwnedByItem = (candidate: DispatchCandidate): boolean => {
+    if (explicitCandidateSources.has(candidate.source)) return true
+    const context = contextsById.get(candidate.dispatchId.toLowerCase())
+    const taskId = nonEmptyString(context?.task_id)
+    const task = taskId ? allTasksById.get(taskId) : undefined
+    if (
+      contextReferencesOtherItem(
+        {
+          originRef: nonEmptyString(context?.origin_ref),
+          taskText: taskTextFromRow(task)
+        },
+        itemNumber,
+        uid
+      )
+    ) {
+      return false
+    }
+    const startedAtMs =
+      parseUtcTimestampMs(context?.dispatched_at) ??
+      parseUtcTimestampMs(task?.created_at) ??
+      parseUtcTimestampMs(context?.created_at)
+    if (startedAtMs !== undefined && startedAtMs < windowStartMs) return false
+    return true
+  }
+  const candidateList = [...candidates.values()].filter(isCandidateOwnedByItem)
   const orderedCandidates = candidateList
     .slice()
     .sort((a, b) => {
@@ -1755,16 +1807,7 @@ function collectItemInsights(ctx: {
       return a.dispatchId.localeCompare(b.dispatchId)
     })
     .slice(0, MAX_ITEM_WORKERS)
-  const taskIds = [
-    ...new Set(
-      orderedCandidates
-        .map((candidate) =>
-          nonEmptyString(contextsById.get(candidate.dispatchId.toLowerCase())?.task_id)
-        )
-        .filter((id): id is string => Boolean(id))
-    )
-  ]
-  const tasksById = readTaskRows(orchDb, taskIds)
+  const tasksById = allTasksById
   const factsById = readFactsRows(
     orchDb,
     orderedCandidates.map((candidate) => candidate.dispatchId)

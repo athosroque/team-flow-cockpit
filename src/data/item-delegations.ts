@@ -15,6 +15,8 @@ export interface DelegationContextRef {
   forMessageId?: string
   /** `origin_ref` do contexto (ex.: `bot-item:<uid>`), quando registrado. */
   originRef?: string
+  /** Título/spec resumidos da task do dispatch, para filtrar vínculo explícito de outro item. */
+  taskText?: string
   dispatchedAtMs?: number
   completedAtMs?: number
 }
@@ -187,6 +189,57 @@ export function messageReferencesItem(
   return false
 }
 
+function referencedItemNumbers(text: string): number[] {
+  const numbers = new Set<number>()
+  for (const match of text.matchAll(/\bitem\s*[:#]?\s*(\d+)(?!\d)/gi)) {
+    const num = Number(match[1])
+    if (Number.isInteger(num) && num > 0) numbers.add(num)
+  }
+  for (const match of text.matchAll(/#\s*(\d+)(?!\d)/g)) {
+    const index = match.index ?? 0
+    const prefix = text.slice(Math.max(0, index - 14), index)
+    if (/\b(?:pr|pull|pull request)\s*$/i.test(prefix)) continue
+    const num = Number(match[1])
+    if (Number.isInteger(num) && num > 0) numbers.add(num)
+  }
+  return [...numbers]
+}
+
+/** `true` quando o texto cita explicitamente outro item (`Item 179`/`#179`/`bot-item:<uid>`). */
+export function textReferencesOtherItem(
+  text: string | null | undefined,
+  itemNumber?: number,
+  itemUid?: string
+): boolean {
+  const source = typeof text === 'string' ? text : ''
+  if (!source.trim()) return false
+  const currentUid = nonEmptyString(itemUid)?.toLowerCase()
+  const currentNumber =
+    typeof itemNumber === 'number' && Number.isInteger(itemNumber) && itemNumber > 0
+      ? itemNumber
+      : undefined
+  for (const match of source.matchAll(/\bbot-item:([a-z0-9_-]+)/gi)) {
+    const uid = match[1]?.toLowerCase()
+    if (uid && currentUid && uid !== currentUid) return true
+  }
+  if (currentNumber === undefined) return false
+  return referencedItemNumbers(source).some((num) => num !== currentNumber)
+}
+
+export function contextReferencesOtherItem(
+  context: Pick<DelegationContextRef, 'originRef' | 'taskText'>,
+  itemNumber?: number,
+  itemUid?: string
+): boolean {
+  const origin = nonEmptyString(context.originRef)
+  if (origin && /^bot-item:/i.test(origin)) {
+    const uid = origin.slice('bot-item:'.length).trim().toLowerCase()
+    const currentUid = nonEmptyString(itemUid)?.toLowerCase()
+    if (uid && currentUid && uid !== currentUid) return true
+  }
+  return textReferencesOtherItem(context.taskText ?? '', itemNumber, itemUid)
+}
+
 function compareContexts(a: DelegationContextRef, b: DelegationContextRef): number {
   const aMs = typeof a.dispatchedAtMs === 'number' ? a.dispatchedAtMs : Number.POSITIVE_INFINITY
   const bMs = typeof b.dispatchedAtMs === 'number' ? b.dispatchedAtMs : Number.POSITIVE_INFINITY
@@ -315,9 +368,18 @@ export function createItemDelegationResolver(data: DelegationResolverData): Item
       if (normalized) rootSessions.add(normalized)
     }
 
+    const itemNumber =
+      typeof input.itemNumber === 'number' && Number.isInteger(input.itemNumber) && input.itemNumber > 0
+        ? input.itemNumber
+        : undefined
+    const itemUid = nonEmptyString(input.itemUid)
+
     const explicitDispatchIds: string[] = []
     for (const dispatchId of dispatchRefs) {
-      if (contextsById.has(dispatchId)) explicitDispatchIds.push(dispatchId)
+      const context = contextsById.get(dispatchId)
+      if (!context) continue
+      if (contextReferencesOtherItem(context, itemNumber, itemUid)) continue
+      explicitDispatchIds.push(dispatchId)
     }
 
     interface Candidate {
@@ -407,11 +469,6 @@ export function createItemDelegationResolver(data: DelegationResolverData): Item
         workerDispatchIds: []
       })
     }
-    const itemNumber =
-      typeof input.itemNumber === 'number' && Number.isInteger(input.itemNumber) && input.itemNumber > 0
-        ? input.itemNumber
-        : undefined
-    const itemUid = nonEmptyString(input.itemUid)
     const linkedDispatchIds = new Set<string>()
     for (const ref of dispatchRefs) linkedDispatchIds.add(ref)
     for (const raw of input.linkedDispatchIds ?? []) {
@@ -422,16 +479,25 @@ export function createItemDelegationResolver(data: DelegationResolverData): Item
     for (const context of contextsById.values()) {
       const id = normalizeDispatchId(context.id)
       if (!id || !linkedDispatchIds.has(id)) continue
+      if (contextReferencesOtherItem(context, itemNumber, itemUid)) continue
       const creator = normalizeDelegationSessionId(context.creatorSessionId)
       const assignee = normalizeDelegationSessionId(context.assigneeSessionId)
       if (creator) linkedDispatchSessions.add(creator)
       if (assignee) linkedDispatchSessions.add(assignee)
     }
-    const isForeignItemOrigin = (context: DelegationContextRef): boolean => {
-      if (!itemUid) return false
-      const origin = nonEmptyString(context.originRef)
-      if (!origin || !/^bot-item:/i.test(origin)) return false
-      return !origin.toLowerCase().includes(itemUid.toLowerCase())
+    const isForeignItemOrigin = (context: DelegationContextRef): boolean =>
+      contextReferencesOtherItem(context, itemNumber, itemUid)
+    const isForeignOrOldContext = (context: DelegationContextRef): boolean => {
+      if (isForeignItemOrigin(context)) return true
+      if (
+        windowStartMs !== undefined &&
+        typeof context.dispatchedAtMs === 'number' &&
+        Number.isFinite(context.dispatchedAtMs) &&
+        context.dispatchedAtMs < windowStartMs
+      ) {
+        return true
+      }
+      return false
     }
     const followupAllowed = (candidate: Candidate): boolean => {
       const message = messagesById.get(candidate.messageId)
@@ -445,7 +511,7 @@ export function createItemDelegationResolver(data: DelegationResolverData): Item
         if (creator === candidate.target || assignee === candidate.target) return true
       }
       const ownedContexts = contextsByCreator.get(candidate.target) ?? []
-      if (ownedContexts.length > 0 && ownedContexts.some((context) => !isForeignItemOrigin(context))) {
+      if (ownedContexts.length > 0 && ownedContexts.some((context) => !isForeignOrOldContext(context))) {
         return true
       }
       return false
@@ -530,6 +596,7 @@ export function createItemDelegationResolver(data: DelegationResolverData): Item
       for (const context of contextsByCreator.get(node.sessionId) ?? []) {
         const id = normalizeDispatchId(context.id)
         if (!id || claimedDispatches.has(id)) continue
+        if (isForeignOrOldContext(context)) continue
         claimedDispatches.add(id)
         delegatedDispatchIds.push(id)
         node.workerDispatchIds.push(id)
@@ -550,6 +617,7 @@ export function createItemDelegationResolver(data: DelegationResolverData): Item
       for (const context of contextsByForMessage.get(messageId) ?? []) {
         const id = normalizeDispatchId(context.id)
         if (!id || claimedDispatches.has(id)) continue
+        if (isForeignOrOldContext(context)) continue
         claimedDispatches.add(id)
         delegatedDispatchIds.push(id)
       }

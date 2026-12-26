@@ -2,6 +2,7 @@ import { assert, test } from 'orca/testing'
 import {
   buildExecutionGraph,
   executionGraphCounts,
+  EXEC_GANTT_MIN_CTX_LABEL_PCT,
   EXEC_GRAPH_WIDTH,
   selectInitialExecutionNodeId,
   truncateGraphText,
@@ -1434,4 +1435,135 @@ test('execution-graph Opção 3 edge 2: pausa longa de 4h43m foca o Gantt na jan
   assert.ok(gantt.windowLabel.includes('13:30'))
   assert.ok(gantt.windowLabel.includes('BRT'))
   assertFiniteGraph(graph)
+})
+
+test('execution-graph Item 181: Gantt multi-ondas expõe shortLabel/fullTitle/status único e métricas limpas', () => {
+  const day = Date.UTC(2026, 11, 26, 0, 0, 0)
+  const brt = (hour: number, minute: number, second = 0): number =>
+    day + (hour + 3) * 3_600_000 + minute * 60_000 + second * 1_000
+  const titleByDispatch: Record<string, string> = {
+    ctx_1: 'Item 180 Onda 1A',
+    ctx_2: 'Item 180 Frente B',
+    ctx_3: 'Frente C',
+    ctx_4: 'Estágio 2',
+    ctx_5: 'Scout',
+    ctx_6: 'Validador',
+    ctx_7: 'Micro-fix'
+  }
+  const workers = Object.keys(titleByDispatch).map((dispatchId, index) => {
+    const ordinal = index + 1
+    const startedAtMs = index === 0 ? brt(14, 56) : brt(15, index)
+    const running = dispatchId === 'ctx_2'
+    return makeWorker(dispatchId, {
+      ordinal,
+      workerLabel: `Worker #${ordinal}`,
+      title: titleByDispatch[dispatchId],
+      cleanTitle: titleByDispatch[dispatchId],
+      startedAtMs,
+      ...(running ? {} : { completedAtMs: startedAtMs + (dispatchId === 'ctx_1' ? 21 * 60_000 + 31_000 : dispatchId === 'ctx_6' ? 3 * 60_000 : 60_000) }),
+      ...(running ? {} : { durationMs: dispatchId === 'ctx_1' ? 21 * 60_000 + 31_000 : dispatchId === 'ctx_6' ? 3 * 60_000 : 60_000 }),
+      status: running ? 'working' : 'succeeded',
+      ...(running ? { inProgress: true } : {}),
+      ...(dispatchId === 'ctx_1'
+        ? { peakContextTokens: 664_700, contextLimit: 1_000_000 }
+        : dispatchId === 'ctx_6'
+          ? { peakContextTokens: 100_000, contextLimit: 1_000_000 }
+          : {})
+    })
+  })
+  const graph = buildExecutionGraph({
+    item: makeItem({
+      number: 180,
+      linkedDispatches: workers.map((worker) => worker.dispatchId),
+      usage: {
+        timeStatus: 'running',
+        createdAtMs: brt(14, 50),
+        dispatches: {
+          ctx_1: {
+            dispatchedAtMs: brt(14, 56),
+            completedAtMs: brt(15, 17, 31),
+            timingStatus: 'completed',
+            workerState: 'succeeded',
+            tokens: { input: 1_000, output: 500, cacheRead: 99_000, cacheWrite: 0, reasoning: 0 },
+            rounds: {
+              rounds: [
+                { atMs: brt(15, 17), input: 1_000, cacheRead: 99_000, cacheWrite: 0, context: 664_700, output: 500 }
+              ],
+              total: 160,
+              medianContext: 400_000,
+              peakContext: 664_700,
+              peakRound: 160,
+              lastContext: 600_000
+            }
+          },
+          ctx_2: {
+            dispatchedAtMs: brt(15, 1),
+            timingStatus: 'running',
+            workerState: 'working'
+          }
+        }
+      }
+    }),
+    ownerBot: makeOwner(),
+    insights: makeInsights(180, {
+      workers: { total: workers.length, highContextCount: 1, items: workers }
+    }),
+    nowMs: brt(15, 20)
+  })
+  assert.equal(EXEC_GANTT_MIN_CTX_LABEL_PCT, 14)
+  const rows = new Map(graph.gantt.rows.map((row) => [row.nodeId, row]))
+  const row1 = rows.get('worker:ctx_1')
+  const row2 = rows.get('worker:ctx_2')
+  const row6 = rows.get('worker:ctx_6')
+  const row7 = rows.get('worker:ctx_7')
+  assert.ok(row1)
+  assert.ok(row2)
+  assert.ok(row6)
+  assert.ok(row7)
+  assert.equal(row1?.shortLabel, 'R1 · Onda 1A')
+  assert.equal(row1?.fullTitle, 'Onda 1A')
+  assert.equal(row2?.shortLabel, 'R2 · Frente B')
+  assert.equal(row2?.fullTitle, 'Frente B')
+  assert.equal(row7?.shortLabel, 'R7 · Micro-fix')
+  assert.equal(row7?.fullTitle, 'Micro-fix')
+  assert.equal(row1?.statusLabel, 'Concluído')
+  assert.equal(row1?.statusTone, 'ok')
+  assert.equal(row2?.statusLabel, 'Executando')
+  assert.equal(row2?.statusTone, 'run')
+  assert.equal(row1?.timeWindowLabel, '14:56 → 15:17 BRT')
+  assert.equal(row2?.timeWindowLabel, '15:01 → agora')
+  assert.equal(row1?.roundsLabel, '160 rodadas')
+  assert.equal(row1?.peakPct, 66.47)
+  assert.equal(row1?.peakTokensLabel, '664,7k')
+  assert.equal(row1?.cacheHitPct, 99)
+  assert.equal((row1?.title.match(/Concluído/g) ?? []).length, 1)
+  assert.equal((row1?.ariaLabel.match(/Concluído/g) ?? []).length, 1)
+  assert.equal(row1?.title.includes('Concluído · Concluído'), false)
+  assert.equal(row6?.barText, '')
+  assert.equal(row7?.barText, '')
+
+  const emptyTitleGraph = buildExecutionGraph({
+    item: makeItem({ number: 180, linkedDispatches: ['ctx_only'] }),
+    ownerBot: makeOwner(),
+    insights: makeInsights(180, {
+      workers: {
+        total: 1,
+        highContextCount: 0,
+        items: [
+          makeWorker('ctx_only', {
+            ordinal: 1,
+            workerLabel: 'Worker #1',
+            title: '',
+            cleanTitle: '',
+            startedAtMs: brt(15, 0),
+            completedAtMs: brt(15, 1),
+            durationMs: 60_000,
+            status: 'succeeded'
+          })
+        ]
+      }
+    }),
+    nowMs: brt(15, 2)
+  })
+  assert.equal(emptyTitleGraph.gantt.rows[0]?.shortLabel, 'R1 · Worker #1')
 })

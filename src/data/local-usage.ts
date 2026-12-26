@@ -547,6 +547,26 @@ function readTaskTitles(db: SqliteDatabase | null): Map<string, string> {
   return titles
 }
 
+function readTaskTexts(db: SqliteDatabase | null): Map<string, string> {
+  const columns = tableColumns(db, 'tasks')
+  if (columns.size === 0) return new Map()
+  const select = ['id', 'task_title', 'display_name', 'spec']
+    .map((column) => (columns.has(column) ? column : `NULL AS ${column}`))
+    .join(', ')
+  const rows = queryRows<Record<string, unknown>>(db, `SELECT ${select} FROM tasks`)
+  const texts = new Map<string, string>()
+  for (const row of rows) {
+    const id = nonEmptyString(row.id)
+    if (!id) continue
+    const text = [row.task_title, row.display_name, row.spec]
+      .map((value) => nonEmptyString(value))
+      .filter((value): value is string => Boolean(value))
+      .join('\n')
+    if (text) texts.set(id, text)
+  }
+  return texts
+}
+
 function readDispatchWorkspaces(db: SqliteDatabase | null): Map<string, string> {
   const map = new Map<string, string>()
   const rows = queryRows<{ dispatch_id?: unknown; worktree_id?: unknown }>(
@@ -1423,6 +1443,7 @@ export async function readLocalUsage(
     const dockFacts = readWorkerDockFacts(orchestrationDb)
     const presences = readWorkerPresences(orchestrationDb)
     const taskTitles = readTaskTitles(orchestrationDb)
+    const taskTexts = readTaskTexts(orchestrationDb)
     const dockDelegations = readWorkerDockDelegations(orchestrationDb)
     const delegationMessages = readDelegationMessages(orchestrationDb)
     const {
@@ -1885,16 +1906,21 @@ export async function readLocalUsage(
     const delegationResolver = createItemDelegationResolver({
       contexts: parsedContexts
         .filter((ctx) => Boolean(ctx.dispatchId))
-        .map((ctx) => ({
-          id: ctx.dispatchId as string,
-          ...(ctx.taskId ? { taskId: ctx.taskId } : {}),
-          ...(ctx.creatorSessionId ? { creatorSessionId: ctx.creatorSessionId } : {}),
-          ...(ctx.assigneeSessionId ? { assigneeSessionId: ctx.assigneeSessionId } : {}),
-          ...(ctx.dispatchStatus ? { status: ctx.dispatchStatus } : {}),
-          ...(ctx.forMessageId ? { forMessageId: ctx.forMessageId } : {}),
-          ...(ctx.dispatchedAtMs !== undefined ? { dispatchedAtMs: ctx.dispatchedAtMs } : {}),
-          ...(ctx.completedAtMs !== undefined ? { completedAtMs: ctx.completedAtMs } : {})
-        })),
+        .map((ctx) => {
+          const taskText = ctx.taskId ? taskTexts.get(ctx.taskId) : undefined
+          return {
+            id: ctx.dispatchId as string,
+            ...(ctx.taskId ? { taskId: ctx.taskId } : {}),
+            ...(ctx.creatorSessionId ? { creatorSessionId: ctx.creatorSessionId } : {}),
+            ...(ctx.assigneeSessionId ? { assigneeSessionId: ctx.assigneeSessionId } : {}),
+            ...(ctx.dispatchStatus ? { status: ctx.dispatchStatus } : {}),
+            ...(ctx.forMessageId ? { forMessageId: ctx.forMessageId } : {}),
+            ...(ctx.originRef ? { originRef: ctx.originRef } : {}),
+            ...(taskText ? { taskText } : {}),
+            ...(ctx.dispatchedAtMs !== undefined ? { dispatchedAtMs: ctx.dispatchedAtMs } : {}),
+            ...(ctx.completedAtMs !== undefined ? { completedAtMs: ctx.completedAtMs } : {})
+          }
+        }),
       delegations: dockDelegations,
       messages: delegationMessages
     })
@@ -1962,6 +1988,9 @@ export async function readLocalUsage(
         linkRefs: allLinksByItemUid.get(item.uid) ?? [],
         eventTexts: itemEventTextsByUid.get(item.uid) ?? [],
         rootSessions: ownerRootSessions,
+        itemNumber: item.number,
+        itemUid: item.uid,
+        linkedDispatchIds: dispatchLinksByItemUid.get(item.uid) ?? [],
         ...(item.createdAtMs !== undefined ? { windowStartMs: item.createdAtMs } : {}),
         windowEndMs: item.closedAtMs ?? now
       })
