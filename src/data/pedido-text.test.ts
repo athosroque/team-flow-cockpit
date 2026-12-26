@@ -122,6 +122,17 @@ test('pedido-text: truncamento limpo com … sem cortar palavra ao meio e sem �
   assert.equal(truncatePedidoText('', 40), '')
 })
 
+test('pedido-text Item 177: truncamento remove pontuação pendente no corte e encerra em …', () => {
+  assert.equal(truncatePedidoText('um dois, tres quatro', 9), 'um dois…')
+  assert.equal(truncatePedidoText('um dois: tres quatro', 9), 'um dois…')
+  assert.equal(truncatePedidoText('um dois; tres quatro', 9), 'um dois…')
+  assert.equal(truncatePedidoText('um dois - tres quatro', 10), 'um dois…')
+  assert.equal(truncatePedidoText('um dois (tres quatro', 10), 'um dois…')
+  assert.equal(truncatePedidoText('um dois, tres quatro', 9).endsWith('…'), true)
+  assert.equal(/[(\-–—,;:]\s*…$/u.test(truncatePedidoText('um dois: tres quatro', 9)), false)
+  assert.equal(truncatePedidoText('texto curto sem corte', 40), 'texto curto sem corte')
+})
+
 test('pedido-text: cleanPedidoTooltip mantém tooltip legível e remove envelope, ORCA_SESSION_ID e marcadores técnicos', () => {
   assert.equal(
     cleanPedidoTooltip('Validador-Entregas (status): Re: Validar item 132/PR #29 (team-flow-cockpit): Opção B c'),

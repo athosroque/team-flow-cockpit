@@ -7179,3 +7179,59 @@ test('item 151: buildSnapshot propaga homeTasks, chat paralelo, worker e item pr
   )
   assert.equal(item2?.tasks?.currentTitle, 'sessao antiga atual')
 })
+
+test('Item 177: worker-show completed/finishedAt normaliza worker ativo para succeeded no snapshot', () => {
+  const base = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots,
+    botMeta: [],
+    itemsByBotName,
+    workers: [
+      {
+        dispatchId: 'ctx_live',
+        taskId: 'task-live',
+        state: 'ready',
+        liveness: 'live',
+        agent: 'opencode',
+        workspace: 'wt-1',
+        host: 'local'
+      }
+    ],
+    worktrees,
+    workerShows: {}
+  })
+  const baseWorker = base.bots.flatMap((bot) => bot.activeWorkers).find((w) => w.dispatchId === 'ctx_live')
+  assert.equal(baseWorker?.state, 'working')
+
+  const finished = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots,
+    botMeta: [],
+    itemsByBotName,
+    workers: [
+      {
+        dispatchId: 'ctx_live',
+        taskId: 'task-live',
+        state: 'ready',
+        liveness: 'live',
+        agent: 'opencode',
+        workspace: 'wt-1',
+        host: 'local'
+      }
+    ],
+    worktrees,
+    workerShows: {
+      ctx_live: {
+        dispatchId: 'ctx_live',
+        dispatchStatus: 'completed',
+        workerState: 'succeeded',
+        finishedAtMs: NOW - 1_000
+      }
+    }
+  })
+  const worker = finished.bots.flatMap((bot) => bot.activeWorkers).find((w) => w.dispatchId === 'ctx_live')
+  assert.ok(worker)
+  assert.equal(worker?.state, 'succeeded')
+})

@@ -946,6 +946,7 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['● Aguard.', '● Waiting'],
   ['○ Planej.', '○ Planned'],
   ['● Feito', '● Done'],
+  ['● Concluído', '● Done'],
   ['Lista', 'List'],
   ['Kanban', 'Kanban'],
   ['Decidir ↗', 'Decide ↗'],

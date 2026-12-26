@@ -113,11 +113,14 @@ export function workerDispatchKey(value: string | null | undefined): string {
     .toLowerCase()
 }
 
-export function botScopePill(subcards: readonly WorkerExecution[]): string {
+export function botScopePill(
+  subcards: readonly WorkerExecution[],
+  relatedWorkers: readonly WorkerExecution[] = subcards
+): string {
   let workers = 0
   let chats = 0
   for (const worker of subcards) {
-    if (!isRunningExecution(worker)) continue
+    if (!isRunningExecution(worker, relatedWorkers)) continue
     if (isHomeSession(worker)) chats += 1
     else workers += 1
   }
@@ -402,7 +405,8 @@ export function botCard(
     .map((group) => {
       const session = group.parent.session!
       const kind = chatKindForWorker(session)
-      return `<div class="bot-chat-node" data-chat-node="${esc(group.parent.key)}" data-chat-kind="${kind}" data-chat-source="session">${workerThread(session, now, bot, false, group.children.length > 0)}${chatChildrenHtml(group, kind)}</div>`
+      const childrenHtml = chatChildrenHtml(group, kind)
+      return `<div class="bot-chat-node" data-chat-node="${esc(group.parent.key)}" data-chat-kind="${kind}" data-chat-source="session">${workerThread(session, now, bot, false, group.children.length > 0, childrenHtml)}</div>`
     })
     .join('')
   const recentNode = recentInTree
@@ -432,7 +436,7 @@ export function botCard(
       : ''
   const scopeFixedPill =
     activity.priorityTone !== 'idle' && activity.headerPills.length === 0
-      ? botScopePill(subcards)
+      ? botScopePill(subcards, bot.activeWorkers)
       : ''
   const homePromptLine = botHomePromptLine(bot, homeSession, recency.stale)
   const homeCollapse = deriveBotCardHomeCollapse({

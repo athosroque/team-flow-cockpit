@@ -635,6 +635,69 @@ test('edge a — workers concluídos/cancelados/falhos/ociosos nunca entram em a
   assert.deepEqual(nonRunningChat.headerPills, [])
 })
 
+test('Item 177: worker com finishedAt/status/usage concluído ou retorno worker_done nunca é ativo; rodando puro continua ativo', () => {
+  const terminalCases: Array<[string, Partial<WorkerExecution>]> = [
+    ['status completed', { state: 'working', rawState: 'working', status: 'completed' }],
+    ['finishedAt numérico', { state: 'working', rawState: 'working', finishedAt: NOW - 10_000 }],
+    ['finishedAt ISO', { state: 'working', rawState: 'working', finishedAt: '2026-12-26T12:00:00Z' }],
+    [
+      'usage dispatchStatus',
+      { state: 'working', rawState: 'working', usage: { dispatchStatus: 'completed' } }
+    ],
+    [
+      'usage workerState',
+      { state: 'working', rawState: 'working', usage: { workerState: 'succeeded' } }
+    ],
+    [
+      'usage timingStatus/completedAtMs',
+      {
+        state: 'working',
+        rawState: 'working',
+        usage: { timingStatus: 'completed', completedAtMs: NOW - 5_000 }
+      }
+    ]
+  ]
+  for (const [label, overrides] of terminalCases) {
+    const activity = deriveBotCardActivity({
+      bot: bot({ activeWorkers: [runningWorker('ctx_term', { startedAtMs: NOW - 60_000, ...overrides })] }),
+      nowMs: NOW,
+      locale: 'pt-BR'
+    })
+    assert.equal(activity.activeWorkers.length, 0, label)
+    assert.equal(activity.priorityTone, 'idle', label)
+    assert.deepEqual(activity.headerPills, [], label)
+  }
+
+  const workerUuid = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+  const session = childChatSession('chat-parent', {
+    state: 'working',
+    rawState: 'working',
+    prompt: `──── From: STRUCTWORKER_${workerUuid} (structworker_${workerUuid}) (worker_done) ──── Subject: Retorno`,
+    fullPrompt: `──── From: STRUCTWORKER_${workerUuid} (structworker_${workerUuid}) (worker_done) ──── Subject: Retorno`
+  })
+  const doneByReturn = runningWorker('ctx_return_done', {
+    chatId: 'chat-parent',
+    handle: `structworker_${workerUuid}`,
+    terminal: `structworker_${workerUuid}`
+  })
+  const genuinelyRunning = runningWorker('ctx_return_live', {
+    chatId: 'chat-parent',
+    startedAtMs: NOW - 12_000
+  })
+  const mixed = deriveBotCardActivity({
+    bot: bot({ activeWorkers: [session, doneByReturn, genuinelyRunning] }),
+    nowMs: NOW,
+    locale: 'pt-BR'
+  })
+  assert.equal(mixed.activeWorkers.length, 1)
+  assert.equal(mixed.activeWorkers[0]?.dispatchId, 'ctx_return_live')
+  assert.equal(mixed.priorityTone, 'worker')
+  assert.deepEqual(
+    mixed.headerPills.map((pill) => pill.text),
+    ['⚡ 1 worker ativo']
+  )
+})
+
 test('edge b — contextPct só sai de rounds reais + teto conhecido; ausência vira null, nunca 0% inventado', () => {
   const cases: Array<[string, Partial<WorkerExecution>]> = [
     ['sem rounds/tokens/teto', {}],

@@ -263,7 +263,8 @@ export function truncatePedidoText(
     }
     if (lastSpace > 0) cut = cut.slice(0, lastSpace)
   }
-  let trimmed = cut.join('').replace(/[\s,;:\-–—]+$/u, '')
+  let trimmed = cut.join('').replace(/[\s,;:\-–—(·]+$/u, '')
+  if (!trimmed) trimmed = chars.slice(0, budget).join('').trim().replace(/[\s,;:\-–—(·]+$/u, '')
   if (!trimmed) trimmed = chars.slice(0, budget).join('').trim()
   return `${trimmed}…`
 }

@@ -16,6 +16,7 @@ import type {
   WorkerAttentionKind,
   WorkerExecution
 } from '../types'
+import { parseAgentMail, resolveAgentMailSenderWorker, type AgentMailWorkerCandidate } from './agent-mail'
 import { matchesBotStateFilter, type BotStateFilter } from './bot-view'
 
 export const PR_REF_PATTERN = /^([\w.-]+)\/([\w.-]+)#(\d+)$/
@@ -1153,6 +1154,188 @@ export function workerStateTone(state?: string | null): 'done' | 'error' | 'work
     return 'wait'
   }
   return 'idle'
+}
+
+export type WorkerTerminalOutcome = 'succeeded' | 'failed' | 'stopped'
+
+const WORKER_DONE_STATES = new Set([
+  'succeeded',
+  'success',
+  'completed',
+  'complete',
+  'done',
+  'finished',
+  'worker-done'
+])
+const WORKER_FAILED_STATES = new Set(['failed', 'failure', 'error', 'errored', 'fatal', 'timeout', 'timed-out'])
+const WORKER_STOPPED_STATES = new Set([
+  'stopped',
+  'stop-unknown',
+  'cancelled',
+  'canceled',
+  'cancel',
+  'abandoned',
+  'evicted',
+  'interrupted',
+  'skipped'
+])
+
+function normalizeWorkerStateToken(value: unknown): string {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-')
+}
+
+function isFiniteFinishedAt(value: unknown): boolean {
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0
+  if (typeof value === 'string' && value.trim()) {
+    const trimmed = value.trim()
+    if (/^\d+$/.test(trimmed)) return Number(trimmed) > 0
+    const parsed = Date.parse(trimmed)
+    return Number.isFinite(parsed) && parsed > 0
+  }
+  return false
+}
+
+function outcomeForTerminalToken(token: string): WorkerTerminalOutcome | undefined {
+  if (!token) return undefined
+  if (WORKER_FAILED_STATES.has(token)) return 'failed'
+  if (WORKER_STOPPED_STATES.has(token)) return 'stopped'
+  if (WORKER_DONE_STATES.has(token)) return 'succeeded'
+  return undefined
+}
+
+function outcomeForTerminalTokens(tokens: readonly unknown[]): WorkerTerminalOutcome | undefined {
+  const normalized = tokens.map(normalizeWorkerStateToken).filter(Boolean)
+  for (const token of normalized) {
+    const outcome = outcomeForTerminalToken(token)
+    if (outcome === 'failed' || outcome === 'stopped') return outcome
+  }
+  for (const token of normalized) {
+    const outcome = outcomeForTerminalToken(token)
+    if (outcome === 'succeeded') return outcome
+  }
+  return undefined
+}
+
+export interface WorkerTerminalSignal {
+  state?: string | null
+  rawState?: string | null
+  liveness?: string | null
+  status?: string | null
+  outcome?: string | null
+  terminalState?: string | null
+  finishedAt?: number | string | null
+  finishedAtMs?: number | string | null
+  usage?: {
+    dispatchStatus?: string
+    workerState?: string
+    dockState?: string
+    timingStatus?: string
+    completedAtMs?: number
+    status?: unknown
+  } | null
+}
+
+/**
+ * Sinal real de término do worker: estado/rawState/status terminantes, `finishedAt` válido
+ * ou dispatch usage concluído/falho/parado (`dispatchStatus`, `workerState`, `completedAtMs`).
+ */
+export function workerTerminalOutcome(worker: WorkerTerminalSignal): WorkerTerminalOutcome | undefined {
+  if (!worker || typeof worker !== 'object') return undefined
+  const own = outcomeForTerminalTokens([worker.state, worker.rawState])
+  if (own) return own
+  const explicit = outcomeForTerminalTokens([worker.status, worker.outcome, worker.terminalState])
+  if (explicit) return explicit
+  if (isFiniteFinishedAt(worker.finishedAt) || isFiniteFinishedAt(worker.finishedAtMs)) {
+    return 'succeeded'
+  }
+  const usage = worker.usage
+  if (usage) {
+    const usageOutcome = outcomeForTerminalTokens([
+      usage.dispatchStatus,
+      usage.workerState,
+      usage.dockState,
+      usage.status
+    ])
+    if (usageOutcome) return usageOutcome
+    if (
+      normalizeWorkerStateToken(usage.timingStatus) === 'completed' ||
+      (typeof usage.completedAtMs === 'number' &&
+        Number.isFinite(usage.completedAtMs) &&
+        usage.completedAtMs > 0)
+    ) {
+      return 'succeeded'
+    }
+  }
+  if (normalizeWorkerStateToken(worker.liveness) === 'exited') return 'succeeded'
+  return undefined
+}
+
+function isSessionWorkerEntry(worker: Pick<WorkerExecution, 'kind' | 'dispatchId'>): boolean {
+  return worker.kind === 'session' || String(worker.dispatchId ?? '').trim().toLowerCase().startsWith('session:')
+}
+
+function normalizeWorkerDispatchKey(value: unknown): string {
+  return String(value ?? '').trim().toLowerCase()
+}
+
+/**
+ * DispatchIds de workers que já têm retorno `worker_done` no prompt de uma sessão/chat do
+ * mesmo bot (casa `STRUCTWORKER_<uuid>` com `handle`/`terminal` reais do worker).
+ */
+export function workerDoneReturnDispatchIds(workers: readonly WorkerExecution[]): Set<string> {
+  const done = new Set<string>()
+  if (!Array.isArray(workers) || workers.length === 0) return done
+  const candidates: AgentMailWorkerCandidate[] = []
+  for (const worker of workers) {
+    if (!worker || isSessionWorkerEntry(worker)) continue
+    const dispatchId = String(worker.dispatchId ?? '').trim()
+    if (!dispatchId) continue
+    candidates.push({
+      dispatchId,
+      taskTitle: worker.title ?? worker.fullTitle ?? null,
+      agent: worker.agent ?? null,
+      terminal: worker.terminal ?? null,
+      handle: worker.handle ?? null
+    })
+  }
+  if (candidates.length === 0) return done
+  for (const worker of workers) {
+    if (!worker || !isSessionWorkerEntry(worker)) continue
+    const prompt = String(worker.fullPrompt ?? worker.prompt ?? '').trim()
+    if (!prompt) continue
+    const mail = parseAgentMail(prompt)
+    if (!mail || mail.senderKind !== 'worker') continue
+    if (normalizeWorkerStateToken(mail.mailType) !== 'worker-done') continue
+    const target = resolveAgentMailSenderWorker(mail.senderWorkerId, candidates)
+    const dispatchKey = normalizeWorkerDispatchKey(target?.dispatchId)
+    if (dispatchKey) done.add(dispatchKey)
+  }
+  return done
+}
+
+/** `true` quando o worker já tem retorno `worker_done` emitido numa sessão do mesmo grupo. */
+export function isWorkerFinishedByReturn(
+  worker: WorkerExecution,
+  relatedWorkers: readonly WorkerExecution[] | undefined
+): boolean {
+  if (!worker || isSessionWorkerEntry(worker)) return false
+  const key = normalizeWorkerDispatchKey(worker.dispatchId)
+  if (!key || !relatedWorkers || relatedWorkers.length === 0) return false
+  return workerDoneReturnDispatchIds(relatedWorkers).has(key)
+}
+
+/** Estado resolvido do worker (término real vence estado bruto ainda `working`/`live`). */
+export function resolvedWorkerState(
+  worker: WorkerExecution,
+  relatedWorkers?: readonly WorkerExecution[]
+): string {
+  const terminal = workerTerminalOutcome(worker)
+  if (terminal) return terminal
+  if (isWorkerFinishedByReturn(worker, relatedWorkers)) return 'succeeded'
+  return worker.state
 }
 
 /** Rótulo curto do motor na UI (`Antigravity` / `OpenCode Go` / nome real dos demais). */

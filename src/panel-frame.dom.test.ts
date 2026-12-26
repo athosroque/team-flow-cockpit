@@ -2855,12 +2855,23 @@ function sliceThread(html: string, dispatchId: string): string {
   assert.ok(markerIndex >= 0, `thread ${dispatchId} deveria existir`)
   const start = html.lastIndexOf('<div', markerIndex)
   const after = markerIndex + marker.length
-  const boundaries = [
-    html.indexOf('data-thread-key="', after),
+  const boundaries: number[] = []
+  let scan = html.indexOf('data-thread-key="', after)
+  while (scan >= 0) {
+    const endQuote = html.indexOf('"', scan + 'data-thread-key="'.length)
+    const key = endQuote >= 0 ? html.slice(scan + 'data-thread-key="'.length, endQuote) : ''
+    if (key !== dispatchId) {
+      boundaries.push(scan)
+      break
+    }
+    scan = html.indexOf('data-thread-key="', endQuote + 1)
+  }
+  boundaries.push(
     html.indexOf('class="bot-recent-chat-slot"', after),
     html.indexOf('data-bot-card="', after)
-  ].filter((index) => index > markerIndex)
-  const endMarker = boundaries.length > 0 ? Math.min(...boundaries) : html.length
+  )
+  const valid = boundaries.filter((index) => index > markerIndex)
+  const endMarker = valid.length > 0 ? Math.min(...valid) : html.length
   return html.slice(start, endMarker > markerIndex ? html.lastIndexOf('<div', endMarker) : html.length)
 }
 
@@ -5612,15 +5623,271 @@ test('Item 176: Tarefas do chat-pai sem worker e Tarefas da sessão com filho pr
       await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
     }
     const html = sessionDom.root.innerHTML
-    const sessionThread = sliceThread(html, session.dispatchId)
+    const card = sliceCard(html, 'bot-handoff-175')
     assert.ok(
-      sessionThread.includes(
+      card.includes(
         '<div class="task-checklist-slot bot-chat-tasks-aligned" data-task-checklist-slot="worker:session:bot-handoff-175:chat-handoff-175"'
       )
     )
+    const childIndex = card.indexOf('data-chat-child="ctx_child_175"')
+    const tasksIndex = card.indexOf('task-checklist-slot bot-chat-tasks-aligned')
+    assert.ok(childIndex >= 0 && tasksIndex > childIndex)
     const childThread = sliceThread(html, 'ctx_child_175')
     assert.ok(childThread.includes('is-worker-linked'))
   } finally {
     sessionDom.dispose()
+  }
+})
+
+function item177OrderSnapshot(): TelemetrySnapshot {
+  const snapshot = item175HandoffSnapshot()
+  const bot = snapshot.bots.find((entry) => entry.id === 'bot-handoff-175')!
+  const session = bot.activeWorkers.find(
+    (entry) => entry.kind === 'session' && entry.chatId === 'chat-handoff-175'
+  )!
+  session.tasks = item151Checklist([
+    ['Abrir fixtures', 'done'],
+    ['Validar ordem da árvore', 'in_progress'],
+    ['Fechar estágio', 'pending']
+  ])
+  const child: WorkerExecution = {
+    ...item145Worker('bot-handoff-175', 'Orca-Dev', 'ctx_child_177', 'opencode', 'Worker filho 177'),
+    creatorSessionId: 'chat-handoff-175',
+    itemNumber: 177
+  }
+  bot.activeWorkers.push(child)
+  return snapshot
+}
+
+test('Item 177: chat-pai mantém barra → workers → Tarefas/Retorno abaixo e patch preserva ordem e expansão', async () => {
+  const snapshot = item177OrderSnapshot()
+  const bot = snapshot.bots.find((entry) => entry.id === 'bot-handoff-175')!
+  const session = bot.activeWorkers.find(
+    (entry) => entry.kind === 'session' && entry.chatId === 'chat-handoff-175'
+  )!
+  const dom = createDom(snapshot)
+  try {
+    await mountPanelFrameFresh('item177-tree-order')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    clickDom(dom, { toggleThread: session.dispatchId })
+    const assertOrder = (html: string): void => {
+      const card = sliceCard(html, 'bot-handoff-175')
+      const barPos = card.indexOf('bot-chat-parent-handoff')
+      const childrenPos = card.indexOf(`data-chat-children="${session.dispatchId}"`)
+      const childPos = card.indexOf('data-chat-child="ctx_child_177"')
+      const tasksPos = card.indexOf('task-checklist-slot bot-chat-tasks-aligned')
+      const bodyPos = card.indexOf(`data-dom-key="thread-body:${session.dispatchId}"`)
+      assert.ok(barPos >= 0, 'barra-pai presente')
+      assert.ok(childrenPos > barPos, '.bot-chat-children depois da barra-pai')
+      assert.ok(childPos > childrenPos, 'worker filho dentro de .bot-chat-children')
+      assert.ok(tasksPos > childPos, 'Tarefas do chat-pai abaixo dos workers')
+      assert.ok(bodyPos > tasksPos, 'Retorno/Ferramenta expandidos abaixo de Tarefas')
+      const between = card.slice(barPos, childrenPos)
+      assert.equal(between.includes('task-checklist-slot'), false)
+      assert.equal(between.includes('thread-body'), false)
+      assert.equal(between.includes('pedido-mail'), false)
+      assert.equal((card.match(new RegExp(`data-chat-children="${session.dispatchId}"`, 'g')) ?? []).length, 1)
+    }
+    assertOrder(dom.root.innerHTML)
+    assert.ok(dom.root.innerHTML.includes(`data-dom-key="thread-body:${session.dispatchId}"`))
+
+    const next = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
+    next.revision = 177
+    next.generatedAtMs = NOW + 5_000
+    const nextBot = next.bots.find((entry) => entry.id === 'bot-handoff-175')!
+    const nextSession = nextBot.activeWorkers.find(
+      (entry) => entry.kind === 'session' && entry.chatId === 'chat-handoff-175'
+    )!
+    nextSession.title = 'Team lead: Revisar entrega do item 177'
+    nextSession.fullTitle = 'Team lead: Revisar entrega do item 177'
+    dom.emitSnapshot(next)
+    const patched = dom.root.innerHTML
+    assertOrder(patched)
+    assert.ok(patched.includes(`data-dom-key="thread-body:${session.dispatchId}"`))
+    assert.ok(patched.includes('Worker filho 177'))
+  } finally {
+    dom.dispose()
+  }
+})
+
+function item177WorkerReturnSnapshot(): TelemetrySnapshot {
+  const snapshot = item175HandoffSnapshot()
+  const bot = snapshot.bots.find((entry) => entry.id === 'bot-handoff-175')!
+  const session = bot.activeWorkers.find(
+    (entry) => entry.kind === 'session' && entry.chatId === 'chat-handoff-175'
+  )!
+  const workerUuid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  session.prompt = `──── From: STRUCTWORKER_${workerUuid.toUpperCase()} (structworker_${workerUuid}) (worker_done) ──── Subject: Item 176 Estágio 3 concluído — PR #72 aberto\nEstágio 3 concluído: atualizei fixtures (sem pill Handoff legada, e mantive o restante curto)`
+  session.fullPrompt = session.prompt
+  const done: WorkerExecution = {
+    ...item145Worker('bot-handoff-175', 'Orca-Dev', 'ctx_done_177', 'opencode', 'Worker concluído 177'),
+    chatId: 'chat-handoff-175',
+    handle: `structworker_${workerUuid}`,
+    terminal: `structworker_${workerUuid}`,
+    state: 'working',
+    rawState: 'working',
+    startedAtMs: NOW - 12_000,
+    lastOutputAtMs: NOW - 2_000,
+    itemNumber: 176
+  }
+  const running: WorkerExecution = {
+    ...item145Worker('bot-handoff-175', 'Orca-Dev', 'ctx_run_177', 'opencode', 'Worker rodando 177'),
+    chatId: 'chat-handoff-175',
+    state: 'working',
+    rawState: 'working',
+    startedAtMs: NOW - 12_000,
+    lastOutputAtMs: NOW - 1_000,
+    itemNumber: 176
+  }
+  bot.activeWorkers.push(done, running)
+  snapshot.items = [
+    {
+      number: 176,
+      title: 'Estágio 3 concluído — PR #72 aberto',
+      ownerBotId: 'bot-handoff-175',
+      ownerBotName: 'Orca-Dev',
+      currentStage: 'release',
+      nextStepLabel: 'Aguardando revisão',
+      status: 'waiting',
+      progressPct: 100,
+      linkedDispatches: ['ctx_done_177', 'ctx_run_177'],
+      createdAtMs: NOW - 120_000,
+      updatedAtMs: NOW - 1_000
+    }
+  ]
+  return snapshot
+}
+
+test('Item 177: worker com worker_done no Retorno não fica ativo, mostra Concluído na L1 e item Aguardando só na L2', async () => {
+  const snapshot = item177WorkerReturnSnapshot()
+  const dom = createDom(snapshot)
+  try {
+    await mountPanelFrameFresh('item177-worker-done')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    const html = dom.root.innerHTML
+    const card = sliceCard(html, 'bot-handoff-175')
+    assert.ok(card.includes('⚡ 1 worker ativo'))
+    assert.equal(card.includes('⚡ 2 workers ativos'), false)
+
+    const doneThread = sliceThread(html, 'ctx_done_177')
+    const doneRow1 = doneThread.slice(
+      doneThread.indexOf('class="thread-row thread-row-1"'),
+      doneThread.indexOf('class="thread-row thread-row-2"')
+    )
+    const doneRow2 = doneThread.slice(
+      doneThread.indexOf('class="thread-row thread-row-2"'),
+      doneThread.indexOf('class="thread-row thread-row-3"')
+    )
+    assert.ok(doneRow1.includes('thread-state'))
+    assert.ok(doneRow1.includes('Concluído'))
+    const doneStatePill = /<span class="pill thread-state[^>]*>([\s\S]*?)<\/span>/.exec(doneRow1)?.[1] ?? ''
+    assert.ok(doneStatePill.includes('Concluído'))
+    assert.equal(doneStatePill.includes('Aguardando'), false)
+    assert.equal(doneStatePill.includes('⏳'), false)
+    assert.equal(doneStatePill.includes('rodando'), false)
+    assert.equal(doneStatePill.includes('Executando'), false)
+    assert.equal(doneStatePill.includes('data-relative-kind="elapsed"'), false)
+    const doneMeta = /<div class="thread-row-meta thread-head-meta">([\s\S]*?)<\/div>/.exec(doneRow1)?.[1] ?? ''
+    assert.ok(doneMeta.includes('thread-state'))
+    assert.equal(doneMeta.includes('thread-review-status'), false)
+    assert.ok(doneThread.includes('class="thread st-done is-worker-linked"'))
+    assert.ok(doneRow2.includes('thread-review-status st-wait'))
+    assert.ok(doneRow2.includes('⏳ Aguardando'))
+
+    const runThread = sliceThread(html, 'ctx_run_177')
+    const runRow1 = runThread.slice(
+      runThread.indexOf('class="thread-row thread-row-1"'),
+      runThread.indexOf('class="thread-row thread-row-2"')
+    )
+    assert.ok(runRow1.includes('● rodando'))
+    assert.ok(runRow1.includes('data-relative-kind="elapsed"'))
+    assert.equal(runRow1.includes('Concluído'), false)
+    assert.ok(runThread.includes('st-worker-active'))
+  } finally {
+    dom.dispose()
+  }
+})
+
+async function mountItem177Retorno(
+  tag: string,
+  options: { sessionTitle: string; prompt: string }
+): Promise<{ dom: ReturnType<typeof createDom>; html: () => string }> {
+  const snapshot = item175HandoffSnapshot()
+  const bot = snapshot.bots.find((entry) => entry.id === 'bot-handoff-175')!
+  const session = bot.activeWorkers.find(
+    (entry) => entry.kind === 'session' && entry.chatId === 'chat-handoff-175'
+  )!
+  session.title = options.sessionTitle
+  session.fullTitle = options.sessionTitle
+  session.prompt = options.prompt
+  session.fullPrompt = options.prompt
+  const dom = createDom(snapshot)
+  await mountPanelFrameFresh(tag)
+  for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+    await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+  }
+  clickDom(dom, { toggleThread: session.dispatchId })
+  return { dom, html: () => sliceCard(dom.root.innerHTML, 'bot-handoff-175') }
+}
+
+test('Item 177: Retorno separa título/corpo distintos, deduplica prefixo repetido e não adiciona … em texto curto', async () => {
+  const { dom, html } = await mountItem177Retorno('item177-retorno-distinct', {
+    sessionTitle: 'Team lead: Revisar entrega do item 175',
+    prompt:
+      '──── From: STRUCTWORKER_BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB (structworker_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb) (worker_done) ──── Subject: Item 176 Estágio 3 concluído — PR #72 aberto\nEstágio 3 concluído: atualizei fixtures (sem pill Handoff legada, e mantive o restante curto)'
+  })
+  try {
+    const card = html()
+    assert.ok(card.includes('>Retorno</span>'))
+    assert.ok(card.includes('>worker_done</span>'))
+    assert.ok(card.includes('class="pedido-mail-subject"'))
+    assert.ok(card.includes('PR #72 aberto</span>\n<span class="pedido-mail-extra"'))
+    assert.equal(card.includes('PR #72 aberto Estágio 3 concluído'), false)
+    const extra = /<span class="pedido-mail-extra"[^>]*>([\s\S]*?)<\/span>/.exec(card)?.[1] ?? ''
+    assert.equal(extra.includes('Estágio 3 concluído:'), false)
+    assert.ok(extra.includes('atualizei fixtures'))
+    assert.equal(extra.endsWith('…'), false)
+  } finally {
+    dom.dispose()
+  }
+})
+
+test('Item 177: Retorno com assunto repetido oculta título e limpa prefixo do corpo, truncando com …', async () => {
+  const longBody = `Estágio 3 concluído: ${'a'.repeat(118)}, resto final longo`
+  const truncated = await mountItem177Retorno('item177-retorno-truncate', {
+    sessionTitle: 'Team lead: Revisar entrega do item 175',
+    prompt:
+      `──── From: STRUCTWORKER_CCCCCCCC-CCCC-4CCC-8CCC-CCCCCCCCCCCC (structworker_cccccccc-cccc-4ccc-8ccc-cccccccccccc) (worker_done) ──── Subject: Item 176 Estágio 3 concluído — PR #72 aberto\n${longBody}`
+  })
+  try {
+    const card = truncated.html()
+    assert.ok(card.includes('class="pedido-mail-subject"'))
+    assert.ok(card.includes('class="pedido-mail-extra"'))
+    const extra = /<span class="pedido-mail-extra"[^>]*>([\s\S]*?)<\/span>/.exec(card)?.[1] ?? ''
+    assert.equal(extra.includes('Estágio 3 concluído'), false)
+    assert.ok(extra.startsWith('aaaa'))
+    assert.ok(extra.endsWith('…'))
+    assert.equal(/[(\-–—,;:]\s*…$/u.test(extra), false)
+  } finally {
+    truncated.dom.dispose()
+  }
+
+  const fullTitlePrefix = await mountItem177Retorno('item177-retorno-full-prefix', {
+    sessionTitle: 'Team lead: Revisar entrega do item 175',
+    prompt:
+      '──── From: STRUCTWORKER_DDDDDDDD-DDDD-4DDD-8DDD-DDDDDDDDDDDD (structworker_dddddddd-dddd-4ddd-8ddd-dddddddddddd) (worker_done) ──── Subject: Item 176 Estágio 3 concluído — PR #72 aberto\nItem 176 Estágio 3 concluído — PR #72 aberto: atualizei fixtures sem repetir o título'
+  })
+  try {
+    const card = fullTitlePrefix.html()
+    const extra = /<span class="pedido-mail-extra"[^>]*>([\s\S]*?)<\/span>/.exec(card)?.[1] ?? ''
+    assert.ok(extra.includes('atualizei fixtures sem repetir o título'))
+    assert.equal(extra.includes('PR #72 aberto'), false)
+    assert.equal(extra.endsWith('…'), false)
+  } finally {
+    fullTitlePrefix.dom.dispose()
   }
 })
