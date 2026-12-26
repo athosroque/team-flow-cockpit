@@ -297,6 +297,10 @@ export interface PanelStrings {
   execGanttFollowingPhase: string
   execGanttPause: (duration: string) => string
   execGanttWindowTitle: (window: string) => string
+  execGanttPeakContext: string
+  execGanttCacheHit: string
+  execGanttNow: string
+  execGanttRounds: (count: number) => string
   roundToolsLoading: (round: number) => string
   roundToolsTitle: (round: number, count: number) => string
   roundToolsEmpty: string
@@ -590,6 +594,10 @@ const PT_BR: PanelStrings = {
   execGanttFollowingPhase: 'Fase posterior',
   execGanttPause: (duration) => `Pausa de ${duration}`,
   execGanttWindowTitle: (window) => `Janela principal em BRT: ${window}`,
+  execGanttPeakContext: 'Contexto pico',
+  execGanttCacheHit: 'cache hit',
+  execGanttNow: 'agora',
+  execGanttRounds: (count) => (count === 1 ? '1 rodada' : `${count} rodadas`),
   roundToolsLoading: (round) => `Carregando tools da rodada R${round}…`,
   roundToolsTitle: (round, count) => `R${round} · ${count} ${count === 1 ? 'tool' : 'tools'}`,
   roundToolsEmpty: 'Nenhuma tool nesta rodada',
@@ -889,6 +897,10 @@ const EN: PanelStrings = {
   execGanttFollowingPhase: 'Later phase',
   execGanttPause: (duration) => `Pause of ${duration}`,
   execGanttWindowTitle: (window) => `Main window in BRT: ${window}`,
+  execGanttPeakContext: 'Peak context',
+  execGanttCacheHit: 'cache hit',
+  execGanttNow: 'now',
+  execGanttRounds: (count) => (count === 1 ? '1 round' : `${count} rounds`),
   roundToolsLoading: (round) => `Loading tools for round R${round}…`,
   roundToolsTitle: (round, count) => `R${round} · ${count} ${count === 1 ? 'tool' : 'tools'}`,
   roundToolsEmpty: 'No tools in this round',
@@ -1126,7 +1138,9 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['pico', 'peak'],
   ['atenção', 'attention'],
   ['alerta', 'alert'],
-  ['crítico', 'critical']
+  ['crítico', 'critical'],
+  ['Contexto pico', 'Peak context'],
+  ['agora', 'now']
 ]
 
 const EXACT_EN_LOOKUP = new Map<string, string>(EXACT_EN_MAP)
@@ -1302,6 +1316,7 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/\b(\d+) rodadas\b/g, '$1 rounds')
     .replace(/\b(\d+) rodada\b/g, '$1 round')
     .replace(/^Há (\d+)([smhd])$/, '$1$2 ago')
+    .replace(/→\s*agora\b/g, '→ now')
     .replace(/^Agora$/, 'Just now')
 }
 

@@ -77,6 +77,8 @@ export const CLEAN_TREE_GEOMETRY_SELECTORS = [
   '.bot-chat-node .chat-origin-avatar'
 ]
 export const BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS = ['420px', '520px', '560px', '920px']
+export const GANTT_TOOLTIP_GEOMETRY_VIEWPORTS = ['420px', '520px', '560px', '920px']
+export const GANTT_NARROW_BAR_PCT = 14
 
 export const PRODUCTION_WARNING_CODES = {
   botHomeInheritsParallelChatId: 'known-prod-finding: bot-home-name-inherits-parallel-chat-id'
@@ -2089,6 +2091,242 @@ export function evaluateCssGeometry(input = {}) {
     ok: workerDoneIssues.length === 0,
     detail: `${workerTreeStatus.length} worker(s) filho(s) da árvore verificado(s)`
   })
+
+  if (Array.isArray(input.ganttBlocks)) {
+    const ganttBlocks = input.ganttBlocks
+    const cspIssues = []
+    const boundsIssues = []
+    const titleIssues = []
+    const barIssues = []
+    const labelIssues = []
+    const ganttBox = (rect) => {
+      const r = rect ?? {}
+      const left = Number(r.left ?? 0)
+      const top = Number(r.top ?? 0)
+      const right = Number(r.right ?? left + Number(r.width ?? 0))
+      const bottom = Number(r.bottom ?? top + Number(r.height ?? 0))
+      return { left, top, right, bottom }
+    }
+    const isValidBox = (box) =>
+      [box.left, box.top, box.right, box.bottom].every(Number.isFinite) &&
+      box.right - box.left > 0 &&
+      box.bottom - box.top > 0
+    const boxesOverlap = (a, b) =>
+      Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+      Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
+
+    for (const block of ganttBlocks) {
+      const viewport = String(block?.viewport ?? '')
+      const theme = String(block?.theme ?? '')
+      const tag = `[${viewport}${theme ? `/${theme}` : ''}]`
+      const container = ganttBox(block?.rect)
+      const tooltipCount = Number(block?.tooltipCount ?? 0)
+      const tooltip = block?.tooltip ?? null
+      if (tooltipCount !== 1 || !tooltip) {
+        cspIssues.push(block)
+        issues.push({
+          rule: 'gantt-tooltip-csp-safe',
+          message: `${tag} tooltip Gantt presente=${tooltipCount} (esperado 1 dentro de .exec-graph-gantt)`
+        })
+      } else {
+        const cspProblems = []
+        if (tooltip.role !== 'status') cspProblems.push(`role=${tooltip.role || 'ausente'}`)
+        if (tooltip.ariaLive !== 'polite') {
+          cspProblems.push(`aria-live=${tooltip.ariaLive || 'ausente'}`)
+        }
+        if (!String(tooltip.nodeId ?? '').trim()) cspProblems.push('data-tooltip-node ausente')
+        if (tooltip.hasInlineHandler === true) cspProblems.push('handler inline on*')
+        if (tooltip.nativeTitle === true) cspProblems.push('title nativo no tooltip')
+        if (Number(block.templateCount ?? 0) < 1) cspProblems.push('template inerte ausente')
+        const templateKeys = Array.isArray(block.templateKeys) ? block.templateKeys : []
+        if (
+          tooltip.nodeId &&
+          templateKeys.length > 0 &&
+          !templateKeys.includes(tooltip.nodeId)
+        ) {
+          cspProblems.push(`template de ${tooltip.nodeId} ausente`)
+        }
+        if (cspProblems.length > 0) {
+          cspIssues.push(block)
+          issues.push({
+            rule: 'gantt-tooltip-csp-safe',
+            message: `${tag} tooltip Gantt CSP/estado: ${cspProblems.join('; ')}`
+          })
+        }
+
+        const boundsProblems = []
+        const tip = ganttBox(tooltip.rect)
+        if (!isValidBox(tip)) {
+          boundsProblems.push('rect do tooltip inválido')
+        } else {
+          if (!isValidBox(container)) {
+            boundsProblems.push('rect do container inválido')
+          } else if (
+            tip.left < container.left - 1 ||
+            tip.right > container.right + 1 ||
+            tip.top < container.top - 1 ||
+            tip.bottom > container.bottom + 1
+          ) {
+            boundsProblems.push(
+              `tooltip fora do .exec-graph-gantt (${tip.left.toFixed(1)}..${tip.right.toFixed(1)} vs ${container.left.toFixed(1)}..${container.right.toFixed(1)})`
+            )
+          }
+          const viewportWidth = Number(block.viewportWidth ?? 0)
+          if (
+            Number.isFinite(viewportWidth) &&
+            viewportWidth > 0 &&
+            (tip.left < -1 || tip.right > viewportWidth + 1)
+          ) {
+            boundsProblems.push(`tooltip fora da viewport ${viewportWidth}px`)
+          }
+        }
+        if (Number(tooltip.scrollWidth ?? 0) > Number(tooltip.clientWidth ?? 0) + 2) {
+          boundsProblems.push(
+            `overflow horizontal scrollWidth=${tooltip.scrollWidth} > clientWidth=${tooltip.clientWidth}+2`
+          )
+        }
+        for (const occupied of Array.isArray(tooltip.occupiedRects) ? tooltip.occupiedRects : []) {
+          if (boxesOverlap(tip, ganttBox(occupied?.rect))) {
+            boundsProblems.push(`colisão com ${occupied?.label || 'irmão'}`)
+          }
+        }
+        const lines = Array.isArray(tooltip.lines) ? tooltip.lines : []
+        for (let index = 0; index < lines.length; index += 1) {
+          const lineBox = ganttBox(lines[index]?.rect)
+          if (!isValidBox(lineBox)) {
+            boundsProblems.push(`linha #${index + 1} sem rect válido`)
+          } else if (
+            isValidBox(tip) &&
+            (lineBox.left < tip.left - 1 ||
+              lineBox.right > tip.right + 1 ||
+              lineBox.top < tip.top - 1 ||
+              lineBox.bottom > tip.bottom + 1)
+          ) {
+            boundsProblems.push(`linha #${index + 1} fora do tooltip`)
+          }
+          for (let other = index + 1; other < lines.length; other += 1) {
+            if (boxesOverlap(lineBox, ganttBox(lines[other]?.rect))) {
+              boundsProblems.push(`colisão entre linhas #${index + 1} e #${other + 1}`)
+            }
+          }
+        }
+        if (boundsProblems.length > 0) {
+          boundsIssues.push(block)
+          issues.push({
+            rule: 'gantt-tooltip-in-bounds',
+            message: `${tag} tooltip Gantt geometria: ${boundsProblems.join('; ')}`
+          })
+        }
+      }
+
+      for (const titled of Array.isArray(block?.nativeTitles) ? block.nativeTitles : []) {
+        titleIssues.push(titled)
+        issues.push({
+          rule: 'gantt-no-native-title',
+          message: `${tag} title nativo no Gantt em ${titled?.selector || '?'}: "${titled?.title || ''}"`
+        })
+      }
+
+      for (const bar of Array.isArray(block?.bars) ? block.bars : []) {
+        const widthPct = Number(bar?.widthPct)
+        const barText = String(bar?.text ?? '')
+        const problems = []
+        if (Number.isFinite(widthPct) && widthPct < GANTT_NARROW_BAR_PCT) {
+          if (bar?.hasTextEl === true || barText.trim().length > 0) {
+            problems.push(
+              `barra estreita ${widthPct.toFixed(1)}% < ${GANTT_NARROW_BAR_PCT}% com texto "${barText}"`
+            )
+          }
+        }
+        if (/\d+\.\./.test(barText)) problems.push(`texto truncado "${barText}"`)
+        if (bar?.overflow === true) problems.push('texto da barra com overflow')
+        if (problems.length > 0) {
+          barIssues.push(bar)
+          issues.push({
+            rule: 'gantt-bars-no-truncated-text',
+            message: `${tag} barra do Gantt ${bar?.nodeId || '?'}: ${problems.join('; ')}`
+          })
+        }
+      }
+
+      for (const label of Array.isArray(block?.labels) ? block.labels : []) {
+        const labelText = String(label?.text ?? '').trim()
+        const problems = []
+        if (!labelText) problems.push('rótulo vazio')
+        if (label?.truncatedAscii === true || /\d+\.\./.test(labelText)) {
+          problems.push(`rótulo truncado "${labelText}"`)
+        }
+        if (problems.length > 0) {
+          labelIssues.push(label)
+          issues.push({
+            rule: 'gantt-labels-short',
+            message: `${tag} rótulo do Gantt ${label?.nodeId || '?'}: ${problems.join('; ')}`
+          })
+        }
+      }
+    }
+
+    const tooltipViewports = [
+      ...new Set(
+        ganttBlocks
+          .filter((block) => block?.tooltip)
+          .map((block) => String(block?.viewport ?? ''))
+          .filter(Boolean)
+      )
+    ]
+    const missingViewports =
+      ganttBlocks.length > 0
+        ? GANTT_TOOLTIP_GEOMETRY_VIEWPORTS.filter((viewport) => !tooltipViewports.includes(viewport))
+        : []
+    if (missingViewports.length > 0) {
+      issues.push({
+        rule: 'gantt-tooltip-viewport-coverage',
+        message: `cobertura do tooltip Gantt ausente em: ${missingViewports.join(', ')} (coletado: ${tooltipViewports.join(', ') || 'nenhum'})`
+      })
+    }
+    const ganttThemes = [
+      ...new Set(ganttBlocks.map((block) => String(block?.theme ?? '')).filter(Boolean))
+    ]
+    results.push({
+      id: 'gantt-tooltip-csp-safe',
+      ok: cspIssues.length === 0,
+      detail: `${ganttBlocks.length} bloco(s) Gantt verificado(s)`
+    })
+    results.push({
+      id: 'gantt-tooltip-in-bounds',
+      ok: boundsIssues.length === 0,
+      detail: `${ganttBlocks.length} bloco(s) Gantt sem overflow/colisão`
+    })
+    results.push({
+      id: 'gantt-no-native-title',
+      ok: titleIssues.length === 0,
+      detail: `${titleIssues.length} title(s) nativo(s) no Gantt`
+    })
+    results.push({
+      id: 'gantt-bars-no-truncated-text',
+      ok: barIssues.length === 0,
+      detail: `${ganttBlocks.reduce(
+        (sum, block) => sum + (Array.isArray(block?.bars) ? block.bars.length : 0),
+        0
+      )} barra(s) do Gantt verificada(s)`
+    })
+    results.push({
+      id: 'gantt-labels-short',
+      ok: labelIssues.length === 0,
+      detail: `${ganttBlocks.reduce(
+        (sum, block) => sum + (Array.isArray(block?.labels) ? block.labels.length : 0),
+        0
+      )} rótulo(s) do Gantt verificado(s)`
+    })
+    results.push({
+      id: 'gantt-tooltip-viewport-coverage',
+      ok: missingViewports.length === 0,
+      detail:
+        ganttBlocks.length > 0
+          ? `viewports=${tooltipViewports.join(', ') || 'nenhum'} temas=${ganttThemes.join(', ') || 'nenhum'}`
+          : 'sem Gantt'
+    })
+  }
 
   const drawerGrids = Array.isArray(input.drawerGrids) ? input.drawerGrids : []
   const drawerGridIssues = []

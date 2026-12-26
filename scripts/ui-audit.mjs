@@ -1006,6 +1006,12 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
       for (const phase of document.querySelectorAll('#drawer .exec-graph-gantt-phase')) {
         addOverflowEntry('.drawer .exec-graph-gantt-phase', phase)
       }
+      for (const tooltip of document.querySelectorAll('#drawer .exec-gantt-tooltip')) {
+        addOverflowEntry('.drawer .exec-gantt-tooltip', tooltip)
+        for (const line of tooltip.querySelectorAll('.exec-gantt-tooltip-line')) {
+          addOverflowEntry('.drawer .exec-gantt-tooltip-line', line)
+        }
+      }
       addOverflowEntry(
         '.drawer .task-checklist-progress',
         document.querySelector('#drawer .task-checklist-progress')
@@ -1356,6 +1362,109 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         })
       }
 
+      const ganttBlocks = []
+      const ganttTheme = document.documentElement.getAttribute('data-ui-audit-theme') || ''
+      for (const ganttEl of document.querySelectorAll('#drawer .exec-graph-gantt')) {
+        if (!isVisible(ganttEl)) continue
+        const tooltipEls = Array.from(
+          ganttEl.querySelectorAll(':scope > .exec-gantt-tooltip[data-exec-gantt-tooltip="1"]')
+        ).filter(isVisible)
+        const tooltipEl = tooltipEls[0] ?? null
+        let tooltip = null
+        if (tooltipEl) {
+          const lines = Array.from(tooltipEl.querySelectorAll('.exec-gantt-tooltip-line')).filter(isVisible)
+          const occupiedRects = []
+          for (const child of Array.from(ganttEl.children)) {
+            if (child === tooltipEl || child.tagName === 'TEMPLATE' || !isVisible(child)) continue
+            occupiedRects.push({ label: labelOf(child), rect: rectOf(child) })
+          }
+          tooltip = {
+            selector: '.drawer .exec-graph-gantt > .exec-gantt-tooltip',
+            nodeId: tooltipEl.getAttribute('data-tooltip-node') || '',
+            role: tooltipEl.getAttribute('role') || '',
+            ariaLive: tooltipEl.getAttribute('aria-live') || '',
+            hasInlineHandler: Array.from(tooltipEl.attributes).some((attr) => /^on/i.test(attr.name)),
+            nativeTitle: tooltipEl.hasAttribute('title'),
+            rect: rectOf(tooltipEl),
+            clientWidth: tooltipEl.clientWidth,
+            scrollWidth: tooltipEl.scrollWidth,
+            lines: lines.map((line) => ({ label: labelOf(line), rect: rectOf(line) })),
+            occupiedRects
+          }
+        }
+        const templates = Array.from(
+          ganttEl.querySelectorAll(':scope > template[data-exec-gantt-tooltip-template]')
+        )
+        const templateKeys = templates.map(
+          (template) => template.getAttribute('data-exec-gantt-tooltip-template') || ''
+        )
+        const nativeTitles = []
+        if (ganttEl.hasAttribute('title')) {
+          nativeTitles.push({ selector: '.exec-graph-gantt', title: ganttEl.getAttribute('title') || '' })
+        }
+        for (const titled of ganttEl.querySelectorAll('[title]')) {
+          nativeTitles.push({ selector: labelOf(titled), title: titled.getAttribute('title') || '' })
+        }
+        const bars = []
+        for (const bar of ganttEl.querySelectorAll('[data-exec-gantt-bar="1"]')) {
+          if (!isVisible(bar)) continue
+          const rowEl = bar.closest('[data-exec-gantt-row]')
+          const trackEl = bar.closest('.exec-graph-gantt-track')
+          const barTextEl = bar.querySelector('.exec-graph-gantt-bar-text')
+          const styleWidthMatch = /(?:^|;)\s*width\s*:\s*([\d.]+)%/.exec(bar.getAttribute('style') || '')
+          const declaredWidthPct = styleWidthMatch ? Number(styleWidthMatch[1]) : NaN
+          const barRect = rectOf(bar)
+          const trackRect = trackEl ? rectOf(trackEl) : null
+          const geometryWidthPct =
+            trackRect && trackRect.width > 0 ? (barRect.width / trackRect.width) * 100 : NaN
+          bars.push({
+            nodeId: rowEl?.getAttribute('data-exec-gantt-row') || '',
+            widthPct: Number.isFinite(declaredWidthPct) ? declaredWidthPct : geometryWidthPct,
+            geometryWidthPct,
+            hasTextEl: Boolean(barTextEl),
+            text: (barTextEl?.textContent ?? bar.textContent ?? '').replace(/\s+/g, ' ').trim(),
+            overflow:
+              bar.scrollWidth > bar.clientWidth + 1 ||
+              (barTextEl ? barTextEl.scrollWidth > barTextEl.clientWidth + 1 : false)
+          })
+        }
+        const labels = []
+        for (const rowEl of ganttEl.querySelectorAll(
+          '[data-exec-gantt-row], [data-exec-graph-phase]'
+        )) {
+          if (!isVisible(rowEl)) continue
+          const labelEl =
+            rowEl.querySelector('.exec-graph-gantt-label') ||
+            rowEl.querySelector('.exec-graph-gantt-phase-label')
+          if (!labelEl || !isVisible(labelEl)) continue
+          const labelText = (labelEl.textContent || '').replace(/\s+/g, ' ').trim()
+          labels.push({
+            nodeId:
+              rowEl.getAttribute('data-exec-gantt-row') ||
+              rowEl.getAttribute('data-exec-graph-node') ||
+              '',
+            text: labelText,
+            truncatedAscii: /\d+\.\./.test(labelText)
+          })
+        }
+        ganttBlocks.push({
+          viewport,
+          theme: ganttTheme,
+          selector: '.drawer .exec-graph-gantt',
+          label: labelOf(ganttEl),
+          rect: rectOf(ganttEl),
+          viewportWidth: window.innerWidth,
+          rowCount: ganttEl.querySelectorAll('[data-exec-gantt-row]').length,
+          templateCount: templates.length,
+          templateKeys,
+          tooltipCount: tooltipEls.length,
+          tooltip,
+          nativeTitles,
+          bars,
+          labels
+        })
+      }
+
       return {
         clickableCursors,
         staticControls,
@@ -1369,7 +1478,8 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         chatChildDots,
         tasksAlignments,
         treeContinuity,
-        workerTreeStatus
+        workerTreeStatus,
+        ganttBlocks
       }
     },
     {
@@ -1700,7 +1810,8 @@ async function runScenario(browser, origin, scenario, outDir) {
       chatChildDots: cssParts.flatMap((part) => part.chatChildDots ?? []),
       tasksAlignments: cssParts.flatMap((part) => part.tasksAlignments ?? []),
       treeContinuity: cssParts.flatMap((part) => part.treeContinuity ?? []),
-      workerTreeStatus: cssParts.flatMap((part) => part.workerTreeStatus ?? [])
+      workerTreeStatus: cssParts.flatMap((part) => part.workerTreeStatus ?? []),
+      ganttBlocks: cssParts.flatMap((part) => part.ganttBlocks ?? [])
     }
     const baseGeometry = evaluateCssGeometry(combined)
     const hostFilterGeometry = evaluateHostFilterGeometry({

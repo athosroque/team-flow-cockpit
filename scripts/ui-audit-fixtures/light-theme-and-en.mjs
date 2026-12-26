@@ -288,6 +288,42 @@ export function buildLightThemeAndEn() {
     }),
     setup: { expandCharts: ['bot-platform-dev'], clickAfterProbes: ['[data-pipe-view="kanban"]'] },
     geometryViewports: [NARROW_WIDTH, 520, 560, 920],
+    drawerViewports: [NARROW_WIDTH, 520, 560, 920],
+    secondaryPhases: [
+      {
+        id: 'drawer-gantt-tooltip-en',
+        clicks: ['[data-open-item="local:bot-platform-dev:401"]'],
+        waitFor:
+          '.drawer:not([hidden]) .exec-graph-gantt > .exec-gantt-tooltip[data-exec-gantt-tooltip="1"]',
+        checks: [
+          {
+            id: 'light-drawer-gantt-tooltip-en',
+            selector: '.drawer .exec-graph-gantt > .exec-gantt-tooltip[data-exec-gantt-tooltip="1"]',
+            count: 1,
+            attrs: { role: 'status', 'aria-live': 'polite' },
+            textIncludes: ['R1 · Worker #1', '● Working', '→ now', '7m0s'],
+            textNotIncludes: ['Executando', 'Concluído', 'agora', 'BRT', 'rodadas', 'Contexto pico']
+          },
+          {
+            id: 'light-drawer-gantt-template-en',
+            selector: '.drawer .exec-graph-gantt > template[data-exec-gantt-tooltip-template]',
+            minCount: 1
+          },
+          {
+            id: 'light-drawer-gantt-label-en',
+            selector: '.drawer .exec-graph-gantt .exec-graph-gantt-label',
+            count: 1,
+            textIncludes: ['R1 · Worker #1'],
+            textNotIncludes: ['4..']
+          },
+          {
+            id: 'light-drawer-gantt-no-native-title',
+            selector: '.drawer .exec-graph-gantt [title], .drawer .exec-graph-gantt[title]',
+            maxCount: 0
+          }
+        ]
+      }
+    ],
     expectedBotIds: ['bot-release-captain', 'bot-platform-dev', 'bot-delivery-validator', 'bot-light-tree'],
     checks: [
       {

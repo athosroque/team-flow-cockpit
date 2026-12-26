@@ -4,14 +4,18 @@ import type { DispatchUsage } from '../types'
 import {
   MAX_DELEGATION_DEPTH,
   buildDelegatedDispatchLink,
+  contextReferencesOtherItem,
   createItemDelegationResolver,
   extractDelegationRefs,
   mergeDispatchLinksWithUsage,
   mergeLinkedDispatchIds,
+  messageReferencesItem,
   modelLabelForModelSource,
   parseModelWithEffort,
+  referencedItemNumbers,
   resolveDispatchLifecycleState,
   resolveItemDelegation,
+  textReferencesOtherItem,
   type DelegationContextRef,
   type DelegationEdgeRef,
   type DelegationMessageRef
@@ -554,6 +558,93 @@ test('Item 179: handoff paralelo de outro assunto na mesma janela é descartado 
   assert.deepEqual(
     byUid.delegatedSessions.map((session) => session.sessionId),
     [DEV, VALIDATOR]
+  )
+})
+
+test('Item 181: headings, rótulos, hex e invariantes não viram referências de outro item', () => {
+  const specWithItem181 = `# Item 181 — Micro-fix
+### 1. Isolar tooltip
+## 2. Validar snapshot
+# 1) Enumeração markdown
+Worker #1 executando
+Etapa #2 concluída
+Passo #3 em andamento
+pontos #1 computados
+cor #123456, #34d399 e #fff
+invariante #174 preservada
+merge do PR #78 na master`
+  assert.deepEqual(referencedItemNumbers(specWithItem181), [181])
+  assert.equal(textReferencesOtherItem(specWithItem181, 181, 'uid-181'), false)
+  assert.equal(contextReferencesOtherItem({ taskText: specWithItem181 }, 181, 'uid-181'), false)
+
+  const specWithoutItem181 = specWithItem181.replace('# Item 181 — Micro-fix\n', '')
+  assert.deepEqual(referencedItemNumbers(specWithoutItem181), [])
+  assert.equal(textReferencesOtherItem(specWithoutItem181, 181, 'uid-181'), false)
+
+  // Worker descoberto via source='delegation' (contexto com essa spec) não é descartado.
+  const resolved = resolveItemDelegation({
+    contexts: [
+      context('ctx_worker', DEV, {
+        originRef: 'bot-item:uid-181',
+        taskText: specWithItem181
+      })
+    ],
+    delegations: [{ source: OWNER, target: DEV, messageId: 'msg_root', lastAtMs: 1_000 }],
+    messages: [handoffMessage('msg_root', OWNER, DEV, { subject: specWithItem181.split('\n')[0] })],
+    linkRefs: ['file:msg_root'],
+    itemNumber: 181,
+    itemUid: 'uid-181',
+    rootSessions: [OWNER]
+  })
+  assert.deepEqual(
+    resolved.delegatedSessions.map((session) => session.sessionId),
+    [DEV]
+  )
+  assert.deepEqual(resolved.delegatedDispatchIds, ['ctx_worker'])
+})
+
+test('Item 179/181: referências explícitas a outro item continuam sendo identificadas', () => {
+  assert.deepEqual(referencedItemNumbers('Delegar Item 179'), [179])
+  assert.deepEqual(referencedItemNumbers('Delegar Item #179'), [179])
+  assert.deepEqual(referencedItemNumbers('Delegar item:179'), [179])
+  assert.deepEqual(referencedItemNumbers('Ver #179 na descrição'), [179])
+  for (const text of ['Item 179', 'Item #179', 'item:179', '#179']) {
+    assert.equal(textReferencesOtherItem(text, 181, 'uid-181'), true, text)
+    assert.equal(textReferencesOtherItem(text, 180, 'uid-180'), true, text)
+    assert.equal(contextReferencesOtherItem({ taskText: `Delegar ${text}` }, 181, 'uid-181'), true, text)
+  }
+  assert.equal(textReferencesOtherItem('Item 181', 181, 'uid-181'), false)
+  assert.equal(contextReferencesOtherItem({ originRef: 'bot-item:uid-181' }, 181, 'uid-181'), false)
+  assert.equal(contextReferencesOtherItem({ originRef: 'bot-item:uid-180' }, 181, 'uid-181'), true)
+})
+
+test('messageReferencesItem: subject de outro item tem precedência sobre o body', () => {
+  const handoff = {
+    subject: 'Item 180: Aprovacao de merge PR #77 na master',
+    body: 'Apos o merge, iniciar o Item 181'
+  }
+  assert.equal(messageReferencesItem(handoff, 181), false)
+  assert.equal(messageReferencesItem(handoff, 180), true)
+  assert.equal(
+    messageReferencesItem(
+      { subject: 'Item #180: fechamento', body: 'depois seguir com #181' },
+      181
+    ),
+    false
+  )
+  assert.equal(
+    messageReferencesItem(
+      { subject: 'Worker #1 executando', body: 'iniciar o Item 181' },
+      181
+    ),
+    true
+  )
+  assert.equal(
+    messageReferencesItem(
+      { subject: 'Validar PR #78', body: 'Item #181 pronto para revisão' },
+      181
+    ),
+    true
   )
 })
 
