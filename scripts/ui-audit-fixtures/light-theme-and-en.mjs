@@ -146,6 +146,54 @@ export function buildLightThemeAndEn() {
     })
   ]
 
+  const lightTreeHomeId = 'a1530006-0000-4000-8000-000000000008'
+  const lightTreeChatId = 'a1530006-0000-4000-8000-000000000007'
+  const lightTreeBot = createBot({
+    id: 'bot-light-tree',
+    folder: 'light-tree',
+    name: 'Light-Tree',
+    roleLabel: 'Light · Clean tree',
+    avatarSrc: 'assets/bot-mascots/E1.svg',
+    accentHex: '#6d28d9',
+    liveState: 'working',
+    activeChatsCount: 1,
+    openItemsCount: 0,
+    chatRounds: cleanHomeSeries(minutesAgo(15)),
+    chatUsageId: lightTreeHomeId,
+    telemetryChat: homeChatRef(lightTreeHomeId, minutesAgo(15)),
+    latestChat: homeChatRef(lightTreeHomeId, minutesAgo(15)),
+    recentNonHomeChat: recentChat({
+      chatId: lightTreeChatId,
+      title: 'Light tree chat',
+      atMs: secondsAgo(4),
+      roundsCount: 2,
+      contextPct: 7,
+      isRunning: true
+    }),
+    lastActivityAtMs: secondsAgo(4)
+  })
+  lightTreeBot.activeWorkers = [
+    createWorker(lightTreeBot, {
+      dispatchId: 'ctx_ui173_light_healthy',
+      startedAtMs: minutesAgo(3),
+      lastOutputAtMs: secondsAgo(6),
+      creatorSessionId: lightTreeChatId,
+      title: 'Light tree child',
+      fullTitle: 'Light tree child',
+      workspaceLabel: 'team-flow-cockpit',
+      worktreeBranch: 'feat/item173-light-tree',
+      workspaceId: 'ws-ui173-light-tree',
+      rounds: workerRoundSeries({
+        nowMs: NOW_MS,
+        total: 2,
+        payload: 2,
+        startContext: 30_000,
+        endContext: 50_000,
+        stepMinutes: 2
+      })
+    })
+  ]
+
   const deliveryValidator = createBot({
     id: 'bot-delivery-validator',
     folder: 'delivery-validator',
@@ -233,12 +281,12 @@ export function buildLightThemeAndEn() {
     ),
     snapshot: createSnapshot({
       language: 'en',
-      bots: [releaseCaptain, platformDev, deliveryValidator],
+      bots: [releaseCaptain, platformDev, deliveryValidator, lightTreeBot],
       items: [item, needsItem]
     }),
     setup: { expandCharts: ['bot-platform-dev'], clickAfterProbes: ['[data-pipe-view="kanban"]'] },
     geometryViewports: [NARROW_WIDTH, 560, 920],
-    expectedBotIds: ['bot-release-captain', 'bot-platform-dev', 'bot-delivery-validator'],
+    expectedBotIds: ['bot-release-captain', 'bot-platform-dev', 'bot-delivery-validator', 'bot-light-tree'],
     checks: [
       {
         id: 'release-clean-home-en-absent',
@@ -454,7 +502,20 @@ export function buildLightThemeAndEn() {
       {
         id: 'theme-light-bot-count',
         selector: '.bots-grid .bot-card[data-bot-card]',
-        count: 3
+        count: 4
+      },
+      {
+        id: 'light-clean-tree-chat-child',
+        scopeBot: 'bot-light-tree',
+        selector: '.bot-chat-node[data-chat-source="recent"] .bot-chat-children[data-chat-kind="chat"] .bot-chat-child.is-last[data-tree-tone="healthy"]',
+        count: 1,
+        textIncludes: ['⚡ WORKER', 'Light tree child']
+      },
+      {
+        id: 'light-clean-tree-green-dot',
+        scopeBot: 'bot-light-tree',
+        selector: '.bot-chat-child .bot-chat-dot[data-tree-dot="healthy"]',
+        count: 1
       },
       {
         id: 'platform-worker-task-checklist-en',

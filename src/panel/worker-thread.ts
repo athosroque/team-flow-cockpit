@@ -245,6 +245,36 @@ export function workerContextCap(worker: WorkerExecution): number {
   )
 }
 
+export const WORKER_TREE_ALERT_CONTEXT_PCT = 50
+
+export type WorkerTreeTone = 'healthy' | 'alert'
+
+function workerContextAlert(worker: WorkerExecution, series: TokenRoundSeries | undefined): boolean {
+  if (!series) return false
+  const cap = workerContextCap(worker)
+  if (!(cap > 0)) return false
+  return [series.lastContext, series.peakContext].some(
+    (context) =>
+      typeof context === 'number' &&
+      Number.isFinite(context) &&
+      context >= 0 &&
+      (context / cap) * 100 >= WORKER_TREE_ALERT_CONTEXT_PCT
+  )
+}
+
+/** Arquétipo do dot da árvore limpa: âmbar para contexto >= 50% ou cache miss, verde caso contrário. */
+export function workerTreeTone(worker: WorkerExecution): WorkerTreeTone {
+  const series = workerIsolatedSeries(worker)
+  const misses = workerIsolatedMisses(worker, series)
+  const rawMisses =
+    typeof worker.cacheMisses === 'number' && Number.isFinite(worker.cacheMisses)
+      ? worker.cacheMisses
+      : 0
+  return misses > 0 || rawMisses > 0 || workerContextAlert(worker, series)
+    ? 'alert'
+    : 'healthy'
+}
+
 /** Pílula única do subcard: `ctx 275,0k · 28% · 64r ▾` — abre o painel do Gráfico + telemetria. */
 export function workerMetricsToggleHtml(worker: WorkerExecution): string {
   const series = workerIsolatedSeries(worker)

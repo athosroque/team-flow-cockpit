@@ -671,19 +671,20 @@ test('Item 166 Proposta 1: Home verde, chat azul, contraste claro/escuro, respon
   )
   assert.match(declarationsText(rules, '.pill.st-chat-active'), /var\(--tf-bot-chat-ink\)/)
   assert.equal(
-    declarationsFor(rules, '.bot-secondary-chat-row.bot-chat-parent-chat', 920).get('border-left'),
-    '2.5px solid var(--tf-bot-chat)'
+    declarationsFor(rules, '.bot-secondary-chat-row.bot-chat-parent-chat', 920).get('border'),
+    '1px solid color-mix(in srgb, var(--tf-bot-chat) 38%, var(--tf-border))'
   )
   assert.equal(
-    declarationsFor(rules, '.bot-secondary-chat-row.bot-chat-parent-handoff', 920).get('border-left'),
-    '2.5px solid var(--tf-bot-handoff)'
+    declarationsFor(rules, '.bot-secondary-chat-row.bot-chat-parent-handoff', 920).get('border'),
+    '1px solid color-mix(in srgb, var(--tf-bot-handoff) 38%, var(--tf-border))'
   )
+  assert.equal(declarationsFor(rules, '.bot-chat-children', 920).get('border-left'), '0')
   assert.match(
-    declarationsFor(rules, '.bot-chat-children[data-chat-kind="chat"]', 920).get('border-left') ?? '',
+    declarationsFor(rules, '.bot-chat-children[data-chat-kind="chat"]', 920).get('--tf-tree-wire') ?? '',
     /var\(--tf-bot-chat\)/
   )
   assert.match(
-    declarationsFor(rules, '.bot-chat-children[data-chat-kind="handoff"]', 920).get('border-left') ?? '',
+    declarationsFor(rules, '.bot-chat-children[data-chat-kind="handoff"]', 920).get('--tf-tree-wire') ?? '',
     /var\(--tf-bot-handoff\)/
   )
   assert.match(declarationsText(rules, '.bot-secondary-chat-state.is-chat-active'), /var\(--tf-bot-chat-ink\)/)
@@ -782,4 +783,96 @@ test('Item 172: Drawer em grid compacto 2 colunas, stepper 4 estágios e Finaliz
       `${selector} deve usar ${token}`
     )
   }
+})
+
+test('Item 173: árvore limpa com fio 1.5px, ramo 16px, dot verde/âmbar e subcards 1px sem borda grossa', () => {
+  const rules = parseRules(css)
+  const tokens = declarationsFor(rules, ':root', 920)
+  assert.equal(tokens.get('--tf-tree-wire-x'), '18px')
+  assert.equal(tokens.get('--tf-tree-dot-healthy'), '#34d399')
+  assert.equal(tokens.get('--tf-tree-dot-alert'), '#f59e0b')
+
+  for (const [selector, color] of [
+    ['.bot-secondary-chat-row.bot-chat-parent-handoff', 'var(--tf-bot-handoff)'],
+    ['.bot-secondary-chat-row.bot-chat-parent-chat', 'var(--tf-bot-chat)']
+  ] as const) {
+    const declarations = declarationsFor(rules, selector, 920)
+    assert.equal(declarations.get('border'), `1px solid color-mix(in srgb, ${color} 38%, var(--tf-border))`)
+    assert.equal(declarations.get('border-left'), undefined)
+    assert.equal(/2\.5px|3px/.test(declarationsText(rules, selector)), false)
+  }
+  const baseParent = declarationsFor(rules, '.bot-secondary-chat-row', 920)
+  assert.equal(baseParent.get('border'), '1px solid var(--tf-border)')
+  assert.equal(baseParent.get('border-left'), undefined)
+
+  const children = declarationsFor(rules, '.bot-chat-children', 920)
+  assert.equal(children.get('border-left'), '0')
+  assert.equal(children.get('position'), 'relative')
+  assert.equal(children.get('margin'), '6px 0 0 0')
+  assert.equal(children.get('padding-left'), '0')
+  for (const [kind, color] of [
+    ['handoff', 'var(--tf-bot-handoff)'],
+    ['chat', 'var(--tf-bot-chat)']
+  ] as const) {
+    const kindRule = declarationsFor(rules, `.bot-chat-children[data-chat-kind="${kind}"]`, 920)
+    assert.equal(kindRule.get('--tf-tree-wire'), `color-mix(in srgb, ${color} 55%, transparent)`)
+    assert.equal(kindRule.get('border-left'), undefined)
+  }
+
+  const child = declarationsFor(rules, '.bot-chat-child', 920)
+  assert.equal(child.get('padding-left'), 'calc(var(--tf-tree-wire-x) + 16px)')
+  assert.equal(child.get('position'), 'relative')
+  const wire = declarationsFor(rules, '.bot-chat-child::before', 920)
+  assert.equal(wire.get('width'), '1.5px')
+  assert.equal(wire.get('background'), 'var(--tf-tree-wire)')
+  assert.equal(wire.get('left'), 'calc(var(--tf-tree-wire-x) - 0.75px)')
+  assert.equal(wire.get('top'), '0')
+  assert.equal(wire.get('bottom'), '-6px')
+  const lastWire = declarationsFor(rules, '.bot-chat-child.is-last::before', 920)
+  assert.equal(lastWire.get('bottom'), 'auto')
+  assert.equal(lastWire.get('height'), '18px')
+  const branch = declarationsFor(rules, '.bot-chat-child::after', 920)
+  assert.equal(branch.get('width'), '16px')
+  assert.equal(branch.get('height'), '1.5px')
+  assert.equal(branch.get('left'), 'var(--tf-tree-wire-x)')
+  assert.equal(branch.get('top'), '17.25px')
+  assert.equal(branch.get('background'), 'var(--tf-tree-wire)')
+
+  const dot = declarationsFor(rules, '.bot-chat-dot', 920)
+  assert.equal(dot.get('width'), '8px')
+  assert.equal(dot.get('height'), '8px')
+  assert.equal(dot.get('top'), '14px')
+  assert.equal(dot.get('left'), 'calc(var(--tf-tree-wire-x) - 4px)')
+  assert.equal(dot.get('background'), 'var(--tf-tree-dot-color, var(--tf-tree-dot-healthy))')
+  assert.equal(
+    declarationsFor(rules, '.bot-chat-child[data-tree-tone="healthy"]', 920).get('--tf-tree-dot-color'),
+    'var(--tf-tree-dot-healthy)'
+  )
+  assert.equal(
+    declarationsFor(rules, '.bot-chat-child[data-tree-tone="alert"]', 920).get('--tf-tree-dot-color'),
+    'var(--tf-tree-dot-alert)'
+  )
+
+  const linkedCard = declarationsFor(rules, '.bot-chat-children .thread.is-worker-linked', 920)
+  assert.equal(linkedCard.get('border'), '1px solid var(--tf-tree-card-border, var(--tf-border))')
+  assert.equal(linkedCard.get('border-left'), undefined)
+  assert.equal(linkedCard.get('border-radius'), '8px')
+  assert.equal(linkedCard.get('background'), 'var(--tf-tree-card-bg, transparent)')
+  assert.equal(declarationsFor(rules, '.bot-chat-children .thread.is-worker-linked::before', 920).get('display'), 'none')
+  const healthyCard = declarationsFor(rules, '.bot-chat-child[data-tree-tone="healthy"] .thread.is-worker-linked', 920)
+  assert.match(healthyCard.get('--tf-tree-card-border') ?? '', /var\(--tf-bot-green\) 38%/)
+  assert.match(healthyCard.get('--tf-tree-card-bg') ?? '', /var\(--tf-bot-green\) 7%/)
+  const alertCard = declarationsFor(rules, '.bot-chat-child[data-tree-tone="alert"] .thread.is-worker-linked', 920)
+  assert.match(alertCard.get('--tf-tree-card-border') ?? '', /var\(--tf-needs\) 55%/)
+  assert.match(alertCard.get('--tf-tree-card-bg') ?? '', /var\(--tf-needs\) 10%/)
+  const treeCardText = declarationsText(rules, '.bot-chat-child[data-tree-tone="alert"] .thread.is-worker-linked')
+  assert.equal(/--tf-bot-(?:green|worker|chat|handoff)/.test(treeCardText), false)
+
+  assert.equal(declarationsFor(rules, '.bot-chat-children', 420).get('--tf-tree-wire-x'), '16px')
+  assert.equal(declarationsFor(rules, '.thread', 920).get('border-left'), '2px solid var(--tf-border)')
+  assert.equal(
+    declarationsFor(rules, '.thread.is-worker-active', 920).get('border-left-color'),
+    'var(--tf-bot-worker)'
+  )
+  assert.equal(hasRule(rules, '.thread.is-worker-linked'), false)
 })

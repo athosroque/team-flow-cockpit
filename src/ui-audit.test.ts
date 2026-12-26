@@ -18,6 +18,7 @@ import {
   BATTERY_IDS,
   BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS,
   BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS,
+  CLEAN_TREE_GEOMETRY_SELECTORS,
   HOST_FILTER_GEOMETRY_VIEWPORTS,
   HOST_FILTER_TOOLBAR_SELECTORS,
   PRODUCTION_PT_LEAK_TERMS,
@@ -320,7 +321,8 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo + Opção B, anti-r
     'bot-vis-multi-target',
     'bot-vis-multi-target-b',
     'bot-vis-deleg-local',
-    'bot-vis-local-target'
+    'bot-vis-local-target',
+    'bot-vis-clean-tree'
   ])
 
   const checkIds = scenario.checks.map((check) => check.id)
@@ -1345,8 +1347,71 @@ test('css-geometry: status e item de .pipe-row sem sobreposição em 420/560/920
 test('css-geometry: caso positivo limpo retorna PASS', () => {
   const result = evaluateCssGeometry(geometryInput())
   assert.equal(result.ok, true)
-  assert.equal(result.results.length, 5)
+  assert.equal(result.results.length, 6)
   assert.ok(result.results.every((item) => item.ok))
+})
+
+test('css-geometry: árvore limpa valida dot dentro do wrapper e sem colisão com avatar/subcard', () => {
+  const dot = { left: 14, top: 14, right: 22, bottom: 22, width: 8, height: 8 }
+  const child = { left: 0, top: 0, right: 340, bottom: 80, width: 340, height: 80 }
+  const card = { left: 34, top: 0, right: 340, bottom: 80, width: 306, height: 80 }
+  const avatar = { left: 8, top: -40, right: 28, bottom: -20, width: 20, height: 20 }
+  const treeElements = (overrides = {}) => [
+    {
+      viewport: '420px',
+      selector: '.bot-chat-child',
+      label: 'div.bot-chat-child [chat-child:ctx_1]',
+      rect: overrides.child ?? child
+    },
+    {
+      viewport: '420px',
+      selector: '.bot-chat-dot',
+      label: 'span.bot-chat-dot [chat-dot:ctx_1]',
+      rect: overrides.dot ?? dot
+    },
+    {
+      viewport: '420px',
+      selector: '.bot-chat-child .thread.is-worker-linked',
+      label: 'div.thread [ctx_1]',
+      rect: overrides.card ?? card
+    },
+    {
+      viewport: '420px',
+      selector: '.bot-chat-node .chat-origin-avatar',
+      label: 'span.avatar.chat-origin-avatar',
+      rect: overrides.avatar ?? avatar
+    }
+  ]
+  assert.ok(CLEAN_TREE_GEOMETRY_SELECTORS.includes('.bot-chat-dot'))
+  assert.ok(CLEAN_TREE_GEOMETRY_SELECTORS.includes('.bot-chat-child'))
+
+  const clean = evaluateCssGeometry(geometryInput({ visibilityElements: treeElements() }))
+  assert.equal(clean.ok, true)
+  assert.equal(clean.results.find((item) => item.id === 'clean-tree-no-overlap').ok, true)
+
+  const dotOverlap = evaluateCssGeometry(
+    geometryInput({
+      visibilityElements: treeElements({ dot: { left: 30, top: 14, right: 38, bottom: 22, width: 8, height: 8 } })
+    })
+  )
+  assert.equal(dotOverlap.ok, false)
+  assert.ok(dotOverlap.issues.some((issue) => issue.rule === 'clean-tree-dot-overlap'))
+
+  const dotOutside = evaluateCssGeometry(
+    geometryInput({
+      visibilityElements: treeElements({ dot: { left: 336, top: 14, right: 344, bottom: 22, width: 8, height: 8 } })
+    })
+  )
+  assert.equal(dotOutside.ok, false)
+  assert.ok(dotOutside.issues.some((issue) => issue.rule === 'clean-tree-dot-in-child'))
+
+  const avatarOverlap = evaluateCssGeometry(
+    geometryInput({
+      visibilityElements: treeElements({ avatar: { left: 10, top: 10, right: 30, bottom: 30, width: 20, height: 20 } })
+    })
+  )
+  assert.equal(avatarOverlap.ok, false)
+  assert.ok(avatarOverlap.issues.some((issue) => issue.rule === 'clean-tree-avatar-overlap'))
 })
 
 test('css-geometry: ícone do motor e Worker #N estáticos falham se virarem clicáveis', () => {

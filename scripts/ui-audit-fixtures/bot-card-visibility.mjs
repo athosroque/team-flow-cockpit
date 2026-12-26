@@ -205,6 +205,70 @@ export function buildBotCardVisibility() {
       workspaceId: 'ws-ui160-visibility'
     })
   ]
+
+  const treeChatId = 'a1600007-0000-4000-8000-000000000001'
+  const cleanTreeBot = createBot({
+    id: 'bot-vis-clean-tree',
+    folder: 'vis-clean-tree',
+    name: 'Vis-Árvore',
+    roleLabel: 'Visibilidade · Árvore limpa',
+    avatarSrc: 'assets/bot-mascots/E1.svg',
+    accentHex: '#6d28d9',
+    liveState: 'working',
+    activeChatsCount: 1,
+    openItemsCount: 0,
+    recentNonHomeChat: recentChat({
+      chatId: treeChatId,
+      title: 'Handoff da árvore limpa',
+      atMs: minutesAgo(4),
+      roundsCount: 2,
+      contextPct: 9,
+      isRunning: true
+    }),
+    lastActivityAtMs: minutesAgo(4)
+  })
+  const treeAlertWorker = createWorker(cleanTreeBot, {
+    dispatchId: 'ctx_ui173_tree_alert',
+    startedAtMs: minutesAgo(4),
+    lastOutputAtMs: secondsAgo(6),
+    title: 'Validar evidência da árvore limpa',
+    fullTitle: 'Validar evidência da árvore limpa',
+    creatorSessionId: treeChatId,
+    workspaceLabel: 'team-flow-cockpit',
+    worktreeBranch: 'feat/item173-arvore-limpa',
+    workspaceId: 'ws-ui173-clean-tree',
+    rounds: workerRoundSeries({
+      nowMs: NOW_MS,
+      total: 2,
+      payload: 2,
+      startContext: 80_000,
+      endContext: 100_000,
+      stepMinutes: 2
+    })
+  })
+  treeAlertWorker.modelContextLimit = 200_000
+  cleanTreeBot.activeWorkers = [
+    createWorker(cleanTreeBot, {
+      dispatchId: 'ctx_ui173_tree_healthy',
+      startedAtMs: minutesAgo(5),
+      lastOutputAtMs: secondsAgo(8),
+      title: 'Montar trilha da árvore limpa',
+      fullTitle: 'Montar trilha da árvore limpa',
+      creatorSessionId: treeChatId,
+      workspaceLabel: 'team-flow-cockpit',
+      worktreeBranch: 'feat/item173-arvore-limpa',
+      workspaceId: 'ws-ui173-clean-tree',
+      rounds: workerRoundSeries({
+        nowMs: NOW_MS,
+        total: 2,
+        payload: 2,
+        startContext: 30_000,
+        endContext: 50_000,
+        stepMinutes: 2
+      })
+    }),
+    treeAlertWorker
+  ]
   const item = createItem({
     number: 160,
     title: 'Visibilidade do card de bot',
@@ -480,7 +544,8 @@ export function buildBotCardVisibility() {
         multiTarget,
         multiTargetB,
         localSender,
-        localTarget
+        localTarget,
+        cleanTreeBot
       ],
       items: [item, multiItem101, multiItem102, localItem],
       edges
@@ -500,7 +565,12 @@ export function buildBotCardVisibility() {
       '.bot-home-collapse-toggle',
       '.bot-recent-collapse-toggle',
       '.bot-delegation-toggle',
-      '.bot-delegation-dropdown'
+      '.bot-delegation-dropdown',
+      '.bot-chat-children',
+      '.bot-chat-child',
+      '.bot-chat-dot',
+      '.bot-chat-child .thread.is-worker-linked',
+      '.bot-chat-node .chat-origin-avatar'
     ],
     expectedBotIds: [
       'bot-vis-recent',
@@ -513,7 +583,8 @@ export function buildBotCardVisibility() {
       'bot-vis-multi-target',
       'bot-vis-multi-target-b',
       'bot-vis-deleg-local',
-      'bot-vis-local-target'
+      'bot-vis-local-target',
+      'bot-vis-clean-tree'
     ],
     checks: [
       {
@@ -1041,6 +1112,38 @@ export function buildBotCardVisibility() {
         selector: '.bot-chat-node[data-chat-source="recent"] .bot-chat-children[data-chat-kind="handoff"] .thread.is-worker-linked[data-thread-key="ctx_ui160_vis_160"]',
         count: 1,
         textIncludes: ['⚡ WORKER', 'Executar item 160 no alvo', '● rodando']
+      },
+      {
+        id: 'clean-tree-two-children',
+        scopeBot: 'bot-vis-clean-tree',
+        selector: '.bot-chat-node[data-chat-source="recent"] .bot-chat-children[data-chat-kind="handoff"] .bot-chat-child',
+        count: 2
+      },
+      {
+        id: 'clean-tree-healthy-child-green-dot',
+        scopeBot: 'bot-vis-clean-tree',
+        selector: '.bot-chat-child[data-chat-child="ctx_ui173_tree_healthy"][data-tree-tone="healthy"] .bot-chat-dot[data-tree-dot="healthy"]',
+        count: 1
+      },
+      {
+        id: 'clean-tree-alert-child-amber-dot',
+        scopeBot: 'bot-vis-clean-tree',
+        selector: '.bot-chat-child.is-last[data-chat-child="ctx_ui173_tree_alert"][data-tree-tone="alert"] .bot-chat-dot[data-tree-dot="alert"]',
+        count: 1
+      },
+      {
+        id: 'clean-tree-single-last-child',
+        scopeBot: 'bot-vis-clean-tree',
+        selector: '.bot-chat-child.is-last',
+        count: 1,
+        attrs: { 'data-chat-child': 'ctx_ui173_tree_alert' }
+      },
+      {
+        id: 'clean-tree-alert-subcard',
+        scopeBot: 'bot-vis-clean-tree',
+        selector: '.bot-chat-child[data-tree-tone="alert"] .thread.is-worker-linked[data-thread-key="ctx_ui173_tree_alert"]',
+        count: 1,
+        textIncludes: ['⚡ WORKER', 'Validar evidência da árvore limpa']
       },
       {
         id: 'handoff-parent-title-link',
