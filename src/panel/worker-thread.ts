@@ -1268,12 +1268,11 @@ export function workerThread(
       active: activeChatSession,
       domKey: `chat-parent:${worker.dispatchId}`
     })
-    const tasksToggle = workerTaskToggleHtml(worker)
     const sessionModelHtml =
       isHandoffSession && workerModelMatchesBotHeader(worker, parentBot)
         ? ''
         : workerModelHtml(worker)
-    const hasSessionExtrasVisible = Boolean(sessionModelHtml || tasksToggle || staleIsVisible)
+    const hasSessionExtrasVisible = Boolean(sessionModelHtml || staleIsVisible)
     const hasReturnMail = Boolean(showPedido && pedidoMail && pedidoMail.mailType === 'worker_done')
     const sessionToggleLabel = hasReturnMail ? str.chatSessionReturnLabel : str.chatSessionDetailsLabel
     const sessionToggle = hasSessionBodyDetail
@@ -1282,7 +1281,7 @@ export function workerThread(
     const sessionLineVisible = hasSessionBodyDetail || hasSessionExtrasVisible
     const stalePart = sessionLineVisible ? staleMarkup : ''
     const sessionExtras = sessionLineVisible
-      ? `<div class="thread-session-extra">${sessionToggle}${sessionModelHtml}${tasksToggle ? `<span class="thread-session-extra-meta">${tasksToggle}</span>` : ''}${stalePart}</div>`
+      ? `<div class="thread-session-extra">${sessionToggle}${sessionModelHtml}${stalePart}</div>`
       : ''
     return `
     <div class="thread ${threadClass}" data-dom-key="thread:${esc(worker.dispatchId)}" data-thread-key="${esc(worker.dispatchId)}">
@@ -1291,7 +1290,6 @@ export function workerThread(
     ${chatChildrenHtml}
     <div class="thread session thread-session-details" data-thread-key="${esc(worker.dispatchId)}">
       ${sessionExtras}
-      ${workerTaskChecklistSlotHtml(worker, str, alignSessionTasks ? 'bot-chat-tasks-aligned' : '')}
       ${peekButton}
       ${toolLogPanelHtml}
       ${chartSlotHtml}
