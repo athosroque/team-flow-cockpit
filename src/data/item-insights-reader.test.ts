@@ -2164,6 +2164,107 @@ test('item-insights-reader: distribuição de tempo não absorve worker em curso
   }
 })
 
+test('Item 178: item aberto mantém cadeia handoff 2º salto mesmo com dispatch criado pelo bot delegado e separa tempo corrido/ativo', async () => {
+  const fx = createFixture()
+  try {
+    const ownerSession = '11111111-1111-4111-8111-111111111111'
+    const devSession = '22222222-2222-4222-8222-222222222222'
+    const valSession = '33333333-3333-4333-8333-333333333333'
+    const workerSession = '44444444-4444-4444-8444-444444444444'
+    const handoffMsg = 'msg_handoff178'
+    const valMsg = 'msg_val178'
+    insertBotRecord(fx, { folder: 'team-lead', id: 'bot-team-lead', name: 'Team Lead' })
+    insertBotRecord(fx, { folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev' })
+    insertBotRecord(fx, { folder: 'validador-entregas', id: 'bot-val', name: 'Validador Entregas' })
+    insertItem(fx, {
+      uid: 'uid-177',
+      number: 177,
+      ownerBotId: 'bot-team-lead',
+      chatId: ownerSession,
+      title: 'Item aberto com cadeia real',
+      createdAtMs: T(10, 0, 0),
+      updatedAtMs: T(11, 0, 0),
+      lastActivityAtMs: T(11, 0, 0)
+    })
+    insertLink(fx, 'uid-177', 'file', `file:${handoffMsg}`)
+    insertLink(fx, 'uid-177', 'dispatch', 'ctx_devwork177')
+    insertMessage(fx, {
+      id: handoffMsg,
+      from: `orca_session_id:${ownerSession}`,
+      to: `orca_session_id:${devSession}`,
+      subject: 'Delegar execução',
+      type: 'handoff',
+      createdAtMs: T(11, 10, 0)
+    })
+    insertMessage(fx, {
+      id: valMsg,
+      from: `orca_session_id:${devSession}`,
+      to: `orca_session_id:${valSession}`,
+      subject: 'Validar entrega',
+      type: 'handoff',
+      createdAtMs: T(11, 40, 0)
+    })
+    insertDelegation(fx, {
+      source: ownerSession,
+      target: devSession,
+      messageId: handoffMsg,
+      lastAtMs: T(11, 10, 0)
+    })
+    insertDelegation(fx, {
+      source: devSession,
+      target: valSession,
+      messageId: valMsg,
+      lastAtMs: T(11, 40, 0)
+    })
+    // Dispatch do item criado pelo próprio bot delegado (antes virava raiz e matava o handoff).
+    insertContext(fx, {
+      id: 'ctx_devwork177',
+      sessionId: workerSession,
+      creatorSessionId: devSession,
+      dispatchedAtMs: T(11, 35, 0),
+      completedAtMs: T(12, 20, 0),
+      status: 'completed'
+    })
+    insertDomainRecord(fx, devSession, {
+      provider: 'opencode',
+      location: { launchDirectory: 'C:\\Users\\u\\.orca\\bots\\orca-dev' }
+    })
+    insertDomainRecord(fx, valSession, {
+      provider: 'opencode',
+      location: { launchDirectory: 'C:\\Users\\u\\.orca\\bots\\validador-entregas' }
+    })
+
+    const result = await readItemInsights(
+      { itemNumber: 177 },
+      {
+        paths: fx.paths,
+        nowMs: T(13, 0, 0),
+        homedir: fx.dir,
+        sessionBots: {
+          [devSession]: { botId: 'bot-dev', botName: 'Orca-Dev' },
+          [valSession]: { botId: 'bot-val', botName: 'Validador Entregas' }
+        }
+      }
+    )
+    assert.equal(result.found, true)
+    const handoffs = result.handoffs ?? []
+    assert.deepEqual(
+      handoffs.map((handoff) => [handoff.sessionId, handoff.depth]),
+      [
+        [devSession, 1],
+        [valSession, 2]
+      ]
+    )
+    assert.equal(result.time.windowEndMs, T(13, 0, 0))
+    assert.equal(result.time.totalMs, 3 * 3_600_000)
+    assert.equal(result.time.toolActiveDurationMs, 45 * 60_000)
+    assert.notEqual(result.time.totalMs, result.time.toolActiveDurationMs)
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
 test('item-insights-reader: triagem sem manifesto expõe estágios/workers reais sem falso vazio', async () => {
   const fx = createFixture()
   try {

@@ -408,7 +408,16 @@ export function resolveItemParticipants(
     (ownerName ? matchBotByExactToken(bots, ownerName) : undefined) ??
     (ownerId ? matchBotByExactToken(bots, ownerId) : undefined)
   add(
-    buildParticipant(ownerBot, { botId: ownerId, botName: ownerName }, 'owner', false)
+    buildParticipant(
+      ownerBot,
+      {
+        botId: ownerId,
+        botName: ownerName,
+        chatId: cleanText(source.chatId)
+      },
+      'owner',
+      false
+    )
   )
   const owner = participants[0]
   const isOwnerIdentity = (bot: BotIdentityLike | undefined, name: string): boolean => {

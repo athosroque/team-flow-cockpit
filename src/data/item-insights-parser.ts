@@ -1050,6 +1050,8 @@ function clampIntervals(
 
 /**
  * Distribuição de tempo do item com partição explícita:
+ * - `totalMs`: tempo corrido (elapsed) da janela (`windowEndMs - windowStartMs`);
+ * - `toolActiveDurationMs`: tempo ativo em tools = união dos workers concluídos + em curso;
  * - `workersCompletedMs`: união dos intervalos de workers concluídos;
  * - `inProgressMs`: união dos intervalos de workers em curso, sem contar de novo o trecho
  *   já coberto pelos concluídos (`subtractTimeIntervals`);
@@ -1137,6 +1139,8 @@ export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemIns
   pushBucket('validator', validatorClamped, validatorMs, 'validador')
   pushBucket('ci', ciClamped, ciMs, 'CI')
 
+  const toolActiveMerged = mergeTimeIntervals([...completedMerged, ...inProgressMerged])
+  const toolActiveDurationMs = sumIntervals(toolActiveMerged)
   const measuredUnion = mergeTimeIntervals([
     ...completedMerged,
     ...inProgressMerged,
@@ -1162,6 +1166,7 @@ export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemIns
     windowStartMs,
     windowEndMs,
     totalMs,
+    toolActiveDurationMs,
     buckets,
     overlapsResolvedByUnion,
     ...(notes.length > 0 ? { notes } : {}),

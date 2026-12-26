@@ -178,6 +178,11 @@ export interface ItemUsage {
   createdAtMs?: number
   /** Fechamento real em `bot-items.sqlite` (ms UTC). */
   closedAtMs?: number
+  /**
+   * Início efetivo da execução (1º handoff/delegação ou 1º dispatch/worker), nunca
+   * anterior a `createdAtMs`. Ausente enquanto o item está apenas na fila.
+   */
+  executionStartedAtMs?: number
   /** `running` (em andamento), `closed` (finalizado) ou `unknown` (sem dado). */
   timeStatus?: 'running' | 'closed' | 'unknown'
   /** Total do item = soma dos workers (por janela) + bot principal + chats de handoff (sem duplicação). */
@@ -296,6 +301,12 @@ export interface WorkerToolLogState {
   telemetryAvailable: boolean
   /** Até 5 entradas, ordenadas da mais recente para a mais antiga. */
   entries: WorkerToolLogEntry[]
+  /**
+   * Tempo ativo em tools observado no recorte do worker (janela entre o 1º e o último
+   * evento real de tool, incluindo a ação `live`), em ms. Distinto do tempo corrido do
+   * worker/item; ausente quando não há ao menos 2 eventos ou não há telemetria.
+   */
+  toolActiveDurationMs?: number
 }
 
 /** Status de uma etapa do checklist de tarefas da sessão (`update_steps`/`todowrite`). */
@@ -529,6 +540,11 @@ export interface WorkerExecution {
   cacheMisses?: number
   /** Mini-log das últimas 5 tools (somente workers ativos; `telemetryAvailable` explícito). */
   toolLog?: WorkerToolLogState
+  /**
+   * Ação/tool atual resumida (<=90 chars, ex.: `Terminal · npx ...`), somente para
+   * workers em execução; removível sob pressão de budget do snapshot.
+   */
+  currentTool?: string
   /** Checklist da sessão do worker ou chat paralelo em execução, quando houver. */
   tasks?: SessionTaskChecklist
   /** `dispatch.status` bruto quando disponível (`completed`, `failed`, `dispatched`, ...). */
@@ -743,6 +759,12 @@ export interface TaskFlowItem {
   createdAtMs?: number
   /** Fechamento real do item finalizado, para a janela de tempo total em BRT. */
   closedAtMs?: number
+  /**
+   * Maior timestamp real de atividade do item: evento do board (`updatedAtMs`), worker
+   * ativo/recente, último evento de tool, sessões delegadas, sessão do principal e feed.
+   * Mantém o rodapé vivo mesmo com o board sem novos eventos.
+   */
+  lastActivityAtMs?: number
   /** Grafo vertical ramificado (Opção 2) do Drawer. */
   timelineNodes?: ItemTimelineNode[]
   /** Workspace mais recente resolvido para o item (mesmo com worker já encerrado). */
@@ -1482,6 +1504,7 @@ export interface ItemInsightWorker {
   status?: string
   startedAtMs?: number
   completedAtMs?: number
+  /** Tempo ativo de execução/tools do worker (`startedAtMs` → `completedAtMs`/agora). */
   durationMs?: number
   peakContextTokens?: number
   contextLimit?: number
@@ -1556,7 +1579,16 @@ export type ItemInsightPendingPhase = 'workers' | 'validator' | 'ci'
 export interface ItemInsightTime {
   windowStartMs?: number
   windowEndMs?: number
+  /**
+   * Tempo corrido (elapsed) da janela do item: `windowEndMs - windowStartMs`.
+   * Distinto de `toolActiveDurationMs` (tempo ativo em tools).
+   */
   totalMs?: number
+  /**
+   * Tempo ativo em tools: união dos intervalos reais de workers concluídos e em curso
+   * dentro da janela do item (nunca o tempo corrido nem a soma duplicada de paralelos).
+   */
+  toolActiveDurationMs?: number
   buckets: ItemInsightTimeBucket[]
   overlapsResolvedByUnion: boolean
   notes?: string[]

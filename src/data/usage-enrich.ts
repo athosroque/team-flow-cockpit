@@ -226,6 +226,12 @@ export function buildItemUsage(
   const usage: ItemUsage = {}
   if (typeof record.createdAtMs === 'number') usage.createdAtMs = record.createdAtMs
   if (typeof record.closedAtMs === 'number') usage.closedAtMs = record.closedAtMs
+  if (
+    typeof record.executionStartedAtMs === 'number' &&
+    Number.isFinite(record.executionStartedAtMs)
+  ) {
+    usage.executionStartedAtMs = record.executionStartedAtMs
+  }
   if (record.timeStatus) usage.timeStatus = record.timeStatus
   const tokens = cloneTokens(record.tokens)
   if (tokens) usage.tokens = tokens
@@ -422,7 +428,11 @@ export function workerToolLogFor(
   if (!state) return undefined
   return {
     telemetryAvailable: state.telemetryAvailable === true,
-    entries: (state.entries ?? []).slice(0, MAX_PUBLIC_TOOL_LOG_ENTRIES).map((entry) => ({ ...entry }))
+    entries: (state.entries ?? []).slice(0, MAX_PUBLIC_TOOL_LOG_ENTRIES).map((entry) => ({ ...entry })),
+    ...(typeof state.toolActiveDurationMs === 'number' &&
+    Number.isFinite(state.toolActiveDurationMs)
+      ? { toolActiveDurationMs: state.toolActiveDurationMs }
+      : {})
   }
 }
 
