@@ -504,12 +504,18 @@ test('PR2 Estágio 2 bloco 5: contratos estáticos de CI, menu ⋯, badge condic
   assert.ok(cardBlock.includes("if (!(item.status === 'in-progress' && liveWorker)) {"))
   assert.ok(cardBlock.includes('class="kb-live-pill"'))
 
-  // Stepper: deriva dos estágios reais do domínio, sem checklist fixo de 4 portões e sem (N%).
-  const stepperBlock = frame.slice(frame.indexOf('function flowStepperSteps'), frame.indexOf('function prLabelShort'))
-  assert.ok(stepperBlock.includes('KANBAN_STAGE_ORDER'))
-  assert.ok(stepperBlock.includes('stageLongLabel(stage, stageLabels)'))
-  assert.ok(stepperBlock.includes('FLOW_STEPPER_STATE_LABELS'))
-  assert.ok(stepperBlock.includes('Estágio atual: ${currentLabel} (${currentIndex + 1} de ${steps.length})'))
+  // Stepper: 4 estágios compactos do Drawer, sem checklist fixo de portões e sem (N%).
+  assert.equal(frame.includes('flowStepperHtml'), false)
+  assert.equal(frame.includes('flowStepperSteps'), false)
+  const stepperBlock = frame.slice(
+    frame.indexOf('function drawerStageIndex'),
+    frame.indexOf('function participantRoleLabel')
+  )
+  assert.ok(stepperBlock.includes('drawerStageStepperHtml'))
+  assert.ok(stepperBlock.includes('drawerStageStepState'))
+  assert.ok(stepperBlock.includes('str.drawerStageOpen'))
+  assert.ok(stepperBlock.includes('str.drawerStageDone'))
+  assert.ok(stepperBlock.includes('data-drawer-progress'))
   assert.equal(frame.includes('item.progressPct'), false)
   assert.equal(frame.includes('prop-pct'), false)
   assert.equal(css.includes('.prop-pct'), false)

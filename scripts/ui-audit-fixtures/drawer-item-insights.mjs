@@ -1,4 +1,4 @@
-import { NOW_MS, NARROW_WIDTH, DRAWER_MID_WIDTH, WIDE_WIDTH, DEFAULT_CONTEXT_LIMIT, minutesAgo, cleanHomeSeries, homeChatRef, taskChecklist, workerRoundUsage, createBot, createItem, createSnapshot, scenarioBase } from './shared.mjs'
+import { NOW_MS, NARROW_WIDTH, DRAWER_MID_WIDTH, WIDE_WIDTH, DEFAULT_CONTEXT_LIMIT, minutesAgo, hoursAgo, cleanHomeSeries, homeChatRef, taskChecklist, workerRoundUsage, createBot, createItem, createSnapshot, scenarioBase } from './shared.mjs'
 
 export function buildDrawerItemInsights() {
   const homeId = 'a1430000-0000-4000-8000-000000000001'
@@ -11,11 +11,11 @@ export function buildDrawerItemInsights() {
   const handoffHomeId = 'a1610000-0000-4000-8000-000000000002'
   const workerStartedW1 = minutesAgo(50)
   const workerCompletedW1 = minutesAgo(36)
-  const workerStartedW2 = minutesAgo(35)
+  const workerStartedW2 = minutesAgo(26)
   const workerCompletedW2 = minutesAgo(13)
   const workerStartedW3 = minutesAgo(12)
-  const workerStartedW4 = minutesAgo(49)
-  const workerCompletedW4 = minutesAgo(37)
+  const workerStartedW4 = minutesAgo(34)
+  const workerCompletedW4 = minutesAgo(28)
   const w1Usage = workerRoundUsage({
     nowMs: workerCompletedW1,
     total: 4,
@@ -43,6 +43,27 @@ export function buildDrawerItemInsights() {
     startContext: 62_000,
     endContext: 110_000,
     stepMinutes: 2
+  })
+  const devDelegatedUsage = workerRoundUsage({
+    nowMs: minutesAgo(13),
+    total: 4,
+    startContext: 180_000,
+    endContext: 420_000,
+    stepMinutes: 5
+  })
+  const valR1Usage = workerRoundUsage({
+    nowMs: minutesAgo(35),
+    total: 2,
+    startContext: 80_000,
+    endContext: 120_000,
+    stepMinutes: 1
+  })
+  const valR2Usage = workerRoundUsage({
+    nowMs: minutesAgo(27),
+    total: 2,
+    startContext: 90_000,
+    endContext: 140_000,
+    stepMinutes: 1
   })
   const itemTasks = taskChecklist({
     currentTitle: 'Fechar UI Audit 420/560/920px',
@@ -83,6 +104,22 @@ export function buildDrawerItemInsights() {
     latestChat: homeChatRef(handoffHomeId, minutesAgo(18)),
     lastActivityAtMs: minutesAgo(1)
   })
+  const validatorBot = createBot({
+    id: 'bot-orca-validador',
+    folder: 'orca-validador',
+    name: 'Orca-Validador',
+    roleLabel: 'Validação · Auditoria',
+    avatarSrc: 'assets/bot-mascots/B1.svg',
+    accentHex: '#0f766e',
+    liveState: 'idle',
+    activeChatsCount: 0,
+    openItemsCount: 0,
+    chatRounds: cleanHomeSeries(minutesAgo(20)),
+    chatUsageId: 'a1430000-0000-4000-8000-000000000003',
+    telemetryChat: homeChatRef('a1430000-0000-4000-8000-000000000003', minutesAgo(20)),
+    latestChat: homeChatRef('a1430000-0000-4000-8000-000000000003', minutesAgo(20)),
+    lastActivityAtMs: minutesAgo(1)
+  })
   const item = createItem({
     number: 143,
     title: itemTitle,
@@ -115,6 +152,56 @@ export function buildDrawerItemInsights() {
     tokensPartial: false,
     timeStatus: 'running',
     createdAtMs: minutesAgo(52),
+    delegatedSessions: [
+      {
+        sessionId: handoffChatId,
+        messageId: 'msg_ui143_handoff',
+        chatId: handoffChatId,
+        subject: 'Delegar UI Audit do Drawer',
+        depth: 1,
+        createdAtMs: minutesAgo(51),
+        targetBotId: 'bot-orca-dev',
+        targetBotName: 'Orca-Dev',
+        targetBotFolder: 'orca-dev',
+        model: 'deepseek-v4.1-flash',
+        modelContextLimit: DEFAULT_CONTEXT_LIMIT,
+        workerDispatchIds: [dispatchW1, dispatchW4, dispatchW2, dispatchW3],
+        tokens: devDelegatedUsage.tokens,
+        rounds: devDelegatedUsage.series
+      },
+      {
+        sessionId: 'sess-ui143-val-r1',
+        messageId: 'msg-ui143-val-r1',
+        chatId: 'sess-ui143-val-r1',
+        subject: 'Validar R1 · leitura read-only',
+        depth: 2,
+        createdAtMs: minutesAgo(35),
+        targetBotId: 'bot-orca-validador',
+        targetBotName: 'Orca-Validador',
+        targetBotFolder: 'orca-validador',
+        model: 'deepseek-v4.1-flash',
+        modelContextLimit: DEFAULT_CONTEXT_LIMIT,
+        workerDispatchIds: [dispatchW1],
+        tokens: valR1Usage.tokens,
+        rounds: valR1Usage.series
+      },
+      {
+        sessionId: 'sess-ui143-val-r2',
+        messageId: 'msg-ui143-val-r2',
+        chatId: 'sess-ui143-val-r2',
+        subject: 'Validar R2 · revisão do grafo',
+        depth: 2,
+        createdAtMs: minutesAgo(27),
+        targetBotId: 'bot-orca-validador',
+        targetBotName: 'Orca-Validador',
+        targetBotFolder: 'orca-validador',
+        model: 'deepseek-v4.1-flash',
+        modelContextLimit: DEFAULT_CONTEXT_LIMIT,
+        workerDispatchIds: [dispatchW4],
+        tokens: valR2Usage.tokens,
+        rounds: valR2Usage.series
+      }
+    ],
     dispatches: {
       [dispatchW1]: {
         dispatchedAtMs: workerStartedW1,
@@ -196,7 +283,7 @@ export function buildDrawerItemInsights() {
       status: 'succeeded',
       startedAtMs: workerStartedW2,
       completedAtMs: workerCompletedW2,
-      durationMs: 1_345_000,
+      durationMs: 780_000,
       peakContextTokens: 342_000,
       contextLimit: DEFAULT_CONTEXT_LIMIT,
       contextAlert: true,
@@ -236,7 +323,7 @@ export function buildDrawerItemInsights() {
       status: 'succeeded',
       startedAtMs: workerStartedW4,
       completedAtMs: workerCompletedW4,
-      durationMs: 720_000,
+      durationMs: 360_000,
       peakContextTokens: 110_000,
       contextLimit: DEFAULT_CONTEXT_LIMIT,
       contextAlert: false,
@@ -412,26 +499,453 @@ export function buildDrawerItemInsights() {
       overlapsResolvedByUnion: true
     }
   }
+  const doneCreatedAtMs = minutesAgo(110)
+  const doneClosedAtMs = minutesAgo(20)
+  const doneW1Started = minutesAgo(105)
+  const doneW1Completed = minutesAgo(85)
+  const doneW2Started = minutesAgo(70)
+  const doneW2Completed = minutesAgo(40)
+  const doneW1Usage = workerRoundUsage({
+    nowMs: doneW1Completed,
+    total: 3,
+    startContext: 60_000,
+    endContext: 100_000,
+    stepMinutes: 5
+  })
+  const doneW2Usage = workerRoundUsage({
+    nowMs: doneW2Completed,
+    total: 4,
+    startContext: 90_000,
+    endContext: 120_000,
+    stepMinutes: 4
+  })
+  const doneDevUsage = workerRoundUsage({
+    nowMs: doneClosedAtMs,
+    total: 4,
+    startContext: 180_000,
+    endContext: 420_000,
+    stepMinutes: 6
+  })
+  const donePrincipalUsage = workerRoundUsage({
+    nowMs: doneClosedAtMs,
+    total: 5,
+    startContext: 120_000,
+    endContext: 210_000,
+    stepMinutes: 8
+  })
+  const doneItem = {
+    key: 'bot-orca-insights#172',
+    number: 172,
+    title: 'Finalizados 12h com participantes, Drawer coerente e Grafo DAG real',
+    status: 'done',
+    ownerBotId: 'bot-orca-insights',
+    ownerBotName: 'Orca-Insights',
+    hostKind: 'local',
+    repoName: 'team-flow-cockpit',
+    linkedPrUrl: 'https://github.com/athosroque/team-flow-cockpit/pull/172',
+    linkedPrNumber: 172,
+    linkedPrState: 'MERGED',
+    linkedPrChecks: 'pending',
+    linkedPrRef: 'athosroque/team-flow-cockpit#172',
+    description: 'Item concluído com 4/4 no stepper, PR mergeado coerente e cadeia de participantes reais.',
+    doneMeans: 'Finalizados 12h com avatares e duração; Drawer 4/4; Grafo R1→Validador(R1)→R2→Validador(R2)',
+    closeNote: 'Mergeado com CI aprovado.',
+    assigneeBotName: 'Orca-Dev',
+    chatId: homeId,
+    chatTitle: 'Home',
+    chatIsHome: true,
+    linkedDispatches: ['ctx_ui172_done_w1', 'ctx_ui172_done_w2'],
+    createdAtMs: doneCreatedAtMs,
+    updatedAtMs: doneClosedAtMs,
+    closedAtMs: doneClosedAtMs,
+    usage: {
+      tokens: donePrincipalUsage.tokens,
+      tokensPartial: false,
+      timeStatus: 'closed',
+      createdAtMs: doneCreatedAtMs,
+      closedAtMs: doneClosedAtMs,
+      principal: {
+        chatId: homeId,
+        tokens: donePrincipalUsage.tokens,
+        rounds: donePrincipalUsage.series,
+        modelContextLimit: DEFAULT_CONTEXT_LIMIT
+      },
+      delegatedSessions: [
+        {
+          sessionId: 'sess-done-dev',
+          messageId: 'msg-done-dev',
+          chatId: 'sess-done-dev',
+          subject: 'Delegar entrega do Item 172',
+          depth: 1,
+          createdAtMs: minutesAgo(108),
+          targetBotId: 'bot-orca-dev',
+          targetBotName: 'Orca-Dev',
+          targetBotFolder: 'orca-dev',
+          model: 'deepseek-v4.1-flash',
+          modelContextLimit: DEFAULT_CONTEXT_LIMIT,
+          workerDispatchIds: ['ctx_ui172_done_w1', 'ctx_ui172_done_w2'],
+          tokens: doneDevUsage.tokens,
+          rounds: doneDevUsage.series
+        },
+        {
+          sessionId: 'sess-done-val-r1',
+          messageId: 'msg-done-val-r1',
+          chatId: 'sess-done-val-r1',
+          subject: 'Validar R1 · finalizados 12h',
+          depth: 2,
+          createdAtMs: minutesAgo(84),
+          targetBotId: 'bot-orca-validador',
+          targetBotName: 'Orca-Validador',
+          targetBotFolder: 'orca-validador',
+          model: 'deepseek-v4.1-flash',
+          modelContextLimit: DEFAULT_CONTEXT_LIMIT,
+          workerDispatchIds: ['ctx_ui172_done_w1'],
+          tokens: valR1Usage.tokens,
+          rounds: valR1Usage.series
+        },
+        {
+          sessionId: 'sess-done-val-r2',
+          messageId: 'msg-done-val-r2',
+          chatId: 'sess-done-val-r2',
+          subject: 'Validar R2 · Drawer e Grafo',
+          depth: 2,
+          createdAtMs: minutesAgo(39),
+          targetBotId: 'bot-orca-validador',
+          targetBotName: 'Orca-Validador',
+          targetBotFolder: 'orca-validador',
+          model: 'deepseek-v4.1-flash',
+          modelContextLimit: DEFAULT_CONTEXT_LIMIT,
+          workerDispatchIds: ['ctx_ui172_done_w2'],
+          tokens: valR2Usage.tokens,
+          rounds: valR2Usage.series
+        }
+      ],
+      dispatches: {
+        ctx_ui172_done_w1: {
+          dispatchedAtMs: doneW1Started,
+          completedAtMs: doneW1Completed,
+          timingStatus: 'completed',
+          workerState: 'succeeded',
+          taskTitle: 'Finalizar Finalizados 12h com participantes',
+          model: 'deepseek-v4.1-flash',
+          tokens: doneW1Usage.tokens,
+          rounds: doneW1Usage.series,
+          modelContextLimit: DEFAULT_CONTEXT_LIMIT
+        },
+        ctx_ui172_done_w2: {
+          dispatchedAtMs: doneW2Started,
+          completedAtMs: doneW2Completed,
+          timingStatus: 'completed',
+          workerState: 'succeeded',
+          taskTitle: 'Redesenhar Grafo DAG com validador real',
+          model: 'deepseek-v4.1-flash',
+          tokens: doneW2Usage.tokens,
+          rounds: doneW2Usage.series,
+          modelContextLimit: DEFAULT_CONTEXT_LIMIT
+        }
+      }
+    }
+  }
+  const olderDoneItem = {
+    key: 'bot-orca-insights#168',
+    number: 168,
+    title: 'Item finalizado fora da janela de 12h',
+    status: 'done',
+    ownerBotId: 'bot-orca-insights',
+    ownerBotName: 'Orca-Insights',
+    hostKind: 'local',
+    createdAtMs: hoursAgo(22),
+    updatedAtMs: hoursAgo(20),
+    closedAtMs: hoursAgo(20)
+  }
+  const doneHistoryItems = [doneItem, olderDoneItem]
   return {
     ...scenarioBase(
       'drawer-item-insights',
       'Drawer redesenhado: Grafo DAG interativo, Fluxo, Handoff, Tarefas, Pronto quando e Auditoria (420/560/920px)',
-      'Item #143 com Grafo DAG vertical SVG (Bot principal → Handoff → Orca-Dev com workers sequenciais e workers paralelos na raiz), painel inspetor completo, toggle Grafo | Lista, checklist Tarefas (1/2), cache hit no topo, fluxo Dono → Executor, fatiamento compacto sem manifesto, leituras longas deduplicadas (×2), tempo separado com Em curso/Pendentes e blocos PRONTO QUANDO e Auditoria, Skills & Tempo colapsáveis. Geometria auditada em 420, 560 e 920px.',
+      'Item #143 com Grafo DAG vertical SVG (Bot principal → Coordenador Orca-Dev → R1 Worker #1 → Validador (R1) → R2 Worker #4 → Validador (R2) → R3/R4), nomes completos, nó delegado com ctx% real, Validador real clicável, painel inspetor completo, toggle Grafo | Lista, checklist Tarefas (1/2), cache hit no topo, cadeia de participantes Dono → Executor → Validador, fatiamento compacto sem manifesto, leituras longas deduplicadas (×2), tempo separado com Em curso/Pendentes e blocos PRONTO QUANDO e Auditoria, Skills & Tempo colapsáveis. Fase secundária audita Finalizados em 12h (sem 30d/Todos), pilha de avatares/duração e Drawer de item concluído 4·Concluído (4/4), PR MERGED sem “checks: pendentes”, grid 2 colunas e Grafo R1→Validador→R2 sem colisão. Geometria auditada em 420, 560 e 920px.',
       NARROW_WIDTH,
       'dark',
       'pt-BR'
     ),
     snapshot: createSnapshot({
       language: 'pt-BR',
-      bots: [bot, handoffBot],
+      bots: [bot, handoffBot, validatorBot],
       items: [item]
     }),
     itemInsights,
+    doneHistoryItems,
     drawerViewports: [NARROW_WIDTH, DRAWER_MID_WIDTH, WIDE_WIDTH],
     setup: {
       clickAfterProbes: ['[data-toggle-drawer-done="1"]', '[data-toggle-drawer-audit="1"]']
     },
-    expectedBotIds: ['bot-orca-insights', 'bot-orca-dev'],
+    secondaryPhases: [
+      {
+        id: 'finalizados',
+        clicks: ['[data-close-drawer="1"]', '[data-items-tab="completed"]'],
+        waitFor: '.done-history-list .done-row',
+        checks: [
+          {
+            id: 'finalizados-toolbar-12h',
+            selector: '.history-window',
+            count: 3,
+            textIncludes: ['12h', '24h', '7d'],
+            textNotIncludes: ['30d', 'Todos']
+          },
+          {
+            id: 'finalizados-window-12h-active',
+            selector: '.history-window[data-history-window="12h"]',
+            count: 1,
+            attrs: { 'aria-pressed': 'true' },
+            textIncludes: ['12h']
+          },
+          {
+            id: 'finalizados-no-30d',
+            selector: '.history-window[data-history-window="30d"]',
+            maxCount: 0
+          },
+          {
+            id: 'finalizados-row-count-12h',
+            selector: '.done-history-list .done-row',
+            count: 1
+          },
+          {
+            id: 'finalizados-done-row',
+            selector: '.done-row[data-dom-key="done:bot-orca-insights#172"]',
+            count: 1,
+            textIncludes: [
+              '#172',
+              'Finalizados 12h com participantes',
+              'Concluído',
+              'PR #172 · Mergeado'
+            ],
+            textNotIncludes: ['checks: pendentes']
+          },
+          {
+            id: 'finalizados-participants-stack',
+            selector: '.done-participant-stack[data-done-participants="3"]',
+            count: 1,
+            attrIncludes: {
+              title:
+                'Bots participantes: Orca-Insights (dono) · Orca-Dev (executor) · Orca-Validador (validador)'
+            }
+          },
+          {
+            id: 'finalizados-participants-owner',
+            selector: '.done-participant-avatar[data-participant-role="owner"]',
+            count: 1,
+            attrs: { 'data-participant-tone': 'blue' },
+            attrIncludes: { title: 'Orca-Insights (dono)' }
+          },
+          {
+            id: 'finalizados-participants-executor',
+            selector: '.done-participant-avatar[data-participant-role="executor"]',
+            count: 1,
+            attrs: { 'data-participant-tone': 'green' },
+            attrIncludes: { title: 'Orca-Dev (executor)' }
+          },
+          {
+            id: 'finalizados-participants-validator',
+            selector: '.done-participant-avatar[data-participant-role="validator"]',
+            count: 1,
+            attrs: { 'data-participant-tone': 'purple' },
+            attrIncludes: { title: 'Orca-Validador (validador)' }
+          },
+          {
+            id: 'finalizados-duration',
+            selector: '.done-row-duration[data-done-duration="1"]',
+            count: 1,
+            textIncludes: ['1h30m']
+          }
+        ]
+      },
+      {
+        id: 'done-drawer',
+        clicks: ['[data-open-done-item="bot-orca-insights#172"]'],
+        waitFor: '.drawer:not([hidden]) .drawer-stage-stepper[data-drawer-progress="4/4"]',
+        checks: [
+          {
+            id: 'done-drawer-stepper-4-4',
+            selector: '.drawer .drawer-stage-stepper',
+            count: 1,
+            attrs: {
+              'data-drawer-progress': '4/4',
+              'data-drawer-active-step': '4'
+            },
+            attrIncludes: { 'aria-label': '4·Concluído (4/4)' },
+            textIncludes: ['1·Aberto', '2·Execução', '3·Revisão', '4·Concluído']
+          },
+          {
+            id: 'done-drawer-stepper-steps',
+            selector: '.drawer .drawer-stage-step',
+            count: 4,
+            attrs: { 'data-drawer-step-state': 'done' }
+          },
+          {
+            id: 'done-drawer-stepper-no-pending',
+            selector: '.drawer .drawer-stage-step.is-pending',
+            maxCount: 0
+          },
+          {
+            id: 'done-drawer-meta-grid',
+            selector: '.drawer .drawer-meta-grid .drawer-meta-cell',
+            count: 4
+          },
+          {
+            id: 'done-drawer-pr-merged-ci',
+            selector: '.drawer .drawer-meta-pr',
+            count: 1,
+            textIncludes: ['PR #172 · Mergeado', '✓ CI aprovado'],
+            textNotIncludes: ['checks: pendentes', '… checks']
+          },
+          {
+            id: 'done-drawer-pr-ci-pill',
+            selector: '.drawer .drawer-meta-pr .ci-pill.is-passing',
+            count: 1,
+            attrs: { 'data-ci-health': 'passed', 'data-ci-normalized': '1' }
+          },
+          {
+            id: 'done-drawer-participants-cell',
+            selector: '.drawer .drawer-meta-cell[data-dom-key="prop:flow:Bots participantes"]',
+            count: 1,
+            textIncludes: [
+              'Bots participantes',
+              'Orca-Insights',
+              '→',
+              'Orca-Dev',
+              'Orca-Validador'
+            ]
+          },
+          {
+            id: 'done-drawer-participants-chain',
+            selector: '.drawer .drawer-participants[data-participant-count="3"]',
+            count: 1
+          },
+          {
+            id: 'done-drawer-participants-avatars',
+            selector: '.drawer .drawer-participants .avatar img',
+            count: 3,
+            attrIncludes: { src: 'assets/bot-mascots/' }
+          },
+          {
+            id: 'done-drawer-participant-validator',
+            selector: '.drawer .drawer-participant[data-participant-role="validator"]',
+            count: 1,
+            attrs: { 'data-participant-tone': 'purple' },
+            attrIncludes: { title: 'Orca-Validador (validador)' }
+          },
+          {
+            id: 'done-drawer-time-brt',
+            selector: '.drawer .drawer-meta-time',
+            count: 1,
+            textIncludes: ['1h30m', 'BRT'],
+            textNotIncludes: ['UTC']
+          },
+          {
+            id: 'done-drawer-exec-graph',
+            selector: '.drawer [data-exec-graph]',
+            count: 1,
+            attrs: { 'data-exec-graph-count': '6' }
+          },
+          {
+            id: 'done-drawer-exec-graph-nodes',
+            selector: '.drawer [data-exec-graph-node]',
+            count: 6
+          },
+          {
+            id: 'done-drawer-exec-graph-validators',
+            selector: '.drawer [data-exec-node-kind="validator"]',
+            count: 2,
+            textIncludes: ['Orca-Validador', 'Validador (R1)', 'Validador (R2)']
+          },
+          {
+            id: 'done-drawer-exec-graph-full-names',
+            selector: '.drawer [data-exec-graph] svg.exec-graph-svg',
+            count: 1,
+            attrIncludes: { viewBox: '0 0 432' },
+            textIncludes: [
+              'Orca-Insights',
+              'Orca-Dev',
+              'R1 · Worker #1',
+              'R2 · Worker #2'
+            ]
+          },
+          {
+            id: 'done-drawer-exec-graph-delegated-ctx',
+            selector: '.drawer [data-exec-graph-node="handoff:sess-done-dev"]',
+            count: 1,
+            attrs: {
+              'data-exec-node-kind': 'handoff',
+              'data-exec-node-role': 'Coordenador',
+              'data-tone': 'purple',
+              'data-ctx-measured': 'true'
+            },
+            attrIncludes: { 'aria-label': 'Orca-Dev · Handoff' },
+            textIncludes: ['Orca-Dev', 'Coordenador', '42%', '4 rodadas']
+          },
+          {
+            id: 'done-drawer-edge-r1-validator',
+            selector:
+              '.drawer [data-exec-graph-edge^="worker:ctx_ui172_done_w1->validator:sess-done-val-r1"]',
+            count: 1,
+            attrs: { 'data-edge-kind': 'validation' }
+          },
+          {
+            id: 'done-drawer-edge-validator-r2',
+            selector:
+              '.drawer [data-exec-graph-edge^="validator:sess-done-val-r1->worker:ctx_ui172_done_w2"]',
+            count: 1
+          },
+          {
+            id: 'done-drawer-edge-r2-validator',
+            selector:
+              '.drawer [data-exec-graph-edge^="worker:ctx_ui172_done_w2->validator:sess-done-val-r2"]',
+            count: 1,
+            attrs: { 'data-edge-kind': 'validation' }
+          },
+          {
+            id: 'done-drawer-edge-no-worker-shortcut',
+            selector:
+              '.drawer [data-exec-graph-edge^="worker:ctx_ui172_done_w1->worker:ctx_ui172_done_w2"]',
+            maxCount: 0
+          }
+        ]
+      },
+      {
+        id: 'done-validator-click',
+        clicks: ['.drawer [data-exec-graph-node="validator:sess-done-val-r1"]'],
+        waitFor: '.drawer [data-exec-inspector-node="validator:sess-done-val-r1"]',
+        checks: [
+          {
+            id: 'done-drawer-validator-selected',
+            selector: '.drawer [data-exec-graph]',
+            count: 1,
+            attrs: { 'data-exec-graph-selected': 'validator:sess-done-val-r1' }
+          },
+          {
+            id: 'done-drawer-validator-inspector',
+            selector:
+              '.drawer [data-exec-inspector-node="validator:sess-done-val-r1"][data-exec-inspector-kind="validator"]',
+            count: 1,
+            textIncludes: [
+              'Inspetor',
+              'Validador (R1)',
+              'Orca-Validador',
+              'Abrir chat ↗',
+              'mediana',
+              'pico'
+            ]
+          },
+          {
+            id: 'done-drawer-validator-open-chat',
+            selector: '.drawer [data-exec-validator="validator:sess-done-val-r1"] [data-open-bot="bot-orca-validador"]',
+            count: 1,
+            attrIncludes: { 'data-chat-id': 'sess-done-val-r1' }
+          }
+        ]
+      }
+    ],
+    expectedBotIds: ['bot-orca-insights', 'bot-orca-dev', 'bot-orca-validador'],
     checks: [
       {
         id: 'drawer-open',
@@ -445,26 +959,48 @@ export function buildDrawerItemInsights() {
         textIncludes: ['Drawer com insights de workers, triagem, skills e tempo']
       },
       {
-        id: 'drawer-flow-row',
-        selector: '.drawer .prop-row[data-dom-key="prop:flow:Fluxo"]',
+        id: 'drawer-stage-stepper',
+        selector: '.drawer .drawer-stage-stepper',
         count: 1,
-        textIncludes: ['Fluxo', 'Orca-Insights', '→', 'Orca-Dev']
+        attrs: {
+          'data-drawer-progress': '3/4',
+          'data-drawer-active-step': '3',
+          'data-flow-stage': 'auditor'
+        },
+        attrIncludes: { 'aria-label': '3·Revisão (3/4)' },
+        textIncludes: ['1·Aberto', '2·Execução', '3·Revisão', '4·Concluído']
+      },
+      {
+        id: 'drawer-meta-grid',
+        selector: '.drawer .drawer-meta-grid .drawer-meta-cell',
+        count: 4
+      },
+      {
+        id: 'drawer-participants-cell',
+        selector: '.drawer .drawer-meta-cell[data-dom-key="prop:flow:Bots participantes"]',
+        count: 1,
+        textIncludes: ['Bots participantes', 'Orca-Insights', '→', 'Orca-Dev', 'Orca-Validador']
+      },
+      {
+        id: 'drawer-participants-chain',
+        selector: '.drawer .drawer-participants[data-participant-count="3"]',
+        count: 1
       },
       {
         id: 'drawer-flow-avatars',
-        selector: '.drawer .drawer-flow .avatar img',
-        count: 2,
+        selector: '.drawer .drawer-participants .avatar img',
+        count: 3,
         attrIncludes: { src: 'assets/bot-mascots/' }
       },
       {
         id: 'drawer-tokens-cache-hit',
-        selector: '.drawer .prop-row[data-dom-key="prop:tokens:Tokens do item"] .item-cache-hit',
+        selector: '.drawer .drawer-meta-cell[data-dom-key="prop:tokens:Tokens do item"] .item-cache-hit',
         count: 1,
         textIncludes: ['cache hit ~96,8% · 17,9M lidos']
       },
       {
         id: 'drawer-tokens-cache-read-not-duplicated',
-        selector: '.drawer .prop-row[data-dom-key="prop:tokens:Tokens do item"]',
+        selector: '.drawer .drawer-meta-cell[data-dom-key="prop:tokens:Tokens do item"]',
         count: 1,
         textNotIncludes: ['cache lido']
       },
@@ -524,24 +1060,68 @@ export function buildDrawerItemInsights() {
         count: 1,
         attrs: {
           'data-exec-graph-selected': 'worker:ctx_ui143_orca_insights_w3',
-          'data-exec-graph-count': '6'
+          'data-exec-graph-count': '8'
         }
       },
       {
         id: 'drawer-exec-graph-svg',
         selector: '.drawer [data-exec-graph] svg.exec-graph-svg',
         count: 1,
-        attrIncludes: { viewBox: '0 0 360' }
+        attrIncludes: { viewBox: '0 0 432' }
       },
       {
         id: 'drawer-exec-graph-nodes',
         selector: '.drawer [data-exec-graph-node]',
-        count: 6
+        count: 8
       },
       {
         id: 'drawer-exec-graph-worker-nodes',
         selector: '.drawer [data-exec-graph-node^="worker:"]',
         count: 4
+      },
+      {
+        id: 'drawer-exec-graph-validator-nodes',
+        selector: '.drawer [data-exec-node-kind="validator"]',
+        count: 2,
+        textIncludes: ['Orca-Validador', 'Validador (R1)', 'Validador (R2)']
+      },
+      {
+        id: 'drawer-exec-graph-full-names',
+        selector: '.drawer [data-exec-graph] svg.exec-graph-svg',
+        count: 1,
+        textIncludes: [
+          'Orca-Insights',
+          'Orca-Dev',
+          'Orca-Validador',
+          'R1 · Worker #1',
+          'R2 · Worker #4'
+        ]
+      },
+      {
+        id: 'drawer-exec-edge-r1-validator',
+        selector:
+          '.drawer [data-exec-graph-edge^="worker:ctx_ui143_orca_insights_w1->validator:sess-ui143-val-r1"]',
+        count: 1,
+        attrs: { 'data-edge-kind': 'validation' }
+      },
+      {
+        id: 'drawer-exec-edge-validator-r2',
+        selector:
+          '.drawer [data-exec-graph-edge^="validator:sess-ui143-val-r1->worker:ctx_ui143_orca_insights_w4"]',
+        count: 1
+      },
+      {
+        id: 'drawer-exec-edge-r2-validator',
+        selector:
+          '.drawer [data-exec-graph-edge^="worker:ctx_ui143_orca_insights_w4->validator:sess-ui143-val-r2"]',
+        count: 1,
+        attrs: { 'data-edge-kind': 'validation' }
+      },
+      {
+        id: 'drawer-exec-edge-no-worker-shortcut',
+        selector:
+          '.drawer [data-exec-graph-edge^="worker:ctx_ui143_orca_insights_w1->worker:ctx_ui143_orca_insights_w4"]',
+        maxCount: 0
       },
       {
         id: 'drawer-exec-graph-legend',
@@ -553,8 +1133,14 @@ export function buildDrawerItemInsights() {
         id: 'drawer-exec-handoff-card',
         selector: '.drawer [data-exec-graph-node="handoff:handoff-ui143"]',
         count: 1,
-        attrs: { 'data-exec-node-kind': 'handoff', 'data-tone': 'purple' },
-        attrIncludes: { 'aria-label': 'Handoff → Orca-Dev' }
+        attrs: {
+          'data-exec-node-kind': 'handoff',
+          'data-exec-node-role': 'Coordenador',
+          'data-tone': 'purple',
+          'data-ctx-measured': 'true'
+        },
+        attrIncludes: { 'aria-label': 'Orca-Dev · Handoff · Delegar UI Audit do Drawer' },
+        textIncludes: ['Orca-Dev', 'Coordenador', '42%', '4 rodadas']
       },
       {
         id: 'drawer-exec-graph-root-node',
