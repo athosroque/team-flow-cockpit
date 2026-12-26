@@ -10,7 +10,7 @@ import { hasTaskChecklist, taskChecklistKey } from '../data/task-checklist-view'
 import { buildContextRingModel, cacheHitRate } from '../data/usage-rounds'
 import { formatBrasiliaDateTime, formatBrasiliaShortDateTime, formatRoundRecency } from '../data/view-helpers'
 import { type BotNode, type TelemetrySnapshot, type WorkerExecution } from '../types'
-import { botActiveDelegationFor, botContextColHtml, botContextTitle, botDelegationDropdownSlotHtml, botDelegationPillSlotHtml, botEffectiveContextCap, botEmptyTelemetryTag, botHomeCollapseSlotHtml, botHomeIsClean, botHomePromptLine, botHomeSession, botLastActivityMs, botMissBadge, botParallelSubcards, botProviderBadgeHtml, botRecencyTitle, botRecentCollapseSlotHtml, botRecentCollapseStateFor, botScopeSpanHtml, botScopeSummary, botTokensPill, botVisualStateFor, cardActivitiesByBotIdFor, cardActivityFor, recentChatListedInSubcards, recentNonHomeChatHtml, recentNonHomeChatSlotHtml } from './bot-card-activity'
+import { botActiveDelegationFor, botContextColHtml, botContextTitle, botDelegationDropdownSlotHtml, botDelegationPillSlotHtml, botEffectiveContextCap, botEmptyTelemetryTag, botHomeCollapseSlotHtml, botHomeIsClean, botHomePromptLine, botHomeSession, botLastActivityMs, botMissBadge, botParallelSubcards, botProviderBadgeHtml, botRecencyTitle, botRecentCollapseSlotHtml, botRecentCollapseStateFor, botScopeSpanHtml, botScopeSummary, botTokensPill, botVisualStateFor, cardActivitiesByBotIdFor, cardActivityFor, recentNonHomeChatHtml, recentNonHomeChatSlotHtml } from './bot-card-activity'
 import { chatParentOriginKind } from './chat-parent'
 import { botChartHtml, botChartSeries, botRoundDetailContext, botScopeLabel, cacheHitPillHtml } from './charts'
 import { activePanelLocale, avatarHtml, botAttentionKinds, botEffortPill, botFilterLabel, botHostBadgeHtml, botsInScope, currentWorkerOrdinalIndex, dumpPartialTitle, engineIconTag, esc, isHostChipActive, itemOpenKey, needsYouGlyphHtml, needsYouItemForBot, openItemsOf, ownerDisplayName, panelStrings, realBotModelText, relativeNow } from './shared'
@@ -38,16 +38,8 @@ export function botRecentChatHasWorkerChildren(bot: BotNode): boolean {
   return Boolean(hierarchy.recentGroup && hierarchy.recentGroup.children.length > 0)
 }
 
-export function botChatTaskChecklistSlotHtml(bot: BotNode, str: PanelStrings): string {
-  const owner = bot.id
-  const chat = bot.recentNonHomeChat
-  const chatId = (chat?.chatId || chat?.sessionId || '').trim()
-  const key = taskChecklistKey('bot-chat', chat?.chatId || bot.id)
-  const listed = chat ? recentChatListedInSubcards(bot, chatId) : false
-  const checklist =
-    chat && chatId && !listed && hasTaskChecklist(chat.tasks) ? chat.tasks : undefined
-  const aligned = botRecentChatHasWorkerChildren(bot) ? 'bot-chat-tasks-aligned' : ''
-  return taskChecklistSlotHtml('bot-chat', owner, key, checklist, false, true, str, undefined, aligned)
+export function botChatTaskChecklistSlotHtml(_bot: BotNode, _str: PanelStrings): string {
+  return ''
 }
 
 /** Resumo compacto de itens/espera para o subtítulo do card do bot. */
@@ -276,9 +268,6 @@ export function botCompactCard(
   const toggleTitle = panelState.focusMode && roleTitle ? roleTitle : `Expandir card de ${bot.name}`
   const delegationPill = botDelegationPillSlotHtml(bot, delegation)
   const delegationDropdown = botDelegationDropdownSlotHtml(bot, delegation)
-  const chatChecklistSlot = recentState.chatChecklistCollapsed
-    ? ''
-    : botChatTaskChecklistSlotHtml(bot, str)
   const homeChecklistSlot = recentState.homeChecklistCollapsed
     ? ''
     : botHomeTaskChecklistSlotHtml(bot, str)
@@ -307,7 +296,6 @@ export function botCompactCard(
       ${recentNonHomeChatSlotHtml(bot, now)}
       ${workerLines.linked}
       ${workerLines.unlinked}
-      ${chatChecklistSlot}
       ${homeChecklistSlot}
       ${recentCollapseSlot}
     </div>`
@@ -491,9 +479,6 @@ export function botCard(
     homeCollapse,
     homePromptLine
   )
-  const chatChecklistSlot = recentState.chatChecklistCollapsed
-    ? ''
-    : botChatTaskChecklistSlotHtml(bot, str)
   const homeChecklistSlot = recentState.homeChecklistCollapsed
     ? ''
     : botHomeTaskChecklistSlotHtml(bot, str)
@@ -552,7 +537,6 @@ export function botCard(
       ${recentStandalone}
       ${workerLines.linked}
       ${workerLines.unlinked}
-      ${chatChecklistSlot}
       ${homeChecklistSlot}
       ${recentCollapseSlot}
     </div>`

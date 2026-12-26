@@ -9,6 +9,7 @@ import { normalizeOrcaSessionId } from '../data/orca-session'
 import { stripRedundantItemTitlePrefix } from '../data/view-helpers'
 import type { BotNode } from '../types'
 import { chatOriginAvatarHtml, esc } from './shared'
+import { isTaskChecklistComplete, parentTasksDetailsHtml, resolveChatParentTasks } from './task-checklist'
 
 export interface ChatParentMetaToggle {
   dispatchId: string
@@ -95,6 +96,10 @@ export function chatParentBarHtml(options: ChatParentBarOptions): string {
   ]
     .filter(Boolean)
     .join(' ')
+  const resolvedTasks = resolveChatParentTasks(options.chatKey)
+  const parentTasks =
+    source === 'recent' && isTaskChecklistComplete(resolvedTasks) ? undefined : resolvedTasks
+  const tasksHtml = parentTasksDetailsHtml(kind, options.chatKey, parentTasks, strings)
   if (kind === 'handoff') {
     const originInner = avatar
     const originTooltip =
@@ -108,13 +113,13 @@ export function chatParentBarHtml(options: ChatParentBarOptions): string {
       ? `<button type="button" class="bot-secondary-chat-link${source === 'session' ? ' thread-title-link thread-chat-title' : ''}" ${options.openAttrs} title="${esc(strings.chatParentBotTooltip)}" aria-label="${esc(strings.chatParentBotTooltip)}">${titleSpan}${arrow}${metaInside}</button>`
       : `<span class="bot-secondary-chat-static" title="${esc(options.staticTitle ?? strings.chatParentBotTooltip)}">${titleSpan}</span>`
     const main = `<div class="bot-secondary-chat-main bot-secondary-chat-main-split">${originControl}${titleControl}</div>`
-    return `<div ${attrs}>${main}${metaOutside}${timeSpan}</div>`
+    return `<div ${attrs}><div class="bot-chat-parent-main">${main}${metaOutside}${timeSpan}</div>${tasksHtml}</div>`
   }
   const linkInner = `${avatar}<span class="bot-secondary-chat-tag">${esc(strings.chatParentTagChat)}</span>${titleSpan}${arrow}${metaInside}`
   const main = options.openAttrs
     ? `<button type="button" class="bot-secondary-chat-main bot-secondary-chat-link${source === 'session' ? ' thread-title-link thread-chat-title' : ''}" ${options.openAttrs} title="${esc(options.tooltip)}" aria-label="${esc(options.ariaLabel ?? options.tooltip)}">${linkInner}</button>`
     : `<span class="bot-secondary-chat-main bot-secondary-chat-static" title="${esc(options.staticTitle ?? options.tooltip)}">${linkInner}</span>`
-  return `<div ${attrs}>${main}${metaOutside}${timeSpan}</div>`
+  return `<div ${attrs}><div class="bot-chat-parent-main">${main}${metaOutside}${timeSpan}</div>${tasksHtml}</div>`
 }
 
 export function chatParentOriginKind(

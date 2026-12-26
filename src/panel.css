@@ -4513,6 +4513,139 @@ a.pr-pill:hover { filter: brightness(1.08); }
   background: transparent;
   color: var(--tf-text-3);
 }
+.bot-secondary-chat-row.bot-chat-parent {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.bot-chat-parent-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 8px;
+}
+.bot-chat-parent-tasks {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  border-top: 1px solid rgba(167,139,250,.22);
+  background: color-mix(in srgb, var(--tf-bg) 42%, transparent);
+  color: var(--tf-fg);
+  font-size: 11px;
+  line-height: 1.35;
+}
+.bot-chat-parent-tasks[data-chat-parent-tasks-kind="chat"] {
+  border-top-color: rgba(96,165,250,.22);
+}
+.bot-chat-parent-tasks-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--tf-fg);
+  font: inherit;
+  text-align: left;
+}
+.bot-chat-parent-tasks-summary::-webkit-details-marker { display: none; }
+.bot-chat-parent-tasks-summary:hover {
+  background: color-mix(in srgb, var(--tf-bot-handoff) 10%, transparent);
+}
+.bot-chat-parent-tasks[data-chat-parent-tasks-kind="chat"] .bot-chat-parent-tasks-summary:hover {
+  background: color-mix(in srgb, var(--tf-bot-chat) 10%, transparent);
+}
+.bot-chat-parent-tasks-summary:focus-visible {
+  outline: 2px solid var(--orca-ring, var(--tf-wait));
+  outline-offset: -2px;
+}
+.bot-chat-parent-tasks-summary.is-static { cursor: default; }
+.bot-chat-parent-tasks-left {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.bot-chat-parent-tasks-icon {
+  flex: 0 0 auto;
+  color: var(--tf-bot-handoff-ink);
+  font-weight: 700;
+}
+.bot-chat-parent-tasks[data-chat-parent-tasks-kind="chat"] .bot-chat-parent-tasks-icon,
+.bot-chat-parent-tasks[data-chat-parent-tasks-kind="chat"] .bot-chat-parent-tasks-label,
+.bot-chat-parent-tasks[data-chat-parent-tasks-kind="chat"] .bot-chat-parent-tasks-right {
+  color: var(--tf-bot-chat-ink);
+}
+.bot-chat-parent-tasks-label {
+  flex: 0 0 auto;
+  color: var(--tf-bot-handoff-ink);
+  font-weight: 700;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.bot-chat-parent-tasks-current {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--tf-text-2);
+  font-size: 11px;
+}
+.bot-chat-parent-tasks-right {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--tf-bot-handoff-ink);
+  font-family: var(--tf-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.bot-chat-parent-tasks-count { font-variant-numeric: tabular-nums; }
+.bot-chat-parent-tasks-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 140ms ease;
+}
+.bot-chat-parent-tasks[open] .bot-chat-parent-tasks-chev { transform: rotate(90deg); }
+.bot-chat-parent-tasks-body {
+  min-width: 0;
+  border-top: 1px solid color-mix(in srgb, var(--tf-fg) 8%, transparent);
+  background: color-mix(in srgb, var(--tf-bg) 55%, transparent);
+}
+.bot-chat-parent-tasks-body .bot-chat-parent-tasks-checklist {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.bot-chat-parent-tasks-body .task-checklist-list {
+  border-top: 0;
+  padding: 6px 9px 8px 9px;
+}
+@container cockpit (max-width: 440px) {
+  .bot-chat-parent-main { padding: 3px 6px 3px 7px; gap: 4px 5px; }
+  .bot-chat-parent-tasks-summary { padding: 4px 6px; gap: 6px; }
+  .bot-chat-parent-tasks-label,
+  .bot-chat-parent-tasks-current { font-size: 10px; }
+  .bot-chat-parent-tasks-right { font-size: 10px; gap: 3px; }
+  .bot-chat-parent-tasks-body .task-checklist-list { padding: 5px 7px 7px 7px; }
+}
 .pa-bot-list .pa-chart-toggle {
   align-self: auto;
   display: inline-flex;

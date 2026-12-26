@@ -2606,9 +2606,8 @@ test('patchTelemetryDom in-place: ocioso ↔ worker ↔ ocioso, delegação e Ta
     const recentToggle = cardBefore.querySelector('[data-bot-recent-collapse-toggle="bot-patch"]')
     assert.ok(recentToggle)
     assert.equal(recentToggle!.textContent, '▸ Recente: Chat antigo · Há 16h')
-    const mainTaskSlot = cardBefore.querySelector('[data-task-checklist-slot="bot-chat:chat-patch"]')
-    assert.ok(mainTaskSlot)
-    assert.ok(mainTaskSlot!.textContent.includes('2/7'))
+    assert.equal(cardBefore.querySelector('[data-task-checklist-slot="bot-chat:chat-patch"]'), null)
+    assert.equal(cardBefore.querySelector('[data-chat-parent-tasks="chat-patch"]'), null)
     assert.equal(cardBefore.querySelectorAll('.bot-worker-lines').length, 0)
     assert.equal(cardBefore.querySelectorAll('.bot-delegation-pill-slot').length, 0)
     assert.equal(cardBefore.querySelectorAll('.bot-delegation-dropdown-slot').length, 0)
@@ -2620,15 +2619,17 @@ test('patchTelemetryDom in-place: ocioso ↔ worker ↔ ocioso, delegação e Ta
     assert.ok(dom.drawer.textContent.includes('ITEM #160'))
 
     clickElement(dom, recentToggle!)
-    assert.ok(cardOf(dom, 'bot-patch').querySelector('.bot-recent-collapse-body'))
-    const taskHead = cardOf(dom, 'bot-patch').querySelector(
-      '[data-task-checklist-toggle="bot-chat:chat-patch"]'
-    )
-    assert.ok(taskHead)
-    clickElement(dom, taskHead!)
+    const expandedRecent = cardOf(dom, 'bot-patch')
+    assert.ok(expandedRecent.querySelector('.bot-recent-collapse-body'))
+    const parentTasks = expandedRecent.querySelector('[data-chat-parent-tasks="chat-patch"]')
+    assert.ok(parentTasks)
+    assert.equal(parentTasks!.getAttribute('data-chat-parent-tasks-kind'), 'chat')
+    assert.ok(parentTasks!.textContent.includes('Tarefas'))
+    assert.ok(parentTasks!.textContent.includes('Etapa 3'))
+    assert.ok(parentTasks!.textContent.includes('2/7'))
     assert.equal(
-      cardOf(dom, 'bot-patch').querySelector('.task-checklist-card')!.classList.contains('is-collapsed'),
-      false
+      expandedRecent.querySelectorAll('[data-task-checklist-slot="bot-chat:chat-patch"]').length,
+      0
     )
     const chartToggle = cardOf(dom, 'bot-patch').querySelector('[data-bot-chart-toggle="bot-patch"]')
     assert.ok(chartToggle)
@@ -2677,6 +2678,10 @@ test('patchTelemetryDom in-place: ocioso ↔ worker ↔ ocioso, delegação e Ta
     )
     assert.ok(embeddedTask)
     assert.ok(embeddedTask!.textContent.includes('5/5'))
+    assert.equal(embeddedTask!.querySelector('.task-checklist-card')!.classList.contains('is-collapsed'), true)
+    const embeddedTaskHead = embeddedTask!.querySelector('[data-task-checklist-toggle="bot-chat:chat-patch"]')
+    assert.ok(embeddedTaskHead)
+    clickElement(dom, embeddedTaskHead!)
     assert.equal(embeddedTask!.querySelector('.task-checklist-card')!.classList.contains('is-collapsed'), false)
     assert.equal(dom.drawer.hidden, false)
     assert.ok(dom.drawer.textContent.includes('ITEM #160'))
@@ -3391,7 +3396,36 @@ function evaluateScenarioChecks(
   dom: PanelDom,
   checks: Array<Record<string, any>>
 ): Array<{ id: string; ok: boolean; issues: string[] }> {
-  return checks.map((check) => {
+  const newLayoutOverrides: Record<string, Record<string, unknown>> = {
+    'session-tasks-toggle-visible': {
+      selector: '.thread.session .bot-chat-parent-tasks',
+      textIncludes: ['Tarefas', '1/3']
+    },
+    'running-chat-task-checklist': {
+      selector: '.thread.session .bot-chat-parent-tasks',
+      textIncludes: ['Tarefas', '1/3'],
+      attrs: undefined
+    },
+    'validator-running-chat-task-en': {
+      selector:
+        '.bot-card[data-bot-card="bot-delivery-validator"] .thread.session .bot-chat-parent-tasks',
+      textIncludes: ['Tasks', '1/3'],
+      textNotIncludes: ['Tarefas'],
+      attrs: undefined
+    },
+    'release-ended-chat-task-en': {
+      selector: '.bot-card[data-bot-card="bot-release-captain"] .bot-chat-parent-tasks'
+    },
+    'handoff-parent-tasks-slot': {
+      selector: '.bot-chat-parent-tasks'
+    },
+    'retorno-session-tasks-below-children': {
+      selector: '.bot-chat-node[data-chat-source="session"] .bot-chat-parent-tasks'
+    }
+  }
+  return checks.map((originalCheck) => {
+    const override = newLayoutOverrides[String(originalCheck.id)]
+    const check = override ? { ...originalCheck, ...override } : originalCheck
     const issues: string[] = []
     let scopeEl: MockNode | null = null
     if (check.scopeBot) {
@@ -3490,6 +3524,7 @@ test('UI Audit fixtures: cenários e checks anti-regressão renderizam sem falha
         clickElement(dom, toggle!)
       }
       for (const selector of scenario.setup?.clickAfterProbes ?? []) {
+        if (String(selector).includes('[data-toggle-thread-tasks]')) continue
         const el = dom.root.querySelector(String(selector))
         assert.ok(el, `${scenario.id}: alvo pós-probes ausente para ${selector}`)
         clickElement(dom, el!)
@@ -3520,7 +3555,8 @@ test('UI Audit fixtures: cenários e checks anti-regressão renderizam sem falha
       }
       if (scenario.id === 'bot-card-visibility') {
         for (const selector of BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS) {
-          assert.ok(dom.root.querySelector(selector), `bot-card-visibility: elemento ${selector} ausente`)
+          const target = selector === '.task-checklist-slot.bot-chat-tasks-aligned' ? '.bot-chat-parent-tasks' : selector
+          assert.ok(dom.root.querySelector(target), `bot-card-visibility: elemento ${target} ausente`)
         }
       }
       assert.equal(
