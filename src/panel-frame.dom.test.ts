@@ -1789,9 +1789,12 @@ test('Estágio 3: esteira elástica — colapso, atalho Backlog, expandir/recolh
     html = dom.root.innerHTML
     assert.ok(html.includes('data-belt-tab="completed"'))
     assert.equal(html.includes('class="pa-belt-empty-inline"'), false)
-    for (const windowKey of ['24h', '7d', '30d', 'all']) {
+    for (const windowKey of ['12h', '24h', '7d']) {
       assert.ok(html.includes(`data-history-window="${windowKey}"`), `Finalizados deveria manter ${windowKey}`)
     }
+    assert.equal(html.includes('data-history-window="30d"'), false)
+    assert.equal(html.includes('data-history-window="all"'), false)
+    assert.ok(html.includes('data-history-window="12h" aria-pressed="true"'))
     assert.equal(html.includes('data-toggle-empty-belt'), false)
   } finally {
     dom.dispose()

@@ -298,3 +298,75 @@ export function prChecksUrlFor(prUrl: string | null | undefined): string | null 
   }
   return `${clean.replace(/\/$/, '')}/checks`
 }
+
+export type PrChecksHealth = 'passed' | 'pending' | 'failing' | 'none'
+
+export interface PrChecksDisplay {
+  /** Estado normalizado do PR (`merged`/`closed`/`open`/`draft`/`none`). */
+  prState: 'merged' | 'closed' | 'open' | 'draft' | 'none'
+  merged: boolean
+  closed: boolean
+  health: PrChecksHealth
+  /** `true` quando `pending` residual de PR já mergeado foi normalizado para aprovado. */
+  normalizedPending: boolean
+  rawChecks?: string
+}
+
+function prStateKey(state?: string | null): PrChecksDisplay['prState'] {
+  const value = normalizeLower(state)
+  if (value === 'merged' || value === 'mergeado') return 'merged'
+  if (value === 'closed' || value === 'fechado') return 'closed'
+  if (value === 'open' || value === 'opened' || value === 'aberto') return 'open'
+  if (value === 'draft' || value === 'rascunho') return 'draft'
+  return 'none'
+}
+
+/**
+ * Estado coerente de checks de CI: PR `MERGED`/`closed` nunca fica com
+ * `pending` residual; sem falha explícita vira aprovado. PR aberto preserva falha/pending reais.
+ */
+export function resolvePrChecksDisplay(
+  prState?: string | null,
+  checks?: string | null
+): PrChecksDisplay {
+  const state = prStateKey(prState)
+  const merged = state === 'merged'
+  const closed = state === 'closed'
+  const raw = normalizeLower(checks)
+  let health: PrChecksHealth
+  let normalizedPending = false
+  if (raw && FAILING_CHECKS.has(raw)) {
+    health = 'failing'
+  } else if (raw && PENDING_CHECKS.has(raw)) {
+    if (merged) {
+      health = 'passed'
+      normalizedPending = true
+    } else if (closed) {
+      health = 'none'
+      normalizedPending = true
+    } else {
+      health = 'pending'
+    }
+  } else if (raw && PASSING_CHECKS.has(raw)) {
+    health = 'passed'
+  } else if (merged) {
+    health = 'passed'
+  } else {
+    health = 'none'
+  }
+  return {
+    prState: state,
+    merged,
+    closed,
+    health,
+    normalizedPending,
+    ...(raw ? { rawChecks: raw } : {})
+  }
+}
+
+/** Checks coerentes a partir dos campos do item/PR (`linkedPrState`/`linkedPrChecks`). */
+export function resolveItemPrChecksDisplay(
+  item: Pick<TaskFlowItem, 'linkedPrState' | 'linkedPrChecks'>
+): PrChecksDisplay {
+  return resolvePrChecksDisplay(item.linkedPrState, item.linkedPrChecks)
+}

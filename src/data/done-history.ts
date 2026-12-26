@@ -14,6 +14,7 @@ import type {
 } from '../types'
 import { agentIconFor } from './agent-icons'
 import { normalizeSearchQuery } from './cockpit-search'
+import { formatDurationCoarse } from './usage-format'
 import {
   engineLabel,
   extractRawQuestionText,
@@ -26,6 +27,58 @@ import {
 
 const CLOSE_NOTE_MAX_CHARS = 400
 const DESCRIPTION_SHORT_CHARS = 300
+const HOUR_MS = 3_600_000
+
+export const DONE_HISTORY_WINDOW_MS: Readonly<Record<DoneHistoryWindow, number>> = {
+  '12h': 12 * HOUR_MS,
+  '24h': 24 * HOUR_MS,
+  '7d': 7 * 24 * HOUR_MS
+}
+
+export const DEFAULT_DONE_HISTORY_WINDOW: DoneHistoryWindow = '12h'
+
+/** Janela válida (`12h`, `24h`, `7d`); legado/desconhecido (`30d`, `all`, vazio) cai em `12h`. */
+export function normalizeDoneHistoryWindow(value: unknown): DoneHistoryWindow {
+  const key = String(value ?? '')
+    .trim()
+    .toLowerCase()
+  if (key === '12h' || key === '24h' || key === '7d') return key
+  return DEFAULT_DONE_HISTORY_WINDOW
+}
+
+/** Duração total real do item finalizado (`closedAt/updatedAt - createdAt`) em ms. */
+export function doneHistoryDurationMs(
+  item: Pick<DoneHistoryItem, 'createdAtMs' | 'updatedAtMs' | 'closedAtMs' | 'usage'>
+): number | undefined {
+  const usage = item.usage
+  if (
+    usage?.timeStatus === 'closed' &&
+    typeof usage.createdAtMs === 'number' &&
+    isValidTimestampMs(usage.createdAtMs) &&
+    typeof usage.closedAtMs === 'number' &&
+    isValidTimestampMs(usage.closedAtMs) &&
+    usage.closedAtMs >= usage.createdAtMs
+  ) {
+    return usage.closedAtMs - usage.createdAtMs
+  }
+  if (typeof item.createdAtMs !== 'number' || !isValidTimestampMs(item.createdAtMs)) return undefined
+  const end =
+    typeof item.closedAtMs === 'number' && isValidTimestampMs(item.closedAtMs)
+      ? item.closedAtMs
+      : typeof item.updatedAtMs === 'number' && isValidTimestampMs(item.updatedAtMs)
+        ? item.updatedAtMs
+        : undefined
+  if (end === undefined || end < item.createdAtMs) return undefined
+  return end - item.createdAtMs
+}
+
+/** Duração total enxuta do item finalizado (`1h20m`, `42s`; vazio sem timestamps reais). */
+export function formatDoneHistoryDuration(
+  item: Pick<DoneHistoryItem, 'createdAtMs' | 'updatedAtMs' | 'closedAtMs' | 'usage'>
+): string {
+  const ms = doneHistoryDurationMs(item)
+  return ms === undefined ? '' : formatDurationCoarse(ms)
+}
 
 const REPO_BRANCH_PREFIXES = new Set([
   'feat',
@@ -824,14 +877,8 @@ export function filterDoneHistoryItems(
     now: number
   }
 ): DoneHistoryItem[] {
-  const maxAgeMs =
-    opts.window === '24h'
-      ? 86_400_000
-      : opts.window === '7d'
-        ? 7 * 86_400_000
-        : opts.window === '30d'
-          ? 30 * 86_400_000
-          : null
+  const window = normalizeDoneHistoryWindow(opts.window)
+  const maxAgeMs = DONE_HISTORY_WINDOW_MS[window]
   const botFilter = (opts.botId ?? '').trim()
   const applyBotFilter = botFilter !== '' && botFilter.toLowerCase() !== 'all'
   const normalizedRepo = normalizeSearchQuery(opts.repoFilter)
@@ -843,11 +890,9 @@ export function filterDoneHistoryItems(
     if (opts.outcome === 'cancelled' && item.status !== 'cancelled') return false
     if (applyBotFilter && item.ownerBotId !== botFilter) return false
     if (repoFilter && normalizeSearchQuery(item.repoName) !== repoFilter) return false
-    if (maxAgeMs !== null) {
-      const ts = item.closedAtMs ?? item.updatedAtMs
-      if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return false
-      if (opts.now - ts > maxAgeMs) return false
-    }
+    const ts = item.closedAtMs ?? item.updatedAtMs
+    if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return false
+    if (opts.now - ts > maxAgeMs) return false
     if (terms.length > 0) {
       const fields = doneItemSearchFields(item)
       if (!terms.every((term) => termMatchesDone(term, item, fields))) return false
@@ -935,6 +980,9 @@ export function doneHistoryItemToDrawerItem(
     linkedDispatches,
     createdAtMs,
     updatedAtMs,
+    ...(typeof doneItem.closedAtMs === 'number' && Number.isFinite(doneItem.closedAtMs)
+      ? { closedAtMs: doneItem.closedAtMs }
+      : {}),
     ...(safePrUrl ? { linkedPrUrl: safePrUrl } : {}),
     ...(prNumber != null ? { linkedPrNumber: prNumber } : {}),
     ...(linkedPrState ? { linkedPrState } : {}),

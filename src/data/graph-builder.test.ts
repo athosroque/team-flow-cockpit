@@ -2873,6 +2873,22 @@ test('nó de PR traduz checks para pt-BR e mantém um único PR ↗ no badge', (
   const pr = nodes.find((node) => node.kind === 'pr')
   assert.equal(pr?.badge, 'PR ↗')
   assert.match(pr?.subtitle ?? '', /checks: pendentes/)
+  const mergedNodes = timelineNodesFor([
+    item({
+      number: 84,
+      title: 'PR mergeado com check residual',
+      status: 'done',
+      links: [
+        {
+          kind: 'pr',
+          pr: { number: 901, ref: 'acme/repo#901', state: 'MERGED', checks: 'pending' }
+        }
+      ]
+    })
+  ])
+  const mergedPr = mergedNodes.find((node) => node.kind === 'pr')
+  assert.equal(mergedPr?.subtitle.includes('pendentes'), false)
+  assert.match(mergedPr?.subtitle ?? '', /checks: aprovados/)
   assert.equal(translatePrChecks('passed'), 'aprovados')
   assert.equal(translatePrChecks('failure'), 'falharam')
   assert.equal(translatePrChecks('pending'), 'pendentes')

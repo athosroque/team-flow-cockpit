@@ -1,7 +1,14 @@
 // Resolução determinística de dono/executor do item e do bot destino de handoffs
 // contra os bots existentes: somente igualdade exata normalizada (id/nome/pasta de bot),
 // nunca inferência por pasta de repositório ou horário.
-import type { AvatarSource, TaskFlowItem } from '../types'
+import type {
+  AvatarSource,
+  BotSessionRef,
+  ItemTimelineNode,
+  ItemUsage,
+  TaskFlowItem
+} from '../types'
+import { deterministicAccentFor, mascotAssetFor } from './bot-registry'
 import { normalizeChatOriginText } from './chat-origin'
 
 export interface BotIdentityLike {
@@ -11,6 +18,8 @@ export interface BotIdentityLike {
   hostId?: string | null
   avatar?: AvatarSource | null
   accentHex?: string | null
+  roleLabel?: string | null
+  fullRoleLabel?: string | null
 }
 
 export interface ItemFlowBotRef {
@@ -220,4 +229,273 @@ export function resolveItemFlowBots(
     ...(executor ? { executor } : {}),
     hasHandoff: Boolean(executor)
   }
+}
+
+export type ItemParticipantRole = 'owner' | 'executor' | 'validator' | 'participant'
+export type ItemParticipantTone = 'blue' | 'green' | 'purple' | 'amber' | 'idle'
+
+export interface ItemParticipantSource {
+  ownerBotId?: string | null
+  ownerBotName?: string | null
+  assigneeBotName?: string | null
+  handoffTargetBotId?: string | null
+  handoffTargetName?: string | null
+  chatId?: string | null
+  usage?: Pick<ItemUsage, 'delegatedSessions' | 'dispatches'> | null
+  timelineNodes?: readonly ItemTimelineNode[] | null
+}
+
+/**
+ * Participante real do item (dono, executores/validadores de handoff e assignee),
+ * deduplicado por identidade. Nunca cria nomes fictícios: só usa dados do item/snapshot.
+ */
+export interface ItemParticipantBot {
+  botId: string
+  botName: string
+  role: ItemParticipantRole
+  tone: ItemParticipantTone
+  isOwner: boolean
+  matched: boolean
+  avatar: AvatarSource
+  accentHex: string
+  folder?: string
+  hostId?: string
+  sessionId?: string
+  chatId?: string
+  dispatchId?: string
+  depth?: number
+}
+
+export type ItemSessionBotMap = Readonly<
+  Record<string, Pick<BotSessionRef, 'botId' | 'botName'> & { accentHex?: string }>
+>
+
+const VALIDATOR_ROLE_PATTERN =
+  /(?:validad|validator|auditor|audit|revis(?:or|ora|ão|ao)?|review|qualidad|quality|\bqa\b|check)/i
+
+function participantKey(id: string | undefined, name: string | undefined): string {
+  const cleanId = cleanText(id)
+  if (cleanId) return `id:${cleanId.toLowerCase()}`
+  const cleanName = cleanText(name)
+  return cleanName ? `name:${cleanName.toLowerCase()}` : ''
+}
+
+function normalizeParticipantName(name: string | undefined): string {
+  return normalizeChatOriginText(cleanText(name))
+}
+
+function participantRoleFor(
+  bot: BotIdentityLike | undefined,
+  name: string,
+  isOwner: boolean,
+  canBeExecutor: boolean
+): ItemParticipantRole {
+  if (isOwner) return 'owner'
+  const corpus = [
+    name,
+    cleanText(bot?.name),
+    cleanText(bot?.folder),
+    cleanText(bot?.roleLabel),
+    cleanText(bot?.fullRoleLabel)
+  ]
+    .filter(Boolean)
+    .join(' ')
+  if (VALIDATOR_ROLE_PATTERN.test(corpus)) return 'validator'
+  return canBeExecutor ? 'executor' : 'participant'
+}
+
+function participantTone(role: ItemParticipantRole, failed: boolean): ItemParticipantTone {
+  if (failed) return 'amber'
+  if (role === 'owner') return 'blue'
+  if (role === 'executor') return 'green'
+  if (role === 'validator') return 'purple'
+  return 'idle'
+}
+
+function buildParticipant(
+  bot: BotIdentityLike | undefined,
+  tokens: {
+    botId?: string
+    botName?: string
+    folder?: string
+    hostId?: string
+    accentHex?: string
+    sessionId?: string
+    chatId?: string
+    dispatchId?: string
+    depth?: number
+  },
+  role: ItemParticipantRole,
+  failed: boolean
+): ItemParticipantBot | undefined {
+  const matchedId = cleanText(bot?.id)
+  const matchedName = cleanText(bot?.name)
+  const botId = matchedId || cleanText(tokens.botId)
+  const botName = matchedName || cleanText(tokens.botName) || botId
+  if (!botName) return undefined
+  const key = matchedId || botId || botName
+  const accentHex =
+    cleanText(bot?.accentHex) || cleanText(tokens.accentHex) || deterministicAccentFor(key)
+  const folder = cleanText(bot?.folder) || cleanText(tokens.folder)
+  const hostId = cleanText(bot?.hostId) || cleanText(tokens.hostId)
+  const avatar: AvatarSource = bot?.avatar ?? { kind: 'asset', src: mascotAssetFor(key) }
+  return {
+    botId,
+    botName,
+    role,
+    tone: participantTone(role, failed),
+    isOwner: role === 'owner',
+    matched: Boolean(bot),
+    avatar,
+    accentHex,
+    ...(folder ? { folder } : {}),
+    ...(hostId ? { hostId } : {}),
+    ...(cleanText(tokens.sessionId) ? { sessionId: cleanText(tokens.sessionId) } : {}),
+    ...(cleanText(tokens.chatId) ? { chatId: cleanText(tokens.chatId) } : {}),
+    ...(cleanText(tokens.dispatchId) ? { dispatchId: cleanText(tokens.dispatchId) } : {}),
+    ...(typeof tokens.depth === 'number' && Number.isFinite(tokens.depth)
+      ? { depth: tokens.depth }
+      : {})
+  }
+}
+
+function participantDispatchFailed(
+  nodes: readonly ItemTimelineNode[] | null | undefined,
+  dispatchIds: readonly string[]
+): boolean {
+  if (!nodes || nodes.length === 0 || dispatchIds.length === 0) return false
+  const wanted = new Set(
+    dispatchIds.map((id) => cleanText(id).toLowerCase()).filter(Boolean)
+  )
+  if (wanted.size === 0) return false
+  return nodes.some(
+    (node) =>
+      node.tone === 'failure' &&
+      Boolean(node.dispatchId) &&
+      wanted.has(cleanText(node.dispatchId).toLowerCase())
+  )
+}
+
+/**
+ * Cadeia deduplicada de bots participantes reais do item na ordem:
+ * dono → sessões de handoff (depth/criação) → destino/assignee. Sem dados reais,
+ * devolve apenas o dono (ou lista vazia se o item nem tem dono identificável).
+ */
+export function resolveItemParticipants(
+  source: ItemParticipantSource,
+  bots: readonly BotIdentityLike[] | null | undefined,
+  sessionBots?: ItemSessionBotMap | null
+): ItemParticipantBot[] {
+  const participants: ItemParticipantBot[] = []
+  const seen = new Set<string>()
+  const seenNames = new Set<string>()
+  const add = (participant: ItemParticipantBot | undefined): void => {
+    if (!participant) return
+    const idKey = participantKey(participant.botId, undefined)
+    const nameKey = participantKey(undefined, participant.botName)
+    if ((idKey && seen.has(idKey)) || (nameKey && seenNames.has(nameKey))) return
+    if (idKey) seen.add(idKey)
+    if (nameKey) seenNames.add(nameKey)
+    participants.push(participant)
+  }
+
+  const ownerId = cleanText(source.ownerBotId)
+  const ownerName = cleanText(source.ownerBotName)
+  const ownerBot =
+    findBotByIdentity(bots, ownerId, ownerName) ??
+    (ownerName ? matchBotByExactToken(bots, ownerName) : undefined) ??
+    (ownerId ? matchBotByExactToken(bots, ownerId) : undefined)
+  add(
+    buildParticipant(ownerBot, { botId: ownerId, botName: ownerName }, 'owner', false)
+  )
+  const owner = participants[0]
+  const isOwnerIdentity = (bot: BotIdentityLike | undefined, name: string): boolean => {
+    if (!owner) return false
+    const ownerIdKey = cleanText(owner.botId).toLowerCase()
+    const ownerNameNorm = normalizeParticipantName(owner.botName)
+    const candidateId = cleanText(bot?.id).toLowerCase()
+    const candidateName = normalizeParticipantName(cleanText(bot?.name) || name)
+    return Boolean(
+      (ownerIdKey && candidateId && ownerIdKey === candidateId) ||
+        (ownerNameNorm && candidateName && ownerNameNorm === candidateName)
+    )
+  }
+
+  const sessions = Array.isArray(source.usage?.delegatedSessions)
+    ? source.usage.delegatedSessions
+        .slice()
+        .sort((a, b) => {
+          const depthDiff = (a.depth ?? 1) - (b.depth ?? 1)
+          if (depthDiff !== 0) return depthDiff
+          const aAt = typeof a.createdAtMs === 'number' ? a.createdAtMs : Number.MAX_SAFE_INTEGER
+          const bAt = typeof b.createdAtMs === 'number' ? b.createdAtMs : Number.MAX_SAFE_INTEGER
+          return aAt - bAt
+        })
+    : []
+  const timelineNodes = source.timelineNodes ?? []
+  let hasExecutor = false
+  for (const session of sessions) {
+    const sessionId = cleanText(session.sessionId) || cleanText(session.chatId)
+    const ref = sessionId ? sessionBots?.[sessionId.toLowerCase()] : undefined
+    const targetBotId = cleanText(session.targetBotId) || cleanText(session.botId) || cleanText(ref?.botId)
+    const targetName = cleanText(session.targetBotName) || cleanText(ref?.botName)
+    if (!targetBotId && !targetName) continue
+    const matched =
+      findBotByIdentity(bots, targetBotId, targetName) ??
+      (targetName ? matchBotByExactToken(bots, targetName) : undefined)
+    if (isOwnerIdentity(matched, targetName)) continue
+    const dispatchIds = Array.isArray(session.workerDispatchIds) ? session.workerDispatchIds : []
+    const failed = participantDispatchFailed(timelineNodes, dispatchIds)
+    const role = participantRoleFor(matched, targetName || targetBotId, false, !hasExecutor)
+    if (role === 'executor') hasExecutor = true
+    add(
+      buildParticipant(
+        matched,
+        {
+          botId: targetBotId,
+          botName: targetName,
+          folder: cleanText(session.targetBotFolder),
+          hostId: cleanText(session.targetBotHostId),
+          accentHex: cleanText(ref?.accentHex),
+          sessionId,
+          chatId: cleanText(session.chatId),
+          dispatchId: dispatchIds[0],
+          depth: session.depth
+        },
+        role,
+        failed
+      )
+    )
+  }
+
+  const extraTargets: Array<{ botId?: string; name?: string }> = [
+    { botId: cleanText(source.handoffTargetBotId), name: cleanText(source.handoffTargetName) },
+    { name: cleanText(source.assigneeBotName) }
+  ]
+  for (const extra of extraTargets) {
+    const targetId = extra.botId || ''
+    const targetName = extra.name || ''
+    if (!targetId && !targetName) continue
+    const matched =
+      findBotByIdentity(bots, targetId, targetName) ??
+      (targetName ? matchBotByExactToken(bots, targetName) : undefined) ??
+      (targetId ? matchBotByExactToken(bots, targetId) : undefined)
+    if (isOwnerIdentity(matched, targetName)) continue
+    const role = participantRoleFor(matched, targetName || targetId, false, !hasExecutor)
+    if (role === 'executor') hasExecutor = true
+    add(
+      buildParticipant(
+        matched,
+        {
+          botId: targetId,
+          botName: targetName,
+          accentHex: cleanText(matched?.accentHex)
+        },
+        role,
+        false
+      )
+    )
+  }
+
+  return participants
 }

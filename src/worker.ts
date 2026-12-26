@@ -44,7 +44,11 @@ import {
   type CliScope,
   type OrcaCliBridge
 } from './data/orca-cli-bridge'
-import { filterDoneHistoryItems, normalizeDoneHistoryItems } from './data/done-history'
+import {
+  filterDoneHistoryItems,
+  normalizeDoneHistoryItems,
+  normalizeDoneHistoryWindow
+} from './data/done-history'
 import { extractOrcaSessionIds, normalizeOrcaSessionId } from './data/orca-session'
 import {
   emptyLocalUsageSnapshot,
@@ -1508,12 +1512,6 @@ function minimalBotNode(target: {
     hostKind,
     hostId: hostKind === 'local' ? 'local' : target.id
   }
-}
-
-function normalizeDoneHistoryWindow(value: unknown): DoneHistoryWindow {
-  return value === '24h' || value === '7d' || value === '30d' || value === 'all'
-    ? value
-    : '7d'
 }
 
 async function resolveHistoryTargets(

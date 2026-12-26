@@ -2,12 +2,18 @@ import { agentIconFor } from '../data/agent-icons'
 import { deterministicAccentFor, mascotAssetFor } from '../data/bot-registry'
 import { formatInlinePlain, renderDescriptionHtml, renderDoneMeans, renderNextStepFlow, resolveDescriptionOrigin } from '../data/drawer-text'
 import { translateUiTextToEnglish, type PanelStrings } from '../data/i18n'
-import { findBotByIdentity, resolveItemFlowBots } from '../data/item-flow'
+import {
+  findBotByIdentity,
+  resolveItemParticipants,
+  type ItemParticipantBot,
+  type ItemParticipantRole
+} from '../data/item-flow'
 import { insightWorkerDisplay, insightWorkerMetaHtml } from '../data/item-insights-view'
+import type { PrChecksDisplay } from '../data/pr-ci-filters'
 import { friendlyDispatchLabel, technicalIdCopyTitle, type WorkerOrdinalIndex } from '../data/subcard-view'
 import { formatDispatchDuration, formatDurationCoarse, formatItemCacheHitLabel, formatItemDuration, formatTokenCount, formatTokenUsageBreakdown, formatTokenUsageInline, hasTokenUsage, itemCacheHitSummary, summarizeDispatchDurations } from '../data/usage-format'
 import { DEFAULT_ROUND_BARS, cacheHitRate, contextTier, contextTierLabel, effectiveContextCap, formatContextPercent, formatRoundCount, formatRoundToken, formatSeriesSummary, formatTokenUsageWithCache } from '../data/usage-rounds'
-import { classifyEffort, engineLabel, formatBrasiliaDateTime, formatBrasiliaFooterStamps, formatBrasiliaShortDateTime, formatUtcTimesToBrasilia, resolveExecutionModel, shortModelDisplayName, shortModelName, workerAttentionKind, workerStateLabel, workerStateTone } from '../data/view-helpers'
+import { classifyEffort, engineLabel, formatBrasiliaDateTime, formatBrasiliaFooterStamps, formatBrasiliaShortDateTime, formatUtcTimesToBrasilia, isValidTimestampMs, normalizeStatusKey, resolveExecutionModel, shortModelDisplayName, shortModelName, translatePrChecks, workerAttentionKind, workerStateLabel, workerStateTone } from '../data/view-helpers'
 import { type AvatarSource, type BotNode, type DelegatedSessionUsage, type DispatchUsage, type ItemInsightHandoff, type ItemInsightWorker, type ItemInsights, type ItemTimelineNode, type ItemUsage, type TaskFlowItem, type TokenUsageSummary } from '../types'
 import { cacheHitPillHtml, dispatchUsageHtml, roundBarsHtml } from './charts'
 import { buildDrawerExecutionGraph, renderExecutionGraphBlockHtml } from './execution-graph'
@@ -52,11 +58,186 @@ export const INSPECTOR_ICONS: Record<InspectorIconName, string> = {
 }
 
 export function inspectorIcon(name: InspectorIconName): string {
-  return `<span class="prop-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${INSPECTOR_ICONS[name]}</svg></span>`
+  return `<span class="drawer-meta-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${INSPECTOR_ICONS[name]}</svg></span>`
 }
 
-export function propRow(name: InspectorIconName, label: string, value: string): string {
-  return `<div class="prop-row" data-dom-key="prop:${esc(name)}:${esc(label)}" role="row">${inspectorIcon(name)}<span class="prop-label" role="cell">${esc(label)}</span><span class="prop-value" role="cell">${value}</span></div>`
+export interface DrawerMetaCellOptions {
+  className?: string
+  title?: string
+}
+
+/** Célula compacta do grid de metadados do Drawer (substitui a tabela verbosa antiga). */
+export function prChecksTerm(rawChecks: string | undefined, str: PanelStrings): string {
+  const key = (rawChecks ?? '').trim().toLowerCase()
+  if (key === 'queued') return str.prChecksQueued
+  if (key === 'in_progress' || key === 'running') return str.prChecksRunning
+  if (key === 'cancelled' || key === 'canceled') return str.prChecksCancelled
+  if (key === 'skipped') return str.prChecksSkipped
+  if (key === 'neutral') return str.prChecksNeutral
+  if (key === 'success' || key === 'succeeded' || key === 'passed' || key === 'passing') {
+    return str.prChecksPassed
+  }
+  if (
+    key === 'failure' ||
+    key === 'failed' ||
+    key === 'failing' ||
+    key === 'error' ||
+    key === 'timed_out' ||
+    key === 'action_required'
+  ) {
+    return str.prChecksFailed
+  }
+  if (key === 'pending') return str.prChecksPending
+  return translatePrChecks(rawChecks) || str.prChecksPending
+}
+
+export function drawerPrChecksPillHtml(display: PrChecksDisplay, str: PanelStrings): string {
+  if (display.health === 'passed') {
+    return `<span class="ci-pill is-passing" data-ci-health="passed" data-ci-normalized="${display.normalizedPending ? '1' : '0'}" title="${esc(str.prCiApproved)}">✓ ${esc(str.prCiApproved)}</span>`
+  }
+  if (display.health === 'failing') {
+    const term = prChecksTerm(display.rawChecks, str)
+    return `<span class="ci-pill is-failing" data-ci-health="failing" title="${esc(`checks: ${term}`)}">✗ checks: ${esc(term)}</span>`
+  }
+  if (display.health === 'pending') {
+    const term = prChecksTerm(display.rawChecks, str)
+    return `<span class="ci-pill is-pending" data-ci-health="pending" title="${esc(`checks: ${term}`)}">… checks: ${esc(term)}</span>`
+  }
+  return ''
+}
+
+export function drawerMetaCell(
+  name: InspectorIconName,
+  label: string,
+  value: string,
+  options: DrawerMetaCellOptions = {}
+): string {
+  const className = options.className ? ` ${options.className}` : ''
+  return `<div class="drawer-meta-cell${className}" data-dom-key="prop:${esc(name)}:${esc(label)}" role="group"${options.title ? ` title="${esc(options.title)}"` : ''}>${inspectorIcon(name)}<span class="drawer-meta-label">${esc(label)}</span><span class="drawer-meta-value">${value}</span></div>`
+}
+
+export type DrawerStageIndex = 1 | 2 | 3 | 4
+export type DrawerStageStepState = 'done' | 'current' | 'pending'
+
+/**
+ * Estágio real do item no stepper compacto de 4 estágios:
+ * 1·Aberto → 2·Execução → 3·Revisão → 4·Concluído. Item concluído sempre chega em 4/4.
+ */
+export function drawerStageIndex(
+  item: Pick<TaskFlowItem, 'status' | 'currentStage'>
+): DrawerStageIndex {
+  const status = normalizeStatusKey(item.status)
+  if (status === 'done' || status === 'cancelled' || status === 'completed') return 4
+  if (status === 'reviewing' || status === 'needs-you') return 3
+  const stage = String(item.currentStage ?? '')
+  if (stage === 'auditor' || stage === 'integration' || stage === 'release' || stage === 'human-gate') {
+    return 3
+  }
+  if (stage === 'spec') return status === 'planned' || status === 'waiting' ? 1 : 2
+  if (stage === 'autor' || stage === 'review-local') return 2
+  if (status === 'planned') return 1
+  return 2
+}
+
+export function drawerStageDoneStepCount(item: Pick<TaskFlowItem, 'status' | 'currentStage'>): number {
+  const active = drawerStageIndex(item)
+  return normalizeStatusKey(item.status) === 'done' ? 4 : active
+}
+
+export function drawerStageStepState(
+  item: Pick<TaskFlowItem, 'status' | 'currentStage'>,
+  index: DrawerStageIndex
+): DrawerStageStepState {
+  const active = drawerStageIndex(item)
+  if (normalizeStatusKey(item.status) === 'done') return 'done'
+  if (index < active) return 'done'
+  if (index === active) return 'current'
+  return 'pending'
+}
+
+export function drawerStageStepperHtml(
+  item: Pick<TaskFlowItem, 'status' | 'currentStage'>,
+  str: PanelStrings
+): string {
+  const steps: Array<{ index: DrawerStageIndex; label: string }> = [
+    { index: 1, label: str.drawerStageOpen },
+    { index: 2, label: str.drawerStageExecution },
+    { index: 3, label: str.drawerStageReview },
+    { index: 4, label: str.drawerStageDone }
+  ]
+  const active = drawerStageIndex(item)
+  const doneAll = normalizeStatusKey(item.status) === 'done'
+  const stateLabel: Record<DrawerStageStepState, string> = {
+    done: str.stepStateDone,
+    current: str.stepStateCurrent,
+    pending: str.stepStatePending
+  }
+  const rendered = steps
+    .map((step) => {
+      const state = drawerStageStepState(item, step.index)
+      const title = `${step.label} · ${stateLabel[state]}`
+      return `<span class="drawer-stage-step is-${state}" data-drawer-step="${step.index}" data-drawer-step-state="${state}"${state === 'current' ? ' aria-current="step"' : ''} title="${esc(title)}">${esc(step.label)}</span>`
+    })
+    .join('<span class="drawer-stage-arrow" aria-hidden="true">→</span>')
+  const activeLabel = steps[active - 1]?.label ?? str.drawerStageExecution
+  const ariaLabel = doneAll
+    ? `${str.drawerStageStepperLabel}: ${activeLabel} (4/4)`
+    : `${str.drawerStageStepperLabel}: ${activeLabel} (${active}/4)`
+  return `<div class="drawer-stage-stepper" data-dom-key="drawer-stage-stepper" data-drawer-stepper="1" data-flow-stage="${esc(item.currentStage)}" data-drawer-active-step="${active}" data-drawer-progress="${doneAll ? '4/4' : `${active}/4`}" role="list" aria-label="${esc(ariaLabel)}" title="${esc(ariaLabel)}">${rendered}</div>`
+}
+
+export function participantRoleLabel(role: ItemParticipantRole, str: PanelStrings): string {
+  if (role === 'owner') return str.participantRoleOwner
+  if (role === 'executor') return str.participantRoleExecutor
+  if (role === 'validator') return str.participantRoleValidator
+  return str.participantRoleParticipant
+}
+
+export function participantsTooltip(
+  participants: readonly ItemParticipantBot[],
+  str: PanelStrings
+): string {
+  return participants
+    .map((participant) => `${participant.botName} (${participantRoleLabel(participant.role, str)})`)
+    .join(' · ')
+}
+
+export function drawerParticipantChipHtml(
+  participant: ItemParticipantBot,
+  str: PanelStrings
+): string {
+  const roleLabel = participantRoleLabel(participant.role, str)
+  const title = `${participant.botName} (${roleLabel})`
+  const key = participant.botId || participant.botName
+  return `<span class="drawer-flow-bot drawer-participant is-${participant.role}" data-dom-key="participant:${esc(key)}" data-participant-role="${participant.role}" data-participant-tone="${participant.tone}" title="${esc(title)}">${avatarHtml(participant.avatar, participant.accentHex, participant.botName, 'xs')}<span class="drawer-flow-name">${esc(participant.botName)}</span></span>`
+}
+
+export function drawerParticipantsHtml(
+  item: TaskFlowItem,
+  ownerBot: BotNode | undefined,
+  str: PanelStrings,
+  ownerHtml = '',
+  sessionHtml = ''
+): string {
+  const participants = resolveItemParticipants(
+    item,
+    panelState.snapshot?.bots ?? [],
+    panelState.snapshot?.sessionBots ?? null
+  )
+  const tooltip = participantsTooltip(participants, str)
+  const chain =
+    participants.length > 0
+      ? participants
+          .map((participant) => {
+            if (participant.isOwner && ownerBot && ownerHtml) {
+              return `<span class="drawer-participant drawer-participant-owner is-owner" data-participant-role="owner" data-participant-tone="${participant.tone}" title="${esc(`${participant.botName} (${str.participantRoleOwner})`)}">${ownerHtml}</span>`
+            }
+            return drawerParticipantChipHtml(participant, str)
+          })
+          .join('<span class="next-arrow drawer-participant-arrow" aria-hidden="true">→</span>')
+      : ownerHtml
+  const sessionLine = item.chatId ? `<span class="drawer-participants-session" data-dom-key="drawer-session">${sessionHtml || sessionValueHtml(item)}</span>` : ''
+  return `<span class="drawer-flow drawer-participants" data-dom-key="drawer-participants" data-participant-count="${participants.length}"${tooltip ? ` title="${esc(`${str.drawerParticipantsLabel}: ${tooltip}`)}"` : ''}>${chain || '<span class="muted">—</span>'}${sessionLine}</span>`
 }
 
 export function descriptionOrigin(item: TaskFlowItem): { requester?: string; via?: string } {
@@ -210,20 +391,32 @@ export function itemUsageStamps(usage: ItemUsage): string {
 
 export function itemTimeValueHtml(item: TaskFlowItem): string {
   const usage = item.usage
-  if (!usage || usage.timeStatus === 'unknown' || typeof usage.createdAtMs !== 'number') {
-    return '<span class="muted" title="Sem dado local de criação/fechamento">—</span>'
+  if (usage && usage.timeStatus !== 'unknown' && typeof usage.createdAtMs === 'number') {
+    const now = relativeNow()
+    const duration = formatItemDuration(usage, now)
+    if (usage.timeStatus === 'running') {
+      const title = `Em andamento (parcial) · criado ${formatBrasiliaDateTime(usage.createdAtMs)}`
+      return `<span class="usage-duration" data-usage-duration="item-running" data-usage-start="${usage.createdAtMs}" title="${esc(title)}">${esc(duration)}</span><span class="prop-note">criado ${esc(formatBrasiliaShortDateTime(usage.createdAtMs))}</span><span class="pill usage-partial" title="Tempo parcial: item ainda em andamento">parcial</span>`
+    }
+    if (usage.timeStatus !== 'closed' || typeof usage.closedAtMs !== 'number') {
+      return '<span class="muted" title="Sem dado local de fechamento">—</span>'
+    }
+    const stamps = itemUsageStamps(usage)
+    return `<span class="usage-duration" title="${esc(`Finalizado · ${stamps}`)}">${esc(duration)}</span><span class="prop-note">${esc(stamps)}</span>`
   }
-  const now = relativeNow()
-  const duration = formatItemDuration(usage, now)
-  if (usage.timeStatus === 'running') {
-    const title = `Em andamento (parcial) · criado ${formatBrasiliaDateTime(usage.createdAtMs)}`
-    return `<span class="usage-duration" data-usage-duration="item-running" data-usage-start="${usage.createdAtMs}" title="${esc(title)}">${esc(duration)}</span><span class="prop-note">criado ${esc(formatBrasiliaShortDateTime(usage.createdAtMs))}</span><span class="pill usage-partial" title="Tempo parcial: item ainda em andamento">parcial</span>`
+  if (item.status === 'done' && typeof item.createdAtMs === 'number' && isValidTimestampMs(item.createdAtMs)) {
+    const end =
+      typeof item.closedAtMs === 'number' && isValidTimestampMs(item.closedAtMs)
+        ? item.closedAtMs
+        : typeof item.updatedAtMs === 'number' && isValidTimestampMs(item.updatedAtMs)
+          ? item.updatedAtMs
+          : undefined
+    if (end !== undefined && end >= item.createdAtMs) {
+      const stamps = `criado ${formatBrasiliaShortDateTime(item.createdAtMs)} → fechado ${formatBrasiliaShortDateTime(end)}`
+      return `<span class="usage-duration" title="${esc(`Finalizado · ${stamps}`)}">${esc(formatDurationCoarse(end - item.createdAtMs))}</span><span class="prop-note">${esc(stamps)}</span>`
+    }
   }
-  if (usage.timeStatus !== 'closed' || typeof usage.closedAtMs !== 'number') {
-    return '<span class="muted" title="Sem dado local de fechamento">—</span>'
-  }
-  const stamps = itemUsageStamps(usage)
-  return `<span class="usage-duration" title="${esc(`Finalizado · ${stamps}`)}">${esc(duration)}</span><span class="prop-note">${esc(stamps)}</span>`
+  return '<span class="muted" title="Sem dado local de criação/fechamento">—</span>'
 }
 
 export function usageCacheVisibleNote(
@@ -976,123 +1169,6 @@ export function drawerFooter(item: TaskFlowItem): string {
     ? `<button type="button" class="ghost-btn" data-copy-command="${esc(command)}" title="Copiar ${esc(command)}">⎘ Copiar worker-show</button>`
     : ''
   return `<div class="drawer-footer" data-dom-key="drawer-footer"><span class="drawer-stamps">${esc(stamps)}</span>${copyButton}</div>`
-}
-
-export interface DrawerFlowBotRef {
-  botId?: string
-  botName?: string
-  folder?: string
-  hostId?: string
-  avatar?: AvatarSource
-  accentHex?: string
-}
-
-export function drawerFlowBotRef(ref: DrawerFlowBotRef | undefined): DrawerFlowBotRef | undefined {
-  if (!ref) return undefined
-  const botId = (ref.botId ?? '').trim()
-  const botName = (ref.botName ?? '').trim()
-  const folder = (ref.folder ?? '').trim()
-  if (!botId && !botName && !folder) return undefined
-  const matched = findBotByIdentity(panelState.snapshot?.bots ?? [], botId || undefined, botName || undefined)
-  const key = matched?.id || botId || botName || folder
-  const hostId = matched?.hostId ?? ref.hostId
-  return {
-    ...(matched?.id || botId ? { botId: matched?.id ?? botId } : {}),
-    ...(matched?.name || botName ? { botName: matched?.name ?? botName } : {}),
-    ...(matched?.folder || folder ? { folder: matched?.folder ?? folder } : {}),
-    ...(hostId ? { hostId } : {}),
-    avatar: matched?.avatar ?? ref.avatar ?? { kind: 'asset', src: mascotAssetFor(key) },
-    accentHex: matched?.accentHex ?? ref.accentHex ?? deterministicAccentFor(key)
-  }
-}
-
-export function flowBotsSame(a: DrawerFlowBotRef, b: DrawerFlowBotRef): boolean {
-  const tokensA = [a.botId, a.botName, a.folder]
-    .map((value) => (value ?? '').trim().toLowerCase())
-    .filter(Boolean)
-  const tokensB = new Set(
-    [b.botId, b.botName, b.folder]
-      .map((value) => (value ?? '').trim().toLowerCase())
-      .filter(Boolean)
-  )
-  return tokensA.some((token) => tokensB.has(token))
-}
-
-export function drawerFlowFor(
-  item: TaskFlowItem,
-  insights: ItemInsights | undefined
-): { owner: DrawerFlowBotRef; executor: DrawerFlowBotRef } | undefined {
-  const base = resolveItemFlowBots(item, panelState.snapshot?.bots ?? [])
-  const insightFlow = insights?.flow
-  let owner = drawerFlowBotRef(
-    base.owner
-      ? {
-          botId: base.owner.botId,
-          botName: base.owner.botName,
-          folder: base.owner.folder,
-          hostId: base.owner.hostId,
-          avatar: base.owner.avatar,
-          accentHex: base.owner.accentHex
-        }
-      : undefined
-  )
-  let executor = drawerFlowBotRef(
-    base.executor
-      ? {
-          botId: base.executor.botId,
-          botName: base.executor.botName,
-          folder: base.executor.folder,
-          hostId: base.executor.hostId,
-          avatar: base.executor.avatar,
-          accentHex: base.executor.accentHex
-        }
-      : undefined
-  )
-  if (!owner && insightFlow && (insightFlow.ownerBotId || insightFlow.ownerBotName)) {
-    owner = drawerFlowBotRef({
-      botId: insightFlow.ownerBotId,
-      botName: insightFlow.ownerBotName,
-      folder: insightFlow.ownerBotFolder
-    })
-  }
-  if (
-    !executor &&
-    insightFlow?.hasHandoff === true &&
-    (insightFlow.executorBotId || insightFlow.executorBotName)
-  ) {
-    executor = drawerFlowBotRef({
-      botId: insightFlow.executorBotId,
-      botName: insightFlow.executorBotName,
-      folder: insightFlow.executorBotFolder
-    })
-  }
-  if (!owner || !executor || flowBotsSame(owner, executor)) return undefined
-  return { owner, executor }
-}
-
-export function drawerFlowBotHtml(ref: DrawerFlowBotRef, role: string, str: PanelStrings): string {
-  const name = ref.botName || ref.botId || '—'
-  const avatar = avatarHtml(
-    ref.avatar ?? { kind: 'asset', src: mascotAssetFor(name) },
-    ref.accentHex ?? deterministicAccentFor(name),
-    name,
-    'xs'
-  )
-  return `<span class="drawer-flow-bot" title="${esc(`${role} · ${name}`)}">${avatar}<span class="drawer-flow-name">${esc(name)}</span></span>`
-}
-
-export function drawerFlowRowHtml(
-  item: TaskFlowItem,
-  insights: ItemInsights | undefined,
-  str: PanelStrings
-): string {
-  const flow = drawerFlowFor(item, insights)
-  if (!flow) return ''
-  return propRow(
-    'flow',
-    str.drawerFlowLabel,
-    `<span class="drawer-flow" data-dom-key="drawer-flow">${drawerFlowBotHtml(flow.owner, str.drawerFlowOwner, str)}<span class="next-arrow" aria-hidden="true">→</span>${drawerFlowBotHtml(flow.executor, str.drawerFlowExecutor, str)}</span>`
-  )
 }
 
 export function drawerCollapseToggleLabel(expanded: boolean, str: PanelStrings): string {

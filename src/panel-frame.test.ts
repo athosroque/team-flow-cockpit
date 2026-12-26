@@ -34,8 +34,7 @@ import {
 import {
   getPanelStrings,
   translatePanelDomToEnglish,
-  translateUiTextToEnglish,
-  type PanelStrings
+  translateUiTextToEnglish
 } from './data/i18n'
 import { resolveBotVisualState } from './data/bot-view'
 import { BOT_CARD_DRAG_SELECTOR, BOT_DRAG_GRIP_SELECTOR } from './data/bot-drag'
@@ -415,7 +414,7 @@ test('hostDisplayOfBot preserva SSH no bot quando bot.hostKind é ssh mesmo com 
 test('identityKey propaga para botões data-open-workspace e para action:open-workspace', () => {
   assert.ok(frame.includes('data-workspace-identity="${esc(target.identityKey)}"'))
   assert.ok(frame.includes('worker.worktreeIdentityKey ? { identityKey: worker.worktreeIdentityKey }'))
-  assert.ok(frame.includes('data-workspace-identity="${esc(node.worktreeIdentityKey)}"'))
+  assert.ok(frame.includes('data-workspace-identity="${esc(identityKey)}"'))
   assert.ok(frame.includes('data-workspace-identity="${esc(workspaceTarget.identityKey)}"'))
   assert.ok(frame.includes('identityKey: target.dataset.workspaceIdentity || null'))
   assert.ok(frame.includes('worker.worktreeIdentityKey'))
@@ -719,7 +718,7 @@ test('Bloco B: faixa de badges, Sessão amigável copiável e Descrição com or
   assert.ok(drawerBlock.includes('drawer-badges'))
   assert.ok(drawerBlock.includes('originBadgeHtml(item)'))
   assert.ok(drawerBlock.includes('repoBadge'))
-  assert.ok(drawerBlock.includes("propRow('chat', 'Sessão'"))
+  assert.ok(drawerBlock.includes('drawerParticipantsHtml(item, bot, str, ownerValue, sessionValue)'))
   assert.ok(drawerBlock.includes('sessionValueHtml(item)'))
   assert.ok(drawerBlock.includes('descriptionHeading(item)'))
   const helpers = frame.slice(frame.indexOf('function descriptionHeading'), frame.indexOf('function originBadgeHtml'))
@@ -2641,7 +2640,7 @@ test('P2: Peek fecha em voo sem reabrir e requisição concorrente antiga não s
 
 test('Fase 3 B4B: aba Ativos (N)/Finalizados carrega histórico sob demanda com janela, desfecho, atualizar e sequência', () => {
   assert.ok(frame.includes("itemsTab: 'active' | 'backlog' | 'completed'"))
-  assert.ok(frame.includes("doneHistoryWindow: '7d'"))
+  assert.ok(frame.includes("doneHistoryWindow: '12h'"))
   assert.ok(frame.includes("doneHistoryOutcome: 'all'"))
   assert.ok(frame.includes('doneHistorySeq: 0'))
   assert.ok(frame.includes('selectedDoneItem: DoneHistoryItem | null'))
@@ -2652,10 +2651,6 @@ test('Fase 3 B4B: aba Ativos (N)/Finalizados carrega histórico sob demanda com 
   assert.ok(frame.includes('Backlog (${backlogEntries.length})'))
   assert.ok(frame.includes('${esc(str.tabCompleted)}'))
   for (const attr of [
-    'data-history-window="24h"',
-    'data-history-window="7d"',
-    'data-history-window="30d"',
-    'data-history-window="all"',
     'data-history-outcome="done"',
     'data-history-outcome="cancelled"',
     'data-refresh-history="1"',
@@ -2689,13 +2684,19 @@ test('Fase 3 B4B: aba Ativos (N)/Finalizados carrega histórico sob demanda com 
   )
   assert.ok(panelBlock.includes('filterDoneHistoryItems(doneHistoryItems, {'))
   for (const piece of [
-    'window: doneHistoryWindow',
+    'window: activeWindow',
     'outcome: doneHistoryOutcome',
     'botId: selectedBotId',
     'now: Date.now()'
   ]) {
     assert.ok(panelBlock.includes(piece), `filtro local deveria incluir ${piece}`)
   }
+  for (const windowKey of ['12h', '24h', '7d']) {
+    assert.ok(panelBlock.includes(`data-history-window="\${option.key}"`))
+    assert.ok(panelBlock.includes(`key: '${windowKey}'`))
+  }
+  assert.equal(panelBlock.includes("key: '30d'"), false)
+  assert.equal(panelBlock.includes("key: 'all'"), false)
   assert.equal(panelBlock.includes('query: searchQuery'), false)
   assert.equal(panelBlock.includes('repoFilter'), false)
   assert.ok(panelBlock.includes('str.historyLoading'))
@@ -2987,20 +2988,21 @@ test('Drawer de Finalizados exibe todas as seções reais sem bloqueios doneItem
   assert.ok(drawerBlock.includes('descriptionHeading(item)'))
   assert.ok(drawerBlock.includes('${drawerExecutions(item, bot, freshInsights)}'))
   assert.ok(drawerBlock.includes('doneItem && doneCloseNote'))
-  assert.ok(drawerBlock.includes('sessionValueHtml(item)'))
+  assert.ok(drawerBlock.includes('drawerParticipantsHtml(item, bot, str, ownerValue, sessionValue)'))
   assert.ok(drawerBlock.includes('drawerFooter(item)'))
-  for (const label of [
-    'Status',
-    'Estágio',
-    'Dono',
-    'Atribuído a',
-    'Pull Request',
-    'Dispatches',
-    'Último worker',
-    'Sessão',
-    'Issue'
+  for (const piece of [
+    'drawerStageStepperHtml(item, str)',
+    'drawerMetaCell(',
+    'str.drawerMetaLabel',
+    'str.drawerTimeLabel',
+    'str.drawerTokensLabel',
+    'str.drawerPrLabel',
+    'str.drawerParticipantsLabel',
+    'drawerStageStepperHtml',
+    'itemTimeValueHtml(item)',
+    'itemTokensValueHtml(item)'
   ]) {
-    assert.ok(drawerBlock.includes(label), `drawer deveria incluir ${label}`)
+    assert.ok(drawerBlock.includes(piece), `drawer deveria incluir ${piece}`)
   }
   assert.ok(drawerBlock.includes('drawerDoneBlockHtml('));
   assert.ok(drawerBlock.includes('str.closeNoteLabel'))
@@ -3089,7 +3091,7 @@ test('Modelo no card/linha: estado nulo fica neutro/oculto e só exibe model con
   assert.equal(displayBlock.includes('worker.modelLabel ||'), false)
 })
 
-test('Finalizados: barra de filtros renderiza "Todos" exatamente uma vez', () => {
+test('Finalizados: barra de filtros mantém apenas janelas 12h, 24h e 7d sem 30d/Todos', () => {
   const panelBlock = frame.slice(
     frame.indexOf('function doneHistoryPanelHtml'),
     frame.indexOf('function pipeline(')
@@ -3098,22 +3100,21 @@ test('Finalizados: barra de filtros renderiza "Todos" exatamente uma vez', () =>
     panelBlock.indexOf('<div class="history-toolbar"'),
     panelBlock.indexOf('${refreshButton}')
   )
-  const labelKeys = [...toolbarBlock.matchAll(/>\$\{esc\(str\.([A-Za-z0-9_]+)\)\}<\/button>/g)].map(
-    (match) => match[1] as keyof PanelStrings
-  )
-  assert.equal(labelKeys.length, 6)
-  assert.equal(labelKeys.filter((key) => key === 'historyOutcomeAll').length, 0)
-  for (const locale of ['pt-BR', 'en'] as const) {
-    const strs = getPanelStrings(locale)
-    const labels = labelKeys.map((key) => strs[key])
-    assert.equal(labels.filter((label) => label === strs.historyWindowAll).length, 1)
-  }
+  assert.ok(panelBlock.includes('str.historyWindow12h'))
+  assert.ok(panelBlock.includes('str.historyWindow24h'))
+  assert.ok(panelBlock.includes('str.historyWindow7d'))
+  assert.ok(panelBlock.includes('data-history-window="${option.key}"'))
+  assert.ok(toolbarBlock.includes('${windowButtons}'))
+  assert.equal(toolbarBlock.includes('historyWindow30d'), false)
+  assert.equal(toolbarBlock.includes('historyWindowAll'), false)
+  assert.equal(toolbarBlock.includes('data-history-window="30d"'), false)
+  assert.equal(toolbarBlock.includes('data-history-window="all"'), false)
   assert.equal(toolbarBlock.includes('data-history-outcome="all"'), false)
-  assert.ok(toolbarBlock.includes('data-history-window="all"'))
   const clickBlock = frame.slice(
     frame.indexOf("root.addEventListener('click'"),
     frame.indexOf('function emptyMemorySide')
   )
+  assert.ok(clickBlock.includes('normalizeDoneHistoryWindow(target.dataset.historyWindow)'))
   assert.ok(clickBlock.includes('const nextOutcome = target.dataset.historyOutcome as DoneHistoryOutcome'))
   assert.ok(clickBlock.includes("doneHistoryOutcome = doneHistoryOutcome === nextOutcome ? 'all' : nextOutcome"))
 })

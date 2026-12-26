@@ -714,3 +714,58 @@ test('Item 166 Proposta 1: Home verde, chat azul, contraste claro/escuro, respon
     'pill de delegação deve manter regra responsiva de 440px'
   )
 })
+
+test('Item 172: Drawer em grid compacto 2 colunas, stepper 4 estágios e Finalizados com anéis semânticos', () => {
+  const rules = parseRules(css)
+  for (const obsolete of ['.prop-table', '.prop-row', '.prop-icon', '.prop-label', '.prop-value', '.flow-stepper', '.flow-step']) {
+    assert.equal(hasRule(rules, obsolete), false, `seletor obsoleto do Drawer: ${obsolete}`)
+  }
+  for (const selector of [
+    '.drawer-meta',
+    '.drawer-stage-stepper',
+    '.drawer-stage-step',
+    '.drawer-stage-step.is-done',
+    '.drawer-stage-step.is-current',
+    '.drawer-stage-step.is-pending',
+    '.drawer-meta-grid',
+    '.drawer-meta-cell',
+    '.drawer-meta-label',
+    '.drawer-meta-value',
+    '.ci-pill.is-passing',
+    '.ci-pill.is-failing',
+    '.ci-pill.is-pending',
+    '.drawer-participants-session',
+    '.done-participant-stack',
+    '.done-participant-avatar',
+    '.done-row-duration'
+  ]) {
+    assert.ok(hasRule(rules, selector), `regra nova do Drawer/Finalizados ausente: ${selector}`)
+  }
+  const grid = declarationsFor(rules, '.drawer-meta-grid', 420)
+  assert.equal(grid.get('grid-template-columns'), 'repeat(2, minmax(0, 1fr))')
+  assert.equal(grid.get('min-width'), '0')
+  const cell = declarationsFor(rules, '.drawer-meta-cell', 420)
+  assert.equal(cell.get('min-width'), '0')
+  assert.equal(cell.get('overflow-wrap'), 'anywhere')
+  const value = declarationsFor(rules, '.drawer-meta-value', 420)
+  assert.equal(value.get('min-width'), '0')
+  assert.equal(value.get('flex-wrap'), 'wrap')
+  const toneTokens: Array<[string, string]> = [
+    ['.done-participant-avatar.tone-blue .avatar', 'var(--tf-bot-chat)'],
+    ['.done-participant-avatar.tone-green .avatar', 'var(--tf-bot-green)'],
+    ['.done-participant-avatar.tone-purple .avatar', 'var(--tf-bot-handoff)'],
+    ['.done-participant-avatar.tone-amber .avatar', 'var(--tf-needs)'],
+    ['.done-participant-avatar.tone-idle .avatar', 'var(--tf-bot-idle)'],
+    ['.drawer-participant[data-participant-tone="blue"] .avatar', 'var(--tf-bot-chat)'],
+    ['.drawer-participant[data-participant-tone="green"] .avatar', 'var(--tf-bot-green)'],
+    ['.drawer-participant[data-participant-tone="purple"] .avatar', 'var(--tf-bot-handoff)'],
+    ['.drawer-participant[data-participant-tone="amber"] .avatar', 'var(--tf-needs)'],
+    ['.drawer-participant[data-participant-tone="idle"] .avatar', 'var(--tf-bot-idle)']
+  ]
+  for (const [selector, token] of toneTokens) {
+    assert.ok(
+      (declarationsFor(rules, selector, 420).get('box-shadow') ?? '').includes(token),
+      `${selector} deve usar ${token}`
+    )
+  }
+})

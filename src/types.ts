@@ -731,6 +731,8 @@ export interface TaskFlowItem {
   linkedIssueUrl?: string
   /** Criação do item (`RawItem.createdAt`), para o nó inicial do grafo. */
   createdAtMs?: number
+  /** Fechamento real do item finalizado, para a janela de tempo total em BRT. */
+  closedAtMs?: number
   /** Grafo vertical ramificado (Opção 2) do Drawer. */
   timelineNodes?: ItemTimelineNode[]
   /** Workspace mais recente resolvido para o item (mesmo com worker já encerrado). */
@@ -871,7 +873,7 @@ export interface CockpitThresholds {
   staleOutputSeconds: number
 }
 
-export type DoneHistoryWindow = '24h' | '7d' | '30d' | 'all'
+export type DoneHistoryWindow = '12h' | '24h' | '7d'
 
 export type DoneHistoryOutcome = 'all' | 'done' | 'cancelled'
 

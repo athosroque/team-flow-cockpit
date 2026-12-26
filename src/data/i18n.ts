@@ -112,13 +112,41 @@ export interface PanelStrings {
   statusDone: string
   statusCancelled: string
   // Fase 3 — janelas e desfechos do histórico
+  historyWindow12h: string
   historyWindow24h: string
   historyWindow7d: string
-  historyWindow30d: string
-  historyWindowAll: string
+  historyWindowGroup: string
   historyOutcomeAll: string
   historyOutcomeDone: string
   historyOutcomeCancelled: string
+  doneDurationTitle: string
+  drawerMetaLabel: string
+  drawerTimeLabel: string
+  drawerTokensLabel: string
+  drawerTokensTitle: string
+  drawerPrLabel: string
+  drawerParticipantsLabel: string
+  drawerStageStepperLabel: string
+  drawerStageOpen: string
+  drawerStageExecution: string
+  drawerStageReview: string
+  drawerStageDone: string
+  stepStateDone: string
+  stepStateCurrent: string
+  stepStatePending: string
+  participantRoleOwner: string
+  participantRoleExecutor: string
+  participantRoleValidator: string
+  participantRoleParticipant: string
+  prCiApproved: string
+  prChecksPassed: string
+  prChecksFailed: string
+  prChecksPending: string
+  prChecksQueued: string
+  prChecksRunning: string
+  prChecksCancelled: string
+  prChecksSkipped: string
+  prChecksNeutral: string
   // Fase 3 — filtros PR / CI
   prCiGroup: string
   prCiFailing: string
@@ -335,13 +363,41 @@ const PT_BR: PanelStrings = {
   closeNoteLabel: 'Nota de fechamento',
   statusDone: 'Concluído',
   statusCancelled: 'Cancelado',
+  historyWindow12h: '12h',
   historyWindow24h: '24h',
   historyWindow7d: '7d',
-  historyWindow30d: '30d',
-  historyWindowAll: 'Todos',
+  historyWindowGroup: 'Janela de tempo',
   historyOutcomeAll: 'Todos',
   historyOutcomeDone: 'Concluídos',
   historyOutcomeCancelled: 'Cancelados',
+  doneDurationTitle: 'Duração total do item',
+  drawerMetaLabel: 'Metadados do item',
+  drawerTimeLabel: 'Tempo total',
+  drawerTokensLabel: 'Tokens do item',
+  drawerTokensTitle: 'Tokens consolidados do item',
+  drawerPrLabel: 'Pull Request & CI',
+  drawerParticipantsLabel: 'Bots participantes',
+  drawerStageStepperLabel: 'Estágio do item',
+  drawerStageOpen: '1·Aberto',
+  drawerStageExecution: '2·Execução',
+  drawerStageReview: '3·Revisão',
+  drawerStageDone: '4·Concluído',
+  stepStateDone: 'concluído',
+  stepStateCurrent: 'atual',
+  stepStatePending: 'pendente',
+  participantRoleOwner: 'dono',
+  participantRoleExecutor: 'executor',
+  participantRoleValidator: 'validador',
+  participantRoleParticipant: 'participante',
+  prCiApproved: 'CI aprovado',
+  prChecksPassed: 'aprovados',
+  prChecksFailed: 'falharam',
+  prChecksPending: 'pendentes',
+  prChecksQueued: 'na fila',
+  prChecksRunning: 'em andamento',
+  prChecksCancelled: 'cancelados',
+  prChecksSkipped: 'ignorados',
+  prChecksNeutral: 'neutros',
   prCiGroup: 'PR / CI',
   prCiFailing: 'CI falhando',
   prCiReady: 'Pronto p/ merge',
@@ -563,13 +619,41 @@ const EN: PanelStrings = {
   closeNoteLabel: 'Close note',
   statusDone: 'Done',
   statusCancelled: 'Cancelled',
+  historyWindow12h: '12h',
   historyWindow24h: '24h',
   historyWindow7d: '7d',
-  historyWindow30d: '30d',
-  historyWindowAll: 'All',
+  historyWindowGroup: 'Time window',
   historyOutcomeAll: 'All',
   historyOutcomeDone: 'Done',
   historyOutcomeCancelled: 'Cancelled',
+  doneDurationTitle: 'Total item duration',
+  drawerMetaLabel: 'Item metadata',
+  drawerTimeLabel: 'Total time',
+  drawerTokensLabel: 'Item tokens',
+  drawerTokensTitle: 'Consolidated item tokens',
+  drawerPrLabel: 'Pull Request & CI',
+  drawerParticipantsLabel: 'Participating bots',
+  drawerStageStepperLabel: 'Item stage',
+  drawerStageOpen: '1·Open',
+  drawerStageExecution: '2·Execution',
+  drawerStageReview: '3·Review',
+  drawerStageDone: '4·Done',
+  stepStateDone: 'done',
+  stepStateCurrent: 'current',
+  stepStatePending: 'pending',
+  participantRoleOwner: 'owner',
+  participantRoleExecutor: 'executor',
+  participantRoleValidator: 'validator',
+  participantRoleParticipant: 'participant',
+  prCiApproved: 'CI passed',
+  prChecksPassed: 'passed',
+  prChecksFailed: 'failed',
+  prChecksPending: 'pending',
+  prChecksQueued: 'queued',
+  prChecksRunning: 'in progress',
+  prChecksCancelled: 'cancelled',
+  prChecksSkipped: 'skipped',
+  prChecksNeutral: 'neutral',
   prCiGroup: 'PR / CI',
   prCiFailing: 'CI failing',
   prCiReady: 'Ready to merge',
@@ -788,6 +872,20 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Concluídos', 'Done'],
   ['Cancelados', 'Cancelled'],
   ['Todos', 'All'],
+  ['1·Aberto', '1·Open'],
+  ['2·Execução', '2·Execution'],
+  ['3·Revisão', '3·Review'],
+  ['4·Concluído', '4·Done'],
+  ['Tempo total', 'Total time'],
+  ['Bots participantes', 'Participating bots'],
+  ['Pull Request & CI', 'Pull Request & CI'],
+  ['Metadados do item', 'Item metadata'],
+  ['Estágio do item', 'Item stage'],
+  ['Tokens consolidados do item', 'Consolidated item tokens'],
+  ['CI aprovado', 'CI passed'],
+  ['checks: pendentes', 'checks: pending'],
+  ['checks: aprovados', 'checks: passed'],
+  ['checks: falharam', 'checks: failed'],
   ['Handoffs', 'Handoffs'],
   ['Workers', 'Workers'],
   ['Itens', 'Items'],
