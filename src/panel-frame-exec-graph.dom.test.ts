@@ -951,6 +951,21 @@ test('Drawer Item 172: fluxo R1→R2 com validador real, nomes completos, avatar
   assert.equal(html.includes('Bot princip…'), false)
   assert.ok(html.includes('<clipPath id="exec-graph-avatar-'))
   assert.ok(html.includes('<image class="exec-graph-node-avatar-img" href="data:image/png;base64,AAAA"'))
+  for (const workerId of ['worker:ctx_v1', 'worker:ctx_v2']) {
+    const start = html.indexOf(`data-exec-graph-node="${workerId}"`)
+    assert.ok(start >= 0, `nó worker ausente: ${workerId}`)
+    const nodeHtml = html.slice(start, html.indexOf('</g>', start))
+    assert.ok(
+      nodeHtml.includes('exec-graph-node-agent-icon'),
+      `worker ${workerId} deve exibir ícone do agente/worker`
+    )
+    assert.ok(
+      nodeHtml.includes('href="../assets/agent-icons/opencode.png"'),
+      `worker ${workerId} deve exibir ícone OpenCode (agente real ou fallback)`
+    )
+    assert.equal(nodeHtml.includes('data:image/png;base64,AAAA'), false)
+    assert.equal(nodeHtml.includes('A1.svg'), false)
+  }
   assert.ok(html.includes('data-ctx-measured="true"'))
   assert.ok(html.includes('data-ctx-measured="false"'))
 
@@ -1072,5 +1087,88 @@ test('Drawer Item 172: sem validador real não cria nó/aresta de validação ne
   const graphBlock = html.slice(graphStart, html.indexOf('data-exec-inspector="1"', graphStart))
   assert.equal(graphBlock.includes('Validador'), false)
   assert.equal(graphBlock.includes('validator:'), false)
+  harness.closeDrawer()
+})
+
+test('Drawer Item 176: SVG de nós worker nunca usa avatar da Team lead e usa ícone OpenCode/agente com fallback', async () => {
+  const harness = await prepareTest()
+  const teamLead = makeBot('bot-team', 'Team lead', 'team-lead', 'data:image/png;base64,TEAMLEAD')
+  const orcaDev = makeBot('bot-dev', 'Orca-Dev', 'orca-dev', 'data:image/png;base64,ORCADEV')
+  const w1 = worker('ctx_i1', 1, 'Worker com agente opencode')
+  const w2 = worker('ctx_i2', 2, 'Worker sem agente')
+  const item = makeItem(303, 'Item 176 ícones de worker no grafo', {
+    ownerBotId: 'bot-team',
+    ownerBotName: 'Team lead',
+    linkedDispatches: ['ctx_i1', 'ctx_i2'],
+    timelineNodes: [
+      {
+        id: 'worker:ctx_i1',
+        kind: 'worker',
+        order: 0,
+        title: 'Worker com agente opencode',
+        subtitle: 'Worker com agente opencode · Concluído',
+        badge: 'Concluído',
+        tone: 'worker',
+        agent: 'opencode',
+        agentIconSrc: null,
+        dispatchId: 'ctx_i1'
+      },
+      {
+        id: 'worker:ctx_i2',
+        kind: 'worker',
+        order: 1,
+        title: 'Worker sem agente',
+        subtitle: 'Worker sem agente · Concluído',
+        badge: 'Concluído',
+        tone: 'worker',
+        dispatchId: 'ctx_i2'
+      }
+    ],
+    usage: {
+      timeStatus: 'closed',
+      createdAtMs: NOW - 1_000_000,
+      closedAtMs: NOW - 400_000,
+      delegatedSessions: [
+        {
+          sessionId: 'sess-dev',
+          messageId: 'msg-dev',
+          chatId: 'sess-dev',
+          depth: 1,
+          createdAtMs: NOW - 950_000,
+          targetBotId: 'bot-dev',
+          targetBotName: 'Orca-Dev',
+          workerDispatchIds: ['ctx_i1', 'ctx_i2']
+        }
+      ]
+    }
+  })
+  const insights: ItemInsights = {
+    itemNumber: 303,
+    found: true,
+    generatedAtMs: NOW,
+    workers: { total: 2, highContextCount: 0, items: [w1, w2] },
+    triage: { found: false, sourceEventIds: [], scout: 'unknown', stages: [] },
+    skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+    time: { buckets: [], overlapsResolvedByUnion: false }
+  }
+  await harness.updateSnapshot({
+    bots: [teamLead, orcaDev],
+    items: [...harness.currentSnapshot().items.filter((entry) => entry.number !== 303), item],
+    language: 'pt-BR'
+  })
+  harness.responders.set(303, () => insights)
+  harness.openItem(findItem(harness, 303))
+  await harness.flush()
+  const html = harness.drawer.innerHTML
+  for (const workerId of ['worker:ctx_i1', 'worker:ctx_i2']) {
+    const start = html.indexOf(`data-exec-graph-node="${workerId}"`)
+    assert.ok(start >= 0, `worker ausente: ${workerId}`)
+    const nodeHtml = html.slice(start, html.indexOf('</g>', start))
+    assert.ok(nodeHtml.includes('exec-graph-node-agent-icon'))
+    assert.ok(nodeHtml.includes('href="../assets/agent-icons/opencode.png"'))
+    assert.equal(nodeHtml.includes('data:image/png;base64,TEAMLEAD'), false)
+    assert.equal(nodeHtml.includes('data:image/png;base64,ORCADEV'), false)
+  }
+  assert.ok(html.includes('href="data:image/png;base64,ORCADEV"'), 'handoff mantém avatar do bot destino')
   harness.closeDrawer()
 })

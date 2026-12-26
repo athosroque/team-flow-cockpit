@@ -18,6 +18,7 @@ import { readAntigravityTranscript } from './antigravity-telemetry'
 import {
   createItemDelegationResolver,
   extractDelegationRefs,
+  MAX_DELEGATION_DEPTH,
   parseModelWithEffort,
   type DelegationContextRef,
   type DelegationEdgeRef,
@@ -521,6 +522,26 @@ function readDelegationEdges(orchDb: SqliteDatabase | null): DelegationEdgeRef[]
   return edges
 }
 
+function delegationMessageRefFromRow(
+  row: Record<string, unknown>
+): DelegationMessageRef | undefined {
+  const id = nonEmptyString(row.id)
+  if (!id) return undefined
+  const fromHandle = nonEmptyString(row.from_handle)
+  const toHandle = nonEmptyString(row.to_handle)
+  const type = nonEmptyString(row.type)
+  const subject = nonEmptyString(row.subject)
+  const createdAtMs = parseUtcTimestampMs(row.created_at)
+  return {
+    id,
+    ...(fromHandle ? { fromHandle } : {}),
+    ...(toHandle ? { toHandle } : {}),
+    ...(type ? { type } : {}),
+    ...(subject ? { subject } : {}),
+    ...(createdAtMs !== undefined ? { createdAtMs } : {})
+  }
+}
+
 function readMessagesByIds(
   orchDb: SqliteDatabase | null,
   ids: readonly string[]
@@ -547,24 +568,51 @@ function readMessagesByIds(
       chunk
     )
     for (const row of rows) {
-      const id = nonEmptyString(row.id)
-      if (!id) continue
-      const fromHandle = nonEmptyString(row.from_handle)
-      const toHandle = nonEmptyString(row.to_handle)
-      const type = nonEmptyString(row.type)
-      const subject = nonEmptyString(row.subject)
-      const createdAtMs = parseUtcTimestampMs(row.created_at)
-      map.set(id.toLowerCase(), {
-        id,
-        ...(fromHandle ? { fromHandle } : {}),
-        ...(toHandle ? { toHandle } : {}),
-        ...(type ? { type } : {}),
-        ...(subject ? { subject } : {}),
-        ...(createdAtMs !== undefined ? { createdAtMs } : {})
-      })
+      const message = delegationMessageRefFromRow(row)
+      if (message) map.set(message.id.toLowerCase(), message)
     }
   }
   return map
+}
+
+function readOutgoingHandoffMessages(
+  orchDb: SqliteDatabase | null,
+  sessionIds: readonly string[]
+): DelegationMessageRef[] {
+  const senderHandles = [
+    ...new Set(
+      sessionIds
+        .flatMap((sessionId) => {
+          const clean = sessionId.trim().toLowerCase()
+          return clean ? [`orca_session_id:${clean}`, clean] : []
+        })
+        .filter(Boolean)
+    )
+  ]
+  if (senderHandles.length === 0) return []
+  const selected = selectColumnsSql(orchDb, 'messages', [
+    'id',
+    'from_handle',
+    'to_handle',
+    'type',
+    'subject',
+    'created_at'
+  ])
+  if (!selected) return []
+  const messages: DelegationMessageRef[] = []
+  for (const chunk of chunkArray(senderHandles, 50)) {
+    const placeholders = chunk.map(() => '?').join(', ')
+    const rows = queryRows<Record<string, unknown>>(
+      orchDb,
+      `SELECT ${selected} FROM messages WHERE LOWER(from_handle) IN (${placeholders}) AND (LOWER(type) IN ('handoff', 'dispatch') OR TRIM(COALESCE(type, '')) = '')`,
+      chunk
+    )
+    for (const row of rows) {
+      const message = delegationMessageRefFromRow(row)
+      if (message) messages.push(message)
+    }
+  }
+  return messages
 }
 
 function readDispatchWorkspaceMap(orchDb: SqliteDatabase | null): Map<string, string> {
@@ -1465,16 +1513,41 @@ function collectItemInsights(ctx: {
   const delegationContexts = allContextRows
     .map(contextRowToDelegationRef)
     .filter((entry): entry is DelegationContextRef => Boolean(entry))
-  const delegationResolver = createItemDelegationResolver({
+  const delegationInput = {
+    linkRefs: allLinkRefs,
+    eventTexts: eventRefs.texts,
+    rootSessions: [...(itemChatId ? [itemChatId] : []), ...directCreators],
+    ...(windowStartMs !== undefined ? { windowStartMs } : {}),
+    windowEndMs
+  }
+  let delegationResolver = createItemDelegationResolver({
     contexts: delegationContexts,
     delegations: delegationEdges,
     messages: [...messagesById.values()]
   })
-  const resolvedDelegation = delegationResolver({
-    linkRefs: allLinkRefs,
-    eventTexts: eventRefs.texts,
-    rootSessions: [...(itemChatId ? [itemChatId] : []), ...directCreators]
-  })
+  let resolvedDelegation = delegationResolver(delegationInput)
+  const scannedDelegatedSessions = new Set<string>()
+  for (let pass = 0; pass < MAX_DELEGATION_DEPTH; pass += 1) {
+    const nextSessions = resolvedDelegation.delegatedSessions
+      .map((session) => session.sessionId.trim().toLowerCase())
+      .filter((sessionId) => Boolean(sessionId) && !scannedDelegatedSessions.has(sessionId))
+    if (nextSessions.length === 0) break
+    for (const sessionId of nextSessions) scannedDelegatedSessions.add(sessionId)
+    let added = false
+    for (const message of readOutgoingHandoffMessages(orchDb, nextSessions)) {
+      const key = message.id.toLowerCase()
+      if (messagesById.has(key)) continue
+      messagesById.set(key, message)
+      added = true
+    }
+    if (!added) break
+    delegationResolver = createItemDelegationResolver({
+      contexts: delegationContexts,
+      delegations: delegationEdges,
+      messages: [...messagesById.values()]
+    })
+    resolvedDelegation = delegationResolver(delegationInput)
+  }
   for (const dispatchId of resolvedDelegation.delegatedDispatchIds) {
     addCandidate(dispatchId, 'delegation')
   }

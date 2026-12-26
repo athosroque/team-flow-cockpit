@@ -1009,3 +1009,95 @@ test('execution-graph Item 172: workers paralelos lado a lado convergindo para V
   )
   assertFiniteGraph(graph)
 })
+
+test('execution-graph Item 176: nós worker usam ícone do agente/worker (fallback OpenCode), nunca o avatar da Team lead', () => {
+  const teamLeadAvatar = { kind: 'data' as const, src: 'data:image/png;base64,TEAMLEAD' }
+  const w1 = makeWorker('ctx_w1', {
+    ordinal: 1,
+    workerLabel: 'Worker #1',
+    startedAtMs: NOW - 900_000,
+    completedAtMs: NOW - 800_000
+  })
+  const w2 = makeWorker('ctx_w2', {
+    ordinal: 2,
+    workerLabel: 'Worker #2',
+    startedAtMs: NOW - 600_000,
+    completedAtMs: NOW - 500_000
+  })
+  const graph = buildExecutionGraph({
+    item: makeItem({
+      ownerBotName: 'Team lead',
+      linkedDispatches: ['ctx_w1', 'ctx_w2'],
+      timelineNodes: [
+        {
+          id: 'worker:ctx_w1',
+          kind: 'worker',
+          order: 0,
+          title: 'Preparar',
+          subtitle: 'Preparar · Concluído',
+          badge: 'Concluído',
+          tone: 'worker',
+          agent: 'opencode',
+          agentIconSrc: null,
+          dispatchId: 'ctx_w1'
+        },
+        {
+          id: 'worker:ctx_w2',
+          kind: 'worker',
+          order: 1,
+          title: 'Finalizar',
+          subtitle: 'Finalizar · Concluído',
+          badge: 'Concluído',
+          tone: 'worker',
+          dispatchId: 'ctx_w2'
+        }
+      ],
+      usage: {
+        timeStatus: 'closed',
+        createdAtMs: NOW - 1_000_000,
+        closedAtMs: NOW - 400_000,
+        delegatedSessions: [
+          {
+            sessionId: 'sess-dev',
+            messageId: 'msg-dev',
+            chatId: 'sess-dev',
+            depth: 1,
+            createdAtMs: NOW - 950_000,
+            targetBotId: 'bot-dev',
+            targetBotName: 'Orca-Dev',
+            workerDispatchIds: ['ctx_w1', 'ctx_w2']
+          }
+        ]
+      }
+    }),
+    ownerBot: {
+      id: 'bot-team',
+      name: 'Team lead',
+      folder: 'team-lead',
+      avatar: teamLeadAvatar,
+      accentHex: '#ff0000',
+      activeWorkers: []
+    },
+    insights: makeInsights(176, {
+      workers: { total: 2, highContextCount: 0, items: [w1, w2] }
+    }),
+    bots: [
+      { id: 'bot-team', name: 'Team lead', folder: 'team-lead', avatar: teamLeadAvatar, accentHex: '#ff0000' },
+      { id: 'bot-dev', name: 'Orca-Dev', folder: 'orca-dev' }
+    ],
+    nowMs: NOW
+  })
+  const root = graph.nodes.find((node) => node.kind === 'root')!
+  assert.deepEqual(root.avatar, teamLeadAvatar)
+  const workers = graph.nodes.filter((node) => node.kind === 'worker')
+  assert.equal(workers.length, 2)
+  for (const worker of workers) {
+    assert.equal(worker.avatar, undefined, `worker ${worker.id} não pode herdar avatar do dono`)
+    assert.equal(worker.avatar?.src === teamLeadAvatar.src, false)
+    assert.equal(worker.agentIconSrc, 'assets/agent-icons/opencode.png')
+  }
+  const explicit = workers.find((node) => node.dispatchId === 'ctx_w1')!
+  assert.equal(explicit.agent, 'opencode')
+  assert.equal(explicit.accentHex, undefined)
+  assertFiniteGraph(graph)
+})

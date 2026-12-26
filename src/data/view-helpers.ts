@@ -557,17 +557,55 @@ export function cleanDecorativeTitle(
   return ''
 }
 
-const REDUNDANT_ITEM_TITLE_PREFIX_RE = /^item\s*#?\d+\s*[:\-—–]\s*/i
+const REDUNDANT_ITEM_TITLE_PREFIX_RE = /^item\s*#?(\d+)(?=\s|\(|[:—–-]|$)/i
+const ITEM_TITLE_SEPARATOR_RE = /^([:—–-])\s*/
+
+function stripItemTitlePrefixTail(rest: string): string | undefined {
+  const trimmed = rest.trim()
+  if (!trimmed) return undefined
+  if (trimmed.startsWith('(')) {
+    const close = trimmed.indexOf(')')
+    if (close <= 1) return undefined
+    const qualifier = trimmed.slice(1, close).trim()
+    const after = trimmed.slice(close + 1).trim()
+    if (!qualifier) return undefined
+    if (!after) return qualifier
+    const separator = ITEM_TITLE_SEPARATOR_RE.exec(after)
+    if (!separator) return `${qualifier} ${after}`.trim()
+    const content = after.slice(separator[0].length).trim()
+    if (!content) return qualifier
+    return separator[1] === ':'
+      ? `${qualifier}: ${content}`
+      : `${qualifier} ${separator[1]} ${content}`
+  }
+  const separator = ITEM_TITLE_SEPARATOR_RE.exec(trimmed)
+  if (!separator) return undefined
+  return trimmed.slice(separator[0].length).trim() || undefined
+}
 
 /**
- * Remove o prefixo redundante `Item N:` / `Item #N:` do início do título quando o número
- * do item já aparece em badge/contexto. Nunca devolve vazio: mantém o título original
- * quando o prefixo é o texto inteiro e não toca em `Item N` no meio da frase.
+ * Remove o prefixo redundante `Item N:` / `Item #N:` (inclusive com qualificador entre
+ * parênteses antes do separador) do início do título quando o número do item já aparece
+ * em badge/contexto. Nunca devolve vazio: mantém o título original quando o prefixo é o
+ * texto inteiro e não toca em `Item N` no meio da frase. Quando `itemNumber` é informado,
+ * um prefixo com outro número é preservado.
  */
-export function stripRedundantItemTitlePrefix(title?: string | null): string {
+export function stripRedundantItemTitlePrefix(
+  title?: string | null,
+  itemNumber?: number | null
+): string {
   const raw = (title ?? '').trim()
   if (!raw) return ''
-  const stripped = raw.replace(REDUNDANT_ITEM_TITLE_PREFIX_RE, '').trim()
+  const match = REDUNDANT_ITEM_TITLE_PREFIX_RE.exec(raw)
+  if (!match) return raw
+  if (
+    typeof itemNumber === 'number' &&
+    Number.isFinite(itemNumber) &&
+    Number(match[1]) !== itemNumber
+  ) {
+    return raw
+  }
+  const stripped = stripItemTitlePrefixTail(raw.slice(match[0].length))
   return stripped || raw
 }
 

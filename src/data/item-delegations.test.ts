@@ -165,16 +165,17 @@ test('cadeia multi-nível segue sub-handoffs por msg explícito, protege ciclo e
     [
       [DEV, 1],
       [VALIDATOR, 2],
-      [CYCLE_B, 3],
-      [CYCLE_C, 4]
+      [CYCLE_B, 3]
     ]
   )
   const bySession = new Map(resolved.delegatedSessions.map((session) => [session.sessionId, session]))
   assert.deepEqual(bySession.get(DEV)?.workerDispatchIds, ['ctx_a'])
   assert.deepEqual(bySession.get(VALIDATOR)?.workerDispatchIds, ['ctx_b'])
-  assert.deepEqual(bySession.get(CYCLE_C)?.workerDispatchIds, ['ctx_c'])
   // Ciclo VALIDADOR -> DEV não duplica a sessão nem o worker.
   assert.equal(resolved.delegatedSessions.filter((s) => s.sessionId === DEV).length, 1)
+  // Profundidade > 3 é cortada com segurança (CYCLE_C e seu worker ficam de fora).
+  assert.equal(resolved.delegatedSessions.some((s) => s.sessionId === CYCLE_C), false)
+  assert.equal(resolved.delegatedDispatchIds.includes('ctx_c'), false)
   // Contexto ligado por `for_message_id` e ctx citado no evento entram sem duplicar.
   assert.equal(resolved.delegatedDispatchIds.includes('ctx_for_msg'), true)
   assert.equal(resolved.explicitDispatchIds.includes('ctx_for_msg'), true)
@@ -196,7 +197,179 @@ test('cadeia multi-nível segue sub-handoffs por msg explícito, protege ciclo e
   )
   assert.deepEqual(limited.delegatedDispatchIds.sort(), ['ctx_a', 'ctx_b', 'ctx_for_msg'].sort())
   assert.equal(limited.delegatedDispatchIds.includes('ctx_c'), false)
-  assert.equal(MAX_DELEGATION_DEPTH, 4)
+  assert.equal(MAX_DELEGATION_DEPTH, 3)
+})
+
+test('2º salto: BFS descobre Validador/Auditor a partir da sessão delegada na janela do item', () => {
+  const AUDITOR = 'cccccccc-dddd-4eee-8fff-000000000001'
+  const OUT_OF_WINDOW = 'dddddddd-eeee-4fff-8aaa-000000000002'
+  const contexts = [
+    context('ctx_dev', DEV, { dispatchedAtMs: 1_000 }),
+    context('ctx_val', VALIDATOR, { dispatchedAtMs: 2_100 }),
+    context('ctx_aud', AUDITOR, { dispatchedAtMs: 3_100 }),
+    context('ctx_late', OUT_OF_WINDOW, { dispatchedAtMs: 9_100 })
+  ]
+  const messages = [
+    handoffMessage('msg_root', OWNER, DEV, { createdAtMs: 1_000, subject: 'Delegar item' }),
+    handoffMessage('msg_val', DEV, VALIDATOR, { createdAtMs: 2_000, subject: 'Validar R1' }),
+    handoffMessage('msg_aud', DEV, AUDITOR, { createdAtMs: 3_000, subject: 'Auditar R1' }),
+    handoffMessage('msg_late', DEV, OUT_OF_WINDOW, { createdAtMs: 9_000, subject: 'Outro item' })
+  ]
+  const delegations: DelegationEdgeRef[] = [
+    { source: OWNER, target: DEV, messageId: 'msg_root', lastAtMs: 1_000 },
+    { source: DEV, target: VALIDATOR, messageId: 'msg_val', lastAtMs: 2_000 },
+    { source: DEV, target: AUDITOR, messageId: 'msg_aud', lastAtMs: 3_000 },
+    { source: DEV, target: OUT_OF_WINDOW, messageId: 'msg_late', lastAtMs: 9_000 }
+  ]
+  const resolved = resolveItemDelegation({
+    contexts,
+    delegations,
+    messages,
+    linkRefs: ['file:msg_root'],
+    rootSessions: [OWNER],
+    windowStartMs: 500,
+    windowEndMs: 5_000
+  })
+  assert.deepEqual(resolved.delegatedSessions, [
+    {
+      sessionId: DEV,
+      messageId: 'msg_root',
+      sourceSessionId: OWNER,
+      subject: 'Delegar item',
+      createdAtMs: 1_000,
+      depth: 1,
+      workerDispatchIds: ['ctx_dev']
+    },
+    {
+      sessionId: VALIDATOR,
+      messageId: 'msg_val',
+      sourceSessionId: DEV,
+      subject: 'Validar R1',
+      createdAtMs: 2_000,
+      depth: 2,
+      workerDispatchIds: ['ctx_val']
+    },
+    {
+      sessionId: AUDITOR,
+      messageId: 'msg_aud',
+      sourceSessionId: DEV,
+      subject: 'Auditar R1',
+      createdAtMs: 3_000,
+      depth: 2,
+      workerDispatchIds: ['ctx_aud']
+    }
+  ])
+  assert.deepEqual(resolved.delegatedDispatchIds, ['ctx_dev', 'ctx_val', 'ctx_aud'])
+  assert.equal(resolved.delegatedSessions.some((session) => session.sessionId === OUT_OF_WINDOW), false)
+})
+
+test('2º salto descobre handoff apenas por mensagem da sessão delegada, sem edge explícito', () => {
+  const contexts = [context('ctx_dev', DEV), context('ctx_val', VALIDATOR)]
+  const messages = [
+    handoffMessage('msg_root', OWNER, DEV, { createdAtMs: 1_000 }),
+    handoffMessage('msg_val', DEV, VALIDATOR, { createdAtMs: 2_000, subject: 'Validação por mensagem' })
+  ]
+  const resolved = resolveItemDelegation({
+    contexts,
+    delegations: [{ source: OWNER, target: DEV, messageId: 'msg_root', lastAtMs: 1_000 }],
+    messages,
+    linkRefs: ['file:msg_root'],
+    rootSessions: [OWNER]
+  })
+  assert.deepEqual(
+    resolved.delegatedSessions.map((session) => [session.sessionId, session.depth, session.sourceSessionId]),
+    [
+      [DEV, 1, OWNER],
+      [VALIDATOR, 2, DEV]
+    ]
+  )
+  assert.equal(resolved.delegatedSessions[1]?.subject, 'Validação por mensagem')
+  assert.deepEqual(resolved.delegatedSessions[1]?.workerDispatchIds, ['ctx_val'])
+})
+
+test('2º salto: ciclo A -> B -> A termina sem loop e sem duplicar sessões/participantes', () => {
+  const contexts = [context('ctx_dev', DEV), context('ctx_val', VALIDATOR)]
+  const delegations: DelegationEdgeRef[] = [
+    { source: OWNER, target: DEV, messageId: 'msg_root', lastAtMs: 1_000 },
+    { source: DEV, target: VALIDATOR, messageId: 'msg_down', lastAtMs: 2_000 },
+    { source: VALIDATOR, target: DEV, messageId: 'msg_up', lastAtMs: 3_000 }
+  ]
+  const messages = [
+    handoffMessage('msg_root', OWNER, DEV, { createdAtMs: 1_000 }),
+    handoffMessage('msg_down', DEV, VALIDATOR, { createdAtMs: 2_000 }),
+    handoffMessage('msg_up', VALIDATOR, DEV, { createdAtMs: 3_000 })
+  ]
+  const resolved = resolveItemDelegation({
+    contexts,
+    delegations,
+    messages,
+    linkRefs: ['file:msg_root'],
+    rootSessions: [OWNER]
+  })
+  assert.deepEqual(
+    resolved.delegatedSessions.map((session) => [session.sessionId, session.depth]),
+    [
+      [DEV, 1],
+      [VALIDATOR, 2]
+    ]
+  )
+  assert.equal(resolved.delegatedSessions.filter((session) => session.sessionId === DEV).length, 1)
+  assert.equal(resolved.delegatedSessions.filter((session) => session.sessionId === VALIDATOR).length, 1)
+})
+
+test('2º salto: profundidade além do limite (> 3) é cortada com segurança', () => {
+  const contexts = [
+    context('ctx_dev', DEV),
+    context('ctx_val', VALIDATOR),
+    context('ctx_b', CYCLE_B),
+    context('ctx_c', CYCLE_C)
+  ]
+  const delegations: DelegationEdgeRef[] = [
+    { source: OWNER, target: DEV, messageId: 'msg_1', lastAtMs: 1_000 },
+    { source: DEV, target: VALIDATOR, messageId: 'msg_2', lastAtMs: 2_000 },
+    { source: VALIDATOR, target: CYCLE_B, messageId: 'msg_3', lastAtMs: 3_000 },
+    { source: CYCLE_B, target: CYCLE_C, messageId: 'msg_4', lastAtMs: 4_000 }
+  ]
+  const messages = [
+    handoffMessage('msg_1', OWNER, DEV, { createdAtMs: 1_000 }),
+    handoffMessage('msg_2', DEV, VALIDATOR, { createdAtMs: 2_000 }),
+    handoffMessage('msg_3', VALIDATOR, CYCLE_B, { createdAtMs: 3_000 }),
+    handoffMessage('msg_4', CYCLE_B, CYCLE_C, { createdAtMs: 4_000 })
+  ]
+  const resolved = resolveItemDelegation({
+    contexts,
+    delegations,
+    messages,
+    linkRefs: ['file:msg_1'],
+    rootSessions: [OWNER]
+  })
+  assert.deepEqual(
+    resolved.delegatedSessions.map((session) => [session.sessionId, session.depth]),
+    [
+      [DEV, 1],
+      [VALIDATOR, 2],
+      [CYCLE_B, 3]
+    ]
+  )
+  assert.equal(resolved.delegatedSessions.some((session) => session.sessionId === CYCLE_C), false)
+  assert.equal(resolved.delegatedDispatchIds.includes('ctx_c'), false)
+})
+
+test('2º salto: item sem handoff de 2º salto mantém só o 1º grau sem inventar sessão', () => {
+  const contexts = [context('ctx_dev', DEV)]
+  const messages = [handoffMessage('msg_root', OWNER, DEV, { createdAtMs: 1_000 })]
+  const resolved = resolveItemDelegation({
+    contexts,
+    delegations: [{ source: OWNER, target: DEV, messageId: 'msg_root', lastAtMs: 1_000 }],
+    messages,
+    linkRefs: ['file:msg_root'],
+    rootSessions: [OWNER]
+  })
+  assert.deepEqual(
+    resolved.delegatedSessions.map((session) => [session.sessionId, session.depth]),
+    [[DEV, 1]]
+  )
+  assert.deepEqual(resolved.delegatedDispatchIds, ['ctx_dev'])
 })
 
 test('não gera falso positivo para msg não vinculada, sessão-raiz ou sub-handoff sem origem delegada', () => {

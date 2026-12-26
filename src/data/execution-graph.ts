@@ -14,6 +14,7 @@ import type {
   TokenRoundSeries,
   TokenUsageSummary
 } from '../types'
+import { agentIconFor } from './agent-icons'
 import {
   findBotByIdentity,
   resolveItemParticipants,
@@ -39,6 +40,7 @@ import {
   workerStateTone
 } from './view-helpers'
 
+export const FALLBACK_WORKER_AGENT_ICON = 'assets/agent-icons/opencode.png'
 export const EXEC_GRAPH_WIDTH = 432
 export const EXEC_GRAPH_NODE_WIDTH = 198
 export const EXEC_GRAPH_NODE_HEIGHT = 66
@@ -269,6 +271,20 @@ function safeCoord(value: number): number {
 
 function estimateTextWidth(text: string, fontSize: number): number {
   return text.length * fontSize * TEXT_WIDTH_FACTOR
+}
+
+/** Ícone real do agente/worker (nunca o mascote do bot dono/coordenador); fallback OpenCode. */
+export function resolveWorkerAgentIconSrc(source: {
+  agentIconSrc?: string | null
+  agent?: AgentEngine | string | null
+  model?: string | null
+}): string {
+  return (
+    cleanText(source.agentIconSrc) ||
+    agentIconFor(source.agent ?? undefined) ||
+    agentIconFor(source.model ?? undefined) ||
+    FALLBACK_WORKER_AGENT_ICON
+  )
 }
 
 export function truncateGraphText(
@@ -1086,13 +1102,15 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     if (host) node.host = host
     if (hostDetail) node.hostDetail = hostDetail
     if (agent) node.agent = agent
-    if (agentIconSrc !== undefined && agentIconSrc !== null) node.agentIconSrc = agentIconSrc
+    node.agentIconSrc = resolveWorkerAgentIconSrc({
+      agentIconSrc,
+      agent: agent ?? undefined,
+      model: dispatchUsage?.model
+    })
     if (modelLabel) node.modelLabel = modelLabel
     if (modelStatus) node.modelStatus = modelStatus
     if (modelShort) node.modelShort = modelShort
     if (timelineNode?.timestampMs !== undefined) node.timestampMs = timelineNode.timestampMs
-    if (ownerBot?.avatar) node.avatar = ownerBot.avatar
-    if (ownerBot?.accentHex) node.accentHex = ownerBot.accentHex
     node.executionActive = Boolean(activeWorker)
     workers.push(node)
   }
