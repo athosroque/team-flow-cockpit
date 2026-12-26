@@ -1206,7 +1206,7 @@ a.pr-pill:hover { filter: brightness(1.08); }
   overflow-wrap: anywhere;
 }
 .exec-empty { font-size: 11px; padding: 2px 0; }
-.exec-dag { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.exec-dag { display: flex; flex-direction: column; gap: 6px; min-width: 0; max-width: 100%; }
 .exec-graph-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 9px; min-width: 0; font-size: 9px; color: var(--tf-muted); }
 .exec-graph-legend-item { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
 .exec-graph-legend-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; background: var(--tf-bot-idle); }
@@ -1215,7 +1215,7 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .exec-graph-legend-dot.tone-green { background: var(--tf-bot-green); }
 .exec-graph-legend-dot.tone-amber { background: var(--tf-needs); }
 .exec-graph-legend-dot.tone-idle { background: var(--tf-bot-idle); }
-.exec-graph-svg { width: 100%; max-width: 100%; height: auto; display: block; font-family: var(--tf-font); }
+.exec-graph-svg { width: 100%; max-width: 100%; height: auto; display: block; font-family: var(--tf-font); overflow: hidden; }
 .exec-graph-link { color: var(--tf-border); }
 .exec-graph-link.tone-blue { color: var(--tf-bot-chat); }
 .exec-graph-link.tone-purple { color: var(--tf-bot-handoff); }
@@ -1233,11 +1233,16 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .exec-graph-node[data-tone="idle"] { --exec-node-tone: var(--tf-bot-idle); --exec-node-ink: var(--tf-bot-idle-ink); }
 .exec-graph-node-halo { fill: var(--exec-node-tone, var(--tf-bot-idle)); opacity: 0; transition: opacity .12s ease; }
 .exec-graph-node-box { fill: var(--tf-card); stroke: var(--tf-border); stroke-width: 1; transition: stroke .12s ease, stroke-width .12s ease; }
-.exec-graph-node-dot { fill: var(--exec-node-tone, var(--tf-bot-idle)); }
-.exec-graph-node-name { fill: var(--tf-fg); font-family: var(--tf-font); font-size: 10px; font-weight: 700; }
+.exec-graph-node-avatar-bg { fill: var(--tf-bg); stroke: var(--tf-border); stroke-width: 1; }
+.exec-graph-node-avatar-fallback { fill: var(--exec-node-tone, var(--tf-bot-idle)); stroke: none; }
+.exec-graph-node-avatar-img { pointer-events: none; }
+.exec-graph-node-initial { fill: var(--tf-card); font-family: var(--tf-font); font-size: 10px; font-weight: 800; pointer-events: none; }
+.exec-graph-node-name { fill: var(--tf-fg); font-family: var(--tf-font); font-size: 9.5px; font-weight: 700; }
+.exec-graph-node-role { fill: var(--exec-node-ink, var(--tf-muted)); font-family: var(--tf-font); font-size: 8.5px; font-weight: 700; }
 .exec-graph-node-badge { fill: var(--exec-node-ink, var(--tf-muted)); font-family: var(--tf-font); font-size: 8.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.exec-graph-node-sub { fill: var(--tf-muted); font-family: var(--tf-font); font-size: 9px; }
+.exec-graph-node-sub { fill: var(--tf-muted); font-family: var(--tf-font); font-size: 8.5px; }
 .exec-graph-node-bar-track { fill: color-mix(in srgb, var(--tf-muted) 20%, transparent); }
+.exec-graph-node-bar-track.is-unmeasured { fill: color-mix(in srgb, var(--tf-muted) 10%, transparent); }
 .exec-graph-node-bar-fill { fill: var(--exec-node-tone, var(--tf-bot-green)); }
 .exec-graph-node-bar-fill.is-alert { fill: var(--tf-needs); }
 .exec-graph-node.is-selected .exec-graph-node-halo { opacity: .24; }
@@ -1245,13 +1250,15 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .exec-graph-node:hover .exec-graph-node-box { stroke: color-mix(in srgb, var(--exec-node-tone, var(--tf-bot-idle)) 65%, var(--tf-border)); }
 .exec-graph-node:focus-visible { outline: none; }
 .exec-graph-node:focus-visible .exec-graph-node-box { stroke: var(--exec-node-tone, var(--tf-bot-idle)); stroke-width: 2; }
-.exec-inspector { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--tf-border); border-radius: 8px; padding: 6px 8px; background: color-mix(in srgb, var(--tf-card) 65%, var(--tf-bg)); min-width: 0; }
+.exec-inspector { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--tf-border); border-radius: 8px; padding: 6px 8px; background: color-mix(in srgb, var(--tf-card) 65%, var(--tf-bg)); min-width: 0; max-width: 100%; overflow: hidden; }
 .exec-inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 4px 6px; flex-wrap: wrap; min-width: 0; }
 .exec-inspector-title { color: var(--tf-muted); font-weight: 700; font-size: 10px; letter-spacing: .05em; text-transform: uppercase; }
 .exec-inspector-kind { color: var(--tf-muted); font-size: 10px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .exec-inspector-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .exec-inspector .exec-row { border: none; background: transparent; padding: 0; }
 .exec-inspector .exec-row.is-failed { background: transparent; }
+.exec-inspector .exec-principal-name { min-width: 0; overflow-wrap: anywhere; }
+.exec-inspector .exec-role-tag { color: var(--tf-bot-handoff-ink); font-weight: 700; border: 1px solid color-mix(in srgb, var(--tf-bot-handoff) 40%, var(--tf-border)); border-radius: 999px; padding: 0 5px; font-size: 9px; line-height: 1.5; }
 .drawer-footer {
   display: flex;
   align-items: center;

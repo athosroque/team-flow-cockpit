@@ -261,6 +261,15 @@ export interface PanelStrings {
   execKindWorker: string
   execKindRoot: string
   execKindHandoff: string
+  execKindValidator: string
+  execKindAuditor: string
+  execRoleCoordinator: string
+  execRoleExecutor: string
+  execRoleValidator: string
+  execRoleAuditor: string
+  execCtxNeutral: string
+  execValidationSession: string
+  execAuditSession: string
   execGraphEmpty: string
   insightsAuditTitle: string
   insightsAuditStages: (count: number) => string
@@ -512,6 +521,15 @@ const PT_BR: PanelStrings = {
   execKindWorker: 'Worker',
   execKindRoot: 'Bot principal',
   execKindHandoff: 'Handoff',
+  execKindValidator: 'Validador',
+  execKindAuditor: 'Auditor',
+  execRoleCoordinator: 'Coordenador',
+  execRoleExecutor: 'Executor',
+  execRoleValidator: 'Validador',
+  execRoleAuditor: 'Auditor',
+  execCtxNeutral: 'sem telemetria de contexto',
+  execValidationSession: 'Sessão de validação',
+  execAuditSession: 'Sessão de auditoria',
   execGraphEmpty: 'Nenhuma execução registrada ainda',
   insightsAuditTitle: 'Auditoria, Skills & Tempo',
   insightsAuditStages: (count) => (count === 1 ? '1 estágio' : `${count} estágios`),
@@ -769,6 +787,15 @@ const EN: PanelStrings = {
   execKindWorker: 'Worker',
   execKindRoot: 'Main bot',
   execKindHandoff: 'Handoff',
+  execKindValidator: 'Validator',
+  execKindAuditor: 'Auditor',
+  execRoleCoordinator: 'Coordinator',
+  execRoleExecutor: 'Executor',
+  execRoleValidator: 'Validator',
+  execRoleAuditor: 'Auditor',
+  execCtxNeutral: 'no context telemetry',
+  execValidationSession: 'Validation session',
+  execAuditSession: 'Audit session',
   execGraphEmpty: 'No executions recorded yet',
   insightsAuditTitle: 'Audit, Skills & Time',
   insightsAuditStages: (count) => (count === 1 ? '1 stage' : `${count} stages`),
@@ -970,6 +997,15 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Validador', 'Validator'],
   ['Execuções', 'Executions'],
   ['Grafo', 'Graph'],
+  ['Coordenador', 'Coordinator'],
+  ['Executor', 'Executor'],
+  ['Auditor', 'Auditor'],
+  ['Validação', 'Validation'],
+  ['Auditoria', 'Audit'],
+  ['Coordenação do item', 'Item coordination'],
+  ['Sessão de validação', 'Validation session'],
+  ['Sessão de auditoria', 'Audit session'],
+  ['sem telemetria de contexto', 'no context telemetry'],
   ['Saudável', 'Healthy'],
   ['Alerta', 'Alert'],
   ['Ocioso', 'Idle'],
@@ -1095,6 +1131,23 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/^Estágio (\d+)\b/, 'Stage $1')
     .replace(/^Bot principal( · .+)?$/, 'Main bot$1')
     .replace(/Bot principal \((\d+)\)/g, 'Main bot ($1)')
+    .replace(/^Coordenador( · .+)?$/, 'Coordinator$1')
+    .replace(/^Validador( \(R\d+\))?$/, 'Validator$1')
+    .replace(/^Auditor( \(R\d+\))?$/, 'Auditor$1')
+    .replace(/^(Validador|Auditor) \(R(\d+)\)$/, (_match, role: string, round: string) => `${role === 'Auditor' ? 'Auditor' : 'Validator'} (R${round})`)
+    .replace(/^Sessão de validação(?: de (.+))?$/, (_match, name?: string) => `Validation session${name ? ` of ${name}` : ''}`)
+    .replace(/^Sessão de auditoria(?: de (.+))?$/, (_match, name?: string) => `Audit session${name ? ` of ${name}` : ''}`)
+    .replace(/^Abrir chat de (.+) no Orca$/, 'Open chat of $1 in Orca')
+    .replace(/^Tokens do chat de validação na janela do item$/, 'Validation chat tokens for the item window')
+    .replace(/^Cache hit do chat de validação na janela do item$/, 'Validation chat cache hit for the item window')
+    .replace(/^Contexto por rodada do chat de validação$/, 'Validation chat context per round')
+    .replace(/^Janela da validação em BRT: /, 'Validation window in BRT: ')
+    .replace(/^Tokens do chat de handoff na janela do item$/, 'Handoff chat tokens for the item window')
+    .replace(/^Cache hit do chat de handoff na janela do item$/, 'Handoff chat cache hit for the item window')
+    .replace(/^Contexto por rodada do chat de handoff$/, 'Handoff chat context per round')
+    .replace(/^Janela do handoff em BRT: /, 'Handoff window in BRT: ')
+    .replace(/^Modelo da sessão: /, 'Session model: ')
+    .replace(/^Sem tokens locais desta sessão de validação$/, 'No local tokens for this validation session')
     .replace(/^Chat sem sessão$/, 'No session chat')
     .replace(/^há (\d+)([smhd])$/, '$1$2 ago')
     .replace(/^Estratégia: (.+)$/, 'Strategy: $1')

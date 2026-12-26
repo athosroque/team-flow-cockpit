@@ -606,7 +606,9 @@ test('Drawer Grafo DAG: render padrão, clique e teclado em nós atualizam inspe
   assert.ok(html.includes('data-exec-graph-selected="handoff:h1"'))
   assert.ok(html.includes('data-exec-inspector-node="handoff:h1"'))
   assert.ok(html.includes('class="pill exec-state st-rev"'))
-  assert.ok(html.includes('Handoff → Exec-Bot'))
+  assert.ok(html.includes('Handoff → Exec-Bot') === false)
+  assert.ok(html.includes('Exec-Bot'))
+  assert.ok(html.includes('Coordenador'))
   assert.ok(html.includes('data-open-bot="bot-exec"'))
   assert.ok(html.includes('data-chat-id="chat-handoff-201"'))
   assert.ok(html.includes('Abrir chat ↗'))
@@ -806,4 +808,269 @@ test('Drawer Grafo DAG: pílula exec-state sempre recebe classe st-* válida no 
       item.number === 203 ? { ...item, status: 'in-progress' as const } : item
     )
   })
+})
+
+function validationGraphFixture(): {
+  bots: BotNode[]
+  item: TaskFlowItem
+  insights: ItemInsights
+} {
+  const teamLead = makeBot('bot-team', 'Team lead', 'team-lead', 'assets/bot-mascots/A1.svg')
+  const orcaDev = makeBot('bot-dev', 'Orca-Dev', 'orca-dev', 'data:image/png;base64,AAAA')
+  const validator = makeBot(
+    'bot-val',
+    'Validador-Entregas',
+    'validador-entregas',
+    'assets/bot-mascots/B1.svg'
+  )
+  const w1 = worker('ctx_v1', 1, 'Preparar entrega', {
+    stageLabel: 'R1 · Execução',
+    startedAtMs: NOW - 900_000,
+    completedAtMs: NOW - 800_000,
+    durationMs: 100_000
+  })
+  const w2 = worker('ctx_v2', 2, 'Corrigir retrabalho', {
+    stageLabel: 'R2 · Retrabalho',
+    startedAtMs: NOW - 600_000,
+    completedAtMs: NOW - 500_000,
+    durationMs: 100_000
+  })
+  const insights: ItemInsights = {
+    itemNumber: 301,
+    found: true,
+    generatedAtMs: NOW,
+    workers: { total: 2, highContextCount: 0, items: [w1, w2] },
+    triage: { found: false, sourceEventIds: [], scout: 'unknown', stages: [] },
+    skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+    time: { buckets: [], overlapsResolvedByUnion: false }
+  }
+  const item = makeItem(301, 'Item com validação real R1 e R2', {
+    ownerBotId: 'bot-team',
+    ownerBotName: 'Team lead',
+    linkedDispatches: ['ctx_v1', 'ctx_v2'],
+    usage: {
+      timeStatus: 'closed',
+      createdAtMs: NOW - 1_000_000,
+      closedAtMs: NOW - 400_000,
+      delegatedSessions: [
+        {
+          sessionId: 'sess-dev',
+          messageId: 'msg-dev',
+          chatId: 'sess-dev',
+          depth: 1,
+          createdAtMs: NOW - 950_000,
+          targetBotId: 'bot-dev',
+          targetBotName: 'Orca-Dev',
+          model: 'deepseek-v4.1-flash',
+          modelContextLimit: 1_000_000,
+          workerDispatchIds: ['ctx_v1', 'ctx_v2'],
+          tokens: { input: 40_000, output: 3_000, cacheRead: 160_000, cacheWrite: 0, reasoning: 0 },
+          rounds: {
+            rounds: [
+              { atMs: NOW - 940_000, input: 10_000, cacheRead: 40_000, cacheWrite: 0, context: 200_000, output: 700 },
+              { atMs: NOW - 930_000, input: 10_000, cacheRead: 60_000, cacheWrite: 0, context: 420_000, output: 800 }
+            ],
+            total: 4,
+            medianContext: 300_000,
+            peakContext: 420_000,
+            peakRound: 4,
+            lastContext: 420_000
+          }
+        },
+        {
+          sessionId: 'sess-val-r1',
+          messageId: 'msg-val-r1',
+          chatId: 'sess-val-r1',
+          depth: 2,
+          createdAtMs: NOW - 780_000,
+          targetBotId: 'bot-val',
+          targetBotName: 'Validador-Entregas',
+          model: 'deepseek-v4.1-flash',
+          modelContextLimit: 1_000_000,
+          workerDispatchIds: ['ctx_v1'],
+          tokens: { input: 8_000, output: 1_000, cacheRead: 30_000, cacheWrite: 0, reasoning: 0 },
+          rounds: {
+            rounds: [
+              { atMs: NOW - 775_000, input: 8_000, cacheRead: 30_000, cacheWrite: 0, context: 120_000, output: 1_000 }
+            ],
+            total: 2,
+            medianContext: 100_000,
+            peakContext: 120_000,
+            peakRound: 2,
+            lastContext: 120_000
+          }
+        },
+        {
+          sessionId: 'sess-val-r2',
+          messageId: 'msg-val-r2',
+          chatId: 'sess-val-r2',
+          depth: 2,
+          createdAtMs: NOW - 480_000,
+          targetBotId: 'bot-val',
+          targetBotName: 'Validador-Entregas',
+          workerDispatchIds: ['ctx_v2']
+        }
+      ]
+    }
+  })
+  return {
+    bots: [teamLead, orcaDev, validator],
+    item,
+    insights
+  }
+}
+
+test('Drawer Item 172: fluxo R1→R2 com validador real, nomes completos, avatar SVG, ctx real e clique no validador', async () => {
+  const harness = await prepareTest()
+  const fixture = validationGraphFixture()
+  await harness.updateSnapshot({
+    bots: fixture.bots,
+    items: [...harness.currentSnapshot().items.filter((entry) => entry.number !== 301), fixture.item],
+    language: 'pt-BR'
+  })
+  harness.responders.set(301, () => fixture.insights)
+  harness.openItem(findItem(harness, 301))
+  await harness.flush()
+  let html = harness.drawer.innerHTML
+
+  assert.ok(html.includes('data-exec-graph="1"'))
+  assert.equal((html.match(/data-exec-graph-node="/g) ?? []).length, 6)
+  assert.equal((html.match(/data-exec-node-kind="validator"/g) ?? []).length, 2)
+  assert.ok(html.includes('>Team lead<'))
+  assert.ok(html.includes('>Orca-Dev<'))
+  assert.ok(html.includes('>Validador-Entregas<'))
+  assert.ok(html.includes('R1 · Worker #1'))
+  assert.ok(html.includes('R2 · Worker #2'))
+  assert.ok(html.includes('Validador (R1)'))
+  assert.ok(html.includes('Validador (R2)'))
+  assert.ok(html.includes('Coordenador'))
+  assert.ok(html.includes('42%'))
+  assert.ok(html.includes('4 rodadas'))
+  assert.equal(html.includes('Handoff →'), false)
+  assert.equal(html.includes('Bot princip...'), false)
+  assert.equal(html.includes('Bot princip…'), false)
+  assert.ok(html.includes('<clipPath id="exec-graph-avatar-'))
+  assert.ok(html.includes('<image class="exec-graph-node-avatar-img" href="data:image/png;base64,AAAA"'))
+  assert.ok(html.includes('data-ctx-measured="true"'))
+  assert.ok(html.includes('data-ctx-measured="false"'))
+
+  for (const match of html.matchAll(/<text[^>]*>([^<]*)<\/text>/g)) {
+    assert.equal((match[1].match(/Handoff/gi) ?? []).length <= 1, true, `Handoff repetido: ${match[1]}`)
+  }
+  const edges = [...html.matchAll(/data-exec-graph-edge="([^"]+)"/g)].map((match) =>
+    match[1].replace(/&gt;/g, '>')
+  )
+  assert.equal(edges.some((edge) => edge.startsWith('worker:ctx_v1->worker:ctx_v2')), false)
+  assert.ok(edges.some((edge) => edge.startsWith('worker:ctx_v1->validator:sess-val-r1')))
+  assert.ok(edges.some((edge) => edge.startsWith('validator:sess-val-r1->worker:ctx_v2')))
+  assert.ok(edges.some((edge) => edge.startsWith('worker:ctx_v2->validator:sess-val-r2')))
+
+  clickDrawer(harness, { execGraphNode: 'validator:sess-val-r1' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-inspector-node="validator:sess-val-r1"'))
+  assert.ok(html.includes('data-exec-validator="validator:sess-val-r1"'))
+  assert.ok(html.includes('data-exec-inspector-kind="validator"'))
+  assert.ok(html.includes('Validador (R1)'))
+  assert.ok(html.includes('Validador-Entregas'))
+  assert.ok(html.includes('12%'))
+  assert.ok(html.includes('data-open-bot="bot-val"'))
+  assert.ok(html.includes('data-chat-id="sess-val-r1"'))
+  assert.ok(html.includes('Abrir chat ↗'))
+  assert.ok(html.includes('data-exec-graph-selected="validator:sess-val-r1"'))
+  assert.ok(html.includes('mediana'))
+  assert.ok(html.includes('pico'))
+
+  clickDrawer(harness, { execView: 'list' })
+  await harness.updateSnapshot({})
+  clickDrawer(harness, { execView: 'graph' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected="validator:sess-val-r1"'))
+  assert.ok(html.includes('data-exec-inspector-node="validator:sess-val-r1"'))
+
+  await harness.updateSnapshot({ language: 'en' })
+  harness.openItem(findItem(harness, 301))
+  await harness.flush()
+  html = harness.drawer.innerHTML
+  for (const expected of ['Graph', 'List', 'Inspector', 'Coordinator', 'Validator', 'Validator (R1)']) {
+    assert.ok(html.includes(expected), `EN ausente no grafo com validador: ${expected}`)
+  }
+  for (const leaked of ['Validador (R1)', 'Coordenador', 'Handoff →', 'Bot princip']) {
+    assert.equal(html.includes(leaked), false, `PT vazou no grafo EN: ${leaked}`)
+  }
+  assert.equal(/\son[a-z]+\s*=/i.test(html), false, 'handler inline proibido por CSP')
+  assert.equal(/javascript:/i.test(html), false)
+
+  await harness.updateSnapshot({ language: 'pt-BR' })
+  harness.closeDrawer()
+})
+
+test('Drawer Item 172: sem validador real não cria nó/aresta de validação nem atalho Worker #1 → Worker #2', async () => {
+  const harness = await prepareTest()
+  await harness.updateSnapshot({ language: 'pt-BR' })
+  const existing = harness.currentSnapshot()
+  const item = makeItem(302, 'Item com 2 workers sequenciais sem validador', {
+    ownerBotId: 'bot-owner',
+    ownerBotName: 'Owner-Bot',
+    linkedDispatches: ['ctx_s1', 'ctx_s2'],
+    handoffTargetName: 'Exec-Bot',
+    handoffTargetBotId: 'bot-exec',
+    usage: {
+      timeStatus: 'closed',
+      createdAtMs: NOW - 700_000,
+      closedAtMs: NOW - 100_000,
+      delegatedSessions: [
+        {
+          sessionId: 'sess-exec',
+          messageId: 'msg-exec',
+          chatId: 'sess-exec',
+          depth: 1,
+          createdAtMs: NOW - 650_000,
+          targetBotId: 'bot-exec',
+          targetBotName: 'Exec-Bot',
+          workerDispatchIds: ['ctx_s1', 'ctx_s2']
+        }
+      ]
+    }
+  })
+  const s1 = worker('ctx_s1', 1, 'Primeira rodada', {
+    startedAtMs: NOW - 600_000,
+    completedAtMs: NOW - 500_000,
+    durationMs: 100_000
+  })
+  const s2 = worker('ctx_s2', 2, 'Segunda rodada', {
+    startedAtMs: NOW - 400_000,
+    completedAtMs: NOW - 200_000,
+    durationMs: 200_000
+  })
+  const insights: ItemInsights = {
+    itemNumber: 302,
+    found: true,
+    generatedAtMs: NOW,
+    workers: { total: 2, highContextCount: 0, items: [s1, s2] },
+    triage: { found: false, sourceEventIds: [], scout: 'unknown', stages: [] },
+    skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+    time: { buckets: [], overlapsResolvedByUnion: false }
+  }
+  await harness.updateSnapshot({
+    items: [...existing.items.filter((entry) => entry.number !== 302), item]
+  })
+  harness.responders.set(302, () => insights)
+  harness.openItem(findItem(harness, 302))
+  await harness.flush()
+  const html = harness.drawer.innerHTML
+  assert.equal(html.includes('data-exec-node-kind="validator"'), false)
+  assert.equal(/data-edge-kind="validation"/.test(html), false)
+  const edges = [...html.matchAll(/data-exec-graph-edge="([^"]+)"/g)].map((match) =>
+    match[1].replace(/&gt;/g, '>')
+  )
+  assert.equal(edges.some((edge) => edge.startsWith('worker:ctx_s1->worker:ctx_s2')), false)
+  assert.ok(edges.some((edge) => edge.startsWith('handoff:sess-exec->worker:ctx_s1')))
+  assert.ok(edges.some((edge) => edge.startsWith('handoff:sess-exec->worker:ctx_s2')))
+  assert.ok(html.includes('R1 · Worker #1'))
+  assert.ok(html.includes('R2 · Worker #2'))
+  const graphStart = html.indexOf('data-exec-graph="1"')
+  const graphBlock = html.slice(graphStart, html.indexOf('data-exec-inspector="1"', graphStart))
+  assert.equal(graphBlock.includes('Validador'), false)
+  assert.equal(graphBlock.includes('validator:'), false)
+  harness.closeDrawer()
 })
