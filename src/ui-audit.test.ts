@@ -30,6 +30,8 @@ import {
   S5_COMPACT_BYTE_LIMIT,
   SECONDARY_PT_TERMS,
   STATIC_CONTROL_SELECTORS,
+  TOPBAR_GEOMETRY_SELECTORS,
+  TOPBAR_GEOMETRY_VIEWPORTS,
   countOccurrences,
   evaluateAntiDuplication,
   evaluateBotCardVisibilityGeometry,
@@ -37,6 +39,7 @@ import {
   evaluateCssGeometry,
   evaluateHostFilterGeometry,
   evaluateI18nPayload,
+  evaluateTopBarGeometry,
   evaluateSnapshotCompact,
   findTermMatches,
   formatBrtDateTime,
@@ -1464,6 +1467,85 @@ test('css-geometry: host-filter da bots-toolbar sem overflow/colisão em 420/560
   })
   assert.equal(missing.ok, false)
   assert.ok(missing.issues.some((issue) => issue.message.includes('560px')))
+})
+
+test('css-geometry: Item 184 topbar sem overflow/colisão em 420/520/560/920 e cobertura das gavetas', () => {
+  assert.deepEqual(TOPBAR_GEOMETRY_SELECTORS, ['.pa-top', '.pa-top-drawers', '.top-drawer-btn', '.pa-hud'])
+  assert.deepEqual(TOPBAR_GEOMETRY_VIEWPORTS, ['420px', '520px', '560px', '920px'])
+  const cleanOverflow = TOPBAR_GEOMETRY_VIEWPORTS.flatMap((viewport) =>
+    TOPBAR_GEOMETRY_SELECTORS.map((selector) => ({
+      viewport,
+      selector,
+      clientWidth: 400,
+      scrollWidth: 400
+    }))
+  )
+  const cleanGroups = [
+    {
+      viewport: '420px',
+      group: 'topbar:pa-top',
+      items: [
+        { label: 'left', position: 'static', rect: { left: 10, top: 0, right: 210, bottom: 32 } },
+        { label: 'hud', position: 'static', rect: { left: 212, top: 0, right: 410, bottom: 32 } }
+      ]
+    },
+    {
+      viewport: '420px',
+      group: 'topbar:pa-top-drawers',
+      items: [
+        { label: 'filters', position: 'static', rect: { left: 80, top: 0, right: 160, bottom: 24 } },
+        { label: 'esteira', position: 'static', rect: { left: 165, top: 0, right: 250, bottom: 24 } }
+      ]
+    }
+  ]
+  const clean = evaluateTopBarGeometry({
+    overflow: cleanOverflow,
+    siblingGroups: cleanGroups,
+    viewports: [420, 520, 560, 920]
+  })
+  assert.equal(clean.ok, true)
+  assert.deepEqual(clean.viewports, TOPBAR_GEOMETRY_VIEWPORTS)
+  assert.ok(clean.results.every((result) => result.ok))
+
+  const overflow = evaluateTopBarGeometry({
+    overflow: [
+      ...cleanOverflow,
+      { viewport: '520px', selector: '.pa-top-drawers', clientWidth: 360, scrollWidth: 390 }
+    ],
+    siblingGroups: cleanGroups,
+    viewports: [420, 520, 560, 920]
+  })
+  assert.equal(overflow.ok, false)
+  assert.equal(overflow.results.find((result) => result.id === 'topbar-no-overflow').ok, false)
+  assert.ok(overflow.issues.some((issue) => issue.message.includes('[520px]') && issue.message.includes('.pa-top-drawers')))
+
+  const collision = evaluateTopBarGeometry({
+    overflow: cleanOverflow,
+    siblingGroups: [
+      ...cleanGroups,
+      {
+        viewport: '920px',
+        group: 'topbar:pa-hud',
+        items: [
+          { label: 'host', position: 'static', rect: { left: 0, top: 0, right: 120, bottom: 24 } },
+          { label: 'sys', position: 'static', rect: { left: 110, top: 0, right: 200, bottom: 24 } }
+        ]
+      }
+    ],
+    viewports: [420, 520, 560, 920]
+  })
+  assert.equal(collision.ok, false)
+  assert.equal(collision.results.find((result) => result.id === 'topbar-no-collision').ok, false)
+  assert.ok(collision.issues.some((issue) => issue.message.includes('topbar:pa-hud')))
+
+  const missing = evaluateTopBarGeometry({
+    overflow: cleanOverflow.filter((entry) => !(entry.viewport === '920px' && entry.selector === '.top-drawer-btn')),
+    siblingGroups: cleanGroups,
+    viewports: [420, 520, 560, 920]
+  })
+  assert.equal(missing.ok, false)
+  assert.equal(missing.results.find((result) => result.id === 'topbar-geometry-coverage').ok, false)
+  assert.ok(missing.issues.some((issue) => issue.message.includes('.top-drawer-btn@920px')))
 })
 
 test('click-contract: casos positivos limpos retornam PASS', () => {
