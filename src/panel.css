@@ -1420,7 +1420,8 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .exec-graph-gantt-tick:last-child { transform: translateX(-100%); }
 .exec-graph-gantt-axis-unit { color: var(--tf-muted); font-size: 8.5px; font-weight: 700; line-height: 1.4; }
 .exec-graph-gantt-row { --exec-graph-tone: var(--tf-bot-green); --exec-graph-tone-ink: var(--tf-bot-green-ink); display: grid; grid-template-columns: minmax(64px, 112px) minmax(0, 1fr) max-content; align-items: center; gap: 6px; min-width: 0; padding: 2px 3px; border-radius: 5px; color: var(--tf-fg); cursor: pointer; }
-.exec-graph-gantt-row[aria-pressed="true"], .exec-graph-gantt-row.is-selected, .exec-graph-gantt-row:hover { background: color-mix(in srgb, var(--exec-graph-tone) 9%, transparent); }
+.exec-graph-gantt-row[aria-pressed="true"], .exec-graph-gantt-row.is-selected { background: color-mix(in srgb, var(--exec-graph-tone) 9%, transparent); }
+.exec-graph-gantt-row:hover { background: color-mix(in srgb, var(--exec-graph-tone) 5%, transparent); }
 .exec-graph-gantt-name { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 10px; font-weight: 600; line-height: 1.3; }
 .exec-graph-gantt-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .exec-graph-gantt-icon { width: 14px; height: 14px; flex: 0 0 auto; border-radius: 3px; object-fit: contain; }
@@ -1440,6 +1441,7 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .exec-gantt-tooltip-status.is-warn { color: var(--tf-needs-ink); background: color-mix(in srgb, var(--tf-needs) 14%, transparent); border-color: color-mix(in srgb, var(--tf-needs) 42%, var(--tf-border)); }
 .exec-gantt-tooltip-status.is-err { color: var(--tf-error-ink); background: color-mix(in srgb, var(--tf-error) 14%, transparent); border-color: color-mix(in srgb, var(--tf-error) 42%, var(--tf-border)); }
 .exec-gantt-tooltip-status.is-idle { color: var(--tf-muted); background: color-mix(in srgb, var(--tf-muted) 12%, transparent); border-color: var(--tf-border); }
+.exec-gantt-tooltip-status.is-handoff { color: var(--tf-bot-handoff-ink); background: color-mix(in srgb, var(--tf-bot-handoff) 14%, transparent); border-color: color-mix(in srgb, var(--tf-bot-handoff) 45%, var(--tf-border)); }
 .exec-gantt-tooltip-meta { font-size: 11px; color: var(--tf-muted); }
 .exec-gantt-tooltip-window, .exec-gantt-tooltip-rounds, .exec-gantt-tooltip-cache { min-width: 0; overflow-wrap: anywhere; }
 .exec-gantt-tooltip-window { font-variant-numeric: tabular-nums; }
@@ -1453,7 +1455,10 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .exec-gantt-tooltip-pct { font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--tf-bot-green-ink); }
 .exec-gantt-tooltip-pct.is-ok { color: var(--tf-bot-green-ink); }
 .exec-gantt-tooltip-pct.is-warn { color: var(--tf-needs-ink); }
-.exec-gantt-tooltip-cache { color: var(--tf-bot-green-ink); font-weight: 600; }
+.exec-gantt-tooltip-cache { color: var(--tf-muted); font-weight: 600; }
+.exec-gantt-tooltip-cache.is-ok { color: var(--tf-ctx-ok-ink); font-weight: 700; }
+.exec-gantt-tooltip-cache.is-warn { color: var(--tf-needs-ink); font-weight: 700; }
+.exec-gantt-tooltip-cache.is-bad { color: var(--tf-ctx-bad-ink); font-weight: 700; }
 .exec-inspector { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--tf-border); border-radius: 8px; padding: 6px 8px; background: color-mix(in srgb, var(--tf-card) 65%, var(--tf-bg)); min-width: 0; max-width: 100%; overflow: hidden; }
 .exec-inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 4px 6px; flex-wrap: wrap; min-width: 0; }
 .exec-inspector-title { color: var(--tf-muted); font-weight: 700; font-size: 10px; letter-spacing: .05em; text-transform: uppercase; }

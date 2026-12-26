@@ -428,7 +428,7 @@ test('execution-graph: subtítulo muito longo é truncado em 1 linha com reticê
   assert.equal(truncateGraphText('', 40, 10), '')
 })
 
-test('execution-graph: seleção inicial inteligente prioriza em andamento, alerta/pico, último worker, handoff e raiz', () => {
+test('execution-graph Item 183: seleção inicial abre sempre na 1ª linha do Gantt e degrada para handoff/raiz sem workers', () => {
   const makeWorkerGraph = (
     workers: ItemInsightWorker[],
     extraInsights: Partial<ItemInsights> = {}
@@ -467,10 +467,12 @@ test('execution-graph: seleção inicial inteligente prioriza em andamento, aler
     contextLimit: 1_000_000
   })
   const withRunning = makeWorkerGraph([healthy, alert, running])
-  assert.equal(selectInitialExecutionNodeId(withRunning), 'worker:ctx_run')
+  assert.equal(withRunning.gantt.rows[0]?.nodeId, 'worker:ctx_ok')
+  assert.equal(selectInitialExecutionNodeId(withRunning), 'worker:ctx_ok')
 
   const withAlert = makeWorkerGraph([healthy, alert])
-  assert.equal(selectInitialExecutionNodeId(withAlert), 'worker:ctx_alert')
+  assert.equal(withAlert.gantt.rows[0]?.nodeId, 'worker:ctx_ok')
+  assert.equal(selectInitialExecutionNodeId(withAlert), 'worker:ctx_ok')
 
   const noAlertHighPeak = makeWorker('ctx_high', {
     workerLabel: 'Worker #2',
@@ -488,7 +490,7 @@ test('execution-graph: seleção inicial inteligente prioriza em andamento, aler
     peakContextTokens: 80_000,
     contextLimit: 1_000_000
   })
-  assert.equal(selectInitialExecutionNodeId(makeWorkerGraph([lowPeak, noAlertHighPeak])), 'worker:ctx_high')
+  assert.equal(selectInitialExecutionNodeId(makeWorkerGraph([lowPeak, noAlertHighPeak])), 'worker:ctx_low')
 
   const earlier = makeWorker('ctx_early', {
     workerLabel: 'Worker #1',
@@ -502,7 +504,7 @@ test('execution-graph: seleção inicial inteligente prioriza em andamento, aler
     startedAtMs: NOW - 200_000,
     completedAtMs: NOW - 50_000
   })
-  assert.equal(selectInitialExecutionNodeId(makeWorkerGraph([earlier, later])), 'worker:ctx_late')
+  assert.equal(selectInitialExecutionNodeId(makeWorkerGraph([earlier, later])), 'worker:ctx_early')
 
   const handoffOnly = buildExecutionGraph({
     item: makeItem({ linkedDispatches: [] }),
@@ -1650,4 +1652,136 @@ test('execution-graph Item 182: limiar único de alerta (>=50% ou cache miss rea
     assert.equal(row.tone, entry.tone, `${entry.id}: tom da barra do Gantt`)
     assert.equal(row.contextAlert, entry.alert, `${entry.id}: alerta da barra do Gantt`)
   }
+})
+
+test('execution-graph Item 183: handoff resolve bot real via sessionBots, título sem Item N duplicado, pílula roxa, cache e janela unificados', () => {
+  const day = Date.UTC(2026, 11, 26, 0, 0, 0)
+  const brt = (hour: number, minute: number, second = 0): number =>
+    day + (hour + 3) * 3_600_000 + minute * 60_000 + second * 1_000
+  const sessionId = 'sess-handoff-183'
+  const worker = makeWorker('ctx_h183', {
+    ordinal: 1,
+    workerLabel: 'Worker #1',
+    title: 'Item 182 Frente A: executar entrega',
+    cleanTitle: 'Item 182 Frente A: executar entrega',
+    startedAtMs: brt(19, 5),
+    completedAtMs: brt(19, 9),
+    durationMs: 4 * 60_000,
+    peakContextTokens: 100_000,
+    contextLimit: 1_000_000
+  })
+  const item = makeItem({
+    number: 182,
+    title: 'Item 182 — Micro-fix Handoff no Gantt',
+    linkedDispatches: ['ctx_h183'],
+    usage: {
+      timeStatus: 'closed',
+      createdAtMs: brt(18, 50),
+      closedAtMs: brt(19, 10),
+      delegatedSessions: [
+        {
+          sessionId,
+          messageId: 'msg-h183',
+          chatId: sessionId,
+          subject: 'Item 182 — Validar handoff do Gantt',
+          createdAtMs: brt(18, 58),
+          tokens: { input: 22_000, output: 500, cacheRead: 78_000, cacheWrite: 0, reasoning: 0 },
+          rounds: {
+            rounds: [
+              { atMs: brt(18, 59), input: 22_000, cacheRead: 78_000, cacheWrite: 0, context: 100_000, output: 500 },
+              { atMs: brt(19, 0), input: 0, cacheRead: 0, cacheWrite: 0, context: 100_000, output: 0 }
+            ],
+            total: 4,
+            medianContext: 100_000,
+            peakContext: 100_000,
+            peakRound: 4,
+            lastContext: 100_000
+          },
+          workerDispatchIds: []
+        }
+      ],
+      dispatches: {
+        ctx_h183: {
+          dispatchedAtMs: brt(19, 5),
+          completedAtMs: brt(19, 9),
+          timingStatus: 'completed',
+          workerState: 'succeeded',
+          modelContextLimit: 1_000_000,
+          tokens: { input: 1_000, output: 500, cacheRead: 99_000, cacheWrite: 0, reasoning: 0 },
+          rounds: {
+            rounds: [
+              { atMs: brt(19, 8), input: 1_000, cacheRead: 99_000, cacheWrite: 0, context: 100_000, output: 500 }
+            ],
+            total: 2,
+            medianContext: 100_000,
+            peakContext: 100_000,
+            peakRound: 2,
+            lastContext: 100_000
+          }
+        }
+      }
+    }
+  })
+  const graph = buildExecutionGraph({
+    item,
+    ownerBot: makeOwner(),
+    insights: makeInsights(182, {
+      handoffs: [
+        {
+          id: 'h183',
+          sessionId,
+          chatId: sessionId,
+          messageId: 'msg-h183',
+          subject: 'Item 182 — Validar handoff do Gantt',
+          workerDispatchIds: []
+        }
+      ],
+      workers: { total: 1, highContextCount: 0, items: [worker] }
+    }),
+    bots: [
+      {
+        id: 'bot-dev',
+        name: 'Orca-Dev',
+        folder: 'orca-dev',
+        hostId: 'local',
+        avatar: { kind: 'asset', src: 'assets/bot-mascots/D1.svg' },
+        accentHex: '#0284c7'
+      }
+    ],
+    sessionBots: {
+      [`orca_session_id:${sessionId}`]: { botId: 'bot-dev', botName: 'Orca-Dev' }
+    },
+    nowMs: brt(19, 12)
+  })
+
+  const handoff = graph.nodes.find((node) => node.kind === 'handoff')
+  assert.ok(handoff, 'nó de handoff ausente')
+  assert.equal(handoff.label, 'Orca-Dev')
+  assert.equal(handoff.botId, 'bot-dev')
+  assert.equal(handoff.botName, 'Orca-Dev')
+  assert.equal(handoff.avatar?.src, 'assets/bot-mascots/D1.svg')
+  assert.equal(selectInitialExecutionNodeId(graph), handoff.id)
+
+  const row = graph.gantt.rows.find((candidate) => candidate.nodeId === handoff.id)
+  assert.ok(row, 'linha de handoff no Gantt ausente')
+  assert.equal(graph.gantt.rows[0]?.nodeId, handoff.id)
+  assert.equal(row.shortLabel, 'Orca-Dev')
+  assert.equal(row.fullTitle, 'Validar handoff do Gantt')
+  assert.equal(row.fullTitle.includes('Item 182'), false)
+  assert.equal(row.tone, 'purple')
+  assert.equal(row.statusTone, 'handoff')
+  assert.equal(row.cacheHitPct, 78)
+  assert.equal(row.cacheHitTone, 'warn')
+  assert.equal(row.startedAtMs, brt(18, 58))
+  assert.equal(row.endedAtMs, brt(19, 0))
+  assert.equal(row.timeWindowLabel, '18:58 → 19:00 BRT')
+  assert.equal(handoff.windowStartedAtMs, row.startedAtMs)
+  assert.equal(handoff.windowEndedAtMs, row.endedAtMs)
+
+  const chip = graph.macroChain.find((entry) => entry.nodeId === handoff.id)
+  assert.ok(chip, 'chip do handoff ausente na Cadeia Macro')
+  assert.equal(chip.label, 'Orca-Dev')
+  assert.equal(chip.botName, 'Orca-Dev')
+  assert.equal(chip.avatar?.src, 'assets/bot-mascots/D1.svg')
+  assert.equal(chip.tone, 'purple')
 })

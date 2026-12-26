@@ -574,25 +574,33 @@ function keyDrawer(harness: Harness, key: string, dataset: Record<string, string
   return prevented
 }
 
-test('Drawer Grafo DAG: render padrão, clique e teclado em nós atualizam inspetor e estado selecionado', async () => {
+test('Drawer Grafo DAG: abre na 1ª linha do Gantt; clique e teclado em nós atualizam inspetor e estado selecionado', async () => {
   const harness = await prepareTest()
   harness.openItem(findItem(harness, 201))
   await harness.flush()
   let html = harness.drawer.innerHTML
   assert.ok(html.includes('data-exec-graph="1"'))
-  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w3"'))
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w1"'))
   assert.equal((html.match(/data-exec-graph-node="/g) ?? []).length, 5)
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w1"'))
+  assert.ok(html.includes('class="pill exec-state st-done"'))
+  assert.ok(html.includes('Inspetor'))
+  assert.ok(html.includes('Preparar base do grafo'))
+  assert.ok(html.includes('exec-rounds'))
+  assert.ok(html.includes('cache hit'))
+  assert.ok(html.includes('data-toggle-worker-report="ctx_w1"'))
+  assert.ok(!/NaN|Infinity/.test(html))
+
+  clickDrawer(harness, { execGraphNode: 'worker:ctx_w3' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w3"'))
   assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w3"'))
   assert.ok(html.includes('class="pill exec-state st-work"'))
-  assert.ok(html.includes('Inspetor'))
   assert.ok(html.includes('● Executando'))
-  assert.ok(html.includes('exec-rounds'))
   assert.ok(html.includes('mediana'))
   assert.ok(html.includes('pico'))
-  assert.ok(html.includes('cache hit'))
   assert.ok(html.includes('data-toggle-worker-report="ctx_w3"'))
   assert.ok(html.includes(LONG_TITLE))
-  assert.ok(!/NaN|Infinity/.test(html))
 
   const requestsBefore = harness.requests.length
   clickDrawer(harness, { execGraphNode: 'worker:ctx_w1' })
@@ -661,8 +669,8 @@ test('Drawer Grafo DAG: toggle Grafo | Lista alterna visões e preserva modo e n
   clickDrawer(harness, { execView: 'graph' })
   html = harness.drawer.innerHTML
   assert.ok(html.includes('data-exec-view-active="graph"'))
-  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w3"'))
-  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w3"'))
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w1"'))
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w1"'))
 
   clickDrawer(harness, { execGraphNode: 'worker:ctx_w2' })
   html = harness.drawer.innerHTML
@@ -703,8 +711,8 @@ test('Drawer Grafo DAG: troca de item aplica seleção inteligente e item sem ex
   harness.openItem(findItem(harness, 201))
   await harness.flush()
   html = harness.drawer.innerHTML
-  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w3"'))
-  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w3"'))
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w1"'))
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w1"'))
 
   harness.openItem(findItem(harness, 202))
   await harness.flush()
@@ -983,7 +991,7 @@ test('Drawer Item 172: fluxo R1→R2 com validador real, nomes completos, avatar
   assert.ok(html.includes('data-ctx-measured="false"'))
 
   assert.equal(html.includes('H · Handoff'), false)
-  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_v2"'))
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_v1"'))
   const edges = [...html.matchAll(/data-exec-graph-edge="([^"]+)"/g)].map((match) =>
     match[1].replace(/&gt;/g, '>')
   )
@@ -1217,6 +1225,10 @@ test('Drawer Grafo DAG Item 178: inspetor mostra badge ao vivo neutro, tokens co
   harness.openItem(findItem(harness, 201))
   await harness.flush()
   let html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w1"'))
+  assert.equal(html.includes('data-telemetry-state="live"'), false)
+  clickDrawer(harness, { execGraphNode: 'worker:ctx_w3' })
+  html = harness.drawer.innerHTML
   assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w3"'))
   assert.ok(html.includes('data-telemetry-state="live"'))
   assert.ok(html.includes('>ao vivo<'))
@@ -1372,6 +1384,10 @@ test('Drawer Opção 3 edge 3: cadeia e Gantt selecionam nó, S5 hidrata avatare
   assert.equal(html.includes('H · Handoff'), false)
   assert.ok(html.includes('src="data:image/png;base64,S5EXEC"'), 'avatar S5 no chip da cadeia macro')
 
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w1"'))
+  assert.equal(html.includes('exec-inspector-telemetry is-live'), false)
+  clickDrawer(harness, { execGraphNode: 'worker:ctx_w3' })
+  html = harness.drawer.innerHTML
   assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w3"'))
   assert.ok(html.includes('exec-inspector-telemetry is-live'))
   assert.ok(html.includes('>ao vivo<'))
@@ -1447,6 +1463,7 @@ test('Item 180: cliques de Worker no drawer/grafo/lista carregam data-agent-sess
   await harness.updateSnapshot({ bots })
   harness.openItem(findItem(harness, 201))
   await harness.flush()
+  clickDrawer(harness, { execGraphNode: 'worker:ctx_w3' })
 
   let html = harness.drawer.innerHTML
   assert.ok(html.includes('data-open-workspace="ws-180"'))
@@ -1706,21 +1723,31 @@ test('Item 181 Gantt: tooltip estilizado CSP-safe multi-ondas, status único, m�
   assert.match(css, /\.exec-gantt-tooltip-status\.is-warn\s*\{[^}]*var\(--tf-needs-ink\)/s)
   assert.match(css, /\.exec-gantt-tooltip-pct\.is-ok\s*\{[^}]*var\(--tf-bot-green-ink\)/s)
   assert.match(css, /\.exec-gantt-tooltip-pct\.is-warn\s*\{[^}]*var\(--tf-needs-ink\)/s)
+  assert.match(css, /\.exec-gantt-tooltip-status\.is-handoff\s*\{[^}]*var\(--tf-bot-handoff-ink\)/s)
+  assert.match(css, /\.exec-gantt-tooltip-cache\.is-ok\s*\{[^}]*var\(--tf-ctx-ok-ink\)/s)
+  assert.match(css, /\.exec-gantt-tooltip-cache\.is-warn\s*\{[^}]*var\(--tf-needs-ink\)/s)
+  assert.match(css, /\.exec-graph-gantt-row:hover\s*\{[^}]*background:/s)
   harness.closeDrawer()
 })
 
-test('Item 181 Gantt: hover, foco e clique atualizam tooltip; patchTelemetryDom preserva o estado sem erro', async () => {
+test('Item 181/183 Gantt: abre na 1ª linha; hover/foco não alteram tooltip nem seleção; clique e teclado sincronizam Inspetor', async () => {
   const harness = await prepareTest()
   await openWave410(harness)
+  let html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_wave1"'))
+  let tooltip = activeGanttTooltipHtml(html)
+  assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_wave1"'))
+  assert.ok(tooltip.includes('R1 · Onda 1A'))
+
   harness.drawer.dispatch('mouseenter', {
     target: new MockElement({ dataset: { execGanttRow: 'worker:ctx_wave2' } })
   })
-  let tooltip = activeGanttTooltipHtml(harness.drawer.innerHTML)
-  assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_wave2"'))
-  assert.ok(tooltip.includes('R2 · Frente B'))
+  tooltip = activeGanttTooltipHtml(harness.drawer.innerHTML)
+  assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_wave1"'), 'hover não pode trocar o card')
+  assert.equal(panelState.execGraphSelectedNodeId, 'worker:ctx_wave1')
 
   harness.drawer.dispatch('mouseover', {
-    target: new MockElement({ dataset: { execGanttRow: 'worker:ctx_wave1' } })
+    target: new MockElement({ dataset: { execGanttRow: 'worker:ctx_wave2' } })
   })
   tooltip = activeGanttTooltipHtml(harness.drawer.innerHTML)
   assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_wave1"'))
@@ -1729,26 +1756,37 @@ test('Item 181 Gantt: hover, foco e clique atualizam tooltip; patchTelemetryDom 
     target: new MockElement({ dataset: { execGanttRow: 'worker:ctx_wave7' } })
   })
   tooltip = activeGanttTooltipHtml(harness.drawer.innerHTML)
-  assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_wave7"'))
-  assert.ok(tooltip.includes('R7 · Micro-fix'))
+  assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_wave1"'), 'foco sozinho não seleciona linha')
+  assert.equal(panelState.execGraphSelectedNodeId, 'worker:ctx_wave1')
 
-  clickDrawer(harness, { execGanttRow: 'worker:ctx_wave1' })
-  let html = harness.drawer.innerHTML
-  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_wave1"'))
-  tooltip = activeGanttTooltipHtml(html)
-  assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_wave1"'))
-
-  harness.drawer.dispatch('mouseenter', {
-    target: new MockElement({ dataset: { execGanttRow: 'worker:ctx_wave2' } })
-  })
-  assert.equal(panelState.execGraphGanttHoverNodeId, 'worker:ctx_wave2')
-  patchTelemetryDom(harness.currentSnapshot())
-  assert.equal(panelState.execGraphGanttHoverNodeId, 'worker:ctx_wave2')
-  await harness.updateSnapshot({})
+  clickDrawer(harness, { execGanttRow: 'worker:ctx_wave2' })
   html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_wave2"'))
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_wave2"'))
   tooltip = activeGanttTooltipHtml(html)
   assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_wave2"'))
   assert.ok(tooltip.includes('R2 · Frente B'))
+
+  const enterPrevented = keyDrawer(harness, 'Enter', { execGanttRow: 'worker:ctx_wave7' })
+  assert.equal(enterPrevented, true)
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_wave7"'))
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_wave7"'))
+  tooltip = activeGanttTooltipHtml(html)
+  assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_wave7"'))
+  assert.ok(tooltip.includes('R7 · Micro-fix'))
+
+  harness.drawer.dispatch('mouseenter', {
+    target: new MockElement({ dataset: { execGanttRow: 'worker:ctx_wave1' } })
+  })
+  patchTelemetryDom(harness.currentSnapshot())
+  tooltip = activeGanttTooltipHtml(harness.drawer.innerHTML)
+  assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_wave7"'))
+  await harness.updateSnapshot({})
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_wave7"'))
+  tooltip = activeGanttTooltipHtml(html)
+  assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_wave7"'))
   assert.equal(/\son[a-z]+\s*=/i.test(html), false, 'handler inline proibido por CSP')
   harness.closeDrawer()
 })
@@ -2047,5 +2085,171 @@ test('Item 182 Inspetor fallback: insight 35%/49% saudável e 50%/62% alerta mes
       assert.equal(inspector.includes('> 300k'), false, `${entry.id}: sem falso > 300k`)
     }
   }
+  harness.closeDrawer()
+})
+
+test('Item 183 Handoff no Gantt: bot real + avatar S5 na cadeia, título sem Item N duplicado, pílula roxa, cache hit igual ao Inspetor, janela 18:58→19:00 e seleção só por clique', async () => {
+  const harness = await prepareTest()
+  const day = Date.UTC(2026, 11, 26, 0, 0, 0)
+  const brt = (hour: number, minute: number): number =>
+    day + (hour + 3) * 3_600_000 + minute * 60_000
+  const sessionId = 'sess-h183-dom'
+  const teamLead = makeBot('bot-team', 'Team lead', 'team-lead', 'assets/bot-mascots/A1.svg')
+  const orcaDev = makeBot('bot-dev', 'Orca-Dev', 'orca-dev', 'assets/bot-mascots/D1.svg')
+  const worker1 = worker('ctx_h183_w1', 1, 'Item 182 Frente A: executar entrega', {
+    startedAtMs: brt(19, 5),
+    completedAtMs: brt(19, 9),
+    durationMs: 4 * 60_000,
+    peakContextTokens: 100_000,
+    contextLimit: 1_000_000
+  })
+  const item = makeItem(182, 'Item 182 — Micro-fix Handoff no Gantt', {
+    ownerBotId: 'bot-team',
+    ownerBotName: 'Team lead',
+    linkedDispatches: ['ctx_h183_w1'],
+    usage: {
+      timeStatus: 'closed',
+      createdAtMs: brt(18, 50),
+      closedAtMs: brt(19, 10),
+      delegatedSessions: [
+        {
+          sessionId,
+          messageId: 'msg-h183',
+          chatId: sessionId,
+          subject: 'Item 182 — Validar handoff do Gantt',
+          createdAtMs: brt(18, 58),
+          tokens: { input: 22_000, output: 500, cacheRead: 78_000, cacheWrite: 0, reasoning: 0 },
+          rounds: {
+            rounds: [
+              { atMs: brt(18, 59), input: 22_000, cacheRead: 78_000, cacheWrite: 0, context: 100_000, output: 500 },
+              { atMs: brt(19, 0), input: 0, cacheRead: 0, cacheWrite: 0, context: 100_000, output: 0 }
+            ],
+            total: 4,
+            medianContext: 100_000,
+            peakContext: 100_000,
+            peakRound: 4,
+            lastContext: 100_000
+          },
+          workerDispatchIds: []
+        }
+      ],
+      dispatches: {
+        ctx_h183_w1: {
+          dispatchedAtMs: brt(19, 5),
+          completedAtMs: brt(19, 9),
+          timingStatus: 'completed',
+          workerState: 'succeeded',
+          modelContextLimit: 1_000_000,
+          tokens: { input: 1_000, output: 500, cacheRead: 99_000, cacheWrite: 0, reasoning: 0 },
+          rounds: {
+            rounds: [
+              { atMs: brt(19, 8), input: 1_000, cacheRead: 99_000, cacheWrite: 0, context: 100_000, output: 500 }
+            ],
+            total: 2,
+            medianContext: 100_000,
+            peakContext: 100_000,
+            peakRound: 2,
+            lastContext: 100_000
+          }
+        }
+      }
+    }
+  })
+  const insights: ItemInsights = {
+    itemNumber: 182,
+    found: true,
+    generatedAtMs: brt(19, 12),
+    ownerBotId: 'bot-team',
+    ownerBotName: 'Team lead',
+    handoffs: [
+      {
+        id: 'h183',
+        sessionId,
+        chatId: sessionId,
+        messageId: 'msg-h183',
+        subject: 'Item 182 — Validar handoff do Gantt',
+        workerDispatchIds: []
+      }
+    ],
+    workers: { total: 1, highContextCount: 0, items: [worker1] },
+    triage: { found: false, sourceEventIds: [], scout: 'unknown', stages: [] },
+    skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+    time: { buckets: [], overlapsResolvedByUnion: false }
+  }
+  const snapshot = harness.currentSnapshot()
+  await harness.updateSnapshot({
+    language: 'pt-BR',
+    bots: [...snapshot.bots.filter((bot) => bot.id !== 'bot-team' && bot.id !== 'bot-dev'), teamLead, orcaDev],
+    sessionBots: { [`orca_session_id:${sessionId}`]: { botId: 'bot-dev', botName: 'Orca-Dev' } },
+    items: [...snapshot.items.filter((entry) => entry.number !== 182), item]
+  })
+  harness.responders.set(182, () => insights)
+  harness.openItem(findItem(harness, 182))
+  await harness.flush()
+  let html = harness.drawer.innerHTML
+
+  assert.ok(html.includes('data-exec-graph-selected="handoff:h183"'))
+  assert.ok(html.includes('data-exec-inspector-node="handoff:h183"'))
+
+  const chainStart = html.indexOf('data-exec-graph-node="handoff:h183"')
+  assert.ok(chainStart >= 0, 'chip de handoff ausente na Cadeia Macro')
+  const chainSnippet = html.slice(html.lastIndexOf('<div', chainStart), html.indexOf('</div>', chainStart) + 6)
+  assert.ok(chainSnippet.includes('exec-graph-chain-name">Orca-Dev</span>'))
+  assert.ok(chainSnippet.includes('src="../assets/bot-mascots/D1.svg"'))
+  assert.ok(chainSnippet.includes('data-tone="purple"'))
+  assert.equal(chainSnippet.includes('>H</span>'), false)
+
+  const rowMarker = 'data-exec-gantt-row="handoff:h183"'
+  const rowStart = html.indexOf(rowMarker)
+  assert.ok(rowStart >= 0, 'linha de handoff no Gantt ausente')
+  const rowHtml = html.slice(html.lastIndexOf('<div', rowStart), html.indexOf('</div>', rowStart) + 6)
+  assert.ok(rowHtml.includes('<span class="exec-graph-gantt-label">Orca-Dev</span>'))
+  assert.equal(rowHtml.includes('Item 182'), false)
+
+  let tooltip = activeGanttTooltipHtml(html)
+  assert.ok(tooltip.includes('data-tooltip-node="handoff:h183"'))
+  assert.ok(tooltip.includes('class="exec-gantt-tooltip-title">Orca-Dev — Validar handoff do Gantt<'))
+  assert.equal(tooltip.includes('Item 182 — Item 182'), false)
+  assert.equal(tooltip.includes('Item 182 — Orca-Dev'), false)
+  assert.ok(tooltip.includes('exec-gantt-tooltip-status is-handoff'))
+  assert.ok(tooltip.includes('● Handoff'))
+  assert.ok(tooltip.includes('exec-gantt-tooltip-cache is-warn'))
+  assert.ok(tooltip.includes('cache hit 78%'))
+  assert.ok(tooltip.includes('18:58 → 19:00 BRT'))
+
+  const inspectorMarker = 'data-exec-inspector-node="handoff:h183"'
+  const inspectorIndex = html.indexOf(inspectorMarker)
+  assert.ok(inspectorIndex >= 0)
+  const inspectorHtml = html.slice(html.lastIndexOf('<div', inspectorIndex))
+  assert.ok(inspectorHtml.includes('cache-hit-pill is-warn'))
+  assert.ok(inspectorHtml.includes('cache hit 78%'))
+  assert.ok(inspectorHtml.includes('26/12 18:58 BRT → 26/12 19:00 BRT'))
+  assert.equal(inspectorHtml.includes('19:10 BRT'), false)
+
+  harness.drawer.dispatch('mouseenter', {
+    target: new MockElement({ dataset: { execGanttRow: 'worker:ctx_h183_w1' } })
+  })
+  harness.drawer.dispatch('mouseover', {
+    target: new MockElement({ dataset: { execGanttRow: 'worker:ctx_h183_w1' } })
+  })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected="handoff:h183"'), 'hover não pode trocar seleção')
+  tooltip = activeGanttTooltipHtml(html)
+  assert.ok(tooltip.includes('data-tooltip-node="handoff:h183"'), 'hover não pode trocar o card')
+
+  clickDrawer(harness, { execGanttRow: 'worker:ctx_h183_w1' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_h183_w1"'))
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_h183_w1"'))
+  tooltip = activeGanttTooltipHtml(html)
+  assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_h183_w1"'))
+
+  clickDrawer(harness, { execGanttRow: 'handoff:h183' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected="handoff:h183"'))
+  assert.ok(html.includes('data-exec-inspector-node="handoff:h183"'))
+  tooltip = activeGanttTooltipHtml(html)
+  assert.ok(tooltip.includes('data-tooltip-node="handoff:h183"'))
+  assert.equal(/\son[a-z]+\s*=/i.test(html), false, 'handler inline proibido por CSP')
   harness.closeDrawer()
 })

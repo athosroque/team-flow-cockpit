@@ -19,6 +19,10 @@ import { agentIconFor } from './agent-icons'
 import { formatBrtClockParts } from './brt-time'
 import {
   findBotByIdentity,
+  matchBotByExactToken,
+  resolveDelegatedSessionBotOwner,
+  resolveHandoffTargetBot,
+  resolveItemFlowBots,
   resolveItemParticipants,
   synthesizeItemParticipantSource,
   type ItemParticipantBot
@@ -33,7 +37,12 @@ import {
   formatTokenCount,
   itemDurationMs
 } from './usage-format'
-import { cacheHitRate, effectiveContextCap, formatRoundCount } from './usage-rounds'
+import {
+  cacheHitRate,
+  effectiveContextCap,
+  formatRoundCount,
+  type CacheHitTone
+} from './usage-rounds'
 import {
   normalizeStatusKey,
   resolveExecutionModel,
@@ -211,6 +220,8 @@ export interface ExecutionGraphNode {
   timestampMs?: number
   startedAtMs?: number
   completedAtMs?: number
+  windowStartedAtMs?: number
+  windowEndedAtMs?: number
   durationMs?: number
   durationLabel?: string
   inProgress?: boolean
@@ -258,7 +269,7 @@ export interface ExecutionGraphEdge {
 }
 
 export type ExecutionGraphGanttTone = 'green' | 'amber' | 'purple' | 'idle'
-export type ExecutionGraphGanttStatusTone = 'ok' | 'run' | 'warn' | 'err' | 'idle'
+export type ExecutionGraphGanttStatusTone = 'ok' | 'run' | 'warn' | 'err' | 'idle' | 'handoff'
 
 export interface ExecutionGraphChainChip {
   id: string
@@ -297,6 +308,7 @@ export interface ExecutionGraphGanttPhase {
   roundsLabel: string
   peakTokensLabel: string
   cacheHitPct: number | null
+  cacheHitTone: CacheHitTone | null
   botId?: string
   botName?: string
   botFolder?: string
@@ -594,10 +606,15 @@ function hasRelevantCacheMiss(usage: DispatchUsage | undefined): boolean {
 function sessionBotRef(
   sessionBots: ExecutionGraphInput['sessionBots'],
   chatId: string,
-  sessionId: string
+  sessionId: string,
+  messageId = ''
 ): { botId?: string; botName?: string } | undefined {
   if (!sessionBots) return undefined
-  const keys = [chatId, sessionId].map(normKey).filter(Boolean)
+  for (const key of [sessionId, chatId, messageId]) {
+    const owner = resolveDelegatedSessionBotOwner(sessionBots, key)
+    if (owner) return owner
+  }
+  const keys = [chatId, sessionId, messageId].map(normKey).filter(Boolean)
   for (const key of keys) {
     const direct = sessionBots[key]
     if (direct) return direct
@@ -623,28 +640,77 @@ function resolveHandoffBot(
   const targetName = cleanText(handoff?.targetBotName || session?.targetBotName)
   const chatId = cleanText(handoff?.chatId || handoff?.sessionId || session?.chatId || session?.sessionId)
   const sessionId = cleanText(handoff?.sessionId || session?.sessionId)
-  const ref = sessionBotRef(input.sessionBots, chatId, sessionId)
-  const matched = findBotByIdentity(
-    input.bots ?? [],
-    targetId || cleanText(ref?.botId),
-    targetName || cleanText(ref?.botName)
+  const messageId = cleanText(
+    handoff?.messageId || handoff?.handoffMessageId || session?.messageId || session?.handoffMessageId
   )
-  const botId = cleanText(matched?.id) || targetId || cleanText(ref?.botId)
-  const botName = cleanText(matched?.name) || targetName || cleanText(ref?.botName)
+  const folderHint = cleanText(handoff?.targetBotFolder || session?.targetBotFolder)
+  const bots = input.bots ?? []
+  const ref = sessionBotRef(input.sessionBots, chatId, sessionId, messageId)
+  const explicitId = targetId || cleanText(ref?.botId)
+  const explicitName = targetName || cleanText(ref?.botName)
+  const flow = resolveItemFlowBots(input.item, bots)
+  let matched = findBotByIdentity(bots, explicitId, explicitName)
+  if (!matched) {
+    matched = resolveHandoffTargetBot(bots, {
+      sessionBot: ref ?? null,
+      messageToHandle: explicitName || explicitId || null,
+      launchDirectory: folderHint ? `/.orca/bots/${folderHint}` : null
+    })
+  }
+  if (!matched && folderHint) matched = matchBotByExactToken(bots, folderHint)
+  if (!matched && !explicitId && !explicitName) {
+    const executor = flow.executor
+    if (executor) {
+      matched =
+        findBotByIdentity(bots, executor.botId, executor.botName) ??
+        matchBotByExactToken(bots, executor.botName || executor.botId || null)
+    }
+    if (!matched) {
+      for (const token of [
+        input.item.handoffTargetBotId,
+        input.item.handoffTargetName,
+        input.item.assigneeBotName
+      ]) {
+        const found = matchBotByExactToken(bots, token)
+        if (found) {
+          matched = found
+          break
+        }
+      }
+    }
+  }
+  const fallbackExecutor = !explicitId && !explicitName ? flow.executor : undefined
+  const itemTargetId = !explicitId && !explicitName ? cleanText(input.item.handoffTargetBotId) : ''
+  const itemTargetName =
+    !explicitId && !explicitName
+      ? cleanText(input.item.handoffTargetName) || cleanText(input.item.assigneeBotName)
+      : ''
+  const botId = cleanText(matched?.id) || explicitId || cleanText(fallbackExecutor?.botId) || itemTargetId
+  const botName =
+    cleanText(matched?.name) ||
+    explicitName ||
+    cleanText(fallbackExecutor?.botName) ||
+    itemTargetName ||
+    botId
   const folder =
-    cleanText(matched?.folder) || cleanText(handoff?.targetBotFolder) || cleanText(session?.targetBotFolder)
+    cleanText(matched?.folder) ||
+    folderHint ||
+    cleanText(fallbackExecutor?.folder)
   const hostId =
     cleanText(matched?.hostId) ||
     cleanText(handoff?.targetBotHostId) ||
     cleanText(session?.targetBotHostId) ||
-    cleanText(handoff?.hostId)
+    cleanText(handoff?.hostId) ||
+    cleanText(fallbackExecutor?.hostId)
+  const avatar = matched?.avatar ?? fallbackExecutor?.avatar
+  const accentHex = cleanText(matched?.accentHex) || cleanText(fallbackExecutor?.accentHex)
   return {
     botId,
     botName,
     folder,
     hostId,
-    ...(matched?.avatar ? { avatar: matched.avatar } : {}),
-    ...(matched?.accentHex ? { accentHex: matched.accentHex } : {})
+    ...(avatar ? { avatar } : {}),
+    ...(accentHex ? { accentHex } : {})
   }
 }
 
@@ -831,6 +897,9 @@ function sessionKeysForSession(session: DelegatedSessionUsage): Array<string | u
 export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph {
   const localize = input.localize ?? ((text: string) => text)
   const item = input.item
+  const delegatedSessions = Array.isArray(item.usage?.delegatedSessions)
+    ? item.usage.delegatedSessions
+    : []
   const ownerBot = input.ownerBot
   const insights = input.insights
   const usage = item.usage
@@ -999,16 +1068,28 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     handoff: ItemInsightHandoff | undefined,
     session: DelegatedSessionUsage | undefined
   ): ExecutionGraphNode => {
-    const target = resolveHandoffBot(input, handoff, session)
+    const matchingSession =
+      session ??
+      (handoff
+        ? delegatedSessions.find((candidate) => {
+            const handoffKeys = sessionKeysForHandoff(handoff).map(normKey).filter(Boolean)
+            if (handoffKeys.length === 0) return false
+            return sessionKeysForSession(candidate).some((key) => {
+              const norm = normKey(key)
+              return Boolean(norm) && handoffKeys.includes(norm)
+            })
+          })
+        : undefined)
+    const target = resolveHandoffBot(input, handoff, matchingSession)
     const participant = findValidatorParticipant(target.botId, target.botName) ?? participantFor(participants, target.botId, target.botName)
     const name = cleanText(target.botName) || cleanText(participant?.botName) || cleanText(target.botId)
-    const subject = cleanText(handoff?.subject ?? session?.subject)
+    const subject = cleanText(handoff?.subject ?? matchingSession?.subject)
     const chatId = cleanText(
-      handoff?.chatId ?? handoff?.sessionId ?? session?.chatId ?? session?.sessionId
+      handoff?.chatId ?? handoff?.sessionId ?? matchingSession?.chatId ?? matchingSession?.sessionId
     )
-    const sessionId = cleanText(handoff?.sessionId ?? session?.sessionId ?? chatId)
+    const sessionId = cleanText(handoff?.sessionId ?? matchingSession?.sessionId ?? chatId)
     const messageId = cleanText(
-      handoff?.messageId ?? handoff?.handoffMessageId ?? session?.messageId ?? session?.handoffMessageId
+      handoff?.messageId ?? handoff?.handoffMessageId ?? matchingSession?.messageId ?? matchingSession?.handoffMessageId
     )
     const node = baseNode(nodeId, kind, 'root')
     node.subtitle =
@@ -1033,7 +1114,7 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     if (workspaceId) node.workspaceId = workspaceId
     if (subject) node.subject = subject
     const startedAtMs =
-      finiteTimestamp(handoff?.createdAtMs) ?? finiteTimestamp(session?.createdAtMs)
+      finiteTimestamp(handoff?.createdAtMs) ?? finiteTimestamp(matchingSession?.createdAtMs)
     if (startedAtMs !== undefined) node.startedAtMs = startedAtMs
     if (kind === 'validator') {
       const auditor = isAuditorIdentity(name, node.botFolder ?? '', participant)
@@ -1081,13 +1162,26 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     allDelegatedNodes.push(node)
   }
 
-  const delegatedSessions = Array.isArray(usage?.delegatedSessions) ? usage.delegatedSessions : []
   for (const session of delegatedSessions) {
     const keys = sessionKeysForSession(session)
     const matched = keys
       .map((key) => sessionToNode.get(normKey(key)))
       .find((candidate): candidate is ExecutionGraphNode => Boolean(candidate))
     if (matched) {
+      const sessionBot = resolveHandoffBot(input, undefined, session)
+      if (!cleanText(matched.botId) && sessionBot.botId) matched.botId = sessionBot.botId
+      if (!cleanText(matched.botName) && sessionBot.botName) matched.botName = sessionBot.botName
+      const genericLabel = localize('Handoff')
+      if (
+        sessionBot.botName &&
+        (!cleanText(matched.label) || matched.label === genericLabel || matched.label === matched.botId)
+      ) {
+        matched.label = sessionBot.botName
+      }
+      if (!matched.botFolder && sessionBot.folder) matched.botFolder = sessionBot.folder
+      if (!matched.hostId && sessionBot.hostId) matched.hostId = sessionBot.hostId
+      if (!matched.avatar && sessionBot.avatar) matched.avatar = sessionBot.avatar
+      if (!matched.accentHex && sessionBot.accentHex) matched.accentHex = sessionBot.accentHex
       if (!matched.delegatedSession) applySessionTelemetry(matched, session, ownerBot, bots)
       registerSessionKeys(matched, keys)
       if (!matched.chatId) matched.chatId = cleanText(session.chatId ?? session.sessionId) || undefined
@@ -1755,6 +1849,13 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     (maxRow + 1) * (EXEC_GRAPH_NODE_HEIGHT + EXEC_GRAPH_ROW_GAP) -
     EXEC_GRAPH_ROW_GAP +
     BOTTOM_PADDING
+  for (const node of nodes) {
+    if (node.kind !== 'handoff' && node.kind !== 'validator') continue
+    const interval = phaseGanttInterval(node, nodes, item, nowMs)
+    if (!interval) continue
+    node.windowStartedAtMs = interval.startedAtMs
+    node.windowEndedAtMs = interval.endedAtMs
+  }
   const macroChain = buildMacroChain(nodes, item)
   const gantt = buildExecutionGantt({
     nodes,
@@ -1908,6 +2009,7 @@ function ganttToneFor(node: ExecutionGraphNode): ExecutionGraphGanttTone {
 }
 
 function ganttStatusTone(node: ExecutionGraphNode): ExecutionGraphGanttStatusTone {
+  if (node.kind === 'handoff') return 'handoff'
   switch (node.statusTone) {
     case 'st-work':
       return 'run'
@@ -1925,6 +2027,7 @@ function ganttStatusTone(node: ExecutionGraphNode): ExecutionGraphGanttStatusTon
 }
 
 const GANTT_SHORT_LABEL_MAX_CHARS = 16
+const GANTT_BOT_LABEL_MAX_CHARS = 24
 
 function shortenGanttSubtitle(value: string, maxChars: number): string {
   const clean = value.replace(/\s+/g, ' ').trim()
@@ -1953,10 +2056,24 @@ function ganttWaveMarker(value: string): string {
   return ''
 }
 
+function stripItemPrefixDeep(value: string, itemNumber: number | undefined): string {
+  let current = cleanText(value)
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = stripRedundantItemTitlePrefix(current, itemNumber)
+    if (!next || next === current) break
+    current = next
+  }
+  return current
+}
+
 function ganttFullTitle(node: ExecutionGraphNode, item: TaskFlowItem, fallback: string): string {
-  const rawTitle = cleanText(node.taskTitle)
-  const stripped = rawTitle ? stripRedundantItemTitlePrefix(rawTitle, item.number) || rawTitle : ''
-  return stripped || cleanText(node.subject) || cleanText(fallback) || cleanText(node.label)
+  for (const candidate of [node.taskTitle, node.subject]) {
+    const raw = cleanText(candidate)
+    if (!raw) continue
+    const stripped = stripItemPrefixDeep(raw, item.number)
+    if (stripped) return stripped
+  }
+  return cleanText(fallback) || cleanText(node.label)
 }
 
 function ganttShortLabel(
@@ -1968,8 +2085,12 @@ function ganttShortLabel(
   const rawTitle = cleanText(node.taskTitle)
   const marker = ganttWaveMarker(fullTitle)
   if (node.kind !== 'worker') {
-    if (marker) return marker
-    return shortenGanttSubtitle(fullTitle, GANTT_SHORT_LABEL_MAX_CHARS) || shortenGanttSubtitle(fallbackLabel, GANTT_SHORT_LABEL_MAX_CHARS)
+    const botLabel = cleanText(node.botName) || cleanText(fallbackLabel) || cleanText(node.label)
+    return (
+      shortenGanttSubtitle(botLabel, GANTT_BOT_LABEL_MAX_CHARS) ||
+      shortenGanttSubtitle(node.roleTag ?? '', GANTT_SHORT_LABEL_MAX_CHARS) ||
+      '—'
+    )
   }
   const prefix = round ? `${round} · ` : ''
   if (marker) return `${prefix}${marker}`
@@ -2016,15 +2137,41 @@ function ganttPeakTokensLabel(node: ExecutionGraphNode): string {
   return peak !== undefined && peak > 0 ? formatTokenCount(peak) : ''
 }
 
-function ganttCacheHitPct(node: ExecutionGraphNode): number | null {
-  const tokens = node.tokens ?? node.usage?.tokens
-  if (!tokens) return null
-  const info = cacheHitRate(tokens, {
-    roundCount: ganttRoundCount(node) ?? null,
-    partial: node.tokensPartial === true || node.usage?.tokensPartial === true
-  })
+function ganttCacheHitInfo(node: ExecutionGraphNode): { pct: number; tone: CacheHitTone } | null {
+  let tokens: TokenUsageSummary | undefined
+  let series: TokenRoundSeries | undefined
+  let partial = false
+  if (node.kind === 'worker') {
+    const usage = node.usage
+    tokens = usage?.tokens
+    series =
+      usage?.rounds && usage.rounds.total > 0 && usage.rounds.rounds.length > 0
+        ? usage.rounds
+        : undefined
+    partial = usage?.tokensPartial === true
+  } else if (node.kind === 'root') {
+    tokens = node.tokens
+    series =
+      node.rounds && node.rounds.total > 0 && node.rounds.rounds.length > 0
+        ? node.rounds
+        : undefined
+    partial = node.tokensPartial === true
+  } else {
+    const session = node.delegatedSession
+    tokens = session?.tokens
+    series =
+      session?.rounds && session.rounds.total > 0 && session.rounds.rounds.length > 0
+        ? session.rounds
+        : undefined
+    partial = session?.tokensPartial === true
+  }
+  if (!series) return null
+  const info = cacheHitRate(tokens, { roundCount: series.total, partial })
   if (!info || !Number.isFinite(info.percent)) return null
-  return Math.max(0, Math.min(100, Math.round(info.percent)))
+  return {
+    pct: Math.max(0, Math.min(100, Math.round(info.percent))),
+    tone: info.tone
+  }
 }
 
 function uniqueJoin(parts: ReadonlyArray<string | undefined | null>, separator = ' · '): string {
@@ -2094,6 +2241,19 @@ function phaseGanttInterval(
   item: TaskFlowItem,
   nowMs: number
 ): RawGanttInterval | null {
+  if (
+    typeof node.windowStartedAtMs === 'number' &&
+    Number.isFinite(node.windowStartedAtMs) &&
+    typeof node.windowEndedAtMs === 'number' &&
+    Number.isFinite(node.windowEndedAtMs) &&
+    node.windowEndedAtMs >= node.windowStartedAtMs
+  ) {
+    return {
+      startedAtMs: node.windowStartedAtMs,
+      endedAtMs: node.windowEndedAtMs,
+      durationMs: Math.max(0, node.windowEndedAtMs - node.windowStartedAtMs)
+    }
+  }
   const session = node.delegatedSession
   const roundTimes = [
     ...((node.rounds?.rounds ?? []).map((round) => finiteTimestamp(round?.atMs))),
@@ -2250,6 +2410,7 @@ function buildExecutionGantt(args: {
     const fullTitle = ganttFullTitle(node, item, row.label)
     const shortLabel = ganttShortLabel(node, fullTitle, row.label)
     const timeWindowLabel = ganttTimeWindowLabel(row)
+    const cacheInfo = ganttCacheHitInfo(node)
     const rawStatusLabel = cleanText(node.statusLabel)
     const statusLabel =
       !rawStatusLabel || rawStatusLabel === '—'
@@ -2282,7 +2443,8 @@ function buildExecutionGantt(args: {
       timeWindowLabel,
       roundsLabel: ganttRoundsLabel(node, localize),
       peakTokensLabel: ganttPeakTokensLabel(node),
-      cacheHitPct: ganttCacheHitPct(node),
+      cacheHitPct: cacheInfo?.pct ?? null,
+      cacheHitTone: cacheInfo?.tone ?? null,
       ...(node.botId ? { botId: node.botId } : {}),
       ...(node.botName ? { botName: node.botName } : {}),
       ...(node.botFolder ? { botFolder: node.botFolder } : {}),
@@ -2396,6 +2558,10 @@ function isWorkerRunning(node: ExecutionGraphNode): boolean {
 
 export function selectInitialExecutionNodeId(graph: ExecutionGraph): string | null {
   if (graph.nodes.length === 0) return null
+  const firstGanttRow = graph.gantt?.rows?.[0]?.nodeId
+  if (firstGanttRow && graph.nodes.some((node) => node.id === firstGanttRow)) {
+    return firstGanttRow
+  }
   const workers = graph.nodes.filter((node) => node.kind === 'worker')
   const byLatestStart = (a: ExecutionGraphNode, b: ExecutionGraphNode): number => {
     const aStart = finiteTimestamp(a.startedAtMs) ?? -Infinity

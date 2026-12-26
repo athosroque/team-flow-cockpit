@@ -7,7 +7,7 @@ import { handoffRelatedBotIds } from '../data/handoff-view'
 import { savePipelineViewMode, type PipelineViewMode } from '../data/kanban-esteira'
 import { type DoneHistoryOutcome } from '../types'
 import { activatePairedServer, applyIncomingSnapshot, closeRoundDetail, closeTerminalPeek, copyCommand, copyTechnicalId, exportDiagnosticsJson, focusTerminal, handleImageError, hideToast, loadActivityDetail, loadDoneHistory, loadTerminalPeek, manualRefresh, measureMemory, openExternalUrl, resetBridgeCache, runOpenBot, runOpenWorkspace, snoozeAlerts, toggleRoundDetail } from './actions'
-import { setDrawerExecutionGanttHover, setDrawerExecutionSelection, setDrawerExecutionView } from './execution-graph'
+import { setDrawerExecutionSelection, setDrawerExecutionView } from './execution-graph'
 import { closeDrawer, renderDrawer, resetItemInsightsLoading, toggleWorkerReport } from './item-drawer'
 import { collapseBotChartsOnTabLeave, refreshRelativeTimes, render, startRelativeTicker, stopRelativeTicker } from './render'
 import { applyItemBacklogAction, currentDrawerItemKey, isHostChipActive, isSnapshotPayload, itemOpenKey, topSshHostFilterTarget } from './shared'
@@ -775,7 +775,6 @@ export function bindPanelEvents(): void {
       target.dataset.execGraphNode ?? target.dataset.execNodeId ?? target.dataset.execGanttRow
     if (graphNodeId !== undefined) {
       event.stopPropagation?.()
-      setDrawerExecutionGanttHover(graphNodeId)
       setDrawerExecutionSelection(graphNodeId)
       renderDrawer()
       return
@@ -852,26 +851,9 @@ export function bindPanelEvents(): void {
     event.stopPropagation?.()
     const nodeId =
       node.dataset.execGraphNode ?? node.dataset.execNodeId ?? node.dataset.execGanttRow ?? ''
-    setDrawerExecutionGanttHover(nodeId)
     setDrawerExecutionSelection(nodeId)
     renderDrawer()
   })
-
-  const GANTT_HOVER_SELECTOR = '[data-exec-gantt-row],[data-exec-graph-phase]'
-  const syncGanttTooltipFromTarget = (target: EventTarget | null): void => {
-    const node = closestElementFromTarget(target, GANTT_HOVER_SELECTOR)
-    if (!node) return
-    const nodeId =
-      node.dataset.execGanttRow ?? node.dataset.execGraphNode ?? node.dataset.execNodeId ?? ''
-    if (!nodeId) return
-    const updatedInPlace = setDrawerExecutionGanttHover(nodeId)
-    if (!updatedInPlace && !panelState.drawer.hidden) renderDrawer()
-  }
-  for (const hoverEvent of ['mouseover', 'mouseenter', 'focusin', 'focus'] as const) {
-    panelState.drawer.addEventListener(hoverEvent, (event) =>
-      syncGanttTooltipFromTarget(event.target)
-    )
-  }
 
   panelState.backdrop.addEventListener('click', closeDrawer)
 

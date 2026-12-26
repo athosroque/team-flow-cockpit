@@ -505,12 +505,16 @@ function renderHandoffInspectorRow(
   const roundsHtml = series
     ? renderRoundsHtml(series, cap, locale, locale === 'en' ? 'Handoff chat context per round' : 'Contexto por rodada do chat de handoff')
     : ''
-  const startMs = typeof session.createdAtMs === 'number' && Number.isFinite(session.createdAtMs)
-    ? session.createdAtMs
-    : item.usage?.createdAtMs
-  const endMs = typeof item.usage?.closedAtMs === 'number' && Number.isFinite(item.usage.closedAtMs)
-    ? item.usage.closedAtMs
-    : now
+  const startMs =
+    node.windowStartedAtMs ??
+    (typeof session.createdAtMs === 'number' && Number.isFinite(session.createdAtMs)
+      ? session.createdAtMs
+      : item.usage?.createdAtMs)
+  const endMs =
+    node.windowEndedAtMs ??
+    (typeof item.usage?.closedAtMs === 'number' && Number.isFinite(item.usage.closedAtMs)
+      ? item.usage.closedAtMs
+      : now)
   const windowLabel =
     typeof startMs === 'number' && Number.isFinite(startMs) && startMs > 0
       ? `${formatBrasiliaShortDateTime(startMs)} → ${formatBrasiliaShortDateTime(endMs)}`
@@ -626,13 +630,15 @@ function renderValidatorInspectorRow(
     ? renderRoundsHtml(series, cap, locale, locale === 'en' ? 'Validation chat context per round' : 'Contexto por rodada do chat de validação')
     : ''
   const startMs =
-    typeof session.createdAtMs === 'number' && Number.isFinite(session.createdAtMs)
+    node.windowStartedAtMs ??
+    (typeof session.createdAtMs === 'number' && Number.isFinite(session.createdAtMs)
       ? session.createdAtMs
-      : item.usage?.createdAtMs
+      : item.usage?.createdAtMs)
   const endMs =
-    typeof item.usage?.closedAtMs === 'number' && Number.isFinite(item.usage.closedAtMs)
+    node.windowEndedAtMs ??
+    (typeof item.usage?.closedAtMs === 'number' && Number.isFinite(item.usage.closedAtMs)
       ? item.usage.closedAtMs
-      : now
+      : now)
   const windowLabel =
     typeof startMs === 'number' && Number.isFinite(startMs) && startMs > 0
       ? `${formatBrasiliaShortDateTime(startMs)} → ${formatBrasiliaShortDateTime(endMs)}`
@@ -797,7 +803,12 @@ function ganttTooltipTitle(entry: GanttTooltipEntry, str: PanelStrings): string 
 
 function ganttStatusToneClass(entry: GanttTooltipEntry): string {
   const tone = entry.statusTone
-  return tone === 'ok' || tone === 'run' || tone === 'warn' || tone === 'err' || tone === 'idle'
+  return tone === 'ok' ||
+    tone === 'run' ||
+    tone === 'warn' ||
+    tone === 'err' ||
+    tone === 'idle' ||
+    tone === 'handoff'
     ? tone
     : 'idle'
 }
@@ -856,8 +867,10 @@ function renderGanttTooltipInnerHtml(entry: GanttTooltipEntry, str: PanelStrings
     }
     if (cacheHitPct !== null) {
       parts.push('<span class="exec-gantt-tooltip-sep" aria-hidden="true">·</span>')
+      const cacheTone = entry.cacheHitTone
+      const cacheToneClass = cacheTone ? ` is-${cacheTone}` : ''
       parts.push(
-        `<span class="exec-gantt-tooltip-cache">${esc(str.execGanttCacheHit)} ${cacheHitPct}%</span>`
+        `<span class="exec-gantt-tooltip-cache${cacheToneClass}">${esc(str.execGanttCacheHit)} ${cacheHitPct}%</span>`
       )
     }
     contextHtml = `<div class="exec-gantt-tooltip-line exec-gantt-tooltip-context" data-gantt-context="1">${parts.join('')}</div>`
@@ -949,15 +962,8 @@ function renderGanttHtml(
     ...gantt.previousPhases,
     ...gantt.followingPhases
   ]
-  const hoverId =
-    panelState.execGraphGanttHoverItemKey === currentDrawerItemKey()
-      ? panelState.execGraphGanttHoverNodeId
-      : null
-  const hoverEntry = hoverId
-    ? tooltipEntries.find((entry) => entry.nodeId === hoverId)
-    : undefined
-  const selectedEntry = gantt.rows.find((row) => row.nodeId === selectedId)
-  const tooltipEntry = hoverEntry ?? selectedEntry ?? gantt.rows[0]
+  const selectedEntry = tooltipEntries.find((entry) => entry.nodeId === selectedId)
+  const tooltipEntry = selectedEntry ?? gantt.rows[0]
   const tooltipHtml = tooltipEntry
     ? `<div class="exec-gantt-tooltip" data-exec-gantt-tooltip="1" data-tooltip-node="${esc(tooltipEntry.nodeId)}" role="status" aria-live="polite">${renderGanttTooltipInnerHtml(tooltipEntry, str)}</div>`
     : ''
@@ -1009,10 +1015,6 @@ function graphLooksRich(graph: ExecutionGraph): boolean {
 
 function resolveSelection(graph: ExecutionGraph): string | null {
   const itemKey = currentDrawerItemKey()
-  if (panelState.execGraphGanttHoverItemKey !== itemKey) {
-    panelState.execGraphGanttHoverNodeId = null
-    panelState.execGraphGanttHoverItemKey = null
-  }
   const selected = panelState.execGraphSelectedNodeId
   const sameItem = panelState.execGraphSelectionItemKey === itemKey
   const selectedValid = Boolean(selected) && graph.nodes.some((node) => node.id === selected)
@@ -1037,26 +1039,6 @@ export function setDrawerExecutionSelection(nodeId: string): void {
 
 export function setDrawerExecutionView(view: 'graph' | 'list'): void {
   panelState.execGraphView = view === 'list' ? 'list' : 'graph'
-}
-
-/** Registra a linha/fase ativa do Gantt e atualiza o tooltip no lugar quando possível. */
-export function setDrawerExecutionGanttHover(nodeId: string): boolean {
-  const clean = (nodeId ?? '').trim()
-  if (!clean) return false
-  panelState.execGraphGanttHoverNodeId = clean
-  panelState.execGraphGanttHoverItemKey = currentDrawerItemKey()
-  const tooltip = panelState.drawer.querySelector<HTMLElement>('[data-exec-gantt-tooltip="1"]')
-  if (!tooltip) return false
-  const templates = panelState.drawer.querySelectorAll<HTMLTemplateElement>(
-    'template[data-exec-gantt-tooltip-template]'
-  )
-  for (const template of Array.from(templates)) {
-    if ((template.getAttribute('data-exec-gantt-tooltip-template') ?? '') !== clean) continue
-    tooltip.innerHTML = template.innerHTML
-    tooltip.setAttribute('data-tooltip-node', clean)
-    return true
-  }
-  return false
 }
 
 export function renderExecutionGraphBlockHtml(args: {

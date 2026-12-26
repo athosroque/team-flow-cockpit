@@ -575,9 +575,16 @@ test('Item 179 edge 1: item concluído/cancelado omite Próximo passo e selo ao 
   assert.ok(runningHtml.includes('Próximo passo'))
   assert.ok(runningHtml.includes('data-drawer-live-chip="1"'))
   assert.equal((runningHtml.match(/data-telemetry-badge="live"/g) ?? []).length, 2)
-  assert.ok(runningHtml.includes('exec-inspector-telemetry is-live'))
-  assert.ok(runningHtml.includes('data-telemetry-state="live"'))
-  assert.ok(runningHtml.includes('>ao vivo<'))
+  harness.drawer.dispatch('click', {
+    target: new MockElement({ dataset: { execGanttRow: 'worker:ctx_run' } }),
+    preventDefault: () => undefined,
+    stopPropagation: () => undefined
+  })
+  await harness.flush()
+  const liveInspectorHtml = harness.drawer.innerHTML
+  assert.ok(liveInspectorHtml.includes('exec-inspector-telemetry is-live'))
+  assert.ok(liveInspectorHtml.includes('data-telemetry-state="live"'))
+  assert.ok(liveInspectorHtml.includes('>ao vivo<'))
   harness.closeDrawer()
 })
 
