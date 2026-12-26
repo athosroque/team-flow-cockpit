@@ -2559,6 +2559,103 @@ test('Item 179 edge 1: tempo efetivo real exclui pausa em Planned e conta ondas 
   }
 })
 
+test('item-insights-reader: Item #182 distribui tempo sobre executionDurationMs efetivo sem somar fila Planned', async () => {
+  const fx = createFixture({ withOpencode: false })
+  try {
+    const start = T(0, 0, 0)
+    const insertedAt = T(0, 34, 0)
+    const closedAt = T(0, 90, 0)
+    insertItem(fx, {
+      uid: 'uid-181',
+      number: 181,
+      title: 'Item com fila em Planned',
+      status: 'done',
+      createdAtMs: start,
+      updatedAtMs: closedAt,
+      closedAtMs: closedAt,
+      lastActivityAtMs: closedAt
+    })
+    insertEvent(fx, {
+      id: 1,
+      uid: 'uid-181',
+      kind: 'status',
+      data: { from: 'Planned', to: 'In Progress' },
+      createdAtMs: insertedAt
+    })
+    insertEvent(fx, {
+      id: 2,
+      uid: 'uid-181',
+      kind: 'status',
+      data: { from: 'In Progress', to: 'Done' },
+      createdAtMs: closedAt
+    })
+    insertContext(fx, {
+      id: 'ctx_w181',
+      status: 'completed',
+      dispatchedAtMs: T(0, 36, 0),
+      completedAtMs: T(0, 78, 0),
+      originRef: 'bot-item:uid-181'
+    })
+    const validatorSession = 'dddddddd-dddd-dddd-dddd-dddddddddddd'
+    insertDomainRecord(fx, validatorSession, {
+      provider: 'opencode',
+      location: { launchDirectory: 'C:\\Users\\athos\\.orca\\bots\\validador-entregas' }
+    })
+    const coord = 'orca_session_id:eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee'
+    const validator = `orca_session_id:${validatorSession}`
+    insertMessage(fx, {
+      id: 'msg_q181',
+      from: coord,
+      to: validator,
+      subject: 'Validar Item #181',
+      body: 'Item #181 pronto para revisão',
+      type: 'question',
+      createdAtMs: T(0, 79, 0)
+    })
+    insertMessage(fx, {
+      id: 'msg_r181',
+      from: validator,
+      to: coord,
+      subject: 'Re: Validar Item #181',
+      body: 'Ok',
+      type: 'status',
+      threadId: 'msg_q181',
+      replyTo: 'msg_q181',
+      createdAtMs: T(0, 82, 0)
+    })
+
+    const result = await readItemInsights(
+      { itemNumber: 181 },
+      { paths: fx.paths, nowMs: T(2, 0, 0), bots: [] }
+    )
+    assert.equal(result.found, true)
+    const executionMs = 56 * 60_000
+    assert.equal(result.time.totalMs, 90 * 60_000)
+    assert.equal(result.time.executionDurationMs, executionMs)
+    assert.equal(result.time.queueDurationMs, 34 * 60_000)
+    assert.equal(result.time.executionStartedAtMs, insertedAt)
+    assert.equal(result.time.executionEndedAtMs, closedAt)
+    const bucket = (key: string) => result.time.buckets.find((entry) => entry.key === key)
+    const workersBucket = bucket('workers')
+    const validatorBucket = bucket('validator')
+    const coordBucket = bucket('coordination')
+    assert.equal(workersBucket?.ms, 42 * 60_000)
+    assert.equal(workersBucket?.pct, 75)
+    assert.equal(validatorBucket?.ms, 3 * 60_000)
+    assert.equal(validatorBucket?.pct, 5.4)
+    assert.equal(coordBucket?.ms, 11 * 60_000)
+    assert.equal(coordBucket?.pct, 19.6)
+    assert.equal(result.time.coordinationMs, 11 * 60_000)
+    const bucketMsSum = result.time.buckets.reduce((sum, entry) => sum + (entry.ms ?? 0), 0)
+    assert.equal(bucketMsSum, executionMs)
+    assert.notEqual(bucketMsSum, 88 * 60_000)
+    assert.notEqual(coordBucket?.ms, 43 * 60_000)
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
 test('Item 179 edge 2: handoff paralelo de outro assunto é descartado no leitor', async () => {
   const fx = createFixture({ withOpencode: false })
   try {

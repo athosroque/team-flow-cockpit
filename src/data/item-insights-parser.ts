@@ -1362,8 +1362,11 @@ function clampIntervals(
  *   já coberto pelos concluídos (`subtractTimeIntervals`);
  * - validador/CI: uniões próprias, recortadas à janela do item e descontando a união
  *   já coberta por workers (validador) e por workers ∪ validador (CI);
- * - `coordinationMs`: `totalMs - união de todas as fases medidas (workers concluídos ∪
- *   em curso ∪ validador ∪ CI)`, clampado em `>= 0`; nunca absorve worker em curso.
+ * - `coordinationMs`: `effectiveMs - união de todas as fases medidas (workers concluídos ∪
+ *   em curso ∪ validador ∪ CI)`, clampado em `>= 0`; nunca absorve worker em curso;
+ * - `effectiveMs = executionDurationMs` quando disponível e > 0 (fallback `totalMs`):
+ *   intervalos são recortados a `[executionStartedAtMs, executionEndedAtMs]` e todos os
+ *   buckets/percentuais somam 100% do tempo efetivo, sem incluir fila `Planned`.
  */
 export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemInsightTime {
   const start = input.windowStartMs
@@ -1396,28 +1399,65 @@ export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemIns
       ...(notes.length > 0 ? { notes } : {})
     }
   }
-  const completedClamped = clampIntervals(input.workerIntervals, windowStartMs, windowEndMs)
+  const timeline = computeItemExecutionTimeline({
+    windowStartMs,
+    windowEndMs,
+    initialStatus: input.initialStatus,
+    transitions: input.statusTransitions
+  })
+  const executionDurationMs = timeline.executionDurationMs
+  const hasExecutionDuration =
+    typeof executionDurationMs === 'number' &&
+    Number.isFinite(executionDurationMs) &&
+    executionDurationMs > 0
+  const effectiveMs = hasExecutionDuration ? (executionDurationMs as number) : totalMs
+  const effectiveStartMs =
+    hasExecutionDuration &&
+    typeof timeline.executionStartedAtMs === 'number' &&
+    Number.isFinite(timeline.executionStartedAtMs)
+      ? Math.max(windowStartMs, timeline.executionStartedAtMs)
+      : windowStartMs
+  const effectiveEndMs =
+    hasExecutionDuration &&
+    typeof timeline.executionEndedAtMs === 'number' &&
+    Number.isFinite(timeline.executionEndedAtMs)
+      ? Math.min(windowEndMs, timeline.executionEndedAtMs)
+      : windowEndMs
+  const completedClamped = clampIntervals(input.workerIntervals, effectiveStartMs, effectiveEndMs)
   const inProgressClamped = clampIntervals(
     input.workerInProgressIntervals,
-    windowStartMs,
-    windowEndMs
+    effectiveStartMs,
+    effectiveEndMs
   )
-  const validatorClamped = clampIntervals(input.validatorIntervals, windowStartMs, windowEndMs)
-  const ciClamped = clampIntervals(input.ciIntervals, windowStartMs, windowEndMs)
+  const validatorClamped = clampIntervals(input.validatorIntervals, effectiveStartMs, effectiveEndMs)
+  const ciClamped = clampIntervals(input.ciIntervals, effectiveStartMs, effectiveEndMs)
 
   const completedMerged = mergeTimeIntervals(completedClamped)
-  const workersCompletedMs = sumIntervals(completedMerged)
+  const workersCompletedRawMs = sumIntervals(completedMerged)
   const inProgressMerged = mergeTimeIntervals(inProgressClamped)
   const inProgressOnly = subtractTimeIntervals(inProgressMerged, completedMerged)
-  const inProgressMs = sumIntervals(inProgressOnly)
+  const inProgressRawMs = sumIntervals(inProgressOnly)
   const workersAllMerged = mergeTimeIntervals([...completedMerged, ...inProgressMerged])
   const validatorMerged = mergeTimeIntervals(validatorClamped)
   const validatorOnly = subtractTimeIntervals(validatorMerged, workersAllMerged)
-  const validatorMs = sumIntervals(validatorOnly)
+  const validatorRawMs = sumIntervals(validatorOnly)
   const ciMerged = mergeTimeIntervals(ciClamped)
   const ciCovered = mergeTimeIntervals([...workersAllMerged, ...validatorMerged])
   const ciOnly = subtractTimeIntervals(ciMerged, ciCovered)
-  const ciMs = sumIntervals(ciOnly)
+  const ciRawMs = sumIntervals(ciOnly)
+
+  // Clamp final para que a soma das fases medidas nunca exceda o tempo efetivo
+  // (pausas internas dentro de [executionStartedAtMs, executionEndedAtMs] não viram fase).
+  let remainingMs = effectiveMs
+  const capMs = (value: number): number => {
+    const capped = Math.max(0, Math.min(value, remainingMs))
+    remainingMs -= capped
+    return capped
+  }
+  const workersCompletedMs = capMs(workersCompletedRawMs)
+  const inProgressMs = capMs(inProgressRawMs)
+  const validatorMs = capMs(validatorRawMs)
+  const ciMs = capMs(ciRawMs)
 
   const pushBucket = (
     key: 'workers' | 'inProgress' | 'validator' | 'ci',
@@ -1433,7 +1473,7 @@ export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemIns
     buckets.push({
       key,
       ms,
-      pct: roundPercent(ms, totalMs),
+      pct: roundPercent(ms, effectiveMs),
       intervalCount: intervals.length
     })
   }
@@ -1442,7 +1482,7 @@ export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemIns
     buckets.push({
       key: 'inProgress',
       ms: inProgressMs,
-      pct: roundPercent(inProgressMs, totalMs),
+      pct: roundPercent(inProgressMs, effectiveMs),
       intervalCount: inProgressClamped.length
     })
   }
@@ -1450,7 +1490,7 @@ export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemIns
   pushBucket('ci', ciClamped, ciMs, 'CI')
 
   const toolActiveMerged = workersAllMerged
-  const toolActiveDurationMs = sumIntervals(toolActiveMerged)
+  const toolActiveDurationMs = Math.min(sumIntervals(toolActiveMerged), effectiveMs)
   const measuredUnion = mergeTimeIntervals([
     ...completedMerged,
     ...inProgressMerged,
@@ -1459,12 +1499,15 @@ export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemIns
   ])
   const unionMs = sumIntervals(measuredUnion)
   const rawMeasuredMs =
-    workersCompletedMs +
+    workersCompletedRawMs +
     sumIntervals(inProgressMerged) +
     sumIntervals(validatorMerged) +
     sumIntervals(ciMerged)
-  const coordinationMs = Math.max(0, totalMs - unionMs)
-  const coordinationPct = roundPercent(coordinationMs, totalMs)
+  const coordinationMs = Math.max(
+    0,
+    effectiveMs - (workersCompletedMs + inProgressMs + validatorMs + ciMs)
+  )
+  const coordinationPct = roundPercent(coordinationMs, effectiveMs)
   buckets.push({
     key: 'coordination',
     ms: coordinationMs,
@@ -1477,12 +1520,6 @@ export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemIns
   if (completedClamped.length === 0 && inProgressClamped.length === 0) pendingPhases.push('workers')
   if (validatorClamped.length === 0) pendingPhases.push('validator')
   if (ciClamped.length === 0) pendingPhases.push('ci')
-  const timeline = computeItemExecutionTimeline({
-    windowStartMs,
-    windowEndMs,
-    initialStatus: input.initialStatus,
-    transitions: input.statusTransitions
-  })
   return {
     windowStartMs,
     windowEndMs,
