@@ -876,3 +876,52 @@ test('Item 173: árvore limpa com fio 1.5px, ramo 16px, dot verde/âmbar e subca
   )
   assert.equal(hasRule(rules, '.thread.is-worker-linked'), false)
 })
+
+test('Item 175: header de Handoff roxo, anel do remetente e Tarefas com largura total', () => {
+  const rules = parseRules(css)
+  const handoffCard = declarationsFor(rules, '.bot-card[data-activity-tone="handoff"]', 920)
+  assert.equal(handoffCard.get('--bot-activity-color'), 'var(--tf-bot-handoff)')
+  assert.equal(handoffCard.get('--bot-activity-ink'), 'var(--tf-bot-handoff-ink)')
+  assert.equal(
+    declarationsFor(
+      rules,
+      '.bot-card[data-activity-tone="handoff"]:not(.bot-state-needs):not(.bot-state-blocked)',
+      920
+    ).get('border-left-color'),
+    'var(--tf-bot-handoff)'
+  )
+  const handoffPill = declarationsFor(rules, '.pill.bot-activity-pill-handoff', 920)
+  assert.equal(handoffPill.get('color'), 'var(--tf-bot-handoff-ink)')
+  assert.match(handoffPill.get('background') ?? '', /var\(--tf-bot-handoff\)/)
+  assert.match(handoffPill.get('border') ?? '', /var\(--tf-bot-handoff\)/)
+
+  assert.match(
+    css,
+    /\.bot-card \.bot-avatar-hit\.bot-avatar-needs \.avatar,\s*\.bot-card:not\(\[data-activity-tone="idle"\]\) \.bot-avatar-hit\.bot-avatar-needs \.avatar\s*\{[^}]*box-shadow:\s*0 0 0 2px var\(--tf-needs\), 0 0 0 4px color-mix\(in srgb, var\(--tf-needs\) 22%, transparent\);[^}]*animation:\s*none;/s
+  )
+
+  for (const selector of [
+    '.bot-secondary-chat-row[data-chat-kind="handoff"] .bot-secondary-chat-origin-link .chat-origin-avatar',
+    '.bot-secondary-chat-row[data-chat-kind="handoff"] .bot-secondary-chat-origin-static .chat-origin-avatar'
+  ]) {
+    const ring = declarationsFor(rules, selector, 920)
+    assert.match(ring.get('box-shadow') ?? '', /var\(--tf-bot-handoff\)/, `${selector} precisa de anel roxo`)
+    assert.equal(/--tf-bot-green|--tf-bot-worker/.test(ring.get('box-shadow') ?? ''), false)
+  }
+  for (const selector of [
+    '.bot-secondary-chat-row[data-chat-kind="chat"] .bot-secondary-chat-origin-link .chat-origin-avatar',
+    '.bot-secondary-chat-row[data-chat-kind="chat"] .bot-secondary-chat-origin-static .chat-origin-avatar'
+  ]) {
+    const ring = declarationsFor(rules, selector, 920)
+    assert.match(ring.get('box-shadow') ?? '', /var\(--tf-bot-chat\)/, `${selector} precisa de anel azul`)
+  }
+
+  const list = declarationsFor(rules, '.task-checklist-list', 920)
+  assert.equal(list.get('width'), '100%')
+  const item = declarationsFor(rules, '.task-checklist-item', 920)
+  assert.equal(item.get('width'), '100%')
+  const text = declarationsFor(rules, '.task-checklist-text', 920)
+  assert.equal(text.get('width'), '100%')
+  assert.equal(text.get('white-space'), 'normal')
+  assert.equal(text.get('overflow-wrap'), 'anywhere')
+})

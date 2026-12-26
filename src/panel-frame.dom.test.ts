@@ -2999,7 +2999,8 @@ test('Item 170: chats-pai acima e workers órfãos preservados; patchTelemetryDo
 
     clickDom(dom, { toggleThread: 'ctx_click_worker' })
     const expandedHtml = dom.root.innerHTML
-    assert.ok(expandedHtml.includes('thread-body:ctx_click_worker'))
+    assert.equal(expandedHtml.includes('data-toggle-thread="ctx_click_worker"'), false)
+    assert.equal(expandedHtml.includes('thread-body:ctx_click_worker'), false)
     assert.ok(expandedHtml.includes('data-bot-chart-toggle="bot-click" aria-expanded="true"'))
 
     const next = JSON.parse(JSON.stringify(item152Snapshot())) as TelemetrySnapshot
@@ -3009,7 +3010,6 @@ test('Item 170: chats-pai acima e workers órfãos preservados; patchTelemetryDo
     dom.emitSnapshot(next)
     const patchedHtml = dom.root.innerHTML
     assert.equal(patchedHtml, expandedHtml)
-    assert.ok(patchedHtml.includes('thread-body:ctx_click_worker'))
     assert.ok(patchedHtml.includes('data-bot-chart-toggle="bot-click" aria-expanded="true"'))
     const patchedCard = sliceCard(patchedHtml, 'bot-click')
     assert.ok(
@@ -3139,21 +3139,8 @@ test('Item 152: chats paralelos, worker e Item clicáveis; seta e pílula ctx ap
     assert.ok(dom.requests.find((request) => request.name === 'action:open-bot'))
 
     dom.requests.length = 0
-    let togglePrevented = 0
-    let toggleStopped = 0
-    const toggleTarget = new MockElement({ dataset: { toggleThread: 'ctx_click_worker' } })
-    dom.root.dispatch('click', {
-      target: toggleTarget,
-      preventDefault: () => {
-        togglePrevented += 1
-      },
-      stopPropagation: () => {
-        toggleStopped += 1
-      }
-    })
-    assert.equal(togglePrevented, 1)
-    assert.equal(toggleStopped, 1)
-    assert.equal(dom.root.innerHTML.includes('thread-body:ctx_click_worker'), true)
+    assert.equal(dom.root.innerHTML.includes('data-toggle-thread="ctx_click_worker"'), false)
+    assert.equal(dom.root.innerHTML.includes('thread-body:ctx_click_worker'), false)
     assert.equal(
       dom.requests.some((request) => request.name === 'action:open-bot' || request.name === 'action:open-workspace'),
       false
@@ -4990,6 +4977,8 @@ test('Item 170: patchTelemetryDom preserva Tools, ctx/Gráfico e Tarefas dos wor
     clickDom(dom, { toggleToolLog: 'ctx_h1' })
     clickDom(dom, { toggleThreadTasks: 'worker:ctx_h1' })
     const expandedHtml = dom.root.innerHTML
+    assert.equal(expandedHtml.includes('data-toggle-thread="ctx_h1"'), false)
+    assert.equal(sliceThread(expandedHtml, 'ctx_h1').includes('thread-body'), false)
     assert.ok(expandedHtml.includes('data-thread-chart-panel="ctx_h1"'))
     assert.ok(expandedHtml.includes('data-toggle-thread-chart="ctx_h1" aria-expanded="true"'))
     assert.ok(expandedHtml.includes('thread-tool-log:ctx_h1'))
@@ -5013,6 +5002,8 @@ test('Item 170: patchTelemetryDom preserva Tools, ctx/Gráfico e Tarefas dos wor
     assert.ok(patchedSlot.includes('ctx 5% · 7r'))
     const patched = sliceCard(dom.root.innerHTML, 'bot-orca-dev')
     assert.equal(dom.root.innerHTML, expandedHtml)
+    assert.equal(patched.includes('data-toggle-thread="ctx_h1"'), false)
+    assert.equal(sliceThread(patched, 'ctx_h1').includes('thread-body'), false)
     assert.ok(patched.includes('data-chat-children="recent:bot-orca-dev"'))
     assert.ok(patched.includes('data-thread-key="ctx_h1"'))
     assert.ok(patched.includes('data-thread-key="ctx_h2"'))
@@ -5074,6 +5065,201 @@ test('Item 167: summaryOnly ou steps vazio vira badge estático sem button, care
     assert.ok(html.includes('☑ 0/2'))
     assert.ok(html.includes('Resumo compactado pelo orçamento do snapshot'))
     assert.equal(html.includes('task-checklist-card'), false)
+  } finally {
+    dom.dispose()
+  }
+})
+
+function item175HandoffSnapshot(): TelemetrySnapshot {
+  const sender = makeBot({
+    id: 'bot-lead-175',
+    name: 'Team lead',
+    avatar: { kind: 'asset', src: 'assets/bot-mascots/A1.svg' },
+    accentHex: '#6d28d9'
+  })
+  const chatId = 'chat-handoff-175'
+  const dispatchId = `session:bot-handoff-175:${chatId}`
+  const mailPrompt =
+    '──── From: Agente Orca (handoff) ────\nSubject: Revisar entrega do item 175\nTrecho complementar util do pedido'
+  const sessionBase = item145Worker(
+    'bot-handoff-175',
+    'Orca-Dev',
+    dispatchId,
+    'antigravity',
+    'Team lead: Revisar entrega do item 175'
+  )
+  const session: WorkerExecution = {
+    ...sessionBase,
+    kind: 'session',
+    homeChat: false,
+    chatId,
+    title: 'Team lead: Revisar entrega do item 175',
+    fullTitle: 'Team lead: Revisar entrega do item 175',
+    prompt: mailPrompt,
+    fullPrompt: mailPrompt,
+    workspaceId: 'ws-handoff-175',
+    workspaceLabel: 'Orca-Dev',
+    effort: 'HIGH',
+    originSessionId: 'origin-session-175'
+  }
+  delete (session as { worktreeBranch?: string }).worktreeBranch
+  const fallbackSessionBase = item145Worker(
+    'bot-handoff-175',
+    'Orca-Dev',
+    'session:bot-handoff-175:chat-direct-175',
+    'antigravity',
+    'Chat sem remetente identificavel'
+  )
+  const fallbackSession: WorkerExecution = {
+    ...fallbackSessionBase,
+    kind: 'session',
+    homeChat: false,
+    chatId: 'chat-direct-175',
+    title: 'Chat sem remetente identificavel',
+    fullTitle: 'Chat sem remetente identificavel',
+    prompt: '──── From: Agente Orca (handoff) ────\nSubject: Assunto sem remetente\ncorpo',
+    fullPrompt: '──── From: Agente Orca (handoff) ────\nSubject: Assunto sem remetente\ncorpo',
+    workspaceId: 'ws-direct-175',
+    workspaceLabel: 'Orca-Dev',
+    effort: 'HIGH'
+  }
+  delete (fallbackSession as { worktreeBranch?: string }).worktreeBranch
+  const bot = makeBot({
+    id: 'bot-handoff-175',
+    name: 'Orca-Dev',
+    agent: 'antigravity',
+    rawAgent: 'antigravity/gemini-4-neon',
+    liveProvider: 'antigravity',
+    modelLabel: 'Antigravity · gemini-4-neon',
+    effort: 'HIGH',
+    liveState: 'working',
+    chatRounds: item145CleanSeries(),
+    chatTelemetryAvailable: true,
+    hasLocalTelemetry: true,
+    modelContextLimit: 1_000_000,
+    activeWorkers: [session, fallbackSession],
+    recentNonHomeChat: {
+      sessionId: chatId,
+      chatId,
+      title: 'Team lead: Revisar entrega do item 175',
+      hostId: 'local',
+      contextPct: 8,
+      roundsCount: 2,
+      activityAtMs: NOW - 5_000,
+      lastActivityAtMs: NOW - 5_000,
+      activityAt: brt(NOW - 5_000),
+      isActive: true,
+      isRunning: true,
+      status: 'active',
+      originSessionId: 'origin-session-175'
+    },
+    lastActivityAtMs: NOW - 5_000,
+    lastActivityAt: brt(NOW - 5_000)
+  })
+  const directBot = makeBot({
+    id: 'bot-direct-175',
+    name: 'Direto-175',
+    liveState: 'working',
+    chatRounds: item145CleanSeries(),
+    recentNonHomeChat: {
+      sessionId: 'chat-direct-live-175',
+      chatId: 'chat-direct-live-175',
+      title: 'Nova tarefa direta 175',
+      hostId: 'local',
+      contextPct: 10,
+      roundsCount: 2,
+      activityAtMs: NOW - 4_000,
+      lastActivityAtMs: NOW - 4_000,
+      activityAt: brt(NOW - 4_000),
+      isActive: true,
+      isRunning: true,
+      status: 'active'
+    },
+    lastActivityAtMs: NOW - 4_000,
+    lastActivityAt: brt(NOW - 4_000)
+  })
+  return {
+    generatedAtMs: NOW,
+    revision: 175,
+    bots: [sender, bot, directBot],
+    sessionBots: {},
+    items: [],
+    edges: [],
+    summary: {
+      needsYou: 0,
+      inProgress: 0,
+      waiting: 0,
+      activeWorkersLocal: 1,
+      activeWorkersSsh: 0
+    },
+    warnings: []
+  }
+}
+
+test('Item 175: header de Handoff roxo, bloco expandido com remetente real e sem ruido, Tarefas sem caret orfao', async () => {
+  const snapshot = item175HandoffSnapshot()
+  const dom = createDom(snapshot)
+  await mountPanelFrameFresh('item175-handoff')
+  for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+    await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+  }
+  try {
+    let html = dom.root.innerHTML
+    const botCard = sliceCard(html, 'bot-handoff-175')
+    assert.ok(botCard.includes('data-activity-tone="handoff"'))
+    assert.ok(botCard.includes('● Handoff ativo'))
+    assert.ok(botCard.includes('bot-activity-pill-handoff'))
+    assert.equal(botCard.includes('● Novo chat ativo'), false)
+    const directInitial = sliceCard(html, 'bot-direct-175')
+    assert.ok(directInitial.includes('data-activity-tone="chat"'))
+    assert.ok(directInitial.includes('● Novo chat ativo'))
+
+    clickDom(dom, { toggleThread: 'session:bot-handoff-175:chat-handoff-175' })
+    html = dom.root.innerHTML
+    let thread = sliceThread(html, 'session:bot-handoff-175:chat-handoff-175')
+    assert.ok(thread.includes('class="thread-body"'))
+    assert.ok(thread.includes('pedido-mail'))
+    assert.ok(thread.includes('class="pedido-mail-name" title="Team lead">Team lead</span>'))
+    assert.ok(thread.includes('pedido-mail-avatar-slot'))
+    assert.ok(thread.includes('../assets/bot-mascots/A1.svg'))
+    assert.equal(thread.includes('Agente Orca'), false)
+    assert.equal(thread.includes('pedido-mail-avatar-fallback'), false)
+    assert.equal(thread.includes('pedido-mail-subject'), false)
+    assert.ok(thread.includes('pedido-mail-extra'))
+    assert.ok(thread.includes('Trecho complementar util do pedido'))
+    assert.equal(thread.includes('thread-model'), false)
+    assert.equal(thread.includes('🌿'), false)
+    assert.equal(thread.includes('thread-ws'), false)
+
+    const next = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
+    next.revision = 176
+    next.generatedAtMs = NOW + 5_000
+    const nextBot = next.bots.find((entry) => entry.id === 'bot-handoff-175')!
+    const nextSession = nextBot.activeWorkers.find(
+      (entry) => entry.dispatchId === 'session:bot-handoff-175:chat-handoff-175'
+    )!
+    nextSession.worktreeBranch = 'feat/item175-handoff'
+    nextSession.modelLabel = 'OpenCode Go · deepseek-v4.1-flash'
+    nextSession.effort = 'MAX'
+    const nextDirect = next.bots.find((entry) => entry.id === 'bot-direct-175')!
+    nextDirect.recentNonHomeChat!.title = 'Team lead: Handoff ativo do item 175'
+    dom.emitSnapshot(next)
+    html = dom.root.innerHTML
+    const directPatched = sliceCard(html, 'bot-direct-175')
+    assert.ok(directPatched.includes('data-activity-tone="handoff"'))
+    assert.ok(directPatched.includes('● Handoff ativo'))
+    assert.ok(directPatched.includes('bot-activity-pill-handoff'))
+    assert.equal(directPatched.includes('● Novo chat ativo'), false)
+    thread = sliceThread(html, 'session:bot-handoff-175:chat-handoff-175')
+    assert.ok(thread.includes('thread-model'))
+    assert.ok(thread.includes('v4.1 Flash'))
+    assert.ok(thread.includes('🌿 <span class="thread-ws-name">feat/item175-handoff</span>'))
+
+    clickDom(dom, { toggleThread: 'session:bot-handoff-175:chat-direct-175' })
+    html = dom.root.innerHTML
+    const fallbackThread = sliceThread(html, 'session:bot-handoff-175:chat-direct-175')
+    assert.ok(fallbackThread.includes('class="pedido-mail-name" title="Agente Orca">Agente Orca</span>'))
+    assert.ok(fallbackThread.includes('pedido-mail-avatar-fallback'))
   } finally {
     dom.dispose()
   }

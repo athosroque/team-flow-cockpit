@@ -279,7 +279,7 @@ test('cenário 3 — novo chat ativo sem worker: prioridade chat azul, rótulo �
   assert.equal(pt.activeChatStatusLabel, '● ativo · 2m')
 
   const en = deriveBotCardActivity({ bot: withSession, nowMs: NOW, locale: 'en' })
-  assert.deepEqual(en.headerPills, [{ tone: 'chat', kind: 'chat', text: '● Task chat active' }])
+  assert.deepEqual(en.headerPills, [{ tone: 'chat', kind: 'chat', text: '● Active chat' }])
   assert.equal(en.activeChatStatusLabel, '● active · 2m')
 
   const sessionOnly = bot({
@@ -754,7 +754,9 @@ test('i18n item 160 — chaves pt-BR/en e tradução de DOM sem regressão de Ho
   assert.equal(pt.botCardHomeActive, '● Home ativa')
   assert.equal(en.botCardHomeActive, '● Home active')
   assert.equal(pt.botCardChatActive, '● Novo chat ativo')
-  assert.equal(en.botCardChatActive, '● Task chat active')
+  assert.equal(pt.botCardHandoffActive, '● Handoff ativo')
+  assert.equal(en.botCardChatActive, '● Active chat')
+  assert.equal(en.botCardHandoffActive, '● Active handoff')
   assert.equal(pt.botCardWorkerTag, '⚡ WORKER')
   assert.equal(en.botCardWorkerTag, '⚡ WORKER')
   assert.equal(pt.botCardWorkerActive(1), '⚡ 1 worker ativo')
@@ -777,7 +779,8 @@ test('i18n item 160 — chaves pt-BR/en e tradução de DOM sem regressão de Ho
   assert.equal(en.botCardHomeScopePrefix, 'Home')
 
   assert.equal(translateUiTextToEnglish('● Home ativa'), '● Home active')
-  assert.equal(translateUiTextToEnglish('● Novo chat ativo'), '● Task chat active')
+  assert.equal(translateUiTextToEnglish('● Novo chat ativo'), '● Active chat')
+  assert.equal(translateUiTextToEnglish('● Handoff ativo'), '● Active handoff')
   assert.equal(translateUiTextToEnglish('⚡ 1 worker ativo'), '⚡ 1 active worker')
   assert.equal(translateUiTextToEnglish('⚡ 2 workers ativos'), '⚡ 2 active workers')
   assert.equal(translateUiTextToEnglish('● ativo · 2m'), '● active · 2m')
@@ -1552,4 +1555,142 @@ test('homeActive determinístico: liveState working sozinho nunca ativa a Home; 
   assert.deepEqual(homeDerived.headerPills, [
     { tone: 'home', kind: 'home', text: '● Home ativa' }
   ])
+})
+
+test('Item 175: handoff ativo vira header roxo, chat direto fica azul e worker ativo prevalece verde', () => {
+  const sender = bot({ id: 'bot-lead', name: 'Team lead', folder: 'team-lead' })
+  const handoffBot = bot({
+    id: 'bot-target',
+    name: 'Alvo',
+    recentNonHomeChat: recentChat({
+      chatId: 'chat-handoff',
+      title: 'Team lead: Revisar entrega do item 175',
+      isRunning: true
+    }),
+    lastActivityAtMs: NOW - 5_000
+  })
+  const handoffPt = deriveBotCardActivity({
+    bot: handoffBot,
+    bots: [handoffBot, sender],
+    nowMs: NOW,
+    locale: 'pt-BR'
+  })
+  assert.equal(handoffPt.priorityTone, 'handoff')
+  assert.equal(handoffPt.activeChatKind, 'handoff')
+  assert.deepEqual(handoffPt.headerPills, [
+    { tone: 'handoff', kind: 'handoff', text: '● Handoff ativo' }
+  ])
+  const handoffEn = deriveBotCardActivity({
+    bot: handoffBot,
+    bots: [handoffBot, sender],
+    nowMs: NOW,
+    locale: 'en'
+  })
+  assert.deepEqual(handoffEn.headerPills, [
+    { tone: 'handoff', kind: 'handoff', text: '● Active handoff' }
+  ])
+
+  const sessionHandoffBot = bot({
+    id: 'bot-target',
+    name: 'Alvo',
+    recentNonHomeChat: recentChat({
+      chatId: 'chat-session-handoff',
+      title: 'Validar contrato da API v2',
+      isRunning: true
+    }),
+    activeWorkers: [
+      childChatSession('chat-session-handoff', {
+        parentBotId: 'bot-target',
+        parentBotName: 'Alvo',
+        title: 'Team lead: Validar contrato da API v2',
+        fullTitle: 'Team lead: Validar contrato da API v2',
+        state: 'working',
+        rawState: 'working'
+      })
+    ],
+    lastActivityAtMs: NOW - 5_000
+  })
+  const sessionHandoff = deriveBotCardActivity({
+    bot: sessionHandoffBot,
+    bots: [sessionHandoffBot, sender],
+    nowMs: NOW,
+    locale: 'pt-BR'
+  })
+  assert.equal(sessionHandoff.priorityTone, 'handoff')
+  assert.deepEqual(sessionHandoff.headerPills, [
+    { tone: 'handoff', kind: 'handoff', text: '● Handoff ativo' }
+  ])
+
+  const directBot = bot({
+    id: 'bot-target',
+    name: 'Alvo',
+    recentNonHomeChat: recentChat({
+      chatId: 'chat-direct',
+      title: 'Nova tarefa direta',
+      isRunning: true
+    }),
+    lastActivityAtMs: NOW - 5_000
+  })
+  const direct = deriveBotCardActivity({
+    bot: directBot,
+    bots: [directBot, sender],
+    nowMs: NOW,
+    locale: 'pt-BR'
+  })
+  assert.equal(direct.priorityTone, 'chat')
+  assert.equal(direct.activeChatKind, 'chat')
+  assert.deepEqual(direct.headerPills, [
+    { tone: 'chat', kind: 'chat', text: '● Novo chat ativo' }
+  ])
+
+  const workerPrevailsBot = bot({
+    ...handoffBot,
+    activeWorkers: [
+      runningWorker('ctx_handoff_worker', {
+        parentBotId: 'bot-target',
+        parentBotName: 'Alvo'
+      })
+    ]
+  })
+  const workerPrevails = deriveBotCardActivity({
+    bot: workerPrevailsBot,
+    bots: [workerPrevailsBot, sender],
+    nowMs: NOW,
+    locale: 'pt-BR'
+  })
+  assert.equal(workerPrevails.priorityTone, 'worker')
+  assert.deepEqual(
+    workerPrevails.headerPills.map((pill) => pill.kind),
+    ['worker']
+  )
+  assert.equal(workerPrevails.headerPills[0]?.text, '⚡ 1 worker ativo')
+
+  const oldHandoffDirectSession = bot({
+    id: 'bot-target',
+    name: 'Alvo',
+    recentNonHomeChat: recentChat({
+      chatId: 'chat-old-handoff',
+      title: 'Team lead: Handoff encerrado',
+      isRunning: false
+    }),
+    activeWorkers: [
+      childChatSession('chat-direct-live', {
+        parentBotId: 'bot-target',
+        parentBotName: 'Alvo',
+        title: 'Revisar algo direto',
+        fullTitle: 'Revisar algo direto',
+        state: 'working',
+        rawState: 'working'
+      })
+    ],
+    lastActivityAtMs: NOW - 5_000
+  })
+  const oldHandoffDirect = deriveBotCardActivity({
+    bot: oldHandoffDirectSession,
+    bots: [oldHandoffDirectSession, sender],
+    nowMs: NOW,
+    locale: 'pt-BR'
+  })
+  assert.equal(oldHandoffDirect.priorityTone, 'chat')
+  assert.equal(oldHandoffDirect.activeChatKind, 'chat')
 })

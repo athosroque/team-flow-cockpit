@@ -15,7 +15,7 @@ import {
 import { normalizeOrcaSessionId } from './orca-session'
 
 export const MAX_TASK_CHECKLIST_STEPS = 12
-export const MAX_TASK_TITLE_CHARS = 80
+export const MAX_TASK_TITLE_CHARS = 200
 export const MAX_TASK_CHECKLIST_BLOCK_BYTES = 32 * 1024
 
 export const TASK_CHECKLIST_SQL = `SELECT

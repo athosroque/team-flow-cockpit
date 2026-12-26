@@ -169,6 +169,7 @@ export interface PanelStrings {
   tasksSummaryOnlyHint: string
   botCardHomeActive: string
   botCardChatActive: string
+  botCardHandoffActive: string
   botCardWorkerTag: string
   botCardWorkerActive: (count: number) => string
   botCardChatStatus: (elapsed: string) => string
@@ -430,6 +431,7 @@ const PT_BR: PanelStrings = {
   tasksSummaryOnlyHint: 'Resumo compactado pelo orçamento do snapshot',
   botCardHomeActive: '● Home ativa',
   botCardChatActive: '● Novo chat ativo',
+  botCardHandoffActive: '● Handoff ativo',
   botCardWorkerTag: '⚡ WORKER',
   botCardWorkerActive: (count) =>
     count === 1 ? '⚡ 1 worker ativo' : `⚡ ${count} workers ativos`,
@@ -697,7 +699,8 @@ const EN: PanelStrings = {
   tasksMoreSteps: (count) => `+${count} more steps`,
   tasksSummaryOnlyHint: 'Compact summary due to snapshot budget',
   botCardHomeActive: '● Home active',
-  botCardChatActive: '● Task chat active',
+  botCardChatActive: '● Active chat',
+  botCardHandoffActive: '● Active handoff',
   botCardWorkerTag: '⚡ WORKER',
   botCardWorkerActive: (count) =>
     count === 1 ? '⚡ 1 active worker' : `⚡ ${count} active workers`,
@@ -1162,7 +1165,8 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/^Modelo real: (.+)$/, 'Actual model: $1')
     .replace(/^Pico de contexto: (.+)$/, 'Context peak: $1')
     .replace(/^● Home ativa$/, '● Home active')
-    .replace(/^● Novo chat ativo$/, '● Task chat active')
+    .replace(/^● Novo chat ativo$/, '● Active chat')
+    .replace(/^● Handoff ativo$/, '● Active handoff')
     .replace(/^⚡\s+1 worker ativo$/, '⚡ 1 active worker')
     .replace(/^⚡\s+(\d+)\s+workers ativos$/, '⚡ $1 active workers')
     .replace(/^● ativo( · .+)?$/, '● active$1')

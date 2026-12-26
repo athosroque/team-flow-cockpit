@@ -552,7 +552,6 @@ export function buildBotCardVisibility() {
     }),
     setup: {
       expandCharts: ['bot-vis-home-active'],
-      expandThreads: ['ctx_ui160_vis_worker'],
       clickAfterProbes: [
         '.bot-card[data-bot-card="bot-vis-delegation"] [data-bot-delegation-toggle]',
         '.bot-card[data-bot-card="bot-vis-multi-sender"] [data-bot-delegation-toggle]'
@@ -724,6 +723,21 @@ export function buildBotCardVisibility() {
         selector: '.bot-card',
         count: 1,
         attrs: { 'data-activity-tone': 'worker' }
+      },
+      {
+        id: 'handoff-worker-precedence-tone',
+        scopeBot: 'bot-vis-target',
+        selector: '.bot-card',
+        count: 1,
+        attrs: { 'data-activity-tone': 'worker' }
+      },
+      {
+        id: 'handoff-worker-precedence-pill',
+        scopeBot: 'bot-vis-target',
+        selector: '.bot-activity-head',
+        count: 1,
+        textIncludes: ['⚡ 1 worker ativo'],
+        textNotIncludes: ['Handoff ativo', 'Novo chat ativo']
       },
       {
         id: 'worker-pill',

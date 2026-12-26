@@ -708,6 +708,7 @@ export function deriveBotActiveDelegations(
     const derived = deriveBotCardActivity({
       bot,
       workers: bot.activeWorkers,
+      bots: input.snapshot.bots,
       nowMs: input.nowMs,
       locale: ctx.locale
     })
