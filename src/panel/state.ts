@@ -52,6 +52,9 @@ export type QuickFilter =
   | 'error'
 
 const FOCUS_MODE_STORAGE_KEY = 'team-flow-cockpit:focus-mode:v1'
+const ESTEIRA_VISIBILITY_STORAGE_KEY = 'team-flow-cockpit:esteira-visibility:v1'
+
+export type EsteiraVisibility = 'auto' | 'open' | 'collapsed'
 
 interface FocusModeStorageLike {
   getItem(key: string): string | null
@@ -96,6 +99,45 @@ export function saveFocusMode(enabled: boolean): void {
   }
 }
 
+function normalizeEsteiraVisibility(raw: string | null): EsteiraVisibility {
+  return raw === 'open' || raw === 'collapsed' || raw === 'auto' ? raw : 'auto'
+}
+
+export function loadSavedEsteiraVisibility(): EsteiraVisibility {
+  const storage = focusModeStorage()
+  if (!storage) return 'auto'
+  try {
+    return normalizeEsteiraVisibility(storage.getItem(ESTEIRA_VISIBILITY_STORAGE_KEY))
+  } catch {
+    return 'auto'
+  }
+}
+
+export function saveEsteiraVisibility(visibility: EsteiraVisibility): void {
+  const storage = focusModeStorage()
+  if (!storage) return
+  try {
+    storage.setItem(ESTEIRA_VISIBILITY_STORAGE_KEY, visibility)
+  } catch {
+    return
+  }
+}
+
+export function resolveEsteiraOpen(activeCount: number, visibility: EsteiraVisibility): boolean {
+  if (visibility === 'open') return true
+  if (visibility === 'collapsed') return false
+  return activeCount > 0
+}
+
+export function nextEsteiraVisibilityOnToggle(
+  activeCount: number,
+  visibility: EsteiraVisibility
+): EsteiraVisibility {
+  const isOpen = resolveEsteiraOpen(activeCount, visibility)
+  if (isOpen) return activeCount > 0 ? 'collapsed' : 'auto'
+  return activeCount === 0 ? 'open' : 'auto'
+}
+
 export interface PanelState {
   root: HTMLElement
   drawer: HTMLElement
@@ -121,6 +163,8 @@ export interface PanelState {
   diagPopoverOpen: boolean
   legendPopoverOpen: boolean
   focusMode: boolean
+  filtersDrawerOpen: boolean
+  esteiraVisibility: EsteiraVisibility
   expandedIdleBots: Set<string>
   expandedBotCharts: Set<string>
   expandedThreadCharts: Set<string>
@@ -217,6 +261,8 @@ function createPanelState(): PanelState {
     diagPopoverOpen: false,
     legendPopoverOpen: false,
     focusMode: loadSavedFocusMode(),
+    filtersDrawerOpen: false,
+    esteiraVisibility: loadSavedEsteiraVisibility(),
     expandedIdleBots: new Set<string>(),
     expandedBotCharts: new Set<string>(),
     expandedThreadCharts: new Set<string>(),

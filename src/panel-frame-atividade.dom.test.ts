@@ -301,7 +301,10 @@ function cssRule(css: string, selector: string): string {
 }
 
 test('Atividade UI: badges semânticos, origem/destino sem corte, contagens nas pills e chevron visível', async () => {
-  const storage = createStorage({ [PIPELINE_VIEW_STORAGE_KEY]: 'activity' })
+  const storage = createStorage({
+    [PIPELINE_VIEW_STORAGE_KEY]: 'activity',
+    'team-flow-cockpit:esteira-visibility:v1': 'open'
+  })
   const root = new MockElement({ id: 'root' })
   const drawer = new MockElement({ id: 'drawer' })
   const backdrop = new MockElement({ id: 'drawer-backdrop' })

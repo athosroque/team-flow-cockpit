@@ -499,6 +499,45 @@ export function visibleItems(items: TaskFlowItem[], bots: BotNode[]): TaskFlowIt
   })
 }
 
+export interface BacklogEntry {
+  item: TaskFlowItem
+  decision: BacklogDecision
+}
+
+export interface EsteiraSplit {
+  activeItems: TaskFlowItem[]
+  backlogEntries: BacklogEntry[]
+}
+
+/** Mesma regra de pipeline(snap): visibleItems + classification + decideBacklogPlacement. */
+export function splitEsteiraItems(snap: TelemetrySnapshot): EsteiraSplit {
+  const visible = visibleItems(snap.items, snap.bots)
+  const activeItems: TaskFlowItem[] = []
+  const backlogEntries: BacklogEntry[] = []
+  for (const item of visible) {
+    const classification = classificationOfItem(item, snap)
+    const placement = decideBacklogPlacement(
+      {
+        status: item.status,
+        key: itemOpenKey(item, snap),
+        activeWorkerNow: classification.hasActiveWorker
+      },
+      panelState.backlogState
+    )
+    const effective =
+      item.currentStage === classification.stage
+        ? item
+        : { ...item, currentStage: classification.stage }
+    if (placement.inBacklog) backlogEntries.push({ item: effective, decision: placement })
+    else activeItems.push(effective)
+  }
+  return { activeItems, backlogEntries }
+}
+
+export function esteiraActiveCount(snap: TelemetrySnapshot): number {
+  return splitEsteiraItems(snap).activeItems.length
+}
+
 export function botMatchesErrorQuickFilter(bot: BotNode): boolean {
   const kinds = botAttentionKinds(bot)
   const hasBlockedItem = openItemsOf(bot).some((item) => item.status === 'blocked')

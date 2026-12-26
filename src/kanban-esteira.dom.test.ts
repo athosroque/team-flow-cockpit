@@ -423,6 +423,7 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     assert.equal(html.includes('data-dom-key="human-gate"'), false)
 
     // 1b) Topbar e card do bot dono refletem Needs you (N > 0) e bot com 0 fica sem indicador.
+    assert.ok(html.includes('data-header-needs="1"'))
     assert.ok(html.includes('data-quick="needs"'))
     assert.ok(html.includes('data-needs-count="1"'))
     assert.ok(html.includes(' 1 Você'))
@@ -760,6 +761,10 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     clearedLead.needsYouCount = 0
     emitSnapshot(cleared)
     html = root.innerHTML
+    assert.equal(html.includes('data-header-needs="1"'), false)
+    assert.equal(html.includes('data-quick="needs"'), false)
+    clickRoot({ toggleFilters: '1' })
+    html = root.innerHTML
     assert.ok(html.includes('data-needs-count="0"'))
     assert.ok(html.includes('>0 Você'))
     assert.equal(html.includes('data-bot-needs-badge="bot-lead"'), false)
@@ -789,6 +794,9 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     emptySnap.items = []
     emptySnap.summary = { needsYou: 0, inProgress: 0, waiting: 0, activeWorkersLocal: 0, activeWorkersSsh: 0 }
     emitSnapshot(emptySnap)
+    html = root.innerHTML
+    assert.equal(html.includes('id="tac-esteira"'), false)
+    clickRoot({ toggleEsteira: '1' })
     html = root.innerHTML
     assert.ok(html.includes('Sem itens no filtro atual.'))
     assert.equal(html.includes('data-kb-item="'), false)
@@ -836,7 +844,10 @@ test('Kanban da esteira: marcação, chaves de reconciliação e CSS da Opção 
 
   // Filtros existentes da esteira alimentam o Kanban (mesma lista filtrada da tabela).
   const pipelineBlock = frame.slice(frame.indexOf('function pipeline('), frame.indexOf('function relativeAgo'))
-  assert.ok(pipelineBlock.includes('const visible = visibleItems(snap.items, snap.bots)'))
+  assert.ok(pipelineBlock.includes('splitEsteiraItems(snap)'))
+  const splitBlock = frame.slice(frame.indexOf('function splitEsteiraItems'), frame.indexOf('function esteiraActiveCount'))
+  assert.ok(splitBlock.includes('visibleItems(snap.items, snap.bots)'))
+  assert.ok(splitBlock.includes('decideBacklogPlacement('))
   assert.ok(pipelineBlock.includes('kanbanBoard(activeItems, snap)'))
   assert.ok(pipelineBlock.includes('pipelineRow(item, snap, handoffs)'))
   const boardBlock = frame.slice(frame.indexOf('function kanbanBoard('), frame.indexOf('function pipeline('))

@@ -124,6 +124,8 @@ export function currentViewKey(snap: TelemetrySnapshot): string {
     panelState.botStateFilter,
     panelState.hostFilter,
     panelState.focusMode,
+    panelState.filtersDrawerOpen,
+    panelState.esteiraVisibility,
     [...panelState.expandedIdleBots].sort(),
     [...panelState.expandedBotCharts].sort(),
     [...panelState.expandedThreadCharts].sort(),

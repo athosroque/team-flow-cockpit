@@ -98,12 +98,16 @@ test('Item 171 topbar: ? N Você âmbar clicável quando N > 0 e neutro em N = 0
   assert.ok(chip.includes('tf-needs-q'))
   assert.ok(chip.includes(' 1 Você'))
   assert.ok(chip.includes('title="Itens que dependem de Operador · clique para filtrar/focar Needs you"'))
+  assert.ok(chip.includes('data-header-needs="1"'))
+  assert.equal(topBar({ ...snap, items: [] }).includes('data-needs-count="0"'), false)
+  panelState.filtersDrawerOpen = true
   assert.ok(topBar({ ...snap, items: [] }).includes('data-needs-count="0"'))
   const emptyChip = needsChipHtml(topBar({ ...snap, bots: [botB], items: [] }))
   assert.ok(emptyChip.includes('is-zero'))
   assert.equal(emptyChip.includes('has-count'), false)
   assert.equal(emptyChip.includes('tf-needs-q'), false)
   assert.ok(emptyChip.includes('>0 Você'))
+  assert.equal(topBar({ ...snap, bots: [botB], items: [] }).includes('data-header-needs="1"'), false)
 
   panelState.quickFilter = 'needs'
   const activeChip = needsChipHtml(topBar(snap))

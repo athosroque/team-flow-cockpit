@@ -698,7 +698,11 @@ test('PR2 Estágio 1: painel principal com bots compactos, Modo Foco, header sep
     clickRoot(target({ toggleFocusMode: '1' }))
     dom.storage.failWrites = false
 
-    // 4) Header separa KPIs de status e chips de host; contadores de host são globais.
+    // 4) Header separa KPIs de status (gaveta Filtros) e chips de host; contadores de host são globais.
+    html = dom.root.innerHTML
+    assert.equal(html.includes('tac-chip-group-status'), false)
+    assert.ok(html.includes('data-toggle-filters="1"'))
+    clickRoot(target({ toggleFilters: '1' }))
     html = dom.root.innerHTML
     assert.ok(html.includes('tac-chip-group tac-chip-group-status'))
     assert.ok(html.includes('tac-chip-group tac-chip-group-host'))

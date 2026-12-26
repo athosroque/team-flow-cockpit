@@ -1,5 +1,5 @@
 import { ACTIVITY_FILTERS, activityActorParts, activityActorsText, activityBadgeLabel, activityBadgeTone, activityDateDividerLabel, countActivityFilters, filterActivityFeed, formatActivityFullDateTimeBrt, resolveActivityEventItemKey, resolveActivityEventOpenTarget, type ActivityEventOpenTarget } from '../data/activity-view'
-import { decideBacklogPlacement, type BacklogDecision, type BacklogKind } from '../data/backlog-esteira'
+import { type BacklogKind } from '../data/backlog-esteira'
 import { doneHistoryItemToDrawerItem, filterDoneHistoryItems, formatDoneHistoryDuration, normalizeDoneHistoryWindow } from '../data/done-history'
 import { buildHandoffCards, findActiveHandoffForItem, renderHandoffLinkPillHtml, type HandoffCard } from '../data/handoff-view'
 import type { PanelStrings } from '../data/i18n'
@@ -10,8 +10,9 @@ import { friendlyDispatchLabel } from '../data/subcard-view'
 import { formatTokenCount, formatTokenUsageBreakdown, hasTokenUsage } from '../data/usage-format'
 import { ageBand, formatAgeCompact, formatBrasiliaDateTime, formatBrasiliaShortDateTime, formatUtcTimesToBrasilia, hostDisplayOfBot, hostKindOf, itemCompositeKey, prLabelForItem, prStateTone, stageLongLabel, taskStatusLabel, taskStatusPillLabel, translatePrChecks } from '../data/view-helpers'
 import { type ActivityFeedEvent, type BotNode, type DoneHistoryItem, type TaskFlowItem, type TelemetrySnapshot } from '../types'
-import { avatarHtml, backlogActionButtonHtml, classificationOfItem, currentWorkerOrdinalIndex, esc, itemOpenKey, itemQuestionPreview, needsYouGlyphHtml, panelStrings, prLabelShort, prPill, relativeNow, statusStageBadge, visibleItems } from './shared'
-import { panelState } from './state'
+import { avatarHtml, backlogActionButtonHtml, currentWorkerOrdinalIndex, esc, itemOpenKey, itemQuestionPreview, needsYouGlyphHtml, panelStrings, prLabelShort, prPill, relativeNow, splitEsteiraItems, statusStageBadge, type BacklogEntry } from './shared'
+import { panelState, resolveEsteiraOpen } from './state'
+export type { BacklogEntry } from './shared'
 import { elapsedCompact, relativeAgo } from './time-format'
 import { findActiveWorkerForItem } from './worker-lookup'
 
@@ -412,11 +413,6 @@ export function kanbanBoard(filtered: readonly TaskFlowItem[], snap: TelemetrySn
     </div>`
 }
 
-export interface BacklogEntry {
-  item: TaskFlowItem
-  decision: BacklogDecision
-}
-
 export function backlogKindLabel(kind: BacklogKind | null): string {
   return kind === 'planned' ? 'Planejado' : 'Estacionado'
 }
@@ -463,27 +459,8 @@ export function backlogPanelHtml(entries: readonly BacklogEntry[], snap: Telemet
 
 export function pipeline(snap: TelemetrySnapshot): string {
   const str = panelStrings(snap)
-  const visible = visibleItems(snap.items, snap.bots)
-  const classified = visible.map((item) => {
-    const classification = classificationOfItem(item, snap)
-    const placement = decideBacklogPlacement(
-      {
-        status: item.status,
-        key: itemOpenKey(item, snap),
-        activeWorkerNow: classification.hasActiveWorker
-      },
-      panelState.backlogState
-    )
-    const effective =
-      item.currentStage === classification.stage
-        ? item
-        : { ...item, currentStage: classification.stage }
-    return { item: effective, classification, placement }
-  })
-  const activeItems = classified.filter((entry) => !entry.placement.inBacklog).map((entry) => entry.item)
-  const backlogEntries: BacklogEntry[] = classified
-    .filter((entry) => entry.placement.inBacklog)
-    .map((entry) => ({ item: entry.item, decision: entry.placement }))
+  const { activeItems, backlogEntries } = splitEsteiraItems(snap)
+  if (!resolveEsteiraOpen(activeItems.length, panelState.esteiraVisibility)) return ''
   const handoffs = buildHandoffCards(snap)
   const rows = activeItems.map((item) => pipelineRow(item, snap, handoffs)).join('')
   const activeTab = panelState.itemsTab === 'active'
@@ -568,7 +545,7 @@ export function pipeline(snap: TelemetrySnapshot): string {
       ? `<span class="sub">${backlogEntries.length} no backlog</span>`
       : ''
   return `
-    <div class="panel-box table-pipe-box pa-belt" data-dom-key="pipeline" data-belt-empty-collapsed="${beltCollapsed ? '1' : '0'}" data-belt-tab="${panelState.itemsTab}" data-belt-view="${panelState.pipelineViewMode}">
+    <div class="panel-box table-pipe-box pa-belt" id="tac-esteira" data-dom-key="pipeline" data-belt-empty-collapsed="${beltCollapsed ? '1' : '0'}" data-belt-tab="${panelState.itemsTab}" data-belt-view="${panelState.pipelineViewMode}">
       <div class="section-head items-head pa-belt-bar">
         <div class="items-head-main">
           <div class="section-title">${esc(sectionTitle)}</div>

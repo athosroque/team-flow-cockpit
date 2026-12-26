@@ -447,6 +447,9 @@ test('Item 157: filtro de host/ambiente na bots-toolbar é independente, sincron
     assert.ok(html.includes('data-host-chip="ssh"'))
 
     // 3) Independência total: host + quick + estado + motor + ordenação em AND sem apagar filtros.
+    clickRoot({ toggleFilters: '1' })
+    html = dom.root.innerHTML
+    assert.ok(html.includes('id="tac-filters"'))
     clickRoot({ hostFilter: 'env:remote-studio' })
     html = dom.root.innerHTML
     assert.ok(html.includes('data-bot-card="bot-remote-studio"'))
