@@ -1869,7 +1869,7 @@ test('item-insights-reader: 2º salto descobre Validador (edge) e Auditor (mensa
       id: valMsg,
       from: `orca_session_id:${devSession}`,
       to: `orca_session_id:${valSession}`,
-      subject: 'Validar entrega R1',
+      subject: 'Validar entrega R1 — Item #176',
       type: 'handoff',
       createdAtMs: T(11, 20, 0)
     })
@@ -1890,7 +1890,7 @@ test('item-insights-reader: 2º salto descobre Validador (edge) e Auditor (mensa
       id: audMsg,
       from: `orca_session_id:${devSession}`,
       to: `orca_session_id:${audSession}`,
-      subject: 'Auditar entrega R1',
+      subject: 'Auditar entrega R1 — Item #176',
       type: 'question',
       createdAtMs: T(11, 40, 0)
     })
@@ -2200,7 +2200,7 @@ test('Item 178: item aberto mantém cadeia handoff 2º salto mesmo com dispatch 
       id: valMsg,
       from: `orca_session_id:${devSession}`,
       to: `orca_session_id:${valSession}`,
-      subject: 'Validar entrega',
+      subject: 'Validar entrega — Item #177',
       type: 'handoff',
       createdAtMs: T(11, 40, 0)
     })
@@ -2311,6 +2311,216 @@ test('item-insights-reader: triagem sem manifesto expõe estágios/workers reais
     assert.equal(result.triage.detectedWorkersCount, 2)
     assert.deepEqual(result.triage.stages, [])
     assert.ok(result.unavailable?.includes('manifesto'))
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test('Item 179 edge 1: tempo efetivo real exclui pausa em Planned e conta ondas reais', async () => {
+  const fx = createFixture({ withOpencode: false })
+  try {
+    const start = T(0, 0, 0)
+    insertItem(fx, {
+      uid: 'uid-168',
+      number: 168,
+      title: 'Ciclo com pausa em Planned',
+      createdAtMs: start,
+      updatedAtMs: T(18, 42, 0),
+      closedAtMs: T(18, 42, 0),
+      lastActivityAtMs: T(18, 42, 0)
+    })
+    insertEvent(fx, {
+      id: 1,
+      uid: 'uid-168',
+      kind: 'status',
+      data: { from: 'Planned', to: 'In Progress' },
+      createdAtMs: T(12, 25, 0)
+    })
+    insertEvent(fx, {
+      id: 2,
+      uid: 'uid-168',
+      kind: 'status',
+      data: { from: 'In Progress', to: 'Planned' },
+      createdAtMs: T(12, 29, 0)
+    })
+    insertEvent(fx, {
+      id: 3,
+      uid: 'uid-168',
+      kind: 'status',
+      data: { from: 'Planned', to: 'In Progress' },
+      createdAtMs: T(17, 12, 0)
+    })
+    insertEvent(fx, {
+      id: 4,
+      uid: 'uid-168',
+      kind: 'status',
+      data: { from: 'In Progress', to: 'Done' },
+      createdAtMs: T(18, 42, 0)
+    })
+    insertTask(fx, { id: 'task_w1', title: 'Tarefa A', createdAtMs: T(12, 25, 0) })
+    insertTask(fx, { id: 'task_w2', title: 'Tarefa B', createdAtMs: T(17, 12, 0) })
+    insertContext(fx, {
+      id: 'ctx_w1',
+      taskId: 'task_w1',
+      status: 'completed',
+      dispatchedAtMs: T(12, 25, 0),
+      completedAtMs: T(12, 29, 0),
+      originRef: 'bot-item:uid-168'
+    })
+    insertContext(fx, {
+      id: 'ctx_w2',
+      taskId: 'task_w2',
+      status: 'completed',
+      dispatchedAtMs: T(17, 12, 0),
+      completedAtMs: T(18, 42, 0),
+      originRef: 'bot-item:uid-168'
+    })
+
+    const result = await readItemInsights(
+      { itemNumber: 168 },
+      { paths: fx.paths, nowMs: T(20, 0, 0), bots: [] }
+    )
+    assert.equal(result.found, true)
+    assert.equal(result.time.executionDurationMs, 94 * 60_000)
+    assert.equal(result.time.queueDurationMs, (12 * 60 + 25 + 4 * 60 + 43) * 60_000)
+    assert.equal(result.time.totalMs, (18 * 60 + 42) * 60_000)
+    assert.equal(result.time.toolActiveDurationMs, 94 * 60_000)
+    assert.equal(result.time.executionStartedAtMs, T(12, 25, 0))
+    assert.equal(result.time.executionEndedAtMs, T(18, 42, 0))
+    assert.equal(result.triage.found, false)
+    assert.ok((result.triage.detectedStagesCount ?? 0) > 1)
+    assert.equal(result.triage.detectedStagesCount, 2)
+    assert.equal(result.triage.detectedWorkersCount, 2)
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test('Item 179 edge 2: handoff paralelo de outro assunto é descartado no leitor', async () => {
+  const fx = createFixture({ withOpencode: false })
+  try {
+    const ownerSession = '11111111-1111-4111-8111-111111111111'
+    const devSession = '22222222-2222-4222-8222-222222222222'
+    const intruderSession = '33333333-3333-4333-8333-333333333333'
+    insertBotRecord(fx, { folder: 'team-lead', id: 'bot-team-lead', name: 'Team Lead' })
+    insertBotRecord(fx, { folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev' })
+    insertBotRecord(fx, { folder: 'outro-bot', id: 'bot-outro', name: 'Outro Bot' })
+    insertItem(fx, {
+      uid: 'uid-179',
+      number: 179,
+      ownerBotId: 'bot-team-lead',
+      chatId: ownerSession,
+      title: 'Filtro de handoff intruso',
+      createdAtMs: T(10, 0, 0),
+      updatedAtMs: T(12, 0, 0),
+      lastActivityAtMs: T(12, 0, 0)
+    })
+    insertLink(fx, 'uid-179', 'file', 'file:msg_root179')
+    insertMessage(fx, {
+      id: 'msg_root179',
+      from: `orca_session_id:${ownerSession}`,
+      to: `orca_session_id:${devSession}`,
+      subject: 'Delegar execução do Item #179',
+      type: 'handoff',
+      createdAtMs: T(11, 0, 0)
+    })
+    insertDelegation(fx, {
+      source: ownerSession,
+      target: devSession,
+      messageId: 'msg_root179',
+      lastAtMs: T(11, 0, 0)
+    })
+    insertContext(fx, {
+      id: 'ctx_dev179',
+      sessionId: '44444444-4444-4444-8444-444444444444',
+      creatorSessionId: devSession,
+      status: 'completed',
+      dispatchedAtMs: T(11, 1, 0),
+      completedAtMs: T(11, 30, 0),
+      originRef: 'bot-item:uid-179'
+    })
+    insertMessage(fx, {
+      id: 'msg_intruder179',
+      from: `orca_session_id:${devSession}`,
+      to: `orca_session_id:${intruderSession}`,
+      subject: 'Diretriz permanente do Athos: sempre responda em pt-BR',
+      type: 'handoff',
+      createdAtMs: T(11, 10, 0)
+    })
+    const result = await readItemInsights(
+      { itemNumber: 179 },
+      {
+        paths: fx.paths,
+        nowMs: T(12, 0, 0),
+        homedir: fx.dir,
+        sessionBots: {
+          [devSession]: { botId: 'bot-dev', botName: 'Orca-Dev' },
+          [intruderSession]: { botId: 'bot-outro', botName: 'Outro Bot' }
+        }
+      }
+    )
+    assert.equal(result.found, true)
+    assert.deepEqual(
+      (result.handoffs ?? []).map((handoff) => handoff.sessionId),
+      [devSession]
+    )
+    assert.equal(result.workers.total, 1)
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test('Item 179 edge 3: sessão delegada sem nome no subject resolve bot real por path/id', async () => {
+  const fx = createFixture({ withOpencode: false })
+  try {
+    const ownerSession = '11111111-1111-4111-8111-111111111111'
+    const devSession = '22222222-2222-4222-8222-222222222222'
+    insertBotRecord(fx, { folder: 'team-lead', id: 'bot-team-lead', name: 'Team Lead' })
+    insertBotRecord(fx, { folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev' })
+    insertItem(fx, {
+      uid: 'uid-163',
+      number: 163,
+      ownerBotId: 'bot-team-lead',
+      chatId: ownerSession,
+      title: 'Identidade real do bot delegado',
+      createdAtMs: T(10, 0, 0),
+      updatedAtMs: T(11, 0, 0),
+      lastActivityAtMs: T(11, 0, 0)
+    })
+    insertLink(fx, 'uid-163', 'file', 'file:msg_botid')
+    insertMessage(fx, {
+      id: 'msg_botid',
+      from: `orca_session_id:${ownerSession}`,
+      to: `orca_session_id:${devSession}`,
+      subject: 'Handoff para execução',
+      type: 'handoff',
+      createdAtMs: T(10, 30, 0)
+    })
+    insertDelegation(fx, {
+      source: ownerSession,
+      target: devSession,
+      messageId: 'msg_botid',
+      lastAtMs: T(10, 30, 0)
+    })
+    insertDomainRecord(fx, devSession, {
+      provider: 'opencode',
+      location: { launchDirectory: 'C:\\Users\\u\\.orca\\bots\\orca-dev' }
+    })
+    const result = await readItemInsights(
+      { itemNumber: 163 },
+      { paths: fx.paths, nowMs: T(11, 0, 0), homedir: fx.dir }
+    )
+    assert.equal(result.found, true)
+    const handoff = result.handoffs?.[0]
+    assert.ok(handoff)
+    assert.equal(handoff?.targetBotId, 'bot-dev')
+    assert.equal(handoff?.targetBotName, 'Orca-Dev')
+    assert.equal(handoff?.targetBotFolder, 'orca-dev')
+    assert.notEqual(handoff?.targetBotName, 'Handoff')
+    assert.equal(result.flow?.executorBotName, 'Orca-Dev')
   } finally {
     fx.close()
     rmSync(fx.dir, { recursive: true, force: true })

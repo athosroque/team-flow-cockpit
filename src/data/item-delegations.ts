@@ -13,6 +13,8 @@ export interface DelegationContextRef {
   assigneeSessionId?: string
   status?: string
   forMessageId?: string
+  /** `origin_ref` do contexto (ex.: `bot-item:<uid>`), quando registrado. */
+  originRef?: string
   dispatchedAtMs?: number
   completedAtMs?: number
 }
@@ -30,6 +32,10 @@ export interface DelegationMessageRef {
   toHandle?: string
   type?: string
   subject?: string
+  /** Prompt/corpo da mensagem (usado para vínculo explícito ao item). */
+  body?: string
+  /** Metadados serializados da mensagem (quando existirem). */
+  metadata?: string
   createdAtMs?: number
 }
 
@@ -42,6 +48,12 @@ export interface ItemRefsInput {
   waitNote?: string
   /** Sessões do próprio item (chat dono + criadores diretos) que nunca contam como handoff. */
   rootSessions?: readonly string[]
+  /** Número real do item (ex.: `168`), para vínculo explícito em assunto/prompt/metadata. */
+  itemNumber?: number
+  /** UID real do item, para vínculo explícito em assunto/prompt/metadata. */
+  itemUid?: string
+  /** Dispatches diretamente ligados ao item (`item_links`/`origin_ref`/`input.linkedDispatches`). */
+  linkedDispatchIds?: readonly string[]
   /** Início da janela temporal do item (ms); limita apenas sub-handoffs descobertos por sessão. */
   windowStartMs?: number
   /** Fim da janela temporal do item (ms); limita apenas sub-handoffs descobertos por sessão. */
@@ -150,6 +162,29 @@ export function extractDelegationRefs(text: string | null | undefined): {
     if (normalized) addUnique(dispatchIds, seenDispatches, normalized)
   }
   return { messageIds, dispatchIds }
+}
+
+/** `true` quando assunto/prompt/metadata citam explicitamente o número ou uid do item. */
+export function messageReferencesItem(
+  message: Pick<DelegationMessageRef, 'subject' | 'body' | 'metadata'> | null | undefined,
+  itemNumber?: number,
+  itemUid?: string
+): boolean {
+  if (!message) return false
+  const text = [message.subject, message.body, message.metadata]
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    .join('\n')
+  if (!text) return false
+  const lower = text.toLowerCase()
+  const uid = nonEmptyString(itemUid)?.toLowerCase()
+  if (uid && lower.includes(uid)) return true
+  if (typeof itemNumber === 'number' && Number.isInteger(itemNumber) && itemNumber > 0) {
+    const number = String(itemNumber)
+    const itemPattern = new RegExp(`\\bitem\\s*[:#]?\\s*${number}(?!\\d)`, 'i')
+    const hashPattern = new RegExp(`#\\s*${number}(?!\\d)`, 'i')
+    if (itemPattern.test(text) || hashPattern.test(text)) return true
+  }
+  return false
 }
 
 function compareContexts(a: DelegationContextRef, b: DelegationContextRef): number {
@@ -372,10 +407,54 @@ export function createItemDelegationResolver(data: DelegationResolverData): Item
         workerDispatchIds: []
       })
     }
+    const itemNumber =
+      typeof input.itemNumber === 'number' && Number.isInteger(input.itemNumber) && input.itemNumber > 0
+        ? input.itemNumber
+        : undefined
+    const itemUid = nonEmptyString(input.itemUid)
+    const linkedDispatchIds = new Set<string>()
+    for (const ref of dispatchRefs) linkedDispatchIds.add(ref)
+    for (const raw of input.linkedDispatchIds ?? []) {
+      const id = normalizeDispatchId(raw)
+      if (id) linkedDispatchIds.add(id)
+    }
+    const linkedDispatchSessions = new Set<string>()
+    for (const context of contextsById.values()) {
+      const id = normalizeDispatchId(context.id)
+      if (!id || !linkedDispatchIds.has(id)) continue
+      const creator = normalizeDelegationSessionId(context.creatorSessionId)
+      const assignee = normalizeDelegationSessionId(context.assigneeSessionId)
+      if (creator) linkedDispatchSessions.add(creator)
+      if (assignee) linkedDispatchSessions.add(assignee)
+    }
+    const isForeignItemOrigin = (context: DelegationContextRef): boolean => {
+      if (!itemUid) return false
+      const origin = nonEmptyString(context.originRef)
+      if (!origin || !/^bot-item:/i.test(origin)) return false
+      return !origin.toLowerCase().includes(itemUid.toLowerCase())
+    }
+    const followupAllowed = (candidate: Candidate): boolean => {
+      const message = messagesById.get(candidate.messageId)
+      if (messageReferencesItem(message ?? { subject: candidate.subject }, itemNumber, itemUid)) {
+        return true
+      }
+      if (linkedDispatchSessions.has(candidate.target)) return true
+      for (const context of contextsByForMessage.get(candidate.messageId) ?? []) {
+        const creator = normalizeDelegationSessionId(context.creatorSessionId)
+        const assignee = normalizeDelegationSessionId(context.assigneeSessionId)
+        if (creator === candidate.target || assignee === candidate.target) return true
+      }
+      const ownedContexts = contextsByCreator.get(candidate.target) ?? []
+      if (ownedContexts.length > 0 && ownedContexts.some((context) => !isForeignItemOrigin(context))) {
+        return true
+      }
+      return false
+    }
     const outgoingCandidatesForSession = (sessionId: string): Candidate[] => {
       const result: Candidate[] = []
       const seen = new Set<string>()
       const push = (candidate: Candidate): void => {
+        if (!followupAllowed(candidate)) return
         const key = `${candidate.messageId}>${candidate.target}`
         if (seen.has(key)) return
         seen.add(key)
@@ -416,12 +495,30 @@ export function createItemDelegationResolver(data: DelegationResolverData): Item
       return result
     }
 
-    for (const messageId of messageIds) {
+    const itemRefMessageIds: string[] = []
+    for (const message of messagesById.values()) {
+      const id = normalizeMessageId(message.id)
+      if (!id || messageIds.includes(id)) continue
+      if (!messageReferencesItem(message, itemNumber, itemUid)) continue
+      itemRefMessageIds.push(id)
+    }
+    const delegatedTargets = new Set<string>()
+    for (const edges of delegationsByMessage.values()) {
+      for (const edge of edges) delegatedTargets.add(edge.target)
+    }
+    for (const message of messagesById.values()) {
+      const target = sessionFromHandle(message.toHandle)
+      if (target) delegatedTargets.add(target)
+    }
+    for (const messageId of [...messageIds, ...itemRefMessageIds]) {
+      const discoveredByItemRef = itemRefMessageIds.includes(messageId)
       for (const candidate of candidatesFor(messageId)) {
         // Com sessões-raiz conhecidas, só um handoff partindo delas (ou sem origem
         // resolvível) é nível 1; sub-handoffs são alcançados pela recursão.
         if (rootSessions.size > 0 && candidate.source && !rootSessions.has(candidate.source)) {
-          continue
+          // Mensagem que cita explicitamente o item por origem não delegada entra direto;
+          // se a origem já é alvo delegado, o BFS a resolve na profundidade correta.
+          if (!discoveredByItemRef || delegatedTargets.has(candidate.source)) continue
         }
         enqueue(candidate, 1)
       }

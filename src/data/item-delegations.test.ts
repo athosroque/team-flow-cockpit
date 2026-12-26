@@ -481,6 +481,82 @@ test('links/wait note também alimentam a cadeia e mensagens sem origem usam fal
   assert.equal(fromWait.delegatedSessions[0]?.subject, 'Via wait note')
 })
 
+test('Item 179: handoff paralelo de outro assunto na mesma janela é descartado sem elo explícito', () => {
+  const INTRUDER = 'eeeeeeee-ffff-4aaa-8bbb-cccccccccccc'
+  const PARALLEL = 'ffffffff-aaaa-4bbb-8ccc-dddddddddddd'
+  const contexts = [context('ctx_dev', DEV, { originRef: 'bot-item:uid-168' })]
+  const messages = [
+    handoffMessage('msg_root', OWNER, DEV, {
+      createdAtMs: 1_000,
+      subject: 'Delegar implementação do Item #168'
+    }),
+    // Sessão delegada dispara um handoff paralelo de outro assunto na mesma janela.
+    handoffMessage('msg_intruder', DEV, INTRUDER, {
+      createdAtMs: 2_000,
+      subject: 'Diretriz permanente do Athos: sempre responda em pt-BR'
+    }),
+    // Chat paralelo de outra sessão (sem vínculo com o item) na mesma janela.
+    handoffMessage('msg_parallel', PARALLEL, OTHER, {
+      createdAtMs: 2_100,
+      subject: 'Assunto paralelo sem vínculo'
+    }),
+    // Follow-up legítimo do item: cita o item explicitamente, mesmo sem contexto próprio.
+    handoffMessage('msg_val', DEV, VALIDATOR, {
+      createdAtMs: 3_000,
+      subject: 'Validar entrega R1 do item:168'
+    })
+  ]
+  const resolved = resolveItemDelegation({
+    contexts,
+    delegations: [
+      { source: OWNER, target: DEV, messageId: 'msg_root', lastAtMs: 1_000 },
+      { source: DEV, target: INTRUDER, messageId: 'msg_intruder', lastAtMs: 2_000 },
+      { source: DEV, target: VALIDATOR, messageId: 'msg_val', lastAtMs: 3_000 }
+    ],
+    messages,
+    linkRefs: ['file:msg_root'],
+    itemNumber: 168,
+    itemUid: 'uid-168',
+    rootSessions: [OWNER],
+    windowStartMs: 500,
+    windowEndMs: 5_000
+  })
+  assert.deepEqual(
+    resolved.delegatedSessions.map((session) => [session.sessionId, session.depth]),
+    [
+      [DEV, 1],
+      [VALIDATOR, 2]
+    ]
+  )
+  assert.equal(resolved.delegatedSessions.some((session) => session.sessionId === INTRUDER), false)
+  assert.equal(resolved.delegatedSessions.some((session) => session.sessionId === OTHER), false)
+  assert.deepEqual(resolved.delegatedDispatchIds, ['ctx_dev'])
+
+  // Mesmo com o itemUid apenas no prompt/metadata, o vínculo explícito é aceito.
+  const byUid = resolveItemDelegation({
+    contexts: [context('ctx_dev', DEV), context('ctx_val', VALIDATOR)],
+    delegations: [
+      { source: OWNER, target: DEV, messageId: 'msg_root2', lastAtMs: 1_000 },
+      { source: DEV, target: VALIDATOR, messageId: 'msg_val2', lastAtMs: 2_000 }
+    ],
+    messages: [
+      handoffMessage('msg_root2', OWNER, DEV, { createdAtMs: 1_000, subject: 'Delegar' }),
+      handoffMessage('msg_val2', DEV, VALIDATOR, {
+        createdAtMs: 2_000,
+        subject: 'Validar entrega',
+        body: 'Contexto do uid-168'
+      })
+    ],
+    linkRefs: ['file:msg_root2'],
+    itemUid: 'uid-168',
+    rootSessions: [OWNER]
+  })
+  assert.deepEqual(
+    byUid.delegatedSessions.map((session) => session.sessionId),
+    [DEV, VALIDATOR]
+  )
+})
+
 test('helpers de modelo, estado vivo e merge de links são determinísticos', () => {
   assert.deepEqual(parseModelWithEffort('opencode-go/deepseek-v4.1-flash#high'), {
     model: 'opencode-go/deepseek-v4.1-flash',

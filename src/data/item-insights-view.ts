@@ -175,13 +175,30 @@ function stageRowHtml(stage: ItemInsightStage, strings: PanelStrings): string {
   </li>`
 }
 
+function effectiveStagesCount(insights: ItemInsights): number {
+  const triage = insights.triage
+  const stages = Array.isArray(triage?.stages) ? triage.stages.length : 0
+  const base = Math.max(finiteNonNegative(triage?.detectedStagesCount) ?? 0, stages)
+  const workerItems = Array.isArray(insights.workers?.items) ? insights.workers.items : []
+  const workerLabels = new Set(
+    workerItems
+      .map((worker) => worker?.stageLabel?.trim().toLowerCase())
+      .filter((label): label is string => Boolean(label))
+  )
+  const handoffsCount = Array.isArray(insights.handoffs) ? insights.handoffs.length : 0
+  const hasOwnerPhase = Boolean(
+    insights.flow?.ownerBotId || insights.ownerBotId || insights.ownerBotName
+  )
+  const botPhases = handoffsCount > 0 ? handoffsCount + (hasOwnerPhase ? 1 : 0) : 0
+  return Math.max(base, workerLabels.size, workerItems.length, botPhases)
+}
+
 function triageBlockHtml(insights: ItemInsights, strings: PanelStrings): string {
   const triage = insights.triage
   const title = strings.insightsTriageTitle
   const stages = Array.isArray(triage?.stages) ? triage.stages : []
   const workers = insights.workers
-  const detectedStagesCount =
-    finiteNonNegative(triage?.detectedStagesCount) ?? stages.length
+  const detectedStagesCount = effectiveStagesCount(insights)
   const detectedWorkersCount =
     finiteNonNegative(triage?.detectedWorkersCount) ??
     (typeof workers?.total === 'number' && Number.isFinite(workers.total) && workers.total >= 0
@@ -472,9 +489,7 @@ function timeBlockHtml(insights: ItemInsights, strings: PanelStrings): string {
 
 function auditSummary(insights: ItemInsights, strings: PanelStrings): string {
   const parts: string[] = []
-  const stagesCount =
-    finiteNonNegative(insights.triage?.detectedStagesCount) ??
-    (Array.isArray(insights.triage?.stages) ? insights.triage.stages.length : 0)
+  const stagesCount = effectiveStagesCount(insights)
   if (stagesCount > 0) parts.push(strings.insightsAuditStages(Math.floor(stagesCount)))
   const skillsCount = Array.isArray(insights.skills?.comparison)
     ? insights.skills.comparison.length
@@ -488,17 +503,19 @@ function auditSummary(insights: ItemInsights, strings: PanelStrings): string {
     finiteNonNegative(insights.time?.totalMs) ??
     finiteNonNegative(insights.time?.workersCompletedMs) ??
     finiteNonNegative(insights.time?.coordinationMs)
+  const executionMs = finiteNonNegative(insights.time?.executionDurationMs)
+  const effectiveMs = executionMs ?? totalMs
   const toolActiveMs = finiteNonNegative(insights.time?.toolActiveDurationMs)
-  if (totalMs !== undefined && totalMs > 0) {
-    if (toolActiveMs !== undefined && toolActiveMs > 0 && toolActiveMs !== totalMs) {
+  if (effectiveMs !== undefined && effectiveMs > 0) {
+    if (toolActiveMs !== undefined && toolActiveMs > 0 && toolActiveMs !== effectiveMs) {
       parts.push(
         strings.insightsAuditTimeBreakdown(
-          formatDurationCoarse(totalMs),
+          formatDurationCoarse(effectiveMs),
           formatDurationCoarse(toolActiveMs)
         )
       )
     } else {
-      parts.push(strings.insightsAuditTime(formatDurationCoarse(totalMs)))
+      parts.push(strings.insightsAuditTime(formatDurationCoarse(effectiveMs)))
     }
   } else if (toolActiveMs !== undefined && toolActiveMs > 0) {
     parts.push(strings.insightsAuditTime(formatDurationCoarse(toolActiveMs)))
@@ -534,6 +551,7 @@ function hasAnyInsightsData(insights: ItemInsights): boolean {
   if (Array.isArray(insights.handoffs) && insights.handoffs.length > 0) return true
   const time = insights.time
   if (
+    finiteNonNegative(time?.executionDurationMs) !== undefined ||
     finiteNonNegative(time?.workersCompletedMs) !== undefined ||
     finiteNonNegative(time?.inProgressMs) !== undefined ||
     finiteNonNegative(time?.coordinationMs) !== undefined

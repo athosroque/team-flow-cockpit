@@ -685,11 +685,23 @@ export function applySessionBotOwnersToDelegatedSessions(
         resolveDelegatedSessionBotOwner(sessionBots, session.sessionId) ??
         resolveDelegatedSessionBotOwner(sessionBots, session.chatId) ??
         resolveDelegatedSessionBotOwner(sessionBots, session.messageId)
-      if (!owner) continue
-      const matched = findBotByIdentity(bots, owner.botId, owner.botName)
-      const targetBotId = cleanText(owner.botId) || cleanText(matched?.id)
+      const matched =
+        (owner ? findBotByIdentity(bots, owner.botId, owner.botName) : undefined) ??
+        findBotByIdentity(
+          bots,
+          cleanText(session.targetBotId) || cleanText(session.botId),
+          cleanText(session.targetBotName)
+        )
+      const targetBotId =
+        cleanText(owner?.botId) ||
+        cleanText(matched?.id) ||
+        cleanText(session.targetBotId) ||
+        cleanText(session.botId)
       const targetBotName =
-        cleanText(owner.botName) || cleanText(matched?.name) || cleanText(owner.botId)
+        cleanText(owner?.botName) ||
+        cleanText(matched?.name) ||
+        cleanText(session.targetBotName) ||
+        targetBotId
       if (!targetBotId && !targetBotName) continue
       if (!cleanText(session.targetBotId) && targetBotId) {
         session.targetBotId = targetBotId
@@ -698,9 +710,9 @@ export function applySessionBotOwnersToDelegatedSessions(
       if (!cleanText(session.targetBotName) && targetBotName) {
         session.targetBotName = targetBotName
       }
-      const folder = cleanText(owner.folder) || cleanText(matched?.folder)
+      const folder = cleanText(owner?.folder) || cleanText(matched?.folder)
       if (!cleanText(session.targetBotFolder) && folder) session.targetBotFolder = folder
-      const hostId = cleanText(owner.hostId) || cleanText(matched?.hostId)
+      const hostId = cleanText(owner?.hostId) || cleanText(matched?.hostId)
       if (!cleanText(session.targetBotHostId) && hostId) session.targetBotHostId = hostId
     }
   }

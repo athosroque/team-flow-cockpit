@@ -33,13 +33,20 @@ import {
   computeItemTimeBreakdown,
   consolidateLongReads,
   countDetectedStages,
+  countWorkerWaves,
+  extractItemStatusTransitions,
   extractPrescribedSkillsFromText,
   extractStageLabel,
   parseManifestoFromEvents,
   type ItemInsightEventInput,
   type TimeInterval
 } from './item-insights-parser'
-import { matchBotByExactToken, resolveHandoffTargetBot } from './item-flow'
+import {
+  extractBotFolderFromPath,
+  findBotByIdentity,
+  matchBotByExactToken,
+  resolveHandoffTargetBot
+} from './item-flow'
 import { parseUtcTimestampMs, resolveLocalUsagePaths, type LocalUsageDbPaths } from './local-runtime'
 import { readModelContextLimits } from './model-context'
 
@@ -85,6 +92,9 @@ interface DomainRecordInfo {
   nativeIds: string[]
   launchDirectory?: string
   workspaceId?: string
+  botId?: string
+  botName?: string
+  botFolder?: string
 }
 
 interface DispatchCandidate {
@@ -350,12 +360,29 @@ function parseDomainRecords(db: SqliteDatabase | null): Map<string, DomainRecord
     const modelRaw = nonEmptyString(options?.model)
     const effort = nonEmptyString(options?.effort)
     const launchDirectory =
-      nonEmptyString(location?.launchDirectory) ?? nonEmptyString(parsed.launchDirectory)
+      nonEmptyString(location?.launchDirectory) ??
+      nonEmptyString(location?.cwd) ??
+      nonEmptyString(location?.directory) ??
+      nonEmptyString(parsed.launchDirectory) ??
+      nonEmptyString(parsed.cwd) ??
+      nonEmptyString(parsed.directory)
     const workspaceId =
       nonEmptyString(parsed.workspaceId) ??
       nonEmptyString(parsed.worktreeId) ??
       nonEmptyString(location?.workspaceId) ??
       nonEmptyString(location?.worktreeId)
+    const botId =
+      nonEmptyString(parsed.botId) ??
+      nonEmptyString(location?.botId) ??
+      nonEmptyString(options?.botId)
+    const botName =
+      nonEmptyString(parsed.botName) ??
+      nonEmptyString(location?.botName) ??
+      nonEmptyString(options?.botName)
+    const botFolder =
+      nonEmptyString(parsed.botFolder) ??
+      nonEmptyString(location?.botFolder) ??
+      extractBotFolderFromPath(launchDirectory)
     const nativeIds: string[] = []
     const chain = parsed.providerHandleChain
     if (Array.isArray(chain)) {
@@ -376,7 +403,10 @@ function parseDomainRecords(db: SqliteDatabase | null): Map<string, DomainRecord
       ...(effort ? { effort } : {}),
       nativeIds,
       ...(launchDirectory ? { launchDirectory } : {}),
-      ...(workspaceId ? { workspaceId } : {})
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(botId ? { botId } : {}),
+      ...(botName ? { botName } : {}),
+      ...(botFolder ? { botFolder } : {})
     })
   }
   return map
@@ -479,6 +509,7 @@ function contextRowToDelegationRef(row: Record<string, unknown>): DelegationCont
   const assigneeSessionId = normalizeSessionKey(row.assignee_orca_session_id)
   const status = nonEmptyString(row.status)
   const forMessageId = nonEmptyString(row.for_message_id)
+  const originRef = nonEmptyString(row.origin_ref)
   const dispatchedAtMs =
     parseUtcTimestampMs(row.dispatched_at) ?? parseUtcTimestampMs(row.created_at)
   const completedAtMs = parseUtcTimestampMs(row.completed_at)
@@ -489,6 +520,7 @@ function contextRowToDelegationRef(row: Record<string, unknown>): DelegationCont
     ...(assigneeSessionId ? { assigneeSessionId } : {}),
     ...(status ? { status } : {}),
     ...(forMessageId ? { forMessageId } : {}),
+    ...(originRef ? { originRef } : {}),
     ...(dispatchedAtMs !== undefined ? { dispatchedAtMs } : {}),
     ...(completedAtMs !== undefined ? { completedAtMs } : {})
   }
@@ -532,6 +564,8 @@ function delegationMessageRefFromRow(
   const toHandle = nonEmptyString(row.to_handle)
   const type = nonEmptyString(row.type)
   const subject = nonEmptyString(row.subject)
+  const body = nonEmptyString(row.body)
+  const metadata = nonEmptyString(row.metadata) ?? nonEmptyString(row.payload)
   const createdAtMs = parseUtcTimestampMs(row.created_at)
   return {
     id,
@@ -539,6 +573,8 @@ function delegationMessageRefFromRow(
     ...(toHandle ? { toHandle } : {}),
     ...(type ? { type } : {}),
     ...(subject ? { subject } : {}),
+    ...(body ? { body } : {}),
+    ...(metadata ? { metadata } : {}),
     ...(createdAtMs !== undefined ? { createdAtMs } : {})
   }
 }
@@ -558,6 +594,9 @@ function readMessagesByIds(
     'to_handle',
     'type',
     'subject',
+    'body',
+    'metadata',
+    'payload',
     'created_at'
   ])
   if (!selected) return map
@@ -597,6 +636,9 @@ function readOutgoingHandoffMessages(
     'to_handle',
     'type',
     'subject',
+    'body',
+    'metadata',
+    'payload',
     'created_at'
   ])
   if (!selected) return []
@@ -614,6 +656,77 @@ function readOutgoingHandoffMessages(
     }
   }
   return messages
+}
+
+function readItemReferencingMessages(
+  orchDb: SqliteDatabase | null,
+  itemNumber: number,
+  itemUid: string | undefined,
+  windowStartMs: number | undefined,
+  windowEndMs: number | undefined
+): DelegationMessageRef[] {
+  const selected = selectColumnsSql(orchDb, 'messages', [
+    'id',
+    'from_handle',
+    'to_handle',
+    'type',
+    'subject',
+    'body',
+    'metadata',
+    'payload',
+    'created_at'
+  ])
+  if (!selected) return []
+  const availableColumns = tableColumns(orchDb, 'messages')
+  const textColumns = ['subject', 'body', 'metadata', 'payload'].filter((column) =>
+    availableColumns.has(column)
+  )
+  if (textColumns.length === 0) return []
+  const clauses: string[] = []
+  const params: unknown[] = []
+  const patterns = new Set<string>()
+  if (itemUid) patterns.add(`%${itemUid.toLowerCase()}%`)
+  if (Number.isInteger(itemNumber) && itemNumber > 0) {
+    const number = String(itemNumber)
+    patterns.add(`%item ${number}%`)
+    patterns.add(`%item #${number}%`)
+    patterns.add(`%item#${number}%`)
+    patterns.add(`%item:${number}%`)
+    patterns.add(`%#${number}%`)
+  }
+  for (const pattern of patterns) {
+    for (const column of textColumns) {
+      clauses.push(`LOWER(COALESCE(${column},'')) LIKE ?`)
+      params.push(pattern)
+    }
+  }
+  if (clauses.length === 0) return []
+  const rows = queryRows<Record<string, unknown>>(
+    orchDb,
+    `SELECT ${selected} FROM messages WHERE (LOWER(COALESCE(type,'')) IN ('handoff', 'dispatch', 'question') OR TRIM(COALESCE(type,'')) = '') AND (${clauses.join(' OR ')}) LIMIT 200`,
+    params
+  )
+  const result: DelegationMessageRef[] = []
+  for (const row of rows) {
+    const message = delegationMessageRefFromRow(row)
+    if (!message) continue
+    if (
+      windowStartMs !== undefined &&
+      message.createdAtMs !== undefined &&
+      message.createdAtMs < windowStartMs
+    ) {
+      continue
+    }
+    if (
+      windowEndMs !== undefined &&
+      message.createdAtMs !== undefined &&
+      message.createdAtMs > windowEndMs
+    ) {
+      continue
+    }
+    result.push(message)
+  }
+  return result
 }
 
 function readDispatchWorkspaceMap(orchDb: SqliteDatabase | null): Map<string, string> {
@@ -787,11 +900,17 @@ function buildInsightHandoffs(ctx: {
       : undefined
     const domain = sessionKey ? ctx.domainRecords.get(sessionKey) : undefined
     const sessionBot = sessionKey ? ctx.sessionBots[sessionKey] : undefined
-    const targetBot = resolveHandoffTargetBot(ctx.bots, {
-      sessionBot,
-      messageToHandle: message?.toHandle,
-      launchDirectory: domain?.launchDirectory
-    })
+    const domainFolder =
+      nonEmptyString(domain?.botFolder) ?? extractBotFolderFromPath(domain?.launchDirectory)
+    const targetBot =
+      resolveHandoffTargetBot(ctx.bots, {
+        sessionBot,
+        messageToHandle: message?.toHandle,
+        launchDirectory: domain?.launchDirectory
+      }) ??
+      findBotByIdentity(ctx.bots, domain?.botId, domain?.botName) ??
+      (domainFolder ? matchBotByExactToken(ctx.bots, domainFolder) : undefined) ??
+      (sessionBot ? findBotByIdentity(ctx.bots, sessionBot.botId, sessionBot.botName) : undefined)
     const workerDispatchIds = session.workerDispatchIds
       .map((id) => id.trim())
       .filter((id) => Boolean(id))
@@ -805,9 +924,16 @@ function buildInsightHandoffs(ctx: {
     const workspaceId = domain?.workspaceId ?? firstNestedWorkspace ?? firstDispatchWorkspace
     const sourceSessionId =
       normalizeSessionKey(session.sourceSessionId) ?? nonEmptyString(session.sourceSessionId)
-    const targetBotId = nonEmptyString(targetBot?.id)
-    const targetBotName = nonEmptyString(targetBot?.name) ?? targetBotId
-    const targetBotFolder = nonEmptyString(targetBot?.folder)
+    const targetBotId =
+      nonEmptyString(targetBot?.id) ??
+      nonEmptyString(domain?.botId) ??
+      nonEmptyString(sessionBot?.botId)
+    const targetBotName =
+      nonEmptyString(targetBot?.name) ??
+      nonEmptyString(domain?.botName) ??
+      nonEmptyString(sessionBot?.botName) ??
+      targetBotId
+    const targetBotFolder = nonEmptyString(targetBot?.folder) ?? domainFolder
     const targetBotHostId = nonEmptyString(targetBot?.hostId)
     const messageId = nonEmptyString(session.messageId)
     const subject = nonEmptyString(session.subject)
@@ -1495,9 +1621,15 @@ function collectItemInsights(ctx: {
   const itemChatId = nonEmptyString(itemRow?.chat_id) ?? nonEmptyString(input.chatId)
   const directCreators: string[] = []
   const directContextRows: Record<string, unknown>[] = [...originRows]
-  for (const dispatchId of dispatchLinks) {
+  const directDispatchIds = [
+    ...dispatchLinks,
+    ...(Array.isArray(input.linkedDispatches) ? input.linkedDispatches : [])
+      .map((id) => normalizeDispatchId(id))
+      .filter((id): id is string => Boolean(id))
+  ]
+  for (const dispatchId of directDispatchIds) {
     const row = contextsById.get(dispatchId.toLowerCase())
-    if (row) directContextRows.push(row)
+    if (row && !directContextRows.includes(row)) directContextRows.push(row)
   }
   for (const row of directContextRows) {
     const creator = normalizeSessionKey(row.creator_orca_session_id)
@@ -1515,6 +1647,16 @@ function collectItemInsights(ctx: {
     if (edge.messageId) referencedMessageIds.add(edge.messageId.toLowerCase())
   }
   const messagesById = readMessagesByIds(orchDb, [...referencedMessageIds])
+  for (const message of readItemReferencingMessages(
+    orchDb,
+    itemNumber,
+    uid,
+    windowStartMs,
+    delegationWindowEndMs
+  )) {
+    const key = message.id.toLowerCase()
+    if (!messagesById.has(key)) messagesById.set(key, message)
+  }
   const delegationContexts = allContextRows
     .map(contextRowToDelegationRef)
     .filter((entry): entry is DelegationContextRef => Boolean(entry))
@@ -1543,10 +1685,23 @@ function collectItemInsights(ctx: {
     if (normalized && delegationTargetIds.has(normalized)) continue
     addOwnerRoot(creator)
   }
+  const linkedDispatchIds = [
+    ...new Set([
+      ...dispatchLinks,
+      ...(Array.isArray(input.linkedDispatches) ? input.linkedDispatches : []),
+      ...originRows
+        .map((row) => normalizeDispatchId(row.id))
+        .filter((id): id is string => Boolean(id)),
+      ...eventRefs.dispatchIds
+    ])
+  ]
   const delegationInput = {
     linkRefs: allLinkRefs,
     eventTexts: eventRefs.texts,
     rootSessions: ownerRootSessions,
+    itemNumber,
+    itemUid: uid,
+    linkedDispatchIds,
     ...(windowStartMs !== undefined ? { windowStartMs } : {}),
     windowEndMs: delegationWindowEndMs
   }
@@ -1789,12 +1944,21 @@ function collectItemInsights(ctx: {
 
   const parsedTriage = parseManifestoFromEvents(events)
   if (!parsedTriage.found) unavailable.add('manifesto')
+  const labelStagesCount = parsedTriage.found
+    ? parsedTriage.stages.length
+    : countDetectedStages(drafts.map((draft) => draft.stageLabel))
+  const workerWavesCount = countWorkerWaves(drafts, nowMs)
+  const hasDelegatedChain = resolvedDelegation.delegatedSessions.length > 0
+  const botPhasesCount = hasDelegatedChain
+    ? resolvedDelegation.delegatedSessions.length +
+      (nonEmptyString(itemRow?.owner_bot_id) || nonEmptyString(itemChatId) ? 1 : 0)
+    : 0
   const triage: ItemInsightTriage = {
     ...parsedTriage,
     hasFormalManifesto: parsedTriage.found,
     detectedStagesCount: parsedTriage.found
       ? parsedTriage.stages.length
-      : countDetectedStages(drafts.map((draft) => draft.stageLabel)),
+      : Math.max(labelStagesCount, workerWavesCount, botPhasesCount),
     detectedWorkersCount: workers.length
   }
   for (const stage of triage.stages) {
@@ -1864,13 +2028,18 @@ function collectItemInsights(ctx: {
       endMs: activeWindowEndMs
     }))
     .filter((interval) => interval.endMs > interval.startMs)
+  const statusTransitions = extractItemStatusTransitions(events)
   const timeComputed: ItemInsightTime = computeItemTimeBreakdown({
     windowStartMs,
     windowEndMs: effectiveWindowEndMs,
     workerIntervals,
     workerInProgressIntervals,
     validatorIntervals,
-    ciIntervals
+    ciIntervals,
+    statusTransitions,
+    ...(statusTransitions.length > 0
+      ? {}
+      : { initialStatus: nonEmptyString(itemRow?.status) ?? undefined })
   })
   const validatorBucket = timeComputed.buckets.find((bucket) => bucket.key === 'validator')
   if (validatorBucket?.unavailable) unavailable.add('validator')
