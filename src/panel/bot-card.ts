@@ -12,7 +12,7 @@ import { formatBrasiliaDateTime, formatBrasiliaShortDateTime, formatRoundRecency
 import { type BotNode, type TelemetrySnapshot, type WorkerExecution } from '../types'
 import { botActiveDelegationFor, botContextColHtml, botContextTitle, botDelegationDropdownSlotHtml, botDelegationPillSlotHtml, botEffectiveContextCap, botEmptyTelemetryTag, botHomeCollapseSlotHtml, botHomeIsClean, botHomePromptLine, botHomeSession, botLastActivityMs, botMissBadge, botParallelSubcards, botProviderBadgeHtml, botRecencyTitle, botRecentCollapseSlotHtml, botRecentCollapseStateFor, botScopeSpanHtml, botScopeSummary, botTokensPill, botVisualStateFor, cardActivitiesByBotIdFor, cardActivityFor, recentChatListedInSubcards, recentNonHomeChatHtml, recentNonHomeChatSlotHtml } from './bot-card-activity'
 import { chatParentOriginKind } from './chat-parent'
-import { botChartHtml, botChartSeries, botScopeLabel, cacheHitPillHtml } from './charts'
+import { botChartHtml, botChartSeries, botRoundDetailContext, botScopeLabel, cacheHitPillHtml } from './charts'
 import { activePanelLocale, avatarHtml, botAttentionKinds, botEffortPill, botFilterLabel, botHostBadgeHtml, botsInScope, currentWorkerOrdinalIndex, dumpPartialTitle, engineIconTag, esc, isHostChipActive, itemOpenKey, needsYouGlyphHtml, needsYouItemForBot, openItemsOf, ownerDisplayName, panelStrings, realBotModelText, relativeNow } from './shared'
 import { panelState } from './state'
 import { taskChecklistSlotHtml } from './task-checklist'
@@ -464,7 +464,8 @@ export function botCard(
   const chartHtml =
     series && chartExpanded
       ? botChartHtml(bot, series, effectiveCap, recency.stale, {
-          telemetryHtml: chartTelemetryHtml
+          telemetryHtml: chartTelemetryHtml,
+          roundDetail: botRoundDetailContext(bot)
         })
       : ''
   const scope = botScopeSummary(bot)

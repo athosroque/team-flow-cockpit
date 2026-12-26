@@ -15,7 +15,7 @@ import { formatTokenUsageBreakdown, hasTokenUsage } from '../data/usage-format'
 import { CONTEXT_RING_CENTER, CONTEXT_RING_RADIUS, CONTEXT_RING_SIZE, botContextHealth, botTokenUsageParts, buildContextRingModel, cacheHitRate, contextRingDashArray, contextRingToneClass, effectiveContextCap, formatBotContextSummary, formatCapLabel, formatContextPercent, formatRoundCount, formatRoundToken, type ContextRingModel } from '../data/usage-rounds'
 import { BOT_INACTIVE_HOURS, classifyEffort, engineLabel, formatBrasiliaDateTime, formatRoundRecency, shortProviderModelLabel, type RoundRecency } from '../data/view-helpers'
 import { type BotNode, type RecentNonHomeChat, type SessionTaskChecklist, type TelemetrySnapshot, type TokenRoundSeries, type WorkerAttentionKind, type WorkerExecution } from '../types'
-import { botChartHtml, botChartScopeInfo, botChartSeries, botScopeLabel, cacheHitPillHtml } from './charts'
+import { botChartHtml, botChartScopeInfo, botChartSeries, botRoundDetailContext, botScopeLabel, cacheHitPillHtml } from './charts'
 import { chatParentBarHtml, chatParentOriginKind, chatParentOriginOpenAttrs } from './chat-parent'
 import { activePanelLocale, assetUrl, botAttentionKinds, botContextHealthLabel, engineIconTag, esc, initials, modelStatusHint, realBotModelText, relativeNow } from './shared'
 import { panelState } from './state'
@@ -901,6 +901,7 @@ export function botChartAreaForPatch(bot: BotNode, now: number): string {
   })
   const chartTelemetryHtml = `${cacheHitPillHtml(cacheHit, bot.chatTokens, `Cache hit da sessão ${scopeLabel}`)}${botTokensPill(bot, scopeLabel)}`
   return botChartHtml(bot, series, effectiveCap, recency.stale, {
-    telemetryHtml: chartTelemetryHtml
+    telemetryHtml: chartTelemetryHtml,
+    roundDetail: botRoundDetailContext(bot)
   })
 }

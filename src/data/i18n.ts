@@ -288,6 +288,13 @@ export interface PanelStrings {
   execValidationSession: string
   execAuditSession: string
   execGraphEmpty: string
+  roundToolsLoading: (round: number) => string
+  roundToolsTitle: (round: number, count: number) => string
+  roundToolsEmpty: string
+  roundToolsError: (reason: string) => string
+  roundToolsClose: string
+  roundToolsOpenHint: (round: number) => string
+  activityDetailLoading: string
   insightsAuditTitle: string
   insightsAuditStages: (count: number) => string
   insightsAuditSkills: (count: number) => string
@@ -565,6 +572,13 @@ const PT_BR: PanelStrings = {
   execValidationSession: 'Sessão de validação',
   execAuditSession: 'Sessão de auditoria',
   execGraphEmpty: 'Nenhuma execução registrada ainda',
+  roundToolsLoading: (round) => `Carregando tools da rodada R${round}…`,
+  roundToolsTitle: (round, count) => `R${round} · ${count} ${count === 1 ? 'tool' : 'tools'}`,
+  roundToolsEmpty: 'Nenhuma tool nesta rodada',
+  roundToolsError: (reason) => `Não foi possível carregar as tools: ${reason}`,
+  roundToolsClose: 'Fechar detalhes da rodada',
+  roundToolsOpenHint: (round) => `Ver tools da rodada R${round}`,
+  activityDetailLoading: 'Carregando detalhe do evento…',
   insightsAuditTitle: 'Auditoria, Skills & Tempo',
   insightsAuditStages: (count) => (count === 1 ? '1 estágio' : `${count} estágios`),
   insightsAuditSkills: (count) => (count === 1 ? '1 skill' : `${count} skills`),
@@ -848,6 +862,13 @@ const EN: PanelStrings = {
   execValidationSession: 'Validation session',
   execAuditSession: 'Audit session',
   execGraphEmpty: 'No executions recorded yet',
+  roundToolsLoading: (round) => `Loading tools for round R${round}…`,
+  roundToolsTitle: (round, count) => `R${round} · ${count} ${count === 1 ? 'tool' : 'tools'}`,
+  roundToolsEmpty: 'No tools in this round',
+  roundToolsError: (reason) => `Could not load tools: ${reason}`,
+  roundToolsClose: 'Close round details',
+  roundToolsOpenHint: (round) => `View tools for round R${round}`,
+  activityDetailLoading: 'Loading event detail…',
   insightsAuditTitle: 'Audit, Skills & Time',
   insightsAuditStages: (count) => (count === 1 ? '1 stage' : `${count} stages`),
   insightsAuditSkills: (count) => (count === 1 ? '1 skill' : `${count} skills`),

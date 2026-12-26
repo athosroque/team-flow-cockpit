@@ -2,16 +2,116 @@ import { formatInlinePlain } from '../data/drawer-text'
 import { formatDispatchDuration, formatTokenUsageBreakdown, hasTokenUsage } from '../data/usage-format'
 import { DEFAULT_ROUND_BARS, botContextHealth, buildSampledBaseDeltaBars, cacheHitRate, contextTier, contextTierLabel, detectCacheMissRound, effectiveContextCap, formatBaseDeltaRoundTooltip, formatCacheHitLabel, formatCacheHitTooltip, formatCapLabel, formatContextPercent, formatRoundCount, formatRoundToken, formatRoundTooltip, formatSeriesSummary, formatTokenUsageWithCache, roundNumberAt, type CacheHitRate } from '../data/usage-rounds'
 import { formatBrasiliaDateTime, formatBrasiliaHourMinute, formatBrasiliaShortDateTime } from '../data/view-helpers'
-import { type BotNode, type DispatchUsage, type TokenRoundSeries, type TokenUsageSummary } from '../types'
-import { brtTimeRangeText, dumpPartialTitle, esc, relativeNow } from './shared'
+import { type BotNode, type DispatchUsage, type RoundDetailsResponse, type RoundToolDetail, type TokenRoundSeries, type TokenUsageSummary } from '../types'
+import { brtTimeRangeText, dumpPartialTitle, esc, panelStrings, relativeNow } from './shared'
+import { panelState } from './state'
+
+export interface RoundDetailContext {
+  provider: 'opencode' | 'antigravity'
+  sessionId: string
+  scopeKey: string
+}
+
+export function roundDetailCacheKeyOf(context: RoundDetailContext, roundIndex: number): string {
+  return `${context.provider}:${context.sessionId.trim().toLowerCase()}:${roundIndex}`
+}
+
+export function botRoundDetailContext(
+  bot: Pick<BotNode, 'id' | 'liveProvider' | 'rawAgent' | 'agent' | 'chatUsageId'>
+): RoundDetailContext {
+  const raw = String(bot.liveProvider ?? bot.rawAgent ?? bot.agent ?? '').toLowerCase()
+  const provider: 'opencode' | 'antigravity' =
+    raw.includes('antigravity') || raw.includes('gemini') ? 'antigravity' : 'opencode'
+  return {
+    provider,
+    sessionId: (bot.chatUsageId ?? '').trim(),
+    scopeKey: `bot:${bot.id}`
+  }
+}
+
+function roundDetailTriggerAttrs(
+  context: RoundDetailContext,
+  roundNumber: number,
+  selectedClass = false
+): { attrs: string; isOpen: boolean } {
+  const roundIndex = Math.max(0, roundNumber - 1)
+  const cacheKey = roundDetailCacheKeyOf(context, roundIndex)
+  const open = panelState?.openRoundDetail?.get(context.scopeKey)
+  const isOpen = Boolean(open && open.cacheKey === cacheKey)
+  const attrs = ` data-round-detail-trigger="1" data-round-provider="${context.provider}" data-round-session-id="${esc(context.sessionId)}" data-round-index="${roundIndex}" data-round-scope-key="${esc(context.scopeKey)}" role="button" tabindex="0" aria-expanded="${isOpen ? 'true' : 'false'}"`
+  return { attrs: selectedClass ? `${attrs} data-round-selected="${isOpen ? '1' : '0'}"` : attrs, isOpen }
+}
+
+function roundToolDurationText(tool: RoundToolDetail, resolution: 'ms' | 'sec'): string {
+  if (resolution === 'sec') {
+    const seconds = tool.durSecApprox
+    return typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0
+      ? `~${seconds}s`
+      : '—'
+  }
+  const ms = tool.durMs
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '—'
+  return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`
+}
+
+function roundToolStatusClass(status: string): string {
+  if (status === 'completed') return 'is-completed'
+  if (status === 'error') return 'is-error'
+  if (status === 'running') return 'is-running'
+  return 'is-neutral'
+}
+
+function roundToolsRowsHtml(state: RoundDetailsResponse, str: ReturnType<typeof panelStrings>): string {
+  if (!state.ok) {
+    return `<div class="round-tools-state is-error" role="alert">${esc(str.roundToolsError(state.error || 'erro'))}</div>`
+  }
+  const tools = Array.isArray(state.tools) ? state.tools : []
+  if (tools.length === 0) {
+    return `<div class="round-tools-state is-empty">${esc(str.roundToolsEmpty)}</div>`
+  }
+  return `<ul class="round-tools-list">${tools
+    .map((tool) => {
+      const status = typeof tool.status === 'string' ? tool.status : 'unknown'
+      const target = (tool.target || tool.error || '—').trim() || '—'
+      const duration = roundToolDurationText(tool, state.durationResolution)
+      return `<li class="round-tool-row"><span class="round-tool-name">${esc(tool.tool || 'tool')}</span><span class="round-tool-status ${roundToolStatusClass(status)}">${esc(status)}</span><span class="round-tool-target" title="${esc(target)}">${esc(target)}</span><span class="round-tool-duration">${esc(duration)}</span></li>`
+    })
+    .join('')}</ul>`
+}
+
+export function roundToolsPopoverHtml(scopeKey: string): string {
+  if (!scopeKey) return ''
+  const open = panelState?.openRoundDetail?.get(scopeKey)
+  if (!open) return ''
+  const str = panelStrings(panelState?.snapshot ?? null)
+  const state = panelState?.roundDetailsCache?.get(open.cacheKey)
+  const loading = panelState?.loadingRoundDetailKey === open.cacheKey
+  const pending = loading || !state || state.partial === true
+  const titleCount =
+    state && state.ok && Array.isArray(state.tools) ? state.tools.length : undefined
+  const titleText =
+    titleCount === undefined
+      ? `R${open.roundNumber}`
+      : str.roundToolsTitle(open.roundNumber, titleCount)
+  const body = pending
+    ? `<div class="round-tools-state is-loading" role="status">${esc(str.roundToolsLoading(open.roundNumber))}</div>`
+    : roundToolsRowsHtml(state, str)
+  return `<div class="round-tools-popover" data-dom-key="round-tools:${esc(scopeKey)}" data-round-tools-popover="${esc(scopeKey)}" role="region" aria-label="${esc(titleText)}"><div class="round-tools-head"><span class="round-tools-title">${esc(titleText)}</span><button type="button" class="round-tools-close" data-round-detail-close="${esc(scopeKey)}" aria-label="${esc(str.roundToolsClose)}" title="${esc(str.roundToolsClose)}">×</button></div>${body}</div>`
+}
 
 export function roundBarsHtml(
   series: TokenRoundSeries,
   limit: number,
   maxBars: number,
-  kind: 'chat' | 'worker'
+  kind: 'chat' | 'worker',
+  roundDetail?: RoundDetailContext
 ): string {
   if (!series || series.total <= 0 || series.rounds.length === 0) return ''
+  const context: RoundDetailContext = roundDetail ?? {
+    provider: 'opencode',
+    sessionId: '',
+    scopeKey: `rounds:${kind}`
+  }
   const visible = series.rounds.slice(-maxBars)
   const firstIndex = series.rounds.length - visible.length
   const maxContext = Math.max(...visible.map((round) => round.context), 1)
@@ -32,12 +132,17 @@ export function roundBarsHtml(
         formatBrasiliaHourMinute(round.atMs)
       )
       const borderClass = tier === 'green' ? '' : ` ctx-border-${tier}`
-      return `<span class="rr-bar${borderClass}" data-round="${number}" data-ctx-tier="${tier}" style="height:${height}px" title="${esc(title)}"><span class="rr-bar-new" style="height:${newHeight}px"></span></span>`
+      const trigger = roundDetailTriggerAttrs(context, number, true)
+      const barClass = trigger.isOpen
+        ? `class="rr-bar${borderClass} is-selected"`
+        : `class="rr-bar${borderClass}"`
+      return `<span ${barClass}${trigger.attrs} data-round="${number}" data-ctx-tier="${tier}" style="height:${height}px" title="${esc(title)}"><span class="rr-bar-new" style="height:${newHeight}px"></span></span>`
     })
     .join('')
   const summary = formatSeriesSummary(series, limit)
   const title = `${formatRoundCount(series.total)} (exibindo últimas ${visible.length}) · ${summary}`
-  return `<span class="rounds-bars ${kind}" role="img" aria-label="${esc(`${formatRoundCount(series.total)}: ${summary}`)}" title="${esc(title)}">${bars}</span>`
+  const popover = roundToolsPopoverHtml(context.scopeKey)
+  return `<span class="rounds-bars ${kind}" role="img" aria-label="${esc(`${formatRoundCount(series.total)}: ${summary}`)}" title="${esc(title)}">${bars}</span>${popover}`
 }
 
 export function botScopeLabel(bot: Pick<BotNode, 'chatScopeLabel'>): string {
@@ -85,6 +190,7 @@ export interface BotChartOptions {
   toggleId?: string
   toggleAttribute?: string
   telemetryHtml?: string
+  roundDetail?: RoundDetailContext
 }
 
 export type BotChartBotRef = Pick<BotNode, 'name' | 'chatScopeLabel'> &
@@ -140,6 +246,11 @@ export function botChartHtml(
   }
   const visible = series.rounds.slice(-DEFAULT_ROUND_BARS)
   const barModels = buildSampledBaseDeltaBars(series, effectiveCap, DEFAULT_ROUND_BARS)
+  const roundDetailContext: RoundDetailContext = options.roundDetail ?? {
+    provider: 'opencode',
+    sessionId: '',
+    scopeKey: `chart:${bot.id ?? bot.name}`
+  }
   const visualMax = Math.max(...barModels.map((bar) => Math.max(0, bar.context)), 1)
   const bars = barModels
     .map((bar, offset) => {
@@ -168,8 +279,9 @@ export function botChartHtml(
         timeText: formatBrasiliaShortDateTime(round.atMs)
       })
       const ariaLabel = `${bot.name} · ${bar.label ?? `R${roundNumber} · ctx ${formatRoundToken(bar.context)}`}`
-      const stateClass = `${cacheMiss ? ' is-miss' : ''}${alert ? ' warn' : ''}${bar.isDrop ? ' is-drop' : ''}`
-      return `<div class="bot-bar-col ctx-bar-${health}${isLast ? ' is-last' : ''}${stateClass}" data-round="${roundNumber}" data-round-start="${roundNumber}" data-round-end="${lastRound}" data-ctx-tier="${health}" data-base="${bar.base}" data-delta="${bar.delta}" data-cache-miss="${cacheMiss ? '1' : '0'}" data-alert="${alert ? '1' : '0'}" title="${esc(tooltip)}" aria-label="${esc(ariaLabel)}"><div class="bot-bar-stack" style="height:${heightPct.toFixed(1)}%">${stackInner}</div></div>`
+      const trigger = roundDetailTriggerAttrs(roundDetailContext, lastRound)
+      const stateClass = `${cacheMiss ? ' is-miss' : ''}${alert ? ' warn' : ''}${bar.isDrop ? ' is-drop' : ''}${trigger.isOpen ? ' is-selected' : ''}`
+      return `<div class="bot-bar-col ctx-bar-${health}${isLast ? ' is-last' : ''}${stateClass}"${trigger.attrs} data-round="${roundNumber}" data-round-start="${roundNumber}" data-round-end="${lastRound}" data-ctx-tier="${health}" data-base="${bar.base}" data-delta="${bar.delta}" data-cache-miss="${cacheMiss ? '1' : '0'}" data-alert="${alert ? '1' : '0'}" title="${esc(tooltip)}" aria-label="${esc(ariaLabel)}"><div class="bot-bar-stack" style="height:${heightPct.toFixed(1)}%">${stackInner}</div></div>`
     })
     .join('')
   const shown = Math.min(DEFAULT_ROUND_BARS, series.rounds.length)
@@ -209,6 +321,7 @@ export function botChartHtml(
       <div class="bot-chart-area" role="img" aria-label="${esc(chartTitle)}">
         ${bars}
       </div>
+      ${roundToolsPopoverHtml(roundDetailContext.scopeKey)}
       <div class="bot-chart-foot">
         <span class="bot-chart-summary" title="${esc(footerLeftTitle)}">${footerLeft}</span>
         <span class="bot-chart-count"${footerRightTitle ? ` title="${esc(footerRightTitle)}"` : ''}>${esc(footerRight)}</span>
@@ -226,7 +339,8 @@ export function botsLegendHtml(inline = false): string {
 
 export function dispatchUsageHtml(
   usage: DispatchUsage | undefined,
-  workerContextLimit?: number
+  workerContextLimit?: number,
+  roundDetail?: RoundDetailContext
 ): string {
   if (!usage) return ''
   const now = relativeNow()
@@ -264,7 +378,10 @@ export function dispatchUsageHtml(
     const medianTier = contextTier(series.medianContext, workerCap)
     const peakTier = contextTier(series.peakContext, workerCap)
     const summary = formatSeriesSummary(series, workerCap)
-    roundsHtml = `<span class="exec-rounds" title="${esc(`Contexto por rodada do worker: ${summary}`)}">${roundBarsHtml(series, workerCap, DEFAULT_ROUND_BARS, 'worker')}<span class="rr-stats">mediana <b class="ctx-text-${medianTier}">${esc(formatRoundToken(series.medianContext))}</b> · pico <b class="ctx-text-${peakTier}">${esc(formatRoundToken(series.peakContext))} · ${esc(formatContextPercent(series.peakContext, workerCap))}</b> <span class="rr-badge ctx-tone-${peakTier}">${esc(contextTierLabel(peakTier))}</span></span></span>`
+    const barsHtml = roundDetail
+      ? roundBarsHtml(series, workerCap, DEFAULT_ROUND_BARS, 'worker', roundDetail)
+      : roundBarsHtml(series, workerCap, DEFAULT_ROUND_BARS, 'worker')
+    roundsHtml = `<span class="exec-rounds" title="${esc(`Contexto por rodada do worker: ${summary}`)}">${barsHtml}<span class="rr-stats">mediana <b class="ctx-text-${medianTier}">${esc(formatRoundToken(series.medianContext))}</b> · pico <b class="ctx-text-${peakTier}">${esc(formatRoundToken(series.peakContext))} · ${esc(formatContextPercent(series.peakContext, workerCap))}</b> <span class="rr-badge ctx-tone-${peakTier}">${esc(contextTierLabel(peakTier))}</span></span></span>`
   }
   return `<span class="exec-usage">${timeHtml}<span class="exec-window" title="${esc(dumpPartialTitle(usage, 'Janela'))}">${esc(windowText)}</span>${tokensHtml}${cacheHitHtml}${roundsHtml}</span>`
 }

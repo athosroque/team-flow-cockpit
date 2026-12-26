@@ -371,11 +371,23 @@ export function workerTelemetryHtml(worker: WorkerExecution, friendlyLabel?: str
     misses > 0
       ? `<span class="pill miss-alert" title="${esc(`Queda de prompt cache em ${misses} rodada${misses === 1 ? '' : 's'} desta execução (> 1) ao longo da série: contexto reenviado como entrada nova`)}">⚠ ${misses}× cache miss</span>`
       : ''
+  const parentBot = panelState.snapshot?.bots.find((bot) => bot.id === worker.parentBotId)
+  const providerRaw = String(
+    worker.agent !== 'other' ? worker.agent : parentBot?.liveProvider ?? parentBot?.agent ?? ''
+  ).toLowerCase()
+  const roundDetail = {
+    provider: (providerRaw.includes('antigravity') || providerRaw.includes('gemini')
+      ? 'antigravity'
+      : 'opencode') as 'opencode' | 'antigravity',
+    sessionId: (worker.chatId ?? worker.agentSessionId ?? '').trim(),
+    scopeKey: `thread:${worker.dispatchId}`
+  }
   return `<div class="thread-chart-panel" data-thread-chart-panel="${esc(worker.dispatchId)}" data-dom-key="thread-chart-panel:${esc(worker.dispatchId)}">
       <div class="thread-chart-telemetry" data-thread-telemetry="${esc(worker.dispatchId)}">${ctxPill}${tokensPill}${cacheHitHtml}${missPill}</div>
       ${botChartHtml({ name: chartLabel, chatScopeLabel: chartLabel }, series, cap, false, {
         hideScopePrefix: true,
-        rightLabel: workerTotalDurationText(worker)
+        rightLabel: workerTotalDurationText(worker),
+        roundDetail
       })}
     </div>`
 }

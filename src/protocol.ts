@@ -50,7 +50,10 @@ declare module 'orca' {
     /** Lê insights reais do Drawer de um item sob demanda (fora do snapshot). */
     'action:item-insights': { input: ItemInsightsInput; output: ItemInsights }
     /** Metadados estáticos/avatares dos bots fora do snapshot compacto (`assetsVersion`). */
-    'assets:bots': { output: BotStaticAssetsPayload }
+    'assets:bots': {
+      input?: { ifNoneMatchAssetsVersion?: string }
+      output: BotStaticAssetsPayload
+    }
     /** Lê o texto integral de um evento do Feed Temporal sob demanda. */
     'activity:detail': { input: ActivityDetailRequest; output: ActivityDetailResponse }
     /** Lê campos completos/timeline de um item sob demanda (fora do snapshot). */

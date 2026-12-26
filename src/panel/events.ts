@@ -6,7 +6,7 @@ import { normalizeDoneHistoryWindow } from '../data/done-history'
 import { handoffRelatedBotIds } from '../data/handoff-view'
 import { savePipelineViewMode, type PipelineViewMode } from '../data/kanban-esteira'
 import { type DoneHistoryOutcome } from '../types'
-import { activatePairedServer, closeTerminalPeek, copyCommand, copyTechnicalId, exportDiagnosticsJson, focusTerminal, handleImageError, hideToast, loadDoneHistory, loadTerminalPeek, manualRefresh, measureMemory, openExternalUrl, resetBridgeCache, runOpenBot, runOpenWorkspace, snoozeAlerts } from './actions'
+import { activatePairedServer, applyIncomingSnapshot, closeRoundDetail, closeTerminalPeek, copyCommand, copyTechnicalId, exportDiagnosticsJson, focusTerminal, handleImageError, hideToast, loadActivityDetail, loadDoneHistory, loadTerminalPeek, manualRefresh, measureMemory, openExternalUrl, resetBridgeCache, runOpenBot, runOpenWorkspace, snoozeAlerts, toggleRoundDetail } from './actions'
 import { setDrawerExecutionSelection, setDrawerExecutionView } from './execution-graph'
 import { closeDrawer, renderDrawer, resetItemInsightsLoading, toggleWorkerReport } from './item-drawer'
 import { collapseBotChartsOnTabLeave, refreshRelativeTimes, render, startRelativeTicker, stopRelativeTicker } from './render'
@@ -31,8 +31,18 @@ export function bindPanelEvents(): void {
 
   function toggleActivityExpanded(id: string): void {
     if (!id) return
-    if (panelState.expandedActivityIds.has(id)) panelState.expandedActivityIds.delete(id)
-    else panelState.expandedActivityIds.add(id)
+    if (panelState.expandedActivityIds.has(id)) {
+      panelState.expandedActivityIds.delete(id)
+      render()
+      return
+    }
+    panelState.expandedActivityIds.add(id)
+    const event = panelState.snapshot?.activityFeed?.find((candidate) => candidate.id === id)
+    const needsDetail =
+      event?.hasDetail === true &&
+      !event.detailText &&
+      !panelState.activityDetailsCache.has(id)
+    if (needsDetail) void loadActivityDetail(id)
     render()
   }
 
@@ -175,10 +185,10 @@ export function bindPanelEvents(): void {
     saveBotOrder(panelState.customBotOrder, undefined, panelState.botOrderMode)
     panelState.lastDragEndAt = Date.now()
     if (panelState.pendingSnapshot) {
-      panelState.snapshot = panelState.pendingSnapshot
+      const pending = panelState.pendingSnapshot
       panelState.pendingSnapshot = null
+      if (applyIncomingSnapshot(pending)) render()
     }
-    render()
   })
 
   panelState.root.addEventListener('dragend', () => {
@@ -188,9 +198,9 @@ export function bindPanelEvents(): void {
     panelState.lastDragEndAt = Date.now()
     clearDragClasses()
     if (panelState.pendingSnapshot) {
-      panelState.snapshot = panelState.pendingSnapshot
+      const pending = panelState.pendingSnapshot
       panelState.pendingSnapshot = null
-      render()
+      if (applyIncomingSnapshot(pending)) render()
     }
   })
 
@@ -233,6 +243,13 @@ export function bindPanelEvents(): void {
     const key = (event as KeyboardEvent).key
     const isSpace = key === ' ' || key === 'Spacebar' || key === 'Space'
     if (key !== 'Enter' && !isSpace) return
+    const roundTrigger = closestElementFromTarget(event.target, '[data-round-detail-trigger]')
+    if (roundTrigger) {
+      event.preventDefault?.()
+      event.stopPropagation?.()
+      void toggleRoundDetail(roundTrigger)
+      return
+    }
     const diagToggle = closestElementFromTarget(event.target, '[data-toggle-diag]')
     if (diagToggle) {
       if (isSpace) event.preventDefault()
@@ -338,6 +355,18 @@ export function bindPanelEvents(): void {
     const checklistToggle = closestElementFromTarget(event.target, '[data-task-checklist-toggle]')
     if (checklistToggle) {
       handleTaskChecklistToggle(checklistToggle, event)
+      return
+    }
+    const roundClose = closestElementFromTarget(event.target, '[data-round-detail-close]')
+    if (roundClose) {
+      event.stopPropagation?.()
+      closeRoundDetail(roundClose.dataset.roundDetailClose ?? '')
+      return
+    }
+    const roundTrigger = closestElementFromTarget(event.target, '[data-round-detail-trigger]')
+    if (roundTrigger) {
+      event.stopPropagation?.()
+      void toggleRoundDetail(roundTrigger)
       return
     }
     if (Date.now() - panelState.lastDragEndAt < 150) return
@@ -720,6 +749,18 @@ export function bindPanelEvents(): void {
       handleTaskChecklistToggle(checklistToggle, event)
       return
     }
+    const roundClose = closestElementFromTarget(event.target, '[data-round-detail-close]')
+    if (roundClose) {
+      event.stopPropagation?.()
+      closeRoundDetail(roundClose.dataset.roundDetailClose ?? '')
+      return
+    }
+    const roundTrigger = closestElementFromTarget(event.target, '[data-round-detail-trigger]')
+    if (roundTrigger) {
+      event.stopPropagation?.()
+      void toggleRoundDetail(roundTrigger)
+      return
+    }
     const target = (event.target as HTMLElement).closest<HTMLElement>(
       '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-toggle-description],[data-toggle-drawer-done],[data-toggle-drawer-audit],[data-toggle-worker-report],[data-close-worker-report],[data-backlog-action],[data-toggle-drawer-menu],[data-exec-view],[data-exec-graph-node]'
     )
@@ -792,6 +833,13 @@ export function bindPanelEvents(): void {
     const key = (event as KeyboardEvent).key
     const isSpace = key === ' ' || key === 'Spacebar' || key === 'Space'
     if (key !== 'Enter' && !isSpace) return
+    const roundTrigger = closestElementFromTarget(event.target, '[data-round-detail-trigger]')
+    if (roundTrigger) {
+      event.preventDefault?.()
+      event.stopPropagation?.()
+      void toggleRoundDetail(roundTrigger)
+      return
+    }
     const node = closestElementFromTarget(event.target, '[data-exec-graph-node]')
     if (!node) return
     event.preventDefault?.()
@@ -812,16 +860,15 @@ export function bindPanelEvents(): void {
       if (!panelState.pendingSnapshot || payload.revision >= panelState.pendingSnapshot.revision) panelState.pendingSnapshot = payload
       return
     }
-    if (panelState.snapshot && payload.revision < panelState.snapshot.revision) return
-    if (panelState.snapshot && payload.revision === panelState.snapshot.revision) {
-      panelState.snapshot = payload
-      panelState.hostFilter = sanitizeHostFilter(panelState.hostFilter, payload.bots)
-      patchTelemetryDom(payload)
+    const snapshot = payload
+    const previousRevision = panelState.snapshot?.revision
+    if (!applyIncomingSnapshot(snapshot)) return
+    panelState.hostFilter = sanitizeHostFilter(panelState.hostFilter, payload.bots)
+    if (previousRevision !== undefined && snapshot.revision === previousRevision) {
+      if (panelState.snapshot) patchTelemetryDom(panelState.snapshot)
       startRelativeTicker()
       return
     }
-    panelState.snapshot = payload
-    panelState.hostFilter = sanitizeHostFilter(panelState.hostFilter, payload.bots)
     render()
     startRelativeTicker()
   })

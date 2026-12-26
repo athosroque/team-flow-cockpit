@@ -684,7 +684,17 @@ export function activityEventHtml(event: ActivityFeedEvent, snap: TelemetrySnaps
   const timeText = activityTimeText(event)
   const timeTitle = activityTimeTitle(event)
   const isExpanded = panelState.expandedActivityIds.has(event.id)
-  const detailText = (event.detailText ?? '').trim() || summary
+  const rawDetail = (event.detailText ?? '').trim()
+  const cachedDetail = panelState.activityDetailsCache.get(event.id)
+  const pendingDetail =
+    event.hasDetail === true && cachedDetail === undefined
+      ? panelStrings(snap).activityDetailLoading
+      : ''
+  const detailText =
+    rawDetail ||
+    (cachedDetail ?? '').trim() ||
+    pendingDetail ||
+    summary
   const domKey = `act:${esc(event.id)}`
   const head = `<div class="act-row-head act-row-link" data-toggle-activity="${esc(event.id)}" role="button" tabindex="0" aria-expanded="${isExpanded ? 'true' : 'false'}" title="${esc(isExpanded ? 'Recolher detalhes do evento' : 'Expandir detalhes do evento')}">
       <span class="act-caret" aria-hidden="true">${isExpanded ? '▾' : '▸'}</span>
