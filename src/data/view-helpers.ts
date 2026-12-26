@@ -557,6 +557,20 @@ export function cleanDecorativeTitle(
   return ''
 }
 
+const REDUNDANT_ITEM_TITLE_PREFIX_RE = /^item\s*#?\d+\s*[:\-—–]\s*/i
+
+/**
+ * Remove o prefixo redundante `Item N:` / `Item #N:` do início do título quando o número
+ * do item já aparece em badge/contexto. Nunca devolve vazio: mantém o título original
+ * quando o prefixo é o texto inteiro e não toca em `Item N` no meio da frase.
+ */
+export function stripRedundantItemTitlePrefix(title?: string | null): string {
+  const raw = (title ?? '').trim()
+  if (!raw) return ''
+  const stripped = raw.replace(REDUNDANT_ITEM_TITLE_PREFIX_RE, '').trim()
+  return stripped || raw
+}
+
 export function workerReadableTitle(
   worker: Pick<WorkerExecution, 'title' | 'workspaceLabel' | 'worktreeBranch' | 'dispatchId'> & {
     itemTitle?: string | null

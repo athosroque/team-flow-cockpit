@@ -25,7 +25,7 @@ import {
   isActiveWorker,
   itemCompositeKey,
   MAX_SNAPSHOT_BYTES,
-  modelChatForBot,
+  modelChatForBotProvider,
   utf8ByteLength
 } from './data/graph-builder'
 import { toJsonSnapshot } from './data/json-snapshot'
@@ -612,7 +612,9 @@ function collectBotModelSources(
       if (!model) continue
       add(modelSourceForLaunch((chat.provider ?? '').trim() || record.agent, model))
     }
-    const cardModel = (modelChatForBot(chats)?.model ?? '').trim()
+    const cardModel = (
+      modelChatForBotProvider(chats, record.rawAgent ?? record.agent)?.model ?? ''
+    ).trim()
     if (!cardModel && (record.agent ?? '').trim().includes('/')) add(record.agent.trim())
   }
   return sources

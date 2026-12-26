@@ -5,7 +5,10 @@ import {
   type ChatParentKind,
   type ChatParentSource
 } from '../data/chat-parent'
-import type { PanelLocale } from '../data/i18n'
+import { getPanelStrings, type PanelLocale } from '../data/i18n'
+import { normalizeOrcaSessionId } from '../data/orca-session'
+import { stripRedundantItemTitlePrefix } from '../data/view-helpers'
+import type { BotNode } from '../types'
 import { chatOriginAvatarHtml, esc } from './shared'
 
 export interface ChatParentMetaToggle {
@@ -24,6 +27,8 @@ export interface ChatParentBarOptions {
   subjectFull: string
   chatKey: string
   openAttrs?: string
+  /** Alvo 1 da barra de Handoff: abre o chat de origem do remetente quando há sessão real. */
+  originOpenAttrs?: string
   tooltip: string
   staticTitle?: string
   ariaLabel?: string
@@ -50,15 +55,15 @@ function metaSpanHtml(label: string, title: string): string {
 
 export function chatParentBarHtml(options: ChatParentBarOptions): string {
   const { kind, source, origin } = options
+  const strings = getPanelStrings(options.locale)
   const tagText = chatParentTagText(kind, origin.sender?.name, options.locale)
   const avatar = chatOriginAvatarHtml(origin)
-  const titleSpan = `<span class="bot-secondary-chat-title" title="${esc(options.subjectFull)}">${esc(options.subject)}</span>`
+  const subject = kind === 'handoff' ? stripRedundantItemTitlePrefix(options.subject) : options.subject
+  const subjectFull =
+    kind === 'handoff' ? stripRedundantItemTitlePrefix(options.subjectFull) : options.subjectFull
+  const titleSpan = `<span class="bot-secondary-chat-title" title="${esc(subjectFull)}">${esc(subject)}</span>`
   const arrow = options.openAttrs ? '<span class="bot-secondary-chat-arrow" aria-hidden="true">↗</span>' : ''
   const metaInside = options.openAttrs && !options.metaToggle ? metaSpanHtml(options.metaLabel, options.metaTitle) : ''
-  const linkInner = `${avatar}<span class="bot-secondary-chat-tag">${esc(tagText)}</span>${titleSpan}${arrow}${metaInside}`
-  const main = options.openAttrs
-    ? `<button type="button" class="bot-secondary-chat-main bot-secondary-chat-link${source === 'session' ? ' thread-title-link thread-chat-title' : ''}" ${options.openAttrs} title="${esc(options.tooltip)}" aria-label="${esc(options.ariaLabel ?? options.tooltip)}">${linkInner}</button>`
-    : `<span class="bot-secondary-chat-main bot-secondary-chat-static" title="${esc(options.staticTitle ?? options.tooltip)}">${linkInner}</span>`
   const metaOutside = options.metaToggle
     ? metaToggleHtml(options.metaToggle, options.metaLabel)
     : options.openAttrs
@@ -78,7 +83,7 @@ export function chatParentBarHtml(options: ChatParentBarOptions): string {
     'bot-chat-parent',
     `bot-chat-parent-${kind}`,
     options.active ? 'is-chat-active' : '',
-    options.openAttrs ? '' : 'bot-secondary-chat-row-static'
+    options.openAttrs || options.originOpenAttrs ? '' : 'bot-secondary-chat-row-static'
   ]
     .filter(Boolean)
     .join(' ')
@@ -92,6 +97,25 @@ export function chatParentBarHtml(options: ChatParentBarOptions): string {
   ]
     .filter(Boolean)
     .join(' ')
+  if (kind === 'handoff') {
+    const originInner = `${avatar}<span class="bot-secondary-chat-tag">${esc(tagText)}</span>`
+    const originTooltip =
+      options.originOpenAttrs
+        ? strings.chatParentOriginTooltip(origin.sender?.name ?? '')
+        : options.staticTitle ?? options.tooltip
+    const originControl = options.originOpenAttrs
+      ? `<button type="button" class="bot-secondary-chat-origin bot-secondary-chat-origin-link" ${options.originOpenAttrs} title="${esc(originTooltip)}" aria-label="${esc(originTooltip)}">${originInner}</button>`
+      : `<span class="bot-secondary-chat-origin bot-secondary-chat-origin-static">${originInner}</span>`
+    const titleControl = options.openAttrs
+      ? `<button type="button" class="bot-secondary-chat-link${source === 'session' ? ' thread-title-link thread-chat-title' : ''}" ${options.openAttrs} title="${esc(strings.chatParentBotTooltip)}" aria-label="${esc(strings.chatParentBotTooltip)}">${titleSpan}${arrow}${metaInside}</button>`
+      : `<span class="bot-secondary-chat-static" title="${esc(options.staticTitle ?? strings.chatParentBotTooltip)}">${titleSpan}</span>`
+    const main = `<div class="bot-secondary-chat-main bot-secondary-chat-main-split">${originControl}${titleControl}</div>`
+    return `<div ${attrs}>${main}${metaOutside}${timeSpan}</div>`
+  }
+  const linkInner = `${avatar}<span class="bot-secondary-chat-tag">${esc(tagText)}</span>${titleSpan}${arrow}${metaInside}`
+  const main = options.openAttrs
+    ? `<button type="button" class="bot-secondary-chat-main bot-secondary-chat-link${source === 'session' ? ' thread-title-link thread-chat-title' : ''}" ${options.openAttrs} title="${esc(options.tooltip)}" aria-label="${esc(options.ariaLabel ?? options.tooltip)}">${linkInner}</button>`
+    : `<span class="bot-secondary-chat-main bot-secondary-chat-static" title="${esc(options.staticTitle ?? options.tooltip)}">${linkInner}</span>`
   return `<div ${attrs}>${main}${metaOutside}${timeSpan}</div>`
 }
 
@@ -100,4 +124,30 @@ export function chatParentOriginKind(
   title?: string | null
 ): ChatParentKind {
   return chatParentKindFor(origin, title)
+}
+
+export interface ChatParentOriginTargetOptions {
+  origin: ChatOriginResult | null | undefined
+  originSessionId?: string | null
+  bots?: readonly BotNode[]
+  hostId?: string | null
+}
+
+/** Atributos do Alvo 1 (avatar/pílula) da barra de Handoff; `undefined` sem sessão/sender válidos. */
+export function chatParentOriginOpenAttrs(options: ChatParentOriginTargetOptions): string | undefined {
+  const chatId = normalizeOrcaSessionId(options.originSessionId)
+  const sender = options.origin?.sender
+  if (!chatId || !sender?.id || !sender?.name) return undefined
+  const bot = (options.bots ?? []).find((candidate) => candidate.id === sender.id)
+  const hostId = (options.hostId ?? bot?.hostId ?? '').trim()
+  return [
+    `data-open-bot="${esc(sender.id)}"`,
+    `data-bot-name="${esc(sender.name)}"`,
+    `data-bot-folder="${esc(bot?.folder ?? '')}"`,
+    `data-chat-id="${esc(chatId)}"`,
+    hostId ? `data-host-id="${esc(hostId)}"` : '',
+    'data-open-origin-chat="1"'
+  ]
+    .filter(Boolean)
+    .join(' ')
 }

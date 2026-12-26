@@ -30,6 +30,7 @@ export const CLICKABLE_CURSOR_SELECTORS = [
   '.bot-home-name',
   '.thread-title-link',
   '.thread-chat-title',
+  '.bot-secondary-chat-origin-link',
   '.bot-secondary-chat-link',
   '.thread-item-link',
   '.bots-host-btn',
@@ -442,25 +443,61 @@ const CLICK_PROBES = {
       id: 'ended-chat-title-open-bot',
       kind: 'open-bot',
       selector: '.bot-card[data-bot-card="bot-chefe-entrega"] .bot-secondary-chat-link',
-      expected: { botId: 'bot-chefe-entrega', chatId: 'a1530001-0000-4000-8000-000000000002' }
+      expected: {
+        botId: 'bot-chefe-entrega',
+        chatId: 'a1530001-0000-4000-8000-000000000002',
+        exclusive: true
+      }
     },
     {
-      id: 'ended-chat-avatar-open-bot',
+      id: 'ended-chat-origin-open-bot',
       kind: 'open-bot',
-      selector: '.bot-card[data-bot-card="bot-chefe-entrega"] .bot-secondary-chat-link .chat-origin-avatar',
-      expected: { botId: 'bot-chefe-entrega', chatId: 'a1530001-0000-4000-8000-000000000002' }
+      selector: '.bot-card[data-bot-card="bot-chefe-entrega"] .bot-secondary-chat-origin-link',
+      expected: {
+        botId: 'bot-auditor-noturno',
+        chatId: 'a1530001-0000-4000-8000-000000000009',
+        exclusive: true
+      }
+    },
+    {
+      id: 'ended-chat-origin-avatar-open-bot',
+      kind: 'open-bot',
+      selector: '.bot-card[data-bot-card="bot-chefe-entrega"] .bot-secondary-chat-origin-link .chat-origin-avatar',
+      expected: {
+        botId: 'bot-auditor-noturno',
+        chatId: 'a1530001-0000-4000-8000-000000000009',
+        exclusive: true
+      }
+    },
+    {
+      id: 'ended-chat-origin-tag-open-bot',
+      kind: 'open-bot',
+      selector: '.bot-card[data-bot-card="bot-chefe-entrega"] .bot-secondary-chat-origin-link .bot-secondary-chat-tag',
+      expected: {
+        botId: 'bot-auditor-noturno',
+        chatId: 'a1530001-0000-4000-8000-000000000009',
+        exclusive: true
+      }
     },
     {
       id: 'ended-chat-clean-title-open-bot',
       kind: 'open-bot',
       selector: '.bot-card[data-bot-card="bot-chefe-entrega"] .bot-secondary-chat-link .bot-secondary-chat-title',
-      expected: { botId: 'bot-chefe-entrega', chatId: 'a1530001-0000-4000-8000-000000000002' }
+      expected: {
+        botId: 'bot-chefe-entrega',
+        chatId: 'a1530001-0000-4000-8000-000000000002',
+        exclusive: true
+      }
     },
     {
       id: 'ended-chat-pill-open-bot',
       kind: 'open-bot',
       selector: '.bot-card[data-bot-card="bot-chefe-entrega"] .bot-secondary-chat-link .bot-secondary-chat-meta',
-      expected: { botId: 'bot-chefe-entrega', chatId: 'a1530001-0000-4000-8000-000000000002' }
+      expected: {
+        botId: 'bot-chefe-entrega',
+        chatId: 'a1530001-0000-4000-8000-000000000002',
+        exclusive: true
+      }
     },
     {
       id: 'bot-home-name',
@@ -584,7 +621,10 @@ const CLICK_PROBES = {
       id: 'arquiteto-worker-title-closed',
       kind: 'open-workspace',
       selector: '.thread[data-thread-key="ctx_ui153_arquiteto_w1"] .thread-title-link',
-      expected: { workspaceId: 'ws-ui153-infra' }
+      expected: {
+        workspaceId: 'ws-ui153-infra',
+        sessionId: 'a1530005-0000-4000-8000-0000000000aa'
+      }
     },
     {
       id: 'arquiteto-copy-dispatch',
@@ -642,6 +682,26 @@ const CLICK_PROBES = {
       kind: 'static',
       selector:
         '.bot-card[data-bot-card="bot-release-captain"] [data-bot-recent-collapse-toggle="bot-release-captain"]'
+    },
+    {
+      id: 'release-origin-open-bot-en',
+      kind: 'open-bot',
+      selector: '.bot-card[data-bot-card="bot-release-captain"] .bot-secondary-chat-origin-link',
+      expected: {
+        botId: 'bot-platform-dev',
+        chatId: 'a1530006-0000-4000-8000-000000000009',
+        exclusive: true
+      }
+    },
+    {
+      id: 'release-title-open-bot-en',
+      kind: 'open-bot',
+      selector: '.bot-card[data-bot-card="bot-release-captain"] .bot-secondary-chat-link',
+      expected: {
+        botId: 'bot-release-captain',
+        chatId: 'a1530006-0000-4000-8000-000000000002',
+        exclusive: true
+      }
     },
     {
       id: 'platform-expand-recent-collapse',
@@ -906,6 +966,14 @@ export function evaluateClickContract(input = {}) {
               addIssue(`action:open-bot com botId ${action.payload?.botId ?? ''}, esperado ${expected.botId}`)
             }
           }
+          if (expected.exclusive === true) {
+            if (openBotActions.length !== 1) {
+              addIssue(`esperado exatamente 1 action:open-bot, recebido ${openBotActions.length}`)
+            }
+            if (openWorkspaceActions.length > 0) {
+              addIssue('ação action:open-workspace inesperada junto com action:open-bot')
+            }
+          }
         }
         requireDropdownUnchanged()
         break
@@ -918,6 +986,11 @@ export function evaluateClickContract(input = {}) {
             if ((action.payload?.workspaceId ?? '') !== (expected.workspaceId ?? '')) {
               addIssue(
                 `action:open-workspace com workspaceId ${action.payload?.workspaceId ?? ''}, esperado ${expected.workspaceId ?? ''}`
+              )
+            }
+            if (expected.sessionId && (action.payload?.sessionId ?? '') !== expected.sessionId) {
+              addIssue(
+                `action:open-workspace com sessionId ${action.payload?.sessionId ?? ''}, esperado ${expected.sessionId}`
               )
             }
           }

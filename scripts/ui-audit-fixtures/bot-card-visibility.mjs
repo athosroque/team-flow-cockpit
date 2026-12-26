@@ -1150,8 +1150,21 @@ export function buildBotCardVisibility() {
         scopeBot: 'bot-vis-target',
         selector: '.bot-secondary-chat-row[data-chat-kind="handoff"] .bot-secondary-chat-link[data-open-bot="bot-vis-target"]',
         count: 1,
-        attrIncludes: { title: 'Passado por Vis-Emissor' },
+        attrIncludes: { title: 'Abrir chat do bot', 'aria-label': 'Abrir chat do bot' },
         attrs: { 'data-chat-id': 'a1600005-0000-4000-8000-000000000001' }
+      },
+      {
+        id: 'handoff-parent-origin-static-without-session',
+        scopeBot: 'bot-vis-target',
+        selector: '.bot-secondary-chat-row[data-chat-kind="handoff"] .bot-secondary-chat-origin-static .chat-origin-avatar',
+        count: 1,
+        attrs: { 'data-chat-origin-bot': 'bot-vis-delegation' }
+      },
+      {
+        id: 'handoff-parent-origin-no-click-without-session',
+        scopeBot: 'bot-vis-target',
+        selector: '.bot-secondary-chat-row[data-chat-kind="handoff"] .bot-secondary-chat-origin-link, .bot-secondary-chat-origin-static[data-open-bot]',
+        maxCount: 0
       },
       {
         id: 'multi-target-b-no-delegation',

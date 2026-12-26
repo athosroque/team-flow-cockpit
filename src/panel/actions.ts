@@ -123,7 +123,8 @@ export async function runOpenWorkspace(target: HTMLElement): Promise<void> {
       workspaceId,
       identityKey: target.dataset.workspaceIdentity || null,
       branch: target.dataset.workspaceBranch || null,
-      hostId: target.dataset.workspaceHost || null
+      hostId: target.dataset.workspaceHost || null,
+      sessionId: target.dataset.agentSessionId || null
     })
     if (!result.ok) {
       const feedback = openFailureFeedback('workspace', result)

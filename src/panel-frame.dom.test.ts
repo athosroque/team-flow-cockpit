@@ -3722,7 +3722,7 @@ function item158Snapshot(language: 'pt-BR' | 'en' = 'pt-BR'): TelemetrySnapshot 
 }
 
 function item158RowHtml(slotHtml: string): string {
-  const match = /<div class="bot-secondary-chat-row[^"]*"[^>]*>[\s\S]*?<\/div>/.exec(slotHtml)
+  const match = /<div class="bot-secondary-chat-row[^"]*"[^>]*>[\s\S]*?bot-secondary-chat-time[\s\S]*?<\/span><\/div>/.exec(slotHtml)
   assert.ok(match, 'linha do chat de origem deveria existir')
   return match![0]
 }
@@ -3767,15 +3767,20 @@ test('Item 158: ícone OpenCode e Worker #N estáticos preservando título, Item
     assert.equal(session.includes('worker-icon-btn'), false)
     assert.equal(session.includes('thread-chat-open'), false)
     assert.equal(session.includes('Abrir chat ↗</button>'), false)
-    const sessionTitle = /<button type="button" class="bot-secondary-chat-main bot-secondary-chat-link thread-title-link thread-chat-title"[^>]*>([\s\S]*?)<\/button>/.exec(session)
+    assert.ok(session.includes('<div class="bot-secondary-chat-main bot-secondary-chat-main-split">'))
+    assert.ok(session.includes('class="bot-secondary-chat-origin bot-secondary-chat-origin-static"'))
+    assert.ok(session.includes('class="avatar chat-origin-avatar"'))
+    assert.ok(session.includes('data-chat-origin-bot="bot-dev"'))
+    assert.ok(session.includes('src="data:image/png;base64,QUJD"'))
+    const sessionTitle = /<button type="button" class="bot-secondary-chat-link thread-title-link thread-chat-title"[^>]*>([\s\S]*?)<\/button>/.exec(session)
     assert.ok(sessionTitle)
-    assert.ok(sessionTitle![1].includes('class="avatar chat-origin-avatar"'))
-    assert.ok(sessionTitle![1].includes('data-chat-origin-bot="bot-dev"'))
-    assert.ok(sessionTitle![1].includes('src="data:image/png;base64,QUJD"'))
     assert.ok(sessionTitle![1].includes('Revisar PR em execução'))
+    assert.equal(sessionTitle![1].includes('chat-origin-avatar'), false)
     assert.equal(sessionTitle![1].includes('Dev:'), false)
     assert.equal(sessionTitle![1].includes('💬'), false)
-    assert.ok(session.includes('title="Passado por Dev · Abrir chat de Orca-Dev: Revisar PR em execução'))
+    assert.ok(session.includes('title="Abrir chat do bot"'))
+    assert.ok(session.includes('aria-label="Abrir chat do bot"'))
+    assert.equal(session.includes('Passado por Dev ·'), false)
     assert.ok(session.includes('data-chat-id="chat-run"'))
   } finally {
     dom.dispose()
@@ -3792,7 +3797,9 @@ test('Item 158: chat de origem resolve avatar, limpa prefixo, linha inteira clic
     const html = dom.root.innerHTML
     const slot = parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-owner').innerHTML
     const row = item158RowHtml(slot)
-    assert.ok(row.includes('<button type="button" class="bot-secondary-chat-main bot-secondary-chat-link"'))
+    assert.ok(row.includes('<div class="bot-secondary-chat-main bot-secondary-chat-main-split">'))
+    assert.ok(row.includes('class="bot-secondary-chat-origin bot-secondary-chat-origin-static"'))
+    assert.ok(row.includes('<button type="button" class="bot-secondary-chat-link"'))
     assert.ok(row.includes('data-open-bot="bot-owner"'))
     assert.ok(row.includes('data-bot-name="Orca-Dev"'))
     assert.ok(row.includes('data-bot-folder="bot-owner"'))
@@ -3805,11 +3812,11 @@ test('Item 158: chat de origem resolve avatar, limpa prefixo, linha inteira clic
     assert.ok(row.includes('title="Ajustar layout do painel">Ajustar layout do painel</span>'))
     assert.equal(row.includes('>Dev:'), false)
     assert.equal(row.includes('💬'), false)
-    assert.ok(row.includes('title="Passado por Dev · Abrir chat de Orca-Dev: Ajustar layout do painel'))
-    assert.ok(row.includes('aria-label="Passado por Dev · Abrir chat de Orca-Dev: Ajustar layout do painel'))
-    const buttonInner = /<button[^>]*class="bot-secondary-chat-main bot-secondary-chat-link"[^>]*>([\s\S]*?)<\/button>/.exec(row)
+    assert.ok(row.includes('title="Abrir chat do bot"'))
+    assert.ok(row.includes('aria-label="Abrir chat do bot"'))
+    const buttonInner = /<button[^>]*class="bot-secondary-chat-link"[^>]*>([\s\S]*?)<\/button>/.exec(row)
     assert.ok(buttonInner)
-    assert.ok(buttonInner![1].includes('class="avatar chat-origin-avatar"'))
+    assert.equal(buttonInner![1].includes('chat-origin-avatar'), false)
     assert.ok(buttonInner![1].includes('class="bot-secondary-chat-title"'))
     assert.ok(buttonInner![1].includes('class="bot-secondary-chat-arrow"'))
     assert.ok(buttonInner![1].includes('class="bot-secondary-chat-meta" title="ctx 10% · 2r">ctx 10% · 2r</span>'))
@@ -3822,8 +3829,17 @@ test('Item 158: chat de origem resolve avatar, limpa prefixo, linha inteira clic
     assert.equal(row.includes('bot-secondary-chat-open'), false)
     assert.equal(sliceCard(html, 'bot-owner').includes('bot-secondary-chat-open'), false)
 
+    // Sem originSessionId o avatar/pílula fica estático (não dispara clique indevido).
+    dom.requests.length = 0
+    const staticAvatar = new MockElement({ className: 'avatar chat-origin-avatar' })
+    staticAvatar.parentElement = new MockElement({
+      className: 'bot-secondary-chat-origin bot-secondary-chat-origin-static'
+    })
+    dom.root.dispatch('click', { target: staticAvatar })
+    await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    assert.equal(dom.requests.some((request) => request.name === 'action:open-bot'), false)
+
     const clickCases = [
-      new MockElement({ className: 'avatar chat-origin-avatar' }),
       new MockElement({ className: 'bot-secondary-chat-title' }),
       new MockElement({ className: 'bot-secondary-chat-meta' })
     ]
@@ -3899,7 +3915,8 @@ test('Item 158: edge cases negativos, fallback discreto e patchTelemetryDom in-p
     })
     assert.ok(updatedAvatar.includes('src="data:image/png;base64,REVG"'))
     assert.ok(updatedAvatar.includes('Ajustar layout do painel'))
-    assert.ok(updatedAvatar.includes('title="Passado por Dev · Abrir chat de Orca-Dev: Ajustar layout do painel'))
+    assert.ok(updatedAvatar.includes('title="Abrir chat do bot"'))
+    assert.ok(updatedAvatar.includes('class="avatar chat-origin-avatar" style="background:#0f766e" title="Passado por Dev"'))
     assert.equal(updatedAvatar.includes('Abrir chat ↗'), false)
     assert.equal(dom.root.innerHTML, htmlInitial)
     assert.ok(dom.root.innerHTML.includes('data-bot-chart-toggle="bot-owner" aria-expanded="true"'))
@@ -3932,7 +3949,8 @@ test('Item 158: edge cases negativos, fallback discreto e patchTelemetryDom in-p
     assert.ok(mascot.includes(`src="${mascotAsset}"`))
     assert.ok(mascot.includes('title="Assunto com mascote">Assunto com mascote</span>'))
     assert.equal(mascot.includes('Lia QA:'), false)
-    assert.ok(mascot.includes('title="Passado por Lia QA · Abrir chat de Orca-Dev: Assunto com mascote'))
+    assert.ok(mascot.includes('title="Passado por Lia QA"'))
+    assert.ok(mascot.includes('title="Abrir chat do bot"'))
     assert.equal(mascot.includes('Abrir chat ↗'), false)
     assert.equal(
       parsedSlot(dom, '[data-bot-chart-slot]', 'data-bot-chart-slot', 'bot-owner').innerHTML,
@@ -3977,12 +3995,320 @@ test('Item 158: i18n EN traduz tooltip do remetente e mantém fallback sem remet
     }
     const slot = parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-owner').innerHTML
     const row = item158RowHtml(slot)
-    assert.ok(row.includes('title="Sent by Dev ·'))
-    assert.ok(row.includes('aria-label="Sent by Dev ·'))
+    assert.ok(row.includes('title="Open bot chat"'))
+    assert.ok(row.includes('aria-label="Open bot chat"'))
     assert.ok(row.includes('title="Sent by Dev"'))
     assert.equal(row.includes('Passado por'), false)
     assert.ok(row.includes('title="Ajustar layout do painel">Ajustar layout do painel</span>'))
     assert.equal(row.includes('>Dev:'), false)
+    assert.equal(translateUiTextToEnglish('Abrir chat de origem: Dev'), 'Open origin chat: Dev')
+    assert.equal(translateUiTextToEnglish('Abrir chat do bot'), 'Open bot chat')
+  } finally {
+    dom.dispose()
+  }
+})
+
+test('Item 174: remove prefixo Item N: no subcard e barra de Handoff e preserva texto limpo no patchTelemetryDom', async () => {
+  const snapshot = JSON.parse(JSON.stringify(item158Snapshot())) as TelemetrySnapshot
+  const owner = snapshot.bots.find((bot) => bot.id === 'bot-owner')!
+  owner.recentNonHomeChat = item158RecentChat({
+    sessionId: 'chat-sender',
+    chatId: 'chat-sender',
+    title: 'Dev: Item 158: Ajustar layout do painel'
+  })
+  const worker = owner.activeWorkers.find((entry) => entry.dispatchId === 'ctx_w_158')!
+  worker.title = 'Item 158: Entregar subcard estático'
+  worker.fullTitle = 'Item 158: Entregar subcard estático'
+  const dom = createDom(snapshot)
+  try {
+    await mountPanelFrameFresh('item174-titles')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    const html = dom.root.innerHTML
+    const workerHtml = sliceThread(html, 'ctx_w_158')
+    assert.ok(workerHtml.includes('thread-title-text">Entregar subcard estático</span>'))
+    assert.equal(workerHtml.includes('Item 158: Entregar'), false)
+    assert.ok(workerHtml.includes('Item #158</button>'))
+    const row = item158RowHtml(parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-owner').innerHTML)
+    assert.ok(row.includes('title="Ajustar layout do painel">Ajustar layout do painel</span>'))
+    assert.equal(row.includes('Item 158:'), false)
+
+    const next = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
+    next.generatedAtMs = NOW + 1_000
+    next.bots.find((bot) => bot.id === 'bot-owner')!.recentNonHomeChat = item158RecentChat({
+      sessionId: 'chat-sender',
+      chatId: 'chat-sender',
+      title: 'Dev: Item 158: Ajustar layout do painel v2'
+    })
+    dom.emitSnapshot(next)
+    const patchedRow = item158RowHtml(parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-owner').innerHTML)
+    assert.ok(patchedRow.includes('title="Ajustar layout do painel v2">Ajustar layout do painel v2</span>'))
+    assert.equal(patchedRow.includes('Item 158:'), false)
+
+    // Fallback: título só com o prefixo não fica vazio; Item no meio da frase permanece intacto.
+    const fallback = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
+    fallback.generatedAtMs = NOW + 2_000
+    fallback.bots.find((bot) => bot.id === 'bot-owner')!.recentNonHomeChat = item158RecentChat({
+      sessionId: 'chat-sender',
+      chatId: 'chat-sender',
+      title: 'Dev: Item #158:'
+    })
+    dom.emitSnapshot(fallback)
+    const fallbackRow = item158RowHtml(parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-owner').innerHTML)
+    assert.ok(fallbackRow.includes('title="Item #158:">Item #158:</span>'))
+
+    const midSentence = JSON.parse(JSON.stringify(snapshot)) as TelemetrySnapshot
+    midSentence.generatedAtMs = NOW + 3_000
+    midSentence.bots.find((bot) => bot.id === 'bot-owner')!.recentNonHomeChat = item158RecentChat({
+      sessionId: 'chat-sender',
+      chatId: 'chat-sender',
+      title: 'Dev: Corrigir Item 158 no drawer'
+    })
+    dom.emitSnapshot(midSentence)
+    const midRow = item158RowHtml(parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-owner').innerHTML)
+    assert.ok(midRow.includes('title="Corrigir Item 158 no drawer">Corrigir Item 158 no drawer</span>'))
+  } finally {
+    dom.dispose()
+  }
+})
+
+test('Item 174: barra-pai de Handoff tem 2 alvos distintos (origem por originSessionId vs chat do bot)', async () => {
+  const originSessionId = '11111111-1111-4111-8111-111111111111'
+  const liveOriginSessionId = '22222222-2222-4222-8222-222222222222'
+  const snapshot = JSON.parse(JSON.stringify(item158Snapshot())) as TelemetrySnapshot
+  const owner = snapshot.bots.find((bot) => bot.id === 'bot-owner')!
+  owner.recentNonHomeChat = item158RecentChat({
+    sessionId: 'chat-sender',
+    chatId: 'chat-sender',
+    title: 'Dev: Ajustar layout do painel',
+    originSessionId
+  })
+  const running = owner.activeWorkers.find((entry) => entry.dispatchId === 'session:bot-owner:chat-run')!
+  running.originSessionId = liveOriginSessionId
+  const dom = createDom(snapshot)
+  try {
+    await mountPanelFrameFresh('item174-handoff-split')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    const html = dom.root.innerHTML
+    const row = item158RowHtml(parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-owner').innerHTML)
+    assert.equal((row.match(/<button/g) ?? []).length, 2)
+    assert.ok(row.includes('class="bot-secondary-chat-origin bot-secondary-chat-origin-link"'))
+    assert.ok(row.includes('data-open-bot="bot-dev"'))
+    assert.ok(row.includes('data-bot-folder="bot-dev"'))
+    assert.ok(row.includes('data-chat-id="11111111-1111-4111-8111-111111111111"'))
+    assert.ok(row.includes('title="Abrir chat de origem: Dev"'))
+    assert.ok(row.includes('class="bot-secondary-chat-link"'))
+    assert.ok(row.includes('data-open-bot="bot-owner"'))
+    assert.ok(row.includes('data-open-recent-chat="chat-sender"'))
+    assert.ok(row.includes('title="Abrir chat do bot"'))
+    const originBtn = /<button[^>]*class="bot-secondary-chat-origin bot-secondary-chat-origin-link"[^>]*>([\s\S]*?)<\/button>/.exec(row)
+    assert.ok(originBtn)
+    assert.ok(originBtn![1].includes('chat-origin-avatar'))
+    assert.ok(originBtn![1].includes('Handoff · Dev'))
+    assert.equal(originBtn![1].includes('Ajustar layout do painel'), false)
+    const titleBtn = /<button[^>]*class="bot-secondary-chat-link"[^>]*>([\s\S]*?)<\/button>/.exec(row)
+    assert.ok(titleBtn)
+    assert.equal(titleBtn![1].includes('chat-origin-avatar'), false)
+    assert.ok(titleBtn![1].includes('Ajustar layout do painel'))
+
+    // Barra da sessão viva de handoff também separa os 2 alvos.
+    const session = sliceThread(html, 'session:bot-owner:chat-run')
+    assert.equal((session.match(/<button/g) ?? []).length, 3) // origin + title + thread-session-toggle
+    assert.ok(session.includes('class="bot-secondary-chat-origin bot-secondary-chat-origin-link"'))
+    assert.ok(session.includes('data-open-bot="bot-dev"'))
+    assert.ok(session.includes('data-chat-id="22222222-2222-4222-8222-222222222222"'))
+    assert.ok(session.includes('title="Abrir chat de origem: Dev"'))
+    assert.ok(session.includes('class="bot-secondary-chat-link thread-title-link thread-chat-title"'))
+    assert.ok(session.includes('data-open-bot="bot-owner"'))
+    assert.ok(session.includes('data-chat-id="chat-run"'))
+    assert.ok(session.includes('title="Abrir chat do bot"'))
+
+    dom.requests.length = 0
+    const originTarget = new MockElement({
+      dataset: {
+        openBot: 'bot-dev',
+        botName: 'Dev',
+        botFolder: 'bot-dev',
+        chatId: originSessionId,
+        hostId: 'local',
+        openOriginChat: '1'
+      }
+    })
+    dom.root.dispatch('click', { target: originTarget, preventDefault: () => undefined, stopPropagation: () => undefined })
+    await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    const originRequests = dom.requests.filter((request) => request.name === 'action:open-bot')
+    assert.equal(originRequests.length, 1)
+    assert.deepEqual(originRequests[0].input, {
+      botId: 'bot-dev',
+      botName: 'Dev',
+      folder: 'bot-dev',
+      chatId: originSessionId,
+      hostId: 'local'
+    })
+
+    dom.requests.length = 0
+    const titleTarget = new MockElement({
+      dataset: {
+        openBot: 'bot-owner',
+        botName: 'Orca-Dev',
+        botFolder: 'bot-owner',
+        chatId: 'chat-sender',
+        hostId: 'local',
+        openRecentChat: 'chat-sender'
+      }
+    })
+    dom.root.dispatch('click', { target: titleTarget, preventDefault: () => undefined, stopPropagation: () => undefined })
+    await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    const titleRequests = dom.requests.filter((request) => request.name === 'action:open-bot')
+    assert.equal(titleRequests.length, 1)
+    assert.deepEqual(titleRequests[0].input, {
+      botId: 'bot-owner',
+      botName: 'Orca-Dev',
+      folder: 'bot-owner',
+      chatId: 'chat-sender',
+      hostId: 'local'
+    })
+  } finally {
+    dom.dispose()
+  }
+})
+
+test('Item 174: barra-pai de Handoff em EN usa tooltips i18n dos 2 alvos distintos', async () => {
+  const originSessionId = '11111111-1111-4111-8111-111111111111'
+  const snapshot = JSON.parse(JSON.stringify(item158Snapshot('en'))) as TelemetrySnapshot
+  snapshot.bots.find((bot) => bot.id === 'bot-owner')!.recentNonHomeChat = item158RecentChat({
+    sessionId: 'chat-sender',
+    chatId: 'chat-sender',
+    title: 'Dev: Item 158: Ajustar layout do painel',
+    originSessionId
+  })
+  const dom = createDom(snapshot)
+  try {
+    await mountPanelFrameFresh('item174-handoff-en')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    const row = item158RowHtml(parsedSlot(dom, '[data-recent-chat-slot]', 'data-recent-chat-slot', 'bot-owner').innerHTML)
+    assert.ok(row.includes('class="bot-secondary-chat-origin bot-secondary-chat-origin-link"'))
+    assert.ok(row.includes('title="Open origin chat: Dev"'))
+    assert.ok(row.includes('aria-label="Open origin chat: Dev"'))
+    assert.ok(row.includes('title="Open bot chat"'))
+    assert.ok(row.includes('aria-label="Open bot chat"'))
+    assert.ok(row.includes('title="Ajustar layout do painel">Ajustar layout do painel</span>'))
+    assert.equal(row.includes('Item 158:'), false)
+    assert.equal(row.includes('Abrir chat'), false)
+  } finally {
+    dom.dispose()
+  }
+})
+
+test('Item 174: clique no título do worker envia agentSessionId para focar a aba direto', async () => {
+  const agentSessionId = '33333333-3333-4333-8333-333333333333'
+  const snapshot = JSON.parse(JSON.stringify(item158Snapshot())) as TelemetrySnapshot
+  const owner = snapshot.bots.find((bot) => bot.id === 'bot-owner')!
+  owner.activeWorkers.find((entry) => entry.dispatchId === 'ctx_w_158')!.agentSessionId = agentSessionId
+  const dom = createDom(snapshot)
+  try {
+    await mountPanelFrameFresh('item174-worker-focus')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    const worker = sliceThread(dom.root.innerHTML, 'ctx_w_158')
+    assert.ok(worker.includes(`data-agent-session-id="${agentSessionId}"`))
+    assert.ok(worker.includes('class="thread-title thread-title-link"'))
+    dom.requests.length = 0
+    const titleTarget = new MockElement({
+      dataset: {
+        openWorkspace: 'ws-w-158',
+        workspaceBranch: 'feat/item158',
+        workspaceHost: 'local',
+        agentSessionId,
+        openDispatch: 'ctx_w_158',
+        openExecState: 'active'
+      }
+    })
+    dom.root.dispatch('click', { target: titleTarget })
+    await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    const request = dom.requests.find((entry) => entry.name === 'action:open-workspace')
+    assert.ok(request)
+    const input = request!.input as Record<string, unknown>
+    assert.equal(input.workspaceId, 'ws-w-158')
+    assert.equal(input.sessionId, agentSessionId)
+  } finally {
+    dom.dispose()
+  }
+})
+
+test('Item 174: header do bot antigravity não herda modelo legado e mantém opencode normal', async () => {
+  const snapshot = JSON.parse(JSON.stringify(item158Snapshot())) as TelemetrySnapshot
+  snapshot.bots = [
+    makeBot({
+      id: 'bot-ag-model',
+      name: 'Telemetria-Orca',
+      folder: 'telemetria-orca',
+      agent: 'antigravity',
+      rawAgent: 'antigravity',
+      liveProvider: 'antigravity',
+      modelLabel: 'Antigravity · gemini-helium',
+      modelStatus: 'standard',
+      effort: 'HIGH',
+      effortSource: 'saved',
+      liveState: 'working'
+    }),
+    makeBot({
+      id: 'bot-ag-empty',
+      name: 'Telemetria-Orca Sem Chat',
+      folder: 'telemetria-orca-empty',
+      agent: 'antigravity',
+      rawAgent: 'antigravity',
+      liveProvider: undefined,
+      modelLabel: 'Antigravity · modelo não especificado (padrão)',
+      modelStatus: 'unspecified',
+      effort: undefined,
+      effortSource: undefined,
+      liveState: 'working'
+    }),
+    makeBot({
+      id: 'bot-oc-normal',
+      name: 'Orca-Dev',
+      folder: 'orca-dev',
+      agent: 'opencode',
+      rawAgent: 'opencode',
+      liveProvider: 'opencode',
+      modelLabel: 'OpenCode Go · deepseek-v4.1-flash',
+      modelStatus: 'standard',
+      liveState: 'working'
+    })
+  ]
+  snapshot.items = []
+  snapshot.edges = []
+  const dom = createDom(snapshot)
+  try {
+    await mountPanelFrameFresh('item174-provider-header')
+    for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
+      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
+    }
+    const html = dom.root.innerHTML
+    const agModel = sliceCard(html, 'bot-ag-model')
+    assert.ok(agModel.includes('src="../assets/agent-icons/antigravity.png"'))
+    assert.ok(agModel.includes('gemini-helium'))
+    assert.ok(agModel.includes('>HIGH</span>'))
+    assert.equal(agModel.includes('deepseek'), false)
+    assert.equal(agModel.includes('opencode.png'), false)
+
+    const agEmpty = sliceCard(html, 'bot-ag-empty')
+    assert.ok(agEmpty.includes('src="../assets/agent-icons/antigravity.png"'))
+    assert.equal(agEmpty.includes('deepseek'), false)
+    assert.equal(agEmpty.includes('gemini'), false)
+    assert.equal(agEmpty.includes('bot-model'), false)
+
+    const ocNormal = sliceCard(html, 'bot-oc-normal')
+    assert.ok(ocNormal.includes('src="../assets/agent-icons/opencode.png"'))
+    assert.ok(ocNormal.includes('deepseek-v4.1-flash'))
+    assert.equal(ocNormal.includes('antigravity.png'), false)
   } finally {
     dom.dispose()
   }

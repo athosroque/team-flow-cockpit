@@ -16,7 +16,7 @@ import { CONTEXT_RING_CENTER, CONTEXT_RING_RADIUS, CONTEXT_RING_SIZE, botContext
 import { BOT_INACTIVE_HOURS, classifyEffort, engineLabel, formatBrasiliaDateTime, formatRoundRecency, shortProviderModelLabel, type RoundRecency } from '../data/view-helpers'
 import { type BotNode, type RecentNonHomeChat, type SessionTaskChecklist, type TelemetrySnapshot, type TokenRoundSeries, type WorkerAttentionKind, type WorkerExecution } from '../types'
 import { botChartHtml, botChartScopeInfo, botChartSeries, botScopeLabel, cacheHitPillHtml } from './charts'
-import { chatParentBarHtml, chatParentOriginKind } from './chat-parent'
+import { chatParentBarHtml, chatParentOriginKind, chatParentOriginOpenAttrs } from './chat-parent'
 import { activePanelLocale, assetUrl, botAttentionKinds, botContextHealthLabel, engineIconTag, esc, initials, modelStatusHint, realBotModelText, relativeNow } from './shared'
 import { panelState } from './state'
 import { taskChecklistSlotHtml } from './task-checklist'
@@ -244,6 +244,15 @@ export function recentNonHomeChatHtml(
         .filter(Boolean)
         .join(' ')
     : undefined
+  const originOpenAttrs =
+    kind === 'handoff'
+      ? chatParentOriginOpenAttrs({
+          origin,
+          originSessionId: chat.originSessionId,
+          bots,
+          hostId: bot.hostId
+        })
+      : undefined
   return chatParentBarHtml({
     locale,
     source: 'recent',
@@ -253,6 +262,7 @@ export function recentNonHomeChatHtml(
     subjectFull: displayTitle,
     chatKey: sessionId || bot.id,
     openAttrs,
+    originOpenAttrs,
     tooltip,
     staticTitle: origin.sentByLabel || displayTitle,
     metaLabel,

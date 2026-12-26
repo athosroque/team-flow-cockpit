@@ -2,6 +2,7 @@
 // Recebem um subconjunto da Host API para poderem ser testadas com mocks, sem Orca real.
 // Alinhadas à Host API 1.11: `bot.open({ botId, hostId? })` e `workspace.open({ workspaceId, hostId? })`.
 import type { OpenActionResult, OpenBotInput, OpenWorkspaceInput } from '../types'
+import { normalizeOrcaSessionId } from './orca-session'
 
 /** Parte da Host API usada aqui (worker: `orca.host`). */
 export interface OpenHost {
@@ -283,6 +284,50 @@ export async function goHomeBack(
   return openBot(host, fallback, log)
 }
 
+/**
+ * Foca direto a aba da sessão do worker (Host API 1.7+: `agents.list` + `terminal.focus`),
+ * sem passar pelo `cmd` default do `workspace.open`. Sem sessão/agent/terminal compatível
+ * devolve `{ focused: false }` para o fallback `workspace.open`.
+ */
+async function focusWorkerSessionTerminal(
+  host: OpenHost,
+  workspaceSelector: string,
+  sessionRaw: string | null | undefined,
+  log?: OpenLogFn
+): Promise<{ focused: boolean; terminalId?: string }> {
+  const sessionId = normalizeOrcaSessionId(sessionRaw)
+  if (!sessionId || !workspaceSelector.trim()) return { focused: false }
+  if (!host.has('agents.list') || !host.has('terminal.focus')) return { focused: false }
+  let terminalId = ''
+  try {
+    const result = (await host.call('agents.list', { workspaceId: workspaceSelector })) as {
+      agents?: { terminalId?: unknown; sessionId?: unknown }[]
+    } | null
+    const agents = Array.isArray(result?.agents) ? result.agents : []
+    const match = agents.find(
+      (agent) =>
+        normalizeOrcaSessionId(typeof agent?.sessionId === 'string' ? agent.sessionId : null) ===
+        sessionId
+    )
+    terminalId = typeof match?.terminalId === 'string' ? match.terminalId.trim() : ''
+  } catch (error) {
+    logFailure(log, 'agents.list', { workspaceId: workspaceSelector, sessionId }, error)
+    return { focused: false }
+  }
+  if (!terminalId) return { focused: false }
+  try {
+    const response = (await host.call('terminal.focus', { terminalId })) as {
+      focused?: unknown
+    } | null
+    return response?.focused === true
+      ? { focused: true, terminalId }
+      : { focused: false, terminalId }
+  } catch (error) {
+    logFailure(log, 'terminal.focus', { terminalId, sessionId }, error)
+    return { focused: false, terminalId }
+  }
+}
+
 /** Abre o workspace no Orca; devolve fallback amigável quando ele só existe no host pareado. */
 export async function openWorkspace(
   host: OpenHost,
@@ -291,6 +336,24 @@ export async function openWorkspace(
   platform: string = process.platform
 ): Promise<OpenActionResult> {
   const hostId = input.hostId ?? null
+  const rows = await listWorkspaces(host)
+  const row = rows.find((candidate) => matchesWorkspace(candidate, input))
+  if (input.sessionId) {
+    const focus = await focusWorkerSessionTerminal(
+      host,
+      row?.id ?? input.workspaceId,
+      input.sessionId,
+      log
+    )
+    if (focus.focused) {
+      return {
+        ok: true,
+        opened: 'workspace',
+        workspaceId: row?.id ?? input.workspaceId,
+        focusedSession: true
+      }
+    }
+  }
   if (!host.has('workspace.open')) {
     return {
       ok: false,
@@ -300,8 +363,6 @@ export async function openWorkspace(
     }
   }
 
-  const rows = await listWorkspaces(host)
-  const row = rows.find((candidate) => matchesWorkspace(candidate, input))
   if (row?.id) {
     try {
       return await openWorkspaceRow(host, row.id, row.hostId ?? hostId)

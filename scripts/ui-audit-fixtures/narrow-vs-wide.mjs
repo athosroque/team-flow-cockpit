@@ -72,6 +72,7 @@ export function buildNarrowVsWide() {
   })
   const arquitetoWorker = createWorker(arquiteto, {
     dispatchId: 'ctx_ui153_arquiteto_w1',
+    agentSessionId: 'a1530005-0000-4000-8000-0000000000aa',
     startedAtMs: minutesAgo(15),
     lastOutputAtMs: secondsAgo(12),
     title: 'Migrar filas para worker pool',
@@ -365,6 +366,16 @@ export function buildNarrowVsWide() {
         textIncludes: ['Chat', 'Revisar topologia de filas', 'ctx 21% · 8r', '· há 40m']
       },
       {
+        id: 'arquiteto-worker-title-session',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector: '.thread[data-thread-key="ctx_ui153_arquiteto_w1"] .thread-title-link',
+        count: 1,
+        attrs: {
+          'data-open-workspace': 'ws-ui153-infra',
+          'data-agent-session-id': 'a1530005-0000-4000-8000-0000000000aa'
+        }
+      },
+      {
         id: 'arquiteto-worker-without-parent-chat',
         scopeBot: 'bot-arquiteto-cloud',
         selector: '.bot-chat-children',
@@ -393,14 +404,17 @@ export function buildNarrowVsWide() {
       {
         id: 'integrador-running-chat',
         scopeBot: 'bot-integrador-api',
-        selector: '.thread.session .thread-chat-title',
+        selector: '.thread.session .bot-secondary-chat-main',
         count: 1,
         textIncludes: ['Handoff · Arquiteto-Cloud', 'Validar contrato da API v2'],
-        textNotIncludes: ['Arquiteto-Cloud:', '💬'],
-        attrIncludes: {
-          title: 'Passado por Arquiteto-Cloud',
-          'aria-label': 'Passado por Arquiteto-Cloud'
-        },
+        textNotIncludes: ['Arquiteto-Cloud:', '💬']
+      },
+      {
+        id: 'integrador-running-chat-title-link',
+        scopeBot: 'bot-integrador-api',
+        selector: '.thread.session .thread-chat-title',
+        count: 1,
+        attrIncludes: { title: 'Abrir chat do bot', 'aria-label': 'Abrir chat do bot' },
         attrs: { 'data-chat-id': 'a1530005-0000-4000-8000-000000000005' }
       },
       {
@@ -414,14 +428,14 @@ export function buildNarrowVsWide() {
       {
         id: 'integrador-running-chat-avatar',
         scopeBot: 'bot-integrador-api',
-        selector: '.thread.session .thread-chat-title .chat-origin-avatar',
+        selector: '.thread.session .bot-secondary-chat-origin-static .chat-origin-avatar',
         count: 1,
         attrs: { 'data-chat-origin-bot': 'bot-arquiteto-cloud' }
       },
       {
         id: 'integrador-running-chat-avatar-src',
         scopeBot: 'bot-integrador-api',
-        selector: '.thread.session .thread-chat-title .chat-origin-avatar img',
+        selector: '.thread.session .bot-secondary-chat-origin-static .chat-origin-avatar img',
         count: 1,
         attrs: { src: '../assets/bot-mascots/D1.svg' }
       },

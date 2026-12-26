@@ -3,6 +3,7 @@ import { NARROW_WIDTH, minutesAgo, hoursAgo, cleanHomeSeries, homeChatRef, recen
 export function buildCleanHomeIdle() {
   const homeId = 'a1530001-0000-4000-8000-000000000001'
   const endedChatId = 'a1530001-0000-4000-8000-000000000002'
+  const originSessionId = 'a1530001-0000-4000-8000-000000000009'
   const clearedAtMs = minutesAgo(30)
   const endedAtMs = minutesAgo(5)
   const chefe = createBot({
@@ -21,6 +22,7 @@ export function buildCleanHomeIdle() {
     recentNonHomeChat: recentChat({
       chatId: endedChatId,
       title: 'Auditor-Noturno: Revisar checklist de deploy',
+      originSessionId,
       atMs: endedAtMs,
       roundsCount: 4,
       contextPct: 9
@@ -128,8 +130,8 @@ export function buildCleanHomeIdle() {
         selector: '.bot-secondary-chat-link',
         count: 1,
         attrIncludes: {
-          title: 'Passado por Auditor-Noturno',
-          'aria-label': 'Passado por Auditor-Noturno'
+          title: 'Abrir chat do bot',
+          'aria-label': 'Abrir chat do bot'
         },
         attrs: {
           'data-open-bot': 'bot-chefe-entrega',
@@ -138,9 +140,26 @@ export function buildCleanHomeIdle() {
         }
       },
       {
+        id: 'ended-parallel-chat-origin-link',
+        scopeBot: 'bot-chefe-entrega',
+        selector: '.bot-secondary-chat-origin-link',
+        count: 1,
+        attrIncludes: {
+          title: 'Abrir chat de origem: Auditor-Noturno',
+          'aria-label': 'Abrir chat de origem: Auditor-Noturno'
+        },
+        attrs: {
+          'data-open-bot': 'bot-auditor-noturno',
+          'data-bot-name': 'Auditor-Noturno',
+          'data-bot-folder': 'auditor-noturno',
+          'data-chat-id': originSessionId,
+          'data-host-id': 'local'
+        }
+      },
+      {
         id: 'ended-parallel-chat-sender-avatar',
         scopeBot: 'bot-chefe-entrega',
-        selector: '.bot-secondary-chat-link .chat-origin-avatar',
+        selector: '.bot-secondary-chat-origin .chat-origin-avatar',
         count: 1,
         attrs: {
           'data-chat-origin-bot': 'bot-auditor-noturno',
@@ -150,9 +169,15 @@ export function buildCleanHomeIdle() {
       {
         id: 'ended-parallel-chat-sender-avatar-src',
         scopeBot: 'bot-chefe-entrega',
-        selector: '.bot-secondary-chat-link .chat-origin-avatar img',
+        selector: '.bot-secondary-chat-origin .chat-origin-avatar img',
         count: 1,
         attrs: { src: '../assets/bot-mascots/B1.svg' }
+      },
+      {
+        id: 'ended-parallel-chat-no-nested-interactive',
+        scopeBot: 'bot-chefe-entrega',
+        selector: 'button button',
+        maxCount: 0
       },
       {
         id: 'ended-parallel-chat-pill-inside-link',
