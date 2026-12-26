@@ -615,9 +615,16 @@ export function buildBotCardVisibility() {
       {
         id: 'chat-active-row-blue',
         scopeBot: 'bot-vis-chat',
-        selector: '.bot-secondary-chat-row.is-chat-active',
+        selector: '.bot-secondary-chat-row.is-chat-active[data-chat-kind="chat"]',
         count: 1,
-        textIncludes: ['● ativo · 2m', '14% · 3r', 'Tarefa em chat paralelo']
+        textIncludes: ['Chat', '· há 2m', 'ctx 14% · 3r', 'Tarefa em chat paralelo'],
+        textNotIncludes: ['○']
+      },
+      {
+        id: 'chat-active-no-empty-connector',
+        scopeBot: 'bot-vis-chat',
+        selector: '.bot-chat-children',
+        maxCount: 0
       },
       {
         id: 'chat-home-collapsed-zero',
@@ -743,6 +750,12 @@ export function buildBotCardVisibility() {
         selector: '.bot-card',
         count: 1,
         textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+      },
+      {
+        id: 'worker-without-chat-parent-no-fake-bar',
+        scopeBot: 'bot-vis-worker',
+        selector: '.bot-secondary-chat-row, .bot-chat-children',
+        maxCount: 0
       },
       {
         id: 'home-active-pills',
@@ -1008,9 +1021,53 @@ export function buildBotCardVisibility() {
         maxCount: 0
       },
       {
+        id: 'handoff-parent-bar-above-child-worker',
+        scopeBot: 'bot-vis-target',
+        selector: '.bot-secondary-chat-row[data-chat-kind="handoff"][data-chat-source="recent"]',
+        count: 1,
+        textIncludes: ['Handoff · Vis-Emissor', 'Handoff do item 160', 'ctx 8% · 1r', '· há 4m'],
+        textNotIncludes: ['○', 'Passado por']
+      },
+      {
+        id: 'handoff-parent-avatar-purple-ring',
+        scopeBot: 'bot-vis-target',
+        selector: '.bot-secondary-chat-row[data-chat-kind="handoff"] .chat-origin-avatar',
+        count: 1,
+        attrs: { 'data-chat-origin-bot': 'bot-vis-delegation' }
+      },
+      {
+        id: 'handoff-parent-vertical-connector-purple',
+        scopeBot: 'bot-vis-target',
+        selector: '.bot-chat-node[data-chat-source="recent"] .bot-chat-children[data-chat-kind="handoff"] .thread.is-worker-linked[data-thread-key="ctx_ui160_vis_160"]',
+        count: 1,
+        textIncludes: ['⚡ WORKER', 'Executar item 160 no alvo', '● rodando']
+      },
+      {
+        id: 'handoff-parent-title-link',
+        scopeBot: 'bot-vis-target',
+        selector: '.bot-secondary-chat-row[data-chat-kind="handoff"] .bot-secondary-chat-link[data-open-bot="bot-vis-target"]',
+        count: 1,
+        attrIncludes: { title: 'Passado por Vis-Emissor' },
+        attrs: { 'data-chat-id': 'a1600005-0000-4000-8000-000000000001' }
+      },
+      {
         id: 'multi-target-b-no-delegation',
         scopeBot: 'bot-vis-multi-target-b',
         selector: '.bot-delegation-pill-slot, .bot-delegation-toggle, .bot-delegation-dropdown-slot',
+        maxCount: 0
+      },
+      {
+        id: 'multi-target-b-handoff-bar-no-children',
+        scopeBot: 'bot-vis-multi-target-b',
+        selector: '.bot-secondary-chat-row[data-chat-kind="handoff"]',
+        count: 1,
+        textIncludes: ['Handoff · Vis-Multi-Emissor', 'Handoff paralelo', 'ctx 6% · 1r', '· há 3m'],
+        textNotIncludes: ['○']
+      },
+      {
+        id: 'multi-target-b-no-empty-connector',
+        scopeBot: 'bot-vis-multi-target-b',
+        selector: '.bot-chat-children',
         maxCount: 0
       },
       {

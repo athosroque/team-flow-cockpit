@@ -517,7 +517,7 @@ async function collectAntiDuplicationData(page) {
         }
         if (chatId) activeChatIds.push(chatId)
       }
-      const secondaryChatIds = Array.from(card.querySelectorAll('.bot-secondary-chat-row'))
+      const secondaryChatIds = Array.from(card.querySelectorAll('.bot-secondary-chat-row[data-chat-source="recent"]'))
         .map((row) => {
           const rowId = row.getAttribute('data-recent-chat-row') || ''
           if (rowId) return rowId
@@ -536,7 +536,7 @@ async function collectAntiDuplicationData(page) {
         }
         const threadClass = thread.getAttribute('class') || ''
         const threadKey = thread.getAttribute('data-thread-key') || ''
-        const stateEl = thread.querySelector('.thread-state')
+        const stateEl = thread.querySelector('.thread-state, .bot-secondary-chat-state')
         const stateClass = stateEl?.getAttribute('class') || ''
         const stateText = (stateEl?.textContent || '').replace(/\s+/g, ' ').trim()
         if (thread.classList.contains('session')) {
@@ -764,6 +764,12 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
       for (const telemetry of document.querySelectorAll('.thread-chart-telemetry')) {
         addOverflowEntry('.thread-chart-telemetry', telemetry)
       }
+      for (const chatRow of document.querySelectorAll('.bot-secondary-chat-row')) {
+        addOverflowEntry('.bot-secondary-chat-row', chatRow)
+      }
+      for (const children of document.querySelectorAll('.bot-chat-children')) {
+        addOverflowEntry('.bot-chat-children', children)
+      }
 
       const siblingGroups = []
       const execGraphNodes = []
@@ -831,9 +837,13 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
           }
         }
         for (const row of card.querySelectorAll('.bot-secondary-chat-row')) {
-          const rowKey = row.getAttribute('data-recent-chat-row') || ''
-          addGroup(`secondary-chat-row:${botId}:${rowKey}`, row)
+          const rowKey = row.getAttribute('data-recent-chat-row') || row.getAttribute('data-chat-parent') || ''
+          addGroup(`secondary-chat-row:${botId}:${rowKey}`, row.querySelector('.bot-secondary-chat-main') ?? row)
           addGroup(`secondary-chat-main:${botId}:${rowKey}`, row.querySelector('.bot-secondary-chat-main'))
+        }
+        for (const children of card.querySelectorAll('.bot-chat-children')) {
+          const nodeKey = children.getAttribute('data-chat-children') || ''
+          addGroup(`chat-children:${botId}:${nodeKey}`, children)
         }
         for (const selector of visibilitySelectors) {
           let index = 0

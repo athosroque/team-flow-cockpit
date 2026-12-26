@@ -146,7 +146,15 @@ export function buildNarrowVsWide() {
       title: 'Arquiteto-Cloud: Validar contrato da API v2',
       fullTitle: 'Arquiteto-Cloud: Validar contrato da API v2',
       prompt: 'Validar o contrato da API v2 em paralelo',
-      fullPrompt: 'Validar o contrato da API v2 em paralelo'
+      fullPrompt: 'Validar o contrato da API v2 em paralelo',
+      rounds: workerRoundSeries({
+        nowMs: NOW_MS,
+        total: 2,
+        payload: 2,
+        startContext: 50_000,
+        endContext: 60_000,
+        stepMinutes: 2
+      })
     })
   ]
 
@@ -330,9 +338,23 @@ export function buildNarrowVsWide() {
       {
         id: 'arquiteto-ended-chat',
         scopeBot: 'bot-arquiteto-cloud',
-        selector: '.bot-secondary-chat-row .bot-secondary-chat-state',
+        selector: '.bot-secondary-chat-row[data-chat-kind="chat"] .bot-secondary-chat-state',
         count: 1,
-        textIncludes: ['○ Há 40m']
+        textIncludes: ['· há 40m'],
+        textNotIncludes: ['○']
+      },
+      {
+        id: 'arquiteto-ended-chat-direct-parent',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector: '.bot-secondary-chat-row[data-chat-kind="chat"]',
+        count: 1,
+        textIncludes: ['Chat', 'Revisar topologia de filas', 'ctx 21% · 8r', '· há 40m']
+      },
+      {
+        id: 'arquiteto-worker-without-parent-chat',
+        scopeBot: 'bot-arquiteto-cloud',
+        selector: '.bot-chat-children',
+        maxCount: 0
       },
       {
         id: 'arquiteto-ended-chat-fallback-avatar',
@@ -359,13 +381,21 @@ export function buildNarrowVsWide() {
         scopeBot: 'bot-integrador-api',
         selector: '.thread.session .thread-chat-title',
         count: 1,
-        textIncludes: ['Validar contrato da API v2'],
+        textIncludes: ['Handoff · Arquiteto-Cloud', 'Validar contrato da API v2'],
         textNotIncludes: ['Arquiteto-Cloud:', '💬'],
         attrIncludes: {
           title: 'Passado por Arquiteto-Cloud',
           'aria-label': 'Passado por Arquiteto-Cloud'
         },
         attrs: { 'data-chat-id': 'a1530005-0000-4000-8000-000000000005' }
+      },
+      {
+        id: 'integrador-handoff-parent-purple-bar',
+        scopeBot: 'bot-integrador-api',
+        selector: '.bot-secondary-chat-row[data-chat-kind="handoff"][data-chat-source="session"]',
+        count: 1,
+        textIncludes: ['Handoff · Arquiteto-Cloud', 'ctx 6% · 2r', '· agora'],
+        textNotIncludes: ['○']
       },
       {
         id: 'integrador-running-chat-avatar',
@@ -384,7 +414,13 @@ export function buildNarrowVsWide() {
       {
         id: 'integrador-no-duplicate-row',
         scopeBot: 'bot-integrador-api',
-        selector: '.bot-secondary-chat-row',
+        selector: '.bot-secondary-chat-row[data-chat-source="recent"]',
+        maxCount: 0
+      },
+      {
+        id: 'integrador-no-empty-connector',
+        scopeBot: 'bot-integrador-api',
+        selector: '.bot-chat-children',
         maxCount: 0
       },
       {
@@ -470,8 +506,8 @@ export function buildNarrowVsWide() {
         scopeBot: 'bot-integrador-api',
         selector: '.thread.session.is-chat-active.st-chat-active',
         count: 1,
-        textIncludes: ['● ativo'],
-        textNotIncludes: ['Executando']
+        textIncludes: ['· agora'],
+        textNotIncludes: ['Executando', '○']
       },
       {
         id: 'integrador-running-chat-no-green',

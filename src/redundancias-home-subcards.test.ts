@@ -512,7 +512,7 @@ test('Item 121 partes 1-2: Home integrada sem subcard duplicado, 2 dados únicos
     assert.equal(soloCard.includes('data-bot-home-live'), false)
     const chatCard = cardHtml(initial, 'bot-chat')
     assert.ok(chatCard.includes('● Novo chat ativo'))
-    assert.ok(chatCard.includes('● ativo'))
+    assert.ok(chatCard.includes('· agora'))
     assert.ok(chatCard.includes('class="thread st-chat-active session is-chat-active"'))
     assert.equal(chatCard.includes('worker ativo'), false)
     assert.equal(chatCard.includes('chat paralelo'), false)

@@ -251,6 +251,7 @@ export function evaluateAntiDuplication(input = {}) {
   })
 
   const threadToneIssues = []
+  const discreteChatTime = /(?:^|\s)·\s*(?:agora|now|há\s+\d+[smhd]|\d+[smhd]\s+ago|sem atividade|no activity)\b/i
   for (const card of cards) {
     const botId = card?.botId ?? ''
     for (const session of Array.isArray(card?.sessionThreads) ? card.sessionThreads : []) {
@@ -262,7 +263,9 @@ export function evaluateAntiDuplication(input = {}) {
         hasClassToken(threadClass, 'st-chat-active') ||
         hasClassToken(stateClass, 'st-chat-active') ||
         hasClassToken(stateClass, 'st-work') ||
-        /●\s*(?:ativo|active|Executando|Working)\b/i.test(stateText)
+        hasClassToken(stateClass, 'is-chat-active') ||
+        /●\s*(?:ativo|active|Executando|Working)\b/i.test(stateText) ||
+        discreteChatTime.test(stateText)
       if (!active) continue
       const problems = []
       if (!hasClassToken(threadClass, 'is-chat-active')) problems.push('thread sem is-chat-active')
@@ -272,7 +275,8 @@ export function evaluateAntiDuplication(input = {}) {
       if (hasClassToken(threadClass, 'st-work') || hasClassToken(stateClass, 'st-work')) {
         problems.push('usa st-work verde')
       }
-      if (!/●\s*(?:ativo|active)\b/i.test(stateText)) problems.push('sem rótulo ● ativo/● active')
+      if (!discreteChatTime.test(stateText)) problems.push('sem tempo discreto · agora/· agora/· há Nm')
+      if (/○/.test(stateText)) problems.push('○ solto no tempo do chat')
       if (/Executando|Working/.test(stateText)) problems.push('rótulo legado Executando/Working')
       if (problems.length > 0) {
         threadToneIssues.push({ botId, threadKey: session?.threadKey ?? '', problems })

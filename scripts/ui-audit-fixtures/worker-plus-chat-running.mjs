@@ -1,4 +1,4 @@
-import { NOW_MS, NARROW_WIDTH, minutesAgo, secondsAgo, cleanHomeSeries, homeChatRef, recentChat, taskChecklist, workerRoundUsage, createBot, createWorker, createSessionWorker, createItem, createSnapshot, scenarioBase } from './shared.mjs'
+import { NOW_MS, NARROW_WIDTH, minutesAgo, secondsAgo, cleanHomeSeries, homeChatRef, recentChat, taskChecklist, workerRoundUsage, workerRoundSeries, createBot, createWorker, createSessionWorker, createItem, createSnapshot, scenarioBase } from './shared.mjs'
 
 export function buildWorkerPlusChatRunning() {
   const homeId = 'a1530002-0000-4000-8000-000000000001'
@@ -108,6 +108,7 @@ export function buildWorkerPlusChatRunning() {
   const worker = createWorker(orcaDev, {
     dispatchId: 'ctx_ui153_orca_dev_w2',
     taskId: 'task-ui153-orca-dev-w2',
+    creatorSessionId: chatId,
     state: 'working',
     startedAtMs: workerStartedAt,
     lastOutputAtMs: secondsAgo(10),
@@ -138,7 +139,15 @@ export function buildWorkerPlusChatRunning() {
     fullTitle: 'Revisar logs do harness em paralelo',
     prompt: 'Revisar os logs do worker #2 enquanto o harness roda em paralelo',
     fullPrompt: 'Revisar os logs do worker #2 enquanto o harness roda em paralelo',
-    tasks: sessionTasks
+    tasks: sessionTasks,
+    rounds: workerRoundSeries({
+      nowMs: NOW_MS,
+      total: 2,
+      payload: 2,
+      startContext: 60_000,
+      endContext: 70_000,
+      stepMinutes: 2
+    })
   })
   orcaDev.activeWorkers = [worker, session]
   const item = createItem({
@@ -225,9 +234,30 @@ export function buildWorkerPlusChatRunning() {
         scopeBot: 'bot-orca-dev',
         selector: '.thread.session[data-thread-key="session:bot-orca-dev:a1530002-0000-4000-8000-000000000002"] .thread-chat-title',
         count: 1,
-        textIncludes: ['Revisar logs do harness em paralelo'],
+        textIncludes: ['Chat', 'Revisar logs do harness em paralelo'],
         textNotIncludes: ['Abrir chat'],
         attrs: { 'data-chat-id': 'a1530002-0000-4000-8000-000000000002' }
+      },
+      {
+        id: 'chat-parent-bar-above-child-worker',
+        scopeBot: 'bot-orca-dev',
+        selector: '.bot-chat-node[data-chat-node="session:bot-orca-dev:a1530002-0000-4000-8000-000000000002"] .bot-secondary-chat-row[data-chat-kind="chat"]',
+        count: 1,
+        textIncludes: ['Chat', 'Revisar logs do harness em paralelo', 'ctx 7% · 2r', '· agora'],
+        textNotIncludes: ['○']
+      },
+      {
+        id: 'chat-parent-vertical-connector-blue',
+        scopeBot: 'bot-orca-dev',
+        selector: '.bot-chat-node[data-chat-node="session:bot-orca-dev:a1530002-0000-4000-8000-000000000002"] .bot-chat-children[data-chat-kind="chat"] .thread[data-thread-key="ctx_ui153_orca_dev_w2"]',
+        count: 1,
+        textIncludes: ['⚡ WORKER #2', 'Montar harness de UI Audit']
+      },
+      {
+        id: 'chat-parent-before-child-worker',
+        scopeBot: 'bot-orca-dev',
+        selector: '.bot-chat-node[data-chat-node="session:bot-orca-dev:a1530002-0000-4000-8000-000000000002"] .bot-secondary-chat-row',
+        count: 1
       },
       {
         id: 'session-subcard-fallback-avatar',
@@ -370,7 +400,7 @@ export function buildWorkerPlusChatRunning() {
       {
         id: 'no-duplicate-secondary-chat-row',
         scopeBot: 'bot-orca-dev',
-        selector: '.bot-secondary-chat-row',
+        selector: '.bot-secondary-chat-row[data-chat-source="recent"]',
         maxCount: 0
       },
       {
@@ -393,8 +423,8 @@ export function buildWorkerPlusChatRunning() {
         selector:
           '.thread.session.is-chat-active.st-chat-active[data-thread-key="session:bot-orca-dev:a1530002-0000-4000-8000-000000000002"]',
         count: 1,
-        textIncludes: ['● ativo'],
-        textNotIncludes: ['Executando']
+        textIncludes: ['· agora'],
+        textNotIncludes: ['Executando', '○']
       },
       {
         id: 'session-subcard-no-green-st-work',

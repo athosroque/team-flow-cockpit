@@ -1,5 +1,11 @@
 import { findAgentMailSenderBot, isStructWorkerHandle, parseAgentMail, resolveAgentMailSenderSession, resolveAgentMailSenderWorker, type AgentMailWorkerTarget, type ParsedAgentMail } from '../data/agent-mail'
 import { isRunningExecution } from '../data/bot-card-activity'
+import {
+  chatParentActivityAtMs,
+  chatParentContextLabel,
+  chatParentMetaForWorker,
+  chatParentTimeLabel
+} from '../data/chat-parent'
 import { resolveChatOrigin, type ChatOriginSource } from '../data/chat-origin'
 import { getPanelStrings, type PanelStrings } from '../data/i18n'
 import { cleanPedidoText, cleanPedidoTooltip, truncatePedidoText } from '../data/pedido-text'
@@ -11,6 +17,7 @@ import { botContextHealth, botTokenUsageParts, cacheHitRate, effectiveContextCap
 import { classifyEffort, engineLabel, formatBrasiliaDateTime, hostDisplayOfBot, isRedundantWorkspaceBranch, isStaleOutput, resolveThresholds, shortModelDisplayName, shortModelName, taskStatusLabel, workerAttentionKind, workerReadableTitle, workerStateLabel } from '../data/view-helpers'
 import { type BotNode, type TokenRoundSeries, type TokenUsageSummary, type WorkerExecution, type WorkerToolLogEntry, type WorkerToolLogStatus } from '../types'
 import { botChartHtml, cacheHitPillHtml } from './charts'
+import { chatParentBarHtml, chatParentOriginKind } from './chat-parent'
 import { EFFORT_WARN_SVG, activePanelLocale, assetUrl, avatarHtml, botContextHealthLabel, chatOriginAvatarHtml, cleanBranchRef, currentWorkerOrdinalIndex, effortPillTitle, esc, hostPill, initials, itemOpenKey, modelStatusHint, panelStrings, relativeNow, shortTarget, workerAttentionSummary, workerHostKind } from './shared'
 import { panelState } from './state'
 import { taskChecklistSlotHtml, workerChecklistOwnerId } from './task-checklist'
@@ -806,6 +813,7 @@ export function workerThread(
     : ''
   const body = expanded
     ? `<div class="thread-body" data-dom-key="thread-body:${esc(worker.dispatchId)}">
+        ${isSession ? legendHtml : ''}
         ${attentionAlert}
         ${pedidoLine}
         ${toolLine}
@@ -868,6 +876,67 @@ export function workerThread(
         </div>
       </div>
     </div>`
+  if (isSession) {
+    const chatKey = sessionChatIdOf(worker, parentBot) || worker.dispatchId
+    const kind = chatParentOriginKind(chatOrigin, sessionTitleRaw)
+    const metaLabel = chatParentContextLabel(chatParentMetaForWorker(worker))
+    const series = workerIsolatedSeries(worker)
+    const health = series ? botContextHealth(series.lastContext, workerContextCap(worker)) : 'neutral'
+    const chartExpanded = panelState.expandedThreadCharts.has(worker.dispatchId)
+    const metaTitle = [
+      `${kind === 'handoff' ? 'Handoff' : 'Chat'} · métricas isoladas desta execução`,
+      metaLabel,
+      chartExpanded ? 'Clique para recolher o gráfico e a telemetria' : 'Clique para expandir o gráfico e a telemetria'
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    const metaToggle = metaLabel
+      ? { dispatchId: worker.dispatchId, expanded: chartExpanded, tone: health, title: metaTitle }
+      : undefined
+    const atMs = chatParentActivityAtMs(worker, undefined)
+    const timeText = chatParentTimeLabel({ atMs, nowMs: now, locale: activeLocale, activeNow: activeChatSession })
+    const timeTitle = activeChatSession
+      ? 'Chat em execução agora'
+      : atMs
+        ? `Última atividade real do chat: ${formatBrasiliaDateTime(atMs)}`
+        : 'Sem atividade registrada para este chat'
+    const barHtml = chatParentBarHtml({
+      locale: activeLocale,
+      source: 'session',
+      kind,
+      origin:
+        chatOrigin ?? { matched: false, subject: sessionTitleRaw, sentByLabel: '' },
+      subject: sessionSubject,
+      subjectFull: sessionSubjectFull,
+      chatKey,
+      openAttrs: chatOpenTarget?.attrs,
+      tooltip: chatOpenTitle || chatTitleStaticTitle,
+      staticTitle: chatTitleStaticTitle,
+      metaLabel,
+      metaTitle,
+      metaToggle,
+      timeText,
+      timeAtMs: atMs,
+      timeActive: activeChatSession,
+      timeTitle,
+      active: activeChatSession,
+      domKey: `chat-parent:${worker.dispatchId}`
+    })
+    const sessionToggle = `<button type="button" class="thread-toggle thread-session-toggle" data-toggle-thread="${esc(worker.dispatchId)}" aria-expanded="${expanded ? 'true' : 'false'}" title="${expanded ? 'Recolher' : 'Expandir'} thread">${arrow}</button>`
+    const tasksToggle = workerTaskToggleHtml(worker)
+    const sessionExtras = `<div class="thread-session-extra">${sessionToggle}${workerModelHtml(worker)}${tasksToggle ? `<span class="thread-session-extra-meta">${tasksToggle}</span>` : ''}${staleHint(worker, now)}</div>`
+    return `
+    <div class="thread ${threadClass}" data-dom-key="thread:${esc(worker.dispatchId)}" data-thread-key="${esc(worker.dispatchId)}">
+      ${barHtml}
+      ${sessionExtras}
+      ${workerTaskChecklistSlotHtml(worker, str)}
+      ${peekButton}
+      ${toolLogPanelHtml}
+      ${chartSlotHtml}
+      ${body}
+    </div>
+    ${peekHtml}`
+  }
   return `
     <div class="thread ${threadClass}" data-dom-key="thread:${esc(worker.dispatchId)}" data-thread-key="${esc(worker.dispatchId)}">
       ${threadRowsHtml}

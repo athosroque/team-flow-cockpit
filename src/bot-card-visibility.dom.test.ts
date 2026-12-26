@@ -1560,9 +1560,12 @@ test('Opção A base: chat filho ativo em azul, ocioso recolhido e sub-linhas �
     const activeState = activeRow!.querySelector('.bot-secondary-chat-state')
     assert.ok(activeState)
     assert.ok(activeState!.classList.contains('is-chat-active'))
-    assert.equal(activeState!.textContent, '● ativo · 2m')
+    assert.equal(activeState!.textContent, '· há 2m')
+    assert.equal(activeState!.textContent.includes('○'), false)
+    assert.equal(activeRow!.getAttribute('data-chat-kind'), 'chat')
+    assert.equal(activeRow!.querySelector('.bot-secondary-chat-tag')!.textContent, 'Chat')
     assert.equal(activeRow!.querySelector('.bot-secondary-chat-title')!.textContent, 'Chat azul ativo')
-    assert.equal(activeRow!.querySelector('.bot-secondary-chat-meta')!.textContent, '18% · 4r')
+    assert.equal(activeRow!.querySelector('.bot-secondary-chat-meta')!.textContent, 'ctx 18% · 4r')
     assert.ok(activeRow!.querySelector('button.bot-secondary-chat-link[data-open-bot="bot-active-chat"]'))
     assert.equal(activeChat.querySelectorAll('.bot-recent-collapse').length, 0)
     assert.ok(activeChat.querySelector('[data-bot-home-collapse-toggle="bot-active-chat"]'))
@@ -1603,7 +1606,7 @@ test('Opção A base: chat filho ativo em azul, ocioso recolhido e sub-linhas �
     assert.ok(mainSlot)
     const inactiveRow = mainSlot!.querySelector('.bot-secondary-chat-row')
     assert.ok(inactiveRow, 'chat inativo com worker vinculado não deve recolher')
-    assert.equal(inactiveRow!.querySelector('.bot-secondary-chat-state')!.textContent, '○ Há 16h')
+    assert.equal(inactiveRow!.querySelector('.bot-secondary-chat-state')!.textContent, '· há 16h')
     assert.equal(linkedInactive.querySelectorAll('[data-bot-recent-collapse-toggle]').length, 0)
     const linkedOnly = linkedInactive.querySelector('.thread.is-worker-active.is-worker-linked')
     assert.ok(linkedOnly)
@@ -1672,7 +1675,7 @@ test('Melhoria 1: chat inativo + Tarefas 5/5 recolhem em ▸ Recente, expandem c
     assert.equal(link!.getAttribute('data-open-recent-chat'), 'chat-recent')
     assert.ok(row!.querySelector('.chat-origin-avatar-fallback'))
     assert.equal(row!.querySelector('.bot-secondary-chat-title')!.textContent, 'Revisar fila')
-    assert.equal(row!.querySelector('.bot-secondary-chat-state')!.textContent, '○ Há 16h')
+    assert.equal(row!.querySelector('.bot-secondary-chat-state')!.textContent, '· há 16h')
     assert.ok(link!.querySelector('.bot-secondary-chat-arrow'))
     assert.equal(row!.textContent.includes('Abrir chat'), false)
 
@@ -2435,7 +2438,8 @@ test('i18n EN: cabeçalho ocioso, pílulas, chat ativo, Recente, Home ociosa rec
     const chat = cardOf(dom, 'bot-en-chat')
     assert.deepEqual(pillTexts(chat), ['● Task chat active'])
     assert.equal(chat.querySelector('.bot-secondary-chat-row')!.classList.contains('is-chat-active'), true)
-    assert.equal(chat.querySelector('.bot-secondary-chat-state')!.textContent, '● active · 2m')
+    assert.equal(chat.querySelector('.bot-secondary-chat-state')!.textContent, '· 2m ago')
+    assert.equal(chat.querySelector('.bot-secondary-chat-tag')!.textContent, 'Chat')
     assert.ok(
       chat
         .querySelector('[data-bot-home-collapse-toggle="bot-en-chat"]')!
@@ -2873,7 +2877,7 @@ test('Regressão Desvio 1: worker concluído não vira "1 worker ativo" e pílul
   }
 })
 
-test('Regressão Desvio 2: chat filho ativo usa tom azul, rótulo ● ativo/● active e nunca st-work verde', async () => {
+test('Regressão Desvio 2: chat-pai ativo usa tom azul, tempo discreto sem ○ e nunca st-work verde', async () => {
   const buildSnapshotFor = (language: 'pt-BR' | 'en'): TelemetrySnapshot => {
     const home = homeRef('chat-home-reg-child', NOW - 15 * HOUR)
     const bot = makeBot({
@@ -2905,8 +2909,8 @@ test('Regressão Desvio 2: chat filho ativo usa tom azul, rótulo ● ativo/● 
   }
 
   for (const [language, expectedLabel, expectedPill] of [
-    ['pt-BR', '● ativo · 1m', '● Novo chat ativo'],
-    ['en', '● active · 1m', '● Task chat active']
+    ['pt-BR', '· há 1m', '● Novo chat ativo'],
+    ['en', '· 1m ago', '● Task chat active']
   ] as const) {
     const dom = createDom(buildSnapshotFor(language))
     try {
@@ -2915,10 +2919,12 @@ test('Regressão Desvio 2: chat filho ativo usa tom azul, rótulo ● ativo/● 
       const thread = card.querySelector('.thread.session.is-chat-active.st-chat-active')
       assert.ok(thread, `${language}: thread.session ativo deveria ter classes azuis`)
       assert.equal(thread!.classList.contains('st-work'), false)
-      const state = thread!.querySelector('.thread-state.st-chat-active')
+      const state = thread!.querySelector('.bot-secondary-chat-state.bot-secondary-chat-time')
       assert.ok(state)
-      assert.equal(state!.classList.contains('st-work'), false)
+      assert.equal(state!.classList.contains('is-chat-active'), true)
       assert.equal(state!.textContent, expectedLabel)
+      assert.equal(state!.textContent.includes('○'), false)
+      assert.equal(thread!.querySelector('.bot-secondary-chat-row')!.getAttribute('data-chat-kind'), 'chat')
       assert.equal(thread!.textContent.includes('Executando'), false)
       assert.equal(thread!.textContent.includes('Working'), false)
       assert.equal(card.querySelectorAll('.thread.session.st-work').length, 0)
