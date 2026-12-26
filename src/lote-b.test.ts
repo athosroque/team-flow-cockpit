@@ -159,7 +159,7 @@ function readCss(): string {
 
 // --- P1-6 -------------------------------------------------------------------------------
 
-test('P1-6: findAgentMailSenderBot resolve por senderSessionId + sessionBots e painel passa os 5 args', () => {
+test('P1-6: findAgentMailSenderBot resolve por senderSessionId + sessionBots e card não usa Pedido', () => {
   const bots = [botNode({ id: 'bot-fe', name: 'Frontend Bot', folder: 'frontend-bot' })]
   const sessionBots: Record<string, BotSessionRef> = {
     [UUID_A]: {
@@ -179,11 +179,7 @@ test('P1-6: findAgentMailSenderBot resolve por senderSessionId + sessionBots e p
     'Frontend Bot'
   )
   const frame = readFrame()
-  assert.ok(
-    frame.includes(
-      'findAgentMailSenderBot(mail.senderName, snapshot?.bots ?? [], mail.senderBotId, mail.senderSessionId, snapshot?.sessionBots)'
-    )
-  )
+  assert.equal(frame.includes('findAgentMailSenderBot'), false)
 })
 
 test('P1-6: extractOrcaSessionId/normalize validam UUID real e parseAgentMail tolera preâmbulo longo', () => {
