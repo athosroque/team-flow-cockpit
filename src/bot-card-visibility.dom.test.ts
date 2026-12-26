@@ -3396,36 +3396,7 @@ function evaluateScenarioChecks(
   dom: PanelDom,
   checks: Array<Record<string, any>>
 ): Array<{ id: string; ok: boolean; issues: string[] }> {
-  const newLayoutOverrides: Record<string, Record<string, unknown>> = {
-    'session-tasks-toggle-visible': {
-      selector: '.thread.session .bot-chat-parent-tasks',
-      textIncludes: ['Tarefas', '1/3']
-    },
-    'running-chat-task-checklist': {
-      selector: '.thread.session .bot-chat-parent-tasks',
-      textIncludes: ['Tarefas', '1/3'],
-      attrs: undefined
-    },
-    'validator-running-chat-task-en': {
-      selector:
-        '.bot-card[data-bot-card="bot-delivery-validator"] .thread.session .bot-chat-parent-tasks',
-      textIncludes: ['Tasks', '1/3'],
-      textNotIncludes: ['Tarefas'],
-      attrs: undefined
-    },
-    'release-ended-chat-task-en': {
-      selector: '.bot-card[data-bot-card="bot-release-captain"] .bot-chat-parent-tasks'
-    },
-    'handoff-parent-tasks-slot': {
-      selector: '.bot-chat-parent-tasks'
-    },
-    'retorno-session-tasks-below-children': {
-      selector: '.bot-chat-node[data-chat-source="session"] .bot-chat-parent-tasks'
-    }
-  }
-  return checks.map((originalCheck) => {
-    const override = newLayoutOverrides[String(originalCheck.id)]
-    const check = override ? { ...originalCheck, ...override } : originalCheck
+  return checks.map((check) => {
     const issues: string[] = []
     let scopeEl: MockNode | null = null
     if (check.scopeBot) {
@@ -3555,8 +3526,7 @@ test('UI Audit fixtures: cenários e checks anti-regressão renderizam sem falha
       }
       if (scenario.id === 'bot-card-visibility') {
         for (const selector of BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS) {
-          const target = selector === '.task-checklist-slot.bot-chat-tasks-aligned' ? '.bot-chat-parent-tasks' : selector
-          assert.ok(dom.root.querySelector(target), `bot-card-visibility: elemento ${target} ausente`)
+          assert.ok(dom.root.querySelector(selector), `bot-card-visibility: elemento ${selector} ausente`)
         }
       }
       assert.equal(

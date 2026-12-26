@@ -283,6 +283,13 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   assert.equal(item.tasks.total, 2)
   assert.equal(item.handoffTargetName, 'Orca-Dev')
   assert.equal(item.usage.tokens.cacheRead, 17_900_000)
+  assert.equal(item.usage.executionDurationMs, 94 * 60_000)
+  assert.equal(item.usage.queueDurationMs, (17 * 60 + 8) * 60_000)
+  assert.equal(insights.time.executionDurationMs, 94 * 60_000)
+  assert.equal(insights.time.queueDurationMs, (17 * 60 + 8) * 60_000)
+  assert.equal(scenario.snapshot.assetsVersion, 's5-ui143')
+  assert.equal(scenario.assets.assetsVersion, 's5-ui143')
+  assert.equal(scenario.assets.bots['bot-orca-insights'].avatar, 'assets/bot-mascots/D1.svg')
   assert.ok(scenario.setup.clickAfterProbes.includes('[data-toggle-drawer-done="1"]'))
   assert.ok(scenario.setup.clickAfterProbes.includes('[data-toggle-drawer-audit="1"]'))
   assert.deepEqual(scenario.expectedBotIds, ['bot-orca-insights', 'bot-orca-dev', 'bot-orca-validador'])
@@ -290,6 +297,19 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   assert.ok(scenario.checks.some((check) => check.id === 'drawer-exec-handoff-card'))
   assert.ok(scenario.checks.some((check) => check.id === 'drawer-exec-graph-validator-nodes'))
   assert.ok(scenario.checks.some((check) => check.id === 'drawer-insights-time-pending'))
+  for (const id of [
+    'drawer-exec-graph-chain',
+    'drawer-exec-graph-gantt',
+    'drawer-exec-graph-s5-root-avatar',
+    'drawer-exec-graph-s5-handoff-avatar',
+    'drawer-exec-graph-s5-validator-avatar',
+    'drawer-meta-time-effective',
+    'drawer-meta-time-queue'
+  ]) {
+    assert.ok(scenario.checks.some((check) => check.id === id), `check do Drawer ausente: ${id}`)
+  }
+  const secondaryCheckIds = scenario.checks.map((check) => check.id)
+  assert.equal(secondaryCheckIds.includes('drawer-exec-graph-svg'), false)
 
   assertJsonPure(scenario.doneHistoryItems)
   assert.equal(scenario.doneHistoryItems.length, 2)
@@ -307,7 +327,13 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
     'done-drawer-stepper-4-4',
     'done-drawer-pr-merged-ci',
     'done-drawer-exec-graph-delegated-ctx',
-    'done-drawer-validator-inspector'
+    'done-drawer-exec-graph-s5-avatars',
+    'done-drawer-no-next-step',
+    'done-drawer-no-proximo-passo',
+    'done-drawer-no-live-badge',
+    'done-drawer-no-ao-vivo',
+    'done-drawer-validator-inspector',
+    'done-drawer-validator-no-live'
   ]) {
     assert.ok(phaseCheckIds.includes(id), `check secundário ausente: ${id}`)
   }
@@ -324,7 +350,7 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   assert.ok(scenario.checks.some((check) => check.id === 'drawer-exec-graph-worker-no-owner-avatar'))
   const workerIconCheck = scenario.checks.find((check) => check.id === 'drawer-exec-graph-worker-agent-icons')
   assert.equal(workerIconCheck.count, 4)
-  assert.equal(workerIconCheck.attrIncludes.href, '../assets/agent-icons/opencode.png')
+  assert.equal(workerIconCheck.attrIncludes.src, '../assets/agent-icons/opencode.png')
   assert.ok(getClickProbes('drawer-item-insights').some((probe) => probe.id === 'exec-graph-click-validator-r1'))
   const probes = getClickProbes('drawer-item-insights')
   const drawerProbe = probes.find((probe) => probe.kind === 'open-item-drawer')
@@ -343,7 +369,11 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo + Opção B, anti-r
   assert.ok(BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.includes('.bot-delegation-toggle'))
   assert.ok(BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.includes('.bot-delegation-dropdown'))
   assert.ok(BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.includes('.thread-row-1 .thread-head-meta'))
-  assert.ok(BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.includes('.task-checklist-slot.bot-chat-tasks-aligned'))
+  assert.ok(BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.includes('.bot-chat-parent'))
+  assert.ok(BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.includes('.bot-chat-parent-main'))
+  assert.ok(BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.includes('.bot-chat-parent-tasks'))
+  assert.ok(BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.includes('.bot-chat-parent-tasks-summary'))
+  assert.equal(BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS.includes('.task-checklist-slot.bot-chat-tasks-aligned'), false)
   assert.deepEqual(scenario.expectedBotIds, [
     'bot-vis-recent',
     'bot-vis-chat',
@@ -716,6 +746,29 @@ test('anti-duplication: worker ativo em .thread e .bot-worker-sub-line ao mesmo 
   assert.equal(result.ok, false)
   assert.equal(result.results.find((item) => item.id === 'worker-not-duplicated').ok, false)
   assert.ok(result.issues.some((issue) => issue.rule === 'worker-not-duplicated'))
+})
+
+test('Item 179 anti-duplication: Tarefas do chat-pai duplicadas abaixo dos workers ou fora da barra-pai falham', () => {
+  const duplicated = evaluateAntiDuplication({
+    cards: [
+      {
+        botId: 'bot-parent-dup',
+        text: 'Tarefas 1/3',
+        parentTasksDuplicates: ['session:bot-parent-dup:chat-1']
+      }
+    ],
+    dropdowns: []
+  })
+  assert.equal(duplicated.ok, false)
+  assert.equal(duplicated.results.find((item) => item.id === 'parent-tasks-not-duplicated').ok, false)
+  assert.ok(duplicated.issues.some((issue) => issue.rule === 'parent-tasks-not-duplicated'))
+
+  const clean = evaluateAntiDuplication({
+    cards: [{ botId: 'bot-parent-ok', text: 'Tarefas 1/3', parentTasksDuplicates: [] }],
+    dropdowns: []
+  })
+  assert.equal(clean.ok, true)
+  assert.equal(clean.results.find((item) => item.id === 'parent-tasks-not-duplicated').ok, true)
 })
 
 test('anti-duplication: tom azul do chat filho ativo e verde saudável do worker ativo são obrigatórios', () => {
@@ -1585,7 +1638,7 @@ test('css-geometry: caso positivo limpo retorna PASS', () => {
   assert.ok(result.results.every((item) => item.ok))
 })
 
-test('Item 177 css-geometry: barra-pai → .bot-chat-children → detalhes/Tarefas/Retorno abaixo passa', () => {
+test('Item 177/179 css-geometry: barra-pai → .bot-chat-children → detalhes/Retorno abaixo passa', () => {
   const clean = evaluateCssGeometry(
     geometryInput({
       treeContinuity: [
@@ -1601,16 +1654,21 @@ test('Item 177 css-geometry: barra-pai → .bot-chat-children → detalhes/Taref
               rect: { left: 0, top: 140, right: 300, bottom: 360 }
             },
             {
-              selector: '.task-checklist-slot',
-              label: 'div.task-checklist-slot.bot-chat-tasks-aligned',
-              rect: { left: 32, top: 146, right: 290, bottom: 220 }
-            },
-            {
               selector: '.thread-body',
               label: 'div.thread-body',
-              rect: { left: 0, top: 224, right: 300, bottom: 350 }
+              rect: { left: 0, top: 146, right: 300, bottom: 350 }
             }
           ]
+        }
+      ],
+      tasksAlignments: [
+        {
+          viewport: '420px',
+          scope: 'parent-bar',
+          parentKey: 'chat-1',
+          slot: { left: 1, top: 24, right: 299, bottom: 40 },
+          bar: { left: 0, top: 0, right: 300, bottom: 40 },
+          childrenTop: 46
         }
       ],
       workerTreeStatus: [
@@ -1637,12 +1695,13 @@ test('Item 177 css-geometry: barra-pai → .bot-chat-children → detalhes/Taref
   )
   assert.equal(clean.ok, true)
   assert.equal(clean.results.find((item) => item.id === 'tree-continuity-order').ok, true)
+  assert.equal(clean.results.find((item) => item.id === 'parent-tasks-in-bar').ok, true)
   assert.equal(clean.results.find((item) => item.id === 'worker-done-status-hygiene').ok, true)
   assert.equal(clean.results.find((item) => item.id === 'return-text-hygiene').ok, true)
 })
 
-test('Item 177 css-geometry: Tarefas ou Retorno entre barra-pai e workers falha no check geométrico', () => {
-  for (const selector of ['.task-checklist-slot', '.thread-body', '.thread-session-details']) {
+test('Item 177/179 css-geometry: Retorno interposto ou fio vertical quebrado entre barra-pai e workers falha', () => {
+  for (const selector of ['.thread-body', '.thread-session-details']) {
     const between = evaluateCssGeometry(
       geometryInput({
         treeContinuity: [
@@ -1666,6 +1725,26 @@ test('Item 177 css-geometry: Tarefas ou Retorno entre barra-pai e workers falha 
     assert.equal(between.results.find((item) => item.id === 'tree-continuity-order').ok, false)
     assert.ok(between.issues.some((issue) => issue.rule === 'tree-continuity-order'))
   }
+
+  const brokenWire = evaluateCssGeometry(
+    geometryInput({
+      treeContinuity: [
+        {
+          viewport: '420px',
+          chatNode: 'session:bot-a:chat-1',
+          parentBarRect: { left: 0, top: 0, right: 300, bottom: 40 },
+          childrenRect: { left: 16, top: 80, right: 300, bottom: 140 },
+          details: []
+        }
+      ]
+    })
+  )
+  assert.equal(brokenWire.ok, false)
+  assert.ok(
+    brokenWire.issues.some(
+      (issue) => issue.rule === 'tree-continuity-order' && issue.message.includes('fio vertical contínuo')
+    )
+  )
 
   const overlappingBar = evaluateCssGeometry(
     geometryInput({
@@ -1909,24 +1988,25 @@ test('Item 176 css-geometry: cada .bot-chat-child tem 1 dot visível e ::before 
   }
 })
 
-test('Item 176 css-geometry: Tarefas do chat-pai alinhadas à esquerda do subcard em 420/520/560px (delta <= 2px)', () => {
+test('Item 179 css-geometry: Tarefas do chat-pai na 2ª linha da barra-pai em 420/520/560px (delta <= 2px)', () => {
   for (const viewport of ['420px', '520px', '560px']) {
-    for (const left of [72, 32]) {
+    for (const left of [1, 32]) {
       const aligned = evaluateCssGeometry(
         geometryInput({
           tasksAlignments: [
             {
               viewport,
-              scope: 'card',
-              workerKey: 'ctx_1',
-              slot: { left, top: 200, right: 380, bottom: 240 },
-              worker: { left: left + 1.5, top: 80, right: 380, bottom: 170 }
+              scope: 'parent-bar',
+              parentKey: 'chat-1',
+              slot: { left, top: 70, right: 380, bottom: 110 },
+              bar: { left: left - 1.5, top: 40, right: 380, bottom: 110 },
+              childrenTop: 140
             }
           ]
         })
       )
       assert.equal(aligned.ok, true, `${viewport} delta 1.5px deveria passar`)
-      assert.equal(aligned.results.find((item) => item.id === 'tasks-aligned-left').ok, true)
+      assert.equal(aligned.results.find((item) => item.id === 'parent-tasks-in-bar').ok, true)
     }
 
     for (const delta of [-3, 3]) {
@@ -1935,17 +2015,35 @@ test('Item 176 css-geometry: Tarefas do chat-pai alinhadas à esquerda do subcar
           tasksAlignments: [
             {
               viewport,
-              scope: 'session',
-              workerKey: 'ctx_1',
-              slot: { left: 72 + delta, top: 200, right: 380, bottom: 240 },
-              worker: { left: 72, top: 80, right: 380, bottom: 170 }
+              scope: 'parent-bar',
+              parentKey: 'chat-1',
+              slot: { left: delta, top: 70, right: 380, bottom: 110 },
+              bar: { left: 0, top: 40, right: 380, bottom: 110 },
+              childrenTop: 140
             }
           ]
         })
       )
       assert.equal(misaligned.ok, false, `${viewport} delta ${delta}px deveria falhar`)
-      assert.ok(misaligned.issues.some((issue) => issue.rule === 'tasks-aligned-worker-left'))
+      assert.ok(misaligned.issues.some((issue) => issue.rule === 'parent-tasks-in-bar'))
     }
+
+    const belowWorkers = evaluateCssGeometry(
+      geometryInput({
+        tasksAlignments: [
+          {
+            viewport,
+            scope: 'parent-bar',
+            parentKey: 'chat-1',
+            slot: { left: 1, top: 70, right: 380, bottom: 150 },
+            bar: { left: 0, top: 40, right: 380, bottom: 150 },
+            childrenTop: 120
+          }
+        ]
+      })
+    )
+    assert.equal(belowWorkers.ok, false, `${viewport} Tarefas abaixo dos workers deveria falhar`)
+    assert.ok(belowWorkers.issues.some((issue) => issue.rule === 'parent-tasks-in-bar'))
   }
 })
 
@@ -2502,11 +2600,11 @@ test('css-geometry Item 168: toggle Retorno/Detalhes alinhado em 4 viewports e �
       sessionToggleAlignments: [
         {
           viewport: '420px',
-          scope: 'tasks',
+          scope: 'subcard',
           toggleKey: 'session:bot-a:chat-1',
           toggle: { left: 34, top: 10, right: 140, bottom: 30 },
           reference: { left: 35, top: 50, right: 300, bottom: 90 },
-          referenceLabel: '.task-checklist-slot.bot-chat-tasks-aligned'
+          referenceLabel: '.thread.is-worker-linked'
         }
       ]
     })
@@ -2520,11 +2618,11 @@ test('css-geometry Item 168: toggle Retorno/Detalhes alinhado em 4 viewports e �
         sessionToggleAlignments: [
           {
             viewport,
-            scope: 'tasks',
+            scope: 'subcard',
             toggleKey: 'session:bot-a:chat-1',
             toggle: { left: 50, top: 10, right: 150, bottom: 30 },
             reference: { left: 34, top: 50, right: 300, bottom: 90 },
-            referenceLabel: '.task-checklist-slot.bot-chat-tasks-aligned'
+            referenceLabel: '.thread.is-worker-linked'
           }
         ]
       })

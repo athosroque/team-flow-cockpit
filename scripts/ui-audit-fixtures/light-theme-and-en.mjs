@@ -575,11 +575,11 @@ export function buildLightThemeAndEn() {
       {
         id: 'validator-running-chat-task-en',
         scopeBot: 'bot-delivery-validator',
-        selector: '.bot-card[data-bot-card="bot-delivery-validator"] .thread.session .thread-tasks-toggle',
+        selector: '.bot-card[data-bot-card="bot-delivery-validator"] .thread.session .bot-chat-parent-tasks',
         count: 1,
-        textIncludes: ['▸ ☑ 1/3'],
+        textIncludes: ['Tasks', '1/3'],
         textNotIncludes: ['Tarefas'],
-        attrs: { 'aria-expanded': 'false' }
+        attrs: { 'data-task-checklist-progress': '1/3' }
       },
       {
         id: 'validator-running-chat-task-card-absent-en',
@@ -588,10 +588,16 @@ export function buildLightThemeAndEn() {
         maxCount: 0
       },
       {
+        id: 'validator-running-chat-tasks-not-below-workers-en',
+        scopeBot: 'bot-delivery-validator',
+        selector:
+          '.thread-session-details .task-checklist-slot, .thread-session-details .task-checklist-card, .thread-session-details .bot-chat-parent-tasks, .thread.session .thread-tasks-toggle',
+        maxCount: 0
+      },
+      {
         id: 'release-ended-chat-task-en',
         scopeBot: 'bot-release-captain',
-        selector:
-          '.bot-card[data-bot-card="bot-release-captain"] .task-checklist-card[data-task-checklist-context="bot-chat"]',
+        selector: '.bot-card[data-bot-card="bot-release-captain"] .bot-chat-parent-tasks',
         count: 1,
         textIncludes: ['Tasks', '2/5', 'Collect post-release telemetry', '+1 more steps'],
         textNotIncludes: ['Tarefas', 'etapas'],

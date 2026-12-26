@@ -59,14 +59,17 @@ export const BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS = [
   '.bot-recent-collapse-toggle',
   '.bot-delegation-toggle',
   '.bot-delegation-dropdown',
+  '.bot-chat-parent',
+  '.bot-chat-parent-main',
+  '.bot-chat-parent-tasks',
+  '.bot-chat-parent-tasks-summary',
   '.bot-chat-children',
   '.bot-chat-child',
   '.bot-chat-dot',
   '.bot-chat-child .thread.is-worker-linked',
   '.bot-chat-node .chat-origin-avatar',
   '.thread-session-toggle',
-  '.thread-row-1 .thread-head-meta',
-  '.task-checklist-slot.bot-chat-tasks-aligned'
+  '.thread-row-1 .thread-head-meta'
 ]
 export const CLEAN_TREE_GEOMETRY_SELECTORS = [
   '.bot-chat-child',
@@ -354,6 +357,26 @@ export function evaluateAntiDuplication(input = {}) {
   ruleResults.push({
     id: 'task-toggle-not-duplicated',
     ok: taskToggleDuplicateIssues.length === 0,
+    detail: `${cards.length} card(s) verificado(s)`
+  })
+
+  const parentTasksDuplicateIssues = []
+  for (const card of cards) {
+    const botId = card?.botId ?? ''
+    const duplicates = Array.isArray(card?.parentTasksDuplicates) ? card.parentTasksDuplicates : []
+    if (duplicates.length > 0) {
+      parentTasksDuplicateIssues.push({ botId, nodes: duplicates })
+      issues.push({
+        rule: 'parent-tasks-not-duplicated',
+        message: `card ${botId}: Tarefas do chat-pai duplicadas abaixo dos workers ou fora da barra-pai em ${duplicates.join(', ')}`,
+        botId,
+        nodes: duplicates
+      })
+    }
+  }
+  ruleResults.push({
+    id: 'parent-tasks-not-duplicated',
+    ok: parentTasksDuplicateIssues.length === 0,
     detail: `${cards.length} card(s) verificado(s)`
   })
 
@@ -1937,19 +1960,56 @@ export function evaluateCssGeometry(input = {}) {
   const tasksAlignmentIssues = []
   for (const entry of tasksAlignments) {
     const viewport = String(entry?.viewport ?? '')
-    const slotLeft = Number(entry?.slot?.left)
-    const workerLeft = Number(entry?.worker?.left)
-    const delta = Math.abs(slotLeft - workerLeft)
-    if (!Number.isFinite(slotLeft) || !Number.isFinite(workerLeft) || delta > 2) {
+    const scope = String(entry?.scope ?? 'parent-bar')
+    const slot = entry?.slot ?? {}
+    const bar = entry?.bar ?? {}
+    const slotLeft = Number(slot.left)
+    const barLeft = Number(bar.left)
+    const slotRight = Number(slot.right)
+    const barRight = Number(bar.right)
+    const slotTop = Number(slot.top)
+    const barTop = Number(bar.top)
+    const slotBottom = Number(slot.bottom)
+    const barBottom = Number(bar.bottom)
+    const delta = Math.abs(slotLeft - barLeft)
+    const problems = []
+    if (!Number.isFinite(slotLeft) || !Number.isFinite(barLeft) || delta > 2) {
+      problems.push(
+        `left=${Number.isFinite(slotLeft) ? slotLeft.toFixed(1) : '?'} bar=${Number.isFinite(barLeft) ? barLeft.toFixed(1) : '?'} delta=${Number.isFinite(delta) ? delta.toFixed(1) : '?'}px (máx 2px)`
+      )
+    }
+    if (
+      !Number.isFinite(slotRight) ||
+      !Number.isFinite(barRight) ||
+      !Number.isFinite(slotTop) ||
+      !Number.isFinite(barTop) ||
+      !Number.isFinite(slotBottom) ||
+      !Number.isFinite(barBottom) ||
+      slotRight > barRight + 1 ||
+      slotTop < barTop - 1 ||
+      slotBottom > barBottom + 1
+    ) {
+      problems.push('Tarefas fora da 2ª linha interna da barra-pai')
+    }
+    const childrenTop = entry?.childrenTop
+    if (
+      typeof childrenTop === 'number' &&
+      Number.isFinite(childrenTop) &&
+      Number.isFinite(slotBottom) &&
+      slotBottom > childrenTop + 1
+    ) {
+      problems.push(`Tarefas abaixo/invadindo workers (bottom=${slotBottom.toFixed(1)} children.top=${childrenTop.toFixed(1)})`)
+    }
+    if (problems.length > 0) {
       tasksAlignmentIssues.push(entry)
       issues.push({
-        rule: 'tasks-aligned-worker-left',
-        message: `[${viewport}] Tarefas do chat-pai (${entry?.scope ?? '?'}) desalinhadas do subcard do worker em ${entry?.workerKey ?? '?'}: left=${Number.isFinite(slotLeft) ? slotLeft.toFixed(1) : '?'} worker=${Number.isFinite(workerLeft) ? workerLeft.toFixed(1) : '?'} delta=${Number.isFinite(delta) ? delta.toFixed(1) : '?'}px (máx 2px)`
+        rule: 'parent-tasks-in-bar',
+        message: `[${viewport}] Tarefas do chat-pai (${scope}) fora da 2ª linha da barra-pai em ${entry?.parentKey || '?'}: ${problems.join('; ')}`
       })
     }
   }
   results.push({
-    id: 'tasks-aligned-left',
+    id: 'parent-tasks-in-bar',
     ok: tasksAlignmentIssues.length === 0,
     detail: `${tasksAlignments.length} bloco(s) Tarefas do chat-pai verificado(s)`
   })
@@ -1977,6 +2037,14 @@ export function evaluateCssGeometry(input = {}) {
       issues.push({
         rule: 'tree-continuity-order',
         message: `[${viewport}] ${nodeKey || 'chat-node'}: .bot-chat-children top=${Number.isFinite(childrenTop) ? childrenTop.toFixed(1) : '?'} deveria ficar abaixo da barra-pai bottom=${Number.isFinite(barBottom) ? barBottom.toFixed(1) : '?'} (folga máx -1px)`
+      })
+    }
+    const wireGap = Number.isFinite(childrenTop) && Number.isFinite(barBottom) ? childrenTop - barBottom : NaN
+    if (Number.isFinite(wireGap) && wireGap > 12) {
+      continuityIssues.push(entry)
+      issues.push({
+        rule: 'tree-continuity-order',
+        message: `[${viewport}] ${nodeKey || 'chat-node'}: fio vertical contínuo quebrado entre barra-pai bottom=${barBottom.toFixed(1)} e .bot-chat-children top=${childrenTop.toFixed(1)} (gap ${wireGap.toFixed(1)}px > 12px)`
       })
     }
     const details = Array.isArray(entry?.details) ? entry.details : []

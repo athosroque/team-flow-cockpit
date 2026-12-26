@@ -174,10 +174,10 @@ export function buildParallelChatRunning() {
       {
         id: 'running-chat-task-checklist',
         scopeBot: 'bot-validador-entregas',
-        selector: '.thread.session .thread-tasks-toggle',
+        selector: '.thread.session .bot-chat-parent-tasks',
         count: 1,
-        textIncludes: ['▸ ☑ 1/3'],
-        attrs: { 'aria-expanded': 'false' }
+        textIncludes: ['Tarefas', '1/3'],
+        attrs: { 'data-task-checklist-progress': '1/3' }
       },
       {
         id: 'running-chat-task-checklist-collapsed',
@@ -189,6 +189,13 @@ export function buildParallelChatRunning() {
         id: 'running-chat-task-checklist-card-absent',
         scopeBot: 'bot-validador-entregas',
         selector: '.thread.session .task-checklist-card',
+        maxCount: 0
+      },
+      {
+        id: 'running-chat-tasks-not-below-workers',
+        scopeBot: 'bot-validador-entregas',
+        selector:
+          '.thread-session-details .task-checklist-slot, .thread-session-details .task-checklist-card, .thread-session-details .bot-chat-parent-tasks, .thread.session .thread-tasks-toggle',
         maxCount: 0
       },
       {

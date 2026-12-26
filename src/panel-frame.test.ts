@@ -4389,7 +4389,8 @@ test('Item 148 Opção C / Item 155: Home limpa sem rótulo/ícone/tooltip, chat
   const compactBlock = frame.slice(frame.indexOf('function botCompactCard'), frame.indexOf('function botCard('))
   assert.ok(compactBlock.includes('recentNonHomeChatSlotHtml(bot, now)'))
 
-  assert.equal(css.includes('dashed'), false)
+  const cssWithoutGanttPhase = css.replace(/\.exec-graph-gantt-phase\s*\{[^}]*\}/gs, '')
+  assert.equal(cssWithoutGanttPhase.includes('dashed'), false)
   assert.equal(css.includes('.bot-secondary-chat-btn'), false)
   assert.equal(css.includes('.bot-chart-clean-state'), false)
   assert.ok(css.includes('.bot-secondary-chat-row'))

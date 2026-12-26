@@ -19,17 +19,19 @@
 - #169: Execuções DAG SVG + toggle `Grafo | Lista`/inspetor; `execGraph*` no patch.
 - #170/#173: chat-pai Handoff/Chat em `.bot-chat-children[data-chat-kind]`; árvore `.bot-chat-child`/`.bot-chat-dot` (fio 1.5px, ramo 16px), subcards 1px.
 - #171: `normalizeStatusKey`/`questionPreview` (view-helpers.ts); Needs you âmbar em 3 níveis no `patchTelemetryDom`.
-- #172: Finalizados 12h/24h/7d, avatares+duração (done-history.ts, board-views.ts); Drawer/Grafo stepper 4·Concluído/4/4, PR MERGED, participantes, avatar SVG, ctx% real, R1→Validador→R2.
+- #172: Finalizados 12h/24h/7d + avatares/duração; Drawer/Grafo 4·Concluído 4/4, PR MERGED, participantes, avatar SVG, ctx% real, R1→Validador→R2.
 - #174: stripRedundantItemTitlePrefix; handoff originSessionId → .bot-secondary-chat-origin-link/.bot-secondary-chat-link; foco focusWorkerSessionTerminal (fallback workspace.open); modelChatForBotProvider/liveProvider.
 - #175: handoff roxo; chat expandido sem duplicar modelo/título/branch; `MAX_TASK_TITLE_CHARS` 200 + title; worker sem caret/body.
-- #176 2º salto: BFS `MAX_DELEGATION_DEPTH = 3` (item-delegations/item-insights-reader/local-usage); Validador no Grafo/Lista/participantes/Finalizados; worker SVG exec-graph-node-agent-icon.
-- #176 Handoff: sem pill Handoff ·/bot-secondary-chat-tag; avatar+↗ .bot-secondary-chat-origin-link/.bot-secondary-chat-link; chatParentTagText removida; árvore 1 dot/.bot-chat-child (is-worker-linked), status na L2, .bot-chat-tasks-aligned no worker; ui-audit 420/520/560/920px.
-- #177: ordem barra-pai→children→details; término via workerTerminalOutcome/workerDoneReturnDispatchIds (L1 ● Concluído, L2 ⏳ Aguardando); Retorno deduplica/trunca …; ui-audit tree-continuity-order/worker-done/return-text.
-- #178: cadeia real (executionStartedAtMs/lastActivityAtMs/currentTool/itemTelemetryState); Drawer Grade 2×2, Próximo passo fora de Pronto quando, Auditoria vs tools; Inspetor ⚡ Agora/tokens; Base + Δ sem lavanda; ui-audit grade/anti-dup/parcial/tokens/lavanda/grafo.
+- #176 2º salto: BFS `MAX_DELEGATION_DEPTH = 3` (item-delegations/item-insights-reader/local-usage); Validador no Grafo/Lista/participantes/Finalizados; worker exec-graph-node-agent-icon.
+- #176 Handoff: avatar+↗ `.bot-secondary-chat-origin-link`/`.bot-secondary-chat-link`; árvore 1 `.bot-chat-dot`/`.bot-chat-child` (is-worker-linked), status na L2; ui-audit 420/520/560/920px.
+- #177: ordem barra-pai→children→details; fim via workerTerminalOutcome/workerDoneReturnDispatchIds (L1 ● Concluído, L2 ⏳ Aguardando); Retorno trunca …; ui-audit tree-continuity/worker-done/return-text.
+- #178: cadeia real (executionStartedAtMs/currentTool/itemTelemetryState); Drawer Grade 2×2, Próximo passo fora de Pronto quando; Inspetor ⚡ Agora/tokens; Base + Δ sem lavanda; ui-audit grade/anti-dup/parcial/tokens/lavanda/grafo.
+- #179 Opção 3: Cadeia Macro `.exec-graph-chain` + Gantt `.exec-graph-gantt` (pausas, paralelismo, teclado).
+- #179 tempo/handoff/S5: tempo efetivo por transições (`executionDurationMs`/`queueDurationMs`, sem pausa Planned); filtro handoff intruso; avatares `resolveS5BotAvatar`; Tarefas na barra-pai (`details.bot-chat-parent-tasks`).
 - #168 Dados: `round-details-reader.ts` (lazy `rounds:details` OpenCode SLIM `part_message_id_id_idx` + Antigravity `transcript.jsonl` `roundOffsets`).
-- #168 Snapshot: `snapshot-codec.ts` (S5 wire compaction, tuplas `rounds`, `rehydrateCompactSnapshot`, browser-safe) + RPCs frios `assets:bots`/`activity:detail`/`item:details`/`rounds:details`.
+- #168 Snapshot: `snapshot-codec.ts` (S5 compaction, tuplas `rounds`, browser-safe) + RPCs frios `assets:bots`/`activity:detail`/`item:details`/`rounds:details`.
 - #168 Cache incremental: `message` watermark OpenCode; `mtimeNs/size` Antigravity.
-- #168 Isolamento/higiene: workers por identidade (`dispatchId`/`sessionId`, nunca `worktreePath`); `▸ Retorno`/`▸ Detalhes` alinhados ao subcard; `stripRedundantItemTitlePrefix` sem `:`.
+- #168 Isolamento: workers por identidade (`dispatchId`/`sessionId`, nunca `worktreePath`); `▸ Retorno`/`▸ Detalhes` alinhados; `stripRedundantItemTitlePrefix` sem `:`.
 
 ## Dados críticos
 
