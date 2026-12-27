@@ -16,6 +16,14 @@ import { findActiveWorkerForDispatch } from '../worker-lookup'
 import { drawerBotAvatar, drawerExecutionState } from './header-participants'
 import { renderItemTokensCostHtml } from './tokens-cost-view'
 
+export function sanitizeExecutionLabel(value: string | undefined): string {
+  return String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*·(?:\s*·)+\s*/g, ' · ')
+    .replace(/^\s*·\s*|\s*·\s*$/g, '')
+    .trim()
+}
+
 /** Ícone do nó do Grafo: usa o ícone real vindo do worker quando presente. */
 export function timelineAgentIcon(node: Pick<ItemTimelineNode, 'agent' | 'agentIconSrc'>): string | null {
   if (node.agentIconSrc) return node.agentIconSrc
@@ -448,10 +456,12 @@ export function drawerExecutionRow(
   const id = dispatchId || node?.dispatchId || ''
   const baseLabel = friendlyDispatchLabel(id, ordinals)
   const insightDisplay = insightWorker ? insightWorkerDisplay(insightWorker, baseLabel) : null
-  const friendlyLabel = insightDisplay?.label || baseLabel
-  const stageLabel = insightDisplay?.stageLabel ?? ''
-  const taskTitle = insightDisplay?.title ?? ''
-  const workerLabelText = stageLabel ? `${friendlyLabel} · ${stageLabel}` : friendlyLabel
+  const friendlyLabel = sanitizeExecutionLabel(insightDisplay?.label || baseLabel)
+  const stageLabel = sanitizeExecutionLabel(insightDisplay?.stageLabel ?? '')
+  const taskTitle = sanitizeExecutionLabel(insightDisplay?.title ?? '')
+  const workerLabelText = sanitizeExecutionLabel(
+    stageLabel ? `${friendlyLabel} · ${stageLabel}` : friendlyLabel
+  )
   const subParts: string[] = []
   if (taskTitle) subParts.push(esc(taskTitle))
   if (modelShort) subParts.push(esc(modelShort))
@@ -518,8 +528,8 @@ export function drawerExecutionRow(
           omitPeakContext: dispatchPeakShown
         })
       : ''
-  const fullTitle = insightDisplay?.fullTitle || node?.title || friendlyLabel
-  const rowTitle = [taskTitle, subTitle].filter(Boolean).join(' · ')
+  const fullTitle = sanitizeExecutionLabel(insightDisplay?.fullTitle || node?.title || friendlyLabel)
+  const rowTitle = sanitizeExecutionLabel([taskTitle, subTitle].filter(Boolean).join(' · '))
   const execSessionId = activeWorker?.chatId ?? activeWorker?.agentSessionId ?? ''
   const dispatchRoundDetail = dispatchUsage && execSessionId
     ? drawerRoundDetailContext(

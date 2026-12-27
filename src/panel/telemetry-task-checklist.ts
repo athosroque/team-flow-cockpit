@@ -1,9 +1,10 @@
+import type { PanelStrings } from '../data/i18n'
 import { hasTaskChecklist, taskChecklistKey, type TaskChecklistScope } from '../data/task-checklist-view'
 import type { SessionTaskChecklist, TelemetrySnapshot } from '../types'
 import { botRecentCollapseStateFor, cardActivityFor } from './bot-card-activity'
 import { activePanelLocale, currentDrawerItem, currentDrawerItemKey, relativeNow } from './shared'
 import { panelState } from './state'
-import { itemTaskChecklist } from './task-checklist'
+import { drawerInsightsForTaskGroups, drawerTaskGroupsCardHtml, itemTaskChecklist, taskChecklistCardHtml } from './task-checklist'
 
 export function taskChecklistKeyForScope(
   snap: TelemetrySnapshot,
@@ -15,6 +16,31 @@ export function taskChecklistKeyForScope(
     return taskChecklistKey('bot-chat', bot?.recentNonHomeChat?.chatId || owner)
   }
   return taskChecklistKey(scope, owner)
+}
+
+export function taskChecklistCardHtmlForUpdate(
+  snap: TelemetrySnapshot,
+  scope: TaskChecklistScope,
+  owner: string,
+  defaultExpanded: boolean,
+  compact: boolean,
+  str: PanelStrings,
+  embeddedInRecent: boolean
+): string {
+  if (scope === 'drawer') {
+    const drawerItem = currentDrawerItem()
+    if (drawerItem && currentDrawerItemKey() === owner) {
+      const groupsHtml = drawerTaskGroupsCardHtml(
+        owner,
+        drawerInsightsForTaskGroups(drawerItem),
+        str
+      )
+      if (groupsHtml) return groupsHtml
+    }
+  }
+  const checklist = findTaskChecklistForSlot(snap, scope, owner, embeddedInRecent)
+  const key = taskChecklistKeyForScope(snap, scope, owner)
+  return taskChecklistCardHtml(scope, key, checklist, defaultExpanded, compact, str)
 }
 
 export function findTaskChecklistForSlot(

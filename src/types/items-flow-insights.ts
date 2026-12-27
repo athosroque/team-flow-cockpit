@@ -316,6 +316,24 @@ export interface ItemInsightReaderRef {
   botName?: string
 }
 
+export interface ItemInsightResolvedPr {
+  url: string
+  number?: number
+  state?: 'open' | 'merged' | 'closed' | string
+  ref?: string
+  checks?: string
+  source?: 'item-link' | 'close-note' | 'event' | 'comment' | 'worker-report'
+}
+
+export interface ItemInsightTaskGroup {
+  actorLabel: string
+  actorKind: 'owner' | 'handoff' | 'worker' | 'validator'
+  phaseLabel?: string
+  sessionId?: string
+  dispatchId?: string
+  tasks: SessionTaskChecklist
+}
+
 export interface ItemInsightReadSkill {
   sessionId: string
   dispatchId?: string
@@ -402,6 +420,7 @@ export interface ItemInsightTime {
   coordinationMs?: number
   /** Fases sem intervalos/eventos medidos (`workers`, `validator`, `ci`), em ordem canônica. */
   pendingPhases?: ItemInsightPendingPhase[]
+  workersEffortMs?: number
 }
 
 export interface ItemInsightSkills {
@@ -424,6 +443,7 @@ export interface ItemInsightTriage {
   detectedStagesCount?: number
   /** Workers reais acionados detectados no item. */
   detectedWorkersCount?: number
+  detectedWavesCount?: number
 }
 
 export interface ItemInsightWorkers {
@@ -453,6 +473,8 @@ export interface ItemInsightHandoff {
   hostId?: string
   workerDispatchIds: string[]
   workers: ItemInsightWorker[]
+  role?: 'handoff' | 'validator'
+  completedAtMs?: number
 }
 
 /** Fluxo do item `Dono → Executor` resolvido contra bots existentes. */
@@ -483,4 +505,7 @@ export interface ItemInsights {
   triage: ItemInsightTriage
   skills: ItemInsightSkills
   time: ItemInsightTime
+  resolvedPr?: ItemInsightResolvedPr
+  participants?: ItemInsightBotIdentity[]
+  taskGroups?: ItemInsightTaskGroup[]
 }

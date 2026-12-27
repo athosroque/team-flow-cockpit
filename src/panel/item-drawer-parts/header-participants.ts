@@ -1,9 +1,10 @@
+import { deterministicAccentFor } from '../../data/bot-registry'
 import { formatInlinePlain, parseDoneMeans, renderDescriptionHtml, renderDoneCriteriaNumbered, resolveDescriptionOrigin } from '../../data/drawer-text'
-import type { PanelStrings } from '../../data/i18n'
-import { resolveItemParticipants, synthesizeItemParticipantSource, type ItemParticipantBot, type ItemParticipantRole } from '../../data/item-flow'
+import { translateUiTextToEnglish, type PanelStrings } from '../../data/i18n'
+import { findBotByIdentity, resolveItemParticipants, synthesizeItemParticipantSource, type ItemParticipantBot, type ItemParticipantRole } from '../../data/item-flow'
 import type { PrChecksDisplay } from '../../data/pr-ci-filters'
-import { classifyEffort, engineLabel, formatUtcTimesToBrasilia, normalizeStatusKey, translatePrChecks, workerStateLabel, workerStateTone } from '../../data/view-helpers'
-import { type AvatarSource, type BotNode, type ItemTimelineNode, type TaskFlowItem } from '../../types'
+import { classifyEffort, engineLabel, formatUtcTimesToBrasilia, inferPrNumber, normalizeStatusKey, prStateLabel, prStateTone, translatePrChecks, workerStateLabel, workerStateTone } from '../../data/view-helpers'
+import { type AvatarSource, type BotNode, type ItemInsightBotIdentity, type ItemInsightHandoff, type ItemInsights, type ItemTimelineNode, type TaskFlowItem } from '../../types'
 import { avatarHtml, botEngineName, engineIconTag, esc, modelStatusHint, realBotModelText } from '../shared'
 import { panelState, resolveS5BotAvatar } from '../state'
 
@@ -256,16 +257,149 @@ export function drawerParticipantChipHtml(
   return `<span class="drawer-flow-bot drawer-participant is-${participant.role}" data-dom-key="participant:${esc(key)}" data-participant-role="${participant.role}" data-participant-tone="${participant.tone}" title="${esc(title)}">${inner}</span>`
 }
 
+const PARTICIPANT_VALIDATOR_PATTERN =
+  /(?:validad|validator|auditor|audit|revis(?:or|ora|ão|ao)?|review|qualidad|quality|\bqa\b)/i
+
+function cleanParticipantText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function participantTokens(botId?: string, botName?: string, folder?: string): string[] {
+  return [botId, botName, folder]
+    .map((value) => cleanParticipantText(value).toLowerCase())
+    .filter(Boolean)
+}
+
+function validatorHandoffTokens(handoffs: readonly ItemInsightHandoff[] | undefined): Set<string> {
+  const tokens = new Set<string>()
+  for (const handoff of handoffs ?? []) {
+    if (handoff?.role !== 'validator') continue
+    for (const token of [
+      handoff.targetBotId,
+      handoff.botId,
+      handoff.targetBotName,
+      handoff.targetBotFolder
+    ]) {
+      const clean = cleanParticipantText(token).toLowerCase()
+      if (clean) tokens.add(clean)
+    }
+  }
+  return tokens
+}
+
+function isValidatorParticipant(
+  botId: string | undefined,
+  botName: string | undefined,
+  folder: string | undefined,
+  validatorTokens: ReadonlySet<string>
+): boolean {
+  if (PARTICIPANT_VALIDATOR_PATTERN.test([botName, folder].map((v) => cleanParticipantText(v)).join(' '))) {
+    return true
+  }
+  return participantTokens(botId, botName, folder).some((token) => validatorTokens.has(token))
+}
+
+function asValidatorParticipant(participant: ItemParticipantBot): ItemParticipantBot {
+  if (participant.role === 'owner' || participant.role === 'validator') return participant
+  return { ...participant, role: 'validator', tone: 'purple', isOwner: false }
+}
+
+function insightParticipantToBot(
+  identity: ItemInsightBotIdentity,
+  bots: readonly BotNode[],
+  validatorTokens: ReadonlySet<string>
+): ItemParticipantBot | undefined {
+  const rawId = cleanParticipantText(identity.id)
+  const rawName = cleanParticipantText(identity.name)
+  if (!rawId && !rawName) return undefined
+  const matched = findBotByIdentity(bots, rawId || undefined, rawName || undefined)
+  const botId = cleanParticipantText(matched?.id) || rawId
+  const botName = cleanParticipantText(matched?.name) || rawName || botId
+  if (!botId && !botName) return undefined
+  const folder = cleanParticipantText(matched?.folder) || cleanParticipantText(identity.folder)
+  const hostId = cleanParticipantText(matched?.hostId) || cleanParticipantText(identity.hostId)
+  const key = botId || botName
+  const validator = isValidatorParticipant(botId, botName, folder, validatorTokens)
+  return {
+    botId,
+    botName,
+    role: validator ? 'validator' : 'participant',
+    tone: validator ? 'purple' : 'green',
+    isOwner: false,
+    matched: Boolean(matched),
+    avatar: matched?.avatar ?? { kind: 'fallback', src: null },
+    accentHex: cleanParticipantText(matched?.accentHex) || deterministicAccentFor(key),
+    ...(folder ? { folder } : {}),
+    ...(hostId ? { hostId } : {})
+  }
+}
+
 export function drawerParticipantsFor(
   item: TaskFlowItem,
   insights?: ItemInsights
 ): ItemParticipantBot[] {
-  const participants = resolveItemParticipants(
-    synthesizeItemParticipantSource(item, insights?.handoffs ?? []),
-    panelState.snapshot?.bots ?? [],
-    panelState.snapshot?.sessionBots ?? null
+  const bots = panelState.snapshot?.bots ?? []
+  const sessionBots = panelState.snapshot?.sessionBots ?? null
+  const handoffs = Array.isArray(insights?.handoffs) ? insights.handoffs : []
+  const validatorTokens = validatorHandoffTokens(handoffs)
+  const base = resolveItemParticipants(
+    synthesizeItemParticipantSource(item, handoffs),
+    bots,
+    sessionBots
+  ).map((participant) =>
+    participant.role === 'owner'
+      ? participant
+      : isValidatorParticipant(participant.botId, participant.botName, participant.folder, validatorTokens)
+        ? asValidatorParticipant(participant)
+        : participant
   )
-  return participants.map((participant) => ({
+  const insightParticipants = (Array.isArray(insights?.participants) ? insights.participants : [])
+    .map((identity) => insightParticipantToBot(identity, bots, validatorTokens))
+    .filter((participant): participant is ItemParticipantBot => Boolean(participant))
+
+  const seenIds = new Set<string>()
+  const seenNames = new Set<string>()
+  const ordered: ItemParticipantBot[] = []
+  const add = (participant: ItemParticipantBot | undefined): void => {
+    if (!participant) return
+    const idKey = cleanParticipantText(participant.botId).toLowerCase()
+    const nameKey = cleanParticipantText(participant.botName).toLowerCase()
+    if ((idKey && seenIds.has(idKey)) || (nameKey && seenNames.has(nameKey))) return
+    if (idKey) seenIds.add(idKey)
+    if (nameKey) seenNames.add(nameKey)
+    ordered.push(participant)
+  }
+
+  add(base.find((participant) => participant.isOwner))
+  for (const handoff of handoffs) {
+    const tokens = new Set(
+      [
+        handoff.targetBotId,
+        handoff.botId,
+        handoff.targetBotName,
+        handoff.targetBotFolder
+      ]
+        .map((value) => cleanParticipantText(value).toLowerCase())
+        .filter(Boolean)
+    )
+    if (tokens.size === 0) continue
+    const match =
+      base.find((participant) =>
+        participantTokens(participant.botId, participant.botName, participant.folder).some((token) =>
+          tokens.has(token)
+        )
+      ) ??
+      insightParticipants.find((participant) =>
+        participantTokens(participant.botId, participant.botName, participant.folder).some((token) =>
+          tokens.has(token)
+        )
+      )
+    add(match)
+  }
+  for (const participant of insightParticipants) add(participant)
+  for (const participant of base) add(participant)
+
+  return ordered.map((participant) => ({
     ...participant,
     avatar: drawerBotAvatar(
       participant.botId || undefined,
@@ -273,6 +407,58 @@ export function drawerParticipantsFor(
       participant.matched ? participant.avatar : undefined
     )
   }))
+}
+
+export interface DrawerResolvedPr {
+  url: string
+  number?: number
+  state: string
+  ref: string
+  checks: string
+  label: string
+  tone: 'open' | 'merged' | 'closed' | 'neutral'
+  hasPr: boolean
+}
+
+function localizedPrStateLabel(state: string, str: PanelStrings): string {
+  const label = prStateLabel(state)
+  if (!label) return ''
+  return str.locale === 'en' ? translateUiTextToEnglish(label) : label
+}
+
+export function resolveDrawerPr(
+  item: TaskFlowItem,
+  insights: ItemInsights | undefined,
+  str: PanelStrings
+): DrawerResolvedPr {
+  const resolved = insights?.resolvedPr
+  const url = cleanParticipantText(item.linkedPrUrl) || cleanParticipantText(resolved?.url)
+  const state = cleanParticipantText(item.linkedPrState) || cleanParticipantText(resolved?.state)
+  const ref = cleanParticipantText(item.linkedPrRef) || cleanParticipantText(resolved?.ref)
+  const checks = cleanParticipantText(item.linkedPrChecks) || cleanParticipantText(resolved?.checks)
+  const itemNumber =
+    typeof item.linkedPrNumber === 'number' && Number.isFinite(item.linkedPrNumber)
+      ? item.linkedPrNumber
+      : undefined
+  const resolvedNumber =
+    typeof resolved?.number === 'number' && Number.isFinite(resolved.number)
+      ? resolved.number
+      : undefined
+  const number = itemNumber ?? resolvedNumber ?? inferPrNumber(url, ref)
+  const hasPr = Boolean(url || ref || number !== undefined || state || resolved)
+  const base = number !== undefined ? `PR #${number}` : ref ? `PR ${ref}` : 'PR'
+  const stateLabel = state ? localizedPrStateLabel(state, str) : ''
+  const label = hasPr ? (stateLabel ? `${base} · ${stateLabel}` : base) : ''
+  return {
+    url,
+    ...(number !== undefined ? { number } : {}),
+    state,
+    ref,
+    checks,
+    label,
+    tone: prStateTone(state),
+    hasPr
+  }
 }
 
 export function drawerParticipantsHtml(
@@ -352,7 +538,7 @@ export function descriptionBlock(
   const body = expanded
     ? `<div class="desc-full">${renderDescriptionHtml(description)}</div>`
     : `<p class="desc-preview" title="${esc(previewText)}">${esc(previewText)}</p>`
-  const toggle = `<button type="button" class="desc-toggle" data-toggle-description="1" aria-expanded="${expanded ? 'true' : 'false'}" title="${esc(previewText)}">${expanded ? 'Recolher descrição ▴' : 'Ver descrição completa ▾'}</button>`
+  const toggle = `<button type="button" class="drawer-collapse-toggle desc-toggle" data-toggle-description="1" aria-expanded="${expanded ? 'true' : 'false'}" title="${esc(previewText)}">${expanded ? '▾ Recolher descrição' : '▸ Ver descrição completa'}</button>`
   return `<div class="block desc-block" data-dom-key="drawer-description">${head}${body}${toggle}</div>`
 }
 

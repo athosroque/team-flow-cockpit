@@ -420,7 +420,7 @@ test('Drawer de Finalizados exibe todas as seções reais sem bloqueios doneItem
   assert.ok(drawerBlock.includes('${drawerExecutions(item, bot, freshInsights)}'))
   assert.ok(drawerBlock.includes('doneItem && doneCloseNote'))
   assert.ok(drawerBlock.includes('drawerParticipantsHtml(item, bot, str, ownerValue, sessionValue, freshInsights)'))
-  assert.ok(drawerBlock.includes('drawerFooter(item)'))
+  assert.ok(drawerBlock.includes('drawerFooter(item, str)'))
   for (const piece of [
     'drawerStageStepperHtml(item, str)',
     'drawerMetaCell(',
@@ -459,10 +459,13 @@ test('Drawer de Finalizados exibe todas as seções reais sem bloqueios doneItem
     frame.indexOf('function drawerFooter'),
     frame.indexOf('function dispatchNodeFor')
   )
-  assert.ok(footerBlock.includes('formatDrawerFooterStamps(item.createdAtMs, activeAtMs, relativeNow())'))
+  assert.ok(footerBlock.includes('formatDrawerFooterStamps(item.createdAtMs, stampAtMs, relativeNow())'))
   assert.ok(footerBlock.includes('item.lastActivityAtMs ?? item.updatedAtMs'))
   assert.ok(footerBlock.includes('orca orchestration worker-show --dispatch ${dispatchId}'))
-  assert.ok(footerBlock.includes('Copiar worker-show'))
+  assert.ok(footerBlock.includes('strings.drawerCopySummary'))
+  assert.ok(footerBlock.includes('strings.drawerFooterDone'))
+  assert.ok(footerBlock.includes('strings.drawerFooterClosed'))
+  assert.equal(footerBlock.includes('Copiar worker-show'), false)
   const rowBlock = frame.slice(
     frame.indexOf('function doneHistoryRowHtml'),
     frame.indexOf('function doneHistoryPanelHtml')
