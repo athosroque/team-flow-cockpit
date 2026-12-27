@@ -1,7 +1,7 @@
 import { isRunningExecution } from '../../data/bot-card-activity'
 import type { PanelStrings } from '../../data/i18n'
 import { hasTaskChecklist, isTaskChecklistExpandable, resolveTaskChecklistExpanded, taskChecklistKey } from '../../data/task-checklist-view'
-import { isEmptyToolInputValue } from '../../data/worker-tool-log'
+import { isEmptyToolInputValue } from '../../data/tool-input'
 import { formatDispatchDuration, formatTokenUsageBreakdown, formatTokenUsageInline, hasTokenUsage } from '../../data/usage-format'
 import { botContextHealth, botTokenUsageParts, cacheHitRate, effectiveContextCap, formatBotContextSummary, formatCapLabel, formatContextPercent, formatRoundToken, formatSeriesSummary } from '../../data/usage-rounds'
 import { classifyEffort, engineLabel, formatBrasiliaDateTime, hostDisplayOfBot, isStaleOutput, resolveThresholds, shortModelDisplayName, shortModelName, workerAttentionKind, workerLastActivityAtMs, workerStateLabel, workerTerminalOutcome } from '../../data/view-helpers'

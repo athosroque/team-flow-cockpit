@@ -7,7 +7,7 @@ import { classifyEsteiraSignals, handoffTargetKindOf } from '../esteira-classifi
 import type { HandoffTargetKind } from '../esteira-classificacao'
 import type { AgentEngine, BuildInput, FlowStage, ItemTimelineNode, RawItem, RawItemLink, TaskFlowItem, TaskStatus } from '../../types'
 import { splitReturnSubjectBody } from '../pedido-text'
-import { isEmptyToolInputValue } from '../worker-tool-log'
+import { isEmptyToolInputValue } from '../tool-input'
 
 import { cleanText, short } from './chat-model'
 import { findWorktree, resolveWorktreeAgentForWorker, terminalOutcomeOfRawWorker, workspaceWorkerCount } from './worker-live'

@@ -252,6 +252,7 @@ export function createBot(options) {
   if (options.telemetryChat) bot.telemetryChat = options.telemetryChat
   if (options.latestChat) bot.latestChat = options.latestChat
   if (options.recentNonHomeChat) bot.recentNonHomeChat = options.recentNonHomeChat
+  if (options.activeNonHomeChats) bot.activeNonHomeChats = options.activeNonHomeChats
   if (options.chatLastActivityAtMs) bot.chatLastActivityAtMs = options.chatLastActivityAtMs
   if (options.chatLastAsked) bot.chatLastAsked = options.chatLastAsked
   if (options.homeTasks) bot.homeTasks = options.homeTasks

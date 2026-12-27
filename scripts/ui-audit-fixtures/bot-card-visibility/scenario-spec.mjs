@@ -1,3 +1,8 @@
+import {
+  buildBotCardVisibilityItem191Checks,
+  buildBotCardVisibilityItem191Phases
+} from './item191-spec.mjs'
+
 export function buildBotCardVisibilitySpec() {
   return {
     setup: {
@@ -5,7 +10,8 @@ export function buildBotCardVisibilitySpec() {
       clickAfterProbes: [
         '.bot-card[data-bot-card="bot-vis-delegation"] [data-bot-delegation-toggle]',
         '.bot-card[data-bot-card="bot-vis-multi-sender"] [data-bot-delegation-toggle]',
-        '.bot-card[data-bot-card="bot-vis-retorno"] .thread.session .bot-chat-parent-tasks > summary'
+        '.bot-card[data-bot-card="bot-vis-retorno"] .thread.session .bot-chat-parent-tasks > summary',
+        '.bot-card[data-bot-card="bot-vis-deleg-two"] [data-bot-delegation-toggle]'
       ]
     },
     geometryViewports: [420, 520, 560, 920],
@@ -15,17 +21,23 @@ export function buildBotCardVisibilitySpec() {
       '.bot-home-collapse-toggle',
       '.bot-recent-collapse-toggle',
       '.bot-delegation-toggle',
+      '.bot-delegation-count',
       '.bot-delegation-dropdown',
+      '.bot-delegation-entry',
       '.bot-chat-parent',
       '.bot-chat-parent-main',
+      '.bot-chat-parent-toggle',
+      '.bot-chat-parent-workers',
       '.bot-chat-parent-tasks',
       '.bot-chat-parent-tasks-summary',
+      '.bot-chat-done-toggle',
       '.bot-chat-children',
       '.bot-chat-child',
       '.bot-chat-dot',
       '.bot-chat-child .thread.is-worker-linked',
       '.bot-chat-node .chat-origin-avatar',
-      '.thread-row-1 .thread-head-meta'
+      '.thread-row-1 .thread-head-meta',
+      '.tool-pill'
     ],
     expectedBotIds: [
       'bot-vis-recent',
@@ -40,8 +52,12 @@ export function buildBotCardVisibilitySpec() {
       'bot-vis-deleg-local',
       'bot-vis-local-target',
       'bot-vis-clean-tree',
-      'bot-vis-retorno'
+      'bot-vis-retorno',
+      'bot-vis-deleg-two',
+      'bot-vis-deleg-exec',
+      'bot-vis-tool-empty'
     ],
+    secondaryPhases: buildBotCardVisibilityItem191Phases(),
     checks: [
       {
         id: 'global-no-clean-home-class',
@@ -602,40 +618,10 @@ export function buildBotCardVisibilitySpec() {
       {
         id: 'clean-tree-two-children',
         scopeBot: 'bot-vis-clean-tree',
-        selector: '.bot-chat-node[data-chat-source="recent"] .bot-chat-children[data-chat-kind="handoff"] .bot-chat-child',
-        count: 2
-      },
-      {
-        id: 'clean-tree-healthy-child-green-dot',
-        scopeBot: 'bot-vis-clean-tree',
-        selector: '.bot-chat-child[data-chat-child="ctx_ui173_tree_healthy"][data-tree-tone="healthy"] .bot-chat-dot[data-tree-dot="healthy"]',
-        count: 1
-      },
-      {
-        id: 'clean-tree-healthy-child-completed',
-        scopeBot: 'bot-vis-clean-tree',
-        selector: '.bot-chat-child[data-chat-child="ctx_ui173_tree_healthy"] .thread.is-worker-linked.st-done[data-thread-key="ctx_ui173_tree_healthy"]',
-        count: 1,
-        textIncludes: ['Montar trilha da árvore limpa']
-      },
-      {
-        id: 'clean-tree-healthy-child-single-dot',
-        scopeBot: 'bot-vis-clean-tree',
-        selector: '.bot-chat-child[data-chat-child="ctx_ui173_tree_healthy"] .bot-chat-dot',
-        count: 1
-      },
-      {
-        id: 'clean-tree-healthy-child-l1-worker-status',
-        scopeBot: 'bot-vis-clean-tree',
-        selector: '.bot-chat-child[data-chat-child="ctx_ui173_tree_healthy"] .thread-row-1 .thread-head-meta .thread-state.st-done',
-        count: 1,
-        textIncludes: ['Concluído']
-      },
-      {
-        id: 'clean-tree-healthy-child-no-waiting-badge',
-        scopeBot: 'bot-vis-clean-tree',
-        selector: '.bot-chat-child[data-chat-child="ctx_ui173_tree_healthy"] .thread-row-2-meta .thread-review-status.st-wait',
-        maxCount: 0
+        selector: '.bot-chat-node[data-chat-source="recent"] .bot-chat-children[data-chat-kind="handoff"] > .bot-chat-child',
+        count: 2,
+        textIncludes: ['Validar evidência da árvore limpa', '1 onda concluída'],
+        textNotIncludes: ['Montar trilha da árvore limpa']
       },
       {
         id: 'worker-l1-no-item-status-or-legacy-badges',
@@ -663,15 +649,16 @@ export function buildBotCardVisibilitySpec() {
       {
         id: 'clean-tree-alert-child-amber-dot',
         scopeBot: 'bot-vis-clean-tree',
-        selector: '.bot-chat-child.is-last[data-chat-child="ctx_ui173_tree_alert"][data-tree-tone="alert"] .bot-chat-dot[data-tree-dot="alert"]',
+        selector: '.bot-chat-child[data-chat-child="ctx_ui173_tree_alert"][data-tree-tone="alert"] .bot-chat-dot[data-tree-dot="alert"]',
         count: 1
       },
       {
         id: 'clean-tree-single-last-child',
         scopeBot: 'bot-vis-clean-tree',
-        selector: '.bot-chat-child.is-last',
+        selector: '.bot-chat-node[data-chat-source="recent"] .bot-chat-children[data-chat-kind="handoff"] > .bot-chat-child.is-last',
         count: 1,
-        attrs: { 'data-chat-child': 'ctx_ui173_tree_alert' }
+        attrs: { 'data-dom-key': 'chat-done-toggle:bot-vis-clean-tree:a1600007-0000-4000-8000-000000000001' },
+        textIncludes: ['1 onda concluída']
       },
       {
         id: 'clean-tree-alert-subcard',
@@ -738,23 +725,9 @@ export function buildBotCardVisibilitySpec() {
       {
         id: 'retorno-children-below-bar-in-dom',
         scopeBot: 'bot-vis-retorno',
-        selector: '.bot-chat-node[data-chat-source="session"] > .bot-chat-children[data-chat-kind="handoff"] .bot-chat-child[data-chat-child="ctx_ui177_done"] .thread.is-worker-linked[data-thread-key="ctx_ui177_done"]',
+        selector: '.bot-chat-node[data-chat-source="session"] > .bot-chat-children[data-chat-kind="handoff"] .bot-chat-child[data-chat-child="ctx_ui168_same_wt_running"] .thread.is-worker-linked[data-thread-key="ctx_ui168_same_wt_running"]',
         count: 1,
-        textIncludes: ['Finalizar retorno do handoff 177', '● Concluído']
-      },
-      {
-        id: 'retorno-worker-concluded-l1',
-        scopeBot: 'bot-vis-retorno',
-        selector: '.bot-chat-child[data-chat-child="ctx_ui177_done"] .thread-row-1 .thread-head-meta .thread-state.st-done',
-        count: 1,
-        textIncludes: ['● Concluído'],
-        textNotIncludes: ['Aguardando', 'rodando']
-      },
-      {
-        id: 'retorno-worker-concluded-no-waiting-badge',
-        scopeBot: 'bot-vis-retorno',
-        selector: '.bot-chat-child[data-chat-child="ctx_ui177_done"] .thread-row-2-meta .thread-review-status',
-        maxCount: 0
+        textIncludes: ['Worker paralelo na mesma worktree', '● rodando']
       },
       {
         id: 'retorno-session-tasks-below-children',
@@ -800,44 +773,12 @@ export function buildBotCardVisibilitySpec() {
         textNotIncludes: ['▸ Detalhes', '▾ Detalhes', '▸ Retorno', '▾ Retorno']
       },
       {
-        id: 'retorno-worker-no-active-class',
-        scopeBot: 'bot-vis-retorno',
-        selector: '.bot-chat-child[data-chat-child="ctx_ui177_done"] .thread.st-worker-active',
-        maxCount: 0
-      },
-      {
         id: 'retorno-same-worktree-two-children',
         scopeBot: 'bot-vis-retorno',
-        selector: '.bot-chat-node[data-chat-source="session"] > .bot-chat-children[data-chat-kind="handoff"] .bot-chat-child',
-        count: 2
-      },
-      {
-        id: 'retorno-worker-concluded-clean-isolation',
-        scopeBot: 'bot-vis-retorno',
-        selector: '.bot-chat-child[data-chat-child="ctx_ui177_done"] .thread.is-worker-linked',
-        count: 1,
-        textIncludes: ['Finalizar retorno do handoff 177', '● Concluído'],
-        textNotIncludes: [
-          'Worker paralelo na mesma worktree',
-          'npm run test:file -- src/ui-audit.test.ts',
-          'rodando',
-          'Aguardando',
-          'bash'
-        ]
-      },
-      {
-        id: 'retorno-worker-concluded-no-active-tool-pill',
-        scopeBot: 'bot-vis-retorno',
-        selector: '.bot-chat-child[data-chat-child="ctx_ui177_done"] .thread-tool-line, .bot-chat-child[data-chat-child="ctx_ui177_done"] .tool-pill',
-        maxCount: 0
-      },
-      {
-        id: 'retorno-worker-concluded-l1-no-elapsed',
-        scopeBot: 'bot-vis-retorno',
-        selector: '.bot-chat-child[data-chat-child="ctx_ui177_done"] .thread-row-1 .thread-head-meta .thread-state.st-done',
-        count: 1,
-        textIncludes: ['● Concluído'],
-        textNotIncludes: ['rodando', 'Aguardando', '⏳', '·']
+        selector: '.bot-chat-node[data-chat-source="session"] > .bot-chat-children[data-chat-kind="handoff"] > .bot-chat-child',
+        count: 2,
+        textIncludes: ['Worker paralelo na mesma worktree', '1 onda concluída'],
+        textNotIncludes: ['Finalizar retorno do handoff 177']
       },
       {
         id: 'retorno-same-worktree-running-isolated',
@@ -875,6 +816,7 @@ export function buildBotCardVisibilitySpec() {
         count: 1,
         textIncludes: ['Item #177']
       },
+      ...buildBotCardVisibilityItem191Checks()
     ]
   }
 }

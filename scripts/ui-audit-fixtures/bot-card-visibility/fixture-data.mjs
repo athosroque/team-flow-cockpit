@@ -335,8 +335,26 @@ export function buildBotCardVisibilityData() {
     avatarSrc: 'assets/bot-mascots/A1.svg',
     accentHex: '#0284c7',
     liveState: 'working',
-    activeChatsCount: 0,
-    openItemsCount: 0,
+    activeChatsCount: 2,
+    openItemsCount: 2,
+    activeNonHomeChats: [
+      recentChat({
+        chatId: 'chat-101',
+        title: 'Handoff simultâneo A — item 101',
+        atMs: minutesAgo(4),
+        roundsCount: 4,
+        contextPct: 20,
+        isRunning: true
+      }),
+      recentChat({
+        chatId: 'chat-102',
+        title: 'Handoff simultâneo B — item 102',
+        atMs: minutesAgo(3),
+        roundsCount: 3,
+        contextPct: 15,
+        isRunning: true
+      })
+    ],
     lastActivityAtMs: secondsAgo(9)
   })
   multiTarget.activeWorkers = [
@@ -379,7 +397,21 @@ export function buildBotCardVisibilityData() {
     nextStepLabel: 'Executar item 101',
     linkedDispatches: ['ctx_ui162_multi_101'],
     createdAtMs: minutesAgo(12),
-    updatedAtMs: minutesAgo(2)
+    updatedAtMs: minutesAgo(2),
+    usage: {
+      createdAtMs: minutesAgo(12),
+      executionStartedAtMs: minutesAgo(12),
+      queueDurationMs: 0,
+      timeStatus: 'running',
+      delegatedSessions: [
+        {
+          sessionId: 'chat-101',
+          chatId: 'chat-101',
+          messageId: 'msg-ui191-101',
+          handoffMessageId: 'msg-ui191-101'
+        }
+      ]
+    }
   })
   multiItem101.assigneeBotName = 'Alvo-Multi'
   const multiItem102 = createItem({
@@ -392,7 +424,21 @@ export function buildBotCardVisibilityData() {
     nextStepLabel: 'Executar item 102',
     linkedDispatches: ['ctx_ui162_multi_102'],
     createdAtMs: minutesAgo(11),
-    updatedAtMs: minutesAgo(1)
+    updatedAtMs: minutesAgo(1),
+    usage: {
+      createdAtMs: minutesAgo(11),
+      executionStartedAtMs: minutesAgo(11),
+      queueDurationMs: 0,
+      timeStatus: 'running',
+      delegatedSessions: [
+        {
+          sessionId: 'chat-102',
+          chatId: 'chat-102',
+          messageId: 'msg-ui191-102',
+          handoffMessageId: 'msg-ui191-102'
+        }
+      ]
+    }
   })
   multiItem102.assigneeBotName = 'Alvo-Multi'
   const multiTargetB = createBot({
@@ -639,6 +685,121 @@ export function buildBotCardVisibilityData() {
   })
   retornoItem.assigneeBotName = 'Vis-Retorno'
 
+  const delegTwoHomeId = 'a1910001-0000-4000-8000-000000000001'
+  const delegTwoOwner = createBot({
+    id: 'bot-vis-deleg-two',
+    folder: 'vis-deleg-two',
+    name: 'Vis-Dono-Dois',
+    roleLabel: 'Visibilidade · Bot dono com duas delegações',
+    avatarSrc: 'assets/bot-mascots/B1.svg',
+    accentHex: '#475569',
+    liveState: 'idle',
+    activeChatsCount: 0,
+    openItemsCount: 2,
+    chatRounds: cleanHomeSeries(minutesAgo(27)),
+    chatUsageId: delegTwoHomeId,
+    telemetryChat: homeChatRef(delegTwoHomeId, minutesAgo(27)),
+    latestChat: homeChatRef(delegTwoHomeId, minutesAgo(27)),
+    lastActivityAtMs: minutesAgo(27)
+  })
+  const delegExec = createBot({
+    id: 'bot-vis-deleg-exec',
+    folder: 'vis-deleg-exec',
+    name: 'Vis-Executor-Dois',
+    roleLabel: 'Visibilidade · Executor de duas delegações',
+    avatarSrc: 'assets/bot-mascots/A1.svg',
+    accentHex: '#0284c7',
+    liveState: 'working',
+    activeChatsCount: 0,
+    openItemsCount: 0,
+    lastActivityAtMs: secondsAgo(8)
+  })
+  delegExec.activeWorkers = [
+    createWorker(delegExec, {
+      dispatchId: 'ctx_ui191_deleg_a',
+      startedAtMs: minutesAgo(6),
+      lastOutputAtMs: secondsAgo(8),
+      title: 'Delegação ativa A',
+      fullTitle: 'Delegação ativa A',
+      itemNumber: 181,
+      itemTitle: 'Delegação ativa A',
+      workspaceLabel: 'team-flow-cockpit',
+      worktreeBranch: 'feat/item191-deleg-a',
+      workspaceId: 'ws-ui191-deleg-a'
+    }),
+    createWorker(delegExec, {
+      dispatchId: 'ctx_ui191_deleg_b',
+      startedAtMs: minutesAgo(5),
+      lastOutputAtMs: secondsAgo(10),
+      title: 'Delegação ativa B',
+      fullTitle: 'Delegação ativa B',
+      itemNumber: 182,
+      itemTitle: 'Delegação ativa B',
+      workspaceLabel: 'team-flow-cockpit',
+      worktreeBranch: 'feat/item191-deleg-b',
+      workspaceId: 'ws-ui191-deleg-b'
+    })
+  ]
+  const delegItemA = createItem({
+    number: 181,
+    title: 'Delegação ativa A',
+    bot: delegTwoOwner,
+    stage: 'autor',
+    status: 'in-progress',
+    progressPct: 35,
+    nextStepLabel: 'Executar delegação A',
+    linkedDispatches: ['ctx_ui191_deleg_a'],
+    createdAtMs: minutesAgo(9),
+    updatedAtMs: minutesAgo(1)
+  })
+  delegItemA.assigneeBotName = 'Vis-Executor-Dois'
+  const delegItemB = createItem({
+    number: 182,
+    title: 'Delegação ativa B',
+    bot: delegTwoOwner,
+    stage: 'autor',
+    status: 'in-progress',
+    progressPct: 45,
+    nextStepLabel: 'Executar delegação B',
+    linkedDispatches: ['ctx_ui191_deleg_b'],
+    createdAtMs: minutesAgo(8),
+    updatedAtMs: minutesAgo(1)
+  })
+  delegItemB.assigneeBotName = 'Vis-Executor-Dois'
+
+  const toolEmptyHomeId = 'a1910002-0000-4000-8000-000000000001'
+  const toolEmptyBot = createBot({
+    id: 'bot-vis-tool-empty',
+    folder: 'vis-tool-empty',
+    name: 'Vis-Tool-Vazia',
+    roleLabel: 'Visibilidade · Tool input vazio',
+    avatarSrc: 'assets/bot-mascots/D1.svg',
+    accentHex: '#7c3aed',
+    liveState: 'working',
+    activeChatsCount: 0,
+    openItemsCount: 0,
+    chatRounds: cleanHomeSeries(minutesAgo(20)),
+    chatUsageId: toolEmptyHomeId,
+    telemetryChat: homeChatRef(toolEmptyHomeId, minutesAgo(20)),
+    latestChat: homeChatRef(toolEmptyHomeId, minutesAgo(20)),
+    lastActivityAtMs: secondsAgo(5)
+  })
+  toolEmptyBot.activeWorkers = [
+    createWorker(toolEmptyBot, {
+      dispatchId: 'ctx_ui191_tool_empty',
+      startedAtMs: minutesAgo(2),
+      lastOutputAtMs: secondsAgo(5),
+      title: 'Ajustar tool pill vazia',
+      fullTitle: 'Ajustar tool pill vazia',
+      workspaceLabel: 'team-flow-cockpit',
+      worktreeBranch: 'feat/item191-tool-empty',
+      workspaceId: 'ws-ui191-tool-empty',
+      toolName: 'edit_file',
+      toolInput: '{}',
+      fullToolText: 'edit_file: {}'
+    })
+  ]
+
   const edges = [
     {
       id: 'stage:local:bot-vis-delegation:160:autor',
@@ -718,9 +879,21 @@ export function buildBotCardVisibilityData() {
       localSender,
       localTarget,
       cleanTreeBot,
-      retornoBot
+      retornoBot,
+      delegTwoOwner,
+      delegExec,
+      toolEmptyBot
     ],
-    items: [item, multiItem101, multiItem102, localItem, waitingItem, retornoItem],
+    items: [
+      item,
+      multiItem101,
+      multiItem102,
+      localItem,
+      waitingItem,
+      retornoItem,
+      delegItemA,
+      delegItemB
+    ],
     edges
   }
 }

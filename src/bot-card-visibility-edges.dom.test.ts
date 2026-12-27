@@ -462,13 +462,6 @@ function evaluateScenarioChecks(
   })
 }
 
-const HANDOFF_DONE_STRUCTURE_CHECK_IDS = new Set([
-  'clean-tree-two-children',
-  'clean-tree-alert-child-amber-dot',
-  'clean-tree-single-last-child',
-  'retorno-same-worktree-two-children'
-])
-
 test('UI Audit fixtures: cenários e checks anti-regressão renderizam sem falhas no painel real', async () => {
   const scenarios = loadScenarios()
   const validatedIds = [
@@ -529,33 +522,7 @@ test('UI Audit fixtures: cenários e checks anti-regressão renderizam sem falha
           await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
         }
       }
-      if (scenario.id === 'bot-card-visibility') {
-        const doneKeys = Array.from(
-          new Set(
-            dom.root
-              .querySelectorAll('[data-toggle-handoff-done]')
-              .map((el) => el.getAttribute('data-toggle-handoff-done') ?? '')
-              .filter(Boolean)
-          )
-        )
-        for (const key of doneKeys) {
-          const toggle = dom.root.querySelector(`[data-toggle-handoff-done="${key}"]`)
-          if (toggle) clickElement(dom, toggle)
-        }
-        assert.equal(
-          dom.root.querySelectorAll('.bot-chat-done-toggle.is-expanded').length,
-          doneKeys.length,
-          'bot-card-visibility: ondas concluídas devem expandir no clique'
-        )
-      }
       const results = evaluateScenarioChecks(dom, scenario.checks as Array<Record<string, any>>)
-        .filter(
-          (result) =>
-            !(
-              scenario.id === 'bot-card-visibility' &&
-              HANDOFF_DONE_STRUCTURE_CHECK_IDS.has(result.id)
-            )
-        )
       const failed = results.filter((result) => !result.ok)
       assert.equal(
         failed.length,

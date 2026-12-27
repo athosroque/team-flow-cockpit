@@ -16,6 +16,9 @@ import {
   type LocalRuntimeReadOptions,
   type LocalUsageDbPaths
 } from './local-runtime'
+import { isEmptyToolInputValue } from './tool-input'
+
+export { isEmptyToolInputValue } from './tool-input'
 
 export const MAX_WORKER_TOOL_LOG_ENTRIES = 5
 export const MAX_TOOL_TARGET_CHARS = 70
@@ -120,32 +123,6 @@ function validMs(value: unknown): number | undefined {
 export function collapseToolText(value: unknown): string {
   if (typeof value !== 'string') return ''
   return value.replace(/\s+/g, ' ').trim()
-}
-
-const EMPTY_TOOL_INPUT_VALUES = new Set([
-  '',
-  '{}',
-  '[]',
-  '""',
-  "''",
-  'null',
-  'undefined',
-  '{ }',
-  '[ ]'
-])
-
-/**
- * `true` quando o argumento/alvo é vazio ou placeholder (`{}`, `[]`, `""`, `null`,
- * `undefined`, `{ }`, `[ ]`, objeto vazio, array vazio ou `null`/`undefined`).
- */
-export function isEmptyToolInputValue(value: unknown): boolean {
-  if (value === null || value === undefined) return true
-  if (Array.isArray(value)) {
-    if (value.length === 0) return true
-  } else if (typeof value === 'object') {
-    if (Object.keys(value as Record<string, unknown>).length === 0) return true
-  }
-  return EMPTY_TOOL_INPUT_VALUES.has(String(value).replace(/\s+/g, ' ').trim())
 }
 
 function nonEmptyTargetString(value: unknown): string | undefined {

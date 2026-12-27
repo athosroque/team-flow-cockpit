@@ -38,6 +38,8 @@ export const CLICKABLE_CURSOR_SELECTORS = [
   '.bot-home-collapse-toggle',
   '.bot-recent-collapse-toggle',
   '.bot-delegation-toggle',
+  '.bot-chat-parent-toggle',
+  '.bot-chat-done-toggle',
   '[data-exec-graph-node]',
   '.exec-view-btn',
   'button.insights-reader-badge',
@@ -65,17 +67,23 @@ export const BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS = [
   '.bot-home-collapse-toggle',
   '.bot-recent-collapse-toggle',
   '.bot-delegation-toggle',
+  '.bot-delegation-count',
   '.bot-delegation-dropdown',
+  '.bot-delegation-entry',
   '.bot-chat-parent',
   '.bot-chat-parent-main',
+  '.bot-chat-parent-toggle',
+  '.bot-chat-parent-workers',
   '.bot-chat-parent-tasks',
   '.bot-chat-parent-tasks-summary',
+  '.bot-chat-done-toggle',
   '.bot-chat-children',
   '.bot-chat-child',
   '.bot-chat-dot',
   '.bot-chat-child .thread.is-worker-linked',
   '.bot-chat-node .chat-origin-avatar',
-  '.thread-row-1 .thread-head-meta'
+  '.thread-row-1 .thread-head-meta',
+  '.tool-pill'
 ]
 export const CLEAN_TREE_GEOMETRY_SELECTORS = [
   '.bot-chat-child',

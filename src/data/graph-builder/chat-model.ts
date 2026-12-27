@@ -607,18 +607,17 @@ function pickRecentNonHomeChat(
 }
 
 /**
- * Todos os chats não-Home elegíveis: rodando (`isRunning`), com workers filhos vinculados
- * (`workerCreatorChatIds`, mesmo idle aguardando workers) ou o principal recente ainda ativo.
- * Deduplica por `sessionId` (lowercase), ordena ativos/vinculados primeiro e por atividade
- * mais recente, e limita a `MAX_ACTIVE_NON_HOME_CHATS` entradas com `rounds` já resumidas.
+ * Chats não-Home adicionais elegíveis: rodando (`isRunning`) ou com workers filhos vinculados
+ * (`workerCreatorChatIds`, mesmo idle aguardando workers). O principal recente já vive em
+ * `recentNonHomeChat` e não é duplicado aqui. Deduplica por `sessionId` (lowercase), ordena
+ * ativos/vinculados primeiro e por atividade mais recente, e limita a
+ * `MAX_ACTIVE_NON_HOME_CHATS` entradas com `rounds` já resumidas.
  */
 function pickActiveNonHomeChats(
   signals: readonly BotChatSignal[],
   localUsage: LocalUsageSnapshot | undefined,
-  options: SelectBotChatsOptions,
-  principal?: RecentNonHomeChat
+  options: SelectBotChatsOptions
 ): RecentNonHomeChat[] {
-  const principalKey = (principal?.sessionId ?? '').trim().toLowerCase()
   const candidates: NonHomeChatCandidate[] = []
   const seen = new Set<string>()
   for (const signal of signals) {
@@ -627,12 +626,7 @@ function pickActiveNonHomeChats(
     if (seen.has(key)) continue
     seen.add(key)
     const candidate = nonHomeChatCandidateFor(signal, localUsage, options)
-    const isPrincipal = Boolean(principalKey && key === principalKey)
-    const eligible =
-      candidate.isRunning ||
-      candidate.hasLinkedWorkers ||
-      (isPrincipal && candidate.signal.chat.closed !== true)
-    if (!eligible) continue
+    if (!candidate.isRunning && !candidate.hasLinkedWorkers) continue
     candidates.push(candidate)
   }
   if (candidates.length === 0) return []
@@ -742,12 +736,7 @@ export function selectBotChats(
     const recentNonHome = pickRecentNonHomeChat(signals, localUsage, options)
     if (recentNonHome) result.recentNonHomeChat = recentNonHome
   }
-  const activeNonHomeChats = pickActiveNonHomeChats(
-    signals,
-    localUsage,
-    options,
-    result.recentNonHomeChat
-  )
+  const activeNonHomeChats = pickActiveNonHomeChats(signals, localUsage, options)
   if (activeNonHomeChats.length > 0) result.activeNonHomeChats = activeNonHomeChats
   return result
 }
