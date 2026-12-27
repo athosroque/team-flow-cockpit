@@ -483,6 +483,7 @@ export function aggregateItemUsage(args: AggregateItemUsageArgs): void {
         dispatchTelemetryIncomplete ||
         (timeStatus === 'running' && (principalTelemetryMissing || delegatedTelemetryMissing))
       const finalizedTotal = hasAnyTokens ? finalizeTokens(totalTokens) : undefined
+      if (sharedHomeExcluded) excludedHomeCount = Math.max(1, excludedHomeCount)
       const costBreakdown = buildItemCostBreakdown({
         sources: costSources,
         sharedHomeExcluded,

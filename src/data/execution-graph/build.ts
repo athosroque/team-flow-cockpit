@@ -24,6 +24,7 @@ import { finalizeExecutionGraph } from './layout'
 import {
   applySessionTelemetry,
   baseNode,
+  cleanExecutionLabel,
   cleanText,
   compareWorkers,
   createWorkerBadge,
@@ -74,9 +75,10 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
   for (const handoff of insightHandoffs) {
     for (const worker of Array.isArray(handoff.workers) ? handoff.workers : []) registerInsight(worker)
   }
+  const insightParticipants = Array.isArray(insights?.participants) ? insights.participants : []
 
   const participants = resolveItemParticipants(
-    synthesizeItemParticipantSource(item, insightHandoffs),
+    synthesizeItemParticipantSource(item, insightHandoffs, insightParticipants),
     bots,
     input.sessionBots ?? null
   )
@@ -271,6 +273,8 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     const startedAtMs =
       finiteTimestamp(handoff?.createdAtMs) ?? finiteTimestamp(matchingSession?.createdAtMs)
     if (startedAtMs !== undefined) node.startedAtMs = startedAtMs
+    const completedAtMs = finiteTimestamp(handoff?.completedAtMs)
+    if (completedAtMs !== undefined) node.completedAtMs = completedAtMs
     if (kind === 'validator') {
       const auditor = isAuditorIdentity(name, node.botFolder ?? '', participant)
       const roleLabel = localize(auditor ? 'Auditor' : 'Validador')
@@ -298,7 +302,8 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
       cleanText(handoff.chatId) ||
       `insight-${allDelegatedNodes.length}`
     const target = resolveHandoffBot(input, handoff, undefined)
-    const isValidator = Boolean(findValidatorParticipant(target.botId, target.botName))
+    const isValidator =
+      handoff.role === 'validator' || Boolean(findValidatorParticipant(target.botId, target.botName))
     const kind = isValidator ? 'validator' : 'handoff'
     const nodeId = isValidator ? `validator:${handoffId}` : `handoff:${handoffId}`
     const node = buildDelegatedNode(kind, nodeId, handoff, undefined)
@@ -542,9 +547,19 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
   const sortedWorkers = workers.slice().sort(compareWorkers)
   const workerRoundIndex = new Map<string, number>()
   sortedWorkers.forEach((worker, index) => {
+    const roundLabel = `W${index + 1}`
     workerRoundIndex.set(worker.id, index + 1)
-    worker.roundLabel = `R${index + 1}`
-    worker.label = `${worker.roundLabel} · ${worker.label}`
+    worker.roundLabel = roundLabel
+    const baseLabel = cleanExecutionLabel(worker.label)
+    if (
+      !baseLabel ||
+      baseLabel.toLowerCase() === roundLabel.toLowerCase() ||
+      /^(?:w#?|r)\d+$/i.test(baseLabel)
+    ) {
+      worker.label = roundLabel
+    } else {
+      worker.label = `${roundLabel} · ${baseLabel}`
+    }
   })
 
   const workersByDispatchKey = new Map<string, ExecutionGraphNode>()
@@ -596,8 +611,8 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     if (validated.length === 1) {
       const round = workerRoundIndex.get(validated[0].id)
       if (round) {
-        validator.roundLabel = `R${round}`
-        const baseRole = (validator.roleTag ?? localize('Validador')).replace(/\s*\(R\d+\)$/, '')
+        validator.roundLabel = `W${round}`
+        const baseRole = (validator.roleTag ?? localize('Validador')).replace(/\s*\((?:R|W#?)\d+\)$/, '')
         validator.roleTag = `${baseRole} (${validator.roundLabel})`
       }
     }

@@ -52,6 +52,11 @@ export interface ItemInsightsReaderInput extends ItemInsightsInput {
   status?: string
   linkedPrState?: string
   linkedPrChecks?: string
+  linkedPrUrl?: string
+  linkedPrNumber?: number
+  linkedPrRef?: string
+  repo?: string
+  repoName?: string
   prState?: string
   prChecks?: string
 }
@@ -485,6 +490,26 @@ function delegationMessageRefFromRow(
   }
 }
 
+function messageSelectByTable(db: SqliteDatabase | null): Array<{ db: SqliteDatabase; table: string; selected: string }> {
+  if (!db) return []
+  const result: Array<{ db: SqliteDatabase; table: string; selected: string }> = []
+  for (const table of ['messages', 'agent_messages']) {
+    const selected = selectColumnsSql(db, table, [
+      'id',
+      'from_handle',
+      'to_handle',
+      'type',
+      'subject',
+      'body',
+      'metadata',
+      'payload',
+      'created_at'
+    ])
+    if (selected) result.push({ db, table, selected })
+  }
+  return result
+}
+
 function readMessagesByIds(
   orchDb: SqliteDatabase | null,
   ids: readonly string[]
@@ -494,28 +519,20 @@ function readMessagesByIds(
     ...new Set(ids.map((id) => id.trim().toLowerCase()).filter((id) => Boolean(id)))
   ]
   if (unique.length === 0) return map
-  const selected = selectColumnsSql(orchDb, 'messages', [
-    'id',
-    'from_handle',
-    'to_handle',
-    'type',
-    'subject',
-    'body',
-    'metadata',
-    'payload',
-    'created_at'
-  ])
-  if (!selected) return map
-  for (const chunk of chunkArray(unique, 50)) {
-    const placeholders = chunk.map(() => '?').join(', ')
-    const rows = queryRows<Record<string, unknown>>(
-      orchDb,
-      `SELECT ${selected} FROM messages WHERE LOWER(id) IN (${placeholders})`,
-      chunk
-    )
-    for (const row of rows) {
-      const message = delegationMessageRefFromRow(row)
-      if (message) map.set(message.id.toLowerCase(), message)
+  const sources = messageSelectByTable(orchDb)
+  if (sources.length === 0) return map
+  for (const source of sources) {
+    for (const chunk of chunkArray(unique, 50)) {
+      const placeholders = chunk.map(() => '?').join(', ')
+      const rows = queryRows<Record<string, unknown>>(
+        source.db,
+        `SELECT ${source.selected} FROM ${source.table} WHERE LOWER(id) IN (${placeholders})`,
+        chunk
+      )
+      for (const row of rows) {
+        const message = delegationMessageRefFromRow(row)
+        if (message) map.set(message.id.toLowerCase(), message)
+      }
     }
   }
   return map
@@ -536,29 +553,26 @@ function readOutgoingHandoffMessages(
     )
   ]
   if (senderHandles.length === 0) return []
-  const selected = selectColumnsSql(orchDb, 'messages', [
-    'id',
-    'from_handle',
-    'to_handle',
-    'type',
-    'subject',
-    'body',
-    'metadata',
-    'payload',
-    'created_at'
-  ])
-  if (!selected) return []
+  const sources = messageSelectByTable(orchDb)
+  if (sources.length === 0) return []
   const messages: DelegationMessageRef[] = []
-  for (const chunk of chunkArray(senderHandles, 50)) {
-    const placeholders = chunk.map(() => '?').join(', ')
-    const rows = queryRows<Record<string, unknown>>(
-      orchDb,
-      `SELECT ${selected} FROM messages WHERE LOWER(from_handle) IN (${placeholders}) AND (LOWER(type) IN ('handoff', 'dispatch', 'question') OR TRIM(COALESCE(type, '')) = '')`,
-      chunk
-    )
-    for (const row of rows) {
-      const message = delegationMessageRefFromRow(row)
-      if (message) messages.push(message)
+  const seen = new Set<string>()
+  for (const source of sources) {
+    for (const chunk of chunkArray(senderHandles, 50)) {
+      const placeholders = chunk.map(() => '?').join(', ')
+      const rows = queryRows<Record<string, unknown>>(
+        source.db,
+        `SELECT ${source.selected} FROM ${source.table} WHERE LOWER(from_handle) IN (${placeholders}) AND (LOWER(type) IN ('handoff', 'dispatch', 'question') OR TRIM(COALESCE(type, '')) = '')`,
+        chunk
+      )
+      for (const row of rows) {
+        const message = delegationMessageRefFromRow(row)
+        if (!message) continue
+        const key = message.id.toLowerCase()
+        if (seen.has(key)) continue
+        seen.add(key)
+        messages.push(message)
+      }
     }
   }
   return messages
@@ -571,25 +585,8 @@ function readItemReferencingMessages(
   windowStartMs: number | undefined,
   windowEndMs: number | undefined
 ): DelegationMessageRef[] {
-  const selected = selectColumnsSql(orchDb, 'messages', [
-    'id',
-    'from_handle',
-    'to_handle',
-    'type',
-    'subject',
-    'body',
-    'metadata',
-    'payload',
-    'created_at'
-  ])
-  if (!selected) return []
-  const availableColumns = tableColumns(orchDb, 'messages')
-  const textColumns = ['subject', 'body', 'metadata', 'payload'].filter((column) =>
-    availableColumns.has(column)
-  )
-  if (textColumns.length === 0) return []
-  const clauses: string[] = []
-  const params: unknown[] = []
+  const sources = messageSelectByTable(orchDb)
+  if (sources.length === 0) return []
   const patterns = new Set<string>()
   if (itemUid) patterns.add(`%${itemUid.toLowerCase()}%`)
   if (Number.isInteger(itemNumber) && itemNumber > 0) {
@@ -600,37 +597,51 @@ function readItemReferencingMessages(
     patterns.add(`%item:${number}%`)
     patterns.add(`%#${number}%`)
   }
-  for (const pattern of patterns) {
-    for (const column of textColumns) {
-      clauses.push(`LOWER(COALESCE(${column},'')) LIKE ?`)
-      params.push(pattern)
-    }
-  }
-  if (clauses.length === 0) return []
-  const rows = queryRows<Record<string, unknown>>(
-    orchDb,
-    `SELECT ${selected} FROM messages WHERE (LOWER(COALESCE(type,'')) IN ('handoff', 'dispatch', 'question') OR TRIM(COALESCE(type,'')) = '') AND (${clauses.join(' OR ')}) LIMIT 200`,
-    params
-  )
+  if (patterns.size === 0) return []
   const result: DelegationMessageRef[] = []
-  for (const row of rows) {
-    const message = delegationMessageRefFromRow(row)
-    if (!message) continue
-    if (
-      windowStartMs !== undefined &&
-      message.createdAtMs !== undefined &&
-      message.createdAtMs < windowStartMs
-    ) {
-      continue
+  const seen = new Set<string>()
+  for (const source of sources) {
+    const availableColumns = tableColumns(source.db, source.table)
+    const textColumns = ['subject', 'body', 'metadata', 'payload'].filter((column) =>
+      availableColumns.has(column)
+    )
+    if (textColumns.length === 0) continue
+    const tableClauses: string[] = []
+    const tableParams: unknown[] = []
+    for (const pattern of patterns) {
+      for (const column of textColumns) {
+        tableClauses.push(`LOWER(COALESCE(${column},'')) LIKE ?`)
+        tableParams.push(pattern)
+      }
     }
-    if (
-      windowEndMs !== undefined &&
-      message.createdAtMs !== undefined &&
-      message.createdAtMs > windowEndMs
-    ) {
-      continue
+    if (tableClauses.length === 0) continue
+    const rows = queryRows<Record<string, unknown>>(
+      source.db,
+      `SELECT ${source.selected} FROM ${source.table} WHERE (LOWER(COALESCE(type,'')) IN ('handoff', 'dispatch', 'question') OR TRIM(COALESCE(type,'')) = '') AND (${tableClauses.join(' OR ')}) LIMIT 200`,
+      tableParams
+    )
+    for (const row of rows) {
+      const message = delegationMessageRefFromRow(row)
+      if (!message) continue
+      const key = message.id.toLowerCase()
+      if (seen.has(key)) continue
+      if (
+        windowStartMs !== undefined &&
+        message.createdAtMs !== undefined &&
+        message.createdAtMs < windowStartMs
+      ) {
+        continue
+      }
+      if (
+        windowEndMs !== undefined &&
+        message.createdAtMs !== undefined &&
+        message.createdAtMs > windowEndMs
+      ) {
+        continue
+      }
+      seen.add(key)
+      result.push(message)
     }
-    result.push(message)
   }
   return result
 }

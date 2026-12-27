@@ -571,7 +571,7 @@ function readerIdentityKey(reader: ItemInsightReaderRef): string {
 }
 
 function readerWorkerOrdinal(reader: ItemInsightReaderRef): number {
-  const match = /^W#(\d+)$/i.exec(reader.label.trim())
+  const match = /^W#?(\d+)$/i.exec(reader.label.trim())
   return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER
 }
 
@@ -711,8 +711,49 @@ export function normalizeLongReadPathKey(path: string): string {
   const unc = raw.startsWith('\\\\')
   let normalized = raw.replace(/\\/g, '/').replace(/\/{2,}/g, '/')
   if (unc && !normalized.startsWith('//')) normalized = `/${normalized}`
+  normalized = normalized.replace(/^(?:\.\/)+/, '')
   const isWindowsPath = usesBackslash || unc || /^[a-z]:\//i.test(normalized)
   return isWindowsPath ? normalized.toLowerCase() : normalized
+}
+
+function longReadPathSegments(key: string): string[] {
+  return key.split('/').filter(Boolean)
+}
+
+function isWindowsPathKey(key: string): boolean {
+  return /^[a-z]:\//.test(key)
+}
+
+function isAbsolutePathKey(key: string): boolean {
+  return key.startsWith('/') || isWindowsPathKey(key)
+}
+
+function longReadPathsEquivalent(a: string, b: string): boolean {
+  if (!a || !b) return false
+  if (a === b) return true
+  const aSegments = longReadPathSegments(a)
+  const bSegments = longReadPathSegments(b)
+  if (aSegments.length < 2 || bSegments.length < 2) return false
+  const aAbsolute = isAbsolutePathKey(a)
+  const bAbsolute = isAbsolutePathKey(b)
+  const aWindows = isWindowsPathKey(a)
+  const bWindows = isWindowsPathKey(b)
+  if (aAbsolute && bAbsolute && aWindows !== bWindows) return false
+  const caseInsensitive = aWindows || bWindows
+  let i = aSegments.length - 1
+  let j = bSegments.length - 1
+  let common = 0
+  while (i >= 0 && j >= 0) {
+    const left = caseInsensitive ? aSegments[i].toLowerCase() : aSegments[i]
+    const right = caseInsensitive ? bSegments[j].toLowerCase() : bSegments[j]
+    if (left !== right) break
+    common += 1
+    i -= 1
+    j -= 1
+  }
+  if (common < 2) return false
+  if (common === aSegments.length || common === bSegments.length) return true
+  return aAbsolute && bAbsolute
 }
 
 export interface ConsolidateLongReadsOptions {
@@ -723,7 +764,7 @@ export interface ConsolidateLongReadsOptions {
 }
 
 function sourceSortKey(source: string): [number, string] {
-  const match = /^W#(\d+)$/i.exec(source.trim())
+  const match = /^W#?(\d+)$/i.exec(source.trim())
   return match ? [Number(match[1]), source.toLowerCase()] : [Number.MAX_SAFE_INTEGER, source.toLowerCase()]
 }
 
@@ -748,6 +789,7 @@ export function consolidateLongReads(
     string,
     {
       entry: ItemInsightLongRead
+      keys: string[]
       sources: Set<string>
       sourceSeen: Set<string>
       hasSources: boolean
@@ -755,6 +797,14 @@ export function consolidateLongReads(
     }
   >()
   const result: ItemInsightLongRead[] = []
+  const findGroup = (key: string) => {
+    const direct = groups.get(key)
+    if (direct) return direct
+    for (const group of groups.values()) {
+      if (group.keys.some((candidate) => longReadPathsEquivalent(candidate, key))) return group
+    }
+    return undefined
+  }
   for (const raw of entries ?? []) {
     if (!raw) continue
     const displayPath = typeof raw.path === 'string' ? raw.path.trim() : ''
@@ -788,7 +838,7 @@ export function consolidateLongReads(
     }
     const resolvedReader = cleanReaderRef(options.readerOf?.(raw))
     if (resolvedReader) incomingReaders.push(resolvedReader)
-    let group = groups.get(key)
+    let group = findGroup(key)
     if (!group) {
       const copy: ItemInsightLongRead = {
         sessionId: raw.sessionId,
@@ -801,6 +851,7 @@ export function consolidateLongReads(
       }
       group = {
         entry: copy,
+        keys: [key],
         sources: new Set(),
         sourceSeen: new Set(),
         hasSources: false,
@@ -809,6 +860,7 @@ export function consolidateLongReads(
       groups.set(key, group)
       result.push(copy)
     } else {
+      if (!group.keys.includes(key)) group.keys.push(key)
       group.entry.outputBytes = Math.max(group.entry.outputBytes, rawBytes)
       group.entry.truncated50k = group.entry.truncated50k || raw.truncated50k === true
       group.entry.count = (group.entry.count ?? 1) + rawCount
@@ -833,9 +885,6 @@ export function consolidateLongReads(
     if (group.readers.size > 0) {
       group.entry.readers = sortReaderList(group.readers.values())
     }
-    group.entry.truncated50k =
-      group.entry.truncated50k === true &&
-      group.entry.outputBytes >= LONG_READ_TRUNCATE_50K_BYTES
   }
   return result
 }

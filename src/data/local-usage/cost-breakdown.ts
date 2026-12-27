@@ -210,7 +210,10 @@ export function buildItemCostBreakdown(
   if (other) breakdown.other = other
   if (input.sharedHomeExcluded) {
     breakdown.sharedHomeExcluded = true
-    breakdown.excludedHomeCount = Math.max(0, Math.round(input.excludedHomeCount ?? 0))
+    breakdown.excludedHomeCount = Math.max(
+      1,
+      Math.max(0, Math.round(input.excludedHomeCount ?? 0))
+    )
   }
   return Object.keys(breakdown).length > 0 ? breakdown : undefined
 }

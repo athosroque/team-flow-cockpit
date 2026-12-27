@@ -5,6 +5,7 @@ import type {
   AvatarSource,
   BotSessionRef,
   DelegatedSessionUsage,
+  ItemInsightBotIdentity,
   ItemInsightHandoff,
   ItemTimelineNode,
   ItemUsage,
@@ -245,6 +246,8 @@ export interface ItemParticipantSource {
   chatId?: string | null
   usage?: Pick<ItemUsage, 'delegatedSessions' | 'dispatches'> | null
   timelineNodes?: readonly ItemTimelineNode[] | null
+  participants?: readonly ItemInsightBotIdentity[] | null
+  handoffs?: readonly ItemInsightHandoff[] | null
 }
 
 /**
@@ -432,6 +435,33 @@ export function resolveItemParticipants(
     )
   }
 
+  const handoffRoleByKey = new Map<string, 'handoff' | 'validator'>()
+  const registerHandoffRole = (
+    role: 'handoff' | 'validator' | undefined,
+    values: Array<string | undefined>
+  ): void => {
+    if (!role) return
+    for (const value of values) {
+      const key = cleanText(value).toLowerCase()
+      if (key && !handoffRoleByKey.has(key)) handoffRoleByKey.set(key, role)
+    }
+  }
+  for (const handoff of source.handoffs ?? []) {
+    if (!handoff) continue
+    registerHandoffRole(handoff.role, [
+      handoff.targetBotId,
+      handoff.botId,
+      handoff.targetBotName,
+      handoff.targetBotFolder
+    ])
+  }
+  const handoffRoleFor = (values: Array<string | undefined>): 'handoff' | 'validator' | undefined => {
+    for (const value of values) {
+      const key = cleanText(value).toLowerCase()
+      if (key && handoffRoleByKey.has(key)) return handoffRoleByKey.get(key)
+    }
+    return undefined
+  }
   const sessions = Array.isArray(source.usage?.delegatedSessions)
     ? source.usage.delegatedSessions
         .slice()
@@ -457,7 +487,17 @@ export function resolveItemParticipants(
     if (isOwnerIdentity(matched, targetName)) continue
     const dispatchIds = Array.isArray(session.workerDispatchIds) ? session.workerDispatchIds : []
     const failed = participantDispatchFailed(timelineNodes, dispatchIds)
-    const role = participantRoleFor(matched, targetName || targetBotId, false, !hasExecutor)
+    const baseRole = participantRoleFor(matched, targetName || targetBotId, false, !hasExecutor)
+    const explicitRole = handoffRoleFor([
+      targetBotId,
+      targetName,
+      cleanText(session.targetBotFolder),
+      matched?.id,
+      matched?.name,
+      matched?.folder
+    ])
+    const role: ItemParticipantRole =
+      explicitRole === 'validator' || baseRole === 'validator' ? 'validator' : baseRole
     if (role === 'executor') hasExecutor = true
     add(
       buildParticipant(
@@ -492,7 +532,16 @@ export function resolveItemParticipants(
       (targetName ? matchBotByExactToken(bots, targetName) : undefined) ??
       (targetId ? matchBotByExactToken(bots, targetId) : undefined)
     if (isOwnerIdentity(matched, targetName)) continue
-    const role = participantRoleFor(matched, targetName || targetId, false, !hasExecutor)
+    const baseRole = participantRoleFor(matched, targetName || targetId, false, !hasExecutor)
+    const explicitRole = handoffRoleFor([
+      targetId,
+      targetName,
+      matched?.id,
+      matched?.name,
+      matched?.folder
+    ])
+    const role: ItemParticipantRole =
+      explicitRole === 'validator' || baseRole === 'validator' ? 'validator' : baseRole
     if (role === 'executor') hasExecutor = true
     add(
       buildParticipant(
@@ -500,6 +549,86 @@ export function resolveItemParticipants(
         {
           botId: targetId,
           botName: targetName,
+          accentHex: cleanText(matched?.accentHex)
+        },
+        role,
+        false
+      )
+    )
+  }
+
+  for (const handoff of source.handoffs ?? []) {
+    const targetId = cleanText(handoff.targetBotId ?? handoff.botId)
+    const targetName = cleanText(handoff.targetBotName) || targetId
+    if (!targetId && !targetName) continue
+    const folder = cleanText(handoff.targetBotFolder)
+    const hostId = cleanText(handoff.targetBotHostId ?? handoff.hostId)
+    const matched =
+      findBotByIdentity(bots, targetId, targetName) ??
+      (targetName ? matchBotByExactToken(bots, targetName) : undefined) ??
+      (folder ? matchBotByExactToken(bots, folder) : undefined)
+    if (isOwnerIdentity(matched, targetName)) continue
+    const baseRole = participantRoleFor(matched, targetName || targetId, false, !hasExecutor)
+    const role: ItemParticipantRole =
+      handoff.role === 'validator' || baseRole === 'validator' ? 'validator' : baseRole
+    if (role === 'executor') hasExecutor = true
+    add(
+      buildParticipant(
+        matched,
+        {
+          botId: targetId,
+          botName: targetName,
+          folder,
+          hostId,
+          ...(cleanText(handoff.sessionId ?? handoff.chatId)
+            ? { sessionId: cleanText(handoff.sessionId ?? handoff.chatId) }
+            : {}),
+          ...(cleanText(handoff.chatId ?? handoff.sessionId)
+            ? { chatId: cleanText(handoff.chatId ?? handoff.sessionId) }
+            : {}),
+          ...(handoff.workerDispatchIds?.[0]
+            ? { dispatchId: handoff.workerDispatchIds[0] }
+            : {}),
+          accentHex: cleanText(matched?.accentHex)
+        },
+        role,
+        false
+      )
+    )
+  }
+
+  for (const identity of source.participants ?? []) {
+    if (!identity) continue
+    const id = cleanText(identity.id)
+    const name = cleanText(identity.name) || id
+    if (!id && !name) continue
+    const folder = cleanText(identity.folder)
+    const hostId = cleanText(identity.hostId)
+    const matched =
+      findBotByIdentity(bots, id, name) ??
+      (name ? matchBotByExactToken(bots, name) : undefined) ??
+      (id ? matchBotByExactToken(bots, id) : undefined)
+    if (isOwnerIdentity(matched, name)) continue
+    const baseRole = participantRoleFor(matched, name || id, false, !hasExecutor)
+    const explicitRole = handoffRoleFor([
+      id,
+      name,
+      folder,
+      matched?.id,
+      matched?.name,
+      matched?.folder
+    ])
+    const role: ItemParticipantRole =
+      explicitRole === 'validator' || baseRole === 'validator' ? 'validator' : baseRole
+    if (role === 'executor') hasExecutor = true
+    add(
+      buildParticipant(
+        matched,
+        {
+          botId: id,
+          botName: name,
+          folder,
+          hostId,
           accentHex: cleanText(matched?.accentHex)
         },
         role,
@@ -536,7 +665,8 @@ function sessionKeysForSession(session: DelegatedSessionUsage): Array<string | u
  */
 export function synthesizeItemParticipantSource(
   item: TaskFlowItem,
-  insightsHandoffs: readonly ItemInsightHandoff[]
+  insightsHandoffs: readonly ItemInsightHandoff[],
+  insightsParticipants: readonly ItemInsightBotIdentity[] = []
 ): ItemParticipantSource {
   const baseSessions: DelegatedSessionUsage[] = Array.isArray(item.usage?.delegatedSessions)
     ? item.usage.delegatedSessions.map((session) => ({ ...session }))
@@ -630,7 +760,9 @@ export function synthesizeItemParticipantSource(
       delegatedSessions: baseSessions,
       dispatches: item.usage?.dispatches
     },
-    timelineNodes: item.timelineNodes ?? null
+    timelineNodes: item.timelineNodes ?? null,
+    ...(insightsHandoffs.length > 0 ? { handoffs: insightsHandoffs } : {}),
+    ...(insightsParticipants.length > 0 ? { participants: insightsParticipants } : {})
   }
 }
 

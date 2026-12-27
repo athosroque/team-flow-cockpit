@@ -18,7 +18,7 @@ export type {
   DoneHistoryWindow, DoneHistoryOutcome, DoneHistoryItem, DoneHistoryResult, PrCiFilter, ItemInsightBotIdentity,
   ItemInsightsInput, ItemInsightWorker, ItemInsightStage, ItemInsightPrescribedSkill, ItemInsightReadSkill, ItemInsightSkillComparison,
   ItemInsightReaderKind, ItemInsightReaderRef, ItemInsightLongRead, ItemInsightTimeBucket, ItemInsightPendingPhase, ItemInsightTime, ItemInsightSkills, ItemInsightTriage,
-  ItemInsightWorkers, ItemInsightHandoff, ItemInsightFlow, ItemInsights
+  ItemInsightWorkers, ItemInsightHandoff, ItemInsightFlow, ItemInsightResolvedPr, ItemInsightTaskGroup, ItemInsights
 } from './types/items-flow-insights'
 
 export type {

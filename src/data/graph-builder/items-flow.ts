@@ -2,6 +2,7 @@
 // Contratos `ItemContext`/`PrInfo`/`ItemTimeline`; depende de `chat-model` e `worker-live`.
 
 import { overlayLookup } from '../local-overlay'
+import { resolvePrInfo, type ResolvedPrSource } from '../resolved-pr'
 import { inferPrNumber, extractRawQuestionText, normalizeStatusKey, PR_REF_PATTERN } from '../view-helpers'
 import { classifyEsteiraSignals, handoffTargetKindOf } from '../esteira-classificacao'
 import type { HandoffTargetKind } from '../esteira-classificacao'
@@ -69,7 +70,7 @@ function prUrlFromRef(ref: string | null | undefined): string | undefined {
  * e o fallback legado `kind === 'pr'`. Devolve sempre campos escalares — nunca o objeto bruto
  * que viraria `[object Object]` no painel.
  */
-export function extractPrInfo(item: RawItem): PrInfo | undefined {
+function extractFormalPrInfo(item: RawItem): PrInfo | undefined {
   for (const link of item.links ?? []) {
     const pr = link.pr
     if (typeof pr === 'string') {
@@ -117,6 +118,78 @@ export function extractPrInfo(item: RawItem): PrInfo | undefined {
     }
   }
   return undefined
+}
+
+function collectItemPrTexts(item: RawItem): Array<{ text?: string | null; source?: ResolvedPrSource }> {
+  const record = item as unknown as Record<string, unknown>
+  const texts: Array<{ text?: string | null; source?: ResolvedPrSource }> = []
+  const push = (value: unknown, source: ResolvedPrSource): void => {
+    const clean = cleanText(value)
+    if (clean) texts.push({ text: clean, source })
+  }
+  push(item.description, 'item-link')
+  push(item.doneMeans, 'item-link')
+  push(item.title, 'item-link')
+  push(item.wait && typeof item.wait === 'object' ? item.wait.text : undefined, 'item-link')
+  push(extractQuestionText(item.question), 'event')
+  push(record.closeNote, 'close-note')
+  push(record.close_note, 'close-note')
+  push(record.notes, 'comment')
+  push(record.note, 'comment')
+  for (const link of item.links ?? []) {
+    if (!link || typeof link !== 'object') continue
+    push(link.report?.subject, 'worker-report')
+    push(link.report?.body, 'worker-report')
+    push(link.title, 'worker-report')
+    push(link.url, 'item-link')
+    push(link.ref, 'item-link')
+    if (link.pr && typeof link.pr === 'object') {
+      const pr = link.pr
+      push(pr.url, 'item-link')
+      push(pr.ref, 'item-link')
+      push(pr.title, 'worker-report')
+    }
+  }
+  return texts
+}
+
+export function extractPrInfo(item: RawItem): PrInfo | undefined {
+  const formal = extractFormalPrInfo(item)
+  const record = item as unknown as Record<string, unknown>
+  const resolved = resolvePrInfo({
+    linked: formal
+      ? {
+          url: formal.url,
+          number: formal.number,
+          state: formal.state,
+          checks: formal.checks,
+          ref: formal.ref
+        }
+      : undefined,
+    texts: collectItemPrTexts(item),
+    repo:
+      cleanText(record.repo) || cleanText(record.repoName) || cleanText(record.repo_name) || null,
+    knownState: cleanText(record.linkedPrState) || cleanText(record.linked_pr_state) || null
+  })
+  if (formal) {
+    const candidate = resolved?.state?.trim()
+    const candidateExplicit = candidate?.toLowerCase() === 'merged' || candidate?.toLowerCase() === 'closed'
+    if (candidate && candidateExplicit && candidate !== formal.state) {
+      return { ...formal, state: candidate }
+    }
+    if (!formal.state && candidate && candidate.toLowerCase() !== 'open') {
+      return { ...formal, state: candidate }
+    }
+    return formal
+  }
+  if (!resolved) return undefined
+  return {
+    ...(resolved.url ? { url: resolved.url } : {}),
+    ...(resolved.number != null ? { number: resolved.number } : {}),
+    ...(resolved.state ? { state: resolved.state } : {}),
+    ...(resolved.checks ? { checks: resolved.checks } : {}),
+    ...(resolved.ref ? { ref: resolved.ref } : {})
+  }
 }
 
 /** Estados de falha/interrupção explícitos de um dispatch. */

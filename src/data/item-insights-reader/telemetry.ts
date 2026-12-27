@@ -5,7 +5,7 @@ import type {
 } from '../types'
 import type { ItemInsightReaderRef } from '../../types/items-flow-insights'
 import { readAntigravityTranscript } from '../antigravity-telemetry'
-import { parseModelWithEffort, type DelegationMessageRef } from '../item-delegations'
+import { normalizeDelegationSessionId, parseModelWithEffort, type DelegationMessageRef } from '../item-delegations'
 import {
   classifyOpencodeReadPart,
   type ItemInsightEventInput,
@@ -34,6 +34,22 @@ import {
 function positiveTokenCount(value: unknown): number {
   const n = finiteNumber(value)
   return n !== undefined && n > 0 ? n : 0
+}
+
+function queryMessageRows(
+  db: SqliteDatabase | null,
+  columns: readonly string[],
+  whereSql: string,
+  params: unknown[]
+): Record<string, unknown>[] {
+  if (!db) return []
+  const rows: Record<string, unknown>[] = []
+  for (const table of ['messages', 'agent_messages']) {
+    const selected = selectColumnsSql(db, table, columns)
+    if (!selected) continue
+    rows.push(...queryRows<Record<string, unknown>>(db, `SELECT ${selected} FROM ${table} WHERE ${whereSql}`, params))
+  }
+  return rows
 }
 
 function parseOpencodeSessionModel(raw: unknown): { model?: string; effort?: string } {
@@ -292,7 +308,7 @@ function collectValidatorIntervals(
     'sequence'
   ]
   const selected = selectColumnsSql(orchDb, 'messages', columns)
-  if (!selected) return []
+  if (!selected && !selectColumnsSql(orchDb, 'agent_messages', columns)) return []
   const handles = [...validatorHandles]
   const placeholders = handles.map(() => '?').join(', ')
   const toMessage = (row: Record<string, unknown>): ValidatorMessage | undefined => {
@@ -316,14 +332,16 @@ function collectValidatorIntervals(
       ...(sequence !== undefined ? { sequence } : {})
     }
   }
-  const questionRows = queryRows<Record<string, unknown>>(
+  const questionRows = queryMessageRows(
     orchDb,
-    `SELECT ${selected} FROM messages WHERE type = 'question' AND LOWER(to_handle) IN (${placeholders})`,
+    columns,
+    `type = 'question' AND LOWER(to_handle) IN (${placeholders})`,
     handles
   )
-  const responseRows = queryRows<Record<string, unknown>>(
+  const responseRows = queryMessageRows(
     orchDb,
-    `SELECT ${selected} FROM messages WHERE LOWER(from_handle) IN (${placeholders})`,
+    columns,
+    `LOWER(from_handle) IN (${placeholders})`,
     handles
   )
   const questions = questionRows
@@ -387,14 +405,13 @@ function readValidatorMessageActivity(
   windowEndMs: number | undefined
 ): { minMs?: number; maxMs?: number } {
   if (!orchDb || handles.length === 0) return {}
-  const selected = selectColumnsSql(orchDb, 'messages', ['from_handle', 'to_handle', 'created_at'])
-  if (!selected) return {}
   const unique = [...new Set(handles.map((handle) => handle.trim().toLowerCase()).filter(Boolean))]
   if (unique.length === 0) return {}
   const placeholders = unique.map(() => '?').join(', ')
-  const rows = queryRows<Record<string, unknown>>(
+  const rows = queryMessageRows(
     orchDb,
-    `SELECT ${selected} FROM messages WHERE LOWER(from_handle) IN (${placeholders}) OR LOWER(to_handle) IN (${placeholders})`,
+    ['from_handle', 'to_handle', 'created_at'],
+    `LOWER(from_handle) IN (${placeholders}) OR LOWER(to_handle) IN (${placeholders})`,
     [...unique, ...unique]
   )
   let minMs: number | undefined
@@ -448,6 +465,7 @@ function isValidatorHandoff(
   handoff: ItemInsightHandoff,
   domainRecords: ReadonlyMap<string, DomainRecordInfo>
 ): boolean {
+  if (handoff.role === 'validator') return true
   const sessionId = nonEmptyString(handoff.sessionId ?? handoff.chatId)
   const domain = sessionId ? domainRecords.get(sessionId.toLowerCase()) : undefined
   return (
@@ -456,6 +474,185 @@ function isValidatorHandoff(
     isValidatorIdentity(handoff.targetBotName) ||
     isValidatorIdentity(handoff.targetBotFolder)
   )
+}
+
+export interface ValidatorSessionParticipation {
+  sessionId: string
+  domain?: DomainRecordInfo
+  startMs?: number
+  endMs?: number
+  messageId?: string
+  subject?: string
+  sourceSessionId?: string
+}
+
+function handleSessionId(handle: string | undefined): string | undefined {
+  if (!handle) return undefined
+  return normalizeDelegationSessionId(handle)
+}
+
+function collectValidatorParticipations(args: {
+  orchDb: SqliteDatabase | null
+  opencodeDb: SqliteDatabase | null
+  domainRecords: ReadonlyMap<string, DomainRecordInfo>
+  itemNumber: number
+  prNumbers: readonly string[]
+  citedMessageIds: ReadonlySet<string>
+  windowStartMs: number | undefined
+  windowEndMs: number | undefined
+  extraSessions?: readonly { sessionId: string; domain?: DomainRecordInfo }[]
+}): ValidatorSessionParticipation[] {
+  const sessions = new Map<string, DomainRecordInfo | undefined>()
+  for (const info of args.domainRecords.values()) {
+    if (isValidatorSessionRecord(info)) {
+      sessions.set(info.sessionId.toLowerCase(), info)
+    }
+  }
+  for (const extra of args.extraSessions ?? []) {
+    const normalized = handleSessionId(extra.sessionId)
+    if (normalized && !sessions.has(normalized)) sessions.set(normalized, extra.domain)
+  }
+  if (sessions.size === 0) return []
+  if (!args.orchDb) {
+    return [...sessions.entries()].map(([sessionId, domain]) => ({
+      sessionId: domain?.sessionId ?? sessionId,
+      ...(domain ? { domain } : {})
+    }))
+  }
+  const columns = [
+    'id',
+    'from_handle',
+    'to_handle',
+    'subject',
+    'body',
+    'type',
+    'thread_id',
+    'reply_to',
+    'created_at',
+    'sequence'
+  ]
+  const result: ValidatorSessionParticipation[] = []
+  for (const [sessionKey, domain] of sessions) {
+    const sessionId = domain?.sessionId ?? sessionKey
+    const handles = [`orca_session_id:${sessionKey}`, sessionKey]
+    const placeholders = handles.map(() => '?').join(', ')
+    const rows = queryMessageRows(
+      args.orchDb,
+      columns,
+      `LOWER(from_handle) IN (${placeholders}) OR LOWER(to_handle) IN (${placeholders})`,
+      [...handles, ...handles]
+    )
+    const messages: ValidatorMessage[] = []
+    for (const row of rows) {
+      const id = nonEmptyString(row.id)
+      const fromHandle = nonEmptyString(row.from_handle)
+      const toHandle = nonEmptyString(row.to_handle)
+      if (!id || !fromHandle || !toHandle) continue
+      const replyTo = nonEmptyString(row.reply_to)
+      const threadId = nonEmptyString(row.thread_id)
+      const createdAtMs = parseUtcTimestampMs(row.created_at)
+      const sequence = finiteNumber(row.sequence)
+      if (createdAtMs !== undefined) {
+        if (args.windowStartMs !== undefined && createdAtMs < args.windowStartMs) continue
+        if (args.windowEndMs !== undefined && createdAtMs > args.windowEndMs) continue
+      }
+      messages.push({
+        id,
+        fromHandle: fromHandle.toLowerCase(),
+        toHandle: toHandle.toLowerCase(),
+        subject: typeof row.subject === 'string' ? row.subject : '',
+        body: typeof row.body === 'string' ? row.body : '',
+        ...(replyTo ? { replyTo } : {}),
+        ...(threadId ? { threadId } : {}),
+        ...(createdAtMs !== undefined ? { createdAtMs } : {}),
+        ...(sequence !== undefined ? { sequence } : {})
+      })
+    }
+    if (messages.length === 0) continue
+    const handleSet = new Set(handles)
+    const fromValidator = (message: ValidatorMessage): boolean => handleSet.has(message.fromHandle)
+    const toValidator = (message: ValidatorMessage): boolean => handleSet.has(message.toHandle)
+    const referencedByItem = (message: ValidatorMessage): boolean => {
+      if (args.citedMessageIds.has(message.id.toLowerCase())) return true
+      const text = `${message.subject}\n${message.body}`
+      return messageReferencesItem(text, args.itemNumber, args.prNumbers, args.citedMessageIds)
+    }
+    const relevantIds = new Set<string>()
+    const questions = messages.filter((message) => toValidator(message) && !fromValidator(message))
+    const responsesByKey = new Map<string, ValidatorMessage[]>()
+    for (const response of messages.filter(fromValidator)) {
+      if (response.replyTo) {
+        const list = responsesByKey.get(response.replyTo.toLowerCase()) ?? []
+        list.push(response)
+        responsesByKey.set(response.replyTo.toLowerCase(), list)
+      }
+      if (response.threadId) {
+        const list = responsesByKey.get(response.threadId.toLowerCase()) ?? []
+        list.push(response)
+        responsesByKey.set(response.threadId.toLowerCase(), list)
+      }
+    }
+    for (const question of questions) {
+      const related = [
+        ...(responsesByKey.get(question.id.toLowerCase()) ?? [])
+      ].filter((response) => response.fromHandle === question.toHandle)
+      const combined = [
+        question.subject,
+        question.body,
+        ...related.flatMap((response) => [response.subject, response.body])
+      ].join('\n')
+      const cited =
+        args.citedMessageIds.has(question.id.toLowerCase()) ||
+        related.some((response) => args.citedMessageIds.has(response.id.toLowerCase()))
+      const references =
+        cited ||
+        messageReferencesItem(combined, args.itemNumber, args.prNumbers, args.citedMessageIds)
+      if (references || referencedByItem(question)) {
+        relevantIds.add(question.id)
+        for (const response of related) relevantIds.add(response.id)
+      }
+    }
+    for (const message of messages) {
+      if (referencedByItem(message)) relevantIds.add(message.id)
+    }
+    if (relevantIds.size === 0) continue
+    const relevant = messages
+      .filter((message) => relevantIds.has(message.id))
+      .sort((a, b) => {
+        const aMs = a.createdAtMs ?? Number.POSITIVE_INFINITY
+        const bMs = b.createdAtMs ?? Number.POSITIVE_INFINITY
+        if (aMs !== bMs) return aMs - bMs
+        return (a.sequence ?? Number.POSITIVE_INFINITY) - (b.sequence ?? Number.POSITIVE_INFINITY)
+      })
+    const times = relevant
+      .map((message) => message.createdAtMs)
+      .filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
+    const inbound = relevant.find((message) => toValidator(message) && !fromValidator(message))
+    const firstMessage = inbound ?? relevant[0]
+    const sourceSessionId = firstMessage ? handleSessionId(firstMessage.fromHandle) : undefined
+    const opencodeActivity = readValidatorOpencodeActivity(
+      args.opencodeDb,
+      domain?.nativeIds ?? [],
+      args.windowStartMs,
+      args.windowEndMs
+    )
+    const allTimes = [...times]
+    if (opencodeActivity.minMs !== undefined) allTimes.push(opencodeActivity.minMs)
+    if (opencodeActivity.maxMs !== undefined) allTimes.push(opencodeActivity.maxMs)
+    if (allTimes.length === 0) continue
+    const startMs = Math.min(...allTimes)
+    const endMs = Math.max(...allTimes)
+    result.push({
+      sessionId,
+      ...(domain ? { domain } : {}),
+      startMs,
+      endMs,
+      ...(firstMessage ? { messageId: firstMessage.id } : {}),
+      ...(firstMessage?.subject ? { subject: firstMessage.subject } : {}),
+      ...(sourceSessionId ? { sourceSessionId } : {})
+    })
+  }
+  return result.sort((a, b) => (a.startMs ?? Number.POSITIVE_INFINITY) - (b.startMs ?? Number.POSITIVE_INFINITY))
 }
 
 function collectValidatorSessionIntervals(args: {
@@ -590,6 +787,7 @@ export {
   readValidatorOpencodeActivity,
   isValidatorHandoff,
   collectValidatorSessionIntervals,
+  collectValidatorParticipations,
   collectCiIntervals,
   resolveContextLimit
 }
