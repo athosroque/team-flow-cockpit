@@ -3,6 +3,7 @@ import type {
   ItemInsightLongRead,
   ItemInsightReadSkill
 } from '../types'
+import type { ItemInsightReaderRef } from '../../types/items-flow-insights'
 import { readAntigravityTranscript } from '../antigravity-telemetry'
 import { parseModelWithEffort, type DelegationMessageRef } from '../item-delegations'
 import {
@@ -96,7 +97,8 @@ function collectOpencodeTelemetry(
   windowStartMs: number,
   windowEndMs: number,
   readSkills: ItemInsightReadSkill[],
-  longReads: ItemInsightLongRead[]
+  longReads: ItemInsightLongRead[],
+  reader?: ItemInsightReaderRef
 ): {
   model?: string
   effort?: string
@@ -187,8 +189,16 @@ function collectOpencodeTelemetry(
     const createdAtMs = finiteNumber(row.time_created)
     const classified = classifyOpencodeReadPart(row.data, sessionId, dispatchId, createdAtMs)
     if (!classified) continue
-    if (classified.readSkill) readSkills.push(classified.readSkill)
-    if (classified.longRead) longReads.push(classified.longRead)
+    if (classified.readSkill) {
+      readSkills.push(
+        reader ? { ...classified.readSkill, reader: { ...reader } } : classified.readSkill
+      )
+    }
+    if (classified.longRead) {
+      longReads.push(
+        reader ? { ...classified.longRead, readers: [{ ...reader }] } : classified.longRead
+      )
+    }
   }
   return result
 }
@@ -199,10 +209,11 @@ function collectAntigravityTelemetry(
   nowMs: number,
   windowStartMs: number | undefined,
   windowEndMs: number | undefined
-): { peakContextTokens?: number; tokensTotal?: number } {
+): { peakContextTokens?: number; tokensTotal?: number; transcriptUnavailable?: boolean } {
   let peak: number | undefined
   let totalSum = 0
   let hasRounds = false
+  let anyReadable = false
   for (const nativeId of nativeIds.slice(0, 8)) {
     const transcript = readAntigravityTranscript(nativeId, {
       ...(options.antigravitySessionsDir ? { sessionsDir: options.antigravitySessionsDir } : {}),
@@ -213,6 +224,7 @@ function collectAntigravityTelemetry(
       now: nowMs
     })
     if (!transcript) continue
+    anyReadable = true
     for (const round of transcript.rounds) {
       const atMs = finiteNumber(round.atMs)
       if (atMs === undefined) continue
@@ -226,10 +238,12 @@ function collectAntigravityTelemetry(
       if (peak === undefined || context > peak) peak = context
     }
   }
-  if (!hasRounds) return {}
+  const transcriptUnavailable = !anyReadable
+  if (!hasRounds) return transcriptUnavailable ? { transcriptUnavailable: true } : {}
   return {
     ...(peak !== undefined ? { peakContextTokens: peak } : {}),
-    tokensTotal: totalSum
+    tokensTotal: totalSum,
+    ...(transcriptUnavailable ? { transcriptUnavailable: true } : {})
   }
 }
 

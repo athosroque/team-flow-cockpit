@@ -95,24 +95,34 @@ test('Drawer Item 161: fatiamento compacto, leituras deduplicadas, tempo separad
   await harness.flush()
   const html = harness.drawer.innerHTML
 
-  assert.ok(
-    html.includes('Fatiamento: 3 estágios detectados · 2 workers acionados · sem manifesto formal')
-  )
+  assert.ok(html.includes('3 estágios · 2 workers'))
+  assert.ok(html.includes('Sem manifesto formal'))
   assert.equal(html.includes('Sem Manifesto de Divisão registrado'), false)
+  assert.equal(html.includes('data-dom-key="drawer-insights-skills"'), false)
+  assert.ok(html.includes('data-dom-key="drawer-insights-long-reads"'))
 
   assert.ok(html.includes('…/docs/CODEBASE_MAP.md'))
   assert.ok(html.includes('36 KB'))
-  assert.ok(html.includes('×2'))
-  assert.ok(html.includes('(W#1, W#2)'))
   assert.ok(html.includes('…/docs/README.md'))
   assert.ok(html.includes('20 KB'))
+  assert.ok(html.includes('title="C:\\repo\\docs\\CODEBASE_MAP.md · 36 KB · ×2 · (W#1, W#2)"'))
+  for (const label of ['W#1', 'W#2']) {
+    assert.ok(
+      html.includes(`class="insights-reader-badge is-worker" data-audit-focus-node="${label}" data-audit-reader-kind="worker" data-audit-reader-label="${label}"`),
+      `badge de leitor ausente: ${label}`
+    )
+  }
   assert.equal(html.includes('×1'), false)
-  assert.equal((html.match(/insights-long-count/g) ?? []).length, 1)
+  assert.ok(html.includes('insights-long-status is-ok">OK</span>'))
+  assert.equal(html.includes('insights-long-status is-trunc'), false)
 
   assert.ok(html.includes('Workers concluídos'))
   assert.ok(html.includes('Em curso'))
   assert.ok(html.includes('Coordenação'))
-  assert.ok(html.includes('Pendentes: Validador · CI'))
+  assert.ok(html.includes('>Aguardando:</span>'))
+  assert.ok(html.includes('<span class="insights-pending-chip">Validador</span>'))
+  assert.ok(html.includes('<span class="insights-pending-chip">CI</span>'))
+  assert.equal(html.includes('Pendentes:'), false)
   assert.equal(html.includes('— sem dados'), false)
   assert.ok(html.includes('insights-time-seg is-workers'))
   assert.ok(html.includes('insights-time-seg is-inProgress'))
@@ -277,6 +287,7 @@ test('Drawer Item 161: dispatchUsage + insightWorker não duplicam métricas e c
 
   harness.openItem(findItem(harness, 152))
   await harness.flush()
+  clickDrawerControl(harness, { execView: 'list' })
   let html = harness.drawer.innerHTML
   const dupStart = html.indexOf('data-dom-key="exec:ctx_dup_w1"')
   const dupEnd = html.indexOf('</div>', dupStart)
@@ -298,8 +309,10 @@ test('Drawer Item 161: dispatchUsage + insightWorker não duplicam métricas e c
   assert.equal(tokenRow.includes('cache lido'), false)
   assert.ok(tokenRow.includes('cache escrito 123,5k'))
 
+  clickDrawerControl(harness, { execView: 'graph' })
   harness.openItem(findItem(harness, 153))
   await harness.flush()
+  clickDrawerControl(harness, { execGraphNode: 'worker:ctx_partial_w2' })
   html = harness.drawer.innerHTML
   const partialStart = html.indexOf('data-dom-key="exec:ctx_partial_w2"')
   const partialEnd = html.indexOf('</div>', partialStart)
@@ -319,6 +332,7 @@ test('Drawer Item 161: dispatchUsage + insightWorker não duplicam métricas e c
   await harness.updateSnapshot({ language: 'en' })
   harness.openItem(findItem(harness, 152))
   await harness.flush()
+  clickDrawerControl(harness, { execGraphNode: 'worker:ctx_dup_w1' })
   html = harness.drawer.innerHTML
   assert.ok(html.includes('cache hit ~90.9% · 5.00M read'))
   assert.ok(html.includes('cache written'))
@@ -372,23 +386,32 @@ test('Drawer Item 161: Tarefas com barra, PRONTO QUANDO recolhido e Auditoria no
   assert.ok(html.includes('class="done-num" aria-hidden="true">1</span>'))
   assert.ok(html.includes('class="done-num" aria-hidden="true">2</span>'))
 
-  assert.ok(html.includes('data-insights-audit-expanded="false"'))
-  assert.ok(html.includes('data-toggle-drawer-audit="1" aria-expanded="false"'))
-  assert.ok(html.includes('data-dom-key="drawer-insights-body" hidden'))
-  clickDrawerControl(harness, { toggleDrawerAudit: '1' })
-  html = harness.drawer.innerHTML
+  // Auditoria abre expandida por padrão e recolhe/expande via data-toggle-drawer-audit
   assert.ok(html.includes('data-insights-audit-expanded="true"'))
   assert.ok(html.includes('data-toggle-drawer-audit="1" aria-expanded="true"'))
   assert.equal(html.includes('data-dom-key="drawer-insights-body" hidden'), false)
+  assert.ok(html.includes('▾ Recolher'))
   assert.ok(
     html.indexOf('data-dom-key="exec-block:149"') < html.indexOf('data-dom-key="drawer-insights"')
   )
+  clickDrawerControl(harness, { toggleDrawerAudit: '1' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-insights-audit-expanded="false"'))
+  assert.ok(html.includes('data-toggle-drawer-audit="1" aria-expanded="false"'))
+  assert.ok(html.includes('data-dom-key="drawer-insights-body" hidden'))
+  assert.ok(html.includes('▸ Expandir'))
 
   await harness.updateSnapshot({})
   html = harness.drawer.innerHTML
   assert.ok(html.includes('data-drawer-done-state="expanded"'))
-  assert.ok(html.includes('data-insights-audit-expanded="true"'))
+  assert.ok(html.includes('data-insights-audit-expanded="false"'))
   assert.equal(html.includes('data-dom-key="drawer-done-body" hidden'), false)
+  assert.ok(html.includes('data-dom-key="drawer-insights-body" hidden'))
+
+  clickDrawerControl(harness, { toggleDrawerAudit: '1' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-insights-audit-expanded="true"'))
+  assert.ok(html.includes('data-toggle-drawer-audit="1" aria-expanded="true"'))
   assert.equal(html.includes('data-dom-key="drawer-insights-body" hidden'), false)
 
   clickDrawerControl(harness, { toggleDrawerDone: '1' })
@@ -396,6 +419,24 @@ test('Drawer Item 161: Tarefas com barra, PRONTO QUANDO recolhido e Auditoria no
   assert.ok(html.includes('data-drawer-done-state="collapsed"'))
   assert.ok(html.includes('data-dom-key="drawer-done-body" hidden'))
 
+  harness.closeDrawer()
+})
+
+test('Drawer Item 188: fechar o Drawer reabre a Auditoria expandida por padrão', async () => {
+  const harness = await prepareTest()
+  const fixture = handoffAndAuditFixture()
+  await harness.updateSnapshot({ bots: fixture.bots, items: fixture.items })
+  harness.responders.set(149, () => fixture.insights149)
+  harness.openItem(findItem(harness, 149))
+  await harness.flush()
+  clickDrawerControl(harness, { toggleDrawerAudit: '1' })
+  assert.ok(harness.drawer.innerHTML.includes('data-insights-audit-expanded="false"'))
+  harness.closeDrawer()
+  harness.openItem(findItem(harness, 149))
+  await harness.flush()
+  const reopened = harness.drawer.innerHTML
+  assert.ok(reopened.includes('data-insights-audit-expanded="true"'))
+  assert.equal(reopened.includes('data-dom-key="drawer-insights-body" hidden'), false)
   harness.closeDrawer()
 })
 
@@ -414,13 +455,21 @@ test('Drawer Item 161: EN traduz os novos elementos sem vazar strings PT-BR', as
     'Handoff → Orca-Dev',
     'Open chat ↗',
     'Ready when',
-    '▸ Expand',
+    '▾ Collapse',
     'Audit, Skills &amp; Time',
-    'Slicing: 3 stages detected · 2 workers launched · no formal manifesto',
+    '3 stages · 2 workers',
+    'No formal manifesto',
+    '0 prescribed',
+    'Surgical spec',
+    '0 truncated',
+    '2 long reads · OpenCode cutoff: 50 KB',
     'Completed workers',
     'In progress',
-    'Pending: Validator · CI',
-    'cache hit ~96.8% · 17.9M read'
+    'Waiting:',
+    '<span class="insights-pending-chip">Validator</span>',
+    '<span class="insights-pending-chip">CI</span>',
+    'cache hit ~96.8% · 17.9M read',
+    '>OK<'
   ]) {
     assert.ok(html.includes(expected), `EN ausente: ${expected}`)
   }
@@ -433,7 +482,11 @@ test('Drawer Item 161: EN traduz os novos elementos sem vazar strings PT-BR', as
     'Workers concluídos',
     'Em curso',
     'Pendentes:',
+    'Aguardando:',
     'Fatiamento:',
+    'Sem manifesto formal',
+    'Corte OpenCode',
+    'Truncado<',
     'cache hit ~96,8%',
     'lidos',
     'Workers acionados'

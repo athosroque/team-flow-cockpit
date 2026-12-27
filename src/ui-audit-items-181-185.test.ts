@@ -20,7 +20,7 @@ import {
   BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS,
   CLEAN_TREE_GEOMETRY_SELECTORS,
   GANTT_NARROW_BAR_PCT,
-  GANTT_TOOLTIP_GEOMETRY_VIEWPORTS,
+  GANTT_INSPECTOR_GEOMETRY_VIEWPORTS,
   HOST_FILTER_GEOMETRY_VIEWPORTS,
   HOST_FILTER_TOOLBAR_SELECTORS,
   INSIGHTS_TIME_SUM_TOLERANCE_PCT,
@@ -114,26 +114,8 @@ function ganttBlock(overrides = {}) {
     rect: { left: 50, top: 200, right: 396, bottom: 480, width: 346, height: 280 },
     viewportWidth: 420,
     rowCount: 2,
-    templateCount: 2,
-    templateKeys: ['worker:w1', 'worker:w2'],
-    tooltipCount: 1,
-    tooltip: {
-      selector: '.drawer .exec-graph-gantt > .exec-gantt-tooltip',
-      nodeId: 'worker:w1',
-      role: 'status',
-      ariaLive: 'polite',
-      hasInlineHandler: false,
-      nativeTitle: false,
-      rect: { left: 59, top: 360, right: 387, bottom: 470, width: 328, height: 110 },
-      clientWidth: 326,
-      scrollWidth: 326,
-      lines: [
-        { label: 'head', rect: { left: 70, top: 368, right: 376, bottom: 396 } },
-        { label: 'meta', rect: { left: 70, top: 401, right: 376, bottom: 416 } },
-        { label: 'context', rect: { left: 70, top: 420, right: 376, bottom: 450 } }
-      ],
-      occupiedRects: [{ label: 'row', rect: { left: 60, top: 210, right: 380, bottom: 230 } }]
-    },
+    templateCount: 0,
+    tooltipCount: 0,
     nativeTitles: [],
     bars: [
       { nodeId: 'worker:w1', widthPct: 28, hasTextEl: true, text: '13%', overflow: false },
@@ -148,7 +130,7 @@ function ganttBlock(overrides = {}) {
 }
 
 function ganttBlocksForViewports(overrides = {}) {
-  return GANTT_TOOLTIP_GEOMETRY_VIEWPORTS.map((viewport, index) =>
+  return GANTT_INSPECTOR_GEOMETRY_VIEWPORTS.map((viewport, index) =>
     ganttBlock({
       viewport,
       theme: index % 2 === 0 ? 'dark' : 'light',
@@ -163,7 +145,61 @@ function withGanttMutation(mutate) {
   )
 }
 
-test('Item 181 fixtures: Drawer Gantt cobre tooltip CSP-safe, multi-ondas, sem title nativo e temas claro/escuro 420/520/560/920', () => {
+function inspectorState(overrides = {}) {
+  return {
+    viewport: '420px',
+    theme: 'dark',
+    selector: '#drawer [data-exec-graph]',
+    dagRect: { left: 50, top: 200, right: 396, bottom: 700 },
+    drawerRect: { left: 10, top: 0, right: 410, bottom: 900 },
+    viewportWidth: 420,
+    hintCount: 1,
+    hintOpen: 'true',
+    hintText: 'Inspetor aberto — clique no nó novamente ou em × Fechar',
+    inspectorCount: 1,
+    inspector: {
+      nodeId: 'worker:ctx_ui143_orca_insights_w3',
+      kind: 'worker',
+      rect: { left: 59, top: 520, right: 387, bottom: 690, width: 328, height: 170 },
+      clientWidth: 326,
+      scrollWidth: 326,
+      bodyOverflow: false,
+      hasInlineHandler: false,
+      lines: [
+        { label: 'head', rect: { left: 60, top: 522, right: 386, bottom: 544 } },
+        { label: 'body', rect: { left: 60, top: 548, right: 386, bottom: 686 } }
+      ],
+      occupiedRects: [{ label: 'gantt', rect: { left: 50, top: 240, right: 396, bottom: 500 } }]
+    },
+    ...overrides
+  }
+}
+
+function inspectorStatesForViewports(overrides = {}) {
+  return GANTT_INSPECTOR_GEOMETRY_VIEWPORTS.flatMap((viewport, index) => {
+    const theme = index % 2 === 0 ? 'dark' : 'light'
+    return [
+      inspectorState({ viewport, theme, ...overrides }),
+      inspectorState({
+        viewport,
+        theme,
+        hintOpen: 'false',
+        hintText: 'Clique em um bot ou barra para abrir o Inspetor',
+        inspectorCount: 0,
+        inspector: null,
+        ...overrides
+      })
+    ]
+  })
+}
+
+function withInspectorMutation(mutate) {
+  return inspectorStatesForViewports().map((state, index) =>
+    index === 0 ? { ...state, ...(mutate(state) ?? {}) } : state
+  )
+}
+
+test('Item 188 fixtures: Drawer Gantt sem tooltip legado, Inspetor sob demanda e Auditoria Bento 420/520/560/920', () => {
   const scenarios = loadScenarios()
   const drawer = scenarios.find((scenario) => scenario.id === 'drawer-item-insights')
   const light = scenarios.find((scenario) => scenario.id === 'light-theme-and-en')
@@ -171,37 +207,65 @@ test('Item 181 fixtures: Drawer Gantt cobre tooltip CSP-safe, multi-ondas, sem t
   assert.ok(light)
   assert.equal(drawer.theme, 'dark')
   assert.equal(light.theme, 'light')
-  assert.deepEqual(drawer.drawerViewports, [420, 440, 520, 560, 920])
+  assert.deepEqual(drawer.drawerViewports, [420, 520, 560, 920])
   assert.deepEqual(light.drawerViewports, [420, 520, 560, 920])
 
-  const drawerCheckIds = [
+  const drawerChecks = [
     ...(drawer.checks ?? []),
     ...(drawer.secondaryPhases ?? []).flatMap((phase) => phase.checks ?? [])
-  ].map((check) => check.id)
+  ]
+  const drawerCheckIds = drawerChecks.map((check) => check.id)
   for (const id of [
-    'drawer-gantt-tooltip-csp-safe',
-    'drawer-gantt-tooltip-templates',
+    'drawer-gantt-no-legacy-tooltip',
+    'drawer-inspector-hint-open',
+    'drawer-exec-inspector',
     'drawer-gantt-labels-short',
     'drawer-gantt-narrow-bars-no-text',
     'drawer-gantt-wide-bar-text',
     'drawer-gantt-no-native-title',
-    'done-drawer-gantt-tooltip',
+    'done-drawer-gantt-no-legacy-tooltip',
+    'done-drawer-inspector-hint-closed',
+    'done-drawer-inspector-closed',
     'done-drawer-gantt-label-short',
-    'done-drawer-gantt-no-native-title'
+    'done-drawer-gantt-no-native-title',
+    'drawer-insights-kpi-cards',
+    'drawer-insights-reader-badge-worker',
+    'drawer-insights-reader-badge-handoff',
+    'drawer-insights-long-status-truncado',
+    'drawer-insights-long-status-ok',
+    'inspector-toggle-close-w4-closed',
+    'inspector-close-button-w4-closed',
+    'audit-reader-focus-worker-w1-inspector',
+    'audit-reader-focus-handoff-inspector',
+    'audit-reader-focus-long-read-w2-inspector'
   ]) {
-    assert.ok(drawerCheckIds.includes(id), `check Item 181 ausente: ${id}`)
+    assert.ok(drawerCheckIds.includes(id), `check Item 188 ausente: ${id}`)
+  }
+  for (const legacyId of [
+    'drawer-gantt-tooltip-csp-safe',
+    'drawer-gantt-tooltip-templates',
+    'done-drawer-gantt-tooltip'
+  ]) {
+    assert.equal(drawerCheckIds.includes(legacyId), false, `check legado ainda presente: ${legacyId}`)
   }
 
-  const tooltipCheck = drawer.checks.find((check) => check.id === 'drawer-gantt-tooltip-csp-safe')
-  assert.ok(tooltipCheck)
-  assert.ok(tooltipCheck.selector.includes('.exec-graph-gantt > .exec-gantt-tooltip[data-exec-gantt-tooltip="1"]'))
-  assert.deepEqual(tooltipCheck.attrs, {
-    role: 'status',
-    'aria-live': 'polite',
-    'data-tooltip-node': 'worker:ctx_ui143_orca_insights_w3'
-  })
-  assert.ok(tooltipCheck.textIncludes.includes('R4 · Micro-fix'))
-  assert.ok(tooltipCheck.textNotIncludes.includes('Concluído · Concluído'))
+  const legacyCheck = drawer.checks.find((check) => check.id === 'drawer-gantt-no-legacy-tooltip')
+  assert.ok(legacyCheck)
+  assert.equal(legacyCheck.maxCount, 0)
+  assert.ok(legacyCheck.selector.includes('.exec-gantt-tooltip'))
+  const hintOpen = drawer.checks.find((check) => check.id === 'drawer-inspector-hint-open')
+  assert.ok(hintOpen)
+  assert.deepEqual(hintOpen.attrs, { 'data-inspector-open': 'true' })
+  assert.ok(hintOpen.textIncludes.includes('Inspetor aberto — clique no nó novamente ou em × Fechar'))
+
+  const comparison = drawer.itemInsights.skills.comparison
+  assert.ok(comparison.some((skill) => skill.readers?.some((reader) => reader.kind === 'worker')))
+  assert.ok(comparison.some((skill) => skill.readers?.some((reader) => reader.kind === 'handoff')))
+  assert.ok(comparison.some((skill) => skill.status === 'unread'))
+  const longReads = drawer.itemInsights.skills.longReads
+  assert.ok(longReads.some((read) => read.truncated50k === true && read.outputBytes > 50 * 1024))
+  assert.ok(longReads.some((read) => read.truncated50k === false && read.outputBytes < 50 * 1024))
+  assert.ok(longReads.every((read) => Array.isArray(read.readers) && read.readers.length > 0))
 
   const labelsCheck = drawer.checks.find((check) => check.id === 'drawer-gantt-labels-short')
   assert.ok(labelsCheck)
@@ -213,23 +277,33 @@ test('Item 181 fixtures: Drawer Gantt cobre tooltip CSP-safe, multi-ondas, sem t
   assert.equal(drawer.checks.find((check) => check.id === 'drawer-gantt-no-native-title').maxCount, 0)
 
   const doneChecks = (drawer.secondaryPhases ?? []).flatMap((phase) => phase.checks ?? [])
-  const doneTooltip = doneChecks.find((check) => check.id === 'done-drawer-gantt-tooltip')
-  assert.ok(doneTooltip)
-  assert.ok(doneTooltip.textIncludes.includes('Concluído'))
-  assert.ok(doneTooltip.textNotIncludes.includes('Concluído · Concluído'))
+  const doneHint = doneChecks.find((check) => check.id === 'done-drawer-inspector-hint-closed')
+  assert.ok(doneHint)
+  assert.deepEqual(doneHint.attrs, { 'data-inspector-open': 'false' })
+  assert.ok(doneHint.textIncludes.includes('Clique em um bot ou barra para abrir o Inspetor'))
+  assert.equal(doneChecks.find((check) => check.id === 'done-drawer-inspector-closed').maxCount, 0)
   assert.equal(doneChecks.find((check) => check.id === 'done-drawer-gantt-no-native-title').maxCount, 0)
 
-  const lightPhase = (light.secondaryPhases ?? []).find(
-    (phase) => phase.id === 'drawer-gantt-tooltip-en'
-  )
-  assert.ok(lightPhase)
-  assert.deepEqual(lightPhase.clicks, ['[data-open-item="local:bot-platform-dev:401"]'])
-  const lightTooltip = lightPhase.checks.find((check) => check.id === 'light-drawer-gantt-tooltip-en')
-  assert.ok(lightTooltip)
-  assert.ok(lightTooltip.textIncludes.includes('R1 · Worker #1'))
-  assert.ok(lightTooltip.textIncludes.includes('● Working'))
-  assert.ok(lightTooltip.textNotIncludes.includes('Executando'))
-  assert.equal(lightPhase.checks.find((check) => check.id === 'light-drawer-gantt-no-native-title').maxCount, 0)
+  const lightChecks = [
+    ...(light.checks ?? []),
+    ...(light.secondaryPhases ?? []).flatMap((phase) => phase.checks ?? [])
+  ]
+  const lightCheckIds = lightChecks.map((check) => check.id)
+  for (const id of [
+    'light-drawer-no-legacy-tooltip',
+    'light-drawer-inspector-hint-closed',
+    'light-drawer-inspector-closed-default',
+    'light-drawer-inspector-hint-open',
+    'light-drawer-reader-badges-en',
+    'light-drawer-long-reads-en',
+    'light-drawer-inspector-green-en'
+  ]) {
+    assert.ok(lightCheckIds.includes(id), `check EN Item 188 ausente: ${id}`)
+  }
+  const lightHint = lightChecks.find((check) => check.id === 'light-drawer-inspector-hint-closed')
+  assert.ok(lightHint)
+  assert.ok(lightHint.textIncludes.includes('Click a bot or bar to open the Inspector'))
+  assert.equal(lightChecks.find((check) => check.id === 'light-drawer-inspector-closed-default').maxCount, 0)
 
   const workerTitles = drawer.itemInsights.workers.items.map((worker) => worker.title)
   assert.ok(workerTitles.some((title) => /Onda 1A/.test(title)))
@@ -238,98 +312,169 @@ test('Item 181 fixtures: Drawer Gantt cobre tooltip CSP-safe, multi-ondas, sem t
   assert.ok(workerTitles.some((title) => /Micro-fix/.test(title)))
 })
 
-test('Item 181 css-geometry: tooltip Gantt CSP-safe/in-bounds em 420/520/560/920 e temas claro/escuro', () => {
-  assert.deepEqual(GANTT_TOOLTIP_GEOMETRY_VIEWPORTS, ['420px', '520px', '560px', '920px'])
+test('Item 188 css-geometry: Inspetor sob demanda (fechado por padrão e aberto in-bounds) em 420/520/560/920 e temas claro/escuro', () => {
+  assert.deepEqual(GANTT_INSPECTOR_GEOMETRY_VIEWPORTS, ['420px', '520px', '560px', '920px'])
   assert.equal(GANTT_NARROW_BAR_PCT, 14)
 
-  const clean = evaluateCssGeometry(geometryInput({ ganttBlocks: ganttBlocksForViewports() }))
+  const clean = evaluateCssGeometry(
+    geometryInput({
+      ganttBlocks: ganttBlocksForViewports(),
+      inspectorStates: inspectorStatesForViewports()
+    })
+  )
   assert.equal(clean.ok, true)
   for (const id of [
-    'gantt-tooltip-csp-safe',
-    'gantt-tooltip-in-bounds',
+    'gantt-no-legacy-tooltip',
+    'gantt-inspector-hint',
+    'gantt-inspector-bounds',
     'gantt-no-native-title',
     'gantt-bars-no-truncated-text',
     'gantt-labels-short',
-    'gantt-tooltip-viewport-coverage'
+    'gantt-inspector-viewport-coverage'
   ]) {
     assert.equal(clean.results.find((item) => item.id === id)?.ok, true, id)
   }
-  assert.ok(
-    clean.results.find((item) => item.id === 'gantt-tooltip-viewport-coverage')?.detail.includes('temas=dark, light')
-  )
+  const coverage = clean.results.find((item) => item.id === 'gantt-inspector-viewport-coverage')
+  assert.ok(coverage?.detail.includes('temas=dark, light'))
+  assert.ok(coverage?.detail.includes('abertos=4 fechados=4'))
 
-  const missingTooltip = evaluateCssGeometry(
-    geometryInput({ ganttBlocks: withGanttMutation(() => ({ tooltipCount: 0, tooltip: null })) })
+  const legacyTooltip = evaluateCssGeometry(
+    geometryInput({
+      ganttBlocks: withGanttMutation(() => ({ tooltipCount: 1 })),
+      inspectorStates: inspectorStatesForViewports()
+    })
   )
-  assert.equal(missingTooltip.ok, false)
-  assert.ok(missingTooltip.issues.some((issue) => issue.rule === 'gantt-tooltip-csp-safe'))
+  assert.equal(legacyTooltip.ok, false)
+  assert.ok(legacyTooltip.issues.some((issue) => issue.rule === 'gantt-no-legacy-tooltip'))
+
+  const legacyTemplate = evaluateCssGeometry(
+    geometryInput({
+      ganttBlocks: withGanttMutation(() => ({ templateCount: 2 })),
+      inspectorStates: inspectorStatesForViewports()
+    })
+  )
+  assert.equal(legacyTemplate.ok, false)
+  assert.ok(legacyTemplate.issues.some((issue) => issue.rule === 'gantt-no-legacy-tooltip'))
+
+  const missingHint = evaluateCssGeometry(
+    geometryInput({
+      ganttBlocks: ganttBlocksForViewports(),
+      inspectorStates: withInspectorMutation(() => ({ hintCount: 0 }))
+    })
+  )
+  assert.equal(missingHint.ok, false)
+  assert.ok(missingHint.issues.some((issue) => issue.rule === 'gantt-inspector-hint'))
+
+  const hintMismatch = evaluateCssGeometry(
+    geometryInput({
+      ganttBlocks: ganttBlocksForViewports(),
+      inspectorStates: withInspectorMutation(() => ({ hintOpen: 'false' }))
+    })
+  )
+  assert.equal(hintMismatch.ok, false)
+  assert.ok(hintMismatch.issues.some((issue) => issue.rule === 'gantt-inspector-hint'))
+
+  const duplicateInspector = evaluateCssGeometry(
+    geometryInput({
+      ganttBlocks: ganttBlocksForViewports(),
+      inspectorStates: withInspectorMutation(() => ({ inspectorCount: 2 }))
+    })
+  )
+  assert.equal(duplicateInspector.ok, false)
+  assert.ok(duplicateInspector.issues.some((issue) => issue.rule === 'gantt-inspector-hint'))
 
   const inlineHandler = evaluateCssGeometry(
     geometryInput({
-      ganttBlocks: ganttBlocksForViewports().map((block, index) =>
-        index === 0 ? { ...block, tooltip: { ...block.tooltip, hasInlineHandler: true } } : block
-      )
+      ganttBlocks: ganttBlocksForViewports(),
+      inspectorStates: withInspectorMutation((state) => ({
+        inspector: { ...state.inspector, hasInlineHandler: true }
+      }))
     })
   )
   assert.equal(inlineHandler.ok, false)
-  assert.ok(inlineHandler.issues.some((issue) => issue.rule === 'gantt-tooltip-csp-safe'))
+  assert.ok(inlineHandler.issues.some((issue) => issue.rule === 'gantt-inspector-hint'))
 
-  const outsideContainer = evaluateCssGeometry(
+  const outsideDag = evaluateCssGeometry(
     geometryInput({
-      ganttBlocks: ganttBlocksForViewports().map((block, index) =>
-        index === 0
-          ? {
-              ...block,
-              tooltip: {
-                ...block.tooltip,
-                rect: { left: 30, top: 360, right: 420, bottom: 470, width: 390, height: 110 }
-              }
-            }
-          : block
-      )
+      ganttBlocks: ganttBlocksForViewports(),
+      inspectorStates: withInspectorMutation((state) => ({
+        inspector: {
+          ...state.inspector,
+          rect: { left: 30, top: 520, right: 420, bottom: 690, width: 390, height: 170 }
+        }
+      }))
     })
   )
-  assert.equal(outsideContainer.ok, false)
-  assert.ok(outsideContainer.issues.some((issue) => issue.rule === 'gantt-tooltip-in-bounds'))
+  assert.equal(outsideDag.ok, false)
+  assert.ok(outsideDag.issues.some((issue) => issue.rule === 'gantt-inspector-bounds'))
 
-  const tooltipOverflow = evaluateCssGeometry(
+  const inspectorOverflow = evaluateCssGeometry(
     geometryInput({
-      ganttBlocks: ganttBlocksForViewports().map((block, index) =>
-        index === 0
-          ? { ...block, tooltip: { ...block.tooltip, scrollWidth: 340, clientWidth: 326 } }
-          : block
-      )
+      ganttBlocks: ganttBlocksForViewports(),
+      inspectorStates: withInspectorMutation((state) => ({
+        inspector: { ...state.inspector, scrollWidth: 340, clientWidth: 326 }
+      }))
     })
   )
-  assert.equal(tooltipOverflow.ok, false)
-  assert.ok(tooltipOverflow.issues.some((issue) => issue.rule === 'gantt-tooltip-in-bounds'))
+  assert.equal(inspectorOverflow.ok, false)
+  assert.ok(inspectorOverflow.issues.some((issue) => issue.rule === 'gantt-inspector-bounds'))
+
+  const bodyOverflow = evaluateCssGeometry(
+    geometryInput({
+      ganttBlocks: ganttBlocksForViewports(),
+      inspectorStates: withInspectorMutation((state) => ({
+        inspector: { ...state.inspector, bodyOverflow: true }
+      }))
+    })
+  )
+  assert.equal(bodyOverflow.ok, false)
+  assert.ok(bodyOverflow.issues.some((issue) => issue.rule === 'gantt-inspector-bounds'))
 
   const collidingLines = evaluateCssGeometry(
     geometryInput({
-      ganttBlocks: ganttBlocksForViewports().map((block, index) =>
-        index === 0
-          ? {
-              ...block,
-              tooltip: {
-                ...block.tooltip,
-                lines: [
-                  { label: 'a', rect: { left: 70, top: 368, right: 376, bottom: 400 } },
-                  { label: 'b', rect: { left: 70, top: 390, right: 376, bottom: 420 } }
-                ]
-              }
-            }
-          : block
-      )
+      ganttBlocks: ganttBlocksForViewports(),
+      inspectorStates: withInspectorMutation((state) => ({
+        inspector: {
+          ...state.inspector,
+          lines: [
+            { label: 'a', rect: { left: 70, top: 540, right: 376, bottom: 580 } },
+            { label: 'b', rect: { left: 70, top: 560, right: 376, bottom: 600 } }
+          ]
+        }
+      }))
     })
   )
   assert.equal(collidingLines.ok, false)
-  assert.ok(collidingLines.issues.some((issue) => issue.rule === 'gantt-tooltip-in-bounds'))
+  assert.ok(
+    collidingLines.issues.some(
+      (issue) => issue.rule === 'gantt-inspector-bounds' && issue.message.includes('colisão entre linhas')
+    )
+  )
+
+  const collidingSibling = evaluateCssGeometry(
+    geometryInput({
+      ganttBlocks: ganttBlocksForViewports(),
+      inspectorStates: withInspectorMutation((state) => ({
+        inspector: {
+          ...state.inspector,
+          occupiedRects: [{ label: 'legend', rect: { left: 50, top: 600, right: 396, bottom: 640 } }]
+        }
+      }))
+    })
+  )
+  assert.equal(collidingSibling.ok, false)
+  assert.ok(
+    collidingSibling.issues.some(
+      (issue) => issue.rule === 'gantt-inspector-bounds' && issue.message.includes('colisão com legend')
+    )
+  )
 
   const nativeTitle = evaluateCssGeometry(
     geometryInput({
       ganttBlocks: withGanttMutation(() => ({
         nativeTitles: [{ selector: '[data-exec-gantt-row]', title: 'Concluído · Concluído' }]
-      }))
+      })),
+      inspectorStates: inspectorStatesForViewports()
     })
   )
   assert.equal(nativeTitle.ok, false)
@@ -339,7 +484,8 @@ test('Item 181 css-geometry: tooltip Gantt CSP-safe/in-bounds em 420/520/560/920
     geometryInput({
       ganttBlocks: withGanttMutation(() => ({
         bars: [{ nodeId: 'worker:w2', widthPct: 12, hasTextEl: true, text: '4..', overflow: false }]
-      }))
+      })),
+      inspectorStates: inspectorStatesForViewports()
     })
   )
   assert.equal(narrowBarText.ok, false)
@@ -350,7 +496,8 @@ test('Item 181 css-geometry: tooltip Gantt CSP-safe/in-bounds em 420/520/560/920
     geometryInput({
       ganttBlocks: withGanttMutation(() => ({
         labels: [{ nodeId: 'worker:w1', text: '4..', truncatedAscii: true }]
-      }))
+      })),
+      inspectorStates: inspectorStatesForViewports()
     })
   )
   assert.equal(truncatedLabel.ok, false)
@@ -358,11 +505,42 @@ test('Item 181 css-geometry: tooltip Gantt CSP-safe/in-bounds em 420/520/560/920
 
   const partialCoverage = evaluateCssGeometry(
     geometryInput({
-      ganttBlocks: ganttBlocksForViewports().filter((block) => block.viewport !== '920px')
+      ganttBlocks: ganttBlocksForViewports(),
+      inspectorStates: inspectorStatesForViewports().filter((state) => state.viewport !== '920px')
     })
   )
   assert.equal(partialCoverage.ok, false)
-  assert.ok(partialCoverage.issues.some((issue) => issue.rule === 'gantt-tooltip-viewport-coverage'))
+  assert.ok(partialCoverage.issues.some((issue) => issue.rule === 'gantt-inspector-viewport-coverage'))
+
+  const alwaysOpen = evaluateCssGeometry(
+    geometryInput({
+      ganttBlocks: ganttBlocksForViewports(),
+      inspectorStates: inspectorStatesForViewports().filter((state) => state.inspectorCount === 1)
+    })
+  )
+  assert.equal(alwaysOpen.ok, false)
+  assert.ok(
+    alwaysOpen.issues.some(
+      (issue) =>
+        issue.rule === 'gantt-inspector-viewport-coverage' &&
+        issue.message.includes('estado fechado por padrão')
+    )
+  )
+
+  const neverOpen = evaluateCssGeometry(
+    geometryInput({
+      ganttBlocks: ganttBlocksForViewports(),
+      inspectorStates: inspectorStatesForViewports().filter((state) => state.inspectorCount === 0)
+    })
+  )
+  assert.equal(neverOpen.ok, false)
+  assert.ok(
+    neverOpen.issues.some(
+      (issue) =>
+        issue.rule === 'gantt-inspector-viewport-coverage' &&
+        issue.message.includes('nenhum Inspetor aberto')
+    )
+  )
 })
 
 test('Item 182 fixtures: 7 correções cobertas por checks objetivos em drawer-item-insights e light-theme-and-en', () => {
@@ -428,7 +606,8 @@ test('Item 182 fixtures: 7 correções cobertas por checks objetivos em drawer-i
   assert.ok(donePending.textNotIncludes.includes('CI'))
   const doneTime = drawerChecks.find((check) => check.id === 'done-insights-time-no-ci')
   assert.ok(doneTime)
-  assert.ok(doneTime.textNotIncludes.includes('Pendentes: CI'))
+  assert.ok(doneTime.textNotIncludes.includes('CI'))
+  assert.ok(doneTime.textNotIncludes.includes('Pendentes:'))
   const trailingArrow = drawerChecks.find(
     (check) => check.id === 'drawer-participants-no-trailing-arrow'
   )

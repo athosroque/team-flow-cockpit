@@ -33,9 +33,9 @@ export function buildDrawerItemInsights() {
     itemInsights,
     itemInsightsByNumber: { '172': doneInsights },
     doneHistoryItems,
-    drawerViewports: [NARROW_WIDTH, 440, 520, DRAWER_MID_WIDTH, WIDE_WIDTH],
+    drawerViewports: [NARROW_WIDTH, 520, DRAWER_MID_WIDTH, WIDE_WIDTH],
     setup: {
-      clickAfterProbes: ['[data-toggle-drawer-done="1"]', '[data-toggle-drawer-audit="1"]']
+      clickAfterProbes: ['[data-toggle-drawer-done="1"]']
     },
     secondaryPhases: buildDrawerItemInsightsPhases(),
     expectedBotIds: ['bot-orca-insights', 'bot-orca-dev', 'bot-orca-validador'],

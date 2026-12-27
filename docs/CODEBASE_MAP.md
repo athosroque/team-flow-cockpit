@@ -4,19 +4,19 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 
 ## Entrada e painel
 
-- src/worker.ts: `activate(orca)`, `gather`, `publishSnapshot`, `collectDoneHistory`; ≤256 KiB, `MAX_WORKER_SHOWS=6`, `MAX_BOT_CHATS=24`. Delega a worker/ (context, history-alerts, rpc-handlers, snapshot-publish).
-- src/panel-frame.ts: `initPanelState()`/`bindPanelEvents()`, boot `load()`; panel-source-helper.ts agrega módulos; panel-css-helper.ts agrega panel-css/.
+- src/worker.ts: activate(orca)/gather/publishSnapshot/collectDoneHistory; ≤256 KiB, MAX_WORKER_SHOWS=6, MAX_BOT_CHATS=24; worker/ (context, history-alerts, rpc-handlers, snapshot-publish).
+- src/panel-frame.ts: initPanelState()/bindPanelEvents(), boot load(); panel-source-helper.ts/panel-css-helper.ts agregam módulos e panel-css/ (8 partes).
 - src/panel/*.ts — 20 módulos + subpastas (zero ciclos):
-  - Bot Card: bot-card.ts (botCard/botCompactCard) + bot-card-activity.ts + bot-delegation.ts (pill/dropdown/elapsed) + chat-parent.ts (chatParentBarHtml/chatParentOriginKind/elapsed).
+  - Bot Card: bot-card.ts (botCard/botCompactCard) + bot-card-activity.ts + bot-delegation.ts + chat-parent.ts (chatParentBarHtml/chatParentOriginKind).
   - Item Drawer: item-drawer.ts (renderDrawer/closeDrawer) + item-drawer-parts.ts + item-drawer-parts/ (header-participants, tokens-cost-view, execution-list, execution-rows) + execution-graph.ts (DAG) + execution-graph/ (graph-gantt, inspector-metrics, inspector-rows).
   - Worker thread: worker-thread.ts + worker-thread/ (worker-card, worker-line).
   - Telemetria/DOM: telemetry-dom.ts (currentViewKey/patchTelemetryDom, in-place).
   - Base: state.ts (PanelState), shared.ts (esc/pills/panelStrings), time-format.ts, worker-lookup.ts.
   - Demais: charts.ts (dispatchUsageHtml, Base + Δ), board-views.ts, task-checklist.ts, top-bar.ts, render.ts, actions.ts, events.ts.
 - src/types.ts (barrel) + types/ (snapshot-protocol-config, bots-sessions-telemetry, items-flow-insights).
-- src/panel.html/panel.css — iframe CSP, temas claro/escuro; protocol/types — contrato; #187 sem Legenda/Diagnóstico
+- src/panel.html/panel.css — CSP, temas claro/escuro; protocol/types — contrato; #187 sem Legenda/Diagnóstico
 - Chat/Home (145/148/158): Opção C Home limpa; recentNonHomeChat; chat-origin.ts (resolveChatOrigin, Passado por/Sent by).
-- #162/#167/#169: truncatePedidoText/friendlyWorkerTag; worker 3 linhas; DAG SVG + toggle Grafo|Lista/inspetor; expandedThreadCharts resetam em pagehide.
+- #162/#167/#169: truncatePedidoText/friendlyWorkerTag; worker 3 linhas; DAG SVG + toggle Grafo|Lista/inspetor; expandedThreadCharts reset pagehide.
 - #170-#173: chat-pai Handoff/Chat (.bot-chat-children[data-chat-kind]); normalizeStatusKey/questionPreview, Needs you âmbar; Finalizados, Drawer/Grafo 4/4, PR MERGED, participantes, avatar SVG, ctx%.
 - #174/#175: stripRedundantItemTitlePrefix; originSessionId→.bot-secondary-chat-link/-origin-link; foco focusWorkerSessionTerminal/workspace.open; MAX_TASK_TITLE_CHARS 200.
 - #176/#177: BFS MAX_DELEGATION_DEPTH=3; Validador; ui-audit 420/520/560/920px; barra-pai→children→details; workerTerminalOutcome/workerDoneReturnDispatchIds.
@@ -24,32 +24,33 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 - #168/#180/#181: `round-details-reader.ts` (`rounds:details`); `snapshot-codec.ts` (S5); isolamento `dispatchId`/`sessionId`; open-actions `data-agent-session-id`; Gantt `.exec-gantt-tooltip` CSP-safe, `EXEC_GANTT_MIN_CTX_LABEL_PCT = 14`.
 - #182-#185: intervalo ≤ effectiveMs; Gantt clique-only; topbar sem ↻; gavetas Filtros (`filtersDrawerOpen`)/Esteira (`esteiraVisibility`, `resolveEsteiraOpen`); `syncTopBarNeedsChipDom`; topbar 1 linha >=560px; `resolveExecutionNodePeakContext`; ui-audit `evaluateTopBarGeometry`/`topbar-single-line`/`participant-arrow-coupled`/`insights-time-sum-100`.
 - #190: itemEffectiveTime (coerente com Drawer) na pílula/topo/barra-pai (`bot-chat-parent-elapsed`); workerLastActivityAtMs=max(lastOutput,lastRound,lastTool,sessionUpdated) evita falso `Sem saída`.
+- #188: Inspetor sob demanda sem `.exec-gantt-tooltip` (data-audit-focus-node; some em Lista); Auditoria Bento aberta por padrão com leitores clicáveis (item-insights-view/audit-bento.ts, corte 50 KiB); item-insights-reader/antigravity-reads.ts; ui-audit 4×temas.
 - #189: model-pricing.ts (tarifa pública verificável, sem inventada); cost-breakdown.ts (OpenCode real, Antigravity sem tarifa, Home isolada); tokens-cost-view.ts (TOKENS & CUSTO).
 
 ## Dados críticos
 
 - src/data/chat-parent.ts — buildChatHierarchy/chatParentKindFor/chatParentContextLabel/chatParentTimeLabel.
 - src/data/bot-card-activity.ts — deriveBotCardActivity/deriveBotCardRecentCollapse/deriveBotCardHomeCollapse/formatHomeDonutScopeText/isRunningExecution.
-- src/data/bot-card-delegation.ts — deriveBotActiveDelegations/MAX_VISIBLE_DELEGATION_TARGETS = 2; BotDelegationLiveLine; elapsed total/entry.
-- src/data/item-insights-view.ts — insightWorkerDisplay/insightWorkerMetaHtml/renderItemInsightsHtml.
+- src/data/bot-card-delegation.ts — deriveBotActiveDelegations/MAX_VISIBLE_DELEGATION_TARGETS = 2; BotDelegationLiveLine; itemEffectiveTime.
+- src/data/item-insights-view.ts — insightWorkerDisplay/insightWorkerMetaHtml/renderItemInsightsHtml; item-insights-view/audit-bento.ts.
 - src/data/item-flow.ts — matchBotByExactToken/extractBotFolderFromPath/resolveHandoffTargetBot/resolveItemFlowBots/resolveItemParticipants.
 - src/data/execution-graph.ts — buildExecutionGraph/selectInitialExecutionNodeId/truncateGraphText/resolveWorkerAgentIconSrc/EXEC_GRAPH_WIDTH = 432; execution-graph/ (build, gantt, layout, model).
 - src/data/i18n.ts — resolvePanelLocale/getPanelStrings/translateUiTextToEnglish/translatePanelDomToEnglish; i18n/ (strings-ptbr, strings-en).
-- src/data/dom-patch.ts — patchContainerHtml/morphChildren/morphElement/syncElementAttributes (template/CSP).
+- src/data/dom-patch.ts — patchContainerHtml/morphChildren/morphElement/syncElementAttributes.
 - scripts/ui-audit-fixtures.mjs — `loadScenarios()` (8); ui-audit-fixtures/ — shared.mjs + bot-card-visibility/ + drawer-item-insights/.
-- scripts/test-file.mjs — runner focado; scripts/ui-audit.mjs — harness (--out-dir/--scenario); ui-audit/ + ui-audit-checks/ (shared, click-*, css-geometry, geometry-*, anti-duplication, bridge/chromium/deps/report).
+- scripts/test-file.mjs — runner focado; scripts/ui-audit.mjs — harness; ui-audit/ + ui-audit-checks/ (shared, click-*, css-geometry, geometry-*, anti-duplication, bridge/chromium/deps/report).
 
 ## Outros módulos src/data/
 
-- Snapshot/infra: graph-builder.ts + graph-builder/ (chat-model, items-flow, snapshot-budget, snapshot-build, snapshot-wire, timeline, worker-live, workers), json-snapshot.ts, local-runtime.ts, brt-time.ts, view-helpers.ts + view-helpers/ (metrics-attention, status-titles).
-- Bots/telemetria: bot-fs-reader/bot-registry/bot-view/bot-drag/model-context/local-usage (+ local-usage/: items-aggregation, read-local-usage, rounds-cache, sqlite-readers)/usage-enrich/usage-format/usage-rounds/opencode-config/agent-icons/antigravity-telemetry/remote-bot-avatars.
-- Workers/itens: item-delegations/item-insights-parser (+ /: skills, stages, time)/item-insights-reader (+ /: identities, store, telemetry)/handoff-view/worker-report-view/worker-report-reader/worker-tool-log/subcard-view/agent-mail/pedido-text/chat-origin/terminal-peek-view/open-actions/open-feedback/orca-cli-bridge (+ /: bridge-catalog, bridge-core, cli-binary, cli-parsers)/orca-session/diagnostics-export/drawer-text/task-checklist-view/session-tasks/root-worktree-workers.
+- Snapshot/infra: graph-builder.ts + graph-builder/ (chat-model,items-flow,snapshot-budget,snapshot-build,snapshot-wire,timeline,worker-live,workers), json-snapshot.ts, local-runtime.ts, brt-time.ts, view-helpers.ts + view-helpers/ (metrics-attention,status-titles).
+- Bots/telemetria: bot-fs-reader/bot-registry/bot-view/bot-drag/model-context/local-usage (+/: items-aggregation,read-local-usage,rounds-cache,sqlite-readers)/usage-enrich/usage-format/usage-rounds/opencode-config/agent-icons/antigravity-telemetry/remote-bot-avatars.
+- Workers/itens: item-delegations/item-insights-parser (+/: skills,stages,time)/item-insights-reader (+/: antigravity-reads,identities,store,telemetry)/handoff-view/worker-report-view/worker-report-reader/worker-tool-log/subcard-view/agent-mail/pedido-text/chat-origin/terminal-peek-view/open-actions/open-feedback/orca-cli-bridge (+/: bridge-catalog,bridge-core,cli-binary,cli-parsers)/orca-session/diagnostics-export/drawer-text/task-checklist-view/session-tasks/root-worktree-workers.
 - Esteira/feed/busca: esteira-classificacao/kanban-esteira/backlog-esteira/done-history/pr-ci-filters/activity-feed (+ /: events, outcomes, resolver)/activity-view/cockpit-search/system-metrics/worker-alerts/png.
 
 ## Scripts e Testes
 
 - scripts/ui-audit-checks.mjs — BATTERY_IDS + evaluate* (ClickContract/CssGeometry/AntiDuplication/TopBar/I18nPayload).
-- scripts/ui-audit-mosaic.mjs — MOSAIC_WIDTH = 1800, planMosaicRows, buildMosaicHtml, renderMosaicPng.
+- scripts/ui-audit-mosaic.mjs — MOSAIC_WIDTH = 1800,planMosaicRows,buildMosaicHtml,renderMosaicPng.
 - src/**/*.test.ts e src/**/*.dom.test.ts — node:test via `orca plugin test .`.
 - Suítes: ui-audit*, panel-frame*, graph-builder-*, bot-card-visibility*, item190-*, item-insights-reader*, local-usage*, orca-cli-bridge*, lote-a/b/c*, panel-css-integrity*, worker*; helpers *-test-helpers.
 

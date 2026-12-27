@@ -333,6 +333,31 @@ export interface PanelStrings {
   tokensTooltipHandoffCount: (count: number) => string
   principalSharedHomeExcluded: string
   principalNoTokensTitle: string
+  execInspectorHintOpen: string
+  execInspectorHintOpenState: string
+  execInspectorClose: string
+  execInspectorCloseAria: string
+  insightsKpiSlicingLabel: string
+  insightsKpiSlicingValue: (stages: number, workers: number) => string
+  insightsKpiManifestoApplied: string
+  insightsKpiNoManifesto: string
+  insightsManifestoDetails: (count: number) => string
+  insightsKpiSkillsLabel: string
+  insightsKpiSkillsReadValue: (read: number, total: number) => string
+  insightsKpiSkillsExtraValue: (count: number) => string
+  insightsKpiSkillsPrescribedNone: string
+  insightsKpiSkillsAdherence: (pct: number, readers: number) => string
+  insightsKpiSkillsSurgicalSpec: string
+  insightsKpiFilesLabel: string
+  insightsKpiFilesTruncated: (count: number) => string
+  insightsKpiLongReadsSub: (count: number) => string
+  insightsKpiCutNote: string
+  insightsTimeEffectiveNote: string
+  insightsTimeWaitingLabel: string
+  insightsSkillsSubNote: string
+  insightsReaderOpenTitle: (label: string) => string
+  insightsLongStatusTruncated: string
+  insightsLongStatusOk: string
 }
 
 export const PT_BR: PanelStrings = {
@@ -679,5 +704,36 @@ export const PT_BR: PanelStrings = {
   tokensTooltipHandoffCount: (count) =>
     `${count} sessão(ões) de handoff incluída(s) no total, sem duplicação`,
   principalSharedHomeExcluded: 'Home compartilhada excluída da soma do item',
-  principalNoTokensTitle: 'Sem sessão nativa/tokens do bot principal nesta janela'
+  principalNoTokensTitle: 'Sem sessão nativa/tokens do bot principal nesta janela',
+  execInspectorHintOpen: 'Clique em um bot ou barra para abrir o Inspetor',
+  execInspectorHintOpenState: 'Inspetor aberto — clique no nó novamente ou em × Fechar',
+  execInspectorClose: '× Fechar',
+  execInspectorCloseAria: 'Fechar Inspetor',
+  insightsKpiSlicingLabel: 'Fatiamento',
+  insightsKpiSlicingValue: (stages, workers) =>
+    `${stages} ${stages === 1 ? 'estágio' : 'estágios'} · ${workers} ${workers === 1 ? 'worker' : 'workers'}`,
+  insightsKpiManifestoApplied: 'Manifesto aplicado',
+  insightsKpiNoManifesto: 'Sem manifesto formal',
+  insightsManifestoDetails: (count) => `Estágios do manifesto (${count})`,
+  insightsKpiSkillsLabel: 'Skills',
+  insightsKpiSkillsReadValue: (read, total) =>
+    `${read} / ${total} ${total === 1 ? 'lida' : 'lidas'}`,
+  insightsKpiSkillsExtraValue: (count) => `${count} ${count === 1 ? 'extra' : 'extras'}`,
+  insightsKpiSkillsPrescribedNone: '0 prescritas',
+  insightsKpiSkillsAdherence: (pct, readers) => {
+    const suffix = readers > 0 ? ` · ${readers} ${readers === 1 ? 'leitor' : 'leitores'}` : ''
+    return `${pct}% aderência${suffix}`
+  },
+  insightsKpiSkillsSurgicalSpec: 'Spec cirúrgica',
+  insightsKpiFilesLabel: 'Arquivos > 50 KB',
+  insightsKpiFilesTruncated: (count) => `${count} ${count === 1 ? 'truncado' : 'truncados'}`,
+  insightsKpiLongReadsSub: (count) =>
+    `${count} ${count === 1 ? 'leitura longa' : 'leituras longas'}`,
+  insightsKpiCutNote: 'Corte OpenCode: 50 KB',
+  insightsTimeEffectiveNote: '100% sobre tempo efetivo',
+  insightsTimeWaitingLabel: 'Aguardando:',
+  insightsSkillsSubNote: 'Clique em um leitor para abrir o Inspetor',
+  insightsReaderOpenTitle: (label) => `Abrir Inspetor em ${label}`,
+  insightsLongStatusTruncated: 'Truncado',
+  insightsLongStatusOk: 'OK'
 }

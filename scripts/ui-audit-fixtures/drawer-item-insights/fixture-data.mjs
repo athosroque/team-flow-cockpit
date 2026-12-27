@@ -469,7 +469,12 @@ export function buildDrawerItemInsightsData() {
           truncated50k: false,
           partial: false,
           maxOutputBytes: 18_432,
-          sourceTools: ['read']
+          sourceTools: ['read'],
+          readers: [
+            { label: 'W#1', kind: 'worker', dispatchId: dispatchW1 },
+            { label: 'W#2', kind: 'worker', dispatchId: dispatchW2 },
+            { label: 'Orca-Dev', kind: 'handoff', botId: 'bot-orca-dev', botName: 'Orca-Dev' }
+          ]
         },
         {
           name: 'verify-changes',
@@ -479,7 +484,8 @@ export function buildDrawerItemInsightsData() {
           truncated50k: true,
           partial: false,
           maxOutputBytes: 61_440,
-          sourceTools: ['skill']
+          sourceTools: ['skill'],
+          readers: [{ label: 'Orca-Dev', kind: 'handoff', botId: 'bot-orca-dev', botName: 'Orca-Dev' }]
         },
         {
           name: 'design-review',
@@ -499,7 +505,8 @@ export function buildDrawerItemInsightsData() {
           truncated50k: false,
           partial: true,
           maxOutputBytes: 28_672,
-          sourceTools: ['read']
+          sourceTools: ['read'],
+          readers: [{ label: 'W#2', kind: 'worker', dispatchId: dispatchW2 }]
         }
       ],
       longReads: [
@@ -511,7 +518,11 @@ export function buildDrawerItemInsightsData() {
           truncated50k: false,
           readAtMs: minutesAgo(44),
           count: 2,
-          sources: ['W#1', 'W#2']
+          sources: ['W#1', 'W#2'],
+          readers: [
+            { label: 'W#1', kind: 'worker', dispatchId: dispatchW1 },
+            { label: 'W#2', kind: 'worker', dispatchId: dispatchW2 }
+          ]
         },
         {
           sessionId: 'a1430001-0000-4000-8000-000000000002',
@@ -521,7 +532,8 @@ export function buildDrawerItemInsightsData() {
           truncated50k: true,
           readAtMs: minutesAgo(22),
           count: 1,
-          sources: ['W#2']
+          sources: ['W#2'],
+          readers: [{ label: 'W#2', kind: 'worker', dispatchId: dispatchW2 }]
         }
       ]
     },
