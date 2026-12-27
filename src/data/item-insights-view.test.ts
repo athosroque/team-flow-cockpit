@@ -166,6 +166,31 @@ test('item-insights-view: tempo separa concluídos, em curso e coordenação e a
   assert.equal(enHtml.includes('Pendentes:'), false)
 })
 
+test('Item 185: fatia curta do Validador (45s) aparece na barra/legenda sem Pendentes: Validador', () => {
+  const pt = getPanelStrings('pt-BR')
+  const insights = baseInsights({
+    time: {
+      totalMs: 600_000,
+      executionDurationMs: 600_000,
+      workersCompletedMs: 510_000,
+      coordinationMs: 45_000,
+      pendingPhases: ['validator'],
+      overlapsResolvedByUnion: false,
+      buckets: [
+        { key: 'workers', ms: 510_000, pct: 85, intervalCount: 1 },
+        { key: 'validator', ms: 45_000, pct: 7.5, intervalCount: 1 },
+        { key: 'coordination', ms: 45_000, pct: 7.5, intervalCount: 1 }
+      ]
+    }
+  })
+  const html = renderItemInsightsHtml({ loading: false, insights }, pt)
+  assert.ok(html.includes('insights-time-seg is-validator'))
+  assert.ok(html.includes('data-time-bucket="validator"'))
+  assert.ok(html.includes('45s · 7,5%'))
+  assert.equal(html.includes('Pendentes: Validador'), false)
+  assert.equal(html.includes('insights-time-pending'), false)
+})
+
 test('item-insights-view: auditoria explica tempo corrido vs ativo em tools sem contradição', () => {
   const pt = getPanelStrings('pt-BR')
   const en = getPanelStrings('en')

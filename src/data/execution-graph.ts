@@ -34,13 +34,14 @@ import {
   formatDispatchDuration,
   formatDurationCoarse,
   formatDurationPrecise,
-  formatTokenCount,
   itemDurationMs
 } from './usage-format'
 import {
   cacheHitRate,
   effectiveContextCap,
+  formatContextPercent,
   formatRoundCount,
+  formatRoundToken,
   type CacheHitTone
 } from './usage-rounds'
 import {
@@ -95,6 +96,59 @@ export function executionGraphContextTone(
 ): ExecutionGraphContextTone {
   return executionGraphContextAlert(peakPct, hasCacheMiss) ? 'amber' : 'green'
 }
+
+export interface ExecutionGraphPeakContext {
+  tokens: number
+  pct?: number
+  tokensText: string
+  pctText: string
+}
+
+/** Formatação única do pico de contexto (Gantt + Inspetor): mesmo valor, mesmo texto e mesmo percentual. */
+export function formatExecutionPeakContext(
+  tokens: number | null | undefined,
+  contextLimit: number | null | undefined
+): ExecutionGraphPeakContext | undefined {
+  const peak = finiteNonNegative(tokens)
+  if (peak === undefined) return undefined
+  const limit = finiteNonNegative(contextLimit)
+  const pct = limit !== undefined && limit > 0 ? (peak / limit) * 100 : undefined
+  return {
+    tokens: peak,
+    ...(pct !== undefined ? { pct } : {}),
+    tokensText: formatRoundToken(peak),
+    pctText: pct !== undefined && limit !== undefined ? formatContextPercent(peak, limit) : '—'
+  }
+}
+
+export function executionNodePeakSeries(
+  node: Pick<ExecutionGraphNode, 'rounds' | 'delegatedSession' | 'usage'>
+): TokenRoundSeries | undefined {
+  for (const series of [node.rounds, node.delegatedSession?.rounds, node.usage?.rounds]) {
+    if (series && Array.isArray(series.rounds) && series.rounds.length > 0) return series
+  }
+  return undefined
+}
+
+/** Pico canônico de contexto do nó: contexto real das rodadas (`input+cache`) com fallback para insights. */
+export function executionNodePeakContextTokens(
+  node: Pick<ExecutionGraphNode, 'peakContextTokens' | 'rounds' | 'delegatedSession' | 'usage'>
+): number | undefined {
+  const series = executionNodePeakSeries(node)
+  const seriesPeak = series ? finiteNonNegative(series.peakContext) : undefined
+  if (seriesPeak !== undefined && seriesPeak > 0) return seriesPeak
+  return finiteNonNegative(node.peakContextTokens) ?? seriesPeak
+}
+
+export function resolveExecutionNodePeakContext(
+  node: Pick<
+    ExecutionGraphNode,
+    'peakContextTokens' | 'contextLimit' | 'rounds' | 'delegatedSession' | 'usage'
+  >
+): ExecutionGraphPeakContext | undefined {
+  return formatExecutionPeakContext(executionNodePeakContextTokens(node), node.contextLimit)
+}
+
 const EXEC_GANTT_DEFAULT_PHASE_MS = 60_000
 const EXEC_GANTT_MAX_INFER_PHASE_MS = 30 * 60_000
 
@@ -307,6 +361,7 @@ export interface ExecutionGraphGanttPhase {
   timeWindowLabel: string
   roundsLabel: string
   peakTokensLabel: string
+  peakPctLabel: string
   cacheHitPct: number | null
   cacheHitTone: CacheHitTone | null
   botId?: string
@@ -876,10 +931,13 @@ function applySessionTelemetry(
     session.modelContextLimit ?? matchedBot?.modelContextLimit ?? ownerBot?.modelContextLimit
   )
   node.contextLimit = cap
-  const peak = series ? finiteNonNegative(series.peakContext) : undefined
-  if (peak !== undefined && cap > 0) {
-    node.peakContextTokens = peak
-    node.peakPct = (peak / cap) * 100
+  const peakView = formatExecutionPeakContext(
+    series ? finiteNonNegative(series.peakContext) : undefined,
+    cap
+  )
+  if (peakView?.pct !== undefined) {
+    node.peakContextTokens = peakView.tokens
+    node.peakPct = peakView.pct
     node.contextAlert = executionGraphContextAlert(node.peakPct, roundSeriesHasCacheMiss(series))
     node.contextMeasured = true
   }
@@ -1278,16 +1336,15 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
       WORKING_STATES.has(activeState) ||
       WORKING_STATES.has(usageState) ||
       cleanText(timelineNode?.badge) === 'Executando'
+    const roundsPeak = finiteNonNegative(dispatchUsage?.rounds?.peakContext)
+    const insightPeak = finiteNonNegative(insight?.peakContextTokens)
     const peakContextTokens =
-      finiteNonNegative(insight?.peakContextTokens) ??
-      finiteNonNegative(dispatchUsage?.rounds?.peakContext)
+      roundsPeak !== undefined && roundsPeak > 0 ? roundsPeak : insightPeak ?? roundsPeak
     const contextLimit = effectiveContextCap(
       insight?.contextLimit ?? dispatchUsage?.modelContextLimit ?? timelineNode?.modelContextLimit
     )
-    const peakPct =
-      peakContextTokens !== undefined && contextLimit > 0
-        ? (peakContextTokens / contextLimit) * 100
-        : undefined
+    const peakView = formatExecutionPeakContext(peakContextTokens, contextLimit)
+    const peakPct = peakView?.pct
     const cacheMiss = hasRelevantCacheMiss(dispatchUsage)
     const contextAlert = executionGraphContextAlert(peakPct, cacheMiss) || status.failed
     const usageDuration = dispatchUsage ? formatDispatchDuration(dispatchUsage, nowMs) : '—'
@@ -1473,10 +1530,13 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     localize('Bot principal')
   const rootNode = baseNode('root', 'root', null)
   const rootStatusLabel = localize(taskStatusLabel(item.status))
-  const rootPeak = finiteNonNegative(principal?.rounds?.peakContext)
   const rootLimit = effectiveContextCap(principal?.modelContextLimit ?? ownerBot?.modelContextLimit)
-  const rootPeakPct =
-    rootPeak !== undefined && rootLimit > 0 ? (rootPeak / rootLimit) * 100 : undefined
+  const rootPeakView = formatExecutionPeakContext(
+    finiteNonNegative(principal?.rounds?.peakContext),
+    rootLimit
+  )
+  const rootPeak = rootPeakView?.tokens
+  const rootPeakPct = rootPeakView?.pct
   const rootDurationMs = itemDurationMs(usage, nowMs)
   const rootDurationLabel =
     rootDurationMs !== undefined ? formatDurationCoarse(rootDurationMs) : ''
@@ -1552,10 +1612,13 @@ export function buildExecutionGraph(input: ExecutionGraphInput): ExecutionGraph 
     node.roundCount = series.total > 0 ? series.total : series.rounds.length
     const cap = effectiveContextCap(node.contextLimit ?? matched.modelContextLimit ?? ownerBot?.modelContextLimit)
     node.contextLimit = cap
-    const peak = finiteNonNegative(series.peakContext)
-    if (peak !== undefined && cap > 0) {
-      node.peakContextTokens = peak
-      node.peakPct = (peak / cap) * 100
+    const peakView = formatExecutionPeakContext(
+      series ? finiteNonNegative(series.peakContext) : undefined,
+      cap
+    )
+    if (peakView?.pct !== undefined) {
+      node.peakContextTokens = peakView.tokens
+      node.peakPct = peakView.pct
       node.contextAlert = executionGraphContextAlert(node.peakPct, roundSeriesHasCacheMiss(series))
       node.contextMeasured = true
     }
@@ -2133,8 +2196,13 @@ function ganttRoundsLabel(node: ExecutionGraphNode, localize: (text: string) => 
 }
 
 function ganttPeakTokensLabel(node: ExecutionGraphNode): string {
-  const peak = finiteNonNegative(node.peakContextTokens)
-  return peak !== undefined && peak > 0 ? formatTokenCount(peak) : ''
+  const view = resolveExecutionNodePeakContext(node)
+  return view && view.tokens > 0 ? view.tokensText : ''
+}
+
+function ganttPeakPctLabel(node: ExecutionGraphNode): string {
+  const view = resolveExecutionNodePeakContext(node)
+  return view && view.tokens > 0 && view.pctText !== '—' ? view.pctText : ''
 }
 
 function ganttCacheHitInfo(node: ExecutionGraphNode): { pct: number; tone: CacheHitTone } | null {
@@ -2443,6 +2511,7 @@ function buildExecutionGantt(args: {
       timeWindowLabel,
       roundsLabel: ganttRoundsLabel(node, localize),
       peakTokensLabel: ganttPeakTokensLabel(node),
+      peakPctLabel: ganttPeakPctLabel(node),
       cacheHitPct: cacheInfo?.pct ?? null,
       cacheHitTone: cacheInfo?.tone ?? null,
       ...(node.botId ? { botId: node.botId } : {}),
