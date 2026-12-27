@@ -140,7 +140,8 @@ export async function readLocalUsage(
       cardChainMap,
       sessionModels,
       antigravityNativeIds,
-      antigravitySessionIdsByNative
+      antigravitySessionIdsByNative,
+      homeSessionIds
     } = readDomainRecords(domainDb)
     snapshot.sessionModels = sessionModels
     const antigravitySessionsDir = resolveAntigravitySessionsDir({
@@ -182,6 +183,8 @@ export async function readLocalUsage(
         if (inclusiveEnd ? round.atMs > endMs : round.atMs >= endMs) continue
         parsed.push({
           id: `ag:${nativeId}:${round.atMs}:${index}`,
+          provider: 'antigravity',
+          ...(round.model ? { model: round.model } : {}),
           round: {
             atMs: round.atMs,
             input: round.input,
@@ -447,20 +450,28 @@ export async function readLocalUsage(
         }
         snapshot.chatTokens[chatId] = derived
       } else {
-        const totals = emptyTokens()
-        let any = false
-        for (const nativeId of activeNativeIds) {
-          const tokens = sessionTotalsFor(nativeId)
-          if (!tokens) continue
-          any = true
-          addTokenTotals(totals, tokens)
+        // Fonte preferencial: rodadas reais de `message` (incluem `message.data.cost`);
+        // `session.cost`/totais da sessão só entram como fallback quando não há rodadas.
+        parsedRounds = parseRoundsInRange(activeNativeIds, fromMs, now + 1)
+        const derived = tokensFromRounds(parsedRounds)
+        if (derived) {
+          snapshot.chatTokens[chatId] = derived
+        } else {
+          const totals = emptyTokens()
+          let any = false
+          for (const nativeId of activeNativeIds) {
+            const tokens = sessionTotalsFor(nativeId)
+            if (!tokens) continue
+            any = true
+            addTokenTotals(totals, tokens)
+          }
+          const finalized = any ? finalizeTokens(totals) : undefined
+          if (!finalized) {
+            if (card.hasBoundary) markCleanChat(chatId, boundaryOptions)
+            continue
+          }
+          snapshot.chatTokens[chatId] = finalized
         }
-        const finalized = any ? finalizeTokens(totals) : undefined
-        if (!finalized) {
-          if (card.hasBoundary) markCleanChat(chatId, boundaryOptions)
-          continue
-        }
-        snapshot.chatTokens[chatId] = finalized
       }
       if (chatIdFilter && !chatIdFilter.has(chatId)) continue
       const chatSeries = buildRoundSeries(
@@ -506,6 +517,7 @@ export async function readLocalUsage(
     // 3) Tempo e tokens de cada worker, recortados pela janela do despacho.
     const contextsByItemUid = new Map<string, ItemContextEntry[]>()
     const contextsById = new Map<string, ItemContextEntry>()
+    const dispatchParsedRoundsById = new Map<string, ParsedTokenRound[]>()
     for (const ctx of parsedContexts) {
       if (!ctx.dispatchId) continue
       const item = ctx.itemUid ? itemsByUid.get(ctx.itemUid) : undefined
@@ -536,6 +548,9 @@ export async function readLocalUsage(
             ctx.dispatchedAtMs,
             endExclusiveMs
           )
+          if (parsedRounds.length > 0) {
+            dispatchParsedRoundsById.set(ctx.dispatchId, parsedRounds)
+          }
           windowTokens = tokensFromRounds(parsedRounds)
           windowRounds = buildRoundSeries(parsedRounds)
         }
@@ -638,7 +653,10 @@ export async function readLocalUsage(
       contextsById,
       assigneeNativesByDispatch,
       delegationResolver,
-      delegationTargetIds
+      delegationTargetIds,
+      dispatchParsedRoundsById,
+      ...(options.homeChatIds ? { homeChatIds: options.homeChatIds } : {}),
+      homeSessionIds
     })
   } catch {
     // schema divergente/erro parcial: mantém o que já foi agregado e segue para o feed/tools

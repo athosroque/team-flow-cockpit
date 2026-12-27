@@ -41,6 +41,8 @@ export interface LocalUsageReadOptions extends LocalRuntimeReadOptions {
   antigravitySessionsDir?: string
   /** Restringe as séries de rodadas de chat a estes chatIds (vazio = nenhuma; ausente = todas). */
   chatIds?: readonly string[]
+  /** Chats `Home` compartilhados do bot (excluídos da soma dos itens para evitar contaminação). */
+  homeChatIds?: readonly string[]
   /** Bots conhecidos (snapshot) para resolver handles do Feed Temporal por vínculo real. */
   knownBots?: readonly ActivityFeedKnownBot[]
   /** Mapa `sessionId -> bot` (snapshot) para resolver handles do Feed Temporal. */
@@ -641,6 +643,17 @@ export interface DomainRecordsRead {
   sessionModels: Record<string, SessionModelInfo>
   antigravityNativeIds: ReadonlySet<string>
   antigravitySessionIdsByNative: Map<string, string[]>
+  /** Sessões marcadas como `Home` no `record_json` (lowercase). */
+  homeSessionIds: ReadonlySet<string>
+}
+
+function isHomeDomainRecord(record: Record<string, unknown>): boolean {
+  if (record.isHome === true || record.home === true) return true
+  const sessionKind = nonEmptyString(record.sessionKind)?.toLowerCase()
+  const kind = nonEmptyString(record.kind)?.toLowerCase()
+  if (sessionKind === 'home' || kind === 'home') return true
+  const title = nonEmptyString(record.title)?.toLowerCase()
+  return title === 'home' || title === 'home chat'
 }
 
 export function readDomainRecords(db: SqliteDatabase | null): DomainRecordsRead {
@@ -649,6 +662,7 @@ export function readDomainRecords(db: SqliteDatabase | null): DomainRecordsRead 
   const sessionModels: Record<string, SessionModelInfo> = {}
   const antigravityNativeIds = new Set<string>()
   const antigravitySessionIdsByNative = new Map<string, string[]>()
+  const homeSessionIds = new Set<string>()
   const rememberAntigravityOwner = (nativeId: string, sessionId: string): void => {
     const owners = antigravitySessionIdsByNative.get(nativeId) ?? []
     if (!owners.includes(sessionId)) owners.push(sessionId)
@@ -670,6 +684,7 @@ export function readDomainRecords(db: SqliteDatabase | null): DomainRecordsRead 
       }
     }
     if (!isRecord(parsed)) continue
+    if (isHomeDomainRecord(parsed)) homeSessionIds.add(sessionId)
     const entries = extractHandleEntries(parsed)
     const natives = uniqueNativeIds(entries)
     if (natives.length > 0) nativeMap.set(sessionId, natives)
@@ -735,7 +750,8 @@ export function readDomainRecords(db: SqliteDatabase | null): DomainRecordsRead 
     cardChainMap,
     sessionModels,
     antigravityNativeIds,
-    antigravitySessionIdsByNative
+    antigravitySessionIdsByNative,
+    homeSessionIds
   }
 }
 

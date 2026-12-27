@@ -5,11 +5,13 @@ import type {
   DelegatedSessionUsage,
   DispatchUsage,
   DoneHistoryItem,
+  ItemCostBreakdown,
   ItemTimelineNode,
   ItemUsage,
   LocalDispatchUsageRecord,
   LocalItemUsageRecord,
   LocalUsageSnapshot,
+  ProviderTokenCostSlice,
   SessionTaskChecklist,
   TokenRoundSeries,
   TokenUsageSummary,
@@ -38,6 +40,53 @@ function cloneRoundSeries(series: TokenRoundSeries | undefined): TokenRoundSerie
     ...(series.clean === true ? { clean: true } : {}),
     ...(typeof series.clearedAtMs === 'number' ? { clearedAtMs: series.clearedAtMs } : {})
   }
+}
+
+function cloneCostSlice(slice: ProviderTokenCostSlice): ProviderTokenCostSlice {
+  const tokens = cloneTokens(slice.tokens) ?? {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    reasoning: 0
+  }
+  return {
+    tokens,
+    ...(typeof slice.reportedCostUsd === 'number' && Number.isFinite(slice.reportedCostUsd)
+      ? { reportedCostUsd: slice.reportedCostUsd }
+      : {}),
+    ...(typeof slice.estimatedCostUsd === 'number' && Number.isFinite(slice.estimatedCostUsd)
+      ? { estimatedCostUsd: slice.estimatedCostUsd }
+      : {}),
+    pricedTokens: slice.pricedTokens,
+    unpricedTokens: slice.unpricedTokens,
+    pricingStatus: slice.pricingStatus,
+    ...(Array.isArray(slice.unpricedModels)
+      ? { unpricedModels: [...slice.unpricedModels] }
+      : {}),
+    ...(Array.isArray(slice.missingFields)
+      ? { missingFields: [...slice.missingFields] }
+      : {})
+  }
+}
+
+function cloneCostBreakdown(
+  breakdown: ItemCostBreakdown | undefined
+): ItemCostBreakdown | undefined {
+  if (!breakdown) return undefined
+  const clone: ItemCostBreakdown = {
+    ...(breakdown.opencode ? { opencode: cloneCostSlice(breakdown.opencode) } : {}),
+    ...(breakdown.antigravity
+      ? { antigravity: cloneCostSlice(breakdown.antigravity) }
+      : {}),
+    ...(breakdown.other ? { other: cloneCostSlice(breakdown.other) } : {}),
+    ...(breakdown.sharedHomeExcluded === true ? { sharedHomeExcluded: true } : {}),
+    ...(typeof breakdown.excludedHomeCount === 'number' &&
+    Number.isFinite(breakdown.excludedHomeCount)
+      ? { excludedHomeCount: breakdown.excludedHomeCount }
+      : {})
+  }
+  return Object.keys(clone).length > 0 ? clone : undefined
 }
 
 function cloneTokens(tokens: TokenUsageSummary | undefined): TokenUsageSummary | undefined {
@@ -263,9 +312,14 @@ export function buildItemUsage(
       ...(record.principal.chatId ? { chatId: record.principal.chatId } : {}),
       ...(principalTokens ? { tokens: principalTokens } : {}),
       ...(principalRounds ? { rounds: principalRounds } : {}),
-      ...(principalLimit !== undefined ? { modelContextLimit: principalLimit } : {})
+      ...(principalLimit !== undefined ? { modelContextLimit: principalLimit } : {}),
+      ...(record.principal.excludedSharedHome === true
+        ? { excludedSharedHome: true }
+        : {})
     }
   }
+  const costBreakdown = cloneCostBreakdown(record.costBreakdown)
+  if (costBreakdown) usage.costBreakdown = costBreakdown
   const dispatches: Record<string, DispatchUsage> = {}
   const ids = new Set<string>(record.dispatchIds ?? [])
   for (const id of linkedDispatches) ids.add(id)

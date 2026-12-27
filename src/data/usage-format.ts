@@ -1,6 +1,6 @@
 // Formatação browser-safe de tempo/tokens do cockpit. Sem `node:*`, sem runtime Node.
 import type { DispatchUsage, ItemUsage, TaskFlowItem, TokenUsageSummary } from '../types'
-import { cacheHitRate, type CacheHitTone } from './usage-rounds'
+import { cacheHitRate, formatCacheHitPercent, type CacheHitTone } from './usage-rounds'
 
 const MIN_VALID_MS = Date.UTC(2020, 0, 1)
 
@@ -309,10 +309,36 @@ export function itemCostUsd(usage: Pick<ItemUsage, 'tokens'> | null | undefined)
   return typeof cost === 'number' && Number.isFinite(cost) && cost > 0 ? cost : undefined
 }
 
-/** Custo aproximado pronto para exibição (`~$0,34`); `undefined` quando ausente/zero. */
-export function formatCostUsdApprox(cost: number | null | undefined): string | undefined {
+function formatUsdFixed(cost: number, digits: number, locale: 'pt-BR' | 'en'): string {
+  const fixed = cost.toFixed(digits)
+  return locale === 'en' ? fixed : fixed.replace('.', ',')
+}
+
+/**
+ * Custo aproximado pronto para exibição (`~$0,34`); `undefined` quando ausente/zero.
+ * Micro-custos (`0 < cost < 0.005`) nunca viram `~$0,00`: exibem `< $0,01` (PT-BR) / `< $0.01` (EN).
+ */
+export function formatCostUsdApprox(
+  cost: number | null | undefined,
+  locale: 'pt-BR' | 'en' = 'pt-BR'
+): string | undefined {
   if (typeof cost !== 'number' || !Number.isFinite(cost) || cost <= 0) return undefined
-  return `~$${cost.toFixed(2).replace('.', ',')}`
+  if (cost < 0.005) return locale === 'en' ? '< $0.01' : '< $0,01'
+  return `~$${formatUsdFixed(cost, 2, locale)}`
+}
+
+/**
+ * Custo exato formatado: 4 casas para micro-custos (`0 < cost < 0.01`) e 2 casas acima disso.
+ * Ex.: `US$ 0,0023` (pt-BR) / `$0.0023` (en); `US$ 0,34` / `$0.34`.
+ */
+export function formatCostUsdExact(
+  cost: number | null | undefined,
+  locale: 'pt-BR' | 'en' = 'pt-BR'
+): string | undefined {
+  if (typeof cost !== 'number' || !Number.isFinite(cost) || cost <= 0) return undefined
+  const digits = cost < 0.01 ? 4 : 2
+  const value = formatUsdFixed(cost, digits, locale)
+  return locale === 'en' ? `$${value}` : `US$ ${value}`
 }
 
 export interface DispatchDurationSummary {
@@ -362,13 +388,6 @@ export interface ItemCacheHitSummary {
   tone: CacheHitTone
 }
 
-function formatItemCacheHitPercent(percent: number, locale: 'pt-BR' | 'en'): string {
-  if (!Number.isFinite(percent) || percent < 0) return '—'
-  if (percent >= 100) return '100%'
-  const fixed = percent.toFixed(1)
-  return `${locale === 'en' ? fixed : fixed.replace('.', ',')}%`
-}
-
 function formatCacheReadForLocale(cacheRead: number, locale: 'pt-BR' | 'en'): string {
   const text = formatTokenCount(cacheRead)
   return locale === 'en' ? text.replace(',', '.') : text
@@ -391,7 +410,7 @@ export function itemCacheHitSummary(
   if (!base) return null
   return {
     percent: base.percent,
-    percentText: formatItemCacheHitPercent(base.percent, 'pt-BR'),
+    percentText: formatCacheHitPercent(base.percent, 'pt-BR'),
     input,
     cacheRead,
     cacheReadText: formatCacheReadForLocale(cacheRead, 'pt-BR'),
@@ -405,7 +424,7 @@ export function formatItemCacheHitLabel(
   locale: 'pt-BR' | 'en' = 'pt-BR'
 ): string {
   if (!summary) return ''
-  const percentText = formatItemCacheHitPercent(summary.percent, locale)
+  const percentText = formatCacheHitPercent(summary.percent, locale)
   const cacheReadText = formatCacheReadForLocale(summary.cacheRead, locale)
   const readLabel = locale === 'en' ? 'read' : 'lidos'
   return `cache hit ~${percentText} · ${cacheReadText} ${readLabel}`

@@ -5,6 +5,7 @@
 export type {
   AgentEngine, ModelStatus, TaskStatus, FlowStage, BotLiveState, WorkerState,
   WorkerAttentionKind, HostKind, TokenUsageSummary, TokenRound, CompactRoundTuple, TokenRoundSeries,
+  CostPricingStatus, ProviderTokenCostSlice, ItemCostBreakdown,
   DispatchTimingStatus, DispatchUsage, DelegatedSessionUsage, ItemPrincipalUsage, ItemUsage, LocalDispatchUsageRecord,
   LocalItemUsageRecord, SessionModelInfo, ActivityFeedCategory, ActivityFeedEventKind, ActivityFeedOutcome, ActivityFeedEvent,
   WorkerToolLogStatus, WorkerToolLogEntry, WorkerToolLogState, TaskChecklistStepStatus, TaskChecklistSource, TaskChecklistStep,

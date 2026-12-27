@@ -28,6 +28,7 @@ import {
   formatBotRoundTooltip,
   formatBotTokenUsage,
   formatCacheHitLabel,
+  formatCacheHitPercent,
   formatCacheHitTooltip,
   formatCapLabel,
   formatContextPercent,
@@ -623,7 +624,7 @@ test('Tooltip Base + Δ usa só números reais, Δ negativo e cache real; sem Na
   const tooltip = formatBaseDeltaRoundTooltip('Worker #1', bar, roundData, 1_000_000, {
     timeText: '10/12/2026 14:00'
   })
-  assert.ok(tooltip.includes('Worker #1 · R9 · 10/12/2026 14:00 · ctx 210,3k (+38,2k) · cache 95%'))
+  assert.ok(tooltip.includes('Worker #1 · R9 · 10/12/2026 14:00 · ctx 210,3k (+38,2k) · cache 95,2%'))
   assert.ok(tooltip.includes('↑ novo: 10,0k · ↻ cache: 200,3k · ↓ saída: 2,0k'))
   assert.equal(tooltip.includes('NaN'), false)
   assert.equal(tooltip.includes('undefined'), false)

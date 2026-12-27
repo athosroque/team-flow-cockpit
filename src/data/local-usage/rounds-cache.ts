@@ -102,6 +102,8 @@ export interface ParsedTokenRound {
   round: TokenRound
   reasoning: number
   cost: number
+  provider?: 'opencode' | 'antigravity' | 'other'
+  model?: string
 }
 
 interface OpenCodeSessionRoundsCacheEntry {
@@ -403,8 +405,18 @@ function queryOpenCodeSessionRoundsUncached(
     if (seen.has(idKey)) continue
     seen.add(idKey)
     const rawCost = finiteNumber(parsed.cost)
+    const providerId = nonEmptyString(parsed.providerID)
+    const modelId = nonEmptyString(parsed.modelID)
+    const flatModel = nonEmptyString(parsed.model)
+    const roundModel = modelId
+      ? providerId
+        ? `${providerId}/${modelId}`
+        : modelId
+      : flatModel
     parsedRounds.push({
       id: `${atMs}:${idKey}`,
+      provider: 'opencode',
+      ...(roundModel ? { model: roundModel } : {}),
       round: {
         atMs,
         input,

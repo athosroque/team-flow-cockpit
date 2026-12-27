@@ -19,6 +19,10 @@ import {
   subtractTimeIntervals
 } from './item-insights-parser'
 import { readItemInsights } from './item-insights-reader'
+import {
+  collectAntigravityTelemetry,
+  collectOpencodeTelemetry
+} from './item-insights-reader/telemetry'
 import { MANIFESTO_TABLE, MANIFESTO_UPDATE, T, createFixture, insertContext, insertDomainRecord, insertEvent, insertFacts, insertItem, insertLink, insertMessage, insertOpencodeMessage, insertOpencodePart, insertOpencodeSession, insertTask, roundPct } from './item-insights-reader-test-helpers'
 
 test('item-insights-reader: fluxo completo com workers, manifesto, skills, validador, CI e união de tempos', async () => {
@@ -405,14 +409,14 @@ test('item-insights-reader: fluxo completo com workers, manifesto, skills, valid
     assert.equal(w1.startedAtMs, T(18, 51, 15))
     assert.equal(w1.completedAtMs, T(19, 9, 4, 397))
     assert.equal(w1.durationMs, T(19, 9, 4, 397) - T(18, 51, 15))
-    assert.equal(w1.peakContextTokens, 310_000)
+    assert.equal(w1.peakContextTokens, 309_000)
     assert.equal(w1.tokensTotal, 430_000)
     assert.equal(w1.contextAlert, true)
     assert.equal(w1.contextLimit, 1_000_000)
     assert.equal(w2.dispatchId, 'ctx_b2')
     assert.equal(w2.source, 'origin-ref')
     assert.equal(w2.effort, 'high')
-    assert.equal(w2.peakContextTokens, 82_000)
+    assert.equal(w2.peakContextTokens, 81_000)
     assert.equal(w2.contextAlert, false)
     assert.equal(w3.dispatchId, 'ctx_c3')
     assert.equal(w3.source, 'event-ref')
@@ -863,6 +867,99 @@ test('item-insights-reader: triagem sem manifesto expõe estágios/workers reais
     assert.equal(result.triage.detectedWorkersCount, 2)
     assert.deepEqual(result.triage.stages, [])
     assert.ok(result.unavailable?.includes('manifesto'))
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test('Item 189 telemetria: peakContextTokens não soma output (OpenCode granular/fallback e Antigravity input+cacheRead)', () => {
+  const fx = createFixture()
+  try {
+    const opencodeDb = fx.opencodeDb!
+    insertOpencodeSession(fx, 'ses_telemetry_189', {
+      id: 'deepseek-v4.1-flash',
+      providerID: 'opencode-go'
+    })
+    const insertMsg = (id: string, atMs: number, tokens: Record<string, unknown>): void => {
+      opencodeDb
+        .prepare('INSERT INTO message (id, session_id, time_created, data) VALUES (?, ?, ?, ?)')
+        .run(id, 'ses_telemetry_189', atMs, JSON.stringify({ role: 'assistant', tokens }))
+    }
+    insertMsg('msg_t1', T(10, 0, 0), {
+      total: 99_999,
+      input: 100,
+      output: 500,
+      reasoning: 7,
+      cache: { read: 900, write: 50 }
+    })
+    insertMsg('msg_t2', T(10, 1, 0), { total: 800 })
+    insertMsg('msg_t3', T(10, 2, 0), {
+      total: 1_010,
+      input: 10,
+      output: 1_000,
+      reasoning: 0,
+      cache: { read: 0, write: 0 }
+    })
+
+    const opencode = collectOpencodeTelemetry(
+      opencodeDb as never,
+      ['ses_telemetry_189'],
+      'ctx_t',
+      T(9, 59, 0),
+      T(10, 3, 0),
+      [],
+      []
+    )
+    assert.equal(opencode.model, 'opencode-go/deepseek-v4.1-flash')
+    assert.equal(opencode.peakContextTokens, 1050)
+    assert.equal(opencode.tokensTotal, 1557 + 800 + 1010)
+
+    const agDir = path.join(fx.dir, 'agy-telemetry-189')
+    const nativeId = 'ag-tel-189'
+    const file = path.join(
+      agDir,
+      'hash',
+      'brain',
+      nativeId,
+      '.system_generated',
+      'logs',
+      'transcript.jsonl'
+    )
+    mkdirSync(path.dirname(file), { recursive: true })
+    writeFileSync(
+      file,
+      `${[
+        {
+          source: 'MODEL',
+          type: 'PLANNER_RESPONSE',
+          created_at: new Date(T(10, 0, 0)).toISOString(),
+          input_tokens: 100,
+          cache_read_tokens: 900,
+          output_tokens: 500
+        },
+        {
+          source: 'MODEL',
+          type: 'PLANNER_RESPONSE',
+          created_at: new Date(T(10, 1, 0)).toISOString(),
+          input_tokens: 200,
+          cache_read_tokens: 100,
+          output_tokens: 800
+        }
+      ]
+        .map((row) => JSON.stringify(row))
+        .join('\n')}\n`,
+      'utf8'
+    )
+    const antigravity = collectAntigravityTelemetry(
+      [nativeId],
+      { antigravitySessionsDir: agDir },
+      T(10, 3, 0),
+      T(9, 59, 0),
+      T(10, 2, 0)
+    )
+    assert.equal(antigravity.peakContextTokens, 1000)
+    assert.equal(antigravity.tokensTotal, 1500 + 1100)
   } finally {
     fx.close()
     rmSync(fx.dir, { recursive: true, force: true })

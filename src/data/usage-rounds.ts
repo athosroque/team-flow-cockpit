@@ -625,12 +625,17 @@ export function cacheHitTone(percent: number): CacheHitTone {
   return 'bad'
 }
 
-export function formatCacheHitPercent(percent: number): string {
-  if (!Number.isFinite(percent) || percent < 0) return '—'
+export function formatCacheHitPercent(
+  percent: number,
+  locale: 'pt-BR' | 'en' = 'pt-BR'
+): string {
+  if (typeof percent !== 'number' || !Number.isFinite(percent) || percent < 0) return '—'
   if (percent >= 100) return '100%'
   if (percent === 0) return '0%'
-  const digits = percent >= 10 ? 0 : 1
-  return `${percent.toFixed(digits).replace('.', ',')}%`
+  const nearest = Math.round(percent)
+  if (Math.abs(percent - nearest) < 0.05) return `${nearest}%`
+  const fixed = percent.toFixed(1)
+  return `${locale === 'en' ? fixed : fixed.replace('.', ',')}%`
 }
 
 /**
