@@ -113,6 +113,9 @@ export interface PanelStrings {
   drawerTelemetryLiveTitle: string
   drawerTelemetryPartialTitle: string
   drawerPrPending: string
+  drawerFooterClosed: string
+  drawerFooterDone: string
+  drawerCopySummary: string
   drawerWorkerActive: (count: number) => string
   drawerStageOf: (index: number, total: number) => string
   drawerCriteriaCount: (count: number) => string
@@ -313,6 +316,7 @@ export interface PanelStrings {
   tokensCostProviderOther: string
   tokensCostProviderUnpriced: (provider: string) => string
   tokensCostCoverageNote: (pct: number) => string
+  tokensCostCoverageCard: (pricedPct: number, unpricedPct: number) => string
   tokensCostReportedTooltip: (provider: string, coveragePct: number | null) => string
   tokensCostEstimatedTooltip: (provider: string, coveragePct: number | null) => string
   tokensCostReportedLine: (provider: string, cost: string) => string
@@ -346,6 +350,8 @@ export interface PanelStrings {
   execInspectorCloseAria: string
   insightsKpiSlicingLabel: string
   insightsKpiSlicingValue: (stages: number, workers: number) => string
+  insightsKpiWavesValue: (waves: number, workers: number) => string
+  insightsTimeWorkersWallEffort: (wall: string, effort: string) => string
   insightsKpiManifestoApplied: string
   insightsKpiNoManifesto: string
   insightsManifestoDetails: (count: number) => string
@@ -482,6 +488,9 @@ export const PT_BR: PanelStrings = {
   drawerTelemetryLiveTitle: 'Telemetria ao vivo',
   drawerTelemetryPartialTitle: 'Telemetria incompleta: inclui trecho sem leitura completa',
   drawerPrPending: 'PR pendente',
+  drawerFooterClosed: 'Fechado',
+  drawerFooterDone: 'Concluído',
+  drawerCopySummary: 'Copiar resumo',
   drawerWorkerActive: (count) => (count === 1 ? '1 worker ativo' : `${count} workers ativos`),
   drawerStageOf: (index, total) => `Estágio ${index} / ${total}`,
   drawerCriteriaCount: (count) => (count === 1 ? '1 critério' : `${count} critérios`),
@@ -606,10 +615,10 @@ export const PT_BR: PanelStrings = {
   insightsSkillUnread: 'Não lida',
   insightsSkillExtra: 'Extra',
   insightsReadCountTitle: (count) => `Lida ${count} vezes`,
-  insightsBadgeTruncated: 'Truncado > 50 KB',
+  insightsBadgeTruncated: 'Truncado',
   insightsBadgePartial: 'Parcial',
-  insightsLongReadsTitle: 'Leituras longas / docs grandes',
-  insightsLongReadTruncated: '> 50 KB (truncado)',
+  insightsLongReadsTitle: 'Leituras longas',
+  insightsLongReadTruncated: 'Truncado',
   insightsSkillsEmpty: 'Nenhuma skill ou leitura longa registrada',
   insightsUnavailableAntigravity: 'Skills do Antigravity indisponíveis — nenhuma leitura inferida.',
   insightsUnavailableOpencodeDb: 'Banco do OpenCode indisponível — leituras não verificadas.',
@@ -695,6 +704,8 @@ export const PT_BR: PanelStrings = {
   tokensCostProviderOther: 'Outros',
   tokensCostProviderUnpriced: (provider) => `${provider} sem tarifa`,
   tokensCostCoverageNote: (pct) => `Custo cobre ${pct}% dos tokens`,
+  tokensCostCoverageCard: (pricedPct, unpricedPct) =>
+    `${pricedPct}% tarifado · ${unpricedPct}% sem tarifa`,
   tokensCostReportedTooltip: (provider, coveragePct) =>
     coveragePct === null
       ? `Custo real reportado pelo ${provider}`
@@ -733,6 +744,9 @@ export const PT_BR: PanelStrings = {
   insightsKpiSlicingLabel: 'Fatiamento',
   insightsKpiSlicingValue: (stages, workers) =>
     `${stages} ${stages === 1 ? 'estágio' : 'estágios'} · ${workers} ${workers === 1 ? 'worker' : 'workers'}`,
+  insightsKpiWavesValue: (waves, workers) =>
+    `${waves} ${waves === 1 ? 'onda' : 'ondas'} · ${workers} ${workers === 1 ? 'worker' : 'workers'}`,
+  insightsTimeWorkersWallEffort: (wall, effort) => `${wall} parede (${effort} esforço)`,
   insightsKpiManifestoApplied: 'Manifesto aplicado',
   insightsKpiNoManifesto: 'Sem manifesto formal',
   insightsManifestoDetails: (count) => `Estágios do manifesto (${count})`,
@@ -746,7 +760,7 @@ export const PT_BR: PanelStrings = {
     return `${pct}% aderência${suffix}`
   },
   insightsKpiSkillsSurgicalSpec: 'Spec cirúrgica',
-  insightsKpiFilesLabel: 'Arquivos > 50 KB',
+  insightsKpiFilesLabel: 'Leituras longas',
   insightsKpiFilesTruncated: (count) => `${count} ${count === 1 ? 'truncado' : 'truncados'}`,
   insightsKpiLongReadsSub: (count) =>
     `${count} ${count === 1 ? 'leitura longa' : 'leituras longas'}`,

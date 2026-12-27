@@ -90,7 +90,9 @@ test('Drawer Insights: renderiza workers, manifesto, skills/leituras longas e te
   assert.equal(html.includes('Não lida ○'), false)
 
   // Leituras longas com status coerente e barra até 50 KB
-  assert.ok(html.includes('Leituras longas / docs grandes'))
+  assert.ok(html.includes('Leituras longas'))
+  assert.ok(html.includes('Corte OpenCode: 50 KB'))
+  assert.equal(html.includes('Arquivos &gt; 50 KB'), false)
   assert.ok(html.includes('…/docs/CODEBASE_MAP.md'))
   assert.ok(html.includes('53 KB'))
   assert.ok(html.includes('33 KB'))
@@ -236,7 +238,8 @@ test('Drawer Insights: idioma en traduz os rótulos dos blocos Bento', async () 
   assert.ok(html.includes('67% adherence'))
   assert.ok(html.includes('1 truncated'))
   assert.ok(html.includes('2 long reads · OpenCode cutoff: 50 KB'))
-  assert.ok(html.includes('Long reads / large docs'))
+  assert.ok(html.includes('Long reads'))
+  assert.ok(html.includes('OpenCode cutoff: 50 KB'))
   assert.ok(html.includes('Truncated'))
   assert.ok(html.includes('>OK<'))
   assert.ok(html.includes('Time distribution'))
@@ -451,7 +454,7 @@ test('Item 188: mini-badges de leitor (W#1, Orca-Dev, Team lead) focam o Inspeto
   assert.ok(html.includes('Clique em um bot ou barra para abrir o Inspetor'))
   assert.ok(
     html.includes(
-      'class="insights-reader-badge is-worker" data-audit-focus-node="ctx_h1" data-audit-reader-kind="worker" data-audit-reader-label="W#1" data-audit-reader-dispatch="ctx_h1"'
+      'class="insights-reader-badge is-worker" data-audit-focus-node="ctx_h1" data-audit-reader-kind="worker" data-audit-reader-label="W1" data-audit-reader-dispatch="ctx_h1"'
     )
   )
   assert.ok(
@@ -479,7 +482,7 @@ test('Item 188: mini-badges de leitor (W#1, Orca-Dev, Team lead) focam o Inspeto
     clickDrawerControl(harness, {
       auditFocusNode: 'ctx_h1',
       auditReaderKind: 'worker',
-      auditReaderLabel: 'W#1',
+      auditReaderLabel: 'W1',
       auditReaderDispatch: 'ctx_h1'
     })
     html = harness.drawer.innerHTML
@@ -492,7 +495,7 @@ test('Item 188: mini-badges de leitor (W#1, Orca-Dev, Team lead) focam o Inspeto
     clickDrawerControl(harness, {
       auditFocusNode: 'ctx_h1',
       auditReaderKind: 'worker',
-      auditReaderLabel: 'W#1',
+      auditReaderLabel: 'W1',
       auditReaderDispatch: 'ctx_h1'
     })
     html = harness.drawer.innerHTML

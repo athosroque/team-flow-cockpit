@@ -431,6 +431,31 @@ test('Drawer Item 172: fluxo R1→R2 com validador real, nomes completos, avatar
   assert.ok(html.includes('Validador (R1)'))
   assert.ok(html.includes('Validador (R2)'))
   assert.ok(html.includes('Coordenador'))
+  assert.ok(html.includes('exec-graph-chain-chip tone-blue'), 'raiz/coordenação azul na cadeia')
+  assert.ok(html.includes('exec-graph-chain-chip tone-purple'), 'handoff/validador roxo na cadeia')
+  assert.equal(html.includes('exec-graph-chain-chip tone-green'), false)
+  const ganttRows = [
+    ...html.matchAll(
+      /<div class="exec-graph-gantt-row tone-(\w+)"[^>]*data-exec-gantt-row="([^"]+)"[^>]*data-exec-node-kind="([^"]+)"[^>]*data-tone="(\w+)"/g
+    )
+  ]
+  assert.ok(ganttRows.length >= 4)
+  for (const row of ganttRows) {
+    const [, tone, nodeId, kind, dataTone] = row
+    assert.equal(tone, dataTone, `tom coerente em ${nodeId}`)
+    if (kind === 'validator' || kind === 'handoff') {
+      assert.equal(tone, 'purple', `${nodeId} deve ser roxo`)
+    }
+    if (kind === 'worker' && dataTone !== 'amber') {
+      assert.equal(tone, 'green', `${nodeId} deve ser verde`)
+    }
+  }
+  const workerRowStart = html.indexOf('data-exec-gantt-row="worker:ctx_v1"')
+  const workerRowOpen = html.slice(
+    html.lastIndexOf('<div', workerRowStart),
+    html.indexOf('>', workerRowStart) + 1
+  )
+  assert.ok(workerRowOpen.includes('tone-green'))
   assert.ok(html.includes('42%'))
   assert.ok(html.includes('4 rodadas'))
   assert.equal(html.includes('Handoff →'), false)

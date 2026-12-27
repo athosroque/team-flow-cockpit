@@ -420,7 +420,8 @@ test('Item 181/188 Gantt: Inspetor sob demanda unifica janela BRT, duração, ro
   assert.ok(html.includes('<span class="exec-graph-gantt-label">R7 · Micro-fix</span>'))
 
   const wave1Row = ganttRowMarkup(html, 'worker:ctx_wave1')
-  assert.ok(wave1Row.includes('<span class="exec-graph-gantt-bar-text">11%</span>'), wave1Row)
+  assert.ok(wave1Row.includes('<span class="exec-graph-gantt-bar-text">ctx 11%</span>'), wave1Row)
+  assert.equal(wave1Row.includes('ctx ctx'), false)
   const wave7Row = ganttRowMarkup(html, 'worker:ctx_wave7')
   assert.ok(wave7Row.includes('data-exec-gantt-bar="1"'))
   assert.equal(wave7Row.includes('exec-graph-gantt-bar-text'), false)

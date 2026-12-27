@@ -92,10 +92,12 @@ test('Caso 1: OpenCode real + Antigravity sem tarifa oficial (gemini-4-neon)', (
   })
 
   const html = renderItemTokensCostHtml(item, pt)
-  assert.ok(html.includes('OpenCode ~$0,35'))
+  assert.ok(html.includes('OpenCode $0,35 real'))
+  assert.equal(html.includes('OpenCode ~$0,35'), false)
   assert.ok(html.includes('Antigravity sem tarifa'))
   assert.ok(html.includes('data-cost-status="mixed"'))
   assert.ok(html.includes('data-cost-coverage-pct="42"'))
+  assert.ok(visibleText(html).includes('42% tarifado · 58% sem tarifa'))
   assert.ok(html.includes('Custo cobre 42% dos tokens'))
   assert.ok(html.includes('Custo real reportado (OpenCode): US$ 0,35'))
   assert.ok(html.includes('Sem tarifa oficial (Antigravity): gemini-4-neon'))
@@ -108,9 +110,11 @@ test('Caso 1: OpenCode real + Antigravity sem tarifa oficial (gemini-4-neon)', (
   assert.equal(html.includes('~$0,00'), false)
 
   const enHtml = renderItemTokensCostHtml(item, en)
-  assert.ok(enHtml.includes('OpenCode ~$0.35'))
+  assert.ok(enHtml.includes('OpenCode $0.35 actual'))
+  assert.equal(enHtml.includes('OpenCode ~$0.35'), false)
   assert.ok(enHtml.includes('Antigravity unpriced'))
   assert.ok(enHtml.includes('data-cost-status="mixed"'))
+  assert.ok(visibleText(enHtml).includes('42% priced · 58% unpriced'))
   assert.ok(enHtml.includes('Cost covers 42% of tokens'))
   assert.ok(enHtml.includes('Actual cost reported (OpenCode): $0.35'))
   assert.ok(enHtml.includes('No public pricing (Antigravity): gemini-4-neon'))
@@ -135,6 +139,8 @@ test('Caso 3: apenas Antigravity sem tarifa oficial nunca exibe $0,00', () => {
   assert.ok(html.includes('sem tarifa oficial'))
   assert.ok(html.includes('data-cost-status="unpriced"'))
   assert.ok(html.includes('data-cost-coverage-pct="0"'))
+  assert.ok(visibleText(html).includes('0% tarifado · 100% sem tarifa'))
+  assert.equal(html.includes('NaN'), false)
   assert.ok(html.includes('Sem tarifa oficial (Antigravity): gemini-4-neon'))
   assert.ok(html.includes('Custo cobre 0% dos tokens'))
   assert.equal(html.includes('$0,00'), false)
@@ -166,12 +172,16 @@ test('Caso 2: apenas OpenCode com custo real usa 100% no tooltip e status report
   assert.ok(html.includes('data-cost-status="reported"'))
   assert.ok(html.includes('data-cost-coverage-pct="100"'))
   assert.ok(html.includes('Custo real reportado pelo OpenCode (100% dos tokens)'))
-  assert.ok(visibleText(html).includes('~$0,35'))
+  assert.ok(visibleText(html).includes('$0,35 real'))
+  assert.ok(visibleText(html).includes('100% tarifado · 0% sem tarifa'))
+  assert.equal(visibleText(html).includes('~$0,35'), false)
   assert.equal(html.includes('OpenCode ~$0,35'), false)
 
   const enHtml = renderItemTokensCostHtml(item, en)
   assert.ok(enHtml.includes('Actual cost reported by OpenCode (100% of tokens)'))
-  assert.ok(visibleText(enHtml).includes('~$0.35'))
+  assert.ok(visibleText(enHtml).includes('$0.35 actual'))
+  assert.ok(visibleText(enHtml).includes('100% priced · 0% unpriced'))
+  assert.equal(visibleText(enHtml).includes('~$0.35'), false)
 })
 
 test('Caso 4 e Caso 5: custo real + estimado separados e apenas estimado com tarifa oficial', () => {
@@ -189,10 +199,12 @@ test('Caso 4 e Caso 5: custo real + estimado separados e apenas estimado com tar
   })
   const mixedPt = renderItemTokensCostHtml(mixedItem, pt)
   assert.ok(mixedPt.includes('data-cost-status="mixed"'))
-  assert.ok(visibleText(mixedPt).includes('~$0,35 real · ~$0,12 est.'))
+  assert.ok(visibleText(mixedPt).includes('$0,35 real · ~$0,12 est.'))
+  assert.equal(visibleText(mixedPt).includes('~$0,35'), false)
   const mixedEn = renderItemTokensCostHtml(mixedItem, en)
   assert.ok(mixedEn.includes('data-cost-status="mixed"'))
-  assert.ok(visibleText(mixedEn).includes('~$0.35 actual · ~$0.12 est.'))
+  assert.ok(visibleText(mixedEn).includes('$0.35 actual · ~$0.12 est.'))
+  assert.equal(visibleText(mixedEn).includes('~$0.35'), false)
 
   const estimatedItem = makeItem({
     tokens,
@@ -329,13 +341,90 @@ test('drawerPrincipalRowHtml: excludedSharedHome sem tokens mostra mensagem tran
   assert.ok(plainRow.includes('Sem sessão nativa/tokens do bot principal nesta janela'))
 })
 
+test('Item 192: custo real reportado nunca usa ~; estimado mantém ~ e cobertura é visível sem NaN', () => {
+  const tokens = tok({ input: 1_000_000, output: 100_000 })
+  const realItem = makeItem({
+    tokens,
+    costBreakdown: {
+      opencode: slice(tokens, {
+        reportedCostUsd: 0.43,
+        pricedTokens: 1_100_000,
+        pricingStatus: 'reported'
+      })
+    }
+  })
+  const realPt = renderItemTokensCostHtml(realItem, pt)
+  assert.ok(visibleText(realPt).includes('$0,43 real'))
+  assert.equal(visibleText(realPt).includes('~$0,43'), false)
+  assert.ok(visibleText(realPt).includes('100% tarifado · 0% sem tarifa'))
+  const realEn = renderItemTokensCostHtml(realItem, en)
+  assert.ok(visibleText(realEn).includes('$0.43 actual'))
+  assert.equal(visibleText(realEn).includes('~$0.43'), false)
+  assert.ok(visibleText(realEn).includes('100% priced · 0% unpriced'))
+
+  const estimatedItem = makeItem({
+    tokens,
+    costBreakdown: {
+      opencode: slice(tokens, {
+        estimatedCostUsd: 0.43,
+        pricedTokens: 1_100_000,
+        pricingStatus: 'estimated'
+      })
+    }
+  })
+  const estimatedPt = renderItemTokensCostHtml(estimatedItem, pt)
+  assert.ok(visibleText(estimatedPt).includes('~$0,43 est.'))
+  assert.equal(visibleText(estimatedPt).includes('$0,43 real'), false)
+  const estimatedEn = renderItemTokensCostHtml(estimatedItem, en)
+  assert.ok(visibleText(estimatedEn).includes('~$0.43 est.'))
+  assert.ok(visibleText(estimatedEn).includes('100% priced · 0% unpriced'))
+
+  const zeroSliceItem = makeItem({
+    tokens,
+    costBreakdown: {
+      opencode: slice(tok(), {
+        reportedCostUsd: 0.43,
+        pricedTokens: 0,
+        unpricedTokens: 0,
+        pricingStatus: 'mixed'
+      })
+    }
+  })
+  const zeroHtml = renderItemTokensCostHtml(zeroSliceItem, pt)
+  assert.equal(zeroHtml.includes('NaN'), false)
+  assert.ok(zeroHtml.includes('data-cost-coverage-pct="0"'))
+  assert.ok(visibleText(zeroHtml).includes('0% tarifado · 100% sem tarifa'))
+
+  const zeroItem = makeItem({
+    tokens: tok(),
+    costBreakdown: {
+      opencode: slice(tok(), { reportedCostUsd: 0.43, pricingStatus: 'reported' })
+    }
+  })
+  const emptyHtml = renderItemTokensCostHtml(zeroItem, pt)
+  assert.equal(emptyHtml.includes('NaN'), false)
+  assert.equal(emptyHtml.includes('data-cost-coverage-pct'), false)
+
+  const sharedItem = makeItem({
+    tokens,
+    principal: { chatId: 'chat-home', excludedSharedHome: true }
+  })
+  const sharedPt = renderItemTokensCostHtml(sharedItem, pt)
+  assert.ok(visibleText(sharedPt).includes('Home excluída'))
+  assert.ok(sharedPt.includes('class="prop-note item-home-excluded" data-shared-home-excluded="1"'))
+  const sharedEn = renderItemTokensCostHtml(sharedItem, en)
+  assert.ok(visibleText(sharedEn).includes('Shared Home excluded'))
+  assert.ok(sharedEn.includes('class="prop-note item-home-excluded" data-shared-home-excluded="1"'))
+})
+
 test('Fallback retrocompatível sem costBreakdown: custo real, micro-custo e ausência de custo', () => {
   const legacy = makeItem({
     tokens: tok({ input: 1_000, output: 100, cost: 0.34 })
   })
   const html = renderItemTokensCostHtml(legacy, pt)
   assert.ok(html.includes('data-cost-status="reported"'))
-  assert.ok(visibleText(html).includes('~$0,34'))
+  assert.ok(visibleText(html).includes('$0,34 real'))
+  assert.equal(visibleText(html).includes('~$0,34'), false)
   assert.ok(html.includes('Custo real reportado: US$ 0,34'))
   assert.equal(html.includes('data-cost-coverage-pct'), false)
 

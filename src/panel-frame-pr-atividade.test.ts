@@ -174,7 +174,7 @@ test('PR1: Drawer com topo em 1 linha, menu ⋯ Backlog discreto e fechamento po
   assert.ok(drawerBlock.includes('${backlogButton}'))
   assert.ok(frame.includes('drawerMenuOpen: false'))
   assert.match(css, /\.inspector-top\s*\{[^}]*flex-wrap:\s*nowrap;/s)
-  assert.match(css, /\.inspector-actions\s*\{[^}]*flex-wrap:\s*nowrap;/s)
+  assert.match(css, /\.inspector-actions\s*\{[^}]*flex-wrap:\s*wrap;/s)
   assert.match(css, /\.drawer \.close\s*\{[^}]*flex:\s*0 0 auto;/s)
   const drawerClick = frame.slice(frame.indexOf("drawer.addEventListener('click'"), frame.indexOf("backdrop.addEventListener('click'"))
   assert.ok(drawerClick.includes('data-toggle-drawer-menu'))
@@ -183,7 +183,8 @@ test('PR1: Drawer com topo em 1 linha, menu ⋯ Backlog discreto e fechamento po
   assert.match(frame, /document\.addEventListener\('keydown', \(event\) => \{\s*if \(\(event as KeyboardEvent\)\.key !== 'Escape'\) return\s*if \(drawerMenuOpen\) \{/)
   assert.ok(frame.includes("const menuTarget = closestElementFromTarget(event.target, '.inspector-menu-wrap')"))
   const footer = frame.slice(frame.indexOf('function drawerFooter'), frame.indexOf('function dispatchNodeFor'))
-  assert.ok(footer.includes('⎘ Copiar worker-show'))
+  assert.ok(footer.includes('⎘ ${esc(strings.drawerCopySummary)}'))
+  assert.equal(footer.includes('Copiar worker-show'), false)
 })
 
 test('PR1: EXECUÇÕES conta todos os blocos renderizados, ações ↗ à direita e modelo curto sem inventar', () => {

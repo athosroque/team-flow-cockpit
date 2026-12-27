@@ -8,7 +8,7 @@ import { buildDrawerExecutionGraph, renderExecutionGraphBlockHtml } from '../exe
 import { avatarHtml, currentWorkerOrdinalIndexForItem, esc, panelStrings, relativeNow, statusPill } from '../shared'
 import { panelState } from '../state'
 import { drawerBotAvatar } from './header-participants'
-import { drawerDelegatedSessionRow, drawerExecutionRow, drawerPrincipalRowHtml, drawerUsageSummaryHtml, latestDispatchIdOf } from './execution-rows'
+import { drawerDelegatedSessionRow, drawerExecutionRow, drawerPrincipalRowHtml, drawerUsageSummaryHtml, latestDispatchIdOf, sanitizeExecutionLabel } from './execution-rows'
 
 export interface ExecutionSectionCounts {
   workers: number
@@ -179,16 +179,16 @@ export function drawerExecutions(
     if (handoff.sessionId) coveredSessionIds.add(handoff.sessionId.trim().toLowerCase())
     if (handoff.chatId) coveredSessionIds.add(handoff.chatId.trim().toLowerCase())
     if (handoff.id) coveredSessionIds.add(handoff.id.trim().toLowerCase())
-    const label = target.displayName ? `Handoff → ${target.displayName}` : 'Handoff'
+    const label = target.displayName ? `Handoff → ${sanitizeExecutionLabel(target.displayName)}` : 'Handoff'
     const chatOpen =
       target.botId && target.botName && chatId
         ? `<button type="button" class="mini-btn exec-open" data-open-bot="${esc(target.botId)}" data-bot-name="${esc(target.botName)}" data-bot-folder="${esc(target.folder)}" data-chat-id="${esc(chatId)}"${target.hostId ? ` data-host-id="${esc(target.hostId)}"` : ''} title="${esc(`${str.drawerOpenChat} · ${target.botName}`)}">${esc(str.drawerOpenChat)}</button>`
         : ''
     const avatar = avatarHtml(target.avatar, target.accentHex, target.displayName || 'Bot', 'xs')
     const shortChat = chatId.length > 8 ? chatId.slice(0, 8) : chatId
-    const subject = (handoff.subject ?? '').trim()
+    const subject = sanitizeExecutionLabel(handoff.subject ?? '')
     const metaParts = [subject, shortChat ? `chat ${shortChat}` : ''].filter(Boolean)
-    const metaTitle = [subject, handoff.messageId, chatId].filter(Boolean).join(' · ')
+    const metaTitle = sanitizeExecutionLabel([subject, handoff.messageId, chatId].filter(Boolean).join(' · '))
     const nestedIds: string[] = []
     const nestedSeen = new Set<string>()
     const addNestedId = (value: string | undefined): void => {
@@ -421,13 +421,32 @@ export function drawerNextBannerHtml(
   return `<div class="drawer-next-banner is-${options.tone}" data-dom-key="drawer-next" data-next-tone="${options.tone}" title="${esc(title)}"><div class="drawer-next-main"><span class="k drawer-next-label">${esc(str.drawerNextStepTitle)}</span>${renderNextStepFlow(text)}</div>${liveChip}</div>`
 }
 
-export function drawerFooter(item: TaskFlowItem): string {
+export function drawerFooter(item: TaskFlowItem, str?: PanelStrings): string {
+  const strings = str ?? panelStrings(panelState.snapshot)
+  const closedAtMs =
+    typeof item.closedAtMs === 'number' && Number.isFinite(item.closedAtMs) && item.closedAtMs > 0
+      ? item.closedAtMs
+      : undefined
+  const closed = item.status === 'done' || closedAtMs !== undefined
   const activeAtMs = item.lastActivityAtMs ?? item.updatedAtMs
-  const stamps = formatDrawerFooterStamps(item.createdAtMs, activeAtMs, relativeNow())
+  const stampAtMs = closed ? closedAtMs ?? activeAtMs : activeAtMs
+  let rawStamps = formatDrawerFooterStamps(item.createdAtMs, stampAtMs, relativeNow())
+  if (strings.locale === 'en') {
+    rawStamps = rawStamps
+      .replace(/^Criado /, 'Created ')
+      .replace(/(^| · )Ativo(?= |$)/g, '$1Active')
+      .replace(/\(há ([^)]+)\)/g, '($1 ago)')
+  }
+  const activeWord = strings.locale === 'en' ? 'Active' : 'Ativo'
+  const statusWord = item.status === 'done' ? strings.drawerFooterDone : strings.drawerFooterClosed
+  const stamps = closed
+    ? rawStamps.replace(new RegExp(`(^| · )${activeWord}(?= |$)`), `$1${statusWord}`)
+    : rawStamps
   const dispatchId = latestDispatchIdOf(item)
   const command = dispatchId ? `orca orchestration worker-show --dispatch ${dispatchId}` : ''
+  const copyTitlePrefix = strings.locale === 'en' ? 'Copy ' : 'Copiar '
   const copyButton = command
-    ? `<button type="button" class="ghost-btn" data-copy-command="${esc(command)}" title="Copiar ${esc(command)}">⎘ Copiar worker-show</button>`
+    ? `<button type="button" class="ghost-btn" data-copy-command="${esc(command)}" title="${esc(`${copyTitlePrefix}${command}`)}">⎘ ${esc(strings.drawerCopySummary)}</button>`
     : ''
   return `<div class="drawer-footer" data-dom-key="drawer-footer"><span class="drawer-stamps">${esc(stamps)}</span>${copyButton}</div>`
 }

@@ -15,8 +15,7 @@ import { activePanelLocale, botAttentionKinds, currentWorkerOrdinalIndex, esc, i
 import { friendlyWorkerLabel, resolveLinkedItemForWorker } from '../data/subcard-view'
 import { workerTelemetryHtml } from './worker-thread'
 import { panelState } from './state'
-import { taskChecklistCardHtml } from './task-checklist'
-import { findTaskChecklistForSlot, taskChecklistKeyForScope } from './telemetry-task-checklist'
+import { taskChecklistCardHtmlForUpdate } from './telemetry-task-checklist'
 import { syncDrawerDoneStateDom, syncDrawerLiveStateDom } from './telemetry-drawer'
 import { syncTopBarNeedsChipDom, sysChipMetricSpans, sysPopoverHtml, systemMetricsTitle } from './top-bar'
 
@@ -31,9 +30,15 @@ export function updateTaskChecklistDom(snap: TelemetrySnapshot): void {
     const defaultExpanded = slot.dataset.taskChecklistDefault === 'expanded'
     const compact = slot.dataset.taskChecklistCompact === '1'
     const embeddedInRecent = slot.dataset.taskChecklistSurface === 'recent'
-    const checklist = findTaskChecklistForSlot(snap, scope, owner, embeddedInRecent)
-    const key = taskChecklistKeyForScope(snap, scope, owner)
-    const html = taskChecklistCardHtml(scope, key, checklist, defaultExpanded, compact, str)
+    const html = taskChecklistCardHtmlForUpdate(
+      snap,
+      scope,
+      owner,
+      defaultExpanded,
+      compact,
+      str,
+      embeddedInRecent
+    )
     patchSlotHtml(slot, html, translate)
   }
   for (const slot of panelState.root.querySelectorAll<HTMLElement>('[data-task-checklist-slot]')) {

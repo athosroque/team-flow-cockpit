@@ -200,6 +200,9 @@ function hasAnyInsightsData(insights: ItemInsights): boolean {
   if (
     finiteNonNegative(time?.executionDurationMs) !== undefined ||
     finiteNonNegative(time?.workersCompletedMs) !== undefined ||
+    finiteNonNegative(time?.workersEffortMs) !== undefined ||
+    finiteNonNegative(time?.toolActiveDurationMs) !== undefined ||
+    finiteNonNegative(time?.totalMs) !== undefined ||
     finiteNonNegative(time?.inProgressMs) !== undefined ||
     finiteNonNegative(time?.coordinationMs) !== undefined
   ) {

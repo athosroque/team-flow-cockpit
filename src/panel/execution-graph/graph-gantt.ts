@@ -22,6 +22,34 @@ function safeHexColor(value: string | undefined): string {
   return /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(clean) ? clean : ''
 }
 
+type RoleTone = 'blue' | 'purple' | 'green' | 'amber' | 'idle'
+
+function roleTone(kind: string | undefined, fallback: string | undefined): RoleTone {
+  if (kind === 'root') return 'blue'
+  if (kind === 'handoff' || kind === 'validator') return 'purple'
+  if (fallback === 'amber') return 'amber'
+  return 'green'
+}
+
+function sanitizeLabel(value: string | undefined): string {
+  return String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*·(?:\s*·)+\s*/g, ' · ')
+    .replace(/^\s*·\s*|\s*·\s*$/g, '')
+    .trim()
+}
+
+function localizedLabel(value: string | undefined, locale: PanelStrings['locale']): string {
+  return sanitizeLabel(localizeText(value ?? '', locale))
+}
+
+function formatGanttBarText(value: string | undefined): string {
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim()
+  if (!text || !/\d/.test(text)) return text
+  if (/[A-Za-zÀ-ÿ]/.test(text)) return text.replace(/^(ctx|tokens)(?:\s+\1)+\b/i, '$1')
+  return `ctx ${text}`
+}
+
 function renderGraphLegend(str: PanelStrings, inspectorOpen: boolean, showLegend = true): string {
   const items: Array<[string, string]> = [
     ['blue', str.execLegendRoot],
@@ -77,12 +105,14 @@ function renderChainChipHtml(
   str: PanelStrings
 ): string {
   const selected = chip.nodeId === selectedId
+  const tone = roleTone(chip.kind, chip.tone)
+  const label = sanitizeLabel(chip.label)
   const avatar = resolveAvatarForNode(chip.botId, chip.botName ?? chip.label, chip.avatar)
   const accent = nodeAccentHex(chip.botId, chip.botName, chip.accentHex, chip.nodeId)
   const avatarMarkup = avatarHtml(avatar, accent, chip.botName || chip.label || 'Bot', 'xs')
-  const aria = localizeText(chip.ariaLabel, str.locale)
-  const title = localizeText(chip.title, str.locale)
-  return `<div class="exec-graph-chain-chip tone-${chip.tone}${selected ? ' is-selected' : ''}" data-exec-graph-node="${esc(chip.nodeId)}" data-exec-node-id="${esc(chip.nodeId)}" data-exec-graph-chain-chip="1" data-exec-node-kind="${chip.kind}" data-exec-node-role="${esc(chip.roleLabel)}" data-tone="${chip.tone}" data-selected="${selected ? 'true' : 'false'}" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${esc(aria)}" title="${esc(title)}"><span class="exec-graph-chain-avatar" aria-hidden="true">${avatarMarkup}</span><span class="exec-graph-chain-name">${esc(chip.label)}</span></div>`
+  const aria = localizedLabel(chip.ariaLabel, str.locale)
+  const title = localizedLabel(chip.title, str.locale)
+  return `<div class="exec-graph-chain-chip tone-${tone}${selected ? ' is-selected' : ''}" data-exec-graph-node="${esc(chip.nodeId)}" data-exec-node-id="${esc(chip.nodeId)}" data-exec-graph-chain-chip="1" data-exec-node-kind="${chip.kind}" data-exec-node-role="${esc(chip.roleLabel)}" data-tone="${tone}" data-selected="${selected ? 'true' : 'false'}" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${esc(aria)}" title="${esc(title)}"><span class="exec-graph-chain-avatar" aria-hidden="true">${avatarMarkup}</span><span class="exec-graph-chain-name">${esc(label)}</span></div>`
 }
 
 function renderGanttIconHtml(entry: ExecutionGraphGanttPhase): string {
@@ -102,11 +132,13 @@ function renderGanttPhaseHtml(
   position: 'previous' | 'following'
 ): string {
   const selected = phase.nodeId === selectedId
-  const aria = localizeText(phase.ariaLabel, str.locale)
+  const tone = roleTone(phase.kind, phase.tone)
+  const label = sanitizeLabel(phase.label)
+  const aria = localizedLabel(phase.ariaLabel, str.locale)
   const edgeAttrs = phase.incomingEdgeId
     ? ` data-exec-graph-edge="${esc(phase.incomingEdgeId)}" data-edge-kind="${esc(phase.incomingEdgeKind ?? '')}"`
     : ''
-  return `<div class="exec-graph-gantt-phase tone-${phase.tone}${selected ? ' is-selected' : ''}" data-exec-graph-node="${esc(phase.nodeId)}" data-exec-node-id="${esc(phase.nodeId)}" data-exec-graph-phase="${position}" data-exec-node-kind="${phase.kind}" data-exec-node-role="${esc(phase.roleLabel)}" data-tone="${phase.tone}" data-selected="${selected ? 'true' : 'false'}" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${esc(aria)}"${edgeAttrs}>${renderGanttIconHtml(phase)}<span class="exec-graph-gantt-phase-label">${esc(phase.label)}</span><span class="exec-graph-gantt-phase-range">${esc(phase.rangeLabel)}</span><span class="exec-graph-gantt-phase-dur">${esc(phase.durationLabel)}</span></div>`
+  return `<div class="exec-graph-gantt-phase tone-${tone}${selected ? ' is-selected' : ''}" data-exec-graph-node="${esc(phase.nodeId)}" data-exec-node-id="${esc(phase.nodeId)}" data-exec-graph-phase="${position}" data-exec-node-kind="${phase.kind}" data-exec-node-role="${esc(phase.roleLabel)}" data-tone="${tone}" data-selected="${selected ? 'true' : 'false'}" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${esc(aria)}"${edgeAttrs}>${renderGanttIconHtml(phase)}<span class="exec-graph-gantt-phase-label">${esc(label)}</span><span class="exec-graph-gantt-phase-range">${esc(phase.rangeLabel)}</span><span class="exec-graph-gantt-phase-dur">${esc(phase.durationLabel)}</span></div>`
 }
 
 function renderGanttRowHtml(
@@ -115,15 +147,17 @@ function renderGanttRowHtml(
   str: PanelStrings
 ): string {
   const selected = row.nodeId === selectedId
+  const tone = roleTone(row.kind, row.tone)
   const left = Number.isFinite(row.leftPct) ? Math.min(100, Math.max(0, row.leftPct)) : 0
   const width = Number.isFinite(row.widthPct) ? Math.min(100, Math.max(0, row.widthPct)) : 0
-  const aria = localizeText(row.ariaLabel, str.locale)
-  const shortLabel = localizeText(row.shortLabel || row.label, str.locale)
-  const showBarText = Boolean(row.barText) && width >= EXEC_GANTT_MIN_CTX_LABEL_PCT
+  const aria = localizedLabel(row.ariaLabel, str.locale)
+  const shortLabel = localizedLabel(row.shortLabel || row.label, str.locale)
+  const barText = formatGanttBarText(row.barText)
+  const showBarText = Boolean(barText) && width >= EXEC_GANTT_MIN_CTX_LABEL_PCT
   const edgeAttrs = row.incomingEdgeId
     ? ` data-exec-graph-edge="${esc(row.incomingEdgeId)}" data-edge-kind="${esc(row.incomingEdgeKind ?? '')}"`
     : ''
-  return `<div class="exec-graph-gantt-row tone-${row.tone}${selected ? ' is-selected' : ''}" data-exec-graph-node="${esc(row.nodeId)}" data-exec-node-id="${esc(row.nodeId)}" data-exec-gantt-row="${esc(row.nodeId)}" data-exec-node-kind="${row.kind}" data-exec-node-role="${esc(row.roleLabel)}" data-tone="${row.tone}" data-selected="${selected ? 'true' : 'false'}" data-ctx-measured="${row.contextMeasured ? 'true' : 'false'}" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${esc(aria)}"${edgeAttrs}><span class="exec-graph-gantt-name">${renderGanttIconHtml(row)}<span class="exec-graph-gantt-label">${esc(shortLabel)}</span></span><span class="exec-graph-gantt-track" data-exec-gantt-track="1"><span class="exec-graph-gantt-bar tone-${row.tone}${row.contextAlert ? ' is-alert' : ''}" data-exec-gantt-bar="1" style="left:${esc(String(left))}%;width:${esc(String(width))}%">${showBarText ? `<span class="exec-graph-gantt-bar-text">${esc(row.barText)}</span>` : ''}</span></span><span class="exec-graph-gantt-dur">${esc(row.durationLabel)}</span></div>`
+  return `<div class="exec-graph-gantt-row tone-${tone}${selected ? ' is-selected' : ''}" data-exec-graph-node="${esc(row.nodeId)}" data-exec-node-id="${esc(row.nodeId)}" data-exec-gantt-row="${esc(row.nodeId)}" data-exec-node-kind="${row.kind}" data-exec-node-role="${esc(row.roleLabel)}" data-tone="${tone}" data-selected="${selected ? 'true' : 'false'}" data-ctx-measured="${row.contextMeasured ? 'true' : 'false'}" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${esc(aria)}"${edgeAttrs}><span class="exec-graph-gantt-name">${renderGanttIconHtml(row)}<span class="exec-graph-gantt-label">${esc(shortLabel)}</span></span><span class="exec-graph-gantt-track" data-exec-gantt-track="1"><span class="exec-graph-gantt-bar tone-${tone}${row.contextAlert ? ' is-alert' : ''}" data-exec-gantt-bar="1" style="left:${esc(String(left))}%;width:${esc(String(width))}%">${showBarText ? `<span class="exec-graph-gantt-bar-text">${esc(barText)}</span>` : ''}</span></span><span class="exec-graph-gantt-dur">${esc(row.durationLabel)}</span></div>`
 }
 
 function renderMacroChainHtml(

@@ -188,6 +188,8 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/^● Em execução · (.+)$/, '● Running · $1')
     .replace(/^Criado /, 'Created ')
     .replace(/(^| · )Ativo /g, '$1Active ')
+    .replace(/(^| · )Fechado(?= |$)/g, '$1Closed')
+    .replace(/(^| · )Concluído(?= |$)/g, '$1Done')
     .replace(/\(há (\d+)([smhd])\)/g, '($1$2 ago)')
     .replace(/^(\d+) critérios$/, '$1 criteria')
     .replace(/^(\d+) critério$/, '$1 criterion')

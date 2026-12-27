@@ -19,6 +19,9 @@ export interface TaskChecklistRenderOptions {
   compact?: boolean
   progressBar?: boolean
   hideHead?: boolean
+  badgeLabel?: string
+  badgeKind?: string
+  phaseLabel?: string
 }
 
 const CHECKLIST_STATUSES: ReadonlySet<string> = new Set([
@@ -126,7 +129,16 @@ function renderChecklistHeadHtml(
   const currentHtml = currentTitle
     ? `<span class="task-checklist-current" title="${escapeHtml(currentTitle)}">· ${escapeHtml(currentTitle)}</span>`
     : ''
-  const left = `<span class="task-checklist-head-left"><span class="task-checklist-icon" aria-hidden="true">${CHECKLIST_ICON_SVG}</span><span class="task-checklist-label">${escapeHtml(options.label)}</span>${currentHtml}</span>`
+  const badgeLabel = (options.badgeLabel ?? '').trim()
+  const badgeKind = (options.badgeKind ?? '').trim()
+  const badgeHtml = badgeLabel
+    ? `<span class="task-checklist-badge${badgeKind ? ` is-${escapeHtml(badgeKind)}` : ''}" title="${escapeHtml(badgeLabel)}">${escapeHtml(badgeLabel)}</span>`
+    : ''
+  const phaseLabel = (options.phaseLabel ?? '').trim()
+  const phaseHtml = phaseLabel
+    ? `<span class="task-checklist-phase" title="${escapeHtml(phaseLabel)}">${escapeHtml(phaseLabel)}</span>`
+    : ''
+  const left = `<span class="task-checklist-head-left"><span class="task-checklist-icon" aria-hidden="true">${CHECKLIST_ICON_SVG}</span><span class="task-checklist-label">${escapeHtml(options.label)}</span>${badgeHtml}${phaseHtml}${currentHtml}</span>`
   const count = `<span class="task-checklist-count">${done}/${total}</span>`
   if (!expandable) {
     const hint = options.summaryOnlyLabel || currentTitle || options.label
