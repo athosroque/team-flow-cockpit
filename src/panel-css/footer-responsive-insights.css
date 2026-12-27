@@ -183,6 +183,23 @@
   background: color-mix(in srgb, var(--tf-muted) 8%, transparent);
   color: var(--tf-text-2);
 }
+.bot-chat-parent-elapsed {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--tf-bot-handoff) 46%, var(--tf-border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tf-bot-handoff) 14%, transparent);
+  color: var(--tf-bot-handoff-ink);
+  font-family: var(--tf-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.35;
+}
 .bot-secondary-chat-state,
 .bot-secondary-chat-time {
   flex: 0 0 auto;
@@ -321,6 +338,7 @@
 }
 @container cockpit (max-width: 440px) {
   .bot-chat-parent-main { padding: 3px 6px 3px 7px; gap: 4px 5px; }
+  .bot-chat-parent-elapsed { font-size: 9px; padding: 1px 5px; }
   .bot-chat-parent-tasks-summary { padding: 4px 6px; gap: 6px; }
   .bot-chat-parent-tasks-label,
   .bot-chat-parent-tasks-current { font-size: 10px; }

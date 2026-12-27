@@ -2,9 +2,9 @@
 // Depende apenas de `chat-model`; alimenta execuções, timeline e o snapshot.
 
 import { agentEngine, agentIconFor, modelLabelFor, modelStatusFor } from '../bot-fs-reader'
-import { classifyWorkerAttention, hostKindOf, isValidTimestampMs, workerTerminalOutcome } from '../view-helpers'
+import { classifyWorkerAttention, hostKindOf, isValidTimestampMs, roundSeriesLastTimestampMs, workerTerminalOutcome } from '../view-helpers'
 import { extractOrcaSessionIds, normalizeOrcaSessionId } from '../orca-session'
-import { chatRoundsFor, chatTokensFor, findSessionTaskChecklist } from '../usage-enrich'
+import { chatRoundsFor, chatSessionLastTurnAtMs, chatTokensFor, findSessionTaskChecklist } from '../usage-enrich'
 import type { BotNode, BuildInput, DelegatedSessionUsage, ExecutionKind, LocalUsageSnapshot, HostKind, RawBotChat, RawWorker, RawWorktree, RawWorktreeAgent, TaskFlowItem, WorkerChild, WorkerExecution, WorkerShowInfo, WorkerState } from '../../types'
 
 import { chatRecordIsHome, clampText, cleanModelValue, effortFromChat, effortSourceFromChat, findModelContextLimit, latestTimestamp, lookupBotData, modelSourceFromChat, sessionEffortInfoFromMap, sessionIdsFromChat, sessionIdsFromFields, sessionModelSourceFromMap, short, validTimestamp } from './chat-model'
@@ -579,6 +579,8 @@ export function buildLiveSessions(
       interrupted: attention.interrupted,
       lastMessage: workingAgent?.lastAssistantMessage
     })
+    const sessionLastRoundAtMs = roundSeriesLastTimestampMs(sessionChatRounds)
+    const sessionUpdatedAtMs = chatSessionLastTurnAtMs(input.localUsage, chat?.id)
     const originSessionId = handoffOriginFor(handoffOrigins, chat?.id)
     const agentSessionId =
       normalizeOrcaSessionId(workingAgent?.orcaSessionId) ??
@@ -623,6 +625,8 @@ export function buildLiveSessions(
       ...(chat?.id ? { chatId: chat.id } : {}),
       ...(sessionChatTokens ? { tokens: sessionChatTokens } : {}),
       ...(sessionChatRounds ? { rounds: sessionChatRounds } : {}),
+      ...(sessionLastRoundAtMs !== undefined ? { lastRoundAtMs: sessionLastRoundAtMs } : {}),
+      ...(sessionUpdatedAtMs !== undefined ? { sessionUpdatedAtMs } : {}),
       ...(sessionContextLimit !== undefined ? { modelContextLimit: sessionContextLimit } : {}),
       ...(sessionChatRounds ? { cacheMisses: sessionChatRounds.missCount ?? 0 } : {}),
       title: short(title, 200),

@@ -43,6 +43,7 @@ import {
   workerStateTone
 } from './graph-builder'
 import { resolveAvatarSource, modelLabelFor } from './bot-fs-reader'
+import { isStaleOutput, workerLastActivityAtMs } from './view-helpers'
 import { toJsonSnapshot } from './json-snapshot'
 import { encodePng } from './png'
 import { MAX_POST_BYTES, prepareSnapshotCandidate } from '../worker'
@@ -819,3 +820,127 @@ function snapshotForItems(rawItems: RawItem[]): ReturnType<typeof buildSnapshot>
     workerShows: {}
   })
 }
+
+test('Item #190 graph-builder: expõe lastRoundAtMs/lastToolAtMs/sessionUpdatedAtMs e impede falso Sem saída em OpenCode', () => {
+  const sessionUuid = '11111111-1111-4111-8111-111111111111'
+  const seriesAt = (atMs: number): TokenRoundSeries => ({
+    rounds: [
+      { atMs: atMs - 20_000, input: 100, cacheRead: 900, cacheWrite: 0, context: 1_000, output: 10 },
+      { atMs, input: 100, cacheRead: 1_000, cacheWrite: 0, context: 1_100, output: 10 }
+    ],
+    total: 8,
+    medianContext: 1_000,
+    peakContext: 1_100,
+    peakRound: 8,
+    lastContext: 1_100,
+    missCount: 0
+  })
+  const localUsage: LocalUsageSnapshot = {
+    chatRounds: { 'chat-sess-190': seriesAt(NOW - 12_000) },
+    chatTokens: {},
+    sessionModels: {
+      [sessionUuid]: { provider: 'opencode', model: 'opencode-go/deepseek', lastTurnAtMs: NOW - 8_000 },
+      'chat-sess-190': { provider: 'opencode', model: 'opencode-go/deepseek', lastTurnAtMs: NOW - 8_000 }
+    },
+    dispatches: {
+      ctx_active_190: {
+        dispatchId: 'ctx_active_190',
+        dispatchedAtMs: NOW - 30 * 60_000,
+        timingStatus: 'running',
+        rounds: seriesAt(NOW - 20_000)
+      }
+    },
+    itemsByUid: {},
+    itemsByKey: {},
+    workerToolLogs: {
+      ctx_active_190: {
+        telemetryAvailable: true,
+        entries: [
+          {
+            timestampMs: NOW - 15_000,
+            timeBrt: '12:00:00',
+            tool: 'bash',
+            target: 'npm test',
+            status: 'live'
+          }
+        ]
+      }
+    }
+  }
+  const snap = buildSnapshot({
+    now: NOW,
+    showDoneHours: 24,
+    bots: [
+      record({ folder: 'dev-bot', id: 'bot-dev', name: 'Dev Bot', agent: 'opencode' }),
+      record({ folder: 'sess-bot', id: 'bot-sess', name: 'Sess Bot', agent: 'opencode' })
+    ],
+    botMeta: [],
+    itemsByBotName: {},
+    workers: [
+      {
+        dispatchId: 'ctx_active_190',
+        taskId: 'task-190',
+        state: 'working',
+        workspace: 'wt-active-190',
+        host: 'local'
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt-active-190',
+        bot: 'Dev Bot',
+        hostId: 'local',
+        status: 'working',
+        lastOutputAt: NOW - 25 * 60_000,
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            orcaSessionId: `orca_session_id:${sessionUuid}`,
+            stateStartedAt: NOW - 25 * 60_000,
+            updatedAt: NOW - 25 * 60_000
+          }
+        ]
+      },
+      {
+        worktreeId: 'wt-sess-190',
+        bot: 'Sess Bot',
+        botHome: true,
+        hostId: 'local',
+        status: 'working',
+        lastOutputAt: NOW - 25 * 60_000,
+        agents: [
+          {
+            state: 'working',
+            agentType: 'opencode',
+            structuredHostOwned: true,
+            stateStartedAt: NOW - 25 * 60_000,
+            updatedAt: NOW - 25 * 60_000
+          }
+        ]
+      }
+    ],
+    workerShows: {},
+    botChats: {
+      'Sess Bot': [{ id: 'chat-sess-190', title: 'Home', lastActivityAt: NOW - 25 * 60_000 }]
+    },
+    localUsage
+  })
+  const worker = snap.bots.find((bot) => bot.id === 'bot-dev')?.activeWorkers[0]
+  assert.ok(worker)
+  assert.equal(worker?.lastOutputAtMs, NOW - 25 * 60_000)
+  assert.equal(worker?.lastRoundAtMs, NOW - 20_000)
+  assert.equal(worker?.lastToolAtMs, NOW - 15_000)
+  assert.equal(worker?.sessionUpdatedAtMs, NOW - 8_000)
+  assert.equal(workerLastActivityAtMs(worker), NOW - 8_000)
+  assert.equal(isStaleOutput(worker as WorkerExecution, NOW), false)
+
+  const session = snap.bots.find((bot) => bot.id === 'bot-sess')?.activeWorkers[0]
+  assert.ok(session)
+  assert.equal(session?.kind, 'session')
+  assert.equal(session?.lastOutputAtMs, NOW - 25 * 60_000)
+  assert.equal(session?.lastRoundAtMs, NOW - 12_000)
+  assert.equal(session?.sessionUpdatedAtMs, NOW - 8_000)
+  assert.equal(workerLastActivityAtMs(session), NOW - 8_000)
+  assert.equal(isStaleOutput(session as WorkerExecution, NOW), false)
+})

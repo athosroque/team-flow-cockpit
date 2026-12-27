@@ -793,6 +793,23 @@
 }
 .bot-delegation-live-short-worker { color: var(--tf-bot-worker-ink); }
 .bot-delegation-live-short-chat { color: var(--tf-bot-chat-ink); }
+.bot-delegation-elapsed-t {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 5px;
+  border: 1px solid color-mix(in srgb, var(--tf-bot-handoff) 46%, var(--tf-border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tf-bot-handoff) 16%, transparent);
+  color: var(--tf-bot-handoff-ink);
+  font-family: var(--tf-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+}
 .bot-delegation-chevron {
   flex: 0 0 auto;
   color: var(--tf-bot-handoff-ink);
@@ -814,9 +831,34 @@
   max-width: 100%;
 }
 .bot-delegation-entry { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bot-delegation-entry-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.bot-delegation-elapsed-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--tf-bot-handoff) 46%, var(--tf-border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tf-bot-handoff) 14%, transparent);
+  color: var(--tf-bot-handoff-ink);
+  font-family: var(--tf-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+}
 .bot-delegation-item-link {
   display: block;
-  width: 100%;
+  flex: 1 1 auto;
+  width: auto;
   min-width: 0;
   max-width: 100%;
   padding: 2px 0;
@@ -844,7 +886,8 @@
 }
 .bot-delegation-item-static {
   display: block;
-  width: 100%;
+  flex: 1 1 auto;
+  width: auto;
   min-width: 0;
   max-width: 100%;
   font-size: 10.5px;
@@ -875,6 +918,8 @@
 }
 @container cockpit (max-width: 440px) {
   .bot-delegation-toggle { gap: 2px; padding: 1px 5px; font-size: 9.5px; }
+  .bot-delegation-elapsed-t { font-size: 9px; padding: 0 4px; }
+  .bot-delegation-elapsed-badge { font-size: 9.5px; padding: 1px 5px; }
   .bot-delegation-dropdown { padding: 5px 7px; }
   .bot-recent-collapse-toggle,
   .bot-home-collapse-toggle { font-size: 10px; }

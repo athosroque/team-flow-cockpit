@@ -24,7 +24,8 @@ import {
   resolveLinkedItemForWorker,
   type WorkerOrdinalIndex
 } from './subcard-view'
-import { itemCompositeKey } from './view-helpers'
+import { formatDurationCoarse, itemEffectiveTime, type ItemEffectiveTime } from './usage-format'
+import { formatBrasiliaHourMinute, itemCompositeKey } from './view-helpers'
 
 export const MAX_VISIBLE_DELEGATION_TARGETS = 2
 
@@ -71,6 +72,13 @@ export interface BotDelegationDropdownEntry {
   title: string
   canOpenDrawer: boolean
   targetLines: BotDelegationLiveLine[]
+  /** Tempo efetivo total da delegação no item (mesma fonte do Drawer). */
+  elapsedLabel: string | null
+  elapsedTitle: string | null
+  elapsedStartAtMs: number | null
+  elapsedMs: number | null
+  elapsedLive: boolean
+  workerCount: number | null
 }
 
 export interface BotActiveDelegationSummary {
@@ -84,6 +92,13 @@ export interface BotActiveDelegationSummary {
   pillMultipleText: string
   pillLiveShortText: string
   pillLiveTone: BotDelegationLiveTone
+  /** Tempo efetivo total da delegação (máximo entre entradas; início mínimo). */
+  totalElapsedLabel: string | null
+  totalElapsedTitle: string | null
+  totalStartedAtMs: number | null
+  totalElapsedMs: number | null
+  totalElapsedLive: boolean
+  totalWorkerCount: number | null
 }
 
 export interface BotCardDelegationInput {
@@ -127,6 +142,7 @@ interface EntryDraft {
   title: string
   titlePriority: number
   canOpenDrawer: boolean
+  realItem: TaskFlowItem | null
   lines: BotDelegationLiveLine[]
   lineKeys: Set<string>
 }
@@ -617,6 +633,7 @@ function makeEntryDraft(signal: DelegationSignal, lines: BotDelegationLiveLine[]
     title: signal.title,
     titlePriority: signal.titlePriority,
     canOpenDrawer: signal.canOpenDrawer,
+    realItem: signal.realItem,
     lines: lines.slice(),
     lineKeys
   }
@@ -647,6 +664,7 @@ function mergeEntryDraft(into: EntryDraft, from: EntryDraft): void {
     into.itemNumberLabel = from.itemNumberLabel
     into.canOpenDrawer = from.canOpenDrawer
   }
+  if (!into.realItem && from.realItem) into.realItem = from.realItem
   if (from.titlePriority < into.titlePriority) {
     into.title = from.title
     into.titlePriority = from.titlePriority
@@ -681,6 +699,51 @@ function deriveContext(input: BotCardDelegationInput): DelegationContext {
   }
 }
 
+function itemWorkerCountFor(
+  item: TaskFlowItem | null,
+  lines: readonly BotDelegationLiveLine[]
+): number | null {
+  const ids = new Set<string>()
+  const add = (value: unknown): void => {
+    if (typeof value !== 'string') return
+    const key = value.trim().toLowerCase()
+    if (key && !key.startsWith('session:')) ids.add(key)
+  }
+  for (const raw of item?.linkedDispatches ?? []) add(raw)
+  for (const raw of Object.keys(item?.usage?.dispatches ?? {})) add(raw)
+  for (const session of item?.usage?.delegatedSessions ?? []) {
+    for (const raw of session.workerDispatchIds ?? []) add(raw)
+  }
+  if (ids.size > 0) return ids.size
+  const active = lines.filter((line) => line.liveTone === 'worker').length
+  return active > 0 ? active : null
+}
+
+function entryElapsedFields(
+  realItem: TaskFlowItem | null,
+  lines: readonly BotDelegationLiveLine[],
+  nowMs: number,
+  strings: ReturnType<typeof getPanelStrings>
+): {
+  effective: ItemEffectiveTime | undefined
+  elapsedLabel: string | null
+  elapsedTitle: string | null
+  workerCount: number | null
+} {
+  const effective = itemEffectiveTime(realItem, nowMs)
+  const workerCount = itemWorkerCountFor(realItem, lines)
+  if (!effective) {
+    return { effective: undefined, elapsedLabel: null, elapsedTitle: null, workerCount }
+  }
+  const since = formatBrasiliaHourMinute(effective.startedAtMs)
+  return {
+    effective,
+    elapsedLabel: formatDurationCoarse(effective.elapsedMs),
+    elapsedTitle: strings.botCardDelegationEntryElapsedTitle(since, workerCount ?? 0),
+    workerCount
+  }
+}
+
 export function deriveBotActiveDelegations(
   input: BotCardDelegationInput
 ): BotActiveDelegationSummary {
@@ -695,7 +758,13 @@ export function deriveBotActiveDelegations(
     pillAriaLabel: '',
     pillMultipleText: fallbackStrings.botCardDelegationPillMultiple(0),
     pillLiveShortText: fallbackStrings.botCardDelegationPillChatShort,
-    pillLiveTone: 'chat'
+    pillLiveTone: 'chat',
+    totalElapsedLabel: null,
+    totalElapsedTitle: null,
+    totalStartedAtMs: null,
+    totalElapsedMs: null,
+    totalElapsedLive: false,
+    totalWorkerCount: null
   })
   if (!input || !input.senderBot || !input.snapshot) return empty()
   const ctx = deriveContext(input)
@@ -770,13 +839,36 @@ export function deriveBotActiveDelegations(
   if (targets.length === 0) return empty()
   const sortedTargets = targets.slice().sort(compareTargets)
   const visibleTargets = sortedTargets.slice(0, MAX_VISIBLE_DELEGATION_TARGETS)
-  const entries: BotDelegationDropdownEntry[] = [...entriesByKey.values()].map((draft) => ({
-    itemId: draft.itemId,
-    itemNumberLabel: draft.itemNumberLabel,
-    title: draft.title,
-    canOpenDrawer: draft.canOpenDrawer,
-    targetLines: draft.lines
-  }))
+  let totalElapsedMs: number | null = null
+  let totalStartedAtMs: number | null = null
+  let totalElapsedLive = false
+  let totalWorkerCount = 0
+  const entries: BotDelegationDropdownEntry[] = [...entriesByKey.values()].map((draft) => {
+    const elapsed = entryElapsedFields(draft.realItem, draft.lines, input.nowMs, ctx.strings)
+    if (elapsed.workerCount !== null) totalWorkerCount += elapsed.workerCount
+    if (elapsed.effective) {
+      totalElapsedMs =
+        totalElapsedMs === null ? elapsed.effective.elapsedMs : Math.max(totalElapsedMs, elapsed.effective.elapsedMs)
+      totalStartedAtMs =
+        totalStartedAtMs === null
+          ? elapsed.effective.startedAtMs
+          : Math.min(totalStartedAtMs, elapsed.effective.startedAtMs)
+      totalElapsedLive = totalElapsedLive || elapsed.effective.running
+    }
+    return {
+      itemId: draft.itemId,
+      itemNumberLabel: draft.itemNumberLabel,
+      title: draft.title,
+      canOpenDrawer: draft.canOpenDrawer,
+      targetLines: draft.lines,
+      elapsedLabel: elapsed.elapsedLabel,
+      elapsedTitle: elapsed.elapsedTitle,
+      elapsedStartAtMs: elapsed.effective ? elapsed.effective.startedAtMs : null,
+      elapsedMs: elapsed.effective ? elapsed.effective.elapsedMs : null,
+      elapsedLive: elapsed.effective ? elapsed.effective.running : false,
+      workerCount: elapsed.workerCount
+    }
+  })
   const totalActiveWorkers = sortedTargets.reduce(
     (sum, target) => sum + target.activeWorkerCount,
     0
@@ -790,6 +882,16 @@ export function deriveBotActiveDelegations(
   const pillAriaLabel = ctx.strings.botCardDelegationPillAria(
     sortedTargets.map((target) => `${target.botName} (${target.livePillText})`).join(' · ')
   )
+  const resolvedWorkerCount =
+    totalWorkerCount > 0 ? totalWorkerCount : totalActiveWorkers > 0 ? totalActiveWorkers : null
+  const totalElapsedLabel = totalElapsedMs !== null ? formatDurationCoarse(totalElapsedMs) : null
+  const totalElapsedTitle =
+    totalElapsedMs !== null && totalStartedAtMs !== null
+      ? ctx.strings.botCardDelegationElapsedTitle(
+          formatBrasiliaHourMinute(totalStartedAtMs),
+          resolvedWorkerCount ?? 0
+        )
+      : null
   return {
     hasActiveDelegation: true,
     targets: sortedTargets,
@@ -800,6 +902,12 @@ export function deriveBotActiveDelegations(
     pillAriaLabel,
     pillMultipleText,
     pillLiveShortText,
-    pillLiveTone
+    pillLiveTone,
+    totalElapsedLabel,
+    totalElapsedTitle,
+    totalStartedAtMs,
+    totalElapsedMs,
+    totalElapsedLive,
+    totalWorkerCount: resolvedWorkerCount
   }
 }

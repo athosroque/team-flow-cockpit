@@ -2,7 +2,7 @@
 // Este módulo roda no renderer do Orca Desktop (iframe de `panel.html` e painel components):
 // só pode importar tipos — zero `node:*`, zero runtime de `bot-fs-reader`, `graph-builder`,
 // `orca-cli-bridge` ou `png`. `graph-builder.ts` reexporta tudo daqui para consumidores Node.
-import type { AgentEngine, CockpitThresholds, LocalOverlay, ModelStatus } from '../types'
+import type { AgentEngine, CockpitThresholds, LocalOverlay, ModelStatus, TokenRoundSeries } from '../types'
 export * from './view-helpers/status-titles'
 export * from './view-helpers/metrics-attention'
 
@@ -387,15 +387,76 @@ export function formatRoundRecency(
   return { label, tone, stale, activeNow: minutes < 1, lastAtMs }
 }
 
-export interface StaleOutputSubject {
+export interface WorkerActivityTimestamps {
+  lastOutputAtMs?: number | null
+  lastRoundAtMs?: number | null
+  lastToolAtMs?: number | null
+  sessionUpdatedAtMs?: number | null
+  rounds?: TokenRoundSeries | null
+  usage?: { rounds?: TokenRoundSeries | null } | null
+  toolLog?: { entries?: readonly { timestampMs?: number | null }[] | null } | null
+  tasks?: { updatedAtMs?: number | null } | null
+}
+
+export interface StaleOutputSubject extends WorkerActivityTimestamps {
   state?: string
-  lastOutputAtMs?: number
   structuredHostOwned?: boolean
 }
 
+/** Último timestamp real de uma série de rodadas (`rounds[].atMs`), quando válido. */
+export function roundSeriesLastTimestampMs(
+  series: TokenRoundSeries | null | undefined
+): number | undefined {
+  if (!series || series.clean === true || !Array.isArray(series.rounds)) return undefined
+  let latest: number | undefined
+  for (const round of series.rounds) {
+    const at = round?.atMs
+    if (!isValidTimestampMs(at)) continue
+    if (latest === undefined || at > latest) latest = at
+  }
+  return latest
+}
+
+/** Último timestamp real de uma entrada de tool log, quando válido. */
+export function toolLogLastTimestampMs(
+  toolLog: { entries?: readonly { timestampMs?: number | null }[] | null } | null | undefined
+): number | undefined {
+  let latest: number | undefined
+  for (const entry of toolLog?.entries ?? []) {
+    const at = entry?.timestampMs
+    if (!isValidTimestampMs(at)) continue
+    if (latest === undefined || at > latest) latest = at
+  }
+  return latest
+}
+
 /**
- * Silêncio real de saída: só vale para terminais/PTY em `working` com stream de saída.
- * Workers estruturados sem PTY (`structuredHostOwned: true`) não disparam o alerta de 3 min.
+ * Última atividade real do worker/sessão: máximo entre saída PTY, última rodada
+ * estruturada, última tool, atualização da sessão e checklist (ctx).
+ */
+export function workerLastActivityAtMs(
+  worker: WorkerActivityTimestamps | null | undefined
+): number | undefined {
+  if (!worker) return undefined
+  let latest: number | undefined
+  const push = (value: number | null | undefined): void => {
+    if (!isValidTimestampMs(value)) return
+    if (latest === undefined || value > latest) latest = value
+  }
+  push(worker.lastOutputAtMs)
+  push(worker.lastRoundAtMs)
+  push(worker.lastToolAtMs)
+  push(worker.sessionUpdatedAtMs)
+  push(roundSeriesLastTimestampMs(worker.rounds))
+  push(roundSeriesLastTimestampMs(worker.usage?.rounds))
+  push(toolLogLastTimestampMs(worker.toolLog))
+  push(worker.tasks?.updatedAtMs)
+  return latest
+}
+
+/**
+ * Silêncio real de atividade: só vale para execuções em `working` sem stream
+ * estruturado host-owned. Considera saída PTY, rodadas, tools e sessão (OpenCode).
  */
 export function isStaleOutput(
   worker: StaleOutputSubject,
@@ -404,8 +465,9 @@ export function isStaleOutput(
 ): boolean {
   if (worker.state !== 'working') return false
   if (worker.structuredHostOwned === true) return false
-  if (!worker.lastOutputAtMs) return false
-  return now - worker.lastOutputAtMs > thresholdMs
+  const lastActivityAtMs = workerLastActivityAtMs(worker)
+  if (!lastActivityAtMs) return false
+  return now - lastActivityAtMs > thresholdMs
 }
 
 /** Faixa de idade usada na barra discreta da coluna `Aberto há`. */

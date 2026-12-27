@@ -5,9 +5,9 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 ## Entrada e painel
 
 - src/worker.ts: `activate(orca)`, `gather`, `publishSnapshot`, `collectDoneHistory`; ≤256 KiB, `MAX_WORKER_SHOWS=6`, `MAX_BOT_CHATS=24`. Delega a worker/ (context, history-alerts, rpc-handlers, snapshot-publish).
-- src/panel-frame.ts: `initPanelState()`/`bindPanelEvents()`, boot `load()`; panel-source-helper.ts agrega módulos; panel-css-helper.ts agrega panel-css/ (8 partes: tokens-topbar-grid, boards-esteira, bot-cards, bot-rows-activity, drawer-executions, footer-responsive-insights, item-drawer, worker-threads).
-- src/panel/*.ts — 19 módulos + subpastas (zero ciclos):
-  - Bot Card: bot-card.ts (botCard/botCompactCard) + bot-card-activity.ts + chat-parent.ts (chatParentBarHtml/chatParentOriginKind).
+- src/panel-frame.ts: `initPanelState()`/`bindPanelEvents()`, boot `load()`; panel-source-helper.ts agrega módulos; panel-css-helper.ts agrega panel-css/ (8 partes).
+- src/panel/*.ts — 20 módulos + subpastas (zero ciclos):
+  - Bot Card: bot-card.ts (botCard/botCompactCard) + bot-card-activity.ts + bot-delegation.ts (pill/dropdown/elapsed) + chat-parent.ts (chatParentBarHtml/chatParentOriginKind/elapsed).
   - Item Drawer: item-drawer.ts (renderDrawer/closeDrawer) + item-drawer-parts.ts + item-drawer-parts/ (header-participants, execution-list, execution-rows) + execution-graph.ts (DAG) + execution-graph/ (graph-gantt, inspector-metrics, inspector-rows).
   - Worker thread: worker-thread.ts + worker-thread/ (worker-card, worker-line).
   - Telemetria/DOM: telemetry-dom.ts (currentViewKey/patchTelemetryDom, in-place).
@@ -22,20 +22,21 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 - #176/#177: BFS MAX_DELEGATION_DEPTH=3; Validador; ui-audit 420/520/560/920px; barra-pai→children→details; workerTerminalOutcome/workerDoneReturnDispatchIds (L1 ● Concluído, L2 ⏳ Aguardando).
 - #178/#179: executionStartedAtMs/currentTool/itemTelemetryState; Drawer Grade 2×2; Inspetor ⚡ Agora/tokens; Base+Δ sem lavanda; `.exec-graph-chain`/`.exec-graph-gantt`, `executionDurationMs`/`queueDurationMs`, `resolveS5BotAvatar`.
 - #168/#180/#181: `round-details-reader.ts` (`rounds:details`); `snapshot-codec.ts` (S5); isolamento por `dispatchId`/`sessionId`; open-actions.ts `data-agent-session-id`; Gantt Multi-ondas `.exec-gantt-tooltip` CSP-safe, `EXEC_GANTT_MIN_CTX_LABEL_PCT = 14`.
-- #182-#185: skills sem CLI; união de intervalos (≤ effectiveMs); Gantt clique-only; topbar sem ↻; gavetas Filtros (`filtersDrawerOpen`) e Esteira (`esteiraVisibility`, `resolveEsteiraOpen`); `syncTopBarNeedsChipDom`; topbar 1 linha >=560px; `resolveExecutionNodePeakContext`; ui-audit `evaluateTopBarGeometry`/`topbar-single-line`/`participant-arrow-coupled`/`insights-time-sum-100`.
+- #182-#185: intervalo ≤ effectiveMs; Gantt clique-only; topbar sem ↻; gavetas Filtros (`filtersDrawerOpen`)/Esteira (`esteiraVisibility`, `resolveEsteiraOpen`); `syncTopBarNeedsChipDom`; topbar 1 linha >=560px; `resolveExecutionNodePeakContext`; ui-audit `evaluateTopBarGeometry`/`topbar-single-line`/`participant-arrow-coupled`/`insights-time-sum-100`.
+- #190: itemEffectiveTime (coerente com Drawer) na pílula/topo/barra-pai (`bot-chat-parent-elapsed`); workerLastActivityAtMs=max(lastOutput,lastRound,lastTool,sessionUpdated) evita falso `Sem saída`.
 
 ## Dados críticos
 
 - src/data/chat-parent.ts — buildChatHierarchy/chatParentKindFor/chatParentContextLabel/chatParentTimeLabel.
 - src/data/bot-card-activity.ts — deriveBotCardActivity/deriveBotCardRecentCollapse/deriveBotCardHomeCollapse/formatHomeDonutScopeText/isRunningExecution.
-- src/data/bot-card-delegation.ts — deriveBotActiveDelegations/MAX_VISIBLE_DELEGATION_TARGETS = 2; BotDelegationLiveLine.
+- src/data/bot-card-delegation.ts — deriveBotActiveDelegations/MAX_VISIBLE_DELEGATION_TARGETS = 2; BotDelegationLiveLine; elapsed total/entry (itemEffectiveTime).
 - src/data/item-insights-view.ts — insightWorkerDisplay/insightWorkerMetaHtml/renderItemInsightsHtml.
 - src/data/item-flow.ts — matchBotByExactToken/extractBotFolderFromPath/resolveHandoffTargetBot/resolveItemFlowBots/resolveItemParticipants.
 - src/data/execution-graph.ts — buildExecutionGraph/selectInitialExecutionNodeId/truncateGraphText/resolveWorkerAgentIconSrc/EXEC_GRAPH_WIDTH = 432; execution-graph/ (build, gantt, layout, model).
 - src/data/i18n.ts — resolvePanelLocale/getPanelStrings/translateUiTextToEnglish/translatePanelDomToEnglish; i18n/ (strings-ptbr, strings-en).
-- src/data/dom-patch.ts — patchContainerHtml/morphChildren/morphElement/syncElementAttributes (template inerte/CSP).
-- scripts/ui-audit-fixtures.mjs — `loadScenarios()` (8); ui-audit-fixtures/ — shared.mjs + 1/cenário (bot-card-visibility/, drawer-item-insights/).
-- scripts/test-file.mjs — runner focado; scripts/ui-audit.mjs — harness (--out-dir/--scenario); ui-audit/ (server, run-scenario, collect-clicks, collect-geometry); ui-audit-checks/ (shared, click-contract, click-probes, css-geometry, geometry-details, geometry-views, anti-duplication); ui-audit-bridge/chromium/deps/report.mjs.
+- src/data/dom-patch.ts — patchContainerHtml/morphChildren/morphElement/syncElementAttributes (template/CSP).
+- scripts/ui-audit-fixtures.mjs — `loadScenarios()` (8); ui-audit-fixtures/ — shared.mjs + bot-card-visibility/ + drawer-item-insights/.
+- scripts/test-file.mjs — runner focado; scripts/ui-audit.mjs — harness (--out-dir/--scenario); ui-audit/ + ui-audit-checks/ (shared, click-*, css-geometry, geometry-*, anti-duplication, bridge/chromium/deps/report).
 
 ## Outros módulos src/data/
 
@@ -46,10 +47,10 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 
 ## Scripts e Testes
 
-- scripts/ui-audit-checks.mjs — BATTERY_IDS + evaluate* (ClickContract/CssGeometry/AntiDuplication/TopBarGeometry/I18nPayload).
+- scripts/ui-audit-checks.mjs — BATTERY_IDS + evaluate* (ClickContract/CssGeometry/AntiDuplication/TopBar/I18nPayload).
 - scripts/ui-audit-mosaic.mjs — MOSAIC_WIDTH = 1800, planMosaicRows, buildMosaicHtml, renderMosaicPng.
 - src/**/*.test.ts e src/**/*.dom.test.ts — node:test via `orca plugin test .`.
-- Suítes divididas: ui-audit*.test.ts (base/checks/click-contract/css-geometry/items-181-185/scenario), panel-frame*.test.ts (dom/atividade/chat-origin/exec-graph/gantt/handoff/home/insights/stage3/task-checklist/onda2), graph-builder-*.test.ts, bot-card-visibility*.dom.test.ts, item-insights-reader*.test.ts, local-usage*.test.ts, orca-cli-bridge*.test.ts, lote-a/b/c*.test.ts, panel-css-integrity*.test.ts, worker*.test.ts; helpers *-test-helpers.
+- Suítes: ui-audit*, panel-frame*, graph-builder-*, bot-card-visibility*, item190-*, item-insights-reader*, local-usage*, orca-cli-bridge*, lote-a/b/c*, panel-css-integrity*, worker*; helpers *-test-helpers.
 
 ## Invariantes
 

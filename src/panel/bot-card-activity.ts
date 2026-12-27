@@ -1,5 +1,5 @@
 import { deriveBotCardActivity, deriveBotCardHomeCollapse, deriveBotCardRecentCollapse, formatHomeDonutScopeText, type BotCardActivity, type BotCardHomeCollapse, type BotCardRecentCollapse } from '../data/bot-card-activity'
-import { deriveBotActiveDelegations, type BotActiveDelegationSummary, type BotDelegationDropdownEntry, type BotDelegationLiveLine, type BotDelegationTargetSummary } from '../data/bot-card-delegation'
+import { deriveBotActiveDelegations, type BotActiveDelegationSummary } from '../data/bot-card-delegation'
 import { resolveBotVisualState } from '../data/bot-view'
 import {
   chatParentContextLabel,
@@ -11,13 +11,13 @@ import { formatInlinePlain } from '../data/drawer-text'
 import { getPanelStrings, type PanelLocale } from '../data/i18n'
 import { cleanPedidoTooltip, selectPedidoText, truncatePedidoText } from '../data/pedido-text'
 import { hasTaskChecklist, taskChecklistKey } from '../data/task-checklist-view'
-import { formatTokenUsageBreakdown, hasTokenUsage } from '../data/usage-format'
+import { formatDurationCoarse, formatTokenUsageBreakdown, hasTokenUsage, itemEffectiveTime } from '../data/usage-format'
 import { CONTEXT_RING_CENTER, CONTEXT_RING_RADIUS, CONTEXT_RING_SIZE, botContextHealth, botTokenUsageParts, buildContextRingModel, cacheHitRate, contextRingDashArray, contextRingToneClass, effectiveContextCap, formatBotContextSummary, formatCapLabel, formatContextPercent, formatRoundCount, formatRoundToken, type ContextRingModel } from '../data/usage-rounds'
-import { BOT_INACTIVE_HOURS, classifyEffort, engineLabel, formatBrasiliaDateTime, formatRoundRecency, shortProviderModelLabel, type RoundRecency } from '../data/view-helpers'
+import { BOT_INACTIVE_HOURS, classifyEffort, engineLabel, formatBrasiliaDateTime, formatBrasiliaHourMinute, formatRoundRecency, shortProviderModelLabel, type RoundRecency } from '../data/view-helpers'
 import { type BotNode, type RecentNonHomeChat, type SessionTaskChecklist, type TelemetrySnapshot, type TokenRoundSeries, type WorkerAttentionKind, type WorkerExecution } from '../types'
 import { botChartHtml, botChartScopeInfo, botChartSeries, botRoundDetailContext, botScopeLabel, cacheHitPillHtml } from './charts'
 import { chatParentBarHtml, chatParentOriginKind, chatParentOriginOpenAttrs } from './chat-parent'
-import { activePanelLocale, assetUrl, botAttentionKinds, botContextHealthLabel, engineIconTag, esc, initials, modelStatusHint, realBotModelText, relativeNow } from './shared'
+import { activePanelLocale, botAttentionKinds, botContextHealthLabel, engineIconTag, esc, modelStatusHint, realBotModelText, relativeNow } from './shared'
 import { panelState } from './state'
 import { taskChecklistSlotHtml } from './task-checklist'
 import { isHomeSession, isOwnHomeSession } from './worker-thread'
@@ -103,6 +103,20 @@ export function cardActivityFor(bot: BotNode, now: number, locale: PanelLocale):
   return (
     panelState.activeCardActivitiesByBotId?.get(bot.id) ??
     botChannelActivityFor(bot, now, locale, panelState.snapshot?.bots ?? [bot])
+  )
+}
+
+function handoffItemForChat(sessionId: string) {
+  const key = sessionId.trim().toLowerCase()
+  if (!key) return undefined
+  const items = panelState.snapshot?.items ?? []
+  return items.find(
+    (item) =>
+      (item.chatId ?? '').trim().toLowerCase() === key ||
+      (item.usage?.delegatedSessions ?? []).some(
+        (delegated) =>
+          (delegated.chatId ?? delegated.sessionId ?? '').trim().toLowerCase() === key
+      )
   )
 }
 
@@ -258,6 +272,13 @@ export function recentNonHomeChatHtml(
           hostId: bot.hostId
         })
       : undefined
+  const handoffItem = kind === 'handoff' ? handoffItemForChat(sessionId) : undefined
+  const handoffTime = handoffItem ? itemEffectiveTime(handoffItem, now) : undefined
+  const handoffElapsedTitle = handoffTime
+    ? getPanelStrings(locale).chatParentElapsedTitle(
+        formatBrasiliaHourMinute(handoffTime.startedAtMs)
+      )
+    : null
   return chatParentBarHtml({
     locale,
     source: 'recent',
@@ -272,6 +293,10 @@ export function recentNonHomeChatHtml(
     staticTitle: origin.sentByLabel || displayTitle,
     metaLabel,
     metaTitle: metaLabel,
+    elapsedText: handoffTime ? formatDurationCoarse(handoffTime.elapsedMs) : null,
+    elapsedStartAtMs: handoffTime?.startedAtMs ?? null,
+    elapsedActive: handoffTime?.running === true,
+    elapsedTitle: handoffElapsedTitle,
     timeText,
     timeAtMs: activeAtMs,
     timeActive: isRunning,
@@ -489,84 +514,16 @@ export function botActiveDelegationFor(
   })
 }
 
-export function botDelegationAvatarHtml(target: BotDelegationTargetSummary): string {
-  const src = target.avatarSrc || target.mascot
-  return `<span class="avatar xs bot-delegation-avatar" data-delegation-target="${esc(target.botId)}" style="background:${esc(target.accent)}" data-fallback="${esc(initials(target.botName))}" title="${esc(target.botName)}" aria-hidden="true"><img src="${esc(assetUrl(src))}" alt="" loading="lazy" draggable="false" /></span>`
-}
-
-export function botDelegationPillTargetsHtml(delegation: BotActiveDelegationSummary): string {
-  if (delegation.targets.length > 1) {
-    const avatars = delegation.visibleTargets.map((target) => botDelegationAvatarHtml(target)).join('')
-    return `<span class="bot-delegation-avatars">${avatars}</span><span class="bot-delegation-multi-label">${esc(delegation.pillMultipleText)}</span>`
-  }
-  const target = delegation.visibleTargets[0]
-  if (!target) return ''
-  return `<span class="bot-delegation-target" data-delegation-target="${esc(target.botId)}">${botDelegationAvatarHtml(target)}<span class="bot-delegation-target-name" title="${esc(target.botName)}">${esc(target.botName)}</span></span>`
-}
-
-export function botDelegationPillInnerHtml(
-  bot: BotNode,
-  delegation: BotActiveDelegationSummary
-): string {
-  if (!delegation.hasActiveDelegation) return ''
-  const expanded = panelState.expandedBotDelegations.has(bot.id)
-  return `<button type="button" class="bot-delegation-toggle" data-bot-delegation-toggle="${esc(bot.id)}" aria-expanded="${expanded ? 'true' : 'false'}" aria-label="${esc(delegation.pillAriaLabel)}" title="${esc(delegation.pillAriaLabel)}">
-      <span class="bot-delegation-arrow" aria-hidden="true">↗</span>
-      ${botDelegationPillTargetsHtml(delegation)}
-      <span class="bot-delegation-sep" aria-hidden="true">·</span>
-      <span class="bot-delegation-live-short bot-delegation-live-short-${delegation.pillLiveTone}">${esc(delegation.pillLiveShortText)}</span>
-      <span class="bot-delegation-chevron" aria-hidden="true">${expanded ? '▴' : '▾'}</span>
-    </button>`
-}
-
-export function botDelegationPillSlotHtml(
-  bot: BotNode,
-  delegation: BotActiveDelegationSummary
-): string {
-  const inner = botDelegationPillInnerHtml(bot, delegation)
-  return inner
-    ? `<span class="bot-delegation-pill-slot" data-dom-key="bot-delegation-pill:${esc(bot.id)}" data-bot-delegation-slot="${esc(bot.id)}">${inner}</span>`
-    : ''
-}
-
-export function botDelegationLiveLineHtml(line: BotDelegationLiveLine): string {
-  const statusLabel = line.statusLabel
-  const statusIndex = statusLabel ? line.text.lastIndexOf(statusLabel) : -1
-  const statusHtml =
-    statusIndex >= 0
-      ? `${esc(line.text.slice(0, statusIndex))}<span class="bot-delegation-live-status bot-delegation-live-status-${line.liveTone}">${esc(statusLabel)}</span>`
-      : esc(line.text)
-  return `<div class="bot-delegation-live-line bot-delegation-live-line-${line.liveTone}" data-delegation-live-tone="${line.liveTone}" title="${esc(line.text)}">${statusHtml}</div>`
-}
-
-export function botDelegationEntryHtml(entry: BotDelegationDropdownEntry): string {
-  const titleText = `${entry.itemNumberLabel ? `${entry.itemNumberLabel} · ` : ''}${entry.title}`
-  const itemHtml =
-    entry.canOpenDrawer && entry.itemId
-      ? `<button type="button" class="bot-delegation-item-link" data-open-item="${esc(entry.itemId)}" title="${esc(titleText)}">${esc(titleText)} ↗</button>`
-      : `<div class="bot-delegation-item-static" title="${esc(titleText)}">${esc(titleText)}</div>`
-  const lines = entry.targetLines.map(botDelegationLiveLineHtml).join('')
-  return `<div class="bot-delegation-entry">${itemHtml}${lines}</div>`
-}
-
-export function botDelegationDropdownInnerHtml(
-  bot: BotNode,
-  delegation: BotActiveDelegationSummary
-): string {
-  if (!delegation.hasActiveDelegation || !panelState.expandedBotDelegations.has(bot.id)) return ''
-  const entries = delegation.entries.map((entry) => botDelegationEntryHtml(entry)).join('')
-  return entries ? `<div class="bot-delegation-dropdown">${entries}</div>` : ''
-}
-
-export function botDelegationDropdownSlotHtml(
-  bot: BotNode,
-  delegation: BotActiveDelegationSummary
-): string {
-  const inner = botDelegationDropdownInnerHtml(bot, delegation)
-  return inner
-    ? `<div class="bot-delegation-dropdown-slot" data-dom-key="bot-delegation-dropdown:${esc(bot.id)}" data-bot-delegation-dropdown-slot="${esc(bot.id)}">${inner}</div>`
-    : ''
-}
+export {
+  botDelegationAvatarHtml,
+  botDelegationDropdownInnerHtml,
+  botDelegationDropdownSlotHtml,
+  botDelegationEntryHtml,
+  botDelegationLiveLineHtml,
+  botDelegationPillInnerHtml,
+  botDelegationPillSlotHtml,
+  botDelegationPillTargetsHtml
+} from './bot-delegation'
 
 export function botStateSlotHtml(bot: BotNode): string {
   if (botCleanHome(bot)) return ''

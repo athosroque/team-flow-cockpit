@@ -1,5 +1,5 @@
 // Formatação browser-safe de tempo/tokens do cockpit. Sem `node:*`, sem runtime Node.
-import type { DispatchUsage, ItemUsage, TokenUsageSummary } from '../types'
+import type { DispatchUsage, ItemUsage, TaskFlowItem, TokenUsageSummary } from '../types'
 import { cacheHitRate, type CacheHitTone } from './usage-rounds'
 
 const MIN_VALID_MS = Date.UTC(2020, 0, 1)
@@ -232,6 +232,30 @@ export function itemExecutionElapsedMs(
       : undefined
   if (endMs === undefined || endMs < startedAtMs) return 0
   return endMs - startedAtMs
+}
+
+export interface ItemEffectiveTime {
+  startedAtMs: number
+  elapsedMs: number
+  running: boolean
+}
+
+/**
+ * Tempo efetivo do item (mesma fonte do Drawer/ItemInsights/GraphBuilder):
+ * `itemExecutionStartedAtMs` + `itemExecutionElapsedMs` quando ambos existem.
+ */
+export function itemEffectiveTime(
+  item: Pick<TaskFlowItem, 'usage'> | null | undefined,
+  nowMs: number
+): ItemEffectiveTime | undefined {
+  const usage = item?.usage
+  if (!usage || typeof nowMs !== 'number' || !Number.isFinite(nowMs)) return undefined
+  const startedAtMs = itemExecutionStartedAtMs(usage)
+  const elapsedMs = itemExecutionElapsedMs(usage, nowMs)
+  if (startedAtMs === undefined || elapsedMs === undefined || !Number.isFinite(elapsedMs)) {
+    return undefined
+  }
+  return { startedAtMs, elapsedMs: Math.max(0, elapsedMs), running: usage.timeStatus === 'running' }
 }
 
 /**

@@ -8,6 +8,7 @@ import type {
   TelemetrySnapshot,
   WorkerExecution
 } from '../types'
+import { workerLastActivityAtMs } from './view-helpers'
 
 export const STALE_ALERT_MIN_THRESHOLD_SECONDS = 180
 export const STALE_CONFIRMATION_MIN_GAP_MS = 10_000
@@ -195,7 +196,7 @@ function staleLastOutputAtMs(
   if (worker.kind === 'session') return null
   if (worker.state !== 'working') return null
   if (worker.permissionBlocked === true) return null
-  const lastOutputAtMs = worker.lastOutputAtMs
+  const lastOutputAtMs = workerLastActivityAtMs(worker)
   if (
     typeof lastOutputAtMs !== 'number' ||
     !Number.isFinite(lastOutputAtMs) ||
