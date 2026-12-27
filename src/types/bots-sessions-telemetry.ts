@@ -455,6 +455,12 @@ export interface WorkerExecution {
   stateStartedAtMs?: number
   /** Última saída de texto do worktree, para detectar trava. */
   lastOutputAtMs?: number
+  /** Última rodada estruturada real (OpenCode `rounds[].atMs`), para silêncio sem falso positivo. */
+  lastRoundAtMs?: number
+  /** Última tool estruturada real (`toolLog.entries[].timestampMs`). */
+  lastToolAtMs?: number
+  /** Último turno/atualização da sessão estruturada (`sessionModels[].lastTurnAtMs`). */
+  sessionUpdatedAtMs?: number
   /** `true` quando roda em sessão estruturada/host-owned sem PTY legível (`structworker_*`). */
   structuredHostOwned?: boolean
   /** Worktree em `status: "permission"` (aguardando aprovação no Terminal). */

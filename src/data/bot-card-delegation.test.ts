@@ -14,7 +14,7 @@ import {
   MAX_VISIBLE_DELEGATION_TARGETS
 } from './bot-card-delegation'
 import { toJsonSnapshot } from './json-snapshot'
-import { itemCompositeKey } from './view-helpers'
+import { formatBrasiliaHourMinute, itemCompositeKey } from './view-helpers'
 
 const NOW = 1_800_000_000_000
 const HOUR = 3_600_000
@@ -744,4 +744,79 @@ test('Melhoria 2 — módulo puro é browser-safe e não hardcoda nomes locais/X
   assert.equal(/\bfrom\s+['"]node:/.test(source), false)
   assert.equal(/\bimport\s+['"]node:/.test(source), false)
   assert.equal(/home\s*limpa|clean\s*home|bot-clean-home/i.test(source), false)
+})
+
+test('Item #190: tempo efetivo total da delegação usa usage do item em BRT, conta workers e mantém coerência do Drawer', () => {
+  const startAt = Date.UTC(2026, 11, 27, 12, 7, 0)
+  const now = startAt + 51 * 60_000
+  const since = formatBrasiliaHourMinute(startAt)
+  assert.equal(since, '09:07 BRT')
+  const lead = bot({ id: 'bot-lead', name: 'Team lead', liveState: 'working' })
+  const dev = bot({
+    id: 'bot-dev',
+    name: 'Orca-Dev',
+    liveState: 'working',
+    activeWorkers: [
+      runWorker('ctx_190_a', {
+        parentBotId: 'bot-dev',
+        parentBotName: 'Orca-Dev',
+        itemNumber: 190,
+        title: 'Worker A',
+        startedAtMs: now - 162_000
+      }),
+      runWorker('ctx_190_b', {
+        parentBotId: 'bot-dev',
+        parentBotName: 'Orca-Dev',
+        itemNumber: 190,
+        title: 'Worker B',
+        startedAtMs: now - 167_000
+      })
+    ]
+  })
+  const item190 = item({
+    number: 190,
+    title: 'Tempo total da delegação',
+    ownerBotId: 'bot-lead',
+    ownerBotName: 'Team lead',
+    assigneeBotName: 'Orca-Dev',
+    linkedDispatches: ['ctx_190_a', 'ctx_190_b'],
+    createdAtMs: startAt,
+    usage: {
+      createdAtMs: startAt,
+      executionStartedAtMs: startAt,
+      queueDurationMs: 0,
+      timeStatus: 'running'
+    }
+  })
+  const snap = snapshot([lead, dev], [item190])
+  const result = deriveBotActiveDelegations({
+    senderBot: lead,
+    snapshot: snap,
+    nowMs: now,
+    locale: 'pt-BR'
+  })
+  assert.equal(result.totalElapsedLabel, '51m')
+  assert.equal(result.totalElapsedTitle, `Tempo total em execução desde ${since} (2 workers)`)
+  assert.equal(result.totalStartedAtMs, startAt)
+  assert.equal(result.totalElapsedMs, 51 * 60_000)
+  assert.equal(result.totalElapsedLive, true)
+  assert.equal(result.totalWorkerCount, 2)
+  const entry = result.entries[0]
+  assert.ok(entry)
+  assert.equal(entry.elapsedLabel, '51m')
+  assert.equal(entry.elapsedTitle, `Tempo efetivo da delegação desde ${since} (2 workers)`)
+  assert.equal(entry.elapsedStartAtMs, startAt)
+  assert.equal(entry.elapsedMs, 51 * 60_000)
+  assert.equal(entry.elapsedLive, true)
+  assert.equal(entry.workerCount, 2)
+  assert.deepEqual(toJsonSnapshot(result), result)
+
+  const en = deriveBotActiveDelegations({
+    senderBot: lead,
+    snapshot: snap,
+    nowMs: now,
+    locale: 'en'
+  })
+  assert.equal(en.totalElapsedTitle, `Total running time since ${since} (2 workers)`)
+  assert.equal(en.entries[0]?.elapsedTitle, `Effective delegation time since ${since} (2 workers)`)
 })

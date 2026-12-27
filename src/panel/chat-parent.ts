@@ -35,6 +35,11 @@ export interface ChatParentBarOptions {
   metaLabel: string
   metaTitle: string
   metaToggle?: ChatParentMetaToggle
+  /** Tempo efetivo total do handoff (item); omitido quando não há dado local. */
+  elapsedText?: string | null
+  elapsedStartAtMs?: number | null
+  elapsedActive?: boolean
+  elapsedTitle?: string | null
   timeText: string
   timeAtMs?: number | null
   timeActive?: boolean
@@ -77,6 +82,22 @@ export function chatParentBarHtml(options: ChatParentBarOptions): string {
     .filter(Boolean)
     .join(' ')
   const timeSpan = `<span class="bot-secondary-chat-state bot-secondary-chat-time${options.active ? ' is-chat-active' : ''}" ${timeAttrs} title="${esc(options.timeTitle)}">${esc(options.timeText)}</span>`
+  const elapsedValid =
+    typeof options.elapsedText === 'string' && options.elapsedText.trim().length > 0
+  const elapsedStart =
+    typeof options.elapsedStartAtMs === 'number' &&
+    Number.isFinite(options.elapsedStartAtMs) &&
+    options.elapsedStartAtMs > 0
+      ? options.elapsedStartAtMs
+      : null
+  const elapsedBody =
+    elapsedValid && options.elapsedActive === true && elapsedStart !== null
+      ? `<span data-usage-duration="item-running" data-usage-start="${elapsedStart}">${esc((options.elapsedText ?? '').trim())}</span>`
+      : esc((options.elapsedText ?? '').trim())
+  const elapsedSpan =
+    elapsedValid
+      ? `<span class="bot-chat-parent-elapsed" data-chat-parent-elapsed="1" title="${esc(options.elapsedTitle ?? '')}">⏱ ${elapsedBody}</span>`
+      : ''
   const rowClasses = [
     'bot-secondary-chat-row',
     'bot-chat-parent',
@@ -113,13 +134,13 @@ export function chatParentBarHtml(options: ChatParentBarOptions): string {
       ? `<button type="button" class="bot-secondary-chat-link${source === 'session' ? ' thread-title-link thread-chat-title' : ''}" ${options.openAttrs} title="${esc(strings.chatParentBotTooltip)}" aria-label="${esc(strings.chatParentBotTooltip)}">${titleSpan}${arrow}${metaInside}</button>`
       : `<span class="bot-secondary-chat-static" title="${esc(options.staticTitle ?? strings.chatParentBotTooltip)}">${titleSpan}</span>`
     const main = `<div class="bot-secondary-chat-main bot-secondary-chat-main-split">${originControl}${titleControl}</div>`
-    return `<div ${attrs}><div class="bot-chat-parent-main">${main}${metaOutside}${timeSpan}</div>${tasksHtml}</div>`
+    return `<div ${attrs}><div class="bot-chat-parent-main">${main}${metaOutside}${elapsedSpan}${timeSpan}</div>${tasksHtml}</div>`
   }
   const linkInner = `${avatar}<span class="bot-secondary-chat-tag">${esc(strings.chatParentTagChat)}</span>${titleSpan}${arrow}${metaInside}`
   const main = options.openAttrs
     ? `<button type="button" class="bot-secondary-chat-main bot-secondary-chat-link${source === 'session' ? ' thread-title-link thread-chat-title' : ''}" ${options.openAttrs} title="${esc(options.tooltip)}" aria-label="${esc(options.ariaLabel ?? options.tooltip)}">${linkInner}</button>`
     : `<span class="bot-secondary-chat-main bot-secondary-chat-static" title="${esc(options.staticTitle ?? options.tooltip)}">${linkInner}</span>`
-  return `<div ${attrs}><div class="bot-chat-parent-main">${main}${metaOutside}${timeSpan}</div>${tasksHtml}</div>`
+  return `<div ${attrs}><div class="bot-chat-parent-main">${main}${metaOutside}${elapsedSpan}${timeSpan}</div>${tasksHtml}</div>`
 }
 
 export function chatParentOriginKind(

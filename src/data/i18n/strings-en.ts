@@ -185,6 +185,12 @@ export const EN: PanelStrings = {
   botCardDelegationPillMultiple: (count) => (count === 1 ? '1 bot' : `${count} bots`),
   botCardDelegationPillWorkerShort: (count) => `⚡ ${count}w`,
   botCardDelegationPillChatShort: '💬',
+  botCardDelegationElapsedTitle: (since, workers) =>
+    `Total running time since ${since}${workers > 0 ? ` (${workers} ${workers === 1 ? 'worker' : 'workers'})` : ''}`,
+  botCardDelegationEntryElapsedTitle: (since, workers) =>
+    `Effective delegation time since ${since}${workers > 0 ? ` (${workers} ${workers === 1 ? 'worker' : 'workers'})` : ''}`,
+  botCardDelegationTotalWord: 'total',
+  chatParentElapsedTitle: (since) => `Total handoff time since ${since}`,
   botCardHandoffChatLabel: 'Handoff chat',
   chatParentTagChat: 'Chat',
   chatSessionDetailsLabel: 'Details',
