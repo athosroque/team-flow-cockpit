@@ -1,10 +1,14 @@
 import type { PanelStrings } from '../../data/i18n'
-import { formatItemCacheHitLabel, formatTokenCount, hasTokenUsage, itemCacheHitSummary } from '../../data/usage-format'
+import {
+  formatCostUsdApprox,
+  formatCostUsdExact,
+  formatItemCacheHitLabel,
+  formatTokenCount,
+  hasTokenUsage,
+  itemCacheHitSummary
+} from '../../data/usage-format'
 import type { CostPricingStatus, ItemCostBreakdown, ProviderTokenCostSlice, TaskFlowItem, TokenUsageSummary } from '../../types'
 import { esc } from '../shared'
-
-const MICRO_COST_THRESHOLD = 0.005
-const EXACT_MICRO_THRESHOLD = 0.01
 
 type CostLocale = 'pt-BR' | 'en'
 type ProviderKey = 'opencode' | 'antigravity' | 'other'
@@ -29,24 +33,6 @@ function positiveCost(cost: number | null | undefined): number | undefined {
 
 function nonNegativeFinite(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
-}
-
-/** Custo para o card: `~$0,35` / `~$0.35`; micro-custos viram `< $0,01` / `< $0.01` (nunca `~$0,00`). */
-export function formatUsdDisplay(cost: number | null | undefined, locale: CostLocale): string | undefined {
-  const value = positiveCost(cost)
-  if (value === undefined) return undefined
-  if (value < MICRO_COST_THRESHOLD) return locale === 'en' ? '< $0.01' : '< $0,01'
-  const fixed = value.toFixed(2)
-  return `~$${locale === 'en' ? fixed : fixed.replace('.', ',')}`
-}
-
-/** Custo exato para tooltip: 4 casas abaixo de um centavo (`US$ 0,0023` / `$0.0023`), 2 casas acima. */
-export function formatUsdExact(cost: number | null | undefined, locale: CostLocale): string | undefined {
-  const value = positiveCost(cost)
-  if (value === undefined) return undefined
-  const digits = value < EXACT_MICRO_THRESHOLD ? 4 : 2
-  const fixed = value.toFixed(digits)
-  return locale === 'en' ? `$${fixed}` : `US$ ${fixed.replace('.', ',')}`
 }
 
 function tokenTotal(tokens: TokenUsageSummary | null | undefined): number {
@@ -208,11 +194,11 @@ export function renderItemTokensCostHtml(item: TaskFlowItem, str: PanelStrings):
         str.tokensProviderTokensLabel(info.label, breakdownText(info.slice.tokens, locale, str))
       )
       if (info.reported !== undefined) {
-        const exact = formatUsdExact(info.reported, locale)
+        const exact = formatCostUsdExact(info.reported, locale)
         if (exact) tooltipParts.push(str.tokensCostReportedLine(info.label, exact))
       }
       if (info.estimated !== undefined) {
-        const exact = formatUsdExact(info.estimated, locale)
+        const exact = formatCostUsdExact(info.estimated, locale)
         if (exact) tooltipParts.push(str.tokensCostEstimatedLine(info.label, exact))
       }
       if (info.showsUnpriced || info.unpricedModels.length > 0) {
@@ -237,7 +223,7 @@ export function renderItemTokensCostHtml(item: TaskFlowItem, str: PanelStrings):
     }
     if (coveragePct !== null) tooltipParts.push(str.tokensCostCoverageNote(coveragePct))
   } else if (fallbackCost !== undefined) {
-    const exact = formatUsdExact(fallbackCost, locale)
+    const exact = formatCostUsdExact(fallbackCost, locale)
     if (exact) tooltipParts.push(str.tokensCostFallbackReportedLine(exact))
   }
   if (sharedHomeExcluded) tooltipParts.push(str.tokensSharedHomeExcludedTooltip)
@@ -260,13 +246,13 @@ export function renderItemTokensCostHtml(item: TaskFlowItem, str: PanelStrings):
       for (const info of slicesWithCost) {
         const fragments: string[] = []
         if (info.reported !== undefined) {
-          const display = formatUsdDisplay(info.reported, locale)
+          const display = formatCostUsdApprox(info.reported, locale)
           if (display) {
             fragments.push(`${display}${anyEstimated ? ` ${str.tokensCostActualTag}` : ''}`)
           }
         }
         if (info.estimated !== undefined) {
-          const display = formatUsdDisplay(info.estimated, locale)
+          const display = formatCostUsdApprox(info.estimated, locale)
           if (display) fragments.push(`${display} ${str.tokensCostEstimatedTag}`)
         }
         if (fragments.length === 0) continue
@@ -286,7 +272,7 @@ export function renderItemTokensCostHtml(item: TaskFlowItem, str: PanelStrings):
       costHtml = `<span class="drawer-cost" data-cost-status="${costStatus}"${coverageAttr}${sharedAttr} title="${esc(tooltip)}">${costParts.join(sep)}</span>`
     }
   } else if (fallbackCost !== undefined) {
-    const display = formatUsdDisplay(fallbackCost, locale)
+    const display = formatCostUsdApprox(fallbackCost, locale)
     if (display) {
       costHtml = `<span class="drawer-cost" data-cost-status="reported"${sharedAttr} title="${esc(tooltip)}">${esc(display)}</span>`
     }

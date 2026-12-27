@@ -1,8 +1,9 @@
 import { assert, test } from 'orca/testing'
 import { getPanelStrings } from '../../data/i18n'
 import type { ProviderTokenCostSlice, TaskFlowItem, TokenUsageSummary } from '../../types'
+import { formatCostUsdApprox as formatUsdDisplay, formatCostUsdExact as formatUsdExact } from '../../data/usage-format'
 import { drawerPrincipalRowHtml } from './execution-rows'
-import { formatUsdDisplay, formatUsdExact, renderItemTokensCostHtml } from './tokens-cost-view'
+import { renderItemTokensCostHtml } from './tokens-cost-view'
 
 const pt = getPanelStrings('pt-BR')
 const en = getPanelStrings('en')
