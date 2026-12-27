@@ -51,6 +51,10 @@ export const HOST_FILTER_TOOLBAR_SELECTORS = ['.bots-toolbar', '.bots-host-filte
 export const HOST_FILTER_GEOMETRY_VIEWPORTS = ['420px', '560px', '920px']
 export const TOPBAR_GEOMETRY_SELECTORS = ['.pa-top', '.pa-top-drawers', '.top-drawer-btn', '.pa-hud']
 export const TOPBAR_GEOMETRY_VIEWPORTS = ['420px', '520px', '560px', '920px']
+export const TOPBAR_SINGLE_LINE_MIN_VIEWPORT = 560
+export const TOPBAR_SINGLE_LINE_MAX_HEIGHT_PX = 36
+export const TOPBAR_SINGLE_LINE_TOP_TOLERANCE_PX = 10
+export const TOPBAR_SINGLE_LINE_CENTER_TOLERANCE_PX = 6
 
 export const S5_COMPACT_BYTE_LIMIT = 100 * 1024
 
@@ -2432,28 +2436,65 @@ export function evaluateCssGeometry(input = {}) {
     inner.right <= outer.right + tolerance &&
     inner.top >= outer.top - tolerance &&
     inner.bottom <= outer.bottom + tolerance
+  const participantGroups = new Map()
+  const participantEntries = []
   for (const entry of participantSteps) {
-    const viewport = String(entry?.viewport ?? '')
     const participantCount = Number(entry?.participantCount ?? 0)
     if (!(participantCount >= PARTICIPANT_ARROW_GEOMETRY_MIN_COUNT)) continue
+    const clean = { entry, participantCount }
+    participantEntries.push(clean)
+    const key = `${String(entry?.viewport ?? '')}|${String(entry?.container ?? '')}`
+    const group = participantGroups.get(key) ?? []
+    group.push(clean)
+    participantGroups.set(key, group)
+  }
+  const chipLineLeftFor = (entry, arrowBox) => {
+    const key = `${String(entry?.viewport ?? '')}|${String(entry?.container ?? '')}`
+    const peers = participantGroups.get(key) ?? []
+    const arrowCenterY = (arrowBox.top + arrowBox.bottom) / 2
+    let lineLeft = Number.POSITIVE_INFINITY
+    for (const peer of peers) {
+      const peerEntry = peer.entry
+      const peerChip = peerEntry?.chipRect ? geoBox(peerEntry.chipRect) : null
+      const peerStep = geoBox(peerEntry?.stepRect)
+      const box = peerChip && geoValid(peerChip) ? peerChip : peerStep
+      if (!geoValid(box)) continue
+      const boxCenterY = (box.top + box.bottom) / 2
+      if (Math.abs(boxCenterY - arrowCenterY) > 8) continue
+      lineLeft = Math.min(lineLeft, box.left)
+    }
+    return Number.isFinite(lineLeft) ? lineLeft : null
+  }
+  for (const { entry, participantCount } of participantEntries) {
+    const viewport = String(entry?.viewport ?? '')
     participantChecked += 1
     const index = Number(entry?.index ?? 0)
+    const stepCountRaw = Number(entry?.stepCount ?? 0)
+    const stepCount = Number.isFinite(stepCountRaw) && stepCountRaw > 0 ? stepCountRaw : participantCount
     const step = geoBox(entry?.stepRect)
     const container = geoBox(entry?.containerRect)
     const chip = entry?.chipRect ? geoBox(entry.chipRect) : null
     const arrow = entry?.arrowRect ? geoBox(entry.arrowRect) : null
     const hasArrow = entry?.hasArrow === true
-    const expectedArrow = index > 0
+    const expectedArrow = index < stepCount - 1
     const problems = []
     if (!geoValid(step)) problems.push('wrapper com geometria inválida')
+    if (participantCount >= PARTICIPANT_ARROW_GEOMETRY_MIN_COUNT && stepCount < participantCount) {
+      problems.push(`wrappers insuficientes para ${participantCount} participantes (${stepCount})`)
+    }
     if (hasArrow !== expectedArrow) {
       problems.push(`seta ${hasArrow ? 'presente' : 'ausente'} no passo ${index + 1}`)
     }
-    if (entry?.arrowIsLastChild === true) {
-      problems.push('seta é o último filho do wrapper (solta no fim da linha)')
-    }
-    if (hasArrow && entry?.arrowBeforeChip !== true) {
-      problems.push('seta não precede o chip no DOM')
+    if (hasArrow) {
+      if (entry?.arrowBeforeChip === true) {
+        problems.push('seta precede o chip no DOM (pode iniciar a linha)')
+      }
+      if (entry?.arrowAfterChip !== true) {
+        problems.push('seta não sucede o chip no DOM (deve ficar acoplada ao chip anterior)')
+      }
+      if (entry?.arrowIsLastChild !== true) {
+        problems.push('seta não é o último elemento do wrapper (deve ficar acoplada ao chip anterior)')
+      }
     }
     if (!chip || !geoValid(chip)) {
       problems.push('chip do participante ausente/geométrico inválido')
@@ -2466,16 +2507,24 @@ export function evaluateCssGeometry(input = {}) {
       } else if (geoValid(step) && !geoContains(step, arrow)) {
         problems.push('seta fora do wrapper indivisível')
       } else if (chip && geoValid(chip)) {
-        if (arrow.right > chip.left + 1) {
+        if (arrow.left < chip.right - 1) {
           problems.push(
-            `seta não acoplada antes do chip (arrow.right=${arrow.right.toFixed(1)} > chip.left=${chip.left.toFixed(1)})`
+            `seta não acoplada após o chip (arrow.left=${arrow.left.toFixed(1)} < chip.right=${chip.right.toFixed(1)})`
           )
+        } else if (arrow.left - chip.right > 16) {
+          problems.push(`seta descolada do chip (gap=${(arrow.left - chip.right).toFixed(1)}px)`)
         }
         const overlapX = Math.min(arrow.right, chip.right) - Math.max(arrow.left, chip.left)
         if (overlapX > 1) problems.push(`seta sobrepõe o chip em ${overlapX.toFixed(1)}px`)
         const overlapY = Math.min(arrow.bottom, chip.bottom) - Math.max(arrow.top, chip.top)
         if (overlapY <= 0.5) {
           problems.push('seta e chip em linhas diferentes (quebra de linha no meio da unidade)')
+        }
+        const lineLeft = chipLineLeftFor(entry, arrow)
+        if (lineLeft !== null && arrow.left < lineLeft - 1) {
+          problems.push(
+            `seta inicia a linha (arrow.left=${arrow.left.toFixed(1)} é o primeiro elemento da linha)`
+          )
         }
       }
     }
@@ -2686,12 +2735,95 @@ export function evaluateTopBarGeometry(input = {}) {
       message: `cobertura ausente na topbar: ${missing.join(', ')}`
     })
   }
+
+  const topBarLines = (Array.isArray(input.topBarLines) ? input.topBarLines : []).filter(
+    (entry) => entry && typeof entry === 'object'
+  )
+  const singleLineIssues = []
+  const singleLineViewports = new Set()
+  let singleLineChecked = 0
+  const evaluateSingleLine = (entry) => {
+    const viewport = String(entry?.viewport ?? '')
+    const width = Number.parseFloat(viewport)
+    if (!Number.isFinite(width) || width < TOPBAR_SINGLE_LINE_MIN_VIEWPORT) return
+    singleLineChecked += 1
+    singleLineViewports.add(viewport)
+    const problems = []
+    const elements = Array.isArray(entry?.elements) ? entry.elements : []
+    if (elements.length < 4) problems.push(`elementos visíveis insuficientes (${elements.length})`)
+    const root = entry?.rootRect ?? {}
+    const rootLeft = Number(root.left ?? 0)
+    const rootRight = Number(root.right ?? rootLeft + Number(root.width ?? 0))
+    const rects = []
+    for (const element of elements) {
+      const rect = element?.rect ?? {}
+      const left = Number(rect.left ?? 0)
+      const top = Number(rect.top ?? 0)
+      const right = Number(rect.right ?? left + Number(rect.width ?? 0))
+      const bottom = Number(rect.bottom ?? top + Number(rect.height ?? 0))
+      const label = String(element?.label ?? element?.selector ?? '?')
+      if (
+        ![left, top, right, bottom].every(Number.isFinite) ||
+        right - left <= 0 ||
+        bottom - top <= 0
+      ) {
+        problems.push(`geometria inválida em ${label}`)
+        continue
+      }
+      if (left < rootLeft - 2 || right > rootRight + 2) {
+        problems.push(
+          `${label} fora da largura da topbar (${left.toFixed(1)}..${right.toFixed(1)} vs ${rootLeft.toFixed(1)}..${rootRight.toFixed(1)})`
+        )
+      }
+      rects.push({ label, left, top, right, bottom, centerY: (top + bottom) / 2 })
+    }
+    if (rects.length > 0) {
+      const minTop = Math.min(...rects.map((rect) => rect.top))
+      const maxTop = Math.max(...rects.map((rect) => rect.top))
+      const minBottom = Math.min(...rects.map((rect) => rect.bottom))
+      const maxBottom = Math.max(...rects.map((rect) => rect.bottom))
+      const minCenter = Math.min(...rects.map((rect) => rect.centerY))
+      const maxCenter = Math.max(...rects.map((rect) => rect.centerY))
+      const height = maxBottom - minTop
+      if (
+        maxTop - minTop > TOPBAR_SINGLE_LINE_TOP_TOLERANCE_PX ||
+        maxBottom - minBottom > TOPBAR_SINGLE_LINE_TOP_TOLERANCE_PX ||
+        maxCenter - minCenter > TOPBAR_SINGLE_LINE_CENTER_TOLERANCE_PX ||
+        height > TOPBAR_SINGLE_LINE_MAX_HEIGHT_PX
+      ) {
+        problems.push(
+          `topbar em mais de uma linha: altura=${height.toFixed(1)}px top=${minTop.toFixed(1)}..${maxTop.toFixed(1)} centroY=${minCenter.toFixed(1)}..${maxCenter.toFixed(1)}`
+        )
+      }
+    }
+    if (problems.length > 0) {
+      singleLineIssues.push({ viewport, problems })
+      issues.push({
+        rule: 'topbar-single-line',
+        message: `[${viewport}] topbar deve caber em 1 linha: ${problems.join('; ')}`
+      })
+    }
+  }
+  for (const entry of topBarLines) evaluateSingleLine(entry)
+  for (const viewport of requiredViewports) {
+    const width = Number.parseFloat(viewport)
+    if (!Number.isFinite(width) || width < TOPBAR_SINGLE_LINE_MIN_VIEWPORT) continue
+    if (!singleLineViewports.has(viewport)) {
+      singleLineIssues.push({ viewport, problems: ['dados de geometria da topbar ausentes'] })
+      issues.push({
+        rule: 'topbar-single-line',
+        message: `[${viewport}] dados de geometria da topbar em 1 linha ausentes`
+      })
+    }
+  }
+
   return {
     ok: issues.length === 0,
     issues,
     overflow,
     siblingGroups,
     collisions,
+    topBarLines,
     viewports: [...new Set(overflow.map((entry) => String(entry?.viewport ?? '')).filter(Boolean))],
     results: [
       {
@@ -2708,6 +2840,11 @@ export function evaluateTopBarGeometry(input = {}) {
         id: 'topbar-geometry-coverage',
         ok: missing.length === 0,
         detail: requiredViewports.length > 0 ? requiredViewports.join(', ') : 'viewports coletados'
+      },
+      {
+        id: 'topbar-single-line',
+        ok: singleLineIssues.length === 0,
+        detail: `${singleLineChecked} entrada(s) de topbar em >=${TOPBAR_SINGLE_LINE_MIN_VIEWPORT}px verificada(s) em 1 linha`
       }
     ]
   }

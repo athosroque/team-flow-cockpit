@@ -324,10 +324,10 @@ export function drawerParticipantsHtml(
                 : drawerParticipantChipHtml(participant, str, ownerBot)
             if (compact) return chip
             const arrow =
-              index > 0
+              index < participants.length - 1
                 ? '<span class="next-arrow drawer-participant-arrow" aria-hidden="true">→</span>'
                 : ''
-            return `<span class="drawer-participant-step" data-dom-key="participant-step:${esc(key)}">${arrow}${chip}</span>`
+            return `<span class="drawer-participant-step" data-dom-key="participant-step:${esc(key)}">${chip}${arrow}</span>`
           })
           .join('')
       : ownerHtml

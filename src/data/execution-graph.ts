@@ -362,6 +362,7 @@ export interface ExecutionGraphGanttPhase {
   roundsLabel: string
   peakTokensLabel: string
   peakPctLabel: string
+  peakPct: number | null
   cacheHitPct: number | null
   cacheHitTone: CacheHitTone | null
   botId?: string
@@ -387,7 +388,6 @@ export interface ExecutionGraphGanttRow extends ExecutionGraphGanttPhase {
   widthPct: number
   barText: string
   contextMeasured: boolean
-  peakPct: number | null
   contextAlert: boolean
   inProgress: boolean
 }
@@ -2195,16 +2195,6 @@ function ganttRoundsLabel(node: ExecutionGraphNode, localize: (text: string) => 
   return count !== undefined ? localize(formatRoundCount(count)) : ''
 }
 
-function ganttPeakTokensLabel(node: ExecutionGraphNode): string {
-  const view = resolveExecutionNodePeakContext(node)
-  return view && view.tokens > 0 ? view.tokensText : ''
-}
-
-function ganttPeakPctLabel(node: ExecutionGraphNode): string {
-  const view = resolveExecutionNodePeakContext(node)
-  return view && view.tokens > 0 && view.pctText !== '—' ? view.pctText : ''
-}
-
 function ganttCacheHitInfo(node: ExecutionGraphNode): { pct: number; tone: CacheHitTone } | null {
   let tokens: TokenUsageSummary | undefined
   let series: TokenRoundSeries | undefined
@@ -2268,7 +2258,6 @@ interface RawGanttRow {
   durationMs: number
   durationLabel: string
   contextMeasured: boolean
-  peakPct?: number
   contextAlert: boolean
   inProgress: boolean
   incomingEdgeId?: string
@@ -2397,9 +2386,6 @@ function buildExecutionGantt(args: {
         ? node.durationLabel || formatDurationPrecise(interval.durationMs)
         : formatDurationCoarse(interval.durationMs),
       contextMeasured: node.contextMeasured === true,
-      ...(node.peakPct !== undefined && Number.isFinite(node.peakPct)
-        ? { peakPct: node.peakPct }
-        : {}),
       contextAlert: node.contextAlert === true,
       inProgress:
         node.inProgress === true ||
@@ -2496,6 +2482,14 @@ function buildExecutionGantt(args: {
       durationLabel,
       node.subtitle
     ])
+    const peakView = resolveExecutionNodePeakContext(node)
+    const peakTokensLabel = peakView && peakView.tokens > 0 ? peakView.tokensText : ''
+    const peakPctLabel =
+      peakView && peakView.tokens > 0 && peakView.pctText !== '—' ? peakView.pctText : ''
+    const peakPct =
+      peakView && peakView.tokens > 0 && typeof peakView.pct === 'number' && Number.isFinite(peakView.pct)
+        ? peakView.pct
+        : null
     return {
       nodeId: node.id,
       kind: node.kind,
@@ -2510,8 +2504,9 @@ function buildExecutionGantt(args: {
       contextAlert: row.contextAlert,
       timeWindowLabel,
       roundsLabel: ganttRoundsLabel(node, localize),
-      peakTokensLabel: ganttPeakTokensLabel(node),
-      peakPctLabel: ganttPeakPctLabel(node),
+      peakTokensLabel,
+      peakPctLabel,
+      peakPct,
       cacheHitPct: cacheInfo?.pct ?? null,
       cacheHitTone: cacheInfo?.tone ?? null,
       ...(node.botId ? { botId: node.botId } : {}),
@@ -2545,18 +2540,19 @@ function buildExecutionGantt(args: {
       const rawWidth = roundPct((row.durationMs / spanMs) * 100)
       let widthPct = Math.max(EXEC_GANTT_MIN_BAR_PCT, rawWidth)
       if (leftPct + widthPct > 100) widthPct = Math.max(0.5, roundPct(100 - leftPct))
+      const phase = toPhase(row)
       const peakPct =
-        typeof row.peakPct === 'number' && Number.isFinite(row.peakPct)
-          ? roundPct(clampPct(row.peakPct, 0, 100))
+        phase.peakPct !== null && Number.isFinite(phase.peakPct)
+          ? roundPct(clampPct(phase.peakPct, 0, 100))
           : null
       const barText =
         row.contextMeasured &&
         peakPct !== null &&
         widthPct >= EXEC_GANTT_MIN_CTX_LABEL_PCT
-          ? `${Math.round(peakPct)}%`
+          ? phase.peakPctLabel || `${Math.round(peakPct)}%`
           : ''
       return {
-        ...toPhase(row),
+        ...phase,
         leftPct,
         widthPct,
         barText,

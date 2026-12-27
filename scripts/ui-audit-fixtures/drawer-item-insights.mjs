@@ -1000,13 +1000,13 @@ export function buildDrawerItemInsights() {
           {
             id: 'done-drawer-participants-no-trailing-arrow',
             selector:
-              '.drawer .drawer-participants .drawer-participant-step > .drawer-participant-arrow:last-child',
+              '.drawer .drawer-participants .drawer-participant-step:last-child > .drawer-participant-arrow',
             maxCount: 0
           },
           {
             id: 'done-drawer-participants-arrow-coupled-chip',
             selector:
-              '.drawer .drawer-participants .drawer-participant-step > .drawer-participant-arrow + .drawer-participant',
+              '.drawer .drawer-participants .drawer-participant-step > .drawer-participant + .drawer-participant-arrow',
             count: 2
           },
           {
@@ -1368,19 +1368,19 @@ export function buildDrawerItemInsights() {
       {
         id: 'drawer-participants-no-trailing-arrow',
         selector:
-          '.drawer .drawer-participants .drawer-participant-step > .drawer-participant-arrow:last-child',
+          '.drawer .drawer-participants .drawer-participant-step:last-child > .drawer-participant-arrow',
         maxCount: 0
       },
       {
         id: 'drawer-participants-first-step-no-arrow',
         selector:
-          '.drawer .drawer-participants .drawer-participant-step:first-child > .drawer-participant-arrow',
+          '.drawer .drawer-participants .drawer-participant-step > .drawer-participant-arrow:first-child',
         maxCount: 0
       },
       {
         id: 'drawer-participants-arrow-coupled-chip',
         selector:
-          '.drawer .drawer-participants .drawer-participant-step > .drawer-participant-arrow + .drawer-participant',
+          '.drawer .drawer-participants .drawer-participant-step > .drawer-participant + .drawer-participant-arrow',
         count: 2
       },
       {

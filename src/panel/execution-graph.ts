@@ -5,6 +5,8 @@ import {
   EXEC_GANTT_MIN_CTX_LABEL_PCT,
   executionGraphContextAlert,
   executionGraphContextTone,
+  formatExecutionPeakContext,
+  resolveExecutionNodePeakContext,
   resolveWorkerAgentIconSrc,
   roundSeriesHasCacheMiss,
   selectInitialExecutionNodeId,
@@ -13,7 +15,8 @@ import {
   type ExecutionGraphContextTone,
   type ExecutionGraphGanttPhase,
   type ExecutionGraphGanttRow,
-  type ExecutionGraphNode
+  type ExecutionGraphNode,
+  type ExecutionGraphPeakContext
 } from '../data/execution-graph'
 import { translateUiTextToEnglish, type PanelLocale, type PanelStrings } from '../data/i18n'
 import { insightWorkerMetaHtml } from '../data/item-insights-view'
@@ -122,10 +125,19 @@ function renderRoundsHtml(
   series: TokenRoundSeries,
   cap: number,
   locale: PanelLocale,
-  scopeLabel: string
+  scopeLabel: string,
+  peakView?: ExecutionGraphPeakContext
 ): string {
   const medianTier = contextTier(series.medianContext, cap)
-  const peakPct = cap > 0 ? (series.peakContext / cap) * 100 : undefined
+  const resolvedPeak = peakView ?? formatExecutionPeakContext(series.peakContext, cap)
+  const peakTokens = resolvedPeak?.tokens ?? series.peakContext
+  const peakTokensText = resolvedPeak?.tokensText ?? formatRoundToken(peakTokens)
+  const peakPctText =
+    resolvedPeak?.pctText && resolvedPeak.pctText !== '—'
+      ? resolvedPeak.pctText
+      : formatContextPercent(peakTokens, cap)
+  const peakPct =
+    resolvedPeak?.pct ?? (cap > 0 ? (peakTokens / cap) * 100 : undefined)
   const peakTone = executionGraphContextTone(peakPct, roundSeriesHasCacheMiss(series))
   const medianWord = locale === 'en' ? 'median' : 'mediana'
   const peakWord = locale === 'en' ? 'peak' : 'pico'
@@ -133,14 +145,14 @@ function renderRoundsHtml(
   const summary = [
     roundCountLabel(series.total, locale),
     `${medianWord} ${formatRoundToken(series.medianContext)}`,
-    `${peakWord} ${formatRoundToken(series.peakContext)} (#${series.peakRound} · ${formatContextPercent(series.peakContext, cap)})`,
+    `${peakWord} ${peakTokensText} (#${series.peakRound} · ${peakPctText})`,
     `${lastWord} ${formatRoundToken(series.lastContext)} (${formatContextPercent(series.lastContext, cap)})`
   ].join(' · ')
   const bars = localizeRoundBarsHtml(
     roundBarsHtml(series, cap, DEFAULT_ROUND_BARS, 'worker'),
     locale
   )
-  return `<span class="exec-rounds" title="${esc(`${scopeLabel}: ${summary}`)}">${bars}<span class="rr-stats">${esc(medianWord)} <b class="ctx-text-${medianTier}">${esc(formatRoundToken(series.medianContext))}</b> · ${esc(peakWord)} <b class="ctx-text-${peakTone}">${esc(formatRoundToken(series.peakContext))} · ${esc(formatContextPercent(series.peakContext, cap))}</b> <span class="rr-badge ctx-tone-${peakTone}">${esc(contextAlertToneLabel(peakTone, locale))}</span></span></span>`
+  return `<span class="exec-rounds" title="${esc(`${scopeLabel}: ${summary}`)}">${bars}<span class="rr-stats">${esc(medianWord)} <b class="ctx-text-${medianTier}">${esc(formatRoundToken(series.medianContext))}</b> · ${esc(peakWord)} <b class="ctx-text-${peakTone}">${esc(peakTokensText)} · ${esc(peakPctText)}</b> <span class="rr-badge ctx-tone-${peakTone}">${esc(contextAlertToneLabel(peakTone, locale))}</span></span></span>`
 }
 
 function renderTokensHtml(
@@ -233,7 +245,15 @@ function renderWorkerUsageHtml(
     )
     if (cacheHtml) parts.push(cacheHtml)
     const cap = effectiveContextCap(node.modelContextLimit ?? node.contextLimit ?? usage.modelContextLimit)
-    parts.push(renderRoundsHtml(series, cap, locale, locale === 'en' ? 'Worker context per round' : 'Contexto por rodada do worker'))
+    parts.push(
+      renderRoundsHtml(
+        series,
+        cap,
+        locale,
+        locale === 'en' ? 'Worker context per round' : 'Contexto por rodada do worker',
+        resolveExecutionNodePeakContext(node)
+      )
+    )
   }
   return `<span class="exec-usage">${parts.join('')}</span>`
 }
@@ -399,7 +419,13 @@ function renderRootInspectorRow(
       )
     : ''
   const roundsHtml = series
-    ? renderRoundsHtml(series, cap, locale, locale === 'en' ? 'Main bot context per round' : 'Contexto por rodada do bot principal')
+    ? renderRoundsHtml(
+        series,
+        cap,
+        locale,
+        locale === 'en' ? 'Main bot context per round' : 'Contexto por rodada do bot principal',
+        resolveExecutionNodePeakContext(node)
+      )
     : ''
   const startMs = usage?.createdAtMs
   const endMs = usage?.closedAtMs
@@ -503,7 +529,13 @@ function renderHandoffInspectorRow(
       )
     : ''
   const roundsHtml = series
-    ? renderRoundsHtml(series, cap, locale, locale === 'en' ? 'Handoff chat context per round' : 'Contexto por rodada do chat de handoff')
+    ? renderRoundsHtml(
+        series,
+        cap,
+        locale,
+        locale === 'en' ? 'Handoff chat context per round' : 'Contexto por rodada do chat de handoff',
+        resolveExecutionNodePeakContext(node)
+      )
     : ''
   const startMs =
     node.windowStartedAtMs ??
@@ -627,7 +659,13 @@ function renderValidatorInspectorRow(
       )
     : ''
   const roundsHtml = series
-    ? renderRoundsHtml(series, cap, locale, locale === 'en' ? 'Validation chat context per round' : 'Contexto por rodada do chat de validação')
+    ? renderRoundsHtml(
+        series,
+        cap,
+        locale,
+        locale === 'en' ? 'Validation chat context per round' : 'Contexto por rodada do chat de validação',
+        resolveExecutionNodePeakContext(node)
+      )
     : ''
   const startMs =
     node.windowStartedAtMs ??
@@ -782,7 +820,7 @@ function renderGanttIconHtml(entry: ExecutionGraphGanttPhase): string {
   return avatarHtml(avatar, accent, entry.botName || entry.label || 'Bot', 'xs')
 }
 
-type GanttTooltipEntry = ExecutionGraphGanttPhase & { peakPct?: number | null }
+type GanttTooltipEntry = ExecutionGraphGanttPhase
 
 function ganttTooltipTitle(entry: GanttTooltipEntry, str: PanelStrings): string {
   const shortLabel = localizeText(entry.shortLabel || entry.label, str.locale).trim()
@@ -837,25 +875,37 @@ function renderGanttTooltipInnerHtml(entry: GanttTooltipEntry, str: PanelStrings
     ? `<div class="exec-gantt-tooltip-line exec-gantt-tooltip-meta">${metaParts.join('<span class="exec-gantt-tooltip-sep" aria-hidden="true">·</span>')}</div>`
     : ''
 
-  const peakPct =
-    typeof entry.peakPct === 'number' && Number.isFinite(entry.peakPct)
-      ? Math.max(0, Math.min(100, entry.peakPct))
-      : null
+  const rawPeakPct =
+    typeof entry.peakPct === 'number' && Number.isFinite(entry.peakPct) ? entry.peakPct : null
   const peakTokensLabel = localizeText(entry.peakTokensLabel, str.locale).trim()
+  const peakPctLabel = localizeText(entry.peakPctLabel, str.locale).trim()
+  const parsedPctLabel = /^(\d+(?:[.,]\d+)?)%$/.exec(peakPctLabel)
+  const peakPctNumber =
+    rawPeakPct !== null
+      ? rawPeakPct
+      : parsedPctLabel
+        ? Number(parsedPctLabel[1].replace(',', '.'))
+        : null
+  const peakPct =
+    peakPctNumber !== null && Number.isFinite(peakPctNumber)
+      ? Math.max(0, Math.min(100, peakPctNumber))
+      : null
   const cacheHitPct =
     typeof entry.cacheHitPct === 'number' && Number.isFinite(entry.cacheHitPct)
       ? Math.max(0, Math.min(100, Math.round(entry.cacheHitPct)))
       : null
   let contextHtml = ''
-  if (peakPct !== null || peakTokensLabel || cacheHitPct !== null) {
+  if (peakPct !== null || peakPctLabel || peakTokensLabel || cacheHitPct !== null) {
     const alert = entry.contextAlert === true || executionGraphContextAlert(peakPct ?? undefined)
     const tone = alert ? 'warn' : 'ok'
     const parts: string[] = [
       `<span class="exec-gantt-tooltip-context-label">${esc(str.execGanttPeakContext)}:</span>`
     ]
-    if (peakPct !== null) {
-      const width = Math.round(peakPct * 10) / 10
-      const pctText = `${Math.round(peakPct)}%${peakTokensLabel ? ` (${peakTokensLabel})` : ''}`
+    if (peakPct !== null || peakPctLabel) {
+      const width =
+        peakPct !== null ? Math.round(peakPct * 10) / 10 : Math.round(Number(parsedPctLabel?.[1]?.replace(',', '.') ?? 0) * 10) / 10
+      const pctDisplay = peakPctLabel || (peakPct !== null ? `${Math.round(peakPct)}%` : '')
+      const pctText = `${pctDisplay}${peakTokensLabel ? ` (${peakTokensLabel})` : ''}`
       parts.push(
         `<span class="exec-gantt-tooltip-meter is-${tone}" data-peak-tone="${tone}" aria-hidden="true"><i class="exec-gantt-tooltip-meter-fill" style="width:${width}%"></i></span>`
       )
