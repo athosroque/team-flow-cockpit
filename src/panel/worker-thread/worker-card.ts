@@ -9,8 +9,9 @@ import { resolveChatOrigin, type ChatOriginSource } from '../../data/chat-origin
 import { getPanelStrings } from '../../data/i18n'
 import { friendlyWorkerLabel, friendlyWorkerTag, resolveLinkedItemForWorker, reviewStatusForItem, technicalIdCopyTitle } from '../../data/subcard-view'
 import { renderTerminalPeekHtml, shouldOfferTerminalPeek } from '../../data/terminal-peek-view'
+import { formatDurationCoarse, itemEffectiveTime } from '../../data/usage-format'
 import { botContextHealth } from '../../data/usage-rounds'
-import { engineLabel, formatBrasiliaDateTime, isWorkerFinishedByReturn, isRedundantWorkspaceBranch, looksLikeWorkspaceSlugTitle, resolveThresholds, stripRedundantItemTitlePrefix, taskStatusLabel, workerAttentionKind, workerReadableTitle, workerTerminalOutcome } from '../../data/view-helpers'
+import { engineLabel, formatBrasiliaDateTime, formatBrasiliaHourMinute, isWorkerFinishedByReturn, isRedundantWorkspaceBranch, looksLikeWorkspaceSlugTitle, resolveThresholds, stripRedundantItemTitlePrefix, taskStatusLabel, workerAttentionKind, workerReadableTitle, workerTerminalOutcome } from '../../data/view-helpers'
 import { type BotNode, type WorkerExecution } from '../../types'
 import { chatParentBarHtml, chatParentOriginKind, chatParentOriginOpenAttrs } from '../chat-parent'
 import { activePanelLocale, assetUrl, chatOriginAvatarHtml, cleanBranchRef, currentWorkerOrdinalIndex, esc, hostPill, itemOpenKey, workerAttentionSummary, workerHostKind } from '../shared'
@@ -319,6 +320,11 @@ export function workerThread(
             hostId: worker.hostId ?? parentBot.hostId
           })
         : undefined
+    const handoffTime = kind === 'handoff' ? itemEffectiveTime(linkedItem, now) : undefined
+    const handoffElapsedText = handoffTime ? formatDurationCoarse(handoffTime.elapsedMs) : null
+    const handoffElapsedTitle = handoffTime
+      ? str.chatParentElapsedTitle(formatBrasiliaHourMinute(handoffTime.startedAtMs))
+      : null
     const barHtml = chatParentBarHtml({
       locale: activeLocale,
       source: 'session',
@@ -335,6 +341,10 @@ export function workerThread(
       metaLabel,
       metaTitle,
       metaToggle,
+      elapsedText: handoffElapsedText,
+      elapsedStartAtMs: handoffTime?.startedAtMs ?? null,
+      elapsedActive: handoffTime?.running === true,
+      elapsedTitle: handoffElapsedTitle,
       timeText,
       timeAtMs: atMs,
       timeActive: activeChatSession,

@@ -181,6 +181,10 @@ export interface PanelStrings {
   botCardDelegationPillMultiple: (count: number) => string
   botCardDelegationPillWorkerShort: (count: number) => string
   botCardDelegationPillChatShort: string
+  botCardDelegationElapsedTitle: (since: string, workers: number) => string
+  botCardDelegationEntryElapsedTitle: (since: string, workers: number) => string
+  botCardDelegationTotalWord: string
+  chatParentElapsedTitle: (since: string) => string
   botCardHandoffChatLabel: string
   chatParentTagChat: string
   chatSessionDetailsLabel: string
@@ -480,6 +484,12 @@ export const PT_BR: PanelStrings = {
   botCardDelegationPillMultiple: (count) => (count === 1 ? '1 bot' : `${count} bots`),
   botCardDelegationPillWorkerShort: (count) => `⚡ ${count}w`,
   botCardDelegationPillChatShort: '💬',
+  botCardDelegationElapsedTitle: (since, workers) =>
+    `Tempo total em execução desde ${since}${workers > 0 ? ` (${workers} ${workers === 1 ? 'worker' : 'workers'})` : ''}`,
+  botCardDelegationEntryElapsedTitle: (since, workers) =>
+    `Tempo efetivo da delegação desde ${since}${workers > 0 ? ` (${workers} ${workers === 1 ? 'worker' : 'workers'})` : ''}`,
+  botCardDelegationTotalWord: 'total',
+  chatParentElapsedTitle: (since) => `Tempo total do handoff desde ${since}`,
   botCardHandoffChatLabel: 'Chat de handoff',
   chatParentTagChat: 'Chat',
   chatSessionDetailsLabel: 'Detalhes',

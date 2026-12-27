@@ -2,7 +2,7 @@
 // Depende de `chat-model`, `worker-live` e `items-flow`; não depende da timeline.
 
 import { accentForFolder, agentEngine, agentIconFor, fullRoleLabelFor, modelLabelFor, modelStatusFor } from '../bot-fs-reader'
-import { classifyWorkerAttention, cleanDecorativeTitle, itemCompositeKey, stageLongLabel, stripRedundantItemTitlePrefix } from '../view-helpers'
+import { classifyWorkerAttention, cleanDecorativeTitle, isValidTimestampMs, itemCompositeKey, roundSeriesLastTimestampMs, stageLongLabel, stripRedundantItemTitlePrefix, toolLogLastTimestampMs } from '../view-helpers'
 import { extractOrcaSessionIds, normalizeOrcaSessionId } from '../orca-session'
 import { matchBotByExactToken } from '../item-flow'
 import { cloneTaskChecklist, findSessionTaskChecklist, publicDispatchUsage, sessionTaskChecklistFor, workerToolLogFor } from '../usage-enrich'
@@ -188,6 +188,23 @@ function botForWorkerCreator(
   const botKey = (ref.botId ?? '').trim().toLowerCase()
   if (!botKey) return undefined
   return botById.get(ref.botId) ?? botNodes.find((bot) => bot.id.trim().toLowerCase() === botKey)
+}
+
+function sessionUpdatedAtFor(
+  localUsage: LocalUsageSnapshot | undefined,
+  ids: readonly (string | null | undefined)[]
+): number | undefined {
+  const models = localUsage?.sessionModels
+  if (!models) return undefined
+  let latest: number | undefined
+  for (const raw of ids) {
+    const key = (raw ?? '').trim().toLowerCase()
+    if (!key) continue
+    const value = models[key]?.lastTurnAtMs
+    if (!isValidTimestampMs(value)) continue
+    if (latest === undefined || value > latest) latest = value
+  }
+  return latest
 }
 
 export function buildWorkerExecutions(
@@ -442,6 +459,19 @@ export function buildWorkerExecutions(
         nowMs: input.now
       })
     }
+    const lastRoundAtMs =
+      roundSeriesLastTimestampMs(execution.rounds) ??
+      roundSeriesLastTimestampMs(rawDispatchUsage?.rounds)
+    if (lastRoundAtMs !== undefined) execution.lastRoundAtMs = lastRoundAtMs
+    const lastToolAtMs = toolLogLastTimestampMs(execution.toolLog)
+    if (lastToolAtMs !== undefined) execution.lastToolAtMs = lastToolAtMs
+    const sessionUpdatedAtMs = sessionUpdatedAtFor(input.localUsage, [
+      ...workerSessionIds,
+      agentSessionId,
+      raw.handle,
+      raw.terminal
+    ])
+    if (sessionUpdatedAtMs !== undefined) execution.sessionUpdatedAtMs = sessionUpdatedAtMs
     if (isRunningExecutionState(execution)) {
       const recentEntry = execution.toolLog?.entries?.[0]
       const currentTool = formatWorkerCurrentTool(

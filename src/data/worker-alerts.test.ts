@@ -959,6 +959,72 @@ test('17. P1 snooze: worker stale durante snooze não alerta retroativo e nova s
   assert.equal(events[0].lastOutputAtMs, newOutput)
 })
 
+test('19. Item #190: worker OpenCode avançando rodadas/tools não alerta stale; parado de verdade alerta', () => {
+  const tracker = new WorkerAlertTracker()
+  const roundSeries = (atMs: number) => ({
+    rounds: [
+      {
+        atMs: atMs - 30_000,
+        input: 100,
+        cacheRead: 900,
+        cacheWrite: 0,
+        context: 1_000,
+        output: 10
+      },
+      { atMs, input: 100, cacheRead: 1_000, cacheWrite: 0, context: 1_100, output: 10 }
+    ],
+    total: 22,
+    medianContext: 1_000,
+    peakContext: 1_100,
+    peakRound: 22,
+    lastContext: 1_100,
+    missCount: 0
+  })
+  const botsAt = (lastRoundAtMs: number | null, lastToolAtMs: number | null) => [
+    makeBot([
+      makeWorker({
+        dispatchId: 'w-opencode-structured',
+        state: 'working',
+        stateStartedAtMs: T0 - 400_000,
+        lastOutputAtMs: T0 - 600_000,
+        ...(lastRoundAtMs !== null
+          ? { lastRoundAtMs, rounds: roundSeries(lastRoundAtMs) }
+          : {}),
+        ...(lastToolAtMs !== null
+          ? {
+              lastToolAtMs,
+              toolLog: {
+                telemetryAvailable: true,
+                entries: [
+                  {
+                    timestampMs: lastToolAtMs,
+                    timeBrt: '12:00:00',
+                    tool: 'bash',
+                    target: 'npm test',
+                    status: 'live'
+                  }
+                ]
+              }
+            }
+          : {})
+      })
+    ])
+  ]
+  assert.deepEqual(evaluate(tracker, T0, botsAt(T0 - 10_000, null), OPT_IN), [])
+  assert.deepEqual(evaluate(tracker, T0 + 20_000, botsAt(T0 + 15_000, null), OPT_IN), [])
+  assert.deepEqual(evaluate(tracker, T0 + 40_000, botsAt(null, T0 + 35_000), OPT_IN), [])
+  assert.deepEqual(evaluate(tracker, T0 + 60_000, botsAt(T0 + 30_000, T0 + 55_000), OPT_IN), [])
+  // Atividade estruturada cessa em T0+55s: só alerta após >180s + histerese de 10s.
+  assert.deepEqual(evaluate(tracker, T0 + 130_000, botsAt(T0 + 30_000, T0 + 55_000), OPT_IN), [])
+  assert.deepEqual(evaluate(tracker, T0 + 200_000, botsAt(T0 + 30_000, T0 + 55_000), OPT_IN), [])
+  assert.deepEqual(evaluate(tracker, T0 + 240_000, botsAt(T0 + 30_000, T0 + 55_000), OPT_IN), [])
+  const events = evaluate(tracker, T0 + 255_000, botsAt(T0 + 30_000, T0 + 55_000), OPT_IN)
+  assert.equal(events.length, 1)
+  assert.equal(events[0].kind, 'stale')
+  assert.equal(events[0].workerKey, 'w-opencode-structured')
+  assert.equal(events[0].lastOutputAtMs, T0 + 55_000)
+})
+
 test('18. P1 suspensão: retorno pós-clockJump exige janela completa de carência e 2 polls', () => {
   const tracker = new WorkerAlertTracker()
   const preSuspendOutput = T0 - 60_000

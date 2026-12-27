@@ -5,6 +5,7 @@ const PANEL_MODULES = [
   'state',
   'charts',
   'bot-card-activity',
+  'bot-delegation',
   'shared',
   'worker-thread',
   'task-checklist',

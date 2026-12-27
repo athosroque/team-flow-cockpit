@@ -3,7 +3,7 @@ import type { PanelStrings } from '../../data/i18n'
 import { hasTaskChecklist, isTaskChecklistExpandable, resolveTaskChecklistExpanded, taskChecklistKey } from '../../data/task-checklist-view'
 import { formatDispatchDuration, formatTokenUsageBreakdown, formatTokenUsageInline, hasTokenUsage } from '../../data/usage-format'
 import { botContextHealth, botTokenUsageParts, cacheHitRate, effectiveContextCap, formatBotContextSummary, formatCapLabel, formatContextPercent, formatRoundToken, formatSeriesSummary } from '../../data/usage-rounds'
-import { classifyEffort, engineLabel, formatBrasiliaDateTime, hostDisplayOfBot, isStaleOutput, resolveThresholds, shortModelDisplayName, shortModelName, workerAttentionKind, workerStateLabel, workerTerminalOutcome } from '../../data/view-helpers'
+import { classifyEffort, engineLabel, formatBrasiliaDateTime, hostDisplayOfBot, isStaleOutput, resolveThresholds, shortModelDisplayName, shortModelName, workerAttentionKind, workerLastActivityAtMs, workerStateLabel, workerTerminalOutcome } from '../../data/view-helpers'
 import { type BotNode, type TokenRoundSeries, type TokenUsageSummary, type WorkerExecution, type WorkerToolLogEntry, type WorkerToolLogStatus } from '../../types'
 import { botChartHtml, cacheHitPillHtml } from '../charts'
 import { EFFORT_WARN_SVG, botContextHealthLabel, effortPillTitle, esc, modelStatusHint, panelStrings, relativeNow, shortTarget, workerAttentionSummary, workerHostKind } from '../shared'
@@ -52,10 +52,12 @@ export function threadStatusTitle(worker: WorkerExecution): string {
 }
 
 export function staleHint(worker: WorkerExecution, now: number): string {
-  if (worker.state !== 'working' || !worker.lastOutputAtMs) return ''
+  if (worker.state !== 'working') return ''
   // Sessões/workers estruturados sem PTY não têm stream de saída contínuo: o alerta de
   // saída parada fica reservado a terminais PTY com saída, evitando falso positivo em OpenCode.
   if (worker.structuredHostOwned === true) return ''
+  const activityAtMs = workerLastActivityAtMs(worker)
+  if (!activityAtMs) return ''
   const thresholds = resolveThresholds(panelState.snapshot?.thresholds)
   const staleThresholdMs = thresholds.staleOutputSeconds * 1000
   const startedFloorMs = Math.max(
@@ -67,12 +69,12 @@ export function staleHint(worker: WorkerExecution, now: number): string {
       : 0
   )
   const lastOutputAtMs =
-    startedFloorMs > 0 ? Math.max(worker.lastOutputAtMs, startedFloorMs) : worker.lastOutputAtMs
+    startedFloorMs > 0 ? Math.max(activityAtMs, startedFloorMs) : activityAtMs
   if (lastOutputAtMs !== worker.lastOutputAtMs) {
     worker = { ...worker, lastOutputAtMs }
   }
   const stale = isStaleOutput(worker, now, staleThresholdMs)
-  return `<span class="thread-stale" data-stale-at="${worker.lastOutputAtMs}" data-stale-ms="${staleThresholdMs}"${stale ? '' : ' hidden'} title="Última saída em ${esc(formatBrasiliaDateTime(worker.lastOutputAtMs))}">⏱ Sem saída <span data-relative-at="${worker.lastOutputAtMs}">${esc(relativeAgo(worker.lastOutputAtMs, now))}</span></span>`
+  return `<span class="thread-stale" data-stale-at="${lastOutputAtMs}" data-stale-ms="${staleThresholdMs}"${stale ? '' : ' hidden'} title="Última saída em ${esc(formatBrasiliaDateTime(lastOutputAtMs))}">⏱ Sem saída <span data-relative-at="${lastOutputAtMs}">${esc(relativeAgo(lastOutputAtMs, now))}</span></span>`
 }
 
 /** Sub-nós recuados na linha vertical da thread (subagentes aninhados). */
