@@ -31,6 +31,15 @@ export interface PanelStrings {
   chipActive: string
   chipWaiting: string
   filtersButton: string
+  filtersDrawerLabel: string
+  filtersDrawerTitleOpen: string
+  filtersDrawerTitleClosed: string
+  filtersDrawerTitleActive: string
+  esteiraDrawerLabel: string
+  esteiraDrawerTitleOpen: string
+  esteiraDrawerTitleClosed: string
+  esteiraDrawerCount: (count: number) => string
+  drawersGroupLabel: string
   refreshTitle: string
   stateLabel: string
   engineLabel: string
@@ -326,6 +335,15 @@ const PT_BR: PanelStrings = {
   chipActive: 'Ativo',
   chipWaiting: 'Espera',
   filtersButton: 'Filtros',
+  filtersDrawerLabel: '⚙ Filtros',
+  filtersDrawerTitleOpen: 'Recolher filtros',
+  filtersDrawerTitleClosed: 'Abrir filtros',
+  filtersDrawerTitleActive: 'Filtros ativos — abrir para ajustar',
+  esteiraDrawerLabel: '📋 Esteira',
+  esteiraDrawerTitleOpen: 'Recolher esteira',
+  esteiraDrawerTitleClosed: 'Abrir esteira',
+  esteiraDrawerCount: (count) => (count === 1 ? '1 ativo' : `${count} ativos`),
+  drawersGroupLabel: 'Filtros e esteira',
   refreshTitle: 'Atualizar agora',
   stateLabel: 'Estado',
   engineLabel: 'Motor',
@@ -628,6 +646,15 @@ const EN: PanelStrings = {
   chipActive: 'Active',
   chipWaiting: 'Waiting',
   filtersButton: 'Filters',
+  filtersDrawerLabel: '⚙ Filters',
+  filtersDrawerTitleOpen: 'Collapse filters',
+  filtersDrawerTitleClosed: 'Open filters',
+  filtersDrawerTitleActive: 'Active filters — open to adjust',
+  esteiraDrawerLabel: '📋 Pipeline',
+  esteiraDrawerTitleOpen: 'Collapse pipeline',
+  esteiraDrawerTitleClosed: 'Open pipeline',
+  esteiraDrawerCount: (count) => `${count} active`,
+  drawersGroupLabel: 'Filters and pipeline',
   refreshTitle: 'Refresh now',
   stateLabel: 'State',
   engineLabel: 'Engine',
@@ -940,6 +967,14 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Bots do time', 'Team bots'],
   ['⚡ Por atividade', '⚡ By activity'],
   ['⋮⋮ Manual', '⋮⋮ Manual'],
+  ['⚙ Filtros', '⚙ Filters'],
+  ['📋 Esteira', '📋 Pipeline'],
+  ['Abrir filtros', 'Open filters'],
+  ['Recolher filtros', 'Collapse filters'],
+  ['Filtros ativos — abrir para ajustar', 'Active filters — open to adjust'],
+  ['Abrir esteira', 'Open pipeline'],
+  ['Recolher esteira', 'Collapse pipeline'],
+  ['Filtros e esteira', 'Filters and pipeline'],
   ['Filtrar bots por host ou ambiente', 'Filter bots by host or environment'],
   ['Mostrar todos os ambientes', 'Show all environments'],
   ['Mostrar apenas bots do host local', 'Show local host bots only'],
@@ -1155,8 +1190,11 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/^(\s*)\?\s+(\d+)\s+Você$/, '$1? $2 You')
     .replace(/^(\s*)(\d+)\s+Você$/, '$1$2 You')
     .replace(/^(\d+)\s+Ativo$/, '$1 Active')
+    .replace(/^(\d+)\s+ativo$/, '$1 active')
+    .replace(/^(\d+)\s+ativos$/, '$1 active')
     .replace(/^(\d+)\s+Espera$/, '$1 Waiting')
-    .replace(/^⚙\s+Filtros(\s*\(\d+\))?(\s*[▴▾])?$/, '⚙ Filters$1$2')
+    .replace(/^⚙\s+Filtros(\s*\(\d+\))?(\s*[▴▾▸])?$/, '⚙ Filters$1$2')
+    .replace(/^📋\s+Esteira$/, '📋 Pipeline')
     .replace(/^Todos\s*\((\d+)\)$/, 'All ($1)')
     .replace(/^Itens\s*\((\d+)\)$/, 'Items ($1)')
     .replace(/^Ativos\s*\((\d+)\)$/, 'Active ($1)')
@@ -1332,7 +1370,7 @@ export function translatePanelDomToEnglish(container: {
   querySelectorAll: (selector: string) => Iterable<TranslatableDomNode>
 }): void {
   const selector =
-    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .bots-host-filter, .bots-host-btn, .bots-host-btn-label, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .pipe-backlog-btn, .kb-backlog-btn, .drawer-backlog-btn, .backlog-bring-btn, .bot-recency, .bot-scope-count, .bot-legend-item, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-home-name, .bot-activity-head, .bot-activity-pill, .bot-secondary-chat-row, .bot-secondary-chat-origin, .bot-secondary-chat-link, .bot-secondary-chat-static, .bot-secondary-chat-tag, .bot-secondary-chat-title, .bot-secondary-chat-arrow, .bot-secondary-chat-meta, .bot-secondary-chat-state, .bot-secondary-chat-time, .chat-origin-avatar, .bot-worker-sub-line, .bot-worker-sub-tag, .bot-worker-sub-pct, .bot-worker-sub-open, .bot-worker-sub-status, .bot-home-collapse-toggle, .bot-recent-collapse-toggle, .bot-delegation-target-name, .bot-delegation-multi-label, .bot-delegation-live-short, .thread-title-link, .thread-title-static, .thread-worker-name, .thread-copy-id, .task-checklist-head, .task-checklist-label, .task-checklist-current, .task-checklist-count, .task-checklist-text, .task-checklist-more, .task-checklist-head-right, .insights-block-title, .insights-loading, .insights-empty, .insights-empty-line, .insights-worker-stage, .insights-duration, .insights-model-pill, .insights-ctx-pill, .insights-alert-pill, .insights-profile-badge, .insights-scout-badge, .insights-strategy, .insights-stage-index, .insights-stage-title, .insights-stage-status, .insights-skill-name, .insights-skill-status, .insights-badge-trunc, .insights-badge-partial, .insights-skill-count, .insights-note, .insights-subhead, .insights-long-path, .insights-long-size, .insights-long-count, .insights-long-sources, .insights-slicing-line, .insights-audit-title, .insights-audit-summary, .insights-audit-action, .insights-time-pending, .insights-time-label, .insights-time-value, .drawer-flow-bot, .drawer-done-title, .drawer-done-preview, .drawer-collapse-toggle, .drawer-next-banner, .drawer-next-label, .drawer-live-chip, .drawer-meta-label, .drawer-telemetry-badge, .drawer-status-running, .drawer-done-num, .drawer-kpi-sub, .drawer-stamps, .exec-handoff-name, .exec-insight-meta, .exec-view-btn, .exec-graph-node, .exec-graph-node-name, .exec-graph-node-sub, .exec-graph-node-badge, .exec-graph-edge-label, .exec-graph-legend-item, .exec-graph-empty, .exec-inspector-title, .exec-inspector-kind, .prop-label'
+    '.tac-chip, .tac-group-label, .fbtn, .pa-seg, .bots-host-filter, .bots-host-btn, .bots-host-btn-label, .pa-belt-empty-text, .pa-belt-link, .pa-belt-expand, .pa-belt-collapse, .section-title, .sub, .pipe-head span, .stage-badge, .gate-next, .pill, .tool-pill-text, .bot-role, .empty-hint, .bot-order-mode-btn, .leg-item, .mini-btn, .pipe-backlog-btn, .kb-backlog-btn, .drawer-backlog-btn, .backlog-bring-btn, .bot-recency, .bot-scope-count, .bot-legend-item, .sys-popover-title, .sys-popover-at, .sys-meter-label, .sys-measure-hint, .pipe-view-btn, .kb-needs-badge, .kb-needs-cta, .kb-col-label, .kb-col-vert, .kb-col-empty, .act-filter, .act-badge, .bot-chart-toggle, .bot-chart-scope, .bot-chart-summary strong, .bot-state-tag, .bot-home-name, .bot-activity-head, .bot-activity-pill, .bot-secondary-chat-row, .bot-secondary-chat-origin, .bot-secondary-chat-link, .bot-secondary-chat-static, .bot-secondary-chat-tag, .bot-secondary-chat-title, .bot-secondary-chat-arrow, .bot-secondary-chat-meta, .bot-secondary-chat-state, .bot-secondary-chat-time, .chat-origin-avatar, .bot-worker-sub-line, .bot-worker-sub-tag, .bot-worker-sub-pct, .bot-worker-sub-open, .bot-worker-sub-status, .bot-home-collapse-toggle, .bot-recent-collapse-toggle, .bot-delegation-target-name, .bot-delegation-multi-label, .bot-delegation-live-short, .thread-title-link, .thread-title-static, .thread-worker-name, .thread-copy-id, .task-checklist-head, .task-checklist-label, .task-checklist-current, .task-checklist-count, .task-checklist-text, .task-checklist-more, .task-checklist-head-right, .insights-block-title, .insights-loading, .insights-empty, .insights-empty-line, .insights-worker-stage, .insights-duration, .insights-model-pill, .insights-ctx-pill, .insights-alert-pill, .insights-profile-badge, .insights-scout-badge, .insights-strategy, .insights-stage-index, .insights-stage-title, .insights-stage-status, .insights-skill-name, .insights-skill-status, .insights-badge-trunc, .insights-badge-partial, .insights-skill-count, .insights-note, .insights-subhead, .insights-long-path, .insights-long-size, .insights-long-count, .insights-long-sources, .insights-slicing-line, .insights-audit-title, .insights-audit-summary, .insights-audit-action, .insights-time-pending, .insights-time-label, .insights-time-value, .drawer-flow-bot, .drawer-done-title, .drawer-done-preview, .drawer-collapse-toggle, .drawer-next-banner, .drawer-next-label, .drawer-live-chip, .drawer-meta-label, .drawer-telemetry-badge, .drawer-status-running, .drawer-done-num, .drawer-kpi-sub, .drawer-stamps, .exec-handoff-name, .exec-insight-meta, .exec-view-btn, .exec-graph-node, .exec-graph-node-name, .exec-graph-node-sub, .exec-graph-node-badge, .exec-graph-edge-label, .exec-graph-legend-item, .exec-graph-empty, .exec-inspector-title, .exec-inspector-kind, .prop-label, .top-drawer-btn, .top-drawer-label, .top-drawer-cnt, .top-drawer-arrow, .top-header-needs'
   const translateLabel = (value: string): string => {
     const direct = translateUiTextToEnglish(value)
     if (direct !== value) return direct

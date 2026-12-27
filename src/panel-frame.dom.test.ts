@@ -1654,9 +1654,18 @@ test('Estágio 3: topo slim em 2 faixas com HUD, fila, Estado, Motor e popover d
     let html = dom.root.innerHTML
     assert.ok(html.includes('class="tac-bar pa-top-wrap"'))
     const row1Start = html.indexOf('<div class="tac-row tac-row-1 pa-top">')
-    const row2Start = html.indexOf('<div class="tac-row tac-row-2 open pa-filterbar"')
-    assert.ok(row1Start >= 0 && row2Start > row1Start)
-    const row1 = html.slice(row1Start, row2Start)
+    assert.ok(row1Start >= 0)
+    const row1End = Math.min(
+      ...[
+        'id="tac-filters"',
+        'data-dom-key="human-gate"',
+        'data-dom-key="pipeline"',
+        'data-dom-key="bots-section"'
+      ]
+        .map((marker) => html.indexOf(marker, row1Start))
+        .filter((index) => index > row1Start)
+    )
+    const row1 = html.slice(row1Start, row1End)
     assert.ok(row1.includes('live-dot pa-live-dot'))
     assert.ok(row1.includes('>Team Flow<'))
     assert.ok(row1.includes('Local 2'))
@@ -1665,14 +1674,27 @@ test('Estágio 3: topo slim em 2 faixas com HUD, fila, Estado, Motor e popover d
     assert.ok(row1.includes('CPU 13%'))
     assert.ok(row1.includes('data-toggle-sys="1"'))
     assert.ok(row1.includes('aria-controls="tac-sys-popover"'))
-    assert.ok(row1.includes('data-refresh="1"'))
-    assert.ok(row1.includes('>↻</button>'))
-    assert.equal(row1.includes('data-toggle-filters'), false)
-    assert.equal(html.includes('data-toggle-filters'), false)
-    assert.equal(html.includes('⚙ Filtros'), false)
+    assert.equal(row1.includes('data-refresh="1"'), false)
+    assert.equal(row1.includes('>↻</button>'), false)
+    assert.equal(row1.includes('pa-refresh'), false)
+    assert.ok(row1.includes('data-toggle-filters="1"'))
+    assert.ok(row1.includes('data-toggle-esteira="1"'))
+    assert.ok(row1.includes('⚙ Filtros'))
+    assert.ok(row1.includes('📋 Esteira'))
+    assert.ok(row1.includes('data-header-needs="1"'))
+    assert.ok(row1.includes('data-needs-count="1"'))
     assert.equal(html.includes('class="tac-chips"'), false)
     assert.equal(html.includes('filtersExpanded'), false)
+    assert.equal(html.includes('id="tac-filters"'), false)
+    assert.equal(html.includes('data-filters-active="1"'), false)
 
+    clickDom(dom, { toggleFilters: '1' })
+    html = dom.root.innerHTML
+    assert.ok(html.includes('id="tac-filters"'))
+    assert.ok(html.includes('data-toggle-filters="1" aria-expanded="true"'))
+    assert.equal((html.match(/data-quick="needs"/g) ?? []).length, 2)
+    const row2Start = html.indexOf('<div class="tac-row tac-row-2 open pa-filterbar"')
+    assert.ok(row2Start > row1Start)
     const row2Ends = [
       'data-dom-key="human-gate"',
       'data-dom-key="pipeline"',
@@ -1719,6 +1741,11 @@ test('Estágio 3: esteira elástica — colapso, atalho Backlog, expandir/recolh
       await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
     }
     let html = dom.root.innerHTML
+    assert.equal(html.includes('id="tac-esteira"'), false)
+    assert.ok(html.includes('data-toggle-esteira="1"'))
+    clickDom(dom, { toggleEsteira: '1' })
+    html = dom.root.innerHTML
+    assert.ok(html.includes('id="tac-esteira"'))
     assert.ok(html.includes('class="panel-box table-pipe-box pa-belt"'))
     assert.ok(html.includes('data-belt-empty-collapsed="1"'))
     assert.ok(html.includes('class="pa-belt-empty-inline"'))

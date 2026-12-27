@@ -11,12 +11,14 @@ import {
   DASHED_BORDER_SELECTORS,
   HOST_FILTER_TOOLBAR_SELECTORS,
   STATIC_CONTROL_SELECTORS,
+  TOPBAR_GEOMETRY_SELECTORS,
   evaluateAntiDuplication,
   evaluateBotCardVisibilityGeometry,
   evaluateClickContract,
   evaluateCssGeometry,
   evaluateHostFilterGeometry,
   evaluateI18nPayload,
+  evaluateTopBarGeometry,
   formatBrtDateTime,
   getClickProbes,
   getRoundDetailProbes,
@@ -848,6 +850,7 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
       staticSelectors,
       dashedSelectors,
       hostToolbarSelectors,
+      topbarSelectors,
       visibilitySelectors
     }) => {
       const isVisible = (el) => {
@@ -1031,6 +1034,11 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
       for (const children of document.querySelectorAll('.bot-chat-children')) {
         addOverflowEntry('.bot-chat-children', children)
       }
+      for (const selector of topbarSelectors) {
+        for (const el of document.querySelectorAll(selector)) {
+          addOverflowEntry(selector, el)
+        }
+      }
 
       const siblingGroups = []
       const execGraphNodes = []
@@ -1132,6 +1140,25 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         if (container) {
           addGroup(selector === '.bots-toolbar' ? 'bots-toolbar' : 'bots-host-filter', container)
         }
+      }
+      const topbarRoot = document.querySelector('.pa-top')
+      if (topbarRoot) {
+        addGroup('topbar:pa-top', topbarRoot)
+        const topbarLeft = topbarRoot.querySelector('.pa-top-left')
+        if (topbarLeft) addGroup('topbar:pa-top-left', topbarLeft)
+        const topbarHud = topbarRoot.querySelector('.pa-hud')
+        if (topbarHud) addGroup('topbar:pa-hud', topbarHud)
+      }
+      const topbarDrawers = document.querySelector('.pa-top-drawers')
+      if (topbarDrawers) {
+        addGroup('topbar:pa-top-drawers', topbarDrawers)
+        const topbarNeedsSlot = topbarDrawers.querySelector('.top-header-needs-slot')
+        if (topbarNeedsSlot) addGroup('topbar:top-header-needs-slot', topbarNeedsSlot)
+      }
+      let topbarButtonIndex = 0
+      for (const drawerBtn of document.querySelectorAll('.top-drawer-btn')) {
+        addGroup(`topbar:top-drawer-btn:${topbarButtonIndex}`, drawerBtn)
+        topbarButtonIndex += 1
       }
 
       for (const row of document.querySelectorAll('.done-row')) {
@@ -1562,6 +1589,7 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
       staticSelectors: selectors.static ?? STATIC_CONTROL_SELECTORS,
       dashedSelectors: selectors.dashed,
       hostToolbarSelectors: selectors.hostToolbar ?? HOST_FILTER_TOOLBAR_SELECTORS,
+      topbarSelectors: selectors.topbar ?? TOPBAR_GEOMETRY_SELECTORS,
       visibilitySelectors: selectors.visibility ?? BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS
     }
   )
@@ -1593,6 +1621,7 @@ async function runScenario(browser, origin, scenario, outDir) {
     static: STATIC_CONTROL_SELECTORS,
     dashed: DASHED_BORDER_SELECTORS,
     hostToolbar: HOST_FILTER_TOOLBAR_SELECTORS,
+    topbar: TOPBAR_GEOMETRY_SELECTORS,
     visibility: BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS
   }
   let context = null
@@ -1894,6 +1923,10 @@ async function runScenario(browser, origin, scenario, outDir) {
       ...combined,
       viewports: scenario.geometryViewports ?? []
     })
+    const topbarGeometry = evaluateTopBarGeometry({
+      ...combined,
+      viewports: scenario.geometryViewports ?? []
+    })
     const visibilityViewports = []
     for (const raw of [scenario.width, ...(scenario.geometryViewports ?? [])]) {
       const width = Math.round(Number(raw))
@@ -1909,13 +1942,15 @@ async function runScenario(browser, origin, scenario, outDir) {
     })
     cssResult = {
       ...baseGeometry,
-      ok: baseGeometry.ok && hostFilterGeometry.ok && visibilityGeometry.ok,
+      ok: baseGeometry.ok && hostFilterGeometry.ok && topbarGeometry.ok && visibilityGeometry.ok,
       issues: [
         ...baseGeometry.issues,
         ...hostFilterGeometry.issues,
+        ...topbarGeometry.issues,
         ...visibilityGeometry.issues
       ],
       hostFilterGeometry,
+      topbarGeometry,
       visibilityGeometry,
       viewports: cssViewports
     }

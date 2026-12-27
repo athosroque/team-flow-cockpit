@@ -49,6 +49,8 @@ export const DASHED_BORDER_SELECTORS = ['.bot-card', '.pa-row', '.thread', '.bot
 
 export const HOST_FILTER_TOOLBAR_SELECTORS = ['.bots-toolbar', '.bots-host-filter']
 export const HOST_FILTER_GEOMETRY_VIEWPORTS = ['420px', '560px', '920px']
+export const TOPBAR_GEOMETRY_SELECTORS = ['.pa-top', '.pa-top-drawers', '.top-drawer-btn', '.pa-hud']
+export const TOPBAR_GEOMETRY_VIEWPORTS = ['420px', '520px', '560px', '920px']
 
 export const S5_COMPACT_BYTE_LIMIT = 100 * 1024
 
@@ -2631,6 +2633,79 @@ export function evaluateHostFilterGeometry(input = {}) {
       },
       {
         id: 'host-filter-geometry-coverage',
+        ok: missing.length === 0,
+        detail: requiredViewports.length > 0 ? requiredViewports.join(', ') : 'viewports coletados'
+      }
+    ]
+  }
+}
+
+export function evaluateTopBarGeometry(input = {}) {
+  const overflow = (Array.isArray(input.overflow) ? input.overflow : []).filter((entry) =>
+    TOPBAR_GEOMETRY_SELECTORS.includes(entry?.selector)
+  )
+  const siblingGroups = (Array.isArray(input.siblingGroups) ? input.siblingGroups : []).filter(
+    (group) => typeof group?.group === 'string' && group.group.startsWith('topbar:')
+  )
+  const issues = []
+  const checked = new Set()
+  const overflowIssues = []
+  for (const entry of overflow) {
+    const viewport = String(entry?.viewport ?? '')
+    checked.add(`${entry?.selector ?? ''}@${viewport}`)
+    const clientWidth = Number(entry?.clientWidth ?? 0)
+    const scrollWidth = Number(entry?.scrollWidth ?? 0)
+    if (!Number.isFinite(clientWidth) || !Number.isFinite(scrollWidth) || scrollWidth > clientWidth + 2) {
+      overflowIssues.push(entry)
+      issues.push({
+        rule: 'topbar-no-overflow',
+        message: `[${viewport}] overflow horizontal em ${entry?.selector ?? ''}: scrollWidth ${scrollWidth} > clientWidth ${clientWidth} + 2`
+      })
+    }
+  }
+  const collisions = findSiblingCollisions(siblingGroups)
+  for (const collision of collisions) {
+    issues.push({
+      rule: 'topbar-no-collision',
+      message: `[${collision.viewport || 'viewport'}] colisão em ${collision.group}: ${collision.pair[0]} × ${collision.pair[1]} (${collision.overlapX}×${collision.overlapY}px)`
+    })
+  }
+  const requiredViewports = (Array.isArray(input.viewports) ? input.viewports : [])
+    .map((value) => Number(value))
+    .filter((value) => Number.isFinite(value) && value > 0)
+    .map((value) => `${Math.round(value)}px`)
+  const missing = []
+  for (const viewport of requiredViewports) {
+    for (const selector of TOPBAR_GEOMETRY_SELECTORS) {
+      if (!checked.has(`${selector}@${viewport}`)) missing.push(`${selector}@${viewport}`)
+    }
+  }
+  if (missing.length > 0) {
+    issues.push({
+      rule: 'topbar-geometry-coverage',
+      message: `cobertura ausente na topbar: ${missing.join(', ')}`
+    })
+  }
+  return {
+    ok: issues.length === 0,
+    issues,
+    overflow,
+    siblingGroups,
+    collisions,
+    viewports: [...new Set(overflow.map((entry) => String(entry?.viewport ?? '')).filter(Boolean))],
+    results: [
+      {
+        id: 'topbar-no-overflow',
+        ok: overflowIssues.length === 0,
+        detail: `${overflow.length} entrada(s) da topbar verificada(s)`
+      },
+      {
+        id: 'topbar-no-collision',
+        ok: collisions.length === 0,
+        detail: `${siblingGroups.length} grupo(s) da topbar verificado(s)`
+      },
+      {
+        id: 'topbar-geometry-coverage',
         ok: missing.length === 0,
         detail: requiredViewports.length > 0 ? requiredViewports.join(', ') : 'viewports coletados'
       }

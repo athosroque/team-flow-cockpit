@@ -4,8 +4,8 @@ import { getPanelStrings, translatePanelDomToEnglish, type PanelStrings } from '
 import { combineSeverityClass, cpuSeverityClass, formatBrasiliaClock, formatBrasiliaDateTime, formatBrasiliaHourMinute, formatCpuPercent, formatLoadAverage, formatRelativeAgoMinute, formatSystemBytes, formatSystemPercent, formatUtcTimesToBrasilia, memorySeverityClass, normalizeStatusKey, resolveThresholds } from '../data/view-helpers'
 import type { TelemetrySnapshot } from '../types'
 import { legendPopoverHtml } from './bot-card'
-import { activePanelLocale, avatarHtml, botMatchesErrorQuickFilter, botsInScope, engineIconTag, esc, isHostChipActive, itemOpenKey, needsYouGlyphHtml, ownerDisplayName, panelStrings, relativeNow, statusPill } from './shared'
-import { panelState } from './state'
+import { activePanelLocale, avatarHtml, botMatchesErrorQuickFilter, botsInScope, engineIconTag, esc, esteiraActiveCount, isHostChipActive, itemOpenKey, needsYouGlyphHtml, ownerDisplayName, panelStrings, relativeNow, statusPill } from './shared'
+import { panelState, resolveEsteiraOpen } from './state'
 import { relativeAgo } from './time-format'
 
 export function alertsSnoozeControlHtml(snap: TelemetrySnapshot, str: PanelStrings): string {
@@ -159,18 +159,79 @@ export function needsChipTitle(snap: TelemetrySnapshot): string {
   return `Itens que dependem de ${ownerDisplayName(snap)} · clique para filtrar/focar Needs you`
 }
 
-export function syncTopBarNeedsChipDom(snap: TelemetrySnapshot): void {
-  const button = panelState.root.querySelector<HTMLElement>('[data-quick="needs"]')
-  if (!button) return
-  const count = topBarNeedsCount(snap)
-  const cls = `pa-seg tac-chip needs${count > 0 ? ' has-count' : ' is-zero'}${panelState.quickFilter === 'needs' ? ' active' : ''}`
-  if (button.className !== cls) button.className = cls
-  const html = needsChipContentHtml(count)
-  if (button.innerHTML !== html) button.innerHTML = html
+export function topBarHasActiveFilters(): boolean {
+  return (
+    panelState.engineFilter !== 'all' ||
+    panelState.quickFilter !== 'all' ||
+    panelState.botStateFilter !== 'all' ||
+    panelState.hostFilter !== HOST_FILTER_ALL ||
+    panelState.selectedBotId !== null
+  )
+}
+
+export function headerNeedsButtonHtml(snap: TelemetrySnapshot, count: number): string {
+  const active = panelState.quickFilter === 'needs' ? ' active' : ''
   const title = needsChipTitle(snap)
-  if (button.title !== title) button.title = title
-  button.setAttribute('data-needs-count', String(count))
-  if (activePanelLocale(snap) === 'en') translatePanelDomToEnglish(button)
+  return `<button type="button" class="pa-seg tac-chip needs top-header-needs has-count${active}" data-quick="needs" data-dom-key="header-needs" data-header-needs="1" data-needs-count="${count}" title="${esc(title)}" aria-label="${esc(title)}">${needsChipContentHtml(count)}</button>`
+}
+
+export function syncTopBarNeedsChipDom(snap: TelemetrySnapshot): void {
+  const root = panelState.root
+  const count = topBarNeedsCount(snap)
+  const buttons: HTMLElement[] = []
+  if (typeof root.querySelectorAll === 'function') {
+    for (const node of root.querySelectorAll<HTMLElement>('[data-quick="needs"]')) {
+      if (node) buttons.push(node)
+    }
+  }
+  if (buttons.length === 0 && typeof root.querySelector === 'function') {
+    const single = root.querySelector<HTMLElement>('[data-quick="needs"]')
+    if (single) buttons.push(single)
+  }
+  for (const button of buttons) {
+    const isHeader =
+      typeof button.hasAttribute === 'function' && button.hasAttribute('data-header-needs')
+    const base = isHeader ? 'pa-seg tac-chip needs top-header-needs' : 'pa-seg tac-chip needs'
+    const cls = `${base}${count > 0 ? ' has-count' : ' is-zero'}${panelState.quickFilter === 'needs' ? ' active' : ''}`
+    if (button.className !== cls) button.className = cls
+    const html = needsChipContentHtml(count)
+    if (button.innerHTML !== html) button.innerHTML = html
+    const title = needsChipTitle(snap)
+    if (button.title !== title) button.title = title
+    if (typeof button.setAttribute === 'function') {
+      button.setAttribute('data-needs-count', String(count))
+      if (isHeader && typeof button.getAttribute === 'function' && button.getAttribute('aria-label') !== title) {
+        button.setAttribute('aria-label', title)
+      }
+    }
+    if (
+      activePanelLocale(snap) === 'en' &&
+      typeof (button as { querySelectorAll?: unknown }).querySelectorAll === 'function'
+    ) {
+      translatePanelDomToEnglish(button)
+    }
+  }
+  if (typeof root.querySelector !== 'function') return
+  const slot = root.querySelector<HTMLElement>('[data-header-needs-slot]')
+  if (!slot) return
+  const existing =
+    typeof slot.querySelector === 'function'
+      ? slot.querySelector<HTMLElement>('[data-header-needs="1"]')
+      : null
+  if (count >= 1 && !existing) {
+    if (typeof slot.innerHTML === 'string') {
+      slot.innerHTML = headerNeedsButtonHtml(snap, count)
+      if (
+        activePanelLocale(snap) === 'en' &&
+        typeof (slot as { querySelectorAll?: unknown }).querySelectorAll === 'function'
+      ) {
+        translatePanelDomToEnglish(slot)
+      }
+    }
+  } else if (count < 1 && existing) {
+    if (typeof existing.remove === 'function') existing.remove()
+    else if (typeof slot.innerHTML === 'string') slot.innerHTML = ''
+  }
 }
 
 export function topBar(snap: TelemetrySnapshot): string {
@@ -195,6 +256,20 @@ export function topBar(snap: TelemetrySnapshot): string {
     panelState.hostFilter === HOST_FILTER_ALL
   const updatedAgo = snap.generatedAtMs ? relativeAgo(snap.generatedAtMs, relativeNow(snap)) : ''
   const liveTitle = `Tempo real · atualizado ${updatedAgo || 'agora'}`
+  const filtersOpen = panelState.filtersDrawerOpen
+  const filtersActiveCollapsed = topBarHasActiveFilters() && !filtersOpen
+  const filtersTitle = filtersOpen
+    ? str.filtersDrawerTitleOpen
+    : filtersActiveCollapsed
+      ? str.filtersDrawerTitleActive
+      : str.filtersDrawerTitleClosed
+  const activeCount = esteiraActiveCount(snap)
+  const esteiraOpen = resolveEsteiraOpen(activeCount, panelState.esteiraVisibility)
+  const esteiraCountLabel = str.esteiraDrawerCount(activeCount)
+  const esteiraTitle = `${esteiraOpen ? str.esteiraDrawerTitleOpen : str.esteiraDrawerTitleClosed} · ${esteiraCountLabel}`
+  const filtersDrawerButton = `<button type="button" class="top-drawer-btn top-drawer-filters${filtersOpen ? ' is-open' : ''}${filtersActiveCollapsed ? ' has-active-filters' : ''}" data-dom-key="toggle-filters" data-toggle-filters="1" aria-expanded="${filtersOpen ? 'true' : 'false'}" aria-controls="tac-filters"${filtersActiveCollapsed ? ' data-filters-active="1"' : ''} title="${esc(filtersTitle)}" aria-label="${esc(filtersTitle)}"><span class="top-drawer-label">${esc(str.filtersDrawerLabel)}</span>${filtersActiveCollapsed ? '<span class="top-drawer-dot" data-filters-active-dot="1" aria-hidden="true"></span>' : ''}<span class="top-drawer-arrow" aria-hidden="true">${filtersOpen ? '▾' : '▸'}</span></button>`
+  const esteiraDrawerButton = `<button type="button" class="top-drawer-btn top-drawer-esteira${esteiraOpen ? ' is-open' : ''}${activeCount > 0 ? ' has-active' : ' is-zero'}" data-dom-key="toggle-esteira" data-toggle-esteira="1" aria-expanded="${esteiraOpen ? 'true' : 'false'}" aria-controls="tac-esteira" title="${esc(esteiraTitle)}" aria-label="${esc(esteiraTitle)}"><span class="top-drawer-label">${esc(str.esteiraDrawerLabel)}</span><span class="top-drawer-cnt ${activeCount > 0 ? 'has-active' : 'is-zero'}" data-esteira-count="${activeCount}">${esc(esteiraCountLabel)}</span><span class="top-drawer-arrow" aria-hidden="true">${esteiraOpen ? '▾' : '▸'}</span></button>`
+  const headerNeedsHtml = needsCount >= 1 ? headerNeedsButtonHtml(snap, needsCount) : ''
   const chip = (
     key: 'needs' | 'working' | 'waiting' | 'local' | 'ssh',
     cls: string,
@@ -218,9 +293,16 @@ export function topBar(snap: TelemetrySnapshot): string {
   return `
     <div class="tac-bar pa-top-wrap">
       <div class="tac-row tac-row-1 pa-top">
-        <div class="tac-brand pa-brand" title="${esc(liveTitle)}">
-          <span class="live-dot pa-live-dot"></span>
-          <span class="tac-title">Team Flow</span>
+        <div class="pa-top-left">
+          <div class="tac-brand pa-brand" title="${esc(liveTitle)}">
+            <span class="live-dot pa-live-dot"></span>
+            <span class="tac-title">Team Flow</span>
+          </div>
+          <div class="pa-top-drawers" role="group" aria-label="${esc(str.drawersGroupLabel)}">
+            ${filtersDrawerButton}
+            ${esteiraDrawerButton}
+            <span class="top-header-needs-slot" data-header-needs-slot="1">${headerNeedsHtml}</span>
+          </div>
         </div>
         <div class="pa-hud tac-actions">
           <div class="pa-hud-group tac-chip-group tac-chip-group-host" role="group" aria-label="Host">
@@ -230,11 +312,10 @@ export function topBar(snap: TelemetrySnapshot): string {
           <span class="pa-hud-sep" aria-hidden="true">|</span>
           ${sysChip(snap)}
           ${alertsSnoozeControlHtml(snap, str)}
-          <button class="fbtn refresh pa-refresh ${panelState.refreshing ? 'spinning' : ''}" data-refresh="1" title="Atualizar agora" aria-label="Atualizar agora" ${panelState.refreshing ? 'disabled' : ''}>↻</button>
         </div>
       </div>
       ${panelState.sysPopoverOpen ? sysPopoverHtml(snap) : ''}
-      <div class="tac-row tac-row-2 open pa-filterbar" id="tac-filters" data-dom-key="top-filters">
+      ${filtersOpen ? `<div class="tac-row tac-row-2 open pa-filterbar" id="tac-filters" data-dom-key="top-filters">
         <div class="pa-segs pa-segs-queue tac-chip-group tac-chip-group-status" role="group" aria-label="Resumo do fluxo; clique para filtrar">
           ${chip('needs', 'needs', needsCount, needsChipContentHtml(needsCount), needsChipTitle(snap), ` data-needs-count="${needsCount}"`)}
           ${chip('working', 'work', counts.working, `${counts.working} Ativo`, 'Bots trabalhando agora (mesmo escopo dos filtros)')}
@@ -253,7 +334,7 @@ export function topBar(snap: TelemetrySnapshot): string {
           <button type="button" class="fbtn pa-seg tac-chip eng-ag${panelState.engineFilter === 'antigravity' ? ' active' : ''}" data-filter="antigravity" title="Filtrar pelo motor Antigravity">${engineIconTag('antigravity')}Antigravity</button>
           <button type="button" class="fbtn pa-seg tac-chip eng-oc${panelState.engineFilter === 'opencode' ? ' active' : ''}" data-filter="opencode" title="Filtrar pelo motor OpenCode Go">${engineIconTag('opencode')}OpenCode Go</button>
         </div>
-      </div>
+      </div>` : ''}
     </div>`
 }
 
