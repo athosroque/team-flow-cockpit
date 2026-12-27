@@ -301,7 +301,36 @@ export const EN: PanelStrings = {
     return `Slicing: ${stagesPart} · ${workersPart} · no formal manifesto`
   },
   insightsBucketInProgress: 'In progress',
-  insightsTimePending: (labels) => `Pending: ${labels}`
+  insightsTimePending: (labels) => `Pending: ${labels}`,
+  execInspectorHintOpen: 'Click a bot or bar to open the Inspector',
+  execInspectorHintOpenState: 'Inspector open — click the node again or × Close',
+  execInspectorClose: '× Close',
+  execInspectorCloseAria: 'Close Inspector',
+  insightsKpiSlicingLabel: 'Slicing',
+  insightsKpiSlicingValue: (stages, workers) =>
+    `${stages} ${stages === 1 ? 'stage' : 'stages'} · ${workers} ${workers === 1 ? 'worker' : 'workers'}`,
+  insightsKpiManifestoApplied: 'Manifest applied',
+  insightsKpiNoManifesto: 'No formal manifesto',
+  insightsManifestoDetails: (count) => `Manifest stages (${count})`,
+  insightsKpiSkillsLabel: 'Skills',
+  insightsKpiSkillsReadValue: (read, total) => `${read} / ${total} read`,
+  insightsKpiSkillsExtraValue: (count) => `${count} ${count === 1 ? 'extra' : 'extras'}`,
+  insightsKpiSkillsPrescribedNone: '0 prescribed',
+  insightsKpiSkillsAdherence: (pct, readers) => {
+    const suffix = readers > 0 ? ` · ${readers} ${readers === 1 ? 'reader' : 'readers'}` : ''
+    return `${pct}% adherence${suffix}`
+  },
+  insightsKpiSkillsSurgicalSpec: 'Surgical spec',
+  insightsKpiFilesLabel: 'Files > 50 KB',
+  insightsKpiFilesTruncated: (count) => `${count} truncated`,
+  insightsKpiLongReadsSub: (count) => `${count} ${count === 1 ? 'long read' : 'long reads'}`,
+  insightsKpiCutNote: 'OpenCode cutoff: 50 KB',
+  insightsTimeEffectiveNote: '100% over effective time',
+  insightsTimeWaitingLabel: 'Waiting:',
+  insightsSkillsSubNote: 'Click a reader to open the Inspector',
+  insightsReaderOpenTitle: (label) => `Open Inspector at ${label}`,
+  insightsLongStatusTruncated: 'Truncated',
+  insightsLongStatusOk: 'OK'
 }
 
 export const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
@@ -521,5 +550,21 @@ export const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['alerta', 'alert'],
   ['crítico', 'critical'],
   ['Contexto pico', 'Peak context'],
-  ['agora', 'now']
+  ['agora', 'now'],
+  ['Clique em um bot ou barra para abrir o Inspetor', 'Click a bot or bar to open the Inspector'],
+  ['Inspetor aberto — clique no nó novamente ou em × Fechar', 'Inspector open — click the node again or × Close'],
+  ['× Fechar', '× Close'],
+  ['Fechar Inspetor', 'Close Inspector'],
+  ['Fatiamento', 'Slicing'],
+  ['Manifesto aplicado', 'Manifest applied'],
+  ['Sem manifesto formal', 'No formal manifesto'],
+  ['0 prescritas', '0 prescribed'],
+  ['Spec cirúrgica', 'Surgical spec'],
+  ['Corte OpenCode: 50 KB', 'OpenCode cutoff: 50 KB'],
+  ['100% sobre tempo efetivo', '100% over effective time'],
+  ['Aguardando:', 'Waiting:'],
+  ['Clique em um leitor para abrir o Inspetor', 'Click a reader to open the Inspector'],
+  ['Truncado', 'Truncated'],
+  ['Arquivos > 50 KB', 'Files > 50 KB'],
+  ['OK', 'OK']
 ]

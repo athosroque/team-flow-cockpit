@@ -2,9 +2,7 @@ import { deterministicAccentFor } from '../../data/bot-registry'
 import {
   buildExecutionGraph,
   EXEC_GANTT_MIN_CTX_LABEL_PCT,
-  executionGraphContextAlert,
   resolveWorkerAgentIconSrc,
-  selectInitialExecutionNodeId,
   type ExecutionGraph,
   type ExecutionGraphChainChip,
   type ExecutionGraphGanttPhase,
@@ -13,6 +11,7 @@ import {
 } from '../../data/execution-graph'
 import type { PanelStrings } from '../../data/i18n'
 import type { AvatarSource, BotNode, ItemInsights, TaskFlowItem } from '../../types'
+import type { ItemInsightReaderKind, ItemInsightReaderRef } from '../../types/items-flow-insights'
 import { assetUrl, avatarHtml, currentDrawerItemKey, currentWorkerOrdinalIndexForItem, esc, panelStrings, relativeNow } from '../shared'
 import { panelState, resolveS5BotAvatar } from '../state'
 import { localizeText } from './inspector-metrics'
@@ -23,7 +22,7 @@ function safeHexColor(value: string | undefined): string {
   return /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(clean) ? clean : ''
 }
 
-function renderGraphLegend(str: PanelStrings): string {
+function renderGraphLegend(str: PanelStrings, inspectorOpen: boolean, showLegend = true): string {
   const items: Array<[string, string]> = [
     ['blue', str.execLegendRoot],
     ['purple', str.execLegendHandoff],
@@ -31,12 +30,17 @@ function renderGraphLegend(str: PanelStrings): string {
     ['amber', str.execLegendWarn],
     ['idle', str.execLegendIdle]
   ]
-  return `<div class="exec-graph-legend" role="list" aria-label="${esc(str.execLegendLabel)}">${items
-    .map(
-      ([tone, label]) =>
-        `<span class="exec-graph-legend-item" role="listitem"><span class="exec-graph-legend-dot tone-${tone}" aria-hidden="true"></span>${esc(label)}</span>`
-    )
-    .join('')}</div>`
+  const legend = showLegend
+    ? `<div class="exec-graph-legend" role="list" aria-label="${esc(str.execLegendLabel)}">${items
+        .map(
+          ([tone, label]) =>
+            `<span class="exec-graph-legend-item" role="listitem"><span class="exec-graph-legend-dot tone-${tone}" aria-hidden="true"></span>${esc(label)}</span>`
+        )
+        .join('')}</div>`
+    : ''
+  const hintText = inspectorOpen ? str.execInspectorHintOpenState : str.execInspectorHintOpen
+  const hint = `<span class="exec-graph-inspector-hint" data-exec-inspector-hint="1" data-inspector-open="${inspectorOpen ? 'true' : 'false'}">${esc(hintText)}</span>`
+  return `<div class="exec-graph-legend-row">${legend}${hint}</div>`
 }
 
 function resolveAvatarForNode(
@@ -89,114 +93,6 @@ function renderGanttIconHtml(entry: ExecutionGraphGanttPhase): string {
   const avatar = resolveAvatarForNode(entry.botId, entry.botName ?? entry.label, entry.avatar)
   const accent = nodeAccentHex(entry.botId, entry.botName, entry.accentHex, entry.nodeId)
   return avatarHtml(avatar, accent, entry.botName || entry.label || 'Bot', 'xs')
-}
-
-type GanttTooltipEntry = ExecutionGraphGanttPhase
-
-function ganttTooltipTitle(entry: GanttTooltipEntry, str: PanelStrings): string {
-  const shortLabel = localizeText(entry.shortLabel || entry.label, str.locale).trim()
-  const fullTitle = localizeText(entry.fullTitle, str.locale).trim()
-  if (!fullTitle) return shortLabel
-  const subtitle = shortLabel.includes(' · ')
-    ? shortLabel.split(' · ').slice(1).join(' · ').trim()
-    : ''
-  const normalizedFull = fullTitle.toLowerCase()
-  if (
-    normalizedFull === shortLabel.toLowerCase() ||
-    (subtitle && normalizedFull === subtitle.toLowerCase())
-  ) {
-    return shortLabel
-  }
-  return `${shortLabel} — ${fullTitle}`
-}
-
-function ganttStatusToneClass(entry: GanttTooltipEntry): string {
-  const tone = entry.statusTone
-  return tone === 'ok' ||
-    tone === 'run' ||
-    tone === 'warn' ||
-    tone === 'err' ||
-    tone === 'idle' ||
-    tone === 'handoff'
-    ? tone
-    : 'idle'
-}
-
-function renderGanttTooltipInnerHtml(entry: GanttTooltipEntry, str: PanelStrings): string {
-  const title = ganttTooltipTitle(entry, str)
-  const statusLabel = localizeText(entry.statusLabel, str.locale).trim()
-  const statusTone = ganttStatusToneClass(entry)
-  const statusHtml = statusLabel
-    ? `<span class="exec-gantt-tooltip-status is-${statusTone}" data-tooltip-status="${statusTone}">● ${esc(statusLabel)}</span>`
-    : ''
-  const headHtml = `<div class="exec-gantt-tooltip-line exec-gantt-tooltip-head"><span class="exec-gantt-tooltip-title">${esc(title)}</span>${statusHtml}</div>`
-
-  const windowLabel = localizeText(entry.timeWindowLabel, str.locale).trim()
-  const durationLabel = localizeText(entry.durationLabel, str.locale).trim()
-  const roundsLabel = localizeText(entry.roundsLabel, str.locale).trim()
-  const metaParts: string[] = []
-  if (windowLabel) {
-    metaParts.push(`<span class="exec-gantt-tooltip-window">🕒 ${esc(windowLabel)}</span>`)
-  }
-  if (durationLabel) metaParts.push(`<strong class="exec-gantt-tooltip-dur">${esc(durationLabel)}</strong>`)
-  if (roundsLabel) {
-    metaParts.push(`<span class="exec-gantt-tooltip-rounds">${esc(roundsLabel)}</span>`)
-  }
-  const metaHtml = metaParts.length
-    ? `<div class="exec-gantt-tooltip-line exec-gantt-tooltip-meta">${metaParts.join('<span class="exec-gantt-tooltip-sep" aria-hidden="true">·</span>')}</div>`
-    : ''
-
-  const rawPeakPct =
-    typeof entry.peakPct === 'number' && Number.isFinite(entry.peakPct) ? entry.peakPct : null
-  const peakTokensLabel = localizeText(entry.peakTokensLabel, str.locale).trim()
-  const peakPctLabel = localizeText(entry.peakPctLabel, str.locale).trim()
-  const parsedPctLabel = /^(\d+(?:[.,]\d+)?)%$/.exec(peakPctLabel)
-  const peakPctNumber =
-    rawPeakPct !== null
-      ? rawPeakPct
-      : parsedPctLabel
-        ? Number(parsedPctLabel[1].replace(',', '.'))
-        : null
-  const peakPct =
-    peakPctNumber !== null && Number.isFinite(peakPctNumber)
-      ? Math.max(0, Math.min(100, peakPctNumber))
-      : null
-  const cacheHitPct =
-    typeof entry.cacheHitPct === 'number' && Number.isFinite(entry.cacheHitPct)
-      ? Math.max(0, Math.min(100, Math.round(entry.cacheHitPct)))
-      : null
-  let contextHtml = ''
-  if (peakPct !== null || peakPctLabel || peakTokensLabel || cacheHitPct !== null) {
-    const alert = entry.contextAlert === true || executionGraphContextAlert(peakPct ?? undefined)
-    const tone = alert ? 'warn' : 'ok'
-    const parts: string[] = [
-      `<span class="exec-gantt-tooltip-context-label">${esc(str.execGanttPeakContext)}:</span>`
-    ]
-    if (peakPct !== null || peakPctLabel) {
-      const width =
-        peakPct !== null ? Math.round(peakPct * 10) / 10 : Math.round(Number(parsedPctLabel?.[1]?.replace(',', '.') ?? 0) * 10) / 10
-      const pctDisplay = peakPctLabel || (peakPct !== null ? `${Math.round(peakPct)}%` : '')
-      const pctText = `${pctDisplay}${peakTokensLabel ? ` (${peakTokensLabel})` : ''}`
-      parts.push(
-        `<span class="exec-gantt-tooltip-meter is-${tone}" data-peak-tone="${tone}" aria-hidden="true"><i class="exec-gantt-tooltip-meter-fill" style="width:${width}%"></i></span>`
-      )
-      parts.push(
-        `<strong class="exec-gantt-tooltip-pct is-${tone}">${esc(pctText)}</strong>`
-      )
-    } else if (peakTokensLabel) {
-      parts.push(`<strong class="exec-gantt-tooltip-pct">${esc(peakTokensLabel)}</strong>`)
-    }
-    if (cacheHitPct !== null) {
-      parts.push('<span class="exec-gantt-tooltip-sep" aria-hidden="true">·</span>')
-      const cacheTone = entry.cacheHitTone
-      const cacheToneClass = cacheTone ? ` is-${cacheTone}` : ''
-      parts.push(
-        `<span class="exec-gantt-tooltip-cache${cacheToneClass}">${esc(str.execGanttCacheHit)} ${cacheHitPct}%</span>`
-      )
-    }
-    contextHtml = `<div class="exec-gantt-tooltip-line exec-gantt-tooltip-context" data-gantt-context="1">${parts.join('')}</div>`
-  }
-  return `${headHtml}${metaHtml}${contextHtml}`
 }
 
 function renderGanttPhaseHtml(
@@ -278,23 +174,7 @@ function renderGanttHtml(
   const rowsHtml = gantt.rows
     .map((row) => renderGanttRowHtml(row, selectedId, str))
     .join('')
-  const tooltipEntries: GanttTooltipEntry[] = [
-    ...gantt.rows,
-    ...gantt.previousPhases,
-    ...gantt.followingPhases
-  ]
-  const selectedEntry = tooltipEntries.find((entry) => entry.nodeId === selectedId)
-  const tooltipEntry = selectedEntry ?? gantt.rows[0]
-  const tooltipHtml = tooltipEntry
-    ? `<div class="exec-gantt-tooltip" data-exec-gantt-tooltip="1" data-tooltip-node="${esc(tooltipEntry.nodeId)}" role="status" aria-live="polite">${renderGanttTooltipInnerHtml(tooltipEntry, str)}</div>`
-    : ''
-  const tooltipTemplates = tooltipEntries
-    .map(
-      (entry) =>
-        `<template data-exec-gantt-tooltip-template="${esc(entry.nodeId)}">${renderGanttTooltipInnerHtml(entry, str)}</template>`
-    )
-    .join('')
-  return `${previousHtml}<div class="exec-graph-gantt" data-exec-gantt="1" data-exec-gantt-rows="${gantt.rows.length}" data-exec-gantt-window="${esc(gantt.windowLabel)}" data-exec-gantt-pause="${gantt.hasLongPause ? '1' : '0'}" role="group" aria-label="${esc(str.execGanttAria(gantt.rows.length))}">${axis}${rowsHtml}${tooltipHtml}${tooltipTemplates}</div>${followingHtml}`
+  return `${previousHtml}<div class="exec-graph-gantt" data-exec-gantt="1" data-exec-gantt-rows="${gantt.rows.length}" data-exec-gantt-window="${esc(gantt.windowLabel)}" data-exec-gantt-pause="${gantt.hasLongPause ? '1' : '0'}" role="group" aria-label="${esc(str.execGanttAria(gantt.rows.length))}">${axis}${rowsHtml}</div>${followingHtml}`
 }
 
 function graphInputFor(
@@ -324,42 +204,160 @@ export function buildDrawerExecutionGraph(
   return graphInputFor(item, ownerBot, insights)
 }
 
-function graphLooksRich(graph: ExecutionGraph): boolean {
-  return graph.nodes.some(
-    (node) =>
-      node.kind === 'handoff' ||
-      node.kind === 'validator' ||
-      (node.kind === 'worker' && (node.insight || node.usage || node.timelineNode)) ||
-      (node.kind === 'root' && (Boolean(node.tokens) || Boolean(node.rounds)))
-  )
+function cleanReaderToken(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function nodeMatchesReaderKind(node: ExecutionGraphNode, kind: ItemInsightReaderKind): boolean {
+  if (kind === 'principal') return node.kind === 'root'
+  if (kind === 'validator') return node.kind === 'validator'
+  if (kind === 'handoff') return node.kind === 'handoff'
+  return node.kind === 'worker'
+}
+
+function pickReaderNode(
+  matches: ExecutionGraphNode[],
+  kind: ItemInsightReaderKind
+): string | null {
+  if (matches.length === 0) return null
+  const preferred = matches.find((node) => nodeMatchesReaderKind(node, kind)) ?? matches[0]
+  return preferred.id
+}
+
+/** Resolve o nó do ExecutionGraph correspondente a um leitor (nodeId -> dispatch -> session -> bot -> root). */
+export function resolveExecutionNodeIdForReader(
+  graph: ExecutionGraph,
+  ref: ItemInsightReaderRef | null | undefined
+): string | null {
+  const nodes = graph?.nodes
+  if (!ref || !Array.isArray(nodes) || nodes.length === 0) return null
+  const kind: ItemInsightReaderKind =
+    ref.kind === 'handoff' || ref.kind === 'principal' || ref.kind === 'validator'
+      ? ref.kind
+      : 'worker'
+  const nodeId = cleanReaderToken(ref.nodeId)
+  if (nodeId) {
+    const exact = nodes.find((node) => node.id === nodeId)
+    if (exact) return exact.id
+    const lowered = nodeId.toLowerCase()
+    const loose = nodes.find((node) => node.id.toLowerCase() === lowered)
+    if (loose) return loose.id
+  }
+  const dispatchId = cleanReaderToken(ref.dispatchId)
+  if (dispatchId) {
+    const lower = dispatchId.toLowerCase()
+    const matches = nodes.filter((node) => {
+      const nodeDispatch = cleanReaderToken(node.dispatchId).toLowerCase()
+      if (nodeDispatch && nodeDispatch === lower) return true
+      const id = node.id.toLowerCase()
+      return id === lower || id.endsWith(`:${lower}`)
+    })
+    const picked = pickReaderNode(matches, kind)
+    if (picked) return picked
+  }
+  const sessionId = cleanReaderToken(ref.sessionId)
+  if (sessionId) {
+    const lower = sessionId.toLowerCase()
+    const matches = nodes.filter((node) =>
+      [node.sessionId, node.agentSessionId, node.chatId, node.delegatedSession?.sessionId]
+        .map((value) => cleanReaderToken(value).toLowerCase())
+        .some((value) => Boolean(value) && value === lower)
+    )
+    const picked = pickReaderNode(matches, kind)
+    if (picked) return picked
+  }
+  const botTokens = [ref.botId, ref.botName]
+    .map((value) => cleanReaderToken(value).toLowerCase())
+    .filter(Boolean)
+  if (botTokens.length > 0) {
+    const matches = nodes.filter((node) => {
+      const nodeTokens = [node.botId, node.botName]
+        .map((value) => cleanReaderToken(value).toLowerCase())
+        .filter(Boolean)
+      return nodeTokens.some((token) => botTokens.includes(token))
+    })
+    const picked = pickReaderNode(matches, kind)
+    if (picked) return picked
+  }
+  if (kind === 'principal') {
+    const root =
+      nodes.find((node) => node.id === graph.rootId) ?? nodes.find((node) => node.kind === 'root')
+    if (root) return root.id
+    if (nodes.some((node) => node.id === 'root')) return 'root'
+  }
+  const label = cleanReaderToken(ref.label)
+  if (label) {
+    const lower = label.toLowerCase()
+    const direct = nodes.find((node) =>
+      [node.label, node.insight?.workerLabel, node.botName].some(
+        (candidate) => cleanReaderToken(candidate).toLowerCase() === lower
+      )
+    )
+    if (direct) return direct.id
+    const ordinalMatch =
+      /^(?:w|worker)\s*#?\s*(\d+)$/i.exec(lower) ||
+      /^r(\d+)$/i.exec(lower) ||
+      /^#?(\d+)$/.exec(lower)
+    if (ordinalMatch) {
+      const ordinal = Number(ordinalMatch[1])
+      const worker = nodes.find((node) => {
+        if (node.kind !== 'worker') return false
+        if (node.insight?.ordinal === ordinal) return true
+        return new RegExp(`(?:worker\\s*#|w\\s*#|\\br|#)\\s*${ordinal}\\b`, 'i').test(node.label)
+      })
+      if (worker) return worker.id
+      const anyKind = nodes.find((node) => node.insight?.ordinal === ordinal)
+      if (anyKind) return anyKind.id
+    }
+  }
+  return null
 }
 
 function resolveSelection(graph: ExecutionGraph): string | null {
-  const itemKey = currentDrawerItemKey()
   const selected = panelState.execGraphSelectedNodeId
+  if (!selected) return null
+  const itemKey = currentDrawerItemKey()
   const sameItem = panelState.execGraphSelectionItemKey === itemKey
-  const selectedValid = Boolean(selected) && graph.nodes.some((node) => node.id === selected)
-  const rich = graphLooksRich(graph)
-  if (sameItem && selectedValid && (panelState.execGraphSelectionSettled || !rich)) {
-    return selected
+  const exists = graph.nodes.some((node) => node.id === selected)
+  if (!sameItem || !exists) {
+    panelState.execGraphSelectedNodeId = null
+    panelState.execGraphSelectionItemKey = null
+    return null
   }
-  const next = selectInitialExecutionNodeId(graph)
-  panelState.execGraphSelectedNodeId = next
-  panelState.execGraphSelectionItemKey = itemKey
-  panelState.execGraphSelectionSettled = rich
-  return next
+  return selected
 }
 
-export function setDrawerExecutionSelection(nodeId: string): void {
+export function setDrawerExecutionSelection(nodeId: string | null): void {
   const clean = (nodeId ?? '').trim()
-  if (!clean) return
+  if (!clean) {
+    panelState.execGraphSelectedNodeId = null
+    panelState.execGraphSelectionItemKey = null
+    return
+  }
   panelState.execGraphSelectedNodeId = clean
   panelState.execGraphSelectionItemKey = currentDrawerItemKey()
-  panelState.execGraphSelectionSettled = true
+}
+
+export function toggleDrawerExecutionSelection(nodeId: string): void {
+  const clean = (nodeId ?? '').trim()
+  if (!clean) return
+  const itemKey = currentDrawerItemKey()
+  if (
+    panelState.execGraphSelectedNodeId === clean &&
+    panelState.execGraphSelectionItemKey === itemKey
+  ) {
+    setDrawerExecutionSelection(null)
+    return
+  }
+  setDrawerExecutionSelection(clean)
 }
 
 export function setDrawerExecutionView(view: 'graph' | 'list'): void {
-  panelState.execGraphView = view === 'list' ? 'list' : 'graph'
+  const next = view === 'list' ? 'list' : 'graph'
+  if (next === 'graph' && panelState.execGraphView === 'list') {
+    setDrawerExecutionSelection(null)
+  }
+  panelState.execGraphView = next
 }
 
 export function renderExecutionGraphBlockHtml(args: {
@@ -375,11 +373,11 @@ export function renderExecutionGraphBlockHtml(args: {
     return `<div class="block exec-block" data-dom-key="exec-block:${number}" data-exec-view-active="graph">${headHtml}<div class="exec-empty muted" data-exec-graph-empty="1">${esc(str.execGraphEmpty)}</div></div>`
   }
   const selectedId = resolveSelection(graph)
-  const selectedNode = graph.nodes.find((node) => node.id === selectedId) ?? null
+  const selectedNode = selectedId ? graph.nodes.find((node) => node.id === selectedId) ?? null : null
   const now = relativeNow()
   const chain = renderMacroChainHtml(graph, selectedId, str)
   const gantt = renderGanttHtml(graph, selectedId, str)
-  const legend = graph.gantt.rows.length > 0 ? renderGraphLegend(str) : ''
+  const legend = renderGraphLegend(str, selectedNode !== null, graph.gantt.rows.length > 0)
   const inspector = selectedNode
     ? renderInspector({ node: selectedNode, item, ownerBot, str, now })
     : ''

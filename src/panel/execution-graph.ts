@@ -1,6 +1,8 @@
 export {
   buildDrawerExecutionGraph,
   renderExecutionGraphBlockHtml,
+  resolveExecutionNodeIdForReader,
   setDrawerExecutionSelection,
-  setDrawerExecutionView
+  setDrawerExecutionView,
+  toggleDrawerExecutionSelection
 } from './execution-graph/graph-gantt'

@@ -1,5 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { readPanelCss } from './panel-css-helper'
+import { resolveExecutionNodeIdForReader } from './panel/execution-graph'
+import type { ExecutionGraph } from './data/execution-graph'
 import type { BotNode, ItemInsights, TaskFlowItem, WorkerExecution } from './types'
 import { NOW, makeBot, makeItem, LONG_TITLE, worker, makeInsights201, prepareTest, findItem, clickDrawer, keyDrawer } from './panel-frame-exec-graph-dom-test-helpers'
 
@@ -113,14 +115,24 @@ function validationGraphFixture(): {
   }
 }
 
-test('Drawer Grafo DAG: abre na 1ª linha do Gantt; clique e teclado em nós atualizam inspetor e estado selecionado', async () => {
+test('Drawer Grafo DAG: Inspetor começa fechado com dica; clique e teclado em nós atualizam inspetor e estado selecionado', async () => {
   const harness = await prepareTest()
   harness.openItem(findItem(harness, 201))
   await harness.flush()
   let html = harness.drawer.innerHTML
   assert.ok(html.includes('data-exec-graph="1"'))
-  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w1"'))
+  assert.ok(html.includes('data-exec-graph-selected=""'))
   assert.equal((html.match(/data-exec-graph-node="/g) ?? []).length, 5)
+  assert.ok(html.includes('data-exec-inspector-hint="1"'))
+  assert.ok(html.includes('Clique em um bot ou barra para abrir o Inspetor'))
+  assert.equal(html.includes('data-exec-inspector="1"'), false)
+  assert.equal(html.includes('exec-gantt-tooltip'), false)
+  assert.equal(html.includes('data-exec-gantt-tooltip'), false)
+  assert.ok(!/NaN|Infinity/.test(html))
+
+  clickDrawer(harness, { execGraphNode: 'worker:ctx_w1' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w1"'))
   assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w1"'))
   assert.ok(html.includes('class="pill exec-state st-done"'))
   assert.ok(html.includes('Inspetor'))
@@ -128,7 +140,8 @@ test('Drawer Grafo DAG: abre na 1ª linha do Gantt; clique e teclado em nós atu
   assert.ok(html.includes('exec-rounds'))
   assert.ok(html.includes('cache hit'))
   assert.ok(html.includes('data-toggle-worker-report="ctx_w1"'))
-  assert.ok(!/NaN|Infinity/.test(html))
+  assert.equal(html.includes('data-exec-inspector-hint" data-inspector-open="true"'), false)
+  assert.ok(html.includes('data-exec-inspector-hint="1" data-inspector-open="true"'))
 
   clickDrawer(harness, { execGraphNode: 'worker:ctx_w3' })
   html = harness.drawer.innerHTML
@@ -176,6 +189,13 @@ test('Drawer Grafo DAG: abre na 1ª linha do Gantt; clique e teclado em nós atu
   assert.ok(html.includes('data-chat-id="chat-root-201"'))
   assert.ok(html.includes('data-dom-key="principal:201"'))
 
+  // Clicar no nó já selecionado recolhe o Inspetor e volta a dica de abrir
+  clickDrawer(harness, { execGraphNode: 'root' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected=""'))
+  assert.equal(html.includes('data-exec-inspector="1"'), false)
+  assert.ok(html.includes('Clique em um bot ou barra para abrir o Inspetor'))
+
   harness.closeDrawer()
 })
 
@@ -208,8 +228,9 @@ test('Drawer Grafo DAG: toggle Grafo | Lista alterna visões e preserva modo e n
   clickDrawer(harness, { execView: 'graph' })
   html = harness.drawer.innerHTML
   assert.ok(html.includes('data-exec-view-active="graph"'))
-  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w1"'))
-  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w1"'))
+  assert.ok(html.includes('data-exec-graph-selected=""'))
+  assert.equal(html.includes('data-exec-inspector="1"'), false)
+  assert.ok(html.includes('Clique em um bot ou barra para abrir o Inspetor'))
 
   clickDrawer(harness, { execGraphNode: 'worker:ctx_w2' })
   html = harness.drawer.innerHTML
@@ -227,12 +248,13 @@ test('Drawer Grafo DAG: toggle Grafo | Lista alterna visões e preserva modo e n
   assert.ok(html.includes('class="exec-list"'))
   clickDrawer(harness, { execView: 'graph' })
   html = harness.drawer.innerHTML
-  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w2"'))
+  assert.ok(html.includes('data-exec-graph-selected=""'))
+  assert.equal(html.includes('data-exec-inspector="1"'), false)
 
   harness.closeDrawer()
 })
 
-test('Drawer Grafo DAG: troca de item aplica seleção inteligente e item sem execuções degrada limpo', async () => {
+test('Drawer Grafo DAG: troca de item fecha o Inspetor e item sem execuções degrada limpo', async () => {
   const harness = await prepareTest()
   harness.openItem(findItem(harness, 201))
   await harness.flush()
@@ -242,16 +264,22 @@ test('Drawer Grafo DAG: troca de item aplica seleção inteligente e item sem ex
   harness.openItem(findItem(harness, 203))
   await harness.flush()
   let html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected=""'))
+  assert.equal(html.includes('data-exec-inspector="1"'), false)
+  assert.ok(html.includes('data-exec-inspector-hint="1"'))
+  assert.equal((html.match(/data-exec-graph-node="/g) ?? []).length, 1)
+  assert.ok(html.includes('data-exec-graph-node="root"'))
+  clickDrawer(harness, { execGraphNode: 'root' })
+  html = harness.drawer.innerHTML
   assert.ok(html.includes('data-exec-graph-selected="root"'))
   assert.ok(html.includes('data-exec-inspector-node="root"'))
-  assert.equal((html.match(/data-exec-graph-node="/g) ?? []).length, 1)
   assert.ok(html.includes('Bot principal · Owner-Bot'))
 
   harness.openItem(findItem(harness, 201))
   await harness.flush()
   html = harness.drawer.innerHTML
-  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_w1"'))
-  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w1"'))
+  assert.ok(html.includes('data-exec-graph-selected=""'))
+  assert.equal(html.includes('data-exec-inspector="1"'), false)
 
   harness.openItem(findItem(harness, 202))
   await harness.flush()
@@ -261,7 +289,7 @@ test('Drawer Grafo DAG: troca de item aplica seleção inteligente e item sem ex
   assert.ok(html.includes('Nenhuma execução registrada ainda'))
   assert.ok(html.includes('data-exec-view="list"'))
   assert.equal(html.includes('data-exec-graph-node'), false)
-  assert.equal(html.includes('data-exec-inspector'), false)
+  assert.equal(html.includes('data-exec-inspector="1"'), false)
   assert.equal(/NaN|Infinity/.test(html), false)
 
   harness.closeDrawer()
@@ -273,12 +301,13 @@ test('Drawer Grafo DAG: EN i18n, tema via variáveis CSS e conformidade CSP sem 
   harness.responders.set(201, () => makeInsights201())
   harness.openItem(findItem(harness, 201))
   await harness.flush()
-  const html = harness.drawer.innerHTML
+  let html = harness.drawer.innerHTML
   for (const expected of [
     'Executions',
     'Graph',
     'List',
     'Inspector',
+    'Click a bot or bar to open the Inspector',
     'Main bot',
     'Handoff',
     'Healthy',
@@ -286,12 +315,16 @@ test('Drawer Grafo DAG: EN i18n, tema via variáveis CSS e conformidade CSP sem 
     'Idle',
     'Macro chain',
     'Workers Gantt',
-    'chronological, BRT',
-    '● Working',
-    'median',
-    'peak'
+    'chronological, BRT'
   ]) {
     assert.ok(html.includes(expected), `EN ausente no grafo: ${expected}`)
+  }
+  assert.ok(html.includes('data-exec-inspector-hint="1"'))
+  assert.equal(html.includes('data-exec-inspector="1"'), false)
+  clickDrawer(harness, { execGraphNode: 'worker:ctx_w3' })
+  html = harness.drawer.innerHTML
+  for (const expected of ['● Working', 'median', 'peak', '× Close']) {
+    assert.ok(html.includes(expected), `EN ausente no inspetor: ${expected}`)
   }
   for (const leaked of [
     'Execuções',
@@ -301,7 +334,9 @@ test('Drawer Grafo DAG: EN i18n, tema via variáveis CSS e conformidade CSP sem 
     'Abrir chat ↗',
     'Bot principal',
     'Saudável',
-    'Ocioso'
+    'Ocioso',
+    '× Fechar',
+    'Clique em um bot'
   ]) {
     assert.equal(html.includes(leaked), false, `string PT vazou no grafo EN: ${leaked}`)
   }
@@ -351,6 +386,7 @@ test('Drawer Grafo DAG: pílula exec-state sempre recebe classe st-* válida no 
     })
     harness.openItem(findItem(harness, 203))
     await harness.flush()
+    clickDrawer(harness, { execGraphNode: 'root' })
     html = harness.drawer.innerHTML
     assert.ok(html.includes('data-exec-inspector-node="root"'))
     assert.ok(
@@ -420,7 +456,9 @@ test('Drawer Item 172: fluxo R1→R2 com validador real, nomes completos, avatar
   assert.ok(html.includes('data-ctx-measured="false"'))
 
   assert.equal(html.includes('H · Handoff'), false)
-  assert.ok(html.includes('data-exec-graph-selected="worker:ctx_v1"'))
+  assert.ok(html.includes('data-exec-graph-selected=""'))
+  assert.ok(html.includes('data-exec-inspector-hint="1"'))
+  assert.equal(html.includes('data-exec-inspector="1"'), false)
   const edges = [...html.matchAll(/data-exec-graph-edge="([^"]+)"/g)].map((match) =>
     match[1].replace(/&gt;/g, '>')
   )
@@ -448,12 +486,19 @@ test('Drawer Item 172: fluxo R1→R2 com validador real, nomes completos, avatar
   await harness.updateSnapshot({})
   clickDrawer(harness, { execView: 'graph' })
   html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected=""'))
+  assert.equal(html.includes('data-exec-inspector="1"'), false)
+  clickDrawer(harness, { execGraphNode: 'validator:sess-val-r1' })
+  html = harness.drawer.innerHTML
   assert.ok(html.includes('data-exec-graph-selected="validator:sess-val-r1"'))
   assert.ok(html.includes('data-exec-inspector-node="validator:sess-val-r1"'))
 
   await harness.updateSnapshot({ language: 'en' })
   harness.openItem(findItem(harness, 301))
   await harness.flush()
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-inspector-hint="1"'))
+  clickDrawer(harness, { execGraphNode: 'validator:sess-val-r1' })
   html = harness.drawer.innerHTML
   for (const expected of ['Graph', 'List', 'Inspector', 'Coordinator', 'Validator', 'Validator (R1)']) {
     assert.ok(html.includes(expected), `EN ausente no grafo com validador: ${expected}`)
@@ -533,7 +578,8 @@ test('Drawer Item 172: sem validador real não cria nó/aresta de validação ne
   assert.ok(html.includes('R1 · Worker #1'))
   assert.ok(html.includes('R2 · Worker #2'))
   const graphStart = html.indexOf('data-exec-graph="1"')
-  const graphBlock = html.slice(graphStart, html.indexOf('data-exec-inspector="1"', graphStart))
+  const auditStart = html.indexOf('data-dom-key="drawer-insights"', graphStart)
+  const graphBlock = html.slice(graphStart, auditStart > graphStart ? auditStart : undefined)
   assert.equal(graphBlock.includes('Validador'), false)
   assert.equal(graphBlock.includes('validator:'), false)
   harness.closeDrawer()
@@ -654,8 +700,8 @@ test('Drawer Grafo DAG Item 178: inspetor mostra badge ao vivo neutro, tokens co
   harness.openItem(findItem(harness, 201))
   await harness.flush()
   let html = harness.drawer.innerHTML
-  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w1"'))
-  assert.equal(html.includes('data-telemetry-state="live"'), false)
+  assert.ok(html.includes('data-exec-inspector-hint="1"'))
+  assert.equal(html.includes('data-exec-inspector="1"'), false)
   clickDrawer(harness, { execGraphNode: 'worker:ctx_w3' })
   html = harness.drawer.innerHTML
   assert.ok(html.includes('data-exec-inspector-node="worker:ctx_w3"'))
@@ -688,5 +734,50 @@ test('Drawer Grafo DAG Item 178: inspetor mostra badge ao vivo neutro, tokens co
   assert.ok(html.includes('>parcial<'))
   assert.equal(html.includes('exec-inspector-telemetry is-live'), false)
   assert.equal(html.includes('data-telemetry-state="live"'), false)
+  harness.closeDrawer()
+})
+
+test('Item 188: resolveExecutionNodeIdForReader tenta nodeId -> dispatch -> session -> bot -> root/label', () => {
+  const graph = {
+    rootId: 'root',
+    nodes: [
+      { id: 'root', kind: 'root', botId: 'bot-team', botName: 'Team lead' },
+      { id: 'handoff:h1', kind: 'handoff', botId: 'bot-dev', botName: 'Orca-Dev', sessionId: 'sess-1' },
+      { id: 'worker:ctx_1', kind: 'worker', dispatchId: 'ctx_1', label: 'R1 · Worker #1', insight: { ordinal: 1 } }
+    ]
+  } as unknown as ExecutionGraph
+  assert.equal(resolveExecutionNodeIdForReader(graph, { label: 'x', kind: 'handoff', nodeId: 'handoff:h1' }), 'handoff:h1')
+  assert.equal(resolveExecutionNodeIdForReader(graph, { label: 'W#1', kind: 'worker', dispatchId: 'ctx_1' }), 'worker:ctx_1')
+  assert.equal(resolveExecutionNodeIdForReader(graph, { label: 'Orca-Dev', kind: 'handoff', sessionId: 'sess-1' }), 'handoff:h1')
+  assert.equal(resolveExecutionNodeIdForReader(graph, { label: 'Orca-Dev', kind: 'handoff', botId: 'bot-dev' }), 'handoff:h1')
+  assert.equal(resolveExecutionNodeIdForReader(graph, { label: 'Team lead', kind: 'principal' }), 'root')
+  assert.equal(resolveExecutionNodeIdForReader(graph, { label: 'W#1', kind: 'worker' }), 'worker:ctx_1')
+  assert.equal(resolveExecutionNodeIdForReader(graph, { label: 'desconhecido', kind: 'worker' }), null)
+  assert.equal(resolveExecutionNodeIdForReader(graph, null), null)
+})
+
+test('Item 188: pílula da Cadeia Macro abre/fecha o Inspetor e × Fechar recolhe', async () => {
+  const harness = await prepareTest()
+  harness.openItem(findItem(harness, 201))
+  await harness.flush()
+  let html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-chain-chip="1"'))
+  assert.ok(html.includes('data-exec-inspector-hint="1"'))
+  assert.equal(html.includes('data-exec-inspector="1"'), false)
+  clickDrawer(harness, { execNodeId: 'handoff:h1' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected="handoff:h1"'))
+  assert.ok(html.includes('data-exec-inspector-node="handoff:h1"'))
+  clickDrawer(harness, { execNodeId: 'handoff:h1' })
+  html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-graph-selected=""'))
+  assert.equal(html.includes('data-exec-inspector="1"'), false)
+  clickDrawer(harness, { execGanttRow: 'worker:ctx_w1' })
+  assert.ok(harness.drawer.innerHTML.includes('data-exec-inspector-node="worker:ctx_w1"'))
+  clickDrawer(harness, { closeExecInspector: '1' })
+  html = harness.drawer.innerHTML
+  assert.equal(html.includes('data-exec-inspector="1"'), false)
+  assert.ok(html.includes('data-exec-inspector-hint="1"'))
+  assert.ok(html.includes('Clique em um bot ou barra para abrir o Inspetor'))
   harness.closeDrawer()
 })

@@ -6,9 +6,10 @@ import { normalizeDoneHistoryWindow } from '../data/done-history'
 import { handoffRelatedBotIds } from '../data/handoff-view'
 import { savePipelineViewMode, type PipelineViewMode } from '../data/kanban-esteira'
 import { type DoneHistoryOutcome } from '../types'
+import type { ItemInsightReaderKind, ItemInsightReaderRef } from '../types/items-flow-insights'
 import { activatePairedServer, applyIncomingSnapshot, closeRoundDetail, closeTerminalPeek, copyCommand, copyTechnicalId, focusTerminal, handleImageError, hideToast, loadActivityDetail, loadDoneHistory, loadTerminalPeek, manualRefresh, measureMemory, openExternalUrl, runOpenBot, runOpenWorkspace, snoozeAlerts, toggleRoundDetail } from './actions'
-import { setDrawerExecutionSelection, setDrawerExecutionView } from './execution-graph'
-import { closeDrawer, renderDrawer, resetItemInsightsLoading, toggleWorkerReport } from './item-drawer'
+import { resolveExecutionNodeIdForReader, setDrawerExecutionSelection, setDrawerExecutionView, toggleDrawerExecutionSelection } from './execution-graph'
+import { closeDrawer, currentDrawerExecutionGraph, renderDrawer, resetItemInsightsLoading, toggleWorkerReport } from './item-drawer'
 import { collapseBotChartsOnTabLeave, refreshRelativeTimes, render, startRelativeTicker, stopRelativeTicker } from './render'
 import { applyItemBacklogAction, currentDrawerItemKey, esteiraActiveCount, isHostChipActive, isSnapshotPayload, itemOpenKey, topSshHostFilterTarget } from './shared'
 import { nextEsteiraVisibilityOnToggle, panelState, saveEsteiraVisibility, saveFocusMode } from './state'
@@ -270,6 +271,7 @@ export function bindPanelEvents(): void {
     panelState.selectedItem = openItem
     panelState.selectedDoneItem = null
     panelState.openWorkerReport = null
+    setDrawerExecutionSelection(null)
     resetItemInsightsLoading()
     panelState.descriptionExpanded = false
     panelState.drawerMenuOpen = false
@@ -683,6 +685,7 @@ export function bindPanelEvents(): void {
         panelState.selectedItem = null
         panelState.selectedDoneItem = doneItem
         panelState.openWorkerReport = null
+        setDrawerExecutionSelection(null)
         resetItemInsightsLoading()
         panelState.descriptionExpanded = false
         panelState.drawerMenuOpen = false
@@ -695,6 +698,7 @@ export function bindPanelEvents(): void {
       panelState.selectedItem = target.dataset.openItem
       panelState.selectedDoneItem = null
       panelState.openWorkerReport = null
+      setDrawerExecutionSelection(null)
       resetItemInsightsLoading()
       panelState.descriptionExpanded = false
       panelState.drawerMenuOpen = false
@@ -703,6 +707,41 @@ export function bindPanelEvents(): void {
       openExternalUrl(target.dataset.openExternal)
     }
   })
+
+  function readerKindFromDataset(raw: string | undefined): ItemInsightReaderKind {
+    return raw === 'handoff' || raw === 'principal' || raw === 'validator' ? raw : 'worker'
+  }
+
+  function focusExecutionNodeFromAuditBadge(target: HTMLElement): void {
+    const graph = currentDrawerExecutionGraph()
+    if (!graph || graph.nodes.length === 0) return
+    const focusAttr = (target.dataset.auditFocusNode ?? '').trim()
+    const botToken = (target.dataset.auditReaderBot ?? '').trim()
+    const botName = (target.dataset.auditReaderBotName ?? '').trim()
+    const ref: ItemInsightReaderRef = {
+      label: (target.dataset.auditReaderLabel ?? '').trim(),
+      kind: readerKindFromDataset(target.dataset.auditReaderKind),
+      ...(focusAttr ? { nodeId: focusAttr } : {}),
+      ...(target.dataset.auditReaderDispatch
+        ? { dispatchId: target.dataset.auditReaderDispatch }
+        : {}),
+      ...(target.dataset.auditReaderSession
+        ? { sessionId: target.dataset.auditReaderSession }
+        : {}),
+      ...(botToken ? { botId: botToken } : {}),
+      ...(botToken || botName ? { botName: botName || botToken } : {})
+    }
+    const nodeId = resolveExecutionNodeIdForReader(graph, ref)
+    if (!nodeId) return
+    if (panelState.execGraphView === 'list') setDrawerExecutionView('graph')
+    setDrawerExecutionSelection(nodeId)
+    renderDrawer()
+    const inspectorEl = panelState.drawer.querySelector?.('.exec-inspector') as
+      | HTMLElement
+      | null
+      | undefined
+    inspectorEl?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+  }
 
   panelState.drawer.addEventListener('click', (event) => {
     const checklistToggle = closestElementFromTarget(event.target, '[data-task-checklist-toggle]')
@@ -723,7 +762,7 @@ export function bindPanelEvents(): void {
       return
     }
     const target = (event.target as HTMLElement).closest<HTMLElement>(
-      '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-toggle-description],[data-toggle-drawer-done],[data-toggle-drawer-audit],[data-toggle-worker-report],[data-close-worker-report],[data-backlog-action],[data-toggle-drawer-menu],[data-exec-view],[data-exec-graph-node],[data-exec-node-id],[data-exec-gantt-row]'
+      '[data-close-drawer],[data-open-external],[data-open-bot],[data-open-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-toggle-description],[data-toggle-drawer-done],[data-toggle-drawer-audit],[data-toggle-worker-report],[data-close-worker-report],[data-backlog-action],[data-toggle-drawer-menu],[data-exec-view],[data-close-exec-inspector],[data-audit-focus-node],[data-exec-graph-node],[data-exec-node-id],[data-exec-gantt-row]'
     )
     if (!target) return
     if (target.dataset.execView !== undefined) {
@@ -732,11 +771,22 @@ export function bindPanelEvents(): void {
       renderDrawer()
       return
     }
+    if (target.hasAttribute('data-close-exec-inspector')) {
+      event.stopPropagation?.()
+      setDrawerExecutionSelection(null)
+      renderDrawer()
+      return
+    }
+    if (target.hasAttribute('data-audit-focus-node')) {
+      event.stopPropagation?.()
+      focusExecutionNodeFromAuditBadge(target)
+      return
+    }
     const graphNodeId =
       target.dataset.execGraphNode ?? target.dataset.execNodeId ?? target.dataset.execGanttRow
     if (graphNodeId !== undefined) {
       event.stopPropagation?.()
-      setDrawerExecutionSelection(graphNodeId)
+      toggleDrawerExecutionSelection(graphNodeId)
       renderDrawer()
       return
     }
@@ -753,8 +803,8 @@ export function bindPanelEvents(): void {
       event.stopPropagation?.()
       const key = currentDrawerItemKey()
       if (!key) return
-      if (panelState.expandedDrawerAudit.has(key)) panelState.expandedDrawerAudit.delete(key)
-      else panelState.expandedDrawerAudit.add(key)
+      if (panelState.collapsedDrawerAudit.has(key)) panelState.collapsedDrawerAudit.delete(key)
+      else panelState.collapsedDrawerAudit.add(key)
       renderDrawer()
       return
     }
@@ -812,7 +862,7 @@ export function bindPanelEvents(): void {
     event.stopPropagation?.()
     const nodeId =
       node.dataset.execGraphNode ?? node.dataset.execNodeId ?? node.dataset.execGanttRow ?? ''
-    setDrawerExecutionSelection(nodeId)
+    toggleDrawerExecutionSelection(nodeId)
     renderDrawer()
   })
 

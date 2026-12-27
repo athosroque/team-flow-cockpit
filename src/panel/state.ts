@@ -153,7 +153,6 @@ export interface PanelState {
   execGraphView: 'graph' | 'list'
   execGraphSelectedNodeId: string | null
   execGraphSelectionItemKey: string | null
-  execGraphSelectionSettled: boolean
   descriptionExpanded: boolean
   drawerMenuOpen: boolean
   refreshing: boolean
@@ -223,7 +222,7 @@ export interface PanelState {
   expandedTaskChecklists: Set<string>
   collapsedTaskChecklists: Set<string>
   expandedDrawerDone: Set<string>
-  expandedDrawerAudit: Set<string>
+  collapsedDrawerAudit: Set<string>
   relativeTicker: ReturnType<typeof setInterval> | null
   ordinalIndexSnapshot: TelemetrySnapshot | null
   ordinalIndexCache: WorkerOrdinalIndex
@@ -249,7 +248,6 @@ function createPanelState(): PanelState {
     execGraphView: 'graph',
     execGraphSelectedNodeId: null,
     execGraphSelectionItemKey: null,
-    execGraphSelectionSettled: false,
     descriptionExpanded: false,
     drawerMenuOpen: false,
     refreshing: false,
@@ -319,7 +317,7 @@ function createPanelState(): PanelState {
     expandedTaskChecklists: new Set<string>(),
     collapsedTaskChecklists: new Set<string>(),
     expandedDrawerDone: new Set<string>(),
-    expandedDrawerAudit: new Set<string>(),
+    collapsedDrawerAudit: new Set<string>(),
     relativeTicker: null,
     ordinalIndexSnapshot: null,
     ordinalIndexCache: buildWorkerOrdinalIndex(null),
