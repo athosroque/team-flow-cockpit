@@ -12,7 +12,7 @@ import { resolveExecutionNodeIdForReader, setDrawerExecutionSelection, setDrawer
 import { closeDrawer, currentDrawerExecutionGraph, renderDrawer, resetItemInsightsLoading, toggleWorkerReport } from './item-drawer'
 import { collapseBotChartsOnTabLeave, refreshRelativeTimes, render, startRelativeTicker, stopRelativeTicker } from './render'
 import { applyItemBacklogAction, currentDrawerItemKey, esteiraActiveCount, isHostChipActive, isSnapshotPayload, itemOpenKey, topSshHostFilterTarget } from './shared'
-import { nextEsteiraVisibilityOnToggle, panelState, saveEsteiraVisibility, saveFocusMode } from './state'
+import { nextEsteiraVisibilityOnToggle, panelState, saveCollapsedChatParents, saveEsteiraVisibility, saveFocusMode } from './state'
 import { handleTaskChecklistToggle, toggleThreadTaskPanel } from './task-checklist'
 import { patchTelemetryDom } from './telemetry-dom'
 
@@ -28,6 +28,15 @@ export function bindPanelEvents(): void {
     applyItemBacklogAction(item, action === 'active' ? 'active' : 'backlog')
     render()
     return true
+  }
+
+  function toggleCollapsedChatParent(rawKey: string | undefined): void {
+    const key = (rawKey ?? '').trim()
+    if (!key) return
+    if (panelState.collapsedChatParents.has(key)) panelState.collapsedChatParents.delete(key)
+    else panelState.collapsedChatParents.add(key)
+    saveCollapsedChatParents(panelState.collapsedChatParents)
+    render()
   }
 
   function toggleActivityExpanded(id: string): void {
@@ -68,7 +77,7 @@ export function bindPanelEvents(): void {
   panelState.drawer.addEventListener('error', handleImageError, true)
 
   const DRAG_START_BLOCK_SELECTOR =
-    'button, a, input, select, textarea, code, .thread-body, [data-open-item], [data-open-bot], [data-open-workspace], [data-open-worker-workspace], [data-toggle-thread]'
+    'button, a, input, select, textarea, code, .thread-body, [data-open-item], [data-open-bot], [data-open-workspace], [data-open-worker-workspace], [data-toggle-thread], [data-toggle-chat-parent], [data-toggle-handoff-done]'
 
   function resetBotCardDraggable(): void {
     panelState.dragArmState = resetBotDragArmState(
@@ -341,6 +350,35 @@ export function bindPanelEvents(): void {
       event.stopPropagation?.()
       void toggleRoundDetail(roundTrigger)
       return
+    }
+    const chatParentToggle = closestElementFromTarget(event.target, '[data-toggle-chat-parent]')
+    if (chatParentToggle) {
+      event.stopPropagation?.()
+      toggleCollapsedChatParent(chatParentToggle.dataset.toggleChatParent)
+      return
+    }
+    const handoffDoneToggle = closestElementFromTarget(event.target, '[data-toggle-handoff-done]')
+    if (handoffDoneToggle) {
+      event.stopPropagation?.()
+      const key = (handoffDoneToggle.dataset.toggleHandoffDone ?? '').trim()
+      if (key) {
+        if (panelState.expandedHandoffDone.has(key)) panelState.expandedHandoffDone.delete(key)
+        else panelState.expandedHandoffDone.add(key)
+        render()
+      }
+      return
+    }
+    const chatParentZone = closestElementFromTarget(event.target, '[data-chat-parent-toggle-zone]')
+    if (chatParentZone) {
+      const interactive = closestElementFromTarget(
+        event.target,
+        'button, a, input, select, textarea, [data-open-bot], [data-open-origin-chat], [data-toggle-thread-chart], [data-toggle-task-checklist]'
+      )
+      if (!interactive) {
+        event.stopPropagation?.()
+        toggleCollapsedChatParent(chatParentZone.dataset.chatParentToggleZone)
+        return
+      }
     }
     if (Date.now() - panelState.lastDragEndAt < 150) return
     const target = (event.target as HTMLElement).closest<HTMLElement>(

@@ -53,9 +53,12 @@ export function botDelegationPillInnerHtml(
   const totalChip = delegation.totalElapsedLabel
     ? `<span class="bot-delegation-elapsed-t" data-bot-delegation-elapsed="total" title="${esc(delegation.totalElapsedTitle ?? '')}">⏱ ${elapsedDurationHtml(delegation.totalElapsedLabel, delegation.totalStartedAtMs, delegation.totalElapsedLive)}</span>`
     : ''
+  const countChip = delegation.pillDelegationCountText
+    ? `<span class="bot-delegation-sep" aria-hidden="true">·</span><span class="bot-delegation-count" data-bot-delegation-count="${delegation.delegationCount}">${esc(delegation.pillDelegationCountText)}</span>`
+    : ''
   return `<button type="button" class="bot-delegation-toggle" data-bot-delegation-toggle="${esc(bot.id)}" aria-expanded="${expanded ? 'true' : 'false'}" aria-label="${esc(delegation.pillAriaLabel)}" title="${esc(normalizedPillTitle(delegation))}">
       <span class="bot-delegation-arrow" aria-hidden="true">↗</span>
-      ${botDelegationPillTargetsHtml(delegation)}
+      ${botDelegationPillTargetsHtml(delegation)}${countChip}
       <span class="bot-delegation-sep" aria-hidden="true">·</span>
       <span class="bot-delegation-live-short bot-delegation-live-short-${delegation.pillLiveTone}">${esc(delegation.pillLiveShortText)}</span>
       ${totalChip}

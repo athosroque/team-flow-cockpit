@@ -516,6 +516,102 @@
   --tf-tree-card-border: color-mix(in srgb, var(--tf-needs) 55%, var(--tf-border));
   --tf-tree-card-bg: color-mix(in srgb, var(--tf-needs) 10%, transparent);
 }
+/* Item 191: acordeão por handoff, pílula de workers e ondas concluídas compactas */
+.bot-chat-parent.is-collapsible .bot-chat-parent-main { cursor: pointer; }
+.bot-chat-parent-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--tf-bot-handoff) 38%, var(--tf-border));
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--tf-bot-handoff) 12%, transparent);
+  color: var(--tf-bot-handoff-ink);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.bot-chat-parent-toggle:hover {
+  border-color: var(--tf-bot-handoff);
+  background: color-mix(in srgb, var(--tf-bot-handoff) 20%, transparent);
+  color: var(--tf-fg);
+}
+.bot-chat-parent-toggle:focus-visible {
+  outline: 2px solid var(--orca-ring, var(--tf-bot-handoff));
+  outline-offset: 1px;
+}
+.bot-chat-parent-workers {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--tf-bot-green) 42%, var(--tf-border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tf-bot-green) 13%, transparent);
+  color: var(--tf-bot-green-ink);
+  font-family: var(--tf-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.bot-chat-child.is-done-wave .thread.is-worker-linked {
+  --tf-tree-card-border: var(--tf-border);
+  --tf-tree-card-bg: color-mix(in srgb, var(--tf-fg) 3%, transparent);
+}
+.bot-chat-done-row::after { top: 13px; }
+.bot-chat-done-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 9px;
+  border: 1px dashed color-mix(in srgb, var(--tf-bot-handoff) 34%, var(--tf-border));
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--tf-fg) 3%, transparent);
+  color: var(--tf-text-2);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.bot-chat-done-toggle:hover {
+  border-color: color-mix(in srgb, var(--tf-bot-handoff) 55%, var(--tf-border));
+  background: color-mix(in srgb, var(--tf-fg) 6%, transparent);
+  color: var(--tf-fg);
+}
+.bot-chat-done-toggle:focus-visible {
+  outline: 2px solid var(--orca-ring, var(--tf-bot-handoff));
+  outline-offset: 1px;
+}
+.bot-chat-done-toggle.is-expanded {
+  background: color-mix(in srgb, var(--tf-bot-handoff) 7%, transparent);
+}
+.bot-chat-done-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-chat-done-action {
+  flex: 0 0 auto;
+  color: var(--tf-bot-green-ink);
+  font-weight: 700;
+  white-space: nowrap;
+}
 .bot-worker-lines {
   display: flex;
   flex-direction: column;
@@ -831,6 +927,21 @@
   max-width: 100%;
 }
 .bot-delegation-entry { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bot-delegation-entry + .bot-delegation-entry {
+  border-top: 1px solid color-mix(in srgb, var(--tf-bot-handoff) 24%, transparent);
+  padding-top: 8px;
+  margin-top: 2px;
+}
+.bot-delegation-count {
+  flex: 0 0 auto;
+  font-family: var(--tf-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+  color: var(--tf-bot-handoff-ink);
+}
 .bot-delegation-entry-head {
   display: flex;
   align-items: center;
@@ -916,6 +1027,10 @@
 @container cockpit (max-width: 600px) {
   .pa-bot-list .bot-recent-collapse { margin-left: 0; }
 }
+@container cockpit (max-width: 560px) {
+  .bot-chat-done-toggle { padding: 4px 8px; gap: 6px; }
+  .bot-chat-parent-workers { padding: 1px 5px; font-size: 9px; }
+}
 @container cockpit (max-width: 440px) {
   .bot-delegation-toggle { gap: 2px; padding: 1px 5px; font-size: 9.5px; }
   .bot-delegation-elapsed-t { font-size: 9px; padding: 0 4px; }
@@ -923,6 +1038,9 @@
   .bot-delegation-dropdown { padding: 5px 7px; }
   .bot-recent-collapse-toggle,
   .bot-home-collapse-toggle { font-size: 10px; }
+  .bot-chat-parent-toggle { width: 16px; height: 16px; font-size: 9px; }
+  .bot-chat-done-toggle { font-size: 10px; padding: 4px 7px; }
+  .bot-delegation-count { font-size: 9px; }
 }
 
 @media (prefers-reduced-motion: reduce) and (min-width: 0px) {

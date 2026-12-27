@@ -3,66 +3,22 @@ import type { BotActiveDelegationSummary } from '../data/bot-card-delegation'
 import type { BotVisualState } from '../data/bot-view'
 import { morphElement, patchContainerHtml } from '../data/dom-patch'
 import { getPanelStrings, translatePanelDomToEnglish, type PanelLocale, type PanelStrings } from '../data/i18n'
-import { hasTaskChecklist, taskChecklistKey, type TaskChecklistScope } from '../data/task-checklist-view'
+import { taskChecklistKey, type TaskChecklistScope } from '../data/task-checklist-view'
 import { buildContextRingModel, contextRingDashArray, contextRingToneClass, type ContextRingModel } from '../data/usage-rounds'
 import { combineSeverityClass, cpuSeverityClass, formatSystemPercent, memorySeverityClass, resolveThresholds, snapshotStructuralSignature } from '../data/view-helpers'
-import { type BotNode, type SessionTaskChecklist, type TelemetrySnapshot } from '../types'
+import { type BotNode, type TelemetrySnapshot } from '../types'
 import { botActiveWorkerLinesHtml, botCardActivityHeadInnerHtml, botChatTaskChecklistSlotHtml, botHomeTaskChecklistSlotHtml, botNeedsYouBadgeHtml, botNeedsYouSeloHtml, botsFilterContext, effectiveCardVisual, hostFilterButtonsHtml, workerDispatchKey } from './bot-card'
-import { botActiveDelegationFor, botChartAreaForPatch, botChartSlotHtml, botContextColHtml, botContextTitle, botDelegationDropdownInnerHtml, botDelegationDropdownSlotHtml, botDelegationPillInnerHtml, botDelegationPillSlotHtml, botEffectiveContextCap, botFootInnerHtml, botHomeCollapseSlotInnerHtml, botHomeCollapseStateFor, botHomePromptLineFor, botMissBadge, botRecentCollapseHtmlInner, botRecentCollapseStateFor, botRowFootSlotHtml, botStateSlotHtml, botVisualStateFor, cardActivitiesByBotIdFor, cardActivityFor, recentNonHomeChatHtml, type BotRecentCollapseState } from './bot-card-activity'
+import { botActiveDelegationFor, botChartAreaForPatch, botChartSlotHtml, botContextColHtml, botContextTitle, botDelegationDropdownInnerHtml, botDelegationDropdownSlotHtml, botDelegationPillInnerHtml, botDelegationPillSlotHtml, botEffectiveContextCap, botFootInnerHtml, botHomeCollapseSlotInnerHtml, botHomeCollapseStateFor, botHomePromptLineFor, botMissBadge, botRecentCollapseHtmlInner, botRecentCollapseStateFor, botRowFootSlotHtml, botStateSlotHtml, botVisualStateFor, cardActivitiesByBotIdFor, cardActivityFor, recentChatBarForPatch, recentNonHomeChatHtml, type BotRecentCollapseState } from './bot-card-activity'
+import { normalizeChatParentKey } from '../data/chat-parent'
 import { kanbanQuestionPreviewHtml, kanbanStatusBadgeHtml } from './board-views'
-import { activePanelLocale, botAttentionKinds, currentDrawerItem, currentDrawerItemKey, currentWorkerOrdinalIndex, esc, itemOpenKey, panelStrings, relativeNow } from './shared'
+import { activePanelLocale, botAttentionKinds, currentWorkerOrdinalIndex, esc, itemOpenKey, panelStrings, relativeNow } from './shared'
 import { friendlyWorkerLabel, resolveLinkedItemForWorker } from '../data/subcard-view'
 import { workerTelemetryHtml } from './worker-thread'
-import { isTerminalItemStatus, panelState } from './state'
-import { itemTaskChecklist, taskChecklistCardHtml } from './task-checklist'
+import { panelState } from './state'
+import { taskChecklistCardHtml } from './task-checklist'
+import { findTaskChecklistForSlot, taskChecklistKeyForScope } from './telemetry-task-checklist'
+import { syncDrawerDoneStateDom, syncDrawerLiveStateDom } from './telemetry-drawer'
 import { syncTopBarNeedsChipDom, sysChipMetricSpans, sysPopoverHtml, systemMetricsTitle } from './top-bar'
-
-export function taskChecklistKeyForScope(
-  snap: TelemetrySnapshot,
-  scope: TaskChecklistScope,
-  owner: string
-): string {
-  if (scope === 'bot-chat') {
-    const bot = snap.bots.find((candidate) => candidate.id === owner)
-    return taskChecklistKey('bot-chat', bot?.recentNonHomeChat?.chatId || owner)
-  }
-  return taskChecklistKey(scope, owner)
-}
-
-export function findTaskChecklistForSlot(
-  snap: TelemetrySnapshot,
-  scope: TaskChecklistScope,
-  owner: string,
-  embeddedInRecent = false
-): SessionTaskChecklist | undefined {
-  if (scope === 'drawer') {
-    if (!panelState.snapshot || currentDrawerItemKey() !== owner) return undefined
-    const drawerItem = currentDrawerItem()
-    if (!drawerItem) return undefined
-    const bot = snap.bots.find((candidate) => candidate.id === drawerItem.ownerBotId)
-    return itemTaskChecklist(drawerItem, bot)
-  }
-  if (scope === 'worker') {
-    for (const bot of snap.bots) {
-      const worker = bot.activeWorkers.find((candidate) => candidate.dispatchId === owner)
-      if (worker) return hasTaskChecklist(worker.tasks) ? worker.tasks : undefined
-    }
-    return undefined
-  }
-  if (scope !== 'bot-home' && scope !== 'bot-chat') return undefined
-  const bot = snap.bots.find((candidate) => candidate.id === owner)
-  if (!bot) return undefined
-  const now = relativeNow(snap)
-  const locale = activePanelLocale(snap)
-  const activity = cardActivityFor(bot, now, locale)
-  const recentState = botRecentCollapseStateFor(bot, activity, now, locale, snap.bots)
-  if (scope === 'bot-home') {
-    if (!embeddedInRecent && recentState.homeChecklistCollapsed) return undefined
-    return recentState.homeChecklist ?? undefined
-  }
-  if (!embeddedInRecent && recentState.chatChecklistCollapsed) return undefined
-  return recentState.chatChecklist ?? undefined
-}
 
 export function updateTaskChecklistDom(snap: TelemetrySnapshot): void {
   const locale = activePanelLocale(snap)
@@ -132,6 +88,8 @@ export function currentViewKey(snap: TelemetrySnapshot): string {
     [...panelState.expandedBotRecent].sort(),
     [...panelState.expandedBotDelegations].sort(),
     [...panelState.expandedIdleHomes].sort(),
+    [...panelState.collapsedChatParents].sort(),
+    [...panelState.expandedHandoffDone].sort(),
     panelState.kanbanMenuOpenKey,
     panelState.beltExpandedEmpty,
     panelState.descriptionExpanded,
@@ -553,6 +511,29 @@ export function updateTelemetrySlotsDom(snap: TelemetrySnapshot): void {
     if (!bot) continue
     const activity = cardActivityFor(bot, now, locale)
     const recentState = botRecentCollapseStateFor(bot, activity, now, locale, snap.bots)
+    const chatKey = el.getAttribute('data-recent-chat-key') ?? ''
+    const matchesKey = (chat: { chatId?: string; sessionId?: string } | undefined): boolean =>
+      Boolean(
+        chatKey &&
+          chat &&
+          (normalizeChatParentKey(chat.chatId) === chatKey ||
+            normalizeChatParentKey(chat.sessionId) === chatKey)
+      )
+    const chat = chatKey
+      ? (bot.activeNonHomeChats ?? []).find((candidate) => matchesKey(candidate)) ??
+        (matchesKey(bot.recentNonHomeChat) ? bot.recentNonHomeChat : undefined)
+      : undefined
+    if (chat) {
+      const barHtml = recentChatBarForPatch(
+        bot,
+        chat,
+        now,
+        snap.bots,
+        recentState.collapseInactiveChat
+      )
+      patchSlotHtml(el, barHtml, translate)
+      continue
+    }
     const recentHtml = recentNonHomeChatHtml(bot, now, snap.bots)
     patchSlotHtml(el, recentState.collapseInactiveChat ? '' : recentHtml, translate)
   }
@@ -875,62 +856,6 @@ export function updateHostFilterDom(snap: TelemetrySnapshot): void {
     hostFilterButtonsHtml(hostOptions, panelStrings(snap)),
     activePanelLocale(snap) === 'en'
   )
-}
-
-/** Preserva o estado expandido/recolhido de "Pronto quando" no Drawer durante refreshes ao vivo. */
-export function syncDrawerDoneStateDom(): void {
-  if (panelState.drawer.hidden) return
-  const key = currentDrawerItemKey()
-  if (!key) return
-  const expanded = panelState.expandedDrawerDone.has(key)
-  const box = panelState.drawer.querySelector<HTMLElement>('[data-dom-key="drawer-done"]')
-  if (!box) return
-  const state = expanded ? 'expanded' : 'collapsed'
-  if (box.getAttribute('data-drawer-done-state') !== state) {
-    box.setAttribute('data-drawer-done-state', state)
-  }
-  box.classList.toggle('is-expanded', expanded)
-  box.classList.toggle('is-collapsed', !expanded)
-  const open = expanded ? 'true' : 'false'
-  if (box.getAttribute('data-open') !== open) box.setAttribute('data-open', open)
-  const toggle = box.querySelector<HTMLElement>('[data-toggle-drawer-done="1"]')
-  if (toggle && toggle.getAttribute('aria-expanded') !== open) {
-    toggle.setAttribute('aria-expanded', open)
-  }
-  const preview = box.querySelector<HTMLElement>('[data-done-preview]')
-  if (preview) {
-    const previewState = expanded ? '0' : '1'
-    if (preview.getAttribute('data-done-preview') !== previewState) {
-      preview.setAttribute('data-done-preview', previewState)
-    }
-    if (expanded) preview.setAttribute('hidden', '')
-    else preview.removeAttribute('hidden')
-    if (preview.hidden !== expanded) preview.hidden = expanded
-  }
-  const body = box.querySelector<HTMLElement>('[data-dom-key="drawer-done-body"]')
-  if (body && body.hidden !== !expanded) body.hidden = !expanded
-}
-
-/** Remove selos `ao vivo` obsoletos do Drawer quando o item/nó selecionado já encerrou. */
-export function syncDrawerLiveStateDom(): void {
-  if (panelState.drawer.hidden) return
-  const item = currentDrawerItem()
-  const terminal = Boolean(item && isTerminalItemStatus(item.status))
-  const metaLive = panelState.drawer.querySelectorAll<HTMLElement>(
-    '[data-telemetry-badge="live"], [data-drawer-live-chip]'
-  )
-  if (terminal) {
-    for (const node of Array.from(metaLive)) node.remove()
-  }
-  const inspectorLive = panelState.drawer.querySelectorAll<HTMLElement>(
-    '.exec-inspector-telemetry.is-live'
-  )
-  if (inspectorLive.length === 0) return
-  const inspector = panelState.drawer.querySelector<HTMLElement>('[data-exec-inspector]')
-  const statePill = inspector?.querySelector<HTMLElement>('.exec-inspector-head .exec-state')
-  const selectedRunning = /\bst-work\b/.test(String(statePill?.className ?? ''))
-  if (!terminal && selectedRunning) return
-  for (const node of Array.from(inspectorLive)) node.remove()
 }
 
 /** Atualiza só o micro-chip/popover de telemetria sem repintar o DOM inteiro. */

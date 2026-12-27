@@ -47,6 +47,11 @@ export interface ChatParentBarOptions {
   active?: boolean
   domKey: string
   recentRowId?: string | null
+  collapsible?: boolean
+  collapsed?: boolean
+  collapseKey?: string
+  activeWorkerCount?: number
+  totalWorkerCount?: number
 }
 
 function metaToggleHtml(toggle: ChatParentMetaToggle, label: string): string {
@@ -61,6 +66,24 @@ function metaSpanHtml(label: string, title: string): string {
 export function chatParentBarHtml(options: ChatParentBarOptions): string {
   const { kind, source, origin } = options
   const strings = getPanelStrings(options.locale)
+  const collapsible =
+    kind === 'handoff' && options.collapsible === true && Boolean(options.collapseKey)
+  const collapsed = collapsible && options.collapsed === true
+  const collapseTitle = strings.chatParentCollapseToggleTitle(!collapsed)
+  const toggleButton = collapsible
+    ? `<button type="button" class="bot-chat-parent-toggle" data-toggle-chat-parent="${esc(options.collapseKey ?? '')}" aria-expanded="${collapsed ? 'false' : 'true'}" title="${esc(collapseTitle)}" aria-label="${esc(collapseTitle)}">${collapsed ? '▸' : '▾'}</button>`
+    : ''
+  const activeWorkerCount =
+    typeof options.activeWorkerCount === 'number' && options.activeWorkerCount > 0
+      ? options.activeWorkerCount
+      : 0
+  const workersPill =
+    activeWorkerCount > 0
+      ? `<span class="bot-chat-parent-workers" data-chat-parent-workers="${activeWorkerCount}" title="${esc(strings.botCardWorkerActive(activeWorkerCount))}">${esc(strings.chatParentWorkersShort(activeWorkerCount))}</span>`
+      : ''
+  const mainZoneAttr = collapsible
+    ? ` data-chat-parent-toggle-zone="${esc(options.collapseKey ?? '')}"`
+    : ''
   const avatar = chatOriginAvatarHtml(origin)
   const subject = kind === 'handoff' ? stripRedundantItemTitlePrefix(options.subject) : options.subject
   const subjectFull =
@@ -102,6 +125,8 @@ export function chatParentBarHtml(options: ChatParentBarOptions): string {
     'bot-secondary-chat-row',
     'bot-chat-parent',
     `bot-chat-parent-${kind}`,
+    collapsible ? 'is-collapsible' : '',
+    collapsed ? 'is-collapsed' : '',
     options.active ? 'is-chat-active' : '',
     options.openAttrs || options.originOpenAttrs ? '' : 'bot-secondary-chat-row-static'
   ]
@@ -133,14 +158,14 @@ export function chatParentBarHtml(options: ChatParentBarOptions): string {
     const titleControl = options.openAttrs
       ? `<button type="button" class="bot-secondary-chat-link${source === 'session' ? ' thread-title-link thread-chat-title' : ''}" ${options.openAttrs} title="${esc(strings.chatParentBotTooltip)}" aria-label="${esc(strings.chatParentBotTooltip)}">${titleSpan}${arrow}${metaInside}</button>`
       : `<span class="bot-secondary-chat-static" title="${esc(options.staticTitle ?? strings.chatParentBotTooltip)}">${titleSpan}</span>`
-    const main = `<div class="bot-secondary-chat-main bot-secondary-chat-main-split">${originControl}${titleControl}</div>`
-    return `<div ${attrs}><div class="bot-chat-parent-main">${main}${metaOutside}${elapsedSpan}${timeSpan}</div>${tasksHtml}</div>`
+    const main = `<div class="bot-secondary-chat-main bot-secondary-chat-main-split">${toggleButton}${originControl}${titleControl}</div>`
+    return `<div ${attrs}><div class="bot-chat-parent-main"${mainZoneAttr}>${main}${workersPill}${metaOutside}${elapsedSpan}${timeSpan}</div>${tasksHtml}</div>`
   }
   const linkInner = `${avatar}<span class="bot-secondary-chat-tag">${esc(strings.chatParentTagChat)}</span>${titleSpan}${arrow}${metaInside}`
   const main = options.openAttrs
     ? `<button type="button" class="bot-secondary-chat-main bot-secondary-chat-link${source === 'session' ? ' thread-title-link thread-chat-title' : ''}" ${options.openAttrs} title="${esc(options.tooltip)}" aria-label="${esc(options.ariaLabel ?? options.tooltip)}">${linkInner}</button>`
     : `<span class="bot-secondary-chat-main bot-secondary-chat-static" title="${esc(options.staticTitle ?? options.tooltip)}">${linkInner}</span>`
-  return `<div ${attrs}><div class="bot-chat-parent-main">${main}${metaOutside}${elapsedSpan}${timeSpan}</div>${tasksHtml}</div>`
+  return `<div ${attrs}><div class="bot-chat-parent-main"${mainZoneAttr}>${main}${workersPill}${metaOutside}${elapsedSpan}${timeSpan}</div>${tasksHtml}</div>`
 }
 
 export function chatParentOriginKind(
