@@ -531,6 +531,9 @@ function stripWorkerOverviewCopies(snapshot: TelemetrySnapshot): void {
     if (bot.recentNonHomeChat?.rounds) {
       bot.recentNonHomeChat.rounds = roundSeriesSummary(bot.recentNonHomeChat.rounds)
     }
+    for (const activeChat of bot.activeNonHomeChats ?? []) {
+      if (activeChat?.rounds) activeChat.rounds = roundSeriesSummary(activeChat.rounds)
+    }
     for (const worker of bot.activeWorkers ?? []) {
       const record = worker as unknown as Record<string, unknown>
       delete record.parentBotAvatar
@@ -627,6 +630,9 @@ function trimAllRoundSeriesTo(snapshot: TelemetrySnapshot, max: number): void {
   for (const bot of snapshot.bots ?? []) {
     trimRoundSeriesForBudget(bot.chatRounds, max)
     trimRoundSeriesForBudget(bot.recentNonHomeChat?.rounds, max)
+    for (const activeChat of bot.activeNonHomeChats ?? []) {
+      trimRoundSeriesForBudget(activeChat?.rounds, max)
+    }
   }
   trimWorkerRoundsTo(snapshot, max)
   trimItemUsageRoundsTo(snapshot, max)

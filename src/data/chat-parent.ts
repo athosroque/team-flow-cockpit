@@ -1,7 +1,15 @@
-import type { BotNode, RecentNonHomeChat, WorkerExecution } from '../types'
+import type {
+  BotNode,
+  RecentNonHomeChat,
+  TaskFlowItem,
+  TelemetrySnapshot,
+  WorkerExecution
+} from '../types'
 import type { ChatOriginResult } from './chat-origin'
 import { getPanelStrings, type PanelLocale } from './i18n'
+import { resolveLinkedItemForWorker } from './subcard-view'
 import { effectiveContextCap, formatRoundToken } from './usage-rounds'
+import { isWorkerFinishedByReturn, itemCompositeKey, workerTerminalOutcome } from './view-helpers'
 
 export type ChatParentKind = 'handoff' | 'chat'
 export type ChatParentSource = 'session' | 'recent'
@@ -79,6 +87,8 @@ export interface ChatHierarchyInput {
   /** Workers do bot (sem sessões e sem a Home do próprio bot). */
   workers: readonly WorkerExecution[]
   recent?: RecentNonHomeChat
+  /** Todos os chats não-Home ativos/vinculados (ex.: `bot.activeNonHomeChats`). */
+  recents?: readonly RecentNonHomeChat[]
 }
 
 function workerLinksToParent(worker: WorkerExecution, parentIds: readonly string[]): boolean {
@@ -103,18 +113,36 @@ export function buildChatHierarchy(input: ChatHierarchyInput): ChatHierarchy {
       children: []
     })
   }
+  const recentInputs: RecentNonHomeChat[] = []
+  const seenRecentObjects = new Set<RecentNonHomeChat>()
+  const pushRecent = (recent: RecentNonHomeChat | undefined | null): void => {
+    if (!recent || typeof recent !== 'object' || seenRecentObjects.has(recent)) return
+    seenRecentObjects.add(recent)
+    recentInputs.push(recent)
+  }
+  for (const recent of input.recents ?? []) pushRecent(recent)
+  pushRecent(input.recent)
+
+  const seenRecentIds = new Set<string>()
   let recentGroup: ChatParentGroup | null = null
-  const recent = input.recent
-  if (recent) {
+  let recentGroupCount = 0
+  for (const recent of recentInputs) {
     const ids = parentIdsForRecent(recent)
-    const represented = ids.some((id) => sessionIdKeys.has(id))
-    if (!represented) {
-      recentGroup = {
-        parent: { key: `recent:${input.botId}`, source: 'recent', ids, recent },
-        children: []
-      }
-      groups.push(recentGroup)
+    if (ids.some((id) => sessionIdKeys.has(id))) continue
+    if (ids.length > 0 && ids.some((id) => seenRecentIds.has(id))) continue
+    ids.forEach((id) => seenRecentIds.add(id))
+    const primaryId = ids[0]
+    const key =
+      recentGroupCount === 0
+        ? `recent:${input.botId}`
+        : `recent:${input.botId}:${primaryId ?? recentGroupCount}`
+    const group: ChatParentGroup = {
+      parent: { key, source: 'recent', ids, recent },
+      children: []
     }
+    if (!recentGroup) recentGroup = group
+    recentGroupCount += 1
+    groups.push(group)
   }
   const workers = input.workers
   for (const group of groups) {
@@ -131,6 +159,157 @@ export function buildChatHierarchy(input: ChatHierarchyInput): ChatHierarchy {
     recentDisplayed: Boolean(recentGroup),
     recentGroup
   }
+}
+
+export interface ChatParentChildrenPartition {
+  active: WorkerExecution[]
+  done: WorkerExecution[]
+}
+
+/**
+ * Separa filhos concluídos (`succeeded`/retorno `worker_done`) dos ativos.
+ * `working`, `waiting`, `failed`, `stopped`, `permissionBlocked` e `interrupted`
+ * permanecem em `active` (nunca esconder erro/permissão/aguardando em ondas concluídas).
+ */
+export function partitionChatParentChildren(
+  children: readonly WorkerExecution[],
+  relatedWorkers?: readonly WorkerExecution[]
+): ChatParentChildrenPartition {
+  const active: WorkerExecution[] = []
+  const done: WorkerExecution[] = []
+  for (const child of children ?? []) {
+    if (!child || typeof child !== 'object') continue
+    const terminal = workerTerminalOutcome(child)
+    const finished =
+      terminal === 'succeeded' ||
+      child.state === 'succeeded' ||
+      isWorkerFinishedByReturn(child, relatedWorkers)
+    if (finished) done.push(child)
+    else active.push(child)
+  }
+  return { active, done }
+}
+
+const CLOSED_BOARD_ITEM_STATUSES = new Set(['done', 'cancelled', 'canceled'])
+
+function isOpenBoardItem(item: TaskFlowItem | null | undefined): item is TaskFlowItem {
+  if (!item || typeof item !== 'object') return false
+  const status = String(item.status ?? '').trim().toLowerCase()
+  return !CLOSED_BOARD_ITEM_STATUSES.has(status)
+}
+
+function itemIdKey(value: unknown): string {
+  return typeof value === 'string' ? value.trim().toLowerCase() : ''
+}
+
+function isHomeExecutionForBot(bot: BotNode, worker: WorkerExecution): boolean {
+  if (!worker || typeof worker !== 'object') return false
+  if (worker.homeChat === true) return true
+  if (worker.homeChat === false) return false
+  const dispatchId = (worker.dispatchId ?? '').trim()
+  const isSession =
+    worker.kind === 'session' || dispatchId.toLowerCase().startsWith('session:')
+  if (!isSession) return false
+  if (dispatchId.toLowerCase() === `session:${bot.id.trim().toLowerCase()}:home`) return true
+  if (String(worker.title ?? '').trim().toLowerCase() === 'home') return true
+  const homeId =
+    bot.telemetryChat?.isHome === true ? itemIdKey(bot.telemetryChat.sessionId) : ''
+  return Boolean(homeId && itemIdKey(worker.chatId) === homeId)
+}
+
+/**
+ * Contador real de itens abertos do bot: próprios (`ownerBotId`), delegados/handoff
+ * para este bot (`handoffTargetBotId`/`assigneeBotName`/`handoffTargetName`), ligados a
+ * workers/sessões ativas (excluindo Home) ou referenciados por `usage.delegatedSessions`
+ * de chats ativos/vinculados. União deduplicada por `itemCompositeKey` (nunca soma 2×).
+ */
+export function countUniqueActiveItemsForBot(
+  bot: BotNode,
+  items: readonly TaskFlowItem[],
+  snapshot?: TelemetrySnapshot | null
+): number {
+  if (!bot || typeof bot !== 'object') return 0
+  const openItems = (Array.isArray(items) ? items : []).filter(isOpenBoardItem)
+  if (openItems.length === 0) return 0
+  const botsForKeys = snapshot?.bots && snapshot.bots.length > 0 ? snapshot.bots : [bot]
+  const counted = new Set<string>()
+  const addItem = (item: TaskFlowItem | null | undefined): void => {
+    if (!isOpenBoardItem(item)) return
+    counted.add(itemCompositeKey(item, botsForKeys))
+  }
+
+  const botKey = itemIdKey(bot.id)
+  const targetKeys = new Set([bot.id, bot.name, bot.folder].map(itemIdKey).filter(Boolean))
+  const workerExecutions = (Array.isArray(bot.activeWorkers) ? bot.activeWorkers : []).filter(
+    (worker) => worker && typeof worker === 'object' && !isHomeExecutionForBot(bot, worker)
+  )
+  const chatKeys = new Set<string>()
+  const addChatKey = (value: unknown): void => {
+    const key = itemIdKey(value)
+    if (key) chatKeys.add(key)
+  }
+  for (const worker of workerExecutions) {
+    addChatKey(worker.chatId)
+    addChatKey(worker.creatorSessionId)
+    addChatKey(sessionChatIdOf(worker.dispatchId, worker.chatId, bot.id))
+  }
+  const addNonHomeChat = (chat: RecentNonHomeChat | undefined, requireActive: boolean): void => {
+    if (!chat || typeof chat !== 'object') return
+    const ids = [itemIdKey(chat.chatId), itemIdKey(chat.sessionId)].filter(Boolean)
+    if (ids.length === 0) return
+    if (requireActive) {
+      const linked = workerExecutions.some((worker) => {
+        const workerIds = [itemIdKey(worker.chatId), itemIdKey(worker.creatorSessionId)]
+        return workerIds.some((id) => Boolean(id) && ids.includes(id))
+      })
+      const active = chat.isActive === true || chat.isRunning === true || linked
+      if (!active) return
+    }
+    ids.forEach((id) => chatKeys.add(id))
+  }
+  for (const chat of bot.activeNonHomeChats ?? []) addNonHomeChat(chat, false)
+  addNonHomeChat(bot.recentNonHomeChat, true)
+
+  for (const item of openItems) {
+    let matched = itemIdKey(item.ownerBotId) === botKey
+    if (!matched) matched = itemIdKey(item.handoffTargetBotId) === botKey
+    if (!matched) {
+      for (const raw of [item.assigneeBotName, item.handoffTargetName]) {
+        const key = itemIdKey(raw)
+        if (key && targetKeys.has(key)) {
+          matched = true
+          break
+        }
+      }
+    }
+    if (!matched && chatKeys.size > 0) {
+      matched = (item.usage?.delegatedSessions ?? []).some((session) => {
+        if (!session || typeof session !== 'object') return false
+        const ids = [itemIdKey(session.sessionId), itemIdKey(session.chatId)]
+        return ids.some((id) => Boolean(id) && chatKeys.has(id))
+      })
+    }
+    if (matched) addItem(item)
+  }
+
+  for (const worker of workerExecutions) {
+    const linked = snapshot ? resolveLinkedItemForWorker(worker, snapshot) : undefined
+    if (linked && isOpenBoardItem(linked)) {
+      addItem(linked)
+      continue
+    }
+    if (typeof worker.itemNumber === 'number' && Number.isFinite(worker.itemNumber)) {
+      const sameNumber = openItems.filter((item) => item.number === worker.itemNumber)
+      if (sameNumber.length === 0) continue
+      const preferred =
+        sameNumber.find(
+          (item) => itemIdKey(item.ownerBotId) === itemIdKey(worker.parentBotId)
+        ) ?? (sameNumber.length === 1 ? sameNumber[0] : undefined)
+      if (preferred) addItem(preferred)
+    }
+  }
+
+  return counted.size
 }
 
 /** Handoff quando o remetente é resolvido contra os bots reais ou o título declara handoff. */

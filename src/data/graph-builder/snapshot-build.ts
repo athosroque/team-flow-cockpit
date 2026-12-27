@@ -7,6 +7,7 @@ import { formatBrasiliaDateTime, formatUtcTimesToBrasilia, hostKindOf, isValidTi
 import { handoffTargetKindOf } from '../esteira-classificacao'
 import type { HandoffTargetKind } from '../esteira-classificacao'
 import { mergeDispatchLinksWithUsage } from '../item-delegations'
+import { normalizeOrcaSessionId } from '../orca-session'
 import { activityFeedFor, buildItemUsage, findItemUsageRecord, sessionTaskChecklistFor } from '../usage-enrich'
 import type { ActivityFeedEvent, BotNode, BotFsRecord, BuildInput, LocalOverlay, RawBotChat, TaskFlowItem, TelemetrySnapshot } from '../../types'
 
@@ -417,8 +418,20 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
     const chats = botChatsByBotId.get(bot.id) ?? []
     const activeChatIds = new Set<string>()
     const runningChatIds = new Set<string>()
+    const workerCreatorChatIds = new Set<string>()
     const chatWorkspaceIds = new Map(workspaceBySessionId)
     for (const worker of bot.activeWorkers) {
+      const isSessionWorker =
+        worker.kind === 'session' ||
+        (worker.dispatchId ?? '').trim().toLowerCase().startsWith('session:')
+      if (!isSessionWorker) {
+        for (const raw of [worker.creatorSessionId, worker.chatId]) {
+          const trimmed = (raw ?? '').trim()
+          if (!trimmed) continue
+          const normalized = normalizeOrcaSessionId(trimmed) ?? trimmed.toLowerCase()
+          if (normalized) workerCreatorChatIds.add(normalized)
+        }
+      }
       if (!worker.chatId) continue
       const key = worker.chatId.toLowerCase()
       activeChatIds.add(key)
@@ -445,6 +458,7 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
       ...(input.modelContextLimits ? { modelContextLimits: input.modelContextLimits } : {}),
       ...(activeChatIds.size > 0 ? { activeChatIds } : {}),
       ...(runningChatIds.size > 0 ? { runningChatIds } : {}),
+      ...(workerCreatorChatIds.size > 0 ? { workerCreatorChatIds } : {}),
       ...(chatWorkspaceIds.size > 0 ? { workspaceIdBySessionId: chatWorkspaceIds } : {}),
       ...(bot.hostId ? { hostId: bot.hostId } : {})
     })
@@ -457,6 +471,16 @@ export function buildSnapshot(input: BuildInput): TelemetrySnapshot {
       )
       if (originSessionId) selection.recentNonHomeChat.originSessionId = originSessionId
       bot.recentNonHomeChat = selection.recentNonHomeChat
+    }
+    if (selection.activeNonHomeChats && selection.activeNonHomeChats.length > 0) {
+      for (const activeChat of selection.activeNonHomeChats) {
+        const originSessionId = handoffOriginFor(
+          handoffOrigins,
+          activeChat.sessionId || activeChat.chatId
+        )
+        if (originSessionId) activeChat.originSessionId = originSessionId
+      }
+      bot.activeNonHomeChats = selection.activeNonHomeChats
     }
     if (selection.telemetryChat?.isHome) {
       const homeTasks = sessionTaskChecklistFor(localUsage, selection.telemetryChat.sessionId)

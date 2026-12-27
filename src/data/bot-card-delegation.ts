@@ -90,6 +90,10 @@ export interface BotActiveDelegationSummary {
   bannerPrefixText: string
   pillAriaLabel: string
   pillMultipleText: string
+  /** Quantidade de delegações ativas (entradas) no card do bot remetente. */
+  delegationCount: number
+  /** Contador curto `N deleg.` somente com 2+ delegações; `null` para 0/1. */
+  pillDelegationCountText: string | null
   pillLiveShortText: string
   pillLiveTone: BotDelegationLiveTone
   /** Tempo efetivo total da delegação (máximo entre entradas; início mínimo). */
@@ -757,6 +761,8 @@ export function deriveBotActiveDelegations(
     bannerPrefixText: fallbackStrings.botCardDelegationBannerPrefix,
     pillAriaLabel: '',
     pillMultipleText: fallbackStrings.botCardDelegationPillMultiple(0),
+    delegationCount: 0,
+    pillDelegationCountText: null,
     pillLiveShortText: fallbackStrings.botCardDelegationPillChatShort,
     pillLiveTone: 'chat',
     totalElapsedLabel: null,
@@ -879,8 +885,14 @@ export function deriveBotActiveDelegations(
       ? ctx.strings.botCardDelegationPillWorkerShort(totalActiveWorkers)
       : ctx.strings.botCardDelegationPillChatShort
   const pillMultipleText = ctx.strings.botCardDelegationPillMultiple(sortedTargets.length)
+  const delegationCount = entries.length
+  const pillDelegationCountText =
+    delegationCount >= 2 ? ctx.strings.botCardDelegationCountShort(delegationCount) : null
+  const ariaSummary = sortedTargets
+    .map((target) => `${target.botName} (${target.livePillText})`)
+    .join(' · ')
   const pillAriaLabel = ctx.strings.botCardDelegationPillAria(
-    sortedTargets.map((target) => `${target.botName} (${target.livePillText})`).join(' · ')
+    pillDelegationCountText ? `${ariaSummary} · ${pillDelegationCountText}` : ariaSummary
   )
   const resolvedWorkerCount =
     totalWorkerCount > 0 ? totalWorkerCount : totalActiveWorkers > 0 ? totalActiveWorkers : null
@@ -901,6 +913,8 @@ export function deriveBotActiveDelegations(
     bannerPrefixText: ctx.strings.botCardDelegationBannerPrefix,
     pillAriaLabel,
     pillMultipleText,
+    delegationCount,
+    pillDelegationCountText,
     pillLiveShortText,
     pillLiveTone,
     totalElapsedLabel,

@@ -190,6 +190,7 @@ export const EN: PanelStrings = {
   botCardDelegationEntryElapsedTitle: (since, workers) =>
     `Effective delegation time since ${since}${workers > 0 ? ` (${workers} ${workers === 1 ? 'worker' : 'workers'})` : ''}`,
   botCardDelegationTotalWord: 'total',
+  botCardDelegationCountShort: (count) => `${count} deleg.`,
   chatParentElapsedTitle: (since) => `Total handoff time since ${since}`,
   botCardHandoffChatLabel: 'Handoff chat',
   chatParentTagChat: 'Chat',
@@ -200,6 +201,19 @@ export const EN: PanelStrings = {
   chatParentTimeNow: 'now',
   chatParentTimeAgo: (age) => `${age} ago`,
   chatParentTimeNoActivity: 'no activity',
+  chatParentCollapseToggleTitle: (expanded) =>
+    expanded ? 'Collapse handoff tree' : 'Expand handoff tree',
+  chatParentWorkersShort: (count) => `⚡ ${count}w`,
+  chatParentDoneWavesSummary: (count, preview) =>
+    count === 1
+      ? preview
+        ? `1 completed wave (${preview})`
+        : '1 completed wave'
+      : `${count} completed waves`,
+  chatParentDoneWavesShow: 'Show',
+  chatParentDoneWavesHide: (count) =>
+    count === 1 ? 'Hide completed wave' : `Hide ${count} completed waves`,
+  chatParentDoneWavesCollapse: 'Collapse',
   insightsSectionTitle: 'Item insights',
   insightsLoading: 'Loading item telemetry...',
   insightsEmpty: 'No detailed telemetry recorded for this item',

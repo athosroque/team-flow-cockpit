@@ -7,10 +7,10 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 - src/worker.ts: activate(orca)/gather/publishSnapshot/collectDoneHistory; ≤256 KiB, MAX_WORKER_SHOWS=6, MAX_BOT_CHATS=24; worker/ (context, history-alerts, rpc-handlers, snapshot-publish).
 - src/panel-frame.ts: initPanelState()/bindPanelEvents(), boot load(); panel-source-helper.ts/panel-css-helper.ts agregam módulos e panel-css/ (8 partes).
 - src/panel/*.ts — 20 módulos + subpastas (zero ciclos):
-  - Bot Card: bot-card.ts (botCard/botCompactCard) + bot-card-activity.ts + bot-delegation.ts + chat-parent.ts (chatParentBarHtml/chatParentOriginKind).
+  - Bot Card: bot-card.ts (botCard/botCompactCard) + bot-card-workers.ts + bot-card-activity.ts + bot-delegation.ts + chat-parent.ts (chatParentBarHtml/chatParentOriginKind).
   - Item Drawer: item-drawer.ts (renderDrawer/closeDrawer) + item-drawer-parts.ts + item-drawer-parts/ (header-participants, tokens-cost-view, execution-list, execution-rows) + execution-graph.ts (DAG) + execution-graph/ (graph-gantt, inspector-metrics, inspector-rows).
   - Worker thread: worker-thread.ts + worker-thread/ (worker-card, worker-line).
-  - Telemetria/DOM: telemetry-dom.ts (currentViewKey/patchTelemetryDom, in-place).
+  - Telemetria/DOM: telemetry-dom.ts (currentViewKey/patchTelemetryDom, in-place) + telemetry-drawer.ts + telemetry-task-checklist.ts.
   - Base: state.ts (PanelState), shared.ts (esc/pills/panelStrings), time-format.ts, worker-lookup.ts.
   - Demais: charts.ts (dispatchUsageHtml, Base + Δ), board-views.ts, task-checklist.ts, top-bar.ts, render.ts, actions.ts, events.ts.
 - src/types.ts (barrel) + types/ (snapshot-protocol-config, bots-sessions-telemetry, items-flow-insights).
@@ -26,10 +26,11 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 - #190: itemEffectiveTime (coerente com Drawer) na pílula/topo/barra-pai (`bot-chat-parent-elapsed`); workerLastActivityAtMs=max(lastOutput,lastRound,lastTool,sessionUpdated) evita falso `Sem saída`.
 - #188: Inspetor sob demanda sem `.exec-gantt-tooltip` (data-audit-focus-node; some em Lista); Auditoria Bento aberta por padrão com leitores clicáveis (item-insights-view/audit-bento.ts, corte 50 KiB); item-insights-reader/antigravity-reads.ts; ui-audit 4×temas.
 - #189: model-pricing.ts (tarifa pública verificável, sem inventada); cost-breakdown.ts (OpenCode real, Antigravity sem tarifa, Home isolada); tokens-cost-view.ts (TOKENS & CUSTO).
+- #191: activeNonHomeChats no snapshot/S5; buildChatHierarchy multi-parent, partitionChatParentChildren, countUniqueActiveItemsForBot; acordeão persistido (collapsedChatParents) + ondas concluídas compactas (expandedHandoffDone); delegationCount/pillDelegationCountText e divisória no card dono; isEmptyToolInputValue em tool-input.ts (tool pill sem `· {}`); UI Audit cobre multi-handoff, acordeão, ondas, 2 deleg. e tool pill vazia.
 
 ## Dados críticos
 
-- src/data/chat-parent.ts — buildChatHierarchy/chatParentKindFor/chatParentContextLabel/chatParentTimeLabel.
+- src/data/chat-parent.ts — buildChatHierarchy/partitionChatParentChildren/countUniqueActiveItemsForBot/chatParentKindFor/chatParentContextLabel/chatParentTimeLabel; src/data/tool-input.ts — isEmptyToolInputValue (browser-safe).
 - src/data/bot-card-activity.ts — deriveBotCardActivity/deriveBotCardRecentCollapse/deriveBotCardHomeCollapse/formatHomeDonutScopeText/isRunningExecution.
 - src/data/bot-card-delegation.ts — deriveBotActiveDelegations/MAX_VISIBLE_DELEGATION_TARGETS = 2; BotDelegationLiveLine; itemEffectiveTime.
 - src/data/item-insights-view.ts — insightWorkerDisplay/insightWorkerMetaHtml/renderItemInsightsHtml; item-insights-view/audit-bento.ts.

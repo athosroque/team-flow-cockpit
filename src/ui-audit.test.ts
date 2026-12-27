@@ -380,10 +380,17 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo + Opção B, anti-r
     'bot-vis-deleg-local',
     'bot-vis-local-target',
     'bot-vis-clean-tree',
-    'bot-vis-retorno'
+    'bot-vis-retorno',
+    'bot-vis-deleg-two',
+    'bot-vis-deleg-exec',
+    'bot-vis-tool-empty'
   ])
 
-  const checkIds = scenario.checks.map((check) => check.id)
+  const allChecks = [
+    ...scenario.checks,
+    ...(scenario.secondaryPhases ?? []).flatMap((phase) => phase.checks ?? [])
+  ]
+  const checkIds = allChecks.map((check) => check.id)
   for (const id of [
     'global-no-clean-home-class',
     'recent-idle-toggle',
@@ -486,12 +493,12 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo + Opção B, anti-r
   )
   assert.equal(bots['bot-vis-delegation'].activeWorkers.length, 0)
   assert.equal(bots['bot-vis-delegation'].liveState, 'working')
-  assert.equal(scenario.snapshot.items.length, 6)
+  assert.equal(scenario.snapshot.items.length, 8)
   assert.equal(scenario.snapshot.items[0].number, 160)
   assert.equal(scenario.snapshot.items[0].assigneeBotName, 'Alvo-Entrega')
   assert.deepEqual(
     scenario.snapshot.items.slice(1).map((item) => item.number),
-    [101, 102, 161, 173, 177]
+    [101, 102, 161, 173, 177, 181, 182]
   )
   assert.equal(scenario.snapshot.items[4].status, 'waiting')
   assert.equal(scenario.snapshot.items[5].status, 'waiting')
@@ -503,7 +510,7 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo + Opção B, anti-r
   assert.equal(retornoDone.handle, 'structworker_e1770001-0000-4000-8000-000000000001')
   assert.equal(retornoDone.itemNumber, 177)
   assert.equal(
-    scenario.checks.some((check) => check.id === 'retorno-worker-concluded-l1'),
+    allChecks.some((check) => check.id === 'retorno-worker-concluded-l1'),
     true
   )
   assert.equal(scenario.snapshot.edges.length, 7)

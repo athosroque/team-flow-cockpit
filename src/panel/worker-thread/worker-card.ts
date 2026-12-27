@@ -19,13 +19,22 @@ import { panelState } from '../state'
 import { elapsedCompact } from '../time-format'
 import { childrenHtml, copyableWorkerDispatchId, isHomeSession, isThreadExpanded, resolveWorkerNoteBlocks, sessionChatIdOf, staleHint, threadStatusClass, threadStatusLabel, threadStatusTitle, toolPillHtml, workerChatOpenTarget, workerContextCap, workerHostDiffers, workerIsolatedSeries, workerMetricsToggleHtml, workerMissCompactHtml, workerModelHtml, workerTaskChecklistSlotHtml, workerTaskToggleHtml, workerTelemetryHtml, workerToolLogPanelHtml, workerToolLogToggleHtml, workerTotalDurationText, workerWorkspaceDataAttrs, workerWorkspaceTarget } from './worker-line'
 
+export interface WorkerChatParentCollapse {
+  collapsible?: boolean
+  collapsed?: boolean
+  collapseKey?: string
+  activeWorkerCount?: number
+  totalWorkerCount?: number
+}
+
 export function workerThread(
   worker: WorkerExecution,
   now: number,
   parentBot: BotNode,
   linkedToDisplayedChat = false,
   alignSessionTasks = false,
-  chatChildrenHtml = ''
+  chatChildrenHtml = '',
+  chatParentCollapse?: WorkerChatParentCollapse
 ): string {
   const relatedWorkers = parentBot.activeWorkers ?? []
   const terminal = workerTerminalOutcome(worker)
@@ -350,7 +359,12 @@ export function workerThread(
       timeActive: activeChatSession,
       timeTitle,
       active: activeChatSession,
-      domKey: `chat-parent:${worker.dispatchId}`
+      domKey: `chat-parent:${worker.dispatchId}`,
+      collapsible: chatParentCollapse?.collapsible,
+      collapsed: chatParentCollapse?.collapsed,
+      collapseKey: chatParentCollapse?.collapseKey,
+      activeWorkerCount: chatParentCollapse?.activeWorkerCount,
+      totalWorkerCount: chatParentCollapse?.totalWorkerCount
     })
     return `
     <div class="thread ${threadClass}" data-dom-key="thread:${esc(worker.dispatchId)}" data-thread-key="${esc(worker.dispatchId)}">

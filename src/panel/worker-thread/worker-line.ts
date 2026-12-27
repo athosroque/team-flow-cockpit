@@ -1,6 +1,7 @@
 import { isRunningExecution } from '../../data/bot-card-activity'
 import type { PanelStrings } from '../../data/i18n'
 import { hasTaskChecklist, isTaskChecklistExpandable, resolveTaskChecklistExpanded, taskChecklistKey } from '../../data/task-checklist-view'
+import { isEmptyToolInputValue } from '../../data/tool-input'
 import { formatDispatchDuration, formatTokenUsageBreakdown, formatTokenUsageInline, hasTokenUsage } from '../../data/usage-format'
 import { botContextHealth, botTokenUsageParts, cacheHitRate, effectiveContextCap, formatBotContextSummary, formatCapLabel, formatContextPercent, formatRoundToken, formatSeriesSummary } from '../../data/usage-rounds'
 import { classifyEffort, engineLabel, formatBrasiliaDateTime, hostDisplayOfBot, isStaleOutput, resolveThresholds, shortModelDisplayName, shortModelName, workerAttentionKind, workerLastActivityAtMs, workerStateLabel, workerTerminalOutcome } from '../../data/view-helpers'
@@ -99,10 +100,21 @@ export function childrenHtml(worker: WorkerExecution): string {
   return `<div class="thread-children" data-dom-key="thread-children:${esc(worker.dispatchId)}">${nodes}</div>`
 }
 
+function cleanToolFullText(value: string, fallback: string): string {
+  let text = value.trim()
+  if (!text) return fallback
+  text = text
+    .replace(/\s*(?::|·)\s*(?:\{\s*\}|\[\s*\]|null|undefined|""|'')\s*$/i, '')
+    .trim()
+  if (!text || isEmptyToolInputValue(text)) return fallback
+  return text
+}
+
 export function toolPillHtml(toolName?: string, toolInput?: string, fullText?: string): string {
   const rawName = (toolName ?? '').trim()
   const name = rawName.toLowerCase()
-  const input = (toolInput ?? '').trim()
+  const rawInput = (toolInput ?? '').trim()
+  const input = isEmptyToolInputValue(rawInput) ? '' : rawInput
   let icon = '🔧'
   let action = rawName || 'Ferramenta'
   if (
@@ -128,7 +140,8 @@ export function toolPillHtml(toolName?: string, toolInput?: string, fullText?: s
   }
   const target = shortTarget(input, 56)
   const label = target ? `${action} · ${target}` : action
-  const title = fullText || (input ? `${rawName || 'tool'}: ${input}` : (rawName || action))
+  const fallbackTitle = input ? `${rawName || 'tool'}: ${input}` : (rawName || action)
+  const title = fullText ? cleanToolFullText(fullText, fallbackTitle) : fallbackTitle
   return `<span class="tool-pill" title="${esc(title)}"><span class="tool-pill-icon" aria-hidden="true">${icon}</span><span class="tool-pill-text">${esc(label)}</span></span>`
 }
 

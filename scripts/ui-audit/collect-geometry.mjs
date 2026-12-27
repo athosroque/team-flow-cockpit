@@ -606,7 +606,7 @@ export async function collectCssGeometryData(page, viewportLabel, selectors) {
       }
 
       const chatChildDots = []
-      for (const child of document.querySelectorAll('.bot-chat-child')) {
+      for (const child of document.querySelectorAll('.bot-chat-child[data-chat-child]')) {
         if (!isVisible(child)) continue
         const thread = child.querySelector('.thread')
         const visibleDots = Array.from(child.querySelectorAll('.bot-chat-dot')).filter(isVisible)

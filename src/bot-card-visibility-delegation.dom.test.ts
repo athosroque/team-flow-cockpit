@@ -229,8 +229,9 @@ test('Opção B: 3 alvos simultâneos compactam em 3 bots + 2 avatares, e sem de
     const toggle = slot!.querySelector('[data-bot-delegation-toggle="bot-lead"]')!
     assert.equal(
       toggle.getAttribute('aria-label'),
-      'Delegação ativa: Alvo A (⚡ 1 worker) · Alvo B (⚡ 1 worker) · Alvo C (⚡ 1 worker)'
+      'Delegação ativa: Alvo A (⚡ 1 worker) · Alvo B (⚡ 1 worker) · Alvo C (⚡ 1 worker) · 3 deleg.'
     )
+    assert.equal(slot!.querySelector('.bot-delegation-count')!.textContent, '3 deleg.')
     assert.equal(leadCard.querySelector('.bot-delegation-dropdown'), null)
     clickElement(dom, toggle)
     const expandedLead = cardOf(dom, 'bot-lead')

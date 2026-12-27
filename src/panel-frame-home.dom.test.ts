@@ -406,8 +406,11 @@ test('Item 145 Estágio 2: título longo com HTML especial é escapado sem XSS e
     assert.ok(card.indexOf('data-bot-row-foot="bot-xss"') < card.indexOf('data-recent-chat-slot="bot-xss"'))
 
     const css = readPanelCss()
-    const cssWithoutGanttPhase = css.replace(/\.exec-graph-gantt-phase\s*\{[^}]*\}/gs, '')
+    const cssWithoutGanttPhase = css
+      .replace(/\.exec-graph-gantt-phase\s*\{[^}]*\}/gs, '')
+      .replace(/\.bot-chat-done-toggle\s*\{[^}]*\}/gs, '')
     assert.equal(cssWithoutGanttPhase.includes('dashed'), false)
+    assert.ok(css.includes('.bot-chat-done-toggle'))
     assert.equal(css.includes('.bot-chart-clean-state'), false)
     assert.equal(css.includes('.bot-secondary-chat-btn'), false)
     const titleRule = /(?:^|\n)\.bot-secondary-chat-title\s*\{([^}]*)\}/s.exec(css)?.[1] ?? ''

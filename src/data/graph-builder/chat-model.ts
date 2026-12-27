@@ -338,6 +338,8 @@ export interface BotChatSelection {
   telemetryChat?: BotChatRef
   latestChat?: BotChatRef
   recentNonHomeChat?: RecentNonHomeChat
+  /** Todos os chats não-Home ativos/com workers vinculados (até 6, ordenados por atividade). */
+  activeNonHomeChats?: RecentNonHomeChat[]
   hasLocalTelemetry?: boolean
   latestChatActivityAtMs?: number
   chatScopeLabel?: string
@@ -463,6 +465,8 @@ interface SelectBotChatsOptions {
   modelContextLimits?: Record<string, number>
   activeChatIds?: ReadonlySet<string>
   runningChatIds?: ReadonlySet<string>
+  /** Ids normalizados (lowercase) de chats/sessões que têm workers filhos em `bot.activeWorkers`. */
+  workerCreatorChatIds?: ReadonlySet<string>
   workspaceIdBySessionId?: ReadonlyMap<string, string>
   hostId?: string
 }
@@ -498,47 +502,46 @@ function chatModelDetailsFor(
   }
 }
 
-function pickRecentNonHomeChat(
-  signals: readonly BotChatSignal[],
+interface NonHomeChatCandidate {
+  signal: BotChatSignal
+  telemetry: ChatTelemetrySnapshot
+  hasTelemetry: boolean
+  isActive: boolean
+  isRunning: boolean
+  roundsCount: number
+  hasLinkedWorkers: boolean
+}
+
+/** Teto de chats não-Home ativos/vinculados por bot no snapshot (payload controlado). */
+export const MAX_ACTIVE_NON_HOME_CHATS = 6
+
+function nonHomeChatCandidateFor(
+  signal: BotChatSignal,
   localUsage: LocalUsageSnapshot | undefined,
   options: SelectBotChatsOptions
-): RecentNonHomeChat | undefined {
-  interface Candidate {
-    signal: BotChatSignal
-    telemetry: ChatTelemetrySnapshot
-    hasTelemetry: boolean
-    isActive: boolean
-    isRunning: boolean
-    roundsCount: number
-  }
-  const candidates: Candidate[] = []
-  for (const signal of signals) {
-    if (signal.isHome) continue
-    const telemetry = chatTelemetrySnapshotFor(localUsage, signal)
-    const hasTelemetry =
-      telemetry.tokensUsed || telemetry.hasRoundsData || telemetry.available === true
-    const key = signal.sessionId.toLowerCase()
-    const isActive =
-      signal.chat.closed !== true &&
-      ((options.activeChatIds?.has(key) ?? false) || signal.activityAtMs !== undefined)
-    const isRunning = options.runningChatIds?.has(key) ?? false
-    if (!hasTelemetry && !isActive && !isRunning) continue
-    const roundsCount = telemetry.rounds
-      ? Number.isFinite(telemetry.rounds.total) && telemetry.rounds.total > 0
-        ? telemetry.rounds.total
-        : telemetry.rounds.rounds.length
-      : 0
-    candidates.push({ signal, telemetry, hasTelemetry, isActive, isRunning, roundsCount })
-  }
-  if (candidates.length === 0) return undefined
-  candidates.sort((a, b) => {
-    if (a.hasTelemetry !== b.hasTelemetry) return a.hasTelemetry ? -1 : 1
-    const activity = (b.signal.activityAtMs ?? -1) - (a.signal.activityAtMs ?? -1)
-    if (activity !== 0) return activity
-    if (a.roundsCount !== b.roundsCount) return b.roundsCount - a.roundsCount
-    return a.signal.sessionId.localeCompare(b.signal.sessionId)
-  })
-  const chosen = candidates[0]
+): NonHomeChatCandidate {
+  const telemetry = chatTelemetrySnapshotFor(localUsage, signal)
+  const hasTelemetry =
+    telemetry.tokensUsed || telemetry.hasRoundsData || telemetry.available === true
+  const key = signal.sessionId.toLowerCase()
+  const isActive =
+    signal.chat.closed !== true &&
+    ((options.activeChatIds?.has(key) ?? false) || signal.activityAtMs !== undefined)
+  const isRunning = options.runningChatIds?.has(key) ?? false
+  const hasLinkedWorkers = options.workerCreatorChatIds?.has(key) ?? false
+  const roundsCount = telemetry.rounds
+    ? Number.isFinite(telemetry.rounds.total) && telemetry.rounds.total > 0
+      ? telemetry.rounds.total
+      : telemetry.rounds.rounds.length
+    : 0
+  return { signal, telemetry, hasTelemetry, isActive, isRunning, roundsCount, hasLinkedWorkers }
+}
+
+function recentNonHomeChatFromCandidate(
+  chosen: NonHomeChatCandidate,
+  localUsage: LocalUsageSnapshot | undefined,
+  options: SelectBotChatsOptions
+): RecentNonHomeChat {
   const { signal, telemetry, isActive, isRunning, roundsCount } = chosen
   const modelDetails = chatModelDetailsFor(signal, localUsage, options)
   const rawContext = telemetry.rounds?.lastContext
@@ -580,6 +583,68 @@ function pickRecentNonHomeChat(
   }
 }
 
+function pickRecentNonHomeChat(
+  signals: readonly BotChatSignal[],
+  localUsage: LocalUsageSnapshot | undefined,
+  options: SelectBotChatsOptions
+): RecentNonHomeChat | undefined {
+  const candidates: NonHomeChatCandidate[] = []
+  for (const signal of signals) {
+    if (signal.isHome) continue
+    const candidate = nonHomeChatCandidateFor(signal, localUsage, options)
+    if (!candidate.hasTelemetry && !candidate.isActive && !candidate.isRunning) continue
+    candidates.push(candidate)
+  }
+  if (candidates.length === 0) return undefined
+  candidates.sort((a, b) => {
+    if (a.hasTelemetry !== b.hasTelemetry) return a.hasTelemetry ? -1 : 1
+    const activity = (b.signal.activityAtMs ?? -1) - (a.signal.activityAtMs ?? -1)
+    if (activity !== 0) return activity
+    if (a.roundsCount !== b.roundsCount) return b.roundsCount - a.roundsCount
+    return a.signal.sessionId.localeCompare(b.signal.sessionId)
+  })
+  return recentNonHomeChatFromCandidate(candidates[0], localUsage, options)
+}
+
+/**
+ * Chats não-Home adicionais elegíveis: rodando (`isRunning`) ou com workers filhos vinculados
+ * (`workerCreatorChatIds`, mesmo idle aguardando workers). O principal recente já vive em
+ * `recentNonHomeChat` e não é duplicado aqui. Deduplica por `sessionId` (lowercase), ordena
+ * ativos/vinculados primeiro e por atividade mais recente, e limita a
+ * `MAX_ACTIVE_NON_HOME_CHATS` entradas com `rounds` já resumidas.
+ */
+function pickActiveNonHomeChats(
+  signals: readonly BotChatSignal[],
+  localUsage: LocalUsageSnapshot | undefined,
+  options: SelectBotChatsOptions
+): RecentNonHomeChat[] {
+  const candidates: NonHomeChatCandidate[] = []
+  const seen = new Set<string>()
+  for (const signal of signals) {
+    if (signal.isHome) continue
+    const key = signal.sessionId.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    const candidate = nonHomeChatCandidateFor(signal, localUsage, options)
+    if (!candidate.isRunning && !candidate.hasLinkedWorkers) continue
+    candidates.push(candidate)
+  }
+  if (candidates.length === 0) return []
+  candidates.sort((a, b) => {
+    const aLive = a.isRunning || a.hasLinkedWorkers ? 0 : 1
+    const bLive = b.isRunning || b.hasLinkedWorkers ? 0 : 1
+    if (aLive !== bLive) return aLive - bLive
+    const activity = (b.signal.activityAtMs ?? -1) - (a.signal.activityAtMs ?? -1)
+    if (activity !== 0) return activity
+    if (a.hasTelemetry !== b.hasTelemetry) return a.hasTelemetry ? -1 : 1
+    if (a.roundsCount !== b.roundsCount) return b.roundsCount - a.roundsCount
+    return a.signal.sessionId.localeCompare(b.signal.sessionId)
+  })
+  return candidates
+    .slice(0, MAX_ACTIVE_NON_HOME_CHATS)
+    .map((chosen) => recentNonHomeChatFromCandidate(chosen, localUsage, options))
+}
+
 /**
  * Seleciona o chat de telemetria/gráfico: quando o bot tem Home, ancora exclusivamente
  * nela (pós-`/clear` ou virgem = Home limpa `0%`/0 rodadas, sem fallback para `--chat new`).
@@ -609,10 +674,12 @@ export function selectBotChats(
   const homeSignal = homeSignals.length > 0 ? latestChatSignal(homeSignals) : undefined
   if (!options.telemetryChecked) {
     const selected = homeSignal ?? fallbackSignal
+    const activeNonHomeChats = pickActiveNonHomeChats(signals, localUsage, options)
     return {
       ...(latest ? { latestChat: botChatRefFor(latest) } : {}),
       ...(selected ? { telemetryChat: botChatRefFor(selected) } : {}),
-      ...(latestChatActivityAtMs !== undefined ? { latestChatActivityAtMs } : {})
+      ...(latestChatActivityAtMs !== undefined ? { latestChatActivityAtMs } : {}),
+      ...(activeNonHomeChats.length > 0 ? { activeNonHomeChats } : {})
     }
   }
   let selected: BotChatSignal | undefined = homeSignal
@@ -669,6 +736,8 @@ export function selectBotChats(
     const recentNonHome = pickRecentNonHomeChat(signals, localUsage, options)
     if (recentNonHome) result.recentNonHomeChat = recentNonHome
   }
+  const activeNonHomeChats = pickActiveNonHomeChats(signals, localUsage, options)
+  if (activeNonHomeChats.length > 0) result.activeNonHomeChats = activeNonHomeChats
   return result
 }
 

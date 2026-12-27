@@ -2,9 +2,12 @@ import { deriveBotCardActivity, deriveBotCardHomeCollapse, deriveBotCardRecentCo
 import { deriveBotActiveDelegations, type BotActiveDelegationSummary } from '../data/bot-card-delegation'
 import { resolveBotVisualState } from '../data/bot-view'
 import {
+  buildChatHierarchy,
   chatParentContextLabel,
   chatParentMetaForRecent,
-  chatParentTimeLabel
+  chatParentTimeLabel,
+  partitionChatParentChildren,
+  type ChatParentGroup
 } from '../data/chat-parent'
 import { resolveChatOrigin } from '../data/chat-origin'
 import { formatInlinePlain } from '../data/drawer-text'
@@ -175,6 +178,8 @@ export function recentChatListedInSubcards(bot: BotNode, chatId: string): boolea
   })
 }
 
+export interface NonHomeChatCollapseOptions { collapsible?: boolean; collapsed?: boolean; collapseKey?: string; activeWorkerCount?: number; totalWorkerCount?: number }
+
 export function recentNonHomeChatHtml(
   bot: BotNode,
   now: number = relativeNow(),
@@ -201,13 +206,27 @@ export function recentNonHomeChatHtml(
       : undefined
   const chat = recentChat ?? syntheticChat
   if (!chat) return ''
+  return nonHomeChatBarHtml(bot, chat, now, bots)
+}
+
+export function nonHomeChatBarHtml(
+  bot: BotNode,
+  chat: RecentNonHomeChat,
+  now: number = relativeNow(),
+  bots: readonly BotNode[] = panelState.snapshot?.bots ?? [],
+  collapse?: NonHomeChatCollapseOptions
+): string {
+  const locale = activePanelLocale(panelState.snapshot)
+  const activity = botChannelActivityFor(bot, now, locale)
+  const activeChat = activity.nonHomeChatActive ? activity.activeChat : null
+  const isPrimaryRecent = bot.recentNonHomeChat === chat
   const sessionId = (
-    recentChat
-      ? recentChat.chatId || recentChat.sessionId || ''
-      : activeChat?.chatId || activeChat?.sessionId || ''
+    isPrimaryRecent
+      ? chat.chatId || chat.sessionId || ''
+      : chat.chatId || chat.sessionId || activeChat?.chatId || activeChat?.sessionId || ''
   ).trim()
   if (sessionId && recentChatListedInSubcards(bot, sessionId)) return ''
-  if (!recentChat && activeChat) {
+  if (!isPrimaryRecent && !chat.chatId && !chat.sessionId && activeChat) {
     const activeIds = [activeChat.chatId, activeChat.sessionId].filter(
       (id): id is string => typeof id === 'string' && Boolean(id.trim())
     )
@@ -216,7 +235,7 @@ export function recentNonHomeChatHtml(
   const origin = resolveChatOrigin(chat, bots, locale)
   const displayTitle = origin.subject
   const kind = chatParentOriginKind(origin, chat.title)
-  const metaLabel = recentChat ? chatParentContextLabel(chatParentMetaForRecent(recentChat)) : ''
+  const metaLabel = chatParentContextLabel(chatParentMetaForRecent(chat))
   const atMs = recentChatActivityMs(chat)
   const activeForRow = Boolean(
     activeChat &&
@@ -303,10 +322,44 @@ export function recentNonHomeChatHtml(
     timeTitle,
     active: activeForRow,
     domKey: sessionId ? `recent-chat:${esc(sessionId)}` : `recent-chat:${esc(bot.id)}`,
-    recentRowId: sessionId || null
+    recentRowId: sessionId || null,
+    collapsible: collapse?.collapsible,
+    collapsed: collapse?.collapsed,
+    collapseKey: collapse?.collapseKey,
+    activeWorkerCount: collapse?.activeWorkerCount,
+    totalWorkerCount: collapse?.totalWorkerCount
   })
 }
 
+export function chatGroupCollapseKey(botId: string, group: ChatParentGroup): string {
+  return `${botId}:${group.parent.ids[0] || group.parent.key}`
+}
+export function chatGroupCollapseOptions(bot: BotNode, group: ChatParentGroup, kind: 'handoff' | 'chat'): NonHomeChatCollapseOptions & { collapsed: boolean; collapseKey: string } {
+  const partition = partitionChatParentChildren(group.children, bot.activeWorkers)
+  const collapseKey = chatGroupCollapseKey(bot.id, group)
+  const collapsible = kind === 'handoff' && group.children.length > 0
+  return { collapsible, collapsed: collapsible && panelState.collapsedChatParents.has(collapseKey), collapseKey, activeWorkerCount: partition.active.length, totalWorkerCount: group.children.length }
+}
+
+export function nonHomeChatGroupHtml(bot: BotNode, group: ChatParentGroup, kind: 'handoff' | 'chat', now: number = relativeNow(), bots: readonly BotNode[] = panelState.snapshot?.bots ?? []): string {
+  const chat = group.parent.recent
+  if (!chat) return ''
+  return nonHomeChatBarHtml(bot, chat, now, bots, chatGroupCollapseOptions(bot, group, kind))
+}
+
+export function recentChatGroupFor(bot: BotNode, chat: RecentNonHomeChat): ChatParentGroup | null {
+  const subcards = botParallelSubcards(bot)
+  const hierarchy = buildChatHierarchy({ botId: bot.id, sessions: subcards.filter((worker) => isHomeSession(worker)), workers: subcards.filter((worker) => !isHomeSession(worker)), recent: bot.recentNonHomeChat, recents: bot.activeNonHomeChats })
+  return hierarchy.groups.find((group) => group.parent.source === 'recent' && group.parent.recent === chat) ?? null
+}
+
+export function recentChatBarForPatch(bot: BotNode, chat: RecentNonHomeChat, now: number, bots: readonly BotNode[], collapseInactiveChat: boolean): string {
+  const group = recentChatGroupFor(bot, chat)
+  if (!group || !(group.children.length > 0 || chat.isRunning === true || !collapseInactiveChat)) return ''
+  const locale = activePanelLocale(panelState.snapshot)
+  const kind = chatParentOriginKind(resolveChatOrigin(chat, bots, locale), chat.title)
+  return nonHomeChatGroupHtml(bot, group, kind, now, bots)
+}
 export function botHomeChecklistFor(bot: BotNode): SessionTaskChecklist | null {
   return !botHomeIsClean(bot) && hasTaskChecklist(bot.homeTasks) ? bot.homeTasks : null
 }
@@ -501,8 +554,16 @@ export function botActiveDelegationFor(
       bannerPrefixText: strings.botCardDelegationBannerPrefix,
       pillAriaLabel: '',
       pillMultipleText: strings.botCardDelegationPillMultiple(0),
+      delegationCount: 0,
+      pillDelegationCountText: null,
       pillLiveShortText: strings.botCardDelegationPillChatShort,
-      pillLiveTone: 'chat'
+      pillLiveTone: 'chat',
+      totalElapsedLabel: null,
+      totalElapsedTitle: null,
+      totalStartedAtMs: null,
+      totalElapsedMs: null,
+      totalElapsedLive: false,
+      totalWorkerCount: null
     }
   }
   return deriveBotActiveDelegations({

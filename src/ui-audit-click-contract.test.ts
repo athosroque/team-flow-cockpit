@@ -733,7 +733,11 @@ test('Item 168 fixtures: isolamento mesma worktree, handoff hygiene e probe de r
   assert.equal(emptySession.prompt, undefined)
   assert.equal(emptySession.tasks, undefined)
 
-  const checkIds = visibility.checks.map((check) => check.id)
+  const allChecks = [
+    ...visibility.checks,
+    ...((visibility.secondaryPhases ?? []).flatMap((phase) => phase.checks ?? []))
+  ]
+  const checkIds = allChecks.map((check) => check.id)
   for (const id of [
     'retorno-same-worktree-two-children',
     'retorno-worker-concluded-clean-isolation',
@@ -760,7 +764,7 @@ test('Item 168 fixtures: isolamento mesma worktree, handoff hygiene e probe de r
   ]) {
     assert.equal(checkIds.includes(removedId), false, `check órfão ainda presente: ${removedId}`)
   }
-  const cleanTreeWaiting = visibility.checks.find(
+  const cleanTreeWaiting = allChecks.find(
     (check) => check.id === 'clean-tree-healthy-child-no-waiting-badge'
   )
   assert.ok(cleanTreeWaiting)

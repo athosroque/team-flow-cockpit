@@ -53,6 +53,8 @@ export type QuickFilter =
 
 const FOCUS_MODE_STORAGE_KEY = 'team-flow-cockpit:focus-mode:v1'
 const ESTEIRA_VISIBILITY_STORAGE_KEY = 'team-flow-cockpit:esteira-visibility:v1'
+const COLLAPSED_CHAT_PARENTS_STORAGE_KEY = 'team-flow-cockpit:collapsed-chat-parents:v1'
+const MAX_COLLAPSED_CHAT_PARENTS = 100
 
 export type EsteiraVisibility = 'auto' | 'open' | 'collapsed'
 
@@ -123,6 +125,37 @@ export function saveEsteiraVisibility(visibility: EsteiraVisibility): void {
   }
 }
 
+export function loadSavedCollapsedChatParents(): Set<string> {
+  const storage = focusModeStorage()
+  if (!storage) return new Set<string>()
+  try {
+    const raw = storage.getItem(COLLAPSED_CHAT_PARENTS_STORAGE_KEY)
+    if (!raw) return new Set<string>()
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return new Set<string>()
+    const ids = parsed
+      .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+      .map((value) => value.trim())
+    return new Set(ids.slice(-MAX_COLLAPSED_CHAT_PARENTS))
+  } catch {
+    return new Set<string>()
+  }
+}
+
+export function saveCollapsedChatParents(ids: ReadonlySet<string>): void {
+  const storage = focusModeStorage()
+  if (!storage) return
+  try {
+    const list = [...ids]
+      .filter((id) => typeof id === 'string' && id.trim().length > 0)
+      .map((id) => id.trim())
+      .slice(0, MAX_COLLAPSED_CHAT_PARENTS)
+    storage.setItem(COLLAPSED_CHAT_PARENTS_STORAGE_KEY, JSON.stringify(list))
+  } catch {
+    return
+  }
+}
+
 export function resolveEsteiraOpen(activeCount: number, visibility: EsteiraVisibility): boolean {
   if (visibility === 'open') return true
   if (visibility === 'collapsed') return false
@@ -168,6 +201,8 @@ export interface PanelState {
   expandedBotRecent: Set<string>
   expandedBotDelegations: Set<string>
   expandedIdleHomes: Set<string>
+  collapsedChatParents: Set<string>
+  expandedHandoffDone: Set<string>
   itemsTab: 'active' | 'backlog' | 'completed'
   pipelineViewMode: PipelineViewMode
   beltExpandedEmpty: boolean
@@ -263,6 +298,8 @@ function createPanelState(): PanelState {
     expandedBotRecent: new Set<string>(),
     expandedBotDelegations: new Set<string>(),
     expandedIdleHomes: new Set<string>(),
+    collapsedChatParents: loadSavedCollapsedChatParents(),
+    expandedHandoffDone: new Set<string>(),
     itemsTab: 'active',
     pipelineViewMode: loadSavedPipelineViewMode(),
     beltExpandedEmpty: false,

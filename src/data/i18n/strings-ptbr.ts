@@ -184,6 +184,7 @@ export interface PanelStrings {
   botCardDelegationElapsedTitle: (since: string, workers: number) => string
   botCardDelegationEntryElapsedTitle: (since: string, workers: number) => string
   botCardDelegationTotalWord: string
+  botCardDelegationCountShort: (count: number) => string
   chatParentElapsedTitle: (since: string) => string
   botCardHandoffChatLabel: string
   chatParentTagChat: string
@@ -194,6 +195,12 @@ export interface PanelStrings {
   chatParentTimeNow: string
   chatParentTimeAgo: (age: string) => string
   chatParentTimeNoActivity: string
+  chatParentCollapseToggleTitle: (expanded: boolean) => string
+  chatParentWorkersShort: (count: number) => string
+  chatParentDoneWavesSummary: (count: number, preview?: string) => string
+  chatParentDoneWavesShow: string
+  chatParentDoneWavesHide: (count: number) => string
+  chatParentDoneWavesCollapse: string
   // Item #143 — Insights do Drawer (sob demanda)
   insightsSectionTitle: string
   insightsLoading: string
@@ -549,6 +556,7 @@ export const PT_BR: PanelStrings = {
   botCardDelegationEntryElapsedTitle: (since, workers) =>
     `Tempo efetivo da delegação desde ${since}${workers > 0 ? ` (${workers} ${workers === 1 ? 'worker' : 'workers'})` : ''}`,
   botCardDelegationTotalWord: 'total',
+  botCardDelegationCountShort: (count) => `${count} deleg.`,
   chatParentElapsedTitle: (since) => `Tempo total do handoff desde ${since}`,
   botCardHandoffChatLabel: 'Chat de handoff',
   chatParentTagChat: 'Chat',
@@ -559,6 +567,19 @@ export const PT_BR: PanelStrings = {
   chatParentTimeNow: 'agora',
   chatParentTimeAgo: (age) => `há ${age}`,
   chatParentTimeNoActivity: 'sem atividade',
+  chatParentCollapseToggleTitle: (expanded) =>
+    expanded ? 'Recolher árvore do handoff' : 'Expandir árvore do handoff',
+  chatParentWorkersShort: (count) => `⚡ ${count}w`,
+  chatParentDoneWavesSummary: (count, preview) =>
+    count === 1
+      ? preview
+        ? `1 onda concluída (${preview})`
+        : '1 onda concluída'
+      : `${count} ondas concluídas`,
+  chatParentDoneWavesShow: 'Ver',
+  chatParentDoneWavesHide: (count) =>
+    count === 1 ? 'Ocultar onda concluída' : `Ocultar ${count} ondas concluídas`,
+  chatParentDoneWavesCollapse: 'Recolher',
   insightsSectionTitle: 'Insights do item',
   insightsLoading: 'Carregando telemetria do item...',
   insightsEmpty: 'Sem telemetria detalhada registrada para este item',

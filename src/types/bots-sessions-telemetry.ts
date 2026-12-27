@@ -708,6 +708,8 @@ export interface BotNode {
    * da telemetria principal (sempre ancorada na Home). Ausente quando não há elegível.
    */
   recentNonHomeChat?: RecentNonHomeChat
+  /** Todos os chats não-Home ativos/com workers vinculados (em ordem de atividade); `recentNonHomeChat` mantém o principal por retrocompatibilidade. */
+  activeNonHomeChats?: RecentNonHomeChat[]
   /**
    * Indicador factual de telemetria local: `false` só quando nenhum chat/sessão do bot
    * tem telemetria local válida; `true` quando ao menos um tem (inclusive Home limpa

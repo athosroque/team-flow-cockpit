@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { readPanelCss } from './panel-css-helper'
 import type { TelemetrySnapshot, WorkerExecution } from './types'
-import { NOW, brt, makeBot, sliceCard, createDom, mountPanelFrameFresh, item145CleanSeries, item145Worker, sliceThread, item151Checklist, item170Snapshot } from './panel-frame-dom-test-helpers'
+import { NOW, brt, clickDom, makeBot, sliceCard, createDom, mountPanelFrameFresh, item145CleanSeries, item145Worker, sliceThread, item151Checklist, item170Snapshot } from './panel-frame-dom-test-helpers'
 
 function item175HandoffSnapshot(): TelemetrySnapshot {
   const sender = makeBot({
@@ -505,6 +505,7 @@ test('Item 176: L1 do worker exibe só status do worker, status do item fica na 
     for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
       await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
     }
+    clickDom(dom, { toggleHandoffDone: 'bot-orca-dev:chat-handoff-170' })
     const html = dom.root.innerHTML
     const card = sliceCard(html, 'bot-orca-dev')
     const thread = sliceThread(html, 'ctx_h1')
@@ -694,6 +695,7 @@ test('Item 177: worker com worker_done no Retorno não fica ativo, mostra Conclu
     for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
       await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
     }
+    clickDom(dom, { toggleHandoffDone: 'bot-handoff-175:chat-handoff-175' })
     const html = dom.root.innerHTML
     const card = sliceCard(html, 'bot-handoff-175')
     assert.ok(card.includes('⚡ 1 worker ativo'))
