@@ -202,8 +202,13 @@
   display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px;
   min-width: 0; font-size: 10.5px; color: var(--tf-text-2); font-weight: 500;
 }
-.drawer-cost { color: var(--tf-work-ink); font-weight: 800; }
+.drawer-cost { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 4px; min-width: 0; max-width: 100%; color: var(--tf-work-ink); font-weight: 800; overflow-wrap: anywhere; }
+.drawer-cost-unpriced { color: var(--tf-muted); font-weight: 700; }
+.drawer-cost-provider { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 3px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.drawer-cost-sep { color: var(--tf-muted); opacity: .7; flex: 0 0 auto; }
 .prop-note { color: var(--tf-muted); font-size: 10.5px; font-weight: 600; }
+.item-reasoning-note { white-space: normal; overflow-wrap: anywhere; }
+.item-home-excluded { white-space: normal; overflow-wrap: anywhere; }
 .drawer-meta-value .prop-note { min-width: 0; overflow-wrap: anywhere; }
 .drawer-meta-value .pr-pill, .drawer-meta-value .ci-pill { max-width: 100%; }
 .drawer-meta-value > .pr-pill, .drawer-meta-value > .ci-pill, .drawer-meta-value > .mini-btn { flex: 0 1 auto; }

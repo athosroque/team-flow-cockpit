@@ -240,6 +240,8 @@ export interface ItemUsage {
   tokens?: TokenUsageSummary
   /** `true` quando algum componente do total é parcial. */
   tokensPartial?: boolean
+  /** Quebra de custo/tokens por provedor com status de tarifa (real, estimado ou sem tarifa oficial). */
+  costBreakdown?: ItemCostBreakdown
   principal?: ItemPrincipalUsage
   /** Referência deduplicada ao `chatRounds` do bot quando omitido no fio. */
   principalRoundsFromBotId?: string
@@ -247,8 +249,6 @@ export interface ItemUsage {
   dispatches?: Record<string, DispatchUsage>
   /** Sessões/chats de handoff delegados por `msg_<id>` vinculados ao item. */
   delegatedSessions?: DelegatedSessionUsage[]
-  /** Separação de custo/tokens por provedor (OpenCode | Antigravity | outros). */
-  costBreakdown?: ItemCostBreakdown
 }
 
 /** Registro de dispatch lido das fontes locais (inclui vínculo com o item). */
