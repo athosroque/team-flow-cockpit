@@ -32,6 +32,7 @@ import {
   STATIC_CONTROL_SELECTORS,
   TOPBAR_GEOMETRY_SELECTORS,
   TOPBAR_GEOMETRY_VIEWPORTS,
+  TOPBAR_SINGLE_LINE_MIN_VIEWPORT,
   countOccurrences,
   evaluateAntiDuplication,
   evaluateBotCardVisibilityGeometry,
@@ -1469,9 +1470,10 @@ test('css-geometry: host-filter da bots-toolbar sem overflow/colisão em 420/560
   assert.ok(missing.issues.some((issue) => issue.message.includes('560px')))
 })
 
-test('css-geometry: Item 184 topbar sem overflow/colisão em 420/520/560/920 e cobertura das gavetas', () => {
+test('css-geometry: Item 185 topbar 1 linha em >=560 e sem overflow/colisão em 420/520/560/920', () => {
   assert.deepEqual(TOPBAR_GEOMETRY_SELECTORS, ['.pa-top', '.pa-top-drawers', '.top-drawer-btn', '.pa-hud'])
   assert.deepEqual(TOPBAR_GEOMETRY_VIEWPORTS, ['420px', '520px', '560px', '920px'])
+  assert.equal(TOPBAR_SINGLE_LINE_MIN_VIEWPORT, 560)
   const cleanOverflow = TOPBAR_GEOMETRY_VIEWPORTS.flatMap((viewport) =>
     TOPBAR_GEOMETRY_SELECTORS.map((selector) => ({
       viewport,
@@ -1498,14 +1500,32 @@ test('css-geometry: Item 184 topbar sem overflow/colisão em 420/520/560/920 e c
       ]
     }
   ]
+  const topbarLine = (viewport: string, overrides: Record<string, unknown> = {}) => ({
+    viewport,
+    selector: '.pa-top',
+    label: 'div.pa-top',
+    rootRect: { left: 0, top: 0, right: 420, bottom: 44, width: 420, height: 26 },
+    elements: [
+      { selector: '.pa-brand', label: 'brand', rect: { left: 10, top: 8, right: 90, bottom: 28, width: 80, height: 20 } },
+      { selector: '.top-drawer-btn', label: 'filters', rect: { left: 100, top: 6, right: 170, bottom: 32, width: 70, height: 26 } },
+      { selector: '.pa-hud-chip', label: 'local', rect: { left: 220, top: 9, right: 270, bottom: 29, width: 50, height: 20 } },
+      { selector: '.sys-chip', label: 'sys', rect: { left: 280, top: 9, right: 400, bottom: 29, width: 120, height: 20 } }
+    ],
+    ...overrides
+  })
+  const cleanLines = [topbarLine('560px'), topbarLine('920px')]
   const clean = evaluateTopBarGeometry({
     overflow: cleanOverflow,
     siblingGroups: cleanGroups,
+    topBarLines: cleanLines,
     viewports: [420, 520, 560, 920]
   })
   assert.equal(clean.ok, true)
   assert.deepEqual(clean.viewports, TOPBAR_GEOMETRY_VIEWPORTS)
   assert.ok(clean.results.every((result) => result.ok))
+  const singleLineClean = clean.results.find((result) => result.id === 'topbar-single-line')
+  assert.ok(singleLineClean?.ok)
+  assert.ok(singleLineClean?.detail.includes('560px'))
 
   const overflow = evaluateTopBarGeometry({
     overflow: [
@@ -1513,6 +1533,7 @@ test('css-geometry: Item 184 topbar sem overflow/colisão em 420/520/560/920 e c
       { viewport: '520px', selector: '.pa-top-drawers', clientWidth: 360, scrollWidth: 390 }
     ],
     siblingGroups: cleanGroups,
+    topBarLines: cleanLines,
     viewports: [420, 520, 560, 920]
   })
   assert.equal(overflow.ok, false)
@@ -1532,15 +1553,52 @@ test('css-geometry: Item 184 topbar sem overflow/colisão em 420/520/560/920 e c
         ]
       }
     ],
+    topBarLines: cleanLines,
     viewports: [420, 520, 560, 920]
   })
   assert.equal(collision.ok, false)
   assert.equal(collision.results.find((result) => result.id === 'topbar-no-collision').ok, false)
   assert.ok(collision.issues.some((issue) => issue.message.includes('topbar:pa-hud')))
 
+  const wrappedLine = topbarLine('560px', {
+    elements: [
+      { selector: '.pa-brand', label: 'brand', rect: { left: 10, top: 8, right: 90, bottom: 28, width: 80, height: 20 } },
+      { selector: '.pa-hud-chip', label: 'local', rect: { left: 10, top: 50, right: 60, bottom: 70, width: 50, height: 20 } },
+      { selector: '.sys-chip', label: 'sys', rect: { left: 70, top: 50, right: 190, bottom: 70, width: 120, height: 20 } }
+    ]
+  })
+  const wrapped = evaluateTopBarGeometry({
+    overflow: cleanOverflow,
+    siblingGroups: cleanGroups,
+    topBarLines: [wrappedLine, topbarLine('920px')],
+    viewports: [420, 520, 560, 920]
+  })
+  assert.equal(wrapped.ok, false)
+  assert.equal(wrapped.results.find((result) => result.id === 'topbar-single-line').ok, false)
+  assert.ok(
+    wrapped.issues.some(
+      (issue) => issue.rule === 'topbar-single-line' && issue.message.includes('[560px]') && issue.message.includes('mais de uma linha')
+    )
+  )
+
+  const missingLineData = evaluateTopBarGeometry({
+    overflow: cleanOverflow,
+    siblingGroups: cleanGroups,
+    topBarLines: [topbarLine('920px')],
+    viewports: [420, 520, 560, 920]
+  })
+  assert.equal(missingLineData.ok, false)
+  assert.equal(missingLineData.results.find((result) => result.id === 'topbar-single-line').ok, false)
+  assert.ok(
+    missingLineData.issues.some(
+      (issue) => issue.rule === 'topbar-single-line' && issue.message.includes('[560px]') && issue.message.includes('ausentes')
+    )
+  )
+
   const missing = evaluateTopBarGeometry({
     overflow: cleanOverflow.filter((entry) => !(entry.viewport === '920px' && entry.selector === '.top-drawer-btn')),
     siblingGroups: cleanGroups,
+    topBarLines: cleanLines,
     viewports: [420, 520, 560, 920]
   })
   assert.equal(missing.ok, false)
@@ -3064,9 +3122,10 @@ test('Item 182 fixtures: 7 correções cobertas por checks objetivos em drawer-i
   )
 })
 
-test('Item 182 css-geometry: seta acoplada aos participantes (3+) e Distribuição de tempo <= 100%', () => {
+test('Item 185 css-geometry: seta acoplada após o chip anterior (3+) sem seta órfã no início da linha e Distribuição de tempo <= 100%', () => {
   const step = (index: number, overrides: Record<string, unknown> = {}) => {
     const left = index * 124
+    const hasArrow = index < 2
     return {
       viewport: '420px',
       container: 'drawer-participants',
@@ -3074,23 +3133,16 @@ test('Item 182 css-geometry: seta acoplada aos participantes (3+) e Distribuiç�
       stepCount: 3,
       index,
       label: `step-${index}`,
-      stepRect: { left, top: 10, right: left + 120, bottom: 30, width: 120, height: 20 },
+      stepRect: { left, top: 10, right: left + 116, bottom: 30, width: 116, height: 20 },
       containerRect: { left: 0, top: 0, right: 372, bottom: 80, width: 372, height: 80 },
-      hasArrow: index > 0,
-      arrowRect:
-        index > 0
-          ? { left: left + 2, top: 10, right: left + 10, bottom: 30, width: 8, height: 20 }
-          : null,
-      chipRect: {
-        left: index > 0 ? left + 14 : left + 4,
-        top: 10,
-        right: left + 116,
-        bottom: 30,
-        width: 102,
-        height: 20
-      },
-      arrowBeforeChip: index > 0 ? true : null,
-      arrowIsLastChild: index > 0 ? false : null,
+      hasArrow,
+      arrowRect: hasArrow
+        ? { left: left + 106, top: 10, right: left + 114, bottom: 30, width: 8, height: 20 }
+        : null,
+      chipRect: { left, top: 10, right: left + 102, bottom: 30, width: 102, height: 20 },
+      arrowBeforeChip: hasArrow ? false : null,
+      arrowAfterChip: hasArrow ? true : null,
+      arrowIsLastChild: hasArrow ? true : null,
       chipInsideStep: true,
       ...overrides
     }
@@ -3102,42 +3154,89 @@ test('Item 182 css-geometry: seta acoplada aos participantes (3+) e Distribuiç�
   assert.ok(cleanRule?.ok)
   assert.ok(cleanRule?.detail.includes('3 passo(s)'))
 
-  const trailing = evaluateCssGeometry(
-    geometryInput({
-      participantSteps: [step(0), step(1, { arrowIsLastChild: true }), step(2)]
-    })
-  )
-  assert.equal(trailing.ok, false)
-  assert.ok(
-    trailing.issues.some(
-      (issue) =>
-        issue.rule === 'participant-arrow-coupled' &&
-        issue.message.includes('solta no fim da linha')
-    )
-  )
-
-  const afterChip = evaluateCssGeometry(
+  const orphanStart = evaluateCssGeometry(
     geometryInput({
       participantSteps: [
         step(0),
         step(1, {
-          arrowBeforeChip: false,
-          arrowRect: { left: 220, top: 10, right: 228, bottom: 30, width: 8, height: 20 }
+          hasArrow: true,
+          stepRect: { left: 0, top: 40, right: 116, bottom: 60, width: 116, height: 20 },
+          arrowRect: { left: 0, top: 40, right: 8, bottom: 60, width: 8, height: 20 },
+          chipRect: { left: 14, top: 40, right: 116, bottom: 60, width: 102, height: 20 },
+          arrowBeforeChip: true,
+          arrowAfterChip: false,
+          arrowIsLastChild: false
         }),
         step(2)
       ]
     })
   )
-  assert.equal(afterChip.ok, false)
-  assert.ok(afterChip.issues.some((issue) => issue.rule === 'participant-arrow-coupled'))
+  assert.equal(orphanStart.ok, false)
+  assert.ok(
+    orphanStart.issues.some(
+      (issue) => issue.rule === 'participant-arrow-coupled' && issue.message.includes('precede o chip')
+    )
+  )
+  assert.ok(
+    orphanStart.issues.some(
+      (issue) => issue.rule === 'participant-arrow-coupled' && issue.message.includes('inicia a linha')
+    )
+  )
+
+  const arrowBeforeChipDom = evaluateCssGeometry(
+    geometryInput({
+      participantSteps: [
+        step(0),
+        step(1, { arrowBeforeChip: true, arrowAfterChip: false, arrowIsLastChild: false }),
+        step(2)
+      ]
+    })
+  )
+  assert.equal(arrowBeforeChipDom.ok, false)
+  assert.ok(
+    arrowBeforeChipDom.issues.some(
+      (issue) => issue.rule === 'participant-arrow-coupled' && issue.message.includes('sucede o chip')
+    )
+  )
+
+  const arrowLastChild = evaluateCssGeometry(
+    geometryInput({
+      participantSteps: [step(0), step(1, { arrowIsLastChild: false }), step(2)]
+    })
+  )
+  assert.equal(arrowLastChild.ok, false)
+  assert.ok(
+    arrowLastChild.issues.some(
+      (issue) => issue.rule === 'participant-arrow-coupled' && issue.message.includes('último elemento do wrapper')
+    )
+  )
+
+  const overlap = evaluateCssGeometry(
+    geometryInput({
+      participantSteps: [
+        step(0),
+        step(1, {
+          arrowRect: { left: 220, top: 10, right: 228, bottom: 30, width: 8, height: 20 },
+          chipRect: { left: 124, top: 10, right: 226, bottom: 30, width: 102, height: 20 }
+        }),
+        step(2)
+      ]
+    })
+  )
+  assert.equal(overlap.ok, false)
+  assert.ok(
+    overlap.issues.some(
+      (issue) => issue.rule === 'participant-arrow-coupled' && issue.message.includes('sobrepõe o chip')
+    )
+  )
 
   const wrapped = evaluateCssGeometry(
     geometryInput({
       participantSteps: [
         step(0),
         step(1, {
-          arrowRect: { left: 126, top: 10, right: 134, bottom: 14, width: 8, height: 4 },
-          chipRect: { left: 138, top: 18, right: 242, bottom: 30, width: 104, height: 12 }
+          arrowRect: { left: 230, top: 10, right: 238, bottom: 14, width: 8, height: 4 },
+          chipRect: { left: 124, top: 18, right: 226, bottom: 30, width: 102, height: 12 }
         }),
         step(2)
       ]
@@ -3164,26 +3263,28 @@ test('Item 182 css-geometry: seta acoplada aos participantes (3+) e Distribuiç�
     )
   )
 
-  const firstWithArrow = evaluateCssGeometry(
+  const lastWithArrow = evaluateCssGeometry(
     geometryInput({
-      participantSteps: [
-        step(0, {
-          hasArrow: true,
-          arrowRect: { left: 2, top: 10, right: 10, bottom: 30, width: 8, height: 20 },
-          arrowBeforeChip: true,
-          arrowIsLastChild: false,
-          chipRect: { left: 14, top: 10, right: 116, bottom: 30, width: 102, height: 20 }
-        }),
-        step(1),
-        step(2)
-      ]
+      participantSteps: [step(0), step(1), step(2, { hasArrow: true })]
     })
   )
-  assert.equal(firstWithArrow.ok, false)
+  assert.equal(lastWithArrow.ok, false)
   assert.ok(
-    firstWithArrow.issues.some(
+    lastWithArrow.issues.some(
       (issue) =>
-        issue.rule === 'participant-arrow-coupled' && issue.message.includes('presente no passo 1')
+        issue.rule === 'participant-arrow-coupled' && issue.message.includes('presente no passo 3')
+    )
+  )
+
+  const missingWrapper = evaluateCssGeometry(
+    geometryInput({
+      participantSteps: [step(0, { stepCount: 2 }), step(1, { stepCount: 2 })]
+    })
+  )
+  assert.equal(missingWrapper.ok, false)
+  assert.ok(
+    missingWrapper.issues.some(
+      (issue) => issue.rule === 'participant-arrow-coupled' && issue.message.includes('wrappers insuficientes')
     )
   )
 
@@ -3191,12 +3292,12 @@ test('Item 182 css-geometry: seta acoplada aos participantes (3+) e Distribuiç�
     geometryInput({
       participantSteps: [
         step(0),
-        step(1),
-        step(2, {
-          stepRect: { left: 300, top: 10, right: 420, bottom: 30, width: 120, height: 20 },
-          arrowRect: { left: 302, top: 10, right: 310, bottom: 30, width: 8, height: 20 },
-          chipRect: { left: 314, top: 10, right: 416, bottom: 30, width: 102, height: 20 }
-        })
+        step(1, {
+          stepRect: { left: 310, top: 10, right: 430, bottom: 30, width: 120, height: 20 },
+          chipRect: { left: 310, top: 10, right: 412, bottom: 30, width: 102, height: 20 },
+          arrowRect: { left: 416, top: 10, right: 424, bottom: 30, width: 8, height: 20 }
+        }),
+        step(2)
       ]
     })
   )
@@ -3212,7 +3313,7 @@ test('Item 182 css-geometry: seta acoplada aos participantes (3+) e Distribuiç�
     geometryInput({
       participantSteps: [
         step(0, { participantCount: 2, stepCount: 2 }),
-        step(1, { participantCount: 2, stepCount: 2, arrowIsLastChild: true })
+        step(1, { participantCount: 2, stepCount: 2, hasArrow: false, arrowRect: null, arrowBeforeChip: null, arrowAfterChip: null, arrowIsLastChild: null })
       ]
     })
   )

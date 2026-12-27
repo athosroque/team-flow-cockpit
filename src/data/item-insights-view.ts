@@ -397,9 +397,13 @@ function resolveTimeRows(
     return finiteNonNegative(availableBucket(key)?.ms)
   }
   const pending: ItemInsightPendingPhase[] = []
+  const hasMeasuredMs = (phase: ItemInsightPendingPhase): boolean => {
+    const ms = msFor(phase)
+    return ms !== undefined && ms > 0
+  }
   if (Array.isArray(time?.pendingPhases)) {
     for (const phase of PENDING_PHASE_KEYS) {
-      if (time.pendingPhases.includes(phase)) pending.push(phase)
+      if (time.pendingPhases.includes(phase) && !hasMeasuredMs(phase)) pending.push(phase)
     }
   } else {
     if (msFor('workers') === undefined && msFor('inProgress') === undefined) pending.push('workers')

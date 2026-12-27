@@ -635,7 +635,7 @@ test('Item 179 edge 2: cadeia com 2–3 participantes preserva setas; 4+ troca p
   harness.closeDrawer()
 })
 
-test('Item 182: 3 participantes acoplam a seta → ao chip seguinte no mesmo wrapper atômico', async () => {
+test('Item 185: 3 participantes acoplam a seta → ao chip anterior no mesmo wrapper atômico sem seta órfã no início da linha', async () => {
   const harness = await getHarness()
   const item = makeItem(1932, 'Item com 3 participantes', {
     usage: {
@@ -676,21 +676,24 @@ test('Item 182: 3 participantes acoplam a seta → ao chip seguinte no mesmo wra
   assert.ok(flow.includes('data-participant-count="3"'))
   assert.equal((flow.match(/class="drawer-participant-step"/g) ?? []).length, 3)
   assert.equal((flow.match(/drawer-participant-arrow/g) ?? []).length, 2)
-  const firstStepStart = flow.indexOf('<span class="drawer-participant-step"')
-  const secondStepStart = flow.indexOf(
-    '<span class="drawer-participant-step"',
-    firstStepStart + 1
+  const stepStarts = [...flow.matchAll(/<span class="drawer-participant-step"/g)].map((match) => match.index ?? 0)
+  assert.equal(stepStarts.length, 3)
+  const steps = stepStarts.map((start, index) =>
+    flow.slice(start, index < stepStarts.length - 1 ? stepStarts[index + 1] : flow.indexOf('</span></span>', start) + 14)
   )
-  const firstStep = flow.slice(firstStepStart, secondStepStart)
-  assert.equal(firstStep.includes('drawer-participant-arrow'), false, '1º chip fica sozinho sem seta')
+  for (const step of steps.slice(0, 2)) {
+    assert.match(
+      step,
+      /^<span class="drawer-participant-step"[^>]*><(?:button|span)[^>]*class="[^"]*drawer-participant/,
+      'chip deve abrir o wrapper (seta nunca inicia o wrapper/linha)'
+    )
+    assert.ok(step.includes('<span class="next-arrow drawer-participant-arrow" aria-hidden="true">→</span></span>'))
+  }
+  assert.equal(steps[0]!.includes('drawer-participant-arrow'), true, '1º chip carrega a seta acoplada após ele')
+  assert.equal(steps[2]!.includes('drawer-participant-arrow'), false, 'último chip fica sozinho sem seta')
   assert.match(
     flow,
-    /<span class="drawer-participant-step"[^>]*><span class="next-arrow drawer-participant-arrow" aria-hidden="true">→<\/span><(?:button|span)[^>]*class="[^"]*drawer-participant/
-  )
-  assert.equal(
-    /drawer-participant-arrow"[^>]*>→<\/span><\/span>/.test(flow),
-    false,
-    'seta nunca fica solta no fim do wrapper'
+    /<span class="drawer-participant-step"[^>]*>[\s\S]*?class="[^"]*drawer-participant[\s\S]*?<\/span><span class="next-arrow drawer-participant-arrow" aria-hidden="true">→<\/span><\/span>/
   )
   harness.closeDrawer()
 })

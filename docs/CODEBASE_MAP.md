@@ -35,6 +35,7 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 - #182: skills sem CLI; tempo por união de intervalos (≤ effectiveMs); CI suprimido em concluído/MERGED; limiar Gantt/Inspetor (50%); parseDoneMeans intro + seta 3+; ui-audit participant-arrow-coupled/insights-time-sum-100.
 - #183: Gantt clique-only (1ª linha, hover CSS); handoff real/S5; ● Handoff roxo; cache hit/janela iguais.
 - #184: topbar sem ↻; gavetas Filtros (`filtersDrawerOpen`) e Esteira (`esteiraVisibility`, `resolveEsteiraOpen`); Needs no header (`syncTopBarNeedsChipDom`); ui-audit `evaluateTopBarGeometry` 420/520/560/920.
+- #185: topbar 1 linha >=560px (badge numérico, HUD nowrap); pico único Gantt/Inspetor (`resolveExecutionNodePeakContext`); seta após chip; ui-audit `topbar-single-line`/`participant-arrow-coupled`.
 
 ## Dados críticos
 

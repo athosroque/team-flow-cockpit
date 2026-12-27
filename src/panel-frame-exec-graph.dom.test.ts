@@ -2253,3 +2253,136 @@ test('Item 183 Handoff no Gantt: bot real + avatar S5 na cadeia, título sem Ite
   assert.equal(/\son[a-z]+\s*=/i.test(html), false, 'handler inline proibido por CSP')
   harness.closeDrawer()
 })
+
+function unifiedPeakFixture(
+  number: number,
+  insightPeakTokens: number,
+  roundInput: number,
+  roundCacheRead: number
+): { item: TaskFlowItem; insights: ItemInsights } {
+  const dispatchId = `ctx_${number}_peak`
+  const context = roundInput + roundCacheRead
+  const workerItem = worker(dispatchId, 1, `Onda ${number}: pico unificado Gantt x Inspetor`, {
+    startedAtMs: NOW - 300_000,
+    completedAtMs: NOW - 60_000,
+    durationMs: 240_000,
+    status: 'succeeded',
+    peakContextTokens: insightPeakTokens,
+    contextLimit: 1_000_000,
+    tokensTotal: insightPeakTokens,
+    cleanTitle: `Onda ${number}: pico unificado Gantt x Inspetor`,
+    title: `Onda ${number}: pico unificado Gantt x Inspetor`
+  })
+  const item = makeItem(number, `Item ${number} pico unificado`, {
+    linkedDispatches: [dispatchId],
+    usage: {
+      timeStatus: 'closed',
+      createdAtMs: NOW - 400_000,
+      closedAtMs: NOW - 40_000,
+      dispatches: {
+        [dispatchId]: {
+          dispatchedAtMs: NOW - 300_000,
+          completedAtMs: NOW - 60_000,
+          timingStatus: 'completed',
+          workerState: 'succeeded',
+          model: 'deepseek-v4.1-flash',
+          tokens: {
+            input: roundInput,
+            output: 200,
+            cacheRead: roundCacheRead,
+            cacheWrite: 0,
+            reasoning: 0
+          },
+          rounds: {
+            rounds: [
+              {
+                atMs: NOW - 100_000,
+                input: roundInput,
+                cacheRead: roundCacheRead,
+                cacheWrite: 0,
+                context,
+                output: 200
+              }
+            ],
+            total: 3,
+            medianContext: 300_000,
+            peakContext: context,
+            peakRound: 3,
+            lastContext: context
+          },
+          modelContextLimit: 1_000_000
+        }
+      }
+    }
+  })
+  const insights: ItemInsights = {
+    itemNumber: number,
+    found: true,
+    generatedAtMs: NOW,
+    workers: { total: 1, highContextCount: 0, items: [workerItem] },
+    triage: { found: false, sourceEventIds: [], scout: 'unknown', stages: [] },
+    skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+    time: { buckets: [], overlapsResolvedByUnion: false }
+  }
+  return { item, insights }
+}
+
+function assertGanttAndInspectorPeakAgree(html: string, nodeId: string): { tokensText: string; pctText: string } {
+  const tooltip = activeGanttTooltipHtml(html)
+  const tooltipPctRaw =
+    /exec-gantt-tooltip-pct[^>]*>([^<]+)</.exec(tooltip)?.[1] ?? ''
+  const tooltipMatch = /^(\d+(?:[.,]\d+)?%)\s*\(([^)]+)\)$/.exec(tooltipPctRaw.trim())
+  assert.ok(tooltipMatch, `tooltip do Gantt sem pico formatado: "${tooltipPctRaw}"`)
+  const row = ganttRowMarkup(html, nodeId)
+  assert.ok(
+    row.includes(`<span class="exec-graph-gantt-bar-text">${tooltipMatch![1]}</span>`),
+    `barra do Gantt deve usar o mesmo percentual do tooltip: ${tooltipMatch![1]}`
+  )
+  const inspectorMarker = `data-exec-inspector-node="${nodeId}"`
+  const inspectorStart = html.indexOf(inspectorMarker)
+  assert.ok(inspectorStart >= 0, 'inspetor do nó ausente')
+  const inspectorHtml = html.slice(html.lastIndexOf('<div', inspectorStart))
+  const inspectorPeak = /pico <b[^>]*>([^ ·<]+) · ([^<]+)<\/b>/.exec(inspectorHtml)
+  assert.ok(inspectorPeak, 'pico do Inspetor ausente')
+  assert.equal(inspectorPeak![1], tooltipMatch![2], 'tokens do pico idênticos entre Gantt e Inspetor')
+  assert.equal(inspectorPeak![2], tooltipMatch![1], 'percentual do pico idêntico entre Gantt e Inspetor')
+  return { tokensText: tooltipMatch![2], pctText: tooltipMatch![1] }
+}
+
+test('Item 185 pico unificado: Gantt (barra/tooltip) e Inspetor usam mesma fonte e formatador com tokens.total 380,9k vs input+cache 380,7k', async () => {
+  const harness = await prepareTest()
+  const fixture = unifiedPeakFixture(185, 380_900, 1_000, 379_700)
+  await harness.updateSnapshot({ items: [...harness.currentSnapshot().items, fixture.item] })
+  harness.responders.set(185, () => fixture.insights)
+  harness.openItem(fixture.item)
+  await harness.flush()
+
+  const html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-exec-inspector-node="worker:ctx_185_peak"'))
+  const tooltip = activeGanttTooltipHtml(html)
+  assert.ok(tooltip.includes('38% (380,7k)'))
+  assert.equal(tooltip.includes('380,9k'), false)
+  assert.equal(html.includes('380,9k'), false, 'insight com 380,9k não pode divergir do pico 380,7k no DOM')
+  const agreed = assertGanttAndInspectorPeakAgree(html, 'worker:ctx_185_peak')
+  assert.equal(agreed.tokensText, '380,7k')
+  assert.equal(agreed.pctText, '38%')
+  harness.closeDrawer()
+})
+
+test('Item 185 pico unificado <10%: barra, tooltip e Inspetor usam o mesmo percentual com vírgula (9,7%)', async () => {
+  const harness = await prepareTest()
+  const fixture = unifiedPeakFixture(186, 97_000, 1_200, 95_800)
+  await harness.updateSnapshot({ items: [...harness.currentSnapshot().items, fixture.item] })
+  harness.responders.set(186, () => fixture.insights)
+  harness.openItem(fixture.item)
+  await harness.flush()
+
+  const html = harness.drawer.innerHTML
+  const tooltip = activeGanttTooltipHtml(html)
+  assert.ok(tooltip.includes('9,7% (97,0k)'))
+  assert.equal(tooltip.includes('10% (97,0k)'), false)
+  const agreed = assertGanttAndInspectorPeakAgree(html, 'worker:ctx_186_peak')
+  assert.equal(agreed.tokensText, '97,0k')
+  assert.equal(agreed.pctText, '9,7%')
+  harness.closeDrawer()
+})

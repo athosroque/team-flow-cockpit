@@ -2,8 +2,12 @@ import { assert, test } from 'orca/testing'
 import {
   buildExecutionGraph,
   executionGraphCounts,
+  executionNodePeakContextTokens,
+  executionNodePeakSeries,
   EXEC_GANTT_MIN_CTX_LABEL_PCT,
   EXEC_GRAPH_WIDTH,
+  formatExecutionPeakContext,
+  resolveExecutionNodePeakContext,
   selectInitialExecutionNodeId,
   truncateGraphText,
   type ExecutionGraph,
@@ -1784,4 +1788,76 @@ test('execution-graph Item 183: handoff resolve bot real via sessionBots, títul
   assert.equal(chip.botName, 'Orca-Dev')
   assert.equal(chip.avatar?.src, 'assets/bot-mascots/D1.svg')
   assert.equal(chip.tone, 'purple')
+})
+test('execution-graph Item 185: pico de contexto unificado usa série de rodadas e mesmo texto no Gantt e no Inspetor', () => {
+  const worker = makeWorker('ctx_185', {
+    ordinal: 1,
+    workerLabel: 'Worker #1',
+    title: 'Onda 3',
+    cleanTitle: 'Onda 3',
+    startedAtMs: NOW - 300_000,
+    completedAtMs: NOW - 60_000,
+    durationMs: 240_000,
+    peakContextTokens: 380_900,
+    contextLimit: 1_000_000
+  })
+  const graph = buildExecutionGraph({
+    item: makeItem({
+      number: 185,
+      linkedDispatches: ['ctx_185'],
+      usage: {
+        timeStatus: 'closed',
+        createdAtMs: NOW - 400_000,
+        closedAtMs: NOW - 40_000,
+        dispatches: {
+          ctx_185: {
+            dispatchedAtMs: NOW - 300_000,
+            completedAtMs: NOW - 60_000,
+            timingStatus: 'completed',
+            workerState: 'succeeded',
+            modelContextLimit: 1_000_000,
+            rounds: {
+              rounds: [
+                { atMs: NOW - 100_000, input: 1_000, cacheRead: 379_700, cacheWrite: 0, context: 380_700, output: 200 }
+              ],
+              total: 3,
+              medianContext: 300_000,
+              peakContext: 380_700,
+              peakRound: 3,
+              lastContext: 380_700
+            }
+          }
+        }
+      }
+    }),
+    ownerBot: makeOwner(),
+    insights: makeInsights(185, {
+      workers: { total: 1, highContextCount: 1, items: [worker] }
+    }),
+    nowMs: NOW
+  })
+  const node = graph.nodes.find((candidate) => candidate.id === 'worker:ctx_185')
+  assert.ok(node)
+  const row = graph.gantt.rows.find((candidate) => candidate.nodeId === 'worker:ctx_185')
+  assert.ok(row)
+  assert.equal(executionNodePeakSeries(node!)?.peakContext, 380_700)
+  assert.equal(executionNodePeakContextTokens(node!), 380_700)
+  assert.equal(node!.peakContextTokens, 380_700)
+  assert.equal(node!.peakPct, 38.07)
+  const unified = resolveExecutionNodePeakContext(node!)
+  const inspector = formatExecutionPeakContext(node!.usage?.rounds?.peakContext, node!.contextLimit)
+  assert.equal(unified?.tokensText, '380,7k')
+  assert.equal(unified?.tokensText, row?.peakTokensLabel)
+  assert.equal(unified?.tokensText, inspector?.tokensText)
+  assert.equal(unified?.pctText, '38%')
+  assert.equal(unified?.pctText, row?.peakPctLabel)
+  assert.equal(unified?.pctText, inspector?.pctText)
+  assert.equal(row?.peakPct, 38.07)
+
+  const fallback = formatExecutionPeakContext(380_900, 1_000_000)
+  assert.equal(fallback?.tokensText, '380,9k')
+  assert.equal(fallback?.pctText, '38%')
+  const capped = formatExecutionPeakContext(1_000_000, 1_000_000)
+  assert.equal(capped?.tokensText, '1M')
+  assert.equal(capped?.pctText, '100%')
 })

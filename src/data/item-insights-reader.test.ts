@@ -1735,6 +1735,69 @@ Use a tool nativa \`grep\` (já que \`rg\` não existe no Windows).`
   assert.deepEqual(singles.sort(), ['debug', 'plan'])
 })
 
+test('Item 185: skills prescritas só entram em contexto explícito e CI nunca é skill', () => {
+  const namesOf = (text: string): string[] =>
+    extractPrescribedSkillsFromText(text, 'task-spec')
+      .map((entry) => entry.name)
+      .sort()
+  const handoff = `Handoff Item #185 — revisão
+- CI verde no GitHub Actions
+- debug do problema
+- plan de testes
+- status do PR
+- test unitário
+- verify no final
+- skills/clean-code/SKILL.md
+Skills: tdd-workflow, web-design-guidelines, verify-changes`
+  assert.deepEqual(namesOf(handoff), [
+    'clean-code',
+    'tdd-workflow',
+    'verify-changes',
+    'web-design-guidelines'
+  ])
+  assert.deepEqual(namesOf('Skills: debug, plan'), ['debug', 'plan'])
+  assert.deepEqual(namesOf('skills/systematic-debugging/SKILL.md'), ['systematic-debugging'])
+  assert.deepEqual(namesOf('Skills: CI, debug, plan'), ['debug', 'plan'])
+  assert.deepEqual(namesOf('Riscos e skills: CI, debug, plan, status, test, verify.'), [])
+  assert.deepEqual(namesOf('debug do problema; plan de testes; CI verde no GitHub Actions'), [])
+  assert.deepEqual(namesOf('Use a skill `debug` para investigar; carregar skill plan.'), [
+    'debug',
+    'plan'
+  ])
+  assert.deepEqual(namesOf('Prescribed skills: tdd-workflow, verify-changes'), [
+    'tdd-workflow',
+    'verify-changes'
+  ])
+})
+
+test('Item 185: exemplos de edge case com caminhos SKILL.md em prosa não viram skills prescritas', () => {
+  const spec = `# Item 999 — Onda 1
+- **Leitura inicial obrigatória (1ª chamada):** leia \`docs/CODEBASE_MAP.md\` e as skills:
+  - \`C:\\Users\\dev\\.agents\\skills\\clean-code\\SKILL.md\`
+  - \`C:\\Users\\dev\\.agents\\skills\\tdd-workflow\\SKILL.md\`
+1. **Eliminar falsos positivos de skills:**
+   - **Edge cases obrigatórios nos testes:**
+     - Spec mencionando \`clean-code/SKILL.md\`, \`web-design-guidelines/SKILL.md\` e \`verify-changes/SKILL.md\` → retorna exatamente 3 skills.
+     - Skill real de 1 palavra referenciada por caminho explícito \`skills/debug/SKILL.md\` ou \`skills/plan/SKILL.md\` → capturada corretamente.`
+  const names = extractPrescribedSkillsFromText(spec, 'task-spec')
+    .map((entry) => entry.name)
+    .sort()
+  assert.deepEqual(names, ['clean-code', 'tdd-workflow'])
+  assert.deepEqual(
+    extractPrescribedSkillsFromText(
+      'Skills:\n- `skills/debug/SKILL.md`\n- `skills/plan/SKILL.md`',
+      'task-spec'
+    ).map((entry) => entry.name),
+    ['debug', 'plan']
+  )
+  assert.deepEqual(
+    extractPrescribedSkillsFromText('- Skill indicada: `clean-code/SKILL.md` (opcional)', 'task-spec').map(
+      (entry) => entry.name
+    ),
+    ['clean-code']
+  )
+})
+
 test('item-insights-parser: distribuição de tempo usa união de intervalos e nunca excede o tempo efetivo', () => {
   const MIN = 60_000
   const parallel = computeItemTimeBreakdown({
@@ -1820,7 +1883,7 @@ test('item-insights-reader: não lista CI pendente em item concluído ou PR MERG
     )
     assert.equal(done.found, true)
     assert.equal(done.time.pendingPhases?.includes('ci'), false)
-    assert.equal(done.time.pendingPhases?.includes('validator'), true)
+    assert.equal(done.time.pendingPhases?.includes('validator'), false)
 
     insertItem(fx, {
       uid: 'uid-ci-merged',
@@ -1837,6 +1900,7 @@ test('item-insights-reader: não lista CI pendente em item concluído ou PR MERG
       { paths: fx.paths, nowMs: T(10, 20, 0), bots: [] }
     )
     assert.equal(merged.time.pendingPhases?.includes('ci'), false)
+    assert.equal(merged.time.pendingPhases?.includes('validator'), false)
 
     insertItem(fx, {
       uid: 'uid-ci-green',
@@ -1869,6 +1933,7 @@ test('item-insights-reader: não lista CI pendente em item concluído ou PR MERG
       { paths: fx.paths, nowMs: T(10, 20, 0), bots: [] }
     )
     assert.equal(running.time.pendingPhases?.includes('ci'), true)
+    assert.equal(running.time.pendingPhases?.includes('validator'), true)
   } finally {
     fx.close()
     rmSync(fx.dir, { recursive: true, force: true })
@@ -2899,6 +2964,166 @@ test('Item 181 isolamento: itens #179 e #180 no mesmo Home Chat não vazam worke
       assert.equal(handoff.workerDispatchIds.includes('ctx_179b'), false)
       assert.equal(handoff.workerDispatchIds.includes('ctx_179c'), false)
     }
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test('Item 185: Validador curto (45s) entra na distribuição de tempo com união preservada e soma 100%', () => {
+  const breakdown = computeItemTimeBreakdown({
+    windowStartMs: 0,
+    windowEndMs: 600_000,
+    workerIntervals: [{ startMs: 0, endMs: 300_000 }],
+    validatorIntervals: [{ startMs: 300_000, endMs: 345_000 }],
+    initialStatus: 'working'
+  })
+  const bucket = (key: string) => breakdown.buckets.find((entry) => entry.key === key)
+  const validator = bucket('validator')
+  assert.equal(validator?.ms, 45_000)
+  assert.equal(validator?.pct, 7.5)
+  assert.equal(validator?.intervalCount, 1)
+  assert.equal(validator?.unavailable, undefined)
+  assert.equal(breakdown.pendingPhases?.includes('validator'), false)
+  assert.equal(bucket('coordination')?.ms, 255_000)
+  assert.equal(
+    breakdown.buckets.reduce((sum, entry) => sum + (entry.ms ?? 0), 0),
+    600_000
+  )
+  const pctSum = breakdown.buckets.reduce((sum, entry) => sum + (entry.pct ?? 0), 0)
+  assert.ok(pctSum >= 99.999 && pctSum <= 100.001, `soma de pct inesperada: ${pctSum}`)
+})
+
+test('Item 185: Validador via sessão/handoff com 1m aparece na distribuição e não fica Pendente', async () => {
+  const fx = createFixture()
+  try {
+    const ownerSession = '11111111-1111-4111-8111-111111111111'
+    const valSession = '99999999-9999-4999-8999-999999999999'
+    const handoffMsg = 'msg_val185'
+    insertBotRecord(fx, { folder: 'team-lead', id: 'bot-team-lead', name: 'Team Lead' })
+    insertBotRecord(fx, {
+      folder: 'validador-entregas',
+      id: 'bot-val',
+      name: 'Validador Entregas'
+    })
+    insertItem(fx, {
+      uid: 'uid-185',
+      number: 185,
+      ownerBotId: 'bot-team-lead',
+      chatId: ownerSession,
+      title: 'Validador curto no tempo',
+      status: 'working',
+      createdAtMs: T(10, 0, 0),
+      updatedAtMs: T(11, 0, 0),
+      lastActivityAtMs: T(11, 0, 0)
+    })
+    insertTask(fx, { id: 'task_w185', title: 'Estágio 1 — Executar entrega' })
+    insertContext(fx, {
+      id: 'ctx_w185',
+      taskId: 'task_w185',
+      dispatchedAtMs: T(10, 5, 0),
+      completedAtMs: T(10, 25, 0),
+      originRef: 'bot-item:uid-185'
+    })
+    insertFacts(fx, 'ctx_w185', 'opencode-go/deepseek-v4.1-flash#high')
+    insertLink(fx, 'uid-185', 'file', `file:${handoffMsg}`)
+    insertMessage(fx, {
+      id: handoffMsg,
+      from: `orca_session_id:${ownerSession}`,
+      to: `orca_session_id:${valSession}`,
+      subject: 'Validar entrega — Item #185',
+      type: 'handoff',
+      createdAtMs: T(10, 30, 0)
+    })
+    insertDelegation(fx, {
+      source: ownerSession,
+      target: valSession,
+      messageId: handoffMsg,
+      lastAtMs: T(10, 30, 0)
+    })
+    insertDomainRecord(fx, valSession, {
+      provider: 'opencode',
+      location: { launchDirectory: 'C:\\Users\\u\\.orca\\bots\\validador-entregas' },
+      providerHandleChain: [{ handle: { nativeId: 'ses_val185' } }]
+    })
+    insertOpencodeMessage(fx, 'msg_val185_a', 'ses_val185', T(10, 30, 0), 40_000)
+    insertOpencodeMessage(fx, 'msg_val185_b', 'ses_val185', T(10, 31, 0), 45_000)
+
+    const result = await readItemInsights(
+      { itemNumber: 185 },
+      { paths: fx.paths, nowMs: T(11, 0, 0), homedir: fx.dir }
+    )
+    assert.equal(result.found, true)
+    const bucket = (key: string) => result.time.buckets.find((entry) => entry.key === key)
+    const validatorBucket = bucket('validator')
+    assert.equal(validatorBucket?.unavailable, undefined)
+    assert.equal(validatorBucket?.ms, 60_000)
+    assert.equal(validatorBucket?.intervalCount, 1)
+    assert.equal(validatorBucket?.pct, roundPct(60_000, 60 * 60_000))
+    assert.equal(bucket('workers')?.ms, 20 * 60_000)
+    assert.equal(result.time.coordinationMs, 39 * 60_000)
+    assert.equal(result.time.pendingPhases?.includes('validator'), false)
+    assert.equal(result.time.pendingPhases?.includes('ci'), true)
+    const pctSum = result.time.buckets.reduce((sum, entry) => sum + (entry.pct ?? 0), 0)
+    assert.ok(pctSum >= 99.999 && pctSum <= 100.001, `soma de pct inesperada: ${pctSum}`)
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test('Item 185: item em andamento com handoff ao Validador sem intervalo medido não marca Pendentes: Validador', async () => {
+  const fx = createFixture({ withOpencode: false })
+  try {
+    const ownerSession = '12121212-1212-4212-8212-121212121212'
+    const valSession = '34343434-3434-4434-8434-343434343434'
+    const handoffMsg = 'msg_val186'
+    insertBotRecord(fx, { folder: 'team-lead', id: 'bot-team-lead', name: 'Team Lead' })
+    insertBotRecord(fx, {
+      folder: 'validador-entregas',
+      id: 'bot-val',
+      name: 'Validador Entregas'
+    })
+    insertItem(fx, {
+      uid: 'uid-186',
+      number: 186,
+      ownerBotId: 'bot-team-lead',
+      chatId: ownerSession,
+      title: 'Validador só com handoff',
+      status: 'working',
+      createdAtMs: T(12, 0, 0),
+      updatedAtMs: T(12, 30, 0),
+      lastActivityAtMs: T(12, 30, 0)
+    })
+    insertLink(fx, 'uid-186', 'file', `file:${handoffMsg}`)
+    insertMessage(fx, {
+      id: handoffMsg,
+      from: `orca_session_id:${ownerSession}`,
+      to: `orca_session_id:${valSession}`,
+      subject: 'Validar entrega — Item #186',
+      type: 'handoff',
+      createdAtMs: T(12, 10, 0)
+    })
+    insertDelegation(fx, {
+      source: ownerSession,
+      target: valSession,
+      messageId: handoffMsg,
+      lastAtMs: T(12, 10, 0)
+    })
+    insertDomainRecord(fx, valSession, {
+      provider: 'opencode',
+      location: { launchDirectory: 'C:\\Users\\u\\.orca\\bots\\validador-entregas' }
+    })
+
+    const result = await readItemInsights(
+      { itemNumber: 186 },
+      { paths: fx.paths, nowMs: T(12, 30, 0), homedir: fx.dir }
+    )
+    assert.equal(result.found, true)
+    const validatorBucket = result.time.buckets.find((entry) => entry.key === 'validator')
+    assert.equal(validatorBucket?.unavailable, true)
+    assert.equal(result.time.pendingPhases?.includes('validator'), false)
+    assert.equal(result.time.pendingPhases?.includes('ci'), true)
   } finally {
     fx.close()
     rmSync(fx.dir, { recursive: true, force: true })

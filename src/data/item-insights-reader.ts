@@ -234,7 +234,15 @@ function normalizeSessionKey(value: unknown): string | undefined {
     .toLowerCase()
 }
 
-const CLOSED_ITEM_STATUSES = new Set(['done', 'canceled', 'cancelled'])
+const CLOSED_ITEM_STATUSES = new Set([
+  'done',
+  'completed',
+  'closed',
+  'canceled',
+  'cancelled',
+  'concluído',
+  'concluido'
+])
 
 function isClosedItemStatus(value: unknown): boolean {
   const clean = nonEmptyString(value)?.toLowerCase()
@@ -493,6 +501,32 @@ function isValidatorLaunchDirectory(value: string | undefined): boolean {
   if (!value) return false
   const normalized = value.trim().replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase()
   return normalized.endsWith('validador-entregas')
+}
+
+function isValidatorFolder(value: string | undefined): boolean {
+  const normalized = (value ?? '').trim().replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase()
+  if (!normalized) return false
+  return (
+    normalized === 'validador-entregas' ||
+    normalized.endsWith('/validador-entregas') ||
+    normalized === 'validador' ||
+    normalized.endsWith('/validador')
+  )
+}
+
+function isValidatorIdentity(value: string | undefined): boolean {
+  const clean = (value ?? '').trim().toLowerCase()
+  if (!clean) return false
+  return /\bvalidad(?:or|ora|ores|oras)\b/.test(clean) || /\bvalidator\b/.test(clean)
+}
+
+function isValidatorSessionRecord(domain: DomainRecordInfo | undefined): boolean {
+  if (!domain) return false
+  return (
+    isValidatorLaunchDirectory(domain.launchDirectory) ||
+    isValidatorFolder(domain.botFolder) ||
+    isValidatorIdentity(domain.botName)
+  )
 }
 
 function collectNestedStrings(value: unknown, out: string[], depth = 0): void {
@@ -1313,7 +1347,7 @@ function collectValidatorIntervals(
 ): TimeInterval[] {
   const validatorHandles = new Set<string>()
   for (const info of domainRecords.values()) {
-    if (isValidatorLaunchDirectory(info.launchDirectory)) {
+    if (isValidatorSessionRecord(info)) {
       validatorHandles.add(`orca_session_id:${info.sessionId.toLowerCase()}`)
     }
   }
@@ -1417,6 +1451,136 @@ function collectValidatorIntervals(
     intervals.push({ startMs, endMs })
   }
   return intervals
+}
+
+function readValidatorMessageActivity(
+  orchDb: SqliteDatabase | null,
+  handles: readonly string[],
+  windowStartMs: number | undefined,
+  windowEndMs: number | undefined
+): { minMs?: number; maxMs?: number } {
+  if (!orchDb || handles.length === 0) return {}
+  const selected = selectColumnsSql(orchDb, 'messages', ['from_handle', 'to_handle', 'created_at'])
+  if (!selected) return {}
+  const unique = [...new Set(handles.map((handle) => handle.trim().toLowerCase()).filter(Boolean))]
+  if (unique.length === 0) return {}
+  const placeholders = unique.map(() => '?').join(', ')
+  const rows = queryRows<Record<string, unknown>>(
+    orchDb,
+    `SELECT ${selected} FROM messages WHERE LOWER(from_handle) IN (${placeholders}) OR LOWER(to_handle) IN (${placeholders})`,
+    [...unique, ...unique]
+  )
+  let minMs: number | undefined
+  let maxMs: number | undefined
+  for (const row of rows) {
+    const atMs = parseUtcTimestampMs(row.created_at)
+    if (atMs === undefined) continue
+    if (windowStartMs !== undefined && atMs < windowStartMs) continue
+    if (windowEndMs !== undefined && atMs > windowEndMs) continue
+    if (minMs === undefined || atMs < minMs) minMs = atMs
+    if (maxMs === undefined || atMs > maxMs) maxMs = atMs
+  }
+  return {
+    ...(minMs !== undefined ? { minMs } : {}),
+    ...(maxMs !== undefined ? { maxMs } : {})
+  }
+}
+
+function readValidatorOpencodeActivity(
+  opencodeDb: SqliteDatabase | null,
+  nativeIds: readonly string[],
+  windowStartMs: number | undefined,
+  windowEndMs: number | undefined
+): { minMs?: number; maxMs?: number } {
+  if (!opencodeDb) return {}
+  const ids = [...new Set(nativeIds.map((id) => id.trim()).filter(Boolean))].slice(0, 8)
+  if (ids.length === 0) return {}
+  const placeholders = ids.map(() => '?').join(', ')
+  const lower = windowStartMs !== undefined ? windowStartMs - WINDOW_PAD_MS : 0
+  const upper = windowEndMs !== undefined ? windowEndMs + WINDOW_PAD_MS : Number.MAX_SAFE_INTEGER
+  const rows = queryRows<{ time_created?: unknown }>(
+    opencodeDb,
+    `SELECT time_created FROM message WHERE session_id IN (${placeholders}) AND time_created >= ? AND time_created <= ? ORDER BY time_created ASC LIMIT ${OPENCODE_MESSAGE_LIMIT}`,
+    [...ids, lower, upper]
+  )
+  let minMs: number | undefined
+  let maxMs: number | undefined
+  for (const row of rows) {
+    const atMs = finiteNumber(row.time_created)
+    if (atMs === undefined) continue
+    if (minMs === undefined || atMs < minMs) minMs = atMs
+    if (maxMs === undefined || atMs > maxMs) maxMs = atMs
+  }
+  return {
+    ...(minMs !== undefined ? { minMs } : {}),
+    ...(maxMs !== undefined ? { maxMs } : {})
+  }
+}
+
+function isValidatorHandoff(
+  handoff: ItemInsightHandoff,
+  domainRecords: ReadonlyMap<string, DomainRecordInfo>
+): boolean {
+  const sessionId = nonEmptyString(handoff.sessionId ?? handoff.chatId)
+  const domain = sessionId ? domainRecords.get(sessionId.toLowerCase()) : undefined
+  return (
+    isValidatorSessionRecord(domain) ||
+    isValidatorFolder(handoff.targetBotFolder) ||
+    isValidatorIdentity(handoff.targetBotName) ||
+    isValidatorIdentity(handoff.targetBotFolder)
+  )
+}
+
+function collectValidatorSessionIntervals(args: {
+  orchDb: SqliteDatabase | null
+  opencodeDb: SqliteDatabase | null
+  domainRecords: ReadonlyMap<string, DomainRecordInfo>
+  handoffs: readonly ItemInsightHandoff[]
+  messagesById: ReadonlyMap<string, DelegationMessageRef>
+  windowStartMs: number | undefined
+  windowEndMs: number | undefined
+}): { intervals: TimeInterval[]; participated: boolean } {
+  const validatorHandoffs = args.handoffs.filter((handoff) =>
+    isValidatorHandoff(handoff, args.domainRecords)
+  )
+  const intervals: TimeInterval[] = []
+  for (const handoff of validatorHandoffs) {
+    const sessionId = nonEmptyString(handoff.sessionId ?? handoff.chatId)
+    const domain = sessionId ? args.domainRecords.get(sessionId.toLowerCase()) : undefined
+    const handles = sessionId
+      ? [`orca_session_id:${sessionId.toLowerCase()}`, sessionId.toLowerCase()]
+      : []
+    const messageActivity = readValidatorMessageActivity(
+      args.orchDb,
+      handles,
+      args.windowStartMs,
+      args.windowEndMs
+    )
+    const opencodeActivity = readValidatorOpencodeActivity(
+      args.opencodeDb,
+      domain?.nativeIds ?? [],
+      args.windowStartMs,
+      args.windowEndMs
+    )
+    const handoffMessage = handoff.messageId
+      ? args.messagesById.get(handoff.messageId.trim().toLowerCase())
+      : undefined
+    const starts = [
+      handoff.createdAtMs,
+      handoffMessage?.createdAtMs,
+      messageActivity.minMs,
+      opencodeActivity.minMs
+    ].filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
+    const ends = [messageActivity.maxMs, opencodeActivity.maxMs].filter(
+      (value): value is number => typeof value === 'number' && Number.isFinite(value)
+    )
+    if (starts.length === 0 || ends.length === 0) continue
+    const startMs = Math.min(...starts)
+    const endMs = Math.max(...ends)
+    if (endMs <= startMs) continue
+    intervals.push({ startMs, endMs })
+  }
+  return { intervals, participated: validatorHandoffs.length > 0 }
 }
 
 function collectCiIntervals(events: readonly ItemInsightEventInput[]): TimeInterval[] {
@@ -2081,13 +2245,54 @@ function collectItemInsights(ctx: {
     .map((entry) => ({ ...entry, path: shortenPath(entry.path) }))
   const comparison = buildSkillsComparison(prescribed, read)
 
-  const validatorIntervals = collectValidatorIntervals(
+  const bots = resolveBotIdentities(input, options)
+  const sessionBots = normalizeSessionBotMap(input.sessionBots ?? options.sessionBots)
+  const ownerChatSessionBot = itemChatId ? sessionBots[itemChatId.toLowerCase()] : undefined
+  const ownerBotId =
+    nonEmptyString(itemRow?.owner_bot_id) ??
+    nonEmptyString(input.ownerBotId) ??
+    nonEmptyString(ownerChatSessionBot?.botId)
+  const ownerMatched =
+    matchBotByExactToken(bots, ownerBotId) ??
+    resolveHandoffTargetBot(bots, { sessionBot: ownerChatSessionBot })
+  const ownerBotName =
+    nonEmptyString(ownerMatched?.name) ?? nonEmptyString(ownerChatSessionBot?.botName)
+  const ownerBotFolder = nonEmptyString(ownerMatched?.folder)
+  const handoffs = buildInsightHandoffs({
+    delegatedSessions: resolvedDelegation.delegatedSessions,
+    workers,
+    domainRecords,
+    bots,
+    sessionBots,
+    messagesById,
+    dispatchWorkspaceByLower
+  })
+  const flow = buildInsightFlow(
+    {
+      ...(ownerBotId ? { ownerBotId } : {}),
+      ...(ownerBotName ? { ownerBotName } : {}),
+      ...(ownerBotFolder ? { ownerBotFolder } : {})
+    },
+    handoffs
+  )
+
+  const validatorMessageIntervals = collectValidatorIntervals(
     orchDb,
     domainRecords,
     itemNumber,
     prNumbers,
     eventRefs.messageIds
   )
+  const validatorSessionTime = collectValidatorSessionIntervals({
+    orchDb,
+    opencodeDb,
+    domainRecords,
+    handoffs,
+    messagesById,
+    windowStartMs,
+    windowEndMs: delegationWindowEndMs
+  })
+  const validatorIntervals = [...validatorMessageIntervals, ...validatorSessionTime.intervals]
   if (validatorIntervals.length === 0) unavailable.add('validator')
   const ciIntervals = collectCiIntervals(events)
   if (ciIntervals.length === 0) unavailable.add('ci')
@@ -2147,47 +2352,25 @@ function collectItemInsights(ctx: {
     prDisplay.merged ||
     prDisplay.health === 'passed' ||
     eventsShowPrMerged(events)
-  const timeResolved: ItemInsightTime = suppressCiPending
-    ? {
-        ...timeComputed,
-        pendingPhases: (timeComputed.pendingPhases ?? []).filter((phase) => phase !== 'ci')
-      }
-    : timeComputed
+  const suppressValidatorPending =
+    validatorSessionTime.participated ||
+    isClosedItemStatus(itemRow?.status) ||
+    isClosedItemStatus(input.status) ||
+    prDisplay.merged ||
+    eventsShowPrMerged(events)
+  const suppressPending = (phase: 'validator' | 'ci'): boolean =>
+    phase === 'ci' ? suppressCiPending : suppressValidatorPending
+  const timeResolved: ItemInsightTime =
+    suppressCiPending || suppressValidatorPending
+      ? {
+          ...timeComputed,
+          pendingPhases: (timeComputed.pendingPhases ?? []).filter((phase) => !suppressPending(phase))
+        }
+      : timeComputed
   const validatorBucket = timeResolved.buckets.find((bucket) => bucket.key === 'validator')
   if (validatorBucket?.unavailable) unavailable.add('validator')
   const ciBucket = timeResolved.buckets.find((bucket) => bucket.key === 'ci')
   if (ciBucket?.unavailable) unavailable.add('ci')
-
-  const bots = resolveBotIdentities(input, options)
-  const sessionBots = normalizeSessionBotMap(input.sessionBots ?? options.sessionBots)
-  const ownerChatSessionBot = itemChatId ? sessionBots[itemChatId.toLowerCase()] : undefined
-  const ownerBotId =
-    nonEmptyString(itemRow?.owner_bot_id) ??
-    nonEmptyString(input.ownerBotId) ??
-    nonEmptyString(ownerChatSessionBot?.botId)
-  const ownerMatched =
-    matchBotByExactToken(bots, ownerBotId) ??
-    resolveHandoffTargetBot(bots, { sessionBot: ownerChatSessionBot })
-  const ownerBotName =
-    nonEmptyString(ownerMatched?.name) ?? nonEmptyString(ownerChatSessionBot?.botName)
-  const ownerBotFolder = nonEmptyString(ownerMatched?.folder)
-  const handoffs = buildInsightHandoffs({
-    delegatedSessions: resolvedDelegation.delegatedSessions,
-    workers,
-    domainRecords,
-    bots,
-    sessionBots,
-    messagesById,
-    dispatchWorkspaceByLower
-  })
-  const flow = buildInsightFlow(
-    {
-      ...(ownerBotId ? { ownerBotId } : {}),
-      ...(ownerBotName ? { ownerBotName } : {}),
-      ...(ownerBotFolder ? { ownerBotFolder } : {})
-    },
-    handoffs
-  )
 
   const unavailableList = unavailable.list()
   return {

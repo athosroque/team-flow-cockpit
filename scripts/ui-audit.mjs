@@ -1160,6 +1160,39 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         addGroup(`topbar:top-drawer-btn:${topbarButtonIndex}`, drawerBtn)
         topbarButtonIndex += 1
       }
+      const topBarLines = []
+      const topbarEl = document.querySelector('.pa-top')
+      if (topbarEl && isVisible(topbarEl)) {
+        const topbarPartSelectors = [
+          '.pa-top-left',
+          '.pa-top-left .pa-brand',
+          '.pa-top-drawers',
+          '.pa-top-drawers .top-drawer-btn',
+          '.pa-top-drawers .top-header-needs',
+          '.pa-hud',
+          '.pa-hud .pa-hud-group',
+          '.pa-hud .pa-hud-chip',
+          '.pa-hud .pa-hud-sep',
+          '.pa-hud .sys-chip',
+          '.pa-hud .alerts-snooze'
+        ]
+        const seenTopbarParts = new Set()
+        const elements = []
+        for (const selector of topbarPartSelectors) {
+          for (const el of topbarEl.querySelectorAll(selector)) {
+            if (seenTopbarParts.has(el) || !isVisible(el)) continue
+            seenTopbarParts.add(el)
+            elements.push({ selector, label: labelOf(el), rect: rectOf(el) })
+          }
+        }
+        topBarLines.push({
+          viewport,
+          selector: '.pa-top',
+          label: labelOf(topbarEl),
+          rootRect: rectOf(topbarEl),
+          elements
+        })
+      }
 
       for (const row of document.querySelectorAll('.done-row')) {
         addGroup(`done-row:${row.getAttribute('data-dom-key') || labelOf(row).slice(0, 40)}`, row.querySelector('.done-row-meta'))
@@ -1329,6 +1362,12 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
               arrowEl && chipEl
                 ? Boolean(
                     arrowEl.compareDocumentPosition(chipEl) & Node.DOCUMENT_POSITION_FOLLOWING
+                  )
+                : null,
+            arrowAfterChip:
+              arrowEl && chipEl
+                ? Boolean(
+                    chipEl.compareDocumentPosition(arrowEl) & Node.DOCUMENT_POSITION_FOLLOWING
                   )
                 : null,
             arrowIsLastChild: arrowEl ? stepEl.lastElementChild === arrowEl : null,
@@ -1580,7 +1619,8 @@ async function collectCssGeometryData(page, viewportLabel, selectors) {
         workerTreeStatus,
         ganttBlocks,
         participantSteps,
-        insightsTimeBars
+        insightsTimeBars,
+        topBarLines
       }
     },
     {
@@ -1916,16 +1956,23 @@ async function runScenario(browser, origin, scenario, outDir) {
       workerTreeStatus: cssParts.flatMap((part) => part.workerTreeStatus ?? []),
       ganttBlocks: cssParts.flatMap((part) => part.ganttBlocks ?? []),
       participantSteps: cssParts.flatMap((part) => part.participantSteps ?? []),
-      insightsTimeBars: cssParts.flatMap((part) => part.insightsTimeBars ?? [])
+      insightsTimeBars: cssParts.flatMap((part) => part.insightsTimeBars ?? []),
+      topBarLines: cssParts.flatMap((part) => part.topBarLines ?? [])
     }
     const baseGeometry = evaluateCssGeometry(combined)
     const hostFilterGeometry = evaluateHostFilterGeometry({
       ...combined,
       viewports: scenario.geometryViewports ?? []
     })
+    const topbarRequiredViewports = [
+      ...new Set([
+        ...(scenario.geometryViewports ?? []),
+        ...((scenario.secondaryPhases?.length ?? 0) > 0 ? scenario.drawerViewports ?? [] : [])
+      ])
+    ]
     const topbarGeometry = evaluateTopBarGeometry({
       ...combined,
-      viewports: scenario.geometryViewports ?? []
+      viewports: topbarRequiredViewports
     })
     const visibilityViewports = []
     for (const raw of [scenario.width, ...(scenario.geometryViewports ?? [])]) {

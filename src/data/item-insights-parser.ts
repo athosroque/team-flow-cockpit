@@ -174,6 +174,13 @@ const GENERIC_SKILL_NAMES = new Set([
   'true',
   'false'
 ])
+const NEVER_SKILL_NAMES = new Set(['ci'])
+const SKILL_LABEL_AT_START_RE =
+  /^\s*(?:[-*•]\s+|#{1,6}\s+)?(?:\*{1,2}|_{1,2})?\s*(?:skills?|habilidades)\b[^:\n]{0,90}:\s*(?:\*{1,2})?/i
+const SKILL_LABEL_CUE_RE =
+  /\b(?:com\s+(?:as?\s+)?|(?:usar|use|usando|traduz(?:a|ir)|ler|leia|carreg(?:ar|ue)|prescrev(?:er|a)|aplic(?:ar|que)|consult(?:ar|e))\s+(?:(?:as?|o|the)\s+)?)(?:\*{1,2}|_{1,2})?\s*(?:skills?|habilidades)\b[^:\n]{0,90}:\s*(?:\*{1,2})?|\b(?:prescribed|required|recommended|mandatory)\s+(?:\*{1,2}|_{1,2})?\s*skills?\b[^:\n]{0,60}:\s*(?:\*{1,2})?|\bskills?\s+(?:indicad[ao]s?|obrigat[oó]ri[ao]s?|prescrit[ao]s?|recomendad[ao]s?|reais?|nativas?)\b[^:\n]{0,60}:\s*(?:\*{1,2})?/i
+const SKILL_DIRECTIVE_RE =
+  /\b(?:traduz(?:a|ir)|ler|leia|use|usar|usem|carreg(?:ar|ue)|prescrev(?:er|a)|aplic(?:ar|que)|consult(?:ar|e))\s+(?:(?:as|a|o|the)\s+)?skills?(?:\s+(?:reais|obrigat[oó]ri[ao]s?|indicad[ao]s?|recomendad[ao]s?|prescrit[ao]s?|nativas?))?\b/gi
 const NEGATIVE_CLAUSE_RE =
   /\b(?:proibid[oa]s?\b|(?:n[aã]o|nunca|jam[aá]s|evite|do\s+not|don't|never)\b[^.\n]{0,100}?\b(?:ler|leia|usar|use|prescrever|prescreva|incluir|inclua|carregar|carregue|aplicar|aplique|leitura|read|prescribe|include|load|obrigat[oó]ri[ao])\b)/i
 const NEGATIVE_HEADER_RE =
@@ -181,6 +188,11 @@ const NEGATIVE_HEADER_RE =
 const STAGE_HEADING_RE =
   /^\s*(?:#{2,6}\s+(?:\*\*)?|[-*]\s+\*\*|\*\*)\s*Est[aá]gio\s*(\d+)\b(.*)$/i
 const MODEL_FILE_EXT_RE = /\.(?:md|ts|tsx|js|jsx|json|css|html|sqlite|db|txt|ya?ml)$/i
+const SKILL_PATH_STANDALONE_PREFIX_RE =
+  /^\s*(?:[-*•]\s+|\d+\.\s+)?(?:`|\*{1,2}|_{1,2}|["'])*\s*$/
+const SKILL_PATH_STANDALONE_SUFFIX_RE =
+  /^\s*(?:`|\*{1,2}|_{1,2}|["'])*(?:\s*\([^)\n]*\))?[\s.,;:]*$/
+const SKILL_DIRECTIVE_CLAUSE_RE = new RegExp(SKILL_DIRECTIVE_RE.source, 'i')
 
 const utf8Encoder = new TextEncoder()
 
@@ -352,6 +364,7 @@ function isSkillName(value: string): boolean {
   if (clean.includes('/') || clean.includes('\\')) return false
   if (MODEL_FILE_EXT_RE.test(clean)) return false
   if (isCliToolName(clean)) return false
+  if (NEVER_SKILL_NAMES.has(clean.toLowerCase())) return false
   return !GENERIC_SKILL_NAMES.has(clean.toLowerCase())
 }
 
@@ -366,6 +379,63 @@ function expandPathStart(text: string, index: number): number {
   let start = index
   while (start > 0 && /[A-Za-z0-9._\-\\/:]/.test(text[start - 1])) start -= 1
   return start
+}
+
+function parseSkillTokenFromPiece(piece: string): { token: string; relIndex: number } | undefined {
+  const tokenMatch = /^[\s*`"':]*([a-z0-9][a-z0-9._-]*)/i.exec(piece)
+  if (!tokenMatch) return undefined
+  const token = normalizeSkillName(tokenMatch[1])
+  const relIndex = Math.max(0, piece.indexOf(tokenMatch[1]))
+  const afterToken = piece.slice(relIndex + tokenMatch[1].length)
+  if (!/^[\s*`"'.,;:)\]]*(?:\([^)]*\)[\s*`"'.,;:)\]]*)?$/.test(afterToken)) return undefined
+  if (!isSkillName(token)) return undefined
+  return { token, relIndex }
+}
+
+function extractSkillsFromList(
+  rest: string,
+  restStartIndex: number,
+  add: (name: string, index: number) => void
+): void {
+  let cursor = 0
+  for (const piece of rest.split(/([,;|·])/)) {
+    const pieceStart = cursor
+    cursor += piece.length
+    if (/^[,;|·]$/.test(piece)) continue
+    const parsed = parseSkillTokenFromPiece(piece)
+    if (!parsed) continue
+    add(parsed.token, restStartIndex + pieceStart + parsed.relIndex)
+  }
+}
+
+function parseSingleSkillTokenLine(line: string): { token: string; index: number } | undefined {
+  const bullet = /^(\s*[-*•]\s+)(.+)$/.exec(line)
+  const body = bullet ? bullet[2] : line
+  const baseOffset = bullet ? bullet[1].length : 0
+  const match = /^`?([A-Za-z0-9][A-Za-z0-9._-]*)`?\s*(?:\([^)]*\))?\s*[.,;:]?\s*$/.exec(body)
+  if (!match) return undefined
+  const token = normalizeSkillName(match[1])
+  if (!isSkillName(token)) return undefined
+  const rel = body.indexOf(match[1])
+  return { token, index: baseOffset + Math.max(0, rel) }
+}
+
+function isPrescribedSkillPath(sourceText: string, pathStart: number, pathEnd: number): boolean {
+  const lineStart = sourceText.lastIndexOf('\n', Math.max(0, pathStart - 1)) + 1
+  const lineEndRaw = sourceText.indexOf('\n', pathEnd)
+  const lineEnd = lineEndRaw >= 0 ? lineEndRaw : sourceText.length
+  const lineText = sourceText.slice(lineStart, lineEnd)
+  if (SKILL_LABEL_AT_START_RE.test(lineText) || SKILL_LABEL_CUE_RE.test(lineText)) return true
+  const prefix = sourceText.slice(lineStart, pathStart)
+  const suffix = sourceText.slice(pathEnd, lineEnd)
+  if (
+    SKILL_PATH_STANDALONE_PREFIX_RE.test(prefix) &&
+    SKILL_PATH_STANDALONE_SUFFIX_RE.test(suffix)
+  ) {
+    return true
+  }
+  const { start, end } = findClauseBounds(sourceText, pathStart)
+  return SKILL_DIRECTIVE_CLAUSE_RE.test(sourceText.slice(start, end))
 }
 
 export function extractPrescribedSkillsFromText(
@@ -397,65 +467,47 @@ export function extractPrescribedSkillsFromText(
   for (const pathMatch of sourceText.matchAll(SKILL_PATH_RE)) {
     const idx = pathMatch.index ?? 0
     const pathStart = expandPathStart(sourceText, idx)
-    const fullPath = sourceText.slice(pathStart, idx + pathMatch[0].length)
+    const pathEnd = idx + pathMatch[0].length
+    if (!isPrescribedSkillPath(sourceText, pathStart, pathEnd)) continue
+    const fullPath = sourceText.slice(pathStart, pathEnd)
     add(pathMatch[1], fullPath, idx)
-  }
-
-  const loneBulletSkill = (line: string): { token: string; index: number } | undefined => {
-    const bullet = /^(\s*[-*•]\s+)(.+)$/.exec(line)
-    const body = bullet ? bullet[2] : line
-    const baseOffset = bullet ? bullet[1].length : 0
-    const match = /^`?([A-Za-z0-9][A-Za-z0-9._-]*)`?\s*[.,;:]?\s*$/.exec(body)
-    if (!match) return undefined
-    const token = normalizeSkillName(match[1])
-    if (!isSkillName(token)) return undefined
-    const rel = body.indexOf(match[1])
-    return { token, index: baseOffset + Math.max(0, rel) }
   }
 
   const lines = sourceText.split('\n')
   let lineOffset = 0
-  let previousNonEmpty = ''
+  let activeSkillList = false
   for (const rawLine of lines) {
     const line = rawLine.replace(/\r$/, '')
     const isBullet = /^\s*[-*•]\s+/.test(line)
-    const skillKeyword = /\bskills?\b/i.test(line)
-    const prevSkillHeader =
-      isBullet &&
-      /\bskills?\b/i.test(previousNonEmpty) &&
-      /:\s*\*{0,2}\s*$/.test(previousNonEmpty.trim())
-    if (skillKeyword) {
-      for (const inline of line.matchAll(
-        /\bskill(?:\s+(?:obrigat[oó]ri[ao]s?|indicad[ao]s?|reais?|nativas?))?\s*(?:[:=]\s*)?`([^`\n]+)`/gi
-      )) {
-        const token = inline[1].trim()
-        if (!token || token.includes('/') || token.includes('\\')) continue
-        add(token, undefined, lineOffset + (inline.index ?? 0))
-      }
-      const labelMatch = /\bskills?[^:\n]*:/i.exec(line)
-      if (labelMatch) {
-        const colonPos = line.indexOf(':', labelMatch.index)
-        const rest = line.slice(colonPos + 1)
-        const restStart = lineOffset + colonPos + 1
-        let cursor = 0
-        for (const piece of rest.split(/([,;|·])/)) {
-          const pieceStart = cursor
-          cursor += piece.length
-          if (/^[,;|·]$/.test(piece)) continue
-          const tokenMatch = /^[\s*`"']*([a-z0-9][a-z0-9._-]*)/i.exec(piece)
-          if (!tokenMatch) continue
-          const token = normalizeSkillName(tokenMatch[1])
-          const relInPiece = piece.indexOf(tokenMatch[1])
-          const afterToken = piece.slice(relInPiece + tokenMatch[1].length)
-          if (!/^[\s*`"'.,;:)\]]*(?:\([^)]*\)[\s*`"'.,;:)\]]*)?$/.test(afterToken)) continue
-          add(token, undefined, restStart + pieceStart + Math.max(0, relInPiece))
+    const label = SKILL_LABEL_AT_START_RE.exec(line) ?? SKILL_LABEL_CUE_RE.exec(line)
+    if (label) {
+      const restStart = (label.index ?? 0) + label[0].length
+      const rest = line.slice(restStart)
+      extractSkillsFromList(rest, lineOffset + restStart, (name, index) =>
+        add(name, undefined, index)
+      )
+      activeSkillList = rest.replace(/[\s*`"'.]/g, '').length === 0
+    } else if (activeSkillList && isBullet) {
+      const item = parseSingleSkillTokenLine(line)
+      if (item) add(item.token, undefined, lineOffset + item.index)
+    } else {
+      activeSkillList = false
+      for (const directive of line.matchAll(SKILL_DIRECTIVE_RE)) {
+        const start = directive.index ?? 0
+        const bounds = findClauseBounds(line, start)
+        const tailStart = start + directive[0].length
+        const tail = line.slice(tailStart, bounds.end)
+        extractSkillsFromList(tail, lineOffset + tailStart, (name, index) =>
+          add(name, undefined, index)
+        )
+        for (const tick of tail.matchAll(/`([^`\n]+)`/g)) {
+          const token = normalizeSkillName(tick[1])
+          if (!isSkillName(token)) continue
+          const rel = tailStart + (tick.index ?? 0)
+          add(token, undefined, lineOffset + rel)
         }
       }
-    } else if (prevSkillHeader) {
-      const item = loneBulletSkill(line)
-      if (item) add(item.token, undefined, lineOffset + item.index)
     }
-    if (line.trim()) previousNonEmpty = line
     lineOffset += rawLine.length + 1
   }
   return hits
