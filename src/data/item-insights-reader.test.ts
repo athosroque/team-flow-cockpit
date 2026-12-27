@@ -1770,6 +1770,34 @@ Skills: tdd-workflow, web-design-guidelines, verify-changes`
   ])
 })
 
+test('Item 185: exemplos de edge case com caminhos SKILL.md em prosa não viram skills prescritas', () => {
+  const spec = `# Item 999 — Onda 1
+- **Leitura inicial obrigatória (1ª chamada):** leia \`docs/CODEBASE_MAP.md\` e as skills:
+  - \`C:\\Users\\dev\\.agents\\skills\\clean-code\\SKILL.md\`
+  - \`C:\\Users\\dev\\.agents\\skills\\tdd-workflow\\SKILL.md\`
+1. **Eliminar falsos positivos de skills:**
+   - **Edge cases obrigatórios nos testes:**
+     - Spec mencionando \`clean-code/SKILL.md\`, \`web-design-guidelines/SKILL.md\` e \`verify-changes/SKILL.md\` → retorna exatamente 3 skills.
+     - Skill real de 1 palavra referenciada por caminho explícito \`skills/debug/SKILL.md\` ou \`skills/plan/SKILL.md\` → capturada corretamente.`
+  const names = extractPrescribedSkillsFromText(spec, 'task-spec')
+    .map((entry) => entry.name)
+    .sort()
+  assert.deepEqual(names, ['clean-code', 'tdd-workflow'])
+  assert.deepEqual(
+    extractPrescribedSkillsFromText(
+      'Skills:\n- `skills/debug/SKILL.md`\n- `skills/plan/SKILL.md`',
+      'task-spec'
+    ).map((entry) => entry.name),
+    ['debug', 'plan']
+  )
+  assert.deepEqual(
+    extractPrescribedSkillsFromText('- Skill indicada: `clean-code/SKILL.md` (opcional)', 'task-spec').map(
+      (entry) => entry.name
+    ),
+    ['clean-code']
+  )
+})
+
 test('item-insights-parser: distribuição de tempo usa união de intervalos e nunca excede o tempo efetivo', () => {
   const MIN = 60_000
   const parallel = computeItemTimeBreakdown({

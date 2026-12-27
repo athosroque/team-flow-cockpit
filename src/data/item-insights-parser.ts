@@ -188,6 +188,11 @@ const NEGATIVE_HEADER_RE =
 const STAGE_HEADING_RE =
   /^\s*(?:#{2,6}\s+(?:\*\*)?|[-*]\s+\*\*|\*\*)\s*Est[aá]gio\s*(\d+)\b(.*)$/i
 const MODEL_FILE_EXT_RE = /\.(?:md|ts|tsx|js|jsx|json|css|html|sqlite|db|txt|ya?ml)$/i
+const SKILL_PATH_STANDALONE_PREFIX_RE =
+  /^\s*(?:[-*•]\s+|\d+\.\s+)?(?:`|\*{1,2}|_{1,2}|["'])*\s*$/
+const SKILL_PATH_STANDALONE_SUFFIX_RE =
+  /^\s*(?:`|\*{1,2}|_{1,2}|["'])*(?:\s*\([^)\n]*\))?[\s.,;:]*$/
+const SKILL_DIRECTIVE_CLAUSE_RE = new RegExp(SKILL_DIRECTIVE_RE.source, 'i')
 
 const utf8Encoder = new TextEncoder()
 
@@ -415,6 +420,24 @@ function parseSingleSkillTokenLine(line: string): { token: string; index: number
   return { token, index: baseOffset + Math.max(0, rel) }
 }
 
+function isPrescribedSkillPath(sourceText: string, pathStart: number, pathEnd: number): boolean {
+  const lineStart = sourceText.lastIndexOf('\n', Math.max(0, pathStart - 1)) + 1
+  const lineEndRaw = sourceText.indexOf('\n', pathEnd)
+  const lineEnd = lineEndRaw >= 0 ? lineEndRaw : sourceText.length
+  const lineText = sourceText.slice(lineStart, lineEnd)
+  if (SKILL_LABEL_AT_START_RE.test(lineText) || SKILL_LABEL_CUE_RE.test(lineText)) return true
+  const prefix = sourceText.slice(lineStart, pathStart)
+  const suffix = sourceText.slice(pathEnd, lineEnd)
+  if (
+    SKILL_PATH_STANDALONE_PREFIX_RE.test(prefix) &&
+    SKILL_PATH_STANDALONE_SUFFIX_RE.test(suffix)
+  ) {
+    return true
+  }
+  const { start, end } = findClauseBounds(sourceText, pathStart)
+  return SKILL_DIRECTIVE_CLAUSE_RE.test(sourceText.slice(start, end))
+}
+
 export function extractPrescribedSkillsFromText(
   text: string | null | undefined,
   source: 'task-spec' | 'manifesto'
@@ -444,7 +467,9 @@ export function extractPrescribedSkillsFromText(
   for (const pathMatch of sourceText.matchAll(SKILL_PATH_RE)) {
     const idx = pathMatch.index ?? 0
     const pathStart = expandPathStart(sourceText, idx)
-    const fullPath = sourceText.slice(pathStart, idx + pathMatch[0].length)
+    const pathEnd = idx + pathMatch[0].length
+    if (!isPrescribedSkillPath(sourceText, pathStart, pathEnd)) continue
+    const fullPath = sourceText.slice(pathStart, pathEnd)
     add(pathMatch[1], fullPath, idx)
   }
 
