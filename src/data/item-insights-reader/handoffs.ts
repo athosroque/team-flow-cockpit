@@ -19,11 +19,6 @@ import {
   type DomainRecordInfo
 } from './store'
 
-export interface MentionSource {
-  text: string
-  createdAtMs?: number
-}
-
 function maxFinite(values: ReadonlyArray<number | undefined>): number | undefined {
   const valid = values.filter(
     (value): value is number => typeof value === 'number' && Number.isFinite(value)
@@ -146,53 +141,6 @@ export function resolveInsightParticipants(args: {
   return result
 }
 
-function foldText(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
-function identityVariants(tokens: readonly string[]): string[] {
-  const variants: string[] = []
-  for (const raw of tokens) {
-    const folded = foldText(raw).trim()
-    if (folded.length < 3) continue
-    if (!variants.includes(folded)) variants.push(folded)
-    const spaced = folded.replace(/[-_]+/g, ' ').trim()
-    if (spaced !== folded && spaced.length >= 3 && !variants.includes(spaced)) variants.push(spaced)
-  }
-  return variants
-}
-
-function mentionsIdentity(text: string, variants: readonly string[]): boolean {
-  if (!text.trim() || variants.length === 0) return false
-  const folded = foldText(text)
-  for (const variant of variants) {
-    const words = variant.split(/\s+/).filter(Boolean)
-    if (words.length === 0) continue
-    const pattern = new RegExp(
-      `(?:^|[^a-z0-9_-])${words.map((word) => escapeRegExp(word)).join('[\\s_-]+')}(?=$|[^a-z0-9_-])`,
-      'i'
-    )
-    if (pattern.test(folded)) return true
-  }
-  return false
-}
-
-function isValidatorBotIdentity(bot: ItemInsightBotIdentity): boolean {
-  return (
-    isValidatorIdentity(bot.name) ||
-    isValidatorIdentity(bot.folder) ||
-    isValidatorIdentity(bot.id) ||
-    isValidatorFolder(bot.folder)
-  )
-}
-
 export function augmentInsightHandoffs(args: {
   handoffs: readonly ItemInsightHandoff[]
   validators: readonly ValidatorSessionParticipation[]
@@ -206,9 +154,6 @@ export function augmentInsightHandoffs(args: {
   ownerBotName?: string
   ownerRootSessions: readonly string[]
   dispatchWorkspaceByLower: ReadonlyMap<string, string>
-  closedAtMs?: number
-  windowEndMs: number
-  mentions: readonly MentionSource[]
 }): ItemInsightHandoff[] {
   const result: ItemInsightHandoff[] = args.handoffs.map((handoff) => ({
     ...handoff,
@@ -398,64 +343,6 @@ export function augmentInsightHandoffs(args: {
     })
     result.push(handoff)
     register(handoff)
-  }
-
-  const represented = new Set<string>()
-  const addRepresented = (...values: Array<string | undefined>): void => {
-    for (const value of values) {
-      const clean = nonEmptyString(value)?.toLowerCase()
-      if (clean) represented.add(clean)
-    }
-  }
-  addRepresented(args.ownerBotId, args.ownerBotName)
-  for (const handoff of result) {
-    addRepresented(
-      handoff.targetBotId,
-      handoff.botId,
-      handoff.targetBotName,
-      handoff.targetBotFolder
-    )
-  }
-  for (const bot of args.bots) {
-    if (!bot) continue
-    const variants = identityVariants([bot.name ?? '', bot.folder ?? '', bot.id])
-    if (variants.length === 0) continue
-    const botValues = [bot.id, bot.name, bot.folder].map((value) => value?.trim().toLowerCase()).filter(Boolean)
-    if (botValues.some((value) => represented.has(value))) continue
-    let matchedAtMs: number | undefined
-    for (const mention of args.mentions) {
-      if (!mentionsIdentity(mention.text, variants)) continue
-      if (
-        mention.createdAtMs !== undefined &&
-        Number.isFinite(mention.createdAtMs) &&
-        (matchedAtMs === undefined || mention.createdAtMs < matchedAtMs)
-      ) {
-        matchedAtMs = mention.createdAtMs
-      } else if (matchedAtMs === undefined) {
-        matchedAtMs = args.closedAtMs ?? args.windowEndMs
-      }
-    }
-    if (matchedAtMs === undefined) continue
-    const role = isValidatorBotIdentity(bot) ? 'validator' : 'handoff'
-    const completedAtMs = maxFinite([args.closedAtMs, matchedAtMs]) ?? matchedAtMs
-    const id = `bot:${bot.id || bot.name || bot.folder}`
-    const targetBotId = nonEmptyString(bot.id)
-    const targetBotName = nonEmptyString(bot.name) ?? targetBotId
-    const targetBotFolder = nonEmptyString(bot.folder)
-    const targetBotHostId = nonEmptyString(bot.hostId)
-    result.push({
-      id,
-      role,
-      ...(targetBotId ? { targetBotId, botId: targetBotId } : {}),
-      ...(targetBotName ? { targetBotName } : {}),
-      ...(targetBotFolder ? { targetBotFolder } : {}),
-      ...(targetBotHostId ? { targetBotHostId, hostId: targetBotHostId } : {}),
-      createdAtMs: matchedAtMs,
-      completedAtMs,
-      workerDispatchIds: [],
-      workers: []
-    })
-    for (const value of botValues) represented.add(value)
   }
 
   return result.sort(

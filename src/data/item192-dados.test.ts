@@ -618,6 +618,275 @@ test('Item 192 taskGroups: prioriza handoff, workers e validador sobre o checkli
   }
 })
 
+test('Item 192 bug 1: menções textuais a outros bots não contaminam participants nem handoffs', async () => {
+  const fx = createFixture({ withOpencode: false })
+  try {
+    const ownerSession = '11111111-1922-4111-8111-111111111111'
+    const devSession = '22222222-1922-4222-8222-222222222222'
+    const valSession = '33333333-1922-4333-8333-333333333333'
+    insertBotRecord(fx, { folder: 'team-lead', id: 'bot-team-lead', name: 'Team lead' })
+    insertBotRecord(fx, { folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev' })
+    insertBotRecord(fx, {
+      folder: 'validador-entregas',
+      id: 'bot-val',
+      name: 'Validador-Entregas'
+    })
+    const citados = [
+      { folder: 'frontend', id: 'bot-frontend', name: 'Frontend' },
+      { folder: 'auditor', id: 'bot-auditor', name: 'Auditor' },
+      { folder: 'weblab', id: 'bot-weblab', name: 'WebLab' },
+      { folder: 'repo-xeon', id: 'bot-repo-xeon', name: 'Repo-Xeon' },
+      { folder: 'curriculo', id: 'bot-curriculo', name: 'Currículo' },
+      { folder: 'pentest-xeon', id: 'bot-pentest-xeon', name: 'Pentest-Xeon' }
+    ]
+    for (const bot of citados) insertBotRecord(fx, bot)
+    const citadosText = citados.map((bot) => bot.name).join(', ')
+    insertItem(fx, {
+      uid: 'uid-192-bug1',
+      number: 196,
+      ownerBotId: 'bot-team-lead',
+      chatId: ownerSession,
+      title: 'Contaminação por menção',
+      description: `Spec técnica citando ${citadosText} como exemplos de ambiente.`,
+      closeNote: `Validação aprovada por Validador-Entregas. Contexto menciona ${citadosText}.`,
+      status: 'done',
+      createdAtMs: T(10, 0, 0),
+      closedAtMs: T(10, 30, 0),
+      updatedAtMs: T(10, 30, 0),
+      lastActivityAtMs: T(10, 30, 0)
+    })
+    insertEvent(fx, {
+      id: 19201,
+      uid: 'uid-192-bug1',
+      kind: 'commented',
+      data: { text: `Comentário mencionando ${citadosText} sem vínculo factual.` },
+      createdAtMs: T(10, 15, 0)
+    })
+    insertLink(fx, 'uid-192-bug1', 'file', 'file:msg_handoff196')
+    insertMessage(fx, {
+      id: 'msg_handoff196',
+      from: `orca_session_id:${ownerSession}`,
+      to: `orca_session_id:${devSession}`,
+      subject: 'Delegar execução — Item #196',
+      body: `Não delegar para ${citadosText}.`,
+      type: 'handoff',
+      createdAtMs: T(10, 5, 0)
+    })
+    insertDelegation(fx, {
+      source: ownerSession,
+      target: devSession,
+      messageId: 'msg_handoff196',
+      lastAtMs: T(10, 5, 0)
+    })
+    insertDomainRecord(fx, devSession, {
+      provider: 'opencode',
+      location: { launchDirectory: 'C:\\Users\\u\\.orca\\bots\\orca-dev' }
+    })
+    insertDomainRecord(fx, valSession, {
+      provider: 'opencode',
+      location: { launchDirectory: 'C:\\Users\\u\\.orca\\bots\\validador-entregas' }
+    })
+    insertMessage(fx, {
+      id: 'msg_val196',
+      from: `orca_session_id:${devSession}`,
+      to: `orca_session_id:${valSession}`,
+      subject: 'Validar entrega — Item #196',
+      body: 'Pronto para revisão.',
+      type: 'handoff',
+      createdAtMs: T(10, 25, 0)
+    })
+    insertDelegation(fx, {
+      source: devSession,
+      target: valSession,
+      messageId: 'msg_val196',
+      lastAtMs: T(10, 25, 0)
+    })
+
+    const result = await readItemInsights(
+      { itemNumber: 196 },
+      { paths: fx.paths, nowMs: T(11, 0, 0), homedir: fx.dir }
+    )
+    assert.equal(result.found, true)
+    assert.deepEqual(
+      result.participants?.map((participant) => participant.name),
+      ['Team lead', 'Orca-Dev', 'Validador-Entregas']
+    )
+    assert.equal(
+      result.handoffs?.some((handoff) => handoff.id.startsWith('bot:')),
+      false
+    )
+    for (const bot of citados) {
+      assert.equal(
+        result.participants?.some(
+          (participant) =>
+            participant.id === bot.id ||
+            participant.name === bot.name ||
+            participant.folder === bot.folder
+        ),
+        false
+      )
+      assert.equal(
+        result.handoffs?.some(
+          (handoff) =>
+            handoff.targetBotId === bot.id ||
+            handoff.targetBotName === bot.name ||
+            handoff.targetBotFolder === bot.folder
+        ),
+        false
+      )
+    }
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test('Item 192 bug 2: taskGroups ignora sessões históricas de validador de outros itens', async () => {
+  const fx = createFixture({ withOpencode: false })
+  try {
+    const ownerSession = '11111111-1923-4111-8111-111111111111'
+    const devSession = '22222222-1923-4222-8222-222222222222'
+    const valSession = '33333333-1923-4333-8333-333333333333'
+    const wSession = '44444444-1923-4444-8444-444444444444'
+    const historicValidators = [
+      '55555555-1923-4555-8555-555555555555',
+      '66666666-1923-4666-8666-666666666666',
+      '77777777-1923-4777-8777-777777777777'
+    ]
+    insertBotRecord(fx, { folder: 'team-lead', id: 'bot-team-lead', name: 'Team lead' })
+    insertBotRecord(fx, { folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev' })
+    insertBotRecord(fx, {
+      folder: 'validador-entregas',
+      id: 'bot-val',
+      name: 'Validador-Entregas'
+    })
+    insertItem(fx, {
+      uid: 'uid-192-bug2',
+      number: 197,
+      ownerBotId: 'bot-team-lead',
+      chatId: ownerSession,
+      title: 'Checklists históricos de validador',
+      status: 'done',
+      createdAtMs: T(10, 0, 0),
+      closedAtMs: T(10, 40, 0),
+      updatedAtMs: T(10, 40, 0),
+      lastActivityAtMs: T(10, 40, 0)
+    })
+    insertLink(fx, 'uid-192-bug2', 'file', 'file:msg_handoff197')
+    insertMessage(fx, {
+      id: 'msg_handoff197',
+      from: `orca_session_id:${ownerSession}`,
+      to: `orca_session_id:${devSession}`,
+      subject: 'Delegar execução — Item #197',
+      type: 'handoff',
+      createdAtMs: T(10, 5, 0)
+    })
+    insertDelegation(fx, {
+      source: ownerSession,
+      target: devSession,
+      messageId: 'msg_handoff197',
+      lastAtMs: T(10, 5, 0)
+    })
+    insertDomainRecord(fx, devSession, {
+      provider: 'opencode',
+      location: { launchDirectory: 'C:\\Users\\u\\.orca\\bots\\orca-dev' }
+    })
+    insertDomainRecord(fx, valSession, {
+      provider: 'opencode',
+      location: { launchDirectory: 'C:\\Users\\u\\.orca\\bots\\validador-entregas' }
+    })
+    for (const historic of historicValidators) {
+      insertDomainRecord(fx, historic, {
+        provider: 'opencode',
+        location: { launchDirectory: 'C:\\Users\\u\\.orca\\bots\\validador-entregas' }
+      })
+    }
+    insertTask(fx, { id: 'task_197', title: 'Onda 1A: Entrega' })
+    insertContext(fx, {
+      id: 'ctx_w197',
+      taskId: 'task_197',
+      sessionId: wSession,
+      creatorSessionId: devSession,
+      status: 'completed',
+      dispatchedAtMs: T(10, 10, 0),
+      completedAtMs: T(10, 20, 0),
+      originRef: 'bot-item:uid-192-bug2'
+    })
+    insertMessage(fx, {
+      id: 'msg_val197',
+      from: `orca_session_id:${devSession}`,
+      to: `orca_session_id:${valSession}`,
+      subject: 'Validar entrega — Item #197',
+      body: 'Item #197 pronto para revisão.',
+      type: 'handoff',
+      createdAtMs: T(10, 25, 0)
+    })
+    insertDelegation(fx, {
+      source: devSession,
+      target: valSession,
+      messageId: 'msg_val197',
+      lastAtMs: T(10, 25, 0)
+    })
+    insertSessionTaskChecklist(fx, {
+      sessionId: ownerSession,
+      toolName: 'todowrite',
+      input: { todos: [{ content: 'Cadastrar item', status: 'completed' }] }
+    })
+    insertSessionTaskChecklist(fx, {
+      sessionId: devSession,
+      toolName: 'update_steps',
+      input: { steps: [{ title: 'Coordenar execução', status: 'done' }] }
+    })
+    insertSessionTaskChecklist(fx, {
+      sessionId: wSession,
+      toolName: 'todowrite',
+      input: { todos: [{ content: 'Implementar dados', status: 'completed' }] }
+    })
+    insertSessionTaskChecklist(fx, {
+      sessionId: valSession,
+      toolName: 'update_steps',
+      input: { steps: [{ title: 'Validar entrega', status: 'done' }] }
+    })
+    for (const [index, historic] of historicValidators.entries()) {
+      insertSessionTaskChecklist(fx, {
+        sessionId: historic,
+        toolName: 'update_steps',
+        input: { steps: [{ title: `Checklist histórico ${index + 1}`, status: 'done' }] }
+      })
+    }
+
+    const result = await readItemInsights(
+      { itemNumber: 197 },
+      { paths: fx.paths, nowMs: T(11, 0, 0), homedir: fx.dir }
+    )
+    assert.equal(result.found, true)
+    const validatorGroups = (result.taskGroups ?? []).filter(
+      (group) => group.actorKind === 'validator'
+    )
+    assert.equal(validatorGroups.length, 1)
+    assert.equal(validatorGroups[0]?.sessionId, valSession)
+    assert.equal(validatorGroups[0]?.actorLabel, 'Validador-Entregas')
+    for (const historic of historicValidators) {
+      assert.equal(
+        (result.taskGroups ?? []).some((group) => group.sessionId === historic),
+        false
+      )
+    }
+    assert.deepEqual(
+      (result.taskGroups ?? []).map((group) => [group.actorKind, group.actorLabel, group.phaseLabel]),
+      [
+        ['handoff', 'Orca-Dev', 'Coordenação'],
+        ['worker', 'W1', undefined],
+        ['validator', 'Validador-Entregas', 'Validação'],
+        ['owner', 'Team lead', 'Abertura']
+      ]
+    )
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
 test('Item 192 costBreakdown: sharedHomeExcluded/excludedHomeCount preservados pelo codec S5', () => {
   const breakdown = {
     opencode: {

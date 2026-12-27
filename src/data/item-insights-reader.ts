@@ -966,33 +966,6 @@ function collectItemInsights(ctx: {
     dispatchWorkspaceByLower,
     completedAtBySession
   })
-  const mentionSources: Array<{ text: string; createdAtMs?: number }> = []
-  for (const event of events) {
-    const strings: string[] = []
-    collectNestedStrings(event.data, strings)
-    for (const text of strings) {
-      mentionSources.push({
-        text,
-        ...(event.createdAtMs !== undefined ? { createdAtMs: event.createdAtMs } : {})
-      })
-    }
-  }
-  const fallbackMentionAt =
-    closedAtMs ?? positiveMs(itemRow?.last_activity_at) ?? effectiveWindowEndMs
-  const closeNoteText = nonEmptyString(itemRow?.close_note)
-  if (closeNoteText) mentionSources.push({ text: closeNoteText, createdAtMs: fallbackMentionAt })
-  for (const text of [nonEmptyString(itemRow?.description), nonEmptyString(itemRow?.title)]) {
-    if (text) mentionSources.push({ text, createdAtMs: fallbackMentionAt })
-  }
-  for (const message of messagesById.values()) {
-    const text = [message.subject, message.body].filter(Boolean).join(' ')
-    if (text) {
-      mentionSources.push({
-        text,
-        ...(message.createdAtMs !== undefined ? { createdAtMs: message.createdAtMs } : {})
-      })
-    }
-  }
   const handoffs = augmentInsightHandoffs({
     handoffs: baseHandoffs,
     validators: validatorParticipations,
@@ -1005,10 +978,7 @@ function collectItemInsights(ctx: {
     ...(ownerBotId ? { ownerBotId } : {}),
     ...(ownerBotName ? { ownerBotName } : {}),
     ownerRootSessions,
-    dispatchWorkspaceByLower,
-    ...(closedAtMs !== undefined ? { closedAtMs } : {}),
-    windowEndMs: effectiveWindowEndMs,
-    mentions: mentionSources
+    dispatchWorkspaceByLower
   })
   const participants = resolveInsightParticipants({
     ...(ownerBotId ? { ownerBotId } : {}),
@@ -1225,8 +1195,7 @@ function collectItemInsights(ctx: {
     ...(ownerBotId ? { ownerBotId } : {}),
     ...(ownerBotName ? { ownerBotName } : {}),
     handoffs,
-    workers,
-    domainRecords
+    workers
   })
   const unavailableList = unavailable.list()
   return {

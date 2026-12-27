@@ -8,13 +8,8 @@ import {
   normalizeTaskSessionId,
   readSessionTaskChecklistsFromDatabase
 } from '../session-tasks'
-import { isValidatorSessionRecord } from './telemetry'
 import { isValidatorHandoffRecord } from './handoffs'
-import {
-  nonEmptyString,
-  type DomainRecordInfo,
-  type SqliteDatabase
-} from './store'
+import { nonEmptyString, type SqliteDatabase } from './store'
 
 export function buildInsightTaskGroups(args: {
   domainDb: SqliteDatabase | null
@@ -23,7 +18,6 @@ export function buildInsightTaskGroups(args: {
   ownerBotName?: string
   handoffs: readonly ItemInsightHandoff[]
   workers: readonly ItemInsightWorker[]
-  domainRecords: ReadonlyMap<string, DomainRecordInfo>
 }): ItemInsightTaskGroup[] {
   const sessionIds: string[] = []
   const pushSessionId = (value: string | undefined): void => {
@@ -36,9 +30,6 @@ export function buildInsightTaskGroups(args: {
   }
   for (const worker of args.workers) {
     pushSessionId(worker.sessionId)
-  }
-  for (const info of args.domainRecords.values()) {
-    if (isValidatorSessionRecord(info)) pushSessionId(info.sessionId)
   }
   if (sessionIds.length === 0) return []
   const checklists = readSessionTaskChecklistsFromDatabase(args.domainDb, sessionIds)
@@ -109,28 +100,6 @@ export function buildInsightTaskGroups(args: {
       ...(phaseLabel ? { phaseLabel } : {}),
       ...(worker.sessionId ? { sessionId: worker.sessionId } : {}),
       dispatchId: worker.dispatchId,
-      tasks
-    })
-  }
-
-  for (const info of args.domainRecords.values()) {
-    if (!isValidatorSessionRecord(info)) continue
-    const already = args.handoffs.some(
-      (handoff) =>
-        isValidatorHandoffRecord(handoff) &&
-        normalizeTaskSessionId(handoff.sessionId ?? handoff.chatId ?? '') ===
-          normalizeTaskSessionId(info.sessionId)
-    )
-    if (already) continue
-    const tasks = checklistFor(info.sessionId)
-    if (!tasks) continue
-    const actorLabel =
-      nonEmptyString(info.botName) ?? nonEmptyString(info.botFolder) ?? 'Validador'
-    addGroup(validatorGroups, {
-      actorLabel,
-      actorKind: 'validator',
-      phaseLabel: 'Validação',
-      sessionId: info.sessionId,
       tasks
     })
   }
