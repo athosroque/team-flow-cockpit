@@ -398,7 +398,7 @@ test('item-insights-reader: fluxo completo com workers, manifesto, skills, valid
     assert.equal(w1.dispatchId, 'ctx_a1')
     assert.equal(w1.source, 'item-link')
     assert.equal(w1.ordinal, 1)
-    assert.equal(w1.workerLabel, 'Worker #1')
+    assert.equal(w1.workerLabel, 'W1')
     assert.equal(w1.sessionId, session1)
     assert.equal(w1.cleanTitle, 'Markup, estado e interação')
     assert.equal(w1.inProgress, undefined)
@@ -422,13 +422,14 @@ test('item-insights-reader: fluxo completo com workers, manifesto, skills, valid
     assert.equal(w3.source, 'event-ref')
     assert.equal(w3.stageLabel, 'Micro-fix')
     assert.equal(w3.ordinal, 3)
-    assert.equal(w3.workerLabel, 'Worker #3')
+    assert.equal(w3.workerLabel, 'W3')
     assert.equal(w4.dispatchId, 'ctx_d4')
     assert.equal(w4.source, 'input')
     assert.equal(w4.stageLabel, 'Paralelo A')
     assert.equal(w4.ordinal, 4)
     assert.equal(w4.cleanTitle, 'documentação')
-    assert.equal(result.handoffs?.length, 0)
+    assert.equal(result.handoffs?.length, 1)
+    assert.equal(result.handoffs?.[0]?.role, 'validator')
 
     assert.equal(result.triage.found, true)
     assert.equal(result.triage.hasFormalManifesto, true)
@@ -500,7 +501,7 @@ test('item-insights-reader: fluxo completo com workers, manifesto, skills, valid
     assert.ok(longPaths.includes('frontend-design'))
     for (const entry of result.skills.longReads) {
       assert.equal(entry.count, 1)
-      assert.deepEqual(entry.sources, ['W#1'])
+      assert.deepEqual(entry.sources, ['W1'])
     }
     assert.ok(JSON.stringify(result).length < 30_000)
 

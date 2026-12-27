@@ -271,7 +271,7 @@ export function buildDrawerItemInsightsPhases() {
             count: 1,
             attrIncludes: {
               title:
-                'Bots participantes: Orca-Insights (dono) · Orca-Dev (executor) · Orca-Validador (validador)'
+                'Bots participantes: Team lead (dono) · Orca-Dev (executor) · Validador-Entregas (validador)'
             }
           },
           {
@@ -279,7 +279,7 @@ export function buildDrawerItemInsightsPhases() {
             selector: '.done-participant-avatar[data-participant-role="owner"]',
             count: 1,
             attrs: { 'data-participant-tone': 'blue' },
-            attrIncludes: { title: 'Orca-Insights (dono)' }
+            attrIncludes: { title: 'Team lead (dono)' }
           },
           {
             id: 'finalizados-participants-executor',
@@ -293,7 +293,7 @@ export function buildDrawerItemInsightsPhases() {
             selector: '.done-participant-avatar[data-participant-role="validator"]',
             count: 1,
             attrs: { 'data-participant-tone': 'purple' },
-            attrIncludes: { title: 'Orca-Validador (validador)' }
+            attrIncludes: { title: 'Validador-Entregas (validador)' }
           },
           {
             id: 'finalizados-duration',
@@ -349,15 +349,28 @@ export function buildDrawerItemInsightsPhases() {
             attrs: { 'data-ci-health': 'passed', 'data-ci-normalized': '1' }
           },
           {
+            id: 'done-drawer-resolved-pr-merged',
+            selector: '.drawer .drawer-meta-pr',
+            count: 1,
+            textIncludes: ['PR #172 · Mergeado', '✓ CI aprovado'],
+            textNotIncludes: ['PR pendente', 'checks: pendentes', '… checks', '~']
+          },
+          {
+            id: 'done-drawer-no-pr-pending',
+            selector: '.drawer:not([hidden])',
+            count: 1,
+            textNotIncludes: ['PR pendente']
+          },
+          {
             id: 'done-drawer-participants-cell',
             selector: '.drawer .drawer-meta-cell[data-dom-key="prop:flow:Bots participantes"]',
             count: 1,
             textIncludes: [
               'Bots participantes',
-              'Orca-Insights',
+              'Team lead',
               '→',
               'Orca-Dev',
-              'Orca-Validador'
+              'Validador-Entregas'
             ]
           },
           {
@@ -401,7 +414,53 @@ export function buildDrawerItemInsightsPhases() {
             selector: '.drawer .drawer-participant[data-participant-role="validator"]',
             count: 1,
             attrs: { 'data-participant-tone': 'purple' },
-            attrIncludes: { title: 'Orca-Validador (validador)' }
+            attrIncludes: { title: 'Validador-Entregas (validador)' }
+          },
+          {
+            id: 'done-drawer-task-groups-slot',
+            selector: '.drawer [data-task-checklist-groups="1"] .drawer-task-group',
+            count: 3,
+            textIncludes: [
+              'Orca-Dev',
+              'W1',
+              'Validador-Entregas',
+              'Implementar resolvedPr e taskGroups',
+              'Integrar dados de PR resolvido',
+              'Revisar PR #172'
+            ],
+            textNotIncludes: ['Abrir entrega do Item 172']
+          },
+          {
+            id: 'done-drawer-task-group-handoff',
+            selector: '.drawer .drawer-task-group[data-task-group-kind="handoff"]',
+            count: 1,
+            attrIncludes: { 'data-task-group-actor': 'Orca-Dev' },
+            textIncludes: ['Implementar resolvedPr e taskGroups']
+          },
+          {
+            id: 'done-drawer-task-group-worker',
+            selector: '.drawer .drawer-task-group[data-task-group-kind="worker"]',
+            count: 1,
+            attrIncludes: { 'data-task-group-actor': 'W1' },
+            textIncludes: ['Integrar dados de PR resolvido', 'Conferir Gantt até fechamento']
+          },
+          {
+            id: 'done-drawer-task-group-validator',
+            selector: '.drawer .drawer-task-group[data-task-group-kind="validator"]',
+            count: 1,
+            attrIncludes: { 'data-task-group-actor': 'Validador-Entregas' },
+            textIncludes: ['Revisar PR #172', 'Validar Rodapé Concluído']
+          },
+          {
+            id: 'done-drawer-task-group-owner-hidden',
+            selector: '.drawer [data-task-group-kind="owner"]',
+            maxCount: 0
+          },
+          {
+            id: 'done-drawer-task-group-badges',
+            selector: '.drawer .drawer-task-group .task-checklist-badge',
+            count: 3,
+            textIncludes: ['Orca-Dev', 'W1', 'Validador-Entregas']
           },
           {
             id: 'done-drawer-time-brt',
@@ -420,14 +479,15 @@ export function buildDrawerItemInsightsPhases() {
             id: 'done-drawer-exec-graph-chain',
             selector: '.drawer [data-exec-graph] [data-exec-graph-chain="1"]',
             count: 1,
-            textIncludes: ['Orca-Insights', 'Orca-Dev', 'Orca-Validador']
+            textIncludes: ['Team lead', 'Orca-Dev', 'Validador-Entregas']
           },
           {
             id: 'done-drawer-exec-graph-gantt',
             selector: '.drawer [data-exec-graph] [data-exec-gantt="1"]',
             count: 1,
             attrs: { 'data-exec-gantt-rows': '4', 'data-exec-gantt-pause': '0' },
-            textIncludes: ['BRT', 'R1 · Onda 1A', 'R2 · Validador'],
+            attrIncludes: { 'data-exec-gantt-window': '14:40 BRT' },
+            textIncludes: ['BRT', 'W1 · Onda 1A', 'W2 · Validador'],
             textNotIncludes: ['4..', 'Concluído · Concluído']
           },
           {
@@ -452,7 +512,7 @@ export function buildDrawerItemInsightsPhases() {
             id: 'done-drawer-gantt-label-short',
             selector: '.drawer .exec-graph-gantt .exec-graph-gantt-label',
             count: 4,
-            textIncludes: ['R1 · Onda 1A', 'R2 · Validador', 'Orca-Validador'],
+            textIncludes: ['W1 · Onda 1A', 'W2 · Validador', 'Validador-Entregas'],
             textNotIncludes: ['4..', 'Validar R1', 'Validar R2']
           },
           {
@@ -479,36 +539,36 @@ export function buildDrawerItemInsightsPhases() {
             id: 'done-drawer-exec-graph-validators',
             selector: '.drawer [data-exec-node-kind="validator"]',
             count: 3,
-            textIncludes: ['Orca-Validador']
+            textIncludes: ['Validador-Entregas']
           },
           {
             id: 'done-drawer-chain-validator-role',
             selector: '.drawer .exec-graph-chain-chip[data-exec-node-kind="validator"]',
             count: 1,
-            attrs: { 'data-exec-node-role': 'Validador (R1)', 'data-tone': 'green' }
+            attrs: { 'data-exec-node-role': 'Validador (W1)', 'data-tone': 'purple' }
           },
           {
             id: 'done-drawer-gantt-validator-r1',
             selector: '.drawer [data-exec-gantt-row="validator:sess-done-val-r1"]',
             count: 1,
-            attrs: { 'data-exec-node-role': 'Validador (R1)', 'data-tone': 'purple' }
+            attrs: { 'data-exec-node-role': 'Validador (W1)', 'data-tone': 'purple' }
           },
           {
             id: 'done-drawer-gantt-validator-r2',
             selector: '.drawer [data-exec-gantt-row="validator:sess-done-val-r2"]',
             count: 1,
-            attrs: { 'data-exec-node-role': 'Validador (R2)', 'data-tone': 'purple' }
+            attrs: { 'data-exec-node-role': 'Validador (W2)', 'data-tone': 'purple' }
           },
           {
             id: 'done-drawer-exec-graph-full-names',
             selector: '.drawer [data-exec-graph]',
             count: 1,
             textIncludes: [
-              'Orca-Insights',
+              'Team lead',
               'Orca-Dev',
-              'Orca-Validador',
-              'R1 · Onda 1A',
-              'R2 · Validador'
+              'Validador-Entregas',
+              'W1 · Onda 1A',
+              'W2 · Validador'
             ],
             textNotIncludes: ['4..', 'Concluído · Concluído']
           },
@@ -554,6 +614,20 @@ export function buildDrawerItemInsightsPhases() {
             selector: '.drawer:not([hidden])',
             count: 1,
             textNotIncludes: ['Próximo passo', 'Next step']
+          },
+          {
+            id: 'done-drawer-footer-done',
+            selector: '.drawer .drawer-footer',
+            count: 1,
+            textIncludes: ['Concluído', 'Copiar resumo'],
+            textNotIncludes: ['Ativo', 'Copiar worker-show']
+          },
+          {
+            id: 'done-drawer-footer-copy-summary',
+            selector: '.drawer .drawer-footer .ghost-btn[data-copy-command]',
+            count: 1,
+            textIncludes: ['Copiar resumo'],
+            attrIncludes: { title: 'Copiar orca orchestration worker-show --dispatch' }
           },
           {
             id: 'done-drawer-no-live-badge',
@@ -687,8 +761,8 @@ export function buildDrawerItemInsightsPhases() {
             count: 1,
             textIncludes: [
               'Inspetor',
-              'Validador (R1)',
-              'Orca-Validador',
+              'Validador (W1)',
+              'Validador-Entregas',
               'Abrir chat ↗',
               'mediana',
               'pico'

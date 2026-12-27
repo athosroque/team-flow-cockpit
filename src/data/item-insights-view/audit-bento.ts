@@ -52,10 +52,31 @@ function formatSizeKb(bytes: number | undefined): string {
   return `${sizeKbNumber(bytes)} KB`
 }
 
+const LONG_READ_PATH_MAX_CHARS = 44
+
 function shortPath(path: string): string {
-  const parts = path.replace(/\\/g, '/').split('/').filter(Boolean)
-  if (parts.length <= 2) return parts.join('/') || path
-  return `…/${parts.slice(-2).join('/')}`
+  const normalized = String(path ?? '').replace(/\\/g, '/')
+  const parts = normalized.split('/').filter(Boolean)
+  if (parts.length === 0) return path
+  const basename = parts[parts.length - 1]
+  if (parts.length === 1) return basename
+  let start = Math.max(0, parts.length - 2)
+  const build = (from: number): string => {
+    const tail = parts.slice(from).join('/')
+    return from === 0 ? tail : `…/${tail}`
+  }
+  let candidate = build(start)
+  while (candidate.length > LONG_READ_PATH_MAX_CHARS && start < parts.length - 1) {
+    start += 1
+    candidate = build(start)
+  }
+  if (candidate.length > LONG_READ_PATH_MAX_CHARS) return basename
+  return candidate
+}
+
+function normalizeReaderLabel(label: string): string {
+  const match = /^[Ww]#(\d+)$/.exec(label.trim())
+  return match ? `W${match[1]}` : label.trim()
 }
 
 function effectiveStagesCount(insights: ItemInsights): number {
@@ -118,7 +139,13 @@ function stageRowHtml(stage: ItemInsightStage, strings: PanelStrings): string {
 function slicingKpiCardHtml(insights: ItemInsights, strings: PanelStrings): string {
   const stagesCount = effectiveStagesCount(insights)
   const workersCount = detectedWorkersCount(insights)
-  const value = strings.insightsKpiSlicingValue(stagesCount, workersCount)
+  const wavesCount = finiteNonNegative(insights.triage?.detectedWavesCount)
+  const value =
+    wavesCount !== undefined &&
+    wavesCount > 0 &&
+    (wavesCount !== workersCount || wavesCount > 1)
+      ? strings.insightsKpiWavesValue(Math.floor(wavesCount), workersCount)
+      : strings.insightsKpiSlicingValue(stagesCount, workersCount)
   const formal = hasFormalManifesto(insights)
   let sub = strings.insightsKpiNoManifesto
   if (formal) {
@@ -191,7 +218,7 @@ function normalizeReaders(readers: unknown): ItemInsightReaderRef[] {
   for (const raw of readers) {
     if (!raw || typeof raw !== 'object') continue
     const candidate = raw as Partial<ItemInsightReaderRef>
-    const label = (candidate.label ?? '').trim()
+    const label = normalizeReaderLabel(candidate.label ?? '')
     if (!label) continue
     const ref: ItemInsightReaderRef = {
       label,
@@ -341,7 +368,17 @@ function resolveTimeRows(
   const totalMs = finiteNonNegative(time?.totalMs)
   const msFor = (key: ItemInsightTimeBucket['key']): number | undefined => {
     if (key === 'workers') {
-      return finiteNonNegative(time?.workersCompletedMs) ?? finiteNonNegative(availableBucket('workers')?.ms)
+      const direct =
+        finiteNonNegative(time?.workersCompletedMs) ??
+        finiteNonNegative(availableBucket('workers')?.ms)
+      if (direct !== undefined) return direct
+      const toolActive = finiteNonNegative(time?.toolActiveDurationMs)
+      if (toolActive === undefined) return undefined
+      const inProgress =
+        finiteNonNegative(time?.inProgressMs) ?? finiteNonNegative(availableBucket('inProgress')?.ms)
+      if (inProgress === undefined) return toolActive
+      const completedRemainder = toolActive - inProgress
+      return completedRemainder > 0 ? completedRemainder : undefined
     }
     if (key === 'inProgress') {
       return finiteNonNegative(time?.inProgressMs) ?? finiteNonNegative(availableBucket('inProgress')?.ms)
@@ -417,12 +454,28 @@ function timeBlockHtml(insights: ItemInsights, strings: PanelStrings): string {
           })
           .join('')}</div>`
       : ''
+  const workersEffortMs = finiteNonNegative(time?.workersEffortMs)
   const rowsHtml = rows
     .map((row) => {
-      const parts: string[] = [formatDurationCoarse(row.ms)]
+      const parts: string[] = []
+      const showEffort =
+        row.key === 'workers' &&
+        workersEffortMs !== undefined &&
+        workersEffortMs > row.ms &&
+        (workersEffortMs - row.ms >= 60_000 || workersEffortMs - row.ms > row.ms * 0.05)
+      if (showEffort && workersEffortMs !== undefined) {
+        parts.push(
+          strings.insightsTimeWorkersWallEffort(
+            formatDurationCoarse(row.ms),
+            formatDurationCoarse(workersEffortMs)
+          )
+        )
+      } else {
+        parts.push(formatDurationCoarse(row.ms))
+      }
       if (row.pct !== undefined) parts.push(formatPercent(row.pct, strings))
       const active = row.key === 'inProgress' && row.ms > 0
-      return `<div class="insights-time-row${active ? ' is-active' : ''}" data-time-bucket="${row.key}">
+      return `<div class="insights-time-row${active ? ' is-active' : ''}" data-time-bucket="${row.key}"${showEffort ? ' data-workers-wall-effort="1"' : ''}>
       <span class="insights-time-swatch is-${row.key}" aria-hidden="true"></span>
       <span class="insights-time-label">${escapeHtml(bucketLabel(row.key, strings))}</span>
       <span class="insights-time-value">${escapeHtml(parts.join(' · '))}</span>

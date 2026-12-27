@@ -91,7 +91,7 @@ function assertGanttAndInspectorPeakAgree(html: string, nodeId: string): { token
   const inspector = inspectorPeakFromHtml(html, nodeId)
   const row = ganttRowMarkup(html, nodeId)
   const barText = /<span class="exec-graph-gantt-bar-text">([^<]+)<\/span>/.exec(row)?.[1]
-  const barPctRaw = barText?.trim() ?? ''
+  const barPctRaw = (barText?.trim() ?? '').replace(/^ctx\s+/i, '')
   const barMatch = /^(\d+(?:[.,]\d+)?%)(?:\s*\(([^)]+)\))?$/.exec(barPctRaw)
   if (barMatch) {
     assert.equal(inspector.pctText, barMatch[1], 'percentual do pico idêntico entre Gantt e Inspetor')

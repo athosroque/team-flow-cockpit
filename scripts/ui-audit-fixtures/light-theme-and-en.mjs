@@ -461,8 +461,8 @@ export function buildLightThemeAndEn() {
             id: 'light-drawer-kpi-files-en',
             selector: '.drawer [data-dom-key="drawer-insights-files-kpi"]',
             count: 1,
-            textIncludes: ['Files > 50 KB', '1 truncated', '2 long reads · OpenCode cutoff: 50 KB'],
-            textNotIncludes: ['Arquivos', 'truncado', 'Corte']
+            textIncludes: ['Long reads', '1 truncated', '2 long reads · OpenCode cutoff: 50 KB'],
+            textNotIncludes: ['Arquivos', 'truncado', 'Corte', 'Files > 50 KB']
           },
           {
             id: 'light-drawer-skills-en',
@@ -488,7 +488,7 @@ export function buildLightThemeAndEn() {
             id: 'light-drawer-reader-badges-en',
             selector: '.drawer [data-dom-key="drawer-insights-skills"] .insights-reader-badge.is-worker',
             count: 2,
-            textIncludes: ['W#1'],
+            textIncludes: ['W1'],
             attrs: { 'data-audit-reader-kind': 'worker' }
           },
           {
@@ -519,8 +519,8 @@ export function buildLightThemeAndEn() {
             id: 'light-drawer-gantt-label-en',
             selector: '.drawer .exec-graph-gantt .exec-graph-gantt-label',
             count: 1,
-            textIncludes: ['R1 · Worker #1'],
-            textNotIncludes: ['4..']
+            textIncludes: ['W1 · Worker #1'],
+            textNotIncludes: ['4..', 'R1 · Worker #1']
           },
           {
             id: 'light-drawer-gantt-row-green-en',
@@ -564,8 +564,8 @@ export function buildLightThemeAndEn() {
             selector:
               '.drawer [data-exec-inspector-node="worker:ctx_ui153_platform_w1"]',
             count: 1,
-            textIncludes: ['Inspector', 'R1 · Worker #1'],
-            textNotIncludes: ['alert', 'alerta']
+            textIncludes: ['Inspector', 'W1 · Worker #1'],
+            textNotIncludes: ['alert', 'alerta', 'R1 · Worker #1']
           },
           ...buildLightTokensCostChecks()
         ]

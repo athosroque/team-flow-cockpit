@@ -247,9 +247,9 @@ test('Drawer Opção 3 edge 2: pausa longa de 4h43m isola a fase anterior e mant
   const barA = barMetrics('worker:ctx_1a')
   const barB = barMetrics('worker:ctx_1b')
   assert.equal(barA.left, barB.left, 'workers paralelos compartilham o início na trilha')
-  assert.ok(barA.width > 10, `barra 1A esmagada: ${barA.width}%`)
+  assert.ok(barA.width >= 6, `barra 1A presente na janela até o fechamento: ${barA.width}%`)
   assert.ok(barB.width > barA.width, '1B mais longa que 1A')
-  assert.equal(barB.width, 100)
+  assert.ok(barB.left + barB.width < 100, 'janela se estende até o fechamento real (closedAtMs)')
 
   clickDrawer(harness, { execGraphNode: 'worker:ctx_disc' })
   const afterClick = harness.drawer.innerHTML
@@ -415,12 +415,13 @@ test('Item 181/188 Gantt: Inspetor sob demanda unifica janela BRT, duração, ro
   assert.equal(html.includes('data-exec-inspector="1"'), false)
   assert.ok(html.includes('data-exec-inspector-hint="1"'))
   assert.ok(html.includes('Clique em um bot ou barra para abrir o Inspetor'))
-  assert.ok(html.includes('<span class="exec-graph-gantt-label">R1 · Onda 1A</span>'))
-  assert.ok(html.includes('<span class="exec-graph-gantt-label">R2 · Frente B</span>'))
-  assert.ok(html.includes('<span class="exec-graph-gantt-label">R7 · Micro-fix</span>'))
+  assert.ok(html.includes('<span class="exec-graph-gantt-label">W1 · Onda 1A</span>'))
+  assert.ok(html.includes('<span class="exec-graph-gantt-label">W2 · Frente B</span>'))
+  assert.ok(html.includes('<span class="exec-graph-gantt-label">W7 · Micro-fix</span>'))
 
   const wave1Row = ganttRowMarkup(html, 'worker:ctx_wave1')
-  assert.ok(wave1Row.includes('<span class="exec-graph-gantt-bar-text">11%</span>'), wave1Row)
+  assert.ok(wave1Row.includes('<span class="exec-graph-gantt-bar-text">ctx 11%</span>'), wave1Row)
+  assert.equal(wave1Row.includes('ctx ctx'), false)
   const wave7Row = ganttRowMarkup(html, 'worker:ctx_wave7')
   assert.ok(wave7Row.includes('data-exec-gantt-bar="1"'))
   assert.equal(wave7Row.includes('exec-graph-gantt-bar-text'), false)
@@ -430,7 +431,7 @@ test('Item 181/188 Gantt: Inspetor sob demanda unifica janela BRT, duração, ro
   html = harness.drawer.innerHTML
   const wave1Inspector = inspectorBlockHtml(html, 'worker:ctx_wave1')
   assert.ok(wave1Inspector.includes('data-exec-inspector="1"'))
-  assert.ok(wave1Inspector.includes('R1 · Worker #1'))
+  assert.ok(wave1Inspector.includes('W1 · Worker #1'))
   assert.ok(wave1Inspector.includes('Item 410 Onda 1A: leitor lazy RPC rounds:details'))
   assert.ok(wave1Inspector.includes('Concluído'))
   assert.equal((wave1Inspector.match(/Concluído/g) ?? []).length >= 1, true)
@@ -448,7 +449,7 @@ test('Item 181/188 Gantt: Inspetor sob demanda unifica janela BRT, duração, ro
   clickDrawer(harness, { execGanttRow: 'worker:ctx_wave2' })
   html = harness.drawer.innerHTML
   const wave2Inspector = inspectorBlockHtml(html, 'worker:ctx_wave2')
-  assert.ok(wave2Inspector.includes('R2 · Worker #2'))
+  assert.ok(wave2Inspector.includes('W2 · Worker #2'))
   assert.ok(wave2Inspector.includes('Frente B: remover Detalhes e Chat de handoff'))
   assert.ok(wave2Inspector.includes('● Executando'))
   assert.ok(wave2Inspector.includes('→ em andamento'))
@@ -542,7 +543,7 @@ test('Item 181/183/188 Gantt: abre fechado; hover/foco não abrem nem trocam; cl
   harness.closeDrawer()
 })
 
-test('Item 181 Gantt: nenhum title nativo em linhas, barras ou container e fallback R1 · Worker #1', async () => {
+test('Item 181 Gantt: nenhum title nativo em linhas, barras ou container e fallback W1 · Worker #1', async () => {
   const harness = await prepareTest()
   await openWave410(harness)
   const html = harness.drawer.innerHTML
@@ -561,7 +562,7 @@ test('Item 181 Gantt: nenhum title nativo em linhas, barras ou container e fallb
   harness.openItem(findItem(harness, 411))
   await harness.flush()
   const fallbackHtml = harness.drawer.innerHTML
-  assert.ok(fallbackHtml.includes('<span class="exec-graph-gantt-label">R1 · Worker #1</span>'))
+  assert.ok(fallbackHtml.includes('<span class="exec-graph-gantt-label">W1 · Worker #1</span>'))
   assert.equal(fallbackHtml.includes('exec-gantt-tooltip'), false)
   clickDrawer(harness, { execGanttRow: 'worker:ctx_fallback' })
   const fallbackOpen = harness.drawer.innerHTML

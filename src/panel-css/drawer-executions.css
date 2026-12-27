@@ -188,13 +188,16 @@
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   margin-top: 2px;
   padding-top: 8px;
   border-top: 1px solid var(--tf-border);
   font-size: 10px;
   color: var(--tf-muted);
 }
-.drawer-stamps { min-width: 0; font-variant-numeric: tabular-nums; }
+.drawer-stamps { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .ghost-btn {
   border: 1px solid transparent;
   background: transparent;
@@ -206,6 +209,10 @@
   font-size: 10px;
   font-weight: 600;
   white-space: nowrap;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ghost-btn:hover {
   color: var(--tf-fg);

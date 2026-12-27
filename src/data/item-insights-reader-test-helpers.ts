@@ -36,7 +36,8 @@ export function createFixture(options: { withOpencode?: boolean } = {}) {
       created_at INTEGER,
       updated_at INTEGER,
       closed_at INTEGER,
-      last_activity_at INTEGER
+      last_activity_at INTEGER,
+      close_note TEXT
     );
     CREATE TABLE item_links (
       item_uid TEXT NOT NULL,
@@ -121,6 +122,22 @@ export function createFixture(options: { withOpencode?: boolean } = {}) {
       session_id TEXT PRIMARY KEY,
       record_json TEXT NOT NULL
     );
+    CREATE TABLE journal_chat_state (
+      session_id TEXT NOT NULL,
+      epoch INTEGER NOT NULL,
+      queue_clear_sequence INTEGER,
+      PRIMARY KEY (session_id, epoch)
+    );
+    CREATE TABLE journal_items (
+      session_id TEXT NOT NULL,
+      epoch INTEGER NOT NULL,
+      ordinal INTEGER NOT NULL,
+      sequence INTEGER NOT NULL,
+      hidden INTEGER NOT NULL DEFAULT 0,
+      kind TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      PRIMARY KEY (session_id, epoch, ordinal)
+    );
   `)
   let opencodeDb: DatabaseSync | null = null
   if (options.withOpencode !== false) {
@@ -174,16 +191,19 @@ export function insertItem(
     ownerBotId?: string
     chatId?: string
     title?: string
+    description?: string
+    doneMeans?: string
     status?: string
     createdAtMs?: number
     updatedAtMs?: number
     closedAtMs?: number
     lastActivityAtMs?: number
+    closeNote?: string
   }
 ): void {
   fx.botItemsDb
     .prepare(
-      'INSERT INTO items (uid, number, owner_bot_id, chat_id, title, status, created_at, updated_at, closed_at, last_activity_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO items (uid, number, owner_bot_id, chat_id, title, description, done_means, status, created_at, updated_at, closed_at, last_activity_at, close_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
     .run(
       item.uid,
@@ -191,11 +211,14 @@ export function insertItem(
       item.ownerBotId ?? 'bot-team-lead',
       item.chatId ?? 'chat-main',
       item.title ?? 'Item de teste',
+      item.description ?? null,
+      item.doneMeans ?? null,
       item.status ?? 'working',
       item.createdAtMs ?? T(10, 0, 0),
       item.updatedAtMs ?? item.lastActivityAtMs ?? T(10, 5, 0),
       item.closedAtMs ?? null,
-      item.lastActivityAtMs ?? T(10, 5, 0)
+      item.lastActivityAtMs ?? T(10, 5, 0),
+      item.closeNote ?? null
     )
 }
 
@@ -349,6 +372,40 @@ export function insertMessage(
       sqlUtc(message.createdAtMs),
       message.sequence ?? null
     )
+}
+
+export function insertSessionTaskChecklist(
+  fx: Fixture,
+  args: {
+    sessionId: string
+    toolName?: 'update_steps' | 'todowrite'
+    input: Record<string, unknown>
+    observedAtMs?: number
+    sequence?: number
+  }
+): void {
+  const sessionId = args.sessionId.trim().toLowerCase()
+  fx.domainDb
+    .prepare(
+      'INSERT OR IGNORE INTO journal_chat_state (session_id, epoch, queue_clear_sequence) VALUES (?, 0, 0)'
+    )
+    .run(sessionId)
+  const row = fx.domainDb
+    .prepare(
+      'SELECT COALESCE(MAX(ordinal), 0) AS maxOrdinal FROM journal_items WHERE session_id = ? AND epoch = 0'
+    )
+    .get(sessionId) as { maxOrdinal?: number | bigint } | undefined
+  const ordinal = Number(row?.maxOrdinal ?? 0) + 1
+  const toolName = args.toolName ?? 'todowrite'
+  const payload = {
+    observedAt: args.observedAtMs ?? T(10, 0, 0),
+    body: { name: toolName, input: args.input }
+  }
+  fx.domainDb
+    .prepare(
+      'INSERT INTO journal_items (session_id, epoch, ordinal, sequence, hidden, kind, payload_json) VALUES (?, 0, ?, ?, 0, ?, ?)'
+    )
+    .run(sessionId, ordinal, args.sequence ?? ordinal, 'tool-call', JSON.stringify(payload))
 }
 
 export function insertOpencodeSession(

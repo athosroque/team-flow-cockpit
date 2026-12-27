@@ -2,8 +2,9 @@
 .drawer-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.38); z-index: 20; }
 .drawer {
   position: fixed; top: 0; right: 0; bottom: 0; width: min(460px, 94vw);
+  max-width: 100vw; min-width: 0; box-sizing: border-box;
   background: var(--orca-popover, var(--tf-bg)); color: var(--orca-popover-foreground, var(--tf-fg));
-  border-left: 1px solid var(--tf-border); z-index: 21; overflow-y: auto;
+  border-left: 1px solid var(--tf-border); z-index: 21; overflow-y: auto; overflow-x: hidden;
   padding: 0; display: flex; flex-direction: column;
   box-shadow: -8px 0 24px rgba(0, 0, 0, 0.18);
 }
@@ -16,9 +17,8 @@
   flex-wrap: nowrap;
 }
 .inspector-label { flex: 0 0 auto; font-size: 10px; font-weight: 800; letter-spacing: .08em; color: var(--tf-muted); white-space: nowrap; }
-.inspector-actions { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; justify-content: flex-end; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.inspector-actions::-webkit-scrollbar { display: none; }
-.inspector-actions .mini-btn { flex: 0 0 auto; padding: 2px 7px; font-size: 10.5px; line-height: 1.35; }
+.inspector-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; flex: 1 1 auto; min-width: 0; overflow: visible; }
+.inspector-actions .mini-btn { flex: 0 0 auto; max-width: 100%; padding: 2px 7px; font-size: 10.5px; line-height: 1.35; }
 .inspector-menu-wrap { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; }
 .inspector-menu-toggle { padding: 2px 7px; font-size: 12px; line-height: 1.1; }
 .inspector-menu {
@@ -31,13 +31,13 @@
 .inspector-menu[hidden] { display: none !important; }
 .inspector-menu-item { width: 100%; text-align: left; flex: 0 0 auto; }
 .drawer .close {
-  flex: 0 0 auto; border: 1px solid var(--tf-border); background: var(--tf-card); color: inherit;
+  flex: 0 0 auto; box-sizing: border-box; border: 1px solid var(--tf-border); background: var(--tf-card); color: inherit;
   border-radius: 6px; padding: 2px 7px; cursor: pointer; font: inherit; font-size: 12px; line-height: 1.2;
 }
 .drawer .close:hover { border-color: var(--tf-error); color: var(--tf-error-ink); }
-.drawer-content { padding: 12px 14px 18px; display: flex; flex-direction: column; gap: 10px; }
-.drawer-title { margin: 0; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
-.drawer-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+.drawer-content { padding: 12px 14px 18px; display: flex; flex-direction: column; gap: 10px; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.drawer-title { margin: 0; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; min-width: 0; }
+.drawer-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
 .drawer-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .owner-chip { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
 .owner-ident { display: inline-flex; flex-direction: column; gap: 1px; min-width: 0; max-width: 100%; }
@@ -89,7 +89,7 @@
 }
 .drawer-stage-step.is-pending { color: var(--tf-muted); background: transparent; }
 .drawer-stage-arrow { color: var(--tf-muted); font-size: 9.5px; line-height: 1; flex: 0 0 auto; }
-.drawer-stage-head > .pill { flex: 0 0 auto; }
+.drawer-stage-head > .pill { flex: 0 1 auto; min-width: 0; max-width: 100%; }
 .drawer-status-running {
   color: var(--tf-bot-green-ink);
   background: color-mix(in srgb, var(--tf-work) 14%, transparent);
@@ -166,6 +166,8 @@
   gap: 4px;
   align-items: stretch;
   min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 7px 9px;
   border: 1px solid var(--tf-border);
   border-radius: 9px;
@@ -190,6 +192,7 @@
 }
 .drawer-meta-value {
   min-width: 0;
+  max-width: 100%;
   display: flex; flex-direction: column; flex-wrap: wrap; gap: 4px;
   overflow-wrap: anywhere;
 }
@@ -208,7 +211,20 @@
 .drawer-cost-sep { color: var(--tf-muted); opacity: .7; flex: 0 0 auto; }
 .prop-note { color: var(--tf-muted); font-size: 10.5px; font-weight: 600; }
 .item-reasoning-note { white-space: normal; overflow-wrap: anywhere; }
-.item-home-excluded { white-space: normal; overflow-wrap: anywhere; }
+.item-cost-coverage { white-space: normal; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.item-home-excluded {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--tf-muted) 30%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--tf-muted);
+  line-height: 1.4;
+}
 .drawer-meta-value .prop-note { min-width: 0; overflow-wrap: anywhere; }
 .drawer-meta-value .pr-pill, .drawer-meta-value .ci-pill { max-width: 100%; }
 .drawer-meta-value > .pr-pill, .drawer-meta-value > .ci-pill, .drawer-meta-value > .mini-btn { flex: 0 1 auto; }
@@ -298,7 +314,7 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .pr-pill.merged { background: color-mix(in srgb, var(--tf-work) 16%, transparent); color: var(--tf-work-ink); border-color: color-mix(in srgb, var(--tf-work) 38%, transparent); }
 .pr-pill.closed { background: color-mix(in srgb, var(--tf-error) 14%, transparent); color: var(--tf-error-ink); border-color: color-mix(in srgb, var(--tf-error) 35%, transparent); }
 .pr-pill.neutral { background: color-mix(in srgb, var(--tf-muted) 14%, transparent); color: var(--tf-muted); border-color: var(--tf-border); }
-.drawer .block { border: 1px solid var(--tf-border); border-radius: 8px; padding: 8px 10px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.drawer .block { border: 1px solid var(--tf-border); border-radius: 8px; padding: 8px 10px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; box-sizing: border-box; }
 .drawer .block .k { color: var(--tf-muted); font-weight: 700; font-size: 10px; letter-spacing: .05em; text-transform: uppercase; }
 .drawer .block span { overflow-wrap: anywhere; }
 .drawer code { font-family: var(--tf-mono); font-size: 11px; overflow-wrap: anywhere; }
@@ -311,18 +327,7 @@ a.pr-pill:hover { filter: brightness(1.08); }
   overflow: hidden;
   overflow-wrap: anywhere;
 }
-.desc-toggle {
-  align-self: flex-start;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  cursor: pointer;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--tf-wait-ink);
-}
-.desc-toggle:hover { text-decoration: underline; }
+.desc-toggle { align-self: flex-start; }
 .desc-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .desc-origin {
   font-size: 9.5px;
@@ -353,22 +358,27 @@ a.pr-pill:hover { filter: brightness(1.08); }
 .drawer-done[data-open="true"] .drawer-done-preview { display: none; }
 .drawer-done[data-open="false"] .drawer-done-body { display: none !important; }
 .drawer-done-criteria { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.drawer-collapse-toggle {
+.drawer-collapse-toggle,
+.desc-toggle {
   flex: 0 0 auto;
+  box-sizing: border-box;
+  max-width: 100%;
   border: 1px solid var(--tf-border);
   background: var(--tf-card);
   color: var(--tf-text-2);
   border-radius: 999px;
   padding: 1px 7px;
   font: inherit;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   line-height: 1.4;
   cursor: pointer;
   white-space: nowrap;
 }
-.drawer-collapse-toggle:hover { border-color: var(--tf-wait); color: var(--tf-wait-ink); }
-.drawer-collapse-toggle:focus-visible { outline: 2px solid var(--orca-ring, var(--tf-wait)); outline-offset: 1px; }
+.drawer-collapse-toggle:hover,
+.desc-toggle:hover { border-color: var(--tf-wait); color: var(--tf-wait-ink); }
+.drawer-collapse-toggle:focus-visible,
+.desc-toggle:focus-visible { outline: 2px solid var(--orca-ring, var(--tf-wait)); outline-offset: 1px; }
 .next-flow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .next-current {
   background: color-mix(in srgb, var(--tf-work) 16%, transparent);

@@ -1,5 +1,6 @@
 import { CLEAN_TREE_GEOMETRY_SELECTORS, findSiblingCollisions, hasClassToken } from './shared.mjs'
 import {
+  evaluateDrawerEdgeGeometryBlock,
   evaluateDrawerGridGeometryBlock,
   evaluateGanttGeometryBlock,
   evaluateInsightsTimeGeometryBlock,
@@ -448,6 +449,7 @@ export function evaluateCssGeometry(input = {}) {
 
   evaluateGanttGeometryBlock(input, issues, results)
   evaluateDrawerGridGeometryBlock(input, issues, results)
+  evaluateDrawerEdgeGeometryBlock(input, issues, results)
   evaluateParticipantGeometryBlock(input, issues, results)
   evaluateInsightsTimeGeometryBlock(input, issues, results)
 

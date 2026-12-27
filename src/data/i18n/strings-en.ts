@@ -115,6 +115,9 @@ export const EN: PanelStrings = {
   drawerTelemetryLiveTitle: 'Live telemetry',
   drawerTelemetryPartialTitle: 'Incomplete telemetry: includes unread slice',
   drawerPrPending: 'PR pending',
+  drawerFooterClosed: 'Closed',
+  drawerFooterDone: 'Done',
+  drawerCopySummary: 'Copy summary',
   drawerWorkerActive: (count) => (count === 1 ? '1 active worker' : `${count} active workers`),
   drawerStageOf: (index, total) => `Stage ${index} / ${total}`,
   drawerCriteriaCount: (count) => (count === 1 ? '1 criterion' : `${count} criteria`),
@@ -240,10 +243,10 @@ export const EN: PanelStrings = {
   insightsSkillUnread: 'Unread',
   insightsSkillExtra: 'Extra',
   insightsReadCountTitle: (count) => `Read ${count} times`,
-  insightsBadgeTruncated: 'Truncated > 50 KB',
+  insightsBadgeTruncated: 'Truncated',
   insightsBadgePartial: 'Partial',
-  insightsLongReadsTitle: 'Long reads / large docs',
-  insightsLongReadTruncated: '> 50 KB (truncated)',
+  insightsLongReadsTitle: 'Long reads',
+  insightsLongReadTruncated: 'Truncated',
   insightsSkillsEmpty: 'No skills or long reads recorded',
   insightsUnavailableAntigravity: 'Antigravity skills unavailable — no reads inferred.',
   insightsUnavailableOpencodeDb: 'OpenCode database unavailable — reads not verified.',
@@ -329,6 +332,8 @@ export const EN: PanelStrings = {
   tokensCostProviderOther: 'Other',
   tokensCostProviderUnpriced: (provider) => `${provider} unpriced`,
   tokensCostCoverageNote: (pct) => `Cost covers ${pct}% of tokens`,
+  tokensCostCoverageCard: (pricedPct, unpricedPct) =>
+    `${pricedPct}% priced · ${unpricedPct}% unpriced`,
   tokensCostReportedTooltip: (provider, coveragePct) =>
     coveragePct === null
       ? `Actual cost reported by ${provider}`
@@ -367,6 +372,9 @@ export const EN: PanelStrings = {
   insightsKpiSlicingLabel: 'Slicing',
   insightsKpiSlicingValue: (stages, workers) =>
     `${stages} ${stages === 1 ? 'stage' : 'stages'} · ${workers} ${workers === 1 ? 'worker' : 'workers'}`,
+  insightsKpiWavesValue: (waves, workers) =>
+    `${waves} ${waves === 1 ? 'wave' : 'waves'} · ${workers} ${workers === 1 ? 'worker' : 'workers'}`,
+  insightsTimeWorkersWallEffort: (wall, effort) => `${wall} wall (${effort} effort)`,
   insightsKpiManifestoApplied: 'Manifest applied',
   insightsKpiNoManifesto: 'No formal manifesto',
   insightsManifestoDetails: (count) => `Manifest stages (${count})`,
@@ -379,7 +387,7 @@ export const EN: PanelStrings = {
     return `${pct}% adherence${suffix}`
   },
   insightsKpiSkillsSurgicalSpec: 'Surgical spec',
-  insightsKpiFilesLabel: 'Files > 50 KB',
+  insightsKpiFilesLabel: 'Long reads',
   insightsKpiFilesTruncated: (count) => `${count} truncated`,
   insightsKpiLongReadsSub: (count) => `${count} ${count === 1 ? 'long read' : 'long reads'}`,
   insightsKpiCutNote: 'OpenCode cutoff: 50 KB',
@@ -627,5 +635,16 @@ export const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Clique em um leitor para abrir o Inspetor', 'Click a reader to open the Inspector'],
   ['Truncado', 'Truncated'],
   ['Arquivos > 50 KB', 'Files > 50 KB'],
+  ['Leituras longas', 'Long reads'],
+  ['Leituras longas / docs grandes', 'Long reads'],
+  ['Aberto', 'Open'],
+  ['Mergeado', 'Merged'],
+  ['Fechado', 'Closed'],
+  ['Rascunho', 'Draft'],
+  ['Copiar resumo', 'Copy summary'],
+  ['▸ Ver descrição completa', '▸ View full description'],
+  ['▾ Recolher descrição', '▾ Collapse description'],
+  ['Ver descrição completa', 'View full description'],
+  ['Recolher descrição', 'Collapse description'],
   ['OK', 'OK']
 ]

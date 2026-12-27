@@ -81,10 +81,20 @@ function cloneCostBreakdown(
       : {}),
     ...(breakdown.other ? { other: cloneCostSlice(breakdown.other) } : {}),
     ...(breakdown.sharedHomeExcluded === true ? { sharedHomeExcluded: true } : {}),
-    ...(typeof breakdown.excludedHomeCount === 'number' &&
-    Number.isFinite(breakdown.excludedHomeCount)
-      ? { excludedHomeCount: breakdown.excludedHomeCount }
-      : {})
+    ...(breakdown.sharedHomeExcluded === true
+      ? {
+          excludedHomeCount: Math.max(
+            1,
+            typeof breakdown.excludedHomeCount === 'number' &&
+              Number.isFinite(breakdown.excludedHomeCount)
+              ? Math.round(breakdown.excludedHomeCount)
+              : 0
+          )
+        }
+      : typeof breakdown.excludedHomeCount === 'number' &&
+          Number.isFinite(breakdown.excludedHomeCount)
+        ? { excludedHomeCount: breakdown.excludedHomeCount }
+        : {})
   }
   return Object.keys(clone).length > 0 ? clone : undefined
 }

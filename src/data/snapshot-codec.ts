@@ -342,6 +342,16 @@ function rehydrateItem(
       return session
     })
   }
+  if (isRecord(usage.costBreakdown)) {
+    const breakdown = usage.costBreakdown as Record<string, unknown>
+    if (breakdown.sharedHomeExcluded === true) {
+      const count = finiteNumber(breakdown.excludedHomeCount)
+      usage.costBreakdown = {
+        ...breakdown,
+        excludedHomeCount: count !== undefined && count >= 1 ? count : 1
+      }
+    }
+  }
   item.usage = usage
   return item as unknown as TaskFlowItem
 }

@@ -141,13 +141,17 @@ test('item-insights-view: leituras longas usam leitores clicáveis com fallback 
   assert.ok(html.includes('insights-long-meter'))
   assert.ok(html.includes('width:72%'))
   assert.ok(html.includes('width:40%'))
-  assert.ok(html.includes('title="C:\\repo\\docs\\CODEBASE_MAP.md · 36 KB · ×2 · (W#1, W#2)"'))
-  for (const label of ['W#1', 'W#2']) {
+  assert.ok(html.includes('title="C:\\repo\\docs\\CODEBASE_MAP.md · 36 KB · ×2 · (W1, W2)"'))
+  for (const label of ['W1', 'W2']) {
     assert.ok(
       html.includes(`class="insights-reader-badge is-worker" data-audit-focus-node="${label}" data-audit-reader-kind="worker" data-audit-reader-label="${label}"`),
       `badge de leitor ausente para ${label}`
     )
   }
+  assert.equal(html.includes('W#1'), false)
+  assert.ok(html.includes('Leituras longas'))
+  assert.ok(html.includes('Corte OpenCode: 50 KB'))
+  assert.equal(html.includes('Arquivos &gt; 50 KB'), false)
   assert.ok(html.includes('insights-long-status is-ok'))
   assert.equal(html.includes('is-trunc'), false)
   assert.equal(html.includes('is-over'), false)
@@ -381,7 +385,7 @@ test('item-insights-view: chips de Skills mostram leitores worker/bot/principal 
   assert.ok(html.includes('insights-reader-badge is-miss">Não lida</span>'))
   assert.ok(
     html.includes(
-      'class="insights-reader-badge is-worker" data-audit-focus-node="worker:ctx_1" data-audit-reader-kind="worker" data-audit-reader-label="W#1" data-audit-reader-dispatch="ctx_1"'
+      'class="insights-reader-badge is-worker" data-audit-focus-node="worker:ctx_1" data-audit-reader-kind="worker" data-audit-reader-label="W1" data-audit-reader-dispatch="ctx_1"'
     )
   )
   assert.ok(
@@ -396,7 +400,7 @@ test('item-insights-view: chips de Skills mostram leitores worker/bot/principal 
   )
   assert.ok(
     html.includes(
-      'class="insights-reader-badge is-worker" data-audit-focus-node="sess-2" data-audit-reader-kind="worker" data-audit-reader-label="W#2" data-audit-reader-session="sess-2"'
+      'class="insights-reader-badge is-worker" data-audit-focus-node="sess-2" data-audit-reader-kind="worker" data-audit-reader-label="W2" data-audit-reader-session="sess-2"'
     )
   )
   assert.ok(html.includes('1 / 2 lidas'))

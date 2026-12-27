@@ -429,6 +429,24 @@ export function cleanText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+export function cleanDisplayLabel(value: unknown): string {
+  const raw = cleanText(value).replace(/\s+/g, ' ').trim()
+  if (!raw) return ''
+  let text = raw.replace(/\s*[·•]\s*/g, ' · ')
+  text = text.replace(/(?:\s*·\s*)+/g, ' · ')
+  text = text.replace(/^(?:\s*·\s*)+|(?:\s*·\s*)+$/g, '').trim()
+  return text.replace(/^(?:\s*[·•:\-–—]\s*)+/, '').trim()
+}
+
+export function cleanExecutionLabel(value: unknown): string {
+  const normalized = cleanDisplayLabel(value)
+  if (!normalized) return ''
+  const withoutCode = normalized
+    .replace(/^(?:(?:R\d+|W#?\d+|Worker\s*#?\d+)\s*·\s*)+/i, '')
+    .trim()
+  return cleanDisplayLabel(withoutCode)
+}
+
 export function normKey(value: unknown): string {
   return cleanText(value).toLowerCase()
 }

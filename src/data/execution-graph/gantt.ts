@@ -1,9 +1,11 @@
-import type { TaskFlowItem, TokenRoundSeries, TokenUsageSummary } from '../../types'
+import type { ItemInsights, TaskFlowItem, TokenRoundSeries, TokenUsageSummary } from '../../types'
 import { formatBrtClockParts } from '../brt-time'
 import { formatDurationCoarse, formatDurationPrecise } from '../usage-format'
 import { cacheHitRate, formatRoundCount, type CacheHitTone } from '../usage-rounds'
 import { normalizeStatusKey, stripRedundantItemTitlePrefix } from '../view-helpers'
 import {
+  cleanDisplayLabel,
+  cleanExecutionLabel,
   cleanText,
   executionGraphContextAlert,
   EXEC_GANTT_DEFAULT_PHASE_MS,
@@ -174,11 +176,11 @@ const GANTT_SHORT_LABEL_MAX_CHARS = 16
 const GANTT_BOT_LABEL_MAX_CHARS = 24
 
 function shortenGanttSubtitle(value: string, maxChars: number): string {
-  const clean = value.replace(/\s+/g, ' ').trim()
+  const clean = cleanExecutionLabel(value).replace(/\s+/g, ' ').trim()
   if (!clean) return ''
   const separatorIndex = clean.search(/[:—–]/)
   const head = separatorIndex > 0 ? clean.slice(0, separatorIndex).trim() : clean
-  const source = head || clean
+  const source = cleanExecutionLabel(head) || clean
   if (source.length <= maxChars) return source
   if (maxChars <= 1) return source.slice(0, Math.max(0, maxChars))
   return `${source.slice(0, maxChars - 1).trimEnd()}…`
@@ -215,9 +217,11 @@ function ganttFullTitle(node: ExecutionGraphNode, item: TaskFlowItem, fallback: 
     const raw = cleanText(candidate)
     if (!raw) continue
     const stripped = stripItemPrefixDeep(raw, item.number)
-    if (stripped) return stripped
+    if (stripped) return cleanExecutionLabel(stripped) || stripped
   }
-  return cleanText(fallback) || cleanText(node.label)
+  const cleanedFallback = cleanExecutionLabel(fallback) || cleanText(fallback)
+  if (cleanedFallback) return cleanedFallback
+  return cleanExecutionLabel(node.label) || cleanText(node.label)
 }
 
 function ganttShortLabel(
@@ -225,11 +229,14 @@ function ganttShortLabel(
   fullTitle: string,
   fallbackLabel: string
 ): string {
-  const round = cleanText(node.roundLabel)
+  const round = cleanExecutionLabel(node.roundLabel)
   const rawTitle = cleanText(node.taskTitle)
   const marker = ganttWaveMarker(fullTitle)
   if (node.kind !== 'worker') {
-    const botLabel = cleanText(node.botName) || cleanText(fallbackLabel) || cleanText(node.label)
+    const botLabel =
+      cleanExecutionLabel(node.botName) ||
+      cleanExecutionLabel(fallbackLabel) ||
+      cleanExecutionLabel(node.label)
     return (
       shortenGanttSubtitle(botLabel, GANTT_BOT_LABEL_MAX_CHARS) ||
       shortenGanttSubtitle(node.roleTag ?? '', GANTT_SHORT_LABEL_MAX_CHARS) ||
@@ -247,7 +254,7 @@ function ganttShortLabel(
     const subtitle = shortenGanttSubtitle(fullTitle, budget)
     if (subtitle) return `${prefix}${subtitle}`
   }
-  const roundNumber = Number(round.replace(/^R/i, ''))
+  const roundNumber = Number(round.replace(/^W/i, ''))
   const ordinal =
     node.insight?.ordinal ??
     (Number.isInteger(roundNumber) && roundNumber > 0 ? roundNumber : 1)
@@ -436,8 +443,9 @@ export function buildExecutionGantt(args: {
   nowMs: number
   claimedCountByNode: Map<string, number>
   localize: (text: string) => string
+  insights?: ItemInsights
 }): ExecutionGraphGantt {
-  const { nodes, edges, item, nowMs, claimedCountByNode, localize } = args
+  const { nodes, edges, item, nowMs, claimedCountByNode, localize, insights } = args
   const workerNodes = nodes.filter((node) => node.kind === 'worker')
   if (workerNodes.length === 0) return emptyExecutionGantt()
   const incomingByNodeId = new Map<string, ExecutionGraphEdge>()
@@ -449,10 +457,12 @@ export function buildExecutionGantt(args: {
     const incoming = incomingByNodeId.get(node.id)
     const isWorker = node.kind === 'worker'
     const phaseLabel = !isWorker
-      ? node.kind === 'validator'
-        ? node.label || node.roleTag || localize('Validador')
-        : node.botName || node.label || node.roleTag || localize('Handoff')
-      : node.label
+      ? cleanDisplayLabel(
+          node.kind === 'validator'
+            ? node.label || node.roleTag || localize('Validador')
+            : node.botName || node.label || node.roleTag || localize('Handoff')
+        )
+      : cleanDisplayLabel(node.label) || node.label
     rawRows.push({
       node,
       order,
@@ -484,9 +494,13 @@ export function buildExecutionGantt(args: {
       if (interval) addRawRow(node, index, interval)
       return
     }
-    if (node.kind === 'handoff' && (claimedCountByNode.get(node.id) ?? 0) === 0) {
-      const interval = phaseGanttInterval(node, nodes, item, nowMs)
-      if (interval) addRawRow(node, index, interval)
+    if (node.kind === 'handoff') {
+      const claimed = claimedCountByNode.get(node.id) ?? 0
+      const hasRealWindow = finiteTimestamp(node.completedAtMs) !== undefined
+      if (claimed === 0 || hasRealWindow) {
+        const interval = phaseGanttInterval(node, nodes, item, nowMs)
+        if (interval) addRawRow(node, index, interval)
+      }
     }
   })
   if (rawRows.length === 0) return emptyExecutionGantt()
@@ -534,8 +548,15 @@ export function buildExecutionGantt(args: {
     }
   })
   const main = clusters[mainIndex]
+  const closureEndMs = Math.max(
+    finiteTimestamp(item.closedAtMs) ?? 0,
+    finiteTimestamp(item.usage?.closedAtMs) ?? 0,
+    finiteTimestamp(insights?.time?.windowEndMs) ?? 0,
+    finiteTimestamp(insights?.time?.executionEndedAtMs) ?? 0,
+    ...sorted.map((row) => row.endedAtMs)
+  )
   const focusStartMs = main.startMs
-  const focusEndMs = main.endMs
+  const focusEndMs = Math.max(main.endMs, closureEndMs)
   const spanMs = Math.max(1, focusEndMs - focusStartMs)
 
   const toPhase = (row: RawGanttRow, coarseDuration = false): ExecutionGraphGanttPhase => {
@@ -555,13 +576,14 @@ export function buildExecutionGantt(args: {
     const roleLabel =
       row.roleLabel && roleKey && roleKey !== statusLabel.toLowerCase() ? row.roleLabel : ''
     const ariaLabel = uniqueJoin([row.label, statusLabel, timeWindowLabel, durationLabel])
+    const subtitleLabel = cleanDisplayLabel(node.subtitle)
     const title = uniqueJoin([
       row.label,
       roleLabel,
       statusLabel,
       timeWindowLabel,
       durationLabel,
-      node.subtitle
+      subtitleLabel
     ])
     const peakView = resolveExecutionNodePeakContext(node)
     const peakTokensLabel = peakView && peakView.tokens > 0 ? peakView.tokensText : ''
@@ -626,12 +648,20 @@ export function buildExecutionGantt(args: {
         phase.peakPct !== null && Number.isFinite(phase.peakPct)
           ? roundPct(clampPct(phase.peakPct, 0, 100))
           : null
-      const barText =
-        row.contextMeasured &&
-        peakPct !== null &&
-        widthPct >= EXEC_GANTT_MIN_CTX_LABEL_PCT
-          ? phase.peakPctLabel || `${Math.round(peakPct)}%`
+      const rawBarPctText =
+        phase.peakPctLabel && /\d/.test(phase.peakPctLabel)
+          ? phase.peakPctLabel
+          : `${Math.round(peakPct ?? 0)}%`
+      const candidateBarText =
+        row.contextMeasured && peakPct !== null
+          ? /^ctx\b/i.test(rawBarPctText.trim())
+            ? rawBarPctText.trim()
+            : `ctx ${rawBarPctText.trim()}`
           : ''
+      const requiredBarPct = candidateBarText
+        ? Math.max(EXEC_GANTT_MIN_CTX_LABEL_PCT, 4.7 + candidateBarText.length * 2.94)
+        : Number.POSITIVE_INFINITY
+      const barText = candidateBarText && widthPct >= requiredBarPct ? candidateBarText : ''
       return {
         ...phase,
         leftPct,

@@ -1,7 +1,7 @@
 import { normalizeChatParentKey } from '../data/chat-parent'
 import type { PanelStrings } from '../data/i18n'
-import { hasTaskChecklist, isTaskChecklistExpandable, renderTaskChecklistHtml, resolveTaskChecklistExpanded, toggleTaskChecklistKey, type TaskChecklistRenderOptions, type TaskChecklistScope } from '../data/task-checklist-view'
-import { type BotNode, type SessionTaskChecklist, type TaskFlowItem, type WorkerExecution } from '../types'
+import { hasTaskChecklist, isTaskChecklistExpandable, renderTaskChecklistHtml, resolveTaskChecklistExpanded, taskChecklistKey, toggleTaskChecklistKey, type TaskChecklistRenderOptions, type TaskChecklistScope } from '../data/task-checklist-view'
+import { type BotNode, type ItemInsightTaskGroup, type ItemInsights, type SessionTaskChecklist, type TaskFlowItem, type WorkerExecution } from '../types'
 import { esc, panelStrings } from './shared'
 import { panelState } from './state'
 
@@ -193,6 +193,62 @@ export function itemTaskChecklist(
     }
   }
   return best
+}
+
+export function drawerTaskGroupsFor(insights: ItemInsights | undefined): ItemInsightTaskGroup[] {
+  const groups = Array.isArray(insights?.taskGroups) ? insights.taskGroups : []
+  const valid = groups.filter(
+    (group): group is ItemInsightTaskGroup => Boolean(group && group.tasks && hasTaskChecklist(group.tasks))
+  )
+  const execution = valid.filter(
+    (group) => group.actorKind === 'handoff' || group.actorKind === 'worker' || group.actorKind === 'validator'
+  )
+  return execution.length > 0 ? execution : valid
+}
+
+export function drawerTaskGroupsCardHtml(
+  owner: string,
+  insights: ItemInsights | undefined,
+  str: PanelStrings
+): string {
+  const groups = drawerTaskGroupsFor(insights)
+  if (groups.length === 0) return ''
+  return groups
+    .map((group, index) => {
+      const actorKind = group.actorKind || 'worker'
+      const actorLabel = (group.actorLabel ?? '').trim() || actorKind
+      const phaseLabel = (group.phaseLabel ?? '').trim()
+      const groupId = (group.dispatchId || group.sessionId || String(index)).trim()
+      const key = taskChecklistKey('drawer', `${owner}:group:${index}:${actorKind}:${groupId}`)
+      const options = taskChecklistRenderOptions('drawer', key, true, false, str)
+      const card = renderTaskChecklistHtml(group.tasks, {
+        ...options,
+        label: str.tasksTitle,
+        badgeLabel: actorLabel,
+        badgeKind: actorKind,
+        ...(phaseLabel ? { phaseLabel } : {})
+      })
+      if (!card) return ''
+      return `<div class="drawer-task-group" data-task-group-kind="${esc(actorKind)}" data-task-group-actor="${esc(actorLabel)}">${card}</div>`
+    })
+    .filter(Boolean)
+    .join('')
+}
+
+export function drawerTaskGroupsSlotHtml(
+  owner: string,
+  key: string,
+  insights: ItemInsights | undefined,
+  str: PanelStrings
+): string {
+  const inner = drawerTaskGroupsCardHtml(owner, insights, str)
+  if (!inner) return ''
+  return `<div class="task-checklist-slot drawer-task-groups-slot" data-task-checklist-slot="${esc(key)}" data-task-checklist-scope="drawer" data-task-checklist-owner="${esc(owner)}" data-task-checklist-default="expanded" data-task-checklist-compact="0" data-task-checklist-groups="1">${inner}</div>`
+}
+
+export function drawerInsightsForTaskGroups(item: TaskFlowItem): ItemInsights | undefined {
+  const key = `${item.ownerBotId ?? ''}:${item.number}`
+  return panelState.itemInsightsCache.get(key)?.data
 }
 
 function findTaskChecklistCard(toggle: HTMLElement, key: string): HTMLElement | null {

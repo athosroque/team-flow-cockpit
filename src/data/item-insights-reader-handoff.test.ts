@@ -116,7 +116,7 @@ test('item-insights-reader: handoff resolve bot destino, alvo de abertura e work
     const child = handoff?.workers[0]
     assert.equal(child?.dispatchId, childDispatch)
     assert.equal(child?.ordinal, 1)
-    assert.equal(child?.workerLabel, 'Worker #1')
+    assert.equal(child?.workerLabel, 'W1')
     assert.equal(child?.stageLabel, 'Estágio 1/2')
     assert.equal(child?.cleanTitle, 'Validar entrega')
     assert.equal(child?.sessionId, childSession)
@@ -883,8 +883,8 @@ test('Item 188: readItemInsights preenche readers reais por skill e arquivo (wor
     assert.deepEqual(
       cleanCode?.readers?.map((entry) => [entry.kind, entry.label, entry.nodeId]),
       [
-        ['worker', 'W#1', 'worker:ctx_r188a'],
-        ['worker', 'W#2', 'worker:ctx_r188b'],
+        ['worker', 'W1', 'worker:ctx_r188a'],
+        ['worker', 'W2', 'worker:ctx_r188b'],
         ['principal', 'Team lead', 'root'],
         ['handoff', 'Orca-Dev', `handoff:${devSession}`]
       ]
@@ -897,12 +897,12 @@ test('Item 188: readItemInsights preenche readers reais por skill e arquivo (wor
     assert.equal(result.skills.longReads.length, 1)
     const bigRead = result.skills.longReads[0]
     assert.equal(bigRead.count, 2)
-    assert.deepEqual(bigRead.sources, ['W#1', 'W#2'])
+    assert.deepEqual(bigRead.sources, ['W1', 'W2'])
     assert.deepEqual(
       bigRead.readers?.map((entry) => [entry.label, entry.kind, entry.nodeId]),
       [
-        ['W#1', 'worker', 'worker:ctx_r188a'],
-        ['W#2', 'worker', 'worker:ctx_r188b']
+        ['W1', 'worker', 'worker:ctx_r188a'],
+        ['W2', 'worker', 'worker:ctx_r188b']
       ]
     )
   } finally {

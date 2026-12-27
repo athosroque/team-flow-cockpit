@@ -393,6 +393,8 @@ export interface ItemInsightTime {
   notes?: string[]
   /** União dos intervalos de workers concluídos, recortada à janela do item. */
   workersCompletedMs?: number
+  /** Soma bruta das durações de todos os workers (esforço acumulado, sem união). */
+  workersEffortMs?: number
   /** União dos intervalos de workers em curso até `nowMs`, sem sobrepor os concluídos. */
   inProgressMs?: number
   /**
@@ -424,6 +426,8 @@ export interface ItemInsightTriage {
   detectedStagesCount?: number
   /** Workers reais acionados detectados no item. */
   detectedWorkersCount?: number
+  /** Ondas/estágios paralelos distintos detectados nos workers. */
+  detectedWavesCount?: number
 }
 
 export interface ItemInsightWorkers {
@@ -451,8 +455,30 @@ export interface ItemInsightHandoff {
   botId?: string
   workspaceId?: string
   hostId?: string
+  role?: 'handoff' | 'validator'
+  completedAtMs?: number
   workerDispatchIds: string[]
   workers: ItemInsightWorker[]
+}
+
+/** PR resolvido do item (link formal ou evidência em closeNote/eventos/comentários/relatórios). */
+export interface ItemInsightResolvedPr {
+  url: string
+  number?: number
+  state?: 'open' | 'merged' | 'closed' | string
+  ref?: string
+  checks?: string
+  source?: 'item-link' | 'close-note' | 'event' | 'comment' | 'worker-report'
+}
+
+/** Grupo de checklist de tarefas (`update_steps`/`todowrite`) de um ator participante do item. */
+export interface ItemInsightTaskGroup {
+  actorLabel: string
+  actorKind: 'owner' | 'handoff' | 'worker' | 'validator'
+  phaseLabel?: string
+  sessionId?: string
+  dispatchId?: string
+  tasks: SessionTaskChecklist
 }
 
 /** Fluxo do item `Dono → Executor` resolvido contra bots existentes. */
@@ -483,4 +509,7 @@ export interface ItemInsights {
   triage: ItemInsightTriage
   skills: ItemInsightSkills
   time: ItemInsightTime
+  resolvedPr?: ItemInsightResolvedPr
+  participants?: ItemInsightBotIdentity[]
+  taskGroups?: ItemInsightTaskGroup[]
 }

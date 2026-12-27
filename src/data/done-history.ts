@@ -15,6 +15,7 @@ import type {
 import { agentIconFor } from './agent-icons'
 import { normalizeSearchQuery } from './cockpit-search'
 import { splitReturnSubjectBody, truncateWordBoundaryText } from './pedido-text'
+import { resolvePrInfo, type ResolvedPrSource } from './resolved-pr'
 import { formatDurationCoarse } from './usage-format'
 import {
   engineLabel,
@@ -661,6 +662,84 @@ function extractCloseNote(raw: RawItem, record: Record<string, unknown>): string
   )
 }
 
+function collectDonePrTexts(
+  raw: RawItem,
+  record: Record<string, unknown>,
+  closeNote: string | undefined
+): Array<{ text?: string | null; source?: ResolvedPrSource }> {
+  const texts: Array<{ text?: string | null; source?: ResolvedPrSource }> = []
+  const push = (value: unknown, source: ResolvedPrSource): void => {
+    const clean = nonEmptyString(value)
+    if (clean) texts.push({ text: clean, source })
+  }
+  push(closeNote, 'close-note')
+  push(raw.description, 'item-link')
+  push(raw.doneMeans, 'item-link')
+  push(raw.title, 'item-link')
+  push(raw.wait && typeof raw.wait === 'object' ? raw.wait.text : undefined, 'item-link')
+  const questionText =
+    typeof raw.question === 'string'
+      ? raw.question
+      : raw.question && typeof raw.question === 'object'
+        ? raw.question.text ?? raw.question.gist ?? raw.question.question ?? raw.question.prompt
+        : undefined
+  push(questionText, 'event')
+  for (const key of ['notes', 'note', 'comments', 'comment', 'resolution', 'reason', 'cancelReason', 'closeNote', 'close_note']) {
+    const value = record[key]
+    if (typeof value === 'string') push(value, key.toLowerCase().includes('note') ? 'close-note' : 'event')
+  }
+  for (const link of raw.links ?? []) {
+    if (!link || typeof link !== 'object') continue
+    const split = splitReturnSubjectBody(link.report?.subject, link.report?.body)
+    push(link.report?.subject ?? split.subject, 'worker-report')
+    push(link.report?.body ?? split.body, 'worker-report')
+    push(link.title, 'worker-report')
+    push(link.url, 'item-link')
+    push(link.ref, 'item-link')
+    if (link.pr && typeof link.pr === 'object') {
+      const pr = link.pr as unknown as Record<string, unknown>
+      push(pr.url, 'item-link')
+      push(pr.ref, 'item-link')
+      push(pr.title, 'worker-report')
+    }
+  }
+  return texts
+}
+
+function resolveDonePrInfo(
+  raw: RawItem,
+  record: Record<string, unknown>,
+  formal: DonePrInfo | undefined,
+  closeNote: string | undefined
+): DonePrInfo | undefined {
+  const repoHint =
+    nonEmptyString(record.repo) ??
+    nonEmptyString(record.repoFull) ??
+    nonEmptyString(record.repo_name)
+  const resolved = resolvePrInfo({
+    linked: formal
+      ? {
+          url: formal.url,
+          number: formal.number,
+          state: formal.state,
+          checks: formal.checks,
+          ref: formal.ref
+        }
+      : undefined,
+    texts: collectDonePrTexts(raw, record, closeNote),
+    repo: repoHint ?? null,
+    knownState: nonEmptyString(record.linkedPrState) ?? nonEmptyString(record.linked_pr_state) ?? null
+  })
+  if (!resolved) return formal
+  return {
+    ...(resolved.url ? { url: resolved.url } : {}),
+    ...(resolved.number != null ? { number: resolved.number } : {}),
+    ...(resolved.state ? { state: resolved.state } : {}),
+    ...(resolved.checks ? { checks: resolved.checks } : {}),
+    ...(resolved.ref ? { ref: resolved.ref } : {})
+  }
+}
+
 export function normalizeDoneHistoryItems(
   rawByBot: Record<string, RawItem[]>,
   bots: readonly BotNode[]
@@ -708,9 +787,9 @@ export function normalizeDoneHistoryItems(
         record.canceledAt
       )
       const closedAtMs = explicitClosedAtMs ?? (updatedAtMs > 0 ? updatedAtMs : undefined)
-      const pr = extractDonePrInfo(raw)
-      const repoName = deriveDoneRepoName(raw, pr)
       const closeNote = extractCloseNote(raw, record)
+      const pr = resolveDonePrInfo(raw, record, extractDonePrInfo(raw), closeNote)
+      const repoName = deriveDoneRepoName(raw, pr)
       const description = nonEmptyString(raw.description)
       const doneMeans = nonEmptyString(raw.doneMeans)
       const question = extractQuestionText(raw.question)

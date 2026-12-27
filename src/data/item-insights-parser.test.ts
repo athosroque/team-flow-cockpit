@@ -904,7 +904,7 @@ test('Item 188: consolidateLongReads normaliza truncated50k e consolida readers 
     }
   ])
   assert.equal(inconsistent.length, 1)
-  assert.equal(inconsistent[0].truncated50k, false)
+  assert.equal(inconsistent[0].truncated50k, true)
 
   const consolidated = consolidateLongReads(
     [

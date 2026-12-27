@@ -254,8 +254,8 @@ test('execution-graph Item 172: 2 workers sequenciais com coordenador e sem vali
   const second = graph.nodes.find((node) => node.dispatchId === 'ctx_w2')!
   assert.equal(coordinator.label, 'Orca-Dev')
   assert.equal(coordinator.roleTag, 'Coordenador')
-  assert.equal(first.label, 'R1 · Worker #1')
-  assert.equal(second.label, 'R2 · Worker #2')
+  assert.equal(first.label, 'W1 · Worker #1')
+  assert.equal(second.label, 'W2 · Worker #2')
   assert.equal(
     graph.edges.some((edge) => edge.from === first.id && edge.to === second.id),
     false
@@ -457,8 +457,8 @@ test('execution-graph Item 172: fluxo R1 → Validador (R1) → R2 → Validador
   const second = graph.nodes.find((node) => node.dispatchId === 'ctx_w2')!
   const validators = graph.nodes.filter((node) => node.kind === 'validator')
   assert.equal(validators.length, 2)
-  assert.ok(validators.some((node) => node.roleTag?.includes('(R1)')))
-  assert.ok(validators.some((node) => node.roleTag?.includes('(R2)')))
+  assert.ok(validators.some((node) => node.roleTag?.includes('(W1)')))
+  assert.ok(validators.some((node) => node.roleTag?.includes('(W2)')))
   const valR1 = validators.find((node) => node.sessionId === 'sess-val-r1')!
   const valR2 = validators.find((node) => node.sessionId === 'sess-val-r2')!
   assert.equal(

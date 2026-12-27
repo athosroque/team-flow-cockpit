@@ -17,7 +17,7 @@ export type {
   TimelineNodeKind, TimelineTone, ItemTimelineNode, TaskFlowItem, FlowEdge, FlowSummary,
   DoneHistoryWindow, DoneHistoryOutcome, DoneHistoryItem, DoneHistoryResult, PrCiFilter, ItemInsightBotIdentity,
   ItemInsightsInput, ItemInsightWorker, ItemInsightStage, ItemInsightPrescribedSkill, ItemInsightReadSkill, ItemInsightSkillComparison,
-  ItemInsightReaderKind, ItemInsightReaderRef, ItemInsightLongRead, ItemInsightTimeBucket, ItemInsightPendingPhase, ItemInsightTime, ItemInsightSkills, ItemInsightTriage,
+  ItemInsightReaderKind, ItemInsightReaderRef, ItemInsightResolvedPr, ItemInsightTaskGroup, ItemInsightLongRead, ItemInsightTimeBucket, ItemInsightPendingPhase, ItemInsightTime, ItemInsightSkills, ItemInsightTriage,
   ItemInsightWorkers, ItemInsightHandoff, ItemInsightFlow, ItemInsights
 } from './types/items-flow-insights'
 

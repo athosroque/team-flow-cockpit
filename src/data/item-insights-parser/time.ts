@@ -194,7 +194,14 @@ export function computeItemExecutionTimeline(
 /** Conta ondas reais de workers (sequenciais = nova onda; sobrepostos = mesma onda), sem inventar. */
 export function countWorkerWaves(
   workers:
-    | readonly { startedAtMs?: number; completedAtMs?: number; inProgress?: boolean }[]
+    | readonly {
+        startedAtMs?: number
+        completedAtMs?: number
+        inProgress?: boolean
+        stageLabel?: string | null
+        title?: string | null
+        cleanTitle?: string | null
+      }[]
     | null
     | undefined,
   nowMs?: number
@@ -203,14 +210,21 @@ export function countWorkerWaves(
   if (list.length === 0) return 0
   const timed = list
     .filter(
-      (worker): worker is { startedAtMs: number; completedAtMs?: number; inProgress?: boolean } =>
-        typeof worker?.startedAtMs === 'number' && Number.isFinite(worker.startedAtMs)
+      (worker): worker is {
+        startedAtMs: number
+        completedAtMs?: number
+        inProgress?: boolean
+        stageLabel?: string | null
+        title?: string | null
+        cleanTitle?: string | null
+      } => typeof worker?.startedAtMs === 'number' && Number.isFinite(worker.startedAtMs)
     )
     .slice()
     .sort((a, b) => a.startedAtMs - b.startedAtMs)
   if (timed.length === 0) return 1
   let waves = 0
   let currentEnd = Number.NEGATIVE_INFINITY
+  const explicitWaveNumbers = new Map<string, number>()
   for (const worker of timed) {
     const rawEnd =
       typeof worker.completedAtMs === 'number' && Number.isFinite(worker.completedAtMs)
@@ -219,6 +233,26 @@ export function countWorkerWaves(
           ? Math.max(worker.startedAtMs, nowMs)
           : worker.startedAtMs
     const workerEnd = Math.max(worker.startedAtMs, rawEnd)
+    const corpus = [worker.stageLabel, worker.cleanTitle, worker.title]
+      .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+      .join(' ')
+    const waveMatch = /\bonda\s*(\d+)\b/i.exec(corpus)
+    const explicitKey = waveMatch ? `onda-${Number(waveMatch[1])}` : undefined
+    if (explicitKey) {
+      const knownWave = explicitWaveNumbers.get(explicitKey)
+      if (knownWave !== undefined) {
+        if (workerEnd > currentEnd) currentEnd = workerEnd
+        continue
+      }
+      if (waves === 0 || worker.startedAtMs >= currentEnd) {
+        waves += 1
+        currentEnd = workerEnd
+      } else if (workerEnd > currentEnd) {
+        currentEnd = workerEnd
+      }
+      explicitWaveNumbers.set(explicitKey, waves)
+      continue
+    }
     if (waves === 0 || worker.startedAtMs >= currentEnd) {
       waves += 1
       currentEnd = workerEnd
@@ -325,6 +359,8 @@ export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemIns
 
   const completedMerged = mergeTimeIntervals(completedClamped)
   const workersCompletedRawMs = sumIntervals(completedMerged)
+  const workersEffortMs =
+    sumIntervals(completedClamped) + sumIntervals(inProgressClamped)
   const inProgressMerged = mergeTimeIntervals(inProgressClamped)
   const inProgressOnly = subtractTimeIntervals(inProgressMerged, completedMerged)
   const inProgressRawMs = sumIntervals(inProgressOnly)
@@ -420,6 +456,7 @@ export function computeItemTimeBreakdown(input: ItemTimeBreakdownInput): ItemIns
     overlapsResolvedByUnion,
     ...(notes.length > 0 ? { notes } : {}),
     workersCompletedMs,
+    workersEffortMs,
     inProgressMs,
     coordinationMs,
     pendingPhases,

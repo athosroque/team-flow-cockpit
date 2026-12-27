@@ -29,10 +29,16 @@ import {
   selectColumnsSql,
   shortenPath,
   truncateText,
+  type DomainRecordInfo,
   type ItemInsightsReadOptions,
   type ItemInsightsReaderInput,
   type SqliteDatabase
 } from './store'
+import {
+  isValidatorFolder,
+  isValidatorIdentity,
+  isValidatorSessionRecord
+} from './telemetry'
 
 const CLOSED_ITEM_STATUSES = new Set([
   'done',
@@ -194,6 +200,75 @@ function isWorkerInProgress(
   return !TERMINAL_WORKER_STATUSES.has(clean)
 }
 
+export interface ResolvedHandoffTarget {
+  targetBotId?: string
+  targetBotName?: string
+  targetBotFolder?: string
+  targetBotHostId?: string
+}
+
+function resolveHandoffTargetIdentity(
+  ctx: {
+    bots: readonly ItemInsightBotIdentity[]
+    sessionBots: Readonly<Record<string, { botId?: string; botName?: string }>>
+    domainRecords: ReadonlyMap<string, DomainRecordInfo>
+  },
+  args: {
+    sessionId?: string
+    domain?: DomainRecordInfo
+    sessionBot?: { botId?: string; botName?: string }
+    message?: DelegationMessageRef
+  }
+): { target: ResolvedHandoffTarget; domain?: DomainRecordInfo; sessionBot?: { botId?: string; botName?: string } } {
+  const sessionKey = args.sessionId ? normalizeSessionKey(args.sessionId) : undefined
+  const domain = args.domain ?? (sessionKey ? ctx.domainRecords.get(sessionKey) : undefined)
+  const sessionBot = args.sessionBot ?? (sessionKey ? ctx.sessionBots[sessionKey] : undefined)
+  const domainFolder =
+    nonEmptyString(domain?.botFolder) ?? extractBotFolderFromPath(domain?.launchDirectory)
+  const targetBot =
+    resolveHandoffTargetBot(ctx.bots, {
+      sessionBot,
+      messageToHandle: args.message?.toHandle,
+      launchDirectory: domain?.launchDirectory
+    }) ??
+    findBotByIdentity(ctx.bots, domain?.botId, domain?.botName) ??
+    (domainFolder ? matchBotByExactToken(ctx.bots, domainFolder) : undefined) ??
+    (sessionBot ? findBotByIdentity(ctx.bots, sessionBot.botId, sessionBot.botName) : undefined)
+  const targetBotId =
+    nonEmptyString(targetBot?.id) ??
+    nonEmptyString(domain?.botId) ??
+    nonEmptyString(sessionBot?.botId)
+  const targetBotName =
+    nonEmptyString(targetBot?.name) ??
+    nonEmptyString(domain?.botName) ??
+    nonEmptyString(sessionBot?.botName) ??
+    targetBotId
+  const targetBotFolder = nonEmptyString(targetBot?.folder) ?? domainFolder
+  const targetBotHostId = nonEmptyString(targetBot?.hostId)
+  return {
+    target: {
+      ...(targetBotId ? { targetBotId } : {}),
+      ...(targetBotName ? { targetBotName } : {}),
+      ...(targetBotFolder ? { targetBotFolder } : {}),
+      ...(targetBotHostId ? { targetBotHostId } : {})
+    },
+    ...(domain ? { domain } : {}),
+    ...(sessionBot ? { sessionBot } : {})
+  }
+}
+
+function isValidatorTargetIdentity(
+  target: ResolvedHandoffTarget,
+  domain: DomainRecordInfo | undefined
+): boolean {
+  return (
+    isValidatorSessionRecord(domain) ||
+    isValidatorFolder(target.targetBotFolder) ||
+    isValidatorIdentity(target.targetBotName) ||
+    isValidatorIdentity(target.targetBotFolder)
+  )
+}
+
 function buildInsightHandoffs(ctx: {
   delegatedSessions: readonly ResolvedDelegatedSession[]
   workers: readonly ItemInsightWorker[]
@@ -202,6 +277,7 @@ function buildInsightHandoffs(ctx: {
   sessionBots: Readonly<Record<string, { botId?: string; botName?: string }>>
   messagesById: ReadonlyMap<string, DelegationMessageRef>
   dispatchWorkspaceByLower: ReadonlyMap<string, string>
+  completedAtBySession?: ReadonlyMap<string, number>
 }): ItemInsightHandoff[] {
   const workerByDispatch = new Map<string, ItemInsightWorker>()
   for (const worker of ctx.workers) {
@@ -214,19 +290,10 @@ function buildInsightHandoffs(ctx: {
     const message = session.messageId
       ? ctx.messagesById.get(session.messageId.trim().toLowerCase())
       : undefined
-    const domain = sessionKey ? ctx.domainRecords.get(sessionKey) : undefined
-    const sessionBot = sessionKey ? ctx.sessionBots[sessionKey] : undefined
-    const domainFolder =
-      nonEmptyString(domain?.botFolder) ?? extractBotFolderFromPath(domain?.launchDirectory)
-    const targetBot =
-      resolveHandoffTargetBot(ctx.bots, {
-        sessionBot,
-        messageToHandle: message?.toHandle,
-        launchDirectory: domain?.launchDirectory
-      }) ??
-      findBotByIdentity(ctx.bots, domain?.botId, domain?.botName) ??
-      (domainFolder ? matchBotByExactToken(ctx.bots, domainFolder) : undefined) ??
-      (sessionBot ? findBotByIdentity(ctx.bots, sessionBot.botId, sessionBot.botName) : undefined)
+    const { target, domain } = resolveHandoffTargetIdentity(ctx, {
+      sessionId,
+      message
+    })
     const workerDispatchIds = session.workerDispatchIds
       .map((id) => id.trim())
       .filter((id) => Boolean(id))
@@ -240,20 +307,15 @@ function buildInsightHandoffs(ctx: {
     const workspaceId = domain?.workspaceId ?? firstNestedWorkspace ?? firstDispatchWorkspace
     const sourceSessionId =
       normalizeSessionKey(session.sourceSessionId) ?? nonEmptyString(session.sourceSessionId)
-    const targetBotId =
-      nonEmptyString(targetBot?.id) ??
-      nonEmptyString(domain?.botId) ??
-      nonEmptyString(sessionBot?.botId)
-    const targetBotName =
-      nonEmptyString(targetBot?.name) ??
-      nonEmptyString(domain?.botName) ??
-      nonEmptyString(sessionBot?.botName) ??
-      targetBotId
-    const targetBotFolder = nonEmptyString(targetBot?.folder) ?? domainFolder
-    const targetBotHostId = nonEmptyString(targetBot?.hostId)
     const messageId = nonEmptyString(session.messageId)
     const subject = nonEmptyString(session.subject)
     const id = sessionId || messageId || `handoff-${handoffs.length + 1}`
+    const role = isValidatorTargetIdentity(target, domain) ? 'validator' : 'handoff'
+    const completedTimes = [
+      ...nestedWorkers.map((worker) => worker.completedAtMs),
+      sessionKey ? ctx.completedAtBySession?.get(sessionKey) : undefined
+    ].filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
+    const completedAtMs = completedTimes.length > 0 ? Math.max(...completedTimes) : undefined
     const handoff: ItemInsightHandoff = {
       id,
       ...(sessionId ? { sessionId, chatId: sessionId } : {}),
@@ -264,12 +326,14 @@ function buildInsightHandoffs(ctx: {
       ...(subject ? { subject } : {}),
       ...(typeof session.depth === 'number' ? { depth: session.depth } : {}),
       ...(session.createdAtMs !== undefined ? { createdAtMs: session.createdAtMs } : {}),
-      ...(targetBotId ? { targetBotId, botId: targetBotId } : {}),
-      ...(targetBotName ? { targetBotName } : {}),
-      ...(targetBotFolder ? { targetBotFolder } : {}),
-      ...(targetBotHostId ? { targetBotHostId } : {}),
+      ...(completedAtMs !== undefined ? { completedAtMs } : {}),
+      role,
+      ...(target.targetBotId ? { targetBotId: target.targetBotId, botId: target.targetBotId } : {}),
+      ...(target.targetBotName ? { targetBotName: target.targetBotName } : {}),
+      ...(target.targetBotFolder ? { targetBotFolder: target.targetBotFolder } : {}),
+      ...(target.targetBotHostId ? { targetBotHostId: target.targetBotHostId } : {}),
       ...(workspaceId ? { workspaceId } : {}),
-      ...(targetBotHostId ? { hostId: targetBotHostId } : {}),
+      ...(target.targetBotHostId ? { hostId: target.targetBotHostId } : {}),
       workerDispatchIds,
       workers: nestedWorkers
     }
@@ -281,6 +345,101 @@ function buildInsightHandoffs(ctx: {
       (a.depth ?? 0) - (b.depth ?? 0) ||
       a.id.localeCompare(b.id)
   )
+}
+
+function buildSessionInsightHandoff(args: {
+  sessionId: string
+  messageId?: string
+  sourceSessionId?: string
+  subject?: string
+  depth?: number
+  createdAtMs?: number
+  completedAtMs?: number
+  workerDispatchIds?: string[]
+  workers?: ItemInsightWorker[]
+  workspaceId?: string
+  domain?: DomainRecordInfo
+  fallbackRole?: 'handoff' | 'validator'
+  ctx: {
+    domainRecords: ReadonlyMap<string, DomainRecordInfo>
+    bots: readonly ItemInsightBotIdentity[]
+    sessionBots: Readonly<Record<string, { botId?: string; botName?: string }>>
+  }
+}): ItemInsightHandoff {
+  const sessionKey = normalizeSessionKey(args.sessionId) ?? args.sessionId
+  const { target, domain } = resolveHandoffTargetIdentity(args.ctx, {
+    sessionId: sessionKey,
+    ...(args.domain ? { domain: args.domain } : {})
+  })
+  const sourceSessionId =
+    normalizeSessionKey(args.sourceSessionId) ?? nonEmptyString(args.sourceSessionId)
+  const role =
+    isValidatorTargetIdentity(target, domain) || args.fallbackRole === 'validator'
+      ? 'validator'
+      : 'handoff'
+  const workerDispatchIds = [...new Set((args.workerDispatchIds ?? []).map((id) => id.trim()).filter(Boolean))]
+  const startedAtMs =
+    typeof args.createdAtMs === 'number' && Number.isFinite(args.createdAtMs) ? args.createdAtMs : undefined
+  const finishedAtMs =
+    typeof args.completedAtMs === 'number' && Number.isFinite(args.completedAtMs)
+      ? args.completedAtMs
+      : undefined
+  return {
+    id: sessionKey,
+    sessionId: sessionKey,
+    chatId: sessionKey,
+    ...(args.messageId ? { messageId: args.messageId, handoffMessageId: args.messageId } : {}),
+    ...(sourceSessionId ? { sourceSessionId, parentSessionId: sourceSessionId } : {}),
+    ...(args.subject ? { subject: args.subject } : {}),
+    ...(typeof args.depth === 'number' ? { depth: args.depth } : {}),
+    ...(startedAtMs !== undefined ? { createdAtMs: startedAtMs } : {}),
+    ...(finishedAtMs !== undefined ? { completedAtMs: finishedAtMs } : {}),
+    role,
+    ...(target.targetBotId ? { targetBotId: target.targetBotId, botId: target.targetBotId } : {}),
+    ...(target.targetBotName ? { targetBotName: target.targetBotName } : {}),
+    ...(target.targetBotFolder ? { targetBotFolder: target.targetBotFolder } : {}),
+    ...(target.targetBotHostId ? { targetBotHostId: target.targetBotHostId } : {}),
+    ...(args.workspaceId ? { workspaceId: args.workspaceId } : {}),
+    ...(target.targetBotHostId ? { hostId: target.targetBotHostId } : {}),
+    workerDispatchIds,
+    workers: args.workers ?? []
+  }
+}
+
+function resolveSessionBotForOwner(args: {
+  sessionId: string | undefined
+  domainRecords: ReadonlyMap<string, DomainRecordInfo>
+  bots: readonly ItemInsightBotIdentity[]
+  sessionBots: Readonly<Record<string, { botId?: string; botName?: string }>>
+  ownerBotId?: string
+  ownerBotName?: string
+}): { botId?: string; botName?: string; isDifferentFromOwner: boolean; isOwner: boolean } {
+  const key = args.sessionId ? normalizeSessionKey(args.sessionId) : undefined
+  if (!key) return { isDifferentFromOwner: false, isOwner: false }
+  const domain = args.domainRecords.get(key)
+  const sessionBot = args.sessionBots[key]
+  const { target } = resolveHandoffTargetIdentity(
+    { bots: args.bots, sessionBots: args.sessionBots, domainRecords: args.domainRecords },
+    { sessionId: key, ...(domain ? { domain } : {}), ...(sessionBot ? { sessionBot } : {}) }
+  )
+  const botId = cleanToken(target.targetBotId)
+  const botName = cleanToken(target.targetBotName)
+  const ownerId = cleanToken(args.ownerBotId)
+  const ownerName = cleanToken(args.ownerBotName)
+  const sameId = Boolean(botId && ownerId && botId === ownerId)
+  const sameName = Boolean(botName && ownerName && botName === ownerName)
+  const isOwner = sameId || sameName
+  const resolved = Boolean(botId || botName)
+  return {
+    ...(botId ? { botId } : {}),
+    ...(botName ? { botName } : {}),
+    isDifferentFromOwner: resolved && !isOwner,
+    isOwner
+  }
+}
+
+function cleanToken(value: unknown): string {
+  return typeof value === 'string' ? value.trim().toLowerCase() : ''
 }
 
 function buildInsightFlow(
@@ -453,6 +612,8 @@ export {
   TERMINAL_WORKER_STATUSES,
   isWorkerInProgress,
   buildInsightHandoffs,
+  buildSessionInsightHandoff,
+  resolveSessionBotForOwner,
   buildInsightFlow,
   parsePrNumber,
   taskTextFromRow,

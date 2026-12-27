@@ -520,7 +520,8 @@ export function finalizeExecutionGraph(args: FinalizeExecutionGraphArgs): Execut
     item,
     nowMs,
     claimedCountByNode,
-    localize
+    localize,
+    ...(insights ? { insights } : {})
   })
   return {
     nodes,

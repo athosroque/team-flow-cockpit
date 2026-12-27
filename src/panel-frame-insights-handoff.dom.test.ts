@@ -105,8 +105,8 @@ test('Drawer Item 161: fatiamento compacto, leituras deduplicadas, tempo separad
   assert.ok(html.includes('36 KB'))
   assert.ok(html.includes('…/docs/README.md'))
   assert.ok(html.includes('20 KB'))
-  assert.ok(html.includes('title="C:\\repo\\docs\\CODEBASE_MAP.md · 36 KB · ×2 · (W#1, W#2)"'))
-  for (const label of ['W#1', 'W#2']) {
+  assert.ok(html.includes('title="C:\\repo\\docs\\CODEBASE_MAP.md · 36 KB · ×2 · (W1, W2)"'))
+  for (const label of ['W1', 'W2']) {
     assert.ok(
       html.includes(`class="insights-reader-badge is-worker" data-audit-focus-node="${label}" data-audit-reader-kind="worker" data-audit-reader-label="${label}"`),
       `badge de leitor ausente: ${label}`
@@ -826,7 +826,8 @@ test('Item 178: waiting com handoff ativo usa status verde Em execução e badge
   assert.ok(html.includes('ao vivo'))
   assert.ok(html.includes('drawer-next-banner is-handoff'))
   assert.ok(html.includes('+ 8m em fila'))
-  assert.ok(html.includes('~$0,34'))
+  assert.ok(html.includes('$0,34 real'))
+  assert.equal(html.includes('~$0,34'), false)
   assert.ok(html.includes('cache hit ~99% · 55,2M lidos'))
   assert.ok(html.includes('drawer-participant-link'))
   assert.ok(html.includes('data-open-bot="bot-orca-dev"'))

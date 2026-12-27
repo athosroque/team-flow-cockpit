@@ -51,8 +51,14 @@ export function buildLightTokensCostChecks() {
         'data-cost-coverage-pct': '47',
         'data-shared-home-excluded': '1'
       },
-      textIncludes: ['OpenCode ~$0.28', 'Antigravity unpriced'],
-      textNotIncludes: ['~$0.00', '$0.00', 'sem tarifa', 'estimado']
+      textIncludes: ['OpenCode $0.28 actual', 'Antigravity unpriced'],
+      textNotIncludes: ['~$0.00', '$0.00', '~$0.28', 'sem tarifa', 'estimado', 'estimated']
+    },
+    {
+      id: 'light-drawer-tokens-cost-coverage-en',
+      selector: '.drawer .drawer-meta-cell[data-dom-key="prop:tokens:Item tokens"] .item-cost-coverage[data-cost-coverage-label="47"]',
+      count: 1,
+      textIncludes: ['47% priced', '53% unpriced']
     },
     {
       id: 'light-drawer-tokens-cost-tooltip-en',

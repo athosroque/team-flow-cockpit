@@ -2,6 +2,7 @@ import type {
   ItemInsightLongRead,
   ItemInsightPrescribedSkill,
   ItemInsightReadSkill,
+  ItemInsightResolvedPr,
   ItemInsights,
   ItemInsightsInput,
   ItemInsightTime,
@@ -50,8 +51,23 @@ import {
   readPrSignals,
   readTaskRows,
   resolveBotIdentities,
+  resolveSessionBotForOwner,
   taskTextFromRow
 } from './item-insights-reader/identities'
+import {
+  augmentInsightHandoffs,
+  collectSessionCompletedAtMap,
+  resolveInsightParticipants
+} from './item-insights-reader/handoffs'
+import { buildInsightTaskGroups } from './item-insights-reader/task-groups'
+import {
+  resolvePrInfo,
+  type ResolvedPrSource
+} from './resolved-pr'
+import {
+  normalizeTaskSessionId,
+  readSessionTaskChecklistsFromDatabase
+} from './session-tasks'
 import {
   CONTEXT_ALERT_TOKENS,
   MAX_ITEM_WORKERS,
@@ -59,6 +75,7 @@ import {
   UnavailableCollector,
   WINDOW_PAD_MS,
   closeQuietly,
+  collectNestedStrings,
   contextRowToDelegationRef,
   extractEventRefs,
   finiteNumber,
@@ -78,7 +95,9 @@ import {
   readItemReferencingMessages,
   readMessagesByIds,
   readOutgoingHandoffMessages,
+  selectColumnsSql,
   shortenPath,
+  tableColumns,
   truncateText,
   type DispatchCandidate,
   type ItemInsightsReadOptions,
@@ -91,9 +110,12 @@ import {
   collectCiIntervals,
   collectOpencodeTelemetry,
   collectValidatorIntervals,
+  collectValidatorParticipations,
   collectValidatorSessionIntervals,
   isAntigravityProvider,
+  isValidatorFolder,
   isValidatorHandoff,
+  isValidatorIdentity,
   resolveContextLimit
 } from './item-insights-reader/telemetry'
 import {
@@ -238,7 +260,14 @@ function collectItemInsights(ctx: {
       'closed_at',
       'last_activity_at',
       'linked_pr_state',
-      'linked_pr_checks'
+      'linked_pr_checks',
+      'linked_pr_url',
+      'linked_pr_ref',
+      'linked_pr_number',
+      'close_note',
+      'notes',
+      'repo',
+      'repo_name'
     ],
     'number = ?',
     [itemNumber]
@@ -264,17 +293,21 @@ function collectItemInsights(ctx: {
   // não podem ser descartados por um `last_activity_at` defasado do board.
   const delegationWindowEndMs = closedAtMs ?? nowMs
 
-  const linkRows = queryRows<{ kind?: unknown; ref?: unknown }>(
-    botItemsDb,
-    'SELECT kind, ref FROM item_links WHERE item_uid = ?',
-    [uid]
-  )
+  const linkColumns = selectColumnsSql(botItemsDb, 'item_links', ['kind', 'ref', 'url'])
+  const linkRows = linkColumns
+    ? queryRows<{ kind?: unknown; ref?: unknown; url?: unknown }>(
+        botItemsDb,
+        `SELECT ${linkColumns} FROM item_links WHERE item_uid = ?`,
+        [uid]
+      )
+    : []
   const dispatchLinks: string[] = []
   const prNumbers: string[] = []
+  const prLinkRefs: string[] = []
   const allLinkRefs: string[] = []
   for (const row of linkRows) {
     const kind = (nonEmptyString(row.kind) ?? '').toLowerCase()
-    const ref = nonEmptyString(row.ref)
+    const ref = nonEmptyString(row.ref) ?? nonEmptyString(row.url)
     if (!ref) continue
     if (kind === 'dispatch') {
       const dispatchId = normalizeDispatchId(ref)
@@ -283,6 +316,7 @@ function collectItemInsights(ctx: {
         allLinkRefs.push(`dispatch:${dispatchId}`)
       }
     } else if (kind === 'pr') {
+      prLinkRefs.push(ref)
       const prNumber = parsePrNumber(ref)
       if (prNumber && !prNumbers.includes(prNumber)) prNumbers.push(prNumber)
     } else if (/\bmsg_[a-z0-9_]+\b/i.test(ref)) {
@@ -290,16 +324,49 @@ function collectItemInsights(ctx: {
     }
   }
 
-  const rawEventRows = queryRows<{
+  const rawEventRows: Array<{
     id?: unknown
     kind?: unknown
     data?: unknown
     created_at?: unknown
-  }>(
-    botItemsDb,
-    'SELECT id, kind, data, created_at FROM item_events WHERE item_uid = ? ORDER BY created_at ASC, id ASC',
-    [uid]
-  )
+  }> = []
+  for (const eventTable of ['item_events', 'bot_item_events']) {
+    const selected = selectColumnsSql(botItemsDb, eventTable, [
+      'id',
+      'item_uid',
+      'kind',
+      'data',
+      'created_at'
+    ])
+    if (!selected) continue
+    const columns = tableColumns(botItemsDb, eventTable)
+    if (!columns.has('item_uid')) continue
+    const orderBy = columns.has('created_at')
+      ? columns.has('id')
+        ? 'created_at ASC, id ASC'
+        : 'created_at ASC'
+      : columns.has('id')
+        ? 'id ASC'
+        : 'rowid ASC'
+    rawEventRows.push(
+      ...queryRows<{
+        id?: unknown
+        kind?: unknown
+        data?: unknown
+        created_at?: unknown
+      }>(
+        botItemsDb,
+        `SELECT ${selected} FROM ${eventTable} WHERE item_uid = ? ORDER BY ${orderBy}`,
+        [uid]
+      )
+    )
+  }
+  rawEventRows.sort((a, b) => {
+    const aMs = finiteNumber(a.created_at) ?? 0
+    const bMs = finiteNumber(b.created_at) ?? 0
+    if (aMs !== bMs) return aMs - bMs
+    return (finiteNumber(a.id) ?? 0) - (finiteNumber(b.id) ?? 0)
+  })
   const events: ItemInsightEventInput[] = rawEventRows.map((row) => ({
     ...(finiteNumber(row.id) !== undefined ? { id: finiteNumber(row.id) } : {}),
     ...(nonEmptyString(row.kind) ? { kind: nonEmptyString(row.kind) } : {}),
@@ -310,6 +377,22 @@ function collectItemInsights(ctx: {
   }))
 
   const eventRefs = extractEventRefs(events)
+  const itemChatId = nonEmptyString(itemRow?.chat_id) ?? nonEmptyString(input.chatId)
+  const bots = resolveBotIdentities(input, options)
+  const sessionBots = normalizeSessionBotMap(input.sessionBots ?? options.sessionBots)
+  const domainRecords = parseDomainRecords(domainDb)
+  const ownerChatSessionBot = itemChatId ? sessionBots[itemChatId.toLowerCase()] : undefined
+  const ownerBotId =
+    nonEmptyString(itemRow?.owner_bot_id) ??
+    nonEmptyString(input.ownerBotId) ??
+    nonEmptyString(ownerChatSessionBot?.botId)
+  const ownerMatched =
+    matchBotByExactToken(bots, ownerBotId) ??
+    resolveHandoffTargetBot(bots, { sessionBot: ownerChatSessionBot })
+  const ownerBotName =
+    nonEmptyString(ownerMatched?.name) ?? nonEmptyString(ownerChatSessionBot?.botName)
+  const ownerBotFolder = nonEmptyString(ownerMatched?.folder)
+  const ownerBotHostId = nonEmptyString(ownerMatched?.hostId)
   const candidates = new Map<string, DispatchCandidate>()
   const addCandidate = (rawId: unknown, source: DispatchCandidate['source']): void => {
     const dispatchId = normalizeDispatchId(rawId)
@@ -343,7 +426,6 @@ function collectItemInsights(ctx: {
   for (const refId of Array.isArray(input.linkedDispatches) ? input.linkedDispatches : []) {
     addCandidate(refId, 'input')
   }
-  const itemChatId = nonEmptyString(itemRow?.chat_id) ?? nonEmptyString(input.chatId)
   const directCreators: string[] = []
   const directContextRows: Record<string, unknown>[] = [...originRows]
   const directDispatchIds = [
@@ -414,6 +496,15 @@ function collectItemInsights(ctx: {
   for (const creator of directCreators) {
     const normalized = normalizeDelegationSessionId(creator)
     if (normalized && delegationTargetIds.has(normalized)) continue
+    const ownerCheck = resolveSessionBotForOwner({
+      sessionId: creator,
+      domainRecords,
+      bots,
+      sessionBots,
+      ...(ownerBotId ? { ownerBotId } : {}),
+      ...(ownerBotName ? { ownerBotName } : {})
+    })
+    if (ownerCheck.isDifferentFromOwner) continue
     addOwnerRoot(creator)
   }
   const linkedDispatchIds = [
@@ -520,7 +611,6 @@ function collectItemInsights(ctx: {
     orchDb,
     orderedCandidates.map((candidate) => candidate.dispatchId)
   )
-  const domainRecords = parseDomainRecords(domainDb)
   const dispatchWorkspaceByLower = readDispatchWorkspaceMap(orchDb)
   const readSkills: ItemInsightReadSkill[] = []
   const longReads: ItemInsightLongRead[] = []
@@ -535,7 +625,7 @@ function collectItemInsights(ctx: {
     const facts = factsById.get(dispatchId)
     const sessionId = normalizeSessionKey(context?.assignee_orca_session_id)
     const workerReader: ItemInsightReaderRef = {
-      label: `W#${candidateIndex + 1}`,
+      label: `W${candidateIndex + 1}`,
       kind: 'worker',
       nodeId: `worker:${dispatchId}`,
       dispatchId,
@@ -672,7 +762,7 @@ function collectItemInsights(ctx: {
       ...(draft.title ? { title: draft.title } : {}),
       ...(draft.cleanTitle ? { cleanTitle: draft.cleanTitle } : {}),
       ordinal,
-      workerLabel: `Worker #${ordinal}`,
+      workerLabel: `W${ordinal}`,
       ...(draft.sessionId ? { sessionId: draft.sessionId } : {}),
       ...(draft.creatorSessionId ? { creatorSessionId: draft.creatorSessionId } : {}),
       ...(draft.workspaceId ? { workspaceId: draft.workspaceId } : {}),
@@ -697,7 +787,7 @@ function collectItemInsights(ctx: {
   const workerReaderByDispatch = new Map<string, ItemInsightReaderRef>()
   const workerReaderBySession = new Map<string, ItemInsightReaderRef>()
   for (const worker of workers) {
-    const label = `W#${worker.ordinal ?? 1}`
+    const label = `W${worker.ordinal ?? 1}`
     const reader: ItemInsightReaderRef = {
       label,
       kind: 'worker',
@@ -738,27 +828,164 @@ function collectItemInsights(ctx: {
     }
   }
 
-  const bots = resolveBotIdentities(input, options)
-  const sessionBots = normalizeSessionBotMap(input.sessionBots ?? options.sessionBots)
-  const ownerChatSessionBot = itemChatId ? sessionBots[itemChatId.toLowerCase()] : undefined
-  const ownerBotId =
-    nonEmptyString(itemRow?.owner_bot_id) ??
-    nonEmptyString(input.ownerBotId) ??
-    nonEmptyString(ownerChatSessionBot?.botId)
-  const ownerMatched =
-    matchBotByExactToken(bots, ownerBotId) ??
-    resolveHandoffTargetBot(bots, { sessionBot: ownerChatSessionBot })
-  const ownerBotName =
-    nonEmptyString(ownerMatched?.name) ?? nonEmptyString(ownerChatSessionBot?.botName)
-  const ownerBotFolder = nonEmptyString(ownerMatched?.folder)
-  const handoffs = buildInsightHandoffs({
+  const prSignals = readPrSignals(input, itemRow)
+  const prTextEntries: Array<{ text: string; source: ResolvedPrSource }> = []
+  const pushPrText = (value: unknown, source: ResolvedPrSource): void => {
+    const text = nonEmptyString(value)
+    if (text) prTextEntries.push({ text, source })
+  }
+  pushPrText(itemRow?.close_note, 'close-note')
+  pushPrText(itemRow?.description, 'item-link')
+  pushPrText(itemRow?.done_means, 'item-link')
+  pushPrText(itemRow?.title, 'item-link')
+  pushPrText(itemRow?.notes, 'comment')
+  pushPrText(itemRow?.repo, 'item-link')
+  pushPrText(itemRow?.repo_name, 'item-link')
+  for (const row of linkRows) {
+    pushPrText(row.ref, 'item-link')
+    pushPrText(row.url, 'item-link')
+  }
+  for (const event of events) {
+    const kind = (event.kind ?? '').trim().toLowerCase()
+    const source: ResolvedPrSource =
+      kind === 'commented' || kind === 'comment' || kind === 'note' ? 'comment' : 'event'
+    const strings: string[] = []
+    collectNestedStrings(event.data, strings)
+    for (const text of strings) pushPrText(text, source)
+  }
+  for (const message of messagesById.values()) {
+    pushPrText(message.subject, 'worker-report')
+    pushPrText(message.body, 'worker-report')
+    pushPrText(message.metadata, 'worker-report')
+  }
+  const relevantContextIds = new Set<string>()
+  for (const id of [
+    ...dispatchLinks,
+    ...directDispatchIds,
+    ...resolvedDelegation.delegatedDispatchIds,
+    ...resolvedDelegation.explicitDispatchIds
+  ]) {
+    const clean = normalizeDispatchId(id)
+    if (clean) relevantContextIds.add(clean.toLowerCase())
+  }
+  const relevantTaskIds = new Set<string>()
+  for (const idKey of relevantContextIds) {
+    const row = contextsById.get(idKey)
+    if (!row) continue
+    pushPrText(row.progress_note, 'worker-report')
+    const taskId = nonEmptyString(row.task_id)
+    if (taskId) relevantTaskIds.add(taskId)
+  }
+  for (const taskId of relevantTaskIds) {
+    const task = tasksById.get(taskId)
+    if (!task) continue
+    pushPrText(task.task_title, 'worker-report')
+    pushPrText(task.display_name, 'worker-report')
+    pushPrText(task.spec, 'worker-report')
+  }
+  const formalPrUrl =
+    nonEmptyString(input.linkedPrUrl) ??
+    nonEmptyString(itemRow?.linked_pr_url) ??
+    prLinkRefs.find((ref) => /^https?:\/\//i.test(ref))
+  const formalPrRef =
+    nonEmptyString(input.linkedPrRef) ??
+    nonEmptyString(itemRow?.linked_pr_ref) ??
+    prLinkRefs.find((ref) => !/^https?:\/\//i.test(ref)) ??
+    prLinkRefs[0]
+  const explicitPrNumber =
+    typeof input.linkedPrNumber === 'number' && Number.isFinite(input.linkedPrNumber)
+      ? input.linkedPrNumber
+      : finiteNumber(itemRow?.linked_pr_number)
+  const resolvedPr: ItemInsightResolvedPr | undefined = resolvePrInfo({
+    linked: {
+      url: formalPrUrl,
+      ref: formalPrRef,
+      number: explicitPrNumber,
+      state: prSignals.state,
+      checks: prSignals.checks
+    },
+    texts: prTextEntries,
+    repo: nonEmptyString(input.repo) ?? nonEmptyString(itemRow?.repo) ?? nonEmptyString(itemRow?.repo_name) ?? null,
+    knownState: prSignals.state ?? null
+  })
+  if (resolvedPr?.number !== undefined) {
+    const numberText = String(resolvedPr.number)
+    if (!prNumbers.includes(numberText)) prNumbers.push(numberText)
+  }
+
+  const extraValidatorSessions = Object.entries(sessionBots)
+    .filter(([, bot]) => {
+      if (isValidatorIdentity(bot.botName)) return true
+      const matched =
+        matchBotByExactToken(bots, bot.botId) ?? matchBotByExactToken(bots, bot.botName)
+      return Boolean(
+        matched &&
+          (isValidatorIdentity(matched.name) ||
+            isValidatorIdentity(matched.folder) ||
+            isValidatorFolder(matched.folder))
+      )
+    })
+    .map(([sessionId]) => ({ sessionId }))
+  const validatorParticipations = collectValidatorParticipations({
+    orchDb,
+    opencodeDb,
+    domainRecords,
+    itemNumber,
+    prNumbers,
+    citedMessageIds: eventRefs.messageIds,
+    windowStartMs,
+    windowEndMs: delegationWindowEndMs,
+    extraSessions: extraValidatorSessions
+  })
+
+  const contextRowsForActivity = new Map<string, Record<string, unknown>>()
+  const addContextRow = (row: Record<string, unknown> | undefined): void => {
+    const id = normalizeDispatchId(row?.id)
+    if (row && id) contextRowsForActivity.set(id.toLowerCase(), row)
+  }
+  for (const row of directContextRows) addContextRow(row)
+  for (const candidate of orderedCandidates) {
+    addContextRow(contextsById.get(candidate.dispatchId.toLowerCase()))
+  }
+  for (const dispatchId of resolvedDelegation.delegatedDispatchIds) {
+    addContextRow(contextsById.get(dispatchId.toLowerCase()))
+  }
+  const contextRows = [...contextRowsForActivity.values()]
+  const completedAtBySession = collectSessionCompletedAtMap({
+    messagesById,
+    contexts: contextRows,
+    validators: validatorParticipations
+  })
+  const baseHandoffs = buildInsightHandoffs({
     delegatedSessions: resolvedDelegation.delegatedSessions,
     workers,
     domainRecords,
     bots,
     sessionBots,
     messagesById,
+    dispatchWorkspaceByLower,
+    completedAtBySession
+  })
+  const handoffs = augmentInsightHandoffs({
+    handoffs: baseHandoffs,
+    validators: validatorParticipations,
+    contexts: contextRows,
+    workers,
+    messagesById,
+    domainRecords,
+    bots,
+    sessionBots,
+    ...(ownerBotId ? { ownerBotId } : {}),
+    ...(ownerBotName ? { ownerBotName } : {}),
+    ownerRootSessions,
     dispatchWorkspaceByLower
+  })
+  const participants = resolveInsightParticipants({
+    ...(ownerBotId ? { ownerBotId } : {}),
+    ...(ownerBotName ? { ownerBotName } : {}),
+    ...(ownerBotFolder ? { ownerBotFolder } : {}),
+    ...(ownerBotHostId ? { ownerBotHostId } : {}),
+    handoffs
   })
   const flow = buildInsightFlow(
     {
@@ -835,7 +1062,8 @@ function collectItemInsights(ctx: {
     detectedStagesCount: parsedTriage.found
       ? parsedTriage.stages.length
       : Math.max(labelStagesCount, workerWavesCount, botPhasesCount),
-    detectedWorkersCount: workers.length
+    detectedWorkersCount: workers.length,
+    detectedWavesCount: workerWavesCount
   }
   for (const stage of triage.stages) {
     for (const skillName of stage.skillsPrescribed) {
@@ -874,7 +1102,7 @@ function collectItemInsights(ctx: {
     prNumbers,
     eventRefs.messageIds
   )
-  const validatorSessionTime = collectValidatorSessionIntervals({
+  const validatorSessionTimeAll = collectValidatorSessionIntervals({
     orchDb,
     opencodeDb,
     domainRecords,
@@ -883,6 +1111,20 @@ function collectItemInsights(ctx: {
     windowStartMs,
     windowEndMs: delegationWindowEndMs
   })
+  const validatorSessionTime =
+    validatorMessageIntervals.length > 0
+      ? collectValidatorSessionIntervals({
+          orchDb,
+          opencodeDb,
+          domainRecords,
+          handoffs: baseHandoffs,
+          messagesById,
+          windowStartMs,
+          windowEndMs: delegationWindowEndMs
+        })
+      : validatorSessionTimeAll
+  const validatorParticipated =
+    validatorSessionTime.participated || validatorSessionTimeAll.participated || validatorParticipations.length > 0
   const validatorIntervals = [...validatorMessageIntervals, ...validatorSessionTime.intervals]
   if (validatorIntervals.length === 0) unavailable.add('validator')
   const ciIntervals = collectCiIntervals(events)
@@ -920,7 +1162,6 @@ function collectItemInsights(ctx: {
       ? {}
       : { initialStatus: nonEmptyString(itemRow?.status) ?? undefined })
   })
-  const prSignals = readPrSignals(input, itemRow)
   const prDisplay = resolvePrChecksDisplay(prSignals.state, prSignals.checks)
   const suppressCiPending =
     isClosedItemStatus(itemRow?.status) ||
@@ -929,7 +1170,7 @@ function collectItemInsights(ctx: {
     prDisplay.health === 'passed' ||
     eventsShowPrMerged(events)
   const suppressValidatorPending =
-    validatorSessionTime.participated ||
+    validatorParticipated ||
     isClosedItemStatus(itemRow?.status) ||
     isClosedItemStatus(input.status) ||
     prDisplay.merged ||
@@ -948,6 +1189,14 @@ function collectItemInsights(ctx: {
   const ciBucket = timeResolved.buckets.find((bucket) => bucket.key === 'ci')
   if (ciBucket?.unavailable) unavailable.add('ci')
 
+  const taskGroups = buildInsightTaskGroups({
+    domainDb,
+    ...(itemChatId ? { itemChatId } : {}),
+    ...(ownerBotId ? { ownerBotId } : {}),
+    ...(ownerBotName ? { ownerBotName } : {}),
+    handoffs,
+    workers
+  })
   const unavailableList = unavailable.list()
   return {
     itemNumber,
@@ -960,6 +1209,9 @@ function collectItemInsights(ctx: {
     ...(itemChatId ? { chatId: itemChatId } : {}),
     flow,
     handoffs,
+    ...(participants.length > 0 ? { participants } : {}),
+    ...(resolvedPr ? { resolvedPr } : {}),
+    ...(taskGroups.length > 0 ? { taskGroups } : {}),
     workers: {
       total: workers.length,
       highContextCount: workers.filter((worker) => worker.contextAlert).length,

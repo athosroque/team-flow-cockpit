@@ -31,6 +31,11 @@ function positiveCost(cost: number | null | undefined): number | undefined {
   return typeof cost === 'number' && Number.isFinite(cost) && cost > 0 ? cost : undefined
 }
 
+function formatActualCost(cost: number, locale: CostLocale): string | undefined {
+  const display = formatCostUsdApprox(cost, locale)
+  return display ? display.replace(/^~/, '') : undefined
+}
+
 function nonNegativeFinite(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
 }
@@ -240,16 +245,13 @@ export function renderItemTokensCostHtml(item: TaskFlowItem, str: PanelStrings):
         (info) => info.reported !== undefined || info.estimated !== undefined
       )
       const unpricedSlices = slices.filter((info) => info.showsUnpriced)
-      const anyEstimated = slices.some((info) => info.estimated !== undefined)
       const needsProviderLabel = slicesWithCost.length > 1 || unpricedSlices.length > 0
       const costParts: string[] = []
       for (const info of slicesWithCost) {
         const fragments: string[] = []
         if (info.reported !== undefined) {
-          const display = formatCostUsdApprox(info.reported, locale)
-          if (display) {
-            fragments.push(`${display}${anyEstimated ? ` ${str.tokensCostActualTag}` : ''}`)
-          }
+          const display = formatActualCost(info.reported, locale)
+          if (display) fragments.push(`${display} ${str.tokensCostActualTag}`)
         }
         if (info.estimated !== undefined) {
           const display = formatCostUsdApprox(info.estimated, locale)
@@ -272,9 +274,9 @@ export function renderItemTokensCostHtml(item: TaskFlowItem, str: PanelStrings):
       costHtml = `<span class="drawer-cost" data-cost-status="${costStatus}"${coverageAttr}${sharedAttr} title="${esc(tooltip)}">${costParts.join(sep)}</span>`
     }
   } else if (fallbackCost !== undefined) {
-    const display = formatCostUsdApprox(fallbackCost, locale)
+    const display = formatActualCost(fallbackCost, locale)
     if (display) {
-      costHtml = `<span class="drawer-cost" data-cost-status="reported"${sharedAttr} title="${esc(tooltip)}">${esc(display)}</span>`
+      costHtml = `<span class="drawer-cost" data-cost-status="reported"${sharedAttr} title="${esc(tooltip)}">${esc(`${display} ${str.tokensCostActualTag}`)}</span>`
     }
   }
 
@@ -304,6 +306,13 @@ export function renderItemTokensCostHtml(item: TaskFlowItem, str: PanelStrings):
     const label = str.tokensReasoningLabel(localizedTokenCount(tokens.reasoning, locale))
     subParts.push(
       `<span class="prop-note item-reasoning-note" title="${esc(str.tokensReasoningTooltip)}">${esc(label)}</span>`
+    )
+  }
+  if (coveragePct !== null) {
+    const unpricedPct = Math.max(0, 100 - coveragePct)
+    const coverageLabel = str.tokensCostCoverageCard(coveragePct, unpricedPct)
+    subParts.push(
+      `<span class="prop-note item-cost-coverage" data-cost-coverage-label="${coveragePct}" title="${esc(str.tokensCostCoverageNote(coveragePct))}">${esc(coverageLabel)}</span>`
     )
   }
   if (sharedHomeExcluded) {
