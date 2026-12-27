@@ -371,6 +371,12 @@ export function rehydrateCompactSnapshot(
         if (isRecord(rawBot.recentNonHomeChat) && checkSeries(rawBot.recentNonHomeChat.rounds)) {
           return true
         }
+        if (
+          Array.isArray(rawBot.activeNonHomeChats) &&
+          rawBot.activeNonHomeChats.some((chat) => isRecord(chat) && checkSeries(chat.rounds))
+        ) {
+          return true
+        }
         return (
           Array.isArray(rawBot.activeWorkers) &&
           rawBot.activeWorkers.some(
@@ -435,6 +441,16 @@ export function rehydrateCompactSnapshot(
           recent.rounds = rehydrateRoundSeries(recent.rounds)
         }
         bot.recentNonHomeChat = recent
+      }
+      if (Array.isArray(bot.activeNonHomeChats)) {
+        bot.activeNonHomeChats = bot.activeNonHomeChats.map((rawChat) => {
+          if (!isRecord(rawChat)) return rawChat
+          const activeChat: Record<string, unknown> = { ...rawChat }
+          if (activeChat.rounds !== undefined) {
+            activeChat.rounds = rehydrateRoundSeries(activeChat.rounds)
+          }
+          return activeChat
+        })
       }
       if (Array.isArray(bot.activeWorkers)) {
         bot.activeWorkers = bot.activeWorkers.map((rawWorker) => {

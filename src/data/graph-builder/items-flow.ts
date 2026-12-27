@@ -7,6 +7,7 @@ import { classifyEsteiraSignals, handoffTargetKindOf } from '../esteira-classifi
 import type { HandoffTargetKind } from '../esteira-classificacao'
 import type { AgentEngine, BuildInput, FlowStage, ItemTimelineNode, RawItem, RawItemLink, TaskFlowItem, TaskStatus } from '../../types'
 import { splitReturnSubjectBody } from '../pedido-text'
+import { isEmptyToolInputValue } from '../worker-tool-log'
 
 import { cleanText, short } from './chat-model'
 import { findWorktree, resolveWorktreeAgentForWorker, terminalOutcomeOfRawWorker, workspaceWorkerCount } from './worker-live'
@@ -467,7 +468,7 @@ export function formatWorkerCurrentTool(
   const rawName = cleanText(toolName)
   if (!rawName) return undefined
   const action = currentToolActionLabel(rawName)
-  const cleanTarget = cleanText(target)
+  const cleanTarget = isEmptyToolInputValue(target) ? undefined : cleanText(target)
   return short(cleanTarget ? `${action} · ${cleanTarget}` : action, CURRENT_TOOL_MAX_CHARS)
 }
 

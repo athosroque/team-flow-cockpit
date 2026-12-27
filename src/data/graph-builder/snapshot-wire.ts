@@ -75,6 +75,12 @@ function applySnapshotCompactionLevel(
       compactRecordText(recentRecord, 'title', level.text)
       if (level.roundsMax) trimRoundSeriesForBudget(bot.recentNonHomeChat.rounds, level.roundsMax)
     }
+    for (const activeChat of bot.activeNonHomeChats ?? []) {
+      if (!activeChat || typeof activeChat !== 'object') continue
+      const activeChatRecord = activeChat as unknown as Record<string, unknown>
+      compactRecordText(activeChatRecord, 'title', level.text)
+      if (level.roundsMax) trimRoundSeriesForBudget(activeChat.rounds, level.roundsMax)
+    }
     for (const worker of bot.activeWorkers ?? []) {
       const workerRecord = worker as unknown as Record<string, unknown>
       delete workerRecord.parentBotAvatar
@@ -306,6 +312,17 @@ function compactWireBot(bot: BotNode): BotStaticAssetEntry {
       )
       if (compacted) record.recentNonHomeChat = { ...recentRecord, rounds: compacted }
     }
+  }
+  if (Array.isArray(record.activeNonHomeChats)) {
+    record.activeNonHomeChats = (record.activeNonHomeChats as unknown[]).map((entry) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry
+      const chatRecord = entry as Record<string, unknown>
+      if (chatRecord.rounds && typeof chatRecord.rounds === 'object') {
+        const compacted = compactWireRoundSeries(chatRecord.rounds as TokenRoundSeries)
+        if (compacted) return { ...chatRecord, rounds: compacted }
+      }
+      return entry
+    })
   }
   for (const worker of bot.activeWorkers ?? []) compactWireWorker(worker)
   return entry

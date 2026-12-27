@@ -208,10 +208,11 @@ function isOwnHomeSession(bot: BotNode, worker: WorkerExecution): boolean {
   if (chatId && homeId) return chatId === homeId
   const usageId = normalizeIdKey(bot.chatUsageId)
   if (chatId && telemetryChat === undefined && usageId && chatId === usageId) return true
-  const recent = bot.recentNonHomeChat
-  const childIds = new Set(
-    [normalizeIdKey(recent?.chatId), normalizeIdKey(recent?.sessionId)].filter(Boolean)
-  )
+  const childIds = new Set<string>()
+  for (const chat of collectNonHomeChats(bot)) {
+    addIdKey(childIds, chat.chatId)
+    addIdKey(childIds, chat.sessionId)
+  }
   if (chatId && childIds.has(chatId)) return false
   const dispatchId = worker.dispatchId.trim().toLowerCase()
   if (dispatchId === `session:${bot.id.trim().toLowerCase()}:home`) return true
@@ -290,20 +291,36 @@ function formatWorkerElapsed(diffMs: number): string {
   return `${seconds}s`
 }
 
+function collectNonHomeChats(bot: BotNode): RecentNonHomeChat[] {
+  const chats: RecentNonHomeChat[] = []
+  const seenObjects = new Set<RecentNonHomeChat>()
+  const seenIds = new Set<string>()
+  const push = (chat: RecentNonHomeChat | undefined): void => {
+    if (!chat || typeof chat !== 'object' || seenObjects.has(chat)) return
+    seenObjects.add(chat)
+    const ids = [normalizeIdKey(chat.chatId), normalizeIdKey(chat.sessionId)].filter(Boolean)
+    if (ids.length > 0 && ids.some((id) => seenIds.has(id))) return
+    ids.forEach((id) => seenIds.add(id))
+    chats.push(chat)
+  }
+  push(bot.recentNonHomeChat)
+  for (const chat of bot.activeNonHomeChats ?? []) push(chat)
+  return chats
+}
+
 function activeChatKindOf(
   bot: BotNode,
-  recent: RecentNonHomeChat | undefined,
+  runningRecents: readonly RecentNonHomeChat[],
   runningSessions: readonly WorkerExecution[],
   bots: readonly BotNode[] | undefined,
   locale: BotCardLocale
 ): BotCardActiveChatKind | null {
-  const runningRecent = recent?.isRunning === true ? recent : undefined
-  if (!runningRecent && runningSessions.length === 0) return null
+  if (runningRecents.length === 0 && runningSessions.length === 0) return null
   const botIdKey = normalizeIdKey(bot.id)
   const list = (bots ?? []).filter((candidate) => normalizeIdKey(candidate.id) !== botIdKey)
   const candidates: ChatOriginSource[] = []
-  if (runningRecent) {
-    candidates.push({ ...(runningRecent as unknown as ChatOriginSource), title: runningRecent.title ?? '' })
+  for (const recent of runningRecents) {
+    candidates.push({ ...(recent as unknown as ChatOriginSource), title: recent.title ?? '' })
   }
   for (const session of runningSessions) {
     const title = session.title ?? session.fullTitle ?? ''
@@ -469,21 +486,23 @@ export function deriveBotCardActivity(input: BotCardActivityInput): BotCardActiv
   // graph-builder, `bot.liveState === 'working'` só existe com worker/sessão viva em
   // `activeWorkers`; `liveState` sozinho nunca ativa a Home (evita falso positivo com
   // worker ou `--chat new` rodando e fixtures legadas sem sessão).
-  const homeActive = homeSessions.some(isRunningExecution)
-  const runningChildSessions = childSessions.filter(isRunningExecution)
+  const homeActive = homeSessions.some((worker) => isRunningExecution(worker))
+  const runningChildSessions = childSessions.filter((worker) => isRunningExecution(worker))
+  const nonHomeChats = collectNonHomeChats(bot)
+  const runningRecents = nonHomeChats.filter((chat) => chat.isRunning === true)
   const recent = bot.recentNonHomeChat
-  const nonHomeChatActive = recent?.isRunning === true || runningChildSessions.length > 0
+  const nonHomeChatActive = runningRecents.length > 0 || runningChildSessions.length > 0
   const activeChat = nonHomeChatActive
-    ? buildActiveChat(recent, runningChildSessions, nowMs, nowValid, strings)
+    ? buildActiveChat(runningRecents[0] ?? recent, runningChildSessions, nowMs, nowValid, strings)
     : null
   const activeChatKind = nonHomeChatActive
-    ? activeChatKindOf(bot, recent, runningChildSessions, input.bots, locale)
+    ? activeChatKindOf(bot, runningRecents, runningChildSessions, input.bots, locale)
     : null
 
   const displayedChatIds = new Set<string>()
-  if (recent) {
-    addIdKey(displayedChatIds, recent.chatId)
-    addIdKey(displayedChatIds, recent.sessionId)
+  for (const chat of nonHomeChats) {
+    addIdKey(displayedChatIds, chat.chatId)
+    addIdKey(displayedChatIds, chat.sessionId)
   }
   for (const session of childSessions) addIdKey(displayedChatIds, session.chatId)
 

@@ -122,11 +122,45 @@ export function collapseToolText(value: unknown): string {
   return value.replace(/\s+/g, ' ').trim()
 }
 
-/** Trunca o alvo/argumento principal em até 70 chars (1 linha). */
+const EMPTY_TOOL_INPUT_VALUES = new Set([
+  '',
+  '{}',
+  '[]',
+  '""',
+  "''",
+  'null',
+  'undefined',
+  '{ }',
+  '[ ]'
+])
+
+/**
+ * `true` quando o argumento/alvo é vazio ou placeholder (`{}`, `[]`, `""`, `null`,
+ * `undefined`, `{ }`, `[ ]`, objeto vazio, array vazio ou `null`/`undefined`).
+ */
+export function isEmptyToolInputValue(value: unknown): boolean {
+  if (value === null || value === undefined) return true
+  if (Array.isArray(value)) {
+    if (value.length === 0) return true
+  } else if (typeof value === 'object') {
+    if (Object.keys(value as Record<string, unknown>).length === 0) return true
+  }
+  return EMPTY_TOOL_INPUT_VALUES.has(String(value).replace(/\s+/g, ' ').trim())
+}
+
+function nonEmptyTargetString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  if (isEmptyToolInputValue(value)) return undefined
+  const trimmed = value.trim()
+  return trimmed ? trimmed : undefined
+}
+
+/** Trunca o alvo/argumento principal em até 70 chars (1 linha); vazio/placeholder → `''`. */
 export function truncateToolTarget(
   value: unknown,
   maxChars = MAX_TOOL_TARGET_CHARS
 ): string {
+  if (isEmptyToolInputValue(value)) return ''
   const clean = collapseToolText(value)
   if (maxChars <= 0) return ''
   if (clean.length <= maxChars) return clean
@@ -135,22 +169,29 @@ export function truncateToolTarget(
 }
 
 function unquoteAgyString(value: unknown): string {
+  if (value === null || value === undefined) return ''
   if (typeof value === 'string') {
+    if (isEmptyToolInputValue(value)) return ''
     const trimmed = value.trim()
     if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
       try {
         const parsed: unknown = JSON.parse(trimmed)
-        if (typeof parsed === 'string') return parsed
+        if (typeof parsed === 'string') return isEmptyToolInputValue(parsed) ? '' : parsed
       } catch {
-        return trimmed.slice(1, -1)
+        const unquoted = trimmed.slice(1, -1)
+        return isEmptyToolInputValue(unquoted) ? '' : unquoted
       }
     }
-    return trimmed
+    return isEmptyToolInputValue(trimmed) ? '' : trimmed
   }
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
   if (Array.isArray(value) || isRecord(value)) {
+    if (isEmptyToolInputValue(value)) return ''
     try {
-      return JSON.stringify(value)
+      const serialized = JSON.stringify(value)
+      return typeof serialized === 'string' && !isEmptyToolInputValue(serialized)
+        ? serialized
+        : ''
     } catch {
       return ''
     }
@@ -163,29 +204,34 @@ export function unquoteAgyArg(value: unknown): string {
 }
 
 function valueToTargetText(value: unknown): string {
+  if (isEmptyToolInputValue(value)) return ''
   if (typeof value === 'string') return value
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
   if (Array.isArray(value)) {
     const items = value
       .map((entry) => {
         if (isRecord(entry)) {
-          return nonEmptyString(entry.content) ?? nonEmptyString(entry.title) ?? ''
+          return nonEmptyTargetString(entry.content) ?? nonEmptyTargetString(entry.title) ?? ''
         }
-        return typeof entry === 'string' ? entry : ''
+        return typeof entry === 'string' && !isEmptyToolInputValue(entry) ? entry : ''
       })
       .filter(Boolean)
     if (items.length > 0) return items[0]
-    return `${value.length} itens`
+    return ''
   }
   if (isRecord(value)) {
-    return (
-      nonEmptyString(value.filePath) ??
-      nonEmptyString(value.path) ??
-      nonEmptyString(value.command) ??
-      nonEmptyString(value.content) ??
-      nonEmptyString(value.text) ??
-      JSON.stringify(value)
-    )
+    for (const key of ['filePath', 'path', 'command', 'content', 'text']) {
+      const candidate = nonEmptyTargetString(value[key])
+      if (candidate) return candidate
+    }
+    try {
+      const serialized = JSON.stringify(value)
+      return typeof serialized === 'string' && !isEmptyToolInputValue(serialized)
+        ? serialized
+        : ''
+    } catch {
+      return ''
+    }
   }
   return ''
 }

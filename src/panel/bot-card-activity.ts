@@ -501,6 +501,8 @@ export function botActiveDelegationFor(
       bannerPrefixText: strings.botCardDelegationBannerPrefix,
       pillAriaLabel: '',
       pillMultipleText: strings.botCardDelegationPillMultiple(0),
+      delegationCount: 0,
+      pillDelegationCountText: null,
       pillLiveShortText: strings.botCardDelegationPillChatShort,
       pillLiveTone: 'chat'
     }
