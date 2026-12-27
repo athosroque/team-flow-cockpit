@@ -2,7 +2,8 @@ import {
   GANTT_INSPECTOR_GEOMETRY_VIEWPORTS,
   GANTT_NARROW_BAR_PCT,
   INSIGHTS_TIME_SUM_TOLERANCE_PCT,
-  PARTICIPANT_ARROW_GEOMETRY_MIN_COUNT
+  PARTICIPANT_ARROW_GEOMETRY_MIN_COUNT,
+  findSiblingCollisions
 } from './shared.mjs'
 
 export function evaluateGanttGeometryBlock(input, issues, results) {
@@ -484,6 +485,94 @@ export function evaluateParticipantGeometryBlock(input, issues, results) {
     id: 'participant-arrow-coupled',
     ok: participantIssues.length === 0,
     detail: `${participantChecked} passo(s) de participantes (3+) verificado(s) (${participantSteps.length} coletado(s))`
+  })
+}
+
+export function evaluateDrawerEdgeGeometryBlock(input, issues, results) {
+  const elements = Array.isArray(input.drawerEdgeElements) ? input.drawerEdgeElements : null
+  if (!elements || elements.length === 0) return
+  const siblingGroups = (Array.isArray(input.siblingGroups) ? input.siblingGroups : []).filter(
+    (group) => typeof group?.group === 'string' && group.group.startsWith('drawer-edge:')
+  )
+  const boxOf = (rect) => {
+    const r = rect ?? {}
+    const left = Number(r.left ?? 0)
+    const top = Number(r.top ?? 0)
+    const right = Number(r.right ?? left + Number(r.width ?? 0))
+    const bottom = Number(r.bottom ?? top + Number(r.height ?? 0))
+    return { left, top, right, bottom }
+  }
+  const overflowIssues = []
+  for (const entry of elements) {
+    const viewport = String(entry?.viewport ?? '')
+    const kind = String(entry?.kind ?? '')
+    const selector = String(entry?.selector ?? '')
+    const box = boxOf(entry?.rect)
+    const drawerBox = boxOf(entry?.drawerRect)
+    const viewportWidth = Number(entry?.viewportWidth ?? 0)
+    const problems = []
+    if (
+      ![box.left, box.top, box.right, box.bottom].every(Number.isFinite) ||
+      box.right - box.left <= 0 ||
+      box.bottom - box.top <= 0
+    ) {
+      problems.push('rect inválido')
+    }
+    if (![drawerBox.left, drawerBox.right].every(Number.isFinite)) {
+      problems.push('drawerRect inválido')
+    } else if (box.right > drawerBox.right + 1 || box.left < drawerBox.left - 1) {
+      problems.push(
+        `excede a borda do Drawer (${box.left.toFixed(1)}..${box.right.toFixed(1)} vs ${drawerBox.left.toFixed(1)}..${drawerBox.right.toFixed(1)})`
+      )
+    }
+    if (
+      Number.isFinite(viewportWidth) &&
+      viewportWidth > 0 &&
+      (box.left < -1 || box.right > viewportWidth + 1)
+    ) {
+      problems.push(`excede a viewport ${viewportWidth}px`)
+    }
+    if (problems.length > 0) {
+      overflowIssues.push({ viewport, kind, selector, problems })
+      issues.push({
+        rule: 'drawer-edge-no-overflow',
+        message: `[${viewport}] ${kind || 'elemento'} do Drawer (${selector || entry?.label || '?'}): ${problems.join('; ')}`
+      })
+    }
+  }
+
+  const collisions = findSiblingCollisions(siblingGroups)
+  for (const collision of collisions) {
+    issues.push({
+      rule: 'drawer-edge-no-collision',
+      message: `[${collision.viewport || 'viewport'}] colisão entre controles adjacentes do Drawer em ${collision.group}: ${collision.pair[0]} × ${collision.pair[1]} (${collision.overlapX}×${collision.overlapY}px)`
+    })
+  }
+
+  const kinds = new Set(elements.map((entry) => String(entry?.kind ?? '')).filter(Boolean))
+  const requiredKinds = ['close', 'status-badge', 'meta-card', 'footer-button']
+  const missingKinds = requiredKinds.filter((kind) => !kinds.has(kind))
+  if (missingKinds.length > 0) {
+    issues.push({
+      rule: 'drawer-edge-coverage',
+      message: `cobertura geométrica da borda direita do Drawer: kinds ausentes: ${missingKinds.join(', ')}`
+    })
+  }
+
+  results.push({
+    id: 'drawer-edge-no-overflow',
+    ok: overflowIssues.length === 0,
+    detail: `${elements.length} elemento(s) do Drawer dentro de drawerRect.right + 1`
+  })
+  results.push({
+    id: 'drawer-edge-no-collision',
+    ok: collisions.length === 0,
+    detail: `${siblingGroups.length} grupo(s) de controles adjacentes do Drawer verificado(s)`
+  })
+  results.push({
+    id: 'drawer-edge-coverage',
+    ok: missingKinds.length === 0,
+    detail: `${kinds.size} tipo(s) de elemento do Drawer verificado(s)`
   })
 }
 

@@ -222,6 +222,51 @@ test('Item 192 P0 EN: PR real em inglês, rodapé Done/Copy summary e textos tra
   harness.closeDrawer()
 })
 
+test('Item 192 P0.2: participants sem handoffs preserva papel executor do Orca-Dev na cadeia', async () => {
+  const harness = await prepareTest()
+  const fixture = item192Fixture()
+  fixture.insights.handoffs = []
+  fixture.item.usage = {
+    ...fixture.item.usage,
+    timeStatus: 'closed',
+    createdAtMs: NOW - 3_600_000,
+    closedAtMs: NOW - 60_000,
+    delegatedSessions: [
+      {
+        sessionId: 'sess-dev-done',
+        messageId: 'msg-dev-done',
+        chatId: 'sess-dev-done',
+        subject: 'Delegar entrega do Item 192',
+        depth: 1,
+        createdAtMs: NOW - 3_000_000,
+        targetBotId: 'bot-dev',
+        targetBotName: 'Orca-Dev',
+        targetBotFolder: 'orca-dev',
+        workerDispatchIds: ['ctx_w1']
+      }
+    ]
+  }
+  const snapshot = harness.currentSnapshot()
+  await harness.updateSnapshot({
+    language: 'pt-BR',
+    bots: [
+      ...snapshot.bots.filter((bot) => !fixture.bots.some((entry) => entry.id === bot.id)),
+      ...fixture.bots
+    ],
+    items: [...snapshot.items.filter((entry) => entry.number !== 192), fixture.item]
+  })
+  harness.responders.set(192, () => fixture.insights)
+  harness.openItem(findItem(harness, 192))
+  await harness.flush()
+  const html = harness.drawer.innerHTML
+  assert.ok(html.includes('data-participant-role="executor"'))
+  assert.ok(html.includes('data-participant-tone="green"'))
+  assert.ok(html.includes('<span class="drawer-flow-name">Orca-Dev</span>'))
+  assert.ok(html.includes('data-participant-role="validator"'))
+  assert.ok(html.includes('<span class="drawer-flow-name">Validador-Entregas</span>'))
+  harness.closeDrawer()
+})
+
 test('Item 192 P2.8: item encerrado por closedAtMs mostra Fechado no rodapé (nunca Ativo)', async () => {
   const harness = await prepareTest()
   const closedItem = makeItem(193, 'Item fecha sem status done', {

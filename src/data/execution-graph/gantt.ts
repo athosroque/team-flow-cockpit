@@ -652,14 +652,16 @@ export function buildExecutionGantt(args: {
         phase.peakPctLabel && /\d/.test(phase.peakPctLabel)
           ? phase.peakPctLabel
           : `${Math.round(peakPct ?? 0)}%`
-      const barText =
-        row.contextMeasured &&
-        peakPct !== null &&
-        widthPct >= EXEC_GANTT_MIN_CTX_LABEL_PCT
+      const candidateBarText =
+        row.contextMeasured && peakPct !== null
           ? /^ctx\b/i.test(rawBarPctText.trim())
             ? rawBarPctText.trim()
             : `ctx ${rawBarPctText.trim()}`
           : ''
+      const requiredBarPct = candidateBarText
+        ? Math.max(EXEC_GANTT_MIN_CTX_LABEL_PCT, 4.7 + candidateBarText.length * 2.94)
+        : Number.POSITIVE_INFINITY
+      const barText = candidateBarText && widthPct >= requiredBarPct ? candidateBarText : ''
       return {
         ...phase,
         leftPct,

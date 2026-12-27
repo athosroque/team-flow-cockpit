@@ -184,7 +184,7 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   const insights = scenario.itemInsights
   assert.equal(insights.itemNumber, 143)
   assert.equal(insights.found, true)
-  assert.equal(insights.ownerBotName, 'Orca-Insights')
+  assert.equal(insights.ownerBotName, 'Team lead')
   assert.equal(insights.flow.hasHandoff, true)
   assert.equal(insights.flow.executorBotName, 'Orca-Dev')
   assert.equal(insights.handoffs.length, 1)
@@ -214,6 +214,7 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   assert.equal(insights.triage.hasFormalManifesto, false)
   assert.equal(insights.triage.detectedStagesCount, 3)
   assert.equal(insights.triage.detectedWorkersCount, 4)
+  assert.equal(insights.triage.detectedWavesCount, 2)
   assert.ok(insights.skills.comparison.some((skill) => skill.status === 'read' && skill.truncated50k === true))
   assert.ok(insights.skills.comparison.some((skill) => skill.status === 'unread'))
   assert.ok(insights.skills.comparison.some((skill) => skill.status === 'extra' && skill.partial === true))
@@ -231,6 +232,7 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   assert.equal(insights.time.executionDurationMs, 94 * 60_000)
   assert.equal(insights.time.toolActiveDurationMs, 45 * 60_000)
   assert.equal(insights.time.workersCompletedMs, 1_980_000)
+  assert.equal(insights.time.workersEffortMs, 2_732_000)
   assert.equal(insights.time.inProgressMs, 720_000)
   assert.equal(insights.time.coordinationMs, 300_000)
   assert.deepEqual(insights.time.pendingPhases, ['validator', 'ci'])
@@ -255,6 +257,14 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   assert.equal(doneInsights.time.pendingPhases.includes('validator'), true)
   assert.equal(doneInsights.time.toolActiveDurationMs, 3_000_000)
   assert.equal(doneInsights.time.executionDurationMs, 5_400_000)
+  assert.equal(doneInsights.resolvedPr?.state, 'merged')
+  assert.equal(doneInsights.participants?.length, 3)
+  assert.equal(doneInsights.taskGroups?.length, 4)
+  assert.equal(doneInsights.handoffs?.length, 0)
+  assert.deepEqual(
+    doneInsights.participants?.map((participant) => participant.name),
+    ['Team lead', 'Orca-Dev', 'Validador-Entregas']
+  )
   const doneBucketMsSum = doneInsights.time.buckets.reduce(
     (sum, bucket) => sum + (bucket.ms ?? 0),
     0

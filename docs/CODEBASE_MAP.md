@@ -27,6 +27,7 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 - #188: Inspetor sob demanda sem `.exec-gantt-tooltip` (data-audit-focus-node; some em Lista); Auditoria Bento aberta por padrão com leitores clicáveis (item-insights-view/audit-bento.ts, corte 50 KiB); item-insights-reader/antigravity-reads.ts; ui-audit 4×temas.
 - #189: model-pricing.ts (tarifa pública verificável, sem inventada); cost-breakdown.ts (OpenCode real, Antigravity sem tarifa, Home isolada); tokens-cost-view.ts (TOKENS & CUSTO).
 - #191: activeNonHomeChats no snapshot/S5; buildChatHierarchy multi-parent, partitionChatParentChildren, countUniqueActiveItemsForBot; acordeão persistido (collapsedChatParents) + ondas concluídas compactas (expandedHandoffDone); delegationCount/pillDelegationCountText e divisória no card dono; isEmptyToolInputValue em tool-input.ts (tool pill sem `· {}`); UI Audit cobre multi-handoff, acordeão, ondas, 2 deleg. e tool pill vazia.
+- #192: resolvedPr (sem falso PR pendente), participantes/handoffs reais (Orca-Dev/executor, Validador-Entregas), taskGroups multi-ator no bloco Tarefas, custo real OpenCode sem `~` + cobertura/Home excluída, Gantt W1..Wn com `ctx X%` até closedAtMs, leituras longas com corte 50 KB e parede (esforço); rodapé Fechado/Concluído + Copiar resumo; UI Audit 8/8 e checagem `drawer-edge-*` (borda direita sem overflow/colisão).
 
 ## Dados críticos
 
@@ -34,6 +35,9 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 - src/data/bot-card-activity.ts — deriveBotCardActivity/deriveBotCardRecentCollapse/deriveBotCardHomeCollapse/formatHomeDonutScopeText/isRunningExecution.
 - src/data/bot-card-delegation.ts — deriveBotActiveDelegations/MAX_VISIBLE_DELEGATION_TARGETS = 2; BotDelegationLiveLine; itemEffectiveTime.
 - src/data/item-insights-view.ts — insightWorkerDisplay/insightWorkerMetaHtml/renderItemInsightsHtml; item-insights-view/audit-bento.ts.
+- src/data/resolved-pr.ts — resolvePrInfo/normalizeRepoSlug (PR por link formal ou evidência em closeNote/eventos/comentários/relatórios).
+- src/data/item-insights-reader/handoffs.ts — augmentInsightHandoffs/resolveInsightParticipants/collectSessionCompletedAtMap (role handoff/validator e completedAtMs reais).
+- src/data/item-insights-reader/task-groups.ts — buildInsightTaskGroups (checklists multi-ator dono/handoff/worker/validador).
 - src/data/item-flow.ts — matchBotByExactToken/extractBotFolderFromPath/resolveHandoffTargetBot/resolveItemFlowBots/resolveItemParticipants.
 - src/data/execution-graph.ts — buildExecutionGraph/selectInitialExecutionNodeId/truncateGraphText/resolveWorkerAgentIconSrc/EXEC_GRAPH_WIDTH = 432; execution-graph/ (build, gantt, layout, model).
 - src/data/i18n.ts — resolvePanelLocale/getPanelStrings/translateUiTextToEnglish/translatePanelDomToEnglish; i18n/ (strings-ptbr, strings-en).
@@ -45,7 +49,7 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 
 - Snapshot/infra: graph-builder.ts + graph-builder/ (chat-model,items-flow,snapshot-budget,snapshot-build,snapshot-wire,timeline,worker-live,workers), json-snapshot.ts, local-runtime.ts, brt-time.ts, view-helpers.ts + view-helpers/ (metrics-attention,status-titles).
 - Bots/telemetria: bot-fs-reader/bot-registry/bot-view/bot-drag/model-context/local-usage (+/: items-aggregation,read-local-usage,rounds-cache,sqlite-readers)/usage-enrich/usage-format/usage-rounds/opencode-config/agent-icons/antigravity-telemetry/remote-bot-avatars.
-- Workers/itens: item-delegations/item-insights-parser (+/: skills,stages,time)/item-insights-reader (+/: antigravity-reads,identities,store,telemetry)/handoff-view/worker-report-view/worker-report-reader/worker-tool-log/subcard-view/agent-mail/pedido-text/chat-origin/terminal-peek-view/open-actions/open-feedback/orca-cli-bridge (+/: bridge-catalog,bridge-core,cli-binary,cli-parsers)/orca-session/diagnostics-export/drawer-text/task-checklist-view/session-tasks/root-worktree-workers.
+- Workers/itens: item-delegations/item-insights-parser (+/: skills,stages,time)/item-insights-reader (+/: antigravity-reads,handoffs,identities,store,task-groups,telemetry)/handoff-view/worker-report-view/worker-report-reader/worker-tool-log/subcard-view/agent-mail/pedido-text/chat-origin/terminal-peek-view/open-actions/open-feedback/orca-cli-bridge (+/: bridge-catalog,bridge-core,cli-binary,cli-parsers)/orca-session/diagnostics-export/drawer-text/task-checklist-view/session-tasks/root-worktree-workers/resolved-pr.
 - Esteira/feed/busca: esteira-classificacao/kanban-esteira/backlog-esteira/done-history/pr-ci-filters/activity-feed (+ /: events, outcomes, resolver)/activity-view/cockpit-search/system-metrics/worker-alerts/png.
 
 ## Scripts e Testes

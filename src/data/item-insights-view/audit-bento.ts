@@ -368,11 +368,17 @@ function resolveTimeRows(
   const totalMs = finiteNonNegative(time?.totalMs)
   const msFor = (key: ItemInsightTimeBucket['key']): number | undefined => {
     if (key === 'workers') {
-      return (
+      const direct =
         finiteNonNegative(time?.workersCompletedMs) ??
-        finiteNonNegative(availableBucket('workers')?.ms) ??
-        finiteNonNegative(time?.toolActiveDurationMs)
-      )
+        finiteNonNegative(availableBucket('workers')?.ms)
+      if (direct !== undefined) return direct
+      const toolActive = finiteNonNegative(time?.toolActiveDurationMs)
+      if (toolActive === undefined) return undefined
+      const inProgress =
+        finiteNonNegative(time?.inProgressMs) ?? finiteNonNegative(availableBucket('inProgress')?.ms)
+      if (inProgress === undefined) return toolActive
+      const completedRemainder = toolActive - inProgress
+      return completedRemainder > 0 ? completedRemainder : undefined
     }
     if (key === 'inProgress') {
       return finiteNonNegative(time?.inProgressMs) ?? finiteNonNegative(availableBucket('inProgress')?.ms)

@@ -32,7 +32,7 @@ export function buildDrawerItemInsightsChecks() {
         id: 'drawer-participants-cell',
         selector: '.drawer .drawer-meta-cell[data-dom-key="prop:flow:Bots participantes"]',
         count: 1,
-        textIncludes: ['Bots participantes', 'Orca-Insights', '→', 'Orca-Dev', 'Orca-Validador']
+        textIncludes: ['Bots participantes', 'Team lead', '→', 'Orca-Dev', 'Validador-Entregas']
       },
       {
         id: 'drawer-participants-chain',
@@ -96,15 +96,21 @@ export function buildDrawerItemInsightsChecks() {
           'data-cost-coverage-pct': '62',
           'data-shared-home-excluded': '1'
         },
-        textIncludes: ['OpenCode ~$0,62', 'Antigravity sem tarifa'],
-        textNotIncludes: ['~$0,00', '$0,00', 'estimado']
+        textIncludes: ['OpenCode $0,62 real', 'Antigravity sem tarifa'],
+        textNotIncludes: ['~$0,00', '$0,00', 'estimado', '~$0,62']
       },
       {
         id: 'drawer-tokens-cost-provider-opencode',
         selector: '.drawer .drawer-meta-cell[data-dom-key="prop:tokens:Tokens do item"] .drawer-cost-provider',
         count: 1,
-        textIncludes: ['OpenCode', '~$0,62'],
-        textNotIncludes: ['est.', 'real']
+        textIncludes: ['OpenCode', '$0,62 real'],
+        textNotIncludes: ['est.', '~', 'estimado']
+      },
+      {
+        id: 'drawer-tokens-cost-coverage-visible',
+        selector: '.drawer .drawer-meta-cell[data-dom-key="prop:tokens:Tokens do item"] .item-cost-coverage[data-cost-coverage-label="62"]',
+        count: 1,
+        textIncludes: ['62% tarifado', '38% sem tarifa']
       },
       {
         id: 'drawer-tokens-cost-provider-unpriced',
@@ -279,7 +285,7 @@ export function buildDrawerItemInsightsChecks() {
         selector: '.drawer [data-exec-graph] [data-exec-graph-chain="1"]',
         count: 1,
         attrs: { role: 'group' },
-        textIncludes: ['Orca-Insights', 'Orca-Dev', 'Orca-Validador']
+        textIncludes: ['Team lead', 'Orca-Dev', 'Validador-Entregas']
       },
       {
         id: 'drawer-exec-graph-chain-chips',
@@ -295,7 +301,7 @@ export function buildDrawerItemInsightsChecks() {
           'data-exec-gantt-pause': '0',
           'data-exec-gantt-window': '14:10 → 15:00 BRT'
         },
-        textIncludes: ['BRT', 'R1 · Onda 1A', 'R2 · Frente B', 'R3 · Onda 2', 'R4 · Micro-fix'],
+        textIncludes: ['BRT', 'W1 · Onda 1A', 'W2 · Frente B', 'W3 · Onda 2', 'W4 · Micro-fix'],
         textNotIncludes: ['4..']
       },
       {
@@ -326,7 +332,7 @@ export function buildDrawerItemInsightsChecks() {
         id: 'drawer-gantt-labels-short',
         selector: '.drawer .exec-graph-gantt .exec-graph-gantt-label',
         count: 6,
-        textIncludes: ['R1 · Onda 1A', 'R2 · Frente B', 'R3 · Onda 2', 'R4 · Micro-fix'],
+        textIncludes: ['W1 · Onda 1A', 'W2 · Frente B', 'W3 · Onda 2', 'W4 · Micro-fix'],
         textNotIncludes: ['4..']
       },
       {
@@ -340,7 +346,14 @@ export function buildDrawerItemInsightsChecks() {
         selector:
           '.drawer [data-exec-gantt-row="worker:ctx_ui143_orca_insights_w1"] .exec-graph-gantt-bar-text',
         count: 1,
-        textIncludes: ['13%']
+        textIncludes: ['ctx 13%']
+      },
+      {
+        id: 'drawer-gantt-ctx-bar-text-w2',
+        selector:
+          '.drawer [data-exec-gantt-row="worker:ctx_ui143_orca_insights_w2"] .exec-graph-gantt-bar-text',
+        count: 1,
+        textIncludes: ['ctx 34%']
       },
       {
         id: 'drawer-gantt-no-native-title',
@@ -403,32 +416,32 @@ export function buildDrawerItemInsightsChecks() {
         id: 'drawer-exec-graph-validator-nodes',
         selector: '.drawer [data-exec-node-kind="validator"]',
         count: 3,
-        textIncludes: ['Orca-Validador']
+        textIncludes: ['Validador-Entregas']
       },
       {
         id: 'drawer-exec-graph-validator-row-r1',
         selector: '.drawer [data-exec-gantt-row="validator:sess-ui143-val-r1"]',
         count: 1,
-        attrs: { 'data-exec-node-role': 'Validador (R1)', 'data-tone': 'purple' }
+        attrs: { 'data-exec-node-role': 'Validador (W1)', 'data-tone': 'purple' }
       },
       {
         id: 'drawer-exec-graph-validator-row-r2',
         selector: '.drawer [data-exec-gantt-row="validator:sess-ui143-val-r2"]',
         count: 1,
-        attrs: { 'data-exec-node-role': 'Validador (R2)', 'data-tone': 'purple' }
+        attrs: { 'data-exec-node-role': 'Validador (W2)', 'data-tone': 'purple' }
       },
       {
         id: 'drawer-exec-graph-full-names',
         selector: '.drawer [data-exec-graph]',
         count: 1,
         textIncludes: [
-          'Orca-Insights',
+          'Team lead',
           'Orca-Dev',
-          'Orca-Validador',
-          'R1 · Onda 1A',
-          'R2 · Frente B',
-          'R3 · Onda 2',
-          'R4 · Micro-fix'
+          'Validador-Entregas',
+          'W1 · Onda 1A',
+          'W2 · Frente B',
+          'W3 · Onda 2',
+          'W4 · Micro-fix'
         ],
         textNotIncludes: ['4..', 'Concluído · Concluído']
       },
@@ -494,7 +507,7 @@ export function buildDrawerItemInsightsChecks() {
           'data-ctx-measured': 'true'
         },
         attrIncludes: { class: 'tone-amber' },
-        textIncludes: ['R1 · Onda 1A', '14m0s']
+        textIncludes: ['W1 · Onda 1A', '14m0s']
       },
       {
         id: 'drawer-gantt-row-w1-cache-miss-bar',
@@ -540,7 +553,7 @@ export function buildDrawerItemInsightsChecks() {
         selector: '.drawer [data-exec-graph-node="root"]',
         count: 1,
         attrs: { 'data-exec-node-kind': 'root', 'data-tone': 'blue' },
-        textIncludes: ['Orca-Insights']
+        textIncludes: ['Team lead']
       },
       {
         id: 'drawer-exec-graph-s5-participant-owner-avatar',
@@ -693,7 +706,7 @@ export function buildDrawerItemInsightsChecks() {
         id: 'drawer-insights-triage-block',
         selector: '.drawer [data-dom-key="drawer-insights-triage"]',
         count: 1,
-        textIncludes: ['Fatiamento', '4 estágios · 4 workers', 'Sem manifesto formal'],
+        textIncludes: ['Fatiamento', '2 ondas · 4 workers', 'Sem manifesto formal'],
         textNotIncludes: ['Sem Manifesto de Divisão registrado']
       },
       {
@@ -706,7 +719,7 @@ export function buildDrawerItemInsightsChecks() {
         id: 'drawer-insights-files-kpi',
         selector: '.drawer [data-dom-key="drawer-insights-files-kpi"]',
         count: 1,
-        textIncludes: ['Arquivos > 50 KB', '1 truncado', '2 leituras longas · Corte OpenCode: 50 KB']
+        textIncludes: ['Leituras longas', '1 truncado', '2 leituras longas · Corte OpenCode: 50 KB']
       },
       {
         id: 'drawer-insights-files-kpi-warn',
@@ -751,7 +764,7 @@ export function buildDrawerItemInsightsChecks() {
         id: 'drawer-insights-reader-badge-worker',
         selector: '.drawer [data-dom-key="drawer-insights-skills"] .insights-reader-badge.is-worker',
         count: 3,
-        textIncludes: ['W#1', 'W#2'],
+        textIncludes: ['W1', 'W2'],
         attrs: { 'data-audit-reader-kind': 'worker' }
       },
       {
@@ -804,7 +817,7 @@ export function buildDrawerItemInsightsChecks() {
         id: 'drawer-insights-long-readers',
         selector: '.drawer .insights-long-row .insights-reader-badge',
         count: 3,
-        textIncludes: ['W#1', 'W#2']
+        textIncludes: ['W1', 'W2']
       },
       {
         id: 'drawer-insights-long-reads-dedupe',
@@ -822,7 +835,7 @@ export function buildDrawerItemInsightsChecks() {
           'Workers concluídos',
           'Em curso',
           'Coordenação',
-          '33m · 66,0%',
+          '33m parede (45m esforço) · 66,0%',
           '12m · 24,0%',
           '5m · 10,0%',
           'Aguardando:',
@@ -837,6 +850,18 @@ export function buildDrawerItemInsightsChecks() {
         selector: '.drawer .insights-time-pills .insights-time-row',
         count: 3,
         textIncludes: ['66,0%', '24,0%', '10,0%']
+      },
+      {
+        id: 'drawer-insights-time-workers-wall-effort',
+        selector: '.drawer .insights-time-row[data-workers-wall-effort="1"]',
+        count: 1,
+        textIncludes: ['33m parede (45m esforço)']
+      },
+      {
+        id: 'drawer-insights-long-reads-cutoff',
+        selector: '.drawer [data-dom-key="drawer-insights-files-kpi"]',
+        count: 1,
+        textIncludes: ['Leituras longas', 'Corte OpenCode: 50 KB']
       },
       {
         id: 'drawer-insights-time-pending',

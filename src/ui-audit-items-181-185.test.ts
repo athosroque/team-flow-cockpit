@@ -269,7 +269,7 @@ test('Item 188 fixtures: Drawer Gantt sem tooltip legado, Inspetor sob demanda e
 
   const labelsCheck = drawer.checks.find((check) => check.id === 'drawer-gantt-labels-short')
   assert.ok(labelsCheck)
-  for (const label of ['R1 · Onda 1A', 'R2 · Frente B', 'R3 · Onda 2', 'R4 · Micro-fix']) {
+  for (const label of ['W1 · Onda 1A', 'W2 · Frente B', 'W3 · Onda 2', 'W4 · Micro-fix']) {
     assert.ok(labelsCheck.textIncludes.includes(label), `shortLabel ausente: ${label}`)
   }
   assert.ok(labelsCheck.textNotIncludes.includes('4..'))
@@ -668,6 +668,77 @@ test('Item 182 fixtures: 7 correções cobertas por checks objetivos em drawer-i
   assert.ok(
     lightInsights.skills.comparison.every((skill) => !['grep', 'rg'].includes(skill.name))
   )
+})
+
+test('Item 192 css-geometry: borda direita do Drawer sem overflow e sem colisão entre controles adjacentes', () => {
+  const drawerRect = { left: 20, top: 0, right: 400, bottom: 900, width: 380, height: 900 }
+  const edge = (kind, overrides = {}) => ({
+    viewport: '420px',
+    kind,
+    selector: `.drawer .${kind}`,
+    label: kind,
+    rect: { left: 40, top: 10, right: 390, bottom: 30, width: 350, height: 20 },
+    drawerRect,
+    viewportWidth: 420,
+    ...overrides
+  })
+  const elements = [
+    edge('close', { rect: { left: 360, top: 8, right: 392, bottom: 24, width: 32, height: 16 } }),
+    edge('status-badge', { rect: { left: 300, top: 60, right: 392, bottom: 78, width: 92, height: 18 } }),
+    edge('meta-card', { rect: { left: 210, top: 120, right: 392, bottom: 190, width: 182, height: 70 } }),
+    edge('footer-button', { rect: { left: 310, top: 850, right: 392, bottom: 872, width: 82, height: 22 } })
+  ]
+  const clean = evaluateCssGeometry(
+    geometryInput({ drawerEdgeElements: elements, siblingGroups: [] })
+  )
+  assert.equal(clean.ok, true)
+  for (const id of ['drawer-edge-no-overflow', 'drawer-edge-no-collision', 'drawer-edge-coverage']) {
+    assert.equal(clean.results.find((result) => result.id === id)?.ok, true, id)
+  }
+
+  const overflow = evaluateCssGeometry(
+    geometryInput({
+      drawerEdgeElements: elements.map((entry, index) =>
+        index === 2
+          ? { ...entry, rect: { ...entry.rect, right: 402, width: 192 } }
+          : entry
+      ),
+      siblingGroups: []
+    })
+  )
+  assert.equal(overflow.ok, false)
+  assert.ok(overflow.issues.some((issue) => issue.rule === 'drawer-edge-no-overflow'))
+
+  const collision = evaluateCssGeometry(
+    geometryInput({
+      drawerEdgeElements: elements,
+      siblingGroups: [
+        {
+          viewport: '420px',
+          group: 'drawer-edge:inspector-top',
+          items: [
+            { label: 'actions', position: 'static', rect: { left: 40, top: 8, right: 360, bottom: 24 } },
+            { label: 'close', position: 'static', rect: { left: 350, top: 8, right: 392, bottom: 24 } }
+          ]
+        }
+      ]
+    })
+  )
+  assert.equal(collision.ok, false)
+  assert.ok(
+    collision.issues.some(
+      (issue) => issue.rule === 'drawer-edge-no-collision' && issue.message.includes('inspector-top')
+    )
+  )
+
+  const missingKind = evaluateCssGeometry(
+    geometryInput({
+      drawerEdgeElements: elements.filter((entry) => entry.kind !== 'footer-button'),
+      siblingGroups: []
+    })
+  )
+  assert.equal(missingKind.ok, false)
+  assert.ok(missingKind.issues.some((issue) => issue.rule === 'drawer-edge-coverage'))
 })
 
 test('Item 185 css-geometry: seta acoplada após o chip anterior (3+) sem seta órfã no início da linha e Distribuição de tempo <= 100%', () => {

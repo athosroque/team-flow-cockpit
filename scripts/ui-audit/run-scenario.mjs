@@ -330,6 +330,7 @@ export async function runScenario(browser, origin, scenario, outDir) {
       overflow: cssParts.flatMap((part) => part.overflow),
       siblingGroups: cssParts.flatMap((part) => part.siblingGroups),
       drawerGrids: cssParts.flatMap((part) => part.drawerGrids ?? []),
+      drawerEdgeElements: cssParts.flatMap((part) => part.drawerEdgeElements ?? []),
       visibilityElements: cssParts.flatMap((part) => part.visibilityElements ?? []),
       execGraphNodes: cssParts.flatMap((part) => part.execGraphNodes ?? []),
       pipeRows: cssParts.flatMap((part) => part.pipeRows ?? []),

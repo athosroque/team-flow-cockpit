@@ -396,8 +396,8 @@ export function drawerParticipantsFor(
       )
     add(match)
   }
-  for (const participant of insightParticipants) add(participant)
   for (const participant of base) add(participant)
+  for (const participant of insightParticipants) add(participant)
 
   return ordered.map((participant) => ({
     ...participant,

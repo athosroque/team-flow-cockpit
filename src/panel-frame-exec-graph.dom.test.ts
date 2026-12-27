@@ -426,10 +426,10 @@ test('Drawer Item 172: fluxo R1→R2 com validador real, nomes completos, avatar
   assert.ok(html.includes('>Team lead<'))
   assert.ok(html.includes('>Orca-Dev<'))
   assert.ok(html.includes('>Validador-Entregas<'))
-  assert.ok(html.includes('R1 · Worker #1'))
-  assert.ok(html.includes('R2 · Worker #2'))
-  assert.ok(html.includes('Validador (R1)'))
-  assert.ok(html.includes('Validador (R2)'))
+  assert.ok(html.includes('W1 · Worker #1'))
+  assert.ok(html.includes('W2 · Worker #2'))
+  assert.ok(html.includes('Validador (W1)'))
+  assert.ok(html.includes('Validador (W2)'))
   assert.ok(html.includes('Coordenador'))
   assert.ok(html.includes('exec-graph-chain-chip tone-blue'), 'raiz/coordenação azul na cadeia')
   assert.ok(html.includes('exec-graph-chain-chip tone-purple'), 'handoff/validador roxo na cadeia')
@@ -497,7 +497,7 @@ test('Drawer Item 172: fluxo R1→R2 com validador real, nomes completos, avatar
   assert.ok(html.includes('data-exec-inspector-node="validator:sess-val-r1"'))
   assert.ok(html.includes('data-exec-validator="validator:sess-val-r1"'))
   assert.ok(html.includes('data-exec-inspector-kind="validator"'))
-  assert.ok(html.includes('Validador (R1)'))
+  assert.ok(html.includes('Validador (W1)'))
   assert.ok(html.includes('Validador-Entregas'))
   assert.ok(html.includes('12%'))
   assert.ok(html.includes('data-open-bot="bot-val"'))
@@ -525,10 +525,10 @@ test('Drawer Item 172: fluxo R1→R2 com validador real, nomes completos, avatar
   assert.ok(html.includes('data-exec-inspector-hint="1"'))
   clickDrawer(harness, { execGraphNode: 'validator:sess-val-r1' })
   html = harness.drawer.innerHTML
-  for (const expected of ['Graph', 'List', 'Inspector', 'Coordinator', 'Validator', 'Validator (R1)']) {
+  for (const expected of ['Graph', 'List', 'Inspector', 'Coordinator', 'Validator', 'Validator (W1)']) {
     assert.ok(html.includes(expected), `EN ausente no grafo com validador: ${expected}`)
   }
-  for (const leaked of ['Validador (R1)', 'Coordenador', 'Handoff →', 'Bot princip']) {
+  for (const leaked of ['Validador (W1)', 'Coordenador', 'Handoff →', 'Bot princip']) {
     assert.equal(html.includes(leaked), false, `PT vazou no grafo EN: ${leaked}`)
   }
   assert.equal(/\son[a-z]+\s*=/i.test(html), false, 'handler inline proibido por CSP')
@@ -600,8 +600,8 @@ test('Drawer Item 172: sem validador real não cria nó/aresta de validação ne
   assert.equal(edges.some((edge) => edge.startsWith('worker:ctx_s1->worker:ctx_s2')), false)
   assert.ok(edges.some((edge) => edge.startsWith('handoff:sess-exec->worker:ctx_s1')))
   assert.ok(edges.some((edge) => edge.startsWith('handoff:sess-exec->worker:ctx_s2')))
-  assert.ok(html.includes('R1 · Worker #1'))
-  assert.ok(html.includes('R2 · Worker #2'))
+  assert.ok(html.includes('W1 · Worker #1'))
+  assert.ok(html.includes('W2 · Worker #2'))
   const graphStart = html.indexOf('data-exec-graph="1"')
   const auditStart = html.indexOf('data-dom-key="drawer-insights"', graphStart)
   const graphBlock = html.slice(graphStart, auditStart > graphStart ? auditStart : undefined)

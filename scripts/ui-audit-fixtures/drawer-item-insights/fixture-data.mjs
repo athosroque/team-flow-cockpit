@@ -88,7 +88,7 @@ export function buildDrawerItemInsightsData() {
   const bot = createBot({
     id: 'bot-orca-insights',
     folder: 'orca-insights',
-    name: 'Orca-Insights',
+    name: 'Team lead',
     roleLabel: 'Dev · Insights do Drawer',
     avatarSrc: 'assets/bot-mascots/E1.svg',
     accentHex: '#0284c7',
@@ -119,7 +119,7 @@ export function buildDrawerItemInsightsData() {
   const validatorBot = createBot({
     id: 'bot-orca-validador',
     folder: 'orca-validador',
-    name: 'Orca-Validador',
+    name: 'Validador-Entregas',
     roleLabel: 'Validação · Auditoria',
     avatarSrc: 'assets/bot-mascots/B1.svg',
     accentHex: '#0f766e',
@@ -221,7 +221,7 @@ export function buildDrawerItemInsightsData() {
         depth: 2,
         createdAtMs: minutesAgo(35),
         targetBotId: 'bot-orca-validador',
-        targetBotName: 'Orca-Validador',
+        targetBotName: 'Validador-Entregas',
         targetBotFolder: 'orca-validador',
         model: 'deepseek-v4.1-flash',
         modelContextLimit: DEFAULT_CONTEXT_LIMIT,
@@ -237,7 +237,7 @@ export function buildDrawerItemInsightsData() {
         depth: 2,
         createdAtMs: minutesAgo(27),
         targetBotId: 'bot-orca-validador',
-        targetBotName: 'Orca-Validador',
+        targetBotName: 'Validador-Entregas',
         targetBotFolder: 'orca-validador',
         model: 'deepseek-v4.1-flash',
         modelContextLimit: DEFAULT_CONTEXT_LIMIT,
@@ -380,10 +380,10 @@ export function buildDrawerItemInsightsData() {
     found: true,
     generatedAtMs: NOW_MS,
     ownerBotId: 'bot-orca-insights',
-    ownerBotName: 'Orca-Insights',
+    ownerBotName: 'Team lead',
     flow: {
       ownerBotId: 'bot-orca-insights',
-      ownerBotName: 'Orca-Insights',
+      ownerBotName: 'Team lead',
       executorBotId: 'bot-orca-dev',
       executorBotName: 'Orca-Dev',
       hasHandoff: true
@@ -415,6 +415,7 @@ export function buildDrawerItemInsightsData() {
       hasFormalManifesto: false,
       detectedStagesCount: 3,
       detectedWorkersCount: 4,
+      detectedWavesCount: 2,
       sourceEventIds: [],
       scout: 'unknown',
       stages: []
@@ -545,6 +546,7 @@ export function buildDrawerItemInsightsData() {
       queueDurationMs: (17 * 60 + 8) * 60_000,
       toolActiveDurationMs: 45 * 60_000,
       workersCompletedMs: 1_980_000,
+      workersEffortMs: 2_732_000,
       inProgressMs: 720_000,
       coordinationMs: 300_000,
       pendingPhases: ['validator', 'ci'],
@@ -598,7 +600,7 @@ export function buildDrawerItemInsightsData() {
     title: 'Finalizados 12h com participantes, Drawer coerente e Grafo DAG real',
     status: 'done',
     ownerBotId: 'bot-orca-insights',
-    ownerBotName: 'Orca-Insights',
+    ownerBotName: 'Team lead',
     hostKind: 'local',
     repoName: 'team-flow-cockpit',
     linkedPrUrl: 'https://github.com/athosroque/team-flow-cockpit/pull/172',
@@ -654,7 +656,7 @@ export function buildDrawerItemInsightsData() {
           depth: 2,
           createdAtMs: minutesAgo(84),
           targetBotId: 'bot-orca-validador',
-          targetBotName: 'Orca-Validador',
+          targetBotName: 'Validador-Entregas',
           targetBotFolder: 'orca-validador',
           model: 'deepseek-v4.1-flash',
           modelContextLimit: DEFAULT_CONTEXT_LIMIT,
@@ -670,7 +672,7 @@ export function buildDrawerItemInsightsData() {
           depth: 2,
           createdAtMs: minutesAgo(39),
           targetBotId: 'bot-orca-validador',
-          targetBotName: 'Orca-Validador',
+          targetBotName: 'Validador-Entregas',
           targetBotFolder: 'orca-validador',
           model: 'deepseek-v4.1-flash',
           modelContextLimit: DEFAULT_CONTEXT_LIMIT,
@@ -711,7 +713,7 @@ export function buildDrawerItemInsightsData() {
     title: 'Item finalizado fora da janela de 12h',
     status: 'done',
     ownerBotId: 'bot-orca-insights',
-    ownerBotName: 'Orca-Insights',
+    ownerBotName: 'Team lead',
     hostKind: 'local',
     createdAtMs: hoursAgo(22),
     updatedAtMs: hoursAgo(20),
@@ -723,10 +725,10 @@ export function buildDrawerItemInsightsData() {
     found: true,
     generatedAtMs: NOW_MS,
     ownerBotId: 'bot-orca-insights',
-    ownerBotName: 'Orca-Insights',
+    ownerBotName: 'Team lead',
     flow: {
       ownerBotId: 'bot-orca-insights',
-      ownerBotName: 'Orca-Insights',
+      ownerBotName: 'Team lead',
       hasHandoff: false
     },
     handoffs: [],
@@ -741,6 +743,67 @@ export function buildDrawerItemInsightsData() {
       stages: []
     },
     skills: { prescribed: [], read: [], comparison: [], longReads: [] },
+    resolvedPr: {
+      url: 'https://github.com/athosroque/team-flow-cockpit/pull/172',
+      number: 172,
+      state: 'merged',
+      ref: 'athosroque/team-flow-cockpit#172',
+      checks: 'passed',
+      source: 'close-note'
+    },
+    participants: [
+      { id: 'bot-orca-insights', name: 'Team lead', folder: 'orca-insights' },
+      { id: 'bot-orca-dev', name: 'Orca-Dev', folder: 'orca-dev' },
+      { id: 'bot-orca-validador', name: 'Validador-Entregas', folder: 'orca-validador' }
+    ],
+    taskGroups: [
+      {
+        actorLabel: 'Team lead',
+        actorKind: 'owner',
+        phaseLabel: 'Abertura',
+        tasks: taskChecklist({
+          source: 'update_steps',
+          steps: [{ title: 'Abrir entrega do Item 172', status: 'done' }]
+        })
+      },
+      {
+        actorLabel: 'Orca-Dev',
+        actorKind: 'handoff',
+        phaseLabel: 'Handoff',
+        tasks: taskChecklist({
+          source: 'update_steps',
+          steps: [
+            { title: 'Implementar resolvedPr e taskGroups', status: 'done' },
+            { title: 'Ajustar Drawer 420/560/920', status: 'done' }
+          ]
+        })
+      },
+      {
+        actorLabel: 'W1',
+        actorKind: 'worker',
+        phaseLabel: 'Execução',
+        dispatchId: 'ctx_ui172_done_w1',
+        tasks: taskChecklist({
+          source: 'todowrite',
+          steps: [
+            { title: 'Integrar dados de PR resolvido', status: 'done' },
+            { title: 'Conferir Gantt até fechamento', status: 'in_progress' }
+          ]
+        })
+      },
+      {
+        actorLabel: 'Validador-Entregas',
+        actorKind: 'validator',
+        phaseLabel: 'Validação',
+        tasks: taskChecklist({
+          source: 'update_steps',
+          steps: [
+            { title: 'Revisar PR #172', status: 'done' },
+            { title: 'Validar Rodapé Concluído', status: 'done' }
+          ]
+        })
+      }
+    ],
     time: {
       windowStartMs: doneCreatedAtMs,
       windowEndMs: doneClosedAtMs,
@@ -748,6 +811,7 @@ export function buildDrawerItemInsightsData() {
       executionDurationMs: 5_400_000,
       toolActiveDurationMs: 3_000_000,
       workersCompletedMs: 3_000_000,
+      workersEffortMs: 3_000_000,
       inProgressMs: 0,
       coordinationMs: 2_400_000,
       pendingPhases: ['validator'],

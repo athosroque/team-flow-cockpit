@@ -375,6 +375,10 @@ export async function collectCssGeometryData(page, viewportLabel, selectors) {
       if (drawerEl && isVisible(drawerEl)) {
         addGroup('drawer-content', drawerEl.querySelector('.drawer-content'))
         addGroup('drawer-meta-grid', drawerEl.querySelector('.drawer .drawer-meta-grid'))
+        addGroup('drawer-edge:inspector-top', drawerEl.querySelector('.inspector-top'))
+        addGroup('drawer-edge:stage-head', drawerEl.querySelector('.drawer-stage-head'))
+        addGroup('drawer-edge:badges', drawerEl.querySelector('.drawer-badges'))
+        addGroup('drawer-edge:footer', drawerEl.querySelector('.drawer-footer'))
         addGroup('drawer-stage-stepper', drawerEl.querySelector('.drawer .drawer-stage-stepper'))
         addGroup('drawer-participants', drawerEl.querySelector('.drawer .drawer-participants'))
         addGroup('drawer-done', drawerEl.querySelector('[data-dom-key="drawer-done"]'))
@@ -447,7 +451,41 @@ export async function collectCssGeometryData(page, viewportLabel, selectors) {
         }
       }
       const drawerGrids = []
+      const drawerEdgeElements = []
       if (drawerEl && isVisible(drawerEl)) {
+        const drawerRect = rectOf(drawerEl)
+        const pushDrawerEdge = (kind, selector, el) => {
+          if (!el || !isVisible(el)) return
+          drawerEdgeElements.push({
+            viewport,
+            kind,
+            selector,
+            label: labelOf(el),
+            rect: rectOf(el),
+            drawerRect,
+            viewportWidth: window.innerWidth
+          })
+        }
+        pushDrawerEdge('close', '.drawer .close', drawerEl.querySelector('.close'))
+        for (const el of drawerEl.querySelectorAll('.drawer-stage-head > .pill')) {
+          pushDrawerEdge('status-badge', '.drawer .drawer-stage-head > .pill', el)
+        }
+        for (const el of drawerEl.querySelectorAll('.drawer-badges > *')) {
+          pushDrawerEdge('badge', '.drawer .drawer-badges > *', el)
+        }
+        for (const el of drawerEl.querySelectorAll('.drawer .drawer-meta-grid > .drawer-meta-cell')) {
+          pushDrawerEdge('meta-card', '.drawer .drawer-meta-cell', el)
+        }
+        for (const el of drawerEl.querySelectorAll('.drawer .insights-kpi-card')) {
+          pushDrawerEdge('insights-card', '.drawer .insights-kpi-card', el)
+        }
+        for (const el of drawerEl.querySelectorAll('.drawer .task-checklist-card')) {
+          pushDrawerEdge('task-card', '.drawer .task-checklist-card', el)
+        }
+        pushDrawerEdge('footer', '.drawer .drawer-footer', drawerEl.querySelector('.drawer-footer'))
+        for (const el of drawerEl.querySelectorAll('.drawer-footer .ghost-btn')) {
+          pushDrawerEdge('footer-button', '.drawer .drawer-footer .ghost-btn', el)
+        }
         const gridEl = drawerEl.querySelector('.drawer .drawer-meta-grid')
         if (gridEl && isVisible(gridEl)) {
           const cards = []
@@ -804,6 +842,7 @@ export async function collectCssGeometryData(page, viewportLabel, selectors) {
         overflow,
         siblingGroups,
         drawerGrids,
+        drawerEdgeElements,
         visibilityElements,
         execGraphNodes,
         pipeRows,
