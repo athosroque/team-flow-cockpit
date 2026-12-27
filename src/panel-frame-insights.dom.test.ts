@@ -1,6 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { readPanelCss } from './panel-css-helper'
 import { itemCompositeKey } from './data/view-helpers'
 import type {
   BotNode,
@@ -749,7 +748,7 @@ test('Drawer Insights: renderiza workers, manifesto, skills/leituras longas e te
   assert.ok(harness.drawer.innerHTML.includes('Pendentes: Validador · CI'))
 
   // Higiene de CSS: escopo .drawer .insights-*, box-sizing/min-width/wrap e cores distintas
-  const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+  const css = readPanelCss()
   const sectionRule = cssRule(css, '.drawer .insights-section')
   assert.ok(sectionRule.includes('box-sizing: border-box;'))
   assert.ok(sectionRule.includes('min-width: 0;'))

@@ -1,6 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { readPanelCss } from './panel-css-helper'
 import { getPanelStrings, translateUiTextToEnglish } from './data/i18n'
 import type { BotNode, TaskFlowItem, TelemetrySnapshot } from './types'
 import { pipeline } from './panel/board-views'
@@ -264,7 +263,7 @@ test('Item 184 i18n e CSS: rótulos EN, contagem de ativos, foco visível e esta
   assert.equal(pt.esteiraDrawerCount(1), '1 ativo')
   assert.equal(pt.esteiraDrawerCount(3), '3 ativos')
 
-  const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+  const css = readPanelCss()
   for (const selector of [
     '.pa-top-left',
     '.pa-top-drawers',

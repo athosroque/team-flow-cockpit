@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { readPanelSource } from './panel-source-helper'
+import { readPanelCss } from './panel-css-helper'
 import {
   buildItemTimeline,
   buildSessionBotMap,
@@ -154,7 +155,7 @@ function readFrame(): string {
 }
 
 function readCss(): string {
-  return readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+  return readPanelCss()
 }
 
 // --- P1-6 -------------------------------------------------------------------------------

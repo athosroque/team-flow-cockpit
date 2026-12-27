@@ -1,6 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { readPanelCss } from './panel-css-helper'
 import { itemCompositeKey } from './data/view-helpers'
 import { activityOpenTargetButtonHtml } from './panel/board-views'
 import { botWorkerDescriptionTitle } from './panel/bot-card'
@@ -772,7 +771,7 @@ test('Drawer Grafo DAG: EN i18n, tema via variáveis CSS e conformidade CSP sem 
   assert.ok(html.includes('tabindex="0"'))
   assert.ok(html.includes('aria-pressed="true"'))
 
-  const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+  const css = readPanelCss()
   assert.match(css, /\.exec-graph-chain-chip\[data-tone="blue"\][^{]*\{[^}]*var\(--tf-bot-chat\)/s)
   assert.match(css, /\.exec-graph-gantt-phase\[data-tone="purple"\][^{]*\{[^}]*var\(--tf-bot-handoff\)/s)
   assert.match(css, /\.exec-graph-gantt-row\[data-tone="green"\][^{]*\{[^}]*var\(--tf-bot-green\)/s)
@@ -1717,7 +1716,7 @@ test('Item 181 Gantt: tooltip estilizado CSP-safe multi-ondas, status único, m�
   assert.ok(tooltip.includes('62% (620,0k)'))
   assert.ok(tooltip.includes('cache hit 97%'))
 
-  const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+  const css = readPanelCss()
   assert.match(css, /\.exec-gantt-tooltip\s*\{[^}]*background:[^;]*var\(--tf-card\)/s)
   assert.match(css, /\.exec-gantt-tooltip-status\.is-ok\s*\{[^}]*var\(--tf-bot-green-ink\)/s)
   assert.match(css, /\.exec-gantt-tooltip-status\.is-warn\s*\{[^}]*var\(--tf-needs-ink\)/s)

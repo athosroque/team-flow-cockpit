@@ -1,6 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { copyFileSync, readFileSync, rmSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { readPanelCss } from './panel-css-helper'
 import { deterministicMascotFor } from './data/bot-registry'
 import { translateUiTextToEnglish } from './data/i18n'
 import { formatBrasiliaDateTime } from './data/view-helpers'
@@ -2419,7 +2420,7 @@ test('Item 145 Estágio 2: título longo com HTML especial é escapado sem XSS e
     assert.equal(card.includes('dashed'), false)
     assert.ok(card.indexOf('data-bot-row-foot="bot-xss"') < card.indexOf('data-recent-chat-slot="bot-xss"'))
 
-    const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+    const css = readPanelCss()
     const cssWithoutGanttPhase = css.replace(/\.exec-graph-gantt-phase\s*\{[^}]*\}/gs, '')
     assert.equal(cssWithoutGanttPhase.includes('dashed'), false)
     assert.equal(css.includes('.bot-chart-clean-state'), false)
@@ -4908,7 +4909,7 @@ test('Item 170: chat-pai Handoff roxo acima de múltiplos workers filhos com con
     assert.ok(card.includes('<span class="bot-chat-dot" data-tree-dot="healthy" data-dom-key="chat-dot:ctx_h1" aria-hidden="true"></span>'))
     assert.ok(card.includes('<span class="bot-chat-dot" data-tree-dot="alert" data-dom-key="chat-dot:ctx_h2" aria-hidden="true"></span>'))
     assert.ok(card.includes('class="thread st-worker-active is-worker-active is-worker-linked" data-dom-key="thread:ctx_h1"'))
-    const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+    const css = readPanelCss()
     assert.match(
       css,
       /\.bot-secondary-chat-row\[data-chat-kind="handoff"\] \.chat-origin-avatar\s*\{[^}]*var\(--tf-bot-handoff\)/s
@@ -4953,7 +4954,7 @@ test('Item 170: chat direto azul acima de worker filho com conector vertical azu
     assert.ok(card.includes('<div class="bot-chat-child is-last" data-chat-child="ctx_d1" data-dom-key="chat-child:ctx_d1" data-tree-tone="healthy">'))
     assert.ok(card.includes('<span class="bot-chat-dot" data-tree-dot="healthy" data-dom-key="chat-dot:ctx_d1" aria-hidden="true"></span>'))
     assert.equal(card.includes('data-tree-tone="alert"'), false)
-    const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+    const css = readPanelCss()
     assert.match(
       css,
       /\.bot-chat-children\[data-chat-kind="chat"\]\s*\{[^}]*--tf-tree-wire: color-mix\(in srgb, var\(--tf-bot-chat\) 55%, transparent\)/s
@@ -5593,7 +5594,7 @@ test('Item 176: L1 do worker exibe só status do worker, status do item fica na 
     assert.equal((card.match(/data-dom-key="chat-dot:ctx_h1"/g) ?? []).length, 1)
     assert.equal((card.match(/data-dom-key="chat-dot:ctx_h2"/g) ?? []).length, 1)
     assert.equal((card.match(/class="bot-chat-dot"/g) ?? []).length, 2)
-    const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+    const css = readPanelCss()
     assert.match(css, /\.bot-chat-children \.thread\.is-worker-linked::before\s*\{[^}]*display:\s*none;/s)
   } finally {
     dom.dispose()

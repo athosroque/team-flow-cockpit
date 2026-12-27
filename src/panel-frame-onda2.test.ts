@@ -2,6 +2,7 @@ import { assert, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { readPanelSource } from './panel-source-helper'
+import { readPanelCss } from './panel-css-helper'
 import { PIPELINE_VIEW_STORAGE_KEY } from './data/kanban-esteira'
 import { formatBrtClockParts } from './data/brt-time'
 import {
@@ -1080,7 +1081,7 @@ test('Onda 2 UI: 3a aba Atividade (feed BRT + filtros persistidos + Drawer) e mi
 
 test('Onda 2 UI: contratos estáticos de Atividade, mini-log e CSS sem regressões de escopo', () => {
   const frame = readPanelSource()
-  const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+  const css = readPanelCss()
   const activityView = readFileSync(resolve(import.meta.dirname, 'data/activity-view.ts'), 'utf8')
 
   assert.ok(frame.includes('pipelineViewMode: loadSavedPipelineViewMode()'))

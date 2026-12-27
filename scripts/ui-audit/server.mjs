@@ -27,6 +27,18 @@ function formatScenarioIds(scenarioIds) {
   return scenarioIds.length > 0 ? scenarioIds.join(', ') : '(nenhum)'
 }
 
+function expandPanelCssImports(entryPath) {
+  const entry = fs.readFileSync(entryPath, 'utf8')
+  return entry
+    .split('\n')
+    .map((line) => {
+      const match = /^@import\s+'\.\/(panel-css\/[^']+\.css)';\s*$/.exec(line.trim())
+      if (!match) return line
+      return fs.readFileSync(path.resolve(path.dirname(entryPath), match[1]), 'utf8').replace(/\n$/, '')
+    })
+    .join('\n')
+}
+
 export function parseArgs(argv, scenarioIds = []) {
   let outDir = DEFAULT_OUT_DIR
   let scenario = null
@@ -151,7 +163,7 @@ export async function createAuditServer(options) {
   }
   const getPanelCss = () => {
     if (panelCss === null) {
-      panelCss = fs.readFileSync(path.join(repoRoot, 'src', 'panel.css'), 'utf8')
+      panelCss = expandPanelCssImports(path.join(repoRoot, 'src', 'panel.css'))
     }
     return panelCss
   }

@@ -1,7 +1,6 @@
 import { assert, test } from 'orca/testing'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { readPanelSource } from './panel-source-helper'
+import { readPanelCss } from './panel-css-helper'
 import { PIPELINE_VIEW_STORAGE_KEY } from './data/kanban-esteira'
 import type {
   BotNode,
@@ -469,7 +468,7 @@ test('PR2 Estágio 2 bloco 5: PR/CI no card sem polling, menu ⋯ Backlog, badge
 
 test('PR2 Estágio 2 bloco 5: contratos estáticos de CI, menu ⋯, badge condicional e stepper sem checklist fixo', () => {
   const frame = readPanelSource()
-  const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+  const css = readPanelCss()
 
   // CI no card: classificação e checks reais do snapshot; nenhuma chamada de rede/gh nova.
   const ciBlock = frame.slice(frame.indexOf('function kanbanPrCiInfo'), frame.indexOf('function kanbanCard('))

@@ -1,6 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { readPanelCss } from './panel-css-helper'
 import { buildPrCiContext } from './data/pr-ci-filters'
 import { translateUiTextToEnglish } from './data/i18n'
 import type { BotNode, TaskFlowItem, TelemetrySnapshot } from './types'
@@ -253,7 +252,7 @@ test('Item 171 bot dono: anel âmbar + selo ? + badge ? N clicável sem altura e
   assert.equal(compactZero.includes('data-bot-needs-selo'), false)
 
   assert.ok(needsYouGlyphHtml().includes('tf-needs-q'))
-  const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+  const css = readPanelCss()
   assert.match(css, /\.bot-needs-selo\s*\{[^}]*position:\s*absolute;/s)
   assert.match(css, /\.bot-card \.bot-avatar-hit\.bot-avatar-needs \.avatar,[^{]*\{[^}]*box-shadow:[^}]*var\(--tf-needs\)/s)
   assert.match(css, /\.kb-card\.kb-card-needs\s*\{[^}]*border-left-color:\s*var\(--tf-needs\);[^}]*background:/s)
@@ -262,7 +261,7 @@ test('Item 171 bot dono: anel âmbar + selo ? + badge ? N clicável sem altura e
 })
 
 test('Item 171 anel âmbar do bot dono vence anéis de atividade chat/worker/handoff', () => {
-  const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+  const css = readPanelCss()
   const activityRule = /\.bot-card:not\(\[data-activity-tone="idle"\]\) \.bot-avatar-hit \.avatar\s*\{[^}]*box-shadow:[^}]*var\(--bot-activity-color\)/s
   const needsRule = /\.bot-card \.bot-avatar-hit\.bot-avatar-needs \.avatar,\s*\.bot-card:not\(\[data-activity-tone="idle"\]\) \.bot-avatar-hit\.bot-avatar-needs \.avatar\s*\{[^}]*box-shadow:\s*0 0 0 2px var\(--tf-needs\)[^}]*animation:\s*none;/s
   const activityMatch = activityRule.exec(css)

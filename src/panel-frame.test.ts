@@ -48,9 +48,10 @@ import type {
   WorkerExecution
 } from './types'
 import { readPanelSource } from './panel-source-helper'
+import { readPanelCss } from './panel-css-helper'
 
 const frame = readPanelSource()
-const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+const css = readPanelCss()
 
 test('manifesto não declara mais o painel secundário Team Flow — Status', () => {
   const manifest = JSON.parse(
