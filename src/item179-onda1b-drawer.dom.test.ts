@@ -535,7 +535,15 @@ test('Item 179 edge 3 + 2: S5 sem avatar inline hidrata avatares no Drawer abert
     'cada participante mantém seu avatar (4 imagens + 1 inicial)'
   )
 
-  const inspector = inspectorOf(after)
+  assert.ok(after.includes('data-exec-inspector-hint="1"'))
+  assert.equal(after.includes('data-exec-inspector="1"'), false, 'Inspetor inicia fechado por padrão')
+  harness.drawer.dispatch('click', {
+    target: new MockElement({ dataset: { execNodeId: 'handoff:sess-dev' } }),
+    preventDefault: () => undefined,
+    stopPropagation: () => undefined
+  })
+  await harness.flush()
+  const inspector = inspectorOf(harness.drawer.innerHTML)
   assert.ok(inspector.includes('data-exec-inspector='))
   assert.ok(inspector.includes('<img'))
   assert.ok(

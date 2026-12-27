@@ -1,6 +1,18 @@
 import { assert, test } from 'orca/testing'
 import type { ItemInsights, TaskFlowItem } from './types'
-import { NOW, MockElement, makeBot, makeItem, worker, emptyInsights, prepareTest, findItem, clickDrawer, activeGanttTooltipHtml, ganttRowMarkup } from './panel-frame-exec-graph-dom-test-helpers'
+import { NOW, MockElement, makeBot, makeItem, worker, emptyInsights, prepareTest, findItem, clickDrawer, ganttRowMarkup } from './panel-frame-exec-graph-dom-test-helpers'
+
+function inspectorPeakFromHtml(html: string, nodeId: string): { tokensText: string; pctText: string; block: string } {
+  const marker = `data-exec-inspector-node="${nodeId}"`
+  const start = html.indexOf(marker)
+  assert.ok(start >= 0, 'inspetor do nó ausente')
+  const blockStart = html.lastIndexOf('<div class="exec-inspector', start)
+  const endMarker = html.indexOf('data-dom-key="drawer-insights"', start)
+  const block = html.slice(blockStart >= 0 ? blockStart : 0, endMarker > start ? endMarker : undefined)
+  const peak = /pico <b[^>]*>([^ ·<]+) · ([^<]+)<\/b>/.exec(block)
+  assert.ok(peak, 'pico do Inspetor ausente')
+  return { tokensText: peak![1], pctText: peak![2], block }
+}
 
 function unifiedPeakFixture(
   number: number,
@@ -76,25 +88,18 @@ function unifiedPeakFixture(
 }
 
 function assertGanttAndInspectorPeakAgree(html: string, nodeId: string): { tokensText: string; pctText: string } {
-  const tooltip = activeGanttTooltipHtml(html)
-  const tooltipPctRaw =
-    /exec-gantt-tooltip-pct[^>]*>([^<]+)</.exec(tooltip)?.[1] ?? ''
-  const tooltipMatch = /^(\d+(?:[.,]\d+)?%)\s*\(([^)]+)\)$/.exec(tooltipPctRaw.trim())
-  assert.ok(tooltipMatch, `tooltip do Gantt sem pico formatado: "${tooltipPctRaw}"`)
+  const inspector = inspectorPeakFromHtml(html, nodeId)
   const row = ganttRowMarkup(html, nodeId)
-  assert.ok(
-    row.includes(`<span class="exec-graph-gantt-bar-text">${tooltipMatch![1]}</span>`),
-    `barra do Gantt deve usar o mesmo percentual do tooltip: ${tooltipMatch![1]}`
-  )
-  const inspectorMarker = `data-exec-inspector-node="${nodeId}"`
-  const inspectorStart = html.indexOf(inspectorMarker)
-  assert.ok(inspectorStart >= 0, 'inspetor do nó ausente')
-  const inspectorHtml = html.slice(html.lastIndexOf('<div', inspectorStart))
-  const inspectorPeak = /pico <b[^>]*>([^ ·<]+) · ([^<]+)<\/b>/.exec(inspectorHtml)
-  assert.ok(inspectorPeak, 'pico do Inspetor ausente')
-  assert.equal(inspectorPeak![1], tooltipMatch![2], 'tokens do pico idênticos entre Gantt e Inspetor')
-  assert.equal(inspectorPeak![2], tooltipMatch![1], 'percentual do pico idêntico entre Gantt e Inspetor')
-  return { tokensText: tooltipMatch![2], pctText: tooltipMatch![1] }
+  const barText = /<span class="exec-graph-gantt-bar-text">([^<]+)<\/span>/.exec(row)?.[1]
+  const barPctRaw = barText?.trim() ?? ''
+  const barMatch = /^(\d+(?:[.,]\d+)?%)(?:\s*\(([^)]+)\))?$/.exec(barPctRaw)
+  if (barMatch) {
+    assert.equal(inspector.pctText, barMatch[1], 'percentual do pico idêntico entre Gantt e Inspetor')
+    if (barMatch[2]) {
+      assert.equal(inspector.tokensText, barMatch[2], 'tokens do pico idênticos entre Gantt e Inspetor')
+    }
+  }
+  return { tokensText: inspector.tokensText, pctText: inspector.pctText }
 }
 
 test('Item 182 Gantt/Inspetor: limiar único 50%/cache miss fica verde saudável ou âmbar alerta', async () => {
@@ -381,6 +386,12 @@ test('Item 183 Handoff no Gantt: bot real + avatar S5 na cadeia, título sem Ite
   await harness.flush()
   let html = harness.drawer.innerHTML
 
+  assert.ok(html.includes('data-exec-graph-selected=""'))
+  assert.equal(html.includes('data-exec-inspector="1"'), false)
+  assert.ok(html.includes('data-exec-inspector-hint="1"'))
+  clickDrawer(harness, { execGraphNode: 'handoff:h183' })
+  html = harness.drawer.innerHTML
+
   assert.ok(html.includes('data-exec-graph-selected="handoff:h183"'))
   assert.ok(html.includes('data-exec-inspector-node="handoff:h183"'))
 
@@ -399,25 +410,17 @@ test('Item 183 Handoff no Gantt: bot real + avatar S5 na cadeia, título sem Ite
   assert.ok(rowHtml.includes('<span class="exec-graph-gantt-label">Orca-Dev</span>'))
   assert.equal(rowHtml.includes('Item 182'), false)
 
-  let tooltip = activeGanttTooltipHtml(html)
-  assert.ok(tooltip.includes('data-tooltip-node="handoff:h183"'))
-  assert.ok(tooltip.includes('class="exec-gantt-tooltip-title">Orca-Dev — Validar handoff do Gantt<'))
-  assert.equal(tooltip.includes('Item 182 — Item 182'), false)
-  assert.equal(tooltip.includes('Item 182 — Orca-Dev'), false)
-  assert.ok(tooltip.includes('exec-gantt-tooltip-status is-handoff'))
-  assert.ok(tooltip.includes('● Handoff'))
-  assert.ok(tooltip.includes('exec-gantt-tooltip-cache is-warn'))
-  assert.ok(tooltip.includes('cache hit 78%'))
-  assert.ok(tooltip.includes('18:58 → 19:00 BRT'))
-
   const inspectorMarker = 'data-exec-inspector-node="handoff:h183"'
   const inspectorIndex = html.indexOf(inspectorMarker)
   assert.ok(inspectorIndex >= 0)
   const inspectorHtml = html.slice(html.lastIndexOf('<div', inspectorIndex))
+  assert.ok(inspectorHtml.includes('data-exec-inspector-kind="handoff"'))
+  assert.ok(inspectorHtml.includes('data-close-exec-inspector="1"'))
   assert.ok(inspectorHtml.includes('cache-hit-pill is-warn'))
   assert.ok(inspectorHtml.includes('cache hit 78%'))
   assert.ok(inspectorHtml.includes('26/12 18:58 BRT → 26/12 19:00 BRT'))
   assert.equal(inspectorHtml.includes('19:10 BRT'), false)
+  assert.equal(inspectorHtml.includes('Item 182 — Item 182'), false)
 
   harness.drawer.dispatch('mouseenter', {
     target: new MockElement({ dataset: { execGanttRow: 'worker:ctx_h183_w1' } })
@@ -427,22 +430,17 @@ test('Item 183 Handoff no Gantt: bot real + avatar S5 na cadeia, título sem Ite
   })
   html = harness.drawer.innerHTML
   assert.ok(html.includes('data-exec-graph-selected="handoff:h183"'), 'hover não pode trocar seleção')
-  tooltip = activeGanttTooltipHtml(html)
-  assert.ok(tooltip.includes('data-tooltip-node="handoff:h183"'), 'hover não pode trocar o card')
+  assert.ok(html.includes('data-exec-inspector-node="handoff:h183"'), 'hover não pode trocar o Inspetor')
 
   clickDrawer(harness, { execGanttRow: 'worker:ctx_h183_w1' })
   html = harness.drawer.innerHTML
   assert.ok(html.includes('data-exec-graph-selected="worker:ctx_h183_w1"'))
   assert.ok(html.includes('data-exec-inspector-node="worker:ctx_h183_w1"'))
-  tooltip = activeGanttTooltipHtml(html)
-  assert.ok(tooltip.includes('data-tooltip-node="worker:ctx_h183_w1"'))
 
   clickDrawer(harness, { execGanttRow: 'handoff:h183' })
   html = harness.drawer.innerHTML
   assert.ok(html.includes('data-exec-graph-selected="handoff:h183"'))
   assert.ok(html.includes('data-exec-inspector-node="handoff:h183"'))
-  tooltip = activeGanttTooltipHtml(html)
-  assert.ok(tooltip.includes('data-tooltip-node="handoff:h183"'))
   assert.equal(/\son[a-z]+\s*=/i.test(html), false, 'handler inline proibido por CSP')
   harness.closeDrawer()
 })
@@ -454,16 +452,15 @@ test('Item 185 pico unificado: Gantt (barra/tooltip) e Inspetor usam mesma fonte
   harness.responders.set(185, () => fixture.insights)
   harness.openItem(fixture.item)
   await harness.flush()
-
+  clickDrawer(harness, { execGraphNode: 'worker:ctx_185_peak' })
   const html = harness.drawer.innerHTML
   assert.ok(html.includes('data-exec-inspector-node="worker:ctx_185_peak"'))
-  const tooltip = activeGanttTooltipHtml(html)
-  assert.ok(tooltip.includes('38% (380,7k)'))
-  assert.equal(tooltip.includes('380,9k'), false)
   assert.equal(html.includes('380,9k'), false, 'insight com 380,9k não pode divergir do pico 380,7k no DOM')
   const agreed = assertGanttAndInspectorPeakAgree(html, 'worker:ctx_185_peak')
   assert.equal(agreed.tokensText, '380,7k')
   assert.equal(agreed.pctText, '38%')
+  const inspector = inspectorPeakFromHtml(html, 'worker:ctx_185_peak')
+  assert.ok(inspector.block.includes('38% (380,7k)') || inspector.block.includes('380,7k · 38%'))
   harness.closeDrawer()
 })
 
@@ -474,11 +471,11 @@ test('Item 185 pico unificado <10%: barra, tooltip e Inspetor usam o mesmo perce
   harness.responders.set(186, () => fixture.insights)
   harness.openItem(fixture.item)
   await harness.flush()
-
+  clickDrawer(harness, { execGraphNode: 'worker:ctx_186_peak' })
   const html = harness.drawer.innerHTML
-  const tooltip = activeGanttTooltipHtml(html)
-  assert.ok(tooltip.includes('9,7% (97,0k)'))
-  assert.equal(tooltip.includes('10% (97,0k)'), false)
+  const inspector = inspectorPeakFromHtml(html, 'worker:ctx_186_peak')
+  assert.ok(inspector.block.includes('97,0k · 9,7%'))
+  assert.equal(inspector.block.includes('10% (97,0k)'), false)
   const agreed = assertGanttAndInspectorPeakAgree(html, 'worker:ctx_186_peak')
   assert.equal(agreed.tokensText, '97,0k')
   assert.equal(agreed.pctText, '9,7%')

@@ -239,6 +239,22 @@ export function evaluateClickContract(input = {}) {
             `ação de navegação inesperada: ${openWorkspaceActions.map((action) => action.method).join(', ')}`
           )
         }
+        if (afterGraph) {
+          if (afterGraph.inspectorNodeId || Number(afterGraph.inspectorCount ?? 0) > 0) {
+            addIssue('Inspetor deveria começar fechado por padrão ao abrir o Drawer')
+          }
+          if (Number(afterGraph.inspectorHintCount ?? 0) !== 1) {
+            addIssue('dica [data-exec-inspector-hint="1"] ausente ao abrir o Drawer')
+          }
+          if (afterGraph.inspectorHintOpen !== 'false') {
+            addIssue(
+              `dica do Inspetor deveria indicar fechado (data-inspector-open=${afterGraph.inspectorHintOpen ?? 'ausente'})`
+            )
+          }
+          if (Number(afterGraph.legacyTooltipCount ?? 0) > 0) {
+            addIssue('.exec-gantt-tooltip legado presente no Drawer')
+          }
+        }
         requireDropdownUnchanged()
         break
       }
@@ -251,21 +267,98 @@ export function evaluateClickContract(input = {}) {
           if (afterGraph.view && afterGraph.view !== 'graph') {
             addIssue(`visão após clique em nó deveria ser graph, mas foi ${afterGraph.view}`)
           }
+          if (Number(afterGraph.legacyTooltipCount ?? 0) > 0) {
+            addIssue('.exec-gantt-tooltip legado presente após clique no nó')
+          }
+          if (expected.close === true) {
+            if (!beforeGraph || beforeGraph.inspectorNodeId !== nodeId) {
+              addIssue(`inspetor deveria estar aberto em ${nodeId} antes de fechar (${beforeGraph?.inspectorNodeId ?? 'ausente'})`)
+            }
+            if (afterGraph.selectedNodeId) {
+              addIssue(`nó ainda selecionado (${afterGraph.selectedNodeId}) após clicar novamente`)
+            }
+            if (afterGraph.inspectorNodeId) {
+              addIssue(`inspetor ainda aberto (${afterGraph.inspectorNodeId}) após clicar novamente`)
+            }
+            if (afterGraph.inspectorHintOpen !== 'false') {
+              addIssue('dica do Inspetor deveria indicar fechado após alternar o mesmo nó')
+            }
+            if (Number(afterGraph.graphNodeCount ?? 0) < 1) addIssue('grafo sem nós após fechar o Inspetor')
+          } else {
+            if (afterGraph.selectedNodeId !== nodeId) {
+              addIssue(`nó selecionado ${afterGraph.selectedNodeId ?? 'nenhum'}, esperado ${nodeId}`)
+            }
+            if (afterGraph.inspectorNodeId !== nodeId) {
+              addIssue(`inspetor ${afterGraph.inspectorNodeId ?? 'ausente'}, esperado ${nodeId}`)
+            }
+            if (Number(afterGraph.inspectorCount ?? 0) !== 1) {
+              addIssue(`inspetor duplicado=${Number(afterGraph.inspectorCount ?? 0)} (esperado 1)`)
+            }
+            if (afterGraph.inspectorHintOpen !== 'true') {
+              addIssue('dica do Inspetor deveria indicar aberto após clique no nó')
+            }
+            if (afterGraph.inspectorHasContent === false) {
+              addIssue('inspetor vazio após clique em nó do grafo')
+            }
+            if (Number(afterGraph.graphNodeCount ?? 0) < 1) {
+              addIssue('grafo sem nós após clique')
+            }
+            if (beforeGraph && beforeGraph.selectedNodeId === nodeId && beforeGraph.inspectorNodeId === nodeId) {
+              addIssue('nó já estava selecionado antes do clique')
+            }
+          }
+        }
+        requireNoNavigation()
+        requireDropdownUnchanged()
+        break
+      }
+      case 'exec-inspector-close': {
+        if (!afterGraph) {
+          addIssue('estado do grafo ausente após fechar o Inspetor')
+        } else {
+          if (!beforeGraph || !beforeGraph.inspectorNodeId) {
+            addIssue('Inspetor deveria estar aberto antes do clique em fechar')
+          }
+          if (afterGraph.inspectorNodeId || Number(afterGraph.inspectorCount ?? 0) > 0) {
+            addIssue(`inspetor ainda presente (${afterGraph.inspectorNodeId ?? 'contagem ' + Number(afterGraph.inspectorCount ?? 0)}) após fechar`)
+          }
+          if (afterGraph.selectedNodeId) {
+            addIssue(`nó ainda selecionado (${afterGraph.selectedNodeId}) após fechar o Inspetor`)
+          }
+          if (afterGraph.inspectorHintOpen !== 'false') {
+            addIssue('dica do Inspetor deveria indicar fechado após [data-close-exec-inspector]')
+          }
+          if (Number(afterGraph.graphNodeCount ?? 0) < 1) addIssue('grafo sem nós após fechar o Inspetor')
+        }
+        requireNoNavigation()
+        requireDropdownUnchanged()
+        break
+      }
+      case 'exec-audit-reader': {
+        const nodeId = String(expected.nodeId ?? '')
+        if (!nodeId) addIssue('nodeId esperado ausente no probe de leitor da Auditoria')
+        if (!afterGraph) {
+          addIssue('estado do grafo ausente após clicar no leitor da Auditoria')
+        } else {
+          if (afterGraph.view && afterGraph.view !== 'graph') {
+            addIssue(`visão após leitor deveria ser graph, mas foi ${afterGraph.view}`)
+          }
           if (afterGraph.selectedNodeId !== nodeId) {
             addIssue(`nó selecionado ${afterGraph.selectedNodeId ?? 'nenhum'}, esperado ${nodeId}`)
           }
           if (afterGraph.inspectorNodeId !== nodeId) {
             addIssue(`inspetor ${afterGraph.inspectorNodeId ?? 'ausente'}, esperado ${nodeId}`)
           }
+          if (Number(afterGraph.inspectorCount ?? 0) !== 1) {
+            addIssue(`inspetor duplicado=${Number(afterGraph.inspectorCount ?? 0)} (esperado 1)`)
+          }
+          if (afterGraph.inspectorHintOpen !== 'true') {
+            addIssue('dica do Inspetor deveria indicar aberto após clicar no leitor')
+          }
           if (afterGraph.inspectorHasContent === false) {
-            addIssue('inspetor vazio após clique em nó do grafo')
+            addIssue('inspetor vazio após clicar no leitor da Auditoria')
           }
-          if (Number(afterGraph.graphNodeCount ?? 0) < 1) {
-            addIssue('grafo sem nós após clique')
-          }
-          if (beforeGraph && beforeGraph.selectedNodeId === nodeId) {
-            addIssue('nó já estava selecionado antes do clique')
-          }
+          if (Number(afterGraph.graphNodeCount ?? 0) < 1) addIssue('grafo sem nós após clicar no leitor')
         }
         requireNoNavigation()
         requireDropdownUnchanged()
@@ -391,9 +484,14 @@ export function evaluateClickContract(input = {}) {
             if (Number(afterGraph.graphNodeCount ?? 0) < 1) {
               addIssue('grafo sem nós após alternar para Grafo')
             }
-            if (!afterGraph.inspectorNodeId) addIssue('inspetor ausente na visão Grafo')
             if (Number(afterGraph.listRowCount ?? 0) > 0) {
               addIssue('lista deveria sumir na visão Grafo')
+            }
+            if (Number(afterGraph.legacyTooltipCount ?? 0) > 0) {
+              addIssue('.exec-gantt-tooltip legado presente na visão Grafo')
+            }
+            if (Number(afterGraph.inspectorHintCount ?? 0) !== 1) {
+              addIssue('dica [data-exec-inspector-hint="1"] ausente na visão Grafo')
             }
           }
         }

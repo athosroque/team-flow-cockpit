@@ -40,6 +40,7 @@ export const CLICKABLE_CURSOR_SELECTORS = [
   '.bot-delegation-toggle',
   '[data-exec-graph-node]',
   '.exec-view-btn',
+  'button.insights-reader-badge',
   '[data-open-done-item]'
 ]
 
@@ -83,7 +84,7 @@ export const CLEAN_TREE_GEOMETRY_SELECTORS = [
   '.bot-chat-node .chat-origin-avatar'
 ]
 export const BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS = ['420px', '520px', '560px', '920px']
-export const GANTT_TOOLTIP_GEOMETRY_VIEWPORTS = ['420px', '520px', '560px', '920px']
+export const GANTT_INSPECTOR_GEOMETRY_VIEWPORTS = ['420px', '520px', '560px', '920px']
 export const GANTT_NARROW_BAR_PCT = 14
 export const PARTICIPANT_ARROW_GEOMETRY_MIN_COUNT = 3
 export const INSIGHTS_TIME_SUM_TOLERANCE_PCT = 0.15

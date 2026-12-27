@@ -338,6 +338,7 @@ export async function runScenario(browser, origin, scenario, outDir) {
       treeContinuity: cssParts.flatMap((part) => part.treeContinuity ?? []),
       workerTreeStatus: cssParts.flatMap((part) => part.workerTreeStatus ?? []),
       ganttBlocks: cssParts.flatMap((part) => part.ganttBlocks ?? []),
+      inspectorStates: cssParts.flatMap((part) => part.inspectorStates ?? []),
       participantSteps: cssParts.flatMap((part) => part.participantSteps ?? []),
       insightsTimeBars: cssParts.flatMap((part) => part.insightsTimeBars ?? []),
       topBarLines: cssParts.flatMap((part) => part.topBarLines ?? [])

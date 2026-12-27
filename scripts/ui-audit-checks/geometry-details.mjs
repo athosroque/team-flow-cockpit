@@ -1,245 +1,277 @@
 import {
+  GANTT_INSPECTOR_GEOMETRY_VIEWPORTS,
   GANTT_NARROW_BAR_PCT,
-  GANTT_TOOLTIP_GEOMETRY_VIEWPORTS,
   INSIGHTS_TIME_SUM_TOLERANCE_PCT,
   PARTICIPANT_ARROW_GEOMETRY_MIN_COUNT
 } from './shared.mjs'
 
 export function evaluateGanttGeometryBlock(input, issues, results) {
   if (!Array.isArray(input.ganttBlocks)) return
-    const ganttBlocks = input.ganttBlocks
-    const cspIssues = []
-    const boundsIssues = []
-    const titleIssues = []
-    const barIssues = []
-    const labelIssues = []
-    const ganttBox = (rect) => {
-      const r = rect ?? {}
-      const left = Number(r.left ?? 0)
-      const top = Number(r.top ?? 0)
-      const right = Number(r.right ?? left + Number(r.width ?? 0))
-      const bottom = Number(r.bottom ?? top + Number(r.height ?? 0))
-      return { left, top, right, bottom }
-    }
-    const isValidBox = (box) =>
-      [box.left, box.top, box.right, box.bottom].every(Number.isFinite) &&
-      box.right - box.left > 0 &&
-      box.bottom - box.top > 0
-    const boxesOverlap = (a, b) =>
-      Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
-      Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
+  const ganttBlocks = input.ganttBlocks
+  const inspectorStates = Array.isArray(input.inspectorStates) ? input.inspectorStates : []
+  const legacyIssues = []
+  const hintIssues = []
+  const boundsIssues = []
+  const titleIssues = []
+  const barIssues = []
+  const labelIssues = []
+  const ganttBox = (rect) => {
+    const r = rect ?? {}
+    const left = Number(r.left ?? 0)
+    const top = Number(r.top ?? 0)
+    const right = Number(r.right ?? left + Number(r.width ?? 0))
+    const bottom = Number(r.bottom ?? top + Number(r.height ?? 0))
+    return { left, top, right, bottom }
+  }
+  const isValidBox = (box) =>
+    [box.left, box.top, box.right, box.bottom].every(Number.isFinite) &&
+    box.right - box.left > 0 &&
+    box.bottom - box.top > 0
+  const boxesOverlap = (a, b) =>
+    Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+    Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
+  const containsBox = (outer, inner, tolerance = 1) =>
+    inner.left >= outer.left - tolerance &&
+    inner.right <= outer.right + tolerance &&
+    inner.top >= outer.top - tolerance &&
+    inner.bottom <= outer.bottom + tolerance
 
-    for (const block of ganttBlocks) {
-      const viewport = String(block?.viewport ?? '')
-      const theme = String(block?.theme ?? '')
-      const tag = `[${viewport}${theme ? `/${theme}` : ''}]`
-      const container = ganttBox(block?.rect)
-      const tooltipCount = Number(block?.tooltipCount ?? 0)
-      const tooltip = block?.tooltip ?? null
-      if (tooltipCount !== 1 || !tooltip) {
-        cspIssues.push(block)
-        issues.push({
-          rule: 'gantt-tooltip-csp-safe',
-          message: `${tag} tooltip Gantt presente=${tooltipCount} (esperado 1 dentro de .exec-graph-gantt)`
-        })
-      } else {
-        const cspProblems = []
-        if (tooltip.role !== 'status') cspProblems.push(`role=${tooltip.role || 'ausente'}`)
-        if (tooltip.ariaLive !== 'polite') {
-          cspProblems.push(`aria-live=${tooltip.ariaLive || 'ausente'}`)
-        }
-        if (!String(tooltip.nodeId ?? '').trim()) cspProblems.push('data-tooltip-node ausente')
-        if (tooltip.hasInlineHandler === true) cspProblems.push('handler inline on*')
-        if (tooltip.nativeTitle === true) cspProblems.push('title nativo no tooltip')
-        if (Number(block.templateCount ?? 0) < 1) cspProblems.push('template inerte ausente')
-        const templateKeys = Array.isArray(block.templateKeys) ? block.templateKeys : []
-        if (
-          tooltip.nodeId &&
-          templateKeys.length > 0 &&
-          !templateKeys.includes(tooltip.nodeId)
-        ) {
-          cspProblems.push(`template de ${tooltip.nodeId} ausente`)
-        }
-        if (cspProblems.length > 0) {
-          cspIssues.push(block)
-          issues.push({
-            rule: 'gantt-tooltip-csp-safe',
-            message: `${tag} tooltip Gantt CSP/estado: ${cspProblems.join('; ')}`
-          })
-        }
-
-        const boundsProblems = []
-        const tip = ganttBox(tooltip.rect)
-        if (!isValidBox(tip)) {
-          boundsProblems.push('rect do tooltip inválido')
-        } else {
-          if (!isValidBox(container)) {
-            boundsProblems.push('rect do container inválido')
-          } else if (
-            tip.left < container.left - 1 ||
-            tip.right > container.right + 1 ||
-            tip.top < container.top - 1 ||
-            tip.bottom > container.bottom + 1
-          ) {
-            boundsProblems.push(
-              `tooltip fora do .exec-graph-gantt (${tip.left.toFixed(1)}..${tip.right.toFixed(1)} vs ${container.left.toFixed(1)}..${container.right.toFixed(1)})`
-            )
-          }
-          const viewportWidth = Number(block.viewportWidth ?? 0)
-          if (
-            Number.isFinite(viewportWidth) &&
-            viewportWidth > 0 &&
-            (tip.left < -1 || tip.right > viewportWidth + 1)
-          ) {
-            boundsProblems.push(`tooltip fora da viewport ${viewportWidth}px`)
-          }
-        }
-        if (Number(tooltip.scrollWidth ?? 0) > Number(tooltip.clientWidth ?? 0) + 2) {
-          boundsProblems.push(
-            `overflow horizontal scrollWidth=${tooltip.scrollWidth} > clientWidth=${tooltip.clientWidth}+2`
-          )
-        }
-        for (const occupied of Array.isArray(tooltip.occupiedRects) ? tooltip.occupiedRects : []) {
-          if (boxesOverlap(tip, ganttBox(occupied?.rect))) {
-            boundsProblems.push(`colisão com ${occupied?.label || 'irmão'}`)
-          }
-        }
-        const lines = Array.isArray(tooltip.lines) ? tooltip.lines : []
-        for (let index = 0; index < lines.length; index += 1) {
-          const lineBox = ganttBox(lines[index]?.rect)
-          if (!isValidBox(lineBox)) {
-            boundsProblems.push(`linha #${index + 1} sem rect válido`)
-          } else if (
-            isValidBox(tip) &&
-            (lineBox.left < tip.left - 1 ||
-              lineBox.right > tip.right + 1 ||
-              lineBox.top < tip.top - 1 ||
-              lineBox.bottom > tip.bottom + 1)
-          ) {
-            boundsProblems.push(`linha #${index + 1} fora do tooltip`)
-          }
-          for (let other = index + 1; other < lines.length; other += 1) {
-            if (boxesOverlap(lineBox, ganttBox(lines[other]?.rect))) {
-              boundsProblems.push(`colisão entre linhas #${index + 1} e #${other + 1}`)
-            }
-          }
-        }
-        if (boundsProblems.length > 0) {
-          boundsIssues.push(block)
-          issues.push({
-            rule: 'gantt-tooltip-in-bounds',
-            message: `${tag} tooltip Gantt geometria: ${boundsProblems.join('; ')}`
-          })
-        }
-      }
-
-      for (const titled of Array.isArray(block?.nativeTitles) ? block.nativeTitles : []) {
-        titleIssues.push(titled)
-        issues.push({
-          rule: 'gantt-no-native-title',
-          message: `${tag} title nativo no Gantt em ${titled?.selector || '?'}: "${titled?.title || ''}"`
-        })
-      }
-
-      for (const bar of Array.isArray(block?.bars) ? block.bars : []) {
-        const widthPct = Number(bar?.widthPct)
-        const barText = String(bar?.text ?? '')
-        const problems = []
-        if (Number.isFinite(widthPct) && widthPct < GANTT_NARROW_BAR_PCT) {
-          if (bar?.hasTextEl === true || barText.trim().length > 0) {
-            problems.push(
-              `barra estreita ${widthPct.toFixed(1)}% < ${GANTT_NARROW_BAR_PCT}% com texto "${barText}"`
-            )
-          }
-        }
-        if (/\d+\.\./.test(barText)) problems.push(`texto truncado "${barText}"`)
-        if (bar?.overflow === true) problems.push('texto da barra com overflow')
-        if (problems.length > 0) {
-          barIssues.push(bar)
-          issues.push({
-            rule: 'gantt-bars-no-truncated-text',
-            message: `${tag} barra do Gantt ${bar?.nodeId || '?'}: ${problems.join('; ')}`
-          })
-        }
-      }
-
-      for (const label of Array.isArray(block?.labels) ? block.labels : []) {
-        const labelText = String(label?.text ?? '').trim()
-        const problems = []
-        if (!labelText) problems.push('rótulo vazio')
-        if (label?.truncatedAscii === true || /\d+\.\./.test(labelText)) {
-          problems.push(`rótulo truncado "${labelText}"`)
-        }
-        if (problems.length > 0) {
-          labelIssues.push(label)
-          issues.push({
-            rule: 'gantt-labels-short',
-            message: `${tag} rótulo do Gantt ${label?.nodeId || '?'}: ${problems.join('; ')}`
-          })
-        }
-      }
-    }
-
-    const tooltipViewports = [
-      ...new Set(
-        ganttBlocks
-          .filter((block) => block?.tooltip)
-          .map((block) => String(block?.viewport ?? ''))
-          .filter(Boolean)
-      )
-    ]
-    const missingViewports =
-      ganttBlocks.length > 0
-        ? GANTT_TOOLTIP_GEOMETRY_VIEWPORTS.filter((viewport) => !tooltipViewports.includes(viewport))
-        : []
-    if (missingViewports.length > 0) {
+  for (const block of ganttBlocks) {
+    const viewport = String(block?.viewport ?? '')
+    const theme = String(block?.theme ?? '')
+    const tag = `[${viewport}${theme ? `/${theme}` : ''}]`
+    const legacyCount =
+      Number(block?.tooltipCount ?? 0) +
+      Number(block?.templateCount ?? 0) +
+      (block?.tooltip ? 1 : 0)
+    if (legacyCount > 0) {
+      legacyIssues.push(block)
       issues.push({
-        rule: 'gantt-tooltip-viewport-coverage',
-        message: `cobertura do tooltip Gantt ausente em: ${missingViewports.join(', ')} (coletado: ${tooltipViewports.join(', ') || 'nenhum'})`
+        rule: 'gantt-no-legacy-tooltip',
+        message: `${tag} .exec-gantt-tooltip legado presente (tooltip=${Number(block?.tooltipCount ?? 0)}, templates=${Number(block?.templateCount ?? 0)}); o Inspetor é o único card sob demanda`
       })
     }
-    const ganttThemes = [
-      ...new Set(ganttBlocks.map((block) => String(block?.theme ?? '')).filter(Boolean))
-    ]
-    results.push({
-      id: 'gantt-tooltip-csp-safe',
-      ok: cspIssues.length === 0,
-      detail: `${ganttBlocks.length} bloco(s) Gantt verificado(s)`
+
+    for (const titled of Array.isArray(block?.nativeTitles) ? block.nativeTitles : []) {
+      titleIssues.push(titled)
+      issues.push({
+        rule: 'gantt-no-native-title',
+        message: `${tag} title nativo no Gantt em ${titled?.selector || '?'}: "${titled?.title || ''}"`
+      })
+    }
+
+    for (const bar of Array.isArray(block?.bars) ? block.bars : []) {
+      const widthPct = Number(bar?.widthPct)
+      const barText = String(bar?.text ?? '')
+      const problems = []
+      if (Number.isFinite(widthPct) && widthPct < GANTT_NARROW_BAR_PCT) {
+        if (bar?.hasTextEl === true || barText.trim().length > 0) {
+          problems.push(
+            `barra estreita ${widthPct.toFixed(1)}% < ${GANTT_NARROW_BAR_PCT}% com texto "${barText}"`
+          )
+        }
+      }
+      if (/\d+\.\./.test(barText)) problems.push(`texto truncado "${barText}"`)
+      if (bar?.overflow === true) problems.push('texto da barra com overflow')
+      if (problems.length > 0) {
+        barIssues.push(bar)
+        issues.push({
+          rule: 'gantt-bars-no-truncated-text',
+          message: `${tag} barra do Gantt ${bar?.nodeId || '?'}: ${problems.join('; ')}`
+        })
+      }
+    }
+
+    for (const label of Array.isArray(block?.labels) ? block.labels : []) {
+      const labelText = String(label?.text ?? '').trim()
+      const problems = []
+      if (!labelText) problems.push('rótulo vazio')
+      if (label?.truncatedAscii === true || /\d+\.\./.test(labelText)) {
+        problems.push(`rótulo truncado "${labelText}"`)
+      }
+      if (problems.length > 0) {
+        labelIssues.push(label)
+        issues.push({
+          rule: 'gantt-labels-short',
+          message: `${tag} rótulo do Gantt ${label?.nodeId || '?'}: ${problems.join('; ')}`
+        })
+      }
+    }
+  }
+
+  for (const state of inspectorStates) {
+    const viewport = String(state?.viewport ?? '')
+    const theme = String(state?.theme ?? '')
+    const tag = `[${viewport}${theme ? `/${theme}` : ''}]`
+    const hintCount = Number(state?.hintCount ?? 0)
+    const hintOpen = String(state?.hintOpen ?? '')
+    const inspectorCount = Number(state?.inspectorCount ?? 0)
+    const inspector = state?.inspector ?? null
+    const problems = []
+    if (hintCount !== 1) problems.push(`dica data-exec-inspector-hint presente=${hintCount} (esperado 1)`)
+    if (!String(state?.hintText ?? '').trim()) problems.push('dica do Inspetor vazia')
+    if (inspectorCount === 0) {
+      if (hintOpen !== 'false') {
+        problems.push(`data-inspector-open=${hintOpen || 'ausente'} com Inspetor fechado (esperado false)`)
+      }
+    } else if (inspectorCount === 1) {
+      if (hintOpen !== 'true') {
+        problems.push(`data-inspector-open=${hintOpen || 'ausente'} com Inspetor aberto (esperado true)`)
+      }
+      if (!inspector) problems.push('Inspetor aberto sem geometria coletada')
+    } else {
+      problems.push(`Inspetor duplicado=${inspectorCount} (esperado 0 ou 1)`)
+    }
+    if (inspector?.hasInlineHandler === true) problems.push('handler inline on* no Inspetor')
+    if (problems.length > 0) {
+      hintIssues.push(state)
+      issues.push({
+        rule: 'gantt-inspector-hint',
+        message: `${tag} Inspetor sob demanda: ${problems.join('; ')}`
+      })
+    }
+
+    if (!inspector) continue
+    const boundsProblems = []
+    const box = ganttBox(inspector.rect)
+    if (!isValidBox(box)) {
+      boundsProblems.push('rect do Inspetor inválido')
+    } else {
+      const dagBox = ganttBox(state?.dagRect)
+      const drawerBox = ganttBox(state?.drawerRect)
+      if (isValidBox(dagBox) && !containsBox(dagBox, box)) {
+        boundsProblems.push(
+          `Inspetor fora do .exec-dag (${box.left.toFixed(1)}..${box.right.toFixed(1)} vs ${dagBox.left.toFixed(1)}..${dagBox.right.toFixed(1)})`
+        )
+      }
+      if (
+        isValidBox(drawerBox) &&
+        (box.left < drawerBox.left - 1 || box.right > drawerBox.right + 1)
+      ) {
+        boundsProblems.push(
+          `Inspetor fora dos limites horizontais do Drawer (${box.left.toFixed(1)}..${box.right.toFixed(1)} vs ${drawerBox.left.toFixed(1)}..${drawerBox.right.toFixed(1)})`
+        )
+      }
+      const viewportWidth = Number(state?.viewportWidth ?? 0)
+      if (
+        Number.isFinite(viewportWidth) &&
+        viewportWidth > 0 &&
+        (box.left < -1 || box.right > viewportWidth + 1)
+      ) {
+        boundsProblems.push(`Inspetor fora da viewport ${viewportWidth}px`)
+      }
+      for (const occupied of Array.isArray(inspector.occupiedRects) ? inspector.occupiedRects : []) {
+        if (boxesOverlap(box, ganttBox(occupied?.rect))) {
+          boundsProblems.push(`colisão com ${occupied?.label || 'irmão'}`)
+        }
+      }
+    }
+    if (Number(inspector.scrollWidth ?? 0) > Number(inspector.clientWidth ?? 0) + 2) {
+      boundsProblems.push(
+        `overflow horizontal scrollWidth=${inspector.scrollWidth} > clientWidth=${inspector.clientWidth}+2`
+      )
+    }
+    if (inspector.bodyOverflow === true) {
+      boundsProblems.push('overflow horizontal no corpo do Inspetor')
+    }
+    const lines = Array.isArray(inspector.lines) ? inspector.lines : []
+    for (let index = 0; index < lines.length; index += 1) {
+      const lineBox = ganttBox(lines[index]?.rect)
+      if (!isValidBox(lineBox)) {
+        boundsProblems.push(`linha #${index + 1} sem rect válido`)
+      } else if (isValidBox(box) && !containsBox(box, lineBox)) {
+        boundsProblems.push(`linha #${index + 1} fora do Inspetor`)
+      }
+      for (let other = index + 1; other < lines.length; other += 1) {
+        if (boxesOverlap(lineBox, ganttBox(lines[other]?.rect))) {
+          boundsProblems.push(`colisão entre linhas #${index + 1} e #${other + 1}`)
+        }
+      }
+    }
+    if (boundsProblems.length > 0) {
+      boundsIssues.push(state)
+      issues.push({
+        rule: 'gantt-inspector-bounds',
+        message: `${tag} Inspetor sob demanda geometria: ${boundsProblems.join('; ')}`
+      })
+    }
+  }
+
+  const inspectorViewports = [
+    ...new Set(
+      inspectorStates
+        .map((state) => String(state?.viewport ?? ''))
+        .filter(Boolean)
+    )
+  ]
+  const inspectorThemes = [
+    ...new Set(inspectorStates.map((state) => String(state?.theme ?? '')).filter(Boolean))
+  ]
+  const hasOpenInspector = inspectorStates.some((state) => Number(state?.inspectorCount ?? 0) === 1)
+  const hasClosedInspector = inspectorStates.some(
+    (state) => Number(state?.hintCount ?? 0) >= 1 && Number(state?.inspectorCount ?? 0) === 0
+  )
+  const missingViewports =
+    inspectorStates.length > 0
+      ? GANTT_INSPECTOR_GEOMETRY_VIEWPORTS.filter((viewport) => !inspectorViewports.includes(viewport))
+      : []
+  const coverageProblems = []
+  if (missingViewports.length > 0) coverageProblems.push(`viewports ausentes: ${missingViewports.join(', ')}`)
+  if (inspectorStates.length > 0 && !hasOpenInspector) coverageProblems.push('nenhum Inspetor aberto coletado')
+  if (inspectorStates.length > 0 && !hasClosedInspector) {
+    coverageProblems.push('nenhum estado fechado por padrão coletado')
+  }
+  if (coverageProblems.length > 0) {
+    issues.push({
+      rule: 'gantt-inspector-viewport-coverage',
+      message: `cobertura do Inspetor sob demanda: ${coverageProblems.join('; ')} (coletado: ${inspectorViewports.join(', ') || 'nenhum'})`
     })
-    results.push({
-      id: 'gantt-tooltip-in-bounds',
-      ok: boundsIssues.length === 0,
-      detail: `${ganttBlocks.length} bloco(s) Gantt sem overflow/colisão`
-    })
-    results.push({
-      id: 'gantt-no-native-title',
-      ok: titleIssues.length === 0,
-      detail: `${titleIssues.length} title(s) nativo(s) no Gantt`
-    })
-    results.push({
-      id: 'gantt-bars-no-truncated-text',
-      ok: barIssues.length === 0,
-      detail: `${ganttBlocks.reduce(
-        (sum, block) => sum + (Array.isArray(block?.bars) ? block.bars.length : 0),
-        0
-      )} barra(s) do Gantt verificada(s)`
-    })
-    results.push({
-      id: 'gantt-labels-short',
-      ok: labelIssues.length === 0,
-      detail: `${ganttBlocks.reduce(
-        (sum, block) => sum + (Array.isArray(block?.labels) ? block.labels.length : 0),
-        0
-      )} rótulo(s) do Gantt verificado(s)`
-    })
-    results.push({
-      id: 'gantt-tooltip-viewport-coverage',
-      ok: missingViewports.length === 0,
-      detail:
-        ganttBlocks.length > 0
-          ? `viewports=${tooltipViewports.join(', ') || 'nenhum'} temas=${ganttThemes.join(', ') || 'nenhum'}`
-          : 'sem Gantt'
-    })
+  }
+
+  results.push({
+    id: 'gantt-no-legacy-tooltip',
+    ok: legacyIssues.length === 0,
+    detail: `${ganttBlocks.length} bloco(s) Gantt sem .exec-gantt-tooltip legado`
+  })
+  results.push({
+    id: 'gantt-inspector-hint',
+    ok: hintIssues.length === 0,
+    detail: `${inspectorStates.length} estado(s) do Inspetor sob demanda verificado(s)`
+  })
+  results.push({
+    id: 'gantt-inspector-bounds',
+    ok: boundsIssues.length === 0,
+    detail: `${inspectorStates.filter((state) => state?.inspector).length} Inspetor(es) aberto(s) sem overflow/colisão`
+  })
+  results.push({
+    id: 'gantt-no-native-title',
+    ok: titleIssues.length === 0,
+    detail: `${titleIssues.length} title(s) nativo(s) no Gantt`
+  })
+  results.push({
+    id: 'gantt-bars-no-truncated-text',
+    ok: barIssues.length === 0,
+    detail: `${ganttBlocks.reduce(
+      (sum, block) => sum + (Array.isArray(block?.bars) ? block.bars.length : 0),
+      0
+    )} barra(s) do Gantt verificada(s)`
+  })
+  results.push({
+    id: 'gantt-labels-short',
+    ok: labelIssues.length === 0,
+    detail: `${ganttBlocks.reduce(
+      (sum, block) => sum + (Array.isArray(block?.labels) ? block.labels.length : 0),
+      0
+    )} rótulo(s) do Gantt verificado(s)`
+  })
+  results.push({
+    id: 'gantt-inspector-viewport-coverage',
+    ok: coverageProblems.length === 0,
+    detail:
+      inspectorStates.length > 0
+        ? `viewports=${inspectorViewports.join(', ') || 'nenhum'} temas=${inspectorThemes.join(', ') || 'nenhum'} abertos=${inspectorStates.filter((state) => state?.inspector).length} fechados=${inspectorStates.filter((state) => Number(state?.inspectorCount ?? 0) === 0).length}`
+        : 'sem Inspetor'
+  })
 }
 
 export function evaluateDrawerGridGeometryBlock(input, issues, results) {

@@ -9,6 +9,7 @@ export type {
   ConsolidateLongReadsOptions
 } from './item-insights-parser/skills'
 export {
+  LONG_READ_TRUNCATE_50K_BYTES,
   extractPrescribedSkillsFromText,
   classifyOpencodeReadPart,
   buildSkillsComparison,

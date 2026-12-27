@@ -367,6 +367,13 @@ const CLICK_PROBES = {
       expected: { nodeId: 'handoff:handoff-ui143' }
     },
     {
+      id: 'exec-graph-click-handoff-again-closes',
+      kind: 'exec-graph-node',
+      selector: '.drawer [data-exec-graph-node="handoff:handoff-ui143"]',
+      nodeId: 'handoff:handoff-ui143',
+      expected: { nodeId: 'handoff:handoff-ui143', close: true }
+    },
+    {
       id: 'exec-graph-click-w2',
       kind: 'exec-graph-node',
       selector: '.drawer [data-exec-graph-node="worker:ctx_ui143_orca_insights_w2"]',
@@ -374,11 +381,37 @@ const CLICK_PROBES = {
       expected: { nodeId: 'worker:ctx_ui143_orca_insights_w2' }
     },
     {
+      id: 'exec-inspector-close-button',
+      kind: 'exec-inspector-close',
+      selector: '.drawer [data-close-exec-inspector="1"]'
+    },
+    {
       id: 'exec-graph-click-validator-r1',
       kind: 'exec-graph-node',
       selector: '.drawer [data-exec-graph-node="validator:sess-ui143-val-r1"]',
       nodeId: 'validator:sess-ui143-val-r1',
       expected: { nodeId: 'validator:sess-ui143-val-r1' }
+    },
+    {
+      id: 'audit-reader-handoff-orca-dev',
+      kind: 'exec-audit-reader',
+      selector:
+        '.drawer [data-dom-key="drawer-insights-skills"] [data-audit-focus-node="bot-orca-dev"]',
+      expected: { nodeId: 'handoff:handoff-ui143' }
+    },
+    {
+      id: 'audit-reader-worker-w1',
+      kind: 'exec-audit-reader',
+      selector:
+        '.drawer [data-dom-key="drawer-insights-skills"] [data-audit-focus-node="ctx_ui143_orca_insights_w1"]',
+      expected: { nodeId: 'worker:ctx_ui143_orca_insights_w1' }
+    },
+    {
+      id: 'audit-reader-worker-w2',
+      kind: 'exec-audit-reader',
+      selector:
+        '.drawer [data-dom-key="drawer-insights-skills"] [data-audit-focus-node="ctx_ui143_orca_insights_w2"]',
+      expected: { nodeId: 'worker:ctx_ui143_orca_insights_w2' }
     },
     {
       id: 'exec-graph-click-w3',

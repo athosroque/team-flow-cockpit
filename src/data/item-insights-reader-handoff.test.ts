@@ -19,7 +19,7 @@ import {
   subtractTimeIntervals
 } from './item-insights-parser'
 import { readItemInsights } from './item-insights-reader'
-import { T, createFixture, insertBotRecord, insertContext, insertDelegation, insertDomainRecord, insertFacts, insertItem, insertLink, insertMessage, insertTask, insertWorkerDispatch } from './item-insights-reader-test-helpers'
+import { T, createFixture, insertBotRecord, insertContext, insertDelegation, insertDomainRecord, insertFacts, insertItem, insertLink, insertMessage, insertOpencodePart, insertOpencodeSession, insertTask, insertWorkerDispatch, isoUtc } from './item-insights-reader-test-helpers'
 
 test('item-insights-reader: handoff resolve bot destino, alvo de abertura e workers filhos aninhados', async () => {
   const fx = createFixture()
@@ -658,6 +658,253 @@ test('Item 181 isolamento: itens #179 e #180 no mesmo Home Chat não vazam worke
       assert.equal(handoff.workerDispatchIds.includes('ctx_179b'), false)
       assert.equal(handoff.workerDispatchIds.includes('ctx_179c'), false)
     }
+  } finally {
+    fx.close()
+    rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test('Item 188: readItemInsights preenche readers reais por skill e arquivo (workers OpenCode + bots Antigravity)', async () => {
+  const fx = createFixture()
+  try {
+    const ownerSession = '11111111-1880-4111-8111-111111111111'
+    const devSession = '22222222-1880-4222-8222-222222222222'
+    const valSession = '33333333-1880-4333-8333-333333333333'
+    const w1Session = '44444444-1880-4444-8444-444444444444'
+    const w2Session = '55555555-1880-4555-8555-555555555555'
+    const handoffMsg = 'msg_handoff188'
+    const valMsg = 'msg_val188'
+    insertBotRecord(fx, { folder: 'team-lead', id: 'bot-team-lead', name: 'Team lead' })
+    insertBotRecord(fx, { folder: 'orca-dev', id: 'bot-dev', name: 'Orca-Dev' })
+    insertBotRecord(fx, { folder: 'validador-entregas', id: 'bot-val', name: 'Validador Entregas' })
+    insertItem(fx, {
+      uid: 'uid-188',
+      number: 188,
+      ownerBotId: 'bot-team-lead',
+      chatId: ownerSession,
+      title: 'Readers por skill',
+      createdAtMs: T(10, 0, 0),
+      updatedAtMs: T(12, 0, 0),
+      lastActivityAtMs: T(12, 0, 0)
+    })
+    insertLink(fx, 'uid-188', 'file', `file:${handoffMsg}`)
+    insertMessage(fx, {
+      id: handoffMsg,
+      from: `orca_session_id:${ownerSession}`,
+      to: `orca_session_id:${devSession}`,
+      subject: 'Delegar implementacao Item #188',
+      type: 'handoff',
+      createdAtMs: T(11, 0, 0)
+    })
+    insertMessage(fx, {
+      id: valMsg,
+      from: `orca_session_id:${devSession}`,
+      to: `orca_session_id:${valSession}`,
+      subject: 'Validar entrega — Item #188',
+      type: 'handoff',
+      createdAtMs: T(11, 20, 0)
+    })
+    insertDelegation(fx, { source: ownerSession, target: devSession, messageId: handoffMsg, lastAtMs: T(11, 0, 0) })
+    insertDelegation(fx, { source: devSession, target: valSession, messageId: valMsg, lastAtMs: T(11, 20, 0) })
+    insertDomainRecord(fx, ownerSession, {
+      provider: 'antigravity',
+      location: { launchDirectory: 'C:\\Users\\u\\.orca\\bots\\team-lead', botName: 'Team lead' },
+      providerHandleChain: [{ handle: { nativeId: 'agy-owner-188' } }]
+    })
+    insertDomainRecord(fx, devSession, {
+      provider: 'antigravity',
+      location: { launchDirectory: 'C:\\Users\\u\\.orca\\bots\\orca-dev', botName: 'Orca-Dev' },
+      providerHandleChain: [{ handle: { nativeId: 'agy-dev-188' } }]
+    })
+    insertDomainRecord(fx, valSession, {
+      provider: 'antigravity',
+      location: { launchDirectory: 'C:\\Users\\u\\.orca\\bots\\validador-entregas', botName: 'Validador Entregas' },
+      providerHandleChain: [{ handle: { nativeId: 'agy-val-188' } }]
+    })
+    insertTask(fx, { id: 'task_188a', title: 'Estagio 1/2: Dados', spec: 'Implementar dados.' })
+    insertTask(fx, { id: 'task_188b', title: 'Estagio 2/2: Testes', spec: 'Implementar testes.' })
+    insertContext(fx, {
+      id: 'ctx_r188a',
+      taskId: 'task_188a',
+      sessionId: w1Session,
+      creatorSessionId: ownerSession,
+      dispatchedAtMs: T(10, 2, 0),
+      completedAtMs: T(10, 20, 0),
+      originRef: 'bot-item:uid-188'
+    })
+    insertContext(fx, {
+      id: 'ctx_r188b',
+      taskId: 'task_188b',
+      sessionId: w2Session,
+      creatorSessionId: ownerSession,
+      dispatchedAtMs: T(10, 25, 0),
+      completedAtMs: T(10, 50, 0),
+      originRef: 'bot-item:uid-188'
+    })
+    insertFacts(fx, 'ctx_r188a', 'opencode-go/deepseek-v4.1-flash#high')
+    insertFacts(fx, 'ctx_r188b', 'opencode-go/deepseek-v4.1-flash#high')
+    insertDomainRecord(fx, w1Session, {
+      provider: 'opencode',
+      location: { launchDirectory: 'C:\\work\\repo' },
+      providerHandleChain: [{ handle: { nativeId: 'ses_r188_1' } }]
+    })
+    insertDomainRecord(fx, w2Session, {
+      provider: 'opencode',
+      location: { launchDirectory: 'C:\\work\\repo' },
+      providerHandleChain: [{ handle: { nativeId: 'ses_r188_2' } }]
+    })
+    insertOpencodeSession(fx, 'ses_r188_1', { id: 'deepseek-v4.1-flash', providerID: 'opencode-go' })
+    insertOpencodeSession(fx, 'ses_r188_2', { id: 'deepseek-v4.1-flash', providerID: 'opencode-go' })
+    insertOpencodePart(fx, 'p_r188_1', 'ses_r188_1', T(10, 5, 0), {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        input: { filePath: 'C:\\Users\\u\\.agents\\skills\\clean-code\\SKILL.md' },
+        output: 'x'.repeat(15_000),
+        metadata: { truncated: false }
+      }
+    })
+    insertOpencodePart(fx, 'p_r188_2', 'ses_r188_2', T(10, 30, 0), {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        input: { filePath: 'C:\\Users\\u\\.agents\\skills\\clean-code\\SKILL.md' },
+        output: 'x'.repeat(12_000),
+        metadata: { truncated: false }
+      }
+    })
+    insertOpencodePart(fx, 'p_r188_3', 'ses_r188_1', T(10, 6, 0), {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        input: { filePath: 'C:\\Repo\\Docs\\BIG_188.md' },
+        output: 'a'.repeat(33 * 1024),
+        metadata: { truncated: false }
+      }
+    })
+    insertOpencodePart(fx, 'p_r188_4', 'ses_r188_2', T(10, 31, 0), {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        input: { filePath: 'C:/repo/docs/big_188.md' },
+        output: 'b'.repeat(34 * 1024),
+        metadata: { truncated: false }
+      }
+    })
+    const writeTranscript = (hash: string, nativeId: string, rows: Record<string, unknown>[]): void => {
+      const file = path.join(fx.dir, 'agy-sessions', hash, 'brain', nativeId, '.system_generated', 'logs', 'transcript.jsonl')
+      mkdirSync(path.dirname(file), { recursive: true })
+      writeFileSync(file, `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`, 'utf8')
+    }
+    writeTranscript('hash-owner', 'agy-owner-188', [
+      {
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: isoUtc(T(10, 5, 0)),
+        tool_calls: [{ name: 'read_file', args: { Path: 'C:\\Users\\u\\.agents\\skills\\clean-code\\SKILL.md' } }]
+      },
+      {
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: isoUtc(T(9, 0, 0)),
+        tool_calls: [{ name: 'view_file', args: { path: '/home/u/.agents/skills/seo-fundamentals/SKILL.md' } }]
+      },
+      {
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: isoUtc(T(10, 6, 0)),
+        tool_calls: [{ name: 'bash', args: { command: 'ls' } }]
+      }
+    ])
+    writeTranscript('hash-dev', 'agy-dev-188', [
+      {
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: isoUtc(T(11, 10, 0)),
+        tool_calls: [{ name: 'read_file', args: { path: '"/home/u/.agents/skills/clean-code/SKILL.md"' } }]
+      }
+    ])
+    writeTranscript('hash-val', 'agy-val-188', [
+      {
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: isoUtc(T(11, 30, 0)),
+        tool_calls: [{ name: 'view_file', args: { filePath: 'C:\\skills\\verify-changes\\SKILL.md' } }]
+      }
+    ])
+
+    const result = await readItemInsights(
+      { itemNumber: 188 },
+      {
+        paths: fx.paths,
+        nowMs: T(13, 0, 0),
+        homedir: fx.dir,
+        antigravitySessionsDir: path.join(fx.dir, 'agy-sessions')
+      }
+    )
+    assert.equal(result.found, true)
+    assert.equal(result.unavailable?.includes('antigravity-skills') ?? false, false)
+    assert.equal(result.workers.total, 2)
+    const ownerRead = result.skills.read.find((entry) => entry.reader?.kind === 'principal')
+    assert.deepEqual(ownerRead?.reader, {
+      label: 'Team lead',
+      kind: 'principal',
+      nodeId: 'root',
+      sessionId: ownerSession,
+      botId: 'bot-team-lead',
+      botName: 'Team lead'
+    })
+    assert.equal(ownerRead?.name, 'clean-code')
+    assert.equal(ownerRead?.outputBytes, 0)
+    assert.equal(ownerRead?.truncated50k, false)
+    assert.equal(result.skills.read.some((entry) => entry.name === 'seo-fundamentals'), false)
+    const devRead = result.skills.read.find((entry) => entry.reader?.kind === 'handoff')
+    assert.deepEqual(devRead?.reader, {
+      label: 'Orca-Dev',
+      kind: 'handoff',
+      nodeId: `handoff:${devSession}`,
+      sessionId: devSession,
+      botId: 'bot-dev',
+      botName: 'Orca-Dev'
+    })
+    const valRead = result.skills.read.find((entry) => entry.reader?.kind === 'validator')
+    assert.deepEqual(valRead?.reader, {
+      label: 'Validador Entregas',
+      kind: 'validator',
+      nodeId: `validator:${valSession}`,
+      sessionId: valSession,
+      botId: 'bot-val',
+      botName: 'Validador Entregas'
+    })
+    assert.equal(valRead?.name, 'verify-changes')
+    const cleanCode = result.skills.comparison.find((entry) => entry.name === 'clean-code')
+    assert.ok(cleanCode)
+    assert.equal(cleanCode?.readCount, 4)
+    assert.deepEqual(
+      cleanCode?.readers?.map((entry) => [entry.kind, entry.label, entry.nodeId]),
+      [
+        ['worker', 'W#1', 'worker:ctx_r188a'],
+        ['worker', 'W#2', 'worker:ctx_r188b'],
+        ['principal', 'Team lead', 'root'],
+        ['handoff', 'Orca-Dev', `handoff:${devSession}`]
+      ]
+    )
+    const verify = result.skills.comparison.find((entry) => entry.name === 'verify-changes')
+    assert.equal(verify?.status, 'extra')
+    assert.deepEqual(verify?.readers?.map((entry) => [entry.kind, entry.label]), [
+      ['validator', 'Validador Entregas']
+    ])
+    assert.equal(result.skills.longReads.length, 1)
+    const bigRead = result.skills.longReads[0]
+    assert.equal(bigRead.count, 2)
+    assert.deepEqual(bigRead.sources, ['W#1', 'W#2'])
+    assert.deepEqual(
+      bigRead.readers?.map((entry) => [entry.label, entry.kind, entry.nodeId]),
+      [
+        ['W#1', 'worker', 'worker:ctx_r188a'],
+        ['W#2', 'worker', 'worker:ctx_r188b']
+      ]
+    )
   } finally {
     fx.close()
     rmSync(fx.dir, { recursive: true, force: true })
