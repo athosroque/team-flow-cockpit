@@ -1,4 +1,4 @@
-import { NOW_MS, NARROW_WIDTH, ANTIGRAVITY, daysAgo, recentChat, taskChecklist, chartFields, createBot, createSnapshot, scenarioBase } from './shared.mjs'
+import { NOW_MS, NARROW_WIDTH, ANTIGRAVITY, daysAgo, minutesAgo, secondsAgo, recentChat, taskChecklist, chartFields, createBot, createWorker, createSnapshot, scenarioBase } from './shared.mjs'
 
 export function buildHomeActiveWithChart() {
   const homeId = 'a1530004-0000-4000-8000-000000000001'
@@ -49,6 +49,18 @@ export function buildHomeActiveWithChart() {
     }),
     lastActivityAtMs: NOW_MS
   })
+  const homeSession = createWorker(bot, {
+    dispatchId: `session:${bot.id}:home`,
+    kind: 'session',
+    chatId: homeId,
+    homeChat: true,
+    state: 'working',
+    startedAtMs: minutesAgo(8),
+    lastOutputAtMs: secondsAgo(5),
+    title: 'Home',
+    fullTitle: 'Home'
+  })
+  bot.activeWorkers = [homeSession]
   return {
     ...scenarioBase(
       'home-active-with-chart',

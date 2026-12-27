@@ -861,6 +861,11 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.equal(dom.root.innerHTML.includes('reciclar'), false)
     assert.ok(dom.root.innerHTML.includes('2 itens'))
 
+    // Item 187: Home ociosa de bot inativo nasce recolhida; expandir restaura anel/ctx e o toggle do gráfico.
+    assert.ok(dom.root.innerHTML.includes('▸ Home (ociosa) · 69% · 138,0k / 200k · 24 rodadas'))
+    dom.root.dispatch('click', {
+      target: new MockElement({ dataset: { botHomeCollapseToggle: 'bot-200k' } })
+    })
     // Modelo com teto real 200k: teto exibido no ctx, sem pílula duplicada "janela real".
     assert.ok(dom.root.innerHTML.includes('138,0k / 200k · 69%'))
     assert.ok(dom.root.innerHTML.includes('ctx-pill ctx-tone-orange'))
@@ -903,6 +908,9 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
     assert.ok(dom.root.innerHTML.includes('BRT'))
 
     // Antigravity com transcript local: mesmo visual/métricas do OpenCode (teto real e faixas de cor).
+    dom.root.dispatch('click', {
+      target: new MockElement({ dataset: { botHomeCollapseToggle: 'bot-ag-metrics' } })
+    })
     dom.root.dispatch('click', {
       target: new MockElement({ dataset: { botChartToggle: 'bot-ag-metrics' } })
     })

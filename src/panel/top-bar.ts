@@ -1,9 +1,7 @@
 import { HOST_FILTER_ALL, applyBotOrder, buildHostFilterOptions, countBotStateFilters } from '../data/bot-view'
-import { renderDiagnosticsPopoverHtml } from '../data/diagnostics-export'
-import { getPanelStrings, translatePanelDomToEnglish, type PanelStrings } from '../data/i18n'
+import { translatePanelDomToEnglish, type PanelStrings } from '../data/i18n'
 import { combineSeverityClass, cpuSeverityClass, formatBrasiliaClock, formatBrasiliaDateTime, formatBrasiliaHourMinute, formatCpuPercent, formatLoadAverage, formatRelativeAgoMinute, formatSystemBytes, formatSystemPercent, formatUtcTimesToBrasilia, memorySeverityClass, normalizeStatusKey, resolveThresholds } from '../data/view-helpers'
 import type { TelemetrySnapshot } from '../types'
-import { legendPopoverHtml } from './bot-card'
 import { activePanelLocale, avatarHtml, botMatchesErrorQuickFilter, botsInScope, engineIconTag, esc, esteiraActiveCount, isHostChipActive, itemOpenKey, needsYouGlyphHtml, ownerDisplayName, panelStrings, relativeNow, statusPill } from './shared'
 import { panelState, resolveEsteiraOpen } from './state'
 import { relativeAgo } from './time-format'
@@ -348,26 +346,6 @@ export function botFilterBanner(snap: TelemetrySnapshot): string {
       <span class="dot" style="background:${esc(bot.accentHex)}" title="Cor de destaque do bot"></span>
       <span>Filtrando por <strong>${esc(bot.name)}</strong></span>
       <button class="mini-btn" data-clear-bot="1">Limpar filtro</button>
-    </div>`
-}
-
-export function diagFooterHtml(snap: TelemetrySnapshot, noticeLines: string[]): string {
-  const activeLocale = activePanelLocale(snap)
-  const str = getPanelStrings(activeLocale)
-  const noticeText = noticeLines.join(' · ')
-  const hasNotices = noticeLines.length > 0
-  const label = hasNotices ? noticeText : str.diagBarLabel
-  const title = hasNotices ? noticeText : str.diagBarTitle
-  return `<div class="diag-footer" data-dom-key="diag-footer">
-      <div class="footer-bar" data-dom-key="footer-bar">
-        <button type="button" class="footer-btn legend-toggle${panelState.legendPopoverOpen ? ' active' : ''}" data-toggle-legend="1" data-dom-key="legend-toggle" aria-expanded="${panelState.legendPopoverOpen ? 'true' : 'false'}" aria-controls="tac-legend-popover" title="Abrir legenda e filtros rápidos">? Legenda</button>
-        <span class="footer-sep" aria-hidden="true">·</span>
-        <div class="diag-area" data-dom-key="diag-area">
-          <button type="button" class="footer-btn diag${panelState.diagPopoverOpen ? ' active' : ''}" data-toggle-diag="1" data-dom-key="diag-toggle" role="button" aria-expanded="${panelState.diagPopoverOpen ? 'true' : 'false'}" title="${esc(title)}">${esc(label)}</button>
-        </div>
-      </div>
-      ${panelState.legendPopoverOpen ? legendPopoverHtml(snap) : ''}
-      ${panelState.diagPopoverOpen ? renderDiagnosticsPopoverHtml(snap, activeLocale) : ''}
     </div>`
 }
 

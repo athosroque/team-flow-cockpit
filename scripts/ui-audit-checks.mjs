@@ -1095,6 +1095,12 @@ const CLICK_PROBES = {
       id: 'activity-head-no-action',
       kind: 'static',
       selector: '.bot-card[data-bot-card="bot-vis-recent"] [data-bot-activity-head="bot-vis-recent"]'
+    },
+    {
+      id: 'recent-idle-home-expand',
+      kind: 'static',
+      selector:
+        '.bot-card[data-bot-card="bot-vis-recent"] [data-bot-home-collapse-toggle="bot-vis-recent"]'
     }
   ]
 }

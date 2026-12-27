@@ -258,7 +258,6 @@ for (const entryPoint of ENTRY_POINTS) {
     for (const browserSafeModule of [
       'data/terminal-peek-view.ts',
       'data/cockpit-search.ts',
-      'data/diagnostics-export.ts',
       'data/handoff-view.ts',
       'data/done-history.ts',
       'data/pr-ci-filters.ts',
@@ -269,6 +268,11 @@ for (const entryPoint of ENTRY_POINTS) {
         `${entryPoint} deveria alcançar ${browserSafeModule} em runtime browser-safe`
       )
     }
+    assert.equal(
+      reachedNames.includes('data/diagnostics-export.ts'),
+      false,
+      'diagnostics-export.ts (popover Diagnóstico) não deve mais entrar no grafo do painel'
+    )
     assert.equal(
       reachedNames.includes('data/session-tasks.ts'),
       false,

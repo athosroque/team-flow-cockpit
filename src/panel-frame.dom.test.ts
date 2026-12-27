@@ -851,6 +851,10 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
 
     // 1) Home limpa (pós-/clear e virgem) + --chat new separado (OpenCode e Antigravity):
     // anel 0% + ctx 0 sem texto Home limpa, ícone verde ou tooltip pós-/clear; secundário discreto com título real e contexto/rodadas, sem fallback.
+    assert.ok(sliceCard(html, 'bot-chat-new').includes('▸ Home (ociosa) · 0% · 0 / 200k'))
+    assert.equal(sliceCard(html, 'bot-chat-new').includes('bot-ctx-ring'), false)
+    click({ botHomeCollapseToggle: 'bot-chat-new' })
+    html = dom.root.innerHTML
     const chatNewCard = sliceCard(html, 'bot-chat-new')
     assert.ok(chatNewCard.includes('bot-ctx-ring'))
     assert.ok(chatNewCard.includes('data-ctx-ring="bot-chat-new"'))
@@ -895,6 +899,9 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     assert.ok(chatNewExpanded.includes('↗'))
     click({ botRecentCollapseToggle: 'bot-chat-new' })
     html = dom.root.innerHTML
+    assert.ok(sliceCard(html, 'bot-ag-chat-new').includes('▸ Home (ociosa) · 0% · 0 / 1,05M'))
+    click({ botHomeCollapseToggle: 'bot-ag-chat-new' })
+    html = dom.root.innerHTML
     const agChatNewCard = sliceCard(html, 'bot-ag-chat-new')
     assert.ok(agChatNewCard.includes('data-ctx-ring="bot-ag-chat-new"'))
     assert.ok(agChatNewCard.includes('ctx-tone-green'))
@@ -918,6 +925,7 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     assert.ok(agChatNewExpanded.includes('· há 5m'))
     assert.ok(agChatNewExpanded.includes('bot-secondary-chat-row'))
     click({ botRecentCollapseToggle: 'bot-ag-chat-new' })
+    click({ botHomeCollapseToggle: 'bot-home-only' })
     html = dom.root.innerHTML
 
     // 3) Home como único chat/mais recente: Home · N rodadas; todos os gráficos nascem recolhidos.
@@ -1014,21 +1022,22 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     assert.equal(homeOnly.includes('Home ↗'), false)
     assert.equal(homeOnly.includes('mini-btn bot-home'), false)
     const metaRowStart = homeOnly.indexOf('<div class="bot-chips bot-meta-row">')
-    const ctxColStart = homeOnly.indexOf('<div class="pa-ctx-col')
-    assert.ok(metaRowStart > 0 && ctxColStart > metaRowStart)
+    const collapseStart = homeOnly.indexOf('<div class="bot-home-collapse"')
+    assert.ok(metaRowStart > 0 && collapseStart > metaRowStart)
     const headPart = homeOnly.slice(0, metaRowStart)
-    const metaRowPart = homeOnly.slice(metaRowStart, ctxColStart)
-    const ctxColPart = homeOnly.slice(ctxColStart)
+    const metaRowPart = homeOnly.slice(metaRowStart, collapseStart)
+    const collapsePart = homeOnly.slice(collapseStart)
     assert.ok(headPart.includes('<div class="bot-head pa-row-main">'))
     assert.ok(headPart.includes('class="bot-name pa-name bot-home-name"'))
     assert.ok(headPart.includes('data-open-bot="bot-home-only"'))
     assert.ok(headPart.includes('title="Abrir Home de Bot Home"'))
     assert.ok(headPart.includes('aria-label="Abrir Home de Bot Home"'))
-    assert.ok(ctxColPart.includes('bot-ctx-ring'))
-    assert.ok(ctxColPart.includes('pa-ctx-readout'))
-    assert.ok(metaRowPart.includes('miss-alert'))
-    assert.ok(metaRowPart.includes('5× cache miss'))
+    assert.ok(collapsePart.includes('bot-ctx-ring'))
+    assert.ok(collapsePart.includes('pa-ctx-readout'))
+    assert.ok(collapsePart.includes('bot-home-collapse-miss'))
+    assert.ok(collapsePart.includes('5× cache miss'))
     assert.equal(metaRowPart.includes('bot-ctx-ring'), false)
+    assert.equal(metaRowPart.includes('miss-alert'), false)
     assert.equal(metaRowPart.includes('cache-hit-pill'), false)
     assert.equal(metaRowPart.includes('bot-tokens'), false)
     assert.equal(metaRowPart.includes('↑ '), false)
@@ -1334,7 +1343,11 @@ function assertItem141EdgeCases(dom: ReturnType<typeof createDom>): void {
     dom.root.dispatch('click', { target: new MockElement({ dataset }) })
   }
   let html = dom.root.innerHTML
+  assert.ok(sliceCard(html, 'bot-edge-active').includes('▸ Home (ociosa) · 11% · 22,0k / 200k · 2 rodadas'))
+  assert.equal(sliceCard(html, 'bot-edge-active').includes('bot-ctx-ring'), false)
+  assert.ok(sliceCard(html, 'bot-edge-one-round').includes('▸ Home (ociosa) · 6,0% · 12,0k / 200k · 1 rodada'))
 
+  click({ botHomeCollapseToggle: 'bot-edge-active' })
   click({ botChartToggle: 'bot-edge-active' })
   html = dom.root.innerHTML
   const activeCard = sliceCard(html, 'bot-edge-active')
@@ -1352,6 +1365,8 @@ function assertItem141EdgeCases(dom: ReturnType<typeof createDom>): void {
   assert.ok(activeCard.indexOf('bot-tokens') < activeCard.indexOf('bot-chart-area'))
   assert.ok(activeCard.includes('miss-alert'))
 
+  click({ botHomeCollapseToggle: 'bot-edge-one-round' })
+  html = dom.root.innerHTML
   const oneRound = sliceCard(html, 'bot-edge-one-round')
   assert.ok(oneRound.includes('bot-ctx-ring'))
   assert.ok(oneRound.includes('ctx 12,0k / 200k'))
@@ -1374,6 +1389,8 @@ function assertItem141EdgeCases(dom: ReturnType<typeof createDom>): void {
   assert.equal(oneRoundTelemetry.includes('cache-hit-pill'), false)
   assert.ok(oneRoundTelemetry.includes('<span class="bot-tokens"'))
 
+  click({ botHomeCollapseToggle: 'bot-edge-no-tokens' })
+  html = dom.root.innerHTML
   const noTokens = sliceCard(html, 'bot-edge-no-tokens')
   assert.ok(noTokens.includes('bot-ctx-ring'))
   assert.ok(noTokens.includes('ctx 16,0k / 200k'))
@@ -1388,6 +1405,8 @@ function assertItem141EdgeCases(dom: ReturnType<typeof createDom>): void {
   assert.equal(noTokensOpen.includes('cache-hit-pill'), false)
   assert.equal(noTokensOpen.includes('bot-tokens'), false)
 
+  click({ botHomeCollapseToggle: 'bot-edge-tokens-only' })
+  html = dom.root.innerHTML
   const tokensOnly = sliceCard(html, 'bot-edge-tokens-only')
   assert.equal(tokensOnly.includes('bot-tokens'), false)
   assert.equal(tokensOnly.includes('cache-hit-pill'), false)
@@ -1837,6 +1856,10 @@ test('Estágio 3: anel radial SVG atualiza in-place via patchTelemetryDom sem fe
       await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
     }
     let html = dom.root.innerHTML
+    assert.ok(html.includes('▸ Home (ociosa) · 9,7% · 96,5k / 1M · 2 rodadas'))
+    assert.equal(html.includes('data-ctx-ring="bot-ring"'), false)
+    clickDom(dom, { botHomeCollapseToggle: 'bot-ring' })
+    html = dom.root.innerHTML
     assert.ok(html.includes('data-ctx-ring="bot-ring"'))
     assert.ok(html.includes('ctx-tone-green'))
     assert.ok(html.includes('stroke-dasharray="10.9 113.1"'))
@@ -1923,6 +1946,7 @@ test('Estágio 3: legenda fica dentro do dropdown Gráfico, ausente no cabeçalh
     assert.equal(head.includes('cache miss'), false)
 
     const cardBefore = sliceCard(html, 'bot-ring')
+    assert.ok(cardBefore.includes('▸ Home (ociosa) · 9,7% · 96,5k / 1M · 2 rodadas'))
     assert.equal(cardBefore.includes('bots-legend'), false)
     assert.equal(cardBefore.includes('bot-chart-telemetry'), false)
     assert.equal(cardBefore.includes('+Δ novo'), false)
@@ -1930,6 +1954,7 @@ test('Estágio 3: legenda fica dentro do dropdown Gráfico, ausente no cabeçalh
     assert.equal(cardBefore.includes('bot-tokens'), false)
     assert.equal(cardBefore.includes('bot-chart-area'), false)
 
+    clickDom(dom, { botHomeCollapseToggle: 'bot-ring' })
     clickDom(dom, { botChartToggle: 'bot-ring' })
     html = dom.root.innerHTML
     const cardAfter = sliceCard(html, 'bot-ring')
@@ -2199,7 +2224,13 @@ test('Item 145 Estágio 2 / Item 155: Home limpa pós-/clear e virgem exibem 0% 
     for (let turn = 0; turn < 10 && !dom.root.innerHTML.includes('cockpit'); turn += 1) {
       await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
     }
-    const html = dom.root.innerHTML
+    let html = dom.root.innerHTML
+    const clearCollapsed = sliceCard(html, 'bot-clear')
+    assert.ok(clearCollapsed.includes('▸ Home (ociosa) · 0% · 0 / 200k'))
+    assert.equal(clearCollapsed.includes('data-ctx-ring="bot-clear"'), false)
+    assert.equal(clearCollapsed.includes('bot-home-prompt'), false)
+    clickDom(dom, { botHomeCollapseToggle: 'bot-clear' })
+    html = dom.root.innerHTML
     const clearCard = sliceCard(html, 'bot-clear')
     assert.ok(clearCard.includes('data-ctx-ring="bot-clear"'))
     assert.ok(clearCard.includes('ctx-tone-green'))
@@ -2231,6 +2262,9 @@ test('Item 145 Estágio 2 / Item 155: Home limpa pós-/clear e virgem exibem 0% 
     assert.equal(clearCard.includes('data-open-recent-chat'), false)
     assert.ok(clearCard.includes('data-recent-chat-slot="bot-clear"></div>'))
 
+    assert.ok(sliceCard(html, 'bot-virgin').includes('▸ Home (ociosa) · 0% · 0 / 1,05M'))
+    clickDom(dom, { botHomeCollapseToggle: 'bot-virgin' })
+    html = dom.root.innerHTML
     const virginCard = sliceCard(html, 'bot-virgin')
     assert.ok(virginCard.includes('data-ctx-ring="bot-virgin"'))
     assert.ok(virginCard.includes('ctx-tone-green'))
@@ -4356,8 +4390,14 @@ test('Item 161: gráfico de bot inicia recolhido, expande no clique, preserva no
       await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
     }
     let html = dom.root.innerHTML
-    const idleCard = sliceCard(html, 'bot-home-only')
+    let idleCard = sliceCard(html, 'bot-home-only')
     const activeCard = sliceCard(html, 'bot-home-active')
+    assert.ok(idleCard.includes('▸ Home (ociosa) · 11% · 22,0k / 200k · 2 rodadas'))
+    assert.equal(idleCard.includes('data-bot-chart-toggle="bot-home-only"'), false)
+    assert.equal(idleCard.includes('bot-chart-area'), false)
+    clickDom(dom, { botHomeCollapseToggle: 'bot-home-only' })
+    html = dom.root.innerHTML
+    idleCard = sliceCard(html, 'bot-home-only')
     assert.ok(idleCard.includes('▸ Gráfico'))
     assert.ok(idleCard.includes('data-bot-chart-toggle="bot-home-only" aria-expanded="false"'))
     assert.equal(idleCard.includes('bot-chart-area'), false)

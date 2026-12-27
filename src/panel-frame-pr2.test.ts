@@ -560,7 +560,7 @@ function dispatchDocumentEvent(
   for (const listener of [...(listeners.get(type) ?? [])]) listener(event)
 }
 
-test('PR2 Estágio 1: painel principal com bots compactos, Modo Foco, header separado e popover Legenda', async () => {
+test('PR2 Estágio 1 / Item 187: painel principal com bots compactos, Modo Foco e header separado sem rodapé Legenda/Diagnóstico', async () => {
   const dom = createPr2Dom(pr2Snapshot())
   dom.storage.failReads = true
   const clickRoot = (target: MockElement): void => {
@@ -605,7 +605,9 @@ test('PR2 Estágio 1: painel principal com bots compactos, Modo Foco, header sep
     const busyCard = sliceCard(html, 'bot-busy')
     assert.equal(busyCard.includes('data-idle-compact="1"'), false)
     assert.ok(busyCard.includes('bot-head'))
-    assert.ok(busyCard.includes('ctx-pill'))
+    assert.ok(busyCard.includes('▸ Home (ociosa)'))
+    assert.ok(busyCard.includes('2 rodadas'))
+    assert.equal(busyCard.includes('ctx-pill'), false)
     assert.ok(busyCard.includes('deepseek-v4.1-pro'))
 
     const activeCard = sliceCard(html, 'bot-active')
@@ -630,7 +632,8 @@ test('PR2 Estágio 1: painel principal com bots compactos, Modo Foco, header sep
     assert.equal(activeCard.includes('bot-scope-count'), false)
     assert.equal(activeCard.includes('class="pill bot-recency'), false)
     assert.ok(activeCard.includes('bot-provider-badge'))
-    assert.ok(busyCard.includes('class="pill ctx-pill'))
+    assert.ok(busyCard.includes('data-bot-home-collapse-toggle="bot-busy"'))
+    assert.equal(busyCard.includes('class="pill ctx-pill'), false)
 
     // Expansão e recolhimento do bot ocioso mantendo o estado por bot.
     clickRoot(target({ toggleIdleBot: 'bot-idle' }))
@@ -727,55 +730,22 @@ test('PR2 Estágio 1: painel principal com bots compactos, Modo Foco, header sep
     clickRoot(target({ hostChip: 'ssh' }))
     assert.ok(dom.root.innerHTML.includes('data-bot-card="bot-active"'))
 
-    // 5) Rodapé fino com ? Legenda e popover; filtros dentro continuam clicáveis.
+    // 5) Rodapé ? Legenda/Diagnóstico removido sem faixa vazia; popover do sistema segue fechando fora.
     html = dom.root.innerHTML
-    assert.ok(html.includes('class="footer-bar"'))
-    assert.ok(html.includes('data-toggle-legend="1"'))
-    assert.ok(html.includes('? Legenda'))
-    assert.ok(html.includes('data-toggle-diag="1"'))
+    assert.equal(html.includes('footer-bar'), false)
+    assert.equal(html.includes('diag-footer'), false)
+    assert.equal(html.includes('data-toggle-legend'), false)
+    assert.equal(html.includes('? Legenda'), false)
+    assert.equal(html.includes('data-toggle-diag'), false)
     assert.equal(html.includes('class="legend-popover"'), false)
+    assert.equal(html.includes('class="diag-popover"'), false)
     assert.equal(html.includes('class="legend"'), false)
+    assert.equal(html.includes('Diagnóstico'), false)
 
-    clickRoot(target({ toggleLegend: '1' }))
-    html = dom.root.innerHTML
-    assert.ok(html.includes('class="legend-popover"'))
-    assert.ok(html.includes('id="tac-legend-popover"'))
-    assert.ok(html.includes('data-dom-key="legend"'))
-    assert.ok(html.includes('data-quick="working"'))
-    assert.ok(html.includes('data-host-filter="local"'))
-    assert.ok(html.includes('data-filter="opencode"'))
-
-    const legendPopover = new MockElement({ className: 'legend-popover' })
-    const filterTarget = target({ quick: 'working' }, 'leg-item')
-    filterTarget.parentElement = legendPopover
-    clickRoot(filterTarget)
-    clickDocument(filterTarget)
-    html = dom.root.innerHTML
-    assert.ok(html.includes('class="legend-popover"'))
-    assert.ok(html.includes('data-bot-card="bot-active"'))
-    assert.equal(html.includes('data-bot-card="bot-idle"'), false)
-
-    clickRoot(filterTarget)
-    clickDocument(filterTarget)
-    assert.ok(dom.root.innerHTML.includes('data-bot-card="bot-idle"'))
-
-    // Clique fora fecha o popover.
+    clickRoot(target({ toggleSys: '1' }))
+    assert.ok(dom.root.innerHTML.includes('id="tac-sys-popover"'))
     clickDocument(new MockElement())
-    assert.equal(dom.root.innerHTML.includes('class="legend-popover"'), false)
-
-    // Esc também fecha.
-    clickRoot(target({ toggleLegend: '1' }))
-    assert.ok(dom.root.innerHTML.includes('class="legend-popover"'))
-    dispatchDocumentEvent(dom.documentListeners, 'keydown', { key: 'Escape' })
-    assert.equal(dom.root.innerHTML.includes('class="legend-popover"'), false)
-
-    // Popover de Diagnóstico continua funcionando e independente.
-    clickRoot(target({ toggleDiag: '1' }))
-    assert.ok(dom.root.innerHTML.includes('class="diag-popover"'))
-    clickDocument(new MockElement({ className: 'diag-popover' }))
-    assert.ok(dom.root.innerHTML.includes('class="diag-popover"'))
-    clickDocument(new MockElement())
-    assert.equal(dom.root.innerHTML.includes('class="diag-popover"'), false)
+    assert.equal(dom.root.innerHTML.includes('id="tac-sys-popover"'), false)
 
     // 6) Modo Foco: inativos/ociosos com telemetria histórica ficam ocultos; ativos,
     // alertas, recentes e pausados recentes seguem visíveis.

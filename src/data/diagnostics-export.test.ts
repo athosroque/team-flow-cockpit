@@ -1,41 +1,17 @@
 import { assert, test } from 'orca/testing'
 import type {
   BotNode,
-  DegradationSourceInfo,
-  MemoryDiagnosticsResult,
   TaskFlowItem,
-  TelemetrySnapshot,
-  WorkerExecution
+  TelemetrySnapshot
 } from '../types'
 import {
   buildItemDossierMarkdown,
-  buildSanitizedDiagnosticsJson,
-  formatCliCommandForPlatform,
-  renderDiagnosticsPopoverHtml
+  formatCliCommandForPlatform
 } from './diagnostics-export'
 
 const SNAPSHOT_TIME = Date.UTC(2026, 0, 15, 15, 30, 0)
 const CREATED_TIME = Date.UTC(2026, 0, 14, 15, 0, 0)
 const UPDATED_TIME = Date.UTC(2026, 0, 15, 14, 45, 0)
-
-function makeWorker(dispatchId: string, overrides: Partial<WorkerExecution> = {}): WorkerExecution {
-  return {
-    dispatchId,
-    taskId: `task-${dispatchId}`,
-    parentBotId: 'bot-lead',
-    parentBotName: 'Lead-Bot',
-    agent: 'opencode',
-    agentIconSrc: null,
-    modelLabel: 'OpenCode Go · deepseek-v4.1-flash',
-    host: 'Local',
-    hostId: 'local',
-    hostKind: 'local',
-    workspaceLabel: 'feat-login',
-    state: 'working',
-    startedAtMs: UPDATED_TIME,
-    ...overrides
-  }
-}
 
 function makeBot(overrides: Partial<BotNode> = {}): BotNode {
   return {
@@ -130,25 +106,6 @@ function makeSnapshot(overrides: Partial<TelemetrySnapshot> = {}): TelemetrySnap
     edges: [],
     summary: { needsYou: 0, inProgress: 0, waiting: 0, activeWorkersLocal: 0, activeWorkersSsh: 0 },
     warnings: [],
-    ...overrides
-  }
-}
-
-function memorySide(
-  overrides: Partial<MemoryDiagnosticsResult['local']> = {}
-): MemoryDiagnosticsResult['local'] {
-  return {
-    ok: true,
-    appMemoryBytes: null,
-    appPrivateMemoryBytes: null,
-    appCpu: null,
-    totalMemoryBytes: null,
-    totalPrivateMemoryBytes: null,
-    totalCpu: null,
-    host: null,
-    worktreesCount: null,
-    collectedAtMs: SNAPSHOT_TIME,
-    collectedAtBrt: '15/01/2026 12:30 BRT',
     ...overrides
   }
 }
@@ -282,176 +239,6 @@ test('buildItemDossierMarkdown redige tokens e credenciais em qualquer texto do 
   assert.ok(doc.split('[redacted]').length - 1 >= secrets.length)
 })
 
-test('buildSanitizedDiagnosticsJson retorna JSON indentado, sanitizado e sem prompts ou data URLs', () => {
-  const botLead = makeBot({
-    avatar: { kind: 'data', src: 'data:image/png;base64,AAAA' },
-    activeWorkers: [makeWorker('ctx_demo_1'), makeWorker('ctx_demo_2', { state: 'waiting' })]
-  })
-  const botReview = makeBot({
-    id: 'bot-review',
-    folder: 'review-bot',
-    name: 'Review-Bot',
-    agent: 'antigravity',
-    rawAgent: undefined,
-    modelLabel: 'Antigravity · gemini-pro',
-    avatar: { kind: 'asset', src: 'assets/bot-mascots/E1.svg' },
-    liveState: 'reviewing',
-    activeWorkers: [],
-    openItemsCount: 0,
-    needsYouCount: 0,
-    hostKind: 'ssh'
-  })
-  const snapshot = makeSnapshot({
-    revision: 7,
-    bots: [botLead, botReview],
-    items: [makeItem()],
-    edges: [
-      {
-        id: 'edge-1',
-        fromBotId: 'bot-lead',
-        toBotId: 'bot-review',
-        kind: 'handoff',
-        active: true,
-        label: 'handoff'
-      }
-    ],
-    summary: { needsYou: 1, inProgress: 1, waiting: 1, activeWorkersLocal: 2, activeWorkersSsh: 0 },
-    warnings: ['aviso simples', 'data:image/png;base64,WARN'],
-    diagnostics: 'bridge timeout',
-    degradation: {
-      degraded: true,
-      sources: [
-        { key: 'items:remote:Review-Bot', state: 'degraded', ageMs: 45_000, maxAgeMs: 300_000, ttlMs: 60_000 }
-      ]
-    },
-    thresholds: { memoryWarnPct: 75, memoryDangerPct: 88, staleOutputSeconds: 180 },
-    systemMetrics: {
-      atMs: SNAPSHOT_TIME,
-      worker: { rssBytes: 1024, cpuPercent: 1.5 },
-      host: {
-        totalMemBytes: 4096,
-        freeMemBytes: 2048,
-        usedMemBytes: 2048,
-        memoryUsagePercent: 50,
-        cpuPercent: 10,
-        cpuCount: 4
-      }
-    }
-  })
-  const memoryResult = {
-    measuredAtMs: SNAPSHOT_TIME,
-    measuredAtBrt: '15/01/2026 12:30 BRT',
-    remoteEnvironment: 'demo-remote',
-    local: memorySide({ appMemoryBytes: 1024 }),
-    remote: memorySide({ ok: false, error: 'data:image/png;base64,NESTED' }),
-    prompt: 'prompt bruto não deve sair',
-    fullPrompt: 'fullPrompt bruto não deve sair',
-    fullLastMessage: 'mensagem bruta não deve sair',
-    fullDescription: 'descrição bruta não deve sair'
-  } as MemoryDiagnosticsResult
-
-  const raw = buildSanitizedDiagnosticsJson(snapshot, memoryResult)
-  assert.equal(raw.includes('data:image/'), false)
-  assert.equal(raw.includes('fullPrompt'), false)
-  assert.equal(raw.includes('fullLastMessage'), false)
-  assert.equal(raw.includes('fullDescription'), false)
-  assert.equal(raw.includes('"prompt"'), false)
-  assert.equal(raw.includes('prompt bruto'), false)
-  assert.ok(raw.includes('"generatedAtBrt": "15/01/2026 12:30 BRT"'))
-  assert.ok(raw.split('\n')[1].trim().startsWith('"revision"'))
-
-  const parsed = JSON.parse(raw) as Record<string, any>
-  assert.equal(parsed.revision, 7)
-  assert.equal(parsed.generatedAtMs, SNAPSHOT_TIME)
-  assert.equal(parsed.generatedAtBrt, '15/01/2026 12:30 BRT')
-  assert.deepEqual(parsed.summary, snapshot.summary)
-  assert.deepEqual(parsed.warnings, ['aviso simples', '[omitted]'])
-  assert.equal(parsed.diagnostics, 'bridge timeout')
-  assert.deepEqual(parsed.degradation, snapshot.degradation)
-  assert.deepEqual(parsed.thresholds, snapshot.thresholds)
-  assert.deepEqual(parsed.counts, { bots: 2, items: 1, activeWorkers: 2, edges: 1 })
-  assert.equal(parsed.bots.length, 2)
-  assert.deepEqual(parsed.bots[0], {
-    id: 'bot-lead',
-    name: 'Lead-Bot',
-    agent: 'opencode',
-    modelLabel: 'OpenCode Go · deepseek-v4.1-flash',
-    liveState: 'working',
-    hostKind: 'local',
-    openItemsCount: 2,
-    needsYouCount: 1,
-    activeWorkersCount: 2,
-    avatar: { kind: 'data', src: '[omitted]' }
-  })
-  assert.equal(parsed.bots[1].avatar.src, 'assets/bot-mascots/E1.svg')
-  assert.equal(parsed.bots[1].hostKind, 'ssh')
-  assert.deepEqual(parsed.systemMetrics, snapshot.systemMetrics)
-  assert.equal(parsed.memoryResult.local.appMemoryBytes, 1024)
-  assert.equal(parsed.memoryResult.remote.error, '[omitted]')
-  assert.equal('prompt' in parsed.memoryResult, false)
-  assert.equal('fullPrompt' in parsed.memoryResult, false)
-  assert.equal('fullLastMessage' in parsed.memoryResult, false)
-  assert.equal('fullDescription' in parsed.memoryResult, false)
-})
-
-test('buildSanitizedDiagnosticsJson redige segredos em warnings, diagnostics e memoryResult.error', () => {
-  const secrets = [
-    'ghp_1234567890abcdefABCDEF',
-    'github_pat_11AAAAAA_abcdefghijklmnop',
-    'xoxb-1234567890-abcdef',
-    'sk-proj-abcdefghijklmnopqrstuvwx',
-    'Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig'
-  ]
-  const snapshot = makeSnapshot({
-    revision: 8,
-    warnings: [`token exposto: ${secrets[0]}`, `pat: ${secrets[1]}`, `bot: ${secrets[2]}`],
-    diagnostics: `chave ${secrets[3]} e cabecalho ${secrets[4]}`
-  })
-  const memoryResult = {
-    measuredAtMs: SNAPSHOT_TIME,
-    measuredAtBrt: '15/01/2026 12:30 BRT',
-    local: memorySide(),
-    remote: memorySide({ ok: false, error: `falha com ${secrets.join(' ')}` })
-  } as MemoryDiagnosticsResult
-
-  const raw = buildSanitizedDiagnosticsJson(snapshot, memoryResult)
-  for (const secret of secrets) {
-    assert.equal(raw.includes(secret), false, `segredo não deveria vazar: ${secret}`)
-  }
-  assert.equal(raw.includes('ghp_'), false)
-  assert.equal(raw.includes('github_pat_'), false)
-  assert.equal(raw.includes('xoxb-'), false)
-  assert.equal(raw.includes('sk-proj-'), false)
-  assert.equal(raw.includes('Bearer '), false)
-  assert.ok(raw.split('[redacted]').length - 1 >= 7)
-
-  const parsed = JSON.parse(raw) as Record<string, any>
-  assert.deepEqual(parsed.warnings, [
-    'token exposto: [redacted]',
-    'pat: [redacted]',
-    'bot: [redacted]'
-  ])
-  assert.equal(parsed.diagnostics, 'chave [redacted] e cabecalho [redacted]')
-  assert.equal(parsed.memoryResult.remote.error, 'falha com [redacted] [redacted] [redacted] [redacted] [redacted]')
-})
-
-test('buildSanitizedDiagnosticsJson usa padrões seguros quando campos opcionais não existem', () => {
-  const parsed = JSON.parse(
-    buildSanitizedDiagnosticsJson(makeSnapshot({ revision: 1 }))
-  ) as Record<string, any>
-  assert.equal(parsed.revision, 1)
-  assert.equal(parsed.generatedAtMs, SNAPSHOT_TIME)
-  assert.equal(parsed.generatedAtBrt, '15/01/2026 12:30 BRT')
-  assert.deepEqual(parsed.warnings, [])
-  assert.equal(parsed.diagnostics, null)
-  assert.deepEqual(parsed.degradation, { degraded: false, sources: [] })
-  assert.equal(parsed.thresholds, null)
-  assert.deepEqual(parsed.counts, { bots: 0, items: 0, activeWorkers: 0, edges: 0 })
-  assert.deepEqual(parsed.bots, [])
-  assert.equal(parsed.systemMetrics, null)
-  assert.equal(parsed.memoryResult, null)
-})
-
 test('formatCliCommandForPlatform formata comandos POSIX e PowerShell com escape seguro', () => {
   assert.equal(
     formatCliCommandForPlatform(['orchestration', 'worker-show', '--dispatch', 'ctx_demo_1']),
@@ -490,114 +277,4 @@ test('formatCliCommandForPlatform formata comandos POSIX e PowerShell com escape
     formatCliCommandForPlatform(['--path=C:/demo/app', 'user@demo.local'], 'linux'),
     'orca --path=C:/demo/app user@demo.local'
   )
-})
-
-test('renderDiagnosticsPopoverHtml renderiza ponte saudável em pt-BR e en com ações', () => {
-  const snapshot = makeSnapshot({ revision: 3 })
-  const pt = renderDiagnosticsPopoverHtml(snapshot)
-  assert.ok(pt.includes('class="diag-popover"'))
-  assert.ok(pt.includes('role="dialog"'))
-  assert.ok(pt.includes('Saudável'))
-  assert.ok(pt.includes('#3'))
-  assert.ok(pt.includes('12:30:00 BRT'))
-  assert.ok(pt.includes('data-close-diag="1"'))
-  assert.ok(pt.includes('data-reset-bridge-cache="1"'))
-  assert.ok(pt.includes('data-export-diag="1"'))
-  assert.ok(pt.includes('Limpar cache e atualizar'))
-  assert.ok(pt.includes('Exportar diagnóstico JSON'))
-  assert.ok(pt.includes('Ponte saudável'))
-  assert.equal(pt.includes('Avisos'), false)
-  assert.equal(pt.includes('Diagnóstico'), false)
-
-  const en = renderDiagnosticsPopoverHtml(snapshot, 'en')
-  assert.ok(en.includes('Healthy'))
-  assert.ok(en.includes('Bridge healthy'))
-  assert.ok(en.includes('Clear cache &amp; refresh'))
-  assert.ok(en.includes('Export diagnostics JSON'))
-  assert.ok(en.includes('data-close-diag="1"'))
-  assert.ok(en.includes('data-reset-bridge-cache="1"'))
-  assert.ok(en.includes('data-export-diag="1"'))
-})
-
-test('renderDiagnosticsPopoverHtml exibe estado degradado com tabela, idade, avisos e diagnóstico', () => {
-  const source: DegradationSourceInfo = {
-    key: 'items:remote:Review-Bot',
-    state: 'degraded',
-    ageMs: 45_000,
-    maxAgeMs: 300_000,
-    ttlMs: 60_000
-  }
-  const snapshot = makeSnapshot({
-    revision: 9,
-    degradation: { degraded: true, sources: [source] },
-    warnings: ['Fonte lenta'],
-    diagnostics: 'latência alta'
-  })
-  const pt = renderDiagnosticsPopoverHtml(snapshot)
-  assert.ok(pt.includes('Degradado'))
-  assert.ok(pt.includes('items:remote:Review-Bot'))
-  assert.ok(pt.includes('45s / 300s'))
-  assert.ok(pt.includes('degradado'))
-  assert.ok(pt.includes('data-state="degraded"'))
-  assert.ok(pt.includes('Avisos'))
-  assert.ok(pt.includes('Fonte lenta'))
-  assert.ok(pt.includes('Diagnóstico'))
-  assert.ok(pt.includes('latência alta'))
-  assert.equal(pt.includes('Ponte saudável'), false)
-  assert.equal(pt.includes('Saudável'), false)
-
-  const en = renderDiagnosticsPopoverHtml(snapshot, 'en')
-  assert.ok(en.includes('Degraded'))
-  assert.ok(en.includes('degraded'))
-  assert.ok(en.includes('Warnings'))
-  assert.ok(en.includes('Diagnostics'))
-})
-
-test('renderDiagnosticsPopoverHtml exibe estado expirado e tem precedência sobre degradado', () => {
-  const sources: DegradationSourceInfo[] = [
-    { key: 'bots:remote', state: 'expired', ageMs: 301_000, maxAgeMs: 300_000, ttlMs: 60_000 },
-    { key: 'items:remote:Lead-Bot', state: 'degraded', ageMs: 45_000, maxAgeMs: 300_000, ttlMs: 60_000 }
-  ]
-  const snapshot = makeSnapshot({ revision: 10, degradation: { degraded: true, sources } })
-  const pt = renderDiagnosticsPopoverHtml(snapshot)
-  assert.ok(pt.includes('Expirado'))
-  assert.ok(pt.includes('expirado'))
-  assert.ok(pt.includes('data-state="expired"'))
-  assert.ok(pt.includes('301s / 300s'))
-  assert.ok(pt.includes('bots:remote'))
-  assert.equal(pt.includes('Degradado'), false)
-
-  const en = renderDiagnosticsPopoverHtml(snapshot, 'en')
-  assert.ok(en.includes('Expired'))
-  assert.ok(en.includes('expired'))
-  assert.equal(en.includes('Degraded'), false)
-})
-
-test('renderDiagnosticsPopoverHtml escapa XSS em warnings, diagnostics e source.key', () => {
-  const snapshot = makeSnapshot({
-    revision: 11,
-    degradation: {
-      degraded: true,
-      sources: [
-        {
-          key: 'src"><img src=x onerror=alert(1)>',
-          state: 'degraded',
-          ageMs: 1_000,
-          maxAgeMs: 2_000,
-          ttlMs: 500
-        }
-      ]
-    },
-    warnings: ['<script>alert("w")</script>'],
-    diagnostics: "</pre><script>alert('d')</script>"
-  })
-  const html = renderDiagnosticsPopoverHtml(snapshot)
-  assert.equal(html.includes('<script>'), false)
-  assert.equal(html.includes('<img'), false)
-  assert.equal(html.includes('</pre><script>'), false)
-  assert.ok(html.includes('&lt;script&gt;'))
-  assert.ok(html.includes('&lt;img'))
-  assert.ok(html.includes('&quot;'))
-  assert.ok(html.includes('&#39;'))
-  assert.equal(html.includes('src"><img'), false)
 })

@@ -13,7 +13,7 @@ import { STARTER_TEAM_LEAD_COMMAND, activePanelLocale, esc, panelStrings, relati
 import { panelState } from './state'
 import { currentViewKey, patchTelemetryDom } from './telemetry-dom'
 import { activeChatAgeLabel, elapsedCompact, relativeAgo } from './time-format'
-import { botFilterBanner, diagFooterHtml, humanGate, topBar } from './top-bar'
+import { botFilterBanner, humanGate, topBar } from './top-bar'
 
 export const RELATIVE_TICK_MS = 15_000
 
@@ -185,10 +185,6 @@ export function render(): void {
     return
   }
   panelState.lastRenderedViewKey = viewKey
-  const noticeLines = [
-    ...(snap.warnings ?? []),
-    ...(snap.diagnostics ? [snap.diagnostics] : [])
-  ].filter(Boolean)
   const hideHumanGate = panelState.pipelineViewMode === 'kanban' && panelState.itemsTab === 'active'
   const bodyHtml =
     snap.bots.length === 0
@@ -204,7 +200,6 @@ export function render(): void {
     <div class="cockpit">
       ${topBar(snap)}
       ${bodyHtml}
-      ${diagFooterHtml(snap, noticeLines)}
     </div>`
   )
   if (resolvePanelLocale(snap.language) === 'en') {

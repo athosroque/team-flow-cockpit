@@ -1319,7 +1319,7 @@ test('Melhoria 1 — Recente recolhido: chat inativo + Tarefas 100% concluídas 
   assert.equal(linkedCollapse.summaryText, 'Recente: Tarefas 5/5')
 })
 
-test('Melhoria 3 — Home ociosa recolhida só com chat paralelo/worker ativo, cache miss suprimido e resumo sem Home limpa', () => {
+test('Melhoria 3 / Item 187 — Home ociosa recolhida em 1 linha em todos os bots inativos, cache miss suprimido e resumo sem Home limpa', () => {
   const homeIdleWorker = bot({
     telemetryChat: {
       sessionId: 'chat-home',
@@ -1471,15 +1471,65 @@ test('Melhoria 3 — Home ociosa recolhida só com chat paralelo/worker ativo, c
   })
   const idleActivity = deriveBotCardActivity({ bot: idleBot, nowMs: NOW, locale: 'pt-BR' })
   assert.equal(idleActivity.priorityTone, 'idle')
+  const idleRing = buildContextRingModel(idleBot.chatRounds, 1_000_000)
   const idleCollapse = deriveBotCardHomeCollapse({
     bot: idleBot,
     activity: idleActivity,
-    contextRing: buildContextRingModel(idleBot.chatRounds, 1_000_000),
+    contextRing: idleRing,
     locale: 'pt-BR'
   })
-  assert.equal(idleCollapse.shouldCollapseHome, false)
-  assert.equal(idleCollapse.suppressHeaderCacheMiss, false)
-  assert.equal(idleCollapse.collapsedSummaryText, null)
+  assert.equal(idleCollapse.shouldCollapseHome, true)
+  assert.equal(idleCollapse.suppressHeaderCacheMiss, true)
+  assert.equal(idleCollapse.collapsedSummaryText, 'Home (ociosa) · 0% · 0 / 1M')
+  assert.equal(
+    deriveBotCardHomeCollapse({
+      bot: idleBot,
+      activity: idleActivity,
+      contextRing: idleRing,
+      locale: 'en'
+    }).collapsedSummaryText,
+    'Home (idle) · 0% · 0 / 1M'
+  )
+
+  const idleWithRounds = bot({
+    telemetryChat: {
+      sessionId: 'chat-home',
+      title: 'Home',
+      isHome: true,
+      lastActivityAtMs: NOW - 15 * HOUR
+    },
+    chatLastActivityAtMs: NOW - 15 * HOUR,
+    chatRounds: homeIdleWorker.chatRounds,
+    modelContextLimit: 1_050_000
+  })
+  const idleRoundsActivity = deriveBotCardActivity({
+    bot: idleWithRounds,
+    nowMs: NOW,
+    locale: 'pt-BR'
+  })
+  assert.equal(idleRoundsActivity.priorityTone, 'idle')
+  assert.equal(idleRoundsActivity.homeActive, false)
+  const idleRoundsCollapse = deriveBotCardHomeCollapse({
+    bot: idleWithRounds,
+    activity: idleRoundsActivity,
+    contextRing: ring,
+    locale: 'pt-BR'
+  })
+  assert.equal(idleRoundsCollapse.shouldCollapseHome, true)
+  assert.equal(idleRoundsCollapse.suppressHeaderCacheMiss, true)
+  assert.equal(
+    idleRoundsCollapse.collapsedSummaryText,
+    'Home (ociosa) · 5,1% · 53,2k / 1,05M · 13 rodadas'
+  )
+  assert.equal(
+    deriveBotCardHomeCollapse({
+      bot: idleWithRounds,
+      activity: idleRoundsActivity,
+      contextRing: ring,
+      locale: 'en'
+    }).collapsedSummaryText,
+    'Home (idle) · 5.1% · 53.2k / 1.05M · 13 rounds'
+  )
 
   const cleanHomeWorker = bot({
     telemetryChat: {

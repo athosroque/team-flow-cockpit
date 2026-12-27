@@ -160,8 +160,6 @@ export interface PanelState {
   sysPopoverOpen: boolean
   sysMeasureResult: MemoryDiagnosticsResult | null
   sysMeasuring: boolean
-  diagPopoverOpen: boolean
-  legendPopoverOpen: boolean
   focusMode: boolean
   filtersDrawerOpen: boolean
   esteiraVisibility: EsteiraVisibility
@@ -258,8 +256,6 @@ function createPanelState(): PanelState {
     sysPopoverOpen: false,
     sysMeasureResult: null,
     sysMeasuring: false,
-    diagPopoverOpen: false,
-    legendPopoverOpen: false,
     focusMode: loadSavedFocusMode(),
     filtersDrawerOpen: false,
     esteiraVisibility: loadSavedEsteiraVisibility(),

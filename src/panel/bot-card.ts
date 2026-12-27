@@ -13,7 +13,7 @@ import { type BotNode, type TelemetrySnapshot, type WorkerExecution } from '../t
 import { botActiveDelegationFor, botContextColHtml, botContextTitle, botDelegationDropdownSlotHtml, botDelegationPillSlotHtml, botEffectiveContextCap, botEmptyTelemetryTag, botHomeCollapseSlotHtml, botHomeIsClean, botHomePromptLine, botHomeSession, botLastActivityMs, botMissBadge, botParallelSubcards, botProviderBadgeHtml, botRecencyTitle, botRecentCollapseSlotHtml, botRecentCollapseStateFor, botScopeSpanHtml, botScopeSummary, botTokensPill, botVisualStateFor, cardActivitiesByBotIdFor, cardActivityFor, recentNonHomeChatHtml, recentNonHomeChatSlotHtml } from './bot-card-activity'
 import { chatParentOriginKind } from './chat-parent'
 import { botChartHtml, botChartSeries, botRoundDetailContext, botScopeLabel, cacheHitPillHtml } from './charts'
-import { activePanelLocale, avatarHtml, botAttentionKinds, botEffortPill, botFilterLabel, botHostBadgeHtml, botsInScope, currentWorkerOrdinalIndex, dumpPartialTitle, engineIconTag, esc, isHostChipActive, itemOpenKey, needsYouGlyphHtml, needsYouItemForBot, openItemsOf, ownerDisplayName, panelStrings, realBotModelText, relativeNow } from './shared'
+import { activePanelLocale, avatarHtml, botAttentionKinds, botEffortPill, botFilterLabel, botHostBadgeHtml, botsInScope, currentWorkerOrdinalIndex, dumpPartialTitle, esc, itemOpenKey, needsYouGlyphHtml, needsYouItemForBot, openItemsOf, ownerDisplayName, panelStrings, realBotModelText, relativeNow } from './shared'
 import { panelState } from './state'
 import { taskChecklistSlotHtml } from './task-checklist'
 import { elapsedCompact } from './time-format'
@@ -268,6 +268,13 @@ export function botCompactCard(
   const toggleTitle = panelState.focusMode && roleTitle ? roleTitle : `Expandir card de ${bot.name}`
   const delegationPill = botDelegationPillSlotHtml(bot, delegation)
   const delegationDropdown = botDelegationDropdownSlotHtml(bot, delegation)
+  const homeCollapse = deriveBotCardHomeCollapse({
+    bot,
+    activity,
+    contextRing: buildContextRingModel(bot.chatRounds, botEffectiveContextCap(bot)),
+    locale
+  })
+  const homeCollapseSlot = botHomeCollapseSlotHtml(bot, activity, now, locale, homeCollapse)
   const homeChecklistSlot = recentState.homeChecklistCollapsed
     ? ''
     : botHomeTaskChecklistSlotHtml(bot, str)
@@ -293,6 +300,7 @@ export function botCompactCard(
         ${allowDrag ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>` : ''}
       </div>
       ${delegationDropdown}
+      ${homeCollapseSlot}
       ${recentNonHomeChatSlotHtml(bot, now)}
       ${workerLines.linked}
       ${workerLines.unlinked}
@@ -706,112 +714,6 @@ export function botActiveWorkerLinesHtml(
     linked: botWorkerLinesBlockHtml(bot, linkedWorkers, 'linked', locale),
     unlinked: botWorkerLinesBlockHtml(bot, unlinkedWorkers, 'unlinked', locale)
   }
-}
-
-export interface LegendState {
-  color: string
-  label: string
-  quick: Exclude<QuickFilter, 'all'>
-  title: string
-}
-
-export interface LegendChip {
-  color: string
-  label: string
-  title: string
-  quick?: Exclude<QuickFilter, 'all'>
-  filter?: 'antigravity' | 'opencode'
-  host?: 'local' | 'ssh'
-  icon?: 'antigravity' | 'opencode'
-}
-
-export function legend(snap: TelemetrySnapshot): string {
-  const states: LegendState[] = [
-    {
-      color: 'var(--tf-needs)',
-      label: 'Needs you',
-      quick: 'needs',
-      title: `Itens que dependem de ${ownerDisplayName(snap)}`
-    },
-    {
-      color: 'var(--tf-error)',
-      label: 'Bloqueio / Erro',
-      quick: 'error',
-      title: 'Itens bloqueados ou bots com erro/permissão/sem crédito'
-    },
-    {
-      color: 'var(--tf-work)',
-      label: 'Executando agora',
-      quick: 'working',
-      title: 'Itens em execução (workers ativos)'
-    },
-    {
-      color: 'var(--tf-review)',
-      label: 'Revisão',
-      quick: 'reviewing',
-      title: 'Itens ou bots em revisão'
-    },
-    {
-      color: 'var(--tf-wait)',
-      label: 'Aguardando externo (PR/CI)',
-      quick: 'waiting',
-      title: 'Itens aguardando PR/CI ou liberação externa'
-    }
-  ]
-  const engines: LegendChip[] = [
-    {
-      color: 'var(--tf-engine-ag)',
-      label: 'Antigravity',
-      icon: 'antigravity',
-      title: 'Filtrar pelos bots/workers do motor Antigravity',
-      filter: 'antigravity'
-    },
-    {
-      color: 'var(--tf-engine-oc)',
-      label: 'OpenCode Go',
-      icon: 'opencode',
-      title: 'Filtrar pelos bots/workers do motor OpenCode Go',
-      filter: 'opencode'
-    }
-  ]
-  const hosts: LegendChip[] = [
-    {
-      color: 'var(--tf-host-remote)',
-      label: '🖥 Local',
-      title: 'Runtime local (onde o Orca Desktop roda)',
-      host: 'local'
-    },
-    {
-      color: 'var(--tf-host-nb)',
-      label: '🌐 SSH',
-      title: 'Host remoto pareado via SSH',
-      host: 'ssh'
-    }
-  ]
-  const stateItem = (entry: LegendState): string =>
-    `<button type="button" class="leg-item ${panelState.quickFilter === entry.quick ? 'active' : ''}" data-quick="${entry.quick}" title="${esc(`${entry.title} · clique para filtrar`)}"><span class="dot" style="background:${entry.color}"></span>${esc(entry.label)}</button>`
-  const chip = (entry: LegendChip): string => {
-    const active = entry.filter
-      ? panelState.engineFilter === entry.filter
-      : entry.host
-        ? isHostChipActive(entry.host)
-        : panelState.quickFilter === entry.quick
-    const attr = entry.filter
-      ? `data-filter="${entry.filter}"`
-      : entry.host
-        ? `data-host-filter="${entry.host}"`
-        : `data-quick="${entry.quick}"`
-    return `<button type="button" class="leg-chip ${active ? 'active' : ''}" style="--chip:${entry.color}" ${attr} title="${esc(`${entry.title} · clique para filtrar`)}">${entry.icon ? engineIconTag(entry.icon) : ''}${esc(entry.label)}</button>`
-  }
-  return `<div class="legend" data-dom-key="legend">
-    <div class="leg-group">${states.map(stateItem).join('')}</div>
-    <div class="leg-group leg-engines">${engines.map(chip).join('')}</div>
-    <div class="leg-group leg-hosts">${hosts.map(chip).join('')}</div>
-  </div>`
-}
-
-export function legendPopoverHtml(snap: TelemetrySnapshot): string {
-  return `<div class="legend-popover" id="tac-legend-popover" data-legend-popover="1" role="region" aria-label="Legenda e filtros rápidos">${legend(snap)}</div>`
 }
 
 export function orderedBotsForDisplay(snap: TelemetrySnapshot): BotNode[] {

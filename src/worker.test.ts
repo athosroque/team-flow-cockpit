@@ -1315,7 +1315,7 @@ function fakeActivateOrca(initialSettings: Record<string, unknown>): ActivateTes
   return { orca, handlers, hostCalls, posts, settings }
 }
 
-test('activate registra action:terminal-peek, action:terminal-focus e bridge:reset-cache', async () => {
+test('activate registra action:terminal-peek e action:terminal-focus sem bridge:reset-cache', async () => {
   deactivate()
   const fake = fakeActivateOrca({
     notifyOnNeedsYou: false,
@@ -1327,7 +1327,7 @@ test('activate registra action:terminal-peek, action:terminal-focus e bridge:res
   try {
     assert.equal(fake.handlers.has('action:terminal-peek'), true)
     assert.equal(fake.handlers.has('action:terminal-focus'), true)
-    assert.equal(fake.handlers.has('bridge:reset-cache'), true)
+    assert.equal(fake.handlers.has('bridge:reset-cache'), false)
 
     const peek = (await fake.handlers.get('action:terminal-peek')?.({ workspaceId: 'ws-1' })) as {
       ok: boolean
@@ -1347,12 +1347,6 @@ test('activate registra action:terminal-peek, action:terminal-focus e bridge:res
 
     const first = (await fake.handlers.get('snapshot:initial')?.()) as TelemetrySnapshot
     assert.equal(first.thresholds?.memoryWarnPct, 68)
-
-    fake.settings.memoryWarnPct = 82
-    const reset = (await fake.handlers.get('bridge:reset-cache')?.()) as TelemetrySnapshot
-    assert.equal(reset.thresholds?.memoryWarnPct, 82)
-    assert.equal(Array.isArray(reset.bots), true)
-    assert.ok(reset.revision > first.revision)
   } finally {
     deactivate()
   }

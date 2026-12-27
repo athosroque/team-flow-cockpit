@@ -785,7 +785,22 @@ export function buildBotCardVisibility() {
       {
         id: 'recent-idle-home-zero',
         scopeBot: 'bot-vis-recent',
-        selector: '.bot-ctx-readout',
+        selector: '.bot-home-collapse-toggle',
+        count: 1,
+        textIncludes: ['Home (ociosa)', '0%', '0 / 1M'],
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear']
+      },
+      {
+        id: 'recent-idle-home-expanded-ring',
+        scopeBot: 'bot-vis-recent',
+        selector: '.bot-home-collapse-body .bot-ctx-ring-val',
+        count: 1,
+        textIncludes: ['0%']
+      },
+      {
+        id: 'recent-idle-readout-zero',
+        scopeBot: 'bot-vis-recent',
+        selector: '.bot-home-collapse-body [data-ctx-readout]',
         count: 1,
         textIncludes: ['Home · ctx 0 / 1M']
       },
