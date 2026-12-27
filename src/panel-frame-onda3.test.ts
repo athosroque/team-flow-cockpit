@@ -486,6 +486,10 @@ test('Onda 3 UI: reidratação S5 + cache assets:bots + popover lazy rounds:deta
     assert.equal(panelState.snapshot?.bots[0]?.avatar?.src, 'assets/bot-mascots/A1.svg')
     assert.ok(harness.root.innerHTML.includes('A1.svg'))
 
+    assert.ok(harness.root.innerHTML.includes('▸ Home (ociosa)'))
+    assert.equal(harness.root.innerHTML.includes('data-bot-chart-toggle="bot-compact"'), false)
+    harness.clickRoot({ botHomeCollapseToggle: 'bot-compact' })
+    harness.clickRoot({ botHomeCollapseToggle: 'bot-ag' })
     harness.clickRoot({ botChartToggle: 'bot-compact' })
     harness.clickRoot({ botChartToggle: 'bot-ag' })
     let html = harness.root.innerHTML

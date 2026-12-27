@@ -491,9 +491,10 @@ export function buildLightThemeAndEn() {
       {
         id: 'release-clean-footer-en',
         scopeBot: 'bot-release-captain',
-        selector: '.bot-row-foot',
+        selector: '.bot-home-collapse-toggle',
         count: 1,
-        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
+        textIncludes: ['Home (idle)', '0%', '0 / 1M'],
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear', 'rounds', 'rodadas']
       },
       {
         id: 'release-ended-chat-en',
@@ -703,7 +704,7 @@ export function buildLightThemeAndEn() {
       {
         id: 'validator-clean-footer-en',
         scopeBot: 'bot-delivery-validator',
-        selector: '.bot-row-foot',
+        selector: '.bot-home-collapse-toggle',
         count: 1,
         textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear']
       },

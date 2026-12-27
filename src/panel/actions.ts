@@ -1,5 +1,4 @@
 import { sanitizeHostFilter } from '../data/bot-view'
-import { buildSanitizedDiagnosticsJson } from '../data/diagnostics-export'
 import { openErrorFeedback, openFailureFeedback, workspaceEndedExecutionNotice } from '../data/open-feedback'
 import { isTerminalCapabilityError } from '../data/terminal-peek-view'
 import { rehydrateCompactSnapshot } from '../data/snapshot-codec'
@@ -267,59 +266,6 @@ export function closeTerminalPeek(workspaceId: string): void {
   panelState.terminalPeekReqSeq.set(id, (panelState.terminalPeekReqSeq.get(id) ?? 0) + 1)
   panelState.openTerminalPeeks.delete(id)
   render()
-}
-
-export async function saveExportFile(
-  filename: string,
-  mimeType: string,
-  data: string
-): Promise<'saved' | 'cancelled' | 'unavailable' | 'failed'> {
-  try {
-    if (typeof orca === 'undefined' || typeof orca.files?.saveAs !== 'function') {
-      return 'unavailable'
-    }
-    const result = await orca.files?.saveAs({
-      suggestedName: filename,
-      mimeType,
-      data
-    })
-    if (!result) return 'unavailable'
-    return result.status === 'saved' ? 'saved' : 'cancelled'
-  } catch {
-    return 'failed'
-  }
-}
-
-export async function exportDiagnosticsJson(): Promise<void> {
-  const snap = panelState.snapshot
-  if (!snap) return
-  const str = panelStrings(snap)
-  const data = buildSanitizedDiagnosticsJson(snap, panelState.sysMeasureResult)
-  const outcome = await saveExportFile(
-    'team-flow-diagnostics.json',
-    'application/json',
-    data
-  )
-  if (outcome === 'saved') showToast(str.diagExported)
-  else if (outcome === 'cancelled') showToast(str.exportCancelled)
-  else if (outcome === 'unavailable') showToast(str.exportUnavailable)
-  else showToast(str.exportFailed)
-}
-
-export async function resetBridgeCache(): Promise<void> {
-  const str = panelStrings(panelState.snapshot)
-  try {
-    const next = await orca.plugin.request('bridge:reset-cache')
-    if (isSnapshotPayload(next)) {
-      applyIncomingSnapshot(next)
-    }
-    panelState.diagPopoverOpen = false
-    render()
-    showToast(str.bridgeCacheReset)
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    showToast(str.bridgeCacheResetFailed(message))
-  }
 }
 
 /** Fallback síncrono de cópia: `<textarea>` fora da tela + `execCommand('copy')`. */

@@ -499,7 +499,7 @@ test('Proposta 3: borda esquerda colorida de estado no card do bot', () => {
 
 test('Proposta 3: cabeçalho do bot com nome clicável para Home, grip no topo e chips curtos', () => {
   const cardStart = frame.indexOf('function botCard')
-  const cardEnd = frame.indexOf('interface LegendState')
+  const cardEnd = frame.indexOf('function orderedBotsForDisplay')
   const cardBlock = frame.slice(cardStart, cardEnd)
   assert.ok(cardBlock.includes('<div class="bot-head pa-row-main">'))
   assert.ok(cardBlock.includes('<div class="bot-head-text pa-name-wrap"'))
@@ -526,7 +526,7 @@ test('Proposta 3: cabeçalho do bot com nome clicável para Home, grip no topo e
 
 test('Item 150: nome do bot abre a Home e topo direito sem GitHub/Home ↗', () => {
   const compactBlock = frame.slice(frame.indexOf('function botCompactCard'), frame.indexOf('function botCard('))
-  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
+  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('function orderedBotsForDisplay'))
   assert.ok(compactBlock.includes('botHomeNameButton(bot, session)'))
   assert.ok(compactBlock.includes('${nameButton}'))
   assert.ok(compactBlock.includes('data-toggle-idle-bot="${esc(bot.id)}"'))
@@ -633,7 +633,7 @@ test('Bloco A: ícones oficiais substituem ✦/⚡ nas pills e filtros de motor 
   assert.ok(pillBlock.includes('engineIconTag(bot.agent)'))
   assert.ok(frame.includes('${engineIconTag(\'antigravity\')}Antigravity'))
   assert.ok(frame.includes('${engineIconTag(\'opencode\')}OpenCode Go'))
-  assert.ok(frame.includes("icon: 'antigravity'") && frame.includes("icon: 'opencode'"))
+  assert.ok(frame.includes('engineIconTag(rawAgent)'))
   assert.match(css, /\.engine-icon\s*\{[^}]*width:\s*13px;[^}]*height:\s*13px;[^}]*object-fit:\s*contain;/s)
   assert.match(css, /\.pill\s+\.engine-icon\s*\{[^}]*margin-right:\s*0;/s)
 })
@@ -1166,7 +1166,7 @@ test('Topo responsivo: pills de Estado/Motor concisas preservam filtros, contage
 })
 
 test('Drag: card sem draggable fixo no HTML e grip ⋮⋮ controla o arraste preservando reordenação', () => {
-  const cardBlock = frame.slice(frame.indexOf('function botCard'), frame.indexOf('interface LegendState'))
+  const cardBlock = frame.slice(frame.indexOf('function botCard'), frame.indexOf('function orderedBotsForDisplay'))
   assert.equal(cardBlock.includes('draggable="true"'), false)
   assert.equal(frame.includes('draggable="true"'), false)
   assert.ok(frame.includes('armBotCardFromTarget'))
@@ -1623,7 +1623,7 @@ test('Bots do time: controle segmentado ⚡ Por atividade / ⋮⋮ Manual persis
 })
 
 test('Drag: grip ⋮⋮ só é renderizado e armado no modo Manual; Por atividade bloqueia arm e dragstart', () => {
-  const cardBlock = frame.slice(frame.indexOf('function botCard'), frame.indexOf('interface LegendState'))
+  const cardBlock = frame.slice(frame.indexOf('function botCard'), frame.indexOf('function orderedBotsForDisplay'))
   assert.ok(cardBlock.includes('allowDrag ?'))
   assert.ok(cardBlock.includes('class="bot-drag-handle"'))
   assert.ok(cardBlock.includes(": ''"))
@@ -1713,7 +1713,7 @@ test('Bots do time e Dono: modelo real só aparece quando confirmado e motor rea
   assert.ok(botModelBlock.includes('bot.effort'))
   assert.equal(botModelBlock.includes('launchEffort'), false)
   const cardStart = frame.indexOf('function botCard(')
-  const cardEnd = frame.indexOf('interface LegendState')
+  const cardEnd = frame.indexOf('function orderedBotsForDisplay')
   const cardBlock = frame.slice(cardStart, cardEnd)
   assert.ok(cardBlock.includes('const providerBadge = botProviderBadgeHtml(bot)'))
   assert.ok(cardBlock.includes('const effortPill = botEffortPill(bot)'))
@@ -1843,7 +1843,7 @@ test('UI genérica pt-BR: pendências/pedido/pergunta e medição remota condici
   assert.ok(css.includes('.tac-chip.host-remote'))
 })
 
-test('Barra superior .pa-hud tac-actions mantém host, chip de sistema e alertas sem refresh, sem file input ou blueprint; exportações usam orca.files.saveAs', () => {
+test('Barra superior .pa-hud tac-actions mantém host, chip de sistema e alertas sem refresh, sem file input ou blueprint', () => {
   const html = readFileSync(resolve(import.meta.dirname, 'panel.html'), 'utf8')
   const topBlock = frame.slice(frame.indexOf('function topBar'), frame.indexOf('function botFilterBanner'))
   const actionsStart = topBlock.indexOf('<div class="pa-hud tac-actions">')
@@ -1863,8 +1863,8 @@ test('Barra superior .pa-hud tac-actions mantém host, chip de sistema e alertas
   assert.equal(actionsBlock.includes('type="file"'), false)
   assert.equal(html.includes('<input'), false)
   assert.equal(css.includes('.bp-btn'), false)
-  assert.ok(frame.includes('orca.files?.saveAs'))
-  assert.ok(frame.includes('buildSanitizedDiagnosticsJson(snap, sysMeasureResult)'))
+  assert.equal(frame.includes('orca.files?.saveAs'), false)
+  assert.equal(frame.includes('buildSanitizedDiagnosticsJson'), false)
   assert.equal(frame.includes('buildItemDossierMarkdown'), false)
   assert.equal(frame.includes('data-export-item'), false)
   assert.equal(frame.includes('Exportar MD'), false)
@@ -2065,27 +2065,26 @@ test('Fase 2 B5B: barra de busca, filtro de repositório e atalhos / e Ctrl+K fo
   assert.equal(clickBlock.includes('data-pr-ci-filter'), false)
 })
 
-test('Fase 2 B5B: popover .diag clicável, reset de cache e exportação JSON via orca.files.saveAs', () => {
-  assert.ok(frame.includes("from './data/diagnostics-export'"))
-  assert.ok(frame.includes('diagPopoverOpen: false'))
-  assert.ok(frame.includes('data-toggle-diag="1"'))
-  assert.ok(frame.includes('role="button"'))
-  assert.ok(frame.includes('tabindex="0"'))
-  assert.ok(frame.includes('renderDiagnosticsPopoverHtml(snap, activeLocale)'))
-  assert.ok(frame.includes("orca.plugin.request('bridge:reset-cache')"))
-  assert.ok(frame.includes('buildSanitizedDiagnosticsJson(snap, sysMeasureResult)'))
-  assert.ok(frame.includes("'team-flow-diagnostics.json'"))
-  assert.ok(frame.includes("orca.files?.saveAs"))
-  assert.ok(frame.includes("outcome === 'unavailable'"))
-  assert.ok(frame.includes("outcome === 'cancelled'"))
-
-  const resetBlock = frame.slice(frame.indexOf('async function resetBridgeCache'), frame.indexOf('/** Fallback síncrono de cópia'))
-  assert.ok(resetBlock.includes("orca.plugin.request('bridge:reset-cache')"))
-  assert.ok(resetBlock.includes('isSnapshotPayload(next)'))
-  assert.ok(resetBlock.includes('applyIncomingSnapshot(next)'))
-  assert.ok(resetBlock.includes('diagPopoverOpen = false'))
-  assert.ok(resetBlock.includes('showToast(str.bridgeCacheReset)'))
-  assert.ok(resetBlock.includes('str.bridgeCacheResetFailed('))
+test('Item 187: rodapé ? Legenda/Diagnóstico, popovers, reset de cache e exportação JSON removidos', () => {
+  assert.equal(frame.includes("from './data/diagnostics-export'"), false)
+  assert.equal(frame.includes('diagPopoverOpen'), false)
+  assert.equal(frame.includes('legendPopoverOpen'), false)
+  assert.equal(frame.includes('diagFooterHtml'), false)
+  assert.equal(frame.includes('diag-footer'), false)
+  assert.equal(frame.includes('footer-bar'), false)
+  assert.equal(frame.includes('data-toggle-diag'), false)
+  assert.equal(frame.includes('data-toggle-legend'), false)
+  assert.equal(frame.includes('? Legenda'), false)
+  assert.equal(frame.includes('renderDiagnosticsPopoverHtml'), false)
+  assert.equal(frame.includes('buildSanitizedDiagnosticsJson'), false)
+  assert.equal(frame.includes('exportDiagnosticsJson'), false)
+  assert.equal(frame.includes('resetBridgeCache'), false)
+  assert.equal(frame.includes('bridge:reset-cache'), false)
+  assert.equal(frame.includes("'team-flow-diagnostics.json'"), false)
+  assert.equal(frame.includes('orca.files?.saveAs'), false)
+  assert.equal(frame.includes('data-close-diag'), false)
+  assert.equal(frame.includes('data-reset-bridge-cache'), false)
+  assert.equal(frame.includes('data-export-diag'), false)
 
   const drawerBlock = frame.slice(frame.indexOf('function renderDrawer'), frame.indexOf('function closeDrawer'))
   assert.ok(drawerBlock.includes('const topActions = `${workspaceTopButton}${chatButton}${homeButton}${backlogMenu}`'))
@@ -2110,12 +2109,12 @@ test('Fase 2 B5B: popover .diag clicável, reset de cache e exportação JSON vi
   assert.equal(drawerClick.includes('target.dataset.exportItem'), false)
 
   const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"), frame.indexOf('function emptyMemorySide'))
-  for (const attr of ['[data-toggle-diag]', '[data-close-diag]', '[data-reset-bridge-cache]', '[data-export-diag]']) {
-    assert.ok(clickBlock.includes(attr), `handler raiz deveria cobrir ${attr}`)
-  }
-  assert.ok(clickBlock.includes('diagPopoverOpen = !diagPopoverOpen'))
-  assert.ok(clickBlock.includes('resetBridgeCache()'))
-  assert.ok(clickBlock.includes('exportDiagnosticsJson()'))
+  assert.equal(clickBlock.includes('data-toggle-diag'), false)
+  assert.equal(clickBlock.includes('data-toggle-legend'), false)
+  assert.equal(clickBlock.includes('data-export-diag'), false)
+  assert.equal(clickBlock.includes('data-reset-bridge-cache'), false)
+  assert.equal(clickBlock.includes('resetBridgeCache'), false)
+  assert.equal(clickBlock.includes('exportDiagnosticsJson'), false)
 })
 
 test('Fase 2 B5B: BOTS DO TIME sem faixa redundante Em handoff e limiares configuráveis', () => {
@@ -2142,7 +2141,7 @@ test('Fase 2 B5B: BOTS DO TIME sem faixa redundante Em handoff e limiares config
   assert.ok(frame.includes('thresholds.staleOutputSeconds * 1000'))
 })
 
-test('Fase 2 B5B: CSS cobre handoffs, peek, popover diag e cursor sem busca/PR-CI, alertas de modelo ou blueprint', () => {
+test('Fase 2 B5B: CSS cobre handoffs e peek de terminal sem busca/PR-CI, alertas de modelo ou blueprint', () => {
   for (const removed of [
     '.search-bar',
     '.search-input',
@@ -2168,13 +2167,7 @@ test('Fase 2 B5B: CSS cobre handoffs, peek, popover diag e cursor sem busca/PR-C
     '.terminal-peek-out',
     '.terminal-peek-loading',
     '.terminal-peek-error',
-    '.terminal-peek-note',
-    '.diag-popover',
-    '.diag-header',
-    '.diag-sources',
-    '.diag-badge',
-    '.diag-popover-actions',
-    '.diag-action'
+    '.terminal-peek-note'
   ]) {
     assert.ok(css.includes(selector), `CSS deveria conter ${selector}`)
   }
@@ -2186,11 +2179,24 @@ test('Fase 2 B5B: CSS cobre handoffs, peek, popover diag e cursor sem busca/PR-C
     '.handoff-item-badge',
     '.handoff-bot',
     '.handoff-avatar',
-    '.thread-head-badges'
+    '.thread-head-badges',
+    '.diag-footer',
+    '.footer-bar',
+    '.footer-btn',
+    '.diag-popover',
+    '.diag-header',
+    '.diag-sources',
+    '.diag-badge',
+    '.diag-popover-actions',
+    '.diag-action',
+    '.legend',
+    '.legend-popover',
+    '.leg-item',
+    '.leg-chip',
+    '.empty-hint.diag'
   ]) {
     assert.equal(css.includes(removed), false, `CSS não deveria conter ${removed}`)
   }
-  assert.match(css, /\.diag\s*\{[^}]*cursor:\s*pointer;/s)
   assert.equal(css.includes('.bp-btn'), false)
   assert.equal(css.includes('model-nonstandard'), false)
   assert.equal(css.includes('model-unspecified'), false)
@@ -2230,14 +2236,14 @@ test('P2: Peek de terminal guarda sequência por workspace e descarta resposta t
   assert.ok(closeBlock.includes('render()'))
 })
 
-test('P2: clique fora fecha .diag-popover com render único quando os popovers fecham juntos', () => {
+test('P2: clique fora fecha .sys-popover com render único', () => {
   const clickStart = frame.indexOf("document.addEventListener('click'")
   const clickBlock = frame.slice(clickStart, frame.indexOf("root.addEventListener('click'", clickStart))
   assert.ok(clickStart > frame.indexOf("key !== 'Escape'"))
-  assert.ok(clickBlock.includes('.diag-popover, [data-toggle-diag]'))
+  assert.equal(clickBlock.includes('diag-popover'), false)
+  assert.equal(clickBlock.includes('legend-popover'), false)
   assert.ok(clickBlock.includes('#tac-sys-popover'))
   assert.ok(clickBlock.includes('[data-toggle-sys]'))
-  assert.ok(clickBlock.includes('diagPopoverOpen = false'))
   assert.ok(clickBlock.includes('sysPopoverOpen = SYS_POPOVER_CLOSED'))
   assert.equal((clickBlock.match(/render\(\)/g) ?? []).length, 1)
 })
@@ -2578,21 +2584,11 @@ test('P2: Peek fecha em voo sem reabrir e requisição concorrente antiga não s
     assert.ok(dom.root.innerHTML.includes('MAIS-RECENTE'))
     assert.equal(dom.root.innerHTML.includes('ANTIGA'), false)
 
-    const diagToggle = new FrameMockElement({ dataset: { toggleDiag: '1' } })
-    clickRoot(diagToggle)
-    assert.ok(dom.root.innerHTML.includes('class="diag-popover"'))
-    clickDocument(new FrameMockElement({ className: 'diag-popover' }))
-    assert.ok(dom.root.innerHTML.includes('class="diag-popover"'))
-    const renderBeforeOutside = dom.root.renderCount
-    clickDocument(new FrameMockElement())
-    assert.equal(dom.root.innerHTML.includes('class="diag-popover"'), false)
-    assert.equal(dom.root.renderCount, renderBeforeOutside + 1)
-
-    clickRoot(diagToggle)
-    clickDocument(diagToggle)
-    assert.ok(dom.root.innerHTML.includes('class="diag-popover"'))
-    clickRoot(diagToggle)
-    assert.equal(dom.root.innerHTML.includes('class="diag-popover"'), false)
+    assert.equal(dom.root.innerHTML.includes('diag-footer'), false)
+    assert.equal(dom.root.innerHTML.includes('data-toggle-diag'), false)
+    assert.equal(dom.root.innerHTML.includes('data-toggle-legend'), false)
+    assert.equal(dom.root.innerHTML.includes('? Legenda'), false)
+    assert.equal(dom.root.innerHTML.includes('Diagnóstico'), false)
 
     const sysToggle = new FrameMockElement({ dataset: { toggleSys: '1' } })
     clickRoot(sysToggle)
@@ -2603,16 +2599,6 @@ test('P2: Peek fecha em voo sem reabrir e requisição concorrente antiga não s
     clickDocument(new FrameMockElement())
     assert.equal(dom.root.innerHTML.includes('id="tac-sys-popover"'), false)
     assert.equal(dom.root.renderCount, renderBeforeSysOutside + 1)
-
-    clickRoot(sysToggle)
-    clickRoot(diagToggle)
-    assert.ok(dom.root.innerHTML.includes('id="tac-sys-popover"'))
-    assert.ok(dom.root.innerHTML.includes('class="diag-popover"'))
-    const renderBeforeBothClose = dom.root.renderCount
-    clickDocument(new FrameMockElement())
-    assert.equal(dom.root.innerHTML.includes('id="tac-sys-popover"'), false)
-    assert.equal(dom.root.innerHTML.includes('class="diag-popover"'), false)
-    assert.equal(dom.root.renderCount, renderBeforeBothClose + 1)
   } finally {
     dom.dispose()
   }
@@ -3352,7 +3338,7 @@ test('Opção B: card do bot usa pílula de tokens com separadores, ctx por teto
   assert.ok(legendFn.includes('bot-swatch miss'))
   assert.equal(legendFn.includes('alerta 250k'), false)
   assert.equal(legendFn.includes('bot-swatch ref'), false)
-  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
+  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('function orderedBotsForDisplay'))
   assert.ok(frame.includes('botEffectiveContextCap(bot)'))
   assert.ok(cardBlock.includes('buildContextRingModel(bot.chatRounds, effectiveCap)'))
   assert.ok(frame.includes('botContextRingHtml(bot, contextRing, contextTitle)'))
@@ -3565,7 +3551,7 @@ test('Opção B: pílula do bot exibe só o modelo e mantém provedor · modelo 
 })
 
 test('Opção B: esforço segue em pílula separada e compacta no bot e no worker; rótulo do worker em 10.5px', () => {
-  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
+  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('function orderedBotsForDisplay'))
   assert.ok(cardBlock.includes('${providerBadge}${effortPill}'))
   const modelHtmlBlock = frame.slice(
     frame.indexOf('function workerModelHtml'),
@@ -3668,7 +3654,7 @@ test('PR1: % cache hit aplica fórmula e guardas no card, subcard e Drawer (tele
   assert.ok(helper.includes('formatCacheHitLabel(info)'))
   assert.ok(helper.includes('formatCacheHitTooltip(info, tokens, scopeLabel)'))
   assert.ok(helper.includes('cache-hit-pill'))
-  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
+  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('function orderedBotsForDisplay'))
   assert.ok(cardBlock.includes('cacheHitRate(bot.chatTokens'))
   assert.ok(cardBlock.includes('roundCount: series.total'))
   assert.ok(cardBlock.includes('telemetryAvailable: bot.chatTelemetryAvailable'))
@@ -3798,7 +3784,7 @@ test('PR2 Estágio 1 bloco 1: bot ocioso compacto, expansão estável, Modo Foco
   assert.ok(idleBlock.includes('${nameButton}'))
   assert.ok(idleBlock.includes('bot-drag-handle'))
 
-  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
+  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('function orderedBotsForDisplay'))
   assert.ok(cardBlock.includes('const idleClean = isIdleCleanBot(bot)'))
   assert.ok(cardBlock.includes('if (idleClean && !expandedIdleBots.has(bot.id))'))
   assert.ok(cardBlock.includes('return botCompactCard(bot, hasSelectedBot, allowDrag, ownerLabel)'))
@@ -3822,7 +3808,8 @@ test('PR2 Estágio 1 bloco 1: bot ocioso compacto, expansão estável, Modo Foco
   const viewKeyBlock = frame.slice(frame.indexOf('function currentViewKey'), frame.indexOf('function patchTelemetryDom'))
   assert.ok(viewKeyBlock.includes('focusMode,'))
   assert.ok(viewKeyBlock.includes('[...expandedIdleBots].sort(),'))
-  assert.ok(viewKeyBlock.includes('legendPopoverOpen,'))
+  assert.equal(viewKeyBlock.includes('legendPopoverOpen,'), false)
+  assert.equal(viewKeyBlock.includes('diagPopoverOpen,'), false)
 
   const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"), frame.indexOf('function emptyMemorySide'))
   assert.ok(clickBlock.includes('[data-toggle-focus-mode]'))
@@ -3854,7 +3841,7 @@ test('PR2 Estágio 1 bloco 2: metadados sem borda de pílula em linha única e p
   assert.ok(emptyBlock.includes('Home limpo · 0 rodadas'))
   assert.ok(emptyBlock.includes('sem telemetria local'))
 
-  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
+  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('function orderedBotsForDisplay'))
   assert.equal(cardBlock.includes('bot-linked'), false)
   assert.equal(cardBlock.includes('GitHub'), false)
   assert.equal(cardBlock.includes('class="pill conn"'), false)
@@ -3920,64 +3907,54 @@ test('PR2 Estágio 1 bloco 3 / Item 157: header separa status e host com contado
   assert.equal(frame.includes('tac-sep'), false)
 })
 
-test('PR2 Estágio 1 bloco 4: rodapé fino com ? Legenda em popover mantendo filtros e Diagnóstico', () => {
-  assert.ok(frame.includes('legendPopoverOpen: false'))
-  assert.ok(frame.includes('function legendPopoverHtml'))
-  const footerBlock = frame.slice(frame.indexOf('function diagFooterHtml'), frame.indexOf('function humanGate'))
-  assert.ok(footerBlock.includes('class="diag-footer"'))
-  assert.ok(footerBlock.includes('class="footer-bar"'))
-  assert.ok(footerBlock.includes('data-toggle-legend="1"'))
-  assert.ok(footerBlock.includes('? Legenda'))
-  assert.ok(footerBlock.includes('aria-controls="tac-legend-popover"'))
-  assert.ok(footerBlock.includes('data-toggle-diag="1"'))
-  assert.ok(footerBlock.includes('legendPopoverHtml(snap)'))
-  assert.ok(footerBlock.includes('renderDiagnosticsPopoverHtml(snap, activeLocale)'))
-  assert.ok(footerBlock.indexOf('? Legenda') < footerBlock.indexOf('data-toggle-diag="1"'))
+test('Item 187: rodapé ? Legenda/Diagnóstico removido sem faixa vazia e filtros preservados', () => {
+  assert.equal(frame.includes('legendPopoverOpen'), false)
+  assert.equal(frame.includes('diagPopoverOpen'), false)
+  assert.equal(frame.includes('function legendPopoverHtml'), false)
+  assert.equal(frame.includes('function legend('), false)
+  assert.equal(frame.includes('function diagFooterHtml'), false)
+  assert.equal(frame.includes('diag-footer'), false)
+  assert.equal(frame.includes('footer-bar'), false)
+  assert.equal(frame.includes('data-toggle-legend'), false)
+  assert.equal(frame.includes('data-toggle-diag'), false)
+  assert.equal(frame.includes('? Legenda'), false)
+  assert.equal(frame.includes('renderDiagnosticsPopoverHtml'), false)
 
   const renderBlock = frame.slice(frame.indexOf('function render()'), frame.indexOf('type InspectorIconName'))
   assert.equal(renderBlock.includes('${legend(snap)}'), false)
-  assert.ok(renderBlock.includes('diagFooterHtml(snap, noticeLines)'))
-
-  const popoverBlock = frame.slice(frame.indexOf('function legendPopoverHtml'), frame.indexOf('function orderedBotsForDisplay'))
-  assert.ok(popoverBlock.includes('class="legend-popover"'))
-  assert.ok(popoverBlock.includes('id="tac-legend-popover"'))
-  assert.ok(popoverBlock.includes('legend(snap)'))
-  const legendBlock = frame.slice(frame.indexOf('function legend('), frame.indexOf('function legendPopoverHtml'))
-  assert.ok(legendBlock.includes('data-quick="${entry.quick}"'))
-  assert.ok(legendBlock.includes('data-filter="${entry.filter}"'))
+  assert.equal(renderBlock.includes('diagFooterHtml'), false)
+  assert.ok(renderBlock.includes('${topBar(snap)}'))
+  assert.ok(renderBlock.includes('${bodyHtml}'))
+  assert.equal(renderBlock.includes('noticeLines'), false)
 
   const clickBlock = frame.slice(frame.indexOf("root.addEventListener('click'"), frame.indexOf('function emptyMemorySide'))
-  assert.ok(clickBlock.includes('[data-toggle-legend]'))
-  assert.ok(clickBlock.includes('legendPopoverOpen = !legendPopoverOpen'))
   assert.ok(clickBlock.includes('[data-quick]'))
   assert.ok(clickBlock.includes('[data-filter]'))
 
   const docClickStart = frame.indexOf("document.addEventListener('click'")
   const docClickBlock = frame.slice(docClickStart, frame.indexOf("root.addEventListener('click'", docClickStart))
-  assert.ok(docClickBlock.includes('.legend-popover, .legend, [data-toggle-legend]'))
-  assert.ok(docClickBlock.includes('closesLegend'))
-  assert.ok(docClickBlock.includes('legendPopoverOpen = false'))
-  assert.ok(docClickBlock.includes('.diag-popover, [data-toggle-diag]'))
-  assert.ok(docClickBlock.includes('diagPopoverOpen = false'))
+  assert.equal(docClickBlock.includes('legend-popover'), false)
+  assert.equal(docClickBlock.includes('diag-popover'), false)
   assert.ok(docClickBlock.includes('#tac-sys-popover'))
   assert.equal((docClickBlock.match(/render\(\)/g) ?? []).length, 1)
 
   const escapeStart = frame.indexOf("document.addEventListener('keydown'")
   const escapeBlock = frame.slice(escapeStart, frame.indexOf("document.addEventListener('click'", escapeStart))
-  assert.ok(escapeBlock.includes('legendPopoverOpen = false'))
-  assert.ok(escapeBlock.includes('diagPopoverOpen = false'))
+  assert.equal(escapeBlock.includes('legendPopoverOpen'), false)
+  assert.equal(escapeBlock.includes('diagPopoverOpen'), false)
   assert.ok(escapeBlock.includes('closeSysPopover()'))
   const keydownBlock = frame.slice(
     frame.indexOf("root.addEventListener('keydown'"),
     frame.indexOf('const SYS_POPOVER_CLOSED')
   )
-  assert.ok(keydownBlock.includes('[data-toggle-legend]'))
-  assert.ok(keydownBlock.includes('legendPopoverOpen = !legendPopoverOpen'))
+  assert.equal(keydownBlock.includes('[data-toggle-legend]'), false)
+  assert.equal(keydownBlock.includes('[data-toggle-diag]'), false)
 
-  assert.match(css, /\.footer-bar\s*\{[^}]*display:\s*flex;[^}]*border-top:\s*1px solid/s)
-  assert.ok(css.includes('.footer-btn'))
-  assert.ok(css.includes('.legend-popover'))
-  assert.ok(css.includes('.diag-popover'))
+  assert.equal(css.includes('.footer-bar'), false)
+  assert.equal(css.includes('.footer-btn'), false)
+  assert.equal(css.includes('.legend-popover'), false)
+  assert.equal(css.includes('.diag-popover'), false)
+  assert.equal(css.includes('.diag-footer'), false)
 })
 
 test('Atividade: badges semânticos, atores separados, contagens nas pills e chevron com contraste', () => {
@@ -4179,7 +4156,7 @@ test('Item 141: cache hit e contadores saem da linha principal e entram no bloco
     'métricas devem ficar acima das barras do gráfico'
   )
 
-  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
+  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('function orderedBotsForDisplay'))
   assert.ok(cardBlock.includes('const chartTelemetryHtml = series'))
   assert.ok(cardBlock.includes('cacheHitPillHtml(cacheHit, bot.chatTokens'))
   assert.ok(cardBlock.includes('${botTokensPill(bot, scopeLabel)}'))
@@ -4231,7 +4208,7 @@ test('Estágio 3: CSS Precision Ops, anel radial transparente, legenda inline e 
   assert.ok(css.includes('@container cockpit (max-width: 440px)'))
 })
 
-test('Estágio 3: drag-and-drop manual e rodapé ? Legenda · Diagnóstico preservados', () => {
+test('Estágio 3: drag-and-drop manual e rodapé ? Legenda · Diagnóstico removidos sem resíduos', () => {
   assert.equal(BOT_CARD_DRAG_SELECTOR, '.bot-card[data-bot-card]')
   assert.equal(BOT_DRAG_GRIP_SELECTOR, '.bot-drag-handle')
   assert.ok(frame.includes('class="bot-card pa-row bot-row-precision'))
@@ -4241,11 +4218,10 @@ test('Estágio 3: drag-and-drop manual e rodapé ? Legenda · Diagnóstico prese
   assert.ok(frame.includes('canStartBotDrag'))
   assert.ok(frame.includes('data-toggle-empty-belt'))
   assert.ok(frame.includes('data-belt-backlog-shortcut'))
-  const footerBlock = frame.slice(frame.indexOf('function diagFooterHtml'), frame.indexOf('function humanGate'))
-  assert.ok(footerBlock.includes('? Legenda'))
-  assert.ok(footerBlock.includes('data-toggle-diag="1"'))
-  assert.ok(footerBlock.indexOf('? Legenda') < footerBlock.indexOf('data-toggle-diag="1"'))
-  assert.equal(getPanelStrings('pt-BR').diagBarLabel, 'Diagnóstico')
+  assert.equal(frame.includes('? Legenda'), false)
+  assert.equal(frame.includes('data-toggle-diag'), false)
+  assert.equal(frame.includes('diag-footer'), false)
+  assert.equal('diagBarLabel' in getPanelStrings('pt-BR'), false)
 })
 
 test('Esteira responsiva 520–640px: oculta cabeçalho e empilha linha em 2 faixas sem colisão', () => {
@@ -4336,7 +4312,7 @@ test('Item 148 Opção C / Item 155: Home limpa sem rótulo/ícone/tooltip, chat
   assert.ok(frame.includes('recentNonHomeChatHtml(bot, now)'))
   assert.ok(frame.includes('translatePanelDomToEnglish(slot)'))
 
-  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
+  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('function orderedBotsForDisplay'))
   assert.ok(cardBlock.includes('data-bot-miss-slot="${esc(bot.id)}"'))
   assert.ok(cardBlock.includes('data-bot-state-slot="${esc(bot.id)}"'))
   assert.ok(cardBlock.includes('data-bot-row-foot="${esc(bot.id)}"'))
@@ -4419,7 +4395,7 @@ test('Item 170: legenda Worker/branch fora do dropdown sem thread-foot, chat-pai
   assert.equal(chatFn.includes('<button type="button" class="bot-secondary-chat-row"'), false)
   assert.ok(frame.includes('function chatParentBarHtml('))
   assert.ok(frame.includes('bot-secondary-chat-link'))
-  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
+  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('function orderedBotsForDisplay'))
   assert.ok(cardBlock.includes('buildChatHierarchy('))
   assert.ok(cardBlock.includes('bot-chat-children'))
   assert.ok(cardBlock.indexOf('${threads}') < cardBlock.indexOf('${recentStandalone}'))
@@ -4438,7 +4414,7 @@ test('Item 170: legenda Worker/branch fora do dropdown sem thread-foot, chat-pai
 
 test('Item 154: bot-home-name abre a Home sem herdar chatId de chat paralelo', () => {
   const compactBlock = frame.slice(frame.indexOf('function botCompactCard'), frame.indexOf('function botCard('))
-  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
+  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('function orderedBotsForDisplay'))
   assert.ok(compactBlock.includes('const session = botHomeSession(bot)'))
   assert.ok(compactBlock.includes('const nameButton = botHomeNameButton(bot, session)'))
   assert.ok(cardBlock.includes('const session = homeSession'))
@@ -4531,7 +4507,7 @@ test('Item 157: hostFilter segmentado na bots-toolbar, badge remoto universal, s
   assert.ok(badgeBlock.includes('class="bot-meta-text host-meta ssh"'))
   const compactBlock = frame.slice(frame.indexOf('function botCompactCard'), frame.indexOf('function botCard('))
   assert.ok(compactBlock.includes('const hostBadge = botHostBadgeHtml(bot)'))
-  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('interface LegendState'))
+  const cardBlock = frame.slice(frame.indexOf('function botCard('), frame.indexOf('function orderedBotsForDisplay'))
   assert.ok(cardBlock.includes('const hostBadge = botHostBadgeHtml(bot)'))
 
   // Chips superiores sincronizam hostFilter sem disputar quickFilter; limpar filtros reseta.

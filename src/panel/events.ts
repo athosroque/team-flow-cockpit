@@ -6,7 +6,7 @@ import { normalizeDoneHistoryWindow } from '../data/done-history'
 import { handoffRelatedBotIds } from '../data/handoff-view'
 import { savePipelineViewMode, type PipelineViewMode } from '../data/kanban-esteira'
 import { type DoneHistoryOutcome } from '../types'
-import { activatePairedServer, applyIncomingSnapshot, closeRoundDetail, closeTerminalPeek, copyCommand, copyTechnicalId, exportDiagnosticsJson, focusTerminal, handleImageError, hideToast, loadActivityDetail, loadDoneHistory, loadTerminalPeek, manualRefresh, measureMemory, openExternalUrl, resetBridgeCache, runOpenBot, runOpenWorkspace, snoozeAlerts, toggleRoundDetail } from './actions'
+import { activatePairedServer, applyIncomingSnapshot, closeRoundDetail, closeTerminalPeek, copyCommand, copyTechnicalId, focusTerminal, handleImageError, hideToast, loadActivityDetail, loadDoneHistory, loadTerminalPeek, manualRefresh, measureMemory, openExternalUrl, runOpenBot, runOpenWorkspace, snoozeAlerts, toggleRoundDetail } from './actions'
 import { setDrawerExecutionSelection, setDrawerExecutionView } from './execution-graph'
 import { closeDrawer, renderDrawer, resetItemInsightsLoading, toggleWorkerReport } from './item-drawer'
 import { collapseBotChartsOnTabLeave, refreshRelativeTimes, render, startRelativeTicker, stopRelativeTicker } from './render'
@@ -250,20 +250,6 @@ export function bindPanelEvents(): void {
       void toggleRoundDetail(roundTrigger)
       return
     }
-    const diagToggle = closestElementFromTarget(event.target, '[data-toggle-diag]')
-    if (diagToggle) {
-      if (isSpace) event.preventDefault()
-      panelState.diagPopoverOpen = !panelState.diagPopoverOpen
-      render()
-      return
-    }
-    const legendToggle = closestElementFromTarget(event.target, '[data-toggle-legend]')
-    if (legendToggle) {
-      if (isSpace) event.preventDefault()
-      panelState.legendPopoverOpen = !panelState.legendPopoverOpen
-      render()
-      return
-    }
     const backlogAction = closestElementFromTarget(event.target, '[data-backlog-action]')
     if (backlogAction) return
     const kbMenuToggle = closestElementFromTarget(event.target, '[data-toggle-kb-menu]')
@@ -310,11 +296,6 @@ export function bindPanelEvents(): void {
       render()
       return
     }
-    const hadLegend = panelState.legendPopoverOpen
-    const hadDiag = panelState.diagPopoverOpen
-    if (panelState.legendPopoverOpen) panelState.legendPopoverOpen = false
-    if (panelState.diagPopoverOpen) panelState.diagPopoverOpen = false
-    if ((hadLegend || hadDiag) && !panelState.sysPopoverOpen) render()
     if (panelState.sysPopoverOpen) {
       closeSysPopover()
     }
@@ -331,23 +312,13 @@ export function bindPanelEvents(): void {
   })
 
   document.addEventListener('click', (event) => {
-    if (!panelState.sysPopoverOpen && !panelState.diagPopoverOpen && !panelState.legendPopoverOpen) return
+    if (!panelState.sysPopoverOpen) return
     const sysTarget = closestElementFromTarget(
       event.target,
       '#tac-sys-popover, .sys-popover, [data-toggle-sys]'
     )
-    const diagTarget = closestElementFromTarget(event.target, '.diag-popover, [data-toggle-diag]')
-    const legendTarget = closestElementFromTarget(
-      event.target,
-      '.legend-popover, .legend, [data-toggle-legend], .leg-item, .leg-chip'
-    )
-    const closesSys = panelState.sysPopoverOpen && !sysTarget
-    const closesDiag = panelState.diagPopoverOpen && !diagTarget
-    const closesLegend = panelState.legendPopoverOpen && !legendTarget
-    if (!closesSys && !closesDiag && !closesLegend) return
-    if (closesSys) panelState.sysPopoverOpen = SYS_POPOVER_CLOSED
-    if (closesDiag) panelState.diagPopoverOpen = false
-    if (closesLegend) panelState.legendPopoverOpen = false
+    if (sysTarget) return
+    panelState.sysPopoverOpen = SYS_POPOVER_CLOSED
     render()
   })
 
@@ -371,7 +342,7 @@ export function bindPanelEvents(): void {
     }
     if (Date.now() - panelState.lastDragEndAt < 150) return
     const target = (event.target as HTMLElement).closest<HTMLElement>(
-      '[data-filter],[data-quick],[data-host-filter],[data-host-chip],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-filters],[data-toggle-esteira],[data-toggle-idle-bot],[data-bot-chart-toggle],[data-thread-chart-toggle],[data-toggle-thread-chart],[data-toggle-thread-tasks],[data-bot-home-collapse-toggle],[data-bot-recent-collapse-toggle],[data-bot-delegation-toggle],[data-toggle-empty-belt],[data-belt-backlog-shortcut],[data-select-bot],[data-refresh],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-open-worker-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-toggle-legend],[data-toggle-diag],[data-close-diag],[data-reset-bridge-cache],[data-export-diag],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-activity],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
+      '[data-filter],[data-quick],[data-host-filter],[data-host-chip],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-filters],[data-toggle-esteira],[data-toggle-idle-bot],[data-bot-chart-toggle],[data-thread-chart-toggle],[data-toggle-thread-chart],[data-toggle-thread-tasks],[data-bot-home-collapse-toggle],[data-bot-recent-collapse-toggle],[data-bot-delegation-toggle],[data-toggle-empty-belt],[data-belt-backlog-shortcut],[data-select-bot],[data-refresh],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-open-worker-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-activity],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
     )
     if (!target) return
     if (target.dataset.backlogAction !== undefined) {
@@ -411,11 +382,6 @@ export function bindPanelEvents(): void {
     }
     if (target.dataset.closePeek !== undefined) {
       closeTerminalPeek(target.dataset.closePeek)
-      return
-    }
-    if (target.hasAttribute('data-toggle-legend')) {
-      panelState.legendPopoverOpen = !panelState.legendPopoverOpen
-      render()
       return
     }
     if (target.hasAttribute('data-toggle-focus-mode')) {
@@ -498,24 +464,6 @@ export function bindPanelEvents(): void {
       panelState.beltExpandedEmpty = false
       panelState.kanbanMenuOpenKey = null
       render()
-      return
-    }
-    if (target.hasAttribute('data-toggle-diag')) {
-      panelState.diagPopoverOpen = !panelState.diagPopoverOpen
-      render()
-      return
-    }
-    if (target.hasAttribute('data-close-diag')) {
-      panelState.diagPopoverOpen = false
-      render()
-      return
-    }
-    if (target.hasAttribute('data-reset-bridge-cache')) {
-      void resetBridgeCache()
-      return
-    }
-    if (target.hasAttribute('data-export-diag')) {
-      void exportDiagnosticsJson()
       return
     }
     if (target.dataset.pipeView) {

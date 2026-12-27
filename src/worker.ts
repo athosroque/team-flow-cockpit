@@ -2232,13 +2232,6 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   )
   track(
-    orca.panels.handle('bridge:reset-cache', async () => {
-      bridge.invalidate()
-      return refresh(orca, true)
-    })
-  )
-
-  track(
     orca.panels.handle('assets:bots', async (input?: unknown) => {
       if (!latestBotAssets) {
         await refresh(orca, false).catch(() => null)

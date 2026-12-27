@@ -74,25 +74,26 @@ export function buildCleanHomeIdle() {
         maxCount: 0
       },
       {
-        id: 'clean-home-footer-no-text-or-tooltip',
+        id: 'clean-home-collapse-toggle',
         scopeBot: 'bot-chefe-entrega',
-        selector: '.bot-row-foot',
+        selector: '.bot-home-collapse-toggle',
         count: 1,
+        textIncludes: ['Home (ociosa)', '0%', '0 / 1M'],
         textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear', 'rodadas']
       },
       {
-        id: 'clean-home-ring',
+        id: 'clean-home-collapsed-by-default',
         scopeBot: 'bot-chefe-entrega',
-        selector: '.bot-ctx-ring-val',
-        count: 1,
-        textIncludes: ['0%']
+        selector: '.bot-ctx-ring, .bot-ctx-readout, .bot-chart-scope, .bot-row-foot, .bot-chart-toggle',
+        maxCount: 0
       },
       {
-        id: 'clean-home-readout',
-        scopeBot: 'bot-chefe-entrega',
-        selector: '.bot-ctx-readout',
+        id: 'idle-compact-home-collapse-toggle',
+        scopeBot: 'bot-auditor-noturno',
+        selector: '.bot-home-collapse-toggle',
         count: 1,
-        textIncludes: ['ctx 0 / 1M']
+        textIncludes: ['Home (ociosa)', '0%', '0 / 1M'],
+        textNotIncludes: ['Home limpa', 'Clean Home', 'pós-/clear', 'after /clear', 'rodadas']
       },
       {
         id: 'ended-parallel-chat-state',

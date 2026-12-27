@@ -12,7 +12,7 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
   - Telemetria/DOM: telemetry-dom.ts (currentViewKey/patchTelemetryDom, in-place).
   - Base: state.ts (PanelState/panelState), shared.ts (esc/pills/panelStrings), time-format.ts, worker-lookup.ts.
   - Demais: charts.ts (dispatchUsageHtml, Base + Δ), board-views.ts, worker-thread.ts, task-checklist.ts, top-bar.ts, render.ts, actions.ts, events.ts.
-- src/panel.html/panel.css — iframe (CSP restritiva), temas claro/escuro; protocol.ts/types.ts — contrato.
+- src/panel.html/panel.css — iframe CSP, temas claro/escuro; protocol/types — contrato; #187 sem Legenda/Diagnóstico
 - Chat/Home (145/148/158): Opção C Home limpa; recentNonHomeChat; chat-origin.ts (resolveChatOrigin, Passado por/Sent by).
 - #162: truncatePedidoText (pedido-text.ts), friendlyWorkerTag (subcard-view.ts); expandedThreadCharts resetam em pagehide.
 - #167: worker 3 linhas; pílula ctx abre .thread-chart-panel; Tools/Tarefas na L3.

@@ -71,7 +71,6 @@ function installBridge() {
     switch (method) {
       case 'snapshot:initial':
       case 'snapshot:refresh':
-      case 'bridge:reset-cache':
         return snapshotClone()
       case 'action:open-bot':
       case 'action:home-back':

@@ -138,8 +138,6 @@ export function currentViewKey(snap: TelemetrySnapshot): string {
     panelState.sysPopoverOpen,
     panelState.sysMeasuring,
     panelState.sysMeasureResult,
-    panelState.diagPopoverOpen,
-    panelState.legendPopoverOpen,
     [...panelState.openTerminalPeeks.entries()].map(([workspaceId, state]) => [
       workspaceId,
       state.loading === true,
@@ -341,8 +339,11 @@ export function reconcileHomeCollapseForCard(
       `<div class="bot-home-collapse" data-dom-key="bot-home-collapse:${esc(bot.id)}" data-bot-home-collapse-slot="${esc(bot.id)}"></div>`
     )
     if (slot) {
-      const head = directCardChild(card, (el) => el.classList.contains('bot-head'))
-      if (head) insertAfterElement(head, slot)
+      const anchor = directCardChild(
+        card,
+        (el) => el.classList.contains('bot-head') || el.classList.contains('bot-compact-row')
+      )
+      if (anchor) insertAfterElement(anchor, slot)
       else card.appendChild(slot)
     }
   }

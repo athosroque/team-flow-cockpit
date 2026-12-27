@@ -61,8 +61,6 @@ declare module 'orca' {
     /** Lê os detalhes lazy das tools de uma rodada (OpenCode/Antigravity). */
     'rounds:details': { input: RoundDetailsRequest; output: RoundDetailsResponse }
     'action:diagnostics-memory': { output: MemoryDiagnosticsResult }
-    /** Limpa caches do bridge e devolve o snapshot atualizado. */
-    'bridge:reset-cache': { output: TelemetrySnapshot }
     /** Ativa um servidor pareado em opt-in (`targetEnvironment`) e recarrega o snapshot. */
     'settings:activate-paired-server': {
       input: { selector: string }

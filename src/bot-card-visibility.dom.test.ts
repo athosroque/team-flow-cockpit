@@ -1285,7 +1285,7 @@ function baseIdleSnapshot(): TelemetrySnapshot {
   return makeSnapshot([idleZeroBot()])
 }
 
-test('Opção A base: bot ocioso tem ponto neutro, cabeçalho Home · há 15h (inativa), donut limpo e zero workers/delegação', async () => {
+test('Opção A base: bot ocioso tem ponto neutro, cabeçalho Home · há 15h (inativa), Home recolhida em 1 linha e zero workers/delegação', async () => {
   const dom = createDom(baseIdleSnapshot())
   try {
     await mountPanelFrame(dom, 'base-idle')
@@ -1296,21 +1296,34 @@ test('Opção A base: bot ocioso tem ponto neutro, cabeçalho Home · há 15h (i
     assert.ok(head!.querySelector('[data-bot-activity-idle="bot-idle-zero"]'))
     assert.equal(head!.textContent, 'Home · há 15h (inativa)')
     assert.equal(pillTexts(card).length, 0)
-    const readout = card.querySelector('[data-ctx-readout="bot-idle-zero"]')
-    assert.ok(readout)
-    assert.equal(readout!.textContent, 'Home · ctx 0 / 1,05M')
-    const ring = card.querySelector('[data-ctx-ring="bot-idle-zero"]')
-    assert.ok(ring)
-    assert.equal(ring!.getAttribute('data-ctx-clean'), '1')
-    assert.equal(ring!.getAttribute('data-ctx-tier'), 'green')
+    const homeToggle = card.querySelector('[data-bot-home-collapse-toggle="bot-idle-zero"]')
+    assert.ok(homeToggle)
+    assert.equal(homeToggle!.textContent, '▸ Home (ociosa) · 0% · 0 / 1,05M')
+    assert.equal(homeToggle!.getAttribute('aria-expanded'), 'false')
+    assert.equal(card.querySelector('[data-ctx-readout="bot-idle-zero"]'), null)
+    assert.equal(card.querySelector('[data-ctx-ring="bot-idle-zero"]'), null)
     assert.equal(card.querySelectorAll('.bot-worker-lines').length, 0)
     assert.equal(card.querySelectorAll('.bot-worker-sub-line').length, 0)
     assert.equal(card.querySelectorAll('.bot-delegation-pill-slot').length, 0)
     assert.equal(card.querySelectorAll('.bot-delegation-dropdown-slot').length, 0)
     assert.equal(card.querySelectorAll('.bot-delegation-toggle').length, 0)
-    assert.equal(card.querySelectorAll('[data-bot-home-collapse-toggle]').length, 0)
+    assert.equal(card.querySelectorAll('[data-bot-home-collapse-toggle]').length, 1)
     assert.equal(card.querySelectorAll('[data-bot-recent-collapse-toggle]').length, 0)
     assertNoLegacyArtifacts(dom.root, 'ocioso 0%')
+
+    clickElement(dom, homeToggle!)
+    const expandedCard = cardOf(dom, 'bot-idle-zero')
+    assert.equal(
+      expandedCard.querySelector('[data-bot-home-collapse-toggle="bot-idle-zero"]')!.getAttribute('aria-expanded'),
+      'true'
+    )
+    const readout = expandedCard.querySelector('[data-ctx-readout="bot-idle-zero"]')
+    assert.ok(readout)
+    assert.equal(readout!.textContent, 'Home · ctx 0 / 1,05M')
+    const ring = expandedCard.querySelector('[data-ctx-ring="bot-idle-zero"]')
+    assert.ok(ring)
+    assert.equal(ring!.getAttribute('data-ctx-clean'), '1')
+    assert.equal(ring!.getAttribute('data-ctx-tier'), 'green')
   } finally {
     dom.dispose()
   }
@@ -2142,7 +2155,7 @@ function homeCollapseSnapshot(): TelemetrySnapshot {
   return makeSnapshot([collapsedWorker, activeHome, allIdle])
 }
 
-test('Melhoria 3: Home ociosa recolhe com resumo e suprime cache miss no cabeçalho; Home ativa e tudo ocioso mantêm card padrão', async () => {
+test('Melhoria 3 / Item 187: Home ociosa recolhe com resumo em todos os bots inativos e suprime cache miss no cabeçalho; Home ativa mantém card padrão', async () => {
   const dom = createDom(homeCollapseSnapshot())
   try {
     await mountPanelFrame(dom, 'home-collapse')
@@ -2217,19 +2230,37 @@ test('Melhoria 3: Home ociosa recolhe com resumo e suprime cache miss no cabeça
 
     const idle = cardOf(dom, 'bot-home-idle')
     assertActivityTone(idle, 'idle')
-    assert.equal(idle.querySelectorAll('[data-bot-home-collapse-toggle]').length, 0)
+    assert.equal(idle.querySelectorAll('[data-bot-home-collapse-toggle]').length, 1)
+    const idleToggle = idle.querySelector('[data-bot-home-collapse-toggle="bot-home-idle"]')
+    assert.ok(idleToggle)
+    assert.equal(idleToggle!.textContent, '▸ Home (ociosa) · 5,1% · 53,2k / 1,05M · 13 rodadas')
+    assert.equal(idleToggle!.getAttribute('aria-expanded'), 'false')
     assert.equal(
       idle.querySelector('[data-bot-activity-head="bot-home-idle"]')!.textContent,
       'Home · há 15h (inativa)'
     )
-    assert.equal(idle.querySelector('[data-ctx-readout="bot-home-idle"]')!.textContent, 'Home · ctx 53,2k / 1,05M')
-    assert.equal(
-      idle.querySelector('[data-bot-miss-slot="bot-home-idle"]')!.textContent,
-      '⚠ 3× cache miss'
-    )
+    assert.equal(idle.querySelector('[data-ctx-readout="bot-home-idle"]'), null)
+    assert.equal(idle.querySelector('[data-bot-miss-slot="bot-home-idle"]')!.textContent, '')
+    assert.equal(idle.querySelector('[data-bot-home-miss]'), null)
     assert.equal(idle.querySelectorAll('.bot-worker-lines').length, 0)
     assert.equal(idle.querySelectorAll('.bot-delegation-pill-slot').length, 0)
     assert.equal(idle.querySelectorAll('.bot-delegation-dropdown-slot').length, 0)
+
+    clickElement(dom, idleToggle!)
+    const idleExpanded = cardOf(dom, 'bot-home-idle')
+    assert.equal(
+      idleExpanded.querySelector('[data-bot-home-collapse-toggle="bot-home-idle"]')!.textContent,
+      '▾ Home (ociosa) · 5,1% · 53,2k / 1,05M · 13 rodadas'
+    )
+    assert.equal(
+      idleExpanded.querySelector('[data-ctx-readout="bot-home-idle"]')!.textContent,
+      'Home · ctx 53,2k / 1,05M'
+    )
+    assert.equal(
+      idleExpanded.querySelector('[data-bot-home-miss="bot-home-idle"]')!.textContent,
+      '⚠ 3× cache miss'
+    )
+    assert.equal(idleExpanded.querySelector('[data-bot-miss-slot="bot-home-idle"]')!.textContent, '')
   } finally {
     dom.dispose()
   }
@@ -2276,17 +2307,30 @@ test('Anti-regressão Item 155/PR 52: sem Home limpa, Clean Home, bot-clean-home
   try {
     await mountPanelFrame(dom, 'anti-regression')
     const zeroIdle = cardOf(dom, 'bot-zero-idle')
-    assert.equal(zeroIdle.querySelector('[data-ctx-readout="bot-zero-idle"]')!.textContent, 'Home · ctx 0 / 1,05M')
-    const zeroIdleRing = zeroIdle.querySelector('[data-ctx-ring="bot-zero-idle"]')
+    const zeroIdleToggle = zeroIdle.querySelector('[data-bot-home-collapse-toggle="bot-zero-idle"]')
+    assert.ok(zeroIdleToggle)
+    assert.equal(zeroIdleToggle!.textContent, '▸ Home (ociosa) · 0% · 0 / 1,05M')
+    assert.equal(zeroIdleToggle!.getAttribute('aria-expanded'), 'false')
+    assert.equal(zeroIdle.querySelector('[data-bot-miss-slot="bot-zero-idle"]')!.textContent, '')
+    assert.equal(zeroIdle.querySelector('[data-ctx-readout="bot-zero-idle"]'), null)
+    assert.equal(zeroIdle.querySelectorAll('.bot-worker-lines').length, 0)
+    assert.equal(zeroIdle.querySelectorAll('.bot-delegation-pill-slot').length, 0)
+    assert.equal(zeroIdle.querySelectorAll('.bot-delegation-dropdown-slot').length, 0)
+    assertNoLegacyArtifacts(zeroIdle, 'ocioso 0% pós-/clear')
+
+    clickElement(dom, zeroIdleToggle!)
+    const zeroIdleExpanded = cardOf(dom, 'bot-zero-idle')
+    assert.equal(
+      zeroIdleExpanded.querySelector('[data-ctx-readout="bot-zero-idle"]')!.textContent,
+      'Home · ctx 0 / 1,05M'
+    )
+    const zeroIdleRing = zeroIdleExpanded.querySelector('[data-ctx-ring="bot-zero-idle"]')
     assert.ok(zeroIdleRing)
     assert.equal(zeroIdleRing!.getAttribute('data-ctx-clean'), '1')
     assert.equal(zeroIdleRing!.querySelector('.bot-ctx-ring-val')!.textContent, '0%')
     assert.equal((zeroIdleRing!.getAttribute('title') ?? '').includes('pós-/clear'), false)
     assert.equal((zeroIdleRing!.getAttribute('title') ?? '').includes('Home limpa'), false)
-    assert.equal(zeroIdle.querySelectorAll('.bot-worker-lines').length, 0)
-    assert.equal(zeroIdle.querySelectorAll('.bot-delegation-pill-slot').length, 0)
-    assert.equal(zeroIdle.querySelectorAll('.bot-delegation-dropdown-slot').length, 0)
-    assertNoLegacyArtifacts(zeroIdle, 'ocioso 0% pós-/clear')
+    assertNoLegacyArtifacts(zeroIdleExpanded, 'ocioso 0% pós-/clear expandido')
 
     const zeroWorker = cardOf(dom, 'bot-zero-worker')
     const toggle = zeroWorker.querySelector('[data-bot-home-collapse-toggle="bot-zero-worker"]')
@@ -2440,8 +2484,19 @@ test('i18n EN: cabeçalho ocioso, pílulas, chat ativo, Recente, Home ociosa rec
       idle.querySelector('[data-bot-activity-head="bot-en-idle"]')!.textContent,
       'Home · 15h ago (idle)'
     )
-    assert.equal(idle.querySelector('[data-ctx-readout="bot-en-idle"]')!.textContent, 'Home · ctx 0 / 1,05M')
+    const idleToggle = idle.querySelector('[data-bot-home-collapse-toggle="bot-en-idle"]')
+    assert.ok(idleToggle)
+    assert.equal(idleToggle!.textContent, '▸ Home (idle) · 0% · 0 / 1.05M')
+    assert.equal(idleToggle!.getAttribute('aria-expanded'), 'false')
+    assert.equal(idle.querySelector('[data-ctx-readout="bot-en-idle"]'), null)
     assertNoLegacyArtifacts(idle, 'EN ocioso 0%')
+    clickElement(dom, idleToggle!)
+    const idleExpanded = cardOf(dom, 'bot-en-idle')
+    assert.equal(
+      idleExpanded.querySelector('[data-ctx-readout="bot-en-idle"]')!.textContent,
+      'Home · ctx 0 / 1,05M'
+    )
+    assertNoLegacyArtifacts(idleExpanded, 'EN ocioso 0% expandido')
 
     const activeHome = cardOf(dom, 'bot-en-home-active')
     assert.deepEqual(pillTexts(activeHome), ['● Home active', '⚡ 1 active worker'])
@@ -2601,8 +2656,13 @@ test('patchTelemetryDom in-place: ocioso ↔ worker ↔ ocioso, delegação e Ta
     await mountPanelFrame(dom, 'patch-inplace')
     const cardBefore = cardOf(dom, 'bot-patch')
     assertActivityTone(cardBefore, 'idle')
-    assert.equal(cardBefore.querySelector('[data-bot-miss-slot="bot-patch"]')!.textContent, '⚠ 3× cache miss')
-    assert.equal(cardBefore.querySelector('[data-ctx-readout="bot-patch"]')!.textContent, 'Home · ctx 53,2k / 1,05M')
+    assert.equal(cardBefore.querySelector('[data-bot-miss-slot="bot-patch"]')!.textContent, '')
+    const idleHomeToggle = cardBefore.querySelector('[data-bot-home-collapse-toggle="bot-patch"]')
+    assert.ok(idleHomeToggle)
+    assert.equal(idleHomeToggle!.textContent, '▸ Home (ociosa) · 5,1% · 53,2k / 1,05M · 13 rodadas')
+    assert.equal(idleHomeToggle!.getAttribute('aria-expanded'), 'false')
+    assert.equal(cardBefore.querySelector('[data-ctx-readout="bot-patch"]'), null)
+    assert.equal(cardBefore.querySelector('[data-bot-home-miss]'), null)
     const recentToggle = cardBefore.querySelector('[data-bot-recent-collapse-toggle="bot-patch"]')
     assert.ok(recentToggle)
     assert.equal(recentToggle!.textContent, '▸ Recente: Chat antigo · Há 16h')
@@ -2631,6 +2691,22 @@ test('patchTelemetryDom in-place: ocioso ↔ worker ↔ ocioso, delegação e Ta
       expandedRecent.querySelectorAll('[data-task-checklist-slot="bot-chat:chat-patch"]').length,
       0
     )
+    clickElement(dom, cardOf(dom, 'bot-patch').querySelector('[data-bot-home-collapse-toggle="bot-patch"]')!)
+    const idleHomeExpanded = cardOf(dom, 'bot-patch')
+    assert.equal(
+      idleHomeExpanded.querySelector('[data-bot-home-collapse-toggle="bot-patch"]')!.getAttribute('aria-expanded'),
+      'true'
+    )
+    const idleHomeBody = idleHomeExpanded.querySelector('.bot-home-collapse-body')
+    assert.ok(idleHomeBody)
+    assert.equal(
+      idleHomeBody!.querySelector('[data-ctx-readout="bot-patch"]')!.textContent,
+      'Home · ctx 53,2k / 1,05M'
+    )
+    assert.equal(
+      idleHomeBody!.querySelector('[data-bot-home-miss="bot-patch"]')!.textContent,
+      '⚠ 3× cache miss'
+    )
     const chartToggle = cardOf(dom, 'bot-patch').querySelector('[data-bot-chart-toggle="bot-patch"]')
     assert.ok(chartToggle)
     clickElement(dom, chartToggle!)
@@ -2649,11 +2725,16 @@ test('patchTelemetryDom in-place: ocioso ↔ worker ↔ ocioso, delegação e Ta
     assert.deepEqual(pillTexts(busyCard), ['⚡ 1 worker ativo'])
     assert.equal(
       busyCard.querySelector('[data-bot-home-collapse-toggle="bot-patch"]')!.textContent,
-      '▸ Home (ociosa) · 5,1% · 53,2k / 1,05M · 13 rodadas'
+      '▾ Home (ociosa) · 5,1% · 53,2k / 1,05M · 13 rodadas'
+    )
+    assert.equal(
+      busyCard.querySelector('[data-bot-home-collapse-toggle="bot-patch"]')!.getAttribute('aria-expanded'),
+      'true'
     )
     assert.equal(busyCard.querySelector('.bot-head').querySelector('.bot-ctx-col'), null)
     assert.equal(busyCard.querySelector('[data-bot-miss-slot="bot-patch"]')!.textContent, '')
-    assert.equal(busyCard.querySelector('[data-bot-home-miss]'), null)
+    assert.ok(busyCard.querySelector('.bot-home-collapse-body'))
+    assert.equal(busyCard.querySelector('[data-bot-home-miss="bot-patch"]')!.textContent, '⚠ 3× cache miss')
     assert.equal(busyCard.querySelectorAll('.bot-worker-sub-line').length, 1)
     assert.equal(busyCard.querySelector('.bot-worker-sub-pct')!.textContent, '25%')
     assert.equal(busyCard.querySelector('.bot-worker-sub-status')!.textContent, '● rodando · 1m05s')
@@ -2702,6 +2783,14 @@ test('patchTelemetryDom in-place: ocioso ↔ worker ↔ ocioso, delegação e Ta
     assert.ok(dropdown!.querySelector('.bot-delegation-live-line')!.textContent.includes('Worker #1'))
 
     clickElement(dom, cardOf(dom, 'bot-patch').querySelector('[data-bot-home-collapse-toggle="bot-patch"]')!)
+    const homeCollapsedBusy = cardOf(dom, 'bot-patch')
+    assert.equal(
+      homeCollapsedBusy.querySelector('[data-bot-home-collapse-toggle="bot-patch"]')!.getAttribute('aria-expanded'),
+      'false'
+    )
+    assert.equal(homeCollapsedBusy.querySelector('.bot-home-collapse-body'), null)
+    assert.equal(homeCollapsedBusy.querySelector('[data-bot-home-miss]'), null)
+    clickElement(dom, homeCollapsedBusy.querySelector('[data-bot-home-collapse-toggle="bot-patch"]')!)
     const homeExpanded = cardOf(dom, 'bot-patch')
     assert.equal(
       homeExpanded.querySelector('[data-bot-home-collapse-toggle="bot-patch"]')!.textContent,
@@ -2732,11 +2821,21 @@ test('patchTelemetryDom in-place: ocioso ↔ worker ↔ ocioso, delegação e Ta
     const idleAgain = cardOf(dom, 'bot-patch')
     assert.equal(idleAgain, homeExpanded, 'patchTelemetryDom preserva o mesmo nó do card')
     assertActivityTone(idleAgain, 'idle')
-    assert.equal(idleAgain.querySelectorAll('[data-bot-home-collapse-slot]').length, 0)
-    assert.equal(idleAgain.querySelectorAll('[data-bot-home-collapse-toggle]').length, 0)
-    assert.ok(idleAgain.querySelector('.bot-head').querySelector('.bot-ctx-col'))
+    assert.equal(idleAgain.querySelectorAll('[data-bot-home-collapse-slot]').length, 1)
+    assert.equal(idleAgain.querySelectorAll('[data-bot-home-collapse-toggle]').length, 1)
+    assert.equal(
+      idleAgain.querySelector('[data-bot-home-collapse-toggle="bot-patch"]')!.textContent,
+      '▾ Home (ociosa) · 5,1% · 53,2k / 1,05M · 13 rodadas'
+    )
+    assert.equal(
+      idleAgain.querySelector('[data-bot-home-collapse-toggle="bot-patch"]')!.getAttribute('aria-expanded'),
+      'true'
+    )
+    assert.equal(idleAgain.querySelector('.bot-head').querySelector('.bot-ctx-col'), null)
+    assert.ok(idleAgain.querySelector('.bot-home-collapse-body'))
     assert.equal(idleAgain.querySelector('[data-ctx-readout="bot-patch"]')!.textContent, 'Home · ctx 53,2k / 1,05M')
-    assert.equal(idleAgain.querySelector('[data-bot-miss-slot="bot-patch"]')!.textContent, '⚠ 3× cache miss')
+    assert.equal(idleAgain.querySelector('[data-bot-miss-slot="bot-patch"]')!.textContent, '')
+    assert.equal(idleAgain.querySelector('[data-bot-home-miss="bot-patch"]')!.textContent, '⚠ 3× cache miss')
     assert.equal(
       idleAgain.querySelector('[data-bot-activity-head="bot-patch"]')!.textContent,
       'Home · há 15h (inativa)'
@@ -3374,17 +3473,30 @@ test('Item 162 edge 3: avatar neutro só com delegação externa, ativo com work
     assert.equal(localThread!.textContent.includes('⚙ Worker'), false)
 
     const longCard = cardOf(dom, 'bot-edge-long')
-    const longText = longCard.querySelector('.bot-home-prompt-text')!.textContent
+    const longToggle = longCard.querySelector('[data-bot-home-collapse-toggle="bot-edge-long"]')
+    assert.ok(longToggle)
+    assert.equal(
+      longCard.querySelector('.bot-home-prompt-text'),
+      null,
+      'Home recolhida por padrão não deve expor o Pedido antes da expansão'
+    )
+    clickElement(dom, longToggle!)
+    const longExpanded = cardOf(dom, 'bot-edge-long')
+    const longText = longExpanded.querySelector('.bot-home-prompt-text')!.textContent
     assert.equal(longText.endsWith('…'), true)
     assert.equal(Array.from(longText).length <= 120, true)
     assert.equal(longText.includes('FIM-PEDIDO'), false)
     assert.equal(longText.startsWith('Revisar o pedido do card'), true)
     assert.ok(
-      (longCard.querySelector('.bot-home-prompt')!.getAttribute('title') ?? '').includes('FIM-PEDIDO')
+      (longExpanded.querySelector('.bot-home-prompt')!.getAttribute('title') ?? '').includes('FIM-PEDIDO')
     )
 
     const shortCard = cardOf(dom, 'bot-edge-short')
-    const shortText = shortCard.querySelector('.bot-home-prompt-text')!.textContent
+    const shortToggle = shortCard.querySelector('[data-bot-home-collapse-toggle="bot-edge-short"]')
+    assert.ok(shortToggle)
+    clickElement(dom, shortToggle!)
+    const shortExpanded = cardOf(dom, 'bot-edge-short')
+    const shortText = shortExpanded.querySelector('.bot-home-prompt-text')!.textContent
     assert.equal(shortText, 'Ajustar o card do bot')
     assert.equal(shortText.includes('…'), false)
   } finally {

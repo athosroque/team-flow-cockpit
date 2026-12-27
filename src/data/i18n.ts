@@ -96,15 +96,7 @@ export interface PanelStrings {
   exportMdTitle: string
   terminalLabel: string
   terminalPeekTitle: string
-  diagBarLabel: string
-  diagBarTitle: string
-  diagExported: string
   dossierExported: string
-  exportCancelled: string
-  exportUnavailable: string
-  exportFailed: string
-  bridgeCacheReset: string
-  bridgeCacheResetFailed: (reason: string) => string
   terminalFocusFailed: (reason: string) => string
   mailRequestLabel: string
   mailWorkerReturnLabel: string
@@ -404,15 +396,7 @@ const PT_BR: PanelStrings = {
   exportMdTitle: 'Exportar dossiê do item em Markdown',
   terminalLabel: 'Terminal',
   terminalPeekTitle: 'Ver saída do terminal ao vivo',
-  diagBarLabel: 'Diagnóstico',
-  diagBarTitle: 'Abrir saúde da ponte e exportação de diagnóstico',
-  diagExported: 'Diagnóstico exportado.',
   dossierExported: 'Dossiê exportado.',
-  exportCancelled: 'Exportação cancelada.',
-  exportUnavailable: 'Exportação indisponível neste ambiente.',
-  exportFailed: 'Não foi possível exportar o arquivo.',
-  bridgeCacheReset: 'Cache da ponte limpo e snapshot atualizado.',
-  bridgeCacheResetFailed: (reason) => `Não foi possível limpar o cache da ponte: ${reason}`,
   terminalFocusFailed: (reason) => `Não foi possível focar o terminal: ${reason}`,
   mailRequestLabel: 'Pedido',
   mailWorkerReturnLabel: 'Retorno',
@@ -715,15 +699,7 @@ const EN: PanelStrings = {
   exportMdTitle: 'Export item dossier as Markdown',
   terminalLabel: 'Terminal',
   terminalPeekTitle: 'View live terminal output',
-  diagBarLabel: 'Diagnostics',
-  diagBarTitle: 'Open bridge health and diagnostics export',
-  diagExported: 'Diagnostics exported.',
   dossierExported: 'Dossier exported.',
-  exportCancelled: 'Export canceled.',
-  exportUnavailable: 'Export unavailable in this environment.',
-  exportFailed: 'Could not export the file.',
-  bridgeCacheReset: 'Bridge cache cleared and snapshot refreshed.',
-  bridgeCacheResetFailed: (reason) => `Could not clear bridge cache: ${reason}`,
   terminalFocusFailed: (reason) => `Could not focus terminal: ${reason}`,
   mailRequestLabel: 'Request',
   mailWorkerReturnLabel: 'Reply',
@@ -991,10 +967,7 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Limpar filtros', 'Clear filters'],
   ['Limpar filtro', 'Clear filter'],
   ['Limpar seleção', 'Clear selection'],
-  ['Bloqueio / Erro', 'Blocked / Error'],
-  ['Executando agora', 'Running now'],
   ['Revisão', 'Review'],
-  ['Aguardando externo (PR/CI)', 'Waiting on external (PR/CI)'],
   ['Plugin + Host local', 'Plugin + Local host'],
   ['Host local', 'Local host'],
   ['Medir Orca', 'Measure Orca'],
@@ -1021,7 +994,6 @@ const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Exportar MD', 'Export MD'],
   ['Pedido', 'Request'],
   ['Retorno', 'Reply'],
-  ['Diagnóstico', 'Diagnostics'],
   ['Ativos', 'Active'],
   ['Backlog', 'Backlog'],
   ['Finalizados', 'Completed'],

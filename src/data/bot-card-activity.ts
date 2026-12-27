@@ -731,14 +731,13 @@ function homeRingTokensText(
   return localizeDecimalComma(raw, locale)
 }
 
-/** Melhoria 3: recolhe a Home ociosa quando existe chat paralelo ou worker ativo rodando. */
+/** Melhoria 3 / Item 187: recolhe a Home ociosa em 1 linha em todos os bots inativos; expansão sob demanda. */
 export function deriveBotCardHomeCollapse(
   input: BotCardHomeCollapseInput
 ): BotCardHomeCollapse {
   const bot = input.bot
   const activity = input.activity
-  const shouldCollapseHome =
-    !activity.homeActive && (activity.nonHomeChatActive || activity.activeWorkers.length > 0)
+  const shouldCollapseHome = !activity.homeActive
   if (!shouldCollapseHome) {
     return { shouldCollapseHome: false, suppressHeaderCacheMiss: false, collapsedSummaryText: null }
   }

@@ -373,10 +373,13 @@ test('Integridade CSS e preservação de classes dinâmicas, gráfico, anel radi
     assert.ok(css.includes(`.act-badge.act-${tone}`), `tom de atividade ausente: act-${tone}`)
   }
   for (const state of ['healthy', 'degraded', 'expired']) {
-    assert.ok(css.includes(`.diag-state--${state}`), `estado de diagnóstico ausente: diag-state--${state}`)
+    assert.equal(css.includes(`.diag-state--${state}`), false, `estado de diagnóstico deveria ter sido removido: diag-state--${state}`)
   }
   for (const state of ['degraded', 'expired']) {
-    assert.ok(css.includes(`.diag-badge--${state}`), `badge de diagnóstico ausente: diag-badge--${state}`)
+    assert.equal(css.includes(`.diag-badge--${state}`), false, `badge de diagnóstico deveria ter sido removido: diag-badge--${state}`)
+  }
+  for (const legacy of ['.diag-footer', '.footer-bar', '.footer-btn', '.legend-popover', '.diag-popover']) {
+    assert.equal(css.includes(legacy), false, `CSS de rodapé deveria ter sido removido: ${legacy}`)
   }
   for (const state of ['done', 'canceled', 'current', 'pending', 'ok', 'warn', 'bad', 'live', 'error']) {
     assert.ok(css.includes(`.is-${state}`), `estado dinâmico ausente: is-${state}`)
