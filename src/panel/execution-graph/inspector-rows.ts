@@ -365,12 +365,13 @@ export function renderInspector(args: {
       : telemetryState === 'partial'
         ? `<span class="exec-inspector-telemetry is-partial" data-telemetry-state="partial" title="${esc(str.locale === 'en' ? 'Partial telemetry: some participant has no reading' : 'Telemetria parcial: algum participante sem leitura')}">${str.locale === 'en' ? 'partial' : 'parcial'}</span>`
         : ''
-  return `<div class="exec-inspector" data-exec-inspector="1" data-exec-inspector-node="${esc(node.id)}" data-exec-inspector-kind="${node.kind}" data-dom-key="exec-inspector:${esc(node.id)}">
+  return `<div class="exec-inspector is-${node.kind}" data-exec-inspector="1" data-exec-inspector-node="${esc(node.id)}" data-exec-inspector-kind="${node.kind}" data-dom-key="exec-inspector:${esc(node.id)}">
     <div class="exec-inspector-head">
       <span class="k exec-inspector-title">${esc(str.execInspectorTitle)}</span>
       <span class="exec-inspector-kind">${esc(kindLabel)}</span>
       ${telemetryBadge}
       <span class="pill exec-state ${esc(node.statusTone)}" title="${esc(statusTitle)}">${esc(node.statusLabel)}</span>
+      <button type="button" class="exec-inspector-close" data-close-exec-inspector="1" aria-label="${esc(str.execInspectorCloseAria)}" title="${esc(str.execInspectorCloseAria)}">${esc(str.execInspectorClose)}</button>
     </div>
     <div class="exec-inspector-body">${body}</div>
   </div>`

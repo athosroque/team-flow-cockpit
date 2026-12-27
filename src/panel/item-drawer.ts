@@ -1,5 +1,6 @@
 import { patchContainerHtml } from '../data/dom-patch'
 import { doneHistoryItemToDrawerItem } from '../data/done-history'
+import type { ExecutionGraph } from '../data/execution-graph'
 import { translatePanelDomToEnglish, type PanelStrings } from '../data/i18n'
 import { renderItemInsightsHtml } from '../data/item-insights-view'
 import { buildPrCiContext, classifyItemPrCi, prChecksUrlFor, resolveItemPrChecksDisplay } from '../data/pr-ci-filters'
@@ -10,6 +11,7 @@ import { formatBrasiliaDateTime, formatUtcTimesToBrasilia, hostDisplayOfBot, hos
 import { renderWorkerReportHtml } from '../data/worker-report-view'
 import { type BotNode, type ItemDetailsPayload, type ItemDetailsResponse, type ItemInsights, type ItemInsightsInput, type ItemTimelineNode, type ItemUsage, type TaskFlowItem, type WorkerReportDetails, type WorkerReportInput } from '../types'
 import { descriptionBlock, descriptionHeading, descriptionOriginBadge, dispatchNodeFor, drawerDoneBlockHtml, drawerExecutions, drawerFooter, drawerMetaCell, drawerNextBannerHtml, drawerOperationalStatusHtml, drawerParticipantsFor, drawerParticipantsHtml, drawerPrChecksPillHtml, drawerStageIndex, drawerStageStepperHtml, drawerTelemetryBadgeHtml, hydrateDrawerSnapshotAvatars, itemTimeValueHtml, itemTokensValueHtml, originBadgeHtml, ownerDisplayHtml, sessionValueHtml } from './item-drawer-parts'
+import { buildDrawerExecutionGraph } from './execution-graph'
 import { activePanelLocale, backlogActionButtonHtml, backlogDecisionOfItem, cleanBranchRef, currentDrawerItem, currentDrawerItemKey, currentWorkerOrdinalIndexForItem, effectiveItem, esc, hostPill, itemOpenKey, panelStrings, workerHostKind } from './shared'
 import { isTerminalItemStatus, panelState } from './state'
 import { itemTaskChecklist, taskChecklistSlotHtml } from './task-checklist'
@@ -270,7 +272,7 @@ export function drawerItemInsightsHtml(item: TaskFlowItem, str: PanelStrings): s
   const fresh = itemInsightsCacheIsFresh(entry, item)
   if (!fresh && panelState.itemInsightsLoadingKey !== key) void ensureItemInsightsLoaded(item)
   const loading = !fresh && panelState.itemInsightsLoadingKey === key
-  const auditExpanded = panelState.expandedDrawerAudit.has(currentDrawerItemKey())
+  const auditExpanded = !panelState.collapsedDrawerAudit.has(currentDrawerItemKey())
   return renderItemInsightsHtml(
     {
       loading,
@@ -682,17 +684,41 @@ export function renderDrawer(): void {
   panelState.backdrop.hidden = false
 }
 
+export function currentDrawerExecutionGraph(): ExecutionGraph | null {
+  const snapshot = panelState.snapshot
+  if (!snapshot) return null
+  const base = currentDrawerItem()
+  if (!base) return null
+  const activeItem =
+    panelState.selectedItem === null
+      ? undefined
+      : snapshot.items.find(
+          (candidate) => itemOpenKey(candidate, snapshot) === panelState.selectedItem
+        )
+  const doneItem = activeItem ? null : panelState.selectedDoneItem
+  let item = doneItem
+    ? doneHistoryItemToDrawerItem(doneItem, snapshot.bots)
+    : effectiveItem(base, snapshot)
+  const details = panelState.itemDetailsCache.get(itemOpenKey(item, snapshot))
+  if (details?.timelineNodes !== undefined) {
+    item = { ...item, timelineNodes: details.timelineNodes }
+  }
+  const freshInsights = freshDrawerInsights(item)
+  item = withDrawerInsightTime(item, freshInsights)
+  const ownerBot = snapshot.bots.find((candidate) => candidate.id === item.ownerBotId)
+  return buildDrawerExecutionGraph(item, ownerBot, freshInsights)
+}
+
 export function closeDrawer(): void {
   const closingKey = currentDrawerItemKey()
   if (closingKey) {
     panelState.expandedDrawerDone.delete(closingKey)
-    panelState.expandedDrawerAudit.delete(closingKey)
+    panelState.collapsedDrawerAudit.delete(closingKey)
   }
   panelState.selectedItem = null
   panelState.selectedDoneItem = null
   panelState.execGraphSelectedNodeId = null
   panelState.execGraphSelectionItemKey = null
-  panelState.execGraphSelectionSettled = false
   panelState.openWorkerReport = null
   resetItemInsightsLoading()
   panelState.itemInsightsCache.clear()
