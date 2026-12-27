@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { assert, test } from 'orca/testing'
 import type { LocalUsageDbPaths } from './local-runtime'
+import type { ItemInsightReaderRef } from '../types/items-flow-insights'
 import {
+  LONG_READ_TRUNCATE_50K_BYTES,
   buildSkillsComparison,
   classifyOpencodeReadPart,
   cleanItemInsightTaskTitle,
@@ -19,6 +21,7 @@ import {
   subtractTimeIntervals
 } from './item-insights-parser'
 import { readItemInsights } from './item-insights-reader'
+import { dedupeReadSkills } from './item-insights-reader/identities'
 import { roundPct } from './item-insights-reader-test-helpers'
 
 test('item-insights-parser: manifesto em bullets com atualização e em lista numerada', () => {
@@ -262,7 +265,7 @@ test('item-insights-parser: buildSkillsComparison cruza prescritas e lidas por n
         sessionId: 's1',
         name: 'clean-code',
         path: '/a/clean-code/SKILL.md',
-        outputBytes: 1000,
+        outputBytes: 52_000,
         truncated50k: true,
         partial: false,
         sourceTool: 'read'
@@ -303,7 +306,7 @@ test('item-insights-parser: buildSkillsComparison cruza prescritas e lidas por n
   assert.equal(cleanCode?.readCount, 2)
   assert.equal(cleanCode?.truncated50k, true)
   assert.equal(cleanCode?.partial, true)
-  assert.equal(cleanCode?.maxOutputBytes, 1000)
+  assert.equal(cleanCode?.maxOutputBytes, 52_000)
   assert.deepEqual(cleanCode?.sourceTools, ['read', 'skill'])
   const verify = comparison.find((entry) => entry.name === 'verify-changes')
   assert.equal(verify?.status, 'read')
@@ -764,4 +767,294 @@ test('Item 185: Validador curto (45s) entra na distribuição de tempo com uniã
   )
   const pctSum = breakdown.buckets.reduce((sum, entry) => sum + (entry.pct ?? 0), 0)
   assert.ok(pctSum >= 99.999 && pctSum <= 100.001, `soma de pct inesperada: ${pctSum}`)
+})
+
+test('Item 188: classifyOpencodeReadPart só marca truncamento 50 KB coerente com a cauda e o tamanho', () => {
+  const literal = `${'a'.repeat(11_000)}\nconst re = /Output capped at 50 KB/i.test(output)\n${'b'.repeat(11_000)}`
+  const sourceRead = classifyOpencodeReadPart(
+    {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        input: { filePath: 'C:\\repo\\src\\data\\item-insights-parser\\skills.ts' },
+        output: literal,
+        metadata: { truncated: false }
+      }
+    },
+    'ses_1',
+    'ctx_1',
+    1000
+  )
+  assert.equal(sourceRead, null)
+
+  const skillLiteral = classifyOpencodeReadPart(
+    {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        input: { filePath: '/home/dev/.agents/skills/clean-code/SKILL.md' },
+        output: literal,
+        metadata: { truncated: false }
+      }
+    },
+    'ses_1',
+    'ctx_1',
+    1100
+  )
+  assert.equal(skillLiteral?.readSkill?.truncated50k, false)
+  assert.equal(skillLiteral?.readSkill?.partial, false)
+  assert.equal(skillLiteral?.longRead, undefined)
+
+  const skillToolLiteral = classifyOpencodeReadPart(
+    {
+      type: 'tool',
+      tool: 'skill',
+      state: { input: { name: 'clean-code' }, output: literal }
+    },
+    'ses_1',
+    'ctx_1',
+    1200
+  )
+  assert.equal(skillToolLiteral?.readSkill?.truncated50k, false)
+
+  const cappedOutput = `${'y'.repeat(52 * 1024)}\n(Output capped at 50 KB. Showing lines 1-605. Use offset=606 to continue.)`
+  const capped = classifyOpencodeReadPart(
+    {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        input: { filePath: '/home/dev/.agents/skills/frontend-design/SKILL.md' },
+        output: cappedOutput,
+        metadata: { truncated: false }
+      }
+    },
+    'ses_1',
+    'ctx_1',
+    2000
+  )
+  assert.equal(capped?.readSkill?.truncated50k, true)
+  assert.equal(capped?.longRead?.truncated50k, true)
+  assert.ok((capped?.readSkill?.outputBytes ?? 0) >= LONG_READ_TRUNCATE_50K_BYTES)
+  assert.ok((capped?.longRead?.outputBytes ?? 0) >= LONG_READ_TRUNCATE_50K_BYTES)
+
+  const exactThreshold = classifyOpencodeReadPart(
+    {
+      type: 'tool',
+      tool: 'read',
+      state: {
+        input: { filePath: 'C:\\repo\\docs\\EXACT.md' },
+        output: 'q'.repeat(LONG_READ_TRUNCATE_50K_BYTES),
+        metadata: { truncated: false }
+      }
+    },
+    'ses_2',
+    'ctx_2',
+    3000
+  )
+  assert.equal(exactThreshold?.longRead?.truncated50k, false)
+  assert.equal(exactThreshold?.longRead?.outputBytes, LONG_READ_TRUNCATE_50K_BYTES)
+
+  const metaTruncatedSmall = classifyOpencodeReadPart(
+    {
+      type: 'tool',
+      tool: 'skill',
+      state: {
+        input: { name: 'clean-code' },
+        output: literal,
+        metadata: { truncated: true }
+      }
+    },
+    'ses_1',
+    'ctx_1',
+    4000
+  )
+  assert.equal(metaTruncatedSmall?.readSkill?.truncated50k, false)
+
+  const bigSkillTool = classifyOpencodeReadPart(
+    {
+      type: 'tool',
+      tool: 'skill',
+      state: {
+        input: { name: 'clean-code' },
+        output: 's'.repeat(LONG_READ_TRUNCATE_50K_BYTES + 1)
+      }
+    },
+    'ses_1',
+    'ctx_1',
+    5000
+  )
+  assert.equal(bigSkillTool?.readSkill?.truncated50k, true)
+})
+
+test('Item 188: consolidateLongReads normaliza truncated50k e consolida readers ordenados', () => {
+  const readers = {
+    w2: { label: 'W#2', kind: 'worker', nodeId: 'worker:ctx_2', dispatchId: 'ctx_2' },
+    w10: { label: 'W#10', kind: 'worker', nodeId: 'worker:ctx_10', dispatchId: 'ctx_10' },
+    lead: { label: 'Team lead', kind: 'principal', nodeId: 'root', sessionId: 'chat-1' },
+    dev: { label: 'Orca-Dev', kind: 'handoff', nodeId: 'handoff:s-dev', sessionId: 's-dev' },
+    val: { label: 'Validador Entregas', kind: 'validator', nodeId: 'validator:s-val', sessionId: 's-val' }
+  } satisfies Record<string, ItemInsightReaderRef>
+  const inconsistent = consolidateLongReads([
+    {
+      sessionId: 's1',
+      dispatchId: 'ctx_1',
+      path: 'C:\\Repo\\Docs\\SMALL.md',
+      outputBytes: 22 * 1024,
+      truncated50k: true
+    }
+  ])
+  assert.equal(inconsistent.length, 1)
+  assert.equal(inconsistent[0].truncated50k, false)
+
+  const consolidated = consolidateLongReads(
+    [
+      {
+        sessionId: 's1',
+        dispatchId: 'ctx_1',
+        path: 'C:\\Repo\\Docs\\MAP.md',
+        outputBytes: 22 * 1024,
+        truncated50k: true,
+        readers: [readers.val, readers.w10, readers.dev, readers.w2]
+      },
+      {
+        sessionId: 's2',
+        dispatchId: 'ctx_2',
+        path: 'c:/repo/docs/map.md',
+        outputBytes: 52 * 1024,
+        truncated50k: true,
+        readers: [readers.lead, readers.w2, readers.dev]
+      }
+    ],
+    {
+      sourceOf: (entry) => (entry.dispatchId === 'ctx_1' ? 'W#1' : 'W#2'),
+      readerOf: (entry) =>
+        entry.dispatchId === 'ctx_1'
+          ? { label: 'W#1', kind: 'worker', nodeId: 'worker:ctx_1', dispatchId: 'ctx_1' }
+          : undefined
+    }
+  )
+  assert.equal(consolidated.length, 1)
+  const mapEntry = consolidated[0]
+  assert.equal(mapEntry.count, 2)
+  assert.equal(mapEntry.outputBytes, 52 * 1024)
+  assert.equal(mapEntry.truncated50k, true)
+  assert.deepEqual(mapEntry.sources, ['W#1', 'W#2'])
+  assert.deepEqual(
+    mapEntry.readers?.map((entry) => [entry.kind, entry.label]),
+    [
+      ['worker', 'W#1'],
+      ['worker', 'W#2'],
+      ['worker', 'W#10'],
+      ['principal', 'Team lead'],
+      ['handoff', 'Orca-Dev'],
+      ['validator', 'Validador Entregas']
+    ]
+  )
+  assert.equal(mapEntry.readers?.[0].nodeId, 'worker:ctx_1')
+  assert.equal(mapEntry.readers?.[3].nodeId, 'root')
+  assert.equal(mapEntry.readers?.[4].nodeId, 'handoff:s-dev')
+  assert.equal(mapEntry.readers?.[5].nodeId, 'validator:s-val')
+})
+
+test('Item 188: buildSkillsComparison consolida readers ordenados/deduplicados e respeita 50 KB', () => {
+  const worker1: ItemInsightReaderRef = {
+    label: 'W#1',
+    kind: 'worker',
+    nodeId: 'worker:ctx_1',
+    dispatchId: 'ctx_1'
+  }
+  const worker2: ItemInsightReaderRef = {
+    label: 'W#2',
+    kind: 'worker',
+    nodeId: 'worker:ctx_2',
+    dispatchId: 'ctx_2'
+  }
+  const handoff: ItemInsightReaderRef = {
+    label: 'Orca-Dev',
+    kind: 'handoff',
+    nodeId: 'handoff:s-dev',
+    sessionId: 's-dev',
+    botId: 'bot-dev',
+    botName: 'Orca-Dev'
+  }
+  const principal: ItemInsightReaderRef = {
+    label: 'Team lead',
+    kind: 'principal',
+    nodeId: 'root',
+    sessionId: 'chat-main',
+    botId: 'bot-team-lead',
+    botName: 'Team lead'
+  }
+  const validator: ItemInsightReaderRef = {
+    label: 'Validador Entregas',
+    kind: 'validator',
+    nodeId: 'validator:s-val',
+    sessionId: 's-val'
+  }
+  const base = {
+    name: 'clean-code',
+    path: '/skills/clean-code/SKILL.md',
+    partial: false,
+    sourceTool: 'read' as const
+  }
+  const comparison = buildSkillsComparison(
+    [{ name: 'clean-code', source: 'task-spec' }],
+    [
+      { ...base, sessionId: 's1', reader: worker1, outputBytes: 22 * 1024, truncated50k: true },
+      { ...base, sessionId: 's2', reader: worker2, outputBytes: 52 * 1024, truncated50k: true },
+      { ...base, sessionId: 's1', reader: worker1, outputBytes: 15_000, truncated50k: false },
+      { ...base, sessionId: 's-dev', reader: handoff, outputBytes: 0, truncated50k: false },
+      { ...base, sessionId: 'chat-main', outputBytes: 0, truncated50k: false },
+      { ...base, sessionId: 's-val', reader: validator, outputBytes: 0, truncated50k: false }
+    ],
+    { readerOf: (entry) => (entry.sessionId === 'chat-main' ? principal : undefined) }
+  )
+  const cleanCode = comparison.find((entry) => entry.name === 'clean-code')
+  assert.ok(cleanCode)
+  assert.equal(cleanCode?.readCount, 6)
+  assert.equal(cleanCode?.truncated50k, true)
+  assert.equal(cleanCode?.maxOutputBytes, 52 * 1024)
+  assert.deepEqual(
+    cleanCode?.readers?.map((entry) => [entry.kind, entry.label, entry.nodeId]),
+    [
+      ['worker', 'W#1', 'worker:ctx_1'],
+      ['worker', 'W#2', 'worker:ctx_2'],
+      ['principal', 'Team lead', 'root'],
+      ['handoff', 'Orca-Dev', 'handoff:s-dev'],
+      ['validator', 'Validador Entregas', 'validator:s-val']
+    ]
+  )
+  const incoherent = buildSkillsComparison(
+    [{ name: 'clean-code', source: 'task-spec' }],
+    [{ ...base, sessionId: 's1', outputBytes: 22 * 1024, truncated50k: true }]
+  )
+  assert.equal(incoherent[0].truncated50k, false)
+})
+
+test('Item 188: dedupeReadSkills preserva reader e mantém leitores diferentes no mesmo timestamp', () => {
+  const path = '/home/dev/.agents/skills/clean-code/SKILL.md'
+  const base = {
+    sessionId: 'ses_1',
+    name: 'clean-code',
+    path,
+    readAtMs: 1000,
+    outputBytes: 0,
+    truncated50k: false,
+    partial: false,
+    sourceTool: 'read' as const
+  }
+  const ownerReader: ItemInsightReaderRef = { label: 'Team lead', kind: 'principal', nodeId: 'root' }
+  const handoffReader: ItemInsightReaderRef = {
+    label: 'Orca-Dev',
+    kind: 'handoff',
+    nodeId: 'handoff:s-dev'
+  }
+  const deduped = dedupeReadSkills([
+    { ...base, reader: ownerReader },
+    { ...base, reader: ownerReader },
+    { ...base, reader: handoffReader }
+  ])
+  assert.equal(deduped.length, 2)
+  assert.deepEqual(deduped.map((entry) => entry.reader?.label), ['Team lead', 'Orca-Dev'])
+  assert.deepEqual(deduped[0].reader, ownerReader)
 })

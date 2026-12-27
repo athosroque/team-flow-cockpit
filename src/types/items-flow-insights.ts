@@ -302,6 +302,20 @@ export interface ItemInsightPrescribedSkill {
   source: 'task-spec' | 'manifesto'
 }
 
+export type ItemInsightReaderKind = 'worker' | 'handoff' | 'principal' | 'validator'
+
+export interface ItemInsightReaderRef {
+  /** Rótulo curto exibido no mini-badge (ex.: `'W#1'`, `'Orca-Dev'`, `'Team lead'`). */
+  label: string
+  kind: ItemInsightReaderKind
+  /** ID do nó no ExecutionGraph (`'root'`, `'worker:<dispatchId>'`, `'handoff:<id>'`, `'validator:<id>'`). */
+  nodeId?: string
+  dispatchId?: string
+  sessionId?: string
+  botId?: string
+  botName?: string
+}
+
 export interface ItemInsightReadSkill {
   sessionId: string
   dispatchId?: string
@@ -312,6 +326,7 @@ export interface ItemInsightReadSkill {
   truncated50k: boolean
   partial: boolean
   sourceTool: 'read' | 'skill'
+  reader?: ItemInsightReaderRef
 }
 
 export interface ItemInsightSkillComparison {
@@ -323,6 +338,7 @@ export interface ItemInsightSkillComparison {
   partial: boolean
   maxOutputBytes: number
   sourceTools: Array<'read' | 'skill'>
+  readers?: ItemInsightReaderRef[]
 }
 
 export interface ItemInsightLongRead {
@@ -338,6 +354,7 @@ export interface ItemInsightLongRead {
   count?: number
   /** Origens/workers ordenados e deduplicados que leram o arquivo (ex.: `['W#1', 'W#2']`). */
   sources?: string[]
+  readers?: ItemInsightReaderRef[]
 }
 
 export interface ItemInsightTimeBucket {

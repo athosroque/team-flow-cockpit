@@ -8,6 +8,7 @@ import type {
   ItemInsightTriage,
   ItemInsightWorker
 } from '../types'
+import type { ItemInsightReaderRef } from '../types/items-flow-insights'
 import {
   contextReferencesOtherItem,
   createItemDelegationResolver,
@@ -92,8 +93,13 @@ import {
   collectValidatorIntervals,
   collectValidatorSessionIntervals,
   isAntigravityProvider,
+  isValidatorHandoff,
   resolveContextLimit
 } from './item-insights-reader/telemetry'
+import {
+  collectAntigravitySkillReads,
+  type AntigravityReadActor
+} from './item-insights-reader/antigravity-reads'
 
 export type { ItemInsightsReadOptions, ItemInsightsReaderInput } from './item-insights-reader/store'
 
@@ -521,13 +527,20 @@ function collectItemInsights(ctx: {
   const prescribedEntries: ItemInsightPrescribedSkill[] = []
   const drafts: WorkerDraft[] = []
 
-  for (const candidate of orderedCandidates) {
+  for (const [candidateIndex, candidate] of orderedCandidates.entries()) {
     const dispatchId = candidate.dispatchId
     const context = contextsById.get(dispatchId.toLowerCase())
     const taskId = nonEmptyString(context?.task_id)
     const task = taskId ? tasksById.get(taskId) : undefined
     const facts = factsById.get(dispatchId)
     const sessionId = normalizeSessionKey(context?.assignee_orca_session_id)
+    const workerReader: ItemInsightReaderRef = {
+      label: `W#${candidateIndex + 1}`,
+      kind: 'worker',
+      nodeId: `worker:${dispatchId}`,
+      dispatchId,
+      ...(sessionId ? { sessionId } : {})
+    }
     const creatorSessionId = normalizeSessionKey(context?.creator_orca_session_id)
     const workspaceId = dispatchWorkspaceByLower.get(dispatchId.toLowerCase())
     const domain = sessionId ? domainRecords.get(sessionId) : undefined
@@ -567,7 +580,6 @@ function collectItemInsights(ctx: {
     const nativeIds = domain?.nativeIds ?? []
     const provider = domain?.provider
     if (isAntigravityProvider(provider)) {
-      unavailable.add('antigravity-skills')
       const telemetry = collectAntigravityTelemetry(
         nativeIds,
         options,
@@ -575,6 +587,7 @@ function collectItemInsights(ctx: {
         windowStartMs,
         windowEndMs
       )
+      if (telemetry.transcriptUnavailable) unavailable.add('antigravity-skills')
       if (telemetry.peakContextTokens !== undefined) peakContextTokens = telemetry.peakContextTokens
       if (telemetry.tokensTotal !== undefined) tokensTotal = telemetry.tokensTotal
     } else if (nativeIds.length > 0 && opencodeDb) {
@@ -590,7 +603,8 @@ function collectItemInsights(ctx: {
         openWindowStart,
         openWindowEnd,
         readSkills,
-        longReads
+        longReads,
+        workerReader
       )
       if (!model && telemetry.model) model = telemetry.model
       if (!effort && telemetry.effort) effort = telemetry.effort
@@ -680,53 +694,49 @@ function collectItemInsights(ctx: {
   })
   const workerSourceByDispatch = new Map<string, string>()
   const workerSourceBySession = new Map<string, string>()
+  const workerReaderByDispatch = new Map<string, ItemInsightReaderRef>()
+  const workerReaderBySession = new Map<string, ItemInsightReaderRef>()
   for (const worker of workers) {
-    workerSourceByDispatch.set(worker.dispatchId.trim().toLowerCase(), `W#${worker.ordinal ?? 1}`)
+    const label = `W#${worker.ordinal ?? 1}`
+    const reader: ItemInsightReaderRef = {
+      label,
+      kind: 'worker',
+      nodeId: `worker:${worker.dispatchId}`,
+      dispatchId: worker.dispatchId,
+      ...(worker.sessionId ? { sessionId: worker.sessionId } : {})
+    }
+    workerSourceByDispatch.set(worker.dispatchId.trim().toLowerCase(), label)
+    workerReaderByDispatch.set(worker.dispatchId.trim().toLowerCase(), reader)
     if (worker.sessionId) {
-      workerSourceBySession.set(worker.sessionId.toLowerCase(), `W#${worker.ordinal ?? 1}`)
+      workerSourceBySession.set(worker.sessionId.toLowerCase(), label)
+      workerReaderBySession.set(worker.sessionId.toLowerCase(), reader)
     }
   }
-
-  const parsedTriage = parseManifestoFromEvents(events)
-  if (!parsedTriage.found) unavailable.add('manifesto')
-  const labelStagesCount = parsedTriage.found
-    ? parsedTriage.stages.length
-    : countDetectedStages(drafts.map((draft) => draft.stageLabel))
-  const workerWavesCount = countWorkerWaves(drafts, nowMs)
-  const hasDelegatedChain = resolvedDelegation.delegatedSessions.length > 0
-  const botPhasesCount = hasDelegatedChain
-    ? resolvedDelegation.delegatedSessions.length +
-      (nonEmptyString(itemRow?.owner_bot_id) || nonEmptyString(itemChatId) ? 1 : 0)
-    : 0
-  const triage: ItemInsightTriage = {
-    ...parsedTriage,
-    hasFormalManifesto: parsedTriage.found,
-    detectedStagesCount: parsedTriage.found
-      ? parsedTriage.stages.length
-      : Math.max(labelStagesCount, workerWavesCount, botPhasesCount),
-    detectedWorkersCount: workers.length
+  const workerReaderOf = (
+    dispatchId?: string,
+    sessionId?: string
+  ): ItemInsightReaderRef | undefined => {
+    const byDispatch = dispatchId
+      ? workerReaderByDispatch.get(dispatchId.trim().toLowerCase())
+      : undefined
+    if (byDispatch) return byDispatch
+    return sessionId ? workerReaderBySession.get(sessionId.trim().toLowerCase()) : undefined
   }
-  for (const stage of triage.stages) {
-    for (const skillName of stage.skillsPrescribed) {
-      prescribedEntries.push({ name: skillName, source: 'manifesto' })
+  let effectiveWindowEndMs = windowEndMs
+  if (closedAtMs === undefined) {
+    const latestDraftActivityMs = Math.max(
+      0,
+      ...drafts.flatMap((draft) => [draft.startedAtMs ?? 0, draft.completedAtMs ?? 0]),
+      ...resolvedDelegation.delegatedSessions.map((session) => session.createdAtMs ?? 0)
+    )
+    // Item aberto com worker/handoff mais novo que o último evento do board segue até agora.
+    if (
+      drafts.some((draft) => draft.inProgress === true) ||
+      latestDraftActivityMs > windowEndMs
+    ) {
+      effectiveWindowEndMs = Math.max(nowMs, windowEndMs)
     }
   }
-  const prescribed = dedupePrescribedSkills(prescribedEntries)
-  const read = dedupeReadSkills(readSkills)
-  const longReadList = consolidateLongReads(longReads, {
-    sourceOf: (entry) => {
-      const byDispatch = entry.dispatchId
-        ? workerSourceByDispatch.get(entry.dispatchId.trim().toLowerCase())
-        : undefined
-      if (byDispatch) return byDispatch
-      return entry.sessionId
-        ? workerSourceBySession.get(entry.sessionId.trim().toLowerCase())
-        : undefined
-    }
-  })
-    .slice(0, MAX_LONG_READS)
-    .map((entry) => ({ ...entry, path: shortenPath(entry.path) }))
-  const comparison = buildSkillsComparison(prescribed, read)
 
   const bots = resolveBotIdentities(input, options)
   const sessionBots = normalizeSessionBotMap(input.sessionBots ?? options.sessionBots)
@@ -758,6 +768,104 @@ function collectItemInsights(ctx: {
     },
     handoffs
   )
+
+  const antigravityActors: AntigravityReadActor[] = []
+  const ownerDomainKey = itemChatId
+    ? (normalizeSessionKey(itemChatId) ?? itemChatId.toLowerCase())
+    : undefined
+  const ownerDomain = ownerDomainKey ? domainRecords.get(ownerDomainKey) : undefined
+  if (ownerDomain && isAntigravityProvider(ownerDomain.provider)) {
+    antigravityActors.push({
+      reader: {
+        label: ownerBotName || 'Bot principal',
+        kind: 'principal',
+        nodeId: 'root',
+        ...(itemChatId ? { sessionId: itemChatId } : {}),
+        ...(ownerBotId ? { botId: ownerBotId } : {}),
+        ...(ownerBotName ? { botName: ownerBotName } : {})
+      },
+      nativeIds: ownerDomain.nativeIds
+    })
+  }
+  for (const handoff of handoffs) {
+    const handoffSessionId = nonEmptyString(handoff.sessionId ?? handoff.chatId)
+    const handoffDomainKey = handoffSessionId
+      ? (normalizeSessionKey(handoffSessionId) ?? handoffSessionId.toLowerCase())
+      : undefined
+    const domain = handoffDomainKey ? domainRecords.get(handoffDomainKey) : undefined
+    if (!domain || !isAntigravityProvider(domain.provider)) continue
+    const validator = isValidatorHandoff(handoff, domainRecords)
+    antigravityActors.push({
+      reader: {
+        label: handoff.targetBotName || (validator ? 'Validador' : 'Handoff'),
+        kind: validator ? 'validator' : 'handoff',
+        nodeId: validator ? `validator:${handoff.id}` : `handoff:${handoff.id}`,
+        ...(handoffSessionId ? { sessionId: handoffSessionId } : {}),
+        ...(handoff.targetBotId ? { botId: handoff.targetBotId } : {}),
+        ...(handoff.targetBotName ? { botName: handoff.targetBotName } : {})
+      },
+      nativeIds: domain.nativeIds
+    })
+  }
+  if (antigravityActors.length > 0) {
+    const agyReads = collectAntigravitySkillReads(
+      antigravityActors,
+      options,
+      windowStartMs,
+      effectiveWindowEndMs
+    )
+    if (agyReads.reads.length > 0) readSkills.push(...agyReads.reads)
+    if (agyReads.transcriptUnavailable) unavailable.add('antigravity-skills')
+  }
+
+  const parsedTriage = parseManifestoFromEvents(events)
+  if (!parsedTriage.found) unavailable.add('manifesto')
+  const labelStagesCount = parsedTriage.found
+    ? parsedTriage.stages.length
+    : countDetectedStages(drafts.map((draft) => draft.stageLabel))
+  const workerWavesCount = countWorkerWaves(drafts, nowMs)
+  const hasDelegatedChain = resolvedDelegation.delegatedSessions.length > 0
+  const botPhasesCount = hasDelegatedChain
+    ? resolvedDelegation.delegatedSessions.length +
+      (nonEmptyString(itemRow?.owner_bot_id) || nonEmptyString(itemChatId) ? 1 : 0)
+    : 0
+  const triage: ItemInsightTriage = {
+    ...parsedTriage,
+    hasFormalManifesto: parsedTriage.found,
+    detectedStagesCount: parsedTriage.found
+      ? parsedTriage.stages.length
+      : Math.max(labelStagesCount, workerWavesCount, botPhasesCount),
+    detectedWorkersCount: workers.length
+  }
+  for (const stage of triage.stages) {
+    for (const skillName of stage.skillsPrescribed) {
+      prescribedEntries.push({ name: skillName, source: 'manifesto' })
+    }
+  }
+  for (const entry of readSkills) {
+    if (entry.reader) continue
+    const reader = workerReaderOf(entry.dispatchId, entry.sessionId)
+    if (reader) entry.reader = { ...reader }
+  }
+  const prescribed = dedupePrescribedSkills(prescribedEntries)
+  const read = dedupeReadSkills(readSkills)
+  const longReadList = consolidateLongReads(longReads, {
+    sourceOf: (entry) => {
+      const byDispatch = entry.dispatchId
+        ? workerSourceByDispatch.get(entry.dispatchId.trim().toLowerCase())
+        : undefined
+      if (byDispatch) return byDispatch
+      return entry.sessionId
+        ? workerSourceBySession.get(entry.sessionId.trim().toLowerCase())
+        : undefined
+    },
+    readerOf: (entry) => workerReaderOf(entry.dispatchId, entry.sessionId)
+  })
+    .slice(0, MAX_LONG_READS)
+    .map((entry) => ({ ...entry, path: shortenPath(entry.path) }))
+  const comparison = buildSkillsComparison(prescribed, read, {
+    readerOf: (entry) => workerReaderOf(entry.dispatchId, entry.sessionId)
+  })
 
   const validatorMessageIntervals = collectValidatorIntervals(
     orchDb,
@@ -791,21 +899,6 @@ function collectItemInsights(ctx: {
       startMs: draft.startedAtMs as number,
       endMs: draft.completedAtMs as number
     }))
-  let effectiveWindowEndMs = windowEndMs
-  if (closedAtMs === undefined) {
-    const latestDraftActivityMs = Math.max(
-      0,
-      ...drafts.flatMap((draft) => [draft.startedAtMs ?? 0, draft.completedAtMs ?? 0]),
-      ...resolvedDelegation.delegatedSessions.map((session) => session.createdAtMs ?? 0)
-    )
-    // Item aberto com worker/handoff mais novo que o último evento do board segue até agora.
-    if (
-      drafts.some((draft) => draft.inProgress === true) ||
-      latestDraftActivityMs > windowEndMs
-    ) {
-      effectiveWindowEndMs = Math.max(nowMs, windowEndMs)
-    }
-  }
   const activeWindowEndMs = Math.min(nowMs, effectiveWindowEndMs)
   const workerInProgressIntervals: TimeInterval[] = drafts
     .filter((draft) => draft.inProgress === true && draft.startedAtMs !== undefined)

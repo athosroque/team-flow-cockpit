@@ -4,6 +4,15 @@ import type {
   ItemInsightReadSkill,
   ItemInsightSkillComparison
 } from '../../types'
+import type {
+  ItemInsightReaderKind,
+  ItemInsightReaderRef
+} from '../../types/items-flow-insights'
+
+export const LONG_READ_TRUNCATE_50K_BYTES = 50 * 1024
+
+const OUTPUT_CAP_TAIL_CHARS = 320
+const OUTPUT_CAP_MARKER_RE = /\bOutput (?:capped|truncated) at 50 KB\b/i
 
 export interface ItemInsightEventInput {
   id?: number
@@ -193,6 +202,20 @@ const utf8Encoder = new TextEncoder()
 function utf8ByteLength(value: string): number {
   if (!value) return 0
   return utf8Encoder.encode(value).length
+}
+
+function isOutputTruncated50k(
+  output: string,
+  outputBytes: number,
+  metadata: Record<string, unknown>
+): boolean {
+  if (outputBytes < LONG_READ_TRUNCATE_50K_BYTES) return false
+  const tail = output.slice(-OUTPUT_CAP_TAIL_CHARS)
+  return (
+    OUTPUT_CAP_MARKER_RE.test(tail) ||
+    Boolean(metadata.truncated) ||
+    outputBytes > LONG_READ_TRUNCATE_50K_BYTES
+  )
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -464,7 +487,7 @@ export function classifyOpencodeReadPart(
         name,
         path: `skill:${name}`,
         outputBytes,
-        truncated50k: /Output capped at 50 KB/i.test(output),
+        truncated50k: isOutputTruncated50k(output, outputBytes, metadata),
         partial: false,
         sourceTool: 'skill'
       }
@@ -475,7 +498,7 @@ export function classifyOpencodeReadPart(
     nonEmptyString(input.filepath) ??
     nonEmptyString(input.path)
   if (!filePath) return null
-  const truncated50k = /Output capped at 50 KB/i.test(output)
+  const truncated50k = isOutputTruncated50k(output, outputBytes, metadata)
   const hasOffset = input.offset !== undefined && input.offset !== null
   const hasLimit = input.limit !== undefined && input.limit !== null
   const partial = !truncated50k && (Boolean(metadata.truncated) || hasOffset || hasLimit)
@@ -508,9 +531,69 @@ export function classifyOpencodeReadPart(
   return result.readSkill || result.longRead ? result : null
 }
 
+const READER_KIND_ORDER: Record<ItemInsightReaderKind, number> = {
+  worker: 0,
+  principal: 1,
+  handoff: 2,
+  validator: 3
+}
+
+function cleanReaderRef(value: unknown): ItemInsightReaderRef | undefined {
+  if (!isRecord(value)) return undefined
+  const label = nonEmptyString(value.label)
+  const kind = nonEmptyString(value.kind)
+  if (!label || !kind || !(kind in READER_KIND_ORDER)) return undefined
+  const nodeId = nonEmptyString(value.nodeId)
+  const dispatchId = nonEmptyString(value.dispatchId)
+  const sessionId = nonEmptyString(value.sessionId)
+  const botId = nonEmptyString(value.botId)
+  const botName = nonEmptyString(value.botName)
+  return {
+    label,
+    kind: kind as ItemInsightReaderKind,
+    ...(nodeId ? { nodeId } : {}),
+    ...(dispatchId ? { dispatchId } : {}),
+    ...(sessionId ? { sessionId } : {}),
+    ...(botId ? { botId } : {}),
+    ...(botName ? { botName } : {})
+  }
+}
+
+function readerIdentityKey(reader: ItemInsightReaderRef): string {
+  return [
+    reader.kind,
+    reader.label.toLowerCase(),
+    reader.nodeId ?? '',
+    reader.dispatchId ?? '',
+    reader.sessionId ?? '',
+    reader.botId ?? ''
+  ].join('\u0000')
+}
+
+function readerWorkerOrdinal(reader: ItemInsightReaderRef): number {
+  const match = /^W#(\d+)$/i.exec(reader.label.trim())
+  return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER
+}
+
+function sortReaderList(readers: Iterable<ItemInsightReaderRef>): ItemInsightReaderRef[] {
+  return [...readers].sort((a, b) => {
+    const rankDiff = READER_KIND_ORDER[a.kind] - READER_KIND_ORDER[b.kind]
+    if (rankDiff !== 0) return rankDiff
+    if (a.kind === 'worker') {
+      const aOrdinal = readerWorkerOrdinal(a)
+      const bOrdinal = readerWorkerOrdinal(b)
+      if (aOrdinal !== bOrdinal) return aOrdinal - bOrdinal
+    }
+    const labelDiff = a.label.localeCompare(b.label)
+    if (labelDiff !== 0) return labelDiff
+    return readerIdentityKey(a).localeCompare(readerIdentityKey(b))
+  })
+}
+
 export function buildSkillsComparison(
   prescribed: readonly ItemInsightPrescribedSkill[] | null | undefined,
-  read: readonly ItemInsightReadSkill[] | null | undefined
+  read: readonly ItemInsightReadSkill[] | null | undefined,
+  options: { readerOf?: (entry: ItemInsightReadSkill) => ItemInsightReaderRef | undefined } = {}
 ): ItemInsightSkillComparison[] {
   const prescribedMap = new Map<
     string,
@@ -536,6 +619,7 @@ export function buildSkillsComparison(
       partial: boolean
       maxOutputBytes: number
       sourceTools: Set<'read' | 'skill'>
+      readers: Map<string, ItemInsightReaderRef>
       order: number
     }
   >()
@@ -551,20 +635,37 @@ export function buildSkillsComparison(
         partial: false,
         maxOutputBytes: 0,
         sourceTools: new Set(),
+        readers: new Map(),
         order: readOrder
       }
       readOrder += 1
       readMap.set(key, current)
     }
     current.count += 1
-    current.truncated50k = current.truncated50k || entry.truncated50k
+    if (entry.truncated50k === true && entry.outputBytes >= LONG_READ_TRUNCATE_50K_BYTES) {
+      current.truncated50k = true
+    }
     current.partial = current.partial || entry.partial
     current.maxOutputBytes = Math.max(current.maxOutputBytes, entry.outputBytes)
     current.sourceTools.add(entry.sourceTool)
+    const reader = cleanReaderRef(entry.reader ?? options.readerOf?.(entry))
+    if (reader) {
+      const readerKey = readerIdentityKey(reader)
+      if (!current.readers.has(readerKey)) current.readers.set(readerKey, reader)
+    }
+  }
+  const readersOf = (
+    readInfo:
+      | { readers: Map<string, ItemInsightReaderRef> }
+      | undefined
+  ): ItemInsightReaderRef[] => {
+    if (!readInfo || readInfo.readers.size === 0) return []
+    return sortReaderList(readInfo.readers.values())
   }
   const result: ItemInsightSkillComparison[] = []
   for (const [key, info] of prescribedMap) {
     const readInfo = readMap.get(key)
+    const readers = readersOf(readInfo)
     result.push({
       name: info.name,
       status: readInfo ? 'read' : 'unread',
@@ -572,25 +673,31 @@ export function buildSkillsComparison(
         info.sources.has(source)
       ),
       readCount: readInfo?.count ?? 0,
-      truncated50k: readInfo?.truncated50k ?? false,
+      truncated50k:
+        (readInfo?.truncated50k ?? false) &&
+        (readInfo?.maxOutputBytes ?? 0) >= LONG_READ_TRUNCATE_50K_BYTES,
       partial: readInfo?.partial ?? false,
       maxOutputBytes: readInfo?.maxOutputBytes ?? 0,
-      sourceTools: (['read', 'skill'] as const).filter((tool) => readInfo?.sourceTools.has(tool))
+      sourceTools: (['read', 'skill'] as const).filter((tool) => readInfo?.sourceTools.has(tool)),
+      ...(readers.length > 0 ? { readers } : {})
     })
   }
   const extras = [...readMap.entries()]
     .filter(([key]) => !prescribedMap.has(key))
     .sort((a, b) => a[1].order - b[1].order)
   for (const [key, info] of extras) {
+    const readers = readersOf(info)
     result.push({
       name: key,
       status: 'extra',
       prescribedBy: [],
       readCount: info.count,
-      truncated50k: info.truncated50k,
+      truncated50k:
+        info.truncated50k && info.maxOutputBytes >= LONG_READ_TRUNCATE_50K_BYTES,
       partial: info.partial,
       maxOutputBytes: info.maxOutputBytes,
-      sourceTools: (['read', 'skill'] as const).filter((tool) => info.sourceTools.has(tool))
+      sourceTools: (['read', 'skill'] as const).filter((tool) => info.sourceTools.has(tool)),
+      ...(readers.length > 0 ? { readers } : {})
     })
   }
   return result
@@ -611,6 +718,8 @@ export function normalizeLongReadPathKey(path: string): string {
 export interface ConsolidateLongReadsOptions {
   /** Origem/worker da leitura (ex.: `W#1`), usada quando a entrada ainda não traz `sources`. */
   sourceOf?: (entry: ItemInsightLongRead) => string | undefined
+  /** Leitor(res) resolvido(s) para a leitura, combinado com `entry.readers`. */
+  readerOf?: (entry: ItemInsightLongRead) => ItemInsightReaderRef | undefined
 }
 
 function sourceSortKey(source: string): [number, string] {
@@ -642,6 +751,7 @@ export function consolidateLongReads(
       sources: Set<string>
       sourceSeen: Set<string>
       hasSources: boolean
+      readers: Map<string, ItemInsightReaderRef>
     }
   >()
   const result: ItemInsightLongRead[] = []
@@ -669,6 +779,15 @@ export function consolidateLongReads(
       const source = options.sourceOf?.(raw)?.trim()
       if (source) incomingSources.push(source)
     }
+    const incomingReaders: ItemInsightReaderRef[] = []
+    if (Array.isArray(raw.readers)) {
+      for (const value of raw.readers) {
+        const reader = cleanReaderRef(value)
+        if (reader) incomingReaders.push(reader)
+      }
+    }
+    const resolvedReader = cleanReaderRef(options.readerOf?.(raw))
+    if (resolvedReader) incomingReaders.push(resolvedReader)
     let group = groups.get(key)
     if (!group) {
       const copy: ItemInsightLongRead = {
@@ -680,7 +799,13 @@ export function consolidateLongReads(
         ...(raw.readAtMs !== undefined ? { readAtMs: raw.readAtMs } : {}),
         count: rawCount
       }
-      group = { entry: copy, sources: new Set(), sourceSeen: new Set(), hasSources: false }
+      group = {
+        entry: copy,
+        sources: new Set(),
+        sourceSeen: new Set(),
+        hasSources: false,
+        readers: new Map()
+      }
       groups.set(key, group)
       result.push(copy)
     } else {
@@ -695,11 +820,22 @@ export function consolidateLongReads(
       group.sources.add(source)
       group.hasSources = true
     }
+    for (const reader of incomingReaders) {
+      const readerKey = readerIdentityKey(reader)
+      if (!group.readers.has(readerKey)) group.readers.set(readerKey, reader)
+    }
   }
   for (const group of groups.values()) {
-    if (!group.hasSources) continue
-    const sources = sortConsolidatedSources(group.sources)
-    if (sources.length > 0) group.entry.sources = sources
+    if (group.hasSources) {
+      const sources = sortConsolidatedSources(group.sources)
+      if (sources.length > 0) group.entry.sources = sources
+    }
+    if (group.readers.size > 0) {
+      group.entry.readers = sortReaderList(group.readers.values())
+    }
+    group.entry.truncated50k =
+      group.entry.truncated50k === true &&
+      group.entry.outputBytes >= LONG_READ_TRUNCATE_50K_BYTES
   }
   return result
 }

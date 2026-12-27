@@ -10,6 +10,7 @@ import type {
   ItemInsightReadSkill,
   ItemInsightWorker
 } from '../types'
+import type { ItemInsightReaderRef } from '../../types/items-flow-insights'
 import type { DelegationMessageRef, ResolvedDelegatedSession } from '../item-delegations'
 import {
   extractBotFolderFromPath,
@@ -403,11 +404,23 @@ function dedupePrescribedSkills(
   return result
 }
 
+function readSkillReaderKey(reader: ItemInsightReaderRef | undefined): string {
+  if (!reader) return ''
+  return [
+    reader.kind,
+    reader.label.toLowerCase(),
+    reader.nodeId ?? '',
+    reader.dispatchId ?? '',
+    reader.sessionId ?? '',
+    reader.botId ?? ''
+  ].join('\u0000')
+}
+
 function dedupeReadSkills(entries: readonly ItemInsightReadSkill[]): ItemInsightReadSkill[] {
   const result: ItemInsightReadSkill[] = []
   const seen = new Set<string>()
   for (const entry of entries) {
-    const key = `${entry.sessionId}\u0000${entry.readAtMs ?? ''}\u0000${entry.sourceTool}\u0000${entry.path}`
+    const key = `${entry.sessionId}\u0000${entry.readAtMs ?? ''}\u0000${entry.sourceTool}\u0000${entry.path}\u0000${readSkillReaderKey(entry.reader)}`
     if (seen.has(key)) continue
     seen.add(key)
     result.push({
@@ -419,7 +432,8 @@ function dedupeReadSkills(entries: readonly ItemInsightReadSkill[]): ItemInsight
       outputBytes: entry.outputBytes,
       truncated50k: entry.truncated50k,
       partial: entry.partial,
-      sourceTool: entry.sourceTool
+      sourceTool: entry.sourceTool,
+      ...(entry.reader ? { reader: { ...entry.reader } } : {})
     })
     if (result.length >= MAX_SKILL_READS) break
   }
