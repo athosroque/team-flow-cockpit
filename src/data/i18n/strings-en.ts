@@ -307,7 +307,45 @@ export const EN: PanelStrings = {
     return `Slicing: ${stagesPart} · ${workersPart} · no formal manifesto`
   },
   insightsBucketInProgress: 'In progress',
-  insightsTimePending: (labels) => `Pending: ${labels}`
+  insightsTimePending: (labels) => `Pending: ${labels}`,
+  tokensNoLocalTokensTitle: 'No local tokens for this item',
+  tokensCostUnpriced: 'no public pricing',
+  tokensCostActualTag: 'actual',
+  tokensCostEstimatedTag: 'est.',
+  tokensCostProviderOther: 'Other',
+  tokensCostProviderUnpriced: (provider) => `${provider} unpriced`,
+  tokensCostCoverageNote: (pct) => `Cost covers ${pct}% of tokens`,
+  tokensCostReportedTooltip: (provider, coveragePct) =>
+    coveragePct === null
+      ? `Actual cost reported by ${provider}`
+      : `Actual cost reported by ${provider} (${coveragePct}% of tokens)`,
+  tokensCostEstimatedTooltip: (provider, coveragePct) =>
+    coveragePct === null
+      ? `Estimated cost from official public pricing (${provider})`
+      : `Estimated cost from official public pricing (${provider}, ${coveragePct}% of tokens)`,
+  tokensCostReportedLine: (provider, cost) => `Actual cost reported (${provider}): ${cost}`,
+  tokensCostEstimatedLine: (provider, cost) => `Estimated cost (${provider}): ${cost}`,
+  tokensCostFallbackReportedLine: (cost) => `Actual cost reported: ${cost}`,
+  tokensCostUnpricedLine: (provider, models) =>
+    models ? `No public pricing (${provider}): ${models}` : `No public pricing (${provider})`,
+  tokensBreakdownLine: (input, output, cacheRead, cacheWrite, reasoning) =>
+    `New input: ${input} · Output: ${output} · Cache read: ${cacheRead} · Cache written: ${cacheWrite} · Reasoning: ${reasoning}`,
+  tokensProviderTokensLabel: (provider, breakdown) => `${provider}: ${breakdown}`,
+  tokensReasoningLabel: (count) => `reasoning ${count}`,
+  tokensReasoningTooltip: 'Reasoning is counted separately and is not included in ↓ output',
+  tokensCacheReadLabel: (count) => `cache read ${count}`,
+  tokensCacheWrittenNote: (count) => `cache written ${count}`,
+  tokensSharedHomeExcludedShort: 'Shared Home excluded',
+  tokensSharedHomeExcludedEmpty: 'Shared Home excluded',
+  tokensSharedHomeExcludedTooltip:
+    'The shared Home session was excluded from this item total to avoid cross-topic contamination.',
+  tokensAntigravityMissingFieldsNote: (fields) => `Antigravity does not report ${fields} in the transcript`,
+  tokensTooltipPrincipalChat: (chatId) => `main bot: chat ${chatId}`,
+  tokensTooltipPrincipalTokens: (inline) => `main bot: ${inline}`,
+  tokensTooltipHandoffCount: (count) =>
+    `${count} handoff session(s) included in total, without duplication`,
+  principalSharedHomeExcluded: 'Shared Home excluded from item total',
+  principalNoTokensTitle: 'No native session/principal bot tokens in this window'
 }
 
 export const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
@@ -520,6 +558,9 @@ export const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Chat sem sessão nativa', 'No native session chat'],
   ['Sem sessão nativa/tokens do bot principal nesta janela', 'No native session/principal bot tokens in this window'],
   ['Sem tokens locais desta sessão de handoff', 'No local tokens for this handoff session'],
+  ['Home excluída', 'Shared Home excluded'],
+  ['Home compartilhada excluída', 'Shared Home excluded'],
+  ['sem tarifa oficial', 'no public pricing'],
   ['chat sem sessão', 'chat without session'],
   ['mediana', 'median'],
   ['pico', 'peak'],

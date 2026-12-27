@@ -176,6 +176,35 @@ export interface DelegatedSessionUsage {
   workerDispatchIds?: string[]
 }
 
+export type CostPricingStatus = 'reported' | 'estimated' | 'mixed' | 'unpriced'
+
+export interface ProviderTokenCostSlice {
+  tokens: TokenUsageSummary
+  /** Custo real reportado pela fonte (ex.: `message.data.cost` do OpenCode). */
+  reportedCostUsd?: number
+  /** Custo estimado apenas via tabela pública oficial verificável (nunca inventado). */
+  estimatedCostUsd?: number
+  /** Total de tokens (`input + output + cacheRead + cacheWrite + reasoning`) com custo coberto. */
+  pricedTokens: number
+  /** Total de tokens sem tarifa oficial verificável. */
+  unpricedTokens: number
+  pricingStatus: CostPricingStatus
+  /** Modelos distintos sem tarifa pública oficial verificável (ex.: `gemini-4-neon`). */
+  unpricedModels?: string[]
+  /** Campos não reportados pela fonte (ex.: `['thinking', 'cacheWrite']` no Antigravity). */
+  missingFields?: Array<'thinking' | 'cacheWrite'>
+}
+
+export interface ItemCostBreakdown {
+  opencode?: ProviderTokenCostSlice
+  antigravity?: ProviderTokenCostSlice
+  other?: ProviderTokenCostSlice
+  /** `true` quando sessão `Home` compartilhada foi excluída da soma para evitar contaminação. */
+  sharedHomeExcluded?: boolean
+  /** Quantidade de sessões `Home` compartilhadas excluídas do cálculo do item. */
+  excludedHomeCount?: number
+}
+
 /** Chat do bot principal que tocou o item (`creator_orca_session_id` dos despachos). */
 export interface ItemPrincipalUsage {
   chatId?: string
@@ -186,6 +215,8 @@ export interface ItemPrincipalUsage {
   principalRoundsFromBotId?: string
   /** Teto real de contexto (tokens) do modelo do chat principal, quando conhecido. */
   modelContextLimit?: number
+  /** `true` quando a sessão `Home` compartilhada do bot principal foi excluída da soma. */
+  excludedSharedHome?: boolean
 }
 
 /** Tempo e tokens de um item (em andamento ou finalizado), sempre a partir das fontes reais. */
@@ -209,6 +240,8 @@ export interface ItemUsage {
   tokens?: TokenUsageSummary
   /** `true` quando algum componente do total é parcial. */
   tokensPartial?: boolean
+  /** Quebra de custo/tokens por provedor com status de tarifa (real, estimado ou sem tarifa oficial). */
+  costBreakdown?: ItemCostBreakdown
   principal?: ItemPrincipalUsage
   /** Referência deduplicada ao `chatRounds` do bot quando omitido no fio. */
   principalRoundsFromBotId?: string

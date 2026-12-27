@@ -25,7 +25,7 @@ const PANEL_MODULES = [
 ]
 
 const PANEL_SUBMODULES: Record<string, readonly string[]> = {
-  'item-drawer-parts': ['header-participants', 'execution-rows', 'execution-list'],
+  'item-drawer-parts': ['header-participants', 'tokens-cost-view', 'execution-rows', 'execution-list'],
   'execution-graph': ['inspector-metrics', 'inspector-rows', 'graph-gantt'],
   'worker-thread': ['worker-line', 'worker-card']
 }

@@ -4,16 +4,17 @@ import { executionGraphContextTone, roundSeriesHasCacheMiss } from '../../data/e
 import type { PanelStrings } from '../../data/i18n'
 import { insightWorkerDisplay, insightWorkerMetaHtml } from '../../data/item-insights-view'
 import { friendlyDispatchLabel, technicalIdCopyTitle, type WorkerOrdinalIndex } from '../../data/subcard-view'
-import { formatDispatchDuration, formatDurationCoarse, formatItemCacheHitLabel, formatItemDuration, formatTokenCount, formatTokenUsageBreakdown, formatTokenUsageInline, formatCostUsdApprox, hasTokenUsage, itemCacheHitSummary, itemCostUsd, itemExecutionElapsedMs, itemExecutionStartedAtMs, itemQueueWaitMs, itemTelemetryState, summarizeDispatchDurations } from '../../data/usage-format'
+import { formatDispatchDuration, formatDurationCoarse, formatItemDuration, formatTokenCount, formatTokenUsageBreakdown, hasTokenUsage, itemExecutionElapsedMs, itemExecutionStartedAtMs, itemQueueWaitMs, itemTelemetryState, summarizeDispatchDurations } from '../../data/usage-format'
 import { DEFAULT_ROUND_BARS, cacheHitRate, contextTier, effectiveContextCap, formatContextPercent, formatRoundCount, formatRoundToken, formatSeriesSummary, formatTokenUsageWithCache } from '../../data/usage-rounds'
 import { engineLabel, formatBrasiliaDateTime, formatBrasiliaHourMinute, formatBrasiliaShortDateTime, isValidTimestampMs, resolveExecutionModel, shortModelDisplayName, shortModelName, workerAttentionKind, workerStateLabel, workerStateTone } from '../../data/view-helpers'
 import { type BotNode, type DelegatedSessionUsage, type DispatchUsage, type ItemInsightWorker, type ItemTimelineNode, type ItemUsage, type TaskFlowItem, type TokenUsageSummary } from '../../types'
 import { cacheHitPillHtml, dispatchUsageHtml, roundBarsHtml, type RoundDetailContext } from '../charts'
-import { activePanelLocale, assetUrl, avatarHtml, currentDrawerItemKey, esc, relativeNow } from '../shared'
+import { activePanelLocale, assetUrl, avatarHtml, currentDrawerItemKey, esc, panelStrings, relativeNow } from '../shared'
 import { panelState } from '../state'
 import { relativeAgo } from '../time-format'
 import { findActiveWorkerForDispatch } from '../worker-lookup'
 import { drawerBotAvatar, drawerExecutionState } from './header-participants'
+import { renderItemTokensCostHtml } from './tokens-cost-view'
 
 /** Ícone do nó do Grafo: usa o ícone real vindo do worker quando presente. */
 export function timelineAgentIcon(node: Pick<ItemTimelineNode, 'agent' | 'agentIconSrc'>): string | null {
@@ -135,49 +136,7 @@ export function usageCacheVisibleNote(
 }
 
 export function itemTokensValueHtml(item: TaskFlowItem): string {
-  const usage = item.usage
-  const tokens = usage?.tokens
-  if (!usage || !tokens || !hasTokenUsage(tokens)) {
-    return '<span class="muted" title="Sem tokens locais para este item">—</span>'
-  }
-  const titleParts = [formatTokenUsageBreakdown(tokens)]
-  if (usage.principal?.chatId) titleParts.push(`bot principal: chat ${usage.principal.chatId}`)
-  if (usage.principal?.tokens && hasTokenUsage(usage.principal.tokens)) {
-    titleParts.push(`bot principal: ${formatTokenUsageInline(usage.principal.tokens)}`)
-  }
-  const handoffCount = Array.isArray(usage.delegatedSessions)
-    ? usage.delegatedSessions.length
-    : 0
-  if (handoffCount > 0) {
-    titleParts.push(`${handoffCount} sessão(ões) de handoff incluída(s) no total, sem duplicação`)
-  }
-  const cacheHitLabel = formatItemCacheHitLabel(
-    itemCacheHitSummary(tokens),
-    activePanelLocale()
-  )
-  const cacheNote = usageCacheVisibleNote(tokens, { omitCacheRead: Boolean(cacheHitLabel) })
-  const costLabel = formatCostUsdApprox(itemCostUsd(usage))
-  const tokenSeparator = '<span class="exec-token-sep" aria-hidden="true"> · </span>'
-  const tokenSegments = [
-    `<span class="exec-token-seg">${esc(`↑ ${formatTokenCount(tokens.input)}`)}</span>`,
-    `<span class="exec-token-seg">${esc(`↓ ${formatTokenCount(tokens.output)}`)}</span>`
-  ].join(tokenSeparator)
-  const mainParts = [
-    `<span class="exec-tokens" title="${esc(titleParts.join(' · '))}">${tokenSegments}</span>`
-  ]
-  if (costLabel) {
-    mainParts.push(
-      `<span class="drawer-cost" title="${esc(`Custo estimado do item: ${costLabel}`)}">${esc(costLabel)}</span>`
-    )
-  }
-  const subParts: string[] = []
-  if (cacheHitLabel) {
-    subParts.push(
-      `<span class="prop-note item-cache-hit" title="${esc(cacheHitLabel)}">${esc(cacheHitLabel)}</span>`
-    )
-  }
-  if (cacheNote) subParts.push(`<span class="prop-note">${esc(cacheNote)}</span>`)
-  return `<span class="drawer-kpi-main">${mainParts.join('')}</span>${subParts.length > 0 ? `<span class="drawer-kpi-sub">${subParts.join('')}</span>` : ''}`
+  return renderItemTokensCostHtml(item, panelStrings(panelState.snapshot))
 }
 
 export function drawerUsageSummaryHtml(item: TaskFlowItem): string {
@@ -214,6 +173,7 @@ export function drawerPrincipalRowHtml(item: TaskFlowItem, ownerBot: BotNode | u
   const usage = item.usage
   const principal = usage?.principal
   if (!usage || !principal) return ''
+  const str = panelStrings(typeof panelState === 'undefined' ? null : panelState.snapshot)
   const tokens = principal.tokens
   const series =
     principal.rounds && principal.rounds.total > 0 && principal.rounds.rounds.length > 0
@@ -231,7 +191,9 @@ export function drawerPrincipalRowHtml(item: TaskFlowItem, ownerBot: BotNode | u
   const tokensHtml =
     tokens && hasTokenUsage(tokens)
       ? `<span class="exec-tokens" title="${esc(`Tokens do bot principal na janela do item: ${formatTokenUsageBreakdown(tokens)}`)}">${esc(`${formatTokenUsageWithCache(tokens)}${countLabel}`)}</span>`
-      : '<span class="muted exec-time" title="Sem sessão nativa/tokens do bot principal nesta janela">—</span>'
+      : principal.excludedSharedHome === true
+        ? `<span class="muted exec-time item-home-excluded" data-shared-home-excluded="1" title="${esc(str.tokensSharedHomeExcludedTooltip)}">${esc(str.principalSharedHomeExcluded)}</span>`
+        : `<span class="muted exec-time" title="${esc(str.principalNoTokensTitle)}">—</span>`
   const cacheHitHtml = series
     ? cacheHitPillHtml(
         cacheHitRate(tokens, {
