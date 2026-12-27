@@ -89,6 +89,84 @@ export function buildDrawerItemInsightsChecks() {
         textNotIncludes: ['cache lido']
       },
       {
+        id: 'drawer-tokens-cost-mixed',
+        selector: '.drawer .drawer-meta-cell[data-dom-key="prop:tokens:Tokens do item"] .drawer-cost[data-cost-status="mixed"]',
+        count: 1,
+        attrs: {
+          'data-cost-coverage-pct': '62',
+          'data-shared-home-excluded': '1'
+        },
+        textIncludes: ['OpenCode ~$0,62', 'Antigravity sem tarifa'],
+        textNotIncludes: ['~$0,00', '$0,00', 'estimado']
+      },
+      {
+        id: 'drawer-tokens-cost-provider-opencode',
+        selector: '.drawer .drawer-meta-cell[data-dom-key="prop:tokens:Tokens do item"] .drawer-cost-provider',
+        count: 1,
+        textIncludes: ['OpenCode', '~$0,62'],
+        textNotIncludes: ['est.', 'real']
+      },
+      {
+        id: 'drawer-tokens-cost-provider-unpriced',
+        selector: '.drawer .drawer-meta-cell[data-dom-key="prop:tokens:Tokens do item"] .drawer-cost-unpriced',
+        count: 1,
+        textIncludes: ['Antigravity sem tarifa']
+      },
+      {
+        id: 'drawer-tokens-cost-tooltip-coverage',
+        selector: '.drawer .drawer-meta-cell[data-dom-key="prop:tokens:Tokens do item"] .drawer-cost',
+        count: 1,
+        attrIncludes: { title: 'Custo cobre 62% dos tokens' }
+      },
+      {
+        id: 'drawer-tokens-cost-tooltip-real',
+        selector: '.drawer .drawer-meta-cell[data-dom-key="prop:tokens:Tokens do item"] .drawer-cost',
+        count: 1,
+        attrIncludes: { title: 'Custo real reportado (OpenCode): US$ 0,62' }
+      },
+      {
+        id: 'drawer-tokens-cost-tooltip-unpriced',
+        selector: '.drawer .drawer-meta-cell[data-dom-key="prop:tokens:Tokens do item"] .drawer-cost',
+        count: 1,
+        attrIncludes: { title: 'Sem tarifa oficial (Antigravity): gemini-4-neon' }
+      },
+      {
+        id: 'drawer-tokens-cost-tooltip-antigravity-fields',
+        selector: '.drawer .drawer-meta-cell[data-dom-key="prop:tokens:Tokens do item"] .drawer-cost',
+        count: 1,
+        attrIncludes: { title: 'Antigravity não reporta thinking/cache_write no transcript' }
+      },
+      {
+        id: 'drawer-tokens-cost-tooltip-home-excluded',
+        selector: '.drawer .drawer-meta-cell[data-dom-key="prop:tokens:Tokens do item"] .drawer-cost',
+        count: 1,
+        attrIncludes: { title: 'A sessão Home compartilhada foi excluída da soma deste item' }
+      },
+      {
+        id: 'drawer-tokens-reasoning-note',
+        selector: '.drawer .drawer-meta-cell[data-dom-key="prop:tokens:Tokens do item"] .item-reasoning-note',
+        count: 1,
+        textIncludes: ['raciocínio 42,0k']
+      },
+      {
+        id: 'drawer-tokens-home-excluded-note',
+        selector: '.drawer .drawer-meta-cell[data-dom-key="prop:tokens:Tokens do item"] .item-home-excluded[data-shared-home-excluded="1"]',
+        count: 1,
+        textIncludes: ['Home excluída']
+      },
+      {
+        id: 'drawer-tokens-segments-input-output',
+        selector: '.drawer .drawer-meta-cell[data-dom-key="prop:tokens:Tokens do item"] .exec-token-seg',
+        count: 2,
+        textIncludes: ['↑ 590,0k', '↓ 12,0k']
+      },
+      {
+        id: 'drawer-tokens-reasoning-not-in-output',
+        selector: '.drawer .drawer-meta-cell[data-dom-key="prop:tokens:Tokens do item"] .exec-tokens',
+        count: 1,
+        textNotIncludes: ['↓ 54,0k', '↓ 42,0k']
+      },
+      {
         id: 'drawer-task-checklist',
         selector: '.drawer .task-checklist-card',
         count: 1,

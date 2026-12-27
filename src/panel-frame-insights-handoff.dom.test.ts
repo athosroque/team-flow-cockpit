@@ -774,7 +774,7 @@ test('Item 178: waiting com handoff ativo usa status verde Em execução e badge
   assert.ok(html.includes('drawer-next-banner is-handoff'))
   assert.ok(html.includes('+ 8m em fila'))
   assert.ok(html.includes('~$0,34'))
-  assert.ok(html.includes('cache hit ~99,0% · 55,2M lidos'))
+  assert.ok(html.includes('cache hit ~99% · 55,2M lidos'))
   assert.ok(html.includes('drawer-participant-link'))
   assert.ok(html.includes('data-open-bot="bot-orca-dev"'))
 

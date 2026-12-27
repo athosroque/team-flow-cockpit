@@ -285,7 +285,7 @@ test('Item 167: subcard worker em 3 linhas, pílula ctx abre Gráfico com teleme
     assert.ok(panel.includes('↑ 108,0k'))
     assert.ok(panel.includes('↻ 220,2k'))
     assert.ok(panel.includes('↓ 1,2k'))
-    assert.ok(panel.includes('cache hit 67%'))
+    assert.ok(panel.includes('cache hit 67,1%'))
     assert.equal(panel.includes('NaN'), false)
     assert.equal(panel.includes('height:-'), false)
     assert.ok(panel.includes('bot-seg-base'))

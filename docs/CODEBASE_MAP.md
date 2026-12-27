@@ -5,10 +5,10 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 ## Entrada e painel
 
 - src/worker.ts: `activate(orca)`, `gather`, `publishSnapshot`, `collectDoneHistory`; ≤256 KiB, `MAX_WORKER_SHOWS=6`, `MAX_BOT_CHATS=24`. Delega a worker/ (context, history-alerts, rpc-handlers, snapshot-publish).
-- src/panel-frame.ts: `initPanelState()`/`bindPanelEvents()`, boot `load()`; panel-source-helper.ts agrega módulos; panel-css-helper.ts agrega panel-css/ (8 partes).
+- src/panel-frame.ts: `initPanelState()`/`bindPanelEvents()`, boot `load()`; panel-source-helper.ts agrega módulos; panel-css-helper.ts agrega panel-css/.
 - src/panel/*.ts — 20 módulos + subpastas (zero ciclos):
   - Bot Card: bot-card.ts (botCard/botCompactCard) + bot-card-activity.ts + bot-delegation.ts (pill/dropdown/elapsed) + chat-parent.ts (chatParentBarHtml/chatParentOriginKind/elapsed).
-  - Item Drawer: item-drawer.ts (renderDrawer/closeDrawer) + item-drawer-parts.ts + item-drawer-parts/ (header-participants, execution-list, execution-rows) + execution-graph.ts (DAG) + execution-graph/ (graph-gantt, inspector-metrics, inspector-rows).
+  - Item Drawer: item-drawer.ts (renderDrawer/closeDrawer) + item-drawer-parts.ts + item-drawer-parts/ (header-participants, tokens-cost-view, execution-list, execution-rows) + execution-graph.ts (DAG) + execution-graph/ (graph-gantt, inspector-metrics, inspector-rows).
   - Worker thread: worker-thread.ts + worker-thread/ (worker-card, worker-line).
   - Telemetria/DOM: telemetry-dom.ts (currentViewKey/patchTelemetryDom, in-place).
   - Base: state.ts (PanelState), shared.ts (esc/pills/panelStrings), time-format.ts, worker-lookup.ts.
@@ -17,19 +17,20 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 - src/panel.html/panel.css — iframe CSP, temas claro/escuro; protocol/types — contrato; #187 sem Legenda/Diagnóstico
 - Chat/Home (145/148/158): Opção C Home limpa; recentNonHomeChat; chat-origin.ts (resolveChatOrigin, Passado por/Sent by).
 - #162/#167/#169: truncatePedidoText/friendlyWorkerTag; worker 3 linhas; DAG SVG + toggle Grafo|Lista/inspetor; expandedThreadCharts resetam em pagehide.
-- #170/#171/#172/#173: chat-pai Handoff/Chat (.bot-chat-children[data-chat-kind]); normalizeStatusKey/questionPreview, Needs you âmbar; Finalizados, Drawer/Grafo 4/4, PR MERGED, participantes, avatar SVG, ctx%.
-- #174/#175: stripRedundantItemTitlePrefix; handoff originSessionId→.bot-secondary-chat-link/.bot-secondary-chat-origin-link; foco focusWorkerSessionTerminal/workspace.open; MAX_TASK_TITLE_CHARS 200.
-- #176/#177: BFS MAX_DELEGATION_DEPTH=3; Validador; ui-audit 420/520/560/920px; barra-pai→children→details; workerTerminalOutcome/workerDoneReturnDispatchIds (L1 ● Concluído, L2 ⏳ Aguardando).
+- #170-#173: chat-pai Handoff/Chat (.bot-chat-children[data-chat-kind]); normalizeStatusKey/questionPreview, Needs you âmbar; Finalizados, Drawer/Grafo 4/4, PR MERGED, participantes, avatar SVG, ctx%.
+- #174/#175: stripRedundantItemTitlePrefix; originSessionId→.bot-secondary-chat-link/-origin-link; foco focusWorkerSessionTerminal/workspace.open; MAX_TASK_TITLE_CHARS 200.
+- #176/#177: BFS MAX_DELEGATION_DEPTH=3; Validador; ui-audit 420/520/560/920px; barra-pai→children→details; workerTerminalOutcome/workerDoneReturnDispatchIds.
 - #178/#179: executionStartedAtMs/currentTool/itemTelemetryState; Drawer Grade 2×2; Inspetor ⚡ Agora/tokens; Base+Δ sem lavanda; `.exec-graph-chain`/`.exec-graph-gantt`, `executionDurationMs`/`queueDurationMs`, `resolveS5BotAvatar`.
-- #168/#180/#181: `round-details-reader.ts` (`rounds:details`); `snapshot-codec.ts` (S5); isolamento por `dispatchId`/`sessionId`; open-actions.ts `data-agent-session-id`; Gantt Multi-ondas `.exec-gantt-tooltip` CSP-safe, `EXEC_GANTT_MIN_CTX_LABEL_PCT = 14`.
+- #168/#180/#181: `round-details-reader.ts` (`rounds:details`); `snapshot-codec.ts` (S5); isolamento `dispatchId`/`sessionId`; open-actions `data-agent-session-id`; Gantt `.exec-gantt-tooltip` CSP-safe, `EXEC_GANTT_MIN_CTX_LABEL_PCT = 14`.
 - #182-#185: intervalo ≤ effectiveMs; Gantt clique-only; topbar sem ↻; gavetas Filtros (`filtersDrawerOpen`)/Esteira (`esteiraVisibility`, `resolveEsteiraOpen`); `syncTopBarNeedsChipDom`; topbar 1 linha >=560px; `resolveExecutionNodePeakContext`; ui-audit `evaluateTopBarGeometry`/`topbar-single-line`/`participant-arrow-coupled`/`insights-time-sum-100`.
 - #190: itemEffectiveTime (coerente com Drawer) na pílula/topo/barra-pai (`bot-chat-parent-elapsed`); workerLastActivityAtMs=max(lastOutput,lastRound,lastTool,sessionUpdated) evita falso `Sem saída`.
+- #189: model-pricing.ts (tarifa pública verificável, sem inventada); cost-breakdown.ts (OpenCode real, Antigravity sem tarifa, Home isolada); tokens-cost-view.ts (TOKENS & CUSTO).
 
 ## Dados críticos
 
 - src/data/chat-parent.ts — buildChatHierarchy/chatParentKindFor/chatParentContextLabel/chatParentTimeLabel.
 - src/data/bot-card-activity.ts — deriveBotCardActivity/deriveBotCardRecentCollapse/deriveBotCardHomeCollapse/formatHomeDonutScopeText/isRunningExecution.
-- src/data/bot-card-delegation.ts — deriveBotActiveDelegations/MAX_VISIBLE_DELEGATION_TARGETS = 2; BotDelegationLiveLine; elapsed total/entry (itemEffectiveTime).
+- src/data/bot-card-delegation.ts — deriveBotActiveDelegations/MAX_VISIBLE_DELEGATION_TARGETS = 2; BotDelegationLiveLine; elapsed total/entry.
 - src/data/item-insights-view.ts — insightWorkerDisplay/insightWorkerMetaHtml/renderItemInsightsHtml.
 - src/data/item-flow.ts — matchBotByExactToken/extractBotFolderFromPath/resolveHandoffTargetBot/resolveItemFlowBots/resolveItemParticipants.
 - src/data/execution-graph.ts — buildExecutionGraph/selectInitialExecutionNodeId/truncateGraphText/resolveWorkerAgentIconSrc/EXEC_GRAPH_WIDTH = 432; execution-graph/ (build, gantt, layout, model).
