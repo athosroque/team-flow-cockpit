@@ -2,9 +2,10 @@ import { assert, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { readPanelSource } from './panel-source-helper'
+import { readPanelCss } from './panel-css-helper'
 
 const frame = readPanelSource()
-const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+const css = readPanelCss()
 const i18nSource = readFileSync(resolve(import.meta.dirname, 'data', 'i18n.ts'), 'utf8')
 const map = readFileSync(resolve(import.meta.dirname, '..', 'docs', 'CODEBASE_MAP.md'), 'utf8')
 

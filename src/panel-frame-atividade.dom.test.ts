@@ -1,6 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { readPanelCss } from './panel-css-helper'
 import { PIPELINE_VIEW_STORAGE_KEY } from './data/kanban-esteira'
 import { countActivityFilters } from './data/activity-view'
 import type {
@@ -354,7 +353,7 @@ test('Atividade UI: badges semânticos, origem/destino sem corte, contagens nas 
       await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
     }
     let html = root.innerHTML
-    const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+    const css = readPanelCss()
 
     assert.ok(html.includes('data-dom-key="activity-feed"'))
     assert.ok(html.includes('8 eventos'))

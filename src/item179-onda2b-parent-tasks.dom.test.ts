@@ -1,6 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { readPanelCss } from './panel-css-helper'
 import { morphElement } from './data/dom-patch'
 import type {
   BotNode,
@@ -287,7 +286,7 @@ test('Item 179 Onda 2B: Chat azul com tarefas aplica tema azul; chat-pai sem tar
   assert.ok(html.includes('data-chat-parent-tasks-kind="chat"'))
   assert.ok(html.includes('Preparar branch'))
   assert.ok(html.includes('<span class="bot-chat-parent-tasks-count">0/2</span>'))
-  const css = readFileSync(resolve(import.meta.dirname, 'panel.css'), 'utf8')
+  const css = readPanelCss()
   assert.ok(css.includes('rgba(167,139,250,.22)'))
   assert.ok(css.includes('rgba(96,165,250,.22)'))
   assert.ok(css.includes('.bot-chat-parent-tasks[data-chat-parent-tasks-kind="chat"]'))

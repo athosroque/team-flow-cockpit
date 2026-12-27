@@ -1,6 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { readPanelCss } from '../panel-css-helper'
 import type { TokenRound, TokenRoundSeries } from '../types'
 import { botChartHtml } from './charts'
 
@@ -81,7 +80,7 @@ test('Mini-gráfico Base + Δ: série curta preserva 1 barra por rodada e queda 
 })
 
 test('CSS do mini-gráfico Base + Δ: base neutra + topo verde, alerta âmbar e zero roxo lavanda nas barras', () => {
-  const css = readFileSync(resolve(import.meta.dirname, '..', 'panel.css'), 'utf8')
+  const css = readPanelCss()
   const rule = (selector: string): string => {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     return new RegExp(`${escaped}\\s*\\{([^}]*)\\}`, 's').exec(css)?.[1] ?? ''

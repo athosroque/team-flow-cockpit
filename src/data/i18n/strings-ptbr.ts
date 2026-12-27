@@ -1,0 +1,600 @@
+export type PanelLocale = 'pt-BR' | 'en'
+
+export interface PanelStrings {
+  locale: PanelLocale
+  ownerDefault: string
+  ownerDefaultCap: string
+  chipYou: string
+  chipActive: string
+  chipWaiting: string
+  filtersButton: string
+  filtersDrawerLabel: string
+  filtersDrawerTitleOpen: string
+  filtersDrawerTitleClosed: string
+  filtersDrawerTitleActive: string
+  esteiraDrawerLabel: string
+  esteiraDrawerTitleOpen: string
+  esteiraDrawerTitleClosed: string
+  esteiraDrawerCount: (count: number) => string
+  drawersGroupLabel: string
+  refreshTitle: string
+  stateLabel: string
+  engineLabel: string
+  allLabel: string
+  activePlural: string
+  reviewLabel: string
+  nonIdleLabel: string
+  blockedShort: string
+  pipelineTitle: string
+  openCountSuffix: string
+  colStatus: string
+  colItem: string
+  colOwner: string
+  colLink: string
+  colAge: string
+  emptyFilterItems: string
+  emptyBeltActive: (count: number) => string
+  emptyBeltBacklog: (count: number) => string
+  openBacklogShortcut: (count: number) => string
+  expandColumns: string
+  collapseEmptyBelt: string
+  hideChart: string
+  humanGatePrefix: string
+  humanActionBadge: string
+  nextStepPrefix: string
+  botsTitle: string
+  botsVisibleOf: (visible: number, total: number, openItems: number) => string
+  orderActivity: string
+  orderManual: string
+  resetOrder: string
+  hostFilterGroupLabel: string
+  hostFilterAllTitle: string
+  hostFilterLocalTitle: string
+  hostFilterSshTitle: string
+  hostFilterEnvTitle: (label: string) => string
+  emptyFilterBots: string
+  showAllBots: string
+  clearFilters: string
+  // Empty state onboarding (0 bots)
+  emptyTitle: string
+  emptySubtitle: string
+  emptyStep1Title: string
+  emptyStep1Desc: string
+  emptyStep1Copy: string
+  emptyStep2Title: string
+  emptyStep2DescPaired: string
+  emptyStep2DescReload: string
+  emptyStep2Activate: (name: string) => string
+  emptyStep2Reload: string
+  emptyPairedActivated: (name: string) => string
+  emptyPairedFailed: (reason: string) => string
+  copiedToast: string
+  exportMd: string
+  exportMdTitle: string
+  terminalLabel: string
+  terminalPeekTitle: string
+  dossierExported: string
+  terminalFocusFailed: (reason: string) => string
+  mailRequestLabel: string
+  mailWorkerReturnLabel: string
+  mailWorkerReturnTitle: string
+  // Fase 3 — aba de itens e histórico de finalizados
+  tabActive: string
+  tabCompleted: string
+  historyLoading: string
+  historyEmpty: string
+  historyError: (reason: string) => string
+  historyTruncated: string
+  refreshButton: string
+  closeNoteLabel: string
+  statusDone: string
+  statusCancelled: string
+  // Fase 3 — janelas e desfechos do histórico
+  historyWindow12h: string
+  historyWindow24h: string
+  historyWindow7d: string
+  historyWindowGroup: string
+  historyOutcomeAll: string
+  historyOutcomeDone: string
+  historyOutcomeCancelled: string
+  doneDurationTitle: string
+  drawerMetaLabel: string
+  drawerTimeLabel: string
+  drawerTokensLabel: string
+  drawerTokensTitle: string
+  drawerPrLabel: string
+  drawerParticipantsLabel: string
+  drawerTimeCardLabel: string
+  drawerTokensCardLabel: string
+  drawerStagesCardLabel: string
+  drawerRunningStatus: (bot: string) => string
+  drawerTelemetryLive: string
+  drawerTelemetryPartial: string
+  drawerTelemetryLiveTitle: string
+  drawerTelemetryPartialTitle: string
+  drawerPrPending: string
+  drawerWorkerActive: (count: number) => string
+  drawerStageOf: (index: number, total: number) => string
+  drawerCriteriaCount: (count: number) => string
+  drawerStageStepperLabel: string
+  drawerStageOpen: string
+  drawerStageExecution: string
+  drawerStageReview: string
+  drawerStageDone: string
+  stepStateDone: string
+  stepStateCurrent: string
+  stepStatePending: string
+  participantRoleOwner: string
+  participantRoleExecutor: string
+  participantRoleValidator: string
+  participantRoleParticipant: string
+  prCiApproved: string
+  prChecksPassed: string
+  prChecksFailed: string
+  prChecksPending: string
+  prChecksQueued: string
+  prChecksRunning: string
+  prChecksCancelled: string
+  prChecksSkipped: string
+  prChecksNeutral: string
+  // Fase 3 — filtros PR / CI
+  prCiGroup: string
+  prCiFailing: string
+  prCiReady: string
+  prCiPending: string
+  prCiNone: string
+  openChecks: string
+  // Fase 3 — alertas desktop opt-in
+  alertsSnooze30m: string
+  alertsResume: string
+  alertsSnoozed: string
+  notifyWorkerFailureTitle: string
+  notifyWorkerFailureBody: (worker: string) => string
+  notifyStaleWorkerTitle: string
+  notifyStaleWorkerBody: (worker: string) => string
+  tasksTitle: string
+  tasksExpand: string
+  tasksCollapse: string
+  tasksMoreSteps: (count: number) => string
+  tasksSummaryOnlyHint: string
+  botCardHomeActive: string
+  botCardChatActive: string
+  botCardHandoffActive: string
+  botCardWorkerTag: string
+  botCardWorkerActive: (count: number) => string
+  botCardChatStatus: (elapsed: string) => string
+  botCardWorkerStatus: (elapsed: string) => string
+  botCardHomeIdleWithAge: (age: string) => string
+  botCardHomeIdleFallback: string
+  botCardHomeScopePrefix: string
+  botCardHomeIdleCollapsed: string
+  botCardRoundsCount: (count: number) => string
+  botCardRecentPrefix: string
+  botCardRecentUntitledChat: string
+  botCardTasksCount: (countText: string) => string
+  botCardAgeNow: string
+  botCardAgeAgo: (age: string) => string
+  botCardDelegationBannerPrefix: string
+  botCardDelegationWorkerPill: (count: number) => string
+  botCardDelegationChatPill: string
+  botCardDelegationPillAria: (summary: string) => string
+  botCardDelegationPillMultiple: (count: number) => string
+  botCardDelegationPillWorkerShort: (count: number) => string
+  botCardDelegationPillChatShort: string
+  botCardHandoffChatLabel: string
+  chatParentTagChat: string
+  chatSessionDetailsLabel: string
+  chatSessionReturnLabel: string
+  chatParentOriginTooltip: (sender: string) => string
+  chatParentBotTooltip: string
+  chatParentTimeNow: string
+  chatParentTimeAgo: (age: string) => string
+  chatParentTimeNoActivity: string
+  // Item #143 — Insights do Drawer (sob demanda)
+  insightsSectionTitle: string
+  insightsLoading: string
+  insightsEmpty: string
+  insightsWorkersTitle: (count: number) => string
+  insightsHighContextPill: (count: number) => string
+  insightsHighContextTitle: (count: number) => string
+  insightsWorkersEmpty: string
+  insightsModelTitle: (model: string) => string
+  insightsCtxPeakTitle: (tokens: string) => string
+  insightsDurationTitle: string
+  insightsTriageTitle: string
+  insightsProfileBadge: (profile: string) => string
+  insightsProfileTitle: string
+  insightsScoutBadge: (value: string) => string
+  insightsScoutUsed: string
+  insightsScoutSkipped: string
+  insightsScoutUnknown: string
+  insightsStrategyLine: (text: string) => string
+  insightsTriageNotFound: string
+  insightsStageIndex: (index: number) => string
+  insightsNoStages: string
+  insightsSkillsTitle: string
+  insightsSkillRead: string
+  insightsSkillUnread: string
+  insightsSkillExtra: string
+  insightsReadCountTitle: (count: number) => string
+  insightsBadgeTruncated: string
+  insightsBadgePartial: string
+  insightsLongReadsTitle: string
+  insightsLongReadTruncated: string
+  insightsSkillsEmpty: string
+  insightsUnavailableAntigravity: string
+  insightsUnavailableOpencodeDb: string
+  insightsTimeTitle: string
+  insightsTimeBarLabel: string
+  insightsBucketWorkers: string
+  insightsBucketValidator: string
+  insightsBucketCi: string
+  insightsBucketCoordination: string
+  insightsTimeNoData: string
+  insightsOverlapNote: string
+  insightsAuditTimeBreakdown: (elapsed: string, active: string) => string
+  drawerFlowLabel: string
+  drawerFlowOwner: string
+  drawerFlowExecutor: string
+  drawerDoneTitle: string
+  drawerNextStepTitle: string
+  drawerExpand: string
+  drawerCollapse: string
+  drawerOpenChat: string
+  executionsTitle: string
+  execGraphView: string
+  execListView: string
+  execViewLabel: string
+  execGraphAria: (count: number) => string
+  execLegendLabel: string
+  execLegendRoot: string
+  execLegendHandoff: string
+  execLegendOk: string
+  execLegendWarn: string
+  execLegendIdle: string
+  execInspectorTitle: string
+  execKindWorker: string
+  execKindRoot: string
+  execKindHandoff: string
+  execKindValidator: string
+  execKindAuditor: string
+  execRoleCoordinator: string
+  execRoleExecutor: string
+  execRoleValidator: string
+  execRoleAuditor: string
+  execCtxNeutral: string
+  execValidationSession: string
+  execAuditSession: string
+  execGraphEmpty: string
+  execChainTitle: string
+  execChainAria: (count: number) => string
+  execGanttTitle: string
+  execGanttAria: (count: number) => string
+  execGanttAxisLabel: string
+  execGanttPreviousPhase: string
+  execGanttFollowingPhase: string
+  execGanttPause: (duration: string) => string
+  execGanttWindowTitle: (window: string) => string
+  execGanttPeakContext: string
+  execGanttCacheHit: string
+  execGanttNow: string
+  execGanttRounds: (count: number) => string
+  roundToolsLoading: (round: number) => string
+  roundToolsTitle: (round: number, count: number) => string
+  roundToolsEmpty: string
+  roundToolsError: (reason: string) => string
+  roundToolsClose: string
+  roundToolsOpenHint: (round: number) => string
+  activityDetailLoading: string
+  insightsAuditTitle: string
+  insightsAuditStages: (count: number) => string
+  insightsAuditSkills: (count: number) => string
+  insightsAuditLongReads: (count: number) => string
+  insightsAuditTime: (duration: string) => string
+  insightsSlicingDetected: (stages: number, workers: number) => string
+  insightsBucketInProgress: string
+  insightsTimePending: (labels: string) => string
+}
+
+export const PT_BR: PanelStrings = {
+  locale: 'pt-BR',
+  ownerDefault: 'você',
+  ownerDefaultCap: 'Você',
+  chipYou: 'Você',
+  chipActive: 'Ativo',
+  chipWaiting: 'Espera',
+  filtersButton: 'Filtros',
+  filtersDrawerLabel: '⚙ Filtros',
+  filtersDrawerTitleOpen: 'Recolher filtros',
+  filtersDrawerTitleClosed: 'Abrir filtros',
+  filtersDrawerTitleActive: 'Filtros ativos — abrir para ajustar',
+  esteiraDrawerLabel: '📋 Esteira',
+  esteiraDrawerTitleOpen: 'Recolher esteira',
+  esteiraDrawerTitleClosed: 'Abrir esteira',
+  esteiraDrawerCount: (count) => (count === 1 ? '1 ativo' : `${count} ativos`),
+  drawersGroupLabel: 'Filtros e esteira',
+  refreshTitle: 'Atualizar agora',
+  stateLabel: 'Estado',
+  engineLabel: 'Motor',
+  allLabel: 'Todos',
+  activePlural: 'Ativos',
+  reviewLabel: 'Revisão',
+  nonIdleLabel: 'Não ociosos',
+  blockedShort: 'Bloq.',
+  pipelineTitle: 'Itens ativos na esteira',
+  openCountSuffix: 'aberto(s)',
+  colStatus: 'Status',
+  colItem: 'Item',
+  colOwner: 'Dono',
+  colLink: 'Vínculo',
+  colAge: 'Aberto há',
+  emptyFilterItems: 'Sem itens no filtro atual.',
+  emptyBeltActive: (count) => `${count} aberto(s) em Ativos · Sem itens no filtro atual.`,
+  emptyBeltBacklog: (count) => `${count} no backlog · Sem itens no filtro atual.`,
+  openBacklogShortcut: (count) => `Abrir Backlog (${count}) →`,
+  expandColumns: 'Expandir colunas',
+  collapseEmptyBelt: 'Recolher faixa vazia',
+  hideChart: 'Ocultar gráfico',
+  humanGatePrefix: 'Pendências que dependem de',
+  humanActionBadge: 'Ação humana',
+  nextStepPrefix: 'Próximo passo:',
+  botsTitle: 'Bots do time',
+  botsVisibleOf: (visible, total, openItems) =>
+    `${visible} de ${total} visíveis · ${openItems} itens abertos`,
+  orderActivity: 'Por atividade',
+  orderManual: 'Manual',
+  resetOrder: 'Resetar',
+  hostFilterGroupLabel: 'Filtrar bots por host ou ambiente',
+  hostFilterAllTitle: 'Mostrar todos os ambientes',
+  hostFilterLocalTitle: 'Mostrar apenas bots do host local',
+  hostFilterSshTitle: 'Mostrar apenas bots remotos via SSH',
+  hostFilterEnvTitle: (label) => `Filtrar por ambiente ${label}`,
+  emptyFilterBots: 'Nenhum bot corresponde ao filtro atual.',
+  showAllBots: 'Mostrar todos os bots',
+  clearFilters: 'Limpar filtros',
+  emptyTitle: 'Nenhum bot encontrado neste ambiente',
+  emptySubtitle:
+    'Comece criando um bot Team Lead inicial ou ative um servidor pareado.',
+  emptyStep1Title: '1. Criar seu 1º bot padrão (Starter Team Lead)',
+  emptyStep1Desc:
+    'Um coordenador portátil que organiza itens, mantém critérios claros e propõe bots especialistas sob demanda.',
+  emptyStep1Copy: 'Copiar comando orca bot create',
+  emptyStep2Title: '2. Servidor pareado ou recarregar',
+  emptyStep2DescPaired:
+    'Servidores pareados ficam desligados por padrão (opt-in). Ative um abaixo para listar bots remotos:',
+  emptyStep2DescReload:
+    'Acabou de criar um bot ou configurar o Orca? Recarregue para descobrir os bots locais.',
+  emptyStep2Activate: (name) => `Ativar ${name}`,
+  emptyStep2Reload: 'Recarregar agora',
+  emptyPairedActivated: (name) => `Servidor pareado "${name}" ativado. Recarregando…`,
+  emptyPairedFailed: (reason) => `Não foi possível ativar o servidor pareado: ${reason}`,
+  copiedToast: 'Comando copiado.',
+  exportMd: 'Exportar MD',
+  exportMdTitle: 'Exportar dossiê do item em Markdown',
+  terminalLabel: 'Terminal',
+  terminalPeekTitle: 'Ver saída do terminal ao vivo',
+  dossierExported: 'Dossiê exportado.',
+  terminalFocusFailed: (reason) => `Não foi possível focar o terminal: ${reason}`,
+  mailRequestLabel: 'Pedido',
+  mailWorkerReturnLabel: 'Retorno',
+  mailWorkerReturnTitle: 'Retorno de worker',
+  tabActive: 'Ativos',
+  tabCompleted: 'Finalizados',
+  historyLoading: 'Carregando finalizados…',
+  historyEmpty: 'Nenhum item finalizado nesta janela.',
+  historyError: (reason) => `Não foi possível carregar finalizados: ${reason}`,
+  historyTruncated: 'Lista truncada — refine a janela para ver mais itens.',
+  refreshButton: 'Atualizar',
+  closeNoteLabel: 'Nota de fechamento',
+  statusDone: 'Concluído',
+  statusCancelled: 'Cancelado',
+  historyWindow12h: '12h',
+  historyWindow24h: '24h',
+  historyWindow7d: '7d',
+  historyWindowGroup: 'Janela de tempo',
+  historyOutcomeAll: 'Todos',
+  historyOutcomeDone: 'Concluídos',
+  historyOutcomeCancelled: 'Cancelados',
+  doneDurationTitle: 'Duração total do item',
+  drawerMetaLabel: 'Metadados do item',
+  drawerTimeLabel: 'Tempo total',
+  drawerTokensLabel: 'Tokens do item',
+  drawerTokensTitle: 'Tokens consolidados do item',
+  drawerPrLabel: 'Pull Request & CI',
+  drawerParticipantsLabel: 'Bots participantes',
+  drawerTimeCardLabel: 'Tempo em execução',
+  drawerTokensCardLabel: 'Tokens & Custo',
+  drawerStagesCardLabel: 'Estágios & PR',
+  drawerRunningStatus: (bot) => `● Em execução · ${bot}`,
+  drawerTelemetryLive: 'ao vivo',
+  drawerTelemetryPartial: 'parcial',
+  drawerTelemetryLiveTitle: 'Telemetria ao vivo',
+  drawerTelemetryPartialTitle: 'Telemetria incompleta: inclui trecho sem leitura completa',
+  drawerPrPending: 'PR pendente',
+  drawerWorkerActive: (count) => (count === 1 ? '1 worker ativo' : `${count} workers ativos`),
+  drawerStageOf: (index, total) => `Estágio ${index} / ${total}`,
+  drawerCriteriaCount: (count) => (count === 1 ? '1 critério' : `${count} critérios`),
+  drawerStageStepperLabel: 'Estágio do item',
+  drawerStageOpen: '1·Aberto',
+  drawerStageExecution: '2·Execução',
+  drawerStageReview: '3·Revisão',
+  drawerStageDone: '4·Concluído',
+  stepStateDone: 'concluído',
+  stepStateCurrent: 'atual',
+  stepStatePending: 'pendente',
+  participantRoleOwner: 'dono',
+  participantRoleExecutor: 'executor',
+  participantRoleValidator: 'validador',
+  participantRoleParticipant: 'participante',
+  prCiApproved: 'CI aprovado',
+  prChecksPassed: 'aprovados',
+  prChecksFailed: 'falharam',
+  prChecksPending: 'pendentes',
+  prChecksQueued: 'na fila',
+  prChecksRunning: 'em andamento',
+  prChecksCancelled: 'cancelados',
+  prChecksSkipped: 'ignorados',
+  prChecksNeutral: 'neutros',
+  prCiGroup: 'PR / CI',
+  prCiFailing: 'CI falhando',
+  prCiReady: 'Pronto p/ merge',
+  prCiPending: 'CI rodando',
+  prCiNone: 'Sem PR',
+  openChecks: 'Abrir Checks ↗',
+  alertsSnooze30m: 'Silenciar 30m',
+  alertsResume: 'Reativar alertas',
+  alertsSnoozed: 'Alertas silenciados',
+  notifyWorkerFailureTitle: 'Worker falhou ou bloqueou permissão',
+  notifyWorkerFailureBody: (worker) =>
+    `O worker ${worker} entrou em falha real ou bloqueio de permissão.`,
+  notifyStaleWorkerTitle: 'Worker travado sem saída',
+  notifyStaleWorkerBody: (worker) => `O worker ${worker} está sem saída acima do limiar.`,
+  tasksTitle: 'Tarefas',
+  tasksExpand: 'Expandir tarefas',
+  tasksCollapse: 'Recolher tarefas',
+  tasksMoreSteps: (count) => `+${count} etapas`,
+  tasksSummaryOnlyHint: 'Resumo compactado pelo orçamento do snapshot',
+  botCardHomeActive: '● Home ativa',
+  botCardChatActive: '● Novo chat ativo',
+  botCardHandoffActive: '● Handoff ativo',
+  botCardWorkerTag: '⚡ WORKER',
+  botCardWorkerActive: (count) =>
+    count === 1 ? '⚡ 1 worker ativo' : `⚡ ${count} workers ativos`,
+  botCardChatStatus: (elapsed) => (elapsed ? `● ativo · ${elapsed}` : '● ativo'),
+  botCardWorkerStatus: (elapsed) => (elapsed ? `● rodando · ${elapsed}` : '● rodando'),
+  botCardHomeIdleWithAge: (age) => `Home · há ${age} (inativa)`,
+  botCardHomeIdleFallback: 'Home (inativa)',
+  botCardHomeScopePrefix: 'Home',
+  botCardHomeIdleCollapsed: 'Home (ociosa)',
+  botCardRoundsCount: (count) => (count === 1 ? '1 rodada' : `${count} rodadas`),
+  botCardRecentPrefix: 'Recente:',
+  botCardRecentUntitledChat: 'Chat sem título',
+  botCardTasksCount: (countText) => `Tarefas ${countText}`,
+  botCardAgeNow: 'Agora',
+  botCardAgeAgo: (age) => `Há ${age}`,
+  botCardDelegationBannerPrefix: 'Em execução via',
+  botCardDelegationWorkerPill: (count) =>
+    count === 1 ? '⚡ 1 worker' : `⚡ ${count} workers`,
+  botCardDelegationChatPill: '💬 chat ativo',
+  botCardDelegationPillAria: (summary) => `Delegação ativa: ${summary}`,
+  botCardDelegationPillMultiple: (count) => (count === 1 ? '1 bot' : `${count} bots`),
+  botCardDelegationPillWorkerShort: (count) => `⚡ ${count}w`,
+  botCardDelegationPillChatShort: '💬',
+  botCardHandoffChatLabel: 'Chat de handoff',
+  chatParentTagChat: 'Chat',
+  chatSessionDetailsLabel: 'Detalhes',
+  chatSessionReturnLabel: 'Retorno',
+  chatParentOriginTooltip: (sender) => `Abrir chat de origem: ${sender}`,
+  chatParentBotTooltip: 'Abrir chat do bot',
+  chatParentTimeNow: 'agora',
+  chatParentTimeAgo: (age) => `há ${age}`,
+  chatParentTimeNoActivity: 'sem atividade',
+  insightsSectionTitle: 'Insights do item',
+  insightsLoading: 'Carregando telemetria do item...',
+  insightsEmpty: 'Sem telemetria detalhada registrada para este item',
+  insightsWorkersTitle: (count) => `Workers acionados (${count})`,
+  insightsHighContextPill: (count) => `⚠ ${count} > 300k`,
+  insightsHighContextTitle: (count) => `${count} worker(s) com pico de contexto > 300k`,
+  insightsWorkersEmpty: 'Nenhum worker registrado para este item',
+  insightsModelTitle: (model) => `Modelo real: ${model}`,
+  insightsCtxPeakTitle: (tokens) => `Pico de contexto: ${tokens}`,
+  insightsDurationTitle: 'Duração do worker',
+  insightsTriageTitle: 'Triagem / Fatiamento',
+  insightsProfileBadge: (profile) => `Perfil ${profile}`,
+  insightsProfileTitle: 'Perfil do Manifesto',
+  insightsScoutBadge: (value) => `Scout: ${value}`,
+  insightsScoutUsed: 'Usado',
+  insightsScoutSkipped: 'Dispensado',
+  insightsScoutUnknown: 'Não informado',
+  insightsStrategyLine: (text) => `Estratégia: ${text}`,
+  insightsTriageNotFound: 'Sem Manifesto de Divisão registrado',
+  insightsStageIndex: (index) => `Estágio ${index}`,
+  insightsNoStages: 'Sem estágios no manifesto',
+  insightsSkillsTitle: 'Skills (Prescritas vs. Lidas)',
+  insightsSkillRead: 'Lida',
+  insightsSkillUnread: 'Não lida',
+  insightsSkillExtra: 'Extra',
+  insightsReadCountTitle: (count) => `Lida ${count} vezes`,
+  insightsBadgeTruncated: 'Truncado > 50 KB',
+  insightsBadgePartial: 'Parcial',
+  insightsLongReadsTitle: 'Leituras longas / docs grandes',
+  insightsLongReadTruncated: '> 50 KB (truncado)',
+  insightsSkillsEmpty: 'Nenhuma skill ou leitura longa registrada',
+  insightsUnavailableAntigravity: 'Skills do Antigravity indisponíveis — nenhuma leitura inferida.',
+  insightsUnavailableOpencodeDb: 'Banco do OpenCode indisponível — leituras não verificadas.',
+  insightsTimeTitle: 'Distribuição de tempo',
+  insightsTimeBarLabel: 'Distribuição de tempo por categoria',
+  insightsBucketWorkers: 'Workers concluídos',
+  insightsBucketValidator: 'Validador',
+  insightsBucketCi: 'CI',
+  insightsBucketCoordination: 'Coordenação',
+  insightsTimeNoData: '— sem dados',
+  insightsOverlapNote: 'Sobreposições resolvidas por união de intervalos',
+  insightsAuditTimeBreakdown: (elapsed, active) => `${elapsed} corridos (${active} em workers)`,
+  drawerFlowLabel: 'Fluxo',
+  drawerFlowOwner: 'Dono',
+  drawerFlowExecutor: 'Executor',
+  drawerDoneTitle: 'Pronto quando',
+  drawerNextStepTitle: 'Próximo passo',
+  drawerExpand: 'Expandir',
+  drawerCollapse: 'Recolher',
+  drawerOpenChat: 'Abrir chat ↗',
+  executionsTitle: 'Execuções',
+  execGraphView: 'Grafo',
+  execListView: 'Lista',
+  execViewLabel: 'Visão de execuções',
+  execGraphAria: (count) => `Grafo de execuções: ${count} nó(s)`,
+  execLegendLabel: 'Legenda de cores do grafo',
+  execLegendRoot: 'Bot principal',
+  execLegendHandoff: 'Handoff',
+  execLegendOk: 'Saudável',
+  execLegendWarn: 'Alerta',
+  execLegendIdle: 'Ocioso',
+  execInspectorTitle: 'Inspetor',
+  execKindWorker: 'Worker',
+  execKindRoot: 'Bot principal',
+  execKindHandoff: 'Handoff',
+  execKindValidator: 'Validador',
+  execKindAuditor: 'Auditor',
+  execRoleCoordinator: 'Coordenador',
+  execRoleExecutor: 'Executor',
+  execRoleValidator: 'Validador',
+  execRoleAuditor: 'Auditor',
+  execCtxNeutral: 'sem telemetria de contexto',
+  execValidationSession: 'Sessão de validação',
+  execAuditSession: 'Sessão de auditoria',
+  execGraphEmpty: 'Nenhuma execução registrada ainda',
+  execChainTitle: 'Cadeia macro de bots',
+  execChainAria: (count) => `Cadeia macro de bots: ${count} bot(s) em ordem de execução`,
+  execGanttTitle: 'Gantt dos workers',
+  execGanttAria: (count) => `Gantt dos workers (cronológico, BRT): ${count} linha(s)`,
+  execGanttAxisLabel: 'Horários em BRT (America/Sao_Paulo)',
+  execGanttPreviousPhase: 'Fase anterior',
+  execGanttFollowingPhase: 'Fase posterior',
+  execGanttPause: (duration) => `Pausa de ${duration}`,
+  execGanttWindowTitle: (window) => `Janela principal em BRT: ${window}`,
+  execGanttPeakContext: 'Contexto pico',
+  execGanttCacheHit: 'cache hit',
+  execGanttNow: 'agora',
+  execGanttRounds: (count) => (count === 1 ? '1 rodada' : `${count} rodadas`),
+  roundToolsLoading: (round) => `Carregando tools da rodada R${round}…`,
+  roundToolsTitle: (round, count) => `R${round} · ${count} ${count === 1 ? 'tool' : 'tools'}`,
+  roundToolsEmpty: 'Nenhuma tool nesta rodada',
+  roundToolsError: (reason) => `Não foi possível carregar as tools: ${reason}`,
+  roundToolsClose: 'Fechar detalhes da rodada',
+  roundToolsOpenHint: (round) => `Ver tools da rodada R${round}`,
+  activityDetailLoading: 'Carregando detalhe do evento…',
+  insightsAuditTitle: 'Auditoria, Skills & Tempo',
+  insightsAuditStages: (count) => (count === 1 ? '1 estágio' : `${count} estágios`),
+  insightsAuditSkills: (count) => (count === 1 ? '1 skill' : `${count} skills`),
+  insightsAuditLongReads: (count) =>
+    count === 1 ? '1 leitura longa' : `${count} leituras longas`,
+  insightsAuditTime: (duration) => `tempo ${duration}`,
+  insightsSlicingDetected: (stages, workers) => {
+    const stagesPart = stages === 1 ? '1 estágio detectado' : `${stages} estágios detectados`
+    const workersPart = workers === 1 ? '1 worker acionado' : `${workers} workers acionados`
+    return `Fatiamento: ${stagesPart} · ${workersPart} · sem manifesto formal`
+  },
+  insightsBucketInProgress: 'Em curso',
+  insightsTimePending: (labels) => `Pendentes: ${labels}`
+}
