@@ -23,15 +23,31 @@ const PANEL_MODULES = [
   'chat-parent'
 ]
 
+const PANEL_SUBMODULES: Record<string, readonly string[]> = {
+  'item-drawer-parts': ['header-participants', 'execution-rows', 'execution-list'],
+  'execution-graph': ['inspector-metrics', 'inspector-rows', 'graph-gantt'],
+  'worker-thread': ['worker-line', 'worker-card']
+}
+
+function panelModuleFiles(name: string): string[] {
+  const root = resolve(import.meta.dirname, 'panel')
+  const entry = resolve(root, `${name}.ts`)
+  const parts = PANEL_SUBMODULES[name]
+  if (!parts) return [entry]
+  return [entry, ...parts.map((part) => resolve(root, name, `${part}.ts`))]
+}
+
 export function readPanelSource(): string {
   const files = [
     resolve(import.meta.dirname, 'panel-frame.ts'),
-    ...PANEL_MODULES.map((name) => resolve(import.meta.dirname, 'panel', `${name}.ts`))
+    ...PANEL_MODULES.flatMap(panelModuleFiles)
   ]
   return files
     .map((file) => readFileSync(file, 'utf8'))
     .join('\n')
     .replaceAll('panelState.', '')
+    .replaceAll("from '../../data/", "from './data/")
     .replaceAll("from '../data/", "from './data/")
+    .replaceAll("from '../../types'", "from './types'")
     .replaceAll("from '../types'", "from './types'")
 }
