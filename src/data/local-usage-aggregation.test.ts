@@ -15,6 +15,7 @@ import {
 } from './usage-format'
 import { resolveItemParticipants } from './item-flow'
 import { createFixture, t } from './local-usage-test-helpers'
+import { buildItemUsage } from './usage-enrich'
 
 test('item #115: msg_<id> -> handoff -> workers delegados soma tokens sem duplicação', async () => {
   const fx = createFixture()
@@ -838,6 +839,81 @@ test('Item 181 isolamento: dispatches antigos/estranhos do mesmo Home Chat não 
     assert.equal(item180?.dispatchIds?.includes('ctx_179a'), false)
     assert.equal(item180?.dispatchIds?.includes('ctx_179b'), false)
     assert.equal(item180?.dispatchIds?.includes('ctx_179c'), false)
+  } finally {
+    clearLocalUsageCaches()
+    fx.cleanup()
+  }
+})
+
+test('Item 189 Home: homeChatIds exclui a Home da soma e marca sharedHomeExcluded sem tokensPartial falso', async () => {
+  clearLocalUsageCaches()
+  const fx = createFixture()
+  try {
+    const HOME = 'aaaaaaaa-1111-4111-8111-111111111111'
+    const WORKER1 = 'bbbbbbbb-2222-4222-8222-222222222222'
+    const WORKER2 = 'cccccccc-3333-4333-8333-333333333333'
+    const created = t(1, 0)
+    const now = t(2, 30)
+    fx.insertItem({
+      uid: 'item-189-home-opt',
+      number: 201,
+      ownerBotId: 'bot-lead',
+      chatId: HOME,
+      status: 'working',
+      createdAt: created,
+      closedAt: null
+    })
+    fx.insertContext({
+      id: 'ctx_189_home_w1',
+      assignee: WORKER1,
+      creator: HOME,
+      dispatchedAt: '2026-12-18 01:10:00',
+      completedAt: '2026-12-18T01:30:00.000Z',
+      originRef: 'bot-item:item-189-home-opt',
+      status: 'completed',
+      workerState: 'succeeded'
+    })
+    fx.insertContext({
+      id: 'ctx_189_home_w2',
+      assignee: WORKER2,
+      creator: HOME,
+      dispatchedAt: '2026-12-18 01:40:00',
+      completedAt: '2026-12-18T02:00:00.000Z',
+      originRef: 'bot-item:item-189-home-opt',
+      status: 'completed',
+      workerState: 'succeeded'
+    })
+    fx.insertDomainRecord(HOME, ['ses_home_201'])
+    fx.insertDomainRecord(WORKER1, ['ses_201_w1'])
+    fx.insertDomainRecord(WORKER2, ['ses_201_w2'])
+    fx.insertMessage('ses_home_201', t(1, 20), { input: 5000, output: 500 })
+    fx.insertMessage('ses_home_201', t(2, 10), { input: 6000, output: 600 })
+    fx.insertMessage('ses_201_w1', t(1, 15), { input: 100, output: 10 })
+    fx.insertMessage('ses_201_w2', t(1, 50), { input: 60, output: 6 })
+
+    const usage = await readLocalUsage({ ...fx.options(now), homeChatIds: [HOME] })
+    const item = usage.itemsByKey['bot-lead#201']
+    assert.ok(item)
+    assert.deepEqual(item?.tokens, {
+      input: 160,
+      output: 16,
+      reasoning: 0,
+      cacheRead: 0,
+      cacheWrite: 0
+    })
+    assert.equal(item?.tokensPartial, undefined)
+    assert.equal(item?.principal?.chatId, HOME)
+    assert.equal(item?.principal?.excludedSharedHome, true)
+    assert.equal(item?.principal?.tokens, undefined)
+    assert.equal(item?.principal?.rounds, undefined)
+    assert.equal(item?.costBreakdown?.sharedHomeExcluded, true)
+    assert.equal(item?.costBreakdown?.excludedHomeCount, 1)
+
+    const enriched = buildItemUsage(item!, usage)
+    assert.equal(enriched.principal?.excludedSharedHome, true)
+    assert.deepEqual(enriched.costBreakdown, item?.costBreakdown)
+    assert.notEqual(enriched.costBreakdown, item?.costBreakdown)
+    assert.notEqual(enriched.costBreakdown?.opencode, item?.costBreakdown?.opencode)
   } finally {
     clearLocalUsageCaches()
     fx.cleanup()

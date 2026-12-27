@@ -378,8 +378,30 @@ async function gatherWithDependencies(
     seenCandidateChatIds.add(key)
     candidateChatIds.push(chatId)
   }
+  const homeChatIds: string[] = []
+  const seenHomeChatIds = new Set<string>()
+  const addHomeChatId = (chatIdRaw: string | undefined): void => {
+    const chatId = (chatIdRaw ?? '').trim()
+    if (!chatId) return
+    const key = chatId.toLowerCase()
+    if (seenHomeChatIds.has(key)) return
+    seenHomeChatIds.add(key)
+    homeChatIds.push(chatId)
+  }
   for (const chatList of Object.values(botChats)) {
-    for (const chat of chatList) addCandidateChatId(chat?.id)
+    for (const chat of chatList) {
+      addCandidateChatId(chat?.id)
+      const title = (chat?.title ?? '').trim().toLowerCase()
+      const homeFlag: boolean | null | undefined = chat?.home
+      const isHome =
+        homeFlag === true ||
+        ((homeFlag === undefined || homeFlag === null) &&
+          (title === 'home' || title === 'home chat'))
+      if (isHome) {
+        addHomeChatId(chat?.id)
+        addHomeChatId(chat?.orcaSessionId ?? undefined)
+      }
+    }
   }
   const activeWorkers = workers.filter(isActiveWorker)
   const botMetaById = new Map(botMeta.map((meta) => [meta.id, meta]))
@@ -409,6 +431,7 @@ async function gatherWithDependencies(
   const localUsagePromise = readUsage({
     now,
     chatIds: candidateChatIds,
+    ...(homeChatIds.length > 0 ? { homeChatIds } : {}),
     taskSessionIds,
     knownBots,
     workerMeta,

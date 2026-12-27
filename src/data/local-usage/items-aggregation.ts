@@ -25,6 +25,10 @@ import {
   finalizeTokens,
   type ParsedTokenRound
 } from './rounds-cache'
+import {
+  buildItemCostBreakdown,
+  type ItemCostBreakdownSource
+} from './cost-breakdown'
 import type { ParsedItemRow } from './sqlite-readers'
 
 export interface ItemContextEntry {
@@ -61,6 +65,9 @@ export interface AggregateItemUsageArgs {
   assigneeNativesByDispatch: Map<string, string[]>
   delegationResolver: ItemDelegationResolver
   delegationTargetIds: Set<string>
+  dispatchParsedRoundsById?: ReadonlyMap<string, ParsedTokenRound[]>
+  homeChatIds?: readonly string[]
+  homeSessionIds?: ReadonlySet<string>
 }
 
 export function aggregateItemUsage(args: AggregateItemUsageArgs): void {
@@ -82,8 +89,32 @@ export function aggregateItemUsage(args: AggregateItemUsageArgs): void {
     contextsById,
     assigneeNativesByDispatch,
     delegationResolver,
-    delegationTargetIds
+    delegationTargetIds,
+    dispatchParsedRoundsById,
+    homeChatIds,
+    homeSessionIds
   } = args
+    // Isolamento da Home compartilhada: sessões Home do bot (`homeChatIds`/domínio) e
+    // qualquer chat usado por 2+ itens distintos nunca entram na soma de nenhum item.
+    const sharedHomeSessionIds = new Set<string>()
+    const addSharedHomeId = (value: unknown): void => {
+      if (typeof value !== 'string') return
+      const clean = value.trim().toLowerCase()
+      if (clean) sharedHomeSessionIds.add(clean)
+    }
+    for (const chatId of homeChatIds ?? []) addSharedHomeId(chatId)
+    for (const sessionId of homeSessionIds ?? []) addSharedHomeId(sessionId)
+    const itemUidsByChatId = new Map<string, Set<string>>()
+    for (const item of items) {
+      const chatKey = item.chatId?.trim().toLowerCase()
+      if (!chatKey) continue
+      const uids = itemUidsByChatId.get(chatKey) ?? new Set<string>()
+      uids.add(item.uid)
+      itemUidsByChatId.set(chatKey, uids)
+    }
+    for (const [chatId, uids] of itemUidsByChatId) {
+      if (uids.size >= 2) sharedHomeSessionIds.add(chatId)
+    }
     for (const item of items) {
       let timeStatus: LocalItemUsageRecord['timeStatus'] = 'unknown'
       if (item.createdAtMs !== undefined && item.closedAtMs !== undefined) timeStatus = 'closed'
@@ -182,12 +213,23 @@ export function aggregateItemUsage(args: AggregateItemUsageArgs): void {
       const totalTokens = emptyTokens()
       let hasAnyTokens = false
       let dispatchTelemetryIncomplete = false
+      const costSources: ItemCostBreakdownSource[] = []
+      let sharedHomeExcluded = false
+      let excludedHomeCount = 0
       for (const dispatchId of dispatchIds) {
         const dispatch = snapshot.dispatches[dispatchId]
         if (!dispatch) continue
         if (dispatch.tokens) {
           addTokenTotals(totalTokens, dispatch.tokens)
           hasAnyTokens = true
+        }
+        const parsedDispatchRounds = dispatchParsedRoundsById?.get(dispatchId)
+        if (parsedDispatchRounds && parsedDispatchRounds.length > 0) {
+          costSources.push({
+            rounds: parsedDispatchRounds,
+            ...(dispatch.model ? { model: dispatch.model } : {}),
+            ...(dispatch.effort ? { effort: dispatch.effort } : {})
+          })
         }
         if (dispatch.timingStatus === 'no-end' && dispatch.dispatchedAtMs !== undefined) {
           dispatchTelemetryIncomplete = true
@@ -235,24 +277,60 @@ export function aggregateItemUsage(args: AggregateItemUsageArgs): void {
         addPrincipal(item.chatId)
       }
       const claimedSessionNatives = new Set<string>()
-      const principalTelemetryMissing = principalChatIds.some((chatId) => {
+      const allowedPrincipalChatIds: string[] = []
+      const excludedPrincipalChatIds: string[] = []
+      for (const chatId of principalChatIds) {
+        if (sharedHomeSessionIds.has(chatId.trim().toLowerCase())) {
+          excludedPrincipalChatIds.push(chatId)
+        } else {
+          allowedPrincipalChatIds.push(chatId)
+        }
+      }
+      if (excludedPrincipalChatIds.length > 0) {
+        sharedHomeExcluded = true
+        excludedHomeCount += excludedPrincipalChatIds.length
+      }
+      const principalTelemetryMissing = allowedPrincipalChatIds.some((chatId) => {
         const natives = lookupNatives(nativeMap, chatId)
         return natives.length === 0 && !sessionModels[chatId.toLowerCase()]
       })
       let principal: ItemPrincipalUsage | undefined
-      if (principalChatIds.length > 0) {
-        principal = { chatId: principalChatIds[0] }
+      if (principalChatIds.length > 0 && allowedPrincipalChatIds.length === 0) {
+        principal = {
+          chatId: excludedPrincipalChatIds[0] ?? principalChatIds[0],
+          excludedSharedHome: true
+        }
+      } else if (allowedPrincipalChatIds.length > 0) {
+        principal = { chatId: allowedPrincipalChatIds[0] }
         if (item.createdAtMs !== undefined) {
           const windowEnd = item.closedAtMs ?? now
           if (windowEnd >= item.createdAtMs) {
             const principalNatives: string[] = []
-            for (const chatId of principalChatIds) {
+            for (const chatId of allowedPrincipalChatIds) {
+              const chatNatives: string[] = []
               for (const nativeId of lookupNatives(nativeMap, chatId)) {
                 if (claimedSessionNatives.has(nativeId) || dispatchNativeIds.has(nativeId)) {
                   continue
                 }
                 claimedSessionNatives.add(nativeId)
                 principalNatives.push(nativeId)
+                chatNatives.push(nativeId)
+              }
+              if (chatNatives.length > 0) {
+                const chatRounds = parseRoundsInRange(
+                  chatNatives,
+                  item.createdAtMs,
+                  windowEnd + 1
+                )
+                if (chatRounds.length > 0) {
+                  const chatModel = sessionModels[chatId.toLowerCase()]
+                  const chatModelName = chatModel?.model
+                  costSources.push({
+                    rounds: chatRounds,
+                    ...(chatModelName ? { model: chatModelName } : {}),
+                    ...(chatModel?.effort ? { effort: chatModel.effort } : {})
+                  })
+                }
               }
             }
             const tokens = windowTokensForNatives(principalNatives, item.createdAtMs, windowEnd)
@@ -278,33 +356,56 @@ export function aggregateItemUsage(args: AggregateItemUsageArgs): void {
         const sessionId = resolvedSession.sessionId
         const key = sessionId.toLowerCase()
         if (seenPrincipal.has(key)) continue
+        const sessionExcluded = sharedHomeSessionIds.has(key)
+        if (sessionExcluded) {
+          sharedHomeExcluded = true
+          excludedHomeCount += 1
+        }
         const natives: string[] = []
-        for (const nativeId of lookupNatives(nativeMap, sessionId)) {
-          if (claimedSessionNatives.has(nativeId) || dispatchNativeIds.has(nativeId)) continue
-          claimedSessionNatives.add(nativeId)
-          natives.push(nativeId)
+        if (!sessionExcluded) {
+          for (const nativeId of lookupNatives(nativeMap, sessionId)) {
+            if (claimedSessionNatives.has(nativeId) || dispatchNativeIds.has(nativeId)) continue
+            claimedSessionNatives.add(nativeId)
+            natives.push(nativeId)
+          }
         }
         const sessionModel = sessionModels[key]
-        const telemetryKnown = natives.length > 0 || Boolean(sessionModel)
+        const telemetryKnown = sessionExcluded || natives.length > 0 || Boolean(sessionModel)
         if (timeStatus === 'running' && !telemetryKnown) delegatedTelemetryMissing = true
         const fromMs = resolvedSession.createdAtMs ?? item.createdAtMs
         let sessionTokens: TokenUsageSummary | undefined
         let sessionRounds: TokenRoundSeries | undefined
-        if (fromMs !== undefined && delegatedWindowEnd >= fromMs && natives.length > 0) {
+        const parsedSessionModel = parseModelWithEffort(sessionModel?.model)
+        const modelLabel = modelLabelForModelSource(sessionModel?.model)
+        const effort = parsedSessionModel.effort ?? sessionModel?.effort
+        const delegatedModel = parsedSessionModel.model ?? sessionModel?.model
+        if (
+          !sessionExcluded &&
+          fromMs !== undefined &&
+          delegatedWindowEnd >= fromMs &&
+          natives.length > 0
+        ) {
           sessionTokens = windowTokensForNatives(natives, fromMs, delegatedWindowEnd)
           if (sessionTokens) {
             // Rodadas reais do chat de handoff na mesma janela (OpenCode e Antigravity),
             // independentes do filtro de chats dos cards; 0 rodadas degrada sem série.
-            sessionRounds = buildRoundSeries(
-              parseRoundsInRange(natives, fromMs, delegatedWindowEnd + 1)
+            const parsedDelegatedRounds = parseRoundsInRange(
+              natives,
+              fromMs,
+              delegatedWindowEnd + 1
             )
+            sessionRounds = buildRoundSeries(parsedDelegatedRounds)
+            if (parsedDelegatedRounds.length > 0) {
+              costSources.push({
+                rounds: parsedDelegatedRounds,
+                ...(delegatedModel ? { model: delegatedModel } : {}),
+                ...(effort ? { effort } : {})
+              })
+            }
             addTokenTotals(totalTokens, sessionTokens)
             hasAnyTokens = true
           }
         }
-        const parsedSessionModel = parseModelWithEffort(sessionModel?.model)
-        const modelLabel = modelLabelForModelSource(sessionModel?.model)
-        const effort = parsedSessionModel.effort ?? sessionModel?.effort
         const handoffWorkspaceId = resolvedSession.workerDispatchIds
           .map((dispatchId) => dispatchWorkspacesByLower.get(dispatchId.trim().toLowerCase()))
           .find((workspaceId): workspaceId is string => Boolean(workspaceId))
@@ -382,6 +483,11 @@ export function aggregateItemUsage(args: AggregateItemUsageArgs): void {
         dispatchTelemetryIncomplete ||
         (timeStatus === 'running' && (principalTelemetryMissing || delegatedTelemetryMissing))
       const finalizedTotal = hasAnyTokens ? finalizeTokens(totalTokens) : undefined
+      const costBreakdown = buildItemCostBreakdown({
+        sources: costSources,
+        sharedHomeExcluded,
+        excludedHomeCount
+      })
       const record: LocalItemUsageRecord = {
         uid: item.uid,
         number: item.number,
@@ -401,7 +507,8 @@ export function aggregateItemUsage(args: AggregateItemUsageArgs): void {
         ...(finalizedTotal ? { tokens: finalizedTotal } : {}),
         ...(tokensPartial && finalizedTotal ? { tokensPartial: true } : {}),
         ...(dispatchIds.length > 0 ? { dispatchIds } : {}),
-        ...(delegatedSessions.length > 0 ? { delegatedSessions } : {})
+        ...(delegatedSessions.length > 0 ? { delegatedSessions } : {}),
+        ...(costBreakdown ? { costBreakdown } : {})
       }
       snapshot.itemsByUid[item.uid] = record
       snapshot.itemsByKey[`${item.ownerBotId.toLowerCase()}#${item.number}`] = record

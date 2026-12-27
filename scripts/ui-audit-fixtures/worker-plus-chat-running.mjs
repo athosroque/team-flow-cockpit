@@ -309,7 +309,7 @@ export function buildWorkerPlusChatRunning() {
           '↑ 107,7k',
           '↻ 187,2k',
           '↓ 6,3k',
-          'cache hit 63%',
+          'cache hit 63,5%',
           '⚠ 1× cache miss'
         ]
       },

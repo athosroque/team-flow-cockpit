@@ -31,6 +31,11 @@ import {
   type WorkerDraft
 } from './store'
 
+function positiveTokenCount(value: unknown): number {
+  const n = finiteNumber(value)
+  return n !== undefined && n > 0 ? n : 0
+}
+
 function parseOpencodeSessionModel(raw: unknown): { model?: string; effort?: string } {
   const text = nonEmptyString(raw)
   if (!text) return {}
@@ -139,11 +144,33 @@ function collectOpencodeTelemetry(
   for (const row of messageRows) {
     const data = parseJsonObject(row.data)
     const tokens = isRecord(data?.tokens) ? data.tokens : undefined
-    const total = finiteNumber(tokens?.total)
-    if (total === undefined || total < 0) continue
+    if (!tokens) continue
+    const cache = isRecord(tokens.cache) ? tokens.cache : undefined
+    const hasGranular =
+      tokens.input !== undefined ||
+      tokens.output !== undefined ||
+      tokens.reasoning !== undefined ||
+      cache?.read !== undefined ||
+      cache?.write !== undefined
+    let context: number
+    let total: number
+    if (hasGranular) {
+      const input = positiveTokenCount(tokens.input)
+      const output = positiveTokenCount(tokens.output)
+      const reasoning = positiveTokenCount(tokens.reasoning)
+      const cacheRead = positiveTokenCount(cache?.read)
+      const cacheWrite = positiveTokenCount(cache?.write)
+      context = input + cacheRead + cacheWrite
+      total = context + output + reasoning
+    } else {
+      const reportedTotal = finiteNumber(tokens.total)
+      if (reportedTotal === undefined || reportedTotal < 0) continue
+      context = reportedTotal
+      total = reportedTotal
+    }
     hasTokens = true
     tokensTotal += total
-    if (peak === undefined || total > peak) peak = total
+    if (peak === undefined || context > peak) peak = context
   }
   if (hasTokens) {
     if (peak !== undefined) result.peakContextTokens = peak
@@ -203,11 +230,12 @@ function collectAntigravityTelemetry(
       if (atMs === undefined) continue
       if (windowStartMs !== undefined && atMs < windowStartMs - WINDOW_PAD_MS) continue
       if (windowEndMs !== undefined && atMs > windowEndMs + WINDOW_PAD_MS) continue
-      const total = (round.input ?? 0) + (round.cacheRead ?? 0) + (round.output ?? 0)
+      const context = (round.input ?? 0) + (round.cacheRead ?? 0)
+      const total = context + (round.output ?? 0)
       if (!Number.isFinite(total) || total <= 0) continue
       hasRounds = true
       totalSum += total
-      if (peak === undefined || total > peak) peak = total
+      if (peak === undefined || context > peak) peak = context
     }
   }
   const transcriptUnavailable = !anyReadable

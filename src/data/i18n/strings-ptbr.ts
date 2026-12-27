@@ -298,6 +298,41 @@ export interface PanelStrings {
   insightsSlicingDetected: (stages: number, workers: number) => string
   insightsBucketInProgress: string
   insightsTimePending: (labels: string) => string
+  // Item 189 — Tokens & Custo (real, estimado, sem tarifa oficial e Home excluída)
+  tokensNoLocalTokensTitle: string
+  tokensCostUnpriced: string
+  tokensCostActualTag: string
+  tokensCostEstimatedTag: string
+  tokensCostProviderOther: string
+  tokensCostProviderUnpriced: (provider: string) => string
+  tokensCostCoverageNote: (pct: number) => string
+  tokensCostReportedTooltip: (provider: string, coveragePct: number | null) => string
+  tokensCostEstimatedTooltip: (provider: string, coveragePct: number | null) => string
+  tokensCostReportedLine: (provider: string, cost: string) => string
+  tokensCostEstimatedLine: (provider: string, cost: string) => string
+  tokensCostFallbackReportedLine: (cost: string) => string
+  tokensCostUnpricedLine: (provider: string, models: string) => string
+  tokensBreakdownLine: (
+    input: string,
+    output: string,
+    cacheRead: string,
+    cacheWrite: string,
+    reasoning: string
+  ) => string
+  tokensProviderTokensLabel: (provider: string, breakdown: string) => string
+  tokensReasoningLabel: (count: string) => string
+  tokensReasoningTooltip: string
+  tokensCacheReadLabel: (count: string) => string
+  tokensCacheWrittenNote: (count: string) => string
+  tokensSharedHomeExcludedShort: string
+  tokensSharedHomeExcludedEmpty: string
+  tokensSharedHomeExcludedTooltip: string
+  tokensAntigravityMissingFieldsNote: (fields: string) => string
+  tokensTooltipPrincipalChat: (chatId: string) => string
+  tokensTooltipPrincipalTokens: (inline: string) => string
+  tokensTooltipHandoffCount: (count: number) => string
+  principalSharedHomeExcluded: string
+  principalNoTokensTitle: string
   execInspectorHintOpen: string
   execInspectorHintOpenState: string
   execInspectorClose: string
@@ -632,6 +667,44 @@ export const PT_BR: PanelStrings = {
   },
   insightsBucketInProgress: 'Em curso',
   insightsTimePending: (labels) => `Pendentes: ${labels}`,
+  tokensNoLocalTokensTitle: 'Sem tokens locais para este item',
+  tokensCostUnpriced: 'sem tarifa oficial',
+  tokensCostActualTag: 'real',
+  tokensCostEstimatedTag: 'est.',
+  tokensCostProviderOther: 'Outros',
+  tokensCostProviderUnpriced: (provider) => `${provider} sem tarifa`,
+  tokensCostCoverageNote: (pct) => `Custo cobre ${pct}% dos tokens`,
+  tokensCostReportedTooltip: (provider, coveragePct) =>
+    coveragePct === null
+      ? `Custo real reportado pelo ${provider}`
+      : `Custo real reportado pelo ${provider} (${coveragePct}% dos tokens)`,
+  tokensCostEstimatedTooltip: (provider, coveragePct) =>
+    coveragePct === null
+      ? `Custo estimado pela tarifa pública oficial (${provider})`
+      : `Custo estimado pela tarifa pública oficial (${provider}, ${coveragePct}% dos tokens)`,
+  tokensCostReportedLine: (provider, cost) => `Custo real reportado (${provider}): ${cost}`,
+  tokensCostEstimatedLine: (provider, cost) => `Custo estimado (${provider}): ${cost}`,
+  tokensCostFallbackReportedLine: (cost) => `Custo real reportado: ${cost}`,
+  tokensCostUnpricedLine: (provider, models) =>
+    models ? `Sem tarifa oficial (${provider}): ${models}` : `Sem tarifa oficial (${provider})`,
+  tokensBreakdownLine: (input, output, cacheRead, cacheWrite, reasoning) =>
+    `Entrada nova: ${input} · Saída: ${output} · Cache lido: ${cacheRead} · Cache escrito: ${cacheWrite} · Raciocínio: ${reasoning}`,
+  tokensProviderTokensLabel: (provider, breakdown) => `${provider}: ${breakdown}`,
+  tokensReasoningLabel: (count) => `raciocínio ${count}`,
+  tokensReasoningTooltip: 'Raciocínio é contado separadamente e não entra em ↓ saída',
+  tokensCacheReadLabel: (count) => `cache lido ${count}`,
+  tokensCacheWrittenNote: (count) => `cache escrito ${count}`,
+  tokensSharedHomeExcludedShort: 'Home excluída',
+  tokensSharedHomeExcludedEmpty: 'Home compartilhada excluída',
+  tokensSharedHomeExcludedTooltip:
+    'A sessão Home compartilhada foi excluída da soma deste item para evitar contaminação de outros assuntos.',
+  tokensAntigravityMissingFieldsNote: (fields) => `Antigravity não reporta ${fields} no transcript`,
+  tokensTooltipPrincipalChat: (chatId) => `bot principal: chat ${chatId}`,
+  tokensTooltipPrincipalTokens: (inline) => `bot principal: ${inline}`,
+  tokensTooltipHandoffCount: (count) =>
+    `${count} sessão(ões) de handoff incluída(s) no total, sem duplicação`,
+  principalSharedHomeExcluded: 'Home compartilhada excluída da soma do item',
+  principalNoTokensTitle: 'Sem sessão nativa/tokens do bot principal nesta janela',
   execInspectorHintOpen: 'Clique em um bot ou barra para abrir o Inspetor',
   execInspectorHintOpenState: 'Inspetor aberto — clique no nó novamente ou em × Fechar',
   execInspectorClose: '× Fechar',

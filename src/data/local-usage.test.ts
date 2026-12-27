@@ -169,12 +169,13 @@ test('sessão reaproveitada: recorte por janela separa workers e nunca usa o tot
     assert.deepEqual(item?.dispatchIds, ['ctx_w1', 'ctx_w2'])
     assert.equal(usage.itemsByUid['item-90'], item)
 
-    // Chip do card do bot = acumulado da sessão nativa (não o recorte da janela).
+    // Chip do card do bot = rodadas reais de `message` da sessão nativa atual
+    // (inclui `message.data.cost`; totais defasados de `session` só são fallback).
     assert.deepEqual(usage.chatTokens['chat-main'], {
-      input: 1000,
-      output: 200,
-      reasoning: 50,
-      cacheRead: 5000,
+      input: 1001,
+      output: 101,
+      reasoning: 3,
+      cacheRead: 2000,
       cacheWrite: 0
     })
     // Rodadas do card = mensagens assistant com tokens da sessão nativa atual do chat.
@@ -453,9 +454,11 @@ test('despacho ligado por item_links (kind=dispatch) soma worker + principal sem
     assert.equal(worker?.tokensPartial, true)
     assert.equal(worker?.itemUid, 'item-98')
 
+    // `chat-main` é compartilhado por 2+ itens deste fixture (multi-assunto): o principal
+    // compartilhado é excluído da soma de cada item sem marcar tokensPartial falso.
     const expectedRunning = {
-      input: 135,
-      output: 24,
+      input: 100,
+      output: 20,
       reasoning: 0,
       cacheRead: 0,
       cacheWrite: 0
@@ -469,30 +472,20 @@ test('despacho ligado por item_links (kind=dispatch) soma worker + principal sem
     assert.equal(linked?.tokensPartial, undefined)
     assert.equal(itemTelemetryState(linked), 'live')
     assert.equal(linked?.principal?.chatId, 'chat-main')
-    assert.deepEqual(linked?.principal?.tokens, {
-      input: 35,
-      output: 4,
-      reasoning: 0,
-      cacheRead: 0,
-      cacheWrite: 0
-    })
-    assert.equal(linked?.principal?.rounds?.total, 2)
-    assert.equal(linked?.principal?.rounds?.peakContext, 30)
-    assert.equal(linked?.principal?.rounds?.lastContext, 5)
+    assert.equal(linked?.principal?.excludedSharedHome, true)
+    assert.equal(linked?.principal?.tokens, undefined)
+    assert.equal(linked?.principal?.rounds, undefined)
+    assert.equal(linked?.costBreakdown?.sharedHomeExcluded, true)
+    assert.equal(linked?.costBreakdown?.excludedHomeCount, 1)
     assert.deepEqual(linked?.dispatchIds, ['ctx_e0a8'])
     // Item com origin_ref + item_links do mesmo despacho não duplica worker nem principal.
     assert.deepEqual(origin?.tokens, expectedRunning)
     assert.equal(origin?.tokensPartial, undefined)
     assert.equal(itemTelemetryState(origin), 'live')
     assert.equal(origin?.principal?.chatId, 'chat-main')
-    assert.deepEqual(origin?.principal?.tokens, {
-      input: 35,
-      output: 4,
-      reasoning: 0,
-      cacheRead: 0,
-      cacheWrite: 0
-    })
-    assert.equal(origin?.principal?.rounds?.total, 2)
+    assert.equal(origin?.principal?.excludedSharedHome, true)
+    assert.equal(origin?.principal?.tokens, undefined)
+    assert.equal(origin?.principal?.rounds, undefined)
     assert.deepEqual(origin?.dispatchIds, ['ctx_e0a8'])
 
     const closedLinked = usage.itemsByKey['bot-a#102']
@@ -785,9 +778,10 @@ test('rodadas: assistant com tokens, contexto soma cache.write, reasoning fora d
     assert.deepEqual(usage.chatTokens['chat-r'], {
       input: 130,
       output: 16,
-      reasoning: 0,
+      reasoning: 7,
       cacheRead: 1090,
-      cacheWrite: 50
+      cacheWrite: 50,
+      cost: 0.02
     })
     const series = usage.chatRounds['chat-r']
     assert.ok(series)

@@ -159,7 +159,37 @@ export function buildDrawerItemInsightsData() {
       output: 12_000,
       cacheRead: 17_900_000,
       cacheWrite: 0,
-      reasoning: 0
+      reasoning: 42_000
+    },
+    costBreakdown: {
+      opencode: {
+        tokens: {
+          input: 500_000,
+          output: 12_000,
+          cacheRead: 10_900_000,
+          cacheWrite: 0,
+          reasoning: 42_000
+        },
+        reportedCostUsd: 0.62,
+        pricedTokens: 11_454_000,
+        unpricedTokens: 0,
+        pricingStatus: 'reported'
+      },
+      antigravity: {
+        tokens: {
+          input: 90_000,
+          output: 0,
+          cacheRead: 7_000_000,
+          cacheWrite: 0,
+          reasoning: 0
+        },
+        unpricedTokens: 7_090_000,
+        pricingStatus: 'unpriced',
+        unpricedModels: ['gemini-4-neon'],
+        missingFields: ['thinking', 'cacheWrite']
+      },
+      sharedHomeExcluded: true,
+      excludedHomeCount: 1
     },
     tokensPartial: false,
     timeStatus: 'running',

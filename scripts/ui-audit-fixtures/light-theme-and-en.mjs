@@ -1,4 +1,5 @@
 import { NOW_MS, NARROW_WIDTH, minutesAgo, secondsAgo, hoursAgo, cleanHomeSeries, homeChatRef, recentChat, taskChecklist, workerRoundSeries, chartFields, createBot, createWorker, createSessionWorker, createItem, createSnapshot, scenarioBase } from './shared.mjs'
+import { buildLightTokensUsage, buildLightTokensCostChecks } from './light-theme-and-en/tokens-cost-checks.mjs'
 
 export function buildLightThemeAndEn() {
   const releaseHomeId = 'a1530006-0000-4000-8000-000000000001'
@@ -256,7 +257,8 @@ export function buildLightThemeAndEn() {
     updatedAtMs: minutesAgo(1),
     prNumber: 401,
     prChecks: 'pending',
-    tasks: platformItemTasks
+    tasks: platformItemTasks,
+    usage: buildLightTokensUsage()
   })
   const needsItem = createItem({
     number: 402,
@@ -564,7 +566,8 @@ export function buildLightThemeAndEn() {
             count: 1,
             textIncludes: ['Inspector', 'R1 · Worker #1'],
             textNotIncludes: ['alert', 'alerta']
-          }
+          },
+          ...buildLightTokensCostChecks()
         ]
       }
     ],

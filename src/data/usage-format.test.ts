@@ -7,6 +7,7 @@ import {
   formatDurationCoarse,
   formatDurationPrecise,
   formatCostUsdApprox,
+  formatCostUsdExact,
   formatItemCacheHitLabel,
   formatItemDuration,
   formatTokenCount,
@@ -22,6 +23,7 @@ import {
   itemTelemetryState,
   summarizeDispatchDurations
 } from './usage-format'
+import { formatCacheHitPercent } from './usage-rounds'
 
 function tokens(partial: Partial<TokenUsageSummary> = {}): TokenUsageSummary {
   return {
@@ -258,4 +260,39 @@ test('Item 178: fila, execução, live/partial e custo derivam sem inflar payloa
   assert.equal(itemTelemetryState({ timeStatus: 'running' }), 'partial')
   assert.equal(itemTelemetryState({ timeStatus: 'closed', tokens: tokens({ input: 1 }) }), 'complete')
   assert.equal(itemTelemetryState(undefined), undefined)
+})
+
+test('Item 189: micro-custos (< $0,01) nunca viram ~$0,00 e formatCostUsdExact usa 4 casas', () => {
+  assert.equal(formatCostUsdApprox(0.002), '< $0,01')
+  assert.equal(formatCostUsdApprox(0.002, 'en'), '< $0.01')
+  assert.equal(formatCostUsdApprox(0.00499), '< $0,01')
+  assert.equal(formatCostUsdApprox(0.005), '~$0,01')
+  assert.equal(formatCostUsdApprox(0.34), '~$0,34')
+  assert.equal(formatCostUsdApprox(0.34, 'en'), '~$0.34')
+  assert.equal(formatCostUsdApprox(0), undefined)
+  assert.equal(formatCostUsdApprox(-1), undefined)
+  assert.equal(formatCostUsdApprox(Number.NaN), undefined)
+  assert.equal(formatCostUsdApprox(undefined), undefined)
+  assert.equal(formatCostUsdExact(0.0023), 'US$ 0,0023')
+  assert.equal(formatCostUsdExact(0.0023, 'en'), '$0.0023')
+  assert.equal(formatCostUsdExact(0.34), 'US$ 0,34')
+  assert.equal(formatCostUsdExact(0.34, 'en'), '$0.34')
+  assert.equal(formatCostUsdExact(0), undefined)
+  assert.equal(formatCostUsdExact(Number.NaN), undefined)
+})
+
+test('Item 189: formatCacheHitPercent unificada entre usage-rounds e usage-format', () => {
+  assert.equal(formatCacheHitPercent(96.8), '96,8%')
+  assert.equal(formatCacheHitPercent(96.8, 'en'), '96.8%')
+  assert.equal(formatCacheHitPercent(50.04), '50%')
+  assert.equal(formatCacheHitPercent(75.4), '75,4%')
+  assert.equal(formatCacheHitPercent(9.7), '9,7%')
+  assert.equal(formatCacheHitPercent(0), '0%')
+  assert.equal(formatCacheHitPercent(100.3), '100%')
+  assert.equal(formatCacheHitPercent(-1), '—')
+  assert.equal(formatCacheHitPercent(Number.NaN), '—')
+  assert.equal(formatCacheHitPercent(Number.POSITIVE_INFINITY), '—')
+  const summary = itemCacheHitSummary(tokens({ input: 590_000, cacheRead: 17_900_000 }))
+  assert.ok(summary)
+  assert.equal(summary?.percentText, formatCacheHitPercent(summary?.percent ?? -1))
 })
