@@ -309,7 +309,8 @@ export function buildLightThemeAndEn() {
           truncated50k: false,
           partial: false,
           maxOutputBytes: 18_432,
-          sourceTools: ['read']
+          sourceTools: ['read'],
+          readers: [{ label: 'W#1', kind: 'worker', dispatchId: 'ctx_ui153_platform_w1' }]
         },
         {
           name: 'verify-changes',
@@ -329,10 +330,30 @@ export function buildLightThemeAndEn() {
           truncated50k: false,
           partial: false,
           maxOutputBytes: 8_192,
-          sourceTools: ['read']
+          sourceTools: ['read'],
+          readers: [{ label: 'W#1', kind: 'worker', dispatchId: 'ctx_ui153_platform_w1' }]
         }
       ],
-      longReads: []
+      longReads: [
+        {
+          sessionId: 'a1530007-0000-4000-8000-000000000001',
+          dispatchId: 'ctx_ui153_platform_w1',
+          path: 'docs/CODEBASE_MAP.md',
+          outputBytes: 53 * 1024,
+          truncated50k: true,
+          readAtMs: minutesAgo(12),
+          readers: [{ label: 'W#1', kind: 'worker', dispatchId: 'ctx_ui153_platform_w1' }]
+        },
+        {
+          sessionId: 'a1530007-0000-4000-8000-000000000002',
+          dispatchId: 'ctx_ui153_platform_w1',
+          path: 'src/retry.ts',
+          outputBytes: 22 * 1024,
+          truncated50k: false,
+          readAtMs: minutesAgo(9),
+          readers: [{ label: 'W#1', kind: 'worker', dispatchId: 'ctx_ui153_platform_w1' }]
+        }
+      ]
     },
     time: {
       windowStartMs: minutesAgo(25),
@@ -374,43 +395,34 @@ export function buildLightThemeAndEn() {
     drawerViewports: [NARROW_WIDTH, 520, 560, 920],
     secondaryPhases: [
       {
-        id: 'drawer-gantt-tooltip-en',
+        id: 'drawer-insights-bento-en',
         clicks: ['[data-open-item="local:bot-platform-dev:401"]'],
-        waitFor:
-          '.drawer:not([hidden]) .exec-graph-gantt > .exec-gantt-tooltip[data-exec-gantt-tooltip="1"]',
+        waitFor: '.drawer:not([hidden]) .insights-audit-body',
         checks: [
           {
-            id: 'light-drawer-gantt-tooltip-en',
-            selector: '.drawer .exec-graph-gantt > .exec-gantt-tooltip[data-exec-gantt-tooltip="1"]',
-            count: 1,
-            attrs: { role: 'status', 'aria-live': 'polite' },
-            textIncludes: ['R1 · Worker #1', '● Working', '→ now', '7m0s'],
-            textNotIncludes: ['Executando', 'Concluído', 'agora', 'BRT', 'rodadas', 'Contexto pico']
-          },
-          {
-            id: 'light-drawer-gantt-template-en',
-            selector: '.drawer .exec-graph-gantt > template[data-exec-gantt-tooltip-template]',
-            minCount: 1
-          },
-          {
-            id: 'light-drawer-gantt-label-en',
-            selector: '.drawer .exec-graph-gantt .exec-graph-gantt-label',
-            count: 1,
-            textIncludes: ['R1 · Worker #1'],
-            textNotIncludes: ['4..']
-          },
-          {
-            id: 'light-drawer-gantt-no-native-title',
-            selector: '.drawer .exec-graph-gantt [title], .drawer .exec-graph-gantt[title]',
+            id: 'light-drawer-no-legacy-tooltip',
+            selector:
+              '.drawer .exec-gantt-tooltip, .drawer [data-exec-gantt-tooltip], .drawer [data-exec-gantt-tooltip-template]',
             maxCount: 0
-          }
-        ]
-      },
-      {
-        id: 'drawer-insights-en',
-        clicks: ['[data-toggle-drawer-audit="1"]'],
-        waitFor: '.drawer .insights-time',
-        checks: [
+          },
+          {
+            id: 'light-drawer-inspector-hint-closed',
+            selector: '.drawer [data-exec-inspector-hint="1"]',
+            count: 1,
+            attrs: { 'data-inspector-open': 'false' },
+            textIncludes: ['Click a bot or bar to open the Inspector']
+          },
+          {
+            id: 'light-drawer-inspector-closed-default',
+            selector: '.drawer [data-exec-inspector]',
+            maxCount: 0
+          },
+          {
+            id: 'light-drawer-audit-expanded',
+            selector: '.drawer .insights-section[data-dom-key="drawer-insights"]',
+            count: 1,
+            attrs: { 'data-insights-audit-expanded': 'true' }
+          },
           {
             id: 'light-drawer-audit-head-en',
             selector: '.drawer .insights-audit-head',
@@ -419,9 +431,36 @@ export function buildLightThemeAndEn() {
               'Audit, Skills & Time',
               '1 stage',
               '3 skills',
+              '2 long reads',
               '25m elapsed (7m in workers)'
             ],
-            textNotIncludes: ['em workers', 'corridos', 'active in tools', 'tempo ']
+            textNotIncludes: ['em workers', 'corridos', 'active in tools', 'tempo ', 'Auditoria']
+          },
+          {
+            id: 'light-drawer-kpi-cards-en',
+            selector: '.drawer .insights-kpi-strip .insights-kpi-card',
+            count: 3
+          },
+          {
+            id: 'light-drawer-kpi-slicing-en',
+            selector: '.drawer [data-dom-key="drawer-insights-triage"]',
+            count: 1,
+            textIncludes: ['Slicing', '1 stage · 1 worker', 'No formal manifesto'],
+            textNotIncludes: ['Fatiamento']
+          },
+          {
+            id: 'light-drawer-kpi-skills-en',
+            selector: '.drawer [data-dom-key="drawer-insights-skills-kpi"]',
+            count: 1,
+            textIncludes: ['Skills', '1 / 2 read', '50% adherence · 1 reader'],
+            textNotIncludes: ['aderência', 'lidas', 'lida']
+          },
+          {
+            id: 'light-drawer-kpi-files-en',
+            selector: '.drawer [data-dom-key="drawer-insights-files-kpi"]',
+            count: 1,
+            textIncludes: ['Files > 50 KB', '1 truncated', '2 long reads · OpenCode cutoff: 50 KB'],
+            textNotIncludes: ['Arquivos', 'truncado', 'Corte']
           },
           {
             id: 'light-drawer-skills-en',
@@ -429,18 +468,33 @@ export function buildLightThemeAndEn() {
             count: 1,
             textIncludes: [
               'Skills (Prescribed vs. Read)',
-              'Read ✓',
-              'Unread ○',
-              'Extra'
+              '✓ clean-code',
+              '○ verify-changes',
+              '✓ extra-docs',
+              'Unread'
             ],
-            textNotIncludes: ['grep', 'rg', 'Prescritas', 'Lidas']
+            textNotIncludes: ['grep', 'rg', 'Prescritas', 'Lidas', 'Read ✓', 'Unread ○']
           },
           {
             id: 'light-drawer-skill-names-en',
-            selector: '.drawer .insights-skill-list .insights-skill-name',
+            selector: '.drawer .insights-skills-wrap .insights-skill-name',
             count: 3,
             textIncludes: ['clean-code', 'verify-changes', 'extra-docs'],
             textNotIncludes: ['grep', 'rg']
+          },
+          {
+            id: 'light-drawer-reader-badges-en',
+            selector: '.drawer [data-dom-key="drawer-insights-skills"] .insights-reader-badge.is-worker',
+            count: 2,
+            textIncludes: ['W#1'],
+            attrs: { 'data-audit-reader-kind': 'worker' }
+          },
+          {
+            id: 'light-drawer-long-reads-en',
+            selector: '.drawer [data-dom-key="drawer-insights-long-reads"] .insights-long-row',
+            count: 2,
+            textIncludes: ['53 KB', '22 KB', 'Truncated', 'OK'],
+            textNotIncludes: ['Truncado', 'truncado']
           },
           {
             id: 'light-drawer-time-en',
@@ -448,13 +502,23 @@ export function buildLightThemeAndEn() {
             count: 1,
             textIncludes: [
               'Time distribution',
+              '100% over effective time',
               'In progress',
               'Coordination',
               '28.0%',
               '72.0%',
-              'Pending: Validator · CI'
+              'Waiting:',
+              'Validator',
+              'CI'
             ],
-            textNotIncludes: ['Pendentes', '— no data', 'em workers']
+            textNotIncludes: ['Pendentes', '— no data', 'em workers', 'Aguardando']
+          },
+          {
+            id: 'light-drawer-gantt-label-en',
+            selector: '.drawer .exec-graph-gantt .exec-graph-gantt-label',
+            count: 1,
+            textIncludes: ['R1 · Worker #1'],
+            textNotIncludes: ['4..']
           },
           {
             id: 'light-drawer-gantt-row-green-en',
@@ -468,6 +532,30 @@ export function buildLightThemeAndEn() {
             selector:
               '.drawer [data-exec-gantt-row="worker:ctx_ui153_platform_w1"] .exec-graph-gantt-bar.tone-green:not(.is-alert)',
             count: 1
+          },
+          {
+            id: 'light-drawer-gantt-no-native-title',
+            selector: '.drawer .exec-graph-gantt [title], .drawer .exec-graph-gantt[title]',
+            maxCount: 0
+          }
+        ]
+      },
+      {
+        id: 'drawer-inspector-en',
+        clicks: ['.drawer [data-exec-graph-node="worker:ctx_ui153_platform_w1"]'],
+        waitFor: '.drawer [data-exec-inspector-node="worker:ctx_ui153_platform_w1"]',
+        checks: [
+          {
+            id: 'light-drawer-inspector-hint-open',
+            selector: '.drawer [data-exec-inspector-hint="1"]',
+            count: 1,
+            attrs: { 'data-inspector-open': 'true' }
+          },
+          {
+            id: 'light-drawer-inspector-no-legacy-tooltip',
+            selector:
+              '.drawer .exec-gantt-tooltip, .drawer [data-exec-gantt-tooltip], .drawer [data-exec-gantt-tooltip-template]',
+            maxCount: 0
           },
           {
             id: 'light-drawer-inspector-green-en',

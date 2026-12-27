@@ -20,7 +20,7 @@ import {
   BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS,
   CLEAN_TREE_GEOMETRY_SELECTORS,
   GANTT_NARROW_BAR_PCT,
-  GANTT_TOOLTIP_GEOMETRY_VIEWPORTS,
+  GANTT_INSPECTOR_GEOMETRY_VIEWPORTS,
   HOST_FILTER_GEOMETRY_VIEWPORTS,
   HOST_FILTER_TOOLBAR_SELECTORS,
   INSIGHTS_TIME_SUM_TOLERANCE_PCT,
@@ -444,6 +444,157 @@ test('click-contract Item 168: barra RN valida rounds:details, conteúdo, geomet
   ])
   assert.equal(notOpen.ok, false)
   assert.ok(notOpen.issues.some((issue) => issue.message.includes('não abriu')))
+})
+
+test('click-contract Item 188: Inspetor sob demanda (fechado padrão, toggle/close e leitor da Auditoria)', () => {
+  const graphState = (overrides = {}) => ({
+    view: 'graph',
+    pressed: 'graph',
+    selectedNodeId: null,
+    inspectorNodeId: null,
+    inspectorCount: 0,
+    inspectorHasContent: false,
+    inspectorHintCount: 1,
+    inspectorHintOpen: 'false',
+    legacyTooltipCount: 0,
+    graphNodeCount: 8,
+    listRowCount: 0,
+    ...overrides
+  })
+  const openW2 = graphState({
+    selectedNodeId: 'worker:w2',
+    inspectorNodeId: 'worker:w2',
+    inspectorCount: 1,
+    inspectorHasContent: true,
+    inspectorHintOpen: 'true'
+  })
+  const probe = (overrides) =>
+    clickProbe({
+      before: { dropdowns: closed(false).dropdowns, execGraph: graphState() },
+      after: { dropdowns: closed(false).dropdowns, execGraph: graphState() },
+      actions: [],
+      ...overrides
+    })
+
+  const graphWithoutInspector = clickContract([
+    probe({
+      id: 'toggle-graph',
+      kind: 'exec-view-toggle',
+      expected: { view: 'graph' },
+      before: {
+        dropdowns: closed(false).dropdowns,
+        execGraph: graphState({ view: 'list', pressed: 'list', graphNodeCount: 0, listRowCount: 6, inspectorHintCount: 0 })
+      }
+    })
+  ])
+  assert.equal(graphWithoutInspector.ok, true)
+
+  const missingHintOnGraph = clickContract([
+    probe({
+      id: 'toggle-graph',
+      kind: 'exec-view-toggle',
+      expected: { view: 'graph' },
+      before: { dropdowns: closed(false).dropdowns, execGraph: graphState({ view: 'list', pressed: 'list' }) },
+      after: { dropdowns: closed(false).dropdowns, execGraph: graphState({ inspectorHintCount: 0 }) }
+    })
+  ])
+  assert.equal(missingHintOnGraph.ok, false)
+  assert.ok(missingHintOnGraph.issues.some((issue) => issue.message.includes('dica')))
+
+  const openNode = clickContract([
+    probe({
+      id: 'node-w2',
+      kind: 'exec-graph-node',
+      expected: { nodeId: 'worker:w2' },
+      after: { dropdowns: closed(false).dropdowns, execGraph: openW2 }
+    })
+  ])
+  assert.equal(openNode.ok, true)
+
+  const closeToggle = clickContract([
+    probe({
+      id: 'node-w2-close',
+      kind: 'exec-graph-node',
+      expected: { nodeId: 'worker:w2', close: true },
+      before: { dropdowns: closed(false).dropdowns, execGraph: openW2 }
+    })
+  ])
+  assert.equal(closeToggle.ok, true)
+
+  const closeButton = clickContract([
+    probe({
+      id: 'inspector-close',
+      kind: 'exec-inspector-close',
+      selector: '[data-close-exec-inspector="1"]',
+      before: { dropdowns: closed(false).dropdowns, execGraph: openW2 }
+    })
+  ])
+  assert.equal(closeButton.ok, true)
+
+  const readerFocus = clickContract([
+    probe({
+      id: 'audit-reader-w2',
+      kind: 'exec-audit-reader',
+      expected: { nodeId: 'worker:w2' },
+      before: {
+        dropdowns: closed(false).dropdowns,
+        execGraph: graphState({ view: 'list', pressed: 'list', graphNodeCount: 0, listRowCount: 6 })
+      },
+      after: { dropdowns: closed(false).dropdowns, execGraph: openW2 }
+    })
+  ])
+  assert.equal(readerFocus.ok, true)
+
+  const readerWrongNode = clickContract([
+    probe({
+      id: 'audit-reader-w2',
+      kind: 'exec-audit-reader',
+      expected: { nodeId: 'worker:w1' },
+      after: { dropdowns: closed(false).dropdowns, execGraph: openW2 }
+    })
+  ])
+  assert.equal(readerWrongNode.ok, false)
+  assert.ok(readerWrongNode.issues.some((issue) => issue.message.includes('inspetor')))
+
+  const openedDrawer = clickContract([
+    probe({
+      id: 'open-drawer',
+      kind: 'open-item-drawer',
+      expected: { itemNumber: 143 },
+      after: { dropdowns: closed(false).dropdowns, execGraph: graphState() },
+      actions: [
+        action('action:item-insights', { itemNumber: 143 }),
+        action('ui.drawer.open', { open: true, itemTitle: 'Drawer com insights' }, 'ui.drawer')
+      ]
+    })
+  ])
+  assert.equal(openedDrawer.ok, true)
+
+  const drawerWithOpenInspector = clickContract([
+    probe({
+      id: 'open-drawer',
+      kind: 'open-item-drawer',
+      expected: { itemNumber: 143 },
+      after: { dropdowns: closed(false).dropdowns, execGraph: openW2 },
+      actions: [
+        action('action:item-insights', { itemNumber: 143 }),
+        action('ui.drawer.open', { open: true, itemTitle: 'Drawer com insights' }, 'ui.drawer')
+      ]
+    })
+  ])
+  assert.equal(drawerWithOpenInspector.ok, false)
+  assert.ok(drawerWithOpenInspector.issues.some((issue) => issue.message.includes('começar fechado')))
+
+  const legacyTooltip = clickContract([
+    probe({
+      id: 'node-w2',
+      kind: 'exec-graph-node',
+      expected: { nodeId: 'worker:w2' },
+      after: { dropdowns: closed(false).dropdowns, execGraph: { ...openW2, legacyTooltipCount: 1 } }
+    })
+  ])
+  assert.equal(legacyTooltip.ok, false)
+  assert.ok(legacyTooltip.issues.some((issue) => issue.message.includes('.exec-gantt-tooltip legado')))
 })
 
 test('Item 168 S5 compacto: fixture rica < 100 KiB e reidrata avatares/Base + Δ no painel', () => {

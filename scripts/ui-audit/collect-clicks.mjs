@@ -124,7 +124,11 @@ async function readExecGraphState(page) {
         pressed: null,
         selectedNodeId: null,
         inspectorNodeId: null,
+        inspectorCount: 0,
         inspectorHasContent: false,
+        inspectorHintCount: 0,
+        inspectorHintOpen: null,
+        legacyTooltipCount: 0,
         graphNodeCount: 0,
         listRowCount: 0
       }
@@ -136,17 +140,26 @@ async function readExecGraphState(page) {
     const graphEl = drawer.querySelector('[data-exec-graph]')
     const selectedNodeId = graphEl ? graphEl.getAttribute('data-exec-graph-selected') || null : null
     const graphView = graphEl ? graphEl.getAttribute('data-exec-graph-view') || null : null
-    const inspector = drawer.querySelector('[data-exec-inspector]')
+    const inspectors = drawer.querySelectorAll('[data-exec-inspector]')
+    const inspector = inspectors[0] ?? null
     const inspectorNodeId = inspector ? inspector.getAttribute('data-exec-inspector-node') || null : null
     const inspectorText = inspector ? (inspector.textContent || '').replace(/\s+/g, ' ').trim() : ''
+    const hints = drawer.querySelectorAll('[data-exec-inspector-hint="1"]')
+    const hintEl = hints[0] ?? null
     return {
       view,
       pressed,
       graphView,
       selectedNodeId,
       inspectorNodeId,
+      inspectorCount: inspectors.length,
       inspectorHasContent: inspectorText.length > 0,
       inspectorTextSample: inspectorText.slice(0, 120),
+      inspectorHintCount: hints.length,
+      inspectorHintOpen: hintEl ? hintEl.getAttribute('data-inspector-open') : null,
+      legacyTooltipCount: drawer.querySelectorAll(
+        '.exec-gantt-tooltip, [data-exec-gantt-tooltip], template[data-exec-gantt-tooltip-template]'
+      ).length,
       graphNodeCount: drawer.querySelectorAll('[data-exec-graph-node]').length,
       chainChipCount: drawer.querySelectorAll('[data-exec-graph-chain-chip="1"]').length,
       ganttRowCount: drawer.querySelectorAll('[data-exec-gantt-row]').length,

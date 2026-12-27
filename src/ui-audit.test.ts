@@ -20,7 +20,7 @@ import {
   BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS,
   CLEAN_TREE_GEOMETRY_SELECTORS,
   GANTT_NARROW_BAR_PCT,
-  GANTT_TOOLTIP_GEOMETRY_VIEWPORTS,
+  GANTT_INSPECTOR_GEOMETRY_VIEWPORTS,
   HOST_FILTER_GEOMETRY_VIEWPORTS,
   HOST_FILTER_TOOLBAR_SELECTORS,
   INSIGHTS_TIME_SUM_TOLERANCE_PCT,
@@ -177,7 +177,7 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   const scenario = loadScenarios().find((entry) => entry.id === 'drawer-item-insights')
   assert.ok(scenario)
   assert.equal(scenario.width, NARROW_WIDTH)
-  assert.deepEqual(scenario.drawerViewports, [NARROW_WIDTH, 440, 520, DRAWER_MID_WIDTH, WIDE_WIDTH])
+  assert.deepEqual(scenario.drawerViewports, [NARROW_WIDTH, 520, DRAWER_MID_WIDTH, WIDE_WIDTH])
   assertJsonPure(scenario.itemInsights)
   assertJsonPure(scenario.itemInsightsByNumber)
 
@@ -284,7 +284,7 @@ test('fixtures: drawer-item-insights cobre o Drawer redesenhado, checklist 1/2 e
   assert.equal(scenario.assets.assetsVersion, 's5-ui143')
   assert.equal(scenario.assets.bots['bot-orca-insights'].avatar, 'assets/bot-mascots/D1.svg')
   assert.ok(scenario.setup.clickAfterProbes.includes('[data-toggle-drawer-done="1"]'))
-  assert.ok(scenario.setup.clickAfterProbes.includes('[data-toggle-drawer-audit="1"]'))
+  assert.equal(scenario.setup.clickAfterProbes.includes('[data-toggle-drawer-audit="1"]'), false)
   assert.deepEqual(scenario.expectedBotIds, ['bot-orca-insights', 'bot-orca-dev', 'bot-orca-validador'])
   assert.ok(scenario.checks.some((check) => check.id === 'drawer-participants-cell'))
   assert.ok(scenario.checks.some((check) => check.id === 'drawer-exec-handoff-card'))

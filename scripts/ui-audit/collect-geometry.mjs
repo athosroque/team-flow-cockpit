@@ -172,10 +172,21 @@ export async function collectCssGeometryData(page, viewportLabel, selectors) {
       for (const phase of document.querySelectorAll('#drawer .exec-graph-gantt-phase')) {
         addOverflowEntry('.drawer .exec-graph-gantt-phase', phase)
       }
-      for (const tooltip of document.querySelectorAll('#drawer .exec-gantt-tooltip')) {
-        addOverflowEntry('.drawer .exec-gantt-tooltip', tooltip)
-        for (const line of tooltip.querySelectorAll('.exec-gantt-tooltip-line')) {
-          addOverflowEntry('.drawer .exec-gantt-tooltip-line', line)
+      for (const selector of [
+        '.drawer .exec-inspector-body',
+        '.drawer .insights-audit-body',
+        '.drawer .insights-kpi-strip',
+        '.drawer .insights-kpi-card',
+        '.drawer .insights-subpanel',
+        '.drawer .insights-skills-wrap',
+        '.drawer .insights-skill-chip',
+        '.drawer .insights-long-row',
+        '.drawer .insights-time-bar',
+        '.drawer .insights-time-pills',
+        '.drawer .insights-pending-row'
+      ]) {
+        for (const el of document.querySelectorAll(`#drawer ${selector.replace('.drawer ', '')}`)) {
+          addOverflowEntry(selector, el)
         }
       }
       addOverflowEntry(
@@ -465,36 +476,34 @@ export async function collectCssGeometryData(page, viewportLabel, selectors) {
           'drawer-insights-audit-body',
           drawerInsights.querySelector(':scope > .insights-audit-body')
         )
-        for (const block of drawerInsights.querySelectorAll(
-          ':scope > .insights-block, :scope > .insights-audit-body > .insights-block'
-        )) {
-          const blockKey = (block.getAttribute('data-dom-key') || 'block').replace(/^drawer-insights-/, '')
-          addGroup(`drawer-insights-block:${blockKey}`, block)
-          const head = block.querySelector(':scope > .insights-block-head')
-          if (head) addGroup(`drawer-insights-head:${blockKey}`, head)
-          const triageMeta = block.querySelector(':scope > .insights-triage-meta')
-          if (triageMeta) addGroup(`drawer-insights-triage-meta:${blockKey}`, triageMeta)
-          for (const list of block.querySelectorAll(
-            ':scope > .insights-stage-list, :scope > .insights-skill-list, :scope > .insights-long-list, :scope > .insights-subblock > .insights-long-list, :scope > .insights-time-legend, :scope > .insights-time-bar'
-          )) {
-            const listKey = (labelOf(list).match(/\.[\w-]+/) || ['list'])[0]
-            addGroup(`drawer-insights-list:${blockKey}:${listKey}`, list)
+        const kpiStrip = drawerInsights.querySelector('.insights-kpi-strip')
+        if (kpiStrip && isVisible(kpiStrip)) {
+          addGroup('drawer-insights-kpi-strip', kpiStrip)
+          for (const card of kpiStrip.querySelectorAll(':scope > .insights-kpi-card')) {
+            addGroup(`drawer-insights-kpi:${card.getAttribute('data-dom-key') || 'kpi'}`, card)
           }
         }
-        for (const row of drawerInsights.querySelectorAll('.insights-stage-row')) {
-          addGroup(`drawer-insights-stage-row:${labelOf(row).slice(0, 60)}`, row)
-        }
-        for (const row of drawerInsights.querySelectorAll('.insights-skill-row')) {
-          const key = (row.querySelector('.insights-skill-name')?.textContent || labelOf(row)).trim().slice(0, 40)
-          addGroup(`drawer-insights-skill-row:${key}`, row)
-          addGroup(`drawer-insights-skill-badges:${key}`, row.querySelector('.insights-badges'))
-        }
-        for (const row of drawerInsights.querySelectorAll('.insights-long-row')) {
-          addGroup(`drawer-insights-long-row:${labelOf(row).slice(0, 60)}`, row)
-        }
-        for (const row of drawerInsights.querySelectorAll('.insights-time-row')) {
-          const key = row.getAttribute('data-time-bucket') || labelOf(row).slice(0, 40)
-          addGroup(`drawer-insights-time-row:${key}`, row)
+        for (const panel of drawerInsights.querySelectorAll('.insights-subpanel')) {
+          if (!isVisible(panel)) continue
+          const key = panel.getAttribute('data-dom-key') || 'subpanel'
+          addGroup(`drawer-insights-subpanel:${key}`, panel)
+          addGroup(`drawer-insights-head:${key}`, panel.querySelector(':scope > .insights-subpanel-head'))
+          const skillsWrap = panel.querySelector('.insights-skills-wrap')
+          if (skillsWrap) {
+            addGroup('drawer-insights-skills-wrap', skillsWrap)
+            for (const chip of skillsWrap.querySelectorAll('.insights-skill-chip')) {
+              addGroup(`drawer-insights-skill-chip:${labelOf(chip).slice(0, 40)}`, chip)
+            }
+          }
+          const longList = panel.querySelector('.insights-long-list')
+          if (longList) {
+            addGroup('drawer-insights-long-list', longList)
+            for (const row of longList.querySelectorAll('.insights-long-row')) {
+              addGroup(`drawer-insights-long-row:${labelOf(row).slice(0, 40)}`, row)
+            }
+          }
+          addGroup(`drawer-insights-pills:${key}`, panel.querySelector('.insights-time-pills'))
+          addGroup(`drawer-insights-pending:${key}`, panel.querySelector('.insights-pending-row'))
         }
         addGroup('drawer-insights-notes', drawerInsights.querySelector('.insights-notes'))
       }
@@ -667,38 +676,10 @@ export async function collectCssGeometryData(page, viewportLabel, selectors) {
       const ganttTheme = document.documentElement.getAttribute('data-ui-audit-theme') || ''
       for (const ganttEl of document.querySelectorAll('#drawer .exec-graph-gantt')) {
         if (!isVisible(ganttEl)) continue
-        const tooltipEls = Array.from(
-          ganttEl.querySelectorAll(':scope > .exec-gantt-tooltip[data-exec-gantt-tooltip="1"]')
+        const legacyTooltips = Array.from(
+          ganttEl.querySelectorAll('.exec-gantt-tooltip, [data-exec-gantt-tooltip]')
         ).filter(isVisible)
-        const tooltipEl = tooltipEls[0] ?? null
-        let tooltip = null
-        if (tooltipEl) {
-          const lines = Array.from(tooltipEl.querySelectorAll('.exec-gantt-tooltip-line')).filter(isVisible)
-          const occupiedRects = []
-          for (const child of Array.from(ganttEl.children)) {
-            if (child === tooltipEl || child.tagName === 'TEMPLATE' || !isVisible(child)) continue
-            occupiedRects.push({ label: labelOf(child), rect: rectOf(child) })
-          }
-          tooltip = {
-            selector: '.drawer .exec-graph-gantt > .exec-gantt-tooltip',
-            nodeId: tooltipEl.getAttribute('data-tooltip-node') || '',
-            role: tooltipEl.getAttribute('role') || '',
-            ariaLive: tooltipEl.getAttribute('aria-live') || '',
-            hasInlineHandler: Array.from(tooltipEl.attributes).some((attr) => /^on/i.test(attr.name)),
-            nativeTitle: tooltipEl.hasAttribute('title'),
-            rect: rectOf(tooltipEl),
-            clientWidth: tooltipEl.clientWidth,
-            scrollWidth: tooltipEl.scrollWidth,
-            lines: lines.map((line) => ({ label: labelOf(line), rect: rectOf(line) })),
-            occupiedRects
-          }
-        }
-        const templates = Array.from(
-          ganttEl.querySelectorAll(':scope > template[data-exec-gantt-tooltip-template]')
-        )
-        const templateKeys = templates.map(
-          (template) => template.getAttribute('data-exec-gantt-tooltip-template') || ''
-        )
+        const templates = ganttEl.querySelectorAll('template[data-exec-gantt-tooltip-template]')
         const nativeTitles = []
         if (ganttEl.hasAttribute('title')) {
           nativeTitles.push({ selector: '.exec-graph-gantt', title: ganttEl.getAttribute('title') || '' })
@@ -757,12 +738,62 @@ export async function collectCssGeometryData(page, viewportLabel, selectors) {
           viewportWidth: window.innerWidth,
           rowCount: ganttEl.querySelectorAll('[data-exec-gantt-row]').length,
           templateCount: templates.length,
-          templateKeys,
-          tooltipCount: tooltipEls.length,
-          tooltip,
+          tooltipCount: legacyTooltips.length,
           nativeTitles,
           bars,
           labels
+        })
+      }
+
+      const inspectorStates = []
+      const dagEl = document.querySelector('#drawer [data-exec-graph]')
+      if (dagEl && isVisible(dagEl)) {
+        const drawerRect = rectOf(document.getElementById('drawer'))
+        const dagRect = rectOf(dagEl)
+        const hintEls = Array.from(
+          document.querySelectorAll('#drawer [data-exec-inspector-hint="1"]')
+        ).filter(isVisible)
+        const hintEl = hintEls[0] ?? null
+        const inspectorEls = Array.from(
+          dagEl.querySelectorAll('[data-exec-inspector="1"]')
+        ).filter(isVisible)
+        const inspectorEl = inspectorEls[0] ?? null
+        let inspector = null
+        if (inspectorEl) {
+          const occupiedRects = []
+          for (const child of Array.from(dagEl.children)) {
+            if (child === inspectorEl || !isVisible(child)) continue
+            const childStyle = getComputedStyle(child)
+            if (childStyle.position === 'absolute' || childStyle.position === 'fixed') continue
+            occupiedRects.push({ label: labelOf(child), rect: rectOf(child) })
+          }
+          const bodyEl = inspectorEl.querySelector('.exec-inspector-body')
+          inspector = {
+            nodeId: inspectorEl.getAttribute('data-exec-inspector-node') || '',
+            kind: inspectorEl.getAttribute('data-exec-inspector-kind') || '',
+            rect: rectOf(inspectorEl),
+            clientWidth: inspectorEl.clientWidth,
+            scrollWidth: inspectorEl.scrollWidth,
+            bodyOverflow: bodyEl ? bodyEl.scrollWidth > bodyEl.clientWidth + 2 : false,
+            hasInlineHandler: Array.from(inspectorEl.attributes).some((attr) => /^on/i.test(attr.name)),
+            lines: Array.from(inspectorEl.children)
+              .filter(isVisible)
+              .map((line) => ({ label: labelOf(line), rect: rectOf(line) })),
+            occupiedRects
+          }
+        }
+        inspectorStates.push({
+          viewport,
+          theme: ganttTheme,
+          selector: '#drawer [data-exec-graph]',
+          dagRect,
+          drawerRect,
+          viewportWidth: window.innerWidth,
+          hintCount: hintEls.length,
+          hintOpen: hintEl ? hintEl.getAttribute('data-inspector-open') ?? '' : '',
+          hintText: (hintEl?.textContent ?? '').replace(/\s+/g, ' ').trim(),
+          inspectorCount: inspectorEls.length,
+          inspector
         })
       }
 
@@ -781,6 +812,7 @@ export async function collectCssGeometryData(page, viewportLabel, selectors) {
         treeContinuity,
         workerTreeStatus,
         ganttBlocks,
+        inspectorStates,
         participantSteps,
         insightsTimeBars,
         topBarLines
