@@ -12,6 +12,7 @@ import {
   evaluateBotCardVisibilityGeometry,
   evaluateClickContract,
   evaluateCssGeometry,
+  evaluateFocusModeGeometry,
   evaluateHostFilterGeometry,
   evaluateI18nPayload,
   evaluateTopBarGeometry,
@@ -96,6 +97,19 @@ export async function runScenario(browser, origin, scenario, outDir) {
       }
     })
     await page.clock.setFixedTime(new Date(scenario.nowMs))
+    const localStorageSeed = scenario.setup?.localStorage
+    if (localStorageSeed && typeof localStorageSeed === 'object') {
+      const entries = Object.entries(localStorageSeed).filter(
+        ([key, value]) => typeof key === 'string' && key.length > 0 && typeof value === 'string'
+      )
+      if (entries.length > 0) {
+        await page.addInitScript((seedEntries) => {
+          try {
+            for (const [key, value] of seedEntries) window.localStorage.setItem(key, value)
+          } catch {}
+        }, entries)
+      }
+    }
     await page.goto(`${origin}/src/panel.html?scenario=${encodeURIComponent(scenario.id)}`, {
       waitUntil: 'load',
       timeout: 20_000
@@ -342,7 +356,8 @@ export async function runScenario(browser, origin, scenario, outDir) {
       inspectorStates: cssParts.flatMap((part) => part.inspectorStates ?? []),
       participantSteps: cssParts.flatMap((part) => part.participantSteps ?? []),
       insightsTimeBars: cssParts.flatMap((part) => part.insightsTimeBars ?? []),
-      topBarLines: cssParts.flatMap((part) => part.topBarLines ?? [])
+      topBarLines: cssParts.flatMap((part) => part.topBarLines ?? []),
+      focusModeGeometry: cssParts.flatMap((part) => part.focusModeGeometry ?? [])
     }
     const baseGeometry = evaluateCssGeometry(combined)
     const hostFilterGeometry = evaluateHostFilterGeometry({
@@ -372,18 +387,31 @@ export async function runScenario(browser, origin, scenario, outDir) {
       selectors: scenario.visibilityGeometrySelectors ?? [],
       viewports: visibilityViewports
     })
+    const focusModeGeometry = evaluateFocusModeGeometry({
+      entries: combined.focusModeGeometry,
+      viewports: visibilityViewports,
+      theme: scenario.theme,
+      requireFullCoverage: scenario.focusModeAudit === true
+    })
     cssResult = {
       ...baseGeometry,
-      ok: baseGeometry.ok && hostFilterGeometry.ok && topbarGeometry.ok && visibilityGeometry.ok,
+      ok:
+        baseGeometry.ok &&
+        hostFilterGeometry.ok &&
+        topbarGeometry.ok &&
+        visibilityGeometry.ok &&
+        focusModeGeometry.ok,
       issues: [
         ...baseGeometry.issues,
         ...hostFilterGeometry.issues,
         ...topbarGeometry.issues,
-        ...visibilityGeometry.issues
+        ...visibilityGeometry.issues,
+        ...focusModeGeometry.issues
       ],
       hostFilterGeometry,
       topbarGeometry,
       visibilityGeometry,
+      focusModeGeometry,
       viewports: cssViewports
     }
   } catch (error) {

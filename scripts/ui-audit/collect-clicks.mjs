@@ -115,6 +115,56 @@ async function readDropdownState(page) {
   })
 }
 
+async function readFocusState(page) {
+  return page.evaluate(() => {
+    const textOf = (el) => (el?.textContent || '').replace(/\s+/g, ' ').trim()
+    const switchEl = document.querySelector('.focus-switch[data-toggle-focus-mode]')
+    const summaryEl = document.querySelector('.bots-head-row .bots-counter')
+    const gridCards = Array.from(document.querySelectorAll('.bots-grid .bot-card[data-bot-card]'))
+    const compactPending = Array.from(
+      document.querySelectorAll('.bots-grid .bot-focus-pending-row[data-focus-pending-row]')
+    )
+    const expandedPending = Array.from(
+      document.querySelectorAll('.bots-grid .bot-card.bot-focus-pending-expanded')
+    )
+    const restDrawer = document.querySelector('[data-focus-rest-drawer="1"]')
+    const restToggle = restDrawer?.querySelector('[data-toggle-focus-rest-drawer]') ?? null
+    const restBody = restDrawer?.querySelector('[data-focus-rest-drawer-body="1"]') ?? null
+    const gridHomeToggles = Array.from(document.querySelectorAll('.bots-grid .bot-home-collapse-toggle'))
+    return {
+      present: Boolean(switchEl),
+      checked: switchEl ? switchEl.getAttribute('aria-checked') === 'true' : null,
+      switchText: textOf(switchEl),
+      summary: textOf(summaryEl),
+      gridIds: gridCards.map((card) => card.getAttribute('data-bot-card') || '').filter(Boolean),
+      compactPendingIds: compactPending
+        .map((card) => card.getAttribute('data-bot-card') || '')
+        .filter(Boolean),
+      expandedPendingIds: expandedPending
+        .map((card) => card.getAttribute('data-bot-card') || '')
+        .filter(Boolean),
+      restDrawerPresent: Boolean(restDrawer),
+      restToggleExpanded: restToggle ? restToggle.getAttribute('aria-expanded') === 'true' : null,
+      restToggleText: textOf(restToggle),
+      restBodyOpen: Boolean(restBody),
+      restBodyIds: restBody
+        ? Array.from(restBody.querySelectorAll('.bot-card[data-bot-card]'))
+            .map((card) => card.getAttribute('data-bot-card') || '')
+            .filter(Boolean)
+        : [],
+      homeIdleCollapsedCount: gridHomeToggles.filter(
+        (toggle) =>
+          toggle.getAttribute('aria-expanded') === 'false' &&
+          textOf(toggle).includes('Home (ociosa)')
+      ).length,
+      homeExpandedCount: document.querySelectorAll('.bots-grid .bot-home-collapse-body').length,
+      hiddenLegacyCount: document.querySelectorAll(
+        '.focus-hidden, .focus-hidden-count, [data-focus-hidden-count], [data-focus-hidden]'
+      ).length
+    }
+  })
+}
+
 async function readExecGraphState(page) {
   return page.evaluate(() => {
     const drawer = document.getElementById('drawer')
@@ -201,6 +251,7 @@ export async function runClickProbes(page, scenarioId) {
     }
     const before = await readDropdownState(page)
     const beforeGraph = await readExecGraphState(page)
+    const beforeFocus = await readFocusState(page)
     let clickError = null
     try {
       await page.click(spec.selector, { timeout: 5_000 })
@@ -213,6 +264,7 @@ export async function runClickProbes(page, scenarioId) {
     }
     const after = await readDropdownState(page)
     const afterGraph = await readExecGraphState(page)
+    const afterFocus = await readFocusState(page)
     const actions = await page.evaluate(() =>
       Array.isArray(window.__uiAuditActions)
         ? window.__uiAuditActions.map((entry) => ({
@@ -224,8 +276,8 @@ export async function runClickProbes(page, scenarioId) {
     )
     probes.push({
       ...spec,
-      before: { dropdowns: before, execGraph: beforeGraph },
-      after: { dropdowns: after, execGraph: afterGraph },
+      before: { dropdowns: before, execGraph: beforeGraph, focus: beforeFocus },
+      after: { dropdowns: after, execGraph: afterGraph, focus: afterFocus },
       actions,
       ...(clickError ? { clickError } : {})
     })

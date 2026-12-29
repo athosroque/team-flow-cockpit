@@ -98,7 +98,7 @@
   --tf-accent-bd: color-mix(in srgb, var(--tf-wait) 36%, var(--tf-border));
   --tf-focus-accent: #818cf8;
   --tf-focus-accent-strong: #a5b4fc;
-  --tf-focus-accent-ink: color-mix(in srgb, var(--tf-focus-accent-strong) 55%, var(--tf-fg));
+  --tf-focus-accent-ink: color-mix(in srgb, var(--tf-focus-accent-strong) 40%, var(--tf-fg));
   --tf-ctx-track: color-mix(in srgb, var(--tf-fg) 14%, var(--tf-border));
 }
 

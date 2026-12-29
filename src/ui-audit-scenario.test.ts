@@ -17,10 +17,12 @@ const SCENARIO_IDS = [
   'narrow-vs-wide',
   'light-theme-and-en',
   'drawer-item-insights',
-  'bot-card-visibility'
+  'bot-card-visibility',
+  'focus-mode-idle',
+  'focus-mode-running'
 ]
 
-test('ui-audit --scenario: ausente seleciona todos os 8 cenários e mantém mosaico', () => {
+test('ui-audit --scenario: ausente seleciona todos os 10 cenários e mantém mosaico', () => {
   const scenarios = loadScenarios()
   assert.deepEqual(scenarios.map((scenario) => scenario.id), SCENARIO_IDS)
   const args = parseArgs([], SCENARIO_IDS)

@@ -39,3 +39,14 @@ export { getClickProbes, getRoundDetailProbes } from './ui-audit-checks/click-pr
 export { evaluateClickContract } from './ui-audit-checks/click-contract.mjs'
 export { evaluateCssGeometry } from './ui-audit-checks/css-geometry.mjs'
 export { evaluateHostFilterGeometry, evaluateTopBarGeometry, evaluateBotCardVisibilityGeometry } from './ui-audit-checks/geometry-views.mjs'
+export {
+  FOCUS_MODE_CONTRAST_MIN,
+  FOCUS_MODE_CONTRAST_SELECTORS,
+  FOCUS_MODE_GEOMETRY_VIEWPORTS,
+  FOCUS_MODE_PENDING_ROW_MAX_HEIGHT_PX,
+  FOCUS_MODE_REQUIRED_GEOMETRY_SELECTORS,
+  contrastRatio,
+  evaluateFocusModeGeometry,
+  parseCssColor,
+  relativeLuminance
+} from './ui-audit-checks/focus-mode.mjs'
