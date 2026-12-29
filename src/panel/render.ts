@@ -50,7 +50,7 @@ export function refreshRelativeTimes(): void {
         el.textContent = label
         continue
       }
-      el.textContent =
+      const relativeLabel =
         kind === 'compact'
           ? formatAgeCompact(at, now) || '—'
           : kind === 'elapsed'
@@ -58,6 +58,8 @@ export function refreshRelativeTimes(): void {
             : kind === 'measure'
               ? formatRelativeAgoMinute(at, now) || '—'
               : relativeAgo(at, now)
+      el.textContent =
+        activePanelLocale() === 'en' ? translateUiTextToEnglish(relativeLabel) : relativeLabel
     }
     for (const el of container.querySelectorAll<HTMLElement>('[data-sys-measure-at]')) {
       const at = Number(el.dataset.sysMeasureAt)

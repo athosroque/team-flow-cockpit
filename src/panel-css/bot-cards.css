@@ -63,6 +63,7 @@
 
 /* ---------- Opção B: cards de bots fiéis ao atual corrigido ---------- */
 .bots-head-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; width: 100%; min-width: 0; }
+.bots-head-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; max-width: 100%; margin-left: auto; }
 .bots-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 10px; color: var(--tf-muted); }
 .bot-legend-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .bot-swatch { width: 9px; height: 9px; border-radius: 2px; display: inline-block; flex: 0 0 auto; }

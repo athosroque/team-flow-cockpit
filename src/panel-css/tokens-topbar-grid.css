@@ -96,6 +96,9 @@
   --tf-accent-ink: var(--tf-wait-ink);
   --tf-accent-bg: color-mix(in srgb, var(--tf-wait) 13%, transparent);
   --tf-accent-bd: color-mix(in srgb, var(--tf-wait) 36%, var(--tf-border));
+  --tf-focus-accent: #818cf8;
+  --tf-focus-accent-strong: #a5b4fc;
+  --tf-focus-accent-ink: color-mix(in srgb, var(--tf-focus-accent-strong) 55%, var(--tf-fg));
   --tf-ctx-track: color-mix(in srgb, var(--tf-fg) 14%, var(--tf-border));
 }
 
@@ -408,8 +411,6 @@ html, body {
 .bots-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
 .bots-counter { font-size: 11px; color: var(--tf-muted); }
 .bots-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
-.focus-toggle { padding: 3px 8px; font-size: 10px; }
-.focus-hidden { padding: 3px 8px; font-size: 10px; font-variant-numeric: tabular-nums; }
 .bot-compact-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
 .bot-compact-toggle {
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; flex: 1 1 auto; min-width: 0;

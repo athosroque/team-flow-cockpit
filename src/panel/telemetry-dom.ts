@@ -85,6 +85,8 @@ export function currentViewKey(snap: TelemetrySnapshot): string {
     panelState.botStateFilter,
     panelState.hostFilter,
     panelState.focusMode,
+    [...panelState.expandedFocusPendingBots].sort(),
+    panelState.focusRestDrawerOpen,
     panelState.filtersDrawerOpen,
     panelState.esteiraVisibility,
     [...panelState.expandedIdleBots].sort(),
@@ -466,6 +468,9 @@ export function updateBotCardCollapseDom(snap: TelemetrySnapshot): void {
   for (const card of panelState.root.querySelectorAll<HTMLElement>('[data-bot-card]')) {
     const bot = botsById.get(card.dataset.botCard ?? '')
     if (!bot) continue
+    if (card.hasAttribute('data-focus-pending-row') && card.dataset.focusDensity === 'compact') {
+      continue
+    }
     const activity = cardActivityFor(bot, now, locale)
     const contextRing = buildContextRingModel(bot.chatRounds, botEffectiveContextCap(bot))
     const homeCollapse = deriveBotCardHomeCollapse({ bot, activity, contextRing, locale })
@@ -844,6 +849,9 @@ export function updateBotCardActivityDom(snap: TelemetrySnapshot): void {
       syncActivityTone(target, activity.priorityTone)
     }
     syncBotCardVisualDom(card, visual)
+    if (card.hasAttribute('data-focus-pending-row') && card.dataset.focusDensity === 'compact') {
+      continue
+    }
     const head = card.querySelector<HTMLElement>('[data-bot-activity-head]')
     if (head) {
       patchSlotHtml(head, botCardActivityHeadInnerHtml(bot, activity, now), translate)

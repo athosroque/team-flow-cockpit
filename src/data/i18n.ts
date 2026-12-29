@@ -56,6 +56,13 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/^(\d+)\s+no backlog · Sem itens no filtro atual\.$/, '$1 in backlog · No items match the current filter.')
     .replace(/^Abrir Backlog \((\d+)\) →$/, 'Open Backlog ($1) →')
     .replace(/^(\d+)\s+ocultos?$/, '$1 hidden')
+    .replace(/^(\d+)\s+rodando$/, '$1 running')
+    .replace(/^(\d+)\s+com pendência$/, '$1 with pending')
+    .replace(/^(\d+)\s+em repouso$/, '$1 resting')
+    .replace(/^(\d+)\s+bots?\s+em repouso$/, (_match, count: string) => {
+      const total = Number(count)
+      return total === 1 ? '1 bot resting' : `${count} bots resting`
+    })
     .replace(/^(\d+)\s+de\s+(\d+)\s+visíveis\s+·\s+(\d+)\s+itens abertos$/, '$1 of $2 visible · $3 open items')
     .replace(/^●\s+Pendências que dependem de\s+você$/i, '● Waiting on you')
     .replace(/^●\s+Pendências que dependem de\s+(.+)$/, '● Waiting on $1')
@@ -153,6 +160,16 @@ export function translateUiTextToEnglish(text: string): string {
     .replace(/^Sem tokens locais desta sessão de validação$/, 'No local tokens for this validation session')
     .replace(/^Chat sem sessão$/, 'No session chat')
     .replace(/^há (\d+)([smhd])$/, '$1$2 ago')
+    .replace(/^(\d+)\s+bots?\s+em repouso\s+·\s+(.+?)\s+e\s+\+(\d+)$/, (_match, count: string, names: string, extra: string) => {
+      const total = Number(count)
+      const header = total === 1 ? '1 bot resting' : `${count} bots resting`
+      return `${header} · ${names} and +${extra}`
+    })
+    .replace(/^(\d+)\s+bots?\s+em repouso\s+·\s+(.+)$/, (_match, count: string, names: string) => {
+      const total = Number(count)
+      const header = total === 1 ? '1 bot resting' : `${count} bots resting`
+      return `${header} · ${names}`
+    })
     .replace(/^Estratégia: (.+)$/, 'Strategy: $1')
     .replace(/^Modelo real: (.+)$/, 'Actual model: $1')
     .replace(/^Pico de contexto: (.+)$/, 'Context peak: $1')

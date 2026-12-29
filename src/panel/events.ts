@@ -77,7 +77,7 @@ export function bindPanelEvents(): void {
   panelState.drawer.addEventListener('error', handleImageError, true)
 
   const DRAG_START_BLOCK_SELECTOR =
-    'button, a, input, select, textarea, code, .thread-body, [data-open-item], [data-open-bot], [data-open-workspace], [data-open-worker-workspace], [data-toggle-thread], [data-toggle-chat-parent], [data-toggle-handoff-done]'
+    'button, a, input, select, textarea, code, .thread-body, [data-open-item], [data-open-bot], [data-open-workspace], [data-open-worker-workspace], [data-toggle-thread], [data-toggle-chat-parent], [data-toggle-handoff-done], [data-toggle-focus-pending], [data-toggle-focus-rest-drawer]'
 
   function resetBotCardDraggable(): void {
     panelState.dragArmState = resetBotDragArmState(
@@ -381,8 +381,28 @@ export function bindPanelEvents(): void {
       }
     }
     if (Date.now() - panelState.lastDragEndAt < 150) return
+    const pendingRow = closestElementFromTarget(event.target, '[data-focus-pending-row]')
+    if (pendingRow) {
+      const interactive = closestElementFromTarget(
+        event.target,
+        'button, a, input, select, textarea, [data-open-bot], [data-open-item], [data-select-bot], [data-toggle-focus-pending]'
+      )
+      if (!interactive) {
+        event.stopPropagation?.()
+        const pendingBotId = pendingRow.dataset.focusPendingRow ?? ''
+        if (pendingBotId) {
+          if (panelState.expandedFocusPendingBots.has(pendingBotId)) {
+            panelState.expandedFocusPendingBots.delete(pendingBotId)
+          } else {
+            panelState.expandedFocusPendingBots.add(pendingBotId)
+          }
+          render()
+        }
+        return
+      }
+    }
     const target = (event.target as HTMLElement).closest<HTMLElement>(
-      '[data-filter],[data-quick],[data-host-filter],[data-host-chip],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-filters],[data-toggle-esteira],[data-toggle-idle-bot],[data-bot-chart-toggle],[data-thread-chart-toggle],[data-toggle-thread-chart],[data-toggle-thread-tasks],[data-bot-home-collapse-toggle],[data-bot-recent-collapse-toggle],[data-bot-delegation-toggle],[data-toggle-empty-belt],[data-belt-backlog-shortcut],[data-select-bot],[data-refresh],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-open-worker-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-activity],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
+      '[data-filter],[data-quick],[data-host-filter],[data-host-chip],[data-bot-filter],[data-clear-bot],[data-clear-state],[data-reset-bot-order],[data-bot-order-mode],[data-toggle-focus-mode],[data-toggle-focus-pending],[data-toggle-focus-rest-drawer],[data-toggle-filters],[data-toggle-esteira],[data-toggle-idle-bot],[data-bot-chart-toggle],[data-thread-chart-toggle],[data-toggle-thread-chart],[data-toggle-thread-tasks],[data-bot-home-collapse-toggle],[data-bot-recent-collapse-toggle],[data-bot-delegation-toggle],[data-toggle-empty-belt],[data-belt-backlog-shortcut],[data-select-bot],[data-refresh],[data-toggle-sys],[data-measure-mem],[data-open-item],[data-open-done-item],[data-open-external],[data-open-bot],[data-open-workspace],[data-open-worker-workspace],[data-copy-command],[data-copy-text],[data-copy-dispatch-id],[data-dismiss-toast],[data-toggle-thread],[data-activate-paired],[data-peek-terminal],[data-focus-terminal],[data-close-peek],[data-items-tab],[data-pipe-view],[data-activity-filter],[data-toggle-activity],[data-toggle-tool-log],[data-history-window],[data-history-outcome],[data-refresh-history],[data-alerts-snooze],[data-backlog-action],[data-toggle-kb-menu],[data-kb-menu]'
     )
     if (!target) return
     if (target.dataset.backlogAction !== undefined) {
@@ -426,7 +446,28 @@ export function bindPanelEvents(): void {
     }
     if (target.hasAttribute('data-toggle-focus-mode')) {
       panelState.focusMode = !panelState.focusMode
+      if (!panelState.focusMode) {
+        panelState.expandedFocusPendingBots.clear()
+        panelState.focusRestDrawerOpen = false
+      }
       saveFocusMode(panelState.focusMode)
+      render()
+      return
+    }
+    if (target.dataset.toggleFocusPending !== undefined) {
+      const pendingBotId = target.dataset.toggleFocusPending
+      if (pendingBotId) {
+        if (panelState.expandedFocusPendingBots.has(pendingBotId)) {
+          panelState.expandedFocusPendingBots.delete(pendingBotId)
+        } else {
+          panelState.expandedFocusPendingBots.add(pendingBotId)
+        }
+        render()
+      }
+      return
+    }
+    if (target.hasAttribute('data-toggle-focus-rest-drawer')) {
+      panelState.focusRestDrawerOpen = !panelState.focusRestDrawerOpen
       render()
       return
     }
