@@ -309,7 +309,11 @@ test('Polimento 4: badge .thread-state compacto do worker mantém ● + tempo re
 
 test('UI genérica pt-BR: pendências/pedido/pergunta e medição remota condicional sem dados fixos', () => {
   assert.ok(frame.includes("return snap.ownerName?.trim() || 'você'"))
-  assert.ok(frame.includes('Pendências que dependem de ${esc(ownerDisplayName(snap))}'))
+  assert.equal(frame.includes('function humanGate'), false)
+  assert.equal(frame.includes('Pendências que dependem de'), false)
+  assert.equal(frame.includes('class="human-gate"'), false)
+  assert.equal(frame.includes('class="gate-card"'), false)
+  assert.ok(frame.includes('function headerNeedsButtonHtml'))
   assert.ok(frame.includes("return 'Descrição · Pedido direto'"))
   assert.ok(frame.includes('Pergunta para você'))
   assert.ok(frame.includes('Medir Orca & ${remoteName}'))

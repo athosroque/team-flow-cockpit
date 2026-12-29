@@ -710,8 +710,23 @@ export function bindPanelEvents(): void {
       render()
     } else if (target.dataset.quick) {
       const next = target.dataset.quick as typeof panelState.quickFilter
-      panelState.quickFilter = panelState.quickFilter === next ? 'all' : next
+      const activating = panelState.quickFilter !== next
+      panelState.quickFilter = activating ? next : 'all'
+      if (activating && next === 'needs') {
+        panelState.esteiraVisibility = 'open'
+        saveEsteiraVisibility('open')
+        panelState.itemsTab = 'active'
+      }
       render()
+      if (activating && next === 'needs') {
+        const esteiraEl =
+          typeof panelState.root.querySelector === 'function'
+            ? panelState.root.querySelector<HTMLElement>('#tac-esteira')
+            : null
+        if (typeof esteiraEl?.scrollIntoView === 'function') {
+          esteiraEl.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }
+      }
     } else if (target.dataset.selectBot) {
       const botId = target.dataset.selectBot
       panelState.selectedBotId = panelState.selectedBotId === botId ? null : botId

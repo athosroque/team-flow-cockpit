@@ -51,11 +51,6 @@ test('getPanelStrings e translateUiTextToEnglish traduzem superfícies principai
     translateUiTextToEnglish('4 de 4 visíveis · 5 itens abertos'),
     '4 of 4 visible · 5 open items'
   )
-  assert.equal(translateUiTextToEnglish('● Pendências que dependem de você'), '● Waiting on you')
-  assert.equal(
-    translateUiTextToEnglish('● Pendências que dependem de Operator'),
-    '● Waiting on Operator'
-  )
   assert.equal(translateUiTextToEnglish('⚡ Por atividade'), '⚡ By activity')
   assert.equal(translateUiTextToEnglish('↺ Resetar'), '↺ Reset')
   assert.equal(translateUiTextToEnglish('Abrir ↗'), 'Open ↗')

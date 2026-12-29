@@ -36,7 +36,7 @@ const NOW = Date.UTC(2026, 11, 15, 12, 0, 0)
 
 import { MockElement, createPanelDom, dispatchDocumentEvent, panelSnapshot } from './lote-c-panel-test-helpers'
 
-test('Lote C painel: gate-card acessível, keydown em data-open-item e fechamento do popover', async () => {
+test('Lote C painel: item Needs you acessível na Esteira, keydown em data-open-item e fechamento do popover', async () => {
   const snapshot = panelSnapshot()
   const agBase = snapshot.bots.find((entry) => entry.id === 'bot-antigravity')
   if (agBase) {
@@ -111,13 +111,17 @@ test('Lote C painel: gate-card acessível, keydown em data-open-item e fechament
       target: new MockElement({ dataset: { execView: 'list' } }),
       stopPropagation: () => undefined
     })
-    for (let turn = 0; turn < 5 && !dom.root.innerHTML.includes('gate-card'); turn += 1) {
+    for (let turn = 0; turn < 5 && !dom.root.innerHTML.includes('pipe-row'); turn += 1) {
       await new Promise((resolve) => setTimeout(resolve, 0))
     }
+    assert.equal(dom.root.innerHTML.includes('human-gate'), false)
+    assert.equal(dom.root.innerHTML.includes('gate-card'), false)
     assert.match(
       dom.root.innerHTML,
-      /<div class="gate-card"[^>]*data-open-item="[^"]+"[^>]*role="button" tabindex="0">/
+      /<div class="pipe-row needs"[^>]*data-open-item="[^"]+"[^>]*role="button" tabindex="0"[^>]*>/
     )
+    assert.ok(dom.root.innerHTML.includes('Precisa de você'))
+    assert.ok(dom.root.innerHTML.includes('Decisão humana'))
     assert.match(
       dom.root.innerHTML,
       /<div class="pipe-row[^"]*" data-open-item="[^"]+" role="button" tabindex="0"/

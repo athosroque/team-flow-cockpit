@@ -1030,6 +1030,17 @@ export function buildLightThemeAndEn() {
         maxCount: 0
       },
       {
+        id: 'needs-human-gate-card-absent-en',
+        selector: '.human-gate, .gate-card, .gate-list, [data-dom-key="human-gate"]',
+        maxCount: 0
+      },
+      {
+        id: 'needs-kanban-strip-en',
+        selector: '[data-kb-needs-strip="1"]',
+        count: 1,
+        textIncludes: ['Needs you · 1', 'Approve release candidate 1.4 for production']
+      },
+      {
         id: 'needs-kanban-card-en',
         selector: '.kb-card[data-kb-item="local:bot-delivery-validator:402"]',
         count: 1,

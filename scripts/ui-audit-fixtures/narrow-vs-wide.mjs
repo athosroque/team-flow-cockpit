@@ -605,7 +605,12 @@ export function buildNarrowVsWide() {
         id: 'needs-row-list-dark-pt',
         selector: '.pipe-row.needs[data-open-item="local:bot-analista-qa:302"]',
         count: 1,
-        textIncludes: ['? Precisa de você']
+        textIncludes: ['? Precisa de você', 'Decisão humana']
+      },
+      {
+        id: 'needs-human-gate-card-absent-dark-pt',
+        selector: '.human-gate, .gate-card, .gate-list, [data-dom-key="human-gate"]',
+        maxCount: 0
       },
       {
         id: 'needs-analista-compact-badge',
