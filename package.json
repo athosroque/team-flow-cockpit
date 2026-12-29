@@ -4,7 +4,9 @@
   "private": true,
   "scripts": {
     "test:file": "node scripts/test-file.mjs",
-    "ui:audit": "node scripts/ui-audit.mjs"
+    "ui:audit": "node scripts/ui-audit.mjs",
+    "showcase:capture": "node scripts/capture-showcase.mjs",
+    "showcase:site": "node scripts/build-showcase-site.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

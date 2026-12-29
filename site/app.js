@@ -1,0 +1,636 @@
+(function () {
+  "use strict";
+
+  var I18N = {
+    "meta.title": {
+      en: "Team Flow Cockpit — Read-only multi-bot cockpit for Orca",
+      pt: "Team Flow Cockpit — Cockpit multi-bot somente leitura para o Orca"
+    },
+    "meta.description": {
+      en: "Real-time, read-only Orca plugin for multi-bot orchestration: live workers, pipeline Kanban, vertical DAG, Gantt, handoffs, live tasks, and token and cost fidelity.",
+      pt: "Plugin Orca somente leitura em tempo real para orquestração multi-bot: workers ativos, pipeline Kanban, DAG vertical, Gantt, handoffs, tarefas ao vivo e fidelidade de tokens e custo."
+    },
+    "skip": { en: "Skip to content", pt: "Pular para o conteúdo" },
+    "nav.primary": { en: "Primary", pt: "Principal" },
+    "nav.mobile": { en: "Mobile", pt: "Menu móvel" },
+    "nav.features": { en: "Features", pt: "Recursos" },
+    "nav.install": { en: "Install", pt: "Instalar" },
+    "nav.changelog": { en: "Changelog", pt: "Changelog" },
+    "lang.label": { en: "Language", pt: "Idioma" },
+    "header.githubLabel": { en: "Team Flow Cockpit on GitHub", pt: "Team Flow Cockpit no GitHub" },
+    "cta.install": { en: "Install in Orca", pt: "Instalar no Orca" },
+    "cta.github": { en: "View on GitHub", pt: "Ver no GitHub" },
+    "menu.open": { en: "Open menu", pt: "Abrir menu" },
+    "menu.close": { en: "Close menu", pt: "Fechar menu" },
+    "hero.eyebrow": {
+      en: "Read-only Orca plugin · Open source · MIT",
+      pt: "Plugin Orca somente leitura · Código aberto · MIT"
+    },
+    "hero.title": {
+      en: "Every bot, every item, one calm cockpit.",
+      pt: "Todos os bots, todos os itens, um só cockpit."
+    },
+    "hero.subtitle": {
+      en: "Watch your Orca bots, live workers, handoffs, and pipeline in real time — with round-by-round tokens, real costs, and an interactive vertical DAG, all in one read-only panel.",
+      pt: "Acompanhe seus bots do Orca, workers ativos, handoffs e a esteira em tempo real — com tokens rodada a rodada, custos reais e um grafo DAG vertical interativo, tudo em um único painel somente leitura."
+    },
+    "hero.micro.os": { en: "Works on Windows · macOS · Linux", pt: "Funciona no Windows · macOS · Linux" },
+    "hero.micro.readonly": { en: "Read-only Orca Plugin", pt: "Plugin Orca somente leitura" },
+    "tabs.label": { en: "Cockpit showcase", pt: "Vitrine do cockpit" },
+    "tab.fleet": { en: "Orchestrate fleet", pt: "Orquestrar frota" },
+    "tab.pipeline": { en: "Pipeline & Kanban", pt: "Esteira & Kanban" },
+    "tab.dag": { en: "DAG & Gantt Drawer", pt: "Drawer DAG & Gantt" },
+    "tab.handoffs": { en: "Handoffs & Tasks", pt: "Handoffs & Tarefas" },
+    "tab.tokens": { en: "Tokens & Cost", pt: "Tokens & Custo" },
+    "tab.focus": { en: "Focus Mode", pt: "Modo Foco" },
+    "tab.next": { en: "Next", pt: "Em breve" },
+    "theme.label": { en: "Preview theme", pt: "Tema da prévia" },
+    "theme.dark": { en: "Dark", pt: "Dark" },
+    "theme.light": { en: "Light", pt: "Light" },
+    "img.fleetDark": {
+      en: "Team Flow Cockpit dashboard in dark theme with fictional demo bots",
+      pt: "Painel do Team Flow Cockpit no tema escuro com bots fictícios de demonstração"
+    },
+    "img.fleetLight": {
+      en: "Team Flow Cockpit dashboard in light theme with fictional demo bots",
+      pt: "Painel do Team Flow Cockpit no tema Light com bots fictícios de demonstração"
+    },
+    "img.pipeline": {
+      en: "Animated demo of the Team Flow Cockpit pipeline in List and Kanban views",
+      pt: "Demonstração animada da esteira do Team Flow Cockpit nas vistas Lista e Kanban"
+    },
+    "img.dag": {
+      en: "Animated demo of the item drawer with vertical DAG graph, multi-wave Gantt, inspector, and audit bento",
+      pt: "Demonstração animada do drawer de item com grafo DAG vertical, Gantt multi-ondas, inspetor e auditoria bento"
+    },
+    "img.handoffs": {
+      en: "Animated demo of multi-bot handoffs and the live task checklist",
+      pt: "Demonstração animada de handoffs multi-bot e do checklist de tarefas ao vivo"
+    },
+    "img.tokens": {
+      en: "Animated demo of the tokens and cost charts with Base + Δ context and cost breakdown",
+      pt: "Demonstração animada dos gráficos de tokens e custo com contexto Base + Δ e detalhamento de custos"
+    },
+    "img.focus": {
+      en: "Animated demo of Surgical Focus Mode isolating one item and bot flow",
+      pt: "Demonstração animada do Modo Foco Cirúrgico isolando um item e um fluxo de bot"
+    },
+    "tag.pipeline": { en: "Pipeline", pt: "Esteira" },
+    "tag.dag": { en: "Drawer", pt: "Drawer" },
+    "tag.handoffs": { en: "Handoffs", pt: "Handoffs" },
+    "tag.tokens": { en: "Tokens & Cost", pt: "Tokens & Custo" },
+    "tag.focus": { en: "Focus", pt: "Foco" },
+    "panel.fleet.caption": {
+      en: "A clean single-line topbar, collapsible Filters and Pipeline drawers, and bot cards with live workers, real model and effort, and independent RAM/CPU severity.",
+      pt: "Topbar limpa em uma linha, gavetas recolhíveis de Filtros e Esteira, e cards de bots com workers ativos, modelo e esforço reais e severidade independente de RAM/CPU."
+    },
+    "chip.fleet.1": { en: "1-line topbar", pt: "Topbar em 1 linha" },
+    "chip.fleet.2": { en: "Collapsible Filters & Pipeline drawers", pt: "Gavetas Filtros & Esteira recolhíveis" },
+    "chip.fleet.3": { en: "RAM + CPU severity chip", pt: "Chip de severidade RAM + CPU" },
+    "chip.fleet.4": { en: "Dark & Light themes", pt: "Temas Dark & Light" },
+    "panel.pipeline.caption": {
+      en: "Follow every item across List, Kanban, Backlog, and Completed views, with a live activity feed and on-demand completed history.",
+      pt: "Acompanhe cada item nas vistas Lista, Kanban, Backlog e Finalizados, com feed de atividade ao vivo e histórico de finalizados sob demanda."
+    },
+    "chip.pipeline.1": { en: "List · Kanban · Backlog · Completed", pt: "Lista · Kanban · Backlog · Finalizados" },
+    "chip.pipeline.2": { en: "Activity feed", pt: "Feed de atividade" },
+    "chip.pipeline.3": { en: "On-demand completed history", pt: "Histórico de finalizados sob demanda" },
+    "panel.dag.caption": {
+      en: "Open any item for an interactive vertical DAG, a multi-wave Gantt, an on-demand Inspector, and an Audit Bento with clickable readers.",
+      pt: "Abra qualquer item para ver um grafo DAG vertical interativo, um Gantt multi-ondas, o Inspetor sob demanda e uma Auditoria Bento com leitores clicáveis."
+    },
+    "chip.dag.1": { en: "Vertical DAG graph", pt: "Grafo DAG vertical" },
+    "chip.dag.2": { en: "Multi-wave Gantt", pt: "Gantt multi-ondas" },
+    "chip.dag.3": { en: "On-demand Inspector", pt: "Inspetor sob demanda" },
+    "chip.dag.4": { en: "Audit Bento", pt: "Auditoria Bento" },
+    "panel.handoffs.caption": {
+      en: "Follow multi-bot handoffs through a purple parent-chat connector and collapsible wave accordion, with live multi-actor task checklists.",
+      pt: "Acompanhe handoffs entre múltiplos bots com conector roxo de chat-pai e acordeão de ondas recolhível, além de checklists de tarefas multi-ator ao vivo."
+    },
+    "chip.handoffs.1": { en: "Purple parent-chat connector", pt: "Conector roxo de chat-pai" },
+    "chip.handoffs.2": { en: "Collapsible wave accordion", pt: "Acordeão de ondas recolhível" },
+    "chip.handoffs.3": { en: "Live task checklist", pt: "Checklist de tarefas ao vivo" },
+    "chip.handoffs.4": { en: "todowrite / update_steps", pt: "todowrite / update_steps" },
+    "panel.tokens.caption": {
+      en: "Round-by-round Base + Δ context charts, real OpenCode cost, and Antigravity tokens with estimates — isolated Home and transparent coverage.",
+      pt: "Gráficos de contexto Base + Δ rodada a rodada, custo real do OpenCode e tokens do Antigravity com estimativas — Home isolada e cobertura transparente."
+    },
+    "chip.tokens.1": { en: "Base + Δ round-by-round", pt: "Base + Δ rodada a rodada" },
+    "chip.tokens.2": { en: "Real OpenCode cost", pt: "Custo real OpenCode" },
+    "chip.tokens.3": { en: "Antigravity tokens & estimate", pt: "Tokens & estimativa Antigravity" },
+    "chip.tokens.4": { en: "Isolated Home", pt: "Home isolada" },
+    "panel.focus.caption": {
+      en: "Isolate one item or bot flow on demand and mute the noise around it — built for focused triage.",
+      pt: "Isole um item ou fluxo de bot sob demanda e silencie o ruído ao redor — feito para triagem focada."
+    },
+    "chip.focus.1": { en: "One item or flow", pt: "Um item ou fluxo" },
+    "chip.focus.2": { en: "Distraction-free triage", pt: "Triagem sem distrações" },
+    "chip.focus.3": { en: "Surgical Focus Mode", pt: "Modo Foco Cirúrgico" },
+    "media.missing.title": { en: "Preview unavailable", pt: "Prévia indisponível" },
+    "media.missing.text": {
+      en: "This demo asset is not bundled in this build.",
+      pt: "Este asset de demonstração não está incluído neste build."
+    },
+    "focus.badge": { en: "Coming in next release", pt: "Chegando na próxima versão" },
+    "focus.mock.focus": { en: "Focus", pt: "Foco" },
+    "focus.title": { en: "Surgical Focus Mode", pt: "Modo Foco Cirúrgico" },
+    "focus.text": {
+      en: "Isolate a single item or bot flow on demand and dim everything else. The demo recording lands here automatically in the next release.",
+      pt: "Isole um único item ou fluxo de bot sob demanda e apague todo o resto. A gravação da demonstração aparece aqui automaticamente na próxima versão."
+    },
+    "focus.point1": { en: "Isolate one item or bot flow", pt: "Isole um item ou fluxo de bot" },
+    "focus.point2": { en: "Dim everything else", pt: "Apague todo o resto" },
+    "features.eyebrow": { en: "Features", pt: "Recursos" },
+    "features.title": { en: "One cockpit. Full fleet clarity.", pt: "Um cockpit. Clareza total da frota." },
+    "features.lead": {
+      en: "Everything below ships in the plugin — no extra setup, no background services, no tracking.",
+      pt: "Tudo abaixo já vem no plugin — sem configuração extra, sem serviços em segundo plano, sem rastreamento."
+    },
+    "f1.title": { en: "Clean single-line topbar", pt: "Topbar limpa em uma linha" },
+    "f1.body": {
+      en: "One compact bar with collapsible Filters and Pipeline drawers, plus a system chip that tracks RAM and CPU with independent severity levels.",
+      pt: "Uma barra compacta com gavetas recolhíveis de Filtros e Esteira, além de um chip de sistema que acompanha RAM e CPU com severidades independentes."
+    },
+    "f2.title": { en: "Pipeline that adapts", pt: "Esteira que se adapta" },
+    "f2.body": {
+      en: "Switch between List, Kanban, Backlog, and Completed views, follow the live Activity feed, and browse completed history on demand.",
+      pt: "Alterne entre as vistas Lista, Kanban, Backlog e Finalizados, acompanhe o feed de Atividade ao vivo e consulte o histórico de finalizados sob demanda."
+    },
+    "f3.title": { en: "DAG, Gantt & Inspector", pt: "DAG, Gantt & Inspetor" },
+    "f3.body": {
+      en: "An interactive vertical DAG and multi-wave Gantt for every item, an on-demand Inspector, and an Audit Bento with clickable readers and smart PR resolution.",
+      pt: "Um grafo DAG vertical interativo e um Gantt multi-ondas para cada item, Inspetor sob demanda e uma Auditoria Bento com leitores clicáveis e resolução inteligente de PR."
+    },
+    "f4.title": { en: "Multi-bot handoffs", pt: "Handoffs multi-bot" },
+    "f4.body": {
+      en: "A purple parent-chat connector, collapsible wave accordion, compact completed waves, and real participants — even when one bot hands off to several others.",
+      pt: "Conector roxo de chat-pai, acordeão de ondas recolhível, ondas concluídas compactas e participantes reais — mesmo quando um bot delega para vários outros."
+    },
+    "f5.title": { en: "Live task checklist", pt: "Checklist de tarefas ao vivo" },
+    "f5.body": {
+      en: "Multi-actor checklists fed by todowrite and update_steps, grouped by owner, handoff, worker, and validator.",
+      pt: "Checklists multi-ator alimentados por todowrite e update_steps, agrupados por dono, handoff, worker e validador."
+    },
+    "f6.title": { en: "Tokens & cost fidelity", pt: "Fidelidade de tokens & custo" },
+    "f6.body": {
+      en: "Base + Δ round-by-round charts, real OpenCode cost, and Antigravity tokens with a transparent estimate — isolated Home and clear coverage.",
+      pt: "Gráficos Base + Δ rodada a rodada, custo real do OpenCode e tokens do Antigravity com estimativa transparente — Home isolada e cobertura detalhada."
+    },
+    "f7.title": { en: "Cross-OS & paired servers", pt: "Cross-OS & servidores pareados" },
+    "f7.body": {
+      en: "Windows, macOS, and Linux ready with execFile and shell: false. Zero telemetry, strict CSP, and paired servers are strictly opt-in.",
+      pt: "Pronto para Windows, macOS e Linux com execFile e shell: false. Zero telemetria, CSP restritiva e servidores pareados estritamente opt-in."
+    },
+    "f8.title": { en: "Surgical Focus Mode", pt: "Modo Foco Cirúrgico" },
+    "f8.body": {
+      en: "Isolate one item or one bot flow on demand and quiet everything else while you dig in.",
+      pt: "Isole um item ou um fluxo de bot sob demanda e silencie todo o resto enquanto você investiga."
+    },
+    "viz.filters": { en: "Filters", pt: "Filtros" },
+    "viz.pipeline": { en: "Pipeline", pt: "Esteira" },
+    "viz.zeroTelemetry": { en: "Zero telemetry · strict CSP", pt: "Zero telemetria · CSP restritiva" },
+    "viz.focus": { en: "Focus", pt: "Foco" },
+    "badge.next": { en: "Next", pt: "Em breve" },
+    "install.eyebrow": { en: "Install", pt: "Instalação" },
+    "install.title": { en: "Install in Orca", pt: "Instale no Orca" },
+    "install.lead": {
+      en: "Add Team Flow Cockpit from the Orca Plugin Directory or run one command. No environment variables, no configuration.",
+      pt: "Adicione o Team Flow Cockpit pelo Diretório de Plugins do Orca ou rode um comando. Sem variáveis de ambiente, sem configuração."
+    },
+    "install.note": {
+      en: "After installing, open the Team Flow (activity) icon in Orca's sidebar.",
+      pt: "Depois de instalar, abra o ícone Team Flow (activity) na barra lateral do Orca."
+    },
+    "install.cli.title": { en: "Orca CLI", pt: "CLI do Orca" },
+    "install.quick.title": { en: "Quick Start · Team Lead bot", pt: "Início rápido · bot Team Lead" },
+    "install.quick.note": {
+      en: "Optional: start with a portable Team Lead bot paired with a ready-to-use SOUL.md.",
+      pt: "Opcional: comece com um bot Team Lead portátil acompanhado de um SOUL.md pronto para uso."
+    },
+    "copy.label": { en: "Copy", pt: "Copiar" },
+    "copy.copied": { en: "Copied", pt: "Copiado" },
+    "copy.aria": { en: "Copy command", pt: "Copiar comando" },
+    "copy.live": { en: "Command copied to clipboard", pt: "Comando copiado para a área de transferência" },
+    "copy.failed": {
+      en: "Could not copy automatically — select the command manually.",
+      pt: "Não foi possível copiar automaticamente — selecione o comando manualmente."
+    },
+    "changelog.eyebrow": { en: "Changelog", pt: "Changelog" },
+    "changelog.title": { en: "Recent highlights", pt: "Destaques recentes" },
+    "clog.master.tag": { en: "master", pt: "master" },
+    "clog.master.title": { en: "Telemetry, drawer & flow fidelity", pt: "Telemetria, drawer e fidelidade de fluxo" },
+    "clog.master.body": {
+      en: "Round-by-round Base + Δ tokens and real cost fidelity, vertical DAG, multi-wave Gantt, Audit Bento, persisted multi-bot handoff accordion, live multi-actor tasks, and a clean single-line topbar with collapsible drawers.",
+      pt: "Tokens Base + Δ rodada a rodada e fidelidade de custo real, DAG vertical, Gantt multi-ondas, Auditoria Bento, acordeão persistido de handoffs multi-bot, tarefas multi-ator ao vivo e topbar limpa em uma linha com gavetas recolhíveis."
+    },
+    "clog.122.title": { en: "Completed filters & calmer topbar", pt: "Filtros de finalizados & topbar mais calma" },
+    "clog.122.body": {
+      en: "Completed item filters refined across 24h / 7d / 30d / All windows and Done / Cancelled outcomes, a simpler topbar, and independent RAM/CPU severity on the system chip.",
+      pt: "Filtros de finalizados refinados em janelas 24h / 7d / 30d / Todos e desfechos Concluídos / Cancelados, topbar mais simples e severidade independente de RAM/CPU no chip de sistema."
+    },
+    "clog.120.title": { en: "Completed tab, PR/CI filters & alerts", pt: "Aba Finalizados, filtros PR/CI & alertas" },
+    "clog.120.body": {
+      en: "On-demand Completed tab reusing the item drawer, strict anti-false-positive PR/CI quick filters, and opt-in desktop alerts with hysteresis, cooldown, and snooze.",
+      pt: "Aba Finalizados sob demanda reutilizando o drawer de item, filtros rápidos PR/CI com classificação estrita anti-falso-positivo e alertas desktop opt-in com histerese, cooldown e silenciar."
+    },
+    "clog.110.title": { en: "Terminal peek, search & bridge health", pt: "Terminal peek, busca & saúde da bridge" },
+    "clog.110.body": {
+      en: "Live Terminal Peek per worker, Quick Search, repository filter, Bridge Health popover with cache reset, sanitized diagnostics export, and handoff strips.",
+      pt: "Live Terminal Peek por worker, Quick Search, filtro por repositório, popover Bridge Health com reset de cache, exportação de diagnóstico sanitizado e faixas de handoff."
+    },
+    "privacy.eyebrow": { en: "Privacy & security", pt: "Privacidade & segurança" },
+    "privacy.title": { en: "Private by default. Read-only by design.", pt: "Privado por padrão. Somente leitura por design." },
+    "p1.title": { en: "Zero telemetry", pt: "Zero telemetria" },
+    "p1.text": {
+      en: "No analytics, no tracking, no background network calls.",
+      pt: "Sem analytics, sem rastreamento, sem chamadas de rede em segundo plano."
+    },
+    "p2.title": { en: "Strict CSP in the panel", pt: "CSP restritiva no painel" },
+    "p2.text": {
+      en: "The panel runs with default-src 'none', script-src 'self', and connect-src 'none'.",
+      pt: "O painel roda com default-src 'none', script-src 'self' e connect-src 'none'."
+    },
+    "p3.title": { en: "Read-only by design", pt: "Somente leitura por padrão" },
+    "p3.text": {
+      en: "Never writes to your bots, workspaces, or files; only focuses views on explicit clicks.",
+      pt: "Nunca grava nos seus bots, workspaces ou arquivos; apenas foca telas em cliques explícitos."
+    },
+    "p4.title": { en: "MIT License", pt: "Licença MIT" },
+    "p4.text": {
+      en: "Open source with original MIT assets and no third-party trademarks.",
+      pt: "Código aberto com assets originais sob MIT e sem marcas de terceiros."
+    },
+    "footer.tagline": {
+      en: "Read-only multi-bot cockpit for Orca. Live fleet visibility across Windows, macOS, and Linux.",
+      pt: "Cockpit multi-bot somente leitura para o Orca. Visibilidade ao vivo da frota em Windows, macOS e Linux."
+    },
+    "footer.langLabel": { en: "Language", pt: "Idioma" },
+    "footer.product": { en: "Product", pt: "Produto" },
+    "footer.resources": { en: "Resources", pt: "Recursos" },
+    "footer.github": { en: "GitHub repository", pt: "Repositório no GitHub" },
+    "footer.directory": { en: "Orca Plugin Directory", pt: "Diretório de Plugins do Orca" },
+    "footer.license": { en: "MIT License", pt: "Licença MIT" },
+    "footer.authorTitle": { en: "Author", pt: "Autor" },
+    "footer.authorNote": { en: "Original MIT assets · No third-party trademarks", pt: "Assets originais sob MIT · Sem marcas de terceiros" },
+    "footer.rights": { en: "© 2026 athosroque · MIT License · Built for Orca", pt: "© 2026 athosroque · Licença MIT · Feito para o Orca" },
+    "footer.top": { en: "Back to top", pt: "Voltar ao topo" }
+  };
+
+  var STORAGE_LANG = "tfc-lang";
+  var STORAGE_SHOT = "tfc-shot-theme";
+  var currentLang = "en";
+  var copyTimers = new WeakMap();
+
+  function t(key) {
+    var entry = I18N[key];
+    if (!entry) return key;
+    return entry[currentLang === "pt-BR" ? "pt" : "en"] || entry.en;
+  }
+
+  function readStorage(key) {
+    try {
+      return window.localStorage.getItem(key);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function writeStorage(key, value) {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch (error) {}
+  }
+
+  function setMeta(selector, value) {
+    var node = document.querySelector(selector);
+    if (node) node.setAttribute("content", value);
+  }
+
+  function applyLanguage(lang) {
+    currentLang = lang === "pt-BR" ? "pt-BR" : "en";
+    document.documentElement.lang = currentLang;
+
+    var textNodes = document.querySelectorAll("[data-i18n]");
+    Array.prototype.forEach.call(textNodes, function (node) {
+      node.textContent = t(node.getAttribute("data-i18n"));
+    });
+
+    var altNodes = document.querySelectorAll("[data-i18n-alt]");
+    Array.prototype.forEach.call(altNodes, function (node) {
+      node.setAttribute("alt", t(node.getAttribute("data-i18n-alt")));
+    });
+
+    var ariaNodes = document.querySelectorAll("[data-i18n-aria-label]");
+    Array.prototype.forEach.call(ariaNodes, function (node) {
+      node.setAttribute("aria-label", t(node.getAttribute("data-i18n-aria-label")));
+    });
+
+    document.title = t("meta.title");
+    setMeta('meta[name="description"]', t("meta.description"));
+    setMeta('meta[property="og:title"]', t("meta.title"));
+    setMeta('meta[property="og:description"]', t("meta.description"));
+    setMeta('meta[name="twitter:title"]', t("meta.title"));
+    setMeta('meta[name="twitter:description"]', t("meta.description"));
+
+    var langButtons = document.querySelectorAll("[data-lang-toggle]");
+    Array.prototype.forEach.call(langButtons, function (button) {
+      var active = button.getAttribute("data-lang-toggle") === currentLang;
+      button.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+
+    resetCopyFeedback();
+    writeStorage(STORAGE_LANG, currentLang);
+  }
+
+  function initLanguage() {
+    var buttons = document.querySelectorAll("[data-lang-toggle]");
+    Array.prototype.forEach.call(buttons, function (button) {
+      button.addEventListener("click", function () {
+        applyLanguage(button.getAttribute("data-lang-toggle"));
+      });
+    });
+    var stored = readStorage(STORAGE_LANG);
+    applyLanguage(stored === "pt-BR" ? "pt-BR" : "en");
+  }
+
+  function setTabHash(id) {
+    var hash = "#tab=" + id;
+    if (window.location.hash === hash) return;
+    try {
+      window.history.replaceState(window.history.state, "", hash);
+    } catch (error) {
+      window.location.hash = "tab=" + id;
+    }
+  }
+
+  function primeDeferredMedia() {
+    var deferred = document.querySelectorAll("img[data-media-img][data-src]");
+    Array.prototype.forEach.call(deferred, function (image) {
+      if (image.getAttribute("src")) return;
+      if (image.closest("[hidden]")) return;
+      image.loading = "eager";
+      image.setAttribute("src", image.getAttribute("data-src"));
+    });
+  }
+
+  function initTabs() {
+    var list = document.querySelector('[role="tablist"]');
+    if (!list) return;
+    var tabs = Array.prototype.slice.call(list.querySelectorAll('[role="tab"]'));
+    var panels = {};
+    tabs.forEach(function (tab) {
+      panels[tab.getAttribute("data-tab")] = document.getElementById(tab.getAttribute("aria-controls"));
+    });
+
+    function activate(id, options) {
+      if (!panels[id]) return;
+      tabs.forEach(function (tab) {
+        var active = tab.getAttribute("data-tab") === id;
+        tab.setAttribute("aria-selected", active ? "true" : "false");
+        tab.tabIndex = active ? 0 : -1;
+        if (options.focus && active) tab.focus();
+        var panel = panels[tab.getAttribute("data-tab")];
+        if (panel) panel.hidden = !active;
+      });
+      primeDeferredMedia();
+      if (options.hash) setTabHash(id);
+    }
+
+    function parseHash() {
+      var match = /^#tab=([a-z0-9-]+)$/i.exec(window.location.hash || "");
+      if (!match) return null;
+      return panels[match[1]] ? match[1] : null;
+    }
+
+    tabs.forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        activate(tab.getAttribute("data-tab"), { hash: true });
+      });
+    });
+
+    list.addEventListener("keydown", function (event) {
+      var key = event.key;
+      var currentIndex = tabs.indexOf(document.activeElement);
+      if (currentIndex === -1) {
+        tabs.some(function (tab, index) {
+          if (tab.getAttribute("aria-selected") === "true") {
+            currentIndex = index;
+            return true;
+          }
+          return false;
+        });
+      }
+      if (currentIndex === -1) return;
+      var nextIndex = null;
+      if (key === "ArrowRight") nextIndex = (currentIndex + 1) % tabs.length;
+      else if (key === "ArrowLeft") nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+      else if (key === "Home") nextIndex = 0;
+      else if (key === "End") nextIndex = tabs.length - 1;
+      else return;
+      event.preventDefault();
+      var target = tabs[nextIndex];
+      activate(target.getAttribute("data-tab"), { focus: true, hash: true });
+      if (typeof target.scrollIntoView === "function") {
+        target.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
+
+    window.addEventListener("hashchange", function () {
+      var id = parseHash();
+      if (id) activate(id, {});
+    });
+
+    var initial = parseHash();
+    if (initial) activate(initial, {});
+  }
+
+  function initShotTheme() {
+    var buttons = document.querySelectorAll("[data-shot-theme]");
+    if (!buttons.length) return;
+    var shots = document.querySelectorAll("[data-shot]");
+    var stored = readStorage(STORAGE_SHOT);
+    var current = stored === "light" ? "light" : "dark";
+
+    function apply(theme, persist) {
+      current = theme === "light" ? "light" : "dark";
+      Array.prototype.forEach.call(buttons, function (button) {
+        var active = button.getAttribute("data-shot-theme") === current;
+        button.classList.toggle("is-active", active);
+        button.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+      Array.prototype.forEach.call(shots, function (image) {
+        image.hidden = image.getAttribute("data-shot") !== current;
+      });
+      if (persist) writeStorage(STORAGE_SHOT, current);
+    }
+
+    Array.prototype.forEach.call(buttons, function (button) {
+      button.addEventListener("click", function () {
+        apply(button.getAttribute("data-shot-theme"), true);
+      });
+    });
+    apply(current, false);
+  }
+
+  function initMediaFallbacks() {
+    var mediaNodes = document.querySelectorAll("[data-media]");
+    Array.prototype.forEach.call(mediaNodes, function (media) {
+      var image = media.querySelector("img[data-media-img]");
+      if (!image) return;
+
+      function setState(state) {
+        media.setAttribute("data-media-state", state);
+      }
+
+      image.addEventListener("load", function () {
+        setState(image.naturalWidth > 0 ? "ok" : "missing");
+      });
+      image.addEventListener("error", function () {
+        setState("missing");
+      });
+
+      if (image.getAttribute("src") && image.complete) {
+        if (image.naturalWidth > 0) setState("ok");
+        else if (image.getAttribute("loading") !== "lazy") setState("missing");
+      }
+    });
+  }
+
+  function legacyCopy(text) {
+    var area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.top = "-1000px";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    var ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (error) {
+      ok = false;
+    }
+    document.body.removeChild(area);
+    return ok;
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      return navigator.clipboard.writeText(text).then(
+        function () {
+          return true;
+        },
+        function () {
+          return legacyCopy(text);
+        }
+      );
+    }
+    return Promise.resolve(legacyCopy(text));
+  }
+
+  function resetCopyFeedback() {
+    var buttons = document.querySelectorAll("[data-copy-target]");
+    Array.prototype.forEach.call(buttons, function (button) {
+      var timer = copyTimers.get(button);
+      if (timer) {
+        window.clearTimeout(timer);
+        copyTimers.delete(button);
+      }
+      button.classList.remove("is-copied");
+      var label = button.querySelector("[data-copy-label]");
+      if (label) label.textContent = t("copy.label");
+      button.setAttribute("aria-label", t("copy.aria"));
+    });
+  }
+
+  function showCopied(button, live) {
+    var existing = copyTimers.get(button);
+    if (existing) window.clearTimeout(existing);
+    var label = button.querySelector("[data-copy-label]");
+    button.classList.add("is-copied");
+    if (label) label.textContent = t("copy.copied");
+    if (live) live.textContent = t("copy.live");
+    var timer = window.setTimeout(function () {
+      button.classList.remove("is-copied");
+      var labelNode = button.querySelector("[data-copy-label]");
+      if (labelNode) labelNode.textContent = t("copy.label");
+      copyTimers.delete(button);
+    }, 2000);
+    copyTimers.set(button, timer);
+  }
+
+  function initCopyButtons() {
+    var buttons = document.querySelectorAll("[data-copy-target]");
+    var live = document.getElementById("copy-live");
+    Array.prototype.forEach.call(buttons, function (button) {
+      button.addEventListener("click", function () {
+        var target = document.getElementById(button.getAttribute("data-copy-target"));
+        if (!target) return;
+        var text = target.textContent.trim();
+        copyText(text).then(function (result) {
+          if (result === false) {
+            if (live) live.textContent = t("copy.failed");
+            return;
+          }
+          showCopied(button, live);
+        });
+      });
+    });
+  }
+
+  function initMenu() {
+    var button = document.querySelector("[data-menu-toggle]");
+    var menu = document.getElementById("mobile-menu");
+    if (!button || !menu) return;
+
+    function setOpen(open) {
+      menu.hidden = !open;
+      button.setAttribute("aria-expanded", open ? "true" : "false");
+      button.setAttribute("data-i18n-aria-label", open ? "menu.close" : "menu.open");
+      button.setAttribute("aria-label", t(open ? "menu.close" : "menu.open"));
+    }
+
+    button.addEventListener("click", function () {
+      setOpen(menu.hidden);
+    });
+
+    menu.addEventListener("click", function (event) {
+      var target = event.target;
+      if (target && typeof target.closest === "function" && target.closest("a")) {
+        setOpen(false);
+      }
+    });
+
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && !menu.hidden) {
+        setOpen(false);
+        button.focus();
+      }
+    });
+
+    var media = window.matchMedia("(min-width: 860px)");
+    function handleChange(event) {
+      if (event.matches) setOpen(false);
+    }
+    if (typeof media.addEventListener === "function") media.addEventListener("change", handleChange);
+    else if (typeof media.addListener === "function") media.addListener(handleChange);
+
+    setOpen(false);
+  }
+
+  function boot() {
+    initMediaFallbacks();
+    initTabs();
+    initShotTheme();
+    initCopyButtons();
+    initMenu();
+    initLanguage();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
