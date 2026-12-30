@@ -11,10 +11,24 @@ const DEFAULT_OUT_DIR = path.join(REPO_ROOT, "dist-site");
 
 const REQUIRED_SITE_FILES = ["index.html", "styles.css", "app.js", "favicon.svg"];
 const EXTRA_PUBLIC_ASSETS = ["assets/cover.png"];
-const OPTIONAL_ASSETS = new Set(["assets/demo-focus-mode.gif"]);
+const REQUIRED_MEDIA_FILES = [
+  "demo-orchestrate.mp4",
+  "demo-orchestrate-poster.jpg",
+  "demo-pipeline.mp4",
+  "demo-pipeline-poster.jpg",
+  "demo-drawer-dag-gantt.mp4",
+  "demo-drawer-dag-gantt-poster.jpg",
+  "demo-handoffs-tasks.mp4",
+  "demo-handoffs-tasks-poster.jpg",
+  "demo-tokens-cost.mp4",
+  "demo-tokens-cost-poster.jpg",
+  "demo-focus-mode.mp4",
+  "demo-focus-mode-poster.jpg"
+];
 const TEXT_EXTENSIONS = new Set([".html", ".css", ".js", ".svg", ".json", ".txt", ".xml"]);
 const REWRITABLE_EXTENSIONS = new Set([".html", ".css", ".js"]);
 const ASSET_REF_PATTERN = "\\.\\.\\/assets\\/([A-Za-z0-9._\\-/]+)";
+const MEDIA_REF_PATTERN = "\\.\\/media\\/([A-Za-z0-9._\\-/]+)";
 const LOCAL_SITE_REFS = ["./styles.css", "./app.js", "./favicon.svg"];
 const BLOCKED_OUT_SEGMENTS = new Set(["site", "assets", "src", "scripts", "templates", "docs", ".git", ".github", ".orca"]);
 
@@ -42,10 +56,12 @@ Options:
 Notes:
   - ../assets/ references in site/ are rewritten to ./assets/ (root deploy)
     or to <base-path>/assets/ when --base-path is provided.
-  - Every referenced asset must exist in assets/; assets/demo-focus-mode.gif is
-    treated as optional for resilience, so a missing Focus Mode clip falls back
-    to the landing page preview card while the GIF is picked up automatically
-    once present in assets/.
+  - ./media/ references in site/index.html, site/styles.css and site/app.js are
+    kept as-is for root deploys or rewritten to <base-path>/media/ when
+    --base-path is provided.
+  - Every referenced asset in assets/ must exist. site/media/ must contain the
+    six 30 fps MP4 demos and their six poster JPEGs; all of them are copied to
+    <output>/media/.
   - Output includes .nojekyll and a local .gitignore so the generated folder can
     live inside the repo without polluting git status.`);
 }
@@ -169,7 +185,6 @@ function collectAssetReferences(siteFiles) {
 
 function validateAssets(references) {
   const present = [];
-  const optional = [];
   const missing = [];
   for (const assetRel of [...references.keys()].sort()) {
     const absolutePath = path.join(REPO_ROOT, assetRel);
@@ -181,20 +196,77 @@ function validateAssets(references) {
     }
     if (isFile) {
       present.push(assetRel);
-    } else if (OPTIONAL_ASSETS.has(assetRel)) {
-      optional.push(assetRel);
     } else {
       missing.push({ assetRel, sources: [...references.get(assetRel)].sort() });
     }
   }
-  return { present, optional, missing };
+  return { present, missing };
+}
+
+function validateRequiredMedia() {
+  const mediaDir = path.join(SITE_DIR, "media");
+  const missing = [];
+  for (const file of REQUIRED_MEDIA_FILES) {
+    const fullPath = path.join(mediaDir, file);
+    let isFile = false;
+    try {
+      isFile = fs.statSync(fullPath).isFile();
+    } catch (error) {
+      isFile = false;
+    }
+    if (!isFile) missing.push(`site/media/${file}`);
+  }
+  if (missing.length > 0) {
+    fail(`Missing required demo media: ${missing.join(", ")}.`);
+  }
+  return REQUIRED_MEDIA_FILES;
+}
+
+function validateMediaReferences(siteFiles) {
+  const references = new Map();
+  const mediaRoot = path.join(SITE_DIR, "media") + path.sep;
+  for (const relativeFile of siteFiles) {
+    if (!REWRITABLE_EXTENSIONS.has(path.extname(relativeFile).toLowerCase())) continue;
+    const source = fs.readFileSync(path.join(SITE_DIR, relativeFile), "utf8");
+    const matcher = new RegExp(MEDIA_REF_PATTERN, "g");
+    let match;
+    while ((match = matcher.exec(source)) !== null) {
+      const mediaRel = `media/${match[1].replace(/\/+/g, "/")}`;
+      const resolved = path.resolve(SITE_DIR, mediaRel);
+      if (!resolved.startsWith(mediaRoot)) {
+        fail(`Media reference escapes site/media/: ./${mediaRel} in site/${relativeFile}.`);
+      }
+      if (!references.has(mediaRel)) references.set(mediaRel, new Set());
+      references.get(mediaRel).add(relativeFile);
+    }
+  }
+  const missing = [];
+  for (const mediaRel of [...references.keys()].sort()) {
+    let isFile = false;
+    try {
+      isFile = fs.statSync(path.join(SITE_DIR, mediaRel)).isFile();
+    } catch (error) {
+      isFile = false;
+    }
+    if (!isFile) missing.push({ mediaRel, sources: [...references.get(mediaRel)].sort() });
+  }
+  if (missing.length > 0) {
+    console.error("Error: missing referenced media file(s) in site/media/:");
+    for (const item of missing) {
+      console.error(`  - ${item.mediaRel} (referenced by ${item.sources.map((source) => `site/${source}`).join(", ")})`);
+    }
+    process.exit(1);
+  }
+  return [...references.keys()].sort();
 }
 
 function rewriteContent(source, basePath) {
   const assetPrefix = basePath === "/" ? "./assets/" : `${basePath}assets/`;
-  const matcher = new RegExp(ASSET_REF_PATTERN, "g");
-  let output = source.replace(matcher, (match, assetPath) => `${assetPrefix}${assetPath}`);
+  const assetMatcher = new RegExp(ASSET_REF_PATTERN, "g");
+  let output = source.replace(assetMatcher, (match, assetPath) => `${assetPrefix}${assetPath}`);
   if (basePath !== "/") {
+    const mediaMatcher = new RegExp(MEDIA_REF_PATTERN, "g");
+    output = output.replace(mediaMatcher, (match, mediaPath) => `${basePath}media/${mediaPath}`);
     for (const localRef of LOCAL_SITE_REFS) {
       const target = basePath + localRef.slice(2);
       output = output.split(localRef).join(target);
@@ -234,9 +306,11 @@ function build(options) {
 
   const outDir = resolveOutDir(options.out);
   const basePath = normalizeBasePath(options.basePath);
+  const mediaFiles = validateRequiredMedia();
   const siteFiles = listFiles(SITE_DIR);
   const references = collectAssetReferences(siteFiles);
-  const { present, optional, missing } = validateAssets(references);
+  const mediaReferences = validateMediaReferences(siteFiles);
+  const { present, missing } = validateAssets(references);
 
   if (missing.length > 0) {
     console.error("Error: missing referenced asset(s) in assets/:");
@@ -286,12 +360,13 @@ function build(options) {
   console.log(`  output: ${displayPath(outDir)}`);
   console.log(`  base path: ${basePath}`);
   console.log(`  site files: ${siteFilesWritten} (${formatBytes(siteBytes)})`);
+  console.log(`  media copied: ${mediaFiles.length} files in media/ (${mediaReferences.length} referenced by the landing page)`);
+  for (const mediaRel of mediaFiles) {
+    console.log(`    + media/${mediaRel} (${formatBytes(fs.statSync(path.join(outDir, "media", mediaRel)).size)})`);
+  }
   console.log(`  assets copied: ${present.length} (${formatBytes(assetBytes)})`);
   for (const assetRel of present) {
     console.log(`    + ${assetRel} (${formatBytes(fs.statSync(path.join(outDir, assetRel)).size)})`);
-  }
-  for (const assetRel of optional) {
-    console.log(`    ~ ${assetRel} (optional, not found — skipped; the Focus Mode preview card will be shown)`);
   }
   console.log(`  total: ${siteFilesWritten + present.length + 2} files, ${formatBytes(siteBytes + assetBytes)}`);
   if (basePath !== "/") {
