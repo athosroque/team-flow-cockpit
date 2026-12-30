@@ -1,0 +1,62 @@
+name: Feature request
+description: Suggest an improvement for Team Flow Cockpit.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea! Please describe the problem first, then the proposed solution. Do not include private data.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is hard, missing, or confusing today?
+      placeholder: "When I ... I cannot ..."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What should change? Include mockups or examples rendered with fictional data if helpful.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other options or workarounds you thought about.
+  - type: textarea
+    id: privacy-impact
+    attributes:
+      label: Privacy impact
+      description: Does this read, write, or transmit any new data? Does it need new plugin capabilities?
+      placeholder: "No new capabilities; reads only existing local snapshot data."
+    validations:
+      required: true
+  - type: textarea
+    id: cross-os-impact
+    attributes:
+      label: Cross-OS impact
+      description: Anything platform-specific (Windows, macOS, Linux) or related to paired servers?
+      placeholder: "No platform-specific behavior planned."
+    validations:
+      required: true
+  - type: textarea
+    id: performance-impact
+    attributes:
+      label: Performance impact
+      description: Expected effect on refresh time, snapshot size, DOM patching, or asset weight.
+      placeholder: "Minimal; reuses cached snapshot data."
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: I avoided private data and used fictional examples.
+          required: true

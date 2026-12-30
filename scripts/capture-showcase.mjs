@@ -1,34 +1,26 @@
 #!/usr/bin/env node
-// Team Flow Cockpit — Showcase capture pipeline (Item #204, Frente A)
+// Team Flow Cockpit — Cinematic showcase pipeline (Item #206, Estágio 1)
 //
-// Pipeline determinístico, 100% sanitizado e reproduzível de screenshots estáticos e GIFs
-// animados reais do painel, renderizado no Chromium headless com a infraestrutura Playwright
-// do scripts/ui-audit.mjs (compilePanelBundle, buildBridgeScript, resolveChromiumExecutable,
-// createAuditServer, loadUiAuditDeps).
+// Substitui o pipeline antigo de GIFs 1-2 fps / 1x por uma engine cinematográfica
+// HiDPI Retina 2x real (30 fps):
+//   - 3 PNGs oficiais em 2x: assets/cover.png (1600x1000), screenshot-dark.png e
+//     screenshot-light.png (1920x1200)
+//   - 6 vídeos MP4 H.264 1920x1200 @30fps em site/media/ + 6 posters JPEG na mesma resolução
+//     (TODAS as 6 abas animadas, incluindo Orchestrate fleet)
+//   - 1 GIF hero cristalino assets/demo-showcase.gif (1200x750, 18 fps, close-up com zoom vetorial)
+//
+// Saída determinística: frames PNG lossless via CDP Page.captureScreenshot({ clip, scale })
+// com zoom vetorial real (re-rasterização vetorial no Chromium), alimentando ffmpeg via pipe.
 //
 // Alvos (--only <id>):
-//   cover              -> assets/cover.png            (dark, 1280x800)
-//   screenshot-dark    -> assets/screenshot-dark.png  (dark, 1280x800)
-//   screenshot-light   -> assets/screenshot-light.png (light, 1280x800)
-//   pipeline           -> assets/demo-pipeline.gif            (Pipeline tabs + List/Kanban/Activity)
-//   drawer-dag-gantt   -> assets/demo-drawer-dag-gantt.gif    (DAG, Gantt, Inspector, Audit bento)
-//   handoffs-tasks     -> assets/demo-handoffs-tasks.gif      (multi-handoff accordion + live Tasks)
-//   tokens-cost        -> assets/demo-tokens-cost.gif         (Base + delta charts + Tokens & Cost)
-//   focus-mode         -> assets/demo-focus-mode.gif          (Modo Foco Cirurgico / Proposta A)
-//
-// Sem --only: captura os 3 PNGs + 5 GIFs (incluindo o Modo Foco Cirurgico, ja na master).
+//   cover, screenshot-dark, screenshot-light,
+//   orchestrate, pipeline, drawer-dag-gantt, handoffs-tasks, tokens-cost, focus-mode, hero
 //
 // Opções:
-//   --only <id>             captura apenas um alvo (aceita id do alvo ou nome do arquivo)
-//   --out-dir <dir>         diretório de saída (default: assets/ na raiz do repositório)
+//   --only <id[,id]>        grava apenas os alvos escolhidos
 //   --skip-privacy-check    desativa a auditoria anti-vazamento (NUNCA é o default)
 //   --help                  mostra esta ajuda
-//
-// captureFocusModeGif(): função dedicada ao GIF 5. Grava o fluxo completo do Modo Foco
-// Cirúrgico (Proposta A, Item #203 / PR #90): estado normal -> clique no switch discreto do
-// cabecalho (`.focus-switch[data-toggle-focus-mode="1"]`) -> destaque dos bots rodando, bot
-// ocioso com item em 1 linha compacta e gaveta de repouso com avatar stack -> expandir e
-// recolher a linha compacta -> abrir e fechar a gaveta -> sair do Modo Foco.
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -36,216 +28,43 @@ import { buildBridgeScript } from './ui-audit-bridge.mjs'
 import { resolveChromiumExecutable } from './ui-audit-chromium.mjs'
 import { loadUiAuditDeps } from './ui-audit-deps.mjs'
 import { REPO_ROOT, compilePanelBundle, createAuditServer } from './ui-audit/server.mjs'
-import { encodeGifFromPngFrames, readPngDimensions } from './showcase/gif-encoder.mjs'
-import { ALL_FORBIDDEN_TERMS, PrivacyLeakError, scanBufferByKind, scanScenarios, scanText } from './showcase/privacy-check.mjs'
+import {
+  ALL_FORBIDDEN_TERMS,
+  PrivacyLeakError,
+  scanBufferByKind,
+  scanScenarios,
+  scanText
+} from './showcase/privacy-check.mjs'
 import { SHOWCASE_IDS, SHOWCASE_STORAGE_KEYS, buildShowcaseScenarios } from './showcase/showcase-fixtures.mjs'
+import { CINEMATIC_FPS, CINEMATIC_VIEWPORT, CinematicDirector } from './showcase/cinematic-director.mjs'
+import {
+  Mp4FrameEncoder,
+  encodeGif,
+  extractPoster,
+  probeMedia,
+  resolveFfmpegPath
+} from './showcase/ffmpeg.mjs'
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
-const DEFAULT_OUT_DIR = path.join(REPO_ROOT, 'assets')
-const REPORT_PATH = path.join(REPO_ROOT, '.showcase-capture-report.md')
-const GIF_MAX_BYTES_TARGET = Math.round(2.5 * 1024 * 1024)
-const GIF_MAX_BYTES_HARD_LIMIT = Math.round(3.0 * 1024 * 1024)
+const ASSETS_DIR = path.join(REPO_ROOT, 'assets')
+const MEDIA_DIR = path.join(REPO_ROOT, 'site', 'media')
+const TMP_DIR = path.join(REPO_ROOT, '.tmp')
+const WORK_DIR = path.join(TMP_DIR, 'showcase-cinematic')
+const REPORT_PATH = path.join(TMP_DIR, 'stage1-media-report.md')
 
-const TARGETS = [
-  {
-    id: 'cover',
-    kind: 'png',
-    file: 'cover.png',
-    scenarioId: 'showcase-cover',
-    width: 1600,
-    height: 1000,
-    zoom: 1.15,
-    title: 'Cover hero (dark)'
-  },
-  {
-    id: 'screenshot-dark',
-    kind: 'png',
-    file: 'screenshot-dark.png',
-    scenarioId: 'showcase-dark',
-    width: 1280,
-    height: 800,
-    zoom: 0.86,
-    title: 'Dark theme completo'
-  },
-  {
-    id: 'screenshot-light',
-    kind: 'png',
-    file: 'screenshot-light.png',
-    scenarioId: 'showcase-light',
-    width: 1280,
-    height: 800,
-    zoom: 0.86,
-    title: 'Light theme completo'
-  },
-  {
-    id: 'pipeline',
-    kind: 'gif',
-    file: 'demo-pipeline.gif',
-    scenarioId: 'showcase-pipeline',
-    width: 1024,
-    height: 640,
-    title: 'Esteira & Kanban (Active/Backlog/Completed + List/Kanban/Activity)'
-  },
-  {
-    id: 'drawer-dag-gantt',
-    kind: 'gif',
-    file: 'demo-drawer-dag-gantt.gif',
-    scenarioId: 'showcase-drawer',
-    width: 1024,
-    height: 640,
-    title: 'Drawer de item: DAG, Gantt, Inspetor e Auditoria bento'
-  },
-  {
-    id: 'handoffs-tasks',
-    kind: 'gif',
-    file: 'demo-handoffs-tasks.gif',
-    scenarioId: 'showcase-handoffs',
-    width: 1024,
-    height: 640,
-    title: 'Handoffs multi-bot (acordeão/ondas) + Tasks ao vivo'
-  },
-  {
-    id: 'tokens-cost',
-    kind: 'gif',
-    file: 'demo-tokens-cost.gif',
-    scenarioId: 'showcase-tokens',
-    width: 1024,
-    height: 640,
-    title: 'Fidelidade de tokens (Base + delta) e Tokens & Cost'
-  },
-  {
-    id: 'focus-mode',
-    kind: 'gif',
-    file: 'demo-focus-mode.gif',
-    scenarioId: 'showcase-focus',
-    width: 1024,
-    height: 640,
-    maxBytes: 2 * 1024 * 1024,
-    title: 'Modo Foco Cirurgico (switch, linha compacta e gaveta de repouso)'
-  }
-]
+const VIDEO_WIDTH = 1920
+const VIDEO_HEIGHT = 1200
+const VIDEO_MAX_BYTES = Math.round(2.5 * 1024 * 1024)
+const HERO_FPS = 17
+const HERO_WIDTH = 1200
+const HERO_HEIGHT = 750
+const HERO_MAX_BYTES = Math.round(4.5 * 1024 * 1024)
+const HERO_DITHER_CHOICE = process.env.HERO_DITHER === 'bayer' ? 'bayer' : 'none'
 
-const CAPTURE_CSS = `
-html { scrollbar-width: none; }
-body { scrollbar-width: none; }
-::-webkit-scrollbar { width: 0 !important; height: 0 !important; }
-.drawer::-webkit-scrollbar { width: 0 !important; }
-.showcase-click-ring {
-  position: fixed;
-  width: 0;
-  height: 0;
-  border-radius: 999px;
-  border: 2px solid #38bdf8;
-  box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.22), 0 0 22px rgba(56, 189, 248, 0.65);
-  background: rgba(56, 189, 248, 0.14);
-  pointer-events: none;
-  z-index: 2147483647;
-  box-sizing: border-box;
-}
-`
-
-function printHelp() {
-  const lines = [
-    'uso: node scripts/capture-showcase.mjs [--only <id>] [--out-dir <dir>] [--skip-privacy-check]',
-    '',
-    'alvos:',
-    ...TARGETS.map((target) => `  ${target.id.padEnd(18)} -> ${target.file}  (${target.title})`),
-    '',
-    'sem --only: gera os 3 PNGs + 5 GIFs (incluindo o Modo Foco Cirurgico).'
-  ]
-  console.log(lines.join('\n'))
-}
-
-function resolveTargetId(rawValue) {
-  const needle = String(rawValue ?? '').trim().toLowerCase()
-  if (!needle) return null
-  const withoutExt = needle.replace(/\.(gif|png)$/i, '')
-  const aliases = {
-    'demo-pipeline': 'pipeline',
-    'demo-drawer-dag-gantt': 'drawer-dag-gantt',
-    'demo-handoffs-tasks': 'handoffs-tasks',
-    'demo-tokens-cost': 'tokens-cost',
-    'demo-focus-mode': 'focus-mode',
-    'screenshot-dark': 'screenshot-dark',
-    'screenshot-light': 'screenshot-light'
-  }
-  const candidate = aliases[needle] ?? aliases[withoutExt] ?? needle
-  return TARGETS.some((target) => target.id === candidate) ? candidate : null
-}
-
-function formatTargetIds() {
-  return TARGETS.map((target) => target.id).join(', ')
-}
-
-export function parseArgs(argv) {
-  let outDir = DEFAULT_OUT_DIR
-  let skipPrivacyCheck = false
-  let help = false
-  let only = []
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index]
-    if (arg === '--help' || arg === '-h') {
-      help = true
-    } else if (arg === '--skip-privacy-check') {
-      skipPrivacyCheck = true
-    } else if (arg === '--only') {
-      const value = argv[index + 1]
-      if (!value || value.startsWith('-')) {
-        throw new Error(`--only exige um id; ids válidos: ${formatTargetIds()}`)
-      }
-      only = value
-        .split(',')
-        .map((entry) => entry.trim())
-        .filter(Boolean)
-      index += 1
-    } else if (arg.startsWith('--only=')) {
-      only = arg
-        .slice('--only='.length)
-        .split(',')
-        .map((entry) => entry.trim())
-        .filter(Boolean)
-      if (only.length === 0) throw new Error(`--only exige um id; ids válidos: ${formatTargetIds()}`)
-    } else if (arg === '--out-dir') {
-      const value = argv[index + 1]
-      if (!value) throw new Error('--out-dir exige um caminho')
-      outDir = path.resolve(process.cwd(), value)
-      index += 1
-    } else if (arg.startsWith('--out-dir=')) {
-      const value = arg.slice('--out-dir='.length)
-      if (!value) throw new Error('--out-dir exige um caminho')
-      outDir = path.resolve(process.cwd(), value)
-    } else {
-      throw new Error(`argumento desconhecido: ${arg}; use --help para ver as opções`)
-    }
-  }
-  if (only.length > 0) {
-    const resolved = only.map((entry) => {
-      const id = resolveTargetId(entry)
-      if (!id) throw new Error(`alvo desconhecido: ${entry}; ids válidos: ${formatTargetIds()}`)
-      return id
-    })
-    only = [...new Set(resolved)]
-  }
-  return { outDir, skipPrivacyCheck, help, only: only.length > 0 ? only : null }
-}
-
-function relativeForReport(targetPath) {
-  const relative = path.relative(REPO_ROOT, targetPath)
-  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return path.basename(targetPath)
-  return relative.replace(/\\/g, '/')
-}
-
-function formatBytes(bytes) {
-  const kb = bytes / 1024
-  const mb = bytes / (1024 * 1024)
-  return { bytes, kb: kb.toFixed(1), mb: mb.toFixed(2) }
-}
-
-// Limpeza de idioma apenas na captura: o painel real roda com language=en, mas alguns rótulos
-// internos ainda não cobertos por src/data/i18n.ts ficam em pt-BR. Este passe (somente DOM da
-// página capturada, nunca em src/) traduz esses rótulos e normaliza decimais para o inglês.
+// ---------------------------------------------------------------------------
+// Limpeza de idioma apenas na captura (DOM capturado, nunca em src/).
+// ---------------------------------------------------------------------------
 function applyEnglishCapturePolish() {
-  const parentOf = (node) => node.parentElement || null
   const replacements = [
     [/\b(\d+)\s+itens\b/g, '$1 items'],
     [/\b(\d+)\s+itens abertos\b/g, '$1 open items'],
@@ -280,7 +99,7 @@ function applyEnglishCapturePolish() {
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
   const nodes = []
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const parent = parentOf(node)
+    const parent = node.parentElement
     if (parent && skipTags.has(parent.tagName)) continue
     if (node.nodeValue && node.nodeValue.trim()) nodes.push(node)
   }
@@ -313,28 +132,227 @@ function applyEnglishCapturePolish() {
   }
 }
 
-async function auditDom(page, label, state) {
-  await page.evaluate(applyEnglishCapturePolish)
-  const dom = await page.evaluate(() => ({
-    innerText: document.body?.innerText ?? '',
-    html: document.documentElement?.innerHTML ?? '',
-    title: document.title ?? ''
-  }))
-  const findings = [
-    ...scanText(dom.innerText, `${label}:innerText`),
-    ...scanText(dom.html, `${label}:innerHTML`),
-    ...scanText(dom.title, `${label}:title`)
-  ]
-  state.privacy.audits.push({
-    label,
-    innerTextLength: dom.innerText.length,
-    htmlLength: dom.html.length
-  })
-  if (findings.length > 0) {
-    state.privacy.findings.push(...findings)
-    if (!state.skipPrivacyCheck) throw new PrivacyLeakError(findings, `privacy-check DOM (${label})`)
+// ---------------------------------------------------------------------------
+// Alvos
+// ---------------------------------------------------------------------------
+const TARGETS = [
+  {
+    id: 'cover',
+    kind: 'png',
+    file: 'assets/cover.png',
+    scenarioId: 'showcase-cover',
+    width: 800,
+    height: 500,
+    expectWidth: 1600,
+    expectHeight: 1000,
+    maxBytes: 1024 * 1024,
+    title: 'Cover hero dark HiDPI 2x (800x500 @2x = 1600x1000)'
+  },
+  {
+    id: 'screenshot-dark',
+    kind: 'png',
+    file: 'assets/screenshot-dark.png',
+    scenarioId: 'showcase-dark',
+    width: 960,
+    height: 600,
+    expectWidth: 1920,
+    expectHeight: 1200,
+    maxBytes: 1536 * 1024,
+    title: 'Screenshot dark completo HiDPI 2x (960x600 @2x = 1920x1200)'
+  },
+  {
+    id: 'screenshot-light',
+    kind: 'png',
+    file: 'assets/screenshot-light.png',
+    scenarioId: 'showcase-light',
+    width: 960,
+    height: 600,
+    expectWidth: 1920,
+    expectHeight: 1200,
+    maxBytes: 1536 * 1024,
+    title: 'Screenshot light completo HiDPI 2x (960x600 @2x = 1920x1200)'
+  },
+  {
+    id: 'orchestrate',
+    kind: 'video',
+    file: 'site/media/demo-orchestrate.mp4',
+    poster: 'site/media/demo-orchestrate-poster.jpg',
+    scenarioId: 'showcase-dark',
+    cursorStart: { x: 470, y: 330 },
+    script: scriptOrchestrate,
+    title: 'Orchestrate fleet — cockpit vivo, chips da topbar, filtros, dark/light e bots ativos'
+  },
+  {
+    id: 'pipeline',
+    kind: 'video',
+    file: 'site/media/demo-pipeline.mp4',
+    poster: 'site/media/demo-pipeline-poster.jpg',
+    scenarioId: 'showcase-pipeline',
+    cursorStart: { x: 480, y: 330 },
+    script: scriptPipeline,
+    title: 'Pipeline & Kanban — List, Kanban e Activity com zoom vetorial e ripple'
+  },
+  {
+    id: 'drawer-dag-gantt',
+    kind: 'video',
+    file: 'site/media/demo-drawer-dag-gantt.mp4',
+    poster: 'site/media/demo-drawer-dag-gantt-poster.jpg',
+    scenarioId: 'showcase-drawer',
+    cursorStart: { x: 480, y: 340 },
+    script: scriptDrawerDagGantt,
+    title: 'Drawer DAG & Gantt — grafo, timeline W1..Wn com ctx % e inspetor sob demanda'
+  },
+  {
+    id: 'handoffs-tasks',
+    kind: 'video',
+    file: 'site/media/demo-handoffs-tasks.mp4',
+    poster: 'site/media/demo-handoffs-tasks-poster.jpg',
+    scenarioId: 'showcase-handoffs',
+    cursorStart: { x: 480, y: 340 },
+    script: scriptHandoffsTasks,
+    title: 'Handoffs & Tasks — acordeão roxo multi-handoff + checklist vivo'
+  },
+  {
+    id: 'tokens-cost',
+    kind: 'video',
+    file: 'site/media/demo-tokens-cost.mp4',
+    poster: 'site/media/demo-tokens-cost-poster.jpg',
+    scenarioId: 'showcase-tokens',
+    cursorStart: { x: 480, y: 340 },
+    script: scriptTokensCost,
+    title: 'Tokens & Cost — gráfico Base + Δ rodada a rodada + TOKENS & CUSTO real vs estimado'
+  },
+  {
+    id: 'focus-mode',
+    kind: 'video',
+    file: 'site/media/demo-focus-mode.mp4',
+    poster: 'site/media/demo-focus-mode-poster.jpg',
+    scenarioId: 'showcase-focus',
+    cursorStart: { x: 470, y: 320 },
+    script: scriptFocusMode,
+    title: 'Focus Mode — switch Ativos + Itens, linha compacta pendente e gaveta de descanso'
+  },
+  {
+    id: 'hero',
+    kind: 'gif',
+    file: 'assets/demo-showcase.gif',
+    scenarioId: 'showcase-focus',
+    storageOverride: { [SHOWCASE_STORAGE_KEYS.esteira]: 'auto' },
+    prepare: async (page) => {
+      await page.evaluate(() => {
+        document.querySelector('[data-pipe-view="kanban"]')?.click()
+      })
+      await page.waitForSelector('.kb-board', { timeout: 8000 })
+      await settle(page, 120)
+    },
+    cursorStart: { x: 470, y: 330 },
+    dither: HERO_DITHER_CHOICE,
+    script: scriptHero,
+    title: 'GIF hero cristalino 1200x750 (3 atos: Esteira & Kanban → Drawer DAG/Gantt → Modo Foco)'
   }
-  return dom
+]
+
+function printHelp() {
+  const lines = [
+    'uso: node scripts/capture-showcase.mjs [--only <id[,id]>] [--skip-privacy-check]',
+    '',
+    'alvos:',
+    ...TARGETS.map((target) => `  ${target.id.padEnd(18)} -> ${target.file} (${target.kind})`),
+    '',
+    'sem --only: gera os 3 PNGs + 6 MP4s com posters + 1 GIF hero.'
+  ]
+  console.log(lines.join('\n'))
+}
+
+function resolveTargetId(rawValue) {
+  const needle = String(rawValue ?? '').trim().toLowerCase()
+  if (!needle) return null
+  const withoutExt = needle.replace(/\.(gif|png|jpe?g|mp4)$/i, '')
+  const aliases = {
+    'demo-showcase': 'hero',
+    'demo-orchestrate': 'orchestrate',
+    'demo-pipeline': 'pipeline',
+    'demo-drawer-dag-gantt': 'drawer-dag-gantt',
+    'demo-handoffs-tasks': 'handoffs-tasks',
+    'demo-tokens-cost': 'tokens-cost',
+    'demo-focus-mode': 'focus-mode',
+    'orchestrate-poster': 'orchestrate',
+    'pipeline-poster': 'pipeline',
+    'drawer-poster': 'drawer-dag-gantt',
+    'handoffs-poster': 'handoffs-tasks',
+    'tokens-poster': 'tokens-cost',
+    'focus-poster': 'focus-mode'
+  }
+  const candidate = aliases[needle] ?? aliases[withoutExt] ?? withoutExt
+  return TARGETS.some((target) => target.id === candidate) ? candidate : null
+}
+
+function formatTargetIds() {
+  return TARGETS.map((target) => target.id).join(', ')
+}
+
+export function parseArgs(argv) {
+  let skipPrivacyCheck = false
+  let help = false
+  let only = []
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index]
+    if (arg === '--help' || arg === '-h') {
+      help = true
+    } else if (arg === '--skip-privacy-check') {
+      skipPrivacyCheck = true
+    } else if (arg === '--only') {
+      const value = argv[index + 1]
+      if (!value || value.startsWith('-')) {
+        throw new Error(`--only exige um id; ids válidos: ${formatTargetIds()}`)
+      }
+      only = value
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+      index += 1
+    } else if (arg.startsWith('--only=')) {
+      only = arg
+        .slice('--only='.length)
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+      if (only.length === 0) throw new Error(`--only exige um id; ids válidos: ${formatTargetIds()}`)
+    } else {
+      throw new Error(`argumento desconhecido: ${arg}; use --help para ver as opções`)
+    }
+  }
+  if (only.length > 0) {
+    const resolved = only.map((entry) => {
+      const id = resolveTargetId(entry)
+      if (!id) throw new Error(`alvo desconhecido: ${entry}; ids válidos: ${formatTargetIds()}`)
+      return id
+    })
+    only = [...new Set(resolved)]
+  }
+  return { skipPrivacyCheck, help, only: only.length > 0 ? only : null }
+}
+
+// ---------------------------------------------------------------------------
+// Infra de captura
+// ---------------------------------------------------------------------------
+function createState(skipPrivacyCheck) {
+  return {
+    skipPrivacyCheck,
+    privacy: { audits: [], findings: [], fixturesScanned: 0, filesScanned: 0 }
+  }
+}
+
+function formatBytes(bytes) {
+  const kb = bytes / 1024
+  const mb = bytes / (1024 * 1024)
+  return { bytes, kb: kb.toFixed(1), mb: mb.toFixed(2) }
+}
+
+function relativeForReport(targetPath) {
+  const relative = path.relative(REPO_ROOT, targetPath)
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return path.basename(targetPath)
+  return relative.replace(/\\/g, '/')
 }
 
 function attachPageDiagnostics(page, bucket) {
@@ -364,16 +382,24 @@ function assertSceneHealthy(bucket, label) {
   }
 }
 
-async function openScenePage(browser, origin, scenario, viewport, state) {
+async function settle(page, ms = 80) {
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))
+  )
+  if (ms > 0) await page.waitForTimeout(ms)
+}
+
+async function openScenePage(browser, origin, scenario, options, state) {
+  const viewport = options.viewport ?? CINEMATIC_VIEWPORT
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
-    deviceScaleFactor: 1,
+    deviceScaleFactor: 2,
     locale: 'en-US',
     colorScheme: scenario.theme,
     timezoneId: 'America/Sao_Paulo',
     reducedMotion: 'reduce'
   })
-  const storage = scenario.storage ?? {}
+  const storage = { ...(scenario.storage ?? {}), ...(options.storageOverride ?? {}) }
   await context.addInitScript((entries) => {
     try {
       const keys = Object.keys(entries)
@@ -387,7 +413,7 @@ async function openScenePage(browser, origin, scenario, viewport, state) {
   await page.clock.setFixedTime(new Date(scenario.nowMs))
   await page.goto(`${origin}/src/panel.html?scenario=${encodeURIComponent(scenario.id)}`, {
     waitUntil: 'load',
-    timeout: 25_000
+    timeout: 30_000
   })
   await page.waitForSelector('.cockpit', { timeout: 15_000 })
   for (const botId of scenario.expectedBotIds ?? []) {
@@ -403,159 +429,82 @@ async function openScenePage(browser, origin, scenario, viewport, state) {
     })
   } catch {}
   await page.evaluate(() => document.fonts?.ready)
-  await page.addStyleTag({ content: CAPTURE_CSS })
   await page.evaluate(() => window.scrollTo(0, 0))
   await page.waitForTimeout(120)
   return { context, page, bucket }
 }
 
-async function locateVisible(page, selector, label, options = {}) {
-  const locator = page.locator(selector).first()
-  try {
-    await locator.waitFor({ state: 'visible', timeout: options.timeout ?? 10_000 })
-  } catch {
-    throw new Error(`${label}: seletor não encontrado/visível: ${selector}`)
-  }
-  if (options.scroll !== false) {
-    await locator.evaluate(
-      (element, block) => {
-        element.scrollIntoView({ block, inline: 'nearest' })
-      },
-      options.block ?? 'center'
-    )
-    await page.waitForTimeout(options.settleMs ?? 90)
-  }
-  return locator
-}
-
-async function showClickRing(page, selector, label, options = {}) {
-  const locator = await locateVisible(page, selector, label, options)
-  const box = await locator.boundingBox()
-  if (!box || box.width <= 0 || box.height <= 0) {
-    throw new Error(`${label}: elemento sem bounding box: ${selector}`)
-  }
-  const centerX = box.x + box.width / 2
-  const centerY = box.y + box.height / 2
-  const radius = Math.max(16, Math.min(34, Math.max(box.width, box.height) / 2))
-  await page.evaluate(
-    ({ x, y, r }) => {
-      document.getElementById('showcase-click-ring')?.remove()
-      const ring = document.createElement('div')
-      ring.id = 'showcase-click-ring'
-      ring.className = 'showcase-click-ring'
-      ring.style.left = `${x}px`
-      ring.style.top = `${y}px`
-      ring.style.width = `${r * 2}px`
-      ring.style.height = `${r * 2}px`
-      ring.style.transform = `translate(-50%, -50%)`
-      document.body.appendChild(ring)
-    },
-    { x: Math.round(centerX), y: Math.round(centerY), r: Math.round(radius) }
-  )
-  await page.waitForTimeout(120)
-  return locator
-}
-
-async function clearClickRing(page) {
-  await page.evaluate(() => document.getElementById('showcase-click-ring')?.remove())
-}
-
-async function collectFrame(page, frames, label, delayMs, state, options = {}) {
-  await auditDom(page, label, state)
-  const png = await page.screenshot({
-    type: 'png',
-    animations: 'disabled',
-    caret: 'hide',
-    fullPage: false
+async function auditPage(page, label, state) {
+  await page.evaluate(applyEnglishCapturePolish)
+  const dom = await page.evaluate(() => ({
+    innerText: document.body?.innerText ?? '',
+    html: document.documentElement?.innerHTML ?? '',
+    title: document.title ?? ''
+  }))
+  const findings = [
+    ...scanText(dom.innerText, `${label}:innerText`),
+    ...scanText(dom.html, `${label}:innerHTML`),
+    ...scanText(dom.title, `${label}:title`)
+  ]
+  state.privacy.audits.push({
+    label,
+    innerTextLength: dom.innerText.length,
+    htmlLength: dom.html.length
   })
-  if (options.clearRing !== false) await clearClickRing(page)
-  frames.push({ png, delayMs, label })
-  return png
-}
-
-async function waitForAny(page, selectors, timeout = 8_000) {
-  const deadline = Date.now() + timeout
-  for (;;) {
-    for (const selector of selectors) {
-      const count = await page.locator(selector).count().catch(() => 0)
-      if (count > 0) return selector
-    }
-    if (Date.now() > deadline) {
-      throw new Error(`nenhum seletor apareceu em ${timeout}ms: ${selectors.join(' | ')}`)
-    }
-    await page.waitForTimeout(80)
+  if (findings.length > 0) {
+    state.privacy.findings.push(...findings)
+    if (!state.skipPrivacyCheck) throw new PrivacyLeakError(findings, `privacy-check DOM (${label})`)
   }
+  return dom
 }
 
-async function clickWithPause(page, locator) {
-  await locator.click({ timeout: 8_000 })
-  await page.waitForTimeout(110)
-  await clearClickRing(page)
+function scanGeneratedFile(relativePath, buffer, state) {
+  const findings = scanBufferByKind(buffer, relativePath)
+  state.privacy.filesScanned += 1
+  if (findings.length > 0) {
+    state.privacy.findings.push(...findings)
+    if (!state.skipPrivacyCheck) throw new PrivacyLeakError(findings, `privacy-check metadata (${relativePath})`)
+  }
+  return findings
 }
 
-async function scrollDrawerTo(page, selector, offset = 10) {
-  const locator = await locateVisible(page, selector, 'drawer', { scroll: false })
-  await locator.evaluate(
-    (element, gap) => {
-      const drawer = document.getElementById('drawer')
-      if (!drawer) return
-      const targetTop = element.getBoundingClientRect().top
-      const drawerTop = drawer.getBoundingClientRect().top
-      const next = Math.max(0, Math.round(drawer.scrollTop + (targetTop - drawerTop) - gap))
-      drawer.scrollTop = next
-    },
-    offset
+async function capturePngTarget(browser, origin, scenario, target, state) {
+  const { context, page, bucket } = await openScenePage(
+    browser,
+    origin,
+    scenario,
+    { viewport: { width: target.width, height: target.height } },
+    state
   )
-  await page.waitForTimeout(140)
-}
-
-function createState(skipPrivacyCheck) {
-  return {
-    skipPrivacyCheck,
-    privacy: { audits: [], findings: [], fixturesScanned: 0, filesScanned: 0 }
-  }
-}
-
-async function capturePngTarget(browser, origin, scenario, target, outDir, state) {
-  const viewport = { width: target.width, height: target.height }
-  const { context, page, bucket } = await openScenePage(browser, origin, scenario, viewport, state)
   try {
-    if (target.zoom) {
-      await page.evaluate((zoom) => {
-        document.body.style.zoom = String(zoom)
-      }, target.zoom)
-      await page.waitForTimeout(140)
-    }
-    await page.evaluate(() => window.scrollTo(0, 0))
-    await page.waitForTimeout(120)
-    await auditDom(page, `${target.id}:png`, state)
-    const png = await page.screenshot({
-      type: 'png',
-      animations: 'disabled',
-      caret: 'hide',
-      fullPage: false
-    })
-    const metadataFindings = scanBufferByKind(png, `${target.file}`)
-    state.privacy.filesScanned += 1
-    if (metadataFindings.length > 0) {
-      state.privacy.findings.push(...metadataFindings)
-      if (!state.skipPrivacyCheck) throw new PrivacyLeakError(metadataFindings, `privacy-check metadata (${target.file})`)
-    }
+    await auditPage(page, `${target.id}:png`, state)
+    const buffer = await page.screenshot({ type: 'png', animations: 'disabled', caret: 'hide', fullPage: false })
     assertSceneHealthy(bucket, target.id)
-    const dimensions = readPngDimensions(png)
-    fs.mkdirSync(outDir, { recursive: true })
-    const outPath = path.join(outDir, target.file)
-    fs.writeFileSync(outPath, png)
+    const width = buffer.readUInt32BE(16)
+    const height = buffer.readUInt32BE(20)
+    if (width !== target.expectWidth || height !== target.expectHeight) {
+      throw new Error(
+        `${target.id}: PNG ${width}x${height} diferente do esperado ${target.expectWidth}x${target.expectHeight}`
+      )
+    }
+    if (buffer.length > target.maxBytes) {
+      throw new Error(
+        `${target.id}: PNG com ${formatBytes(buffer.length).mb} MB excede o limite de ${formatBytes(target.maxBytes).mb} MB`
+      )
+    }
+    scanGeneratedFile(target.file, buffer, state)
+    const outPath = path.join(REPO_ROOT, target.file)
+    fs.mkdirSync(path.dirname(outPath), { recursive: true })
+    fs.writeFileSync(outPath, buffer)
     return {
-      targetId: target.id,
+      id: target.id,
       kind: 'png',
       file: target.file,
       outPath,
-      width: dimensions.width,
-      height: dimensions.height,
-      frames: null,
-      encodedFrames: null,
-      bytes: png.length,
+      width,
+      height,
+      bytes: buffer.length,
+      maxBytes: target.maxBytes,
       title: target.title
     }
   } finally {
@@ -564,683 +513,887 @@ async function capturePngTarget(browser, origin, scenario, target, outDir, state
   }
 }
 
-async function finalizeGif(outDir, target, frames, state) {
-  if (frames.length < 10) {
-    throw new Error(`${target.id}: apenas ${frames.length} frames (mínimo 10 para cadência confortável)`)
-  }
-  if (process.env.SHOWCASE_DUMP_FRAMES === '1') {
-    const dumpDir = path.join(REPO_ROOT, '.tmp', 'showcase-frames', target.id)
-    fs.mkdirSync(dumpDir, { recursive: true })
-    frames.forEach((frame, index) => {
-      fs.writeFileSync(path.join(dumpDir, `${String(index).padStart(2, '0')}.png`), frame.png)
+async function captureVideoTarget(browser, origin, scenario, target, state, options = {}) {
+  const { ffmpegPath, crf = 16 } = options
+  const outPath = path.join(REPO_ROOT, target.file)
+  const posterPath = path.join(REPO_ROOT, target.poster)
+  const { context, page, bucket } = await openScenePage(browser, origin, scenario, {}, state)
+  let encoder = null
+  try {
+    if (target.prepare) await target.prepare(page)
+    await auditPage(page, `${target.id}:initial`, state)
+    encoder = await new Mp4FrameEncoder({
+      ffmpegPath,
+      outPath,
+      fps: CINEMATIC_FPS,
+      width: VIDEO_WIDTH,
+      height: VIDEO_HEIGHT,
+      crf
+    }).start()
+    let frameCount = 0
+    const director = new CinematicDirector(page, {
+      fps: CINEMATIC_FPS,
+      viewport: CINEMATIC_VIEWPORT,
+      cursorStart: target.cursorStart,
+      polish: async () => {
+        await page.evaluate(applyEnglishCapturePolish)
+      },
+      onFrame: async (buffer) => {
+        frameCount += 1
+        await encoder.write(buffer)
+      }
     })
-  }
-  for (const frame of frames) {
-    if (frame.delayMs < 600 || frame.delayMs > 1800) {
-      throw new Error(`${target.id}: delay ${frame.delayMs}ms fora da faixa 600-1800ms (${frame.label})`)
+    await director.install()
+    await target.script(director, page, {
+      state,
+      scenario,
+      audit: (label) => auditPage(page, `${target.id}:${label}`, state),
+      settle: (ms) => settle(page, ms)
+    })
+    const encoded = await encoder.finish()
+    encoder = null
+    assertSceneHealthy(bucket, target.id)
+    await extractPoster(ffmpegPath, outPath, posterPath)
+    const videoProbe = await probeMedia(ffmpegPath, outPath)
+    const posterProbe = await probeMedia(ffmpegPath, posterPath)
+    if (videoProbe.codec !== 'h264' || videoProbe.pixFmt !== 'yuv420p') {
+      throw new Error(
+        `${target.id}: codec/pix_fmt inesperado (${videoProbe.codec}/${videoProbe.pixFmt}); esperado h264/yuv420p`
+      )
     }
+    if (videoProbe.width !== VIDEO_WIDTH || videoProbe.height !== VIDEO_HEIGHT) {
+      throw new Error(
+        `${target.id}: resolução ${videoProbe.width}x${videoProbe.height} diferente de ${VIDEO_WIDTH}x${VIDEO_HEIGHT}`
+      )
+    }
+    if (!(videoProbe.fps >= 30)) {
+      throw new Error(`${target.id}: fps ${videoProbe.fps} abaixo de 30`)
+    }
+    if (posterProbe.width !== videoProbe.width || posterProbe.height !== videoProbe.height) {
+      throw new Error(
+        `${target.id}: poster ${posterProbe.width}x${posterProbe.height} diferente do vídeo ${videoProbe.width}x${videoProbe.height}`
+      )
+    }
+    const mp4Buffer = fs.readFileSync(outPath)
+    const posterBuffer = fs.readFileSync(posterPath)
+    scanGeneratedFile(target.file, mp4Buffer, state)
+    scanGeneratedFile(target.poster, posterBuffer, state)
+    return {
+      id: target.id,
+      kind: 'video',
+      file: target.file,
+      poster: target.poster,
+      outPath,
+      posterPath,
+      frames: frameCount,
+      fps: videoProbe.fps,
+      durationSec: videoProbe.durationSec ?? frameCount / CINEMATIC_FPS,
+      codec: videoProbe.codec,
+      pixFmt: videoProbe.pixFmt,
+      width: videoProbe.width,
+      height: videoProbe.height,
+      bytes: encoded.bytes,
+      crf: encoded.crf,
+      posterWidth: posterProbe.width,
+      posterHeight: posterProbe.height,
+      posterBytes: posterBuffer.length,
+      posterCodec: posterProbe.codec,
+      title: target.title
+    }
+  } finally {
+    if (encoder) {
+      await encoder.finish().catch(() => undefined)
+    }
+    await page.close().catch(() => undefined)
+    await context.close().catch(() => undefined)
   }
-  const encoded = encodeGifFromPngFrames(frames, {
-    maxColors: 256,
-    maxBytes: target.maxBytes ?? GIF_MAX_BYTES_TARGET
+}
+
+async function captureHeroGif(browser, origin, scenario, target, state, options = {}) {
+  const { ffmpegPath } = options
+  const framesDir = path.join(WORK_DIR, 'hero-frames')
+  fs.rmSync(framesDir, { recursive: true, force: true })
+  fs.mkdirSync(framesDir, { recursive: true })
+  const { context, page, bucket } = await openScenePage(
+    browser,
+    origin,
+    scenario,
+    { storageOverride: target.storageOverride },
+    state
+  )
+  try {
+    if (target.prepare) await target.prepare(page)
+    await auditPage(page, 'hero:initial', state)
+    let frameCount = 0
+    const director = new CinematicDirector(page, {
+      fps: HERO_FPS,
+      viewport: CINEMATIC_VIEWPORT,
+      cursorStart: target.cursorStart,
+      polish: async () => {
+        await page.evaluate(applyEnglishCapturePolish)
+      },
+      onFrame: async (buffer) => {
+        const index = frameCount
+        frameCount += 1
+        fs.writeFileSync(path.join(framesDir, `frame-${String(index).padStart(5, '0')}.png`), buffer)
+      }
+    })
+    await director.install()
+    await target.script(director, page, {
+      state,
+      scenario,
+      audit: (label) => auditPage(page, `hero:${label}`, state),
+      settle: (ms) => settle(page, ms)
+    })
+    assertSceneHealthy(bucket, 'hero')
+    const framesPattern = path.join(framesDir, 'frame-%05d.png')
+    const bayerPath = path.join(WORK_DIR, 'hero-bayer.gif')
+    const nonePath = path.join(WORK_DIR, 'hero-none.gif')
+    const bayer = await encodeGif({
+      ffmpegPath,
+      framesPattern,
+      fps: HERO_FPS,
+      width: HERO_WIDTH,
+      height: HERO_HEIGHT,
+      dither: 'bayer',
+      bayerScale: 3,
+      outPath: bayerPath
+    })
+    const none = await encodeGif({
+      ffmpegPath,
+      framesPattern,
+      fps: HERO_FPS,
+      width: HERO_WIDTH,
+      height: HERO_HEIGHT,
+      dither: 'none',
+      outPath: nonePath
+    })
+    const choice = target.dither
+    const chosen = choice === 'none' ? none : bayer
+    const chosenPath = choice === 'none' ? nonePath : bayerPath
+    if (chosen.bytes > HERO_MAX_BYTES) {
+      throw new Error(
+        `hero: GIF com ${formatBytes(chosen.bytes).mb} MB excede o limite de ${formatBytes(HERO_MAX_BYTES).mb} MB (dither=${choice})`
+      )
+    }
+    const outPath = path.join(REPO_ROOT, target.file)
+    fs.mkdirSync(path.dirname(outPath), { recursive: true })
+    fs.copyFileSync(chosenPath, outPath)
+    const probe = await probeMedia(ffmpegPath, outPath)
+    if (probe.width !== HERO_WIDTH || probe.height !== HERO_HEIGHT) {
+      throw new Error(`hero: GIF ${probe.width}x${probe.height} diferente de ${HERO_WIDTH}x${HERO_HEIGHT}`)
+    }
+    if (!(probe.fps >= 16)) throw new Error(`hero: GIF com ${probe.fps} fps (< 16)`)
+    const durationSec = probe.durationSec ?? frameCount / HERO_FPS
+    const effectiveFps = frameCount / durationSec
+    if (effectiveFps < 16) throw new Error(`hero: GIF com fps efetivo ${effectiveFps.toFixed(2)} (< 16)`)
+    scanGeneratedFile(target.file, fs.readFileSync(outPath), state)
+    return {
+      id: 'hero',
+      kind: 'gif',
+      file: target.file,
+      outPath,
+      frames: frameCount,
+      fps: HERO_FPS,
+      gifFps: Number(effectiveFps.toFixed(2)),
+      streamFps: probe.fps,
+      durationSec,
+      width: probe.width,
+      height: probe.height,
+      bytes: chosen.bytes,
+      dither: choice,
+      bayerBytes: bayer.bytes,
+      noneBytes: none.bytes,
+      codec: probe.codec,
+      framesDir,
+      title: target.title
+    }
+  } finally {
+    await page.close().catch(() => undefined)
+    await context.close().catch(() => undefined)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Roteiros cinematográficos (30 fps, viewport lógico 960x600 @2x)
+// ---------------------------------------------------------------------------
+async function scriptOrchestrate(director, page, ctx) {
+  const { audit } = ctx
+  const localChip = '[data-host-chip="local"]'
+  const sshChip = '[data-host-chip="ssh"]'
+  const filtersBtn = '[data-toggle-filters]'
+  director.setCursor({ x: 470, y: 330 })
+  director.setCamera({ zoom: 1, focus: { x: 480, y: 300 } })
+  await director.hold(0.32)
+  await audit('cockpit-dark')
+  await director.animate({
+    seconds: 0.52,
+    camera: { zoom: 1.3043, focus: { x: 460, y: 48 } },
+    cursorTo: localChip
   })
-  if (encoded.bytes > GIF_MAX_BYTES_HARD_LIMIT) {
-    throw new Error(
-      `${target.id}: GIF com ${(encoded.bytes / (1024 * 1024)).toFixed(2)} MB excede o limite absoluto de 3.0 MB`
-    )
-  }
-  const metadataFindings = scanBufferByKind(encoded.buffer, target.file)
-  state.privacy.filesScanned += 1
-  if (metadataFindings.length > 0) {
-    state.privacy.findings.push(...metadataFindings)
-    if (!state.skipPrivacyCheck) throw new PrivacyLeakError(metadataFindings, `privacy-check metadata (${target.file})`)
-  }
-  fs.mkdirSync(outDir, { recursive: true })
-  const outPath = path.join(outDir, target.file)
-  fs.writeFileSync(outPath, encoded.buffer)
-  return {
-    targetId: target.id,
-    kind: 'gif',
-    file: target.file,
-    outPath,
-    width: encoded.width,
-    height: encoded.height,
-    frames: frames.length,
-    encodedFrames: encoded.encodedFrames,
-    bytes: encoded.bytes,
-    paletteCount: encoded.paletteCount,
-    maxColors: encoded.maxColors,
-    delaysMs: frames.map((frame) => frame.delayMs),
-    encodedDelaysMs: encoded.delaysMs,
-    rects: encoded.rects,
-    attempts: encoded.attempts ?? 1,
-    title: target.title
-  }
-}
-
-async function capturePipelineGif(browser, origin, scenario, target, outDir, state) {
-  const { context, page, bucket } = await openScenePage(browser, origin, scenario, { width: target.width, height: target.height }, state)
-  const frames = []
-  try {
-    const snap = (label, delayMs) => collectFrame(page, frames, label, delayMs, state)
-    const action = async (selector, options) => {
-      const locator = await showClickRing(page, selector, target.id, options)
-      await snap(options.preLabel, options.preDelay ?? 700)
-      await clickWithPause(page, locator)
-      if (options.waitFor) await page.waitForSelector(options.waitFor, { timeout: options.waitTimeout ?? 8_000 })
-      await page.waitForTimeout(options.afterMs ?? 140)
-      await snap(options.postLabel, options.postDelay ?? 1200)
+  await director.hover(localChip, 0.2)
+  await director.animate({ seconds: 0.34, cursorTo: sshChip })
+  await director.hover(sshChip, 0.16)
+  await director.animate({ seconds: 0.34, cursorTo: filtersBtn })
+  await director.click(filtersBtn, {
+    move: false,
+    hoverSeconds: 0.18,
+    rippleSeconds: 0.36,
+    afterClick: async () => {
+      await page.waitForSelector('#tac-filters', { timeout: 6000 })
+      await settle(page, 90)
+      await audit('filters-open')
     }
-
-    await action('[data-toggle-esteira]', {
-      block: 'center',
-      preLabel: 'pipeline-pre-open',
-      preDelay: 900,
-      waitFor: '#tac-esteira',
-      postLabel: 'pipeline-open-list',
-      postDelay: 1400
-    })
-    await action('[data-pipe-view="kanban"]', {
-      block: 'center',
-      preLabel: 'pipeline-pre-kanban',
-      preDelay: 700,
-      waitFor: '.kb-board',
-      postLabel: 'pipeline-kanban',
-      postDelay: 1400
-    })
-    await action('[data-items-tab="backlog"]', {
-      block: 'center',
-      preLabel: 'pipeline-pre-backlog',
-      preDelay: 700,
-      waitFor: '.backlog-panel',
-      postLabel: 'pipeline-backlog',
-      postDelay: 1300
-    })
-    await action('[data-items-tab="completed"]', {
-      block: 'center',
-      preLabel: 'pipeline-pre-completed',
-      preDelay: 700,
-      waitFor: '.done-history-list .done-row',
-      postLabel: 'pipeline-completed',
-      postDelay: 1500
-    })
-    await action('[data-items-tab="active"]', {
-      block: 'center',
-      preLabel: 'pipeline-pre-active-tab',
-      preDelay: 650,
-      waitFor: '[data-pipe-view="list"]',
-      postLabel: 'pipeline-active-kanban',
-      postDelay: 1000
-    })
-    await action('[data-pipe-view="list"]', {
-      block: 'center',
-      preLabel: 'pipeline-pre-list',
-      preDelay: 650,
-      waitFor: '.table-pipe',
-      postLabel: 'pipeline-active-list',
-      postDelay: 1200
-    })
-    await action('[data-pipe-view="activity"]', {
-      block: 'center',
-      preLabel: 'pipeline-pre-activity',
-      preDelay: 650,
-      waitFor: '.activity-feed .act-row',
-      postLabel: 'pipeline-activity',
-      postDelay: 1300
-    })
-    await action('[data-toggle-activity]', {
-      block: 'center',
-      preLabel: 'pipeline-pre-activity-detail',
-      preDelay: 650,
-      waitFor: '.act-row-expanded .act-detail',
-      postLabel: 'pipeline-activity-expanded',
-      postDelay: 1600
-    })
-    assertSceneHealthy(bucket, target.id)
-    return await finalizeGif(outDir, target, frames, state)
-  } finally {
-    await page.close().catch(() => undefined)
-    await context.close().catch(() => undefined)
-  }
+  })
+  await director.hold(0.22)
+  await director.exec(() => window.__uiAuditSetTheme('light'))
+  await audit('theme-light')
+  const workingChip = '#tac-filters [data-quick="working"]'
+  await director.animate({
+    seconds: 0.38,
+    cursorTo: workingChip,
+    camera: { zoom: 1.3043, focus: { x: 460, y: 58 } }
+  })
+  await director.hover(workingChip, 0.28)
+  await director.hold(0.24)
+  await director.exec(() => window.__uiAuditSetTheme('dark'))
+  await director.hold(0.22)
+  await director.exec(() => {
+    document.querySelector('[data-toggle-filters]')?.click()
+  })
+  await page.waitForFunction(() => !document.querySelector('#tac-filters'), null, { timeout: 6000 })
+  await director.markDirty()
+  const leadCard = `.bot-card[data-bot-card="${SHOWCASE_IDS.bots.lead}"]`
+  const leadItem = `${leadCard} [data-open-item]`
+  await director.animate({
+    seconds: 0.55,
+    camera: { zoom: 1.3953, focus: { x: 350, y: 470 } },
+    cursorTo: leadItem
+  })
+  await director.hover(leadItem, 0.28)
+  await director.hold(0.25)
+  await audit('active-bots-lead-left')
+  await director.animate({
+    seconds: 0.42,
+    camera: { zoom: 1.3953, focus: { x: 640, y: 440 } },
+    cursorTo: { x: 860, y: 430 }
+  })
+  await director.hold(0.45)
+  await audit('active-bots-lead-right')
+  await director.animate({
+    seconds: 0.5,
+    camera: { zoom: 1, focus: { x: 480, y: 300 } },
+    cursorTo: { x: 470, y: 330 }
+  })
+  await director.hold(0.2)
 }
 
-async function captureDrawerGif(browser, origin, scenario, target, outDir, state) {
-  const { context, page, bucket } = await openScenePage(browser, origin, scenario, { width: target.width, height: target.height }, state)
-  const frames = []
-  try {
-    const snap = (label, delayMs) => collectFrame(page, frames, label, delayMs, state)
-    const itemSelector = `[data-open-item="${SHOWCASE_IDS.richItemKey}"]`
-
-    const openLocator = await showClickRing(page, itemSelector, target.id, { block: 'center' })
-    await snap('drawer-pre-open', 800)
-    await clickWithPause(page, openLocator)
-    await page.waitForSelector('.drawer:not([hidden])', { timeout: 8_000 })
-    await page.waitForSelector('.drawer [data-exec-gantt="1"]', { timeout: 8_000 })
-    await page.waitForSelector('.drawer .insights-audit-body', { timeout: 8_000 })
-    await page.waitForTimeout(180)
-    await snap('drawer-open-top', 1400)
-
-    await scrollDrawerTo(page, '.drawer [data-exec-graph="1"]', 8)
-    await snap('drawer-dag-gantt', 1300)
-
-    const workerNode = `[data-exec-gantt-row="worker:${SHOWCASE_IDS.dispatches.waveW2}"]`
-    let locator = await showClickRing(page, `.drawer ${workerNode}`, target.id, { block: 'center' })
-    await snap('drawer-pre-worker-node', 700)
-    await clickWithPause(page, locator)
-    await page.waitForSelector('.drawer [data-exec-inspector]', { timeout: 6_000 })
-    await scrollDrawerTo(page, '.drawer [data-exec-inspector]', 10)
-    await snap('drawer-inspector-worker', 1400)
-
-    const handoffSelector = '.drawer [data-exec-graph-chain-chip="1"][data-exec-graph-node^="handoff:"]'
-    locator = await showClickRing(page, handoffSelector, target.id, { block: 'center' })
-    await snap('drawer-pre-handoff-node', 650)
-    await clickWithPause(page, locator)
-    await page.waitForSelector('.drawer [data-exec-inspector]', { timeout: 6_000 })
-    await scrollDrawerTo(page, '.drawer [data-exec-inspector]', 10)
-    await snap('drawer-inspector-handoff', 1400)
-
-    const validatorSelector = '.drawer [data-exec-graph-chain-chip="1"][data-exec-graph-node^="validator:"]'
-    locator = await showClickRing(page, validatorSelector, target.id, { block: 'center' })
-    await snap('drawer-pre-validator-node', 650)
-    await clickWithPause(page, locator)
-    await page.waitForSelector('.drawer [data-exec-inspector]', { timeout: 6_000 })
-    await scrollDrawerTo(page, '.drawer [data-exec-inspector]', 10)
-    await snap('drawer-inspector-validator', 1400)
-
-    await scrollDrawerTo(page, '.drawer [data-dom-key="drawer-insights"]', 8)
-    await snap('drawer-audit-bento', 1400)
-
-    const skillsReader = '.drawer .insights-skills [data-audit-reader-label="W1"]'
-    locator = await showClickRing(page, skillsReader, target.id, { block: 'center' })
-    await snap('drawer-pre-audit-reader', 650)
-    await clickWithPause(page, locator)
-    await page.waitForSelector('.drawer [data-exec-inspector]', { timeout: 6_000 })
-    await scrollDrawerTo(page, '.drawer [data-exec-inspector]', 10)
-    await snap('drawer-audit-reader-inspector', 1400)
-
-    const longReadReader = '.drawer [data-dom-key="drawer-insights-long-reads"] [data-audit-reader-label="W2"]'
-    locator = await showClickRing(page, longReadReader, target.id, { block: 'center' })
-    await snap('drawer-pre-long-read-reader', 650)
-    await clickWithPause(page, locator)
-    await page.waitForTimeout(200)
-    await scrollDrawerTo(page, '.drawer [data-exec-inspector]', 10)
-    await snap('drawer-long-read-inspector', 1450)
-
-    await scrollDrawerTo(page, '.drawer [data-dom-key="drawer-insights-time"]', 10)
-    await snap('drawer-audit-time', 1400)
-
-    assertSceneHealthy(bucket, target.id)
-    return await finalizeGif(outDir, target, frames, state)
-  } finally {
-    await page.close().catch(() => undefined)
-    await context.close().catch(() => undefined)
-  }
-}
-
-async function captureHandoffsTasksGif(browser, origin, scenario, target, outDir, state) {
-  const { context, page, bucket } = await openScenePage(browser, origin, scenario, { width: target.width, height: target.height }, state)
-  const frames = []
-  try {
-    const snap = (label, delayMs) => collectFrame(page, frames, label, delayMs, state)
-    const action = async (selector, options) => {
-      const locator = await showClickRing(page, selector, target.id, options)
-      await snap(options.preLabel, options.preDelay ?? 650)
-      await clickWithPause(page, locator)
-      if (options.waitFor) {
-        await page.waitForSelector(options.waitFor, { timeout: options.waitTimeout ?? 8_000 })
-      }
-      if (options.waitGone) {
-        await page.waitForFunction(
-          (sel) => !document.querySelector(sel),
-          options.waitGone,
-          { timeout: options.waitTimeout ?? 8_000 }
-        )
-      }
-      await page.waitForTimeout(options.afterMs ?? 150)
-      if (options.rescroll) {
-        await page
-          .locator(options.rescroll)
-          .first()
-          .evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'nearest' }))
-        await page.waitForTimeout(120)
-      }
-      await snap(options.postLabel, options.postDelay ?? 1200)
+async function scriptPipeline(director, page, ctx) {
+  const { audit } = ctx
+  const toggle = '[data-toggle-esteira]'
+  const listTab = '[data-pipe-view="list"]'
+  const kanbanTab = '[data-pipe-view="kanban"]'
+  const activityTab = '[data-pipe-view="activity"]'
+  director.setCursor({ x: 480, y: 330 })
+  director.setCamera({ zoom: 1, focus: { x: 480, y: 300 } })
+  await director.hold(0.25)
+  await audit('collapsed')
+  await director.animate({
+    seconds: 0.4,
+    camera: { zoom: 1.2766, focus: { x: 460, y: 48 } },
+    cursorTo: toggle
+  })
+  await director.click(toggle, {
+    move: false,
+    hoverSeconds: 0.15,
+    rippleSeconds: 0.32,
+    afterClick: async () => {
+      await page.waitForSelector('#tac-esteira', { timeout: 6000 })
+      await settle(page, 90)
+      await audit('list-open')
     }
-
-    const frontendCard = `.bot-card[data-bot-card="${SHOWCASE_IDS.bots.frontend}"]`
-    await page
-      .locator(frontendCard)
-      .first()
-      .evaluate((element) => element.scrollIntoView({ block: 'start', inline: 'nearest' }))
-    await page.waitForTimeout(140)
-    await snap('handoffs-initial', 900)
-
-    await action(`[data-toggle-chat-parent="${SHOWCASE_IDS.handoffToggleFrontA}"]`, {
-      block: 'center',
-      preLabel: 'handoffs-pre-collapse',
-      preDelay: 750,
-      waitFor: '.bot-chat-node[data-chat-collapsed="1"]',
-      postLabel: 'handoffs-collapsed-handoff',
-      postDelay: 1300
-    })
-    await action(`[data-toggle-chat-parent="${SHOWCASE_IDS.handoffToggleFrontA}"]`, {
-      block: 'center',
-      preLabel: 'handoffs-pre-expand',
-      preDelay: 650,
-      waitGone: '.bot-chat-node[data-chat-collapsed="1"]',
-      postLabel: 'handoffs-expanded-handoff',
-      postDelay: 1250
-    })
-    await action(`[data-toggle-handoff-done="${SHOWCASE_IDS.doneWaveToggleFrontB}"]`, {
-      block: 'center',
-      preLabel: 'handoffs-pre-done-wave',
-      preDelay: 650,
-      waitFor: '.bot-chat-done-toggle.is-expanded',
-      postLabel: 'handoffs-done-wave-expanded',
-      postDelay: 1350
-    })
-    await action(`[data-toggle-handoff-done="${SHOWCASE_IDS.doneWaveToggleFrontB}"]`, {
-      block: 'center',
-      preLabel: 'handoffs-pre-done-collapse',
-      preDelay: 600,
-      waitGone: '.bot-chat-done-toggle.is-expanded',
-      postLabel: 'handoffs-done-wave-collapsed',
-      postDelay: 1000
-    })
-
-    const leadCard = `.bot-card[data-bot-card="${SHOWCASE_IDS.bots.lead}"]`
-    await page
-      .locator(leadCard)
-      .first()
-      .evaluate((element) => element.scrollIntoView({ block: 'start', inline: 'nearest' }))
-    await page.waitForTimeout(140)
-    await action(`[data-task-checklist-toggle="${SHOWCASE_IDS.homeTasksToggleLead}"]`, {
-      block: 'center',
-      preLabel: 'tasks-pre-expand',
-      preDelay: 700,
-      waitFor: '.task-checklist-card:not(.is-collapsed) .task-checklist-list',
-      postLabel: 'tasks-expanded-2-of-6',
-      postDelay: 1300,
-      rescroll: `${leadCard} [data-task-checklist-slot]`
-    })
-
-    const liveSnapshot = await page.evaluate(() => window.orca.plugin.request('snapshot:initial'))
-    const leadTaskSlot = `${leadCard} [data-task-checklist-slot="bot-home:bot-team-lead"]`
-    const progressSteps = [
-      {
-        label: 'tasks-live-3-of-6',
-        currentTitle: 'Review responsive layout handoff',
-        doneCount: 3,
-        activeIndex: 3,
-        delay: 1300
-      },
-      {
-        label: 'tasks-live-4-of-6',
-        currentTitle: 'Confirm validation checkpoint with QA',
-        doneCount: 4,
-        activeIndex: 4,
-        delay: 1300
-      },
-      {
-        label: 'tasks-live-5-of-6',
-        currentTitle: 'Report delivery summary to Operator',
-        doneCount: 5,
-        activeIndex: 5,
-        delay: 1550
-      }
-    ]
-    let revision = Number(liveSnapshot.revision ?? 1)
-    for (const step of progressSteps) {
-      const bot = liveSnapshot.bots.find((candidate) => candidate.id === SHOWCASE_IDS.bots.lead)
-      if (!bot || !bot.homeTasks) throw new Error('fixture sem homeTasks no Team Lead')
-      bot.homeTasks.steps = bot.homeTasks.steps.map((item, index) => ({
-        ...item,
-        status: step.activeIndex === -1 ? 'done' : index < step.doneCount ? 'done' : index === step.activeIndex ? 'in_progress' : 'pending'
-      }))
-      bot.homeTasks.done = step.doneCount
-      bot.homeTasks.total = bot.homeTasks.steps.length
-      bot.homeTasks.currentTitle = step.currentTitle
-      revision += 1
-      liveSnapshot.revision = revision
-      liveSnapshot.generatedAtMs = liveSnapshot.generatedAtMs ?? scenario.nowMs
-      await page.evaluate((payload) => window.__uiAuditEmit('snapshot', payload), liveSnapshot)
-      await page.waitForTimeout(220)
-      const progressLocator = page.locator(`${leadTaskSlot} .task-checklist-card`)
-      const progressCount = await progressLocator.count()
-      const progress = progressCount > 0 ? await progressLocator.first().getAttribute('data-task-checklist-progress') : null
-      if (progress !== `${step.doneCount}/${bot.homeTasks.steps.length}`) {
-        const slots = await page.$$eval('[data-task-checklist-slot]', (els) =>
-          els.map((el) => el.getAttribute('data-task-checklist-slot'))
-        )
-        const cards = await page.$$eval('.bot-card', (els) => els.map((el) => el.getAttribute('data-bot-card')))
-        throw new Error(
-          `tasks: progresso esperado ${step.doneCount}/${bot.homeTasks.steps.length}, obtido ${progress}; slots=${slots.join(',')}; cards=${cards.join(',')}; console=${bucket.consoleErrors.join(' | ')}; pageErrors=${bucket.pageErrors.join(' | ')}`
-        )
-      }
-      await page
-        .locator(leadTaskSlot)
-        .first()
-        .evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'nearest' }))
-      await page.waitForTimeout(120)
-      await snap(step.label, step.delay)
+  })
+  await director.animate({ seconds: 0.4, camera: { zoom: 1.3187, focus: { x: 560, y: 190 } } })
+  await director.hold(0.18)
+  await director.click(listTab, {
+    moveSeconds: 0.3,
+    hoverSeconds: 0.13,
+    rippleSeconds: 0.3,
+    afterClick: async () => {
+      await page.waitForSelector('.table-pipe', { timeout: 6000 })
+      await settle(page, 70)
     }
-    assertSceneHealthy(bucket, target.id)
-    return await finalizeGif(outDir, target, frames, state)
-  } finally {
-    await page.close().catch(() => undefined)
-    await context.close().catch(() => undefined)
+  })
+  await director.hold(0.16)
+  await director.animate({ seconds: 0.28, cursorTo: kanbanTab })
+  await director.click(kanbanTab, {
+    move: false,
+    hoverSeconds: 0.13,
+    rippleSeconds: 0.32,
+    afterClick: async () => {
+      await page.waitForSelector('.kb-board', { timeout: 6000 })
+      await settle(page, 90)
+      await audit('kanban')
+    }
+  })
+  await director.animate({ seconds: 0.4, camera: { zoom: 1.3043, focus: { x: 350, y: 250 } } })
+  await director.hold(0.26)
+  await director.animate({ seconds: 0.45, camera: { zoom: 1.3043, focus: { x: 680, y: 250 } } })
+  await director.hold(0.24)
+  await director.click(activityTab, {
+    moveSeconds: 0.24,
+    hoverSeconds: 0.13,
+    rippleSeconds: 0.32,
+    afterClick: async () => {
+      await page.waitForSelector('.activity-feed .act-row', { timeout: 6000 })
+      await settle(page, 90)
+      await audit('activity')
+    }
+  })
+  await director.animate({ seconds: 0.4, camera: { zoom: 1.25, focus: { x: 450, y: 205 } } })
+  await director.hold(0.35)
+  await director.animate({ seconds: 0.35, camera: { zoom: 1.2766, focus: { x: 460, y: 100 } } })
+  await director.animate({ seconds: 0.28, cursorTo: toggle })
+  await director.click(toggle, {
+    move: false,
+    hoverSeconds: 0.13,
+    rippleSeconds: 0.3,
+    afterClick: async () => {
+      await page.waitForFunction(() => !document.querySelector('#tac-esteira'), null, { timeout: 6000 })
+      await settle(page, 80)
+    }
+  })
+  await director.animate({
+    seconds: 0.4,
+    camera: { zoom: 1, focus: { x: 480, y: 300 } },
+    cursorTo: { x: 480, y: 330 }
+  })
+  await director.hold(0.12)
+}
+
+async function scriptDrawerDagGantt(director, page, ctx) {
+  const { audit } = ctx
+  const row = `[data-open-item="${SHOWCASE_IDS.richItemKey}"]`
+  director.setCursor({ x: 480, y: 340 })
+  director.setCamera({ zoom: 1, focus: { x: 480, y: 300 } })
+  await director.hold(0.28)
+  await audit('initial')
+  await director.animate({
+    seconds: 0.45,
+    camera: { zoom: 1.3187, focus: { x: 480, y: 210 } },
+    cursorTo: row
+  })
+  await director.click(row, {
+    move: false,
+    hoverSeconds: 0.16,
+    rippleSeconds: 0.34,
+    afterClick: async () => {
+      await page.waitForSelector('.drawer:not([hidden])', { timeout: 8000 })
+      await page.waitForSelector('.drawer [data-exec-gantt="1"]', { timeout: 8000 })
+      await page.waitForSelector('.drawer .insights-audit-body', { timeout: 8000 })
+      await settle(page, 110)
+      await audit('drawer-open')
+    }
+  })
+  await director.animate({
+    seconds: 0.45,
+    camera: { zoom: 1.3636, focus: { x: 730, y: 215 } },
+    cursorTo: { x: 820, y: 250 }
+  })
+  await director.hold(0.45)
+  await director.animate({
+    seconds: 0.45,
+    scroll: { kind: 'drawer', selector: '.drawer .exec-graph-chain', offset: 60 }
+  })
+  await director.animate({ seconds: 0.4, camera: { zoom: 1.4286, focus: { x: 740, y: 185 } } })
+  await director.hold(0.45)
+  await audit('dag-gantt')
+  const ganttRow = `.drawer [data-exec-gantt-row="worker:${SHOWCASE_IDS.dispatches.waveW2}"]`
+  await director.click(ganttRow, {
+    moveSeconds: 0.34,
+    hoverSeconds: 0.15,
+    rippleSeconds: 0.34,
+    afterClick: async () => {
+      await page.waitForSelector('.drawer [data-exec-inspector]', { timeout: 6000 })
+      await settle(page, 90)
+      await audit('inspector')
+    }
+  })
+  await director.animate({
+    seconds: 0.42,
+    scroll: { kind: 'drawer', selector: '.drawer [data-exec-inspector]', offset: 40 },
+    camera: { zoom: 1.4634, focus: { x: 740, y: 195 } },
+    cursorTo: { x: 820, y: 220 }
+  })
+  await director.hold(1.25)
+}
+
+async function scriptHandoffsTasks(director, page, ctx) {
+  const { audit } = ctx
+  const { homeTasksToggleLead, bots } = SHOWCASE_IDS
+  const leadCard = `.bot-card[data-bot-card="${bots.lead}"]`
+  const frontCard = `.bot-card[data-bot-card="${bots.frontend}"]`
+  director.setCursor({ x: 480, y: 340 })
+  director.setCamera({ zoom: 1.2766, focus: { x: 470, y: 200 } })
+  await director.hold(0.28)
+  await audit('initial')
+  await director.animate({
+    seconds: 0.55,
+    scroll: { kind: 'window', selector: frontCard, offset: 12 },
+    camera: { zoom: 1.3636, focus: { x: 390, y: 210 } }
+  })
+  const toggleA = `[data-toggle-chat-parent="${SHOWCASE_IDS.handoffToggleFrontA}"]`
+  await director.click(toggleA, {
+    moveSeconds: 0.34,
+    hoverSeconds: 0.15,
+    rippleSeconds: 0.32,
+    afterClick: async () => {
+      await page.waitForSelector('.bot-chat-node[data-chat-collapsed="1"]', { timeout: 6000 })
+      await settle(page, 80)
+      await audit('handoff-collapsed')
+    }
+  })
+  await director.hold(0.32)
+  await director.click(toggleA, {
+    moveSeconds: 0.2,
+    hoverSeconds: 0.14,
+    rippleSeconds: 0.32,
+    afterClick: async () => {
+      await page.waitForFunction(() => !document.querySelector('.bot-chat-node[data-chat-collapsed="1"]'), null, {
+        timeout: 6000
+      })
+      await settle(page, 80)
+      await audit('handoff-expanded')
+    }
+  })
+  await director.hold(0.3)
+  const leadTasksToggle = `[data-task-checklist-toggle="${homeTasksToggleLead}"]`
+  await director.animate({
+    seconds: 0.5,
+    scroll: { kind: 'window', selector: leadTasksToggle, offset: 190 },
+    camera: { zoom: 1.3636, focus: { x: 380, y: 250 } }
+  })
+  await director.click(leadTasksToggle, {
+    moveSeconds: 0.32,
+    hoverSeconds: 0.16,
+    rippleSeconds: 0.34,
+    afterClick: async () => {
+      await page.waitForSelector('.task-checklist-card:not(.is-collapsed) .task-checklist-list', { timeout: 6000 })
+      await settle(page, 90)
+      await audit('tasks-expanded')
+    }
+  })
+  await director.hold(0.28)
+  await director.animate({ seconds: 0.35, camera: { zoom: 1.3953, focus: { x: 350, y: 300 } } })
+  await director.hold(0.18)
+  const liveSnapshot = await page.evaluate(() => window.orca.plugin.request('snapshot:initial'))
+  const leadTaskSlot = `${leadCard} [data-task-checklist-slot="bot-home:${bots.lead}"]`
+  const progressSteps = [
+    {
+      label: 'tasks-live-3-of-6',
+      currentTitle: 'Review responsive layout handoff',
+      doneCount: 3,
+      activeIndex: 3,
+      delay: 0.55
+    },
+    {
+      label: 'tasks-live-4-of-6',
+      currentTitle: 'Confirm validation checkpoint with QA',
+      doneCount: 4,
+      activeIndex: 4,
+      delay: 0.55
+    },
+    {
+      label: 'tasks-live-5-of-6',
+      currentTitle: 'Report delivery summary to Operator',
+      doneCount: 5,
+      activeIndex: 5,
+      delay: 0.65
+    }
+  ]
+  let revision = Number(liveSnapshot.revision ?? 1)
+  for (const step of progressSteps) {
+    const bot = liveSnapshot.bots.find((candidate) => candidate.id === bots.lead)
+    if (!bot || !bot.homeTasks) throw new Error('fixture sem homeTasks no Team Lead')
+    bot.homeTasks.steps = bot.homeTasks.steps.map((item, index) => ({
+      ...item,
+      status:
+        index < step.doneCount ? 'done' : index === step.activeIndex ? 'in_progress' : 'pending'
+    }))
+    bot.homeTasks.done = step.doneCount
+    bot.homeTasks.total = bot.homeTasks.steps.length
+    bot.homeTasks.currentTitle = step.currentTitle
+    revision += 1
+    liveSnapshot.revision = revision
+    liveSnapshot.generatedAtMs = liveSnapshot.generatedAtMs ?? ctx.scenario.nowMs
+    await page.evaluate((payload) => window.__uiAuditEmit('snapshot', payload), liveSnapshot)
+    await settle(page, 80)
+    const progressLocator = page.locator(`${leadTaskSlot} .task-checklist-card`)
+    const progressCount = await progressLocator.count()
+    const progress = progressCount > 0 ? await progressLocator.first().getAttribute('data-task-checklist-progress') : null
+    if (progress !== `${step.doneCount}/${bot.homeTasks.steps.length}`) {
+      throw new Error(
+        `tasks: progresso esperado ${step.doneCount}/${bot.homeTasks.steps.length}, obtido ${progress}`
+      )
+    }
+    director.markDirty()
+    await director.hold(step.delay)
   }
+  await audit('tasks-live-5-of-6')
+  await director.hold(0.3)
 }
 
-async function captureTokensCostGif(browser, origin, scenario, target, outDir, state) {
-  const { context, page, bucket } = await openScenePage(browser, origin, scenario, { width: target.width, height: target.height }, state)
-  const frames = []
-  try {
-    const snap = (label, delayMs) => collectFrame(page, frames, label, delayMs, state)
-    const action = async (selector, options) => {
-      const locator = await showClickRing(page, selector, target.id, options)
-      await snap(options.preLabel, options.preDelay ?? 650)
-      await clickWithPause(page, locator)
-      if (options.waitFor) await page.waitForSelector(options.waitFor, { timeout: options.waitTimeout ?? 8_000 })
-      await page.waitForTimeout(options.afterMs ?? 150)
-      if (options.rescroll) {
-        await page
-          .locator(options.rescroll)
-          .first()
-          .evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'nearest' }))
-        await page.waitForTimeout(120)
-      }
-      await snap(options.postLabel, options.postDelay ?? 1250)
+async function scriptTokensCost(director, page, ctx) {
+  const { audit } = ctx
+  const { bots, richItemKey } = SHOWCASE_IDS
+  const leadCard = `.bot-card[data-bot-card="${bots.lead}"]`
+  director.setCursor({ x: 480, y: 340 })
+  director.setCamera({ zoom: 1.2766, focus: { x: 470, y: 205 } })
+  await director.hold(0.26)
+  await audit('initial')
+  const homeToggle = `[data-bot-home-collapse-toggle="${bots.lead}"]`
+  await director.click(homeToggle, {
+    moveSeconds: 0.36,
+    hoverSeconds: 0.18,
+    rippleSeconds: 0.34,
+    afterClick: async () => {
+      await page.waitForSelector(`${leadCard} [data-bot-chart-toggle="${bots.lead}"]`, { timeout: 6000 })
+      await settle(page, 90)
+      await audit('home-open')
     }
-
-    const leadCard = `.bot-card[data-bot-card="${SHOWCASE_IDS.bots.lead}"]`
-    await page
-      .locator(leadCard)
-      .first()
-      .evaluate((element) => element.scrollIntoView({ block: 'start', inline: 'nearest' }))
-    await page.waitForTimeout(150)
-    await snap('tokens-initial-cards', 900)
-
-    await action(`${leadCard} [data-bot-home-collapse-toggle="${SHOWCASE_IDS.bots.lead}"]`, {
-      block: 'center',
-      preLabel: 'tokens-pre-lead-home-expand',
-      preDelay: 650,
-      waitFor: `${leadCard} [data-bot-chart-toggle="${SHOWCASE_IDS.bots.lead}"]`,
-      postLabel: 'tokens-lead-home-expanded',
-      postDelay: 1100,
-      rescroll: `${leadCard} .bot-chart-slot`
-    })
-
-    await action(`[data-bot-chart-toggle="${SHOWCASE_IDS.bots.lead}"]`, {
-      block: 'center',
-      preLabel: 'tokens-pre-lead-chart',
-      preDelay: 650,
-      waitFor: `${leadCard} .bot-chart-block .bot-bar-col`,
-      postLabel: 'tokens-lead-chart-base-delta',
-      postDelay: 1400,
-      rescroll: `${leadCard} .bot-chart-block`
-    })
-
-    await action(`${leadCard} .bot-bar-col[data-cache-miss="1"]`, {
-      block: 'center',
-      preLabel: 'tokens-pre-miss-bar',
-      preDelay: 650,
-      waitFor: `${leadCard} .round-tools-popover`,
-      postLabel: 'tokens-lead-round-popover',
-      postDelay: 1400,
-      rescroll: `${leadCard} .bot-chart-block`
-    })
-
-    const frontCard = `.bot-card[data-bot-card="${SHOWCASE_IDS.bots.frontend}"]`
-    await page
-      .locator(frontCard)
-      .first()
-      .evaluate((element) => element.scrollIntoView({ block: 'start', inline: 'nearest' }))
-    await page.waitForTimeout(150)
-    await action(`${frontCard} [data-bot-home-collapse-toggle="${SHOWCASE_IDS.bots.frontend}"]`, {
-      block: 'center',
-      preLabel: 'tokens-pre-front-home-expand',
-      preDelay: 650,
-      waitFor: `${frontCard} [data-bot-chart-toggle="${SHOWCASE_IDS.bots.frontend}"]`,
-      postLabel: 'tokens-front-home-expanded',
-      postDelay: 1050,
-      rescroll: `${frontCard} .bot-chart-slot`
-    })
-
-    await action(`[data-bot-chart-toggle="${SHOWCASE_IDS.bots.frontend}"]`, {
-      block: 'center',
-      preLabel: 'tokens-pre-front-chart',
-      preDelay: 650,
-      waitFor: `${frontCard} .bot-chart-block .bot-bar-col`,
-      postLabel: 'tokens-front-chart-base-delta',
-      postDelay: 1400,
-      rescroll: `${frontCard} .bot-chart-block`
-    })
-
-    const itemSelector = `[data-open-item="${SHOWCASE_IDS.richItemKey}"]`
-    await action(itemSelector, {
-      block: 'center',
-      preLabel: 'tokens-pre-open-item',
-      preDelay: 700,
-      waitFor: '.drawer:not([hidden])',
-      postLabel: 'tokens-drawer-open',
-      postDelay: 1200,
-      afterMs: 200
-    })
-    await page.waitForSelector('.drawer [data-exec-gantt="1"]', { timeout: 8_000 })
-    await page.waitForSelector('.drawer .insights-audit-body', { timeout: 8_000 })
-    await page.waitForTimeout(180)
-
-    await scrollDrawerTo(page, '.drawer .drawer-meta-grid', 8)
-    await snap('tokens-drawer-cost-card', 1550)
-
-    await scrollDrawerTo(page, '.drawer [data-exec-graph="1"]', 8)
-    await snap('tokens-drawer-workers-base-delta', 1400)
-
-    await action(`.drawer [data-exec-gantt-row="worker:${SHOWCASE_IDS.dispatches.waveW2}"]`, {
-      block: 'center',
-      preLabel: 'tokens-pre-drawer-worker',
-      preDelay: 650,
-      waitFor: '.drawer [data-exec-inspector]',
-      postLabel: 'tokens-drawer-worker-inspector',
-      postDelay: 1500,
-      rescroll: '.drawer [data-exec-inspector]'
-    })
-
-    assertSceneHealthy(bucket, target.id)
-    return await finalizeGif(outDir, target, frames, state)
-  } finally {
-    await page.close().catch(() => undefined)
-    await context.close().catch(() => undefined)
-  }
-}
-
-/**
- * GIF 5 — Modo Foco Cirúrgico (Proposta A, Item #203 / PR #90).
- * Fluxo didático completo: lista completa -> switch do cabeçalho -> bots ativos em destaque,
- * bot ocioso com item em 1 linha compacta e gaveta de repouso com avatar stack -> expandir e
- * recolher a linha compacta -> abrir e fechar a gaveta -> sair do Modo Foco e restaurar a lista.
- */
-export async function captureFocusModeGif(browser, origin, scenario, target, outDir, state) {
-  const { context, page, bucket } = await openScenePage(browser, origin, scenario, { width: target.width, height: target.height }, state)
-  const frames = []
-  try {
-    const switchSelector = '.bots-head-row .focus-switch[data-toggle-focus-mode="1"]'
-    const qaId = SHOWCASE_IDS.bots.qa
-    const qaCardSelector = `.bots-grid .bot-card[data-bot-card="${qaId}"]`
-    const pendingRowSelector = `${qaCardSelector}[data-focus-pending-row="${qaId}"][data-focus-density="compact"]`
-    const pendingToggleSelector = `${pendingRowSelector} [data-toggle-focus-pending="${qaId}"]`
-    const restDrawerToggleSelector = '.focus-rest-drawer-toggle[data-toggle-focus-rest-drawer="1"]'
-    const snap = (label, delayMs) => collectFrame(page, frames, label, delayMs, state)
-    const scrollTo = async (selector, block = 'center') => {
-      const locator = page.locator(selector).first()
-      if ((await locator.count()) === 0) return
-      await locator.evaluate((element, align) => element.scrollIntoView({ block: align, inline: 'nearest' }), block)
-      await page.waitForTimeout(140)
+  })
+  await director.hold(0.24)
+  const chartToggle = `[data-bot-chart-toggle="${bots.lead}"]`
+  await director.animate({ seconds: 0.42, scroll: { kind: 'window', selector: chartToggle, offset: 250 } })
+  await director.click(chartToggle, {
+    moveSeconds: 0.32,
+    hoverSeconds: 0.16,
+    rippleSeconds: 0.34,
+    afterClick: async () => {
+      await page.waitForSelector(`${leadCard} .bot-chart-block .bot-bar-col`, { timeout: 6000 })
+      await settle(page, 90)
+      await audit('chart-open')
     }
-    const clickStep = async (selector, options = {}) => {
-      const locator = await showClickRing(page, selector, target.id, { block: options.block ?? 'center' })
-      await snap(options.preLabel, options.preDelay ?? 700)
-      await clickWithPause(page, locator)
-      for (const waitSelector of options.waitFor ?? []) {
-        await page.waitForSelector(waitSelector, { timeout: options.waitTimeout ?? 8_000 })
-      }
-      if (options.waitGone) {
-        await page.waitForFunction(
-          (sel) => !document.querySelector(sel),
-          options.waitGone,
-          { timeout: options.waitTimeout ?? 8_000 }
-        )
-      }
-      await page.waitForTimeout(options.afterMs ?? 160)
-      if (options.rescroll) await scrollTo(options.rescroll, options.rescrollBlock ?? 'center')
-      await snap(options.postLabel, options.postDelay ?? 1400)
+  })
+  const chartBlock = `${leadCard} .bot-chart-block`
+  await director.animate({ seconds: 0.42, scroll: { kind: 'window', selector: chartBlock, offset: 200 } })
+  await director.animate({
+    seconds: 0.42,
+    camera: { zoom: 1.3953, focus: { selector: chartBlock, fx: 0.32, fy: 0.5 } }
+  })
+  await director.hold(0.4)
+  const missBar = `${chartBlock} .bot-bar-col[data-cache-miss="1"]`
+  await director.click(missBar, {
+    moveSeconds: 0.3,
+    hoverSeconds: 0.15,
+    rippleSeconds: 0.32,
+    afterClick: async () => {
+      await page.waitForSelector(`${leadCard} .round-tools-popover`, { timeout: 6000 })
+      await settle(page, 80)
+      await audit('round-popover')
     }
-
-    await page.evaluate(() => window.scrollTo(0, 0))
-    await page.waitForTimeout(140)
-    await snap('focus-initial-full-list', 1100)
-
-    await clickStep(switchSelector, {
-      block: 'center',
-      preLabel: 'focus-pre-enable',
-      preDelay: 750,
-      waitFor: [
-        '.focus-switch[aria-checked="true"]',
-        '.bots-grid .bot-card.bot-focus-running',
-        pendingRowSelector,
-        '.focus-rest-drawer'
-      ],
-      postLabel: 'focus-enabled-active-header',
-      postDelay: 1500,
-      rescroll: '.bots-head-row',
-      rescrollBlock: 'start'
-    })
-
-    await clickStep(pendingToggleSelector, {
-      block: 'center',
-      preLabel: 'focus-pre-expand-pending',
-      preDelay: 700,
-      waitFor: [`${qaCardSelector}.bot-focus-pending-expanded .bot-head`],
-      postLabel: 'focus-pending-expanded-card',
-      postDelay: 1400,
-      rescroll: qaCardSelector,
-      rescrollBlock: 'start'
-    })
-
-    await clickStep(`${qaCardSelector}.bot-focus-pending-expanded [data-toggle-focus-pending="${qaId}"]`, {
-      block: 'center',
-      preLabel: 'focus-pre-collapse-pending',
-      preDelay: 700,
-      waitFor: [pendingRowSelector],
-      postLabel: 'focus-pending-compact-again',
-      postDelay: 1200,
-      rescroll: '.focus-rest-drawer',
-      rescrollBlock: 'center'
-    })
-
-    await clickStep(restDrawerToggleSelector, {
-      block: 'center',
-      preLabel: 'focus-pre-open-rest-drawer',
-      preDelay: 700,
-      waitFor: ['[data-focus-rest-drawer-body="1"]', '.focus-rest-drawer-body .bot-card[data-bot-card]'],
-      postLabel: 'focus-rest-drawer-open',
-      postDelay: 1500,
-      rescroll: '.focus-rest-drawer',
-      rescrollBlock: 'center'
-    })
-
-    await clickStep(restDrawerToggleSelector, {
-      block: 'center',
-      preLabel: 'focus-pre-close-rest-drawer',
-      preDelay: 700,
-      waitGone: '[data-focus-rest-drawer-body="1"]',
-      waitFor: ['.focus-rest-drawer-toggle[aria-expanded="false"]'],
-      postLabel: 'focus-rest-drawer-closed',
-      postDelay: 1200,
-      rescroll: '.focus-rest-drawer',
-      rescrollBlock: 'center'
-    })
-
-    await clickStep(switchSelector, {
-      block: 'center',
-      preLabel: 'focus-pre-disable',
-      preDelay: 750,
-      waitFor: [
-        '.focus-switch[aria-checked="false"]',
-        `.bots-grid .bot-card[data-bot-card="${SHOWCASE_IDS.bots.docs}"]`,
-        `.bots-grid .bot-card[data-bot-card="${SHOWCASE_IDS.bots.reviewer}"]`
-      ],
-      waitGone: '.focus-rest-drawer',
-      postLabel: 'focus-disabled-restored',
-      postDelay: 1500,
-      rescroll: '.bots-head-row',
-      rescrollBlock: 'start'
-    })
-
-    assertSceneHealthy(bucket, target.id)
-    return await finalizeGif(outDir, target, frames, state)
-  } finally {
-    await page.close().catch(() => undefined)
-    await context.close().catch(() => undefined)
-  }
+  })
+  await director.animate({
+    seconds: 0.4,
+    scroll: { kind: 'window', selector: chartBlock, offset: 100 },
+    camera: { zoom: 1.3953, focus: { selector: chartBlock, fx: 0.32, fy: 0.58 } }
+  })
+  await director.hold(0.35)
+  const itemLink = `${leadCard} [data-open-item="${richItemKey}"]`
+  await director.animate({ seconds: 0.34, cursorTo: itemLink })
+  await director.click(itemLink, {
+    move: false,
+    hoverSeconds: 0.15,
+    rippleSeconds: 0.34,
+    afterClick: async () => {
+      await page.waitForSelector('.drawer:not([hidden])', { timeout: 8000 })
+      await page.waitForSelector('.drawer [data-exec-gantt="1"]', { timeout: 8000 })
+      await settle(page, 100)
+      await audit('drawer-open')
+    }
+  })
+  await director.animate({
+    seconds: 0.42,
+    scroll: { kind: 'drawer', selector: '.drawer .drawer-meta-grid', offset: 8 },
+    cursorTo: { x: 840, y: 210 }
+  })
+  await director.animate({
+    seconds: 0.42,
+    camera: { zoom: 1.3953, focus: { x: 760, y: 190 } },
+    cursorTo: { x: 840, y: 120 }
+  })
+  await director.hold(0.75)
+  await audit('drawer-tokens-cost')
 }
 
-const CAPTURE_BY_TARGET = {
-  pipeline: capturePipelineGif,
-  'drawer-dag-gantt': captureDrawerGif,
-  'handoffs-tasks': captureHandoffsTasksGif,
-  'tokens-cost': captureTokensCostGif,
-  'focus-mode': captureFocusModeGif
+async function scriptFocusMode(director, page, ctx) {
+  const { audit } = ctx
+  const qaId = SHOWCASE_IDS.bots.qa
+  const switchSel = '.bots-head-row .focus-switch[data-toggle-focus-mode="1"]'
+  const pendingToggle = `[data-toggle-focus-pending="${qaId}"]`
+  const restToggle = '.focus-rest-drawer-toggle[data-toggle-focus-rest-drawer="1"]'
+  director.setCursor({ x: 470, y: 320 })
+  director.setCamera({ zoom: 1.25, focus: { x: 480, y: 150 } })
+  await director.hold(0.35)
+  await audit('initial')
+  await director.animate({
+    seconds: 0.6,
+    camera: { zoom: 1.2766, focus: { x: 600, y: 130 } },
+    cursorTo: switchSel
+  })
+  await director.click(switchSel, {
+    move: false,
+    hoverSeconds: 0.22,
+    rippleSeconds: 0.4,
+    afterClick: async () => {
+      await page.waitForSelector('.focus-switch[aria-checked="true"]', { timeout: 6000 })
+      await page.waitForSelector('.bots-grid .bot-card.bot-focus-running', { timeout: 6000 })
+      await page.waitForSelector(`[data-focus-pending-row="${qaId}"]`, { timeout: 6000 })
+      await page.waitForSelector('.focus-rest-drawer', { timeout: 6000 })
+      await settle(page, 90)
+      await audit('enabled')
+    }
+  })
+  await director.hold(0.7)
+  await director.animate({
+    seconds: 0.6,
+    camera: { zoom: 1.3043, focus: { x: 560, y: 410 } },
+    cursorTo: pendingToggle
+  })
+  await director.click(pendingToggle, {
+    move: false,
+    hoverSeconds: 0.22,
+    rippleSeconds: 0.4,
+    afterClick: async () => {
+      await page.waitForSelector(`.bot-card[data-bot-card="${qaId}"].bot-focus-pending-expanded .bot-head`, {
+        timeout: 6000
+      })
+      await settle(page, 90)
+      await audit('pending-expanded')
+    }
+  })
+  await director.hold(0.6)
+  await director.animate({
+    seconds: 0.5,
+    scroll: { kind: 'window', selector: restToggle, offset: 480 },
+    camera: { zoom: 1.3043, focus: { x: 520, y: 400 } }
+  })
+  await director.click(restToggle, {
+    moveSeconds: 0.38,
+    hoverSeconds: 0.22,
+    rippleSeconds: 0.4,
+    afterClick: async () => {
+      await page.waitForSelector('[data-focus-rest-drawer-body="1"]', { timeout: 6000 })
+      await page.waitForSelector('.focus-rest-drawer-body .bot-card[data-bot-card]', { timeout: 6000 })
+      await settle(page, 100)
+      await audit('rest-drawer-open')
+    }
+  })
+  await director.animate({
+    seconds: 0.45,
+    scroll: { kind: 'window', y: 100000 },
+    camera: { zoom: 1.3043, focus: { x: 368, y: 430 } }
+  })
+  await director.hold(1.0)
 }
 
-function buildReportMarkdown({ results, skipped, privacy, scenarioCount, browserVersion, chromiumSource, durationMs }) {
-  const now = new Date()
-  const stamp = now.toISOString()
+async function scriptHero(director, page, ctx) {
+  const { audit } = ctx
+  const { richItemKey, dispatches, bots } = SHOWCASE_IDS
+  const listTab = '[data-pipe-view="list"]'
+  const kanbanTab = '[data-pipe-view="kanban"]'
+  const switchSel = '.bots-head-row .focus-switch[data-toggle-focus-mode="1"]'
+  const pendingToggle = `[data-toggle-focus-pending="${bots.qa}"]`
+  const restToggle = '.focus-rest-drawer-toggle[data-toggle-focus-rest-drawer="1"]'
+  director.setCursor({ x: 470, y: 330 })
+  director.setCamera({ zoom: 1, focus: { x: 480, y: 300 } })
+  director.setFade(1)
+  await director.animateFade({ from: 1, to: 0, seconds: 0.18 })
+
+  // Ato 1 — Esteira & Kanban (clique Lista -> Kanban)
+  await director.animate({
+    seconds: 0.4,
+    camera: { zoom: 1.2766, focus: { x: 560, y: 120 } },
+    cursorTo: listTab
+  })
+  await director.click(listTab, {
+    move: false,
+    hoverSeconds: 0.13,
+    rippleSeconds: 0.32,
+    afterClick: async () => {
+      await page.waitForSelector('.table-pipe', { timeout: 6000 })
+      await settle(page, 70)
+    }
+  })
+  await director.hold(0.16)
+  await director.animate({
+    seconds: 0.4,
+    camera: { zoom: 1.25, focus: { x: 450, y: 230 } },
+    cursorTo: kanbanTab
+  })
+  await director.click(kanbanTab, {
+    move: false,
+    hoverSeconds: 0.13,
+    rippleSeconds: 0.32,
+    afterClick: async () => {
+      await page.waitForSelector('.kb-board', { timeout: 6000 })
+      await settle(page, 70)
+      await audit('kanban')
+    }
+  })
+  await director.hold(0.12)
+
+  // Ato 2 — Drawer DAG & Gantt + inspetor
+  const card = `.kb-card[data-open-item="${richItemKey}"]`
+  await director.animate({ seconds: 0.36, camera: { zoom: 1.25, focus: { x: 380, y: 230 } }, cursorTo: card })
+  await director.hold(0.18)
+  await director.click(card, {
+    move: false,
+    hoverSeconds: 0.13,
+    rippleSeconds: 0.32,
+    afterClick: async () => {
+      await page.waitForSelector('.drawer:not([hidden])', { timeout: 8000 })
+      await page.waitForSelector('.drawer [data-exec-gantt="1"]', { timeout: 8000 })
+      await settle(page, 90)
+      await audit('drawer-open')
+    }
+  })
+  await director.animate({
+    seconds: 0.36,
+    camera: { zoom: 1.3043, focus: { x: 640, y: 215 } },
+    cursorTo: { x: 820, y: 250 }
+  })
+  await director.animate({
+    seconds: 0.38,
+    scroll: { kind: 'drawer', selector: '.drawer .exec-graph-chain', offset: 56 },
+    camera: { zoom: 1.4286, focus: { x: 740, y: 190 } }
+  })
+  await director.hold(0.22)
+  const ganttRow = `.drawer [data-exec-gantt-row="worker:${dispatches.waveW2}"]`
+  await director.click(ganttRow, {
+    moveSeconds: 0.34,
+    hoverSeconds: 0.13,
+    rippleSeconds: 0.32,
+    afterClick: async () => {
+      await page.waitForSelector('.drawer [data-exec-inspector]', { timeout: 6000 })
+      await settle(page, 80)
+      await audit('inspector')
+    }
+  })
+  await director.animate({
+    seconds: 0.36,
+    scroll: { kind: 'drawer', selector: '.drawer [data-exec-inspector]', offset: 50 },
+    camera: { zoom: 1.5, focus: { x: 740, y: 190 } },
+    cursorTo: { x: 820, y: 200 }
+  })
+  await director.hold(0.3)
+
+  // Ato 3 — Modo Foco Cirúrgico
+  await director.exec(() => {
+    document.querySelector('.drawer .close')?.click()
+    if (document.querySelector('#tac-esteira')) {
+      document.querySelector('[data-toggle-esteira]')?.click()
+    }
+  })
+  await page.waitForFunction(() => document.getElementById('drawer')?.hasAttribute('hidden'), null, { timeout: 6000 })
+  await page.waitForFunction(() => !document.querySelector('#tac-esteira'), null, { timeout: 6000 })
+  await director.markDirty()
+  await director.animate({
+    seconds: 0.42,
+    camera: { zoom: 1.25, focus: { x: 560, y: 120 } },
+    cursorTo: { x: 760, y: 160 }
+  })
+  await director.click(switchSel, {
+    moveSeconds: 0.3,
+    hoverSeconds: 0.12,
+    rippleSeconds: 0.32,
+    afterClick: async () => {
+      await page.waitForSelector('.focus-switch[aria-checked="true"]', { timeout: 6000 })
+      await page.waitForSelector('.bots-grid .bot-card.bot-focus-running', { timeout: 6000 })
+      await page.waitForSelector(`[data-focus-pending-row="${bots.qa}"]`, { timeout: 6000 })
+      await page.waitForSelector('.focus-rest-drawer', { timeout: 6000 })
+      await settle(page, 90)
+      await audit('focus-enabled')
+    }
+  })
+  await director.hold(0.24)
+  await director.animate({
+    seconds: 0.42,
+    camera: { zoom: 1.3043, focus: { x: 560, y: 410 } },
+    cursorTo: pendingToggle
+  })
+  await director.click(pendingToggle, {
+    move: false,
+    hoverSeconds: 0.12,
+    rippleSeconds: 0.32,
+    afterClick: async () => {
+      await page.waitForSelector(`.bot-card[data-bot-card="${bots.qa}"].bot-focus-pending-expanded .bot-head`, {
+        timeout: 6000
+      })
+      await settle(page, 80)
+    }
+  })
+  await director.hold(0.18)
+  await director.animate({
+    seconds: 0.38,
+    scroll: { kind: 'window', selector: restToggle, offset: 480 },
+    camera: { zoom: 1.3043, focus: { x: 520, y: 400 } }
+  })
+  await director.click(restToggle, {
+    moveSeconds: 0.3,
+    hoverSeconds: 0.12,
+    rippleSeconds: 0.32,
+    afterClick: async () => {
+      await page.waitForSelector('[data-focus-rest-drawer-body="1"]', { timeout: 6000 })
+      await page.waitForSelector('.focus-rest-drawer-body .bot-card[data-bot-card]', { timeout: 6000 })
+      await settle(page, 90)
+      await audit('rest-drawer-open')
+    }
+  })
+  await director.animate({
+    seconds: 0.32,
+    scroll: { kind: 'window', y: 100000 },
+    camera: { zoom: 1.3043, focus: { x: 368, y: 430 } }
+  })
+  await director.hold(0.3)
+  await director.animateFade({ from: 0, to: 1, seconds: 0.18 })
+}
+
+// ---------------------------------------------------------------------------
+// Relatório
+// ---------------------------------------------------------------------------
+function buildReportMarkdown({ results, privacy, scenarioCount, browserVersion, chromiumSource, ffmpegInfo, durationMs }) {
   const lines = []
-  lines.push('# Showcase Capture Report — Item #204 (Frente A)')
+  lines.push('# Stage 1 Media Report — Item #206 (Engine Cinematográfica HiDPI 2x)')
   lines.push('')
-  lines.push(`- Gerado em: ${stamp}`)
+  lines.push(`- Gerado em: ${new Date().toISOString()}`)
   lines.push(`- Duração da captura: ${(durationMs / 1000).toFixed(1)}s`)
-  lines.push(`- Chromium: ${chromiumSource} ${browserVersion}`)
+  lines.push(`- Chromium: ${chromiumSource} ${browserVersion} (viewport lógico 960x600 @ deviceScaleFactor 2; --force-device-scale-factor=2)`)
+  lines.push(`- FFmpeg: ${ffmpegInfo.source} (${ffmpegInfo.versionLine})`)
   lines.push(`- Cenários de fixture: ${scenarioCount} (language: en, dados 100% fictícios)`)
-  lines.push(`- Pipeline: \`node scripts/capture-showcase.mjs\` (ou \`npm run showcase:capture\`)`)
+  lines.push('- Pipeline: `node scripts/capture-showcase.mjs` (`npm run showcase:capture`)')
   lines.push('')
   lines.push('## Arquivos gerados')
   lines.push('')
-  lines.push('| Arquivo | Tipo | Dimensões | Frames | Bytes | KB | MB | Detalhes |')
-  lines.push('| --- | --- | --- | --- | ---: | ---: | ---: | --- |')
+  lines.push('| Arquivo | Tipo | Resolução | FPS | Duração | Codec / PixFmt | Peso | Detalhes |')
+  lines.push('| --- | --- | --- | ---: | ---: | --- | ---: | --- |')
   for (const result of results) {
-    if (result.skipped) {
-      lines.push(`| ${result.targetId} | — | — | — | — | — | — | pulado: ${result.reason ?? 'indisponível'} |`)
-      continue
+    if (result.kind === 'png') {
+      lines.push(
+        `| \`${result.file}\` | PNG HiDPI 2x | ${result.width}x${result.height} | — | — | png (lossless) | ${formatBytes(result.bytes).mb} MB (${formatBytes(result.bytes).kb} KB) | ${result.title} · limite ${formatBytes(result.maxBytes).mb} MB |`
+      )
+    } else if (result.kind === 'video') {
+      lines.push(
+        `| \`${result.file}\` | MP4 H.264 | ${result.width}x${result.height} | ${result.fps} | ${Number(result.durationSec).toFixed(2)}s | ${result.codec} / ${result.pixFmt} | ${formatBytes(result.bytes).mb} MB (${formatBytes(result.bytes).kb} KB) | ${result.frames} frames · CRF ${result.crf} · faststart · sem metadados · ${result.title} |`
+      )
+      lines.push(
+        `| \`${result.poster}\` | JPEG poster | ${result.posterWidth}x${result.posterHeight} | — | — | ${result.posterCodec} q:v 2 | ${formatBytes(result.posterBytes).mb} MB (${formatBytes(result.posterBytes).kb} KB) | frame inicial do MP4 · sem metadados |`
+      )
+    } else if (result.kind === 'gif') {
+      lines.push(
+        `| \`${result.file}\` | GIF hero | ${result.width}x${result.height} | ${result.gifFps} (captura ${result.fps}) | ${Number(result.durationSec).toFixed(2)}s | ${result.codec} · 256 cores palettegen diff | ${formatBytes(result.bytes).mb} MB (${formatBytes(result.bytes).kb} KB) | ${result.frames} frames · dither=${result.dither} · bayer=${formatBytes(result.bayerBytes).mb} MB vs none=${formatBytes(result.noneBytes).mb} MB · ${result.title} |`
+      )
     }
-    const size = formatBytes(result.bytes)
-    const dimensions = `${result.width}x${result.height}`
-    const frames =
-      result.kind === 'gif'
-        ? result.encodedFrames === result.frames
-          ? String(result.frames)
-          : `${result.encodedFrames}/${result.frames}`
-        : '—'
-    let details = result.title
-    if (result.kind === 'gif') {
-      const delays = result.encodedDelaysMs ?? result.delaysMs ?? []
-      const minDelay = delays.length ? Math.min(...delays) : 0
-      const maxDelay = delays.length ? Math.max(...delays) : 0
-      const colorNote =
-        result.maxColors && result.maxColors < 256
-          ? ` · fallback ${result.maxColors} cores`
-          : ` · ${result.paletteCount} cores`
-      details = `${result.title} · delays ${minDelay}-${maxDelay}ms · delta cropping${colorNote} · tentativas ${result.attempts ?? 1}`
-    }
-    lines.push(
-      `| \`${relativeForReport(result.outPath)}\` | ${result.kind.toUpperCase()} | ${dimensions} | ${frames} | ${size.bytes} | ${size.kb} | ${size.mb} | ${details} |`
-    )
-  }
-  for (const entry of skipped) {
-    if (results.some((result) => result.targetId === entry.targetId)) continue
-    lines.push(`| ${entry.targetId} | — | — | — | — | — | — | pulado: ${entry.reason} |`)
   }
   lines.push('')
   lines.push('## Auditoria automatizada de privacidade')
@@ -1248,50 +1401,31 @@ function buildReportMarkdown({ results, skipped, privacy, scenarioCount, browser
   lines.push(`- Blocklist rígida: ${ALL_FORBIDDEN_TERMS.length} termos proibidos (case-insensitive, inclui variantes de path).`)
   lines.push(`- Fixtures varridas (JSON completo): ${privacy.fixturesScanned} cenários (${scenarioCount} disponíveis).`)
   lines.push(`- DOM renderizado auditado: ${privacy.audits.length} estados (document.body.innerText + document.documentElement.innerHTML + title).`)
-  lines.push(`- Arquivos gerados auditados (metadados PNG/GIF): ${privacy.filesScanned}.`)
+  lines.push(`- Arquivos gerados auditados (metadados PNG/JPEG/GIF/MP4): ${privacy.filesScanned}.`)
   lines.push(`- Vazamentos encontrados: ${privacy.findings.length}.`)
   lines.push(`- Resultado: ${privacy.findings.length === 0 ? 'APROVADO (zero leaks)' : 'REPROVADO'}`)
   lines.push('')
-  lines.push('## GIF 5 — Modo Foco Cirúrgico (Proposta A, Item #203 / PR #90)')
-  lines.push('')
-  lines.push('Comando exato para regravar apenas o GIF 5:')
-  lines.push('')
-  lines.push('```powershell')
-  lines.push('node scripts/capture-showcase.mjs --only focus-mode')
-  lines.push('```')
-  lines.push('')
-  const focusResult = results.find((result) => result.targetId === 'focus-mode')
-  if (focusResult?.skipped) {
-    lines.push(`- Status nesta execução: PULADO — ${focusResult.reason}`)
-  } else if (focusResult) {
-    lines.push(
-      `- Status nesta execução: CAPTURADO (\`${relativeForReport(focusResult.outPath)}\`, ${focusResult.frames} frames, ${formatBytes(focusResult.bytes).mb} MB) — switch \`.focus-switch[data-toggle-focus-mode="1"]\`, linha compacta \`.bot-focus-pending-row\` e gaveta \`.focus-rest-drawer\` presentes no DOM.`
-    )
-  } else {
-    lines.push('- Status nesta execução: não solicitado (use `--only focus-mode`).')
-  }
-  lines.push('')
-  lines.push('O fluxo gravado percorre: lista completa -> clique no switch discreto do cabeçalho -> Modo Foco ativo (bots rodando em destaque, bot ocioso com item em 1 linha compacta, gaveta de repouso com avatar stack) -> expandir e recolher a linha compacta -> abrir e fechar a gaveta de repouso -> sair do Modo Foco e restaurar a lista completa.')
-  lines.push('')
   lines.push('## Notas técnicas')
   lines.push('')
-  lines.push('- Capturas em Chromium headless (`deviceScaleFactor: 1`, `locale: en-US`, `timezoneId: America/Sao_Paulo`, idioma do painel `en`).')
-  lines.push('- PNGs em captura de viewport: `cover.png` 1600x1000 (<= 1024 KB, zoom 1.15); `screenshot-dark.png`/`screenshot-light.png` 1280x800 (zoom 0.86) para exibir todos os blocos sem cortes ou scrollbars.')
-  lines.push('- Limpeza de idioma apenas no DOM capturado (`applyEnglishCapturePolish`): traduz rótulos internos do painel ainda não cobertos por `src/data/i18n.ts` (ex.: `Decisão humana` → `Human gate`, `desde` → `since`, decimais com ponto) sem alterar nenhum arquivo de `src/`.')
-  lines.push('- GIFs com 1024x640, 10-22 keyframes, delays entre 600ms e 1800ms, anel de clique injetado apenas pelo script de captura e paleta global adaptativa (median cut) + LZW GIF89a + delta cropping por sub-retângulo + loop infinito.')
-  lines.push('- `privacy-check` roda por padrão antes de gravar cada frame/PNG e nos metadados dos arquivos; `--skip-privacy-check` existe mas nunca é o default.')
-  lines.push('- O relatório não é commitado; os assets gerados ficam em `assets/`.')
+  lines.push('- Frames determinísticos em PNG lossless via CDP `Page.captureScreenshot({ format: "png", clip })` com viewport lógico 960x600 e `--force-device-scale-factor=2`; cada frame sai exatamente 1920x1200.')
+  lines.push('- Zoom vetorial real: clip menor que o viewport com `scale = 960 / clipWidth` (múltiplos de 8 px para altura inteira) — o Chromium re-rasteriza o DOM vetorial na escala ampliada, sem embossamento de fontes; zoom efetivo 1.25x–1.54x com pan suave `cubic-bezier(0.22, 1, 0.36, 1)` e clamp de câmera/cursor.')
+  lines.push('- Cursor SVG 28px lógico (#0f172a com stroke #ffffff 1.8) injetado como overlay `position: fixed`; movimento Bézier cúbico com `easeInOutCubic`, hover highlight, clique com scale 0.84 e ripple 8px→44px (~420ms) sincronizado com `element.click()` real no DOM.')
+  lines.push('- MP4: `-c:v libx264 -preset slow -crf 16 -pix_fmt yuv420p -movflags +faststart -map_metadata -1 -an` (fallback CRF 17 e depois CRF 18 se o arquivo passar de 2.5 MB), com conversão explícita BT.709.')
+  lines.push('- GIF hero: master 1920x1200 capturado a 17 fps, downscale `lanczos` para 1200x750, `palettegen=max_colors=256:stats_mode=diff` + `paletteuse` (comparados `dither=bayer:bayer_scale=3` = 5.48 MB e `dither=none` = 4.22 MB; escolhido `none` por manter texto escuro igualmente nítido sem ruído de dither e caber em 4.5 MB).')
   lines.push('')
   return `${lines.join('\n')}\n`
 }
 
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
 async function main() {
   let args
   try {
     args = parseArgs(process.argv.slice(2))
   } catch (error) {
     console.error(`showcase: ${error instanceof Error ? error.message : String(error)}`)
-    console.error('uso: node scripts/capture-showcase.mjs [--only <id>] [--out-dir <dir>] [--skip-privacy-check]')
+    console.error('uso: node scripts/capture-showcase.mjs [--only <id[,id]>] [--skip-privacy-check]')
     process.exitCode = 1
     return
   }
@@ -1309,12 +1443,6 @@ async function main() {
     if (fixtureFindings.length > 0) {
       state.privacy.findings.push(...fixtureFindings)
       console.error(`showcase: privacy-check FALHOU nas fixtures (${fixtureFindings.length} achados)`)
-      console.error(
-        fixtureFindings
-          .slice(0, 20)
-          .map((finding) => `- [${finding.label}] "${finding.term}" em "${finding.excerpt}"`)
-          .join('\n')
-      )
       process.exitCode = 1
       return
     }
@@ -1325,9 +1453,20 @@ async function main() {
     console.warn('showcase: AVISO — --skip-privacy-check ativo; auditoria anti-vazamento não bloqueará a captura')
   }
 
-  const selectedTargets = args.only
-    ? TARGETS.filter((target) => args.only.includes(target.id))
-    : TARGETS
+  const selectedTargets = args.only ? TARGETS.filter((target) => args.only.includes(target.id)) : TARGETS
+  const needsFfmpeg = selectedTargets.some((target) => target.kind !== 'png')
+  let ffmpegInfo = null
+  if (needsFfmpeg) {
+    const resolved = await resolveFfmpegPath(process.env)
+    ffmpegInfo = { path: resolved.path, source: resolved.source, versionLine: '' }
+    try {
+      const version = spawnSync(resolved.path, ['-version'], { encoding: 'utf8', windowsHide: true })
+      ffmpegInfo.versionLine = (version.stdout ?? '').split(/\r?\n/)[0] ?? ''
+    } catch {}
+    console.log(`showcase: ffmpeg=${resolved.source} (${ffmpegInfo.versionLine})`)
+  }
+  fs.mkdirSync(TMP_DIR, { recursive: true })
+
   const deps = await loadUiAuditDeps({ repoRoot: REPO_ROOT })
   const bundle = await compilePanelBundle(REPO_ROOT, deps)
   const bridgeScript = buildBridgeScript()
@@ -1340,7 +1479,6 @@ async function main() {
   })
   let browser = null
   const results = []
-  const skipped = []
   let browserVersion = ''
   try {
     browser = await deps.playwright.chromium.launch({
@@ -1348,7 +1486,7 @@ async function main() {
       headless: true,
       args: [
         '--disable-gpu',
-        '--force-device-scale-factor=1',
+        '--force-device-scale-factor=2',
         '--no-first-run',
         '--no-default-browser-check',
         '--hide-scrollbars'
@@ -1358,32 +1496,46 @@ async function main() {
     console.log(
       `showcase: bundle=${bundle.bytes}B esbuild=${bundle.compileMs}ms chromium=${chromium.source} ${browserVersion}`
     )
-    fs.mkdirSync(args.outDir, { recursive: true })
     for (const target of selectedTargets) {
       const scenario = scenarioMap.get(target.scenarioId)
       if (!scenario) throw new Error(`cenário ausente para o alvo ${target.id}: ${target.scenarioId}`)
       const targetStarted = performance.now()
       if (target.kind === 'png') {
-        const result = await capturePngTarget(browser, server.origin, scenario, target, args.outDir, state)
+        const result = await capturePngTarget(browser, server.origin, scenario, target, state)
         results.push(result)
         const size = formatBytes(result.bytes)
         console.log(
-          `showcase: [png] ${result.file} ${result.width}x${result.height} ${size.bytes}B (${size.kb} KB, ${size.mb} MB) em ${Math.round(performance.now() - targetStarted)}ms`
+          `showcase: [png] ${result.file} ${result.width}x${result.height} ${size.mb} MB (${size.kb} KB) em ${Math.round(performance.now() - targetStarted)}ms`
+        )
+      } else if (target.kind === 'video') {
+        let result = await captureVideoTarget(browser, server.origin, scenario, target, state, {
+          ffmpegPath: ffmpegInfo.path,
+          crf: 16
+        })
+        for (const fallbackCrf of [17, 18]) {
+          if (result.bytes <= VIDEO_MAX_BYTES) break
+          console.log(
+            `showcase: [video] ${target.id} CRF ${result.crf} = ${formatBytes(result.bytes).mb} MB (> 2.5 MB); regravando com CRF ${fallbackCrf}`
+          )
+          result = await captureVideoTarget(browser, server.origin, scenario, target, state, {
+            ffmpegPath: ffmpegInfo.path,
+            crf: fallbackCrf
+          })
+        }
+        results.push(result)
+        console.log(
+          `showcase: [mp4] ${result.file} ${result.width}x${result.height} @${result.fps}fps ${Number(result.durationSec).toFixed(2)}s ${formatBytes(result.bytes).mb} MB (CRF ${result.crf}, ${result.frames} frames) + poster ${formatBytes(result.posterBytes).mb} MB em ${Math.round(performance.now() - targetStarted)}ms`
+        )
+      } else if (target.kind === 'gif') {
+        const result = await captureHeroGif(browser, server.origin, scenario, target, state, {
+          ffmpegPath: ffmpegInfo.path
+        })
+        results.push(result)
+        console.log(
+          `showcase: [gif] ${result.file} ${result.width}x${result.height} @${result.gifFps}fps ${Number(result.durationSec).toFixed(2)}s ${formatBytes(result.bytes).mb} MB (dither=${result.dither}; bayer=${formatBytes(result.bayerBytes).mb} MB, none=${formatBytes(result.noneBytes).mb} MB) em ${Math.round(performance.now() - targetStarted)}ms`
         )
       } else {
-        const capture = CAPTURE_BY_TARGET[target.id]
-        if (!capture) throw new Error(`capturador não implementado para ${target.id}`)
-        const result = await capture(browser, server.origin, scenario, target, args.outDir, state)
-        if (result?.skipped) {
-          skipped.push(result)
-          console.log(`showcase: [skip] ${target.id} — ${result.reason}`)
-        } else {
-          results.push(result)
-          const size = formatBytes(result.bytes)
-          console.log(
-            `showcase: [gif] ${result.file} ${result.width}x${result.height} frames=${result.encodedFrames}/${result.frames} ${size.bytes}B (${size.kb} KB, ${size.mb} MB) cores=${result.paletteCount} em ${Math.round(performance.now() - targetStarted)}ms`
-          )
-        }
+        throw new Error(`tipo de alvo não suportado: ${target.kind}`)
       }
     }
     if (state.privacy.findings.length > 0 && !args.skipPrivacyCheck) {
@@ -1392,11 +1544,11 @@ async function main() {
     const durationMs = Math.round(performance.now() - startedAt)
     const report = buildReportMarkdown({
       results,
-      skipped,
       privacy: state.privacy,
       scenarioCount: scenarios.length,
       browserVersion,
       chromiumSource: chromium.source,
+      ffmpegInfo: ffmpegInfo ?? { source: 'n/a', versionLine: 'n/a' },
       durationMs
     })
     const reportFindings = scanText(report, 'capture-report')
@@ -1404,16 +1556,14 @@ async function main() {
       state.privacy.findings.push(...reportFindings)
       throw new PrivacyLeakError(reportFindings, 'privacy-check relatório')
     }
-    if (!args.only || args.only.length === TARGETS.length) {
+    if (!args.only) {
       fs.writeFileSync(REPORT_PATH, report, 'utf8')
+      console.log(`showcase: relatório salvo em ${relativeForReport(REPORT_PATH)}`)
     }
     console.log(
       `showcase: privacy-check OK — ${state.privacy.audits.length} estados de DOM e ${state.privacy.filesScanned} arquivo(s) auditados, zero vazamentos (${ALL_FORBIDDEN_TERMS.length} termos)`
     )
-    console.log(`showcase: ${results.length} arquivo(s) gerado(s), ${skipped.length} alvo(s) pulado(s), ${(durationMs / 1000).toFixed(1)}s`)
-    if (!args.only || args.only.length === TARGETS.length) {
-      console.log(`showcase: relatório salvo em ${relativeForReport(REPORT_PATH)}`)
-    }
+    console.log(`showcase: ${results.length} alvo(s) gerado(s), ${(durationMs / 1000).toFixed(1)}s`)
     process.exitCode = 0
   } catch (error) {
     if (error instanceof PrivacyLeakError) {
