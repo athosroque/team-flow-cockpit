@@ -1,6 +1,6 @@
 # Mapa do Código — Team Flow Cockpit
 
-team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts render.
+team-flow-cockpit v1.4.0 trusted-worker: worker.ts snapshot; panel-frame.ts render.
 
 ## Entrada e painel
 

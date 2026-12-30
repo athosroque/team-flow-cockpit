@@ -1,6 +1,6 @@
 {
   "name": "team-flow-cockpit",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "scripts": {
     "test:file": "node scripts/test-file.mjs",

@@ -104,7 +104,7 @@ Entregas passam por PR para `master`; o workflow **Team Flow Cockpit CI** roda `
 
 ## Changelog
 
-Todo o histórico de versões (`v1.1.0` até `v1.3.0+`) foi movido para [docs/CHANGELOG.md](docs/CHANGELOG.md).
+Todo o histórico de versões (`v1.1.0` até `v1.4.0`) foi movido para [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ## Licença
 
