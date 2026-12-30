@@ -28,6 +28,9 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 - #189: model-pricing.ts (tarifa pública verificável, sem inventada); cost-breakdown.ts (OpenCode real, Antigravity sem tarifa, Home isolada); tokens-cost-view.ts (TOKENS & CUSTO).
 - #191: activeNonHomeChats no snapshot/S5; buildChatHierarchy multi-parent, partitionChatParentChildren, countUniqueActiveItemsForBot; acordeão persistido (collapsedChatParents) + ondas concluídas compactas (expandedHandoffDone); delegationCount/pillDelegationCountText e divisória no card dono; isEmptyToolInputValue em tool-input.ts (tool pill sem `· {}`); UI Audit cobre multi-handoff, acordeão, ondas, 2 deleg. e tool pill vazia.
 - #192: resolvedPr (sem falso PR pendente), participantes/handoffs reais (Orca-Dev/executor, Validador-Entregas), taskGroups multi-ator no bloco Tarefas, custo real OpenCode sem `~` + cobertura/Home excluída, Gantt W1..Wn com `ctx X%` até closedAtMs, leituras longas com corte 50 KB e parede (esforço); rodapé Fechado/Concluído + Copiar resumo; UI Audit 8/8 e checagem `drawer-edge-*` (borda direita sem overflow/colisão).
+- #203: src/data/focus-mode.ts — classifyBotForFocusMode/partitionBotsForFocusMode (running > pending > resting), formatFocusSectionSummary/formatFocusRestDrawerSummary e resolveFocusPendingSummary.
+- #203: switch focus-switch (data-toggle-focus-mode) no cabeçalho de BOTS DO TIME sem `.focus-hidden`/contador legado; densidades running (card completo) e pending (linha compacta data-focus-pending-row expansível via data-toggle-focus-pending); gaveta focus-rest-drawer/data-toggle-focus-rest-drawer; estado expandedFocusPendingBots/focusRestDrawerOpen.
+- #203: ui-audit focus-mode-idle (light) e focus-mode-running (dark) em 420/520/560/920 com checks focus-*, fases de interação (linha/gaveta/switch), probes focus-* no click-contract e evaluateFocusModeGeometry (overflow/colisão/linha única/contraste/switch sem pill branco no dark).
 - #205: card gigante `.human-gate`/`humanGate` removido do topo; Needs you só na Esteira; clique no chip `? N Você` abre a Esteira na aba Ativos.
 
 ## Dados críticos
@@ -43,8 +46,8 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 - src/data/execution-graph.ts — buildExecutionGraph/selectInitialExecutionNodeId/truncateGraphText/resolveWorkerAgentIconSrc/EXEC_GRAPH_WIDTH = 432; execution-graph/ (build, gantt, layout, model).
 - src/data/i18n.ts — resolvePanelLocale/getPanelStrings/translateUiTextToEnglish/translatePanelDomToEnglish; i18n/ (strings-ptbr, strings-en).
 - src/data/dom-patch.ts — patchContainerHtml/morphChildren/morphElement/syncElementAttributes.
-- scripts/ui-audit-fixtures.mjs — `loadScenarios()` (8); ui-audit-fixtures/ — shared.mjs + bot-card-visibility/ + drawer-item-insights/.
-- scripts/test-file.mjs — runner focado; scripts/ui-audit.mjs — harness; ui-audit/ + ui-audit-checks/ (shared, click-*, css-geometry, geometry-*, anti-duplication, bridge/chromium/deps/report).
+- scripts/ui-audit-fixtures.mjs — `loadScenarios()` (10); ui-audit-fixtures/ — shared.mjs + bot-card-visibility/ + drawer-item-insights/ + focus-mode/.
+- scripts/test-file.mjs — runner focado; scripts/ui-audit.mjs — harness; ui-audit/ (inclui collect-focus-mode.mjs) + ui-audit-checks/ (shared, click-*, css-geometry, focus-mode, geometry-*, anti-duplication, bridge/chromium/deps/report).
 
 ## Outros módulos src/data/
 

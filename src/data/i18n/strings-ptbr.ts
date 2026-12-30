@@ -53,6 +53,23 @@ export interface PanelStrings {
   emptyFilterBots: string
   showAllBots: string
   clearFilters: string
+  focusToggleOff: string
+  focusToggleOn: string
+  focusToggleTitle: string
+  focusSummaryRunning: (count: number) => string
+  focusSummaryPending: (count: number) => string
+  focusSummaryResting: (count: number) => string
+  focusSummaryEmpty: string
+  focusRestCount: (count: number) => string
+  focusRestMore: (count: number) => string
+  focusRestShow: string
+  focusRestHide: string
+  focusRestDrawerAria: string
+  focusEmptyNoActive: string
+  focusItemCount: (count: number) => string
+  focusPendingExpandTitle: string
+  focusPendingCollapseLabel: string
+  focusPendingCollapseTitle: string
   // Empty state onboarding (0 bots)
   emptyTitle: string
   emptySubtitle: string
@@ -425,6 +442,24 @@ export const PT_BR: PanelStrings = {
   emptyFilterBots: 'Nenhum bot corresponde ao filtro atual.',
   showAllBots: 'Mostrar todos os bots',
   clearFilters: 'Limpar filtros',
+  focusToggleOff: 'Modo Foco',
+  focusToggleOn: 'Modo Foco · Ativos + Itens',
+  focusToggleTitle:
+    'Modo Foco (Ativos + Itens): mostra bots rodando, com pendência, erro, bloqueio ou Needs you; os demais ficam na gaveta de repouso',
+  focusSummaryRunning: (count) => `${count} rodando`,
+  focusSummaryPending: (count) => `${count} com pendência`,
+  focusSummaryResting: (count) => `${count} em repouso`,
+  focusSummaryEmpty: '0 bots',
+  focusRestCount: (count) => (count === 1 ? '1 bot em repouso' : `${count} bots em repouso`),
+  focusRestMore: (count) => `e +${count}`,
+  focusRestShow: 'Mostrar ▾',
+  focusRestHide: 'Ocultar ▴',
+  focusRestDrawerAria: 'Mostrar ou ocultar bots em repouso',
+  focusEmptyNoActive: 'Nenhum bot rodando ou com pendência no momento.',
+  focusItemCount: (count) => (count === 1 ? '1 item' : `${count} itens`),
+  focusPendingExpandTitle: 'Expandir bot para card completo',
+  focusPendingCollapseLabel: 'Recolher ▴',
+  focusPendingCollapseTitle: 'Recolher para linha compacta',
   emptyTitle: 'Nenhum bot encontrado neste ambiente',
   emptySubtitle:
     'Comece criando um bot Team Lead inicial ou ative um servidor pareado.',

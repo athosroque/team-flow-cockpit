@@ -1,3 +1,68 @@
+import {
+  FOCUS_PENDING_BOT_IDS,
+  FOCUS_RESTING_BOT_IDS,
+  FOCUS_RUNNING_BOT_ID
+} from '../ui-audit-fixtures/focus-mode/fixture-data.mjs'
+
+function focusModeProbes({ withRunning, totalBots }) {
+  const pendingBotId = FOCUS_PENDING_BOT_IDS[0]
+  const runningIds = withRunning ? [FOCUS_RUNNING_BOT_ID] : []
+  const summaryIncludes = withRunning
+    ? ['1 rodando', `${FOCUS_PENDING_BOT_IDS.length} com pendência`, `${FOCUS_RESTING_BOT_IDS.length} em repouso`]
+    : [`${FOCUS_PENDING_BOT_IDS.length} com pendência`, `${FOCUS_RESTING_BOT_IDS.length} em repouso`]
+  return [
+    {
+      id: 'focus-pending-expand',
+      kind: 'focus-pending-toggle',
+      selector: `.bot-card[data-bot-card="${pendingBotId}"] [data-toggle-focus-pending="${pendingBotId}"]`,
+      expected: { botId: pendingBotId, expanded: true }
+    },
+    {
+      id: 'focus-pending-collapse',
+      kind: 'focus-pending-toggle',
+      selector: `.bot-card[data-bot-card="${pendingBotId}"] [data-toggle-focus-pending="${pendingBotId}"]`,
+      expected: { botId: pendingBotId, expanded: false }
+    },
+    {
+      id: 'focus-rest-drawer-open',
+      kind: 'focus-rest-drawer-toggle',
+      selector: '[data-toggle-focus-rest-drawer="1"]',
+      expected: { open: true, restingIds: [...FOCUS_RESTING_BOT_IDS] }
+    },
+    {
+      id: 'focus-rest-drawer-close',
+      kind: 'focus-rest-drawer-toggle',
+      selector: '[data-toggle-focus-rest-drawer="1"]',
+      expected: { open: false }
+    },
+    {
+      id: 'focus-mode-off',
+      kind: 'focus-mode-toggle',
+      selector: '[data-toggle-focus-mode="1"]',
+      expected: {
+        checked: false,
+        totalBots,
+        summaryIncludes: [`${totalBots} de ${totalBots} visíveis`],
+        summaryNotIncludes: ['em repouso', 'com pendência', 'rodando']
+      }
+    },
+    {
+      id: 'focus-mode-on',
+      kind: 'focus-mode-toggle',
+      selector: '[data-toggle-focus-mode="1"]',
+      expected: {
+        checked: true,
+        totalBots,
+        runningIds,
+        pendingIds: [...FOCUS_PENDING_BOT_IDS],
+        restingIds: [...FOCUS_RESTING_BOT_IDS],
+        summaryIncludes,
+        summaryNotIncludes: ['visíveis', 'itens abertos', 'ocultos']
+      }
+    }
+  ]
+}
+
 function toggleProbe(id, dispatchId, selectorSuffix, open, extra = {}) {
   return {
     id,
@@ -445,7 +510,17 @@ const CLICK_PROBES = {
       selector:
         '.bot-card[data-bot-card="bot-vis-recent"] [data-bot-home-collapse-toggle="bot-vis-recent"]'
     }
-  ]
+  ],
+  'focus-mode-idle': () =>
+    focusModeProbes({
+      withRunning: false,
+      totalBots: FOCUS_PENDING_BOT_IDS.length + FOCUS_RESTING_BOT_IDS.length
+    }),
+  'focus-mode-running': () =>
+    focusModeProbes({
+      withRunning: true,
+      totalBots: 1 + FOCUS_PENDING_BOT_IDS.length + FOCUS_RESTING_BOT_IDS.length
+    })
 }
 
 export function getClickProbes(scenarioId) {

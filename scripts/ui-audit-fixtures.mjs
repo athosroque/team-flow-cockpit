@@ -14,6 +14,8 @@ import { buildNarrowVsWide } from './ui-audit-fixtures/narrow-vs-wide.mjs'
 import { buildLightThemeAndEn } from './ui-audit-fixtures/light-theme-and-en.mjs'
 import { buildDrawerItemInsights } from './ui-audit-fixtures/drawer-item-insights.mjs'
 import { buildBotCardVisibility } from './ui-audit-fixtures/bot-card-visibility.mjs'
+import { buildFocusModeIdle } from './ui-audit-fixtures/focus-mode-idle.mjs'
+import { buildFocusModeRunning } from './ui-audit-fixtures/focus-mode-running.mjs'
 
 export function loadScenarios() {
   return [
@@ -24,6 +26,8 @@ export function loadScenarios() {
     buildNarrowVsWide(),
     buildLightThemeAndEn(),
     buildDrawerItemInsights(),
-    buildBotCardVisibility()
+    buildBotCardVisibility(),
+    buildFocusModeIdle(),
+    buildFocusModeRunning()
   ]
 }

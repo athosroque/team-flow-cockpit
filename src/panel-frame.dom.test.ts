@@ -171,11 +171,7 @@ function assertItem141EdgeCases(dom: ReturnType<typeof createDom>): void {
   assert.ok(tokensOnly.includes('data-ctx-has-data="0"'))
   assert.ok(tokensOnly.includes('ctx —'))
 
-  for (const modeClick of [
-    { toggleFocusMode: '1' },
-    { botOrderMode: 'activity' },
-    { botOrderMode: 'manual' }
-  ]) {
+  for (const modeClick of [{ botOrderMode: 'activity' }, { botOrderMode: 'manual' }]) {
     click(modeClick)
     html = dom.root.innerHTML
     const modeActive = sliceCard(html, 'bot-edge-active')
@@ -187,6 +183,13 @@ function assertItem141EdgeCases(dom: ReturnType<typeof createDom>): void {
     assert.equal(modeNoTokens.includes('cache-hit-pill'), false)
     assert.equal(modeNoTokens.includes('bot-tokens'), false)
   }
+  click({ toggleFocusMode: '1' })
+  html = dom.root.innerHTML
+  const focusActive = sliceCard(html, 'bot-edge-active')
+  assert.ok(focusActive.includes('cache-hit-pill is-ok'))
+  assert.ok(focusActive.includes('bot-tokens'))
+  assert.equal(html.includes('data-bot-card="bot-edge-no-tokens"'), false)
+  assert.ok(html.includes('data-focus-rest-drawer="1"'))
   click({ toggleFocusMode: '1' })
 }
 
@@ -412,8 +415,10 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     assert.ok(sshCard.includes('paired-env'))
     assert.equal(sshCard.includes('host-meta local'), false)
 
-    // 4) Modo Foco: some a descrição do corpo e o texto completo do SOUL.md vai para o title do nome/cabeçalho.
+    // 4) Modo Foco: bot selecionado permanece em card completo e some a descrição do corpo;
+    //    o texto completo do SOUL.md vai para o title do nome/cabeçalho.
     assert.ok(homeOnly.includes('class="bot-role bot-desc pa-role"'))
+    click({ selectBot: 'bot-home-only' })
     click({ toggleFocusMode: '1' })
     html = dom.root.innerHTML
     assert.equal(dom.storage.get(FOCUS_KEY), '1')
@@ -430,6 +435,7 @@ test('Estágio 2: cards de bot com chat mais recente, gráfico recolhido, Mapa V
     const normalCard = sliceCard(html, 'bot-home-only')
     assert.ok(normalCard.includes('class="bot-role bot-desc pa-role"'))
     assert.ok(normalCard.includes(SOUL_CLI_TRUNCATED_ROLE))
+    click({ selectBot: 'bot-home-only' })
 
     // 5) Sem nenhuma telemetria local: aviso factual de ausência.
     const noTelemetry = sliceCard(html, 'bot-no-telemetry')

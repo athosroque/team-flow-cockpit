@@ -31,6 +31,8 @@ export function evaluateClickContract(input = {}) {
     const afterDropdowns = probe?.after?.dropdowns ?? probe?.after ?? {}
     const beforeGraph = probe?.before?.execGraph ?? probe?.beforeGraph ?? null
     const afterGraph = probe?.after?.execGraph ?? probe?.afterGraph ?? null
+    const beforeFocus = probe?.before?.focus ?? null
+    const afterFocus = probe?.after?.focus ?? null
     const { before, after, changed } = diffDropdownStates(beforeDropdowns, afterDropdowns)
     const addIssue = (message) => probeIssues.push(`${id}: ${message}`)
     const openBotActions = actions.filter((action) => action?.method === 'action:open-bot')
@@ -507,6 +509,156 @@ export function evaluateClickContract(input = {}) {
             if ((action.payload?.text ?? '') !== (expected.dispatchId ?? '')) {
               addIssue(
                 `clipboard.writeText copiou "${action.payload?.text ?? ''}", esperado "${expected.dispatchId ?? ''}"`
+              )
+            }
+          }
+        }
+        requireNoNavigation()
+        requireDropdownUnchanged()
+        break
+      }
+      case 'focus-pending-toggle': {
+        const botId = String(expected.botId ?? '')
+        const expanded = expected.expanded === true
+        if (!beforeFocus || !afterFocus) {
+          addIssue('estado do Modo Foco ausente no probe de linha compacta')
+        } else {
+          if (!botId) addIssue('botId ausente no probe de linha compacta')
+          if (beforeFocus.checked !== true) addIssue('Modo Foco deveria estar ligado antes do clique')
+          if (afterFocus.checked !== true) addIssue('Modo Foco deveria permanecer ligado após o clique')
+          const beforeCompact = Array.isArray(beforeFocus.compactPendingIds) ? beforeFocus.compactPendingIds : []
+          const afterCompact = Array.isArray(afterFocus.compactPendingIds) ? afterFocus.compactPendingIds : []
+          const beforeExpanded = Array.isArray(beforeFocus.expandedPendingIds) ? beforeFocus.expandedPendingIds : []
+          const afterExpanded = Array.isArray(afterFocus.expandedPendingIds) ? afterFocus.expandedPendingIds : []
+          if (expanded) {
+            if (!beforeCompact.includes(botId)) addIssue(`linha compacta de ${botId} ausente antes de expandir`)
+            if (afterCompact.includes(botId) || !afterExpanded.includes(botId)) {
+              addIssue(`card de ${botId} não expandiu para card completo`)
+            }
+            if (afterCompact.length !== beforeCompact.length - 1) {
+              addIssue('contagem de linhas compactas não diminuiu em 1 ao expandir')
+            }
+          } else {
+            if (!beforeExpanded.includes(botId)) addIssue(`card expandido de ${botId} ausente antes de recolher`)
+            if (!afterCompact.includes(botId) || afterExpanded.includes(botId)) {
+              addIssue(`linha compacta de ${botId} não foi restaurada ao recolher`)
+            }
+            if (afterCompact.length !== beforeCompact.length + 1) {
+              addIssue('contagem de linhas compactas não aumentou em 1 ao recolher')
+            }
+          }
+          const beforeGrid = Array.isArray(beforeFocus.gridIds) ? beforeFocus.gridIds : []
+          const afterGrid = Array.isArray(afterFocus.gridIds) ? afterFocus.gridIds : []
+          if (!afterGrid.includes(botId)) addIssue(`card de ${botId} sumiu da grade`)
+          if (afterGrid.length !== beforeGrid.length) addIssue('quantidade de cards na grade mudou ao alternar densidade')
+          if (afterFocus.summary !== beforeFocus.summary) addIssue('resumo do Modo Foco mudou ao alternar densidade')
+          if (
+            afterFocus.restDrawerPresent !== beforeFocus.restDrawerPresent ||
+            afterFocus.restBodyOpen !== beforeFocus.restBodyOpen
+          ) {
+            addIssue('gaveta de repouso mudou ao alternar densidade da linha compacta')
+          }
+        }
+        requireNoNavigation()
+        requireDropdownUnchanged()
+        break
+      }
+      case 'focus-rest-drawer-toggle': {
+        const open = expected.open === true
+        if (!beforeFocus || !afterFocus) {
+          addIssue('estado do Modo Foco ausente no probe da gaveta de repouso')
+        } else {
+          if (beforeFocus.checked !== true) addIssue('Modo Foco deveria estar ligado antes do clique')
+          if (afterFocus.checked !== true) addIssue('Modo Foco deveria permanecer ligado após o clique')
+          if (afterFocus.restDrawerPresent !== true) addIssue('gaveta de repouso ausente com Modo Foco ligado')
+          const beforeGrid = Array.isArray(beforeFocus.gridIds) ? beforeFocus.gridIds : []
+          const afterGrid = Array.isArray(afterFocus.gridIds) ? afterFocus.gridIds : []
+          if (afterGrid.length !== beforeGrid.length) addIssue('grade de bots mudou com o clique na gaveta de repouso')
+          if (open) {
+            if (beforeFocus.restBodyOpen === true) addIssue('gaveta de repouso já estava aberta antes do clique')
+            if (afterFocus.restBodyOpen !== true) addIssue('gaveta de repouso não abriu inline')
+            if (afterFocus.restToggleExpanded !== true) addIssue('aria-expanded do toggle da gaveta deveria ser true')
+            if (!String(afterFocus.restToggleText ?? '').includes('Ocultar')) {
+              addIssue('toggle da gaveta aberta sem rótulo Ocultar')
+            }
+            const restingIds = Array.isArray(expected.restingIds) ? expected.restingIds : []
+            const bodyIds = Array.isArray(afterFocus.restBodyIds) ? afterFocus.restBodyIds : []
+            if (
+              restingIds.length > 0 &&
+              JSON.stringify([...bodyIds].sort()) !== JSON.stringify([...restingIds].sort())
+            ) {
+              addIssue(`bots em repouso na gaveta divergem: ${bodyIds.join(', ') || 'nenhum'}`)
+            }
+          } else {
+            if (beforeFocus.restBodyOpen !== true) addIssue('gaveta de repouso deveria estar aberta antes de recolher')
+            if (afterFocus.restBodyOpen !== false) addIssue('gaveta de repouso não recolheu inline')
+            if (afterFocus.restToggleExpanded !== false) addIssue('aria-expanded do toggle da gaveta deveria ser false')
+            if (!String(afterFocus.restToggleText ?? '').includes('Mostrar')) {
+              addIssue('toggle da gaveta recolhida sem rótulo Mostrar')
+            }
+            if ((afterFocus.restBodyIds ?? []).length !== 0) {
+              addIssue('cards em repouso ainda presentes após recolher a gaveta')
+            }
+          }
+        }
+        requireNoNavigation()
+        requireDropdownUnchanged()
+        break
+      }
+      case 'focus-mode-toggle': {
+        const checked = expected.checked === true
+        if (!beforeFocus || !afterFocus) {
+          addIssue('estado do Modo Foco ausente no probe do switch')
+        } else {
+          if (beforeFocus.checked === checked) {
+            addIssue(`switch já estava aria-checked=${checked} antes do clique`)
+          }
+          if (afterFocus.checked !== checked) {
+            addIssue(`switch deveria ficar aria-checked=${checked} após o clique`)
+          }
+          if (Number(afterFocus.hiddenLegacyCount ?? 0) > 0) {
+            addIssue('contrato legado .focus-hidden/contador reapareceu')
+          }
+          const summary = String(afterFocus.summary ?? '')
+          for (const needle of expected.summaryIncludes ?? []) {
+            if (!summary.includes(needle)) addIssue(`resumo do Modo Foco sem "${needle}" (${summary})`)
+          }
+          for (const needle of expected.summaryNotIncludes ?? []) {
+            if (summary.includes(needle)) addIssue(`resumo do Modo Foco não deveria conter "${needle}" (${summary})`)
+          }
+          const afterGrid = Array.isArray(afterFocus.gridIds) ? afterFocus.gridIds : []
+          const afterCompact = Array.isArray(afterFocus.compactPendingIds) ? afterFocus.compactPendingIds : []
+          const afterExpanded = Array.isArray(afterFocus.expandedPendingIds) ? afterFocus.expandedPendingIds : []
+          if (checked) {
+            const runningIds = Array.isArray(expected.runningIds) ? expected.runningIds : []
+            const pendingIds = Array.isArray(expected.pendingIds) ? expected.pendingIds : []
+            const expectedGrid = [...runningIds, ...pendingIds].sort()
+            if (JSON.stringify([...afterGrid].sort()) !== JSON.stringify(expectedGrid)) {
+              addIssue(`grade após religar Modo Foco divergente: ${afterGrid.join(', ') || 'vazia'}`)
+            }
+            if (JSON.stringify([...afterCompact].sort()) !== JSON.stringify([...pendingIds].sort())) {
+              addIssue('pendências deveriam voltar como linhas compactas ao religar')
+            }
+            if (afterExpanded.length > 0) addIssue('pendências expandidas residuais ao religar')
+            if (afterFocus.restDrawerPresent !== true) addIssue('gaveta de repouso ausente com Modo Foco religado')
+            if (afterFocus.restBodyOpen !== false) addIssue('gaveta de repouso deveria iniciar fechada ao religar')
+            if (afterFocus.restToggleExpanded !== false) addIssue('toggle da gaveta deveria iniciar recolhido ao religar')
+            if (Number(afterFocus.homeExpandedCount ?? 0) > 0) addIssue('Home expandida residual com Modo Foco religado')
+          } else {
+            const totalBots = Number(expected.totalBots ?? 0)
+            if (afterGrid.length !== totalBots) {
+              addIssue(`grade completa deveria ter ${totalBots} bots, tem ${afterGrid.length}`)
+            }
+            if (afterFocus.restDrawerPresent !== false) addIssue('gaveta de repouso presente com Modo Foco desligado')
+            if (afterCompact.length > 0 || afterExpanded.length > 0) {
+              addIssue('linhas do Modo Foco residuais com switch desligado')
+            }
+            if (Number(afterFocus.homeExpandedCount ?? 0) > 0) {
+              addIssue('Home deveria permanecer recolhida com Modo Foco desligado')
+            }
+            if (totalBots > 0 && Number(afterFocus.homeIdleCollapsedCount ?? 0) !== totalBots) {
+              addIssue(
+                `Home (ociosa) recolhida em ${Number(afterFocus.homeIdleCollapsedCount ?? 0)}/${totalBots} bots`
               )
             }
           }

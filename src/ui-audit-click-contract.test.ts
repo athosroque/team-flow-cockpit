@@ -597,6 +597,227 @@ test('click-contract Item 188: Inspetor sob demanda (fechado padrão, toggle/clo
   assert.ok(legacyTooltip.issues.some((issue) => issue.message.includes('.exec-gantt-tooltip legado')))
 })
 
+function focusState(overrides = {}) {
+  return {
+    present: true,
+    checked: true,
+    summary: '3 com pendência · 6 em repouso',
+    gridIds: ['bot-a', 'bot-b', 'bot-c'],
+    compactPendingIds: ['bot-a', 'bot-b', 'bot-c'],
+    expandedPendingIds: [],
+    restDrawerPresent: true,
+    restToggleExpanded: false,
+    restToggleText: '6 bots em repouso · Draco, Eridanus, Fornax e +3 Mostrar ▾',
+    restBodyOpen: false,
+    restBodyIds: [],
+    homeIdleCollapsedCount: 0,
+    homeExpandedCount: 0,
+    hiddenLegacyCount: 0,
+    ...overrides
+  }
+}
+
+test('Item 203 click-contract: linha compacta, gaveta de repouso e switch do Modo Foco', () => {
+  const expandProbe = clickProbe({
+    id: 'focus-expand',
+    kind: 'focus-pending-toggle',
+    expected: { botId: 'bot-a', expanded: true },
+    before: { ...closed(false), focus: focusState() },
+    after: {
+      ...closed(false),
+      focus: focusState({ compactPendingIds: ['bot-b', 'bot-c'], expandedPendingIds: ['bot-a'] })
+    }
+  })
+  assert.equal(clickContract([expandProbe]).ok, true)
+
+  const noExpand = clickContract([
+    clickProbe({
+      ...expandProbe,
+      after: { ...closed(false), focus: focusState() }
+    })
+  ])
+  assert.equal(noExpand.ok, false)
+  assert.ok(noExpand.issues.some((issue) => issue.message.includes('não expandiu')))
+
+  const collapseProbe = clickProbe({
+    id: 'focus-collapse',
+    kind: 'focus-pending-toggle',
+    expected: { botId: 'bot-a', expanded: false },
+    before: {
+      ...closed(false),
+      focus: focusState({ compactPendingIds: ['bot-b', 'bot-c'], expandedPendingIds: ['bot-a'] })
+    },
+    after: { ...closed(false), focus: focusState() }
+  })
+  assert.equal(clickContract([collapseProbe]).ok, true)
+
+  const focusTurnedOffDuringCollapse = clickContract([
+    clickProbe({
+      ...collapseProbe,
+      after: { ...closed(false), focus: focusState({ checked: false }) }
+    })
+  ])
+  assert.equal(focusTurnedOffDuringCollapse.ok, false)
+  assert.ok(
+    focusTurnedOffDuringCollapse.issues.some((issue) => issue.message.includes('permanecer ligado'))
+  )
+
+  const drawerOpen = clickProbe({
+    id: 'focus-drawer-open',
+    kind: 'focus-rest-drawer-toggle',
+    expected: { open: true, restingIds: ['bot-r1', 'bot-r2'] },
+    before: { ...closed(false), focus: focusState() },
+    after: {
+      ...closed(false),
+      focus: focusState({
+        restToggleExpanded: true,
+        restToggleText: '2 bots em repouso · bot-r1, bot-r2 Ocultar ▴',
+        restBodyOpen: true,
+        restBodyIds: ['bot-r1', 'bot-r2']
+      })
+    }
+  })
+  assert.equal(clickContract([drawerOpen]).ok, true)
+
+  const drawerOpenMissingResting = clickContract([
+    clickProbe({
+      ...drawerOpen,
+      after: {
+        ...closed(false),
+        focus: focusState({
+          restToggleExpanded: true,
+          restToggleText: '2 bots em repouso · bot-r1, bot-r2 Ocultar ▴',
+          restBodyOpen: true,
+          restBodyIds: ['bot-r1']
+        })
+      }
+    })
+  ])
+  assert.equal(drawerOpenMissingResting.ok, false)
+  assert.ok(drawerOpenMissingResting.issues.some((issue) => issue.message.includes('divergem')))
+
+  const drawerClose = clickProbe({
+    id: 'focus-drawer-close',
+    kind: 'focus-rest-drawer-toggle',
+    expected: { open: false },
+    before: {
+      ...closed(false),
+      focus: focusState({
+        restToggleExpanded: true,
+        restToggleText: '2 bots em repouso · bot-r1, bot-r2 Ocultar ▴',
+        restBodyOpen: true,
+        restBodyIds: ['bot-r1', 'bot-r2']
+      })
+    },
+    after: { ...closed(false), focus: focusState() }
+  })
+  assert.equal(clickContract([drawerClose]).ok, true)
+
+  const focusOff = clickProbe({
+    id: 'focus-off',
+    kind: 'focus-mode-toggle',
+    expected: {
+      checked: false,
+      totalBots: 3,
+      summaryIncludes: ['3 de 3 visíveis'],
+      summaryNotIncludes: ['em repouso']
+    },
+    before: { ...closed(false), focus: focusState() },
+    after: {
+      ...closed(false),
+      focus: focusState({
+        checked: false,
+        summary: '3 de 3 visíveis · 1 itens abertos',
+        gridIds: ['bot-a', 'bot-b', 'bot-r'],
+        compactPendingIds: [],
+        expandedPendingIds: [],
+        restDrawerPresent: false,
+        restToggleExpanded: null,
+        restToggleText: '',
+        homeIdleCollapsedCount: 3,
+        homeExpandedCount: 0
+      })
+    }
+  })
+  assert.equal(clickContract([focusOff]).ok, true)
+
+  const focusOffLostHomeCollapsed = clickContract([
+    clickProbe({
+      ...focusOff,
+      after: {
+        ...closed(false),
+        focus: focusState({
+          checked: false,
+          summary: '3 de 3 visíveis · 1 itens abertos',
+          gridIds: ['bot-a', 'bot-b', 'bot-r'],
+          compactPendingIds: [],
+          restDrawerPresent: false,
+          homeIdleCollapsedCount: 2,
+          homeExpandedCount: 1
+        })
+      }
+    })
+  ])
+  assert.equal(focusOffLostHomeCollapsed.ok, false)
+  assert.ok(
+    focusOffLostHomeCollapsed.issues.some(
+      (issue) => issue.message.includes('Home expandida') || issue.message.includes('Home (ociosa) recolhida')
+    )
+  )
+
+  const focusOn = clickProbe({
+    id: 'focus-on',
+    kind: 'focus-mode-toggle',
+    expected: {
+      checked: true,
+      totalBots: 3,
+      runningIds: [],
+      pendingIds: ['bot-a', 'bot-b'],
+      restingIds: ['bot-r'],
+      summaryIncludes: ['2 com pendência', '1 em repouso']
+    },
+    before: {
+      ...closed(false),
+      focus: focusState({
+        checked: false,
+        summary: '3 de 3 visíveis · 1 itens abertos',
+        gridIds: ['bot-a', 'bot-b', 'bot-r'],
+        compactPendingIds: [],
+        restDrawerPresent: false,
+        homeIdleCollapsedCount: 3
+      })
+    },
+    after: {
+      ...closed(false),
+      focus: focusState({
+        summary: '2 com pendência · 1 em repouso',
+        gridIds: ['bot-a', 'bot-b'],
+        compactPendingIds: ['bot-a', 'bot-b'],
+        restBodyIds: []
+      })
+    }
+  })
+  assert.equal(clickContract([focusOn]).ok, true)
+
+  const focusOnRestoredExpanded = clickContract([
+    clickProbe({
+      ...focusOn,
+      after: {
+        ...closed(false),
+        focus: focusState({
+          summary: '2 com pendência · 1 em repouso',
+          gridIds: ['bot-a', 'bot-b'],
+          compactPendingIds: ['bot-a'],
+          expandedPendingIds: ['bot-b'],
+          restBodyIds: []
+        })
+      }
+    })
+  ])
+  assert.equal(focusOnRestoredExpanded.ok, false)
+  assert.ok(focusOnRestoredExpanded.issues.some((issue) => issue.message.includes('linhas compactas ao religar')))
+})
+
 test('Item 168 S5 compacto: fixture rica < 100 KiB e reidrata avatares/Base + Δ no painel', () => {
   const scenario = loadScenarios().find((entry) => entry.id === 'bot-card-visibility')
   assert.ok(scenario)

@@ -670,33 +670,42 @@ test('PR2 Estágio 1 / Item 187: painel principal com bots compactos, Modo Foco 
     html = dom.root.innerHTML
     assert.ok(sliceCard(html, 'bot-idle').includes('data-idle-compact="1"'))
 
-    // 3) Modo Foco oculta ociosos, mostra contador N ocultos e persiste em localStorage.
+    // 3) Modo Foco: ativos na grade, ociosos sem itens na gaveta de repouso, switch persistente.
     clickRoot(target({ toggleFocusMode: '1' }))
     html = dom.root.innerHTML
     assert.equal(dom.storage.map.get(FOCUS_KEY), '1')
     assert.equal(html.includes('data-bot-card="bot-idle"'), false)
     assert.equal(html.includes('data-bot-card="bot-ssh"'), false)
+    assert.equal(html.includes('data-bot-card="bot-busy"'), false)
     assert.ok(html.includes('data-bot-card="bot-active"'))
-    assert.ok(html.includes('data-bot-card="bot-busy"'))
-    assert.ok(html.includes('Modo Foco'))
-    assert.ok(html.includes('2 ocultos'))
+    assert.ok(html.includes('bot-focus-running'))
     assert.ok(html.includes('data-toggle-focus-mode="1"'))
-    assert.ok(html.includes('aria-pressed="true"'))
+    assert.ok(html.includes('role="switch"'))
+    assert.ok(html.includes('aria-checked="true"'))
+    assert.ok(html.includes('Modo Foco · Ativos + Itens'))
+    assert.ok(html.includes('1 rodando · 3 em repouso'))
+    assert.ok(html.includes('data-focus-rest-drawer="1"'))
+    assert.ok(html.includes('3 bots em repouso'))
+    assert.ok(html.includes('Mostrar ▾'))
+    assert.equal(html.includes('2 ocultos'), false)
+    assert.equal(html.includes('focus-hidden-count'), false)
 
-    // Clicar no contador também retorna rapidamente (toggle).
+    // Desligar volta à lista completa e limpa a gaveta de repouso.
     clickRoot(target({ toggleFocusMode: '1' }))
     html = dom.root.innerHTML
     assert.equal(dom.storage.map.get(FOCUS_KEY), '0')
     assert.ok(html.includes('data-bot-card="bot-idle"'))
     assert.ok(html.includes('data-bot-card="bot-ssh"'))
+    assert.ok(html.includes('data-bot-card="bot-busy"'))
     assert.equal(html.includes('2 ocultos'), false)
-    assert.ok(html.includes('aria-pressed="false"'))
+    assert.equal(html.includes('data-focus-rest-drawer="1"'), false)
+    assert.ok(html.includes('aria-checked="false"'))
 
     // localStorage bloqueado não derruba o painel (try/catch).
     dom.storage.failWrites = true
     clickRoot(target({ toggleFocusMode: '1' }))
     html = dom.root.innerHTML
-    assert.ok(html.includes('2 ocultos'))
+    assert.ok(html.includes('1 rodando · 3 em repouso'))
     assert.equal(dom.storage.map.get(FOCUS_KEY), '0')
     clickRoot(target({ toggleFocusMode: '1' }))
     dom.storage.failWrites = false
@@ -811,22 +820,33 @@ test('PR2 Estágio 1 / Item 187: painel principal com bots compactos, Modo Foco 
     clickRoot(target({ toggleFocusMode: '1' }))
     html = dom.root.innerHTML
     assert.equal(dom.storage.map.get(FOCUS_KEY), '1')
-    assert.ok(html.includes('title="Modo Foco: oculta bots ociosos/inativos sem atividade recente"'))
+    assert.ok(html.includes('role="switch"'))
+    assert.ok(html.includes('aria-checked="true"'))
+    assert.ok(html.includes('Modo Foco · Ativos + Itens'))
     assert.equal(html.includes('data-bot-card="bot-stale-history"'), false)
-    assert.equal(html.includes('data-bot-card="bot-frontend-3d"'), false)
     assert.equal(html.includes('data-bot-card="bot-paused-stale"'), false)
+    assert.equal(html.includes('data-bot-card="bot-focus-recent"'), false)
+    assert.equal(html.includes('data-bot-card="bot-paused-recent"'), false)
+    const pendingRowCard = sliceCard(html, 'bot-frontend-3d')
+    assert.ok(pendingRowCard.includes('data-focus-pending-row="bot-frontend-3d"'))
+    assert.ok(pendingRowCard.includes('data-focus-density="compact"'))
+    assert.ok(pendingRowCard.includes('1 item'))
+    assert.ok(pendingRowCard.includes('Backlog sem execução ativa'))
+    assert.ok(pendingRowCard.includes('data-relative-at='))
+    assert.equal(pendingRowCard.includes('Home (ociosa)'), false)
+    assert.ok(pendingRowCard.includes('data-toggle-focus-pending="bot-frontend-3d"'))
     for (const visibleId of [
       'bot-focus-working',
       'bot-focus-needs',
       'bot-focus-blocked',
-      'bot-focus-error',
-      'bot-focus-recent',
-      'bot-paused-recent'
+      'bot-focus-error'
     ]) {
       assert.ok(html.includes(`data-bot-card="${visibleId}"`), `${visibleId} deveria permanecer visível`)
     }
-    assert.ok(html.includes('6 de 9 visíveis'))
-    assert.ok(html.includes('3 ocultos'))
+    assert.ok(html.includes('bot-focus-running'))
+    assert.ok(html.includes('4 rodando · 1 com pendência · 4 em repouso'))
+    assert.ok(html.includes('4 bots em repouso'))
+    assert.equal(html.includes('3 ocultos'), false)
 
     // 7) Desligar o Modo Foco volta a exibir todos os bots.
     clickRoot(target({ toggleFocusMode: '1' }))
@@ -847,23 +867,26 @@ test('PR2 Estágio 1 / Item 187: painel principal com bots compactos, Modo Foco 
     }
     assert.ok(html.includes('9 de 9 visíveis'))
     assert.equal(html.includes('3 ocultos'), false)
+    assert.equal(html.includes('data-focus-rest-drawer="1"'), false)
 
-    // 8) Bot filtrado por selectedBotId permanece visível mesmo inativo no Modo Foco.
+    // 8) Bot selecionado nunca vai para repouso no Modo Foco e permanece como card completo.
     clickRoot(target({ selectBot: 'bot-stale-history' }))
     html = dom.root.innerHTML
     assert.ok(sliceCard(html, 'bot-stale-history').includes('selected'))
     clickRoot(target({ toggleFocusMode: '1' }))
     html = dom.root.innerHTML
-    assert.ok(html.includes('data-bot-card="bot-stale-history"'))
-    assert.equal(html.includes('data-bot-card="bot-frontend-3d"'), false)
+    const selectedFocusCard = sliceCard(html, 'bot-stale-history')
+    assert.ok(selectedFocusCard.includes('selected'))
+    assert.ok(selectedFocusCard.includes('bot-focus-pending-expanded'))
+    assert.equal(selectedFocusCard.includes('data-focus-pending-row='), false)
+    assert.ok(html.includes('data-focus-pending-row="bot-frontend-3d"'))
     assert.equal(html.includes('data-bot-card="bot-paused-stale"'), false)
-    assert.ok(html.includes('7 de 9 visíveis'))
-    assert.ok(html.includes('2 ocultos'))
+    assert.ok(html.includes('4 rodando · 2 com pendência · 3 em repouso'))
     clickRoot(target({ selectBot: 'bot-stale-history' }))
     html = dom.root.innerHTML
     assert.equal(html.includes('data-bot-card="bot-stale-history"'), false)
-    assert.ok(html.includes('6 de 9 visíveis'))
-    assert.ok(html.includes('3 ocultos'))
+    assert.ok(html.includes('4 rodando · 1 com pendência · 4 em repouso'))
+    assert.equal(html.includes('2 ocultos'), false)
     clickRoot(target({ toggleFocusMode: '1' }))
   } finally {
     dom.dispose()

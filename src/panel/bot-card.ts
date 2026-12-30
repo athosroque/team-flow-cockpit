@@ -3,7 +3,15 @@ import { buildChatHierarchy, chatParentMetaForWorker, countUniqueActiveItemsForB
 import { resolveChatOrigin } from '../data/chat-origin'
 import { HOST_FILTER_ALL, HOST_FILTER_FALLBACK_LABEL, HOST_FILTER_LOCAL_LABEL, HOST_FILTER_SSH, buildHostFilterOptions, filterBotsByHost, filterBotsByState, isBotWorking, resolveDisplayedBots, shouldShowResetBotOrder, type BotVisualState, type HostFilterOption, type HostFilterOptions } from '../data/bot-view'
 import { formatInlinePlain } from '../data/drawer-text'
-import { type PanelStrings } from '../data/i18n'
+import {
+  formatFocusRestDrawerSummary,
+  formatFocusSectionSummary,
+  isHiddenByFocusMode as isHiddenByFocusModeWithContext,
+  partitionBotsForFocusMode,
+  resolveFocusPendingSummary,
+  type FocusBotBucket
+} from '../data/focus-mode'
+import { translateUiTextToEnglish, type PanelStrings } from '../data/i18n'
 import { friendlyWorkerLabel } from '../data/subcard-view'
 import { buildContextRingModel, cacheHitRate } from '../data/usage-rounds'
 import { formatBrasiliaDateTime, formatBrasiliaShortDateTime, formatRoundRecency } from '../data/view-helpers'
@@ -14,6 +22,7 @@ import { chatParentOriginKind } from './chat-parent'
 import { botChartHtml, botChartSeries, botRoundDetailContext, botScopeLabel, cacheHitPillHtml } from './charts'
 import { activePanelLocale, avatarHtml, botAttentionKinds, botEffortPill, botFilterLabel, botHostBadgeHtml, botsInScope, currentWorkerOrdinalIndex, esc, itemOpenKey, needsYouGlyphHtml, needsYouItemForBot, openItemsOf, ownerDisplayName, panelStrings, realBotModelText, relativeNow } from './shared'
 import { panelState } from './state'
+import { relativeAgo } from './time-format'
 import { isHomeSession, isOwnHomeSession, workerThread, workerTreeTone } from './worker-thread'
 
 export { botActiveWorkerLinesHtml, botHomeTaskChecklistSlotHtml, effectiveCardVisual, workerDispatchKey }
@@ -87,28 +96,15 @@ export function isIdleCleanBot(bot: BotNode): boolean {
   return botHomeIsClean(bot)
 }
 
-/** Modo Foco oculta inativos/ociosos sem atividade recente, mesmo com telemetria histórica. */
+/** Compatibilidade: `true` somente para bot em repouso pelo critério objetivo do Modo Foco. */
 export function isHiddenByFocusMode(bot: BotNode): boolean {
-  if (panelState.selectedBotId === bot.id) return false
-  if (botHasActiveWorker(bot) || isBotWorking(bot)) return false
-  if (bot.needsYouCount > 0 || bot.liveState === 'blocked') return false
-  const attentionKinds = botAttentionKinds(bot)
-  if (attentionKinds.size > 0) return false
-  const now = relativeNow()
-  const visual = botVisualStateFor(bot, attentionKinds, now)
-  if (visual.isInactive) return true
-  if (
-    visual.key === 'blocked' ||
-    visual.key === 'needs' ||
-    visual.key === 'active' ||
-    visual.key === 'reviewing' ||
-    visual.key === 'waiting'
-  ) {
-    return false
-  }
-  const lastAtMs = botLastActivityMs(bot)
-  if (!lastAtMs) return true
-  return formatRoundRecency(lastAtMs, now).stale
+  return isHiddenByFocusModeWithContext(bot, {
+    snapshot: panelState.snapshot,
+    items: panelState.snapshot?.items ?? [],
+    selectedBotId: panelState.selectedBotId,
+    nowMs: relativeNow(),
+    locale: activePanelLocale()
+  })
 }
 
 export function needsYouBadgeTitle(bot: BotNode): string {
@@ -242,17 +238,98 @@ export function botCompactCard(
     </div>`
 }
 
+/** Linha compacta de 1 linha para bot em pendência no Modo Foco (sem Home ociosa/modelo repetidos). */
+export function botFocusPendingCompactCard(
+  bot: BotNode,
+  hasSelectedBot: boolean,
+  allowDrag: boolean,
+  _ownerLabel = 'você'
+): string {
+  const isSelected = panelState.selectedBotId === bot.id
+  const dimmed = hasSelectedBot && !isSelected ? ' dimmed' : ''
+  const now = relativeNow()
+  const str = panelStrings()
+  const locale = activePanelLocale()
+  const activity = cardActivityFor(bot, now, locale)
+  const attentionKinds = botAttentionKinds(bot)
+  const delegation = botActiveDelegationFor(bot, panelState.snapshot, now, locale)
+  const visual = effectiveCardVisual(
+    botVisualStateFor(bot, attentionKinds, now),
+    activity,
+    delegation
+  )
+  const cardTone = visual.tone
+  const tone = activity.priorityTone
+  const session = botHomeSession(bot)
+  const nameButton = botHomeNameButton(bot, session)
+  const openCount = countUniqueActiveItemsForBot(
+    bot,
+    panelState.snapshot?.items ?? [],
+    panelState.snapshot
+  )
+  const itemLabel = str.focusItemCount(openCount)
+  const itemPill =
+    openCount > 0
+      ? `<span class="bot-meta-text bot-items pa-items-tag" title="${esc(`${itemLabel} de ${bot.name}`)}">${esc(itemLabel)}</span>`
+      : ''
+  const summary = resolveFocusPendingSummary(bot, panelState.snapshot) || formatInlinePlain(bot.roleLabel || '')
+  const summaryHtml = summary
+    ? `<span class="bot-focus-pending-summary" title="${esc(summary)}">${esc(summary)}</span>`
+    : '<span class="bot-focus-pending-summary" aria-hidden="true"></span>'
+  const latestOpenItemAtMs = (panelState.snapshot?.items ?? [])
+    .filter((item) => {
+      if (item.ownerBotId !== bot.id) return false
+      const status = String(item.status ?? '').trim().toLowerCase()
+      return status !== 'done' && status !== 'cancelled' && status !== 'canceled'
+    })
+    .reduce(
+      (latest, item) =>
+        Math.max(latest, item.updatedAtMs ?? 0, item.createdAtMs ?? 0),
+      0
+    )
+  const lastAtMs = botLastActivityMs(bot) ?? (latestOpenItemAtMs > 0 ? latestOpenItemAtMs : undefined)
+  const rawTimeLabel = relativeAgo(lastAtMs, now)
+  const timeLabel =
+    locale === 'en' && rawTimeLabel ? translateUiTextToEnglish(rawTimeLabel) : rawTimeLabel
+  const timeTitle = lastAtMs
+    ? `Última atividade: ${formatBrasiliaDateTime(lastAtMs)}`
+    : 'Sem atividade registrada'
+  const needsAvatarClass = bot.needsYouCount > 0 ? ' bot-avatar-needs' : ''
+  const dragHandle = allowDrag
+    ? `<span class="bot-drag-handle" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot · arraste para reordenar" aria-hidden="true">⋮⋮</span>`
+    : ''
+  return `
+    <div class="bot-card bot-card-compact bot-focus-pending-row pa-row pa-row-compact bot-row-precision bot-state-${cardTone}${bot.needsYouCount > 0 ? ' needs' : ''}${isSelected ? ' selected' : ''}${dimmed} bot-activity-${tone}" data-dom-key="bot:${esc(bot.id)}" data-bot-card="${esc(bot.id)}" data-bot-id="${esc(bot.id)}" data-focus-pending-row="${esc(bot.id)}" data-focus-density="compact" data-activity-tone="${tone}">
+      <div class="bot-compact-row bot-focus-pending-line">
+        <span class="bot-avatar-hit bot-activity-${tone}${needsAvatarClass}" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot" data-activity-tone="${tone}">
+          ${avatarHtml(bot.avatar, bot.accentHex, bot.name, 'sm')}
+          ${botStatusDotHtml(visual, false, tone)}
+          ${botNeedsYouSeloHtml(bot)}
+        </span>
+        ${nameButton}
+        ${botNeedsYouBadgeHtml(bot)}
+        ${itemPill}
+        ${summaryHtml}
+        <span class="bot-meta-text bot-focus-pending-time" data-relative-at="${lastAtMs ?? ''}" title="${esc(timeTitle)}">${esc(timeLabel)}</span>
+        <button type="button" class="bot-focus-pending-toggle" data-toggle-focus-pending="${esc(bot.id)}" data-dom-key="focus-pending-toggle:${esc(bot.id)}" aria-expanded="false" aria-label="${esc(`${str.focusPendingExpandTitle}: ${bot.name}`)}" title="${esc(str.focusPendingExpandTitle)}">▸</button>
+        ${dragHandle}
+      </div>
+    </div>`
+}
+
 export function botCard(
   bot: BotNode,
   hasSelectedBot: boolean,
   allowDrag: boolean,
-  ownerLabel = 'você'
+  ownerLabel = 'você',
+  focusBucket: FocusBotBucket | null = null
 ): string {
   const now = relativeNow()
   const str = panelStrings()
   const locale = activePanelLocale()
   const idleClean = isIdleCleanBot(bot)
-  if (idleClean && !panelState.expandedIdleBots.has(bot.id)) {
+  const focusFullCard = focusBucket === 'running' || focusBucket === 'pending'
+  if (idleClean && !focusFullCard && !panelState.expandedIdleBots.has(bot.id)) {
     return botCompactCard(bot, hasSelectedBot, allowDrag, ownerLabel)
   }
   const bots = panelState.snapshot?.bots ?? [bot]
@@ -278,9 +355,15 @@ export function botCard(
   const homeSession = botHomeSession(bot)
   const session = homeSession
   const nameButton = botHomeNameButton(bot, session)
-  const collapseButton = idleClean
+  const focusPendingCollapseButton =
+    focusBucket === 'pending'
+      ? `<button type="button" class="mini-btn bot-collapse bot-focus-pending-collapse" data-toggle-focus-pending="${esc(bot.id)}" data-dom-key="focus-pending-toggle:${esc(bot.id)}" aria-expanded="true" title="${esc(str.focusPendingCollapseTitle)}">${esc(str.focusPendingCollapseLabel)}</button>`
+      : ''
+  const idleCollapseButton = idleClean
     ? `<button type="button" class="mini-btn bot-collapse" data-toggle-idle-bot="${esc(bot.id)}" data-dom-key="bot-idle-toggle-expanded:${esc(bot.id)}" aria-expanded="true" title="Recolher para linha compacta">Recolher ▴</button>`
     : ''
+  const collapseButton =
+    focusBucket === 'pending' ? focusPendingCollapseButton : idleCollapseButton
   const badges = [
     attentionKinds.has('permission')
       ? '<span class="pill st-error" title="Worker aguardando permissão no Terminal">🔐 Permissão</span>'
@@ -516,8 +599,15 @@ export function botCard(
   const tone = activity.priorityTone
   const needsAvatarClass = bot.needsYouCount > 0 ? ' bot-avatar-needs' : ''
   const needsBadge = botNeedsYouBadgeHtml(bot)
+  const focusClass =
+    focusBucket === 'running'
+      ? ' bot-focus-running'
+      : focusBucket === 'pending'
+        ? ' bot-focus-pending-expanded'
+        : ''
+  const focusAttr = focusBucket ? ` data-focus-bucket="${focusBucket}"` : ''
   return `
-    <div class="bot-card pa-row bot-row-precision bot-state-${cardTone}${activeAccent ? ' active-accent' : ''} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed} ${recency.stale ? 'bot-inactive' : ''}${idleClean ? ' bot-card-idle-expanded' : ''} bot-activity-${tone}" data-dom-key="bot:${esc(bot.id)}" data-bot-card="${esc(bot.id)}" data-bot-id="${esc(bot.id)}" data-activity-tone="${tone}" data-idle-expanded="${idleClean ? '1' : '0'}" data-bot-visual-state="${esc(visual.key)}">
+    <div class="bot-card pa-row bot-row-precision bot-state-${cardTone}${activeAccent ? ' active-accent' : ''}${focusClass} ${bot.needsYouCount > 0 ? 'needs' : ''} ${isSelected ? 'selected' : ''} ${dimmed} ${recency.stale ? 'bot-inactive' : ''}${idleClean ? ' bot-card-idle-expanded' : ''} bot-activity-${tone}" data-dom-key="bot:${esc(bot.id)}" data-bot-card="${esc(bot.id)}" data-bot-id="${esc(bot.id)}"${focusAttr} data-activity-tone="${tone}" data-idle-expanded="${idleClean ? '1' : '0'}" data-bot-visual-state="${esc(visual.key)}">
       <div class="bot-head pa-row-main">
         <div class="pa-id">
           <span class="bot-avatar-hit bot-activity-${tone}${needsAvatarClass}" data-select-bot="${esc(bot.id)}" title="Clique para filtrar por este bot" data-activity-tone="${tone}">
@@ -662,18 +752,36 @@ export function currentDisplayedBotIds(): string[] {
   return ids
 }
 
+export function focusModeSwitchHtml(str: PanelStrings, active: boolean): string {
+  const label = active ? str.focusToggleOn : str.focusToggleOff
+  return `<button type="button" class="focus-switch${active ? ' is-on' : ''}" data-toggle-focus-mode="1" data-dom-key="focus-toggle" role="switch" aria-checked="${active ? 'true' : 'false'}" title="${esc(str.focusToggleTitle)}"><span class="focus-switch-track" aria-hidden="true"><span class="focus-switch-thumb"></span></span><span class="focus-switch-label">${esc(label)}</span></button>`
+}
+
 export function botsSection(snap: TelemetrySnapshot): string {
   const str = panelStrings(snap)
+  const locale = activePanelLocale(snap)
+  const now = relativeNow(snap)
   const { visible, hostOptions } = botsFilterContext(snap)
   const visibleBotIds = new Set(visible.map((bot) => bot.id))
-  const focusHiddenIds = panelState.focusMode
-    ? new Set(visible.filter((bot) => isHiddenByFocusMode(bot)).map((bot) => bot.id))
-    : new Set<string>()
-  const displayedBots = visible.filter((bot) => !focusHiddenIds.has(bot.id))
-  const hiddenByFocusCount = focusHiddenIds.size
+  const focusPartition = panelState.focusMode
+    ? partitionBotsForFocusMode(visible, {
+        snapshot: snap,
+        items: snap.items,
+        selectedBotId: panelState.selectedBotId,
+        nowMs: now,
+        locale
+      })
+    : null
+  const displayedBots = focusPartition
+    ? [...focusPartition.running, ...focusPartition.pending]
+    : visible
   const openItemsCount = snap.items.filter(
     (item) => item.status !== 'done' && visibleBotIds.has(item.ownerBotId)
   ).length
+  const botsSummary =
+    panelState.focusMode && focusPartition
+      ? formatFocusSectionSummary(focusPartition.counts, locale)
+      : `${displayedBots.length} de ${snap.bots.length} visíveis · ${openItemsCount} itens abertos`
   const resetOrderVisible = shouldShowResetBotOrder(panelState.botOrderMode, snap.bots, panelState.customBotOrder)
   const selectedBot = panelState.selectedBotId ? snap.bots.find((bot) => bot.id === panelState.selectedBotId) : undefined
   const selectedHidden = Boolean(selectedBot && !visible.some((bot) => bot.id === selectedBot.id))
@@ -690,14 +798,7 @@ export function botsSection(snap: TelemetrySnapshot): string {
       <button type="button" class="bot-order-mode-btn${panelState.botOrderMode === 'manual' ? ' active' : ''}" data-bot-order-mode="manual" aria-pressed="${panelState.botOrderMode === 'manual' ? 'true' : 'false'}" title="Ordenação manual: arraste pelo grip ⋮⋮ para reordenar">⋮⋮ Manual</button>
     </div>`
   const hostFilterControl = hostFilterGroupHtml(hostOptions, str)
-
-  const focusToggle = `<button type="button" class="fbtn focus-toggle${panelState.focusMode ? ' active' : ''}" data-toggle-focus-mode="1" data-dom-key="focus-toggle" aria-pressed="${panelState.focusMode ? 'true' : 'false'}" title="Modo Foco: oculta bots ociosos/inativos sem atividade recente">Modo Foco</button>`
-
-  const focusHiddenLabel = `${hiddenByFocusCount} ${hiddenByFocusCount === 1 ? 'oculto' : 'ocultos'}`
-  const focusHiddenTitle = panelState.focusMode
-    ? `${focusHiddenLabel} pelo Modo Foco · clique para mostrar`
-    : `${focusHiddenLabel} · Modo Foco desligado · clique para ativar`
-  const focusHiddenCounter = `<button type="button" class="fbtn subtle focus-hidden pa-hidden-count${panelState.focusMode ? '' : ' is-zero'}" data-toggle-focus-mode="1" data-dom-key="focus-hidden-count" title="${esc(focusHiddenTitle)}">${focusHiddenLabel}</button>`
+  const focusSwitch = focusModeSwitchHtml(str, panelState.focusMode)
 
   const resetOrderButton = resetOrderVisible
     ? `<button class="fbtn subtle" data-reset-bot-order="1" title="Voltar para a ordem padrão dos bots">↺ Resetar</button>`
@@ -715,9 +816,7 @@ export function botsSection(snap: TelemetrySnapshot): string {
       : ''
 
   const focusEmptyState = `<div class="empty-hint bots-empty focus-empty">
-    <span>${hiddenByFocusCount} ${hiddenByFocusCount === 1 ? 'bot ocioso oculto' : 'bots ociosos ocultos'} pelo Modo Foco.</span>
-    <button class="mini-btn" data-toggle-focus-mode="1">Mostrar todos os bots</button>
-    ${hasActiveFilters ? '<button class="mini-btn" data-filter="all">Limpar filtros</button>' : ''}
+    <span>${esc(str.focusEmptyNoActive)}</span>
   </div>`
 
   const emptyState = `<div class="empty-hint bots-empty">
@@ -728,35 +827,86 @@ export function botsSection(snap: TelemetrySnapshot): string {
 
   const previousActivities = panelState.activeCardActivitiesByBotId
   panelState.activeCardActivitiesByBotId = cardActivitiesByBotIdFor(snap)
+  const allowDrag = panelState.botOrderMode === 'manual'
+  const ownerName = ownerDisplayName(snap)
   let cards = ''
+  let focusRestDrawer = ''
   try {
-    cards = displayedBots
-      .map((bot) =>
-        botCard(bot, hasActiveBotSelection, panelState.botOrderMode === 'manual', ownerDisplayName(snap))
-      )
-      .join('')
+    if (panelState.focusMode && focusPartition) {
+      const cardHtml: string[] = []
+      for (const bot of focusPartition.running) {
+        cardHtml.push(botCard(bot, hasActiveBotSelection, allowDrag, ownerName, 'running'))
+      }
+      for (const bot of focusPartition.pending) {
+        if (
+          panelState.expandedFocusPendingBots.has(bot.id) ||
+          panelState.selectedBotId === bot.id
+        ) {
+          cardHtml.push(botCard(bot, hasActiveBotSelection, allowDrag, ownerName, 'pending'))
+        } else {
+          cardHtml.push(botFocusPendingCompactCard(bot, hasActiveBotSelection, allowDrag, ownerName))
+        }
+      }
+      cards = cardHtml.join('')
+      if (focusPartition.resting.length > 0) {
+        const resting = focusPartition.resting
+        const drawerOpen = panelState.focusRestDrawerOpen
+        const summary = formatFocusRestDrawerSummary(resting, locale)
+        const actionLabel = drawerOpen ? str.focusRestHide : str.focusRestShow
+        const avatars = resting
+          .slice(0, 4)
+          .map((bot) => avatarHtml(bot.avatar, bot.accentHex, bot.name, 'xs'))
+          .join('')
+        const bodyHtml = drawerOpen
+          ? `<div class="focus-rest-drawer-body pa-bot-list" data-focus-rest-drawer-body="1">${resting
+              .map((bot) => botCard(bot, hasActiveBotSelection, allowDrag, ownerName))
+              .join('')}</div>`
+          : ''
+        focusRestDrawer = `<div class="focus-rest-drawer" data-focus-rest-drawer="1" data-dom-key="focus-rest-drawer">
+          <button type="button" class="focus-rest-drawer-toggle" data-toggle-focus-rest-drawer="1" aria-expanded="${drawerOpen ? 'true' : 'false'}" aria-label="${esc(`${summary} · ${actionLabel}`)}" title="${esc(str.focusRestDrawerAria)}">
+            <span class="focus-rest-avatars" aria-hidden="true">${avatars}</span>
+            <span class="focus-rest-drawer-summary">${esc(summary)}</span>
+            <span class="focus-rest-drawer-action">${esc(actionLabel)}</span>
+          </button>
+          ${bodyHtml}
+        </div>`
+      }
+    } else {
+      cards = visible
+        .map((bot) => botCard(bot, hasActiveBotSelection, allowDrag, ownerName))
+        .join('')
+    }
   } finally {
     panelState.activeCardActivitiesByBotId = previousActivities
   }
+  const focusAllResting = Boolean(
+    panelState.focusMode &&
+      focusPartition &&
+      focusPartition.counts.running === 0 &&
+      focusPartition.counts.pending === 0 &&
+      focusPartition.counts.resting > 0
+  )
   return `
     <div class="panel-box" data-dom-key="bots-section">
       <div class="section-head bots-head pa-sec-head">
         <div class="bots-head-row pa-sec-head-main">
           <div class="bots-title-row pa-sec-title">
             <div class="section-title pa-sec-title-text">Bots do time</div>
-            <span class="sub bots-counter pa-sec-summary">${displayedBots.length} de ${snap.bots.length} visíveis · ${openItemsCount} itens abertos</span>
+            <span class="sub bots-counter pa-sec-summary">${botsSummary}</span>
           </div>
-          <div class="bots-toolbar pa-sec-actions">
-            ${orderModeControl}
-            <span class="bots-toolbar-divider" aria-hidden="true"></span>
-            ${hostFilterControl}
-            ${focusToggle}
-            ${focusHiddenCounter}
-            ${resetOrderButton}
+          <div class="bots-head-actions">
+            <div class="bots-toolbar pa-sec-actions">
+              ${orderModeControl}
+              <span class="bots-toolbar-divider" aria-hidden="true"></span>
+              ${hostFilterControl}
+              ${resetOrderButton}
+            </div>
+            ${focusSwitch}
           </div>
         </div>
       </div>
       ${selectionWarning}
-      <div class="bots-grid bots-grid-mode-${panelState.botOrderMode} pa-bot-list" data-dom-key="bots-grid" data-bot-order-current="${panelState.botOrderMode}">${cards || (panelState.focusMode && hiddenByFocusCount > 0 ? focusEmptyState : emptyState)}</div>
+      <div class="bots-grid bots-grid-mode-${panelState.botOrderMode} pa-bot-list" data-dom-key="bots-grid" data-bot-order-current="${panelState.botOrderMode}">${cards || (focusAllResting ? focusEmptyState : emptyState)}</div>
+      ${focusRestDrawer}
     </div>`
 }

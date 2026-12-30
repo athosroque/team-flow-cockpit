@@ -19,6 +19,11 @@ import {
   BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS,
   BOT_CARD_VISIBILITY_GEOMETRY_VIEWPORTS,
   CLEAN_TREE_GEOMETRY_SELECTORS,
+  FOCUS_MODE_CONTRAST_MIN,
+  FOCUS_MODE_CONTRAST_SELECTORS,
+  FOCUS_MODE_GEOMETRY_VIEWPORTS,
+  FOCUS_MODE_PENDING_ROW_MAX_HEIGHT_PX,
+  FOCUS_MODE_REQUIRED_GEOMETRY_SELECTORS,
   GANTT_NARROW_BAR_PCT,
   GANTT_INSPECTOR_GEOMETRY_VIEWPORTS,
   HOST_FILTER_GEOMETRY_VIEWPORTS,
@@ -33,11 +38,13 @@ import {
   TOPBAR_GEOMETRY_SELECTORS,
   TOPBAR_GEOMETRY_VIEWPORTS,
   TOPBAR_SINGLE_LINE_MIN_VIEWPORT,
+  contrastRatio,
   countOccurrences,
   evaluateAntiDuplication,
   evaluateBotCardVisibilityGeometry,
   evaluateClickContract,
   evaluateCssGeometry,
+  evaluateFocusModeGeometry,
   evaluateHostFilterGeometry,
   evaluateI18nPayload,
   evaluateTopBarGeometry,
@@ -48,6 +55,7 @@ import {
   getRoundDetailProbes,
   normalizeNoteText,
   notesEquivalent,
+  parseCssColor,
   utf8ByteLength
 } from '../scripts/ui-audit-checks.mjs'
 import { extractWireSnapshotAndColdStores } from './data/graph-builder'
@@ -65,7 +73,9 @@ const EXPECTED_SCENARIO_IDS = [
   'narrow-vs-wide',
   'light-theme-and-en',
   'drawer-item-insights',
-  'bot-card-visibility'
+  'bot-card-visibility',
+  'focus-mode-idle',
+  'focus-mode-running'
 ]
 
 function assertJsonPure(value, path = 'root') {
@@ -88,7 +98,7 @@ function assertJsonPure(value, path = 'root') {
   assert.fail(`${path} tem tipo não JSON: ${kind}`)
 }
 
-test('fixtures: 8 cenários determinísticos, ids corretos, JSON puro e abaixo de 256 KiB', () => {
+test('fixtures: 10 cenários determinísticos, ids corretos, JSON puro e abaixo de 256 KiB', () => {
   const first = loadScenarios()
   const second = loadScenarios()
 
@@ -146,7 +156,7 @@ test('fixtures: 8 cenários determinísticos, ids corretos, JSON puro e abaixo d
 
 test('fixtures modularizadas: ids únicos, cenários não vazios/nulos e snapshots dentro do limite', () => {
   const scenarios = loadScenarios()
-  assert.equal(scenarios.length, 8)
+  assert.equal(scenarios.length, 10)
   assert.equal(new Set(scenarios.map((scenario) => scenario.id)).size, scenarios.length)
   assert.deepEqual(
     scenarios.map((scenario) => scenario.id),
@@ -533,7 +543,7 @@ test('fixtures: bot-card-visibility cobre Opção A + Adendo + Opção B, anti-r
   assert.equal(/xeon/i.test(JSON.stringify(scenario)), false)
 })
 
-test('mosaico: 8 cenários separados em linhas dentro de 1800px com scorecard legível', () => {
+test('mosaico: 10 cenários separados em linhas dentro de 1800px com scorecard legível', () => {
   const scenarios = loadScenarios().map((scenario) => ({
     ...scenario,
     ok: true,
@@ -546,27 +556,30 @@ test('mosaico: 8 cenários separados em linhas dentro de 1800px com scorecard le
     [
       [0, 1, 2, 3],
       [4, 5],
-      [6, 7]
+      [6, 7, 8, 9],
+      []
     ]
   )
   for (const row of rows) {
     const panelsWidth =
       row.indices.reduce((sum, index) => sum + scenarios[index].width + 16, 0) +
       Math.max(0, row.indices.length - 1) * 8
+    const scorecardGap = row.scorecardWidth !== null && row.indices.length > 0 ? 8 : 0
     const total =
-      panelsWidth + (row.scorecardWidth !== null ? 8 + row.scorecardWidth : 0)
+      panelsWidth + (row.scorecardWidth !== null ? scorecardGap + row.scorecardWidth : 0)
     assert.ok(total <= usableWidth, `linha estoura ${usableWidth}px: ${total}`)
   }
   const scorecardRow = rows.find((row) => row.scorecardWidth !== null)
   assert.ok(scorecardRow)
   assert.ok(scorecardRow!.scorecardWidth! >= 320)
-  assert.equal(scorecardRow!.indices.includes(6), true)
+  assert.equal(scorecardRow!.indices.length, 0)
+  assert.equal(rows.some((row) => row.indices.includes(6) && row.scorecardWidth !== null), false)
 
   const report = {
     ok: true,
     generatedAtMs: NOW_MS,
     durationMs: 1000,
-    totals: { ok: 8, scenarios: 8 },
+    totals: { ok: 10, scenarios: 10 },
     batteries: {},
     warnings: [],
     scenarios
@@ -579,7 +592,7 @@ test('mosaico: 8 cenários separados em linhas dentro de 1800px com scorecard le
   )
   const html = buildMosaicHtml({ report, screenshots, generatedAtMs: NOW_MS })
   const rowChunks = html.split('<div class="row">').slice(1)
-  assert.equal(rowChunks.length, 3)
+  assert.equal(rowChunks.length, 4)
   for (const chunk of rowChunks) {
     const panelCount = (chunk.match(/<section class="panel">/g) ?? []).length
     assert.ok(panelCount <= 4, `linha com ${panelCount} painéis`)
@@ -590,7 +603,12 @@ test('mosaico: 8 cenários separados em linhas dentro de 1800px com scorecard le
   assert.equal(narrowedRow!.includes('class="scorecard"'), false)
   const drawerRow = rowChunks.find((chunk) => chunk.includes('drawer-item-insights'))
   assert.ok(drawerRow)
-  assert.ok(drawerRow!.includes('class="scorecard"'))
+  assert.ok(drawerRow!.includes('focus-mode-idle'))
+  assert.ok(drawerRow!.includes('focus-mode-running'))
+  assert.equal(drawerRow!.includes('class="scorecard"'), false)
+  const scorecardChunk = rowChunks.find((chunk) => chunk.includes('class="scorecard"'))
+  assert.ok(scorecardChunk)
+  assert.equal((scorecardChunk!.match(/<section class="panel">/g) ?? []).length, 0)
 })
 
 test('fixtures item 158: chat de origem com remetente, fallback discreto, estáticos e i18n', () => {
@@ -675,4 +693,311 @@ test('Item 176 fixtures: sem pill textual Handoff legada, clique de origem no av
   const cleanScenario = scenarios.find((entry) => entry.id === 'clean-home-idle')
   assert.ok(cleanScenario.checks.some((check) => check.id === 'handoff-bar-clean' || check.id === 'handoffs-bar-absent'))
   assert.ok(cleanScenario.checks.some((check) => check.id === 'ended-parallel-chat-handoff-no-tag-pill'))
+})
+
+test('Item 203 fixtures: Modo Foco idle/running com dados fictícios, geometria 420/520/560/920 e interações', () => {
+  const scenarios = loadScenarios()
+  const idle = scenarios.find((entry) => entry.id === 'focus-mode-idle')
+  const running = scenarios.find((entry) => entry.id === 'focus-mode-running')
+  assert.ok(idle)
+  assert.ok(running)
+  assert.equal(idle.theme, 'light')
+  assert.equal(running.theme, 'dark')
+  for (const scenario of [idle, running]) {
+    assert.equal(scenario.width, NARROW_WIDTH)
+    assert.equal(scenario.lang, 'pt-BR')
+    assert.equal(scenario.focusModeAudit, true)
+    assert.equal(scenario.setup.localStorage['team-flow-cockpit:focus-mode:v1'], '1')
+    assert.deepEqual(scenario.geometryViewports, [420, 520, 560, 920])
+    const names = scenario.snapshot.bots.map((bot) => bot.name)
+    for (const name of names) {
+      assert.ok(
+        ['Atlas', 'Boreal', 'Cetus', 'Draco', 'Eridanus', 'Fornax', 'Hydra', 'Lyra', 'Orion', 'Vega'].includes(name),
+        `nome não fictício: ${name}`
+      )
+    }
+    assert.equal(
+      /Orca-Dev|Validador-Entregas|Team lead|xeon|athos|Soul/i.test(JSON.stringify(scenario)),
+      false
+    )
+  }
+  assert.deepEqual(FOCUS_MODE_GEOMETRY_VIEWPORTS, ['420px', '520px', '560px', '920px'])
+  assert.equal(FOCUS_MODE_CONTRAST_MIN, 4.5)
+  assert.equal(FOCUS_MODE_PENDING_ROW_MAX_HEIGHT_PX, 44)
+  for (const selector of [
+    '.bots-head-row',
+    '.bots-title-row',
+    '.bots-title-row .bots-counter',
+    '.focus-switch',
+    '.bot-focus-pending-row',
+    '.bot-focus-pending-row .bot-compact-row',
+    '.focus-rest-drawer',
+    '.focus-rest-drawer-toggle'
+  ]) {
+    assert.ok(FOCUS_MODE_REQUIRED_GEOMETRY_SELECTORS.includes(selector), selector)
+  }
+  assert.ok(FOCUS_MODE_CONTRAST_SELECTORS.includes('.focus-switch'))
+  assert.ok(FOCUS_MODE_CONTRAST_SELECTORS.includes('.focus-rest-drawer-action'))
+  assert.ok(FOCUS_MODE_CONTRAST_SELECTORS.includes('.bot-focus-pending-summary'))
+
+  assert.deepEqual(idle.expectedBotIds, ['bot-focus-atlas', 'bot-focus-boreal', 'bot-focus-cetus'])
+  assert.deepEqual(running.expectedBotIds, [
+    'bot-focus-vega',
+    'bot-focus-atlas',
+    'bot-focus-boreal',
+    'bot-focus-cetus'
+  ])
+  assert.equal(idle.snapshot.bots.length, 9)
+  assert.equal(running.snapshot.bots.length, 10)
+  const idleBots = Object.fromEntries(idle.snapshot.bots.map((bot) => [bot.id, bot]))
+  assert.equal(idleBots['bot-focus-atlas'].activeWorkers.length, 0)
+  assert.equal(idleBots['bot-focus-atlas'].recentNonHomeChat.title, 'Revisar contrato do painel')
+  assert.equal(idle.snapshot.items.length, 3)
+  const runningBots = Object.fromEntries(running.snapshot.bots.map((bot) => [bot.id, bot]))
+  assert.equal(runningBots['bot-focus-vega'].activeWorkers.length, 1)
+  assert.equal(runningBots['bot-focus-vega'].activeWorkers[0].dispatchId, 'ctx_ui203_vega_w1')
+  assert.equal(runningBots['bot-focus-vega'].homeTasks.done, 2)
+  assert.equal(runningBots['bot-focus-vega'].homeTasks.total, 4)
+  assert.equal(running.snapshot.items.some((item) => item.number === 2100), true)
+
+  const idleCheckIds = idle.checks.map((check) => check.id)
+  for (const id of [
+    'focus-switch-active',
+    'focus-no-legacy-hidden-contract',
+    'focus-summary-counter',
+    'focus-grid-pending-count',
+    'focus-pending-card-bot-focus-atlas',
+    'focus-pending-toggle-bot-focus-boreal',
+    'focus-pending-no-noise-bot-focus-cetus',
+    'focus-rest-drawer-collapsed',
+    'focus-rest-drawer-toggle-collapsed',
+    'focus-rest-drawer-avatars',
+    'focus-rest-drawer-body-closed',
+    'focus-resting-not-in-grid'
+  ]) {
+    assert.ok(idleCheckIds.includes(id), `check idle ausente: ${id}`)
+  }
+  const idleSummary = idle.checks.find((check) => check.id === 'focus-summary-counter')
+  assert.deepEqual(idleSummary.textIncludes, ['3 com pendência · 6 em repouso'])
+  const idleDrawer = idle.checks.find((check) => check.id === 'focus-rest-drawer-toggle-collapsed')
+  assert.ok(idleDrawer.textIncludes.includes('6 bots em repouso · Draco, Eridanus, Fornax e +3'))
+  assert.ok(idleDrawer.textIncludes.includes('Mostrar ▾'))
+
+  const runningCheckIds = running.checks.map((check) => check.id)
+  for (const id of [
+    'focus-running-card',
+    'focus-running-card-highlight-class',
+    'focus-running-tasks-checklist',
+    'focus-running-worker-subline',
+    'focus-running-worker-telemetry',
+    'focus-running-worker-chart-bars'
+  ]) {
+    assert.ok(runningCheckIds.includes(id), `check running ausente: ${id}`)
+  }
+  const runningSummary = running.checks.find((check) => check.id === 'focus-summary-counter')
+  assert.deepEqual(runningSummary.textIncludes, ['1 rodando · 3 com pendência · 6 em repouso'])
+
+  for (const scenario of [idle, running]) {
+    assert.ok(Array.isArray(scenario.secondaryPhases) && scenario.secondaryPhases.length >= 7)
+    assert.deepEqual(
+      scenario.secondaryPhases.map((phase) => phase.id),
+      [
+        'focus-expand-pending-toggle',
+        'focus-collapse-pending-toggle',
+        'focus-expand-pending-row-click',
+        'focus-collapse-pending-row-click',
+        'focus-open-rest-drawer',
+        'focus-close-rest-drawer',
+        'focus-off-restore-list'
+      ]
+    )
+    const phaseCheckIds = scenario.secondaryPhases.flatMap((phase) => phase.checks.map((check) => check.id))
+    for (const id of [
+      'focus-expand-atlas-full-head',
+      'focus-expand-switch-stays-on',
+      'focus-collapse-atlas-compact',
+      'focus-expand-row-boreal-full-head',
+      'focus-collapse-row-boreal-compact',
+      'focus-drawer-open-resting-cards',
+      'focus-drawer-open-toggle',
+      'focus-drawer-close-toggle',
+      'focus-off-switch-inactive',
+      'focus-off-home-collapsed-uniform',
+      'focus-off-atlas-restored',
+      'focus-off-draco-visible'
+    ]) {
+      assert.ok(phaseCheckIds.includes(id), `check de fase ausente: ${id}`)
+    }
+  }
+  const runningPhaseIds = running.secondaryPhases.flatMap((phase) => phase.checks.map((check) => check.id))
+  assert.ok(runningPhaseIds.includes('focus-off-vega-restored'))
+  assert.deepEqual(
+    getClickProbes('focus-mode-idle').map((probe) => probe.kind),
+    [
+      'focus-pending-toggle',
+      'focus-pending-toggle',
+      'focus-rest-drawer-toggle',
+      'focus-rest-drawer-toggle',
+      'focus-mode-toggle',
+      'focus-mode-toggle'
+    ]
+  )
+  assert.deepEqual(
+    getClickProbes('focus-mode-running').map((probe) => probe.kind),
+    [
+      'focus-pending-toggle',
+      'focus-pending-toggle',
+      'focus-rest-drawer-toggle',
+      'focus-rest-drawer-toggle',
+      'focus-mode-toggle',
+      'focus-mode-toggle'
+    ]
+  )
+})
+
+function focusGeometryEntries(viewports = FOCUS_MODE_GEOMETRY_VIEWPORTS, theme = 'dark') {
+  return viewports.map((viewport) => ({
+    viewport,
+    viewportWidth: Number(viewport.replace('px', '')),
+    theme,
+    containers: FOCUS_MODE_REQUIRED_GEOMETRY_SELECTORS.map((selector) => ({
+      selector,
+      label: selector,
+      clientWidth: 200,
+      scrollWidth: 200,
+      rect: { left: 10, top: 10, right: 210, bottom: 34 }
+    })),
+    elements: FOCUS_MODE_REQUIRED_GEOMETRY_SELECTORS.map((selector) => ({
+      selector,
+      label: selector,
+      rect: { left: 10, top: 10, right: 210, bottom: selector === '.bot-focus-pending-row' ? 44 : 34 },
+      boundsRect: null,
+      viewportWidth: Number(viewport.replace('px', ''))
+    })),
+    groups: [
+      {
+        group: 'focus-mode:head-row',
+        container: 'head',
+        items: [
+          { label: 'title', position: 'static', rect: { left: 0, top: 0, right: 120, bottom: 24 } },
+          { label: 'switch', position: 'static', rect: { left: 130, top: 0, right: 220, bottom: 24 } }
+        ]
+      }
+    ],
+    contrastSamples: [
+      {
+        selector: '.focus-switch',
+        color: 'rgb(232, 234, 240)',
+        backgroundColor: 'rgba(40, 45, 71, 1)'
+      },
+      {
+        selector: '.focus-rest-drawer-action',
+        color: 'color(srgb 0.32 0.36 0.5)',
+        backgroundColor: 'rgba(248, 249, 251, 1)'
+      }
+    ],
+    switchStyle: {
+      checked: true,
+      backgroundColor: 'rgba(40, 45, 71, 1)',
+      color: 'rgb(232, 234, 240)',
+      effectiveBackground: 'rgba(22, 26, 35, 1)'
+    }
+  }))
+}
+
+test('Item 203 focus geometry: valida overflow, colisão, bounds, linha única, tema, contraste e cobertura', () => {
+  assert.equal(parseCssColor('rgb(0, 0, 0)').r, 0)
+  assert.equal(parseCssColor('rgba(255, 255, 255, 0.5)').a, 0.5)
+  assert.ok(Math.abs(parseCssColor('color(srgb 0.5 0.5 0.5)').r - 127.5) < 0.01)
+  assert.ok(Math.abs(contrastRatio(parseCssColor('rgb(0, 0, 0)'), parseCssColor('rgb(255, 255, 255)')) - 21) < 0.05)
+
+  const clean = evaluateFocusModeGeometry({
+    entries: focusGeometryEntries(),
+    viewports: FOCUS_MODE_GEOMETRY_VIEWPORTS,
+    theme: 'dark',
+    requireFullCoverage: true
+  })
+  assert.equal(clean.ok, true)
+  assert.equal(clean.applicable, true)
+  for (const id of [
+    'focus-mode-no-overflow',
+    'focus-mode-no-collision',
+    'focus-mode-element-in-bounds',
+    'focus-mode-pending-single-line',
+    'focus-mode-theme',
+    'focus-mode-geometry-coverage',
+    'focus-switch-no-solid-white-dark',
+    'focus-mode-contrast'
+  ]) {
+    assert.equal(clean.results.find((entry) => entry.id === id).ok, true, id)
+  }
+
+  const overflow = focusGeometryEntries()
+  overflow[0].containers[0].scrollWidth = 240
+  const overflowResult = evaluateFocusModeGeometry({ entries: overflow, theme: 'dark' })
+  assert.equal(overflowResult.ok, false)
+  assert.ok(overflowResult.issues.some((issue) => issue.rule === 'focus-mode-no-overflow'))
+
+  const collision = focusGeometryEntries()
+  collision[0].groups = [
+    {
+      group: 'focus-mode:head-row',
+      container: 'head',
+      items: [
+        { label: 'title', position: 'static', rect: { left: 0, top: 0, right: 140, bottom: 24 } },
+        { label: 'switch', position: 'static', rect: { left: 120, top: 0, right: 220, bottom: 24 } }
+      ]
+    }
+  ]
+  const collisionResult = evaluateFocusModeGeometry({ entries: collision, theme: 'dark' })
+  assert.equal(collisionResult.ok, false)
+  assert.ok(collisionResult.issues.some((issue) => issue.rule === 'focus-mode-no-collision'))
+
+  const bounds = focusGeometryEntries()
+  bounds[0].elements[0].rect.right = 500
+  const boundsResult = evaluateFocusModeGeometry({ entries: bounds, theme: 'dark' })
+  assert.equal(boundsResult.ok, false)
+  assert.ok(boundsResult.issues.some((issue) => issue.rule === 'focus-mode-element-in-bounds'))
+
+  const tallRow = focusGeometryEntries()
+  const pendingRow = tallRow[0].elements.find((entry) => entry.selector === '.bot-focus-pending-row')
+  pendingRow.rect.bottom = 70
+  const tallResult = evaluateFocusModeGeometry({ entries: tallRow, theme: 'dark' })
+  assert.equal(tallResult.ok, false)
+  assert.ok(tallResult.issues.some((issue) => issue.rule === 'focus-mode-pending-single-line'))
+
+  const wrongTheme = focusGeometryEntries(FOCUS_MODE_GEOMETRY_VIEWPORTS, 'light')
+  const wrongThemeResult = evaluateFocusModeGeometry({ entries: wrongTheme, theme: 'dark' })
+  assert.equal(wrongThemeResult.ok, false)
+  assert.ok(wrongThemeResult.issues.some((issue) => issue.rule === 'focus-mode-theme'))
+
+  const whitePill = focusGeometryEntries()
+  whitePill[0].switchStyle.backgroundColor = 'rgba(255, 255, 255, 1)'
+  const whitePillResult = evaluateFocusModeGeometry({ entries: whitePill, theme: 'dark' })
+  assert.equal(whitePillResult.ok, false)
+  assert.ok(whitePillResult.issues.some((issue) => issue.rule === 'focus-switch-no-solid-white-dark'))
+
+  const lowContrast = focusGeometryEntries()
+  lowContrast[0].contrastSamples.push({
+    selector: '.bot-focus-pending-summary',
+    color: 'rgb(150, 150, 150)',
+    backgroundColor: 'rgba(255, 255, 255, 1)'
+  })
+  const lowContrastResult = evaluateFocusModeGeometry({ entries: lowContrast, theme: 'dark' })
+  assert.equal(lowContrastResult.ok, false)
+  assert.ok(lowContrastResult.issues.some((issue) => issue.rule === 'focus-mode-contrast'))
+
+  const missingCoverage = evaluateFocusModeGeometry({
+    entries: focusGeometryEntries(['420px']),
+    viewports: FOCUS_MODE_GEOMETRY_VIEWPORTS,
+    theme: 'dark',
+    requireFullCoverage: true
+  })
+  assert.equal(missingCoverage.ok, false)
+  assert.ok(missingCoverage.issues.some((issue) => issue.rule === 'focus-mode-geometry-coverage'))
+  assert.ok(missingCoverage.coverageMissing.includes('.focus-switch@920px'))
+
+  const notFocus = evaluateFocusModeGeometry({ entries: [], theme: 'dark', requireFullCoverage: true })
+  assert.equal(notFocus.ok, true)
+  assert.equal(notFocus.applicable, false)
 })

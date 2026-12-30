@@ -193,6 +193,8 @@ export interface PanelState {
   sysMeasureResult: MemoryDiagnosticsResult | null
   sysMeasuring: boolean
   focusMode: boolean
+  expandedFocusPendingBots: Set<string>
+  focusRestDrawerOpen: boolean
   filtersDrawerOpen: boolean
   esteiraVisibility: EsteiraVisibility
   expandedIdleBots: Set<string>
@@ -290,6 +292,8 @@ function createPanelState(): PanelState {
     sysMeasureResult: null,
     sysMeasuring: false,
     focusMode: loadSavedFocusMode(),
+    expandedFocusPendingBots: new Set<string>(),
+    focusRestDrawerOpen: false,
     filtersDrawerOpen: false,
     esteiraVisibility: loadSavedEsteiraVisibility(),
     expandedIdleBots: new Set<string>(),

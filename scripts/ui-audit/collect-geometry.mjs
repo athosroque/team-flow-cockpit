@@ -4,9 +4,10 @@ import {
   STATIC_CONTROL_SELECTORS,
   TOPBAR_GEOMETRY_SELECTORS
 } from '../ui-audit-checks.mjs'
+import { collectFocusModeGeometryData } from './collect-focus-mode.mjs'
 
 export async function collectCssGeometryData(page, viewportLabel, selectors) {
-  return page.evaluate(
+  const data = await page.evaluate(
     ({
       viewport,
       clickableSelectors,
@@ -867,6 +868,8 @@ export async function collectCssGeometryData(page, viewportLabel, selectors) {
       visibilitySelectors: selectors.visibility ?? BOT_CARD_VISIBILITY_GEOMETRY_SELECTORS
     }
   )
+  const focusModeGeometry = await collectFocusModeGeometryData(page, viewportLabel)
+  return { ...data, focusModeGeometry }
 }
 
 export async function collectLayout(page) {
