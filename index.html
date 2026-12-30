@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Team Flow Cockpit — Read-only multi-bot cockpit for Orca</title>
+  <meta name="description" content="Real-time, read-only Orca plugin for multi-bot orchestration: live workers, pipeline Kanban, vertical DAG, Gantt, handoffs, live tasks, and token and cost fidelity.">
+  <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#09090B">
+  <meta name="color-scheme" content="dark">
+  <meta name="application-name" content="Team Flow Cockpit">
+  <meta name="author" content="athosroque">
+  <meta name="keywords" content="Orca plugin, Team Flow Cockpit, multi-bot cockpit, AI agents, Kanban pipeline, DAG graph, Gantt, agent handoffs, task checklist, tokens, cost, read-only, open source, MIT">
+  <link rel="icon" type="image/svg+xml" href="/team-flow-cockpit/favicon.svg">
+  <link rel="canonical" href="https://athosroque.github.io/team-flow-cockpit/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Team Flow Cockpit">
+  <meta property="og:title" content="Team Flow Cockpit — Read-only multi-bot cockpit for Orca">
+  <meta property="og:description" content="Real-time, read-only Orca plugin for multi-bot orchestration: live workers, pipeline Kanban, vertical DAG, Gantt, handoffs, live tasks, and token and cost fidelity.">
+  <meta property="og:url" content="https://athosroque.github.io/team-flow-cockpit/">
+  <meta property="og:image" content="https://athosroque.github.io/team-flow-cockpit/assets/cover.png">
+  <meta property="og:image:width" content="1600">
+  <meta property="og:image:height" content="1000">
+  <meta property="og:image:alt" content="Team Flow Cockpit dashboard with fictional demo bots">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="pt_BR">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Team Flow Cockpit — Read-only multi-bot cockpit for Orca">
+  <meta name="twitter:description" content="Real-time, read-only Orca plugin for multi-bot orchestration: live workers, pipeline Kanban, vertical DAG, Gantt, handoffs, live tasks, and token and cost fidelity.">
+  <meta name="twitter:image" content="https://athosroque.github.io/team-flow-cockpit/assets/cover.png">
+  <meta name="twitter:image:alt" content="Team Flow Cockpit dashboard with fictional demo bots">
+  <link rel="stylesheet" href="/team-flow-cockpit/styles.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Team Flow Cockpit",
+    "description": "Real-time, read-only Orca plugin for multi-bot orchestration: live workers, pipeline views, interactive vertical DAG, multi-wave Gantt, handoffs, task checklists, and token and cost fidelity.",
+    "url": "https://athosroque.github.io/team-flow-cockpit/",
+    "sameAs": [
+      "https://github.com/athosroque/team-flow-cockpit",
+      "https://orca.dev/plugins/athosroque.team-flow-cockpit?catalog=community"
+    ],
+    "applicationCategory": "DeveloperApplication",
+    "applicationSubCategory": "IDE Plugin",
+    "operatingSystem": "Windows, macOS, Linux",
+    "softwareVersion": "1.3.0",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "license": "https://opensource.org/licenses/MIT",
+    "isAccessibleForFree": true,
+    "image": "https://athosroque.github.io/team-flow-cockpit/assets/cover.png",
+    "screenshot": [
+      "https://athosroque.github.io/team-flow-cockpit/assets/screenshot-dark.png",
+      "https://athosroque.github.io/team-flow-cockpit/assets/screenshot-light.png"
+    ],
+    "author": {
+      "@type": "Person",
+      "name": "athosroque",
+      "url": "https://github.com/athosroque"
+    },
+    "featureList": [
+      "Clean single-line topbar with collapsible Filters and Pipeline drawers and independent RAM/CPU severity",
+      "Pipeline views: List, Kanban, Backlog, Completed, and Activity feed",
+      "Interactive vertical DAG graph, multi-wave Gantt, on-demand Inspector",
+      "Audit Bento with clickable readers and smart PR resolution",
+      "Multi-bot handoffs with purple parent-chat connector and collapsible wave accordion",
+      "Live multi-actor task checklist (todowrite / update_steps)",
+      "Tokens and cost fidelity: Base + Δ round-by-round charts, real OpenCode cost, Antigravity tokens and estimate",
+      "Cross-OS support with execFile shell: false, zero telemetry, strict CSP, and strict opt-in paired servers",
+      "Surgical Focus Mode with a discreet header switch, compact one-line idle rows, and a clickable rest drawer with avatar stack",
+      "Clean top without the oversized Needs you card"
+    ]
+  }
+  </script>
+  <script src="/team-flow-cockpit/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="skip">Skip to content</a>
+
+  <header class="site-header" id="top">
+    <div class="container header-inner">
+      <div class="header-left">
+        <a class="brand" href="#top" aria-label="Team Flow Cockpit">
+          <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
+            <rect width="64" height="64" rx="15" fill="#0A0A0B"/>
+            <rect x="1" y="1" width="62" height="62" rx="14" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="2"/>
+            <path d="M26 21h12" fill="none" stroke="#FAFAFA" stroke-opacity="0.28" stroke-width="2.4" stroke-linecap="round"/>
+            <path d="M21 24 32 42l11-18" fill="none" stroke="#FAFAFA" stroke-opacity="0.55" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="21" cy="21" r="5" fill="#FAFAFA"/>
+            <circle cx="43" cy="21" r="5" fill="#FAFAFA"/>
+            <circle cx="32" cy="44" r="5" fill="#A78BFA"/>
+          </svg>
+          <span class="brand-name">Team Flow Cockpit</span>
+        </a>
+        <nav class="header-nav" aria-label="Primary" data-i18n-aria-label="nav.primary">
+          <a href="#features" data-i18n="nav.features">Features</a>
+          <a href="#install" data-i18n="nav.install">Install</a>
+          <a href="#changelog" data-i18n="nav.changelog">Changelog</a>
+          <a href="https://github.com/athosroque/team-flow-cockpit" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+      </div>
+      <div class="header-right">
+        <div class="lang-toggle" role="group" aria-label="Language" data-i18n-aria-label="lang.label">
+          <button type="button" class="lang-btn" data-lang-toggle="en" aria-pressed="true">EN</button>
+          <button type="button" class="lang-btn" data-lang-toggle="pt-BR" aria-pressed="false">PT</button>
+        </div>
+        <a class="icon-btn header-github" href="https://github.com/athosroque/team-flow-cockpit" target="_blank" rel="noopener noreferrer" aria-label="Team Flow Cockpit on GitHub" data-i18n-aria-label="header.githubLabel">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55 0-.27-.01-1.17-.02-2.12-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.69 5.41-5.25 5.69.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.67.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+        </a>
+        <a class="btn btn-primary btn-sm header-cta" href="https://orca.dev/plugins/athosroque.team-flow-cockpit?catalog=community" target="_blank" rel="noopener noreferrer" data-i18n="cta.install">Install in Orca</a>
+        <button type="button" class="icon-btn menu-btn" data-menu-toggle aria-expanded="false" aria-controls="mobile-menu" aria-label="Open menu" data-i18n-aria-label="menu.open">
+          <svg class="icon-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+          <svg class="icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="mobile-menu" id="mobile-menu" hidden>
+      <nav class="mobile-nav" aria-label="Mobile" data-i18n-aria-label="nav.mobile">
+        <a href="#features" data-i18n="nav.features">Features</a>
+        <a href="#install" data-i18n="nav.install">Install</a>
+        <a href="#changelog" data-i18n="nav.changelog">Changelog</a>
+        <a href="https://github.com/athosroque/team-flow-cockpit" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+      <div class="mobile-menu-foot">
+        <div class="lang-toggle" role="group" aria-label="Language" data-i18n-aria-label="lang.label">
+          <button type="button" class="lang-btn" data-lang-toggle="en" aria-pressed="true">EN</button>
+          <button type="button" class="lang-btn" data-lang-toggle="pt-BR" aria-pressed="false">PT</button>
+        </div>
+        <a class="btn btn-primary" href="https://orca.dev/plugins/athosroque.team-flow-cockpit?catalog=community" target="_blank" rel="noopener noreferrer" data-i18n="cta.install">Install in Orca</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-glow" aria-hidden="true"></div>
+      <div class="container">
+        <div class="hero-copy">
+          <p class="eyebrow" data-i18n="hero.eyebrow">Read-only Orca plugin · Open source · MIT</p>
+          <h1 id="hero-title" class="hero-title" data-i18n="hero.title">Every bot, every item, one calm cockpit.</h1>
+          <p class="hero-sub" data-i18n="hero.subtitle">Watch your Orca bots, live workers, handoffs, and pipeline in real time — with round-by-round tokens, real costs, and an interactive vertical DAG, all in one read-only panel.</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary btn-lg" href="https://orca.dev/plugins/athosroque.team-flow-cockpit?catalog=community" target="_blank" rel="noopener noreferrer">
+              <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>
+              <span data-i18n="cta.install">Install in Orca</span>
+            </a>
+            <a class="btn btn-secondary btn-lg" href="https://github.com/athosroque/team-flow-cockpit" target="_blank" rel="noopener noreferrer">
+              <svg class="btn-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55 0-.27-.01-1.17-.02-2.12-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.69 5.41-5.25 5.69.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.67.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+              <span data-i18n="cta.github">View on GitHub</span>
+            </a>
+          </div>
+          <p class="hero-micro">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+            <span data-i18n="hero.micro.os">Works on Windows · macOS · Linux</span>
+            <span class="dot" aria-hidden="true">·</span>
+            <span data-i18n="hero.micro.readonly">Read-only Orca Plugin</span>
+          </p>
+        </div>
+
+        <div class="showcase" id="showcase">
+          <div class="tabbar-wrap">
+            <div class="tabbar" role="tablist" aria-label="Cockpit showcase" data-i18n-aria-label="tabs.label">
+              <button type="button" class="tab" role="tab" id="tab-fleet" aria-controls="panel-fleet" aria-selected="true" tabindex="0" data-tab="fleet"><span data-i18n="tab.fleet">Orchestrate fleet</span></button>
+              <button type="button" class="tab" role="tab" id="tab-pipeline" aria-controls="panel-pipeline" aria-selected="false" tabindex="-1" data-tab="pipeline"><span data-i18n="tab.pipeline">Pipeline &amp; Kanban</span></button>
+              <button type="button" class="tab" role="tab" id="tab-dag" aria-controls="panel-dag" aria-selected="false" tabindex="-1" data-tab="dag"><span data-i18n="tab.dag">DAG &amp; Gantt Drawer</span></button>
+              <button type="button" class="tab" role="tab" id="tab-handoffs" aria-controls="panel-handoffs" aria-selected="false" tabindex="-1" data-tab="handoffs"><span data-i18n="tab.handoffs">Handoffs &amp; Tasks</span></button>
+              <button type="button" class="tab" role="tab" id="tab-tokens" aria-controls="panel-tokens" aria-selected="false" tabindex="-1" data-tab="tokens"><span data-i18n="tab.tokens">Tokens &amp; Cost</span></button>
+              <button type="button" class="tab" role="tab" id="tab-focus" aria-controls="panel-focus" aria-selected="false" tabindex="-1" data-tab="focus"><span data-i18n="tab.focus">Focus Mode</span></button>
+            </div>
+          </div>
+
+          <div class="panels">
+            <section class="tabpanel" role="tabpanel" id="panel-fleet" aria-labelledby="tab-fleet" data-panel="fleet" tabindex="0">
+              <div class="window">
+                <div class="window-inner">
+                  <div class="window-bar">
+                    <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span class="window-title">Orca — Team Flow Cockpit</span>
+                    <div class="window-tools">
+                      <div class="seg" role="group" aria-label="Preview theme" data-i18n-aria-label="theme.label">
+                        <button type="button" class="seg-btn is-active" data-shot-theme="dark" aria-pressed="true" data-i18n="theme.dark">Dark</button>
+                        <button type="button" class="seg-btn" data-shot-theme="light" aria-pressed="false" data-i18n="theme.light">Light</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="media">
+                    <img class="shot" data-shot="dark" src="/team-flow-cockpit/assets/screenshot-dark.png" width="1440" height="900" alt="Team Flow Cockpit dashboard in dark theme with fictional demo bots" data-i18n-alt="img.fleetDark" fetchpriority="high" decoding="async">
+                    <img class="shot" data-shot="light" src="/team-flow-cockpit/assets/screenshot-light.png" width="1440" height="900" alt="Team Flow Cockpit dashboard in light theme with fictional demo bots" data-i18n-alt="img.fleetLight" loading="lazy" decoding="async" hidden>
+                  </div>
+                </div>
+              </div>
+              <div class="showcase-meta">
+                <p class="caption" data-i18n="panel.fleet.caption">A clean single-line topbar, collapsible Filters and Pipeline drawers, and bot cards with live workers, real model and effort, and independent RAM/CPU severity.</p>
+                <ul class="chips">
+                  <li data-i18n="chip.fleet.1">1-line topbar</li>
+                  <li data-i18n="chip.fleet.2">Collapsible Filters &amp; Pipeline drawers</li>
+                  <li data-i18n="chip.fleet.3">RAM + CPU severity chip</li>
+                  <li data-i18n="chip.fleet.4">Dark &amp; Light themes</li>
+                </ul>
+              </div>
+            </section>
+
+            <section class="tabpanel" role="tabpanel" id="panel-pipeline" aria-labelledby="tab-pipeline" data-panel="pipeline" tabindex="0" hidden>
+              <div class="window">
+                <div class="window-inner">
+                  <div class="window-bar">
+                    <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span class="window-title">Orca — Team Flow Cockpit</span>
+                    <div class="window-tools"><span class="window-tag" data-i18n="tag.pipeline">Pipeline</span></div>
+                  </div>
+                  <div class="media" data-media>
+                    <img class="shot" data-media-img src="/team-flow-cockpit/assets/demo-pipeline.gif" alt="Animated demo of the Team Flow Cockpit pipeline in List and Kanban views" data-i18n-alt="img.pipeline" loading="lazy" decoding="async">
+                    <div class="media-fallback" data-media-fallback>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><path d="m4 4 16 16"/></svg>
+                      <p class="media-fallback-title" data-i18n="media.missing.title">Preview unavailable</p>
+                      <p class="media-fallback-text" data-i18n="media.missing.text">This demo asset is not bundled in this build.</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="showcase-meta">
+                <p class="caption" data-i18n="panel.pipeline.caption">Follow every item across List, Kanban, Backlog, and Completed views, with a live activity feed and on-demand completed history.</p>
+                <ul class="chips">
+                  <li data-i18n="chip.pipeline.1">List · Kanban · Backlog · Completed</li>
+                  <li data-i18n="chip.pipeline.2">Activity feed</li>
+                  <li data-i18n="chip.pipeline.3">On-demand completed history</li>
+                </ul>
+              </div>
+            </section>
+
+            <section class="tabpanel" role="tabpanel" id="panel-dag" aria-labelledby="tab-dag" data-panel="dag" tabindex="0" hidden>
+              <div class="window">
+                <div class="window-inner">
+                  <div class="window-bar">
+                    <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span class="window-title">Orca — Team Flow Cockpit</span>
+                    <div class="window-tools"><span class="window-tag" data-i18n="tag.dag">Drawer</span></div>
+                  </div>
+                  <div class="media" data-media>
+                    <img class="shot" data-media-img src="/team-flow-cockpit/assets/demo-drawer-dag-gantt.gif" alt="Animated demo of the item drawer with vertical DAG graph, multi-wave Gantt, inspector, and audit bento" data-i18n-alt="img.dag" loading="lazy" decoding="async">
+                    <div class="media-fallback" data-media-fallback>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><path d="m4 4 16 16"/></svg>
+                      <p class="media-fallback-title" data-i18n="media.missing.title">Preview unavailable</p>
+                      <p class="media-fallback-text" data-i18n="media.missing.text">This demo asset is not bundled in this build.</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="showcase-meta">
+                <p class="caption" data-i18n="panel.dag.caption">Open any item for an interactive vertical DAG, a multi-wave Gantt, an on-demand Inspector, and an Audit Bento with clickable readers.</p>
+                <ul class="chips">
+                  <li data-i18n="chip.dag.1">Vertical DAG graph</li>
+                  <li data-i18n="chip.dag.2">Multi-wave Gantt</li>
+                  <li data-i18n="chip.dag.3">On-demand Inspector</li>
+                  <li data-i18n="chip.dag.4">Audit Bento</li>
+                </ul>
+              </div>
+            </section>
+
+            <section class="tabpanel" role="tabpanel" id="panel-handoffs" aria-labelledby="tab-handoffs" data-panel="handoffs" tabindex="0" hidden>
+              <div class="window">
+                <div class="window-inner">
+                  <div class="window-bar">
+                    <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span class="window-title">Orca — Team Flow Cockpit</span>
+                    <div class="window-tools"><span class="window-tag" data-i18n="tag.handoffs">Handoffs</span></div>
+                  </div>
+                  <div class="media" data-media>
+                    <img class="shot" data-media-img src="/team-flow-cockpit/assets/demo-handoffs-tasks.gif" alt="Animated demo of multi-bot handoffs and the live task checklist" data-i18n-alt="img.handoffs" loading="lazy" decoding="async">
+                    <div class="media-fallback" data-media-fallback>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><path d="m4 4 16 16"/></svg>
+                      <p class="media-fallback-title" data-i18n="media.missing.title">Preview unavailable</p>
+                      <p class="media-fallback-text" data-i18n="media.missing.text">This demo asset is not bundled in this build.</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="showcase-meta">
+                <p class="caption" data-i18n="panel.handoffs.caption">Follow multi-bot handoffs through a purple parent-chat connector and collapsible wave accordion, with live multi-actor task checklists.</p>
+                <ul class="chips">
+                  <li data-i18n="chip.handoffs.1">Purple parent-chat connector</li>
+                  <li data-i18n="chip.handoffs.2">Collapsible wave accordion</li>
+                  <li data-i18n="chip.handoffs.3">Live task checklist</li>
+                  <li data-i18n="chip.handoffs.4">todowrite / update_steps</li>
+                </ul>
+              </div>
+            </section>
+
+            <section class="tabpanel" role="tabpanel" id="panel-tokens" aria-labelledby="tab-tokens" data-panel="tokens" tabindex="0" hidden>
+              <div class="window">
+                <div class="window-inner">
+                  <div class="window-bar">
+                    <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span class="window-title">Orca — Team Flow Cockpit</span>
+                    <div class="window-tools"><span class="window-tag" data-i18n="tag.tokens">Tokens &amp; Cost</span></div>
+                  </div>
+                  <div class="media" data-media>
+                    <img class="shot" data-media-img src="/team-flow-cockpit/assets/demo-tokens-cost.gif" alt="Animated demo of the tokens and cost charts with Base + Δ context and cost breakdown" data-i18n-alt="img.tokens" loading="lazy" decoding="async">
+                    <div class="media-fallback" data-media-fallback>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><path d="m4 4 16 16"/></svg>
+                      <p class="media-fallback-title" data-i18n="media.missing.title">Preview unavailable</p>
+                      <p class="media-fallback-text" data-i18n="media.missing.text">This demo asset is not bundled in this build.</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="showcase-meta">
+                <p class="caption" data-i18n="panel.tokens.caption">Round-by-round Base + Δ context charts, real OpenCode cost, and Antigravity tokens with estimates — isolated Home and transparent coverage.</p>
+                <ul class="chips">
+                  <li data-i18n="chip.tokens.1">Base + Δ round-by-round</li>
+                  <li data-i18n="chip.tokens.2">Real OpenCode cost</li>
+                  <li data-i18n="chip.tokens.3">Antigravity tokens &amp; estimate</li>
+                  <li data-i18n="chip.tokens.4">Isolated Home</li>
+                </ul>
+              </div>
+            </section>
+
+            <section class="tabpanel" role="tabpanel" id="panel-focus" aria-labelledby="tab-focus" data-panel="focus" tabindex="0" hidden>
+              <div class="window">
+                <div class="window-inner">
+                  <div class="window-bar">
+                    <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span class="window-title">Orca — Team Flow Cockpit</span>
+                    <div class="window-tools"><span class="window-tag" data-i18n="tag.focus">Focus</span></div>
+                  </div>
+                  <div class="media" data-media data-focus-media>
+                    <img class="shot" data-media-img data-src="/team-flow-cockpit/assets/demo-focus-mode.gif" alt="Animated demo of Surgical Focus Mode: header switch, compact pending row, and rest drawer with avatar stack" data-i18n-alt="img.focus" loading="lazy" decoding="async">
+                    <div class="media-fallback media-fallback--focus" data-media-fallback>
+                      <div class="fp-window">
+                        <div class="fp-bar">
+                          <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
+                          <span class="fp-title">Orca — Team Flow Cockpit</span>
+                        </div>
+                        <div class="fp-body">
+                          <div class="fp-stage" aria-hidden="true">
+                            <div class="fp-panel">
+                              <div class="fp-row is-dim"><span class="fp-dot"></span><span class="fp-lines"><i></i><i></i></span></div>
+                              <div class="fp-row is-focus"><span class="fp-dot fp-dot--ok"></span><span class="fp-lines"><i></i><i></i></span><span class="fp-chip" data-i18n="focus.mock.focus">Focus</span></div>
+                              <div class="fp-row is-compact"><span class="fp-dot"></span><span class="fp-lines"><i></i></span><span class="fp-chip" data-i18n="focus.mock.compact">1 item</span></div>
+                            </div>
+                            <div class="fp-drawer">
+                              <span class="fp-avatars"><i></i><i></i><i></i><i></i></span>
+                              <span class="fp-drawer-label" data-i18n="focus.mock.drawer">Resting bots</span>
+                              <span class="fp-chip" data-i18n="focus.mock.show">Show ▾</span>
+                            </div>
+                          </div>
+                          <div class="fp-copy">
+                            <p class="fp-heading" data-i18n="focus.title">Surgical Focus Mode</p>
+                            <p class="fp-text" data-i18n="focus.text">A discreet switch in the header narrows the board to active bots, open items, and a clickable rest drawer — nothing else.</p>
+                            <ul class="fp-points">
+                              <li data-i18n="focus.point1">Discreet header switch</li>
+                              <li data-i18n="focus.point2">Idle bots with items collapse into one compact line</li>
+                              <li data-i18n="focus.point3">Clickable footer drawer with avatar stack for resting bots</li>
+                            </ul>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="showcase-meta">
+                <p class="caption" data-i18n="panel.focus.caption">A discreet header switch keeps running bots highlighted, collapses idle bots with items into a single compact line, and tucks resting bots into a clickable footer drawer with an avatar stack.</p>
+                <ul class="chips">
+                  <li data-i18n="chip.focus.1">Header focus switch</li>
+                  <li data-i18n="chip.focus.2">Compact line for idle bots with items</li>
+                  <li data-i18n="chip.focus.3">Rest drawer with avatar stack</li>
+                </ul>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--bordered" id="features" aria-labelledby="features-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow" data-i18n="features.eyebrow">Features</p>
+          <h2 id="features-title" class="section-title" data-i18n="features.title">One cockpit. Full fleet clarity.</h2>
+          <p class="section-lead" data-i18n="features.lead">Everything below ships in the plugin — no extra setup, no background services, no tracking.</p>
+        </div>
+
+        <div class="bento">
+          <article class="card card--wide">
+            <div class="card-copy">
+              <div class="card-head">
+                <span class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 13h4M7 16h7"/></svg>
+                </span>
+              </div>
+              <h3 class="card-title" data-i18n="f1.title">Clean single-line topbar</h3>
+              <p class="card-text" data-i18n="f1.body">One compact bar with collapsible Filters and Pipeline drawers, plus a system chip that tracks RAM and CPU with independent severity levels.</p>
+            </div>
+            <div class="card-viz viz-topbar" aria-hidden="true">
+              <div class="vt-bar">
+                <span class="vt-mark"></span>
+                <span class="vt-line"></span>
+                <span class="vt-spacer"></span>
+                <span class="vt-chip" data-i18n="viz.filters">Filters</span>
+                <span class="vt-chip" data-i18n="viz.pipeline">Pipeline</span>
+                <span class="vt-sys is-warn">RAM 62%</span>
+                <span class="vt-sys is-danger">CPU 74%</span>
+              </div>
+              <div class="vt-bar vt-bar--bots">
+                <span class="vt-bot"><i class="vt-dot is-ok"></i><i class="vt-seg vt-seg--a"></i><i class="vt-seg vt-seg--b"></i></span>
+                <span class="vt-bot"><i class="vt-dot is-violet"></i><i class="vt-seg vt-seg--a"></i><i class="vt-seg vt-seg--b"></i></span>
+                <span class="vt-bot"><i class="vt-dot"></i><i class="vt-seg vt-seg--a"></i><i class="vt-seg vt-seg--b"></i></span>
+              </div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-copy">
+              <div class="card-head">
+                <span class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/></svg>
+                </span>
+              </div>
+              <h3 class="card-title" data-i18n="f2.title">Pipeline that adapts</h3>
+              <p class="card-text" data-i18n="f2.body">Switch between List, Kanban, Backlog, and Completed views, follow the live Activity feed, and browse completed history on demand.</p>
+            </div>
+            <div class="card-viz viz-kanban" aria-hidden="true">
+              <div class="vk-col">
+                <span class="vk-head"><i class="vk-line"></i><i class="vk-dot"></i></span>
+                <span class="vk-card is-ok"></span>
+                <span class="vk-card is-violet"></span>
+                <span class="vk-card"></span>
+              </div>
+              <div class="vk-col">
+                <span class="vk-head"><i class="vk-line"></i><i class="vk-dot"></i></span>
+                <span class="vk-card is-warn"></span>
+                <span class="vk-card is-ok"></span>
+              </div>
+              <div class="vk-col">
+                <span class="vk-head"><i class="vk-line"></i><i class="vk-dot"></i></span>
+                <span class="vk-card is-violet"></span>
+                <span class="vk-card"></span>
+              </div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-copy">
+              <div class="card-head">
+                <span class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="19" r="2.2"/><path d="M12 7.2v4.3M12 11.5 6 16.8M12 11.5l6 5.3"/></svg>
+                </span>
+              </div>
+              <h3 class="card-title" data-i18n="f3.title">DAG, Gantt &amp; Inspector</h3>
+              <p class="card-text" data-i18n="f3.body">An interactive vertical DAG and multi-wave Gantt for every item, an on-demand Inspector, and an Audit Bento with clickable readers and smart PR resolution.</p>
+            </div>
+            <div class="card-viz viz-dag" aria-hidden="true">
+              <svg class="vd-graph" viewBox="0 0 120 112" aria-hidden="true">
+                <path d="M60 22v14M60 54v8M60 62H28v14M60 62h32v14" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                <rect x="38" y="4" width="44" height="18" rx="6" fill="rgba(96,165,250,0.16)" stroke="rgba(96,165,250,0.65)" stroke-width="1.2"/>
+                <rect x="38" y="36" width="44" height="18" rx="6" fill="rgba(167,139,250,0.18)" stroke="rgba(167,139,250,0.7)" stroke-width="1.2"/>
+                <rect x="6" y="76" width="44" height="18" rx="6" fill="rgba(74,222,128,0.14)" stroke="rgba(74,222,128,0.6)" stroke-width="1.2"/>
+                <rect x="70" y="76" width="44" height="18" rx="6" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.28)" stroke-width="1.2"/>
+                <circle cx="47" cy="13" r="2.2" fill="rgba(96,165,250,0.9)"/>
+                <circle cx="47" cy="45" r="2.2" fill="rgba(167,139,250,0.95)"/>
+                <circle cx="15" cy="85" r="2.2" fill="rgba(74,222,128,0.9)"/>
+                <circle cx="79" cy="85" r="2.2" fill="rgba(255,255,255,0.55)"/>
+              </svg>
+              <div class="vd-gantt">
+                <div class="vg-row"><i class="vg-label"></i><span class="vg-track"><b style="margin-left:0%;width:56%"></b></span></div>
+                <div class="vg-row"><i class="vg-label"></i><span class="vg-track"><b class="is-violet" style="margin-left:12%;width:64%"></b></span></div>
+                <div class="vg-row"><i class="vg-label"></i><span class="vg-track"><b class="is-ok" style="margin-left:30%;width:50%"></b></span></div>
+                <div class="vg-row"><i class="vg-label"></i><span class="vg-track"><b class="is-dim" style="margin-left:52%;width:40%"></b></span></div>
+              </div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-copy">
+              <div class="card-head">
+                <span class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9a3 3 0 0 1 3 3"/><path d="m13 4 3 3-3 3"/><path d="M20 17h-9a3 3 0 0 1-3-3"/><path d="m11 20-3-3 3-3"/></svg>
+                </span>
+              </div>
+              <h3 class="card-title" data-i18n="f4.title">Multi-bot handoffs</h3>
+              <p class="card-text" data-i18n="f4.body">A purple parent-chat connector, collapsible wave accordion, compact completed waves, and real participants — even when one bot hands off to several others.</p>
+            </div>
+            <div class="card-viz viz-handoff" aria-hidden="true">
+              <div class="vh-row vh-row--parent"><i class="vh-dot is-violet"></i><i class="vh-seg"></i><i class="vh-pill"></i></div>
+              <div class="vh-children">
+                <div class="vh-row"><i class="vh-dot is-violet"></i><i class="vh-seg"></i><i class="vh-pill"></i></div>
+                <div class="vh-row"><i class="vh-dot is-violet"></i><i class="vh-seg vh-seg--short"></i><i class="vh-pill"></i></div>
+                <div class="vh-more"><i></i><i></i><i></i></div>
+              </div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-copy">
+              <div class="card-head">
+                <span class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 7 2 2 4-4"/><path d="M12 7h8M12 13h8M12 19h8"/><path d="m4 13 2 2 4-4"/></svg>
+                </span>
+              </div>
+              <h3 class="card-title" data-i18n="f5.title">Live task checklist</h3>
+              <p class="card-text" data-i18n="f5.body">Multi-actor checklists fed by todowrite and update_steps, grouped by owner, handoff, worker, and validator.</p>
+            </div>
+            <div class="card-viz viz-tasks" aria-hidden="true">
+              <div class="vtask is-done"><span class="vtask-box"></span><i class="vtask-seg"></i><span class="vtask-owner is-own"></span></div>
+              <div class="vtask is-done"><span class="vtask-box"></span><i class="vtask-seg vtask-seg--short"></i><span class="vtask-owner is-violet"></span></div>
+              <div class="vtask"><span class="vtask-box"></span><i class="vtask-seg vtask-seg--mid"></i><span class="vtask-owner is-ok"></span></div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-copy">
+              <div class="card-head">
+                <span class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18"/><path d="M7 20v-6M12 20V8M17 20v-9"/></svg>
+                </span>
+              </div>
+              <h3 class="card-title" data-i18n="f6.title">Tokens &amp; cost fidelity</h3>
+              <p class="card-text" data-i18n="f6.body">Base + Δ round-by-round charts, real OpenCode cost, and Antigravity tokens with a transparent estimate — isolated Home and clear coverage.</p>
+            </div>
+            <div class="card-viz viz-tokens" aria-hidden="true">
+              <div class="vtl-bars">
+                <span class="vtl-col"><i class="vtl-delta" style="height:18%"></i><i class="vtl-base" style="height:42%"></i></span>
+                <span class="vtl-col"><i class="vtl-delta" style="height:26%"></i><i class="vtl-base" style="height:50%"></i></span>
+                <span class="vtl-col"><i class="vtl-delta" style="height:34%"></i><i class="vtl-base" style="height:44%"></i></span>
+                <span class="vtl-col"><i class="vtl-miss" style="height:8%"></i><i class="vtl-delta" style="height:20%"></i><i class="vtl-base" style="height:58%"></i></span>
+                <span class="vtl-col"><i class="vtl-delta" style="height:16%"></i><i class="vtl-base" style="height:36%"></i></span>
+              </div>
+              <div class="vtl-legend"><span><i class="vtl-sw is-base"></i>Base</span><span><i class="vtl-sw is-delta"></i>Δ</span><span><i class="vtl-sw is-miss"></i>miss</span></div>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-copy">
+              <div class="card-head">
+                <span class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v6c0 4.2 2.9 7.5 7 9 4.1-1.5 7-4.8 7-9V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg>
+                </span>
+              </div>
+              <h3 class="card-title" data-i18n="f7.title">Cross-OS &amp; paired servers</h3>
+              <p class="card-text" data-i18n="f7.body">Windows, macOS, and Linux ready with execFile and shell: false. Zero telemetry, strict CSP, and paired servers are strictly opt-in.</p>
+            </div>
+            <div class="card-viz viz-os" aria-hidden="true">
+              <div class="vo-chips">
+                <span class="vo-chip">Windows</span>
+                <span class="vo-chip">macOS</span>
+                <span class="vo-chip">Linux</span>
+                <span class="vo-code">execFile · shell: false</span>
+              </div>
+              <p class="vo-note" data-i18n="viz.zeroTelemetry">Zero telemetry · strict CSP</p>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-copy">
+              <div class="card-head">
+                <span class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="2.5"/></svg>
+                </span>
+              </div>
+              <h3 class="card-title" data-i18n="f8.title">Surgical Focus Mode</h3>
+              <p class="card-text" data-i18n="f8.body">A discreet header switch highlights running bots, collapses idle bots with open items into one compact line, and gathers resting bots in a clickable footer drawer with an avatar stack.</p>
+            </div>
+            <div class="card-viz viz-focus" aria-hidden="true">
+              <div class="vf-row is-lit"><i class="vf-dot is-ok"></i><b class="vf-seg"></b><span class="vf-tag" data-i18n="viz.focus">Focus</span></div>
+              <div class="vf-row is-dim"><i class="vf-dot"></i><b class="vf-seg vf-seg--mid"></b><span class="vf-tag" data-i18n="viz.focus.item">1 item</span></div>
+              <div class="vf-row is-dim"><i class="vf-dot"></i><b class="vf-seg vf-seg--short"></b></div>
+              <div class="vf-row is-drawer"><i class="vf-avatar"></i><i class="vf-avatar"></i><i class="vf-avatar"></i><span class="vf-tag" data-i18n="viz.focus.drawer">Rest · Show ▾</span></div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="install" aria-labelledby="install-title">
+      <div class="container">
+        <div class="install-panel">
+          <div class="install-copy">
+            <p class="eyebrow" data-i18n="install.eyebrow">Install</p>
+            <h2 id="install-title" class="section-title" data-i18n="install.title">Install in Orca</h2>
+            <p class="section-lead" data-i18n="install.lead">Add Team Flow Cockpit from the Orca Plugin Directory or run one command. No environment variables, no configuration.</p>
+            <div class="install-actions">
+              <a class="btn btn-primary btn-lg" href="https://orca.dev/plugins/athosroque.team-flow-cockpit?catalog=community" target="_blank" rel="noopener noreferrer">
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>
+                <span data-i18n="cta.install">Install in Orca</span>
+              </a>
+              <p class="install-note" data-i18n="install.note">After installing, open the Team Flow (activity) icon in Orca's sidebar.</p>
+            </div>
+          </div>
+          <div class="install-cmds">
+            <div class="cmd-card">
+              <div class="cmd-head">
+                <span class="cmd-label" data-i18n="install.cli.title">Orca CLI</span>
+                <button type="button" class="copy-btn" data-copy-target="cmd-install" aria-label="Copy command" data-i18n-aria-label="copy.aria">
+                  <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+                  <svg class="icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>
+                  <span data-copy-label data-i18n="copy.label">Copy</span>
+                </button>
+              </div>
+              <pre class="cmd-body"><code id="cmd-install">orca plugin install athosroque.team-flow-cockpit</code></pre>
+            </div>
+            <div class="cmd-card">
+              <div class="cmd-head">
+                <span class="cmd-label" data-i18n="install.quick.title">Quick Start · Team Lead bot</span>
+                <button type="button" class="copy-btn" data-copy-target="cmd-quickstart" aria-label="Copy command" data-i18n-aria-label="copy.aria">
+                  <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+                  <svg class="icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>
+                  <span data-copy-label data-i18n="copy.label">Copy</span>
+                </button>
+              </div>
+              <pre class="cmd-body"><code id="cmd-quickstart">orca bot create --offer --name 'Team Lead' --purpose 'Coordinate tasks, keep items organized with clear done criteria, and propose specialist bots on demand via orca bot create --offer.'</code></pre>
+              <p class="cmd-note" data-i18n="install.quick.note">Optional: start with a portable Team Lead bot paired with a ready-to-use SOUL.md.</p>
+            </div>
+          </div>
+        </div>
+        <p class="sr-only" id="copy-live" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section class="section" id="changelog" aria-labelledby="changelog-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow" data-i18n="changelog.eyebrow">Changelog</p>
+          <h2 id="changelog-title" class="section-title" data-i18n="changelog.title">Recent highlights</h2>
+        </div>
+        <ol class="timeline">
+          <li class="tl-item">
+            <div class="tl-version"><span class="tl-ver">v1.3.0+</span><span class="tl-tag" data-i18n="clog.master.tag">master</span></div>
+            <div class="tl-content">
+              <h3 data-i18n="clog.master.title">Surgical Focus Mode, calmer top &amp; flow fidelity</h3>
+              <p data-i18n="clog.master.body">Surgical Focus Mode with a discreet header switch, one-line compact idle rows, and a clickable rest drawer with avatar stack, plus the clean top without the oversized Needs you card, round-by-round Base + Δ tokens and real cost fidelity, vertical DAG, multi-wave Gantt, Audit Bento, persisted multi-bot handoff accordion, and live multi-actor tasks.</p>
+            </div>
+          </li>
+          <li class="tl-item">
+            <div class="tl-version"><span class="tl-ver">v1.2.2</span></div>
+            <div class="tl-content">
+              <h3 data-i18n="clog.122.title">Completed filters &amp; calmer topbar</h3>
+              <p data-i18n="clog.122.body">Completed item filters refined across 24h / 7d / 30d / All windows and Done / Cancelled outcomes, a simpler topbar, and independent RAM/CPU severity on the system chip.</p>
+            </div>
+          </li>
+          <li class="tl-item">
+            <div class="tl-version"><span class="tl-ver">v1.2.0</span></div>
+            <div class="tl-content">
+              <h3 data-i18n="clog.120.title">Completed tab, PR/CI filters &amp; alerts</h3>
+              <p data-i18n="clog.120.body">On-demand Completed tab reusing the item drawer, strict anti-false-positive PR/CI quick filters, and opt-in desktop alerts with hysteresis, cooldown, and snooze.</p>
+            </div>
+          </li>
+          <li class="tl-item">
+            <div class="tl-version"><span class="tl-ver">v1.1.0</span></div>
+            <div class="tl-content">
+              <h3 data-i18n="clog.110.title">Terminal peek, search &amp; bridge health</h3>
+              <p data-i18n="clog.110.body">Live Terminal Peek per worker, Quick Search, repository filter, Bridge Health popover with cache reset, sanitized diagnostics export, and handoff strips.</p>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="privacy" aria-labelledby="privacy-title">
+      <div class="container">
+        <div class="privacy-head">
+          <p class="eyebrow" data-i18n="privacy.eyebrow">Privacy &amp; security</p>
+          <h2 id="privacy-title" class="privacy-title" data-i18n="privacy.title">Private by default. Read-only by design.</h2>
+        </div>
+        <ul class="privacy-grid">
+          <li class="privacy-item">
+            <span class="privacy-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.9 10.9 0 0 1 12 5c5 0 8.5 4.2 9.5 7a11.7 11.7 0 0 1-2.2 3.6M6.2 6.2C4.2 7.6 2.9 9.6 2.5 12c1 2.8 4.5 7 9.5 7 1.5 0 2.9-.4 4.1-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg></span>
+            <h3 data-i18n="p1.title">Zero telemetry</h3>
+            <p data-i18n="p1.text">No analytics, no tracking, no background network calls.</p>
+          </li>
+          <li class="privacy-item">
+            <span class="privacy-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 6l-3 12"/></svg></span>
+            <h3 data-i18n="p2.title">Strict CSP in the panel</h3>
+            <p data-i18n="p2.text">The panel runs with default-src 'none', script-src 'self', and connect-src 'none'.</p>
+          </li>
+          <li class="privacy-item">
+            <span class="privacy-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>
+            <h3 data-i18n="p3.title">Read-only by design</h3>
+            <p data-i18n="p3.text">Never writes to your bots, workspaces, or files; only focuses views on explicit clicks.</p>
+          </li>
+          <li class="privacy-item">
+            <span class="privacy-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="m9.5 14 2 2 3.5-4"/></svg></span>
+            <h3 data-i18n="p4.title">MIT License</h3>
+            <p data-i18n="p4.text">Open source with original MIT assets and no third-party trademarks.</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="#top" aria-label="Team Flow Cockpit">
+            <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
+              <rect width="64" height="64" rx="15" fill="#0A0A0B"/>
+              <rect x="1" y="1" width="62" height="62" rx="14" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="2"/>
+              <path d="M26 21h12" fill="none" stroke="#FAFAFA" stroke-opacity="0.28" stroke-width="2.4" stroke-linecap="round"/>
+              <path d="M21 24 32 42l11-18" fill="none" stroke="#FAFAFA" stroke-opacity="0.55" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="21" cy="21" r="5" fill="#FAFAFA"/>
+              <circle cx="43" cy="21" r="5" fill="#FAFAFA"/>
+              <circle cx="32" cy="44" r="5" fill="#A78BFA"/>
+            </svg>
+            <span class="brand-name">Team Flow Cockpit</span>
+          </a>
+          <p class="footer-tagline" data-i18n="footer.tagline">Read-only multi-bot cockpit for Orca. Live fleet visibility across Windows, macOS, and Linux.</p>
+          <div class="lang-toggle" role="group" aria-label="Language" data-i18n-aria-label="footer.langLabel">
+            <button type="button" class="lang-btn" data-lang-toggle="en" aria-pressed="true">EN</button>
+            <button type="button" class="lang-btn" data-lang-toggle="pt-BR" aria-pressed="false">PT</button>
+          </div>
+        </div>
+        <nav class="footer-col" aria-labelledby="foot-product">
+          <h2 id="foot-product" class="footer-title" data-i18n="footer.product">Product</h2>
+          <a href="#features" data-i18n="nav.features">Features</a>
+          <a href="#install" data-i18n="nav.install">Install</a>
+          <a href="#changelog" data-i18n="nav.changelog">Changelog</a>
+        </nav>
+        <nav class="footer-col" aria-labelledby="foot-resources">
+          <h2 id="foot-resources" class="footer-title" data-i18n="footer.resources">Resources</h2>
+          <a href="https://github.com/athosroque/team-flow-cockpit" target="_blank" rel="noopener noreferrer" data-i18n="footer.github">GitHub repository</a>
+          <a href="https://orca.dev/plugins/athosroque.team-flow-cockpit?catalog=community" target="_blank" rel="noopener noreferrer" data-i18n="footer.directory">Orca Plugin Directory</a>
+          <a href="https://github.com/athosroque/team-flow-cockpit/blob/master/LICENSE" target="_blank" rel="noopener noreferrer" data-i18n="footer.license">MIT License</a>
+        </nav>
+        <div class="footer-col">
+          <h2 class="footer-title" data-i18n="footer.authorTitle">Author</h2>
+          <a href="https://github.com/athosroque" target="_blank" rel="noopener noreferrer">athosroque</a>
+          <p class="footer-note" data-i18n="footer.authorNote">Original MIT assets · No third-party trademarks</p>
+        </div>
+      </div>
+      <div class="footer-base">
+        <p data-i18n="footer.rights">© 2026 athosroque · MIT License · Built for Orca</p>
+        <a href="#top" data-i18n="footer.top">Back to top</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
