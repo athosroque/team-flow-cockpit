@@ -2,7 +2,7 @@
 
 All notable changes to Team Flow Cockpit are documented here. The English README lives at the repository root; the Brazilian Portuguese guide is in [README.pt-BR.md](../README.pt-BR.md).
 
-## v1.3.0+ (master)
+## v1.4.0 (2026-12-30)
 
 - **Clean single-line topbar:** one compact topbar with collapsible **Filters** and **Pipeline** drawers, while the system chip shows RAM and CPU side by side with independent amber/red severity.
 - **Pipeline views:** switch between **List**, **Kanban**, **Backlog**, and **Completed** views, follow the live **Activity** feed, and browse completed history on demand (`24h / 7d / 30d / All`, `Done / Cancelled`).
