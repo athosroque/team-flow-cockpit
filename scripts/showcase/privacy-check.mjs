@@ -214,6 +214,157 @@ export function scanGifMetadata(buffer, label = 'gif') {
   return findings
 }
 
+/**
+ * Varre segmentos de metadados/comentário de um JPEG (APPn 0xE0-0xEF e COM 0xFE).
+ * O scan para no SOS (início dos dados comprimidos) para não gerar falso positivo no bitstream.
+ * @param {Buffer} buffer
+ * @param {string} label
+ */
+export function scanJpegMetadata(buffer, label = 'jpg') {
+  const findings = []
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4) return findings
+  if (buffer[0] !== 0xff || buffer[1] !== 0xd8) return findings
+  let offset = 2
+  let guard = 0
+  while (offset + 4 <= buffer.length && guard < 100000) {
+    guard += 1
+    if (buffer[offset] !== 0xff) {
+      offset += 1
+      continue
+    }
+    const marker = buffer[offset + 1]
+    if (marker === 0xff) {
+      offset += 1
+      continue
+    }
+    if (marker === 0xd9 || marker === 0xda) break
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      offset += 2
+      continue
+    }
+    const length = buffer.readUInt16BE(offset + 2)
+    if (length < 2) break
+    const dataStart = offset + 4
+    const dataEnd = Math.min(buffer.length, offset + 2 + length)
+    if (marker === 0xfe || (marker >= 0xe0 && marker <= 0xef)) {
+      const payload = buffer.subarray(dataStart, dataEnd)
+      findings.push(...scanText(payload.toString('latin1'), `${label}:jpeg-seg-${marker.toString(16)}`))
+      findings.push(...scanText(payload.toString('utf8'), `${label}:jpeg-seg-utf8-${marker.toString(16)}`))
+      if (payload.includes(Buffer.from([0xff, 0xd8])) && marker === 0xe1) {
+        // EXIF embutido: varre strings UTF-16LE também (XMP/tags com acentos).
+        findings.push(...scanText(payload.toString('utf16le'), `${label}:jpeg-seg-utf16-${marker.toString(16)}`))
+      }
+    }
+    offset = offset + 2 + length
+  }
+  return findings
+}
+
+const MP4_SKIP_BOXES = new Set([
+  'mdat',
+  'stsd',
+  'stts',
+  'stsc',
+  'stsz',
+  'stco',
+  'co64',
+  'ctts',
+  'stss',
+  'sdtp',
+  'sgpd',
+  'sbgp',
+  'elst',
+  'stsh',
+  'padb',
+  'subs'
+])
+const MP4_CONTAINER_BOXES = new Set([
+  'moov',
+  'trak',
+  'mdia',
+  'minf',
+  'stbl',
+  'udta',
+  'meta',
+  'ilst',
+  'edts',
+  'dinf',
+  'mvex',
+  'moof',
+  'traf',
+  'mfra',
+  'strk',
+  'stri',
+  'sinf',
+  'schi',
+  'grid',
+  'iprp'
+])
+
+function readMp4Boxes(buffer, start, end) {
+  const boxes = []
+  let offset = start
+  let guard = 0
+  while (offset + 8 <= end && guard < 100000) {
+    guard += 1
+    let size = buffer.readUInt32BE(offset)
+    const type = buffer.toString('latin1', offset + 4, offset + 8)
+    let header = 8
+    if (size === 1) {
+      if (offset + 16 > end) break
+      const large = buffer.readBigUInt64BE(offset + 8)
+      if (large > BigInt(Number.MAX_SAFE_INTEGER)) break
+      size = Number(large)
+      header = 16
+    } else if (size === 0) {
+      size = end - offset
+    }
+    if (size < header || offset + size > end) break
+    boxes.push({ type, start: offset + header, end: offset + size })
+    offset += size
+  }
+  return boxes
+}
+
+function metadataText(buffer) {
+  return buffer
+    .toString('utf8')
+    .replace(/\uFFFD/g, ' ')
+    .replace(/[^\x20-\x7E\u00A0-\uFFFF]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * Varre caixas de metadados de um MP4/MOV (exceto mdat e tabelas de amostras),
+ * procurando termos proibidos em `udta/meta/ilst/hdlr/ftyp` e afins.
+ * @param {Buffer} buffer
+ * @param {string} label
+ */
+export function scanMp4Metadata(buffer, label = 'mp4') {
+  const findings = []
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) return findings
+  if (buffer.toString('latin1', 4, 8) !== 'ftyp') return findings
+  const visit = (start, end, depth, trail) => {
+    if (depth > 10) return
+    for (const box of readMp4Boxes(buffer, start, end)) {
+      if (MP4_SKIP_BOXES.has(box.type)) continue
+      const nextTrail = `${trail}/${box.type}`
+      if (MP4_CONTAINER_BOXES.has(box.type)) {
+        const childStart = box.type === 'meta' ? Math.min(box.start + 4, box.end) : box.start
+        visit(childStart, box.end, depth + 1, nextTrail)
+        continue
+      }
+      const payload = buffer.subarray(box.start, box.end)
+      if (payload.length === 0) continue
+      const text = metadataText(payload)
+      if (text.length >= 4) findings.push(...scanText(text, `${label}:${nextTrail}`))
+    }
+  }
+  visit(0, buffer.length, 0, '')
+  return findings
+}
+
 export function formatFindings(findings) {
   return findings
     .slice(0, 40)
@@ -239,7 +390,41 @@ export function scanBufferByKind(buffer, filePath) {
   const lowered = String(filePath ?? '').toLowerCase()
   if (lowered.endsWith('.png')) return scanPngMetadata(buffer, filePath)
   if (lowered.endsWith('.gif')) return scanGifMetadata(buffer, filePath)
+  if (lowered.endsWith('.jpg') || lowered.endsWith('.jpeg')) return scanJpegMetadata(buffer, filePath)
+  if (lowered.endsWith('.mp4') || lowered.endsWith('.mov') || lowered.endsWith('.m4v')) {
+    return scanMp4Metadata(buffer, filePath)
+  }
   return []
+}
+
+export const MEDIA_SCAN_EXTENSIONS = /\.(png|jpe?g|gif|mp4|mov|m4v)$/i
+
+function collectMediaFiles(directory, out = []) {
+  let entries
+  try {
+    entries = fs.readdirSync(directory, { withFileTypes: true })
+  } catch {
+    return out
+  }
+  for (const entry of entries) {
+    const full = path.join(directory, entry.name)
+    if (entry.isDirectory()) collectMediaFiles(full, out)
+    else if (MEDIA_SCAN_EXTENSIONS.test(entry.name)) out.push(full)
+  }
+  return out
+}
+
+export function scanMediaDirectory(directory, label) {
+  const files = collectMediaFiles(directory)
+  const findings = []
+  let totalBytes = 0
+  for (const file of files) {
+    const buffer = fs.readFileSync(file)
+    totalBytes += buffer.length
+    const relative = `${label}/${path.relative(directory, file).replace(/\\/g, '/')}`
+    findings.push(...scanBufferByKind(buffer, relative))
+  }
+  return { files: files.length, totalBytes, findings }
 }
 
 async function main() {
@@ -253,8 +438,28 @@ async function main() {
       process.exitCode = 1
       return
     }
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+    const mediaDirs = [
+      { dir: path.join(repoRoot, 'assets'), label: 'assets' },
+      { dir: path.join(repoRoot, 'site', 'media'), label: 'site/media' }
+    ]
+    const mediaFindings = []
+    let filesScanned = 0
+    let mediaBytes = 0
+    for (const { dir, label } of mediaDirs) {
+      const result = scanMediaDirectory(dir, label)
+      filesScanned += result.files
+      mediaBytes += result.totalBytes
+      mediaFindings.push(...result.findings)
+    }
+    if (mediaFindings.length > 0) {
+      console.error(`privacy-check: FALHOU — ${mediaFindings.length} termo(s) proibido(s) nos arquivos de mídia:`)
+      console.error(formatFindings(mediaFindings))
+      process.exitCode = 1
+      return
+    }
     console.log(
-      `privacy-check: OK — ${scenarios.length} cenário(s) e ${ALL_FORBIDDEN_TERMS.length} termos da blocklist, zero vazamentos`
+      `privacy-check: OK — ${scenarios.length} cenário(s), ${filesScanned} arquivo(s) de mídia (${(mediaBytes / 1024 / 1024).toFixed(2)} MB) e ${ALL_FORBIDDEN_TERMS.length} termos da blocklist, zero vazamentos`
     )
     process.exitCode = 0
   } catch (error) {
