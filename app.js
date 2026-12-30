@@ -16,6 +16,7 @@
     "nav.features": { en: "Features", pt: "Recursos" },
     "nav.install": { en: "Install", pt: "Instalar" },
     "nav.changelog": { en: "Changelog", pt: "Changelog" },
+    "nav.contributing": { en: "Contributing", pt: "Contribuindo" },
     "lang.label": { en: "Language", pt: "Idioma" },
     "header.githubLabel": { en: "Team Flow Cockpit on GitHub", pt: "Team Flow Cockpit no GitHub" },
     "cta.install": { en: "Install in Orca", pt: "Instalar no Orca" },
@@ -43,38 +44,32 @@
     "tab.handoffs": { en: "Handoffs & Tasks", pt: "Handoffs & Tarefas" },
     "tab.tokens": { en: "Tokens & Cost", pt: "Tokens & Custo" },
     "tab.focus": { en: "Focus Mode", pt: "Modo Foco" },
-    "theme.label": { en: "Preview theme", pt: "Tema da prévia" },
-    "theme.dark": { en: "Dark", pt: "Dark" },
-    "theme.light": { en: "Light", pt: "Light" },
-    "img.fleetDark": {
-      en: "Team Flow Cockpit dashboard in dark theme with fictional demo bots",
-      pt: "Painel do Team Flow Cockpit no tema escuro com bots fictícios de demonstração"
+    "tag.fleet": { en: "Live cockpit", pt: "Cockpit vivo" },
+    "video.fleet": {
+      en: "30 fps demo video of the Team Flow Cockpit live fleet with fictional demo bots",
+      pt: "Vídeo demo 30 fps do cockpit ao vivo do Team Flow Cockpit com bots fictícios de demonstração"
     },
-    "img.fleetLight": {
-      en: "Team Flow Cockpit dashboard in light theme with fictional demo bots",
-      pt: "Painel do Team Flow Cockpit no tema Light com bots fictícios de demonstração"
+    "video.pipeline": {
+      en: "30 fps demo video of the Team Flow Cockpit pipeline in List, Kanban, and Activity views",
+      pt: "Vídeo demo 30 fps da esteira do Team Flow Cockpit nas vistas Lista, Kanban e Atividade"
     },
-    "img.pipeline": {
-      en: "Animated demo of the Team Flow Cockpit pipeline in List and Kanban views",
-      pt: "Demonstração animada da esteira do Team Flow Cockpit nas vistas Lista e Kanban"
+    "video.dag": {
+      en: "30 fps demo video of the item drawer with vertical DAG graph, multi-wave Gantt, and Inspector",
+      pt: "Vídeo demo 30 fps do drawer de item com grafo DAG vertical, Gantt multi-ondas e Inspetor"
     },
-    "img.dag": {
-      en: "Animated demo of the item drawer with vertical DAG graph, multi-wave Gantt, inspector, and audit bento",
-      pt: "Demonstração animada do drawer de item com grafo DAG vertical, Gantt multi-ondas, inspetor e auditoria bento"
+    "video.handoffs": {
+      en: "30 fps demo video of multi-bot handoffs and the live task checklist",
+      pt: "Vídeo demo 30 fps de handoffs multi-bot e do checklist de tarefas ao vivo"
     },
-    "img.handoffs": {
-      en: "Animated demo of multi-bot handoffs and the live task checklist",
-      pt: "Demonstração animada de handoffs multi-bot e do checklist de tarefas ao vivo"
+    "video.tokens": {
+      en: "30 fps demo video of the tokens and cost charts with Base + Δ context and cost breakdown",
+      pt: "Vídeo demo 30 fps dos gráficos de tokens e custo com contexto Base + Δ e detalhamento de custos"
     },
-    "img.tokens": {
-      en: "Animated demo of the tokens and cost charts with Base + Δ context and cost breakdown",
-      pt: "Demonstração animada dos gráficos de tokens e custo com contexto Base + Δ e detalhamento de custos"
+    "video.focus": {
+      en: "30 fps demo video of Surgical Focus Mode with header switch, compact pending row, and rest drawer",
+      pt: "Vídeo demo 30 fps do Modo Foco Cirúrgico com switch no cabeçalho, linha compacta pendente e gaveta de repouso"
     },
-    "img.focus": {
-      en: "Animated demo of Surgical Focus Mode: header switch, compact pending row, and rest drawer with avatar stack",
-      pt: "Demonstração animada do Modo Foco Cirúrgico: switch no cabeçalho, linha compacta de pendência e gaveta de repouso com avatar stack"
-    },
-    "tag.pipeline": { en: "Pipeline", pt: "Esteira" },
+    "tag.pipeline": { en: "Pipeline", pt: "Pipeline" },
     "tag.dag": { en: "Drawer", pt: "Drawer" },
     "tag.handoffs": { en: "Handoffs", pt: "Handoffs" },
     "tag.tokens": { en: "Tokens & Cost", pt: "Tokens & Custo" },
@@ -125,29 +120,9 @@
     "chip.focus.1": { en: "Header focus switch", pt: "Switch de foco no cabeçalho" },
     "chip.focus.2": { en: "Compact line for idle bots with items", pt: "Linha compacta para ociosos com itens" },
     "chip.focus.3": { en: "Rest drawer with avatar stack", pt: "Gaveta de repouso com avatar stack" },
-    "media.missing.title": { en: "Preview unavailable", pt: "Prévia indisponível" },
-    "media.missing.text": {
-      en: "This demo asset is not bundled in this build.",
-      pt: "Este asset de demonstração não está incluído neste build."
-    },
-    "focus.mock.focus": { en: "Focus", pt: "Foco" },
-    "focus.mock.compact": { en: "1 item", pt: "1 item" },
-    "focus.mock.drawer": { en: "Resting bots", pt: "Bots em repouso" },
-    "focus.mock.show": { en: "Show ▾", pt: "Mostrar ▾" },
-    "focus.title": { en: "Surgical Focus Mode", pt: "Modo Foco Cirúrgico" },
-    "focus.text": {
-      en: "A discreet switch in the header narrows the board to active bots, open items, and a clickable rest drawer — nothing else.",
-      pt: "Um switch discreto no cabeçalho reduz o painel aos bots ativos, itens abertos e uma gaveta clicável de repouso — nada mais."
-    },
-    "focus.point1": { en: "Discreet header switch", pt: "Switch discreto no cabeçalho" },
-    "focus.point2": {
-      en: "Idle bots with items collapse into one compact line",
-      pt: "Bots ociosos com itens colapsam em uma linha compacta"
-    },
-    "focus.point3": {
-      en: "Clickable footer drawer with avatar stack for resting bots",
-      pt: "Gaveta clicável no rodapé com avatar stack para bots em repouso"
-    },
+    "player.pauseAria": { en: "Pause demo video", pt: "Pausar vídeo de demonstração" },
+    "player.playAria": { en: "Play demo video", pt: "Reproduzir vídeo de demonstração" },
+    "player.progressAria": { en: "Demo video progress", pt: "Progresso do vídeo de demonstração" },
     "features.eyebrow": { en: "Features", pt: "Recursos" },
     "features.title": { en: "One cockpit. Full fleet clarity.", pt: "Um cockpit. Clareza total da frota." },
     "features.lead": {
@@ -272,6 +247,18 @@
       en: "Open source with original MIT assets and no third-party trademarks.",
       pt: "Código aberto com assets originais sob MIT e sem marcas de terceiros."
     },
+    "contrib.eyebrow": { en: "Contributing", pt: "Contribuindo" },
+    "contrib.title": { en: "Built in the open.", pt: "Feito em código aberto." },
+    "contrib.lead": {
+      en: "Issues, ideas, and pull requests are welcome. Start with the contributing guide, explore the code map, or open an issue.",
+      pt: "Issues, ideias e pull requests são bem-vindos. Comece pelo guia de contribuição, explore o mapa do código ou abra uma issue."
+    },
+    "contrib.guide.title": { en: "Contributing guide", pt: "Guia de contribuição" },
+    "contrib.guide.text": { en: "Setup, checks, and PR rules", pt: "Setup, checks e regras de PR" },
+    "contrib.map.title": { en: "Codebase map", pt: "Mapa do código" },
+    "contrib.map.text": { en: "Where every module and fixture lives", pt: "Onde vive cada módulo e fixture" },
+    "contrib.issues.title": { en: "Open an issue", pt: "Abrir uma issue" },
+    "contrib.issues.text": { en: "Bug reports and feature requests", pt: "Relatos de bug e pedidos de recurso" },
     "footer.tagline": {
       en: "Read-only multi-bot cockpit for Orca. Live fleet visibility across Windows, macOS, and Linux.",
       pt: "Cockpit multi-bot somente leitura para o Orca. Visibilidade ao vivo da frota em Windows, macOS e Linux."
@@ -280,6 +267,9 @@
     "footer.product": { en: "Product", pt: "Produto" },
     "footer.resources": { en: "Resources", pt: "Recursos" },
     "footer.github": { en: "GitHub repository", pt: "Repositório no GitHub" },
+    "footer.contributing": { en: "Contributing guide", pt: "Guia de contribuição" },
+    "footer.codebaseMap": { en: "Codebase map", pt: "Mapa do código" },
+    "footer.issues": { en: "Issues", pt: "Issues" },
     "footer.directory": { en: "Orca Plugin Directory", pt: "Diretório de Plugins do Orca" },
     "footer.license": { en: "MIT License", pt: "Licença MIT" },
     "footer.authorTitle": { en: "Author", pt: "Autor" },
@@ -289,7 +279,6 @@
   };
 
   var STORAGE_LANG = "tfc-lang";
-  var STORAGE_SHOT = "tfc-shot-theme";
   var currentLang = "en";
   var copyTimers = new WeakMap();
 
@@ -327,11 +316,6 @@
       node.textContent = t(node.getAttribute("data-i18n"));
     });
 
-    var altNodes = document.querySelectorAll("[data-i18n-alt]");
-    Array.prototype.forEach.call(altNodes, function (node) {
-      node.setAttribute("alt", t(node.getAttribute("data-i18n-alt")));
-    });
-
     var ariaNodes = document.querySelectorAll("[data-i18n-aria-label]");
     Array.prototype.forEach.call(ariaNodes, function (node) {
       node.setAttribute("aria-label", t(node.getAttribute("data-i18n-aria-label")));
@@ -350,6 +334,7 @@
       button.setAttribute("aria-pressed", active ? "true" : "false");
     });
 
+    if (stageApi) stageApi.refresh();
     resetCopyFeedback();
     writeStorage(STORAGE_LANG, currentLang);
   }
@@ -365,6 +350,85 @@
     applyLanguage(stored === "pt-BR" ? "pt-BR" : "en");
   }
 
+  var STAGE_IDS = ["fleet", "pipeline", "dag", "handoffs", "tokens", "focus"];
+  var STAGE_META = {
+    fleet: {
+      caption: "panel.fleet.caption",
+      chips: ["chip.fleet.1", "chip.fleet.2", "chip.fleet.3", "chip.fleet.4"]
+    },
+    pipeline: {
+      caption: "panel.pipeline.caption",
+      chips: ["chip.pipeline.1", "chip.pipeline.2", "chip.pipeline.3"]
+    },
+    dag: {
+      caption: "panel.dag.caption",
+      chips: ["chip.dag.1", "chip.dag.2", "chip.dag.3", "chip.dag.4"]
+    },
+    handoffs: {
+      caption: "panel.handoffs.caption",
+      chips: ["chip.handoffs.1", "chip.handoffs.2", "chip.handoffs.3", "chip.handoffs.4"]
+    },
+    tokens: {
+      caption: "panel.tokens.caption",
+      chips: ["chip.tokens.1", "chip.tokens.2", "chip.tokens.3", "chip.tokens.4"]
+    },
+    focus: {
+      caption: "panel.focus.caption",
+      chips: ["chip.focus.1", "chip.focus.2", "chip.focus.3"]
+    }
+  };
+  var STAGE_CHAPTERS = {
+    fleet: [
+      { at: 0, en: "Live cockpit & topbar chips", pt: "Cockpit vivo & chips da topbar" },
+      { at: 1.9, en: "Filters drawer opens", pt: "Gaveta de filtros abre" },
+      { at: 2.5, en: "Light / Dark theme switch", pt: "Troca de tema Light / Dark" },
+      { at: 3.7, en: "Active bots & item cards", pt: "Bots ativos & cards de itens" }
+    ],
+    pipeline: [
+      { at: 0, en: "Pipeline drawer opens", pt: "Gaveta da esteira abre" },
+      { at: 1.6, en: "List view", pt: "Vista Lista" },
+      { at: 2.5, en: "Kanban board", pt: "Quadro Kanban" },
+      { at: 5.0, en: "Activity feed", pt: "Feed de atividade" },
+      { at: 6.7, en: "Drawer closes", pt: "Gaveta fecha" }
+    ],
+    dag: [
+      { at: 0, en: "Item row opens the drawer", pt: "Linha do item abre o drawer" },
+      { at: 1.2, en: "Vertical DAG graph", pt: "Grafo DAG vertical" },
+      { at: 3.1, en: "Multi-wave Gantt", pt: "Gantt multi-ondas" },
+      { at: 4.5, en: "On-demand Inspector", pt: "Inspetor sob demanda" }
+    ],
+    handoffs: [
+      { at: 0, en: "Multi-bot handoff accordion", pt: "Acordeão de handoffs multi-bot" },
+      { at: 1.8, en: "Collapse & expand wave", pt: "Recolher & expandir onda" },
+      { at: 3.5, en: "Live task checklist", pt: "Checklist de tarefas ao vivo" },
+      { at: 5.3, en: "Tasks update in real time", pt: "Tarefas atualizam em tempo real" }
+    ],
+    tokens: [
+      { at: 0, en: "Home card expands", pt: "Card Home expande" },
+      { at: 1.5, en: "Base + Δ round-by-round chart", pt: "Gráfico Base + Δ rodada a rodada" },
+      { at: 4.0, en: "Cache-miss round details", pt: "Detalhes da rodada com cache miss" },
+      { at: 5.6, en: "Real cost in the item drawer", pt: "Custo real no drawer do item" }
+    ],
+    focus: [
+      { at: 0, en: "Focus Mode switch", pt: "Switch do Modo Foco" },
+      { at: 1.8, en: "Running bots only", pt: "Somente bots rodando" },
+      { at: 3.0, en: "Compact pending row", pt: "Linha compacta de pendências" },
+      { at: 4.7, en: "Rest drawer & avatar stack", pt: "Gaveta de repouso & avatar stack" }
+    ]
+  };
+
+  var STAGE_TRANSITION_MS = 300;
+  var activeStageId = null;
+  var stageApi = null;
+
+  function formatClock(seconds) {
+    var value = isFinite(seconds) && seconds > 0 ? seconds : 0;
+    var whole = Math.floor(value);
+    var minutes = Math.floor(whole / 60);
+    var rest = whole % 60;
+    return minutes + ":" + (rest < 10 ? "0" : "") + rest;
+  }
+
   function setTabHash(id) {
     var hash = "#tab=" + id;
     if (window.location.hash === hash) return;
@@ -375,44 +439,205 @@
     }
   }
 
-  function primeDeferredMedia() {
-    var deferred = document.querySelectorAll("img[data-media-img][data-src]");
-    Array.prototype.forEach.call(deferred, function (image) {
-      if (image.getAttribute("src")) return;
-      if (image.closest("[hidden]")) return;
-      image.loading = "eager";
-      image.setAttribute("src", image.getAttribute("data-src"));
-    });
+  function renderStageMeta(id) {
+    var meta = STAGE_META[id];
+    if (!meta) return;
+    var caption = document.querySelector("[data-stage-caption]");
+    if (caption) {
+      caption.setAttribute("data-i18n", meta.caption);
+      caption.textContent = t(meta.caption);
+    }
+    var chips = document.querySelector("[data-stage-chips]");
+    if (chips) {
+      chips.textContent = "";
+      meta.chips.forEach(function (key) {
+        var item = document.createElement("li");
+        item.setAttribute("data-i18n", key);
+        item.textContent = t(key);
+        chips.appendChild(item);
+      });
+    }
   }
 
-  function initTabs() {
+  function initStage() {
     var list = document.querySelector('[role="tablist"]');
-    if (!list) return;
+    var stage = document.querySelector("[data-stage]");
+    if (!list || !stage) return;
     var tabs = Array.prototype.slice.call(list.querySelectorAll('[role="tab"]'));
-    var panels = {};
+    var indicator = list.querySelector("[data-tab-indicator]");
+    var layers = {};
+    var videos = {};
     tabs.forEach(function (tab) {
-      panels[tab.getAttribute("data-tab")] = document.getElementById(tab.getAttribute("aria-controls"));
+      var id = tab.getAttribute("data-tab");
+      var panel = document.getElementById(tab.getAttribute("aria-controls"));
+      layers[id] = panel;
+      videos[id] = panel ? panel.querySelector("video") : null;
     });
+    var stepEl = document.querySelector("[data-stage-step]");
+    var timeEl = document.querySelector("[data-stage-time]");
+    var progressEl = document.querySelector("[data-stage-progress]");
+    var fillEl = document.querySelector("[data-stage-progress-fill]");
+    var toggleBtn = document.querySelector("[data-video-toggle]");
+    var pauseTimer = null;
+    var indicatorFrame = null;
+
+    function reducedMotion() {
+      return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    }
+
+    function tabFor(id) {
+      for (var i = 0; i < tabs.length; i += 1) {
+        if (tabs[i].getAttribute("data-tab") === id) return tabs[i];
+      }
+      return null;
+    }
+
+    function updateIndicator() {
+      if (!indicator || !activeStageId) return;
+      var tab = tabFor(activeStageId);
+      if (!tab) return;
+      indicator.style.width = tab.offsetWidth + "px";
+      indicator.style.transform = "translateX(" + tab.offsetLeft + "px)";
+    }
+
+    function nudgeTabIntoView(tab) {
+      if (!tab) return;
+      var left = tab.offsetLeft;
+      var right = left + tab.offsetWidth;
+      if (left < list.scrollLeft) list.scrollLeft = Math.max(0, left - 4);
+      else if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth + 4;
+    }
+
+    function updateChapter() {
+      var id = activeStageId;
+      if (!id) return;
+      var video = videos[id];
+      var meta = STAGE_META[id];
+      if (meta) {
+        var caption = document.querySelector("[data-stage-caption]");
+        if (caption && caption.getAttribute("data-i18n") !== meta.caption) renderStageMeta(id);
+      }
+      var time = video && isFinite(video.currentTime) ? video.currentTime || 0 : 0;
+      var duration = video && isFinite(video.duration) ? video.duration || 0 : 0;
+      var chapters = STAGE_CHAPTERS[id] || [];
+      var activeChapter = chapters[0] || null;
+      for (var i = 0; i < chapters.length; i += 1) {
+        if (time + 0.04 >= chapters[i].at) activeChapter = chapters[i];
+      }
+      if (stepEl && activeChapter) {
+        stepEl.textContent = currentLang === "pt-BR" ? activeChapter.pt : activeChapter.en;
+      }
+      if (timeEl) timeEl.textContent = formatClock(time) + " / " + formatClock(duration);
+      var pct = duration > 0 ? Math.min(100, Math.max(0, (time / duration) * 100)) : 0;
+      if (fillEl) fillEl.style.width = pct.toFixed(2) + "%";
+      if (progressEl) progressEl.setAttribute("aria-valuenow", String(Math.round(pct)));
+    }
+
+    function syncToggle() {
+      if (!toggleBtn) return;
+      var video = activeStageId ? videos[activeStageId] : null;
+      var paused = !video || video.paused || video.ended;
+      toggleBtn.classList.toggle("is-paused", paused);
+      var key = paused ? "player.playAria" : "player.pauseAria";
+      toggleBtn.setAttribute("data-i18n-aria-label", key);
+      toggleBtn.setAttribute("aria-label", t(key));
+    }
+
+    function pauseInactive() {
+      Object.keys(videos).forEach(function (id) {
+        var video = videos[id];
+        if (!video || id === activeStageId) return;
+        video.autoplay = false;
+        video.pause();
+      });
+    }
+
+    function schedulePauseInactive() {
+      if (pauseTimer) {
+        window.clearTimeout(pauseTimer);
+        pauseTimer = null;
+      }
+      if (reducedMotion()) {
+        pauseInactive();
+        return;
+      }
+      pauseTimer = window.setTimeout(function () {
+        pauseTimer = null;
+        pauseInactive();
+      }, STAGE_TRANSITION_MS + 40);
+    }
 
     function activate(id, options) {
-      if (!panels[id]) return;
+      if (!layers[id]) return;
+      options = options || {};
+      var initial = options.initial === true;
+      var previousId = activeStageId;
+      if (!initial && previousId === id) {
+        if (options.hash) setTabHash(id);
+        return;
+      }
+      var video = videos[id];
+      activeStageId = id;
       tabs.forEach(function (tab) {
-        var active = tab.getAttribute("data-tab") === id;
+        var tabId = tab.getAttribute("data-tab");
+        var active = tabId === id;
         tab.setAttribute("aria-selected", active ? "true" : "false");
         tab.tabIndex = active ? 0 : -1;
         if (options.focus && active) tab.focus();
-        var panel = panels[tab.getAttribute("data-tab")];
-        if (panel) panel.hidden = !active;
+        var layer = layers[tabId];
+        if (layer) {
+          layer.classList.toggle("is-active", active);
+          layer.setAttribute("aria-hidden", active ? "false" : "true");
+          if ("inert" in layer) layer.inert = !active;
+        }
       });
-      primeDeferredMedia();
+      renderStageMeta(id);
+      updateIndicator();
+      nudgeTabIntoView(tabFor(id));
+      if (pauseTimer) {
+        window.clearTimeout(pauseTimer);
+        pauseTimer = null;
+      }
+      if (initial) pauseInactive();
+      else schedulePauseInactive();
+      if (video) {
+        video.preload = "auto";
+        try {
+          video.currentTime = 0;
+        } catch (error) {}
+        var shouldPlay = !(initial && reducedMotion());
+        video.autoplay = shouldPlay;
+        if (shouldPlay) {
+          var promise = video.play();
+          if (promise && typeof promise.catch === "function") promise.catch(function () {});
+        } else if (!video.paused) {
+          video.pause();
+        }
+      }
+      updateChapter();
+      syncToggle();
       if (options.hash) setTabHash(id);
     }
 
-    function parseHash() {
-      var match = /^#tab=([a-z0-9-]+)$/i.exec(window.location.hash || "");
-      if (!match) return null;
-      return panels[match[1]] ? match[1] : null;
-    }
+    Object.keys(videos).forEach(function (id) {
+      var video = videos[id];
+      if (!video) return;
+      video.addEventListener("timeupdate", function () {
+        if (id === activeStageId) updateChapter();
+      });
+      video.addEventListener("loadedmetadata", function () {
+        if (id === activeStageId) updateChapter();
+      });
+      video.addEventListener("durationchange", function () {
+        if (id === activeStageId) updateChapter();
+      });
+      video.addEventListener("play", function () {
+        if (id === activeStageId) syncToggle();
+      });
+      video.addEventListener("pause", function () {
+        if (id === activeStageId) syncToggle();
+      });
+    });
 
     tabs.forEach(function (tab) {
       tab.addEventListener("click", function () {
@@ -447,65 +672,61 @@
       }
     });
 
-    window.addEventListener("hashchange", function () {
-      var id = parseHash();
-      if (id) activate(id, {});
-    });
-
-    var initial = parseHash();
-    if (initial) activate(initial, {});
-  }
-
-  function initShotTheme() {
-    var buttons = document.querySelectorAll("[data-shot-theme]");
-    if (!buttons.length) return;
-    var shots = document.querySelectorAll("[data-shot]");
-    var stored = readStorage(STORAGE_SHOT);
-    var current = stored === "light" ? "light" : "dark";
-
-    function apply(theme, persist) {
-      current = theme === "light" ? "light" : "dark";
-      Array.prototype.forEach.call(buttons, function (button) {
-        var active = button.getAttribute("data-shot-theme") === current;
-        button.classList.toggle("is-active", active);
-        button.setAttribute("aria-pressed", active ? "true" : "false");
+    if (toggleBtn) {
+      toggleBtn.addEventListener("click", function () {
+        var video = activeStageId ? videos[activeStageId] : null;
+        if (!video) return;
+        if (video.paused || video.ended) {
+          var promise = video.play();
+          if (promise && typeof promise.catch === "function") promise.catch(function () {});
+        } else {
+          video.pause();
+        }
       });
-      Array.prototype.forEach.call(shots, function (image) {
-        image.hidden = image.getAttribute("data-shot") !== current;
-      });
-      if (persist) writeStorage(STORAGE_SHOT, current);
     }
 
-    Array.prototype.forEach.call(buttons, function (button) {
-      button.addEventListener("click", function () {
-        apply(button.getAttribute("data-shot-theme"), true);
+    function scheduleIndicator() {
+      if (indicatorFrame) window.cancelAnimationFrame(indicatorFrame);
+      indicatorFrame = window.requestAnimationFrame(function () {
+        indicatorFrame = null;
+        updateIndicator();
       });
+    }
+
+    window.addEventListener("resize", scheduleIndicator);
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(scheduleIndicator).observe(list);
+    }
+
+    window.addEventListener("hashchange", function () {
+      var match = /^#tab=([a-z0-9-]+)$/i.exec(window.location.hash || "");
+      if (!match) return;
+      var next = match[1];
+      if (layers[next] && next !== activeStageId) activate(next, {});
     });
-    apply(current, false);
-  }
 
-  function initMediaFallbacks() {
-    var mediaNodes = document.querySelectorAll("[data-media]");
-    Array.prototype.forEach.call(mediaNodes, function (media) {
-      var image = media.querySelector("img[data-media-img]");
-      if (!image) return;
-
-      function setState(state) {
-        media.setAttribute("data-media-state", state);
-      }
-
-      image.addEventListener("load", function () {
-        setState(image.naturalWidth > 0 ? "ok" : "missing");
+    var initialMatch = /^#tab=([a-z0-9-]+)$/i.exec(window.location.hash || "");
+    var initialId = initialMatch && layers[initialMatch[1]] ? initialMatch[1] : STAGE_IDS[0];
+    activate(initialId, { initial: true });
+    if (indicator) {
+      window.requestAnimationFrame(function () {
+        updateIndicator();
+        indicator.classList.add("is-ready");
       });
-      image.addEventListener("error", function () {
-        setState("missing");
-      });
+    }
 
-      if (image.getAttribute("src") && image.complete) {
-        if (image.naturalWidth > 0) setState("ok");
-        else if (image.getAttribute("loading") !== "lazy") setState("missing");
+    stageApi = {
+      refresh: function () {
+        if (!activeStageId) return;
+        renderStageMeta(activeStageId);
+        updateChapter();
+        syncToggle();
+        updateIndicator();
+      },
+      getActiveId: function () {
+        return activeStageId;
       }
-    });
+    };
   }
 
   function legacyCopy(text) {
@@ -632,9 +853,7 @@
   }
 
   function boot() {
-    initMediaFallbacks();
-    initTabs();
-    initShotTheme();
+    initStage();
     initCopyButtons();
     initMenu();
     initLanguage();
