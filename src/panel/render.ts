@@ -13,7 +13,7 @@ import { STARTER_TEAM_LEAD_COMMAND, activePanelLocale, esc, panelStrings, relati
 import { panelState } from './state'
 import { currentViewKey, patchTelemetryDom } from './telemetry-dom'
 import { activeChatAgeLabel, elapsedCompact, relativeAgo } from './time-format'
-import { botFilterBanner, humanGate, topBar } from './top-bar'
+import { botFilterBanner, topBar } from './top-bar'
 
 export const RELATIVE_TICK_MS = 15_000
 
@@ -187,13 +187,11 @@ export function render(): void {
     return
   }
   panelState.lastRenderedViewKey = viewKey
-  const hideHumanGate = panelState.pipelineViewMode === 'kanban' && panelState.itemsTab === 'active'
   const bodyHtml =
     snap.bots.length === 0
       ? emptyOnboardingCard(snap)
       : `
       ${botFilterBanner(snap)}
-      ${hideHumanGate ? '' : humanGate(snap)}
       ${pipeline(snap)}
       ${botsSection(snap)}`
   patchContainerHtml(

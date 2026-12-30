@@ -426,7 +426,9 @@ test('Regressão de faxina: legado órfão removido e sem duplicações sobrescr
     'desc-details', 'drawer-actions', 'worker-actions', 'filters-toggle', 'has-filters',
     'host-nb', 'pill.conn', 'mini-time', 'pills', 'tac-chips', 'bot-metrics',
     'bot-delegation-slot', 'bot-delegation-prefix', 'bot-delegation-pill',
-    'bot-delegation-pill-worker', 'bot-delegation-pill-chat', 'bot-delegation-overflow'
+    'bot-delegation-pill-worker', 'bot-delegation-pill-chat', 'bot-delegation-overflow',
+    'human-gate', 'gate-list', 'gate-card', 'gate-top', 'gate-bot', 'gate-title',
+    'gate-desc', 'gate-next'
   ]
   for (const token of removedTokens) {
     const pattern = token.startsWith('pill.')

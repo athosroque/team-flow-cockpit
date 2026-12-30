@@ -228,7 +228,6 @@ function row1Slice(html: string): string {
   assert.ok(start >= 0, 'topbar .pa-top-wrap ausente')
   const markers = [
     'id="tac-filters"',
-    'data-dom-key="human-gate"',
     'data-dom-key="pipeline"',
     'data-dom-key="bots-section"'
   ]
@@ -486,6 +485,15 @@ test('Item 184 DOM: topbar sem ↻, gavetas Filtros/Esteira, Needs you no header
     assert.ok(headerNeeds.includes('aria-label="Itens que dependem de Operador · clique para filtrar/focar Needs you"'))
     assert.ok(headerNeeds.includes('tf-needs-q'))
     assert.ok(headerNeeds.includes(' 1 Você'))
+    assert.equal(html.includes('data-dom-key="human-gate"'), false)
+    assert.equal(html.includes('class="human-gate"'), false)
+    assert.equal(html.includes('gate-card'), false)
+    assert.match(
+      html,
+      /<div class="pipe-row needs"[^>]*data-open-item="[^"]+"[^>]*role="button" tabindex="0"/
+    )
+    assert.ok(html.includes('Precisa de você'))
+    assert.ok(html.includes('Decisão humana'))
 
     click({ quick: 'needs' })
     html = root.innerHTML
@@ -540,6 +548,38 @@ test('Item 184 DOM: topbar sem ↻, gavetas Filtros/Esteira, Needs you no header
     assert.ok(esteiraBtn.includes('is-open'))
     assert.ok(esteiraBtn.includes('aria-expanded="true"'))
     assert.ok(esteiraBtn.includes('3 ativos'))
+
+    // 5b) Chip Needs you com Esteira recolhida reabre a Esteira na aba Ativos; segundo clique desativa o filtro.
+    click({ toggleEsteira: '1' })
+    html = root.innerHTML
+    assert.equal(panelState.esteiraVisibility, 'collapsed')
+    assert.equal(storage.get(ESTEIRA_KEY), 'collapsed')
+    assert.equal(html.includes('id="tac-esteira"'), false)
+    panelState.itemsTab = 'backlog'
+    click({ quick: 'needs' })
+    html = root.innerHTML
+    assert.equal(panelState.quickFilter, 'needs')
+    assert.equal(panelState.esteiraVisibility, 'open')
+    assert.equal(storage.get(ESTEIRA_KEY), 'open')
+    assert.equal(panelState.itemsTab, 'active')
+    assert.ok(html.includes('id="tac-esteira"'))
+    assert.ok(html.includes('data-belt-tab="active"'))
+    assert.match(
+      html,
+      /<div class="pipe-row needs"[^>]*data-open-item="[^"]+"[^>]*role="button" tabindex="0"/
+    )
+    assert.equal(html.includes('data-dom-key="human-gate"'), false)
+    assert.equal(html.includes('gate-card'), false)
+    click({ quick: 'needs' })
+    html = root.innerHTML
+    assert.equal(panelState.quickFilter, 'all')
+    assert.equal(panelState.esteiraVisibility, 'open')
+    assert.ok(html.includes('id="tac-esteira"'))
+    click({ toggleEsteira: '1' })
+    click({ toggleEsteira: '1' })
+    html = root.innerHTML
+    assert.equal(panelState.esteiraVisibility, 'auto')
+    assert.ok(html.includes('id="tac-esteira"'))
 
     emitSnapshot(makeSnapshot({ revision: 4, bots: baseBots(0), items: [] }))
     html = root.innerHTML

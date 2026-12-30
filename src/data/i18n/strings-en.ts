@@ -39,8 +39,6 @@ export const EN: PanelStrings = {
   expandColumns: 'Expand columns',
   collapseEmptyBelt: 'Collapse empty strip',
   hideChart: 'Hide chart',
-  humanGatePrefix: 'Waiting on',
-  humanActionBadge: 'Human action',
   nextStepPrefix: 'Next step:',
   botsTitle: 'Team bots',
   botsVisibleOf: (visible, total, openItems) =>
@@ -426,7 +424,6 @@ export const EXACT_EN_MAP: ReadonlyArray<readonly [string, string]> = [
   ['Dono', 'Owner'],
   ['Vínculo', 'Link'],
   ['Aberto há', 'Open for'],
-  ['Ação humana', 'Human action'],
   ['Bots do time', 'Team bots'],
   ['⚡ Por atividade', '⚡ By activity'],
   ['⋮⋮ Manual', '⋮⋮ Manual'],

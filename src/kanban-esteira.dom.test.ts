@@ -418,8 +418,10 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     assert.equal(html.includes('class="table-pipe"'), false)
     assert.ok(html.includes('data-pipe-view="list" aria-pressed="false">Lista</button>'))
     assert.ok(html.includes('data-pipe-view="kanban" aria-pressed="true">Kanban</button>'))
-    // Faixa global de pendências sai de cena no Kanban (a faixa fixa Needs you assume).
+    // Faixa global de pendências não é mais renderizada; Needs you fica na esteira (card + faixa do Kanban).
     assert.equal(html.includes('data-dom-key="human-gate"'), false)
+    assert.equal(html.includes('class="human-gate"'), false)
+    assert.equal(html.includes('gate-card'), false)
 
     // 1b) Topbar e card do bot dono refletem Needs you (N > 0) e bot com 0 fica sem indicador.
     assert.ok(html.includes('data-header-needs="1"'))
@@ -739,7 +741,15 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     assert.ok(html.includes('data-dom-key="pipe:local:bot-orca:127"'))
     assert.equal(html.includes('data-dom-key="kb-board"'), false)
     assert.ok(html.includes('data-pipe-view="list" aria-pressed="true">Lista</button>'))
-    assert.ok(html.includes('data-dom-key="human-gate"'))
+    assert.equal(html.includes('data-dom-key="human-gate"'), false)
+    assert.equal(html.includes('class="human-gate"'), false)
+    assert.equal(html.includes('gate-card'), false)
+    assert.match(
+      html,
+      /<div class="pipe-row needs"[^>]*data-open-item="[^"]+"[^>]*role="button" tabindex="0"/
+    )
+    assert.ok(html.includes('Precisa de você'))
+    assert.ok(html.includes('Decisão humana'))
     assert.equal(drawer.hidden, false)
 
     // Voltar para Kanban persiste de novo e remonta o board.
@@ -787,6 +797,10 @@ test('Kanban da esteira (Opção A): toggle persistente, colunas reais, colapso,
     assert.ok(html.includes('Aprovar preço e capa?'))
     assert.equal(drawer.hidden, false)
     assert.match(drawer.innerHTML, /Aprovar preço\/capa do suporte Headphone/)
+
+    // O clique em Needs you abriu a Esteira manualmente; restaura auto para validar o auto-ocultar em 0 ativos.
+    clickRoot({ toggleEsteira: '1' })
+    clickRoot({ toggleEsteira: '1' })
 
     // 10) Sem nenhum item ativo (0): estado vazio limpo, funil zerado sem Decisão humana.
     const emptySnap = kanbanSnapshot(7)

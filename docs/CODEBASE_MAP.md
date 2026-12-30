@@ -31,6 +31,7 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 - #203: src/data/focus-mode.ts — classifyBotForFocusMode/partitionBotsForFocusMode (running > pending > resting), formatFocusSectionSummary/formatFocusRestDrawerSummary e resolveFocusPendingSummary.
 - #203: switch focus-switch (data-toggle-focus-mode) no cabeçalho de BOTS DO TIME sem `.focus-hidden`/contador legado; densidades running (card completo) e pending (linha compacta data-focus-pending-row expansível via data-toggle-focus-pending); gaveta focus-rest-drawer/data-toggle-focus-rest-drawer; estado expandedFocusPendingBots/focusRestDrawerOpen.
 - #203: ui-audit focus-mode-idle (light) e focus-mode-running (dark) em 420/520/560/920 com checks focus-*, fases de interação (linha/gaveta/switch), probes focus-* no click-contract e evaluateFocusModeGeometry (overflow/colisão/linha única/contraste/switch sem pill branco no dark).
+- #205: card gigante `.human-gate`/`humanGate` removido do topo; Needs you só na Esteira; clique no chip `? N Você` abre a Esteira na aba Ativos.
 
 ## Dados críticos
 

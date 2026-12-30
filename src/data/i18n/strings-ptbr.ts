@@ -39,8 +39,6 @@ export interface PanelStrings {
   expandColumns: string
   collapseEmptyBelt: string
   hideChart: string
-  humanGatePrefix: string
-  humanActionBadge: string
   nextStepPrefix: string
   botsTitle: string
   botsVisibleOf: (visible: number, total: number, openItems: number) => string
@@ -429,8 +427,6 @@ export const PT_BR: PanelStrings = {
   expandColumns: 'Expandir colunas',
   collapseEmptyBelt: 'Recolher faixa vazia',
   hideChart: 'Ocultar gráfico',
-  humanGatePrefix: 'Pendências que dependem de',
-  humanActionBadge: 'Ação humana',
   nextStepPrefix: 'Próximo passo:',
   botsTitle: 'Bots do time',
   botsVisibleOf: (visible, total, openItems) =>
