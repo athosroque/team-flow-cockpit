@@ -28,6 +28,7 @@ team-flow-cockpit v1.3.0 trusted-worker: worker.ts snapshot; panel-frame.ts rend
 - #189: model-pricing.ts (tarifa pública verificável, sem inventada); cost-breakdown.ts (OpenCode real, Antigravity sem tarifa, Home isolada); tokens-cost-view.ts (TOKENS & CUSTO).
 - #191: activeNonHomeChats no snapshot/S5; buildChatHierarchy multi-parent, partitionChatParentChildren, countUniqueActiveItemsForBot; acordeão persistido (collapsedChatParents) + ondas concluídas compactas (expandedHandoffDone); delegationCount/pillDelegationCountText e divisória no card dono; isEmptyToolInputValue em tool-input.ts (tool pill sem `· {}`); UI Audit cobre multi-handoff, acordeão, ondas, 2 deleg. e tool pill vazia.
 - #192: resolvedPr (sem falso PR pendente), participantes/handoffs reais (Orca-Dev/executor, Validador-Entregas), taskGroups multi-ator no bloco Tarefas, custo real OpenCode sem `~` + cobertura/Home excluída, Gantt W1..Wn com `ctx X%` até closedAtMs, leituras longas com corte 50 KB e parede (esforço); rodapé Fechado/Concluído + Copiar resumo; UI Audit 8/8 e checagem `drawer-edge-*` (borda direita sem overflow/colisão).
+- #205: card gigante `.human-gate`/`humanGate` removido do topo; Needs you só na Esteira; clique no chip `? N Você` abre a Esteira na aba Ativos.
 
 ## Dados críticos
 

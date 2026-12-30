@@ -210,7 +210,6 @@ test('Estágio 3: topo slim em 2 faixas com HUD, fila, Estado, Motor e popover d
     const row1End = Math.min(
       ...[
         'id="tac-filters"',
-        'data-dom-key="human-gate"',
         'data-dom-key="pipeline"',
         'data-dom-key="bots-section"'
       ]
@@ -236,6 +235,14 @@ test('Estágio 3: topo slim em 2 faixas com HUD, fila, Estado, Motor e popover d
     assert.ok(row1.includes('data-header-needs="1"'))
     assert.ok(row1.includes('data-needs-count="1"'))
     assert.equal(html.includes('class="tac-chips"'), false)
+    assert.equal(html.includes('data-dom-key="human-gate"'), false)
+    assert.equal(html.includes('class="gate-card"'), false)
+    assert.match(
+      html,
+      /<div class="pipe-row needs"[^>]*data-open-item="[^"]+"[^>]*role="button" tabindex="0"/
+    )
+    assert.ok(html.includes('Precisa de você'))
+    assert.ok(html.includes('Decisão humana'))
     assert.equal(html.includes('filtersExpanded'), false)
     assert.equal(html.includes('id="tac-filters"'), false)
     assert.equal(html.includes('data-filters-active="1"'), false)
@@ -248,7 +255,6 @@ test('Estágio 3: topo slim em 2 faixas com HUD, fila, Estado, Motor e popover d
     const row2Start = html.indexOf('<div class="tac-row tac-row-2 open pa-filterbar"')
     assert.ok(row2Start > row1Start)
     const row2Ends = [
-      'data-dom-key="human-gate"',
       'data-dom-key="pipeline"',
       'data-dom-key="bots-section"'
     ]

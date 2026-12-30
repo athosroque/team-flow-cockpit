@@ -1,8 +1,8 @@
 import { HOST_FILTER_ALL, applyBotOrder, buildHostFilterOptions, countBotStateFilters } from '../data/bot-view'
 import { translatePanelDomToEnglish, type PanelStrings } from '../data/i18n'
-import { combineSeverityClass, cpuSeverityClass, formatBrasiliaClock, formatBrasiliaDateTime, formatBrasiliaHourMinute, formatCpuPercent, formatLoadAverage, formatRelativeAgoMinute, formatSystemBytes, formatSystemPercent, formatUtcTimesToBrasilia, memorySeverityClass, normalizeStatusKey, resolveThresholds } from '../data/view-helpers'
+import { combineSeverityClass, cpuSeverityClass, formatBrasiliaClock, formatBrasiliaDateTime, formatBrasiliaHourMinute, formatCpuPercent, formatLoadAverage, formatRelativeAgoMinute, formatSystemBytes, formatSystemPercent, memorySeverityClass, normalizeStatusKey, resolveThresholds } from '../data/view-helpers'
 import type { TelemetrySnapshot } from '../types'
-import { activePanelLocale, avatarHtml, botMatchesErrorQuickFilter, botsInScope, engineIconTag, esc, esteiraActiveCount, isHostChipActive, itemOpenKey, needsYouGlyphHtml, ownerDisplayName, panelStrings, relativeNow, statusPill } from './shared'
+import { activePanelLocale, botMatchesErrorQuickFilter, botsInScope, engineIconTag, esc, esteiraActiveCount, isHostChipActive, needsYouGlyphHtml, ownerDisplayName, panelStrings, relativeNow } from './shared'
 import { panelState, resolveEsteiraOpen } from './state'
 import { relativeAgo } from './time-format'
 
@@ -346,39 +346,5 @@ export function botFilterBanner(snap: TelemetrySnapshot): string {
       <span class="dot" style="background:${esc(bot.accentHex)}" title="Cor de destaque do bot"></span>
       <span>Filtrando por <strong>${esc(bot.name)}</strong></span>
       <button class="mini-btn" data-clear-bot="1">Limpar filtro</button>
-    </div>`
-}
-
-export function humanGate(snap: TelemetrySnapshot): string {
-  const needs = snap.items.filter((item) => item.status === 'needs-you')
-  if (needs.length === 0) return ''
-  const cards = needs
-    .map((item) => {
-      const bot = snap.bots.find((candidate) => candidate.id === item.ownerBotId)
-      const accent = bot?.accentHex ?? 'var(--tf-needs)'
-      const avatar = bot?.avatar ?? { kind: 'fallback', src: null }
-      const openKey = itemOpenKey(item, snap)
-      return `
-        <div class="gate-card" data-dom-key="gate:${esc(openKey)}" data-open-item="${esc(openKey)}" role="button" tabindex="0">
-          <div class="gate-top">
-            <div class="gate-bot">
-              ${avatarHtml(avatar, accent, item.ownerBotName, 'sm')}
-              ${esc(item.ownerBotName)} · #${item.number}
-            </div>
-            ${statusPill(item.status)}
-          </div>
-          <div class="gate-title" title="${esc(item.title)}">${esc(item.title)}</div>
-          <div class="gate-desc" title="${esc(formatUtcTimesToBrasilia(item.question ?? item.fullWaitText ?? item.waitText ?? 'Decisão humana necessária', item.updatedAtMs))}">${esc(formatUtcTimesToBrasilia(item.question ?? item.waitText ?? 'Decisão humana necessária', item.updatedAtMs))}</div>
-          <div class="gate-next" title="${esc(formatUtcTimesToBrasilia(item.fullNextStepLabel ?? item.nextStepLabel, item.updatedAtMs))}">Próximo passo: ${esc(formatUtcTimesToBrasilia(item.nextStepLabel, item.updatedAtMs))}</div>
-        </div>`
-    })
-    .join('')
-  return `
-    <div class="human-gate" data-dom-key="human-gate">
-      <div class="section-head">
-        <div class="section-title" style="color:var(--tf-needs)">● Pendências que dependem de ${esc(ownerDisplayName(snap))}</div>
-        <span class="pill st-needs">Ação humana</span>
-      </div>
-      <div class="gate-list">${cards}</div>
     </div>`
 }

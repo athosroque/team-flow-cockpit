@@ -339,7 +339,6 @@
   .pipe-pr-inline { display: inline-flex; }
   .pipe-age .age-bar { display: none; }
   .pipe-age-text { min-width: 0; }
-  .gate-list { grid-template-columns: 1fr; }
 }
 
 /* Faixa intermediária 520–640px: esteira em 2 linhas para não espremer as 6 colunas. */
@@ -360,10 +359,6 @@
   .pipe-link { grid-area: link; overflow: visible; }
   .pipe-age { grid-area: age; }
   .pipe-title { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
-}
-
-@container cockpit (min-width: 520px) {
-  .gate-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* O badge compacto do worker depende da largura do card, não da janela: na grade de
