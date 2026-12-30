@@ -2,9 +2,11 @@
 
 ![Team Flow Cockpit cover](assets/cover.png)
 
-[Open in Orca](https://orca.dev/plugins/athosroque.team-flow-cockpit?catalog=community) · [English](#english) · [Português (BR)](#português-br) · [GitHub](https://github.com/athosroque/team-flow-cockpit)
+[Landing Page](https://athosroque.github.io/team-flow-cockpit/) · [Install in Orca](https://orca.dev/plugins/athosroque.team-flow-cockpit?catalog=community) · [GitHub](https://github.com/athosroque/team-flow-cockpit) · [English](#english) · [Português (BR)](#português-br)
 
 Real-time, read-only multi-bot cockpit for Orca: bot cards, live workers, human-gate items, and pipeline status across Windows, macOS, and Linux.
+
+> **Public showcase:** explore the interactive landing page at <https://athosroque.github.io/team-flow-cockpit/> — built from [`site/`](site/index.html) with fictional demo data, zero external dependencies, and an English / Português (BR) toggle.
 
 ---
 
@@ -21,14 +23,22 @@ orca plugin install athosroque.team-flow-cockpit
 
 After installing, open the **Team Flow** (`activity`) icon in Orca's sidebar.
 
-### What's new in 1.3.0
+### What's new in 1.3.0+ (master)
 
+- **Clean single-line topbar:** one compact topbar with collapsible **Filters** and **Pipeline** drawers, while the system chip shows RAM and CPU side by side with independent amber/red severity.
+- **Pipeline views:** switch between **List**, **Kanban**, **Backlog**, and **Completed** views, follow the live **Activity** feed, and browse completed history on demand (`24h / 7d / 30d / All`, `Done / Cancelled`).
+- **Interactive item drawer:** vertical **DAG graph** (SVG, CSP-safe) with a `Graph / List` toggle, multi-wave **Gantt** (`W1..Wn` with `ctx X%`), on-demand **Inspector**, **Audit Bento** open by default with clickable readers, real participants/handoffs, and smart PR resolution (no false pending PR).
+- **Multi-bot handoffs:** purple parent-chat connector, persisted wave accordion, compact completed waves, real delegation counts, and multiple handoffs per bot without losing the owner card hierarchy.
+- **Live Tasks checklist:** multi-actor task groups (`todowrite` / `update_steps`) showing owner, handoff, worker, and validator progress in one checklist.
+- **Tokens & Cost fidelity:** round-by-round `Base + Δ` context charts, real OpenCode cost with verifiable public pricing (no invented rates), Antigravity tokens/estimate with an isolated Home, and transparent coverage.
 - **Real local telemetry (OpenCode + Antigravity):** bot cards and worker rows read each round's real telemetry from the local transcript (`transcript.jsonl`), using the model's real context ceiling, percentage-based colors, cache-miss detection, and immediate `/clear` reset.
-- **Rounds, tokens, and time:** per-worker and per-item time, input/output tokens per bot, worker, and item, and a round-by-round chart with per-bot/worker context breakdown; delegated workers and handoffs now appear in the item drawer.
+- **Rounds, tokens, and time:** per-worker and per-item time, input/output tokens per bot, worker, and item, plus delegated workers and handoffs in the item drawer.
 - **Fixed Home + per-worker dropdown:** the Home card stays pinned at the top and each worker or chat opens an inline dropdown with isolated metrics and a round count.
 - **Stable `By activity` filter:** bots working at the same time no longer swap positions on every refresh.
 - **Subcard Option A + flicker-free refresh:** compact single-line footer with `Worker #N`, quick copy of `ctx_...`, clickable item badge, and DOM reconciliation that preserves open tooltips, dropdowns, `<details>`, and the drawer during live updates.
 - **Agent card v2 + Terminal button:** live short model and effort on the agent card, worker tool on its own line, and the Terminal peek offered only to real PTY workers.
+- **Surgical Focus Mode (Proposta A):** a discreet switch in the bots header highlights running bots, collapses idle bots with open items into a single compact line, and gathers resting bots in a clickable footer drawer with an avatar stack. Recorded in [`assets/demo-focus-mode.gif`](assets/demo-focus-mode.gif).
+- **Clean top without the oversized Needs you card:** the giant pending card was removed from the top of the panel; pending work stays visible in bot cards, pipeline views, and alerts.
 - **CI as a PR gate:** `Team Flow Cockpit CI` runs plugin `validate`, `test`, and `check` on every pull request.
 
 ### What's new in 1.2.2
@@ -59,17 +69,33 @@ After installing, open the **Team Flow** (`activity`) icon in Orca's sidebar.
 - Bridge Health Popover with Cache Reset, plus Sanitized Diagnostics JSON export (`files.saveAs`).
 - Bot Handoffs/Delegations strip and configurable RAM/Stale thresholds (settings and local overlay).
 
-### Screenshots
+### Demo Gallery
 
-> **Note:** The cover and screenshots below are rendered using **100% fictional demo data** (*Team Lead*, *Frontend*, *QA*, *Docs* working on *Alpha App* and *Core API*).
+> **Note:** The cover, screenshots, and demo clips below are rendered using **100% fictional demo data** (*Team Lead*, *Frontend*, *QA*, *Docs* working on *Alpha App* and *Core API*).
 
-**Dark theme**
+![Team Flow Cockpit cover (fictional demo data)](assets/cover.png)
 
-![Team Flow Cockpit dark theme (demo data)](assets/screenshot-dark.png)
+**Screenshots (Dark & Light)**
 
-**Light theme**
+| Dark theme | Light theme |
+| --- | --- |
+| ![Team Flow Cockpit dark theme (demo data)](assets/screenshot-dark.png) | ![Team Flow Cockpit light theme (demo data)](assets/screenshot-light.png) |
 
-![Team Flow Cockpit light theme (demo data)](assets/screenshot-light.png)
+**Demo clips**
+
+| Pipeline & Kanban | DAG & Gantt Drawer |
+| --- | --- |
+| ![Pipeline demo: List, Kanban, Backlog, and Completed views with the activity feed](assets/demo-pipeline.gif) | ![Item drawer demo: vertical DAG graph, multi-wave Gantt, Inspector, and Audit Bento](assets/demo-drawer-dag-gantt.gif) |
+| **Handoffs & Tasks** | **Tokens & Cost** |
+| ![Handoffs demo: purple parent-chat connector, collapsible wave accordion, and live task checklist](assets/demo-handoffs-tasks.gif) | ![Tokens and cost demo: Base + Δ round-by-round charts, OpenCode cost, and Antigravity tokens](assets/demo-tokens-cost.gif) |
+
+**Surgical Focus Mode (Proposta A)**
+
+![Surgical Focus Mode demo: discreet header switch, compact one-line idle row, and clickable rest drawer with avatar stack](assets/demo-focus-mode.gif)
+
+> **Focus Mode:** the header switch highlights running bots, collapses idle bots with open items into one compact line, and gathers resting bots in a clickable footer drawer with an avatar stack.
+
+The [landing page](https://athosroque.github.io/team-flow-cockpit/) adds interactive tabs for all six clips, a Dark/Light toggle, keyboard navigation (`ArrowLeft` / `ArrowRight`), and deep links such as `#tab=pipeline`.
 
 ### Quick Start
 
@@ -111,6 +137,8 @@ orca bot create --offer --name 'Team Lead' --purpose 'Coordinate tasks, keep ite
 | `memoryWarnPct` | integer (50–95) | `75` | Host memory usage percentage that starts the amber warning state. |
 | `memoryDangerPct` | integer (60–99) | `88` | Host memory usage percentage that starts the red danger state. |
 | `staleOutputSeconds` | integer (30–1800) | `180` | Seconds without new output before a live worker is flagged as stale. |
+| `notifyOnWorkerFailure` | boolean | `false` | Opt-in desktop notification when a worker enters real failure (`failed`) or a permission block (`permissionBlocked`). |
+| `notifyOnStaleWorker` | boolean | `false` | Opt-in desktop notification when a live PTY worker produces no output above the stale threshold for 2 consecutive polls. |
 
 ### Permissions & Privacy
 
@@ -130,7 +158,7 @@ Exact capabilities declared in [`orca-plugin.json`](orca-plugin.json):
 Privacy guarantees:
 
 - **Zero telemetry, zero analytics, zero tracking.**
-- **Zero network requests in the HTML panel** (strict CSP `default-src 'none'; connect-src 'none'`).
+- **Zero network requests in the HTML panel** (strict CSP `default-src 'none'; script-src 'self'; connect-src 'none'`).
 - **Zero automatic writes to `~/.orca/bots/`** — bot creation always goes through user-copied `orca bot create --offer` commands.
 - **Original MIT assets only** — plugin icon, geometric engine badges (`assets/agent-icons/*.png`), and geometric bot avatars (`assets/bot-mascots/*.svg`) are original MIT artwork with no third-party trademarks.
 
@@ -146,6 +174,19 @@ orca plugin inspect . --json
 - Deliveries go through a PR to `master`; the **Team Flow Cockpit CI** workflow runs `orca plugin validate/test/check` once per PR (no `push` trigger).
 - Merge requires CI green on the same PR head SHA; with CI green the reviewer does not mechanically re-run the suite (only if CI is red, missing, or suspicious).
 - Live validation is behavioral/visual only: minimal smoke + screenshots; the delivery validator never re-runs suites.
+
+### Public Landing Page (Static Build)
+
+The public showcase lives in [`site/`](site/index.html) with zero external dependencies (system fonts, semantic HTML, modern CSS, and vanilla JS). Build a self-contained bundle in `dist-site/` — it copies `site/*` plus every referenced public asset and rewrites `../assets/` to `./assets/`:
+
+```sh
+node scripts/build-showcase-site.mjs
+```
+
+- Custom output directory: `node scripts/build-showcase-site.mjs --out .tmp-dist-site`
+- Subfolder deploy (for example `portfolio-sites/team-flow-cockpit/` on GitHub Pages): `node scripts/build-showcase-site.mjs --base-path /team-flow-cockpit/`
+- The build validates every referenced asset, accepts `assets/demo-focus-mode.gif` as optional, and writes `.nojekyll` plus a local `.gitignore` inside the output folder so it stays out of git.
+- Local preview: serve the repository root with any static file server and open `/site/`, or serve `dist-site/` directly.
 
 ### License
 
@@ -166,14 +207,22 @@ orca plugin install athosroque.team-flow-cockpit
 
 Após instalar, abra o ícone **Team Flow** (`activity`) na barra lateral do Orca.
 
-### Novidades da 1.3.0
+### Novidades da 1.3.0+ (master)
 
+- **Topbar limpa em uma linha:** uma barra compacta com gavetas recolhíveis **Filtros** e **Esteira**, enquanto o chip de sistema exibe RAM e CPU lado a lado com severidade âmbar/vermelha independente.
+- **Vistas da esteira:** alterne entre **Lista**, **Kanban**, **Backlog** e **Finalizados**, acompanhe o feed de **Atividade** ao vivo e consulte o histórico de finalizados sob demanda (`24h / 7d / 30d / Todos`, `Concluídos / Cancelados`).
+- **Drawer de item interativo:** **grafo DAG vertical** (SVG, compatível com CSP) com alternância `Grafo / Lista`, **Gantt multi-ondas** (`W1..Wn` com `ctx X%`), **Inspetor** sob demanda, **Auditoria Bento** aberta por padrão com leitores clicáveis, participantes/handoffs reais e resolução inteligente de PR (sem falso PR pendente).
+- **Múltiplos handoffs:** conector roxo de chat-pai, acordeão de ondas persistido, ondas concluídas compactas, contagem real de delegações e vários handoffs por bot sem perder a hierarquia do card dono.
+- **Checklist de Tarefas ao vivo:** grupos de tarefas multi-ator (`todowrite` / `update_steps`) mostrando dono, handoff, worker e validador no mesmo checklist.
+- **Fidelidade de Tokens & Custo:** gráficos de contexto `Base + Δ` rodada a rodada, custo real do OpenCode com tarifa pública verificável (sem tarifas inventadas), tokens/estimativa do Antigravity com Home isolada e cobertura transparente.
 - **Telemetria local real (OpenCode + Antigravity):** cards de bots e linhas de worker leem a telemetria real de cada rodada direto do transcript local (`transcript.jsonl`), com teto real do modelo, cores por porcentagem, cache miss e `/clear` zerando o card na hora.
-- **Rodadas, tokens e tempo:** tempo por worker e por item, tokens de entrada/saída por bot, worker e item, gráfico rodada a rodada com recorte de contexto por bot/worker; workers delegados e handoffs aparecem no drawer do item.
+- **Rodadas, tokens e tempo:** tempo por worker e por item, tokens de entrada/saída por bot, worker e item, além de workers delegados e handoffs no drawer do item.
 - **Home fixo + dropdown por worker:** o card do Home fica fixo no topo e cada worker ou chat abre um dropdown integrado com métricas isoladas e contagem de rodadas.
 - **Filtro `Por atividade` com ordem estável:** bots trabalhando ao mesmo tempo não trocam mais de posição a cada atualização.
 - **Subcard Opção A + refresh sem piscar:** rodapé compacto em uma linha com `Worker #N`, cópia rápida do `ctx_...`, badge clicável do item e reconciliação do DOM que preserva balões, dropdowns, `<details>` abertos e o drawer durante atualizações ao vivo.
 - **Card do agente v2 + botão Terminal:** modelo curto ao vivo e esforço no card, ferramenta do worker em linha própria e o Terminal oferecido somente para workers com PTY real.
+- **Modo Foco Cirúrgico (Proposta A):** um switch discreto no cabeçalho dos bots destaca os bots rodando, colapsa bots ociosos com itens em uma única linha compacta e reúne os bots em repouso em uma gaveta clicável no rodapé com avatar stack. Gravado em [`assets/demo-focus-mode.gif`](assets/demo-focus-mode.gif).
+- **Topo limpo sem o card gigante de Pendências:** o card gigante de pendências foi removido do topo do painel; o trabalho pendente continua visível nos cards dos bots, nas vistas da esteira e nos alertas.
 - **CI como gate de PR:** o workflow `Team Flow Cockpit CI` roda `validate`, `test` e `check` do plugin em todo pull request.
 
 ### Novidades da 1.2.2
@@ -204,9 +253,33 @@ Após instalar, abra o ícone **Team Flow** (`activity`) na barra lateral do Orc
 - Bridge Health Popover com reset de cache, além de exportação de diagnóstico JSON sanitizado (`files.saveAs`).
 - Faixa de handoffs/delegações entre bots e thresholds configuráveis de RAM/staleness (settings e overlay local).
 
-### Capturas de tela
+### Galeria de demonstração
 
-> **Nota:** A capa e os screenshots acima foram gerados com **dados 100% fictícios de demonstração** (*Team Lead*, *Frontend*, *QA*, *Docs* trabalhando em *Alpha App* e *Core API*).
+> **Nota:** A capa, os screenshots e os clipes abaixo foram gerados com **dados 100% fictícios de demonstração** (*Team Lead*, *Frontend*, *QA*, *Docs* trabalhando em *Alpha App* e *Core API*).
+
+![Team Flow Cockpit — capa com dados fictícios de demonstração](assets/cover.png)
+
+**Screenshots (Dark & Light)**
+
+| Tema escuro | Tema Light |
+| --- | --- |
+| ![Team Flow Cockpit no tema escuro (dados de demonstração)](assets/screenshot-dark.png) | ![Team Flow Cockpit no tema Light (dados de demonstração)](assets/screenshot-light.png) |
+
+**Clipes de demonstração**
+
+| Esteira & Kanban | Drawer DAG & Gantt |
+| --- | --- |
+| ![Demonstração da esteira: vistas Lista, Kanban, Backlog e Finalizados com feed de atividade](assets/demo-pipeline.gif) | ![Demonstração do drawer de item: grafo DAG vertical, Gantt multi-ondas, Inspetor e Auditoria Bento](assets/demo-drawer-dag-gantt.gif) |
+| **Handoffs & Tarefas** | **Tokens & Custo** |
+| ![Demonstração de handoffs: conector roxo de chat-pai, acordeão de ondas recolhível e checklist de tarefas ao vivo](assets/demo-handoffs-tasks.gif) | ![Demonstração de tokens e custo: gráficos Base + Δ rodada a rodada, custo OpenCode e tokens Antigravity](assets/demo-tokens-cost.gif) |
+
+**Modo Foco Cirúrgico (Proposta A)**
+
+![Demonstração do Modo Foco Cirúrgico: switch discreto no cabeçalho, linha compacta de ociosos com itens e gaveta clicável de repouso com avatar stack](assets/demo-focus-mode.gif)
+
+> **Modo Foco:** o switch no cabeçalho destaca os bots rodando, colapsa bots ociosos com itens em uma linha compacta e reúne bots em repouso em uma gaveta clicável no rodapé com avatar stack.
+
+A [landing page](https://athosroque.github.io/team-flow-cockpit/) adiciona abas interativas para os seis clipes, alternância Dark/Light, navegação por teclado (`ArrowLeft` / `ArrowRight`) e deep links como `#tab=pipeline`.
 
 ### Início Rápido (Quick Start)
 
@@ -238,6 +311,8 @@ orca bot create --offer --name 'Team Lead' --purpose 'Coordinate tasks, keep ite
 | `memoryWarnPct` | integer (50–95) | `75` | Percentual de uso de memória do host que inicia o estado de alerta âmbar. |
 | `memoryDangerPct` | integer (60–99) | `88` | Percentual de uso de memória do host que inicia o estado de perigo vermelho. |
 | `staleOutputSeconds` | integer (30–1800) | `180` | Segundos sem nova saída antes de marcar um worker ativo como stale. |
+| `notifyOnWorkerFailure` | boolean | `false` | Notificação desktop opt-in quando um worker entra em falha real (`failed`) ou bloqueio de permissão (`permissionBlocked`). |
+| `notifyOnStaleWorker` | boolean | `false` | Notificação desktop opt-in quando um worker PTY ativo passa do limite de stale sem saída por 2 polls consecutivos. |
 
 As demais configurações seguem a mesma tabela da seção [Settings](#settings), com os mesmos defaults.
 
@@ -259,7 +334,7 @@ Tabela exata de capabilities em [`orca-plugin.json`](orca-plugin.json):
 Garantias de privacidade:
 
 - **Zero telemetria, zero analytics, zero rastreamento.**
-- **Zero rede no painel HTML** (CSP restritiva `default-src 'none'; connect-src 'none'`).
+- **Zero rede no painel HTML** (CSP restritiva `default-src 'none'; script-src 'self'; connect-src 'none'`).
 - **Zero escrita automática em `~/.orca/bots/`** — a criação de bots sempre acontece por comandos `orca bot create --offer` copiados e executados por você.
 - **Apenas assets originais sob licença MIT** — ícone do plugin, badges geométricos de motor (`assets/agent-icons/*.png`) e avatares geométricos (`assets/bot-mascots/*.svg`) sem logotipos de terceiros.
 
@@ -267,7 +342,20 @@ Garantias de privacidade:
 
 - Entregas via PR para `master`; o workflow **Team Flow Cockpit CI** roda `orca plugin validate/test/check` uma vez por PR (sem gatilho `push`).
 - Merge exige CI verde no mesmo head_sha do PR; com CI verde o revisor não repete mecanicamente a suíte (só se o CI estiver vermelho, ausente ou suspeito).
-- Validação no ar é comportamental/visual: smoke mínimo + prints; o Validador-Entregas não reexecuta suítes.
+- Validação no ar é comportamental/visual: smoke mínimo + prints; o validador de entrega não reexecuta suítes.
+
+### Landing Page Pública (Build Estático)
+
+A vitrine pública fica em [`site/`](site/index.html) com zero dependências externas (fontes do sistema, HTML semântico, CSS moderno e JS leve). Gere um bundle autocontido em `dist-site/` — o script copia `site/*` + os assets públicos referenciados e reescreve `../assets/` para `./assets/`:
+
+```sh
+node scripts/build-showcase-site.mjs
+```
+
+- Diretório de saída customizado: `node scripts/build-showcase-site.mjs --out .tmp-dist-site`
+- Deploy em subpasta (ex.: `portfolio-sites/team-flow-cockpit/` no GitHub Pages): `node scripts/build-showcase-site.mjs --base-path /team-flow-cockpit/`
+- O build valida todos os assets referenciados, aceita `assets/demo-focus-mode.gif` como opcional e grava `.nojekyll` + um `.gitignore` local dentro da pasta de saída para não sujar o git.
+- Prévia local: sirva a raiz do repositório com qualquer servidor estático e abra `/site/`, ou sirva `dist-site/` diretamente.
 
 ### Licença
 
