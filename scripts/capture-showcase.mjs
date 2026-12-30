@@ -14,10 +14,9 @@
 //   drawer-dag-gantt   -> assets/demo-drawer-dag-gantt.gif    (DAG, Gantt, Inspector, Audit bento)
 //   handoffs-tasks     -> assets/demo-handoffs-tasks.gif      (multi-handoff accordion + live Tasks)
 //   tokens-cost        -> assets/demo-tokens-cost.gif         (Base + delta charts + Tokens & Cost)
-//   focus-mode         -> assets/demo-focus-mode.gif          (slot Item #203; detecta o toggle no DOM)
+//   focus-mode         -> assets/demo-focus-mode.gif          (Modo Foco Cirurgico / Proposta A)
 //
-// Sem --only: captura os 3 PNGs + 4 GIFs e também o focus-mode automaticamente quando o
-// seletor do Modo Foco existir na master; caso contrário registra log informativo e pula.
+// Sem --only: captura os 3 PNGs + 5 GIFs (incluindo o Modo Foco Cirurgico, ja na master).
 //
 // Opções:
 //   --only <id>             captura apenas um alvo (aceita id do alvo ou nome do arquivo)
@@ -25,13 +24,11 @@
 //   --skip-privacy-check    desativa a auditoria anti-vazamento (NUNCA é o default)
 //   --help                  mostra esta ajuda
 //
-// captureFocusModeGif(): função dedicada ao GIF 5. Ela procura o toggle do Modo Foco no DOM
-// renderizado (`[data-toggle-focus-mode]`, `[data-focus-mode-toggle]`, `[data-toggle-focus]`,
-// `[data-focus-mode]`) — o seletor `[data-toggle-focus-mode]` é o contrato atual do painel
-// (src/panel/bot-card.ts, `focus-toggle`). Se o seletor não existir, a função NÃO falha:
-// informa com precisão qual seletor/estado está aguardando (Item #203) e retorna skipped.
-// Quando o toggle existe, captura o ciclo completo: estado inicial -> abrir Modo Foco em 1
-// bot -> focar apenas a árvore ativa -> limpar filtro -> sair do Modo Foco.
+// captureFocusModeGif(): função dedicada ao GIF 5. Grava o fluxo completo do Modo Foco
+// Cirúrgico (Proposta A, Item #203 / PR #90): estado normal -> clique no switch discreto do
+// cabecalho (`.focus-switch[data-toggle-focus-mode="1"]`) -> destaque dos bots rodando, bot
+// ocioso com item em 1 linha compacta e gaveta de repouso com avatar stack -> expandir e
+// recolher a linha compacta -> abrir e fechar a gaveta -> sair do Modo Foco.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -123,8 +120,8 @@ const TARGETS = [
     scenarioId: 'showcase-focus',
     width: 1024,
     height: 640,
-    title: 'Modo Foco cirúrgico (slot Item #203)',
-    optional: true
+    maxBytes: 2 * 1024 * 1024,
+    title: 'Modo Foco Cirurgico (switch, linha compacta e gaveta de repouso)'
   }
 ]
 
@@ -154,7 +151,7 @@ function printHelp() {
     'alvos:',
     ...TARGETS.map((target) => `  ${target.id.padEnd(18)} -> ${target.file}  (${target.title})`),
     '',
-    'sem --only: gera os 3 PNGs + 4 GIFs (+ focus-mode automaticamente se o toggle existir).'
+    'sem --only: gera os 3 PNGs + 5 GIFs (incluindo o Modo Foco Cirurgico).'
   ]
   console.log(lines.join('\n'))
 }
@@ -273,7 +270,8 @@ function applyEnglishCapturePolish() {
     [/\bHoje\b/g, 'Today'],
     [/\bOntem\b/g, 'Yesterday'],
     [/\búltimo acesso\b/gi, 'last access'],
-    [/\bÚltimo acesso\b/g, 'Last access'],
+    [/último acesso/gi, 'last access'],
+    [/Último acesso/g, 'Last access'],
     [/(\d+)\s+deleg\./g, '$1 delegated'],
     [/(\d),(\d+%)/g, '$1.$2'],
     [/(\d),(\d+k)\b/g, '$1.$2']
@@ -511,18 +509,6 @@ async function scrollDrawerTo(page, selector, offset = 10) {
   await page.waitForTimeout(140)
 }
 
-function getFocusModeSelectors() {
-  return ['[data-toggle-focus-mode]', '[data-focus-mode-toggle]', '[data-toggle-focus]', '[data-focus-mode]']
-}
-
-async function findFocusModeToggle(page) {
-  for (const selector of getFocusModeSelectors()) {
-    const count = await page.locator(selector).count().catch(() => 0)
-    if (count > 0) return selector
-  }
-  return null
-}
-
 function createState(skipPrivacyCheck) {
   return {
     skipPrivacyCheck,
@@ -596,7 +582,7 @@ async function finalizeGif(outDir, target, frames, state) {
   }
   const encoded = encodeGifFromPngFrames(frames, {
     maxColors: 256,
-    maxBytes: GIF_MAX_BYTES_TARGET
+    maxBytes: target.maxBytes ?? GIF_MAX_BYTES_TARGET
   })
   if (encoded.bytes > GIF_MAX_BYTES_HARD_LIMIT) {
     throw new Error(
@@ -1070,88 +1056,127 @@ async function captureTokensCostGif(browser, origin, scenario, target, outDir, s
 }
 
 /**
- * GIF 5 (slot Item #203) — Modo Foco cirúrgico.
- * Detecta o toggle no DOM; se ausente, retorna { skipped: true, reason } com a mensagem exata
- * do seletor/estado aguardado, sem falhar. Quando presente, captura o ciclo completo:
- * estado inicial -> abrir Modo Foco -> focar 1 bot (árvore ativa) -> limpar filtro -> sair.
+ * GIF 5 — Modo Foco Cirúrgico (Proposta A, Item #203 / PR #90).
+ * Fluxo didático completo: lista completa -> switch do cabeçalho -> bots ativos em destaque,
+ * bot ocioso com item em 1 linha compacta e gaveta de repouso com avatar stack -> expandir e
+ * recolher a linha compacta -> abrir e fechar a gaveta -> sair do Modo Foco e restaurar a lista.
  */
 export async function captureFocusModeGif(browser, origin, scenario, target, outDir, state) {
   const { context, page, bucket } = await openScenePage(browser, origin, scenario, { width: target.width, height: target.height }, state)
   const frames = []
   try {
-    const toggleSelector = await findFocusModeToggle(page)
-    if (!toggleSelector) {
-      const awaited = getFocusModeSelectors().join(', ')
-      const reason =
-        `focus-mode skipped: the panel DOM does not expose the Focus Mode toggle yet ` +
-        `(awaiting Item #203 selector ${awaited} or focus state class .focus-toggle.active / ` +
-        `[data-dom-key="focus-toggle"]). No file was written.`
-      return { skipped: true, targetId: target.id, reason }
-    }
+    const switchSelector = '.bots-head-row .focus-switch[data-toggle-focus-mode="1"]'
+    const qaId = SHOWCASE_IDS.bots.qa
+    const qaCardSelector = `.bots-grid .bot-card[data-bot-card="${qaId}"]`
+    const pendingRowSelector = `${qaCardSelector}[data-focus-pending-row="${qaId}"][data-focus-density="compact"]`
+    const pendingToggleSelector = `${pendingRowSelector} [data-toggle-focus-pending="${qaId}"]`
+    const restDrawerToggleSelector = '.focus-rest-drawer-toggle[data-toggle-focus-rest-drawer="1"]'
     const snap = (label, delayMs) => collectFrame(page, frames, label, delayMs, state)
-    const focusToggleSelector = (await page.locator('[data-dom-key="focus-toggle"]').count()) > 0
-      ? '[data-dom-key="focus-toggle"]'
-      : toggleSelector
-    const reviewerCard = `.bot-card[data-bot-card="${SHOWCASE_IDS.bots.reviewer}"]`
     const scrollTo = async (selector, block = 'center') => {
       const locator = page.locator(selector).first()
       if ((await locator.count()) === 0) return
       await locator.evaluate((element, align) => element.scrollIntoView({ block: align, inline: 'nearest' }), block)
       await page.waitForTimeout(140)
     }
-    await scrollTo('.bots-grid', 'start')
-    await snap('focus-initial-unfocused', 900)
-    await scrollTo(reviewerCard, 'center')
-    await snap('focus-reviewer-idle-row', 1050)
+    const clickStep = async (selector, options = {}) => {
+      const locator = await showClickRing(page, selector, target.id, { block: options.block ?? 'center' })
+      await snap(options.preLabel, options.preDelay ?? 700)
+      await clickWithPause(page, locator)
+      for (const waitSelector of options.waitFor ?? []) {
+        await page.waitForSelector(waitSelector, { timeout: options.waitTimeout ?? 8_000 })
+      }
+      if (options.waitGone) {
+        await page.waitForFunction(
+          (sel) => !document.querySelector(sel),
+          options.waitGone,
+          { timeout: options.waitTimeout ?? 8_000 }
+        )
+      }
+      await page.waitForTimeout(options.afterMs ?? 160)
+      if (options.rescroll) await scrollTo(options.rescroll, options.rescrollBlock ?? 'center')
+      await snap(options.postLabel, options.postDelay ?? 1400)
+    }
 
-    const toggleLocator = await showClickRing(page, focusToggleSelector, target.id, { block: 'center' })
-    await snap('focus-pre-enable', 800)
-    await clickWithPause(page, toggleLocator)
-    await page
-      .waitForSelector('[data-dom-key="focus-toggle"].active, [data-dom-key="focus-toggle"][aria-pressed="true"]', {
-        timeout: 6_000
-      })
-      .catch(() => undefined)
-    await page
-      .waitForFunction(
-        (reviewerId) => !document.querySelector(`.bot-card[data-bot-card="${reviewerId}"]`),
-        SHOWCASE_IDS.bots.reviewer,
-        { timeout: 6_000 }
-      )
-      .catch(() => undefined)
-    await page.waitForTimeout(160)
-    await snap('focus-enabled-hidden-idle', 1400)
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.waitForTimeout(140)
+    await snap('focus-initial-full-list', 1100)
 
-    const frontendAvatar = `.bot-card[data-bot-card="${SHOWCASE_IDS.bots.frontend}"] .bot-avatar-hit[data-select-bot="${SHOWCASE_IDS.bots.frontend}"]`
-    const selectLocator = await showClickRing(page, frontendAvatar, target.id, { block: 'center' })
-    await snap('focus-pre-select-bot', 700)
-    await clickWithPause(page, selectLocator)
-    await page.waitForSelector('.bot-filter-banner', { timeout: 6_000 })
-    await page.waitForTimeout(160)
-    await snap('focus-selected-bot-tree', 1400)
-    await scrollTo(`.bot-card[data-bot-card="${SHOWCASE_IDS.bots.frontend}"]`, 'center')
-    await snap('focus-active-tree-detail', 1250)
+    await clickStep(switchSelector, {
+      block: 'center',
+      preLabel: 'focus-pre-enable',
+      preDelay: 750,
+      waitFor: [
+        '.focus-switch[aria-checked="true"]',
+        '.bots-grid .bot-card.bot-focus-running',
+        pendingRowSelector,
+        '.focus-rest-drawer'
+      ],
+      postLabel: 'focus-enabled-active-header',
+      postDelay: 1500,
+      rescroll: '.bots-head-row',
+      rescrollBlock: 'start'
+    })
 
-    const clearLocator = await showClickRing(page, '.bot-filter-banner [data-clear-bot]', target.id, { block: 'center' })
-    await snap('focus-pre-clear-filter', 650)
-    await clickWithPause(page, clearLocator)
-    await page.waitForFunction(() => !document.querySelector('.bot-filter-banner'), null, { timeout: 6_000 })
-    await page.waitForTimeout(160)
-    await scrollTo(focusToggleSelector, 'center')
-    await snap('focus-filter-cleared', 1150)
+    await clickStep(pendingToggleSelector, {
+      block: 'center',
+      preLabel: 'focus-pre-expand-pending',
+      preDelay: 700,
+      waitFor: [`${qaCardSelector}.bot-focus-pending-expanded .bot-head`],
+      postLabel: 'focus-pending-expanded-card',
+      postDelay: 1400,
+      rescroll: qaCardSelector,
+      rescrollBlock: 'start'
+    })
 
-    const offLocator = await showClickRing(page, focusToggleSelector, target.id, { block: 'center' })
-    await snap('focus-pre-disable', 700)
-    await clickWithPause(page, offLocator)
-    await page.waitForFunction(
-      (reviewerId) => Boolean(document.querySelector(`.bot-card[data-bot-card="${reviewerId}"]`)),
-      SHOWCASE_IDS.bots.reviewer,
-      { timeout: 6_000 }
-    )
-    await page.waitForTimeout(180)
-    await snap('focus-disabled-restored', 1300)
-    await scrollTo(reviewerCard, 'center')
-    await snap('focus-reviewer-restored', 1450)
+    await clickStep(`${qaCardSelector}.bot-focus-pending-expanded [data-toggle-focus-pending="${qaId}"]`, {
+      block: 'center',
+      preLabel: 'focus-pre-collapse-pending',
+      preDelay: 700,
+      waitFor: [pendingRowSelector],
+      postLabel: 'focus-pending-compact-again',
+      postDelay: 1200,
+      rescroll: '.focus-rest-drawer',
+      rescrollBlock: 'center'
+    })
+
+    await clickStep(restDrawerToggleSelector, {
+      block: 'center',
+      preLabel: 'focus-pre-open-rest-drawer',
+      preDelay: 700,
+      waitFor: ['[data-focus-rest-drawer-body="1"]', '.focus-rest-drawer-body .bot-card[data-bot-card]'],
+      postLabel: 'focus-rest-drawer-open',
+      postDelay: 1500,
+      rescroll: '.focus-rest-drawer',
+      rescrollBlock: 'center'
+    })
+
+    await clickStep(restDrawerToggleSelector, {
+      block: 'center',
+      preLabel: 'focus-pre-close-rest-drawer',
+      preDelay: 700,
+      waitGone: '[data-focus-rest-drawer-body="1"]',
+      waitFor: ['.focus-rest-drawer-toggle[aria-expanded="false"]'],
+      postLabel: 'focus-rest-drawer-closed',
+      postDelay: 1200,
+      rescroll: '.focus-rest-drawer',
+      rescrollBlock: 'center'
+    })
+
+    await clickStep(switchSelector, {
+      block: 'center',
+      preLabel: 'focus-pre-disable',
+      preDelay: 750,
+      waitFor: [
+        '.focus-switch[aria-checked="false"]',
+        `.bots-grid .bot-card[data-bot-card="${SHOWCASE_IDS.bots.docs}"]`,
+        `.bots-grid .bot-card[data-bot-card="${SHOWCASE_IDS.bots.reviewer}"]`
+      ],
+      waitGone: '.focus-rest-drawer',
+      postLabel: 'focus-disabled-restored',
+      postDelay: 1500,
+      rescroll: '.bots-head-row',
+      rescrollBlock: 'start'
+    })
 
     assertSceneHealthy(bucket, target.id)
     return await finalizeGif(outDir, target, frames, state)
@@ -1227,9 +1252,9 @@ function buildReportMarkdown({ results, skipped, privacy, scenarioCount, browser
   lines.push(`- Vazamentos encontrados: ${privacy.findings.length}.`)
   lines.push(`- Resultado: ${privacy.findings.length === 0 ? 'APROVADO (zero leaks)' : 'REPROVADO'}`)
   lines.push('')
-  lines.push('## Slot do GIF 5 — Modo Foco (Item #203)')
+  lines.push('## GIF 5 — Modo Foco Cirúrgico (Proposta A, Item #203 / PR #90)')
   lines.push('')
-  lines.push('Comando exato para regravar o GIF 5 quando o Item #203 estiver na master:')
+  lines.push('Comando exato para regravar apenas o GIF 5:')
   lines.push('')
   lines.push('```powershell')
   lines.push('node scripts/capture-showcase.mjs --only focus-mode')
@@ -1240,18 +1265,18 @@ function buildReportMarkdown({ results, skipped, privacy, scenarioCount, browser
     lines.push(`- Status nesta execução: PULADO — ${focusResult.reason}`)
   } else if (focusResult) {
     lines.push(
-      `- Status nesta execução: CAPTURADO (\`${relativeForReport(focusResult.outPath)}\`, ${focusResult.frames} frames, ${formatBytes(focusResult.bytes).mb} MB) — o toggle do Modo Foco estava disponível no DOM.`
+      `- Status nesta execução: CAPTURADO (\`${relativeForReport(focusResult.outPath)}\`, ${focusResult.frames} frames, ${formatBytes(focusResult.bytes).mb} MB) — switch \`.focus-switch[data-toggle-focus-mode="1"]\`, linha compacta \`.bot-focus-pending-row\` e gaveta \`.focus-rest-drawer\` presentes no DOM.`
     )
   } else {
     lines.push('- Status nesta execução: não solicitado (use `--only focus-mode`).')
   }
   lines.push('')
-  lines.push('O seletor procurado por `captureFocusModeGif()` é `[data-toggle-focus-mode]` (contrato atual em `src/panel/bot-card.ts`, botão `data-dom-key="focus-toggle"`), com fallbacks `[data-focus-mode-toggle]`, `[data-toggle-focus]` e `[data-focus-mode]`. Sem o seletor, o comando informa o estado aguardado e não grava arquivo.')
+  lines.push('O fluxo gravado percorre: lista completa -> clique no switch discreto do cabeçalho -> Modo Foco ativo (bots rodando em destaque, bot ocioso com item em 1 linha compacta, gaveta de repouso com avatar stack) -> expandir e recolher a linha compacta -> abrir e fechar a gaveta de repouso -> sair do Modo Foco e restaurar a lista completa.')
   lines.push('')
   lines.push('## Notas técnicas')
   lines.push('')
   lines.push('- Capturas em Chromium headless (`deviceScaleFactor: 1`, `locale: en-US`, `timezoneId: America/Sao_Paulo`, idioma do painel `en`).')
-  lines.push('- PNGs 1280x800 em captura de viewport; zoom de enquadramento apenas na captura (`cover.png` 0.92; `screenshot-dark.png`/`screenshot-light.png` 0.86) para exibir todos os blocos sem cortes ou scrollbars.')
+  lines.push('- PNGs em captura de viewport: `cover.png` 1600x1000 (<= 1024 KB, zoom 1.15); `screenshot-dark.png`/`screenshot-light.png` 1280x800 (zoom 0.86) para exibir todos os blocos sem cortes ou scrollbars.')
   lines.push('- Limpeza de idioma apenas no DOM capturado (`applyEnglishCapturePolish`): traduz rótulos internos do painel ainda não cobertos por `src/data/i18n.ts` (ex.: `Decisão humana` → `Human gate`, `desde` → `since`, decimais com ponto) sem alterar nenhum arquivo de `src/`.')
   lines.push('- GIFs com 1024x640, 10-22 keyframes, delays entre 600ms e 1800ms, anel de clique injetado apenas pelo script de captura e paleta global adaptativa (median cut) + LZW GIF89a + delta cropping por sub-retângulo + loop infinito.')
   lines.push('- `privacy-check` roda por padrão antes de gravar cada frame/PNG e nos metadados dos arquivos; `--skip-privacy-check` existe mas nunca é o default.')

@@ -43,9 +43,9 @@ Notes:
   - ../assets/ references in site/ are rewritten to ./assets/ (root deploy)
     or to <base-path>/assets/ when --base-path is provided.
   - Every referenced asset must exist in assets/; assets/demo-focus-mode.gif is
-    optional until the Focus Mode recording is available (the landing page
-    shows a preview card until then, and picks the GIF up automatically once
-    the file exists).
+    treated as optional for resilience, so a missing Focus Mode clip falls back
+    to the landing page preview card while the GIF is picked up automatically
+    once present in assets/.
   - Output includes .nojekyll and a local .gitignore so the generated folder can
     live inside the repo without polluting git status.`);
 }

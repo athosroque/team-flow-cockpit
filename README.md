@@ -37,7 +37,8 @@ After installing, open the **Team Flow** (`activity`) icon in Orca's sidebar.
 - **Stable `By activity` filter:** bots working at the same time no longer swap positions on every refresh.
 - **Subcard Option A + flicker-free refresh:** compact single-line footer with `Worker #N`, quick copy of `ctx_...`, clickable item badge, and DOM reconciliation that preserves open tooltips, dropdowns, `<details>`, and the drawer during live updates.
 - **Agent card v2 + Terminal button:** live short model and effort on the agent card, worker tool on its own line, and the Terminal peek offered only to real PTY workers.
-- **Surgical Focus Mode (in progress on `master`):** isolate one item or bot flow on demand. Demo slot reserved at `assets/demo-focus-mode.gif`; the landing page shows a preview card until the recording lands.
+- **Surgical Focus Mode (Proposta A):** a discreet switch in the bots header highlights running bots, collapses idle bots with open items into a single compact line, and gathers resting bots in a clickable footer drawer with an avatar stack. Recorded in [`assets/demo-focus-mode.gif`](assets/demo-focus-mode.gif).
+- **Clean top without the oversized Needs you card:** the giant pending card was removed from the top of the panel; pending work stays visible in bot cards, pipeline views, and alerts.
 - **CI as a PR gate:** `Team Flow Cockpit CI` runs plugin `validate`, `test`, and `check` on every pull request.
 
 ### What's new in 1.2.2
@@ -88,7 +89,11 @@ After installing, open the **Team Flow** (`activity`) icon in Orca's sidebar.
 | **Handoffs & Tasks** | **Tokens & Cost** |
 | ![Handoffs demo: purple parent-chat connector, collapsible wave accordion, and live task checklist](assets/demo-handoffs-tasks.gif) | ![Tokens and cost demo: Base + Δ round-by-round charts, OpenCode cost, and Antigravity tokens](assets/demo-tokens-cost.gif) |
 
-> **Focus Mode slot:** `assets/demo-focus-mode.gif` is reserved for the **Surgical Focus Mode** demo. Until the recording is added, the public landing page renders a window-style preview card with a `Coming in next release` badge and switches to the GIF automatically once the file lands in `assets/`.
+**Surgical Focus Mode (Proposta A)**
+
+![Surgical Focus Mode demo: discreet header switch, compact one-line idle row, and clickable rest drawer with avatar stack](assets/demo-focus-mode.gif)
+
+> **Focus Mode:** the header switch highlights running bots, collapses idle bots with open items into one compact line, and gathers resting bots in a clickable footer drawer with an avatar stack.
 
 The [landing page](https://athosroque.github.io/team-flow-cockpit/) adds interactive tabs for all six clips, a Dark/Light toggle, keyboard navigation (`ArrowLeft` / `ArrowRight`), and deep links such as `#tab=pipeline`.
 
@@ -216,7 +221,8 @@ Após instalar, abra o ícone **Team Flow** (`activity`) na barra lateral do Orc
 - **Filtro `Por atividade` com ordem estável:** bots trabalhando ao mesmo tempo não trocam mais de posição a cada atualização.
 - **Subcard Opção A + refresh sem piscar:** rodapé compacto em uma linha com `Worker #N`, cópia rápida do `ctx_...`, badge clicável do item e reconciliação do DOM que preserva balões, dropdowns, `<details>` abertos e o drawer durante atualizações ao vivo.
 - **Card do agente v2 + botão Terminal:** modelo curto ao vivo e esforço no card, ferramenta do worker em linha própria e o Terminal oferecido somente para workers com PTY real.
-- **Modo Foco Cirúrgico (em integração na `master`):** isole um item ou fluxo de bot sob demanda. Slot de demonstração reservado em `assets/demo-focus-mode.gif`; a landing page exibe um card de prévia até a gravação entrar.
+- **Modo Foco Cirúrgico (Proposta A):** um switch discreto no cabeçalho dos bots destaca os bots rodando, colapsa bots ociosos com itens em uma única linha compacta e reúne os bots em repouso em uma gaveta clicável no rodapé com avatar stack. Gravado em [`assets/demo-focus-mode.gif`](assets/demo-focus-mode.gif).
+- **Topo limpo sem o card gigante de Pendências:** o card gigante de pendências foi removido do topo do painel; o trabalho pendente continua visível nos cards dos bots, nas vistas da esteira e nos alertas.
 - **CI como gate de PR:** o workflow `Team Flow Cockpit CI` roda `validate`, `test` e `check` do plugin em todo pull request.
 
 ### Novidades da 1.2.2
@@ -267,7 +273,11 @@ Após instalar, abra o ícone **Team Flow** (`activity`) na barra lateral do Orc
 | **Handoffs & Tarefas** | **Tokens & Custo** |
 | ![Demonstração de handoffs: conector roxo de chat-pai, acordeão de ondas recolhível e checklist de tarefas ao vivo](assets/demo-handoffs-tasks.gif) | ![Demonstração de tokens e custo: gráficos Base + Δ rodada a rodada, custo OpenCode e tokens Antigravity](assets/demo-tokens-cost.gif) |
 
-> **Slot do Focus Mode:** `assets/demo-focus-mode.gif` está reservado para a demonstração do **Modo Foco Cirúrgico**. Enquanto a gravação não entra, a landing page pública exibe um card de prévia em estilo janela com o badge `Coming in next release` e passa a exibir o GIF automaticamente assim que o arquivo chegar em `assets/`.
+**Modo Foco Cirúrgico (Proposta A)**
+
+![Demonstração do Modo Foco Cirúrgico: switch discreto no cabeçalho, linha compacta de ociosos com itens e gaveta clicável de repouso com avatar stack](assets/demo-focus-mode.gif)
+
+> **Modo Foco:** o switch no cabeçalho destaca os bots rodando, colapsa bots ociosos com itens em uma linha compacta e reúne bots em repouso em uma gaveta clicável no rodapé com avatar stack.
 
 A [landing page](https://athosroque.github.io/team-flow-cockpit/) adiciona abas interativas para os seis clipes, alternância Dark/Light, navegação por teclado (`ArrowLeft` / `ArrowRight`) e deep links como `#tab=pipeline`.
 

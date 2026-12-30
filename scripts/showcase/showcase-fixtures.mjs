@@ -900,7 +900,7 @@ function buildRichItemData() {
 }
 
 function buildBots(options = {}) {
-  const { includeReviewer = false, compactHandoffs = false, needsYou = true } = options
+  const { includeReviewer = false, compactHandoffs = false, needsYou = true, focusScene = false } = options
   const frontendChatsCount = compactHandoffs ? 1 : 2
 
   const leadHome = CHATS.leadHome
@@ -1106,125 +1106,178 @@ function buildBots(options = {}) {
   }
 
   const qaHome = CHATS.qaHome
-  const qaChat = recentChat({
+  const qaRecentChat = recentChat({
     chatId: CHATS.qaHandoff,
-    title: 'Team Lead: Validate wave handoffs on staging',
+    title: 'Validate wave handoffs on staging',
     atMs: minutesAgo(5),
     roundsCount: 2,
     contextPct: 12,
-    isRunning: true
+    isRunning: !focusScene
   })
-  qaChat.hostId = 'workstation'
-  qaChat.modelLabel = 'OpenCode Go · deepseek-v4.1-flash'
-  const qa = createBot({
-    id: 'bot-qa',
-    folder: 'qa',
-    name: 'QA',
-    roleLabel: 'QA - Core API',
-    avatarSrc: SHOWCASE_AVATARS['bot-qa'],
-    accentHex: '#0f766e',
-    liveState: 'working',
-    activeChatsCount: 1,
-    openItemsCount: 1,
-    needsYouCount: needsYou ? 1 : 0,
-    hostKind: 'ssh',
-    hostId: 'workstation',
-    hostDetail: 'Workstation',
-    activeNonHomeChats: [qaChat],
-    ...chartFields({
-      homeChatId: qaHome,
-      nowMs: SHOWCASE_NOW_MS,
-      total: 8,
-      payload: 8,
-      startContext: 48_000,
-      endContext: 132_000,
-      stepMinutes: 3
-    }),
-    lastActivityAtMs: secondsAgo(5)
-  })
-  qa.activeWorkers = [
-    createWorker(qa, {
-      dispatchId: DISPATCHES.qaW1,
-      startedAtMs: minutesAgo(6),
-      lastOutputAtMs: secondsAgo(5),
-      creatorSessionId: CHATS.qaHandoff,
-      host: 'Workstation',
-      hostId: 'workstation',
-      hostKind: 'ssh',
-      hostDetail: 'Workstation',
-      title: 'Validate wave handoffs on staging',
-      fullTitle: 'Validate wave handoffs on staging',
-      itemNumber: 320,
-      itemTitle: 'Approve staging cutover for Core API',
-      workspaceLabel: 'core-api',
-      worktreeBranch: 'qa/wave-validation',
-      workspaceId: 'ws-show-qa',
-      toolName: 'bash',
-      toolInput: 'npm run test:integration',
-      lastMessage: 'Integration suite running on staging',
-      fullLastMessage: 'Integration suite running on staging',
-      rounds: workerRoundSeries({
-        nowMs: SHOWCASE_NOW_MS,
-        total: 3,
-        payload: 3,
-        startContext: 20_000,
-        endContext: 44_000,
-        stepMinutes: 2
+  qaRecentChat.hostId = 'workstation'
+  qaRecentChat.modelLabel = 'OpenCode Go · deepseek-v4.1-flash'
+  const qa = focusScene
+    ? createBot({
+        id: 'bot-qa',
+        folder: 'qa',
+        name: 'QA',
+        roleLabel: 'QA - Core API',
+        avatarSrc: SHOWCASE_AVATARS['bot-qa'],
+        accentHex: '#0f766e',
+        liveState: 'idle',
+        activeChatsCount: 0,
+        openItemsCount: 1,
+        needsYouCount: 0,
+        hostKind: 'ssh',
+        hostId: 'workstation',
+        hostDetail: 'Workstation',
+        recentNonHomeChat: qaRecentChat,
+        ...chartFields({
+          homeChatId: qaHome,
+          nowMs: hoursAgo(2),
+          total: 8,
+          payload: 8,
+          startContext: 48_000,
+          endContext: 132_000,
+          stepMinutes: 3
+        }),
+        chatLastActivityAtMs: minutesAgo(5),
+        lastActivityAtMs: minutesAgo(5)
       })
-    })
-  ]
+    : createBot({
+        id: 'bot-qa',
+        folder: 'qa',
+        name: 'QA',
+        roleLabel: 'QA - Core API',
+        avatarSrc: SHOWCASE_AVATARS['bot-qa'],
+        accentHex: '#0f766e',
+        liveState: 'working',
+        activeChatsCount: 1,
+        openItemsCount: 1,
+        needsYouCount: needsYou ? 1 : 0,
+        hostKind: 'ssh',
+        hostId: 'workstation',
+        hostDetail: 'Workstation',
+        activeNonHomeChats: [qaRecentChat],
+        ...chartFields({
+          homeChatId: qaHome,
+          nowMs: SHOWCASE_NOW_MS,
+          total: 8,
+          payload: 8,
+          startContext: 48_000,
+          endContext: 132_000,
+          stepMinutes: 3
+        }),
+        lastActivityAtMs: secondsAgo(5)
+      })
+  qa.activeWorkers = []
+  if (!focusScene) {
+    qa.activeWorkers = [
+      createWorker(qa, {
+        dispatchId: DISPATCHES.qaW1,
+        startedAtMs: minutesAgo(6),
+        lastOutputAtMs: secondsAgo(5),
+        creatorSessionId: CHATS.qaHandoff,
+        host: 'Workstation',
+        hostId: 'workstation',
+        hostKind: 'ssh',
+        hostDetail: 'Workstation',
+        title: 'Validate wave handoffs on staging',
+        fullTitle: 'Validate wave handoffs on staging',
+        itemNumber: 320,
+        itemTitle: 'Approve staging cutover for Core API',
+        workspaceLabel: 'core-api',
+        worktreeBranch: 'qa/wave-validation',
+        workspaceId: 'ws-show-qa',
+        toolName: 'bash',
+        toolInput: 'npm run test:integration',
+        lastMessage: 'Integration suite running on staging',
+        fullLastMessage: 'Integration suite running on staging',
+        rounds: workerRoundSeries({
+          nowMs: SHOWCASE_NOW_MS,
+          total: 3,
+          payload: 3,
+          startContext: 20_000,
+          endContext: 44_000,
+          stepMinutes: 2
+        })
+      })
+    ]
+  }
 
   const docsHome = CHATS.docsHome
-  const docs = createBot({
-    id: 'bot-docs',
-    folder: 'docs',
-    name: 'Docs',
-    roleLabel: 'Docs - Design System',
-    avatarSrc: SHOWCASE_AVATARS['bot-docs'],
-    accentHex: '#b45309',
-    provider: ANTIGRAVITY,
-    liveState: 'working',
-    activeChatsCount: 0,
-    openItemsCount: 1,
-    modelContextLimit: 200_000,
-    ...chartFields({
-      homeChatId: docsHome,
-      nowMs: SHOWCASE_NOW_MS,
-      total: 8,
-      payload: 8,
-      startContext: 28_000,
-      endContext: 74_000,
-      stepMinutes: 5
-    }),
-    lastActivityAtMs: secondsAgo(8)
-  })
-  docs.activeWorkers = [
-    createWorker(docs, {
-      dispatchId: DISPATCHES.docsW1,
-      startedAtMs: minutesAgo(7),
-      lastOutputAtMs: secondsAgo(8),
-      agentIconSrc: 'assets/agent-icons/antigravity.png',
-      title: 'Refresh Design System migration guide',
-      fullTitle: 'Refresh Design System migration guide',
-      itemNumber: 321,
-      itemTitle: 'Design System migration guide',
-      workspaceLabel: 'design-system',
-      worktreeBranch: 'docs/tokens-guide',
-      workspaceId: 'ws-show-docs',
-      toolName: 'edit_file',
-      toolInput: 'docs/migration.md',
-      lastMessage: 'Token migration examples updated',
-      fullLastMessage: 'Token migration examples updated',
-      rounds: workerRoundSeries({
-        nowMs: SHOWCASE_NOW_MS,
-        total: 3,
-        payload: 3,
-        startContext: 18_000,
-        endContext: 34_000,
-        stepMinutes: 2
+  const docs = focusScene
+    ? createBot({
+        id: 'bot-docs',
+        folder: 'docs',
+        name: 'Docs',
+        roleLabel: 'Docs - Design System',
+        avatarSrc: SHOWCASE_AVATARS['bot-docs'],
+        accentHex: '#b45309',
+        provider: ANTIGRAVITY,
+        liveState: 'idle',
+        activeChatsCount: 0,
+        openItemsCount: 0,
+        modelContextLimit: 200_000,
+        chatRounds: cleanHomeSeries(hoursAgo(26)),
+        chatUsageId: docsHome,
+        telemetryChat: homeChatRef(docsHome, hoursAgo(26)),
+        latestChat: homeChatRef(docsHome, hoursAgo(26)),
+        lastActivityAtMs: hoursAgo(26)
       })
-    })
-  ]
+    : createBot({
+        id: 'bot-docs',
+        folder: 'docs',
+        name: 'Docs',
+        roleLabel: 'Docs - Design System',
+        avatarSrc: SHOWCASE_AVATARS['bot-docs'],
+        accentHex: '#b45309',
+        provider: ANTIGRAVITY,
+        liveState: 'working',
+        activeChatsCount: 0,
+        openItemsCount: 1,
+        modelContextLimit: 200_000,
+        ...chartFields({
+          homeChatId: docsHome,
+          nowMs: SHOWCASE_NOW_MS,
+          total: 8,
+          payload: 8,
+          startContext: 28_000,
+          endContext: 74_000,
+          stepMinutes: 5
+        }),
+        lastActivityAtMs: secondsAgo(8)
+      })
+  docs.activeWorkers = []
+  if (!focusScene) {
+    docs.activeWorkers = [
+      createWorker(docs, {
+        dispatchId: DISPATCHES.docsW1,
+        startedAtMs: minutesAgo(7),
+        lastOutputAtMs: secondsAgo(8),
+        agentIconSrc: 'assets/agent-icons/antigravity.png',
+        title: 'Refresh Design System migration guide',
+        fullTitle: 'Refresh Design System migration guide',
+        itemNumber: 321,
+        itemTitle: 'Design System migration guide',
+        workspaceLabel: 'design-system',
+        worktreeBranch: 'docs/tokens-guide',
+        workspaceId: 'ws-show-docs',
+        toolName: 'edit_file',
+        toolInput: 'docs/migration.md',
+        lastMessage: 'Token migration examples updated',
+        fullLastMessage: 'Token migration examples updated',
+        rounds: workerRoundSeries({
+          nowMs: SHOWCASE_NOW_MS,
+          total: 3,
+          payload: 3,
+          startContext: 18_000,
+          endContext: 34_000,
+          stepMinutes: 2
+        })
+      })
+    ]
+  }
 
   const bots = [teamLead, frontend, qa, docs]
   if (includeReviewer) {
@@ -1306,6 +1359,21 @@ function buildItems() {
   itemDocs.linkedPrUrl = 'https://github.com/team-flow/design-system/pull/814'
   itemDocs.linkedPrRef = 'design-system#814'
 
+  const itemQaPending = createItem({
+    number: 325,
+    title: 'Validate wave handoffs on staging',
+    bot: { id: 'bot-qa', name: 'QA' },
+    stage: 'autor',
+    status: 'in-progress',
+    progressPct: 45,
+    nextStepLabel: 'Run integration suite on staging',
+    linkedDispatches: [],
+    createdAtMs: minutesAgo(18),
+    updatedAtMs: minutesAgo(2),
+    repoName: 'core-api',
+    description: 'Run the integration suite on staging and record handoff validation evidence for Core API.'
+  })
+
   const itemWaiting = createItem({
     number: 322,
     title: 'Review Alpha App release notes',
@@ -1370,7 +1438,7 @@ function buildItems() {
     repoName: 'alpha-app',
     description: 'Evaluate keyboard shortcuts for moving across pipeline tabs and opening items.'
   })
-  return { baseItem, itemFront, itemDocs, itemWaiting, itemNeeds, itemBacklogDocs, itemBacklogLead }
+  return { baseItem, itemFront, itemDocs, itemQaPending, itemWaiting, itemNeeds, itemBacklogDocs, itemBacklogLead }
 }
 
 function buildDoneHistoryItems() {
@@ -1489,8 +1557,15 @@ function healthySystemMetrics() {
 }
 
 export function buildShowcaseData(options = {}) {
-  const { includeReviewer = false, compactHandoffs = false, includeNeedsItem = true, liteWorkers = false, liteItems = false } = options
-  const bots = buildBots({ includeReviewer, compactHandoffs, needsYou: includeNeedsItem })
+  const {
+    includeReviewer = false,
+    compactHandoffs = false,
+    includeNeedsItem = true,
+    liteWorkers = false,
+    liteItems = false,
+    focusScene = false
+  } = options
+  const bots = buildBots({ includeReviewer, compactHandoffs, needsYou: includeNeedsItem, focusScene })
   if (liteWorkers) {
     for (const bot of bots) {
       for (const worker of bot.activeWorkers ?? []) {
@@ -1506,7 +1581,9 @@ export function buildShowcaseData(options = {}) {
   const itemsBundle = buildItems()
   const { itemInsights } = buildRichItemData()
   let items
-  if (liteItems) {
+  if (focusScene) {
+    items = [itemsBundle.baseItem, itemsBundle.itemFront, itemsBundle.itemQaPending]
+  } else if (liteItems) {
     for (const item of [itemsBundle.baseItem, itemsBundle.itemFront, itemsBundle.itemDocs]) {
       delete item.assigneeBotName
     }
@@ -1589,6 +1666,7 @@ function scenario(options) {
     includeNeedsItem = true,
     liteWorkers = false,
     liteItems = false,
+    focusScene = false,
     storage = {}
   } = options
   const data = buildShowcaseData({
@@ -1596,7 +1674,8 @@ function scenario(options) {
     compactHandoffs,
     includeNeedsItem,
     liteWorkers,
-    liteItems
+    liteItems,
+    focusScene
   })
   const mergedStorage = {
     [SHOWCASE_STORAGE_KEYS.botOrder]: JSON.stringify({
@@ -1727,13 +1806,15 @@ export function buildShowcaseScenarios() {
     }),
     scenario({
       id: 'showcase-focus',
-      title: 'Demo GIF - Focus Mode (slot Item #203)',
-      purpose: 'Ciclo completo do Modo Foco: ocultar bots ociosos, focar arvore ativa e sair do modo foco.',
+      title: 'Demo GIF - Surgical Focus Mode (Proposta A)',
+      purpose:
+        'Modo Foco Cirurgico: switch no cabecalho, 2 bots rodando em destaque, bot ocioso com item em 1 linha compacta e gaveta de repouso com avatar stack.',
       width: 1024,
       height: 640,
       theme: 'dark',
       includeReviewer: true,
       compactHandoffs: true,
+      focusScene: true,
       storage: {
         [SHOWCASE_STORAGE_KEYS.esteira]: 'collapsed',
         [SHOWCASE_STORAGE_KEYS.focusMode]: '0'

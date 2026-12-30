@@ -43,7 +43,6 @@
     "tab.handoffs": { en: "Handoffs & Tasks", pt: "Handoffs & Tarefas" },
     "tab.tokens": { en: "Tokens & Cost", pt: "Tokens & Custo" },
     "tab.focus": { en: "Focus Mode", pt: "Modo Foco" },
-    "tab.next": { en: "Next", pt: "Em breve" },
     "theme.label": { en: "Preview theme", pt: "Tema da prévia" },
     "theme.dark": { en: "Dark", pt: "Dark" },
     "theme.light": { en: "Light", pt: "Light" },
@@ -72,8 +71,8 @@
       pt: "Demonstração animada dos gráficos de tokens e custo com contexto Base + Δ e detalhamento de custos"
     },
     "img.focus": {
-      en: "Animated demo of Surgical Focus Mode isolating one item and bot flow",
-      pt: "Demonstração animada do Modo Foco Cirúrgico isolando um item e um fluxo de bot"
+      en: "Animated demo of Surgical Focus Mode: header switch, compact pending row, and rest drawer with avatar stack",
+      pt: "Demonstração animada do Modo Foco Cirúrgico: switch no cabeçalho, linha compacta de pendência e gaveta de repouso com avatar stack"
     },
     "tag.pipeline": { en: "Pipeline", pt: "Esteira" },
     "tag.dag": { en: "Drawer", pt: "Drawer" },
@@ -120,26 +119,35 @@
     "chip.tokens.3": { en: "Antigravity tokens & estimate", pt: "Tokens & estimativa Antigravity" },
     "chip.tokens.4": { en: "Isolated Home", pt: "Home isolada" },
     "panel.focus.caption": {
-      en: "Isolate one item or bot flow on demand and mute the noise around it — built for focused triage.",
-      pt: "Isole um item ou fluxo de bot sob demanda e silencie o ruído ao redor — feito para triagem focada."
+      en: "A discreet header switch keeps running bots highlighted, collapses idle bots with items into a single compact line, and tucks resting bots into a clickable footer drawer with an avatar stack.",
+      pt: "Um switch discreto no cabeçalho mantém os bots rodando em destaque, colapsa bots ociosos com itens em uma única linha compacta e recolhe os bots em repouso em uma gaveta clicável no rodapé com avatar stack."
     },
-    "chip.focus.1": { en: "One item or flow", pt: "Um item ou fluxo" },
-    "chip.focus.2": { en: "Distraction-free triage", pt: "Triagem sem distrações" },
-    "chip.focus.3": { en: "Surgical Focus Mode", pt: "Modo Foco Cirúrgico" },
+    "chip.focus.1": { en: "Header focus switch", pt: "Switch de foco no cabeçalho" },
+    "chip.focus.2": { en: "Compact line for idle bots with items", pt: "Linha compacta para ociosos com itens" },
+    "chip.focus.3": { en: "Rest drawer with avatar stack", pt: "Gaveta de repouso com avatar stack" },
     "media.missing.title": { en: "Preview unavailable", pt: "Prévia indisponível" },
     "media.missing.text": {
       en: "This demo asset is not bundled in this build.",
       pt: "Este asset de demonstração não está incluído neste build."
     },
-    "focus.badge": { en: "Coming in next release", pt: "Chegando na próxima versão" },
     "focus.mock.focus": { en: "Focus", pt: "Foco" },
+    "focus.mock.compact": { en: "1 item", pt: "1 item" },
+    "focus.mock.drawer": { en: "Resting bots", pt: "Bots em repouso" },
+    "focus.mock.show": { en: "Show ▾", pt: "Mostrar ▾" },
     "focus.title": { en: "Surgical Focus Mode", pt: "Modo Foco Cirúrgico" },
     "focus.text": {
-      en: "Isolate a single item or bot flow on demand and dim everything else. The demo recording lands here automatically in the next release.",
-      pt: "Isole um único item ou fluxo de bot sob demanda e apague todo o resto. A gravação da demonstração aparece aqui automaticamente na próxima versão."
+      en: "A discreet switch in the header narrows the board to active bots, open items, and a clickable rest drawer — nothing else.",
+      pt: "Um switch discreto no cabeçalho reduz o painel aos bots ativos, itens abertos e uma gaveta clicável de repouso — nada mais."
     },
-    "focus.point1": { en: "Isolate one item or bot flow", pt: "Isole um item ou fluxo de bot" },
-    "focus.point2": { en: "Dim everything else", pt: "Apague todo o resto" },
+    "focus.point1": { en: "Discreet header switch", pt: "Switch discreto no cabeçalho" },
+    "focus.point2": {
+      en: "Idle bots with items collapse into one compact line",
+      pt: "Bots ociosos com itens colapsam em uma linha compacta"
+    },
+    "focus.point3": {
+      en: "Clickable footer drawer with avatar stack for resting bots",
+      pt: "Gaveta clicável no rodapé com avatar stack para bots em repouso"
+    },
     "features.eyebrow": { en: "Features", pt: "Recursos" },
     "features.title": { en: "One cockpit. Full fleet clarity.", pt: "Um cockpit. Clareza total da frota." },
     "features.lead": {
@@ -183,14 +191,15 @@
     },
     "f8.title": { en: "Surgical Focus Mode", pt: "Modo Foco Cirúrgico" },
     "f8.body": {
-      en: "Isolate one item or one bot flow on demand and quiet everything else while you dig in.",
-      pt: "Isole um item ou um fluxo de bot sob demanda e silencie todo o resto enquanto você investiga."
+      en: "A discreet header switch highlights running bots, collapses idle bots with open items into one compact line, and gathers resting bots in a clickable footer drawer with an avatar stack.",
+      pt: "Um switch discreto no cabeçalho destaca bots rodando, colapsa bots ociosos com itens abertos em uma linha compacta e reúne bots em repouso em uma gaveta clicável no rodapé com avatar stack."
     },
     "viz.filters": { en: "Filters", pt: "Filtros" },
     "viz.pipeline": { en: "Pipeline", pt: "Esteira" },
     "viz.zeroTelemetry": { en: "Zero telemetry · strict CSP", pt: "Zero telemetria · CSP restritiva" },
     "viz.focus": { en: "Focus", pt: "Foco" },
-    "badge.next": { en: "Next", pt: "Em breve" },
+    "viz.focus.item": { en: "1 item", pt: "1 item" },
+    "viz.focus.drawer": { en: "Rest · Show ▾", pt: "Repouso · Mostrar ▾" },
     "install.eyebrow": { en: "Install", pt: "Instalação" },
     "install.title": { en: "Install in Orca", pt: "Instale no Orca" },
     "install.lead": {
@@ -218,10 +227,13 @@
     "changelog.eyebrow": { en: "Changelog", pt: "Changelog" },
     "changelog.title": { en: "Recent highlights", pt: "Destaques recentes" },
     "clog.master.tag": { en: "master", pt: "master" },
-    "clog.master.title": { en: "Telemetry, drawer & flow fidelity", pt: "Telemetria, drawer e fidelidade de fluxo" },
+    "clog.master.title": {
+      en: "Surgical Focus Mode, calmer top & flow fidelity",
+      pt: "Modo Foco Cirúrgico, topo mais limpo e fidelidade de fluxo"
+    },
     "clog.master.body": {
-      en: "Round-by-round Base + Δ tokens and real cost fidelity, vertical DAG, multi-wave Gantt, Audit Bento, persisted multi-bot handoff accordion, live multi-actor tasks, and a clean single-line topbar with collapsible drawers.",
-      pt: "Tokens Base + Δ rodada a rodada e fidelidade de custo real, DAG vertical, Gantt multi-ondas, Auditoria Bento, acordeão persistido de handoffs multi-bot, tarefas multi-ator ao vivo e topbar limpa em uma linha com gavetas recolhíveis."
+      en: "Surgical Focus Mode with a discreet header switch, one-line compact idle rows, and a clickable rest drawer with avatar stack, plus the clean top without the oversized Needs you card, round-by-round Base + Δ tokens and real cost fidelity, vertical DAG, multi-wave Gantt, Audit Bento, persisted multi-bot handoff accordion, and live multi-actor tasks.",
+      pt: "Modo Foco Cirúrgico com switch discreto no cabeçalho, linhas compactas de ociosos com itens e gaveta clicável de repouso com avatar stack, além do topo limpo sem o card gigante de Pendências, tokens Base + Δ rodada a rodada e fidelidade de custo real, DAG vertical, Gantt multi-ondas, Auditoria Bento, acordeão persistido de handoffs multi-bot e tarefas multi-ator ao vivo."
     },
     "clog.122.title": { en: "Completed filters & calmer topbar", pt: "Filtros de finalizados & topbar mais calma" },
     "clog.122.body": {

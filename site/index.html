@@ -71,7 +71,8 @@
       "Live multi-actor task checklist (todowrite / update_steps)",
       "Tokens and cost fidelity: Base + Δ round-by-round charts, real OpenCode cost, Antigravity tokens and estimate",
       "Cross-OS support with execFile shell: false, zero telemetry, strict CSP, and strict opt-in paired servers",
-      "Surgical Focus Mode to isolate one item or bot flow"
+      "Surgical Focus Mode with a discreet header switch, compact one-line idle rows, and a clickable rest drawer with avatar stack",
+      "Clean top without the oversized Needs you card"
     ]
   }
   </script>
@@ -168,7 +169,7 @@
               <button type="button" class="tab" role="tab" id="tab-dag" aria-controls="panel-dag" aria-selected="false" tabindex="-1" data-tab="dag"><span data-i18n="tab.dag">DAG &amp; Gantt Drawer</span></button>
               <button type="button" class="tab" role="tab" id="tab-handoffs" aria-controls="panel-handoffs" aria-selected="false" tabindex="-1" data-tab="handoffs"><span data-i18n="tab.handoffs">Handoffs &amp; Tasks</span></button>
               <button type="button" class="tab" role="tab" id="tab-tokens" aria-controls="panel-tokens" aria-selected="false" tabindex="-1" data-tab="tokens"><span data-i18n="tab.tokens">Tokens &amp; Cost</span></button>
-              <button type="button" class="tab" role="tab" id="tab-focus" aria-controls="panel-focus" aria-selected="false" tabindex="-1" data-tab="focus"><span data-i18n="tab.focus">Focus Mode</span><span class="tab-badge" data-i18n="tab.next">Next</span></button>
+              <button type="button" class="tab" role="tab" id="tab-focus" aria-controls="panel-focus" aria-selected="false" tabindex="-1" data-tab="focus"><span data-i18n="tab.focus">Focus Mode</span></button>
             </div>
           </div>
 
@@ -327,36 +328,33 @@
                     <div class="window-tools"><span class="window-tag" data-i18n="tag.focus">Focus</span></div>
                   </div>
                   <div class="media" data-media data-focus-media>
-                    <img class="shot" data-media-img data-src="../assets/demo-focus-mode.gif" alt="Animated demo of Surgical Focus Mode isolating one item and bot flow" data-i18n-alt="img.focus" loading="lazy" decoding="async">
+                    <img class="shot" data-media-img data-src="../assets/demo-focus-mode.gif" alt="Animated demo of Surgical Focus Mode: header switch, compact pending row, and rest drawer with avatar stack" data-i18n-alt="img.focus" loading="lazy" decoding="async">
                     <div class="media-fallback media-fallback--focus" data-media-fallback>
                       <div class="fp-window">
                         <div class="fp-bar">
                           <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
                           <span class="fp-title">Orca — Team Flow Cockpit</span>
-                          <span class="release-badge" data-i18n="focus.badge">Coming in next release</span>
                         </div>
                         <div class="fp-body">
                           <div class="fp-stage" aria-hidden="true">
                             <div class="fp-panel">
                               <div class="fp-row is-dim"><span class="fp-dot"></span><span class="fp-lines"><i></i><i></i></span></div>
-                              <div class="fp-row is-dim"><span class="fp-dot"></span><span class="fp-lines"><i></i><i></i></span></div>
                               <div class="fp-row is-focus"><span class="fp-dot fp-dot--ok"></span><span class="fp-lines"><i></i><i></i></span><span class="fp-chip" data-i18n="focus.mock.focus">Focus</span></div>
-                              <div class="fp-row is-dim"><span class="fp-dot"></span><span class="fp-lines"><i></i><i></i></span></div>
+                              <div class="fp-row is-compact"><span class="fp-dot"></span><span class="fp-lines"><i></i></span><span class="fp-chip" data-i18n="focus.mock.compact">1 item</span></div>
                             </div>
-                            <div class="fp-flow">
-                              <span class="fp-node is-dim"></span>
-                              <span class="fp-connector"></span>
-                              <span class="fp-node fp-node--accent"></span>
-                              <span class="fp-connector"></span>
-                              <span class="fp-node is-dim"></span>
+                            <div class="fp-drawer">
+                              <span class="fp-avatars"><i></i><i></i><i></i><i></i></span>
+                              <span class="fp-drawer-label" data-i18n="focus.mock.drawer">Resting bots</span>
+                              <span class="fp-chip" data-i18n="focus.mock.show">Show ▾</span>
                             </div>
                           </div>
                           <div class="fp-copy">
                             <p class="fp-heading" data-i18n="focus.title">Surgical Focus Mode</p>
-                            <p class="fp-text" data-i18n="focus.text">Isolate a single item or bot flow on demand and dim everything else. The demo recording lands here automatically in the next release.</p>
+                            <p class="fp-text" data-i18n="focus.text">A discreet switch in the header narrows the board to active bots, open items, and a clickable rest drawer — nothing else.</p>
                             <ul class="fp-points">
-                              <li data-i18n="focus.point1">Isolate one item or bot flow</li>
-                              <li data-i18n="focus.point2">Dim everything else</li>
+                              <li data-i18n="focus.point1">Discreet header switch</li>
+                              <li data-i18n="focus.point2">Idle bots with items collapse into one compact line</li>
+                              <li data-i18n="focus.point3">Clickable footer drawer with avatar stack for resting bots</li>
                             </ul>
                           </div>
                         </div>
@@ -366,11 +364,11 @@
                 </div>
               </div>
               <div class="showcase-meta">
-                <p class="caption" data-i18n="panel.focus.caption">Isolate one item or bot flow on demand and mute the noise around it — built for focused triage.</p>
+                <p class="caption" data-i18n="panel.focus.caption">A discreet header switch keeps running bots highlighted, collapses idle bots with items into a single compact line, and tucks resting bots into a clickable footer drawer with an avatar stack.</p>
                 <ul class="chips">
-                  <li data-i18n="chip.focus.1">One item or flow</li>
-                  <li data-i18n="chip.focus.2">Distraction-free triage</li>
-                  <li data-i18n="chip.focus.3">Surgical Focus Mode</li>
+                  <li data-i18n="chip.focus.1">Header focus switch</li>
+                  <li data-i18n="chip.focus.2">Compact line for idle bots with items</li>
+                  <li data-i18n="chip.focus.3">Rest drawer with avatar stack</li>
                 </ul>
               </div>
             </section>
@@ -563,16 +561,15 @@
                 <span class="card-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="2.5"/></svg>
                 </span>
-                <span class="card-badge" data-i18n="badge.next">Next</span>
               </div>
               <h3 class="card-title" data-i18n="f8.title">Surgical Focus Mode</h3>
-              <p class="card-text" data-i18n="f8.body">Isolate one item or one bot flow on demand and quiet everything else while you dig in.</p>
+              <p class="card-text" data-i18n="f8.body">A discreet header switch highlights running bots, collapses idle bots with open items into one compact line, and gathers resting bots in a clickable footer drawer with an avatar stack.</p>
             </div>
             <div class="card-viz viz-focus" aria-hidden="true">
-              <div class="vf-row is-dim"><i class="vf-dot"></i><b class="vf-seg"></b></div>
-              <div class="vf-row is-dim"><i class="vf-dot"></i><b class="vf-seg vf-seg--short"></b></div>
               <div class="vf-row is-lit"><i class="vf-dot is-ok"></i><b class="vf-seg"></b><span class="vf-tag" data-i18n="viz.focus">Focus</span></div>
-              <div class="vf-row is-dim"><i class="vf-dot"></i><b class="vf-seg vf-seg--mid"></b></div>
+              <div class="vf-row is-dim"><i class="vf-dot"></i><b class="vf-seg vf-seg--mid"></b><span class="vf-tag" data-i18n="viz.focus.item">1 item</span></div>
+              <div class="vf-row is-dim"><i class="vf-dot"></i><b class="vf-seg vf-seg--short"></b></div>
+              <div class="vf-row is-drawer"><i class="vf-avatar"></i><i class="vf-avatar"></i><i class="vf-avatar"></i><span class="vf-tag" data-i18n="viz.focus.drawer">Rest · Show ▾</span></div>
             </div>
           </article>
         </div>
@@ -634,8 +631,8 @@
           <li class="tl-item">
             <div class="tl-version"><span class="tl-ver">v1.3.0+</span><span class="tl-tag" data-i18n="clog.master.tag">master</span></div>
             <div class="tl-content">
-              <h3 data-i18n="clog.master.title">Telemetry, drawer &amp; flow fidelity</h3>
-              <p data-i18n="clog.master.body">Round-by-round Base + Δ tokens and real cost fidelity, vertical DAG, multi-wave Gantt, Audit Bento, persisted multi-bot handoff accordion, live multi-actor tasks, and a clean single-line topbar with collapsible drawers.</p>
+              <h3 data-i18n="clog.master.title">Surgical Focus Mode, calmer top &amp; flow fidelity</h3>
+              <p data-i18n="clog.master.body">Surgical Focus Mode with a discreet header switch, one-line compact idle rows, and a clickable rest drawer with avatar stack, plus the clean top without the oversized Needs you card, round-by-round Base + Δ tokens and real cost fidelity, vertical DAG, multi-wave Gantt, Audit Bento, persisted multi-bot handoff accordion, and live multi-actor tasks.</p>
             </div>
           </li>
           <li class="tl-item">
